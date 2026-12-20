@@ -51,25 +51,38 @@ func (state *AgentState) discover(raw json.RawMessage) (string, error) {
 	query := strings.TrimSpace(strings.ToLower(args.Query))
 	terms := strings.FieldsFunc(query, func(r rune) bool { return r == ' ' || r == ',' || r == '，' || r == '/' })
 	type match struct {
-		entry toolEntry
-		score int
+		entry      toolEntry
+		definition map[string]any
+		score      int
 	}
 	matches := []match{}
+	// Use a single authorization snapshot per discovery. Retain the selected
+	// contracts only for this call, never across permission or account changes.
 	for _, t := range state.catalog() {
 		e := entry(t)
 		score := 0
+		var description string
 		for _, term := range terms {
 			switch {
 			case term == e.Name:
 				score += 1000
 			case strings.Contains(e.Name, term):
 				score += 20
-			case strings.Contains(strings.ToLower(e.Description), term):
-				score++
+			default:
+				if description == "" {
+					description = strings.ToLower(e.Description)
+				}
+				if strings.Contains(description, term) {
+					score++
+				}
 			}
 		}
 		if score > 0 {
-			matches = append(matches, match{e, score})
+			matches = append(matches, match{
+				entry:      e,
+				definition: t["function"].(map[string]any),
+				score:      score,
+			})
 		}
 	}
 	// An exact tool name requests that contract only, not substring neighbors.
@@ -81,7 +94,7 @@ func (state *AgentState) discover(raw json.RawMessage) (string, error) {
 	if len(matches) > args.Limit {
 		matches = matches[:args.Limit]
 	}
-	selected := []toolEntry{}
+	selected := make([]toolEntry, 0, len(matches))
 	for _, m := range matches {
 		selected = append(selected, m.entry)
 		state.Available = slices.DeleteFunc(state.Available, func(name string) bool { return name == m.entry.Name })
@@ -89,13 +102,9 @@ func (state *AgentState) discover(raw json.RawMessage) (string, error) {
 	}
 	state.trimTools()
 	if state.CacheStable {
-		definitions := []map[string]any{}
-		for _, selectedTool := range selected {
-			for _, t := range state.catalog() {
-				if toolName(t) == selectedTool.Name {
-					definitions = append(definitions, t["function"].(map[string]any))
-				}
-			}
+		definitions := make([]map[string]any, 0, len(matches))
+		for _, m := range matches {
+			definitions = append(definitions, m.definition)
 		}
 		data, err := json.Marshal(map[string]any{"transport": "invoke_tool_v1", "execution_configuration": runOptions(state.Input), "tools": definitions, "matched": total, "more_available": total > len(selected), "note": "Call invoke_tool with name and arguments matching these parameters. Reuse these definitions while in context; current execution_context and server checks govern permissions."})
 		return string(data), err

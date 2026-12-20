@@ -65,6 +65,32 @@ func TestTCYAICacheStableDiscoveryAndTurns(t *testing.T) {
 	assert.NotContains(t, compacted.Available, "update_task", "compaction drops unavailable contracts; rediscover")
 }
 
+func TestTCYAIStableDiscoveryReturnsCurrentAuthorizedContracts(t *testing.T) {
+	for _, mode := range []string{"read", "write"} {
+		state := NewAgentState(t.Context(), Connection{Model: "fixture"}, RunInput{
+			Mode:    mode,
+			Message: "search tools",
+		})
+		catalog := state.catalog()
+		require.NotEmpty(t, catalog)
+		for _, tool := range catalog {
+			name := toolName(tool)
+			query, err := json.Marshal(map[string]string{"query": name})
+			require.NoError(t, err)
+			data, err := state.discover(query)
+			require.NoError(t, err)
+			var result struct {
+				Tools []json.RawMessage `json:"tools"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(data), &result))
+			require.Len(t, result.Tools, 1, "%s/%s", mode, name)
+			contract, err := json.Marshal(tool["function"])
+			require.NoError(t, err)
+			assert.JSONEq(t, string(contract), string(result.Tools[0]), "%s/%s", mode, name)
+		}
+	}
+}
+
 func discoveryContractHistory(t *testing.T, name string, stale bool) []Message {
 	t.Helper()
 	state := NewAgentState(context.Background(), Connection{}, RunInput{
