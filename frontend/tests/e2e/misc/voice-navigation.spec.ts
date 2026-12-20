@@ -460,7 +460,7 @@ test('a late response cannot replace a corrected command or navigate after closi
 	await expect(draft).toHaveValue('An unsent message')
 })
 
-test('permission denial, silence and cancellation release tracks, keyboard dictation still works', async ({
+test('capture failures, silence and cancellation release tracks, keyboard dictation still works', async ({
 	authenticatedPage: page,
 }) => {
 	test.setTimeout(40000)
@@ -472,15 +472,25 @@ test('permission denial, silence and cancellation release tracks, keyboard dicta
 		if (request.url().includes('/ai/navigation/transcribe')) uploads.push(request.url())
 	})
 	await page.goto('/')
-	await page.evaluate(() => {
-		Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
-			configurable: true,
-			value: async () => { throw new DOMException('Denied', 'NotAllowedError') },
-		})
-	})
 	await open(page)
-	await page.locator(record).click()
-	await expect(page.locator('.nav-problem')).toContainText('permission')
+	for (const [name, hint] of [
+		['NotAllowedError', 'permissions'],
+		['NotFoundError', 'No microphone found'],
+		['NotReadableError', 'busy or unavailable'],
+		['NotSupportedError', 'keyboard dictation'],
+		['AbortError', 'stopped unexpectedly'],
+	]) {
+		await page.evaluate(errorName => {
+			Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+				configurable: true,
+				value: async () => { throw new DOMException('Private device name', errorName) },
+			})
+		}, name)
+		await page.locator(record).click()
+		await expect(page.locator('.nav-problem')).toContainText(hint)
+		await expect(page.locator(panel)).not.toContainText('Private device name')
+		await expect(page.locator(input)).toBeEditable()
+	}
 	await provideSpeech(page)
 	await page.locator(record).click()
 	await expect(page.locator('.nav-problem')).toContainText('catch', {timeout: 11000})

@@ -1,17 +1,9 @@
 import {onScopeDispose, ref} from 'vue'
+import {captureError, type CaptureError} from '@/helpers/audioCapture'
 
-type RecordingError = 'unsupported' | 'permission' | 'no-device' | 'device' | 'interrupted' | 'empty' | 'too-large'
+type RecordingError = CaptureError | 'empty' | 'too-large'
 
 const FINALIZE_TIMEOUT_MS = 30_000
-
-function captureError(cause: unknown): RecordingError {
-	const name = cause instanceof Error ? cause.name : ''
-	if (name === 'NotAllowedError' || name === 'SecurityError' || name === 'PermissionDeniedError') return 'permission'
-	if (name === 'NotFoundError' || name === 'DevicesNotFoundError') return 'no-device'
-	if (name === 'NotReadableError' || name === 'TrackStartError' || name === 'OverconstrainedError') return 'device'
-	if (name === 'NotSupportedError') return 'unsupported'
-	return 'interrupted'
-}
 
 /** Each gesture owns its recorder and tracks, including a permission request that resolves late. */
 export function useSpeechRecording<Owner>(options: {

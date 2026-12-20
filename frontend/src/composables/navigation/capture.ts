@@ -1,11 +1,12 @@
 import pcmWorkletURL from '@/worklets/livePcmCapture.js?url'
+import {captureError, type CaptureError} from '@/helpers/audioCapture'
 import {
 	COMMAND_RATE,
 	Utterance,
 	type CaptureFrame,
 } from '@/helpers/navigation/utterance'
 
-export type MicrophoneError = 'unsupported' | 'denied' | 'interrupted' | 'silent' | 'inUse'
+export type MicrophoneError = CaptureError | 'silent' | 'inUse'
 type CaptureResult = {audio: Blob, limit: boolean} | {error: MicrophoneError}
 type Callbacks = {
 	ready: () => void
@@ -112,10 +113,7 @@ export function captureCommand(signal: AbortSignal, callbacks: Callbacks) {
 			timer = setTimeout(interrupted, 16500)
 			callbacks.ready()
 		} catch (error) {
-			const name = (error as DOMException)?.name
-			if (name === 'NotAllowedError' || name === 'PermissionDeniedError') complete({error: 'denied'})
-			else if (name === 'NotReadableError') complete({error: 'inUse'})
-			else interrupted()
+			complete({error: captureError(error)})
 		}
 	}
 

@@ -84,7 +84,9 @@
     },
     "errors": {
       "unsupported": "Recording is unavailable here. Use keyboard dictation or type.",
-      "denied": "Microphone access was denied. Check device and site permissions, or type instead.",
+      "permission": "Microphone access was denied. Check device and site permissions, or type instead.",
+      "no-device": "No microphone found. Connect a microphone or type your destination.",
+      "device": "The microphone is busy or unavailable. Check your input device or type instead.",
       "interrupted": "Recording stopped unexpectedly. Check the microphone and retry.",
       "silent": "I didn’t catch that. Move closer and try again.",
       "inUse": "The microphone is in use. Finish recording first, or type.",

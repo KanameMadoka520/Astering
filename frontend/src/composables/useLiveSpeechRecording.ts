@@ -10,6 +10,7 @@ import {
 	type LiveSpeechStats,
 } from '@/client/queries/liveSpeech'
 import pcmWorkletURL from '@/worklets/livePcmCapture.js?url'
+import {captureError} from '@/helpers/audioCapture'
 
 export type {LiveSpeechStats} from '@/client/queries/liveSpeech'
 export type LiveSpeechStage = 'idle' | 'permission' | 'connecting' | 'recording' | 'flushing' | 'draining' | 'finishing'
@@ -60,15 +61,6 @@ type Session<Owner> = {
 	requestID: string,
 	model: string,
 	endpoint: string,
-}
-
-function captureError(cause: unknown): string {
-	const name = cause instanceof Error ? cause.name : ''
-	if (['NotAllowedError', 'SecurityError', 'PermissionDeniedError'].includes(name)) return 'permission'
-	if (['NotFoundError', 'DevicesNotFoundError'].includes(name)) return 'no-device'
-	if (['NotReadableError', 'TrackStartError', 'OverconstrainedError'].includes(name)) return 'device'
-	if (name === 'NotSupportedError') return 'unsupported'
-	return 'interrupted'
 }
 
 /** One short dictation owns one bounded PCM stream; disconnects never replay unknown audio. */
