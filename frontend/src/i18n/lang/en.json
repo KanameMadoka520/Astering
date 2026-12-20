@@ -524,7 +524,10 @@
     "text": "The page you requested does not exist."
   },
   "ready": {
-    "loading": "Astering is loading…",
+    "loading": "Checking the connection and your session…",
+    "opening": "Opening the page…",
+    "openFailed": "The page couldn’t open. Check your connection and try again.",
+    "reload": "Reload page",
     "errorOccured": "An error occurred:",
     "checkApiUrl": "Please check if the api url is correct.",
     "rateLimited": "The server received too many requests. Please wait a moment and reload the page.",

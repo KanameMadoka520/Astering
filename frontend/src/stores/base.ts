@@ -29,6 +29,7 @@ export const useBaseStore = defineStore('base', () => {
 	const ready = ref(false)
 	const error = ref('')
 	const loading = computed(() => !ready.value && error.value === '')
+	const opening = ref<'checking' | 'page' | 'failed'>('checking')
 
 	// This is used to highlight the current project in menu for all project related views
 	const currentProjectId = ref(0)
@@ -131,23 +132,34 @@ export const useBaseStore = defineStore('base', () => {
 	// navigation without deadlocking on router.isReady().
 	const appReady = hydrateConfig()
 
-	async function loadApp() {
-		// Re-hydrates (used when the user selects a new API URL from Ready.vue).
-		await hydrateConfig()
-		await router.isReady()
-		ready.value = true
+	// A failed first route rejects existing isReady waiters. Calling it only
+	// after hydration can miss the failure entirely and wait forever. Keep
+	// appReady independent because some route guards await it themselves.
+	let launch = 0
+	async function revealApp(hydration: Promise<void>) {
+		const attempt = ++launch
+		opening.value = 'checking'
+		const route = router.isReady().then(() => true, () => false)
+		await hydration
+		if (attempt !== launch) return
+		opening.value = 'page'
+		const opened = await route
+		if (attempt !== launch) return
+		if (opened) ready.value = true
+		else opening.value = 'failed'
 	}
 
-	// Initial load: wait on the in-flight hydration, then mark ready once
-	// the router has settled.
-	appReady.then(async () => {
-		await router.isReady()
-		ready.value = true
-	})
+	void revealApp(appReady)
+
+	function loadApp() {
+		error.value = ''
+		return revealApp(hydrateConfig())
+	}
 
 	return {
 		error: readonly(error),
 		loading: readonly(loading),
+		opening: readonly(opening),
 		ready: readonly(ready),
 		loadApp,
 		appReady,

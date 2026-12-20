@@ -524,7 +524,10 @@
 		"accountWillBeDeleted": "您的账户将被删除，包括您可能创建的所有项目、任务和附件。"
 	},
 	"ready": {
-		"loading": "Astering 正在加载…",
+		"loading": "正在检查站点连接和登录状态…",
+		"opening": "正在打开页面…",
+		"openFailed": "页面没能打开。请检查网络连接后重试。",
+		"reload": "重新加载页面",
 		"errorOccured": "发生错误：",
 		"checkApiUrl": "请检查 api 网址是否正确。",
 		"noApiUrlConfigured": "未配置 API URL。请在下框中设置：",

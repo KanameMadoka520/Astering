@@ -22,6 +22,51 @@ for (const scenario of [
 	{width: 1440, language: 'en'},
 	{width: 390, language: 'zh-CN'},
 ] as const) {
+	for (const resource of ['index', 'Drive']) {
+		test(`the first ${resource} load can recover after a download failure at ${scenario.width}px`, async ({
+			authenticatedPage: page,
+			apiContext,
+			userToken,
+		}) => {
+			await page.setViewportSize({width: scenario.width, height: 844})
+			await updateUserSettings(apiContext, userToken, {language: scenario.language})
+			await page.addInitScript(language => {
+				Object.defineProperty(navigator, 'language', {value: language})
+			}, scenario.language)
+			const zh = scenario.language === 'zh-CN'
+			const pattern = `**/assets/${resource}-*.js`
+			let interrupt!: () => void
+			const paused = new Promise<void>(resolve => { interrupt = resolve })
+			let attempted = false
+			await page.route(pattern, async route => {
+				attempted = true
+				await paused
+				await route.abort('failed')
+			})
+			try {
+				await page.goto('/drive', {waitUntil: 'commit'})
+				await expect.poll(() => attempted).toBe(true)
+				if (resource === 'index') {
+					await expect(page.locator('#astering-start')).toContainText(zh ? '正在加载页面资源' : 'Loading the app')
+					await expect(page.locator('#astering-start')).toBeVisible()
+				} else {
+					await expect(page.locator('.vikunja-loading')).toBeVisible()
+				}
+			} finally {
+				interrupt()
+			}
+			const recovery = page.locator(resource === 'index' ? '#astering-start' : '.vikunja-loading')
+			await expect(recovery).toContainText(zh ? '请检查网络连接' : 'Check your connection')
+			const retry = recovery.getByRole('button', {name: zh ? '重新加载页面' : 'Reload page', exact: true})
+			await expect(retry).toBeInViewport()
+			await expect(page.locator('#main-content')).toHaveCount(0)
+			await page.unroute(pattern)
+			await retry.click()
+			await expect(page.locator('.drive-browser')).toBeVisible()
+			await expect(page.locator('#astering-start,.vikunja-loading')).toHaveCount(0)
+		})
+	}
+
 	test(`chunkRecovery keeps the chat draft through one failed retry and an explicitly confirmed refresh at ${scenario.width}px`, async ({
 		authenticatedPage: page,
 		apiContext,

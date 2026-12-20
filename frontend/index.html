@@ -15,6 +15,36 @@
 			else if (scheme === 'dark' || scheme === 'light') document.documentElement.classList.add(scheme)
 		} catch (e) { /* storage unavailable */ }
 	</script>
+	<style>
+		#astering-start:not([hidden]) {
+			position: fixed;
+			inset: 0;
+			display: grid;
+			place-content: center;
+			justify-items: center;
+			gap: 1rem;
+			padding: 1.5rem;
+			color: #233352;
+			background: #f3f4f6;
+			text-align: center;
+			font: 1rem/1.6 system-ui, sans-serif;
+		}
+		#astering-start strong { font-size: 1.5rem; letter-spacing: -.03em }
+		#astering-start button {
+			min-height: 44px;
+			padding: .5rem 1rem;
+			border: 0;
+			border-radius: .6rem;
+			background: #155dd4;
+			color: white;
+			font: inherit;
+			cursor: pointer;
+		}
+		html.dark #astering-start { color: #e3ecff; background: #0d1119 }
+		@media (prefers-color-scheme: dark) {
+			html:not(.light) #astering-start { color: #e3ecff; background: #0d1119 }
+		}
+	</style>
 
 	<link rel="icon" href="/favicon.ico?v=aster54">
 	<link rel="apple-touch-icon" href="/images/icons/apple-touch-icon-180x180.png?v=aster54"/>
@@ -26,6 +56,40 @@
 	<strong>We're sorry but Astering doesn't work properly without JavaScript enabled. Please enable it to continue.</strong>
 </noscript>
 <div id="app"></div>
+<!-- Keep the empty #app marker above for server configuration injection.
+     Vue replaces this small, account-independent fallback on mount. -->
+<section id="astering-start" hidden>
+	<strong>Astering</strong>
+	<span role="status"></span>
+	<button type="button" hidden></button>
+</section>
+<script>
+	(() => {
+		const start = document.getElementById('astering-start')
+		document.getElementById('app').appendChild(start)
+		const zh = /^zh(-|$)/i.test(navigator.language)
+		start.lang = zh ? 'zh' : 'en'
+		const message = start.querySelector('span')
+		const button = start.querySelector('button')
+		message.textContent = zh ? '正在加载页面资源…' : 'Loading the app…'
+		button.textContent = zh ? '重新加载页面' : 'Reload page'
+		button.onclick = () => { if (start.isConnected) location.reload() }
+		const show = setTimeout(() => { start.hidden = false }, 350)
+		const slow = setTimeout(() => {
+			message.textContent = zh ? '加载时间较长，可以继续等待或重试。' : 'This is taking longer than usual. You can wait or try again.'
+			button.hidden = false
+		}, 7000)
+		function failed(event) {
+			if (!start.isConnected || event.target?.tagName !== 'SCRIPT' || event.target.type !== 'module') return
+			clearTimeout(show)
+			clearTimeout(slow)
+			start.hidden = button.hidden = false
+			message.textContent = zh ? '页面资源加载失败。请检查网络连接后重试。' : 'The app could not load. Check your connection and try again.'
+		}
+		window.addEventListener('error', failed, true)
+		window.addEventListener('load', () => window.removeEventListener('error', failed, true), {once: true})
+	})()
+</script>
 <script type="module" src="/src/main.ts"></script>
 <script>
 	//

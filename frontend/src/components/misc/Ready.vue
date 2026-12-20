@@ -63,20 +63,38 @@
 	</section>
 	<CustomTransition name="fade">
 		<section
-			v-if="baseStore.loading"
+			v-if="online && baseStore.loading"
 			class="vikunja-loading"
 			role="status"
 		>
 			<Logo class="logo" />
-			<p class="loading-text">
-				<span class="loader-container is-loading-small is-loading" />
-				{{ $t('ready.loading') }}
+			<p
+				v-if="baseStore.opening === 'failed'"
+				class="loading-text"
+			>
+				{{ $t('ready.openFailed') }}
 			</p>
+			<p
+				v-else
+				class="loading-text"
+			>
+				<span class="loader-container is-loading-small is-loading" />
+				{{ baseStore.opening === 'page' ? $t('ready.opening') : $t('ready.loading') }}
+			</p>
+			<XButton
+				v-if="baseStore.opening === 'failed' || slow"
+				:shadow="false"
+				@click="reloadBeforeMount"
+			>
+				{{ $t('ready.reload') }}
+			</XButton>
 		</section>
 	</CustomTransition>
 </template>
 
 <script lang="ts" setup>
+import {useTimeout} from '@vueuse/core'
+
 import Logo from '@/components/home/Logo.vue'
 import ApiConfig from '@/components/misc/ApiConfig.vue'
 import Message from '@/components/misc/Message.vue'
@@ -90,6 +108,13 @@ import {ERROR_RATE_LIMITED, useBaseStore} from '@/stores/base'
 
 const online = useOnline()
 const baseStore = useBaseStore()
+const slow = useTimeout(7000)
+
+function reloadBeforeMount() {
+	// An outgoing transition may still display the button for a frame.
+	// Once a page can contain a draft, only normal navigation guards apply.
+	if (!baseStore.ready && baseStore.loading && online.value) window.location.reload()
+}
 </script>
 
 <style lang="scss" scoped>
@@ -119,6 +144,8 @@ const baseStore = useBaseStore()
 	display: flex;
 	align-items: center;
 	gap: var(--space-3);
+	max-inline-size: min(28rem, calc(100vw - var(--space-8)));
+	text-align: center;
 }
 
 .loader-container {

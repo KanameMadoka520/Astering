@@ -79,6 +79,7 @@ vi.mock('@/composables/useMenuActive', async () => {
 
 import {useAuthStore} from './auth'
 import {ERROR_RATE_LIMITED, useBaseStore} from './base'
+import router from '@/router'
 
 function project(id: number): ProjectResponse {
 	return {
@@ -112,6 +113,29 @@ describe('base store identity reset', () => {
 		queryClient.clear()
 		Object.values(sdk).forEach(mock => mock.mockReset())
 		window.URL.revokeObjectURL = vi.fn()
+	})
+
+	it('observes an early route failure without presenting a private page or blocking configuration', async () => {
+		vi.mocked(router.isReady).mockRejectedValueOnce(new Error('Initial module unavailable'))
+		const store = useBaseStore()
+		await store.appReady
+		await vi.waitFor(() => expect(store.opening).toBe('failed'))
+		expect(store.ready).toBe(false)
+		await store.loadApp()
+		expect(store.ready).toBe(true)
+	})
+
+	it('an older startup rejection cannot undo a successful new attempt', async () => {
+		let reject!: (reason: Error) => void
+		vi.mocked(router.isReady).mockReturnValueOnce(new Promise<void>((_, fail) => { reject = fail }))
+		const store = useBaseStore()
+		await store.appReady
+		await store.loadApp()
+		reject(new Error('Old module unavailable'))
+		await Promise.resolve()
+		await Promise.resolve()
+		expect(store.ready).toBe(true)
+		expect(store.opening).not.toBe('failed')
 	})
 
 	it('displays the cached background of the current project', async () => {
