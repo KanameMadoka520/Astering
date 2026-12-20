@@ -18,6 +18,7 @@ package models
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"time"
 
@@ -169,7 +170,7 @@ func runDueProjectVersions(now time.Time) {
 	}
 }
 
-func runScheduledProjectVersion(projectID int64, now time.Time, location *time.Location) error {
+func runScheduledProjectVersion(projectID int64, now time.Time, location *time.Location) (err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	s := db.NewAutocommitSession()
@@ -178,7 +179,11 @@ func runScheduledProjectVersion(projectID int64, now time.Time, location *time.L
 	if err := s.Begin(); err != nil {
 		return err
 	}
-	defer s.Rollback()
+	defer func() {
+		if rollbackErr := s.Rollback(); rollbackErr != nil {
+			err = errors.Join(err, rollbackErr)
+		}
+	}()
 	if err := saveScheduledProjectVersion(s, projectID, now, location); err != nil {
 		return err
 	}
