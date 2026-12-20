@@ -13,7 +13,7 @@ for (const mode of ['unavailable', 'slow', 'changed'] as const) {
 		const hold = new Promise<void>(resolve => { release = resolve })
 		await page.route('**/assets/virtual_intlify-*.js', async route => {
 			const response = await route.fetch()
-			if (!(await response.text()).includes('语音导航')) return route.fulfill({response})
+			if (!(await response.text()).includes('语音控制')) return route.fulfill({response})
 			attempts++
 			if (mode === 'unavailable') return route.abort('internetdisconnected')
 			await hold
@@ -23,16 +23,16 @@ for (const mode of ['unavailable', 'slow', 'changed'] as const) {
 			await page.goto('/', {waitUntil: 'domcontentloaded'})
 			await expect.poll(() => attempts).toBeGreaterThan(0)
 			await expect(page.locator('.workspace-capture')).toBeVisible({timeout: 10000})
-			await expect(page.locator('[data-navigation-trigger="home"]')).toHaveText('Voice navigation')
+			await expect(page.locator('[data-navigation-trigger="home"]')).toHaveText('Voice control')
 		} finally {
 			release()
 		}
 		if (mode === 'slow') {
 			await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN')
-			await expect(page.locator('[data-navigation-trigger="home"]')).toHaveText('语音导航')
+			await expect(page.locator('[data-navigation-trigger="home"]')).toHaveText('语音控制')
 		} else {
 			await page.locator('[data-navigation-trigger="home"]').click()
-			await expect(page.locator('#nav-title')).toHaveText('Voice navigation')
+			await expect(page.locator('#nav-title')).toHaveText('Voice control')
 			await expect(page.locator('html')).toHaveAttribute('lang', 'en')
 		}
 		expect(attempts).toBeLessThanOrEqual(2)

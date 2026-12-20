@@ -1,5 +1,5 @@
 import type dayjs from 'dayjs'
-import { computed, ref, watch } from 'vue'
+import {computed, ref, shallowReactive, watch} from 'vue'
 
 import { i18n, type ISOLanguage, type SupportedLocale } from '@/i18n'
 
@@ -71,10 +71,22 @@ export const DAYJS_LANGUAGE_IMPORTS = {
 	'el-gr': () => import('dayjs/locale/el'),
 } satisfies Record<Lowercase<Exclude<SupportedLocale, 'en'>>, () => Promise<unknown>>
 
+// A route can finish rendering before the separate Day.js locale chunk
+// arrives. Wake only the dates waiting for this language, without delaying
+// navigation or eagerly loading locales for every user.
+const ready = shallowReactive(new Set<string>())
+export function dateLocale(language: string) {
+	const key = language.toLowerCase() as keyof typeof DAYJS_LOCALE_MAPPING
+	return ready.has(key) ? DAYJS_LOCALE_MAPPING[key] : 'en'
+}
+
 export async function loadDayJsLocale(language: SupportedLocale) {
 	if (language === 'en') return true
+	const key = language.toLowerCase() as keyof typeof DAYJS_LANGUAGE_IMPORTS
+	if (ready.has(key)) return true
 	try {
-		await DAYJS_LANGUAGE_IMPORTS[language.toLowerCase() as keyof typeof DAYJS_LANGUAGE_IMPORTS]()
+		await DAYJS_LANGUAGE_IMPORTS[key]()
+		ready.add(key)
 		return true
 	} catch {
 		return false

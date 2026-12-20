@@ -99,11 +99,10 @@ function applyLanguage(lang: SupportedLocale) {
 export async function setLanguage(lang: SupportedLocale): Promise<SupportedLocale | undefined> {
 	const request = ++latestRequest
 	if (!Object.hasOwn(SUPPORTED_LOCALES, lang)) return applyLanguage(DEFAULT_LANGUAGE)
-	if (i18n.global.availableLocales.includes(lang)) return applyLanguage(lang)
-
 	// Date formatting and messages can load in parallel. Neither a missing
 	// locale nor a stalled network should keep login and the app shell blocked.
 	void loadDayJsLocale(lang)
+	if (i18n.global.availableLocales.includes(lang)) return applyLanguage(lang)
 	const load = import(`./lang/${lang}.json`).then(messages => {
 		i18n.global.setLocaleMessage(lang, messages.default)
 		if (request === latestRequest) return applyLanguage(lang)
