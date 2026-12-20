@@ -654,3 +654,44 @@ test('page and note steps cross the first-page boundary without looking up an ID
 	await send(page, '下一篇')
 	await expect(page.locator('.note-row.is-selected')).toContainText('Jasmine')
 })
+test('an uncertain answer keeps listening only in hands-free mode and a refusal leaves no stale suggestion', async ({
+	authenticatedPage: page, apiContext, userToken,
+}) => {
+	await page.setViewportSize({width: 390, height: 844})
+	await fixture(page)
+	const response = await apiContext.post('/api/v2/notes', {
+		headers: {Authorization: 'Bearer ' + userToken},
+		data: {
+			title: '研究计划草案',
+			content: 'Private text',
+		},
+	})
+	expect(response.ok()).toBe(true)
+	const stream = await controlMic(page, ['打开笔记《研究计划》', '是这个吗？', '不是这个', '打开网盘', '停止录音'])
+	const attempts: string[] = []
+	await page.route('**/api/v2/ai/navigation/intent', async route => {
+		attempts.push(route.request().method())
+		await route.fulfill({json: {intent: {page: 'calendar'}}})
+	})
+	await page.goto('/')
+	await open(page)
+	await page.locator('[data-navigation-mode="continuous"]').click()
+	await page.locator(settings).click()
+	await page.locator('[data-navigation-pause]').selectOption({label: '0.5 s · Quick'})
+	await page.locator('[data-navigation-assistant]').check()
+	await page.locator('[data-navigation-profile]').selectOption('fast')
+	await page.locator('[data-navigation-done]').click()
+	await page.locator(record).click()
+	const choice = page.locator('[data-navigation-choice]')
+	await expect(choice).toContainText('研究计划草案')
+	await expect.poll(() => stream.engines.length).toBe(3)
+	await expect(choice).toBeVisible()
+	await expect(page).toHaveURL(url => url.pathname === '/')
+	await expect(page.locator(receipt)).toContainText('Dismissed')
+	await expect(choice).toHaveCount(0)
+	await expect(page).toHaveURL(url => url.pathname === '/drive')
+	await expect(page.locator(panel)).toHaveCount(0)
+	await released(page)
+	expect(stream.engines).toHaveLength(5)
+	expect(attempts).toEqual([])
+})

@@ -282,6 +282,34 @@ test('a follow-up keeps the requested view and a scoped task never falls back to
 	await visit(page, '打开课题二组项目里的任务整理数据', '/tasks/31')
 })
 
+test('a refusal cancels only the pending suggestion and an uncertain answer cannot confirm it', async ({
+	authenticatedPage: page,
+}) => {
+	await board()
+	await page.setViewportSize({width: 390, height: 844})
+	await page.goto('/')
+	const attempts: string[] = []
+	page.on('request', request => {
+		if (request.url().endsWith('/ai/navigation/intent')) attempts.push(request.method())
+	})
+	await open(page)
+	await page.locator('[data-navigation-mode="continuous"]').click()
+	await send(page, '我想看研究计画的看板')
+	await expect(page.locator('[data-navigation-choice]')).toHaveCount(1)
+	await send(page, '又是这个')
+	await expect(page.locator('.nav-problem')).toContainText('confirm')
+	await expect(page.locator('[data-navigation-choice]')).toHaveCount(1)
+	await send(page, '不是这个')
+	await expect(page.locator('[data-navigation-receipt]')).toContainText('Dismissed')
+	await expect(page.locator('[data-navigation-choice]')).toHaveCount(0)
+	await send(page, '就是这个')
+	await expect(page.locator('.nav-problem')).toBeVisible()
+	await expect(page).toHaveURL(url => url.pathname === '/')
+	expect(attempts).toEqual([])
+	await send(page, '打开笔记')
+	await expect(page).toHaveURL(url => url.pathname === '/notes')
+})
+
 test('a single near match needs confirmation and a calendar filter gives current project context', async ({
 	authenticatedPage: page,
 }) => {

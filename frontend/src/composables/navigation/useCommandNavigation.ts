@@ -24,7 +24,7 @@ import {useVoiceSession} from './useVoiceSession'
 import {useCommandInput} from './useCommandInput'
 import {useNavigationPage} from './page'
 
-type Problem = 'blocked' | 'invalidDate' | 'noPrevious' | 'pick' | 'unrecognized' | 'noMatch' |
+type Problem = 'blocked' | 'invalidDate' | 'noPrevious' | 'pick' | 'clarify' | 'unrecognized' | 'noMatch' |
 	'noteRequired' | 'tableEdge' |
 	'connection' | 'provider' | 'busy' | 'cancelled' | 'timedOut' | 'already' | 'column' | 'edge' | 'noteEdge' | 'profile' | 'noReference'
 type Phase = 'matching' | 'local' | 'assistant' | 'opening'
@@ -335,6 +335,13 @@ export function useCommandNavigation(previous: () => string | undefined) {
 		const today = calendarDateAt(new Date(), timezone)
 		const surface = page.value
 		const command = parseCommand(input, today, surface?.kind)
+		if (command.kind === 'clarify') {
+			// A running mic already displays the choice and a spoken reply
+			// hint. Re-arm it, without turning a typed exchange into recording.
+			if (session.running.value && choices.value.length) return
+			problem.value = choices.value.length === 1 ? 'clarify' : 'pick'
+			return
+		}
 		// Once a new command replaces the pending question (even if it
 		// fails), “yes” must never approve an older suggestion.
 		const narrow = selection.value?.narrowProject
@@ -347,6 +354,7 @@ export function useCommandNavigation(previous: () => string | undefined) {
 			return
 		}
 		if (command.kind === 'cancel') return close()
+		if (command.kind === 'decline') return arrived(t('voiceNav.declined'))
 		if (command.kind === 'voiceSettings') {
 			session.expand()
 			text.value = ''

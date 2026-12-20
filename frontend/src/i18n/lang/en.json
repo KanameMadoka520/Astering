@@ -48,7 +48,7 @@
     "noEngine": "No speech service available. Use keyboard dictation or set up a transcription model in AI and voice.",
     "autoStart": "Listen when I open voice control",
     "autoStartHelp": "Only uses site recognition. Say the number to choose a match.",
-    "listenConfirm": "Is this the one? Say “yes” or “cancel”.",
+    "listenConfirm": "Is this the one? Say “yes” or “no”.",
     "listenChoice": "Say the number or tap a result.",
     "assistant": "Use Arona for complex requests",
     "assistantHint": "Clear commands run directly. During a pause, a complex request may send the transcript and up to four previous commands with their destination types. When off, a model is used only if you ask for help with a single command.",
@@ -112,7 +112,8 @@
       "sourceChanged": "The selected speech connection changed or is unavailable. Check it and try again.",
       "noReference": "I couldn’t find that item in the last four actions. Say the name of the note, project or task.",
       "noteRequired": "Open a note first to see the article, preview or transcript.",
-      "tableEdge": "No more columns in that direction."
+      "tableEdge": "No more columns in that direction.",
+      "clarify": "Say “yes” to confirm or “no” to dismiss."
     },
     "pages": {
       "home": "Workspace",
@@ -239,7 +240,8 @@
       "left": "Scroll left",
       "right": "Scroll right"
     },
-    "nextInput": "Type the next command"
+    "nextInput": "Type the next command",
+    "declined": "Dismissed the suggestion"
   },
   "brand": {
     "name": "Astering",

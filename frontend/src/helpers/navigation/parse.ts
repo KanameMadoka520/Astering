@@ -25,7 +25,7 @@ export type Command =
 	| {kind: 'match', name: string}
 	| {kind: 'scroll', direction: Direction}
 	| {kind: 'pick', index: number}
-	| {kind: 'blocked' | 'invalidDate' | 'back' | 'cancel' | 'confirm' | 'voiceSettings'}
+	| {kind: 'blocked' | 'invalidDate' | 'back' | 'cancel' | 'confirm' | 'decline' | 'clarify' | 'voiceSettings'}
 
 type Alias = [Destination, RegExp]
 
@@ -132,12 +132,25 @@ function choiceNumber(text: string) {
 	return 'first second third fourth fifth sixth seventh eighth ninth tenth'.split(' ').indexOf(en[1]) + 1
 }
 
-function specialCommand(text: string): Command | undefined {
+// Match the entire answer. A note or project title can itself contain “不是这个”.
+// Neither a near homophone from the recognizer nor a question grants consent.
+function confirmationReply(text: string, question: boolean): Command | undefined {
+	if (/^(?:不对|不是|选?错了|都不是|这个不对|no|none of these)$/u.test(text) ||
+		/^(?:不对[,，]?\s*)?(?:先)?(?:不是|不要|别|不)(?:选择?|打开)?(?:[这那]一?[个项条篇]|第[一二两三四五六七八九十\d]+[个项篇条]|它|他|她)(?:项目|任务|笔记)?$/u.test(text) ||
+		/^(?:no,? )?not (?:this|that) one$/u.test(text)) return {kind: 'decline'}
+	if (/^(?:又是这个|[你也]选这个|(?:就?是)?这一?个[吗么]|对吗)$/u.test(text)) return {kind: 'clarify'}
+	if (/^(?:是的|对的?|没错|就(?:是|选|要)这(?:个|一项|条)|确认打开|yes|that one|open it)$/u.test(text)) {
+		return {kind: question ? 'clarify' : 'confirm'}
+	}
+}
+
+function specialCommand(text: string, question: boolean): Command | undefined {
+	const answer = confirmationReply(text, question)
+	if (answer) return answer
 	if (/^(?:(?:先|请)?(?:取消(?:操作)?|算了|没事了|停一下|停下来|暂停一下|停|(?:暂停|关闭|结束|停止|退出|关掉)(?:听写|语音(?:控制)?|录音|聆听|朗读)?|不要了)|cancel|stop(?: listening| voice control)?|never mind)$/u.test(text)) return {kind: 'cancel'}
 	if (/^(?:(?:请|帮我)?(?:打开|进入|去|看看|调整)?语音控制的?(?:设置|选项|偏好)|(?:open )?voice control (?:settings|preferences))$/u.test(text)) return {kind: 'voiceSettings'}
-	if (/^(?:是的|对的?|没错|就(?:是|选|要)这(?:个|一项|条)|确认打开|yes|that one|open it)$/u.test(text)) return {kind: 'confirm'}
 	const choice = choiceNumber(text)
-	if (choice !== undefined) return {kind: 'pick', index: choice - 1}
+	if (choice !== undefined) return question ? {kind: 'clarify'} : {kind: 'pick', index: choice - 1}
 	if (/^(?:(?:啊|现在|请|我想|帮我)*(?:回到?|返回到?|退回|翻到|去看|打开)?(?:上|前)一(?:个)?页(?:面)?|返回|退回|(?:go )?back(?: to (?:the )?previous page)?|previous page)$/u.test(text)) return {kind: 'back'}
 	if (/回到顶部|翻到最?上面|滚到顶|到页首|\b(?:scroll to )?(?:the )?top$/u.test(text)) return {kind: 'scroll', direction: 'top'}
 	if (/翻到最?下面|滚到(?:底|末尾)|到(?:页尾|底部)|\b(?:scroll to )?(?:the )?bottom$/u.test(text)) return {kind: 'scroll', direction: 'bottom'}
@@ -212,8 +225,8 @@ export function parseCommand(input: string, today: string, page?: 'board' | 'cal
 	if (/[\r\n\t]/u.test(input) || input.length > 240) return {kind: 'blocked'}
 	const phrase = singleNoteRequest(input.normalize('NFKC').trim().replace(/^[啊哎嗯][,，]\s*/u, '')
 		.replace(/[。！？!?.,，]+$/u, '').replace(/([\p{Script=Han}\d])\s+(?=[\p{Script=Han}\d])/gu, '$1'))
-	const special = specialCommand(phrase.toLowerCase())
-	if (special?.kind === 'cancel') return special
+	const special = specialCommand(phrase.toLowerCase(), /[?？][。！？!?.,，\s]*$/u.test(input))
+	if (special?.kind === 'cancel' || special?.kind === 'decline') return special
 	if (blockedCommand(phrase)) return {kind: 'blocked'}
 	// On the calendar, paging changes its visible range. Explicit requests
 	// to go back (“返回上一页”) still return to the last site location.

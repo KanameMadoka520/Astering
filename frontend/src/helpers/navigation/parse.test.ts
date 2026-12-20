@@ -8,6 +8,24 @@ import {parseCommand, searchKey, type Target} from './parse'
 const today = '2026-12-20'
 
 describe('voice and typed navigation', () => {
+	it.each([
+		'不是这个。', '不对，不是这个', '不要选这个', '别选第二个', '不是那一篇', '不选这个',
+		'不对', '先别打开它', '不是', '不是这个项目', '选错了', 'Not this one', 'no, not that one', 'None of these',
+	])('treats a declined suggestion as local feedback: %s', words => {
+		expect(parseCommand(words, today)).toEqual({kind: 'decline'})
+	})
+
+	it('keeps homophones and questions distinct from confirmation', () => {
+		for (const words of ['又是这个。', '你选这个', '也选这个', '是这个吗？', '就是这个？', '就选这个?', '这个吗', 'That one?', '第二个？', 'First?']) {
+			expect(parseCommand(words, today)).toEqual({kind: 'clarify'})
+		}
+		expect(parseCommand('就是这个。', today)).toEqual({kind: 'confirm'})
+		expect(parseCommand('打开笔记《不是这个》', today)).toMatchObject({
+			kind: 'open',
+			target: {page: 'note', subject: '不是这个'},
+		})
+	})
+
 	it('pans tables without turning global requests or board commands into table controls', () => {
 		expect(parseCommand('向右翻', today, 'table')).toEqual({kind: 'tablePan', direction: 'right'})
 		expect(parseCommand('scroll left', today, 'table')).toEqual({kind: 'tablePan', direction: 'left'})

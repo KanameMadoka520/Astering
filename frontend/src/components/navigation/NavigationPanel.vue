@@ -116,7 +116,7 @@ const promptHint = computed(() => {
 	}
 	return note.value
 })
-const suggestAssistant = computed(() => assistant.value && text.value.trim() && !step.value &&
+const suggestAssistant = computed(() => assistant.value && text.value.trim() && !step.value && issue.value !== 'clarify' && issue.value !== 'pick' &&
 	(issue.value === 'unrecognized' || issue.value === 'provider' || prompt.value === 'noMatch' || prompt.value === 'choose'))
 const projectExample = computed(() => {
 	const projects = queryClient.getQueryData(projectsQuery().queryKey)?.projects
