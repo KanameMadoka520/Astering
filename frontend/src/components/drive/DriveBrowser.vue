@@ -12,7 +12,6 @@
 			v-if="!picker"
 			class="drive-heading"
 			:title="t('drive.title')"
-			:description="t('drive.subtitle')"
 		>
 			<template #actions>
 				<XButton
@@ -25,6 +24,17 @@
 				</XButton>
 			</template>
 		</PageHeader>
+		<details
+			v-if="!picker"
+			class="drive-access"
+		>
+			<summary>
+				<Icon icon="lock" />
+				<span>{{ t('drive.subtitle') }}</span>
+				<Icon icon="chevron-down" />
+			</summary>
+			<p>{{ t('drive.accessDetail') }}</p>
+		</details>
 		<input
 			ref="input"
 			type="file"
@@ -147,19 +157,22 @@
 						<Icon :icon="option.icon" />
 					</button>
 				</div>
+				<DriveBatchManager
+					v-if="!picker"
+					v-show="files.length || batchSelecting || batchReviewing || batchBusy"
+					v-model:selected="batchSelected"
+					v-model:selecting="batchSelecting"
+					v-model:busy="batchBusy"
+					class="drive-multi"
+					:class="{'is-selecting': batchSelecting}"
+					:files="files"
+					:ready="batchReady"
+					:trash="trash"
+					:scope-key="batchScope"
+					@update:reviewing="value => batchReviewing = value"
+					@inspect="inspect"
+				/>
 			</div>
-			<DriveBatchManager
-				v-if="!picker"
-				v-model:selected="batchSelected"
-				v-model:selecting="batchSelecting"
-				v-model:busy="batchBusy"
-				:files="files"
-				:ready="batchReady"
-				:trash="trash"
-				:scope-key="batchScope"
-				@update:reviewing="value => batchReviewing = value"
-				@inspect="inspect"
-			/>
 		</div>
 		<div class="drive-body">
 			<p
@@ -258,8 +271,10 @@
 			</div>
 			<EmptyState
 				v-else-if="query.data.value && !files.length"
+				:class="{'drive-first-use': !hasFilters && !trash && !picker}"
 				:icon="trash ? 'trash-alt' : 'folder'"
 				:title="hasFilters ? t('drive.noMatches') : trash ? t('drive.emptyTrash') : t('drive.empty')"
+				:description="!picker && !hasFilters && !trash ? t('drive.reuseHint') : ''"
 			>
 				<template
 					v-if="hasFilters || !trash"
@@ -1180,6 +1195,63 @@ async function download(file: DriveEntry) {
 	text-align: start;
 }
 
+.drive-heading {
+	align-items: center;
+	margin-block-end: 0;
+	gap: var(--space-2);
+
+	:deep(.page-header__text) {
+		flex-basis: auto;
+	}
+}
+
+.drive-access {
+	color: var(--text-secondary);
+	font-size: var(--text-sm);
+	line-height: 1.5;
+	margin-block: var(--space-1) var(--space-3);
+
+	summary {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		inline-size: fit-content;
+		min-block-size: 2rem;
+		border-radius: var(--radius-sm);
+		cursor: pointer;
+		list-style: none;
+
+		&::-webkit-details-marker {
+			display: none;
+		}
+
+		&:hover {
+			color: var(--link);
+		}
+
+		&:focus-visible {
+			@include focus-ring;
+		}
+
+		svg {
+			flex: none;
+			color: var(--accent-text);
+		}
+	}
+
+	&[open] summary svg:last-child {
+		transform: rotate(180deg);
+	}
+
+	p {
+		max-inline-size: 66ch;
+		text-wrap: pretty;
+		padding: var(--space-2) var(--space-3);
+		border-radius: var(--radius-sm);
+		background: var(--surface);
+	}
+}
+
 .drive-top {
 	display: grid;
 	gap: var(--space-3);
@@ -1300,9 +1372,19 @@ async function download(file: DriveEntry) {
 }
 
 .drive-summary {
+	flex: 1 1 10rem;
+	overflow-wrap: anywhere;
 	color: var(--text-secondary);
 	font-size: var(--text-sm);
 	font-variant-numeric: tabular-nums;
+}
+
+.drive-status .drive-multi {
+	padding-block: 0;
+
+	&.is-selecting {
+		flex: 1 0 100%;
+	}
 }
 
 .drive-view-toggle {
@@ -1341,6 +1423,58 @@ async function download(file: DriveEntry) {
 
 	&:focus-visible {
 		@include focus-ring;
+	}
+}
+
+@media (width <= 480px), (pointer: coarse) {
+	.drive-browser:not(.is-picker) {
+		--drive-field-height: 2.625rem;
+
+		.drive-view-option {
+			inline-size: 2.5rem;
+			block-size: 2.5rem;
+		}
+
+		.drive-view-toggle {
+			border-radius: var(--radius-control);
+		}
+
+		.drive-heading :deep(.button), .drive-category select, .drive-search input {
+			min-block-size: var(--drive-field-height);
+		}
+
+		.drive-category {
+			flex-basis: 8rem;
+			max-inline-size: none;
+		}
+
+		.drive-status {
+			gap: var(--space-2);
+		}
+	}
+}
+
+@include daylight {
+	.drive-first-use {
+		align-items: center;
+		text-align: center;
+		padding-block: clamp(1.25rem, 5vh, 3rem);
+
+		&::before {
+			content: "";
+			inline-size: clamp(7rem, 19vh, 11rem);
+			aspect-ratio: 216 / 140;
+			background: url("../../assets/daylight/folder.svg") center / contain no-repeat;
+		}
+
+		:deep(.empty-state__icon) {
+			display: none;
+		}
+
+		:deep(.empty-state__description) {
+			max-inline-size: 34ch;
+			text-wrap: balance;
+		}
 	}
 }
 

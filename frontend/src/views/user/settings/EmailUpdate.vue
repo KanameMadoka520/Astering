@@ -14,9 +14,12 @@
 			>
 				<strong>{{ $t('user.settings.currentEmail') }}</strong>
 				<p class="current-email__address">
-					{{ authStore.info?.email }}
+					{{ authStore.info?.email || t('user.settings.noCurrentEmail') }}
 				</p>
-				<p class="current-email__help">
+				<p
+					v-if="authStore.info?.email"
+					class="current-email__help"
+				>
 					{{ $t('user.settings.currentEmailHelp') }} <RouterLink :to="{name: 'user.settings.general'}">
 						{{ $t('user.settings.general.title') }}
 					</RouterLink>

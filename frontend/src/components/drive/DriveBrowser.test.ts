@@ -137,7 +137,9 @@ describe('DriveBrowser', () => {
 		sdk.driveList.mockResolvedValue({data: {files: [], total: 0, bytes: 0, categories: []}})
 		await mountBrowser()
 		await flushPromises()
-		expect(wrapper!.text()).toContain('No files here. Upload a file or change your filters.')
+		expect(wrapper!.text()).toContain('No files yet')
+		expect(wrapper!.find('.drive-access summary').text()).toContain('Your drive is private.')
+		expect(wrapper!.find('.drive-batch').isVisible()).toBe(false)
 
 		await wrapper!.find('input[type=search]').setValue('nothing')
 		await flushPromises()
