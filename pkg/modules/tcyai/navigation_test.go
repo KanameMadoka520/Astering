@@ -139,7 +139,13 @@ func TestNavigationLocalSpeechBoundary(t *testing.T) {
 
 func TestNavigationWorkerReadiness(t *testing.T) {
 	listener := navigationTestSocket(t)
-	for _, response := range []string{"ready", "other"} {
+	// The worker responds as soon as the header arrives and immediately
+	// closes its send and receive sides, including during rapid rechecks.
+	for i := range 32 {
+		response := "ready"
+		if i%2 == 1 {
+			response = "other"
+		}
 		result := make(chan bool, 1)
 		go func() { result <- localNavigationAvailable(t.Context()) }()
 		conn, err := listener.Accept()

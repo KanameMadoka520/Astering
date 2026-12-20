@@ -102,8 +102,12 @@ func navigationExchange(ctx context.Context, operation byte, data []byte) ([]byt
 	if _, err = conn.Write(header[:]); err != nil {
 		return nil, ErrNavigationUnavailable
 	}
-	if _, err = conn.Write(data); err != nil {
-		return nil, ErrNavigationUnavailable
+	// A health check ends at the header. The worker may already have sent
+	// "ready" and closed, making even a zero-length write fail with EPIPE.
+	if size > 0 {
+		if _, err = conn.Write(data); err != nil {
+			return nil, ErrNavigationUnavailable
+		}
 	}
 	if _, err = io.ReadFull(conn, header[:4]); err != nil {
 		return nil, ErrNavigationUnavailable
