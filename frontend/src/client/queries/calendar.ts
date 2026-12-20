@@ -53,7 +53,7 @@ export function calendarTasksQuery(options: CalendarTaskOptions) {
 				assertClientRequestContext(owner)
 				first ??= data
 				return data
-			}, {signal, retryPage: retryRead})
+			}, {signal, retryPage: retryRead, batchSize: 2})
 			signal.throwIfAborted()
 			return {
 				...first!,

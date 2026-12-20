@@ -2,7 +2,6 @@
 	<div
 		ref="dropdown"
 		class="dropdown"
-		@pointerenter="initialMount = true"
 		@keydown="onKeydown"
 	>
 		<slot
@@ -26,8 +25,7 @@
 
 		<CustomTransition name="fade">
 			<div
-				v-if="initialMount || open"
-				v-show="open"
+				v-if="open"
 				ref="dropdownMenu"
 				class="dropdown-menu"
 				:style="dropdownMenuStyle"
@@ -41,7 +39,7 @@
 </template>
 
 <script setup lang="ts">
-import {ref, nextTick, watch, computed, onBeforeUnmount, type PropType} from 'vue'
+import {ref, nextTick, watch, computed, onMounted, type PropType} from 'vue'
 import {onClickOutside} from '@vueuse/core'
 import {computePosition, autoPlacement, offset, shift, size, autoUpdate} from '@floating-ui/dom'
 import type {IconProp} from '@fortawesome/fontawesome-svg-core'
@@ -49,9 +47,10 @@ import type {IconProp} from '@fortawesome/fontawesome-svg-core'
 import CustomTransition from '@/components/misc/CustomTransition.vue'
 import BaseButton from '@/components/base/BaseButton.vue'
 
-defineProps({
+const props = defineProps({
 	triggerIcon: {type: [String, Array, Object] as PropType<IconProp>, default: 'ellipsis-h'},
 	triggerLabel: {type: String, default: undefined},
+	openOnMount: Boolean,
 })
 
 const emit = defineEmits<{
@@ -69,10 +68,8 @@ defineSlots<{
 	'default': (props: {close: () => void}) => void
 }>()
 
-const initialMount = ref(false)
 const open = ref(false)
 const positioned = ref(false)
-let stopPositioning: (() => void) | undefined
 
 const dropdown = ref<HTMLElement>()
 const dropdownMenu = ref<HTMLElement>()
@@ -93,12 +90,12 @@ function fixedNavbarBottom(trigger: HTMLElement): number {
 }
 
 async function updatePosition() {
-	if (!dropdown.value || !dropdownMenu.value) {
+	await nextTick()
+	if (!open.value || !dropdown.value || !dropdownMenu.value) {
 		return
 	}
 
-	await nextTick()
-
+	const menu = dropdownMenu.value
 	const padding = {top: fixedNavbarBottom(dropdown.value) + 8, right: 8, bottom: 8, left: 8}
 
 	const {x, y} = await computePosition(dropdown.value, dropdownMenu.value, {
@@ -121,7 +118,7 @@ async function updatePosition() {
 		],
 	})
 
-	if (!open.value) return
+	if (!open.value || dropdownMenu.value !== menu) return
 	dropdownPosition.value = {x, y}
 	positioned.value = true
 }
@@ -161,27 +158,31 @@ function focusTrigger() {
 	}
 }
 
-watch(open, async isOpen => {
-	stopPositioning?.()
-	stopPositioning = undefined
-	positioned.value = false
-	if (!isOpen) return
-	await nextTick()
-	if (open.value && dropdown.value && dropdownMenu.value) stopPositioning = autoUpdate(dropdown.value, dropdownMenu.value, updatePosition)
+onMounted(() => {
+	if (!props.openOnMount) return
+	focusTrigger()
+	open.value = true
 })
-onBeforeUnmount(() => stopPositioning?.())
+
+// Only an open menu needs document-level listeners and position tracking.
+watch(open, (isOpen, _, onCleanup) => {
+	positioned.value = false
+	if (!isOpen || !dropdown.value || !dropdownMenu.value) return
+	const stopOutside = onClickOutside(dropdown, event => {
+		if (!open.value) return
+		close()
+		emit('close', event)
+	})
+	const stopPositioning = autoUpdate(dropdown.value, dropdownMenu.value, updatePosition)
+	onCleanup(() => {
+		stopOutside()
+		stopPositioning()
+	})
+}, {flush: 'post'})
 // Post flush: the menu stays visibility:hidden, and so unfocusable, until the DOM has the new style.
 watch(positioned, isPositioned => {
 	if (isPositioned) emit('shown')
 }, {flush: 'post'})
-
-onClickOutside(dropdown, (e) => {
-	if (!open.value) {
-		return
-	}
-	close()
-	emit('close', e)
-})
 
 defineExpose({
 	// For menus whose items open a page or a dialog. Returning focus to the menu button means a dialog opened from

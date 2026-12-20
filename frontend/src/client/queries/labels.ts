@@ -8,7 +8,8 @@ import {
 	labelsUpdate,
 } from '@/client/generated'
 import type {Label, LabelWritable} from '@/client/generated'
-import {queryClient} from '@/client/queryClient'
+import {queryClient, retryRead} from '@/client/queryClient'
+import {assertClientRequestContext, captureClientRequestContext} from '@/client/requestContext'
 import {fetchAllPages} from './fetchAllPages'
 import {colorFromHex} from '@/helpers/color/colorFromHex'
 import {i18n} from '@/i18n'
@@ -33,8 +34,14 @@ export function createLabelDraft(label: Partial<LabelWritable> = {}): LabelDraft
 	}
 }
 
-function fetchAllLabels(): Promise<Label[]> {
-	return fetchAllPages(async page => (await labelsList({query: {page}})).data)
+async function fetchAllLabels(signal: AbortSignal): Promise<Label[]> {
+	const owner = captureClientRequestContext()
+	const labels = await fetchAllPages(async page => {
+		assertClientRequestContext(owner)
+		return (await labelsList({query: {page}, signal})).data
+	}, {signal, retryPage: retryRead, batchSize: 2})
+	assertClientRequestContext(owner)
+	return labels
 }
 
 export function sortLabelsAlphabetically(labels: Label[], locale = i18n.global.locale.value): Label[] {
@@ -48,7 +55,8 @@ export function sortLabelsAlphabetically(labels: Label[], locale = i18n.global.l
 export function labelsQuery() {
 	return queryOptions({
 		queryKey: labelKeys.all,
-		queryFn: fetchAllLabels,
+		queryFn: ({signal}) => fetchAllLabels(signal),
+		retry: false,
 		select: sortLabelsAlphabetically,
 		staleTime: 5 * 60 * 1000,
 	})

@@ -11,7 +11,12 @@ const destinations: {name: Destination, path: string}[] = [
 async function followSidebar(page: Page, path: string, width: number) {
 	const sidebar = page.locator('#app-sidebar')
 	if (width <= 768) {
-		await page.locator('.menu-show-button').click()
+		if (new URL(page.url()).pathname === '/ai') {
+			await page.locator('[data-mobile-history-toggle]').click()
+			await page.locator('[data-mobile-site-menu]').click()
+		} else {
+			await page.locator('.menu-show-button').click()
+		}
 		await expect(sidebar).toHaveClass(/\bis-active\b/)
 	}
 	await sidebar.locator(`.top-menu a[href="${path}"]`).click()

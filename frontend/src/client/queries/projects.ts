@@ -14,7 +14,8 @@ import type {
 	ProjectView,
 	ProjectWritable,
 } from '@/client/generated'
-import {queryClient} from '@/client/queryClient'
+import {queryClient, retryRead} from '@/client/queryClient'
+import {assertClientRequestContext, captureClientRequestContext} from '@/client/requestContext'
 import {PERMISSIONS} from '@/constants/permissions'
 import {colorFromHex} from '@/helpers/color/colorFromHex'
 import {removeProjectFromHistory} from '@/modules/projectHistory'
@@ -155,8 +156,10 @@ function partitionProjects(projects: Project[]): ProjectListResult {
 }
 
 async function fetchAllProjects(signal?: AbortSignal): Promise<ProjectListResult> {
+	const owner = captureClientRequestContext()
 	const projects = await fetchAllPages(async page => {
 		signal?.throwIfAborted()
+		assertClientRequestContext(owner)
 		const {data} = await projectsList({
 			query: {is_archived: true, expand: 'permissions', page},
 			signal,
@@ -165,7 +168,8 @@ async function fetchAllProjects(signal?: AbortSignal): Promise<ProjectListResult
 		// another page or normalize its response after the consumer has left.
 		signal?.throwIfAborted()
 		return data
-	})
+	}, {signal, retryPage: retryRead, batchSize: 3})
+	assertClientRequestContext(owner)
 	return partitionProjects(projects)
 }
 
@@ -173,6 +177,7 @@ export function projectsQuery() {
 	return queryOptions({
 		queryKey: projectKeys.list(),
 		queryFn: ({signal}) => fetchAllProjects(signal),
+		retry: false,
 		staleTime: 5 * 60 * 1000,
 	})
 }

@@ -1540,6 +1540,9 @@
   "navigation": {
     "overview": "Overview",
     "projectsLoadError": "Your projects couldn't be loaded.",
+    "filterProjects": "Find a project or subproject",
+    "closeFilter": "Clear and close project search",
+    "noMatchingProjects": "No matching projects",
     "upcoming": "Upcoming",
     "settings": "Settings",
     "imprint": "Imprint",

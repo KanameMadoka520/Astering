@@ -82,6 +82,8 @@ export const useBaseStore = defineStore('base', () => {
 	watch(() => authStore.identityKey, () => {
 		setCurrentProject(null)
 		setHasTasks(false)
+		setQuickActionsActive(false)
+		setKeyboardShortcutsActive(false)
 	}, {flush: 'sync'})
 
 	function setLogoVisible(visible: boolean) {

@@ -65,16 +65,22 @@
 				<span class="is-sr-only">{{ project.is_favorite ? $t('project.unfavorite') : $t('project.favorite') }}</span>
 				<Icon :icon="project.is_favorite ? 'star' : ['far', 'star']" />
 			</BaseButton>
-			<ProjectSettingsDropdown
-				v-if="typeof project.max_permission === 'number' && (project.id > 0 || project.max_permission > PERMISSIONS.READ) && project.id !== -1"
-				class="menu-list-dropdown"
-				:project="project"
-			>
-				<template #trigger="{toggleOpen, open}">
+			<template v-if="typeof project.max_permission === 'number' && (project.id > 0 || project.max_permission > PERMISSIONS.READ) && project.id !== -1">
+				<ProjectSettingsDropdown
+					v-if="settingsMounted"
+					class="menu-list-dropdown"
+					:project="project"
+					trigger-class="menu-list-dropdown-trigger"
+					open-on-mount
+				/>
+				<span
+					v-else
+					class="menu-list-dropdown"
+				>
 					<BaseButton
 						class="menu-list-dropdown-trigger"
-						:aria-expanded="open"
-						@click="toggleOpen"
+						aria-expanded="false"
+						@click="settingsMounted = true"
 					>
 						<span class="is-sr-only">{{ $t('project.openSettingsMenu') }}</span>
 						<Icon
@@ -82,11 +88,11 @@
 							class="icon"
 						/>
 					</BaseButton>
-				</template>
-			</ProjectSettingsDropdown>
+				</span>
+			</template>
 		</div>
 		<ProjectsNavigation
-			v-if="childProjectsOpen && canCollapse"
+			v-if="canCollapse && childProjectsOpen && (childProjects.length || isDraggingProject)"
 			:model-value="childProjects"
 			:can-edit-order="true"
 			:can-collapse="canCollapse"
@@ -95,12 +101,13 @@
 </template>
 
 <script setup lang="ts">
-import {computed} from 'vue'
-import {useProjects} from '@/composables/useProjects'
+import {computed, ref} from 'vue'
+import {useSidebarProjects} from '@/composables/useSidebarProjects'
+import {useProjectDragState} from '@/composables/useProjectDragState'
+import {useVisibleProjectRows} from '@/composables/useProgressiveProjects'
 import {useBaseStore} from '@/stores/base'
 import {useTaskDragState} from '@/composables/useTaskDragState'
 import {useDelayedLoading} from '@/composables/useDelayedLoading'
-import {useStorage} from '@vueuse/core'
 
 import type {ProjectResponse} from '@/client/queries/projects'
 
@@ -113,9 +120,7 @@ import {PERMISSIONS} from '@/constants/permissions'
 import {
 	getSavedFilterIdFromProjectId,
 	isSavedFilterProject,
-	usePatchProjectFavoriteMutation,
 } from '@/client/queries/projects'
-import {usePatchSavedFilterFavoriteMutation} from '@/client/queries/savedFilters'
 
 const props = defineProps<{
 	project: ProjectResponse,
@@ -141,18 +146,15 @@ const isDropTarget = computed(() => {
 		&& props.project.max_permission > PERMISSIONS.READ
 })
 
-const projectList = useProjects()
-const projectFavoriteMutation = usePatchProjectFavoriteMutation()
-const savedFilterFavoriteMutation = usePatchSavedFilterFavoriteMutation()
+const {projectList, projectFavoriteMutation, savedFilterFavoriteMutation, childProjectsOpenState} = useSidebarProjects()
+const settingsMounted = ref(false)
+// A leaf needs an empty Sortable drop target only while moving another project.
+const {isDraggingProject} = useProjectDragState()
 const baseStore = useBaseStore()
 // Every view of the current project highlights its row, not only the exact project route. The id is enough: loading
 // the current project in every row would add two queries per row and wait for them.
 const isCurrent = computed(() => baseStore.currentProjectId === props.project.id)
 
-// Persist open state across browser reloads. Using a separate ref for the state 
-// allows us to use only one entry in local storage instead of one for every project id.
-type OpenState = { [key: number]: boolean }
-const childProjectsOpenState = useStorage<OpenState>('navigation-child-projects-open', {})
 const childProjectsOpen = computed({
 	get() {
 		return childProjectsOpenState.value[props.project.id] ?? true
@@ -162,10 +164,10 @@ const childProjectsOpen = computed({
 	},
 })
 
-const childProjects = computed(() => {
-	return projectList.getChildProjects(props.project.id)
-		.filter(p => !p.is_archived)
-})
+const visibleRows = useVisibleProjectRows()
+const childProjects = computed(() => props.canCollapse
+	? visibleRows(projectList.getChildProjects(props.project.id).filter(p => !p.is_archived))
+	: [])
 
 const canToggleFavorite = computed(() => {
 	// Allow favorite toggle for:

@@ -9,7 +9,7 @@
 				v-bind="triggerProps"
 			>
 				<BaseButton
-					class="dropdown-trigger"
+					:class="triggerClass"
 					:aria-expanded="triggerProps.open"
 					@click="triggerProps.toggleOpen"
 				>
@@ -171,8 +171,10 @@ import {useRoute} from 'vue-router'
 const props = withDefaults(defineProps<{
 	project: Project & Required<Pick<Project, 'id'>>
 	forceAllActions?: boolean
+	triggerClass?: string
 }>(), {
 	forceAllActions: false,
+	triggerClass: 'dropdown-trigger',
 })
 defineOptions({inheritAttrs: false})
 import Modal from '@/components/misc/Modal.vue'

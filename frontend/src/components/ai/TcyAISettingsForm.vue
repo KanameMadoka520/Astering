@@ -90,7 +90,8 @@ function confirmLeave(to: RouteLocationNormalized) {
 	return false
 }
 onBeforeRouteLeave(confirmLeave)
-onBeforeRouteUpdate(confirmLeave)
+// Tabs share the same mounted draft. An in-page tab change never discards edits.
+onBeforeRouteUpdate((to, from) => to.path === from.path || confirmLeave(to))
 async function discardAndLeave() {
 	const target = leaveTarget.value
 	if (target === null) return
@@ -107,10 +108,19 @@ useEventListener(window, 'beforeunload', (event: BeforeUnloadEvent) => {
 	event.returnValue = ''
 })
 const saveError = ref('')
-const activeTab = ref<Tab>(route.query.tab === 'mcp' ? 'mcp' : 'chat')
+function settingsTab(value: unknown): Tab {
+	return value === 'mcp' || value === 'roles' || value === 'transcription' ? value : 'chat'
+}
+const activeTab = ref<Tab>(settingsTab(route.query.tab))
 const mcpVisited = ref(route.query.tab === 'mcp')
 watch(activeTab, tab => { if (tab === 'mcp') mcpVisited.value = true })
-watch(() => route.query.tab, tab => { if (tab === 'mcp') activeTab.value = 'mcp' })
+watch(() => route.query.tab, tab => { activeTab.value = settingsTab(tab) })
+function selectSettingsTab(tab: Tab) {
+	activeTab.value = tab
+	if (route.name === 'user.settings.ai') {
+		void router.replace({query: {...route.query, tab}})
+	}
+}
 useEventListener(window, 'vikunja:ai-settings-tab', (event: Event) => {
 	const tab = (event as CustomEvent).detail
 	if (['chat', 'transcription', 'roles', 'mcp'].includes(tab)) activeTab.value = tab
@@ -800,10 +810,11 @@ function connectionStatus(c: AIConnection): {tone: Tone, icon: IconProp, text: s
 <template>
 	<div class="tcy-settings">
 		<SegmentedControl
-			v-model="activeTab"
+			:model-value="activeTab"
 			class="model-tabs"
 			:options="tabOptions"
 			:label="t('modelSettings.tabs')"
+			@update:modelValue="selectSettingsTab"
 		/>
 		<section
 			v-if="activeTab === 'transcription'"

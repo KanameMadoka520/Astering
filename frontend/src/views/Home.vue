@@ -159,10 +159,14 @@ const todayIso = computed(() => new Intl.DateTimeFormat('en-CA', {
 const tasksLoaded = ref(false)
 
 const storedView = useStorage<string>('workspaceTaskView', 'current')
+// A direct link can open Today or Overdue without changing the user's normal landing view.
 const taskView = computed<WorkspaceTaskView>({
-	get: () => parseWorkspaceTaskView(storedView.value),
+	get: () => parseWorkspaceTaskView(route.query.view ?? storedView.value),
 	set: value => {
 		storedView.value = value
+		if (route.query.view !== undefined) {
+			void router.replace({query: {...route.query, view: value}})
+		}
 	},
 })
 

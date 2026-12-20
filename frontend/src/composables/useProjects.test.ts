@@ -110,6 +110,17 @@ describe('useProjects', () => {
 		expect(projectList.getEffectiveParentProjectId(projects[1], 0)).toBe(0)
 	})
 
+	it('keeps the shared child index independent of callers and stops at cyclic parents', () => {
+		const projects = [
+			normalizeProject({id: 1, title: 'One', parent_project_id: 2}),
+			normalizeProject({id: 2, title: 'Two', parent_project_id: 1}),
+		]
+		const projectList = projectListWith({projects})
+		projectList.getChildProjects(1).pop()
+		expect(projectList.getChildProjects(1).map(project => project.id)).toEqual([2])
+		expect(projectList.getAncestors(projects[0]).map(project => project.id)).toEqual([2, 1])
+	})
+
 	it('searches projects and saved filters case-insensitively', () => {
 		const projectList = projectListWith({
 			projects: [

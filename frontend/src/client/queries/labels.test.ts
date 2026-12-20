@@ -52,7 +52,7 @@ describe('labels query', () => {
 		const result = await queryClient.fetchQuery(labelsQuery())
 
 		expect(result).toEqual(labels)
-		expect(sdk.labelsList).toHaveBeenCalledExactlyOnceWith({query: {page: 1}})
+		expect(sdk.labelsList).toHaveBeenCalledExactlyOnceWith({query: {page: 1}, signal: expect.any(AbortSignal)})
 	})
 
 	it('sorts labels by title without changing the cached array', () => {

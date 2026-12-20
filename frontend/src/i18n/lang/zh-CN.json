@@ -1517,6 +1517,9 @@
   "navigation": {
 		"overview": "概览",
 		"projectsLoadError": "无法加载你的项目。",
+		"filterProjects": "查找项目或子项目",
+		"closeFilter": "清空并关闭项目搜索",
+		"noMatchingProjects": "没有找到匹配的项目",
 		"upcoming": "近期",
 		"settings": "设置",
 		"imprint": "版权信息",

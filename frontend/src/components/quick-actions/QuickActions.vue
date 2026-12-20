@@ -781,6 +781,7 @@ watch(active, isActive => {
 	}
 })
 onBeforeUnmount(() => {
+	if (focusRafId !== null) cancelAnimationFrame(focusRafId)
 	if (announceTimeout !== null) {
 		clearTimeout(announceTimeout)
 	}

@@ -45,7 +45,7 @@
 </template>
 
 <script lang="ts" setup>
-import {computed, watch, onBeforeUnmount} from 'vue'
+import {computed, defineAsyncComponent, watch, onBeforeUnmount} from 'vue'
 import {clearUploads} from '@/helpers/uploadTransport'
 import UploadCenter from '@/components/misc/UploadCenter.vue'
 import ChunkLoadRecovery from '@/components/misc/ChunkLoadRecovery.vue'
@@ -57,7 +57,6 @@ import isTouchDevice from 'is-touch-device'
 
 import Notification from '@/components/misc/Notification.vue'
 import UpdateNotification from '@/components/home/UpdateNotification.vue'
-import KeyboardShortcuts from '@/components/misc/keyboard-shortcuts/index.vue'
 
 import AppHeader from '@/components/home/AppHeader.vue'
 import ContentAuth from '@/components/home/ContentAuth.vue'
@@ -73,7 +72,6 @@ import {useBaseStore} from '@/stores/base'
 import {useColorScheme} from '@/composables/useColorScheme'
 import {useTimeTrackingFavicon} from '@/composables/useTimeTrackingFavicon'
 import {useBodyClass} from '@/composables/useBodyClass'
-import QuickAddOverlay from '@/components/quick-actions/QuickAddOverlay.vue'
 import DemoMode from '@/components/home/DemoMode.vue'
 import {AUTH_ROUTE_NAMES} from '@/constants/authRouteNames'
 import {AUTH_TYPES} from '@/constants/auth'
@@ -86,6 +84,8 @@ import {onNativeAndroidEvent} from '@/helpers/nativeAndroid'
 import {nativeNotificationAction, OPEN_NOTIFICATION_INBOX} from '@/helpers/nativeNotificationTarget'
 
 const COLOR_SCHEME_CACHE_KEY = 'vikunja-color-scheme'
+const KeyboardShortcuts = defineAsyncComponent(() => import('@/components/misc/keyboard-shortcuts/index.vue'))
+const QuickAddOverlay = defineAsyncComponent(() => import('@/components/quick-actions/QuickAddOverlay.vue'))
 
 const authStore = useAuthStore()
 const baseStore = useBaseStore()

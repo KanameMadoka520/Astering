@@ -34,4 +34,30 @@ describe('fetchAllPages', () => {
 		expect(read).toHaveBeenCalledOnce()
 	})
 
+	it('bounds parallel reads, keeping server order even when the middle page arrives late', async () => {
+		let resolve!: (value: {items: number[], total_pages: number}) => void
+		const delayed = new Promise<{items: number[], total_pages: number}>(done => {resolve = done})
+		const read = vi.fn(async (page: number) => page === 2 ? delayed : {items: [page], total_pages: 5})
+		const pending = fetchAllPages(read, {batchSize: 2})
+		await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(3))
+		resolve({items: [2], total_pages: 5})
+		await expect(pending).resolves.toEqual([1, 2, 3, 4, 5])
+	})
+
+	it('does not request the next batch after an error or cancellation', async () => {
+		const read = vi.fn(async (page: number) => {
+			if (page === 2) throw new Error('failed')
+			return {items: [page], total_pages: 6}
+		})
+		await expect(fetchAllPages(read, {batchSize: 2})).rejects.toThrow('failed')
+		expect(read.mock.calls).toEqual([[1], [2], [3]])
+		const controller = new AbortController()
+		const cancel = vi.fn(async (page: number) => {
+			if (page === 3) controller.abort()
+			return {items: [page], total_pages: 6}
+		})
+		await expect(fetchAllPages(cancel, {signal: controller.signal, batchSize: 3})).rejects.toMatchObject({name: 'AbortError'})
+		expect(cancel.mock.calls).toEqual([[1], [2], [3]])
+	})
+
 })

@@ -14,19 +14,19 @@ function sortByPosition(projects: ProjectResponse[]): ProjectResponse[] {
 	return [...projects].sort((a, b) => a.position - b.position)
 }
 
-function isOrphaned(projects: readonly ProjectResponse[], project: ProjectResponse): boolean {
-	return project.parent_project_id !== 0 && !projects.some(parent => parent.id === project.parent_project_id)
+function isOrphaned(projects: Record<number, ProjectResponse>, project: ProjectResponse): boolean {
+	return project.parent_project_id !== 0 && !projects[project.parent_project_id]
 }
 
-function getAncestors(projects: readonly ProjectResponse[], project: ProjectResponse | undefined): ProjectResponse[] {
-	if (!project) {
-		return []
+function getAncestors(projects: Record<number, ProjectResponse>, project: ProjectResponse | undefined): ProjectResponse[] {
+	const path: ProjectResponse[] = []
+	const seen = new Set<number>()
+	while (project && !seen.has(project.id)) {
+		path.push(project)
+		seen.add(project.id)
+		project = projects[project.parent_project_id]
 	}
-	if (project.parent_project_id === 0) {
-		return [project]
-	}
-	const parent = projects.find(candidate => candidate.id === project.parent_project_id)
-	return [...getAncestors(projects, parent), project]
+	return path.reverse()
 }
 
 function search(projects: readonly ProjectResponse[], value: string, includeArchived: boolean): ProjectResponse[] {
@@ -56,8 +56,19 @@ const useSharedProjects = createSharedComposable(() => {
 	const projects = computed(() => Object.fromEntries(
 		projectsArray.value.map(project => [project.id, project]),
 	))
+	// One pass per list change, instead of scanning the entire project tree for every row.
+	const children = computed(() => {
+		const byParent = new Map<number, ProjectResponse[]>()
+		for (const project of realProjects.value) {
+			const siblings = byParent.get(project.parent_project_id)
+			if (siblings) siblings.push(project)
+			else byParent.set(project.parent_project_id, [project])
+		}
+		for (const siblings of byParent.values()) siblings.sort((a, b) => a.position - b.position)
+		return byParent
+	})
 	const rootProjects = computed(() => sortByPosition(realProjects.value.filter(project =>
-		!project.is_archived && (project.parent_project_id === 0 || isOrphaned(realProjects.value, project)),
+		!project.is_archived && (project.parent_project_id === 0 || isOrphaned(projects.value, project)),
 	)))
 	const favoriteProjects = computed(() => [
 		...(favoriteProject.value ? [favoriteProject.value] : []),
@@ -75,6 +86,7 @@ const useSharedProjects = createSharedComposable(() => {
 		savedFilterProjects,
 		projectsArray,
 		projects,
+		children,
 		rootProjects,
 		favoriteProjects,
 		hasProjects,
@@ -90,6 +102,7 @@ export function useProjects() {
 		savedFilterProjects,
 		projectsArray,
 		projects,
+		children,
 		rootProjects,
 		favoriteProjects,
 		hasProjects,
@@ -108,11 +121,10 @@ export function useProjects() {
 		isLoading: query.isPending,
 		isError: query.isError,
 		refetch: () => query.refetch(),
-		getChildProjects: (id: number) =>
-			sortByPosition(realProjects.value.filter(project => project.parent_project_id === id)),
-		getAncestors: (project: ProjectResponse) => getAncestors(realProjects.value, project),
+		getChildProjects: (id: number) => children.value.get(id)?.slice() ?? [],
+		getAncestors: (project: ProjectResponse) => getAncestors(projects.value, project),
 		getEffectiveParentProjectId: (project: ProjectResponse, parentProjectIdFromDom: number) =>
-			parentProjectIdFromDom === 0 && isOrphaned(realProjects.value, project)
+			parentProjectIdFromDom === 0 && isOrphaned(projects.value, project)
 				? project.parent_project_id
 				: parentProjectIdFromDom,
 		findProjectByExactname: (title: string) => findProjectByExactTitle(realProjects.value, title),

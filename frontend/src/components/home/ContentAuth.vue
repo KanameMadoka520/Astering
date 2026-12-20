@@ -47,7 +47,7 @@
 				:style="{'--sidebar-width': sidebarWidthStyle}"
 				:inert="drawerOpen"
 			>
-				<QuickActions />
+				<QuickActions v-if="baseStore.quickActionsActive" />
 				<AddToHomeScreen v-if="route.name !== 'tcy-ai'" />
 
 				<RouterView
@@ -87,14 +87,13 @@
 
 <script lang="ts" setup>
 import AddToHomeScreen from './AddToHomeScreen.vue'
-import {watch, computed, nextTick, onBeforeUnmount} from 'vue'
+import {watch, computed, defineAsyncComponent, nextTick, onBeforeUnmount} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 
 import {SHORTCUTS} from '@/constants/shortcuts'
 import Navigation from '@/components/home/Navigation.vue'
 import GuidedTour from '@/components/home/GuidedTour.vue'
 import FloatingArona from '@/components/ai/FloatingArona.vue'
-import QuickActions from '@/components/quick-actions/QuickActions.vue'
 import CustomTransition from '@/components/misc/CustomTransition.vue'
 
 import {useBaseStore} from '@/stores/base'
@@ -122,6 +121,7 @@ const {style: viewportStyle} = useVisualViewport()
 
 const {routeWithModal, currentModal, closeModal} = useRouteWithModal()
 
+const QuickActions = defineAsyncComponent(() => import('@/components/quick-actions/QuickActions.vue'))
 const baseStore = useBaseStore()
 const background = computed(() => baseStore.background)
 const blurHash = computed(() => baseStore.blurHash)

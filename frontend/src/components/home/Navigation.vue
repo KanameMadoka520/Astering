@@ -205,7 +205,7 @@
 				:message="t('navigation.projectsLoadError')"
 				:retry="() => projectList.refetch()"
 			/>
-			<template v-else>
+			<template v-else-if="mountProjects">
 				<nav
 					v-if="favoriteProjects.length"
 					class="menu project-menu"
@@ -245,17 +245,52 @@
 				<nav
 					class="menu project-menu"
 					aria-labelledby="nav-group-projects"
+					@pointerdown.capture="finish"
+					@keydown.capture="finish"
 				>
-					<p
-						id="nav-group-projects"
-						class="nav-group-label"
+					<div class="project-group-heading">
+						<p
+							id="nav-group-projects"
+							class="nav-group-label"
+						>
+							{{ t('project.projects') }}
+						</p>
+						<BaseButton
+							v-if="projectList.projectsArray.length > 12 || filtering"
+							ref="filterToggle"
+							class="filter-toggle"
+							:aria-expanded="filtering"
+							:aria-label="t(filtering ? 'navigation.closeFilter' : 'navigation.filterProjects')"
+							@click="toggleFilter"
+						>
+							<Icon :icon="filtering ? 'times' : 'search'" />
+						</BaseButton>
+					</div>
+					<div
+						v-if="filtering"
+						class="project-filter"
 					>
-						{{ t('project.projects') }}
-					</p>
+						<input
+							ref="filterInput"
+							v-model="filter"
+							type="search"
+							:placeholder="t('navigation.filterProjects')"
+							:aria-label="t('navigation.filterProjects')"
+							autocomplete="off"
+							@keydown.esc.stop.prevent="toggleFilter"
+						>
+						<p
+							v-if="!projects.length"
+							role="status"
+						>
+							{{ t('navigation.noMatchingProjects') }}
+						</p>
+					</div>
 					<ProjectsNavigation
+						:key="filterActive ? 'matches' : 'tree'"
 						:model-value="projects"
-						:can-edit-order="true"
-						:can-collapse="true"
+						:can-edit-order="!filterActive"
+						:can-collapse="!filterActive"
 					/>
 				</nav>
 			</template>
@@ -311,6 +346,9 @@ import LoadError from '@/components/misc/state/LoadError.vue'
 
 import {useBaseStore} from '@/stores/base'
 import {useProjects} from '@/composables/useProjects'
+import {getProjectTitle} from '@/helpers/getProjectTitle'
+import {useAuthStore} from '@/stores/auth'
+import {provideProgressiveProjects} from '@/composables/useProgressiveProjects'
 import {useConfigStore} from '@/stores/config'
 import {PRO_FEATURE} from '@/constants/proFeatures'
 import ProjectsNavigation from '@/components/home/ProjectsNavigation.vue'
@@ -337,6 +375,12 @@ const {
 
 const sidebar = ref<HTMLElement>()
 const drawerOpen = computed(() => isMobile.value && baseStore.menuActive)
+// Keep keyboard shortcuts mounted. A closed phone drawer doesn't need the entire
+// project tree on startup, but once opened it keeps its scroll and nested menus.
+const mountProjects = ref(baseStore.menuActive)
+watch(() => baseStore.menuActive, active => {
+	if (active) mountProjects.value = true
+})
 const mobileAssistant = computed(() => isMobile.value && route.name === 'tcy-ai')
 
 function focusMenuButton() {
@@ -373,7 +417,33 @@ useEventListener(document, 'keydown', (event: KeyboardEvent) => {
 	closeDrawer()
 })
 
-const projects = computed(() => projectList.notArchivedRootProjects)
+const {rows, finish} = provideProgressiveProjects(projectList, () => mountProjects.value)
+const filter = ref('')
+const filtering = ref(false)
+const filterInput = ref<HTMLInputElement>()
+const filterToggle = ref<InstanceType<typeof BaseButton>>()
+const filterActive = computed(() => Boolean(filter.value.trim()))
+const auth = useAuthStore()
+watch(() => auth.identityKey, () => {
+	filter.value = ''
+	filtering.value = false
+})
+function toggleFilter() {
+	filtering.value = !filtering.value
+	filter.value = ''
+	void nextTick(() => (filtering.value ? filterInput : filterToggle).value?.focus())
+}
+const projects = computed(() => {
+	if (!filterActive.value) return rows(projectList.notArchivedRootProjects)
+	const text = filter.value.trim().normalize('NFKC').toLowerCase()
+	// Match nested projects even under a collapsed parent. A flat result list
+	// has no stable drag position, so it cannot change the tree by accident.
+	return projectList.projectsArray.filter(project =>
+		project.id > 0 && !project.is_archived &&
+		[getProjectTitle(project), project.title, project.identifier].some(value =>
+			value?.normalize('NFKC').toLowerCase().includes(text)),
+	)
+})
 const favoriteProjects = computed(() => projectList.favoriteProjects)
 const savedFilterProjects = computed(() => projectList.savedFilterProjects)
 </script>
@@ -548,6 +618,49 @@ const savedFilterProjects = computed(() => projectList.savedFilterProjects)
 	font-size: var(--text-xs);
 	font-weight: var(--weight-semibold);
 	line-height: var(--leading-tight);
+}
+
+.project-group-heading {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	margin: var(--space-3) var(--space-2) var(--space-1) 0;
+
+	.nav-group-label {
+		margin-block: 0;
+	}
+}
+
+.filter-toggle {
+	display: grid;
+	place-items: center;
+	inline-size: var(--nav-row-height);
+	block-size: var(--nav-row-height);
+	border-radius: var(--radius-sm);
+	color: var(--text-tertiary);
+	font-size: var(--text-sm);
+
+	&:hover, &[aria-expanded="true"] {
+		background: var(--surface-hover);
+		color: var(--text-primary);
+	}
+}
+
+.project-filter {
+	margin: var(--space-1) var(--space-3) var(--space-2);
+	color: var(--text-secondary);
+	font-size: var(--text-sm);
+
+	input {
+		inline-size: 100%;
+		block-size: var(--control-height);
+		padding-inline: var(--space-3);
+		border-radius: var(--radius-sm);
+		border: 1px solid var(--border-default);
+		background: var(--surface);
+		color: var(--text-primary);
+		font-size: var(--text-base);
+	}
 }
 
 .menu-footer {
