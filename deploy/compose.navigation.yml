@@ -6,7 +6,7 @@ services:
     volumes:
       - ./navigation-run:/run/astering-navigation:ro
   navigation:
-    image: ${ASTERING_NAVIGATION_IMAGE:-astering-navigation:1}
+    image: ${ASTERING_NAVIGATION_IMAGE:-astering-navigation:2}
     pull_policy: never
     restart: unless-stopped
     network_mode: none

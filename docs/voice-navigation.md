@@ -39,11 +39,11 @@
 
 当前提供 Linux amd64 的 CPU 镜像构建。使用 [X-ASR](https://github.com/Gilgamesh-J/X-ASR) 的[中英量化模型](https://huggingface.co/csukuangfj2/sherpa-onnx-x-asr-zipformer-transducer-zh-en-punct-int8-2026-06-03)和 [BGE-small-zh-v1.5](https://huggingface.co/BAAI/bge-small-zh-v1.5) 的 [ONNX 量化版](https://huggingface.co/Xenova/bge-small-zh-v1.5)。构建阶段下载模型并校验固定版本、文件大小和 SHA-256。具体来源见 [models.py](../deploy/navigation/models.py) 和 [依赖锁定文件](../deploy/navigation/requirements.lock)。模型及依赖遵循各自许可。
 
-以下假定在源码根目录运行，已有主程序 Compose 服务名为 `astering`，主程序以 UID 1000 运行。将 `STACK` 改为实际 Compose 目录。先检查组合配置，确保服务名、挂载和用户与部署一致，勿把包含密钥的配置输出复制到公开日志。
+识别组件独立版本为 **2**，兼容 Astering v2.7.1-aster.76。可以只替换识别组件，不重新启动主程序和数据库。以下假定在源码根目录运行，已有主程序 Compose 服务名为 `astering`，主程序以 UID 1000 运行。将 `STACK` 改为实际 Compose 目录。先检查组合配置，确保服务名、挂载和用户与部署一致，勿把包含密钥的配置输出复制到公开日志。
 
 ```sh
 STACK=/path/to/your/stack
-docker build --tag astering-navigation:1 deploy/navigation
+docker build --tag astering-navigation:2 deploy/navigation
 install -d -o 1000 -g 1000 -m 0700 "$STACK/navigation-run"
 cp deploy/compose.navigation.yml "$STACK/compose.navigation.yml"
 cd "$STACK"
@@ -58,7 +58,9 @@ docker compose -f compose.yml -f compose.navigation.yml exec -T navigation pytho
 docker compose -f compose.yml -f compose.navigation.yml up -d --no-deps astering
 ```
 
-识别服务以普通用户运行，文件系统只读，禁用网络、宿主特权及对外端口。共享的目录只放 Unix 套接字，不挂载数据库或用户文件。默认最多 2 个逻辑 CPU、850 MiB 内存与 48 个进程或线程。每次只处理一条请求，站内允许少量排队。每账户同一时间只有一次识别或分类请求，语音导航的两个 POST 接口合计每分钟最多 60 次。服务暂时忙时可打字继续。要停用它，先移除主程序的套接字变量和挂载并按常规切换，然后仅停止 `navigation` 服务。
+识别服务以普通用户运行，文件系统只读，禁用网络、宿主特权及对外端口。共享的目录只放 Unix 套接字，不挂载数据库或用户文件。默认最多 2 个逻辑 CPU、850 MiB 内存与 48 个进程或线程。只加载一套模型，推理串行执行。站内最多 4 个识别请求在途，另留 2 个连接供应用及 Docker 检查健康状态。健康检查无需等待录音解码，单次推理卡住超过 5 秒时仍会报告未就绪。
+
+每账户同一时间只有一次识别或分类请求，语音导航的两个 POST 接口合计每分钟最多 60 次。服务暂时忙时可打字继续。要停用它，先移除主程序的套接字变量和挂载并按常规切换，然后仅停止 `navigation` 服务。
 
 ## 排查与回归
 
@@ -71,6 +73,7 @@ docker compose -f compose.yml -f compose.navigation.yml up -d --no-deps astering
 mage generate:frontend-client
 mage check:frontend-client
 mage test:filter TestNavigation
+(cd deploy/navigation && python3 -B -m unittest -v test_worker.py)
 (cd frontend && pnpm exec vitest run src/helpers/navigation)
 mage test:e2e 'tests/e2e/misc/voice-navigation.spec.ts'
 ```
