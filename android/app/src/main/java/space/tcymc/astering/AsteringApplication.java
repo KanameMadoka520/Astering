@@ -82,11 +82,30 @@ public final class AsteringApplication extends Application {
     }
 
     void stopRecordingForSessionChange() {
+        MainActivity current = activity.get();
+        if (current != null) current.stopSpeech();
         RecordingService service = recorder;
         if (service != null) service.revoke();
         approvedRecording = null;
         recordingGeneration = "";
         lastSnapshot = new JSONObject();
+    }
+
+    // At most one visual sample pending. Never send PCM to WebView or
+    // re-serialize the transcript/recording state on every audio frame.
+    private final java.util.concurrent.atomic.AtomicBoolean meterPending = new java.util.concurrent.atomic.AtomicBoolean();
+    void updateMeter(RecordingService source, SessionFence.Ticket owner, long noteID, short[] frame) {
+        if (!meterPending.compareAndSet(false, true)) return;
+        long energy = 0;
+        for (int i = 0; i < frame.length; i += 4) energy += (long) frame[i] * frame[i];
+        double rms = Math.sqrt((double) energy / ((frame.length + 3) / 4)) / 32768.0;
+        main.post(() -> {
+            meterPending.set(false);
+            MainActivity current = activity.get();
+            if (current == null || !current.isVisible() || source != recorder || !session.current(owner)) return;
+            current.emit(object("event", "meter", "user_id", owner.owner.userID, "sid", owner.owner.sid,
+                "note_id", noteID, "rms", rms));
+        });
     }
 
     void emit(JSONObject event) {

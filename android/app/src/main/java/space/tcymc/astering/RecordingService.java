@@ -512,6 +512,7 @@ public final class RecordingService extends Service {
             filled += count;
             capturedSamples.addAndGet(count);
             if (filled != frameSamples) continue;
+            app.updateMeter(this, owner, noteID, frame);
             byte[] pcm = new byte[frameSamples * 2];
             ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(frame);
             if (!audio.offerLast(pcm)) {

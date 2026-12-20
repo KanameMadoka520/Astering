@@ -51,6 +51,7 @@ public final class MainActivity extends Activity {
     private SitePolicy fileSite;
     private WebView fileWeb;
     private AsteringApplication app;
+    private final SpeechPlayback speechPlayback = new SpeechPlayback();
     private WebView web;
     private SitePolicy webSite;
     private LinearLayout root;
@@ -406,6 +407,7 @@ public final class MainActivity extends Activity {
     }
 
     private void cancelPageRequests() {
+        stopSpeech();
         microphoneRequest = -1;
         notificationRequest = -1;
         fileRequest = -1;
@@ -588,8 +590,28 @@ public final class MainActivity extends Activity {
                 case "clientInfo":
                     reply(proxy, page, id, AsteringApplication.object("version_name", BuildConfig.VERSION_NAME,
                         "version_code", BuildConfig.VERSION_CODE, "capabilities", AsteringApplication.object("clientSettings", true,
-                            "deviceNotifications", true)), null);
+                            "deviceNotifications", true, "speechPlayback", true)), null);
                     break;
+                case "speak":
+                case "stopSpeech": {
+                    SessionFence.Ticket owner = app.session.ticket();
+                    if (owner == null || !owner.owner.sid.equals(command.optString("sid"))) {
+                        reply(proxy, page, id, null, "session_changed");
+                        break;
+                    }
+                    if ("stopSpeech".equals(command.getString("action"))) {
+                        stopSpeech();
+                        reply(proxy, page, id, AsteringApplication.object(), null);
+                        break;
+                    }
+                    if (!canSpeak(owner, page)) {
+                        reply(proxy, page, id, null, "foreground_required");
+                        break;
+                    }
+                    speechPlayback.speak(this, command.getString("text"), command.getString("language"),
+                        () -> canSpeak(owner, page), error -> reply(proxy, page, requestID, AsteringApplication.object(), error));
+                    break;
+                }
                 case "openClientSettings":
                     reply(proxy, page, id, AsteringApplication.object(), showClientSettings() ? null : "foreground_required");
                     break;
@@ -666,7 +688,16 @@ public final class MainActivity extends Activity {
         }
     }
 
+    void stopSpeech() { speechPlayback.close(); }
+
+    private boolean canSpeak(SessionFence.Ticket owner, long page) {
+        return app.session.verified(owner) && page == document && web != null && !rendererGone && trusted(web.getUrl())
+            && visible && resumed && hasWindowFocus() && clientSettingsDialog == null
+            && app.approvedRecording == null && app.recorder == null && pendingStart == null;
+    }
+
     private void requestRecording(JSONObject command, long page, JavaScriptReplyProxy proxy, String id) throws Exception {
+        stopSpeech();
         if (!visible || !resumed || !hasWindowFocus() || clientSettingsDialog != null) {
             reply(proxy, page, id, null, "foreground_required");
             return;
@@ -1059,6 +1090,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        stopSpeech();
         resumed = false;
         dismissClientSettings();
         super.onPause();
