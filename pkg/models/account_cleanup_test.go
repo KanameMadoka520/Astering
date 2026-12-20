@@ -274,6 +274,43 @@ func TestAccountCleanupRunsEveryPrivateModuleBeforeReleasingDrive(t *testing.T) 
 	assertCleanupFile(t, f, false)
 }
 
+func TestAccountWriteWaitsForBriefSQLiteLockWithoutReplayingCallback(t *testing.T) {
+	if db.Type() != schemas.SQLITE {
+		t.Skip("SQLite contention")
+	}
+	prepareAccountCleanup(t)
+	writer := db.NewSession()
+	defer writer.Close()
+	// Hold the row as a concurrent private-store writer would.
+	_, err := writer.ID(4).Cols("name").Update(&user.User{Name: "Temporary writer"})
+	require.NoError(t, err)
+	calls := 0
+	started := make(chan struct{})
+	done := make(chan error, 1)
+	callbackErr := sqlite3.Error{Code: sqlite3.ErrBusy}
+	go func() {
+		close(started)
+		done <- WithAccountWrite(4, func() error {
+			calls++
+			return callbackErr
+		})
+	}()
+	<-started
+	select {
+	case err = <-done:
+		t.Fatalf("private write finished while the account was locked: %v", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+	require.NoError(t, writer.Rollback())
+	select {
+	case err = <-done:
+		require.Equal(t, callbackErr, err)
+		require.Equal(t, 1, calls, "a callback error must never cause another write")
+	case <-time.After(5 * time.Second):
+		t.Fatal("account lock was not released")
+	}
+}
+
 func TestAccountCleanupWriteGateSerializesExternalDeletion(t *testing.T) {
 	prepareAccountCleanup(t)
 	entered, release := make(chan struct{}), make(chan struct{})

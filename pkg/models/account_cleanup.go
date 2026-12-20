@@ -26,6 +26,7 @@ import (
 	"github.com/KanameMadoka520/Astering/pkg/db"
 	"github.com/KanameMadoka520/Astering/pkg/files"
 	"github.com/KanameMadoka520/Astering/pkg/user"
+	"github.com/mattn/go-sqlite3"
 	"xorm.io/builder"
 	"xorm.io/xorm"
 	"xorm.io/xorm/schemas"
@@ -273,21 +274,37 @@ func WithAccountWrite(userID int64, write func() error) error {
 	if userID <= 0 {
 		return ErrAccountCleanupUserMissing
 	}
+	// A simultaneous conversation read can briefly hold the users table
+	// under SQLite shared cache. Its LOCKED error skips busy_timeout. Retry
+	// only the lock acquisition, never the private write or a missing user.
+	start := time.Now()
+	for delay := 5 * time.Millisecond; ; delay *= 2 {
+		retry, err := accountWriteAttempt(userID, write)
+		var contention sqlite3.Error
+		if !retry || !errors.As(err, &contention) || (contention.Code != sqlite3.ErrLocked && contention.Code != sqlite3.ErrBusy) ||
+			time.Since(start)+delay > 250*time.Millisecond {
+			return err
+		}
+		time.Sleep(delay)
+	}
+}
+
+func accountWriteAttempt(userID int64, write func() error) (retry bool, err error) {
 	s := db.NewSession()
 	defer s.Close()
 	if db.Type() == schemas.SQLITE {
 		// SQLite has no SELECT FOR UPDATE. A no-op conditional write takes its
 		// writer lock, and is rolled back when this read-only gate closes.
 		if _, err := s.Exec("UPDATE users SET id = id WHERE id = ?", userID); err != nil {
-			return err
+			return true, err
 		}
 	}
 	exists, err := routineCurrentRead(s).ID(userID).Get(&user.User{})
 	if err != nil {
-		return err
+		return db.Type() == schemas.SQLITE, err
 	}
 	if !exists {
-		return ErrAccountCleanupUserMissing
+		return false, ErrAccountCleanupUserMissing
 	}
-	return write()
+	return false, write()
 }
