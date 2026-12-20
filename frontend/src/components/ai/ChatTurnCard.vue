@@ -12,6 +12,7 @@ import TurnTimeline from './timeline/TurnTimeline.vue'
 import ToolCallRow from './timeline/ToolCallRow.vue'
 import {toolLabels} from './toolLabels'
 import {useAronaDisplayPreferences} from '@/composables/useAronaDisplayPreferences'
+import {useReplySpeech} from '@/composables/voice/replySpeech'
 import MarkdownBlock from './timeline/MarkdownBlock.vue'
 import AronaAvatar from '@/components/ai/AronaAvatar.vue'
 import ChatAttachmentCard from '@/components/ai/attachments/ChatAttachmentCard.vue'
@@ -37,6 +38,8 @@ const emit = defineEmits<{
 }>()
 const {t, n} = useI18n({useScope: 'global'})
 const {preferences} = useAronaDisplayPreferences()
+const {canRead, reading, read} = useReplySpeech(() => props.turn)
+const readLabel = computed(() => t(reading.value ? 'voiceNav.stopReading' : 'voiceNav.read'))
 const labels = computed(() => toolLabels(t))
 const copied = ref(false)
 let copiedTimer: ReturnType<typeof setTimeout> | undefined
@@ -294,6 +297,18 @@ const announcement = computed(() => {
 				>
 					<Icon :icon="copied ? 'check' : 'copy'" />
 					<span class="message-action-label">{{ copied ? t('chat.copied') : t('chat.copy') }}</span>
+				</BaseButton>
+				<BaseButton
+					v-if="answer && canRead"
+					class="message-action"
+					data-reply-aloud
+					:title="readLabel"
+					:aria-label="readLabel"
+					:aria-pressed="reading"
+					@click="read"
+				>
+					<Icon :icon="reading ? 'stop' : 'volume-high'" />
+					<span class="message-action-label">{{ readLabel }}</span>
 				</BaseButton>
 				<BaseButton
 					v-if="!running"

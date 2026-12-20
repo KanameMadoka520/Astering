@@ -22,6 +22,7 @@ const props = withDefaults(defineProps<{
 	canTidy: boolean
 	tidy: boolean
 	canCleanup: boolean
+	readReplies?: boolean
 }>(), {
 	disabled: false,
 	disabledReason: '',
@@ -34,6 +35,7 @@ const emit = defineEmits<{
 	upload: []
 	tidy: []
 	'update:tidy': [value: boolean]
+	'update:readReplies': [value: boolean]
 }>()
 const {t} = useI18n({useScope: 'global'})
 const mainButton = ref<HTMLButtonElement>()
@@ -277,6 +279,15 @@ onBeforeUnmount(() => {
 					<p v-if="!canCleanup">
 						{{ t('tcy.voice.cleanupUnavailable') }}
 					</p>
+					<label class="speech-input-menu__cleanup">
+						<input
+							type="checkbox"
+							data-auto-read
+							:checked="readReplies"
+							@change="emit('update:readReplies', ($event.target as HTMLInputElement).checked)"
+						>
+						{{ t('voiceNav.readReplies') }}
+					</label>
 					<p v-if="disabledReason">
 						{{ disabledReason }}
 					</p>

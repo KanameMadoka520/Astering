@@ -2,6 +2,7 @@ import type {Page, TestInfo} from '@playwright/test'
 import {writeFile} from 'node:fs/promises'
 import {readFileSync} from 'node:fs'
 import {test, expect} from '../../support/fixtures'
+import {deviceSpeech} from '../../support/deviceSpeech'
 import {MOBILE_CHAT_ID, mobileArona, mobileChatUrl} from '../../support/mobileArona'
 
 async function metrics(page: Page, embedded = false) {
@@ -61,6 +62,7 @@ test.describe('mobile chat layout', () => {
 	]) {
 		test(`keeps the transcript clear and the composer compact at ${scenario.width}px`, async ({authenticatedPage: page}, testInfo) => {
 			await page.setViewportSize({width: scenario.width, height: 844})
+			const spoken = await deviceSpeech(page, false)
 			await mobileArona(page, {chinese: scenario.chinese})
 			await page.goto(mobileChatUrl())
 			await expect(page.locator('.chat-markdown')).toContainText('31 December 2026')
@@ -75,7 +77,19 @@ test.describe('mobile chat layout', () => {
 			await expect(page.locator('.conversation-storage')).not.toBeVisible()
 			await expect(page.locator('.run-budget')).not.toBeVisible()
 			await expect(page.locator('.run-meta .output-speed')).toBeVisible()
-			await expect(page.locator('.message-actions .message-action')).toHaveCount(2)
+			const actions = page.locator('.message-actions .message-action')
+			await expect(actions).toHaveCount(3)
+			expect(await actions.evaluateAll(items => {
+				const boxes = items.map(i => i.getBoundingClientRect())
+				return boxes.every(b => b.width >= 44 && b.height >= 44 && b.top === boxes[0].top)
+			})).toBe(true)
+			expect(spoken).toEqual([])
+			const read = page.locator('[data-reply-aloud]')
+			await read.tap()
+			await expect(read).toHaveAttribute('aria-pressed', 'true')
+			await expect.poll(() => spoken.join(' ')).toContain('31 December 2026')
+			await read.tap()
+			await expect(read).toHaveAttribute('aria-pressed', 'false')
 			const input = page.locator('.composer textarea')
 			await input.fill('Keep this unsent mobile draft.')
 			const inputNode = await input.elementHandle()
@@ -355,6 +369,9 @@ test.describe('mobile chat layout', () => {
 		const runningLayout = await metrics(page)
 		await recordMetrics(testInfo, 'mobile-running-metrics', runningLayout)
 		expect(runningLayout.dock.height).toBeLessThanOrEqual(136)
+		await expect(page.locator('.composer .configuration-mode')).toBeVisible()
+		await expect(page.locator('.composer .speech-input-control__mic')).toBeVisible()
+		await expect(page.locator('.composer .attach-menu-trigger:disabled')).toBeHidden()
 		await page.screenshot({path: testInfo.outputPath('mobile-running-steer-320.png')})
 		expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 		await steer.click()

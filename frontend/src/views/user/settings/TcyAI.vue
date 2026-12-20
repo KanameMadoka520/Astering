@@ -4,6 +4,7 @@ import {useI18n} from 'vue-i18n'
 import {useQuery} from '@tanstack/vue-query'
 
 import {aiSettingsQuery} from '@/client/queries/tcyAi'
+import {openVoiceSettings} from '@/composables/navigation/launcher'
 import TcyAISettingsForm from '@/components/ai/TcyAISettingsForm.vue'
 import PageHeader from '@/components/misc/state/PageHeader.vue'
 import LoadError from '@/components/misc/state/LoadError.vue'
@@ -34,6 +35,14 @@ const identityKey = computed(() => authStore.session ? `${authStore.session.type
 				</SettingsScope>
 			</template>
 			<template #actions>
+				<XButton
+					variant="secondary"
+					icon="microphone"
+					data-voice-settings
+					@click="openVoiceSettings"
+				>
+					{{ t('voiceNav.preferences') }}
+				</XButton>
 				<XButton
 					variant="secondary"
 					icon="robot"

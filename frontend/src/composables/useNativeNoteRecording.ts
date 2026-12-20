@@ -28,6 +28,7 @@ export function useNativeNoteRecording(options: Options) {
 	const detail = ref('')
 	const partial = ref('')
 	const elapsed = ref(0)
+	const rms = ref(0)
 	const sentBytes = ref(0)
 	const bytesPerSecond = ref(0)
 	const bufferedSeconds = ref(0)
@@ -66,6 +67,7 @@ export function useNativeNoteRecording(options: Options) {
 		retryInSeconds.value = snapshot.retry_in_seconds ?? 0
 		recoveryWarning.value = snapshot.incomplete_audio === true
 		state.value = snapshot.state as LiveRecordingState
+		if (state.value !== 'recording') rms.value = 0
 		error.value = snapshot.error ?? ''
 		detail.value = snapshot.detail ?? ''
 		partial.value = snapshot.partial || snapshot.interrupted_partial || ''
@@ -98,6 +100,9 @@ export function useNativeNoteRecording(options: Options) {
 
 	const unsubscribe = onNativeAndroidEvent(event => {
 		if (event.event === 'recording') receive(event.snapshot)
+		if (event.event === 'meter' && state.value === 'recording' && !document.hidden &&
+			event.user_id === identity?.id && event.sid === sid && event.note_id === options.noteID() &&
+			Number.isFinite(event.rms) && event.rms >= 0 && event.rms <= 1 && current()) rms.value = event.rms
 	})
 
 	async function status() {
@@ -208,6 +213,7 @@ export function useNativeNoteRecording(options: Options) {
 		detail,
 		partial,
 		elapsed,
+		rms,
 		sentBytes,
 		bytesPerSecond,
 		bufferedSeconds,

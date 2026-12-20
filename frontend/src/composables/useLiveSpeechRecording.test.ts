@@ -189,7 +189,7 @@ describe('short live speech capture', () => {
 		setup()
 		expect(supportsLiveSpeechRecording('dashscope-asr')).toBe(true)
 		expect(supportsLiveSpeechRecording('qwen-asr-realtime')).toBe(true)
-		expect(supportsLiveSpeechRecording('openai-realtime')).toBe(false)
+		expect(supportsLiveSpeechRecording('openai-realtime')).toBe(true)
 		expect(supportsLiveSpeechRecording('openai-transcription')).toBe(false)
 		vi.stubGlobal('isSecureContext', false)
 		expect(supportsLiveSpeechRecording('dashscope-asr')).toBe(false)

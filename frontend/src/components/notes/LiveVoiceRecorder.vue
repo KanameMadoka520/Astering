@@ -10,6 +10,7 @@ import {isNativeAndroid} from '@/helpers/nativeAndroid'
 import {timezonesQuery} from '@/client/queries/account'
 import {useOfflineNoteSync} from '@/composables/useOfflineNoteSync'
 import XButton from '@/components/input/Button.vue'
+import SpeechHud from '@/components/voice/SpeechHud.vue'
 import OfflineTranscriptViewer from './OfflineTranscriptViewer.vue'
 
 const props = defineProps<{noteId: number}>()
@@ -91,8 +92,9 @@ const {
 markSpeechSession(active)
 const engine = computed(() => active.value ? actualEngine.value : selectedEngine.value)
 const browserDiagnostics = computed(() => 'diagnostics' in recorder ? recorder.diagnostics.value : undefined)
+const microphoneRMS = computed(() => 'rms' in recorder ? recorder.rms.value : browserDiagnostics.value?.rms ?? 0)
 const microphoneDB = computed(() => {
-	const rms = browserDiagnostics.value?.rms ?? 0
+	const rms = microphoneRMS.value
 	return rms > 0 ? 20 * Math.log10(rms) : null
 })
 const microphoneLevelText = computed(() => microphoneDB.value === null
@@ -193,6 +195,17 @@ watch(() => props.noteId, () => { void recorder.stop() })
 		:class="{'is-recording': active}"
 		:aria-label="t('liveNotes.title')"
 	>
+		<SpeechHud
+			v-if="active"
+			:heading="t('liveNotes.title')"
+			:status="t(`liveNotes.states.${state}`)"
+			:level="() => Math.sqrt(microphoneRMS * 9)"
+			:listening="state === 'recording'"
+			:partial="partial"
+			:elapsed="elapsed"
+			:can-stop="state !== 'stopping'"
+			@stop="toggle"
+		/>
 		<div class="live-voice__heading">
 			<span class="live-voice__title"><Icon icon="microphone" />{{ t('liveNotes.title') }}</span>
 			<span class="live-voice__privacy">{{ t('liveNotes.textOnly') }}</span>
@@ -277,7 +290,7 @@ watch(() => props.noteId, () => { void recorder.stop() })
 			class="live-voice__hint"
 		>
 			{{ t('liveNotes.noConnection') }}
-			<RouterLink to="/user/settings/ai">
+			<RouterLink :to="{name: 'user.settings.ai', query: {tab: 'transcription'}}">
 				{{ t('liveNotes.configure') }}
 			</RouterLink>
 		</div>
@@ -705,6 +718,11 @@ watch(() => props.noteId, () => { void recorder.stop() })
 	}
 	&__hint {
 		margin-block: .65rem 0;
+
+		a {
+			text-decoration: underline;
+			text-underline-offset: .17em;
+		}
 	}
 	&__connection {
 		flex: 1;

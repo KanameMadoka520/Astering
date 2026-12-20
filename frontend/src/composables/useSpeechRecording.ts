@@ -1,5 +1,6 @@
 import {onScopeDispose, ref} from 'vue'
 import {captureError, type CaptureError} from '@/helpers/audioCapture'
+import {meterStream} from '@/helpers/voiceMeter'
 
 type RecordingError = CaptureError | 'empty' | 'too-large'
 
@@ -18,6 +19,7 @@ export function useSpeechRecording<Owner>(options: {
 	const requesting = ref(false)
 	const stopping = ref(false)
 	const elapsed = ref(0)
+	const level = ref(0)
 	let disposed = false
 	let generation = 0
 	let session: {stop: (discard?: boolean) => void} | undefined
@@ -32,6 +34,7 @@ export function useSpeechRecording<Owner>(options: {
 		const attempt = ++generation
 		requesting.value = true
 		let stream: MediaStream | undefined
+		let stopMeter: (() => void) | undefined
 		try {
 			stream = await navigator.mediaDevices.getUserMedia({audio: true})
 			if (disposed || attempt !== generation || !options.isCurrent(owner)) {
@@ -60,6 +63,8 @@ export function useSpeechRecording<Owner>(options: {
 				released = true
 				clearTimer()
 				clearTimeout(deadline)
+				stopMeter?.()
+				stopMeter = undefined
 				ownedStream.getTracks().forEach(track => track.stop())
 				if (attempt === generation) {
 					recording.value = false
@@ -126,6 +131,9 @@ export function useSpeechRecording<Owner>(options: {
 			}
 			recorder.onerror = () => fail('interrupted')
 			recorder.start(1000)
+			stopMeter = meterStream(ownedStream, value => {
+				if (attempt === generation) level.value = value
+			})
 			recording.value = true
 			elapsed.value = 0
 			const startedAt = performance.now()
@@ -139,6 +147,7 @@ export function useSpeechRecording<Owner>(options: {
 				if (elapsed.value >= (options.maxSeconds ?? 180)) stop()
 			}, 1000)
 		} catch (cause) {
+			stopMeter?.()
 			stream?.getTracks().forEach(track => track.stop())
 			if (attempt === generation) {
 				session = undefined
@@ -160,6 +169,7 @@ export function useSpeechRecording<Owner>(options: {
 		requesting.value = false
 		recording.value = false
 		stopping.value = false
+		level.value = 0
 		active?.stop(true)
 	}
 
@@ -180,6 +190,7 @@ export function useSpeechRecording<Owner>(options: {
 		requesting,
 		stopping,
 		elapsed,
+		level,
 		start,
 		stop,
 		cancel,

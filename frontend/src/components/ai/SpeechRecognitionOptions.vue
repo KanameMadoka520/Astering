@@ -15,6 +15,9 @@ const capabilities = computed(() => speechModelCapabilities(props.connection, pr
 const languageHint = computed(() => props.provider.id === 'mimo' ? 'speechSettings.mimoLanguageHint'
 	: props.provider.id === 'sensevoice' ? 'speechSettings.sensevoiceLanguageHint' : 'speechSettings.languageHint')
 const workspaceRequired = computed(() => speechWorkspaceRequired(props.connection))
+const delays = ['minimal', 'low', 'medium', 'high', 'xhigh'] as const
+const tuneDelay = computed(() => props.connection.protocol === 'openai-realtime' &&
+	['gpt-live-transcribe', 'gpt-realtime-whisper'].includes(props.connection.model))
 const fields = computed(() => [
 	{
 		key: 'workspace_id',
@@ -78,6 +81,27 @@ function hotwords(event: Event) {
 				@input="update(field.key, inputValue($event))"
 			>
 			<small>{{ t(`speechSettings.${field.label}Hint`) }}</small>
+		</label>
+		<label
+			v-if="tuneDelay"
+			class="speech-field"
+		>
+			<span>{{ t('speechSettings.delay') }}</span>
+			<select
+				class="input"
+				:value="connection.speech?.delay ?? ''"
+				@change="update('delay', (inputValue($event) || undefined) as SpeechOptions['delay'])"
+			>
+				<option value="">{{ t('speechSettings.delayDefault') }}</option>
+				<option
+					v-for="delay in delays"
+					:key="delay"
+					:value="delay"
+				>
+					{{ t('speechSettings.delays.' + delay) }}
+				</option>
+			</select>
+			<small>{{ t('speechSettings.delayHint') }}</small>
 		</label>
 		<label
 			v-if="capabilities?.language"

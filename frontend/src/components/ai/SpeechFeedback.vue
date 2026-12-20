@@ -5,8 +5,6 @@ import {useCopyToClipboard} from '@/composables/useCopyToClipboard'
 import type {SpeechTelemetry} from '@/helpers/speechTelemetry'
 
 const props = defineProps<{
-	liveText: string,
-	liveActive: boolean,
 	cleanupPending: boolean,
 	cleanupProposal: string,
 	telemetry?: SpeechTelemetry,
@@ -29,22 +27,6 @@ const durations = computed(() => {
 
 <template>
 	<div class="speech-feedback">
-		<section
-			v-if="liveText && liveActive"
-			class="speech-preview"
-			data-voice-preview
-			:aria-label="t('aronaVoice.livePreview')"
-		>
-			<strong>{{ t('aronaVoice.livePreview') }}</strong>
-			<p>{{ liveText }}</p>
-			<small>{{ t('aronaVoice.interimHint') }}</small>
-			<button
-				type="button"
-				@click="copy(liveText)"
-			>
-				{{ t('aronaVoice.copyPreview') }}
-			</button>
-		</section>
 		<div
 			v-if="cleanupPending"
 			class="speech-cleanup"
@@ -139,7 +121,7 @@ const durations = computed(() => {
 	}
 }
 
-.speech-preview, .speech-proposal {
+.speech-proposal {
 	padding: .65rem .8rem;
 	border: 1px solid var(--grey-200);
 	border-radius: .7rem;

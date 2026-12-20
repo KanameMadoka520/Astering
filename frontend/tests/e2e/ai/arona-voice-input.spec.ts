@@ -5,6 +5,7 @@ import type {
 	WebSocketRoute,
 } from '@playwright/test'
 import {test, expect} from '../../support/fixtures'
+import {deviceSpeech} from '../../support/deviceSpeech'
 
 const CHAT_ID = '2b8d6024-4d76-4a20-8e55-b077b16dd63b'
 const OTHER_CHAT_ID = '72bd4a08-8137-4d25-bdd2-a476dd96ce85'
@@ -97,7 +98,7 @@ type ServerOptions = {
 	configured?: boolean,
 	running?: boolean,
 	chinese?: boolean,
-	protocol?: 'openai-transcription' | 'dashscope-asr' | 'qwen-asr-realtime',
+	protocol?: 'openai-transcription' | 'dashscope-asr' | 'qwen-asr-realtime' | 'openai-realtime',
 	cleanup?: boolean,
 }
 
@@ -153,7 +154,7 @@ async function server(page: Page, options: ServerOptions = {}) {
 		cleanupRequests.push(route.request().postDataJSON())
 		await route.fulfill({json: {text: TRANSCRIPT, original: TRANSCRIPT}})
 	})
-	const turns = options.running ? [{
+	const turns: Record<string, unknown>[] = options.running ? [{
 		id: 'running-fixture',
 		request_id: 'running-request',
 		prompt: 'Existing background work',
@@ -169,20 +170,18 @@ async function server(page: Page, options: ServerOptions = {}) {
 			writes.push(path)
 			const message = request.postDataJSON()
 			sentMessages.push(message)
-			return route.fulfill({json: {
-				...conversation,
-				turns: [{
-					id: 'sent-fixture',
-					request_id: message.request_id,
-					prompt: message.message,
-					status: 'completed',
-					result: {
-						reply: 'Fixture accepted.',
-						steps: [],
-						actions: [],
-					},
-				}],
-			}})
+			turns.push({
+				id: 'sent-fixture',
+				request_id: message.request_id,
+				prompt: message.message,
+				status: 'completed',
+				result: {
+					reply: 'Fixture accepted.',
+					steps: [],
+					actions: [],
+				},
+			})
+			return route.fulfill({json: conversation})
 		}
 		if (request.method() !== 'GET') {
 			writes.push(path)
@@ -330,7 +329,7 @@ async function expandDetails(details: Locator) {
 	}
 }
 
-async function liveServer(page: Page) {
+async function liveServer(page: Page, rate = 16000) {
 	const endpoint = 'wss://speech.invalid/api-ws/v1/inference'
 	const requestID = 'short-live-speech-fixture'
 	const state = {
@@ -365,7 +364,7 @@ async function liveServer(page: Page) {
 			expect(new URL(wire.url()).search).toBe('')
 			send({
 				type: 'ready',
-				sample_rate: 16000,
+				sample_rate: rate,
 				model: 'live-speech-fixture',
 				endpoint,
 				max_seconds: 180,
@@ -387,7 +386,7 @@ async function liveServer(page: Page) {
 			text,
 			elapsed_ms: 2300,
 			first_text_ms: 140,
-			audio_duration_ms: Math.round(state.pcmBytes / 32),
+			audio_duration_ms: Math.round(state.pcmBytes / (rate / 500)),
 			finish_ms: 180,
 			request_id: requestID,
 		}),
@@ -452,7 +451,7 @@ test('audio upload remains in voice options and respects the cleanup choice', as
 	const state = await server(page)
 	await open(page)
 	await page.getByRole('button', {name: 'Voice options', exact: true}).click()
-	await page.locator('.speech-input-menu input[type=checkbox]').uncheck()
+	await page.locator('.speech-input-menu input[type=checkbox]:not([data-auto-read])').uncheck()
 	const chooser = page.waitForEvent('filechooser')
 	await page.getByRole('button', {name: 'Upload audio', exact: true}).click()
 	await (await chooser).setFiles({name: 'fixture.wav', mimeType: 'audio/wav', buffer: wav()})
@@ -462,6 +461,27 @@ test('audio upload remains in voice options and respects the cleanup choice', as
 	expect(state.requests[0].filename).toBe('fixture.wav')
 	expect(state.writes).toEqual([])
 	expect(await page.evaluate(() => (window as unknown as FixtureWindow).voiceFixture.requests)).toBe(0)
+})
+
+test('only reads a new final reply while present, with separate replay and stop', async ({authenticatedPage: page}) => {
+	const spoken = await deviceSpeech(page, false)
+	await server(page)
+	await open(page)
+	await page.getByRole('button', {name: 'Voice options', exact: true}).click()
+	const preference = page.locator('[data-auto-read]')
+	await expect(preference).not.toBeChecked()
+	await preference.check()
+	await page.keyboard.press('Escape')
+	await page.locator('.composer textarea').fill('Read only the final answer')
+	await page.locator('.composer-actions button[type=submit]').click()
+	await expect.poll(() => spoken).toEqual(['Fixture accepted.'])
+	await page.locator('[data-stop-reading]').click()
+	const replay = page.locator('[data-reply-aloud]')
+	await expect(replay).toHaveAttribute('aria-pressed', 'false')
+	await replay.click()
+	await expect.poll(() => spoken.length).toBe(2)
+	await selectOtherConversation(page)
+	await expect(page.locator('[data-stop-reading]')).toHaveCount(0)
 })
 
 function wav() {
@@ -748,6 +768,11 @@ test('a cleanup response cannot fill the draft of a different conversation', asy
 
 for (const viewport of [
 	{
+		width: 430,
+		height: 896,
+		protocol: 'openai-realtime',
+	},
+	{
 		width: 1440,
 		height: 1000,
 		protocol: 'dashscope-asr',
@@ -777,15 +802,16 @@ for (const viewport of [
 				protocol: viewport.protocol,
 				cleanup: false,
 			})
-			const live = await liveServer(page)
+			const live = await liveServer(page, viewport.protocol === 'openai-realtime' ? 24000 : 16000)
 			await open(page)
 			const prompt = page.locator('.composer textarea')
 			await prompt.fill('Existing draft')
 			const trigger = page.locator('.speech-input-control__mic')
 			const cdp = viewport.width < 901 ? await page.context().newCDPSession(page) : undefined
+			const start = cdp ? await point(trigger) : undefined
 			try {
-				if (cdp) {
-					await touch(cdp, 'touchStart', [await point(trigger)])
+				if (cdp && start) {
+					await touch(cdp, 'touchStart', [start])
 					await page.waitForTimeout(400) // Exercise the real hold threshold; network progress has its own barrier.
 				} else {
 					await trigger.click()
@@ -793,6 +819,10 @@ for (const viewport of [
 				await captureReady(page)
 				await expect.poll(() => live.state.pcmBytes).toBeGreaterThanOrEqual(3200)
 				live.transcript('sentence-1', 'Review the plan…')
+				const hud = page.locator('[data-voice-hud]')
+				await expect(hud).toContainText('Review the plan…')
+				expect((await hud.boundingBox())!.y).toBeLessThan(42)
+				await expect(hud.locator('[data-voice-wave]')).not.toHaveAttribute('data-level', '0')
 				await expect(page.locator('[data-voice-preview]')).toContainText('Review the plan…')
 				await expect(trigger).toHaveAttribute('aria-pressed', 'true')
 				await expect(prompt).toHaveValue('Existing draft')
@@ -804,6 +834,23 @@ for (const viewport of [
 				// A stale partial cannot replace the final revision of the same provider sentence.
 				live.transcript('sentence-1', 'An obsolete partial')
 				await expect(page.locator('[data-voice-preview]')).not.toContainText('An obsolete partial')
+				const tools = page.locator('.composer-tools')
+				expect(await tools.evaluate(root => {
+					const rect = (selector: string) => root.querySelector(selector)!.getBoundingClientRect()
+					const mode = rect('.configuration-mode')
+					const send = rect('.composer-actions')
+					const config = rect('.configuration-toggle')
+					return mode.width > 0 && mode.right <= send.left + 1 &&
+						mode.left >= config.left - 1 && mode.right <= config.right + 1 &&
+						root.scrollWidth <= root.clientWidth + 1
+				})).toBe(true)
+				if (start) {
+					// Streaming more lines must not pull the microphone away
+					// while a touch user is still holding down the button.
+					const current = (await trigger.boundingBox())!
+					expect(Math.abs(current.x + current.width / 2 - start.x)).toBeLessThan(8)
+					expect(Math.abs(current.y + current.height / 2 - start.y)).toBeLessThan(8)
+				}
 				await page.screenshot({path: info.outputPath(`live-before-stop-${viewport.width}.png`), animations: 'disabled'})
 				if (cdp) await touch(cdp, 'touchEnd', [])
 				else await trigger.click()
@@ -815,6 +862,7 @@ for (const viewport of [
 				live.done()
 				await expect(prompt).toHaveValue(`Existing draft\n${TRANSCRIPT}`)
 				await expect(page.locator('[data-voice-preview]')).toBeHidden()
+				await expect(hud).toHaveCount(0)
 				const stats = page.locator('[data-voice-stats]')
 				await expandDetails(stats)
 				await expect(stats).toContainText('live-speech-fixture')

@@ -11,6 +11,7 @@ export type NativeClientInfo = {
 	capabilities: {
 		clientSettings: true,
 		deviceNotifications?: true,
+		speechPlayback?: true,
 	},
 }
 
@@ -65,6 +66,7 @@ export type NativeOfflineStatus = {
 export type NativeAndroidEvent =
 	| {event: 'token', token: string}
 	| {event: 'recording', snapshot: NativeRecordingSnapshot}
+	| {event: 'meter', note_id: number, user_id: number, sid: string, rms: number}
 	| {event: 'openNote', note_id: number, user_id: number, sid: string}
 	| {event: 'openNotification', user_id: number, sid: string, server_origin: string, target: unknown}
 	| {event: 'offline', user_id: number, status: NativeOfflineStatus, receipt?: {segment: unknown, stats: unknown}}
@@ -151,7 +153,7 @@ function bridge(clearSession = false): NativeBridge {
 				return
 			}
 			if (!isNativeAndroid()) return
-			if (!['recording', 'token', 'openNote', 'openNotification', 'offline'].includes(String(message.event))) return
+			if (!['recording', 'meter', 'token', 'openNote', 'openNotification', 'offline'].includes(String(message.event))) return
 			for (const listener of listeners) {
 				try {
 					listener(message as NativeAndroidEvent)
@@ -233,6 +235,7 @@ export function getNativeAndroidClientInfo(): Promise<NativeClientInfo | null> {
 			capabilities: {
 				clientSettings: true as const,
 				...((capabilities as Record<string, unknown>).deviceNotifications === true ? {deviceNotifications: true as const} : {}),
+				...((capabilities as Record<string, unknown>).speechPlayback === true ? {speechPlayback: true as const} : {}),
 			},
 		}
 	}).catch(() => null)

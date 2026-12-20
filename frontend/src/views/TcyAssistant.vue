@@ -8,6 +8,8 @@ import {useConversationRead} from '@/composables/useConversationRead'
 import {prepareSpeechFile, speechSampleRate} from '@/helpers/tcyAudio'
 import {useSpeechRecording} from '@/composables/useSpeechRecording'
 import {markSpeechSession} from '@/composables/navigation/microphone'
+import SpeechHud from '@/components/voice/SpeechHud.vue'
+import {provideReplySpeech} from '@/composables/voice/replySpeech'
 import NavigationTrigger from '@/components/navigation/NavigationTrigger.vue'
 import {useLiveSpeechRecording, supportsLiveSpeechRecording} from '@/composables/useLiveSpeechRecording'
 import {useDraftSpeechCleanup} from '@/composables/useDraftSpeechCleanup'
@@ -16,6 +18,7 @@ import {useConversationEvents} from '@/client/queries/conversationEvents'
 import {aiSettingsQuery, useCleanupAI, useTranscribeAI} from '@/client/queries/tcyAi'
 import SpeechInputControl from '@/components/ai/SpeechInputControl.vue'
 import SpeechFeedback from '@/components/ai/SpeechFeedback.vue'
+import SpeechPreview from '@/components/ai/SpeechPreview.vue'
 import MCPSessionPicker from '@/components/ai/MCPSessionPicker.vue'
 import ToolModulePicker from '@/components/ai/ToolModulePicker.vue'
 import AssistantPreferences from '@/components/ai/AssistantPreferences.vue'
@@ -183,6 +186,12 @@ const visibleTurns = computed(() => {
 	return showPending ? [...turns, pending.turn] : turns
 })
 const hasTurns = computed(() => visibleTurns.value.length > 0)
+const {readReplies, playing, stop: stopReply} = provideReplySpeech(
+	chatID,
+	presenting,
+	() => visibleTurns.value.at(-1),
+	() => showNotice(t('voiceNav.unavailable'), 'info'),
+)
 // Without a chat, or once an open chat has loaded without turns; not while one is still loading.
 const showWelcome = computed(() => !hasTurns.value && (!chatID.value || hasConversation.value))
 // What the thread renders: frozen while hidden, and the latest turns at once when shown again.
@@ -613,6 +622,7 @@ const liveMicrophone = useLiveSpeechRecording({
 	capture: captureSpeechOwner,
 	isCurrent: speechOwnerIsCurrent,
 	connectionID: owner => owner.connectionID,
+	sampleRate: owner => owner.protocol === 'openai-realtime' ? 24000 : 16000,
 	onComplete: (text, stats, owner) => {
 		showLivePreview.value = false
 		finishSpeech(text, owner, {
@@ -632,8 +642,9 @@ const liveMicrophone = useLiveSpeechRecording({
 const recording = computed(() => fileMicrophone.recording.value || liveMicrophone.recording.value)
 const microphonePending = computed(() => fileMicrophone.requesting.value || liveMicrophone.requesting.value)
 const microphoneStopping = computed(() => fileMicrophone.stopping.value || liveMicrophone.stopping.value)
-const elapsed = computed(() => liveMicrophone.recording.value || liveMicrophone.stopping.value
-	? liveMicrophone.elapsed.value : fileMicrophone.elapsed.value)
+const elapsed = computed(() => Math.floor(liveMicrophone.recording.value || liveMicrophone.stopping.value
+	? liveMicrophone.elapsed.value : fileMicrophone.elapsed.value))
+const microphoneLevel = () => showLivePreview.value ? liveMicrophone.level.value : fileMicrophone.level.value
 const speechCleanup = useDraftSpeechCleanup({
 	request: (text, signal) => cleanup.mutateAsync({text, signal}),
 	revision: () => draftRevision,
@@ -644,6 +655,12 @@ const speechProcessingLabel = computed(() => audioStage.value
 	: liveMicrophone.stopping.value ? t(`aronaVoice.stages.${liveMicrophone.stage.value}`)
 		: speechCleanup.pending.value ? t('aronaVoice.cleaningAfterReady') : '')
 const voiceCaptureActive = computed(() => recording.value || microphonePending.value || microphoneStopping.value)
+const microphoneLabel = computed(() => {
+	if (microphonePending.value) return t('voiceNav.step.requesting')
+	if (microphoneStopping.value) return t('voiceNav.step.transcribing')
+	if (liveMicrophone.stage.value === 'connecting') return t('voiceNav.connecting')
+	return t('voiceNav.step.listening')
+})
 markSpeechSession(voiceCaptureActive)
 const editingBusy = computed(() => Boolean(pendingMessage.value)
 	|| chatUploads.running.value
@@ -1422,6 +1439,27 @@ onBeforeUnmount(() => {
 		}"
 		@keydown.capture="voiceKeydown"
 	>
+		<SpeechHud
+			v-if="presenting && voiceCaptureActive"
+			:heading="t('voiceNav.pages.arona')"
+			:status="microphoneLabel"
+			:level="microphoneLevel"
+			:listening="recording"
+			:partial="showLivePreview ? liveMicrophone.liveText.value : ''"
+			:elapsed="elapsed"
+			:can-stop="recording && !microphoneStopping"
+			cancelable
+			@stop="stopRecording"
+			@cancel="cancelVoice"
+		/>
+		<BaseButton
+			v-if="presenting && playing"
+			class="reply-in-progress"
+			data-stop-reading
+			@click="stopReply"
+		>
+			<Icon icon="stop" /> {{ t('voiceNav.stopReading') }}
+		</BaseButton>
 		<header class="assistant-heading">
 			<BaseButton
 				ref="historyToggle"
@@ -1581,6 +1619,7 @@ onBeforeUnmount(() => {
 			</aside>
 			<section
 				class="chat-main"
+				:class="{'has-welcome': showWelcome}"
 				:aria-label="t('tcymc.text.assistant_conversation')"
 			>
 				<LoadError
@@ -1822,6 +1861,10 @@ onBeforeUnmount(() => {
 						>
 							{{ t('chatFiles.imageModelRequired') }}
 						</p>
+						<SpeechPreview
+							v-if="showLivePreview && liveMicrophone.liveText.value"
+							:text="liveMicrophone.liveText.value"
+						/>
 						<label
 							:for="promptID"
 							class="composer-label is-sr-only"
@@ -1846,10 +1889,13 @@ onBeforeUnmount(() => {
 						>
 						<div
 							class="composer-tools"
-							:class="{'is-steering': showSteerSend}"
+							:class="{'is-steering': steering}"
 							data-tour="ai-voice"
 						>
-							<div class="composer-context">
+							<div
+								class="composer-context"
+								:class="{'has-status': voiceCaptureActive || audioStage || speechCleanup.pending.value}"
+							>
 								<AttachMenu
 									:disabled="busy"
 									@device="fileInput?.click()"
@@ -1857,6 +1903,7 @@ onBeforeUnmount(() => {
 								/>
 								<SpeechInputControl
 									v-model:tidy="tidy"
+									v-model:read-replies="readReplies"
 									:disabled="voiceBusy || !hasSpeech"
 									:disabled-reason="!hasSpeech ? t('tcy.voice.setupHint') : ''"
 									:recording="recording"
@@ -2014,8 +2061,6 @@ onBeforeUnmount(() => {
 							</p>
 						</div>
 						<SpeechFeedback
-							:live-text="liveMicrophone.liveText.value"
-							:live-active="showLivePreview"
 							:cleanup-pending="speechCleanup.pending.value"
 							:cleanup-proposal="speechCleanup.proposal.value"
 							:telemetry="speechTelemetry"
@@ -2332,6 +2377,26 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped lang="scss">
+.reply-in-progress {
+	position: absolute;
+	inset-block-start: calc(var(--header-height) + .5rem);
+	inset-inline-start: 50%;
+	transform: translateX(-50%);
+	z-index: 4;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: .5rem;
+	min-block-size: 2.5rem;
+	border-radius: var(--radius-full);
+	background: var(--surface-raised);
+	color: var(--accent-text);
+	padding-inline: 1rem;
+	box-shadow: var(--shadow-md);
+	font-size: var(--text-sm);
+	white-space: nowrap;
+}
+
 .reply-read-sentinel {
 	display: block;
 	block-size: 1px;
@@ -2343,6 +2408,7 @@ onBeforeUnmount(() => {
 	--column-gutter: var(--space-6);
 	--column-inset: max(var(--column-gutter), calc((100% - 48rem) / 2));
 
+	position: relative;
 	display: flex;
 	flex-direction: column;
 	block-size: 100%;
@@ -2956,6 +3022,7 @@ summary {
 }
 
 .composer-tools {
+	container: composer-tools / inline-size;
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
@@ -3017,11 +3084,73 @@ summary {
 	gap: var(--space-1);
 	font-size: var(--text-xs);
 	line-height: 1.3;
-	white-space: nowrap;
+	overflow-wrap: anywhere;
 
 	svg {
+		flex: none;
 		inline-size: .7rem;
 		block-size: .7rem;
+	}
+}
+
+// Lay out the growing transcript and gesture guidance above the microphone.
+// The recording button stays under the user's finger while they hold it.
+.composer-context.has-status {
+	align-items: end;
+
+	:deep(.speech-input-control__state) {
+		grid-row: 1;
+	}
+
+	+ .composer-actions {
+		align-self: flex-end;
+	}
+}
+
+// On narrow screens, leave room for Stop and Send without moving either
+// when a text-only follow-up is typed. Recording adds a third microphone
+// control so the model and permissions then get a separate row.
+@container composer-tools (inline-size < 22rem) {
+	.composer-tools.is-steering .composer-context {
+		:deep(.attach-menu-trigger:disabled) {
+			display: none;
+		}
+
+		:deep(.speech-input-control.is-active) {
+			grid-column: 1 / -1;
+		}
+	}
+
+	.composer-context.has-status {
+		display: grid;
+		grid-template-columns: max-content minmax(0, 1fr);
+
+		:deep(.speech-input-control.is-active) {
+			grid-template-columns: repeat(3, 44px) minmax(0, 1fr);
+			column-gap: 0;
+		}
+
+		.configuration-toggle {
+			grid-column: 1 / -1;
+			grid-row: 1;
+			max-inline-size: 100%;
+			padding-inline: var(--space-1);
+
+			&[aria-disabled='true'] {
+				min-block-size: 0;
+			}
+		}
+
+		.configuration-summary {
+			flex-direction: row;
+			align-items: center;
+			gap: var(--space-2);
+		}
+
+		.configuration-mode {
+			flex: none;
+			max-inline-size: 50%;
+		}
 	}
 }
 
@@ -3619,6 +3748,40 @@ summary {
 
 	.composer-dock {
 		padding-block-end: calc(var(--space-2) + env(safe-area-inset-bottom, 0px));
+	}
+}
+
+@include daylight {
+	.tcy-assistant:not(.is-embedded) .chat-main.has-welcome {
+		background:
+			radial-gradient(ellipse at 82% 17%, rgba(196, 237, 255, .36), transparent 49%),
+			radial-gradient(ellipse at 18% 44%, rgba(222, 222, 255, .34), transparent 53%),
+			var(--surface);
+	}
+
+	.chat-sidebar {
+		background: linear-gradient(185deg, #f8fbff 12%, #f0f5ff 94%);
+	}
+
+	.composer {
+		box-shadow: var(--elevation-2);
+		transition: box-shadow var(--motion-fast) var(--ease-standard),
+			border-color var(--motion-fast) var(--ease-standard);
+
+		&:focus-within {
+			border-color: var(--focus-ring-color);
+			box-shadow: 0 0 0 3px var(--surface-selected), var(--elevation-2);
+		}
+
+		.textarea:focus {
+			box-shadow: none;
+		}
+	}
+
+	@media screen and (min-width: $tablet) {
+		.composer {
+			border-radius: 1.375rem;
+		}
 	}
 }
 </style>
