@@ -56,8 +56,8 @@ import {handleChunkLoadErrors} from '@/helpers/handleChunkLoadErrors'
 setupKeyboardModality()
 handleChunkLoadErrors(router)
 
-// We're loading the language before creating the app so that it won't fail to load when the user's 
-// language file is not yet loaded.
+// Prefer localized first paint. setLanguage bounds the initial wait and
+// applies a slow translation later only if the preference is still current.
 const browserLanguage = getBrowserLanguage()
 setLanguage(browserLanguage).then(() => {
 	const app = createApp(App)

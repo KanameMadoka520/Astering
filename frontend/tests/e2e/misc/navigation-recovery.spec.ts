@@ -41,8 +41,14 @@ for (const scenario of [
 			failedChunks++
 			return route.abort('internetdisconnected')
 		})
-		if (scenario.width <= 768) await page.locator('.menu-show-button').click()
-		await page.locator('.menu a[href="/drive"]').click()
+		async function openDrive() {
+			if (scenario.width <= 768) {
+				await page.locator('[data-mobile-history-toggle]').click()
+				await page.locator('[data-mobile-site-menu]').click()
+			}
+			await page.locator('.menu a[href="/drive"]').click()
+		}
+		await openDrive()
 
 		const notice = page.locator('.chunk-load-recovery')
 		await expect(notice).toBeVisible()
@@ -87,8 +93,7 @@ for (const scenario of [
 			(window as Window & {chunkRecoveryDocument?: string}).chunkRecoveryDocument,
 		)).toBeUndefined()
 		await expect(input).toHaveValue(draft)
-		if (scenario.width <= 768) await page.locator('.menu-show-button').click()
-		await page.locator('.menu a[href="/drive"]').click()
+		await openDrive()
 		await expect(page).toHaveURL(/\/drive$/)
 		await expect(page.locator('.drive-browser')).toBeVisible()
 		await expect(notice).toHaveCount(0)

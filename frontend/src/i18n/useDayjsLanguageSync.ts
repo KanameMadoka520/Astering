@@ -72,11 +72,13 @@ export const DAYJS_LANGUAGE_IMPORTS = {
 } satisfies Record<Lowercase<Exclude<SupportedLocale, 'en'>>, () => Promise<unknown>>
 
 export async function loadDayJsLocale(language: SupportedLocale) {
-	if (language === 'en') {
-		return
+	if (language === 'en') return true
+	try {
+		await DAYJS_LANGUAGE_IMPORTS[language.toLowerCase() as keyof typeof DAYJS_LANGUAGE_IMPORTS]()
+		return true
+	} catch {
+		return false
 	}
-
-	await DAYJS_LANGUAGE_IMPORTS[language.toLowerCase() as keyof typeof DAYJS_LANGUAGE_IMPORTS]()
 }
 
 export function useDayjsLanguageSync(dayjsGlobal: typeof dayjs) {
@@ -84,7 +86,7 @@ export function useDayjsLanguageSync(dayjsGlobal: typeof dayjs) {
 	const dayjsLanguageLoaded = ref(false)
 	watch(
 		() => i18n.global.locale.value,
-		async (currentLanguage) => {
+		async (currentLanguage, _, onCleanup) => {
 			if (!dayjsGlobal) {
 				return
 			}
@@ -93,8 +95,11 @@ export function useDayjsLanguageSync(dayjsGlobal: typeof dayjs) {
 			if (dayjsLanguageLoaded.value) {
 				return
 			}
-			await loadDayJsLocale(currentLanguage)
-			dayjsGlobal.locale(dayjsLanguageCode)
+			let stale = false
+			onCleanup(() => { stale = true })
+			const available = await loadDayJsLocale(currentLanguage)
+			if (stale) return
+			dayjsGlobal.locale(available ? dayjsLanguageCode : 'en')
 			dayjsLanguageLoaded.value = true
 		},
 		{immediate: true},
