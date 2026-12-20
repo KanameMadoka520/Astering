@@ -1,16 +1,17 @@
-# Whole-site design (v28)
+# Whole-site design
 
-A calm, dense personal operating workspace. One accent, quiet surfaces, clear hierarchy, honest data,
-fast and stable updates. This document is the contract every frontend change in v28 follows.
-Research sources (web reading, not browser testing) are listed at the end; browser verification
-is recorded separately in the delivery notes.
+Astering is a dense workspace for day-to-day planning. Keep titles, time, status and primary actions easy to find. The light theme introduced in aster.78 uses ice blue, indigo and small original geometric details to distinguish entry points. Reuse shared actions, focus indicators, spacing, shadows and motion.
+
+## Light theme and compatibility
+
+- `ContentAuth.vue` enables `has-daylight` only on eligible light pages. Use `@include daylight` for page-specific finishes and `styles/theme/daylight.scss` for common roles. Keep reading surfaces opaque. The three illustrations in `assets/daylight` are local, decorative and static.
+- Keep the existing Kanban presentation, its surrounding header and task dialog. Verify list → board → task → board → list navigation in one session, including a view loaded asynchronously. Preserve background photographs and both dark themes.
+- Animate small foreground elements with transform or opacity. Avoid route remounts, full-screen filter effects and layout animation. Respect reduced motion, forced colors and print.
+- Test short and long translations, a 320 px viewport and enlarged system text. Check focus after closing a dialog, visible dates and touch targets. Run `misc/daylight.spec.ts`, `user/starlight.spec.ts` and the mobile Kanban suite through Mage.
 
 ## Principles
 
-1. **Density with air.** Rows 32–36px on fine pointers, ≥44px targets on coarse pointers. Content max widths
-   per page type instead of large empty margins. No marketing chrome: no hero banners, no large gradients,
-   no glass, no oversized illustrations. The one deliberate exception is the Compass space header (a bounded, static
-   sky with a decorative astrolabe; reading, editing and history pages stay plain) — see `docs/compass.md`.
+1. **Density with air.** Use 32–36 px rows with fine pointers and aim for 44 px touch targets. Match the width to the content. Keep artwork out of dense tables and body text. The Compass space header can still use its own sky or the owner's picture. See [Compass](compass.md).
 2. **One accent.** `--primary` marks the primary action, the current location and selection. Status colours
    (danger, warning, success) only carry status, always with a second cue (icon or text).
 3. **Surfaces, not shadows.** Page < surface (cards, panels) < raised (menus, popovers, dialogs). Separation

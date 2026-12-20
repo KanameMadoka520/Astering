@@ -28,6 +28,14 @@ Android 8–10 保留系统 Decor 原有的 `fitsSystemWindows` 与 `adjustResiz
 
 桌面快捷方式通过无界面、无独立任务归属的转发 Activity 打开现有 MainActivity，只传固定动作，不接受任意网址或其他参数。这样避免 Android 静态快捷方式的默认清任务行为销毁现有网页。依据：[Android 快捷方式的 Activity 启动规则](https://developer.android.com/develop/ui/compose/system/shortcuts/managing-shortcuts#start-one-activity-from-another)。
 
+## 语音控制与朗读
+
+客户端 `2.7.1-aster.78` 增加本地朗读桥接。在已连接的站点从「语音控制 → 识别、模板与朗读」分别开启简短播报和阿罗娜新回复朗读。两项初始均关闭。可在 Android 系统的文字转语音设置中安装中文或英文离线语音包。当前语言缺少离线声音时显示不可用提示，不在后台改用联网朗读。
+
+更换站点、换号、退出前台或开始录音会终止播放。朗读会申请短暂的[音频焦点](https://developer.android.com/media/optimize/audio-focus)。遇到来电等打断时停止当前播报，连续控制也会暂停，避免通话期间自动重新打开麦克风。需要继续时请主动点麦克风。
+
+录音时顶部声波来自本机音量，不采集声纹身份。笔记原生长录音只向已绑定的页面发送限频的音量读数。语音控制的站内模型由服务器按需提供，与笔记的 Android 离线模型分开配置，详见[语音控制](voice-navigation.md)。
+
 ## 任务通知与提醒
 
 从 `.73` 起，客户端设置提供独立的「通知与提醒」，支持后台摘要同步、已同步时间的本地提醒及系统角标。默认关闭，不依赖录音或常驻网页；服务器地址仍由用户自行填写。授权、有效期、角标能力与 Android 后台限制见[安卓通知与提醒](android-notifications.md)。
