@@ -10,6 +10,11 @@ interface LoginCredentials {
 	password: string
 }
 
+type LoginTestWindow = typeof window & {
+	__loginFormFlashDetected: boolean
+	__loginFormFlashObserver: MutationObserver
+}
+
 const testAndAssertFailed = async (page: Page, fixture: LoginCredentials): Promise<void> => {
 	const loginPromise = page.waitForResponse(response =>
 		response.url().includes('/login') && response.request().method() === 'POST',
@@ -38,7 +43,7 @@ async function login(page: Page): Promise<void> {
 }
 
 test.describe('Login', () => {
-	test.beforeEach(async ({page, apiContext}) => {
+	test.beforeEach(async ({page}) => {
 		await setupApiUrl(page)
 		await UserFactory.create(1, {username: credentials.username})
 		await page.clock.setFixedTime(new Date(1625656161057)) // 13:00
@@ -88,6 +93,10 @@ test.describe('Login', () => {
 			exp: Math.floor(1625656161057 / 1000) - 3600,
 		})).toString('base64')
 		await page.goto('/login')
+		// The load event can precede language initialization and the first auth
+		// guard. Seed the expired session only for the next document.
+		await expect(page.locator('input[id=username]')).toBeVisible()
+		expect(refreshRequests).toHaveLength(0)
 		await page.evaluate(token => localStorage.setItem('token', token), `header.${payload}.signature`)
 
 		await page.goto('/')
@@ -107,23 +116,25 @@ test.describe('Login', () => {
 
 		// Set up a flag that tracks if login form and navbar are ever visible simultaneously
 		await page.evaluate(() => {
-			(window as any).__loginFormFlashDetected = false
+			const target = window as LoginTestWindow
+			target.__loginFormFlashDetected = false
 			const observer = new MutationObserver(() => {
 				const hasLoginForm = !!document.querySelector('#loginform')
 				const hasNavbar = !!document.querySelector('nav[aria-label="main navigation"]')
 				if (hasLoginForm && hasNavbar) {
-					(window as any).__loginFormFlashDetected = true
+					target.__loginFormFlashDetected = true
 				}
 			})
 			observer.observe(document.body, {childList: true, subtree: true, attributes: true})
-			;(window as any).__loginFormFlashObserver = observer
+			target.__loginFormFlashObserver = observer
 		})
 
 		await login(page)
 
 		const flashDetected = await page.evaluate(() => {
-			(window as any).__loginFormFlashObserver.disconnect()
-			return (window as any).__loginFormFlashDetected
+			const target = window as LoginTestWindow
+			target.__loginFormFlashObserver.disconnect()
+			return target.__loginFormFlashDetected
 		})
 
 		expect(flashDetected).toBe(false)
