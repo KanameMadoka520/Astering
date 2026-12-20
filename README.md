@@ -13,7 +13,7 @@
 
 我们赋予 **Astering**「像星星闪烁、使之星光熠熠」的意象：一次行动、一段研究、一条值得记住的原则，逐渐连接成自己的星群。**Aster的AI集成工业系统**（Aster’s AI-integrated industrial system）是项目的副标题；工具与积累服务于更自由的创造。
 
-- 服务端版本：`v2.7.1-aster.76`；Android 客户端：`2.7.1-aster.73`
+- 服务端版本：`v2.7.1-aster.77`；Android 客户端：`2.7.1-aster.73`
 - 源码与问题反馈：[KanameMadoka520/Astering](https://github.com/KanameMadoka520/Astering)
 - 本机编译的发布产物：[GitHub Releases](https://github.com/KanameMadoka520/Astering/releases)
 - [品牌与升级兼容](docs/brand-migration.md) · [品牌素材](docs/brand-identity.md) · [详细功能与演进记录](docs/product-reference.md)
@@ -48,7 +48,9 @@ Astering 把不同用途保留在各自合适的空间里，关联真实任务�
 
 在网页和 Android 客户端，点击工作台的**语音导航**或页头带星号的麦克风。点一下说话，停顿后打开对应位置。输入框也接受打字和系统输入法听写。用电脑时可以按 **Alt + J**。
 
-启用站内识别后，新用户无需设置模型密钥。可以在「识别与隐私」开启「下次打开时直接听」。每次主动唤起才会收音。遇到说法不明确或项目重名，先选候选项。需要阿罗娜帮助时，可以单次把这句话交给自己的对话模型。导航只负责查找与打开，编辑和执行工具仍需进入相应页面。
+在看板上说“翻到最后一列”“往下翻一屏”，在日历里说“往后翻一周”。如果出现同名项目，可以说“第二个”。只找到一个相近的名字时，确认无误后说“就是这个”。
+
+启用站内识别后，新用户无需设置模型密钥。可以在「识别与隐私」开启「下次打开时直接听」。每次主动唤起才会收音。需要阿罗娜帮助时，可以单次把这句话交给自己的对话模型。导航只负责查找与打开，编辑和执行工具仍需进入相应页面。
 
 站内识别是可选的独立 CPU 服务，模型在服务器加载。只部署主程序也能使用文字、输入法听写和自己指定的语音连接。[查看操作示例、数据边界与安装方法](docs/voice-navigation.md)。
 
@@ -103,15 +105,15 @@ Astering 把不同用途保留在各自合适的空间里，关联真实任务�
 git clone https://github.com/KanameMadoka520/Astering.git
 cd Astering
 docker build -f Dockerfile.aster \
-  --build-arg RELEASE_VERSION=v2.7.1-aster.76 \
+  --build-arg RELEASE_VERSION=v2.7.1-aster.77 \
   --build-arg SOURCE_COMMIT="$(git rev-parse HEAD)" \
-  -t astering:v2.7.1-aster.76 .
+  -t astering:v2.7.1-aster.77 .
 ```
 
 或下载对应 Release，先检查 `sha256sum -c SHA256SUMS`，再导入镜像包：
 
 ```sh
-docker load -i astering-v2.7.1-aster.76.docker.tar.gz
+docker load -i astering-v2.7.1-aster.77.docker.tar.gz
 ```
 
 以下是**新安装**的最小 SQLite 示例；生产也可配置 PostgreSQL。现有部署不要用新建的空目录替换原数据卷。
@@ -127,7 +129,7 @@ docker run -d --name Astering --restart unless-stopped \
   -e ASTERING_SERVICE_SECRET=替换为随机且持久保存的长密钥 \
   -e ASTERING_SERVICE_ENABLEREGISTRATION=false \
   -e ASTERING_SERVICE_TIMEZONE=Asia/Shanghai \
-  astering:v2.7.1-aster.76
+  astering:v2.7.1-aster.77
 ```
 
 在反向代理提供 HTTPS，将 `PUBLICURL` 改为自己的实际域名。创建首个账户前可查看 CLI 参数：
