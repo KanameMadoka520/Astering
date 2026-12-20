@@ -22,6 +22,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -32,6 +33,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -317,6 +319,15 @@ func getRandomPort(ctx context.Context) (int, error) {
 // so that all child processes can be killed together.
 func setProcessGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// Terminating pnpm alone leaves the preview or Playwright running.
+	cmd.Cancel = func() error {
+		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+		if errors.Is(err, syscall.ESRCH) {
+			return os.ErrProcessDone
+		}
+		return err
+	}
+	cmd.WaitDelay = 10 * time.Second
 }
 
 // killProcessGroup sends a signal to the entire process group of the given command.
@@ -326,11 +337,26 @@ func killProcessGroup(cmd *exec.Cmd) error {
 	}
 	if pgid, err := syscall.Getpgid(cmd.Process.Pid); err == nil { // use best-effort to kill full process group
 		err = syscall.Kill(-pgid, syscall.SIGTERM)
-		if err != nil {
+		if err != nil && !errors.Is(err, syscall.ESRCH) {
 			return err
 		}
 	}
-	return cmd.Wait()
+	err := cmd.Wait()
+	// CommandContext also reports cancellation when the service handled
+	// SIGTERM and exited cleanly. The test runner still returns its error.
+	if errors.Is(err, context.Canceled) && cmd.ProcessState != nil && cmd.ProcessState.Success() {
+		return nil
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		// pnpm reports the conventional 128+signal exit code when its
+		// preview server was stopped by this cleanup.
+		status, ok := exit.Sys().(syscall.WaitStatus)
+		if ok && (status.Signal() == syscall.SIGTERM || status.ExitStatus() == 128+int(syscall.SIGTERM)) {
+			return nil
+		}
+	}
+	return err
 }
 
 // waitForHTTP polls a URL until it returns a 200 status or the timeout expires.
@@ -505,6 +531,8 @@ func (Test) E2EApi(ctx context.Context) error {
 //   - VIKUNJA_E2E_SKIP_BUILD: Set to "true" to skip rebuilding the API binary (default: false)
 func (Test) E2E(ctx context.Context, args string) error {
 	mg.Deps(initVars)
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
 	// Determine ports
 	apiPort, err := getE2EPort(ctx, "VIKUNJA_E2E_API_PORT")
@@ -519,13 +547,12 @@ func (Test) E2E(ctx context.Context, args string) error {
 	// Generate a random testing token
 	testingToken := applicationEnv("VIKUNJA_E2E_TESTING_TOKEN")
 	if testingToken == "" {
-		testingToken = fmt.Sprintf("e2e-test-token-%d", time.Now().UnixNano())
+		testingToken = rand.Text()
 	}
 
 	fmt.Printf("E2E test configuration:\n")
 	fmt.Printf("  API port:      %d\n", apiPort)
 	fmt.Printf("  Frontend port: %d\n", frontendPort)
-	fmt.Printf("  Testing token: %s\n", testingToken)
 
 	// Build the API binary (unless skipped)
 	if applicationEnv("VIKUNJA_E2E_SKIP_BUILD") != "true" {
@@ -554,14 +581,14 @@ func (Test) E2E(ctx context.Context, args string) error {
 	fmt.Println("\n--- Starting API server ---")
 	apiCmd := exec.CommandContext(ctx, "./"+Executable, "web")
 	apiCmd.Env = append(os.Environ(),
-		fmt.Sprintf("ASTERING_SERVICE_INTERFACE=:%d", apiPort),
+		fmt.Sprintf("ASTERING_SERVICE_INTERFACE=127.0.0.1:%d", apiPort),
 		// Public page links must use the browser-facing frontend. The API embeds
 		// a placeholder during E2E and cannot serve the separate preview build.
 		fmt.Sprintf("ASTERING_SERVICE_PUBLICURL=http://127.0.0.1:%d/", frontendPort),
 		fmt.Sprintf("ASTERING_SERVICE_APIURL=http://127.0.0.1:%d/", apiPort),
 		fmt.Sprintf("ASTERING_SERVICE_TESTINGTOKEN=%s", testingToken),
 		fmt.Sprintf("ASTERING_SERVICE_ROOTPATH=%s", tmpDir),
-		"ASTERING_SERVICE_JWTSECRET=e2e-test-jwt-secret-do-not-use-in-production",
+		"ASTERING_SERVICE_SECRET="+rand.Text(),
 		"ASTERING_DATABASE_TYPE=sqlite",
 		"ASTERING_DATABASE_PATH=memory",
 		fmt.Sprintf("ASTERING_FILES_BASEPATH=%s", filepath.Join(tmpDir, "files")),
@@ -595,6 +622,7 @@ func (Test) E2E(ctx context.Context, args string) error {
 	fmt.Println("\n--- Building frontend ---")
 	buildFrontendCmd := exec.CommandContext(ctx, "pnpm", "build:dev")
 	buildFrontendCmd.Dir = "frontend"
+	setProcessGroup(buildFrontendCmd)
 	buildFrontendCmd.Stdout = os.Stdout
 	buildFrontendCmd.Stderr = os.Stderr
 	if err := buildFrontendCmd.Run(); err != nil {
@@ -604,7 +632,7 @@ func (Test) E2E(ctx context.Context, args string) error {
 
 	// Serve the built frontend with vite preview (static, no file watchers)
 	fmt.Println("\n--- Starting frontend preview server ---")
-	frontendCmd := exec.CommandContext(ctx, "pnpm", "preview:dev", "--port", strconv.Itoa(frontendPort)) //nolint:gosec // This mage task runs end to end tests with environment-based configuration, it must use the port environment variable to suit its current environment.
+	frontendCmd := exec.CommandContext(ctx, "pnpm", "preview:dev", "--host", "127.0.0.1", "--strictPort", "--port", strconv.Itoa(frontendPort)) //nolint:gosec // Only an integer test port is used as an argument.
 	frontendCmd.Dir = "frontend"
 	frontendCmd.Stdout = os.Stdout
 	frontendCmd.Stderr = os.Stderr
@@ -615,7 +643,7 @@ func (Test) E2E(ctx context.Context, args string) error {
 	defer func() {
 		fmt.Println("\n--- Stopping frontend preview server ---")
 		if err := killProcessGroup(frontendCmd); err != nil {
-			fmt.Println("Failed to stop API server:", err)
+			fmt.Println("Failed to stop frontend preview:", err)
 		}
 	}()
 
@@ -635,6 +663,7 @@ func (Test) E2E(ctx context.Context, args string) error {
 	}
 	playwrightCmd := exec.CommandContext(ctx, "pnpm", playwrightArgs...)
 	playwrightCmd.Dir = "frontend"
+	setProcessGroup(playwrightCmd)
 	playwrightCmd.Env = append(os.Environ(),
 		fmt.Sprintf("API_URL=%s/", apiBase),
 		fmt.Sprintf("BASE_URL=%s", frontendBase),
