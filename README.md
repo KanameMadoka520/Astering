@@ -13,7 +13,7 @@
 
 我们赋予 **Astering**「像星星闪烁、使之星光熠熠」的意象：一次行动、一段研究、一条值得记住的原则，逐渐连接成自己的星群。**Aster的AI集成工业系统**（Aster’s AI-integrated industrial system）是项目的副标题；工具与积累服务于更自由的创造。
 
-- 服务端版本：`v2.7.1-aster.75`；Android 客户端：`2.7.1-aster.73`
+- 服务端版本：`v2.7.1-aster.76`；Android 客户端：`2.7.1-aster.73`
 - 源码与问题反馈：[KanameMadoka520/Astering](https://github.com/KanameMadoka520/Astering)
 - 本机编译的发布产物：[GitHub Releases](https://github.com/KanameMadoka520/Astering/releases)
 - [品牌与升级兼容](docs/brand-migration.md) · [品牌素材](docs/brand-identity.md) · [详细功能与演进记录](docs/product-reference.md)
@@ -28,6 +28,7 @@ Astering 把不同用途保留在各自合适的空间里，关联真实任务�
 
 | 想做什么 | 使用入口 | 行为与边界 |
 |---|---|---|
+| 直接找到一个页面 | 工作台「语音导航」或 Alt + J | 说或输入“明天下午三点的日程”“打开研究计划的看板”“星图里的原则”。同名时可以再说“第二个”。[使用与站内识别部署](docs/voice-navigation.md) |
 | 推进项目 | 项目的列表、看板、表格与甘特图 | 任务、栏目、关系、附件和公告；共享范围沿用项目权限。 |
 | 安排时间 | 独立日历 | 月、周、日与议程查看真实任务日期；精确时段、独立截止与全天自然日分别表达，不猜测午夜等于全天。 |
 | 形成习惯 | 周期任务 | 同一任务保留按日、周、月的进度历史，可设换日时间、额度与单位，不为漏掉的周期自动补打卡。 |
@@ -42,6 +43,14 @@ Astering 把不同用途保留在各自合适的空间里，关联真实任务�
 电脑端支持信息密集的视图，手机保留可达的触控入口。常规编辑与阿罗娜操作共用状态更新路径，尽量局部呈现变化，同时保护正在输入的草稿。弱网下区分加载中、旧结果、失败和离线；公开构建资源按实际访问缓存，私人业务数据不会因为扩展名像图片就进入 Service Worker 离线缓存。
 
 看板可收起卡片里的上级关系提示，保留任务与子任务进度，并记住每个看板的显示选择。阿罗娜会话列表区分工作中与未读回复；桌面浮窗支持拖动、边角缩放和恢复默认，调整布局时保留草稿与后台执行。
+
+## 说出想去的地方
+
+在网页和 Android 客户端，点击工作台的**语音导航**或页头带星号的麦克风。点一下说话，停顿后打开对应位置。输入框也接受打字和系统输入法听写。用电脑时可以按 **Alt + J**。
+
+启用站内识别后，新用户无需设置模型密钥。可以在「识别与隐私」开启「下次打开时直接听」。每次主动唤起才会收音。遇到说法不明确或项目重名，先选候选项。需要阿罗娜帮助时，可以单次把这句话交给自己的对话模型。导航只负责查找与打开，编辑和执行工具仍需进入相应页面。
+
+站内识别是可选的独立 CPU 服务，模型在服务器加载。只部署主程序也能使用文字、输入法听写和自己指定的语音连接。[查看操作示例、数据边界与安装方法](docs/voice-navigation.md)。
 
 ## 阿罗娜：能执行，也能追溯
 
@@ -94,15 +103,15 @@ Astering 把不同用途保留在各自合适的空间里，关联真实任务�
 git clone https://github.com/KanameMadoka520/Astering.git
 cd Astering
 docker build -f Dockerfile.aster \
-  --build-arg RELEASE_VERSION=v2.7.1-aster.75 \
+  --build-arg RELEASE_VERSION=v2.7.1-aster.76 \
   --build-arg SOURCE_COMMIT="$(git rev-parse HEAD)" \
-  -t astering:v2.7.1-aster.75 .
+  -t astering:v2.7.1-aster.76 .
 ```
 
 或下载对应 Release，先检查 `sha256sum -c SHA256SUMS`，再导入镜像包：
 
 ```sh
-docker load -i astering-v2.7.1-aster.75.docker.tar.gz
+docker load -i astering-v2.7.1-aster.76.docker.tar.gz
 ```
 
 以下是**新安装**的最小 SQLite 示例；生产也可配置 PostgreSQL。现有部署不要用新建的空目录替换原数据卷。
@@ -118,7 +127,7 @@ docker run -d --name Astering --restart unless-stopped \
   -e ASTERING_SERVICE_SECRET=替换为随机且持久保存的长密钥 \
   -e ASTERING_SERVICE_ENABLEREGISTRATION=false \
   -e ASTERING_SERVICE_TIMEZONE=Asia/Shanghai \
-  astering:v2.7.1-aster.75
+  astering:v2.7.1-aster.76
 ```
 
 在反向代理提供 HTTPS，将 `PUBLICURL` 改为自己的实际域名。创建首个账户前可查看 CLI 参数：
