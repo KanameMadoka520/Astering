@@ -6,13 +6,16 @@ const mocks = vi.hoisted(() => ({
 	clear: vi.fn(),
 	configure: vi.fn(),
 	update: vi.fn(),
+	commit: vi.fn(),
 	setAuthenticated: vi.fn(),
 	setSession: vi.fn(),
 }))
 
 vi.mock('@/stores/config', () => ({
-	useConfigStore: () => ({update: mocks.update}),
+	useConfigStore: () => ({setConfig: mocks.commit}),
 }))
+
+vi.mock('@/client/queries/publicInfo', () => ({readPublicInfo: mocks.update}))
 
 vi.mock('@/stores/auth', () => ({
 	useAuthStore: () => ({setAuthenticated: mocks.setAuthenticated, setSession: mocks.setSession}),
@@ -33,6 +36,7 @@ describe('checkAndSetApiUrl query lifecycle', () => {
 		mocks.clear.mockReset()
 		mocks.configure.mockReset()
 		mocks.update.mockReset()
+		mocks.commit.mockReset()
 		mocks.setAuthenticated.mockReset()
 		mocks.setSession.mockReset()
 	})
@@ -91,37 +95,55 @@ describe('checkAndSetApiUrl query lifecycle', () => {
 
 	it('falls back to the default API port', async () => {
 		const probed: string[] = []
-		mocks.update.mockImplementation(async () => {
-			probed.push(window.API_URL)
-			if (window.API_URL !== 'https://new.example.com:3456/root') throw new Error('unreachable')
+		mocks.update.mockImplementation(async (url: string) => {
+			expect(window.API_URL).toBe('https://old.example.com')
+			probed.push(url)
+			if (url !== 'https://new.example.com:3456/root/api/v2') throw new Error('unreachable')
 			return true
 		})
 
 		await expect(checkAndSetApiUrl('https://new.example.com/root/api/v1')).resolves.toBe('https://new.example.com:3456/root')
 
 		expect(probed).toEqual([
-			'https://new.example.com/root',
-			'https://new.example.com:3456/root',
+			'https://new.example.com/root/api/v2',
+			'https://new.example.com:3456/root/api/v2',
 		])
 	})
 
 	it('keeps the current client and cache when every candidate is rejected', async () => {
 		const probed: string[] = []
-		mocks.update.mockImplementation(async () => {
-			probed.push(window.API_URL)
+		mocks.update.mockImplementation(async (url: string) => {
+			expect(window.API_URL).toBe('https://old.example.com')
+			probed.push(url)
 			throw new Error('unreachable')
 		})
 
 		await expect(checkAndSetApiUrl('https://new.example.com')).rejects.toThrow('unreachable')
 
 		expect(probed).toEqual([
-			'https://new.example.com',
-			'https://new.example.com:3456',
+			'https://new.example.com/api/v2',
+			'https://new.example.com:3456/api/v2',
 		])
 		expect(window.API_URL).toBe('https://old.example.com')
 		expect(localStorage.getItem('API_URL')).toBeNull()
 		expect(mocks.configure).not.toHaveBeenCalled()
 		expect(mocks.clear).not.toHaveBeenCalled()
+	})
+
+	it.each(['success', 'failure'])('a late %s cannot replace a newer selection', async outcome => {
+		let finish!: (config: unknown) => void
+		const pending = new Promise((resolve, reject) => {
+			finish = outcome === 'success' ? resolve : reject
+		})
+		mocks.update.mockReturnValueOnce(pending).mockResolvedValueOnce({version: 'newer'})
+		const first = checkAndSetApiUrl('https://first.example.com')
+		expect(window.API_URL).toBe('https://old.example.com')
+		await checkAndSetApiUrl('https://second.example.com')
+		finish(outcome === 'success' ? {version: 'outdated'} : new Error('unreachable'))
+		await expect(first).rejects.toMatchObject({name: 'AbortError'})
+		expect(mocks.update).toHaveBeenCalledTimes(2)
+		expect(window.API_URL).toBe('https://second.example.com')
+		expect(mocks.commit).toHaveBeenCalledExactlyOnceWith({version: 'newer'})
 	})
 })
 
@@ -162,10 +184,12 @@ describe('checkAndSetApiUrl stored credentials', () => {
 		expect(mocks.setAuthenticated).not.toHaveBeenCalled()
 	})
 
-	it('keeps tokens when no server was stored yet', async () => {
-		await checkAndSetApiUrl('https://new.example.com')
-
+	it('keeps first-run tokens only for the current site', async () => {
+		await checkAndSetApiUrl('')
 		expect(localStorage.getItem('token')).toBe('jwt')
+		localStorage.removeItem('API_URL')
+		await checkAndSetApiUrl('https://new.example.com')
+		expect(localStorage.getItem('token')).toBeNull()
 	})
 
 	it('keeps tokens when the new server is rejected', async () => {

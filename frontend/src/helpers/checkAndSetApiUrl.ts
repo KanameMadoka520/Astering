@@ -1,3 +1,5 @@
+import {readPublicInfo} from '@/client/queries/publicInfo'
+import {assertClientRequestContext, captureClientRequestContext} from '@/client/requestContext'
 import {useConfigStore} from '@/stores/config'
 import {useAuthStore} from '@/stores/auth'
 import {removeToken} from '@/helpers/auth'
@@ -31,6 +33,9 @@ function candidateUrls(pUrl: string): string[] {
 		throw new InvalidApiUrlProvidedError()
 	}
 
+	if (urlToCheck.username || urlToCheck.password || urlToCheck.search || urlToCheck.hash) {
+		throw new InvalidApiUrlProvidedError()
+	}
 	const candidates = [normalizeApiUrl(urlToCheck.toString())]
 	if (urlToCheck.port !== API_DEFAULT_PORT) {
 		urlToCheck.port = API_DEFAULT_PORT
@@ -47,48 +52,54 @@ function resolveApiRoot(url: string): string | null {
 	}
 }
 
+let generation = 0
+
 export const checkAndSetApiUrl = (pUrl: string | undefined | null): Promise<string> => {
-	if (pUrl === null || typeof pUrl === 'undefined') {
-		throw new NoApiUrlProvidedError()
-	}
+	if (pUrl === null || typeof pUrl === 'undefined') throw new NoApiUrlProvidedError()
+	return selectApi(candidateUrls(pUrl))
+}
 
-	const candidates = candidateUrls(pUrl)
+async function selectApi(candidates: string[]) {
+	const current = ++generation
 	const oldUrl = window.API_URL
-	const oldApiBase = typeof oldUrl === 'string' ? getApiBaseUrl() : null
-	const configStore = useConfigStore()
-
-	let probe: Promise<boolean> = Promise.reject(new InvalidApiUrlProvidedError())
-	for (const candidate of candidates) {
-		probe = probe.catch(() => {
-			window.API_URL = candidate
-			return configStore.update()
-		})
+	const oldApiBase = getApiBaseUrl()
+	const owner = captureClientRequestContext()
+	const storedUrl = localStorage.getItem('API_URL')
+	function check() {
+		assertClientRequestContext(owner)
+		if (current !== generation || localStorage.getItem('API_URL') !== storedUrl) {
+			throw new DOMException('Server selection changed', 'AbortError')
+		}
 	}
 
-	return probe
-		.catch(e => {
-			console.warn(`Could not fetch 'info' from the provided endpoint ${pUrl}.`)
-			window.API_URL = oldUrl
-			throw e
-		})
-		.then(success => {
-			if (success) {
-				if (getApiBaseUrl() !== oldApiBase) {
-					configureApiClient()
-					queryClient.clear()
-				}
-				// Tokens belong to the stored server. Not oldUrl: boot starts from index.html's value.
-				const storedUrl = localStorage.getItem('API_URL')
-				if (storedUrl !== null && resolveApiRoot(storedUrl) !== resolveApiRoot(window.API_URL)) {
-					removeToken()
-					const authStore = useAuthStore()
-					authStore.setAuthenticated(false)
-					authStore.setSession(null)
-				}
-				localStorage.setItem('API_URL', window.API_URL)
-				return window.API_URL
-			}
-
-			throw new InvalidApiUrlProvidedError()
-		})
+	// Keep every authenticated read pinned to the current server while a
+	// candidate is still unverified. Only the last selection can take effect.
+	let failure: unknown = new InvalidApiUrlProvidedError()
+	for (const candidate of candidates) {
+		check()
+		let config
+		try {
+			config = await readPublicInfo(candidate + '/api/v2')
+		} catch (error) {
+			check()
+			failure = error
+			continue
+		}
+		check()
+		if (resolveApiRoot(storedUrl ?? oldUrl) !== resolveApiRoot(candidate)) {
+			removeToken()
+			const authStore = useAuthStore()
+			authStore.setAuthenticated(false)
+			authStore.setSession(null)
+		}
+		window.API_URL = candidate
+		if (getApiBaseUrl() !== oldApiBase) {
+			configureApiClient()
+			queryClient.clear()
+		}
+		useConfigStore().setConfig(config)
+		localStorage.setItem('API_URL', candidate)
+		return candidate
+	}
+	throw failure
 }

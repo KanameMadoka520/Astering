@@ -8,7 +8,7 @@ import {
 	labelsUpdate,
 } from '@/client/generated'
 import type {Label, LabelWritable} from '@/client/generated'
-import {queryClient, retryRead} from '@/client/queryClient'
+import {queryClient, retryPage} from '@/client/queryClient'
 import {assertClientRequestContext, captureClientRequestContext} from '@/client/requestContext'
 import {fetchAllPages} from './fetchAllPages'
 import {colorFromHex} from '@/helpers/color/colorFromHex'
@@ -39,7 +39,7 @@ async function fetchAllLabels(signal: AbortSignal): Promise<Label[]> {
 	const labels = await fetchAllPages(async page => {
 		assertClientRequestContext(owner)
 		return (await labelsList({query: {page}, signal})).data
-	}, {signal, retryPage: retryRead, batchSize: 2})
+	}, {signal, retryPage, batchSize: 2})
 	assertClientRequestContext(owner)
 	return labels
 }

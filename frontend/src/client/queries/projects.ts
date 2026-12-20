@@ -14,7 +14,7 @@ import type {
 	ProjectView,
 	ProjectWritable,
 } from '@/client/generated'
-import {queryClient, retryRead} from '@/client/queryClient'
+import {queryClient, retryPage} from '@/client/queryClient'
 import {assertClientRequestContext, captureClientRequestContext} from '@/client/requestContext'
 import {PERMISSIONS} from '@/constants/permissions'
 import {colorFromHex} from '@/helpers/color/colorFromHex'
@@ -168,7 +168,7 @@ async function fetchAllProjects(signal?: AbortSignal): Promise<ProjectListResult
 		// another page or normalize its response after the consumer has left.
 		signal?.throwIfAborted()
 		return data
-	}, {signal, retryPage: retryRead, batchSize: 3})
+	}, {signal, retryPage, batchSize: 3})
 	assertClientRequestContext(owner)
 	return partitionProjects(projects)
 }

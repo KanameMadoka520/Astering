@@ -11,6 +11,14 @@ export function retryRead(failureCount: number, cause: unknown): boolean {
 	return typeof status !== 'number' || status === 408 || status >= 500
 }
 
+// Paging handles transient failures inside the failed page only. Respect a
+// client's more restrictive read policy even with the outer retry disabled.
+export function retryPage(failureCount: number, cause: unknown): boolean {
+	const policy = queryClient.getDefaultOptions().queries?.retry
+	if (!retryRead(failureCount, cause) || policy === false || policy === 0) return false
+	return typeof policy !== 'function' || policy === retryRead || policy(failureCount, cause as Error)
+}
+
 export const queryClient = new QueryClient({
 	queryCache: new QueryCache({
 		onError: (cause, query) => {

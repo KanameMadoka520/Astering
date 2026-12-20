@@ -8,7 +8,7 @@ import {
 } from '@/client/generated'
 import {assertClientRequestContext, captureClientRequestContext, isClientRequestContextCurrent} from '@/client/requestContext'
 import {fetchAllPages} from './fetchAllPages'
-import {retryRead} from '@/client/queryClient'
+import {retryPage} from '@/client/queryClient'
 
 export type CalendarTaskItem = CalendarTask
 export type CalendarDay = Required<CalendarDayBoundary>
@@ -53,7 +53,7 @@ export function calendarTasksQuery(options: CalendarTaskOptions) {
 				assertClientRequestContext(owner)
 				first ??= data
 				return data
-			}, {signal, retryPage: retryRead, batchSize: 2})
+			}, {signal, retryPage, batchSize: 2})
 			signal.throwIfAborted()
 			return {
 				...first!,

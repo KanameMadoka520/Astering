@@ -58,7 +58,7 @@ describe('config store', () => {
 
 			await store.update()
 
-			expect(sdk.info).toHaveBeenCalledWith(expect.objectContaining({baseUrl: 'https://example.test/api/v2'}))
+			expect(sdk.info).toHaveBeenCalledWith(expect.objectContaining({baseUrl: 'https://example.test/api/v2', credentials: 'omit'}))
 			expect(store.version).toBe('v2')
 			expect(store.enabled_pro_features).toEqual(['admin_panel'])
 		})

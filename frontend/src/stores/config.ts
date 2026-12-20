@@ -1,11 +1,9 @@
-import {computed, reactive, toRefs} from 'vue'
+import {computed, reactive, ref, toRefs} from 'vue'
 import {acceptHMRUpdate, defineStore} from 'pinia'
 
-import {getApiBaseUrl, getApiRootUrl, InvalidApiUrlProvidedError} from '@/helpers/apiUrl'
-import {canonicalApiBaseUrl} from '@/client/requestContext'
-import {info, type VikunjaInfos, type AuthInfo} from '@/client/generated'
-import {publicClient} from '@/client/publicClient'
-import {ApiError} from '@/client/problem'
+import {getApiBaseUrl, getApiRootUrl} from '@/helpers/apiUrl'
+import type {VikunjaInfos, AuthInfo} from '@/client/generated'
+import {readPublicInfo} from '@/client/queries/publicInfo'
 import {captureClientRequestContext, isClientRequestContextCurrent} from '@/client/requestContext'
 
 import type {IProvider} from '@/types/IProvider'
@@ -92,9 +90,11 @@ export const useConfigStore = defineStore('config', () => {
 	const state: ConfigState = reactive(defaultConfig())
 
 	const migratorsEnabled = computed(() => state.available_migrators?.length > 0)
-	const apiBase = computed(() => new URL(`${getApiRootUrl()}/`, window.location.origin).href.replace(/\/$/, ''))
+	const activeRoot = ref(getApiRootUrl())
+	const apiBase = computed(() => new URL(activeRoot.value + '/', window.location.origin).href.replace(/\/$/, ''))
 
 	function setConfig(config: VikunjaInfos) {
+		activeRoot.value = getApiRootUrl()
 		const {$schema: _schema, ...wire} = config
 		Reflect.deleteProperty(wire, '__proto__')
 		const defaults = defaultConfig()
@@ -132,22 +132,7 @@ export const useConfigStore = defineStore('config', () => {
 
 	async function update(): Promise<boolean> {
 		const request = captureClientRequestContext()
-		let config: VikunjaInfos
-		try {
-			const response = await info({
-				client: publicClient,
-				baseUrl: canonicalApiBaseUrl(getApiBaseUrl()),
-			})
-			config = response.data
-		} catch (e) {
-			throw e instanceof Error && !(e instanceof ApiError) ? e : new InvalidApiUrlProvidedError()
-		}
-
-		if (typeof config.version === 'undefined') {
-			throw new InvalidApiUrlProvidedError()
-		}
-
-		// A newer probe already owns window.API_URL; writing this answer would stomp it.
+		const config = await readPublicInfo(getApiBaseUrl())
 		if (!isClientRequestContextCurrent(request)) {
 			return false
 		}

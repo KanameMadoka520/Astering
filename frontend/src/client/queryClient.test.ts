@@ -1,7 +1,7 @@
 import {beforeEach, describe, expect, it, vi} from 'vitest'
 import {CancelledError} from '@tanstack/vue-query'
 
-import {queryClient, retryRead} from './queryClient'
+import {queryClient, retryPage, retryRead} from './queryClient'
 import {error} from '@/message'
 
 vi.mock('@/message', () => ({error: vi.fn()}))
@@ -17,6 +17,19 @@ function failingQuery(queryKey: string[], cause: unknown) {
 }
 
 describe('queryClient', () => {
+	it('honors stricter page retry policies without broadening the set of retryable errors', () => {
+		const defaults = queryClient.getDefaultOptions()
+		try {
+			expect(retryPage(0, {status: 503})).toBe(true)
+			queryClient.setDefaultOptions({queries: {retry: false}})
+			expect(retryPage(0, {status: 503})).toBe(false)
+			queryClient.setDefaultOptions({queries: {retry: () => true}})
+			expect(retryPage(0, {status: 403})).toBe(false)
+			expect(retryPage(1, {status: 503})).toBe(false)
+		} finally {
+			queryClient.setDefaultOptions(defaults)
+		}
+	})
 	it.each([400, 401, 403, 404, 409, 422, 429])('does not repeat a read rejected with HTTP %s', async status => {
 		const read = vi.fn().mockRejectedValue({status})
 		await expect(queryClient.fetchQuery({queryKey: ['rejected', String(status)], queryFn: read})).rejects.toEqual({status})
