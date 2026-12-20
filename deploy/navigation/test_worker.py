@@ -1,4 +1,5 @@
 """Control and framing tests. No weights, accounts or audio required."""
+from importlib.util import find_spec
 import socket
 import struct
 import threading
@@ -8,6 +9,25 @@ from concurrent.futures import ThreadPoolExecutor
 
 import worker
 from vocabulary import prepare_tokens
+
+
+@unittest.skipUnless(find_spec("numpy"), "Run in the recognition image for audio processing tests")
+class SignalTests(unittest.TestCase):
+    def test_silence_and_constant_noise_do_not_reach_the_decoder(self):
+        import numpy as np
+
+        noise = np.random.default_rng(42).integers(-128, 128, worker.RATE, dtype="<i2")
+        for signal in [bytes(3200), noise.tobytes(), bytes(9600) + noise.tobytes() + bytes(6400)]:
+            self.assertIsNone(worker.speech_samples(signal))
+
+    def test_bounded_linear_gain_does_not_change_loud_audio(self):
+        import numpy as np
+
+        for peak, gain in [(64, 16), (512, 4), (2048, 1), (32767, 1)]:
+            data = np.repeat(np.array([0, -peak, peak // 4, peak // 2, peak, 0], dtype="<i2"), 1600)
+            samples = worker.speech_samples(data.tobytes())
+            np.testing.assert_array_equal(samples, data.astype(np.float32) * gain / 32768)
+            self.assertEqual(samples.dtype, np.float32)
 
 
 class VocabularyTests(unittest.TestCase):
@@ -95,6 +115,29 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(client.recv(1), b"")
         self.models.started = None
         self.assertEqual(reply(self.request(b"H")), b"ready")
+
+    def test_selectable_models_and_skippable_previews(self):
+        self.assertEqual(reply(self.request(b"C")), b"live")
+        self.models.alternate = object()
+        self.assertEqual(reply(self.request(b"C")), b"live-x2")
+        pending = self.request(b"I", b"home")
+        self.assertTrue(self.index.started.wait(1))
+        try:
+            self.assertEqual(self.models.run(lambda: b"second", preview=True), b"")
+            self.assertEqual(reply(self.request(b"C")), b"live-x2")
+        finally:
+            self.index.finish.set()
+            self.assertEqual(reply(pending), b'{"page": "home"}')
+        self.assertEqual(self.models.run(lambda: b"next", preview=True), b"next")
+
+    def test_malformed_audio_fails_closed(self):
+        for operation in (b"S", b"P", b"Q", b"Z", b"C", b"!"):
+            with self.request(operation, b"odd") as client:
+                try:
+                    self.assertEqual(client.recv(1), b"")
+                except ConnectionResetError:
+                    # The bad payload is deliberately left unread.
+                    pass
 
     def test_bad_frame_and_early_disconnect_release_their_slots(self):
         with self.request(b"I", "字".encode() * 241) as client:

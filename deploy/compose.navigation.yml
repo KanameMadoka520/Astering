@@ -6,7 +6,7 @@ services:
     volumes:
       - ./navigation-run:/run/astering-navigation:ro
   navigation:
-    image: ${ASTERING_NAVIGATION_IMAGE:-astering-navigation:3}
+    image: ${ASTERING_NAVIGATION_IMAGE:-astering-navigation:4}
     pull_policy: never
     restart: unless-stopped
     network_mode: none
@@ -15,7 +15,8 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     cpus: 2
-    mem_limit: 850m
+    # Two local models, including their warm 15-second inference buffers.
+    mem_limit: 1280m
     pids_limit: 48
     volumes:
       - ./navigation-run:/run/astering-navigation

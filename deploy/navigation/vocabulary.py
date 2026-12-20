@@ -33,8 +33,13 @@ def prepare_tokens(source, words):
     return "\n".join(lines) + "\n"
 
 
-if __name__ == "__main__":
-    models = Path("/models")
+def prepare(models):
     source = (models / "tokens.txt").read_text(encoding="utf-8")
     commands = Path(__file__).with_name("commands.txt").read_text(encoding="utf-8").splitlines()
     (models / "tokens-cjk.txt").write_text(prepare_tokens(source, commands), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    prepare(Path("/models"))
+    if Path("/models/clear").is_dir():
+        prepare(Path("/models/clear"))
