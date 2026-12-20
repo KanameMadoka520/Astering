@@ -1,0 +1,9 @@
+FROM python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+ENV PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 TOKENIZERS_PARALLELISM=false
+WORKDIR /worker
+COPY requirements.lock models.py ./
+RUN python -m pip install --no-deps --only-binary=:all: --disable-pip-version-check --require-hashes --no-compile --no-cache-dir -r requirements.lock
+RUN python models.py
+COPY worker.py semantic.py anchors.json ./
+USER 1000:1000
+ENTRYPOINT ["python", "-u", "worker.py"]

@@ -3955,6 +3955,104 @@ export type ModelStep = {
     usage?: Usage;
 };
 
+export type NavigationCapabilities = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * The account has a default text assistant connection.
+     */
+    assistant?: boolean;
+    /**
+     * A local speech and semantic worker is installed.
+     */
+    local?: boolean;
+    /**
+     * The account has a default transcription connection.
+     */
+    personal?: boolean;
+};
+
+export type NavigationIntent = {
+    /**
+     * A named destination, or unknown when the command is not understood.
+     */
+    page?: 'home' | 'open' | 'today' | 'overdue' | 'upcoming' | 'calendar' | 'projects' | 'project' | 'board' | 'list' | 'table' | 'gantt' | 'versions' | 'timeline' | 'lifecycle' | 'task' | 'notes' | 'note' | 'compass' | 'principle' | 'action' | 'vision' | 'memory' | 'journal' | 'drive' | 'arona' | 'aronaPreferences' | 'automations' | 'labels' | 'teams' | 'settings' | 'models' | 'speech' | 'roles' | 'mcp' | 'storage' | 'sessions' | 'push' | 'showcase' | 'profile' | 'email' | 'unknown';
+    /**
+     * Relative period, interpreted in the account time zone.
+     */
+    period?: 'today' | 'tomorrow' | 'dayAfterTomorrow' | 'yesterday' | 'thisWeek' | 'nextWeek' | 'lastWeek' | 'thisMonth' | 'nextMonth' | 'lastMonth';
+    /**
+     * Optional verbatim name from the command. Not an authenticated resource identifier.
+     */
+    subject?: string;
+    /**
+     * Optional calendar view.
+     */
+    view?: 'day' | 'week' | 'month' | 'agenda';
+};
+
+export type NavigationIntentInputBody = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Use the site matcher or send this command to the account's default assistant.
+     */
+    method?: 'local' | 'assistant';
+    /**
+     * One command. No page contents or conversation history.
+     */
+    text?: string;
+};
+
+export type NavigationResult = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Optional second site destination for a close local match.
+     */
+    alternative?: string;
+    /**
+     * Validated page classification. Can never execute a change.
+     */
+    intent?: NavigationIntent;
+    /**
+     * Ask the user to select a result before opening anything.
+     */
+    suggest_only?: boolean;
+};
+
+export type NavigationSpeechInputBody = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Base64 WAV. Mono PCM16 at 16 kHz, between 100 ms and 15 seconds.
+     */
+    audio?: string;
+    /**
+     * Site worker or explicitly selected personal transcription connection. Never fails over between providers.
+     */
+    source?: 'local' | 'personal';
+};
+
+export type NavigationTranscription = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Transient transcript. An empty result means no recognizable speech.
+     */
+    text?: string;
+};
+
 export type NoteOrganizationApplyRequest = {
     /**
      * A URL to the JSON Schema for this object.
@@ -10567,6 +10665,65 @@ export type ModelListWritable = {
     truncated?: boolean;
 };
 
+export type NavigationCapabilitiesWritable = {
+    /**
+     * The account has a default text assistant connection.
+     */
+    assistant?: boolean;
+    /**
+     * A local speech and semantic worker is installed.
+     */
+    local?: boolean;
+    /**
+     * The account has a default transcription connection.
+     */
+    personal?: boolean;
+};
+
+export type NavigationIntentInputBodyWritable = {
+    /**
+     * Use the site matcher or send this command to the account's default assistant.
+     */
+    method?: 'local' | 'assistant';
+    /**
+     * One command. No page contents or conversation history.
+     */
+    text?: string;
+};
+
+export type NavigationResultWritable = {
+    /**
+     * Optional second site destination for a close local match.
+     */
+    alternative?: string;
+    /**
+     * Validated page classification. Can never execute a change.
+     */
+    intent?: NavigationIntent;
+    /**
+     * Ask the user to select a result before opening anything.
+     */
+    suggest_only?: boolean;
+};
+
+export type NavigationSpeechInputBodyWritable = {
+    /**
+     * Base64 WAV. Mono PCM16 at 16 kHz, between 100 ms and 15 seconds.
+     */
+    audio?: string;
+    /**
+     * Site worker or explicitly selected personal transcription connection. Never fails over between providers.
+     */
+    source?: 'local' | 'personal';
+};
+
+export type NavigationTranscriptionWritable = {
+    /**
+     * Transient transcript. An empty result means no recognizable speech.
+     */
+    text?: string;
+};
+
 export type NoteOrganizationApplyRequestWritable = {
     /**
      * Current saved article revision explicitly reviewed by the user.
@@ -14303,6 +14460,81 @@ export type TcyAiModelsResponses = {
 };
 
 export type TcyAiModelsResponse = TcyAiModelsResponses[keyof TcyAiModelsResponses];
+
+export type NavigationCapabilitiesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/ai/navigation';
+};
+
+export type NavigationCapabilitiesErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type NavigationCapabilitiesError = NavigationCapabilitiesErrors[keyof NavigationCapabilitiesErrors];
+
+export type NavigationCapabilitiesResponses = {
+    /**
+     * OK
+     */
+    200: NavigationCapabilities;
+};
+
+export type NavigationCapabilitiesResponse = NavigationCapabilitiesResponses[keyof NavigationCapabilitiesResponses];
+
+export type NavigationInterpretData = {
+    body: NavigationIntentInputBodyWritable;
+    path?: never;
+    query?: never;
+    url: '/ai/navigation/intent';
+};
+
+export type NavigationInterpretErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type NavigationInterpretError = NavigationInterpretErrors[keyof NavigationInterpretErrors];
+
+export type NavigationInterpretResponses = {
+    /**
+     * OK
+     */
+    200: NavigationResult;
+};
+
+export type NavigationInterpretResponse = NavigationInterpretResponses[keyof NavigationInterpretResponses];
+
+export type NavigationTranscribeData = {
+    body: NavigationSpeechInputBodyWritable;
+    path?: never;
+    query?: never;
+    url: '/ai/navigation/transcribe';
+};
+
+export type NavigationTranscribeErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type NavigationTranscribeError = NavigationTranscribeErrors[keyof NavigationTranscribeErrors];
+
+export type NavigationTranscribeResponses = {
+    /**
+     * OK
+     */
+    200: NavigationTranscription;
+};
+
+export type NavigationTranscribeResponse = NavigationTranscribeResponses[keyof NavigationTranscribeResponses];
 
 export type TcyAiPreferencesData = {
     body?: never;

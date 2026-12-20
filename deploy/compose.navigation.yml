@@ -1,0 +1,27 @@
+# Optional Linux amd64 companion. Pre-create ./navigation-run with owner 1000:1000, mode 0700.
+services:
+  astering:
+    environment:
+      ASTERING_NAVIGATION_SOCKET: /run/astering-navigation/recognize.sock
+    volumes:
+      - ./navigation-run:/run/astering-navigation:ro
+  navigation:
+    image: ${ASTERING_NAVIGATION_IMAGE:-astering-navigation:1}
+    pull_policy: never
+    restart: unless-stopped
+    network_mode: none
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    cpus: 2
+    mem_limit: 850m
+    pids_limit: 48
+    volumes:
+      - ./navigation-run:/run/astering-navigation
+    healthcheck:
+      test: ["CMD", "python", "worker.py", "--check"]
+      interval: 60s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
