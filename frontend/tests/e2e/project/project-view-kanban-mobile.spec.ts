@@ -52,6 +52,46 @@ async function seedBoard(owner = 1) {
 
 const lane = (page: Page, id: number) => page.locator(`.kanban .bucket[data-bucket-id="${id}"]`)
 
+for (const width of [390, 1440]) {
+	test('voice navigation steps through the visible board and scrolls inside a column at ' + width, async ({
+		authenticatedPage: page,
+	}) => {
+		await seedBoard()
+		await page.setViewportSize({width, height: 800})
+		await page.emulateMedia({reducedMotion: 'reduce'})
+		await page.goto('/projects/1/4')
+		const written: string[] = []
+		page.on('request', request => {
+			if (request.method() !== 'GET' && /\/api\/v2\/(projects|tasks)\//u.test(request.url())) written.push(request.method())
+		})
+		const scroller = lane(page, 1).locator('.tasks')
+		await expect(scroller).toBeVisible()
+		async function say(text: string) {
+			await page.locator('[data-navigation-trigger]:visible').first().click()
+			const input = page.locator('[data-navigation-input]')
+			await input.fill(text)
+			await input.press('Enter')
+			await expect(input).toHaveCount(0)
+		}
+		await say('往下翻一屏')
+		await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBeGreaterThan(100)
+		await say('回到顶部')
+		await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBe(0)
+		await say('翻到最后一列')
+		await expect(lane(page, 6)).toBeInViewport({ratio: 0.8})
+		await expect(page.locator('.arrival-message')).toContainText('6')
+		await say('previous column')
+		await expect(page.locator('.arrival-message')).toContainText('5')
+		await say('跳到 Review 那一列')
+		await expect(page.locator('.arrival-message')).toContainText('3')
+		await expect(lane(page, 3)).toBeInViewport({ratio: 0.8})
+		await say('第一列')
+		await expect(lane(page, 1)).toBeInViewport({ratio: 0.8})
+		await expect(page).toHaveURL(/\/projects\/1\/4$/)
+		expect(written).toEqual([])
+	})
+}
+
 async function expectStoredMove(api: APIRequestContext, token: string, bucket: number) {
 	const response = await api.get('/api/v2/projects/1/views/4/buckets/tasks', {
 		headers: {Authorization: `Bearer ${token}`},

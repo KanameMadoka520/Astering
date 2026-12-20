@@ -14,6 +14,7 @@ import NavigationMark from './NavigationMark.vue'
 const props = defineProps<{previous?: string}>()
 const {t} = useI18n({useScope: 'global'})
 const {
+	page,
 	speech,
 	phase,
 	problem,
@@ -61,6 +62,7 @@ const prompt = computed(() => selection.value?.prompt)
 const micTitle = computed(() => listening.value ? t('voiceNav.stop')
 	: step.value ? t('voiceNav.abort') : t('voiceNav.listen'))
 const note = computed(() => {
+	if (listening.value && choices.value.length === 1) return t('voiceNav.listenConfirm')
 	if (listening.value && choices.value.length > 1) return t('voiceNav.listenChoice')
 	if (listening.value) return t('voiceNav.listenHint')
 	if (step.value) return micTitle.value
@@ -83,8 +85,8 @@ const projectExample = computed(() => {
 const exampleGroup = ref(0)
 const examples = computed(() => [
 	[
-		{icon: 'calendar', label: t('voiceNav.exampleCalendar')},
-		{icon: 'table', label: projectExample.value},
+		{icon: 'calendar', label: t(page.value?.kind === 'calendar' ? 'voiceNav.exampleTurn' : 'voiceNav.exampleCalendar')},
+		{icon: 'table', label: page.value?.kind === 'board' ? t('voiceNav.exampleColumn') : projectExample.value},
 		{icon: 'compass', label: t('voiceNav.exampleCompass')},
 		{icon: 'book-open', label: t('voiceNav.exampleNotes')},
 	],

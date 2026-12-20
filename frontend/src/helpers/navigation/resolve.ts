@@ -4,6 +4,7 @@ import type {ProjectResponse} from '@/client/queries/projects'
 import {datedRoute, sections, simpleRoute, viewKinds} from './destinations'
 import {spokenNumber} from './dates'
 import {searchKey, type Destination, type Target} from './parse'
+import type {ColumnCommand} from './pageCommands'
 
 type Resource = {
 	id: number
@@ -35,6 +36,7 @@ export type Choice = {
 } & (
 	| {route: RouteLocationRaw}
 	| {target: Target, projectId?: number}
+	| {column: number}
 )
 
 export type Resolution = {
@@ -43,18 +45,37 @@ export type Resolution = {
 	prompt?: 'choose' | 'project' | 'space' | 'view' | 'noView' | 'noMatch' | 'more' | 'noSpace' | 'needName'
 }
 
-function matchResources<T extends Resource>(options: T[], name: string) {
+// A single missing, inserted or different letter can be a dictation error.
+// Only offer it as a choice. Avoid conflating room numbers and class names.
+function nearbyTitle(a: string, b: string) {
+	if (Math.abs(a.length - b.length) > 1 || Math.min(a.length, b.length) < 4 ||
+		Math.max(a.length, b.length) > 100 || /[\p{N}零〇一二两三四五六七八九十]/u.test(a + b)) return false
+	const x = [...a]
+	const y = [...b]
+	if (Math.abs(x.length - y.length) > 1 || Math.min(x.length, y.length) < 4) return false
+	let i = 0
+	while (i < x.length && x[i] === y[i]) i++
+	// At the first difference skip one code point on the longer side, or
+	// one on both sides for a substitution. The entire suffix must match.
+	const left = x.length < y.length ? i : i + 1
+	const right = y.length < x.length ? i : i + 1
+	return x.slice(left).join('') === y.slice(right).join('')
+}
+
+function matchResources<T extends Resource>(options: T[], name: string, allowNearby = false) {
 	const needle = searchKey(name)
 	const exact: T[] = []
 	const partial: T[] = []
+	const suggestions: T[] = []
 	if (!needle) return {matches: exact, exact: false}
 	for (const item of options) {
 		const aliases = [item.title, ...(item.aliases ?? [])].map(searchKey)
 		if (aliases.includes(needle)) exact.push(item)
 		else if (aliases.some(alias => alias.includes(needle))) partial.push(item)
+		else if (allowNearby && !exact.length && !partial.length && nearbyTitle(needle, aliases[0])) suggestions.push(item)
 	}
 	return {
-		matches: exact.length ? exact : partial,
+		matches: exact.length ? exact : partial.length ? partial : suggestions,
 		exact: exact.length > 0,
 	}
 }
@@ -74,6 +95,19 @@ function resourceChoice(page: Destination, item: Resource) {
 		label: item.title,
 		detail: [item.detail, '#' + item.id].filter(Boolean).join(' · '),
 	}
+}
+
+export function resolveColumn(command: ColumnCommand, columns: Resource[], activeId?: number): Resolution {
+	const at = (item: Resource): Choice => ({...resourceChoice('board', item), column: item.id})
+	if ('name' in command) {
+		const {matches, exact} = matchResources(columns, command.name)
+		return results(matches.map(at), exact ? undefined : 'choose')
+	}
+	const current = columns.findIndex(item => item.id === activeId)
+	const index = 'index' in command ? command.index
+		: command.move === 'last' ? columns.length - 1
+			: current < 0 ? -1 : current + (command.move === 'next' ? 1 : -1)
+	return results(columns[index] ? [at(columns[index])] : [])
 }
 
 function direct(page: Destination, route: RouteLocationRaw): Resolution {
@@ -112,7 +146,7 @@ async function spaceResolution(target: Target, library: Library): Promise<Resolu
 	}
 	const selected = spaces.find(space => space.id === library.currentSpace)
 	const {matches, exact} = subject
-		? matchResources(spaces, subject)
+		? matchResources(spaces, subject, true)
 		: {matches: selected ? [selected] : spaces, exact: true}
 	const kind = sections[page as keyof typeof sections]
 	const choices = matches.map(space => ({
@@ -170,7 +204,7 @@ async function projectResolution(target: Target, library: Library, chosen?: numb
 	}
 	const id = subject && matchesId(subject)
 	const {matches, exact} = subject && !id
-		? matchResources(projects, subject)
+		? matchResources(projects, subject, true)
 		: {
 			matches: id ? projects.filter(item => item.id === id) : [...projects].sort((a, b) =>
 				Number(b.is_favorite) - Number(a.is_favorite)),

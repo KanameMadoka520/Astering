@@ -76,7 +76,9 @@ function calendarView(text: string): CalendarView | undefined {
 }
 
 function weekdayDate(text: string, today: string): CalendarSelection | undefined {
-	const zh = text.match(/(上|下|这|本)?个?(?:星期|周|礼拜)([一二三四五六日天1-7])/u)
+	// In colloquial Chinese a qualifier can precede a complete weekday,
+	// as in “这周周五” or “下周星期二”. Keep it even after Friday has passed.
+	const zh = text.match(/(上|下|这|本)?个?(?:星期|周|礼拜){1,2}([一二三四五六日天1-7])/u)
 	const en = text.match(/\b(last |next |this )?(mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b/u)
 	if (!zh && !en) return
 	const target = zh
@@ -116,6 +118,8 @@ function calendarDate(input: string, today: string): CalendarSelection {
 		return withView(exactDate(Number(month.slice(0, 4)), Number(month.slice(5, 7)), spokenNumber(day[1])))
 	}
 	if (text.includes('大后天')) return withView({date: addCalendarDays(today, 3), view: 'day'})
+	if (text.includes('大前天')) return withView({date: addCalendarDays(today, -3), view: 'day'})
+	if (/前天|\bday before yesterday\b/u.test(text)) return withView({date: addCalendarDays(today, -2), view: 'day'})
 	const period = periods.find(([pattern]) => pattern.test(text))?.[1]
 	if (period) return withView(periodDate(period, today))
 	return view ? {view} : {}

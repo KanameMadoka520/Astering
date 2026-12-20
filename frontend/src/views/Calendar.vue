@@ -16,6 +16,7 @@ import {isRequestContextAbort} from '@/client/requestContext'
 import {useGlobalNow} from '@/composables/useGlobalNow'
 import {useProjects} from '@/composables/useProjects'
 import {useTitle} from '@/composables/useTitle'
+import {registerNavigationPage} from '@/composables/navigation/page'
 import {
 	addCalendarDays,
 	addCalendarMonths,
@@ -184,12 +185,33 @@ function openCreate(selection: string | CreateSelection = selectedDate.value) {
 	createOpen.value = true
 }
 
-function navigate(direction: number) {
-	const next = view.value === 'month'
+function adjacentDate(direction: number) {
+	return view.value === 'month'
 		? addCalendarMonths(date.value, direction)
 		: addCalendarDays(range.value.from, direction * range.value.dates.length)
-	jumpToDate(next)
 }
+
+function navigate(direction: number) {
+	jumpToDate(adjacentDate(direction))
+}
+
+registerNavigationPage({
+	kind: 'calendar',
+	step({direction, unit}) {
+		const next = unit === 'page' ? adjacentDate(direction)
+			: unit === 'month' ? addCalendarMonths(selectedDate.value, direction)
+				: addCalendarDays(selectedDate.value, direction * (unit === 'week' ? 7 : 1))
+		if (clampCalendarDate(next) !== next) return
+		const mode = unit === 'page' ? view.value : unit
+		return {name: 'calendar', query: {
+			...savedQuery.value,
+			view: mode,
+			date: next,
+			selected: undefined,
+			at: mode === 'day' ? savedQuery.value.at : undefined,
+		}}
+	},
+})
 
 function created(taskId: number) {
 	createOpen.value = false

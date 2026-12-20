@@ -261,6 +261,9 @@ test('a follow-up keeps the requested view and a scoped task never falls back to
 	await open(page)
 	await send(page, '打开看板')
 	await expect(page.locator('[data-navigation-choice]')).toHaveCount(2)
+	await send(page, '就是这个')
+	await expect(page.locator('.nav-problem')).toBeVisible()
+	await expect(page.locator('[data-navigation-choice]')).toHaveCount(2)
 	await send(page, '研究计划')
 	await expect(page).toHaveURL(/\/projects\/6\/35$/)
 	await expect(page.locator('.kanban')).toBeVisible()
@@ -274,6 +277,60 @@ test('a follow-up keeps the requested view and a scoped task never falls back to
 	await send(page, '打开研究计划项目里的任务整理数据')
 	await expect(page).toHaveURL(/\/tasks\/32$/)
 	await visit(page, '打开课题二组项目里的任务整理数据', '/tasks/31')
+})
+
+test('a single near match needs confirmation and a calendar filter gives current project context', async ({
+	authenticatedPage: page,
+}) => {
+	await board()
+	await ProjectFactory.create(1, {id: 7, title: '课题二组'}, false)
+	await page.setViewportSize({width: 390, height: 844})
+	await page.goto('/')
+	await open(page)
+	await send(page, '我想看研究计画的看板')
+	await expect(page.locator('[data-navigation-choice]')).toHaveCount(1)
+	await expect(page.locator('[data-navigation-choice]')).toContainText('研究计划')
+	await expect(page).toHaveURL(url => url.pathname === '/')
+	await send(page, '打开二月三十号的日程')
+	await expect(page.locator('[data-navigation-choice]')).toHaveCount(0)
+	await send(page, '就是这个')
+	await expect(page.locator('.nav-problem')).toBeVisible()
+	await expect(page).toHaveURL(url => url.pathname === '/')
+	await send(page, '我想看研究计画的看板')
+	await expect(page.locator('[data-navigation-choice]')).toHaveCount(1)
+	await send(page, '就是这个')
+	await expect(page).toHaveURL(/\/projects\/6\/35$/)
+	await visit(page, '研究计划项目明天的日程', '/calendar')
+	await expect(page).toHaveURL(url => url.searchParams.get('project') === '6')
+	await visit(page, '当前项目的看板', '/projects/6/35')
+	await visit(page, '帮我看一下我还没完成的任务', '/')
+	await expect(page).toHaveURL(url => url.searchParams.get('view') === 'current')
+	await visit(page, '我明天有什么待办', '/calendar')
+	await expect(page).toHaveURL(url => url.searchParams.get('view') === 'day' && url.searchParams.has('date'))
+})
+
+test('relative calendar navigation uses the visible dates and retains the project and display options', async ({
+	authenticatedPage: page,
+}) => {
+	await board()
+	await page.goto('/calendar?project=6&date=2026-01-31&view=day&at=11:30&important=1&zoom=145')
+	await expect(page.locator('.calendar-focus-time')).toBeVisible()
+	await visit(page, '往后翻一天', '/calendar')
+	await expect(page).toHaveURL(url => url.searchParams.get('date') === '2026-02-01' &&
+		url.searchParams.get('at') === '11:30' && url.searchParams.get('view') === 'day')
+	await visit(page, 'move one week ahead', '/calendar')
+	await expect(page).toHaveURL(url => url.searchParams.get('date') === '2026-02-08' &&
+		url.searchParams.get('view') === 'week' && !url.searchParams.has('at'))
+	await visit(page, '向前一个月', '/calendar')
+	await expect(page).toHaveURL(url => url.searchParams.get('date') === '2026-01-08' &&
+		url.searchParams.get('view') === 'month')
+	await visit(page, '下一页', '/calendar')
+	await expect(page).toHaveURL(url => url.searchParams.get('date') === '2026-02-08' &&
+		url.searchParams.get('project') === '6' && url.searchParams.get('important') === '1' &&
+		url.searchParams.get('zoom') === '145')
+	await visit(page, '上一页', '/calendar')
+	await expect(page).toHaveURL(url => url.searchParams.get('date') === '2026-01-08' &&
+		url.searchParams.get('view') === 'month' && url.searchParams.get('project') === '6')
 })
 
 test('shortcuts resolve to real routes and keep the site shell on a phone', async ({authenticatedPage: page}) => {
@@ -467,6 +524,27 @@ test('opening repeatedly rechecks the local worker without uploading or listenin
 		await expect(page.locator(panel)).toHaveCount(0)
 	}
 	expect(submissions).toEqual([])
+})
+
+test('one close project name waits for a spoken confirmation before opening its board', async ({
+	authenticatedPage: page,
+}) => {
+	test.skip(!speech, 'Optional local speech fixtures and site worker')
+	await board('研究计画')
+	await page.setViewportSize({width: 390, height: 844})
+	await page.goto('/')
+	await provideSpeech(page, '06')
+	await open(page)
+	await page.locator('[data-navigation-options] summary').click()
+	await page.locator('[data-navigation-auto]').check()
+	await page.keyboard.press('Escape')
+	await open(page)
+	await expect(page.locator('.nav-prompt')).toContainText('Listening')
+	await provideSpeech(page, 'confirm')
+	await expect(page.locator('.nav-prompt')).toContainText('Is this the one?', {timeout: 10000})
+	await expect(page).toHaveURL(url => url.pathname === '/')
+	await expect(page).toHaveURL(/\/projects\/6\/35$/, {timeout: 10000})
+	await ended(page)
 })
 
 test('automatic local listening handles a quiet command and a spoken choice without a second tap', async ({

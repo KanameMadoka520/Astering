@@ -99,6 +99,25 @@ describe('voice and typed navigation', () => {
 		['带我去语音识别模型配置', {page: 'speech'}],
 		['请问我的文件用了多少存储空间？', {page: 'storage'}],
 		['今天有什么任务', {page: 'today'}],
+		['我明天有什么待办', {page: 'calendar', date: '2026-12-21', view: 'day'}],
+		['请问下周有哪些待处理的任务', {page: 'calendar', date: '2026-12-27', view: 'week'}],
+		['这周周五有没有时间开会', {page: 'calendar', date: '2026-12-18', view: 'day'}],
+		['下周星期二的日程', {page: 'calendar', date: '2026-12-22', view: 'day'}],
+		['帮我看一下我还没完成的任务', {page: 'open'}],
+		['查查那些还没办完的事情', {page: 'open'}],
+		['最近有什么要交的', {page: 'upcoming'}],
+		['我有哪些事情过了截止时间', {page: 'overdue'}],
+		['给我看看之前传过的文件', {page: 'drive'}],
+		['来看看实验室的甘特图', {page: 'gantt', subject: '实验室'}],
+		['去星图看看我写的原则', {page: 'principle'}],
+		['星图的行动纲领', {page: 'action'}],
+		['打开星图空间自由之路中的愿景', {page: 'vision', subject: '自由之路'}],
+		['打开笔记《今天的会议》', {page: 'note', subject: '今天的会议'}],
+		['打开任务「下周的待办」', {page: 'task', subject: '下周的待办'}],
+		['打开笔记本', {page: 'notes'}],
+		['What are my unfinished tasks?', {page: 'open'}],
+		['show me my to-dos for tomorrow', {page: 'calendar', date: '2026-12-21', view: 'day'}],
+		['Open task "Today’s notes"', {page: 'task', subject: 'Today’s notes'}],
 		['我有哪些任务未完成', {page: 'open'}],
 		['Show my calendar next Wednesday', {page: 'calendar', date: '2026-12-23', view: 'day'}],
 		['Open the Research Lab board', {page: 'board', subject: 'Research Lab'}],
@@ -130,12 +149,60 @@ describe('voice and typed navigation', () => {
 		expect(searchKey('GEO Luna - WebGIS')).toBe(searchKey('ＧＥＯLuna-WebGIS'))
 	})
 
+	it('understands relative commands only on the page that supports them', () => {
+		for (const text of ['下一列', '翻到下一列', '下一个栏目', '继续下一列', 'the next column', 'go to the next lane']) {
+			expect(parseCommand(text, today, 'board')).toEqual({kind: 'column', move: 'next'})
+			expect(parseCommand(text, today, 'calendar').kind).not.toBe('column')
+		}
+		expect(parseCommand('上一列', today, 'board')).toEqual({kind: 'column', move: 'previous'})
+		expect(parseCommand('切换到上一栏目', today, 'board')).toEqual({kind: 'column', move: 'previous'})
+		expect(parseCommand('切到第一个栏目', today, 'board')).toEqual({kind: 'column', index: 0})
+		expect(parseCommand('去第三列', today, 'board')).toEqual({kind: 'column', index: 2})
+		expect(parseCommand('column 10', today, 'board')).toEqual({kind: 'column', index: 9})
+		expect(parseCommand('跳到已完成那一列', today, 'board')).toEqual({kind: 'column', name: '已完成'})
+		expect(parseCommand('跳到归档那个栏目', today, 'board')).toEqual({kind: 'column', name: '归档'})
+		expect(parseCommand('项目列表', today, 'board')).toMatchObject({target: {page: 'projects'}})
+		expect(parseCommand('列表视图', today, 'board')).toMatchObject({target: {page: 'list'}})
+		expect(parseCommand('往后翻一天', today, 'calendar')).toEqual({kind: 'calendarStep', unit: 'day', direction: 1})
+		expect(parseCommand('向前一个月', today, 'calendar')).toEqual({kind: 'calendarStep', unit: 'month', direction: -1})
+		expect(parseCommand('下一页', today, 'calendar')).toEqual({kind: 'calendarStep', unit: 'page', direction: 1})
+		for (const text of ['上一页', '翻到上一页', '往前翻页', '往前翻一页', 'previous page']) {
+			expect(parseCommand(text, today, 'calendar')).toEqual({kind: 'calendarStep', unit: 'page', direction: -1})
+		}
+		expect(parseCommand('上一页', today, 'board')).toEqual({kind: 'back'})
+		expect(parseCommand('前天', today, 'calendar')).toMatchObject({target: {date: '2026-12-18'}})
+		expect(parseCommand('大前天的日程', today)).toMatchObject({target: {date: '2026-12-17'}})
+		expect(parseCommand('The day before yesterday', today)).toMatchObject({target: {date: '2026-12-18'}})
+		expect(parseCommand('返回上一页', today, 'calendar')).toEqual({kind: 'back'})
+		expect(parseCommand('明天', today, 'calendar')).toMatchObject({target: {date: '2026-12-21'}})
+		expect(parseCommand('删除第三列', today, 'board')).toEqual({kind: 'blocked'})
+	})
+
+	it.each(['en', 'zh-CN'])('understands the two contextual examples in %s', lang => {
+		const path = new URL('../../i18n/lang/' + lang + '.json', import.meta.url)
+		const copy = JSON.parse(readFileSync(fileURLToPath(path), 'utf8')).voiceNav
+		expect(parseCommand(copy.exampleColumn, today, 'board')).toEqual({kind: 'column', move: 'last'})
+		expect(parseCommand(copy.exampleTurn, today, 'calendar')).toEqual({kind: 'calendarStep', direction: 1, unit: 'week'})
+	})
+
 	it('understands follow-up answers and local controls', () => {
 		expect(parseCommand('第二个。', today)).toEqual({kind: 'pick', index: 1})
+		expect(parseCommand('我要第二个。', today)).toEqual({kind: 'pick', index: 1})
+		expect(parseCommand('就第一个吧', today)).toEqual({kind: 'pick', index: 0})
+		expect(parseCommand('请给我打开第三个', today)).toEqual({kind: 'pick', index: 2})
+		expect(parseCommand('Please pick the third one', today)).toEqual({kind: 'pick', index: 2})
+		expect(parseCommand('就是这个', today)).toEqual({kind: 'confirm'})
+		expect(parseCommand('Yes', today)).toEqual({kind: 'confirm'})
+		expect(parseCommand('去看上一个页面', today)).toEqual({kind: 'back'})
+		expect(parseCommand('Go back to the previous page', today)).toEqual({kind: 'back'})
 		expect(parseCommand('the third one', today)).toEqual({kind: 'pick', index: 2})
 		expect(parseCommand('取消', today)).toEqual({kind: 'cancel'})
 		expect(parseCommand('啊， 回上一页。', today)).toEqual({kind: 'back'})
 		expect(parseCommand('把屏幕往下翻一点。', today)).toEqual({kind: 'scroll', direction: 'down'})
+	})
+
+	it.each(['今天的天气怎么样', '明天会下雨吗', '明天要吃什么', '我今天心情不错', 'How is the weather tomorrow?'])('does not open a calendar just because a sentence mentions a date: %s', command => {
+		expect(parseCommand(command, today).kind).not.toBe('open')
 	})
 })
 

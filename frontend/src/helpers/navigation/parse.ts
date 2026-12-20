@@ -1,5 +1,6 @@
 import type {NavigationIntent} from '@/client/queries/navigation'
 import {calendarSelection, spokenNumber} from './dates'
+import {pageCommand, type CalendarStep, type ColumnCommand} from './pageCommands'
 
 export type Destination = Exclude<NavigationIntent['page'], 'unknown' | undefined>
 export type Target = {
@@ -15,11 +16,12 @@ export type Target = {
 
 export type Direction = 'top' | 'bottom' | 'up' | 'down'
 export type Command =
+	| CalendarStep | ColumnCommand
 	| {kind: 'open', target: Target}
 	| {kind: 'match', name: string}
 	| {kind: 'scroll', direction: Direction}
 	| {kind: 'pick', index: number}
-	| {kind: 'blocked' | 'invalidDate' | 'back' | 'cancel'}
+	| {kind: 'blocked' | 'invalidDate' | 'back' | 'cancel' | 'confirm'}
 
 type Alias = [Destination, RegExp]
 
@@ -32,6 +34,9 @@ const sections: Alias[] = [
 ]
 
 const sectionsRoot = /(?:星图|星途|compass)/iu
+const unfinished = /未完成|没(?:有)?(?:完成|做完|办完|处理完|做的|处理的)|进行中|待办|待处理|\b(?:open tasks?|to.?dos?|unfinished tasks?|incomplete tasks?)\b/u
+const pastDue = /逾期|过期|超期|拖期|(?:过了|超过|错过|超出)(?:了)?(?:最后)?(?:期限|截止|到期时间)|\boverdue\b/u
+const upcoming = /近期|最近.{0,8}(?:忙|要做|要交|要办|事情|待办|任务|到期)|接下来|即将到期|快到期|\bupcoming\b/u
 const views: Alias[] = [
 	['versions', /历史版本|版本历史|项目快照|版本记录|备份记录|\b(?:versions?|version history|snapshots?)\b/u],
 	['board', /看板|看版|看吧$|刊板|卡片视图|\b(?:kanban|board)\b/u],
@@ -57,14 +62,14 @@ const shortcuts: Alias[] = [
 	['email', /邮箱(?:设置|地址)?|邮件设置|\be-?mail settings\b/u],
 	['settings', /设置|偏好|外观|主题|时区|语言选项|\b(?:settings|preferences|theme|time zone)\b/u],
 	['arona', /阿罗[娜纳]|阿萝娜|聊天|任务助手|(?:ai|我的)对话|\b(?:chat|assistant|arona)\b/u],
-	['drive', /网盘|云盘|文件库|我的文件|文件管理|\b(?:drive|my files)\b/u],
+	['drive', /网盘|云盘|文件库|我的文件|文件管理|(?:上传|传过|存过|保存)(?:了|过)?的文件|^文件(?:放哪.*)?$|\b(?:drive|my files)\b/u],
 	['teams', /团队|协作小组|\bteams?\b/u],
 	['labels', /标签|\blabels?\b/u],
 	['home', /工作台|首页|主页|主界面|\b(?:home|workspace|dashboard)\b/u],
-	['overdue', /逾期|过期|超期|拖期|\boverdue\b/u],
+	['overdue', pastDue],
 	['today', /(?:今日|今天).{0,8}(?:待办|任务|要做|到期)|(?:待办|任务).{0,4}(?:今日|今天)|\btoday(?:'s)? (?:tasks?|to.?dos?)\b/u],
-	['upcoming', /近期|最近.{0,8}(?:忙|要做|事情|待办|任务|到期)|接下来|即将到期|快到期|\bupcoming\b/u],
-	['open', /未完成|进行中|待办|待处理|^任务$|\b(?:open tasks?|to.?dos?|unfinished tasks?)\b/u],
+	['upcoming', upcoming],
+	['open', unfinished],
 ]
 
 export function searchKey(name: string) {
@@ -83,7 +88,7 @@ function stripOpening(text: string) {
 		// Only skip it before an explicit verb with a following destination.
 		.replace(/^(?!打开|翻到|进入|项目|任务|笔记|星图)[\p{Script=Han},，]{1,5}?(?=打开|跳转到|切换到|翻到)/u, '')
 		.replace(/^(?:(?:哎|啊|嗯|好[,，]|现在|麻烦|请|能不能|可不可以|能否|帮我|帮忙|给我|带我|让我|我想要?|我要|我的|我|那我|你|去(?!年)|把|[,，])\s*)+/u, '')
-		.replace(/^(?:(?:跳转到?|切换到?|切到|转到|带到|带去|调到|进到|进入|翻到|打开|回到|回(?!忆)|显示|查看|找找|找一下|看(?!板|版|吧)|查|去(?!年)|我想|我的|一下|那个)\s*)+/u, '')
+		.replace(/^(?:(?:跳转到?|跳到|切换到?|切到|转到|带到|带去|调到|进到|进入|翻到|打开|回到|回(?!忆)|显示|查看|找找|找一下|来(?=看看|查看)|看(?!板|版|吧)|查|去(?!年)|我想|我的|一下|那个)\s*)+/u, '')
 		.replace(/^(?:(?:please|can you|could you|i (?:want|would like) to|take me to|go to|switch to|navigate to|show(?: me)?|open|find|see|check|my|the)\s+)+/iu, '')
 		.trim()
 }
@@ -111,9 +116,9 @@ function open(page: Destination, options: Omit<Target, 'page'> = {}): Command {
 }
 
 function choiceNumber(text: string) {
-	const zh = text.match(/^(?:选择?|打开|就要|要)?(?:第)?([一二两三四五六七八九十\d]+)(?:个|项|条|号|个吧|个就好)?$/u)
+	const zh = text.match(/^(?:请)?(?:我想要?|我要|帮我|给我|就要?|要)?(?:选择?|打开)?第?([一二两三四五六七八九十\d]+)(?:个|项|条|号)?(?:吧|就好|就行)?$/u)
 	if (zh) return spokenNumber(zh[1])
-	const en = text.match(/^(?:choose |open |pick )?(?:the |number )?(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+)(?: one)?$/iu)
+	const en = text.match(/^(?:please )?(?:choose |open |pick )?(?:the |number )?(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+)(?: one)?$/iu)
 	if (!en) return
 	if (/^\d+$/u.test(en[1])) return Number(en[1])
 	return 'first second third fourth fifth sixth seventh eighth ninth tenth'.split(' ').indexOf(en[1]) + 1
@@ -121,9 +126,10 @@ function choiceNumber(text: string) {
 
 function specialCommand(text: string): Command | undefined {
 	if (/^(?:取消(?:操作)?|算了|没事了|停(?:止)?|退出|关闭|不要了|cancel|stop|never mind)$/u.test(text)) return {kind: 'cancel'}
+	if (/^(?:是的|对的?|没错|就(?:是|选|要)这(?:个|一项|条)|确认打开|yes|that one|open it)$/u.test(text)) return {kind: 'confirm'}
 	const choice = choiceNumber(text)
 	if (choice !== undefined) return {kind: 'pick', index: choice - 1}
-	if (/^(?:(?:回到?|返回|退回|翻到)?上一(?:个)?页(?:面)?|返回|退回|(?:go )?back|previous page)$/u.test(text)) return {kind: 'back'}
+	if (/^(?:(?:啊|现在|请|我想|帮我)*(?:回到?|返回到?|退回|翻到|去看|打开)?(?:上|前)一(?:个)?页(?:面)?|返回|退回|(?:go )?back(?: to (?:the )?previous page)?|previous page)$/u.test(text)) return {kind: 'back'}
 	if (/回到顶部|翻到最?上面|滚到顶|到页首|\b(?:scroll to )?(?:the )?top$/u.test(text)) return {kind: 'scroll', direction: 'top'}
 	if (/翻到最?下面|滚到(?:底|末尾)|到(?:页尾|底部)|\b(?:scroll to )?(?:the )?bottom$/u.test(text)) return {kind: 'scroll', direction: 'bottom'}
 	if (/[往向]下(?:滚|滑|翻)|下翻|下滑|下(?:一)?屏|\b(?:scroll|page) down\b/u.test(text)) return {kind: 'scroll', direction: 'down'}
@@ -142,12 +148,20 @@ export function blockedCommand(text: string) {
 }
 
 function namedDocument(text: string): Target | undefined {
+	// Explicit names win over words in a title, including dates and the
+	// name of another section, e.g. task "Today’s notes".
+	const quoted = text.match(/^(任务|笔记|文章|task\b|note\b)\s*[“「《"](.+)[”」》"]$/iu)
+	if (quoted) {
+		return {page: /^(?:任务|task)$/iu.test(quoted[1]) ? 'task' : 'note', subject: quoted[2].trim()}
+	}
 	const title = text.match(/^(?:任务|笔记|文章|task\b|note\b)\s*(.*?)$/iu)
 		?? text.match(/^(.*?)\s*(?:这[条篇个]|的)?(任务|笔记|文章|\btask|\bnote)$/iu)
 	if (!title) return
 	const name = cleanName(title[1])
 	if (!name || /^(?:全部|我的|所有|近期|今天|今日|过期|逾期|即将到期|列表|记录|管理|本|页|首页|全部的|定时|自动化|待办|未完成|当前|进行中|助手|标签|open|upcoming|overdue|all)$/iu.test(name)) return
-	if (/(?:今天|今日|明天|昨天|日历|安排|最近|近期|哪些|过期|逾期|超期|到期|定时|已完成|历史|要做|未完成|待办|进行中|列表|助手|视图|写的|录的|有哪些|设置)/u.test(text)) return
+	const lower = text.toLowerCase()
+	if (unfinished.test(lower) || pastDue.test(lower) || upcoming.test(lower) ||
+		/(?:今天|今日|明天|昨天|后天|下周|上周|本周|这周|下个?月|日历|安排|最近|哪些|到期|定时|已完成|历史|要做|列表|助手|视图|写的|录的|设置)/u.test(text)) return
 	return {page: /笔记|文章|\bnote\b/iu.test(text) ? 'note' : 'task', subject: name}
 }
 
@@ -173,16 +187,32 @@ function historyYear(text: string, today: string) {
 	return requested >= 1970 && requested <= 9998 ? requested : undefined
 }
 
-export function parseCommand(input: string, today: string): Command {
+// A date can be part of an unrelated question. Only treat it as a shortcut
+// when it stands alone, or the rest describes a schedule.
+const scheduleWords = /日历|日程|安排|行程|时间表|有空|没空|空闲|哪天|会议|课表|\b(?:calendar|schedule|free time|agenda)\b/u
+const datedActivity = /上课|什么课|有课|开会|要做|要忙|要干|干什么|做什么|要办|事情|待办|任务|待处理|有时间|忙吗|空吗|有事|有哪些事|有什么事|\b(?:tasks?|to.?dos?|available|am i (?:free|busy)|what(?:['’]s| is) on|what do i have)\b/u
+const justDate = /^(?:[大今明后昨前本这上下个周星期礼拜天日早晚年月号零〇一二两三四五六七八九十\d/ .-]+|(?:the )?(?:day after tomorrow|day before yesterday|today|tomorrow|yesterday|(?:(?:this|next|last) )?(?:week|month|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)))$/u
+
+function sectionName(raw: string) {
+	const space = raw.match(/^(?:星图|星途)(?:空间)?(.+?)(?:里的?|中的?|的)(?:原则|准则|行动纲领|记忆|回忆|理想|愿景|札记|随笔)$/u)?.[1]
+	if (!space || /^(?:看|查|我写的?|我的?|之前|以前|里|中)/u.test(space)) return
+	return cleanName(space)
+}
+
+export function parseCommand(input: string, today: string, page?: 'board' | 'calendar'): Command {
 	if (/[\r\n\t]/u.test(input)) return {kind: 'blocked'}
 	const phrase = input.normalize('NFKC').trim().replace(/^[啊哎嗯][,，]\s*/u, '')
 		.replace(/[。！？!?.,，]+$/u, '').replace(/([\p{Script=Han}\d])\s+(?=[\p{Script=Han}\d])/gu, '$1')
 	const special = specialCommand(phrase.toLowerCase())
 	if (special?.kind === 'cancel') return special
 	if (blockedCommand(phrase)) return {kind: 'blocked'}
-	if (special) return special
+	// On the calendar, paging changes its visible range. Explicit requests
+	// to go back (“返回上一页”) still return to the last site location.
+	if (special && !(page === 'calendar' && /^(?:上一页|翻到上一页|previous page)$/iu.test(phrase))) return special
 	const raw = stripOpening(phrase).replace(/(?:在哪里|在哪儿?|怎么去|怎么打开|呢|啊|呀)$/u, '').trim()
 	const text = raw.toLowerCase()
+	const local = page && pageCommand(text, page)
+	if (local) return local
 	const projectTasks = raw.match(/^(.+?项目|项目.+?)(?:里面?|中|下)?的?(?:全部|所有)?任务(?:清单|列表)?$/u)
 		?? raw.match(/^tasks in (?:the )?((?:project .+)|(?:.+ project))$/iu)
 	if (projectTasks) return open('list', projectReference(projectTasks[1]))
@@ -209,8 +239,7 @@ export function parseCommand(input: string, today: string): Command {
 	if (/^(?:收件箱|inbox)$/iu.test(raw)) return open('project', {subject: 'Inbox'})
 	for (const [page, pattern] of sections) {
 		if (!pattern.test(text)) continue
-		const space = raw.match(/^(?:星图|星途)(?:空间)?(.+?)(?:里的?|中的?|的)(?:原则|准则|行动纲领|记忆|回忆|理想|愿景|札记|随笔)$/u)?.[1]
-		const name = space && cleanName(space)
+		const name = sectionName(raw)
 		return open(page, name ? {subject: name} : {})
 	}
 	if (sectionsRoot.test(text)) {
@@ -221,12 +250,13 @@ export function parseCommand(input: string, today: string): Command {
 	const date = calendarSelection(input, today)
 	if (date.invalid) return {kind: 'invalidDate'}
 	if (date.at) return open('calendar', {...date, ...calendarProject(raw, today)})
+	const schedule = scheduleWords.test(text) || (date.date ? justDate.test(text) || datedActivity.test(text) : Boolean(date.view))
 	for (const [page, pattern] of shortcuts) {
+		// The general task filter has no day or week constraint.
+		if (page === 'open' && date.date && schedule) continue
 		if (pattern.test(text)) return open(page)
 	}
-	if (date.date || date.view || /日历|日程|安排|行程|时间表|有空|没空|空闲|哪天|会议|课表|\b(?:calendar|schedule|free time|agenda)\b/u.test(text)) {
-		return open('calendar', {...date, ...calendarProject(raw, today)})
-	}
+	if (schedule) return open('calendar', {...date, ...calendarProject(raw, today)})
 	if (/^任务|任务清单|\btasks\b/u.test(text)) return open('open')
 	return {kind: 'match', name: cleanName(raw)}
 }

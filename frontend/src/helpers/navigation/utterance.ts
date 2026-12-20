@@ -6,6 +6,13 @@ const WAIT_SAMPLES = 6 * COMMAND_RATE
 const TRAILING_SILENCE = 0.8 * COMMAND_RATE
 const WINDOW = COMMAND_RATE / 50
 
+// Some recognizers return isolated fillers for short bursts of room noise.
+// Don't look these up as names or send them on to the optional assistant.
+export function isEmptyTranscript(text: string) {
+	const phrase = text.replace(/[\s\p{P}]/gu, '')
+	return !phrase || /^(?:(?:然后)?[啊嗯呃唔哦]+|u+h+|u+m+)$/iu.test(phrase)
+}
+
 export type CaptureFrame = {
 	level: number
 	elapsed: number

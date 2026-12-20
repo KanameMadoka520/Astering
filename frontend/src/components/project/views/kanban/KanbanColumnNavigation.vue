@@ -4,6 +4,7 @@ import {useEventListener, useMediaQuery, useResizeObserver} from '@vueuse/core'
 import {useI18n} from 'vue-i18n'
 import type {BucketResponse} from '@/client/queries/kanban'
 import BaseButton from '@/components/base/BaseButton.vue'
+import {registerNavigationPage} from '@/composables/navigation/page'
 import {scrollKanbanColumnIntoView} from './scrollKanbanColumnIntoView'
 
 const props = defineProps<{
@@ -23,25 +24,31 @@ const activeIndex = computed(() => Math.max(0, props.buckets.findIndex(bucket =>
 const active = computed(() => props.buckets[activeIndex.value])
 let frame: number | undefined
 
-function measureActive() {
-	frame = undefined
-	const board = props.board
-	if (!mobile.value || !board?.isConnected) return
+function nearestColumn(board: HTMLElement) {
 	const rtl = getComputedStyle(board).direction === 'rtl'
 	const bounds = board.getBoundingClientRect()
 	let nearest: number | null = null
 	let distance = Infinity
-	for (const bucket of props.buckets) {
-		const lane = board.querySelector<HTMLElement>(`[data-bucket-id="${bucket.id}"]`)
-		if (!lane) continue
+	for (const lane of board.querySelectorAll<HTMLElement>('.bucket[data-bucket-id]')) {
 		const rect = lane.getBoundingClientRect()
+		if (!rect.width) continue
+		const id = Number(lane.dataset.bucketId)
+		// On a wide screen the last few columns may all fit at once. Keep
+		// the column explicitly chosen by the user while it remains in view.
+		if (!mobile.value && id === activeId.value && rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1) return id
 		const delta = Math.abs(rtl ? rect.right - bounds.right : rect.left - bounds.left)
 		if (delta < distance) {
 			distance = delta
-			nearest = bucket.id
+			nearest = id
 		}
 	}
-	activeId.value = nearest
+	return nearest
+}
+
+function measureActive() {
+	frame = undefined
+	const board = props.board
+	if (mobile.value && board?.isConnected) activeId.value = nearestColumn(board)
 }
 
 function scheduleMeasure() {
@@ -58,7 +65,7 @@ onBeforeUnmount(() => {
 
 async function selectBucket(id: number) {
 	const bucket = props.buckets.find(item => item.id === id)
-	if (!bucket) return
+	if (!bucket || !props.board?.isConnected) return
 	const originalBoard = props.board
 	activeId.value = id
 	emit('select', bucket)
@@ -66,8 +73,30 @@ async function selectBucket(id: number) {
 	await nextTick()
 	const board = props.board
 	if (!board || board !== originalBoard) return
-	scrollKanbanColumnIntoView(board, id, {behavior: reducedMotion.value ? 'auto' : 'smooth'})
+	return scrollKanbanColumnIntoView(board, id, {behavior: reducedMotion.value ? 'auto' : 'smooth'})
 }
+
+registerNavigationPage({
+	kind: 'board',
+	columns: () => props.buckets,
+	currentId: () => props.board?.isConnected ? nearestColumn(props.board) ?? undefined : undefined,
+	async select(id) {
+		const column = await selectBucket(id)
+		if (!column) return false
+		if (!reducedMotion.value) {
+			column.animate?.([{boxShadow: 'inset 0 0 0 2px var(--primary)'}, {boxShadow: 'none'}], {
+				delay: 180, duration: 1300, easing: 'ease-out',
+			})
+		}
+		return true
+	},
+	scroller() {
+		const board = props.board
+		if (!board?.isConnected) return
+		const id = nearestColumn(board)
+		return board.querySelector<HTMLElement>('[data-bucket-id="' + id + '"] .tasks') ?? undefined
+	},
+})
 
 function step(direction: number) {
 	const target = props.buckets[activeIndex.value + direction]

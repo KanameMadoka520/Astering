@@ -7,7 +7,7 @@ import {
 	transcribeCommand,
 	type CommandSource,
 } from '@/client/queries/navigation'
-import {asBase64} from '@/helpers/navigation/utterance'
+import {asBase64, isEmptyTranscript} from '@/helpers/navigation/utterance'
 import {captureCommand, microphoneSupported, type MicrophoneError} from './capture'
 import {microphoneInUse} from './microphone'
 import {panelOpen} from './launcher'
@@ -102,7 +102,7 @@ export function useCommandInput(onText: (text: string, review: boolean, source: 
 					if (!current()) return
 					interrupt()
 					if (result.limit) speechError.value = 'limit'
-					if (!text) speechError.value = 'silent'
+					if (isEmptyTranscript(text)) speechError.value = 'silent'
 					else onText(text, result.limit, engine)
 				} catch (error) {
 					if (!current()) return

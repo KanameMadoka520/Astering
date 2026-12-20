@@ -1,6 +1,11 @@
 import {describe, expect, it} from 'vitest'
 
-import {asBase64, COMMAND_RATE, Utterance} from './utterance'
+import {asBase64, COMMAND_RATE, isEmptyTranscript, Utterance} from './utterance'
+
+it('treats filler-only transcripts as silence while preserving short replies and names', () => {
+	for (const text of [' ', '。', '嗯。', '然后嗯。', 'Um…']) expect(isEmptyTranscript(text)).toBe(true)
+	for (const text of ['好', '没错', '嗯，去笔记。', 'UI', '1', 'A']) expect(isEmptyTranscript(text)).toBe(false)
+})
 
 const frame = COMMAND_RATE / 10
 const silent = new ArrayBuffer(frame * 2)

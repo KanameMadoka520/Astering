@@ -1,7 +1,7 @@
 import {describe, expect, it, vi} from 'vitest'
 
 import {suggestedTargets, isDestination} from './destinations'
-import {refineProject, resolveTarget, type Library, type NavigationProject} from './resolve'
+import {refineProject, resolveColumn, resolveTarget, type Library, type NavigationProject} from './resolve'
 
 const today = '2026-12-20'
 const project = (id: number, title: string): NavigationProject => ({
@@ -25,6 +25,43 @@ function library(projects: NavigationProject[] = []): Library {
 }
 
 describe('resolve a command using only the signed-in person’s library', () => {
+	it('uses column order, never guesses an adjacent column at a boundary and asks about duplicate names', () => {
+		const columns = [{id: 6, title: 'Review'}, {id: 2, title: 'Review'}, {id: 1, title: 'Finished'}]
+		const choose = resolveColumn({kind: 'column', name: 'Review'}, columns)
+		expect(choose.prompt).toBe('choose')
+		expect(choose.choices).toHaveLength(2)
+		expect(resolveColumn({kind: 'column', name: 'Fin'}, columns).prompt).toBe('choose')
+		expect(resolveColumn({kind: 'column', move: 'next'}, columns, 6).choices[0]).toMatchObject({column: 2})
+		expect(resolveColumn({kind: 'column', index: 2}, columns).choices[0]).toMatchObject({column: 1})
+		expect(resolveColumn({kind: 'column', move: 'last'}, columns).choices[0]).toMatchObject({column: 1})
+		expect(resolveColumn({kind: 'column', move: 'next'}, columns, 1).choices).toEqual([])
+		expect(resolveColumn({kind: 'column', move: 'next'}, columns, 4).choices).toEqual([])
+	})
+
+	it('offers close names for confirmation without guessing or opening a project', async () => {
+		const data = library([project(6, '研究计划'), project(7, '研究规划'), project(8, 'Fieldwork')])
+		const result = await resolveTarget({page: 'board', subject: '研究计画'}, data)
+		expect(result.prompt).toBe('project')
+		expect(result.choices).toMatchObject([{projectId: 6, label: '研究计划'}])
+		expect((await resolveTarget({page: 'versions', subject: '研究企划'}, data)).choices).toHaveLength(2)
+		expect((await resolveTarget({page: 'gantt', subject: 'Fieldwrk'}, data)).prompt).toBe('project')
+		expect((await resolveTarget({page: 'project', subject: 'Fieldworkk'}, data)).prompt).toBe('project')
+		expect((await resolveTarget({page: 'board', subject: '研究', current: false}, data)).choices).toHaveLength(2)
+		expect((await resolveTarget({page: 'project', subject: '研究计划'}, data)).prompt).toBeUndefined()
+		expect(data.views).not.toHaveBeenCalled()
+	})
+
+	it('never invents a numeric, short or unrelated match or broadens a scoped task search', async () => {
+		const data = library([project(6, 'Class 2'), project(7, '三班'), project(8, '研究计划')])
+		for (const subject of ['Class 1', '二班', '编号7号', 'Research', '别的计划']) {
+			expect((await resolveTarget({page: 'board', subject}, data)).choices).toEqual([])
+		}
+		const task = await resolveTarget({page: 'task', subject: '作业', inProject: '研究计画'}, data)
+		expect(task.prompt).toBe('project')
+		expect(data.documents).not.toHaveBeenCalled()
+		expect(task.choices[0]).toMatchObject({projectId: 8})
+	})
+
 	it('keeps task lookups in the named project even after refining a partial title', async () => {
 		const data = library([project(6, 'Research Lab'), project(7, 'Research Office')])
 		const target = {page: 'task' as const, subject: '编号三十二', inProject: 'Research'}

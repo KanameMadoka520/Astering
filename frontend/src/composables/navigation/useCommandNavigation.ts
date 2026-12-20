@@ -14,22 +14,23 @@ import {calendarDateAt, resolveCalendarWallTime} from '@/helpers/calendar'
 import {resolveUserTimezone} from '@/helpers/time/userTimezone'
 import {parseCommand, searchKey, type Direction} from '@/helpers/navigation/parse'
 import {suggestedTargets} from '@/helpers/navigation/destinations'
-import {refineProject, resolveTarget, type Choice, type Resolution} from '@/helpers/navigation/resolve'
+import {refineProject, resolveColumn, resolveTarget, type Choice, type Resolution} from '@/helpers/navigation/resolve'
 import {useAuthStore} from '@/stores/auth'
 import {navigationLibrary} from './library'
 import {arrival, navigated, panelOpen} from './launcher'
 import {useCommandInput} from './useCommandInput'
+import {useNavigationPage} from './page'
 
 type Problem = 'blocked' | 'invalidDate' | 'noPrevious' | 'pick' | 'unrecognized' | 'noMatch' |
-	'connection' | 'provider' | 'busy' | 'cancelled' | 'timedOut' | 'already'
+	'connection' | 'provider' | 'busy' | 'cancelled' | 'timedOut' | 'already' | 'column' | 'edge'
 type Phase = 'matching' | 'local' | 'assistant' | 'opening'
 type Active = {
 	check: () => void
 	signal: AbortSignal
 }
 
-function scrollContent(direction: Direction) {
-	const target = document.querySelector<HTMLElement>(
+function scrollContent(direction: Direction, column?: HTMLElement) {
+	const target = column ?? document.querySelector<HTMLElement>(
 		'#main-content .calendar-time-scroll, #main-content .conversation[role="log"]',
 	) ?? document.scrollingElement
 	if (!target) return
@@ -48,6 +49,7 @@ export function useCommandNavigation(previous: () => string | undefined) {
 	const auth = useAuthStore()
 	const route = useRoute()
 	const router = useRouter()
+	const page = useNavigationPage()
 	const owner = captureClientRequestContext()
 	const originalPath = route.fullPath
 	const text = ref('')
@@ -136,7 +138,12 @@ export function useCommandNavigation(previous: () => string | undefined) {
 	}
 
 	function library(active: Active) {
-		return navigationLibrary(active.check, Number(route.params.projectId) || undefined, Number(route.params.spaceId) || undefined)
+		// Calendar, history and Arona store their project scope in a query.
+		// Resolution still requires a readable project in the account's list.
+		const scoped = route.name === 'calendar' || route.name === 'tcy-ai' || route.name === 'projects.history'
+		const id = scoped ? route.query.project : route.params.projectId
+		const project = typeof id === 'string' && /^[1-9]\d*$/u.test(id) ? Number(id) : undefined
+		return navigationLibrary(active.check, project, Number(route.params.spaceId) || undefined)
 	}
 
 	async function go(active: Active, address: RouteLocationRaw, name?: string) {
@@ -178,6 +185,24 @@ export function useCommandNavigation(previous: () => string | undefined) {
 
 	async function accept(active: Active, item: Choice) {
 		active.check()
+		if ('column' in item) {
+			const board = page.value
+			if (board?.kind !== 'board') {
+				problem.value = 'column'
+				return
+			}
+			const index = board.columns().findIndex(col => col.id === item.column && col.title === item.label)
+			if (index < 0 || !await board.select(item.column)) {
+				active.check()
+				problem.value = 'column'
+				return
+			}
+			active.check()
+			if (page.value !== board) return
+			close()
+			arrival.value = {message: t('voiceNav.atColumn', {position: index + 1}), canReturn: false}
+			return
+		}
 		if (item.page === 'aronaPreferences' && route.name === 'tcy-ai') {
 			return go(active, {
 				name: 'tcy-ai',
@@ -223,7 +248,13 @@ export function useCommandNavigation(previous: () => string | undefined) {
 	async function interpret(active: Active, input: string, requestAssistant: boolean) {
 		const timezone = resolveUserTimezone(auth.settings?.timezone)
 		const today = calendarDateAt(new Date(), timezone)
-		const command = parseCommand(input, today)
+		const surface = page.value
+		const command = parseCommand(input, today, surface?.kind)
+		// Once a new command replaces the pending question (even if it
+		// fails), “yes” must never approve an older suggestion.
+		const pending = selection.value?.narrowProject
+		const named = choices.value.filter(item => item.label && searchKey(input) === searchKey(item.label))
+		if (command.kind !== 'pick' && command.kind !== 'confirm') selection.value = undefined
 		if (command.kind === 'open' && command.target.at &&
 			resolveCalendarWallTime(command.target.date + 'T' + command.target.at, timezone).kind !== 'valid') {
 			problem.value = 'invalidDate'
@@ -234,8 +265,10 @@ export function useCommandNavigation(previous: () => string | undefined) {
 			problem.value = command.kind
 			return
 		}
-		if (command.kind === 'pick') {
-			const picked = choices.value[command.index]
+		if (command.kind === 'pick' || command.kind === 'confirm') {
+			const picked = command.kind === 'pick'
+				? choices.value[command.index]
+				: choices.value.length === 1 ? choices.value[0] : undefined
 			if (picked) return accept(active, picked)
 			problem.value = 'pick'
 			return
@@ -246,17 +279,28 @@ export function useCommandNavigation(previous: () => string | undefined) {
 			problem.value = 'noPrevious'
 			return
 		}
+		if (command.kind === 'calendarStep' && surface?.kind === 'calendar') {
+			const next = surface.step(command)
+			if (next) return go(active, next, t('voiceNav.pages.calendar'))
+			problem.value = 'invalidDate'
+			return
+		}
+		if (command.kind === 'column' && surface?.kind === 'board') {
+			const result = resolveColumn(command, surface.columns(), surface.currentId())
+			if (result.choices.length) return display(active, result)
+			problem.value = 'move' in command ? 'edge' : 'column'
+			return
+		}
 		if (command.kind === 'scroll') {
 			close()
 			await nextTick()
-			if (route.fullPath === originalPath && isClientRequestContextCurrent(owner)) scrollContent(command.direction)
+			if (route.fullPath === originalPath && isClientRequestContextCurrent(owner) && page.value === surface) {
+				scrollContent(command.direction, surface?.kind === 'board' ? surface.scroller() : undefined)
+			}
 			return
 		}
 
-		const named = choices.value.filter(item => item.label && searchKey(input) === searchKey(item.label))
 		if (named.length === 1) return accept(active, named[0])
-		const pending = selection.value?.narrowProject
-		selection.value = undefined
 		if (!requestAssistant) {
 			if (pending && command.kind === 'match' && command.name) {
 				return display(active, await resolveTarget(refineProject(pending, command.name), library(active)))
@@ -281,7 +325,7 @@ export function useCommandNavigation(previous: () => string | undefined) {
 		if (!input || speech.stage.value || phase.value) return
 		void execute(async active => {
 			await interpret(active, input, requestAssistant)
-			if (!followUp || choices.value.length < 2 || problem.value) return
+			if (!followUp || !choices.value.length || problem.value) return
 			await nextTick()
 			active.check()
 			if (speech.local.value && speech.source.value === 'local' && speech.autoStart.value) speech.start()
@@ -299,6 +343,7 @@ export function useCommandNavigation(previous: () => string | undefined) {
 	onScopeDispose(cancel)
 
 	return {
+		page,
 		speech,
 		phase,
 		problem,

@@ -6,6 +6,7 @@ import {captureClientRequestContext, isClientRequestContextCurrent} from '@/clie
 import {useAuthStore} from '@/stores/auth'
 import {useBaseStore} from '@/stores/base'
 import {useIsMobile} from '@/composables/useIsMobile'
+import {provideNavigationPage} from './page'
 
 export const panelOpen = ref(false)
 export const navigated = ref(0)
@@ -24,6 +25,7 @@ const returnable = new Set([
 ])
 
 export function useNavigationHost() {
+	provideNavigationPage()
 	const auth = useAuthStore()
 	const route = useRoute()
 	const base = useBaseStore()
