@@ -19,12 +19,24 @@ if (sample) {
 async function listen(page: Page) {
 	const record = page.locator('[data-navigation-record]')
 	await expect(record).toBeEnabled()
-	const result = page.waitForResponse('**/api/v2/ai/navigation/transcribe')
+	// A passive Chromium response event can omit the body of a large upload.
+	// Inspect it at dispatch, then forward it unchanged to the actual API.
+	const endpoint = '**/api/v2/ai/navigation/transcribe'
+	const sources: string[] = []
+	await page.route(endpoint, async route => {
+		const request = route.request()
+		if (request.method() === 'POST') sources.push(request.postDataJSON()?.source)
+		await route.fallback()
+	})
+	const result = page.waitForResponse(response =>
+		response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v2/ai/navigation/transcribe',
+	)
 	await record.click()
 	await expect(page.locator('.nav-prompt')).toContainText('Listening')
 	const response = await result
 	expect(response.ok()).toBe(true)
-	expect(response.request().postDataJSON().source).toBe('local')
+	expect(sources).toEqual(['local'])
+	expect((await response.json()).text).toContain('笔记')
 	await expect(page).toHaveURL(url => url.pathname === '/notes')
 	await expect(page.locator('.notes-page')).toBeVisible()
 }
