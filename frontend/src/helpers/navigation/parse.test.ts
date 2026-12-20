@@ -8,6 +8,82 @@ import {parseCommand, searchKey, type Target} from './parse'
 const today = '2026-12-20'
 
 describe('voice and typed navigation', () => {
+	it('pans tables without turning global requests or board commands into table controls', () => {
+		expect(parseCommand('向右翻', today, 'table')).toEqual({kind: 'tablePan', direction: 'right'})
+		expect(parseCommand('scroll left', today, 'table')).toEqual({kind: 'tablePan', direction: 'left'})
+		expect(parseCommand('表格往左滑一下', today, 'table')).toEqual({kind: 'tablePan', direction: 'left'})
+		expect(parseCommand('向右翻', today)).not.toMatchObject({kind: 'tablePan'})
+		expect(parseCommand('下一列', today, 'board')).toEqual({kind: 'column', move: 'next'})
+	})
+
+	it.each([
+		['预览正文', 'preview'],
+		['进入阅读模式', 'preview'],
+		['显示预览', 'preview'],
+		['退出预览', 'article'],
+		['回到正文', 'article'],
+		['查看转录记录', 'transcript'],
+		['show me the transcript', 'transcript'],
+		['preview the note', 'preview'],
+		['go to the article', 'article'],
+	])('treats %s as a local section shortcut only in Notes', (phrase, section) => {
+		expect(parseCommand(phrase, today, 'notes')).toEqual({kind: 'noteSection', section})
+		expect(parseCommand(phrase, today)).not.toMatchObject({kind: 'noteSection'})
+	})
+
+	it('keeps section names in explicit titles and never treats them as recording controls', () => {
+		expect(parseCommand('打开笔记《预览》', today, 'notes')).toEqual({
+			kind: 'open',
+			target: {page: 'note', subject: '预览'},
+		})
+		expect(parseCommand('不要显示正文', today, 'notes')).toEqual({kind: 'blocked'})
+		expect(parseCommand('停止录音', today, 'notes')).toEqual({kind: 'cancel'})
+	})
+
+	it.each([
+		'请打开笔记，然后打开《实验计划》',
+		'进入笔记，再点开那篇叫实验计划的文章',
+		'帮我打开笔记里面的实验计划',
+		'进去笔记，然后打开叫实验计划的那篇文章',
+		'打开笔记本里名为实验计划的笔记',
+		'打开实验计划这篇文章',
+	])('treats a section and its article as one destination %s', command => {
+		expect(parseCommand(command, today)).toEqual({
+			kind: 'open',
+			target: {
+				page: 'note',
+				subject: '实验计划',
+			},
+		})
+	})
+
+	it('understands the visible note order and retains the multi-action guard', () => {
+		expect(parseCommand('翻到笔记第二页', today)).toEqual({kind: 'notePage', page: 2})
+		expect(parseCommand('打开笔记里的第二篇', today)).toEqual({kind: 'noteIndex', position: 2})
+		expect(parseCommand('打开笔记里面的第一个', today)).toEqual({kind: 'noteIndex', position: 1})
+		expect(parseCommand('我想看笔记下面第三篇', today)).toEqual({kind: 'noteIndex', position: 3})
+		expect(parseCommand('接着读下一篇笔记', today, 'notes')).toEqual({kind: 'noteStep', unit: 'note', direction: 1})
+		expect(parseCommand('打开笔记，翻到第二页', today)).toEqual({kind: 'notePage', page: 2})
+		expect(parseCommand('打开第三篇', today, 'notes')).toEqual({kind: 'noteIndex', position: 3})
+		expect(parseCommand('下一篇', today, 'notes')).toEqual({kind: 'noteStep', unit: 'note', direction: 1})
+		expect(parseCommand('上一页', today, 'notes')).toEqual({kind: 'noteStep', unit: 'page', direction: -1})
+		expect(parseCommand('打开笔记，然后打开网盘', today)).toEqual({kind: 'blocked'})
+		expect(parseCommand('打开笔记，然后打开《实验计划》并删除文章', today)).toEqual({kind: 'blocked'})
+		expect(parseCommand('暂停语音控制', today)).toEqual({kind: 'cancel'})
+	})
+
+	it('understands spoken stop and control settings requests without enabling a service', () => {
+		for (const text of ['暂停一下', '请停下来', '先关掉语音控制', '停一下', '停止听写']) {
+			expect(parseCommand(text, today)).toEqual({kind: 'cancel'})
+		}
+		for (const text of ['打开语音控制的设置', '语音控制设置', 'Open voice control settings']) {
+			expect(parseCommand(text, today)).toEqual({kind: 'voiceSettings'})
+		}
+		expect(parseCommand('语音识别的设置', today)).toMatchObject({target: {page: 'speech'}})
+		expect(parseCommand('不要打开语音控制设置', today)).toEqual({kind: 'blocked'})
+		expect(parseCommand('也没打开那个项目', today)).toEqual({kind: 'blocked'})
+	})
+
 	it.each(['en', 'zh-CN'])('opens every %s sample without sending it to a model', lang => {
 		const path = new URL('../../i18n/lang/' + lang + '.json', import.meta.url)
 		const copy: typeof import('@/i18n/lang/en.json')['voiceNav'] = JSON.parse(readFileSync(fileURLToPath(path), 'utf8')).voiceNav
@@ -187,6 +263,10 @@ describe('voice and typed navigation', () => {
 
 	it('understands follow-up answers and local controls', () => {
 		expect(parseCommand('第二个。', today)).toEqual({kind: 'pick', index: 1})
+		expect(parseCommand('第二个第二个', today)).toEqual({kind: 'pick', index: 1})
+		expect(parseCommand('第二个，第二个。', today)).toEqual({kind: 'pick', index: 1})
+		expect(parseCommand('第二个，第一个', today).kind).not.toBe('pick')
+		expect(parseCommand('笔记《第二个第二个》', today)).toMatchObject({target: {subject: '第二个第二个'}})
 		expect(parseCommand('我要第二个。', today)).toEqual({kind: 'pick', index: 1})
 		expect(parseCommand('就第一个吧', today)).toEqual({kind: 'pick', index: 0})
 		expect(parseCommand('请给我打开第三个', today)).toEqual({kind: 'pick', index: 2})

@@ -65,7 +65,7 @@ for (const viewport of [
 		await screenshot(page, 'home-' + viewport.width)
 		const navigation = await page.evaluate(() => performance.timeOrigin)
 		await open(page)
-		await expect(page.locator('#nav-title')).toHaveText(zh ? '语音导航' : 'Voice navigation')
+		await expect(page.locator('#nav-title')).toHaveText(zh ? '语音控制' : 'Voice control')
 		await expect(page.locator('[data-navigation-example]')).toHaveCount(4)
 		await screenshot(page, 'panel-' + viewport.width)
 		await expect(page.locator(panel)).toBeInViewport()
@@ -179,6 +179,9 @@ test('real PCM capture, site transcription, spoken follow-up and semantic match'
 	await page.goto('/')
 	await provideSpeech(page, '06')
 	const sent: string[] = []
+	page.on('websocket', socket => {
+		if (socket.url().endsWith('/api/v2/ai/speech/live')) sent.push(new URL(socket.url()).pathname)
+	})
 	page.on('request', request => {
 		if (request.method() === 'POST' && request.url().includes('/ai/navigation/')) sent.push(new URL(request.url()).pathname)
 	})
@@ -203,9 +206,9 @@ test('real PCM capture, site transcription, spoken follow-up and semantic match'
 	await visit(page, '我之前给自己定的那些规矩', '/compass/spaces/' + space.id)
 	await expect(page).toHaveURL(url => url.searchParams.get('kind') === 'principle')
 	expect(sent).toEqual([
-		'/api/v2/ai/navigation/transcribe',
-		'/api/v2/ai/navigation/transcribe',
-		'/api/v2/ai/navigation/transcribe',
+		'/api/v2/ai/speech/live',
+		'/api/v2/ai/speech/live',
+		'/api/v2/ai/speech/live',
 		'/api/v2/ai/navigation/intent',
 	])
 })
@@ -551,7 +554,7 @@ test('one close project name waits for a spoken confirmation before opening its 
 	await open(page)
 	await expect(page.locator('.nav-prompt')).toContainText('Listening')
 	await provideSpeech(page, 'confirm')
-	await expect(page.locator('.nav-prompt')).toContainText('Is this the one?', {timeout: 10000})
+	await expect(page.locator('[data-navigation-hint]')).toContainText('Is this the one?', {timeout: 10000})
 	await expect(page).toHaveURL(url => url.pathname === '/')
 	await expect(page).toHaveURL(/\/projects\/6\/35$/, {timeout: 10000})
 	await ended(page)
@@ -582,7 +585,7 @@ test('automatic local listening handles a quiet command and a spoken choice with
 	const choice = page.locator('[data-navigation-choice="2"]')
 	await expect(choice).toBeVisible({timeout: 10000})
 	const second = await choice.textContent()
-	await expect(page.locator('.nav-prompt')).toContainText('Say the number')
+	await expect(page.locator('[data-navigation-hint]')).toContainText('Say the number')
 	await expect(page).toHaveURL(new RegExp(second?.includes('#7') ? '/projects/7/38' : '/projects/6/35'), {timeout: 10000})
 	await ended(page)
 })

@@ -1,6 +1,8 @@
 import type {NavigationIntent} from '@/client/queries/navigation'
 import {calendarSelection, spokenNumber} from './dates'
-import {pageCommand, type CalendarStep, type ColumnCommand} from './pageCommands'
+import {articleTitle, notePosition, noteSection, singleNoteRequest, type NoteCommand, type NoteSection} from './noteCommand'
+import {pageCommand, type CalendarStep, type ColumnCommand, type TablePan} from './pageCommands'
+import {recallPage} from './recall'
 
 export type Destination = Exclude<NavigationIntent['page'], 'unknown' | undefined>
 export type Target = {
@@ -16,12 +18,14 @@ export type Target = {
 
 export type Direction = 'top' | 'bottom' | 'up' | 'down'
 export type Command =
-	| CalendarStep | ColumnCommand
+	| CalendarStep | ColumnCommand | NoteCommand | TablePan
+	| {kind: 'noteSection', section: NoteSection}
 	| {kind: 'open', target: Target}
+	| {kind: 'recall', page: Destination}
 	| {kind: 'match', name: string}
 	| {kind: 'scroll', direction: Direction}
 	| {kind: 'pick', index: number}
-	| {kind: 'blocked' | 'invalidDate' | 'back' | 'cancel' | 'confirm'}
+	| {kind: 'blocked' | 'invalidDate' | 'back' | 'cancel' | 'confirm' | 'voiceSettings'}
 
 type Alias = [Destination, RegExp]
 
@@ -86,7 +90,7 @@ function stripOpening(text: string) {
 	return text.replace(/^(?:阿罗[娜纳][,，]\s*)?/u, '')
 		// A quiet leading syllable can turn polite address into a stray word.
 		// Only skip it before an explicit verb with a following destination.
-		.replace(/^(?!打开|翻到|进入|项目|任务|笔记|星图)[\p{Script=Han},，]{1,5}?(?=打开|跳转到|切换到|翻到)/u, '')
+		.replace(/^(?!打开|翻到|进入|项目|任务|笔记|星图|回到|刚|之前|前面|上面)[\p{Script=Han},，]{1,5}?(?=打开|跳转到|切换到|翻到)/u, '')
 		.replace(/^(?:(?:哎|啊|嗯|好[,，]|现在|麻烦|请|能不能|可不可以|能否|帮我|帮忙|给我|带我|让我|我想要?|我要|我的|我|那我|你|去(?!年)|把|[,，])\s*)+/u, '')
 		.replace(/^(?:(?:跳转到?|跳到|切换到?|切到|转到|带到|带去|调到|进到|进入|翻到|打开|回到|回(?!忆)|显示|查看|找找|找一下|来(?=看看|查看)|看(?!板|版|吧)|查|去(?!年)|我想|我的|一下|那个)\s*)+/u, '')
 		.replace(/^(?:(?:please|can you|could you|i (?:want|would like) to|take me to|go to|switch to|navigate to|show(?: me)?|open|find|see|check|my|the)\s+)+/iu, '')
@@ -116,7 +120,11 @@ function open(page: Destination, options: Omit<Target, 'page'> = {}): Command {
 }
 
 function choiceNumber(text: string) {
-	const zh = text.match(/^(?:请)?(?:我想要?|我要|帮我|给我|就要?|要)?(?:选择?|打开)?第?([一二两三四五六七八九十\d]+)(?:个|项|条|号)?(?:吧|就好|就行)?$/u)
+	// A repeated ordinal is common in a noisy follow-up. Only fold two
+	// identical, complete choices. Never change names, numbers or ASR text.
+	const repeat = /^(第[一二两三四五六七八九十\d]+[个项条号])[,，、。]?\s*\1$/u.exec(text)
+	if (repeat) text = repeat[1]
+	const zh = text.match(/^(?:请)?(?:我想要?|我要|帮我|给我|就要?|要)?(?:选择?|打开|看一下)?第?([一二两三四五六七八九十\d]+)(?:个|项|条|号)?(?:吧|就好|就行)?$/u)
 	if (zh) return spokenNumber(zh[1])
 	const en = text.match(/^(?:please )?(?:choose |open |pick )?(?:the |number )?(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+)(?: one)?$/iu)
 	if (!en) return
@@ -125,7 +133,8 @@ function choiceNumber(text: string) {
 }
 
 function specialCommand(text: string): Command | undefined {
-	if (/^(?:取消(?:操作)?|算了|没事了|停(?:止)?|退出|关闭|不要了|cancel|stop|never mind)$/u.test(text)) return {kind: 'cancel'}
+	if (/^(?:(?:先|请)?(?:取消(?:操作)?|算了|没事了|停一下|停下来|暂停一下|停|(?:暂停|关闭|结束|停止|退出|关掉)(?:听写|语音(?:控制)?|录音|聆听|朗读)?|不要了)|cancel|stop(?: listening| voice control)?|never mind)$/u.test(text)) return {kind: 'cancel'}
+	if (/^(?:(?:请|帮我)?(?:打开|进入|去|看看|调整)?语音控制的?(?:设置|选项|偏好)|(?:open )?voice control (?:settings|preferences))$/u.test(text)) return {kind: 'voiceSettings'}
 	if (/^(?:是的|对的?|没错|就(?:是|选|要)这(?:个|一项|条)|确认打开|yes|that one|open it)$/u.test(text)) return {kind: 'confirm'}
 	const choice = choiceNumber(text)
 	if (choice !== undefined) return {kind: 'pick', index: choice - 1}
@@ -141,7 +150,7 @@ function specialCommand(text: string): Command | undefined {
 // independently of how the user or a model describes the command.
 export function blockedCommand(text: string) {
 	return !text || [...text].length > 240 ||
-		/(?:不|别|禁止)(?:要|允许|用|给我|帮我|再)?(?:打开|跳转|进入|回到|切到|查看|翻到|去)|\b(?:not|without) (?:opening?|going|showing)\b/iu.test(text) ||
+		/(?:不|别|没(?:有)?|禁止)(?:要|允许|用|给我|帮我|再)?(?:打开|跳转|进入|回到|切到|查看|翻到|去)|\b(?:not|without) (?:opening?|going|showing)\b/iu.test(text) ||
 		/(?:以及|还有|并|和|再|同时|、|[,，])\s*(?:打开|跳转|切到|翻到|去看)|(?:日历|网盘|笔记|工作台|首页|设置|星图|看板|项目|阿罗[娜纳])(?:和|以及|还有|、|或)(?:我的)?(?:日历|网盘|笔记|工作台|首页|设置|星图|看板|项目|阿罗[娜纳])|\b(?:and|or) (?:open|go to|show|calendar|drive|notes|projects|settings|compass|dashboard)\b/iu.test(text) ||
 		/[\p{Cc}<>\\]|(?:\w+:|^)\/\/|javascript:|(?:^|\s)www\.|[\w-]+\.(?:com|net|org|io|cn|space)(?:\b|\/)|@[a-z\d-]+\./iu.test(text) ||
 		/不要|不想|别(?:再|去|给我|打开|跳|翻|动|看)|不用|取消(?:打开|跳转)|删除|移除|删掉|新建|创建|新增|添加|改成|修改|修改为|清空|清除|标记|发送|发给|转账|执行|调用|重置|密码|密钥|令牌|然后|并且|再(?:去|打|看|帮|把|给)|\b(?:don['’]?t|do not|never|delete|remove|create|add|change|edit|update|send|run|execute|password|token|key|then)\b/iu.test(text)
@@ -199,20 +208,28 @@ function sectionName(raw: string) {
 	return cleanName(space)
 }
 
-export function parseCommand(input: string, today: string, page?: 'board' | 'calendar'): Command {
-	if (/[\r\n\t]/u.test(input)) return {kind: 'blocked'}
-	const phrase = input.normalize('NFKC').trim().replace(/^[啊哎嗯][,，]\s*/u, '')
-		.replace(/[。！？!?.,，]+$/u, '').replace(/([\p{Script=Han}\d])\s+(?=[\p{Script=Han}\d])/gu, '$1')
+export function parseCommand(input: string, today: string, page?: 'board' | 'calendar' | 'notes' | 'table'): Command {
+	if (/[\r\n\t]/u.test(input) || input.length > 240) return {kind: 'blocked'}
+	const phrase = singleNoteRequest(input.normalize('NFKC').trim().replace(/^[啊哎嗯][,，]\s*/u, '')
+		.replace(/[。！？!?.,，]+$/u, '').replace(/([\p{Script=Han}\d])\s+(?=[\p{Script=Han}\d])/gu, '$1'))
 	const special = specialCommand(phrase.toLowerCase())
 	if (special?.kind === 'cancel') return special
 	if (blockedCommand(phrase)) return {kind: 'blocked'}
 	// On the calendar, paging changes its visible range. Explicit requests
 	// to go back (“返回上一页”) still return to the last site location.
-	if (special && !(page === 'calendar' && /^(?:上一页|翻到上一页|previous page)$/iu.test(phrase))) return special
+	if (special && !((page === 'calendar' || page === 'notes') && /^(?:上一页|翻到上一页|previous page)$/iu.test(phrase))) return special
 	const raw = stripOpening(phrase).replace(/(?:在哪里|在哪儿?|怎么去|怎么打开|呢|啊|呀)$/u, '').trim()
 	const text = raw.toLowerCase()
-	const local = page && pageCommand(text, page)
+	const recalled = recallPage(text)
+	if (recalled) return {kind: 'recall', page: recalled}
+	const local = page && page !== 'notes' && pageCommand(text, page)
 	if (local) return local
+	const section = page === 'notes' && noteSection(text)
+	if (section) return {kind: 'noteSection', section}
+	const position = notePosition(raw, page === 'notes')
+	if (position) return position
+	const article = articleTitle(raw, page === 'notes')
+	if (article) return open('note', {subject: article})
 	const projectTasks = raw.match(/^(.+?项目|项目.+?)(?:里面?|中|下)?的?(?:全部|所有)?任务(?:清单|列表)?$/u)
 		?? raw.match(/^tasks in (?:the )?((?:project .+)|(?:.+ project))$/iu)
 	if (projectTasks) return open('list', projectReference(projectTasks[1]))

@@ -13,8 +13,15 @@ import {
 import {useRoute, type RouteLocationRaw} from 'vue-router'
 
 import type {CalendarStep} from '@/helpers/navigation/pageCommands'
+import type {NoteScope} from './noteLibrary'
 
 type Page =
+	| NoteScope
+	| {
+		kind: 'table'
+		pan(direction: 'left' | 'right'): boolean
+		scroller(): HTMLElement | undefined
+	}
 	| {
 		kind: 'board'
 		columns(): {id: number, title: string}[]
@@ -57,8 +64,9 @@ export function useNavigationPage() {
 	return computed(() => {
 		const page = current?.value
 		// A task dialog can cover a board or calendar without unmounting it.
-		if (page?.kind === 'board' && route.name === 'project.view') return page
+		if ((page?.kind === 'board' || page?.kind === 'table') && route.name === 'project.view') return page
 		if (page?.kind === 'calendar' && route.name === 'calendar') return page
+		if (page?.kind === 'notes' && (route.name === 'notes' || route.name === 'notes.detail')) return page
 		return undefined
 	})
 }

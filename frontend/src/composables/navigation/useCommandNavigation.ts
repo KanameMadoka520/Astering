@@ -12,25 +12,29 @@ import {captureClientRequestContext, isClientRequestContextCurrent} from '@/clie
 import {interpretCommand, type CommandMethod} from '@/client/queries/navigation'
 import {calendarDateAt, resolveCalendarWallTime} from '@/helpers/calendar'
 import {resolveUserTimezone} from '@/helpers/time/userTimezone'
-import {parseCommand, searchKey, type Direction} from '@/helpers/navigation/parse'
-import {suggestedTargets} from '@/helpers/navigation/destinations'
+import {parseCommand, searchKey, type Direction, type Destination} from '@/helpers/navigation/parse'
+import {isDestination, suggestedTargets} from '@/helpers/navigation/destinations'
 import {refineProject, resolveColumn, resolveTarget, type Choice, type Resolution} from '@/helpers/navigation/resolve'
 import {useAuthStore} from '@/stores/auth'
 import {navigationLibrary} from './library'
-import {arrival, navigated, panelOpen} from './launcher'
+import {condensed, expandRequested, navigated, panelOpen, voiceDestination} from './launcher'
+import {resolveNotePosition} from './noteLibrary'
+import {conversational, useVoiceIntent} from './useVoiceIntent'
+import {useVoiceSession} from './useVoiceSession'
 import {useCommandInput} from './useCommandInput'
 import {useNavigationPage} from './page'
 
 type Problem = 'blocked' | 'invalidDate' | 'noPrevious' | 'pick' | 'unrecognized' | 'noMatch' |
-	'connection' | 'provider' | 'busy' | 'cancelled' | 'timedOut' | 'already' | 'column' | 'edge'
+	'noteRequired' | 'tableEdge' |
+	'connection' | 'provider' | 'busy' | 'cancelled' | 'timedOut' | 'already' | 'column' | 'edge' | 'noteEdge' | 'profile' | 'noReference'
 type Phase = 'matching' | 'local' | 'assistant' | 'opening'
 type Active = {
 	check: () => void
 	signal: AbortSignal
 }
 
-function scrollContent(direction: Direction, column?: HTMLElement) {
-	const target = column ?? document.querySelector<HTMLElement>(
+function scrollContent(direction: Direction, surface?: HTMLElement) {
+	const target = surface ?? document.querySelector<HTMLElement>(
 		'#main-content .calendar-time-scroll, #main-content .conversation[role="log"]',
 	) ?? document.scrollingElement
 	if (!target) return
@@ -51,26 +55,56 @@ export function useCommandNavigation(previous: () => string | undefined) {
 	const router = useRouter()
 	const page = useNavigationPage()
 	const owner = captureClientRequestContext()
-	const originalPath = route.fullPath
 	const text = ref('')
-	const allowAssistant = ref(false)
+	const reviewing = ref(false)
 	const phase = ref<Phase>()
 	const problem = ref<Problem>()
 	const selection = shallowRef<Resolution>()
 	const choices = computed(() => selection.value?.choices ?? [])
 	let job: AbortController | undefined
+	let confirmed = ''
+	let candidate = ''
+	let pending: {message: string, canReturn: boolean, page?: Destination} | undefined
 
 	const speech = useCommandInput((value, review, engine) => {
 		text.value = value
-		if (!review) submit(false, engine === 'local' && speech.autoStart.value && !selection.value)
+		if (review) {
+			reviewing.value = true
+			return
+		}
+		// In noisy places users can choose to check the final words before
+		// sending them to any intent model or opening a page. A stop request
+		// must always release the microphone without another interaction.
+		if (speech.reviewFirst.value && parseCommand(value, today(), page.value?.kind).kind !== 'cancel') {
+			reviewing.value = true
+			return
+		}
+		submit(false, engine === 'local' && speech.autoStart.value && !selection.value)
 	})
+	const {allowAssistant} = speech
+	const session = useVoiceSession(speech, valid)
+	const today = () => calendarDateAt(new Date(), resolveUserTimezone(auth.settings?.timezone))
+	const intent = useVoiceIntent(speech, page, today, () => !speech.reviewFirst.value && valid() && !selection.value && !phase.value)
 
 	function close() {
 		cancel()
 		panelOpen.value = false
 	}
 
+	function interrupt() {
+		session.pause()
+		intent.clearPreview()
+		abort()
+	}
+
 	function cancel() {
+		interrupt()
+		condensed.value = false
+	}
+
+	function abort() {
+		pending = undefined
+		reviewing.value = false
 		job?.abort()
 		job = undefined
 		speech.interrupt()
@@ -79,7 +113,10 @@ export function useCommandNavigation(previous: () => string | undefined) {
 	}
 
 	function edit(value: string) {
-		cancel()
+		// Editing takes over from the microphone. Keep the dock in place:
+		// switching a native dialog to modal here steals IME focus and
+		// makes the whole page inert while entering the next command.
+		interrupt()
 		text.value = value
 	}
 
@@ -91,18 +128,17 @@ export function useCommandNavigation(previous: () => string | undefined) {
 	function record() {
 		if (speech.stage.value === 'listening') return speech.stop()
 		if (speech.stage.value || phase.value) return cancel()
-		cancel()
+		interrupt()
 		speech.start()
 	}
 
 	function valid() {
-		return panelOpen.value && route.fullPath === originalPath &&
-			!document.hidden && isClientRequestContextCurrent(owner)
+		return panelOpen.value && !document.hidden && isClientRequestContextCurrent(owner)
 	}
 
 	async function execute(run: (active: Active) => Promise<void>) {
 		if (!valid()) return close()
-		cancel()
+		abort()
 		const controller = new AbortController()
 		job = controller
 		const active = {
@@ -121,6 +157,24 @@ export function useCommandNavigation(previous: () => string | undefined) {
 		try {
 			phase.value = 'matching'
 			await run(active)
+			active.check()
+			const receipt = pending
+			intent.clearPreview()
+			if (receipt) {
+				intent.remember(confirmed, receipt.page)
+				selection.value = undefined
+				candidate = ''
+				const raw = text.value
+				text.value = ''
+				void session.success({
+					raw,
+					message: receipt.message,
+					canReturn: receipt.canReturn,
+				})
+			} else if (selection.value) {
+				candidate = confirmed
+				if (!choices.value.length) session.expand()
+			}
 		} catch (error) {
 			if (job !== controller || !valid()) return
 			const status = (error as {status?: number})?.status
@@ -133,6 +187,7 @@ export function useCommandNavigation(previous: () => string | undefined) {
 			if (job === controller) {
 				phase.value = undefined
 				job = undefined
+				if (problem.value) session.expand()
 			}
 		}
 	}
@@ -146,29 +201,37 @@ export function useCommandNavigation(previous: () => string | undefined) {
 		return navigationLibrary(active.check, project, Number(route.params.spaceId) || undefined)
 	}
 
-	async function go(active: Active, address: RouteLocationRaw, name?: string) {
+	function arrived(message: string, canReturn = false, page?: Destination) {
+		pending = {message, canReturn, page}
+	}
+
+	async function go(active: Active, address: RouteLocationRaw, destination?: Destination, label?: string) {
 		active.check()
 		phase.value = 'opening'
 		const href = router.resolve(address).fullPath
 		// Lazy imports and leave guards can outlive a cancel or an account switch.
+		const expected = {path: href}
 		const remove = router.beforeResolve(to => {
 			if (to.fullPath === href || to.redirectedFrom?.fullPath === href) {
-				return !active.signal.aborted && valid()
+				if (active.signal.aborted || !valid()) return false
+				expected.path = to.fullPath
+				voiceDestination.value = expected
 			}
 		})
 		try {
 			const failure = await router.push(address)
+			active.check()
 			if (!failure) {
-				if (isClientRequestContextCurrent(owner)) {
-					navigated.value++
-					if (name) arrival.value = {message: t('voiceNav.opened', {page: name}), canReturn: true}
-				}
+				if (route.fullPath !== expected.path) return close()
+				navigated.value++
+				const name = destination ? t('voiceNav.pages.' + destination) : ''
+				const visible = label ? Array.from(label).slice(0, 40).join('') : ''
+				const title = visible && visible !== name ? name + ' · ' + visible : name
+				arrived(title ? t('voiceNav.opened', {page: title}) : t('voiceNav.returned'), true, destination)
 				return
 			}
-			active.check()
 			if (isNavigationFailure(failure, NavigationFailureType.duplicated)) {
-				close()
-				arrival.value = {message: t('voiceNav.errors.already'), canReturn: false}
+				arrived(t('voiceNav.errors.already'), false, destination)
 				if (address && typeof address !== 'string' && 'hash' in address && address.hash === '#compass-library') {
 					document.getElementById('compass-library')?.scrollIntoView()
 				}
@@ -180,6 +243,7 @@ export function useCommandNavigation(previous: () => string | undefined) {
 			}
 		} finally {
 			remove()
+			if (voiceDestination.value === expected) voiceDestination.value = undefined
 		}
 	}
 
@@ -199,8 +263,7 @@ export function useCommandNavigation(previous: () => string | undefined) {
 			}
 			active.check()
 			if (page.value !== board) return
-			close()
-			arrival.value = {message: t('voiceNav.atColumn', {position: index + 1}), canReturn: false}
+			arrived(t('voiceNav.atColumn', {position: index + 1}), false, 'board')
 			return
 		}
 		if (item.page === 'aronaPreferences' && route.name === 'tcy-ai') {
@@ -211,9 +274,9 @@ export function useCommandNavigation(previous: () => string | undefined) {
 					project: route.query.project,
 					panel: 'preferences',
 				},
-			})
+			}, item.page)
 		}
-		if ('route' in item) return go(active, item.route, t('voiceNav.pages.' + item.page))
+		if ('route' in item) return go(active, item.route, item.page, item.label)
 		const result = await resolveTarget(item.target, library(active), item.projectId)
 		await display(active, result)
 	}
@@ -224,12 +287,34 @@ export function useCommandNavigation(previous: () => string | undefined) {
 		selection.value = result
 	}
 
+	async function recall(active: Active, page: Destination, position?: number) {
+		const target = intent.recall(page, position)
+		if (!target) {
+			problem.value = 'noReference'
+			return
+		}
+		phase.value = 'matching'
+		await display(active, await resolveTarget(target, library(active)))
+	}
+
 	async function classify(active: Active, method: CommandMethod, input: string, today: string) {
 		active.check()
 		phase.value = method
-		const result = await interpretCommand(method, input, active.signal)
+		const result = method === 'assistant' ? await intent.classify(input, active.signal)
+			: await interpretCommand(method, input, active.signal)
 		active.check()
-		const targets = suggestedTargets(result, input, today)
+		if (!result) {
+			problem.value = 'profile'
+			return true
+		}
+		const item = result.intent
+		if (item?.reference !== undefined) {
+			if (method !== 'assistant' || !allowAssistant.value || result.suggest_only ||
+				item.subject || item.view || item.period || !isDestination(item.page)) return false
+			await recall(active, item.page, item.reference)
+			return true
+		}
+		const targets = suggestedTargets(result, input, today, method === 'assistant' ? intent.previous.value : [])
 		if (!targets.length || (result.suggest_only && method === 'local' && allowAssistant.value && speech.assistant.value)) {
 			return false
 		}
@@ -252,8 +337,9 @@ export function useCommandNavigation(previous: () => string | undefined) {
 		const command = parseCommand(input, today, surface?.kind)
 		// Once a new command replaces the pending question (even if it
 		// fails), “yes” must never approve an older suggestion.
-		const pending = selection.value?.narrowProject
+		const narrow = selection.value?.narrowProject
 		const named = choices.value.filter(item => item.label && searchKey(input) === searchKey(item.label))
+		confirmed = (command.kind === 'pick' || command.kind === 'confirm') && candidate ? candidate : input
 		if (command.kind !== 'pick' && command.kind !== 'confirm') selection.value = undefined
 		if (command.kind === 'open' && command.target.at &&
 			resolveCalendarWallTime(command.target.date + 'T' + command.target.at, timezone).kind !== 'valid') {
@@ -261,6 +347,13 @@ export function useCommandNavigation(previous: () => string | undefined) {
 			return
 		}
 		if (command.kind === 'cancel') return close()
+		if (command.kind === 'voiceSettings') {
+			session.expand()
+			text.value = ''
+			speech.showSettings.value = true
+			return
+		}
+		if (command.kind === 'recall') return recall(active, command.page)
 		if (command.kind === 'blocked' || command.kind === 'invalidDate') {
 			problem.value = command.kind
 			return
@@ -281,8 +374,22 @@ export function useCommandNavigation(previous: () => string | undefined) {
 		}
 		if (command.kind === 'calendarStep' && surface?.kind === 'calendar') {
 			const next = surface.step(command)
-			if (next) return go(active, next, t('voiceNav.pages.calendar'))
+			if (next) return go(active, next, 'calendar')
 			problem.value = 'invalidDate'
+			return
+		}
+		if (command.kind === 'noteSection' && surface?.kind === 'notes') {
+			const shown = await surface.section(command.section)
+			active.check()
+			if (shown && page.value === surface) arrived(t('voiceNav.noteSection.' + command.section))
+			else problem.value = 'noteRequired'
+			return
+		}
+		if (command.kind === 'noteIndex' || command.kind === 'notePage' || command.kind === 'noteStep') {
+			const target = await resolveNotePosition(command, surface?.kind === 'notes' ? surface : undefined, active.check)
+			active.check()
+			if (target) return accept(active, target)
+			problem.value = 'noteEdge'
 			return
 		}
 		if (command.kind === 'column' && surface?.kind === 'board') {
@@ -291,21 +398,39 @@ export function useCommandNavigation(previous: () => string | undefined) {
 			problem.value = 'move' in command ? 'edge' : 'column'
 			return
 		}
+		if (command.kind === 'tablePan' && surface?.kind === 'table') {
+			if (surface.pan(command.direction)) arrived(t('voiceNav.scrolled.' + command.direction))
+			else problem.value = 'tableEdge'
+			return
+		}
 		if (command.kind === 'scroll') {
-			close()
 			await nextTick()
-			if (route.fullPath === originalPath && isClientRequestContextCurrent(owner) && page.value === surface) {
-				scrollContent(command.direction, surface?.kind === 'board' ? surface.scroller() : undefined)
+			active.check()
+			if (page.value === surface) {
+				arrived(t('voiceNav.scrolled.' + command.direction))
+				const scroller = surface && 'scroller' in surface ? surface.scroller() : undefined
+				const scrollInside = surface?.kind === 'board' || (scroller && scroller.clientHeight > 0 && scroller.scrollHeight > scroller.clientHeight)
+				scrollContent(command.direction, scrollInside ? scroller : undefined)
 			}
 			return
 		}
 
 		if (named.length === 1) return accept(active, named[0])
 		if (!requestAssistant) {
-			if (pending && command.kind === 'match' && command.name) {
-				return display(active, await resolveTarget(refineProject(pending, command.name), library(active)))
+			if (narrow && command.kind === 'match' && command.name) {
+				return display(active, await resolveTarget(refineProject(narrow, command.name), library(active)))
 			}
-			if (command.kind === 'open') return display(active, await resolveTarget(command.target, library(active)))
+			if (allowAssistant.value && conversational(input, command)) {
+				if (!await classify(active, 'assistant', input, today)) problem.value = 'unrecognized'
+				return
+			}
+			if (command.kind === 'open') {
+				const result = await resolveTarget(command.target, library(active))
+				active.check()
+				if (result.choices.length || !allowAssistant.value || !command.target.subject) return display(active, result)
+				if (await classify(active, 'assistant', input, today)) return
+				return display(active, result)
+			}
 			if (command.kind === 'match' && command.name) {
 				const result = await resolveTarget({page: 'project', subject: command.name}, library(active))
 				active.check()
@@ -313,9 +438,9 @@ export function useCommandNavigation(previous: () => string | undefined) {
 			}
 			if (speech.loading.value) await speech.reload()
 			active.check()
-			if (speech.local.value && await classify(active, 'local', input, today)) return
+			if (!allowAssistant.value && speech.local.value && await classify(active, 'local', input, today)) return
 		}
-		if ((requestAssistant || allowAssistant.value) && speech.assistant.value &&
+		if ((requestAssistant || allowAssistant.value) &&
 			await classify(active, 'assistant', input, today)) return
 		problem.value = 'unrecognized'
 	}
@@ -325,18 +450,26 @@ export function useCommandNavigation(previous: () => string | undefined) {
 		if (!input || speech.stage.value || phase.value) return
 		void execute(async active => {
 			await interpret(active, input, requestAssistant)
-			if (!followUp || !choices.value.length || problem.value) return
+			if ((!followUp && !session.running.value) || !choices.value.length || problem.value) return
 			await nextTick()
 			active.check()
-			if (speech.local.value && speech.source.value === 'local' && speech.autoStart.value) speech.start()
+			if (session.running.value || (speech.local.value && speech.source.value === 'local' && speech.autoStart.value)) {
+				speech.start()
+			}
 		})
 	}
 
 	function choose(choice: Choice) {
 		if (phase.value || !choices.value.includes(choice)) return
+		confirmed = candidate || text.value
 		void execute(active => accept(active, choice))
 	}
 
+	watch([speech.mode, speech.source, speech.siteEngine, speech.pause, speech.reviewFirst, speech.speechID,
+		speech.profileID, speech.allowAssistant], () => {
+		if (job || session.running.value || speech.stage.value) cancel()
+	}, {flush: 'sync'})
+	watch(expandRequested, cancel, {flush: 'sync'})
 	watch(panelOpen, open => {
 		if (!open) cancel()
 	}, {flush: 'sync'})
@@ -344,11 +477,15 @@ export function useCommandNavigation(previous: () => string | undefined) {
 
 	return {
 		page,
+		session,
+		anticipating: intent.anticipating,
+		condensed,
 		speech,
 		phase,
 		problem,
 		choices,
 		selection,
+		reviewing,
 		text,
 		allowAssistant,
 		submit,

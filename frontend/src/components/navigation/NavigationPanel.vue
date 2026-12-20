@@ -9,19 +9,24 @@ import {useCommandNavigation} from '@/composables/navigation/useCommandNavigatio
 import {getProjectTitle} from '@/helpers/getProjectTitle'
 import {useIsMobile} from '@/composables/useIsMobile'
 import {useVisualViewport} from '@/composables/useVisualViewport'
+import VoiceWave from '@/components/voice/VoiceWave.vue'
 import NavigationMark from './NavigationMark.vue'
+import ControlSettings from './ControlSettings.vue'
 
 const props = defineProps<{previous?: string}>()
 const {t} = useI18n({useScope: 'global'})
 const {
 	page,
 	speech,
+	session,
+	condensed,
+	anticipating,
 	phase,
 	problem,
 	choices,
 	selection,
+	reviewing,
 	text,
-	allowAssistant,
 	submit,
 	choose,
 	cancel,
@@ -41,37 +46,75 @@ const {
 	assistant,
 	loading,
 	failed,
+	mode,
+	partial,
+	connecting,
+	personalModel,
+	showSettings,
 	supported,
 	speechError,
-	reload,
 } = speech
+const {last, reading, running} = session
+const modes = ['single', 'continuous', 'manual'] as const
 
 const mobile = useIsMobile()
 const {viewport} = useVisualViewport()
 const compact = computed(() => selection.value?.prompt || issue.value || (!enabled.value && !loading.value) ||
 	viewport.value.height <= 520)
-const input = ref<HTMLInputElement>()
-const options = ref<HTMLDetailsElement>()
+const input = ref<HTMLInputElement | HTMLTextAreaElement>()
 const list = ref<HTMLElement>()
 const composing = ref(false)
 const step = computed(() => stage.value || phase.value)
 const listening = computed(() => stage.value === 'listening')
+const status = computed(() => {
+	if (reviewing.value) return t('voiceNav.reviewNow')
+	if (reading.value) return t('voiceNav.reading')
+	if (anticipating.value) return t('voiceNav.understandingNow')
+	if (listening.value && connecting.value) return t('voiceNav.connecting')
+	if (step.value) return t('voiceNav.step.' + step.value)
+	if (condensed.value && last.value) return t('voiceNav.paused')
+	return prompt.value ? t('voiceNav.prompt.' + prompt.value) : t('voiceNav.ask')
+})
 const offerPersonal = computed(() => supported && !loading.value && !local.value && personal.value && source.value === 'local')
-const issue = computed(() => problem.value ?? speechError.value)
+const issue = computed(() => problem.value ?? (condensed.value && speechError.value === 'silent'
+	? undefined : speechError.value))
 const prompt = computed(() => selection.value?.prompt)
+const captionsHidden = ref(false)
+const canFold = computed(() => condensed.value && !reviewing.value && !choices.value.length && !issue.value && Boolean(step.value || running.value))
+const foldTitle = computed(() => t(captionsHidden.value ? 'voiceNav.expandCaption' : 'voiceNav.collapseCaption'))
+// The dock can shrink to just the live indicator, stop and pause controls.
+// Never keep choices, errors or text that needs approval inside a closed row.
+watch(canFold, allowed => {
+	if (!allowed) captionsHidden.value = false
+})
+watch([partial, captionsHidden], ([value, hidden]) => {
+	const el = input.value
+	if (!el || !value || hidden || el === document.activeElement) return
+	// Programmatic input updates normally keep the first words in view.
+	el.scrollLeft = el.scrollWidth
+}, {flush: 'post'})
 const micTitle = computed(() => listening.value ? t('voiceNav.stop')
 	: step.value ? t('voiceNav.abort') : t('voiceNav.listen'))
 const note = computed(() => {
 	if (listening.value && choices.value.length === 1) return t('voiceNav.listenConfirm')
 	if (listening.value && choices.value.length > 1) return t('voiceNav.listenChoice')
-	if (listening.value) return t('voiceNav.listenHint')
+	if (listening.value) return t(mode.value === 'manual' ? 'voiceNav.manualHint' : 'voiceNav.listenHint')
 	if (step.value) return micTitle.value
 	if (!supported) return t('voiceNav.errors.unsupported')
 	if (loading.value && !enabled.value) return t('voiceNav.loadingEngines')
 	if (failed.value) return t('voiceNav.checkFailed')
 	if (offerPersonal.value) return t('voiceNav.personalSummary')
 	if (!enabled.value) return t('voiceNav.hintText')
-	return t(source.value === 'personal' ? 'voiceNav.personalSummary' : 'voiceNav.hint')
+	if (source.value === 'personal') return t('voiceNav.personalSummary') + (personalModel.value ? ' · ' + personalModel.value.model : '')
+	return t('voiceNav.hints.' + mode.value)
+})
+const promptHint = computed(() => {
+	if (reviewing.value) return t('voiceNav.reviewHint')
+	if (issue.value || (condensed.value && !choices.value.length)) return ''
+	if (!step.value && choices.value.length && enabled.value) {
+		return t(choices.value.length === 1 ? 'voiceNav.narrowOne' : 'voiceNav.narrow')
+	}
+	return note.value
 })
 const suggestAssistant = computed(() => assistant.value && text.value.trim() && !step.value &&
 	(issue.value === 'unrecognized' || issue.value === 'provider' || prompt.value === 'noMatch' || prompt.value === 'choose'))
@@ -84,12 +127,17 @@ const projectExample = computed(() => {
 })
 const exampleGroup = ref(0)
 const examples = computed(() => [
-	[
+	page.value?.kind === 'notes' && page.value.note() ? [
+		{icon: 'eye', label: t('voiceNav.examplePreview')},
+		{icon: 'arrow-down', label: t('voiceNav.exampleScroll')},
+		{icon: 'microphone', label: t('voiceNav.exampleTranscript')},
+		{icon: 'chevron-right', label: t('voiceNav.exampleNextNote')},
+	] as const : [
 		{icon: 'calendar', label: t(page.value?.kind === 'calendar' ? 'voiceNav.exampleTurn' : 'voiceNav.exampleCalendar')},
 		{icon: 'table', label: page.value?.kind === 'board' ? t('voiceNav.exampleColumn') : projectExample.value},
-		{icon: 'compass', label: t('voiceNav.exampleCompass')},
-		{icon: 'book-open', label: t('voiceNav.exampleNotes')},
-	],
+		{icon: 'compass', label: t(page.value?.kind === 'table' ? 'voiceNav.pan.right' : 'voiceNav.exampleCompass')},
+		{icon: 'book-open', label: t(page.value?.kind === 'notes' ? 'voiceNav.exampleFirstNote' : 'voiceNav.exampleNotes')},
+	] as const,
 	[
 		{icon: 'clock', label: t('voiceNav.exampleOverdue')},
 		{icon: 'folder', label: t('voiceNav.exampleDrive')},
@@ -116,19 +164,30 @@ function submitText() {
 	submit()
 }
 
-function startOver() {
+function confirmReview(event: KeyboardEvent) {
+	if (event.isComposing || composing.value) return
+	event.preventDefault()
+	submitText()
+}
+
+async function startOver() {
 	clear()
+	await nextTick()
 	input.value?.focus({preventScroll: true})
 }
 
 function onRecord() {
-	if (options.value) options.value.open = false
+	showSettings.value = false
 	record()
 }
 
 function startPersonal() {
 	if (step.value || !offerPersonal.value) return
 	source.value = 'personal'
+	if (!enabled.value) {
+		showSettings.value = true
+		return
+	}
 	onRecord()
 }
 
@@ -147,20 +206,23 @@ function focusChoice(event: KeyboardEvent) {
 }
 
 watch(selection, async result => {
-	if (!result) return
+	if (!result || condensed.value) return
 	await nextTick()
 	list.value?.scrollIntoView({block: 'nearest'})
 })
 onMounted(() => {
-	if (!mobile.value && !autoStart.value) input.value?.focus({preventScroll: true})
+	if (!mobile.value && !autoStart.value && !showSettings.value) input.value?.focus({preventScroll: true})
 })
 </script>
 
 <template>
-	<div class="nav-body">
+	<div
+		class="nav-body"
+		:class="{'in-session': condensed}"
+	>
 		<div
 			class="nav-intro"
-			:class="{'is-compact': compact}"
+			:class="{'is-compact': compact || condensed}"
 		>
 			<div class="nav-sound">
 				<BaseButton
@@ -171,7 +233,6 @@ onMounted(() => {
 					:aria-label="micTitle"
 					:aria-disabled="!enabled && !step"
 					:title="micTitle"
-					:style="{'--voice-level': level}"
 					@click="onRecord"
 				>
 					<NavigationMark v-if="!step" />
@@ -181,7 +242,7 @@ onMounted(() => {
 					/>
 				</BaseButton>
 				<span
-					v-if="listening"
+					v-if="listening && !condensed"
 					aria-hidden="true"
 					class="nav-timer"
 				>{{ t('voiceNav.timer', {seconds: Math.floor(elapsed)}) }}</span>
@@ -190,16 +251,82 @@ onMounted(() => {
 				class="nav-prompt"
 				role="status"
 			>
-				<h3>{{ step ? t('voiceNav.step.' + step) : prompt ? t('voiceNav.prompt.' + prompt) : t('voiceNav.ask') }}</h3>
-				<p v-if="!issue">
-					<template v-if="!step && choices.length && enabled">
-						{{ t(choices.length === 1 ? 'voiceNav.narrowOne' : 'voiceNav.narrow') }}
-					</template>
-					<template v-else>
-						{{ note }}
-					</template>
+				<BaseButton
+					v-if="condensed"
+					class="nav-status"
+					data-navigation-captions
+					:aria-expanded="canFold ? !captionsHidden : undefined"
+					:aria-label="canFold ? status + ' · ' + foldTitle : status"
+					:title="canFold ? foldTitle : undefined"
+					:disabled="!canFold"
+					@click="captionsHidden = !captionsHidden"
+				>
+					<VoiceWave
+						v-if="listening"
+						:level="() => level"
+						:active="listening"
+					/>
+					<strong>{{ status }}</strong>
+					<time
+						v-if="listening"
+						aria-hidden="true"
+						:title="t('voiceNav.timer', {seconds: Math.floor(elapsed)})"
+					>{{ t('voiceNav.elapsed', {seconds: Math.floor(elapsed)}) }}</time>
+					<Icon
+						v-if="canFold"
+						class="nav-fold"
+						icon="chevron-down"
+					/>
+				</BaseButton>
+				<h3 v-else>
+					{{ status }}
+				</h3>
+				<p
+					v-if="!condensed && promptHint"
+					data-navigation-hint
+				>
+					{{ promptHint }}
 				</p>
 			</div>
+			<BaseButton
+				v-if="condensed"
+				class="nav-expand"
+				data-navigation-expand
+				:aria-label="t(running ? 'voiceNav.pauseSession' : 'voiceNav.expand')"
+				:title="t(running ? 'voiceNav.pauseSession' : 'voiceNav.expand')"
+				@click="cancel"
+			>
+				<Icon :icon="running ? 'pause' : 'sliders'" />
+			</BaseButton>
+		</div>
+		<div
+			v-if="last && !captionsHidden"
+			class="nav-receipt"
+			role="status"
+			data-navigation-receipt
+		>
+			<span>{{ last.raw }}</span>
+			<strong>{{ last.message }}</strong>
+			<small v-if="last.muted">{{ t('voiceNav.unavailable') }}</small>
+		</div>
+		<div
+			v-if="!condensed && !prompt"
+			class="nav-modes"
+			role="group"
+			:aria-label="t('voiceNav.gesture')"
+		>
+			<button
+				v-for="item in modes"
+				:key="item"
+				type="button"
+				:data-navigation-mode="item"
+				:aria-pressed="item === mode"
+				:aria-label="t('voiceNav.modes.' + item)"
+				:title="t('voiceNav.hints.' + item)"
+				@click="mode = item"
+			>
+				{{ t('voiceNav.modes.' + item) }}
+			</button>
 		</div>
 		<BaseButton
 			v-if="offerPersonal && !step"
@@ -209,13 +336,42 @@ onMounted(() => {
 		>
 			{{ t('voiceNav.startPersonal') }}
 		</BaseButton>
+		<p
+			v-if="condensed && promptHint"
+			class="nav-action-hint"
+			data-navigation-hint
+			role="status"
+		>
+			{{ promptHint }}
+		</p>
 		<form
+			v-show="!captionsHidden"
 			class="nav-search"
 			@submit.prevent="submitText"
 			@keydown.down="focusChoice"
 			@keydown.up="focusChoice"
 		>
+			<span
+				v-if="partial"
+				class="nav-live"
+				data-navigation-interim
+			>{{ t('voiceNav.interim') }}</span>
+			<textarea
+				v-if="reviewing"
+				ref="input"
+				v-model="text"
+				data-navigation-input
+				rows="2"
+				maxlength="240"
+				enterkeyhint="go"
+				autocomplete="off"
+				:aria-label="t('voiceNav.reviewNow')"
+				@keydown.enter="confirmReview"
+				@compositionstart="composing = true"
+				@compositionend="composing = false"
+			/>
 			<input
+				v-else
 				ref="input"
 				data-navigation-input
 				type="text"
@@ -223,9 +379,10 @@ onMounted(() => {
 				spellcheck="false"
 				maxlength="240"
 				enterkeyhint="go"
-				:placeholder="t('voiceNav.placeholder')"
-				:aria-label="t('voiceNav.placeholder')"
-				:value="text"
+				:placeholder="listening ? note : t(condensed ? 'voiceNav.nextInput' : 'voiceNav.placeholder')"
+				:aria-label="t(condensed ? 'voiceNav.nextInput' : 'voiceNav.placeholder')"
+				:value="partial || text"
+				:data-live-transcript="Boolean(partial)"
 				@input="edit(($event.target as HTMLInputElement).value)"
 				@compositionstart="composing = true"
 				@compositionend="composing = false"
@@ -308,7 +465,7 @@ onMounted(() => {
 		</div>
 
 		<div
-			v-if="!prompt"
+			v-if="!prompt && !condensed && !showSettings"
 			:inert="Boolean(step)"
 			class="nav-examples"
 		>
@@ -336,72 +493,18 @@ onMounted(() => {
 			</div>
 		</div>
 		<BaseButton
-			v-else
+			v-else-if="prompt && !condensed"
 			class="nav-again"
 			:aria-disabled="Boolean(step)"
 			@click="startOver"
 		>
 			{{ t('voiceNav.tryAnother') }}
 		</BaseButton>
-		<details
-			ref="options"
-			:inert="Boolean(step)"
-			class="nav-prefs"
-			data-navigation-options
-		>
-			<summary>
-				<Icon icon="sliders" />
-				<span>{{ t('voiceNav.openOptions') }}</span>
-				<small v-if="!loading">
-					{{ enabled ? t('voiceNav.' + source) : t('voiceNav.noMic') }}
-				</small>
-				<Icon icon="chevron-down" />
-			</summary>
-			<div class="nav-prefs-body">
-				<label
-					v-if="local && personal && supported"
-					class="nav-source"
-				>
-					{{ t('voiceNav.source') }}
-					<select
-						v-model="source"
-						data-navigation-source
-					>
-						<option value="local">{{ t('voiceNav.local') }}</option>
-						<option value="personal">{{ t('voiceNav.personal') }}</option>
-					</select>
-				</label>
-				<p v-if="enabled || offerPersonal">
-					{{ t(offerPersonal || source === 'personal' ? 'voiceNav.personalHelp' : 'voiceNav.localHelp') }}
-				</p>
-				<p v-else-if="!loading">
-					{{ t(supported ? 'voiceNav.noEngine' : 'voiceNav.errors.unsupported') }}
-				</p>
-				<BaseButton
-					v-if="failed || !loading && !local"
-					@click="reload()"
-				>
-					{{ t('voiceNav.retry') }}
-				</BaseButton>
-				<label v-if="local && source === 'local' && supported">
-					<input
-						v-model="autoStart"
-						type="checkbox"
-						data-navigation-auto
-					>
-					<span>{{ t('voiceNav.autoStart') }}<small>{{ t('voiceNav.autoStartHelp') }}</small></span>
-				</label>
-				<label v-if="assistant">
-					<input
-						v-model="allowAssistant"
-						type="checkbox"
-						data-navigation-assistant
-					>
-					<span>{{ t('voiceNav.assistant') }}<small>{{ t('voiceNav.assistantHint') }}</small></span>
-				</label>
-				<p>{{ t('voiceNav.privacy') }}</p>
-			</div>
-		</details>
+		<ControlSettings
+			v-if="!condensed"
+			:speech="speech"
+			:issue="issue"
+		/>
 	</div>
 </template>
 
@@ -415,7 +518,7 @@ onMounted(() => {
 		margin: 0;
 	}
 
-	button, input, select {
+	button, input, select, textarea {
 		font: inherit;
 	}
 
@@ -429,7 +532,7 @@ onMounted(() => {
 	flex-direction: column;
 	align-items: center;
 	gap: var(--space-4);
-	padding-block: var(--space-4) var(--space-5);
+	padding-block: .625rem .875rem;
 	text-align: center;
 }
 
@@ -461,8 +564,16 @@ onMounted(() => {
 	inline-size: 4.5rem;
 	border-radius: var(--radius-full);
 	color: var(--text-on-accent);
-	background: linear-gradient(145deg, #398dff 10%, #1c62eb 58%, #514ae6);
-	box-shadow: 0 0 0 .45rem var(--surface-selected), 0 6px 20px hsla(var(--primary-hsl), .24);
+	background:
+		radial-gradient(ellipse at 18% 0, #8ee8fa, transparent 56%),
+		radial-gradient(ellipse at 94% 93%, #ab83fd, transparent 64%),
+		linear-gradient(145deg, #258bf8 20%, #2451e8 70%);
+	box-shadow:
+		0 0 0 .36rem color-mix(in srgb, var(--surface) 36%, transparent),
+		0 0 0 .42rem #81acff4a,
+		0 6px 20px #337bfc3d,
+		inset 0 2px 6px #ffffff57;
+
 	transition:
 		transform var(--motion-base) var(--ease-standard),
 		box-shadow var(--motion-base);
@@ -486,10 +597,7 @@ onMounted(() => {
 	}
 
 	&.is-listening {
-		box-shadow:
-			0 0 0 calc(.4rem + .45rem * var(--voice-level)) var(--surface-selected-strong),
-			0 0 0 calc(.75rem + .9rem * var(--voice-level)) var(--surface-selected);
-		transition-duration: 95ms;
+		box-shadow: 0 3px 12px #1566e840;
 
 		svg {
 			inline-size: 1.25rem;
@@ -527,7 +635,7 @@ onMounted(() => {
 	}
 
 	p {
-		font-size: var(--text-md);
+		font-size: var(--text-sm);
 		line-height: 1.5;
 		color: var(--text-secondary);
 
@@ -565,6 +673,170 @@ onMounted(() => {
 	}
 }
 
+.nav-modes {
+	display: flex;
+	padding: .2rem;
+	margin-block-end: .75rem;
+	background: color-mix(in srgb, var(--surface-sunken) 71%, transparent);
+	border-radius: var(--radius-full);
+
+	button {
+		flex: 1;
+		font-weight: 570;
+		border: 0;
+		border-radius: inherit;
+		font-size: var(--text-sm);
+		color: var(--text-secondary);
+		min-block-size: 2.35rem;
+		background: transparent;
+		cursor: pointer;
+		transition: color var(--motion-fast), background-color var(--motion-fast);
+	}
+
+	button[aria-pressed="true"] {
+		box-shadow: var(--shadow-sm);
+		background: var(--surface-raised);
+		color: var(--ink);
+	}
+}
+
+.nav-status {
+	display: flex;
+	align-items: center;
+	gap: .375rem;
+	min-block-size: 2.5rem;
+	inline-size: 100%;
+	border-radius: var(--radius-control);
+	text-align: start;
+	font-size: var(--text-sm);
+	font-weight: 580;
+	line-height: 1.35;
+	color: var(--ink);
+
+	.nav-fold {
+		flex: none;
+		inline-size: .75rem;
+		color: var(--text-tertiary);
+
+		@media (prefers-reduced-motion: no-preference) {
+			transition: transform var(--motion-fast) var(--ease-standard);
+		}
+	}
+
+	&[aria-expanded="true"] .nav-fold {
+		transform: rotate(180deg);
+	}
+
+	&:enabled:hover {
+		background: var(--surface-hover);
+	}
+
+	time {
+		color: var(--text-secondary);
+		font-size: var(--text-xs);
+		font-variant-numeric: tabular-nums;
+		font-weight: 450;
+		white-space: nowrap;
+	}
+}
+
+.nav-receipt {
+	display: flex;
+	align-items: baseline;
+	flex-wrap: wrap;
+	gap: .25rem .675rem;
+	font-size: var(--text-xs);
+	overflow-wrap: anywhere;
+	padding: 0 .5rem .5rem;
+	color: var(--text-secondary);
+
+	strong {
+		color: var(--ink);
+	}
+
+	span, strong {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+}
+
+.in-session {
+	padding: .4rem .5rem .5rem;
+
+	.nav-intro {
+		flex-direction: row;
+		gap: .75rem;
+		padding: 0 2.625rem .28rem 0;
+		min-block-size: 2.625rem;
+		text-align: start;
+	}
+
+	.nav-prompt {
+		flex: 1;
+		min-inline-size: 0;
+	}
+
+	.nav-speak {
+		box-shadow: none;
+	}
+
+	.nav-expand {
+		border-radius: 50%;
+		display: grid;
+		place-items: center;
+		inline-size: 2.625rem;
+		block-size: 2.625rem;
+		flex: none;
+		color: var(--text-secondary);
+
+		&:hover {
+			background: var(--surface-hover);
+		}
+	}
+
+	.nav-search {
+		border: 0;
+		border-radius: 1.125rem;
+		padding: .125rem .375rem;
+		background: color-mix(in srgb, var(--surface) 77%, transparent);
+
+		input, button {
+			min-inline-size: 0;
+			block-size: 2.25rem;
+			padding-inline: .5rem;
+		}
+	}
+
+	@media (width < 400px) {
+		.nav-intro, .nav-status {
+			gap: .375rem;
+		}
+
+		.voice-wave {
+			font-size: min(.73rem, 3vw);
+		}
+	}
+}
+
+.nav-action-hint {
+	padding: .125rem .5rem .375rem;
+	color: var(--text-secondary);
+	font-size: var(--text-sm);
+	line-height: 1.4;
+}
+
+.nav-live {
+	flex: none;
+	padding: .125rem .45rem;
+	border-radius: 1rem;
+	background: var(--surface-selected);
+	color: var(--ink);
+	font-size: .75rem;
+	font-weight: 600;
+	line-height: 1.5;
+}
+
 .nav-search {
 	display: flex;
 	align-items: center;
@@ -579,7 +851,7 @@ onMounted(() => {
 		box-shadow: 0 0 0 3px var(--surface-selected);
 	}
 
-	input {
+	input, textarea {
 		border: 0;
 		background: transparent;
 		color: var(--text-primary);
@@ -598,6 +870,18 @@ onMounted(() => {
 			outline: none;
 			box-shadow: none;
 		}
+	}
+
+	textarea {
+		field-sizing: content;
+		resize: none;
+		line-height: 1.4;
+		block-size: auto;
+		min-block-size: 2rem;
+		max-block-size: clamp(3.5rem, 26dvh, 8rem);
+		padding-block: .35rem;
+		overflow-wrap: anywhere;
+		overscroll-behavior: contain;
 	}
 
 	button {
@@ -634,14 +918,11 @@ onMounted(() => {
 	}
 }
 
-.nav-problem, .nav-prefs-body {
+.nav-problem {
 	padding: var(--space-3);
 	border-radius: var(--radius-lg);
 	font-size: var(--text-md);
 	line-height: 1.5;
-}
-
-.nav-problem {
 	background: var(--surface-selected);
 	margin-block-start: var(--space-3);
 }
@@ -764,7 +1045,7 @@ onMounted(() => {
 	}
 }
 
-.nav-again, .nav-consult button, .nav-prefs button {
+.nav-again, .nav-consult button {
 	display: inline-flex;
 	gap: var(--space-2);
 	align-items: center;
@@ -779,85 +1060,6 @@ onMounted(() => {
 	text-align: center;
 	font-size: var(--text-md);
 	color: var(--text-secondary);
-}
-
-.nav-prefs {
-	color: var(--text-secondary);
-	font-size: var(--text-sm);
-	border-block-start: 1px solid var(--border-subtle);
-	margin-block-start: var(--space-4);
-
-	summary {
-		display: flex;
-		gap: var(--space-2);
-		align-items: center;
-		justify-content: flex-start;
-		list-style: none;
-		min-block-size: 2.875rem;
-		cursor: pointer;
-
-		&::-webkit-details-marker {
-			display: none;
-		}
-
-		span {
-			flex: 1;
-		}
-
-		small {
-			color: var(--ink);
-			font-size: var(--text-xs);
-			text-align: end;
-		}
-	}
-
-	&[open] summary svg:last-child {
-		transform: rotate(180deg);
-	}
-}
-
-.nav-prefs-body {
-	background: var(--surface-sunken);
-	display: grid;
-	gap: var(--space-3);
-	color: var(--text-primary);
-
-	label {
-		display: flex;
-		gap: var(--space-2);
-		cursor: pointer;
-		align-items: flex-start;
-	}
-
-	.nav-source {
-		align-items: center;
-		justify-content: space-between;
-		flex-wrap: wrap;
-	}
-
-	select {
-		max-inline-size: 100%;
-		min-block-size: 2.5rem;
-		border: 1px solid var(--border-default);
-		background: var(--surface);
-		border-radius: var(--radius-md);
-		color: var(--text-primary);
-		padding-inline: var(--space-2);
-	}
-
-	input {
-		flex: none;
-		inline-size: 1.125rem;
-		block-size: 1.125rem;
-		margin-block-start: .125rem;
-		accent-color: var(--primary);
-	}
-
-	small, p {
-		display: block;
-		font-size: var(--text-sm);
-		color: var(--text-secondary);
-	}
 }
 
 @media (width <= 380px) {

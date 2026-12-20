@@ -85,4 +85,20 @@ defineProps<{placement: 'home' | 'header' | 'assistant'}>()
 		transform: scale(.96);
 	}
 }
+
+@include daylight {
+	.command-trigger.is-on-header {
+		border-radius: var(--radius-full);
+
+		@media screen and (width >= 1024px) {
+			background: linear-gradient(115deg, #e1f4ff 8%, #e5eaff 90%);
+			box-shadow: inset 0 0 0 1px var(--surface-selected);
+			color: var(--accent-text);
+
+			&:hover {
+				background: var(--surface-selected-strong);
+			}
+		}
+	}
+}
 </style>

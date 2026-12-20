@@ -20,8 +20,8 @@ export function microphoneSupported() {
 		typeof FileReader === 'function'
 }
 
-export function captureCommand(signal: AbortSignal, callbacks: Callbacks) {
-	const utterance = new Utterance()
+export function captureCommand(signal: AbortSignal, callbacks: Callbacks, pause?: number | null, rate = COMMAND_RATE) {
+	const utterance = new Utterance(pause, rate)
 	let closed = false
 	let flushing = false
 	let context: AudioContext | undefined
@@ -102,7 +102,7 @@ export function captureCommand(signal: AbortSignal, callbacks: Callbacks) {
 			stream.getAudioTracks().forEach(track => track.addEventListener('ended', interrupted, {once: true}))
 			if (!await pending || !await loaded || context.state !== 'running') return interrupted()
 			if (closed) return
-			node = new AudioWorkletNode(context, 'astering-live-pcm', {processorOptions: {rate: COMMAND_RATE}})
+			node = new AudioWorkletNode(context, 'astering-live-pcm', {processorOptions: {rate}})
 			node.port.onmessage = receive
 			node.onprocessorerror = interrupted
 			source = context.createMediaStreamSource(stream)

@@ -1,9 +1,9 @@
 {
 	"voiceNav": {
-		"title": "语音导航",
-		"shortcut": "语音导航（Alt + J）",
-		"close": "关闭导航",
-		"loading": "正在打开导航…",
+		"title": "语音控制",
+		"shortcut": "语音控制（Alt + J）",
+		"close": "关闭语音控制",
+		"loading": "正在打开语音控制…",
 		"retry": "重试",
 		"cancel": "取消",
 		"clear": "清空指令",
@@ -11,7 +11,7 @@
 		"ask": "想去哪里？",
 		"hint": "点一下说话，停顿后自动打开。也可以直接打字。",
 		"hintText": "输入想去的地方，也可以用键盘上的语音输入。",
-		"placeholder": "说出或输入你想去的地方",
+		"placeholder": "说出或输入目的地",
 		"listen": "开始说话",
 		"stop": "说完了，立即识别",
 		"abort": "取消本次操作",
@@ -34,7 +34,7 @@
 		"exampleAutomations": "查看自动化",
 		"exampleSpeech": "语音识别设置",
 		"exampleStorage": "查看存储空间",
-		"openOptions": "识别与隐私",
+		"openOptions": "识别、模板与朗读",
 		"local": "站内识别",
 		"personal": "个人语音连接",
 		"source": "语音识别方式",
@@ -43,15 +43,15 @@
 		"checkFailed": "暂时无法检查语音服务。你仍然可以输入文字。",
 		"localSummary": "在本站转写，不保存录音",
 		"personalSummary": "录音将发到你设置的语音服务",
-		"localHelp": "本站只在识别时短暂处理这段录音，最长 15 秒。",
-		"personalHelp": "使用你在「AI 与语音」里指定的转写服务，录音会发送给该服务商。",
+		"localHelp": "音频在本站处理，每句最多 15 秒，识别后不留存。",
+		"personalHelp": "录音会发送给选中的语音服务商。除非你勾选下次使用，否则只在这次控制中使用。",
 		"noEngine": "当前没有可用的语音服务。可使用键盘听写，或在「AI 与语音」里连接转写模型。",
-		"autoStart": "下次打开时直接听",
-		"autoStartHelp": "仅用站内识别。需要你选择时会再听一次，可以说出序号。",
+		"autoStart": "打开语音控制时自动听",
+		"autoStartHelp": "仅使用站内识别。遇到重名时可以直接说序号。",
 		"listenConfirm": "是这个吗？可以说“就是这个”或“取消”。",
 		"listenChoice": "请说出序号，也可以点选。",
-		"assistant": "让阿罗娜帮助理解",
-		"assistantHint": "遇到不确定的指令时，把这一句话发给你配置的对话模型。",
+		"assistant": "让阿罗娜理解复杂指令",
+		"assistantHint": "明确指令直接执行。复杂指令可能在停顿时提前发送转写文字和最近 4 条已完成的指令及其目标类型。关闭后仅在你单独请求时使用大模型。",
 		"askAssistant": "请阿罗娜理解这句话",
 		"assistantOnce": "仅将这句文字发送到你的对话模型",
 		"privacy": "只打开页面，不改动数据，不执行工具。",
@@ -65,7 +65,7 @@
 		"step": {
 			"requesting": "请允许使用麦克风",
 			"listening": "我在听",
-			"transcribing": "正在识别语音…",
+			"transcribing": "正在确认文字…",
 			"matching": "正在查找页面…",
 			"local": "正在理解指令…",
 			"assistant": "阿罗娜正在理解…",
@@ -91,7 +91,7 @@
 			"silent": "没有听清，请靠近麦克风再说一次。",
 			"inUse": "麦克风正在使用中。请先结束录音，或用文字导航。",
 			"transcription": "这次语音没有识别成功。请重试或直接打字。",
-			"limit": "已达到 15 秒，请核对这句文字后再前往。",
+			"limit": "已达到单句上限（15 秒或 240 个字符），请核对文字后再前往。",
 			"blocked": "这里只能查看页面。请一次说一个目的地，不要输入密钥或网址。",
 			"invalidDate": "请检查日期和时间。切换夏令时时，请避开不存在或重复的时刻。",
 			"noPrevious": "本次登录还没有可以返回的站内页面。",
@@ -104,9 +104,15 @@
 			"provider": "理解指令时遇到问题。请稍后重试，也可以试试下面的例子。",
 			"busy": "识别服务正忙，请稍后再试。",
 			"cancelled": "已留在原页，请先处理尚未保存的内容。",
-			"timedOut": "等待超时，本次导航已停止。请检查网络后重试。",
+			"timedOut": "等待超时，本次指令已停止。请检查网络后重试。",
 			"already": "已经在这个页面了。",
-			"load": "导航组件暂时无法加载，请检查网络再试。"
+			"load": "语音控制暂时无法加载，请检查网络再试。",
+			"noteEdge": "这里没有对应的笔记或页码，请检查筛选条件和顺序。",
+			"profile": "语音控制的模板已更改或不可用，请在下方重新选择。",
+			"sourceChanged": "所选语音连接已更改或不可用，请检查连接后再试。",
+			"noReference": "最近 4 次操作里没找到这一项。请说出笔记、项目或任务的名称。",
+			"noteRequired": "先打开一篇笔记，再切换正文、预览或转录。",
+			"tableEdge": "这边没有更多列了。"
 		},
 		"pages": {
 			"home": "工作台",
@@ -150,7 +156,90 @@
 			"showcase": "个人展示",
 			"profile": "头像设置",
 			"email": "邮箱设置"
-		}
+		},
+		"gesture": "何时执行指令",
+		"modes": {
+			"single": "说一句",
+			"continuous": "连续控制",
+			"manual": "手动结束"
+		},
+		"hints": {
+			"single": "点一下说话，稍作停顿就会打开页面。也可以打字。",
+			"continuous": "每次停顿后执行一句，再听下一句。静音过久会暂停，切到后台会结束本次控制。",
+			"manual": "说完后点停止才会执行。每次最多 15 秒，超时会先请你核对。"
+		},
+		"understanding": "指令理解",
+		"manualHint": "说完后点停止",
+		"engine": "识别方式",
+		"model": "语音模型",
+		"balanced": "均衡 · X-ASR 标点版",
+		"clearModel": "轻快 · X-ASR 无标点版",
+		"balancedHelp": "适合自然口语和带停顿的句子。会补标点，优先保留句意。",
+		"clearHelp": "适合短指令和中英文名称。省去标点，识别更快。",
+		"manageSpeech": "管理语音连接",
+		"chooseSpeech": "请选择个人语音模型",
+		"live": "支持实时字幕。最终文字确认后才会执行。",
+		"after": "说完后发送音频，不提供中间字幕。",
+		"usePersonal": "切换到个人连接",
+		"pause": "停顿时长",
+		"shortPause": "0.5 秒 · 语速快",
+		"normalPause": "0.8 秒 · 自然",
+		"longPause": "1.2 秒 · 留些思考时间",
+		"assistantMissing": "当前使用站内匹配。添加对话模型后，可以让阿罗娜帮你理解更复杂的说法。",
+		"template": "控制模板",
+		"defaultTemplate": "默认对话模型",
+		"chooseTemplate": "重新选择模板",
+		"independent": "只借用模板的模型，不继承写入、联网或 MCP 权限，也不会改变日常对话的选择。",
+		"manageProfiles": "管理阿罗娜模板",
+		"playback": "设备朗读",
+		"announce": "简短播报操作结果",
+		"readReplies": "自动朗读阿罗娜的新回复",
+		"playbackHint": "使用设备本地语音。仅在当前页面播放，录音、切换账号或离开页面会停止。",
+		"reading": "正在朗读",
+		"read": "朗读回复",
+		"stopReading": "停止朗读",
+		"unavailable": "没有可用的本地语音，请检查设备的朗读设置或安装语音包。",
+		"understandingNow": "正在预判指令",
+		"connecting": "麦克风已开启，正在连接",
+		"expand": "展开语音控制",
+		"pauseSession": "暂停并展开设置",
+		"paused": "已暂停，点麦克风继续",
+		"returned": "已返回上一页",
+		"scrolled": {
+			"up": "已上翻",
+			"down": "已下翻",
+			"top": "已到顶部",
+			"bottom": "已到底部",
+			"left": "已向左翻",
+			"right": "已向右翻"
+		},
+		"done": "完成",
+		"preferences": "语音控制设置",
+		"rememberSpeech": "下次默认选用这个连接",
+		"manualCloud": "每次打开面板都要手动开始。连接不可用时不会自动切换服务。",
+		"elapsed": "{seconds} 秒",
+		"collapseCaption": "收起字幕，继续听",
+		"expandCaption": "显示字幕与结果",
+		"reviewFirst": "执行前核对文字",
+		"reviewFirstHelp": "适合嘈杂环境。确认后才匹配页面或交给阿罗娜理解。",
+		"reviewNow": "核对指令",
+		"reviewHint": "可以改字，点 ↑ 确认。",
+		"interim": "临时",
+		"noteSection": {
+			"article": "已切回正文",
+			"preview": "已打开正文预览",
+			"transcript": "已打开转录记录"
+		},
+		"examplePreview": "预览正文",
+		"exampleScroll": "下一屏",
+		"exampleTranscript": "查看转录记录",
+		"exampleNextNote": "下一篇",
+		"exampleFirstNote": "打开第一篇",
+		"pan": {
+			"left": "向左翻",
+			"right": "向右翻"
+		},
+		"nextInput": "输入下一句指令"
 	},
 	"brand": {
 		"name": "Astering",
@@ -834,7 +923,7 @@
 			},
 			"sessions": {
 				"title": "登录设备",
-				"description": "这里列出当前已登录你账户的设备。撤销会话可让该设备退出登录，完全生效最多需要 10 分钟。",
+				"description": "检查哪些设备仍登录着你的账号。点开设备名称可查看浏览器的原始信息。撤销后该设备会退出登录，最多需要 10 分钟。",
 				"deviceInfo": "设备",
 				"ipAddress": "IP 地址",
 				"lastActive": "最近活动",
@@ -847,7 +936,9 @@
 					"confirm": "撤销会话"
 				},
 				"deleteSuccess": "登录会话已撤销，完全生效最多需要 10 分钟。",
-				"noOtherSessions": "没有其他已登录设备。"
+				"noOtherSessions": "没有其他已登录设备。",
+				"signedIn": "登录于 {date}",
+				"unknownDevice": "未提供设备信息"
 			},
 			"mcp": {
 				"intro": "通过模型上下文协议（MCP），让 AI 助手连接你的任务、项目和标签。",
@@ -924,7 +1015,8 @@
 				"text": "这个页面上的更改还没有保存。现在离开，这些更改会被丢弃。",
 				"stay": "继续编辑",
 				"discard": "放弃更改并离开"
-			}
+			},
+			"noCurrentEmail": "还没有收件邮箱。请在下方填写。"
 		},
 		"deletion": {
 			"title": "删除您的 Astering 帐户",
@@ -1534,7 +1626,7 @@
 		"description": "点击标签进行编辑。 您可以编辑您创建的所有标签，您可以使用所有与您有访问权限的任务相关联的标签。",
 		"newCTA": "当前没有标签",
 		"create": {
-			"header": "新建标记",
+			"header": "新建标签",
 			"title": "新建标签",
 			"titleRequired": "请指定标题",
 			"success": "已新建标签"
@@ -1552,7 +1644,8 @@
 		},
 		"listDescription": "打开标签可查看带有它的待办任务。你创建的标签可以编辑；你有权访问的任务上的所有标签都可以使用。",
 		"editNamed": "编辑标签“{label}”",
-		"notEditable": "由他人创建"
+		"notEditable": "由他人创建",
+		"firstUse": "试试“待回复”或“本周重点”。给不同项目的任务加上同一个标签，就能放在一起查看。"
 	},
 	"sharing": {
 		"authenticating": "验证中……",
@@ -1681,6 +1774,7 @@
 		"imprint": "版权信息",
 		"privacy": "隐私政策",
 		"closeSidebar": "关闭侧栏",
+		"accountMenu": "账户菜单",
 		"home": "Astering 首页",
 		"toggleChildProjects": "展开或折叠子项目",
 		"main": "主导航",
@@ -2363,7 +2457,7 @@
 	},
 	"team": {
 		"title": "团队",
-		"description": "团队就是一组人。创建团队不会共享任何内容；共享哪些项目和星图空间由你决定。",
+		"description": "新建团队不会自动共享内容。你可以选择向成员开放哪些项目和星图空间。",
 		"noTeams": "你目前不属于任何团队。",
 		"create": {
 			"title": "创建团队",
@@ -3715,7 +3809,7 @@
 			"leave": "离开并取消上传"
 		},
 		"title": "我的网盘",
-		"subtitle": "上传一次，即可在任务、正文和封面中重复使用。只有你能浏览和管理这个网盘。文件被用到某处后，能看到那里的人都可以打开它：共享项目中的附件、团队星图空间中的图片、项目封面和你的头像。",
+		"subtitle": "网盘仅你可见。共享位置的文件，其他人也能查看。",
 		"choose": "从网盘选择",
 		"upload": "上传文件",
 		"search": "搜索文件名",
@@ -3728,7 +3822,7 @@
 		"stats": "{count} 个文件 · 网盘总占用 {size}（含回收站）",
 		"loadError": "读取失败，请重试。",
 		"retry": "重试",
-		"empty": "这里还没有文件。上传文件，或调整筛选条件。",
+		"empty": "还没有文件",
 		"details": "详情与使用位置",
 		"restore": "恢复",
 		"moveToTrash": "移入回收站",
@@ -3789,7 +3883,9 @@
 		"type": "类型",
 		"uploadedOn": "上传于",
 		"trashedOn": "移入回收站",
-		"unreadableChat": "无法读取或未命名的会话"
+		"unreadableChat": "无法读取或未命名的会话",
+		"accessDetail": "只有你能浏览和管理网盘。任务附件、项目封面、团队星图里的图片和头像，会对能查看相应内容的人开放。打开文件详情可查看它用在了哪里。",
+		"reuseHint": "上传一次，就能在任务、正文和封面中重复使用，只占一份空间。"
 	},
 	"assistantUI": {
 		"applied": "已应用到下一条消息。正在执行或暂停待审核的请求仍使用原配置。",
@@ -5049,7 +5145,17 @@
 			"gemini": "Gemini",
 			"custom": "自定义 / 兼容服务"
 		},
-		"aliyunPromptHint": "可填写人名、术语等简短背景，最多 400 个字符；只有支持的识别适配器才会发送给服务商。"
+		"aliyunPromptHint": "可填写人名、术语等简短背景，最多 400 个字符；只有支持的识别适配器才会发送给服务商。",
+		"delay": "字幕等待时间",
+		"delayDefault": "使用模型默认值",
+		"delayHint": "等待越短，字幕越快出现。适当延长可以让模型结合更多上下文。",
+		"delays": {
+			"minimal": "最短",
+			"low": "较短",
+			"medium": "适中",
+			"high": "较长",
+			"xhigh": "最长"
+		}
 	},
 	"routineSchedule": {
 		"title": "周期任务",
@@ -6281,7 +6387,7 @@
 	},
 	"aronaVoice": {
 		"livePreview": "实时转录预览",
-		"interimHint": "实时文字还可能变化，只有确认后的最终转录才会进入输入框。如遇中断，可以手动复制这份预览。",
+		"interimHint": "确认后才会写入草稿。识别中断时可复制预览。",
 		"copyPreview": "复制预览",
 		"cleaningAfterReady": "转录已可编辑或发送，正在后台整理文字…",
 		"keepRaw": "保留原文",

@@ -1,9 +1,9 @@
 {
   "voiceNav": {
-    "title": "Voice navigation",
-    "shortcut": "Voice navigation (Alt + J)",
-    "close": "Close navigation",
-    "loading": "Opening navigation…",
+    "title": "Voice control",
+    "shortcut": "Voice control (Alt + J)",
+    "close": "Close voice control",
+    "loading": "Opening voice control…",
     "retry": "Retry",
     "cancel": "Cancel",
     "clear": "Clear command",
@@ -11,7 +11,7 @@
     "ask": "Where to?",
     "hint": "Tap to speak. Pause to go there, or type below.",
     "hintText": "Type a destination or use dictation on your keyboard.",
-    "placeholder": "Say or type a destination",
+    "placeholder": "Say or type where to go",
     "listen": "Start speaking",
     "stop": "Finish and transcribe now",
     "abort": "Cancel this command",
@@ -34,7 +34,7 @@
     "exampleAutomations": "Open automations",
     "exampleSpeech": "Speech settings",
     "exampleStorage": "Check disk usage",
-    "openOptions": "Speech and privacy",
+    "openOptions": "Models and playback",
     "local": "Site recognition",
     "personal": "Personal speech service",
     "source": "Speech recognition",
@@ -43,15 +43,15 @@
     "checkFailed": "Couldn’t check speech services. You can still type.",
     "localSummary": "Processed here, no recordings kept",
     "personalSummary": "Sends audio to your speech service",
-    "localHelp": "This site processes up to 15 seconds of audio in memory, then discards it.",
-    "personalHelp": "Audio goes to the transcription provider you chose in AI and voice.",
+    "localHelp": "Audio stays on this site and is discarded after each command of up to 15 seconds.",
+    "personalHelp": "Audio goes to the selected provider. This choice lasts until you close voice control unless you save it for next time.",
     "noEngine": "No speech service available. Use keyboard dictation or set up a transcription model in AI and voice.",
-    "autoStart": "Listen when I open navigation",
-    "autoStartHelp": "Uses site recognition only. When you need to choose, the microphone listens once more for your answer.",
+    "autoStart": "Listen when I open voice control",
+    "autoStartHelp": "Only uses site recognition. Say the number to choose a match.",
     "listenConfirm": "Is this the one? Say “yes” or “cancel”.",
     "listenChoice": "Say the number or tap a result.",
-    "assistant": "Ask Arona when unsure",
-    "assistantHint": "Send only an unclear command to the chat model you configured.",
+    "assistant": "Use Arona for complex requests",
+    "assistantHint": "Clear commands run directly. During a pause, a complex request may send the transcript and up to four previous commands with their destination types. When off, a model is used only if you ask for help with a single command.",
     "askAssistant": "Ask Arona to interpret this",
     "assistantOnce": "Only this text goes to your chat model",
     "privacy": "Opens pages only. No changes or tool calls.",
@@ -65,7 +65,7 @@
     "step": {
       "requesting": "Allow microphone access",
       "listening": "Listening",
-      "transcribing": "Transcribing…",
+      "transcribing": "Finalizing transcript…",
       "matching": "Finding the page…",
       "local": "Understanding…",
       "assistant": "Asking Arona…",
@@ -91,7 +91,7 @@
       "silent": "I didn’t catch that. Move closer and try again.",
       "inUse": "The microphone is in use. Finish recording first, or type.",
       "transcription": "Couldn’t transcribe that. Please try again or type.",
-      "limit": "Reached 15 seconds. Review the text before you go.",
+      "limit": "Each command is limited to 15 seconds or 240 characters. Check the text before you continue.",
       "blocked": "Give one destination at a time. Avoid edits, secrets and links.",
       "invalidDate": "Check the date and time. Choose a valid time that occurs once in your calendar time zone.",
       "noPrevious": "There’s no previous page in this session.",
@@ -104,9 +104,15 @@
       "provider": "Couldn’t interpret that right now. Retry or use an example below.",
       "busy": "The service is busy. Please try again shortly.",
       "cancelled": "You’re still on this page. Check any unsaved changes.",
-      "timedOut": "Navigation timed out. Check your connection and try again.",
+      "timedOut": "The command timed out. Check your connection and try again.",
       "already": "You’re already here.",
-      "load": "Couldn’t load navigation. Check the connection and try again."
+      "load": "Couldn’t load voice control. Check your connection and try again.",
+      "noteEdge": "That note or page isn’t in this list. Check the filters and position.",
+      "profile": "The selected voice profile changed or is unavailable. Select it again below.",
+      "sourceChanged": "The selected speech connection changed or is unavailable. Check it and try again.",
+      "noReference": "I couldn’t find that item in the last four actions. Say the name of the note, project or task.",
+      "noteRequired": "Open a note first to see the article, preview or transcript.",
+      "tableEdge": "No more columns in that direction."
     },
     "pages": {
       "home": "Workspace",
@@ -150,7 +156,90 @@
       "showcase": "Showcase",
       "profile": "Avatar",
       "email": "Email"
-    }
+    },
+    "gesture": "When to act",
+    "modes": {
+      "single": "Once",
+      "continuous": "Continuous",
+      "manual": "Manual"
+    },
+    "hints": {
+      "single": "Tap to speak, then pause to open a page. You can also type.",
+      "continuous": "Pause after each command. Listening resumes after the result, pauses after silence, and ends when you leave this tab.",
+      "manual": "Tap stop when you’re ready. At 15 seconds, review the text before you go."
+    },
+    "understanding": "Command handling",
+    "manualHint": "Tap stop when ready",
+    "engine": "Speech service",
+    "model": "Speech model",
+    "balanced": "Balanced · X-ASR with punctuation",
+    "clearModel": "Quick · X-ASR without punctuation",
+    "balancedHelp": "For conversational commands with pauses. Adds punctuation.",
+    "clearHelp": "For short commands and mixed Chinese and English names. Skips punctuation to save time.",
+    "manageSpeech": "Manage speech connections",
+    "chooseSpeech": "Choose a speech model",
+    "live": "Live captions are available. Commands run once the transcript is final.",
+    "after": "Audio is sent when you finish. No live captions.",
+    "usePersonal": "Switch to my service",
+    "pause": "Pause length",
+    "shortPause": "0.5 s · Quick",
+    "normalPause": "0.8 s · Natural",
+    "longPause": "1.2 s · More time to think",
+    "assistantMissing": "Matching runs on this site. Add a chat model for more conversational requests.",
+    "template": "Voice profile",
+    "defaultTemplate": "Default chat model",
+    "chooseTemplate": "Choose a profile again",
+    "independent": "Uses only the profile’s model. It has no editing, web or MCP access and leaves your chat profile unchanged.",
+    "manageProfiles": "Manage Arona profiles",
+    "playback": "Device speech",
+    "announce": "Announce the result",
+    "readReplies": "Read new Arona replies aloud",
+    "playbackHint": "Uses a voice installed on this device. Recording, switching accounts or leaving the page stops playback.",
+    "reading": "Reading aloud",
+    "read": "Read aloud",
+    "stopReading": "Stop reading",
+    "unavailable": "No local voice is available. Check speech settings or install a voice on this device.",
+    "understandingNow": "Interpreting…",
+    "connecting": "Mic on · Connecting",
+    "expand": "Expand voice control",
+    "pauseSession": "Pause and expand",
+    "paused": "Paused · Tap to resume",
+    "returned": "Back to the previous page",
+    "scrolled": {
+      "up": "Scrolled up",
+      "down": "Scrolled down",
+      "top": "At the top",
+      "bottom": "At the bottom",
+      "left": "Scrolled left",
+      "right": "Scrolled right"
+    },
+    "done": "Done",
+    "preferences": "Voice control settings",
+    "rememberSpeech": "Use this connection next time",
+    "manualCloud": "Start recording yourself each time you open the panel. An unavailable connection never switches to a different service.",
+    "elapsed": "{seconds}s",
+    "collapseCaption": "Hide captions and keep listening",
+    "expandCaption": "Show captions and results",
+    "reviewFirst": "Review the transcript first",
+    "reviewFirstHelp": "Useful in noisy places. Wait for confirmation before matching a page or asking Arona.",
+    "reviewNow": "Check the command",
+    "reviewHint": "Edit if needed, then select ↑.",
+    "interim": "Live",
+    "noteSection": {
+      "article": "Showing the article",
+      "preview": "Showing the article preview",
+      "transcript": "Showing the transcript"
+    },
+    "examplePreview": "Preview note",
+    "exampleScroll": "Page down",
+    "exampleTranscript": "Show transcript",
+    "exampleNextNote": "Next note",
+    "exampleFirstNote": "Open first note",
+    "pan": {
+      "left": "Scroll left",
+      "right": "Scroll right"
+    },
+    "nextInput": "Type the next command"
   },
   "brand": {
     "name": "Astering",
@@ -834,7 +923,7 @@
       },
       "sessions": {
         "title": "Sessions",
-        "description": "These are all the devices currently logged into your account. You can revoke any session to log that device out. It may take up to 10 minutes for the revocation to take full effect.",
+        "description": "Review your active sign-ins. Expand a browser name to see the full device information. Revoking a session signs that device out within 10 minutes.",
         "deviceInfo": "Device",
         "ipAddress": "IP Address",
         "lastActive": "Last Active",
@@ -847,7 +936,9 @@
           "confirm": "Revoke session"
         },
         "deleteSuccess": "Session revoked successfully. It may take up to 10 minutes for the session to fully expire.",
-        "noOtherSessions": "No other active sessions."
+        "noOtherSessions": "No other active sessions.",
+        "signedIn": "Signed in {date}",
+        "unknownDevice": "Device information unavailable"
       },
       "mcp": {
         "intro": "Connect an AI assistant to your tasks, projects, and labels with the Model Context Protocol (MCP).",
@@ -924,7 +1015,8 @@
         "text": "Your changes on this page haven't been saved. If you leave now, they are discarded.",
         "stay": "Keep editing",
         "discard": "Discard and leave"
-      }
+      },
+      "noCurrentEmail": "No email address yet. Add one below."
     },
     "deletion": {
       "title": "Delete your Astering Account",
@@ -1575,7 +1667,8 @@
     },
     "listDescription": "Open a label to see its open tasks. You can edit the labels you created; all labels on tasks you can access are available to use.",
     "editNamed": "Edit label {label}",
-    "notEditable": "Created by someone else"
+    "notEditable": "Created by someone else",
+    "firstUse": "Try “Waiting for a reply” or “This week”. Use the same label to see related tasks across projects."
   },
   "sharing": {
     "authenticating": "Authenticating…",
@@ -1704,6 +1797,7 @@
     "imprint": "Imprint",
     "privacy": "Privacy Policy",
     "closeSidebar": "Close sidebar",
+    "accountMenu": "Account menu",
     "home": "Astering home",
     "toggleChildProjects": "Toggle sub-projects",
     "main": "Main navigation",
@@ -2386,7 +2480,7 @@
   },
   "team": {
     "title": "Teams",
-    "description": "A team is a group of people. Creating one shares nothing; you choose which projects and Compass spaces to share with it.",
+    "description": "Creating a team doesn’t share anything yet. You choose which projects and Compass spaces members can access.",
     "noTeams": "You are currently not part of any teams.",
     "create": {
       "title": "Create a team",
@@ -3715,7 +3809,7 @@
       "leave": "Leave and cancel uploads"
     },
     "title": "My Drive",
-    "subtitle": "Upload once and reuse in tasks, descriptions and covers. Only you can browse and manage this library. A file you use somewhere can be opened by everyone who can see that place: attachments in shared projects, images in team Compass spaces, project covers and your avatar.",
+    "subtitle": "Your drive is private. People can see files you use in shared places.",
     "choose": "Choose from Drive",
     "upload": "Upload files",
     "search": "Search file names",
@@ -3728,7 +3822,7 @@
     "stats": "{count} files · Total storage {size} (including recycle bin)",
     "loadError": "Could not load files. Please retry.",
     "retry": "Retry",
-    "empty": "No files here. Upload a file or change your filters.",
+    "empty": "No files yet",
     "details": "Details and usages",
     "restore": "Restore",
     "moveToTrash": "Move to recycle bin",
@@ -3789,7 +3883,9 @@
     "type": "Type",
     "uploadedOn": "Uploaded",
     "trashedOn": "Recycled",
-    "unreadableChat": "Unreadable or untitled conversation"
+    "unreadableChat": "Unreadable or untitled conversation",
+    "accessDetail": "Only you can browse and manage your drive. Anyone who can see a task, project, shared Compass space or profile can open the attachments, covers, images or avatar shown there. Open a file’s details to check where it’s used.",
+    "reuseHint": "Upload once and reuse the file in tasks, descriptions and covers. It only counts toward storage once."
   },
   "assistantUI": {
     "applied": "Applied to the next message. Running or paused requests keep their original settings.",
@@ -5049,7 +5145,17 @@
       "gemini": "Gemini",
       "custom": "Custom / compatible service"
     },
-    "aliyunPromptHint": "Short context for names and terminology, up to 400 characters. Only supported recognition adapters send this to the provider."
+    "aliyunPromptHint": "Short context for names and terminology, up to 400 characters. Only supported recognition adapters send this to the provider.",
+    "delay": "Transcription delay",
+    "delayDefault": "Use model default",
+    "delayHint": "Shorter delays show captions sooner. Longer delays let the model use more context.",
+    "delays": {
+      "minimal": "Minimal",
+      "low": "Low",
+      "medium": "Medium",
+      "high": "High",
+      "xhigh": "Extra high"
+    }
   },
 	"routineSchedule": {
 		"title": "Calendar routine",
@@ -6281,7 +6387,7 @@
   },
   "aronaVoice": {
     "livePreview": "Live transcription",
-    "interimHint": "Live text may still change. Only the confirmed final transcript enters your draft. If interrupted, you can copy this preview manually.",
+    "interimHint": "Only confirmed text enters your draft. Copy the preview if interrupted.",
     "copyPreview": "Copy preview",
     "cleaningAfterReady": "Transcript ready to edit or send; polishing in the background…",
     "keepRaw": "Keep transcript",

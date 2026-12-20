@@ -6,13 +6,30 @@ import {captureClientRequestContext, isClientRequestContextCurrent} from '@/clie
 import {useAuthStore} from '@/stores/auth'
 import {useBaseStore} from '@/stores/base'
 import {useIsMobile} from '@/composables/useIsMobile'
+import {readingOwner, stopReading} from '@/composables/voice/readAloud'
 import {provideNavigationPage} from './page'
 
 export const panelOpen = ref(false)
+export const openOnSettings = ref(false)
 export const navigated = ref(0)
-export const arrival = shallowRef<{message: string, canReturn: boolean}>()
+export const narration = Symbol('control')
+export const condensed = ref(false)
+export const expandRequested = ref(0)
+export const arrival = shallowRef<{message: string, raw?: string, canReturn: boolean, muted?: boolean}>()
+// Set only by the active command's beforeResolve guard. An unrelated push,
+// browser back or change of identity always invalidates the session.
+export const voiceDestination = shallowRef<{path: string}>()
 export function openNavigation() {
+	if (panelOpen.value && condensed.value) expandRequested.value++
+	condensed.value = false
 	panelOpen.value = true
+}
+
+// Inspecting preferences must never ask for microphone permission, even for
+// people who normally start listening as soon as the command bar opens.
+export function openVoiceSettings() {
+	openOnSettings.value = true
+	openNavigation()
 }
 
 // Only remember a page the app actually displayed during this login. Never
@@ -34,6 +51,10 @@ export function useNavigationHost() {
 	let owner = captureClientRequestContext()
 
 	function reset() {
+		stopReading(narration)
+		openOnSettings.value = false
+		voiceDestination.value = undefined
+		condensed.value = false
 		panelOpen.value = false
 		arrival.value = undefined
 		previous.value = undefined
@@ -41,8 +62,11 @@ export function useNavigationHost() {
 	}
 
 	watch([() => auth.authUser, () => auth.info?.id], reset, {flush: 'sync'})
-	watch([() => route.name, () => route.fullPath], (_, [name, path]) => {
-		panelOpen.value = false
+	watch([() => route.name, () => route.fullPath], ([, destination], [name, path]) => {
+		if (!voiceDestination.value || destination !== voiceDestination.value.path) {
+			panelOpen.value = false
+			if (readingOwner.value === narration) stopReading(narration)
+		}
 		arrival.value = undefined
 		if (!isClientRequestContextCurrent(owner)) return reset()
 		if (name === 'tcy-ai' && route.name === name && /[?&]panel=preferences(?:&|$)/u.test(path)) return
@@ -50,7 +74,12 @@ export function useNavigationHost() {
 			? path : undefined
 	}, {flush: 'sync'})
 	watch(panelOpen, open => {
-		if (!open) return
+		if (!open) {
+			openOnSettings.value = false
+			condensed.value = false
+			return
+		}
+		stopReading(narration)
 		arrival.value = undefined
 		if (!isClientRequestContextCurrent(owner)) {
 			previous.value = undefined

@@ -12,6 +12,8 @@ export type ColumnCommand = {kind: 'column'} & (
 	| {name: string}
 )
 
+export type TablePan = {kind: 'tablePan', direction: 'left' | 'right'}
+
 // Only explicit relative steps are anchored at the displayed date.
 // “明天” and “下周” still refer to the current day in the account time zone.
 function calendarStep(text: string): CalendarStep | undefined {
@@ -52,6 +54,11 @@ function column(text: string): ColumnCommand | undefined {
 	}
 }
 
-export function pageCommand(text: string, page: 'board' | 'calendar'): ColumnCommand | CalendarStep | undefined {
+export function pageCommand(text: string, page: 'board' | 'calendar' | 'table'): ColumnCommand | CalendarStep | TablePan | undefined {
+	if (page === 'table') {
+		const match = /^(?:表格)?[向往]?(左|右)(?:翻|滑|移|滚动?)(?:一下|一屏)?$|^(?:scroll |pan |move )?(?:the table )?(left|right)$/u.exec(text)
+		if (!match) return
+		return {kind: 'tablePan', direction: match[1] === '左' || match[2] === 'left' ? 'left' : 'right'}
+	}
 	return page === 'calendar' ? calendarStep(text) : column(text)
 }

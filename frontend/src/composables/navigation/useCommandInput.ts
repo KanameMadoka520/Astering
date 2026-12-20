@@ -1,150 +1,236 @@
 import {computed, onScopeDispose, ref, watch} from 'vue'
-import {useQuery} from '@tanstack/vue-query'
 
 import {captureClientRequestContext, isClientRequestContextCurrent} from '@/client/requestContext'
-import {
-	navigationCapabilitiesQuery,
-	transcribeCommand,
-	type CommandSource,
-} from '@/client/queries/navigation'
-import {asBase64, isEmptyTranscript} from '@/helpers/navigation/utterance'
-import {captureCommand, microphoneSupported, type MicrophoneError} from './capture'
-import {microphoneInUse} from './microphone'
-import {panelOpen} from './launcher'
+import {transcribeCommand, type CommandSource, type SiteEngine} from '@/client/queries/navigation'
+import {useLiveSpeechRecording} from '@/composables/useLiveSpeechRecording'
+import {asBase64, isEmptyTranscript, Utterance, type CaptureFrame} from '@/helpers/navigation/utterance'
+import {captureCommand, type MicrophoneError} from './capture'
+import {microphoneInUse, voiceControlActive} from './microphone'
+import {openOnSettings, panelOpen} from './launcher'
+import {useCommandEngines} from './useCommandEngines'
 
 type SpeechStep = 'requesting' | 'listening' | 'transcribing'
-type VoiceProblem = MicrophoneError | 'transcription' | 'limit' | 'busy'
+type VoiceProblem = MicrophoneError | 'transcription' | 'limit' | 'busy' | 'sourceChanged'
+type Capture = {
+	controller: AbortController
+	source: CommandSource
+	engine?: SiteEngine
+	connection: string
+	rate: number
+	utterance?: Utterance
+	review: boolean
+}
 
 export function useCommandInput(onText: (text: string, review: boolean, source: CommandSource) => void) {
 	const owner = captureClientRequestContext()
-	const key = JSON.stringify(['navigation-start-local', owner.apiBaseUrl, owner.identity?.id])
-	const autoStart = ref(false)
-	try {
-		autoStart.value = localStorage.getItem(key) === '1'
-	} catch { /* Optional, account-specific setting. */ }
-	watch(autoStart, value => {
-		try {
-			if (value) localStorage.setItem(key, '1')
-			else localStorage.removeItem(key)
-		} catch { /* Private browsing mode. */ }
-	})
-
-	const capabilities = useQuery(navigationCapabilitiesQuery())
-	const local = computed(() => capabilities.data.value?.local === true)
-	const personal = computed(() => capabilities.data.value?.personal === true)
-	const assistant = computed(() => capabilities.data.value?.assistant === true)
-	// An availability change must never turn a local recording into a
-	// provider upload. A personal engine takes a deliberate choice each visit.
-	const source = ref<CommandSource>('local')
-	const supported = microphoneSupported()
-	const enabled = computed(() => supported && (source.value === 'local' ? local.value : personal.value))
+	const engines = useCommandEngines()
 	const stage = ref<SpeechStep>()
 	const speechError = ref<VoiceProblem>()
 	const level = ref(0)
 	const elapsed = ref(0)
-	let active: AbortController | undefined
+	const partial = ref('')
+	const silence = ref(0)
+	const spoken = ref(false)
+	let active: Capture | undefined
 	let finish: (() => void) | undefined
-	let touched = false
+	let touched = openOnSettings.value
 
-	function interrupt() {
-		touched = true
-		active?.abort()
+	function current(attempt: Capture) {
+		return active === attempt && panelOpen.value && !document.hidden &&
+			!attempt.controller.signal.aborted && isClientRequestContextCurrent(owner)
+	}
+
+	function release() {
+		const previous = active
 		active = undefined
-		stage.value = undefined
+		previous?.controller.abort()
+		previous?.utterance?.clear()
 		finish = undefined
 		level.value = 0
 		elapsed.value = 0
+		silence.value = 0
+		spoken.value = false
+		partial.value = ''
+		stage.value = undefined
+	}
+
+	function interrupt() {
+		touched = true
+		release()
 		speechError.value = undefined
 	}
 
-	function start() {
+	function fail(kind: VoiceProblem) {
 		interrupt()
-		if (!enabled.value || !isClientRequestContextCurrent(owner)) return
-		if (microphoneInUse.value) {
-			speechError.value = 'inUse'
-			return
+		speechError.value = kind
+	}
+
+	function received(value: string, attempt: Capture) {
+		if (!current(attempt)) return
+		const text = value.replace(/\s+/gu, ' ').trim()
+		if (isEmptyTranscript(text)) return fail('silent')
+		release()
+		const review = attempt.review || text.length > 240
+		if (review) speechError.value = 'limit'
+		onText(text.slice(0, 240), review, attempt.source)
+	}
+
+	function meter(frame: CaptureFrame) {
+		level.value = frame.level
+		elapsed.value = frame.elapsed
+		silence.value = frame.pause
+		spoken.value = frame.voiced
+	}
+
+	const live = useLiveSpeechRecording<Capture>({
+		capture: () => active!,
+		isCurrent: current,
+		connectionID: attempt => attempt.connection,
+		siteEngine: attempt => attempt.engine,
+		sampleRate: attempt => attempt.rate,
+		onFrame(pcm, attempt) {
+			if (!current(attempt) || !attempt.utterance) return
+			stage.value = 'listening'
+			const frame = attempt.utterance.append(pcm)
+			meter(frame)
+			if (!frame.end) return
+			if (frame.end === 'silent') return fail('silent')
+			attempt.review = frame.end === 'limit'
+			finish?.()
+		},
+		onTranscript(value, attempt) {
+			if (current(attempt)) partial.value = value.replace(/\s+/gu, ' ').trim().slice(-240)
+		},
+		onComplete: (text, stats, attempt) => {
+			if (stats.audio_duration_ms >= 14900) attempt.review = true
+			received(text, attempt)
+		},
+		onError(kind, _, attempt) {
+			if (!attempt || !current(attempt)) return
+			if (kind === 'empty') return fail('silent')
+			if (kind === 'already_recording' || kind === 'navigation_busy') return fail('busy')
+			if (kind === 'connection') return fail('sourceChanged')
+			if (kind === 'permission' || kind === 'interrupted' || kind === 'unsupported' || kind === 'device' || kind === 'no-device') {
+				return fail(kind)
+			}
+			fail('transcription')
+		},
+	})
+
+	function startLive(attempt: Capture) {
+		const utterance = new Utterance(engines.threshold.value, attempt.rate)
+		attempt.utterance = utterance
+		const deadline = setTimeout(() => {
+			if (current(attempt) && stage.value === 'requesting') fail('interrupted')
+		}, 30000)
+		attempt.controller.signal.addEventListener('abort', () => {
+			clearTimeout(deadline)
+			live.cancel()
+		}, {once: true})
+		finish = () => {
+			if (!current(attempt) || stage.value !== 'listening') return
+			if (!utterance.hasSpeech) return fail('silent')
+			finish = undefined
+			stage.value = 'transcribing'
+			level.value = 0
+			void live.stop()
 		}
-		const engine = source.value
-		const controller = new AbortController()
-		active = controller
-		const current = () => controller === active && panelOpen.value &&
-			isClientRequestContextCurrent(owner) && !document.hidden
-		stage.value = 'requesting'
+		void live.start()
+	}
+
+	function startFile(attempt: Capture) {
+		const {controller, source, connection, engine} = attempt
 		finish = captureCommand(controller.signal, {
 			ready() {
-				if (!current()) return controller.abort()
+				if (!current(attempt)) return controller.abort()
 				stage.value = 'listening'
 			},
 			frame(frame) {
-				if (!current()) return controller.abort()
-				level.value = frame.level
-				elapsed.value = frame.elapsed
+				if (!current(attempt)) return controller.abort()
+				meter(frame)
 			},
 			async complete(result) {
-				if (!current()) return
+				if (!current(attempt)) return
 				finish = undefined
-				if ('error' in result) {
-					interrupt()
-					speechError.value = result.error
-					return
-				}
+				if ('error' in result) return fail(result.error)
 				stage.value = 'transcribing'
+				level.value = 0
 				const timeout = setTimeout(() => {
-					if (!current()) return
-					interrupt()
-					speechError.value = 'transcription'
+					if (current(attempt)) fail('transcription')
 				}, 30000)
 				controller.signal.addEventListener('abort', () => clearTimeout(timeout), {once: true})
 				try {
 					const audio = await asBase64(result.audio)
-					if (!current()) return
-					const text = await transcribeCommand(engine, audio, controller.signal)
-					if (!current()) return
-					interrupt()
-					if (result.limit) speechError.value = 'limit'
-					if (isEmptyTranscript(text)) speechError.value = 'silent'
-					else onText(text, result.limit, engine)
+					if (!current(attempt)) return
+					const text = await transcribeCommand(source, audio, controller.signal, {
+						connection_id: connection || undefined,
+						site_engine: engine === 'clear' ? engine : undefined,
+					})
+					attempt.review = result.limit
+					received(text, attempt)
 				} catch (error) {
-					if (!current()) return
-					interrupt()
-					speechError.value = (error as {status?: number})?.status === 429 ? 'busy' : 'transcription'
+					if (!current(attempt)) return
+					fail((error as {status?: number})?.status === 429 ? 'busy' : 'transcription')
 				} finally {
 					clearTimeout(timeout)
 				}
 			},
-		})
+		}, engines.threshold.value, attempt.rate)
 	}
 
-	// Automatic listening is an explicit preference for the site worker only.
-	// Never switch to a personal provider when that worker goes offline.
-	watch(capabilities.isFetchedAfterMount, ready => {
-		if (!touched && ready && !capabilities.isError.value && autoStart.value && local.value &&
-			source.value === 'local' && !document.hidden && panelOpen.value) start()
+	function start() {
+		interrupt()
+		if (!engines.enabled.value || !isClientRequestContextCurrent(owner) || document.hidden) return
+		if (microphoneInUse.value) return fail('inUse')
+		const source = engines.source.value
+		const connection = source === 'personal' ? engines.personalModel.value : undefined
+		const attempt: Capture = {
+			controller: new AbortController(),
+			source,
+			engine: source === 'local' ? engines.siteEngine.value : undefined,
+			connection: connection?.connection_id ?? '',
+			rate: connection?.sample_rate === 24000 ? 24000 : 16000,
+			review: false,
+		}
+		active = attempt
+		stage.value = 'requesting'
+		if (engines.live.value) startLive(attempt)
+		else startFile(attempt)
+	}
+
+	// Auto-start is local only. Changing a provider never starts a microphone.
+	watch(engines.showSettings, active => { if (active) touched = true }, {flush: 'sync'})
+	watch(engines.fetched, ready => {
+		if (!touched && ready && !engines.failed.value && engines.autoStart.value && engines.local.value &&
+			engines.source.value === 'local' && !document.hidden && panelOpen.value) start()
 	}, {immediate: true})
 	watch(microphoneInUse, value => {
-		if (!value || !stage.value) return
-		interrupt()
-		speechError.value = 'inUse'
+		if (value && stage.value) fail('inUse')
 	})
-	onScopeDispose(interrupt)
+	watch([engines.source, engines.siteEngine, engines.speechID, engines.mode, engines.pause], () => {
+		if (active) interrupt()
+	}, {flush: 'sync'})
+	watch(stage, value => { voiceControlActive.value = Boolean(value) }, {
+		immediate: true,
+		flush: 'sync',
+	})
+	onScopeDispose(() => {
+		interrupt()
+		voiceControlActive.value = false
+	})
 
 	return {
-		supported,
-		autoStart,
-		source,
+		...engines,
 		stage,
 		speechError,
 		level,
 		elapsed,
-		enabled,
-		local,
-		personal,
-		assistant,
+		partial,
+		silence,
+		spoken,
+		connecting: computed(() => live.stage.value === 'connecting'),
 		start,
 		stop: () => finish?.(),
 		interrupt,
-		loading: capabilities.isFetching,
-		failed: capabilities.isError,
-		reload: () => capabilities.refetch(),
 	}
 }

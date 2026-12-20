@@ -1,3 +1,5 @@
+import WebSocket from 'ws'
+import {apiRootUrl} from '../../support/apiUrl'
 import type {Page} from '@playwright/test'
 import {test, expect} from '../../support/fixtures'
 import {nativeWebsite, origin} from '../../support/androidWebsite'
@@ -19,25 +21,40 @@ if (sample) {
 async function listen(page: Page) {
 	const record = page.locator('[data-navigation-record]')
 	await expect(record).toBeEnabled()
-	// A passive Chromium response event can omit the body of a large upload.
-	// Inspect it at dispatch, then forward it unchanged to the actual API.
-	const endpoint = '**/api/v2/ai/navigation/transcribe'
-	const sources: string[] = []
-	await page.route(endpoint, async route => {
-		const request = route.request()
-		if (request.method() === 'POST') sources.push(request.postDataJSON()?.source)
-		await route.fallback()
-	})
-	const result = page.waitForResponse(response =>
-		response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v2/ai/navigation/transcribe',
-	)
+	const words: string[] = []
+	const inspect = (message: string | Buffer) => {
+		const event = JSON.parse(message.toString())
+		if (event.type === 'transcript' || event.type === 'done') words.push(event.text)
+	}
+	if (page.url().startsWith(origin)) {
+		// Native fixture is HTTPS. Forward this one socket to the isolated local API.
+		const url = new URL(apiRootUrl(process.env.API_URL || 'http://127.0.0.1:3456'))
+		expect(['localhost', '127.0.0.1', '[::1]']).toContain(url.hostname)
+		await page.routeWebSocket('wss://astering-layout.test/api/v2/ai/speech/live', client => {
+			const socket = new WebSocket('ws://' + url.host + '/api/v2/ai/speech/live', {origin: url.origin})
+			client.onMessage(message => {
+				if (socket.readyState === WebSocket.CONNECTING) socket.once('open', () => socket.send(message))
+				else if (socket.readyState === WebSocket.OPEN) socket.send(message)
+			})
+			socket.on('message', data => {
+				inspect(data.toString())
+				client.send(data.toString())
+			})
+			socket.on('error', () => client.close())
+			socket.on('close', () => client.close())
+			client.onClose(() => socket.close())
+		})
+	} else {
+		page.on('websocket', socket => {
+			if (socket.url().endsWith('/api/v2/ai/speech/live')) socket.on('framereceived', frame => inspect(frame.payload))
+		})
+	}
 	await record.click()
 	await expect(page.locator('.nav-prompt')).toContainText('Listening')
-	const response = await result
-	expect(response.ok()).toBe(true)
-	expect(sources).toEqual(['local'])
-	expect((await response.json()).text).toContain('笔记')
-	await expect(page).toHaveURL(url => url.pathname === '/notes')
+	await expect(page.locator('[data-voice-wave][data-active=true]')).toBeVisible()
+	await expect(page).toHaveURL(url => url.pathname === '/notes', {timeout: 14000})
+	expect(words.length).toBeGreaterThan(1)
+	expect(words.at(-1)).toContain('笔记')
 	await expect(page.locator('.notes-page')).toBeVisible()
 }
 

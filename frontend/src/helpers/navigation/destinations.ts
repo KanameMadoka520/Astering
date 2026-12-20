@@ -116,12 +116,13 @@ function calendarTarget(text: string, today: string, intent: NonNullable<Navigat
 	}
 }
 
-export function suggestedTargets(result: NavigationResult, text: string, today: string): Target[] {
+export function suggestedTargets(result: NavigationResult, text: string, today: string, previous: string[] = []): Target[] {
 	const {intent, alternative} = result
-	if (!intent || !isDestination(intent.page)) return []
+	if (!intent || intent.reference !== undefined || !isDestination(intent.page)) return []
 	const {page, subject} = intent
 	if (subject && (typeof subject !== 'string' || subject.length > 240 ||
-		!text.toLowerCase().includes(subject.toLowerCase()))) return []
+		/[\p{Cc}<>\\/]/u.test(subject) ||
+		![text, ...previous].some(command => command.toLowerCase().includes(subject.toLowerCase())))) return []
 	if (page !== 'calendar' && (intent.period || intent.view)) return []
 	const dates = page === 'calendar' ? calendarTarget(text, today, intent) : {}
 	if (!dates) return []

@@ -36,6 +36,19 @@ function append(recorder: Utterance, count: number, data: () => ArrayBuffer) {
 }
 
 describe('short private microphone commands', () => {
+	it('waits for the user in manual mode and honors short and long pauses', () => {
+		const manual = new Utterance(null)
+		append(manual, 65, () => silent)
+		append(manual, 4, voice)
+		expect(append(manual, 15, () => silent).end).toBeUndefined()
+		expect(manual.hasSpeech).toBe(true)
+		for (const pause of [0.5, 0.8, 1.2]) {
+			const mic = new Utterance(pause)
+			append(mic, 4, voice)
+			expect(append(mic, 10 * pause, () => silent).end).toBe('done')
+		}
+	})
+
 	it.each([25, 300, 2900])('preserves speech and pauses at level %i without long silent padding', async level => {
 		const recorder = new Utterance()
 		append(recorder, 20, () => silent)
@@ -65,6 +78,30 @@ describe('short private microphone commands', () => {
 		append(mic, 6, background)
 		append(mic, 5, voice)
 		expect(append(mic, 8, background).end).toBe('done')
+		expect(mic.finish()).toBeTruthy()
+	})
+
+	it.each([16000, 24000])('ignores a constant offset and low fan noise before and after a word at %i Hz', rate => {
+		const background = new Int16Array(rate / 10)
+		let phase = 0
+		function sample(speaking = false) {
+			for (let i = 0; i < background.length; i++) {
+				const t = phase++ * Math.PI * 2 / rate
+				const fan = 155 * Math.sin(118 * t) + 95 * Math.sin(237 * t) + 47 * Math.sin(356 * t)
+				const word = Math.sin(166 * t) * (1800 + 1400 * Math.cos(7 * t))
+				background[i] = Math.round(32 + fan + (speaking ? word : 0))
+			}
+			return background.buffer
+		}
+		const idle = new Utterance(.8, rate)
+		expect(append(idle, 60, sample).end).toBe('silent')
+		expect(idle.finish()).toBeUndefined()
+		const mic = new Utterance(.8, rate)
+		append(mic, 10, sample)
+		expect(append(mic, 6, () => sample(true)).voiced).toBe(true)
+		let frame = mic.append(sample())
+		for (let i = 1; i < 13 && !frame.end; i++) frame = mic.append(sample())
+		expect(frame.end).toBe('done')
 		expect(mic.finish()).toBeTruthy()
 	})
 
