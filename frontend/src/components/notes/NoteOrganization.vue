@@ -401,6 +401,24 @@ async function adopt() {
 	align-items: center;
 	gap: .5rem;
 }
+
+@include daylight {
+	.note-organization {
+		border-color: var(--border-subtle);
+		background: var(--daylight-sheet);
+	}
+
+	.note-organization__toggle {
+		color: var(--text-primary);
+		min-block-size: 2.75rem;
+		padding: .45rem .75rem;
+		font-weight: 570;
+
+		&:hover {
+			background-color: var(--surface-hover);
+		}
+	}
+}
 .note-organization__badge {
 	font-size: .8rem;
 	color: var(--grey-600);

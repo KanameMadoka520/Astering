@@ -124,6 +124,38 @@ test('a note conflict keeps the local text until an explicit version choice and 
 	expect((await latest.json()).revision).toBe(created.revision + 2)
 })
 
+test('opening an article shows the text on a small phone and keeps the recording in reach on desktop', async ({
+	authenticatedPage: page,
+	apiContext,
+	userToken,
+}) => {
+	await page.setViewportSize({width: 320, height: 640})
+	const response = await apiContext.post('/api/v2/notes', {
+		headers: {Authorization: `Bearer ${userToken}`},
+		data: {
+			title: 'A focused article',
+			content: 'First line\n\nSecond line',
+		},
+	})
+	expect(response.ok()).toBe(true)
+	const {id} = await response.json()
+	await page.goto(`/notes/${id}`)
+	const article = page.getByRole('textbox', {name: 'Article in Markdown', exact: true})
+	await expect(article).toHaveValue('First line\n\nSecond line')
+	await expect(article).toBeInViewport({ratio: .27})
+	await expect(page.locator('.notes-page__header').getByRole('button', {name: 'New note'})).toBeInViewport()
+	await expect(page.locator('.notes-page__header').getByRole('button', {name: 'Delete'})).toBeInViewport()
+	await page.getByRole('tab', {name: /Raw transcript/}).click()
+	await expect(article).toBeHidden()
+	await page.keyboard.press('ArrowLeft')
+	await expect(article).toHaveValue('First line\n\nSecond line')
+	await page.setViewportSize({width: 1120, height: 680})
+	await page.getByRole('button', {name: /Raw transcript/}).click()
+	await expect(page.locator('#note-transcript-panel')).toBeFocused()
+	await expect(page.locator('#note-transcript-panel h2').first()).toBeInViewport()
+	await expect(article).toHaveValue('First line\n\nSecond line')
+})
+
 test('an unrelated account cannot see another person’s note or transcript', async ({authenticatedPage: page, apiContext}) => {
 	const [other] = await UserFactory.create(1, {id: 2, username: 'notes-other-owner'}, false)
 	const {token} = await login(null, apiContext, other)

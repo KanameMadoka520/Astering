@@ -470,7 +470,7 @@ async function sendToArona() {
 
 .note-transcripts__browsing > button[aria-pressed='true'] {
 	border-radius: var(--radius-sm);
-	background: var(--tint-primary);
+	background: var(--surface-selected);
 	font-weight: var(--weight-semibold);
 }
 
@@ -481,7 +481,7 @@ async function sendToArona() {
 .note-transcripts__selected-text {
 	padding: var(--space-2);
 	border-radius: var(--radius-sm);
-	background: var(--tint-primary);
+	background: var(--surface-selected);
 	font-size: var(--text-sm);
 }
 

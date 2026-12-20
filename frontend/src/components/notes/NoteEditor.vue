@@ -205,7 +205,14 @@ async function appendTranscript(text: string) {
 	await nextTick()
 	bodyField.value?.focus()
 }
-defineExpose({mayLeave, appendTranscript, hasUnsavedDraft: () => dirty.value, acknowledgeDelete: () => { acknowledgedLeave = true }})
+defineExpose({
+	mayLeave,
+	appendTranscript,
+	hasUnsavedDraft: () => dirty.value,
+	acknowledgeDelete: () => { acknowledgedLeave = true },
+	showPreview: (value: boolean) => { preview.value = value },
+	articleField: () => bodyField.value,
+})
 </script>
 
 <template>
@@ -445,6 +452,11 @@ defineExpose({mayLeave, appendTranscript, hasUnsavedDraft: () => dirty.value, ac
 
 .note-editor__exports {
 	margin-inline-start: auto;
+
+	@media (width <= 768px) {
+		max-inline-size: calc(100% - var(--dock-reserve-inline) + var(--page-gutter));
+		margin-inline-start: 0;
+	}
 }
 
 .note-editor__exports button {
@@ -480,17 +492,42 @@ defineExpose({mayLeave, appendTranscript, hasUnsavedDraft: () => dirty.value, ac
 }
 
 @media (width <= 600px) {
+	.note-editor {
+		gap: var(--space-2);
+	}
 	.note-editor__toolbar {
-		align-items: flex-start;
+		gap: var(--space-1);
 	}
 	.note-editor__actions {
-		inline-size: 100%;
+		gap: var(--space-1);
+		margin-inline-start: auto;
+	}
+	.note-editor__actions .button {
+		padding-inline: var(--space-2);
+		min-block-size: 2.625rem;
+	}
+	.note-editor__title {
+		font-size: 1.2rem;
 	}
 	.note-editor__body, .note-editor__preview {
 		min-block-size: 45dvh;
 	}
 	.note-compare {
 		grid-template-columns: 1fr;
+	}
+}
+
+@include daylight {
+	.note-editor__body {
+		border-color: var(--border-subtle);
+		font-family: inherit;
+		font-size: max(1rem, 16px);
+		line-height: 1.75;
+		caret-color: var(--primary);
+	}
+
+	.note-editor__title {
+		letter-spacing: -.015em;
 	}
 }
 </style>

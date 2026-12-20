@@ -7,6 +7,28 @@
 	>
 		<template #header>
 			<div class="filter-container">
+				<div
+					v-if="canPan.left || canPan.right"
+					class="table-pan"
+					dir="ltr"
+					role="group"
+					:aria-label="$t('project.table.title')"
+				>
+					<XButton
+						v-for="side in sides"
+						:key="side"
+						:data-table-pan="side"
+						:icon="side === 'left' ? 'angle-left' : 'angle-right'"
+						icon-only
+						variant="secondary"
+						:shadow="false"
+						:disabled="!canPan[side]"
+						:title="$t('voiceNav.pan.' + side)"
+						@click="pan(side)"
+					>
+						{{ $t('voiceNav.pan.' + side) }}
+					</XButton>
+				</div>
 				<Popup
 					placement="bottom-start"
 					:anchor="columnsTriggerEl"
@@ -116,12 +138,17 @@
 						:retry="taskList.loadTasks"
 					/>
 					<div
+						ref="viewport"
 						class="project-table-scroll"
 						tabindex="0"
 						role="region"
 						:aria-label="$t('project.table.title')"
+						@scroll.passive="updatePan"
 					>
-						<table class="table has-actions is-hoverable is-fullwidth mbe-0">
+						<table
+							ref="grid"
+							class="table has-actions is-hoverable is-fullwidth mbe-0"
+						>
 							<thead>
 								<tr>
 									<th
@@ -153,6 +180,7 @@
 									</th>
 									<th
 										v-if="activeColumns.title"
+										class="task-title-column"
 										:aria-sort="ariaSort('title')"
 									>
 										<Sort
@@ -303,7 +331,10 @@
 											{{ projectList.projects[t.project_id].title }}
 										</RouterLink>
 									</td>
-									<td v-if="activeColumns.title">
+									<td
+										v-if="activeColumns.title"
+										class="task-title-column"
+									>
 										<TaskGlanceTooltip :task="t">
 											<RouterLink :to="taskDetailRoutes[t.id]">
 												{{ t.title }}
@@ -389,9 +420,10 @@
 </template>
 
 <script setup lang="ts">
-import {computed, ref, type ComponentPublicInstance, type Ref, watch} from 'vue'
+import {computed, reactive, ref, type ComponentPublicInstance, type Ref, watch} from 'vue'
 
-import {useStorage} from '@vueuse/core'
+import {useResizeObserver, useStorage} from '@vueuse/core'
+import {registerNavigationPage} from '@/composables/navigation/page'
 
 import ProjectWrapper from '@/components/project/ProjectWrapper.vue'
 import Done from '@/components/misc/Done.vue'
@@ -429,6 +461,39 @@ const props = defineProps<{
 }>()
 
 const projectList = useProjects()
+
+// Touch, keyboard, buttons and spoken commands share the same native scroll
+// region. Re-render only when an edge changes, not for each pixel.
+const viewport = ref<HTMLElement>()
+const grid = ref<HTMLElement>()
+const sides = ['left', 'right'] as const
+const canPan = reactive({left: false, right: false})
+let rtl = false
+function updatePan() {
+	const el = viewport.value
+	if (!el) return
+	const start = rtl ? el.clientWidth - el.scrollWidth : 0
+	canPan.left = el.scrollLeft > start + 1
+	canPan.right = el.scrollLeft < start + el.scrollWidth - el.clientWidth - 1
+}
+useResizeObserver([viewport, grid], () => {
+	rtl = !!viewport.value && getComputedStyle(viewport.value).direction === 'rtl'
+	updatePan()
+})
+function pan(side: typeof sides[number]) {
+	const el = viewport.value
+	if (!el || !canPan[side]) return false
+	el.scrollBy({
+		left: (side === 'left' ? -1 : 1) * el.clientWidth * .78,
+		behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+	})
+	return true
+}
+registerNavigationPage({
+	kind: 'table',
+	pan,
+	scroller: () => viewport.value,
+})
 
 const columnsTrigger = ref<ComponentPublicInstance | null>(null)
 const columnsTriggerEl = computed<HTMLElement | null>(() => (columnsTrigger.value?.$el as HTMLElement) ?? null)
@@ -515,6 +580,24 @@ const taskDetailRoutes = computed(() => Object.fromEntries(
 </script>
 
 <style lang="scss" scoped>
+.filter-container {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+}
+
+.table-pan {
+	display: inline-flex;
+	gap: var(--space-1);
+
+	.button {
+		min-inline-size: 2.5rem;
+		min-block-size: 2.5rem;
+	}
+}
+
 .project-table-body {
 	transition: opacity var(--motion-fast) var(--ease-standard);
 
@@ -575,6 +658,15 @@ const taskDetailRoutes = computed(() => Object.fromEntries(
 
 	tbody tr:last-child td {
 		border-block-end-width: 0;
+	}
+
+	// CJK text can wrap after every character. Reserve a readable measure
+	// for titles while keeping overflow inside the existing scroll region.
+	.task-title-column {
+		min-inline-size: clamp(11rem, 52vw, 18rem);
+		max-inline-size: 34rem;
+		overflow-wrap: anywhere;
+		line-height: 1.5;
 	}
 
 	.user {

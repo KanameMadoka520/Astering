@@ -4,6 +4,7 @@ import {refDebounced, useMediaQuery} from '@vueuse/core'
 import {useRoute, useRouter} from 'vue-router'
 import {useI18n} from 'vue-i18n'
 import {useTitle} from '@/composables/useTitle'
+import {registerNavigationPage} from '@/composables/navigation/page'
 import {useNote, useNotes, notesAccessDenied} from '@/composables/useNotes'
 import {useCreateNote, useDeleteNote, type Note, type NoteSummary} from '@/client/queries/notes'
 import {clampPage} from '@/client/queries/pagination'
@@ -27,13 +28,55 @@ const noteId = computed(() => Number(route.params.noteId) || 0)
 const search = ref('')
 const debouncedSearch = refDebounced(search, 300)
 const pinnedOnly = ref(false)
-const page = ref(1)
+function requestedPage(value: unknown) {
+	const n = Number(value)
+	return Number.isSafeInteger(n) && n > 0 && n <= 10000 ? n : 1
+}
+const page = ref(requestedPage(route.query.page))
+const pageQuery = computed(() => page.value > 1 ? {page: String(page.value)} : {})
+watch(() => route.query.page, next => {
+	if (route.name === 'notes' || route.name === 'notes.detail') page.value = requestedPage(next)
+})
 const filters = computed(() => ({
 	q: debouncedSearch.value.trim() || undefined,
 	pinned: pinnedOnly.value || undefined,
 }))
 watch(filters, () => { page.value = 1 })
 const library = useNotes(filters, page)
+const libraryList = ref<HTMLElement>()
+registerNavigationPage({
+	kind: 'notes',
+	page: () => page.value,
+	note: () => noteId.value,
+	filters: () => filters.value,
+	visible: () => library.isPlaceholderData.value || library.isError.value ? undefined : library.data.value,
+	async section(section) {
+		const target = editor.value
+		if (!target || noteId.value !== editorNote.value?.id || deletedDraft.value) return false
+		const transcribing = section === 'transcript'
+		if (!transcribing) target.showPreview(section === 'preview')
+		detailTab.value = transcribing ? 'transcript' : 'article'
+		// Scroll after Vue has made the mobile panel visible. Do not steal
+		// focus from the live control or bring up the phone keyboard.
+		await nextTick()
+		if (disposed || target !== editor.value || noteId.value !== editorNote.value?.id) return false
+		const panel = transcribing ? transcriptPanel.value : articlePanel.value
+		if (!panel) return false
+		// If we are already reading from the top, changing tabs should not
+		// push the note actions under the voice controls. A transcript below
+		// a long article on a wide screen still needs to scroll into view.
+		if (window.scrollY <= 1 && panel.getBoundingClientRect().top < window.innerHeight / 2) return true
+		panel.scrollIntoView({
+			block: 'start',
+			behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+		})
+		return true
+	},
+	scroller() {
+		if (!noteId.value) return libraryList.value
+		if (detailTab.value === 'article') return editor.value?.articleField()
+	},
+})
 watch([library.data, library.isPlaceholderData], () => {
 	page.value = clampPage(page.value, {
 		data: library.data.value,
@@ -54,6 +97,8 @@ const detailTab = ref<'article' | 'transcript'>('article')
 const compact = useMediaQuery('(max-width: 900px)')
 const articleTab = ref<HTMLButtonElement>()
 const transcriptTab = ref<HTMLButtonElement>()
+const articlePanel = ref<HTMLElement>()
+const transcriptPanel = ref<HTMLElement>()
 const appendNotice = ref(false)
 const recordingNoteId = ref<number>()
 let disposed = false
@@ -165,10 +210,20 @@ function setRecording(id: number, active: boolean) {
 	if (active && noteId.value === id) recordingNoteId.value = id
 	else if (recordingNoteId.value === id) recordingNoteId.value = undefined
 }
-async function showRecording() {
-	detailTab.value = 'transcript'
-	await nextTick()
-	transcriptTab.value?.focus()
+function showSection(section: 'article' | 'transcript') {
+	detailTab.value = section
+	if (compact.value) {
+		;(section === 'article' ? articleTab.value : transcriptTab.value)?.focus()
+		return
+	}
+	// On larger screens both sections stay mounted and visible. Jump to the
+	// recording even when it's below a long article, preserving editor state.
+	const panel = section === 'article' ? articlePanel.value : transcriptPanel.value
+	panel?.focus({preventScroll: true})
+	panel?.scrollIntoView({
+		block: 'start',
+		behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+	})
 }
 async function closeDeletedDraft() {
 	if (!deletedDraft.value || (editor.value && !editor.value.mayLeave())) return
@@ -184,10 +239,17 @@ async function closeDeletedDraft() {
 		:class="{'notes-page--detail': noteId > 0}"
 	>
 		<header class="notes-page__header">
-			<div>
+			<div :class="{'is-sr-only': compact && noteId > 0}">
 				<h1><Icon icon="book-open" /> {{ t('notes.title') }}</h1>
 				<p>{{ t('notes.subtitle') }}</p>
 			</div>
+			<RouterLink
+				v-if="noteId > 0"
+				class="notes-workspace__back"
+				:to="{name: 'notes', query: pageQuery}"
+			>
+				<Icon icon="arrow-left" /> {{ t('notes.back') }}
+			</RouterLink>
 			<XButton
 				icon="plus"
 				:shadow="false"
@@ -196,6 +258,18 @@ async function closeDeletedDraft() {
 				@click="createNote"
 			>
 				{{ t('notes.new') }}
+			</XButton>
+			<XButton
+				v-if="noteId > 0 && note"
+				variant="tertiary"
+				:shadow="false"
+				icon="trash-alt"
+				:icon-only="compact"
+				:title="t('misc.delete')"
+				:aria-disabled="remove.isPending.value"
+				@click="askDelete"
+			>
+				{{ t('misc.delete') }}
 			</XButton>
 		</header>
 		<LoadError
@@ -245,6 +319,7 @@ async function closeDeletedDraft() {
 				</p>
 				<ul
 					v-else
+					ref="libraryList"
 					class="notes-library__list"
 					:aria-busy="library.isFetching.value"
 				>
@@ -253,7 +328,7 @@ async function closeDeletedDraft() {
 						:key="entry.id"
 					>
 						<RouterLink
-							:to="{name: 'notes.detail', params: {noteId: entry.id}}"
+							:to="{name: 'notes.detail', params: {noteId: entry.id}, query: pageQuery}"
 							class="note-row"
 							:class="{'is-selected': entry.id === noteId}"
 							:aria-current="entry.id === noteId ? 'page' : undefined"
@@ -300,31 +375,10 @@ async function closeDeletedDraft() {
 					</XButton>
 				</nav>
 			</aside>
-			<main
+			<section
 				class="notes-workspace"
 				:aria-label="t('notes.workspace')"
 			>
-				<div
-					v-if="noteId > 0"
-					class="notes-workspace__top"
-				>
-					<RouterLink
-						class="notes-workspace__back"
-						:to="{name: 'notes'}"
-					>
-						<Icon icon="arrow-left" /> {{ t('notes.back') }}
-					</RouterLink>
-					<XButton
-						v-if="note"
-						variant="tertiary"
-						:shadow="false"
-						icon="trash-alt"
-						:aria-disabled="remove.isPending.value"
-						@click="askDelete"
-					>
-						{{ t('misc.delete') }}
-					</XButton>
-				</div>
 				<div
 					v-if="!noteId"
 					class="notes-welcome"
@@ -370,33 +424,40 @@ async function closeDeletedDraft() {
 							class="notes-workspace__tabs"
 						>
 							<div
-								v-if="compact"
-								role="tablist"
+								:role="compact ? 'tablist' : 'group'"
 								:aria-label="t('notes.workspace')"
-								@keydown="tabKeys"
+								@keydown="compact && tabKeys($event)"
 							>
 								<button
 									id="note-article-tab"
 									ref="articleTab"
 									type="button"
-									role="tab"
-									:tabindex="detailTab === 'article' ? 0 : -1"
-									:aria-selected="detailTab === 'article'"
+									:role="compact ? 'tab' : undefined"
+									:tabindex="compact && detailTab !== 'article' ? -1 : 0"
+									:aria-selected="compact ? detailTab === 'article' : undefined"
 									aria-controls="note-article-panel"
-									@click="detailTab = 'article'"
+									@click="showSection('article')"
 								>
+									<Icon
+										v-if="!compact"
+										icon="book-open"
+									/>
 									{{ t('notes.article') }}
 								</button>
 								<button
 									id="note-transcript-tab"
 									ref="transcriptTab"
 									type="button"
-									role="tab"
-									:tabindex="detailTab === 'transcript' ? 0 : -1"
-									:aria-selected="detailTab === 'transcript'"
+									:role="compact ? 'tab' : undefined"
+									:tabindex="compact && detailTab !== 'transcript' ? -1 : 0"
+									:aria-selected="compact ? detailTab === 'transcript' : undefined"
 									aria-controls="note-transcript-panel"
-									@click="detailTab = 'transcript'"
+									@click="showSection('transcript')"
 								>
+									<Icon
+										v-if="!compact"
+										icon="microphone"
+									/>
 									{{ t('notes.transcript.title') }} <span>{{ editorNote.segment_count }}</span>
 								</button>
 							</div>
@@ -404,7 +465,7 @@ async function closeDeletedDraft() {
 								v-if="recordingNoteId === editorNote.id"
 								type="button"
 								class="notes-workspace__recording"
-								@click="showRecording"
+								@click="showSection('transcript')"
 							>
 								<Icon icon="microphone" /> {{ t('notes.recordingIndicator') }}
 							</button>
@@ -425,6 +486,8 @@ async function closeDeletedDraft() {
 						/>
 						<div
 							id="note-article-panel"
+							ref="articlePanel"
+							:tabindex="compact ? undefined : -1"
 							class="notes-workspace__article"
 							:class="{'is-mobile-hidden': detailTab !== 'article'}"
 							:role="compact && !deletedDraft ? 'tabpanel' : undefined"
@@ -441,6 +504,8 @@ async function closeDeletedDraft() {
 						<div
 							v-if="!deletedDraft"
 							id="note-transcript-panel"
+							ref="transcriptPanel"
+							:tabindex="compact ? undefined : -1"
 							class="notes-workspace__transcript"
 							:class="{'is-mobile-hidden': detailTab !== 'transcript'}"
 							:role="compact ? 'tabpanel' : undefined"
@@ -456,7 +521,7 @@ async function closeDeletedDraft() {
 						</div>
 					</template>
 				</template>
-			</main>
+			</section>
 		</div>
 		<Modal
 			v-if="deleteTarget"
@@ -521,7 +586,7 @@ async function closeDeletedDraft() {
 
 .notes-library {
 	position: sticky;
-	inset-block-start: var(--space-4);
+	inset-block-start: calc(var(--header-height) + var(--space-3));
 	min-inline-size: 0;
 	overflow: hidden;
 	border: 1px solid var(--border-subtle);
@@ -568,7 +633,7 @@ async function closeDeletedDraft() {
 }
 
 .note-row:hover, .note-row.is-selected {
-	background: var(--tint-primary);
+	background: var(--surface-selected);
 }
 
 .note-row strong {
@@ -620,18 +685,17 @@ async function closeDeletedDraft() {
 	background: var(--surface-raised);
 }
 
-.notes-workspace__top {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: var(--space-3);
-}
-
 .notes-workspace__back {
 	display: inline-flex;
 	min-block-size: 44px;
 	align-items: center;
 	gap: var(--space-2);
+	margin-inline-start: auto;
+}
+
+.notes-workspace__article, .notes-workspace__transcript {
+	scroll-margin-block-start: calc(var(--header-height) + var(--space-4));
+	min-inline-size: 0;
 }
 
 .notes-workspace__tabs {
@@ -650,6 +714,17 @@ async function closeDeletedDraft() {
 	background: transparent;
 	color: var(--text-secondary);
 	cursor: pointer;
+	border-start-start-radius: var(--radius-control);
+	border-start-end-radius: var(--radius-control);
+
+	&:hover {
+		background: var(--surface-hover);
+	}
+
+	.icon {
+		color: var(--accent-text);
+		margin-inline-end: var(--space-1);
+	}
 }
 
 .notes-workspace__tabs button[aria-selected='true'] {
@@ -680,7 +755,7 @@ async function closeDeletedDraft() {
 	grid-column: 1 / -1;
 	padding: var(--space-3);
 	border-radius: var(--radius-md);
-	background: var(--tint-primary);
+	background: var(--surface-selected);
 	font-size: var(--text-sm);
 }
 
@@ -713,7 +788,7 @@ async function closeDeletedDraft() {
 	.notes-workspace:has(.notes-workspace__article) {
 		grid-template-columns: minmax(0, 1.3fr) minmax(20rem, 1fr);
 	}
-	.notes-workspace__top, .notes-workspace__tabs {
+	.notes-workspace__tabs {
 		grid-column: 1 / -1;
 	}
 	.notes-workspace__transcript {
@@ -725,6 +800,13 @@ async function closeDeletedDraft() {
 }
 
 @media (width <= 900px) {
+	.notes-page--detail .notes-page__header {
+		gap: var(--space-2);
+		margin-block-end: var(--space-2);
+	}
+	.notes-workspace__back {
+		margin-inline: 0 auto;
+	}
 	.notes-page__layout {
 		grid-template-columns: minmax(0, 1fr);
 	}
@@ -738,7 +820,9 @@ async function closeDeletedDraft() {
 		display: none;
 	}
 	.notes-workspace {
-		padding: var(--space-4);
+		padding: var(--space-3);
+		padding-block-start: var(--space-1);
+		gap: var(--space-2);
 	}
 	.notes-workspace__transcript {
 		padding-block-start: 0;
@@ -753,11 +837,69 @@ async function closeDeletedDraft() {
 	.notes-page__header p {
 		font-size: var(--text-sm);
 	}
-	.notes-page__header .button {
+	.notes-page:not(.notes-page--detail) .notes-page__header .button {
 		inline-size: 100%;
 	}
+	.notes-workspace__tabs button {
+		padding-inline: var(--space-2);
+	}
+	.notes-page--detail .notes-page__header .button {
+		min-block-size: 2.75rem;
+		padding-inline: var(--space-2);
+	}
+}
+
+@include daylight {
+	.notes-page__header {
+		margin-block-end: var(--space-4);
+		gap: var(--space-3);
+
+		h1 {
+			margin-block-end: var(--space-1);
+			color: var(--text-primary);
+			letter-spacing: -.025em;
+		}
+
+		p {
+			font-size: var(--text-md);
+		}
+	}
+
+	.notes-library,
 	.notes-workspace {
-		padding: var(--space-3);
+		box-shadow: var(--elevation-1);
+	}
+
+	.notes-library__filters {
+		background: var(--daylight-sheet);
+	}
+
+	.note-row.is-selected {
+		background: var(--surface-selected);
+		border-inline-start: 3px solid var(--primary);
+		padding-inline-start: calc(var(--space-4) - 3px);
+	}
+
+	.notes-welcome {
+		gap: var(--space-3);
+		min-block-size: clamp(18rem, 45dvh, 30rem);
+
+		&::before {
+			content: "";
+			inline-size: min(100%, 20rem);
+			block-size: 7rem;
+			background: var(--daylight-paper) 80% center / auto 100% no-repeat;
+		}
+
+		> svg {
+			display: none;
+		}
+
+		h2 {
+			color: var(--text-primary);
+			font-size: var(--text-xl);
+			letter-spacing: -.015em;
+		}
 	}
 }
 </style>
