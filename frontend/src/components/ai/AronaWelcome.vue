@@ -220,4 +220,66 @@ li + li {
 		display: none;
 	}
 }
+
+@include daylight {
+	.welcome-intro {
+		align-items: center;
+	}
+
+	.welcome-avatar {
+		box-shadow: 0 0 0 4px var(--surface), var(--elevation-2);
+		border-radius: 50%;
+	}
+
+	h2 {
+		font-weight: var(--weight-bold);
+		letter-spacing: -.025em;
+		color: var(--accent-text);
+
+		@supports (background-clip: text) {
+			background: linear-gradient(115deg, #163782, #205dbe 32%, #5c43bb 70%);
+			background-clip: text;
+			color: transparent;
+		}
+	}
+
+	.setup-note,
+	.suggestions {
+		background: var(--surface);
+		border-color: var(--border-subtle);
+		border-radius: var(--radius-lg);
+		box-shadow: var(--elevation-1);
+	}
+
+	.setup-note {
+		border-inline-start: 3px solid var(--primary);
+	}
+
+	.suggestion {
+		transition: background-color var(--motion-fast) var(--ease-standard);
+	}
+
+	.suggestion-icon {
+		color: var(--accent-text);
+	}
+
+	li:nth-child(2) .suggestion-icon {
+		color: var(--daylight-teal);
+	}
+
+	li:nth-child(3) .suggestion-icon {
+		color: var(--daylight-violet);
+	}
+
+	@media screen and (min-width: $tablet) and (height > 700px) {
+		.welcome-avatar {
+			inline-size: 3rem;
+			block-size: 3rem;
+		}
+
+		h2 {
+			font-size: var(--text-2xl);
+		}
+	}
+}
 </style>

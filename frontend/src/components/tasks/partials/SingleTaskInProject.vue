@@ -1,5 +1,6 @@
 <template>
-	<div
+	<component
+		:is="asListItem ? 'li' : 'div'"
 		:data-task-id="task.id"
 		:data-project-id="task.project_id"
 	>
@@ -232,7 +233,7 @@
 				@taskUpdated="emit('taskUpdated', $event)"
 			/>
 		</div>
-	</div>
+	</component>
 </template>
 
 <script setup lang="ts">
@@ -281,6 +282,7 @@ import {isLegacyRoutine, routineOf, routineStatus} from '@/helpers/taskRoutine'
 
 const props = withDefaults(defineProps<{
 	theTask: ITask,
+	asListItem?: boolean,
 	isArchived?: boolean,
 	showProject?: boolean,
 	disabled?: boolean,
@@ -289,6 +291,7 @@ const props = withDefaults(defineProps<{
 	hierarchy?: TaskHierarchy,
 	depth?: number,
 }>(), {
+	asListItem: false,
 	isArchived: false,
 	showProject: false,
 	disabled: false,
@@ -651,6 +654,10 @@ defineExpose({
 	color: var(--text-tertiary);
 	text-overflow: ellipsis;
 	white-space: nowrap;
+
+	@media screen and (max-width: $tablet), (pointer: coarse) {
+		line-height: max(1.5rem, 24px);
+	}
 
 	&:hover {
 		color: var(--text-secondary);

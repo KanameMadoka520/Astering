@@ -567,6 +567,17 @@ const savedFilterIgnored = computed(() => filteredLabels.value.length > 0
 	margin-inline-start: 0;
 }
 
+@media (width <= 768px) {
+	.workspace-tasks-footer {
+		justify-content: flex-start;
+		padding-inline-end: calc(var(--dock-reserve-inline) - var(--page-gutter));
+	}
+
+	.workspace-upcoming-link {
+		margin-inline-start: 0;
+	}
+}
+
 .label-filter-info,
 .saved-filter-ignored {
 	margin-block-end: var(--space-3);
@@ -594,6 +605,31 @@ const savedFilterIgnored = computed(() => filteredLabels.value.length > 0
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
+	}
+}
+
+@include daylight {
+	.workspace-task-card {
+		box-shadow: var(--elevation-2);
+	}
+
+	.task-group-heading {
+		padding-block: var(--space-2);
+		background: var(--daylight-sheet);
+		border-block-end: 1px solid var(--border-subtle);
+	}
+
+	.task-group-count {
+		padding-inline: .45rem;
+		border-radius: var(--radius-full);
+		line-height: 1.5;
+		background: var(--surface-selected);
+		color: var(--accent-text);
+		font-size: var(--text-xs);
+	}
+
+	.tasks > li + li {
+		box-shadow: 0 -1px 0 var(--surface-hover);
 	}
 }
 </style>

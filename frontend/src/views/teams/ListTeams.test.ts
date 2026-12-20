@@ -20,7 +20,7 @@ import testid from '@/directives/testid'
 import {i18n} from '@/i18n'
 import en from '@/i18n/lang/en.json'
 
-const DESCRIPTION = 'A team is a group of people. Creating one shares nothing; you choose which projects and Compass spaces to share with it.'
+const DESCRIPTION = 'Creating a team doesn’t share anything yet. You choose which projects and Compass spaces members can access.'
 
 const defaults = queryClient.getDefaultOptions()
 let wrapper: VueWrapper | undefined

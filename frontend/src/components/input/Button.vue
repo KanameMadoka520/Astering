@@ -126,7 +126,7 @@ const showLoading = useDelayedLoading(() => props.loading)
 	// Default/Primary variant colors
 	background-color: var(--button-background);
 	color: var(--button-text-color);
-	border-radius: $radius;
+	border-radius: var(--radius-control, #{$radius});
 
 	&:active:not([disabled], [aria-disabled="true"]) {
 		transform: scale(.97);
@@ -160,6 +160,11 @@ const showLoading = useDelayedLoading(() => props.loading)
 	// Primary variant (default, explicit)
 	&.is-primary {
 		background-color: var(--button-background);
+		// Tint only the raised primary action. Keep destructive, busy and
+		// outlined variants on their existing state-specific treatments.
+		&:not(.is-danger, .is-text, .is-outlined, .is-loading) {
+			background-image: var(--button-sheen, none);
+		}
 		color: var(--button-text-color);
 
 		&:hover {

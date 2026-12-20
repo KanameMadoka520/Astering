@@ -81,6 +81,7 @@
 						<template #item="{element: t, index}">
 							<SingleTaskInProject
 								:ref="(el) => setTaskRef(el as InstanceType<typeof SingleTaskInProject> | null, index)"
+								as-list-item
 								:show-list-color="false"
 								:can-mark-as-done="canWrite || isPseudoProject"
 								:the-task="t"

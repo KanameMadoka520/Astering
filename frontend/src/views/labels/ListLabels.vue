@@ -40,6 +40,7 @@
 			v-else-if="labels.length === 0"
 			icon="tags"
 			:title="$t('label.newCTA')"
+			:description="$t('label.firstUse')"
 		>
 			<XButton
 				:to="{name:'labels.create'}"

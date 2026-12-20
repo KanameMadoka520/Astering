@@ -73,4 +73,29 @@ withDefaults(defineProps<{
 	align-items: center;
 	gap: var(--space-2);
 }
+
+@include daylight {
+	.page-header__text:has(.page-header__title:only-child) {
+		flex-basis: auto;
+		align-self: center;
+	}
+
+	.page-header__title {
+		color: var(--text-primary);
+		letter-spacing: -.025em;
+		font-weight: var(--weight-bold);
+	}
+
+	.page-header__description {
+		line-height: 1.55;
+		text-wrap: pretty;
+	}
+
+	@media screen and (min-width: $tablet) {
+		.page-header {
+			align-items: center;
+			margin-block-end: var(--space-4);
+		}
+	}
+}
 </style>

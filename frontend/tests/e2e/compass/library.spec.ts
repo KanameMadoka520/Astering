@@ -389,10 +389,15 @@ test.describe('Compass library', () => {
 		// The old count is not announced as if it belonged to the new filter.
 		await expect(summary(page)).toHaveText('4 entries')
 		await expect(library(page).getByRole('status').filter({hasText: 'Loading the selected category'})).toBeVisible()
-		await expect(page.getByRole('status').filter({hasText: 'Still loading from the server'})).toBeVisible()
-
-		release()
+		const network = page.locator('.network-activity').getByRole('status')
+		try {
+			await expect(network).toBeVisible()
+			await expect(network).toContainText(`Loading Compass entries #${space.id}`)
+		} finally {
+			release()
+		}
 		await expect(rowTitles(page)).toHaveText([workshop.title])
+		await expect(network).toHaveCount(0)
 		await expect(results).not.toHaveAttribute('aria-busy', 'true')
 		await expect(results).not.toHaveClass(/\bis-stale\b/)
 		await expect(summary(page)).toHaveText('1 entry')

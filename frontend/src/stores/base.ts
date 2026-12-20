@@ -41,6 +41,7 @@ export const useBaseStore = defineStore('base', () => {
 		enabled: currentProjectId.value > 0,
 	})), queryClient)
 	const currentProject = computed(() => currentProjectId.value > 0 ? currentProjectQuery.data.value ?? null : null)
+	const currentProjectViewKind = computed(() => currentProject.value?.views?.find(view => view.id === currentProjectViewId.value)?.view_kind)
 	const {background: backgroundUrl, blurHashUrl} = useProjectBackground(currentProject)
 	const background = computed(() => backgroundUrl.value ?? '')
 	const blurHash = computed(() => blurHashUrl.value ?? '')
@@ -166,6 +167,7 @@ export const useBaseStore = defineStore('base', () => {
 
 		currentProjectId: readonly(currentProjectId),
 		currentProjectViewId: readonly(currentProjectViewId),
+		currentProjectViewKind,
 		background: readonly(background),
 		blurHash: readonly(blurHash),
 		hasTasks: readonly(hasTasks),

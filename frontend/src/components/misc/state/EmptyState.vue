@@ -72,4 +72,22 @@ defineProps<{
 	gap: var(--space-2);
 	margin-block-start: var(--space-1);
 }
+
+@include daylight {
+	.empty-state {
+		background: var(--daylight-sheet);
+		border-style: solid;
+		box-shadow: var(--elevation-1);
+	}
+
+	.empty-state__icon {
+		box-sizing: content-box;
+		padding: .6rem;
+		inline-size: 1.125rem;
+		block-size: 1.125rem;
+		border-radius: var(--radius-md);
+		background: var(--daylight-halo);
+		color: var(--accent-text);
+	}
+}
 </style>

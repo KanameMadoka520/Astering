@@ -1027,4 +1027,55 @@ function created(taskId: number) {
 	}
 
 }
+
+// Keep the full native date legible under mobile text magnification.
+@media (width <= 400px) {
+	.calendar-command-bar { column-gap: 4px; }
+	.calendar-date-navigation { gap: 4px; }
+	.calendar-filter-toggle,
+	.calendar-icon-button {
+		inline-size: 44px;
+		min-block-size: 44px;
+	}
+
+	.calendar-date-input {
+		min-block-size: 44px;
+		padding-inline: 3px;
+		font-size: min(1rem, 16px);
+	}
+
+	.calendar-mobile-actions {
+		gap: 4px;
+		padding: 6px;
+
+		.calendar-control {
+			flex: 1 1 auto;
+			gap: 4px;
+			padding-inline: 6px;
+		}
+	}
+}
+
+@include daylight {
+	.calendar-period-heading h2 {
+		color: var(--text-primary);
+		font-weight: var(--weight-bold);
+		letter-spacing: -.02em;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.calendar-command-bar {
+		border-radius: var(--radius-md);
+	}
+
+	.calendar-control {
+		border-radius: var(--radius-control);
+		transition: background-color var(--motion-fast) var(--ease-standard),
+			border-color var(--motion-fast) var(--ease-standard);
+	}
+
+	.calendar-control.is-primary {
+		background-image: var(--button-sheen);
+	}
+}
 </style>

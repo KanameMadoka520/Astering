@@ -384,4 +384,42 @@ const links = computed<WorkspaceLink[]>(() => [
 	font-weight: var(--weight-semibold);
 	line-height: var(--leading-tight);
 }
+
+@include daylight {
+	.workspace-header {
+		padding: var(--space-4) var(--space-5);
+		gap: var(--space-2);
+		align-items: center;
+		border: 1px solid var(--border-subtle);
+		border-radius: var(--radius-lg);
+		background:
+			linear-gradient(95deg, #ffffff 6%, rgba(245, 251, 255, .86) 42%, transparent 76%),
+			var(--daylight-fold) right center / auto 175% no-repeat,
+			var(--daylight-halo);
+		box-shadow: var(--daylight-edge), var(--elevation-1);
+
+		:deep(.page-header__title) {
+			line-height: 1.28;
+			text-wrap: pretty;
+		}
+
+		@container (min-width: 46rem) {
+			:deep(.page-header__text) {
+				max-inline-size: 76%;
+			}
+		}
+
+		@container (width < 38rem) {
+			padding: var(--space-3);
+			margin-block-end: var(--space-3);
+			background-size: auto, auto 125%, auto;
+			background-position: center, right center, center;
+		}
+	}
+
+	.workspace-date {
+		color: var(--text-secondary);
+		font-size: var(--text-sm);
+	}
+}
 </style>

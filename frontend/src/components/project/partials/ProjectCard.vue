@@ -337,4 +337,27 @@ const parentPath = computed(() => {
 	color: var(--text-tertiary);
 	font-size: .75em;
 }
+
+@include daylight {
+	.project-card {
+		transition: border-color var(--motion-fast) var(--ease-standard),
+			box-shadow var(--motion-fast) var(--ease-standard);
+
+		// The tint follows the project colour. The card itself remains an
+		// unclipped stacking surface for its own settings dropdown.
+		&:not(.has-background) {
+			--cover-tint: color-mix(in srgb, var(--project-color, var(--primary)) 11%, white);
+
+			background:
+				linear-gradient(18deg, #ffffff 22%, rgba(255, 255, 255, .79) 50%, transparent),
+				radial-gradient(ellipse at 68% -45%, transparent 48%, #ffffff 48.4%, transparent 49%),
+				radial-gradient(ellipse at 65% -32%, transparent 55%, #ffffff 55.4%, transparent 56%),
+				linear-gradient(105deg, var(--cover-tint), #edf7ff);
+		}
+
+		&:focus-within {
+			box-shadow: var(--elevation-2);
+		}
+	}
+}
 </style>

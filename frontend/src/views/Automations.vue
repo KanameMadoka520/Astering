@@ -427,6 +427,7 @@ async function deleteAutomation() {
 			<aside
 				v-else
 				class="automations-about"
+				:aria-label="t('automations.backgroundTitle')"
 			>
 				<Icon icon="clock" /><h2>{{ t('automations.backgroundTitle') }}</h2><p>{{ t('automations.backgroundHint') }}</p><p>{{ t('automations.notificationHint') }}</p><RouterLink :to="{name: 'user.settings.push'}">
 					{{ t('automations.notificationSettings') }} <Icon icon="arrow-right" />
@@ -587,7 +588,7 @@ async function deleteAutomation() {
 		place-items: center;
 		block-size: 2rem;
 		border-radius: var(--radius-md);
-		background: var(--tint-primary);
+		background: var(--surface-selected);
 		color: var(--primary);
 	}
 
@@ -757,6 +758,46 @@ async function deleteAutomation() {
 @media (prefers-reduced-motion: reduce) {
 	.automations-templates button {
 		transition: none;
+	}
+}
+
+@include daylight {
+	.automations-templates button {
+		background: var(--daylight-sheet);
+		box-shadow: var(--elevation-1);
+		transition: border-color var(--motion-fast) var(--ease-standard),
+			box-shadow var(--motion-fast) var(--ease-standard);
+
+		&:hover,
+		&:focus-visible {
+			box-shadow: var(--elevation-2);
+		}
+
+		> svg:first-child {
+			box-sizing: content-box;
+			padding: var(--space-2);
+			inline-size: 1rem;
+			block-size: 1rem;
+			background: var(--daylight-ice);
+			color: var(--accent-text);
+			border-radius: var(--radius-control);
+		}
+
+		&:nth-child(2) > svg:first-child {
+			background: #e4f8fa;
+			color: var(--daylight-teal);
+		}
+
+		&:nth-child(3) > svg:first-child {
+			background: #f0edff;
+			color: var(--daylight-violet);
+		}
+	}
+
+	.automations-about {
+		background:
+			linear-gradient(105deg, white 33%, rgba(255, 255, 255, .7)),
+			var(--daylight-orbit) right -2rem top -2rem / 18rem auto no-repeat, var(--surface);
 	}
 }
 </style>

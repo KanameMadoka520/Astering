@@ -126,13 +126,19 @@ for (const viewport of [
 			await saveScheme(page, value, viewport.label)
 			expect(await storedScheme(apiContext, userToken)).toBe(value)
 			await expect(page.locator('html')).not.toHaveClass(/theme-starlight/)
-			await expect(page.locator('body')).toHaveCSS('background-image', 'none')
+			// The light theme paints two gradients. Neither regular scheme
+			// should carry over the Starlight artwork.
+			await expect(page.locator('body')).toHaveCSS('background-image', value === 'dark'
+				? 'none' : /^radial-gradient\(.+\), linear-gradient\(.+\)$/)
+			await expect(page.locator('body')).not.toHaveCSS('background-image', /url\(/)
 			await expect(page.locator('html')).toHaveClass(value === 'dark' ? /dark/ : /(?:^|\s)light(?:\s|$)/)
 		}
 		await page.emulateMedia({colorScheme: 'dark'})
 		await expect(page.locator('html')).toHaveClass(/dark/)
+		await expect(page.locator('body')).not.toHaveClass(/has-daylight/)
 		await page.emulateMedia({colorScheme: 'light'})
 		await expect(page.locator('html')).toHaveClass(/(?:^|\s)light(?:\s|$)/)
+		await expect(page.locator('body')).toHaveClass(/has-daylight/)
 	})
 }
 

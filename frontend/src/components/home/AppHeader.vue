@@ -1,6 +1,11 @@
 <template>
 	<header
-		:class="{ 'has-background': background, 'menu-active': menuActive, 'is-mobile-assistant': mobileAssistant }"
+		:class="{
+			'has-background': background,
+			'menu-active': menuActive,
+			'is-mobile-assistant': mobileAssistant,
+			'has-page-title': !currentProject?.id && pageTitle,
+		}"
 		class="navbar d-print-none"
 		:style="{'--sidebar-width': sidebarWidthStyle}"
 		:inert="drawerOpen"
@@ -113,6 +118,7 @@
 						<BaseButton
 							class="username-dropdown-trigger"
 							data-tour="account-menu"
+							:aria-label="authStore.userDisplayName || t('navigation.accountMenu')"
 							variant="secondary"
 							:shadow="false"
 							:aria-expanded="open"
@@ -344,6 +350,16 @@ const adminPanelEnabled = computed(() => configStore.isProFeatureEnabled(PRO_FEA
 
 		gap: var(--space-1);
 		padding-inline: var(--space-1);
+
+		// Allow larger text without spending the entire row on five icon buttons.
+		&.has-page-title {
+			--navbar-button-size: clamp(36px, 11vw, 2.25rem);
+
+			.project-title {
+				display: block;
+				white-space: nowrap;
+			}
+		}
 	}
 
 	&.is-mobile-assistant {
@@ -619,5 +635,21 @@ const adminPanelEnabled = computed(() => configStore.isProFeatureEnabled(PRO_FEA
 	block-size: 1.75rem;
 	border-radius: var(--radius-full);
 	vertical-align: middle;
+}
+
+@include daylight {
+	.navbar {
+		background: linear-gradient(105deg, #f8fbff 0, #ffffff 40%, #f9fcff);
+		box-shadow: 0 1px 5px -2px var(--border-subtle);
+	}
+
+	.project-title {
+		font-weight: var(--weight-semibold);
+		letter-spacing: -.015em;
+	}
+
+	.username-dropdown-trigger {
+		border-radius: var(--radius-full);
+	}
 }
 </style>

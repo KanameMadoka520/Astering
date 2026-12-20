@@ -12,7 +12,7 @@ test.describe('Team', () => {
 	test('Creates a new team', async ({authenticatedPage: page}) => {
 		await page.goto('/teams')
 		// Both pages say up front that a team on its own shares nothing.
-		const sharesNothing = 'Creating one shares nothing; you choose which projects and Compass spaces to share with it.'
+		const sharesNothing = 'Creating a team doesn’t share anything yet.'
 		await expect(page.locator('.page-header__description')).toContainText(sharesNothing)
 
 		const newTeamName = 'New Team'

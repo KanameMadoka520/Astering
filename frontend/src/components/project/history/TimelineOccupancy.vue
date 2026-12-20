@@ -298,8 +298,13 @@ const headingId = useId()
 							role="rowheader"
 							class="year-weekday"
 							:style="{gridRow: weekday + 1}"
-							:aria-label="weekdayNames[weekday].long"
-						>{{ weekday % 2 === 0 ? weekdayNames[weekday].narrow : '' }}</span>
+						>
+							<span class="is-sr-only">{{ weekdayNames[weekday].long }}</span>
+							<span
+								v-if="weekday % 2 === 0"
+								aria-hidden="true"
+							>{{ weekdayNames[weekday].narrow }}</span>
+						</span>
 						<span
 							v-for="d in row"
 							:key="d.date"

@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="528" height="288" viewBox="0 0 528 288" fill="none">
+  <defs>
+    <radialGradient id="p" cx=".28" cy=".2" r=".93">
+      <stop stop-color="#fff"/><stop offset=".23" stop-color="#d6fcff"/>
+      <stop offset=".53" stop-color="#80d8fd"/><stop offset=".81" stop-color="#658cf6"/>
+      <stop offset=".94" stop-color="#9296ff"/><stop offset="1" stop-color="#e6cafa"/>
+    </radialGradient>
+    <linearGradient id="edge">
+      <stop stop-color="#6a95ff" stop-opacity="0"/><stop offset=".22" stop-color="#7e8ff7"/>
+      <stop offset=".57" stop-color="#fff"/><stop offset=".84" stop-color="#6896ee"/>
+      <stop offset="1" stop-color="#ceecff" stop-opacity="0"/>
+    </linearGradient>
+    <pattern id="dots" width="11" height="11" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#5884e3" opacity=".36"/>
+    </pattern>
+  </defs>
+  <path fill="url(#dots)" d="M104 116h176v88H104zm290-56h92v66h-92z"/>
+  <g stroke="#7ab3f7" stroke-opacity=".47">
+    <circle cx="325" cy="138" r="112"/><circle cx="325" cy="138" r="147" stroke-dasharray="2 7"/>
+    <path d="M95 138h409M325-12v318" stroke-dasharray="3 8"/>
+    <ellipse cx="325" cy="138" rx="188" ry="78" transform="rotate(-18 325 138)"/>
+  </g>
+  <circle cx="325" cy="138" r="87" fill="url(#p)"/>
+  <path d="M239 137c30 7 134-28 147-60" stroke="white" opacity=".52"/>
+  <ellipse cx="325" cy="138" rx="87" ry="39" transform="rotate(-18 325 138)" stroke="white" stroke-opacity=".38"/>
+  <path d="M9 243C314 234 523 98 556 30" stroke="url(#edge)" stroke-width="2"/>
+  <path d="M21 227C297 220 517 111 569 32" stroke="url(#edge)" stroke-width="8" opacity=".43"/>
+  <circle cx="445" cy="113" r="13" fill="url(#p)"/>
+  <circle cx="206" cy="100" r="6" fill="url(#p)"/>
+  <g fill="#4a77eb">
+    <path d="m169 71 3 9 9 3-9 3-3 9-3-9-9-3 9-3Z"/>
+    <circle cx="114" cy="220" r="2"/><circle cx="424" cy="55" r="3"/>
+  </g>
+  <path d="m384 135 3 11 11 3-11 3-3 11-3-11-11-3 11-3Z" fill="white"/>
+  <path d="M455 176h11m-5.5-5.5v11m-250 26h8m-4-4v8" stroke="#7ba8ee" stroke-width="1.5"/>
+</svg>

@@ -1,0 +1,107 @@
+// Light palette. The containing layout opts in so that both dark schemes,
+// boards (including their dialogs) and projects with photographs stay intact.
+// Rebind derived properties here too. Variables defined on :root otherwise
+// refer to the original accent and surface, even after changing their inputs.
+@media screen and (forced-colors: none) {
+  body.has-daylight,
+  :root:not(.dark) .no-auth-wrapper {
+    --primary-h: 224deg;
+    --primary-s: 78%;
+    --primary-l: 51%;
+    --primary-hsl: var(--primary-h), var(--primary-s), var(--primary-l);
+    --primary: hsl(var(--primary-hsl));
+    --primary-light: #edf3ff;
+    --primary-dark: #193988;
+    --link: #214fc6;
+    --link-hover: #153794;
+    --accent-text: #1c48b8;
+    --focus-ring-color: #285cd9;
+    --site-background: #f5f8fe;
+    --surface-app: var(--site-background);
+    --surface-sunken: #f1f5fb;
+    --surface-hover: rgba(51, 92, 161, .065);
+    --surface-active: rgba(42, 87, 169, .12);
+    --surface-selected: rgba(47, 105, 235, .09);
+    --surface-selected-strong: rgba(41, 96, 235, .16);
+    --tint-info: var(--surface-selected);
+    --text-primary: #121f38;
+    --text-secondary: #41516d;
+    --text-tertiary: #586986;
+    --text: #293851;
+    --text-muted: var(--text-tertiary);
+    --text-strong: var(--text-primary);
+    --border-subtle: rgba(57, 91, 150, .14);
+    --border-default: rgba(57, 88, 140, .23);
+    --border-strong: rgba(41, 70, 127, .46);
+    --card-border-color: var(--border-subtle);
+    --input-border-color: rgba(63, 90, 140, .35);
+    --input-color: var(--text-primary);
+    --input-placeholder-color: var(--text-tertiary);
+    --radius-xs: 5px;
+    --radius-sm: 9px;
+    --radius-md: 13px;
+    --radius-lg: 17px;
+    --radius-control: 10px;
+    --button-sheen: linear-gradient(120deg, rgba(1, 150, 247, .18), transparent 56%, rgba(86, 56, 205, .2));
+    --elevation-1: 0 1px 2px rgba(27, 55, 116, .035), 0 4px 14px rgba(28, 64, 124, .025);
+    --elevation-2: 0 2px 6px rgba(23, 55, 117, .045), 0 8px 26px -6px rgba(39, 72, 143, .095);
+    --elevation-3: 0 4px 12px rgba(25, 52, 94, .07), 0 18px 48px -8px rgba(31, 65, 122, .16);
+    --shadow-xs: var(--elevation-1);
+    --shadow-sm: var(--elevation-1);
+    --shadow-md: var(--elevation-2);
+    --shadow-lg: var(--elevation-3);
+    --daylight-edge: inset 0 1px 0 rgba(255, 255, 255, .86);
+    --daylight-sheet: linear-gradient(118deg, #ffffff 12%, #f5f9ff 72%, #edf4ff);
+    --daylight-trace: linear-gradient(115deg, #277de9, #3848d7 70%, #7756de);
+    --daylight-halo: radial-gradient(ellipse at 68% 0%, #d7edff 2%, transparent 62%),
+      linear-gradient(115deg, #f8fbff, #dce5ff);
+    --daylight-ice: #eaf3ff;
+    --daylight-teal: #07697b;
+    --daylight-violet: #6240ba;
+    --daylight-orbit: url("../../assets/daylight/orbit.svg");
+    --daylight-fold: url("../../assets/daylight/fold.svg");
+    --daylight-paper: url("../../assets/daylight/paper.svg");
+
+    // Form controls share a single focus treatment. Keep joined groups'
+    // straight inner edges and all validation, disabled and password states.
+    :where(.input, .textarea, .select select) {
+      border-radius: var(--radius-control);
+      box-shadow: none;
+      transition: border-color var(--motion-fast) var(--ease-standard),
+        box-shadow var(--motion-fast) var(--ease-standard);
+    }
+
+    :where(.input, .textarea, .select select):focus:where(:not(.is-danger, .is-success, :invalid, .composer *)) {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px var(--surface-selected);
+    }
+
+    input:is([type='checkbox'], [type='radio'], [type='range']) {
+      accent-color: var(--primary);
+    }
+  }
+
+  body.has-daylight {
+    background-image:
+      radial-gradient(ellipse at 77% 0, rgba(174, 218, 255, .27), transparent 62%),
+      linear-gradient(155deg, #fdfdff 3%, #f4f7ff 62%, #eef4ff);
+    background-size: 100% 24rem, 100% max(50rem, 100dvh);
+    background-repeat: no-repeat;
+  }
+}
+
+// Route changes don't remount cached components or animate layout. Only the
+// small, freshly mounted foreground elements move. Repaints, typing, live
+// updates and pagination don't start new route transitions.
+@media screen and (prefers-reduced-motion: no-preference) {
+  body.has-daylight .app-content :where(.page-header, .notes-page__header, .calendar-command-bar, .welcome-intro) {
+    animation: daylight-arrive var(--motion-slow) var(--ease-enter);
+  }
+}
+
+@keyframes daylight-arrive {
+  from {
+    opacity: .6;
+    transform: translateY(3px);
+  }
+}

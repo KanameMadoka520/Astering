@@ -208,4 +208,41 @@ const heroText = computed(() => {
 .noauth-motd {
 	margin-block-end: var(--space-4);
 }
+
+@media screen and (forced-colors: none) {
+	:root:not(.dark) .no-auth-wrapper {
+		background:
+			radial-gradient(ellipse at 82% 84%, #e2e8ff, transparent 53%),
+			radial-gradient(ellipse at 14% 12%, #ddf5ff, transparent 55%),
+			#f8faff;
+
+		.noauth-container {
+			border-radius: calc(var(--radius-lg) + 6px);
+			box-shadow: var(--elevation-3);
+		}
+
+		.image {
+			background:
+				var(--daylight-fold) 71% 48% / auto 100% no-repeat,
+				var(--daylight-halo);
+
+			&::before {
+				background: linear-gradient(0deg, #f3f8ff 0%, transparent 42%, transparent 74%, rgba(245, 249, 255, .4));
+			}
+		}
+
+		.image-title {
+			color: var(--text-primary);
+			letter-spacing: -.025em;
+			font-size: clamp(1.375rem, 3.2vw, 2.125rem);
+		}
+
+		@media screen and (max-width: $desktop - 1px) {
+			.noauth-container {
+				background: linear-gradient(0deg, var(--surface) calc(100% - 6rem), transparent),
+					var(--daylight-fold) right -1.5rem top -2rem / 18rem auto no-repeat, var(--surface);
+			}
+		}
+	}
+}
 </style>

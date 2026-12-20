@@ -408,4 +408,21 @@ watch(() => route.fullPath, () => closeMenu())
 .view {
 	min-inline-size: 0;
 }
+
+@include daylight {
+	.side-nav__heading {
+		color: var(--text-tertiary);
+		letter-spacing: .03em;
+	}
+
+	.side-nav__link {
+		border-radius: var(--radius-sm);
+		transition: background-color var(--motion-fast) var(--ease-standard);
+
+		&.is-active {
+			background: linear-gradient(105deg, #daeaff, #e6ecff);
+			color: var(--accent-text);
+		}
+	}
+}
 </style>

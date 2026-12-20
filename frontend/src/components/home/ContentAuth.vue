@@ -9,6 +9,7 @@
 		<NavigationHost
 			v-if="panelOpen && authStore.authUser"
 			:previous="previous"
+			@reserve="voiceInset = $event"
 		/>
 		<NavigationArrival
 			v-if="authStore.authUser"
@@ -43,20 +44,26 @@
 					'filter': brightnessFilter,
 				}"
 			/>
-			<Navigation class="d-print-none" />
+			<Navigation
+				class="d-print-none"
+				:daylight="daylight"
+			/>
 			<main
 				id="main-content"
 				tabindex="-1"
 				class="app-content"
 				:class="[
-					{ 'is-menu-enabled': menuActive },
+					{ 'is-menu-enabled': menuActive, 'has-voice-dock': reserveVoiceSpace },
 					$route.name,
 				]"
-				:style="{'--sidebar-width': sidebarWidthStyle}"
+				:style="{
+					'--sidebar-width': sidebarWidthStyle,
+					'--voice-inset': reserveVoiceSpace ? voiceInset + 'px' : undefined,
+				}"
 				:inert="drawerOpen"
 			>
 				<QuickActions v-if="baseStore.quickActionsActive" />
-				<AddToHomeScreen v-if="route.name !== 'tcy-ai'" />
+				<AddToHomeScreen v-if="routeWithModal.name === 'home' || routeWithModal.name === 'project.view'" />
 
 				<RouterView
 					v-slot="{ Component }"
@@ -95,7 +102,7 @@
 
 <script lang="ts" setup>
 import AddToHomeScreen from './AddToHomeScreen.vue'
-import {watch, computed, defineAsyncComponent, nextTick, onBeforeUnmount} from 'vue'
+import {watch, watchEffect, computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 
 import {SHORTCUTS} from '@/constants/shortcuts'
@@ -118,6 +125,7 @@ import {useNativeNotificationSync} from '@/composables/useNativeNotificationSync
 import {useAronaRunObserver} from '@/composables/useAronaRunObserver'
 import {useRoutineDayRefresh} from '@/composables/useRoutineDayRefresh'
 import {useBodyClass} from '@/composables/useBodyClass'
+import {useColorScheme} from '@/composables/useColorScheme'
 import {useVisualViewport} from '@/composables/useVisualViewport'
 import {useAuthStore} from '@/stores/auth'
 
@@ -158,6 +166,27 @@ const router = useRouter()
 const mobileAssistant = computed(() => isMobile.value && route.name === 'tcy-ai')
 const mobileAssistantBodyClass = useBodyClass('has-mobile-assistant')
 watch(mobileAssistant, active => { mobileAssistantBodyClass.value = active }, {immediate: true})
+
+// Keep the entire board (including the shell, modals and teleports) on its original theme.
+// Wait for the matching view, rather than borrowing the last project's theme while loading.
+const {isDark} = useColorScheme()
+const daylight = useBodyClass('has-daylight')
+const outsideBoard = computed(() => {
+	const page = routeWithModal.value
+	return page.name !== 'project.view' || (
+		Number(page.params.projectId) === baseStore.currentProjectId
+		&& Number(page.params.viewId) === baseStore.currentProjectViewId
+		&& !!baseStore.currentProjectViewKind
+		&& baseStore.currentProjectViewKind !== 'kanban'
+	)
+})
+watchEffect(() => {
+	daylight.value = !isDark.value && outsideBoard.value && !background.value && !blurHash.value
+})
+
+const voiceInset = ref(0)
+const reserveVoiceSpace = computed(() => panelOpen.value && outsideBoard.value && voiceInset.value > 0)
+watch(panelOpen, () => { voiceInset.value = 0 })
 
 // Project controls and backgrounds belong only to project routes and task details.
 // Use a positive context check so newly added global pages cannot inherit a stale project.
@@ -215,6 +244,16 @@ onBeforeUnmount(() => {
 .app-content {
 	--sidebar-width: #{$navbar-width};
 
+	// Reserve the actual dock height for first actions and sticky filters. Cap
+	// unusually long choice lists so the page remains usable in landscape.
+	&.has-voice-dock {
+		--voice-space: min(var(--voice-inset), 38dvh);
+	}
+
+	&.has-voice-dock:not(.tcy-ai) {
+		--header-height: max(#{$navbar-height}, var(--voice-space));
+	}
+
 	position: relative;
 	z-index: 1;
 	display: flow-root;
@@ -244,7 +283,7 @@ onBeforeUnmount(() => {
 .app-content.tcy-ai {
 	block-size: 100dvh;
 	min-block-size: 0;
-	padding: var(--header-height) 0 0;
+	padding: max(var(--header-height), var(--voice-space, 0px)) 0 0;
 }
 
 .content-auth.is-mobile-assistant {
@@ -263,7 +302,7 @@ onBeforeUnmount(() => {
 
 	.app-content.tcy-ai {
 		block-size: 100%;
-		padding: 0;
+		padding: max(0px, var(--voice-space, 0px) - env(safe-area-inset-top, 0px)) 0 0;
 	}
 }
 </style>

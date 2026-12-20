@@ -186,4 +186,46 @@ withDefaults(defineProps<{
 		white-space: nowrap;
 	}
 }
+
+@include daylight {
+	.workspace-links:not(.is-compact) {
+		padding: var(--space-3) var(--space-2) var(--space-2);
+		border-radius: var(--radius-lg);
+		background: var(--daylight-sheet);
+		border: 1px solid var(--border-subtle);
+		box-shadow: var(--elevation-1);
+	}
+
+	.workspace-link {
+		transition: background-color var(--motion-fast) var(--ease-standard);
+
+		&[data-link='history'] .workspace-link-icon {
+			color: var(--daylight-violet);
+			background: #ece9ff;
+		}
+
+		&[data-link='upcoming'] .workspace-link-icon {
+			color: var(--daylight-teal);
+			background: #d7f4fb;
+		}
+
+		&:not([data-link='arona']) .workspace-link-icon {
+			border-radius: var(--radius-control);
+		}
+	}
+
+	@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+		.workspace-link-chevron {
+			transition: translate var(--motion-fast) var(--ease-standard);
+		}
+
+		.workspace-link:hover .workspace-link-chevron {
+			translate: 2px 0;
+
+			[dir="rtl"] & {
+				translate: -2px 0;
+			}
+		}
+	}
+}
 </style>

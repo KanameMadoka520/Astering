@@ -52,7 +52,13 @@
 							:to="{ name: 'home'}"
 						>
 							<span class="menu-item-icon icon">
-								<Icon icon="house" />
+								<SectionIcon
+									v-if="daylight"
+									name="home"
+								/><Icon
+									v-else
+									icon="house"
+								/>
 							</span>
 							<span class="menu-item-label">{{ t('workspace.title') }}</span>
 						</RouterLink>
@@ -64,7 +70,13 @@
 							:to="{ name: 'tasks.range'}"
 						>
 							<span class="menu-item-icon icon">
-								<Icon icon="list" />
+								<SectionIcon
+									v-if="daylight"
+									name="upcoming"
+								/><Icon
+									v-else
+									icon="list"
+								/>
 							</span>
 							<span class="menu-item-label">{{ t('navigation.upcoming') }}</span>
 						</RouterLink>
@@ -75,7 +87,13 @@
 							:to="{name: 'calendar'}"
 						>
 							<span class="menu-item-icon icon">
-								<Icon :icon="['far', 'calendar-alt']" />
+								<SectionIcon
+									v-if="daylight"
+									name="calendar"
+								/><Icon
+									v-else
+									:icon="['far', 'calendar-alt']"
+								/>
 							</span>
 							<span class="menu-item-label">{{ t('calendar.title') }}</span>
 						</RouterLink>
@@ -87,7 +105,13 @@
 							:to="{ name: 'projects.index'}"
 						>
 							<span class="menu-item-icon icon">
-								<Icon icon="layer-group" />
+								<SectionIcon
+									v-if="daylight"
+									name="projects"
+								/><Icon
+									v-else
+									icon="layer-group"
+								/>
 							</span>
 							<span class="menu-item-label">{{ t('project.projects') }}</span>
 						</RouterLink>
@@ -103,7 +127,13 @@
 					</li>
 					<li>
 						<RouterLink :to="{name: 'automations'}">
-							<span class="menu-item-icon icon"><Icon icon="bolt" /></span>
+							<span class="menu-item-icon icon"><SectionIcon
+								v-if="daylight"
+								name="automations"
+							/><Icon
+								v-else
+								icon="bolt"
+							/></span>
 							<span class="menu-item-label">{{ t('automations.title') }}</span>
 						</RouterLink>
 					</li>
@@ -121,7 +151,13 @@
 				>
 					<li>
 						<RouterLink :to="{name: 'notes'}">
-							<span class="menu-item-icon icon"><Icon icon="book-open" /></span>
+							<span class="menu-item-icon icon"><SectionIcon
+								v-if="daylight"
+								name="notes"
+							/><Icon
+								v-else
+								icon="book-open"
+							/></span>
 							<span class="menu-item-label">{{ t('notes.title') }}</span>
 						</RouterLink>
 					</li>
@@ -132,26 +168,50 @@
 							:class="{'is-current': isCompassRoute}"
 							:aria-current="isCompassRoute ? 'page' : undefined"
 						>
-							<span class="menu-item-icon icon"><Icon icon="compass" /></span>
+							<span class="menu-item-icon icon"><SectionIcon
+								v-if="daylight"
+								name="compass"
+							/><Icon
+								v-else
+								icon="compass"
+							/></span>
 							<span class="menu-item-label">{{ t('compass.title') }}</span>
 						</RouterLink>
 					</li>
 					<li>
 						<RouterLink :to="{name: 'projects.history'}">
-							<span class="menu-item-icon icon"><Icon icon="chart-gantt" /></span>
+							<span class="menu-item-icon icon"><SectionIcon
+								v-if="daylight"
+								name="history"
+							/><Icon
+								v-else
+								icon="chart-gantt"
+							/></span>
 							<span class="menu-item-label">{{ t('projectHistory.title') }}</span>
 						</RouterLink>
 					</li>
 					<li>
 						<RouterLink :to="{name: 'drive'}">
-							<span class="menu-item-icon icon"><Icon icon="folder" /></span>
+							<span class="menu-item-icon icon"><SectionIcon
+								v-if="daylight"
+								name="drive"
+							/><Icon
+								v-else
+								icon="folder"
+							/></span>
 							<span class="menu-item-label">{{ t('drive.title') }}</span>
 						</RouterLink>
 					</li>
 					<li v-if="timeTrackingEnabled">
 						<RouterLink :to="{ name: 'time-tracking'}">
 							<span class="menu-item-icon icon">
-								<Icon :icon="['far', 'clock']" />
+								<SectionIcon
+									v-if="daylight"
+									name="clock"
+								/><Icon
+									v-else
+									:icon="['far', 'clock']"
+								/>
 							</span>
 							<span class="menu-item-label">{{ t('timeTracking.title') }}</span>
 						</RouterLink>
@@ -174,7 +234,13 @@
 							:to="{ name: 'labels.index'}"
 						>
 							<span class="menu-item-icon icon">
-								<Icon icon="tags" />
+								<SectionIcon
+									v-if="daylight"
+									name="labels"
+								/><Icon
+									v-else
+									icon="tags"
+								/>
 							</span>
 							<span class="menu-item-label">{{ t('label.title') }}</span>
 						</RouterLink>
@@ -186,7 +252,13 @@
 							:to="{ name: 'teams.index'}"
 						>
 							<span class="menu-item-icon icon">
-								<Icon icon="users" />
+								<SectionIcon
+									v-if="daylight"
+									name="teams"
+								/><Icon
+									v-else
+									icon="users"
+								/>
 							</span>
 							<span class="menu-item-label">{{ t('team.title') }}</span>
 						</RouterLink>
@@ -329,6 +401,7 @@
 
 <script setup lang="ts">
 import {useI18n} from 'vue-i18n'
+defineProps<{daylight?: boolean}>()
 const {t} = useI18n({useScope: 'global'})
 import {computed, nextTick, ref, watch} from 'vue'
 import {useEventListener} from '@vueuse/core'
@@ -341,6 +414,7 @@ import BaseButton from '@/components/base/BaseButton.vue'
 import {SHORTCUTS} from '@/constants/shortcuts'
 import PoweredByLink from '@/components/home/PoweredByLink.vue'
 import Logo from '@/components/home/Logo.vue'
+import SectionIcon from './SectionIcon.vue'
 import Loading from '@/components/misc/Loading.vue'
 import LoadError from '@/components/misc/state/LoadError.vue'
 
@@ -730,5 +804,36 @@ const savedFilterProjects = computed(() => projectList.savedFilterProjects)
 
 .menu-container.is-resizing .resize-handle::after {
 	opacity: 1;
+}
+
+@include daylight {
+	.menu-container {
+		background: linear-gradient(170deg, #ffffff 1%, #f7faff 55%, #f0f5ff);
+	}
+
+	.menu-item-icon {
+		inline-size: 1.125rem;
+		block-size: 1.125rem;
+	}
+
+	.menu .menu-list li > :is(a, .navigation-item):is(.router-link-exact-active, .is-current) {
+		background: linear-gradient(110deg, #dceaff, #ebf2ff 75%, #e8ebff);
+		color: var(--accent-text);
+		font-weight: var(--weight-semibold);
+		box-shadow: inset 0 0 0 1px var(--surface-selected);
+
+		&::before {
+			background: var(--daylight-trace);
+			inline-size: 3px;
+		}
+	}
+
+	.nav-group-label {
+		letter-spacing: .035em;
+	}
+
+	.menu-footer {
+		padding-block-start: var(--space-3);
+	}
 }
 </style>

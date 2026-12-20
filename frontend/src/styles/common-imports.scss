@@ -53,3 +53,12 @@ $close-button-min-space: 84px;
   outline: 2px solid var(--focus-ring-color);
   outline-offset: 2px;
 }
+
+// Authenticated light surfaces opt in together, including teleported controls.
+@mixin daylight {
+  @media screen and (forced-colors: none) {
+    .has-daylight {
+      @content;
+    }
+  }
+}

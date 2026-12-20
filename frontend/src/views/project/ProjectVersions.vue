@@ -726,7 +726,7 @@ async function confirmDialog() {
 	}
 	&[aria-current] {
 		border-color: var(--primary);
-		background: var(--tint-primary);
+		background: var(--surface-selected);
 	}
 }
 .project-versions__actions, .project-versions__tabs {
