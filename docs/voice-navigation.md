@@ -93,4 +93,6 @@ mage test:e2e 'tests/e2e/misc/voice-navigation.spec.ts'
 | `13.wav` 与带噪声版 `13-noise10.wav` | 第二个 |
 | `confirm.wav` | 就是这个 |
 
+要覆盖浏览器的麦克风权限、采样率转换和安卓应用内的页面交互，请使用 Playwright 的完整 Chromium。额外设置 `ASTERING_NAV_MIC_WAV` 为本地合成录音的绝对路径，内容为“打开我的笔记”，48 kHz 单声道 PCM16 WAV，开头留 0.5 秒、结尾留 3 秒静音。保留隔离测试套接字并运行 `mage test:e2e 'tests/e2e/misc/voice-device.spec.ts'`。浏览器使用虚拟录音设备。真机的系统权限仍需单独验证。
+
 项目和任务由测试夹具生成。不要在公开仓库里提交真实用户录音。
