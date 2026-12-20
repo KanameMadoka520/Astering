@@ -4,6 +4,7 @@ import {useQuery} from '@tanstack/vue-query'
 import {useI18n} from 'vue-i18n'
 import {liveNoteConnectionsQuery, type LiveNoteReceipt} from '@/client/queries/liveNotes'
 import {useNoteRecording} from '@/composables/useNoteRecording'
+import {markSpeechSession} from '@/composables/navigation/microphone'
 import {useLiveNotePreferences} from '@/composables/useLiveNotePreferences'
 import {isNativeAndroid} from '@/helpers/nativeAndroid'
 import {timezonesQuery} from '@/client/queries/account'
@@ -87,6 +88,7 @@ const {
 	localText,
 	inferenceMS,
 } = recorder
+markSpeechSession(active)
 const engine = computed(() => active.value ? actualEngine.value : selectedEngine.value)
 const browserDiagnostics = computed(() => 'diagnostics' in recorder ? recorder.diagnostics.value : undefined)
 const microphoneDB = computed(() => {

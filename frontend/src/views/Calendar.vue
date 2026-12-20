@@ -147,6 +147,7 @@ function updateQuery(patch: LocationQueryRaw) {
 		path: '/calendar',
 		query: {
 			...savedQuery.value,
+			...('date' in patch || 'selected' in patch || 'view' in patch ? {at: undefined} : {}),
 			view: view.value,
 			date: date.value,
 			...patch,
@@ -510,6 +511,7 @@ function created(taskId: number) {
 					:timezone="timezone"
 					:today="today"
 					:selected-date="selectedDate"
+					:focus-time="queryValue('at')"
 					:show-lunar="showLunar"
 					:hour-height="calendarHourHeight(zoom)"
 					:now="now"

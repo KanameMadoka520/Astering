@@ -7,6 +7,8 @@ import {useDocumentVisibility, useMediaQuery} from '@vueuse/core'
 import {useConversationRead} from '@/composables/useConversationRead'
 import {prepareSpeechFile, speechSampleRate} from '@/helpers/tcyAudio'
 import {useSpeechRecording} from '@/composables/useSpeechRecording'
+import {markSpeechSession} from '@/composables/navigation/microphone'
+import NavigationTrigger from '@/components/navigation/NavigationTrigger.vue'
 import {useLiveSpeechRecording, supportsLiveSpeechRecording} from '@/composables/useLiveSpeechRecording'
 import {useDraftSpeechCleanup} from '@/composables/useDraftSpeechCleanup'
 import type {SpeechTelemetry} from '@/helpers/speechTelemetry'
@@ -642,6 +644,7 @@ const speechProcessingLabel = computed(() => audioStage.value
 	: liveMicrophone.stopping.value ? t(`aronaVoice.stages.${liveMicrophone.stage.value}`)
 		: speechCleanup.pending.value ? t('aronaVoice.cleaningAfterReady') : '')
 const voiceCaptureActive = computed(() => recording.value || microphonePending.value || microphoneStopping.value)
+markSpeechSession(voiceCaptureActive)
 const editingBusy = computed(() => Boolean(pendingMessage.value)
 	|| chatUploads.running.value
 	|| drivePicking.value
@@ -656,6 +659,17 @@ const editingBusy = computed(() => Boolean(pendingMessage.value)
 	|| recording.value || microphonePending.value || microphoneStopping.value)
 const busy = computed(() => !optionsReady.value || editingBusy.value || activeRun.value || Boolean(paused.value))
 const executionScopeLocked = computed(() => busy.value || archived.value)
+// A direct link uses the existing editor after the current conversation's
+// options are ready. Active runs keep the same read-only controls.
+watch([() => route.query.panel, optionsReady], ([panel, ready]) => {
+	if (!props.embedded && route.name === 'tcy-ai' && panel === 'preferences' && ready) preferencesOpen.value = true
+}, {immediate: true})
+function closePreferences() {
+	preferencesOpen.value = false
+	if (!props.embedded && route.name === 'tcy-ai' && route.query.panel === 'preferences') {
+		void router.replace({query: {...route.query, panel: undefined}})
+	}
+}
 // Dictation edits the draft, including an instruction to steer a running turn.
 const voiceBusy = computed(() => !optionsReady.value || editingBusy.value || speechCleanup.pending.value || archived.value)
 watch([activeRun, editingBusy, () => steer.isPending.value], ([running, editing, steering]) => {
@@ -1468,6 +1482,10 @@ onBeforeUnmount(() => {
 				</div>
 			</div>
 			<div class="heading-actions heading-end">
+				<NavigationTrigger
+					v-if="!embedded"
+					placement="assistant"
+				/>
 				<BaseButton
 					class="toolbar-button"
 					:aria-label="t('chat.new')"
@@ -2307,7 +2325,7 @@ onBeforeUnmount(() => {
 			:options="currentOptions"
 			:profile="selectedProfile"
 			:locked="executionScopeLocked"
-			@close="preferencesOpen = false"
+			@close="closePreferences"
 			@apply="applyUserOptions"
 		/>
 	</div>

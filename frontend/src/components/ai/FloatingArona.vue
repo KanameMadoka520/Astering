@@ -5,6 +5,7 @@ import {useI18n} from 'vue-i18n'
 import {useBaseStore} from '@/stores/base'
 import {useAuthStore} from '@/stores/auth'
 import {useIsMobile} from '@/composables/useIsMobile'
+import {navigated} from '@/composables/navigation/launcher'
 import {captureClientRequestContext} from '@/client/requestContext'
 import {useTopModalDialog} from '@/composables/useTopModalDialog'
 import {useFloatingAronaGeometry, type ResizeEdge} from '@/composables/useFloatingAronaGeometry'
@@ -30,6 +31,11 @@ const router = useRouter()
 const base = useBaseStore()
 const auth = useAuthStore()
 const open = ref(false)
+watch(navigated, () => {
+	if (!open.value) return
+	geometry.cancel()
+	open.value = false
+})
 const loaded = ref(false)
 const running = ref(false)
 const waiting = ref(false)

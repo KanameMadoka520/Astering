@@ -6,6 +6,14 @@
 	>
 		<GuidedTour />
 		<FloatingArona />
+		<NavigationHost
+			v-if="panelOpen && authStore.authUser"
+			:previous="previous"
+		/>
+		<NavigationArrival
+			v-if="authStore.authUser"
+			:previous="previous"
+		/>
 		<CustomTransition name="fade">
 			<!-- The drawer's own close button is the keyboard path; the scrim only catches pointer taps. -->
 			<div
@@ -94,6 +102,9 @@ import {SHORTCUTS} from '@/constants/shortcuts'
 import Navigation from '@/components/home/Navigation.vue'
 import GuidedTour from '@/components/home/GuidedTour.vue'
 import FloatingArona from '@/components/ai/FloatingArona.vue'
+import {useNavigationHost} from '@/composables/navigation/launcher'
+import NavigationHost from '@/components/navigation/NavigationHost.vue'
+import NavigationArrival from '@/components/navigation/NavigationArrival.vue'
 import CustomTransition from '@/components/misc/CustomTransition.vue'
 
 import {useBaseStore} from '@/stores/base'
@@ -111,6 +122,7 @@ import {useVisualViewport} from '@/composables/useVisualViewport'
 import {useAuthStore} from '@/stores/auth'
 
 const authStore = useAuthStore()
+const {panelOpen, previous} = useNavigationHost()
 const brightnessFilter = computed(() => {
 	const brightness = authStore.settings?.frontend_settings?.background_brightness
 	return brightness ? `brightness(${brightness}%)` : undefined

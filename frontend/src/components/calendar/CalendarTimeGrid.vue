@@ -9,6 +9,7 @@ import {
 	calendarTimeLabel,
 	layoutCalendarTimeline,
 	calendarDateAt,
+	resolveCalendarWallTime,
 	type CalendarDay,
 	type CalendarSegment,
 } from '@/helpers/calendar'
@@ -23,6 +24,7 @@ const props = defineProps<{
 	timezone: string
 	today: string
 	selectedDate: string
+	focusTime?: string
 	hourHeight: number
 	now: Date
 	showLunar?: boolean
@@ -186,9 +188,33 @@ function slotKeydown(event: KeyboardEvent, dayIndex: number, minute: number) {
 }
 watch(() => [props.days, props.hourHeight, props.timezone], () => { selection.value = undefined })
 
+const focusMinute = computed(() => {
+	if (!props.focusTime) return undefined
+	const day = props.days.find(day => day.date === props.selectedDate)
+	if (!day) return undefined
+	const time = resolveCalendarWallTime(day.date + 'T' + props.focusTime, props.timezone)
+	if (time.kind !== 'valid') return undefined
+	const minute = (Date.parse(time.instant) - Date.parse(day.start_at)) / 60_000
+	return minute >= 0 && minute < dayMinutes(day) ? minute : undefined
+})
+
+// Wait for the requested day's actual boundaries before scrolling. Refreshes
+// and live task changes must not keep pulling users back to the same hour.
+function showRequestedTime() {
+	const viewport = scroller.value
+	if (!viewport || focusMinute.value === undefined) return
+	pendingWindowScroll = undefined
+	viewport.scrollTop = Math.max(0, focusMinute.value / 60 * props.hourHeight - viewport.clientHeight * 0.28)
+	const day = viewport.querySelector<HTMLElement>('[data-timeline-date="' + props.selectedDate + '"]')
+	if (day && props.days.length > 1) day.scrollIntoView({block: 'nearest', inline: 'nearest'})
+	rememberScroll()
+}
+watch([focusMinute, () => props.selectedDate], showRequestedTime, {flush: 'post'})
+
 onMounted(async () => {
 	await nextTick()
 	if (!scroller.value) return
+	if (focusMinute.value !== undefined) return showRequestedTime()
 	const current = nowLines.value.get(props.today)
 	scroller.value.scrollTop = Math.max(0, (current === undefined ? 8 * 60 : current - 60) / 60 * props.hourHeight)
 	rememberScroll()
@@ -214,7 +240,7 @@ watch(() => props.days, async (days, previous) => {
 	if (!days.length || !pendingWindowScroll) return
 	const position = pendingWindowScroll
 	await nextTick()
-	if (props.days !== days || scroller.value !== viewport) return
+	if (props.days !== days || scroller.value !== viewport || pendingWindowScroll !== position) return
 	viewport.scrollTop = position.minute / 60 * props.hourHeight
 	viewport.scrollLeft = position.left
 	pendingWindowScroll = undefined
@@ -310,6 +336,11 @@ watch(() => props.days, async (days, previous) => {
 					:style="{blockSize: `${maxMinutes / 60 * hourHeight}px`}"
 					aria-hidden="true"
 				>
+					<time
+						v-if="focusMinute !== undefined"
+						class="calendar-focus-time"
+						:style="{insetBlockStart: 'clamp(.75rem, ' + (focusMinute / 60 * hourHeight) + 'px, 100% - .875rem)'}"
+					>{{ focusTime }}</time>
 					<div
 						v-for="tick in variableDay ? [] : columns[0]?.ticks ?? []"
 						:key="tick.minute"
@@ -395,6 +426,12 @@ watch(() => props.days, async (days, previous) => {
 					>
 						{{ wallTime(column.day, Math.min(selection.from, selection.to)).slice(11) }}
 					</div>
+					<div
+						v-if="column.day.date === selectedDate && focusMinute !== undefined"
+						class="calendar-focus-line"
+						:style="{insetBlockStart: (focusMinute / 60 * hourHeight) + 'px'}"
+						aria-hidden="true"
+					/>
 					<div
 						v-if="nowLines.has(column.day.date)"
 						class="calendar-now-line"
@@ -634,6 +671,25 @@ watch(() => props.days, async (days, previous) => {
 	color: var(--accent-text);
 	font-size: var(--text-xs);
 	pointer-events: none;
+}
+.calendar-focus-line {
+	position: absolute;
+	inset-inline: 0;
+	border-block-start: 1px dashed var(--primary);
+	pointer-events: none;
+}
+.calendar-focus-time {
+	position: absolute;
+	z-index: 1;
+	inset-inline: 3px;
+	padding: 2px;
+	border-radius: var(--radius-sm);
+	background: var(--primary);
+	color: var(--text-on-accent);
+	font-size: var(--text-xs);
+	font-variant-numeric: tabular-nums;
+	text-align: center;
+	transform: translateY(-45%);
 }
 .calendar-now-line {
 	position: absolute;

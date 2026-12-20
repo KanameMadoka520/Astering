@@ -10,6 +10,12 @@
 					:datetime="todayIso"
 				>{{ todayLabel }}</time>
 			</template>
+			<template
+				v-if="authStore.authUser"
+				#actions
+			>
+				<NavigationTrigger placement="home" />
+			</template>
 		</PageHeader>
 
 		<Message
@@ -116,6 +122,7 @@ import BaseButton from '@/components/base/BaseButton.vue'
 import Icon from '@/components/misc/Icon'
 import Message from '@/components/misc/Message.vue'
 import PageHeader from '@/components/misc/state/PageHeader.vue'
+import NavigationTrigger from '@/components/navigation/NavigationTrigger.vue'
 import AddTask from '@/components/tasks/AddTask.vue'
 import ImportHint from '@/components/home/ImportHint.vue'
 import WorkspaceTasks from '@/components/home/workspace/WorkspaceTasks.vue'
@@ -275,6 +282,16 @@ const links = computed<WorkspaceLink[]>(() => [
 // spacing must not leak into the task rows and side lists.
 .workspace-layout :deep(li + li) {
 	margin-block-start: 0;
+}
+
+.workspace-header :deep(.page-header__text) {
+	flex-basis: 10rem;
+}
+
+@media (width >= 1024px) {
+	.workspace-header :deep(.page-header__actions) {
+		display: none;
+	}
 }
 
 .workspace-date {

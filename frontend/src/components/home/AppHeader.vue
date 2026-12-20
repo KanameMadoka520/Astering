@@ -93,6 +93,10 @@
 				:class="{'is-in-assistant-drawer': mobileAssistant}"
 			>
 				<TimerBadge />
+				<NavigationTrigger
+					v-if="authStore.authUser && !mobileAssistant"
+					placement="header"
+				/>
 				<OpenQuickActions data-tour="quick-search" />
 				<BaseButton
 					class="trigger-button guide-help"
@@ -222,6 +226,7 @@ import BaseButton from '@/components/base/BaseButton.vue'
 import ColorBubble from '@/components/misc/ColorBubble.vue'
 import MenuButton from '@/components/home/MenuButton.vue'
 import OpenQuickActions from '@/components/misc/OpenQuickActions.vue'
+import NavigationTrigger from '@/components/navigation/NavigationTrigger.vue'
 import UserAvatar from '@/components/misc/UserAvatar.vue'
 import LogoutDialog from '@/components/home/LogoutDialog.vue'
 import AccountSwitcher from '@/components/home/AccountSwitcher.vue'
