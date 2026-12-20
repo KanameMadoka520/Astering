@@ -34,6 +34,7 @@
 			'popover-surface': surface,
 		}"
 		:style="floatingStyle"
+		@beforetoggle="onBeforeToggle"
 		@toggle="onToggle"
 	>
 		<slot
@@ -134,6 +135,13 @@ function hasPopoverApi(el: HTMLElement) {
 }
 
 let popoverShown = false
+
+// Escape hides the native popup before the queued toggle event reaches us.
+// Mirror that non-cancelable close now, so a quick Enter sees a closed
+// trigger. Keep toggle as a fallback and never assume an opening succeeded.
+function onBeforeToggle(event: Event) {
+	if ((event as ToggleEvent).newState === 'closed') onToggle(event)
+}
 
 function onToggle(event: Event) {
 	const newState = (event as ToggleEvent).newState

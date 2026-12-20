@@ -166,6 +166,24 @@ describe('Popup', () => {
 		wrapper.unmount()
 	})
 
+	it('can reopen from the keyboard while the native close toggle event is still queued', async () => {
+		const wrapper = mount(Popup, {...mountOptions, props: {open: true}})
+		try {
+			await flushPromises()
+			const el = wrapper.get('.popup').element as HTMLElement
+			el.dispatchEvent(Object.assign(new Event('beforetoggle'), {newState: 'closed'}))
+			el.removeAttribute(POPOVER_OPEN)
+			// The browser already hid the popup on Escape. A new keyboard
+			// activation can run before the queued toggle task fires.
+			await wrapper.get('.trigger').trigger('keydown', {key: 'Enter'})
+			await wrapper.get('.trigger').trigger('click', {detail: 0})
+			expect(wrapper.emitted('update:open')).toEqual([[false], [true]])
+			expect(wrapper.get('.popup').attributes(POPOVER_OPEN)).toBe('')
+		} finally {
+			wrapper.unmount()
+		}
+	})
+
 	it.each(['Enter', ' '])('reopens on a new %j activation before the light-dismiss timer expires', async key => {
 		vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
 		const wrapper = mount(Popup, {...mountOptions, props: {open: true}})
