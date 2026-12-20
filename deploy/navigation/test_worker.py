@@ -7,6 +7,25 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 
 import worker
+from vocabulary import prepare_tokens
+
+
+class VocabularyTests(unittest.TestCase):
+    source = "<blk> 0\n▁看 1\n▁板 2\n▁word 3\ns 4\n▁， 5\n"
+
+    def test_only_han_word_starts_change(self):
+        self.assertEqual(
+            prepare_tokens(self.source, ["看板"]),
+            "<blk> 0\n看 1\n板 2\n▁word 3\ns 4\n▁， 5\n",
+        )
+
+    def test_invalid_terms_or_changes_to_indices_stop_the_build(self):
+        for words in [[], ["看板", "看板"], ["看"], ["日历"], ["看板:7"]]:
+            with self.assertRaises(ValueError):
+                prepare_tokens(self.source, words)
+        for extra in ("看 6\n", "板子 5\n", "▁的 7\n"):
+            with self.assertRaises(ValueError):
+                prepare_tokens(self.source + extra, ["看板"])
 
 
 def query(pool, slots, models, operation, data=b""):

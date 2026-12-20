@@ -121,7 +121,12 @@ def serve():
         encoder=str(MODELS / "encoder-epoch-99-avg-1.int8.onnx"),
         decoder=str(MODELS / "decoder-epoch-99-avg-1.onnx"),
         joiner=str(MODELS / "joiner-epoch-99-avg-1.int8.onnx"),
-        tokens=str(MODELS / "tokens.txt"),
+        tokens=str(MODELS / "tokens-cjk.txt"),
+        decoding_method="modified_beam_search",
+        max_active_paths=8,
+        hotwords_file=str(Path(__file__).with_name("commands.txt")),
+        hotwords_score=2.5,
+        modeling_unit="cjkchar",
         num_threads=2,
         debug=False,
     )
