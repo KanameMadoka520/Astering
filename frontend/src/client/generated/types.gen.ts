@@ -3961,6 +3961,10 @@ export type NavigationCapabilities = {
      */
     readonly $schema?: string;
     /**
+     * A second site speech model can be explicitly selected.
+     */
+    alternate?: boolean;
+    /**
      * The account has a default text assistant connection.
      */
     assistant?: boolean;
@@ -3969,9 +3973,17 @@ export type NavigationCapabilities = {
      */
     local?: boolean;
     /**
+     * Personal connection or template choices are available.
+     */
+    options?: boolean;
+    /**
      * The account has a default transcription connection.
      */
     personal?: boolean;
+    /**
+     * Site speech supports live PCM and interim text.
+     */
+    streaming?: boolean;
 };
 
 export type NavigationIntent = {
@@ -3984,6 +3996,10 @@ export type NavigationIntent = {
      */
     period?: 'today' | 'tomorrow' | 'dayAfterTomorrow' | 'yesterday' | 'thisWeek' | 'nextWeek' | 'lastWeek' | 'thisMonth' | 'nextMonth' | 'lastMonth';
     /**
+     * One-based position, oldest first, of a previous note, task or project in this command's recent list. Never a resource ID.
+     */
+    reference?: number;
+    /**
      * Optional verbatim name from the command. Not an authenticated resource identifier.
      */
     subject?: string;
@@ -3991,21 +4007,6 @@ export type NavigationIntent = {
      * Optional calendar view.
      */
     view?: 'day' | 'week' | 'month' | 'agenda';
-};
-
-export type NavigationIntentInputBody = {
-    /**
-     * A URL to the JSON Schema for this object.
-     */
-    readonly $schema?: string;
-    /**
-     * Use the site matcher or send this command to the account's default assistant.
-     */
-    method?: 'local' | 'assistant';
-    /**
-     * One command. No page contents or conversation history.
-     */
-    text?: string;
 };
 
 export type NavigationResult = {
@@ -4033,9 +4034,17 @@ export type NavigationSpeechInputBody = {
      */
     readonly $schema?: string;
     /**
-     * Base64 WAV. Mono PCM16 at 16 kHz, between 100 ms and 15 seconds.
+     * Base64 mono PCM16 WAV. 16 kHz or 24 kHz for OpenAI Realtime, 100 ms to 15 seconds.
      */
     audio?: string;
+    /**
+     * Account-owned speech connection for personal recognition only.
+     */
+    connection_id?: string;
+    /**
+     * Explicit site model. Never uses a personal service.
+     */
+    site_engine?: 'balanced' | 'clear';
     /**
      * Site worker or explicitly selected personal transcription connection. Never fails over between providers.
      */
@@ -6505,6 +6514,10 @@ export type SpeechOptions = {
      * Volcengine application ID/app key; the access token is stored in api_key.
      */
     app_id?: string;
+    /**
+     * Optional transcript delay for OpenAI live speech. Omit for provider default.
+     */
+    delay?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
     /**
      * Disabled speech connections cannot be used as the default recognizer.
      */
@@ -9034,6 +9047,90 @@ export type VikunjaInfos = {
     webhooks_enabled?: boolean;
 };
 
+export type VoiceChoice = {
+    /**
+     * Expected connection for this choice. Reject stale profile assignments.
+     */
+    connection_id?: string;
+    /**
+     * Profile ID for intent, connection ID for transcription. Empty for the default assistant.
+     */
+    id?: string;
+    /**
+     * Configured model name.
+     */
+    model?: string;
+    /**
+     * User-provided label. Empty for the default assistant.
+     */
+    name?: string;
+    /**
+     * PCM input sample rate for real-time speech connections.
+     */
+    sample_rate?: number;
+    /**
+     * Connection supports live audio or streaming responses.
+     */
+    streaming?: boolean;
+};
+
+export type VoiceCommand = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Expected resolved profile connection. Cannot override a template.
+     */
+    connection_id?: string;
+    /**
+     * Site matcher or explicitly enabled model. No implicit escalation.
+     */
+    method?: 'local' | 'assistant';
+    /**
+     * Account-owned custom Arona profile. Empty follows the default connection.
+     */
+    profile_id?: string;
+    /**
+     * Optional short-lived context in this voice session. Model mode only.
+     */
+    recent?: Array<VoiceTurn> | null;
+    /**
+     * One command. No document contents.
+     */
+    text?: string;
+};
+
+export type VoiceOptions = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Current usable default transcription ID, if any.
+     */
+    default_speech?: string;
+    /**
+     * Default assistant and usable personal templates.
+     */
+    profiles?: Array<VoiceChoice> | null;
+    /**
+     * Enabled personal speech connections.
+     */
+    speech?: Array<VoiceChoice> | null;
+};
+
+export type VoiceTurn = {
+    /**
+     * The validated destination that opened.
+     */
+    page?: string;
+    /**
+     * Words spoken or typed by the user. No result or page content.
+     */
+    text?: string;
+};
+
 export type WebSearchResult = {
     /**
      * Total elapsed wall time.
@@ -10667,6 +10764,10 @@ export type ModelListWritable = {
 
 export type NavigationCapabilitiesWritable = {
     /**
+     * A second site speech model can be explicitly selected.
+     */
+    alternate?: boolean;
+    /**
      * The account has a default text assistant connection.
      */
     assistant?: boolean;
@@ -10675,20 +10776,17 @@ export type NavigationCapabilitiesWritable = {
      */
     local?: boolean;
     /**
+     * Personal connection or template choices are available.
+     */
+    options?: boolean;
+    /**
      * The account has a default transcription connection.
      */
     personal?: boolean;
-};
-
-export type NavigationIntentInputBodyWritable = {
     /**
-     * Use the site matcher or send this command to the account's default assistant.
+     * Site speech supports live PCM and interim text.
      */
-    method?: 'local' | 'assistant';
-    /**
-     * One command. No page contents or conversation history.
-     */
-    text?: string;
+    streaming?: boolean;
 };
 
 export type NavigationResultWritable = {
@@ -10708,9 +10806,17 @@ export type NavigationResultWritable = {
 
 export type NavigationSpeechInputBodyWritable = {
     /**
-     * Base64 WAV. Mono PCM16 at 16 kHz, between 100 ms and 15 seconds.
+     * Base64 mono PCM16 WAV. 16 kHz or 24 kHz for OpenAI Realtime, 100 ms to 15 seconds.
      */
     audio?: string;
+    /**
+     * Account-owned speech connection for personal recognition only.
+     */
+    connection_id?: string;
+    /**
+     * Explicit site model. Never uses a personal service.
+     */
+    site_engine?: 'balanced' | 'clear';
     /**
      * Site worker or explicitly selected personal transcription connection. Never fails over between providers.
      */
@@ -13088,6 +13194,44 @@ export type VikunjaInfosWritable = {
     webhooks_enabled?: boolean;
 };
 
+export type VoiceCommandWritable = {
+    /**
+     * Expected resolved profile connection. Cannot override a template.
+     */
+    connection_id?: string;
+    /**
+     * Site matcher or explicitly enabled model. No implicit escalation.
+     */
+    method?: 'local' | 'assistant';
+    /**
+     * Account-owned custom Arona profile. Empty follows the default connection.
+     */
+    profile_id?: string;
+    /**
+     * Optional short-lived context in this voice session. Model mode only.
+     */
+    recent?: Array<VoiceTurn> | null;
+    /**
+     * One command. No document contents.
+     */
+    text?: string;
+};
+
+export type VoiceOptionsWritable = {
+    /**
+     * Current usable default transcription ID, if any.
+     */
+    default_speech?: string;
+    /**
+     * Default assistant and usable personal templates.
+     */
+    profiles?: Array<VoiceChoice> | null;
+    /**
+     * Enabled personal speech connections.
+     */
+    speech?: Array<VoiceChoice> | null;
+};
+
 export type WebhookWritable = {
     /**
      * The password for the Basic Auth header. Write-only: never returned in responses.
@@ -14487,7 +14631,7 @@ export type NavigationCapabilitiesResponses = {
 export type NavigationCapabilitiesResponse = NavigationCapabilitiesResponses[keyof NavigationCapabilitiesResponses];
 
 export type NavigationInterpretData = {
-    body: NavigationIntentInputBodyWritable;
+    body: VoiceCommandWritable;
     path?: never;
     query?: never;
     url: '/ai/navigation/intent';
@@ -14510,6 +14654,31 @@ export type NavigationInterpretResponses = {
 };
 
 export type NavigationInterpretResponse = NavigationInterpretResponses[keyof NavigationInterpretResponses];
+
+export type VoiceControlOptionsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/ai/navigation/options';
+};
+
+export type VoiceControlOptionsErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type VoiceControlOptionsError = VoiceControlOptionsErrors[keyof VoiceControlOptionsErrors];
+
+export type VoiceControlOptionsResponses = {
+    /**
+     * OK
+     */
+    200: VoiceOptions;
+};
+
+export type VoiceControlOptionsResponse = VoiceControlOptionsResponses[keyof VoiceControlOptionsResponses];
 
 export type NavigationTranscribeData = {
     body: NavigationSpeechInputBodyWritable;

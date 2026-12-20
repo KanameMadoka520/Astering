@@ -61,6 +61,7 @@ func TestNavigationHumanSessions(t *testing.T) {
 	const root = "/api/v2/ai/navigation"
 	const body = `{"method":"assistant","text":"I need the Physics board"}`
 	for _, identity := range []string{"", share} {
+		assert.Contains(t, []int{401, 403}, humaRequest(t, e, "GET", root+"/options", "", identity, "").Code)
 		for path, request := range map[string]string{
 			"/intent":     body,
 			"/transcribe": `{"source":"local","audio":"YQ=="}`,
@@ -74,6 +75,9 @@ func TestNavigationHumanSessions(t *testing.T) {
 		`{"method":"assistant","text":"go","uid":2}`,
 		`{"method":"assistant","text":"` + strings.Repeat("x", 241) + `"}`,
 		`{"method":"assistant","text":"  "}`,
+		`{"method":"local","text":"hello","profile_id":"custom-fast"}`,
+		`{"method":"local","text":"hello","recent":[{"page":"note","text":"private"}]}`,
+		`{"method":"assistant","text":"hello","recent":[{"page":"https://external.invalid","text":"test"}]}`,
 	} {
 		assert.Contains(t, []int{400, 422}, humaRequest(t, e, "POST", root+"/intent", request, token, "").Code)
 	}
@@ -90,13 +94,26 @@ func TestNavigationHumanSessions(t *testing.T) {
 	provider := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		assert.Equal(t, "/v1/chat/completions", r.URL.Path)
-		assert.Equal(t, "Bearer navigation-fixture-key", r.Header.Get("Authorization"))
 		var payload struct {
 			Tools    json.RawMessage `json:"tools"`
 			Messages []tcyai.Message `json:"messages"`
+			Model    string          `json:"model"`
+			Stream   bool            `json:"stream"`
 		}
 		assert.NoError(t, json.NewDecoder(r.Body).Decode(&payload))
 		assert.Empty(t, payload.Tools)
+		if payload.Model == "fast" {
+			assert.True(t, payload.Stream)
+			assert.Equal(t, "Bearer fast-fixture-key", r.Header.Get("Authorization"))
+			if assert.Len(t, payload.Messages, 2) {
+				assert.JSONEq(t, `{"recent":[{"page":"board","text":"Show Physics board"}],"now":"and the note with that name"}`, payload.Messages[1].Content)
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprint(w, "data: "+`{"choices":[{"delta":{"content":"{\"page\":\"note\","}}]}`+"\n\n")
+			_, _ = fmt.Fprint(w, "data: "+`{"choices":[{"delta":{"content":"\"subject\":\"Physics\"}"},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n\n")
+			return
+		}
+		assert.Equal(t, "Bearer navigation-fixture-key", r.Header.Get("Authorization"))
 		if assert.Len(t, payload.Messages, 2) {
 			assert.Equal(t, "system", payload.Messages[0].Role)
 			assert.Equal(t, "I need the Physics board", payload.Messages[1].Content)
@@ -118,7 +135,10 @@ func TestNavigationHumanSessions(t *testing.T) {
 		http.DefaultTransport = old
 		transport.CloseIdleConnections()
 	})
-	settings := fmt.Sprintf(`{"connections":[{"id":"chat","name":"Chat","base_url":%q,"model":"test-model","kind":"chat","api_key":"navigation-fixture-key","non_streaming":true}],"assistant":"chat","transcription":"","cleanup":""}`, provider.URL+"/v1")
+	settings := fmt.Sprintf(`{"connections":[
+		{"id":"chat","name":"Chat","base_url":%[1]q,"model":"test-model","kind":"chat","api_key":"navigation-fixture-key","non_streaming":true},
+		{"id":"second","name":"Voice","base_url":%[1]q,"model":"fast","kind":"chat","api_key":"fast-fixture-key"}
+	],"assistant":"chat","transcription":"","cleanup":""}`, provider.URL+"/v1")
 	saved := humaRequest(t, e, "POST", "/api/v2/ai/settings", settings, token, "")
 	require.Equal(t, 200, saved.Code, saved.Body.String())
 	for _, identity := range []string{token, other} {
@@ -144,4 +164,48 @@ func TestNavigationHumanSessions(t *testing.T) {
 	require.Equal(t, "board", result.Intent.Page)
 	require.Equal(t, "Physics", result.Intent.Subject)
 	require.NotContains(t, interpreted.Body.String(), "navigation-fixture-key")
+
+	prefs := tcyai.AssistantPreferences{
+		DefaultProfile: "ask",
+		Profiles: []tcyai.AssistantProfile{{
+			ID:   "custom-fast",
+			Name: "Quick",
+			Options: tcyai.AssistantOptions{
+				ConnectionID:   "second",
+				Mode:           "write",
+				AllowDelete:    true,
+				Approval:       "unattended",
+				MaxRounds:      4,
+				MaxOperations:  2,
+				TimeoutSeconds: 10,
+			},
+		}},
+	}
+	prefs, err = tcyai.SavePreferences(testuser1.ID, prefs)
+	require.NoError(t, err)
+	options := humaRequest(t, e, "GET", root+"/options", "", token, "")
+	require.Equal(t, 200, options.Code)
+	require.Equal(t, "no-store", options.Header().Get("Cache-Control"))
+	require.Contains(t, options.Body.String(), "custom-fast")
+	for _, private := range []string{provider.URL, "fixture-key", "unattended", "allow_delete"} {
+		require.NotContains(t, options.Body.String(), private)
+	}
+	require.NotContains(t, humaRequest(t, e, "GET", root+"/options", "", other, "").Body.String(), "custom-fast")
+	const follow = `{"method":"assistant","profile_id":"custom-fast","connection_id":"second","text":"and the note with that name","recent":[{"page":"board","text":"Show Physics board"}]}`
+	require.Equal(t, 503, humaRequest(t, e, "POST", root+"/intent", follow, other, "").Code)
+	got := humaRequest(t, e, "POST", root+"/intent", follow, token, "")
+	require.Equal(t, 200, got.Code, got.Body.String())
+	require.NoError(t, json.Unmarshal(got.Body.Bytes(), &result))
+	require.Equal(t, "note", result.Intent.Page)
+	require.Equal(t, "Physics", result.Intent.Subject)
+	// Reassign the profile. A stale browser must not switch providers.
+	prefs.Profiles[0].Options.ConnectionID = "chat"
+	_, err = tcyai.SavePreferences(testuser1.ID, prefs)
+	require.NoError(t, err)
+	require.Equal(t, 503, humaRequest(t, e, "POST", root+"/intent", follow, token, "").Code)
+	require.Equal(t, int32(2), calls.Load())
+	s, err := tcyai.Load(testuser1.ID)
+	require.NoError(t, err)
+	require.Equal(t, "ask", s.Preferences.DefaultProfile)
+	require.Equal(t, "chat", s.Assistant)
 }

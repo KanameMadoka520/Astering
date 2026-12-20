@@ -41,16 +41,15 @@ type navigationTranscription struct {
 
 type navigationSpeechInput struct {
 	Body struct {
-		Source string `json:"source" enum:"local,personal" doc:"Site worker or explicitly selected personal transcription connection. Never fails over between providers."`
-		Audio  string `json:"audio" minLength:"1" maxLength:"640060" doc:"Base64 WAV. Mono PCM16 at 16 kHz, between 100 ms and 15 seconds."`
+		Source       string `json:"source" enum:"local,personal" doc:"Site worker or explicitly selected personal transcription connection. Never fails over between providers."`
+		ConnectionID string `json:"connection_id,omitempty" maxLength:"80" doc:"Account-owned speech connection for personal recognition only."`
+		SiteEngine   string `json:"site_engine,omitempty" enum:"balanced,clear" doc:"Explicit site model. Never uses a personal service."`
+		Audio        string `json:"audio" minLength:"1" maxLength:"960060" doc:"Base64 mono PCM16 WAV. 16 kHz or 24 kHz for OpenAI Realtime, 100 ms to 15 seconds."`
 	}
 }
 
 type navigationIntentInput struct {
-	Body struct {
-		Method string `json:"method" enum:"local,assistant" doc:"Use the site matcher or send this command to the account's default assistant."`
-		Text   string `json:"text" minLength:"1" maxLength:"240" doc:"One command. No page contents or conversation history."`
-	}
+	Body tcyai.VoiceCommand
 }
 
 func RegisterNavigationRoutes(api huma.API) {
@@ -64,6 +63,14 @@ func RegisterNavigationRoutes(api huma.API) {
 		Description: "Only returns capabilities for the current human session, never credentials, names or endpoints.",
 	}, navigationCapabilities)
 	Register(api, huma.Operation{
+		OperationID: "voice-control-options",
+		Method:      http.MethodGet,
+		Path:        "/ai/navigation/options",
+		Tags:        tags,
+		Summary:     "List personal voice control choices",
+		Description: "Current human session only. Returns model labels and identifiers without credentials, endpoints, tool grants or conversations.",
+	}, navigationOptions)
+	Register(api, huma.Operation{
 		OperationID:     "navigation-transcribe",
 		Method:          http.MethodPost,
 		Path:            "/ai/navigation/transcribe",
@@ -71,7 +78,7 @@ func RegisterNavigationRoutes(api huma.API) {
 		Summary:         "Transcribe a short navigation command",
 		Description:     "Human sessions only. Does not create recordings, notes or conversations. Uses exactly the requested engine.",
 		DefaultStatus:   http.StatusOK,
-		MaxBodyBytes:    644 * 1024,
+		MaxBodyBytes:    964 * 1024,
 		BodyReadTimeout: 30 * time.Second,
 	}, navigationTranscribe)
 	Register(api, huma.Operation{
@@ -82,9 +89,24 @@ func RegisterNavigationRoutes(api huma.API) {
 		Summary:         "Identify a destination in Astering",
 		Description:     "Suggests a page for one human session. Does not read the user's content, run tools, write resources or return a URL.",
 		DefaultStatus:   http.StatusOK,
-		MaxBodyBytes:    4 * 1024,
+		MaxBodyBytes:    10 * 1024,
 		BodyReadTimeout: 10 * time.Second,
 	}, navigationInterpret)
+}
+
+func navigationOptions(ctx context.Context, _ *struct{}) (*navigationResponse[tcyai.VoiceOptions], error) {
+	uid, err := aiUser(ctx)
+	if err != nil {
+		return nil, err
+	}
+	options, err := tcyai.PersonalVoiceOptions(uid)
+	if err != nil {
+		return nil, huma.Error503ServiceUnavailable("navigation_unavailable")
+	}
+	return &navigationResponse[tcyai.VoiceOptions]{
+		CacheControl: "no-store",
+		Body:         options,
+	}, nil
 }
 
 func navigationCapabilities(ctx context.Context, _ *struct{}) (*navigationResponse[tcyai.NavigationCapabilities], error) {
@@ -101,9 +123,10 @@ func navigationCapabilities(ctx context.Context, _ *struct{}) (*navigationRespon
 // Independent of agent runs. A stalled provider cannot occupy every local
 // recognition slot or block another person's chat, recording or automation.
 type navigationWindow struct {
-	start  time.Time
-	calls  int
-	active bool
+	start     time.Time
+	calls     int
+	active    bool
+	listening bool
 }
 
 type navigationCapacity struct {
@@ -117,24 +140,34 @@ type navigationCapacity struct {
 var navigationSlots = navigationCapacity{users: make(map[int64]navigationWindow)}
 
 func (slots *navigationCapacity) acquire(uid int64, local bool, now time.Time) (func(), bool) {
+	return slots.acquireSlot(uid, local, false, now)
+}
+
+// A live local capture may overlap one bounded, read-only model preview.
+// Both count against the same rate limit. Only one local capture per user.
+func (slots *navigationCapacity) acquireSlot(uid int64, local, stream bool, now time.Time) (func(), bool) {
 	slots.Lock()
 	defer slots.Unlock()
 	if !now.Before(slots.nextSweep) {
 		for key, window := range slots.users {
-			if !window.active && now.Sub(window.start) >= time.Minute {
+			if !window.active && !window.listening && now.Sub(window.start) >= time.Minute {
 				delete(slots.users, key)
 			}
 		}
 		slots.nextSweep = now.Add(time.Minute)
 	}
 	window := slots.users[uid]
-	if !window.active && now.Sub(window.start) >= time.Minute {
-		window = navigationWindow{start: now}
+	if now.Sub(window.start) >= time.Minute {
+		window.start, window.calls = now, 0
 	}
-	if window.active || window.calls >= 60 || (local && slots.local >= 4) || (!local && slots.remote >= 12) {
+	if (stream && window.listening) || (!stream && window.active) || window.calls >= 60 || (local && slots.local >= 4) || (!local && slots.remote >= 12) {
 		return nil, false
 	}
-	window.active = true
+	if stream {
+		window.listening = true
+	} else {
+		window.active = true
+	}
 	window.calls++
 	slots.users[uid] = window
 	if local {
@@ -142,17 +175,22 @@ func (slots *navigationCapacity) acquire(uid int64, local bool, now time.Time) (
 	} else {
 		slots.remote++
 	}
-	return func() {
+	return sync.OnceFunc(func() {
 		slots.Lock()
 		defer slots.Unlock()
-		window.active = false
-		slots.users[uid] = window
+		current := slots.users[uid]
+		if stream {
+			current.listening = false
+		} else {
+			current.active = false
+		}
+		slots.users[uid] = current
 		if local {
 			slots.local--
 		} else {
 			slots.remote--
 		}
-	}, true
+	}), true
 }
 
 func runNavigation[T any](ctx context.Context, local bool, run func(context.Context, int64) (T, error)) (*navigationResponse[T], error) {
@@ -199,13 +237,13 @@ func navigationTranscribe(ctx context.Context, in *navigationSpeechInput) (*navi
 		if err != nil {
 			return navigationTranscription{}, tcyai.ErrNavigationAudio
 		}
-		text, err := tcyai.NavigationSpeech(job, uid, in.Body.Source, audio)
+		text, err := tcyai.TranscribeVoiceCommand(job, uid, in.Body.Source, in.Body.ConnectionID, in.Body.SiteEngine, audio)
 		return navigationTranscription{Text: text}, err
 	})
 }
 
 func navigationInterpret(ctx context.Context, in *navigationIntentInput) (*navigationResponse[tcyai.NavigationResult], error) {
 	return runNavigation(ctx, in.Body.Method == "local", func(job context.Context, uid int64) (tcyai.NavigationResult, error) {
-		return tcyai.InterpretNavigation(job, uid, in.Body.Method, in.Body.Text)
+		return tcyai.InterpretVoiceCommand(job, uid, in.Body)
 	})
 }

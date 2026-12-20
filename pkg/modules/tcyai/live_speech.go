@@ -251,6 +251,7 @@ func consumeLiveSpeechTranscript(protocol string, event *liveSpeechEvent, transc
 
 type liveSpeechEvent struct {
 	Type       string            `json:"type"`
+	Delta      string            `json:"delta"`
 	ItemID     string            `json:"item_id"`
 	Text       string            `json:"text"`
 	Stash      string            `json:"stash"`
@@ -327,6 +328,12 @@ func (u *liveSpeechUpload) write(ctx context.Context, c Connection, taskID strin
 			if !ok {
 				u.finishing.Store(true)
 				u.finish = time.AfterFunc(liveSpeechFinishTimeout, func() { _ = u.socket.CloseNow() })
+				if c.EffectiveProtocol() == "openai-realtime" {
+					if u.durationMS() < 100 {
+						return tcylocale.Error("speechLiveFrame")
+					}
+					return liveSpeechWriteError(ctx, wsjson.Write(ctx, u.socket, map[string]string{"type": "input_audio_buffer.commit"}))
+				}
 				if c.EffectiveProtocol() == "dashscope-asr" {
 					return liveSpeechWriteError(ctx, wsjson.Write(ctx, u.socket, dashSpeechCommand(taskID, "finish-task", map[string]any{"input": map[string]any{}})))
 				}

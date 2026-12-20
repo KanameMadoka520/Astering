@@ -39,7 +39,8 @@ var (
 )
 
 const (
-	NavigationMaxAudioBytes = 16000*2*15 + 44
+	NavigationMaxAudioBytes = voiceMaxBytes + 44
+	voicePersonalMaxBytes   = 24000*2*VoiceSeconds + 44
 	navigationMaxReply      = 1024
 )
 
@@ -61,17 +62,41 @@ var navigationProbes singleflight.Group
 // actual worker before offering hands-free recording. Share concurrent probes
 // without sharing account settings or waiting behind a long recognition run.
 func localNavigationAvailable(ctx context.Context) bool {
+	return localWorkerReply(ctx, 'H') == "ready"
+}
+
+func localNavigationCapabilities(ctx context.Context) NavigationCapabilities {
+	switch localWorkerReply(ctx, 'C') {
+	case "live-x2":
+		return NavigationCapabilities{
+			Local:     true,
+			Streaming: true,
+			Alternate: true,
+		}
+	case "live":
+		return NavigationCapabilities{
+			Local:     true,
+			Streaming: true,
+		}
+	default:
+		// During a rolling upgrade the old worker only understands H and S.
+		return NavigationCapabilities{Local: localNavigationAvailable(ctx)}
+	}
+}
+
+func localWorkerReply(ctx context.Context, operation byte) string {
 	path := navigationSocket()
 	if path == "" || ctx.Err() != nil {
-		return false
+		return ""
 	}
-	ready, _, _ := navigationProbes.Do(path, func() (any, error) {
+	reply, _, _ := navigationProbes.Do(path+string(operation), func() (any, error) {
 		probe, cancel := context.WithTimeout(context.WithoutCancel(ctx), 750*time.Millisecond)
 		defer cancel()
-		reply, err := navigationExchange(probe, 'H', nil)
-		return err == nil && string(reply) == "ready", nil
+		data, err := navigationExchange(probe, operation, nil)
+		return string(data), err
 	})
-	return ready == true
+	result, _ := reply.(string)
+	return result
 }
 
 // This is an operator-provided Unix socket, never a request parameter. No
@@ -126,25 +151,45 @@ func navigationExchange(ctx context.Context, operation byte, data []byte) ([]byt
 // NavigationSpeech accepts only a short uncompressed mono WAV. Do not retry
 // the command against another engine: that would change who receives the audio.
 func NavigationSpeech(ctx context.Context, uid int64, source string, audio []byte) (string, error) {
-	if len(audio) > NavigationMaxAudioBytes {
+	return TranscribeVoiceCommand(ctx, uid, source, "", "", audio)
+}
+
+func TranscribeVoiceCommand(ctx context.Context, uid int64, source, connectionID, engine string, audio []byte) (string, error) {
+	if len(audio) > voicePersonalMaxBytes || (source == "local" && len(audio) > NavigationMaxAudioBytes) {
 		return "", ErrNavigationAudio
 	}
 	pcm, rate, err := preparePCMSpeechAudio("command.wav", audio)
-	if err != nil || rate != 16000 || len(pcm) < 3200 || len(pcm)+44 != len(audio) {
+	if err != nil || (rate != VoiceRate && rate != 24000) || len(pcm) < rate/5 ||
+		len(pcm) > rate*2*VoiceSeconds || len(pcm)+44 != len(audio) {
 		return "", ErrNavigationAudio
 	}
 	var text string
 	switch source {
 	case "local":
-		data, err := navigationExchange(ctx, 'S', pcm)
-		if err != nil {
-			return "", err
+		if rate != VoiceRate {
+			return "", ErrNavigationAudio
 		}
-		text = string(data)
+		if connectionID != "" || (engine != "" && !ValidVoiceEngine(engine)) {
+			return "", ErrNavigationCommand
+		}
+		return siteTranscript(ctx, engine, pcm, true)
 	case "personal":
-		connection, err := navigationConnection(uid, "transcription")
+		if engine != "" {
+			return "", ErrNavigationCommand
+		}
+		settings, err := Load(uid)
 		if err != nil {
-			return "", err
+			return "", ErrNavigationUnavailable
+		}
+		if connectionID == "" {
+			connectionID = settings.Transcription
+		}
+		connection, err := settings.Find(connectionID, "transcription")
+		if err != nil {
+			return "", ErrNavigationUnavailable
+		}
+		if (rate == 24000) != (connection.EffectiveProtocol() == "openai-realtime") {
+			return "", ErrNavigationAudio
 		}
 		text, err = Transcribe(ctx, connection, "command.wav", audio)
 		if err != nil {

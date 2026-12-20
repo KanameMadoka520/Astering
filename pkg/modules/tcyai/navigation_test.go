@@ -58,6 +58,38 @@ func TestNavigationIntentSchema(t *testing.T) {
 	require.ErrorIs(t, err, ErrNavigationCommand)
 }
 
+func TestNavigationReferencesAreRelativeAndTyped(t *testing.T) {
+	history := []VoiceTurn{
+		{Page: "note", Text: "Read the second note"},
+		{Page: "board", Text: "Open the project board"},
+		{Page: "task", Text: "View task"},
+		{Page: "drive", Text: "Open my drive"},
+	}
+	parse := func(content string) NavigationIntent {
+		return parseNavigationIntent("go to the earlier one", Message{Content: content}, history...).Intent
+	}
+	for _, response := range []string{
+		`{"page":"note","reference":1}`,
+		`{"page":"versions","reference":2}`,
+		`{"page":"task","reference":3}`,
+	} {
+		require.NotNil(t, parse(response).Reference)
+	}
+	for _, response := range []string{
+		`{"page":"note","reference":0}`,
+		`{"page":"note","reference":5}`,
+		`{"page":"note","reference":3}`,
+		`{"page":"task","reference":1}`,
+		`{"page":"project","reference":4}`,
+		`{"page":"drive","reference":4}`,
+		`{"page":"board","reference":2,"subject":"earlier"}`,
+		`{"page":"note","reference":1,"id":80}`,
+		`{"page":"note","reference":1,"view":"day"}`,
+	} {
+		require.Equal(t, "unknown", parse(response).Page, response)
+	}
+}
+
 func TestNavigationSemanticThresholds(t *testing.T) {
 	unsure := matchLocalNavigation([]byte(`{"page":"drive","alternative":"notes","score":0.83,"margin":0.01}`))
 	require.True(t, unsure.SuggestOnly)

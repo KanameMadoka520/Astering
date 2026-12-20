@@ -30,6 +30,7 @@ import (
 )
 
 type SpeechOptions struct {
+	Delay        string   `json:"delay,omitempty" enum:"minimal,low,medium,high,xhigh" doc:"Optional transcript delay for OpenAI live speech. Omit for provider default."`
 	Provider     string   `json:"provider,omitempty" maxLength:"40" doc:"Speech provider preset; empty preserves a custom or legacy connection."`
 	Language     string   `json:"language,omitempty" maxLength:"35" doc:"Recognition language hint; empty or auto lets the provider detect it."`
 	Prompt       string   `json:"prompt,omitempty" maxLength:"8000" doc:"Optional recognition context, only sent by adapters that support it."`

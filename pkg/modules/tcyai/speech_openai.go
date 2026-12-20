@@ -44,22 +44,7 @@ func transcribeOpenAIRealtime(ctx context.Context, c Connection, filename string
 		return "", err
 	}
 	defer release()
-	if err = wsjson.Write(ctx, conn, map[string]any{
-		"type": "session.update",
-		"session": map[string]any{
-			"type": "transcription",
-			"audio": map[string]any{
-				"input": map[string]any{
-					"format": map[string]any{
-						"type": "audio/pcm",
-						"rate": rate,
-					},
-					"transcription":  openAISpeechTranscription(c),
-					"turn_detection": nil,
-				},
-			},
-		},
-	}); err != nil {
+	if err = wsjson.Write(ctx, conn, openAISpeechSession(c)); err != nil {
 		return "", tcylocale.Error("speechStream")
 	}
 	transcript := openAISpeechTranscript{
@@ -115,12 +100,34 @@ func transcribeOpenAIRealtime(ctx context.Context, c Connection, filename string
 	}
 }
 
+func openAISpeechSession(c Connection) map[string]any {
+	return map[string]any{
+		"type": "session.update",
+		"session": map[string]any{
+			"type": "transcription",
+			"audio": map[string]any{
+				"input": map[string]any{
+					"format": map[string]any{
+						"type": "audio/pcm",
+						"rate": 24000,
+					},
+					"transcription":  openAISpeechTranscription(c),
+					"turn_detection": nil,
+				},
+			},
+		},
+	}
+}
+
 func openAISpeechTranscription(c Connection) map[string]any {
 	transcription := map[string]any{"model": c.Model}
 	if c.Speech != nil {
 		s := c.Speech
-		if s.Prompt != "" {
+		if s.Prompt != "" && c.Model != "gpt-realtime-whisper" {
 			transcription["prompt"] = s.Prompt
+		}
+		if s.Delay != "" && (c.Model == "gpt-live-transcribe" || c.Model == "gpt-realtime-whisper") {
+			transcription["delay"] = s.Delay
 		}
 		if c.Model == "gpt-live-transcribe" {
 			if s.Language != "" && s.Language != "auto" {

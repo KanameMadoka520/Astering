@@ -63,6 +63,66 @@ type shortSpeechStart struct {
 	Action       string `json:"action"`
 	Token        string `json:"token"`
 	ConnectionID string `json:"connection_id"`
+	SiteEngine   string `json:"site_engine,omitempty"`
+}
+
+// Older servers reject "control" before accessing a personal connection.
+// Never silently send site-only audio to the default cloud service.
+func (s shortSpeechStart) valid() bool {
+	if s.Action == "control" {
+		return tcyai.ValidVoiceEngine(s.SiteEngine) && s.ConnectionID == ""
+	}
+	return s.Action == "start" && s.SiteEngine == "" && len(s.ConnectionID) <= 80
+}
+
+type shortSpeechEngine struct {
+	site       string
+	rate       int
+	seconds    int
+	model      string
+	endpoint   string
+	connection tcyai.Connection
+}
+
+func (s shortSpeechStart) engine(uid int64) (shortSpeechEngine, bool) {
+	if s.Action == "control" {
+		return shortSpeechEngine{
+			site:     s.SiteEngine,
+			rate:     tcyai.VoiceRate,
+			seconds:  tcyai.VoiceSeconds,
+			model:    "X-ASR " + s.SiteEngine,
+			endpoint: "local",
+		}, true
+	}
+	settings, err := tcyai.Load(uid)
+	if err != nil {
+		return shortSpeechEngine{}, false
+	}
+	if s.ConnectionID == "" {
+		s.ConnectionID = settings.Transcription
+	}
+	connection, err := settings.Find(s.ConnectionID, "transcription")
+	if err != nil {
+		return shortSpeechEngine{}, false
+	}
+	rate, err := tcyai.ShortSpeechSampleRate(connection)
+	if err != nil {
+		return shortSpeechEngine{}, true
+	}
+	return shortSpeechEngine{
+		connection: connection,
+		rate:       rate,
+		seconds:    shortSpeechMaxSeconds,
+		model:      connection.Model,
+		endpoint:   tcyai.Endpoint(connection),
+	}, true
+}
+
+func (e shortSpeechEngine) run(ctx context.Context, audio <-chan []byte, ready func() error, consume func(tcyai.LiveSpeechDelta) error) error {
+	if e.site != "" {
+		return tcyai.RecognizeVoiceStream(ctx, e.site, audio, ready, consume)
+	}
+	return tcyai.RecognizeShortSpeech(ctx, e.connection, e.rate, audio, ready, consume)
 }
 
 type shortSpeechState struct {
@@ -217,7 +277,7 @@ func LiveAssistantSpeech(c *echo.Context) error {
 	var start shortSpeechStart
 	err = wsjson.Read(authCtx, socket, &start)
 	authCancel()
-	if err != nil || start.Action != "start" || len(start.ConnectionID) > 80 {
+	if err != nil || !start.valid() {
 		fail("invalid_start", "speechOptions")
 		return nil
 	}
@@ -244,36 +304,37 @@ func LiveAssistantSpeech(c *echo.Context) error {
 		return nil
 	}
 	defer finish()
-	settings, err := tcyai.Load(claims.UserID)
-	if err != nil {
+	engine, found := start.engine(claims.UserID)
+	if !found {
 		fail("connection", "speechOptions")
 		return nil
 	}
-	if start.ConnectionID == "" {
-		start.ConnectionID = settings.Transcription
-	}
-	connection, err := settings.Find(start.ConnectionID, "transcription")
-	if err != nil {
-		fail("connection", "speechOptions")
-		return nil
-	}
-	rate, err := tcyai.LiveSpeechSampleRate(connection)
-	if err != nil {
+	if engine.rate == 0 {
 		fail("unsupported", "speechLiveUnsupported")
 		return nil
 	}
+	var releaseStream func()
+	if engine.site != "" {
+		releaseStream, ok = navigationSlots.acquireSlot(claims.UserID, true, true, time.Now())
+		if !ok {
+			fail("navigation_busy", "speechLiveLimit")
+			return nil
+		}
+		defer releaseStream()
+	}
+	rate := engine.rate
 	socket.SetReadLimit(tcyai.MaxLiveSpeechFrameBytes)
 	audio := make(chan []byte, shortSpeechQueueSize)
 	ready := make(chan struct{})
 	state := &shortSpeechState{stopped: make(chan struct{})}
-	go readShortSpeechAudio(runCtx, transportCtx, cancel, socket, audio, ready, state, rate)
+	go readShortSpeechAudio(runCtx, transportCtx, cancel, socket, audio, ready, state, rate, engine.seconds)
 	go watchShortSpeechSession(runCtx, cancel, claims)
-	go limitShortSpeechRecording(runCtx, cancel, ready, state.stopped)
+	go limitShortSpeechRecording(runCtx, cancel, ready, state.stopped, engine.seconds)
 	started := time.Now()
 	requestID := uuid.NewString()
 	transcript := &shortSpeechTranscript{segments: map[string]tcyai.LiveSpeechDelta{}}
 	sink := &shortSpeechDeltaSink{ctx: runCtx, transcript: transcript, started: started, send: send}
-	err = tcyai.RecognizeLiveSpeech(runCtx, connection, rate, audio, func() error {
+	err = engine.run(runCtx, audio, func() error {
 		if err := checkShortSpeechSession(runCtx, claims); err != nil {
 			cancel(auth.ErrUserTokenRejected)
 			return err
@@ -282,9 +343,9 @@ func LiveAssistantSpeech(c *echo.Context) error {
 		if err := send(map[string]any{
 			"type":        "ready",
 			"sample_rate": rate,
-			"model":       connection.Model,
-			"endpoint":    tcyai.Endpoint(connection),
-			"max_seconds": shortSpeechMaxSeconds,
+			"model":       engine.model,
+			"endpoint":    engine.endpoint,
+			"max_seconds": engine.seconds,
 			"request_id":  requestID,
 		}); err != nil {
 			return err
@@ -298,6 +359,10 @@ func LiveAssistantSpeech(c *echo.Context) error {
 		return err
 	})
 	if err != nil {
+		if engine.site != "" && runCtx.Err() == nil {
+			fail("navigation_unavailable", "speechProtocol11")
+			return nil
+		}
 		if runCtx.Err() == nil {
 			provider := tcyai.SpeechProviderErrorDiagnostic(err)
 			_ = send(map[string]string{
@@ -319,6 +384,9 @@ func LiveAssistantSpeech(c *echo.Context) error {
 		return nil
 	}
 	finishMS := time.Since(time.Unix(0, state.stoppedAt.Load())).Milliseconds()
+	if releaseStream != nil {
+		releaseStream()
+	}
 	release()
 	err = send(map[string]any{
 		"type":              "done",
@@ -408,13 +476,14 @@ func watchShortSpeechSession(ctx context.Context, cancel context.CancelCauseFunc
 	}
 }
 
-func limitShortSpeechRecording(ctx context.Context, cancel context.CancelCauseFunc, ready, stopped <-chan struct{}) {
+func limitShortSpeechRecording(ctx context.Context, cancel context.CancelCauseFunc, ready, stopped <-chan struct{}, seconds int) {
 	select {
 	case <-ready:
 	case <-ctx.Done():
 		return
 	}
-	timer := time.NewTimer(shortSpeechMaxSeconds * time.Second)
+	// Allow the last packet to arrive after the client's local stop timer.
+	timer := time.NewTimer(time.Duration(seconds+2) * time.Second)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
@@ -435,7 +504,7 @@ func limitShortSpeechRecording(ctx context.Context, cancel context.CancelCauseFu
 	}
 }
 
-func readShortSpeechAudio(ctx, transportCtx context.Context, cancel context.CancelCauseFunc, socket *websocket.Conn, audio chan<- []byte, ready <-chan struct{}, state *shortSpeechState, rate int) {
+func readShortSpeechAudio(ctx, transportCtx context.Context, cancel context.CancelCauseFunc, socket *websocket.Conn, audio chan<- []byte, ready <-chan struct{}, state *shortSpeechState, rate, seconds int) {
 	closed := false
 	defer func() {
 		if !closed {
@@ -481,7 +550,7 @@ func readShortSpeechAudio(ctx, transportCtx context.Context, cancel context.Canc
 			return
 		}
 		total := state.bytes.Load() + int64(len(frame))
-		if total > shortSpeechMaxBytes || total > int64(rate*2*shortSpeechMaxSeconds) {
+		if total > shortSpeechMaxBytes || total > int64(rate*2*seconds) {
 			cancel(errShortSpeechLimit)
 			return
 		}

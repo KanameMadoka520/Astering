@@ -154,7 +154,6 @@ func SpeechProviders() []SpeechProvider {
 					BaseURL:    "wss://api.openai.com/v1",
 					SampleRate: 24000,
 					Language:   true,
-					Prompt:     true,
 				},
 				{
 					ID:       "gpt-transcribe",

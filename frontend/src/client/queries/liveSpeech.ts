@@ -4,6 +4,7 @@ import {
 	type ClientRequestContext,
 } from '@/client/requestContext'
 import {getToken, isTokenExpired, refreshToken} from '@/helpers/auth'
+import type {SiteEngine} from './navigation'
 
 export type LiveSpeechStats = {
 	elapsed_ms: number,
@@ -34,6 +35,7 @@ const MAX_EVENT_BYTES = 256 * 1024
 export async function openLiveSpeechSocket(options: {
 	context: ClientRequestContext,
 	connectionID: string,
+	siteEngine?: SiteEngine,
 	isCurrent: () => boolean,
 	onEvent: (event: LiveSpeechEvent) => void,
 	onClose: () => void,
@@ -50,9 +52,10 @@ export async function openLiveSpeechSocket(options: {
 			assertClientRequestContext(options.context)
 			if (!options.isCurrent()) return socket.close()
 			socket.send(JSON.stringify({
-				action: 'start',
+				action: options.siteEngine ? 'control' : 'start',
 				token: getToken(),
-				connection_id: options.connectionID,
+				connection_id: options.siteEngine ? undefined : options.connectionID,
+				site_engine: options.siteEngine,
 			}))
 		} catch {
 			socket.close()
