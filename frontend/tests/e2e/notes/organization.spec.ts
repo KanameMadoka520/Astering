@@ -7,16 +7,26 @@ import {
 	expect,
 } from '../../support/fixtures'
 import {updateUserSettings} from '../../support/updateUserSettings'
+import {login} from '../../support/authenticateUser'
+import {UserFactory} from '../../factories/user'
+import type {Settings} from '../../../src/client/generated/types.gen'
+
 const caPath = fileURLToPath(new URL('../../fixtures/arona-provider-ca.pem', import.meta.url))
 const fixtureEnabled = resolve(process.env.SSL_CERT_FILE || '.') === resolve(caPath)
 	&& process.env.ASTERING_OUTGOINGREQUESTS_ALLOWNONROUTABLEIPS === 'true'
-for (const width of [1440, 390]) {
-	test(`note organization continues away from page and applies only after preview at ${width}px`, async ({
+for (const {width, shared} of [
+	{width: 1440, shared: false},
+	{width: 390, shared: false},
+	{width: 390, shared: true},
+]) {
+	test(`note organization continues away from page and applies only after preview at ${width}px${shared ? ' with a shared model' : ''}`, async ({
 		authenticatedPage: page,
 		apiContext,
 		userToken,
+		currentUser,
 	}, info) => {
 		test.skip(!fixtureEnabled, 'Requires isolated loopback provider CA; never calls a real model or paid key.')
+		test.skip(shared && process.env.ASTERING_SUPERADMIN_IDS !== '2', 'Requires only fixture user 2 to be the operator in the isolated Mage API.')
 		test.setTimeout(90_000)
 		await page.setViewportSize({
 			width,
@@ -27,6 +37,7 @@ for (const width of [1440, 390]) {
 		const held = new Promise<void>(done => { release = done })
 		let requests = 0
 		let toolsSupplied = false
+		let expectedKey = true
 		let streaming = true
 		let largestSource = 0
 		const result = '# Organized article\n\nKeep the precise idea. Review the experiment next Tuesday.'
@@ -39,6 +50,7 @@ for (const width of [1440, 390]) {
 			for await (const part of request) input += part.toString()
 			const body = JSON.parse(input)
 			requests++
+			expectedKey &&= request.headers.authorization === 'Bearer public-test-fixture'
 			toolsSupplied ||= Array.isArray(body.tools) && body.tools.length > 0
 			streaming &&= body.stream === true
 			largestSource = Math.max(largestSource, new TextEncoder().encode(body.messages?.at(-1)?.content ?? '').byteLength)
@@ -77,8 +89,20 @@ for (const width of [1440, 390]) {
 		const headers = {Authorization: `Bearer ${userToken}`}
 		let noteID = 0
 		try {
+			let connection = 'organization-fixture'
+			let providerHeaders = headers
+			if (shared) {
+				const [operator] = await UserFactory.create(1, {id: 2, username: 'operator-notes'}, false)
+				const {token} = await login(null, apiContext, operator)
+				providerHeaders = {Authorization: `Bearer ${token}`}
+				const empty = await apiContext.post('/api/v2/ai/settings', {
+					headers,
+					data: {connections: [], assistant: '', transcription: '', cleanup: ''},
+				})
+				expect(empty.ok()).toBe(true)
+			}
 			const saved = await apiContext.post('/api/v2/ai/settings', {
-				headers,
+				headers: providerHeaders,
 				data: {
 					connections: [{
 						id: 'organization-fixture',
@@ -99,6 +123,25 @@ for (const width of [1440, 390]) {
 				},
 			})
 			expect(saved.ok(), await saved.text()).toBe(true)
+			if (shared) {
+				const settings: Settings = await saved.json()
+				const control = settings.share_controls?.[0]
+				expect(control?.connection_id).toBe(connection)
+				const grant = await apiContext.post('/api/v2/ai/connection-shares', {
+					headers: providerHeaders,
+					data: {
+						connection_id: connection, version: control!.version,
+						recipients: [{id: currentUser.id, username: currentUser.username}],
+						days: 1, allow_automations: false,
+					},
+				})
+				expect(grant.status()).toBe(201)
+				const access: Settings = await (await apiContext.get('/api/v2/ai/settings', {headers})).json()
+				expect(access.connections ?? []).toHaveLength(0)
+				expect(access.shared_connections).toHaveLength(1)
+				expect(JSON.stringify(access)).not.toContain('public-test-fixture')
+				connection = access.shared_connections![0].id
+			}
 			const original = 'The precise idea and original source must stay unchanged.\n'.repeat(350)
 			const creation = await apiContext.post('/api/v2/notes', {
 				headers,
@@ -113,7 +156,14 @@ for (const width of [1440, 390]) {
 			await page.goto(`/notes/${noteID}`)
 			const panel = page.locator('.note-organization')
 			await panel.getByRole('button', {name: /Ask Arona to organize/}).click()
-			await panel.getByLabel('Organization model').selectOption('organization-fixture')
+			const model = panel.getByLabel('Organization model')
+			if (shared) {
+				await expect(model.locator(`option[value="${connection}"]`)).toContainText('@operator-notes')
+				await expect(model).toHaveValue('')
+				await expect(panel.getByRole('button', {name: 'Organize into an article', exact: true})).toBeDisabled()
+				expect(requests).toBe(0)
+			}
+			await model.selectOption(connection)
 			await panel.getByRole('button', {
 				name: 'Organize into an article',
 				exact: true,
@@ -125,11 +175,17 @@ for (const width of [1440, 390]) {
 			const readJob = async () => (await apiContext.get(`/api/v2/notes/${noteID}/organization`, {headers})).json()
 			await expect.poll(async () => (await readJob()).job?.status, {timeout: 30_000}).toBe('completed')
 			expect(requests).toBeGreaterThan(2)
+			expect(expectedKey).toBe(true)
 			expect(toolsSupplied).toBe(false)
 			expect(streaming).toBe(true)
 			expect(largestSource).toBeLessThanOrEqual(5880)
 			const unchanged = await (await apiContext.get(`/api/v2/notes/${noteID}`, {headers})).json()
 			expect(unchanged.content).toBe(original)
+			if (shared) {
+				const denied = await apiContext.get(`/api/v2/notes/${noteID}`, {headers: providerHeaders})
+				expect([403, 404]).toContain(denied.status())
+				expect(await denied.text()).not.toContain('The precise idea')
+			}
 			await page.goto(`/notes/${noteID}`)
 			await panel.getByRole('button', {name: /Ask Arona to organize/}).click()
 			await expect(panel.locator('.note-organization__preview')).toContainText('Keep the precise idea.')
