@@ -13,10 +13,11 @@ Astering: personal projects, records and native AI assistance, based on Vikunja.
 
 ## 本分支的长期约定
 
+- [AI 与语音连接共享](docs/ai-connection-sharing.md)仅允许超级管理员向明确选中的真人账户授权本人已保存并启用的单条连接。密钥只保留在原账户，接收人只持有独立引用，定时自动化默认无权使用。发送前复核双方账户、授权与目的地，处理撤销和到期，禁止自动选中、转授、静默换模型或继承分享人的项目、模板和 MCP 权限。
 - 语音控制只查找和打开当前登录人有权访问的站内页面。保留文字与键盘听写，站内识别严禁悄悄切到外部服务。模型理解和两项设备朗读分别授权，默认关闭。只复用所选模板的模型，严禁继承写入、联网或 MCP 权限。字幕和提前分类不能触发跳转。仅最终指令发起的路由允许延续同一次收音，手动切页、后台、关闭及换号后释放麦克风并丢弃迟到结果。添加目的地和自测方法见[语音控制](docs/voice-navigation.md)。
 - 浅色视觉采用紧凑层次、小面积星蓝与浅青纹理。新样式通过 `has-daylight` 显式启用，保持看板原有展示、交互和打开的任务弹窗，保护自定义背景、暗色、星辰主题、打印和减少动态效果偏好。参见[全站设计](docs/whole-site-design.md)。
 
-- 产品名称为 **Astering**，自有版本使用 `aster` 序列（当前服务端 `v2.7.1-aster.78`、Android `2.7.1-aster.78`），源码仓库为 `KanameMadoka520/Astering`。开篇保留“基于 Vikunja 改造而来”及真实上游版权；历史产物与配置兼容规则见[品牌迁移](docs/brand-migration.md)，不因更名重置数据或凭据。
+- 产品名称为 **Astering**，自有版本使用 `aster` 序列（当前服务端 `v2.7.1-aster.79`、Android `2.7.1-aster.78`），源码仓库为 `KanameMadoka520/Astering`。开篇保留“基于 Vikunja 改造而来”及真实上游版权；历史产物与配置兼容规则见[品牌迁移](docs/brand-migration.md)，不因更名重置数据或凭据。
 - 品牌名称下的副标题为 **Aster的AI集成工业系统**；英文为 **Aster’s AI-integrated industrial system**。维护共用 `Logo.vue` 与 `brand.subtitle`，保留登录、页头和手机导航的适配。
 - 品牌图形采用斜切 A 与一颗小四芒星，配色为炭黑、星蓝／浅青与白灰，深底 A 使用浅青、安装底板使用浅蓝，小星依明暗表面区分；避开紫荆花式五瓣旋转构造。明暗版本、小图标、制作来源和离线生成规则见[品牌素材](docs/brand-identity.md)。
 - 提交使用中文 Conventional Commits，例如 `fix(cache): 修复私人图片重验证`；作者为 `KanameMadoka520 <90090108+KanameMadoka520@users.noreply.github.com>`，不添加 `Co-Authored-By`。详见 [Git 约定](.agents/docs/git-workflow.md)。

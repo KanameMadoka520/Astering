@@ -13,7 +13,7 @@
 
 我们赋予 **Astering**「像星星闪烁、使之星光熠熠」的意象：一次行动、一段研究、一条值得记住的原则，逐渐连接成自己的星群。**Aster的AI集成工业系统**（Aster’s AI-integrated industrial system）是项目的副标题；工具与积累服务于更自由的创造。
 
-- 服务端版本：`v2.7.1-aster.78`；Android 客户端：`2.7.1-aster.78`
+- 服务端版本：`v2.7.1-aster.79`；Android 客户端：`2.7.1-aster.78`
 - 源码与问题反馈：[KanameMadoka520/Astering](https://github.com/KanameMadoka520/Astering)
 - 本机编译的发布产物：[GitHub Releases](https://github.com/KanameMadoka520/Astering/releases)
 - [品牌与升级兼容](docs/brand-migration.md) · [品牌素材](docs/brand-identity.md) · [详细功能与演进记录](docs/product-reference.md)
@@ -84,6 +84,8 @@ Astering 把不同用途保留在各自合适的空间里，关联真实任务�
 
 同一浏览器或 APK 可记住最多五个已登录账号，在账户菜单选择「切换账号」添加、切换、移除或全部退出；不保存密码，跨标签页同步身份，切号释放原麦克风和私人界面，原账号的服务端助手工作不受影响。记住账号仅适合本人可信设备，详见[设备账号切换](docs/account-switching.md)。
 
+超级管理员可在 **设置 → AI 与语音 → 共享管理** 选择一条已保存的模型或语音连接，按人授权、设置有效期或撤销。接收人在「共享给我」里选用，无需填写密钥。每个人可分别选择阿罗娜、语音识别和转录整理的默认连接。定时自动化需单独授权。详见[共享连接与费用说明](docs/ai-connection-sharing.md)。
+
 个人模型设置、阿罗娜会话、MCP 连接和个人网盘按账户隔离。项目通过显式的用户或团队共享协作，阿罗娜还受本轮工具模块、读写方式、资源权限与审核约束；实例管理员身份不会让她读取或修改未共享项目。这里是同一实例内的多账户协作，并非独立数据库的组织租户，详见[账户隔离与用量](docs/multi-user-isolation.md)。
 
 被单独授予用量权限的真人账户，可在 **设置 → 站点 → 站点用量** 查看账户状态、角色标记、项目／任务数量与归属存储。该只读能力不授予正文、会话或密钥访问权，也不修改上游许可管理功能。弱网加载浮层显示资源类别、等待阶段和耗时；SDK 文件传输在可测量时提供已收字节、接收速度及可信进度，详见[加载活动](docs/network-activity.md)。
@@ -106,15 +108,15 @@ Astering 把不同用途保留在各自合适的空间里，关联真实任务�
 git clone https://github.com/KanameMadoka520/Astering.git
 cd Astering
 docker build -f Dockerfile.aster \
-  --build-arg RELEASE_VERSION=v2.7.1-aster.78 \
+  --build-arg RELEASE_VERSION=v2.7.1-aster.79 \
   --build-arg SOURCE_COMMIT="$(git rev-parse HEAD)" \
-  -t astering:v2.7.1-aster.78 .
+  -t astering:v2.7.1-aster.79 .
 ```
 
 或下载对应 Release，先检查 `sha256sum -c SHA256SUMS`，再导入镜像包：
 
 ```sh
-docker load -i astering-v2.7.1-aster.78.docker.tar.gz
+docker load -i astering-v2.7.1-aster.79.docker.tar.gz
 ```
 
 以下是**新安装**的最小 SQLite 示例；生产也可配置 PostgreSQL。现有部署不要用新建的空目录替换原数据卷。
@@ -130,7 +132,7 @@ docker run -d --name Astering --restart unless-stopped \
   -e ASTERING_SERVICE_SECRET=替换为随机且持久保存的长密钥 \
   -e ASTERING_SERVICE_ENABLEREGISTRATION=false \
   -e ASTERING_SERVICE_TIMEZONE=Asia/Shanghai \
-  astering:v2.7.1-aster.78
+  astering:v2.7.1-aster.79
 ```
 
 在反向代理提供 HTTPS，将 `PUBLICURL` 改为自己的实际域名。创建首个账户前可查看 CLI 参数：
