@@ -50,14 +50,19 @@ func ActiveHuman(ctx context.Context, uid int64) (bool, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	s := db.NewReadSession()
-	defer s.Close()
-	db.SetSessionContext(ctx, s)
-	identity := struct {
-		ID         int64
-		Status     user.Status
-		BotOwnerID int64
-	}{}
-	found, err := s.Table("users").Select("id, status, bot_owner_id").Where("id = ?", uid).Get(&identity)
-	return found && identity.Status == user.StatusActive && identity.BotOwnerID == 0, err
+	var active bool
+	err := db.RetrySQLiteRead(ctx, func() error {
+		s := db.NewReadSession()
+		defer s.Close()
+		db.SetSessionContext(ctx, s)
+		identity := struct {
+			ID         int64
+			Status     user.Status
+			BotOwnerID int64
+		}{}
+		found, err := s.Table("users").Select("id, status, bot_owner_id").Where("id = ?", uid).Get(&identity)
+		active = err == nil && found && identity.Status == user.StatusActive && identity.BotOwnerID == 0
+		return err
+	})
+	return active && err == nil, err
 }

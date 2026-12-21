@@ -52,6 +52,7 @@ func TestTCYAIConversations(t *testing.T) {
 	config.OutgoingRequestsAllowNonRoutableIPs.Set(true)
 	t.Cleanup(func() { config.FilesBasePath.Set(oldPath); config.OutgoingRequestsAllowNonRoutableIPs.Set(oldAllow) })
 	var calls atomic.Int64
+	releaseSlow := make(chan struct{})
 	compactRelease := make(chan struct{})
 	var compactStarted atomic.Bool
 	write := func(w http.ResponseWriter, text string) { _, err := io.WriteString(w, text); assert.NoError(t, err) }
@@ -65,7 +66,10 @@ func TestTCYAIConversations(t *testing.T) {
 			return
 		}
 		if len(body.Messages) > 0 && body.Messages[len(body.Messages)-1].Content == "slow" {
-			<-r.Context().Done()
+			select {
+			case <-r.Context().Done():
+			case <-releaseSlow:
+			}
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -87,6 +91,7 @@ func TestTCYAIConversations(t *testing.T) {
 		write(w, fmt.Sprintf(`data: {"model":"actual-fixture","choices":[{"index":0,"delta":{"content":%q},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":20}}`, text)+"\n\n")
 	}))
 	defer provider.Close()
+	defer close(releaseSlow) // A failed /stop assertion must not block test server shutdown.
 	pool := x509.NewCertPool()
 	pool.AddCert(provider.Certificate())
 	original := http.DefaultTransport
@@ -216,7 +221,8 @@ func TestTCYAIConversations(t *testing.T) {
 	}
 	require.Equal(t, 201, message("slow", uuid.NewString()).Code)
 	assert.Equal(t, 409, message("busy", uuid.NewString()).Code)
-	assert.Equal(t, 201, humaRequest(t, e, "POST", path+"/stop", "", token, "").Code)
+	stopped := humaRequest(t, e, "POST", path+"/stop", "", token, "")
+	assert.Equal(t, 201, stopped.Code, stopped.Body.String())
 	conversation = wait()
 	assert.Equal(t, "stopped", conversation.Turns[len(conversation.Turns)-1].Status)
 	prompt := humaRequest(t, e, "GET", "/api/v2/ai/prompt?mode=read", "", token, "")

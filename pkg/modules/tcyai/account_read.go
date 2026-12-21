@@ -18,13 +18,10 @@ package tcyai
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/KanameMadoka520/Astering/pkg/db"
 	"github.com/KanameMadoka520/Astering/pkg/user"
-	"github.com/mattn/go-sqlite3"
-	"xorm.io/xorm/schemas"
 )
 
 // readBackgroundCurrentAccount is the bounded lifecycle boundary shared by
@@ -44,23 +41,17 @@ func readBackgroundCurrentAccount(uid int64) (*user.User, bool, error) {
 // authorization/other database errors are never retried or treated as deletion.
 // Callers provide one total deadline, including all attempts and backoff.
 func readCurrentAccount(ctx context.Context, uid int64) (*user.User, bool, error) {
-	for {
-		if err := ctx.Err(); err != nil {
-			return nil, false, err
-		}
-		identity, exists, err := readCurrentAccountAttempt(ctx, uid)
-		var contention sqlite3.Error
-		if err == nil || db.Type() != schemas.SQLITE || !errors.As(err, &contention) || (contention.Code != sqlite3.ErrBusy && contention.Code != sqlite3.ErrLocked) {
-			return identity, exists, err
-		}
-		timer := time.NewTimer(10 * time.Millisecond)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return nil, false, ctx.Err()
-		case <-timer.C:
-		}
+	var identity *user.User
+	var exists bool
+	err := db.RetrySQLiteRead(ctx, func() error {
+		var readErr error
+		identity, exists, readErr = readCurrentAccountAttempt(ctx, uid)
+		return readErr
+	})
+	if err != nil {
+		return nil, false, err
 	}
+	return identity, exists, nil
 }
 
 func readCurrentAccountAttempt(ctx context.Context, uid int64) (*user.User, bool, error) {
