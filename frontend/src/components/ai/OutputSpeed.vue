@@ -24,7 +24,7 @@ const rate = computed(() => speed.value.rate == null ? t('outputSpeed.unavailabl
 			:title="`${label}: ${rate}`"
 			:aria-label="`${label}: ${rate}`"
 		>
-			<span class="speed-label">{{ label }}:</span>
+			<span class="speed-label">{{ label }}: </span>
 			<strong v-if="speed.rate != null">{{ rate }}</strong>
 			<span v-else>{{ rate }}</span>
 		</summary>
