@@ -38,6 +38,7 @@ import (
 	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"xorm.io/xorm/schemas"
 )
 
 func automationHTTPFixture(t *testing.T) (*echo.Echo, map[int64]string) {
@@ -172,6 +173,51 @@ func TestAutomationHTTPCRUDRunPaginationAndOwnership(t *testing.T) {
 	require.Equal(t, http.StatusNoContent, deleted.Code, deleted.Body.String())
 	require.Equal(t, http.StatusNotFound, automationHTTPRequest(t, e, tokens[1], http.MethodGet, "/ai/automations/"+created.ID, nil, nil).Code)
 }
+func TestAutomationSessionChecksDuringSQLiteAccountWrite(t *testing.T) {
+	_, tokens := automationHTTPFixture(t)
+	if db.Type() != schemas.SQLITE {
+		t.Skip("Shared-cache table contention applies to SQLite only")
+	}
+	claims, err := auth.ParseUserToken(tokens[1])
+	require.NoError(t, err)
+	require.NoError(t, auth.CheckUserTokenSessionContext(t.Context(), claims))
+
+	// A reminder can be persisting a notification when the client rechecks
+	// its receipt. A write lock must neither revoke a valid session nor let
+	// a pending account suspension be bypassed with a stale identity.
+	writer := db.NewSession()
+	defer writer.Close()
+	_, err = writer.ID(claims.UserID).Cols("status").Update(&user.User{Status: user.StatusDisabled})
+	require.NoError(t, err)
+	short, cancel := context.WithTimeout(t.Context(), 80*time.Millisecond)
+	defer cancel()
+	require.ErrorIs(t, auth.CheckUserTokenSessionContext(short, claims), context.DeadlineExceeded)
+	expiring := *claims
+	expiring.ExpiresAt = time.Now().Add(20 * time.Millisecond)
+	require.ErrorIs(t, auth.CheckUserTokenSessionContext(t.Context(), &expiring), auth.ErrUserTokenRejected)
+	require.NoError(t, writer.Rollback())
+	require.NoError(t, auth.CheckUserTokenSessionContext(t.Context(), claims))
+
+	suspend := db.NewSession()
+	defer suspend.Close()
+	_, err = suspend.ID(claims.UserID).Cols("status").Update(&user.User{Status: user.StatusDisabled})
+	require.NoError(t, err)
+	checked := make(chan error, 1)
+	go func() { checked <- auth.CheckUserTokenSessionContext(t.Context(), claims) }()
+	select {
+	case err := <-checked:
+		t.Fatalf("session check ended before the status change committed: %v", err)
+	case <-time.After(30 * time.Millisecond):
+	}
+	require.NoError(t, suspend.Commit())
+	select {
+	case err := <-checked:
+		require.ErrorIs(t, err, auth.ErrUserTokenRejected)
+	case <-time.After(3 * time.Second):
+		t.Fatal("session check did not resume after the writer released its lock")
+	}
+}
+
 func TestAutomationHTTPRejectsToolAndAPITokenAuthorization(t *testing.T) {
 	e, tokens := automationHTTPFixture(t)
 	for _, headers := range []map[string]string{

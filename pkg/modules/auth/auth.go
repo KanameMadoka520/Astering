@@ -40,6 +40,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v5"
 	"xorm.io/xorm"
+	"xorm.io/xorm/schemas"
 )
 
 // All valid auth types; AuthTypeUser lives in pkg/user since
@@ -383,6 +384,23 @@ func CheckUserTokenSessionContext(ctx context.Context, claims *UserTokenClaims) 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if db.Type() != schemas.SQLITE {
+		return checkCurrentSession(ctx, claims)
+	}
+	// A receipt read can overlap the notification writer. Only retry
+	// transient SQLite locks, within the caller's deadline or two seconds.
+	// Always read both rows again: a user or session may have been revoked.
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	return db.RetrySQLiteRead(ctx, func() error {
+		if !claims.ExpiresAt.IsZero() && !time.Now().Before(claims.ExpiresAt) {
+			return fmt.Errorf("%w: %w", ErrUserTokenRejected, jwt.ErrTokenExpired)
+		}
+		return checkCurrentSession(ctx, claims)
+	})
+}
+
+func checkCurrentSession(ctx context.Context, claims *UserTokenClaims) error {
 	s := db.NewReadSession()
 	db.SetSessionContext(ctx, s)
 	defer s.Close()
