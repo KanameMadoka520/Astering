@@ -76,6 +76,12 @@ const status = computed(() => {
 	return prompt.value ? t('voiceNav.prompt.' + prompt.value) : t('voiceNav.ask')
 })
 const offerPersonal = computed(() => supported && !loading.value && !local.value && personal.value && source.value === 'local')
+const serviceHint = computed(() => {
+	const model = personalModel.value
+	if (!model && speech.hasOptions.value) return t('voiceNav.chooseSpeech')
+	const owner = model?.shared_by ? ' · ' + t('aiSharing.by', {username: model.shared_by}) : ''
+	return t('voiceNav.personalSummary') + (model ? ' · ' + model.model : '') + owner
+})
 const issue = computed(() => problem.value ?? (condensed.value && speechError.value === 'silent'
 	? undefined : speechError.value))
 const prompt = computed(() => selection.value?.prompt)
@@ -103,9 +109,9 @@ const note = computed(() => {
 	if (!supported) return t('voiceNav.errors.unsupported')
 	if (loading.value && !enabled.value) return t('voiceNav.loadingEngines')
 	if (failed.value) return t('voiceNav.checkFailed')
-	if (offerPersonal.value) return t('voiceNav.personalSummary')
+	if (offerPersonal.value) return serviceHint.value
 	if (!enabled.value) return t('voiceNav.hintText')
-	if (source.value === 'personal') return t('voiceNav.personalSummary') + (personalModel.value ? ' · ' + personalModel.value.model : '')
+	if (source.value === 'personal') return serviceHint.value
 	return t('voiceNav.hints.' + mode.value)
 })
 const promptHint = computed(() => {
@@ -334,7 +340,7 @@ onMounted(() => {
 			data-navigation-personal
 			@click="startPersonal"
 		>
-			{{ t('voiceNav.startPersonal') }}
+			{{ t(speech.hasOptions.value && !personalModel ? 'voiceNav.chooseSpeech' : 'voiceNav.startPersonal') }}
 		</BaseButton>
 		<p
 			v-if="condensed && promptHint"

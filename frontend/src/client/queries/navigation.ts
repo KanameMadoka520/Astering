@@ -17,6 +17,8 @@ import {
 	assertClientRequestContext,
 	captureClientRequestContext,
 } from '@/client/requestContext'
+import {contextFetch} from '@/client/requestContextFetch'
+import {nextShareRefresh} from './aiConnectionEvents'
 
 export type {
 	NavigationCapabilities,
@@ -36,7 +38,7 @@ export function voiceOptionsQuery() {
 		queryKey: ['navigation', 'options'] as const,
 		queryFn: async ({signal}): Promise<VoiceOptions> => {
 			const owner = captureClientRequestContext()
-			const {data} = await voiceControlOptions({signal})
+			const {data} = await voiceControlOptions({signal, fetch: contextFetch(owner)})
 			signal.throwIfAborted()
 			assertClientRequestContext(owner)
 			return data
@@ -44,6 +46,10 @@ export function voiceOptionsQuery() {
 		meta: {handlesError: true},
 		staleTime: 0,
 		gcTime: 0,
+		refetchInterval: ({state: {data}}) => nextShareRefresh([
+			...(data?.speech ?? []),
+			...(data?.profiles ?? []),
+		]),
 		retry: false,
 	})
 }
@@ -54,7 +60,7 @@ export function navigationCapabilitiesQuery() {
 		gcTime: 0,
 		queryFn: async ({signal}): Promise<NavigationCapabilities> => {
 			const owner = captureClientRequestContext()
-			const {data} = await navigationCapabilities({signal})
+			const {data} = await navigationCapabilities({signal, fetch: contextFetch(owner)})
 			signal.throwIfAborted()
 			assertClientRequestContext(owner)
 			return data
@@ -76,6 +82,7 @@ export async function transcribeCommand(
 	const owner = captureClientRequestContext()
 	signal.throwIfAborted()
 	const {data} = await navigationTranscribe({
+		fetch: contextFetch(owner),
 		body: {
 			source,
 			audio,
@@ -97,6 +104,7 @@ export async function interpretCommand(
 	const owner = captureClientRequestContext()
 	signal.throwIfAborted()
 	const {data} = await navigationInterpret({
+		fetch: contextFetch(owner),
 		body: {
 			method,
 			text,

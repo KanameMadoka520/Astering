@@ -3,12 +3,17 @@ import {
 	tcyAiModels, tcyAiSettings, tcyAiSaveSettings, tcyAiTest, tcyAiRun, tcyAiTranscribe, tcyAiCleanup,
 	tcyAiSpeechProviders,
 	type Connection,
+	type SharedConnection,
+	type ShareControl,
 	type SpeechProvider as Provider,
 	type SpeechModel as ProviderModel,
 	type TcyAiSettingsResponse, type ModelCapabilities, type TcyAiModelsData, type TcyAiSaveSettingsData, type TcyAiTestData, type TcyAiRunData, type TcyAiTranscribeData,
 } from '@/client/generated'
 import {contextMutationOptions} from './contextMutation'
 import {useSecretMutation} from './secretMutation'
+import {aiSettingsKey, nextShareRefresh, refreshConnectionChoices} from './aiConnectionEvents'
+import {contextFetch} from '@/client/requestContextFetch'
+import {assertClientRequestContext, captureClientRequestContext} from '@/client/requestContext'
 import {agentReceipt, planAgentRefresh, useAgentRefresh, type AgentReceipt} from './tcyConversations'
 
 export type AIProtocol = NonNullable<Connection['protocol']>
@@ -39,14 +44,22 @@ export type AIConnection = {
 	api_key: string,
 	has_key: boolean,
 }
-export type AISettings = {persona?: 'arona' | 'none', connections: AIConnection[], assistant: string, transcription: string, cleanup: string}
+export type AISettings = {
+	persona?: 'arona' | 'none',
+	connections: AIConnection[],
+	shared_connections?: SharedConnection[],
+	share_controls?: ShareControl[],
+	assistant: string,
+	transcription: string,
+	cleanup: string,
+}
 export type AIRunResult = {reply: string, actions: {tool: string, arguments: string, result: string, success: boolean}[]}
-
-const settingsKey = ['tcymc-ai', 'settings'] as const
 
 export function normalizeAISettings(s: TcyAiSettingsResponse): AISettings {
 	return {
 		persona: s.persona || 'arona',
+		shared_connections: s.shared_connections ?? [],
+		share_controls: s.share_controls ?? [],
 		connections: (s.connections ?? []).map(c => ({
 			speech: c.speech ? {...c.speech, hotwords: [...(c.speech.hotwords ?? [])]} : undefined,
 			web_search_protocol: c.web_search_protocol || '',
@@ -134,11 +147,22 @@ export function normalizeSpeechProviders(providers: Provider[]): SpeechProvider[
 
 export function aiSettingsQuery() {
 	return queryOptions({
-		queryKey: settingsKey,
+		queryKey: aiSettingsKey,
 		queryFn: async ({signal}): Promise<AISettings> => {
-			const s = (await tcyAiSettings({signal})).data
+			const context = captureClientRequestContext()
+			const s = (await tcyAiSettings({
+				signal,
+				fetch: contextFetch(context),
+			})).data
+			signal.throwIfAborted()
+			assertClientRequestContext(context)
 			return normalizeAISettings(s)
 		},
+		refetchOnWindowFocus: 'always',
+		refetchInterval: ({state: {data}}) => nextShareRefresh([
+			...(data?.shared_connections ?? []),
+			...(data?.share_controls ?? []),
+		]),
 		// The settings page and the assistant each show their own error with a retry.
 		meta: {handlesError: true},
 	})
@@ -147,13 +171,17 @@ export function aiSettingsQuery() {
 export function useSaveAISettings() {
 	const client = useQueryClient()
 	return useSecretMutation(contextMutationOptions({
-		mutationFn: async (body: TcyAiSaveSettingsData['body']) => {
-			await client.cancelQueries({queryKey: settingsKey})
-			return normalizeAISettings((await tcyAiSaveSettings({body})).data)
+		mutationFn: async (body: TcyAiSaveSettingsData['body'], {request}) => {
+			await client.cancelQueries({queryKey: aiSettingsKey})
+			assertClientRequestContext(request)
+			return normalizeAISettings((await tcyAiSaveSettings({
+				body,
+				fetch: contextFetch(request),
+			})).data)
 		},
 		onSuccess: data => {
-			client.setQueryData(settingsKey, data)
-			void client.invalidateQueries({queryKey: ['notes', 'live-connections']})
+			client.setQueryData(aiSettingsKey, data)
+			void refreshConnectionChoices(client, false)
 		},
 		// The form reports each save on the card or section it saved, so a toast would say it twice.
 		toastError: () => false,
@@ -162,15 +190,15 @@ export function useSaveAISettings() {
 
 export function useTestAIConnection() {
 	return useSecretMutation(contextMutationOptions({
-		mutationFn: async (body: TcyAiTestData['body']) => (await tcyAiTest({body})).data,
+		mutationFn: async (body: TcyAiTestData['body'], {request}) => (await tcyAiTest({body, fetch: contextFetch(request)})).data,
 	}))
 }
 
 export function useRunAI() {
 	const refresh = useAgentRefresh()
 	return useMutation(contextMutationOptions({
-		mutationFn: async (body: TcyAiRunData['body']): Promise<AIRunResult> => {
-			const r = (await tcyAiRun({body})).data
+		mutationFn: async (body: TcyAiRunData['body'], {request}): Promise<AIRunResult> => {
+			const r = (await tcyAiRun({body, fetch: contextFetch(request)})).data
 			return {reply: r.reply ?? '', actions: (r.actions ?? []).map(a => ({tool: a.tool ?? '', arguments: a.arguments ?? '', result: a.result ?? '', success: a.success ?? false}))}
 		},
 		// Only the run's own successful write receipts refresh caches.
@@ -187,20 +215,21 @@ export function useRunAI() {
 export function useTranscribeAI() {
 	return useSecretMutation(contextMutationOptions({
 		toastError: () => false,
-		mutationFn: async ({signal, ...body}: TcyAiTranscribeData['body'] & {signal?: AbortSignal}) =>
-			(await tcyAiTranscribe({body, signal})).data,
+		mutationFn: async ({signal, ...body}: TcyAiTranscribeData['body'] & {signal?: AbortSignal}, {request}) =>
+			(await tcyAiTranscribe({body, signal, fetch: contextFetch(request)})).data,
 	}))
 }
 
 export function useCleanupAI() {
-	return useMutation(contextMutationOptions({
+	return useSecretMutation(contextMutationOptions({
 		toastError: () => false,
-		mutationFn: async ({text, signal}: {text: string, signal?: AbortSignal}) => (await tcyAiCleanup({body: {text}, signal})).data,
+		mutationFn: async ({signal, ...body}: {text: string, expected_id?: string, signal?: AbortSignal}, {request}) =>
+			(await tcyAiCleanup({body, signal, fetch: contextFetch(request)})).data,
 	}))
 }
 
 export function useFetchAIModels() {
 	return useSecretMutation(contextMutationOptions({
-		mutationFn: async (body: TcyAiModelsData['body']) => (await tcyAiModels({body})).data,
+		mutationFn: async (body: TcyAiModelsData['body'], {request}) => (await tcyAiModels({body, fetch: contextFetch(request)})).data,
 	}))
 }

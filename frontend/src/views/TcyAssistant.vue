@@ -16,6 +16,7 @@ import {useDraftSpeechCleanup} from '@/composables/useDraftSpeechCleanup'
 import type {SpeechTelemetry} from '@/helpers/speechTelemetry'
 import {useConversationEvents} from '@/client/queries/conversationEvents'
 import {aiSettingsQuery, useCleanupAI, useTranscribeAI} from '@/client/queries/tcyAi'
+import {connectionChoices, connectionLabel, sharedReference} from '@/helpers/aiConnections'
 import SpeechInputControl from '@/components/ai/SpeechInputControl.vue'
 import SpeechFeedback from '@/components/ai/SpeechFeedback.vue'
 import SpeechPreview from '@/components/ai/SpeechPreview.vue'
@@ -261,15 +262,21 @@ function sidebarKeydown(event: KeyboardEvent) {
 }
 const connectionID = ref('')
 const searchMode = ref<'auto' | 'off' | 'required'>('auto')
-const canSearch = computed(() => Boolean(settings.data.value?.connections.find(c => c.id === selectedConnection.value)?.web_search_protocol))
+const available = computed(() => connectionChoices(settings.data.value))
+const canSearch = computed(() => Boolean(available.value.find(c => c.id === selectedConnection.value)?.web_search_protocol))
 // Without a search-capable model only a leftover "required" choice needs the control, so it can be undone.
 const showSearchSwitch = computed(() => canSearch.value || searchMode.value === 'required')
-const chatModels = computed(() => settings.data.value?.connections.filter(c => c.kind === 'chat') ?? [])
+const chatModels = computed(() => available.value.filter(c => c.kind === 'chat'))
 const selectedConnection = computed(() => connectionID.value || settings.data.value?.assistant || '')
-const selectedModelName = computed(() => chatModels.value.find(c => c.id === selectedConnection.value)?.name
-	|| t('assistantUI.missingModel'))
-const assignedModelName = computed(() => settings.data.value?.connections.find(c => c.id === settings.data.value?.assistant)?.name
-	|| t('chat.defaultModel'))
+function modelLabel(id?: string) {
+	const model = chatModels.value.find(c => c.id === id)
+	if (model) return connectionLabel(model)
+	return t(sharedReference(id) ? 'aiSharing.unavailable' : 'assistantUI.missingModel')
+}
+const selectedModelName = computed(() => modelLabel(selectedConnection.value))
+const assignedModelName = computed(() => settings.data.value?.assistant
+	? t('chat.defaultModel') + ' · ' + modelLabel(settings.data.value.assistant)
+	: t('chat.defaultModel'))
 const exportOpen = ref(false)
 const fileInput = ref<HTMLInputElement>()
 const removeFile = useRemoveChatAttachment()
@@ -646,7 +653,7 @@ const elapsed = computed(() => Math.floor(liveMicrophone.recording.value || live
 	? liveMicrophone.elapsed.value : fileMicrophone.elapsed.value))
 const microphoneLevel = () => showLivePreview.value ? liveMicrophone.level.value : fileMicrophone.level.value
 const speechCleanup = useDraftSpeechCleanup({
-	request: (text, signal) => cleanup.mutateAsync({text, signal}),
+	request: (text, signal) => cleanup.mutateAsync({text, expected_id: cleanupConnection.value?.id, signal}),
 	revision: () => draftRevision,
 	onFailure: () => showNotice(t('aronaVoice.cleanupFailed')),
 })
@@ -698,6 +705,11 @@ watch(() => Boolean(paused.value) && !activeRun.value, waiting => emit('attentio
 const hasAssistant = computed(() => chatModels.value.some(c => c.id === selectedConnection.value))
 // A failed load is not a missing setup: it shows its own error and retry.
 const needsSetup = computed(() => settings.isSuccess.value && !hasAssistant.value)
+const modelSetupHint = computed(() => {
+	if (sharedReference(selectedConnection.value)) return t('aiSharing.unavailableHint')
+	return t(chatModels.value.some(c => c.shared_by)
+		? 'aiSharing.welcome' : 'tcymc.text.add_a_connection_in_ai_and_voice_settings')
+})
 const settingsFailed = computed(() => settings.isError.value && !settings.data.value)
 const preferencesFailed = computed(() => preferences.isError.value && !preferences.data.value)
 // Steering: text for the open conversation's running turn, which takes it in at its next safe step. A path of its
@@ -917,8 +929,9 @@ const liveStatus = computed(() => t(events.connected.value ? 'flow.liveConnected
 const liveLabel = computed(() => t(events.connected.value
 	? 'assistantUI.statusLive'
 	: activeRun.value ? 'assistantUI.statusPolling' : 'assistantUI.statusReconnecting'))
-const speechConnection = computed(() => settings.data.value?.connections.find(connection =>
+const speechConnection = computed(() => available.value.find(connection =>
 	connection.id === settings.data.value?.transcription && connection.kind === 'transcription' && !connection.speech?.disabled))
+const cleanupConnection = computed(() => chatModels.value.find(connection => connection.id === settings.data.value?.cleanup))
 const hasSpeech = computed(() => Boolean(speechConnection.value))
 const nextProjectTitle = computed(() => projectID.value
 	? projectList.projectsArray.find(p => p.id === projectID.value)?.title || `#${projectID.value}`
@@ -1239,7 +1252,7 @@ function captureSpeechOwner() {
 		protocol: connection?.protocol ?? 'openai-transcription',
 		model: connection?.model ?? '',
 		configuration: JSON.stringify(connection),
-		cleanup: tidy.value,
+		cleanup: tidy.value ? cleanupConnection.value?.id : undefined,
 	}
 }
 type SpeechOwner = ReturnType<typeof captureSpeechOwner>
@@ -1390,7 +1403,7 @@ async function upload(event: Event) {
 }
 
 function cleanupConfiguration() {
-	return JSON.stringify(settings.data.value?.connections.find(connection => connection.id === settings.data.value?.cleanup))
+	return JSON.stringify(cleanupConnection.value)
 }
 
 function cleanSpeechText(text: string, prefix: string) {
@@ -1415,11 +1428,11 @@ function finishSpeech(text: string, owner: SpeechOwner, telemetry: SpeechTelemet
 	prompt.value = prefix + text
 	speechTelemetry.value = telemetry
 	showNotice(t('tcymc.text.transcription_complete_edit_the_text_if_needed_then'), 'info')
-	if (owner.cleanup && settings.data.value?.cleanup) cleanSpeechText(text, prefix)
+	if (owner.cleanup && owner.cleanup === cleanupConnection.value?.id) cleanSpeechText(text, prefix)
 }
 
 function tidyText() {
-	if (voiceBusy.value || !prompt.value.trim() || !settings.data.value?.cleanup) return
+	if (voiceBusy.value || !prompt.value.trim() || !cleanupConnection.value) return
 	original.value = prompt.value
 	cleanSpeechText(prompt.value, '')
 }
@@ -1731,6 +1744,7 @@ onBeforeUnmount(() => {
 					<AronaWelcome
 						v-if="showWelcome"
 						:needs-setup="needsSetup"
+						:setup-hint="needsSetup ? modelSetupHint : undefined"
 						:disabled="executionScopeLocked"
 						@choose="applySuggestion"
 					/>
@@ -1762,7 +1776,7 @@ onBeforeUnmount(() => {
 					class="setup-note"
 				>
 					<RouterLink to="/user/settings/ai">
-						{{ t('tcymc.text.add_a_connection_in_ai_and_voice_settings') }}
+						{{ modelSetupHint }}
 					</RouterLink>
 				</div>
 				<div class="composer-dock">
@@ -1912,8 +1926,8 @@ onBeforeUnmount(() => {
 									:processing="Boolean(audioStage) || speechCleanup.pending.value"
 									:processing-label="speechProcessingLabel"
 									:elapsed="elapsed"
-									:can-cleanup="Boolean(settings.data.value?.cleanup)"
-									:can-tidy="!voiceBusy && Boolean(prompt.trim() && settings.data.value?.cleanup)"
+									:can-cleanup="Boolean(cleanupConnection)"
+									:can-tidy="!voiceBusy && Boolean(prompt.trim() && cleanupConnection)"
 									@start="startRecording"
 									@stop="stopRecording"
 									@cancel="cancelVoice"
@@ -2129,10 +2143,10 @@ onBeforeUnmount(() => {
 						v-for="c in chatModels"
 						:key="c.id"
 						:value="c.id"
-					>{{ c.name }}</option><option
+					>{{ connectionLabel(c) }}</option><option
 						v-if="connectionID && !chatModels.some(c => c.id === connectionID)"
 						:value="connectionID"
-					>{{ t('assistantUI.missingModel') }}</option></select><Icon
+					>{{ selectedModelName }}</option></select><Icon
 						icon="chevron-down"
 						class="chip-chevron"
 					/></label>

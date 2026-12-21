@@ -3,10 +3,12 @@ import {computed} from 'vue'
 import {useI18n} from 'vue-i18n'
 import Message from '@/components/misc/Message.vue'
 import type {AISettings} from '@/client/queries/tcyAi'
+import {sharedReference} from '@/helpers/aiConnections'
 
 const props = defineProps<{
 	settings: AISettings
 	persistedIds: string[]
+	shared?: AISettings['shared_connections']
 	speechLayout: boolean
 	dirty: boolean
 	saved: boolean
@@ -87,6 +89,13 @@ function persona(event: Event) {
 									? 'tcymc.text.keep_the_original_transcript' : 'tcymc.text.not_enabled') }}
 							</option>
 							<option
+								v-if="sharedReference(settings[role.id]) && !shared?.some(c => c.id === settings[role.id])"
+								:value="settings[role.id]"
+								disabled
+							>
+								{{ t('aiSharing.unavailable') }}
+							</option>
+							<option
 								v-for="connection in settings.connections.filter(item => item.kind === role.kind)"
 								:key="connection.id"
 								:value="connection.id"
@@ -94,6 +103,18 @@ function persona(event: Event) {
 							>
 								{{ connection.name }} · {{ connection.model }}
 							</option>
+							<optgroup
+								v-if="shared?.some(c => c.kind === role.kind)"
+								:label="t('aiSharing.incoming')"
+							>
+								<option
+									v-for="connection in shared.filter(item => item.kind === role.kind)"
+									:key="connection.id"
+									:value="connection.id"
+								>
+									{{ connection.name }} · {{ connection.model }} · {{ connection.shared_by }}
+								</option>
+							</optgroup>
 						</select>
 					</span>
 				</label>

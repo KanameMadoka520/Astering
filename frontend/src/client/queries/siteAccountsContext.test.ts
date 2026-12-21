@@ -5,6 +5,14 @@ import {client as sdkClient} from '@/client/generated/client.gen'
 import {configureApiClient} from '@/client/http'
 import {captureClientRequestContext} from '@/client/requestContext'
 import {siteAccountActionMutationOptions, siteAccountsAccessQuery} from './siteAccounts'
+import {liveNoteConnectionsQuery} from './liveNotes'
+import {interpretCommand, transcribeCommand, voiceOptionsQuery} from './navigation'
+import {
+	chooseSharedConnectionOptions,
+	grantConnectionOptions,
+	revokeConnectionOptions,
+	shareRecipientsQuery,
+} from './aiShares'
 
 const auth = vi.hoisted(() => ({
 	token: 'owner-token',
@@ -132,6 +140,49 @@ describe('account management request ownership through the real SDK', () => {
 		const result = queryClient.fetchQuery(siteAccountsAccessQuery())
 		const rejection = expect(result).rejects.toMatchObject({name: 'AbortError'})
 		await entered.promise
+		auth.id = 2
+		release.resolve()
+		await rejection
+		expect(requests).toHaveLength(0)
+	})
+
+	it.each(['recipients', 'grant', 'revoke', 'choose', 'voice', 'live', 'recording', 'intent'] as const)('fences AI sharing requests through final SDK dispatch (%s)', async action => {
+		const {entered, release} = pauseAt('after-credentials')
+		const owner = captureClientRequestContext()
+		const saved = {connection_id: 'classroom', version: 'a'.repeat(64)}
+		const cache = queryClient.getMutationCache()
+		function executeShare() {
+			switch (action) {
+				case 'live':
+					return queryClient.fetchQuery(liveNoteConnectionsQuery())
+				case 'voice':
+					return queryClient.fetchQuery(voiceOptionsQuery())
+				case 'recording':
+					return transcribeCommand('personal', 'example', new AbortController().signal)
+				case 'intent':
+					return interpretCommand('assistant', 'example', new AbortController().signal)
+				case 'recipients':
+					return queryClient.fetchQuery(shareRecipientsQuery(saved, owner))
+				case 'grant':
+					return cache.build(queryClient, grantConnectionOptions(owner)).execute({
+						...saved,
+						recipients: [{id: 2, username: 'member'}],
+						days: 30,
+						allow_automations: false,
+					})
+				case 'revoke':
+					return cache.build(queryClient, revokeConnectionOptions(owner)).execute('grant-id')
+				case 'choose':
+					return cache.build(queryClient, chooseSharedConnectionOptions(queryClient, owner)).execute({
+						connection_id: 'shared-grant-id',
+						expected_id: '',
+						role: 'assistant',
+					})
+			}
+		}
+		const rejection = expect(executeShare()).rejects.toMatchObject({name: 'AbortError'})
+		await entered.promise
+		auth.epoch++
 		auth.id = 2
 		release.resolve()
 		await rejection

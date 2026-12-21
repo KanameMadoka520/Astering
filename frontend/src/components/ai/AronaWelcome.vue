@@ -5,6 +5,7 @@ import {welcomeSuggestions, type WelcomeSuggestion} from './welcomeSuggestions'
 
 defineProps<{
 	needsSetup: boolean,
+	setupHint?: string,
 	disabled?: boolean,
 }>()
 const emit = defineEmits<{choose: [suggestion: WelcomeSuggestion]}>()
@@ -27,7 +28,7 @@ const {t} = useI18n({useScope: 'global'})
 			v-if="needsSetup"
 			class="setup-note"
 		>
-			<p>{{ t('tcymc.text.add_a_connection_in_ai_and_voice_settings') }}</p>
+			<p>{{ setupHint || t('tcymc.text.add_a_connection_in_ai_and_voice_settings') }}</p>
 			<RouterLink
 				class="setup-link"
 				to="/user/settings/ai"

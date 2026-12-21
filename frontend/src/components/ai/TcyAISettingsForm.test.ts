@@ -7,6 +7,7 @@ import {enableAutoUnmount, flushPromises, mount} from '@vue/test-utils'
 import {createMemoryHistory, createRouter, RouterView} from 'vue-router'
 
 const sdk = vi.hoisted(() => ({
+	aiConnectionShareChoose: vi.fn(),
 	tcyAiSaveSettings: vi.fn(),
 	tcyAiSettings: vi.fn(),
 	tcyAiModels: vi.fn(),
@@ -130,6 +131,7 @@ describe('TcyAISettingsForm', () => {
 	const dialogs = (wrapper: Awaited<ReturnType<typeof mountForm>>) => wrapper.findAll('.modal-stub')
 
 	beforeEach(() => {
+		sdk.aiConnectionShareChoose.mockReset()
 		sdk.tcyAiSaveSettings.mockReset()
 		sdk.tcyAiSettings.mockResolvedValue({data: SAVED})
 		sdk.tcyAiSpeechProviders.mockResolvedValue({data: [{
@@ -154,6 +156,43 @@ describe('TcyAISettingsForm', () => {
 				resource_id: false,
 			}],
 		}]})
+	})
+
+	it('chooses a grant without posting unrelated private edits or changing the owned list', async () => {
+		const grant = {
+			name: 'Team chat', shared_by: 'operator', kind: 'chat',
+			id: 'shared-f72062ef-64c1-474a-8be3-8db570a41fa5', model: 'text',
+		}
+		const data = {...SAVED, shared_connections: [grant]}
+		sdk.tcyAiSettings.mockResolvedValue({data})
+		sdk.aiConnectionShareChoose.mockResolvedValue({data: {...data, cleanup: grant.id}})
+		const wrapper = await mountForm(true)
+		expect(wrapper.findAll('form.connection')).toHaveLength(1)
+		const unsaved = wrapper.get('.ai-field input')
+		await unsaved.setValue('Secret draft')
+		const buttons = wrapper.findAll('.shared-model__actions button')
+		await buttons[1].trigger('click')
+		await flushPromises()
+		expect(sdk.aiConnectionShareChoose).toHaveBeenCalledOnce()
+		expect(sdk.aiConnectionShareChoose.mock.calls[0][0].body).toStrictEqual({
+			role: 'cleanup',
+			expected_id: '',
+			connection_id: grant.id,
+		})
+		expect(sdk.tcyAiSaveSettings).not.toHaveBeenCalled()
+		expect(buttons[1].attributes('aria-pressed')).toBe('true')
+		expect((unsaved.element as HTMLInputElement).value).toBe('Secret draft')
+		// Changing an existing personal default always goes through confirmation.
+		await buttons[0].trigger('click')
+		expect(sdk.aiConnectionShareChoose).toHaveBeenCalledOnce()
+		expect(wrapper.get('.modal-primary').text()).toBe('aiSharing.confirmChange')
+		await wrapper.get('.modal-primary').trigger('click')
+		await flushPromises()
+		expect(sdk.aiConnectionShareChoose.mock.calls[1][0].body).toStrictEqual({
+			role: 'assistant',
+			expected_id: 'llm',
+			connection_id: grant.id,
+		})
 	})
 
 	it('duplicates saved chat settings without returning a key or submitting the source draft', async () => {

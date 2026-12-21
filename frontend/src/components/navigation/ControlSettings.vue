@@ -101,7 +101,8 @@ watch(() => props.issue, issue => {
 								v-for="model in prefs.connections"
 								:key="model.id"
 								:value="model.id"
-							>{{ model.name }} · {{ model.model }}</option>
+							>{{ model.name }} · {{ model.model }}{{ model.shared_by
+								? ' · ' + t('aiSharing.by', {username: model.shared_by}) : '' }}</option>
 						</select>
 					</label>
 					<p>{{ t('voiceNav.personalHelp') }}</p>
@@ -209,6 +210,7 @@ watch(() => props.issue, issue => {
 							:value="item.id"
 						>
 							{{ item.name || t('voiceNav.defaultTemplate') }} · {{ item.model }}
+							{{ item.shared_by ? ' · ' + t('aiSharing.by', {username: item.shared_by}) : '' }}
 						</option>
 					</select>
 				</label>

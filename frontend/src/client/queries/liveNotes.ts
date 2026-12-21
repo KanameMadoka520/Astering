@@ -3,15 +3,26 @@ import {notesLiveConnections, type AsterNoteSegment} from '@/client/generated'
 import {
 	assertClientRequestContext,
 	canonicalApiBaseUrl,
+	captureClientRequestContext,
 	type ClientRequestContext,
 } from '@/client/requestContext'
+import {contextFetch} from '@/client/requestContextFetch'
 import {getToken, isTokenExpired, refreshToken} from '@/helpers/auth'
+import {nextShareRefresh} from './aiConnectionEvents'
 
 export function liveNoteConnectionsQuery() {
 	return queryOptions({
 		queryKey: ['notes', 'live-connections'],
-		queryFn: async ({signal}) => (await notesLiveConnections({signal})).data,
+		queryFn: async ({signal}) => {
+			const owner = captureClientRequestContext()
+			const {data} = await notesLiveConnections({signal, fetch: contextFetch(owner)})
+			signal.throwIfAborted()
+			assertClientRequestContext(owner)
+			return data ?? []
+		},
 		staleTime: 30_000,
+		refetchOnWindowFocus: 'always',
+		refetchInterval: query => nextShareRefresh(query.state.data),
 		meta: {handlesError: true},
 	})
 }

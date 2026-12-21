@@ -7,6 +7,7 @@ import {
 import {useQuery} from '@tanstack/vue-query'
 import {useI18n} from 'vue-i18n'
 import {aiSettingsQuery} from '@/client/queries/tcyAi'
+import {connectionChoices, connectionLabel, sharedReference} from '@/helpers/aiConnections'
 import {
 	noteOrganizationQuery,
 	organizationActive,
@@ -43,12 +44,12 @@ const settings = useQuery({
 function initialSource() { return props.note.segment_count ? 'transcript' : 'article' }
 const source = ref<'transcript' | 'article'>(initialSource())
 const connection = ref('')
-const connections = computed(() => settings.data.value?.connections
-	.filter(item => item.kind === 'chat') ?? [])
+const connections = computed(() => connectionChoices(settings.data.value).filter(item => item.kind === 'chat'))
+const choice = computed(() => connections.value.find(item => item.id === connection.value))
 watch(settings.data, data => {
-	if (!data || connections.value.some(item => item.id === connection.value)) return
-	connection.value = data.cleanup || data.assistant || connections.value[0]?.id || ''
-})
+	if (!data || choice.value || sharedReference(connection.value)) return
+	connection.value = data.cleanup || data.assistant || connections.value.find(item => !item.shared_by)?.id || ''
+}, {immediate: true})
 const job = computed(() => query.data.value?.job)
 const active = computed(() => organizationActive(job.value))
 const create = useCreateNoteOrganization()
@@ -101,7 +102,7 @@ function chooseConnection(event: Event) {
 	else connection.value = select.value
 }
 async function start() {
-	if (busy.value || active.value || sourceEmpty.value || !connection.value
+	if (busy.value || active.value || sourceEmpty.value || !choice.value
 		|| !isClientRequestContextCurrent(owner)) return
 	if (source.value === 'article' && props.articleDirty) {
 		failure.value = t('notes.organization.saveDraft')
@@ -216,20 +217,22 @@ async function adopt() {
 						@change="chooseConnection"
 					>
 						<option
-							v-if="!connections.length"
-							value=""
-						>{{ t('notes.organization.noModel') }}</option>
+							v-if="!choice"
+							:value="connection"
+							disabled
+						>{{ t(sharedReference(connection)
+							? 'aiSharing.unavailable' : connections.length ? 'aiSharing.chooseModel' : 'notes.organization.noModel') }}</option>
 						<option
 							v-for="item in connections"
 							:key="item.id"
 							:value="item.id"
-						>{{ item.name }} · {{ item.model }}</option>
+						>{{ connectionLabel(item) }} · {{ item.model }}</option>
 					</select>
 				</label>
 				<XButton
 					:shadow="false"
 					:loading="create.isPending.value"
-					:aria-disabled="busy || sourceEmpty || !connection || source === 'article' && articleDirty"
+					:aria-disabled="busy || sourceEmpty || !choice || source === 'article' && articleDirty"
 					@click="start"
 				>
 					{{ t(job ? 'notes.organization.restart' : 'notes.organization.start') }}

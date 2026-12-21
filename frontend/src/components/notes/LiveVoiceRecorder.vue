@@ -7,6 +7,7 @@ import {useNoteRecording} from '@/composables/useNoteRecording'
 import {markSpeechSession} from '@/composables/navigation/microphone'
 import {useLiveNotePreferences} from '@/composables/useLiveNotePreferences'
 import {isNativeAndroid} from '@/helpers/nativeAndroid'
+import {sharedReference} from '@/helpers/aiConnections'
 import {timezonesQuery} from '@/client/queries/account'
 import {useOfflineNoteSync} from '@/composables/useOfflineNoteSync'
 import XButton from '@/components/input/Button.vue'
@@ -49,9 +50,9 @@ const outboxOpen = ref(false)
 const {page: offlinePage, pageBusy: offlinePageBusy, pageFailed: offlinePageFailed} = offline
 const chosen = computed(() => connections.data.value?.find(item => item.id === connectionID.value))
 watch(connections.data, list => {
-	if (!list?.some(item => item.id === connectionID.value)) {
-		connectionID.value = (list?.find(item => item.default) ?? list?.[0])?.id ?? ''
-	}
+	if (!list || list.some(item => item.id === connectionID.value) || sharedReference(connectionID.value)) return
+	// A newly received connection never opts its recipient into uploading audio.
+	connectionID.value = (list.find(item => item.default) ?? list.find(item => !item.shared_by))?.id ?? ''
 }, {immediate: true})
 const nativeRecording = isNativeAndroid()
 const recorder = useNoteRecording({
@@ -323,15 +324,21 @@ watch(() => props.noteId, () => { void recorder.stop() })
 					class="input"
 				>
 					<option
+						v-if="!chosen"
+						:value="connectionID"
+						disabled
+					>{{ t(connectionID ? 'aiSharing.unavailable' : 'voiceNav.chooseSpeech') }}</option>
+					<option
 						v-for="item in connections.data.value"
 						:key="item.id"
 						:value="item.id"
-					>{{ item.name }} · {{ item.model }}</option>
+					>{{ item.name }} · {{ item.model }}{{ item.shared_by
+						? ' · ' + t('aiSharing.by', {username: item.shared_by}) : '' }}</option>
 				</select>
 			</label>
 			<XButton
 				:icon="active ? 'stop' : 'microphone'"
-				:aria-disabled="state === 'stopping' || (!active && !preferencesReady)"
+				:aria-disabled="state === 'stopping' || (!active && (!preferencesReady || engine === 'online' && !chosen))"
 				@click="toggle"
 			>
 				{{ t(active ? 'liveNotes.stop' : 'liveNotes.start') }}
@@ -585,7 +592,11 @@ watch(() => props.noteId, () => { void recorder.stop() })
 			</p>
 			<dl>
 				<dt>{{ t('liveNotes.model') }}</dt><dd>{{ model || (engine === 'local' ? offlineStatus?.model : chosen?.model) || '—' }}</dd>
-				<dt>{{ t('liveNotes.endpoint') }}</dt><dd>{{ endpoint || (engine === 'local' ? t('liveNotes.onDevice') : chosen?.endpoint) || '—' }}</dd>
+				<dt>{{ t('liveNotes.endpoint') }}</dt><dd>
+					{{ engine === 'online' && chosen?.shared_by
+						? t('aiSharing.by', {username: chosen.shared_by})
+						: endpoint || (engine === 'local' ? t('liveNotes.onDevice') : chosen?.endpoint) || '—' }}
+				</dd>
 				<dt>{{ t('liveNotes.upload') }}</dt><dd>{{ (sentBytes / 1024).toFixed(1) }} KiB · {{ (bytesPerSecond / 1024).toFixed(1) }} KiB/s</dd>
 				<dt>{{ t('liveNotes.buffer') }}</dt><dd>{{ bufferedSeconds.toFixed(1) }} s</dd>
 				<template v-if="browserDiagnostics">

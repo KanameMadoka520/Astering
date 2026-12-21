@@ -4,6 +4,7 @@ import {useI18n} from 'vue-i18n'
 import {useQuery} from '@tanstack/vue-query'
 import {assistantPreferencesQuery, useSaveAssistantPreferences} from '@/client/queries/assistantPreferences'
 import {aiSettingsQuery} from '@/client/queries/tcyAi'
+import {connectionChoices, connectionLabel, sharedReference} from '@/helpers/aiConnections'
 import {builtinProfileIDs, normalizeOptions, profileOptions, validOptions, type AssistantOptions} from '@/helpers/assistantProfiles'
 import {useProjects} from '@/composables/useProjects'
 import {useAronaDisplayPreferences, defaultAronaDisplayPreferences} from '@/composables/useAronaDisplayPreferences'
@@ -56,7 +57,7 @@ const chosenProfile = computed(() => sourceTemplate.value?.id
 	?? (builtinProfileIDs.some(id => id === selected.value) ? selected.value : ''))
 const unavailable = computed(() => draft.value.write_project_ids.filter(id => !projectList.projectsArray.some(p => p.id === id && !p.is_archived)))
 const valid = computed(() => validOptions(draft.value))
-const models = computed(() => settings.data.value?.connections.filter(c => c.kind === 'chat') ?? [])
+const models = computed(() => connectionChoices(settings.data.value).filter(c => c.kind === 'chat'))
 const defaultID = computed(() => preferences.data.value?.default_profile || 'ask')
 const saving = computed(() => retrying.value || save.isPending.value)
 const canSetDefault = computed(() => !modified.value && Boolean(chosenProfile.value) && Boolean(preferences.data.value))
@@ -358,10 +359,13 @@ onBeforeUnmount(() => {
 							v-for="c in models"
 							:key="c.id"
 							:value="c.id"
-						>{{ c.name }} · {{ c.model }}</option><option
+							:disabled="context === 'automation' && !!c.shared_by && !c.allow_automations"
+						>{{ connectionLabel(c) }} · {{ c.model }}{{ context === 'automation' && c.shared_by && !c.allow_automations
+							? ' · ' + t('aiSharing.manualOnly') : '' }}</option><option
 							v-if="draft.connection_id && !models.some(c => c.id === draft.connection_id)"
 							:value="draft.connection_id"
-						>{{ t('assistantUI.missingModel') }} · {{ draft.connection_id }}</option></select></label>
+						>{{ sharedReference(draft.connection_id)
+							? t('aiSharing.unavailable') : t('assistantUI.missingModel') + ' · ' + draft.connection_id }}</option></select></label>
 						<label>{{ t('tcymc.text.current_project') }}<select
 							v-model.number="draft.project_id"
 							:disabled="locked"

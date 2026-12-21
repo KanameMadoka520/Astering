@@ -4,6 +4,7 @@ import {useQuery} from '@tanstack/vue-query'
 import {useI18n} from 'vue-i18n'
 import type {Automation, AutomationDraft} from '@/client/queries/automations'
 import {aiSettingsQuery} from '@/client/queries/tcyAi'
+import {connectionChoices, connectionLabel, sharedReference} from '@/helpers/aiConnections'
 import {normalizeOptions, type AssistantOptions} from '@/helpers/assistantProfiles'
 import {automationWallTime, onceSchedule, scheduleDescription, scheduleKinds, type AutomationSchedule} from '@/helpers/automationSchedule'
 import {resolveCalendarWallTime} from '@/helpers/calendar'
@@ -40,7 +41,15 @@ const occurrence = ref(originalWallTime.kind === 'ambiguous'
 	: 0)
 const localError = ref('')
 const settings = useQuery({...aiSettingsQuery(), enabled: computed(() => draft.value.kind === 'agent')})
-const models = computed(() => settings.data.value?.connections.filter(connection => connection.kind === 'chat') ?? [])
+const models = computed(() => connectionChoices(settings.data.value).filter(connection => connection.kind === 'chat'))
+const choiceIssue = computed(() => {
+	if (draft.value.kind !== 'agent' || !settings.data.value) return ''
+	const id = draft.value.options.connection_id || settings.data.value.assistant
+	const chosen = models.value.find(model => model.id === id)
+	if (!chosen && sharedReference(id)) return t('aiSharing.unavailableHint')
+	if (chosen?.shared_by && !chosen.allow_automations) return t('automations.errors.MODEL_AUTOMATION_DENIED')
+	return ''
+})
 const zones = computed(() => [...new Set([draft.value.timezone, 'Asia/Shanghai', 'Asia/Hong_Kong', 'Asia/Tokyo', 'Europe/London', 'America/New_York', 'America/Los_Angeles', 'UTC'])])
 const ambiguous = computed(() => schedule.value.kind === 'once'
 	&& resolveCalendarWallTime(once.value, draft.value.timezone).kind === 'ambiguous')
@@ -63,6 +72,7 @@ function selectSchedule(kind: AutomationSchedule['kind']) {
 function submit() {
 	if (props.busy) return
 	localError.value = ''
+	if (draft.value.enabled && choiceIssue.value) return
 	try {
 		new Intl.DateTimeFormat('en', {timeZone: draft.value.timezone}).format()
 	} catch {
@@ -328,16 +338,26 @@ function submit() {
 							v-for="model in models"
 							:key="model.id"
 							:value="model.id"
+							:disabled="!!model.shared_by && !model.allow_automations"
 						>
-							{{ model.name }} · {{ model.model }}
+							{{ connectionLabel(model) }} · {{ model.model }}
+							{{ model.shared_by && !model.allow_automations ? ' · ' + t('aiSharing.manualOnly') : '' }}
 						</option>
 						<option
 							v-if="draft.options.connection_id && !models.some(model => model.id === draft.options.connection_id)"
 							:value="draft.options.connection_id"
 						>
-							{{ t('automations.unavailableModel') }} · {{ draft.options.connection_id }}
+							{{ sharedReference(draft.options.connection_id)
+								? t('aiSharing.unavailable') : t('automations.unavailableModel') + ' · ' + draft.options.connection_id }}
 						</option>
 					</select>
+					<p
+						v-if="choiceIssue"
+						class="automation-editor__hint"
+						role="alert"
+					>
+						{{ choiceIssue }}
+					</p>
 				</div>
 				<details class="automation-editor__capabilities">
 					<summary>{{ t('automations.capabilities') }} · {{ t(`agent.${draft.options.approval === 'unattended' ? 'unattended' : draft.options.approval === 'auto' ? 'auto' : draft.options.approval === 'review' ? 'reviewAll' : 'smart'}`) }}</summary>
@@ -430,6 +450,7 @@ function submit() {
 				type="submit"
 				:loading="busy"
 				:disabled="busy"
+				:aria-disabled="busy || draft.enabled && !!choiceIssue"
 			>
 				{{ t('misc.save') }}
 			</XButton>

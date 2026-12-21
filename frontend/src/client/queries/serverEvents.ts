@@ -5,6 +5,7 @@ import {
 } from '@tanstack/vue-query'
 import type {TimeEntry} from '@/client/generated'
 import {contextMutationOptions} from './contextMutation'
+import {aiConnectionKeys, refreshConnectionChoices} from './aiConnectionEvents'
 import {
 	cachedTaskIdOf,
 	normalizeTimeEntry,
@@ -23,6 +24,7 @@ import {
 } from './taskCache'
 
 export const CACHE_EVENTS = [
+	'ai.connections.changed',
 	'timer.created',
 	'timer.updated',
 	'timer.deleted',
@@ -47,6 +49,7 @@ export type ServerCacheEvent =
 		since: number,
 	}
 	| {kind: 'reconnect'}
+	| {kind: 'ai-connections'}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null
@@ -58,6 +61,9 @@ export function parseServerCacheEvent(
 	currentUserId: number | undefined,
 ): ServerCacheEvent | null {
 	if (!isRecord(data)) return null
+	if (event === 'ai.connections.changed') {
+		return currentUserId && data.user_id === currentUserId ? {kind: 'ai-connections'} : null
+	}
 	if (event === 'timer.created' || event === 'timer.updated' || event === 'timer.deleted') {
 		if (currentUserId === undefined || data.user_id !== currentUserId) return null
 		if (typeof data.id !== 'number' || data.id <= 0) return null
@@ -85,6 +91,7 @@ const startsWith = (key: QueryKey, prefix: readonly unknown[]) => prefix.every((
 const isTaskDetailKey = (key: QueryKey) => startsWith(key, taskKeys.details)
 
 const SUBSCRIBE_SWEEP_KEYS = [
+	...aiConnectionKeys,
 	notificationKeys.all,
 	timeEntryKeys.all,
 	commentKeys.all,
@@ -114,6 +121,7 @@ export function serverCacheEventMutationOptions() {
 	return contextMutationOptions({
 		mutationFn: async (event: ServerCacheEvent) => event,
 		onSettled: (event, client) => {
+			if (event.kind === 'ai-connections') return refreshConnectionChoices(client)
 			if ('entry' in event) {
 				// The payload carries only the new task, so a reassignment would leave the old one's count stale.
 				const previousTaskId = event.kind === 'timer.updated' ? cachedTaskIdOf(client, event.entry.id) : undefined
@@ -146,6 +154,7 @@ export function serverCacheEventMutationOptions() {
 				})
 			}
 			return Promise.all([
+				refreshConnectionChoices(client),
 				client.invalidateQueries({queryKey: timeEntryKeys.all}),
 				client.invalidateQueries({queryKey: notificationKeys.all}),
 				client.invalidateQueries({queryKey: commentKeys.all}),

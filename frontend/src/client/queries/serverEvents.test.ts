@@ -25,6 +25,7 @@ import {
 } from './tasks'
 import {kanbanKeys} from './kanban'
 import {projectKeys} from './projects'
+import {nextShareRefresh} from './aiConnectionEvents'
 vi.mock('@/message', () => ({
 	error: vi.fn(),
 	success: vi.fn(),
@@ -417,4 +418,47 @@ it('leaves the project list alone for other notifications', async () => {
 
 	expect(listFn).toHaveBeenCalledTimes(1)
 	stop()
+})
+
+it('refreshes model and speech choices only for the recipient and fences a pending first load', async () => {
+	const event = 'ai.connections.changed'
+	expect(parseServerCacheEvent(event, {user_id: 1}, 7)).toBeNull()
+	expect(parseServerCacheEvent(event, {user_id: '7'}, 7)).toBeNull()
+	expect(parseServerCacheEvent(event, {user_id: 7}, undefined)).toBeNull()
+	const update = parseServerCacheEvent(event, {user_id: 7}, 7)
+	expect(update).toEqual({kind: 'ai-connections'})
+	const client = new QueryClient()
+	const key = ['tcymc-ai', 'settings']
+	let answerOld!: (value: string) => void
+	const oldRequest = new Promise<string>(resolve => { answerOld = resolve })
+	const fetch = vi.fn().mockReturnValueOnce(oldRequest).mockResolvedValue('after revocation')
+	const unsubscribe = new QueryObserver(client, {
+		queryKey: key,
+		queryFn: fetch,
+	}).subscribe(() => {})
+	const related = [['notes', 'live-connections'], ['navigation', 'options'], ['navigation', 'capabilities']]
+	for (const k of related) client.setQueryData(k, 'before')
+	client.setQueryData(['projects'], 'untouched')
+	try {
+		await client.getMutationCache().build(client, serverCacheEventMutationOptions()).execute(update!)
+		answerOld('before revocation')
+		await oldRequest
+		expect(fetch).toHaveBeenCalledTimes(2)
+		expect(client.getQueryData(key)).toBe('after revocation')
+		for (const k of related) expect(client.getQueryState(k)?.isInvalidated).toBe(true)
+		expect(client.getQueryState(['projects'])?.isInvalidated).toBe(false)
+	} finally {
+		unsubscribe()
+		client.clear()
+	}
+})
+
+it('schedules a refresh for the next grant expiry only, with bounded browser timers', () => {
+	const now = Date.parse('2026-01-01T00:00:00Z')
+	const expires = (milliseconds: number) => ({expires_at: new Date(now + milliseconds).toISOString()})
+	expect(nextShareRefresh(undefined, now)).toBe(false)
+	expect(nextShareRefresh([{}, expires(-1), {expires_at: 'invalid'}], now)).toBe(false)
+	expect(nextShareRefresh([expires(5000), {}, expires(2000)], now)).toBe(3000)
+	expect(nextShareRefresh([expires(5000), {next_expiry: expires(1500).expires_at}], now)).toBe(2500)
+	expect(nextShareRefresh([expires(90 * 86400000)], now)).toBe(0x7fffffff)
 })

@@ -375,6 +375,7 @@ function value(event: Event) {
 				@test="emit('test', connection, $event)"
 				@reset="emit('resetTest')"
 			/>
+			<slot name="share-warning" />
 			<footer class="speech-provider-dialog__footer">
 				<XButton
 					type="submit"
@@ -392,6 +393,7 @@ function value(event: Event) {
 				>
 					{{ t('speechSettings.makeDefault') }}
 				</XButton>
+				<slot name="sharing" />
 				<span
 					role="status"
 					class="speech-provider-dialog__hint"

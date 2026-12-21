@@ -24,6 +24,7 @@ import {
 	timeEntryKeys,
 } from '@/client/queries/timeEntries'
 import {commentKeys} from '@/client/queries/comments'
+import {aiConnectionKeys} from '@/client/queries/aiConnectionEvents'
 
 const USER_ID = 7
 
@@ -158,19 +159,36 @@ it('sweeps on a first authentication that followed a failed connection attempt',
 	expect(client.getMutationCache().getAll()).toHaveLength(1)
 })
 
+it('refreshes model and speech choices only for this account, even after a drop', async () => {
+	const wrapper = mountEvents()
+	for (const key of aiConnectionKeys) client.setQueryData(key, {})
+	const changed = ws.handlers.get('ai.connections.changed')!
+	changed({data: {user_id: USER_ID + 1}})
+	await flushPromises()
+	for (const key of aiConnectionKeys) expect(client.getQueryState(key)?.isInvalidated).toBe(false)
+	changed({data: {user_id: USER_ID}})
+	await flushPromises()
+	for (const key of aiConnectionKeys) {
+		expect(client.getQueryState(key)?.isInvalidated).toBe(true)
+		client.setQueryData(key, {})
+	}
+	ws.mayHaveMissedEvents.value = true
+	ws.authenticated.value = true
+	await flushPromises()
+	for (const key of aiConnectionKeys) expect(client.getQueryState(key)?.isInvalidated).toBe(true)
+	wrapper.unmount()
+})
+
 it('unsubscribes every event when the scope is disposed', () => {
 	const wrapper = mountEvents()
-	expect([...ws.handlers.keys()]).toEqual([
+	const events = [
+		'ai.connections.changed',
 		'timer.created',
 		'timer.updated',
 		'timer.deleted',
 		'notification.created',
-	])
+	]
+	expect([...ws.handlers.keys()]).toEqual(events)
 	wrapper.unmount()
-	expect(ws.unsubscribed).toEqual([
-		'timer.created',
-		'timer.updated',
-		'timer.deleted',
-		'notification.created',
-	])
+	expect(ws.unsubscribed).toEqual(events)
 })

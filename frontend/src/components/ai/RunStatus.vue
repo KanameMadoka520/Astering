@@ -6,6 +6,7 @@ import {useAronaPresenting} from '@/composables/useAronaPresentation'
 import {useQuery} from '@tanstack/vue-query'
 import type {RunResult} from '@/client/generated'
 import {aiSettingsQuery} from '@/client/queries/tcyAi'
+import {connectionChoices} from '@/helpers/aiConnections'
 import CacheUsage from '@/components/ai/CacheUsage.vue'
 import {toolLabels} from '@/components/ai/toolLabels'
 import {callName, compactionStatus, liveStepIndex} from '@/helpers/aronaTimeline'
@@ -56,7 +57,7 @@ const autoCompactOff = computed(() => {
 	const data = settings.data.value
 	if (!data || result?.auto_compactions?.length) return false
 	const id = result?.configuration?.connection_id || data.assistant
-	return Boolean(id && data.connections.find(connection => connection.id === id)?.disable_auto_compact)
+	return Boolean(id && connectionChoices(data).find(connection => connection.id === id)?.disable_auto_compact)
 })
 
 const TOOL_STAGES: ReadonlySet<string> = new Set(['model', 'validation', 'prepare', 'execute'])

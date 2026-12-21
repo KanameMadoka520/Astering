@@ -6,6 +6,10 @@ import {useI18n} from 'vue-i18n'
 import {onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter, type RouteLocationNormalized} from 'vue-router'
 import type {IconProp} from '@fortawesome/fontawesome-svg-core'
 
+import ConnectionShareButton from './ConnectionShareButton.vue'
+import SharedConnections from './SharedConnections.vue'
+import {useChooseSharedConnection} from '@/client/queries/aiShares'
+import {unavailableRoles, sharedReference} from '@/helpers/aiConnections'
 import ModelPicker from './ModelPicker.vue'
 import WebSearchEvidence from './WebSearchEvidence.vue'
 import SpeechProviderGrid from './SpeechProviderGrid.vue'
@@ -14,7 +18,7 @@ import AIModelRoles from './AIModelRoles.vue'
 import MCPSettingsPanel from './MCPSettingsPanel.vue'
 import SegmentedControl, {type SegmentedOption} from '@/components/input/SegmentedControl.vue'
 import Message from '@/components/misc/Message.vue'
-import type {ListedModel, WebSearchResult} from '@/client/generated'
+import type {ListedModel, WebSearchResult, SharedChoice, SharedConnection} from '@/client/generated'
 import type {AIConnection, AISettings} from '@/client/queries/tcyAi'
 import {speechProvidersQuery, useFetchAIModels, useSaveAISettings, useTestAIConnection} from '@/client/queries/tcyAi'
 import {
@@ -38,7 +42,7 @@ const props = defineProps<{initial: AISettings}>()
 const {t, locale} = useI18n({useScope: 'global'})
 
 type Settings = AISettings
-type Tab = 'chat' | 'transcription' | 'roles' | 'mcp'
+type Tab = 'chat' | 'transcription' | 'roles' | 'mcp' | 'sharing'
 type Role = 'assistant' | 'transcription' | 'cleanup'
 type Tone = 'neutral' | 'warning' | 'success' | 'danger'
 
@@ -108,13 +112,18 @@ useEventListener(window, 'beforeunload', (event: BeforeUnloadEvent) => {
 	event.returnValue = ''
 })
 const saveError = ref('')
+const shareable = computed(() => {
+	const eligible = new Set(props.initial.share_controls?.map(entry => entry.connection_id))
+	return props.initial.connections.filter(c => eligible.has(c.id))
+})
 function settingsTab(value: unknown): Tab {
+	if (value === 'sharing' && shareable.value.length) return 'sharing'
 	return value === 'mcp' || value === 'roles' || value === 'transcription' ? value : 'chat'
 }
 const activeTab = ref<Tab>(settingsTab(route.query.tab))
 const mcpVisited = ref(route.query.tab === 'mcp')
 watch(activeTab, tab => { if (tab === 'mcp') mcpVisited.value = true })
-watch(() => route.query.tab, tab => { activeTab.value = settingsTab(tab) })
+watch([() => route.query.tab, () => Boolean(shareable.value.length)], ([tab]) => { activeTab.value = settingsTab(tab) })
 function selectSettingsTab(tab: Tab) {
 	activeTab.value = tab
 	if (route.name === 'user.settings.ai') {
@@ -125,17 +134,20 @@ useEventListener(window, 'vikunja:ai-settings-tab', (event: Event) => {
 	const tab = (event as CustomEvent).detail
 	if (['chat', 'transcription', 'roles', 'mcp'].includes(tab)) activeTab.value = tab
 })
+const shared = computed(() => props.initial.shared_connections ?? [])
+const sharedItems = computed(() => shared.value.filter(c => c.kind === activeTab.value))
+const unavailable = computed(() => unavailableRoles(props.initial))
 const visibleConnections = computed(() => activeTab.value === 'chat' ? chatModels.value : [])
 const tabOptions = computed<SegmentedOption<Tab>[]>(() => [
 	{
 		value: 'chat',
 		label: t('modelSettings.chat'),
-		count: draft.value.connections.filter(c => c.kind === 'chat').length,
+		count: draft.value.connections.filter(c => c.kind === 'chat').length + shared.value.filter(c => c.kind === 'chat').length,
 	},
 	{
 		value: 'transcription',
 		label: t('modelSettings.transcription'),
-		count: draft.value.connections.filter(c => c.kind === 'transcription').length,
+		count: draft.value.connections.filter(c => c.kind === 'transcription').length + shared.value.filter(c => c.kind === 'transcription').length,
 	},
 	{
 		value: 'roles',
@@ -145,6 +157,11 @@ const tabOptions = computed<SegmentedOption<Tab>[]>(() => [
 		value: 'mcp',
 		label: t('tcy.mcp.tab'),
 	},
+	...(shareable.value.length ? [{
+		value: 'sharing' as const,
+		label: t('aiSharing.manage'),
+		icon: 'share-alt' as const,
+	}] : []),
 ])
 const savingPart = ref('')
 const cardErrors = ref<Record<string, string>>({})
@@ -177,6 +194,8 @@ function toggleConnection(id: string) {
 }
 
 const save = useSaveAISettings()
+const chooseDefault = useChooseSharedConnection(captureClientRequestContext())
+const saving = computed(() => save.isPending.value || chooseDefault.isPending.value)
 const test = useTestAIConnection()
 const testingId = ref('')
 const testRequests = new Map<string, number>()
@@ -238,7 +257,7 @@ const speechPresentation = computed<SpeechConnectionPresentation | undefined>(()
 		canAdd: draft.value.connections.length < MAX_CONNECTIONS,
 		persisted: persisted(connection.id),
 		saved: baselineSettings.value.connections.some(item => item.id === connection.id && cardStamp(item) === cardStamp(connection)),
-		saving: save.isPending.value,
+		saving: saving.value,
 		testing: testingId.value === connection.id,
 		fetching: fetchingId.value === connection.id,
 		canTest: Boolean(savedMatches(connection)),
@@ -294,7 +313,7 @@ function selectSpeech(id: string) {
 	selectedSpeechID.value = id
 }
 async function defaultSpeech(connection: AIConnection) {
-	if (save.isPending.value) return
+	if (saving.value) return
 	updateSpeech(connection)
 	await saveConnection(connection, true)
 }
@@ -388,7 +407,7 @@ function copyKeySource(connection: AIConnection) {
 		&& sameSpeechSecretDestination(source, connection) ? source : undefined
 }
 async function copyConnection(connection: AIConnection) {
-	if (save.isPending.value || draft.value.connections.length >= MAX_CONNECTIONS) return
+	if (saving.value || draft.value.connections.length >= MAX_CONNECTIONS) return
 	const source = connection.copy_key_from || connection.id
 	const savedSource = props.initial.connections.find(item => item.id === source)
 	const copy: AIConnection = {
@@ -442,7 +461,7 @@ function savePayload(settings: Settings) {
 
 // Saves one connection into the saved baseline so other unfinished drafts are never submitted.
 async function saveConnection(connection: AIConnection, asSpeechDefault = false) {
-	if (save.isPending.value) return
+	if (saving.value) return
 	const id = connection.id
 	if (connection.copy_key_from && !connection.api_key && !copyKeySource(connection)) {
 		cardErrors.value[id] = t('modelSettings.copyKeyChanged')
@@ -492,7 +511,7 @@ function dropConnection(id: string) {
 	if (selectedSpeechID.value === id) selectedSpeechID.value = ''
 }
 function requestRemove(connection: AIConnection) {
-	if (save.isPending.value) return
+	if (saving.value) return
 	if (persisted(connection.id)) pendingRemove.value = connection
 	else dropConnection(connection.id)
 }
@@ -505,7 +524,7 @@ function closeRemove() {
 }
 async function confirmRemove() {
 	const target = pendingRemove.value
-	if (!target || save.isPending.value) return
+	if (!target || saving.value) return
 	const id = target.id
 	const payload = initialDraft()
 	payload.connections = payload.connections.filter(c => c.id !== id)
@@ -528,8 +547,60 @@ function rolesStamp(settings: Settings) {
 }
 const rolesDirty = computed(() => rolesStamp(draft.value) !== rolesStamp(baselineSettings.value))
 const rolesSaved = ref('')
+const pendingChoice = ref<{input: SharedChoice, name: string}>()
+const choiceError = ref('')
+function chooseShared(connection: SharedConnection, role: Role) {
+	if (rolesDirty.value || saving.value) return
+	const current = props.initial[role]
+	pendingChoice.value = {
+		input: {
+			role,
+			expected_id: current,
+			connection_id: current === connection.id ? '' : connection.id,
+		},
+		name: connection.name,
+	}
+	if (!current) void confirmChoice()
+}
+async function confirmChoice() {
+	if (saving.value || !pendingChoice.value) return
+	const {input} = pendingChoice.value
+	const {role} = input
+	choiceError.value = ''
+	savingPart.value = (input.connection_id || input.expected_id) + '-' + role
+	try {
+		const saved = await chooseDefault.mutateAsync(input)
+		if (disposed) return
+		// A user's other edited cards, including unsaved credentials, stay entirely local.
+		if (draft.value[role] === input.expected_id) draft.value[role] = saved[role]
+		baseline.value = JSON.stringify({...baselineSettings.value, [role]: saved[role]})
+	} catch (error) {
+		if (!isRequestContextAbort(error)) choiceError.value = t('aiSharing.choiceFailed')
+	} finally {
+		pendingChoice.value = undefined
+		savingPart.value = ''
+	}
+}
+function shareControl(id: string) {
+	return props.initial.share_controls?.find(control => control.connection_id === id)
+}
+function shareButton(connection: AIConnection) {
+	const saved = baselineSettings.value.connections.find(item => item.id === connection.id)
+	return {
+		control: shareControl(connection.id),
+		saved: props.initial.connections.find(item => item.id === connection.id),
+		locked: saving.value,
+		edited: Boolean(saved && cardStamp(saved) !== cardStamp(connection)),
+	}
+}
+function shareWarning(connection: AIConnection) {
+	if (!shareControl(connection.id)?.count) return false
+	const saved = baselineSettings.value.connections.find(item => item.id === connection.id)
+	return saved && cardStamp({...saved, name: connection.name, api_key: connection.api_key}) !== cardStamp(connection)
+}
+
 async function saveRoles() {
-	if (save.isPending.value) return
+	if (saving.value) return
 	saveError.value = ''
 	rolesSaved.value = ''
 	const roles = {
@@ -539,7 +610,12 @@ async function saveRoles() {
 		persona: draft.value.persona,
 	}
 	const payload = {...initialDraft(), ...roles}
-	if ([roles.assistant, roles.transcription, roles.cleanup].some(id => id && !payload.connections.some(c => c.id === id))) {
+	if (ROLES.some(role => {
+		const id = roles[role]
+		return id && !payload.connections.some(c => c.id === id)
+			&& !shared.value.some(c => c.id === id)
+			&& !(sharedReference(id) && id === props.initial[role])
+	})) {
 		saveError.value = t('modelSettings.saveConnectionFirst')
 		return
 	}
@@ -816,6 +892,89 @@ function connectionStatus(c: AIConnection): {tone: Tone, icon: IconProp, text: s
 			:label="t('modelSettings.tabs')"
 			@update:modelValue="selectSettingsTab"
 		/>
+		<Message
+			v-if="unavailable.length && activeTab !== 'mcp'"
+			variant="warning"
+		>
+			{{ t('aiSharing.unavailableHint') }}
+			{{ unavailable.map(role => t('aiSharing.role.' + role)).join(' · ') }}
+			<XButton
+				v-if="activeTab !== 'roles'"
+				type="button"
+				class="is-small"
+				variant="secondary"
+				@click="selectSettingsTab('roles')"
+			>
+				{{ t('modelSettings.roles') }}
+			</XButton>
+		</Message>
+		<Message
+			v-if="choiceError"
+			variant="danger"
+		>
+			{{ choiceError }}
+		</Message>
+		<section
+			v-if="activeTab === 'sharing'"
+			class="tcy-panel"
+			aria-labelledby="manage-sharing"
+		>
+			<header class="tcy-panel__header">
+				<h2
+					id="manage-sharing"
+					class="tcy-panel__title"
+				>
+					{{ t('aiSharing.manageTitle') }}
+				</h2>
+				<p class="tcy-panel__description">
+					{{ t('aiSharing.manageHelp') }}
+				</p>
+			</header>
+			<ul class="outgoing">
+				<li
+					v-for="model in shareable"
+					:key="model.id"
+				>
+					<Icon
+						:icon="model.kind === 'chat' ? 'robot' : 'microphone'"
+						aria-hidden="true"
+					/>
+					<div class="outgoing__identity">
+						<strong dir="auto">{{ model.name }}</strong>
+						<p>
+							{{ t(model.kind === 'chat' ? 'modelSettings.chat' : 'modelSettings.transcription') }}
+							· <bdi>{{ model.model }}</bdi>
+						</p>
+					</div>
+					<ConnectionShareButton
+						v-bind="shareButton(draft.connections.find(item => item.id === model.id) || model)"
+					/>
+				</li>
+			</ul>
+		</section>
+		<SharedConnections
+			v-if="sharedItems.length"
+			:items="sharedItems"
+			:settings="props.initial"
+			:roles-dirty="rolesDirty"
+			:saving-part="savingPart"
+			:locked="saving"
+			@choose="chooseShared"
+			@roles="selectSettingsTab('roles')"
+		/>
+		<Modal
+			v-if="pendingChoice?.input.expected_id"
+			:confirm-label="t(pendingChoice.input.connection_id ? 'aiSharing.confirmChange' : 'aiSharing.clear')"
+			@close="pendingChoice = undefined"
+			@submit="confirmChoice"
+		>
+			<template #header>
+				{{ t('aiSharing.changeTitle', {role: t('aiSharing.role.' + pendingChoice.input.role)}) }}
+			</template>
+			<template #text>
+				{{ t(pendingChoice.input.connection_id ? 'aiSharing.replace' : 'aiSharing.clearNotice', {name: pendingChoice.name}) }}
+			</template>
+		</Modal>
 		<section
 			v-if="activeTab === 'transcription'"
 			class="tcy-panel"
@@ -894,7 +1053,22 @@ function connectionStatus(c: AIConnection): {tone: Tone, icon: IconProp, text: s
 			@models="fetchModels"
 			@test="testConnection"
 			@resetTest="resetSpeechTest"
-		/>
+		>
+			<template #sharing>
+				<ConnectionShareButton
+					v-if="selectedSpeech"
+					v-bind="shareButton(selectedSpeech)"
+				/>
+			</template>
+			<template #share-warning>
+				<Message
+					v-if="selectedSpeech && shareWarning(selectedSpeech)"
+					variant="warning"
+				>
+					{{ t('aiSharing.editWarning') }}
+				</Message>
+			</template>
+		</SpeechProviderDialog>
 
 		<section
 			v-show="activeTab === 'chat'"
@@ -907,20 +1081,20 @@ function connectionStatus(c: AIConnection): {tone: Tone, icon: IconProp, text: s
 					class="tcy-panel__title"
 					data-tour="ai-connections"
 				>
-					{{ t('tcymc.text.model_connections') }}
+					{{ t(sharedItems.length ? 'aiSharing.personal' : 'tcymc.text.model_connections') }}
 				</h2>
 				<p class="tcy-panel__description">
 					{{ t('tcymc.text.choose_your_provider_s_protocol_and_include_its') }}
 				</p>
 			</header>
 			<p
-				v-if="!visibleConnections.length"
+				v-if="!visibleConnections.length && !sharedItems.length"
 				class="empty"
 			>
 				{{ t('tcymc.text.no_connections_yet_add_one_then_assign_it') }}
 			</p>
 			<div
-				v-else
+				v-if="visibleConnections.length"
 				class="connection-list"
 			>
 				<form
@@ -967,12 +1141,13 @@ function connectionStatus(c: AIConnection): {tone: Tone, icon: IconProp, text: s
 							</li>
 						</ul>
 						<div class="connection__end">
+							<ConnectionShareButton v-bind="shareButton(connection)" />
 							<XButton
 								variant="tertiary"
 								type="button"
 								icon="copy"
 								class="is-small connection__copy"
-								:aria-disabled="save.isPending.value || draft.connections.length >= MAX_CONNECTIONS"
+								:aria-disabled="saving || draft.connections.length >= MAX_CONNECTIONS"
 								:aria-describedby="`${connection.id}-name`"
 								@click="copyConnection(connection)"
 							>
@@ -1007,6 +1182,12 @@ function connectionStatus(c: AIConnection): {tone: Tone, icon: IconProp, text: s
 						:id="`${connection.id}-body`"
 						class="connection__body"
 					>
+						<Message
+							v-if="shareWarning(connection)"
+							variant="warning"
+						>
+							{{ t('aiSharing.editWarning') }}
+						</Message>
 						<Message
 							v-if="changedAddress(connection)"
 							variant="warning"
@@ -1497,11 +1678,12 @@ function connectionStatus(c: AIConnection): {tone: Tone, icon: IconProp, text: s
 		<AIModelRoles
 			v-show="activeTab === 'transcription' || activeTab === 'roles'"
 			:settings="draft"
+			:shared="shared"
 			:persisted-ids="props.initial.connections.map(connection => connection.id)"
 			:speech-layout="activeTab === 'transcription'"
 			:dirty="rolesDirty"
 			:saved="rolesSaved === rolesStamp(draft)"
-			:saving="savingPart === 'roles'"
+			:saving="savingPart === 'roles' || chooseDefault.isPending.value"
 			:error="saveError"
 			@update:settings="draft = $event"
 			@save="saveRoles"
@@ -1528,6 +1710,9 @@ function connectionStatus(c: AIConnection): {tone: Tone, icon: IconProp, text: s
 					<strong>{{ pendingRemove.name || t('tcymc.text.new_model') }}</strong>
 				</p>
 				<p>{{ t('modelSettings.removeConfirm') }}</p>
+				<p v-if="pendingRemove && shareControl(pendingRemove.id)?.count">
+					{{ t('aiSharing.removeWarning', {count: shareControl(pendingRemove.id)?.count}) }}
+				</p>
 				<p
 					v-if="removeError"
 					class="remove-error"
@@ -1580,6 +1765,51 @@ function connectionStatus(c: AIConnection): {tone: Tone, icon: IconProp, text: s
 	}
 }
 
+.outgoing {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	min-inline-size: 0;
+
+	li {
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
+		padding-block: var(--space-3);
+		border-block-start: 1px solid var(--border-subtle);
+	}
+
+	li:last-child {
+		padding-block-end: 0;
+	}
+
+	li > svg {
+		inline-size: 1.15rem;
+		color: var(--primary);
+		flex: none;
+	}
+
+	&__identity {
+		flex: 1;
+		min-inline-size: 0;
+		overflow-wrap: anywhere;
+	}
+
+	p {
+		font-size: var(--text-sm);
+		color: var(--text-secondary);
+		margin-block-start: var(--space-1);
+	}
+
+	@media screen and (max-width: $tablet) {
+		--control-height-sm: 2.6rem;
+
+		li {
+			gap: var(--space-2);
+		}
+	}
+}
+
 .tcy-panel__header {
 	display: grid;
 	gap: var(--space-1);
@@ -1605,6 +1835,7 @@ function connectionStatus(c: AIConnection): {tone: Tone, icon: IconProp, text: s
 }
 
 .connection-list {
+	container-type: inline-size;
 	display: grid;
 	border: 1px solid var(--border-subtle);
 	border-radius: var(--radius-md);
@@ -1635,6 +1866,10 @@ function connectionStatus(c: AIConnection): {tone: Tone, icon: IconProp, text: s
 	gap: var(--space-2) var(--space-4);
 	padding: var(--space-2) var(--space-3);
 	min-block-size: 3rem;
+
+	@container (max-width: 57rem) {
+		grid-template-columns: minmax(0, 1fr);
+	}
 
 	@media screen and (max-width: $tablet) {
 		grid-template-columns: minmax(0, 1fr);
