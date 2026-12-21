@@ -41,8 +41,8 @@ type navigationTranscription struct {
 
 type navigationSpeechInput struct {
 	Body struct {
-		Source       string `json:"source" enum:"local,personal" doc:"Site worker or explicitly selected personal transcription connection. Never fails over between providers."`
-		ConnectionID string `json:"connection_id,omitempty" maxLength:"80" doc:"Account-owned speech connection for personal recognition only."`
+		Source       string `json:"source" enum:"local,personal" doc:"Site worker or explicitly selected transcription service. Never fails over between providers."`
+		ConnectionID string `json:"connection_id,omitempty" maxLength:"80" doc:"For personal recognition only, an owned connection ID or an active share reference from this account's voice options."`
 		SiteEngine   string `json:"site_engine,omitempty" enum:"balanced,clear" doc:"Explicit site model. Never uses a personal service."`
 		Audio        string `json:"audio" minLength:"1" maxLength:"960060" doc:"Base64 mono PCM16 WAV. 16 kHz or 24 kHz for OpenAI Realtime, 100 ms to 15 seconds."`
 	}
@@ -99,7 +99,7 @@ func navigationOptions(ctx context.Context, _ *struct{}) (*navigationResponse[tc
 	if err != nil {
 		return nil, err
 	}
-	options, err := tcyai.PersonalVoiceOptions(uid)
+	options, err := tcyai.PersonalVoiceOptions(ctx, uid)
 	if err != nil {
 		return nil, huma.Error503ServiceUnavailable("navigation_unavailable")
 	}

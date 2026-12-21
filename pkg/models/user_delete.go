@@ -151,6 +151,9 @@ func deleteUser(s *xorm.Session, u *user.User) (err error) {
 	if err = DeleteAsterNotesForAccount(s, u.ID); err != nil {
 		return err
 	}
+	if _, err = s.Where(builder.Or(builder.Eq{"owner_id": u.ID}, builder.Eq{"recipient_id": u.ID})).Delete(&AIConnectionShare{}); err != nil {
+		return err
+	}
 	if err = deleteCompassSpaces(s, builder.Eq{"owner_id": u.ID, "team_id": 0}); err != nil {
 		return err
 	}

@@ -17,9 +17,11 @@
 package tcyai
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -27,24 +29,26 @@ import (
 // Voice control reuses model choices, never a scenario's write grants,
 // conversation, project, search configuration or MCP servers.
 type VoiceChoice struct {
-	SampleRate   int    `json:"sample_rate,omitempty" doc:"PCM input sample rate for real-time speech connections."`
-	ID           string `json:"id" doc:"Profile ID for intent, connection ID for transcription. Empty for the default assistant."`
-	Name         string `json:"name" doc:"User-provided label. Empty for the default assistant."`
-	Model        string `json:"model" doc:"Configured model name."`
-	ConnectionID string `json:"connection_id" doc:"Expected connection for this choice. Reject stale profile assignments."`
-	Streaming    bool   `json:"streaming" doc:"Connection supports live audio or streaming responses."`
+	ExpiresAt    *time.Time `json:"expires_at,omitempty" doc:"Exclusive grant expiry, absent for owned and open-ended connections."`
+	SharedBy     string     `json:"shared_by,omitempty" doc:"Operator providing this connection, absent for your own models."`
+	SampleRate   int        `json:"sample_rate,omitempty" doc:"PCM input sample rate for real-time speech connections."`
+	ID           string     `json:"id" doc:"Profile ID for intent, connection ID for transcription. Empty for the default assistant."`
+	Name         string     `json:"name" doc:"User-provided label. Empty for the default assistant."`
+	Model        string     `json:"model" doc:"Configured model name."`
+	ConnectionID string     `json:"connection_id" doc:"Expected connection for this choice. Reject stale profile assignments."`
+	Streaming    bool       `json:"streaming" doc:"Connection supports live audio or streaming responses."`
 }
 
 type VoiceOptions struct {
 	Profiles      []VoiceChoice `json:"profiles" doc:"Default assistant and usable personal templates."`
-	Speech        []VoiceChoice `json:"speech" doc:"Enabled personal speech connections."`
+	Speech        []VoiceChoice `json:"speech" doc:"Enabled personal and explicitly shared speech connections."`
 	DefaultSpeech string        `json:"default_speech" doc:"Current usable default transcription ID, if any."`
 }
 
 // Distinct from the small capability check, so normal local use never
 // needs to request the user's model names or other settings.
-func PersonalVoiceOptions(uid int64) (VoiceOptions, error) {
-	s, err := Load(uid)
+func PersonalVoiceOptions(ctx context.Context, uid int64) (VoiceOptions, error) {
+	s, err := Load(ctx, uid)
 	if err != nil {
 		return VoiceOptions{}, ErrNavigationUnavailable
 	}
@@ -56,7 +60,7 @@ func voiceOptions(s Settings) VoiceOptions {
 		Profiles: []VoiceChoice{},
 		Speech:   []VoiceChoice{},
 	}
-	for _, c := range s.Connections {
+	for _, c := range s.RuntimeConnections() {
 		if c.Kind != "transcription" || (c.Speech != nil && c.Speech.Disabled) {
 			continue
 		}
@@ -65,6 +69,8 @@ func voiceOptions(s Settings) VoiceOptions {
 		}
 		rate, err := ShortSpeechSampleRate(c)
 		options.Speech = append(options.Speech, VoiceChoice{
+			ExpiresAt:    c.ShareExpiry(),
+			SharedBy:     c.SharedBy(),
 			SampleRate:   rate,
 			ID:           c.ID,
 			Name:         c.Name,
@@ -77,6 +83,8 @@ func voiceOptions(s Settings) VoiceOptions {
 		c, _, err := voiceAssistant(s, id, "")
 		if err == nil {
 			options.Profiles = append(options.Profiles, VoiceChoice{
+				ExpiresAt:    c.ShareExpiry(),
+				SharedBy:     c.SharedBy(),
 				ID:           id,
 				Name:         name,
 				ConnectionID: c.ID,

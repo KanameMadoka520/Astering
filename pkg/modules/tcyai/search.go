@@ -87,6 +87,9 @@ func (c Connection) searchConnection() Connection {
 	return s
 }
 func SearchEndpoint(c Connection) string {
+	if c.share != nil {
+		return c.DisplayEndpoint()
+	}
 	s := c.searchConnection()
 	if c.WebSearchProtocol == "deepseek" {
 		return s.BaseURL + "/tools/search"

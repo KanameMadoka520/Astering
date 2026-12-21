@@ -56,13 +56,15 @@ func (c *liveNoteCaptureState) snapshot() models.AsterNoteSegment {
 }
 
 type liveNoteConnection struct {
-	ID         string `json:"id" required:"true"`
-	Name       string `json:"name" required:"true"`
-	Model      string `json:"model" required:"true"`
-	Protocol   string `json:"protocol" required:"true"`
-	Endpoint   string `json:"endpoint" required:"true"`
-	SampleRate int    `json:"sample_rate" required:"true"`
-	Default    bool   `json:"default" required:"true"`
+	ExpiresAt  *time.Time `json:"expires_at,omitempty" doc:"Exclusive grant expiry, absent for owned and open-ended connections."`
+	SharedBy   string     `json:"shared_by,omitempty" doc:"Operator providing this connection, absent for your own models."`
+	ID         string     `json:"id" required:"true"`
+	Name       string     `json:"name" required:"true"`
+	Model      string     `json:"model" required:"true"`
+	Protocol   string     `json:"protocol" required:"true"`
+	Endpoint   string     `json:"endpoint" required:"true"`
+	SampleRate int        `json:"sample_rate" required:"true"`
+	Default    bool       `json:"default" required:"true"`
 }
 
 func init() { AddRouteRegistrar(registerLiveNoteConnections) }
@@ -72,7 +74,7 @@ func registerLiveNoteConnections(api huma.API) {
 		OperationID: "notes-live-connections",
 		Method:      http.MethodGet,
 		Path:        "/notes/live-connections",
-		Summary:     "List this user's saved connections which support live microphone transcription",
+		Summary:     "List owned and shared connections that support live note transcription",
 		Tags:        []string{"notes"},
 	}), func(ctx context.Context, _ *struct{}) (*struct {
 		CacheControl string `header:"Cache-Control"`
@@ -88,12 +90,12 @@ func registerLiveNoteConnections(api huma.API) {
 		if err != nil {
 			return nil, translateDomainError(err)
 		}
-		settings, err := tcyai.Load(current.ID)
+		settings, err := tcyai.Load(ctx, current.ID)
 		if err != nil {
 			return nil, aiError(ctx, err)
 		}
 		out := make([]liveNoteConnection, 0)
-		for _, c := range settings.Connections {
+		for _, c := range settings.RuntimeConnections() {
 			if c.Kind != "transcription" || c.Speech != nil && c.Speech.Disabled {
 				continue
 			}
@@ -102,11 +104,13 @@ func registerLiveNoteConnections(api huma.API) {
 				continue
 			}
 			out = append(out, liveNoteConnection{
+				ExpiresAt:  c.ShareExpiry(),
+				SharedBy:   c.SharedBy(),
 				ID:         c.ID,
 				Name:       c.Name,
 				Model:      c.Model,
 				Protocol:   c.EffectiveProtocol(),
-				Endpoint:   tcyai.Endpoint(c),
+				Endpoint:   c.DisplayEndpoint(),
 				SampleRate: rate,
 				Default:    c.ID == settings.Transcription,
 			})
@@ -243,7 +247,7 @@ func LiveNoteSpeech(c *echo.Context) error {
 		return nil
 	}
 	defer finish()
-	settings, err := tcyai.Load(claims.UserID)
+	settings, err := tcyai.Load(ctx, claims.UserID)
 	if err != nil {
 		fail("connection")
 		return nil
@@ -298,7 +302,7 @@ func LiveNoteSpeech(c *echo.Context) error {
 			"offset_ms":      offset,
 			"rotate_seconds": rotate,
 			"model":          connection.Model,
-			"endpoint":       tcyai.Endpoint(connection),
+			"endpoint":       connection.DisplayEndpoint(),
 		}); sendErr != nil {
 			return sendErr
 		}

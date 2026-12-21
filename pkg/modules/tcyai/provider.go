@@ -56,7 +56,32 @@ type Message struct {
 	ReasoningContent string          `json:"reasoning_content,omitempty"`
 }
 
+func recordResponseHeaders(ctx context.Context, c Connection, resp *http.Response) {
+	if o := observe(ctx); o != nil {
+		o.step.RequestedStreaming = !c.NonStreaming
+		o.step.HTTPStatus = resp.StatusCode
+		for _, header := range []string{"x-request-id", "request-id", "x-amzn-requestid"} {
+			if value := resp.Header.Get(header); value != "" && c.share == nil {
+				if c.APIKey != "" {
+					value = strings.ReplaceAll(value, c.APIKey, "[redacted]")
+				}
+				if len(value) > 256 {
+					value = value[:256]
+				}
+				o.step.RequestID = value
+				break
+			}
+		}
+	}
+}
+
 func request(ctx context.Context, c Connection, method, suffix, contentType string, body io.Reader, target any) error {
+	parent := ctx
+	ctx, finish, err := c.authorizeRequest(ctx)
+	if err != nil {
+		return err
+	}
+	defer finish()
 	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+suffix, body)
 	if err != nil {
 		return tcylocale.Error("e38")
@@ -77,26 +102,17 @@ func request(ctx context.Context, c Connection, method, suffix, contentType stri
 	defer release()
 	resp, err := client.Do(req)
 	if err != nil {
+		if c.share != nil && ctx.Err() != nil && parent.Err() == nil {
+			return tcylocale.Error("sharedConnectionUnavailable")
+		}
 		return tcylocale.Error("e26")
 	}
 	defer resp.Body.Close()
-	if o := observe(ctx); o != nil {
-		o.step.RequestedStreaming = !c.NonStreaming
-		o.step.HTTPStatus = resp.StatusCode
-		for _, header := range []string{"x-request-id", "request-id", "x-amzn-requestid"} {
-			if value := resp.Header.Get(header); value != "" {
-				if c.APIKey != "" {
-					value = strings.ReplaceAll(value, c.APIKey, "[redacted]")
-				}
-				if len(value) > 256 {
-					value = value[:256]
-				}
-				o.step.RequestID = value
-				break
-			}
-		}
-	}
+	recordResponseHeaders(ctx, c, resp)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if c.share != nil {
+			return tcylocale.Error("sharedConnectionRejected", resp.StatusCode)
+		}
 		return upstreamError(resp.StatusCode, resp.Body, c.APIKey)
 	}
 	var raw []byte
@@ -111,11 +127,18 @@ func request(ctx context.Context, c Connection, method, suffix, contentType stri
 		raw, err = readStream(resp.Body, c.EffectiveProtocol(), o)
 		var streamError *ProviderStreamError
 		if errors.As(err, &streamError) {
+			if c.share != nil {
+				o.step.RequestID = ""
+				return tcylocale.Error("sharedConnectionStreamFailed")
+			}
 			streamError.redact(c.APIKey)
 			o.step.RequestID = streamError.RequestID
 		}
 	} else {
 		raw, err = io.ReadAll(io.LimitReader(resp.Body, 32*1024*1024+1))
+	}
+	if c.share != nil && ctx.Err() != nil && parent.Err() == nil {
+		return tcylocale.Error("sharedConnectionUnavailable")
 	}
 	if o := observe(ctx); o != nil && err == nil {
 		captureResponse(o, c.EffectiveProtocol(), raw)

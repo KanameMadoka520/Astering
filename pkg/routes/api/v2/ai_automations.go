@@ -352,9 +352,12 @@ func runAutomationAgent(ctx context.Context, api huma.API, uid int64, record tcy
 	if record.Options == nil {
 		return automationFailure("INVALID_OPTIONS", "The automation has no model execution settings.")
 	}
-	connection, err := conversationModel(uid, record.Options.ConnectionID)
+	connection, err := conversationModel(ctx, uid, record.Options.ConnectionID)
 	if err != nil {
 		return automationFailure("MODEL_NOT_CONFIGURED", "The selected model connection is missing or unavailable. Update this account's model settings.")
+	}
+	if !connection.AllowsAutomations() {
+		return automationFailure("MODEL_AUTOMATION_DENIED", "The owner of this shared model has not enabled scheduled use. Choose another model.")
 	}
 	if failure, failed := automationMCPFailure(uid, record.Options.MCPServerIDs); failed {
 		return failure

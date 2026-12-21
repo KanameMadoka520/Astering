@@ -37,7 +37,7 @@ func TestTCYAIAccountSuspensionStopsWithoutDeletingHistory(t *testing.T) {
 			uid := int64(91220 + index)
 			engine := accountCleanupFixture(t, uid)
 			a, b := concurrentConversation(t, uid), concurrentConversation(t, uid)
-			_, err := Save(uid, accountSettings())
+			_, err := Save(t.Context(), uid, accountSettings())
 			require.NoError(t, err)
 			entered, canceled := make(chan string, 4), make(chan string, 4)
 			var requests atomic.Int32
@@ -95,7 +95,7 @@ func TestTCYAIAccountSuspensionStopsWithoutDeletingHistory(t *testing.T) {
 			assert.Equal(t, "A confirmed result", restored.Turns[0].Result.Reply)
 			assert.Equal(t, "stopped", restored.Turns[1].Status)
 			assert.Equal(t, "Keep the original requirement", restored.Turns[1].Prompt)
-			_, err = Load(uid)
+			_, err = Load(t.Context(), uid)
 			require.NoError(t, err)
 			assert.False(t, ConversationJobRunning(uid, b.ID), "reactivation does not restart jobs")
 		})

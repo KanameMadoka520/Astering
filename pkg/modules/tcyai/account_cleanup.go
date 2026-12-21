@@ -167,6 +167,9 @@ func CancelAccountRuns(uid int64) {
 }
 
 func cancelAccountRunsLocked(uid int64) {
+	cancelSharedRequests(func(grant models.AIConnectionShare) bool {
+		return grant.OwnerID == uid || grant.RecipientID == uid
+	})
 	storeKey := accountKey(uid)
 	accountRunGenerations[storeKey]++
 	for _, cancel := range accountEphemeralRuns[storeKey] {

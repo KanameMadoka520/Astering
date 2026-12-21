@@ -29,7 +29,7 @@ func connectionCopyFixture(t *testing.T) Settings {
 	t.Helper()
 	i18n.Init()
 	speechSettingsFixture(t)
-	settings, err := Save(94101, Settings{
+	settings, err := Save(t.Context(), 94101, Settings{
 		Connections: []Connection{{
 			ID:       "source",
 			Name:     "Saved text connection",
@@ -61,7 +61,7 @@ func connectionCopyDraft() Connection {
 func TestTCYAIConnectionCopySavedKey(t *testing.T) {
 	settings := connectionCopyFixture(t)
 	settings.Connections = append(settings.Connections, connectionCopyDraft())
-	public, err := Save(94101, settings)
+	public, err := Save(t.Context(), 94101, settings)
 	require.NoError(t, err)
 	require.Len(t, public.Connections, 2)
 	require.Equal(t, "source", public.Assistant, "copy must not change the selected default")
@@ -71,7 +71,7 @@ func TestTCYAIConnectionCopySavedKey(t *testing.T) {
 		require.True(t, c.HasKey)
 	}
 	require.Empty(t, settings.Connections[1].APIKey, "caller draft must never receive the copied secret")
-	stored, err := Load(94101)
+	stored, err := Load(t.Context(), 94101)
 	require.NoError(t, err)
 	require.Equal(t, "copy-fixture-secret", stored.Connections[0].APIKey)
 	require.Equal(t, stored.Connections[0].APIKey, stored.Connections[1].APIKey)
@@ -83,7 +83,7 @@ func TestTCYAIConnectionCopySavedKey(t *testing.T) {
 	plain, err := a.Open(nil, data[:a.NonceSize()], data[a.NonceSize():], []byte("94101"))
 	require.NoError(t, err)
 	require.NotContains(t, string(plain), "copy_key_from", "copy intent is never persisted")
-	_, err = Save(94101, public)
+	_, err = Save(t.Context(), 94101, public)
 	require.NoError(t, err, "redacted normal saves retain both independent keys")
 }
 
@@ -127,7 +127,7 @@ func TestTCYAIConnectionCopyRejectsUnsafeSources(t *testing.T) {
 				draft.Kind = "transcription"
 				draft.Protocol = "openai-transcription"
 			case "source-speech", "source-without-key":
-				stored, err := Load(94101)
+				stored, err := Load(t.Context(), 94101)
 				require.NoError(t, err)
 				stored.Assistant = ""
 				if scenario == "source-speech" {
@@ -148,7 +148,7 @@ func TestTCYAIConnectionCopyRejectsUnsafeSources(t *testing.T) {
 			before, err := os.ReadFile(fileFor(94101))
 			require.NoError(t, err)
 			settings.Connections = append(settings.Connections, draft)
-			result, err := Save(uid, settings)
+			result, err := Save(t.Context(), uid, settings)
 			require.Error(t, err)
 			require.NotContains(t, err.Error(), "copy-fixture-secret")
 			redacted, marshalErr := json.Marshal(result)
@@ -172,7 +172,7 @@ func TestTCYAIConnectionCopyNotAvailableToDraftRequests(t *testing.T) {
 	for _, id := range []string{"copy", "source"} {
 		draft := connectionCopyDraft()
 		draft.ID = id
-		resolved, err := ResolveConnection(94101, draft)
+		resolved, err := ResolveConnection(t.Context(), 94101, draft)
 		require.Error(t, err)
 		require.Empty(t, resolved.APIKey)
 		require.Empty(t, resolved.CopyKeyFrom)

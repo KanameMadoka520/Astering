@@ -4,6 +4,56 @@ export type ClientOptions = {
     baseUrl: `${string}://${string}/api/v2` | (string & {});
 };
 
+export type AiShareRecipient = {
+    /**
+     * Existing human account ID, never a team, email address, or wildcard.
+     */
+    id: number;
+    /**
+     * Confirm the exact current username to prevent stale selections.
+     */
+    username: string;
+};
+
+export type AiShareTarget = {
+    /**
+     * Whether this grant also allows scheduled use.
+     */
+    allow_automations: boolean;
+    /**
+     * The account can currently accept a grant.
+     */
+    available: boolean;
+    /**
+     * Time of the current grant.
+     */
+    created?: string;
+    /**
+     * Expired grants cannot be used and can be reissued.
+     */
+    expired: boolean;
+    /**
+     * Exclusive grant expiry time. Absent for an open-ended grant.
+     */
+    expires_at?: string;
+    /**
+     * Specific grant to revoke. Omitted for accounts without one.
+     */
+    grant_id?: string;
+    /**
+     * Existing human account ID, never a team, email address, or wildcard.
+     */
+    id: number;
+    /**
+     * Account display name for the owner's recipient picker.
+     */
+    name: string;
+    /**
+     * Confirm the exact current username to prevent stale selections.
+     */
+    username: string;
+};
+
 export type ApiToken = {
     /**
      * A URL to the JSON Schema for this object.
@@ -587,6 +637,17 @@ export type AdminUser = {
      * The username of the user. Is always unique. For bot users it must start with the 'bot-' prefix.
      */
     username?: string;
+};
+
+export type AiShareResultBody = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Number of newly authorized recipients.
+     */
+    added: number;
 };
 
 export type AiTextResponseBody = {
@@ -3507,11 +3568,19 @@ export type ListedModel = {
 export type LiveNoteConnection = {
     default: boolean;
     endpoint: string;
+    /**
+     * Exclusive grant expiry, absent for owned and open-ended connections.
+     */
+    expires_at?: string;
     id: string;
     model: string;
     name: string;
     protocol: string;
     sample_rate: number;
+    /**
+     * Operator providing this connection, absent for your own models.
+     */
+    shared_by?: string;
 };
 
 export type LocalAuthInfo = {
@@ -4038,7 +4107,7 @@ export type NavigationSpeechInputBody = {
      */
     audio?: string;
     /**
-     * Account-owned speech connection for personal recognition only.
+     * For personal recognition only, an owned connection ID or an active share reference from this account's voice options.
      */
     connection_id?: string;
     /**
@@ -4046,7 +4115,7 @@ export type NavigationSpeechInputBody = {
      */
     site_engine?: 'balanced' | 'clear';
     /**
-     * Site worker or explicitly selected personal transcription connection. Never fails over between providers.
+     * Site worker or explicitly selected transcription service. Never fails over between providers.
      */
     source?: 'local' | 'personal';
 };
@@ -4094,7 +4163,7 @@ export type NoteOrganizationCreateRequest = {
      */
     readonly $schema?: string;
     /**
-     * This account's text-model connection; empty uses its transcript-cleanup model or assistant.
+     * Owned chat connection ID or an active share reference for this account. Empty uses its transcript-cleanup model or assistant.
      */
     connection_id?: string;
     /**
@@ -4236,6 +4305,18 @@ export type Page = {
     timezone?: string;
     title?: string;
     until?: string;
+};
+
+export type PaginatedAiShareTarget = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    items?: Array<AiShareTarget> | null;
+    page?: number;
+    per_page?: number;
+    total?: number;
+    total_pages?: number;
 };
 
 export type PaginatedApiToken = {
@@ -6030,7 +6111,7 @@ export type RunInput = {
      */
     attachment_ids?: Array<string> | null;
     /**
-     * Optional saved text connection. Empty uses the assigned assistant.
+     * Owned chat connection ID or an active share reference for this account. Empty uses the assigned assistant.
      */
     connection_id?: string;
     /**
@@ -6337,6 +6418,14 @@ export type Settings = {
      */
     readonly preferences?: AssistantPreferences;
     /**
+     * Management metadata for this operator's own saved connections.
+     */
+    readonly share_controls?: Array<ShareControl> | null;
+    /**
+     * Usable grants only, separate from editable connections. Never accepted on save.
+     */
+    readonly shared_connections?: Array<SharedConnection> | null;
+    /**
      * Connection used for speech recognition.
      */
     transcription?: string;
@@ -6348,6 +6437,25 @@ export type SettingsAccessBodyBody = {
      */
     readonly $schema?: string;
     can_manage_mail?: boolean;
+};
+
+export type ShareControl = {
+    /**
+     * Owned connection eligible for sharing.
+     */
+    connection_id: string;
+    /**
+     * Number of unexpired grants, including suspended recipients.
+     */
+    count: number;
+    /**
+     * Next scheduled drop in the unexpired grant count. Omitted if no grants expire.
+     */
+    next_expiry?: string;
+    /**
+     * Expected saved configuration for the sharing confirmation, excluding credentials.
+     */
+    version: string;
 };
 
 export type ShareCounts = {
@@ -6363,6 +6471,115 @@ export type ShareCounts = {
      * Number of user-project shares.
      */
     readonly user_shares?: number;
+};
+
+export type ShareRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Allow scheduled uses in addition to interactive use. Chat models only.
+     */
+    allow_automations: boolean;
+    /**
+     * One of your own saved, enabled connections.
+     */
+    connection_id: string;
+    /**
+     * Whole days from now. Zero explicitly grants access until revoked.
+     */
+    days: number;
+    /**
+     * Explicit human accounts. The batch is atomic.
+     */
+    recipients: Array<AiShareRecipient> | null;
+    /**
+     * Version returned in share_controls for this connection.
+     */
+    version: string;
+};
+
+export type SharedChoice = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Available recipient-specific ID. Empty removes a shared default.
+     */
+    connection_id: string;
+    /**
+     * Current value from the confirmed view. Empty means currently unassigned.
+     */
+    expected_id: string;
+    /**
+     * One personal default to change.
+     */
+    role: 'assistant' | 'cleanup' | 'transcription';
+};
+
+export type SharedConnection = {
+    /**
+     * Whether scheduled use is also authorized.
+     */
+    allow_automations: boolean;
+    /**
+     * Automatic compaction is disabled for this model.
+     */
+    disable_auto_compact: boolean;
+    /**
+     * Exclusive grant expiry time. Absent for an open-ended grant.
+     */
+    expires_at?: string;
+    /**
+     * Public upstream hostname without an account-specific path, query or workspace.
+     */
+    host?: string;
+    /**
+     * Recipient-specific reference for selecting a shared connection.
+     */
+    id: string;
+    /**
+     * Supported role category.
+     */
+    kind: 'chat' | 'transcription';
+    /**
+     * Fixed model selected by the owner.
+     */
+    model: string;
+    /**
+     * Display name chosen by the owner.
+     */
+    name: string;
+    /**
+     * Whether the owner opted out of streaming chat.
+     */
+    non_streaming: boolean;
+    /**
+     * Supports continuous live note transcription.
+     */
+    notes_live: boolean;
+    /**
+     * Effective protocol, including for previously implicit connections.
+     */
+    protocol: string;
+    /**
+     * Effective model capacities and supported input types.
+     */
+    resolved: ModelCapabilities;
+    /**
+     * Username of the operator providing the connection.
+     */
+    shared_by: string;
+    /**
+     * Supports real-time short dictation.
+     */
+    short_live: boolean;
+    /**
+     * Fixed search adapter when available.
+     */
+    web_search_protocol?: string;
 };
 
 export type Snapshot = {
@@ -7945,6 +8162,10 @@ export type TcyAiCleanupRequest = {
      * A URL to the JSON Schema for this object.
      */
     readonly $schema?: string;
+    /**
+     * If specified, refuse to send text when the chosen cleanup connection changed.
+     */
+    expected_id?: string;
     text?: string;
 };
 
@@ -8058,7 +8279,7 @@ export type TcyAiTranscribeRequest = {
     audio?: string;
     cleanup?: boolean;
     /**
-     * Optional saved recognition connection belonging to the current user; empty uses the default.
+     * Owned speech connection ID or an active share reference for this account. Empty uses the assigned default.
      */
     connection_id?: string;
     filename?: string;
@@ -9053,6 +9274,10 @@ export type VoiceChoice = {
      */
     connection_id?: string;
     /**
+     * Exclusive grant expiry, absent for owned and open-ended connections.
+     */
+    expires_at?: string;
+    /**
      * Profile ID for intent, connection ID for transcription. Empty for the default assistant.
      */
     id?: string;
@@ -9068,6 +9293,10 @@ export type VoiceChoice = {
      * PCM input sample rate for real-time speech connections.
      */
     sample_rate?: number;
+    /**
+     * Operator providing this connection, absent for your own models.
+     */
+    shared_by?: string;
     /**
      * Connection supports live audio or streaming responses.
      */
@@ -9115,7 +9344,7 @@ export type VoiceOptions = {
      */
     profiles?: Array<VoiceChoice> | null;
     /**
-     * Enabled personal speech connections.
+     * Enabled personal and explicitly shared speech connections.
      */
     speech?: Array<VoiceChoice> | null;
 };
@@ -9372,6 +9601,13 @@ export type AdminUserWritable = {
      * The username of the user. Is always unique. For bot users it must start with the 'bot-' prefix.
      */
     username?: string;
+};
+
+export type AiShareResultBodyWritable = {
+    /**
+     * Number of newly authorized recipients.
+     */
+    added: number;
 };
 
 export type AiTextResponseBodyWritable = {
@@ -10810,7 +11046,7 @@ export type NavigationSpeechInputBodyWritable = {
      */
     audio?: string;
     /**
-     * Account-owned speech connection for personal recognition only.
+     * For personal recognition only, an owned connection ID or an active share reference from this account's voice options.
      */
     connection_id?: string;
     /**
@@ -10818,7 +11054,7 @@ export type NavigationSpeechInputBodyWritable = {
      */
     site_engine?: 'balanced' | 'clear';
     /**
-     * Site worker or explicitly selected personal transcription connection. Never fails over between providers.
+     * Site worker or explicitly selected transcription service. Never fails over between providers.
      */
     source?: 'local' | 'personal';
 };
@@ -10850,7 +11086,7 @@ export type NoteOrganizationControlRequestWritable = {
 
 export type NoteOrganizationCreateRequestWritable = {
     /**
-     * This account's text-model connection; empty uses its transcript-cleanup model or assistant.
+     * Owned chat connection ID or an active share reference for this account. Empty uses its transcript-cleanup model or assistant.
      */
     connection_id?: string;
     /**
@@ -10948,6 +11184,14 @@ export type PageWritable = {
     timezone?: string;
     title?: string;
     until?: string;
+};
+
+export type PaginatedAiShareTargetWritable = {
+    items?: Array<AiShareTarget> | null;
+    page?: number;
+    per_page?: number;
+    total?: number;
+    total_pages?: number;
 };
 
 export type PaginatedApiTokenWritable = {
@@ -11841,7 +12085,7 @@ export type RunInputWritable = {
      */
     attachment_ids?: Array<string> | null;
     /**
-     * Optional saved text connection. Empty uses the assigned assistant.
+     * Owned chat connection ID or an active share reference for this account. Empty uses the assigned assistant.
      */
     connection_id?: string;
     /**
@@ -12068,6 +12312,44 @@ export type SettingsWritable = {
 
 export type SettingsAccessBodyBodyWritable = {
     can_manage_mail?: boolean;
+};
+
+export type ShareRequestWritable = {
+    /**
+     * Allow scheduled uses in addition to interactive use. Chat models only.
+     */
+    allow_automations: boolean;
+    /**
+     * One of your own saved, enabled connections.
+     */
+    connection_id: string;
+    /**
+     * Whole days from now. Zero explicitly grants access until revoked.
+     */
+    days: number;
+    /**
+     * Explicit human accounts. The batch is atomic.
+     */
+    recipients: Array<AiShareRecipient> | null;
+    /**
+     * Version returned in share_controls for this connection.
+     */
+    version: string;
+};
+
+export type SharedChoiceWritable = {
+    /**
+     * Available recipient-specific ID. Empty removes a shared default.
+     */
+    connection_id: string;
+    /**
+     * Current value from the confirmed view. Empty means currently unassigned.
+     */
+    expected_id: string;
+    /**
+     * One personal default to change.
+     */
+    role: 'assistant' | 'cleanup' | 'transcription';
 };
 
 export type SnapshotWritable = {
@@ -12627,6 +12909,10 @@ export type TaskRoutineHistoryWritable = {
 };
 
 export type TcyAiCleanupRequestWritable = {
+    /**
+     * If specified, refuse to send text when the chosen cleanup connection changed.
+     */
+    expected_id?: string;
     text?: string;
 };
 
@@ -12705,7 +12991,7 @@ export type TcyAiTranscribeRequestWritable = {
     audio?: string;
     cleanup?: boolean;
     /**
-     * Optional saved recognition connection belonging to the current user; empty uses the default.
+     * Owned speech connection ID or an active share reference for this account. Empty uses the assigned default.
      */
     connection_id?: string;
     filename?: string;
@@ -13227,7 +13513,7 @@ export type VoiceOptionsWritable = {
      */
     profiles?: Array<VoiceChoice> | null;
     /**
-     * Enabled personal speech connections.
+     * Enabled personal and explicitly shared speech connections.
      */
     speech?: Array<VoiceChoice> | null;
 };
@@ -13997,6 +14283,111 @@ export type TcyAiCleanupResponses = {
 };
 
 export type TcyAiCleanupResponse = TcyAiCleanupResponses[keyof TcyAiCleanupResponses];
+
+export type AiConnectionShareTargetsData = {
+    body?: never;
+    path?: never;
+    query: {
+        /**
+         * Saved connection from this operator's own settings.
+         */
+        connection_id: string;
+        /**
+         * Expected saved connection version.
+         */
+        version: string;
+        /**
+         * Only return recipients with a grant, including expired and suspended users.
+         */
+        shared_only?: boolean;
+        /**
+         * Username or display name. Email search is unavailable.
+         */
+        q?: string;
+        /**
+         * One-based page number.
+         */
+        page?: number;
+        /**
+         * Page size, capped at the service limit.
+         */
+        per_page?: number;
+    };
+    url: '/ai/connection-shares';
+};
+
+export type AiConnectionShareTargetsErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type AiConnectionShareTargetsError = AiConnectionShareTargetsErrors[keyof AiConnectionShareTargetsErrors];
+
+export type AiConnectionShareTargetsResponses = {
+    /**
+     * OK
+     */
+    200: PaginatedAiShareTarget;
+};
+
+export type AiConnectionShareTargetsResponse = AiConnectionShareTargetsResponses[keyof AiConnectionShareTargetsResponses];
+
+export type AiConnectionShareGrantData = {
+    body: ShareRequestWritable;
+    path?: never;
+    query?: never;
+    url: '/ai/connection-shares';
+};
+
+export type AiConnectionShareGrantErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type AiConnectionShareGrantError = AiConnectionShareGrantErrors[keyof AiConnectionShareGrantErrors];
+
+export type AiConnectionShareGrantResponses = {
+    /**
+     * Created
+     */
+    201: AiShareResultBody;
+};
+
+export type AiConnectionShareGrantResponse = AiConnectionShareGrantResponses[keyof AiConnectionShareGrantResponses];
+
+export type AiConnectionShareRevokeData = {
+    body?: never;
+    path: {
+        /**
+         * Exact grant returned by the recipient picker.
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/ai/connection-shares/{id}';
+};
+
+export type AiConnectionShareRevokeErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type AiConnectionShareRevokeError = AiConnectionShareRevokeErrors[keyof AiConnectionShareRevokeErrors];
+
+export type AiConnectionShareRevokeResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type AiConnectionShareRevokeResponse = AiConnectionShareRevokeResponses[keyof AiConnectionShareRevokeResponses];
 
 export type TcyAiConversationsListData = {
     body?: never;
@@ -14879,6 +15270,31 @@ export type TcyAiSaveSettingsResponses = {
 };
 
 export type TcyAiSaveSettingsResponse = TcyAiSaveSettingsResponses[keyof TcyAiSaveSettingsResponses];
+
+export type AiConnectionShareChooseData = {
+    body: SharedChoiceWritable;
+    path?: never;
+    query?: never;
+    url: '/ai/settings/shared-choice';
+};
+
+export type AiConnectionShareChooseErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type AiConnectionShareChooseError = AiConnectionShareChooseErrors[keyof AiConnectionShareChooseErrors];
+
+export type AiConnectionShareChooseResponses = {
+    /**
+     * OK
+     */
+    200: Settings;
+};
+
+export type AiConnectionShareChooseResponse = AiConnectionShareChooseResponses[keyof AiConnectionShareChooseResponses];
 
 export type TcyAiSpeechProvidersData = {
     body?: never;

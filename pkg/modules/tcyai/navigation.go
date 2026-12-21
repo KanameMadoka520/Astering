@@ -55,9 +55,9 @@ type NavigationCapabilities struct {
 
 func AvailableNavigation(ctx context.Context, uid int64) NavigationCapabilities {
 	options := localNavigationCapabilities(ctx)
-	settings, err := Load(uid)
+	settings, err := Load(ctx, uid)
 	if err == nil {
-		options.Options = len(settings.Connections) > 0
+		options.Options = len(settings.Connections)+len(settings.available) > 0
 		_, err = settings.Find(settings.Transcription, "transcription")
 		options.Personal = err == nil
 		_, err = settings.Find(settings.Assistant, "chat")
@@ -214,7 +214,7 @@ func InterpretVoiceCommand(ctx context.Context, uid int64, request VoiceCommand)
 		if err != nil {
 			return NavigationResult{}, err
 		}
-		settings, err := Load(uid)
+		settings, err := Load(ctx, uid)
 		if err != nil {
 			return NavigationResult{}, ErrNavigationUnavailable
 		}

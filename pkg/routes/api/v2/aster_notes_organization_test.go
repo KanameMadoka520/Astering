@@ -41,7 +41,7 @@ func TestNoteOrganizationHTTPCapacityRejectsBeforeCreatingOrRetryingJobs(t *test
 		config.FilesBasePath.Set(oldPath)
 		config.ServiceSecret.Set(oldSecret)
 	})
-	_, err := tcyai.Save(1, tcyai.Settings{
+	_, err := tcyai.Save(t.Context(), 1, tcyai.Settings{
 		Connections: []tcyai.Connection{
 			{
 				ID:       "fixture",

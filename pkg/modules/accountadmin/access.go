@@ -24,6 +24,12 @@ import (
 	"strings"
 )
 
+// Enabled only avoids a grant lookup on installations without a designated
+// operator. It cannot grant access. Configured is checked for each actual ID.
+func Enabled() bool {
+	return strings.TrimSpace(os.Getenv("ASTERING_SUPERADMIN_IDS")) != ""
+}
+
 // Configured is deliberately independent of usage, SMTP and the licensed admin
 // flag. An explicitly empty configuration grants nobody; every call rereads it.
 func Configured(uid int64) bool {

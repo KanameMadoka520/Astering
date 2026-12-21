@@ -106,7 +106,7 @@ func createNoteOrganization(ctx context.Context, in *struct {
 	ID   int64 `path:"id" minimum:"1"`
 	Body struct {
 		Source       string `json:"source" enum:"transcript,article" default:"transcript" doc:"Original transcript or snapshot of the currently saved article."`
-		ConnectionID string `json:"connection_id,omitempty" maxLength:"80" doc:"This account's text-model connection; empty uses its transcript-cleanup model or assistant."`
+		ConnectionID string `json:"connection_id,omitempty" maxLength:"80" doc:"Owned chat connection ID or an active share reference for this account. Empty uses its transcript-cleanup model or assistant."`
 	}
 }) (*noteOrganizationResponse, error) {
 	a, err := asterNotesAuth(ctx)
@@ -115,7 +115,7 @@ func createNoteOrganization(ctx context.Context, in *struct {
 	}
 	actor := a.(*user.User)
 	ctx = tcyai.WithAccountRunAdmission(ctx, actor.ID)
-	settings, err := tcyai.Load(actor.ID)
+	settings, err := tcyai.Load(ctx, actor.ID)
 	if err != nil {
 		return nil, aiError(ctx, err)
 	}
@@ -183,7 +183,7 @@ func controlNoteOrganization(ctx context.Context, in *struct {
 	}
 	var c tcyai.Connection
 	if in.Body.Action == "retry" {
-		settings, loadErr := tcyai.Load(actor.ID)
+		settings, loadErr := tcyai.Load(ctx, actor.ID)
 		if loadErr != nil {
 			return nil, aiError(ctx, loadErr)
 		}

@@ -90,6 +90,7 @@ func automationHTTPFixture(t *testing.T) (*echo.Echo, map[int64]string) {
 	})
 	api := NewAPI(e, e.Group(GroupPrefix))
 	RegisterAutomationRoutes(api)
+	RegisterAIConnectionShareRoutes(api)
 	return e, tokens
 }
 func automationHTTPRequest(t *testing.T, e *echo.Echo, token, method, path string, body any, headers map[string]string) *httptest.ResponseRecorder {
@@ -200,7 +201,7 @@ func TestAutomationMissingModelFailsWithoutCreatingServiceSession(t *testing.T) 
 func automationSavedAgentFixture(t *testing.T) tcyai.Automation {
 	t.Helper()
 	automationHTTPFixture(t)
-	_, err := tcyai.Save(1, tcyai.Settings{
+	_, err := tcyai.Save(t.Context(), 1, tcyai.Settings{
 		Assistant: "preflight-fixture",
 		Connections: []tcyai.Connection{{
 			ID:       "preflight-fixture",
@@ -367,4 +368,78 @@ func TestAutomationStorageSummaryProtectsDefinitionsAndCountsOnce(t *testing.T) 
 	retained, err := tcyai.GetAutomation(1, value.ID)
 	require.NoError(t, err)
 	assert.Equal(t, value.ID, retained.ID)
+}
+
+func TestAIShareAutomationChecksBothExplicitAndDefaultBeforeAccessingMCP(t *testing.T) {
+	t.Setenv("ASTERING_SUPERADMIN_IDS", "1")
+	definition := automationSavedAgentFixture(t)
+	ctx := t.Context()
+	owner := &user.User{ID: 1}
+	cfg, err := tcyai.Load(ctx, owner.ID)
+	require.NoError(t, err)
+	require.Len(t, cfg.ShareControls, 1)
+	request := tcyai.ShareRequest{
+		ConnectionID: cfg.ShareControls[0].ConnectionID,
+		Version:      cfg.ShareControls[0].Version,
+		Recipients:   []models.AIShareRecipient{{ID: 2, Username: "user2"}},
+	}
+	check := func(expectedCode string) {
+		t.Helper()
+		definition.Options.MCPServerIDs = []string{"absent-fixture"}
+		outcome := runAutomationAgent(ctx, nil, 2, definition, tcyai.AutomationRun{}, func(string) error {
+			t.Fatal("a denied schedule must never start a conversation")
+			return nil
+		})
+		assert.Equal(t, expectedCode, outcome.ErrorCode)
+	}
+	for _, scheduled := range []bool{false, true} {
+		request.AllowAutomations = scheduled
+		require.NoError(t, tcyai.ShareConnection(ctx, owner, request))
+		settings, err := tcyai.Load(ctx, 2)
+		require.NoError(t, err)
+		require.Len(t, settings.Shared, 1)
+		id := settings.Shared[0].ID
+		_, err = tcyai.ChooseSharedConnection(ctx, 2, tcyai.SharedChoice{Role: "assistant", ConnectionID: id, ExpectedID: settings.Assistant})
+		require.NoError(t, err)
+		for _, preference := range []string{"", id} {
+			definition.Options.ConnectionID = preference
+			if scheduled {
+				// Permission to schedule the model does not inherit the owner's MCP credentials.
+				check("MCP_NOT_CONFIGURED")
+			} else {
+				check("MODEL_AUTOMATION_DENIED")
+			}
+		}
+		require.NoError(t, tcyai.RevokeConnection(ctx, owner, strings.TrimPrefix(id, "shared-")))
+		check("MODEL_NOT_CONFIGURED")
+	}
+}
+
+func TestAIShareRejectsResourceOnlyAndAPITokenGrants(t *testing.T) {
+	t.Setenv("ASTERING_SUPERADMIN_IDS", "1")
+	e, tokens := automationHTTPFixture(t)
+	const share = "/ai/connection-shares"
+	version := strings.Repeat("a", 64)
+	claim := tcyai.ShareRequest{
+		ConnectionID: "owned",
+		Version:      version,
+		Recipients:   []models.AIShareRecipient{{ID: 2, Username: "user2"}},
+	}
+	for _, headers := range []map[string]string{
+		{"X-Test-Scoped": "true"},
+		{"X-Test-Token": "true"},
+	} {
+		for _, action := range []struct {
+			method, path string
+			body         any
+		}{
+			{http.MethodGet, share + "?connection_id=owned&version=" + version, nil},
+			{http.MethodPost, share, claim},
+			{http.MethodDelete, share + "/" + uuid.NewString(), nil},
+			{http.MethodPost, "/ai/settings/shared-choice", tcyai.SharedChoice{Role: "assistant", ConnectionID: "shared-" + uuid.NewString()}},
+		} {
+			got := automationHTTPRequest(t, e, tokens[1], action.method, action.path, action.body, headers)
+			require.Equal(t, http.StatusForbidden, got.Code, "%s %s %s", action.method, action.path, got.Body.String())
+		}
+	}
 }

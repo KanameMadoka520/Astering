@@ -44,7 +44,7 @@ func TestTCYAIAccountAdmissionRejectsRevokedOriginalSessionWithoutCachingEmptyRe
 	config.FilesBasePath.Set(t.TempDir())
 	config.ServiceSecret.Set("account-admission-fixture")
 	t.Cleanup(func() { config.FilesBasePath.Set(oldPath); config.ServiceSecret.Set(oldSecret) })
-	_, err := tcyai.Save(2, tcyai.Settings{Connections: []tcyai.Connection{{ID: "fixture", Name: "Fixture", Kind: "chat", Protocol: "openai-chat", BaseURL: "https://example.com/v1", Model: "fixture", APIKey: "fixture-only"}}, Assistant: "fixture"})
+	_, err := tcyai.Save(t.Context(), 2, tcyai.Settings{Connections: []tcyai.Connection{{ID: "fixture", Name: "Fixture", Kind: "chat", Protocol: "openai-chat", BaseURL: "https://example.com/v1", Model: "fixture", APIKey: "fixture-only"}}, Assistant: "fixture"})
 	require.NoError(t, err)
 	admitted := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
 		"type": float64(auth.AuthTypeUser), "id": float64(2), "username": "user2", "sid": "550e8400-e29b-41d4-a716-446655440003",

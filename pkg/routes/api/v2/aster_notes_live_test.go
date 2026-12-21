@@ -48,7 +48,7 @@ func liveNotesFixture(t *testing.T) (string, string, *models.AsterNote) {
 		config.FilesBasePath.Set(oldPath)
 		config.ServiceSecret.Set(oldSecret)
 	})
-	_, err := tcyai.Save(1, tcyai.Settings{
+	_, err := tcyai.Save(t.Context(), 1, tcyai.Settings{
 		Connections: []tcyai.Connection{{
 			ID:       "live",
 			Name:     "Fixture live recognizer",

@@ -90,14 +90,14 @@ func TestTCYAIAccountCleanupPreservesExistingAccount(t *testing.T) {
 	accountCleanupFixture(t, uid)
 	chat, err := CreateConversation(uid, "Keep this account")
 	require.NoError(t, err)
-	_, err = Save(uid, accountSettings())
+	_, err = Save(t.Context(), uid, accountSettings())
 	require.NoError(t, err)
 	require.NoError(t, (accountCleanupBridge{}).CleanupDeletedUser(uid))
 	require.NoError(t, (accountCleanupBridge{}).RetryDeletedUsers())
 	assert.False(t, accountDeleted(uid))
 	_, err = GetConversation(uid, chat.ID)
 	require.NoError(t, err)
-	settings, err := Load(uid)
+	settings, err := Load(t.Context(), uid)
 	require.NoError(t, err)
 	assert.Equal(t, "private-fixture-key", settings.Connections[0].APIKey)
 }
@@ -108,7 +108,7 @@ func TestTCYAIAccountCleanupRetriesAfterFailureAndRestart(t *testing.T) {
 	chat, err := CreateConversation(uid, "Private history")
 	require.NoError(t, err)
 	legacyChatAttachment(t, uid, chat.ID, "private.txt", []byte("private legacy attachment"))
-	_, err = Save(uid, accountSettings())
+	_, err = Save(t.Context(), uid, accountSettings())
 	require.NoError(t, err)
 	root := accountKey(uid).root
 	temporary := filepath.Join(root, fmt.Sprintf(".settings-%d-crash", uid))
@@ -128,7 +128,7 @@ func TestTCYAIAccountCleanupRetriesAfterFailureAndRestart(t *testing.T) {
 	require.ErrorIs(t, bridge.CleanupDeletedUser(uid), injected)
 	assert.True(t, accountDeleted(uid))
 	assert.FileExists(t, fileFor(uid), "failed private data is the durable retry index")
-	_, err = Save(uid, accountSettings())
+	_, err = Save(t.Context(), uid, accountSettings())
 	require.ErrorIs(t, err, ErrAccountDeleted)
 
 	// An already revoked UID must still retry I/O, rather than report success.
@@ -176,7 +176,7 @@ func TestTCYAIAccountCleanupCancelsJobsAndRejectsLateWriters(t *testing.T) {
 			engine := accountCleanupFixture(t, uid)
 			chat, err := CreateConversation(uid, "Account deletion race")
 			require.NoError(t, err)
-			_, err = Save(uid, accountSettings())
+			_, err = Save(t.Context(), uid, accountSettings())
 			require.NoError(t, err)
 			record, err := readConversation(uid, chat.ID)
 			require.NoError(t, err)
@@ -222,7 +222,7 @@ func TestTCYAIAccountCleanupCancelsJobsAndRejectsLateWriters(t *testing.T) {
 				awaitAccountSignal(t, cancelled)
 			}
 			saveResult, cleanupResult := make(chan error, 1), make(chan error, 1)
-			go func() { _, saveErr := Save(uid, accountSettings()); saveResult <- saveErr }()
+			go func() { _, saveErr := Save(t.Context(), uid, accountSettings()); saveResult <- saveErr }()
 			go func() {
 				if variant.external {
 					cleanupResult <- nil // No in-process deletion hook: the active watcher must notice the DB commit.
@@ -251,7 +251,7 @@ func TestTCYAIAccountCleanupCancelsJobsAndRejectsLateWriters(t *testing.T) {
 			err = writeConversation(uid, record)
 			conversations.Unlock()
 			require.ErrorIs(t, err, ErrAccountDeleted)
-			_, err = Save(uid, accountSettings())
+			_, err = Save(t.Context(), uid, accountSettings())
 			require.ErrorIs(t, err, ErrAccountDeleted)
 			_, err = CompactConversation(context.Background(), uid, chat.ID, connection)
 			require.ErrorIs(t, err, ErrAccountDeleted)
@@ -294,7 +294,7 @@ func TestTCYAIAccountCleanupExternalDeleteRejectsSettingsWrites(t *testing.T) {
 			engine := accountCleanupFixture(t, uid)
 			_, err := CreateConversation(uid, "Private history without an active job")
 			require.NoError(t, err)
-			_, err = Save(uid, accountSettings())
+			_, err = Save(t.Context(), uid, accountSettings())
 			require.NoError(t, err)
 			assert.False(t, accountDeleted(uid))
 			_, err = engine.ID(uid).Delete(&user.User{})
@@ -305,7 +305,7 @@ func TestTCYAIAccountCleanupExternalDeleteRejectsSettingsWrites(t *testing.T) {
 			if preferences {
 				_, err = SavePreferences(uid, AssistantPreferences{DefaultProfile: "ask"})
 			} else {
-				_, err = Save(uid, accountSettings())
+				_, err = Save(t.Context(), uid, accountSettings())
 			}
 			require.ErrorIs(t, err, ErrAccountDeleted)
 			assert.True(t, accountDeleted(uid))

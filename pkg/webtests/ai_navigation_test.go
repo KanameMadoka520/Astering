@@ -204,7 +204,7 @@ func TestNavigationHumanSessions(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 503, humaRequest(t, e, "POST", root+"/intent", follow, token, "").Code)
 	require.Equal(t, int32(2), calls.Load())
-	s, err := tcyai.Load(testuser1.ID)
+	s, err := tcyai.Load(t.Context(), testuser1.ID)
 	require.NoError(t, err)
 	require.Equal(t, "ask", s.Preferences.DefaultProfile)
 	require.Equal(t, "chat", s.Assistant)

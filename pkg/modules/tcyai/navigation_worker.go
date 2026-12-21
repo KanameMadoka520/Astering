@@ -177,7 +177,7 @@ func TranscribeVoiceCommand(ctx context.Context, uid int64, source, connectionID
 		if engine != "" {
 			return "", ErrNavigationCommand
 		}
-		settings, err := Load(uid)
+		settings, err := Load(ctx, uid)
 		if err != nil {
 			return "", ErrNavigationUnavailable
 		}

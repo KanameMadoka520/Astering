@@ -40,7 +40,7 @@ type RunInput struct {
 	AttachmentIDs      []string         `json:"attachment_ids,omitempty" maxItems:"16" doc:"IDs of files already uploaded to this conversation. Images require an image-capable model."`
 	ServerAttachments  []ChatAttachment `json:"-"`
 	AttachmentOwner    int64            `json:"-"`
-	ConnectionID       string           `json:"connection_id,omitempty" maxLength:"80" doc:"Optional saved text connection. Empty uses the assigned assistant."`
+	ConnectionID       string           `json:"connection_id,omitempty" maxLength:"80" doc:"Owned chat connection ID or an active share reference for this account. Empty uses the assigned assistant."`
 	ServerHistory      []Message        `json:"-"`
 	Summary            string           `json:"-"`
 	Message            string           `json:"message" minLength:"1" maxLength:"12000" doc:"Instruction from the user."`
@@ -172,9 +172,10 @@ func RunObserved(ctx context.Context, c Connection, in RunInput, execute Executo
 	})
 }
 
-// AgentEndpoint reports the actual streaming URL used by agent runs and capability tests.
+// AgentEndpoint identifies the streaming endpoint for diagnostics and resuming
+// a run. A shared connection exposes only its recipient-specific reference.
 func AgentEndpoint(c Connection) string {
-	endpoint := Endpoint(c)
+	endpoint := c.DisplayEndpoint()
 	if !c.NonStreaming && c.EffectiveProtocol() == "gemini" {
 		endpoint = strings.Replace(endpoint, ":generateContent", ":streamGenerateContent?alt=sse", 1)
 	}

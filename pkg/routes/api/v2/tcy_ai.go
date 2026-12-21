@@ -80,6 +80,9 @@ func aiUser(ctx context.Context) (int64, error) {
 	if err != nil {
 		return 0, translateDomainError(err)
 	}
+	if u.HasResourceOnlyPermissions() || u.CredentialScope().APITokenID > 0 {
+		return 0, huma.Error403Forbidden("account_human_session_required")
+	}
 	active, verifyErr := instanceusage.ActiveHuman(ctx, u.ID)
 	if verifyErr != nil {
 		return 0, huma.Error503ServiceUnavailable("account_verification_unavailable")
@@ -103,7 +106,7 @@ func RegisterTCYAIRoutes(api huma.API) {
 		if err != nil {
 			return nil, err
 		}
-		s, err := tcyai.Load(uid)
+		s, err := tcyai.Load(ctx, uid)
 		if err != nil {
 			return nil, aiError(ctx, err)
 		}
@@ -114,7 +117,7 @@ func RegisterTCYAIRoutes(api huma.API) {
 		if err != nil {
 			return nil, err
 		}
-		s, err := tcyai.Save(uid, in.Body)
+		s, err := tcyai.Save(ctx, uid, in.Body)
 		if err != nil {
 			return nil, aiError(ctx, err)
 		}
@@ -134,7 +137,7 @@ func RegisterTCYAIRoutes(api huma.API) {
 		if err != nil {
 			return nil, err
 		}
-		c, err := tcyai.ResolveConnection(uid, tcyai.Connection{ID: in.Body.ID, Name: "model discovery", Model: "discovery", BaseURL: in.Body.BaseURL, Kind: in.Body.Kind, Protocol: in.Body.Protocol, APIKey: in.Body.APIKey})
+		c, err := tcyai.ResolveConnection(ctx, uid, tcyai.Connection{ID: in.Body.ID, Name: "model discovery", Model: "discovery", BaseURL: in.Body.BaseURL, Kind: in.Body.Kind, Protocol: in.Body.Protocol, APIKey: in.Body.APIKey})
 		if err != nil {
 			return nil, aiError(ctx, err)
 		}
@@ -152,7 +155,7 @@ func RegisterTCYAIRoutes(api huma.API) {
 
 	Register(api, op("tcy-ai-transcribe", "POST", "/ai/transcribe", "识别上传音频，可选使用独立模型整理文字"), func(ctx context.Context, in *struct {
 		Body struct {
-			ConnectionID string `json:"connection_id,omitempty" maxLength:"80" doc:"Optional saved recognition connection belonging to the current user; empty uses the default."`
+			ConnectionID string `json:"connection_id,omitempty" maxLength:"80" doc:"Owned speech connection ID or an active share reference for this account. Empty uses the assigned default."`
 			Audio        string `json:"audio"`
 			Filename     string `json:"filename"`
 			Cleanup      bool   `json:"cleanup"`
@@ -162,7 +165,7 @@ func RegisterTCYAIRoutes(api huma.API) {
 		if err != nil {
 			return nil, err
 		}
-		s, err := tcyai.Load(uid)
+		s, err := tcyai.Load(ctx, uid)
 		if err != nil {
 			return nil, aiError(ctx, err)
 		}
@@ -198,16 +201,20 @@ func RegisterTCYAIRoutes(api huma.API) {
 	})
 	Register(api, op("tcy-ai-cleanup", "POST", "/ai/cleanup", "使用文字整理模型保留原意地整理口语记录"), func(ctx context.Context, in *struct {
 		Body struct {
-			Text string `json:"text" minLength:"1" maxLength:"12000"`
+			ExpectedID string `json:"expected_id,omitempty" maxLength:"80" doc:"If specified, refuse to send text when the chosen cleanup connection changed."`
+			Text       string `json:"text" minLength:"1" maxLength:"12000"`
 		}
 	}) (*aiTextResponse, error) {
 		uid, err := aiUser(ctx)
 		if err != nil {
 			return nil, err
 		}
-		s, err := tcyai.Load(uid)
+		s, err := tcyai.Load(ctx, uid)
 		if err != nil {
 			return nil, aiError(ctx, err)
+		}
+		if in.Body.ExpectedID != "" && s.Cleanup != in.Body.ExpectedID {
+			return nil, huma.Error409Conflict("ai_share_changed")
 		}
 		c, err := s.Find(s.Cleanup, "chat")
 		if err != nil {
@@ -300,7 +307,7 @@ func runAI(ctx context.Context, api huma.API, uid int64, in tcyai.RunInput) (*si
 		}
 		aiRuns.Unlock()
 	}()
-	s, err := tcyai.Load(uid)
+	s, err := tcyai.Load(ctx, uid)
 	if err != nil {
 		result.Reply = tcylocale.Render(ctx, err)
 		cacheResult = true
@@ -631,7 +638,7 @@ func registerAIPreferences(api huma.API, op func(string, string, string, string)
 		if err != nil {
 			return nil, err
 		}
-		s, err := tcyai.Load(uid)
+		s, err := tcyai.Load(ctx, uid)
 		if err != nil {
 			return nil, aiError(ctx, err)
 		}
@@ -684,13 +691,13 @@ func registerAIConnectionTest(api huma.API, op func(string, string, string, stri
 			return nil, err
 		}
 		if in.Body.WebSearch && in.Body.Connection != nil {
-			c, resolveErr := tcyai.ResolveConnection(uid, *in.Body.Connection)
+			c, resolveErr := tcyai.ResolveConnection(ctx, uid, *in.Body.Connection)
 			if resolveErr != nil {
 				return nil, aiError(ctx, resolveErr)
 			}
 			return testAISearch(ctx, c)
 		}
-		s, err := tcyai.Load(uid)
+		s, err := tcyai.Load(ctx, uid)
 		if err != nil {
 			return nil, aiError(ctx, err)
 		}

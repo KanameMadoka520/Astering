@@ -17,6 +17,10 @@
 package websocket
 
 const (
+	// No connection, grant or account details are pushed. Clients fetch a
+	// fresh, authorized view after receiving the invalidation.
+	EventAIConnectionsChanged = "ai.connections.changed"
+
 	// Client actions
 	ActionAuth        = "auth"
 	ActionSubscribe   = "subscribe"

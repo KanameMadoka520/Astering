@@ -84,7 +84,7 @@ type shortSpeechEngine struct {
 	connection tcyai.Connection
 }
 
-func (s shortSpeechStart) engine(uid int64) (shortSpeechEngine, bool) {
+func (s shortSpeechStart) engine(ctx context.Context, uid int64) (shortSpeechEngine, bool) {
 	if s.Action == "control" {
 		return shortSpeechEngine{
 			site:     s.SiteEngine,
@@ -94,7 +94,7 @@ func (s shortSpeechStart) engine(uid int64) (shortSpeechEngine, bool) {
 			endpoint: "local",
 		}, true
 	}
-	settings, err := tcyai.Load(uid)
+	settings, err := tcyai.Load(ctx, uid)
 	if err != nil {
 		return shortSpeechEngine{}, false
 	}
@@ -114,7 +114,7 @@ func (s shortSpeechStart) engine(uid int64) (shortSpeechEngine, bool) {
 		rate:       rate,
 		seconds:    shortSpeechMaxSeconds,
 		model:      connection.Model,
-		endpoint:   tcyai.Endpoint(connection),
+		endpoint:   connection.DisplayEndpoint(),
 	}, true
 }
 
@@ -304,7 +304,7 @@ func LiveAssistantSpeech(c *echo.Context) error {
 		return nil
 	}
 	defer finish()
-	engine, found := start.engine(claims.UserID)
+	engine, found := start.engine(runCtx, claims.UserID)
 	if !found {
 		fail("connection", "speechOptions")
 		return nil

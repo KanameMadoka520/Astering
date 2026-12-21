@@ -74,8 +74,8 @@ func conversationError(ctx context.Context, err error) error {
 	}
 	return aiError(ctx, err)
 }
-func conversationModel(uid int64, connectionID string) (tcyai.Connection, error) {
-	settings, err := tcyai.Load(uid)
+func conversationModel(ctx context.Context, uid int64, connectionID string) (tcyai.Connection, error) {
+	settings, err := tcyai.Load(ctx, uid)
 	if err != nil {
 		return tcyai.Connection{}, err
 	}
@@ -214,7 +214,7 @@ func RegisterTCYAIConversationRoutes(api huma.API) {
 		if _, err = tcyai.GetConversation(uid, in.ID); err != nil {
 			return nil, conversationError(ctx, err)
 		}
-		connection, err := conversationModel(uid, in.Body.ConnectionID)
+		connection, err := conversationModel(ctx, uid, in.Body.ConnectionID)
 		if err != nil {
 			return nil, aiError(ctx, err)
 		}
@@ -245,7 +245,7 @@ func RegisterTCYAIConversationRoutes(api huma.API) {
 		if err != nil {
 			return nil, conversationError(ctx, err)
 		}
-		connection, err := conversationModel(uid, policy.ConnectionID)
+		connection, err := conversationModel(ctx, uid, policy.ConnectionID)
 		if err != nil {
 			return nil, aiError(ctx, err)
 		}
@@ -298,7 +298,7 @@ func RegisterTCYAIConversationRoutes(api huma.API) {
 			}
 		}{CacheControl: "no-store"}
 		uid, _ := aiUser(ctx)
-		settings, err := tcyai.Load(uid)
+		settings, err := tcyai.Load(ctx, uid)
 		if err != nil {
 			return nil, aiError(ctx, err)
 		}
@@ -337,7 +337,7 @@ func registerAIConversationCompaction(api huma.API, op func(string, string, stri
 		if _, err = tcyai.GetConversation(uid, in.ID); err != nil {
 			return nil, conversationError(ctx, err)
 		}
-		connection, err := conversationModel(uid, in.Body.ConnectionID)
+		connection, err := conversationModel(ctx, uid, in.Body.ConnectionID)
 		if err != nil {
 			return nil, aiError(ctx, err)
 		}

@@ -227,13 +227,18 @@ func preparePCMSpeechAudio(_ string, audio []byte) ([]byte, int, error) {
 
 func RecognizeSpeech(ctx context.Context, c Connection, filename string, audio []byte) (SpeechResult, error) {
 	start := time.Now()
-	result := SpeechResult{Endpoint: Endpoint(c)}
+	result := SpeechResult{Endpoint: c.DisplayEndpoint()}
 	if c.Speech != nil && c.Speech.Disabled {
 		return result, tcylocale.Error("speechDisabled")
 	}
 	if len(audio) == 0 || len(audio) > 16*1024*1024 {
 		return result, tcylocale.Error("speechSize")
 	}
+	ctx, finish, accessErr := c.authorizeRequest(ctx)
+	if accessErr != nil {
+		return result, accessErr
+	}
+	defer finish()
 	if pcm, rate, err := preparePCMSpeechAudio(filename, audio); err == nil {
 		result.AudioDurationMS = int64(len(pcm)) * 1000 / int64(rate*2)
 	}

@@ -102,6 +102,11 @@ func RecognizeLiveSpeech(
 	if audio == nil {
 		return tcylocale.Error("speechLiveFrame")
 	}
+	ctx, finish, err := c.authorizeRequest(ctx)
+	if err != nil {
+		return err
+	}
+	defer finish()
 	ctx, cancel := context.WithTimeout(ctx, (MaxLiveSpeechSeconds+120)*time.Second)
 	defer cancel()
 	readyCtx, readyCancel := context.WithTimeout(ctx, liveSpeechReadyTimeout)

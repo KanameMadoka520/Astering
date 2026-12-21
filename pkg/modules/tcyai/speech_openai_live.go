@@ -56,6 +56,11 @@ func RecognizeShortSpeech(
 	if rate != expected || audio == nil || ready == nil || delta == nil {
 		return tcylocale.Error("speechLiveFrame")
 	}
+	ctx, finish, err := c.authorizeRequest(ctx)
+	if err != nil {
+		return err
+	}
+	defer finish()
 	setup, cancel := context.WithTimeout(ctx, liveSpeechReadyTimeout)
 	defer cancel()
 	socket, release, err := dialSpeechSocket(setup, Endpoint(c), http.Header{

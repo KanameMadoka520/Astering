@@ -92,6 +92,7 @@ func GetTables() []interface{} {
 		&AsterAccountDevice{},
 		&AsterRememberedAccount{},
 		&AccountAdminEvent{},
+		&AIConnectionShare{},
 		&AsterNote{},
 		&AsterNoteSegment{},
 		&AsterNoteOrganization{},

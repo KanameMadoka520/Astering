@@ -90,7 +90,7 @@ func shortSpeechFixture(t *testing.T, provider func(context.Context, *websocket.
 	transport.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
 	http.DefaultTransport = transport
 	t.Cleanup(transport.CloseIdleConnections)
-	_, err := tcyai.Save(1, tcyai.Settings{
+	_, err := tcyai.Save(t.Context(), 1, tcyai.Settings{
 		Connections: []tcyai.Connection{{
 			ID:       "live",
 			Name:     "Local fake speech provider",
@@ -231,7 +231,7 @@ func TestShortSpeechStreamsBeforeStopDrainsAndNeverWritesNotes(t *testing.T) {
 	segmentsBefore, err := s.Count(&models.AsterNoteSegment{})
 	require.NoError(t, err)
 	require.NoError(t, s.Close())
-	settingsBefore, err := tcyai.Load(1)
+	settingsBefore, err := tcyai.Load(t.Context(), 1)
 	require.NoError(t, err)
 	socket, ctx := dialShortSpeech(t, url, token)
 	ready := readShortSpeech(ctx, t, socket)
@@ -270,7 +270,7 @@ func TestShortSpeechStreamsBeforeStopDrainsAndNeverWritesNotes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, notesBefore, notesAfter)
 	assert.Equal(t, segmentsBefore, segmentsAfter)
-	settingsAfter, err := tcyai.Load(1)
+	settingsAfter, err := tcyai.Load(t.Context(), 1)
 	require.NoError(t, err)
 	assert.Equal(t, settingsBefore, settingsAfter, "recording must not rewrite cleanup or model settings")
 }

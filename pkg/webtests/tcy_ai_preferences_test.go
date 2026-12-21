@@ -64,13 +64,13 @@ func TestTCYAIPreferences(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 400, humaRequest(t, e, "POST", path, string(data), token, "").Code)
 	// Explicitly verify secrets and streaming settings survive profile writes.
-	_, err = tcyai.Save(testuser1.ID, tcyai.Settings{Connections: []tcyai.Connection{{ID: "test", Name: "test", Kind: "chat", BaseURL: "https://example.com/v1", Model: "test", APIKey: "secret", NonStreaming: true}}, Assistant: "test"})
+	_, err = tcyai.Save(t.Context(), testuser1.ID, tcyai.Settings{Connections: []tcyai.Connection{{ID: "test", Name: "test", Kind: "chat", BaseURL: "https://example.com/v1", Model: "test", APIKey: "secret", NonStreaming: true}}, Assistant: "test"})
 	require.NoError(t, err)
 	p.DefaultProfile = "ask"
 	data, err = json.Marshal(p)
 	require.NoError(t, err)
 	require.Equal(t, 200, humaRequest(t, e, "POST", path, string(data), token, "").Code)
-	s, err := tcyai.Load(testuser1.ID)
+	s, err := tcyai.Load(t.Context(), testuser1.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "secret", s.Connections[0].APIKey)
 	assert.True(t, s.Connections[0].NonStreaming)

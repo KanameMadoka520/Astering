@@ -18,6 +18,7 @@
 package tcyai
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -37,6 +38,7 @@ import (
 )
 
 type Connection struct {
+	share              *sharedAccess
 	CopyKeyFrom        string         `json:"copy_key_from,omitempty" maxLength:"80" writeOnly:"true" doc:"Save-only source connection ID. Copies this account’s saved chat key to a new chat connection at the same credential destination; never persisted or returned."`
 	Speech             *SpeechOptions `json:"speech,omitempty" doc:"Optional provider-specific speech recognition configuration."`
 	AutoCompactTokens  int64          `json:"auto_compact_tokens,omitempty" minimum:"0" maximum:"9007199254740991" doc:"Soft input threshold for automatic compaction; zero derives from declared capacity or uses a 128000-token policy, never a capacity claim."`
@@ -63,12 +65,23 @@ type Connection struct {
 }
 
 type Settings struct {
+	sources       map[string]string
+	available     []Connection
+	Shared        []SharedConnection   `json:"shared_connections,omitempty" readOnly:"true" doc:"Usable grants only, separate from editable connections. Never accepted on save."`
+	ShareControls []ShareControl       `json:"share_controls,omitempty" readOnly:"true" doc:"Management metadata for this operator's own saved connections."`
 	Persona       string               `json:"persona,omitempty" enum:"arona,none" doc:"Arona character tone (default) or neutral. Never changes tool permissions."`
 	Preferences   AssistantPreferences `json:"preferences" readOnly:"true" doc:"Personal assistant profiles; updated separately to avoid overwriting connection secrets."`
 	Connections   []Connection         `json:"connections" maxItems:"20" doc:"Connections owned by the current user."`
 	Assistant     string               `json:"assistant" doc:"Connection used by the task agent."`
 	Transcription string               `json:"transcription" doc:"Connection used for speech recognition."`
 	Cleanup       string               `json:"cleanup" doc:"Optional chat connection for cleaning up transcripts. Empty disables cleanup."`
+}
+
+// Private storage is a superset of the original format. Bindings cannot be
+// restored, forged or replaced by submitting a previous API response.
+type storedSettings struct {
+	Settings
+	Sources map[string]string `json:"share_sources,omitempty"`
 }
 
 var settingsLock sync.Mutex
@@ -109,20 +122,32 @@ func read(uid int64) (s Settings, err error) {
 	if err != nil {
 		return s, tcylocale.Error("e13")
 	}
-	err = json.Unmarshal(plain, &s)
+	saved := storedSettings{Settings: s}
+	err = json.Unmarshal(plain, &saved)
+	s = saved.Settings
+	s.sources = saved.Sources
+	s.Shared, s.ShareControls = nil, nil
 	for i := range s.Connections {
 		s.Connections[i].CopyKeyFrom = ""
 	}
 	return s, err
 }
 
-func Load(uid int64) (Settings, error) {
+func Load(ctx context.Context, uid int64) (Settings, error) {
 	settingsLock.Lock()
-	defer settingsLock.Unlock()
-	return read(uid)
+	s, err := read(uid)
+	settingsLock.Unlock()
+	if err != nil {
+		return Settings{}, err
+	}
+	if err = s.loadShared(ctx, uid); err != nil {
+		return Settings{}, err
+	}
+	return s, nil
 }
 
 func Redact(s Settings) Settings {
+	s.sources, s.available = nil, nil
 	s.Connections = append([]Connection{}, s.Connections...)
 	for i := range s.Connections {
 		s.Connections[i].Protocol = s.Connections[i].EffectiveProtocol()
@@ -135,7 +160,16 @@ func Redact(s Settings) Settings {
 	return s
 }
 
-func (s Settings) Find(id, kind string) (Connection, error) {
+func (s *Settings) Find(id, kind string) (Connection, error) {
+	if isSharedID(id) {
+		for _, c := range s.available {
+			if c.ID == id && c.Kind == kind {
+				c.Persona = s.Persona
+				return c, nil
+			}
+		}
+		return Connection{}, tcylocale.Error("sharedConnectionUnavailable")
+	}
 	for _, c := range s.Connections {
 		if c.ID == id && c.Kind == kind {
 			if kind == "transcription" && c.Speech != nil && c.Speech.Disabled {
@@ -148,7 +182,8 @@ func (s Settings) Find(id, kind string) (Connection, error) {
 	return Connection{}, tcylocale.Error("e46")
 }
 
-func Save(uid int64, s Settings) (result Settings, err error) {
+func Save(ctx context.Context, uid int64, s Settings) (result Settings, err error) {
+	s.Shared, s.ShareControls, s.available, s.sources = nil, nil, nil, nil
 	settingsLock.Lock()
 	defer func() {
 		if err != nil {
@@ -191,15 +226,29 @@ func Save(uid int64, s Settings) (result Settings, err error) {
 		}
 		c.HasKey = false
 	}
-	for _, role := range []struct{ id, kind string }{{s.Assistant, "chat"}, {s.Cleanup, "chat"}, {s.Transcription, "transcription"}} {
+	detached, renamed := s.retainBindings(old)
+	if err := s.loadShared(ctx, uid); err != nil {
+		return s, err
+	}
+	for _, role := range []struct{ id, kind, before string }{
+		{s.Assistant, "chat", old.Assistant},
+		{s.Cleanup, "chat", old.Cleanup},
+		{s.Transcription, "transcription", old.Transcription},
+	} {
 		if role.id != "" {
-			if _, e := s.Find(role.id, role.kind); e != nil {
+			// A revoked default remains visibly unavailable. It must not
+			// prevent independent edits or silently select another provider.
+			if _, e := s.Find(role.id, role.kind); e != nil && (!isSharedID(role.id) || role.id != role.before) {
 				return s, e
 			}
 		}
 	}
 	s.Preferences = old.Preferences
-	return writeSettings(uid, s)
+	result, err = writeSettings(uid, s)
+	if err == nil {
+		updateBindings(uid, detached, renamed)
+	}
+	return result, err
 }
 
 // Only persisted source connections participate, so drafts cannot form key-copy chains.
@@ -244,7 +293,12 @@ func writeSettingsFile(uid int64, s Settings) (Settings, error) {
 	for i := range s.Connections {
 		s.Connections[i].CopyKeyFrom = ""
 	}
-	plain, err := json.Marshal(s)
+	saved := storedSettings{
+		Settings: s,
+		Sources:  s.sources,
+	}
+	saved.Shared, saved.ShareControls = nil, nil
+	plain, err := json.Marshal(saved)
 	if err != nil {
 		return s, err
 	}
@@ -280,6 +334,9 @@ func writeSettingsFile(uid int64, s Settings) (Settings, error) {
 }
 
 func validateConnection(c *Connection, ids map[string]bool) error {
+	if isSharedID(c.ID) || c.share != nil {
+		return tcylocale.Error("sharedConnectionReadOnly")
+	}
 	c.Resolved = nil
 	if err := c.validateCapabilities(); err != nil {
 		return err
@@ -328,7 +385,7 @@ func (c Connection) ValidateProtocol() error {
 }
 
 // ResolveConnection accepts draft metadata but only reuses this user's saved key at the same endpoint.
-func ResolveConnection(uid int64, c Connection) (Connection, error) {
+func ResolveConnection(ctx context.Context, uid int64, c Connection) (Connection, error) {
 	if c.CopyKeyFrom != "" {
 		return Connection{}, tcylocale.Error("connectionKeyCopyInvalid")
 	}
@@ -338,7 +395,7 @@ func ResolveConnection(uid int64, c Connection) (Connection, error) {
 	if c.APIKey != "" {
 		return c, nil
 	}
-	s, err := Load(uid)
+	s, err := Load(ctx, uid)
 	if err != nil {
 		return c, err
 	}
