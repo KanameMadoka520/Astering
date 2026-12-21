@@ -5,11 +5,22 @@ import {TaskFactory} from '../../factories/task'
 import {BucketFactory} from '../../factories/bucket'
 import {TaskBucketFactory} from '../../factories/task_buckets'
 import {apiRootUrl} from '../../support/apiUrl'
+import type {ChatTurn, Compaction, Conversation, ReviewInput, RunResult} from '../../../src/client/generated/types.gen'
+
+// The fixture acts as the server and advances individual turns in place.
+// Keep its wire fields in sync with the same schema the page consumes.
+type Mutable<T> = {-readonly [K in keyof T]: Mutable<T[K]>}
+type FixtureChat = Omit<Mutable<Conversation>, 'turns' | 'compactions'> & {
+	id: string
+	title: string
+	turns: (Mutable<ChatTurn> & {result: Mutable<RunResult>})[]
+	compactions: Compaction[]
+}
 
 async function chatServer(page: Page, withReview = false, live = false) {
 	await page.route('**/api/v2/ai/preferences', route => route.fulfill({json: {revision: 0, default_profile: 'ask', profiles: []}}))
-	const reviews: any[] = []
-	const conversations = new Map<string, any>()
+	const reviews: ReviewInput[] = []
+	const conversations = new Map<string, FixtureChat>()
 	let sends = 0
 	await page.route('**/api/v2/ai/settings', route => route.fulfill({json: {
 		connections: [{id: 'model', name: 'Fixture', kind: 'chat', protocol: 'anthropic', base_url: 'https://fixture.example/v1', model: 'requested', has_key: true}],
@@ -23,11 +34,20 @@ async function chatServer(page: Page, withReview = false, live = false) {
 		const body = request.postDataJSON()
 		if (!id) {
 			if (request.method() === 'GET') {
-    const query = new URL(request.url()).searchParams
-    const scope = query.get('scope'), q = (query.get('q') ?? '').toLowerCase()
-    const items = [...conversations.values()].filter(c => (scope !== 'active' || !c.archived) && (scope !== 'archived' || c.archived) && (!q || `${c.title} ${c.turns.map((t: any) => `${t.prompt} ${t.result?.reply}`).join(' ')}`.toLowerCase().includes(q))).sort((a,b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))).map(c => ({...c, running: c.turns.some((t: any) => t.status === 'running'), turn_count: c.turns.length}))
-    return route.fulfill({json: {items, total_pages: 1, total: items.length}})
-   }
+				const query = new URL(request.url()).searchParams
+				const scope = query.get('scope'), q = (query.get('q') ?? '').toLowerCase()
+				const items = [...conversations.values()]
+					.filter(c => {
+						if (scope === 'active' && c.archived) return false
+						if (scope === 'archived' && !c.archived) return false
+						if (!q) return true
+						const text = c.turns.map(t => `${t.prompt} ${t.result.reply}`).join(' ')
+						return `${c.title} ${text}`.toLowerCase().includes(q)
+					})
+					.sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)))
+					.map(c => ({...c, running: c.turns.some(t => t.status === 'running'), turn_count: c.turns.length}))
+				return route.fulfill({json: {items, total_pages: 1, total: items.length}})
+			}
 			const c = {id: crypto.randomUUID(), title: '', turns: [], compactions: []}
 			conversations.set(c.id, c)
 			return route.fulfill({status: 201, json: c})
@@ -57,7 +77,7 @@ async function chatServer(page: Page, withReview = false, live = false) {
 			}})
 		}
 		if (withReview && action === 'messages') {
-			const turn = c.turns.at(-1)
+			const turn = c.turns.at(-1)!
 			turn.status = 'awaiting_approval'; turn.result.reply = ''
 			turn.result.trace_id = 'fixture-trace-123'; turn.result.pause = 'review'
 			turn.result.budget = {rounds: 1, round_limit: 16, operations: 0, operation_limit: 40}
@@ -65,25 +85,25 @@ async function chatServer(page: Page, withReview = false, live = false) {
 		}
 		if (action === 'review') {
 			reviews.push(body)
-			const turn = c.turns.at(-1)
+			const turn = c.turns.at(-1)!
 			if (body.decision === 'edit') {
-				turn.result.pending.id = crypto.randomUUID(); turn.result.pending.arguments = body.arguments
+				turn.result.pending!.id = crypto.randomUUID(); turn.result.pending!.arguments = body.arguments
 			} else {
-				turn.status = 'completed'; turn.result.pause = ''; turn.result.reply = 'Saved after review'
-				turn.result.actions = [{tool: 'update_task', round: 1, success: true, arguments: turn.result.pending.arguments, result: '{"description":"Private tool result","api_key":"never-share-this-credential"}', duration_ms: 12}]
-				turn.result.pending = null
+				turn.status = 'completed'; delete turn.result.pause; turn.result.reply = 'Saved after review'
+				turn.result.actions = [{tool: 'update_task', round: 1, success: true, arguments: turn.result.pending!.arguments, result: '{"description":"Private tool result","api_key":"never-share-this-credential"}', duration_ms: 12}]
+				delete turn.result.pending
 			}
 		}
 		if (live && action === 'messages') {
-			const turn=c.turns.at(-1);turn.status='running';turn.started=new Date().toISOString();turn.result.reply='';turn.result.stage='model'
+			const turn=c.turns.at(-1)!;turn.status='running';turn.started=new Date().toISOString();turn.result.reply='';turn.result.stage='model'
 			turn.result.steps=[{round:1,started:new Date().toISOString(),model:'actual-fixture',streaming:true,reasoning:'Checking accessible projects as data arrives',text:'',output_characters:48,usage:{input:30,output:5,reported:true},tool_calls:[{id:'draft-1',function:{name:'list_projects',arguments:'{'}}]}];turn.result.actions=[]
 			setTimeout(()=>{turn.status='completed';turn.result.reply='Saved after background execution';turn.result.stage='completed'},2500)
 		}
 		if (action === 'organization') {
-   if (body.pinned !== undefined) { c.pinned = body.pinned; if (body.pinned) c.archived = false }
-   if (body.archived !== undefined) { c.archived = body.archived; if (body.archived) c.pinned = false }
-  }
-  if (action === 'title') c.title = body.title
+			if (body.pinned !== undefined) { c.pinned = body.pinned; if (body.pinned) c.archived = false }
+			if (body.archived !== undefined) { c.archived = body.archived; if (body.archived) c.pinned = false }
+		}
+		if (action === 'title') c.title = body.title
 		if (action === 'compact') {
 			c.compact_error = ''
 			c.compact_progress = undefined
@@ -107,7 +127,7 @@ async function chatServer(page: Page, withReview = false, live = false) {
 			const branch = structuredClone(c)
 			branch.id = crypto.randomUUID()
 			branch.parent_id = id
-			branch.turns = branch.turns.slice(0, branch.turns.findIndex((t: any) => t.id === body.turn_id) + 1)
+			branch.turns = branch.turns.slice(0, branch.turns.findIndex(t => t.id === body.turn_id) + 1)
 			branch.compactions = []
 			conversations.set(branch.id, branch)
 			return route.fulfill({status: 201, json: branch})
@@ -371,59 +391,59 @@ for (const width of [320, 390]) {
 }
 
 test('permission switching survives reload, uses current request settings and restores each conversation', async ({authenticatedPage: page}) => {
- const server = await chatServer(page)
- await page.goto('/ai')
- const profile = page.locator('.profile-switch select')
- const send = async (text: string) => {
-  const request = page.waitForRequest(r => r.url().endsWith('/messages') && r.method() === 'POST')
-  await page.getByLabel('Your request').fill(text)
-  await page.getByLabel('Your request').press('Enter')
-  const body = (await request).postDataJSON()
-  await expect(page.getByLabel('Your request')).toHaveValue('')
-  return body
- }
- expect((await send('Read first')).mode).toBe('read')
- const firstURL = page.url()
- await openConfiguration(page)
- await profile.selectOption('assist')
- await closeConfiguration(page)
- await expect(page.getByRole('status').filter({hasText: 'Applied to the next message'})).toBeVisible()
- await page.reload()
- await openConfiguration(page)
- await expect(profile).toHaveValue('assist')
- await closeConfiguration(page)
- expect((await send('Now write')).mode).toBe('write')
- const first = [...server.conversations.values()][0]
- expect(first.turns[0].result.configuration.mode).toBe('read')
- expect(first.turns[1].result.configuration.mode).toBe('write')
- // A clean tab restores the server's last effective settings, not the account read-only default.
- await page.evaluate(() => sessionStorage.clear())
- await page.reload()
- await openConfiguration(page)
- await expect(page.locator('.composer-hint')).toContainText('Next message:')
- await expect(page.locator('.composer-hint')).toContainText('Execute')
- await profile.selectOption('ask')
- await closeConfiguration(page)
- expect((await send('Read again')).mode).toBe('read')
- const configuration = await openConfiguration(page)
- await configuration.getByRole('button', {name: 'Permissions and execution'}).click()
- const panel = page.getByRole('dialog', {name: 'Scenarios & preferences'})
- await panel.getByRole('button', {name: /Plan & review Turn ideas/}).click()
- await panel.getByRole('button', {name: 'Use for upcoming messages'}).click()
- await closeConfiguration(page)
- const write = await send('Use reviewed writes')
- expect(write.mode).toBe('write'); expect(write.approval).toBe('review')
- await page.goto('/ai')
- await openConfiguration(page)
- await expect(profile).toHaveValue('ask')
- await closeConfiguration(page)
- expect((await send('Separate read conversation')).mode).toBe('read')
- await page.goto(firstURL)
- await openConfiguration(page)
- await expect(page.locator('.composer-hint')).toContainText(/Review/i)
- await closeConfiguration(page)
- const restored = await send('Continue original')
- expect(restored.mode).toBe('write'); expect(restored.approval).toBe('review')
+	const server = await chatServer(page)
+	await page.goto('/ai')
+	const profile = page.locator('.profile-switch select')
+	const send = async (text: string) => {
+		const request = page.waitForRequest(r => r.url().endsWith('/messages') && r.method() === 'POST')
+		await page.getByLabel('Your request').fill(text)
+		await page.getByLabel('Your request').press('Enter')
+		const body = (await request).postDataJSON()
+		await expect(page.getByLabel('Your request')).toHaveValue('')
+		return body
+	}
+	expect((await send('Read first')).mode).toBe('read')
+	const firstURL = page.url()
+	await openConfiguration(page)
+	await profile.selectOption('assist')
+	await closeConfiguration(page)
+	await expect(page.getByRole('status').filter({hasText: 'Applied to the next message'})).toBeVisible()
+	await page.reload()
+	await openConfiguration(page)
+	await expect(profile).toHaveValue('assist')
+	await closeConfiguration(page)
+	expect((await send('Now write')).mode).toBe('write')
+	const first = [...server.conversations.values()][0]
+	expect(first.turns[0].result.configuration?.mode).toBe('read')
+	expect(first.turns[1].result.configuration?.mode).toBe('write')
+	// A clean tab restores the server's last effective settings, not the account read-only default.
+	await page.evaluate(() => sessionStorage.clear())
+	await page.reload()
+	await openConfiguration(page)
+	await expect(page.locator('.composer-hint')).toContainText('Next message:')
+	await expect(page.locator('.composer-hint')).toContainText('Execute')
+	await profile.selectOption('ask')
+	await closeConfiguration(page)
+	expect((await send('Read again')).mode).toBe('read')
+	const configuration = await openConfiguration(page)
+	await configuration.getByRole('button', {name: 'Permissions and execution'}).click()
+	const panel = page.getByRole('dialog', {name: 'Scenarios & preferences'})
+	await panel.getByRole('button', {name: /Plan & review Turn ideas/}).click()
+	await panel.getByRole('button', {name: 'Use for upcoming messages'}).click()
+	await closeConfiguration(page)
+	const write = await send('Use reviewed writes')
+	expect(write.mode).toBe('write'); expect(write.approval).toBe('review')
+	await page.goto('/ai')
+	await openConfiguration(page)
+	await expect(profile).toHaveValue('ask')
+	await closeConfiguration(page)
+	expect((await send('Separate read conversation')).mode).toBe('read')
+	await page.goto(firstURL)
+	await openConfiguration(page)
+	await expect(page.locator('.composer-hint')).toContainText(/Review/i)
+	await closeConfiguration(page)
+	const restored = await send('Continue original')
+	expect(restored.mode).toBe('write'); expect(restored.approval).toBe('review')
 })
 
 test('unattended follows the submitted turn and restores from its saved server configuration', async ({
@@ -454,7 +474,7 @@ test('unattended follows the submitted turn and restores from its saved server c
 		},
 	})
 	await expect(page.locator('.chat-markdown')).toHaveText('Saved answer')
-	expect([...server.conversations.values()][0].turns[0].result.configuration.approval).toBe('unattended')
+	expect([...server.conversations.values()][0].turns[0].result.configuration?.approval).toBe('unattended')
 	await page.evaluate(() => sessionStorage.clear())
 	await page.reload()
 	await page.locator('.configuration-toggle:visible').click()
@@ -476,77 +496,77 @@ test('unattended follows the submitted turn and restores from its saved server c
 })
 
 for (const width of [1440, 390]) {
- test(`sending is immediate and sources stay collapsed at ${width}px`, async ({authenticatedPage: page}, testInfo) => {
-  const server = await chatServer(page)
-  let unblock!: () => void
-  const gate = new Promise<void>(resolve => { unblock = resolve })
-  await page.route('**/ai/conversations/*/messages', async route => { await gate; await route.fallback() })
-  await page.setViewportSize({width, height: 900})
-  await page.goto('/ai')
-  await page.getByLabel('Your request').fill('Show sources without blocking the composer')
-  await page.getByLabel('Your request').press('Enter')
-  await expect(page.locator('.user-message p')).toHaveText('Show sources without blocking the composer')
-  await expect(page.getByLabel('Your request')).toHaveValue('')
-  await expect(page.locator('.thinking-status')).toHaveText('Sending…')
-  await page.locator('.chat-turn').evaluate(el => { el.setAttribute('data-identity-check', 'same-node') })
-  unblock()
-  await expect(page.locator('.chat-markdown')).toHaveText('Saved answer')
-  await expect(page.locator('.chat-turn')).toHaveCount(1)
-  await expect(page.locator('.chat-turn')).toHaveAttribute('data-identity-check', 'same-node')
-  expect((await page.locator('.conversation-toolbar').boundingBox())!.height).toBeLessThan(65)
-  const c = [...server.conversations.values()][0]
-  c.turns[0].result.actions = [{round: 1, tool: 'web_search', success: true, search: {verified: true, protocol: 'deepseek', endpoint: 'https://api.deepseek.com/v1/tools/search', duration_ms: 123, sources: [{title: 'Vikunja documentation', url: 'https://vikunja.io/docs/'}, {title: 'Vue performance', url: 'https://vuejs.org/guide/best-practices/performance'}]}}]
-  await page.reload()
-  const evidence = page.locator('.assistant-message > .web-evidence')
-  await expect(evidence.locator('.sources-disclosure')).not.toHaveAttribute('open')
-  await expect(evidence.getByRole('link')).toHaveCount(0)
-  await evidence.locator('.sources-disclosure > summary').click()
-  await expect(evidence.getByRole('link', {name: 'Vikunja documentation'})).toBeVisible()
-  await expect(evidence.locator('.source-diagnostics')).not.toHaveAttribute('open')
-  await evidence.locator('.source-diagnostics > summary').click()
-  await expect(evidence.locator('code')).toHaveText('https://api.deepseek.com/v1/tools/search')
-  await evidence.locator('.sources-disclosure > summary').click()
-  await expect(evidence.getByRole('link')).toHaveCount(0)
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await page.screenshot({path: testInfo.outputPath(`chat-sources-${width}.png`), animations: 'disabled'})
- })
+	test(`sending is immediate and sources stay collapsed at ${width}px`, async ({authenticatedPage: page}, testInfo) => {
+		const server = await chatServer(page)
+		let unblock!: () => void
+		const gate = new Promise<void>(resolve => { unblock = resolve })
+		await page.route('**/ai/conversations/*/messages', async route => { await gate; await route.fallback() })
+		await page.setViewportSize({width, height: 900})
+		await page.goto('/ai')
+		await page.getByLabel('Your request').fill('Show sources without blocking the composer')
+		await page.getByLabel('Your request').press('Enter')
+		await expect(page.locator('.user-message p')).toHaveText('Show sources without blocking the composer')
+		await expect(page.getByLabel('Your request')).toHaveValue('')
+		await expect(page.locator('.thinking-status')).toHaveText('Sending…')
+		await page.locator('.chat-turn').evaluate(el => { el.setAttribute('data-identity-check', 'same-node') })
+		unblock()
+		await expect(page.locator('.chat-markdown')).toHaveText('Saved answer')
+		await expect(page.locator('.chat-turn')).toHaveCount(1)
+		await expect(page.locator('.chat-turn')).toHaveAttribute('data-identity-check', 'same-node')
+		expect((await page.locator('.conversation-toolbar').boundingBox())!.height).toBeLessThan(65)
+		const c = [...server.conversations.values()][0]
+		c.turns[0].result.actions = [{round: 1, tool: 'web_search', success: true, search: {verified: true, protocol: 'deepseek', endpoint: 'https://api.deepseek.com/v1/tools/search', duration_ms: 123, sources: [{title: 'Vikunja documentation', url: 'https://vikunja.io/docs/'}, {title: 'Vue performance', url: 'https://vuejs.org/guide/best-practices/performance'}]}}]
+		await page.reload()
+		const evidence = page.locator('.assistant-message > .web-evidence')
+		await expect(evidence.locator('.sources-disclosure')).not.toHaveAttribute('open')
+		await expect(evidence.getByRole('link')).toHaveCount(0)
+		await evidence.locator('.sources-disclosure > summary').click()
+		await expect(evidence.getByRole('link', {name: 'Vikunja documentation'})).toBeVisible()
+		await expect(evidence.locator('.source-diagnostics')).not.toHaveAttribute('open')
+		await evidence.locator('.source-diagnostics > summary').click()
+		await expect(evidence.locator('code')).toHaveText('https://api.deepseek.com/v1/tools/search')
+		await evidence.locator('.sources-disclosure > summary').click()
+		await expect(evidence.getByRole('link')).toHaveCount(0)
+		expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+		await page.screenshot({path: testInfo.outputPath(`chat-sources-${width}.png`), animations: 'disabled'})
+	})
 }
 
 test('failed send restores the draft and removes the pending row', async ({authenticatedPage: page}) => {
- await chatServer(page)
- await page.route('**/ai/conversations/*/messages', route => route.fulfill({status: 503, json: {message: 'Fixture unavailable'}}))
- await page.goto('/ai')
- await page.getByLabel('Your request').fill('Keep this unsent draft')
- await page.getByLabel('Your request').press('Enter')
- await expect(page.getByText('The message could not be sent. Your draft has been kept.')).toBeVisible()
- await expect(page.getByLabel('Your request')).toHaveValue('Keep this unsent draft')
- await expect(page.locator('.chat-turn')).toHaveCount(0)
+	await chatServer(page)
+	await page.route('**/ai/conversations/*/messages', route => route.fulfill({status: 503, json: {message: 'Fixture unavailable'}}))
+	await page.goto('/ai')
+	await page.getByLabel('Your request').fill('Keep this unsent draft')
+	await page.getByLabel('Your request').press('Enter')
+	await expect(page.getByText('The message could not be sent. Your draft has been kept.')).toBeVisible()
+	await expect(page.getByLabel('Your request')).toHaveValue('Keep this unsent draft')
+	await expect(page.locator('.chat-turn')).toHaveCount(0)
 })
 
 for (const width of [1440, 390, 320]) {
- test(`icon centers and completed output speed at ${width}px`, async ({authenticatedPage: page}, testInfo) => {
-  const server = await chatServer(page)
-  await page.setViewportSize({width, height: 900})
-  await page.goto('/ai')
-  const sendButton = page.getByRole('button', {name: 'Send request', exact: true})
-  async function expectCentered(selector: string) {
-   const measurements = await page.locator(selector).evaluateAll(buttons => buttons.filter(b => b.getBoundingClientRect().width > 0).map(button => {
-    const b = button.getBoundingClientRect(), svg = button.querySelector('svg')!.getBoundingClientRect()
-    return {dx: Math.abs(svg.x + svg.width / 2 - b.x - b.width / 2), dy: Math.abs(svg.y + svg.height / 2 - b.y - b.height / 2)}
-   }))
-   expect(measurements.length).toBeGreaterThan(0)
-   for (const m of measurements) { expect(m.dx).toBeLessThan(0.75); expect(m.dy).toBeLessThan(0.75) }
-  }
-  await expect(sendButton).toBeVisible()
-  await expectCentered('.composer .send')
-  await page.getByLabel('Your request').fill('Measure the final model response')
-  await expectCentered('.composer .send')
-  await sendButton.click()
-  await expect(page.locator('.output-speed > summary')).toContainText('10.1 tokens/s')
-  const c = [...server.conversations.values()][0]
-  // The preceding model request and a long tool call must not affect the final response speed.
-  c.turns[0].result.duration_ms = 90000
-  c.turns[0].result.usage.output = 9999
+	test(`icon centers and completed output speed at ${width}px`, async ({authenticatedPage: page}, testInfo) => {
+		const server = await chatServer(page)
+		await page.setViewportSize({width, height: 900})
+		await page.goto('/ai')
+		const sendButton = page.getByRole('button', {name: 'Send request', exact: true})
+		async function expectCentered(selector: string) {
+			const measurements = await page.locator(selector).evaluateAll(buttons => buttons.filter(b => b.getBoundingClientRect().width > 0).map(button => {
+				const b = button.getBoundingClientRect(), svg = button.querySelector('svg')!.getBoundingClientRect()
+				return {dx: Math.abs(svg.x + svg.width / 2 - b.x - b.width / 2), dy: Math.abs(svg.y + svg.height / 2 - b.y - b.height / 2)}
+			}))
+			expect(measurements.length).toBeGreaterThan(0)
+			for (const m of measurements) { expect(m.dx).toBeLessThan(0.75); expect(m.dy).toBeLessThan(0.75) }
+		}
+		await expect(sendButton).toBeVisible()
+		await expectCentered('.composer .send')
+		await page.getByLabel('Your request').fill('Measure the final model response')
+		await expectCentered('.composer .send')
+		await sendButton.click()
+		await expect(page.locator('.output-speed > summary')).toContainText('10.1 tokens/s')
+		const c = [...server.conversations.values()][0]
+		// The preceding model request and a long tool call must not affect the final response speed.
+		c.turns[0].result.duration_ms = 90000
+  c.turns[0].result.usage!.output = 9999
   c.turns[0].result.steps = [{round: 1, model: 'tool-model', streaming: true, duration_ms: 20000, first_token_ms: 10000, usage: {reported: true, output: 999}}, {round: 2, model: 'final-model', text: '**Saved answer**', streaming: true, duration_ms: 3000, first_token_ms: 1000, usage: {reported: true, output: 101}}]
   await page.reload()
   await expect(page.locator('.output-speed > summary')).toHaveText('Output speed: 50.0 tokens/s')
@@ -561,118 +581,118 @@ for (const width of [1440, 390, 320]) {
   await expectCentered('.composer .send')
   await expectCentered('.conversation-toolbar .chat-menu-trigger')
   await page.screenshot({path: testInfo.outputPath(`chat-stop-centered-${width}.png`), animations: 'disabled'})
-  c.turns[0].status = 'completed'; c.turns[0].result.steps[1].streaming = false
+  c.turns[0].status = 'completed'; c.turns[0].result.steps![1].streaming = false
   await page.reload()
   await expect(page.locator('.output-speed > summary')).toHaveText('Request-average speed: 33.7 tokens/s')
-  c.turns[0].result.steps[1].usage.reported = false
+  c.turns[0].result.steps![1].usage!.reported = false
   await page.reload()
   await expect(page.locator('.output-speed > summary')).toHaveText('Output speed: Unavailable')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
- })
+	})
 }
 
 for (const width of [1440, 390, 320]) {
- test(`floating Arona ${width}px preserves the page and continues when minimized`, async ({authenticatedPage: page}, testInfo) => {
-  const server = await chatServer(page, false, true)
-  await page.setViewportSize({width, height: 900})
-  await page.goto('/user/settings/general')
-  await expect(page).toHaveTitle(/General Settings/)
-  const originalURL = page.url()
-  const originalTitle = await page.title()
-  await page.getByRole('button', {name: 'Open floating Arona', exact: true}).click()
-  const panel = page.getByRole('region', {name: 'Arona', exact: true})
-  await expect(panel).toBeVisible()
-  await panel.getByLabel('Your request').fill('Keep working while I browse')
-  await expect(panel.getByRole('button', {name: 'Send request', exact: true})).toBeEnabled()
-  await panel.getByRole('button', {name: 'Send request', exact: true}).click()
-  await expect(panel.locator('.thinking-status')).toBeVisible()
-  expect(page.url()).toBe(originalURL)
-  expect(await page.title()).toBe(originalTitle)
-  const box = await panel.boundingBox()
-  expect(box!.x).toBeGreaterThanOrEqual(0)
-  expect(box!.x + box!.width).toBeLessThanOrEqual(width)
-  await panel.getByRole('button', {name: 'Minimize Arona (keep working)', exact: true}).click()
-  await expect(panel).toBeHidden()
-  await page.getByRole('button', {name: 'Open floating Arona', exact: true}).click()
-  await expect(panel.locator('.chat-markdown')).toContainText('Saved after background execution')
-  expect(server.sends()).toBe(1)
-  await page.screenshot({path: testInfo.outputPath(`floating-${width}.png`)})
-  const id = [...server.conversations.keys()][0]
-  await panel.getByRole('button', {name: 'Open full conversation page', exact: true}).click()
-  await expect(page).toHaveURL(new RegExp(`/ai\\?chat=${id}`))
-  await expect(page.locator('.chat-markdown')).toContainText('Saved after background execution')
-  await expect(page.locator('.floating-arona')).toHaveCount(0)
- })
+	test(`floating Arona ${width}px preserves the page and continues when minimized`, async ({authenticatedPage: page}, testInfo) => {
+		const server = await chatServer(page, false, true)
+		await page.setViewportSize({width, height: 900})
+		await page.goto('/user/settings/general')
+		await expect(page).toHaveTitle(/General Settings/)
+		const originalURL = page.url()
+		const originalTitle = await page.title()
+		await page.getByRole('button', {name: 'Open floating Arona', exact: true}).click()
+		const panel = page.getByRole('region', {name: 'Arona', exact: true})
+		await expect(panel).toBeVisible()
+		await panel.getByLabel('Your request').fill('Keep working while I browse')
+		await expect(panel.getByRole('button', {name: 'Send request', exact: true})).toBeEnabled()
+		await panel.getByRole('button', {name: 'Send request', exact: true}).click()
+		await expect(panel.locator('.thinking-status')).toBeVisible()
+		expect(page.url()).toBe(originalURL)
+		expect(await page.title()).toBe(originalTitle)
+		const box = await panel.boundingBox()
+		expect(box!.x).toBeGreaterThanOrEqual(0)
+		expect(box!.x + box!.width).toBeLessThanOrEqual(width)
+		await panel.getByRole('button', {name: 'Minimize Arona (keep working)', exact: true}).click()
+		await expect(panel).toBeHidden()
+		await page.getByRole('button', {name: 'Open floating Arona', exact: true}).click()
+		await expect(panel.locator('.chat-markdown')).toContainText('Saved after background execution')
+		expect(server.sends()).toBe(1)
+		await page.screenshot({path: testInfo.outputPath(`floating-${width}.png`)})
+		const id = [...server.conversations.keys()][0]
+		await panel.getByRole('button', {name: 'Open full conversation page', exact: true}).click()
+		await expect(page).toHaveURL(new RegExp(`/ai\\?chat=${id}`))
+		await expect(page.locator('.chat-markdown')).toContainText('Saved after background execution')
+		await expect(page.locator('.floating-arona')).toHaveCount(0)
+	})
 }
 
 
 test('floating Arona refreshes the visible task and follows task dialog context', async ({authenticatedPage: page, apiContext}) => {
- const server = await chatServer(page, false, true)
- await createProjects(1)
- await TaskFactory.create(1, {title: 'Before agent change'})
- await BucketFactory.create(1, {id: 1, project_view_id: 4})
- await TaskBucketFactory.create(1, {task_id: 1, bucket_id: 1, project_view_id: 4})
- await page.setViewportSize({width: 1440, height: 900})
- await page.goto('/projects/1/4')
- await page.getByText('Before agent change', {exact: true}).click()
- await expect(page.locator('dialog.task-detail-view-modal[open]')).toBeVisible()
- await page.getByRole('button', {name: 'Open floating Arona', exact: true}).click()
- const panel = page.getByRole('region', {name: 'Arona', exact: true})
- await panel.press('Escape')
- await expect(panel).toBeHidden()
- await expect(page.locator('dialog.task-detail-view-modal[open]')).toBeVisible()
- await page.getByRole('button', {name: 'Open floating Arona', exact: true}).click()
- await panel.getByLabel('Your request').fill('Rename the current task')
- await expect(panel.getByRole('button', {name: 'Send request', exact: true})).toBeEnabled()
- const sent = page.waitForRequest(r => r.url().endsWith('/messages') && r.method() === 'POST')
- await panel.getByRole('button', {name: 'Send request', exact: true}).click()
- const request = (await sent).postDataJSON()
- expect(JSON.parse(request.page_context)).toMatchObject({project_id: 1, task_id: 1})
- const token = await page.evaluate(() => localStorage.getItem('token'))
- const root = apiRootUrl(process.env.API_URL || 'http://127.0.0.1:3456') + '/api/v2'
- const response = await apiContext.patch(`${root}/tasks/1`, {headers: {Authorization: `Bearer ${token}`, 'Content-Type': 'application/merge-patch+json'}, data: {title: 'Changed by agent fixture'}})
- expect(response.ok()).toBe(true)
- const conversation = [...server.conversations.values()][0]
- conversation.turns[0].result.actions = [{tool: 'update_task', success: true, arguments: '{"id":1}', result: '{}'}]
- await expect(page.locator('.task-view')).toContainText('Changed by agent fixture')
- await panel.getByRole('button', {name: 'Minimize Arona (keep working)', exact: true}).click()
- // Return to the project without a reload; the same floating conversation survives.
- await page.getByRole('button', {name: 'Close dialog', exact: true}).click()
- await expect(page.locator('dialog.task-detail-view-modal[open]')).toHaveCount(0)
- await page.getByRole('button', {name: 'Open floating Arona', exact: true}).click()
- await expect(panel.locator('.user-message')).toContainText('Rename the current task')
- expect(server.sends()).toBe(1)
+	const server = await chatServer(page, false, true)
+	await createProjects(1)
+	await TaskFactory.create(1, {title: 'Before agent change'})
+	await BucketFactory.create(1, {id: 1, project_view_id: 4})
+	await TaskBucketFactory.create(1, {task_id: 1, bucket_id: 1, project_view_id: 4})
+	await page.setViewportSize({width: 1440, height: 900})
+	await page.goto('/projects/1/4')
+	await page.getByText('Before agent change', {exact: true}).click()
+	await expect(page.locator('dialog.task-detail-view-modal[open]')).toBeVisible()
+	await page.getByRole('button', {name: 'Open floating Arona', exact: true}).click()
+	const panel = page.getByRole('region', {name: 'Arona', exact: true})
+	await panel.press('Escape')
+	await expect(panel).toBeHidden()
+	await expect(page.locator('dialog.task-detail-view-modal[open]')).toBeVisible()
+	await page.getByRole('button', {name: 'Open floating Arona', exact: true}).click()
+	await panel.getByLabel('Your request').fill('Rename the current task')
+	await expect(panel.getByRole('button', {name: 'Send request', exact: true})).toBeEnabled()
+	const sent = page.waitForRequest(r => r.url().endsWith('/messages') && r.method() === 'POST')
+	await panel.getByRole('button', {name: 'Send request', exact: true}).click()
+	const request = (await sent).postDataJSON()
+	expect(JSON.parse(request.page_context)).toMatchObject({project_id: 1, task_id: 1})
+	const token = await page.evaluate(() => localStorage.getItem('token'))
+	const root = apiRootUrl(process.env.API_URL || 'http://127.0.0.1:3456') + '/api/v2'
+	const response = await apiContext.patch(`${root}/tasks/1`, {headers: {Authorization: `Bearer ${token}`, 'Content-Type': 'application/merge-patch+json'}, data: {title: 'Changed by agent fixture'}})
+	expect(response.ok()).toBe(true)
+	const conversation = [...server.conversations.values()][0]
+	conversation.turns[0].result.actions = [{tool: 'update_task', success: true, arguments: '{"id":1}', result: '{}'}]
+	await expect(page.locator('.task-view')).toContainText('Changed by agent fixture')
+	await panel.getByRole('button', {name: 'Minimize Arona (keep working)', exact: true}).click()
+	// Return to the project without a reload; the same floating conversation survives.
+	await page.getByRole('button', {name: 'Close dialog', exact: true}).click()
+	await expect(page.locator('dialog.task-detail-view-modal[open]')).toHaveCount(0)
+	await page.getByRole('button', {name: 'Open floating Arona', exact: true}).click()
+	await expect(panel.locator('.user-message')).toContainText('Rename the current task')
+	expect(server.sends()).toBe(1)
 })
 
 for (const width of [1440, 390, 320]) {
- test(`retry interrupted model round from saved results at ${width}px`, async ({authenticatedPage: page}) => {
-  const server = await chatServer(page)
-  const id = crypto.randomUUID(), turnID = crypto.randomUUID()
-  const c = {id, title: 'Interrupted request', turns: [{id: turnID, request_id: 'original-request', prompt: 'Create a meeting', status: 'failed', retryable: true, result: {stage: 'model', error: 'The model response stream was interrupted.', steps: [], actions: [{tool: 'create_task', success: true, result: '{"id":123}'}]}}], compactions: []}
-  server.conversations.set(id, c)
-  let retries = 0
-  await page.route(`**/ai/conversations/${id}/review`, async route => {
-   expect(route.request().postDataJSON().decision).toBe('retry')
-   expect(route.request().postDataJSON().turn_id).toBe(turnID)
-   retries++
-   await new Promise(resolve => setTimeout(resolve, 300))
-   Object.assign(c.turns[0], {status: 'completed', retryable: false})
-   Object.assign(c.turns[0].result, {error: '', reply: 'Continued without another create'})
-   await route.fulfill({status: 201, json: c})
-  })
-  await page.setViewportSize({width, height: 900})
-  await page.goto(`/ai?chat=${id}`)
-  const button = page.getByRole('button', {name: 'Retry and continue', exact: true})
-  await expect(button).toBeVisible()
-  await page.reload()
-  await button.click()
-  await expect(button).toBeDisabled()
-  await expect(page.getByText('Continued without another create', {exact: true})).toBeVisible()
-  await expect(button).toHaveCount(0)
-  expect(retries).toBe(1)
-  expect(server.sends()).toBe(0)
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
- })
+	test(`retry interrupted model round from saved results at ${width}px`, async ({authenticatedPage: page}) => {
+		const server = await chatServer(page)
+		const id = crypto.randomUUID(), turnID = crypto.randomUUID()
+		const c: FixtureChat = {id, title: 'Interrupted request', turns: [{id: turnID, request_id: 'original-request', prompt: 'Create a meeting', status: 'failed', retryable: true, result: {stage: 'model', error: 'The model response stream was interrupted.', steps: [], actions: [{tool: 'create_task', success: true, result: '{"id":123}'}]}}], compactions: []}
+		server.conversations.set(id, c)
+		let retries = 0
+		await page.route(`**/ai/conversations/${id}/review`, async route => {
+			expect(route.request().postDataJSON().decision).toBe('retry')
+			expect(route.request().postDataJSON().turn_id).toBe(turnID)
+			retries++
+			await new Promise(resolve => setTimeout(resolve, 300))
+			Object.assign(c.turns[0], {status: 'completed', retryable: false})
+			Object.assign(c.turns[0].result, {error: '', reply: 'Continued without another create'})
+			await route.fulfill({status: 201, json: c})
+		})
+		await page.setViewportSize({width, height: 900})
+		await page.goto(`/ai?chat=${id}`)
+		const button = page.getByRole('button', {name: 'Retry and continue', exact: true})
+		await expect(button).toBeVisible()
+		await page.reload()
+		await button.click()
+		await expect(button).toBeDisabled()
+		await expect(page.getByText('Continued without another create', {exact: true})).toBeVisible()
+		await expect(button).toHaveCount(0)
+		expect(retries).toBe(1)
+		expect(server.sends()).toBe(0)
+		expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+	})
 }
 
 for (const width of [1440, 390, 320]) {
@@ -705,98 +725,98 @@ for (const width of [1440, 390, 320]) {
 }
 
 for (const width of [1440, 390, 320]) {
- test(`chat history management ${width}px pins searches archives restores and deletes without losing the current draft`, async ({authenticatedPage: page}) => {
-  await page.setViewportSize({width, height: 900})
-  const server = await chatServer(page)
-  const first = {id: crypto.randomUUID(), title: 'Planning one', updated: new Date().toISOString(), turns: [{id: crypto.randomUUID(), prompt: 'Unique needle in message', status: 'completed', result: {reply: 'Saved answer'}}], compactions: []}
-  const second = {id: crypto.randomUUID(), title: 'Planning two', updated: new Date().toISOString(), turns: [], compactions: []}
-  server.conversations.set(first.id, first); server.conversations.set(second.id, second)
-  await page.goto(`/ai?chat=${first.id}`)
-  await page.getByLabel('Your request').fill('Keep this draft')
-  if (!await page.locator('.chat-sidebar').isVisible()) await page.getByRole('button', {name: 'Conversations', exact: true}).click()
-  const row = () => page.locator(`[data-chat-id="${second.id}"]`)
-  await row().getByRole('button', {name: 'Options for Planning two'}).click()
-  await page.getByRole('menuitem', {name: 'Pin chat', exact: true}).click()
-  await expect(page.getByRole('region', {name: 'Pinned'}).locator('[data-chat-id]')).toHaveAttribute('data-chat-id', second.id)
-  await row().getByRole('button', {name: 'Options for Planning two'}).click()
-  await page.getByRole('menuitem', {name: 'Rename conversation'}).click()
-  const dialog = page.getByRole('dialog', {name: 'Rename conversation'})
-  await dialog.getByRole('textbox', {name: 'Chat title'}).fill('Renamed second')
-  await dialog.getByRole('button', {name: 'Save', exact: true}).click()
-  await expect(dialog).not.toBeVisible()
-  await expect(row()).toContainText('Renamed second')
-  await page.screenshot({path: `/opt/vikunja-tcymc/worklogs/v25-history-${width}.png`})
-  await row().getByRole('button', {name: 'Options for Renamed second'}).click()
-  await page.getByRole('menuitem', {name: 'Archive', exact: true}).click()
-  await expect(row()).toHaveCount(0)
-  await page.getByRole('button', {name: 'Archived', exact: true}).click()
-  await expect(row()).toBeVisible()
-  await row().getByRole('button', {name: 'Options for Renamed second'}).click()
-  await page.getByRole('menuitem', {name: 'Unarchive', exact: true}).click()
-  await expect(row()).toHaveCount(0)
-  await page.getByRole('button', {name: 'Chats', exact: true}).click()
-  // The list shown until the debounced search runs may be the cached one, so wait for the search itself.
-  const searched = page.waitForResponse(response => {
-   const url = new URL(response.url())
-   return response.request().method() === 'GET' && url.pathname.endsWith('/ai/conversations')
+	test(`chat history management ${width}px pins searches archives restores and deletes without losing the current draft`, async ({authenticatedPage: page}) => {
+		await page.setViewportSize({width, height: 900})
+		const server = await chatServer(page)
+		const first: FixtureChat = {id: crypto.randomUUID(), title: 'Planning one', updated: new Date().toISOString(), turns: [{id: crypto.randomUUID(), prompt: 'Unique needle in message', status: 'completed', result: {reply: 'Saved answer'}}], compactions: []}
+		const second = {id: crypto.randomUUID(), title: 'Planning two', updated: new Date().toISOString(), turns: [], compactions: []}
+		server.conversations.set(first.id, first); server.conversations.set(second.id, second)
+		await page.goto(`/ai?chat=${first.id}`)
+		await page.getByLabel('Your request').fill('Keep this draft')
+		if (!await page.locator('.chat-sidebar').isVisible()) await page.getByRole('button', {name: 'Conversations', exact: true}).click()
+		const row = () => page.locator(`[data-chat-id="${second.id}"]`)
+		await row().getByRole('button', {name: 'Options for Planning two'}).click()
+		await page.getByRole('menuitem', {name: 'Pin chat', exact: true}).click()
+		await expect(page.getByRole('region', {name: 'Pinned'}).locator('[data-chat-id]')).toHaveAttribute('data-chat-id', second.id)
+		await row().getByRole('button', {name: 'Options for Planning two'}).click()
+		await page.getByRole('menuitem', {name: 'Rename conversation'}).click()
+		const dialog = page.getByRole('dialog', {name: 'Rename conversation'})
+		await dialog.getByRole('textbox', {name: 'Chat title'}).fill('Renamed second')
+		await dialog.getByRole('button', {name: 'Save', exact: true}).click()
+		await expect(dialog).not.toBeVisible()
+		await expect(row()).toContainText('Renamed second')
+		await page.screenshot({path: `/opt/vikunja-tcymc/worklogs/v25-history-${width}.png`})
+		await row().getByRole('button', {name: 'Options for Renamed second'}).click()
+		await page.getByRole('menuitem', {name: 'Archive', exact: true}).click()
+		await expect(row()).toHaveCount(0)
+		await page.getByRole('button', {name: 'Archived', exact: true}).click()
+		await expect(row()).toBeVisible()
+		await row().getByRole('button', {name: 'Options for Renamed second'}).click()
+		await page.getByRole('menuitem', {name: 'Unarchive', exact: true}).click()
+		await expect(row()).toHaveCount(0)
+		await page.getByRole('button', {name: 'Chats', exact: true}).click()
+		// The list shown until the debounced search runs may be the cached one, so wait for the search itself.
+		const searched = page.waitForResponse(response => {
+			const url = new URL(response.url())
+			return response.request().method() === 'GET' && url.pathname.endsWith('/ai/conversations')
     && url.searchParams.get('q') === 'needle' && url.searchParams.get('scope') === 'all'
-  })
-  await page.getByRole('searchbox', {name: 'Search chats'}).fill('needle')
-  await searched
-  // Only the chat whose message holds the needle, and only under the results heading.
-  await expect(page.getByRole('region', {name: 'Search results'}).locator('.history-link')).toHaveText(['Planning one'])
-  await expect(row()).toHaveCount(0)
-  await page.getByRole('searchbox', {name: 'Search chats'}).fill('')
-  await expect(row()).toBeVisible()
-  await row().getByRole('button', {name: 'Options for Renamed second'}).click()
-  await page.getByRole('menuitem', {name: 'Delete conversation'}).click()
-  const deletion = page.getByRole('dialog', {name: 'Delete conversation'})
-  await expect(deletion).toContainText('cannot be undone')
-  await deletion.getByRole('button', {name: 'Cancel', exact: true}).click()
-  expect(server.conversations.has(second.id)).toBe(true)
-  await row().getByRole('button', {name: 'Options for Renamed second'}).click()
-  await page.getByRole('menuitem', {name: 'Delete conversation'}).click()
-  await deletion.getByRole('button', {name: 'Delete conversation', exact: true}).click()
-  await expect(row()).toHaveCount(0)
-  await page.locator('.history-panel').getByRole('button', {name: 'Close chat history', exact: true}).click()
-  await expect(page.getByLabel('Your request')).toHaveValue('Keep this draft')
-  expect(server.conversations.has(first.id)).toBe(true)
-  expect(server.sends()).toBe(0)
-  await page.reload()
-  await expect(page.locator('.conversation-details-trigger')).toHaveText('Planning one')
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)
-  expect(overflow).toBe(false)
- })
+		})
+		await page.getByRole('searchbox', {name: 'Search chats'}).fill('needle')
+		await searched
+		// Only the chat whose message holds the needle, and only under the results heading.
+		await expect(page.getByRole('region', {name: 'Search results'}).locator('.history-link')).toHaveText(['Planning one'])
+		await expect(row()).toHaveCount(0)
+		await page.getByRole('searchbox', {name: 'Search chats'}).fill('')
+		await expect(row()).toBeVisible()
+		await row().getByRole('button', {name: 'Options for Renamed second'}).click()
+		await page.getByRole('menuitem', {name: 'Delete conversation'}).click()
+		const deletion = page.getByRole('dialog', {name: 'Delete conversation'})
+		await expect(deletion).toContainText('cannot be undone')
+		await deletion.getByRole('button', {name: 'Cancel', exact: true}).click()
+		expect(server.conversations.has(second.id)).toBe(true)
+		await row().getByRole('button', {name: 'Options for Renamed second'}).click()
+		await page.getByRole('menuitem', {name: 'Delete conversation'}).click()
+		await deletion.getByRole('button', {name: 'Delete conversation', exact: true}).click()
+		await expect(row()).toHaveCount(0)
+		await page.locator('.history-panel').getByRole('button', {name: 'Close chat history', exact: true}).click()
+		await expect(page.getByLabel('Your request')).toHaveValue('Keep this draft')
+		expect(server.conversations.has(first.id)).toBe(true)
+		expect(server.sends()).toBe(0)
+		await page.reload()
+		await expect(page.locator('.conversation-details-trigger')).toHaveText('Planning one')
+		const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)
+		expect(overflow).toBe(false)
+	})
 }
 
 test('chat history keyboard menu protects running work and current deletion returns to a clean composer', async ({authenticatedPage: page}) => {
- const server = await chatServer(page)
- const chat: any = {id: crypto.randomUUID(), title: 'Live chat', turns: [{id: crypto.randomUUID(), status: 'running', prompt: 'Continue', result: {}}], compactions: []}
- server.conversations.set(chat.id, chat)
- await page.goto(`/ai?chat=${chat.id}`)
- const trigger = page.locator('.conversation-toolbar .chat-menu-trigger')
- await trigger.focus(); await page.keyboard.press('Enter')
- await expect(page.getByRole('menuitem', {name: 'Delete conversation'})).toBeDisabled()
- await expect(page.getByRole('menuitem', {name: 'Pin chat', exact: true})).toBeFocused()
- await page.keyboard.press('ArrowDown')
- await expect(page.getByRole('menuitem', {name: 'Rename conversation'})).toBeFocused()
- await page.keyboard.press('Escape'); await expect(trigger).toBeFocused()
- await trigger.click(); await page.getByRole('menuitem', {name: 'Archive', exact: true}).click()
- await expect(page.locator('.archived-notice')).toBeVisible()
- expect(chat.turns[0].status).toBe('running')
- chat.turns[0].status = 'completed'
- await page.reload()
- await trigger.click(); await page.getByRole('menuitem', {name: 'Delete conversation'}).click()
- await page.getByRole('dialog', {name: 'Delete conversation'}).getByRole('button', {name: 'Delete conversation', exact: true}).click()
- await expect(page.locator('.conversation-toolbar')).toHaveCount(0)
- await expect(page.locator('.conversation-details-trigger')).not.toHaveText('Live chat')
- await expect(page.getByLabel('Your request')).toHaveValue('')
- expect(server.conversations.size).toBe(0)
- await page.locator('.assistant-heading').getByRole('button', {name: 'New conversation', exact: true}).click()
- await page.locator('.assistant-heading').getByRole('button', {name: 'New conversation', exact: true}).click()
- await expect(page.getByLabel('Your request')).toBeFocused()
- expect(server.conversations.size).toBe(0)
- expect(server.sends()).toBe(0)
+	const server = await chatServer(page)
+	const chat: FixtureChat = {id: crypto.randomUUID(), title: 'Live chat', turns: [{id: crypto.randomUUID(), status: 'running', prompt: 'Continue', result: {}}], compactions: []}
+	server.conversations.set(chat.id, chat)
+	await page.goto(`/ai?chat=${chat.id}`)
+	const trigger = page.locator('.conversation-toolbar .chat-menu-trigger')
+	await trigger.focus(); await page.keyboard.press('Enter')
+	await expect(page.getByRole('menuitem', {name: 'Delete conversation'})).toBeDisabled()
+	await expect(page.getByRole('menuitem', {name: 'Pin chat', exact: true})).toBeFocused()
+	await page.keyboard.press('ArrowDown')
+	await expect(page.getByRole('menuitem', {name: 'Rename conversation'})).toBeFocused()
+	await page.keyboard.press('Escape'); await expect(trigger).toBeFocused()
+	await trigger.click(); await page.getByRole('menuitem', {name: 'Archive', exact: true}).click()
+	await expect(page.locator('.archived-notice')).toBeVisible()
+	expect(chat.turns[0].status).toBe('running')
+	chat.turns[0].status = 'completed'
+	await page.reload()
+	await trigger.click(); await page.getByRole('menuitem', {name: 'Delete conversation'}).click()
+	await page.getByRole('dialog', {name: 'Delete conversation'}).getByRole('button', {name: 'Delete conversation', exact: true}).click()
+	await expect(page.locator('.conversation-toolbar')).toHaveCount(0)
+	await expect(page.locator('.conversation-details-trigger')).not.toHaveText('Live chat')
+	await expect(page.getByLabel('Your request')).toHaveValue('')
+	expect(server.conversations.size).toBe(0)
+	await page.locator('.assistant-heading').getByRole('button', {name: 'New conversation', exact: true}).click()
+	await page.locator('.assistant-heading').getByRole('button', {name: 'New conversation', exact: true}).click()
+	await expect(page.getByLabel('Your request')).toBeFocused()
+	expect(server.conversations.size).toBe(0)
+	expect(server.sends()).toBe(0)
 })
 
 test('empty state suggestions fill and focus the prompt and name the scenario they switch to', async ({authenticatedPage: page}, testInfo) => {

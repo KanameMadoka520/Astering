@@ -12,7 +12,7 @@ export async function setupApiUrl(page: Page) {
 	const apiUrl = apiRootUrl(process.env.API_URL || 'http://127.0.0.1:3456')
 	await page.addInitScript(({apiUrl}) => {
 		window.localStorage.setItem('API_URL', apiUrl)
-		window.API_URL = apiUrl
+		Object.assign(window, {API_URL: apiUrl})
 	}, {apiUrl})
 }
 
@@ -20,7 +20,7 @@ export async function setupApiUrl(page: Page) {
  * This authenticates a user and puts the token in local storage which allows us to perform authenticated requests.
  * Returns the user and token for use in tests that need to make authenticated API calls.
  */
-export async function login(page: Page | null, apiContext: APIRequestContext, user?: any) {
+export async function login<T extends {username: string}>(page: Page | null, apiContext: APIRequestContext, user?: T) {
 	if (!user) {
 		throw new Error('Needs user')
 	}

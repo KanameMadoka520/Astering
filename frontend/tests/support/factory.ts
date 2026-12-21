@@ -36,11 +36,11 @@ export class Factory {
 		const data = []
 
 		for (let i = 1; i <= count; i++) {
-			const entry = {
+			const entry: Record<string, unknown> = {
 				...this.factory(),
 				...override,
 			}
-			for (const e in entry) {
+			for (const e of Object.keys(entry)) {
 				if (typeof entry[e] === 'function') {
 					entry[e] = entry[e](i)
 					continue
@@ -55,9 +55,8 @@ export class Factory {
 		// Create a flattened copy of the data for seeding
 		// This removes nested objects/arrays that the backend can't handle
 		const flatData = data.map(item => {
-			const flatItem = {}
-			for (const key in item) {
-				const value = item[key]
+			const flatItem: Record<string, unknown> = {}
+			for (const [key, value] of Object.entries(item)) {
 				// Only include primitive values (string, number, boolean, null, Date)
 				if (value === null || value === undefined ||
 					typeof value === 'string' ||
@@ -76,7 +75,8 @@ export class Factory {
 		return Promise.resolve(data)
 	}
 
-	static async seed(table: string, data: any, truncate = true) {
+	static async seed(table: string | null, data: object[] | null, truncate = true) {
+		if (!table) throw new Error('Missing fixture table')
 		if (data === null) {
 			data = []
 		}

@@ -17,6 +17,16 @@ export interface UserAttributes {
 export class UserFactory extends Factory {
 	static table = 'users'
 
+	// Verify that increment markers and callbacks resolved before testing
+	// permissions with multiple signed-in accounts.
+	static async create(count = 1, override: Record<string, unknown> = {}, truncate = true) {
+		const rows = await super.create(count, override, truncate)
+		const hasIdentity = (row: Record<string, unknown>): row is Record<string, unknown> & {id: number, username: string} =>
+			typeof row.id === 'number' && typeof row.username === 'string'
+		if (!rows.every(hasIdentity)) throw new Error('Invalid user fixture identity')
+		return rows
+	}
+
 	static factory() {
 		const now = new Date()
 

@@ -1,5 +1,4 @@
 import {ProjectFactory} from '../../factories/project'
-import {TaskFactory} from '../../factories/task'
 import {ProjectViewFactory} from '../../factories/project_view'
 
 export async function createDefaultViews(projectId: number, startViewId = 1) {
@@ -35,11 +34,13 @@ export async function createDefaultViews(projectId: number, startViewId = 1) {
 
 export async function createProjects(count: number = 1) {
 	const projects = await ProjectFactory.create(count, {
-		title: i => count === 1 ? 'First Project' : `Project ${i + 1}`,
+		title: (i: number) => count === 1 ? 'First Project' : `Project ${i + 1}`,
 	})
 
 	for (let i = 0; i < projects.length; i++) {
-		const views = await createDefaultViews(projects[i].id, i * 4 + 1)
+		const id = projects[i].id
+		if (typeof id !== 'number') throw new Error('Expected a numeric project fixture ID')
+		const views = await createDefaultViews(id, i * 4 + 1)
 		projects[i].views = views
 	}
 

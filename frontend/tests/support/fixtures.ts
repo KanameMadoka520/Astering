@@ -6,7 +6,7 @@ import {apiV1Url} from './apiUrl'
 export const test = base.extend<{
 	apiContext: APIRequestContext;
 	authenticatedPage: Page;
-	currentUser: any;
+	currentUser: Awaited<ReturnType<typeof createFakeUser>>;
 	userToken: string;
 }>({
 	apiContext: [async ({playwright}, use) => {
@@ -22,6 +22,7 @@ export const test = base.extend<{
 	}, {auto: true}],
 
 	currentUser: async ({apiContext}, use) => {
+		void apiContext
 		const user = await createFakeUser()
 		await use(user)
 	},
@@ -36,7 +37,7 @@ export const test = base.extend<{
 			origin: process.env.BASE_URL || 'http://127.0.0.1:4173',
 		})
 
-		const {token} = await login(page, apiContext, currentUser)
+		await login(page, apiContext, currentUser)
 		await use(page)
 		// Navigate away to stop all frontend requests (notification polling, token
 		// refresh, etc.) before the next test's fixture setup seeds the database.
