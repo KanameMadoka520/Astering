@@ -47,6 +47,11 @@ for (const viewport of [
 		await page.setViewportSize(viewport)
 		await updateUserSettings(apiContext, userToken, {language: viewport.language})
 		await microphone(page)
+		const openAI = viewport.width < 901
+		const rate = openAI ? 24000 : 16000
+		const connection = openAI ? 'openai-fixture' : 'live-fixture'
+		const openAIEndpoint = 'wss://speech.invalid/v1/realtime?intent=transcription'
+		const dashEndpoint = 'wss://speech.invalid/api-ws/v1/inference'
 		const headers = {Authorization: `Bearer ${userToken}`}
 		const settings = await apiContext.post('/api/v2/ai/settings', {headers, data: {
 			connections: [{
@@ -57,8 +62,16 @@ for (const viewport of [
 				base_url: 'https://speech.invalid/api-ws/v1/inference',
 				model: 'fun-asr-realtime',
 				api_key: 'fixture-key-only',
+			}, {
+				id: 'openai-fixture',
+				name: 'OpenAI',
+				kind: 'transcription',
+				protocol: 'openai-realtime',
+				base_url: 'https://speech.invalid/v1',
+				model: 'gpt-live-transcribe',
+				api_key: 'fixture-key-only',
 			}],
-			transcription: 'live-fixture',
+			transcription: connection,
 			assistant: '',
 			cleanup: '',
 		}})
@@ -84,10 +97,11 @@ for (const viewport of [
 					const command = JSON.parse(message)
 					if (command.action === 'start') {
 						expect(command.note_id).toBe(note.id)
-						expect(command.connection_id).toBe('live-fixture')
+						expect(command.connection_id).toBe(connection)
 						wire.send(JSON.stringify({
-							type: 'ready', sample_rate: 16000, offset_ms: 0,
-							rotate_seconds: 420, model: 'fun-asr-realtime', endpoint: 'wss://speech.invalid/api-ws/v1/inference',
+							type: 'ready', sample_rate: rate, offset_ms: 0,
+							rotate_seconds: 420, model: openAI ? 'gpt-live-transcribe' : 'fun-asr-realtime',
+							endpoint: openAI ? openAIEndpoint : dashEndpoint,
 							request_id: 'da4b1ac7-f23c-42c3-a69a-b8d0ce7d0e6a',
 						}))
 					} else if (command.action === 'stop') {
@@ -104,7 +118,7 @@ for (const viewport of [
 							diagnostics: {
 								elapsed_ms: 2500,
 								received_bytes: pcmBytes,
-								audio_duration_ms: pcmBytes / 32,
+								audio_duration_ms: Math.round(pcmBytes * 500 / rate),
 								last_audio_ms: 2000,
 								partial_updates: 1,
 								saved_segments: 2,
@@ -115,6 +129,8 @@ for (const viewport of [
 					}
 					return
 				}
+				expect(message.byteLength).toBeLessThanOrEqual(rate / 5)
+				if (!pcmBytes) expect(message.byteLength).toBe(rate / 5)
 				pcmBytes += message.byteLength
 				if (saved || pcmBytes < 6400) return
 				saved = true
@@ -135,7 +151,13 @@ for (const viewport of [
 		const start = recorder.getByRole('button', {name: viewport.language === 'en' ? 'Start recording' : '开始记录', exact: true})
 		// Initial navigation still loads the article; measure only after the recorder is ready.
 		await expect(start).toBeVisible()
+		const picker = recorder.locator('.live-voice__connection select')
+		await expect(picker.locator('option')).toHaveCount(2)
+		await expect(picker).toHaveValue(connection)
+		await picker.selectOption(openAI ? 'live-fixture' : 'openai-fixture')
+		await expect(recorder.locator('.live-voice__summary')).toContainText(openAI ? '16 kHz' : '24 kHz')
 		await recorder.locator('summary').click()
+		await expect(recorder.locator('dl')).toContainText(openAI ? dashEndpoint : openAIEndpoint)
 		await background.check()
 		await expect.poll(async () => {
 			const account = await (await apiContext.get('/api/v2/user', {headers})).json()
@@ -152,9 +174,12 @@ for (const viewport of [
 		await expect(background).toBeChecked()
 		await expect(awake).toBeChecked()
 		expect(await page.evaluate(() => (window as VoiceWindow).liveNoteMic.requests)).toBe(0)
+		await expect(picker).toHaveValue(connection)
+		await expect(recorder.locator('dl')).toContainText(openAI ? openAIEndpoint : dashEndpoint)
 		recordingStarted = true
 		await start.click()
 		await expect(page.locator('.note-transcript__content p')).toContainText('An idea saved while still recording.')
+		await expect(recorder.locator('dl')).toContainText(openAI ? openAIEndpoint : dashEndpoint)
 		expect(stopReceived).toBe(false)
 		expect(pcmBytes).toBeGreaterThanOrEqual(6400)
 		const meter = recorder.getByRole('meter', {name: viewport.language === 'en' ? 'Microphone input' : '麦克风输入电平'})

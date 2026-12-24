@@ -7,7 +7,6 @@ import {useNoteRecording} from '@/composables/useNoteRecording'
 import {markSpeechSession} from '@/composables/navigation/microphone'
 import {useLiveNotePreferences} from '@/composables/useLiveNotePreferences'
 import {isNativeAndroid} from '@/helpers/nativeAndroid'
-import {sharedReference} from '@/helpers/aiConnections'
 import {timezonesQuery} from '@/client/queries/account'
 import {useOfflineNoteSync} from '@/composables/useOfflineNoteSync'
 import XButton from '@/components/input/Button.vue'
@@ -50,8 +49,9 @@ const outboxOpen = ref(false)
 const {page: offlinePage, pageBusy: offlinePageBusy, pageFailed: offlinePageFailed} = offline
 const chosen = computed(() => connections.data.value?.find(item => item.id === connectionID.value))
 watch(connections.data, list => {
-	if (!list || list.some(item => item.id === connectionID.value) || sharedReference(connectionID.value)) return
-	// A newly received connection never opts its recipient into uploading audio.
+	// Never silently change the destination when a selected connection
+	// disappears or a shared provider is added during a focus refresh.
+	if (!list || connectionID.value) return
 	connectionID.value = (list.find(item => item.default) ?? list.find(item => !item.shared_by))?.id ?? ''
 }, {immediate: true})
 const nativeRecording = isNativeAndroid()
@@ -321,6 +321,7 @@ watch(() => props.noteId, () => { void recorder.stop() })
 				<select
 					v-model="connectionID"
 					:disabled="active"
+					:aria-describedby="!active ? `${inputID}-connection` : undefined"
 					class="input"
 				>
 					<option
@@ -332,8 +333,8 @@ watch(() => props.noteId, () => { void recorder.stop() })
 						v-for="item in connections.data.value"
 						:key="item.id"
 						:value="item.id"
-					>{{ item.name }} · {{ item.model }}{{ item.shared_by
-						? ' · ' + t('aiSharing.by', {username: item.shared_by}) : '' }}</option>
+					>{{ item.name }}{{ item.name.includes(item.model) ? '' : ' · ' + item.model }}{{ item.shared_by
+						? ' · ' + t('aiSharing.by', {username: item.shared_by}) : '' }}{{ item.default ? ' · ' + t('liveNotes.selectedDefault') : '' }}</option>
 				</select>
 			</label>
 			<XButton
@@ -343,6 +344,19 @@ watch(() => props.noteId, () => { void recorder.stop() })
 			>
 				{{ t(active ? 'liveNotes.stop' : 'liveNotes.start') }}
 			</XButton>
+		</div>
+		<div
+			v-if="!active && engine === 'online' && connections.data.value?.length"
+			:id="`${inputID}-connection`"
+			class="live-voice__summary"
+		>
+			<template v-if="chosen">
+				<span>{{ t('liveNotes.liveChoice', {count: connections.data.value.length, rate: chosen.sample_rate / 1000}) }}</span>
+				<strong>{{ chosen.model }}</strong>
+				<span v-if="chosen.shared_by">{{ t('aiSharing.by', {username: chosen.shared_by}) }}</span>
+				<span v-if="chosen.protocol === 'openai-realtime'">{{ t('liveNotes.openAITurns') }}</span>
+			</template>
+			<span v-else>{{ t(connectionID ? 'aiSharing.unavailable' : 'liveNotes.chooseShared') }}</span>
 		</div>
 		<div
 			v-if="active || elapsed > 0"
@@ -591,11 +605,11 @@ watch(() => props.noteId, () => { void recorder.stop() })
 				{{ t(screenAwake ? 'liveNotes.awakeActive' : 'liveNotes.awakeUnavailable') }}
 			</p>
 			<dl>
-				<dt>{{ t('liveNotes.model') }}</dt><dd>{{ model || (engine === 'local' ? offlineStatus?.model : chosen?.model) || '—' }}</dd>
+				<dt>{{ t('liveNotes.model') }}</dt><dd>{{ (active && model) || (engine === 'local' ? offlineStatus?.model : chosen?.model) || '—' }}</dd>
 				<dt>{{ t('liveNotes.endpoint') }}</dt><dd>
 					{{ engine === 'online' && chosen?.shared_by
 						? t('aiSharing.by', {username: chosen.shared_by})
-						: endpoint || (engine === 'local' ? t('liveNotes.onDevice') : chosen?.endpoint) || '—' }}
+						: (active && endpoint) || (engine === 'local' ? t('liveNotes.onDevice') : chosen?.endpoint) || '—' }}
 				</dd>
 				<dt>{{ t('liveNotes.upload') }}</dt><dd>{{ (sentBytes / 1024).toFixed(1) }} KiB · {{ (bytesPerSecond / 1024).toFixed(1) }} KiB/s</dd>
 				<dt>{{ t('liveNotes.buffer') }}</dt><dd>{{ bufferedSeconds.toFixed(1) }} s</dd>
@@ -739,9 +753,25 @@ watch(() => props.noteId, () => { void recorder.stop() })
 		flex: 1;
 		min-inline-size: 0;
 	}
+	&__summary {
+		display: flex;
+		flex-wrap: wrap;
+		gap: .15rem .65rem;
+		margin-block-start: .45rem;
+		font-size: .78rem;
+		color: var(--grey-600);
+		line-height: 1.55;
+		overflow-wrap: anywhere;
+
+		strong {
+			color: var(--grey-800);
+			font-weight: 600;
+		}
+	}
 	&__connection select {
 		inline-size: 100%;
 		min-block-size: 2.75rem;
+		appearance: auto;
 		text-overflow: ellipsis;
 	}
 	&__controls :deep(.button) {
