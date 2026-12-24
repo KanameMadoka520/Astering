@@ -15,6 +15,7 @@ const props = defineProps<{
 	model: string
 	chat: boolean
 	edited: boolean
+	showGrants?: boolean
 }>()
 const emit = defineEmits<{close: []}>()
 const {t} = useI18n({useScope: 'global'})
@@ -30,6 +31,8 @@ const page = ref(1)
 const search = ref('')
 const query = refDebounced(search, 230)
 const scope = ref<'all' | 'shared'>('all')
+watch(() => props.showGrants, show => { scope.value = show ? 'shared' : 'all' }, {immediate: true})
+const managing = computed(() => scope.value === 'shared' && !selected.value.length)
 const tabs = computed<SegmentedOption<'all' | 'shared'>[]>(() => [
 	{label: t('aiSharing.allPeople'), value: 'all'},
 	{label: t('aiSharing.granted'), value: 'shared', count: props.control.count},
@@ -293,7 +296,10 @@ async function confirmRevoke() {
 						{{ t('aiSharing.limit', {limit}) }}
 					</p>
 				</div>
-				<div class="grant-options">
+				<div
+					v-if="!managing"
+					class="grant-options"
+				>
 					<label class="grant-option">
 						{{ t('aiSharing.duration') }}
 						<span class="select">
@@ -324,7 +330,13 @@ async function confirmRevoke() {
 					</label>
 				</div>
 				<p
-					v-if="allowAutomations"
+					v-if="!managing && days === 0"
+					class="share-sheet__hint"
+				>
+					{{ t('aiSharing.neverExpiresHint') }}
+				</p>
+				<p
+					v-if="!managing && allowAutomations"
 					class="share-sheet__hint"
 				>
 					{{ t('aiSharing.schedulesCost') }}
@@ -335,9 +347,19 @@ async function confirmRevoke() {
 					:role="errorMessage ? 'alert' : 'status'"
 					:class="{'has-error': errorMessage}"
 				>
-					{{ errorMessage || notice || (selected.length ? t('aiSharing.review', {count: selected.length}) : t('aiSharing.pick')) }}
+					{{ errorMessage || notice || (managing ? t('aiSharing.grantListHint') : selected.length ? t('aiSharing.review', {count: selected.length}) : t('aiSharing.pick')) }}
 				</p>
 				<XButton
+					v-if="managing"
+					type="button"
+					icon="plus"
+					:aria-disabled="busy"
+					@click="!busy && (scope = 'all')"
+				>
+					{{ t('aiSharing.addPeople') }}
+				</XButton>
+				<XButton
+					v-else
 					type="button"
 					icon="share-alt"
 					:loading="grant.isPending.value"

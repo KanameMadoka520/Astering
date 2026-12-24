@@ -10,6 +10,7 @@ const props = defineProps<{
 	saved?: AIConnection
 	locked: boolean
 	edited: boolean
+	manage?: boolean
 }>()
 const {t} = useI18n({useScope: 'global'})
 const open = ref(false)
@@ -38,6 +39,7 @@ watch(() => props.control?.version, () => { open.value = false })
 			:name="name"
 			:model="saved.model"
 			:chat="saved.kind === 'chat'"
+			:show-grants="manage && count > 0"
 			:edited="edited"
 			@close="open = false"
 		/>

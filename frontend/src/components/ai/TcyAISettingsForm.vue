@@ -7,6 +7,7 @@ import {onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter, type Route
 import type {IconProp} from '@fortawesome/fontawesome-svg-core'
 
 import ConnectionShareButton from './ConnectionShareButton.vue'
+import ShareOverview from './ShareOverview.vue'
 import SharedConnections from './SharedConnections.vue'
 import {useChooseSharedConnection} from '@/client/queries/aiShares'
 import {unavailableRoles, sharedReference} from '@/helpers/aiConnections'
@@ -914,44 +915,18 @@ function connectionStatus(c: AIConnection): {tone: Tone, icon: IconProp, text: s
 		>
 			{{ choiceError }}
 		</Message>
-		<section
+		<ShareOverview
 			v-if="activeTab === 'sharing'"
-			class="tcy-panel"
-			aria-labelledby="manage-sharing"
+			:items="shareable"
+			:controls="props.initial.share_controls ?? []"
 		>
-			<header class="tcy-panel__header">
-				<h2
-					id="manage-sharing"
-					class="tcy-panel__title"
-				>
-					{{ t('aiSharing.manageTitle') }}
-				</h2>
-				<p class="tcy-panel__description">
-					{{ t('aiSharing.manageHelp') }}
-				</p>
-			</header>
-			<ul class="outgoing">
-				<li
-					v-for="model in shareable"
-					:key="model.id"
-				>
-					<Icon
-						:icon="model.kind === 'chat' ? 'robot' : 'microphone'"
-						aria-hidden="true"
-					/>
-					<div class="outgoing__identity">
-						<strong dir="auto">{{ model.name }}</strong>
-						<p>
-							{{ t(model.kind === 'chat' ? 'modelSettings.chat' : 'modelSettings.transcription') }}
-							· <bdi>{{ model.model }}</bdi>
-						</p>
-					</div>
-					<ConnectionShareButton
-						v-bind="shareButton(draft.connections.find(item => item.id === model.id) || model)"
-					/>
-				</li>
-			</ul>
-		</section>
+			<template #default="{model}">
+				<ConnectionShareButton
+					v-bind="shareButton(draft.connections.find(item => item.id === model.id) || model)"
+					manage
+				/>
+			</template>
+		</ShareOverview>
 		<SharedConnections
 			v-if="sharedItems.length"
 			:items="sharedItems"
@@ -1762,51 +1737,6 @@ function connectionStatus(c: AIConnection): {tone: Tone, icon: IconProp, text: s
 
 	@media screen and (max-width: $tablet) {
 		padding: var(--space-4);
-	}
-}
-
-.outgoing {
-	list-style: none;
-	margin: 0;
-	padding: 0;
-	min-inline-size: 0;
-
-	li {
-		display: flex;
-		align-items: center;
-		gap: var(--space-3);
-		padding-block: var(--space-3);
-		border-block-start: 1px solid var(--border-subtle);
-	}
-
-	li:last-child {
-		padding-block-end: 0;
-	}
-
-	li > svg {
-		inline-size: 1.15rem;
-		color: var(--primary);
-		flex: none;
-	}
-
-	&__identity {
-		flex: 1;
-		min-inline-size: 0;
-		overflow-wrap: anywhere;
-	}
-
-	p {
-		font-size: var(--text-sm);
-		color: var(--text-secondary);
-		margin-block-start: var(--space-1);
-	}
-
-	@media screen and (max-width: $tablet) {
-		--control-height-sm: 2.6rem;
-
-		li {
-			gap: var(--space-2);
-		}
 	}
 }
 
