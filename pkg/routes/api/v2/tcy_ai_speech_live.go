@@ -72,11 +72,17 @@ func (s shortSpeechStart) valid() bool {
 	if s.Action == "control" {
 		return tcyai.ValidVoiceEngine(s.SiteEngine) && s.ConnectionID == ""
 	}
+	if s.Action == "dictate" || s.Action == "commands" {
+		// Hands-free dictation must not fall through to a different
+		// destination, even if the user's default changes between turns.
+		return s.SiteEngine == "" && len(s.ConnectionID) <= 80 && strings.TrimSpace(s.ConnectionID) != ""
+	}
 	return s.Action == "start" && s.SiteEngine == "" && len(s.ConnectionID) <= 80
 }
 
 type shortSpeechEngine struct {
 	site       string
+	mode       string
 	rate       int
 	seconds    int
 	model      string
@@ -105,12 +111,20 @@ func (s shortSpeechStart) engine(ctx context.Context, uid int64) (shortSpeechEng
 	if err != nil {
 		return shortSpeechEngine{}, false
 	}
-	rate, err := tcyai.ShortSpeechSampleRate(connection)
+	sampleRate := tcyai.ShortSpeechSampleRate
+	if s.Action == "commands" && connection.EffectiveProtocol() != "openai-realtime" {
+		return shortSpeechEngine{}, true
+	}
+	if s.Action == "dictate" || s.Action == "commands" {
+		sampleRate = tcyai.LiveSpeechSampleRate
+	}
+	rate, err := sampleRate(connection)
 	if err != nil {
 		return shortSpeechEngine{}, true
 	}
 	return shortSpeechEngine{
 		connection: connection,
+		mode:       s.Action,
 		rate:       rate,
 		seconds:    shortSpeechMaxSeconds,
 		model:      connection.Model,
@@ -122,10 +136,17 @@ func (e shortSpeechEngine) run(ctx context.Context, audio <-chan []byte, ready f
 	if e.site != "" {
 		return tcyai.RecognizeVoiceStream(ctx, e.site, audio, ready, consume)
 	}
+	switch e.mode {
+	case "dictate":
+		return tcyai.RecognizeLiveSpeech(ctx, e.connection, e.rate, audio, ready, consume)
+	case "commands":
+		return tcyai.RecognizeOpenAICommands(ctx, e.connection, e.rate, audio, ready, consume)
+	}
 	return tcyai.RecognizeShortSpeech(ctx, e.connection, e.rate, audio, ready, consume)
 }
 
 type shortSpeechState struct {
+	commands  bool
 	bytes     atomic.Int64
 	stoppedAt atomic.Int64
 	stopped   chan struct{}
@@ -326,7 +347,7 @@ func LiveAssistantSpeech(c *echo.Context) error {
 	socket.SetReadLimit(tcyai.MaxLiveSpeechFrameBytes)
 	audio := make(chan []byte, shortSpeechQueueSize)
 	ready := make(chan struct{})
-	state := &shortSpeechState{stopped: make(chan struct{})}
+	state := &shortSpeechState{stopped: make(chan struct{}), commands: engine.mode == "commands"}
 	go readShortSpeechAudio(runCtx, transportCtx, cancel, socket, audio, ready, state, rate, engine.seconds)
 	go watchShortSpeechSession(runCtx, cancel, claims)
 	go limitShortSpeechRecording(runCtx, cancel, ready, state.stopped, engine.seconds)
@@ -533,7 +554,24 @@ func readShortSpeechAudio(ctx, transportCtx context.Context, cancel context.Canc
 			var command struct {
 				Action string `json:"action"`
 			}
-			if json.Unmarshal(frame, &command) == nil && command.Action == "stop" {
+			if json.Unmarshal(frame, &command) != nil {
+				cancel(errShortSpeechCommand)
+				return
+			}
+			if state.commands && command.Action == "commit" {
+				// Ordered after all preceding PCM, not a second concurrent
+				// writer to the provider. A binary frame can never be nil.
+				select {
+				case audio <- nil:
+					continue
+				case <-ctx.Done():
+					return
+				default:
+					cancel(errShortSpeechLimit)
+					return
+				}
+			}
+			if command.Action == "stop" {
 				state.stoppedAt.Store(time.Now().UnixNano())
 				close(state.stopped)
 				close(audio)

@@ -26,8 +26,8 @@ import (
 	"github.com/coder/websocket/wsjson"
 )
 
-// A short dictation has a definite end. OpenAI streaming models require an
-// explicit commit, unlike the VAD-based long note sessions.
+// Short dictation supports any compatible single-turn endpoint. Notes
+// additionally require the multi-turn protocol and ordered acknowledgements.
 func ShortSpeechSampleRate(c Connection) (int, error) {
 	if c.EffectiveProtocol() != "openai-realtime" {
 		return LiveSpeechSampleRate(c)

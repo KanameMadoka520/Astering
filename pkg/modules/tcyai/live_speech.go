@@ -53,7 +53,10 @@ type LiveSpeechDelta struct {
 }
 
 func LiveSpeechSampleRate(c Connection) (int, error) {
-	const rate = 16000
+	rate := 16000
+	if c.EffectiveProtocol() == "openai-realtime" {
+		rate = openAINoteRate
+	}
 	return rate, ValidateLiveSpeech(c, rate)
 }
 
@@ -68,6 +71,14 @@ func ValidateLiveSpeech(c Connection, sampleRate int) error {
 		return err
 	}
 	switch c.EffectiveProtocol() {
+	case "openai-realtime":
+		if c.Model != "gpt-live-transcribe" && c.Model != "gpt-realtime-whisper" {
+			return tcylocale.Error("speechLiveUnsupported")
+		}
+		if sampleRate != openAINoteRate {
+			return tcylocale.Error("speechSampleRate", openAINoteRate)
+		}
+		return nil
 	case "dashscope-asr":
 		if sampleRate != 8000 && sampleRate != 16000 && sampleRate != 24000 && sampleRate != 48000 {
 			return tcylocale.Error("speechSampleRate", 16000)
@@ -109,6 +120,9 @@ func RecognizeLiveSpeech(
 	defer finish()
 	ctx, cancel := context.WithTimeout(ctx, (MaxLiveSpeechSeconds+120)*time.Second)
 	defer cancel()
+	if c.EffectiveProtocol() == "openai-realtime" {
+		return recognizeOpenAITurns(ctx, c, audio, onReady, onDelta, false)
+	}
 	readyCtx, readyCancel := context.WithTimeout(ctx, liveSpeechReadyTimeout)
 	defer readyCancel()
 	socket, release, err := dialSpeechSocket(readyCtx, Endpoint(c), speechHeaders(c))

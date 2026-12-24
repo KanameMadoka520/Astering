@@ -458,15 +458,14 @@ func liveNoteDeltaSink(ctx context.Context, actor *user.User, noteID, offset int
 			progress = captures[0].progress
 		}
 		progress.transcript(delta.Final, strings.TrimSpace(delta.Text) != "")
-		if !delta.Final {
+		// An empty final retracts an interim caption. Clear it in the
+		// recorder, without creating an empty note segment.
+		if !delta.Final || strings.TrimSpace(delta.Text) == "" {
 			return send(map[string]any{
 				"type": "partial",
 				"id":   delta.ID,
 				"text": delta.Text,
 			})
-		}
-		if strings.TrimSpace(delta.Text) == "" {
-			return nil
 		}
 		if time.Now().After(claims.ExpiresAt) || checkLiveNoteSession(ctx, claims) != nil {
 			return auth.ErrUserTokenRejected

@@ -17,7 +17,9 @@
 package apiv2
 
 import (
+	"bytes"
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
@@ -310,4 +312,108 @@ func TestLiveNotesRotationReservesFinalizationBeforeJWTExpiry(t *testing.T) {
 	assert.Equal(t, liveNoteRotateSeconds, liveNoteRotation(now.Add(time.Hour), now))
 	assert.Equal(t, 75, liveNoteRotation(now.Add(2*time.Minute), now))
 	assert.Less(t, liveNoteRotation(now.Add(time.Minute), now), 30)
+}
+
+// Exercise the real session handshake, provider event loop and persistence on
+// isolated sockets. The same model in voice control must never write a note.
+func TestLiveNotesOpenAIAndEphemeralVoiceCommands(t *testing.T) {
+	url, token, note := liveNotesFixture(t)
+	endpoint := localSpeechSocket(t, func(ctx context.Context, ws *websocket.Conn, r *http.Request) {
+		require.Equal(t, "Bearer fixture-notes-key", r.Header.Get("Authorization"))
+		require.Equal(t, "transcription", r.URL.Query().Get("intent"))
+		var init map[string]any
+		require.NoError(t, wsjson.Read(ctx, ws, &init))
+		require.Equal(t, "session.update", init["type"])
+		require.NoError(t, wsjson.Write(ctx, ws, map[string]string{"type": "session.updated"}))
+		for _, turn := range []struct{ id, text string }{{"a", "First idea."}, {"b", "Second idea."}} {
+			for {
+				var packet map[string]string
+				require.NoError(t, wsjson.Read(ctx, ws, &packet))
+				if packet["type"] == "input_audio_buffer.commit" {
+					break
+				}
+				require.Equal(t, "input_audio_buffer.append", packet["type"])
+			}
+			require.NoError(t, wsjson.Write(ctx, ws, map[string]string{"type": "input_audio_buffer.committed", "item_id": turn.id}))
+			require.NoError(t, wsjson.Write(ctx, ws, map[string]string{
+				"type": "conversation.item.input_audio_transcription.completed", "item_id": turn.id, "transcript": turn.text,
+			}))
+		}
+		_, _, _ = ws.Read(ctx)
+	})
+	_, err := tcyai.Save(t.Context(), 1, tcyai.Settings{
+		Connections: []tcyai.Connection{{
+			ID: "gpt", Name: "Live", Kind: "transcription", Protocol: "openai-realtime",
+			BaseURL: endpoint, Model: "gpt-live-transcribe", APIKey: "fixture-notes-key",
+		}},
+		Transcription: "gpt",
+	})
+	require.NoError(t, err)
+	started := time.Now().UTC().Truncate(time.Millisecond)
+	socket, ctx := dialLiveNotes(t, url, liveNoteStart{
+		Action: "start", Token: token, ConnectionID: "gpt", NoteID: note.ID, Timezone: "Asia/Shanghai",
+		RecordingID: uuid.NewString(), RecordingStartedAt: &started, AppendToArticle: true,
+	})
+	var event struct {
+		Type       string                   `json:"type"`
+		SampleRate int                      `json:"sample_rate"`
+		Code       string                   `json:"code"`
+		Segment    *models.AsterNoteSegment `json:"segment"`
+	}
+	require.NoError(t, wsjson.Read(ctx, socket, &event))
+	require.Equal(t, "ready", event.Type)
+	require.Equal(t, 24000, event.SampleRate)
+	frame := bytes.Repeat([]byte{0, 40, 0, 216}, 1200)
+	quiet := make([]byte, len(frame))
+	// Preserve the production upload limit (maximum 2x real time). An
+	// instantaneous burst would exercise the abuse guard, not dictation.
+	tick := time.NewTicker(65 * time.Millisecond)
+	defer tick.Stop()
+	for i, want := range []string{"First idea.", "Second idea."} {
+		<-tick.C
+		require.NoError(t, socket.Write(ctx, websocket.MessageBinary, frame))
+		if i == 0 {
+			for range 12 {
+				<-tick.C
+				require.NoError(t, socket.Write(ctx, websocket.MessageBinary, quiet))
+			}
+		} else {
+			require.NoError(t, wsjson.Write(ctx, socket, map[string]string{"action": "stop"}))
+		}
+		require.NoError(t, wsjson.Read(ctx, socket, &event))
+		require.Equal(t, "segment", event.Type, "service code %s", event.Code)
+		require.NotNil(t, event.Segment)
+		assert.Equal(t, want, event.Segment.Text)
+		assert.EqualValues(t, i*1300, event.Segment.StartMS)
+		assert.True(t, event.Segment.TimingEstimated)
+	}
+	require.NoError(t, wsjson.Read(ctx, socket, &event))
+	require.Equal(t, "done", event.Type)
+
+	e := echo.New()
+	e.GET("/ai/speech/live", LiveAssistantSpeech)
+	app := httptest.NewServer(e)
+	t.Cleanup(app.Close)
+	commands, cctx := controlSocket(t, "ws"+strings.TrimPrefix(app.URL, "http")+"/ai/speech/live",
+		shortSpeechStart{Action: "commands", ConnectionID: "gpt", Token: token})
+	require.Equal(t, 24000, readShortSpeech(cctx, t, commands).SampleRate)
+	for _, want := range []string{"First idea.", "Second idea."} {
+		require.NoError(t, commands.Write(cctx, websocket.MessageBinary, frame))
+		require.NoError(t, wsjson.Write(cctx, commands, map[string]string{"action": "commit"}))
+		phrase := readShortSpeech(cctx, t, commands)
+		assert.True(t, phrase.Final)
+		assert.Equal(t, want, phrase.Text)
+	}
+	require.NoError(t, wsjson.Write(cctx, commands, map[string]string{"action": "stop"}))
+	require.Equal(t, "done", readShortSpeech(cctx, t, commands).Type)
+	current := &models.AsterNote{}
+	s := db.NewReadSession()
+	defer s.Close()
+	found, err := s.ID(note.ID).Get(current)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.EqualValues(t, 2, current.SegmentCount)
+	assert.Contains(t, current.Content, note.Content)
+	assert.Equal(t, 1, strings.Count(current.Content, "First idea."))
+	assert.Equal(t, 1, strings.Count(current.Content, "Second idea."))
 }

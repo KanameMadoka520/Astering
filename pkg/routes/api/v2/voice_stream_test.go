@@ -142,3 +142,43 @@ func TestVoiceControlStreamingCapacity(t *testing.T) {
 	preview()
 	require.Equal(t, 2, slots.users[1].calls)
 }
+
+func TestVoiceControlReusesOnlyCompleteUnchangedSiteAudio(t *testing.T) {
+	url, token := shortSpeechFixture(t, func(context.Context, *websocket.Conn, *http.Request) {
+		assert.Fail(t, "a site microphone must never open the personal provider")
+	})
+	path := filepath.Join(t.TempDir(), "local.sock")
+	listener, err := new(net.ListenConfig).Listen(t.Context(), "unix", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	t.Setenv("ASTERING_NAVIGATION_SOCKET", path)
+
+	// The worker runs the same recognizer for previews and finals. It may
+	// skip a preview when busy. A later correction must invalidate it.
+	for _, more := range []bool{false, true} {
+		socket, ctx := controlSocket(t, url, shortSpeechStart{
+			Token: token, Action: "control", SiteEngine: "balanced",
+		})
+		testVoiceWorker(t, listener.(*net.UnixListener), 'C', nil, "live-x2")
+		require.Equal(t, "ready", readShortSpeech(ctx, t, socket).Type)
+		utterance := append(bytes.Repeat([]byte{80, 0}, 5600), make([]byte, 9600)...)
+		require.NoError(t, socket.Write(ctx, websocket.MessageBinary, utterance))
+		testVoiceWorker(t, listener.(*net.UnixListener), 'P', utterance[:(350+240)*32], "open the calendar")
+		require.False(t, readShortSpeech(ctx, t, socket).Final)
+		want := "open the calendar"
+		var continuation []byte
+		if more {
+			continuation = bytes.Repeat([]byte{65, 1}, 1600)
+			require.NoError(t, socket.Write(ctx, websocket.MessageBinary, continuation))
+			want = "open the calendar or notes"
+		}
+		require.NoError(t, wsjson.Write(ctx, socket, map[string]string{"action": "stop"}))
+		if more {
+			testVoiceWorker(t, listener.(*net.UnixListener), 'S', append(utterance, continuation...), want)
+		}
+		final := readShortSpeech(ctx, t, socket)
+		require.True(t, final.Final)
+		assert.Equal(t, want, final.Text)
+		assert.Equal(t, want, readShortSpeech(ctx, t, socket).Text)
+	}
+}

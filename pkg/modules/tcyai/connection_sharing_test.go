@@ -254,8 +254,18 @@ func TestAIShareCancellationAndNoRevival(t *testing.T) {
 }
 
 func TestAIShareRevokeClosesLiveSpeech(t *testing.T) {
-	for _, protocol := range []string{"dashscope-asr", "openai-realtime"} {
-		t.Run(protocol, func(t *testing.T) {
+	for _, tc := range []struct {
+		protocol string
+		mode     string
+	}{
+		{"dashscope-asr", "short"},
+		{"openai-realtime", "short"},
+		{"dashscope-asr", "notes"},
+		{"openai-realtime", "notes"},
+		{"openai-realtime", "commands"},
+	} {
+		protocol := tc.protocol
+		t.Run(protocol+"/"+tc.mode, func(t *testing.T) {
 			_, owner, input := prepareAIShare(t)
 			received := make(chan struct{})
 			closed := make(chan error, 1)
@@ -274,7 +284,9 @@ func TestAIShareRevokeClosesLiveSpeech(t *testing.T) {
 				_, _, err := socket.Read(ctx)
 				require.NoError(t, err)
 				close(received)
-				_, _, err = socket.Read(ctx)
+				for err == nil {
+					_, _, err = socket.Read(ctx)
+				}
 				closed <- err
 			})
 			voice := liveSpeechTestConnection(endpoint, protocol)
@@ -294,16 +306,26 @@ func TestAIShareRevokeClosesLiveSpeech(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, receiver.Shared, 1)
 			require.True(t, receiver.Shared[0].ShortLive)
-			require.Equal(t, protocol == "dashscope-asr", receiver.Shared[0].NotesLive)
+			require.True(t, receiver.Shared[0].NotesLive)
 			c, err := receiver.Find(receiver.Shared[0].ID, "transcription")
 			require.NoError(t, err)
-			rate, err := ShortSpeechSampleRate(c)
+			sampleRate := ShortSpeechSampleRate
+			recognize := RecognizeShortSpeech
+			switch tc.mode {
+			case "notes":
+				sampleRate = LiveSpeechSampleRate
+				recognize = RecognizeLiveSpeech
+			case "commands":
+				sampleRate = LiveSpeechSampleRate
+				recognize = RecognizeOpenAICommands
+			}
+			rate, err := sampleRate(c)
 			require.NoError(t, err)
 			audio := make(chan []byte, 1)
 			done := make(chan error, 1)
 			go func() {
-				done <- RecognizeShortSpeech(ctx, c, rate, audio, func() error {
-					audio <- make([]byte, 1280)
+				done <- recognize(ctx, c, rate, audio, func() error {
+					audio <- noteVoicedFrame()
 					return nil
 				}, func(LiveSpeechDelta) error { return nil })
 			}()

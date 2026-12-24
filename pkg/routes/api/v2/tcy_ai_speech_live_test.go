@@ -58,18 +58,12 @@ type shortSpeechResponse struct {
 	RequestID       string `json:"request_id"`
 }
 
-func shortSpeechFixture(t *testing.T, provider func(context.Context, *websocket.Conn, *http.Request)) (string, string) {
+func localSpeechSocket(t *testing.T, provider func(context.Context, *websocket.Conn, *http.Request)) string {
 	t.Helper()
-	aiBucketFixtures(t)
-	oldPath, oldSecret := config.FilesBasePath.GetString(), config.ServiceSecret.GetString()
 	oldLocal := config.OutgoingRequestsAllowNonRoutableIPs.GetBool()
 	oldTransport := http.DefaultTransport
-	config.FilesBasePath.Set(t.TempDir())
-	config.ServiceSecret.Set("short-speech-fixture-secret")
 	config.OutgoingRequestsAllowNonRoutableIPs.Set(true)
 	t.Cleanup(func() {
-		config.FilesBasePath.Set(oldPath)
-		config.ServiceSecret.Set(oldSecret)
 		config.OutgoingRequestsAllowNonRoutableIPs.Set(oldLocal)
 		http.DefaultTransport = oldTransport
 	})
@@ -90,13 +84,27 @@ func shortSpeechFixture(t *testing.T, provider func(context.Context, *websocket.
 	transport.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
 	http.DefaultTransport = transport
 	t.Cleanup(transport.CloseIdleConnections)
+	return upstream.URL
+}
+
+func shortSpeechFixture(t *testing.T, provider func(context.Context, *websocket.Conn, *http.Request)) (string, string) {
+	t.Helper()
+	aiBucketFixtures(t)
+	oldPath, oldSecret := config.FilesBasePath.GetString(), config.ServiceSecret.GetString()
+	config.FilesBasePath.Set(t.TempDir())
+	config.ServiceSecret.Set("short-speech-fixture-secret")
+	t.Cleanup(func() {
+		config.FilesBasePath.Set(oldPath)
+		config.ServiceSecret.Set(oldSecret)
+	})
+	upstream := localSpeechSocket(t, provider)
 	_, err := tcyai.Save(t.Context(), 1, tcyai.Settings{
 		Connections: []tcyai.Connection{{
 			ID:       "live",
 			Name:     "Local fake speech provider",
 			Kind:     "transcription",
 			Protocol: "dashscope-asr",
-			BaseURL:  upstream.URL,
+			BaseURL:  upstream,
 			Model:    "fun-asr-realtime",
 			APIKey:   "fixture-only-short-key",
 		}},
@@ -604,4 +612,46 @@ func TestShortSpeechCancelsBeforeProviderReady(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestShortSpeechDictationRequiresExplicitCloudAndReusesOneStream(t *testing.T) {
+	var streams atomic.Int64
+	url, token := shortSpeechFixture(t, func(ctx context.Context, socket *websocket.Conn, _ *http.Request) {
+		streams.Add(1)
+		id := shortSpeechProviderStart(ctx, t, socket)
+		for index, text := range []string{"First.", "Second."} {
+			kind, _, err := socket.Read(ctx)
+			require.NoError(t, err)
+			require.Equal(t, websocket.MessageBinary, kind)
+			shortSpeechProviderEvent(ctx, t, socket, id, "result-generated", map[string]any{
+				"sentence_id": index + 1, "text": text, "sentence_end": true,
+			})
+		}
+		shortSpeechProviderDrain(ctx, t, socket, id)
+		shortSpeechProviderEvent(ctx, t, socket, id, "task-finished", nil)
+		_, _, _ = socket.Read(ctx)
+	})
+	for _, start := range []shortSpeechStart{
+		{Action: "dictate", Token: token},
+		{Action: "dictate", Token: token, ConnectionID: "  "},
+		{Action: "dictate", Token: token, ConnectionID: "live", SiteEngine: "clear"},
+	} {
+		socket, ctx := controlSocket(t, url, start)
+		require.Equal(t, "invalid_start", readShortSpeech(ctx, t, socket).Code)
+	}
+	socket, ctx := controlSocket(t, url, shortSpeechStart{Action: "dictate", Token: token, ConnectionID: "live"})
+	ready := readShortSpeech(ctx, t, socket)
+	require.Equal(t, "ready", ready.Type)
+	require.Equal(t, 16000, ready.SampleRate)
+	for _, text := range []string{"First.", "Second."} {
+		require.NoError(t, socket.Write(ctx, websocket.MessageBinary, make([]byte, 3200)))
+		phrase := readShortSpeech(ctx, t, socket)
+		require.True(t, phrase.Final)
+		require.Equal(t, text, phrase.Text)
+	}
+	require.NoError(t, wsjson.Write(ctx, socket, map[string]string{"action": "stop"}))
+	done := readShortSpeech(ctx, t, socket)
+	require.Equal(t, "done", done.Type)
+	assert.Equal(t, "First.\nSecond.", done.Text)
+	assert.Equal(t, int64(1), streams.Load())
 }

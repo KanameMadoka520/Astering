@@ -27,14 +27,15 @@ const (
 	VoiceRate       = 16000
 	voiceBytesPerMS = VoiceRate * 2 / 1000
 	voiceMaxBytes   = VoiceRate * 2 * VoiceSeconds
+	voiceTailBytes  = 240 * voiceBytesPerMS
 )
 
 func ValidVoiceEngine(engine string) bool {
 	return engine == "balanced" || engine == "clear"
 }
 
-// Interim decodes are best effort and may be dropped by a busy worker.
-// A final decode is always required, even if an interim looked complete.
+// P and S (like Q and Z) use the same decoder and preprocessing. Only
+// scheduling differs: a busy worker may drop a speculative decode.
 func siteTranscript(ctx context.Context, engine string, pcm []byte, final bool) (string, error) {
 	op := byte('S')
 	if !final {
@@ -61,10 +62,12 @@ func siteTranscript(ctx context.Context, engine string, pcm []byte, final bool) 
 // prefixes to the same offline recognizer rather than forcing each fragment
 // to be a word boundary. No worker connection is held between frames.
 type voiceBuffer struct {
-	pcm   []byte
-	start int
-	last  int
-	next  int
+	pcm            []byte
+	start          int
+	last           int
+	next           int
+	decodedThrough int
+	decodedText    string
 }
 
 func (b *voiceBuffer) appendFrame(frame []byte) error {
@@ -89,7 +92,7 @@ func (b *voiceBuffer) appendFrame(frame []byte) error {
 }
 
 func (b *voiceBuffer) samples() []byte {
-	end := min(len(b.pcm), b.last+240*voiceBytesPerMS)
+	end := min(len(b.pcm), b.last+voiceTailBytes)
 	return b.pcm[b.start:end]
 }
 
@@ -100,6 +103,27 @@ func (b *voiceBuffer) previewDue() bool {
 	// Less frequent previews as the utterance grows (bounded total work).
 	b.next = len(b.pcm) + max(520*voiceBytesPerMS, (len(b.pcm)-b.start)/4)
 	return true
+}
+
+func (b *voiceBuffer) decode(ctx context.Context, engine string, final bool) (string, error) {
+	if b.last == 0 {
+		return "", nil
+	}
+	if b.last == b.decodedThrough {
+		return b.decodedText, nil
+	}
+	pcm := b.samples()
+	if len(pcm) < voiceBytesPerMS*100 {
+		return "", nil
+	}
+	text, err := siteTranscript(ctx, engine, pcm, final)
+	// start is fixed after the first voiced sample. last only increases.
+	// Once the full right padding is present, an unchanged last proves
+	// exact PCM equality. A single additional voiced sample invalidates it.
+	if !final && err == nil && text != "" && len(b.pcm)-b.last >= voiceTailBytes {
+		b.decodedThrough, b.decodedText = b.last, text
+	}
+	return text, err
 }
 
 // RecognizeVoiceStream is site-only. It shares the live transcript protocol
@@ -136,21 +160,16 @@ func RecognizeVoiceStream(
 				if err := b.appendFrame(frame); err != nil {
 					return err
 				}
-				if len(audio) > 0 || !b.previewDue() {
+				if len(audio) > 0 || b.last == b.decodedThrough || !b.previewDue() {
 					continue
 				}
 			}
-			pcm := b.samples()
-			text := ""
-			if b.last > 0 && len(pcm) >= voiceBytesPerMS*100 {
-				var err error
-				text, err = siteTranscript(ctx, engine, pcm, !open)
-				if err != nil {
-					if !open || ctx.Err() != nil {
-						return err
-					}
-					continue
+			text, err := b.decode(ctx, engine, !open)
+			if err != nil {
+				if !open || ctx.Err() != nil {
+					return err
 				}
+				continue
 			}
 			if open && (text == "" || text == last) {
 				continue
