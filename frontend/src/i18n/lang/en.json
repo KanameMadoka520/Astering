@@ -5437,7 +5437,7 @@
       "elapsed": "{seconds}s recorded",
       "autoTidy": "Automatically clean up the transcript",
       "cleanupUnavailable": "Select a text cleanup model in AI and voice settings to enable this.",
-      "setupHint": "Choose a speech recognition model in AI and voice settings first.",
+      "setupHint": "For a single recording or an upload, choose a speech recognition model in AI and voice settings.",
       "noDevice": "No microphone was found. Connect a microphone and try again.",
       "deviceUnavailable": "The microphone could not start. Stop any other recording or call, check the system microphone switch, then try again.",
       "draftChanged": "You edited the draft while cleanup was running. Your edits are kept; run cleanup again if needed."
@@ -6488,6 +6488,17 @@
     "retry": "Try again"
   },
   "aronaVoice": {
+    "dictation": "Continuous dictation",
+    "startDictation": "Start dictation",
+    "dictationSource": "Speech model for this draft",
+    "dictationHint": "Speak whenever you like in this tab. Each confirmed phrase goes into the draft. Stop to edit, polish or send.",
+    "privacyHint": "Dictation never opens pages or sends messages. Leaving this chat stops the mic.",
+    "dictationError": "Dictation stopped. Confirmed text is still in the draft. Check your connection and speech model.",
+    "dictationLimit": "Listening paused near the draft limit. The final phrase is included. Shorten the draft or send it in parts.",
+    "completingPhrase": "Confirming the last phrase…",
+    "dictating": "Dictating · Draft only",
+    "waiting": "Listening · Speak whenever you like",
+    "waitingCount": "Listening · {count} saved to draft",
     "livePreview": "Live transcription",
     "interimHint": "Only confirmed text enters your draft. Copy the preview if interrupted.",
     "copyPreview": "Copy preview",

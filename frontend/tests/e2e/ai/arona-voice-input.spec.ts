@@ -96,6 +96,7 @@ async function microphone(page: Page, mode: MicrophoneFixture['mode'] = 'normal'
 
 type ServerOptions = {
 	configured?: boolean,
+	speechModel?: string,
 	running?: boolean,
 	chinese?: boolean,
 	protocol?: 'openai-transcription' | 'dashscope-asr' | 'qwen-asr-realtime' | 'openai-realtime',
@@ -130,7 +131,7 @@ async function server(page: Page, options: ServerOptions = {}) {
 			base_url: protocol === 'openai-transcription'
 				? 'https://fixture.invalid/v1'
 				: 'https://speech.invalid/api-ws/v1/inference',
-			model: protocol === 'openai-transcription' ? 'whisper-1' : 'live-speech-fixture',
+			model: options.speechModel ?? (protocol === 'openai-transcription' ? 'whisper-1' : 'live-speech-fixture'),
 			has_key: true,
 		}],
 		assistant: 'chat',
@@ -358,7 +359,7 @@ async function liveServer(page: Page, rate = 16000) {
 			}
 			const command = JSON.parse(message)
 			state.commands.push(command)
-			if (command.action !== 'start') return
+			if (command.action !== 'start' && command.action !== 'dictate') return
 			expect(command.connection_id).toBe('speech')
 			expect(command.token).toEqual(expect.any(String))
 			expect(new URL(wire.url()).search).toBe('')
@@ -1042,4 +1043,145 @@ test('a live recording finalized after a conversation switch cannot overwrite th
 	await expect(page.locator('[data-voice-preview]')).toBeHidden()
 	expect(state.requests).toEqual([])
 	expect(state.writes).toEqual([])
+})
+
+for (const width of [320, 1440]) {
+	test('continuous dictation previews in place but persists only ordered final text at ' + width, async ({
+		authenticatedPage: page,
+	}, info) => {
+		await page.setViewportSize({width, height: width < 400 ? 740 : 930})
+		await microphone(page)
+		const mock = await server(page, {protocol: 'openai-realtime', chinese: width < 400})
+		const live = await liveServer(page, 24000)
+		let intents = 0
+		await page.route('**/api/v2/ai/navigation', route => route.fulfill({json: {local: true, streaming: true}}))
+		await page.route('**/api/v2/ai/navigation/intent', route => { intents++; return route.abort() })
+		await open(page)
+		const input = page.locator('[data-tour=ai-prompt]')
+		const initial = '计划'
+		await input.fill(initial)
+		await page.locator('.speech-input-control__more').click()
+		const picker = page.locator('[data-dictation-source]')
+		await expect(picker).toHaveValue('asr:speech')
+		await expect(picker.locator('option')).toHaveCount(2)
+		await page.screenshot({path: info.outputPath('dictation-options.png'), animations: 'disabled'})
+		await page.locator('[data-dictation-start]').click()
+		await expect.poll(() => live.state.pcmBytes).toBeGreaterThanOrEqual(4800)
+		live.transcript('one', '打开错误页面')
+		await expect(input).toHaveValue(initial + '\n打开错误页面')
+		expect(await page.evaluate(() => Object.values(sessionStorage).join(''))).not.toContain('打开错误页面')
+		await expect(page.locator('[data-voice-hud]')).toBeVisible()
+		await page.screenshot({path: info.outputPath('dictation-listening.png'), animations: 'disabled'})
+		const pause = (muted: boolean) => page.evaluate(mute => {
+			(window as unknown as FixtureWindow).voiceFixture.tracks[0].enabled = !mute
+		}, muted)
+		await pause(true)
+		await expect.poll(() => live.state.commands.length).toBe(2)
+		// Start the second utterance before the first network final.
+		await pause(false)
+		await page.waitForFunction(() => {
+			const fixture = (window as unknown as FixtureWindow).voiceFixture
+			return fixture.contexts[0].currentTime > 2.8
+		})
+		const previousBytes = live.state.pcmBytes
+		live.done('打开日历，不对，打开网盘。')
+		const first = initial + '\n打开日历，不对，打开网盘。'
+		await expect(input).toHaveValue(first)
+		await expect.poll(() => live.state.connections).toBe(2)
+		// The route exists before the authenticated ready handshake. A
+		// compliant provider cannot caption the next phrase before PCM.
+		await expect.poll(() => live.state.pcmBytes).toBeGreaterThan(previousBytes)
+		live.transcript('two', '第二个想法')
+		await expect(input).toHaveValue(first + '\n第二个想法')
+		await page.locator('[data-hud-stop]').click()
+		await expect.poll(() => live.state.commands.length).toBe(4)
+		live.done('第二个想法。')
+		await released(page, 1)
+		const complete = first + '\n第二个想法。'
+		await expect(input).toHaveValue(complete)
+		await expect(input).toBeEditable()
+		await expect(page.locator('[data-voice-hud]')).toHaveCount(0)
+		await expect(page).toHaveURL(url => url.searchParams.get('chat') === CHAT_ID)
+		expect(live.state.commands.map(c => c.action)).toEqual(['start', 'stop', 'start', 'stop'])
+		expect(intents).toBe(0)
+		expect(mock.sentMessages).toEqual([])
+		expect(mock.cleanupRequests).toEqual([])
+		expect(mock.requests).toEqual([])
+		expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThan(2)
+		await page.reload()
+		await expect(input).toHaveValue(complete)
+	})
+}
+
+for (const provider of [
+	{protocol: 'openai-realtime', speechModel: 'gpt-live-transcribe', rate: 24000},
+	{protocol: 'dashscope-asr', speechModel: 'fun-asr-realtime', rate: 16000},
+] as const) {
+	test('cloud dictation keeps a single socket across finals and a correction with ' + provider.protocol, async ({authenticatedPage: page}) => {
+		await microphone(page)
+		const mock = await server(page, provider)
+		const live = await liveServer(page, provider.rate)
+		await open(page)
+		const input = page.locator('[data-tour=ai-prompt]')
+		await input.fill('既有文字')
+		await page.locator('.speech-input-control__more').click()
+		await page.locator('[data-dictation-start]').click()
+		await expect.poll(() => live.state.pcmBytes).toBeGreaterThan(0)
+		expect(live.state.commands.map(c => c.action)).toEqual(['dictate'])
+		live.transcript('one', '错误的字幕')
+		await expect(input).toHaveValue('既有文字\n错误的字幕')
+		live.transcript('one', '先查资料。', true)
+		live.transcript('one', '先查资料。', true)
+		live.transcript('one', '迟到的字幕')
+		await expect(input).toHaveValue('既有文字\n先查资料。')
+		await expect.poll(() => page.evaluate(() => Object.values(sessionStorage).join(''))).toContain('先查资料。')
+		const pause = (muted: boolean) => page.evaluate(mute => {
+			(window as unknown as FixtureWindow).voiceFixture.tracks[0].enabled = !mute
+		}, muted)
+		await pause(true)
+		const before = live.state.pcmBytes
+		await expect.poll(() => live.state.pcmBytes - before).toBeGreaterThan(provider.rate * 3)
+		await pause(false)
+		live.transcript('two', '再写笔记。', true)
+		live.transcript('three', '最后')
+		await expect(input).toHaveValue('既有文字\n先查资料。\n再写笔记。\n最后')
+		await page.locator('[data-hud-stop]').click()
+		await expect.poll(() => live.state.commands.map(c => c.action)).toEqual(['dictate', 'stop'])
+		live.transcript('three', '最后总结。', true)
+		live.done('先查资料。\n再写笔记。\n最后总结。')
+		await released(page, 1)
+		await expect(input).toBeEditable()
+		await expect(input).toHaveValue('既有文字\n先查资料。\n再写笔记。\n最后总结。')
+		expect(live.state.connections).toBe(1)
+		expect(mock.sentMessages).toEqual([])
+		expect(mock.cleanupRequests).toEqual([])
+	})
+}
+
+test('dictation without a default starts on site only and never switches to a cloud fallback', async ({authenticatedPage: page}) => {
+	await microphone(page)
+	const mock = await server(page, {configured: false, protocol: 'openai-realtime', speechModel: 'gpt-live-transcribe'})
+	await page.route('**/api/v2/ai/navigation', route => route.fulfill({json: {local: true, streaming: true}}))
+	const frames: string[] = []
+	await page.routeWebSocket('**/api/v2/ai/speech/live', wire => {
+		wire.onMessage(message => {
+			if (typeof message !== 'string') return
+			const body = JSON.parse(message)
+			frames.push(body.action)
+			expect(body.connection_id).toBeUndefined()
+			expect(body.site_engine).toBe('balanced')
+			wire.send(JSON.stringify({type: 'error', code: 'navigation_unavailable'}))
+		})
+	})
+	await page.goto(`/ai?chat=${CHAT_ID}`)
+	await expect(page.locator('.speech-input-control__mic')).toHaveAttribute('aria-disabled', 'true')
+	await page.locator('.speech-input-control__more').click()
+	await expect(page.locator('[data-dictation-source]')).toHaveValue('site:balanced')
+	await page.locator('[data-dictation-start]').click()
+	await expect.poll(() => frames.length).toBe(1)
+	await released(page, 1)
+	await expect(page.locator('[data-tour=ai-prompt]')).toBeEditable()
+	expect(frames).toEqual(['control'])
+	expect(mock.requests).toEqual([])
+	expect(mock.sentMessages).toEqual([])
 })

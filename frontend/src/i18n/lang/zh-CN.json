@@ -5437,7 +5437,7 @@
       "elapsed": "已录音 {seconds} 秒",
       "autoTidy": "自动整理识别结果",
       "cleanupUnavailable": "请先在 AI 与语音设置中选择用于整理文字的模型。",
-      "setupHint": "请先在 AI 与语音设置中选择默认语音识别模型。",
+      "setupHint": "单次录音和上传音频需要先在「AI 与语音」设置里选择默认语音识别模型。",
       "noDevice": "未找到麦克风，请连接麦克风后重试。",
       "deviceUnavailable": "麦克风暂时无法启动。请结束其他录音或通话，检查系统麦克风开关后重试。",
       "draftChanged": "整理期间你继续编辑了文字，已保留当前草稿。如有需要，可再次整理。"
@@ -6488,6 +6488,17 @@
 		"retry": "重试"
 	},
 	"aronaVoice": {
+		"dictation": "持续听写",
+		"startDictation": "开始持续听写",
+		"dictationSource": "这次听写使用的模型",
+		"dictationHint": "这个页面开着就能随时说。逐句写进草稿，停止后可以编辑、整理或发送。",
+		"privacyHint": "只听写，不跳页、不自动发送。离开对话会关闭麦克风。",
+		"dictationError": "听写中断，已确认的文字仍在草稿里。请检查网络和语音模型。",
+		"dictationLimit": "接近输入上限，已停止听写。最后一句已保留，请精简或分段发送。",
+		"completingPhrase": "正在确认最后一句…",
+		"dictating": "听写中 · 仅写入草稿",
+		"waiting": "正在待听 · 随时开口",
+		"waitingCount": "正在待听 · 已写入 {count} 句",
 		"livePreview": "实时转录预览",
 		"interimHint": "确认后才会写入草稿。识别中断时可复制预览。",
 		"copyPreview": "复制预览",

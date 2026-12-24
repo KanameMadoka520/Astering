@@ -23,6 +23,7 @@ const props = withDefaults(defineProps<{
 	tidy: boolean
 	canCleanup: boolean
 	readReplies?: boolean
+	dictationStatus?: string
 }>(), {
 	disabled: false,
 	disabledReason: '',
@@ -34,6 +35,7 @@ const emit = defineEmits<{
 	cancel: []
 	upload: []
 	tidy: []
+	menu: [open: boolean]
 	'update:tidy': [value: boolean]
 	'update:readReplies': [value: boolean]
 }>()
@@ -42,6 +44,7 @@ const mainButton = ref<HTMLButtonElement>()
 const cancelButton = ref<HTMLButtonElement>()
 const moreButton = ref<HTMLButtonElement>()
 const menuOpen = ref(false)
+watch(menuOpen, value => emit('menu', value))
 const menuID = useId()
 const holding = ref(false)
 const slidingToCancel = ref(false)
@@ -53,6 +56,7 @@ const statusKey = computed(() => props.processing ? 'tcy.voice.processing'
 	: props.stopping ? 'tcy.voice.stopping'
 		: props.requesting ? 'tcy.voice.requesting' : 'tcy.voice.recording')
 const statusLabel = computed(() => {
+	if (props.dictationStatus) return props.dictationStatus
 	if (props.requesting) return t('tcy.voice.requesting')
 	if (slidingToCancel.value) return t('tcy.voice.cancelReleaseHint')
 	if ((props.stopping || props.processing) && props.processingLabel) return props.processingLabel
@@ -234,6 +238,7 @@ onBeforeUnmount(() => {
 					type="button"
 					class="speech-input-control__more"
 					:aria-label="t('tcy.voice.more')"
+					:title="t('tcy.voice.more')"
 					:aria-expanded="menuOpen"
 					:aria-controls="menuID"
 					@click="toggle"
@@ -252,6 +257,10 @@ onBeforeUnmount(() => {
 					:aria-label="t('tcy.voice.menuLabel')"
 					@keydown.esc.prevent.stop="close(); moreButton?.focus()"
 				>
+					<slot
+						name="dictation"
+						:close="() => { close(); moreButton?.focus() }"
+					/>
 					<button
 						type="button"
 						:aria-disabled="disabled || active"
@@ -415,8 +424,12 @@ onBeforeUnmount(() => {
 
 .speech-input-menu {
 	display: grid;
+	grid-template-columns: minmax(0, 1fr);
 	gap: var(--space-2);
 	inline-size: min(19rem, calc(100vw - 1rem));
+	max-block-size: min(34rem, 70dvh);
+	overflow-y: auto;
+	overscroll-behavior: contain;
 	padding: var(--space-3);
 
 	button,

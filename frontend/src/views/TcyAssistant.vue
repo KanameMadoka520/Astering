@@ -12,12 +12,14 @@ import SpeechHud from '@/components/voice/SpeechHud.vue'
 import {provideReplySpeech} from '@/composables/voice/replySpeech'
 import NavigationTrigger from '@/components/navigation/NavigationTrigger.vue'
 import {useLiveSpeechRecording, supportsLiveSpeechRecording} from '@/composables/useLiveSpeechRecording'
+import {useContinuousDictation} from '@/composables/voice/useContinuousDictation'
 import {useDraftSpeechCleanup} from '@/composables/useDraftSpeechCleanup'
 import type {SpeechTelemetry} from '@/helpers/speechTelemetry'
 import {useConversationEvents} from '@/client/queries/conversationEvents'
 import {aiSettingsQuery, useCleanupAI, useTranscribeAI} from '@/client/queries/tcyAi'
 import {connectionChoices, connectionLabel, sharedReference} from '@/helpers/aiConnections'
 import SpeechInputControl from '@/components/ai/SpeechInputControl.vue'
+import DictationOptions from '@/components/ai/DictationOptions.vue'
 import SpeechFeedback from '@/components/ai/SpeechFeedback.vue'
 import SpeechPreview from '@/components/ai/SpeechPreview.vue'
 import MCPSessionPicker from '@/components/ai/MCPSessionPicker.vue'
@@ -601,7 +603,6 @@ function resizeComposer() {
 	el.style.height = 'auto'
 	el.style.height = `${Math.min(el.scrollHeight, 180)}px`
 }
-watch(prompt, async () => {await nextTick(); resizeComposer()})
 const effectivePrompt = useQuery(computed(() => promptQuery(projectID.value, mode.value, allowDelete.value, showSystemPrompt.value, toolModules.value)))
 const tidy = ref(true)
 const original = ref('')
@@ -646,12 +647,51 @@ const liveMicrophone = useLiveSpeechRecording({
 	onError: kind => showNotice(t(kind in recordingErrorMessages
 		? recordingErrorMessages[kind as keyof typeof recordingErrorMessages] : 'aronaVoice.liveFailed')),
 })
-const recording = computed(() => fileMicrophone.recording.value || liveMicrophone.recording.value)
-const microphonePending = computed(() => fileMicrophone.requesting.value || liveMicrophone.requesting.value)
-const microphoneStopping = computed(() => fileMicrophone.stopping.value || liveMicrophone.stopping.value)
-const elapsed = computed(() => Math.floor(liveMicrophone.recording.value || liveMicrophone.stopping.value
+function withPhrase(text: string) {
+	return prompt.value && text && !prompt.value.endsWith('\n') ? prompt.value + '\n' + text : prompt.value + text
+}
+const dictation = useContinuousDictation({
+	chat: () => chatID.value,
+	visible: () => presenting.value && !archived.value,
+	connections: () => available.value,
+	preferred: () => settings.data.value?.transcription,
+	notice: showNotice,
+	measured(stats) {
+		speechTelemetry.value = {
+			mode: 'live',
+			model: stats.model,
+			endpoint: stats.endpoint,
+			requestID: stats.request_id,
+			firstTextMS: stats.first_text_ms,
+			finishMS: stats.finish_ms,
+			audioMS: stats.audio_duration_ms,
+		}
+	},
+	append(text) {
+		prompt.value = withPhrase(text)
+		if (prompt.value.length < (steering.value ? 64000 : 12000) - 300) return true
+		showNotice(t('aronaVoice.dictationLimit'), 'info')
+		return false
+	},
+})
+// Transient captions are visible in the composer but never enter draft
+// storage, cleanup, steer, or the send path until the ASR final arrives.
+const composerText = computed({
+	get: () => withPhrase(dictation.caption.value),
+	set: value => { if (!dictation.active.value) prompt.value = value },
+})
+watch(composerText, async () => {
+	await nextTick()
+	resizeComposer()
+	const el = composerInput.value
+	if (dictation.active.value && el) el.scrollTop = el.scrollHeight
+})
+const recording = computed(() => dictation.recording.value || fileMicrophone.recording.value || liveMicrophone.recording.value)
+const microphonePending = computed(() => dictation.requesting.value || fileMicrophone.requesting.value || liveMicrophone.requesting.value)
+const microphoneStopping = computed(() => dictation.stopping.value || fileMicrophone.stopping.value || liveMicrophone.stopping.value)
+const elapsed = computed(() => dictation.active.value ? dictation.elapsed.value : Math.floor(liveMicrophone.recording.value || liveMicrophone.stopping.value
 	? liveMicrophone.elapsed.value : fileMicrophone.elapsed.value))
-const microphoneLevel = () => showLivePreview.value ? liveMicrophone.level.value : fileMicrophone.level.value
+const microphoneLevel = () => dictation.active.value ? dictation.level.value : showLivePreview.value ? liveMicrophone.level.value : fileMicrophone.level.value
 const speechCleanup = useDraftSpeechCleanup({
 	request: (text, signal) => cleanup.mutateAsync({text, expected_id: cleanupConnection.value?.id, signal}),
 	revision: () => draftRevision,
@@ -663,6 +703,7 @@ const speechProcessingLabel = computed(() => audioStage.value
 		: speechCleanup.pending.value ? t('aronaVoice.cleaningAfterReady') : '')
 const voiceCaptureActive = computed(() => recording.value || microphonePending.value || microphoneStopping.value)
 const microphoneLabel = computed(() => {
+	if (dictation.active.value) return dictation.status.value
 	if (microphonePending.value) return t('voiceNav.step.requesting')
 	if (microphoneStopping.value) return t('voiceNav.step.transcribing')
 	if (liveMicrophone.stage.value === 'connecting') return t('voiceNav.connecting')
@@ -1266,6 +1307,7 @@ let audioController: AbortController | undefined
 let uploadOwner: SpeechOwner | undefined
 let cleanupContext: ReturnType<typeof captureClientRequestContext> | undefined
 function cancelVoice() {
+	dictation.cancel()
 	fileMicrophone.cancel()
 	liveMicrophone.cancel()
 	audioController?.abort()
@@ -1365,6 +1407,19 @@ async function processAudio(file: Blob, filename: string, owner = captureSpeechO
 	}
 }
 
+function startDictation(close: () => void) {
+	if (voiceBusy.value || !presenting.value || !dictation.choice.value) return
+	close()
+	stopReply()
+	dismissNotice()
+	speechCleanup.cancel()
+	speechAttempt = undefined
+	speechTelemetry.value = undefined
+	original.value = ''
+	showLivePreview.value = false
+	dictation.start()
+}
+
 function startRecording() {
 	if (voiceBusy.value || !hasSpeech.value || !presenting.value) return
 	dismissNotice()
@@ -1378,6 +1433,7 @@ function startRecording() {
 }
 
 function stopRecording() {
+	if (dictation.active.value) return dictation.stop()
 	speechStoppedAt = performance.now()
 	if (liveMicrophone.recording.value) void liveMicrophone.stop()
 	else fileMicrophone.stop()
@@ -1454,11 +1510,11 @@ onBeforeUnmount(() => {
 	>
 		<SpeechHud
 			v-if="presenting && voiceCaptureActive"
-			:heading="t('voiceNav.pages.arona')"
+			:heading="t(dictation.active.value ? 'aronaVoice.dictation' : 'voiceNav.pages.arona')"
 			:status="microphoneLabel"
 			:level="microphoneLevel"
 			:listening="recording"
-			:partial="showLivePreview ? liveMicrophone.liveText.value : ''"
+			:partial="dictation.active.value ? dictation.caption.value : showLivePreview ? liveMicrophone.liveText.value : ''"
 			:elapsed="elapsed"
 			:can-stop="recording && !microphoneStopping"
 			cancelable
@@ -1885,7 +1941,9 @@ onBeforeUnmount(() => {
 						>{{ t('tcymc.text.your_request') }}</label><textarea
 							:id="promptID"
 							ref="composerInput"
-							v-model="prompt"
+							v-model="composerText"
+							:readonly="dictation.active.value"
+							:data-dictation-interim="Boolean(dictation.caption.value)"
 							data-tour="ai-prompt"
 							class="textarea"
 							rows="1"
@@ -1920,6 +1978,7 @@ onBeforeUnmount(() => {
 									v-model:read-replies="readReplies"
 									:disabled="voiceBusy || !hasSpeech"
 									:disabled-reason="!hasSpeech ? t('tcy.voice.setupHint') : ''"
+									:dictation-status="dictation.active.value ? dictation.status.value : ''"
 									:recording="recording"
 									:requesting="microphonePending"
 									:stopping="microphoneStopping"
@@ -1933,7 +1992,16 @@ onBeforeUnmount(() => {
 									@cancel="cancelVoice"
 									@upload="chooseAudio"
 									@tidy="tidyText"
-								/>
+									@menu="dictation.menuOpen.value = $event"
+								>
+									<template #dictation="{close}">
+										<DictationOptions
+											:controls="dictation"
+											:disabled="voiceBusy"
+											@start="startDictation(close)"
+										/>
+									</template>
+								</SpeechInputControl>
 								<BaseButton
 									class="configuration-toggle composer-config-trigger"
 									:aria-label="configurationLabel"
