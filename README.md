@@ -13,7 +13,7 @@
 
 我们赋予 **Astering**「像星星闪烁、使之星光熠熠」的意象：一次行动、一段研究、一条值得记住的原则，逐渐连接成自己的星群。**Aster的AI集成工业系统**（Aster’s AI-integrated industrial system）是项目的副标题；工具与积累服务于更自由的创造。
 
-- 服务端版本：`v2.7.1-aster.79`；Android 客户端：`2.7.1-aster.78`
+- 服务端版本：`v2.7.1-aster.80`；Android 客户端：`2.7.1-aster.78`
 - 源码与问题反馈：[KanameMadoka520/Astering](https://github.com/KanameMadoka520/Astering)
 - 本机编译的发布产物：[GitHub Releases](https://github.com/KanameMadoka520/Astering/releases)
 - [品牌与升级兼容](docs/brand-migration.md) · [品牌素材](docs/brand-identity.md) · [详细功能与演进记录](docs/product-reference.md)
@@ -46,12 +46,21 @@ Astering 把不同用途保留在各自合适的空间里，关联真实任务�
 
 ## 说出想去的地方
 
-按 **Alt + J**，或点工作台、页头的**语音控制**。点麦克风，等顶部显示「我在听」，试着说“打开我的笔记”。选了「连续控制」后，等它再次开始听，再说“打开第二篇”。没有麦克风也可以打字或用输入法听写。
+按 **Alt + J**，或点工作台、页头的**语音控制**。点麦克风，等顶部显示「我在听」，试着说“打开我的笔记”。选了「连续控制」后，随时接着说“打开第二篇”。没有麦克风也可以打字或用输入法听写。
 
-- **说一句**适合偶尔找东西。**连续控制**会在打开页面后接着听，比如“打开日历”“往后翻一周”。**手动结束**适合需要边想边说的长名称。每句最多 15 秒。
+- **说一句**适合偶尔找东西。**连续控制**在前台持续待听，根据停顿、句意和实时字幕的变化判断一句话有没有说完。试试“打开日历，不对，打开网盘”。**手动结束**适合需要边想边说的长名称。每条指令最多 15 秒。
 - 点**识别、模板与朗读**，可以在两个站内中英识别模型间切换，也可以指定自己的语音连接。站内服务不可用时不会把录音转交给外部服务。
 - 常见目的地直接在浏览器匹配。按需开启**让阿罗娜理解复杂指令**，可以给语音控制单独选一个更快的模板，聊天继续用原来的模板。语音控制只打开有权访问的页面，不能代替阿罗娜修改数据。
 - **简短播报操作结果**和**自动朗读阿罗娜的新回复**分别控制，默认关闭。朗读需要设备上的本地语音包。
+
+要把话记下来，可以按用途选择入口。
+
+| 入口 | 适合做什么 | 结果去哪里 |
+|---|---|---|
+| 阿罗娜输入框 → 麦克风旁的下拉箭头 → **持续听写** | 口述多句需求，中间可以停下来想 | 已确认的句子进入本次对话的草稿。可编辑后自行发送 |
+| [笔记 → 原始转录](docs/voice-notes.md) | 长时间记录想法、会议和研究过程 | 按顺序逐段保存文字，可选择同步追加到正文 |
+
+这两个入口均可使用本人或[获准共享](docs/ai-connection-sharing.md)的 OpenAI 实时转录和阿里云实时识别连接。阿罗娜持续听写还可以选择站内模型。离开对话会关闭麦克风。笔记后台录音需另行开启，并受设备限制。
 
 站内识别是可选的独立 CPU 服务，模型在服务器加载。只部署主程序也能使用文字、输入法听写和自己指定的语音连接。[查看操作示例、数据边界与安装方法](docs/voice-navigation.md)。
 
@@ -108,15 +117,15 @@ Astering 把不同用途保留在各自合适的空间里，关联真实任务�
 git clone https://github.com/KanameMadoka520/Astering.git
 cd Astering
 docker build -f Dockerfile.aster \
-  --build-arg RELEASE_VERSION=v2.7.1-aster.79 \
+  --build-arg RELEASE_VERSION=v2.7.1-aster.80 \
   --build-arg SOURCE_COMMIT="$(git rev-parse HEAD)" \
-  -t astering:v2.7.1-aster.79 .
+  -t astering:v2.7.1-aster.80 .
 ```
 
 或下载对应 Release，先检查 `sha256sum -c SHA256SUMS`，再导入镜像包：
 
 ```sh
-docker load -i astering-v2.7.1-aster.79.docker.tar.gz
+docker load -i astering-v2.7.1-aster.80.docker.tar.gz
 ```
 
 以下是**新安装**的最小 SQLite 示例；生产也可配置 PostgreSQL。现有部署不要用新建的空目录替换原数据卷。
@@ -132,7 +141,7 @@ docker run -d --name Astering --restart unless-stopped \
   -e ASTERING_SERVICE_SECRET=替换为随机且持久保存的长密钥 \
   -e ASTERING_SERVICE_ENABLEREGISTRATION=false \
   -e ASTERING_SERVICE_TIMEZONE=Asia/Shanghai \
-  astering:v2.7.1-aster.79
+  astering:v2.7.1-aster.80
 ```
 
 在反向代理提供 HTTPS，将 `PUBLICURL` 改为自己的实际域名。创建首个账户前可查看 CLI 参数：
@@ -151,7 +160,7 @@ docker exec -it Astering /app/astering/astering user create --help
 
 `aster.63` 将个人笔记接入阿罗娜的可选工具模块，默认关闭，可设只读或读写，按需发现并审核写入。支持分页读取、创建、编辑及受独立许可与版本校验保护的删除；从转录带入聊天的草稿不会自动开启权限。使用方式见[工具模块范围](docs/agent-tool-modules.md)。
 
-`aster.62` 新增独立的个人笔记与长时间实时语音记录。当前实时采音支持 DashScope ASR 和 Qwen ASR Realtime，复用个人 AI 设置中的语音连接；其他协议继续使用原有的录完再识别。持续录音自动轮换识别连接，内存缓冲有界，不积累音频文件。笔记正文与原始转录各自保存，支持冲突比较、选段整理、Markdown／文本导出。后台录音与屏幕常亮是按浏览器能力尽力提供的选项，不能保证手机锁屏后继续采音。使用方式、账户隔离与协议边界见[实时语音笔记](docs/voice-notes.md)。
+`aster.62` 新增独立的个人笔记与长时间实时语音记录。实时采音支持 DashScope ASR 和 Qwen ASR Realtime，从 `aster.80` 起也可使用 OpenAI 实时转录。持续录音自动轮换识别连接，内存缓冲有界，不积累音频文件。笔记正文与原始转录各自保存，支持冲突比较、选段整理、Markdown／文本导出。后台录音与屏幕常亮是按浏览器能力尽力提供的选项，不能保证手机锁屏后继续采音。使用方式、账户隔离与协议边界见[实时语音笔记](docs/voice-notes.md)。
 
 本次品牌更名不要求重建账户、数据库或文件库。新变量前缀为 `ASTERING_*`，旧 `VIKUNJA_*` 继续兼容；不要同时填入互相冲突的配置。
 
