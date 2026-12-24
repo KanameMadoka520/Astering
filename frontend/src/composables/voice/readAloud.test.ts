@@ -37,7 +37,7 @@ describe('device preferences and narration', () => {
 				preferredSpeech: '',
 				mode: 'single',
 				siteEngine: 'balanced',
-				pause: 0.8,
+				pause: 'adaptive',
 			})
 		}
 		expect(readVoicePreferences(JSON.stringify({
@@ -47,10 +47,17 @@ describe('device preferences and narration', () => {
 			siteEngine: 'something',
 		}))).toMatchObject({
 			mode: 'single',
-			pause: 0.8,
+			pause: 'adaptive',
 			profileID: '',
 			siteEngine: 'balanced',
 		})
+	})
+
+	it('upgrades the default and remembers explicit pause choices without enabling the microphone', () => {
+		expect(readVoicePreferences('{"pause":0.8}').pause).toBe('adaptive')
+		for (const pause of [.5, .8, 1.2]) {
+			expect(readVoicePreferences(JSON.stringify({pause, fixedPause: true}))).toMatchObject({pause, autoStart: false})
+		}
 	})
 
 	it('reads the visible prose and skips code, markup, images and link targets', () => {

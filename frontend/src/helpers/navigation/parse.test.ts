@@ -8,6 +8,17 @@ import {parseCommand, searchKey, type Target} from './parse'
 const today = '2026-12-20'
 
 describe('voice and typed navigation', () => {
+	it('uses an explicit corrected destination without accepting an unsafe or abandoned request', () => {
+		for (const text of ['打开日历，不对，打开网盘。', '打开笔记我是说网盘', 'Open notes, I mean, open drive.']) {
+			expect(parseCommand(text, today)).toMatchObject({kind: 'open', target: {page: 'drive'}})
+		}
+		expect(parseCommand('打开日历，不对。', today)).toEqual({kind: 'decline'})
+		expect(parseCommand('打开网盘，不对，停止录音', today)).toEqual({kind: 'cancel'})
+		expect(parseCommand('删除昨天的项目，不对，打开笔记', today)).toEqual({kind: 'blocked'})
+		expect(parseCommand('打开日历，说错了，删除项目', today)).toEqual({kind: 'blocked'})
+		expect(parseCommand('打开笔记《我是说日历》', today)).toMatchObject({target: {page: 'note', subject: '我是说日历'}})
+	})
+
 	it.each([
 		'不是这个。', '不对，不是这个', '不要选这个', '别选第二个', '不是那一篇', '不选这个',
 		'不对', '先别打开它', '不是', '不是这个项目', '选错了', 'Not this one', 'no, not that one', 'None of these',

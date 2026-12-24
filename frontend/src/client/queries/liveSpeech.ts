@@ -15,6 +15,7 @@ export type LiveSpeechStats = {
 	model: string,
 	endpoint: string,
 }
+export type LiveSpeechMode = 'start' | 'dictate' | 'commands'
 
 export type LiveSpeechEvent =
 	| {
@@ -36,6 +37,7 @@ export async function openLiveSpeechSocket(options: {
 	context: ClientRequestContext,
 	connectionID: string,
 	siteEngine?: SiteEngine,
+	mode?: LiveSpeechMode,
 	isCurrent: () => boolean,
 	onEvent: (event: LiveSpeechEvent) => void,
 	onClose: () => void,
@@ -52,7 +54,7 @@ export async function openLiveSpeechSocket(options: {
 			assertClientRequestContext(options.context)
 			if (!options.isCurrent()) return socket.close()
 			socket.send(JSON.stringify({
-				action: options.siteEngine ? 'control' : 'start',
+				action: options.siteEngine ? 'control' : options.mode ?? 'start',
 				token: getToken(),
 				connection_id: options.siteEngine ? undefined : options.connectionID,
 				site_engine: options.siteEngine,

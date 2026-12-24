@@ -1,4 +1,5 @@
 import {encodeWav} from '@/helpers/tcyAudio'
+import {TurnTiming, type TurnPause, type TurnUse} from './turnTiming'
 
 export const COMMAND_RATE = 16000
 
@@ -17,15 +18,33 @@ export type CaptureFrame = {
 	end?: 'done' | 'silent' | 'limit'
 }
 
-// One bounded buffer per gesture. Leave some room on both sides for quiet
-// consonants, but don't upload the seconds spent waiting for the user to start.
-export class Utterance {
-	private readonly pcm: Float32Array
-	private readonly windowSamples: number
+type TurnOptions = {
+	continuous?: boolean
+	purpose?: TurnUse
+	site?: boolean
+	multiple?: boolean
+	stream?: (pcm: ArrayBuffer) => void
+}
 
-	constructor(private readonly silenceSeconds: number | null = 0.8, private readonly rate = COMMAND_RATE) {
-		this.pcm = new Float32Array(15 * rate)
+// Retain half a second while waiting, including the two frames used to
+// confirm speech. Streamed audio leaves the detector immediately. File-only
+// recognizers get a bounded WAV built once at the end of the turn.
+export class Utterance {
+	private readonly windowSamples: number
+	private readonly timing: TurnTiming
+	private readonly limit: number
+	private frames: ArrayBuffer[] = []
+	private from = 0
+
+	constructor(
+		private readonly silenceSeconds: TurnPause = .8,
+		private readonly rate = COMMAND_RATE,
+		private readonly options: TurnOptions = {},
+	) {
 		this.windowSamples = rate / 50
+		this.timing = new TurnTiming(options.purpose ?? 'control')
+		const cloud = options.purpose === 'dictation' && options.stream && !options.site
+		this.limit = (cloud ? options.multiple ? 135 : 28 : 15) * rate
 	}
 
 	private length = 0
@@ -38,21 +57,23 @@ export class Utterance {
 
 	// Speech in a quiet room can be softer than a fan in a loud room. Use
 	// short-window contrast, keeping the noise estimate below voiced syllables.
-	private activity(from: number) {
+	private activity(view: DataView, count: number) {
 		let quiet = Infinity
 		let peak = 0
 		let crossings = 0
-		const windows = Math.floor((this.length - from) / this.windowSamples)
+		const windows = Math.floor(count / this.windowSamples)
 		if (!windows) return {level: 0, speech: false}
 		for (let block = 0; block < windows; block++) {
-			const start = from + block * this.windowSamples
+			const start = block * this.windowSamples
 			let power = 0
 			let total = 0
+			let previous = 0
 			for (let i = start; i < start + this.windowSamples; i++) {
-				const value = this.pcm[i]
+				const value = view.getInt16(i * 2, true) / 32768
 				power += value * value
 				total += value
-				if (i > start && value * this.pcm[i - 1] < 0) crossings++
+				if (value * previous < 0) crossings++
+				previous = value
 			}
 			// Remove microphone DC offset from detection only. The recognizer
 			// always receives the original samples.
@@ -70,7 +91,7 @@ export class Utterance {
 		this.steadyFrames = stable && similar ? this.steadyFrames + 1 : 0
 		this.lastBand = band
 		const broadband = crossings > windows * this.windowSamples * 0.34
-		const initialFloor = !this.hasSpeech && (similar || from === 0)
+		const initialFloor = !this.hasSpeech && (similar || this.length === 0)
 		const steadyNoise = stable && (broadband || (peak < 0.035 && (this.steadyFrames >= 3 || initialFloor)))
 		const threshold = Math.max(0.00025, this.floor * 2)
 		const speech = !steadyNoise && peak > threshold
@@ -83,35 +104,55 @@ export class Utterance {
 		}
 	}
 
+	revise(transcript: string) {
+		this.timing.revise(transcript, this.length / this.rate)
+	}
+
 	append(block: ArrayBuffer): CaptureFrame {
-		const view = new DataView(block)
+		const samples = block.byteLength / 2
 		const from = this.length
-		const count = Math.min(Math.floor(block.byteLength / 2), this.pcm.length - from)
-		for (let i = 0; i < count; i++) {
-			this.pcm[this.length++] = view.getInt16(i * 2, true) / 32768
-		}
-		const {speech, level} = this.activity(from)
+		const remaining = this.limit - (this.options.continuous ? this.length - this.from : this.length)
+		const count = Math.min(samples, remaining)
+		const {speech, level} = this.activity(new DataView(block), count)
+		this.length += count
+		if (count > 0) this.frames.push(count === samples ? block : block.slice(0, count * 2))
 		if (speech) {
 			if (this.start < 0) this.start = from
+			if (this.hasSpeech) this.timing.resumed((from - this.end) / this.rate)
 			this.end = this.length
 			this.voiced += count
-		} else {
-			if (!this.hasSpeech && this.length - this.end > this.rate * 0.4) {
-				this.start = -1
-				this.voiced = 0
-			}
+		} else if (!this.hasSpeech && this.length - this.end > this.rate * .4) {
+			this.start = -1
+			this.voiced = 0
 		}
 
+		if (!this.hasSpeech) {
+			while (this.length - this.from > this.rate * .5) {
+				this.from += this.frames.shift()!.byteLength / 2
+			}
+		} else if (this.options.stream) {
+			for (const pcm of this.frames) this.options.stream(pcm)
+			this.frames.length = 0
+		}
+		const duration = this.options.continuous ? this.length - this.from : this.length
 		const state: CaptureFrame = {
 			level,
-			elapsed: this.length / this.rate,
+			elapsed: this.options.continuous && !this.hasSpeech ? 0 : duration / this.rate,
 			pause: this.hasSpeech ? (this.length - this.end) / this.rate : 0,
 			voiced: this.hasSpeech,
 		}
-		if (this.length >= this.pcm.length) state.end = 'limit'
+		if (duration >= this.limit) state.end = 'limit'
+		else if (this.options.purpose === 'dictation' && duration > this.limit * .78 && state.pause >= .25) state.end = 'done'
+		// In this mode the provider or server finds the sentence boundaries
+		// while we speak. Only close after an extended rest or for rotation.
+		else if (this.options.multiple) {
+			if (state.pause >= 3.5) state.end = 'done'
+		}
 		else if (this.silenceSeconds !== null) {
-			if (this.hasSpeech && state.pause >= this.silenceSeconds) state.end = 'done'
-			else if (!this.hasSpeech && this.length >= this.rate * 6) state.end = 'silent'
+			if (this.hasSpeech && (this.silenceSeconds === 'adaptive'
+				? this.timing.finished(this.length / this.rate, state.pause, this.voiced / this.rate)
+				: state.pause >= this.silenceSeconds)) state.end = 'done'
+			else if (!this.hasSpeech && !this.options.continuous && this.length >= this.rate * 6) state.end = 'silent'
 		}
 		return state
 	}
@@ -121,14 +162,28 @@ export class Utterance {
 	}
 
 	finish() {
-		if (!this.hasSpeech) return
-		const first = Math.max(0, this.start - 0.32 * this.rate)
-		const last = Math.min(this.length, this.end + 0.24 * this.rate)
-		return encodeWav(this.pcm.subarray(first, last), this.rate)
+		if (!this.hasSpeech || this.options.stream) return
+		const first = Math.max(this.from, this.start - .32 * this.rate)
+		const last = Math.min(this.length, this.end + .24 * this.rate)
+		const pcm = new Float32Array(last - first)
+		let position = this.from
+		for (const chunk of this.frames) {
+			const view = new DataView(chunk)
+			for (let i = 0; i < chunk.byteLength && position < last; i += 2, position++) {
+				if (position >= first) pcm[position - first] = view.getInt16(i, true) / 32768
+			}
+		}
+		const wav = encodeWav(pcm, this.rate)
+		pcm.fill(0)
+		return wav
 	}
 
+	// Carry the learned room level and speaking pace into the next turn.
 	clear() {
-		this.pcm.fill(0)
+		this.frames.length = 0
+		this.length = this.end = this.voiced = this.from = 0
+		this.start = -1
+		this.timing.reset()
 	}
 }
 

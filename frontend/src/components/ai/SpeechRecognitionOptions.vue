@@ -2,7 +2,7 @@
 import {computed} from 'vue'
 import {useI18n} from 'vue-i18n'
 import type {AIConnection, SpeechOptions} from '@/client/queries/tcyAi'
-import {speechModelCapabilities, type SpeechProviderPreset} from '@/helpers/speechProviders'
+import {isOpenAIStreamingModel, speechModelCapabilities, type SpeechProviderPreset} from '@/helpers/speechProviders'
 import {speechWorkspaceRequired} from '@/helpers/aliyunSpeech'
 
 const props = defineProps<{
@@ -16,8 +16,7 @@ const languageHint = computed(() => props.provider.id === 'mimo' ? 'speechSettin
 	: props.provider.id === 'sensevoice' ? 'speechSettings.sensevoiceLanguageHint' : 'speechSettings.languageHint')
 const workspaceRequired = computed(() => speechWorkspaceRequired(props.connection))
 const delays = ['minimal', 'low', 'medium', 'high', 'xhigh'] as const
-const tuneDelay = computed(() => props.connection.protocol === 'openai-realtime' &&
-	['gpt-live-transcribe', 'gpt-realtime-whisper'].includes(props.connection.model))
+const tuneDelay = computed(() => props.connection.protocol === 'openai-realtime' && isOpenAIStreamingModel(props.connection.model))
 const fields = computed(() => [
 	{
 		key: 'workspace_id',

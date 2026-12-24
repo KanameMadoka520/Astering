@@ -7,12 +7,14 @@ import {
 import {
 	openLiveSpeechSocket,
 	type LiveSpeechEvent,
+	type LiveSpeechMode,
 	type LiveSpeechStats,
 } from '@/client/queries/liveSpeech'
 import pcmWorkletURL from '@/worklets/livePcmCapture.js?url'
 import {captureError} from '@/helpers/audioCapture'
 import type {SiteEngine} from '@/client/queries/navigation'
 import {pcmLevel} from '@/helpers/voiceMeter'
+import {MAX_TRANSCRIPT_BYTES, SpeechTranscript} from '@/helpers/speechTranscript'
 
 export type {LiveSpeechStats} from '@/client/queries/liveSpeech'
 export type LiveSpeechStage = 'idle' | 'permission' | 'connecting' | 'recording' | 'flushing' | 'draining' | 'finishing'
@@ -21,7 +23,6 @@ const SAMPLE_RATE = 16000
 const MAX_SECONDS = 180
 const MAX_BYTES = 16 * 1024 * 1024
 const MAX_QUEUE_SECONDS = 6
-const MAX_TEXT_BYTES = 64 * 1024
 
 export function supportsLiveSpeechRecording(protocol: string | undefined): boolean {
 	return ['dashscope-asr', 'qwen-asr-realtime', 'openai-realtime'].includes(protocol ?? '') &&
@@ -38,7 +39,11 @@ type Session<Owner> = {
 	maxSeconds: number,
 	rate: number,
 	current: () => boolean,
-	context: AudioContext,
+	// Turn-based listeners own a single microphone outside the per-turn socket.
+	context?: AudioContext,
+	external: boolean,
+	mode: LiveSpeechMode,
+	command?: {count: number, id: string, committing: boolean, idle?: ReturnType<typeof setTimeout>},
 	stream?: MediaStream,
 	node?: AudioWorkletNode,
 	source?: MediaStreamAudioSourceNode,
@@ -54,7 +59,7 @@ type Session<Owner> = {
 	stopSent: boolean,
 	closed: boolean,
 	captureClosed: boolean,
-	segments: Map<string, {text: string, final: boolean}>,
+	segments: SpeechTranscript,
 	completion: Promise<void>,
 	complete: () => void,
 	flushed?: () => void,
@@ -75,6 +80,9 @@ export function useLiveSpeechRecording<Owner>(options: {
 	connectionID: (owner: Owner) => string,
 	sampleRate?: (owner: Owner) => number,
 	siteEngine?: (owner: Owner) => SiteEngine | undefined,
+	mode?: (owner: Owner) => LiveSpeechMode,
+	onCommand?: (text: string, owner: Owner) => void,
+	onConfirmed?: (text: string, owner: Owner) => void,
 	onFrame?: (pcm: ArrayBuffer, owner: Owner) => void,
 	onComplete: (text: string, stats: LiveSpeechStats, owner: Owner) => void,
 	onError: (kind: string, message?: string, owner?: Owner) => void,
@@ -101,6 +109,7 @@ export function useLiveSpeechRecording<Owner>(options: {
 		if (s.captureClosed) return
 		s.captureClosed = true
 		if (s === session) level.value = 0
+		if (!s.context) return
 		s.context.onstatechange = null
 		for (const track of s.stream?.getTracks() ?? []) {
 			track.onended = null
@@ -122,6 +131,7 @@ export function useLiveSpeechRecording<Owner>(options: {
 		clearTimeout(s.readyDeadline)
 		clearTimeout(s.flushDeadline)
 		clearTimeout(s.finishDeadline)
+		clearTimeout(s.command?.idle)
 		s.flushed?.()
 		s.flushed = undefined
 		closeCapture(s)
@@ -180,15 +190,37 @@ export function useLiveSpeechRecording<Owner>(options: {
 				return
 			}
 		}
-		if (!s.ending || !s.captureClosed || s.queue.length) return
+		if (!s.command?.committing && (!s.ending || !s.captureClosed)) return
 		if (!s.capturedBytes) return fail(s, 'empty')
 		try {
 			s.stopSent = true
 			stage.value = 'finishing'
-			s.socket.send(JSON.stringify({action: 'stop'}))
+			s.socket.send(JSON.stringify({action: s.command ? 'commit' : 'stop'}))
 		} catch {
 			fail(s, 'network')
 		}
+	}
+
+	// A command is usable only after our own end-of-turn barrier and the
+	// server's matched provider acknowledgement. Reuse an idle socket briefly,
+	// releasing it well before its bounded lifetime or command count.
+	function commandEvent(s: Session<Owner>, event: Extract<LiveSpeechEvent, {type: 'transcript'}>) {
+		const cmd = s.command!
+		if (cmd.id && cmd.id !== event.id) return fail(s, 'protocol')
+		cmd.id = event.id
+		if (!event.final) {
+			options.onTranscript?.(event.text, s.owner)
+			return
+		}
+		if (!cmd.committing || !s.stopSent) return fail(s, 'protocol')
+		clearTimeout(s.finishDeadline)
+		s.segments.clear()
+		cmd.id = ''
+		s.stopSent = cmd.committing = false
+		stage.value = 'recording'
+		if (++cmd.count >= 48 || performance.now() - s.startedAt >= 120_000) cleanup(s)
+		else cmd.idle = setTimeout(() => cleanup(s), 12_000)
+		options.onCommand?.(event.text, s.owner)
 	}
 
 	function receive(s: Session<Owner>, event: LiveSpeechEvent) {
@@ -210,27 +242,25 @@ export function useLiveSpeechRecording<Owner>(options: {
 			s.endpoint = event.endpoint
 			model.value = event.model
 			endpoint.value = event.endpoint
-			if (!s.ending && s.node) stage.value = 'recording'
+			if (!s.ending && (s.node || s.external)) stage.value = 'recording'
 			pump(s)
 			return
 		}
 		if (!s.ready) return fail(s, 'protocol')
 		if (event.type === 'transcript') {
-			if (typeof event.id !== 'string' || !event.id || event.id.length > 128 ||
-				typeof event.text !== 'string' || typeof event.final !== 'boolean' ||
-				(!s.segments.has(event.id) && s.segments.size >= 2048)) return fail(s, 'protocol')
-			if (s.segments.get(event.id)?.final && !event.final) return
-			s.segments.set(event.id, {text: event.text, final: event.final})
-			const segments = Array.from(s.segments.values())
-			const text = segments.map(segment => segment.text).filter(Boolean).join('\n')
-			if (new TextEncoder().encode(text).byteLength > MAX_TEXT_BYTES) return fail(s, 'protocol')
-			liveText.value = text
-			partial.value = segments.filter(segment => !segment.final).map(segment => segment.text).filter(Boolean).join('\n')
-			options.onTranscript?.(text, s.owner)
+			const update = s.segments.update(event)
+			if (update === false) return fail(s, 'protocol')
+			if (!update) return
+			if (s.command) return commandEvent(s, event)
+			liveText.value = update.text
+			partial.value = update.partial
+			options.onTranscript?.(s.mode === 'dictate' ? update.preview : update.text, s.owner)
+			if (s.mode === 'dictate' && update.appended && !s.closed && s.current()) options.onConfirmed?.(update.appended, s.owner)
 			return
 		}
-		if (!s.stopSent || event.request_id !== s.requestID || typeof event.text !== 'string' ||
-			new TextEncoder().encode(event.text).byteLength > MAX_TEXT_BYTES ||
+		if (s.command || !s.stopSent || event.request_id !== s.requestID || typeof event.text !== 'string' ||
+			new TextEncoder().encode(event.text).byteLength > MAX_TRANSCRIPT_BYTES ||
+			(s.mode === 'dictate' && !s.segments.matches(event.text)) ||
 			![event.elapsed_ms, event.first_text_ms, event.audio_duration_ms, event.finish_ms]
 				.every(value => typeof value === 'number' && Number.isFinite(value) && value >= 0)) return fail(s, 'protocol')
 		if (!event.text.trim()) return fail(s, 'empty')
@@ -250,42 +280,50 @@ export function useLiveSpeechRecording<Owner>(options: {
 		options.onComplete(event.text, result, s.owner)
 	}
 
-	async function beginCapture(s: Session<Owner>) {
+	function enqueue(s: Session<Owner>, pcm: ArrayBuffer) {
+		if (!s.current() || s.closed) return cleanup(s)
+		if (s.captureClosed) return
+		if (s.command?.committing) return fail(s, 'protocol')
+		clearTimeout(s.command?.idle)
+		if (!pcm.byteLength || pcm.byteLength % 2 || pcm.byteLength > s.rate * 2 / 10) return fail(s, 'protocol')
+		const remaining = Math.min(MAX_BYTES, s.rate * 2 * s.maxSeconds) - s.capturedBytes
+		const frame = pcm.byteLength > remaining ? pcm.slice(0, remaining) : pcm
+		if (s.queueBytes + frame.byteLength + (s.socket?.bufferedAmount ?? 0) > s.rate * 2 * MAX_QUEUE_SECONDS) {
+			return fail(s, 'buffer_full')
+		}
+		if (frame.byteLength) {
+			s.capturedBytes += frame.byteLength
+			s.queueBytes += frame.byteLength
+			s.queue.push(frame)
+			bufferedSeconds.value = (s.queueBytes + (s.socket?.bufferedAmount ?? 0)) / (s.rate * 2)
+			if (!s.ending) {
+				if (options.onFrame) options.onFrame(frame, s.owner)
+				else if (!s.external) level.value = pcmLevel(frame)
+			}
+			pump(s)
+		}
+		if (!s.ending && !s.closed && s.capturedBytes >= s.rate * 2 * s.maxSeconds) void stop()
+	}
+
+	async function beginCapture(s: Session<Owner>, context: AudioContext) {
 		try {
-			await s.context.audioWorklet.addModule(pcmWorkletURL)
+			await context.audioWorklet.addModule(pcmWorkletURL)
 			if (!s.current() || s.closed || s.ending) return cleanup(s)
-			const node = new AudioWorkletNode(s.context, 'astering-live-pcm', {processorOptions: {rate: s.rate}})
+			const node = new AudioWorkletNode(context, 'astering-live-pcm', {processorOptions: {rate: s.rate}})
 			s.node = node
 			node.port.onmessage = event => {
 				if (!s.current() || s.closed) return cleanup(s)
 				if (s.captureClosed) return
 				if (event.data === 'flushed') return s.flushed?.()
 				if (event.data === 'overflow') return fail(s, 'buffer_full')
-				if (!(event.data instanceof ArrayBuffer) || !event.data.byteLength || event.data.byteLength % 2 ||
-					event.data.byteLength > s.rate * 2 / 10) return fail(s, 'protocol')
+				if (!(event.data instanceof ArrayBuffer)) return fail(s, 'protocol')
 				node.port.postMessage('ack')
-				const remaining = Math.min(MAX_BYTES, s.rate * 2 * s.maxSeconds) - s.capturedBytes
-				const frame = event.data.byteLength > remaining ? event.data.slice(0, remaining) : event.data
-				if (s.queueBytes + frame.byteLength + (s.socket?.bufferedAmount ?? 0) > s.rate * 2 * MAX_QUEUE_SECONDS) {
-					return fail(s, 'buffer_full')
-				}
-				if (frame.byteLength) {
-					s.capturedBytes += frame.byteLength
-					s.queueBytes += frame.byteLength
-					s.queue.push(frame)
-					bufferedSeconds.value = (s.queueBytes + (s.socket?.bufferedAmount ?? 0)) / (s.rate * 2)
-					if (!s.ending) {
-						if (options.onFrame) options.onFrame(frame, s.owner)
-						else level.value = pcmLevel(frame)
-					}
-					pump(s)
-				}
-				if (!s.ending && !s.closed && s.capturedBytes >= s.rate * 2 * s.maxSeconds) void stop()
+				enqueue(s, event.data)
 			}
-			s.source = s.context.createMediaStreamSource(s.stream!)
-			s.silent = s.context.createGain()
+			s.source = context.createMediaStreamSource(s.stream!)
+			s.silent = context.createGain()
 			s.silent.gain.value = 0
-			s.source.connect(node).connect(s.silent).connect(s.context.destination)
+			s.source.connect(node).connect(s.silent).connect(context.destination)
 			s.startedAt = performance.now()
 			requesting.value = false
 			recording.value = true
@@ -294,8 +332,8 @@ export function useLiveSpeechRecording<Owner>(options: {
 				track.onended = () => { if (!s.ending) fail(s, 'interrupted') }
 				track.onmute = () => { if (!s.ending) fail(s, 'interrupted') }
 			}
-			s.context.onstatechange = () => {
-				if (!s.ending && !s.closed && s.context.state !== 'running') fail(s, 'interrupted')
+			context.onstatechange = () => {
+				if (!s.ending && !s.closed && context.state !== 'running') fail(s, 'interrupted')
 			}
 		} catch {
 			if (s.current() && !s.closed) fail(s, 'unsupported')
@@ -310,6 +348,7 @@ export function useLiveSpeechRecording<Owner>(options: {
 				context: s.request,
 				connectionID: s.connectionID,
 				siteEngine: s.siteEngine,
+				mode: s.mode,
 				isCurrent: () => s.current() && !s.closed,
 				onEvent: event => receive(s, event),
 				onClose: () => {
@@ -326,7 +365,7 @@ export function useLiveSpeechRecording<Owner>(options: {
 		}
 	}
 
-	async function start() {
+	async function start(external = false) {
 		if (disposed || active.value) return
 		const owner = options.capture()
 		if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia ||
@@ -337,12 +376,13 @@ export function useLiveSpeechRecording<Owner>(options: {
 		const request = captureClientRequestContext()
 		const connectionID = options.connectionID(owner)
 		const siteEngine = options.siteEngine?.(owner)
+		const mode = external && !siteEngine ? options.mode?.(owner) ?? 'start' : 'start'
 		const rate = options.sampleRate?.(owner) ?? SAMPLE_RATE
 		if (rate !== SAMPLE_RATE && (rate !== 24000 || siteEngine)) return options.onError('unsupported', '', owner)
 		if ((!connectionID && !siteEngine) || !options.isCurrent(owner)) return
-		let context: AudioContext
+		let context: AudioContext | undefined
 		try {
-			context = new AudioContext({latencyHint: 'interactive'})
+			if (!external) context = new AudioContext({latencyHint: 'interactive'})
 		} catch {
 			options.onError('unsupported', '', owner)
 			return
@@ -359,17 +399,20 @@ export function useLiveSpeechRecording<Owner>(options: {
 			maxSeconds: siteEngine ? 15 : MAX_SECONDS,
 			current: () => !disposed && attempt === generation && options.isCurrent(owner) && isClientRequestContextCurrent(request),
 			context,
+			external,
+			mode,
+			command: mode === 'commands' ? {count: 0, id: '', committing: false} : undefined,
 			queue: [],
 			queueBytes: 0,
 			capturedBytes: 0,
 			nextSendAt: 0,
-			startedAt: 0,
+			startedAt: performance.now(),
 			ready: false,
 			ending: false,
 			stopSent: false,
 			closed: false,
 			captureClosed: false,
-			segments: new Map(),
+			segments: new SpeechTranscript(),
 			completion,
 			complete,
 			requestID: '',
@@ -385,6 +428,12 @@ export function useLiveSpeechRecording<Owner>(options: {
 		stats.value = undefined
 		model.value = ''
 		endpoint.value = ''
+		if (!context) {
+			requesting.value = false
+			recording.value = true
+			stage.value = 'connecting'
+			return connect(s)
+		}
 		s.timer = setInterval(() => {
 			if (!s.current()) return cleanup(s)
 			if (!s.node || s.ending) return
@@ -411,7 +460,7 @@ export function useLiveSpeechRecording<Owner>(options: {
 			if (context.state !== 'running') return fail(s, 'interrupted')
 			if (!context.audioWorklet || context.sampleRate < s.rate) return fail(s, 'unsupported')
 			stage.value = 'connecting'
-			await Promise.all([beginCapture(s), connect(s)])
+			await Promise.all([beginCapture(s, context), connect(s)])
 		} catch (cause) {
 			if (s.current() && !s.closed) fail(s, captureError(cause))
 			else cleanup(s)
@@ -430,14 +479,22 @@ export function useLiveSpeechRecording<Owner>(options: {
 		const s = session
 		if (!s || s.closed) return
 		if (s.ending) return s.completion
-		if (!s.node) return cancel()
+		if (!s.node && !s.external) return cancel()
 		if (!s.current()) return cleanup(s)
+		if (s.command) {
+			if (s.command.committing) return
+			s.command.committing = true
+			s.finishDeadline = setTimeout(() => fail(s, 'finalize_timeout'), 30_000)
+			stage.value = 'draining'
+			pump(s)
+			return
+		}
 		s.ending = true
 		recording.value = false
 		stopping.value = true
 		stage.value = 'flushing'
 		s.finishDeadline = setTimeout(() => fail(s, 'finalize_timeout'), 30_000)
-		await new Promise<void>(resolve => {
+		if (!s.external) await new Promise<void>(resolve => {
 			s.flushed = resolve
 			s.flushDeadline = setTimeout(() => fail(s, 'finalize_timeout'), 1500)
 			try {
@@ -480,7 +537,13 @@ export function useLiveSpeechRecording<Owner>(options: {
 		model,
 		endpoint,
 		bufferedSeconds,
-		start,
+		start: () => start(),
+		// The caller stops feeding at the end of one turn. No second
+		// microphone is opened, and 'stop' still waits for the server final.
+		feed(pcm: ArrayBuffer) {
+			if (!session) void start(true)
+			if (session?.external && !session.ending) enqueue(session, pcm)
+		},
 		stop,
 		cancel,
 	}

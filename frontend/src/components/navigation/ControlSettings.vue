@@ -154,11 +154,15 @@ watch(() => props.issue, issue => {
 						v-model="prefs.pause"
 						data-navigation-pause
 					>
+						<option value="adaptive">{{ t('voiceNav.adaptive') }}</option>
 						<option :value=".5">{{ t('voiceNav.shortPause') }}</option>
 						<option :value=".8">{{ t('voiceNav.normalPause') }}</option>
 						<option :value="1.2">{{ t('voiceNav.longPause') }}</option>
 					</select>
 				</label>
+				<p v-if="prefs.mode !== 'manual' && prefs.pause === 'adaptive' && prefs.supported">
+					{{ t('voiceNav.adaptiveHelp') }}
+				</p>
 				<label v-if="prefs.local && prefs.source === 'local' && prefs.supported">
 					<input
 						v-model="prefs.autoStart"

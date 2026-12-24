@@ -221,13 +221,28 @@ function sectionName(raw: string) {
 	return cleanName(space)
 }
 
+// Only an explicit spoken restart can replace a destination. Inspect both
+// sides independently so a correction cannot hide a write, URL or secret.
+// Quoted titles containing the same words are literal.
+export function correctedCommand(input: string) {
+	if (input.length > 240 || /[“”"「」《》\r\n\t]/u.test(input)) return input
+	const parts = input.trim().split(/(?:[，,。.!！…\s]*(?:不对|说错了|我是说|我的意思是)|[.,\s]+(?:i mean|sorry|actually)\b)[，,。.!！…\s]*/iu)
+	if (parts.length !== 2 || !parts[0] || !parts[1]) return input
+	const [first, next] = parts.map(part => part.normalize('NFKC').trim())
+	if (blockedCommand(first) || blockedCommand(next)) return input
+	if (!/(?:打开|看一下|去看|跳到|回到|切到|进入|翻到|日历|笔记|网盘|工作台|项目|星图|设置|看板|第[一二两三四五六七八九十\d]+[个篇项]|\b(?:open|show|go to|find|notes|calendar|drive|projects|settings|home)\b)/iu.test(first)) return input
+	return next
+}
+
 export function parseCommand(input: string, today: string, page?: 'board' | 'calendar' | 'notes' | 'table'): Command {
 	if (/[\r\n\t]/u.test(input) || input.length > 240) return {kind: 'blocked'}
+	input = correctedCommand(input)
 	const phrase = singleNoteRequest(input.normalize('NFKC').trim().replace(/^[啊哎嗯][,，]\s*/u, '')
 		.replace(/[。！？!?.,，]+$/u, '').replace(/([\p{Script=Han}\d])\s+(?=[\p{Script=Han}\d])/gu, '$1'))
 	const special = specialCommand(phrase.toLowerCase(), /[?？][。！？!?.,，\s]*$/u.test(input))
 	if (special?.kind === 'cancel' || special?.kind === 'decline') return special
 	if (blockedCommand(phrase)) return {kind: 'blocked'}
+	if (/(?:不对|说错了|我是说|我的意思是|\b(?:sorry|i mean|actually))$/iu.test(phrase)) return {kind: 'decline'}
 	// On the calendar, paging changes its visible range. Explicit requests
 	// to go back (“返回上一页”) still return to the last site location.
 	if (special && !((page === 'calendar' || page === 'notes') && /^(?:上一页|翻到上一页|previous page)$/iu.test(phrase))) return special

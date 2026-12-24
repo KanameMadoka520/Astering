@@ -3,8 +3,10 @@ import {computed, onScopeDispose, ref, watch} from 'vue'
 import {captureClientRequestContext, isClientRequestContextCurrent} from '@/client/requestContext'
 import {transcribeCommand, type CommandSource, type SiteEngine} from '@/client/queries/navigation'
 import {useLiveSpeechRecording} from '@/composables/useLiveSpeechRecording'
-import {asBase64, isEmptyTranscript, Utterance, type CaptureFrame} from '@/helpers/navigation/utterance'
-import {captureCommand, type MicrophoneError} from './capture'
+import {isOpenAIStreamingModel} from '@/helpers/speechProviders'
+import {listenForTurns, type VoiceTurns} from '@/composables/voice/turns'
+import {asBase64, isEmptyTranscript, type CaptureFrame} from '@/helpers/navigation/utterance'
+import type {MicrophoneError} from './capture'
 import {microphoneInUse, voiceControlActive} from './microphone'
 import {openOnSettings, panelOpen} from './launcher'
 import {useCommandEngines} from './useCommandEngines'
@@ -17,11 +19,13 @@ type Capture = {
 	engine?: SiteEngine
 	connection: string
 	rate: number
-	utterance?: Utterance
+	turns?: VoiceTurns
 	review: boolean
+	continuous: boolean
+	reuse: boolean
 }
 
-export function useCommandInput(onText: (text: string, review: boolean, source: CommandSource) => void) {
+export function useCommandInput(onText: (text: string, review: boolean, source: CommandSource, resumeAfterReview: boolean) => void) {
 	const owner = captureClientRequestContext()
 	const engines = useCommandEngines()
 	const stage = ref<SpeechStep>()
@@ -31,8 +35,8 @@ export function useCommandInput(onText: (text: string, review: boolean, source: 
 	const partial = ref('')
 	const silence = ref(0)
 	const spoken = ref(false)
+	const holding = ref(false)
 	let active: Capture | undefined
-	let finish: (() => void) | undefined
 	let touched = openOnSettings.value
 
 	function current(attempt: Capture) {
@@ -40,23 +44,23 @@ export function useCommandInput(onText: (text: string, review: boolean, source: 
 			!attempt.controller.signal.aborted && isClientRequestContextCurrent(owner)
 	}
 
-	function release() {
-		const previous = active
-		active = undefined
-		previous?.controller.abort()
-		previous?.utterance?.clear()
-		finish = undefined
+	function clearTurn() {
+		stage.value = undefined
 		level.value = 0
 		elapsed.value = 0
 		silence.value = 0
 		spoken.value = false
 		partial.value = ''
-		stage.value = undefined
 	}
 
 	function interrupt() {
 		touched = true
-		release()
+		const previous = active
+		active = undefined
+		previous?.controller.abort()
+		holding.value = false
+		live.cancel()
+		clearTurn()
 		speechError.value = undefined
 	}
 
@@ -65,14 +69,24 @@ export function useCommandInput(onText: (text: string, review: boolean, source: 
 		speechError.value = kind
 	}
 
+	function resume() {
+		if (!active || !current(active) || !active.continuous) return
+		voiceControlActive.value = true
+		active.review = false
+		clearTurn()
+		stage.value = 'requesting'
+		active.turns?.resume()
+	}
+
 	function received(value: string, attempt: Capture) {
 		if (!current(attempt)) return
 		const text = value.replace(/\s+/gu, ' ').trim()
-		if (isEmptyTranscript(text)) return fail('silent')
-		release()
+		if (isEmptyTranscript(text)) return attempt.continuous ? resume() : fail('silent')
 		const review = attempt.review || text.length > 240
+		if (!attempt.continuous || review || engines.reviewFirst.value) interrupt()
+		else clearTurn()
 		if (review) speechError.value = 'limit'
-		onText(text.slice(0, 240), review, attempt.source)
+		onText(text.slice(0, 240), review, attempt.source, attempt.continuous && !review)
 	}
 
 	function meter(frame: CaptureFrame) {
@@ -88,18 +102,12 @@ export function useCommandInput(onText: (text: string, review: boolean, source: 
 		connectionID: attempt => attempt.connection,
 		siteEngine: attempt => attempt.engine,
 		sampleRate: attempt => attempt.rate,
-		onFrame(pcm, attempt) {
-			if (!current(attempt) || !attempt.utterance) return
-			stage.value = 'listening'
-			const frame = attempt.utterance.append(pcm)
-			meter(frame)
-			if (!frame.end) return
-			if (frame.end === 'silent') return fail('silent')
-			attempt.review = frame.end === 'limit'
-			finish?.()
-		},
+		mode: attempt => attempt.reuse ? 'commands' : 'start',
+		onCommand: received,
 		onTranscript(value, attempt) {
-			if (current(attempt)) partial.value = value.replace(/\s+/gu, ' ').trim().slice(-240)
+			if (!current(attempt)) return
+			partial.value = value.replace(/\s+/gu, ' ').trim().slice(-240)
+			attempt.turns?.revise(partial.value)
 		},
 		onComplete: (text, stats, attempt) => {
 			if (stats.audio_duration_ms >= 14900) attempt.review = true
@@ -107,75 +115,34 @@ export function useCommandInput(onText: (text: string, review: boolean, source: 
 		},
 		onError(kind, _, attempt) {
 			if (!attempt || !current(attempt)) return
-			if (kind === 'empty') return fail('silent')
+			if (kind === 'empty') return attempt.continuous ? resume() : fail('silent')
 			if (kind === 'already_recording' || kind === 'navigation_busy') return fail('busy')
 			if (kind === 'connection') return fail('sourceChanged')
-			if (kind === 'permission' || kind === 'interrupted' || kind === 'unsupported' || kind === 'device' || kind === 'no-device') {
-				return fail(kind)
-			}
+			if (kind === 'buffer_full' || kind === 'permission' || kind === 'interrupted' || kind === 'unsupported' ||
+				kind === 'device' || kind === 'no-device') return fail(kind)
 			fail('transcription')
 		},
 	})
 
-	function startLive(attempt: Capture) {
-		const utterance = new Utterance(engines.threshold.value, attempt.rate)
-		attempt.utterance = utterance
-		const deadline = setTimeout(() => {
-			if (current(attempt) && stage.value === 'requesting') fail('interrupted')
-		}, 30000)
-		attempt.controller.signal.addEventListener('abort', () => {
-			clearTimeout(deadline)
-			live.cancel()
-		}, {once: true})
-		finish = () => {
-			if (!current(attempt) || stage.value !== 'listening') return
-			if (!utterance.hasSpeech) return fail('silent')
-			finish = undefined
-			stage.value = 'transcribing'
-			level.value = 0
-			void live.stop()
-		}
-		void live.start()
-	}
-
-	function startFile(attempt: Capture) {
+	async function sendFile(attempt: Capture, clip: Blob) {
 		const {controller, source, connection, engine} = attempt
-		finish = captureCommand(controller.signal, {
-			ready() {
-				if (!current(attempt)) return controller.abort()
-				stage.value = 'listening'
-			},
-			frame(frame) {
-				if (!current(attempt)) return controller.abort()
-				meter(frame)
-			},
-			async complete(result) {
-				if (!current(attempt)) return
-				finish = undefined
-				if ('error' in result) return fail(result.error)
-				stage.value = 'transcribing'
-				level.value = 0
-				const timeout = setTimeout(() => {
-					if (current(attempt)) fail('transcription')
-				}, 30000)
-				controller.signal.addEventListener('abort', () => clearTimeout(timeout), {once: true})
-				try {
-					const audio = await asBase64(result.audio)
-					if (!current(attempt)) return
-					const text = await transcribeCommand(source, audio, controller.signal, {
-						connection_id: connection || undefined,
-						site_engine: engine === 'clear' ? engine : undefined,
-					})
-					attempt.review = result.limit
-					received(text, attempt)
-				} catch (error) {
-					if (!current(attempt)) return
-					fail((error as {status?: number})?.status === 429 ? 'busy' : 'transcription')
-				} finally {
-					clearTimeout(timeout)
-				}
-			},
-		}, engines.threshold.value, attempt.rate)
+		const timeout = setTimeout(() => {
+			if (current(attempt)) fail('transcription')
+		}, 30_000)
+		try {
+			const audio = await asBase64(clip)
+			if (!current(attempt)) return
+			const text = await transcribeCommand(source, audio, controller.signal, {
+				connection_id: connection || undefined,
+				site_engine: engine === 'clear' ? engine : undefined,
+			})
+			received(text, attempt)
+		} catch (error) {
+			if (!current(attempt)) return
+			fail((error as {status?: number})?.status === 429 ? 'busy' : 'transcription')
+		} finally {
+			clearTimeout(timeout)
+		}
 	}
 
 	function start() {
@@ -190,12 +157,34 @@ export function useCommandInput(onText: (text: string, review: boolean, source: 
 			engine: source === 'local' ? engines.siteEngine.value : undefined,
 			connection: connection?.connection_id ?? '',
 			rate: connection?.sample_rate === 24000 ? 24000 : 16000,
+			continuous: engines.mode.value === 'continuous',
+			reuse: engines.mode.value === 'continuous' && !engines.reviewFirst.value &&
+				connection?.sample_rate === 24000 && isOpenAIStreamingModel(connection.model),
 			review: false,
 		}
 		active = attempt
+		holding.value = true
 		stage.value = 'requesting'
-		if (engines.live.value) startLive(attempt)
-		else startFile(attempt)
+		attempt.turns = listenForTurns({
+			signal: attempt.controller.signal,
+			rate: attempt.rate,
+			purpose: 'control',
+			continuous: attempt.continuous,
+			pause: engines.threshold.value,
+			current: () => current(attempt),
+			ready: () => { stage.value = 'listening' },
+			frame: meter,
+			stream: engines.live.value ? pcm => { if (current(attempt)) live.feed(pcm) } : undefined,
+			turn(clip, limit) {
+				attempt.review = limit
+				stage.value = 'transcribing'
+				level.value = 0
+				if (clip) void sendFile(attempt, clip)
+				else void live.stop()
+			},
+			stopped: interrupt,
+			error: fail,
+		})
 	}
 
 	// Auto-start is local only. Changing a provider never starts a microphone.
@@ -205,15 +194,18 @@ export function useCommandInput(onText: (text: string, review: boolean, source: 
 			engines.source.value === 'local' && !document.hidden && panelOpen.value) start()
 	}, {immediate: true})
 	watch(microphoneInUse, value => {
-		if (value && stage.value) fail('inUse')
+		if (value && active) fail('inUse')
 	})
+	// Revalidating a grant can remove a model or change the default even
+	// when the explicit preference itself has not changed. Do not silently
+	// move the next utterance of a running session to a different provider.
+	watch(() => JSON.stringify(engines.personalModel.value), () => {
+		if (active?.source === 'personal') fail('sourceChanged')
+	}, {flush: 'sync'})
 	watch([engines.source, engines.siteEngine, engines.speechID, engines.mode, engines.pause], () => {
 		if (active) interrupt()
 	}, {flush: 'sync'})
-	watch(stage, value => { voiceControlActive.value = Boolean(value) }, {
-		immediate: true,
-		flush: 'sync',
-	})
+	watch(holding, value => { voiceControlActive.value = value }, {immediate: true, flush: 'sync'})
 	onScopeDispose(() => {
 		interrupt()
 		voiceControlActive.value = false
@@ -228,9 +220,20 @@ export function useCommandInput(onText: (text: string, review: boolean, source: 
 		partial,
 		silence,
 		spoken,
+		holding,
 		connecting: computed(() => live.stage.value === 'connecting'),
 		start,
-		stop: () => finish?.(),
+		resume,
+		suspend() {
+			if (!active) return
+			active.turns?.suspend()
+			voiceControlActive.value = false
+		},
+		stop() {
+			if (!active || stage.value !== 'listening') return
+			active.continuous = false
+			active.turns?.stop()
+		},
 		interrupt,
 	}
 }

@@ -6,7 +6,7 @@ import {captureClientRequestContext} from '@/client/requestContext'
 export type VoiceMode = 'single' | 'manual' | 'continuous'
 export type VoicePreferences = {
 	mode: VoiceMode
-	pause: 0.5 | 0.8 | 1.2
+	pause: 'adaptive' | 0.5 | 0.8 | 1.2
 	siteEngine: SiteEngine
 	speechID: string
 	preferredSpeech: string
@@ -22,7 +22,7 @@ export type VoicePreferences = {
 // Device preferences, not conversation state. Never persist transcripts,
 // recognized destinations, speech buffers, provider names or components' state.
 export function readVoicePreferences(value: string): VoicePreferences {
-	let data: Partial<VoicePreferences> = {}
+	let data: Partial<VoicePreferences> & {fixedPause?: boolean} = {}
 	try {
 		const raw = JSON.parse(value)
 		if (raw && typeof raw === 'object') data = raw
@@ -30,7 +30,10 @@ export function readVoicePreferences(value: string): VoicePreferences {
 	const id = (v: unknown) => typeof v === 'string' && v.length <= 80 ? v : ''
 	return {
 		mode: data.mode === 'manual' || data.mode === 'continuous' ? data.mode : 'single',
-		pause: data.pause === 0.5 || data.pause === 1.2 ? data.pause : 0.8,
+		// 0.8 was also serialized when a user had never touched this field.
+		// Keep explicit fast/slow settings and any newly chosen fixed pause.
+		pause: data.pause === 0.5 || data.pause === 1.2 || (data.pause === .8 && data.fixedPause === true)
+			? data.pause : 'adaptive',
 		siteEngine: data.siteEngine === 'clear' ? 'clear' : 'balanced',
 		autoStart: data.autoStart === true,
 		reviewFirst: data.reviewFirst === true,
@@ -55,7 +58,7 @@ export function useVoicePreferences() {
 		writeDefaults: false,
 		serializer: {
 			read: readVoicePreferences,
-			write: value => JSON.stringify(value),
+			write: value => JSON.stringify({...value, fixedPause: value.pause !== 'adaptive'}),
 		},
 		onError: () => { /* Keep the switch usable for this visit. */ },
 	})

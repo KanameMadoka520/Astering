@@ -1,18 +1,7 @@
 import pcmWorkletURL from '@/worklets/livePcmCapture.js?url'
 import {captureError, type CaptureError} from '@/helpers/audioCapture'
-import {
-	COMMAND_RATE,
-	Utterance,
-	type CaptureFrame,
-} from '@/helpers/navigation/utterance'
 
-export type MicrophoneError = CaptureError | 'silent' | 'inUse'
-type CaptureResult = {audio: Blob, limit: boolean} | {error: MicrophoneError}
-type Callbacks = {
-	ready: () => void
-	frame: (frame: CaptureFrame) => void
-	complete: (result: CaptureResult) => void
-}
+export type MicrophoneError = CaptureError | 'silent' | 'inUse' | 'buffer_full'
 
 export function microphoneSupported() {
 	return window.isSecureContext && Boolean(navigator.mediaDevices?.getUserMedia) &&
@@ -20,103 +9,149 @@ export function microphoneSupported() {
 		typeof FileReader === 'function'
 }
 
-export function captureCommand(signal: AbortSignal, callbacks: Callbacks, pause?: number | null, rate = COMMAND_RATE) {
-	const utterance = new Utterance(pause, rate)
+// One foreground gesture owns the physical device. A turn ending never
+// acquires a second stream. Abort, loss of focus and explicit stop have
+// different semantics: only stop drains the audio thread's last samples.
+export function capturePCM(signal: AbortSignal, rate: number, callbacks: {
+	ready: () => void
+	frame: (pcm: ArrayBuffer) => void
+	flushed: () => void
+	error: (error: MicrophoneError) => void
+}) {
 	let closed = false
 	let flushing = false
+	let muted = false
 	let context: AudioContext | undefined
 	let node: AudioWorkletNode | undefined
 	let source: MediaStreamAudioSourceNode | undefined
 	let stream: MediaStream | undefined
 	let timer: ReturnType<typeof setTimeout>
+	let watchdog: ReturnType<typeof setInterval>
+	let lastPacket = 0
 
 	function dispose() {
+		if (closed) return
 		closed = true
 		clearTimeout(timer)
+		clearInterval(watchdog)
 		signal.removeEventListener('abort', dispose)
-		stream?.getTracks().forEach(track => track.stop())
+		document.removeEventListener('visibilitychange', hidden)
+		document.removeEventListener('freeze', interrupted)
+		window.removeEventListener('pagehide', interrupted)
+		stream?.getTracks().forEach(track => {
+			track.onmute = null
+			track.onended = null
+			track.stop()
+		})
 		source?.disconnect()
 		node?.disconnect()
 		node?.port.close()
-		if (context) void context.close().catch(() => undefined)
-		utterance.clear()
+		if (context) {
+			context.onstatechange = null
+			void context.close().catch(() => undefined)
+		}
 	}
 
-	function complete(result: CaptureResult) {
+	function fail(error: MicrophoneError) {
 		if (closed) return
 		dispose()
-		if (!signal.aborted) callbacks.complete(result)
+		if (!signal.aborted) callbacks.error(error)
 	}
-
 	function interrupted() {
-		complete({error: 'interrupted'})
+		fail('interrupted')
 	}
-
-	function finish(limit = false) {
-		if (closed) return
-		const audio = utterance.finish()
-		complete(audio ? {audio, limit} : {error: 'silent'})
+	function hidden() {
+		if (document.hidden) interrupted()
 	}
 
 	function stop() {
-		if (closed || flushing || !node) return
+		if (closed || flushing) return
+		if (!node) return interrupted()
 		flushing = true
 		clearTimeout(timer)
-		timer = setTimeout(interrupted, 900)
-		node.port.postMessage('flush')
+		timer = setTimeout(interrupted, 1200)
+		try {
+			node.port.postMessage('flush')
+		} catch {
+			interrupted()
+		}
 	}
 
 	function receive(event: MessageEvent) {
 		if (closed) return
-		if (event.data === 'flushed') return finish()
-		if (!(event.data instanceof ArrayBuffer)) return interrupted()
+		if (event.data === 'flushed' && flushing) {
+			dispose()
+			callbacks.flushed()
+			return
+		}
+		if (event.data === 'overflow') return fail('buffer_full')
+		if (!(event.data instanceof ArrayBuffer) || !event.data.byteLength || event.data.byteLength % 2 ||
+			event.data.byteLength > rate / 5) return interrupted()
+		lastPacket = performance.now()
 		node?.port.postMessage('ack')
-		const frame = utterance.append(event.data)
-		callbacks.frame(frame)
-		if (frame.end) finish(frame.end === 'limit')
+		if (!muted) callbacks.frame(event.data)
 	}
 
 	async function begin() {
 		if (signal.aborted) return
 		signal.addEventListener('abort', dispose, {once: true})
-		timer = setTimeout(interrupted, 30000)
+		document.addEventListener('visibilitychange', hidden)
+		document.addEventListener('freeze', interrupted)
+		window.addEventListener('pagehide', interrupted)
+		timer = setTimeout(interrupted, 30_000)
 		try {
-			if (!microphoneSupported()) return complete({error: 'unsupported'})
+			if (!microphoneSupported()) return fail('unsupported')
 			context = new AudioContext({latencyHint: 'interactive'})
-			const pending = context.resume().then(() => true, () => false)
+			if (!context.audioWorklet || context.sampleRate < rate) return fail('unsupported')
+			const resume = context.resume().then(() => true, () => false)
 			const loaded = context.audioWorklet.addModule(pcmWorkletURL).then(() => true, () => false)
 			const media = await navigator.mediaDevices.getUserMedia({
-				audio: {
-					channelCount: 1,
-					echoCancellation: true,
-					noiseSuppression: true,
-					autoGainControl: true,
-				},
+				audio: {channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true},
 			})
-			// A browser may resolve its permission prompt long after the panel closed.
 			if (closed) {
 				media.getTracks().forEach(track => track.stop())
 				return
 			}
 			stream = media
-			stream.getAudioTracks().forEach(track => track.addEventListener('ended', interrupted, {once: true}))
-			if (!await pending || !await loaded || context.state !== 'running') return interrupted()
+			stream.getAudioTracks().forEach(track => {
+				track.onended = interrupted
+				track.onmute = interrupted
+			})
+			if (!await resume || !await loaded || context.state !== 'running') return interrupted()
 			if (closed) return
 			node = new AudioWorkletNode(context, 'astering-live-pcm', {processorOptions: {rate}})
 			node.port.onmessage = receive
 			node.onprocessorerror = interrupted
+			const audioContext = context
+			context.onstatechange = () => {
+				if (audioContext.state !== 'running') interrupted()
+			}
 			source = context.createMediaStreamSource(stream)
-			const muted = context.createGain()
-			muted.gain.value = 0
-			source.connect(node).connect(muted).connect(context.destination)
+			const silent = context.createGain()
+			silent.gain.value = 0
+			source.connect(node).connect(silent).connect(context.destination)
 			clearTimeout(timer)
-			timer = setTimeout(interrupted, 16500)
+			// A silent microphone still produces PCM. A stalled worklet does
+			// not. Don't leave a broken stream showing "Listening" forever.
+			lastPacket = performance.now()
+			watchdog = setInterval(() => {
+				if (!muted && !flushing && performance.now() - lastPacket > 5000) interrupted()
+			}, 2000)
 			callbacks.ready()
 		} catch (error) {
-			complete({error: captureError(error)})
+			fail(captureError(error))
 		}
 	}
 
 	void begin()
-	return stop
+	return {
+		stop,
+		dispose,
+		mute(value: boolean) {
+			if (closed) return
+			muted = value
+			lastPacket = performance.now()
+			stream?.getAudioTracks().forEach(track => { track.enabled = !value })
+		},
+	}
 }

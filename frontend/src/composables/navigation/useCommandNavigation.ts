@@ -12,7 +12,7 @@ import {captureClientRequestContext, isClientRequestContextCurrent} from '@/clie
 import {interpretCommand, type CommandMethod} from '@/client/queries/navigation'
 import {calendarDateAt, resolveCalendarWallTime} from '@/helpers/calendar'
 import {resolveUserTimezone} from '@/helpers/time/userTimezone'
-import {parseCommand, searchKey, type Direction, type Destination} from '@/helpers/navigation/parse'
+import {correctedCommand, parseCommand, searchKey, type Direction, type Destination} from '@/helpers/navigation/parse'
 import {isDestination, suggestedTargets} from '@/helpers/navigation/destinations'
 import {refineProject, resolveColumn, resolveTarget, type Choice, type Resolution} from '@/helpers/navigation/resolve'
 import {useAuthStore} from '@/stores/auth'
@@ -66,7 +66,7 @@ export function useCommandNavigation(previous: () => string | undefined) {
 	let candidate = ''
 	let pending: {message: string, canReturn: boolean, page?: Destination} | undefined
 
-	const speech = useCommandInput((value, review, engine) => {
+	const speech = useCommandInput((value, review, engine, resumeAfterReview) => {
 		text.value = value
 		if (review) {
 			reviewing.value = true
@@ -76,6 +76,9 @@ export function useCommandNavigation(previous: () => string | undefined) {
 		// sending them to any intent model or opening a page. A stop request
 		// must always release the microphone without another interaction.
 		if (speech.reviewFirst.value && parseCommand(value, today(), page.value?.kind).kind !== 'cancel') {
+			// While the user edits a transcript the physical mic is closed.
+			// Only confirming it may continue a previously continuous session.
+			session.running.value = resumeAfterReview
 			reviewing.value = true
 			return
 		}
@@ -102,12 +105,12 @@ export function useCommandNavigation(previous: () => string | undefined) {
 		condensed.value = false
 	}
 
-	function abort() {
+	function abort(keepCapture = false) {
 		pending = undefined
 		reviewing.value = false
 		job?.abort()
 		job = undefined
-		speech.interrupt()
+		if (!keepCapture) speech.interrupt()
 		phase.value = undefined
 		problem.value = undefined
 	}
@@ -138,7 +141,7 @@ export function useCommandNavigation(previous: () => string | undefined) {
 
 	async function execute(run: (active: Active) => Promise<void>) {
 		if (!valid()) return close()
-		abort()
+		abort(session.running.value && !speech.stage.value)
 		const controller = new AbortController()
 		job = controller
 		const active = {
@@ -173,7 +176,7 @@ export function useCommandNavigation(previous: () => string | undefined) {
 				})
 			} else if (selection.value) {
 				candidate = confirmed
-				if (!choices.value.length) session.expand()
+				if (!choices.value.length && !session.running.value) session.expand()
 			}
 		} catch (error) {
 			if (job !== controller || !valid()) return
@@ -187,7 +190,17 @@ export function useCommandNavigation(previous: () => string | undefined) {
 			if (job === controller) {
 				phase.value = undefined
 				job = undefined
-				if (problem.value) session.expand()
+				// A missed destination shouldn't require a new mic gesture.
+				// Stop on transport, auth, review, timeout and provider failures.
+				const retry = problem.value && ['unrecognized', 'pick', 'clarify', 'noMatch', 'invalidDate', 'noReference', 'noteEdge', 'edge'].includes(problem.value)
+				if (session.running.value && (retry || (!problem.value && selection.value && !choices.value.length))) {
+					const message = problem.value ? t('voiceNav.errors.' + problem.value) : t('voiceNav.prompt.' + selection.value?.prompt)
+					session.last.value = {raw: text.value, message, canReturn: false}
+					text.value = ''
+					problem.value = undefined
+					if (!choices.value.length) selection.value = undefined
+					session.listenAgain()
+				} else if (problem.value) session.expand()
 			}
 		}
 	}
@@ -454,16 +467,15 @@ export function useCommandNavigation(previous: () => string | undefined) {
 	}
 
 	function submit(requestAssistant = false, followUp = false) {
-		const input = text.value.trim()
+		const input = correctedCommand(text.value.trim())
 		if (!input || speech.stage.value || phase.value) return
 		void execute(async active => {
 			await interpret(active, input, requestAssistant)
 			if ((!followUp && !session.running.value) || !choices.value.length || problem.value) return
 			await nextTick()
 			active.check()
-			if (session.running.value || (speech.local.value && speech.source.value === 'local' && speech.autoStart.value)) {
-				speech.start()
-			}
+			if (session.running.value) session.listenAgain()
+			else if (speech.local.value && speech.source.value === 'local' && speech.autoStart.value) speech.start()
 		})
 	}
 

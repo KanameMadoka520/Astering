@@ -4,6 +4,11 @@ import type {
 	SpeechProvider,
 } from '@/client/queries/tcyAi'
 
+// Other OpenAI-compatible models can still use the one-utterance path.
+export function isOpenAIStreamingModel(model?: string) {
+	return model === 'gpt-live-transcribe' || model === 'gpt-realtime-whisper'
+}
+
 export interface SpeechProviderPreset {
 	id: string
 	name: string

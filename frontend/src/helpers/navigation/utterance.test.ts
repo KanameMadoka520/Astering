@@ -1,5 +1,6 @@
 import {describe, expect, it} from 'vitest'
 
+import {phraseShape} from './turnTiming'
 import {asBase64, COMMAND_RATE, isEmptyTranscript, Utterance} from './utterance'
 
 it('treats filler-only transcripts as silence while preserving short replies and names', () => {
@@ -113,4 +114,80 @@ describe('short private microphone commands', () => {
 		expect(mic.append(voice()).end).toBe('limit')
 		expect(mic.finish()?.size).toBe(44 + COMMAND_RATE * 30)
 	})
+})
+
+describe('hands-free turn detection', () => {
+	it('treats a trailing conjunction or a hesitation as unfinished even with ASR punctuation', () => {
+		for (const text of ['我想先', '文档里的。', '我们 review 完之后，', 'I need to…', 'The next item is', '问题是 because.', 'Actually, uh...']) {
+			expect(phraseShape(text), text).toBe('unfinished')
+		}
+		expect(phraseShape('Please add a photo.')).toBe('sentence')
+	})
+
+	it('does not open a recognizer for minutes of silence, preserves onsets and stays bounded across turns', () => {
+		let sent = 0
+		const mic = new Utterance('adaptive', COMMAND_RATE, {
+			continuous: true,
+			stream: pcm => { sent += pcm.byteLength },
+		})
+		for (let i = 0; i < 1800; i++) {
+			if (mic.append(silent).end) throw new Error('Silence must not end hands-free mode')
+		}
+		expect(sent).toBe(0)
+		mic.append(voice())
+		expect(sent).toBe(0)
+		mic.append(voice())
+		expect(sent).toBe(frame * 2 * 6)
+		expect(mic.finish()).toBeUndefined()
+		mic.revise('打开日历')
+		expect(append(mic, 4, () => silent).end).toBe('done')
+		mic.clear()
+		expect(mic.hasSpeech).toBe(false)
+		sent = 0
+		append(mic, 144, voice)
+		expect(append(mic, 6, voice).end).toBe('limit')
+		expect(sent).toBe(COMMAND_RATE * 30)
+	})
+
+	it('waits for unfinished phrases, learns hesitations and accepts a correction before a turn boundary', () => {
+		const mic = new Utterance('adaptive')
+		append(mic, 8, voice)
+		mic.revise('请帮我打开')
+		append(mic, 11, () => silent)
+		append(mic, 5, voice)
+		mic.revise('请帮我打开日历，不对')
+		append(mic, 9, () => silent)
+		append(mic, 4, voice)
+		mic.revise('请帮我打开日历，不对，打开网盘。')
+		append(mic, 7, () => silent)
+		expect(append(mic, 2, () => silent).end).toBe('done')
+	})
+
+	it('allows pauses when dictating content even if the words sound like a navigation command', () => {
+		const mic = new Utterance('adaptive', COMMAND_RATE, {purpose: 'dictation', continuous: true})
+		append(mic, 5, voice)
+		mic.revise('Open calendar')
+		append(mic, 7, () => silent)
+		mic.revise('Open calendar and')
+		append(mic, 7, () => silent)
+		append(mic, 4, voice)
+		mic.revise('Open calendar and check our plans.')
+		expect(append(mic, 10, () => silent).end).toBe('done')
+	})
+})
+
+it('lets the cloud find sentences and rotates on a pause before its server deadline', () => {
+	const settings = {purpose: 'dictation' as const, continuous: true, multiple: true, stream: () => {}}
+	const mic = new Utterance('adaptive', COMMAND_RATE, settings)
+	const data = voice()
+	append(mic, 10, () => data)
+	mic.revise('一句话。')
+	expect(append(mic, 20, () => silent).end).toBeUndefined()
+	append(mic, 20, () => data)
+	expect(append(mic, 35, () => silent).end).toBe('done')
+	mic.clear()
+	append(mic, 1060, () => data)
+	expect(append(mic, 3, () => silent).end).toBe('done')
+	mic.clear()
+	expect(append(mic, 1350, () => data).end).toBe('limit')
 })

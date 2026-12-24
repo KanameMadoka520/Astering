@@ -71,6 +71,7 @@ const status = computed(() => {
 	if (reading.value) return t('voiceNav.reading')
 	if (anticipating.value) return t('voiceNav.understandingNow')
 	if (listening.value && connecting.value) return t('voiceNav.connecting')
+	if (listening.value && running.value && !speech.spoken.value) return t('voiceNav.standby')
 	if (step.value) return t('voiceNav.step.' + step.value)
 	if (condensed.value && last.value) return t('voiceNav.paused')
 	return prompt.value ? t('voiceNav.prompt.' + prompt.value) : t('voiceNav.ask')
@@ -104,6 +105,7 @@ const micTitle = computed(() => listening.value ? t('voiceNav.stop')
 const note = computed(() => {
 	if (listening.value && choices.value.length === 1) return t('voiceNav.listenConfirm')
 	if (listening.value && choices.value.length > 1) return t('voiceNav.listenChoice')
+	if (listening.value && running.value && !speech.spoken.value) return t('voiceNav.standbyHelp')
 	if (listening.value) return t(mode.value === 'manual' ? 'voiceNav.manualHint' : 'voiceNav.listenHint')
 	if (step.value) return micTitle.value
 	if (!supported) return t('voiceNav.errors.unsupported')

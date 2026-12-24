@@ -321,7 +321,10 @@ for (const assistant of [false, true]) {
 
 // Real Web Audio and VAD. The server below exercises only the wire protocol,
 // including a conflicting interim, final text and the end-of-command barrier.
-type SampleWindow = Window & {sampleTracks: MediaStreamTrack[]}
+type SampleWindow = Window & {sampleTracks: MediaStreamTrack[], nextSample: () => void}
+async function speakAgain(page: Page) {
+	await page.evaluate(() => (window as SampleWindow).nextSample())
+}
 async function controlMic(page: Page, results: string[], rate = 16000, interim?: string) {
 	const methods: string[] = []
 	const engines: string[] = []
@@ -331,11 +334,14 @@ async function controlMic(page: Page, results: string[], rate = 16000, interim?:
 		Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
 			value: async () => {
 				const context = new AudioContext()
-				const tone = context.createOscillator()
 				const destination = context.createMediaStreamDestination()
-				tone.connect(destination)
-				tone.start(context.currentTime + 0.1)
-				tone.stop(context.currentTime + 0.8)
+				w.nextSample = () => {
+					const tone = context.createOscillator()
+					tone.connect(destination)
+					tone.start(context.currentTime + 0.1)
+					tone.stop(context.currentTime + 0.8)
+				}
+				w.nextSample()
 				await context.resume()
 				const track = destination.stream.getAudioTracks()[0]
 				w.sampleTracks.push(track)
@@ -347,6 +353,7 @@ async function controlMic(page: Page, results: string[], rate = 16000, interim?:
 	})
 	await page.routeWebSocket('**/api/v2/ai/speech/live', wire => {
 		const i = engines.length
+		let turn = 0
 		let bytes = 0
 		wire.onMessage(message => {
 			if (typeof message !== 'string') {
@@ -355,7 +362,7 @@ async function controlMic(page: Page, results: string[], rate = 16000, interim?:
 				bytes += message.byteLength
 				if (first) wire.send(JSON.stringify({
 					type: 'transcript',
-					id: '0',
+					id: String(turn),
 					text: interim ?? 'Open calendar',
 					final: false,
 				}))
@@ -363,6 +370,15 @@ async function controlMic(page: Page, results: string[], rate = 16000, interim?:
 			}
 			const body = JSON.parse(message)
 			methods.push(body.action)
+			if (body.action === 'commit') {
+				expect(bytes).toBeGreaterThan(0)
+				wire.send(JSON.stringify({
+					type: 'transcript', id: String(turn), text: results[turn] || '', final: true,
+				}))
+				bytes = 0
+				turn++
+				return
+			}
 			if (body.action === 'stop') {
 				wire.send(JSON.stringify({
 					type: 'done',
@@ -419,15 +435,17 @@ for (const width of [320, 390, 1440]) {
 		await shot(page, 'voice-activity-' + width)
 		await expect(page).toHaveURL(url => url.pathname === '/notes')
 		await expect(page.locator(receipt)).toContainText('打开笔记')
+		await speakAgain(page)
 		await expect(page.locator(input)).toHaveValue('Open calendar')
 		await shot(page, 'voice-follow-' + width)
 		await expect(page).toHaveURL(url => url.pathname === '/')
 		await expect(page.locator(receipt)).toContainText('回到工作台')
-		await expect.poll(() => stream.methods.length).toBe(5)
+		await expect(page.locator('[data-navigation-captions]')).toContainText(width === 320 ? 'Listening' : '待听')
+		expect(await page.evaluate(() => (window as SampleWindow).sampleTracks.length)).toBe(1)
 		await page.locator('[data-navigation-expand]').click()
 		await released(page)
-		expect(stream.methods).toEqual(['control', 'stop', 'control', 'stop', 'control'])
-		expect(stream.engines).toEqual(['clear', 'clear', 'clear'])
+		expect(stream.methods).toEqual(['control', 'stop', 'control', 'stop'])
+		expect(stream.engines).toEqual(['clear', 'clear'])
 		expect(spoken).toEqual([])
 		expect(await page.evaluate(() => performance.timeOrigin)).toBe(origin)
 		expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1)
@@ -684,14 +702,101 @@ test('an uncertain answer keeps listening only in hands-free mode and a refusal 
 	await page.locator(record).click()
 	const choice = page.locator('[data-navigation-choice]')
 	await expect(choice).toContainText('研究计划草案')
+	await speakAgain(page)
+	await expect.poll(() => stream.methods.length).toBe(4)
+	await speakAgain(page)
 	await expect.poll(() => stream.engines.length).toBe(3)
 	await expect(choice).toBeVisible()
 	await expect(page).toHaveURL(url => url.pathname === '/')
 	await expect(page.locator(receipt)).toContainText('Dismissed')
 	await expect(choice).toHaveCount(0)
+	await speakAgain(page)
 	await expect(page).toHaveURL(url => url.pathname === '/drive')
+	await speakAgain(page)
 	await expect(page.locator(panel)).toHaveCount(0)
 	await released(page)
 	expect(stream.engines).toHaveLength(5)
 	expect(attempts).toEqual([])
+})
+
+test('adaptive control survives a long quiet gap and commits only the corrected destination', async ({
+	authenticatedPage: page,
+}) => {
+	await fixture(page)
+	const stream = await controlMic(page, ['打开日历，不对，打开网盘。', '停止录音'], 16000, '打开日历')
+	await page.goto('/')
+	await page.evaluate(() => {
+		const w = window as Window & {paths?: string[]}
+		w.paths = []
+		const push = window.history.pushState.bind(window.history)
+		window.history.pushState = (...args) => { push(...args); w.paths?.push(location.pathname) }
+	})
+	await open(page)
+	await page.locator('[data-navigation-mode="continuous"]').click()
+	await page.locator(settings).click()
+	await expect(page.locator('[data-navigation-pause]')).toHaveValue('adaptive')
+	await page.locator('[data-navigation-done]').click()
+	await page.locator(record).click()
+	await expect(page.locator(input)).toHaveValue('打开日历')
+	await expect(page).toHaveURL(url => url.pathname === '/drive')
+	await expect(page.locator(receipt)).toContainText('打开日历，不对，打开网盘。')
+	// Wait on the actual device clock, past the old six-second cutoff.
+	const quietStart = await page.evaluate(() => performance.now())
+	await page.waitForFunction(start => {
+		const t = (window as SampleWindow).sampleTracks[0]
+		return t.readyState === 'live' && performance.now() > start + 6700
+	}, quietStart, {timeout: 9500})
+	await expect(page.locator('[data-navigation-captions]')).toContainText('Listening')
+	expect(stream.methods).toEqual(['control', 'stop'])
+	await speakAgain(page)
+	await expect(page.locator(panel)).toHaveCount(0)
+	await released(page)
+	expect(stream.methods).toEqual(['control', 'stop', 'control', 'stop'])
+	const visited = await page.evaluate(() => (window as Window & {paths: string[]}).paths)
+	expect(visited).toEqual(['/drive'])
+})
+
+test('continuous OpenAI control uses only finished commands and reuses the authenticated socket', async ({authenticatedPage: page}) => {
+	await fixture(page)
+	const stream = await controlMic(page, ['Open notes', '', 'Open drive', 'Stop listening'], 24000)
+	await page.goto('/')
+	await open(page)
+	await page.locator('[data-navigation-mode="continuous"]').click()
+	await page.locator(settings).click()
+	await page.locator('[data-navigation-source]').selectOption('personal')
+	await page.locator('[data-navigation-done]').click()
+	await page.locator(record).click()
+	await expect(page.locator(input)).toHaveValue('Open calendar')
+	await expect(page).toHaveURL(url => url.pathname === '/')
+	await expect(page).toHaveURL(url => url.pathname === '/notes')
+	await speakAgain(page)
+	await expect.poll(() => stream.methods.length).toBe(3)
+	await expect(page).toHaveURL(url => url.pathname === '/notes')
+	await speakAgain(page)
+	await expect(page).toHaveURL(url => url.pathname === '/drive')
+	await speakAgain(page)
+	await expect(page.locator(panel)).toHaveCount(0)
+	await released(page)
+	expect(stream.methods).toEqual(['commands', 'commit', 'commit', 'commit', 'commit'])
+	expect(stream.engines).toEqual(['external'])
+	expect(await page.evaluate(() => (window as SampleWindow).sampleTracks.length)).toBe(1)
+})
+
+test('dismissing a voice review keeps the mic closed and the current page unchanged', async ({authenticatedPage: page}) => {
+	await fixture(page)
+	const stream = await controlMic(page, ['Open notes', 'Open drive'])
+	await page.goto('/')
+	await open(page)
+	await page.locator('[data-navigation-mode="continuous"]').click()
+	await page.locator(settings).click()
+	await page.locator('[data-navigation-review]').check()
+	await page.locator('[data-navigation-done]').click()
+	await page.locator(record).click()
+	await expect(page.locator('textarea[data-navigation-input]')).toHaveValue('Open notes')
+	await released(page)
+	await page.keyboard.press('Escape')
+	await expect(page.locator(panel)).toHaveCount(0)
+	await expect(page).toHaveURL(url => url.pathname === '/')
+	await released(page)
+	expect(stream.engines).toHaveLength(1)
 })

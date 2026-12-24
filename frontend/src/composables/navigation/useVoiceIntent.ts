@@ -2,7 +2,8 @@ import {computed, onScopeDispose, ref, shallowRef, watch} from 'vue'
 import {useRoute} from 'vue-router'
 import {interpretCommand, type NavigationResult} from '@/client/queries/navigation'
 import {isEmptyTranscript} from '@/helpers/navigation/utterance'
-import {parseCommand, type Command, type Destination} from '@/helpers/navigation/parse'
+import {phraseShape} from '@/helpers/navigation/turnTiming'
+import {correctedCommand, parseCommand, type Command, type Destination} from '@/helpers/navigation/parse'
 import {recallTarget, voiceLocation, type VoiceLocation} from '@/helpers/navigation/recall'
 import type {useCommandInput} from './useCommandInput'
 import type {useNavigationPage} from './page'
@@ -37,6 +38,7 @@ export function useVoiceIntent(
 	const anticipating = ref(false)
 	let preview: Preview | undefined
 	let attempted = false
+	let settle: ReturnType<typeof setTimeout> | undefined
 
 	function remember(text: string, page?: Destination) {
 		if (!page || !text) return
@@ -52,6 +54,7 @@ export function useVoiceIntent(
 	}
 
 	function clearPreview() {
+		clearTimeout(settle)
 		preview?.controller.abort()
 		preview = undefined
 		anticipating.value = false
@@ -75,20 +78,15 @@ export function useVoiceIntent(
 		})
 	}
 
-	// Start at most one speculative classification per automatic utterance,
-	// after a pause. No lookup, route change or other effect until ASR commits
-	// exactly the same words. Cancel when words change or the owner goes away.
-	watch([speech.partial, speech.silence, speech.stage], ([words, silence, stage]) => {
-		if (stage === 'requesting') {
-			attempted = false
-			clearPreview()
-		}
-		if (stage !== 'listening' || !words) return
-		const input = normalized(words)
-		if (preview && preview.input !== input) clearPreview()
-		if (attempted || silence < 0.3 || !speech.spoken.value || !speech.threshold.value ||
+	// Classify a stable, meaningful caption while the user is still speaking.
+	// A correction aborts the request. This is read-only speculation: route
+	// lookup and navigation still require a matching, final ASR result.
+	function predict() {
+		const input = normalized(correctedCommand(speech.partial.value))
+		if (attempted || speech.stage.value !== 'listening' || !speech.spoken.value || !speech.threshold.value ||
 			!speech.allowAssistant.value || !speech.assistant.value || !speech.hasOptions.value ||
-			speech.staleProfile.value || !canPreview() || input.length < 5 || isEmptyTranscript(input)) return
+			speech.staleProfile.value || !canPreview() || input.length < 5 || isEmptyTranscript(input) ||
+			phraseShape(speech.partial.value) === 'unfinished') return
 		const command = parseCommand(input, today(), page.value?.kind)
 		if (!conversational(input, command) && !(command.kind === 'match' && input.length >= 12)) return
 		attempted = true
@@ -101,6 +99,20 @@ export function useVoiceIntent(
 				if (preview?.controller === controller) anticipating.value = false
 			}),
 		}
+	}
+
+	watch([speech.partial, speech.stage], ([words, stage]) => {
+		clearTimeout(settle)
+		if (stage === 'requesting') {
+			attempted = false
+			clearPreview()
+		}
+		if (stage !== 'listening') return
+		if (preview && preview.input !== normalized(correctedCommand(words))) clearPreview()
+		if (!words || attempted || !speech.allowAssistant.value || !canPreview()) return
+		const shape = phraseShape(words)
+		if (shape === 'sentence') predict()
+		else if (shape === 'open') settle = setTimeout(predict, 260)
 	}, {flush: 'sync'})
 
 	async function classify(input: string, signal: AbortSignal) {

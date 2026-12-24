@@ -17,6 +17,7 @@ export function useVoiceSession(speech: ReturnType<typeof useCommandInput>, vali
 	function pause() {
 		generation++
 		running.value = false
+		if (speech.holding.value) speech.interrupt()
 		if (panelOpen.value) stopReading(narration)
 	}
 
@@ -25,8 +26,14 @@ export function useVoiceSession(speech: ReturnType<typeof useCommandInput>, vali
 		condensed.value = false
 	}
 
-	// Execute only one turn at a time. Stop capturing before any playback,
-	// then re-arm once for the next turn if the same session is still active.
+	function listenAgain() {
+		if (!running.value || !continuous.value || !valid()) return
+		if (speech.holding.value) speech.resume()
+		else speech.start()
+	}
+
+	// Execute only one turn at a time. Mute the source before playback.
+	// Reuse the initial capture instead of requesting the device again.
 	async function success(receipt: Receipt) {
 		const token = ++generation
 		if (continuous.value) {
@@ -37,6 +44,7 @@ export function useVoiceSession(speech: ReturnType<typeof useCommandInput>, vali
 			arrival.value = receipt
 		}
 		if (speech.announce.value) {
+			speech.suspend()
 			const playback = await readAloud(receipt.message, narration, locale.value)
 			if (playback === 'stopped' && token === generation) {
 				// Losing audio focus (for example to a phone call) must not
@@ -53,9 +61,10 @@ export function useVoiceSession(speech: ReturnType<typeof useCommandInput>, vali
 				await new Promise(resolve => setTimeout(resolve, 220))
 			}
 		}
-		if (token === generation && running.value && continuous.value && valid()) speech.start()
+		if (token === generation) listenAgain()
 	}
 
+	watch(speech.holding, held => { if (!held) running.value = false }, {flush: 'sync'})
 	watch(speech.stage, value => {
 		if (value !== 'requesting') return
 		running.value = continuous.value
@@ -76,6 +85,7 @@ export function useVoiceSession(speech: ReturnType<typeof useCommandInput>, vali
 		running,
 		reading,
 		pause,
+		listenAgain,
 		expand,
 		success,
 	}
