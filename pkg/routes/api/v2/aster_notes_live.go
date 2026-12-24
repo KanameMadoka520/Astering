@@ -164,9 +164,17 @@ func acquireLiveNote(uid, noteID int64) (func(), bool) {
 	}), true
 }
 
+func (s liveNoteStart) valid() bool {
+	return s.Action == "start" && s.NoteID > 0 && len(s.ConnectionID) <= 80 &&
+		s.OffsetMS >= 0 && s.OffsetMS <= int64(365*24*time.Hour/time.Millisecond)
+}
+
 // Like /ws, the browser authenticates in the first message, never in a URL.
 // Unlike an agent job, this stream ends when its microphone client disconnects.
-func LiveNoteSpeech(c *echo.Context) error {
+func LiveNoteSpeech(c *echo.Context, admit func(int64) bool) error {
+	if c.Get("api_token") != nil || user.ResourcePermissionsOnly(c.Request().Context()) {
+		return echo.NewHTTPError(403, "human_session_required")
+	}
 	socket, err := websocket.Accept(c.Response(), c.Request(), &websocket.AcceptOptions{
 		OriginPatterns: config.CorsOrigins.GetStringSlice(),
 	})
@@ -201,8 +209,7 @@ func LiveNoteSpeech(c *echo.Context) error {
 	var start liveNoteStart
 	err = wsjson.Read(authCtx, socket, &start)
 	authDone()
-	if err != nil || start.Action != "start" || start.NoteID <= 0 || len(start.ConnectionID) > 80 ||
-		start.OffsetMS < 0 || start.OffsetMS > int64(365*24*time.Hour/time.Millisecond) {
+	if err != nil || !start.valid() {
 		fail("invalid_start")
 		return nil
 	}
@@ -212,15 +219,25 @@ func LiveNoteSpeech(c *echo.Context) error {
 		fail("authentication")
 		return nil
 	}
-	capture := &models.AsterNoteSegment{RecordingID: start.RecordingID, RecordingStartedAt: start.RecordingStartedAt, RecordingOffsetMS: start.RecordingOffsetMS, Timezone: start.Timezone, AppendToArticle: start.AppendToArticle}
+	capture := &models.AsterNoteSegment{
+		RecordingID:        start.RecordingID,
+		RecordingStartedAt: start.RecordingStartedAt,
+		RecordingOffsetMS:  start.RecordingOffsetMS,
+		Timezone:           start.Timezone,
+		AppendToArticle:    start.AppendToArticle,
+	}
 	if err := models.NormalizeAsterNoteCapture(capture); err != nil {
 		fail("invalid_start")
 		return nil
 	}
 	captureState := &liveNoteCaptureState{segment: *capture}
 	ctx = tcyai.WithAccountRunAdmission(ctx, claims.UserID)
-	if err = checkLiveNoteSession(ctx, claims); err != nil {
+	if err = checkSpeechSession(ctx, claims); err != nil {
 		fail("authentication")
+		return nil
+	}
+	if !admit(claims.UserID) {
+		fail("rate_limited")
 		return nil
 	}
 	if strings.HasPrefix(start.Language, "zh") {

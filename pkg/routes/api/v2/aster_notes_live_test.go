@@ -40,6 +40,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func allowSpeechTestUser(id int64) bool { return id > 0 }
+
 func liveNotesFixture(t *testing.T) (string, string, *models.AsterNote) {
 	t.Helper()
 	aiBucketFixtures(t)
@@ -74,7 +76,7 @@ func liveNotesFixture(t *testing.T) (string, string, *models.AsterNote) {
 	token, err := auth.NewUserJWTAuthtoken(&user.User{ID: 1}, "550e8400-e29b-41d4-a716-446655440001")
 	require.NoError(t, err)
 	e := echo.New()
-	e.GET("/notes/live", LiveNoteSpeech)
+	e.GET("/notes/live", func(c *echo.Context) error { return LiveNoteSpeech(c, allowSpeechTestUser) })
 	server := httptest.NewServer(e)
 	t.Cleanup(server.Close)
 	return "ws" + strings.TrimPrefix(server.URL, "http") + "/notes/live", token, note
@@ -251,7 +253,7 @@ func TestLiveNotesRotationReleasesBeforeCloseHandshakeAndKeepsTheNextSlot(t *tes
 	e.GET("/notes/live", func(c *echo.Context) error {
 		request := requests.Add(1)
 		defer func() { returned <- request }()
-		return LiveNoteSpeech(c)
+		return LiveNoteSpeech(c, allowSpeechTestUser)
 	})
 	server := httptest.NewServer(e)
 	t.Cleanup(server.Close)
@@ -391,7 +393,7 @@ func TestLiveNotesOpenAIAndEphemeralVoiceCommands(t *testing.T) {
 	require.Equal(t, "done", event.Type)
 
 	e := echo.New()
-	e.GET("/ai/speech/live", LiveAssistantSpeech)
+	e.GET("/ai/speech/live", func(c *echo.Context) error { return LiveAssistantSpeech(c, allowSpeechTestUser) })
 	app := httptest.NewServer(e)
 	t.Cleanup(app.Close)
 	commands, cctx := controlSocket(t, "ws"+strings.TrimPrefix(app.URL, "http")+"/ai/speech/live",
@@ -416,4 +418,44 @@ func TestLiveNotesOpenAIAndEphemeralVoiceCommands(t *testing.T) {
 	assert.Contains(t, current.Content, note.Content)
 	assert.Equal(t, 1, strings.Count(current.Content, "First idea."))
 	assert.Equal(t, 1, strings.Count(current.Content, "Second idea."))
+}
+
+func TestSpeechHandshakeOnlyChargesVerifiedAccounts(t *testing.T) {
+	_, token, note := liveNotesFixture(t)
+	var charged atomic.Int64
+	deny := func(id int64) bool {
+		charged.Add(id)
+		return false
+	}
+	e := echo.New()
+	e.GET("/notes/live", func(c *echo.Context) error { return LiveNoteSpeech(c, deny) })
+	e.GET("/ai/speech/live", func(c *echo.Context) error { return LiveAssistantSpeech(c, deny) })
+	server := httptest.NewServer(e)
+	t.Cleanup(server.Close)
+	base := "ws" + strings.TrimPrefix(server.URL, "http")
+	foreign, err := auth.NewUserJWTAuthtoken(&user.User{ID: 2}, "550e8400-e29b-41d4-a716-446655440001")
+	require.NoError(t, err)
+	for _, test := range []struct {
+		credential string
+		shortCode  string
+		noteCode   string
+		wantCharge int64
+	}{
+		{"invalid", "authentication", "authentication", 0},
+		{foreign, "authentication", "authentication", 0},
+		{token, "navigation_busy", "rate_limited", 1},
+	} {
+		socket, ctx := dialShortSpeech(t, base+"/ai/speech/live", test.credential)
+		require.Equal(t, test.shortCode, readShortSpeech(ctx, t, socket).Code)
+		require.Equal(t, test.wantCharge, charged.Swap(0))
+		socket, ctx = dialLiveNotes(t, base+"/notes/live", liveNoteStart{
+			Action: "start",
+			Token:  test.credential,
+			NoteID: note.ID,
+		})
+		var message map[string]string
+		require.NoError(t, wsjson.Read(ctx, socket, &message))
+		require.Equal(t, test.noteCode, message["code"])
+		require.Equal(t, test.wantCharge, charged.Swap(0))
+	}
 }

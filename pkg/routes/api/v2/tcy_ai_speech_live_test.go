@@ -114,7 +114,7 @@ func shortSpeechFixture(t *testing.T, provider func(context.Context, *websocket.
 	token, err := auth.NewUserJWTAuthtoken(&user.User{ID: 1}, "550e8400-e29b-41d4-a716-446655440001")
 	require.NoError(t, err)
 	e := echo.New()
-	e.GET("/ai/speech/live", LiveAssistantSpeech)
+	e.GET("/ai/speech/live", func(c *echo.Context) error { return LiveAssistantSpeech(c, allowSpeechTestUser) })
 	server := httptest.NewServer(e)
 	t.Cleanup(server.Close)
 	return "ws" + strings.TrimPrefix(server.URL, "http") + "/ai/speech/live", token
@@ -340,7 +340,7 @@ func TestShortSpeechRejectsScopedAgentAndAPITokenBeforeUpgrade(t *testing.T) {
 				} else {
 					c.Set("api_token", &models.APIToken{ID: 1, OwnerID: 1})
 				}
-				return LiveAssistantSpeech(c)
+				return LiveAssistantSpeech(c, allowSpeechTestUser)
 			})
 			server := httptest.NewServer(e)
 			defer server.Close()

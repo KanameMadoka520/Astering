@@ -353,3 +353,55 @@ func TestBasicAuthRateLimitRefundIgnoresCanceledRequestContext(t *testing.T) {
 
 	assert.Equal(t, int32(1), store.refunds.Load())
 }
+
+func TestSpeechHandshakeRateLimit(t *testing.T) {
+	e := echo.New()
+	now := time.Unix(1000, 0)
+	limits := speechRateLimits{
+		pending: limiter.New(memory.NewStore(), limiter.Rate{
+			Period: time.Minute,
+			Limit:  2,
+		}),
+		accounts: limiter.New(memory.NewStore(), limiter.Rate{
+			Period: time.Minute,
+			Limit:  20,
+		}),
+		now: func() time.Time { return now },
+	}
+	const address = "1.2.3.4:1234"
+	connect := func(remote string, uid int64, allowed bool) {
+		t.Helper()
+		c, _ := newRateLimitTestContext(e, remote)
+		require.NoError(t, limits.guard(func(_ *echo.Context, admit func(int64) bool) error {
+			assert.Equal(t, allowed, admit(uid))
+			assert.False(t, admit(uid), "a handshake can transfer only one reservation")
+			return nil
+		})(c))
+	}
+	for range 20 {
+		connect(address, 1, true)
+	}
+	connect("5.6.7.8:1234", 1, false)
+	connect(address, 2, true)
+	connect(address, 0, false)
+	// One failure plus one pending credential check must block the next upgrade.
+	first, _ := newRateLimitTestContext(e, address)
+	require.NoError(t, limits.guard(func(_ *echo.Context, admit func(int64) bool) error {
+		blocked, rec := newRateLimitTestContext(e, address)
+		err := limits.guard(func(_ *echo.Context, _ func(int64) bool) error {
+			t.Fatal("upgraded without a free reservation")
+			return nil
+		})(blocked)
+		assert.Equal(t, http.StatusTooManyRequests, echo.StatusCode(err))
+		assert.Equal(t, "0", rec.Header().Get("X-RateLimit-Remaining"))
+		assert.Equal(t, "21", rec.Header().Get(echo.HeaderRetryAfter))
+		now = now.Add(time.Minute)
+		connect(address, 0, false)
+		require.True(t, admit(2))
+		return nil
+	})(first))
+	// The late confirmation cannot refund a failure in the new minute.
+	connect(address, 0, false)
+	c, _ := newRateLimitTestContext(e, address)
+	require.Equal(t, http.StatusTooManyRequests, echo.StatusCode(limits.guard(nil)(c)))
+}

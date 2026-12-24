@@ -61,3 +61,25 @@ func TestWebsocketUpgradeRateLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestVoiceWebsocketHandshakeHasIndependentFloor(t *testing.T) {
+	_, err := setupTestEnv()
+	require.NoError(t, err)
+	previous := config.RateLimitNoAuthRoutesLimit.GetInt64()
+	config.RateLimitNoAuthRoutesLimit.Set(2)
+	t.Cleanup(func() { config.RateLimitNoAuthRoutesLimit.Set(previous) })
+	e := routes.NewEcho()
+	routes.RegisterRoutes(e)
+	get := func(path string) int {
+		return humaRequest(t, e, http.MethodGet, "/api/v2/"+path, "", "", "").Code
+	}
+	// Speech reserves an independent slot before upgrade. These plain GETs
+	// cannot authenticate, so they continue to count against the speech IP.
+	require.NotEqual(t, http.StatusTooManyRequests, get("ws"))
+	require.NotEqual(t, http.StatusTooManyRequests, get("notes/live"))
+	require.NotEqual(t, http.StatusTooManyRequests, get("ai/speech/live"))
+	require.Equal(t, http.StatusTooManyRequests, get("notes/live"))
+	require.Equal(t, http.StatusTooManyRequests, get("ai/speech/live"))
+	require.NotEqual(t, http.StatusTooManyRequests, get("ws"))
+	require.Equal(t, http.StatusTooManyRequests, get("ws"))
+}

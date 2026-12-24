@@ -505,8 +505,9 @@ func registerAPIRoutesV2(e *echo.Echo, a *echo.Group, noAuthRateLimit, refreshRa
 	// from the group's JWT middleware. Health and the Atom feed are Huma ops and
 	// self-register via init()/RegisterAll.
 	a.GET("/ws", ws.UpgradeHandler, noAuthRateLimit)
-	a.GET("/notes/live", apiv2.LiveNoteSpeech, noAuthRateLimit)
-	a.GET("/ai/speech/live", apiv2.LiveAssistantSpeech, noAuthRateLimit)
+	speech := newSpeechRateLimits()
+	a.GET("/notes/live", speech.guard(apiv2.LiveNoteSpeech))
+	a.GET("/ai/speech/live", speech.guard(apiv2.LiveAssistantSpeech))
 
 	// Resources self-register via init(); RegisterAll runs them all + AutoPatch.
 	apiv2.RegisterAll(api)

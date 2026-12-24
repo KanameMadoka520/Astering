@@ -123,6 +123,8 @@ docker compose -f compose.yml -f compose.navigation.yml up -d --no-deps astering
 
 ## 排查与回归
 
+连续听写可能为不同句子建立多次连接。笔记、阿罗娜和语音控制共用独立的握手限流。身份确认前，同一 IP 的未完成或失败连接受 `ratelimit.noauthlimit` 保护，默认每分钟 10 次。通过会话和账号检查后，每个账号每分钟可新建 60 次语音连接，已接通的音频帧不会重复计数。登录和页面通知保留原有限制。若连续几句话后突然无法连接，先区分升级前的 HTTP 429、升级后的账号限制和识别服务商错误，再核对代理日志。
+
 1. 用 HTTPS 访问，检查浏览器与系统的麦克风权限。WebView 也需要宿主的录音授权和支持 AudioWorklet 的浏览器内核。没有音量反馈时可点停后重试，或直接用输入法听写。
 2. 确认上面的 `--check` 成功，主程序可访问同一个套接字。登录后 `GET /api/v2/ai/navigation` 只返回站内、本人转写连接和本人对话连接的可用性。单独的 `GET /api/v2/ai/navigation/options` 返回本人的可选模型和模板标识，不含密钥。未登录时拒绝访问。模型调用失败后按本人选择重试，不自动重放音频。
 3. `POST /api/v2/ai/navigation/transcribe` 接收来源及短 WAV 的 Base64，`POST /api/v2/ai/navigation/intent` 接收理解方式和文本。反代要允许此路径的 JSON 请求体，最大 964 KiB。实时模式经 `/api/v2/ai/speech/live`，反代需支持 WebSocket 升级。遇到拦截先查看站点和实际请求路径，避免放开整个 API。

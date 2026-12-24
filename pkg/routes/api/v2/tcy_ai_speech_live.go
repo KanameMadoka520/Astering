@@ -264,7 +264,7 @@ func (t *shortSpeechTranscript) text() string {
 
 // LiveAssistantSpeech streams ephemeral microphone input. Unlike notes/live it
 // never creates a note, attachment, transcript segment or chat message.
-func LiveAssistantSpeech(c *echo.Context) error {
+func LiveAssistantSpeech(c *echo.Context, admit func(int64) bool) error {
 	if c.Get("api_token") != nil || user.ResourcePermissionsOnly(c.Request().Context()) {
 		return echo.NewHTTPError(403, "human_session_required")
 	}
@@ -309,8 +309,12 @@ func LiveAssistantSpeech(c *echo.Context) error {
 		return nil
 	}
 	runCtx = tcyai.WithAccountRunAdmission(runCtx, claims.UserID)
-	if err = checkShortSpeechSession(runCtx, claims); err != nil {
+	if err = checkSpeechSession(runCtx, claims); err != nil {
 		fail("authentication", "accountRunRevoked")
+		return nil
+	}
+	if !admit(claims.UserID) {
+		fail("navigation_busy", "speechLiveLimit")
 		return nil
 	}
 	release, ok := acquireShortSpeech(claims.UserID)
@@ -356,7 +360,7 @@ func LiveAssistantSpeech(c *echo.Context) error {
 	transcript := &shortSpeechTranscript{segments: map[string]tcyai.LiveSpeechDelta{}}
 	sink := &shortSpeechDeltaSink{ctx: runCtx, transcript: transcript, started: started, send: send}
 	err = engine.run(runCtx, audio, func() error {
-		if err := checkShortSpeechSession(runCtx, claims); err != nil {
+		if err := checkSpeechSession(runCtx, claims); err != nil {
 			cancel(auth.ErrUserTokenRejected)
 			return err
 		}
@@ -400,7 +404,7 @@ func LiveAssistantSpeech(c *echo.Context) error {
 		}
 		return nil
 	}
-	if state.stoppedAt.Load() == 0 || checkShortSpeechSession(runCtx, claims) != nil {
+	if state.stoppedAt.Load() == 0 || checkSpeechSession(runCtx, claims) != nil {
 		fail("authentication", "accountRunRevoked")
 		return nil
 	}
@@ -462,7 +466,7 @@ func acquireShortSpeech(uid int64) (func(), bool) {
 	}, true
 }
 
-func checkShortSpeechSession(ctx context.Context, claims *auth.UserTokenClaims) error {
+func checkSpeechSession(ctx context.Context, claims *auth.UserTokenClaims) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if time.Now().After(claims.ExpiresAt) {
@@ -489,7 +493,7 @@ func watchShortSpeechSession(ctx context.Context, cancel context.CancelCauseFunc
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if checkShortSpeechSession(ctx, claims) != nil {
+			if checkSpeechSession(ctx, claims) != nil {
 				cancel(auth.ErrUserTokenRejected)
 				return
 			}

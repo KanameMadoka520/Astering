@@ -62,10 +62,7 @@ func RateLimit(rateLimiter *limiter.Limiter, rateLimitKind string) echo.Middlewa
 				return echo.NewHTTPError(http.StatusInternalServerError, "Internal server error").Wrap(err)
 			}
 
-			h := c.Response().Header()
-			h.Set("X-RateLimit-Limit", strconv.FormatInt(limiterCtx.Limit, 10))
-			h.Set("X-RateLimit-Remaining", strconv.FormatInt(limiterCtx.Remaining, 10))
-			h.Set("X-RateLimit-Reset", strconv.FormatInt(limiterCtx.Reset, 10))
+			setRateLimitHeaders(c, limiterCtx)
 
 			if limiterCtx.Reached {
 				log.Infof("Too Many Requests from %s on %s", rateLimitKey, c.Path())
@@ -76,6 +73,13 @@ func RateLimit(rateLimiter *limiter.Limiter, rateLimitKind string) echo.Middlewa
 			return next(c)
 		}
 	}
+}
+
+func setRateLimitHeaders(c *echo.Context, state limiter.Context) {
+	h := c.Response().Header()
+	h.Set("X-RateLimit-Limit", strconv.FormatInt(state.Limit, 10))
+	h.Set("X-RateLimit-Remaining", strconv.FormatInt(state.Remaining, 10))
+	h.Set("X-RateLimit-Reset", strconv.FormatInt(state.Reset, 10))
 }
 
 func tooManyRequests(c *echo.Context, reset int64, now time.Time) error {
@@ -157,7 +161,7 @@ func basicAuthRateLimitWithClock(rateLimiter *limiter.Limiter, now func() time.T
 			requestTime := now()
 			period := rateLimiter.Rate.Period
 			bucket := requestTime.UnixNano() / period.Nanoseconds()
-			key := basicAuthRateLimitKey(c.RealIP(), bucket)
+			key := authRateLimitKey(c.RealIP(), bucket)
 			// Reserve before authentication so concurrent guesses cannot bypass the limit.
 			limiterCtx, err := rateLimiter.Increment(c.Request().Context(), key, 1)
 			if err != nil {
@@ -165,7 +169,7 @@ func basicAuthRateLimitWithClock(rateLimiter *limiter.Limiter, now func() time.T
 				return echo.NewHTTPError(http.StatusInternalServerError, "Internal server error").Wrap(err)
 			}
 			if limiterCtx.Reached {
-				if ierr := refundBasicAuthReservation(rateLimiter, key, limiterCtx.Reset, now()); ierr != nil {
+				if ierr := refundAuthReservation(c.Request().Context(), rateLimiter, key, limiterCtx.Reset, now()); ierr != nil {
 					log.Errorf("basicAuthRateLimit - rateLimiter.Increment refund - err: %v", ierr)
 					return echo.NewHTTPError(http.StatusInternalServerError, "Internal server error").Wrap(ierr)
 				}
@@ -185,7 +189,7 @@ func basicAuthRateLimitWithClock(rateLimiter *limiter.Limiter, now func() time.T
 				}
 			}
 			if !failed {
-				if ierr := refundBasicAuthReservation(rateLimiter, key, limiterCtx.Reset, now()); ierr != nil {
+				if ierr := refundAuthReservation(c.Request().Context(), rateLimiter, key, limiterCtx.Reset, now()); ierr != nil {
 					log.Errorf("basicAuthRateLimit - rateLimiter.Increment refund - err: %v", ierr)
 					return echo.NewHTTPError(http.StatusInternalServerError, "Internal server error").Wrap(ierr)
 				}
@@ -196,21 +200,79 @@ func basicAuthRateLimitWithClock(rateLimiter *limiter.Limiter, now func() time.T
 	}
 }
 
-func refundBasicAuthReservation(rateLimiter *limiter.Limiter, key string, reset int64, now time.Time) error {
+func refundAuthReservation(ctx context.Context, rateLimiter *limiter.Limiter, key string, reset int64, now time.Time) error {
 	if now.Unix() > reset {
 		return nil
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	// A disconnect should not leave a verified request charged to the IP.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 	defer cancel()
 
 	_, err := rateLimiter.Increment(ctx, key, -1)
 	return err
 }
 
-func basicAuthRateLimitKey(ip string, bucket int64) string {
+func authRateLimitKey(ip string, bucket int64) string {
 	// A late refund must never decrement a newer window.
 	return ip + ":" + strconv.FormatInt(bucket, 10)
+}
+
+type speechRateLimits struct {
+	pending  *limiter.Limiter
+	accounts *limiter.Limiter
+	now      func() time.Time
+}
+
+func newSpeechRateLimits() speechRateLimits {
+	return speechRateLimits{
+		pending: createRateLimiter("speechpending", limiter.Rate{
+			Period: time.Minute,
+			Limit:  config.RateLimitNoAuthRoutesLimit.GetInt64(),
+		}),
+		accounts: createRateLimiter("speechuser", limiter.Rate{
+			Period: time.Minute,
+			Limit:  60,
+		}),
+		now: time.Now,
+	}
+}
+
+// The identity is only known after the first WS message. Reserve before
+// upgrading and transfer the charge only for a verified, admitted account.
+func (s speechRateLimits) guard(next func(*echo.Context, func(int64) bool) error) echo.HandlerFunc {
+	return func(c *echo.Context) error {
+		period := s.pending.Rate.Period.Nanoseconds()
+		bucket := s.now().UnixNano() / period
+		key := authRateLimitKey(c.RealIP(), bucket)
+		ctx := c.Request().Context()
+		state, err := s.pending.Increment(ctx, key, 1)
+		if err != nil {
+			return echo.NewHTTPError(http.StatusInternalServerError, "Internal server error").Wrap(err)
+		}
+		state.Reset = (bucket + 1) * period / int64(time.Second)
+		setRateLimitHeaders(c, state)
+		if state.Reached {
+			if err := refundAuthReservation(ctx, s.pending, key, state.Reset, s.now()); err != nil {
+				return echo.NewHTTPError(http.StatusInternalServerError, "Internal server error").Wrap(err)
+			}
+			return tooManyRequests(c, state.Reset, s.now())
+		}
+		checked := false
+		return next(c, func(userID int64) bool {
+			if checked || userID <= 0 {
+				return false
+			}
+			checked = true
+			checkCtx, cancel := context.WithTimeout(ctx, time.Second)
+			defer cancel()
+			account, err := s.accounts.Get(checkCtx, strconv.FormatInt(userID, 10))
+			if err != nil || account.Reached {
+				return false
+			}
+			return refundAuthReservation(checkCtx, s.pending, key, state.Reset, s.now()) == nil
+		})
+	}
 }
 
 func setupRateLimit(a *echo.Group, rateLimitKind string) {
