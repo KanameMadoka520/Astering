@@ -1170,6 +1170,7 @@ test('dictation without a default starts on site only and never switches to a cl
 			frames.push(body.action)
 			expect(body.connection_id).toBeUndefined()
 			expect(body.site_engine).toBe('balanced')
+			expect(body.turns).toBe(true)
 			wire.send(JSON.stringify({type: 'error', code: 'navigation_unavailable'}))
 		})
 	})
@@ -1184,4 +1185,59 @@ test('dictation without a default starts on site only and never switches to a cl
 	expect(frames).toEqual(['control'])
 	expect(mock.requests).toEqual([])
 	expect(mock.sentMessages).toEqual([])
+})
+
+test('site dictation keeps a socket but commits each sentence to the draft independently', async ({authenticatedPage: page}) => {
+	await microphone(page)
+	const mock = await server(page, {configured: false})
+	await page.route('**/api/v2/ai/navigation', route => route.fulfill({json: {local: true, streaming: true}}))
+	const frames: string[] = []
+	await page.routeWebSocket('**/api/v2/ai/speech/live', wire => {
+		let turn = 1
+		let speaking = false
+		wire.onMessage(message => {
+			if (typeof message !== 'string') {
+				if (!speaking) wire.send(JSON.stringify({type: 'transcript', id: String(turn), final: false, text: '正在说' + turn}))
+				speaking = true
+				return
+			}
+			const body = JSON.parse(message)
+			frames.push(body.action)
+			if (body.action === 'commit') {
+				expect(speaking).toBe(true)
+				wire.send(JSON.stringify({type: 'transcript', id: String(turn), final: true, text: '第' + turn + '句。'}))
+				speaking = false
+				turn++
+				return
+			}
+			expect(body.connection_id).toBeUndefined()
+			expect(body.site_engine).toBe('balanced')
+			expect(body.turns).toBe(true)
+			wire.send(JSON.stringify({
+				type: 'ready', turns: true, request_id: 'fixture', max_seconds: 15,
+				sample_rate: 16000, endpoint: 'fixture', model: 'test',
+			}))
+		})
+	})
+	await page.goto(`/ai?chat=${CHAT_ID}`)
+	const input = page.locator('[data-tour=ai-prompt]')
+	await input.fill('记录')
+	await page.locator('.speech-input-control__more').click()
+	await expect(page.locator('[data-dictation-source]')).toHaveValue('site:balanced')
+	await page.locator('[data-dictation-start]').click()
+	await expect(input).toHaveValue('记录\n正在说1')
+	const pause = (muted: boolean) => page.evaluate(mute => {
+		(window as unknown as FixtureWindow).voiceFixture.tracks[0].enabled = !mute
+	}, muted)
+	await pause(true)
+	await expect(input).toHaveValue('记录\n第1句。')
+	await pause(false)
+	await expect(input).toHaveValue('记录\n第1句。\n正在说2')
+	await page.locator('[data-hud-stop]').click()
+	await released(page, 1)
+	await expect(input).toBeEditable()
+	await expect(input).toHaveValue('记录\n第1句。\n第2句。')
+	expect(frames).toEqual(['control', 'commit', 'commit'])
+	expect(mock.sentMessages).toEqual([])
+	expect(mock.requests).toEqual([])
 })

@@ -170,6 +170,15 @@ for (const viewport of [
 				await expect(received).toContainText(chatName + ' 2')
 				await guest.locator('.model-tabs [data-value=transcription]').click()
 				await guest.locator('[data-voice-settings]').click()
+				// A site worker stays the default for voice control even after
+				// the recipient chooses a cloud service for general dictation.
+				const sourcePicker = guest.locator('[data-navigation-source]')
+				const personalPicker = guest.locator('[data-navigation-speech]')
+				await expect(sourcePicker.or(personalPicker).first()).toBeVisible()
+				if (await sourcePicker.isVisible()) {
+					await expect(sourcePicker).toHaveValue('local')
+					await sourcePicker.selectOption('personal')
+				}
 				await expect(guest.locator('[data-navigation-speech] option:checked')).toContainText('demo-admin')
 				await guest.keyboard.press('Escape')
 				await guest.goto('/ai')

@@ -118,8 +118,12 @@ export function useContinuousDictation(options: {
 			case 'no-device':
 			case 'inUse':
 			case 'interrupted':
+			case 'authentication':
 			case 'buffer_full':
 				return options.notice(t('voiceNav.errors.' + kind))
+			case 'navigation_busy':
+			case 'already_recording':
+				return options.notice(t('voiceNav.errors.busy'))
 			case 'connection':
 				return options.notice(t('voiceNav.errors.sourceChanged'))
 			default:
@@ -146,7 +150,11 @@ export function useContinuousDictation(options: {
 		connectionID: s => s.source.connection?.id ?? '',
 		siteEngine: s => s.source.siteEngine,
 		sampleRate: s => s.rate,
-		mode: s => s.multiple ? 'dictate' : 'start',
+		mode: s => s.source.siteEngine ? 'commands' : s.multiple ? 'dictate' : 'start',
+		onCommand(text, s) {
+			append(text, s)
+			if (current(s)) next(s)
+		},
 		onConfirmed: append,
 		onTranscript(value, s) {
 			if (!current(s)) return

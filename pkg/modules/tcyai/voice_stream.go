@@ -19,7 +19,9 @@ package tcyai
 import (
 	"context"
 	"encoding/binary"
+	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -134,6 +136,7 @@ func RecognizeVoiceStream(
 	audio <-chan []byte,
 	ready func() error,
 	delta func(LiveSpeechDelta) error,
+	acquire func() (release func(), err error),
 ) error {
 	if !ValidVoiceEngine(engine) {
 		return ErrNavigationCommand
@@ -145,47 +148,87 @@ func RecognizeVoiceStream(
 	if err := ready(); err != nil {
 		return err
 	}
+	if acquire == nil {
+		// The single-turn protocol owns its slot from start through stop.
+		final, err := readVoiceTurn(ctx, engine, audio, delta, "command", nil)
+		if err != nil {
+			return err
+		}
+		return delta(final)
+	}
+	for ordinal := 1; ; ordinal++ {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case first, open := <-audio:
+			if !open {
+				return ctx.Err()
+			}
+			// A commit is never a first frame. Limit idle sockets separately
+			// from active ASR and keep no PCM between utterances.
+			if len(first) == 0 || ordinal > 60 {
+				return ErrNavigationAudio
+			}
+			release, err := acquire()
+			if err != nil {
+				return err
+			}
+			turn, cancel := context.WithTimeout(ctx, (VoiceSeconds+5)*time.Second)
+			final, err := readVoiceTurn(turn, engine, audio, delta, strconv.Itoa(ordinal), first)
+			cancel()
+			release()
+			if err != nil {
+				return err
+			}
+			if err := delta(final); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// A single utterance ends on stop (EOF). For a reusable socket, only a
+// per-turn commit (nil) confirms the audio. EOF cannot submit a partial.
+func readVoiceTurn(ctx context.Context, engine string, audio <-chan []byte, delta func(LiveSpeechDelta) error, id string, first []byte) (LiveSpeechDelta, error) {
+	explicit := first != nil
 	b := voiceBuffer{pcm: make([]byte, 0, voiceMaxBytes)}
 	defer func() { clear(b.pcm) }()
 	last := ""
 	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case frame, open := <-audio:
-			if ctx.Err() != nil {
-				return ctx.Err()
+		frame, open := first, true
+		if first == nil {
+			select {
+			case <-ctx.Done():
+				return LiveSpeechDelta{}, ctx.Err()
+			case frame, open = <-audio:
 			}
-			if open {
-				if err := b.appendFrame(frame); err != nil {
-					return err
-				}
-				if len(audio) > 0 || b.last == b.decodedThrough || !b.previewDue() {
-					continue
-				}
-			}
-			text, err := b.decode(ctx, engine, !open)
-			if err != nil {
-				if !open || ctx.Err() != nil {
-					return err
-				}
-				continue
-			}
-			if open && (text == "" || text == last) {
-				continue
-			}
-			last = text
-			if err := delta(LiveSpeechDelta{
-				ID:    "command",
-				Text:  text,
-				Final: !open,
-				EndMS: int64(len(b.pcm) / voiceBytesPerMS),
-			}); err != nil {
-				return err
-			}
-			if !open {
-				return nil
-			}
+		}
+		first = nil
+		if err := ctx.Err(); err != nil {
+			return LiveSpeechDelta{}, err
+		}
+		if !open && explicit {
+			return LiveSpeechDelta{}, ErrNavigationAudio
+		}
+		if !open || (explicit && frame == nil) {
+			text, err := b.decode(ctx, engine, true)
+			return LiveSpeechDelta{
+				ID: id, Text: text, Final: true, EndMS: int64(len(b.pcm) / voiceBytesPerMS),
+			}, err
+		}
+		if err := b.appendFrame(frame); err != nil {
+			return LiveSpeechDelta{}, err
+		}
+		if len(audio) > 0 || b.last == b.decodedThrough || !b.previewDue() {
+			continue
+		}
+		text, err := b.decode(ctx, engine, false)
+		if err != nil || text == "" || text == last {
+			continue
+		}
+		last = text
+		if err := delta(LiveSpeechDelta{ID: id, Text: text, EndMS: int64(len(b.pcm) / voiceBytesPerMS)}); err != nil {
+			return LiveSpeechDelta{}, err
 		}
 	}
 }

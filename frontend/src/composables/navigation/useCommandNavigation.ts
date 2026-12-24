@@ -499,6 +499,7 @@ export function useCommandNavigation(previous: () => string | undefined) {
 		page,
 		session,
 		anticipating: intent.anticipating,
+		tentativePage: intent.tentativePage,
 		condensed,
 		speech,
 		phase,

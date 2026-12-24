@@ -49,6 +49,7 @@ type shortSpeechResponse struct {
 	ID              string `json:"id"`
 	Text            string `json:"text"`
 	Final           bool   `json:"final"`
+	Turns           bool   `json:"turns"`
 	SampleRate      int    `json:"sample_rate"`
 	MaxSeconds      int    `json:"max_seconds"`
 	ElapsedMS       int64  `json:"elapsed_ms"`

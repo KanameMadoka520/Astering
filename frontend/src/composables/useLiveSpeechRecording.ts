@@ -206,6 +206,7 @@ export function useLiveSpeechRecording<Owner>(options: {
 	// releasing it well before its bounded lifetime or command count.
 	function commandEvent(s: Session<Owner>, event: Extract<LiveSpeechEvent, {type: 'transcript'}>) {
 		const cmd = s.command!
+		if (s.siteEngine && event.id !== String(cmd.count + 1)) return fail(s, 'protocol')
 		if (cmd.id && cmd.id !== event.id) return fail(s, 'protocol')
 		cmd.id = event.id
 		if (!event.final) {
@@ -216,6 +217,7 @@ export function useLiveSpeechRecording<Owner>(options: {
 		clearTimeout(s.finishDeadline)
 		s.segments.clear()
 		cmd.id = ''
+		s.capturedBytes = 0
 		s.stopSent = cmd.committing = false
 		stage.value = 'recording'
 		if (++cmd.count >= 48 || performance.now() - s.startedAt >= 120_000) cleanup(s)
@@ -236,6 +238,13 @@ export function useLiveSpeechRecording<Owner>(options: {
 				return fail(s, 'protocol')
 			}
 			clearTimeout(s.readyDeadline)
+			// A site running the single-turn protocol still understands control.
+			// Keep any queued stop, but never send it a multi-turn commit.
+			if (s.siteEngine && s.command && event.turns !== true) {
+				s.ending = s.captureClosed = s.command.committing
+				s.command = undefined
+				s.mode = 'start'
+			}
 			s.ready = true
 			s.requestID = event.request_id
 			s.model = event.model
@@ -376,7 +385,7 @@ export function useLiveSpeechRecording<Owner>(options: {
 		const request = captureClientRequestContext()
 		const connectionID = options.connectionID(owner)
 		const siteEngine = options.siteEngine?.(owner)
-		const mode = external && !siteEngine ? options.mode?.(owner) ?? 'start' : 'start'
+		const mode = external ? options.mode?.(owner) ?? 'start' : 'start'
 		const rate = options.sampleRate?.(owner) ?? SAMPLE_RATE
 		if (rate !== SAMPLE_RATE && (rate !== 24000 || siteEngine)) return options.onError('unsupported', '', owner)
 		if ((!connectionID && !siteEngine) || !options.isCurrent(owner)) return

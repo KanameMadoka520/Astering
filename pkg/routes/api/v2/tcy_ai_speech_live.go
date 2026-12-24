@@ -64,6 +64,7 @@ type shortSpeechStart struct {
 	Token        string `json:"token"`
 	ConnectionID string `json:"connection_id"`
 	SiteEngine   string `json:"site_engine,omitempty"`
+	Turns        bool   `json:"turns,omitempty"`
 }
 
 // Older servers reject "control" before accessing a personal connection.
@@ -71,6 +72,9 @@ type shortSpeechStart struct {
 func (s shortSpeechStart) valid() bool {
 	if s.Action == "control" {
 		return tcyai.ValidVoiceEngine(s.SiteEngine) && s.ConnectionID == ""
+	}
+	if s.Turns {
+		return false
 	}
 	if s.Action == "dictate" || s.Action == "commands" {
 		// Hands-free dictation must not fall through to a different
@@ -92,13 +96,18 @@ type shortSpeechEngine struct {
 
 func (s shortSpeechStart) engine(ctx context.Context, uid int64) (shortSpeechEngine, bool) {
 	if s.Action == "control" {
-		return shortSpeechEngine{
+		engine := shortSpeechEngine{
 			site:     s.SiteEngine,
 			rate:     tcyai.VoiceRate,
 			seconds:  tcyai.VoiceSeconds,
 			model:    "X-ASR " + s.SiteEngine,
 			endpoint: "local",
-		}, true
+		}
+		if s.Turns {
+			engine.mode = "commands"
+			engine.seconds = shortSpeechMaxSeconds
+		}
+		return engine, true
 	}
 	settings, err := tcyai.Load(ctx, uid)
 	if err != nil {
@@ -132,9 +141,34 @@ func (s shortSpeechStart) engine(ctx context.Context, uid int64) (shortSpeechEng
 	}, true
 }
 
-func (e shortSpeechEngine) run(ctx context.Context, audio <-chan []byte, ready func() error, consume func(tcyai.LiveSpeechDelta) error) error {
+func (e shortSpeechEngine) ready(requestID string) map[string]any {
+	event := map[string]any{
+		"type": "ready", "request_id": requestID, "sample_rate": e.rate,
+		"model": e.model, "endpoint": e.endpoint, "max_seconds": e.seconds,
+	}
+	if e.site != "" && e.mode == "commands" {
+		event["turns"] = true
+		event["max_seconds"] = tcyai.VoiceSeconds
+	}
+	return event
+}
+
+func (e shortSpeechEngine) run(ctx context.Context, claims *auth.UserTokenClaims, audio <-chan []byte, ready func() error, consume func(tcyai.LiveSpeechDelta) error) error {
 	if e.site != "" {
-		return tcyai.RecognizeVoiceStream(ctx, e.site, audio, ready, consume)
+		var acquire func() (func(), error)
+		if e.mode == "commands" {
+			acquire = func() (func(), error) {
+				if checkSpeechSession(ctx, claims) != nil {
+					return nil, auth.ErrUserTokenRejected
+				}
+				release, ok := navigationSlots.acquireSlot(claims.UserID, true, true, time.Now())
+				if !ok {
+					return nil, errShortSpeechLimit
+				}
+				return release, nil
+			}
+		}
+		return tcyai.RecognizeVoiceStream(ctx, e.site, audio, ready, consume, acquire)
 	}
 	switch e.mode {
 	case "dictate":
@@ -339,7 +373,7 @@ func LiveAssistantSpeech(c *echo.Context, admit func(int64) bool) error {
 		return nil
 	}
 	var releaseStream func()
-	if engine.site != "" {
+	if engine.site != "" && engine.mode != "commands" {
 		releaseStream, ok = navigationSlots.acquireSlot(claims.UserID, true, true, time.Now())
 		if !ok {
 			fail("navigation_busy", "speechLiveLimit")
@@ -359,23 +393,13 @@ func LiveAssistantSpeech(c *echo.Context, admit func(int64) bool) error {
 	requestID := uuid.NewString()
 	transcript := &shortSpeechTranscript{segments: map[string]tcyai.LiveSpeechDelta{}}
 	sink := &shortSpeechDeltaSink{ctx: runCtx, transcript: transcript, started: started, send: send}
-	err = engine.run(runCtx, audio, func() error {
+	err = engine.run(runCtx, claims, audio, func() error {
 		if err := checkSpeechSession(runCtx, claims); err != nil {
 			cancel(auth.ErrUserTokenRejected)
 			return err
 		}
 		close(ready)
-		if err := send(map[string]any{
-			"type":        "ready",
-			"sample_rate": rate,
-			"model":       engine.model,
-			"endpoint":    engine.endpoint,
-			"max_seconds": engine.seconds,
-			"request_id":  requestID,
-		}); err != nil {
-			return err
-		}
-		return nil
+		return send(engine.ready(requestID))
 	}, func(delta tcyai.LiveSpeechDelta) error {
 		err := sink.consume(delta)
 		if err != nil {
@@ -385,7 +409,7 @@ func LiveAssistantSpeech(c *echo.Context, admit func(int64) bool) error {
 	})
 	if err != nil {
 		if engine.site != "" && runCtx.Err() == nil {
-			fail("navigation_unavailable", "speechProtocol11")
+			fail(siteSpeechFailure(err))
 			return nil
 		}
 		if runCtx.Err() == nil {
@@ -426,6 +450,19 @@ func LiveAssistantSpeech(c *echo.Context, admit func(int64) bool) error {
 		fail("limit", "speechLiveLimit")
 	}
 	return nil
+}
+
+func siteSpeechFailure(err error) (code, key string) {
+	switch {
+	case errors.Is(err, auth.ErrUserTokenRejected):
+		return "authentication", "accountRunRevoked"
+	case errors.Is(err, errShortSpeechLimit):
+		return "navigation_busy", "speechLiveLimit"
+	case errors.Is(err, tcyai.ErrNavigationAudio):
+		return "invalid_audio", "speechLiveFrame"
+	default:
+		return "navigation_unavailable", "speechProtocol11"
+	}
 }
 
 func shortSpeechFailure(ctx context.Context) (code, key string) {

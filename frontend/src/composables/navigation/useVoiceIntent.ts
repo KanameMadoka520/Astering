@@ -36,6 +36,16 @@ export function useVoiceIntent(
 	const history = shallowRef<HistoryItem[]>([])
 	const previous = computed(() => history.value.map(turn => turn.text))
 	const anticipating = ref(false)
+	// Local parsing can follow every caption, including when the assistant
+	// is disabled. Preview *only* a public UI label. Never resolve a name,
+	// fetch private data or navigate until the final words arrive.
+	const tentativePage = computed(() => {
+		const words = speech.partial.value
+		if (!words || speech.stage.value !== 'listening' || !canPreview() ||
+			speech.mode.value === 'manual' || phraseShape(words) === 'unfinished') return undefined
+		const command = parseCommand(words, today(), page.value?.kind)
+		return command.kind === 'open' && !conversational(words, command) ? command.target.page : undefined
+	})
 	let preview: Preview | undefined
 	let attempted = false
 	let settle: ReturnType<typeof setTimeout> | undefined
@@ -140,6 +150,7 @@ export function useVoiceIntent(
 	onScopeDispose(clearHistory)
 	return {
 		anticipating,
+		tentativePage,
 		previous,
 		remember,
 		recall,

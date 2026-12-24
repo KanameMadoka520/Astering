@@ -325,7 +325,7 @@ type SampleWindow = Window & {sampleTracks: MediaStreamTrack[], nextSample: () =
 async function speakAgain(page: Page) {
 	await page.evaluate(() => (window as SampleWindow).nextSample())
 }
-async function controlMic(page: Page, results: string[], rate = 16000, interim?: string) {
+async function controlMic(page: Page, results: string[], rate = 16000, interim?: string, reuseSite = false) {
 	const methods: string[] = []
 	const engines: string[] = []
 	await page.addInitScript(() => {
@@ -362,7 +362,7 @@ async function controlMic(page: Page, results: string[], rate = 16000, interim?:
 				bytes += message.byteLength
 				if (first) wire.send(JSON.stringify({
 					type: 'transcript',
-					id: String(turn),
+					id: String(reuseSite ? turn + 1 : turn),
 					text: interim ?? 'Open calendar',
 					final: false,
 				}))
@@ -373,7 +373,7 @@ async function controlMic(page: Page, results: string[], rate = 16000, interim?:
 			if (body.action === 'commit') {
 				expect(bytes).toBeGreaterThan(0)
 				wire.send(JSON.stringify({
-					type: 'transcript', id: String(turn), text: results[turn] || '', final: true,
+					type: 'transcript', id: String(reuseSite ? turn + 1 : turn), text: results[turn] || '', final: true,
 				}))
 				bytes = 0
 				turn++
@@ -392,8 +392,10 @@ async function controlMic(page: Page, results: string[], rate = 16000, interim?:
 				return
 			}
 			engines.push(body.site_engine ?? body.connection_id)
+			if (reuseSite) expect(body.turns).toBe(true)
 			wire.send(JSON.stringify({
 				type: 'ready',
+				turns: reuseSite,
 				model: 'test',
 				endpoint: 'fixture',
 				sample_rate: rate,
@@ -417,7 +419,9 @@ for (const width of [320, 390, 1440]) {
 		await page.setViewportSize({width, height: width < 400 ? 782 : 900})
 		const spoken = await deviceSpeech(page)
 		await fixture(page)
-		const stream = await controlMic(page, ['打开笔记', '回到工作台'])
+		// Keep a legacy single-utterance server in the test matrix.
+		const reuse = width !== 320
+		const stream = await controlMic(page, ['打开笔记', '回到工作台'], 16000, undefined, reuse)
 		await page.goto('/')
 		const origin = await page.evaluate(() => performance.timeOrigin)
 		await open(page)
@@ -430,6 +434,8 @@ for (const width of [320, 390, 1440]) {
 		await page.locator(record).click()
 		await expect(page.locator(input)).toHaveValue('Open calendar')
 		await expect(page.locator('[data-navigation-interim]')).toHaveText(width === 320 ? 'Live' : '临时')
+		await expect(page.locator('[data-navigation-captions]')).toContainText(width === 320 ? 'Likely · Calendar' : '预判 · 日历')
+		await expect(page).toHaveURL(url => url.pathname === '/')
 		await expect(page.locator('[data-voice-wave]')).not.toHaveAttribute('data-level', '0')
 		expect((await page.locator('.nav-window').boundingBox())!.y).toBeLessThan(42)
 		await shot(page, 'voice-activity-' + width)
@@ -444,8 +450,8 @@ for (const width of [320, 390, 1440]) {
 		expect(await page.evaluate(() => (window as SampleWindow).sampleTracks.length)).toBe(1)
 		await page.locator('[data-navigation-expand]').click()
 		await released(page)
-		expect(stream.methods).toEqual(['control', 'stop', 'control', 'stop'])
-		expect(stream.engines).toEqual(['clear', 'clear'])
+		expect(stream.methods).toEqual(reuse ? ['control', 'commit', 'commit'] : ['control', 'stop', 'control', 'stop'])
+		expect(stream.engines).toEqual(reuse ? ['clear'] : ['clear', 'clear'])
 		expect(spoken).toEqual([])
 		expect(await page.evaluate(() => performance.timeOrigin)).toBe(origin)
 		expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1)

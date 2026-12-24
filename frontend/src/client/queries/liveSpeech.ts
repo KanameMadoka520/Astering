@@ -20,6 +20,7 @@ export type LiveSpeechMode = 'start' | 'dictate' | 'commands'
 export type LiveSpeechEvent =
 	| {
 		type: 'ready',
+		turns?: boolean,
 		sample_rate: number,
 		model: string,
 		endpoint: string,
@@ -58,6 +59,7 @@ export async function openLiveSpeechSocket(options: {
 				token: getToken(),
 				connection_id: options.siteEngine ? undefined : options.connectionID,
 				site_engine: options.siteEngine,
+				turns: options.siteEngine && options.mode === 'commands' ? true : undefined,
 			}))
 		} catch {
 			socket.close()

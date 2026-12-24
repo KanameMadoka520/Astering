@@ -182,3 +182,72 @@ func TestVoiceControlReusesOnlyCompleteUnchangedSiteAudio(t *testing.T) {
 		assert.Equal(t, want, readShortSpeech(ctx, t, socket).Text)
 	}
 }
+
+func TestVoiceControlAdjacentTurnsShareOnlyTheTransport(t *testing.T) {
+	url, token := shortSpeechFixture(t, func(context.Context, *websocket.Conn, *http.Request) {
+		assert.Fail(t, "a site microphone must never open the personal provider")
+	})
+	path := filepath.Join(t.TempDir(), "local.sock")
+	listener, err := new(net.ListenConfig).Listen(t.Context(), "unix", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	t.Setenv("ASTERING_NAVIGATION_SOCKET", path)
+
+	require.False(t, shortSpeechStart{Action: "start", Turns: true}.valid())
+	require.False(t, shortSpeechStart{Action: "dictate", ConnectionID: "live", Turns: true}.valid())
+	require.False(t, shortSpeechStart{Action: "control", SiteEngine: "balanced", ConnectionID: "live", Turns: true}.valid())
+
+	start := shortSpeechStart{Token: token, Action: "control", SiteEngine: "balanced", Turns: true}
+	socket, ctx := controlSocket(t, url, start)
+	testVoiceWorker(t, listener.(*net.UnixListener), 'C', nil, "live-x2")
+	ready := readShortSpeech(ctx, t, socket)
+	require.Equal(t, "ready", ready.Type)
+	require.True(t, ready.Turns)
+	require.Equal(t, 15, ready.MaxSeconds)
+	capacity := func() (int, bool) {
+		navigationSlots.Lock()
+		defer navigationSlots.Unlock()
+		w := navigationSlots.users[1]
+		return w.calls, w.listening
+	}
+	before, listening := capacity()
+	require.False(t, listening, "an idle socket cannot reserve the local worker")
+	for i, turn := range []struct {
+		id    string
+		frame []byte
+		reply string
+	}{
+		{"1", bytes.Repeat([]byte{80, 0}, 3200), "open my notes"},
+		{"2", bytes.Repeat([]byte{42, 0}, 4800), "go home"},
+	} {
+		require.NoError(t, socket.Write(ctx, websocket.MessageBinary, turn.frame))
+		require.NoError(t, wsjson.Write(ctx, socket, map[string]string{"action": "commit"}))
+		testVoiceWorker(t, listener.(*net.UnixListener), 'S', turn.frame, turn.reply)
+		final := readShortSpeech(ctx, t, socket)
+		require.Equal(t, turn.id, final.ID)
+		require.Equal(t, turn.reply, final.Text)
+		require.True(t, final.Final)
+		calls, held := capacity()
+		require.Equal(t, before+i+1, calls, "each turn consumes one quota unit")
+		require.False(t, held, "release the shared recognition slot before final delivery")
+	}
+	require.NoError(t, wsjson.Write(ctx, socket, map[string]string{"action": "stop"}))
+	done := readShortSpeech(ctx, t, socket)
+	require.Equal(t, "done", done.Type)
+	require.EqualValues(t, 500, done.AudioDurationMS)
+
+	for _, empty := range []bool{false, true} {
+		wire, turnCtx := controlSocket(t, url, start)
+		testVoiceWorker(t, listener.(*net.UnixListener), 'C', nil, "live-x2")
+		require.True(t, readShortSpeech(turnCtx, t, wire).Turns)
+		if empty {
+			require.NoError(t, wsjson.Write(turnCtx, wire, map[string]string{"action": "commit"}))
+		} else {
+			require.NoError(t, wire.Write(turnCtx, websocket.MessageBinary, bytes.Repeat([]byte{50, 0}, 3200)))
+			require.NoError(t, wsjson.Write(turnCtx, wire, map[string]string{"action": "stop"}))
+		}
+		require.Equal(t, "invalid_audio", readShortSpeech(turnCtx, t, wire).Code)
+		_, held := capacity()
+		require.False(t, held)
+	}
+}

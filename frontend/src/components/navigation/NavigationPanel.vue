@@ -21,6 +21,7 @@ const {
 	session,
 	condensed,
 	anticipating,
+	tentativePage,
 	phase,
 	problem,
 	choices,
@@ -70,6 +71,7 @@ const status = computed(() => {
 	if (reviewing.value) return t('voiceNav.reviewNow')
 	if (reading.value) return t('voiceNav.reading')
 	if (anticipating.value) return t('voiceNav.understandingNow')
+	if (tentativePage.value) return t('voiceNav.maybePage', {page: t('voiceNav.pages.' + tentativePage.value)})
 	if (listening.value && connecting.value) return t('voiceNav.connecting')
 	if (listening.value && running.value && !speech.spoken.value) return t('voiceNav.standby')
 	if (step.value) return t('voiceNav.step.' + step.value)
@@ -274,7 +276,7 @@ onMounted(() => {
 						:level="() => level"
 						:active="listening"
 					/>
-					<strong>{{ status }}</strong>
+					<strong :class="{'nav-tentative': tentativePage && !anticipating}">{{ status }}</strong>
 					<time
 						v-if="listening"
 						aria-hidden="true"
@@ -721,6 +723,13 @@ onMounted(() => {
 	line-height: 1.35;
 	color: var(--ink);
 
+	.nav-tentative {
+		min-inline-size: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
 	.nav-fold {
 		flex: none;
 		inline-size: .75rem;
@@ -823,6 +832,34 @@ onMounted(() => {
 
 		.voice-wave {
 			font-size: min(.73rem, 3vw);
+		}
+
+		// Avoid breaking a word between the waveform and the timer.
+		// Keep the full label above the meter, within the same tap target.
+		.nav-status:has(.voice-wave) {
+			display: grid;
+			grid-template-columns: max-content minmax(0, 1fr) max-content;
+			row-gap: 0;
+			min-inline-size: 0;
+
+			strong {
+				grid-area: 1 / 1 / 2 / 3;
+				font-size: var(--text-sm);
+				line-height: 1.25;
+			}
+
+			.voice-wave {
+				grid-area: 2 / 1;
+				block-size: 1rem;
+			}
+
+			time {
+				grid-area: 2 / 2;
+			}
+
+			.nav-fold {
+				grid-area: 1 / 3 / 3;
+			}
 		}
 	}
 }

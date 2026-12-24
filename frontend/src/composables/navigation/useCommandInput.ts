@@ -12,7 +12,7 @@ import {openOnSettings, panelOpen} from './launcher'
 import {useCommandEngines} from './useCommandEngines'
 
 type SpeechStep = 'requesting' | 'listening' | 'transcribing'
-type VoiceProblem = MicrophoneError | 'transcription' | 'limit' | 'busy' | 'sourceChanged'
+type VoiceProblem = MicrophoneError | 'transcription' | 'limit' | 'busy' | 'sourceChanged' | 'authentication'
 type Capture = {
 	controller: AbortController
 	source: CommandSource
@@ -118,6 +118,7 @@ export function useCommandInput(onText: (text: string, review: boolean, source: 
 			if (kind === 'empty') return attempt.continuous ? resume() : fail('silent')
 			if (kind === 'already_recording' || kind === 'navigation_busy') return fail('busy')
 			if (kind === 'connection') return fail('sourceChanged')
+			if (kind === 'authentication') return fail('authentication')
 			if (kind === 'buffer_full' || kind === 'permission' || kind === 'interrupted' || kind === 'unsupported' ||
 				kind === 'device' || kind === 'no-device') return fail(kind)
 			fail('transcription')
@@ -159,7 +160,7 @@ export function useCommandInput(onText: (text: string, review: boolean, source: 
 			rate: connection?.sample_rate === 24000 ? 24000 : 16000,
 			continuous: engines.mode.value === 'continuous',
 			reuse: engines.mode.value === 'continuous' && !engines.reviewFirst.value &&
-				connection?.sample_rate === 24000 && isOpenAIStreamingModel(connection.model),
+				(source === 'local' || (connection?.sample_rate === 24000 && isOpenAIStreamingModel(connection.model))),
 			review: false,
 		}
 		active = attempt
