@@ -12,10 +12,6 @@ async function loginViaBrowser(page, username: string) {
 	await page.locator('.button').filter({hasText: 'Login'}).click()
 	await expect(page).toHaveURL('/')
 	await expect(page.locator('main h1')).toContainText(username)
-
-	// Wait for the proactive refresh (from useRenewTokenOnFocus) to complete
-	// so it doesn't race with our test assertions.
-	await page.waitForTimeout(1500)
 }
 
 test.describe('Session refresh and retry interceptor', () => {
@@ -26,9 +22,26 @@ test.describe('Session refresh and retry interceptor', () => {
 		username = user.username
 	})
 
+	test('a fresh session survives rapid document changes without spending a refresh cookie', async ({page}) => {
+		let renewals = 0
+		page.on('request', request => {
+			if (new URL(request.url()).pathname.endsWith('/user/token/refresh')) renewals++
+		})
+		await loginViaBrowser(page, username)
+		await page.goto('/user/settings/sessions')
+		await expect(page.locator('.tag.is-primary')).toBeVisible()
+		await page.reload()
+		await expect(page.locator('.tag.is-primary')).toBeVisible()
+		await page.goto('/')
+		await expect(page.locator('main h1')).toContainText(username)
+		expect(renewals).toBe(0)
+	})
+
 	test('Transparently retries a request and rotates the JWT when a 401 with code 11 is returned', async ({page}) => {
 		await loginViaBrowser(page, username)
 
+		// The login and renewal JWTs contain timestamps in whole seconds.
+		await page.waitForTimeout(1100)
 		const tokenBefore = await page.evaluate(() => localStorage.getItem('token'))
 		expect(tokenBefore).not.toBeNull()
 
@@ -40,8 +53,7 @@ test.describe('Session refresh and retry interceptor', () => {
 		})
 
 		// Intercept the first GET to /user/sessions with 401 code 11.
-		// We navigate to the sessions page to trigger this call, avoiding
-		// a race with the proactive refresh that fires on page reload.
+		// Navigating to the sessions page triggers this call.
 		const sessionsAuthHeaders: (string | null)[] = []
 		let interceptedIndex = -1
 		await page.route(/\/api\/v2\/user\/sessions/, async (route) => {
@@ -94,8 +106,6 @@ test.describe('Session refresh and retry interceptor', () => {
 		await loginViaBrowser(page, username)
 
 		// Track refresh calls that happen AFTER the fake 401 is returned.
-		// The proactive refresh from useRenewTokenOnFocus fires on every page
-		// load, so we only care about refreshes triggered after our 401.
 		let projectsFailed = false
 		let refreshAfterFailure = false
 
@@ -124,12 +134,7 @@ test.describe('Session refresh and retry interceptor', () => {
 		})
 
 		await page.reload()
-		// Wait for the proactive refresh (from useRenewTokenOnFocus) that fires
-		// on every page load to complete, then reset our flag so only
-		// interceptor-triggered refreshes are tracked.
-		await page.waitForTimeout(2000)
-		refreshAfterFailure = false
-
+		await expect.poll(() => projectsFailed).toBe(true)
 		await page.waitForTimeout(1000)
 
 		// The interceptor should NOT have triggered a refresh for a non-JWT 401

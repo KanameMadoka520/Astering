@@ -63,7 +63,7 @@ describe('useRenewTokenOnFocus', () => {
 		vi.useRealTimers()
 	})
 
-	it('renews once on load', () => {
+	it('recovers once on load when an authenticated session has no claims', () => {
 		expect(authStore.renewToken).toHaveBeenCalledTimes(1)
 	})
 
@@ -78,7 +78,7 @@ describe('useRenewTokenOnFocus', () => {
 		expect(authStore.renewToken).toHaveBeenCalledTimes(2)
 	})
 
-	it('schedules the proactive refresh for a session that existed before mount', async () => {
+	it('does not rotate a fresh cookie on mount and still renews before expiry', async () => {
 		scope.stop()
 		authStore.renewToken.mockClear()
 		authStore.session = sessionExpiringIn(600)
@@ -87,10 +87,39 @@ describe('useRenewTokenOnFocus', () => {
 		await nextTick()
 
 		vi.advanceTimersByTime(539_000)
-		expect(authStore.renewToken).toHaveBeenCalledTimes(1)
+		expect(authStore.renewToken).not.toHaveBeenCalled()
 
 		vi.advanceTimersByTime(1_000)
-		expect(authStore.renewToken).toHaveBeenCalledTimes(2)
+		expect(authStore.renewToken).toHaveBeenCalledTimes(1)
+	})
+
+	it('cancels the timer of a discarded shell across rapid reloads or account changes', async () => {
+		authStore.session = sessionExpiringIn(600)
+		await nextTick()
+		scope.stop()
+		authStore.renewToken.mockClear()
+		vi.advanceTimersByTime(600_000)
+		expect(authStore.renewToken).not.toHaveBeenCalled()
+	})
+
+	it('keeps the dedicated initial renewal of a link share', () => {
+		scope.stop()
+		authStore.renewToken.mockClear()
+		authStore.session = {...sessionExpiringIn(600), type: AUTH_TYPES.LINK_SHARE}
+		scope = effectScope()
+		scope.run(() => useRenewTokenOnFocus())
+		expect(authStore.renewToken).toHaveBeenCalledTimes(1)
+	})
+
+	it('mounting just before expiry renews once even when the timer is already due', async () => {
+		scope.stop()
+		authStore.renewToken.mockClear()
+		authStore.session = sessionExpiringIn(55)
+		scope = effectScope()
+		scope.run(() => useRenewTokenOnFocus())
+		await nextTick()
+		vi.advanceTimersByTime(1)
+		expect(authStore.renewToken).toHaveBeenCalledTimes(1)
 	})
 
 	it('reschedules when a refresh moves the session expiry', async () => {

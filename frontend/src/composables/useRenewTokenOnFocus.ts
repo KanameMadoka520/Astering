@@ -1,8 +1,9 @@
-import {computed, ref, watch} from 'vue'
+import {computed, onScopeDispose, ref, watch} from 'vue'
 import {useRouter} from 'vue-router'
 import {useEventListener} from '@vueuse/core'
 
 import {useAuthStore} from '@/stores/auth'
+import {AUTH_TYPES} from '@/constants/auth'
 import {MILLISECONDS_A_SECOND} from '@/constants/date'
 import {serverNowSeconds} from '@/helpers/serverClock'
 
@@ -41,23 +42,19 @@ export function useRenewTokenOnFocus() {
 		}, refreshIn * MILLISECONDS_A_SECOND)
 	}
 
-	// Re-schedule whenever the session (and thus exp) changes.
-	watch(
-		() => session.value?.exp,
-		() => scheduleProactiveRefresh(),
-		{immediate: true},
-	)
+	// A full reload can interrupt a rotating refresh cookie after the server
+	// has consumed it but before the browser applies Set-Cookie. A valid user
+	// JWT already went through checkAuth. Use its deadline, even on mount.
+	watch([() => session.value?.exp, authenticated], scheduleProactiveRefresh, {immediate: true})
+	onScopeDispose(clearRefreshTimer)
 
-	// Also re-schedule when authentication state changes (e.g. logout clears it).
-	watch(authenticated, (isAuth) => {
-		if (!isAuth) {
-			clearRefreshTimer()
-		}
-	})
-
-	// Try renewing the token every time vikunja is loaded initially
-	// (When opening the browser the focus event is not fired)
-	authStore.renewToken()
+	// Link shares use their own JWT endpoint. Preserve their initial renewal
+	// without racing the immediately due timer. Missing claims have no timer.
+	const initialSession = authStore.session
+	if (authStore.authenticated && (!initialSession || (initialSession.type === AUTH_TYPES.LINK_SHARE &&
+		initialSession.exp - serverNowSeconds() > REFRESH_BUFFER_SECONDS))) {
+		void authStore.renewToken()
+	}
 
 	// Check if the token is still valid if the window gets focus again to maybe renew it.
 	// This handles the case where the laptop was suspended and the timer didn't fire.
