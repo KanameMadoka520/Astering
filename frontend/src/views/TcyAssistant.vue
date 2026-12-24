@@ -270,7 +270,10 @@ const canSearch = computed(() => Boolean(available.value.find(c => c.id === sele
 const showSearchSwitch = computed(() => canSearch.value || searchMode.value === 'required')
 const chatModels = computed(() => available.value.filter(c => c.kind === 'chat'))
 const selectedConnection = computed(() => connectionID.value || settings.data.value?.assistant || '')
+const modelPrompt = computed(() => t(chatModels.value.length ? 'aiSharing.chooseModel' : 'assistantUI.noModel'))
 function modelLabel(id?: string) {
+	if (!settings.data.value) return t('chat.model')
+	if (!id) return modelPrompt.value
 	const model = chatModels.value.find(c => c.id === id)
 	if (model) return connectionLabel(model)
 	return t(sharedReference(id) ? 'aiSharing.unavailable' : 'assistantUI.missingModel')
@@ -278,7 +281,7 @@ function modelLabel(id?: string) {
 const selectedModelName = computed(() => modelLabel(selectedConnection.value))
 const assignedModelName = computed(() => settings.data.value?.assistant
 	? t('chat.defaultModel') + ' · ' + modelLabel(settings.data.value.assistant)
-	: t('chat.defaultModel'))
+	: modelPrompt.value)
 const exportOpen = ref(false)
 const fileInput = ref<HTMLInputElement>()
 const removeFile = useRemoveChatAttachment()
@@ -748,8 +751,9 @@ const hasAssistant = computed(() => chatModels.value.some(c => c.id === selected
 const needsSetup = computed(() => settings.isSuccess.value && !hasAssistant.value)
 const modelSetupHint = computed(() => {
 	if (sharedReference(selectedConnection.value)) return t('aiSharing.unavailableHint')
-	return t(chatModels.value.some(c => c.shared_by)
-		? 'aiSharing.welcome' : 'tcymc.text.add_a_connection_in_ai_and_voice_settings')
+	if (chatModels.value.some(c => c.shared_by)) return t('aiSharing.welcome')
+	if (chatModels.value.length) return t('assistantUI.chooseModelHint')
+	return t('tcymc.text.add_a_connection_in_ai_and_voice_settings')
 })
 const settingsFailed = computed(() => settings.isError.value && !settings.data.value)
 const preferencesFailed = computed(() => preferences.isError.value && !preferences.data.value)
@@ -2207,7 +2211,10 @@ onBeforeUnmount(() => {
 						v-model="connectionID"
 						:disabled="executionScopeLocked"
 						@change="applyUserOptions(currentOptions, '')"
-					><option value="">{{ assignedModelName }}</option><option
+					><option
+						value=""
+						:disabled="!settings.data.value?.assistant"
+					>{{ assignedModelName }}</option><option
 						v-for="c in chatModels"
 						:key="c.id"
 						:value="c.id"

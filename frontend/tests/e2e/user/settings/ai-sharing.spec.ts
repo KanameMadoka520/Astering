@@ -39,7 +39,8 @@ for (const viewport of [
 				username: (n: number) => n === 1 ? 'teacher-lin' : 'teacher-chen',
 				language: viewport.language,
 			}, false)
-			const guest = await browser.newPage({baseURL, viewport, serviceWorkers: 'block'})
+			const touch = viewport.width < 600
+			const guest = await browser.newPage({baseURL, viewport, hasTouch: touch, isMobile: touch, serviceWorkers: 'block'})
 			try {
 				const {token} = await login(guest, apiContext, member)
 				const reset = await apiContext.post(`${api}/ai/settings`, {
@@ -124,6 +125,21 @@ for (const viewport of [
 				await guest.screenshot({path: info.outputPath('choose-chat.png')})
 				await guest.goto('/ai')
 				await expect(guest.locator('.welcome .setup-note')).toContainText(zh ? '已有共享模型可用' : 'A shared model is available')
+				const modelButton = guest.locator('.composer-config-trigger:visible').first()
+				const chooseModel = zh ? '选择模型' : 'Choose a model'
+				await expect(modelButton.locator('.configuration-model')).toHaveText(chooseModel)
+				await modelButton.click()
+				const modelPicker = guest.locator('.configuration-panel .model-switch select')
+				await expect(modelPicker).toHaveValue('')
+				await expect(modelPicker.locator('option:checked')).toHaveText(chooseModel)
+				await expect(modelPicker.locator('option:checked')).toHaveJSProperty('disabled', true)
+				await expect(modelPicker.locator('option[value^="shared-"]')).toContainText('demo-admin')
+				if (touch) {
+					await expect.poll(() => modelPicker.evaluate(select => select.getBoundingClientRect().height)).toBeGreaterThanOrEqual(40)
+				}
+				await fits(guest)
+				await guest.screenshot({path: info.outputPath('choose-conversation-model.png')})
+				await guest.locator('.configuration-done').click()
 				await guest.locator('.welcome .setup-link').click()
 				await expect(received.getByRole('button').first()).toHaveAttribute('aria-pressed', 'false')
 				const choose = guest.waitForResponse(r => r.url().endsWith('/ai/settings/shared-choice') && r.request().method() === 'POST')

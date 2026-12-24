@@ -28,6 +28,7 @@ const props = withDefaults(defineProps<{
 	disabled: false,
 	disabledReason: '',
 	processingLabel: '',
+	dictationStatus: '',
 })
 const emit = defineEmits<{
 	start: []
