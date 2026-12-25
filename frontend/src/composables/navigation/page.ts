@@ -24,7 +24,7 @@ type Page =
 	}
 	| {
 		kind: 'board'
-		columns(): {id: number, title: string}[]
+		columns(): {id: number, title: string, project_view_id?: number}[]
 		currentId(): number | undefined
 		select(id: number): Promise<boolean>
 		scroller(): HTMLElement | undefined

@@ -814,6 +814,27 @@ const category = ref('')
 const pinned = ref(false)
 const trash = ref(false)
 const page = ref(1)
+// A direct link can open a view in the full Drive. The embedded picker
+// must never inherit these filters or selection from an underlying page.
+const requestedView = computed(() => {
+	if (props.picker || focusedFile.value) return undefined
+	const mode = route.query?.show
+	return mode === 'trash' || mode === 'pinned' ? mode : undefined
+})
+watch(requestedView, (mode, previous) => {
+	if (!mode && !previous) return
+	if (!mode && (previous === 'trash' ? !trash.value : !pinned.value)) return
+	trash.value = mode === 'trash'
+	pinned.value = mode === 'pinned'
+	category.value = ''
+	search.value = ''
+	page.value = 1
+}, {immediate: true})
+watch([trash, pinned], ([bin, pin]) => {
+	if (requestedView.value === 'trash' && !bin || requestedView.value === 'pinned' && !pin) {
+		void router.replace({query: {...route.query, show: undefined}})
+	}
+})
 const debouncedSearch = refDebounced(search, 250)
 watch([debouncedSearch, category, pinned, trash], () => {
 	page.value = 1
@@ -873,7 +894,7 @@ const hasFilters = computed(() => Boolean(focusedFile.value || search.value || c
 function clearFilters() {
 	if (focusedFile.value) {
 		trash.value = false
-		void router.replace({query: {...route.query, file: undefined}})
+		void router.replace({query: {...route.query, file: undefined, show: undefined}})
 	}
 	search.value = ''
 	category.value = ''

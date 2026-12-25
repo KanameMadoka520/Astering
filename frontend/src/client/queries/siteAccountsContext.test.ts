@@ -6,7 +6,7 @@ import {configureApiClient} from '@/client/http'
 import {captureClientRequestContext} from '@/client/requestContext'
 import {siteAccountActionMutationOptions, siteAccountsAccessQuery} from './siteAccounts'
 import {liveNoteConnectionsQuery} from './liveNotes'
-import {interpretCommand, transcribeCommand, voiceOptionsQuery} from './navigation'
+import {interpretCommand, lookupSpokenNotes, saveVoiceAliases, transcribeCommand, voiceAliasesQuery, voiceOptionsQuery} from './navigation'
 import {
 	chooseSharedConnectionOptions,
 	grantConnectionOptions,
@@ -146,7 +146,7 @@ describe('account management request ownership through the real SDK', () => {
 		expect(requests).toHaveLength(0)
 	})
 
-	it.each(['recipients', 'grant', 'revoke', 'choose', 'voice', 'live', 'recording', 'intent'] as const)('fences AI sharing requests through final SDK dispatch (%s)', async action => {
+	it.each(['recipients', 'grant', 'revoke', 'choose', 'voice', 'live', 'recording', 'intent', 'aliases', 'saveAliases', 'lookup'] as const)('fences AI sharing requests through final SDK dispatch (%s)', async action => {
 		const {entered, release} = pauseAt('after-credentials')
 		const owner = captureClientRequestContext()
 		const saved = {connection_id: 'classroom', version: 'a'.repeat(64)}
@@ -157,6 +157,12 @@ describe('account management request ownership through the real SDK', () => {
 					return queryClient.fetchQuery(liveNoteConnectionsQuery())
 				case 'voice':
 					return queryClient.fetchQuery(voiceOptionsQuery())
+				case 'lookup':
+					return lookupSpokenNotes({q: 'Private'}, new AbortController().signal)
+				case 'aliases':
+					return queryClient.fetchQuery(voiceAliasesQuery(owner))
+				case 'saveAliases':
+					return saveVoiceAliases(owner, {revision: 0, aliases: [{phrase: 'Private', page: 'home'}]})
 				case 'recording':
 					return transcribeCommand('personal', 'example', new AbortController().signal)
 				case 'intent':

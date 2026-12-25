@@ -69,6 +69,11 @@ function exactDate(year: number, month: number, day: number): CalendarSelection 
 }
 
 function calendarView(text: string): CalendarView | undefined {
+	// Only normalize a view name at the end of a calendar/switch request.
+	// Never rewrite part of a calendar entry or a spoken document title.
+	if (/日历|切到|切换到|切换为|调到|换到|翻到/u.test(text)) {
+		text = text.replace(/([日周月])[试氏式市]图(?=[。.!?\s]*$)/u, '$1视图')
+	}
 	if (/月视图|月历|\bmonth(?:ly)? view\b/u.test(text)) return 'month'
 	if (/周视图|周历|\bweek(?:ly)? view\b/u.test(text)) return 'week'
 	if (/日视图|单日|\bday view\b/u.test(text)) return 'day'

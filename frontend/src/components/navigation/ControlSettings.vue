@@ -3,8 +3,14 @@ import {computed, nextTick, reactive, ref, watch} from 'vue'
 import {useI18n} from 'vue-i18n'
 import BaseButton from '@/components/base/BaseButton.vue'
 import type {useCommandInput} from '@/composables/navigation/useCommandInput'
+import type {VoiceAliases as ShortcutBook} from '@/composables/navigation/useVoiceAliases'
+import VoiceAliases from './VoiceAliases.vue'
 
-const props = defineProps<{speech: ReturnType<typeof useCommandInput>, issue?: string}>()
+const props = defineProps<{
+	speech: ReturnType<typeof useCommandInput>
+	aliases: ShortcutBook
+	issue?: string
+}>()
 const {t} = useI18n({useScope: 'global'})
 const prefs = computed(() => reactive(props.speech))
 const settings = ref<HTMLDetailsElement>()
@@ -233,6 +239,8 @@ watch(() => props.issue, issue => {
 					</BaseButton>
 				</div>
 			</section>
+			<VoiceAliases :aliases="aliases" />
+			<slot />
 			<section>
 				<h4>{{ t('voiceNav.playback') }}</h4>
 				<label>

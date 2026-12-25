@@ -25,6 +25,8 @@ const ids = useId()
 const cursors = ref([0])
 const page = ref(0)
 const latestMode = ref(true)
+const matchId = ref<number>()
+const recording = ref(false)
 const frozen = shallowRef<NoteSegment[]>()
 const afterId = computed(() => latestMode.value ? -1 : cursors.value[page.value] ?? 0)
 const query = useNoteSegments(() => props.noteId, afterId)
@@ -52,10 +54,13 @@ function segmentSaved(receipt: LiveNoteReceipt) {
 	if (isClientRequestContextCurrent(owner)) receive(props.noteId, receipt)
 }
 function recordingChanged(active: boolean) {
-	if (isClientRequestContextCurrent(owner)) emit('recording', active)
+	if (!isClientRequestContextCurrent(owner)) return
+	recording.value = active
+	emit('recording', active)
 }
 
 watch(() => props.noteId, () => {
+	matchId.value = undefined
 	cursors.value = [0]
 	page.value = 0
 	latestMode.value = true
@@ -86,9 +91,37 @@ function pauseFollow() {
 		frozen.value = [...visibleSegments.value]
 	}
 }
+// Open a server-verified segment without clearing a live selection or
+// disrupting capture. The user can still page forward and return to it.
+async function locate(segmentId: number, signal: AbortSignal) {
+	const noteId = props.noteId
+	const unchanged = () => !signal.aborted && props.noteId === noteId && isClientRequestContextCurrent(owner) &&
+		!source.value && !selection.value.length && !recording.value && !handoffOpen.value
+	if (!unchanged() || !await query.startsAt(segmentId) || !unchanged()) return false
+	matchId.value = segmentId
+	latestMode.value = false
+	cursors.value = [segmentId - 1]
+	page.value = 0
+	frozen.value = undefined
+	await nextTick()
+	return unchanged() && visibleSegments.value[0]?.id === segmentId
+}
+
+function reveal(segmentId: number) {
+	if (segmentId !== matchId.value || visibleSegments.value[0]?.id !== segmentId) return false
+	const row = sourceRoot.value?.querySelector('[data-transcript-match]')
+	row?.scrollIntoView({
+		block: 'center',
+		behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+	})
+	return !!row
+}
+defineExpose({locate, reveal})
+
 async function showLatest() {
 	if (!isClientRequestContextCurrent(owner)) return
 	const id = props.noteId
+	matchId.value = undefined
 	latestMode.value = true
 	frozen.value = undefined
 	clearSelection()
@@ -98,6 +131,7 @@ async function showLatest() {
 async function showBeginning() {
 	if (!isClientRequestContextCurrent(owner)) return
 	const id = props.noteId
+	matchId.value = undefined
 	latestMode.value = false
 	cursors.value = [0]
 	page.value = 0
@@ -215,7 +249,7 @@ async function sendToArona() {
 			</button>
 			<button
 				type="button"
-				:aria-pressed="!latestMode"
+				:aria-pressed="!latestMode && !matchId"
 				@click="showBeginning"
 			>
 				{{ t('notes.transcript.beginning') }}
@@ -317,6 +351,7 @@ async function sendToArona() {
 					v-for="segment in visibleSegments"
 					:key="segment.id"
 					class="note-transcript"
+					:data-transcript-match="segment.id === matchId ? '' : undefined"
 				>
 					<label class="note-transcript__check">
 						<input
@@ -329,6 +364,7 @@ async function sendToArona() {
 					</label>
 					<div class="note-transcript__content">
 						<div class="note-transcript__meta">
+							<strong v-if="segment.id === matchId">{{ t('notes.transcript.spokenMatch') }}</strong>
 							<span :title="segment.timing_estimated ? t('notes.transcript.estimatedTiming') : undefined">
 								{{ segment.timing_estimated ? '≈ ' : '' }}{{ transcriptTime(segment.start_ms) }}–{{ transcriptTime(segment.end_ms) }}
 							</span>
@@ -367,7 +403,7 @@ async function sendToArona() {
 			>
 				{{ t('notes.transcript.earlier') }}
 			</XButton>
-			<span>{{ t('notes.page', {page: page + 1}) }}</span>
+			<span>{{ t(matchId ? 'notes.transcript.fromMatch' : 'notes.page', {page: page + 1}) }}</span>
 			<XButton
 				variant="secondary"
 				:shadow="false"
@@ -504,6 +540,12 @@ async function sendToArona() {
 	list-style: none;
 }
 
+// Leave room for the arrival notice and mobile navigation when a search
+// lands close to the end of the transcript. Long lists already have room.
+.note-transcripts__list:has(> [data-transcript-match]:nth-last-child(-n + 2)) {
+	padding-block-end: min(28dvh, 12rem);
+}
+
 .note-transcripts__list--latest {
 	max-block-size: min(60dvh, 42rem);
 	overflow-y: auto;
@@ -516,6 +558,14 @@ async function sendToArona() {
 	gap: var(--space-2);
 	padding-block: var(--space-3);
 	border-block-end: 1px solid var(--border-subtle);
+}
+
+.note-transcript[data-transcript-match] {
+	border-inline-start: 3px solid var(--primary);
+	border-radius: var(--radius-md);
+	padding-inline-end: var(--space-3);
+	background: color-mix(in srgb, var(--primary) 9%, transparent);
+	scroll-margin-block-start: 6rem;
 }
 
 .note-transcript__check {

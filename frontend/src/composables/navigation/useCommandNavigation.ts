@@ -9,25 +9,33 @@ import {
 } from 'vue-router'
 
 import {captureClientRequestContext, isClientRequestContextCurrent} from '@/client/requestContext'
+import {stageAronaDraftHandoff, takeAronaDraftHandoff} from '@/helpers/aronaDraftHandoff'
 import {interpretCommand, type CommandMethod} from '@/client/queries/navigation'
 import {calendarDateAt, resolveCalendarWallTime} from '@/helpers/calendar'
 import {resolveUserTimezone} from '@/helpers/time/userTimezone'
-import {correctedCommand, parseCommand, searchKey, type Direction, type Destination} from '@/helpers/navigation/parse'
+import {correctedCommand, parseCommand, searchKey, unclearOpening, type Command, type Direction, type Destination, type Target} from '@/helpers/navigation/parse'
+import {surfaceCommand} from '@/helpers/navigation/controls'
+import {draftReference, offerVoiceDraft} from '@/helpers/navigation/draft'
+import {answerSelection, fitsRequest} from '@/helpers/navigation/clarification'
+import {completePart, unfinishedPart} from '@/helpers/navigation/continuation'
+import {outcome, type TraceStage} from '@/helpers/navigation/trace'
 import {isDestination, suggestedTargets} from '@/helpers/navigation/destinations'
-import {refineProject, resolveColumn, resolveTarget, type Choice, type Resolution} from '@/helpers/navigation/resolve'
+import {refineProject, resolveColumn, resolveTarget, resolveUnqualified, type Choice, type Resolution} from '@/helpers/navigation/resolve'
 import {useAuthStore} from '@/stores/auth'
 import {navigationLibrary} from './library'
+import {awaitDestination} from './destinationFocus'
 import {condensed, expandRequested, navigated, panelOpen, voiceDestination} from './launcher'
 import {resolveNotePosition} from './noteLibrary'
 import {conversational, useVoiceIntent} from './useVoiceIntent'
+import {useVoiceAliases} from './useVoiceAliases'
+import {useVoiceTraces} from './useVoiceTraces'
 import {useVoiceSession} from './useVoiceSession'
 import {useCommandInput} from './useCommandInput'
 import {useNavigationPage} from './page'
 
-type Problem = 'blocked' | 'invalidDate' | 'noPrevious' | 'pick' | 'clarify' | 'unrecognized' | 'noMatch' |
-	'noteRequired' | 'tableEdge' |
+type Problem = 'blocked' | 'invalidDate' | 'noPrevious' | 'pick' | 'clarify' | 'restate' | 'unrecognized' | 'noMatch' |
+	'noteRequired' | 'segmentUnavailable' | 'tableEdge' |
 	'connection' | 'provider' | 'busy' | 'cancelled' | 'timedOut' | 'already' | 'column' | 'edge' | 'noteEdge' | 'profile' | 'noReference'
-type Phase = 'matching' | 'local' | 'assistant' | 'opening'
 type Active = {
 	check: () => void
 	signal: AbortSignal
@@ -57,37 +65,90 @@ export function useCommandNavigation(previous: () => string | undefined) {
 	const owner = captureClientRequestContext()
 	const text = ref('')
 	const reviewing = ref(false)
-	const phase = ref<Phase>()
+	const phase = ref<TraceStage>()
 	const problem = ref<Problem>()
 	const selection = shallowRef<Resolution>()
 	const choices = computed(() => selection.value?.choices ?? [])
+	const draftAvailable = computed(() => problem.value === 'blocked' && speech.assistant.value &&
+		!phase.value && !speech.stage.value && offerVoiceDraft(text.value))
+	const draftLink = computed(() => {
+		const reference = draftAvailable.value && draftReference(text.value, route)
+		if (!reference) return
+		return {
+			label: t('voiceNav.pages.' + reference.page) + ' #' + reference.id,
+			path: router.resolve(reference.route).path,
+		}
+	})
 	let job: AbortController | undefined
 	let confirmed = ''
 	let candidate = ''
-	let pending: {message: string, canReturn: boolean, page?: Destination} | undefined
+	let fragment = ''
+	let fragmentTimer: ReturnType<typeof setTimeout> | undefined
+	let pending: {message: string, canReturn: boolean, page?: Destination, draft?: boolean} | undefined
+
+	function dropFragment() {
+		clearTimeout(fragmentTimer)
+		fragment = ''
+	}
 
 	const speech = useCommandInput((value, review, engine, resumeAfterReview) => {
 		text.value = value
 		if (review) {
+			traces.finish('review')
 			reviewing.value = true
 			return
 		}
 		// In noisy places users can choose to check the final words before
 		// sending them to any intent model or opening a page. A stop request
 		// must always release the microphone without another interaction.
-		if (speech.reviewFirst.value && parseCommand(value, today(), page.value?.kind).kind !== 'cancel') {
+		if ((speech.reviewFirst.value || unclearOpening(value)) &&
+			parseCommand(value, today(), page.value?.kind).kind !== 'cancel') {
+			dropFragment()
+			intent.clearPreview()
+			if (!speech.reviewFirst.value) speech.interrupt()
 			// While the user edits a transcript the physical mic is closed.
 			// Only confirming it may continue a previously continuous session.
 			session.running.value = resumeAfterReview
+			traces.submit()
+			traces.finish('review')
 			reviewing.value = true
 			return
+		}
+		if (resumeAfterReview && session.running.value && !selection.value) {
+			// A long thinking pause may have closed a provider segment.
+			// Resume with the same microphone and no interpretation request.
+			const previous = fragment
+			dropFragment()
+			const prefix = unfinishedPart(value)
+			if (prefix && !previous) {
+				fragment = prefix
+				intent.clearPreview()
+				traces.submit()
+				traces.finish('incomplete')
+				text.value = ''
+				const hint = {raw: value, message: t('voiceNav.continueSpeaking'), canReturn: false}
+				session.last.value = hint
+				fragmentTimer = setTimeout(() => {
+					dropFragment()
+					if (session.last.value === hint) session.last.value = undefined
+				}, 12000)
+				session.listenAgain()
+				return
+			}
+			if (previous) text.value = completePart(previous, value, today())
 		}
 		submit(false, engine === 'local' && speech.autoStart.value && !selection.value)
 	})
 	const {allowAssistant} = speech
+	const traces = useVoiceTraces(speech)
+	watch(phase, value => traces.current?.mark(value, performance.now()), {flush: 'sync'})
 	const session = useVoiceSession(speech, valid)
 	const today = () => calendarDateAt(new Date(), resolveUserTimezone(auth.settings?.timezone))
-	const intent = useVoiceIntent(speech, page, today, () => !speech.reviewFirst.value && valid() && !selection.value && !phase.value)
+	const aliases = useVoiceAliases(speech)
+	const intent = useVoiceIntent(speech, page, today, () =>
+		!speech.reviewFirst.value && valid() && !selection.value && !phase.value && !fragment &&
+		aliases.canPredict(speech.partial.value),
+	)
 
 	function close() {
 		cancel()
@@ -95,6 +156,8 @@ export function useCommandNavigation(previous: () => string | undefined) {
 	}
 
 	function interrupt() {
+		traces.finish('cancelled')
+		dropFragment()
 		session.pause()
 		intent.clearPreview()
 		abort()
@@ -139,9 +202,10 @@ export function useCommandNavigation(previous: () => string | undefined) {
 		return panelOpen.value && !document.hidden && isClientRequestContextCurrent(owner)
 	}
 
-	async function execute(run: (active: Active) => Promise<void>) {
+	async function execute(run: (active: Active) => Promise<void>, selectionAction = false) {
 		if (!valid()) return close()
 		abort(session.running.value && !speech.stage.value)
+		traces.submit(selectionAction)
 		const controller = new AbortController()
 		job = controller
 		const active = {
@@ -153,6 +217,7 @@ export function useCommandNavigation(previous: () => string | undefined) {
 		}
 		const timeout = setTimeout(() => {
 			if (job !== controller) return
+			traces.finish('expired')
 			cancel()
 			problem.value = 'timedOut'
 		}, 32000)
@@ -163,6 +228,11 @@ export function useCommandNavigation(previous: () => string | undefined) {
 			active.check()
 			const receipt = pending
 			intent.clearPreview()
+			if (problem.value) traces.finish(outcome(problem.value))
+			else if (receipt) traces.finish('done')
+			else if (selection.value) traces.finish(choices.value.length ? 'choose' : 'miss', choices.value.length)
+			else traces.finish('done')
+			if (receipt?.draft) return close()
 			if (receipt) {
 				intent.remember(confirmed, receipt.page)
 				selection.value = undefined
@@ -181,6 +251,8 @@ export function useCommandNavigation(previous: () => string | undefined) {
 		} catch (error) {
 			if (job !== controller || !valid()) return
 			const status = (error as {status?: number})?.status
+			traces.finish(status === 429 ? 'busy' : status === 401 || status === 403 ? 'forbidden' :
+				status === 404 ? 'miss' : 'network')
 			problem.value = status === 429 ? 'busy'
 				: status === 403 || status === 404 ? 'noMatch'
 					: phase.value === 'assistant' || phase.value === 'local' ? 'provider'
@@ -192,13 +264,15 @@ export function useCommandNavigation(previous: () => string | undefined) {
 				job = undefined
 				// A missed destination shouldn't require a new mic gesture.
 				// Stop on transport, auth, review, timeout and provider failures.
-				const retry = problem.value && ['unrecognized', 'pick', 'clarify', 'noMatch', 'invalidDate', 'noReference', 'noteEdge', 'edge'].includes(problem.value)
+				const retry = problem.value && ['unrecognized', 'pick', 'clarify', 'restate', 'noMatch', 'invalidDate', 'noReference', 'noteEdge', 'edge'].includes(problem.value)
 				if (session.running.value && (retry || (!problem.value && selection.value && !choices.value.length))) {
 					const message = problem.value ? t('voiceNav.errors.' + problem.value) : t('voiceNav.prompt.' + selection.value?.prompt)
 					session.last.value = {raw: text.value, message, canReturn: false}
 					text.value = ''
 					problem.value = undefined
-					if (!choices.value.length) selection.value = undefined
+					if (!choices.value.length && !selection.value?.narrowProject && !selection.value?.narrowDocument) {
+						selection.value = undefined
+					}
 					session.listenAgain()
 				} else if (problem.value) session.expand()
 			}
@@ -211,7 +285,7 @@ export function useCommandNavigation(previous: () => string | undefined) {
 		const scoped = route.name === 'calendar' || route.name === 'tcy-ai' || route.name === 'projects.history'
 		const id = scoped ? route.query.project : route.params.projectId
 		const project = typeof id === 'string' && /^[1-9]\d*$/u.test(id) ? Number(id) : undefined
-		return navigationLibrary(active.check, project, Number(route.params.spaceId) || undefined)
+		return navigationLibrary(active.check, active.signal, project, Number(route.params.spaceId) || undefined)
 	}
 
 	function arrived(message: string, canReturn = false, page?: Destination) {
@@ -260,6 +334,12 @@ export function useCommandNavigation(previous: () => string | undefined) {
 		}
 	}
 
+	function takeReceipt() {
+		const receipt = pending
+		pending = undefined
+		return receipt
+	}
+
 	async function accept(active: Active, item: Choice) {
 		active.check()
 		if ('column' in item) {
@@ -289,7 +369,22 @@ export function useCommandNavigation(previous: () => string | undefined) {
 				},
 			}, item.page)
 		}
-		if ('route' in item) return go(active, item.route, item.page, item.label)
+		if ('route' in item) {
+			await go(active, item.route, item.page, item.label)
+			if (!item.focus) return
+			const opened = takeReceipt()
+			if (!opened) return
+			const ready = await awaitDestination(item.focus, page, route, active.signal)
+			active.check()
+			if (!ready || !await controlPage(active, item.focus)) {
+				problem.value = item.focus.kind === 'column' ? 'column' : 'noteRequired'
+				return
+			}
+			// A column name can still need clarification after the board
+			// opens. Only announce success when the child is in view.
+			if (pending) pending = {...opened, message: pending.message}
+			return
+		}
 		const result = await resolveTarget(item.target, library(active), item.projectId)
 		await display(active, result)
 	}
@@ -310,9 +405,58 @@ export function useCommandNavigation(previous: () => string | undefined) {
 		await display(active, await resolveTarget(target, library(active)))
 	}
 
-	async function classify(active: Active, method: CommandMethod, input: string, today: string) {
+	async function controlPage(active: Active, command: Command) {
+		const surface = page.value
+		if (command.kind === 'calendarStep' && surface?.kind === 'calendar') {
+			const next = surface.step(command)
+			if (next) await go(active, next, 'calendar')
+			else problem.value = 'invalidDate'
+			return true
+		}
+		if (command.kind === 'noteSection' && surface?.kind === 'notes') {
+			const shown = await surface.section(command.section, active.signal, command.segmentId)
+			active.check()
+			if (shown && page.value === surface) arrived(t('voiceNav.noteSection.' + command.section))
+			else problem.value = command.segmentId ? 'segmentUnavailable' : 'noteRequired'
+			return true
+		}
+		if (command.kind === 'noteIndex' || command.kind === 'notePage' || command.kind === 'noteStep') {
+			const target = await resolveNotePosition(command, surface?.kind === 'notes' ? surface : undefined, active.check)
+			active.check()
+			if (target) await accept(active, target)
+			else problem.value = 'noteEdge'
+			return true
+		}
+		if (command.kind === 'column' && surface?.kind === 'board') {
+			const result = resolveColumn(command, surface.columns(), surface.currentId())
+			if (result.choices.length) await display(active, result)
+			else problem.value = 'move' in command ? 'edge' : 'column'
+			return true
+		}
+		if (command.kind === 'tablePan' && surface?.kind === 'table') {
+			if (surface.pan(command.direction)) arrived(t('voiceNav.scrolled.' + command.direction))
+			else problem.value = 'tableEdge'
+			return true
+		}
+		if (command.kind === 'scroll') {
+			await nextTick()
+			active.check()
+			if (page.value === surface) {
+				arrived(t('voiceNav.scrolled.' + command.direction))
+				const scroller = surface && 'scroller' in surface ? surface.scroller() : undefined
+				const scrollInside = surface?.kind === 'board' || (scroller && scroller.clientHeight > 0 && scroller.scrollHeight > scroller.clientHeight)
+				scrollContent(command.direction, scrollInside ? scroller : undefined)
+			}
+			return true
+		}
+		return false
+	}
+
+	async function classify(active: Active, method: CommandMethod, input: string, today: string, scoped?: Target) {
+		const surface = page.value
 		active.check()
 		phase.value = method
+		const preview = method === 'assistant' && intent.reusesPreview(input)
 		const result = method === 'assistant' ? await intent.classify(input, active.signal)
 			: await interpretCommand(method, input, active.signal)
 		active.check()
@@ -321,17 +465,26 @@ export function useCommandNavigation(previous: () => string | undefined) {
 			return true
 		}
 		const item = result.intent
+		traces.current?.diagnose(result.reason, preview)
+		phase.value = 'matching'
+		if (scoped && (item?.control !== undefined || item?.reference !== undefined)) return false
+		if (item?.control !== undefined) {
+			if (method !== 'assistant' || !surface || surface !== page.value || result.suggest_only) return false
+			const motion = surfaceCommand(item, surface.kind, input)
+			return motion ? controlPage(active, motion) : false
+		}
 		if (item?.reference !== undefined) {
 			if (method !== 'assistant' || !allowAssistant.value || result.suggest_only ||
-				item.subject || item.view || item.period || !isDestination(item.page)) return false
+				item.subject || item.view || item.period || item.note_filter || item.in_project ||
+				item.current_project || item.section || item.column || !isDestination(item.page)) return false
 			await recall(active, item.page, item.reference)
 			return true
 		}
 		const targets = suggestedTargets(result, input, today, method === 'assistant' ? intent.previous.value : [])
+		if (scoped && targets.some(target => !fitsRequest(target, scoped))) return false
 		if (!targets.length || (result.suggest_only && method === 'local' && allowAssistant.value && speech.assistant.value)) {
 			return false
 		}
-		phase.value = 'matching'
 		if (result.suggest_only) {
 			selection.value = {
 				prompt: 'choose',
@@ -347,7 +500,18 @@ export function useCommandNavigation(previous: () => string | undefined) {
 		const timezone = resolveUserTimezone(auth.settings?.timezone)
 		const today = calendarDateAt(new Date(), timezone)
 		const surface = page.value
-		const command = parseCommand(input, today, surface?.kind)
+		const answer = answerSelection(input, selection.value)
+		if (answer?.kind === 'subset' && selection.value) {
+			traces.current?.via('selection')
+			selection.value = {...selection.value, choices: answer.choices}
+			return
+		}
+		const command = answer && answer.kind !== 'subset' ? answer : parseCommand(input, today, surface?.kind)
+		if (surface?.kind === 'calendar' && command.kind === 'open' && command.target.page === 'calendar' &&
+			!command.target.subject && command.target.date && typeof route.query.project === 'string' &&
+			/^[1-9]\d*$/u.test(route.query.project) && !/(?:全部|所有|\ball projects\b)/iu.test(input)) {
+			command.target.current = true
+		}
 		if (command.kind === 'clarify') {
 			// A running mic already displays the choice and a spoken reply
 			// hint. Re-arm it, without turning a typed exchange into recording.
@@ -358,6 +522,7 @@ export function useCommandNavigation(previous: () => string | undefined) {
 		// Once a new command replaces the pending question (even if it
 		// fails), “yes” must never approve an older suggestion.
 		const narrow = selection.value?.narrowProject
+		const document = selection.value?.narrowDocument
 		const named = choices.value.filter(item => item.label && searchKey(input) === searchKey(item.label))
 		confirmed = (command.kind === 'pick' || command.kind === 'confirm') && candidate ? candidate : input
 		if (command.kind !== 'pick' && command.kind !== 'confirm') selection.value = undefined
@@ -375,11 +540,12 @@ export function useCommandNavigation(previous: () => string | undefined) {
 			return
 		}
 		if (command.kind === 'recall') return recall(active, command.page)
-		if (command.kind === 'blocked' || command.kind === 'invalidDate') {
+		if (command.kind === 'blocked' || command.kind === 'invalidDate' || command.kind === 'restate') {
 			problem.value = command.kind
 			return
 		}
 		if (command.kind === 'pick' || command.kind === 'confirm') {
+			traces.current?.via('selection')
 			const picked = command.kind === 'pick'
 				? choices.value[command.index]
 				: choices.value.length === 1 ? choices.value[0] : undefined
@@ -393,67 +559,61 @@ export function useCommandNavigation(previous: () => string | undefined) {
 			problem.value = 'noPrevious'
 			return
 		}
-		if (command.kind === 'calendarStep' && surface?.kind === 'calendar') {
-			const next = surface.step(command)
-			if (next) return go(active, next, 'calendar')
-			problem.value = 'invalidDate'
-			return
+		if (await controlPage(active, command)) return
+		active.check()
+		if (named.length === 1) {
+			traces.current?.via('selection')
+			confirmed = candidate || input
+			return accept(active, named[0])
 		}
-		if (command.kind === 'noteSection' && surface?.kind === 'notes') {
-			const shown = await surface.section(command.section)
-			active.check()
-			if (shown && page.value === surface) arrived(t('voiceNav.noteSection.' + command.section))
-			else problem.value = 'noteRequired'
-			return
-		}
-		if (command.kind === 'noteIndex' || command.kind === 'notePage' || command.kind === 'noteStep') {
-			const target = await resolveNotePosition(command, surface?.kind === 'notes' ? surface : undefined, active.check)
-			active.check()
-			if (target) return accept(active, target)
-			problem.value = 'noteEdge'
-			return
-		}
-		if (command.kind === 'column' && surface?.kind === 'board') {
-			const result = resolveColumn(command, surface.columns(), surface.currentId())
-			if (result.choices.length) return display(active, result)
-			problem.value = 'move' in command ? 'edge' : 'column'
-			return
-		}
-		if (command.kind === 'tablePan' && surface?.kind === 'table') {
-			if (surface.pan(command.direction)) arrived(t('voiceNav.scrolled.' + command.direction))
-			else problem.value = 'tableEdge'
-			return
-		}
-		if (command.kind === 'scroll') {
-			await nextTick()
-			active.check()
-			if (page.value === surface) {
-				arrived(t('voiceNav.scrolled.' + command.direction))
-				const scroller = surface && 'scroller' in surface ? surface.scroller() : undefined
-				const scrollInside = surface?.kind === 'board' || (scroller && scroller.clientHeight > 0 && scroller.scrollHeight > scroller.clientHeight)
-				scrollContent(command.direction, scrollInside ? scroller : undefined)
+		const target = command.kind === 'open' ? command.target : undefined
+		const taskScope = target?.page === 'task' && (target.inProject || target.current) ? target : undefined
+		if (!requestAssistant || document?.projectId || document?.lookup || document?.focus || narrow?.focus ||
+			narrow?.page === 'task') {
+			if (document && (command.kind === 'match' && command.name ||
+				target?.page === document.page && target.subject && !taskScope && !target.focus)) {
+				const name = command.kind === 'match' ? command.name : target?.subject
+				if (name && document.lookup) return display(active, await resolveTarget({
+					page: 'notes',
+					lookup: {...document.lookup, topic: name},
+					focus: document.focus,
+				}, library(active)))
+				if (name) return display(active, await resolveTarget({
+					page: document.page,
+					subject: name,
+					focus: document.focus,
+					...(document.projectId ? {inProject: '#' + document.projectId} : {}),
+				}, library(active)))
 			}
-			return
-		}
-
-		if (named.length === 1) return accept(active, named[0])
-		if (!requestAssistant) {
 			if (narrow && command.kind === 'match' && command.name) {
 				return display(active, await resolveTarget(refineProject(narrow, command.name), library(active)))
 			}
-			if (allowAssistant.value && conversational(input, command)) {
+		}
+		if (command.kind === 'match' || command.kind === 'open') {
+			const shortcut = await aliases.lookup(input)
+			active.check()
+			if (shortcut) {
+				traces.current?.via('shortcut')
+				// Remember only the public page category in remote context.
+				confirmed = shortcut.page
+				return display(active, await resolveTarget(shortcut, library(active)))
+			}
+		}
+		if (!requestAssistant) {
+			if (allowAssistant.value && !taskScope && !target?.lookup && conversational(input, command)) {
 				if (!await classify(active, 'assistant', input, today)) problem.value = 'unrecognized'
 				return
 			}
 			if (command.kind === 'open') {
 				const result = await resolveTarget(command.target, library(active))
 				active.check()
-				if (result.choices.length || !allowAssistant.value || !command.target.subject) return display(active, result)
-				if (await classify(active, 'assistant', input, today)) return
+				if (result.choices.length || !allowAssistant.value || !command.target.subject ||
+					taskScope || target?.focus || result.prompt === 'noAccess') return display(active, result)
+				if (await classify(active, 'assistant', input, today, command.target)) return
 				return display(active, result)
 			}
 			if (command.kind === 'match' && command.name) {
-				const result = await resolveTarget({page: 'project', subject: command.name}, library(active))
+				const result = await resolveUnqualified(command.name, library(active))
 				active.check()
 				if (result.choices.length) return display(active, result)
 			}
@@ -462,8 +622,30 @@ export function useCommandNavigation(previous: () => string | undefined) {
 			if (!allowAssistant.value && speech.local.value && await classify(active, 'local', input, today)) return
 		}
 		if ((requestAssistant || allowAssistant.value) &&
-			await classify(active, 'assistant', input, today)) return
+			await classify(active, 'assistant', input, today, target)) return
 		problem.value = 'unrecognized'
+	}
+
+	// Explicit click only. Use the same one-use, in-memory transfer as
+	// transcripts. Do not send anything to a model or change the chat profile.
+	function openDraft(withLink = false) {
+		if (!valid() || !draftAvailable.value || withLink && !draftLink.value) return
+		const link = withLink ? draftLink.value : undefined
+		const words = text.value.trim() + (link ? '\n\n[' + link.label + '](' + link.path + ')' : '')
+		interrupt()
+		void execute(async active => {
+			const id = stageAronaDraftHandoff(words)
+			const query = route.name === 'tcy-ai'
+				? {chat: route.query.chat, project: route.query.project}
+				: {}
+			try {
+				await go(active, {name: 'tcy-ai', query: {...query, notesDraft: id}}, 'arona')
+				active.check()
+				if (pending) pending.draft = true
+			} finally {
+				if (!pending?.draft) takeAronaDraftHandoff(id)
+			}
+		})
 	}
 
 	function submit(requestAssistant = false, followUp = false) {
@@ -482,7 +664,7 @@ export function useCommandNavigation(previous: () => string | undefined) {
 	function choose(choice: Choice) {
 		if (phase.value || !choices.value.includes(choice)) return
 		confirmed = candidate || text.value
-		void execute(active => accept(active, choice))
+		void execute(active => accept(active, choice), true)
 	}
 
 	watch([speech.mode, speech.source, speech.siteEngine, speech.pause, speech.reviewFirst, speech.speechID,
@@ -490,6 +672,7 @@ export function useCommandNavigation(previous: () => string | undefined) {
 		if (job || session.running.value || speech.stage.value) cancel()
 	}, {flush: 'sync'})
 	watch(expandRequested, cancel, {flush: 'sync'})
+	watch(session.running, active => { if (!active) dropFragment() }, {flush: 'sync'})
 	watch(panelOpen, open => {
 		if (!open) cancel()
 	}, {flush: 'sync'})
@@ -497,6 +680,8 @@ export function useCommandNavigation(previous: () => string | undefined) {
 
 	return {
 		page,
+		traceBuffer: traces.buffer,
+		aliases,
 		session,
 		anticipating: intent.anticipating,
 		tentativePage: intent.tentativePage,
@@ -508,6 +693,9 @@ export function useCommandNavigation(previous: () => string | undefined) {
 		selection,
 		reviewing,
 		text,
+		draftAvailable,
+		draftLink,
+		openDraft,
 		allowAssistant,
 		submit,
 		choose,

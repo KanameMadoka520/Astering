@@ -6,7 +6,7 @@ import {updateUserSettings} from '../../support/updateUserSettings'
 
 const input = '[data-navigation-input]'
 const record = '[data-navigation-record]'
-const settings = '[data-navigation-options] summary'
+const settings = '[data-navigation-options] > summary'
 const panel = '[data-navigation-panel]'
 const receipt = '[data-navigation-receipt]'
 
@@ -136,6 +136,7 @@ test('an independent model handles references only, forgets history and refuses 
 		text: 'Where did I put that thing?',
 		profile_id: 'fast',
 		connection_id: 'speed',
+		surface: 'notes',
 		recent: [
 			{text: 'Open drive', page: 'drive'},
 			{text: 'Open notes', page: 'notes'},
@@ -154,6 +155,7 @@ test('an independent model handles references only, forgets history and refuses 
 		text: 'Where did I put that thing?',
 		profile_id: 'fast',
 		connection_id: 'speed',
+		surface: 'calendar',
 	})
 	await page.keyboard.press('Escape')
 	profiles[1].connection_id = 'replacement'
@@ -805,4 +807,70 @@ test('dismissing a voice review keeps the mic closed and the current page unchan
 	await expect(page).toHaveURL(url => url.pathname === '/')
 	await released(page)
 	expect(stream.engines).toHaveLength(1)
+})
+
+test('an unfinished command continues after a second ASR segment with no premature model call', async ({
+	authenticatedPage: page,
+}) => {
+	test.setTimeout(45000)
+	await fixture(page)
+	const sent: string[] = []
+	await page.route('**/api/v2/ai/navigation/intent', async route => {
+		sent.push(route.request().method())
+		await route.fulfill({json: {intent: {page: 'unknown'}}})
+	})
+	const stream = await controlMic(page, ['帮我打开。', '我的网盘', '打开', '停止录音'], 16000, '打开', true)
+	await page.goto('/')
+	await open(page)
+	await page.locator('[data-navigation-mode="continuous"]').click()
+	await page.locator(settings).click()
+	await page.locator('[data-navigation-assistant]').check()
+	await page.locator('[data-navigation-done]').click()
+	await page.locator(record).click()
+	await expect(page.locator(receipt)).toContainText('Go ahead')
+	await expect(page).toHaveURL(url => url.pathname === '/')
+	await speakAgain(page)
+	await expect(page).toHaveURL(url => url.pathname === '/drive')
+	await expect(page.locator(receipt)).toContainText('帮我打开我的网盘')
+	await speakAgain(page)
+	await expect(page.locator(receipt)).toContainText('Go ahead')
+	await speakAgain(page)
+	await expect(page.locator(panel)).toHaveCount(0)
+	await released(page)
+	expect(sent).toHaveLength(0)
+	expect(stream.methods.filter(method => method === 'control')).toHaveLength(1)
+})
+
+test('a questionable lead-in cannot open a page or run a prediction before review', async ({
+	authenticatedPage: page, apiContext, userToken,
+}) => {
+	await updateUserSettings(apiContext, userToken, {language: 'zh-CN'})
+	await page.setViewportSize({width: 390, height: 760})
+	await fixture(page)
+	const calls: string[] = []
+	await page.route('**/api/v2/ai/navigation/intent', route => {
+		calls.push(route.request().url())
+		return route.fulfill({json: {intent: {page: 'calendar'}}})
+	})
+	const words = '得打开我上次看过的日历'
+	await controlMic(page, [words, '停止录音'], 16000, words)
+	await page.goto('/')
+	await open(page)
+	await page.locator('[data-navigation-mode="continuous"]').click()
+	await page.locator(settings).click()
+	await expect(page.locator('[data-navigation-review]')).not.toBeChecked()
+	await page.locator('[data-navigation-assistant]').check()
+	await page.locator('[data-navigation-profile]').selectOption('fast')
+	await page.locator('[data-navigation-done]').click()
+	await page.locator(record).click()
+	await expect(page.locator(input)).toHaveValue(words)
+	await released(page)
+	await expect(page).toHaveURL(url => url.pathname === '/')
+	expect(calls).toEqual([])
+	await page.locator(input).fill('打开笔记')
+	await page.locator('[data-navigation-submit]').click()
+	await expect(page).toHaveURL(url => url.pathname === '/notes')
+	await expect(page.locator(panel)).toHaveCount(0)
+	await released(page)
+	expect(calls).toEqual([])
 })

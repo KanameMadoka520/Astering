@@ -97,6 +97,7 @@
     "nanoid": "6.0.1",
     "pdfmake": "0.3.13",
     "pinia": "4.0.3",
+    "pinyin-pro": "3.29.5",
     "register-service-worker": "1.7.2",
     "sortablejs": "1.15.7",
     "ufo": "1.6.4",

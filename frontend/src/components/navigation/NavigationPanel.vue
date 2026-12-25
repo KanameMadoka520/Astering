@@ -12,11 +12,14 @@ import {useVisualViewport} from '@/composables/useVisualViewport'
 import VoiceWave from '@/components/voice/VoiceWave.vue'
 import NavigationMark from './NavigationMark.vue'
 import ControlSettings from './ControlSettings.vue'
+import VoiceDiagnostics from './VoiceDiagnostics.vue'
 
 const props = defineProps<{previous?: string}>()
 const {t} = useI18n({useScope: 'global'})
 const {
 	page,
+	aliases,
+	traceBuffer,
 	speech,
 	session,
 	condensed,
@@ -24,6 +27,9 @@ const {
 	tentativePage,
 	phase,
 	problem,
+	draftAvailable,
+	draftLink,
+	openDraft,
 	choices,
 	selection,
 	reviewing,
@@ -120,6 +126,9 @@ const note = computed(() => {
 })
 const promptHint = computed(() => {
 	if (reviewing.value) return t('voiceNav.reviewHint')
+	if (selection.value?.narrowDocument && !choices.value.length && !issue.value) {
+		return t(selection.value.narrowDocument.projectId ? 'voiceNav.narrowInProject' : 'voiceNav.narrowDocument')
+	}
 	if (issue.value || (condensed.value && !choices.value.length)) return ''
 	if (!step.value && choices.value.length && enabled.value) {
 		return t(choices.value.length === 1 ? 'voiceNav.narrowOne' : 'voiceNav.narrow')
@@ -127,6 +136,8 @@ const promptHint = computed(() => {
 	return note.value
 })
 const suggestAssistant = computed(() => assistant.value && text.value.trim() && !step.value && issue.value !== 'clarify' && issue.value !== 'pick' &&
+	!selection.value?.narrowDocument?.projectId && !selection.value?.narrowDocument?.lookup &&
+	!selection.value?.narrowDocument?.focus && !selection.value?.narrowProject?.focus && selection.value?.narrowProject?.page !== 'task' &&
 	(issue.value === 'unrecognized' || issue.value === 'provider' || prompt.value === 'noMatch' || prompt.value === 'choose'))
 const projectExample = computed(() => {
 	const projects = queryClient.getQueryData(projectsQuery().queryKey)?.projects
@@ -159,6 +170,12 @@ const examples = computed(() => [
 		{icon: 'bolt', label: t('voiceNav.exampleAutomations')},
 		{icon: 'microphone', label: t('voiceNav.exampleSpeech')},
 		{icon: 'hard-drive', label: t('voiceNav.exampleStorage')},
+	],
+	[
+		{icon: 'book-open', label: t('voiceNav.exampleYesterday')},
+		{icon: 'microphone', label: t('voiceNav.exampleRecordings')},
+		{icon: 'star', label: t('voiceNav.examplePinned')},
+		{icon: 'table', label: t('voiceNav.exampleSharing')},
 	],
 ] as const)
 
@@ -433,7 +450,28 @@ onMounted(() => {
 			role="alert"
 			class="nav-problem"
 		>
-			{{ t('voiceNav.errors.' + issue) }}
+			{{ t(draftAvailable ? 'voiceNav.needsChat' : 'voiceNav.errors.' + issue) }}
+		</div>
+		<div
+			v-if="draftAvailable"
+			class="nav-consult nav-drafts"
+		>
+			<BaseButton
+				v-if="draftLink"
+				data-navigation-draft-link
+				@click="openDraft(true)"
+			>
+				<Icon icon="link" />
+				<span>{{ t('voiceNav.takeDraftLink', {source: draftLink.label}) }}</span>
+			</BaseButton>
+			<BaseButton
+				data-navigation-draft
+				@click="openDraft()"
+			>
+				<Icon icon="pen" />
+				<span>{{ t(draftLink ? 'voiceNav.takeDraftText' : 'voiceNav.takeDraft') }}</span>
+			</BaseButton>
+			<small>{{ t('voiceNav.draftHint') }}</small>
 		</div>
 
 		<div
@@ -475,7 +513,7 @@ onMounted(() => {
 		</div>
 
 		<div
-			v-if="!prompt && !condensed && !showSettings"
+			v-if="!prompt && !condensed && !showSettings && !draftAvailable"
 			:inert="Boolean(step)"
 			class="nav-examples"
 		>
@@ -513,8 +551,11 @@ onMounted(() => {
 		<ControlSettings
 			v-if="!condensed"
 			:speech="speech"
+			:aliases="aliases"
 			:issue="issue"
-		/>
+		>
+			<VoiceDiagnostics :buffer="traceBuffer" />
+		</ControlSettings>
 	</div>
 </template>
 
@@ -1105,6 +1146,38 @@ onMounted(() => {
 	text-align: center;
 	font-size: var(--text-md);
 	color: var(--text-secondary);
+}
+
+.nav-drafts {
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--space-2);
+	margin-block-start: var(--space-3);
+	text-align: start;
+
+	button {
+		display: grid;
+		grid-template-columns: 1.125rem minmax(0, 1fr);
+		text-align: start;
+		min-block-size: max(46px, 2.875rem);
+		padding: var(--space-2) var(--space-3);
+		border: 1px solid var(--border-subtle);
+		border-radius: var(--radius-lg);
+		line-height: 1.4;
+		overflow-wrap: anywhere;
+		transition: background-color var(--motion-fast);
+
+		svg {
+			justify-self: center;
+		}
+
+		&:hover, &:focus-visible {
+			background: var(--surface-selected);
+		}
+	}
+
+	small {
+		line-height: 1.5;
+	}
 }
 
 @media (width <= 380px) {

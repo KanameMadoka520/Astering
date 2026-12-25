@@ -2,7 +2,8 @@ import type {RouteLocationRaw} from 'vue-router'
 
 import type {NavigationResult} from '@/client/queries/navigation'
 import {calendarSelection, periodDate} from './dates'
-import type {Destination, Target} from './parse'
+import {noteLookup} from './noteLookup'
+import type {Destination, DestinationFocus, Target} from './parse'
 
 // This is the entire address space a speech command or model can reach.
 // Query text, paths, URLs and IDs from a model never enter the router.
@@ -20,6 +21,8 @@ const simple = {
 	projects: {name: 'projects.index'},
 	notes: {name: 'notes'},
 	drive: {name: 'drive'},
+	driveTrash: {name: 'drive', query: {show: 'trash'}},
+	drivePinned: {name: 'drive', query: {show: 'pinned'}},
 	arona: {name: 'tcy-ai'},
 	aronaPreferences: {
 		name: 'tcy-ai',
@@ -63,6 +66,8 @@ const dynamic: Record<Exclude<Destination, keyof typeof simple | keyof typeof se
 	compass: true,
 	project: true,
 	versions: true,
+	projectSharing: true,
+	projectBackground: true,
 	task: true,
 	note: true,
 }
@@ -116,18 +121,71 @@ function calendarTarget(text: string, today: string, intent: NonNullable<Navigat
 	}
 }
 
+// Keep ASCII words and numbers whole, including when ASR inserts spaces
+// inside a name. Matches the server's checks before we resolve a resource.
+function matchesSpokenPhrase(turn: string, key: string) {
+	const text = turn.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ')
+	const word = (ch: string) => /[a-z0-9]/u.test(ch)
+	for (let start = text.indexOf(key[0]); start !== -1; start = text.indexOf(key[0], start + 1)) {
+		if (start > 0 && word(key[0]) && word(text[start - 1])) continue
+		let matched = 0
+		let end = start
+		for (; matched < key.length && end < text.length; end++) {
+			if (text[end] === key[matched]) matched++
+			else if (text[end] !== ' ') break
+		}
+		if (matched === key.length && (end === text.length || !word(key[matched - 1]) || !word(text[end]))) return true
+	}
+	return false
+}
+
+// Compare within one utterance at a time, accounting for ASR spacing,
+// without treating fragments from different commands as a spoken resource.
+export function groundedName(name: string, turns: string[]) {
+	if (typeof name !== 'string' || name.length > 240) return false
+	const compact = (value: string) => value.normalize('NFKC').toLowerCase().replace(/\s+/gu, '')
+	const key = compact(name)
+	return key.length > 0 && !/[\p{Cc}<>\\/]/u.test(name.normalize('NFKC')) &&
+		turns.some(command => command.split('\n').some(turn => matchesSpokenPhrase(turn, key)))
+}
+
 export function suggestedTargets(result: NavigationResult, text: string, today: string, previous: string[] = []): Target[] {
 	const {intent, alternative} = result
-	if (!intent || intent.reference !== undefined || !isDestination(intent.page)) return []
-	const {page, subject} = intent
-	if (subject && (typeof subject !== 'string' || subject.length > 240 ||
-		/[\p{Cc}<>\\/]/u.test(subject) ||
-		![text, ...previous].some(command => command.toLowerCase().includes(subject.toLowerCase())))) return []
+	if (!intent || intent.reference !== undefined || intent.control !== undefined || !isDestination(intent.page)) return []
+	const {page, subject, in_project: inProject, current_project: current, column, section} = intent
+	const turns = [text, ...previous]
+	const filtered = page === 'notes' && (intent.period || intent.note_filter)
+	let focus: DestinationFocus | undefined
+	if (column !== undefined) {
+		if (!subject || page !== 'board' || !groundedName(column, [text])) return []
+		focus = {kind: 'column', name: column}
+	}
+	if (section !== undefined) {
+		if ((!filtered && page !== 'note') || !['transcript', 'article', 'preview'].includes(section)) return []
+		focus = {kind: 'noteSection', section}
+	}
+	if (subject !== undefined && ((!filtered && simpleRoute(page)) || !groundedName(subject, turns))) return []
+	if ((page === 'note' || page === 'task') && !subject) return []
+	if (current !== undefined && typeof current !== 'boolean') return []
+	if (inProject !== undefined && (!groundedName(inProject, turns) || current)) return []
+	if ((inProject || current) && page !== 'task') return []
+	if (filtered && !intent.view) {
+		const lookup = noteLookup(text, today, intent)
+		return lookup ? [{page, lookup, ...(focus ? {focus} : {})}] : []
+	}
+	if (intent.note_filter !== undefined) return []
 	if (page !== 'calendar' && (intent.period || intent.view)) return []
 	const dates = page === 'calendar' ? calendarTarget(text, today, intent) : {}
 	if (!dates) return []
-	const matches: Target[] = [{page, ...dates, ...(subject ? {subject} : {})}]
-	if (result.suggest_only && isDestination(alternative) && alternative !== page) {
+	const matches: Target[] = [{
+		page,
+		...dates,
+		...(subject ? {subject} : {}),
+		...(inProject ? {inProject} : {}),
+		...(current ? {current} : {}),
+		...(focus ? {focus} : {}),
+	}]
+	if (result.suggest_only && !inProject && !current && isDestination(alternative) && alternative !== page) {
 		matches.push({page: alternative})
 	}
 	return matches

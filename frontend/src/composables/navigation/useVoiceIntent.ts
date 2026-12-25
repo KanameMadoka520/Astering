@@ -3,7 +3,7 @@ import {useRoute} from 'vue-router'
 import {interpretCommand, type NavigationResult} from '@/client/queries/navigation'
 import {isEmptyTranscript} from '@/helpers/navigation/utterance'
 import {phraseShape} from '@/helpers/navigation/turnTiming'
-import {correctedCommand, parseCommand, type Command, type Destination} from '@/helpers/navigation/parse'
+import {correctedCommand, parseCommand, unclearOpening, type Command, type Destination} from '@/helpers/navigation/parse'
 import {recallTarget, voiceLocation, type VoiceLocation} from '@/helpers/navigation/recall'
 import type {useCommandInput} from './useCommandInput'
 import type {useNavigationPage} from './page'
@@ -19,6 +19,8 @@ type Preview = {
 // need a model. Prefer the selected profile when the request is conversational.
 export function conversational(input: string, command: Command) {
 	if (command.kind !== 'match' && command.kind !== 'open') return false
+	if (command.kind === 'open' && (command.target.current || command.target.inProject ||
+		command.target.lookup || command.target.focus)) return false
 	return /刚才|上次|我记得|好像|上面那个|(?:那|这)(?:个|一篇|篇|里面|份|一份|件事)|还是那个|刚刚|帮我找|有没有|可能是|相关的|我之前|上一个项目|之前说|关于|名字里|讲的是|\b(?:that|those|previously|mentioned|related|earlier|again|about|we discussed|same project|where did|take me back to)\b/iu.test(input)
 }
 
@@ -84,6 +86,7 @@ export function useVoiceIntent(
 		const recent = speech.allowAssistant.value ? history.value.map(({text, page}) => ({text, page})) : []
 		return interpretCommand('assistant', input, signal, {
 			...binding,
+			...(page.value ? {surface: page.value.kind} : {}),
 			...(recent.length ? {recent} : {}),
 		})
 	}
@@ -96,7 +99,7 @@ export function useVoiceIntent(
 		if (attempted || speech.stage.value !== 'listening' || !speech.spoken.value || !speech.threshold.value ||
 			!speech.allowAssistant.value || !speech.assistant.value || !speech.hasOptions.value ||
 			speech.staleProfile.value || !canPreview() || input.length < 5 || isEmptyTranscript(input) ||
-			phraseShape(speech.partial.value) === 'unfinished') return
+			unclearOpening(input) || phraseShape(speech.partial.value) === 'unfinished') return
 		const command = parseCommand(input, today(), page.value?.kind)
 		if (!conversational(input, command) && !(command.kind === 'match' && input.length >= 12)) return
 		attempted = true
@@ -150,6 +153,7 @@ export function useVoiceIntent(
 	onScopeDispose(clearHistory)
 	return {
 		anticipating,
+		reusesPreview: (input: string) => preview?.input === normalized(input),
 		tentativePage,
 		previous,
 		remember,

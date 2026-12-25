@@ -152,7 +152,7 @@ for (const width of [320, 768, 1280]) {
 		const mic = page.locator('[data-navigation-trigger="header"]')
 		await mic.click()
 		await expect(page.locator('[data-navigation-input]')).toBeVisible()
-		await page.locator('[data-navigation-options] summary').click()
+		await page.locator('[data-navigation-options] > summary').click()
 		await page.locator('[data-navigation-done]').click()
 		expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 		await page.keyboard.press('Escape')

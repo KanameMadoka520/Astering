@@ -1,7 +1,7 @@
 import {describe, expect, it, vi} from 'vitest'
 
-import {suggestedTargets, isDestination} from './destinations'
-import {refineProject, resolveColumn, resolveTarget, type Library, type NavigationProject} from './resolve'
+import {suggestedTargets, isDestination, groundedName} from './destinations'
+import {refineProject, resolveColumn, resolveTarget, resolveUnqualified, type Library, type NavigationProject} from './resolve'
 
 const today = '2026-12-20'
 const project = (id: number, title: string): NavigationProject => ({
@@ -25,6 +25,18 @@ function library(projects: NavigationProject[] = []): Library {
 }
 
 describe('resolve a command using only the signed-in person’s library', () => {
+	it('asks about similar project and note titles heard in microphone replays, even with one hit', async () => {
+		const data = library([project(3, '校园建设')])
+		const campus = await resolveTarget({page: 'project', subject: '小源建设'}, data)
+		expect(campus.prompt).toBe('project')
+		expect(campus.choices).toMatchObject([{projectId: 3}])
+
+		data.recentDocuments = vi.fn(async () => [{id: 7, title: '教学计划'}])
+		const article = await resolveTarget({page: 'note', subject: '教教学计划'}, data)
+		expect(article.prompt).toBe('choose')
+		expect(article.choices).toMatchObject([{route: {params: {noteId: 7}}}])
+	})
+
 	it('uses column order, never guesses an adjacent column at a boundary and asks about duplicate names', () => {
 		const columns = [{id: 6, title: 'Review'}, {id: 2, title: 'Review'}, {id: 1, title: 'Finished'}]
 		const choose = resolveColumn({kind: 'column', name: 'Review'}, columns)
@@ -209,6 +221,12 @@ describe('interpretation is data, never a URL', () => {
 	)
 
 	it('only accepts verbatim names and validated calendar values', () => {
+		expect(groundedName('Handout 12', ['Hand Out １２, today'])).toBe(true)
+		expect(groundedName('class', ['Classroom or Class'])).toBe(true)
+		expect(groundedName('Lab 12', ['Lab 123'])).toBe(false)
+		expect(groundedName('23', ['Lab 123'])).toBe(false)
+		expect(groundedName('Room', ['Classroom'])).toBe(false)
+		expect(groundedName('North Harbor', ['North\nHarbor'])).toBe(false)
 		expect(suggestedTargets({intent: {page: 'board', subject: 'Secret'}}, 'Research', today)).toEqual([])
 		expect(suggestedTargets({intent: {page: 'board', period: 'today'}}, 'Research', today)).toEqual([])
 		expect(suggestedTargets({intent: {page: 'calendar', period: '__proto__' as 'today'}}, 'a day', today)).toEqual([])
@@ -225,5 +243,83 @@ describe('interpretation is data, never a URL', () => {
 		const request = {intent: {page: 'notes' as const}, suggest_only: true, alternative: 'drive'}
 		expect(suggestedTargets(request, 'a page', today)).toEqual([{page: 'notes'}, {page: 'drive'}])
 		expect(suggestedTargets({...request, alternative: 'constructor'}, 'a page', today)).toEqual([{page: 'notes'}])
+	})
+})
+
+describe('recognition recovery', () => {
+	it('only suggests a similar-sounding page for unqualified names after checking accessible projects', async () => {
+		const exact = await resolveUnqualified('王盘', library([project(3, '王盘')]))
+		expect(exact.prompt).toBeUndefined()
+		expect(exact.choices).toMatchObject([{page: 'project'}])
+		const guess = await resolveUnqualified('王盘', library())
+		expect(guess.prompt).toBe('choose')
+		expect(guess.choices).toEqual([{page: 'drive', target: {page: 'drive'}}])
+		expect((await resolveUnqualified('比记', library())).choices).toMatchObject([{page: 'notes'}])
+		expect((await resolveUnqualified('日历3', library())).choices).toEqual([])
+		expect((await resolveTarget({page: 'project', subject: '王盘'}, library())).choices).toEqual([])
+	})
+
+	it('offers Mandarin homophones as choices and never guesses a numbered class', async () => {
+		const data = library([project(4, '星海'), project(5, '心海'), project(9, '星海二班')])
+		const found = await resolveTarget({page: 'board', subject: '星骸'}, data)
+		expect(found.prompt).toBe('project')
+		expect(found.choices).toMatchObject([{projectId: 4, label: '星海'}])
+		const sameSounds = await resolveTarget({page: 'project', subject: '星孩'}, data)
+		expect(sameSounds.prompt).toBe('project')
+		expect(sameSounds.choices).toHaveLength(1)
+		expect((await resolveTarget({page: 'project', subject: '星骸三班'}, data)).choices).toEqual([])
+	})
+	it('keeps task and project names separate even if the spoken words contain spaces', () => {
+		const input = 'Show Hand Out in the North Harbor project'
+		const intent = {page: 'task' as const, subject: 'Handout', in_project: 'North Harbor'}
+		expect(suggestedTargets({intent, suggest_only: false}, input, today)).toMatchObject([
+			{page: 'task', inProject: 'North Harbor', subject: 'Handout'},
+		])
+		expect(suggestedTargets({intent: {...intent, in_project: 'Unsaid'}, suggest_only: false}, input, today)).toEqual([])
+		expect(suggestedTargets({intent: {...intent, current_project: true}, suggest_only: false}, input, today)).toEqual([])
+	})
+})
+
+
+describe('child locations from the assistant stay attached to their resource', () => {
+	it('carries a child through choices and rejects ungrounded or cross-surface actions', async () => {
+		const text = 'Review lane in North Harbor'
+		const intent = {page: 'board', subject: 'North Harbor', column: 'Review'} as const
+		const targets = suggestedTargets({intent}, text, today)
+		expect(targets).toEqual([{
+			page: 'board',
+			subject: 'North Harbor',
+			focus: {kind: 'column', name: 'Review'},
+		}])
+		const found = await resolveTarget(targets[0], library([project(6, 'North Harbor')]))
+		expect(found.choices[0].focus).toEqual(targets[0].focus)
+		expect(suggestedTargets({intent: {...intent, column: 'not-spoken'}}, text, today)).toEqual([])
+		expect(suggestedTargets({intent: {...intent, section: 'preview'}}, text, today)).toEqual([])
+		expect(suggestedTargets({intent: {page: 'notes', section: 'preview'}}, text, today)).toEqual([])
+		expect(suggestedTargets({intent: {page: 'note', subject: 'Review', section: 'preview'}}, text, today))
+			.toEqual([{page: 'note', subject: 'Review', focus: {kind: 'noteSection', section: 'preview'}}])
+	})
+})
+
+
+describe('speech recognition repairs never skip review', () => {
+	it('only offers a whole title after a stutter and prefers genuine repeats', async () => {
+		const phrase = {page: 'board', subject: '研究研究计划'} as const
+		const base = project(3, '研究计划')
+		const result = await resolveTarget(phrase, library([base]))
+		expect(result.prompt).toBe('project')
+		expect(result.choices).toMatchObject([{projectId: 3}])
+		const repeated = await resolveTarget(phrase, library([base, project(4, '研究研究计划')]))
+		expect(repeated.prompt).toBeUndefined()
+		expect(repeated.choices).toMatchObject([{route: {params: {projectId: 4}}}])
+		for (const [source, heard] of [
+			['实验室三班', '实验室三三班'], ['研究计划9', '研究研究计划9'],
+			['研究计划', '研究其他计划'], ['班会', '班会班会'],
+		]) {
+			expect((await resolveTarget({page: 'project', subject: heard}, library([project(5, source)]))).choices).toHaveLength(0)
+		}
+		expect(resolveColumn({kind: 'column', name: '课堂课堂准备'}, [{id: 7, title: '课堂准备'}])).toMatchObject({
+			prompt: 'choose', choices: [{column: 7}],
+		})
 	})
 })

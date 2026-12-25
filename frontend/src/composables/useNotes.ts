@@ -32,6 +32,7 @@ export function useNote(id: MaybeRefOrGetter<number>) {
 }
 
 export function useNoteSegments(id: MaybeRefOrGetter<number>, afterId: MaybeRefOrGetter<number>) {
+	const client = useQueryClient()
 	const query = useQuery(computed(() => ({
 		...noteSegmentsQuery(toValue(id), toValue(afterId)),
 		enabled: toValue(id) > 0,
@@ -39,6 +40,13 @@ export function useNoteSegments(id: MaybeRefOrGetter<number>, afterId: MaybeRefO
 	return {
 		...query,
 		segments: computed(() => notesAccessDenied(query.error.value) ? [] : query.data.value?.items ?? []),
+		async startsAt(segmentId: number) {
+			if (!Number.isSafeInteger(segmentId) || segmentId <= 0 || !toValue(id)) return false
+			// A cursor is exclusive. Never assume that the preceding integer
+			// exists, much less that it belongs to this note.
+			const data = await client.fetchQuery({...noteSegmentsQuery(toValue(id), segmentId - 1), staleTime: 0})
+			return data.items[0]?.id === segmentId && data.items[0].note_id === toValue(id)
+		},
 	}
 }
 

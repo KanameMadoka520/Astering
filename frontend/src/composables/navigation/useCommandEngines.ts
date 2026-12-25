@@ -101,6 +101,7 @@ export function useCommandEngines() {
 		showSettings,
 		local,
 		alternate,
+		hasAliases: computed(() => capabilities.data.value?.has_aliases === true),
 		assistant,
 		personal,
 		supported,

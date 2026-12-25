@@ -3,7 +3,7 @@ import {fileURLToPath} from 'node:url'
 import {describe, expect, it} from 'vitest'
 
 import {calendarSelection, periodDate, spokenNumber} from './dates'
-import {parseCommand, searchKey, type Target} from './parse'
+import {parseCommand, searchKey, unclearOpening, type Target} from './parse'
 
 const today = '2026-12-20'
 
@@ -157,7 +157,7 @@ describe('voice and typed navigation', () => {
 		['看一下我的自动化。', {page: 'automations'}],
 		['那我打开阿罗纳。', {page: 'arona'}],
 		['打开实验室的干特土。', {page: 'gantt', subject: '实验室'}],
-		['打开我昨天写的笔记。', {page: 'notes'}],
+		['打开我昨天写的笔记。', {page: 'notes', lookup: {filter: 'activity', date: '2026-12-19', unit: 'day'}}],
 		['打开项目列表。', {page: 'projects'}],
 		['这周我有哪些事情', {page: 'calendar', date: today, view: 'week'}],
 		['看我有哪些任务逾期了', {page: 'overdue'}],
@@ -337,4 +337,194 @@ describe('calendar navigation in the account calendar', () => {
 	it.each(['2026-02-29', '下个月三十二号', '二月三十号', '11月31号', '0000-11-10', '明天25:00', '后天九点八十分', '13 PM'])('does not silently normalize %s', date => {
 		expect(parseCommand('打开日历 ' + date, today).kind).toBe('invalidDate')
 	})
+})
+
+describe('spoken requests with an explicit destination', () => {
+	it.each([
+		['阿罗娜，帮我看一下研究计划这个项目谁能访问', {page: 'projectSharing', subject: '研究计划'}],
+		['这个项目的共享设置在哪儿', {page: 'projectSharing', current: true}],
+		['海港项目的背景图设置', {page: 'projectBackground', subject: '海港'}],
+		['show sharing settings for project Science', {page: 'projectSharing', subject: 'Science'}],
+		['open the background settings for project Sample', {page: 'projectBackground', subject: 'Sample'}],
+		['打开网盘的回收站', {page: 'driveTrash'}],
+		['我之前置顶的文件在哪', {page: 'drivePinned'}],
+		['show pinned files in my drive', {page: 'drivePinned'}],
+		['帮我到项目研究计划里面找一下任务整理数据', {page: 'task', subject: '整理数据', inProject: '研究计划'}],
+		['能不能帮我把星海项目的看板调出来', {page: 'board', subject: '星海'}],
+		['给我切到星海项目下面的任务列表', {page: 'list', subject: '星海'}],
+		['我想看一下那个叫做海港的项目', {page: 'project', subject: '海港'}],
+		['阿罗娜可以帮忙看看明天下午三点有空吗', {page: 'calendar', date: '2026-12-21', at: '15:00'}],
+		['Go to the kanban view of the Science project please', {page: 'board', subject: 'Science'}],
+		['嗯，我想，那个，打开我的网盘吧', {page: 'drive'}],
+	] as const)('resolves %s without a paid request', (input, target) => {
+		expect(parseCommand(input, today)).toMatchObject({kind: 'open', target})
+	})
+
+	it.each([
+		'请把研究计划项目共享给同事', '给海港项目换个背景图', '不要开日历', '帮我把笔记发出去',
+		'关闭共享', '不要跳到笔记然后去看板', '打开任务然后修改日期', 'share my project with Sam',
+		'turn off sharing', 'replace the project background', 'send that to my team',
+		'不要打开项目，不对，去网盘', '打开网站https://example.org/', 'pin the files in drive',
+	])('does not navigate on a write or secret: %s', words => {
+		expect(parseCommand(words, today)).toEqual({kind: 'blocked'})
+	})
+})
+
+
+describe('corrections and follow-ups in natural speech', () => {
+	it.each([
+		['不是第一个，是第二个', 1], ['我说的是第三个', 2], ['不选第二条，选第一条', 0],
+		['not the first one, the second one', 1], ['I meant the third one', 2],
+	] as const)('uses the final, unambiguous answer in %s', (words, index) => {
+		expect(parseCommand(words, '2026-03-05')).toEqual({kind: 'pick', index})
+	})
+	it.each(['不是第一个，是第二个吗？', '不是第二个', '打开任务第二个然后删除', '不是第一个，是第二个或者第三个'])(
+		'does not treat %s as approval', input => {
+			expect(parseCommand(input, '2026-03-05').kind).not.toBe('pick')
+		},
+	)
+	it.each([
+		['那后天呢', '2026-03-07'],
+		['明天呢', '2026-03-06'],
+		['and tomorrow?', '2026-03-06'],
+		['how about yesterday?', '2026-03-04'],
+	])('keeps the active calendar context in %s', (words, date) => {
+		expect(parseCommand(words, '2026-03-05', 'calendar')).toMatchObject({kind: 'open', target: {page: 'calendar', date}})
+	})
+})
+
+describe('open a single resource at its requested section', () => {
+	it.each([
+		['帮我打开星海项目看板的进行中那一列', '星海', {kind: 'column', name: '进行中'}],
+		['星海的看板里第三列', '星海', {kind: 'column', index: 2}],
+		['星海项目的看板最后一列', '星海', {kind: 'column', move: 'last'}],
+		['Open the Science board at the Review column', 'Science', {kind: 'column', name: 'Review'}],
+	])('retains the project and column in %s even on a different board', (words, subject, focus) => {
+		for (const surface of ['board', undefined] as const) {
+			expect(parseCommand(words, today, surface)).toEqual({kind: 'open', target: {page: 'board', subject, focus}})
+		}
+	})
+
+	it.each([
+		['打开笔记《高数复习》的原始转录', '高数复习', 'transcript'],
+		['我想看高数复习这篇笔记的正文', '高数复习', 'article'],
+		['打开笔记里的高数复习的预览', '高数复习', 'preview'],
+		['Show the transcript of the note named Field Work', 'Field Work', 'transcript'],
+	])('retains the note and requested section in %s', (words, subject, section) => {
+		expect(parseCommand(words, today, 'notes')).toEqual({
+			kind: 'open', target: {page: 'note', subject, focus: {kind: 'noteSection', section}},
+		})
+	})
+
+	it('retains dates and uses recorded time only when requested', () => {
+		const focus = {kind: 'noteSection', section: 'transcript'}
+		expect(parseCommand('今天写的笔记的原始转录', today)).toMatchObject({
+			target: {page: 'notes', lookup: {filter: 'activity', date: today}, focus},
+		})
+		expect(parseCommand('打开昨天录的笔记的原始转录', today)).toMatchObject({
+			target: {page: 'notes', lookup: {filter: 'recorded', date: '2026-12-19'}, focus},
+		})
+	})
+
+	it('never treats a chain or a request to start recording as a section', () => {
+		for (const words of ['打开笔记《周报》然后打开网盘', '打开星海项目的看板然后删除第二列', '打开笔记《周报》开始录音']) {
+			expect(parseCommand(words, today)).toEqual({kind: 'blocked'})
+		}
+		expect(parseCommand('打开笔记《高数的正文》', today)).toEqual({
+			kind: 'open', target: {page: 'note', subject: '高数的正文'},
+		})
+	})
+})
+
+
+describe('spoken requests with a real destination, rather than a section keyword', () => {
+	it.each([
+		['我想打开网盘里的回收站', {page: 'driveTrash'}],
+		['看看回收站里面的东西', {page: 'driveTrash'}],
+		['打开网盘里面置顶的文件', {page: 'drivePinned'}],
+		['我手机登录了几个设备', {page: 'sessions'}],
+		['我想去笔记里面看一下', {page: 'notes'}],
+		['带我回到昨天那条语音转录', {page: 'notes', lookup: {filter: 'recorded', date: '2026-12-19'}}],
+		['找出昨天我说到基础力学的那段录音', {page: 'notes', lookup: {topic: '基础力学', inTranscript: true}}],
+		['打开关于流体力学的笔记', {page: 'notes', lookup: {topic: '流体力学'}}],
+		['我记得有一篇文章叫高等数学', {page: 'note', subject: '高等数学'}],
+		['上个星期写的那篇和天文学有关的笔记', {page: 'notes', lookup: {topic: '天文学', unit: 'week'}}],
+		['Open my most recently edited note', {page: 'notes', lookup: {filter: 'latest'}}],
+		['帮我看一下我明天忙不忙', {page: 'calendar', date: '2026-12-21'}],
+		['What am I doing tomorrow afternoon', {page: 'calendar', date: '2026-12-21'}],
+		['明天研究计划项目有什么安排', {page: 'calendar', subject: '研究计划', date: '2026-12-21'}],
+		['查看研究计划项目本月的日历', {page: 'calendar', subject: '研究计划', view: 'month'}],
+		['已经收尾的项目', {page: 'lifecycle'}],
+		['哪些项目做完了', {page: 'lifecycle'}],
+		['看看我这个项目跟谁共享了', {page: 'projectSharing', current: true}],
+		['打开当前项目的共享界面', {page: 'projectSharing', current: true}],
+		['Show me this project’s sharing settings', {page: 'projectSharing', current: true}],
+		['项目研究计划里面叫做文献综述的那个任务', {page: 'task', subject: '文献综述', inProject: '研究计划'}],
+		['打开研究计划项目里的文献综述这个任务', {page: 'task', subject: '文献综述', inProject: '研究计划'}],
+		['在研究计划中找一下文献综述这个任务', {page: 'task', subject: '文献综述', inProject: '研究计划'}],
+		['请把研究计划项目的看板切换到进行中那一列', {page: 'board', subject: '研究计划', focus: {name: '进行中'}}],
+		['去研究计划的看板，里面的已完成那一列', {page: 'board', subject: '研究计划', focus: {name: '已完成'}}],
+	] as const)('understands %s', (words, expected) => {
+		expect(parseCommand(words, today)).toMatchObject({kind: 'open', target: expected})
+	})
+	it.each([
+		['不用了，帮我关掉语音控制', {kind: 'cancel'}],
+		['打开我刚才那个项目上面的看板', {kind: 'recall', page: 'board'}],
+		['帮我把刚才的看板调回来', {kind: 'recall', page: 'board'}],
+		['帮我操作到我刚刚看的那篇笔记', {kind: 'recall', page: 'note'}],
+		['Could you bring me back to the last note I opened', {kind: 'recall', page: 'note'}],
+		['删除昨天下午的转录', {kind: 'blocked'}],
+		['把这个项目共享给两个人', {kind: 'blocked'}],
+		['清空网盘里的回收站', {kind: 'blocked'}],
+	] as const)('keeps confirmations and guardrails for %s', (words, expected) => {
+		expect(parseCommand(words, today)).toEqual(expected)
+	})
+})
+
+
+describe('speech recognition repairs', () => {
+	it('flags ambiguous syllables immediately before a verb, preserving polite openers', () => {
+		for (const unclear of ['得打开日历', '叠跳转到星图。', '的 进入笔记', '啊，得翻到明天']) {
+			expect(unclearOpening(unclear)).toBe(true)
+		}
+		for (const clear of ['打开日历', '请打开日历', '我想打开日历', '先进入文章', '去打开星图',
+			'嗯，打开星图', '别打开星图', '停止录音', '调到下一页', '打开笔记《得打开》']) {
+			expect(unclearOpening(clear)).toBe(false)
+		}
+	})
+
+	it.each([
+		['打开日历，不是，网盘', {page: 'drive'}],
+		['不是打开星图，是打开日历', {page: 'calendar'}],
+		['去目前这个项目的共享设置', {page: 'projectSharing', current: true}],
+		['打开当前项目地背景图设置', {page: 'projectBackground', current: true}],
+		['切到物理项目地看板', {page: 'board', subject: '物理'}],
+		['打开数学项目地历史版本', {page: 'versions', subject: '数学'}],
+		['帮我把日历切到周氏图', {page: 'calendar', view: 'week'}],
+		['切到月试图', {page: 'calendar', view: 'month'}],
+		['看一下日历的日式图', {page: 'calendar', view: 'day'}],
+		['给我看一下这个项目第所有任务', {page: 'list', current: true}],
+		['看看上各星期关于力学的笔记', {page: 'notes', lookup: {unit: 'week', topic: '力学'}}],
+		['打开研究计划里面文献综述这个任务', {page: 'task', subject: '文献综述', inProject: '研究计划'}],
+		['打开我上次那个网盘里的置顶文件', {page: 'drivePinned'}],
+		['找找我云盘里置顶的图片', {page: 'drivePinned'}],
+		['打开我网盘里面置顶的文件', {page: 'drivePinned'}],
+		['看看登录了哪些设备', {page: 'sessions'}],
+		['帮我查一下登录了哪几台设备', {page: 'sessions'}],
+		['打开笔记《日历不是日记》', {page: 'note', subject: '日历不是日记'}],
+	] as const)('handles %s without rewriting a title', (words, target) => {
+		expect(parseCommand(words, today)).toMatchObject({kind: 'open', target})
+	})
+
+	it.each(['打开日历不是荒唐', '打开星图不是网盘', '打开日历不对网盘不对星图', '不是打开日历'])(
+		'asks again rather than acting on the first noun in %s', words => {
+			expect(parseCommand(words, today)).toEqual({kind: 'restate'})
+		},
+	)
+
+	it.each(['叠，跳转到星图。', '不用你打开日历', '没让你打开笔记', '不需要打开网盘', '帮我设置个明天的闹钟', '打开星图，不是，删除项目'])(
+		'never routes an apparent rejection or write %s', words => {
+			expect(parseCommand(words, today)).toEqual({kind: 'blocked'})
+		},
+	)
 })

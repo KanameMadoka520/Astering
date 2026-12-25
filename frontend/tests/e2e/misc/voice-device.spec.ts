@@ -1,3 +1,5 @@
+import {writeFile} from 'node:fs/promises'
+import {join} from 'node:path'
 import WebSocket from 'ws'
 import {apiRootUrl} from '../../support/apiUrl'
 import type {Page} from '@playwright/test'
@@ -56,6 +58,31 @@ async function listen(page: Page) {
 	expect(words.length).toBeGreaterThan(1)
 	expect(words.at(-1)).toContain('笔记')
 	await expect(page.locator('.notes-page')).toBeVisible()
+	await page.evaluate(() => {
+		Object.defineProperty(navigator, 'clipboard', {
+			configurable: true,
+			value: {writeText: async (value: string) => { document.documentElement.dataset.report = value }},
+		})
+	})
+	await page.locator('[data-navigation-trigger]:visible').first().click()
+	await page.locator('[data-navigation-options] > summary').click()
+	await page.locator('[data-navigation-diagnostics] summary').click()
+	await page.locator('[data-navigation-trace-copy]').click()
+	const report = await page.locator('html').getAttribute('data-report')
+	expect(report).not.toContain('笔记')
+	const trace = JSON.parse(report || '{}').attempts[0]
+	expect(trace).toMatchObject({
+		source: 'balanced', path: 'direct', outcome: 'done',
+		pauseMs: expect.any(Number), asrMs: expect.any(Number),
+		responseMs: expect.any(Number), routeMs: expect.any(Number),
+	})
+	expect(trace.responseMs).toBeGreaterThanOrEqual(trace.asrMs + trace.pauseMs)
+	const timing = JSON.stringify(trace)
+	await test.info().attach('speech-timings', {body: timing, contentType: 'application/json'})
+	if (process.env.ASTERING_NAV_LAB) {
+		await writeFile(join(process.env.ASTERING_NAV_LAB, 'mic-' + page.viewportSize()?.width + '.json'), timing)
+	}
+	await page.locator('[data-navigation-close]').click()
 }
 
 test('keyboard shortcut through the browser microphone to the notes page', async ({authenticatedPage: page}) => {

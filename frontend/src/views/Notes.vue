@@ -48,12 +48,17 @@ registerNavigationPage({
 	kind: 'notes',
 	page: () => page.value,
 	note: () => noteId.value,
+	ready: () => !!editor.value && noteId.value === editorNote.value?.id && !deletedDraft.value,
 	filters: () => filters.value,
 	visible: () => library.isPlaceholderData.value || library.isError.value ? undefined : library.data.value,
-	async section(section) {
+	async section(section, signal, segmentId) {
 		const target = editor.value
 		if (!target || noteId.value !== editorNote.value?.id || deletedDraft.value) return false
 		const transcribing = section === 'transcript'
+		if (transcribing && segmentId) {
+			if (recordingNoteId.value || !await transcripts.value?.locate(segmentId, signal) || signal.aborted ||
+				disposed || target !== editor.value || noteId.value !== editorNote.value?.id) return false
+		}
 		if (!transcribing) target.showPreview(section === 'preview')
 		detailTab.value = transcribing ? 'transcript' : 'article'
 		// Scroll after Vue has made the mobile panel visible. Do not steal
@@ -65,6 +70,7 @@ registerNavigationPage({
 		// If we are already reading from the top, changing tabs should not
 		// push the note actions under the voice controls. A transcript below
 		// a long article on a wide screen still needs to scroll into view.
+		if (transcribing && segmentId) return transcripts.value?.reveal(segmentId) ?? false
 		if (window.scrollY <= 1 && panel.getBoundingClientRect().top < window.innerHeight / 2) return true
 		panel.scrollIntoView({
 			block: 'start',
@@ -99,6 +105,7 @@ const articleTab = ref<HTMLButtonElement>()
 const transcriptTab = ref<HTMLButtonElement>()
 const articlePanel = ref<HTMLElement>()
 const transcriptPanel = ref<HTMLElement>()
+const transcripts = ref<InstanceType<typeof NoteTranscripts>>()
 const appendNotice = ref(false)
 const recordingNoteId = ref<number>()
 let disposed = false
@@ -512,6 +519,7 @@ async function closeDeletedDraft() {
 							:aria-labelledby="compact ? 'note-transcript-tab' : undefined"
 						>
 							<NoteTranscripts
+								ref="transcripts"
 								:key="`${sessionKey}:${editorNote.id}`"
 								:note-id="editorNote.id"
 								:note-title="editorNote.title"

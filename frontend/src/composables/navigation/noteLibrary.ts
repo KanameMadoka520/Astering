@@ -8,9 +8,10 @@ export type NoteScope = {
 	kind: 'notes'
 	page: () => number
 	note: () => number
+	ready: () => boolean
 	filters: () => NoteFilters
 	visible: () => Paginated<NoteSummary> | undefined
-	section: (section: NoteSection) => Promise<boolean>
+	section: (section: NoteSection, signal: AbortSignal, segmentId?: number) => Promise<boolean>
 	scroller: () => HTMLElement | undefined
 }
 

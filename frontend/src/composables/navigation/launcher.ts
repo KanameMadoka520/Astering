@@ -8,6 +8,7 @@ import {useBaseStore} from '@/stores/base'
 import {useIsMobile} from '@/composables/useIsMobile'
 import {readingOwner, stopReading} from '@/composables/voice/readAloud'
 import {provideNavigationPage} from './page'
+import {provideVoiceTraces} from './useVoiceTraces'
 
 export const panelOpen = ref(false)
 export const openOnSettings = ref(false)
@@ -43,6 +44,7 @@ const returnable = new Set([
 
 export function useNavigationHost() {
 	provideNavigationPage()
+	const clearTraces = provideVoiceTraces()
 	const auth = useAuthStore()
 	const route = useRoute()
 	const base = useBaseStore()
@@ -51,6 +53,7 @@ export function useNavigationHost() {
 	let owner = captureClientRequestContext()
 
 	function reset() {
+		clearTraces()
 		stopReading(narration)
 		openOnSettings.value = false
 		voiceDestination.value = undefined

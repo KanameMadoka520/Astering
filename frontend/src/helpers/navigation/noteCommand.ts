@@ -51,6 +51,8 @@ export function notePosition(raw: string, inside: boolean): NoteCommand | undefi
 }
 
 export function articleTitle(raw: string, inside: boolean): string | undefined {
+	const named = /^(?:我?记得|好像)?有一篇(?:笔记|文章)(?:名为|叫做?|标题(?:是|为))(.+)$/u.exec(raw)
+	if (named) return named[1].replace(/^[“「《"']+|[”」》"']+$/gu, '').trim()
 	const scoped = /^(?:笔记(?:本|列表)?(?:里(?:面)?|当?中|下(?:面)?)的?|(?:在)?(?:我的)?笔记[,，]|(?:article|note) (?:called|named|titled) )(.+)$/iu.exec(raw)
 	const embedded = /^(?:笔记)?(?:那篇|这篇|一篇|名为|叫做?|标题(?:是|为))(.+?)(?:的)?(?:文章|笔记)$/u.exec(raw)
 	const quoted = !inside ? undefined : /^[“「《"](.+)[”」》"]$/u.exec(raw)

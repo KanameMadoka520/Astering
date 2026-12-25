@@ -68,6 +68,28 @@ describe('live transcript selection', () => {
 		})
 	}
 
+	it('reveals only the verified cursor of this note and respects ongoing selections and cancellation', async () => {
+		const wrapper = transcript()
+		await flushPromises()
+		const active = new AbortController()
+		const first = wrapper.findAll('input[type="checkbox"]')[0]
+		await first.setValue(true)
+		expect(await wrapper.vm.locate(44, active.signal)).toBe(false)
+		expect((first.element as HTMLInputElement).checked).toBe(true)
+		await first.setValue(false)
+		// Segment 43 belongs to a different note. This note's next segment
+		// after cursor 42 is 44. It must not be interpreted as a match for 43.
+		sdk.noteSegmentsList.mockResolvedValue(page(44, 143))
+		expect(await wrapper.vm.locate(43, active.signal)).toBe(false)
+		expect(wrapper.find('[data-transcript-match]').exists()).toBe(false)
+		expect(await wrapper.vm.locate(44, active.signal)).toBe(true)
+		await flushPromises()
+		expect(wrapper.get('[data-transcript-match]').text()).toContain('Final 44')
+		active.abort()
+		expect(await wrapper.vm.locate(52, active.signal)).toBe(false)
+		expect(wrapper.get('[data-transcript-match]').text()).toContain('Final 44')
+	})
+
 	it('freezes selected source while live tail advances, then explicitly resumes without carrying a stale selection', async () => {
 		const wrapper = transcript()
 		await flushPromises()
