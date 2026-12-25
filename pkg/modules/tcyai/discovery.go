@@ -35,6 +35,30 @@ func entry(t map[string]any) toolEntry {
 	return toolEntry{Name: toolName(t), Description: fn["description"].(string)}
 }
 
+// Keep prefix searches (label → labels, assign → assignees) but never
+// rank an unrelated verb because of a suffix (move → remove). Camel-case
+// words are already lowercased. Han keywords still match within a sentence.
+func containsToolTerm(text, term string) bool {
+	if term == "" {
+		return false
+	}
+	if term[0] < 'a' || term[0] > 'z' {
+		return strings.Contains(text, term)
+	}
+	for offset := 0; offset < len(text); {
+		at := strings.Index(text[offset:], term)
+		if at < 0 {
+			break
+		}
+		at += offset
+		if at == 0 || text[at-1] < 'a' || text[at-1] > 'z' {
+			return true
+		}
+		offset = at + 1
+	}
+	return false
+}
+
 // Discovery sends schemas once, in the next model request's tool declarations.
 // Search intentionally excludes parameter names: "id" must not load the catalog.
 func (state *AgentState) discover(raw json.RawMessage) (string, error) {
@@ -66,13 +90,13 @@ func (state *AgentState) discover(raw json.RawMessage) (string, error) {
 			switch {
 			case term == e.Name:
 				score += 1000
-			case strings.Contains(e.Name, term):
+			case containsToolTerm(e.Name, term):
 				score += 20
 			default:
 				if description == "" {
 					description = strings.ToLower(e.Description)
 				}
-				if strings.Contains(description, term) {
+				if containsToolTerm(description, term) {
 					score++
 				}
 			}

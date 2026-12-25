@@ -79,6 +79,26 @@ func TestTCYAIDeferredTools(t *testing.T) {
 	assert.Contains(t, result, `"tools":[]`)
 }
 
+func TestTCYAIDiscoveryTermBoundaries(t *testing.T) {
+	assert.True(t, containsToolTerm("move_task_to_bucket", "move"))
+	assert.True(t, containsToolTerm("list_task_assignees", "assign"))
+	assert.False(t, containsToolTerm("remove_project_share", "move"))
+	assert.False(t, containsToolTerm("revoke or remove", "move"))
+	assert.False(t, containsToolTerm("unassign_task", "assign"))
+	assert.False(t, containsToolTerm("aaa_task", "a_task"))
+	assert.True(t, containsToolTerm("remove or move", "move"))
+	assert.True(t, containsToolTerm("\u4efb\u52a1\u79fb\u52a8\u5230\u5217", "\u79fb\u52a8"))
+	for _, transport := range []bool{false, true} {
+		state := NewAgentState(t.Context(), Connection{}, RunInput{Mode: "write", AllowDelete: true})
+		state.CacheStable = transport
+		_, err := state.discover(json.RawMessage(`{"query":"move"}`))
+		require.NoError(t, err)
+		require.Contains(t, state.Available, "update_task")
+		require.Contains(t, state.Available, "move_task_to_bucket")
+		require.NotContains(t, state.Available, "remove_project_share")
+	}
+}
+
 func TestTCYAIDiscoveryHistory(t *testing.T) {
 	call := ToolCall{ID: "discovery"}
 	call.Function.Name = "find_tools"
