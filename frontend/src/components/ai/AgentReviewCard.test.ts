@@ -190,6 +190,72 @@ function reviewTurn(pending: Operation): ChatTurn {
 	}
 }
 
+describe('project collaboration', () => {
+	const member = {
+		project_id: 7,
+		user_id: 11,
+		username: 'alex',
+		request_review: true,
+	}
+	const image = {
+		source_id: 'a'.repeat(64),
+		source: 'web',
+		content_id: 'b'.repeat(64),
+		file_name: 'landscape.png',
+		width: 1024,
+		height: 768,
+		size: 4512,
+		host: 'images.example.org',
+		reused: false,
+		has_background: true,
+		preview_jpeg: '/9j/2Q==',
+	}
+	const render = (pending: Operation) => mount(AgentReviewCard, {
+		props: {busy: false, turn: reviewTurn({status: 'prepared', ...pending})},
+		global: {stubs},
+	})
+	it('shows the exact account, role and inheritance and requests a fresh preview on role change', async () => {
+		const wrapper = render({
+			tool: 'share_project',
+			arguments: JSON.stringify(member),
+			before: JSON.stringify({
+				...member,
+				project_title: 'Example',
+				permission: 'none',
+				effective_permission: 'read',
+				descendant_count: 2,
+			}),
+			after: JSON.stringify({permission: 'read', may_notify: true}),
+		})
+		const view = wrapper.get('.collaboration-review')
+		expect(view.text()).toContain('Example')
+		expect(view.text()).toContain('@alex')
+		expect(view.text()).toContain('agent.collaboration.children(count=2)')
+		expect(view.text()).toContain('agent.collaboration.notify')
+		await view.get('select').setValue('write')
+		expect(wrapper.emitted('review')).toEqual([[expect.objectContaining({
+			operation_id: 'operation-bucket', decision: 'edit', arguments: JSON.stringify({...member, permission: 'write'}),
+		})]])
+	})
+	it('shows the embedded preview without loading a third-party URL and cannot edit the approved bytes', () => {
+		const op = {
+			tool: 'set_project_background',
+			arguments: JSON.stringify({project_id: 7, source_id: image.source_id}),
+			before: JSON.stringify({project_id: 7, project_title: 'Example', has_background: false}),
+			after: JSON.stringify(image),
+		}
+		const wrapper = render(op)
+		const view = wrapper.get('.collaboration-review')
+		expect(view.get('img').attributes('src')).toBe('data:image/jpeg;base64,' + image.preview_jpeg)
+		expect(view.text()).toContain('1024 × 768')
+		expect(view.text()).toContain(image.host)
+		expect(wrapper.findAll('button').some(item => item.text() === 'agent.edit')).toBe(false)
+		const invalid = render({...op, after: JSON.stringify({...image, preview_jpeg: 'https://example.org/a'})})
+		expect(invalid.find('img').exists()).toBe(false)
+		expect(invalid.findAll('button').find(item => item.text() === 'agent.approve')!.attributes('disabled')).toBeDefined()
+	})
+})
+
 describe('budget pause', () => {
 	it('continues a long auto-continued turn: there is no cumulative 200-round or 1000-operation ceiling', async () => {
 		const wrapper = shallowMount(AgentReviewCard, {

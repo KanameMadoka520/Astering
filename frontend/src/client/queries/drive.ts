@@ -37,7 +37,8 @@ export function driveQuery(query: DriveListData['query']) {
 		// switching between the library and the recycle bin (or the image-only picker) does not.
 		placeholderData: (previous, previousQuery) => {
 			const old = previousQuery?.queryKey[2] as DriveListData['query']
-			return old?.trash === query?.trash && old?.images === query?.images ? previous : undefined
+			return old?.trash === query?.trash && old?.images === query?.images && old?.file_id === query?.file_id
+				? previous : undefined
 		},
 		meta: {handlesError: true},
 	})

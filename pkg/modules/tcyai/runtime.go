@@ -131,7 +131,10 @@ func ExplainError(ctx context.Context, err error) string {
 		return tcylocale.Render(ctx, tcylocale.Error("chatStreamProvider", streamError.Type, streamError.Message, streamError.RequestID))
 	}
 	keys := map[string]string{"SCOPE_DENIED": "agentScopeDenied", "FORBIDDEN": "agentForbidden", "STATE_CONFLICT": "agentConflict", "WRITE_UNCERTAIN": "agentUncertain", "INVALID_DATE_RANGE": "agentDateRange", "MODEL_CHANGED": "agentModelChanged", "TOOL_NOT_ALLOWED": "agentNotAllowed", "TOOL_NOT_LOADED": "agentNotLoaded", "INVALID_ARGUMENTS": "agentArguments", "TIMEOUT": "agentTimeout", "NO_PROGRESS": "agentNoProgress", "COMPACTION_NO_SHRINK": "agentCompactionFailed", "COMPACTION_EMPTY": "agentCompactionFailed", "RESULT_NOT_FOUND": "agentResultNotFound"}
-	if errors.Is(err, ErrImageModel) || errors.Is(err, ErrAttachmentMissing) || errors.Is(err, ErrAttachmentInvalid) {
+	keys["IMAGE_UNAVAILABLE"] = "agentImageUnavailable"
+	keys["INVALID_IMAGE"] = "agentInvalidImage"
+	keys["REVIEW_REQUIRED"] = "agentReviewRequired"
+	if errors.Is(err, ErrImageModel) || errors.Is(err, ErrAttachmentMissing) || errors.Is(err, ErrAttachmentInvalid) || errors.Is(err, ErrAttachmentTrashed) {
 		return tcylocale.Render(ctx, tcylocale.Error(err.Error()))
 	}
 	detail := tcylocale.Render(ctx, err)
@@ -514,6 +517,9 @@ func (state *AgentState) toolStep(ctx context.Context, c Connection, execute Exe
 		raw, toolErr = ValidateTool(name, json.RawMessage(op.Arguments), state.Input)
 		state.Approved = nil
 	}
+	if toolErr == nil && (usesProjectImageSource(name) || name == "list_project_background_images") {
+		ctx = state.withProjectImageSources(ctx)
+	}
 	if toolErr == nil {
 		op, toolErr = state.prepareOperation(ctx, prepare, name, raw, op)
 	}
@@ -558,6 +564,7 @@ func (state *AgentState) toolStep(ctx context.Context, c Connection, execute Exe
 	}
 	state.Result.Pending = nil
 	state.Result.Budget.Operations += op.Units
+	dropProjectImagePreview(&op)
 	op.Status = "running"
 	state.Result.Operations = append(state.Result.Operations, op)
 	operationIndex := len(state.Result.Operations) - 1
@@ -700,11 +707,17 @@ func ReviewAgent(ctx context.Context, state *AgentState, in ReviewInput, prepare
 		proposal := *r.Pending
 		switch in.Decision {
 		case "reject":
+			dropProjectImagePreview(&proposal)
 			proposal.Status = "rejected"
 			r.Operations = append(r.Operations, proposal)
 			state.appendMessage(Message{Role: "tool", ToolCallID: state.Pending[0].ID, Content: "USER_REJECTED: The human declined this exact operation. Do not retry or bypass the rejection. " + in.Answer})
 			state.Pending = state.Pending[1:]
 		case "edit":
+			// A different source requires a fresh selection. Never perform
+			// a media fetch while ReviewConversation holds the store lock.
+			if usesProjectImageSource(proposal.Tool) {
+				return ErrAgentReview
+			}
 			raw, err := ValidateTool(proposal.Tool, json.RawMessage(in.Arguments), state.Input)
 			if err != nil {
 				return err

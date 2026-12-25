@@ -17,7 +17,7 @@ export function normalizeSharePermission(permission: unknown): Permission {
 	return permission === PERMISSIONS.ADMIN || permission === PERMISSIONS.READ_WRITE ? permission : PERMISSIONS.READ
 }
 
-async function invalidateShares(client: QueryClient, projectId: number, kind: 'users' | 'teams') {
+export async function invalidateShares(client: QueryClient, projectId: number, kind: 'users' | 'teams') {
 	await Promise.all([
 		client.invalidateQueries({queryKey: projectShareKeys[kind](projectId)}),
 		client.invalidateQueries({queryKey: projectKeys.detail(projectId)}),

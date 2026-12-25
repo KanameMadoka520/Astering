@@ -17,6 +17,8 @@ import MarkdownBlock from './timeline/MarkdownBlock.vue'
 import AronaAvatar from '@/components/ai/AronaAvatar.vue'
 import ChatAttachmentCard from '@/components/ai/attachments/ChatAttachmentCard.vue'
 import AgentReviewCard from '@/components/ai/AgentReviewCard.vue'
+import ProjectCollaborationReceipt from './ProjectCollaborationReceipt.vue'
+import {collaborationTool, collaborationReceipt} from '@/helpers/projectCollaboration'
 import MessageTimestamp from './MessageTimestamp.vue'
 import TurnSteering from './TurnSteering.vue'
 import type {ChatTurn, Operation, ReviewInput} from '@/client/generated'
@@ -70,6 +72,16 @@ const rejected = computed<readonly Operation[]>(previous => {
 const answer = computed(() => finalAnswer(result.value, running.value))
 const hideLastText = computed(() => hidesLastStepText(result.value, running.value))
 const searches = computed(() => (result.value?.actions ?? []).filter(action => action.search))
+// Keep file and permission outcomes accessible with the tool timeline collapsed.
+const changes = computed(() => {
+	const items = actions.value.filter(action => action.success && action.result_ref && collaborationTool(action.tool))
+	if (!items.length) return []
+	const operations = new Map(result.value?.operations?.map(op => [op.id, op]))
+	return items.flatMap(action => {
+		const receipt = collaborationReceipt(action, operations.get(action.result_ref))
+		return receipt ? [{id: action.result_ref, receipt}] : []
+	})
+})
 // What `finished` means for each settled state; a running turn has no reply time, whatever it holds.
 const FINISHED_LABELS: Partial<Record<NonNullable<ChatTurn['status']>, string>> = {
 	completed: 'aronaTime.replied',
@@ -189,6 +201,11 @@ const announcement = computed(() => {
 				v-if="answer"
 				class="chat-markdown"
 				:source="answer"
+			/>
+			<ProjectCollaborationReceipt
+				v-for="change in changes"
+				:key="change.id"
+				:receipt="change.receipt"
 			/>
 			<p
 				v-if="sending || (running && !steps.length && !compactions.length)"

@@ -72,7 +72,23 @@
 					<slot name="picker-actions" />
 				</div>
 			</header>
-			<div class="drive-toolbar">
+			<div
+				v-if="focusedFile"
+				class="drive-toolbar drive-focused"
+			>
+				<span>{{ t('agent.collaboration.linkedFile', {id: focusedFile}) }}</span>
+				<XButton
+					icon="arrow-left"
+					variant="secondary"
+					@click="clearFilters"
+				>
+					{{ t('agent.collaboration.allFiles') }}
+				</XButton>
+			</div>
+			<div
+				v-else
+				class="drive-toolbar"
+			>
 				<div class="drive-search">
 					<input
 						v-model="search"
@@ -736,7 +752,7 @@
 <script setup lang="ts">
 import {computed, nextTick, onBeforeUnmount, ref, useId, watch} from 'vue'
 import {useQuery, useQueryClient} from '@tanstack/vue-query'
-import {useRoute} from 'vue-router'
+import {useRoute, useRouter} from 'vue-router'
 import {useI18n} from 'vue-i18n'
 import {refDebounced, useDropZone, useMediaQuery, useStorage} from '@vueuse/core'
 import type {IconProp} from '@fortawesome/fontawesome-svg-core'
@@ -783,6 +799,14 @@ const SIZE_UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB'] as const
 const {t, locale} = useI18n()
 const client = useQueryClient()
 const route = useRoute()
+const router = useRouter()
+const focusedFile = computed(() => {
+	const id = route.query?.file
+	if (!props.picker && typeof id === 'string' && /^[1-9]\d{0,15}$/.test(id) && Number.isSafeInteger(Number(id))) {
+		return Number(id)
+	}
+	return undefined
+})
 const auth = useAuthStore()
 
 const search = ref('')
@@ -795,7 +819,7 @@ watch([debouncedSearch, category, pinned, trash], () => {
 	page.value = 1
 })
 
-const query = useQuery(computed(() => driveQuery({
+const query = useQuery(computed(() => driveQuery(focusedFile.value ? {file_id: focusedFile.value} : {
 	page: page.value,
 	search: debouncedSearch.value,
 	category: category.value,
@@ -844,9 +868,13 @@ watch([() => query.data.value?.total, batchReviewing], ([value, reviewing]) => {
 	// Refetching the now-empty last page must not close the batch result before it can be read.
 	if (!reviewing && value !== undefined) page.value = Math.min(page.value, Math.max(1, Math.ceil(value / PAGE_SIZE)))
 })
-const hasFilters = computed(() => Boolean(search.value || category.value || pinned.value))
+const hasFilters = computed(() => Boolean(focusedFile.value || search.value || category.value || pinned.value))
 
 function clearFilters() {
+	if (focusedFile.value) {
+		trash.value = false
+		void router.replace({query: {...route.query, file: undefined}})
+	}
 	search.value = ''
 	category.value = ''
 	pinned.value = false

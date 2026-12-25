@@ -16076,6 +16076,10 @@ export type DriveListData = {
     body?: never;
     path?: never;
     query?: {
+        /**
+         * Limit results to one file in the current user's own Drive.
+         */
+        file_id?: number;
         page?: number;
         search?: string;
         category?: string;

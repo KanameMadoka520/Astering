@@ -6,6 +6,8 @@ import {DESTRUCTIVE_TOOLS, toolLabels} from './toolLabels'
 import BucketImpactPreview from './BucketImpactPreview.vue'
 import TaskOrderPreview from './TaskOrderPreview.vue'
 import ProjectVersionReview from './ProjectVersionReview.vue'
+import ProjectCollaborationReview from './ProjectCollaborationReview.vue'
+import {acceptsImage, collaborationPreview, collaborationTool} from '@/helpers/projectCollaboration'
 const props = defineProps<{turn: ChatTurn; busy: boolean}>()
 const emit = defineEmits<{review: [input: ReviewInput]}>()
 const {t, locale} = useI18n({useScope: 'global'})
@@ -18,6 +20,9 @@ const toolName = computed(() => {
 	return toolLabels(t)[tool] || tool
 })
 const external = computed(() => pending.value?.external)
+const collaboration = computed(() => collaborationPreview(pending.value))
+const incomplete = computed(() => !external.value && collaborationTool(pending.value?.tool) && !collaboration.value)
+const canEdit = computed(() => Boolean(external.value) || !acceptsImage(pending.value?.tool))
 const COMPASS_WRITES = new Set([
 	'create_compass_space',
 	'update_compass_space',
@@ -250,9 +255,15 @@ function display(value: unknown, field: string) {
 	}
 	return typeof value === 'string' ? value : JSON.stringify(value) ?? '—'
 }
-function decide(decision: ReviewInput['decision']) {
-	if (props.busy) return
-	emit('review', {turn_id: props.turn.id!, operation_id: pending.value?.id ?? '', decision, arguments: decision === 'edit' ? args.value : '', answer: answer.value})
+function decide(decision: ReviewInput['decision'], updated = args.value) {
+	if (props.busy || decision === 'approve' && incomplete.value || decision === 'edit' && !canEdit.value) return
+	emit('review', {
+		turn_id: props.turn.id!,
+		operation_id: pending.value?.id ?? '',
+		decision,
+		arguments: decision === 'edit' ? updated : '',
+		answer: answer.value,
+	})
 }
 </script>
 
@@ -319,6 +330,18 @@ function decide(decision: ReviewInput['decision']) {
 			<p v-if="reviewHint">
 				{{ reviewHint }}
 			</p>
+			<ProjectCollaborationReview
+				v-if="collaboration"
+				:preview="collaboration"
+				:disabled="editing || busy"
+				@edit="decide('edit', $event)"
+			/>
+			<p
+				v-if="incomplete"
+				role="alert"
+			>
+				{{ t('agent.collaboration.incomplete') }}
+			</p>
 			<ProjectVersionReview
 				v-if="projectVersionTool"
 				:operation="pending"
@@ -373,7 +396,7 @@ function decide(decision: ReviewInput['decision']) {
 				<XButton
 					v-if="!editing"
 					icon="check"
-					:disabled="busy"
+					:disabled="busy || incomplete"
 					@click="decide('approve')"
 				>
 					{{ t('agent.approve') }}
@@ -386,6 +409,7 @@ function decide(decision: ReviewInput['decision']) {
 					{{ t('agent.updatePreview') }}
 				</XButton>
 				<XButton
+					v-if="canEdit"
 					variant="secondary"
 					:disabled="busy"
 					@click="editing = !editing"

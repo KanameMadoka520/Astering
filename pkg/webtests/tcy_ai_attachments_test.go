@@ -187,6 +187,30 @@ func chatDriveID(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func TestDriveReceiptLinkRespectsOwnership(t *testing.T) {
+	e, _ := newChatDriveEnv(t)
+	owner := chatDrive{t: t, e: e, token: humaTokenFor(t, &testuser1)}
+	other := chatDrive{t: t, e: e, token: humaTokenFor(t, &testuser2)}
+	_ = owner.driveUpload("demo.txt", []byte("first"))
+	id := owner.driveUpload("demo.txt", []byte("second"))
+	otherID := other.driveUpload("demo.txt", []byte("other"))
+	read := func(fileID int64) []*files.DriveFile {
+		rec := owner.do(http.MethodGet, fmt.Sprintf("/api/v2/drive/files?file_id=%d", fileID), "")
+		require.Equal(t, http.StatusOK, rec.Code)
+		var result struct {
+			Files []*files.DriveFile `json:"files"`
+			Total int64              `json:"total"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
+		assert.Len(t, result.Files, int(result.Total))
+		return result.Files
+	}
+	pinned := read(id)
+	require.Len(t, pinned, 1)
+	assert.Equal(t, id, pinned[0].FileID)
+	assert.Empty(t, read(otherID))
+}
+
 func TestTCYAttachmentsRoutes(t *testing.T) {
 	e, base := newChatDriveEnv(t)
 	owner := chatDrive{t: t, e: e, token: humaTokenFor(t, &testuser1)}

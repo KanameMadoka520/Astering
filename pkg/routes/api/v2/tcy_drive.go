@@ -216,6 +216,7 @@ func RegisterDriveRoutes(api huma.API) {
 	})
 }
 func driveList(ctx context.Context, in *struct {
+	FileID   int64  `query:"file_id" minimum:"1" doc:"Limit results to one file in the current user's own Drive."`
 	Page     int    `query:"page" default:"1" minimum:"1"`
 	Search   string `query:"search" maxLength:"255"`
 	Category string `query:"category" maxLength:"120"`
@@ -233,6 +234,9 @@ func driveList(ctx context.Context, in *struct {
 	result.Body.Files = []*files.DriveFile{}
 	result.Body.Categories = []string{}
 	q := s.Table("drive_files").Join("INNER", "files", "files.id = drive_files.file_id").Where("drive_files.owner_id = ?", a.GetID())
+	if in.FileID > 0 {
+		q = q.Where("drive_files.file_id = ?", in.FileID)
+	}
 	if in.Trash {
 		q = q.Where("drive_files.trashed_at IS NOT NULL AND drive_files.trashed_at > ?", "1971-01-01")
 	} else {

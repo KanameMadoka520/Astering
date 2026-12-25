@@ -174,6 +174,43 @@ async function reviewServer(page: Page) {
 		if (action === 'review' && request.method() === 'POST') {
 			const body = request.postDataJSON() as ReviewBody
 			reviews.push(body)
+			const op = turn.result.pending
+			if (op && (op.tool === 'share_project' || op.tool === 'set_project_background')) {
+				if (body.decision === 'edit' && body.operation_id === op.id) {
+					const {permission} = JSON.parse(body.arguments)
+					turn.result.pending = {
+						...op,
+						id: 'revised',
+						arguments: body.arguments,
+						after: JSON.stringify({permission, may_notify: true}),
+					}
+					return route.fulfill({json: conversation})
+				}
+				if (body.operation_id !== op.id) return route.fulfill({status: 409})
+				const value = JSON.parse(String(op.arguments))
+				const result = op.tool === 'share_project'
+					? {...value, verified: true, effective_permission: value.permission}
+					: {...value, drive_file_id: 104, file_name: 'harbor.jpg', has_background: true,
+						content_id: 'b'.repeat(64), verified: true, reused: false}
+				const approved = body.decision === 'approve'
+				turn.status = 'completed'
+				Object.assign(turn.result, {
+					stage: 'completed',
+					pending: undefined,
+					pause: undefined,
+					reply: approved ? 'Saved.' : 'Cancelled.',
+					operations: [{...op, status: approved ? 'succeeded' : 'rejected', verified: approved}],
+					actions: approved ? [{
+						tool: op.tool,
+						round: 388,
+						result_ref: op.id,
+						arguments: op.arguments,
+						result: JSON.stringify(result),
+						success: true,
+					}] : [],
+				})
+				return route.fulfill({json: conversation})
+			}
 			if (body.decision === 'approve') {
 				// The bucket was deleted and the run went on until this segment's round limit.
 				turn.status = 'paused'
@@ -243,5 +280,100 @@ for (const width of [1440, 390]) {
 		expect(server.reviews.map(review => review.decision)).toEqual(['approve', 'continue'])
 		expect(server.reviews[0]).toMatchObject({turn_id: server.turn.id, operation_id: OPERATION_ID})
 		expect(server.reviews[1]).toMatchObject({turn_id: server.turn.id, decision: 'continue'})
+	})
+}
+
+for (const width of [1440, 320]) {
+	test(`project access uses the revised preview at ${width}px`, async ({authenticatedPage: page}) => {
+		const {turn, conversation, reviews} = await reviewServer(page)
+		await page.setViewportSize({width, height: 780})
+		const member = {project_id: 7, user_id: 11, username: 'test-recipient', permission: 'read', request_review: true}
+		const args = JSON.stringify(member)
+		Object.assign(turn.result.pending!, {
+			tool: 'share_project',
+			arguments: args,
+			before: JSON.stringify({
+				...member,
+				project_title: 'Harbor archive',
+				permission: 'none',
+				effective_permission: 'none',
+				descendant_count: 2,
+			}),
+			after: JSON.stringify({permission: 'read', may_notify: true}),
+		})
+		turn.result.steps[0].tool_calls = [toolCall('share', 'share_project', args)]
+		await page.goto(`/ai?chat=${conversation.id}`)
+		const check = page.locator('.collaboration-review')
+		await expect(check).toContainText('@test-recipient')
+		await expect(check).toContainText('2 subprojects')
+		await check.getByRole('combobox').selectOption('write')
+		await expect(check.getByRole('combobox')).toHaveValue('write')
+		expect(reviews.map(item => item.decision)).toEqual(['edit'])
+		expect(JSON.parse(reviews[0].arguments)).toEqual({...member, permission: 'write'})
+		expect(await check.evaluate(item => item.scrollWidth <= item.clientWidth + 1)).toBe(true)
+		await page.getByRole('button', {name: 'Approve and continue', exact: true}).click()
+		const receipt = page.locator('.collaboration-receipt')
+		await expect(receipt).toContainText('Can edit')
+		await expect(receipt.getByRole('link')).toHaveAttribute('href', '/projects/7/settings/share')
+		expect(reviews[1]).toMatchObject({operation_id: 'revised', decision: 'approve'})
+	})
+
+	test(`project preview is local and only approval exposes a verified Drive link at ${width}px`, async ({authenticatedPage: page}) => {
+		const {turn, conversation, reviews} = await reviewServer(page)
+		await page.setViewportSize({width, height: 730})
+		const external: string[] = []
+		page.on('request', request => {
+			if (request.url().startsWith('https://images.example.org/')) external.push(request.url())
+		})
+		const preview = await page.evaluate(() => {
+			const image = document.createElement('canvas')
+			image.width = 360
+			image.height = 180
+			const ctx = image.getContext('2d')!
+			ctx.fillStyle = '#22446a'
+			ctx.fillRect(0, 0, image.width, image.height)
+			return image.toDataURL('image/jpeg').split(',')[1]
+		})
+		const source = 'a'.repeat(64)
+		const args = JSON.stringify({project_id: 7, source_id: source, request_review: true})
+		Object.assign(turn.result.pending!, {
+			tool: 'set_project_background',
+			arguments: args,
+			before: JSON.stringify({project_id: 7, project_title: 'Harbor archive', has_background: false}),
+			after: JSON.stringify({
+				preview_jpeg: preview,
+				has_background: true,
+				file_name: 'harbor.jpg',
+				source_id: source,
+				content_id: 'b'.repeat(64),
+				source: 'web',
+				host: 'images.example.org',
+				width: 1024,
+				height: 512,
+				reused: false,
+				size: 45678,
+			}),
+		})
+		turn.result.steps[0].tool_calls = [toolCall('picture', 'set_project_background', args)]
+		await page.goto(`/ai?chat=${conversation.id}`)
+		const check = page.locator('.collaboration-review')
+		await expect(check).toContainText('Harbor archive')
+		await expect(check).toContainText('images.example.org')
+		await expect.poll(() => check.getByRole('img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(360)
+		expect(await check.evaluate(item => item.scrollWidth <= item.clientWidth + 1)).toBe(true)
+		await expect(page.locator('.collaboration-receipt')).toHaveCount(0)
+		if (width === 320) {
+			await page.getByRole('button', {name: 'Reject this operation'}).click()
+			await expect(page.locator('.chat-markdown')).toHaveText('Cancelled.')
+			await expect(page.locator('.collaboration-receipt')).toHaveCount(0)
+			expect(reviews[0].decision).toBe('reject')
+		} else {
+			await page.getByRole('button', {name: 'Approve and continue'}).click()
+			const receipt = page.locator('.collaboration-receipt')
+			await expect(receipt.getByRole('link', {name: /harbor\.jpg/})).toHaveAttribute('href', '/drive?file=104')
+			await expect(receipt.getByRole('link', {name: /View background/})).toHaveAttribute('href', '/projects/7/settings/background')
+			expect(reviews[0].decision).toBe('approve')
+		}
+		expect(external).toEqual([])
 	})
 }

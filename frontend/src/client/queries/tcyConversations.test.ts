@@ -69,6 +69,41 @@ const serverTask = {
 }
 
 describe('agent receipts', () => {
+	it('updates project sharing and Drive only for matching, verified native operations', () => {
+		const client = new QueryClient()
+		const member = {project_id: 9, user_id: 7, username: 'test'}
+		const image = {source_id: 'a'.repeat(64), project_id: 7}
+		const saved = {
+			...image,
+			content_id: 'c'.repeat(64),
+			drive_file_id: 4,
+			file_name: 'photo.jpg',
+			reused: false,
+			has_background: true,
+			verified: true,
+		}
+		const grant = action('share_project', member, {...member, permission: 'read', effective_permission: 'read', verified: true})
+		const set = action('set_project_background', image, saved)
+		const actions = [
+			grant, set, grant, grant,
+			action('set_project_background', image, {...saved, project_id: 31}),
+			action('set_project_background', image, {...saved, verified: false}),
+			action('set_project_background', image, {...saved, content_id: ''}),
+			action('share_project', member, {...member, username: 'another', permission: 'read', verified: true}),
+		].map((item, index) => ({...item, result_ref: 'ref-' + index}))
+		takeAgentReceipts(client, conversation('abc', []))
+		const chat = conversation('abc', [{id: 'turn', actions}])
+		chat.turns![0].result!.operations = actions.map((item, i) => ({
+			tool: item.tool, arguments: item.arguments, id: item.result_ref,
+			status: 'succeeded', verified: i !== 2, ...(i === 3 ? {external: {}} : {}),
+		}))
+		const receipts = takeAgentReceipts(client, chat)
+		expect(receipts.map(item => item.tool)).toEqual(['share_project', 'set_project_background'])
+		expect(planAgentRefresh(receipts)).toMatchObject({
+			shares: [9], backgrounds: [{projectId: 7, present: true}], driveChanged: true,
+			taskLists: false, boards: [],
+		})
+	})
 	it('records an opened chat without replaying it and applies each later receipt once', () => {
 		const client = new QueryClient()
 		const old = conversation('old', [{id: 't1', actions: [action('update_task', {id: 3, title: 'x'}, serverTask)]}])

@@ -1,4 +1,4 @@
-import {infiniteQueryOptions, keepPreviousData, queryOptions, useMutation} from '@tanstack/vue-query'
+import {infiniteQueryOptions, keepPreviousData, queryOptions, useMutation, type QueryClient} from '@tanstack/vue-query'
 
 import {
 	backgroundsUnsplashSearch,
@@ -83,6 +83,14 @@ function backgroundFromResponse(project: Project): BackgroundFields {
 	}
 }
 
+export function updateBackgroundFields(client: QueryClient, projectId: number, background: BackgroundFields) {
+	const update = (project: ProjectResponse) => ({...project, ...background})
+	client.setQueryData<ProjectListResult>(projectKeys.list(), current =>
+		current ? mapProjectNavigationItem(current, projectId, update) : current,
+	)
+	client.setQueryData<ProjectResponse>(projectKeys.detail(projectId), current => current ? update(current) : current)
+}
+
 function backgroundMutationOptions<TInput extends {projectId: number}>(
 	mutationFn: (input: TInput) => Promise<Project>,
 	shouldNotify: ShouldNotify,
@@ -90,15 +98,7 @@ function backgroundMutationOptions<TInput extends {projectId: number}>(
 ) {
 	return contextMutationOptions({
 		mutationFn: async (input: TInput) => backgroundFromResponse(await mutationFn(input)),
-		onSuccess: (background, {projectId}, client) => {
-			const update = (project: ProjectResponse) => ({...project, ...background})
-			client.setQueryData<ProjectListResult>(projectKeys.list(), current =>
-				current ? mapProjectNavigationItem(current, projectId, update) : current,
-			)
-			client.setQueryData<ProjectResponse>(projectKeys.detail(projectId), current =>
-				current ? update(current) : current,
-			)
-		},
+		onSuccess: (background, {projectId}, client) => updateBackgroundFields(client, projectId, background),
 		onSettled: ({projectId}, client) => Promise.all([
 			client.invalidateQueries({queryKey: projectKeys.list()}),
 			client.invalidateQueries({queryKey: projectKeys.detail(projectId)}),

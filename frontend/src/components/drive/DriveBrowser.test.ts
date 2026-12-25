@@ -95,6 +95,26 @@ function buttonsNamed(name: string) {
 }
 
 describe('DriveBrowser', () => {
+	it('focuses an exact receipt file and lets the owner return to the whole library', async () => {
+		sdk.driveList.mockResolvedValue({data: {files: [file(21)], total: 1, bytes: 42, categories: []}})
+		await mountBrowser()
+		await router.push('/?file=21')
+		await flushPromises()
+		expect(sdk.driveList.mock.lastCall?.[0].query.file_id).toBe(21)
+		await wrapper!.get('.drive-focused button').trigger('click')
+		await flushPromises()
+		expect(router.currentRoute.value.query.file).toBeUndefined()
+		expect(wrapper!.find('input[type=search]').exists()).toBe(true)
+	})
+
+	it('ignores a file parameter in a picker or for an unsafe integer', async () => {
+		sdk.driveList.mockResolvedValue({data: {files: [], total: 0, bytes: 0, categories: []}})
+		await mountBrowser({picker: true})
+		await router.push('/?file=21')
+		await flushPromises()
+		expect(sdk.driveList.mock.lastCall?.[0].query.file_id).toBeUndefined()
+		expect(wrapper!.find('.drive-focused').exists()).toBe(false)
+	})
 	it('renders every file as a card with its pinned marker, category and labelled actions', async () => {
 		sdk.driveList.mockResolvedValue({data: {
 			files: [file(1, {pinned: true, category: 'Work'}), file(2)],

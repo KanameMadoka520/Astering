@@ -18,7 +18,7 @@ import {
 } from '@/client/generated'
 import {contextMutationOptions} from './contextMutation'
 import {removeFromPages, toPaginated, type Paginated} from './pagination'
-import {storageKeys} from './storage'
+import {storageKeys} from './storageKeys'
 import {
 	assertClientRequestContext,
 	captureClientRequestContext,

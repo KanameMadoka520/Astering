@@ -30,6 +30,7 @@ import (
 
 type ProjectUserOpts struct {
 	AdditionalCond              builder.Cond
+	Limit                       int
 	ReturnAllIfNoSearchProvided bool
 	MatchFuzzily                bool
 }
@@ -194,6 +195,9 @@ func ListUsers(s *xorm.Session, search string, currentUser *User, opts *ProjectU
 		)
 	}
 
+	if opts.Limit > 0 {
+		s.Limit(opts.Limit)
+	}
 	err = s.
 		Where(builder.Or(
 			builder.And(cond, notSomeoneElsesBot),

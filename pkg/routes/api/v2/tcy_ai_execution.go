@@ -145,6 +145,12 @@ func (e *aiExecution) prepareDirectTool(ctx context.Context, name string, raw js
 	if _, err := serveAITool(ctx, e.api, e.caller, "validate_session", "/user", http.MethodGet, nil, nil); err != nil {
 		return tcyai.Operation{}, err
 	}
+	if tcyai.IsProjectShareTool(name) {
+		return e.prepareProjectShare(ctx, name, raw)
+	}
+	if tcyai.IsProjectImageTool(name) {
+		return e.prepareProjectImage(ctx, name, raw)
+	}
 	if tcyai.IsChatImageTool(name) {
 		return e.prepareChatImage(ctx, name, raw)
 	}
@@ -167,7 +173,9 @@ func (e *aiExecution) prepareDirectTool(ctx context.Context, name string, raw js
 }
 
 func isAIDirectTool(name string) bool {
-	return tcyai.IsCompassTool(name) || tcyai.IsNoteTool(name) || tcyai.IsChatImageTool(name) || tcyai.IsBucketTool(name) || tcyai.IsTaskOrderTool(name) || tcyai.IsProjectVersionTool(name)
+	return tcyai.IsProjectShareTool(name) || tcyai.IsProjectImageTool(name) ||
+		tcyai.IsCompassTool(name) || tcyai.IsNoteTool(name) || tcyai.IsChatImageTool(name) ||
+		tcyai.IsBucketTool(name) || tcyai.IsTaskOrderTool(name) || tcyai.IsProjectVersionTool(name)
 }
 
 func (e *aiExecution) prepare(ctx context.Context, name string, raw json.RawMessage) (tcyai.Operation, error) {
@@ -282,42 +290,29 @@ func (e *aiExecution) execute(ctx context.Context, name string, raw json.RawMess
 	if _, err := tcyai.ValidateTool(name, raw, e.input); err != nil {
 		return "", err
 	}
-	if tcyai.IsNoteTool(name) {
+	if isAIDirectTool(name) {
 		if _, err := serveAITool(ctx, e.api, e.caller, "validate_session", "/user", http.MethodGet, nil, nil); err != nil {
 			return "", err
 		}
-		return e.executeNotes(ctx, name, raw)
-	}
-	if tcyai.IsProjectVersionTool(name) {
-		if _, err := serveAITool(ctx, e.api, e.caller, "validate_session", "/user", http.MethodGet, nil, nil); err != nil {
-			return "", err
+		switch {
+		case tcyai.IsProjectShareTool(name):
+			return e.executeProjectShare(ctx, name, raw)
+		case tcyai.IsProjectImageTool(name):
+			return e.executeProjectImage(ctx, name, raw)
+		case tcyai.IsNoteTool(name):
+			return e.executeNotes(ctx, name, raw)
+		case tcyai.IsProjectVersionTool(name):
+			return e.executeProjectVersion(ctx, name, raw)
+		case tcyai.IsCompassTool(name):
+			return e.executeCompass(ctx, name, raw)
+		case tcyai.IsTaskOrderTool(name):
+			return e.executeTaskOrder(ctx, name, raw)
+		case tcyai.IsChatImageTool(name):
+			return e.executeChatImage(ctx, name, raw)
+		case tcyai.IsBucketTool(name):
+			return e.executeBucket(ctx, name, raw)
 		}
-		return e.executeProjectVersion(ctx, name, raw)
-	}
-	if tcyai.IsCompassTool(name) {
-		if _, err := serveAITool(ctx, e.api, e.caller, "validate_session", "/user", http.MethodGet, nil, nil); err != nil {
-			return "", err
-		}
-		return e.executeCompass(ctx, name, raw)
-	}
-	if tcyai.IsTaskOrderTool(name) {
-		if _, err := serveAITool(ctx, e.api, e.caller, "validate_session", "/user", http.MethodGet, nil, nil); err != nil {
-			return "", err
-		}
-		return e.executeTaskOrder(ctx, name, raw)
-	}
-
-	if tcyai.IsChatImageTool(name) {
-		if _, err := serveAITool(ctx, e.api, e.caller, "validate_session", "/user", http.MethodGet, nil, nil); err != nil {
-			return "", err
-		}
-		return e.executeChatImage(ctx, name, raw)
-	}
-	if tcyai.IsBucketTool(name) {
-		if _, err := serveAITool(ctx, e.api, e.caller, "validate_session", "/user", http.MethodGet, nil, nil); err != nil {
-			return "", err
-		}
-		return e.executeBucket(ctx, name, raw)
+		return "", tcyai.ToolFailure("TOOL_NOT_ALLOWED", "Unknown direct tool.")
 	}
 	if !tcyai.IsWriteTool(name) {
 		return dispatchAI(ctx, e.api, e.caller, name, raw)

@@ -755,6 +755,9 @@ func launchConversation(ctx context.Context, uid int64, record *conversationFile
 	state.Input.ServerAttachments = record.Turns[index].Attachments
 	state.Input.AttachmentOwner = uid
 	baseCtx := tcylocale.WithLanguage(context.Background(), tcylocale.Language(ctx))
+	// Published prior turns are immutable while this conversation is running.
+	// Resolve image references lazily only if an image tool is called.
+	baseCtx = context.WithValue(baseCtx, projectImageHistoryKey{}, record.Turns[:index:index])
 	var jobCtx context.Context
 	var cancel context.CancelFunc
 	if state.Input.StopAtSegmentLimit {

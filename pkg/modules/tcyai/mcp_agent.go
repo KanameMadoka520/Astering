@@ -158,7 +158,7 @@ func operationNeedsReview(name string, in RunInput, op Operation) bool {
 	if name == "call_mcp_tool" {
 		return op.External == nil || (!op.External.ReadOnly && !UnattendedWrites(in))
 	}
-	return NeedsReview(name, in)
+	return NeedsReview(name, in) || projectReviewRequested(name, op)
 }
 
 func cloneMCPOperation(op *MCPPreparedOperation) *MCPPreparedOperation {

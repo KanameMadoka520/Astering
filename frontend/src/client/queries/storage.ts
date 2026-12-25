@@ -27,6 +27,8 @@ import {
 } from '@/client/requestContext'
 import {contextMutationOptions} from './contextMutation'
 import {invalidateDrive} from './drive'
+import {storageKeys} from './storageKeys'
+export {storageKeys} from './storageKeys'
 import {conversationKeys, markConversationDeleted} from './tcyConversations'
 
 export type StorageSummary = Omit<ApiStorageSummary, 'categories' | 'definitions'> & {
@@ -48,15 +50,6 @@ export type StorageConversationQuery = NonNullable<UserStorageConversationsData[
 export type ScopedStorage<T> = {
 	context: ClientRequestContext,
 	data: T,
-}
-
-export const storageKeys = {
-	all: ['personal-storage'] as const,
-	summary: (context: ClientRequestContext) => [...storageKeys.all, 'summary', context] as const,
-	files: (context: ClientRequestContext, query: StorageFileQuery) =>
-		[...storageKeys.all, 'files', context, query] as const,
-	conversations: (context: ClientRequestContext, query: StorageConversationQuery) =>
-		[...storageKeys.all, 'conversations', context, query] as const,
 }
 
 export function currentStorageData<T>(value: ScopedStorage<T> | undefined): T | undefined {

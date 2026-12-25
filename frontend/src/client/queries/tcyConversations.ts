@@ -26,6 +26,7 @@ import {
 	type Action,
 	type Conversation,
 	type Label,
+	type Operation,
 	type Project,
 	type ReviewInput,
 	type Task,
@@ -52,6 +53,11 @@ import {
 import {projectTimelineKeys} from './projectTimeline'
 import {applyProjectVersionRestoreResult, projectVersionKeys} from './projectVersions'
 import {parseProjectVersionRestore} from '@/helpers/projectVersionReceipt'
+import {collaborationTool, collaborationReceipt, type CollaborationReceipt} from '@/helpers/projectCollaboration'
+import {invalidateDrive} from './drive'
+import {invalidateShares} from './projectShares'
+import {projectBackgroundKeys, updateBackgroundFields} from './projectBackgrounds'
+import {storageKeys} from './storageKeys'
 import {
 	cachedTaskCopies,
 	isStaleTask,
@@ -294,6 +300,7 @@ export function useReviewConversation() {
 // Agent receipts: refresh caches from what real, successful write tools returned, never from the reply text.
 
 export type AgentReceipt = {
+	collaboration?: CollaborationReceipt
 	key: string
 	tool: string
 	arguments: Record<string, unknown>
@@ -318,6 +325,9 @@ type AgentCacheOperation =
 	| {kind: 'viewBuckets', project: number, view: number, defaultBucket: number, doneBucket: number}
 
 export type AgentRefreshPlan = {
+	shares: number[]
+	backgrounds: {projectId: number, present: boolean}[]
+	driveChanged: boolean
 	compass: CompassReceiptChange[]
 	notes: NoteReceiptChange[]
 	orders: TaskOrderResult[]
@@ -420,9 +430,14 @@ function touches(changes: unknown, fields: readonly string[]): boolean {
 	return isRecord(changes) && fields.some(field => field in changes)
 }
 
-export function agentReceipt(key: string, action: Action): AgentReceipt | undefined {
+export function agentReceipt(key: string, action: Action, operations?: Operation[] | null): AgentReceipt | undefined {
 	const tool = action.tool ?? ''
 	if (!action.success || !isAgentWriteTool(tool)) return undefined
+	if (collaborationTool(tool)) {
+		const collaboration = collaborationReceipt(action, operations?.find(item => item.id === action.result_ref))
+		if (!collaboration) return
+		return {key, tool, collaboration, arguments: {}, result: undefined}
+	}
 	const args = parseJSON(action.arguments)
 	return {
 		key,
@@ -525,22 +540,25 @@ export function takeAgentReceipts(client: QueryClient, conversation?: Conversati
 	if (!conversation?.id) return []
 	const {ledger} = agentRunScope(client)
 	const actions = (conversation.turns ?? []).flatMap(turn => (turn.result?.actions ?? [])
-		.map((action, index) => ({key: `${turn.id ?? turn.request_id}:${index}`, action})))
+		.map((action, index) => ({key: `${turn.id ?? turn.request_id}:${index}`, action, operations: turn.result?.operations})))
 	const seen = ledger.get(conversation.id)
 	if (!seen) {
 		ledger.set(conversation.id, new Set(actions.map(({key}) => key)))
 		return []
 	}
-	return actions.flatMap(({key, action}) => {
+	return actions.flatMap(({key, action, operations}) => {
 		if (seen.has(key)) return []
 		seen.add(key)
-		const receipt = agentReceipt(key, action)
+		const receipt = agentReceipt(key, action, operations)
 		return receipt ? [receipt] : []
 	})
 }
 
 function emptyPlan(): AgentRefreshPlan {
 	return {
+		shares: [],
+		backgrounds: [],
+		driveChanged: false,
 		compass: [],
 		notes: [],
 		orders: [],
@@ -569,7 +587,21 @@ export function planAgentRefresh(receipts: readonly AgentReceipt[]): AgentRefres
 	const markLists = (refetchType: 'none' | 'active') => {
 		if (plan.taskLists !== 'active') plan.taskLists = refetchType
 	}
-	for (const {tool, arguments: args, result} of receipts) {
+	for (const {tool, arguments: args, result, collaboration} of receipts) {
+		if (collaboration) {
+			const {kind} = collaboration
+			if (kind === 'share') {
+				if (!plan.shares.includes(collaboration.projectId)) plan.shares.push(collaboration.projectId)
+			} else {
+				plan.driveChanged = true
+				if (kind !== 'save') {
+					const {projectId} = collaboration
+					plan.backgrounds = plan.backgrounds.filter(item => item.projectId !== projectId)
+					plan.backgrounds.push({projectId, present: kind === 'image'})
+				}
+			}
+			continue
+		}
 		const id = positiveId(args.id)
 		switch (tool) {
 			case 'save_project_version': {
@@ -1031,6 +1063,29 @@ function embedsBucket(task: unknown, buckets: readonly number[]): boolean {
 		isRecord(bucket) && typeof bucket.id === 'number' && buckets.includes(bucket.id))
 }
 
+function refreshCollaboration(client: QueryClient, plan: AgentRefreshPlan) {
+	if (!plan.driveChanged && !plan.shares.length) return
+	const work: Promise<unknown>[] = plan.shares.map(id => invalidateShares(client, id, 'users'))
+	if (plan.driveChanged) work.push(invalidateDrive(client), client.invalidateQueries({queryKey: storageKeys.all}))
+	for (const {projectId, present} of plan.backgrounds) {
+		const key = {queryKey: projectBackgroundKeys.project(projectId), exact: true}
+		// Stop an old in-flight blob before changing visibility. Clearing
+		// must not refetch the just-deleted image from the server.
+		work.push(client.cancelQueries(key))
+		updateBackgroundFields(client, projectId, {
+			background_information: present ? {type: 'upload'} : null,
+			background_blur_hash: '',
+		})
+		if (present) work.push(client.invalidateQueries(key))
+		else client.removeQueries(key)
+		if (!plan.shares.includes(projectId)) {
+			work.push(client.invalidateQueries({queryKey: projectKeys.detail(projectId)}))
+		}
+	}
+	if (plan.backgrounds.length) work.push(client.invalidateQueries({queryKey: projectKeys.list()}))
+	return Promise.all(work)
+}
+
 async function settleAgentChanges(client: QueryClient, plan: AgentRefreshPlan) {
 	plan.routines.forEach(id => recordRoutineWrite(client, id))
 	const changes = taskChanges(plan)
@@ -1044,6 +1099,7 @@ async function settleAgentChanges(client: QueryClient, plan: AgentRefreshPlan) {
 	const lists = changes.length ? false : plan.taskLists
 	await Promise.all([
 		refreshCompassReceipts(client, plan.compass),
+		refreshCollaboration(client, plan),
 		refreshNoteReceipts(client, plan.notes),
 		...plan.versionSaves.map(project => client.invalidateQueries({queryKey: projectVersionKeys.project(project)})),
 		...plan.versionRestores.map(restore => applyProjectVersionRestoreResult(client, restore)),
