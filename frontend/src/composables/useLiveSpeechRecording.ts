@@ -81,6 +81,7 @@ export function useLiveSpeechRecording<Owner>(options: {
 	sampleRate?: (owner: Owner) => number,
 	siteEngine?: (owner: Owner) => SiteEngine | undefined,
 	mode?: (owner: Owner) => LiveSpeechMode,
+	navigation?: boolean,
 	onCommand?: (text: string, owner: Owner) => void,
 	onConfirmed?: (text: string, owner: Owner) => void,
 	onFrame?: (pcm: ArrayBuffer, owner: Owner) => void,
@@ -358,6 +359,7 @@ export function useLiveSpeechRecording<Owner>(options: {
 				connectionID: s.connectionID,
 				siteEngine: s.siteEngine,
 				mode: s.mode,
+				navigation: options.navigation,
 				isCurrent: () => s.current() && !s.closed,
 				onEvent: event => receive(s, event),
 				onClose: () => {

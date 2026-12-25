@@ -80,6 +80,21 @@ describe('authenticated short speech socket', () => {
 		}))
 	})
 
+	it('marks only a personal voice command for public product vocabulary', async () => {
+		const h = setup()
+		await openLiveSpeechSocket({...h.options, navigation: true, mode: 'commands'})
+		await openLiveSpeechSocket({...h.options, navigation: true, siteEngine: 'balanced', mode: 'commands'})
+		await openLiveSpeechSocket({...h.options, mode: 'dictate'})
+		const [remote, local, dictation] = SocketFixture.instances.map(socket => {
+			socket.onopen?.()
+			return JSON.parse(socket.send.mock.calls[0][0])
+		})
+		expect(remote).toMatchObject({action: 'commands', navigation: true})
+		expect(local).toMatchObject({action: 'control', site_engine: 'balanced', turns: true})
+		expect(local).not.toHaveProperty('navigation')
+		expect(dictation).not.toHaveProperty('navigation')
+	})
+
 	it('uses the refreshed token without changing the original owner', async () => {
 		auth.expired.mockReturnValue(true)
 		auth.refresh.mockImplementation(async () => { auth.token = 'fresh-token' })

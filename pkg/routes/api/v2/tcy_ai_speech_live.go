@@ -65,11 +65,15 @@ type shortSpeechStart struct {
 	ConnectionID string `json:"connection_id"`
 	SiteEngine   string `json:"site_engine,omitempty"`
 	Turns        bool   `json:"turns,omitempty"`
+	Navigation   bool   `json:"navigation,omitempty"`
 }
 
 // Older servers reject "control" before accessing a personal connection.
 // Never silently send site-only audio to the default cloud service.
 func (s shortSpeechStart) valid() bool {
+	if s.Navigation && s.Action != "start" && s.Action != "commands" {
+		return false
+	}
 	if s.Action == "control" {
 		return tcyai.ValidVoiceEngine(s.SiteEngine) && s.ConnectionID == ""
 	}
@@ -119,6 +123,9 @@ func (s shortSpeechStart) engine(ctx context.Context, uid int64) (shortSpeechEng
 	connection, err := settings.Find(s.ConnectionID, "transcription")
 	if err != nil {
 		return shortSpeechEngine{}, false
+	}
+	if s.Navigation {
+		connection = tcyai.VoiceCommandConnection(connection)
 	}
 	sampleRate := tcyai.ShortSpeechSampleRate
 	if s.Action == "commands" && connection.EffectiveProtocol() != "openai-realtime" {

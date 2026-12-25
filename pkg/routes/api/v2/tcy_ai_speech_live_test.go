@@ -636,6 +636,7 @@ func TestShortSpeechDictationRequiresExplicitCloudAndReusesOneStream(t *testing.
 		{Action: "dictate", Token: token},
 		{Action: "dictate", Token: token, ConnectionID: "  "},
 		{Action: "dictate", Token: token, ConnectionID: "live", SiteEngine: "clear"},
+		{Action: "dictate", Token: token, ConnectionID: "live", Navigation: true},
 	} {
 		socket, ctx := controlSocket(t, url, start)
 		require.Equal(t, "invalid_start", readShortSpeech(ctx, t, socket).Code)

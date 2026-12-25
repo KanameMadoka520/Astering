@@ -103,6 +103,7 @@ export function useCommandInput(onText: (text: string, review: boolean, source: 
 		siteEngine: attempt => attempt.engine,
 		sampleRate: attempt => attempt.rate,
 		mode: attempt => attempt.reuse ? 'commands' : 'start',
+		navigation: true,
 		onCommand: received,
 		onTranscript(value, attempt) {
 			if (!current(attempt)) return

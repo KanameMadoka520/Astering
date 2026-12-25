@@ -154,6 +154,27 @@ func NavigationSpeech(ctx context.Context, uid int64, source string, audio []byt
 	return TranscribeVoiceCommand(ctx, uid, source, "", "", audio)
 }
 
+// VoiceCommandConnection gives the official live recognizer a small public
+// vocabulary only for commands. Never mix private aliases, titles or recent
+// utterances into the provider configuration, including shared connections.
+func VoiceCommandConnection(c Connection) Connection {
+	base := strings.TrimRight(c.BaseURL, "/")
+	if c.EffectiveProtocol() != "openai-realtime" || c.Model != "gpt-live-transcribe" ||
+		(base != "wss://api.openai.com/v1" && base != "https://api.openai.com/v1") {
+		return c
+	}
+	var opts SpeechOptions
+	if c.Speech != nil {
+		opts = *c.Speech
+		if opts.Prompt != "" || len(opts.Hotwords) > 0 {
+			return c
+		}
+	}
+	opts.Hotwords = []string{"Astering", "Arona", "MCP", "阿罗娜", "星图", "札记", "行动纲领", "看板", "甘特图", "网盘"} //nolint:gosmopolitan // Public Mandarin recognition vocabulary.
+	c.Speech = &opts
+	return c
+}
+
 func TranscribeVoiceCommand(ctx context.Context, uid int64, source, connectionID, engine string, audio []byte) (string, error) {
 	if len(audio) > voicePersonalMaxBytes || (source == "local" && len(audio) > NavigationMaxAudioBytes) {
 		return "", ErrNavigationAudio
@@ -191,7 +212,7 @@ func TranscribeVoiceCommand(ctx context.Context, uid int64, source, connectionID
 		if (rate == 24000) != (connection.EffectiveProtocol() == "openai-realtime") {
 			return "", ErrNavigationAudio
 		}
-		text, err = Transcribe(ctx, connection, "command.wav", audio)
+		text, err = Transcribe(ctx, VoiceCommandConnection(connection), "command.wav", audio)
 		if err != nil {
 			return "", ErrNavigationProvider
 		}

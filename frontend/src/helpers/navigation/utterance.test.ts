@@ -163,6 +163,21 @@ describe('hands-free turn detection', () => {
 		expect(append(mic, 2, () => silent).end).toBe('done')
 	})
 
+	it('ends a stable request for the notes page promptly, without shortening an unfinished title or dictation', () => {
+		for (const text of ['打开我的笔记', '请帮我进入笔记', 'Open my notes', 'Show me my notes']) {
+			const mic = new Utterance('adaptive')
+			append(mic, 10, voice)
+			mic.revise(text)
+			expect(append(mic, 3, () => silent).end).toBeUndefined()
+			expect(append(mic, 1, () => silent).end).toBe('done')
+			expect(phraseShape(text, 'dictation')).toBe('open')
+		}
+		for (const text of ['打开笔记里面的', '打开我的笔记，', 'Open my notes about', 'Open my notes, I mean']) {
+			expect(phraseShape(text)).toBe('unfinished')
+		}
+		expect(phraseShape('我刚才提到的那份课堂笔记')).toBe('open')
+	})
+
 	it('allows pauses when dictating content even if the words sound like a navigation command', () => {
 		const mic = new Utterance('adaptive', COMMAND_RATE, {purpose: 'dictation', continuous: true})
 		append(mic, 5, voice)

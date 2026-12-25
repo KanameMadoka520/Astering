@@ -66,8 +66,10 @@ func siteTranscript(ctx context.Context, engine string, pcm []byte, final bool) 
 type voiceBuffer struct {
 	pcm            []byte
 	start          int
+	onset          int
 	last           int
 	next           int
+	tailTried      bool
 	decodedThrough int
 	decodedText    string
 }
@@ -84,6 +86,7 @@ func (b *voiceBuffer) appendFrame(frame []byte) error {
 		sample := int16(binary.LittleEndian.Uint16(b.pcm[i:])) // #nosec G115 -- PCM16 is signed
 		if sample > 12 || sample < -12 {
 			if b.last == 0 {
+				b.onset = i
 				b.start = max(0, i-320*voiceBytesPerMS)
 				b.next = i + 550*voiceBytesPerMS
 			}
@@ -99,8 +102,21 @@ func (b *voiceBuffer) samples() []byte {
 }
 
 func (b *voiceBuffer) previewDue() bool {
-	if b.last == 0 || len(b.pcm) < b.next || len(b.pcm)-b.last >= 450*voiceBytesPerMS {
+	quiet := len(b.pcm) - b.last
+	if b.last == 0 || quiet >= 450*voiceBytesPerMS {
 		return false
+	}
+	if len(b.pcm) < b.next {
+		// Once the right padding is complete, the decoder has the same
+		// bytes a commit would receive. Move one low-priority preview
+		// forward to overlap recognition with the client's turn decision.
+		// Never retry a dropped preview during the same hesitation.
+		if b.tailTried || quiet < voiceTailBytes || b.last-b.onset < 160*voiceBytesPerMS {
+			return false
+		}
+	}
+	if quiet >= voiceTailBytes {
+		b.tailTried = true
 	}
 	// Less frequent previews as the utterance grows (bounded total work).
 	b.next = len(b.pcm) + max(520*voiceBytesPerMS, (len(b.pcm)-b.start)/4)

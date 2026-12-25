@@ -13,6 +13,10 @@ export function phraseShape(text: string, purpose: TurnUse = 'control'): PhraseS
 		/\b(?:open|go to|take me|show me|find|the|of|to|on|my|a|an|in|named|about|but|and|or|so|if|is|because|with|for|uh|um|sorry|i mean|actually|instead of)$/iu.test(words)) return 'unfinished'
 	if (purpose === 'control' && /(?:返回|上[一个]+页|回去|暂停|停下|停止|关闭语音控制|取消|是的|确认|确定|第[一二两三四五六七八九十\d]+[个篇项]|上一[篇周月]|下一[篇周月]|向[上下](?:翻|滑|滚动)|回到顶部|滚到底部|\b(?:stop|go back|yes|no|cancel|scroll down|scroll up|next week))$/iu.test(words)) return 'command'
 	if (/[。！？.!?；;]$/u.test(raw)) return 'sentence'
+	// A full, short request for the notes page is common. Matching the
+	// whole request keeps the longer pause for named articles and qualifiers.
+	if (purpose === 'control' &&
+		/^(?:(?:请|帮我|带我|给我|我想)*(?:进入|打开|回到|切到|查看|去)(?:我的)?笔记(?:本)?|(?:please )?(?:open|go to|show(?: me)?) (?:my )?notes)$/iu.test(words)) return 'command'
 	if (purpose === 'control' && /(?:工作台|首页|项目列表|我的网盘|网盘|回收站|日历|阿罗[娜纳]|星图|通知中心|提醒|看板|设置|标签|团队|任务列表|\b(?:home|calendar|drive|dashboard|settings|arona|projects|notifications))$/iu.test(words)) return 'command'
 	return 'open'
 }

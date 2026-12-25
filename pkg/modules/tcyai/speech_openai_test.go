@@ -217,3 +217,36 @@ func TestTCYAIOpenAISpeechErrorsAndCancellation(t *testing.T) {
 		})
 	}
 }
+
+func TestVoiceCommandRecognitionHints(t *testing.T) {
+	original := Connection{
+		Protocol: "openai-realtime",
+		Model:    "gpt-live-transcribe",
+		BaseURL:  "wss://api.openai.com/v1",
+		Speech: &SpeechOptions{
+			Delay:    "low",
+			Language: "auto",
+		},
+	}
+	c := VoiceCommandConnection(original)
+	require.NotSame(t, original.Speech, c.Speech)
+	require.Empty(t, original.Speech.Hotwords)
+	frame := openAISpeechTranscription(c)
+	require.Contains(t, frame["keywords"], "Astering")
+	require.NotContains(t, frame, "prompt")
+	require.Equal(t, "low", frame["delay"])
+	require.NotContains(t, openAISpeechTranscription(original), "keywords")
+	custom := original
+	custom.Speech = &SpeechOptions{Hotwords: []string{"My term"}}
+	require.Equal(t, custom, VoiceCommandConnection(custom))
+	custom.Speech = &SpeechOptions{Prompt: "Preferred brief"}
+	require.Equal(t, custom, VoiceCommandConnection(custom))
+	custom.Speech = nil
+	custom.BaseURL = "https://api.openai.com.example.invalid/v1"
+	require.Equal(t, custom, VoiceCommandConnection(custom))
+	custom.BaseURL = "https://api.openai.com/v1/"
+	require.NotEmpty(t, VoiceCommandConnection(custom).Speech.Hotwords)
+	custom.Model = "gpt-realtime-whisper"
+	require.Equal(t, custom, VoiceCommandConnection(custom))
+	require.NotContains(t, openAISpeechTranscription(VoiceCommandConnection(custom)), "keywords")
+}

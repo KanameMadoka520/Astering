@@ -39,6 +39,7 @@ export async function openLiveSpeechSocket(options: {
 	connectionID: string,
 	siteEngine?: SiteEngine,
 	mode?: LiveSpeechMode,
+	navigation?: boolean,
 	isCurrent: () => boolean,
 	onEvent: (event: LiveSpeechEvent) => void,
 	onClose: () => void,
@@ -59,6 +60,7 @@ export async function openLiveSpeechSocket(options: {
 				token: getToken(),
 				connection_id: options.siteEngine ? undefined : options.connectionID,
 				site_engine: options.siteEngine,
+				navigation: !options.siteEngine && options.navigation ? true : undefined,
 				turns: options.siteEngine && options.mode === 'commands' ? true : undefined,
 			}))
 		} catch {
