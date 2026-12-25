@@ -19,6 +19,7 @@ package tcyai
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"io"
 	"net"
 	"path/filepath"
@@ -26,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -215,4 +217,122 @@ func TestNavigationCancelClosesWorker(t *testing.T) {
 	_, err = conn.Read(request)
 	require.ErrorIs(t, err, io.EOF)
 	require.ErrorIs(t, <-done, ErrNavigationUnavailable)
+}
+
+func TestNavigationScopedAndSpokenIntents(t *testing.T) {
+	const text = "could you find the hand out task for North Harbor"
+	for _, content := range []string{
+		`{"page":"task","subject":"hand out","in_project":"North Harbor"}`,
+		`{"page":"task","subject":"handout","current_project":true}`,
+		`{"page":"projectSharing","subject":"North Harbor"}`,
+		`{"page":"projectBackground","subject":"North Harbor"}`,
+		`{"page":"driveTrash"}`, `{"page":"drivePinned"}`,
+	} {
+		got := parseNavigationIntent(text, Message{Content: content})
+		assert.NotEqual(t, "unknown", got.Intent.Page, content)
+	}
+	for _, content := range []string{
+		`{"page":"task","subject":"hand out","in_project":"Different"}`,
+		`{"page":"task","subject":"hand out","current_project":true,"in_project":"North Harbor"}`,
+		`{"page":"note","subject":"hand out","in_project":"North Harbor"}`,
+		`{"page":"task","in_project":"North Harbor"}`,
+		`{"page":"drive","resource_id":9}`,
+		`{"page":"drive","in_project":"North Harbor"}`,
+		`{"page":"board","control":"next"}`,
+		`{"page":"board","control":"delete"}`,
+		`{"page":"calendar","period":"today","control":"previous"}`,
+		`{"page":"calendar","page":"drive"}`,
+		`{"page":"task","subject":"hand out","in_project":"#11"}`,
+	} {
+		got := parseNavigationIntent(text, Message{Content: content})
+		assert.Equal(t, "unknown", got.Intent.Page, content)
+	}
+}
+
+func parseNavigationIntent(command string, message Message, recent ...VoiceTurn) NavigationResult {
+	return parseSpokenIntent(command, message, "", recent)
+}
+
+func TestNavigationSurfaceControls(t *testing.T) {
+	for _, surface := range voiceSurfaces {
+		for _, action := range surfaceControls(surface) {
+			intent := NavigationIntent{Page: surface, Control: action}
+			if action == "column" {
+				intent.Subject = "Inbox"
+			}
+			raw, err := json.Marshal(intent)
+			require.NoError(t, err)
+			reply := Message{Content: string(raw)}
+			assert.Equal(t, intent, parseSpokenIntent("Take me to Inbox", reply, surface, nil).Intent)
+			assert.Equal(t, "context", parseSpokenIntent("Take me to Inbox", reply, "", nil).Reason)
+		}
+	}
+	for _, raw := range []string{
+		`{"page":"board","control":"column"}`,
+		`{"page":"board","control":"column","subject":"not mentioned"}`,
+		`{"page":"board","control":"transcript"}`,
+		`{"page":"board","control":"next","subject":"Inbox"}`,
+		`{"page":"board","control":"next","reference":1}`,
+		`{"page":"board","control":null}`,
+		`{"page":"board","Control":"next"}`,
+		`{"page":"board","control":"next"} {}`,
+	} {
+		result := parseSpokenIntent("Take me to Inbox", Message{Content: raw}, "board", nil)
+		require.Equal(t, "unknown", result.Intent.Page, raw)
+		require.NotEmpty(t, result.Reason)
+	}
+	require.False(t, groundedSubject("North\nHarbor", "North Harbor"))
+}
+
+func TestNavigationSpokenNameBoundaries(t *testing.T) {
+	require.True(t, groundedSubject("Hand Out １２, today", "Handout 12"))
+	require.True(t, groundedSubject("Classroom or Class", "class"))
+	require.False(t, groundedSubject("Lab 123", "Lab 12"))
+	require.False(t, groundedSubject("Lab 123", "23"))
+	require.False(t, groundedSubject("Classroom", "Room"))
+}
+
+func TestNavigationNoteFilters(t *testing.T) {
+	const prompt = "classroom recordings from yesterday"
+	got := parseNavigationIntent(prompt, Message{Content: `{"page":"notes","period":"yesterday","subject":"classroom","note_filter":"recorded"}`})
+	require.Equal(t, "recorded", got.Intent.NoteFilter)
+	require.Equal(t, "classroom", got.Intent.Subject)
+	for _, raw := range []string{
+		`{"page":"notes","note_filter":"unknown"}`,
+		`{"page":"board","note_filter":"created"}`,
+		`{"page":"notes","subject":"class","note_filter":"recorded"}`,
+		`{"page":"notes","control":"transcript","note_filter":"recorded"}`,
+		`{"page":"notes","view":"day","period":"yesterday"}`,
+	} {
+		result := parseSpokenIntent(prompt, Message{Content: raw}, "notes", nil)
+		require.Equal(t, "unknown", result.Intent.Page)
+	}
+}
+
+func TestNavigationDeepLinksAreSingleGroundedDestinations(t *testing.T) {
+	const prompt = "Review for North Harbor in today's notes"
+	for _, content := range []string{
+		`{"page":"board","subject":"North Harbor","column":"Review"}`,
+		`{"page":"note","subject":"Review","section":"transcript"}`,
+		`{"page":"notes","period":"today","section":"preview"}`,
+		`{"page":"notes","note_filter":"latest","section":"article"}`,
+	} {
+		got := parseNavigationIntent(prompt, Message{Content: content})
+		assert.NotEqual(t, "unknown", got.Intent.Page, content)
+	}
+	for _, content := range []string{
+		`{"page":"board","subject":"North Harbor","column":"Invented"}`,
+		`{"page":"board","column":"Review"}`,
+		`{"page":"board","subject":"North Harbor","column":"Review","control":"column"}`,
+		`{"page":"board","subject":"North Harbor","column":"Review","reference":1}`,
+		`{"page":"notes","column":"Review","note_filter":"pinned"}`,
+		`{"page":"notes","section":"transcript"}`,
+		`{"page":"notes","period":"today","section":"record"}`,
+		`{"page":"note","section":"transcript","subject":"Review","column":"Review"}`,
+		`{"page":"note","section":"preview","control":"next","subject":"Review"}`,
+		`{"page":"task","subject":"Review","section":"article"}`,
+	} {
+		got := parseSpokenIntent(prompt, Message{Content: content}, "board", nil)
+		assert.Equal(t, "unknown", got.Intent.Page, content)
+	}
 }

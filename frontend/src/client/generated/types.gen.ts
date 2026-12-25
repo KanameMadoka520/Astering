@@ -844,6 +844,10 @@ export type AsterNote = {
      */
     readonly id?: number;
     /**
+     * Only for filtered transcript matches. Cursor of the matching immutable segment within this note.
+     */
+    readonly matched_segment_id?: number;
+    /**
      * Pinned notes appear before other notes.
      */
     pinned?: boolean;
@@ -882,6 +886,52 @@ export type AsterNoteImportReceipt = {
      * Committed note counters and current article revision.
      */
     stats?: AsterNoteTranscriptState;
+};
+
+export type AsterNoteLookupBody = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Inclusive local date, YYYY-MM-DD. Requires date_until. Maximum 31 civil days.
+     */
+    date_from?: string;
+    /**
+     * Exclusive local date, YYYY-MM-DD. Requires date_from.
+     */
+    date_until?: string;
+    /**
+     * Single local day only. Morning before 12:00, afternoon before 18:00, evening until local midnight.
+     */
+    day_part?: 'morning' | 'afternoon' | 'evening';
+    /**
+     * Optional pin filter.
+     */
+    pinned?: boolean;
+    /**
+     * Title or article search.
+     */
+    q?: string;
+    /**
+     * Activity matches creation or latest save. Created matches creation. Recorded uses segment capture times. Latest recording selects only the most recent known capture.
+     */
+    time_field?: 'activity' | 'created' | 'recorded' | 'latest_recording';
+    /**
+     * Literal phrase in the same captured segment. Requires recorded or latest_recording and both dates. No wildcards.
+     */
+    transcript_contains?: string;
+};
+
+export type AsterNoteMatch = {
+    created?: string;
+    id?: number;
+    /**
+     * Segment of this note only, in transcript order or by capture clock when requesting latest_recording.
+     */
+    matched_segment_id?: number;
+    title?: string;
+    updated?: string;
 };
 
 export type AsterNoteOrganization = {
@@ -4038,6 +4088,10 @@ export type NavigationCapabilities = {
      */
     assistant?: boolean;
     /**
+     * This account has explicitly saved voice bookmarks. The actual phrases require a separate request.
+     */
+    has_aliases?: boolean;
+    /**
      * A local speech and semantic worker is installed.
      */
     local?: boolean;
@@ -4057,9 +4111,29 @@ export type NavigationCapabilities = {
 
 export type NavigationIntent = {
     /**
+     * An exact spoken column title within the named project board.
+     */
+    column?: string;
+    /**
+     * An allowlisted interaction on the specified active surface only.
+     */
+    control?: 'next' | 'previous' | 'nextDay' | 'previousDay' | 'nextWeek' | 'previousWeek' | 'nextMonth' | 'previousMonth' | 'nextPage' | 'previousPage' | 'preview' | 'article' | 'transcript' | 'firstColumn' | 'lastColumn' | 'column' | 'left' | 'right' | 'top' | 'bottom' | 'scrollUp' | 'scrollDown';
+    /**
+     * Find this task only within the current project. Cannot be combined with in_project.
+     */
+    current_project?: boolean;
+    /**
+     * Separately spoken project name for a task. Always constrain the task search to this project.
+     */
+    in_project?: string;
+    /**
+     * Optional personal note list lookup. Only for the notes destination.
+     */
+    note_filter?: 'activity' | 'created' | 'recorded' | 'latest_recording' | 'pinned' | 'latest';
+    /**
      * A named destination, or unknown when the command is not understood.
      */
-    page?: 'home' | 'open' | 'today' | 'overdue' | 'upcoming' | 'calendar' | 'projects' | 'project' | 'board' | 'list' | 'table' | 'gantt' | 'versions' | 'timeline' | 'lifecycle' | 'task' | 'notes' | 'note' | 'compass' | 'principle' | 'action' | 'vision' | 'memory' | 'journal' | 'drive' | 'arona' | 'aronaPreferences' | 'automations' | 'labels' | 'teams' | 'settings' | 'models' | 'speech' | 'roles' | 'mcp' | 'storage' | 'sessions' | 'push' | 'showcase' | 'profile' | 'email' | 'unknown';
+    page?: 'home' | 'open' | 'today' | 'overdue' | 'upcoming' | 'calendar' | 'projects' | 'project' | 'board' | 'list' | 'table' | 'gantt' | 'versions' | 'projectSharing' | 'projectBackground' | 'timeline' | 'lifecycle' | 'task' | 'notes' | 'note' | 'compass' | 'principle' | 'action' | 'vision' | 'memory' | 'journal' | 'drive' | 'driveTrash' | 'drivePinned' | 'arona' | 'aronaPreferences' | 'automations' | 'labels' | 'teams' | 'settings' | 'models' | 'speech' | 'roles' | 'mcp' | 'storage' | 'sessions' | 'push' | 'showcase' | 'profile' | 'email' | 'unknown';
     /**
      * Relative period, interpreted in the account time zone.
      */
@@ -4068,6 +4142,10 @@ export type NavigationIntent = {
      * One-based position, oldest first, of a previous note, task or project in this command's recent list. Never a resource ID.
      */
     reference?: number;
+    /**
+     * A read-only panel inside a named note or a note lookup.
+     */
+    section?: 'transcript' | 'article' | 'preview';
     /**
      * Optional verbatim name from the command. Not an authenticated resource identifier.
      */
@@ -4091,6 +4169,10 @@ export type NavigationResult = {
      * Validated page classification. Can never execute a change.
      */
     intent?: NavigationIntent;
+    /**
+     * Coarse rejection reason only, never provider text.
+     */
+    reason?: 'invalid' | 'ungrounded' | 'scope' | 'context' | 'uncertain';
     /**
      * Ask the user to select a result before opening anything.
      */
@@ -4361,6 +4443,18 @@ export type PaginatedAsterNote = {
      */
     readonly $schema?: string;
     items?: Array<AsterNote> | null;
+    page?: number;
+    per_page?: number;
+    total?: number;
+    total_pages?: number;
+};
+
+export type PaginatedAsterNoteMatch = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    items?: Array<AsterNoteMatch> | null;
     page?: number;
     per_page?: number;
     total?: number;
@@ -9268,6 +9362,36 @@ export type VikunjaInfos = {
     webhooks_enabled?: boolean;
 };
 
+export type VoiceAlias = {
+    /**
+     * A fixed Astering destination. No URL, script, command or model input.
+     */
+    page?: string;
+    /**
+     * Short, deliberately assigned spoken name. Letters, digits and spaces only.
+     */
+    phrase?: string;
+    /**
+     * Positive resource number for an individual note, task, project view or space. Does not confer access.
+     */
+    resource_id?: number;
+};
+
+export type VoiceAliasBook = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * All explicitly saved voice shortcuts. An empty array removes the user's shortcuts.
+     */
+    aliases?: Array<VoiceAlias> | null;
+    /**
+     * Current account revision. Stale replacements return HTTP 409.
+     */
+    revision?: number;
+};
+
 export type VoiceChoice = {
     /**
      * Expected connection for this choice. Reject stale profile assignments.
@@ -9324,6 +9448,10 @@ export type VoiceCommand = {
      * Optional short-lived context in this voice session. Model mode only.
      */
     recent?: Array<VoiceTurn> | null;
+    /**
+     * Optional active control surface. A public page kind only, never a title, route or resource number.
+     */
+    surface?: 'calendar' | 'notes' | 'board' | 'table';
     /**
      * One command. No document contents.
      */
@@ -9688,6 +9816,37 @@ export type AsterNoteImportReceiptWritable = {
      * Committed note counters and current article revision.
      */
     stats?: AsterNoteTranscriptState;
+};
+
+export type AsterNoteLookupBodyWritable = {
+    /**
+     * Inclusive local date, YYYY-MM-DD. Requires date_until. Maximum 31 civil days.
+     */
+    date_from?: string;
+    /**
+     * Exclusive local date, YYYY-MM-DD. Requires date_from.
+     */
+    date_until?: string;
+    /**
+     * Single local day only. Morning before 12:00, afternoon before 18:00, evening until local midnight.
+     */
+    day_part?: 'morning' | 'afternoon' | 'evening';
+    /**
+     * Optional pin filter.
+     */
+    pinned?: boolean;
+    /**
+     * Title or article search.
+     */
+    q?: string;
+    /**
+     * Activity matches creation or latest save. Created matches creation. Recorded uses segment capture times. Latest recording selects only the most recent known capture.
+     */
+    time_field?: 'activity' | 'created' | 'recorded' | 'latest_recording';
+    /**
+     * Literal phrase in the same captured segment. Requires recorded or latest_recording and both dates. No wildcards.
+     */
+    transcript_contains?: string;
 };
 
 export type AsterNoteOrganizationWritable = {
@@ -11008,6 +11167,10 @@ export type NavigationCapabilitiesWritable = {
      */
     assistant?: boolean;
     /**
+     * This account has explicitly saved voice bookmarks. The actual phrases require a separate request.
+     */
+    has_aliases?: boolean;
+    /**
      * A local speech and semantic worker is installed.
      */
     local?: boolean;
@@ -11034,6 +11197,10 @@ export type NavigationResultWritable = {
      * Validated page classification. Can never execute a change.
      */
     intent?: NavigationIntent;
+    /**
+     * Coarse rejection reason only, never provider text.
+     */
+    reason?: 'invalid' | 'ungrounded' | 'scope' | 'context' | 'uncertain';
     /**
      * Ask the user to select a result before opening anything.
      */
@@ -11220,6 +11387,14 @@ export type PaginatedAdminUserWritable = {
 
 export type PaginatedAsterNoteWritable = {
     items?: Array<AsterNoteWritable> | null;
+    page?: number;
+    per_page?: number;
+    total?: number;
+    total_pages?: number;
+};
+
+export type PaginatedAsterNoteMatchWritable = {
+    items?: Array<AsterNoteMatch> | null;
     page?: number;
     per_page?: number;
     total?: number;
@@ -13480,6 +13655,17 @@ export type VikunjaInfosWritable = {
     webhooks_enabled?: boolean;
 };
 
+export type VoiceAliasBookWritable = {
+    /**
+     * All explicitly saved voice shortcuts. An empty array removes the user's shortcuts.
+     */
+    aliases?: Array<VoiceAlias> | null;
+    /**
+     * Current account revision. Stale replacements return HTTP 409.
+     */
+    revision?: number;
+};
+
 export type VoiceCommandWritable = {
     /**
      * Expected resolved profile connection. Cannot override a template.
@@ -13497,6 +13683,10 @@ export type VoiceCommandWritable = {
      * Optional short-lived context in this voice session. Model mode only.
      */
     recent?: Array<VoiceTurn> | null;
+    /**
+     * Optional active control surface. A public page kind only, never a title, route or resource number.
+     */
+    surface?: 'calendar' | 'notes' | 'board' | 'table';
     /**
      * One command. No document contents.
      */
@@ -15020,6 +15210,56 @@ export type NavigationCapabilitiesResponses = {
 };
 
 export type NavigationCapabilitiesResponse = NavigationCapabilitiesResponses[keyof NavigationCapabilitiesResponses];
+
+export type VoiceAliasesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/ai/navigation/aliases';
+};
+
+export type VoiceAliasesErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type VoiceAliasesError = VoiceAliasesErrors[keyof VoiceAliasesErrors];
+
+export type VoiceAliasesResponses = {
+    /**
+     * OK
+     */
+    200: VoiceAliasBook;
+};
+
+export type VoiceAliasesResponse = VoiceAliasesResponses[keyof VoiceAliasesResponses];
+
+export type VoiceAliasesSaveData = {
+    body: VoiceAliasBookWritable;
+    path?: never;
+    query?: never;
+    url: '/ai/navigation/aliases';
+};
+
+export type VoiceAliasesSaveErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type VoiceAliasesSaveError = VoiceAliasesSaveErrors[keyof VoiceAliasesSaveErrors];
+
+export type VoiceAliasesSaveResponses = {
+    /**
+     * OK
+     */
+    200: VoiceAliasBook;
+};
+
+export type VoiceAliasesSaveResponse = VoiceAliasesSaveResponses[keyof VoiceAliasesSaveResponses];
 
 export type NavigationInterpretData = {
     body: VoiceCommandWritable;
@@ -17475,6 +17715,31 @@ export type NotesLiveConnectionsResponses = {
 };
 
 export type NotesLiveConnectionsResponse = NotesLiveConnectionsResponses[keyof NotesLiveConnectionsResponses];
+
+export type NotesLookupData = {
+    body: AsterNoteLookupBodyWritable;
+    path?: never;
+    query?: never;
+    url: '/notes/lookup';
+};
+
+export type NotesLookupErrors = {
+    /**
+     * Error
+     */
+    default: VikunjaErrorModel;
+};
+
+export type NotesLookupError = NotesLookupErrors[keyof NotesLookupErrors];
+
+export type NotesLookupResponses = {
+    /**
+     * OK
+     */
+    200: PaginatedAsterNoteMatch;
+};
+
+export type NotesLookupResponse = NotesLookupResponses[keyof NotesLookupResponses];
 
 export type NotesDeleteData = {
     body?: never;

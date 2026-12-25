@@ -135,6 +135,7 @@ type VoiceTurn struct {
 }
 
 type VoiceCommand struct {
+	Surface      string      `json:"surface,omitempty" enum:"calendar,notes,board,table" doc:"Optional active control surface. A public page kind only, never a title, route or resource number."`
 	Method       string      `json:"method" enum:"local,assistant" doc:"Site matcher or explicitly enabled model. No implicit escalation."`
 	Text         string      `json:"text" minLength:"1" maxLength:"240" doc:"One command. No document contents."`
 	ProfileID    string      `json:"profile_id,omitempty" maxLength:"80" doc:"Account-owned custom Arona profile. Empty follows the default connection."`
@@ -148,7 +149,10 @@ func validVoiceWords(text string) bool {
 }
 
 func (r VoiceCommand) context(now string) (content, quoted string, err error) {
-	if len(r.Recent) == 0 {
+	if r.Surface != "" && !slices.Contains(voiceSurfaces, r.Surface) {
+		return "", "", ErrNavigationCommand
+	}
+	if len(r.Recent) == 0 && r.Surface == "" {
 		return now, now, nil
 	}
 	if len(r.Recent) > 4 {
@@ -164,11 +168,13 @@ func (r VoiceCommand) context(now string) (content, quoted string, err error) {
 	// History is data in the same user message. No model-created history,
 	// assistant roles, page names from the database, URLs or document IDs.
 	data, err := json.Marshal(struct {
-		Recent []VoiceTurn `json:"recent"`
-		Now    string      `json:"now"`
+		Surface string      `json:"surface,omitempty"`
+		Recent  []VoiceTurn `json:"recent,omitempty"`
+		Now     string      `json:"now"`
 	}{
-		Recent: r.Recent,
-		Now:    now,
+		Surface: r.Surface,
+		Recent:  r.Recent,
+		Now:     now,
 	})
 	if err != nil {
 		return "", "", ErrNavigationCommand

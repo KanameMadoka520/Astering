@@ -209,3 +209,74 @@ func TestNavigationHumanSessions(t *testing.T) {
 	require.Equal(t, "ask", s.Preferences.DefaultProfile)
 	require.Equal(t, "chat", s.Assistant)
 }
+
+func TestNavigationAliases(t *testing.T) {
+	i18n.Init()
+	e, err := setupTestEnv()
+	require.NoError(t, err)
+	oldPath := config.FilesBasePath.GetString()
+	config.FilesBasePath.Set(t.TempDir())
+	t.Cleanup(func() { config.FilesBasePath.Set(oldPath) })
+	token := humaTokenFor(t, &testuser1)
+	other := humaTokenFor(t, &testuser2)
+	share, err := auth.NewLinkShareJWTAuthtoken(&models.LinkSharing{
+		ID:        1,
+		Hash:      "fixture",
+		ProjectID: 1,
+	})
+	require.NoError(t, err)
+	const root = "/api/v2/ai/navigation"
+	const target = root + "/aliases"
+	const draft = `{"revision":0,"aliases":[{"phrase":"study hall","page":"board","resource_id":1},{"phrase":"work bench","page":"home"}]}`
+	for _, identity := range []string{"", share} {
+		assert.Contains(t, []int{401, 403}, humaRequest(t, e, "GET", target, "", identity, "").Code)
+		assert.Contains(t, []int{401, 403}, humaRequest(t, e, "POST", target, draft, identity, "").Code)
+	}
+	read := func(identity string) string {
+		rec := humaRequest(t, e, "GET", target, "", identity, "")
+		require.Equal(t, 200, rec.Code, rec.Body.String())
+		require.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+		var payload map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
+		delete(payload, "$schema")
+		data, err := json.Marshal(payload)
+		require.NoError(t, err)
+		return string(data)
+	}
+	assert.JSONEq(t, `{"aliases":[],"revision":0}`, read(token))
+	for _, invalid := range []string{
+		`[{"phrase":"open item","page":"javascript:alert(1)"}]`,
+		`[{"phrase":"my alias","page":"unknown"}]`,
+		`[{"phrase":"my alias","page":"task"}]`,
+		`[{"phrase":"my alias","page":"settings","resource_id":1}]`,
+		`[{"phrase":"my alias","page":"board","resource_id":-2}]`,
+		`[{"phrase":"my alias","page":"drive","url":"https://other.invalid"}]`,
+		`[{"phrase":"my alias","page":"drive"},{"phrase":"My ALIAS","page":"notes"}]`,
+		`[{"phrase":"  ","page":"drive"}]`,
+		`[{"phrase":"https://other.invalid","page":"drive"}]`,
+	} {
+		rec := humaRequest(t, e, "POST", target, `{"revision":0,"aliases":`+invalid+`}`, token, "")
+		assert.Contains(t, []int{400, 422}, rec.Code, invalid)
+	}
+	write := humaRequest(t, e, "POST", target, draft, token, "")
+	require.Contains(t, []int{200, 201}, write.Code, write.Body.String())
+	require.Equal(t, "no-store", write.Header().Get("Cache-Control"))
+	assert.JSONEq(t, strings.Replace(draft, `"revision":0`, `"revision":1`, 1), read(token))
+	assert.Equal(t, http.StatusConflict, humaRequest(t, e, "POST", target, draft, token, "").Code)
+	assert.NotContains(t, read(other), "study hall")
+	check := humaRequest(t, e, "GET", root, "", token, "")
+	assert.NotContains(t, check.Body.String(), "study hall")
+	assert.Contains(t, check.Body.String(), "has_aliases")
+	configured := humaRequest(t, e, "GET", "/api/v2/ai/settings", "", token, "")
+	require.Equal(t, http.StatusOK, configured.Code)
+	assert.NotContains(t, configured.Body.String(), "study hall")
+	_, err = tcyai.Save(t.Context(), 1, tcyai.Settings{Persona: "none"})
+	require.NoError(t, err)
+	assert.Contains(t, read(token), "study hall")
+	cleared := humaRequest(t, e, "POST", target, `{"revision":1,"aliases":[]}`, token, "")
+	require.Contains(t, []int{200, 201}, cleared.Code)
+	assert.JSONEq(t, `{"revision":2,"aliases":[]}`, read(token))
+	settings, err := tcyai.Load(t.Context(), 1)
+	require.NoError(t, err)
+	assert.Equal(t, "none", settings.Persona)
+}

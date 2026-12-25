@@ -55,6 +55,25 @@ type navigationIntentInput struct {
 func RegisterNavigationRoutes(api huma.API) {
 	tags := []string{"navigation"}
 	Register(api, huma.Operation{
+		OperationID: "voice-aliases",
+		Method:      http.MethodGet,
+		Path:        "/ai/navigation/aliases",
+		Tags:        tags,
+		Summary:     "Read my voice shortcuts",
+		Description: "Returns only this human account's explicitly saved phrases and typed bookmarks. Never resolves resources or shares them with a model.",
+	}, navigationAliases)
+	Register(api, huma.Operation{
+		OperationID:     "voice-aliases-save",
+		Method:          http.MethodPost,
+		Path:            "/ai/navigation/aliases",
+		Tags:            tags,
+		Summary:         "Save my voice shortcuts",
+		Description:     "Replace this human account's bookmarks using the revision returned from the last read. A concurrent change returns 409. Never changes resource access, model connections or grants.",
+		DefaultStatus:   http.StatusOK,
+		MaxBodyBytes:    32 * 1024,
+		BodyReadTimeout: 10 * time.Second,
+	}, navigationSaveAliases)
+	Register(api, huma.Operation{
 		OperationID: "navigation-capabilities",
 		Method:      http.MethodGet,
 		Path:        "/ai/navigation",
@@ -106,6 +125,41 @@ func navigationOptions(ctx context.Context, _ *struct{}) (*navigationResponse[tc
 	return &navigationResponse[tcyai.VoiceOptions]{
 		CacheControl: "no-store",
 		Body:         options,
+	}, nil
+}
+
+func navigationAliases(ctx context.Context, _ *struct{}) (*navigationResponse[tcyai.VoiceAliasBook], error) {
+	uid, err := aiUser(ctx)
+	if err != nil {
+		return nil, err
+	}
+	book, err := tcyai.ReadVoiceAliases(uid)
+	if err != nil {
+		return nil, aiError(ctx, err)
+	}
+	return &navigationResponse[tcyai.VoiceAliasBook]{
+		CacheControl: "no-store",
+		Body:         book,
+	}, nil
+}
+
+func navigationSaveAliases(ctx context.Context, in *struct{ Body tcyai.VoiceAliasBook }) (*navigationResponse[tcyai.VoiceAliasBook], error) {
+	uid, err := aiUser(ctx)
+	if err != nil {
+		return nil, err
+	}
+	book, err := tcyai.SaveVoiceAliases(uid, in.Body)
+	switch {
+	case errors.Is(err, tcyai.ErrVoiceAliasConflict):
+		return nil, huma.Error409Conflict(err.Error())
+	case errors.Is(err, tcyai.ErrVoiceAliasInvalid):
+		return nil, huma.Error400BadRequest(err.Error())
+	case err != nil:
+		return nil, aiError(ctx, err)
+	}
+	return &navigationResponse[tcyai.VoiceAliasBook]{
+		CacheControl: "no-store",
+		Body:         book,
 	}, nil
 }
 

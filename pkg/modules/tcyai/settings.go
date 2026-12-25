@@ -65,6 +65,7 @@ type Connection struct {
 }
 
 type Settings struct {
+	aliases       VoiceAliasBook
 	sources       map[string]string
 	available     []Connection
 	Shared        []SharedConnection   `json:"shared_connections,omitempty" readOnly:"true" doc:"Usable grants only, separate from editable connections. Never accepted on save."`
@@ -81,6 +82,7 @@ type Settings struct {
 // restored, forged or replaced by submitting a previous API response.
 type storedSettings struct {
 	Settings
+	Aliases VoiceAliasBook    `json:"voice_aliases,omitzero"`
 	Sources map[string]string `json:"share_sources,omitempty"`
 }
 
@@ -125,6 +127,7 @@ func read(uid int64) (s Settings, err error) {
 	saved := storedSettings{Settings: s}
 	err = json.Unmarshal(plain, &saved)
 	s = saved.Settings
+	s.aliases = saved.Aliases
 	s.sources = saved.Sources
 	s.Shared, s.ShareControls = nil, nil
 	for i := range s.Connections {
@@ -147,6 +150,7 @@ func Load(ctx context.Context, uid int64) (Settings, error) {
 }
 
 func Redact(s Settings) Settings {
+	s.aliases = VoiceAliasBook{}
 	s.sources, s.available = nil, nil
 	s.Connections = append([]Connection{}, s.Connections...)
 	for i := range s.Connections {
@@ -244,6 +248,7 @@ func Save(ctx context.Context, uid int64, s Settings) (result Settings, err erro
 		}
 	}
 	s.Preferences = old.Preferences
+	s.aliases = old.aliases
 	result, err = writeSettings(uid, s)
 	if err == nil {
 		updateBindings(uid, detached, renamed)
@@ -295,6 +300,7 @@ func writeSettingsFile(uid int64, s Settings) (Settings, error) {
 	}
 	saved := storedSettings{
 		Settings: s,
+		Aliases:  s.aliases,
 		Sources:  s.sources,
 	}
 	saved.Shared, saved.ShareControls = nil, nil
