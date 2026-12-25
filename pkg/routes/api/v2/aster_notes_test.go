@@ -454,3 +454,54 @@ func TestAsterNotesHTTPImportReceiptsAndCaptureIdempotency(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, asterNotesRequest(t, e, 2, http.MethodPost, path, payload, false, false).Code)
 	require.Equal(t, http.StatusForbidden, asterNotesRequest(t, e, 1, http.MethodPost, path, payload, true, false).Code)
 }
+
+func TestAsterNotesHTTPActivityWindow(t *testing.T) {
+	e, _ := asterNotesFixture(t)
+	for _, id := range []int64{1, 2} {
+		asterNotesDecode[models.AsterNote](t, asterNotesRequest(t, e, id, http.MethodPost, "/notes", map[string]any{
+			"title":   fmt.Sprintf("Day log %d", id),
+			"content": "words",
+		}, false, false), http.StatusCreated)
+	}
+	const endpoint = "/notes/lookup"
+	for _, query := range []map[string]string{
+		{"date_from": "2025-03-01"},
+		{"date_until": "2025-03-01"},
+		{"date_from": "2025-02-29", "date_until": "2025-03-01"},
+		{"date_from": "2025-03-01", "date_until": "2025-03-01"},
+		{"date_from": "2025-01-01", "date_until": "2025-02-02"},
+		{"time_field": "deleted"},
+		{"day_part": "morning"},
+		{"day_part": "dinner", "date_from": "2025-01-01", "date_until": "2025-01-02"},
+		{"day_part": "evening", "date_from": "2025-01-01", "date_until": "2025-01-06"},
+		{"transcript_contains": "example"},
+		{"time_field": "recorded", "transcript_contains": "example"},
+		{"date_from": "2025-01-01", "date_until": "2025-01-02", "time_field": "recorded", "transcript_contains": "%"},
+	} {
+		rec := asterNotesRequest(t, e, 1, http.MethodPost, endpoint, query, false, false)
+		require.Contains(t, []int{400, 422}, rec.Code, query)
+		require.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+	}
+	for _, tc := range []struct {
+		query map[string]string
+		count int
+	}{
+		{map[string]string{"time_field": "activity"}, 1},
+		{map[string]string{"time_field": "created", "q": "words"}, 1},
+		{map[string]string{"time_field": "recorded"}, 0},
+		{map[string]string{"time_field": "latest_recording"}, 0},
+		{map[string]string{"date_from": "2025-01-01", "date_until": "2025-01-02", "time_field": "recorded", "transcript_contains": "words"}, 0},
+		{map[string]string{"date_from": "1999-01-01", "date_until": "1999-02-01"}, 0},
+	} {
+		rec := asterNotesRequest(t, e, 1, http.MethodPost, endpoint, tc.query, false, false)
+		require.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+		list := asterNotesDecode[Paginated[models.AsterNote]](t, rec, http.StatusOK)
+		require.EqualValues(t, tc.count, list.Total, tc.query)
+		require.NotContains(t, rec.Body.String(), "Day log 2")
+		require.NotContains(t, rec.Body.String(), "words")
+		require.NotContains(t, rec.Body.String(), "excerpt")
+	}
+	body := map[string]string{"time_field": "activity"}
+	require.Equal(t, http.StatusForbidden, asterNotesRequest(t, e, 1, http.MethodPost, endpoint, body, true, false).Code)
+	require.Equal(t, http.StatusForbidden, asterNotesRequest(t, e, 1, http.MethodPost, endpoint, body, false, true).Code)
+}

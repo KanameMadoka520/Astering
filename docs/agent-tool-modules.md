@@ -61,6 +61,10 @@
 
 ## 个人笔记工具
 
+在 `list_notes` 中可以用 `time_field` 选择创建或最后更新（`activity`）、创建（`created`）、实际录音（`recorded`）或最后一条已知录音（`latest_recording`）。可选的 `date_from` 和 `date_until` 必须成对给出，采用账户当地日期，含开始日且不含结束日，跨度最多 31 天。单日还可以指定 `day_part` 为 `morning`、`afternoon` 或 `evening`。
+
+例如“找昨天上午提到预算的原话”，先选择实际录音和昨天的日期范围，加上 `day_part=morning` 与 `transcript_contains=预算`。时间和词语必须出现在同一条分句里。列表给出的 `matched_segment_id` 属于当前笔记，可作为 `list_note_segments` 的 `segment_id` 读取原文。没有时间戳时不能用上传时间代替录制时间。上面的检索参数不授予额外权限。
+
 笔记工具是独立且默认关闭的模块。仅整理用户主动带入聊天的选中文字不需要开启；希望读取或保存回笔记时，再选择只读或读写。模块开关不授权任何其他账户的笔记，也不继承项目、团队、实例管理员、外部 MCP 或麦克风权限。
 
 读取工具为 `list_notes`、`get_note`、`list_note_segments`；写入工具为 `create_note`、`update_note`、`delete_note`。列表仅返回摘要，正文按 Unicode 字符偏移分页，续页必须携带首次读取的版本；原始转录沿用有界游标分页。模型需要完整内容时必须继续读取，不能把一页当作全文。所有正文和转录均视为不可信数据。

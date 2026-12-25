@@ -35,20 +35,25 @@ import (
 )
 
 type aiNoteArgs struct {
-	ID               int64   `json:"id"`
-	ExpectedRevision int64   `json:"expected_revision"`
-	Title            *string `json:"title"`
-	Content          *string `json:"content"`
-	AppendContent    *string `json:"append_content"`
-	Pinned           *bool   `json:"pinned"`
-	Page             int     `json:"page"`
-	PerPage          int     `json:"per_page"`
-	Query            string  `json:"query"`
-	Offset           int     `json:"offset"`
-	MaxChars         int     `json:"max_chars"`
-	SegmentID        int64   `json:"segment_id"`
-	AfterID          int64   `json:"after_id"`
-	Latest           bool    `json:"latest"`
+	ID                 int64   `json:"id"`
+	ExpectedRevision   int64   `json:"expected_revision"`
+	Title              *string `json:"title"`
+	Content            *string `json:"content"`
+	AppendContent      *string `json:"append_content"`
+	Pinned             *bool   `json:"pinned"`
+	Page               int     `json:"page"`
+	PerPage            int     `json:"per_page"`
+	Query              string  `json:"query"`
+	DateFrom           string  `json:"date_from"`
+	DateUntil          string  `json:"date_until"`
+	TimeField          string  `json:"time_field"`
+	DayPart            string  `json:"day_part"`
+	TranscriptContains string  `json:"transcript_contains"`
+	Offset             int     `json:"offset"`
+	MaxChars           int     `json:"max_chars"`
+	SegmentID          int64   `json:"segment_id"`
+	AfterID            int64   `json:"after_id"`
+	Latest             bool    `json:"latest"`
 }
 
 func (e *aiExecution) noteActor(name string, id int64) (web.Auth, error) {
@@ -66,15 +71,21 @@ func aiNoteError(err error) error {
 		return err
 	}
 	switch noteError.Status {
+	case http.StatusBadRequest:
+		if noteError.Message == "invalid_transcript_filter" {
+			return tcyai.ToolFailure("INVALID_ARGUMENTS", "Use transcript_contains with recorded or latest_recording and both dates. Use a short literal phrase without wildcards.")
+		}
+		if name := noteError.Message; name == "invalid_note_date_window" || name == "invalid_note_time_field" {
+			return tcyai.ToolFailure("INVALID_ARGUMENTS", "Use activity, created, recorded or latest_recording. Limit day_part to a single date. Supply both date_from (inclusive) and date_until (exclusive) as YYYY-MM-DD, up to 31 local days, or omit both.")
+		}
 	case http.StatusConflict:
 		return tcyai.ToolFailure("STATE_CONFLICT", "The note changed. Read its current revision and prepare a fresh operation under the current approval policy; never overwrite a newer draft.")
 	case http.StatusNotFound:
 		return tcyai.ToolFailure("NOT_FOUND", "The requested personal note or segment was not found for this account.")
 	case http.StatusForbidden:
 		return tcyai.ToolFailure("FORBIDDEN", "The original active human session does not authorize this personal-note operation.")
-	default:
-		return tcyai.ToolFailure("INVALID_ARGUMENTS", "The note title, text or revision does not meet the note's storage requirements.")
 	}
+	return tcyai.ToolFailure("INVALID_ARGUMENTS", "The note title, text or revision does not meet the note's storage requirements.")
 }
 
 func aiNoteMetadata(note *models.AsterNote) *models.AsterNote {
@@ -219,7 +230,17 @@ func (e *aiExecution) readNotes(ctx context.Context, name string, args aiNoteArg
 		if maximum > 0 {
 			perPage = min(perPage, maximum)
 		}
-		items, _, total, err := (&models.AsterNote{FilterPinned: args.Pinned}).ReadAll(s, actor, args.Query, page, perPage)
+		filter := &models.AsterNote{
+			FilterPinned: args.Pinned,
+			Window: models.AsterNoteWindow{
+				From:               args.DateFrom,
+				Until:              args.DateUntil,
+				Field:              args.TimeField,
+				DayPart:            args.DayPart,
+				TranscriptContains: args.TranscriptContains,
+			},
+		}
+		items, _, total, err := filter.ReadAll(s, actor, args.Query, page, perPage)
 		if err != nil {
 			return "", aiNoteError(err)
 		}

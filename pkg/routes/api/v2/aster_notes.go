@@ -88,6 +88,15 @@ func RegisterAsterNotesRoutes(api huma.API) {
 		Description: "Active human sessions only. Returns only the owner's notes, including pinned notes first, then newest activity and ID. Searches title and editable Markdown; list bodies omit content. Administrator/team/bot-owner roles grant no access.",
 	}), asterNotesList)
 	Register(api, asterNotesOperation(huma.Operation{
+		OperationID:   "notes-lookup",
+		DefaultStatus: http.StatusOK,
+		Method:        http.MethodPost,
+		Path:          "/notes/lookup",
+		Tags:          tags,
+		Summary:       "Resolve private spoken note and transcript searches",
+		Description:   "Read-only lookup by the current human owner. Search terms stay in the request body. Returns at most twelve candidate titles with dates and an optional matching segment number. Never returns article or transcript content.",
+	}), asterNotesLookup)
+	Register(api, asterNotesOperation(huma.Operation{
 		OperationID: "notes-read",
 		Method:      http.MethodGet,
 		Path:        "/notes/{id}",

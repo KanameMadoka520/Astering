@@ -41,21 +41,23 @@ const (
 // AsterNote keeps editable Markdown independent from immutable final ASR segments.
 // Ownership is personal: administrator, team and bot-owner roles never grant access.
 type AsterNote struct {
-	ID               int64     `xorm:"bigint autoincr pk" json:"id" readOnly:"true" doc:"Server-assigned personal note identifier."`
-	OwnerID          int64     `xorm:"bigint not null index(aster_notes_owner_updated)" json:"-"`
-	Title            string    `xorm:"varchar(250) not null" json:"title" minLength:"1" maxLength:"250" doc:"Personal note title, up to 250 Unicode characters."`
-	Content          string    `xorm:"longtext not null" json:"content,omitempty" maxLength:"8388608" doc:"Editable Markdown, at most 8 MiB UTF-8. Omitted from lists; raw transcript segments are independent."`
-	Pinned           bool      `xorm:"not null default false" json:"pinned" doc:"Pinned notes appear before other notes."`
-	Revision         int64     `xorm:"bigint not null" json:"revision" readOnly:"true" doc:"Editorial revision. Transcript-only appends leave it unchanged; explicit automatic insertion into the article advances it."`
-	ContentBytes     int64     `xorm:"bigint not null default 0" json:"content_bytes" readOnly:"true" doc:"UTF-8 Markdown bytes; not allocated database disk space."`
-	TitleBytes       int64     `xorm:"bigint not null default 0" json:"-"`
-	TranscriptBytes  int64     `xorm:"bigint not null default 0" json:"transcript_bytes" readOnly:"true" doc:"UTF-8 bytes of independently retained transcript text; no audio is stored."`
-	SegmentCount     int64     `xorm:"bigint not null default 0" json:"segment_count" readOnly:"true" doc:"Number of immutable final transcript segments."`
-	Excerpt          string    `xorm:"text not null" json:"excerpt" readOnly:"true" doc:"Server-derived preview of the editable text, at most 180 Unicode characters."`
-	Created          time.Time `xorm:"created not null" json:"created" readOnly:"true" doc:"Original note creation time."`
-	Updated          time.Time `xorm:"updated not null index(aster_notes_owner_updated)" json:"updated" readOnly:"true" doc:"Last editorial save or transcript append."`
-	ExpectedRevision int64     `xorm:"-" json:"expected_revision,omitempty" minimum:"1" doc:"Required on editorial update; stale or missing values return 409."`
-	FilterPinned     *bool     `xorm:"-" json:"-"`
+	ID               int64           `xorm:"bigint autoincr pk" json:"id" readOnly:"true" doc:"Server-assigned personal note identifier."`
+	OwnerID          int64           `xorm:"bigint not null index(aster_notes_owner_updated)" json:"-"`
+	Title            string          `xorm:"varchar(250) not null" json:"title" minLength:"1" maxLength:"250" doc:"Personal note title, up to 250 Unicode characters."`
+	Content          string          `xorm:"longtext not null" json:"content,omitempty" maxLength:"8388608" doc:"Editable Markdown, at most 8 MiB UTF-8. Omitted from lists; raw transcript segments are independent."`
+	Pinned           bool            `xorm:"not null default false" json:"pinned" doc:"Pinned notes appear before other notes."`
+	Revision         int64           `xorm:"bigint not null" json:"revision" readOnly:"true" doc:"Editorial revision. Transcript-only appends leave it unchanged; explicit automatic insertion into the article advances it."`
+	ContentBytes     int64           `xorm:"bigint not null default 0" json:"content_bytes" readOnly:"true" doc:"UTF-8 Markdown bytes; not allocated database disk space."`
+	TitleBytes       int64           `xorm:"bigint not null default 0" json:"-"`
+	TranscriptBytes  int64           `xorm:"bigint not null default 0" json:"transcript_bytes" readOnly:"true" doc:"UTF-8 bytes of independently retained transcript text; no audio is stored."`
+	SegmentCount     int64           `xorm:"bigint not null default 0" json:"segment_count" readOnly:"true" doc:"Number of immutable final transcript segments."`
+	Excerpt          string          `xorm:"text not null" json:"excerpt" readOnly:"true" doc:"Server-derived preview of the editable text, at most 180 Unicode characters."`
+	Created          time.Time       `xorm:"created not null" json:"created" readOnly:"true" doc:"Original note creation time."`
+	Updated          time.Time       `xorm:"updated not null index(aster_notes_owner_updated)" json:"updated" readOnly:"true" doc:"Last editorial save or transcript append."`
+	ExpectedRevision int64           `xorm:"-" json:"expected_revision,omitempty" minimum:"1" doc:"Required on editorial update; stale or missing values return 409."`
+	FilterPinned     *bool           `xorm:"-" json:"-"`
+	MatchedSegmentID int64           `xorm:"-" json:"matched_segment_id,omitempty" readOnly:"true" doc:"Only for filtered transcript matches. Cursor of the matching immutable segment within this note."`
+	Window           AsterNoteWindow `xorm:"-" json:"-"`
 	web.CRUDable     `xorm:"-" json:"-"`
 	web.Permissions  `xorm:"-" json:"-"`
 }
@@ -213,6 +215,7 @@ func (n *AsterNote) CanDelete(s *xorm.Session, a web.Auth) (bool, error) {
 }
 
 func (n *AsterNote) normalize() error {
+	n.MatchedSegmentID = 0
 	n.Title = strings.TrimSpace(n.Title)
 	if !utf8.ValidString(n.Title) || utf8.RuneCountInString(n.Title) < 1 || utf8.RuneCountInString(n.Title) > 250 || strings.ContainsAny(n.Title, "\r\n\x00") {
 		return asterNoteError(http.StatusUnprocessableEntity, "note_invalid_title")
@@ -379,13 +382,20 @@ func (n *AsterNote) ReadAll(s *xorm.Session, a web.Auth, search string, page, pe
 	if search != "" {
 		cond = cond.And(builder.Or(db.ILIKE("title", search), db.ILIKE("content", search)))
 	}
-	total, err := s.Where(cond).Count(&AsterNote{})
+	query, err := n.Window.apply(s, cond, actor)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	total, err := s.Where(query.where).Count(&AsterNote{})
 	if err != nil {
 		return nil, 0, 0, err
 	}
 	page, perPage = asterNotePage(page, perPage)
 	items := []*AsterNote{}
-	err = s.Where(cond).Omit("content").OrderBy("pinned DESC, updated DESC, id DESC").Limit(perPage, (page-1)*perPage).Find(&items)
+	err = s.Where(query.where).Omit("content").OrderBy(query.order).Limit(perPage, (page-1)*perPage).Find(&items)
+	if err == nil {
+		err = query.locate(s, items)
+	}
 	return items, len(items), total, err
 }
 

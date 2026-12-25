@@ -410,3 +410,43 @@ func TestTCYAINoteToolsRefuseMissingReviewPermissionAndRevokedSession(t *testing
 	_, err = executor.execute(context.Background(), "get_note", json.RawMessage(fmt.Sprintf(`{"id":%d}`, note.ID)))
 	require.Error(t, err)
 }
+
+func TestTCYAINoteToolsWindowIsAppliedWithoutDisclosingOtherUsers(t *testing.T) {
+	fixture := noteExecutorFixture(t)
+	executor := fixture(1)
+	note := noteToolCreate(t, executor, "My notes", "")
+	noteToolCreate(t, fixture(2), "Other notes", "")
+	result := noteToolCall(t, executor, "list_notes", map[string]any{
+		"time_field": "activity",
+	})
+	require.JSONEq(t, "1", string(result["total"]))
+	require.NotContains(t, string(result["items"]), "Other notes")
+	segment := noteToolAppendASR(t, executor, note.ID, "Discuss the prototype in private")
+	captured := time.Date(2026, 2, 10, 12, 0, 0, 0, time.UTC)
+	s := db.NewSession()
+	defer s.Close()
+	_, err := s.ID(segment.ID).Cols("captured_at").Update(&models.AsterNoteSegment{CapturedAt: &captured})
+	require.NoError(t, err)
+	require.NoError(t, s.Commit())
+	result = noteToolCall(t, executor, "list_notes", map[string]any{
+		"time_field":          "recorded",
+		"date_from":           "2026-02-09",
+		"date_until":          "2026-02-12",
+		"transcript_contains": "prototype",
+	})
+	require.JSONEq(t, "1", string(result["total"]))
+	require.NotContains(t, string(result["items"]), "prototype")
+	require.Contains(t, string(result["items"]), fmt.Sprintf(`"matched_segment_id":%d`, segment.ID))
+	result = noteToolCall(t, executor, "list_notes", map[string]any{
+		"time_field": "latest_recording",
+	})
+	require.JSONEq(t, "1", string(result["total"]))
+	require.Contains(t, string(result["items"]), fmt.Sprintf(`"matched_segment_id":%d`, segment.ID))
+	require.NotContains(t, string(result["items"]), "prototype")
+	result = noteToolCall(t, executor, "list_notes", map[string]any{
+		"time_field": "recorded",
+		"date_from":  "2026-02-11",
+		"date_until": "2026-02-12",
+	})
+	require.JSONEq(t, "0", string(result["total"]))
+}
