@@ -13,7 +13,7 @@
 
 我们赋予 **Astering**「像星星闪烁、使之星光熠熠」的意象：一次行动、一段研究、一条值得记住的原则，逐渐连接成自己的星群。**Aster的AI集成工业系统**（Aster’s AI-integrated industrial system）是项目的副标题；工具与积累服务于更自由的创造。
 
-- 服务端版本：`v2.7.1-aster.80`；Android 客户端：`2.7.1-aster.78`
+- 服务端版本：`v2.7.1-aster.81`；Android 客户端：`2.7.1-aster.78`
 - 源码与问题反馈：[KanameMadoka520/Astering](https://github.com/KanameMadoka520/Astering)
 - 本机编译的发布产物：[GitHub Releases](https://github.com/KanameMadoka520/Astering/releases)
 - [品牌与升级兼容](docs/brand-migration.md) · [品牌素材](docs/brand-identity.md) · [详细功能与演进记录](docs/product-reference.md)
@@ -53,6 +53,8 @@ Astering 把不同用途保留在各自合适的空间里，关联真实任务�
 - 常见目的地直接在浏览器匹配。按需开启**让阿罗娜理解复杂指令**，可以给语音控制单独选一个更快的模板，聊天继续用原来的模板。语音控制只打开有权访问的页面，不能代替阿罗娜修改数据。
 - **简短播报操作结果**和**自动朗读阿罗娜的新回复**分别控制，默认关闭。朗读需要设备上的本地语音包。
 
+先试一句“找出昨天下午提到预算的那段录音”。命中后会打开原笔记并标出那一句。还可以说“打开研究计划的看板，里面的已完成那一列”。在**我的叫法**给常去的地方取短名，遇到听错或等待太久时，到**语音诊断**查看最近 12 次尝试的步骤和耗时。
+
 要把话记下来，可以按用途选择入口。
 
 | 入口 | 适合做什么 | 结果去哪里 |
@@ -65,6 +67,8 @@ Astering 把不同用途保留在各自合适的空间里，关联真实任务�
 站内识别是可选的独立 CPU 服务，模型在服务器加载。只部署主程序也能使用文字、输入法听写和自己指定的语音连接。[查看操作示例、数据边界与安装方法](docs/voice-navigation.md)。
 
 ## 阿罗娜：能执行，也能追溯
+
+想和同伴一起做项目，可以说“把这个项目共享给小周，只读，先让我核对账号”。要换背景，可以说“先预览刚才找到的图片，确认后再用作项目背景”。回执会区分在线来源、网盘原件和实际使用位置。[查看项目共享和图片工具](docs/project-collaboration-tools.md)。
 
 阿罗娜可以读取上下文、按需发现工具并操作账户有权访问的内容。她可以在独立对话页或悬浮窗口工作；离开页面不会自动终止服务端任务，明确停止才取消执行。模型连接与密钥在服务端管理，可配置文字、多模态、语音和联网搜索能力，具体支持取决于所选协议与上游服务。
 
@@ -117,15 +121,15 @@ Astering 把不同用途保留在各自合适的空间里，关联真实任务�
 git clone https://github.com/KanameMadoka520/Astering.git
 cd Astering
 docker build -f Dockerfile.aster \
-  --build-arg RELEASE_VERSION=v2.7.1-aster.80 \
+  --build-arg RELEASE_VERSION=v2.7.1-aster.81 \
   --build-arg SOURCE_COMMIT="$(git rev-parse HEAD)" \
-  -t astering:v2.7.1-aster.80 .
+  -t astering:v2.7.1-aster.81 .
 ```
 
 或下载对应 Release，先检查 `sha256sum -c SHA256SUMS`，再导入镜像包：
 
 ```sh
-docker load -i astering-v2.7.1-aster.80.docker.tar.gz
+docker load -i astering-v2.7.1-aster.81.docker.tar.gz
 ```
 
 以下是**新安装**的最小 SQLite 示例；生产也可配置 PostgreSQL。现有部署不要用新建的空目录替换原数据卷。
@@ -141,7 +145,7 @@ docker run -d --name Astering --restart unless-stopped \
   -e ASTERING_SERVICE_SECRET=替换为随机且持久保存的长密钥 \
   -e ASTERING_SERVICE_ENABLEREGISTRATION=false \
   -e ASTERING_SERVICE_TIMEZONE=Asia/Shanghai \
-  astering:v2.7.1-aster.80
+  astering:v2.7.1-aster.81
 ```
 
 在反向代理提供 HTTPS，将 `PUBLICURL` 改为自己的实际域名。创建首个账户前可查看 CLI 参数：
