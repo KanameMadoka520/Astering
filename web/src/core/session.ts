@@ -7,6 +7,7 @@ export class Failure extends Error {
 	constructor(
 		readonly status: number,
 		readonly code?: number,
+		readonly detail?: string,
 	) {
 		super('HTTP ' + status)
 	}
@@ -22,11 +23,64 @@ const transport = () => {
 		redirect: 'error',
 		cache: 'no-store',
 	})
-	client.interceptors.error.use((err, res) =>
-		res ? new Failure(res.status, (err as { code?: number })?.code) : err,
-	)
+	client.interceptors.error.use((err, res) => {
+		if (!res) return err
+		const body = err as { code?: number; detail?: string }
+		return new Failure(res.status, body?.code, typeof body?.detail === 'string' ? body.detail : undefined)
+	})
 	return client
 }
+
+type UploadProgress = (sent: number, total: number | undefined) => void
+
+// XHR has real upload progress but cannot opt out of redirects. Use only the two
+// same-origin POST routes owned by our API. Neither route may issue a redirect.
+export function isUploadRequest(req: Request) {
+	return (
+		req.method === 'POST' &&
+		!!req.body &&
+		req.headers.get('content-type')?.startsWith('multipart/form-data; boundary=') === true &&
+		(req.url === baseUrl + '/drive/files' ||
+			(req.url.startsWith(baseUrl + '/tasks/') &&
+				/^\/tasks\/[1-9]\d*\/attachments$/.test(req.url.slice(baseUrl.length))))
+	)
+}
+async function sendUpload(req: Request, signal: AbortSignal, token: string, progress: UploadProgress) {
+	if (!isUploadRequest(req)) throw new Failure(400)
+	signal.throwIfAborted()
+	// Preserve the SDK's multipart encoding, field names and boundary.
+	const body = await req.blob()
+	signal.throwIfAborted()
+	const xhr = new XMLHttpRequest()
+	const interrupt = () => xhr.abort()
+	return new Promise<Response>((resolve, reject) => {
+		xhr.open('POST', req.url)
+		xhr.responseType = 'blob'
+		xhr.setRequestHeader('Content-Type', req.headers.get('content-type')!)
+		xhr.setRequestHeader('Authorization', 'Bearer ' + token)
+		xhr.upload.onprogress = ({ loaded, total, lengthComputable }) => {
+			if (!signal.aborted) progress(loaded, lengthComputable ? total : undefined)
+		}
+		xhr.onerror = xhr.ontimeout = () => reject(new TypeError('Upload transport failed'))
+		xhr.onabort = () => reject(new DOMException('Upload cancelled', 'AbortError'))
+		xhr.onload = () => {
+			if (xhr.responseURL !== req.url || xhr.status < 200 || xhr.status > 599) {
+				reject(new TypeError('Unexpected upload response'))
+				return
+			}
+			const type = xhr.getResponseHeader('Content-Type') ?? 'application/octet-stream'
+			resolve(
+				new Response([204, 205, 304].includes(xhr.status) ? null : xhr.response, {
+					status: xhr.status,
+					headers: { 'Content-Type': type },
+				}),
+			)
+		}
+		signal.addEventListener('abort', interrupt, { once: true })
+		xhr.send(body)
+	}).finally(() => signal.removeEventListener('abort', interrupt))
+}
+
 const anonymous = transport()
 export const accounts = async () =>
 	(await api.authAccountSessionsList({ client: anonymous, headers: manage })).data.accounts ?? []
@@ -105,6 +159,7 @@ export class Session {
 				const original = this.token
 				const send = async () => {
 					this.check()
+					signal.throwIfAborted()
 					const headers = new Headers(req.headers)
 					headers.set('Authorization', 'Bearer ' + this.token)
 					const res = await fetch(req, { signal, headers })
@@ -119,6 +174,22 @@ export class Session {
 				return send()
 			},
 		})
+	}
+
+	// Used as the generated SDK's per-request fetch override. The caller never
+	// receives an authenticated Request. Even a refreshed 401 is not replayed.
+	upload(progress: UploadProgress): typeof fetch {
+		return async (req) => {
+			if (!(req instanceof Request)) throw new Failure(400)
+			this.check()
+			const signal = AbortSignal.any([this.signal, req.signal])
+			const original = this.token
+			const response = await sendUpload(req, signal, original, progress)
+			signal.throwIfAborted()
+			if (response.status === 401 && this.user && original === this.token) await this.renew()
+			signal.throwIfAborted()
+			return response
+		}
 	}
 
 	check() {

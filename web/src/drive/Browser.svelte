@@ -1,0 +1,1119 @@
+<script lang="ts">
+	import { onDestroy } from 'svelte'
+	import { createQuery } from '@tanstack/svelte-query'
+	import {
+		ArrowUpFromLine,
+		ArrowRight,
+		ChevronLeft,
+		ChevronRight,
+		LayoutGrid,
+		List,
+		FolderOpen,
+		Pin,
+		PinOff,
+		RefreshCw,
+		Search,
+		Image,
+		HardDrive,
+		SquareCheck,
+		Square,
+		Trash2,
+		X,
+	} from '@lucide/svelte'
+	import type { DriveFile } from '@sdk/types.gen'
+	import type { Session } from '../core/session'
+	import type { Navigation } from '../core/navigation.svelte'
+	import type { Lang } from '../board/types'
+	import { readPreference, writePreference } from '../shell/prefs'
+	import { zoneFor } from '../history/dates'
+	import { list, invalidateDrive } from './service'
+	import {
+		criteria,
+		entry,
+		pathFor,
+		toQuery,
+		pageSize,
+		formatDate,
+		size,
+		failure,
+		explain,
+		actions,
+		trashed,
+		type Action,
+		type Entry,
+		type Reason,
+		type Scope,
+		type Filter,
+	} from './model'
+	import Thumb from './Thumb.svelte'
+	import Inspector from './Inspector.svelte'
+	import Selection from './Selection.svelte'
+	import Uploader from './Uploader.svelte'
+	import './controls.css'
+
+	let {
+		nav,
+		session,
+		lang,
+		images = false,
+		multiple = false,
+		onpick,
+		onclose,
+	}: {
+		nav?: Navigation
+		session: Session
+		lang: Lang
+		images?: boolean
+		multiple?: boolean
+		onpick?: (files: DriveFile[]) => Promise<void>
+		onclose?: () => void
+	} = $props()
+	let picker = $derived(!!onpick)
+	let zh = $derived(lang === 'zh-CN')
+	let zone = $derived(zoneFor(session.user.settings?.timezone))
+	let local = $state.raw(criteria(new URLSearchParams()))
+	let filter = $derived(nav ? criteria(nav.url.searchParams) : { ...local, images: images || local.images })
+	let scope = $derived(nav?.url.href ?? pathFor(filter))
+	let trash = $derived(filter.mode === 'trash')
+	let query = $derived(toQuery(filter))
+	let title = $derived(picker ? (zh ? '从网盘选择' : 'Choose from Drive') : zh ? '我的网盘' : 'My Drive')
+	let modes = $derived([
+		{ mode: 'all' as Scope, icon: HardDrive, name: zh ? '全部文件' : 'Files' },
+		{ mode: 'pinned' as Scope, icon: Pin, name: zh ? '置顶' : 'Pinned' },
+		...(!picker ? [{ mode: 'trash' as Scope, icon: Trash2, name: zh ? '回收站' : 'Trash' }] : []),
+	])
+	let options = $derived<Action[]>(trash ? ['restore'] : ['pin', 'unpin', 'category', 'trash'])
+	let q = $state('')
+	let timer: ReturnType<typeof setTimeout>
+	let composing = false
+	let body = $state<HTMLElement>()
+	let fileInput = $state<HTMLInputElement>()
+	let drag = $state(false)
+	let depth = 0
+	let layout = $state(readPreference('drive-layout', ['grid', 'list'] as const, 'grid'))
+	let manage = $state(false)
+	let batch = $state<Action>()
+	let files = $state.raw<File[]>()
+	let detail = $state.raw<Entry>()
+	let selected = $state.raw<Entry[]>([])
+	let selecting = $derived(picker ? multiple : manage)
+	let busy = $state(false)
+	let error = $state<Reason>()
+	let prior = $state('')
+	let active = $derived(filter.search || filter.category || filter.file || (filter.images && !images))
+	const request = createQuery(() => {
+		const pinned = query
+		return { queryKey: ['drive', 'list', pinned], queryFn: ({ signal }) => list(session, pinned, signal) }
+	})
+	let records = $derived(request.data?.files ?? [])
+	let total = $derived(request.data?.total)
+	let pages = $derived(Math.max(1, Math.ceil((total ?? 0) / pageSize)))
+	let categories = $derived(request.data?.categories ?? [])
+	let idle = $derived(
+		!request.isFetching &&
+			!request.isError &&
+			!request.isPlaceholderData &&
+			!!request.data &&
+			!detail &&
+			!files &&
+			!batch &&
+			!busy &&
+			q === filter.search,
+	)
+	let eligible = $derived(
+		records.filter(
+			(item) =>
+				!item.purging && trashed(item) === trash && (!filter.images || item.file.mime?.startsWith('image/')),
+		),
+	)
+	let selectedIds = $derived(new Set(selected.map((item) => item.file_id)))
+	let stale = $derived(
+		selected.some(
+			(item) => !eligible.some((other) => other.file_id === item.file_id && other.revision === item.revision),
+		),
+	)
+	let all = $derived(eligible.length > 0 && selected.length === eligible.length && !stale)
+	let ready = $derived(idle && !stale && selected.length > 0)
+
+	$effect(() => {
+		if (scope !== prior) {
+			prior = scope
+			clearTimeout(timer)
+			selected = []
+			error = undefined
+			manage = false
+			batch = undefined
+			detail = undefined
+			files = undefined
+			q = filter.search
+			if (body) body.scrollTop = 0
+		}
+	})
+	$effect(() => {
+		if (idle && total !== undefined && filter.page > pages) change({ page: pages })
+	})
+	onDestroy(() => clearTimeout(timer))
+	function change(patch: Partial<Filter>) {
+		clearTimeout(timer)
+		const next = { ...filter, page: 1, file: undefined, ...patch }
+		selected = []
+		error = undefined
+		if (nav) nav.go(pathFor(next), true)
+		else local = next
+	}
+	function clear(mode: Scope = 'all') {
+		q = ''
+		change({ ...criteria(new URLSearchParams(), images), mode })
+	}
+	function search(text: string) {
+		clearTimeout(timer)
+		selected = []
+		q = text
+		if (!composing) timer = setTimeout(() => change({ search: text }), 240)
+	}
+	function style(value: 'grid' | 'list') {
+		layout = value
+		writePreference('drive-layout', value)
+	}
+	function toggle() {
+		manage = !manage
+		selected = []
+	}
+	function allFiles() {
+		if (!idle) return
+		selected = all ? [] : eligible.map(entry)
+	}
+	function flip(item: Entry) {
+		if (!idle || !eligible.includes(item)) return
+		selected = selectedIds.has(item.file_id)
+			? selected.filter((v) => v.file_id !== item.file_id)
+			: [...selected, entry(item)]
+	}
+	function open(item: Entry) {
+		if (!idle) return
+		if (selecting) flip(item)
+		else if (onpick) void choose([entry(item)])
+		else detail = entry(item)
+	}
+	function closeBatch(reset: boolean, inspect?: Entry) {
+		batch = undefined
+		if (reset) {
+			manage = false
+			selected = []
+		}
+		detail = inspect
+	}
+	async function choose(items: Entry[]) {
+		if (!idle || !onpick || !items.length || stale || items.some((item) => item.purging || trashed(item)))
+			return
+		busy = true
+		error = undefined
+		const started = scope
+		try {
+			await onpick(items)
+		} catch (err) {
+			if (!session.signal.aborted && started === scope) {
+				error = failure(err)
+				selected = []
+				await invalidateDrive(session)
+			}
+		} finally {
+			busy = false
+		}
+	}
+	function stage(newFiles: File[]) {
+		if (busy || trash || detail || batch || files) return
+		const valid = images ? newFiles.filter((f) => f.type.startsWith('image/')) : newFiles
+		if (valid.length) {
+			files = valid
+			selected = []
+			manage = false
+		}
+	}
+	function dragFiles(e: DragEvent) {
+		return !trash && !busy && !files && !detail && !batch && e.dataTransfer?.types.includes('Files')
+	}
+	function enter(e: DragEvent) {
+		if (!dragFiles(e)) return
+		e.preventDefault()
+		depth++
+		drag = true
+	}
+	function leave() {
+		if (--depth <= 0) {
+			drag = false
+			depth = 0
+		}
+	}
+	function drop(e: DragEvent) {
+		if (!dragFiles(e)) return
+		e.preventDefault()
+		drag = false
+		depth = 0
+		stage(Array.from(e.dataTransfer?.files ?? []))
+	}
+</script>
+
+<div
+	class={['drive-ui browser', { picker }]}
+	role="region"
+	aria-label={title}
+	ondragenter={enter}
+	ondragleave={leave}
+	ondragover={(e) => {
+		if (dragFiles(e)) e.preventDefault()
+	}}
+	ondrop={drop}
+>
+	<header>
+		<div class="mast">
+			<div class="brand">
+				<div class="kicker digits">A / 06<span></span> ASSET LIBRARY</div>
+				<h1>{title}</h1>
+			</div>
+			<div class="meter">
+				<div>{zh ? '网盘总占用' : 'Storage used'}</div>
+				<b>{size(request.data?.bytes)}</b>
+			</div>
+			<span class="space"></span>
+			{#if !picker}
+				<button class="action frame manage" aria-pressed={manage} disabled={busy} onclick={toggle}>
+					<SquareCheck size={16} />{manage ? (zh ? '退出多选' : 'Cancel') : zh ? '多选管理' : 'Select'}
+				</button>
+			{/if}
+			{#if !trash}
+				<input
+					type="file"
+					hidden
+					bind:this={fileInput}
+					multiple
+					accept={images ? 'image/*' : undefined}
+					onchange={(e) => {
+						stage(Array.from(e.currentTarget.files ?? []))
+						e.currentTarget.value = ''
+					}}
+				/>
+				<button class="action highlight add" disabled={busy} onclick={() => fileInput?.click()}>
+					<ArrowUpFromLine size={17} />{zh ? '上传' : 'Upload'}
+				</button>
+			{/if}
+			{#if picker}<button
+					class="icon-key"
+					disabled={busy}
+					aria-label={zh ? '关闭' : 'Close'}
+					onclick={onclose}
+				>
+					<X size={20} />
+				</button>{/if}
+		</div>
+		<div class="bar">
+			<div class="modes">
+				{#each modes as opt}
+					{const Icon = $derived(opt.icon)}
+					<button
+						class="action"
+						disabled={busy}
+						aria-pressed={filter.mode === opt.mode}
+						onclick={() => clear(opt.mode)}
+					>
+						<Icon size={16} />{opt.name}
+					</button>
+				{/each}
+			</div>
+			<div class="tools">
+				<label class="search">
+					<Search size={16} /><input
+						aria-label={zh ? '搜索文件名' : 'Search files'}
+						type="search"
+						placeholder={zh ? '搜索文件名' : 'Search files'}
+						value={q}
+						maxlength="255"
+						disabled={busy}
+						oninput={(e) => search(e.currentTarget.value)}
+						oncompositionstart={() => (composing = true)}
+						oncompositionend={(e) => {
+							composing = false
+							search(e.currentTarget.value)
+						}}
+					/>
+				</label>
+				<select
+					aria-label={zh ? '分类' : 'Category'}
+					value={filter.category}
+					disabled={busy}
+					onchange={(e) => change({ category: e.currentTarget.value })}
+				>
+					<option value="">{zh ? '全部分类' : 'Categories'}</option>
+					{#if filter.category && !categories.includes(filter.category)}<option value={filter.category}>
+							{filter.category}
+						</option>{/if}
+					{#each categories as c}<option value={c}>{c}</option>{/each}
+				</select>
+				{#if !images}<button
+						class="icon-key"
+						disabled={busy}
+						aria-pressed={filter.images}
+						aria-label={zh ? '只看图片' : 'Images only'}
+						title={zh ? '只看图片' : 'Images only'}
+						onclick={() => change({ images: !filter.images })}
+					>
+						<Image size={17} />
+					</button>{/if}
+			</div>
+			<div class="views">
+				<button
+					class="icon-key"
+					aria-label={zh ? '网格视图' : 'Grid view'}
+					title={zh ? '网格视图' : 'Grid view'}
+					aria-pressed={layout === 'grid'}
+					onclick={() => style('grid')}
+				>
+					<LayoutGrid size={16} />
+				</button>
+				<button
+					class="icon-key"
+					aria-label={zh ? '列表视图' : 'List view'}
+					title={zh ? '列表视图' : 'List view'}
+					aria-pressed={layout === 'list'}
+					onclick={() => style('list')}
+				>
+					<List size={17} />
+				</button>
+				<button
+					class="icon-key"
+					aria-label={zh ? '刷新' : 'Refresh'}
+					title={zh ? '刷新' : 'Refresh'}
+					disabled={busy || request.isFetching}
+					onclick={() => {
+						selected = []
+						error = undefined
+						request.refetch()
+					}}
+				>
+					<RefreshCw size={15} />
+				</button>
+			</div>
+		</div>
+		{#if !selecting && (trash || filter.file)}
+			<div class="strip">
+				{#if filter.file}<button class="action" onclick={() => clear()}>
+						#{filter.file}
+						<X size={15} />
+					</button>{/if}
+				{#if trash}<span>
+						{zh
+							? '回收站仍占空间。永久删除前须核对引用并输入完整文件名。'
+							: 'Trash uses storage. Check references and type the file name to permanently delete.'}
+					</span>{/if}
+			</div>
+		{/if}
+	</header>
+	{#if error}<p class="issue" role="alert">{explain(error, lang)}</p>{/if}
+	<div class={['results', { rows: layout === 'list' }]} bind:this={body} aria-busy={request.isFetching}>
+		{#if request.isError}
+			<div class="stage" role="alert">
+				<p class="issue">{explain(failure(request.error, false), lang)}</p>
+				<button class="action frame" onclick={() => request.refetch()}>{zh ? '重试' : 'Retry'}</button>
+			</div>
+		{:else if request.isPending}
+			<div class="stage">
+				<div class="tape"></div>
+				<p role="status">{zh ? '正在读取文件目录…' : 'Loading files…'}</p>
+			</div>
+		{:else if !records.length}
+			<div class="stage">
+				<div><FolderOpen size={42} strokeWidth={1.4} /></div>
+				<h2>
+					{active
+						? zh
+							? '没有匹配的文件'
+							: 'No results'
+						: trash
+							? zh
+								? '回收站为空'
+								: 'Trash is empty'
+							: filter.mode === 'pinned'
+								? zh
+									? '暂无置顶文件'
+									: 'Nothing pinned'
+								: zh
+									? '还没有文件'
+									: 'No files yet'}
+				</h2>
+				{#if active}<button class="action frame" onclick={() => clear(filter.mode)}>
+						{zh ? '清除筛选' : 'Clear filters'}
+					</button>
+				{:else if !trash && !picker}<p class="hint">
+						{filter.mode === 'pinned'
+							? zh
+								? '可在文件详情中置顶。'
+								: 'Pin files in Details.'
+							: zh
+								? '在这里上传文件，后续可在任务、项目和会话中复用。'
+								: 'Upload files here to reuse them in tasks, projects and conversations.'}
+					</p>{/if}
+			</div>
+		{:else}
+			<ul class="library">
+				{#each records as item (item.file_id)}
+					{const checked = $derived(selectedIds.has(item.file_id))}
+					{const disabled = $derived(!idle || ((selecting || picker) && !eligible.includes(item)))}
+					<li class={{ checked }}>
+						<button
+							class="record"
+							type="button"
+							{disabled}
+							aria-pressed={selecting ? checked : undefined}
+							aria-label={item.file.name}
+							title={item.file.name}
+							data-file={item.file_id}
+							onclick={() => open(item)}
+						>
+							<span class="sample"><Thumb {session} {item} compact={layout === 'list'} /></span>
+							<span class="ref digits">{String(item.file_id).padStart(5, '0')}</span>
+							<span class="name" dir="auto">{item.file.name}</span>
+							<span class="category">{item.category || (layout === 'list' ? '—' : '')}</span>
+							<span class="meta">{size(item.file.size)}</span><time>
+								{formatDate(trash ? item.trashed_at : item.file.created, lang, zone)}
+							</time>
+							<span class="right">
+								{#if item.purging}<span class="critical">{zh ? '待重试' : 'Retry'}</span>
+								{:else if selecting}
+									{#if checked}<SquareCheck size={19} />{:else}<Square size={19} />{/if}
+								{:else if item.pinned}<Pin
+										size={15}
+										fill="currentColor"
+										aria-label={zh ? '已置顶' : 'Pinned'}
+									/>
+								{:else}<ArrowRight size={16} class="visit" />{/if}
+							</span>
+						</button>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+	</div>
+	{#if selecting}
+		<section class="bulk">
+			<button class="action" disabled={!idle || !eligible.length} aria-pressed={all} onclick={allFiles}>
+				{#if all}<SquareCheck size={18} />{:else}<Square size={18} />{/if}{all
+					? zh
+						? '取消本页'
+						: 'Deselect page'
+					: zh
+						? '全选本页'
+						: 'Select page'}
+			</button>
+			<strong>{zh ? '已选' : 'Selected'} {selected.length} / {eligible.length}</strong>
+			<span class="space"></span>
+			{#if picker}
+				<button class="action highlight" disabled={!ready} onclick={() => choose(selected)}>
+					{zh ? '使用所选文件' : 'Use selection'}
+				</button>
+			{:else}
+				{#each options as action}
+					<button
+						class={['action', { critical: action === 'trash' }]}
+						disabled={!ready}
+						onclick={() => (batch = action)}
+					>
+						{#if action === 'pin'}<Pin size={15} />{:else if action === 'unpin'}<PinOff size={15} />{/if}
+						{actions[action][zh ? 0 : 1]}
+					</button>
+				{/each}
+			{/if}
+			{#if stale}<p class="issue">
+					{zh ? '文件已有变更，请重新选择。' : 'Files changed. Reselect them to continue.'}
+				</p>{/if}
+		</section>
+	{/if}
+	<footer>
+		<span class="digits">{total === undefined ? '—' : total.toLocaleString(lang)} {zh ? '项' : 'files'}</span>
+		<span class="space"></span>
+		{#if request.isFetching || busy}<span role="status">
+				{busy ? (zh ? '正在附加…' : 'Attaching…') : zh ? '读取中…' : 'Loading…'}
+			</span>{/if}
+		{#if pages > 1}
+			<button
+				class="icon-key"
+				aria-label={zh ? '上一页' : 'Previous page'}
+				disabled={!idle || filter.page <= 1}
+				onclick={() => change({ page: filter.page - 1 })}
+			>
+				<ChevronLeft size={17} />
+			</button>
+			<span class="digits">{filter.page} / {pages}</span>
+			<button
+				class="icon-key"
+				aria-label={zh ? '下一页' : 'Next page'}
+				disabled={!idle || filter.page >= pages}
+				onclick={() => change({ page: filter.page + 1 })}
+			>
+				<ChevronRight size={17} />
+			</button>
+		{:else if !picker && !trash}<span class="drop-msg">
+				{zh ? '拖放文件到此处上传' : 'Drop files here to upload'}
+			</span>{/if}
+	</footer>
+	{#if drag}<div class="overlay">
+			<ArrowUpFromLine size={34} />{zh ? '松开以上传到网盘' : 'Drop to upload'}
+		</div>{/if}
+	{#key scope}
+		{#if detail && nav}<Inspector
+				{session}
+				{lang}
+				{nav}
+				item={detail}
+				{categories}
+				onclose={() => (detail = undefined)}
+			/>{/if}
+		{#if batch}<Selection
+				{session}
+				{lang}
+				action={batch}
+				items={selected}
+				{categories}
+				onclose={closeBatch}
+			/>{/if}
+		{#if files}<Uploader
+				{session}
+				{lang}
+				{files}
+				onclose={(uploaded) => {
+					files = undefined
+					if (uploaded.length) clear()
+				}}
+			/>{/if}
+	{/key}
+</div>
+
+<style>
+	.browser {
+		container-type: inline-size;
+		display: flex;
+		flex-direction: column;
+		position: relative;
+		min-width: 0;
+		min-height: 0;
+		flex: 1;
+		background: var(--paper);
+		color: var(--ink);
+		isolation: isolate;
+	}
+	header {
+		display: grid;
+		padding: clamp(10px, 2.1cqw, 26px) clamp(10px, 2.4cqw, 32px) 0;
+		background: var(--surface);
+		border-bottom: 1px solid var(--ink);
+	}
+	.mast,
+	.bar,
+	.meter,
+	.tools,
+	.search,
+	.modes,
+	.views,
+	footer,
+	.bulk,
+	.strip,
+	.overlay {
+		display: flex;
+		align-items: center;
+	}
+	.mast {
+		gap: 10px;
+		padding-bottom: 16px;
+	}
+	.kicker {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		font-size: 0.61rem;
+		letter-spacing: 0.08em;
+		color: var(--muted);
+	}
+	.kicker span {
+		width: 24px;
+		height: 7px;
+		background: repeating-linear-gradient(-55deg, var(--ink) 0 2px, transparent 2.5px 4px);
+	}
+	h1 {
+		margin: 0.28em 0 0;
+		font: 800 clamp(1.45rem, 3cqw, 2.15rem)/1.15 var(--display);
+		letter-spacing: -0.03em;
+	}
+	h2 {
+		margin: 0;
+		font: 700 1rem var(--font);
+	}
+	.space {
+		flex: 1;
+	}
+	.meter {
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 4px;
+		padding-inline-start: 18px;
+		border-left: 1px solid var(--line);
+		margin-left: clamp(6px, 3cqw, 58px);
+		color: var(--muted);
+		font-size: 0.77rem;
+	}
+	.meter b {
+		font: 650 0.9rem var(--mono);
+		letter-spacing: -0.04em;
+		color: var(--ink);
+	}
+	.bar {
+		gap: 10px;
+		justify-content: space-between;
+	}
+	.modes {
+		align-self: stretch;
+	}
+	.modes button {
+		min-height: 46px;
+		color: var(--muted);
+		border-bottom: 3px solid transparent;
+		align-self: stretch;
+	}
+	.modes button[aria-pressed='true'] {
+		color: var(--ink);
+		border-color: var(--ink);
+	}
+	.tools {
+		margin-inline-start: auto;
+		gap: 6px;
+		max-width: 32rem;
+		flex: 1;
+		padding-block: 4px;
+	}
+	.tools select {
+		width: min(27%, 164px);
+		min-width: 7rem;
+	}
+	.search {
+		position: relative;
+		flex: 1;
+		min-width: 0;
+	}
+	.search :global(svg) {
+		position: absolute;
+		left: 10px;
+		color: var(--muted);
+	}
+	.search input {
+		padding-left: 34px;
+		background: var(--paper);
+	}
+	.icon-key[aria-pressed='true'],
+	.manage[aria-pressed='true'] {
+		background: var(--ink);
+		color: var(--surface);
+	}
+	.strip {
+		gap: 8px;
+		font-size: 0.8rem;
+		color: var(--muted);
+		min-height: 42px;
+		padding: 4px 0;
+	}
+	.strip button {
+		background: var(--paper);
+	}
+	.results {
+		overflow: auto;
+		overscroll-behavior: contain;
+		flex: 1;
+		min-height: 0;
+		scrollbar-gutter: stable;
+		display: flex;
+		flex-direction: column;
+	}
+	.library {
+		margin: 0;
+		padding: clamp(10px, 2.4cqw, 32px);
+		list-style: none;
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr));
+		gap: clamp(8px, 1.3cqw, 18px);
+	}
+	.library li {
+		min-width: 0;
+		background: var(--surface);
+		position: relative;
+		border: 1px solid var(--line);
+	}
+	.library .checked {
+		border-color: var(--blue);
+		box-shadow: 0 0 0 1px var(--blue);
+		background: color-mix(in srgb, var(--blue) 8%, var(--surface));
+	}
+	.record {
+		display: grid;
+		width: 100%;
+		height: 100%;
+		grid-template-columns: 1fr auto;
+		grid-template-areas: 'img img' 'name name' 'cat cat' 'meta date';
+		text-align: start;
+		position: relative;
+		align-content: start;
+		isolation: isolate;
+		min-width: 0;
+		line-height: 1.35;
+		transition: box-shadow 0.16s;
+	}
+	.record:disabled {
+		opacity: 0.9;
+	}
+	.sample {
+		grid-area: img;
+		display: block;
+		position: relative;
+		aspect-ratio: 1.6;
+		border-bottom: 1px solid var(--dim);
+		width: 100%;
+		overflow: hidden;
+	}
+	.name {
+		grid-area: name;
+		display: -webkit-box;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
+		overflow-wrap: anywhere;
+		white-space: pre-wrap;
+		min-height: 2.7em;
+		font-weight: 650;
+		margin: 10px 12px 0;
+	}
+	.category {
+		grid-area: cat;
+		color: var(--blue);
+		min-height: 1.35em;
+		font-size: 0.8rem;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		margin: 5px 12px 0;
+	}
+	.meta,
+	time {
+		font-size: 0.775rem;
+		font-variant-numeric: tabular-nums;
+		color: var(--muted);
+		min-width: 0;
+	}
+	.meta {
+		grid-area: meta;
+		margin: 8px 0 10px 12px;
+	}
+	time {
+		grid-area: date;
+		margin: 8px 12px 10px 0;
+	}
+	.ref,
+	.right {
+		position: absolute;
+		background: var(--surface);
+		z-index: 1;
+	}
+	.ref {
+		left: 6px;
+		bottom: auto;
+		top: 6px;
+		color: var(--muted);
+		font-size: 0.62rem;
+		padding: 4px 5px;
+	}
+	.right {
+		right: 6px;
+		top: 6px;
+		height: 28px;
+		display: grid;
+		place-items: center;
+		min-width: 28px;
+	}
+	.right:has(:global(.visit)) {
+		opacity: 0;
+	}
+	.checked .right {
+		background: var(--blue);
+		color: var(--surface);
+	}
+	.rows .library {
+		display: block;
+		padding-block: 12px;
+	}
+	.rows li + li {
+		margin-top: -1px;
+	}
+	.rows .checked {
+		z-index: 1;
+	}
+	.rows .record {
+		grid-template-columns: 4rem 48px minmax(0, 2fr) minmax(0, 1fr) 6rem 7rem auto;
+		grid-template-areas: 'ref img name cat meta date right';
+		align-items: center;
+		gap: 14px;
+		padding: 8px 14px;
+	}
+	.rows .sample {
+		aspect-ratio: 1;
+		border: 0;
+	}
+	.rows .ref,
+	.rows .right {
+		position: static;
+		background: none;
+	}
+	.rows .ref {
+		grid-area: ref;
+	}
+	.rows .right {
+		grid-area: right;
+	}
+	.rows .checked .right {
+		color: var(--blue);
+	}
+	.rows .record > span,
+	.rows time {
+		margin: 0;
+	}
+	.rows .name {
+		min-height: 0;
+	}
+	.rows .meta {
+		text-align: right;
+	}
+	footer {
+		border-top: 1px solid var(--line);
+		gap: 10px;
+		color: var(--muted);
+		padding: 2px clamp(10px, 2.4cqw, 32px);
+		min-height: 38px;
+		font-size: 0.8rem;
+	}
+	.bulk {
+		gap: 4px;
+		background: var(--surface);
+		border-top: 2px solid var(--ink);
+		padding: 6px clamp(10px, 2.4cqw, 32px);
+		flex-wrap: wrap;
+	}
+	.bulk strong {
+		font-size: 0.8rem;
+		margin-right: 8px;
+	}
+	.bulk .action {
+		padding: 7px 10px;
+	}
+	.issue {
+		margin: 8px 12px;
+	}
+	.overlay {
+		position: absolute;
+		inset: 10px;
+		z-index: 5;
+		pointer-events: none;
+		justify-content: center;
+		flex-direction: column;
+		gap: 12px;
+		background: color-mix(in srgb, var(--surface) 93%, transparent);
+		border: 2px dashed var(--blue);
+		color: var(--blue);
+		font-size: 1.15rem;
+		font-weight: 700;
+	}
+	@media (hover: hover) {
+		.record:not(:disabled):hover {
+			box-shadow: inset 0 -3px 0 var(--ink);
+		}
+		.record:not(:disabled):hover .name {
+			color: var(--blue);
+		}
+		.record:not(:disabled):hover .right {
+			opacity: 1;
+		}
+	}
+	@media (pointer: coarse) {
+		.drop-msg {
+			display: none;
+		}
+	}
+	@container (max-width:885px) {
+		.bar {
+			display: grid;
+			grid-template-columns: 1fr auto;
+			gap: 0;
+		}
+		.tools {
+			grid-column: 1/-1;
+			grid-row: 1;
+			margin: 0;
+			max-width: none;
+		}
+		.rows .record {
+			grid-template-columns: 48px minmax(0, 2fr) minmax(0, 1fr) 5rem 6rem auto;
+			grid-template-areas: 'img name cat meta date right';
+		}
+		.rows .ref {
+			display: none;
+		}
+	}
+	@container (max-width:630px) {
+		.meter,
+		.kicker,
+		.modes :global(svg) {
+			display: none;
+		}
+		h1 {
+			margin: 0;
+			font-size: 1.35rem;
+		}
+		.mast {
+			gap: 5px;
+			padding-bottom: 6px;
+		}
+		.mast .action,
+		.modes .action,
+		.bulk .action {
+			padding: 5px 8px;
+			gap: 5px;
+			font-size: 0.813rem;
+		}
+		.modes button {
+			min-height: 40px;
+		}
+		.views .icon-key {
+			min-width: 36px;
+		}
+		.library {
+			grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
+		}
+		.name,
+		.category {
+			margin-left: 8px;
+			margin-right: 8px;
+		}
+		.name {
+			font-size: 0.8rem;
+		}
+		.meta {
+			margin-left: 8px;
+		}
+		time {
+			margin-right: 8px;
+		}
+		time,
+		.meta {
+			font-size: 0.72rem;
+		}
+		.rows .record {
+			grid-template-columns: 48px minmax(0, 1fr) auto auto;
+			grid-template-areas: 'img name name right' 'img cat meta date';
+			padding: 8px;
+			gap: 3px 8px;
+		}
+		.rows .category {
+			font-size: 0.74rem;
+		}
+		.rows .right {
+			justify-self: end;
+		}
+		.bulk {
+			gap: 0;
+		}
+	}
+	@container (max-width:460px) {
+		.library {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+		.mast .manage :global(svg) {
+			display: none;
+		}
+		.tools select {
+			min-width: 5.8rem;
+			padding: 4px;
+			font-size: 0.79rem;
+		}
+		.tools input {
+			font-size: 0.9rem;
+		}
+		.modes .action {
+			padding-inline: 6px;
+		}
+		.views .icon-key {
+			min-width: 33px;
+			padding: 1px;
+		}
+		.ref {
+			display: none;
+		}
+		.right {
+			right: 2px;
+			top: 2px;
+			min-width: 24px;
+			height: 24px;
+		}
+		.strip {
+			font-size: 0.72rem;
+		}
+		.bulk .action {
+			padding-inline: 6px;
+		}
+	}
+	@container (max-width:365px) {
+		h1 {
+			font-size: 1.16rem;
+		}
+		.mast .action,
+		.modes .action {
+			font-size: 0.75rem;
+		}
+		.mast .action {
+			padding-inline: 6px;
+		}
+		.tools select {
+			min-width: 5rem;
+		}
+		.record {
+			grid-template-areas: 'img img' 'name name' 'cat cat' 'meta meta' 'date date';
+		}
+		.meta {
+			margin-bottom: 0;
+		}
+		time {
+			margin-top: 0;
+			margin-inline-start: 8px;
+		}
+		.rows .record {
+			grid-template-columns: 38px 1fr auto;
+			grid-template-areas: 'img name right' 'img cat cat' 'img meta date';
+			gap: 1px 5px;
+		}
+		.rows .meta {
+			text-align: left;
+		}
+		.bulk .action {
+			font-size: 0.75rem;
+		}
+		.bulk strong {
+			margin: 0;
+		}
+	}
+	@container (max-width:335px) {
+		.modes .action {
+			padding-inline: 3px;
+		}
+		.modes .action,
+		.mast .action {
+			line-height: 1.1;
+			overflow-wrap: anywhere;
+		}
+		.bar .views button {
+			min-width: 31px;
+		}
+	}
+</style>

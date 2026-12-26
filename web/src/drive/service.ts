@@ -1,0 +1,101 @@
+import { drivePreview, driveList, driveUsages, driveChange, driveDownload } from '@sdk/sdk.gen'
+import type {
+	DrivePreviewData,
+	DrivePreviewResponses,
+	DrivePreviewErrors,
+	DriveChangeWritable,
+	DriveListData,
+} from '@sdk/types.gen'
+import type { Session } from '../core/session'
+import { entry, safeName, trashed, type Entry } from './model'
+
+export function guard(session: Session, signal: AbortSignal) {
+	session.check()
+	signal.throwIfAborted()
+}
+export async function list(session: Session, query: DriveListData['query'], signal: AbortSignal) {
+	const { data } = await driveList({ client: session.client, query, signal })
+	guard(session, signal)
+	return { ...data, files: (data.files ?? []).map(entry) }
+}
+export async function references(session: Session, file: number, signal: AbortSignal) {
+	guard(session, signal)
+	const { data } = await driveUsages({ client: session.client, path: { file }, signal })
+	guard(session, signal)
+	if (data !== null && !Array.isArray(data)) throw new Error('Invalid usage data')
+	return data ?? []
+}
+export async function save(session: Session, item: Entry, body: DriveChangeWritable, signal: AbortSignal) {
+	guard(session, signal)
+	const { data } = await driveChange({ client: session.client, path: { file: item.file_id }, body, signal })
+	guard(session, signal)
+	const result = entry(data)
+	if (
+		result.file_id !== item.file_id ||
+		result.revision <= item.revision ||
+		(body.action === 'edit' &&
+			(result.file.name !== body.name?.trim() ||
+				result.category !== body.category?.trim() ||
+				result.pinned !== body.pinned)) ||
+		(body.action === 'trash' && !trashed(result)) ||
+		(body.action === 'restore' && trashed(result)) ||
+		(body.action === 'purge' && !result.purging)
+	)
+		throw new Error('Invalid acknowledgement')
+}
+export async function invalidateDrive(session: Session) {
+	if (session.signal.aborted) return
+	await Promise.all(['drive', 'storage'].map((key) => session.cache.invalidateQueries({ queryKey: [key] })))
+}
+export async function download(session: Session, item: Entry, signal: AbortSignal) {
+	const { data } = await driveDownload({
+		client: session.client,
+		path: { file: item.file_id },
+		signal,
+		parseAs: 'blob',
+	})
+	guard(session, signal)
+	if (!(data instanceof Blob)) throw new Error('Invalid file')
+	downloadBlob(session, data, item.file.name)
+}
+export function downloadBlob(session: Session, data: Blob, name: string) {
+	session.check()
+	if (!(data instanceof Blob)) throw new Error('Invalid file')
+	const link = document.createElement('a')
+	link.href = URL.createObjectURL(data.slice(0, data.size, 'application/octet-stream'))
+	link.download = safeName(name)
+	link.rel = 'noopener'
+	document.body.append(link)
+	const revoke = () => {
+		URL.revokeObjectURL(link.href)
+		clearTimeout(timer)
+		session.signal.removeEventListener('abort', revoke)
+	}
+	const timer = setTimeout(revoke, 15000)
+	session.signal.addEventListener('abort', revoke, { once: true })
+	try {
+		link.click()
+	} finally {
+		link.remove()
+	}
+}
+
+// v3 size extends the v81 operation (its query type is never). Always use
+// the authenticated generated client and the original typed operation path.
+export async function preview(session: Session, id: number, signal: AbortSignal) {
+	const connection = (
+		navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }
+	).connection
+	const options = { path: { file: id }, signal, parseAs: 'blob' as const }
+	if (connection?.saveData || ['slow-2g', '2g', '3g'].includes(connection?.effectiveType ?? '')) {
+		return (await drivePreview({ ...options, client: session.client })).data
+	}
+	const url: DrivePreviewData['url'] = '/drive/files/{file}/preview'
+	const result = await session.client.get<DrivePreviewResponses, DrivePreviewErrors, true>({
+		...options,
+		url,
+		query: { size: 'lg' },
+		throwOnError: true,
+	})
+	return result.data
+}

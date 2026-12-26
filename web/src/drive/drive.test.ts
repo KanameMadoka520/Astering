@@ -1,0 +1,206 @@
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { driveUpload } from '@sdk/sdk.gen'
+import {
+	batchBody,
+	batchEntries,
+	criteria,
+	entry,
+	failure,
+	formatDate,
+	locationFor,
+	pathFor,
+	receipt,
+	safeName,
+	size,
+	toQuery,
+	trashed,
+} from './model'
+import { inspect, perform, type Result } from './batch'
+
+const example = entry({
+	file_id: 21,
+	revision: 7,
+	file: { id: 21, name: '河口图片.webp' },
+	category: '航拍',
+	pinned: true,
+})
+describe('Drive references and snapshots', () => {
+	it('excludes unsigned identities and malformed or duplicated selection data', () => {
+		expect(() => entry({ ...example, file_id: Number.MAX_SAFE_INTEGER + 1 })).toThrow()
+		expect(() => entry({ ...example, revision: 0 })).toThrow()
+		expect(() => entry({ ...example, file_id: 1 })).toThrow()
+		expect(() => batchEntries([example, example])).toThrow()
+		expect(() =>
+			batchEntries(
+				Array.from({ length: 61 }, (_, i) => entry({ file_id: i + 1, revision: 1, file: { name: 'ok' } })),
+			),
+		).toThrow()
+		const snapshots = batchEntries([example])
+		snapshots[0].file.name = 'renamed'
+		expect(example.file.name).toBe('河口图片.webp')
+	})
+	it('keeps edits scoped, unpin safe and deletion unconfirmed', () => {
+		expect(batchBody(example, 'unpin', '')).toMatchObject({
+			name: example.file.name,
+			pinned: false,
+			category: example.category,
+			revision: 7,
+			action: 'edit',
+		})
+		expect(batchBody(example, 'category', ' x ')).toMatchObject({ pinned: true, category: 'x' })
+		expect(batchBody(example, 'trash', '')).toMatchObject({ action: 'trash', confirm: false, revision: 7 })
+		expect(() => batchBody({ ...example, purging: true }, 'restore', '')).toThrow()
+		expect(() => batchBody({ ...example, trashed_at: '2025-01-01' }, 'pin', '')).toThrow()
+		expect(trashed({ ...example, trashed_at: '0001-01-01T00:00:00Z' })).toBe(false)
+	})
+	it('restricts usage destinations and neutralizes paths, controls and bidi overrides', () => {
+		expect(locationFor({ url: '/tasks/53' })).toBe('/tasks/53')
+		expect(locationFor({ url: '/tasks/53', restricted: true })).toBeUndefined()
+		for (const url of [
+			'//example.org',
+			'/tasks/4#hidden',
+			'javascript:alert(0)',
+			'/tasks/%2f%2fother',
+			'/projects/33?admin',
+		])
+			expect(locationFor({ url })).toBeUndefined()
+		expect(safeName('a\u202Eb\\c/d.txt')).toBe('a_b_c_d.txt')
+		expect(safeName('..')).toBe('file')
+	})
+	it('round trips a filtered route and serializes direct lookups separately', () => {
+		const parsed = criteria(new URLSearchParams('search=海%26岸&show=trash&page=3&category=归档'))
+		expect(toQuery(parsed)).toEqual({
+			page: 3,
+			search: '海&岸',
+			category: '归档',
+			trash: true,
+			pinned: false,
+			images: false,
+		})
+		expect(criteria(new URL(pathFor(parsed), 'https://local.test').searchParams)).toEqual(parsed)
+		expect(toQuery({ ...parsed, file: 21 })).toEqual({ file_id: 21, trash: true })
+		expect(criteria(new URLSearchParams('page=-8&file=0')).page).toBe(1)
+	})
+	it('formats sizes and account timezone without exposing zero dates', () => {
+		expect(size(1300)).toEqual('1.3 KiB')
+		expect(size(undefined)).toBe('—')
+		expect(formatDate('0001-01-01', 'en', 'GMT')).toBe('—')
+		expect(formatDate('2026-03-04T20:00:00Z', 'zh-CN', 'Asia/Shanghai')).toBe('2026/03/05')
+	})
+	it('interprets a per-file HTTP 201 failure without reporting a successful attachment', () => {
+		const file = { id: 9, task_id: 17, file: example.file }
+		expect(receipt({ success: [file] }, 17)).toEqual({ attachment: file })
+		expect(receipt({ success: [file] }, 19)).toEqual({ error: 'unknown' })
+		expect(receipt({ success: [file, file] }, 17)).toEqual({ error: 'unknown' })
+		expect(receipt({ success: [], errors: [{ code: 4012 }] }, 17)).toEqual({ error: 'tooLarge' })
+		expect(receipt({ success: [file], errors: [{ code: 4012 }] }, 17)).toEqual({ error: 'unknown' })
+		expect(failure({ status: 409, detail: 'drive_changed' })).toBe('drive_changed')
+		expect(failure({ status: 502 })).toBe('unknown')
+	})
+})
+
+describe('Completed SDK request boundary', () => {
+	const origin = 'https://lab.invalid'
+	let platform: typeof import('../core/session')
+	beforeAll(async () => {
+		vi.stubGlobal('location', new URL(origin))
+		platform = await import('../core/session')
+	})
+	afterEach(() => {
+		vi.unstubAllGlobals()
+	})
+	const open = () =>
+		new platform.Session('lab.' + btoa(JSON.stringify({ id: 42, sid: 'one' })) + '.test', () => {})
+	it('allows only exact same-origin SDK multipart mutations', () => {
+		const form = new FormData()
+		form.append('file', 'test')
+		const valid = (path: string, method = 'POST', data: FormData | string = form) =>
+			platform.isUploadRequest(new Request(path, { method, body: data }))
+		const root = origin + '/api/v2/'
+		expect(valid(root + 'drive/files')).toBe(true)
+		expect(valid(root + 'tasks/12/attachments')).toBe(true)
+		for (const path of [
+			'drive/files?x',
+			'drive/files/',
+			'tasks/0/attachments',
+			'tasks//attachments',
+			'tasks/4%2Fattachments',
+			'tasks/1/attachments/2',
+		])
+			expect(valid(root + path)).toBe(false)
+		expect(valid(root + 'drive/files', 'PUT')).toBe(false)
+		expect(valid(root + 'drive/files', 'POST', 'plain')).toBe(false)
+		expect(valid('https://lab.invalid.other/api/v2/drive/files')).toBe(false)
+	})
+	for (const mutation of ['upload', 'edit'])
+		it('does not send ' + mutation + ' when leaving during an SDK interceptor', async () => {
+			const session = open()
+			const network = vi.fn()
+			vi.stubGlobal('fetch', network)
+			vi.stubGlobal('XMLHttpRequest', network)
+			const controller = new AbortController()
+			let release!: () => void, waiting!: () => void
+			const stop = new Promise<void>((resolve) => (release = resolve))
+			const blocked = new Promise<void>((resolve) => (waiting = resolve))
+			session.client.interceptors.request.use(async (request) => {
+				waiting()
+				await stop
+				return request
+			})
+			const signal = controller.signal
+			const op =
+				mutation === 'upload'
+					? driveUpload({
+							body: { file: new File(['ok'], 'x.txt') },
+							client: session.client,
+							fetch: session.upload(() => {}),
+							signal,
+						})
+					: perform(session, signal, [example], [0], 'pin', '', () => {})
+			await blocked
+			controller.abort()
+			release()
+			await expect(op).rejects.toMatchObject({ name: 'AbortError' })
+			expect(network).not.toHaveBeenCalled()
+			session.close()
+		})
+	it('protects used or unverified files while preserving the original item order', async () => {
+		const session = open()
+		const rows = [example, { ...example, file_id: 22 }, { ...example, file_id: 23 }]
+		vi.stubGlobal(
+			'fetch',
+			vi
+				.fn()
+				.mockResolvedValueOnce(Response.json([{ restricted: true }]))
+				.mockResolvedValueOnce(Response.json([]))
+				.mockRejectedValueOnce(new Error('offline')),
+		)
+		const results: Result[] = []
+		const ready = await inspect(session, session.signal, rows, (i, v) => (results[i] = v))
+		expect(ready).toEqual([1])
+		expect(results.map((r) => r.step)).toEqual(['protected', 'ready', 'protected'])
+		session.close()
+	})
+	it('stops a serial batch as soon as the authenticated identity is closed', async () => {
+		const session = open()
+		const replies: Result[] = []
+		const network = vi.fn().mockImplementation(async () => {
+			session.close()
+			return Response.json(example)
+		})
+		vi.stubGlobal('fetch', network)
+		await expect(
+			perform(
+				session,
+				session.signal,
+				[example, { ...example, file_id: 22, file: { ...example.file, id: 22 } }],
+				[0, 1],
+				'trash',
+				'',
+				(_, v) => replies.push(v),
+			),
+		).rejects.toMatchObject({ name: 'AbortError' })
+		expect(network).toHaveBeenCalledTimes(1)
+		expect(replies).toEqual([{ step: 'sending' }])
+	})
+})

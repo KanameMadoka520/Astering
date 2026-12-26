@@ -3,6 +3,7 @@
 	import { createQuery } from '@tanstack/svelte-query'
 	import {
 		Tags,
+		HardDrive,
 		ArrowRightLeft,
 		MessageSquareText,
 		History,
@@ -69,6 +70,7 @@
 	let labels = $derived({
 		home: zh ? '工作台' : 'Workspace',
 		history: zh ? '项目时间线' : 'Project timeline',
+		drive: zh ? '我的网盘' : 'Drive',
 		tags: zh ? '标签' : 'Labels',
 		library: zh ? '项目' : 'Projects',
 		account: zh ? '账户与显示' : 'Account and display',
@@ -87,6 +89,7 @@
 			? 'Astering'
 			: (project?.title ||
 					(route.name === 'labels' && labels.tags) ||
+					(route.name === 'drive' && labels.drive) ||
 					(route.name === 'ai'
 						? zh
 							? '阿罗娜'
@@ -178,6 +181,15 @@
 	>
 		<Tags size={20} />{labels.tags}
 	</a>
+	<a
+		class={{ current: route.name === 'drive' }}
+		href="/drive"
+		aria-current={route.name === 'drive' ? 'page' : undefined}
+		onclick={(e) => go(e, '/drive')}
+		title={labels.drive}
+	>
+		<HardDrive size={20} />{full ? labels.drive : zh ? '网盘' : labels.drive}
+	</a>
 	{#if full && !masked}
 		<div class="shortcuts">
 			{#each active as p (p.id)}
@@ -242,6 +254,12 @@
 		{:else if route.name === 'labels'}
 			{#await import('../labels/Labels.svelte')}<div role="status" class="stage">
 					{zh ? '正在打开标签…' : 'Opening labels…'}
+				</div>
+			{:then page}<page.default {session} {lang} {nav} />
+			{:catch err}<Issue {lang} error={err} />{/await}
+		{:else if route.name === 'drive'}
+			{#await import('../drive/Drive.svelte')}<div role="status" class="stage">
+					{zh ? '正在打开网盘…' : 'Opening drive…'}
 				</div>
 			{:then page}<page.default {session} {lang} {nav} />
 			{:catch err}<Issue {lang} error={err} />{/await}

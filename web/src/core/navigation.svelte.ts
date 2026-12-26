@@ -9,6 +9,7 @@ export function projectURL(p: Project) {
 }
 export function route(url: URL) {
 	const paths = {
+		'/drive': 'drive',
 		'/labels': 'labels',
 		'/labels/new': 'labels',
 		'/ai': 'ai',
