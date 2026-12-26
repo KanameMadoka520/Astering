@@ -44,6 +44,7 @@ async fn serve() -> Result<(), &'static str> {
     let retirement = app.start_account_expiry().await?;
     let automations = app.start_automation_jobs().await?;
     let hooks = app.start_webhooks().await?;
+    let notification_mail = app.start_notification_mail().await?;
     let exports = app.start_export_expiry().await?;
     let bark = app.start_bark().await?;
     let router = app.routes();
@@ -57,6 +58,7 @@ async fn serve() -> Result<(), &'static str> {
     .map_err(|_| "Service failure")?;
     for worker in [
         hooks,
+        notification_mail,
         exports,
         bark,
         automations,

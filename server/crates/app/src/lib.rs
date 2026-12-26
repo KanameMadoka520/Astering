@@ -91,10 +91,14 @@ impl Actor {
 impl Application {
     pub async fn connect(mut cfg: Config) -> std::result::Result<Self, &'static str> {
         let capture_hooks = webhooks::capture()?;
+        let mail = notifications::mail::Options::load()?;
         let pool=PgPoolOptions::new().max_connections(cfg.connections)
             .acquire_timeout(Duration::from_secs(5))
             .after_connect(move |db,_|Box::pin(async move {
-                sqlx::query("SELECT set_config('TimeZone','UTC',false), set_config('statement_timeout','15s',false), set_config('lock_timeout','4s',false),set_config('astering.capture_hooks',$1,false)").bind(if capture_hooks{"on"}else{"off"}).execute(db).await?;
+                sqlx::query("SELECT set_config('TimeZone','UTC',false), set_config('statement_timeout','15s',false), set_config('lock_timeout','4s',false),set_config('astering.capture_hooks',$1,false),set_config('astering.capture_mail',$2,false),set_config('astering.mail_reminders',$3,false)")
+                    .bind(if capture_hooks{"on"}else{"off"})
+                    .bind(if mail.capture{"on"}else{"off"})
+                    .bind(if mail.reminders{"on"}else{"off"}).execute(db).await?;
                 Ok(())
             })).connect_with(cfg.database.clone()).await.map_err(|_|"Cannot connect to PostgreSQL")?;
         config::licensing(&mut cfg.auth, &pool).await?;

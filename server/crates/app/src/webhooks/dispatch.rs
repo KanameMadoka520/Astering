@@ -83,6 +83,7 @@ struct Job {
     owner_id: i64,
     project_id: i64,
     attempts: i32,
+    event_name: String,
     body: String,
     hook_project: i64,
     target_url: String,
@@ -139,6 +140,19 @@ impl Worker {
                 && access.permission(ProjectId(job.hook_project)).unwrap_or(-1) < 1)
         {
             return Ok(false);
+        }
+        if matches!(
+            job.event_name.as_str(),
+            "task.overdue" | "tasks.overdue" | "task.reminder.fired"
+        ) {
+            return crate::notifications::mail::hooks::permitted(
+                &mut db,
+                job.owner_id,
+                job.hook_project == 0,
+                &access,
+                &job.body,
+            )
+            .await;
         }
         if let Some(other) = job.related {
             let pid =

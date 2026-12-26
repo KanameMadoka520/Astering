@@ -8,7 +8,7 @@ WITH candidate AS (
         available_at=now()+make_interval(secs=>$2),lease=$1::text::uuid
     FROM candidate c WHERE o.id=c.id RETURNING o.*
 )
-SELECT o.id,o.owner_id,o.project_id,o.attempts,o.payload::text AS body,
+SELECT o.id,o.owner_id,o.project_id,o.attempts,o.event_name,o.payload::text AS body,
     coalesce(w.project_id,0) AS hook_project,w.target_url,coalesce(w.secret,'') AS secret,
     coalesce(w.basic_auth_user,'') AS username,coalesce(w.basic_auth_password,'') AS password,
     (o.payload#>>'{data,relation,other_task_id}')::bigint AS related,

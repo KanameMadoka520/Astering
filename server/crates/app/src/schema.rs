@@ -31,6 +31,7 @@ const CHANGES: &[Change] = &[
     change!("0002_account_cleanup", "astering_account_cleanup"),
     change!("0003_webhooks", "astering_webhook_outbox"),
     change!("0004_realtime", "astering_realtime_signal()"),
+    change!("0005_notification_mail", "astering_notification_outbox"),
 ];
 
 type Check<T> = Result<T, &'static str>;
@@ -120,6 +121,24 @@ async fn revision(db: &mut PgConnection) -> Check<usize> {
         } else {
             exists(db, c.table).await?
         };
+        if c.key == "0005_notification_mail" {
+            // A partial manual install or a disabled trigger must not pass
+            // an independent migration status check.
+            let parts = sqlx::query_as::<_, (bool, bool, bool, bool)>(
+                "SELECT to_regclass('public.astering_overdue_state') IS NOT NULL,
+                    to_regclass('public.astering_overdue_receipts') IS NOT NULL,
+                    to_regprocedure('public.astering_notification_mail()') IS NOT NULL,
+                    EXISTS(SELECT FROM pg_trigger WHERE tgrelid='public.notifications'::regclass
+                        AND tgfoid=to_regprocedure('public.astering_notification_mail()')
+                        AND tgname='astering_mail' AND tgenabled IN ('O','A'))",
+            )
+            .fetch_one(&mut *db)
+            .await
+            .map_err(|_| READ)?;
+            if parts != (present, present, present, present) {
+                return Err(DRIFT);
+            }
+        }
         if let Some((id, digest)) = rows.get(i) {
             if id != c.key || *digest != hash(c) || !present {
                 return Err(DRIFT);
@@ -157,23 +176,26 @@ async fn revert(db: &mut PgConnection, from: usize) -> Check<()> {
             execute(db, c.down).await?;
             continue;
         }
-        let table = if c.key == "0001_reminders" {
-            "astering_reminder_receipts"
-        } else {
-            c.table
-        };
-        execute(
-            db,
-            &format!("LOCK TABLE public.{table} IN ACCESS EXCLUSIVE MODE"),
-        )
-        .await?;
-        let pending: bool =
-            sqlx::query_scalar(&format!("SELECT EXISTS(SELECT FROM public.{table})"))
-                .fetch_one(&mut *db)
-                .await
-                .map_err(|_| READ)?;
-        if pending {
-            return Err(PENDING);
+        let mut tables = Vec::with_capacity(2);
+        match c.key {
+            "0001_reminders" => tables.push("astering_reminder_receipts"),
+            "0005_notification_mail" => tables.extend([c.table, "astering_overdue_receipts"]),
+            _ => tables.push(c.table),
+        }
+        for table in tables {
+            execute(
+                db,
+                &format!("LOCK TABLE public.{table} IN ACCESS EXCLUSIVE MODE"),
+            )
+            .await?;
+            let pending: bool =
+                sqlx::query_scalar(&format!("SELECT EXISTS(SELECT FROM public.{table})"))
+                    .fetch_one(&mut *db)
+                    .await
+                    .map_err(|_| READ)?;
+            if pending {
+                return Err(PENDING);
+            }
         }
         execute(db, c.down).await?;
     }

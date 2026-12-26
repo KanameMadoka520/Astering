@@ -91,22 +91,33 @@ fn valid_address(address: &str) -> bool {
         && EmailAddress::is_valid(address)
 }
 async fn deliver(c: &Runtime, mail: AccountMail) -> Result<(), &'static str> {
+    let (subject, body) = letter(mail.notice);
+    send(c, &mail.recipient, subject, body.as_str()).await
+}
+
+// The business queue shares transport and TLS policy with account mail.
+// Content is always plain text and the subject is developer-controlled.
+pub(in crate::system) async fn send(
+    c: &Runtime,
+    recipient: &str,
+    subject: &'static str,
+    text: &str,
+) -> Result<(), &'static str> {
     if !c.enabled {
         return Err("disabled");
     }
-    if !valid_address(&mail.recipient)
+    if !valid_address(recipient)
         || !valid_address(&c.from_email)
         || c.host.is_empty()
         || c.host.chars().any(char::is_control)
     {
         return Err("address");
     }
-    let (subject, body) = letter(mail.notice);
     let message = MessageBuilder::new()
         .from(("Astering", c.from_email.as_str()))
-        .to(mail.recipient.as_str())
+        .to(recipient)
         .subject(format!("[Astering] {subject}"))
-        .text_body(body.as_str());
+        .text_body(text);
     let implicit = c.tls_mode == "tls" || c.tls_mode == "auto" && c.port == 465;
     let mut builder = SmtpClientBuilder::new(c.host.as_str(), c.port)
         .map_err(|_| "configuration")?

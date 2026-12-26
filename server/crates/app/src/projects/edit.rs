@@ -164,6 +164,9 @@ pub(super) async fn insert(
          .bind(f.title).bind(actor.id()).bind(f.description).bind(f.identifier).bind(f.hex_color)
          .bind(f.position).bind(parent).bind(f.is_archived).fetch_one(&mut *db).await?;
     init_tree(db, id, parent).await?;
+    if parent.is_some() {
+        crate::notifications::project(db, actor, id).await?;
+    }
     if f.is_favorite {
         favorite(db, id, actor, true).await?;
     }

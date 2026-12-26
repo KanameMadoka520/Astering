@@ -22,6 +22,19 @@ pub(crate) struct System {
 }
 
 impl System {
+    pub(crate) async fn notification(
+        &self,
+        recipient: &str,
+        subject: &'static str,
+        text: &str,
+    ) -> std::result::Result<(), &'static str> {
+        let mail = self.mail.clone();
+        let runtime = tokio::task::spawn_blocking(move || mail.read())
+            .await
+            .map_err(|_| "settings")?
+            .map_err(|_| "settings")?;
+        mail::delivery::send(&runtime, recipient, subject, text).await
+    }
     pub(crate) fn new(cfg: &mut Config) -> std::result::Result<Self, &'static str> {
         let mail = Arc::new(settings::Store::new(
             &cfg.files,

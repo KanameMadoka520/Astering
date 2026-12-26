@@ -116,7 +116,7 @@ fn name(value: &Value) -> &str {
         .or_else(|| value["username"].as_str())
         .unwrap_or_default()
 }
-fn title_for(row: &Event, zh: bool, uid: i64) -> Option<String> {
+pub(super) fn title_for(row: &Event, zh: bool, uid: i64) -> Option<String> {
     let e = &row.notification;
     let task = &e["task"];
     let t = task["title"].as_str().unwrap_or_default();

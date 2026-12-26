@@ -417,6 +417,7 @@ pub(super) async fn add(
         SELECT $1,$2,$3,$4 WHERE NOT EXISTS(SELECT FROM team_members WHERE team_id=$1 AND user_id=$2) RETURNING id")
         .bind(id).bind(uid).bind(member.admin).bind(now).fetch_optional(&mut *tx).await?
         .ok_or(Problem::Request(StatusCode::CONFLICT,6005,"This user is already a member of that team."))?;
+    crate::notifications::joined(&mut tx, &actor, id, uid).await?;
     actor.revalidate(&mut tx).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED,Json(json!({"id":key,"username":member.username,"admin":member.admin,"created":stamp(Some(now))}))).into_response())

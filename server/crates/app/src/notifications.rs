@@ -2,8 +2,11 @@
 //! payloads. Scope and page in SQL before loading any event content.
 mod atom;
 pub(super) use atom::feed;
+mod collaboration;
 pub(crate) mod events;
+pub(crate) use collaboration::{joined, project};
 mod jobs;
+pub(crate) mod mail;
 pub(crate) mod subscriptions;
 
 use crate::{
