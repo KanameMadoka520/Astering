@@ -1,6 +1,10 @@
 use crate::{Actor, Application, Problem, Result};
+use astering_identity::{AuthError, Link};
 use astering_project_core::GRANTS;
-use axum::http::StatusCode;
+use axum::{
+    extract::FromRequestParts,
+    http::{StatusCode, request::Parts},
+};
 use serde::Deserialize;
 use sqlx::{PgConnection, Postgres, Transaction};
 use std::collections::BTreeMap;
@@ -30,9 +34,75 @@ id!(TaskId);
 id!(BucketId);
 pub type Tx = Transaction<'static, Postgres>;
 
+/// Only explicitly selected project endpoints accept a share. Actor remains
+/// strictly tied to a human SID for all personal and administrative actions.
+pub(crate) enum SharedActor {
+    Human(Actor),
+    Link(Link),
+}
+
+pub(crate) enum SubjectRef<'a> {
+    Human(&'a Actor),
+    Link(&'a Link),
+}
+
+pub(crate) trait Subject: Send + Sync {
+    fn subject(&self) -> SubjectRef<'_>;
+
+    fn id(&self) -> i64 {
+        match self.subject() {
+            SubjectRef::Human(user) => user.id(),
+            SubjectRef::Link(link) => link.actor_id(),
+        }
+    }
+
+    fn human(&self) -> Option<&Actor> {
+        match self.subject() {
+            SubjectRef::Human(user) => Some(user),
+            SubjectRef::Link(_) => None,
+        }
+    }
+}
+
+impl Subject for Actor {
+    fn subject(&self) -> SubjectRef<'_> {
+        SubjectRef::Human(self)
+    }
+}
+impl Subject for SharedActor {
+    fn subject(&self) -> SubjectRef<'_> {
+        match self {
+            Self::Human(user) => SubjectRef::Human(user),
+            Self::Link(link) => SubjectRef::Link(link),
+        }
+    }
+}
+
+impl FromRequestParts<Application> for SharedActor {
+    type Rejection = Problem;
+    async fn from_request_parts(parts: &mut Parts, app: &Application) -> Result<Self> {
+        match app.0.auth.authenticate(&parts.headers).await {
+            Ok(user) => Ok(Self::Human(Actor(user))),
+            Err(AuthError::TOKEN) => {
+                let link = app.0.auth.parse_link(&parts.headers)?;
+                let mut db = app.0.pool.acquire().await?;
+                link.current(&mut db, false).await?;
+                Ok(Self::Link(link))
+            }
+            Err(other) => Err(other.into()),
+        }
+    }
+}
+
 pub struct Access(BTreeMap<ProjectId, i64>);
 impl Access {
-    pub(crate) async fn load(conn: &mut PgConnection, actor: &Actor) -> Result<Self> {
+    pub(crate) async fn load(conn: &mut PgConnection, actor: &dyn Subject) -> Result<Self> {
+        if let SubjectRef::Link(link) = actor.subject() {
+            // A link covers exactly one project, never its parents, children,
+            // or even a user's grants with the same unsigned numeric ID.
+            let (project, permission) = link.current(conn, false).await?;
+            return Ok(Self(BTreeMap::from([(ProjectId(project), permission)])));
+        }
         let rows = sqlx::query_as::<_, (ProjectId, i64)>(GRANTS)
             .bind(actor.id())
             .fetch_all(conn)
@@ -52,7 +122,7 @@ impl Access {
 }
 
 impl Application {
-    pub(crate) async fn snapshot(&self, actor: &Actor) -> Result<(Tx, Access)> {
+    pub(crate) async fn snapshot(&self, actor: &dyn Subject) -> Result<(Tx, Access)> {
         let mut tx = self.0.pool.begin().await?;
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             .execute(&mut *tx)
@@ -60,8 +130,11 @@ impl Application {
         let access = Access::load(&mut tx, actor).await?;
         Ok((tx, access))
     }
-    pub(crate) async fn write(&self, actor: &Actor, p: ProjectId) -> Result<Tx> {
-        let mut tx = self.0.auth.begin_authorized(&actor.0).await?;
+    pub(crate) async fn write(&self, actor: &dyn Subject, p: ProjectId) -> Result<Tx> {
+        let mut tx = match actor.subject() {
+            SubjectRef::Human(user) => self.0.auth.begin_authorized(&user.0).await?,
+            SubjectRef::Link(_) => self.0.pool.begin().await?,
+        };
         if Access::load(&mut tx, actor).await?.permission(p)? < 1 {
             return Err(Problem::denied());
         }
@@ -89,8 +162,20 @@ impl Application {
             .bind(p)
             .execute(&mut *tx)
             .await?;
-        actor.0.revalidate(&mut tx).await?;
-        if Access::load(&mut tx, actor).await?.permission(p)? < 1 {
+        let permission = match actor.subject() {
+            SubjectRef::Human(user) => {
+                user.0.revalidate(&mut tx).await?;
+                Access::load(&mut tx, actor).await?.permission(p)?
+            }
+            SubjectRef::Link(link) => {
+                let (project, role) = link.current(&mut tx, true).await?;
+                if project != p.0 {
+                    return Err(Problem::denied());
+                }
+                role
+            }
+        };
+        if permission < 1 {
             return Err(Problem::denied());
         }
         Ok(tx)

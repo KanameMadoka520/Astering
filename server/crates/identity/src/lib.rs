@@ -13,7 +13,9 @@ mod recovery;
 mod registration;
 pub use recovery::{AccountMail, Notice};
 mod error;
+mod link;
 mod local;
+pub use link::Link;
 mod mfa;
 mod profile;
 use profile::preferences;
@@ -49,6 +51,7 @@ pub struct IdentityConfig {
     public_url: Url,
     pub timezone: String,
     pub local_enabled: bool,
+    pub link_sharing_enabled: bool,
     pub registration_enabled: bool,
     pub mailer_enabled: bool,
     pub totp_enabled: bool,
@@ -82,6 +85,7 @@ impl IdentityConfig {
             public_url,
             timezone: "GMT".into(),
             local_enabled: true,
+            link_sharing_enabled: true,
             registration_enabled: false,
             mailer_enabled: false,
             totp_enabled: true,
@@ -252,6 +256,9 @@ impl Identity {
             legacy,
         };
         let mut public = Router::new();
+        if self.config.link_sharing_enabled {
+            public = public.route("/shares/{share}/auth", post(link::exchange));
+        }
         if self.config.local_enabled {
             public = public
                 .route("/login", post(local::login))
@@ -333,7 +340,7 @@ impl Identity {
         let refresh = Router::new()
             .route("/user/token/refresh", post(sessions::refresh))
             .route_layer(guard(throttle::Kind::Refresh));
-        if self.config.local_enabled || !legacy {
+        if self.config.local_enabled || self.config.link_sharing_enabled || !legacy {
             router = router.merge(public.route_layer(guard(throttle::Kind::Credentials)));
         }
         router

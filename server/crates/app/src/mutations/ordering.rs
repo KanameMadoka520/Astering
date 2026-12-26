@@ -52,7 +52,7 @@ pub struct Position {
 }
 pub async fn position(
     State(app): State<Application>,
-    actor: Actor,
+    actor: SharedActor,
     Path(id): Path<TaskId>,
     Json(req): Json<Position>,
 ) -> Result<Json<Value>> {

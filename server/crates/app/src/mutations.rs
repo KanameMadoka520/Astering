@@ -1,6 +1,6 @@
 use crate::{
-    Actor, Application, Problem, Result,
-    access::{BucketId, ProjectId, TaskId, Tx, ViewId},
+    Application, Problem, Result,
+    access::{BucketId, ProjectId, SharedActor, Subject, TaskId, Tx, ViewId},
     board::{self, LaneView},
     tasks,
 };
@@ -77,7 +77,7 @@ async fn set_lane(
 
 pub(crate) async fn begin_task(
     app: &Application,
-    actor: &Actor,
+    actor: &dyn Subject,
     id: TaskId,
     expected: Option<ProjectId>,
 ) -> Result<(Tx, ProjectId)> {
@@ -149,7 +149,7 @@ pub(crate) fn color_valid(hex: &str) -> bool {
 }
 pub async fn create(
     State(app): State<Application>,
-    actor: Actor,
+    actor: SharedActor,
     Path(p): Path<ProjectId>,
     Json(task): Json<NewTask>,
 ) -> Result<(StatusCode, Json<Value>)> {
@@ -161,7 +161,7 @@ pub async fn create(
 
 pub(crate) async fn create_in(
     tx: &mut PgConnection,
-    actor: &Actor,
+    actor: &dyn Subject,
     p: ProjectId,
     task: NewTask,
     uid: uuid::Uuid,
@@ -231,8 +231,10 @@ pub(crate) async fn create_in(
         assigned.push(json!({"id":target,"project_view_id":lane.id}));
     }
     let positions = ordering::prepend(&mut *tx, p, id).await?;
-    sqlx::query("INSERT INTO subscriptions (entity_type,entity_id,user_id,created) VALUES(3,$1,$2,now()) ON CONFLICT DO NOTHING")
+    if actor.human().is_some() {
+        sqlx::query("INSERT INTO subscriptions (entity_type,entity_id,user_id,created) VALUES(3,$1,$2,now()) ON CONFLICT DO NOTHING")
      .bind(id).bind(actor.id()).execute(&mut *tx).await?;
+    }
     let mut item = tasks::one(&mut *tx, actor, id).await?;
     item["positions"] = positions.into();
     item["assignees"] = json!([]);
@@ -257,7 +259,7 @@ pub(crate) async fn clean(body: String) -> Result<String> {
 
 async fn mark(
     app: &Application,
-    actor: &Actor,
+    actor: &dyn Subject,
     conn: &mut PgConnection,
     id: TaskId,
     p: ProjectId,
@@ -310,7 +312,7 @@ pub struct Move {
 }
 pub async fn move_card(
     State(app): State<Application>,
-    actor: Actor,
+    actor: SharedActor,
     Path((p, v, b)): Path<(ProjectId, ViewId, BucketId)>,
     Json(req): Json<Move>,
 ) -> Result<Json<Value>> {
@@ -364,7 +366,7 @@ pub async fn move_card(
 
 pub async fn patch(
     State(app): State<Application>,
-    actor: Actor,
+    actor: SharedActor,
     Path(id): Path<TaskId>,
     Json(ops): Json<Vec<Op>>,
 ) -> Result<Json<Value>> {
@@ -377,7 +379,7 @@ pub async fn patch(
 pub(crate) async fn apply_patch(
     app: &Application,
     tx: &mut PgConnection,
-    actor: &Actor,
+    actor: &dyn Subject,
     id: TaskId,
     p: ProjectId,
     ops: Vec<Op>,
@@ -440,6 +442,9 @@ pub(crate) async fn apply_patch(
     }
     let favorite = task["is_favorite"].as_bool().ok_or_else(Problem::invalid)?;
     if favorite != initial_fav {
+        if actor.human().is_none() {
+            return Err(Problem::denied());
+        }
         let statement = if favorite {
             "INSERT INTO favorites(entity_id,user_id,kind) VALUES($1,$2,1) ON CONFLICT DO NOTHING"
         } else {

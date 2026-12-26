@@ -29,9 +29,9 @@ async fn current(db: &mut PgConnection, id: TaskId, v: ViewId) -> Result<(Bucket
         },
     ))
 }
-pub(crate) async fn read(
+pub(crate) async fn read<S: Subject>(
     State(app): State<Application>,
-    actor: Actor,
+    actor: S,
     Path((id, v)): Path<(TaskId, ViewId)>,
 ) -> Result<Json<Value>> {
     let (mut tx, scope) = app.snapshot(&actor).await?;
@@ -44,7 +44,7 @@ pub(crate) async fn read(
 }
 pub(crate) async fn update(
     State(app): State<Application>,
-    actor: Actor,
+    actor: SharedActor,
     Path((id, v)): Path<(TaskId, ViewId)>,
     Json(policy): Json<Policy>,
 ) -> Result<Json<Value>> {
@@ -52,7 +52,7 @@ pub(crate) async fn update(
 }
 pub(crate) async fn patch(
     State(app): State<Application>,
-    actor: Actor,
+    actor: SharedActor,
     Path((id, v)): Path<(TaskId, ViewId)>,
     Json(ops): Json<Vec<Op>>,
 ) -> Result<Json<Value>> {
@@ -64,7 +64,7 @@ enum Change {
 }
 async fn change(
     app: Application,
-    actor: Actor,
+    actor: SharedActor,
     id: TaskId,
     v: ViewId,
     input: Change,
@@ -177,7 +177,7 @@ fn reset(body: &str) -> Result<String> {
 pub(crate) async fn complete(
     app: &Application,
     db: &mut PgConnection,
-    actor: &Actor,
+    actor: &dyn Subject,
     id: TaskId,
     p: ProjectId,
     source: Option<ViewId>,

@@ -74,6 +74,9 @@ impl Config {
         let mut auth = astering_identity::IdentityConfig::new(&secret, &public_url)
             .map_err(|_| "Invalid service configuration")?;
         auth.timezone = setting("SERVICE_TIMEZONE", "GMT");
+        auth.link_sharing_enabled = setting("SERVICE_ENABLELINKSHARING", "true")
+            .parse()
+            .map_err(|_| "Invalid link sharing flag")?;
         auth.local_enabled = setting("AUTH_LOCAL_ENABLED", "true")
             .parse()
             .map_err(|_| "Invalid local auth flag")?;

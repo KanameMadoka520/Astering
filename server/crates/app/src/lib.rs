@@ -13,6 +13,7 @@ mod notes;
 mod projects;
 mod query;
 mod resources;
+mod shares;
 mod tasks;
 pub use config::Config;
 
@@ -100,6 +101,7 @@ impl Application {
             .route("/info", get(info))
             .merge(projects::routes())
             .merge(collaboration::routes())
+            .merge(shares::routes(&self.0.auth))
             .merge(compass::routes())
             .merge(self.0.drive.routes())
             .merge(notes::routes())
@@ -154,6 +156,7 @@ async fn info(State(app): State<Application>) -> Json<Value> {
     app.envelope("VikunjaInfos",json!({
         "version":env!("CARGO_PKG_VERSION"),"frontend_url":app.0.public_url,"max_items_per_page":app.0.page_max,
         "totp_enabled":app.0.totp_enabled,
+        "link_sharing_enabled":app.0.auth.links_enabled(),
         "max_file_size":app.0.drive.max_file_size(),
         "task_attachments_enabled":app.0.drive.attachments,
         "enabled_background_providers":if app.0.drive.background_upload{vec!["upload"]}else{vec![]},

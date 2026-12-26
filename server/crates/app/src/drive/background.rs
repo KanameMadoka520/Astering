@@ -7,7 +7,7 @@ const NO_BACKGROUND: Problem =
 
 pub(super) async fn download(
     State(app): State<Application>,
-    actor: Actor,
+    actor: crate::access::SharedActor,
     Path(id): Path<ProjectId>,
     headers: HeaderMap,
 ) -> Result<Response> {

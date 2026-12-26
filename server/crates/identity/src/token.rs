@@ -56,7 +56,10 @@ impl IdentityConfig {
         self.public_url.scheme() == "https"
     }
 
-    pub(super) fn parse_access(&self, headers: &HeaderMap) -> Result<Principal, AuthError> {
+    pub(super) fn claim<T: serde::de::DeserializeOwned>(
+        &self,
+        headers: &HeaderMap,
+    ) -> Result<T, AuthError> {
         let mut auth = headers.get_all(header::AUTHORIZATION).iter();
         let credential = auth
             .next()
@@ -72,9 +75,13 @@ impl IdentityConfig {
         let mut checks = Validation::new(Algorithm::HS256);
         checks.leeway = 0;
         checks.validate_nbf = true;
-        let claims = decode::<Claims>(credential, &self.verification, &checks)
-            .map_err(|_| AuthError::TOKEN)?
-            .claims;
+        decode::<T>(credential, &self.verification, &checks)
+            .map(|t| t.claims)
+            .map_err(|_| AuthError::TOKEN)
+    }
+
+    pub(super) fn parse_access(&self, headers: &HeaderMap) -> Result<Principal, AuthError> {
+        let claims: Claims = self.claim(headers)?;
         if claims.r#type != 1
             || claims.id <= 0
             || Uuid::try_parse(&claims.sid).is_err()

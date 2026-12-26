@@ -20,7 +20,7 @@ DRIVE = "/drive/files"
 
 
 @contextmanager
-def local_server(operator):
+def local_server(operator, *, links=True):
     # Caller enters identity.servers() to verify DB, internal network and app.
     assert sql("SELECT current_database()") == "identity"
     binary = identity["ROOT"] / "server/target" / os.environ.get(
@@ -37,6 +37,7 @@ def local_server(operator):
             "ASTERING_SERVICE_INTERFACE": listen,
             "ASTERING_SERVICE_PUBLICURL": identity['ORIGIN'] + "/",
             "ASTERING_SUPERADMIN_IDS": str(operator),
+            "ASTERING_SERVICE_ENABLELINKSHARING": str(links).lower(),
         }
         server = subprocess.Popen([binary], env=env, stdout=subprocess.DEVNULL)
         try:

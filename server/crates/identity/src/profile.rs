@@ -81,7 +81,11 @@ pub(super) async fn current(
     State(api): State<Api>,
     headers: HeaderMap,
 ) -> Result<Response, AuthError> {
-    Ok(api.response("UserInfoBody", api.profile(&headers).await?))
+    match api.profile(&headers).await {
+        Ok(user) => Ok(api.response("UserInfoBody", user)),
+        Err(AuthError::TOKEN) => api.link_user(&headers).await,
+        Err(other) => Err(other),
+    }
 }
 
 pub(super) async fn general(

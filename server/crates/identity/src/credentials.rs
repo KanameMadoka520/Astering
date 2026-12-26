@@ -147,6 +147,15 @@ impl Api {
         if clear.chars().count() < 8 || clear.len() > 72 {
             return Err(AuthError::VALIDATION);
         }
+        self.bcrypt(clear).await
+    }
+}
+
+impl crate::Identity {
+    pub(super) async fn bcrypt(
+        &self,
+        clear: Zeroizing<String>,
+    ) -> Result<Zeroizing<String>, AuthError> {
         let permit = self
             .bcrypt_slots
             .clone()

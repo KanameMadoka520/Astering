@@ -1,6 +1,6 @@
 use crate::{
     Actor, Application, Problem, Result,
-    access::{ProjectId, ViewId},
+    access::{ProjectId, SharedActor, Subject, ViewId},
     query::{Page, stamp},
 };
 use axum::{
@@ -80,7 +80,7 @@ async fn fetch_views(db: &mut PgConnection, ids: &[i64]) -> Result<Vec<Value>> {
 
 async fn list(
     State(app): State<Application>,
-    actor: Actor,
+    actor: SharedActor,
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
     let page = Page::parse(q.as_deref(), app.0.page_max)?;
@@ -88,7 +88,7 @@ async fn list(
 }
 async fn read(
     State(app): State<Application>,
-    actor: Actor,
+    actor: SharedActor,
     Path(pid): Path<ProjectId>,
 ) -> Result<Json<Value>> {
     projects(&app, &actor, Some(pid), Page::parse(None, 1)?).await
@@ -96,7 +96,7 @@ async fn read(
 
 pub async fn projects(
     app: &Application,
-    actor: &Actor,
+    actor: &dyn Subject,
     target: Option<ProjectId>,
     page: Page,
 ) -> Result<Json<Value>> {
@@ -146,7 +146,7 @@ pub async fn projects(
             "created":stamp(r.try_get("created")?), "updated":stamp(r.try_get("updated")?)
         }));
     }
-    if target.is_none() {
+    if target.is_none() && actor.human().is_some() {
         let filters=sqlx::query("SELECT -f.id-1 AS id, f.title,coalesce(f.description,'') description,f.is_favorite,u.username,coalesce(u.name,'') name
            FROM saved_filters f JOIN users u ON f.owner_id=u.id WHERE f.owner_id=$1
            AND ($2='' OR position(lower($2) in lower(f.title))>0) ORDER BY f.id LIMIT $3 OFFSET $4")
@@ -192,7 +192,7 @@ pub async fn projects(
 
 async fn views(
     State(app): State<Application>,
-    actor: Actor,
+    actor: SharedActor,
     Path(p): Path<ProjectId>,
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
@@ -212,7 +212,7 @@ async fn views(
 
 async fn view(
     State(app): State<Application>,
-    actor: Actor,
+    actor: SharedActor,
     Path((p, v)): Path<(ProjectId, ViewId)>,
 ) -> Result<Json<Value>> {
     let (mut tx, scope) = app.snapshot(&actor).await?;

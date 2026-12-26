@@ -141,7 +141,7 @@ async fn lock_scope(db: &mut PgConnection, roots: &[i64]) -> Result<()> {
     Ok(())
 }
 
-async fn project_tx(app: &Application, actor: &Actor, p: ProjectId) -> Result<Tx> {
+pub(crate) async fn project_tx(app: &Application, actor: &Actor, p: ProjectId) -> Result<Tx> {
     let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
     project_admin(&mut tx, actor, p).await?;
     lock_scope(&mut tx, &[p.0]).await?;

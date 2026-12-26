@@ -1,6 +1,6 @@
 use crate::{
     Actor, Application, Problem, Result,
-    access::{Access, ProjectId, TaskId, ViewId},
+    access::{Access, ProjectId, SharedActor, Subject, TaskId, ViewId},
     mutations,
     query::{Page, stamp},
 };
@@ -26,7 +26,7 @@ pub fn routes() -> Router<Application> {
         .merge(relations::routes())
         .route(
             "/tasks/{task}/repeat-buckets/{view}",
-            get(mutations::read_policy)
+            get(mutations::read_policy::<SharedActor>)
                 .put(mutations::update_policy)
                 .patch(mutations::patch_policy),
         )
@@ -104,7 +104,7 @@ pub fn append(dest: &mut Value, key: &str, v: Value) {
 pub async fn hydrate(
     conn: &mut PgConnection,
     scope: &Access,
-    actor: &Actor,
+    actor: &dyn Subject,
     ids: &[i64],
     view: Option<ViewId>,
     page: &Page,
@@ -114,11 +114,14 @@ pub async fn hydrate(
     }
     let projects = scope.ids();
     let rows=sqlx::query("SELECT t.*,p.identifier AS project_code,coalesce(pos.position,0) AS position,
-     u.id AS author_id,u.username,u.name,u.created AS author_created,u.updated AS author_updated,
+     COALESCE(u.id,-s.id) AS author_id,COALESCE(u.username,'link-share-'||s.id) username,
+     CASE WHEN s.id IS NULL THEN u.name WHEN COALESCE(s.name,'')='' THEN 'Link Share' ELSE s.name||' (Link Share)' END AS name,
+     COALESCE(u.created,s.created) AS author_created,COALESCE(u.updated,s.updated) AS author_updated,
      EXISTS(SELECT 1 FROM favorites WHERE user_id=$1 AND entity_id=t.id AND kind=1) AS favorite,
      EXISTS(SELECT 1 FROM task_unread_statuses WHERE user_id=$1 AND task_id=t.id) AS unread,
      CASE WHEN $5 THEN (SELECT count(*) FROM task_comments WHERE task_id=t.id) ELSE NULL END AS comments
      FROM tasks t JOIN projects p ON t.project_id=p.id LEFT JOIN users u ON u.id=t.created_by_id
+     LEFT JOIN link_shares s ON t.created_by_id<0 AND s.id=-t.created_by_id AND s.project_id=t.project_id
      LEFT JOIN task_positions pos ON pos.task_id=t.id AND pos.project_view_id=$4
      WHERE t.id=ANY($2) AND t.project_id=ANY($3) AND t.deleted_at IS NULL")
       .bind(actor.id()).bind(ids).bind(&projects).bind(view).bind(page.has("expand","comment_count"))
@@ -244,7 +247,7 @@ pub async fn project_id(conn: &mut PgConnection, id: TaskId) -> Result<ProjectId
         .ok_or_else(Problem::no_task)
 }
 
-pub async fn one(conn: &mut PgConnection, actor: &Actor, id: TaskId) -> Result<Value> {
+pub async fn one(conn: &mut PgConnection, actor: &dyn Subject, id: TaskId) -> Result<Value> {
     let scope = Access::load(conn, actor).await?;
     let page = Page::parse(Some("expand=buckets"), 1)?;
     hydrate(conn, &scope, actor, &[id.0], None, &page)
@@ -255,7 +258,7 @@ pub async fn one(conn: &mut PgConnection, actor: &Actor, id: TaskId) -> Result<V
 
 async fn read(
     State(app): State<Application>,
-    actor: Actor,
+    actor: SharedActor,
     Path(id): Path<TaskId>,
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
@@ -267,7 +270,7 @@ async fn read(
 
 async fn by_index(
     State(app): State<Application>,
-    actor: Actor,
+    actor: SharedActor,
     Path((key, index)): Path<(String, i64)>,
     RawQuery(q): RawQuery,
 ) -> Result<Response> {
@@ -318,7 +321,7 @@ async fn by_index(
 
 async fn details(
     app: &Application,
-    actor: &Actor,
+    actor: &dyn Subject,
     tx: &mut PgConnection,
     scope: &Access,
     id: TaskId,
@@ -349,14 +352,14 @@ async fn details(
 
 async fn all(
     State(app): State<Application>,
-    actor: Actor,
+    actor: SharedActor,
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
     listing(&app, &actor, None, None, q).await
 }
 async fn project(
     State(app): State<Application>,
-    actor: Actor,
+    actor: SharedActor,
     Path(p): Path<ProjectId>,
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
@@ -364,7 +367,7 @@ async fn project(
 }
 async fn view(
     State(app): State<Application>,
-    actor: Actor,
+    actor: SharedActor,
     Path((p, v)): Path<(ProjectId, ViewId)>,
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
@@ -373,7 +376,7 @@ async fn view(
 
 pub(crate) async fn listing(
     app: &Application,
-    actor: &Actor,
+    actor: &dyn Subject,
     p: Option<ProjectId>,
     v: Option<ViewId>,
     q: Option<String>,
@@ -468,11 +471,14 @@ pub(crate) async fn listing(
 pub(crate) async fn timezone(
     db: &mut PgConnection,
     app: &Application,
-    actor: &Actor,
+    actor: &dyn Subject,
     requested: &str,
 ) -> Result<String> {
     if !requested.is_empty() {
         return Ok(requested.to_string());
+    }
+    if actor.human().is_none() {
+        return Ok(app.0.timezone.clone());
     }
     Ok(
         sqlx::query_scalar("SELECT coalesce(nullif(timezone,''),$2) FROM users WHERE id=$1")

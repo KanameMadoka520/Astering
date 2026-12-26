@@ -1,0 +1,191 @@
+//! .81 project link management. Every operation requires a human project
+//! administrator. A link can never issue, enumerate or revoke other links.
+use crate::{
+    Actor, Application, Problem, Result,
+    access::ProjectId,
+    collaboration::project_tx,
+    query::{Page, conditional, stamp},
+};
+use astering_identity::Identity;
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, Path, RawQuery, State},
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::get,
+};
+use chrono::NaiveDateTime;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+const NOT_FOUND: Problem = Problem::Request(
+    StatusCode::NOT_FOUND,
+    3006,
+    "The project share does not exist.",
+);
+
+pub(crate) fn routes(identity: &Identity) -> Router<Application> {
+    if !identity.links_enabled() {
+        return Router::new();
+    }
+    Router::new()
+        .route("/projects/{project}/shares", get(list).post(create))
+        .route(
+            "/projects/{project}/shares/{share}",
+            get(read).delete(remove),
+        )
+        .layer(DefaultBodyLimit::max(64 * 1024))
+}
+
+#[derive(sqlx::FromRow)]
+struct Share {
+    id: i64,
+    hash: String,
+    name: String,
+    permission: i64,
+    sharing_type: i64,
+    created: NaiveDateTime,
+    updated: NaiveDateTime,
+    author_id: Option<i64>,
+    username: Option<String>,
+    author_name: Option<String>,
+    author_created: Option<NaiveDateTime>,
+    author_updated: Option<NaiveDateTime>,
+}
+
+impl Share {
+    fn json(&self, author: bool) -> Value {
+        let user=self.author_id.filter(|_|author).map(|id|json!({
+            "id":id,"username":self.username,"name":self.author_name.as_deref().unwrap_or_default(),
+            "created":stamp(self.author_created),"updated":stamp(self.author_updated)
+        }));
+        json!({"id":self.id,"hash":self.hash,"name":self.name,"permission":self.permission,"sharing_type":self.sharing_type,
+            "created":stamp(Some(self.created)),"updated":stamp(Some(self.updated)),"password":"","shared_by":user})
+    }
+}
+
+// Password hashes and user email addresses are never selected for these views.
+const SELECT:&str="SELECT s.id,s.hash,COALESCE(s.name,'') name,s.permission,s.sharing_type,s.created,s.updated,
+        u.id AS author_id,u.username,u.name AS author_name,u.created AS author_created,u.updated AS author_updated
+    FROM link_shares s LEFT JOIN users u ON u.id=s.shared_by_id WHERE s.project_id=$1";
+
+async fn one(db: &mut sqlx::PgConnection, p: ProjectId, id: i64) -> Result<Share> {
+    sqlx::query_as(&format!("{SELECT} AND s.id=$2"))
+        .bind(p)
+        .bind(id)
+        .fetch_optional(db)
+        .await?
+        .ok_or(NOT_FOUND)
+}
+
+async fn admin(app: &Application, actor: &Actor, p: ProjectId) -> Result<crate::access::Tx> {
+    let (tx, scope) = app.snapshot(actor).await?;
+    if scope.permission(p)? != 2 {
+        return Err(Problem::denied());
+    }
+    Ok(tx)
+}
+
+async fn list(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(p): Path<ProjectId>,
+    RawQuery(q): RawQuery,
+) -> Result<Json<Value>> {
+    let page = Page::parse(q.as_deref(), app.0.page_max)?;
+    let search = page.get("q");
+    if search.contains('\0') {
+        return Err(Problem::invalid());
+    }
+    let mut tx = admin(&app, &actor, p).await?;
+    // The .81 count accidentally searched hashes instead of names. Apply one
+    // filter to both counts and results so page boundaries remain reachable.
+    const FILTER: &str = " AND ($2='' OR position(lower($2) IN lower(COALESCE(s.name,'')))>0)";
+    let total = sqlx::query_scalar(&format!(
+        "SELECT count(*) FROM link_shares s WHERE s.project_id=$1{FILTER}"
+    ))
+    .bind(p)
+    .bind(search)
+    .fetch_one(&mut *tx)
+    .await?;
+    let rows = sqlx::query_as::<_, Share>(&format!(
+        "{SELECT}{FILTER} ORDER BY s.id LIMIT $3 OFFSET $4"
+    ))
+    .bind(p)
+    .bind(search)
+    .bind(page.size)
+    .bind(page.offset)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(page.response(
+        &app,
+        "PaginatedLinkSharing",
+        rows.iter().map(|s| s.json(true)).collect(),
+        total,
+    ))
+}
+
+async fn read(
+    State(app): State<Application>,
+    actor: Actor,
+    Path((p, id)): Path<(ProjectId, i64)>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let mut tx = admin(&app, &actor, p).await?;
+    let mut share = one(&mut tx, p, id).await?.json(false);
+    tx.commit().await?;
+    share["max_permission"] = 2.into();
+    conditional(&headers, app.envelope("LinkShareReadBody", share))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+struct Create {
+    name: String,
+    password: String,
+    permission: i64,
+}
+
+async fn create(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(p): Path<ProjectId>,
+    Json(input): Json<Create>,
+) -> Result<Response> {
+    if !(0..=2).contains(&input.permission) || input.name.contains('\0') {
+        return Err(Problem::invalid());
+    }
+    // Avoid bcrypt work for unauthorized requests. Never hold a connection
+    // across bcrypt. Recheck administration in the ordered project transaction.
+    admin(&app, &actor, p).await?.commit().await?;
+    let (hash, password) = app.0.auth.prepare_link(input.password).await?;
+    let kind = if password.is_empty() { 1_i64 } else { 2 };
+    let mut tx = project_tx(&app, &actor, p).await?;
+    let id=sqlx::query_scalar::<_,i64>(
+        "INSERT INTO link_shares(project_id,hash,name,permission,sharing_type,password,shared_by_id,created,updated)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,now(),now()) RETURNING id")
+        .bind(p).bind(hash).bind(input.name).bind(input.permission).bind(kind).bind(password.as_str()).bind(actor.id())
+        .fetch_one(&mut *tx).await?;
+    let value = one(&mut tx, p, id).await?.json(true);
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(value)).into_response())
+}
+
+async fn remove(
+    State(app): State<Application>,
+    actor: Actor,
+    Path((p, id)): Path<(ProjectId, i64)>,
+) -> Result<StatusCode> {
+    let mut tx = project_tx(&app, &actor, p).await?;
+    let deleted = sqlx::query("DELETE FROM link_shares WHERE project_id=$1 AND id=$2")
+        .bind(p)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    if deleted.rows_affected() != 1 {
+        return Err(NOT_FOUND);
+    }
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}

@@ -1,6 +1,7 @@
 //! Stream the form once. Only complete, durable originals enter the transaction.
 //! No DB connection or project lock is held while a client sends multipart data.
 use super::*;
+use crate::access::{SharedActor, Subject};
 use crate::mutations::begin_task;
 use axum::extract::{
     Multipart,
@@ -22,10 +23,12 @@ pub(super) struct Staged {
 
 impl Staged {
     pub(super) async fn save(&self, db: &mut PgConnection, uid: i64) -> Result<()> {
+        // .81 gives a guest upload a negative creator ID and a task reference,
+        // never a personal Drive row belonging to a similarly numbered person.
         sqlx::query("WITH original AS (
             INSERT INTO files(id,name,mime,size,created,created_by_id) VALUES($1,$2,$3,$4,$5,$6) RETURNING id)
             INSERT INTO drive_files(file_id,owner_id,category,pinned,revision,purging)
-            SELECT id,$6,'',false,1,false FROM original")
+            SELECT id,$6,'',false,1,false FROM original WHERE $6>0")
             .bind(self.file.id).bind(&self.file.name).bind(&self.file.mime).bind(self.file.size)
             .bind(self.file.created).bind(uid).execute(db).await?;
         Ok(())
@@ -101,7 +104,7 @@ pub(super) async fn personal(
 
 pub(super) async fn task(
     State(app): State<Application>,
-    actor: Actor,
+    actor: SharedActor,
     Path(id): Path<TaskId>,
     mut form: Multipart,
 ) -> Result<(StatusCode, Json<Value>)> {

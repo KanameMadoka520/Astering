@@ -1,6 +1,6 @@
 use crate::{
-    Actor, Application, Problem, Result,
-    access::{BucketId, ProjectId, ViewId},
+    Application, Problem, Result,
+    access::{BucketId, ProjectId, SharedActor, Subject, ViewId},
     mutations,
     query::{Page, stamp},
     tasks,
@@ -19,7 +19,7 @@ pub fn routes() -> Router<Application> {
     Router::new()
         .route(
             "/projects/{project}/views/{view}/buckets",
-            get(list).post(create),
+            get(list::<SharedActor>).post(create),
         )
         .route("/projects/{project}/views/{view}/buckets/tasks", get(cards))
         .route(
@@ -54,8 +54,11 @@ pub async fn manual(db: &mut PgConnection, p: ProjectId, v: ViewId) -> Result<La
 }
 
 async fn buckets(db: &mut PgConnection, p: ProjectId, v: ViewId) -> Result<Vec<Value>> {
-    sqlx::query(r#"SELECT b.*,u.id author_id,u.name,u.username,u.created author_created,u.updated author_updated,
+    sqlx::query(r#"SELECT b.*,COALESCE(u.id,-s.id) author_id,COALESCE(u.username,'link-share-'||s.id) username,
+       CASE WHEN s.id IS NULL THEN u.name WHEN COALESCE(s.name,'')='' THEN 'Link Share' ELSE s.name||' (Link Share)' END AS name,
+       COALESCE(u.created,s.created) AS author_created,COALESCE(u.updated,s.updated) AS author_updated,
        coalesce(c.amount,0) AS count FROM buckets b LEFT JOIN users u ON u.id=b.created_by_id
+       LEFT JOIN link_shares s ON b.created_by_id<0 AND s.id=-b.created_by_id AND s.project_id=$1
        LEFT JOIN (SELECT tb.bucket_id,count(*) amount FROM task_buckets tb
            JOIN tasks t ON t.id=tb.task_id AND t.project_id=$1 AND t.deleted_at IS NULL
            WHERE tb.project_view_id=$2 GROUP BY tb.bucket_id) c ON c.bucket_id=b.id
@@ -77,9 +80,9 @@ pub async fn bucket(db: &mut PgConnection, p: ProjectId, v: ViewId, b: BucketId)
         .ok_or_else(Problem::no_bucket)
 }
 
-pub(crate) async fn list(
+pub(crate) async fn list<S: Subject>(
     State(app): State<Application>,
-    actor: Actor,
+    actor: S,
     Path((p, v)): Path<(ProjectId, ViewId)>,
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
@@ -100,7 +103,7 @@ pub(crate) async fn list(
 
 async fn cards(
     State(app): State<Application>,
-    actor: Actor,
+    actor: SharedActor,
     Path((p, v)): Path<(ProjectId, ViewId)>,
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
@@ -184,7 +187,7 @@ impl Change {
 
 async fn create(
     State(app): State<Application>,
-    actor: Actor,
+    actor: SharedActor,
     Path((p, v)): Path<(ProjectId, ViewId)>,
     Json(req): Json<Change>,
 ) -> Result<(StatusCode, Json<Value>)> {
@@ -216,7 +219,7 @@ async fn create(
 
 async fn update(
     State(app): State<Application>,
-    actor: Actor,
+    actor: SharedActor,
     Path((p, v, b)): Path<(ProjectId, ViewId, BucketId)>,
     Json(req): Json<Change>,
 ) -> Result<Json<Value>> {

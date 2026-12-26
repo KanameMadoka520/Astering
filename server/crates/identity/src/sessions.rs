@@ -164,7 +164,7 @@ pub(super) async fn test(
     State(api): State<Api>,
     headers: HeaderMap,
 ) -> Result<Response, AuthError> {
-    api.authenticate(&headers).await?;
+    api.test_credential(&headers).await?;
     Ok(api.response("TokenTestBodyBody", json!({"message":"ok"})))
 }
 
@@ -175,7 +175,7 @@ pub(super) async fn check(
     if !api.legacy {
         return test(State(api), headers).await;
     }
-    api.authenticate(&headers).await?;
+    api.test_credential(&headers).await?;
     Ok((StatusCode::IM_A_TEAPOT, Json(json!({"message":"🍵"}))).into_response())
 }
 

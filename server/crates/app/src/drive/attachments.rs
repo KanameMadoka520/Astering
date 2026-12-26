@@ -1,6 +1,7 @@
 //! Access granted by a task never grants Drive access, including when both
 //! paths point to the same numeric original.
 use super::*;
+use crate::access::SharedActor;
 use crate::{mutations::begin_task, tasks};
 use axum::extract::RawQuery;
 use sqlx::Row;
@@ -11,9 +12,13 @@ const MISSING_ATTACHMENT: Problem = Problem::Request(
     "This attachment does not exist.",
 );
 const SELECT:&str="SELECT a.id AS attachment_id,a.task_id,a.created AS attached,
-    u.id AS user_id,u.username,COALESCE(u.name,'') AS full_name,u.created AS user_created,u.updated AS user_updated,
+    COALESCE(u.id,-s.id) AS user_id,COALESCE(u.username,'link-share-'||s.id) username,
+    CASE WHEN s.id IS NULL THEN COALESCE(u.name,'') WHEN COALESCE(s.name,'')='' THEN 'Link Share' ELSE s.name||' (Link Share)' END AS full_name,
+    COALESCE(u.created,s.created) AS user_created,COALESCE(u.updated,s.updated) AS user_updated,
     f.id,f.name,COALESCE(f.mime,'') AS mime,f.size,f.created
     FROM task_attachments a JOIN files f ON f.id=a.file_id LEFT JOIN users u ON u.id=a.created_by_id
+    LEFT JOIN link_shares s ON a.created_by_id<0 AND s.id=-a.created_by_id
+        AND s.project_id=(SELECT t.project_id FROM tasks t WHERE t.id=$1)
     WHERE a.task_id=$1";
 
 #[derive(sqlx::FromRow)]
@@ -85,7 +90,7 @@ pub(super) async fn attach(
 
 pub(super) async fn list(
     State(app): State<Application>,
-    actor: Actor,
+    actor: SharedActor,
     Path(task): Path<TaskId>,
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
@@ -132,7 +137,7 @@ pub(crate) async fn validate_cover(
     images::validate(&app.0.drive, &source).await
 }
 
-async fn authorized(app: &Application, actor: &Actor, task: TaskId, id: i64) -> Result<File> {
+async fn authorized(app: &Application, actor: &SharedActor, task: TaskId, id: i64) -> Result<File> {
     let (mut tx, scope) = app.snapshot(actor).await?;
     scope.permission(tasks::project_id(&mut tx, task).await?)?;
     let file = attached(&mut tx, task, id).await?;
@@ -142,7 +147,7 @@ async fn authorized(app: &Application, actor: &Actor, task: TaskId, id: i64) -> 
 
 pub(super) async fn download(
     State(app): State<Application>,
-    actor: Actor,
+    actor: SharedActor,
     Path((task, id)): Path<(TaskId, i64)>,
     headers: HeaderMap,
 ) -> Result<Response> {
@@ -152,7 +157,7 @@ pub(super) async fn download(
 
 pub(super) async fn preview(
     State(app): State<Application>,
-    actor: Actor,
+    actor: SharedActor,
     Path((task, id)): Path<(TaskId, i64)>,
     RawQuery(q): RawQuery,
     headers: HeaderMap,
@@ -170,7 +175,7 @@ pub(super) async fn preview(
 
 pub(super) async fn remove(
     State(app): State<Application>,
-    actor: Actor,
+    actor: SharedActor,
     Path((task, id)): Path<(TaskId, i64)>,
 ) -> Result<StatusCode> {
     let (mut tx, _) = begin_task(&app, &actor, task, None).await?;
