@@ -1,0 +1,15 @@
+[package]
+name = "astering-source-transfer"
+version = "3.0.0-dev"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-or-later"
+
+[dependencies]
+chrono = "0.4"
+futures-util = "0.3"
+sha2 = "0.10"
+tempfile = "3"
+rustix = { version = "1", features = ["fs"] }
+sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "sqlite", "mysql"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
