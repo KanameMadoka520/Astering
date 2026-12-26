@@ -264,8 +264,15 @@ mod tests {
         assert_eq!(ops.len(), 81);
         for op in ops {
             assert!(op.path.starts_with('/') && !op.path.contains(".."));
+            // The one team role operation is a scoped project-management
+            // action in .81. It must never resolve to system administration.
+            if op.path.contains("/admin") {
+                assert_eq!(op.path, "/teams/{team}/members/{user}/admin");
+                assert_eq!(op.method, "POST");
+                assert_eq!(op.group, "teams");
+                assert_eq!(op.grant, "members_admin");
+            }
             for denied in [
-                "/admin",
                 "/tokens",
                 "/mcp",
                 "/webhooks",
@@ -273,7 +280,7 @@ mod tests {
                 "/login",
                 "/shares",
             ] {
-                assert!(!op.path.contains(denied))
+                assert!(!op.path.contains(denied), "unexpected route {}", op.path)
             }
         }
     }

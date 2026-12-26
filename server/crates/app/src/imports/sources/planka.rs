@@ -51,7 +51,7 @@ async fn execute(config: &Planka, probe: bool) -> Result<Vec<Project>> {
     )
     .await;
     client.logout().await;
-    result.unwrap_or_else(|_| {
+    result.unwrap_or({
         Err(Problem::Request(
             StatusCode::GATEWAY_TIMEOUT,
             14204,
