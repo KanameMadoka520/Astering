@@ -37,3 +37,10 @@
 - 共享网盘、附件、头像、背景与引用约束见 [网盘复跑](../../server/crates/app/src/drive/README.md)，提交 831267ac9，同时覆盖公告与标签的读写和并发。公告编辑 a2c03ae6e 测双人同版编辑后对照、放弃未保存内容、只读查看、清除重开，构建后曾出现按下粗体紧接输入丢字，已增加同步聚焦和输入断言，需保留回归。
 - 会话与执行实现 99331fe74、dc7477557 测本机合成服务商和隔离 PostgreSQL。实际业务工具尚未挂载。个人偏好 7499f5527。完整服务端库测试 `cd server && cargo test --locked --workspace --lib` 日志 test17.log 中 26 通过、5 项需显式使用专库的测试被忽略，不将它们计为通过。
 - 下一步为任务详情编辑和互动、.81 与新版互读及文件回滚演练。隔离库和原站不能共用挂载。测试中的未验证项见 CSV。发布门槛未达到。
+
+### 2026-12-27 03:25 CST · 隔离库互读、跨引擎与任务周期
+
+- 45a03c5a9 对合成库执行两次完整逻辑导出与恢复。旧服务写入、Rust 读取与写入、旧版再读取。120 张表和文件校验一致，含 3 个时期的任务、笔记分段、附件和授权隔离。耗时是合成实验数值。详见 MIGRATION.md 和 ROLLBACK.md。生产库备份、容量和切换窗口未验证。
+- 笔记和星图的初步持久化接口分别见 6125caf5c、ab184ed06。网盘视图 7de02e9f2；任务附件 b05c5cb4f、解码等待队列 b11e6c3b7。Firefox 实测 multipart 的 Request.body 不可用但 blob() 可读，改为核对实际字节。Chromium、Firefox、WebKit 在 1440/390/320 下均通过成批上传、移除、重用、封面和下载，9 组均无预览 503。构建之后在 web 下设置 ASTERING_LAB_DIR 并执行前缀 ../tools/rewrite/lab run python3 -B ../tools/rewrite/preview.py，后接 node tests/files.mjs。ENGINE 指定引擎，必要时 BROWSER_PATH 指向独立运行环境。结果 files5-*.log/.exit。
+- 311ce4c76 接入会话压缩与流式执行审核。a0f0103c9 日历接口对比旧服务的时间窗与权限。f78e52806 重开重复任务、重算提醒、指定返回栏目，带旧值守卫的并发操作仅一次生效。同一 preview 前缀运行 python3 -B tools/rewrite/repeat_http.py，工作目录改仓库根。repeat2-http.log 通过。常规打卡暂拒绝走普通完成逻辑，正在补独立语义。
+- 继续任务详情编辑、日历和近期、个人空间与模型授权。PARITY.csv 仍保留未验证项。禁止切换服务。
