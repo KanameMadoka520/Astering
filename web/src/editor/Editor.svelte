@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte'
-	import { Editor } from '@tiptap/core'
+	import { Editor, type Extensions } from '@tiptap/core'
 	import StarterKit from '@tiptap/starter-kit'
 	import { TableKit } from '@tiptap/extension-table'
 	import { Highlight } from '@tiptap/extension-highlight'
@@ -16,6 +16,12 @@
 		ListOrdered,
 		Highlighter,
 		Redo2,
+		Table2,
+		Code,
+		CodeXml,
+		Strikethrough,
+		Subscript as SubscriptIcon,
+		Superscript as SuperscriptIcon,
 		Undo2,
 		Link2,
 		Unlink,
@@ -29,12 +35,18 @@
 		label,
 		change,
 		disabled = false,
+		extension,
 	}: {
 		lang: Lang
 		initial: string
 		label: string
 		change: (html: string) => void
 		disabled?: boolean
+		extension?: {
+			extensions: Extensions
+			clean: (html: string) => string
+			ready?: (editor: Editor) => void | (() => void)
+		}
 	} = $props()
 	let zh = $derived(lang === 'zh-CN')
 	let mount: HTMLElement
@@ -84,7 +96,35 @@
 		['undo', '撤销', 'Undo', Undo2, (e: Editor) => e.chain().focus().undo().run()],
 		['redo', '重做', 'Redo', Redo2, (e: Editor) => e.chain().focus().redo().run()],
 	] as const
+	const more = [
+		['code', '行内代码', 'Inline code', Code, (e: Editor) => e.chain().focus().toggleCode().run()],
+		['codeBlock', '代码块', 'Code block', CodeXml, (e: Editor) => e.chain().focus().toggleCodeBlock().run()],
+		['strike', '删除线', 'Strike', Strikethrough, (e: Editor) => e.chain().focus().toggleStrike().run()],
+		[
+			'subscript',
+			'下标',
+			'Subscript',
+			SubscriptIcon,
+			(e: Editor) => e.chain().focus().toggleSubscript().run(),
+		],
+		[
+			'superscript',
+			'上标',
+			'Superscript',
+			SuperscriptIcon,
+			(e: Editor) => e.chain().focus().toggleSuperscript().run(),
+		],
+		[
+			'table',
+			'插入表格',
+			'Insert table',
+			Table2,
+			(e: Editor) => e.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
+		],
+	] as const
+	const visible = $derived(extension ? [...buttons, ...more] : buttons)
 	onMount(() => {
+		const clean = extension?.clean ?? safeMarkup
 		const editor = new Editor({
 			element: mount,
 			extensions: [
@@ -93,8 +133,9 @@
 				Highlight,
 				Subscript,
 				Superscript,
+				...(extension?.extensions ?? []),
 			],
-			content: safeMarkup(initial),
+			content: clean(initial),
 			editorProps: {
 				attributes: { 'aria-label': label, role: 'textbox', 'aria-multiline': 'true' },
 				transformPastedHTML: (html) => safeMarkup(html),
@@ -106,11 +147,15 @@
 			},
 		})
 		function sync(e: Editor) {
-			active = buttons.filter(([key]) => e.isActive(key)).map(([key]) => key)
+			active = visible.filter(([key]) => e.isActive(key)).map(([key]) => key)
 		}
 		instance = editor
 		sync(editor)
-		return () => editor.destroy()
+		const release = extension?.ready?.(editor)
+		return () => {
+			release?.()
+			editor.destroy()
+		}
 	})
 	$effect(() => {
 		if (instance) instance.setEditable(!disabled, false)
@@ -128,11 +173,11 @@
 
 <div class="editor">
 	<div class="tools" role="group" aria-label={zh ? '文字格式' : 'Formatting'}>
-		{#each buttons as [key, cn, en, Icon, command]}
+		{#each visible as [key, cn, en, Icon, command]}
 			<button
 				type="button"
 				class="icon-key"
-				disabled={disabled || !instance}
+				disabled={disabled || !instance || (key === 'table' && active.includes('table'))}
 				aria-label={zh ? cn : en}
 				title={zh ? cn : en}
 				aria-pressed={active.includes(key)}
@@ -147,6 +192,50 @@
 			</button>
 		{/each}
 	</div>
+	{#if extension && active.includes('table')}
+		<div class="tools">
+			<button
+				class="action"
+				type="button"
+				{disabled}
+				onclick={() => instance?.chain().focus().addRowAfter().run()}
+			>
+				{zh ? '加一行' : 'Add row'}
+			</button>
+			<button
+				class="action"
+				type="button"
+				{disabled}
+				onclick={() => instance?.chain().focus().addColumnAfter().run()}
+			>
+				{zh ? '加一列' : 'Add column'}
+			</button>
+			<button
+				class="action"
+				type="button"
+				{disabled}
+				onclick={() => instance?.chain().focus().deleteRow().run()}
+			>
+				{zh ? '删除行' : 'Delete row'}
+			</button>
+			<button
+				class="action"
+				type="button"
+				{disabled}
+				onclick={() => instance?.chain().focus().deleteColumn().run()}
+			>
+				{zh ? '删除列' : 'Delete column'}
+			</button>
+			<button
+				class="action"
+				type="button"
+				{disabled}
+				onclick={() => instance?.chain().focus().deleteTable().run()}
+			>
+				{zh ? '删除表格' : 'Delete table'}
+			</button>
+		</div>
+	{/if}
 	{#if linking}
 		<div class="tools">
 			<input

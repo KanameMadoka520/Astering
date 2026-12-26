@@ -1,0 +1,155 @@
+.cs {
+	--book: 'Songti SC', 'STSong', 'Noto Serif CJK SC', Georgia, serif;
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+	background: var(--paper);
+	font-size: 0.91rem;
+	overflow-wrap: anywhere;
+	container: compass / inline-size;
+}
+.cs [data-theme='aurora'],
+.cs[data-theme='aurora'] {
+	--cs-deep: #102737;
+	--cs-mid: #24515a;
+	--cs-hot: #98fae2;
+	--cs-accent: var(--blue);
+}
+.cs [data-theme='solar'],
+.cs[data-theme='solar'] {
+	--cs-deep: #321d2b;
+	--cs-mid: #974a30;
+	--cs-hot: #ffe177;
+	--cs-accent: var(--warn);
+}
+.cs [data-theme='nebula'],
+.cs[data-theme='nebula'] {
+	--cs-deep: #211b37;
+	--cs-mid: #564377;
+	--cs-hot: #ffb5ce;
+	--cs-accent: var(--blue);
+}
+.cs [data-theme='ink'],
+.cs[data-theme='ink'] {
+	--cs-deep: #131416;
+	--cs-mid: #424851;
+	--cs-hot: #ffe51a;
+	--cs-accent: var(--ink);
+}
+.cs :is(.action, .icon-key) {
+	flex-shrink: 0;
+}
+.cs .frame {
+	border: 1px solid var(--line);
+	background: var(--surface);
+}
+.cs .frame:hover {
+	border-color: var(--ink);
+}
+.cs .action.yellow {
+	background: var(--accent);
+	color: var(--hot);
+	font-weight: 770;
+}
+.cs .action.yellow:hover {
+	background: #ffdf00;
+}
+.cs .action[aria-pressed='true'] {
+	background: var(--ink);
+	color: var(--surface);
+}
+.cs .line {
+	display: flex;
+	gap: 7px;
+	align-items: center;
+	flex-wrap: wrap;
+}
+.cs .grow {
+	flex: 1;
+}
+.cs button:disabled {
+	opacity: 0.55;
+	cursor: not-allowed;
+}
+.cs .cs-page {
+	overflow: auto;
+	min-height: 0;
+	flex: 1;
+	overscroll-behavior: contain;
+}
+.cs .cs-inner {
+	padding: clamp(10px, 2.4cqw, 38px);
+	max-width: 112rem;
+	margin-inline: auto;
+	min-width: 0;
+}
+.cs .cs-stale {
+	display: block;
+	width: 100%;
+	padding: 9px;
+	color: var(--warn);
+	background: var(--surface);
+	border-bottom: 1px solid var(--line);
+	text-align: left;
+}
+.cs .cs-label {
+	display: grid;
+	gap: 5px;
+	font-weight: 670;
+	font-size: 0.81rem;
+	min-width: 0;
+}
+.cs .cs-field,
+.cs .cs-label input:not([type='checkbox'], [type='range']),
+.cs .cs-label :is(textarea, select) {
+	color: var(--ink);
+	background: var(--surface);
+	padding: 7px 10px;
+	font: 400 0.95rem/1.5 var(--font);
+	width: 100%;
+	min-width: 0;
+	border: 1px solid var(--line);
+	border-radius: 0;
+}
+.cs .cs-label textarea {
+	resize: vertical;
+	min-height: 74px;
+}
+.cs :is(.hint, .calm) {
+	color: var(--muted);
+	font-size: 0.81rem;
+	line-height: 1.6;
+}
+.cs .issue {
+	color: var(--error);
+	font-size: 0.86rem;
+	line-height: 1.5;
+}
+.cs .cs-label input[type='checkbox'] {
+	accent-color: var(--blue);
+}
+.cs .cs-paper {
+	background: var(--surface);
+	border: 1px solid var(--line);
+	padding: clamp(12px, 2cqw, 32px);
+	min-width: 0;
+}
+.cs .cs-title {
+	font: 740 clamp(1.4rem, 2cqw, 2rem)/1.35 var(--book);
+	letter-spacing: -0.02em;
+	margin: 0;
+}
+.cs .cs-page .action:focus-visible {
+	outline-offset: -2px;
+}
+@container compass (max-width:610px) {
+	.cs :is(.action, .icon-key) {
+		min-height: 44px;
+	}
+	.cs .cs-field,
+	.cs .cs-label :is(input, textarea, select) {
+		font-size: 1rem;
+	}
+}

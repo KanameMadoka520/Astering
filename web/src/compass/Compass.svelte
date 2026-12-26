@@ -1,0 +1,334 @@
+<script lang="ts">
+	import { createQuery } from '@tanstack/svelte-query'
+	import { untrack } from 'svelte'
+	import {
+		ArrowLeft,
+		ChevronDown,
+		Plus,
+		LockKeyhole,
+		UsersRound,
+		Settings,
+		BookOpen,
+		PenLine,
+	} from '@lucide/svelte'
+	import Issue from '../shell/Issue.svelte'
+	import Modal from '../drive/Modal.svelte'
+	import { library, newURL, entryURL, route, can, denied, type Context } from './model'
+	import { readLastCompassSpace, rememberCompassSpace, identity } from './storage'
+	import { spaces, spaceQuery, entryQuery, saveBook, revoke } from './api'
+	import Library from './Library.svelte'
+	import Poster from './Poster.svelte'
+	import './compass.css'
+	let { lang, session, nav }: Context = $props()
+	let zh = $derived(lang === 'zh-CN')
+	const owner = untrack(() => identity(session))
+	let current = $derived(route(nav.url.pathname))
+	let home = $derived(current.screen === 'home'),
+		newBook = $derived(current.screen === 'new')
+	const index = createQuery(() => spaces(session))
+	const row = createQuery(() => entryQuery(session, current.entry ?? 0))
+	let item = $derived(row.data?.id === current.entry ? row.data : undefined)
+	let selected = $derived(current.space || item?.space_id || 0)
+	const header = createQuery(() => spaceQuery(session, selected))
+	let space = $derived(header.data?.id === selected ? header.data : undefined)
+	let deniedHeader = $derived(denied(header.error) || denied(row.error))
+	let bad = $derived(
+		current.screen === 'missing' || deniedHeader || (header.isError && !space) || (row.isError && !item),
+	)
+	let ready = $derived(!bad && !!space && (!current.entry || !!item))
+	let listing = $derived(!index.isError ? (index.data ?? []) : [])
+	let picker = $state(false),
+		creating = $state(false),
+		failed = $state(false),
+		q = $state('')
+	let enabled = $derived(can(space?.max_permission ?? 0))
+	let path = $derived(nav.url.pathname)
+	let open = $derived(current.screen === 'space')
+	let back = $derived(
+		space
+			? current.screen === 'history' || current.screen === 'edit'
+				? entryURL(current.id)
+				: library(space.id)
+			: '/compass',
+	)
+	let candidates = $derived(
+		listing.filter((s) => s.title.toLocaleLowerCase().includes(q.trim().toLocaleLowerCase())),
+	)
+	let attempt = $state(0)
+	$effect(() => {
+		void path
+		picker = false
+		q = ''
+	})
+	$effect(() => {
+		if (!home || index.isFetching || index.isError || creating || !listing.length) return
+		const to =
+			listing.find((s) => s.id === readLastCompassSpace(owner)) ??
+			listing.find((s) => !s.team_id) ??
+			listing[0]
+		nav.go(library(to.id), true)
+	})
+	$effect(() => {
+		if (deniedHeader) untrack(() => revoke(session, selected, current.entry))
+		else if (space && ready) rememberCompassSpace(owner, space.id)
+	})
+	function retry() {
+		if (current.entry) void row.refetch()
+		if (selected) void header.refetch()
+		void index.refetch()
+	}
+	async function create() {
+		creating = true
+		failed = false
+		const from = nav.url.href
+		try {
+			const next = await saveBook(
+				session,
+				{ title: zh ? '我的星图' : 'My compass', theme: 'aurora', team_id: 0 },
+				session.signal,
+			)
+			if (nav.url.href === from) nav.go(library(next.id), true)
+		} catch {
+			failed = true
+		} finally {
+			creating = false
+		}
+	}
+</script>
+
+<section class="cs" data-theme={space?.theme || 'aurora'} aria-label={zh ? '星图' : 'Compass'}>
+	{#if !home}
+		<header class="cs-head">
+			{#if !open}
+				<button class="icon-key" aria-label={zh ? '返回' : 'Back'} onclick={() => nav.go(back)}>
+					<ArrowLeft size={18} />
+				</button>
+			{/if}
+			<button class="cs-browse" onclick={() => (picker = true)} aria-expanded={picker}>
+				<BookOpen size={16} />
+				<span>{space && !deniedHeader ? space.title : zh ? '星图' : 'Compass'}</span><ChevronDown size={14} />
+			</button>
+			{#if ready && open && space}
+				<small class="digits">{space.team_id ? (zh ? '团队共享' : 'Team') : zh ? '私人' : 'Private'}</small>
+				<div class="grow"></div>
+				{#if enabled.manage}<button
+						class="icon-key"
+						aria-label={zh ? '空间设置' : 'Space settings'}
+						onclick={() => nav.go(library(selected) + '/settings')}
+					>
+						<Settings size={17} />
+					</button>{/if}
+				{#if enabled.write}<button class="action yellow" onclick={() => nav.go(newURL(selected))}>
+						<PenLine size={16} />{zh ? '写条目' : 'Write'}
+					</button>{/if}
+			{/if}
+		</header>
+	{/if}
+	{#if home}
+		{#if index.isError}<Issue {lang} error={index.error} retry={() => index.refetch()} />
+		{:else if index.isPending || listing.length}<div class="stage" role="status">
+				{zh ? '正在打开星图…' : 'Opening Compass…'}
+			</div>
+		{:else}
+			<div class="cs-welcome">
+				<Poster
+					{lang}
+					theme="aurora"
+					title={zh ? '星图' : 'Compass'}
+					motto={zh ? '把值得记住的事留在这里。' : 'Keep what matters.'}
+					{session}
+				/>
+				<h2>{zh ? '给未来的自己留一本书' : 'Write a book for your future self'}</h2>
+				<p>
+					{zh
+						? '写下原则、理想、行动纲领、记忆与札记。新建私人空间，或与团队从一篇文字开始。'
+						: 'Collect principles, visions, actions, memories and notes in a private or team space.'}
+				</p>
+				<div class="line">
+					<button class="action yellow" disabled={creating} onclick={create}>
+						<LockKeyhole size={16} />{zh ? '创建私人星图' : 'Start a private space'}
+					</button>
+					<button class="action frame" disabled={creating} onclick={() => nav.go('/compass/new')}>
+						<UsersRound size={16} />{zh ? '自定义或团队空间' : 'Custom or team space'}
+					</button>
+				</div>
+				{#if failed}<p class="issue">
+						{zh ? '未能确认创建结果，请先刷新目录。' : 'Could not confirm. Reload the library.'}
+					</p>{/if}
+			</div>
+		{/if}
+	{:else if bad}
+		<div class="stage">
+			<p>
+				{deniedHeader || current.screen === 'missing'
+					? zh
+						? '内容不存在或当前账号没有访问权限。'
+						: 'This page is unavailable to this account.'
+					: zh
+						? '暂时无法读取。'
+						: 'Could not load this page.'}
+			</p>
+			<div class="line">
+				<button class="action frame" onclick={() => nav.go('/compass')}>{zh ? '返回星图' : 'Back'}</button>
+				<button class="action solid" onclick={retry}>{zh ? '重试' : 'Retry'}</button>
+			</div>
+		</div>
+	{:else if !newBook && !ready}
+		<div class="stage" role="status">{zh ? '读取条目和空间授权…' : 'Loading writing and space access…'}</div>
+	{:else}
+		{#if header.isError || row.isError}
+			<button class="cs-stale" onclick={retry}>
+				{zh
+					? '更新失败，当前显示上次读取的内容。点击重试。'
+					: 'Refresh failed. Showing previously loaded data. Retry.'}
+			</button>
+		{/if}
+		{#key path}
+			{#if open && space}
+				<Library {session} {lang} {nav} {space} />
+			{:else}
+				{#key attempt}
+					{#await import('./Section.svelte')}
+						<div class="stage" role="status">{zh ? '正在准备工作区…' : 'Opening…'}</div>
+					{:then page}
+						<page.default {session} {lang} {nav} {space} {item} screen={current.screen} />
+					{:catch}
+						<div class="stage">
+							<button class="action frame" onclick={() => attempt++}>
+								{zh ? '组件加载失败，重试' : 'Reload section'}
+							</button>
+						</div>
+					{/await}
+				{/key}
+			{/if}
+		{/key}
+	{/if}
+</section>
+
+{#if picker}
+	<Modal {lang} title={zh ? '我的空间' : 'My spaces'} kicker="COMPASS / INDEX" close={() => (picker = false)}>
+		<div class="switcher">
+			<input
+				type="search"
+				aria-label={zh ? '查找空间' : 'Find a space'}
+				placeholder={zh ? '查找空间' : 'Find a space'}
+				bind:value={q}
+			/>
+			{#if index.isError}<button class="action" onclick={() => index.refetch()}>
+					{zh ? '加载失败，重试' : 'Retry'}
+				</button>
+			{:else}
+				{#each candidates as target (target.id)}
+					<button
+						class="space"
+						aria-current={target.id === selected ? 'page' : undefined}
+						onclick={() => {
+							picker = false
+							nav.go(library(target.id))
+						}}
+					>
+						{#if target.team_id}<UsersRound size={16} />{:else}<LockKeyhole size={16} />{/if}<strong>
+							{target.title}
+						</strong>
+						<small class="digits">{target.entry_count ?? 0}</small>
+					</button>
+				{:else}<p>{zh ? '暂无匹配空间。' : 'No spaces found.'}</p>{/each}
+			{/if}
+		</div>
+		{#snippet footer()}<button
+				class="action solid"
+				onclick={() => {
+					picker = false
+					nav.go('/compass/new')
+				}}
+			>
+				<Plus size={16} />{zh ? '新建空间' : 'New space'}
+			</button>{/snippet}
+	</Modal>
+{/if}
+
+<style>
+	.cs-head,
+	.cs-browse,
+	.space {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-width: 0;
+	}
+	.cs-head {
+		border-bottom: 1px solid var(--line);
+		background: var(--surface);
+		padding: 5px clamp(8px, 2.4cqw, 38px);
+	}
+	.cs-browse {
+		padding: 4px 5px;
+		min-height: 36px;
+		font-weight: 720;
+	}
+	.cs-browse:hover,
+	.space:hover {
+		background: var(--paper);
+	}
+	.cs-browse span {
+		font-size: 0.92rem;
+		max-width: 43cqw;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		overflow: hidden;
+	}
+	.cs-head small {
+		color: var(--muted);
+	}
+	.cs-welcome {
+		width: min(86rem, 100%);
+		margin: 0 auto;
+		padding: clamp(10px, 4cqw, 55px);
+		overflow: auto;
+	}
+	.cs-welcome h2 {
+		font-size: clamp(1.4rem, 3cqw, 2.4rem);
+		font-family: var(--book);
+		margin: 2rem 0 0;
+	}
+	.cs-welcome p {
+		line-height: 1.75;
+		color: var(--muted);
+		max-width: 48rem;
+	}
+	.switcher {
+		display: grid;
+		grid-template-columns: 1fr;
+		gap: 4px;
+	}
+	.space {
+		padding: 13px 10px;
+		text-align: left;
+		border-bottom: 1px solid var(--line);
+	}
+	.space strong {
+		flex: 1;
+	}
+	.space[aria-current] {
+		background: var(--paper);
+		color: var(--blue);
+	}
+	.switcher input {
+		width: 100%;
+		padding: 10px;
+		border: 1px solid var(--line);
+		background: var(--surface);
+	}
+	@container compass (max-width:540px) {
+		.cs-head small,
+		.cs-browse :global(svg:first-child) {
+			display: none;
+		}
+		.cs-head {
+			gap: 4px;
+		}
+		.cs-head button {
+			min-height: 44px;
+		}
+	}
+</style>

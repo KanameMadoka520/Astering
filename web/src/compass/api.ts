@@ -1,0 +1,239 @@
+import { discardPositions } from './positions'
+import * as sdk from '@sdk/sdk.gen'
+import type { CompassEntryBodyWritable, CompassSpaceBodyWritable } from '@sdk/types.gen'
+import type { Session } from '../core/session'
+import { guard, invalidateDrive } from '../drive/service'
+import {
+	normalizeEntry,
+	normalizeSpace,
+	filters,
+	id,
+	empty,
+	type Book,
+	type Entry,
+	type Space,
+} from './model'
+
+const index = ['compass', 'index'] as const
+const shelf = (n: number) => ['compass', 'space', n] as const
+const story = (n: number) => ['compass', 'entry', n] as const
+const short = { gcTime: 90000, staleTime: 15000 }
+type Signal = { signal: AbortSignal }
+export function spaces(session: Session) {
+	return {
+		...short,
+		queryKey: index,
+		refetchOnWindowFocus: 'always' as const,
+		queryFn: async ({ signal }: Signal) => {
+			const all: Space[] = []
+			for (let page = 1; ; page++) {
+				const { data } = await sdk.compassSpacesList({
+					client: session.client,
+					query: { page, per_page: 50 },
+					signal,
+				})
+				guard(session, signal)
+				all.push(...(data.items ?? []).map((row) => normalizeSpace(row)))
+				if (page >= (data.total_pages ?? 1) || !data.items?.length) break
+			}
+			return Array.from(new Map(all.map((item) => [item.id, item])).values())
+		},
+	}
+}
+export function teams(session: Session) {
+	return {
+		...short,
+		queryKey: ['compass', 'teams'],
+		queryFn: async ({ signal }: Signal) => {
+			const choices = new Map<number, string>()
+			for (let page = 1; ; page++) {
+				const { data } = await sdk.teamsList({
+					client: session.client,
+					query: { page, per_page: 50 },
+					signal,
+				})
+				guard(session, signal)
+				for (const team of data.items ?? [])
+					if (id(team.id) && team.members?.some((m) => m.id === session.user.id && m.admin))
+						choices.set(team.id, team.name || '#' + team.id)
+				if (page >= (data.total_pages ?? 1) || !data.items?.length) break
+			}
+			return [...choices]
+		},
+	}
+}
+export function spaceQuery(session: Session, space: number) {
+	return {
+		queryKey: [...shelf(space), 'header'],
+		enabled: id(space),
+		gcTime: 0,
+		refetchOnWindowFocus: 'always' as const,
+		refetchInterval: ({ state }: { state: { data?: Space } }) =>
+			state.data?.team_id ? 30000 : (false as const),
+		queryFn: async ({ signal }: Signal) => {
+			const { data } = await sdk.compassSpacesRead({ client: session.client, path: { space }, signal })
+			guard(session, signal)
+			return normalizeSpace(data, space)
+		},
+	}
+}
+export function entryQuery(session: Session, entry: number) {
+	return {
+		queryKey: [...story(entry), 'article'],
+		enabled: id(entry),
+		gcTime: 0,
+		refetchOnWindowFocus: 'always' as const,
+		queryFn: async ({ signal }: Signal) => {
+			const { data } = await sdk.compassEntriesRead({ client: session.client, path: { entry }, signal })
+			guard(session, signal)
+			return normalizeEntry(data, entry)
+		},
+	}
+}
+export function entries(session: Session, space: number, book: Book = empty) {
+	const query = filters(book)
+	return {
+		...short,
+		queryKey: [...shelf(space), 'entries', query],
+		queryFn: async ({ signal }: Signal) => {
+			const { data } = await sdk.compassEntriesList({
+				client: session.client,
+				path: { space },
+				query,
+				signal,
+			})
+			guard(session, signal)
+			const rows = (data.items ?? []).map((item) => normalizeEntry(item, undefined, space))
+			return { rows, total: data.total ?? rows.length, pages: Math.max(data.total_pages ?? 1, 1) }
+		},
+	}
+}
+export function catalog(session: Session, space: number) {
+	return {
+		...short,
+		queryKey: [...shelf(space), 'topics'],
+		queryFn: async ({ signal }: Signal) => {
+			const { data } = await sdk.compassTopicsList({ client: session.client, path: { space }, signal })
+			guard(session, signal)
+			return data
+		},
+	}
+}
+export function revisions(session: Session, entry: number, page: number) {
+	return {
+		queryKey: [...story(entry), 'history', page],
+		gcTime: 0,
+		queryFn: async ({ signal }: Signal) => {
+			const { data } = await sdk.compassRevisionsList({
+				client: session.client,
+				path: { entry },
+				query: { page, per_page: 24 },
+				signal,
+			})
+			guard(session, signal)
+			const rows = (data.items ?? []).filter((row) => id(row.revision) && row.entry_id === entry)
+			return { rows, total: data.total ?? rows.length, pages: Math.max(1, data.total_pages ?? 1) }
+		},
+	}
+}
+export function snapshot(session: Session, item: Entry, revision: number) {
+	return {
+		queryKey: [...story(item.id), 'version', revision],
+		enabled: id(revision),
+		gcTime: 0,
+		queryFn: async ({ signal }: Signal) => {
+			const { data } = await sdk.compassRevisionsRead({
+				client: session.client,
+				path: { entry: item.id, revision },
+				signal,
+			})
+			guard(session, signal)
+			if (data.revision !== revision) throw new Error('Invalid snapshot')
+			return normalizeEntry(data, item.id, item.space_id)
+		},
+	}
+}
+function refresh(session: Session, space: number, entry?: number) {
+	session.check()
+	for (const queryKey of [index, shelf(space), ...(entry ? [story(entry)] : [])])
+		void session.cache.invalidateQueries({ queryKey })
+	void invalidateDrive(session)
+}
+export async function saveBook(
+	session: Session,
+	body: CompassSpaceBodyWritable,
+	signal: AbortSignal,
+	space?: number,
+) {
+	guard(session, signal)
+	const request = { client: session.client, signal, body }
+	const { data } = space
+		? await sdk.compassSpacesUpdate({ ...request, path: { space } })
+		: await sdk.compassSpacesCreate(request)
+	guard(session, signal)
+	const next = normalizeSpace(data, space)
+	refresh(session, next.id)
+	return next
+}
+export async function saveEntry(
+	session: Session,
+	space: number,
+	body: CompassEntryBodyWritable,
+	signal: AbortSignal,
+	entry?: number,
+) {
+	guard(session, signal)
+	const request = { client: session.client, body, signal }
+	const { data } = entry
+		? await sdk.compassEntriesUpdate({ ...request, path: { entry } })
+		: await sdk.compassEntriesCreate({ ...request, path: { space } })
+	guard(session, signal)
+	return publish(session, normalizeEntry(data, entry, space))
+}
+export async function restore(session: Session, item: Entry, revision: number, signal: AbortSignal) {
+	guard(session, signal)
+	const { data } = await sdk.compassRevisionsRestore({
+		client: session.client,
+		path: { entry: item.id, revision },
+		body: { expected_revision: item.revision },
+		signal,
+	})
+	guard(session, signal)
+	return publish(session, normalizeEntry(data, item.id, item.space_id))
+}
+async function publish(session: Session, next: Entry) {
+	const queryKey = entryQuery(session, next.id).queryKey
+	await session.cache.cancelQueries({ queryKey })
+	session.check()
+	session.cache.setQueryData<Entry>(queryKey, (previous) =>
+		previous && previous.revision > next.revision ? previous : next,
+	)
+	refresh(session, next.space_id, next.id)
+	return next
+}
+export async function purge(session: Session, item: Entry, signal: AbortSignal) {
+	guard(session, signal)
+	if (item.state !== 'trashed' || item.max_permission !== 2) throw new Error('Not allowed')
+	await sdk.compassEntriesDelete({
+		client: session.client,
+		path: { entry: item.id },
+		query: { revision: item.revision },
+		signal,
+	})
+	guard(session, signal)
+	session.cache.removeQueries({ queryKey: story(item.id) })
+	refresh(session, item.space_id)
+}
+export function revoke(session: Session, space?: number, entry?: number) {
+	discardPositions(session, space)
+	// Removed users must not retain old summaries in inactive filters or search results.
+	if (session.signal.aborted) return
+	for (const queryKey of [
+		space ? shelf(space) : ['compass', 'space'],
+		entry ? story(entry) : ['compass', 'entry'],
+	]) {
+		session.cache.removeQueries({ queryKey, type: 'inactive' })
+	}
+	session.cache.removeQueries({ queryKey: index, type: 'inactive' })
+	void session.cache.invalidateQueries({ queryKey: index })
+}
