@@ -5,7 +5,8 @@
 	import { ArrowRight, ArrowUpRight, SlidersHorizontal, CalendarClock, X, Undo2 } from '@lucide/svelte'
 	import { projectURL, type Navigation } from '../core/navigation.svelte'
 	import type { Lang, Project, Task } from '../board/types'
-	import { dueFormat, dueTime } from '../board/cards'
+	import { taskDates } from '../settings/preferred'
+	import { dueTime } from '../board/cards'
 	import type { Session } from '../core/session'
 	import { readPreference, writePreference } from '../shell/prefs'
 	import Issue from '../shell/Issue.svelte'
@@ -23,7 +24,7 @@
 	let zh = $derived(lang === 'zh-CN')
 	let now = $state(Date.now())
 	let zone = $derived(session.user.settings?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone)
-	let clock = $derived(dueFormat(lang, zone))
+	let clock = $derived(taskDates(lang, zone, session.user.settings))
 	let date = $derived(
 		new Intl.DateTimeFormat(lang, {
 			month: 'long',
@@ -78,7 +79,7 @@
 		picked = project.id
 	}
 	function open(project: Project) {
-		nav.go(projectURL(project))
+		nav.go(projectURL(project, session.user.settings))
 	}
 	function link(event: MouseEvent, url: string) {
 		if (event.shiftKey || event.metaKey || event.altKey || event.ctrlKey || event.button !== 0) return
@@ -86,7 +87,7 @@
 		nav.go(url)
 	}
 	function detail(task: Task, project?: Project) {
-		return project ? projectURL(project) + '?task=' + task.id : '/tasks/' + task.id
+		return project ? projectURL(project, session.user.settings) + '?task=' + task.id : '/tasks/' + task.id
 	}
 	$effect(() => {
 		writePreference(key + 'site', scene)
@@ -147,7 +148,7 @@
 				</div>
 			{/if}
 			{#if destination}
-				{const url = $derived(projectURL(destination))}
+				{const url = $derived(projectURL(destination, session.user.settings))}
 				<a class="action primary" href={url} onclick={(e) => link(e, url)}>
 					<span>{destination.title}</span><ArrowRight size={20} />
 				</a>
@@ -188,7 +189,7 @@
 					{const url = $derived(detail(task, project))}
 					<a class="next" href={url} onclick={(e) => link(e, url)}>
 						<span class={{ late: due < now }}>
-							{Number.isFinite(due) ? clock.format(due) : zh ? '无截止时间' : 'Undated'}
+							{Number.isFinite(due) ? clock.format(due, now) : zh ? '无截止时间' : 'Undated'}
 						</span>
 						<span><strong>{task.title}</strong><small>{project?.title || task.identifier}</small></span>
 						<ArrowUpRight size={16} />

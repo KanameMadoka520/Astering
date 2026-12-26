@@ -9,6 +9,7 @@
 	import Login from './shell/Login.svelte'
 	import Shell from './shell/Shell.svelte'
 	import Brand from './shell/Brand.svelte'
+	import { visualKey, accountTheme } from './settings/preferred'
 	import { readPreference, writePreference, type Theme } from './shell/prefs'
 
 	let session = $state.raw<Session>()
@@ -28,10 +29,29 @@
 	let generation = 0
 	let channel: BroadcastChannel | undefined
 
+	function displayFor(s?: Session) {
+		const account = s && !s.guest ? s.user : undefined
+		const accountLang = account?.settings?.language
+		const device = readPreference(
+			'lang',
+			['en', 'zh-CN'],
+			navigator.language.startsWith('zh') ? 'zh-CN' : 'en',
+		)
+		const fallback = accountLang === 'en' || accountLang === 'zh-CN' ? accountLang : device
+		const languages = ['en', 'zh-CN'] as const
+		const appearances = ['auto', 'stars', 'dark', 'light'] as const
+		const l = visualKey(account, 'lang')
+		const t = visualKey(account, 'theme')
+		lang = l ? readPreference(l, languages, fallback) : device
+		theme = t
+			? readPreference(t, appearances, accountTheme(account))
+			: readPreference('theme', appearances, 'auto')
+	}
 	function reset() {
 		generation++
 		session?.close()
 		session = undefined
+		displayFor()
 		clearBoardPreferences()
 		pending = false
 		offline = false
@@ -54,19 +74,16 @@
 		session?.close()
 		session = next
 		offline = false
-		if (!readPreference('lang', ['en', 'zh-CN'], '')) {
-			const preferred = next.user.settings?.language
-			if (preferred === 'zh-CN' || preferred === 'en') lang = preferred
-		}
+		displayFor(next)
 		if (req.kind !== 'resume') channel?.postMessage('signed-in')
 	}
 	function language() {
 		lang = lang === 'en' ? 'zh-CN' : 'en'
-		writePreference('lang', lang)
+		writePreference(visualKey(session?.user, 'lang') ?? 'lang', lang)
 	}
 	function appearance(value: Theme) {
 		theme = value
-		writePreference('theme', theme)
+		writePreference(visualKey(session?.user, 'theme') ?? 'theme', theme)
 	}
 	$effect(() => {
 		document.documentElement.lang = lang

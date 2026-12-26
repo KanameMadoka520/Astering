@@ -1,161 +1,431 @@
 <script lang="ts">
- import {onMount,untrack} from 'svelte'
- import {createQuery} from '@tanstack/svelte-query'
- import {Save,Undo2,Plus,X,ExternalLink} from '@lucide/svelte'
- import type {UserGeneralSettings} from '@sdk/types.gen'
- import {type Context,normalize,draftChanges,resources,currentTheme,validate,themes,views,relations,formats} from './model'
- import {zones,store,message} from './service'
- let {session,lang,nav,projects,language,theme,appearance,initial}:Context&{initial:UserGeneralSettings}=$props()
- let zh=$derived(lang==='zh-CN')
- const regional=createQuery(()=>zones(session))
- let base=$state.raw(untrack(()=>normalize(initial,lang,theme)))
- let draft=$state(untrack(()=>normalize(initial,lang,theme)))
- let f=$derived(draft.frontend_settings)
- let patch=$derived(draftChanges(base,draft))
- let dirty=$derived(Object.keys(patch).length>0)
- let problem=$derived(validate(draft,zh))
- let writable=$derived(projects.filter(p=>p.id&&p.id>0&&!p.is_archived&&(p.max_permission??0)>=1))
- let filters=$derived(projects.filter(p=>p.id&&p.id<0))
- let links=$derived(resources(initial.extra_settings_links,location.origin))
- let busy=$state(false),issue=$state(''),saved=$state(false)
- let labels=$derived(zh?['首个视图','列表','甘特图','表格','看板']:['First view','List','Gantt','Table','Board'])
- let kinds=$derived(zh?['子任务','上级任务','相关','重复','阻塞','被阻塞','先于','后于','复制自','复制到']:['Subtask','Parent','Related','Duplicate','Blocking','Blocked','Precedes','Follows','Copied from','Copied to'])
- let dates=$derived(zh?['相对时间','月-日-年','日-月-年','年-月-日','月/日/年','日/月/年','年/月/日','日 月 年','星期 日 月 年']:['Relative','MM-DD-YYYY','DD-MM-YYYY','YYYY-MM-DD','MM/DD/YYYY','DD/MM/YYYY','YYYY/MM/DD','Day month year','Weekday day month year'])
- let accents=$derived(zh?['跟随系统','浅色','深色','星辰']:['System','Light','Dark','Starlight'])
- const life=new AbortController()
- onMount(()=>{
-  const off=nav.guard(physical=>!busy&&(!dirty||!physical&&window.confirm(zh?'放弃尚未保存的个人设置？':'Discard unsaved personal settings?')))
-  return ()=>{off();life.abort()}
- })
- function reset(){
-  draft=structuredClone(base)
-  issue=''
-  saved=false
- }
- async function save(){
-  if(!dirty||busy||problem)return
-  busy=true
-  saved=false
-  issue=''
-  try{
-   const langChanged=base.language!==draft.language
-   const colorChanged=base.frontend_settings.color_schema!==f.color_schema
-   const result=await store(session,$state.snapshot(patch),life.signal)
-   if(life.signal.aborted)return
-   if(langChanged&&result.language!==lang&&['en','zh-CN'].includes(result.language??''))language()
-   const color=colorChanged?currentTheme(f.color_schema):theme
-   if(colorChanged)appearance(color)
-   base=normalize(result,lang,color)
-   draft=structuredClone(base)
-   saved=true
-  }catch(e){if(!life.signal.aborted)issue=message(e,zh)}
-  finally{busy=false}
- }
- function changeReminder(i:number,value:string){
-  const n=Number(value)
-  f.quick_add_default_reminders[i]={relative_period:value&&Number.isFinite(n)?Math.round(n*60):NaN}
- }
+	import { onMount, untrack } from 'svelte'
+	import { createQuery } from '@tanstack/svelte-query'
+	import { Save, Undo2, Plus, X, ExternalLink } from '@lucide/svelte'
+	import type { UserGeneralSettings } from '@sdk/types.gen'
+	import {
+		type Context,
+		normalize,
+		draftChanges,
+		resources,
+		currentTheme,
+		validate,
+		themes,
+		views,
+		relations,
+		formats,
+	} from './model'
+	import { zones, store, message } from './service'
+	let {
+		session,
+		lang,
+		nav,
+		projects,
+		language,
+		theme,
+		appearance,
+		initial,
+	}: Context & { initial: UserGeneralSettings } = $props()
+	let zh = $derived(lang === 'zh-CN')
+	const regional = createQuery(() => zones(session))
+	let base = $state.raw(untrack(() => normalize(initial, lang, theme)))
+	let draft = $state(untrack(() => normalize(initial, lang, theme)))
+	let f = $derived(draft.frontend_settings)
+	let patch = $derived(draftChanges(base, draft))
+	let dirty = $derived(Object.keys(patch).length > 0)
+	let problem = $derived(validate(draft, zh))
+	let writable = $derived(
+		projects.filter((p) => p.id && p.id > 0 && !p.is_archived && (p.max_permission ?? 0) >= 1),
+	)
+	let filters = $derived(projects.filter((p) => p.id && p.id < 0))
+	let links = $derived(resources(initial.extra_settings_links, location.origin))
+	let busy = $state(false),
+		issue = $state(''),
+		saved = $state(false)
+	let labels = $derived(
+		zh ? ['首个视图', '列表', '甘特图', '表格', '看板'] : ['First view', 'List', 'Gantt', 'Table', 'Board'],
+	)
+	let kinds = $derived(
+		zh
+			? ['子任务', '上级任务', '相关', '重复', '阻塞', '被阻塞', '先于', '后于', '复制自', '复制到']
+			: [
+					'Subtask',
+					'Parent',
+					'Related',
+					'Duplicate',
+					'Blocking',
+					'Blocked',
+					'Precedes',
+					'Follows',
+					'Copied from',
+					'Copied to',
+				],
+	)
+	let dates = $derived(
+		zh
+			? [
+					'相对时间',
+					'月-日-年',
+					'日-月-年',
+					'年-月-日',
+					'月/日/年',
+					'日/月/年',
+					'年/月/日',
+					'日 月 年',
+					'星期 日 月 年',
+				]
+			: [
+					'Relative',
+					'MM-DD-YYYY',
+					'DD-MM-YYYY',
+					'YYYY-MM-DD',
+					'MM/DD/YYYY',
+					'DD/MM/YYYY',
+					'YYYY/MM/DD',
+					'Day month year',
+					'Weekday day month year',
+				],
+	)
+	let accents = $derived(zh ? ['跟随系统', '浅色', '深色', '星辰'] : ['System', 'Light', 'Dark', 'Starlight'])
+	const life = new AbortController()
+	onMount(() => {
+		const off = nav.guard(
+			(physical) =>
+				!busy &&
+				(!dirty ||
+					(!physical &&
+						window.confirm(zh ? '放弃尚未保存的个人设置？' : 'Discard unsaved personal settings?'))),
+		)
+		return () => {
+			off()
+			life.abort()
+		}
+	})
+	function reset() {
+		draft = structuredClone(base)
+		issue = ''
+		saved = false
+	}
+	async function save() {
+		if (!dirty || busy || problem) return
+		busy = true
+		saved = false
+		issue = ''
+		try {
+			const langChanged = base.language !== draft.language
+			const colorChanged = base.frontend_settings.color_schema !== f.color_schema
+			const result = await store(session, $state.snapshot(patch), life.signal)
+			if (life.signal.aborted) return
+			if (langChanged && result.language !== lang && ['en', 'zh-CN'].includes(result.language ?? ''))
+				language()
+			const color = colorChanged ? currentTheme(f.color_schema) : theme
+			if (colorChanged) appearance(color)
+			base = normalize(result, lang, color)
+			draft = structuredClone(base)
+			saved = true
+		} catch (e) {
+			if (!life.signal.aborted) issue = message(e, zh)
+		} finally {
+			busy = false
+		}
+	}
+	function changeReminder(i: number, value: string) {
+		const n = Number(value)
+		f.quick_add_default_reminders[i] = {
+			relative_period: value && Number.isFinite(n) ? Math.round(n * 60) : NaN,
+		}
+	}
 </script>
+
 <div class="account-general">
-<fieldset disabled={busy}>
- <section>
-  <h3>{zh?'个人资料':'Profile'}</h3>
-  <div class="grid">
-   <label>{zh?'显示名称':'Display name'}<input type="text" autocomplete="name" disabled={!session.user.is_local_user} bind:value={draft.name} placeholder={session.user.username}/></label>
-   <label>{zh?'默认项目':'Default project'}<select bind:value={draft.default_project_id}>
-     <option value={0}>{zh?'未指定':'None'}</option>
-     {#if draft.default_project_id&&!writable.some(p=>p.id===draft.default_project_id)}<option value={draft.default_project_id} disabled>#{draft.default_project_id} · {zh?'不可用':'Unavailable'}</option>{/if}
-     {#each writable as project}<option value={project.id}>{project.title}</option>{/each}
-   </select></label>
-  </div>
-  {#if !session.user.is_local_user}<p>{zh?'显示名称由登录服务管理。':'Your identity provider manages this name.'}</p>{/if}
-  <label class="check"><input type="checkbox" bind:checked={draft.discoverable_by_name}/>{zh?'允许其他用户按姓名查找我':'Let others find me by name'}</label>
-  <label class="check"><input type="checkbox" bind:checked={draft.discoverable_by_email}/>{zh?'允许其他用户按邮箱查找我':'Let others find me by email'}</label>
- </section>
- <section>
-  <h3>{zh?'界面与时间':'Display and time'}</h3>
-  <div class="grid">
-   <label>{zh?'显示语言':'Language'}<select bind:value={draft.language}>
-    {#if !['zh-CN','en'].includes(draft.language)}<option value={draft.language}>{draft.language}</option>{/if}
-    <option value="zh-CN">简体中文</option><option value="en">English</option>
-   </select></label>
-   <label>{zh?'主题':'Theme'}<select bind:value={f.color_schema}>{#each themes as key,i}<option value={key==='stars'?'starlight':key}>{accents[i]}</option>{/each}</select></label>
-   <label>{zh?'时区':'Time zone'}
-    <select bind:value={draft.timezone} disabled={regional.isPending}>
-     {#if !regional.data?.includes(draft.timezone)}<option value={draft.timezone}>{draft.timezone}</option>{/if}
-     {#each regional.data??[] as zone}<option value={zone}>{zone}</option>{/each}
-    </select>
-   </label>
-   <label>{zh?'每周第一天':'Week starts on'}<select bind:value={draft.week_start}>{#each zh?['周日','周一','周二','周三','周四','周五','周六']:['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'] as name,i}<option value={i}>{name}</option>{/each}</select></label>
-  </div>
-  {#if regional.isError}<button class="action" onclick={()=>regional.refetch()}>{zh?'重新读取时区':'Reload time zones'}</button>{/if}
- </section>
- <section>
-  <h3>{zh?'任务与邮件提醒':'Tasks and reminders'}</h3>
-  <div class="grid">
-   <label>{zh?'默认视图':'Default view'}<select bind:value={f.default_view}>{#each views as view,i}<option value={view}>{labels[i]}</option>{/each}</select></label>
-   <label>{zh?'最低优先级':'Minimum priority'}<select bind:value={f.minimum_priority}>{#each zh?['低','中','高','紧急','立即处理']:['Low','Medium','High','Urgent','Do now'] as name,i}<option value={i+1}>{name}</option>{/each}</select></label>
-   <label>{zh?'默认截止时刻':'Default due time'}<input type="time" bind:value={f.default_due_time}/></label>
-   {#if filters.length||f.filter_id_used_on_overview}
-    <label>{zh?'工作台筛选':'Dashboard filter'}<select bind:value={f.filter_id_used_on_overview}><option value={0}>{zh?'不筛选':'None'}</option>
-    {#if f.filter_id_used_on_overview&&!filters.some(p=>p.id===f.filter_id_used_on_overview)}<option value={f.filter_id_used_on_overview} disabled>#{f.filter_id_used_on_overview}</option>{/if}
-    {#each filters as filter}<option value={filter.id}>{filter.title}</option>{/each}</select></label>
-   {/if}
-  </div>
-  <label class="check"><input type="checkbox" bind:checked={draft.email_reminders_enabled}/>{zh?'接收任务提醒邮件':'Email task reminders'}</label>
-  <label class="check"><input type="checkbox" bind:checked={draft.overdue_tasks_reminders_enabled}/>{zh?'每天汇总逾期任务':'Daily overdue summary'}</label>
-  {#if draft.overdue_tasks_reminders_enabled}<label>{zh?'逾期邮件时间':'Summary time'}<input type="time" bind:value={draft.overdue_tasks_reminders_time}/></label>{/if}
-  <p>{zh?'邮件送达取决于服务器发信和提醒任务是否启用。':'Delivery depends on server mail and reminder scheduling.'}</p>
- </section>
- <section>
-  <details>
-   <summary>{zh?'高级显示与快速添加':'Advanced display and quick entry'}</summary>
-   <div class="grid">
-    <label>{zh?'日期格式':'Dates'}<select bind:value={f.date_display}>{#each formats as k,i}<option value={k}>{dates[i]}</option>{/each}</select></label>
-    <label>{zh?'时间格式':'Time'}<select bind:value={f.time_format}><option value="24h">24 h</option><option value="12h">12 h</option></select></label>
-    <label>{zh?'默认计时起点':'Time tracking start'}<input type="time" bind:value={f.time_tracking_default_start}/></label>
-    <label>{zh?'背景亮度 (%)':'Background brightness (%)'}<input type="number" min="0" max="100" step="1" placeholder={zh?'默认':'Default'} bind:value={f.background_brightness}/></label>
-    <label>{zh?'关联任务类型':'Default relation'}<select bind:value={f.default_task_relation_type}>{#each relations as r,i}<option value={r}>{kinds[i]}</option>{/each}</select></label>
-    <label>{zh?'评论排序':'Comment order'}<select bind:value={f.comment_sort_order}><option value="asc">{zh?'最早在前':'Oldest first'}</option><option value="desc">{zh?'最新在前':'Newest first'}</option></select></label>
-   </div>
-   <label class="check"><input type="checkbox" bind:checked={f.show_last_viewed}/>{zh?'显示最近查看':'Show recently viewed'}</label>
-   <label class="check"><input type="checkbox" bind:checked={f.play_sound_when_done}/>{zh?'完成任务时播放提示音':'Play a sound after completion'}</label>
-   <label class="check"><input type="checkbox" bind:checked={f.allow_icon_changes}/>{zh?'允许更新站点图标':'Allow site icon changes'}</label>
-   <label class="check"><input type="checkbox" bind:checked={f.always_show_bucket_task_count}/>{zh?'始终显示看板分组任务数':'Always show board column counts'}</label>
-   <label>{zh?'快速添加语法':'Quick entry syntax'}<select bind:value={f.quick_add_magic_mode}>
-    <option value="disabled">{zh?'关闭':'Off'}</option>
-    <option value="vikunja">Astering · *{zh?'标签':'label'} +{zh?'项目':'project'}</option>
-    <option value="todoist">Todoist · @{zh?'标签':'label'} #{zh?'项目':'project'}</option>
-   </select></label>
-   {#if f.quick_add_magic_mode!=='disabled'}
-    <p>{zh?'默认提醒相对截止时刻的分钟数，提前填负数，延后填正数。':'Reminder minutes relative to due time. Negative means before, positive means after.'}</p>
-    {#each f.quick_add_default_reminders as r,i}
-     <div class="reminder">
-      <input type="number" step="any" aria-label={(zh?'提醒分钟 ':'Reminder minutes ')+(i+1)} value={Number.isFinite(r.relative_period)?r.relative_period/60:''} onchange={e=>changeReminder(i,e.currentTarget.value)}/>
-      <button class="icon-key" aria-label={zh?'移除提醒':'Remove reminder'} onclick={()=>f.quick_add_default_reminders.splice(i,1)}><X size={17}/></button>
-     </div>
-    {/each}
-    <button class="action" onclick={()=>f.quick_add_default_reminders.push({relative_period:-15*60})}><Plus size={16}/>{zh?'添加默认提醒':'Add reminder'}</button>
-   {/if}
-  </details>
- </section>
- {#if links.length}
- <section>{#each links as link}<a href={link.href} target="_blank" rel="noopener noreferrer">{link.text} <ExternalLink size={16}/></a>{/each}</section>
- {/if}
-</fieldset>
-<div class="commit">
- <div aria-live="polite">
-  {#if issue||problem}<span class="issue">{issue||problem}</span>
-  {:else if busy}{zh?'正在保存…':'Saving…'}
-  {:else if dirty}{zh?'更改尚未保存':'Unsaved changes'}
-  {:else if saved}{zh?'更改已保存。':'Changes saved.'}{/if}
- </div>
- <button class="action" disabled={busy||!dirty} onclick={reset}><Undo2 size={16}/>{zh?'撤销':'Reset'}</button>
- <button class="action solid" disabled={busy||!dirty||!!problem} onclick={save}><Save size={16}/>{zh?'保存设置':'Save'}</button>
+	<fieldset disabled={busy}>
+		<section>
+			<h3>{zh ? '个人资料' : 'Profile'}</h3>
+			<div class="grid">
+				<label>
+					{zh ? '显示名称' : 'Display name'}<input
+						type="text"
+						autocomplete="name"
+						disabled={!session.user.is_local_user}
+						bind:value={draft.name}
+						placeholder={session.user.username}
+					/>
+				</label>
+				<label>
+					{zh ? '默认项目' : 'Default project'}<select bind:value={draft.default_project_id}>
+						<option value={0}>{zh ? '未指定' : 'None'}</option>
+						{#if draft.default_project_id && !writable.some((p) => p.id === draft.default_project_id)}<option
+								value={draft.default_project_id}
+								disabled
+							>
+								#{draft.default_project_id} · {zh ? '不可用' : 'Unavailable'}
+							</option>{/if}
+						{#each writable as project}<option value={project.id}>{project.title}</option>{/each}
+					</select>
+				</label>
+			</div>
+			{#if !session.user.is_local_user}<p>
+					{zh ? '显示名称由登录服务管理。' : 'Your identity provider manages this name.'}
+				</p>{/if}
+			<label class="check">
+				<input type="checkbox" bind:checked={draft.discoverable_by_name} />{zh
+					? '允许其他用户按姓名查找我'
+					: 'Let others find me by name'}
+			</label>
+			<label class="check">
+				<input type="checkbox" bind:checked={draft.discoverable_by_email} />{zh
+					? '允许其他用户按邮箱查找我'
+					: 'Let others find me by email'}
+			</label>
+		</section>
+		<section>
+			<h3>{zh ? '界面与时间' : 'Display and time'}</h3>
+			<div class="grid">
+				<label>
+					{zh ? '显示语言' : 'Language'}<select bind:value={draft.language}>
+						{#if !['zh-CN', 'en'].includes(draft.language)}<option value={draft.language}>
+								{draft.language}
+							</option>{/if}
+						<option value="zh-CN">简体中文</option><option value="en">English</option>
+					</select>
+				</label>
+				<label>
+					{zh ? '主题' : 'Theme'}<select bind:value={f.color_schema}>
+						{#each themes as key, i}<option value={key === 'stars' ? 'starlight' : key}>
+								{accents[i]}
+							</option>{/each}
+					</select>
+				</label>
+				<label>
+					{zh ? '时区' : 'Time zone'}
+					<select bind:value={draft.timezone} disabled={regional.isPending}>
+						{#if !regional.data?.includes(draft.timezone)}<option value={draft.timezone}>
+								{draft.timezone}
+							</option>{/if}
+						{#each regional.data ?? [] as zone}<option value={zone}>{zone}</option>{/each}
+					</select>
+				</label>
+				<label>
+					{zh ? '每周第一天' : 'Week starts on'}<select bind:value={draft.week_start}>
+						{#each zh ? ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] : ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as name, i}<option
+								value={i}
+							>
+								{name}
+							</option>{/each}
+					</select>
+				</label>
+			</div>
+			{#if regional.isError}<button class="action" onclick={() => regional.refetch()}>
+					{zh ? '重新读取时区' : 'Reload time zones'}
+				</button>{/if}
+		</section>
+		<section>
+			<h3>{zh ? '任务与邮件提醒' : 'Tasks and reminders'}</h3>
+			<div class="grid">
+				<label>
+					{zh ? '默认视图' : 'Default view'}<select bind:value={f.default_view}>
+						{#each views as view, i}<option value={view}>{labels[i]}</option>{/each}
+					</select>
+				</label>
+				<label>
+					{zh ? '最低优先级' : 'Minimum priority'}<select bind:value={f.minimum_priority}>
+						{#each zh ? ['低', '中', '高', '紧急', '立即处理'] : ['Low', 'Medium', 'High', 'Urgent', 'Do now'] as name, i}<option
+								value={i + 1}
+							>
+								{name}
+							</option>{/each}
+					</select>
+				</label>
+				<label>
+					{zh ? '默认截止时刻' : 'Default due time'}<input type="time" bind:value={f.default_due_time} />
+				</label>
+				{#if filters.length || f.filter_id_used_on_overview}
+					<label>
+						{zh ? '工作台筛选' : 'Dashboard filter'}<select bind:value={f.filter_id_used_on_overview}>
+							<option value={0}>{zh ? '不筛选' : 'None'}</option>
+							{#if f.filter_id_used_on_overview && !filters.some((p) => p.id === f.filter_id_used_on_overview)}<option
+									value={f.filter_id_used_on_overview}
+									disabled
+								>
+									#{f.filter_id_used_on_overview}
+								</option>{/if}
+							{#each filters as filter}<option value={filter.id}>{filter.title}</option>{/each}
+						</select>
+					</label>
+				{/if}
+			</div>
+			<label class="check">
+				<input type="checkbox" bind:checked={draft.email_reminders_enabled} />{zh
+					? '接收任务提醒邮件'
+					: 'Email task reminders'}
+			</label>
+			<label class="check">
+				<input type="checkbox" bind:checked={draft.overdue_tasks_reminders_enabled} />{zh
+					? '每天汇总逾期任务'
+					: 'Daily overdue summary'}
+			</label>
+			{#if draft.overdue_tasks_reminders_enabled}<label>
+					{zh ? '逾期邮件时间' : 'Summary time'}<input
+						type="time"
+						bind:value={draft.overdue_tasks_reminders_time}
+					/>
+				</label>{/if}
+			<p>
+				{zh
+					? '邮件送达取决于服务器发信和提醒任务是否启用。'
+					: 'Delivery depends on server mail and reminder scheduling.'}
+			</p>
+		</section>
+		<section>
+			<details>
+				<summary>{zh ? '高级显示与快速添加' : 'Advanced display and quick entry'}</summary>
+				<div class="grid">
+					<label>
+						{zh ? '日期格式' : 'Dates'}<select bind:value={f.date_display}>
+							{#each formats as k, i}<option value={k}>{dates[i]}</option>{/each}
+						</select>
+					</label>
+					<label>
+						{zh ? '时间格式' : 'Time'}<select bind:value={f.time_format}>
+							<option value="24h">24 h</option><option value="12h">12 h</option>
+						</select>
+					</label>
+					<label>
+						{zh ? '默认计时起点' : 'Time tracking start'}<input
+							type="time"
+							bind:value={f.time_tracking_default_start}
+						/>
+					</label>
+					<label>
+						{zh ? '背景亮度 (%)' : 'Background brightness (%)'}<input
+							type="number"
+							min="0"
+							max="100"
+							step="1"
+							placeholder={zh ? '默认' : 'Default'}
+							bind:value={f.background_brightness}
+						/>
+					</label>
+					<label>
+						{zh ? '关联任务类型' : 'Default relation'}<select bind:value={f.default_task_relation_type}>
+							{#each relations as r, i}<option value={r}>{kinds[i]}</option>{/each}
+						</select>
+					</label>
+					<label>
+						{zh ? '评论排序' : 'Comment order'}<select bind:value={f.comment_sort_order}>
+							<option value="asc">{zh ? '最早在前' : 'Oldest first'}</option><option value="desc">
+								{zh ? '最新在前' : 'Newest first'}
+							</option>
+						</select>
+					</label>
+				</div>
+				<label class="check">
+					<input type="checkbox" bind:checked={f.show_last_viewed} />{zh
+						? '显示最近查看'
+						: 'Show recently viewed'}
+				</label>
+				<label class="check">
+					<input type="checkbox" bind:checked={f.play_sound_when_done} />{zh
+						? '完成任务时播放提示音'
+						: 'Play a sound after completion'}
+				</label>
+				<label class="check">
+					<input type="checkbox" bind:checked={f.allow_icon_changes} />{zh
+						? '允许更新站点图标'
+						: 'Allow site icon changes'}
+				</label>
+				<label class="check">
+					<input type="checkbox" bind:checked={f.always_show_bucket_task_count} />{zh
+						? '始终显示看板分组任务数'
+						: 'Always show board column counts'}
+				</label>
+				<label>
+					{zh ? '快速添加语法' : 'Quick entry syntax'}<select bind:value={f.quick_add_magic_mode}>
+						<option value="disabled">{zh ? '关闭' : 'Off'}</option>
+						<option value="vikunja">Astering · *{zh ? '标签' : 'label'} +{zh ? '项目' : 'project'}</option>
+						<option value="todoist">Todoist · @{zh ? '标签' : 'label'} #{zh ? '项目' : 'project'}</option>
+					</select>
+				</label>
+				{#if f.quick_add_magic_mode !== 'disabled'}
+					<p>
+						{zh
+							? '默认提醒相对截止时刻的分钟数，提前填负数，延后填正数。'
+							: 'Reminder minutes relative to due time. Negative means before, positive means after.'}
+					</p>
+					{#each f.quick_add_default_reminders as r, i}
+						<div class="reminder">
+							<input
+								type="number"
+								step="any"
+								aria-label={(zh ? '提醒分钟 ' : 'Reminder minutes ') + (i + 1)}
+								value={Number.isFinite(r.relative_period) ? r.relative_period / 60 : ''}
+								onchange={(e) => changeReminder(i, e.currentTarget.value)}
+							/>
+							<button
+								class="icon-key"
+								aria-label={zh ? '移除提醒' : 'Remove reminder'}
+								onclick={() => f.quick_add_default_reminders.splice(i, 1)}
+							>
+								<X size={17} />
+							</button>
+						</div>
+					{/each}
+					<button
+						class="action"
+						onclick={() => f.quick_add_default_reminders.push({ relative_period: -15 * 60 })}
+					>
+						<Plus size={16} />{zh ? '添加默认提醒' : 'Add reminder'}
+					</button>
+				{/if}
+			</details>
+		</section>
+		{#if links.length}
+			<section>
+				{#each links as link}<a href={link.href} target="_blank" rel="noopener noreferrer">
+						{link.text}
+						<ExternalLink size={16} />
+					</a>{/each}
+			</section>
+		{/if}
+	</fieldset>
+	<div class="commit">
+		<div aria-live="polite">
+			{#if issue || problem}<span class="issue">{issue || problem}</span>
+			{:else if busy}{zh ? '正在保存…' : 'Saving…'}
+			{:else if dirty}{zh ? '更改尚未保存' : 'Unsaved changes'}
+			{:else if saved}{zh ? '更改已保存。' : 'Changes saved.'}{/if}
+		</div>
+		<button class="action" disabled={busy || !dirty} onclick={reset}>
+			<Undo2 size={16} />{zh ? '撤销' : 'Reset'}
+		</button>
+		<button class="action solid" disabled={busy || !dirty || !!problem} onclick={save}>
+			<Save size={16} />{zh ? '保存设置' : 'Save'}
+		</button>
+	</div>
 </div>
-</div>
+
 <style>
- .reminder{display:flex;align-items:center;margin-bottom:8px;gap:8px}
- .commit{display:flex;gap:6px;align-items:center;justify-content:flex-end;position:sticky;bottom:0;background:var(--surface);border-top:1px solid var(--ink);padding:10px;flex-wrap:wrap}
- .commit div{flex:1 1 4rem;font-size:.81rem;line-height:1.55}
+	.reminder {
+		display: flex;
+		align-items: center;
+		margin-bottom: 8px;
+		gap: 8px;
+	}
+	.commit {
+		display: flex;
+		gap: 6px;
+		align-items: center;
+		justify-content: flex-end;
+		position: sticky;
+		bottom: 0;
+		background: var(--surface);
+		border-top: 1px solid var(--ink);
+		padding: 10px;
+		flex-wrap: wrap;
+	}
+	.commit div {
+		flex: 1 1 4rem;
+		font-size: 0.81rem;
+		line-height: 1.55;
+	}
 </style>

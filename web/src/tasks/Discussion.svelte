@@ -24,7 +24,8 @@
 	let page = $state(1),
 		query = $state(''),
 		term = $state(''),
-		desc = $state(true)
+		desc = $derived(board.account.newest),
+		sorting = $state(false)
 	let editing = $state.raw<TaskComment>(),
 		text = $state(''),
 		confirming = $state(0),
@@ -69,6 +70,30 @@
 				window.confirm(zh ? '离开将放弃还没发出的评论，确定离开吗？' : 'Discard your unsent comment?'),
 		)
 	})
+	async function sort() {
+		if (busy || formatting || sorting) return
+		desc = !desc
+		page = 1
+		if (session.guest) return
+		issue = ''
+		sorting = true
+		try {
+			const { store } = await import('../settings/service')
+			if (!life.signal.aborted)
+				await store(
+					session,
+					{ frontend_settings: { comment_sort_order: desc ? 'desc' : 'asc' } },
+					life.signal,
+				)
+		} catch {
+			if (!life.signal.aborted)
+				issue = zh
+					? '排序已切换，未能确认偏好保存。'
+					: 'Order changed but saving this preference was not confirmed.'
+		} finally {
+			sorting = false
+		}
+	}
 	function clear() {
 		text = ''
 		editing = undefined
@@ -148,8 +173,7 @@
 				})
 				if (!data.id) throw Error('Missing receipt')
 				query = term = ''
-				desc = true
-				page = 1
+				page = desc ? 1 : Math.max(1, Math.ceil(((comments.data?.total ?? 0) + 1) / 12))
 			}
 			clear()
 			notice = editingId ? (zh ? '评论已更新' : 'Comment updated') : zh ? '评论已发布' : 'Comment posted'
@@ -248,14 +272,7 @@
 	<div class="head">
 		<h4><MessageSquareText size={17} />{zh ? '讨论' : 'Discussion'} {comments.data?.total ?? ''}</h4>
 		<div class="actions">
-			<button
-				class="ba-control"
-				disabled={busy || formatting}
-				onclick={() => {
-					desc = !desc
-					page = 1
-				}}
-			>
+			<button class="ba-control" disabled={busy || formatting || sorting} onclick={sort}>
 				<ArrowDownUp size={14} />{desc
 					? zh
 						? '最新优先'

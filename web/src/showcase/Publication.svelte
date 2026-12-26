@@ -165,7 +165,7 @@
 		font: 810 clamp(2rem, 5.25cqi, 4.4rem)/1.13 var(--display);
 		letter-spacing: -0.04em;
 		margin: 20px 0 12px;
-		text-wrap: pretty;
+		text-wrap: balance;
 	}
 	p {
 		margin: 0;

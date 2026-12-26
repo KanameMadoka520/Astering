@@ -67,21 +67,6 @@ export function dueTime(task: Task) {
 	return Number.isFinite(epoch) ? epoch : Infinity
 }
 
-export function dueFormat(lang: Lang, zone?: string) {
-	const options: Intl.DateTimeFormatOptions = {
-		month: 'short',
-		day: 'numeric',
-		hour: '2-digit',
-		minute: '2-digit',
-		hourCycle: 'h23',
-	}
-	try {
-		return new Intl.DateTimeFormat(lang, { ...options, timeZone: zone })
-	} catch {
-		return new Intl.DateTimeFormat(lang, options)
-	}
-}
-
 export function safeColor(value?: string) {
 	return value && /^[A-Fa-f0-9]{6}$/.test(value) ? '#' + value : undefined
 }

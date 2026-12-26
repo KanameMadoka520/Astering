@@ -314,7 +314,11 @@
 						{/if}
 						{#if !row.context}
 							<div class="meta">
-								{#if task.priority}<span><Flag size={14} /> {t('priority')} {task.priority}</span>{/if}
+								{#if (task.priority ?? 0) >= board.account.minimum && !completed(task)}<span>
+										<Flag size={14} />
+										{t('priority')}
+										{task.priority}
+									</span>{/if}
 								{#if progress}<span><GitBranch size={13} /> {progress.done} / {progress.total}</span>{/if}
 								{#if task.percent_done}<span>
 										<progress max="1" value={task.percent_done} aria-label={t('progress')}></progress>

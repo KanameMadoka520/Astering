@@ -11,7 +11,7 @@ mkdirSync(out, { recursive: true })
 const browser = await chromium.launch()
 const secret = randomBytes(20).toString('hex')
 const who = 'studio' + randomBytes(5).toString('hex')
-let token
+let token, storageState
 async function api(url, body, anonymous = false, status) {
 	const res = await fetch(base + '/api/v2' + url, {
 		method: body ? 'POST' : 'GET',
@@ -40,6 +40,7 @@ const png = Buffer.from(
 const btn = (loc, name) => loc.getByRole('button', { name, exact: true })
 async function run(w, h, project) {
 	const ctx = await browser.newContext({
+		storageState,
 		locale: 'zh-CN',
 		timezoneId: 'America/New_York',
 		viewport: { width: w, height: h },
@@ -113,10 +114,12 @@ async function run(w, h, project) {
 	try {
 		page.on('pageerror', (e) => failures.push(e.name))
 		await page.goto(app)
-		await page.locator('input[autocomplete=username]').fill(who)
-		await page.locator('#password').fill(secret)
-		await page.locator('button[type=submit]').click()
-		await page.locator('input[autocomplete=username]').waitFor({ state: 'hidden' })
+		if (!storageState) {
+			await page.locator('input[autocomplete=username]').fill(who)
+			await page.locator('#password').fill(secret)
+			await page.locator('button[type=submit]').click()
+			await page.locator('input[autocomplete=username]').waitFor({ state: 'hidden' })
+		}
 		if (page.url() !== app) await page.goto(app)
 		await expect(ui).toBeVisible()
 		await field('页面网址').fill('x')
@@ -131,7 +134,7 @@ async function run(w, h, project) {
 			await button('添加').click()
 		}
 		await field('公开别名').fill('雪线观测站')
-		await ui.getByRole('combobox', {name:'可见范围'}).selectOption('busy')
+		await ui.getByRole('combobox', { name: '可见范围' }).selectOption('busy')
 		await capture('projects')
 		await button('保存草稿').click()
 		await expect(ui).toContainText('草稿已保存')
@@ -219,6 +222,7 @@ async function run(w, h, project) {
 		await other.reload()
 		await expect(pub).toContainText('页面未公开')
 		await capture('withdrawn', other)
+		storageState = await ctx.storageState()
 	} catch (e) {
 		await page.screenshot({ path: out + '/public-' + w + '-error.png' })
 		if (other) await other.screenshot({ path: out + '/public-' + w + '-visitor-error.png' })

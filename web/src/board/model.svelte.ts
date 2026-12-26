@@ -1,10 +1,12 @@
 import { tick } from 'svelte'
+import { defaultsFor, taskDates } from '../settings/preferred'
+import { doneClick } from '../settings/feedback'
 import { SvelteMap, SvelteSet } from 'svelte/reactivity'
 import {
 	blockedMove,
 	canUpdate,
 	defaults,
-	dueFormat,
+	completed,
 	filterCards,
 	hasFilters,
 	isFull,
@@ -71,7 +73,8 @@ export class BoardModel {
 	}
 
 	t = $derived(translator(this.props.lang))
-	date = $derived(dueFormat(this.props.lang, this.props.timezone))
+	account = $derived(defaultsFor(this.props.session?.user.settings))
+	date = $derived(taskDates(this.props.lang, this.props.timezone, this.props.session?.user.settings))
 	mask = $derived(this.props.privateMode ?? this.localMask)
 	write = $derived(!this.mask && writable(this.props))
 	manual = $derived(this.write && this.props.view.bucket_configuration_mode === 'manual')
@@ -229,10 +232,21 @@ export class BoardModel {
 	async toggle(task: Card) {
 		if (!this.editable(task)) return
 		const key = 'task:' + task.id
-		if (task.routine?.enabled) {
-			const checkin = this.props.oncheckin
-			if (checkin && !task.routine.paused) await this.run(key, () => checkin(task), 'saved')
-		} else await this.run(key, () => this.props.onupdate(task, { done: !task.done }), 'saved')
+		const wasOpen = !completed(task)
+		const ok = task.routine?.enabled
+			? this.props.oncheckin &&
+				!task.routine.paused &&
+				(await this.run(key, () => this.props.oncheckin!(task), 'saved'))
+			: await this.run(key, () => this.props.onupdate(task, { done: !task.done }), 'saved')
+		if (
+			ok &&
+			wasOpen &&
+			!this.closed &&
+			this.props.session &&
+			!this.props.session.guest &&
+			this.account.sound
+		)
+			doneClick()
 	}
 
 	async move(task: Card, from: number, lane: Lane, before?: number) {

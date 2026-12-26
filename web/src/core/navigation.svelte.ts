@@ -1,10 +1,11 @@
-import type { Project } from '@sdk/types.gen'
+import { defaultView } from '../settings/preferred'
+import type { Project, UserGeneralSettings } from '@sdk/types.gen'
 
 export function boardView(p?: Project) {
 	return p?.views?.find((view) => view.view_kind === 'kanban')
 }
-export function projectURL(p: Project) {
-	const view = boardView(p) ?? p.views?.[0]
+export function projectURL(p: Project, settings?: UserGeneralSettings) {
+	const view = defaultView(p, settings)
 	return '/projects/' + p.id + (view?.id ? '/' + view.id : '')
 }
 export function route(url: URL) {

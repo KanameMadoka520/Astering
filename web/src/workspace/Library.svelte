@@ -9,6 +9,7 @@
 		ChevronRight,
 		ChevronDown,
 	} from '@lucide/svelte'
+	import { recentProjects } from '../settings/preferred'
 	import { projectURL, type Navigation } from '../core/navigation.svelte'
 	import type { Lang, Project } from '../board/types'
 	import { createQuery } from '@tanstack/svelte-query'
@@ -37,15 +38,19 @@
 				[p.identifier, p.title].join(' ').toLowerCase().includes(text.trim().toLowerCase()),
 		),
 	)
+	let latest = $derived(compact && !session.guest ? recentProjects(session.user, projects) : [])
+	let recent = $state(false)
 	let rows = $derived(
 		compact
-			? [...projects]
-					.sort(
-						(a, b) =>
-							Number(!!b.is_favorite) - Number(!!a.is_favorite) ||
-							(b.updated ?? '').localeCompare(a.updated ?? ''),
-					)
-					.slice(0, 6)
+			? recent && latest.length
+				? latest
+				: [...projects]
+						.sort(
+							(a, b) =>
+								Number(!!b.is_favorite) - Number(!!a.is_favorite) ||
+								(b.updated ?? '').localeCompare(a.updated ?? ''),
+						)
+						.slice(0, 6)
 			: shown,
 	)
 	const tasks = createQuery(() => ({
@@ -71,7 +76,12 @@
 <section class={{ compact }}>
 	{#if compact}
 		<header>
-			<h2>{zh ? '项目索引' : 'Project index'}</h2>
+			<h2>{recent && latest.length ? (zh ? '最近查看' : 'Recent') : zh ? '项目索引' : 'Project index'}</h2>
+			{#if latest.length}
+				<button class="action" onclick={() => (recent = !recent)}>
+					{recent ? (zh ? '项目索引' : 'Index') : zh ? '最近查看' : 'Recent'}
+				</button>
+			{/if}
 			<a class="action" href="/projects" onclick={(e) => link(e, '/projects')}>
 				{zh ? '全部' : 'All'} <span class="digits">{projects.length}</span>
 				<ArrowUpRight size={16} />
@@ -134,7 +144,11 @@
 			>
 				{#if open}<ChevronDown size={17} />{:else}<ChevronRight size={17} />{/if}
 			</button>
-			<a class="record" href={projectURL(p)} onclick={(e) => link(e, projectURL(p))}>
+			<a
+				class="record"
+				href={projectURL(p, session.user.settings)}
+				onclick={(e) => link(e, projectURL(p, session.user.settings))}
+			>
 				<span class="digits">{p.identifier || '#' + p.id}</span>
 				<strong>
 					{p.title}{#if p.is_favorite}
@@ -172,7 +186,7 @@
 				{:else if tasks.data}
 					<p>{zh ? '未完成' : 'Open'} · {tasks.data.total}</p>
 					{#each tasks.data.items ?? [] as task (task.id)}
-						{const target = $derived(projectURL(p) + '?task=' + task.id)}
+						{const target = $derived(projectURL(p, session.user.settings) + '?task=' + task.id)}
 						<a href={target} onclick={(e) => link(e, target)}>{task.title} <ArrowUpRight size={14} /></a>
 					{/each}
 				{:else}<p>{zh ? '正在读取任务…' : 'Loading tasks…'}</p>{/if}
@@ -199,7 +213,7 @@
 		current={editing === 'create' ? undefined : editing}
 		close={(p) => {
 			editing = undefined
-			if (p) nav.go(projectURL(p))
+			if (p) nav.go(projectURL(p, session.user.settings))
 		}}
 	/>
 {/if}

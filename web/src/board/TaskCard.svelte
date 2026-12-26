@@ -255,7 +255,7 @@
 				{:else}
 					<span class="code">{identifier}</span>
 				{/if}
-				{#if priority > 0}
+				{#if priority >= board.account.minimum && !done}
 					<span class={{ urgent: priority >= 3 }} title={t('priority') + ' ' + priority}>
 						<Flag size={12} fill={priority >= 3 ? 'currentColor' : 'none'} />{priority}
 					</span>

@@ -29,7 +29,8 @@
 	import type { Lang } from '../board/types'
 	import type { Session } from '../core/session'
 	import { projectIndex, taskQuery } from '../core/projects'
-	import { boardView, projectURL, type Navigation } from '../core/navigation.svelte'
+	import { defaultView, rememberProject } from '../settings/preferred'
+	import { projectURL, type Navigation } from '../core/navigation.svelte'
 	import { readPreference, writePreference, type Theme } from './prefs'
 	import { countDeviceDrafts, clearDeviceDrafts } from '../compass/storage'
 	import Issue from './Issue.svelte'
@@ -64,7 +65,7 @@
 	let view = $derived(
 		route.view
 			? project?.views?.find((v) => v.id === route.view)
-			: (boardView(project) ?? project?.views?.[0]),
+			: defaultView(project, session.user.settings),
 	)
 	let zh = $derived(lang === 'zh-CN')
 	let online = $state(navigator.onLine),
@@ -112,11 +113,12 @@
 	$effect(() => {
 		if (route.name === 'task' && direct.data && projects.data) {
 			const p = records.find((p) => p.id === direct.data?.project_id)
-			if (p) nav.go(projectURL(p) + '?task=' + route.task, true)
+			if (p) nav.go(projectURL(p, session.user.settings) + '?task=' + route.task, true)
 		}
 	})
 	$effect(() => {
 		if (route.name !== 'project') masked = false
+		else if (project && view && !masked && !session.guest) rememberProject(session.user, project)
 		document.title = masked
 			? 'Astering'
 			: (project?.title ||
@@ -285,8 +287,8 @@
 			{#each active as p (p.id)}
 				<a
 					aria-current={project?.id === p.id ? 'page' : undefined}
-					href={projectURL(p)}
-					onclick={(e) => go(e, projectURL(p))}
+					href={projectURL(p, session.user.settings)}
+					onclick={(e) => go(e, projectURL(p, session.user.settings))}
 				>
 					<span class="code">{p.identifier || '#' + p.id}</span>{p.title}
 				</a>

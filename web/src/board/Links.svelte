@@ -22,7 +22,7 @@
 	} satisfies Record<Relation, [string, string]>
 	const types = Object.keys(labels) as Relation[]
 	let edit = $derived(board.editable(task) && !!board.props.relate)
-	let kind = $state<Relation>('subtask')
+	let kind = $derived<Relation>(board.account.relation)
 	let open = $state(false),
 		text = $state(''),
 		busy = $state(false),

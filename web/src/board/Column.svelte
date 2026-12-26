@@ -226,10 +226,12 @@
 		</button>
 		<h2 tabindex="-1">{name}</h2>
 		{#if !board.mask}
-			<span class="count" title={t('total')}>
-				{#if board.filtered || board.focused}{column.cards.length}/{/if}{column.total}
-				{#if lane.limit}<span>/{lane.limit}</span>{/if}
-			</span>
+			{#if board.account.counts || lane.limit || board.filtered || board.focused}
+				<span class="count" title={t('total')}>
+					{#if board.filtered || board.focused}{column.cards.length}/{/if}{column.total}
+					{#if lane.limit}<span>/{lane.limit}</span>{/if}
+				</span>
+			{/if}
 			{#if board.addable(lane)}
 				<button
 					class={['ba-control', 'icon', { draft: Boolean(draft) }]}
