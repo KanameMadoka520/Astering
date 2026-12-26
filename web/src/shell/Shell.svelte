@@ -48,6 +48,7 @@
 	import ProjectMenu from './ProjectMenu.svelte'
 	import Place from '../backdrops/Place.svelte'
 	import Control from '../speech/Control.svelte'
+	import Companion from '../conversations/Companion.svelte'
 	import Dashboard from '../workspace/Dashboard.svelte'
 	import Library from '../workspace/Library.svelte'
 	let {
@@ -717,6 +718,9 @@
 		{/if}
 	</main>
 </div>
+{#if !session.guest && !masked}
+	{#key session}<Companion {session} {lang} {nav} />{/key}
+{/if}
 <dialog bind:this={menu} class="side" aria-label={zh ? '导航' : 'Navigation'}>
 	<div class="cap">
 		<Brand /><button class="icon-key" onclick={() => menu?.close()} aria-label={labels.close}>

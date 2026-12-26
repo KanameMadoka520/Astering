@@ -20,10 +20,12 @@
 	} from '@lucide/svelte'
 	import { onDestroy, onMount, tick, untrack } from 'svelte'
 	import type { Navigation } from '../core/navigation.svelte'
-	import type { AssistantOptions, AssistantProfile, Conversation, ReviewInputWritable } from '@sdk/types.gen'
+	import type { AssistantOptions, Conversation, ReviewInputWritable } from '@sdk/types.gen'
 	import { Failure, type Session } from '../core/session'
 	import { models, profiles, unsupported } from './live'
-	import { issue, refreshDraft, settings, watchRun } from './api'
+	import { issue, refreshDraft, settings, observe } from './api'
+	import { pageHints } from './companion'
+	import { composition } from './composition.svelte'
 	let {
 		nav,
 		initialDraft,
@@ -51,23 +53,18 @@
 	let id = $derived(chat.id!)
 	let list = $derived(models(services.data))
 	let choices = $derived(profiles(services.data, zh))
-	let preset = $state(''),
-		connection = $state('')
+	const draft = untrack(() => composition(session, id, initialDraft))
 	let manager = $state(false)
-	let applied = $state.raw<AssistantProfile>()
 	let profile = $derived(
-		applied ??
-			choices.find((x) => x.id === (preset || services.data?.preferences?.default_profile || 'ask')) ??
+		draft.applied ??
+			choices.find((x) => x.id === (draft.preset || services.data?.preferences?.default_profile || 'ask')) ??
 			choices[0],
 	)
 	let options = $derived(profile.options ?? {})
-	let nextGroup = $state<boolean>()
-	let remotes = $state<string[]>([])
-	let group = $derived(nextGroup ?? options.enable_subagents ?? false)
-	let nextSearch = $state<AssistantOptions['search_mode']>()
-	let policy = $derived(nextSearch ?? options.search_mode ?? 'auto')
+	let group = $derived(draft.nextGroup ?? options.enable_subagents ?? false)
+	let policy = $derived(draft.nextSearch ?? options.search_mode ?? 'auto')
 	let model = $derived(
-		list.find((m) => m.id === (connection || options.connection_id || services.data?.assistant)),
+		list.find((m) => m.id === (draft.connection || options.connection_id || services.data?.assistant)),
 	)
 	let last = $derived(chat.turns?.at(-1))
 	let running = $derived(last?.status === 'running' ? last.id : undefined)
@@ -91,9 +88,8 @@
 	let unsupportedProfile = $derived(
 		!running && unsupported({ ...options, search_mode: policy }, !!model?.search),
 	)
-	let text = $state(untrack(() => initialDraft ?? '')),
-		failure = $state(''),
-		pending = $state(false),
+	let failure = $state(''),
+		pending = $derived(draft.pending),
 		lost = $state(false)
 	let dialog = $state<HTMLDialogElement>(),
 		review = $state<HTMLDialogElement>(),
@@ -102,16 +98,14 @@
 	let lock = $derived(pending || busy)
 	let allow = $derived(
 		!lock &&
-			text.trim().length > 0 &&
+			draft.text.trim().length > 0 &&
 			(!!running || (!!model && !full && !unsupportedProfile && !incompatible)),
 	)
 	let alive = true
-	let lastAttempt: { request: string; token: string } | undefined
+
 	onMount(() => {
-		if (initialDraft) {
-			fit()
-			consumed()
-		}
+		if (draft.text) fit()
+		if (initialDraft) consumed()
 	})
 	onDestroy(() => {
 		alive = false
@@ -150,9 +144,9 @@
 			: 'No confirmation. Check the conversation before retrying the same message.'
 	}
 	function dictate(words: string) {
-		const next = text && !/\s$/.test(text) ? text + ' ' + words : text + words
+		const next = draft.text && !/\s$/.test(draft.text) ? draft.text + ' ' + words : draft.text + words
 		if (lock || next.length > (running ? 64000 : 12000)) return false
-		text = next
+		draft.text = next
 		void tick().then(fit)
 		return true
 	}
@@ -164,19 +158,22 @@
 	async function perform(command: Parameters<typeof issue>[2]) {
 		if (lock) return
 		const active = id
-		pending = true
+		draft.pending = true
 		failure = ''
 		try {
 			await issue(session, active, command)
-			if (!alive || session.signal.aborted) return
+			if (session.signal.aborted) return
+			if ('steer' in command || 'send' in command) {
+				draft.text = ''
+				draft.attempt = undefined
+			}
+			if ('send' in command) {
+				draft.nextSearch = undefined
+				draft.nextGroup = undefined
+			}
+			if (!alive) return
 			review?.close()
 			if ('steer' in command || 'send' in command) {
-				if ('send' in command) {
-					nextSearch = undefined
-					nextGroup = undefined
-				}
-				lastAttempt = undefined
-				text = ''
 				if (box) box.style.height = 'auto'
 			}
 		} catch (e) {
@@ -185,26 +182,27 @@
 			if (e instanceof Failure && [400, 403].includes(e.status)) void services.refetch()
 			void refreshDraft(session, active)
 		} finally {
-			pending = false
+			draft.pending = false
 		}
 	}
 	function submit() {
 		if (!allow) return
-		const message = text.trim()
+		const message = draft.text.trim()
 		const body = running
 			? { turn_id: running, message }
 			: {
 					...options,
+					...pageHints(nav, options.project_id, options.tool_modules),
 					search_mode: policy,
 					enable_subagents: group,
-					mcp_server_ids: [...remotes],
+					mcp_server_ids: [...draft.remotes],
 					message,
 					connection_id: model!.id,
 					attachment_ids: (chat.draft_attachments ?? []).map((a) => a.id!),
 				}
 		const request = JSON.stringify(body)
-		if (lastAttempt?.request !== request) lastAttempt = { request, token: crypto.randomUUID() }
-		const payload = { ...body, request_id: lastAttempt.token }
+		if (draft.attempt?.request !== request) draft.attempt = { request, token: crypto.randomUUID() }
+		const payload = { ...body, request_id: draft.attempt.token }
 		void perform(running ? { steer: payload } : { send: payload })
 	}
 	function decide(decision: ReviewInputWritable['decision']) {
@@ -237,30 +235,8 @@
 			account = session
 		lost = false
 		if (!turn) return
-		const controller = new AbortController(),
-			signal = controller.signal
-		let clock: number,
-			attempts = 0
-		async function listen() {
-			if (signal.aborted || account.signal.aborted) return
-			try {
-				await watchRun(account, key, turn!, signal)
-				attempts = 0
-				lost = false
-			} catch {
-				if (signal.aborted || account.signal.aborted) return
-				lost = true
-				attempts++
-				void refreshDraft(account, key)
-			}
-			if (!signal.aborted && !account.signal.aborted)
-				clock = window.setTimeout(listen, Math.min(15000, 600 * 2 ** Math.min(attempts, 5)))
-		}
-		untrack(() => void listen())
-		return () => {
-			controller.abort()
-			clearTimeout(clock)
-		}
+		const compact = !!chat.compacting
+		return untrack(() => observe(account, key, turn, compact, (value) => (lost = value)))
 	})
 	$effect(() => {
 		if (!operation) review?.close()
@@ -352,11 +328,11 @@
 		</p>
 	{/if}
 	<div class="ar-composer">
-		{#if running || list.length || text}
+		{#if running || list.length || draft.text}
 			<textarea
 				rows="1"
 				bind:this={box}
-				bind:value={text}
+				bind:value={draft.text}
 				maxlength={running ? 64000 : 12000}
 				readonly={pending}
 				oninput={fit}
@@ -410,7 +386,7 @@
 						aria-label={zh ? '选择模板和模型' : 'Choose profile and model'}
 					>
 						<strong>{profile.name}</strong><span>
-							{remotes.length ? 'MCP × ' + remotes.length + ' · ' : ''}{policy === 'required'
+							{draft.remotes.length ? 'MCP × ' + draft.remotes.length + ' · ' : ''}{policy === 'required'
 								? zh
 									? '联网 · '
 									: 'Web · '
@@ -468,11 +444,11 @@
 		<select
 			value={profile.id}
 			onchange={(e) => {
-				preset = e.currentTarget.value
-				applied = undefined
-				nextGroup = undefined
-				nextSearch = undefined
-				connection = ''
+				draft.preset = e.currentTarget.value
+				draft.applied = undefined
+				draft.nextGroup = undefined
+				draft.nextSearch = undefined
+				draft.connection = ''
 			}}
 		>
 			{#each choices as item (item.id)}<option value={item.id}>{item.name}</option>{/each}
@@ -514,7 +490,7 @@
 	{/if}
 	<label>
 		{zh ? '模型连接' : 'Model'}
-		<select value={model?.id ?? ''} onchange={(e) => (connection = e.currentTarget.value)}>
+		<select value={model?.id ?? ''} onchange={(e) => (draft.connection = e.currentTarget.value)}>
 			<option disabled value="">{zh ? '请选择模型' : 'Choose a model'}</option>
 			{#each list as item (item.id)}
 				<option value={item.id}>
@@ -539,8 +515,8 @@
 	<McpPicker
 		{session}
 		{zh}
-		selected={remotes}
-		change={(ids) => (remotes = ids)}
+		selected={draft.remotes}
+		change={(ids) => (draft.remotes = ids)}
 		settings={() => {
 			dialog?.close()
 			nav.go('/user/settings/ai?tab=mcp')
@@ -551,7 +527,7 @@
 			type="checkbox"
 			data-delegate
 			checked={group}
-			onchange={(e) => (nextGroup = e.currentTarget.checked)}
+			onchange={(e) => (draft.nextGroup = e.currentTarget.checked)}
 		/>
 		{zh ? '本轮允许并行子代理（实验）' : 'Allow subagents this turn (experimental)'}
 	</label>
@@ -566,7 +542,7 @@
 			<select
 				data-search-mode
 				value={policy}
-				onchange={(e) => (nextSearch = e.currentTarget.value as AssistantOptions['search_mode'])}
+				onchange={(e) => (draft.nextSearch = e.currentTarget.value as AssistantOptions['search_mode'])}
 			>
 				<option value="off">{zh ? '关闭' : 'Off'}</option>
 				<option value="auto">{zh ? '由模型按需搜索' : 'Let the model decide'}</option>
@@ -680,14 +656,14 @@
 			{nav}
 			active={{
 				...profile,
-				options: { ...options, connection_id: connection || options.connection_id || '' },
+				options: { ...options, connection_id: draft.connection || options.connection_id || '' },
 			}}
 			onapply={(item) => {
-				applied = item
-				nextGroup = undefined
-				nextSearch = undefined
-				preset = item.id!
-				connection = ''
+				draft.applied = item
+				draft.nextGroup = undefined
+				draft.nextSearch = undefined
+				draft.preset = item.id!
+				draft.connection = ''
 			}}
 			onclose={() => (manager = false)}
 		/>

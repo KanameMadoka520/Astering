@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { dockJourney } from './companion-journey.mjs'
 import { dictate, navigate, voiceFixture } from '../speech/journey.mjs'
 import { mkdirSync } from 'node:fs'
 import { build, preview } from 'vite'
@@ -93,7 +94,12 @@ async function check(width, lang = 'zh-CN') {
 	})
 	p.on('response', (res) => {
 		if (res.status() >= 400 && !res.url().includes('token/refresh'))
-			console.log('status', res.status(), new URL(res.url()).pathname.slice(0, 40))
+			console.log(
+				'status',
+				res.status(),
+				res.request().method(),
+				new URL(res.url()).pathname.replace(/[0-9a-f]{8}[0-9a-f-]{28}/g, '{uuid}').slice(0, 70),
+			)
 	})
 	if (width === 430) await p.addInitScript(() => localStorage.setItem('astering.ui.theme', 'dark'))
 	try {
@@ -102,8 +108,9 @@ async function check(width, lang = 'zh-CN') {
 		await p.locator('#password').fill(password)
 		await p.locator('button[type=submit]').click()
 		await p.locator('.ar-viewport article[data-index="999"]').waitFor()
-		if (process.env.ASTERING_VOICE_ONLY === '1') {
+		if (process.env.ASTERING_VOICE_ONLY === '1' || process.env.ASTERING_DOCK_ONLY === '1') {
 			await navigate(p, voice, base, shot, name, false)
+			if (simulator && process.env.ASTERING_DOCK_ONLY === '1') await dockJourney(p, shot, name, mobile, base)
 			return
 		}
 		const last = p.locator('[data-index="999"]')
@@ -211,6 +218,7 @@ async function check(width, lang = 'zh-CN') {
 			if (ENGINE === 'chromium') await dictate(p, voice, shot, name)
 			await configure(p, name)
 			await navigate(p, voice, base, shot, name, ENGINE === 'chromium')
+			await dockJourney(p, shot, name, mobile, base)
 		}
 	} catch (error) {
 		await p.screenshot({ path: out + '/' + name + '-failed.png' }).catch(() => {})

@@ -1,0 +1,59 @@
+import type { AssistantOptions, AssistantProfile } from '@sdk/types.gen'
+import type { Session } from '../core/session'
+
+// Drafts are scoped to one live session. They are never written to browser
+// storage. An idempotency key belongs to the exact input, including its scope.
+class Composition {
+	text = $state('')
+	attempt?: { request: string; token: string }
+	pending = $state(false)
+	// Keep the same model, profile and approval scope when the editor moves
+	// between the popover and the page. These are never restored after login.
+	preset = $state('')
+	connection = $state('')
+	applied = $state.raw<AssistantProfile>()
+	nextGroup = $state<boolean>()
+	remotes = $state<string[]>([])
+	nextSearch = $state<AssistantOptions['search_mode']>()
+	get empty() {
+		return (
+			!this.text &&
+			!this.pending &&
+			!this.preset &&
+			!this.connection &&
+			!this.applied &&
+			!this.remotes.length &&
+			this.nextGroup === undefined &&
+			this.nextSearch === undefined
+		)
+	}
+	constructor(initial: string) {
+		this.text = initial
+	}
+}
+const buffers = new WeakMap<Session, Map<string, Composition>>()
+export function composition(session: Session, id: string, initial = '') {
+	let drafts = buffers.get(session)
+	if (!drafts) {
+		drafts = new Map()
+		buffers.set(session, drafts)
+		session.signal.addEventListener(
+			'abort',
+			() => {
+				buffers.delete(session)
+				drafts?.clear()
+			},
+			{ once: true },
+		)
+	}
+	const active = drafts.get(id)
+	if (active) return active
+	// Empty editors carry no information. Drop them on navigation.
+	for (const [key, value] of drafts) if (value.empty) drafts.delete(key)
+	const created = new Composition(initial)
+	drafts.set(id, created)
+	return created
+}
+export function clearComposition(session: Session, id: string) {
+	buffers.get(session)?.delete(id)
+}

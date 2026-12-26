@@ -1,4 +1,4 @@
-import { shareWorkspace } from './workspaceChanges'
+import { shareWorkspace, workspaceChannel } from './workspaceChanges'
 import { bindDevice, type NoteCommand } from '../native/bridge'
 import { fromStore, writable } from 'svelte/store'
 import { createClient } from '@sdk/client'
@@ -212,6 +212,14 @@ export class Session {
 	private readonly changes = fromStore(writable(0))
 	private subscribe?: () => void
 	private announce?: ReturnType<typeof shareWorkspace>
+	// The storage namespace must not reveal a usable broadcast channel.
+	async conversationScope() {
+		this.check()
+		if (this.guest || !globalThis.crypto?.subtle) return
+		const key = await workspaceChannel('conversation/' + this.key)
+		this.check()
+		return key.slice('astering.workspace.'.length)
+	}
 	// Indirect changes (for example an agent run) do not have a task URL.
 	workspaceChanged() {
 		if (!this.signal.aborted) this.announce?.()

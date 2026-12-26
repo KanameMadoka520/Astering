@@ -404,3 +404,11 @@ cargo clippy --locked -p astering-conversations -p astering-agent-runtime --all-
 - 语音流只对已定稿结果执行操作。分句顺序取自首次出现位置，忽略迟到的草稿和重复定稿，相互矛盾的定稿中止本轮。接收结束时再次核验会话与共享权限。录音时不因共享目录刷新切换提供商。连续听写可直接向未发送的草稿分句追加，保留用户手工修改。语音、原生前端用例共 509 项通过，结果见 `conversations-speech-tests-2.log`。Chromium 合成麦克风覆盖桌面与 320 像素视口、离线和公告共存，见 `conversations-browser-chromium-speech-review2.log`。尚未用真实设备、麦克风或线上供应商测量速度和准确率。
 - 发送时只在当前账户的当前会话内解析授权附件。当前轮优先，再由近及远补充历史，保留每条消息内的附件顺序。相同文件只送一次。使用网盘所有者、大小与内容指纹核对文件，模型只能看到文件名、类型、大小及工具可用的附件 ID。图片允许读取像素，GIF 只传第一帧 PNG。UTF-8 文本按 64,000 字节边界截取，二进制文档只附元数据。读入和图像编码总量各限制 64 MiB，预览及元数据合计 1 MiB。历史附件放不下时保留查询线索，当前附件失败直接报告。
 - 附件正文和图像字节在运行时内存中临时装配，不直接写入工具回执、持久消息或检查点。审批恢复时按原始轮次和附件 ID 重新获取。模型对内容的引用仍可能出现在回复中。`server/target/conversations-media2.log` 记录四种协议的本机模拟、跨会话拒绝、审批恢复、重复附件和预览边界。运行时 28 项、会话库 22 项及独立的 `private_profiles` 联测通过。另 6 项显式隔离测试不随普通单元测试执行，包含已单跑的 `private_profiles`，详见前文。两个库的 clippy 检查通过。
+
+## 连续语音控制与阿罗娜浮窗
+
+`server/target/conversations-browser-chromium-commands2.log` 的 1440 和 320 两次验证都在一条控制连接上接收两次指令，忽略相同定稿，未执行写操作。`conversations-speech-tests-4.log` 前端 515 项通过。真实麦克风和上游识别准确率未在此模拟中测量。
+
+浮窗沿用本仓库 `frontend/src/assets/arona/arona.png` 和 `frontend/src/composables/useFloatingAronaGeometry.ts` 的布局规则。只把坐标与大小写入原布局键。草稿、未发送的权限选择、模型和 MCP 选择仅留在当前登录内存。当前标签页按登录隔离，`sessionStorage` 只记录选中的会话 UUID 以及至多 32 个执行游标，退出即清理。禁用浏览器存储时仍能在站内切换。最小化或切页不终止后台执行，同一轮共用一个 SSE 观察器。后台只在收到可信的本地写入回执时失效相关数据，同时发出同登录标签页的刷新信号。外链、URL 查询内容和文档正文不会作为浮窗的页面提示传给模型，禁用项目工具时也不携带项目和任务提示。
+
+按本文的隔离数据库、模型模拟器和浏览器环境设置复跑。`web` 内执行 `pnpm exec vitest run src/conversations --maxWorkers=1`、`pnpm typecheck`。`server/crates/conversations` 内按上文运行浏览器循环，针对浮窗增加 `ASTERING_CONVERSATIONS_SMOKE=1 ASTERING_DOCK_ONLY=1 ASTERING_TEST_MODEL=local`。`server/target/conversations-dock-unit5.log` 中 27 项通过，`conversations-dock-types5.log` 无错误和警告。`conversations-browser-chromium-dock3.log` 完整主流程通过，期间 320px 出现一次暂时的 429 后恢复。`conversations-browser-{chromium,webkit}-dock4.log` 使用修订后的配置记忆逻辑，中文桌面和英文 320px 全部通过。覆盖鼠标与键盘调整、取消与复位、模拟缩小可用高度、切页不销毁编辑器、恢复草稿与模板、转完整页、后台执行至未读、同一轮只发一次事件请求、聊天内容不写入浏览器存储。此组不含真机输入法和系统后台冻结。

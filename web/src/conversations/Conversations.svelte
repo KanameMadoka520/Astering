@@ -28,6 +28,7 @@
 	import * as api from './api'
 	import { asWebp, size, stamp } from './format'
 	import History from './History.svelte'
+	import type { Dock } from './companion'
 	import Transcript from './Transcript.svelte'
 	import Agent from './Agent.svelte'
 	import './conversations.css'
@@ -39,9 +40,12 @@
 		lang,
 		nav,
 		openMenu,
-	}: { session: Session; lang: 'zh-CN' | 'en'; nav: Navigation; openMenu?: () => void } = $props()
+		dock,
+	}: { dock?: Dock; session: Session; lang: 'zh-CN' | 'en'; nav: Navigation; openMenu?: () => void } =
+		$props()
 	let zh = $derived(lang === 'zh-CN')
-	let id = $derived(nav.url.searchParams.get('chat') ?? '')
+	let id = $derived(dock?.id ?? nav.url.searchParams.get('chat') ?? '')
+	let routeKey = $derived(dock ? id : nav.url.href)
 	let filter = $state(''),
 		q = $state(''),
 		page = $state(1),
@@ -49,7 +53,7 @@
 	let historyDialog = $state<HTMLDialogElement>(),
 		modal = $state<HTMLDialogElement>()
 	let app = $state<HTMLDivElement>()
-	let narrow = $state(matchMedia('(max-width: 760px)').matches)
+	let narrow = $state(untrack(() => !!dock) || matchMedia('(max-width: 760px)').matches)
 	let hidden = $state(false),
 		inHistory = $state(false),
 		covered = $state(false)
@@ -65,8 +69,13 @@
 		working = $state(false)
 	let request = $state.raw<AbortController>()
 	let serial = 0
-	let manager = $derived(nav.url.searchParams.get('panel') === 'preferences')
+	let localManager = $state(false)
+	let manager = $derived(dock ? localManager : nav.url.searchParams.get('panel') === 'preferences')
 	function preferences(open: boolean) {
+		if (dock) {
+			localManager = open
+			return
+		}
 		const url = new URL(nav.url)
 		if (open) url.searchParams.set('panel', 'preferences')
 		else url.searchParams.delete('panel')
@@ -116,7 +125,8 @@
 	function open(chatID: string, replace = false) {
 		hideHistory()
 		close()
-		nav.go('/ai?chat=' + encodeURIComponent(chatID), replace)
+		if (dock) dock.select(chatID)
+		else nav.go('/ai?chat=' + encodeURIComponent(chatID), replace)
 	}
 	function show(cmd: Command, item: ConversationSummary | Conversation = chat ?? {}) {
 		if (working) return
@@ -163,9 +173,9 @@
 		request = ctrl
 		working = true
 		failure = progress = ''
-		const here = nav.url.href
+		const here = routeKey
 		const valid = () =>
-			!session.signal.aborted && !ctrl.signal.aborted && here === nav.url.href && order === serial
+			!session.signal.aborted && !ctrl.signal.aborted && here === routeKey && order === serial
 		try {
 			const next = await action(ctrl.signal, (v) => {
 				if (valid()) progress = v
@@ -201,12 +211,15 @@
 	}
 	function removeConversation() {
 		const key = target.id!
-		const here = nav.url.href
+		const here = routeKey
 		void run(async (signal) => {
 			await api.erase(session, key)
 			void invalidateDrive(session)
 			signal.throwIfAborted()
-			if (id === key && here === nav.url.href) nav.go('/ai', true)
+			if (id === key && here === routeKey) {
+				if (dock) dock.select('')
+				else nav.go('/ai', true)
+			}
 		})
 	}
 	function fork(turn: string) {
@@ -331,6 +344,7 @@
 		})
 	})
 	$effect(() => {
+		if (dock) return
 		const source = nav.url.searchParams.get('source')
 		if ((source !== 'notes' && source !== 'voice') || id) return
 		untrack(() => {
@@ -351,13 +365,14 @@
 			untrack(() => {
 				api.forget(session, key)
 				close()
+				if (dock) dock.select('')
 			})
 		}
 	})
 	onMount(() => {
 		const media = matchMedia('(max-width: 760px)')
 		const update = () => {
-			narrow = media.matches
+			narrow = !!dock || media.matches
 			if (!narrow) hideHistory()
 		}
 		media.addEventListener('change', update)
@@ -397,7 +412,7 @@
 			{open}
 			loading={result.isFetching}
 			close={hideHistory}
-			siteMenu={site}
+			siteMenu={openMenu ? site : undefined}
 		/>
 	{/if}
 {/snippet}
@@ -454,7 +469,7 @@
 				>
 					<Ellipsis size={20} />
 				</button>
-			{:else if narrow}
+			{:else if narrow && openMenu}
 				<button class="icon-key" onclick={site} aria-label={zh ? '打开导航' : 'Open navigation'}>
 					<Menu size={20} />
 				</button>

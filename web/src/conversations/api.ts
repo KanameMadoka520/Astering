@@ -1,3 +1,6 @@
+import { clearComposition } from './composition.svelte'
+import { status } from './companion'
+import { follow, forgetObserver, type Receipts } from './observer'
 import { syncActions } from './evidence'
 import { receipts } from '../versions/receipts'
 import { syncSnapshots } from '../versions/refresh'
@@ -62,6 +65,8 @@ function updateHistory(session: Session, change: (row: ConversationSummary) => C
 }
 
 export function forget(session: Session, id: string) {
+	clearComposition(session, id)
+	forgetObserver(session, id)
 	session.cache.setQueriesData<PaginatedConversationSummary>({ queryKey: histories }, (data) =>
 		!data?.items?.some((item) => item.id === id)
 			? data
@@ -88,6 +93,7 @@ export async function acknowledge(session: Session, id: string, reply: string) {
 		await invalidate(session, id)
 		return
 	}
+	if (!data.unread) status(session, id, '')
 	const matches = (value: ConversationSummary | Conversation) =>
 		value.id === id && value.latest_reply_id === reply
 	const apply = () => {
@@ -289,9 +295,29 @@ export async function issue(session: Session, id: string, command: Command) {
 		return data
 	})
 	void invalidate(session)
+	const active = data.turns?.at(-1)
+	if (active?.id && (active.status === 'running' || data.compacting))
+		observe(session, id, active.id, !!data.compacting)
 }
 
-export async function watchRun(session: Session, id: string, turn: string, signal: AbortSignal) {
+export function observe(
+	s: Session,
+	id: string,
+	turn: string,
+	compact: boolean,
+	listener?: (lost: boolean) => void,
+) {
+	return follow(
+		s,
+		id,
+		turn,
+		compact,
+		(signal, ledger) => watchRun(s, id, turn, signal, ledger),
+		() => void invalidate(s, id),
+		listener,
+	)
+}
+async function watchRun(session: Session, id: string, turn: string, signal: AbortSignal, ledger: Receipts) {
 	const { response } = await sdk.tcyAiConversationsEvents({
 		client: session.client,
 		path: { id },
@@ -304,7 +330,11 @@ export async function watchRun(session: Session, id: string, turn: string, signa
 	for await (const event of activities(response.body, signal)) {
 		session.check()
 		signal.throwIfAborted()
-		if (event.turn.id !== turn) break
+		if (event.turn.id !== turn) {
+			status(session, id, '')
+			void invalidate(session, id)
+			return true
+		}
 		session.cache.setQueryData<Conversation>(detail(id), (prev) => {
 			const old = prev?.turns?.at(-1)
 			if (!prev?.turns || old?.id !== turn || (old.status !== 'running' && !prev.compacting)) return prev
@@ -325,16 +355,32 @@ export async function watchRun(session: Session, id: string, turn: string, signa
 				latest_reply_id: event.latest_reply_id ?? prev.latest_reply_id,
 			}
 		})
+		const result = event.turn.result
+		if (result && ledger.changed(result)) {
+			const versions = receipts(result)
+			if (versions.length) void syncSnapshots(session, versions)
+			void syncActions(session, result)
+			if (
+				versions.length ||
+				result.operations?.some(
+					(op) =>
+						op.status === 'succeeded' &&
+						op.verified &&
+						!op.external &&
+						!op.tool?.includes('compass') &&
+						!op.tool?.endsWith('_note'),
+				)
+			)
+				session.workspaceChanged()
+		}
 		if (event.turn.status !== 'running' && !event.compacting) {
-			if (event.turn.result) {
-				void syncSnapshots(session, receipts(event.turn.result))
-				void syncActions(session, event.turn.result)
-			}
+			const waiting = ['paused', 'awaiting_approval', 'awaiting_input'].includes(event.turn.status ?? '')
+			status(session, id, waiting ? 'waiting' : event.unread ? 'unread' : '')
 			void invalidate(session, id)
-			return
+			return true
 		}
 	}
 	session.check()
 	signal.throwIfAborted()
-	await invalidate(session, id)
+	return false
 }
