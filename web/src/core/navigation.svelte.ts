@@ -65,6 +65,11 @@ export class Navigation {
 			if (!this.guards.size) window.removeEventListener('beforeunload', this.unloading)
 		}
 	}
+	// Probe unsaved work without displaying any navigation prompts.
+	clean = () => {
+		for (const guard of this.guards) if (!guard(true)) return false
+		return true
+	}
 	mayLeave = () => {
 		for (const guard of this.guards) if (!guard(false)) return false
 		return true
@@ -90,7 +95,7 @@ export class Navigation {
 		this.url = url
 	}
 	select = (id: number | null, replace = false) => {
-		if (!id && history.state?.asteringDrawer) {
+		if (!replace && !id && history.state?.asteringDrawer) {
 			history.back()
 			return
 		}

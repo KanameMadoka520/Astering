@@ -19,6 +19,7 @@
 	import TaskLabels from '../labels/TaskLabels.svelte'
 	import Files from '../tasks/Files.svelte'
 	import Discussion from '../tasks/Discussion.svelte'
+	import DeleteTask from '../tasks/DeleteTask.svelte'
 	import Links from './Links.svelte'
 	import { trail, type Card } from './hierarchy'
 	import type { BoardModel } from './model.svelte'
@@ -216,6 +217,14 @@
 			{#if board.props.session}
 				<Files session={board.props.session} task={current} {board} />
 				<Discussion session={board.props.session} task={current} {board} />
+				{#if writable}
+					<DeleteTask
+						session={board.props.session}
+						task={current}
+						{board}
+						editing={editing === current.id || editingFields === current.id}
+					/>
+				{/if}
 			{:else if task.attachments?.length}
 				<h4>{t('attachments')} · {task.attachments.length}</h4>
 				{#each task.attachments as attachment}

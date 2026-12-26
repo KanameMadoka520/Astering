@@ -28,6 +28,7 @@
 	let more = $state(12)
 	const life = new AbortController()
 	onDestroy(() => life.abort())
+	$effect(() => (busy ? board.props.guard?.(() => false) : undefined))
 	const image = (f: TaskAttachment) => /^image\/(png|jpe?g|gif|webp|bmp|tiff)$/i.test(f.file?.mime ?? '')
 	function failed() {
 		error = zh ? '未能确认操作。请先核对附件列表。' : 'Action unconfirmed. Check the attachment list.'

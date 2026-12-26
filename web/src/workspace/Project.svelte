@@ -60,6 +60,7 @@
 		detail={detail.data}
 		onselect={nav.select}
 		guard={nav.guard}
+		clean={nav.clean}
 		onlinked={(id: number) => nav.go('/tasks/' + id)}
 		onmanageviews={() => nav.go('/projects/' + project.id + '/settings/views?view=' + view.id)}
 		onview={(v) => nav.go(lastView(session, project.id!, v.id!))}

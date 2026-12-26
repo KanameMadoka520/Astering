@@ -118,6 +118,7 @@
 		detail: inspect.data,
 		onselect: nav.select,
 		guard: nav.guard,
+		clean: nav.clean,
 		onlinked: (id: number) => nav.go('/tasks/' + id),
 		privateMode: masked,
 		onprivacy: (value) => (masked = value),

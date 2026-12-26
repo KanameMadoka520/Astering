@@ -26,6 +26,7 @@
 		buckets: [],
 		onselect: nav.select,
 		guard: nav.guard,
+		clean: nav.clean,
 		onlinked: (id: number) => nav.select(id, true),
 		...source.actions,
 	}))

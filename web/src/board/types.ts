@@ -6,6 +6,7 @@ export type Lang = 'zh-CN' | 'en'
 /** Remount per account session, API, project and view. The host owns the authoritative data cache. */
 export type Relation = NonNullable<TaskRelationWritable['relation_kind']>
 export interface BoardProps {
+	clean?: () => boolean
 	guard?: import('../core/navigation.svelte').Navigation['guard']
 	session?: import('../core/session').Session
 	onlinked?: (id: number) => void
