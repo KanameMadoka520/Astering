@@ -12,6 +12,7 @@ use crate::{
     board, mutations, notes, projects,
     query::Page,
     tasks,
+    versions::agent as checkpoints,
 };
 use astering_conversations::{
     Call, Definition, Effect, Module, Options, Plan, ToolError, Tools, async_trait,
@@ -69,6 +70,11 @@ impl Tools for Application {
     }
     async fn prepare(&self, actor: &Principal, call: &Call) -> ToolResult<Plan> {
         let args = catalog::arguments(call)?;
+        if checkpoints::writes(&call.function.name) {
+            return checkpoints::prepare(self, actor, &call.function.name, &args)
+                .await
+                .map_err(map_error);
+        }
         if !write::mutating(call) {
             return Ok(Plan::default());
         }
@@ -85,11 +91,22 @@ impl Tools for Application {
         op: Uuid,
     ) -> ToolResult<Value> {
         let args = catalog::arguments(call)?;
+        if checkpoints::writes(&call.function.name) {
+            return checkpoints::commit(self, actor, &call.function.name, args, plan, op)
+                .await
+                .map_err(map_error);
+        }
         if write::mutating(call) {
             return write::execute(self, &Actor(actor.clone()), call, args, plan, op).await;
         }
         active(self, actor).await?;
-        let answer = read::execute(self, Actor(actor.clone()), &call.function.name, &args).await?;
+        let answer = if checkpoints::reads(&call.function.name) {
+            checkpoints::inspect(self, actor, &call.function.name, &args)
+                .await
+                .map_err(map_error)?
+        } else {
+            read::execute(self, Actor(actor.clone()), &call.function.name, &args).await?
+        };
         active(self, actor).await?;
         Ok(answer)
     }

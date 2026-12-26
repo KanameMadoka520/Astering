@@ -58,6 +58,16 @@ pub(super) async fn restore(
     Path((p, v)): Path<(i64, i64)>,
     Json(input): Json<Input>,
 ) -> Result<Json<Value>> {
+    apply_approved(app, actor, p, v, input, None).await
+}
+pub(super) async fn apply_approved(
+    app: Application,
+    actor: SharedActor,
+    p: i64,
+    v: i64,
+    input: Input,
+    expected_review: Option<&Value>,
+) -> Result<Json<Value>> {
     if !valid_request(&input.request_id)
         || input.plan_hash.len() != 64
         || input.expected_current_hash.len() != 64
@@ -67,7 +77,7 @@ pub(super) async fn restore(
     let digest = snapshot::digest(&codec::encode(&input)?);
     let uid = actor.id();
     let _slot = slot().await?;
-    let (mut tx, archived, _) = begin(&app, &actor, p, 2).await?;
+    let (mut tx, archived, permission) = begin(&app, &actor, p, 2).await?;
     if let Some(result) = replay(&mut tx, p, v, uid, &input.request_id, &digest).await? {
         tx.commit().await?;
         return Ok(app.envelope("ProjectVersionRestoreResult", result));
@@ -85,6 +95,9 @@ pub(super) async fn restore(
     }
     if let Some(err) = review.conflicts.first() {
         return Err(conflict(err.code));
+    }
+    if let Some(expected) = expected_review {
+        agent::validate(&mut tx, p, permission, Some(&review), expected).await?;
     }
     if Access::load(&mut tx, &actor)
         .await?

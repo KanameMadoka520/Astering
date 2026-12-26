@@ -226,6 +226,7 @@ impl Options {
             _ => {
                 d.effect != Effect::Write
                     || d.module == Module::Notes
+                    || d.name == "restore_project_version"
                     || (self.approval == Approval::Smart && plan.units > 1)
             }
         })
@@ -260,6 +261,17 @@ mod tests {
         assert_eq!(o.review(&def, &plan), Err(ToolError::Denied));
         plan.project_ids.push(5);
         assert_eq!(o.review(&def, &plan), Ok(false));
+        def.name = "restore_project_version".into();
+        for policy in [Approval::Smart, Approval::Auto, Approval::Review] {
+            o.approval = policy;
+            assert_eq!(o.review(&def, &plan), Ok(true));
+        }
+        o.approval = Approval::Unattended;
+        assert_eq!(o.review(&def, &plan), Ok(false));
+        plan.project_ids.push(8);
+        assert_eq!(o.review(&def, &plan), Err(ToolError::Denied));
+        plan.project_ids.pop();
+        def.name = "delete_task".into();
         def.effect = Effect::Delete;
         assert_eq!(o.review(&def, &plan), Err(ToolError::Denied));
         o.allow_delete = true;

@@ -55,8 +55,8 @@ pub(super) struct Review {
     pub kept: BTreeSet<i64>,
     pub conflicts: Vec<Conflict>,
     changes: Vec<Change>,
-    preserved: Value,
-    summary: Value,
+    pub(super) preserved: Value,
+    pub(super) summary: Value,
 }
 
 fn fields(before: Option<&Entry>, after: Option<&Entry>) -> Result<Vec<String>> {

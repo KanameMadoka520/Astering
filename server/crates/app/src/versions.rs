@@ -1,5 +1,6 @@
 //! .81 project history. Scope is the project today, never a saved grant.
 //! References pin originals; private data, comments and user activity stay live.
+pub(crate) mod agent;
 mod apply;
 mod codec;
 mod preview;
@@ -233,6 +234,15 @@ async fn create(
     Path(p): Path<i64>,
     Json(input): Json<Create>,
 ) -> Result<Json<Value>> {
+    save_checkpoint(app, actor, p, input, None).await
+}
+async fn save_checkpoint(
+    app: Application,
+    actor: SharedActor,
+    p: i64,
+    input: Create,
+    expected_review: Option<&Value>,
+) -> Result<Json<Value>> {
     let name = input.name.trim();
     if name.is_empty()
         || input.name.chars().count() > 160
@@ -242,7 +252,10 @@ async fn create(
         return Err(INVALID);
     }
     let _slot = slot().await?;
-    let (mut tx, _, _) = begin(&app, &actor, p, 1).await?;
+    let (mut tx, _, permission) = begin(&app, &actor, p, 1).await?;
+    if let Some(expected) = expected_review {
+        agent::validate(&mut tx, p, permission, None, expected).await?;
+    }
     let item = if let Some(row) =
         store::previous(&mut tx, p, actor.id(), "manual", &input.request_id).await?
     {

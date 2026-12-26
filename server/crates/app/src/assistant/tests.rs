@@ -235,3 +235,151 @@ async fn lab_domain_actions() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+#[ignore = "run only through tools/rewrite/lab run on the synthetic candidate"]
+async fn lab_snapshot_actions() {
+    let uri = std::env::var("DATABASE_URL").unwrap();
+    let pg = std::env::var("LAB_PG").unwrap();
+    assert!(uri.starts_with("postgres://lab:") && uri.ends_with(&format!("@{pg}:5432/candidate")));
+    let app = Application::connect(crate::Config::load().unwrap())
+        .await
+        .unwrap();
+    let (owner, h) = signin(&app, "mapper").await;
+    let (reader, _) = signin(&app, "reader").await;
+    let (editor, _) = signin(&app, "editor").await;
+    let (visitor, _) = signin(&app, "visitor").await;
+    let pid = post(
+        &app,
+        "/projects",
+        &h,
+        json!({"parent_project_id":9,"title":"阿罗娜 · 版本验证"}),
+    )
+    .await["id"]
+        .as_i64()
+        .unwrap();
+    let task = invoke(
+        &app,
+        &editor,
+        "create_task",
+        json!({"project_id":pid,"title":"校对初稿"}),
+    )
+    .await
+    .unwrap();
+    let id = task["id"].as_i64().unwrap();
+    let save = request(
+        "save_project_version",
+        json!({"project_id":pid,"name":"原稿"}),
+    );
+    assert!(matches!(
+        app.prepare(&reader, &save).await,
+        Err(ToolError::Denied)
+    ));
+    let plan = app.prepare(&editor, &save).await.unwrap();
+    assert_eq!(plan.before[0]["project_id"], pid);
+    let operation = Uuid::new_v4();
+    let saved = app.execute(&editor, &save, &plan, operation).await.unwrap();
+    assert_eq!(
+        app.execute(&editor, &save, &plan, operation).await.unwrap(),
+        saved
+    );
+    assert_eq!(saved["verified"], true);
+    let v = saved["id"].as_i64().unwrap();
+    let versions = invoke(
+        &app,
+        &reader,
+        "list_project_versions",
+        json!({"project_id":pid}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(versions["total"], 1);
+    let target = json!({"project_id":pid,"version_id":v});
+    assert!(
+        invoke(&app, &visitor, "get_project_version", target.clone())
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        invoke(&app, &reader, "get_project_version", target.clone())
+            .await
+            .unwrap()["name"],
+        "原稿"
+    );
+    let mut list = target.clone();
+    list["kind"] = "task".into();
+    assert_eq!(
+        invoke(&app, &reader, "list_project_version_entities", list.clone())
+            .await
+            .unwrap()["total"],
+        1
+    );
+    list["entity_id"] = id.to_string().into();
+    let historic = invoke(&app, &reader, "get_project_version_entity", list)
+        .await
+        .unwrap();
+    assert_eq!(historic["content"]["title"], "校对初稿");
+    let preview = || invoke(&app, &owner, "get_project_version_preview", target.clone());
+    let command = |review: &Value| {
+        request(
+            "restore_project_version",
+            json!({
+                "project_id":pid,"version_id":v,"expected_current_hash":review["current_hash"],"plan_hash":review["plan_hash"],
+            }),
+        )
+    };
+    invoke(
+        &app,
+        &owner,
+        "update_task",
+        json!({"id":id,"title":"修订一"}),
+    )
+    .await
+    .unwrap();
+    let restore = command(&preview().await.unwrap());
+    assert!(matches!(
+        app.prepare(&editor, &restore).await,
+        Err(ToolError::Denied)
+    ));
+    let plan = app.prepare(&owner, &restore).await.unwrap();
+    assert_eq!(plan.before[0]["summary"]["updated_tasks"], 1);
+    assert_eq!(plan.before[0]["preserved"]["permissions"], true);
+    invoke(
+        &app,
+        &editor,
+        "update_task",
+        json!({"id":id,"title":"修订二"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        app.execute(&owner, &restore, &plan, Uuid::new_v4()).await,
+        Err(ToolError::Conflict)
+    );
+    let restore = command(&preview().await.unwrap());
+    let plan = app.prepare(&owner, &restore).await.unwrap();
+    let op = Uuid::new_v4();
+    let outcome = app.execute(&owner, &restore, &plan, op).await.unwrap();
+    assert_eq!(outcome["verified"], true);
+    assert_eq!(outcome["restored_from_version_id"], v);
+    assert_eq!(outcome["changed_task_ids"], json!([id]));
+    assert_eq!(
+        app.execute(&owner, &restore, &plan, op).await.unwrap(),
+        outcome
+    );
+    assert_eq!(
+        invoke(&app, &editor, "get_task", json!({"id":id}))
+            .await
+            .unwrap()["title"],
+        "校对初稿"
+    );
+    let versions = invoke(
+        &app,
+        &owner,
+        "list_project_versions",
+        json!({"project_id":pid}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(versions["total"], 3);
+}
