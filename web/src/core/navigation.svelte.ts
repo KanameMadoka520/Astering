@@ -8,18 +8,12 @@ export function projectURL(p: Project) {
 	return '/projects/' + p.id + (view?.id ? '/' + view.id : '')
 }
 export function route(url: URL) {
+	const paths = { '/ai': 'ai', '/projects/history': 'history', '/projects': 'projects', '/': 'home' } as const
+	const literal = Object.hasOwn(paths, url.pathname) ? paths[url.pathname as keyof typeof paths] : 'missing'
 	const match = /^\/projects\/(\d+)(?:\/(\d+))?\/?$/.exec(url.pathname)
 	const direct = /^\/tasks\/(\d+)\/?$/.exec(url.pathname)
 	return {
-		name: match
-			? 'project'
-			: direct
-				? 'task'
-				: url.pathname === '/'
-					? 'home'
-					: url.pathname === '/projects'
-						? 'projects'
-						: 'missing',
+		name: match ? 'project' : direct ? 'task' : literal,
 		project: Number(match?.[1]) || null,
 		view: Number(match?.[2]) || null,
 		task: Number(direct?.[1] ?? url.searchParams.get('task')) || null,

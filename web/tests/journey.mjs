@@ -9,7 +9,7 @@ const url = 'http://127.0.0.1:13457'
 const out = ASTERING_LAB_DIR + '/journey/' + ENGINE
 mkdirSync(out, { recursive: true })
 const engine = { chromium, webkit, firefox }[ENGINE]
-const browser = await engine.launch({executablePath:process.env.BROWSER_PATH})
+const browser = await engine.launch({ executablePath: process.env.BROWSER_PATH })
 const errors = []
 async function login(page, username) {
 	await page.locator('input[autocomplete=username]').fill(username)
@@ -51,7 +51,9 @@ async function go(layout, width, username = 'editor') {
 		await login(p, username)
 		await p.locator('.record').first().waitFor()
 		await shot(p, tag + '-home')
-		await p.locator('.record').filter({ hasText: '轨道观测与资料整理' }).click()
+		const line = p.locator('.record').filter({ hasText: '轨道观测与资料整理' })
+		if (!(await line.count())) await p.locator('section.compact a[href="/projects"]').click()
+		await line.click()
 		await p.locator('[data-card]').first().waitFor()
 		const boardUrl = p.url()
 		if (layout === 'ledger') await p.goto(boardUrl + '?layout=ledger')

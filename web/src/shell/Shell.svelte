@@ -3,6 +3,8 @@
 	import { createQuery } from '@tanstack/svelte-query'
 	import {
 		ArrowRightLeft,
+		MessageSquareText,
+		History,
 		ChevronDown,
 		FolderKanban,
 		LayoutDashboard,
@@ -44,6 +46,7 @@
 	const direct = createQuery(() => taskQuery(session, nav.current.name === 'task' ? nav.current.task : null))
 	let route = $derived(nav.current)
 	let records = $derived((projects.data ?? []).filter((p) => (p.id ?? 0) > 0))
+	let active = $derived(records.filter((p) => !p.is_archived))
 	let project = $derived(records.find((p) => p.id === route.project))
 	let view = $derived(route.view ? project?.views?.find((v) => v.id === route.view) : boardView(project))
 	let zh = $derived(lang === 'zh-CN')
@@ -64,6 +67,7 @@
 	] as const)
 	let labels = $derived({
 		home: zh ? '工作台' : 'Workspace',
+		history: zh ? '项目时间线' : 'Project timeline',
 		library: zh ? '项目' : 'Projects',
 		account: zh ? '账户与显示' : 'Account and display',
 		close: zh ? '关闭' : 'Close',
@@ -79,7 +83,16 @@
 		if (route.name !== 'project') masked = false
 		document.title = masked
 			? 'Astering'
-			: (project?.title || (home ? labels.home : labels.library)) + ' · Astering'
+			: (project?.title ||
+					(route.name === 'ai'
+						? zh
+							? '阿罗娜'
+							: 'Arona'
+						: route.name === 'history'
+							? labels.history
+							: home
+								? labels.home
+								: labels.library)) + ' · Astering'
 	})
 	onMount(() => {
 		const network = () => (online = navigator.onLine)
@@ -124,10 +137,10 @@
 		onclick={(e) => go(e, '/')}
 		title={labels.home}
 	>
-		<LayoutDashboard size={20} />{labels.home}
+		<LayoutDashboard size={20} />{full || zh ? labels.home : 'Home'}
 	</a>
 	<a
-		class={{ current: !home }}
+		class={{ current: ['projects', 'project', 'task'].includes(route.name) }}
 		aria-current={route.name === 'projects' ? 'page' : undefined}
 		href="/projects"
 		onclick={(e) => go(e, '/projects')}
@@ -135,9 +148,27 @@
 	>
 		<FolderKanban size={20} />{labels.library}
 	</a>
+	<a
+		class={{ current: route.name === 'history' }}
+		href="/projects/history"
+		aria-current={route.name === 'history' ? 'page' : undefined}
+		onclick={(e) => go(e, '/projects/history')}
+		title={labels.history}
+	>
+		<History size={20} />{full ? labels.history : zh ? '时间线' : 'History'}
+	</a>
+	<a
+		class={{ current: route.name === 'ai' }}
+		href="/ai"
+		aria-current={route.name === 'ai' ? 'page' : undefined}
+		onclick={(e) => go(e, '/ai')}
+		title={zh ? '阿罗娜' : 'Arona'}
+	>
+		<MessageSquareText size={20} />{zh ? '阿罗娜' : 'Arona'}
+	</a>
 	{#if full && !masked}
 		<div class="shortcuts">
-			{#each records as p (p.id)}
+			{#each active as p (p.id)}
 				<a
 					aria-current={project?.id === p.id ? 'page' : undefined}
 					href={projectURL(p)}
@@ -149,7 +180,7 @@
 		</div>
 	{/if}
 {/snippet}
-<header class="mast">
+<header class={['mast', { conversation: route.name === 'ai' }]}>
 	<button
 		class="icon-key desktop"
 		aria-expanded={expanded}
@@ -181,12 +212,28 @@
 		{@render links(expanded)}
 	</nav>
 	<main>
-		{#if projects.isError}
+		{#if route.name === 'ai'}
+			{#await import('../conversations/Conversations.svelte')}
+				<div role="status" class="stage">{zh ? '正在打开阿罗娜…' : 'Opening Arona…'}</div>
+			{:then page}
+				<page.default {session} {lang} {nav} openMenu={() => menu?.showModal()} />
+			{:catch err}
+				<Issue {lang} error={err} />
+			{/await}
+		{:else if projects.isError}
 			<Issue {lang} error={projects.error} retry={() => projects.refetch()} />
 		{:else if projects.isPending}
 			<div class="stage" role="status">{zh ? '正在读取项目与访问权限…' : 'Loading projects and access…'}</div>
 		{:else if home}
-			<Dashboard {session} {lang} {nav} projects={records} />
+			<Dashboard {session} {lang} {nav} projects={active} />
+		{:else if route.name === 'history'}
+			{#await import('../history/History.svelte')}
+				<div role="status" class="stage">{zh ? '正在打开项目时间线…' : 'Opening timeline…'}</div>
+			{:then page}
+				<page.default {session} {lang} {nav} projects={records} />
+			{:catch err}
+				<Issue {lang} error={err} />
+			{/await}
 		{:else if route.name === 'projects'}
 			<Library {session} {nav} {lang} projects={records} />
 		{:else if route.name === 'project' && project && view?.view_kind === 'kanban'}
@@ -476,6 +523,11 @@
 		}
 		nav.expanded a {
 			min-height: 44px;
+		}
+	}
+	@media (max-width: 760px) {
+		.mast.conversation {
+			display: none;
 		}
 	}
 </style>

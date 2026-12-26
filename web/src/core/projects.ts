@@ -17,7 +17,7 @@ export const projectIndex = (session: Session) => ({
 		for (let page = 1; ; page++) {
 			const { data } = await api.projectsList({
 				client: session.client,
-				query: { expand: 'permissions', page, per_page: 50 },
+				query: { expand: 'permissions', is_archived: true, page, per_page: 50 },
 				signal,
 			})
 			const old = list.length
@@ -116,6 +116,8 @@ export function boardSource(session: Session, project: Project, view: ProjectVie
 			void invalidate(key)
 		}
 		void invalidate(['upcoming'])
+		void invalidate(['history'])
+		void invalidate(['views', path.project])
 		await invalidate(['board', path.project])
 	}
 	const actions = {
@@ -196,4 +198,77 @@ export function boardSource(session: Session, project: Project, view: ProjectVie
 		},
 	}
 	return { getBoard, actions }
+}
+
+export async function saveProject(
+	session: Session,
+	input: {
+		title: string
+		identifier: string
+		hex_color: string
+		is_favorite: boolean
+		parent_project_id?: number
+	},
+	current?: Project,
+) {
+	const { client, cache } = session
+	const changes = Object.fromEntries(
+		Object.entries(input).filter(([key, value]) => current?.[key as keyof Project] !== value),
+	)
+	if (current && !Object.keys(changes).length) return current
+	const { data } = current
+		? await api.patchProjectsRead({ client, path: { id: current.id! }, ...patchBody(current, changes) })
+		: await api.projectsCreate({ client, body: input })
+	session.check()
+	await cache.cancelQueries({ queryKey: ['projects'] })
+	session.check()
+	if (current && 'parent_project_id' in changes) {
+		purgeProjectData(session)
+	}
+	if (current) {
+		cache.setQueryData<Project[]>(['projects'], (old) =>
+			old?.map((p) => (p.id === current.id ? { ...p, ...data } : p)),
+		)
+		void cache.invalidateQueries({ queryKey: ['board', current.id] })
+	}
+	await cache.invalidateQueries({ queryKey: ['projects'] })
+	void cache.invalidateQueries({ queryKey: ['history'] })
+	return data
+}
+
+export async function completeProject(session: Session, project: Project, completed: boolean) {
+	await api.projectCompletion({ client: session.client, path: { project: project.id! }, body: { completed } })
+	session.check()
+	await Promise.all(
+		['projects', 'history'].map((name) => session.cache.invalidateQueries({ queryKey: [name] })),
+	)
+}
+
+function purgeProjectData(session: Session) {
+	const affected = new Set(['board', 'task', 'views', 'upcoming', 'history'])
+	session.cache.removeQueries({ predicate: (q) => affected.has(String(q.queryKey[0])) })
+}
+export async function archiveProject(session: Session, project: Project) {
+	await api.patchProjectsRead({
+		client: session.client,
+		path: { id: project.id! },
+		...patchBody(project, { is_archived: !project.is_archived }),
+	})
+	session.check()
+	purgeProjectData(session)
+	await session.cache.invalidateQueries({ queryKey: ['projects'] })
+}
+
+// Find the entire branch in one pass so a project cannot be selected as its own ancestor.
+export function subtree(projects: Project[], root: number) {
+	const children = new Map<number, number[]>()
+	for (const p of projects)
+		if (p.id && p.parent_project_id) {
+			const ids = children.get(p.parent_project_id) ?? []
+			ids.push(p.id)
+			children.set(p.parent_project_id, ids)
+		}
+	const ids = new Set([root])
+	for (const id of ids) for (const child of children.get(id) ?? []) ids.add(child)
+	return ids
 }

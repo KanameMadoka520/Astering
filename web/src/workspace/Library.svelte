@@ -1,11 +1,22 @@
 <script lang="ts">
-	import { ArrowUpRight, Search, Star, ChevronRight, ChevronDown } from '@lucide/svelte'
+	import {
+		Archive,
+		Plus,
+		Pencil,
+		ArrowUpRight,
+		Search,
+		Star,
+		ChevronRight,
+		ChevronDown,
+	} from '@lucide/svelte'
 	import { projectURL, type Navigation } from '../core/navigation.svelte'
 	import type { Lang, Project } from '../board/types'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { projectTasksList } from '@sdk/sdk.gen'
 	import type { Session } from '../core/session'
 	import Issue from '../shell/Issue.svelte'
+	import ProjectForm from './ProjectForm.svelte'
+	let editing = $state.raw<Project | 'create'>()
 	let {
 		projects,
 		lang,
@@ -15,11 +26,13 @@
 	}: { projects: Project[]; lang: Lang; nav: Navigation; compact?: boolean; session: Session } = $props()
 	let text = $state(''),
 		pinned = $state(false),
+		archived = $state(false),
 		preview = $state<number | null>(null)
 	let zh = $derived(lang === 'zh-CN')
 	let shown = $derived(
 		projects.filter(
 			(p) =>
+				!!p.is_archived === archived &&
 				(!pinned || p.is_favorite) &&
 				[p.identifier, p.title].join(' ').toLowerCase().includes(text.trim().toLowerCase()),
 		),
@@ -68,6 +81,9 @@
 		<header>
 			<h1>{zh ? '项目' : 'Projects'} <span class="digits">{shown.length} / {projects.length}</span></h1>
 			<div class="search">
+				<button class="action primary" onclick={() => (editing = 'create')}>
+					<Plus size={18} />{zh ? '新建项目' : 'New project'}
+				</button>
 				<label>
 					<Search size={16} /><input
 						type="search"
@@ -76,11 +92,36 @@
 						aria-label={zh ? '搜索项目' : 'Search projects'}
 					/>
 				</label>
+				<button
+					class="action"
+					aria-pressed={archived}
+					onclick={() => {
+						archived = !archived
+						preview = null
+					}}
+				>
+					<Archive size={16} />{zh ? '已归档' : 'Archived'}
+				</button>
 				<button class="action" aria-pressed={pinned} onclick={() => (pinned = !pinned)}>
 					<Star size={16} />{zh ? '仅收藏' : 'Favorites'}
 				</button>
 			</div>
 		</header>
+	{/if}
+	{#if !compact && !rows.length}
+		<p>
+			{text || pinned
+				? zh
+					? '没有符合筛选条件的项目。'
+					: 'No projects match these filters.'
+				: archived
+					? zh
+						? '还没有归档的项目。'
+						: 'No archived projects.'
+					: zh
+						? '创建一个项目，开始安排任务。'
+						: 'Create a project to plan your tasks.'}
+		</p>
 	{/if}
 	{#each rows as p (p.id)}
 		{const open = $derived(preview === p.id)}
@@ -100,6 +141,7 @@
 						<Star size={13} fill="currentColor" />{/if}
 				</strong>
 				<span class="role">
+					{#if p.is_completed}<span class="milestone">{zh ? '已完成' : 'Completed'}</span>{/if}
 					{p.max_permission === 2
 						? zh
 							? '管理'
@@ -114,6 +156,15 @@
 				</span>
 				<ArrowUpRight size={17} />
 			</a>
+			{#if !compact && (p.max_permission ?? 0) >= 1}
+				<button
+					class="icon-key"
+					aria-label={(p.is_archived ? (zh ? '恢复 ' : 'Restore ') : zh ? '编辑 ' : 'Edit ') + p.title}
+					onclick={() => (editing = p)}
+				>
+					<Pencil size={16} />
+				</button>
+			{/if}
 		</article>
 		{#if open}
 			<div class="preview">
@@ -139,6 +190,19 @@
 		</div>
 	{/each}
 </section>
+
+{#if editing}
+	<ProjectForm
+		{session}
+		{lang}
+		{projects}
+		current={editing === 'create' ? undefined : editing}
+		close={(p) => {
+			editing = undefined
+			if (p) nav.go(projectURL(p))
+		}}
+	/>
+{/if}
 
 <style>
 	section {
@@ -229,8 +293,18 @@
 		flex: 1;
 	}
 	.role {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px 8px;
+		align-items: center;
+		justify-content: flex-end;
 		font-size: 0.78rem;
 		color: var(--muted);
+	}
+	.milestone {
+		color: var(--ink);
+		border-inline-start: 2px solid currentColor;
+		padding-inline-start: 5px;
 	}
 	.preview {
 		padding: 10px 18px;
@@ -249,7 +323,7 @@
 	@container library (max-width:440px) {
 		.record {
 			display: grid;
-			grid-template-columns: 1fr auto auto;
+			grid-template-columns: minmax(0, 1fr) minmax(0, auto) auto;
 			gap: 4px 8px;
 			padding: 10px 6px;
 		}
@@ -258,9 +332,10 @@
 		}
 		.record .digits {
 			grid-area: 2/1/3/2;
+			min-width: 0;
 		}
 		.record .role {
-			grid-area: 2/2/3/3;
+			grid-area: 2/2/3/4;
 		}
 	}
 </style>
