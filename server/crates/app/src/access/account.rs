@@ -7,6 +7,11 @@ pub(crate) enum AccountActor {
     Human(Actor),
     Key(ApiKey),
 }
+impl From<&Actor> for AccountActor {
+    fn from(actor: &Actor) -> Self {
+        Self::Human(Actor(actor.0.clone()))
+    }
+}
 impl Subject for AccountActor {
     fn subject(&self) -> SubjectRef<'_> {
         match self {

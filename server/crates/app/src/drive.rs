@@ -23,7 +23,7 @@ mod upload;
 
 use crate::{
     Actor, Application, Problem, Result,
-    access::{ProjectId, TaskId},
+    access::{AccountActor, ProjectId, Subject, TaskId},
     query::{Page, stamp},
 };
 use axum::{
@@ -288,8 +288,8 @@ async fn owned(db: &mut PgConnection, uid: i64, id: i64, lock: bool) -> Result<P
         .ok_or(MISSING)
 }
 
-async fn lookup(app: &Application, actor: &Actor, id: i64) -> Result<Personal> {
-    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+async fn lookup(app: &Application, actor: &AccountActor, id: i64) -> Result<Personal> {
+    let mut tx = actor.begin(app).await?;
     let item = owned(&mut tx, actor.id(), id, false).await?;
     tx.commit().await?;
     Ok(item)
@@ -322,7 +322,7 @@ struct Filters {
 
 async fn list(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Query(filter): Query<Filters>,
 ) -> Result<Json<Value>> {
     if filter.search.chars().count() > 255
@@ -339,6 +339,9 @@ async fn list(
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .execute(&mut *tx)
         .await?;
+    if let AccountActor::Key(key) = &actor {
+        key.revalidate(&mut tx, false).await?;
+    }
     let keys=sqlx::query_as::<_,(Vec<i64>,i64)>(
         "WITH candidates AS (
            SELECT d.file_id,d.pinned FROM drive_files d JOIN files f ON f.id=d.file_id WHERE d.owner_id=$1
@@ -413,7 +416,7 @@ async fn apply_change(
     cleanup: bool,
 ) -> Result<(Personal, Option<blob::Removal>)> {
     if matches!(form.action, Action::Purge) {
-        let item = lookup(app, actor, id).await?;
+        let item = lookup(app, &AccountActor::from(actor), id).await?;
         if item.revision != form.revision {
             return Err(CHANGED);
         }
@@ -527,7 +530,7 @@ async fn finish(app: &Application, actor: &Actor, id: i64) -> Result<blob::Remov
 
 async fn download(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<i64>,
     headers: HeaderMap,
 ) -> Result<Response> {
@@ -545,7 +548,7 @@ struct Preview {
 
 async fn preview(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<i64>,
     headers: HeaderMap,
     Query(q): Query<Preview>,
@@ -572,7 +575,7 @@ struct Cover {
 
 async fn cover(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<i64>,
     headers: HeaderMap,
     Json(body): Json<Cover>,
@@ -590,6 +593,7 @@ async fn cover(
     let item = bump(&mut tx, actor.id(), id, body.revision).await?;
     item.available()?;
     let released = background::set(&mut tx, p, id, "").await?;
+    actor.revalidate(&mut tx).await?;
     tx.commit().await?;
     reap_attachments(&app, &released).await;
     crate::projects::background_response(&app, &actor, p).await

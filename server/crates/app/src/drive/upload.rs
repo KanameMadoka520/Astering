@@ -91,14 +91,15 @@ async fn single(app: &Application, mut form: Multipart, name: &str) -> Result<St
 
 pub(super) async fn personal(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     form: Multipart,
 ) -> Result<Json<Value>> {
     let _slot = app.0.drive.upload_slots.try_acquire().map_err(|_| BUSY)?;
     let mut item = single(&app, form, "file").await?;
-    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    let mut tx = actor.begin(&app).await?;
     item.save(&mut tx, actor.id()).await?;
     let result = owned(&mut tx, actor.id(), item.file.id, false).await?;
+    actor.revalidate(&mut tx).await?;
     // Commit can fail with an uncertain outcome. Preserve the bytes then.
     item.pending.commit();
     tx.commit().await?;

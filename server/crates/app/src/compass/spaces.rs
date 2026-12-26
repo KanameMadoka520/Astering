@@ -110,7 +110,7 @@ async fn load(db: &mut PgConnection, sid: i64, role: i32) -> Result<Space> {
 
 pub(super) async fn list(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     RawQuery(q): RawQuery,
     headers: HeaderMap,
 ) -> Result<Response> {
@@ -121,7 +121,7 @@ pub(super) async fn list(
 }
 pub(super) async fn list_payload(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
     let page = Page::parse(q.as_deref(), app.0.page_max)?;
@@ -129,7 +129,7 @@ pub(super) async fn list_payload(
     if search.contains('\0') {
         return Err(Problem::invalid());
     }
-    let mut tx = snapshot(&app).await?;
+    let mut tx = snapshot(&app, &actor).await?;
     let total = sqlx::query_scalar(&format!("SELECT count(*) {VISIBLE}"))
         .bind(actor.id())
         .bind(search)
@@ -150,8 +150,8 @@ pub(super) async fn list_payload(
     Ok(page.response(&app, "PaginatedCompassSpaceBody", items, total))
 }
 
-async fn get(app: &Application, actor: &Actor, sid: i64) -> Result<Space> {
-    let mut tx = snapshot(app).await?;
+async fn get(app: &Application, actor: &AccountActor, sid: i64) -> Result<Space> {
+    let mut tx = snapshot(app, actor).await?;
     let role = access(&mut tx, actor.id(), sid, false).await?;
     let row = load(&mut tx, sid, role).await?;
     tx.commit().await?;
@@ -160,7 +160,7 @@ async fn get(app: &Application, actor: &Actor, sid: i64) -> Result<Space> {
 
 pub(super) async fn read(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(sid): Path<i64>,
     headers: HeaderMap,
 ) -> Result<Response> {
@@ -168,7 +168,7 @@ pub(super) async fn read(
 }
 pub(super) async fn read_payload(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(sid): Path<i64>,
 ) -> Result<Json<Value>> {
     Ok(Json(get(&app, &actor, sid).await?.json()?))
@@ -176,13 +176,24 @@ pub(super) async fn read_payload(
 
 pub(super) async fn create(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Json(mut f): Json<Fields>,
 ) -> Result<(StatusCode, Json<Value>)> {
     f.normalize().await?;
     let images = f.images();
     let media = Prepared::load(&app, &actor, 0, &images).await?;
-    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    let mut tx = actor.begin(&app).await?;
+    // Bots may contribute to their own teams and retain access to .81
+    // legacy spaces. Avoid creating a new private silo with no SID owner.
+    if f.team_id == 0
+        && matches!(actor, AccountActor::Key(_))
+        && sqlx::query_scalar::<_, bool>("SELECT COALESCE(bot_owner_id,0)>0 FROM users WHERE id=$1")
+            .bind(actor.id())
+            .fetch_one(&mut *tx)
+            .await?
+    {
+        return Err(Problem::denied());
+    }
     if f.team_id > 0 && team(&mut tx, actor.id(), f.team_id, true).await? < 2 {
         return Err(Problem::denied());
     }
@@ -194,13 +205,14 @@ pub(super) async fn create(
         .bind(f.background_scrim).bind(now()).fetch_one(&mut *tx).await?;
     media.ensure(&mut tx, &actor, sid, &images).await?;
     let result = load(&mut tx, sid, 2).await?.json()?;
+    actor.revalidate(&mut tx).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(result)))
 }
 
 pub(super) async fn replace(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(sid): Path<i64>,
     Json(fields): Json<Fields>,
 ) -> Result<Json<Value>> {
@@ -209,7 +221,7 @@ pub(super) async fn replace(
 
 pub(super) async fn patch(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(sid): Path<i64>,
     Json(fields): Json<Value>,
 ) -> Result<Json<Value>> {
@@ -220,7 +232,12 @@ enum Edit {
     Replace(Fields),
     Patch(Value),
 }
-async fn save(app: &Application, actor: &Actor, sid: i64, payload: Edit) -> Result<Json<Value>> {
+async fn save(
+    app: &Application,
+    actor: &AccountActor,
+    sid: i64,
+    payload: Edit,
+) -> Result<Json<Value>> {
     let old = get(app, actor, sid).await?;
     if old.max_permission < 2 {
         return Err(Problem::denied());
@@ -236,7 +253,7 @@ async fn save(app: &Application, actor: &Actor, sid: i64, payload: Edit) -> Resu
     f.normalize().await?;
     let images = f.images();
     let media = Prepared::load(app, actor, sid, &images).await?;
-    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    let mut tx = actor.begin(app).await?;
     let role = access(&mut tx, actor.id(), sid, true).await?;
     if role < 2 {
         return Err(Problem::denied());
@@ -246,6 +263,7 @@ async fn save(app: &Application, actor: &Actor, sid: i64, payload: Edit) -> Resu
         return Err(STALE);
     }
     if f == current.fields {
+        actor.revalidate(&mut tx).await?;
         tx.commit().await?;
         return Ok(Json(current.json()?));
     }
@@ -258,6 +276,7 @@ async fn save(app: &Application, actor: &Actor, sid: i64, payload: Edit) -> Resu
         .bind(now()).bind(f.revision).fetch_optional(&mut *tx).await?.ok_or(STALE)?;
     gc(&mut tx, sid).await?;
     let result = load(&mut tx, sid, role).await?.json()?;
+    actor.revalidate(&mut tx).await?;
     tx.commit().await?;
     Ok(Json(result))
 }

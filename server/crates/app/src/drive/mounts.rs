@@ -39,7 +39,7 @@ impl Prepared {
     /// revisions are checked again when the new links are inserted.
     pub(crate) async fn load(
         app: &Application,
-        actor: &Actor,
+        actor: &AccountActor,
         sid: i64,
         ids: &[i64],
     ) -> Result<Self> {
@@ -56,6 +56,14 @@ impl Prepared {
             .collect();
         if missing.is_empty() {
             return Ok(Self(files));
+        }
+        // A Compass key can reuse media already available to this space.
+        // Mounting a new personal original additionally discloses its bytes
+        // to the current and future readers of the space.
+        if let AccountActor::Key(key) = actor
+            && !key.allows("drive", "files_download")
+        {
+            return Err(Problem::denied());
         }
         let items: Vec<Personal> = sqlx::query_as(&format!("{FILES} AND d.file_id=ANY($2)"))
             .bind(actor.id())
@@ -87,7 +95,7 @@ impl Prepared {
     pub(crate) async fn ensure(
         &self,
         db: &mut PgConnection,
-        actor: &Actor,
+        actor: &AccountActor,
         sid: i64,
         ids: &[i64],
     ) -> Result<()> {

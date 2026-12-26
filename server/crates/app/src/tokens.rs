@@ -1,6 +1,7 @@
 //! .81 API token management is available to active, human SID holders only.
 //! Cleartext keys appear solely in a successful issuance response.
 mod bots;
+pub(crate) mod personal_scopes;
 pub(crate) mod scopes;
 pub(crate) mod task_scopes;
 pub(crate) mod team_scopes;

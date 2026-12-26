@@ -36,13 +36,17 @@ fn restricted(kind: &str) -> Value {
 
 pub(super) async fn usages(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<i64>,
 ) -> Result<Json<Vec<Value>>> {
-    Ok(Json(locations(&app, &actor, id).await?))
+    Ok(Json(locations_for(&app, &actor, id).await?))
 }
 
 pub(super) async fn locations(app: &Application, actor: &Actor, id: i64) -> Result<Vec<Value>> {
+    locations_for(app, &AccountActor::from(actor), id).await
+}
+
+async fn locations_for(app: &Application, actor: &AccountActor, id: i64) -> Result<Vec<Value>> {
     lookup(app, actor, id).await?;
     let pinned: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT FROM drive_chat_refs WHERE file_id=$1 AND owner_id=$2)",
@@ -52,13 +56,15 @@ pub(super) async fn locations(app: &Application, actor: &Actor, id: i64) -> Resu
     .fetch_one(&app.0.pool)
     .await?;
     let mut chat = BTreeMap::new();
-    if pinned {
+    // Mirror DriveUsagesForAPIToken. No Key scope admits private chat
+    // decryption. Keep each pin as a restricted record without identifiers.
+    if pinned && let AccountActor::Human(actor) = actor {
         for c in chats(app, actor, id).await? {
             chat.insert(c.id.to_string(), c);
         }
     }
     // A user could have signed out or lost access during the encrypted scan.
-    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    let mut tx = actor.begin(app).await?;
     owned(&mut tx, actor.id(), id, false).await?;
     let query=format!("WITH rights AS (SELECT project_id FROM ({}) AS access(project_id,level)
         WHERE level BETWEEN 0 AND 2), spaces AS (

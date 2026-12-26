@@ -12,6 +12,7 @@ fn all() -> impl Iterator<Item = &'static Scope> {
         .iter()
         .chain(super::task_scopes::ROUTES)
         .chain(super::team_scopes::ROUTES)
+        .chain(super::personal_scopes::ROUTES)
 }
 const ROUTES: &[Scope] = &[
     ("projects", "create", "POST", "/projects"),
@@ -314,9 +315,14 @@ const ROUTES: &[Scope] = &[
 
 fn enabled(app: &Application, scope: &Scope) -> bool {
     match (scope.0, scope.1) {
-        ("tasks_attachments", _) | ("tasks", "attachments_preview") => app.0.drive.attachments,
+        ("tasks_attachments", _) | ("tasks", "attachments_preview") | ("drive", "files_attach") => {
+            app.0.drive.attachments
+        }
         ("projects_shares", _) => app.0.auth.links_enabled(),
-        ("projects", "background") => app.0.drive.backgrounds_enabled(),
+        ("drive", "files_cover") | ("projects", "backgrounds_upload") => {
+            app.0.drive.background_upload
+        }
+        ("projects", "background" | "background_delete") => app.0.drive.backgrounds_enabled(),
         _ => true,
     }
 }

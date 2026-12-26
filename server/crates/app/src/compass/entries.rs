@@ -146,7 +146,7 @@ async fn revision(
 
 pub(super) async fn read(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<i64>,
     headers: HeaderMap,
 ) -> Result<Response> {
@@ -154,10 +154,10 @@ pub(super) async fn read(
 }
 pub(super) async fn read_payload(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>> {
-    let mut tx = snapshot(&app).await?;
+    let mut tx = snapshot(&app, &actor).await?;
     let sid = parent(&mut tx, id).await?;
     let role = access(&mut tx, actor.id(), sid, false).await?;
     let row = load(&mut tx, sid, id).await?;
@@ -167,7 +167,7 @@ pub(super) async fn read_payload(
 
 pub(super) async fn version(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path((id, n)): Path<(i64, i64)>,
     headers: HeaderMap,
 ) -> Result<Response> {
@@ -178,10 +178,10 @@ pub(super) async fn version(
 }
 pub(super) async fn version_payload(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path((id, n)): Path<(i64, i64)>,
 ) -> Result<Json<Value>> {
-    let mut tx = snapshot(&app).await?;
+    let mut tx = snapshot(&app, &actor).await?;
     let sid = parent(&mut tx, id).await?;
     let role = access(&mut tx, actor.id(), sid, false).await?;
     let row = revision(&mut tx, sid, id, n, role).await?;
@@ -202,9 +202,9 @@ impl Write {
     async fn prepare(
         self,
         app: &Application,
-        actor: &Actor,
+        actor: &AccountActor,
     ) -> Result<(i64, Option<Entry>, Fields)> {
-        let mut tx = snapshot(app).await?;
+        let mut tx = snapshot(app, actor).await?;
         let id = match self {
             Self::Create(sid, mut fields) => {
                 access(&mut tx, actor.id(), sid, false).await?;
@@ -247,25 +247,29 @@ impl Write {
         Ok((sid, Some(old), fields))
     }
 
-    async fn save(self, app: &Application, actor: &Actor) -> Result<Json<Value>> {
+    async fn save(self, app: &Application, actor: &AccountActor) -> Result<Json<Value>> {
         self.persist(app, actor, true).await
     }
     /// The agent can repeat references already visible within this space.
     /// The model may never turn an arbitrary Drive ID into a shared file.
-    pub(super) async fn persist_agent(self, app: &Application, actor: &Actor) -> Result<Json<Value>> {
-        self.persist(app, actor, false).await
+    pub(super) async fn persist_agent(
+        self,
+        app: &Application,
+        actor: &Actor,
+    ) -> Result<Json<Value>> {
+        self.persist(app, &AccountActor::from(actor), false).await
     }
     async fn persist(
         self,
         app: &Application,
-        actor: &Actor,
+        actor: &AccountActor,
         allow_drive: bool,
     ) -> Result<Json<Value>> {
         let (sid, old, mut f) = self.prepare(app, actor).await?;
         let (ids, excerpt) = f.normalize().await?;
         let prepared =
             Prepared::load(app, actor, sid, if allow_drive { &ids } else { &[] }).await?;
-        let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+        let mut tx = actor.begin(app).await?;
         let role = access(&mut tx, actor.id(), sid, true).await?;
         let existing = if let Some(row) = old {
             let revision = sqlx::query_scalar::<_, i64>(
@@ -281,6 +285,7 @@ impl Write {
                 return Err(STALE);
             }
             if row.fields == f {
+                actor.revalidate(&mut tx).await?;
                 tx.commit().await?;
                 return Ok(Json(row.json(role)?));
             }
@@ -345,6 +350,7 @@ impl Write {
             FROM compass_entries WHERE id=$1")
             .bind(id).bind(snapshot).execute(&mut *tx).await?;
         touch(&mut tx, sid, created).await?;
+        actor.revalidate(&mut tx).await?;
         tx.commit().await?;
         Ok(Json(result))
     }
@@ -361,7 +367,7 @@ async fn touch(db: &mut PgConnection, sid: i64, updated: NaiveDateTime) -> Resul
 
 pub(super) async fn create(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(sid): Path<i64>,
     Json(fields): Json<Fields>,
 ) -> Result<(StatusCode, Json<Value>)> {
@@ -373,7 +379,7 @@ pub(super) async fn create(
 
 pub(super) async fn replace(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<i64>,
     Json(fields): Json<Fields>,
 ) -> Result<Json<Value>> {
@@ -382,7 +388,7 @@ pub(super) async fn replace(
 
 pub(super) async fn patch(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<i64>,
     Json(patch): Json<Value>,
 ) -> Result<Json<Value>> {
@@ -396,7 +402,7 @@ pub(super) struct Restore {
 
 pub(super) async fn restore(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path((id, n)): Path<(i64, i64)>,
     Json(body): Json<Restore>,
 ) -> Result<Json<Value>> {
@@ -415,14 +421,14 @@ pub(super) struct Guard {
 
 pub(super) async fn remove(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<i64>,
     Query(guard): Query<Guard>,
 ) -> Result<StatusCode> {
     if guard.revision <= 0 {
         return Err(Problem::invalid());
     }
-    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    let mut tx = actor.begin(&app).await?;
     let sid = parent(&mut tx, id).await?;
     if access(&mut tx, actor.id(), sid, true).await? < 2 {
         return Err(Problem::denied());
@@ -459,6 +465,7 @@ pub(super) async fn remove(
         .await?;
     gc(&mut tx, sid).await?;
     touch(&mut tx, sid, now()).await?;
+    actor.revalidate(&mut tx).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

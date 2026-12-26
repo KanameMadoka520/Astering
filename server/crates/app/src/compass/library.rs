@@ -5,7 +5,7 @@ use sqlx::Row;
 
 pub(super) async fn list(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(sid): Path<i64>,
     RawQuery(q): RawQuery,
     headers: HeaderMap,
@@ -17,7 +17,7 @@ pub(super) async fn list(
 }
 pub(super) async fn list_payload(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(sid): Path<i64>,
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
@@ -57,7 +57,7 @@ pub(super) async fn list_payload(
     {
         return Err(Problem::invalid());
     }
-    let mut tx = snapshot(&app).await?;
+    let mut tx = snapshot(&app, &actor).await?;
     let role = access(&mut tx, actor.id(), sid, false).await?;
     const FILTER:&str="FROM compass_entries
         WHERE space_id=$1 AND (state=$2 OR ($2='all' AND state<>'trashed'))
@@ -103,7 +103,7 @@ pub(super) async fn list_payload(
 
 pub(super) async fn history(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<i64>,
     RawQuery(q): RawQuery,
     headers: HeaderMap,
@@ -115,12 +115,12 @@ pub(super) async fn history(
 }
 pub(super) async fn history_payload(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<i64>,
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
     let page = Page::parse(q.as_deref(), app.0.page_max)?;
-    let mut tx = snapshot(&app).await?;
+    let mut tx = snapshot(&app, &actor).await?;
     let sid = parent(&mut tx, id).await?;
     access(&mut tx, actor.id(), sid, false).await?;
     let total = sqlx::query_scalar("SELECT COUNT(*) FROM compass_revisions WHERE entry_id=$1")
@@ -148,7 +148,7 @@ pub(super) async fn history_payload(
 
 pub(super) async fn topics(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(sid): Path<i64>,
     headers: HeaderMap,
 ) -> Result<Response> {
@@ -159,10 +159,10 @@ pub(super) async fn topics(
 }
 pub(super) async fn topics_payload(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(sid): Path<i64>,
 ) -> Result<Json<Value>> {
-    let mut tx = snapshot(&app).await?;
+    let mut tx = snapshot(&app, &actor).await?;
     access(&mut tx, actor.id(), sid, false).await?;
     let tuples:Vec<(bool,String,i64)>=sqlx::query_as(
         "WITH visible AS (SELECT category,tags FROM compass_entries WHERE space_id=$1 AND state<>'trashed'),

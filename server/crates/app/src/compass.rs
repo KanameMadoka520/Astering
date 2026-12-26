@@ -8,7 +8,7 @@ mod spaces;
 
 use crate::{
     Actor, Application, Problem, Result,
-    access::Tx,
+    access::{AccountActor, Subject, SubjectRef, Tx},
     drive::mounts::{Mounted, Prepared},
     query::{Page, conditional, stamp},
 };
@@ -79,11 +79,14 @@ fn now() -> NaiveDateTime {
         .naive_utc()
 }
 
-async fn snapshot(app: &Application) -> Result<Tx> {
+async fn snapshot(app: &Application, actor: &dyn Subject) -> Result<Tx> {
     let mut tx = app.0.pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .execute(&mut *tx)
         .await?;
+    if let SubjectRef::Key(key) = actor.subject() {
+        key.revalidate(&mut tx, false).await?;
+    }
     Ok(tx)
 }
 
@@ -152,7 +155,7 @@ async fn image(
     Path((sid, id)): Path<(i64, i64)>,
     headers: HeaderMap,
 ) -> Result<Response> {
-    let mut tx = snapshot(&app).await?;
+    let mut tx = snapshot(&app, &actor).await?;
     access(&mut tx, actor.id(), sid, false)
         .await
         .map_err(|e| match e {

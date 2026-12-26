@@ -75,7 +75,7 @@ pub(super) struct Attach {
 
 pub(super) async fn attach(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<i64>,
     Json(body): Json<Attach>,
 ) -> Result<Json<Value>> {
@@ -84,6 +84,7 @@ pub(super) async fn attach(
     item.available()?;
     item.file.check(&app)?;
     let value = insert(&mut tx, actor.id(), body.task_id, id).await?;
+    actor.revalidate(&mut tx).await?;
     tx.commit().await?;
     Ok(app.envelope("TaskAttachment", value))
 }

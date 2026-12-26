@@ -41,7 +41,7 @@ pub(crate) async fn inspect(
     query: Option<String>,
 ) -> Result<Value> {
     let state = State(app.clone());
-    let actor = Actor(actor.0.clone());
+    let actor = AccountActor::from(actor);
     let raw = RawQuery(query);
     let response = match name {
         "list_compass_spaces" => spaces::list_payload(state, actor, raw).await?,
@@ -185,7 +185,7 @@ pub(crate) async fn execute(
         "create_compass_space" => {
             spaces::create(
                 State(app.clone()),
-                Actor(actor.0.clone()),
+                AccountActor::from(actor),
                 Json(serde_json::from_value(data).map_err(|_| Problem::invalid())?),
             )
             .await?
@@ -195,7 +195,7 @@ pub(crate) async fn execute(
         "update_compass_space" => {
             spaces::patch(
                 State(app.clone()),
-                Actor(actor.0.clone()),
+                AccountActor::from(actor),
                 Path(id(args, "id")?),
                 Json(data),
             )

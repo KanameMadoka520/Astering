@@ -39,7 +39,7 @@ pub(super) async fn download(
 
 pub(super) async fn upload(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<ProjectId>,
     headers: HeaderMap,
     form: Multipart,
@@ -55,6 +55,7 @@ pub(super) async fn upload(
     app.0.drive.check_background(&mut tx, id, &headers).await?;
     stage.save(&mut tx, actor.id()).await?;
     let released = set(&mut tx, id, stage.file.id, &hash).await?;
+    actor.revalidate(&mut tx).await?;
     stage.pending.commit();
     tx.commit().await?;
     reap_attachments(&app, &released).await;
@@ -63,13 +64,14 @@ pub(super) async fn upload(
 
 pub(super) async fn remove(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<ProjectId>,
     headers: HeaderMap,
 ) -> Result<Response> {
     let mut tx = app.write(&actor, id).await?;
     app.0.drive.check_background(&mut tx, id, &headers).await?;
     let released = set(&mut tx, id, 0, "").await?;
+    actor.revalidate(&mut tx).await?;
     tx.commit().await?;
     reap_attachments(&app, &released).await;
     crate::projects::background_response(&app, &actor, id).await
