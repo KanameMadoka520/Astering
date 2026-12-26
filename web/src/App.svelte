@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte'
+	import { forgetDevice } from './native/bridge'
 	import { QueryClientProvider } from '@tanstack/svelte-query'
 	import { signIn, Failure, type Session, type SignIn } from './core/session'
 	import { takeInvitation } from './guest/invitation'
@@ -73,6 +74,7 @@
 		}
 		session?.close()
 		session = next
+		next.connectDevice(nav.go)
 		offline = false
 		displayFor(next)
 		if (req.kind !== 'resume') channel?.postMessage('signed-in')
@@ -106,6 +108,7 @@
 			void login({ kind: 'resume' })
 				.catch((error) => {
 					offline = !(error instanceof Failure && [400, 401, 403].includes(error.status))
+					if (!offline && !session) forgetDevice()
 				})
 				.finally(() => (pending = false))
 		return () => {

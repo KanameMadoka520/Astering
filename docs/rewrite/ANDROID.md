@@ -1,0 +1,42 @@
+# Android WebView 与候选 Web 的接线
+
+基准为 [Android 2.7.1-aster.78](../../android/app/build.gradle) 与 .81 网站的配套协议。原生应用继续负责服务器选择、离线权重、通知、前台录音、语音合成和更新校验。此次仅更新 Svelte 客户端，未改动 Android 源码、服务器默认地址、签名或分发。手机上的入口仍在头像菜单 → 客户端设置 → 离线模型管理。普通浏览器保留原有网页录音与手动输入。
+
+## 权限、会话和操作
+
+- [桥接](../../web/src/native/bridge.ts) 只在同站 HTTPS 顶层、固定 `/api/v2` 和原生 `AsteringNative` 通道可用时注册。公开主页不初始化私人会话，分享身份不领取设备会话。初始登录接入账户 ID 与当前 SID。更新令牌先核对身份、SID、签发与过期顺序，仍由后端校验真实性。令牌只在会话闭包、SDK 与原生同步调用间传递。不会写入网页持久存储、链接或诊断。
+- 原生与网页共用轮换凭据。登录接线后会话续期使用 `refresh`，一次只允许一个刷新请求。切换账户和退出时解除监听、中止待处理调用并发送 `clearSession`。原生 [NativeSession](../../android/app/src/main/java/space/tcymc/astering/NativeSession.java) 按 HTTPS 站点要求读取同名、同值、限路径、HttpOnly、Secure 的两个刷新 Cookie。候选 [Rust 写入位置](../../server/crates/identity/src/token.rs) 和 [HTTPS 专项断言](../../server/crates/identity/tests/identity.rs) 应一同保留。
+- `clientInfo` 返回能力后才显示客户端设置。通知点击及录音通知点击只接受当前用户和会话。跳转限于收件箱、任务、项目、自动化、笔记转录的类型化 ID，不接受任意 URL。页面再按当前账户权限加载。相关缓存更新合并发送无内容的 `notificationsReadChanged`，最短间隔 30 秒。
+- [录音状态](../../web/src/native/capture.svelte.ts) 对齐当前用户、服务器、笔记、SID、单调序号和显示阶段。进入笔记只探测已有状态，必须由用户明确开始听写。Android 走原生前台录音，不同时申请浏览器麦克风。后台选项仅允许原生在切页后继续，操作系统仍可能中断。在线录音按所选连接传送音频，设备本地识别只同步文字。打开录音设置可以切换识别方式、查看模型及待同步条目、复制文字、重试，永久清理需另一次显式确认。待同步清理范围为当前服务器和账户的全部笔记。临时字幕与导入回执分开，重复回执不会使计数累加。
+- [语音播放](../../web/src/native/playback.ts) 默认不自动朗读，偏好随站点和账户隔离。手动点已完成回复可朗读。自动朗读仅适用于前台可见、已观察到执行中的最新回复。关闭对话、隐藏页面、切换账户、录音或选择停止都会中断语音。网页只选本地语音，Android 要求原生 `speechPlayback` 能力和同一 SID。朗读会跳过代码块、链接目标和图片地址。
+
+## 实际端点
+
+| 客户端用途 | 后端端点 | 验证边界 |
+|---|---|---|
+| 续期 | POST `/api/v2/user/token/refresh` | 受控 401 后从同一会话成功刷新 |
+| 在线笔记听写 | WS `/api/v2/notes/live` | Android 同源首帧通过校验，无配置账户返回 connection。未访问云端模型 |
+| 离线文字同步 | POST `/api/v2/notes/{id}/segments/import` | 重发相同 client_id 得到同一分段 |
+| 授予后台通知访问 | POST `/api/v2/user/client/notifications/token` | 仅 client:notifications_snapshot |
+| 读取通知 | GET `/api/v2/client/notifications/snapshot` | 账户快照含任务、提醒及通知列表，专用令牌读笔记返回 401 |
+| 撤销后台访问 | DELETE `/api/v2/tokens/{id}` | 撤销后原通知令牌立即无法读取 |
+
+## 复现
+
+运行前应已建立 [隔离实验室](../../tools/rewrite/lab)，并在当前工作区编译 Rust 候选程序和 `web/dist`。以下命令使用本地 Playwright、Node 24、OpenSSL 和 Python。执行证据仅写实验室目录，禁止线上地址或真实身份。
+
+```bash
+cd web
+L="$ASTERING_LAB_DIR"
+export NATIVE_EVIDENCE="$L/board/native-check" NOTES_EVIDENCE="$L/board/notes-check"
+flock "$L/heavy.lock" nice -n15 ../tools/rewrite/lab run python3 -B ../tools/rewrite/preview.py node --input-type=module < ../tools/rewrite/native/test.mjs
+flock "$L/heavy.lock" nice -n15 ../tools/rewrite/lab run python3 -B ../tools/rewrite/preview.py node --input-type=module < ../tools/rewrite/notes/test.mjs
+```
+
+[回环浏览器脚本](../../tools/rewrite/native/test.mjs) 使用临时自签证书模拟 WebView 的 HTTPS 页面，仅将请求转给 127.0.0.1 的候选进程。WebMessage、设备模型、对话执行帧及声音回调由测试提供。网页登录、刷新 Cookie、通知授权、正文读写与文字同步使用真实 Rust HTTP。模拟 HTTPS 反代的上游公开地址是 HTTP，Secure 属性另由 Rust 配置测试和 Java 解析测试覆盖。
+
+本机按 [Android 构建说明](../android-client.md) 校验离线缓存后，使用 Gradle 9.4.1 `--offline --no-daemon --max-workers=1 :app:compileDebugJavaWithJavac :app:testDebugUnitTest :app:lintDebug`。共执行 33 项任务，12 个套件 78 项单元测试，零跳过和失败。日志保存在 `$L/board/android-gradle1.log`，Gradle 报告了升级至 10 前需处理的弃用提醒。网页录音的独立回归覆盖 320、390、768、900、1366、2048 六种宽度，64 张截图和模拟音频断线重试见 `$L/board/notes20`。
+
+这里的验收不能替代真机。未连接 Android 实机或模拟器，仍需在受支持设备核对系统麦克风权限、前台服务、锁屏、切换服务器与账号、系统通知和角标、离线模型下载及推理、音频中断、设备语音、WebView 文件选择及更新安装。没有创建或发布 APK。
+
+候选 `board/native22` 记录 30 张截图。TLS 回环中 390、320、768 横向、1366 四种布局均完成原生握手、录音及文字预览、主动清理、自动刷新、通知跳转、语音控制播报和越权事件忽略。320 宽另以合成 SSE 验证自动朗读只读新结果，重进不自动播旧消息，手动播放仍可用。1366 宽退出主动清理设备会话。普通 390 宽未见客户端专用入口。脚本未测真实 TTS 音色或设备音频。开发过程中曾观察到退出后多发停止朗读和 TLS 测试代理偶发加载失败，分别通过及时移除取消监听和避免提前销毁复用中的上游请求修正。

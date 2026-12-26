@@ -1,12 +1,14 @@
 import { navigationTranscribe, tcyAiTranscribe } from '@sdk/sdk.gen'
 import type { Session } from '../core/session'
 import pcmURL from '../notes/livePcmCapture.js?url&no-inline'
+import { Captions } from './captions'
 import { Utterance, asBase64, isEmptyTranscript, type CaptureFrame } from './language/utterance'
 
 export type Recognizer = {
 	id: string
 	name: string
 	stream: boolean
+	multiple?: boolean
 	rate: number
 	engine?: 'balanced' | 'clear'
 }
@@ -20,6 +22,7 @@ type RecorderOptions = {
 	onstage: (stage: Stage) => void
 	onframe: (frame: CaptureFrame) => void
 	onpartial: (text: string) => void
+	onconfirmed?: (text: string) => boolean
 	ontext: (text: string) => Promise<boolean>
 	onerror: (reason: Fault) => void
 	onend: () => void
@@ -31,7 +34,7 @@ class LiveTurn {
 	private socket?: WebSocket
 	private ready = false
 	private pending: ArrayBuffer[] = []
-	private captions = new Map<string, string>()
+	private captions = new Captions()
 	private stopping = false
 	private resolve!: (text: string) => void
 	private reject!: (err: Error) => void
@@ -48,8 +51,22 @@ class LiveTurn {
 		opts: RecorderOptions,
 		partial: (text: string) => void,
 		error: (fault: Fault) => void,
+		cancel: () => void,
 	) {
 		const { speech, dictate } = opts
+		const multiple = dictate && speech.multiple && opts.mode === 'continuous' && opts.onconfirmed
+		const deliver = (ending = false) => {
+			if (!multiple) return true
+			for (const text of this.captions.confirmed(ending)) {
+				if (signal.aborted || this.closed) return false
+				if (!isEmptyTranscript(text) && !multiple(text)) {
+					this.close()
+					cancel()
+					return false
+				}
+			}
+			return true
+		}
 		const fail = (code: Fault = 'offline') => {
 			if (this.closed) return
 			this.close()
@@ -61,7 +78,7 @@ class LiveTurn {
 			.openLiveSpeech(
 				speech.engine
 					? { action: 'control', site_engine: speech.engine }
-					: { action: 'start', connection_id: speech.id, navigation: !dictate },
+					: { action: multiple ? 'dictate' : 'start', connection_id: speech.id, navigation: !dictate },
 				signal,
 			)
 			.then((ws) => {
@@ -79,13 +96,15 @@ class LiveTurn {
 						if (msg.type === 'ready' && !this.ready && msg.sample_rate === speech.rate) {
 							this.ready = true
 							clearTimeout(this.timer)
-							this.timer = setTimeout(() => fail(), 60000)
+							this.timer = setTimeout(() => fail(), multiple ? 175000 : 65000)
 							this.send()
 						} else if (msg.type === 'transcript' && this.ready && typeof msg.text === 'string') {
-							this.captions.set(String(msg.id), msg.text)
-							partial([...this.captions.values()].join(' '))
+							this.captions.update(String(msg.id), msg.text, msg.final === true)
+							partial(this.captions.preview())
+							deliver()
 						} else if (msg.type === 'done' && this.stopping && typeof msg.text === 'string') {
-							this.resolve(msg.text)
+							if (!deliver(true)) return
+							this.resolve(multiple ? '' : msg.text)
 							this.close()
 						} else if (msg.type === 'error') {
 							fail(['rate_limited', 'navigation_busy', 'busy'].includes(msg.code) ? 'busy' : 'offline')
@@ -152,6 +171,7 @@ export class VoiceCapture {
 		this.signal = AbortSignal.any([session.signal, this.controller.signal])
 		this.turn = new Utterance(opts.mode === 'manual' ? null : 'adaptive', opts.speech.rate, {
 			continuous: opts.mode === 'continuous',
+			multiple: opts.mode === 'continuous' && opts.dictate && !!opts.onconfirmed && !!opts.speech.multiple,
 			site: !!opts.speech.engine,
 			purpose: opts.dictate ? 'dictation' : 'control',
 			stream: opts.speech.stream
@@ -165,6 +185,7 @@ export class VoiceCapture {
 								opts.onpartial(text)
 							},
 							this.fail,
+							this.close,
 						)
 						this.live.add(pcm)
 					}
@@ -292,7 +313,7 @@ export class VoiceCapture {
 			this.signal.throwIfAborted()
 			this.live = undefined
 			if (isEmptyTranscript(text)) {
-				if (!continuous) return this.fail('quiet')
+				if (!continuous && this.opts.mode !== 'continuous') return this.fail('quiet')
 			} else if (!(await this.opts.ontext(text))) {
 				this.close()
 				return

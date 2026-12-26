@@ -6,6 +6,9 @@
 	import { elapsed, type Context, type Receipt } from './model'
 	import { normalize, persist, preferenceQuery, type Preferences } from './preferences'
 	import { capture } from './capture.svelte'
+	import { deviceCapture } from '../native/capture.svelte'
+	import Offline from '../native/Offline.svelte'
+	import { holdMicrophone, microphoneInUse } from '../native/playback'
 	import Modal from '../drive/Modal.svelte'
 	import Instrument from './Instrument.svelte'
 	import { size } from '../drive/model'
@@ -58,21 +61,12 @@
 			...(Intl.supportedValuesOf?.('timeZone') ?? []),
 		]),
 	])
-	let available = $derived(
-		!!selection &&
-			!connections.isError &&
-			!prefs.isError &&
-			!!prefs.data &&
-			!saving &&
-			!saveError &&
-			!blocked,
-	)
 	$effect(() => {
 		const list = connections.data
 		if (!list || picked) return
 		picked = (list.find((c) => c.default) || list.find((c) => !c.shared_by))?.id ?? ''
 	})
-	const rec = capture(account, {
+	const requested: Parameters<typeof capture>[1] = {
 		noteID: () => id,
 		connectionID: () => picked,
 		sampleRate: () => selection?.sample_rate ?? 16000,
@@ -82,13 +76,32 @@
 		allowBackground: () => current.live_notes_allow_background,
 		keepAwake: () => current.live_notes_keep_awake,
 		onSegment: (receipt) => receive(receipt),
-	})
+	}
+	const device = account.deviceSid
+		? untrack(() => deviceCapture(account, requested, () => current.live_notes_engine))
+		: undefined
+	const rec = device ?? capture(account, requested)
 	let active = $derived(rec.active())
+	let local = $derived(!!device && (active ? device.extra.engine : current.live_notes_engine) === 'local')
+	let localReady = $derived(
+		!!device?.extra.status?.ready && device.extra.status.model_ready !== false && !!device.extra.status.model,
+	)
+	let available = $derived(
+		(local ? localReady : !!selection && !connections.isError) &&
+			(!prefs.isError || local) &&
+			!!prefs.data &&
+			!saving &&
+			!saveError &&
+			!blocked,
+	)
 	let meter = $derived(rec.display)
 	let diagnostic = $derived(meter.diagnostics)
 	let decibels = $derived(diagnostic.rms ? 20 * Math.log10(diagnostic.rms) : null)
 	let energy = $state.raw<number[]>([])
 	let open = $state(false)
+	$effect(() => {
+		if (active) return holdMicrophone()
+	})
 	let motion = $derived(active && meter.state !== 'stopping')
 	let priorFrame = 0
 	$effect(() => {
@@ -109,7 +122,7 @@
 	const flat = Array<number>(18).fill(0)
 	let bars = $derived(flat.concat(energy).slice(-18))
 	$effect(() => {
-		if (active && !connections.isFetching && !connections.isError && !selection) rec.revoke()
+		if (active && !device && !connections.isFetching && !connections.isError && !selection) rec.revoke()
 	})
 	async function change(patch: Partial<Preferences>) {
 		if (saving || active || !prefs.data) return
@@ -127,11 +140,27 @@
 	}
 	function toggle() {
 		if (active) void rec.stop()
-		else if (available) void rec.start()
+		else if (available) {
+			if (microphoneInUse()) meter.error = 'already_recording'
+			else void rec.start()
+		}
 	}
 	let error = $derived(
 		(
 			{
+				foreground_required: zh
+					? '请回到客户端前台，关闭设置后再开始录音。'
+					: 'Close app settings and return to the app before recording.',
+				native_timeout: zh
+					? '客户端未及时确认。请查看系统录音通知。'
+					: 'App timed out. Check the recording notification.',
+				native_unavailable: zh
+					? '客户端桥接不可用，请检查应用版本。'
+					: 'App bridge unavailable. Check your app version.',
+				authentication: zh ? '请联网确认当前账户的身份。' : 'Go online to verify this account.',
+				offline_full: zh
+					? '设备上待同步文字已满，请先同步或清理。'
+					: 'The pending text queue is full. Sync or clear it first.',
 				unsupported: zh ? '当前浏览器不支持实时采音。' : 'Live capture is unsupported in this browser.',
 				permission: zh
 					? '麦克风权限被拒绝，请在系统和站点设置中检查。'
@@ -171,7 +200,6 @@
 				busy: zh
 					? '麦克风不可用，请检查设备是否被占用。'
 					: 'Cannot read microphone. Check whether another app is using it.',
-				authentication: zh ? '登录已失效，请重新登录。' : 'Sign in again.',
 				buffer_full: zh ? '缓冲已满，采音已暂停。' : 'Capture paused because the buffer filled.',
 				retry_exhausted: zh ? '重连未成功，请检查网络。' : 'Reconnection failed. Check your network.',
 				finalize_timeout: zh
@@ -190,13 +218,14 @@
 			idle: zh ? '待机' : 'Ready',
 			permission: zh ? '等待授权' : 'Permission',
 			connecting: zh ? '连接中' : 'Connecting',
-			recording: diagnostic.captureFrames
-				? zh
-					? '听写中'
-					: 'Recording'
-				: zh
-					? '等待采音'
-					: 'Awaiting audio',
+			recording:
+				device || diagnostic.captureFrames
+					? zh
+						? '听写中'
+						: 'Recording'
+					: zh
+						? '等待采音'
+						: 'Awaiting audio',
 			reconnecting: zh ? '重连中' : 'Reconnecting',
 			stopping: zh ? '等待尾段' : 'Finishing',
 			paused: zh ? '已暂停' : 'Paused',
@@ -215,7 +244,13 @@
 		['live_notes_auto_append', zh ? '新识别的分段直接追加到笔记正文' : 'Append new segments to the article'],
 		[
 			'live_notes_allow_background',
-			zh ? '浏览器支持时，切换标签页后继续录音' : 'Keep recording in background tabs when supported',
+			device
+				? zh
+					? '本次开始时允许后台录音，系统通知可停止'
+					: 'Allow background capture on start, with a notification to stop'
+				: zh
+					? '浏览器支持时，切换标签页后继续录音'
+					: 'Keep recording in background tabs when supported',
 		],
 		[
 			'live_notes_keep_awake',
@@ -255,9 +290,17 @@
 	</div>
 	<div class="state" role="status">
 		{#if active}{phase} · {meter.savedSegments}
-			{zh ? '段已保存' : 'saved'} · {size(meter.bytesPerSecond)}/s {#if meter.bufferedSeconds > 0.3}· {meter.bufferedSeconds.toFixed(
-					1,
-				)} s {zh ? '待传' : 'queued'}{/if}
+			{zh ? '段已保存' : 'saved'} · {#if local && device}{zh ? '本机推理' : 'On device'}
+				{device.extra.inference} ms{:else}{size(meter.bytesPerSecond)}/s{/if}
+			{#if meter.bufferedSeconds > 0.3}· {meter.bufferedSeconds.toFixed(1)} s {zh ? '待传' : 'queued'}{/if}
+		{:else if local && device}
+			<button class="link" onclick={() => (options = true)}>
+				{zh ? '本地识别' : 'On device'} · {localReady
+					? device.extra.status?.model
+					: zh
+						? '检查离线模型'
+						: 'Check offline model'}
+			</button>
 		{:else if connections.isPending || prefs.isPending}{zh ? '正在读取录音设置…' : 'Loading settings…'}
 		{:else if connections.isError || prefs.isError}<button
 				class="link"
@@ -284,6 +327,13 @@
 			saved={meter.savedSegments}
 		/>
 	{/if}
+	{#if local && device && device.extra.infoText}<p class="partial">
+			<b>{zh ? '设备识别预览' : 'Local preview'}</b>
+			{device.extra.infoText}
+		</p>{/if}
+	{#if device?.extra.status?.pending_count}<button class="link" onclick={() => (options = true)}>
+			{zh ? '设备待同步文字' : 'Pending text'} · {device.extra.status.pending_count}
+		</button>{/if}
 	{#if warning}<small>{warning}</small>{/if}
 	{#if meter.error}<small class="issue" role="alert">{error}</small>{/if}
 	{#if meter.recoveryWarning}<small>
@@ -302,35 +352,44 @@
 		close={() => (options = false)}
 	>
 		<div class="settings">
-			<label class="field">
-				{zh ? '实时识别连接' : 'Live speech connection'}
-				<select
-					value={picked}
-					disabled={active || connections.isPending}
-					onchange={(e) => (picked = e.currentTarget.value)}
-				>
-					<option value="">{zh ? '请选择' : 'Choose'}</option>
-					{#each connections.data ?? [] as c (c.id)}<option value={c.id}>
-							{c.name} · {c.model}{c.shared_by ? ' / ' + c.shared_by : ''}
-						</option>{/each}
-				</select>
-			</label>
-			{#if !selection && !active}<button class="action frame" onclick={() => nav.go('/user/settings/ai')}>
-					{zh ? '配置模型' : 'Configure models'}
-				</button>{/if}
-			{#if selection}<p class="hint">
-					{selection.protocol} · {selection.sample_rate} Hz · {selection.endpoint}
-				</p>{/if}
-			<p class="notice">
-				{zh
-					? '开始后，音频会发给所选服务商。本站保存确认后的文字，不保留录音。切换标签页和锁屏能否持续采音取决于设备。'
-					: 'Audio goes to your chosen provider. Only confirmed text is saved here. Browsers and devices may pause recording in the background.'}
-			</p>
-			<label class="field">
-				{zh ? '识别语言' : 'Language'}<select bind:value={language} disabled={active}>
-					<option value="zh-CN">中文</option><option value="en">English</option>
-				</select>
-			</label>
+			{#if device}<Offline {device} {zh} {local} disabled={active || saving || !prefs.data} {change} />{/if}
+			{#if local}
+				<p class="notice">
+					{zh
+						? '设备自动识别语言，声音仅在内存处理。文字加密暂存在本机，联网后会同步给当前账户的笔记。系统可中断录音。'
+						: 'Language detection runs locally. Audio stays in memory. Encrypted text on this device syncs to your notes when online. The system can interrupt capture.'}
+				</p>
+			{:else}
+				<label class="field">
+					{zh ? '实时识别连接' : 'Live speech connection'}
+					<select
+						value={picked}
+						disabled={active || connections.isPending}
+						onchange={(e) => (picked = e.currentTarget.value)}
+					>
+						<option value="">{zh ? '请选择' : 'Choose'}</option>
+						{#each connections.data ?? [] as c (c.id)}<option value={c.id}>
+								{c.name} · {c.model}{c.shared_by ? ' / ' + c.shared_by : ''}
+							</option>{/each}
+					</select>
+				</label>
+				{#if !selection && !active}<button class="action frame" onclick={() => nav.go('/user/settings/ai')}>
+						{zh ? '配置模型' : 'Configure models'}
+					</button>{/if}
+				{#if selection}<p class="hint">
+						{selection.protocol} · {selection.sample_rate} Hz · {selection.endpoint}
+					</p>{/if}
+				<p class="notice">
+					{zh
+						? '开始后，音频会发给所选服务商。本站保存确认后的文字，不保留录音。切换标签页和锁屏能否持续采音取决于设备。'
+						: 'Audio goes to your chosen provider. Only confirmed text is saved here. Browsers and devices may pause recording in the background.'}
+				</p>
+				<label class="field">
+					{zh ? '识别语言' : 'Language'}<select bind:value={language} disabled={active}>
+						<option value="zh-CN">中文</option><option value="en">English</option>
+					</select>
+				</label>
+			{/if}
 			<label class="field">
 				{zh ? '采集时区' : 'Capture time zone'}<select
 					disabled={active || saving || !prefs.data}
@@ -358,14 +417,27 @@
 			<details>
 				<summary>{zh ? '本次诊断' : 'Session diagnostics'}</summary>
 				<dl>
-					<dt>{zh ? '麦克风' : 'Input'}</dt>
-					<dd>{diagnostic.microphoneName || '—'}</dd>
-					<dt>{zh ? '输入电平' : 'Level'}</dt>
-					<dd>{decibels === null ? '—' : decibels.toFixed(1) + ' dBFS'}</dd>
-					<dt>{zh ? '采集' : 'Captured'}</dt>
-					<dd>{size(diagnostic.capturedBytes)} · {diagnostic.captureFrames}</dd>
-					<dt>{zh ? '已交给浏览器发送' : 'Sent to socket'}</dt>
-					<dd>{size(meter.sentBytes)} · {diagnostic.uploadFrames}</dd>
+					{#if device}
+						<dt>{zh ? '模型' : 'Model'}</dt>
+						<dd>{meter.model || device.extra.status?.model || '—'}</dd>
+						{#if local}<dt>{zh ? '识别耗时' : 'Recognition'}</dt>
+							<dd>{device.extra.inference} ms</dd>
+						{:else}<dt>{zh ? '已发送' : 'Sent'}</dt>
+							<dd>{size(meter.sentBytes)}</dd>
+							<dt>{zh ? '服务地址' : 'Endpoint'}</dt>
+							<dd>{meter.endpoint || '—'}</dd>{/if}
+						<dt>{zh ? '输入电平' : 'Level'}</dt>
+						<dd>{decibels === null ? '—' : decibels.toFixed(1) + ' dBFS'}</dd>
+					{:else}
+						<dt>{zh ? '麦克风' : 'Input'}</dt>
+						<dd>{diagnostic.microphoneName || '—'}</dd>
+						<dt>{zh ? '输入电平' : 'Level'}</dt>
+						<dd>{decibels === null ? '—' : decibels.toFixed(1) + ' dBFS'}</dd>
+						<dt>{zh ? '采集' : 'Captured'}</dt>
+						<dd>{size(diagnostic.capturedBytes)} · {diagnostic.captureFrames}</dd>
+						<dt>{zh ? '已交给浏览器发送' : 'Sent to socket'}</dt>
+						<dd>{size(meter.sentBytes)} · {diagnostic.uploadFrames}</dd>
+					{/if}
 					<dt>{zh ? '待传' : 'Queued'}</dt>
 					<dd>{meter.bufferedSeconds.toFixed(1)} s</dd>
 					<dt>{zh ? '已保存' : 'Saved'}</dt>
@@ -382,12 +454,14 @@
 						<dt>{zh ? '临时字幕' : 'Interim events'}</dt>
 						<dd>{diagnostic.server.partial_updates}</dd>
 					{/if}
-					<dt>{zh ? '诊断编号' : 'Request ID'}</dt>
-					<dd>{diagnostic.requestID || '—'}</dd>
-					<dt>{zh ? '服务商状态' : 'Provider status'}</dt>
-					<dd>{diagnostic.providerCode || '—'}</dd>
-					<dt>{zh ? '服务商编号' : 'Provider ID'}</dt>
-					<dd>{diagnostic.providerRequestID || diagnostic.providerTaskID || '—'}</dd>
+					{#if !device}
+						<dt>{zh ? '诊断编号' : 'Request ID'}</dt>
+						<dd>{diagnostic.requestID || '—'}</dd>
+						<dt>{zh ? '服务商状态' : 'Provider status'}</dt>
+						<dd>{diagnostic.providerCode || '—'}</dd>
+						<dt>{zh ? '服务商编号' : 'Provider ID'}</dt>
+						<dd>{diagnostic.providerRequestID || diagnostic.providerTaskID || '—'}</dd>
+					{/if}
 				</dl>
 			</details>
 		</div>

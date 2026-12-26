@@ -1,3 +1,4 @@
+import { bindDevice, type NoteCommand } from '../native/bridge'
 import { fromStore, writable } from 'svelte/store'
 import { createClient } from '@sdk/client'
 import * as api from '@sdk/sdk.gen'
@@ -196,6 +197,32 @@ export class Session {
 	readonly cache = new QueryClient({
 		defaultOptions: { queries: { retry: false, staleTime: 8000, gcTime: 120000, networkMode: 'always' } },
 	})
+	private device?: ReturnType<typeof bindDevice>
+	get deviceSid() {
+		return this.device?.sid
+	}
+	async startDeviceNote(command: NoteCommand, signal: AbortSignal) {
+		this.check()
+		if (!this.device || this.guest) throw new Failure(403)
+		return this.device.record(command, signal)
+	}
+
+	connectDevice(go: (url: string) => void) {
+		this.check()
+		if (this.guest || !this.user.id || this.device) return
+		this.device = bindDevice(
+			baseUrl,
+			this.user.id,
+			this.signal,
+			this.cache,
+			go,
+			() => this.token,
+			(next) => {
+				this.check()
+				this.token = next
+			},
+		)
+	}
 	private readonly controller = new AbortController()
 	private renewing?: Promise<void>
 	private token: string
@@ -361,6 +388,19 @@ export class Session {
 		return (this.renewing ??= exclusive(async () => {
 			this.check()
 			try {
+				if (this.device) {
+					try {
+						await this.device.refresh()
+						this.check()
+						return
+					} catch (cause) {
+						this.check()
+						const reason = cause instanceof Error ? cause.message : ''
+						if (['authentication', 'unauthorized', 'session_changed'].includes(reason)) throw new Failure(401)
+						if (reason === 'rate_limited') throw new Failure(429)
+						throw new Failure(503)
+					}
+				}
 				const { data } = await api.authRefreshToken({ client: anonymous, signal: this.signal })
 				this.check()
 				if (!data.token || keyOf(data.token) !== this.key) throw new Failure(401)
@@ -397,6 +437,7 @@ export class Session {
 	}
 	close() {
 		this.controller.abort()
+		this.device = undefined
 		this.token = ''
 		this.cache.clear()
 	}

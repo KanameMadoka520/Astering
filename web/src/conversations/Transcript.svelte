@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { ArrowDownToLine, ArrowUpToLine, Check, Copy, GitBranch } from '@lucide/svelte'
+	import { Volume2, Square, ArrowDownToLine, ArrowUpToLine, Check, Copy, GitBranch } from '@lucide/svelte'
 	import {
 		elementScroll,
 		observeElementOffset,
@@ -12,6 +12,9 @@
 	import type { Session } from '../core/session'
 	import type { Navigation } from '../core/navigation.svelte'
 	import { acknowledge } from './api'
+	import { getNativeAndroidClientInfo } from '../native/bridge'
+	import { readAloud, stopReading, replyReading } from '../native/playback'
+
 	import { stamp, seconds, number, speed, activity } from './format'
 	import Message from './Message.svelte'
 	import Attachment from './Attachment.svelte'
@@ -36,6 +39,82 @@
 		covered: boolean
 	} = $props()
 	let turns = $derived(chat.turns ?? [])
+	// Each streamed frame replaces chat. Only an actual session switch may
+	// discard the active turn that is waiting for its final reply.
+	let conversation = $derived(chat.id)
+	const replies = untrack(() => replyReading(session))
+	const speaker = Symbol('Arona')
+	let speaking = $state(''),
+		voiceError = $state('')
+	let enabledVoice = $state(untrack(() => !session.deviceSid && 'speechSynthesis' in globalThis))
+	let candidate = '',
+		playGeneration = 0
+	function stopVoice() {
+		playGeneration++
+		speaking = voiceError = ''
+		stopReading(speaker)
+	}
+	async function play(turn: ChatTurn) {
+		const key = turn.id,
+			text = turn.result?.reply
+		if (!key || !text || covered || !enabledVoice || document.hidden) return
+		const stop = speaking === key
+		stopVoice()
+		if (stop) return
+		const epoch = playGeneration
+		speaking = key
+		const outcome = await readAloud(session, text, speaker)
+		if (epoch !== playGeneration || session.signal.aborted) return
+		speaking = ''
+		if (outcome === 'unavailable') voiceError = key
+	}
+	$effect(() => {
+		void conversation
+		void covered
+		void $replies
+		untrack(() => {
+			candidate = ''
+			stopVoice()
+		})
+	})
+	$effect(() => {
+		const latest = turns.at(-1),
+			id = latest?.request_id || latest?.id
+		const phase = latest?.status
+		const canPlay = !covered && $replies && enabledVoice
+		untrack(() => {
+			if (!latest || !id || !canPlay || document.hidden) {
+				candidate = ''
+				return
+			}
+			if (phase === 'running') {
+				if (candidate !== id) stopVoice()
+				candidate = id
+				return
+			}
+			const shouldRead = phase === 'completed' && candidate === id
+			candidate = ''
+			if (shouldRead) void play(latest)
+		})
+	})
+	onMount(() => {
+		if (session.deviceSid)
+			void getNativeAndroidClientInfo().then((info) => {
+				enabledVoice = !!info?.capabilities.speechPlayback
+			})
+		const hide = () => {
+			if (document.hidden) {
+				candidate = ''
+				stopVoice()
+			}
+		}
+		document.addEventListener('visibilitychange', hide)
+		return () => {
+			document.removeEventListener('visibilitychange', hide)
+			stopVoice()
+		}
+	})
+
 	let view = $state<HTMLDivElement>(),
 		total = $state(0),
 		rows = $state.raw<VirtualItem[]>([])
@@ -241,6 +320,20 @@
 								<Execution {run} {zh} />
 								<div>
 									{#if run.reply}
+										{#if enabledVoice && turn.status === 'completed'}
+											{const title = $derived(
+												speaking === turn.id
+													? zh
+														? '停止朗读'
+														: 'Stop reading'
+													: zh
+														? '朗读回复'
+														: 'Read reply aloud',
+											)}
+											<button class="icon-key" aria-label={title} {title} onclick={() => play(turn)}>
+												{#if speaking === turn.id}<Square size={16} />{:else}<Volume2 size={17} />{/if}
+											</button>
+										{/if}
 										<button
 											class="icon-key"
 											aria-label={zh ? '复制回复' : 'Copy response'}
@@ -262,6 +355,11 @@
 								</div>
 							</footer>
 						{/if}
+						{#if voiceError === turn.id}<small class="issue" role="status">
+								{zh
+									? '未找到可用的离线语音，请检查系统朗读设置。'
+									: 'No local voice. Check device speech settings.'}
+							</small>{/if}
 						{#if copyError === turn.id}<small class="issue">
 								{zh ? '复制失败，请手动选择文字。' : 'Copy failed. Select the text manually.'}
 							</small>{/if}
@@ -286,6 +384,14 @@
 	</div>
 	{#if turns.length > 1}
 		<div class="ar-jump">
+			{#if speaking}<button
+					class="icon-key"
+					aria-label={zh ? '结束当前播报' : 'End playback'}
+					onclick={stopVoice}
+				>
+					<Square size={16} />
+				</button>{/if}
+
 			<button class="icon-key" aria-label={zh ? '第一轮' : 'First turn'} onclick={() => move(0)}>
 				<ArrowUpToLine size={15} />
 			</button>

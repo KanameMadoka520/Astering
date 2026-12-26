@@ -6,9 +6,12 @@
 	import type { Navigation } from '../core/navigation.svelte'
 	import type { Session } from '../core/session'
 	import { preferences } from './preferences'
+	import { readAloud, stopReading, holdMicrophone, microphoneInUse, replyReading } from '../native/playback'
+	import { getNativeAndroidClientInfo } from '../native/bridge'
 	import { Navigator } from './commands'
 	import { offerVoiceDraft } from './language/draft'
 	import { stageDraft } from '../notes/handoff'
+	import { liveDictation } from './captions'
 	import { VoiceCapture, type Recognizer, type Stage, type Mode } from './record'
 	import type { Resolution, Choice } from './language/resolve'
 	import { unfinishedPart, completePart } from './language/continuation'
@@ -76,7 +79,12 @@
 	let continuation = '',
 		until = 0
 	let live = $state(false)
-	let speech: SpeechSynthesisUtterance | undefined
+	const speech = Symbol('command')
+	const readReplies = untrack(() => replyReading(session))
+	let availableVoice = $state(untrack(() => !session.deviceSid && 'speechSynthesis' in globalThis))
+	let release: (() => void) | undefined
+	let announcement = ''
+
 	const key = (v: Recognizer) =>
 		v.engine ? 'site/' + v.engine : JSON.stringify([v.id, v.name, v.rate, v.stream])
 	const profileKey = (v: VoiceChoice) => JSON.stringify([v.id, v.connection_id, v.model])
@@ -95,10 +103,11 @@
 		failed = false
 		try {
 			const base = { client: session.client, signal }
-			const [caps, choices, aliases] = await Promise.all([
+			const [caps, choices, aliases, liveChoices] = await Promise.all([
 				api.navigationCapabilities(base),
 				api.voiceControlOptions(base),
 				ondictate ? undefined : api.voiceAliases(base),
+				ondictate ? api.notesLiveConnections(base).catch(() => undefined) : undefined,
 			])
 			signal.throwIfAborted()
 			local = !!caps.data.local
@@ -125,7 +134,13 @@
 			for (const c of choices.data.speech ?? [])
 				if (c.id) {
 					const name = [c.name, c.model, c.shared_by].filter(Boolean).join(' · ')
-					list.push({ id: c.id, name: name || c.id, stream: !!c.streaming, rate: c.sample_rate || 16000 })
+					list.push({
+						id: c.id,
+						name: name || c.id,
+						stream: !!c.streaming,
+						rate: c.sample_rate || 16000,
+						multiple: liveDictation(c, liveChoices?.data),
+					})
 				}
 			recognizers = list
 			const selectedId = choices.data.default_speech
@@ -141,17 +156,24 @@
 		}
 	}
 	function speak(label: string) {
-		if (!narrate || (capture && mode === 'continuous') || !globalThis.speechSynthesis) return
-		const voice = new SpeechSynthesisUtterance(label)
-		voice.lang = zh ? 'zh-CN' : 'en'
-		voice.onend = () => {
-			if (speech === voice) speech = undefined
+		if (!narrate || !label || signal.aborted || !availableVoice || (capture && mode === 'continuous')) return
+		if (capture) {
+			announcement = label
+			return
 		}
-		speech = voice
-		speechSynthesis.speak(voice)
+		void readAloud(session, label, speech).then((outcome) => {
+			if (!signal.aborted && outcome === 'unavailable') {
+				problem = zh
+					? '未找到可用的离线语音，请检查系统朗读设置。'
+					: 'No local voice. Check device speech settings.'
+				small = false
+			}
+		})
 	}
 	let operation: AbortController | undefined
 	function cancel() {
+		announcement = ''
+		stopReading(speech)
 		operation?.abort()
 		capture?.close()
 		continuation = ''
@@ -263,7 +285,14 @@
 		elapsed = 0
 		live = false
 		bars = Array(34).fill(0)
-		if (speech) speechSynthesis.cancel()
+		announcement = ''
+		if (microphoneInUse()) {
+			problem = zh
+				? '麦克风正在使用，请先结束其他录音。'
+				: 'Stop the other recording before using the microphone.'
+			return
+		}
+		release = holdMicrophone()
 		const recorder = new VoiceCapture(session, {
 			speech: current,
 			mode,
@@ -283,6 +312,21 @@
 			onpartial: (partial) => {
 				heard = partial.slice(-240)
 			},
+			onconfirmed: ondictate
+				? (confirmed) => {
+						if (signal.aborted || !ondictate) return false
+						if (!ondictate(confirmed)) {
+							problem = zh
+								? '输入框暂时无法接收，请复制识别结果。'
+								: 'The draft cannot accept more text. Copy your transcript.'
+							heard = confirmed
+							small = false
+							return false
+						}
+						output = zh ? '已逐句加入草稿，尚未发送。' : 'Confirmed sentences added to your unsent draft.'
+						return true
+					}
+				: undefined,
 			ontext: run,
 			onerror: (f) => {
 				operation?.abort()
@@ -290,7 +334,12 @@
 				small = false
 			},
 			onend: () => {
+				release?.()
+				release = undefined
 				capture = undefined
+				const pending = announcement
+				announcement = ''
+				if (pending) speak(pending)
 				live = false
 			},
 		})
@@ -319,12 +368,16 @@
 		}
 	}
 	onMount(() => {
+		if (session.deviceSid)
+			void getNativeAndroidClientInfo().then((info) => {
+				availableVoice = !!info?.capabilities.speechPlayback
+			})
 		void load()
 	})
 	onDestroy(() => {
 		life.abort()
 		cancel()
-		if (speech) speechSynthesis.cancel()
+		release?.()
 	})
 </script>
 
@@ -494,7 +547,7 @@
 								? '优先识别明确口令。选择模板后，复杂指令及本次面板最近 4 条成功指令可发给该模型。只查找和翻页。'
 								: 'Exact commands run first. A selected model may receive a complex command and up to four previous successful instructions from this panel. Navigation only.'}
 						</small>
-						{#if 'speechSynthesis' in globalThis}
+						{#if availableVoice}
 							<label class="v-check">
 								<input
 									type="checkbox"
@@ -504,6 +557,13 @@
 										save()
 									}}
 								/>{zh ? '简短播报结果，连续收音时静音' : 'Announce results, except during continuous input'}
+							</label>
+						{/if}
+						{#if availableVoice}
+							<label class="v-check">
+								<input type="checkbox" bind:checked={$readReplies} />{zh
+									? '用本机语音朗读当前对话的新回复'
+									: 'Read new replies in the open chat using a device voice'}
 							</label>
 						{/if}
 						{#if book && nav}<AliasBook
@@ -534,6 +594,11 @@
 						<Mic size={18} />{zh ? '开始录音' : 'Start recording'}
 					</button>
 					<small>
+						{#if ondictate && mode === 'continuous' && current.multiple}
+							{zh
+								? '连续听写 · 逐句加入草稿，停止前可随时编辑。'
+								: 'Continuous dictation · Edit the draft as confirmed sentences arrive.'}
+						{/if}
 						{current.name} · {current.engine
 							? zh
 								? '本站识别'

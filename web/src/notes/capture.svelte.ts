@@ -158,23 +158,7 @@ export function capture(
 		onSegment: (receipt: Receipt) => void
 	},
 ) {
-	const display = $state({
-		state: 'idle' as LiveRecordingState,
-		error: '',
-		partial: '',
-		elapsed: 0,
-		sentBytes: 0,
-		bytesPerSecond: 0,
-		bufferedSeconds: 0,
-		savedSegments: 0,
-		model: '',
-		endpoint: '',
-		screenAwake: false,
-		retryAttempt: 0,
-		retryInSeconds: 0,
-		recoveryWarning: false,
-		diagnostics: emptyDiagnostics(),
-	})
+	const display = $state(initialDisplay())
 	const active = () => !['idle', 'paused'].includes(display.state)
 	let generation = 0
 	let session: Session | undefined
@@ -837,4 +821,24 @@ export function capture(
 		if (session) fail(session, 'permission_changed')
 	}
 	return { display, active, start, stop, revoke }
+}
+
+export function initialDisplay() {
+	return {
+		state: 'idle' as LiveRecordingState,
+		error: '',
+		partial: '',
+		elapsed: 0,
+		sentBytes: 0,
+		bytesPerSecond: 0,
+		bufferedSeconds: 0,
+		savedSegments: 0,
+		model: '',
+		endpoint: '',
+		screenAwake: false,
+		retryAttempt: 0,
+		retryInSeconds: 0,
+		recoveryWarning: false,
+		diagnostics: emptyDiagnostics(),
+	}
 }

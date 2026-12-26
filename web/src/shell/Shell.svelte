@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte'
+	import { getNativeAndroidClientInfo, openNativeAndroidClientSettings } from '../native/bridge'
 	import { provideTracking } from '../time/gate'
 	import { createQuery } from '@tanstack/svelte-query'
 	import {
@@ -7,6 +8,7 @@
 		UsersRound,
 		Globe2,
 		UserRoundCog,
+		Smartphone,
 		HardDrive,
 		CalendarDays,
 		Workflow,
@@ -79,6 +81,23 @@
 	let masked = $state(false)
 	let menu = $state<HTMLDialogElement>(),
 		account = $state<HTMLDialogElement>()
+	let deviceSupported = $state(false),
+		deviceFailed = $state(false)
+	onMount(() => {
+		if (session.deviceSid)
+			void getNativeAndroidClientInfo().then((info) => {
+				if (!session.signal.aborted) deviceSupported = !!info?.capabilities.clientSettings
+			})
+	})
+	async function openDevice() {
+		deviceFailed = false
+		try {
+			await openNativeAndroidClientSettings()
+			account?.close()
+		} catch {
+			deviceFailed = true
+		}
+	}
 	let draftCount = $state(0),
 		clearDrafts = $state(false)
 	function showAccount() {
@@ -678,6 +697,14 @@
 		{#if !masked}
 			<hr />
 			<p>{name}</p>
+			{#if deviceSupported}
+				<button class="action" onclick={openDevice}>
+					<Smartphone size={18} />{zh ? '客户端设置' : 'App settings'}
+				</button>
+				{#if deviceFailed}<small role="alert">
+						{zh ? '请将客户端切回前台，再打开设置。' : 'Return to the app and reopen settings.'}
+					</small>{/if}
+			{/if}
 			<button
 				class="action"
 				onclick={() => {
@@ -1010,6 +1037,10 @@
 		}
 	}
 	@media (max-width: 360px) {
+		.mast.projectTools {
+			gap: 2px;
+			padding-inline: 2px;
+		}
 		.mast.projectTools > a {
 			display: none;
 		}

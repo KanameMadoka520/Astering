@@ -13,7 +13,7 @@ export async function voiceFixture(p) {
 	let book = { revision: 0, aliases: [] }
 	let decisions = []
 	let starts = 0
-	let frames = 0
+	let longStarts = 0
 	let result = '合成听写，不自动发送。'
 	await p.route(/\/api\/v2\/projects(?:\?|$)/, (r) =>
 		r.fulfill({ json: { items: [project], total_pages: 1 } }),
@@ -52,23 +52,56 @@ export async function voiceFixture(p) {
 				return r.fulfill({ json: { personal: true, options: true, assistant: true } })
 		}
 	})
+	await p.route('**/api/v2/notes/live-connections', (r) =>
+		r.fulfill({
+			json: [
+				{
+					id: 'local',
+					model: 'test-asr',
+					name: '合成收音',
+					sample_rate: 16000,
+					protocol: 'dashscope-asr',
+					default: true,
+					endpoint: 'mock',
+				},
+			],
+		}),
+	)
 	await p.routeWebSocket('**/api/v2/ai/speech/live', (ws) => {
+		let frames = 0
+		let dictating = false
 		ws.onMessage((data) => {
 			if (typeof data !== 'string') {
 				frames++
+				if (dictating) {
+					if (frames === 1) {
+						ws.send(JSON.stringify({ type: 'transcript', id: 'a', text: '草稿', final: false }))
+						ws.send(JSON.stringify({ type: 'transcript', id: 'b', text: '第二句。', final: true }))
+						ws.send(JSON.stringify({ type: 'transcript', id: 'a', text: '第一句。', final: true }))
+						ws.send(JSON.stringify({ type: 'transcript', id: 'a', text: '第一句。', final: true }))
+					}
+					return
+				}
 				if (frames === 1) ws.send(JSON.stringify({ type: 'transcript', id: 1, text: '合成', final: false }))
 				return
 			}
 			const message = JSON.parse(data)
-			if (message.action === 'start') {
+			if (message.action === 'start' || message.action === 'dictate') {
 				assert.equal(message.connection_id, 'local')
 				assert.ok(message.token)
-				starts++
+				if (message.action === 'dictate') {
+					assert.equal(message.navigation, false)
+					dictating = true
+					longStarts++
+				} else starts++
 				ws.send(JSON.stringify({ type: 'ready', sample_rate: 16000 }))
 			}
 			if (message.action === 'stop') {
 				assert.ok(frames > 0)
-				ws.send(JSON.stringify({ type: 'done', text: result }))
+				if (dictating) {
+					ws.send(JSON.stringify({ type: 'transcript', id: 'c', text: '结束。', final: true }))
+					ws.send(JSON.stringify({ type: 'done', text: '第一句。\n第二句。\n结束。' }))
+				} else ws.send(JSON.stringify({ type: 'done', text: result }))
 			}
 		})
 	})
@@ -96,6 +129,7 @@ export async function voiceFixture(p) {
 	return {
 		decisions,
 		started: () => starts,
+		longStarts: () => longStarts,
 		set: (s) => {
 			result = s
 		},
@@ -112,6 +146,15 @@ export async function dictate(p, state, shot, name) {
 	await shot(p, name + '-microphone')
 	await panel.locator('.v-stop').click()
 	await expect(box).toHaveValue('合成听写，不自动发送。')
+	await box.clear()
+	await panel.locator('.v-mode button').nth(2).click()
+	await panel.locator('.v-start').click()
+	await expect(box).toHaveValue('第一句。 第二句。')
+	await box.fill('手工调整。')
+	await panel.locator('.v-stop').click()
+	await expect(box).toHaveValue('手工调整。 结束。')
+	await panel.locator('.v-mode').waitFor()
+	assert.equal(state.longStarts(), 1)
 	await panel.locator('header button:last-child').click()
 	await box.clear()
 	assert.equal(state.started(), 1)
