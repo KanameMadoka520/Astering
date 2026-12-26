@@ -121,7 +121,7 @@ def old(db,files):
 
 
 @contextmanager
-def new(db,files,*,automation_clock=False,bark_queue=False):
+def new(db,files,*,automation_clock=False,bark_queue=False,hook_mode=None):
     assert db in created
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0))
@@ -131,6 +131,11 @@ def new(db,files,*,automation_clock=False,bark_queue=False):
          "ASTERING_SERVICE_PUBLICURL":lab["ORIGIN"]+"/","ASTERING_FILES_BASEPATH":str(files)}
     if automation_clock:
         env["ASTERING_JOBS_AUTOMATIONS"]="1"
+    if hook_mode is not None:
+        assert hook_mode in ("capture","worker")
+        env["ASTERING_WEBHOOKS_CAPTURE"]="1"
+        if hook_mode=="worker":
+            env["ASTERING_JOBS_WEBHOOKS"]="1"
     if bark_queue:
         env["ASTERING_JOBS_BARK"]="1"
     binary=ROOT/"server/target"/os.environ.get("ASTERING_TEST_PROFILE","debug")/"astering"

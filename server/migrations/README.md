@@ -46,3 +46,23 @@ psql -X --set=ON_ERROR_STOP=1 --single-transaction --file=server/migrations/0002
 ```
 
 撤回脚本只移除这张表和索引。已经提交的用户删除和已清理的文件不会恢复。如需还原内容，使用同一时点的完整离线备份。旧版在启动和整点执行的清理、角色分派逻辑有差异，切回前必须保持旧调度关闭，核实未完成的计划与无主数据，确保不会意外转交管理权或删除仍需保留的文件。验证步骤见 [账号注销](../crates/app/src/retirement/README.md)。
+
+## 0003 Webhook 待投递事件
+
+仅在已有 .81 表结构、已备份且停止写入的副本上操作。安装行级触发器需要在业务表上短暂取得锁。用单事务执行迁移，打开开关前需核对订阅目的地、外发策略、访问授权与队列空间。真实外发未在实验环境启用。
+
+```bash
+psql -X --set=ON_ERROR_STOP=1 --single-transaction --file=server/migrations/0003_webhooks.up.sql
+```
+
+- 默认仅提供订阅管理。启用自动投递时，在所有新写入进程设 `ASTERING_WEBHOOKS_CAPTURE=1`，在至少一个工作进程设 `ASTERING_JOBS_WEBHOOKS=1`。后者也会启用捕获。缺表或缺少触发器时拒绝启动。旧进程没有会话标记，不会重复入队。
+- 仅对已有订阅保存业务事件。队列包含任务、正文和评论，必须像业务表一样保护。地址、口令与签名密钥仍从原表读取。删除订阅自动清除队列。已发出的网络请求无法撤回。发送前复核订阅、归属、用户状态、项目权限和关联任务范围。
+- 发送默认只允许公网 HTTPS。旧 HTTP 目的地需单独审计，确认可接受明文传输后才可在工作进程设置 `ASTERING_WEBHOOKS_ALLOWHTTP=1`。禁止代理、重定向、私网目标和 URL 中的用户名密码。超时默认 30 秒，可通过 `ASTERING_WEBHOOKS_TIMEOUTSECONDS` 设置 1 到 300 秒。
+- 同一订阅按序执行。传输中断及部分暂时性状态码限次退避，过期或失效的队列项停止发送。接收方应按 `X-Astering-Delivery` 去重，按原请求字节校验 `X-Vikunja-Signature`。工作进程在请求完成后崩溃可能导致重复投递。关闭工作进程时仍开启捕获会使队列持续增长。
+- 撤回前停止捕获、排空任务、停止投递。尚有积压时撤回脚本会报错。禁止直接删表丢弃待投递业务事件。确认旧应用可以安全接管后按单事务撤回。
+
+```bash
+psql -X --set=ON_ERROR_STOP=1 --single-transaction --file=server/migrations/0003_webhooks.down.sql
+```
+
+使用 `tools/rewrite/lab run python3 -Bu tools/rewrite/webhooks_queue.py` 在一次性合成库测试安装、事务回滚、多类事件、身份归属、后台拒绝本机目的地、取消及撤回。投递覆盖仍在开发，待补齐逾期汇总、已删除项目、外部接收端与多实例长时验证。此迁移不应直接在生产运行。

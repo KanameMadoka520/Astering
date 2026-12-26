@@ -193,7 +193,8 @@ impl Principal {
     /// Always take the user lock before any SID lock, as in revocation.
     pub async fn revalidate(&self, conn: &mut PgConnection) -> Result<(), AuthError> {
         let user = sqlx::query_scalar::<_, i64>(
-            "SELECT id FROM users
+            "SELECT id, CASE WHEN current_setting('astering.capture_hooks', true)='on'
+                    THEN set_config('astering.actor_id',id::text,true) END FROM users
              WHERE id=$1 AND status=0 AND COALESCE(bot_owner_id,0)=0
                AND (NOT $2 OR NULLIF(deletion_scheduled_at,TIMESTAMP '0001-01-01') IS NULL) FOR SHARE",
         )

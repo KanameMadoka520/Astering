@@ -191,6 +191,14 @@ impl Application {
             }
         };
         Access::load(&mut tx, actor).await?.writable(projects)?;
+        // Human writes have the same transaction-local attribution from
+        // Principal::revalidate. Link IDs never resolve to human accounts.
+        if actor.human().is_none() && self.0.capture_hooks {
+            sqlx::query("SELECT set_config('astering.actor_id',$1,true)")
+                .bind(actor.id().to_string())
+                .execute(&mut *tx)
+                .await?;
+        }
         // Project/ancestor gates precede ordered view and task locks. READ COMMITTED
         // gives the subsequent ACL query a fresh snapshot after any lock wait.
         let rows = sqlx::query_as::<_, (ProjectId, bool)>(

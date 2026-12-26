@@ -46,6 +46,7 @@ use tower_http::{compression::CompressionLayer, set_header::SetResponseHeaderLay
 pub struct Application(Arc<Shared>);
 
 struct Shared {
+    capture_hooks: bool,
     pool: PgPool,
     auth: Identity,
     conversations: Directory,
@@ -77,10 +78,11 @@ impl Actor {
 
 impl Application {
     pub async fn connect(cfg: Config) -> std::result::Result<Self, &'static str> {
+        let capture_hooks = webhooks::capture()?;
         let pool=PgPoolOptions::new().max_connections(cfg.connections)
             .acquire_timeout(Duration::from_secs(5))
-            .after_connect(|db,_|Box::pin(async move {
-                sqlx::query("SELECT set_config('TimeZone','UTC',false), set_config('statement_timeout','15s',false), set_config('lock_timeout','4s',false)").execute(db).await?;
+            .after_connect(move |db,_|Box::pin(async move {
+                sqlx::query("SELECT set_config('TimeZone','UTC',false), set_config('statement_timeout','15s',false), set_config('lock_timeout','4s',false),set_config('astering.capture_hooks',$1,false)").bind(if capture_hooks{"on"}else{"off"}).execute(db).await?;
                 Ok(())
             })).connect_with(cfg.database.clone()).await.map_err(|_|"Cannot connect to PostgreSQL")?;
         let app = Self::assemble(cfg, pool)?;
@@ -107,6 +109,7 @@ impl Application {
             showcase,
             system,
             drive,
+            capture_hooks: webhooks::capture()?,
             page_max: cfg.page_max,
             public_url: cfg.public_url,
             timezone,

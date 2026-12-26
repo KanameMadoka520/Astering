@@ -18,6 +18,9 @@ use serde_json::Value;
 use sqlx::PgConnection;
 use url::Url;
 
+mod dispatch;
+pub(crate) use dispatch::capture;
+
 const DIRECT: &[&str] = &["task.overdue", "task.reminder.fired", "tasks.overdue"];
 const EVENTS: &[&str] = &[
     "project.deleted",

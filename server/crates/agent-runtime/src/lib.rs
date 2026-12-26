@@ -15,7 +15,7 @@ pub use protocol::{Answer, Call, Function, Message, Picture, Usage};
 use thiserror::Error;
 pub use transport::{
     Gateway, Network, Provider, SearchProvider, SearchReport, Source, checked_get, checked_post,
-    validate_query,
+    validate_query, webhook_request,
 };
 
 #[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]

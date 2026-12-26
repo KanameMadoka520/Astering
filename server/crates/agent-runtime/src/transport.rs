@@ -233,6 +233,10 @@ pub(crate) async fn addresses(url: &Url) -> Result<Vec<std::net::SocketAddr>> {
     {
         return Err(Failure::Destination);
     }
+    pinned_addresses(url).await
+}
+
+async fn pinned_addresses(url: &Url) -> Result<Vec<std::net::SocketAddr>> {
     let host = url.host_str().ok_or(Failure::Destination)?;
     let port = url.port_or_known_default().ok_or(Failure::Destination)?;
     let addresses = tokio::time::timeout(
@@ -265,6 +269,29 @@ pub async fn checked_post(url: Url) -> Result<reqwest::RequestBuilder> {
         return Err(Failure::Destination);
     }
     Ok(checked_client(&url).await?.post(url))
+}
+
+/// Legacy webhooks alone can explicitly opt into public HTTP. This path
+/// never returns a general-purpose client and is not used by model adapters.
+pub async fn webhook_request(url: Url, allow_http: bool) -> Result<reqwest::RequestBuilder> {
+    if url.scheme() == "https" {
+        return checked_post(url).await;
+    }
+    if !allow_http
+        || url.scheme() != "http"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(Failure::Destination);
+    }
+    let resolved = pinned_addresses(&url).await?;
+    let host = url.host_str().ok_or(Failure::Destination)?;
+    let client = builder()
+        .resolve_to_addrs(host, &resolved)
+        .build()
+        .map_err(|_| Failure::Transport)?;
+    Ok(client.post(url))
 }
 
 pub(crate) async fn checked_client(url: &Url) -> Result<Client> {
