@@ -27,6 +27,32 @@ QUERY = {24:{'connection_id':'missing','version':'1'},154:{'year':2026},155:{'ye
 LIMIT = 4*1024*1024
 
 
+# Retired discovery entries can never legitimately issue an interactive
+# session. Do not waive generic changes to the route catalog or its size.
+RETIRED = {
+    'showcase': 'preview publish settings settings_create unpublish',
+    'system': ('accounts accounts_access accounts_events accounts_revoke_access '
+               'accounts_status mail_settings mail_settings_create settings_access '
+               'status usage_access usage_users'),
+    'other': 'ws',
+}
+RETIRED_NAMES={f'{g}.{a}' for g,v in RETIRED.items() for a in v.split()}
+
+
+def route_catalog(data):
+    names=set()
+    for group,entries in data.items():
+        assert isinstance(entries,dict) and entries
+        for action,entry in entries.items():
+            assert isinstance(entry,dict)
+            assert entry['method'] in {'ANY','GET','POST','PUT','PATCH','DELETE'}
+            path=entry['path']
+            assert path.startswith(('/api/v1/', '/api/v2/', '/dav/', '/feeds/')) and '?' not in path
+            assert re.fullmatch(r'[a-z0-9_-]+',group) and re.fullmatch(r'[a-z0-9_-]+',action)
+            names.add(group+'.'+action)
+    return names
+
+
 def schema(operation):
     item = operation['responses'].get('200',{}).get('content',{}).get('application/json')
     if not item:
@@ -85,6 +111,8 @@ def probe(client, url, params, validator):
             data = json.loads(content)
             if code==200:
                 result['invalid'] = violations(validator, data)
+                if url.endswith('/routes'):
+                    result['scopes']=route_catalog(data)
                 if isinstance(data,dict):
                     # Only top-level contract fields can appear in the report.
                     result['fields'] = sorted(k for k in data if re.fullmatch('[a-zA-Z_$][a-zA-Z0-9_]{0,62}',k))
@@ -122,6 +150,17 @@ def compare(cases, before, after):
         for role in ROLES:
             a,b = before[n,role],after[n,role]
             changes = [key for key in ('status','kind','fields','error_code') if a.get(key)!=b.get(key)]
+            reviewed=''
+            if n==220 and role!='anonymous':
+                # Require the exact reduction in the nested discovery table.
+                old,new=a.get('scopes',set()),b.get('scopes',set())
+                if (old-new==RETIRED_NAMES and not new-old and len(old)==179
+                    and set(a['fields'])-set(b['fields'])=={'showcase','system'}
+                    and not set(b['fields'])-set(a['fields']) and 'fields' in changes):
+                    changes.remove('fields')
+                    reviewed='interactive-only: '+','.join(sorted(old-new))
+                else:
+                    changes.append('scopes')
             invalid = sorted(set(b['invalid']) - set(a['invalid']))
             if invalid:
                 changes.append('schema')
@@ -135,13 +174,13 @@ def compare(cases, before, after):
             rows.append([f'SDK-{n:03}',name,role,a['status'],b['status'],' '.join(changes),
                          ','.join(sorted(set(a['fields'])-set(b['fields']))),
                          ','.join(sorted(set(b['fields'])-set(a['fields']))),
-                         a.get('error_code'),b.get('error_code'),a['kind'],b['kind'],' '.join(invalid)])
+                         a.get('error_code'),b.get('error_code'),a['kind'],b['kind'],' '.join(invalid),reviewed])
     out=Path(os.environ['ASTERING_LAB_DIR'])/('read-matrix-'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'.csv')
     with out.open('x') as file:
         writer=csv.writer(file)
-        writer.writerow(['id','method','role','legacy','candidate','review','absent','extra','old_code','new_code','old_type','new_type','schema'])
+        writer.writerow(['id','method','role','legacy','candidate','review','absent','extra','old_code','new_code','old_type','new_type','schema','reviewed_difference'])
         writer.writerows(rows)
-    print(out.name,len(cases),'routes',len(rows),'observations',len(seen),'routes with differences',dict(differences))
+    print(out.name,len(cases),'routes',len(rows),'observations',len(seen),'routes with unreviewed differences',dict(differences), sum(bool(r[-1]) for r in rows),'reviewed observations')
     return bool(seen)
 
 
