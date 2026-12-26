@@ -1,34 +1,10 @@
-"""Authenticated .81 <-> 3.0 checks on isolated fixtures. Never point at a user database."""
+"""Run with tools/rewrite/lab against the isolated candidate."""
 from concurrent.futures import ThreadPoolExecutor
-from os import environ
 from uuid import uuid4
 
-import requests
+from http_lab import call, editor, owner, reader, replace, visitor
 
-base = "http://127.0.0.1:13457/api/v2"
-assert environ['DATABASE_URL'].endswith('/candidate') and environ['LAB_PG']
 nonce = uuid4().hex[:8]
-
-
-def client(name, endpoint=base):
-    session = requests.Session()
-    session.trust_env = False
-    r = session.post(endpoint + '/login', json=dict(username=name, password=environ['LAB_LOGIN']), timeout=10)
-    r.raise_for_status()
-    session.headers["Authorization"] = "Bearer " + r.json()["token"]
-    return session
-
-
-def call(path, body=None, method=None, auth=None, status=(200, 201)):
-    verb = method or ("GET" if body is None else "POST")
-    r = (auth or owner).request(verb, base + path, json=body, timeout=15, allow_redirects=False)
-    assert r.status_code in status, (verb, path, r.status_code)
-    assert r.headers.get('Cache-Control') == 'private, no-store'
-    return r.json()
-
-
-def replace(key, value):
-    return [{"op": "replace", "path": "/" + key, "value": value}]
 
 
 def board(key):
@@ -37,7 +13,6 @@ def board(key):
     return f"/projects/{p['id']}", v, f"/projects/{p['id']}/views/{v['id']}/buckets"
 
 
-owner, reader, editor, visitor = map(client, ('mapper', 'reader', 'editor', 'visitor'))
 projects = call('/projects?expand=permissions')['items']
 p, view, b = board('SEA')
 other, wrong, buckets = board('LINE')

@@ -11,12 +11,22 @@ use axum::{
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
 
+mod edit;
+mod history;
+mod timeline;
+
 pub fn routes() -> Router<Application> {
     Router::new()
-        .route("/projects", get(list))
+        .route("/projects", get(list).post(edit::create))
         .route(
             "/projects/{project}",
-            get(read).patch(crate::mutations::favorite),
+            get(read).patch(edit::patch).put(edit::replace),
+        )
+        .route("/projects/history", get(history::read))
+        .route("/projects/timeline", get(timeline::read))
+        .route(
+            "/projects/{project}/completion",
+            axum::routing::post(edit::complete),
         )
         .route("/projects/{project}/views", get(views))
         .route("/projects/{project}/views/{view}", get(view))

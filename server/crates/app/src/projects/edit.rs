@@ -1,0 +1,265 @@
+use super::*;
+use crate::mutations::{Op, clean, color_valid};
+use axum::http::StatusCode;
+use serde::Deserialize;
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(super) struct Fields {
+    title: String,
+    description: String,
+    identifier: String,
+    hex_color: String,
+    is_archived: bool,
+    is_favorite: bool,
+    parent_project_id: Option<i64>,
+    position: f64,
+}
+
+impl Fields {
+    async fn validate(&mut self) -> Result<()> {
+        self.identifier = self.identifier.to_uppercase();
+        self.hex_color = self
+            .hex_color
+            .strip_prefix('#')
+            .unwrap_or(&self.hex_color)
+            .to_string();
+        if self.title.trim().is_empty()
+            || self.title.chars().count() > 250
+            || self.title.contains('\0')
+            || self.identifier.chars().count() > 10
+            || self.identifier.contains('\0')
+            || !color_valid(&self.hex_color)
+            || !self.position.is_finite()
+        {
+            return Err(Problem::invalid());
+        }
+        if self.parent_project_id.is_some_and(|id| id < 0) {
+            return Err(Problem::Request(
+                StatusCode::PRECONDITION_FAILED,
+                3009,
+                "Invalid parent project.",
+            ));
+        }
+        self.description = clean(std::mem::take(&mut self.description)).await?;
+        Ok(())
+    }
+}
+
+async fn identifier(conn: &mut PgConnection, value: &str, id: i64) -> Result<()> {
+    if value.is_empty() {
+        return Ok(());
+    }
+    // .81 allows multiple empty codes. Serialize only conflicting non-empty codes.
+    sqlx::query("SELECT pg_advisory_xact_lock(153,hashtext($1))")
+        .bind(value)
+        .execute(&mut *conn)
+        .await?;
+    if sqlx::query_scalar::<_, bool>(
+        "SELECT exists(SELECT 1 FROM projects WHERE identifier=$1 AND id<>$2)",
+    )
+    .bind(value)
+    .bind(id)
+    .fetch_one(conn)
+    .await?
+    {
+        return Err(Problem::Request(
+            StatusCode::BAD_REQUEST,
+            3007,
+            "A project with this identifier already exists.",
+        ));
+    }
+    Ok(())
+}
+async fn favorite(
+    conn: &mut PgConnection,
+    id: ProjectId,
+    actor: &Actor,
+    enabled: bool,
+) -> Result<()> {
+    let sql = if enabled {
+        "INSERT INTO favorites(entity_id,user_id,kind) VALUES($1,$2,2) ON CONFLICT DO NOTHING"
+    } else {
+        "DELETE FROM favorites WHERE entity_id=$1 AND user_id=$2 AND kind=2"
+    };
+    sqlx::query(sql)
+        .bind(id)
+        .bind(actor.id())
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+async fn response(app: &Application, actor: &Actor, id: ProjectId) -> Result<Json<Value>> {
+    let Json(mut data) = projects(app, actor, Some(id), Page::parse(None, 1)?).await?;
+    data.as_object_mut()
+        .ok_or_else(Problem::invalid)?
+        .remove("max_permission");
+    Ok(app.envelope("Project", data))
+}
+pub(super) async fn create(
+    State(app): State<Application>,
+    actor: Actor,
+    Json(mut f): Json<Fields>,
+) -> Result<(StatusCode, Json<Value>)> {
+    f.validate().await?;
+    let parent = f.parent_project_id.filter(|id| *id > 0);
+    let mut tx = match parent {
+        Some(id) => app.write(&actor, ProjectId(id)).await?,
+        None => app.0.auth.begin_authorized(&actor.0).await?,
+    };
+    identifier(&mut tx, &f.identifier, 0).await?;
+    let (id,at)=sqlx::query_as::<_,(ProjectId,chrono::NaiveDateTime)>("INSERT INTO projects(title,owner_id,description,identifier,hex_color,
+         background_file_id,background_blur_hash,position,parent_project_id,is_archived,created,updated)
+         VALUES ($1,$2,$3,$4,$5,0,'',$6,$7,$8,now(),now()) RETURNING id,created")
+         .bind(f.title).bind(actor.id()).bind(f.description).bind(f.identifier).bind(f.hex_color)
+         .bind(f.position).bind(parent).bind(f.is_archived).fetch_one(&mut *tx).await?;
+    sqlx::query("WITH roots AS (
+        INSERT INTO project_ancestors(ancestor_id,project_id,depth)
+        SELECT $1::bigint,$1,0 UNION ALL SELECT ancestor_id,$1,depth+1 FROM project_ancestors WHERE project_id=$2),
+        counters AS (INSERT INTO project_task_counters(project_id,last_index) VALUES ($1,0))
+        UPDATE projects SET position=id*65536.0 WHERE id=$1 AND position=0")
+        .bind(id).bind(parent).execute(&mut *tx).await?;
+    if f.is_favorite {
+        favorite(&mut tx, id, &actor, true).await?;
+    }
+    if f.is_archived {
+        sqlx::query("INSERT INTO project_lifecycle_events(project_id,kind,occurred_at) VALUES($1,'archived',now())")
+            .bind(id).execute(&mut *tx).await?;
+    }
+    let list = json!({"s":"","sort_by":null,"order_by":null,"filter":"done = false","filter_include_nulls":false});
+    astering_project_core::initial_views(&mut tx, id.0, actor.id(), Some(list), at).await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, response(&app, &actor, id).await?))
+}
+
+#[derive(Deserialize)]
+pub(super) struct Completion {
+    completed: bool,
+}
+
+pub(super) async fn complete(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(id): Path<ProjectId>,
+    Json(req): Json<Completion>,
+) -> Result<(StatusCode, Json<Value>)> {
+    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    for pass in 0..2 {
+        if crate::access::Access::load(&mut tx, &actor)
+            .await?
+            .permission(id)?
+            != 2
+        {
+            return Err(Problem::denied());
+        }
+        if pass == 0 {
+            sqlx::query("SELECT id FROM projects WHERE id IN (SELECT ancestor_id FROM project_ancestors WHERE project_id=$1) ORDER BY id FOR UPDATE")
+               .bind(id).execute(&mut *tx).await?;
+        }
+    }
+    sqlx::query(
+        "WITH changed AS (
+       UPDATE projects SET is_completed=$2,completed_at=CASE WHEN $2 THEN now() END,updated=now()
+       WHERE id=$1 AND is_completed<>$2 RETURNING id)
+       INSERT INTO project_lifecycle_events(project_id,kind,occurred_at)
+       SELECT id,CASE WHEN $2 THEN 'completed' ELSE 'reopened' END,now() FROM changed",
+    )
+    .bind(id)
+    .bind(req.completed)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, response(&app, &actor, id).await?))
+}
+
+pub(super) async fn patch(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(id): Path<ProjectId>,
+    Json(ops): Json<Vec<Op>>,
+) -> Result<Json<Value>> {
+    if ops.is_empty() || ops.len() > 32 {
+        return Err(Problem::invalid());
+    }
+    if let [op] = ops.as_slice()
+        && op.path == "/is_favorite"
+        && matches!(op.op.as_str(), "add" | "replace")
+    {
+        let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+        crate::access::Access::load(&mut tx, &actor)
+            .await?
+            .permission(id)?;
+        favorite(
+            &mut tx,
+            id,
+            &actor,
+            op.value.as_bool().ok_or_else(Problem::invalid)?,
+        )
+        .await?;
+        tx.commit().await?;
+        return response(&app, &actor, id).await;
+    }
+    update(&app, &actor, id, None, ops).await
+}
+
+pub(super) async fn replace(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(id): Path<ProjectId>,
+    Json(fields): Json<Fields>,
+) -> Result<Json<Value>> {
+    update(&app, &actor, id, Some(fields), Vec::new()).await
+}
+
+async fn update(
+    app: &Application,
+    actor: &Actor,
+    id: ProjectId,
+    fields: Option<Fields>,
+    ops: Vec<Op>,
+) -> Result<Json<Value>> {
+    let mut tx = app.write(actor, id).await?;
+    let row=sqlx::query("SELECT to_jsonb(p) AS doc,EXISTS(SELECT 1 FROM favorites WHERE entity_id=p.id AND kind=2 AND user_id=$2) AS star
+        FROM projects p WHERE id=$1").bind(id).bind(actor.id()).fetch_one(&mut *tx).await?;
+    let doc: Value = row.try_get("doc")?;
+    let parent = doc["parent_project_id"].as_i64().unwrap_or(0);
+    let mut form = json!({"title":doc["title"],"hex_color":doc["hex_color"].as_str().unwrap_or_default(),
+        "identifier":doc["identifier"].as_str().unwrap_or_default(),"position":doc["position"].as_f64().unwrap_or_default(),
+        "description":doc["description"].as_str().unwrap_or_default(),"parent_project_id":parent,
+        "is_archived":doc["is_archived"],"is_favorite":row.try_get::<bool,_>("star")?});
+    let mut description = false;
+    for op in ops {
+        let key = op.path.strip_prefix('/').ok_or_else(Problem::invalid)?;
+        let slot = form.get_mut(key).ok_or_else(Problem::unsupported)?;
+        match op.op.as_str() {
+            "test" if *slot != op.value => return Err(Problem::conflict()),
+            "test" => continue,
+            "add" | "replace" => {
+                *slot = op.value;
+                description |= key == "description";
+            }
+            _ => return Err(Problem::unsupported()),
+        }
+    }
+    let mut f = match fields {
+        Some(fields) => {
+            description = !fields.description.is_empty();
+            fields
+        }
+        None => serde_json::from_value(form).map_err(|_| Problem::invalid())?,
+    };
+    if f.parent_project_id.is_some_and(|p| p != parent) || f.is_archived {
+        return Err(Problem::unsupported());
+    }
+    if !description {
+        f.description.clear()
+    }
+    f.validate().await?;
+    identifier(&mut tx, &f.identifier, id.0).await?;
+    favorite(&mut tx, id, actor, f.is_favorite).await?;
+    sqlx::query("UPDATE projects SET title=$2,identifier=$3,hex_color=$4,description=coalesce($5,description),position=$6,
+        updated=now() WHERE id=$1").bind(id).bind(f.title).bind(f.identifier).bind(f.hex_color)
+        .bind(description.then_some(f.description)).bind(f.position).execute(&mut *tx).await?;
+    tx.commit().await?;
+    response(app, actor, id).await
+}

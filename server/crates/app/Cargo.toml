@@ -6,8 +6,10 @@ publish = false
 license = "AGPL-3.0-or-later"
 
 [dependencies]
+astering-project-core = {path="../project-core"}
 axum = { version = "0.8", features = ["macros"] }
 chrono = { version = "0.4", features = ["serde"] }
+futures-util = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "chrono", "json", "derive"] }
@@ -20,3 +22,4 @@ astering-conversations = { path = "../conversations", features = ["http"] }
 uuid = {version = "1", features = ["v4"]}
 url = "2"
 ammonia = "4"
+rustix = { version = "1", features = ["fs"] }

@@ -1,9 +1,7 @@
 use crate::{
     Actor, Application, Problem, Result,
-    access::{Access, BucketId, ProjectId, TaskId, Tx, ViewId},
+    access::{BucketId, ProjectId, TaskId, Tx, ViewId},
     board::{self, LaneView},
-    projects,
-    query::Page,
     tasks,
 };
 use axum::{
@@ -19,40 +17,11 @@ pub use ordering::position;
 
 #[derive(Deserialize)]
 pub struct Op {
-    op: String,
-    path: String,
+    pub(crate) op: String,
+    pub(crate) path: String,
     #[serde(default)]
-    value: Value,
+    pub(crate) value: Value,
 }
-pub async fn favorite(
-    State(app): State<Application>,
-    actor: Actor,
-    Path(p): Path<ProjectId>,
-    Json(ops): Json<Vec<Op>>,
-) -> Result<Json<Value>> {
-    let [op] = ops.as_slice() else {
-        return Err(Problem::unsupported());
-    };
-    if !matches!(op.op.as_str(), "add" | "replace") || op.path != "/is_favorite" {
-        return Err(Problem::unsupported());
-    }
-    let favorite = op.value.as_bool().ok_or_else(Problem::invalid)?;
-    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
-    Access::load(&mut tx, &actor).await?.permission(p)?;
-    let sql = if favorite {
-        "INSERT INTO favorites(entity_id,user_id,kind) VALUES($1,$2,2) ON CONFLICT DO NOTHING"
-    } else {
-        "DELETE FROM favorites WHERE entity_id=$1 AND user_id=$2 AND kind=2"
-    };
-    sqlx::query(sql)
-        .bind(p)
-        .bind(actor.id())
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
-    projects::projects(&app, &actor, Some(p), Page::parse(None, 1)?).await
-}
-
 async fn check_capacity(
     conn: &mut PgConnection,
     v: ViewId,
@@ -167,7 +136,7 @@ fn title_valid(title: &str) -> Result<()> {
     }
     Ok(())
 }
-fn color_valid(hex: &str) -> bool {
+pub(crate) fn color_valid(hex: &str) -> bool {
     hex.is_empty() || (hex.len() == 6 && hex.bytes().all(|c| c.is_ascii_hexdigit()))
 }
 pub async fn create(
@@ -252,7 +221,7 @@ pub async fn create(
     Ok((StatusCode::CREATED, app.envelope("Task", item)))
 }
 
-async fn clean(body: String) -> Result<String> {
+pub(crate) async fn clean(body: String) -> Result<String> {
     if body.is_empty() {
         return Ok(body);
     }

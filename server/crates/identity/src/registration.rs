@@ -197,28 +197,7 @@ async fn provision(
     .await?;
     // The .81 saved-filter convention reserves -1 for favorites.
     for (id, list_filter) in [(project, Some(filter("done = false"))), (-1 - saved, None)] {
-        let board:i64=sqlx::query_scalar(
-            "WITH views AS (
-                INSERT INTO project_views(project_id,view_kind,title,filter,position,
-                    bucket_configuration_mode,bucket_configuration,default_bucket_id,done_bucket_id,created,updated)
-                VALUES ($1,0,'List',$2,100,0,'null',0,0,$3,$3),($1,1,'Gantt',NULL,200,0,'null',0,0,$3,$3),
-                       ($1,2,'Table',NULL,300,0,'null',0,0,$3,$3),($1,3,'Kanban',NULL,400,1,'null',0,0,$3,$3)
-                RETURNING id,view_kind)
-             SELECT id FROM views WHERE view_kind=3")
-            .bind(id).bind(list_filter).bind(at).fetch_one(&mut *db).await?;
-        sqlx::query(
-            "WITH lanes AS (
-                INSERT INTO buckets(project_view_id,title,position,created_by_id,created,updated)
-                VALUES ($1,'To-Do',100,$2,$3,$3),($1,'Doing',200,$2,$3,$3),($1,'Done',300,$2,$3,$3)
-                RETURNING id,position)
-             UPDATE project_views SET default_bucket_id=(SELECT id FROM lanes WHERE position=100),
-                    done_bucket_id=(SELECT id FROM lanes WHERE position=300) WHERE id=$1",
-        )
-        .bind(board)
-        .bind(uid)
-        .bind(at)
-        .execute(&mut *db)
-        .await?;
+        astering_project_core::initial_views(db, id, uid, list_filter, at).await?;
     }
     Ok(())
 }
