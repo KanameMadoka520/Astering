@@ -5,12 +5,14 @@
 	let {
 		session,
 		zh,
+		automation = false,
 		selected,
 		change,
 		settings,
 	}: {
 		session: Session
 		zh: boolean
+		automation?: boolean
 		selected: string[]
 		change: (ids: string[]) => void
 		settings: () => void
@@ -28,9 +30,13 @@
 	</button>
 	{#if expanded}
 		<small>
-			{zh
-				? '仅给当前会话选择服务。外部操作会把调用参数发送给所选服务。'
-				: 'Choose servers for this conversation. Tool arguments are sent to the selected service.'}
+			{automation
+				? zh
+					? '仅对本计划生效。外部操作会把调用参数发送给选定的服务。'
+					: 'For this schedule only. Tool arguments are sent to the selected service.'
+				: zh
+					? '仅给当前会话选择服务。外部操作会把调用参数发送给所选服务。'
+					: 'Choose servers for this conversation. Tool arguments are sent to the selected service.'}
 		</small>
 		{#if source.isError}
 			<button class="action" onclick={() => source.refetch()}>

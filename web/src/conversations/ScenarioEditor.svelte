@@ -19,6 +19,7 @@
 		zh,
 		nav,
 		active,
+		automation = false,
 		onapply,
 		onclose,
 	}: {
@@ -26,6 +27,7 @@
 		zh: boolean
 		nav: Navigation
 		active?: AssistantProfile
+		automation?: boolean
 		onapply?: (profile: AssistantProfile) => void
 		onclose: () => void
 	} = $props()
@@ -515,7 +517,13 @@
 					disabled={busy || !prefs || !valid || missingModel || unsupported(draft.options, canSearch)}
 					onclick={apply}
 				>
-					{zh ? '用于当前对话' : 'Use for this chat'}<ArrowRight size={15} />
+					{automation
+						? zh
+							? '用于此计划'
+							: 'Apply to schedule'
+						: zh
+							? '用于当前对话'
+							: 'Use for this chat'}<ArrowRight size={15} />
 				</button>{/if}
 		</div>
 	</footer>

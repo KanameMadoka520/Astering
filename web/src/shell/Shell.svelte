@@ -8,6 +8,7 @@
 		UserRoundCog,
 		HardDrive,
 		CalendarDays,
+		Workflow,
 		Orbit,
 		NotebookPen,
 		SlidersHorizontal,
@@ -100,6 +101,7 @@
 		aiSettings: zh ? '模型与共享' : 'Models & sharing',
 		compass: zh ? '星图' : 'Compass',
 		notes: zh ? '笔记' : 'Notes',
+		automations: zh ? '自动化' : 'Automations',
 		calendar: zh ? '日历' : 'Calendar',
 		drive: zh ? '我的网盘' : 'Drive',
 		tags: zh ? '标签' : 'Labels',
@@ -131,6 +133,7 @@
 					(route.name === 'storage' && labels.storage) ||
 					(route.name === 'notes' && labels.notes) ||
 					(route.name === 'compass' && labels.compass) ||
+					(route.name === 'automations' && labels.automations) ||
 					(route.name === 'calendar' && labels.calendar) ||
 					(route.name === 'drive' && labels.drive) ||
 					(route.name === 'ai'
@@ -254,6 +257,15 @@
 		title={zh ? '阿罗娜' : 'Arona'}
 	>
 		<MessageSquareText size={20} />{zh ? '阿罗娜' : 'Arona'}
+	</a>
+	<a
+		class={{ current: route.name === 'automations' }}
+		href="/automations"
+		aria-current={route.name === 'automations' ? 'page' : undefined}
+		onclick={(e) => go(e, '/automations')}
+		title={labels.automations}
+	>
+		<Workflow size={20} />{labels.automations}
 	</a>
 	<a
 		class={{ current: route.name === 'labels' }}
@@ -421,6 +433,14 @@
 		{:else if route.name === 'upcoming'}
 			{#await import('../calendar/Upcoming.svelte')}
 				<div role="status" class="stage">{zh ? '正在打开近期任务…' : 'Opening upcoming tasks…'}</div>
+			{:then page}
+				<page.default {session} {lang} {nav} projects={active} />
+			{:catch err}
+				<Issue {lang} error={err} />
+			{/await}
+		{:else if route.name === 'automations'}
+			{#await import('../automations/Automations.svelte')}
+				<div role="status" class="stage">{zh ? '正在打开自动化…' : 'Opening automations…'}</div>
 			{:then page}
 				<page.default {session} {lang} {nav} projects={active} />
 			{:catch err}
