@@ -14,7 +14,7 @@ pub(super) fn routes() -> Router<Application> {
 
 async fn list(
     State(app): State<Application>,
-    actor: Actor,
+    actor: SharedActor,
     Path(id): Path<TaskId>,
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
@@ -184,7 +184,7 @@ async fn touch(db: &mut PgConnection, p: ProjectId) -> Result<()> {
 }
 async fn add(
     State(app): State<Application>,
-    actor: Actor,
+    actor: SharedActor,
     Path(id): Path<TaskId>,
     Json(data): Json<Addition>,
 ) -> Result<(StatusCode, Json<Value>)> {
@@ -198,7 +198,7 @@ async fn add(
 }
 async fn replace(
     State(app): State<Application>,
-    actor: Actor,
+    actor: SharedActor,
     Path(id): Path<TaskId>,
     Json(data): Json<Group>,
 ) -> Result<Json<Value>> {
@@ -211,7 +211,7 @@ async fn replace(
 }
 async fn remove(
     State(app): State<Application>,
-    actor: Actor,
+    actor: SharedActor,
     Path((id, uid)): Path<(TaskId, i64)>,
 ) -> Result<StatusCode> {
     if uid <= 0 {

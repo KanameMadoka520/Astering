@@ -1,0 +1,278 @@
+//! The same explicit table drives authorization, issuance and discovery.
+//! Only matched Axum patterns count. Never derive authority by URL prefix,
+//! resource name, arbitrary path parameter, or a method on a sibling route.
+use crate::{Application, Result};
+use astering_identity::{ApiKey, AuthError, Permissions};
+use axum::{extract::MatchedPath, http::request::Parts};
+use serde_json::{Value, json};
+
+type Scope = (&'static str, &'static str, &'static str, &'static str);
+const ROUTES: &[Scope] = &[
+    ("other", "routes", "GET", "/routes"),
+    ("projects", "read_all", "GET", "/projects"),
+    ("projects", "read_one", "GET", "/projects/{project}"),
+    (
+        "projects",
+        "background",
+        "GET",
+        "/projects/{project}/background",
+    ),
+    (
+        "projects_views",
+        "read_all",
+        "GET",
+        "/projects/{project}/views",
+    ),
+    (
+        "projects_views",
+        "read_one",
+        "GET",
+        "/projects/{project}/views/{view}",
+    ),
+    (
+        "projects_views_tasks",
+        "read_all",
+        "GET",
+        "/projects/{project}/views/{view}/tasks",
+    ),
+    (
+        "projects",
+        "tasks_by_index",
+        "GET",
+        "/projects/{project}/tasks/by-index/{index}",
+    ),
+    (
+        "projects",
+        "views_buckets",
+        "GET",
+        "/projects/{project}/views/{view}/buckets",
+    ),
+    (
+        "projects",
+        "views_buckets_create",
+        "POST",
+        "/projects/{project}/views/{view}/buckets",
+    ),
+    (
+        "projects",
+        "views_buckets_update",
+        "PUT",
+        "/projects/{project}/views/{view}/buckets/{bucket}",
+    ),
+    (
+        "projects",
+        "views_buckets_tasks",
+        "GET",
+        "/projects/{project}/views/{view}/buckets/tasks",
+    ),
+    (
+        "projects",
+        "views_buckets_tasks_update",
+        "PUT",
+        "/projects/{project}/views/{view}/buckets/{bucket}/tasks",
+    ),
+    ("tasks", "calendar", "GET", "/tasks/calendar"),
+    ("reactions", "read_all", "GET", "/tasks/{task}/reactions"),
+    (
+        "reactions",
+        "read_all",
+        "GET",
+        "/comments/{comment}/reactions",
+    ),
+    ("tasks", "read_all", "GET", "/tasks"),
+    ("tasks", "read_all", "GET", "/projects/{project}/tasks"),
+    ("tasks", "create", "POST", "/projects/{project}/tasks"),
+    ("tasks", "read_one", "GET", "/tasks/{task}"),
+    ("tasks", "update", "PATCH", "/tasks/{task}"),
+    ("tasks", "position", "PUT", "/tasks/{task}/position"),
+    (
+        "tasks",
+        "repeat_buckets",
+        "GET",
+        "/tasks/{task}/repeat-buckets/{view}",
+    ),
+    (
+        "tasks",
+        "repeat_buckets_update",
+        "PUT",
+        "/tasks/{task}/repeat-buckets/{view}",
+    ),
+    (
+        "tasks_assignees",
+        "read_all",
+        "GET",
+        "/tasks/{task}/assignees",
+    ),
+    (
+        "tasks_assignees",
+        "create",
+        "POST",
+        "/tasks/{task}/assignees",
+    ),
+    (
+        "tasks_assignees",
+        "delete",
+        "DELETE",
+        "/tasks/{task}/assignees/{user}",
+    ),
+    (
+        "tasks_assignees",
+        "update_bulk",
+        "PUT",
+        "/tasks/{task}/assignees/bulk",
+    ),
+    (
+        "tasks_attachments",
+        "read_all",
+        "GET",
+        "/tasks/{task}/attachments",
+    ),
+    (
+        "tasks_attachments",
+        "read_one",
+        "GET",
+        "/tasks/{task}/attachments/{attachment}",
+    ),
+    (
+        "tasks_attachments",
+        "create",
+        "POST",
+        "/tasks/{task}/attachments",
+    ),
+    (
+        "tasks_attachments",
+        "delete",
+        "DELETE",
+        "/tasks/{task}/attachments/{attachment}",
+    ),
+    (
+        "tasks",
+        "attachments_preview",
+        "GET",
+        "/tasks/{task}/attachments/{attachment}/preview",
+    ),
+    (
+        "tasks_comments",
+        "read_all",
+        "GET",
+        "/tasks/{task}/comments",
+    ),
+    ("tasks_comments", "create", "POST", "/tasks/{task}/comments"),
+    (
+        "tasks_comments",
+        "read_one",
+        "GET",
+        "/tasks/{task}/comments/{commentid}",
+    ),
+    (
+        "tasks_comments",
+        "update",
+        "PUT",
+        "/tasks/{task}/comments/{commentid}",
+    ),
+    (
+        "tasks_comments",
+        "delete",
+        "DELETE",
+        "/tasks/{task}/comments/{commentid}",
+    ),
+];
+
+fn enabled(app: &Application, scope: &Scope) -> bool {
+    match (scope.0, scope.1) {
+        ("tasks_attachments", _) | ("tasks", "attachments_preview") => app.0.drive.attachments,
+        ("projects", "background") => app.0.drive.backgrounds_enabled(),
+        _ => true,
+    }
+}
+
+pub(super) fn catalog(app: &Application) -> Value {
+    let mut out = json!({});
+    for (group, action, method, pattern) in ROUTES.iter().filter(|s| enabled(app, s)) {
+        if out[group][action].is_null() {
+            let path = format!("/api/v2{}", pattern.replace('{', ":").replace('}', ""));
+            out[group][action] = json!({"method":method,"path":path});
+        }
+    }
+    out
+}
+
+pub(super) fn valid(app: &Application, permissions: &Permissions) -> bool {
+    permissions.iter().all(|(stored, actions)| {
+        let group = stored.replace('-', "_");
+        actions.iter().all(|action| {
+            ROUTES
+                .iter()
+                .any(|scope| scope.0 == group && scope.1 == action && enabled(app, scope))
+        })
+    })
+}
+
+fn expansion_allowed(key: &ApiKey, query: &str) -> bool {
+    url::form_urlencoded::parse(query.as_bytes())
+        .filter(|(k, _)| k == "expand")
+        .all(|(_, value)| {
+            value.split(',').all(|field| match field {
+                "comments" | "comment_count" => key.allows("tasks_comments", "read_all"),
+                "reactions" => key.allows("reactions", "read_all"),
+                "time_entries_count" => key.allows("time_entries", "read_all"),
+                "subtasks" | "buckets" | "is_unread" | "" => true,
+                _ => false,
+            })
+        })
+}
+
+fn matched(method: &str, path: &str) -> Option<&'static Scope> {
+    let route = path.strip_prefix("/api/v2")?;
+    ROUTES.iter().find(|(_, _, verb, pattern)| {
+        *pattern == route && (*verb == method || (*verb == "PUT" && method == "PATCH"))
+    })
+}
+
+pub(crate) async fn authorize(app: &Application, parts: &Parts) -> Result<ApiKey> {
+    let method = parts.method.as_str();
+    let route = parts
+        .extensions
+        .get::<MatchedPath>()
+        .ok_or(AuthError::TOKEN)?;
+    let scope = matched(method, route.as_str())
+        .filter(|s| enabled(app, s))
+        .ok_or(AuthError::TOKEN)?;
+    let key = app.0.auth.api_key(&parts.headers).await?;
+    if key.notification_only()
+        || !key.allows(scope.0, scope.1)
+        || (method == "GET" && !expansion_allowed(&key, parts.uri.query().unwrap_or_default()))
+    {
+        return Err(AuthError::TOKEN.into());
+    }
+    Ok(key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn exact_path_and_method_only() {
+        let mut seen = std::collections::BTreeSet::new();
+        for row in ROUTES {
+            assert!(seen.insert((row.2, row.3)));
+            assert_eq!(matched(row.2, &format!("/api/v2{}", row.3)), Some(row));
+        }
+        assert_eq!(
+            matched("PATCH", "/api/v2/tasks/{task}/comments/{commentid}")
+                .unwrap()
+                .1,
+            "update"
+        );
+        for (verb, path) in [
+            ("HEAD", "/api/v2/tasks"),
+            ("GET", "/api/v1/tasks"),
+            ("DELETE", "/api/v2/tasks"),
+            ("GET", "/api/v2/tasks/42"),
+            ("GET", "/api/v2/tokens"),
+            ("POST", "/api/v2/projects/{project}/shares"),
+        ] {
+            assert!(matched(verb, path).is_none());
+        }
+    }
+}

@@ -16,6 +16,7 @@ mod resources;
 mod shares;
 mod showcase;
 mod tasks;
+mod tokens;
 pub use config::Config;
 
 use crate::error::{Problem, Result};
@@ -110,6 +111,7 @@ impl Application {
             .merge(projects::routes())
             .merge(collaboration::routes())
             .merge(shares::routes(&self.0.auth))
+            .merge(tokens::routes())
             .merge(showcase::routes())
             .merge(compass::routes())
             .merge(self.0.drive.routes())

@@ -142,6 +142,9 @@ impl Store {
             previews: images::Cache::default(),
         })
     }
+    pub(crate) fn backgrounds_enabled(&self) -> bool {
+        self.backgrounds
+    }
     pub(crate) fn max_file_size(&self) -> String {
         format!("{}MB", self.limit / MIB)
     }

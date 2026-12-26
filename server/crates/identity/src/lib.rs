@@ -5,6 +5,8 @@
 #![forbid(unsafe_code)]
 
 mod accounts;
+mod api_keys;
+pub use api_keys::{ApiKey, Permissions};
 mod cleanup;
 pub use cleanup::Expired;
 mod credentials;
@@ -292,6 +294,9 @@ impl Identity {
             .route("/user/sessions", get(sessions::list))
             .route("/user/sessions/{id}", delete(sessions::revoke));
 
+        if self.config.link_sharing_enabled {
+            router = router.route("/user/token", post(link::renew));
+        }
         if legacy {
             router = router
                 .route("/user/logout", post(sessions::logout))

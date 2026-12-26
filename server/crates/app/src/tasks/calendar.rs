@@ -113,9 +113,9 @@ impl Item {
     }
 }
 
-pub(crate) async fn read(
+pub(crate) async fn read<S: Subject>(
     State(app): State<Application>,
-    actor: Actor,
+    actor: S,
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
     let page = Page::parse(q.as_deref(), app.0.page_max)?;

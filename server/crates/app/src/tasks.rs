@@ -38,7 +38,7 @@ pub fn routes() -> Router<Application> {
         )
         .merge(labels::routes())
         .route("/tasks", get(all))
-        .route("/tasks/calendar", get(calendar::read))
+        .route("/tasks/calendar", get(calendar::read::<SharedActor>))
         .route("/projects/{project}/tasks/by-index/{index}", get(by_index))
         .route(
             "/projects/{project}/tasks",
@@ -162,7 +162,7 @@ pub async fn hydrate(
         }
         tasks.insert(id, v);
     }
-    discussion::expand(conn, &mut tasks, page).await?;
+    discussion::expand(conn, &mut tasks, page, actor).await?;
     let rows = sqlx::query(
         "SELECT r.task_id AS source,r.relation_kind,t.* FROM task_relations r
        JOIN tasks t ON t.id=r.other_task_id WHERE r.task_id=ANY($1) AND t.project_id=ANY($2)
@@ -484,7 +484,7 @@ pub(crate) async fn timezone(
     if !requested.is_empty() {
         return Ok(requested.to_string());
     }
-    if actor.human().is_none() {
+    if matches!(actor.subject(), crate::access::SubjectRef::Link(_)) {
         return Ok(app.0.timezone.clone());
     }
     Ok(

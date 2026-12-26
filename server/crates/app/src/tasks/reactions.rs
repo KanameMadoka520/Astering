@@ -67,7 +67,7 @@ pub(super) async fn batch(
 }
 async fn read(
     State(app): State<Application>,
-    actor: Actor,
+    actor: SharedActor,
     Extension(kind): Extension<Kind>,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>> {

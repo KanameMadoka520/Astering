@@ -133,6 +133,13 @@ impl Api {
     pub(super) async fn test_credential(&self, headers: &HeaderMap) -> Result<(), AuthError> {
         match self.authenticate(headers).await {
             Ok(_) => Ok(()),
+            Err(AuthError::TOKEN) if Identity::is_api_key(headers) => {
+                let key = self.api_key(headers).await?;
+                if key.notification_only() {
+                    return Err(AuthError::TOKEN);
+                }
+                Ok(())
+            }
             Err(AuthError::TOKEN) => {
                 let link = self.parse_link(headers)?;
                 let mut db = self.pool.acquire().await?;
@@ -234,13 +241,46 @@ pub(super) async fn exchange(
     {
         return Err(REVOKED);
     }
-    let now = Utc::now().timestamp();
-    let claims = json!({"type":2,"id":row.id,"hash":hash,"project_id":row.scope.project_id,
-        "permission":row.scope.permission,"sharedByID":row.shared_by_id,"iat":now,"exp":now+i64::from(api.config.session_ttl)});
-    let token = encode(&Header::new(Algorithm::HS256), &claims, &api.config.signing)
-        .map_err(|_| AuthError::INTERNAL)?;
+    let token = issue(&api, &row, &hash)?;
     tx.commit().await?;
     Ok(api.response("LinkShareToken",json!({"token":token,"id":row.id,"hash":hash,"project_id":row.scope.project_id,
         "permission":row.scope.permission,"name":row.scope.name,"shared_by":null,"password":"","sharing_type":row.sharing_type,
         "created":row.scope.created.and_utc(),"updated":row.scope.updated.and_utc()})))
+}
+
+fn issue(api: &Api, row: &Record, hash: &str) -> Result<String, AuthError> {
+    let now = Utc::now().timestamp();
+    let claims = json!({"type":2,"id":row.id,"hash":hash,"project_id":row.scope.project_id,
+        "permission":row.scope.permission,"sharedByID":row.shared_by_id,"iat":now,"exp":now+i64::from(api.config.session_ttl)});
+    encode(&Header::new(Algorithm::HS256), &claims, &api.config.signing)
+        .map_err(|_| AuthError::INTERNAL)
+}
+
+/// .81 renews only an existing, unexpired link identity. A browser account
+/// must follow the rotating refresh-cookie flow and never receives this token.
+pub(super) async fn renew(
+    State(api): State<Api>,
+    headers: HeaderMap,
+) -> Result<Response, AuthError> {
+    match api.authenticate(&headers).await {
+        Ok(_) => {
+            return Err(AuthError::new(
+                StatusCode::BAD_REQUEST,
+                0,
+                "User tokens cannot be renewed via this endpoint. Use the refresh-token flow instead.",
+            ));
+        }
+        Err(AuthError::TOKEN) => (),
+        Err(e) => return Err(e),
+    }
+    let link = api.parse_link(&headers)?;
+    let mut tx = api.pool.begin().await?;
+    link.current(&mut tx, true).await?;
+    let row = find(&mut tx, &link.0.hash, false).await?;
+    if row.id != link.0.id || row.scope.project_id != link.0.project_id {
+        return Err(REVOKED);
+    }
+    let token = issue(&api, &row, &link.0.hash)?;
+    tx.commit().await?;
+    Ok(api.response("RenewTokenBodyBody", json!({"token":token})))
 }

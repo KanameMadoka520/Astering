@@ -1,5 +1,5 @@
 use crate::{Actor, Application, Problem, Result};
-use astering_identity::{AuthError, Link};
+use astering_identity::{ApiKey, AuthError, Identity, Link};
 use astering_project_core::GRANTS;
 use axum::{
     extract::FromRequestParts,
@@ -39,11 +39,13 @@ pub type Tx = Transaction<'static, Postgres>;
 pub(crate) enum SharedActor {
     Human(Actor),
     Link(Link),
+    Key(ApiKey),
 }
 
 pub(crate) enum SubjectRef<'a> {
     Human(&'a Actor),
     Link(&'a Link),
+    Key(&'a ApiKey),
 }
 
 pub(crate) trait Subject: Send + Sync {
@@ -53,13 +55,14 @@ pub(crate) trait Subject: Send + Sync {
         match self.subject() {
             SubjectRef::Human(user) => user.id(),
             SubjectRef::Link(link) => link.actor_id(),
+            SubjectRef::Key(key) => key.owner(),
         }
     }
 
     fn human(&self) -> Option<&Actor> {
         match self.subject() {
             SubjectRef::Human(user) => Some(user),
-            SubjectRef::Link(_) => None,
+            SubjectRef::Link(_) | SubjectRef::Key(_) => None,
         }
     }
 }
@@ -74,6 +77,7 @@ impl Subject for SharedActor {
         match self {
             Self::Human(user) => SubjectRef::Human(user),
             Self::Link(link) => SubjectRef::Link(link),
+            Self::Key(key) => SubjectRef::Key(key),
         }
     }
 }
@@ -81,6 +85,9 @@ impl Subject for SharedActor {
 impl FromRequestParts<Application> for SharedActor {
     type Rejection = Problem;
     async fn from_request_parts(parts: &mut Parts, app: &Application) -> Result<Self> {
+        if Identity::is_api_key(&parts.headers) {
+            return Ok(Self::Key(crate::tokens::authorize(app, parts).await?));
+        }
         match app.0.auth.authenticate(&parts.headers).await {
             Ok(user) => Ok(Self::Human(Actor(user))),
             Err(AuthError::TOKEN) => {
@@ -127,6 +134,9 @@ impl Application {
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             .execute(&mut *tx)
             .await?;
+        if let SubjectRef::Key(key) = actor.subject() {
+            key.revalidate(&mut tx, false).await?;
+        }
         let access = Access::load(&mut tx, actor).await?;
         Ok((tx, access))
     }
@@ -134,6 +144,11 @@ impl Application {
         let mut tx = match actor.subject() {
             SubjectRef::Human(user) => self.0.auth.begin_authorized(&user.0).await?,
             SubjectRef::Link(_) => self.0.pool.begin().await?,
+            SubjectRef::Key(key) => {
+                let mut tx = self.0.pool.begin().await?;
+                key.revalidate(&mut tx, true).await?;
+                tx
+            }
         };
         if Access::load(&mut tx, actor).await?.permission(p)? < 1 {
             return Err(Problem::denied());
@@ -165,6 +180,10 @@ impl Application {
         let permission = match actor.subject() {
             SubjectRef::Human(user) => {
                 user.0.revalidate(&mut tx).await?;
+                Access::load(&mut tx, actor).await?.permission(p)?
+            }
+            SubjectRef::Key(key) => {
+                key.revalidate(&mut tx, false).await?;
                 Access::load(&mut tx, actor).await?.permission(p)?
             }
             SubjectRef::Link(link) => {

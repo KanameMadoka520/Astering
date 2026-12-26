@@ -49,11 +49,17 @@ async fn add_reactions(db: &mut PgConnection, rows: &mut [Value]) -> Result<()> 
     }
     Ok(())
 }
+// A comment grant alone must not reveal people who reacted. The same
+// projection rule applies to comments nested in a task and the list API.
+fn can_see_reactions(actor: &dyn Subject) -> bool {
+    !matches!(actor.subject(),crate::access::SubjectRef::Key(key) if !key.allows("reactions","read_all"))
+}
 /// Keep the .81 first-page cap across all tasks in this projection.
 pub(super) async fn expand(
     db: &mut PgConnection,
     tasks: &mut BTreeMap<i64, Value>,
     page: &Page,
+    actor: &dyn Subject,
 ) -> Result<()> {
     let want_comments = page.has("expand", "comments");
     let want_reactions = page.has("expand", "reactions");
@@ -76,7 +82,9 @@ pub(super) async fn expand(
         .fetch_all(&mut *db)
         .await?;
         let mut comments = rows.iter().map(comment).collect::<Result<Vec<_>>>()?;
-        add_reactions(db, &mut comments).await?;
+        if can_see_reactions(actor) {
+            add_reactions(db, &mut comments).await?;
+        }
         for (row, value) in rows.iter().zip(comments) {
             if let Some(task) = tasks.get_mut(&row.try_get::<i64, _>("task_id")?) {
                 append(task, "comments", value);
@@ -144,7 +152,9 @@ async fn list(
     .iter()
     .map(comment)
     .collect::<Result<Vec<_>>>()?;
-    add_reactions(&mut tx, &mut items).await?;
+    if can_see_reactions(&actor) {
+        add_reactions(&mut tx, &mut items).await?;
+    }
     tx.commit().await?;
     Ok(page.response(&app, "PaginatedTaskComment", items, total))
 }
