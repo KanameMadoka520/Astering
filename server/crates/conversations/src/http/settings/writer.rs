@@ -401,6 +401,9 @@ pub(super) fn present(api: &Api, reply: Result<(Value, String)>) -> Response {
             response
         }
         Err(Error::Changed) => api.failure(StatusCode::CONFLICT, "ai_share_changed"),
+        Err(Error::UnavailableChoice) => {
+            api.failure(StatusCode::BAD_REQUEST, "shared_connection_unavailable")
+        }
         Err(e) => api.error(e),
     }
 }

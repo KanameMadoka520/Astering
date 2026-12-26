@@ -63,6 +63,8 @@ pub enum Error {
     InvalidAttachment,
     #[error("attachment in recycle bin")]
     Trashed,
+    #[error("unavailable shared connection")]
+    UnavailableChoice,
     #[error("invalid conversation metadata")]
     InvalidMetadata,
     #[error("conversation not found")]

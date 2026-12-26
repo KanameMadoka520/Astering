@@ -23,6 +23,10 @@ async fn send(State(api): State<Api>, actor: Actor, path: ChatPath, body: Body<V
     let Ok(input) = Request::parse(raw) else {
         return api.invalid();
     };
+    let Extension((owner, _)) = &actor;
+    if let Err(error) = owned_chat(&api, *owner, id).await {
+        return api.error(error);
+    }
     start(api, actor, id, Command::New(Box::new(input), fp)).await
 }
 async fn review(

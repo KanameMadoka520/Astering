@@ -412,3 +412,40 @@ cargo clippy --locked -p astering-conversations -p astering-agent-runtime --all-
 浮窗沿用本仓库 `frontend/src/assets/arona/arona.png` 和 `frontend/src/composables/useFloatingAronaGeometry.ts` 的布局规则。只把坐标与大小写入原布局键。草稿、未发送的权限选择、模型和 MCP 选择仅留在当前登录内存。当前标签页按登录隔离，`sessionStorage` 只记录选中的会话 UUID 以及至多 32 个执行游标，退出即清理。禁用浏览器存储时仍能在站内切换。最小化或切页不终止后台执行，同一轮共用一个 SSE 观察器。后台只在收到可信的本地写入回执时失效相关数据，同时发出同登录标签页的刷新信号。外链、URL 查询内容和文档正文不会作为浮窗的页面提示传给模型，禁用项目工具时也不携带项目和任务提示。
 
 按本文的隔离数据库、模型模拟器和浏览器环境设置复跑。`web` 内执行 `pnpm exec vitest run src/conversations --maxWorkers=1`、`pnpm typecheck`。`server/crates/conversations` 内按上文运行浏览器循环，针对浮窗增加 `ASTERING_CONVERSATIONS_SMOKE=1 ASTERING_DOCK_ONLY=1 ASTERING_TEST_MODEL=local`。`server/target/conversations-dock-unit5.log` 中 27 项通过，`conversations-dock-types5.log` 无错误和警告。`conversations-browser-chromium-dock3.log` 完整主流程通过，期间 320px 出现一次暂时的 429 后恢复。`conversations-browser-{chromium,webkit}-dock4.log` 使用修订后的配置记忆逻辑，中文桌面和英文 320px 全部通过。覆盖鼠标与键盘调整、取消与复位、模拟缩小可用高度、切页不销毁编辑器、恢复草稿与模板、转完整页、后台执行至未读、同一轮只发一次事件请求、聊天内容不写入浏览器存储。此组不含真机输入法和系统后台冻结。
+
+### 断流恢复、任务窗口与指令诊断
+
+观察者按会话合并请求，遇到空流、意外结束或临时网络错误会读取已保存的回合，再按有上限的退避重连。恢复观察不会重新发送原请求。已经同步过的动作不会因再次收到快照重复执行前端刷新。浮窗和语音面板在原生任务对话框打开时进入该对话框的可操作层，关掉后回到原处。录音和草稿由原组件延续。
+
+语音控制设置中的“指令诊断”只在当前标签页的本次登录内保留最近 12 条记录。首字、停顿、转写收尾、意图识别、查找和跳转分开计时，跳转值表示路由调用所用时间，不包含下页所有资源的加载。用户可以复制 `astering-voice-1` 报告或一键清空。退出登录即清空。报告不含录音、转录文字、模型名称、连接地址、资源标识或个人信息。
+
+- `server/target/conversations-browser-{chromium-dock6,firefox-dock5}.log` 对应桌面和窄屏测试。Chromium 故意中断一次 SSE，浮窗最小化后仍能恢复结果。第一次抵达确认弹窗的回执与确认后的新回执分开处理。
+- `server/target/conversations-browser-chromium-traces4.log` 中 1440px 中文和 320px 英文均通过，包括任务详情弹层、语音控制、诊断复制与清空、听写时保留人工编辑、连续转写去重和结束后的未读提示。用本机音频信号和模拟 ASR 事件。只测界面和控制协议，未测真实上游响应时间与字错率。
+- 在 `web` 下执行 `pnpm exec vitest run src/speech src/conversations src/native --maxWorkers=1`。本次 `conversations-speech-tests-traces1.log` 记录 548 项通过。浏览器测试按上文隔离配置运行 `browser_journey`，启用 `ASTERING_CONVERSATIONS_SMOKE=1` 和 `ASTERING_TEST_MODEL=local`，取消 `ASTERING_DOCK_ONLY`。
+
+## 加密文件跨版本读写与回退
+
+[verify_roundtrip.py](../../server/crates/conversations/tests/legacy/verify_roundtrip.py) 仅在隔离实验网络的临时数据库和文件树内运行。复用 [restore.py](../../tools/rewrite/restore.py) 检查内部网络、复制合成基线并回收临时库。脚本给本次副本中用户名与 ID 一致的合成用户 mapper 授权，其他测试默认不开启该授权。为控制请求频率，文件与共享验证各自启动服务，按 .81、Rust、.81 的顺序读写同一份数据。合成的四个账号各用独立会话。已有的 Go 样本构造器预置一个完结回合，其余会话、文件、设置与授权都通过 HTTP 创建和修改。
+
+本机已准备实验库且已编译 `astering` 调试版时，从仓库根目录执行以下命令。不要传入生产数据、真实登录凭据或上游令牌。
+
+```sh
+source /opt/astering/tools/env.sh
+source /opt/astering/worklogs/a3/env
+export ASTERING_LAB_DIR=/opt/astering/worklogs/a3
+export DATABASE_URL="${DATABASE_URL%/*}/identity"
+GOPROXY=off GOMAXPROCS=1 nice -n15 go build -p 1 -o server/target/conversations-oracle server/crates/conversations/tests/legacy/main.go
+nice -n15 tools/rewrite/lab run python3 -Bu server/crates/conversations/tests/legacy/verify_roundtrip.py
+```
+
+实验库入口只用于运行隔离脚本。库名由进程生成并注册，只有已登记副本能启动测试服务。脚本不会改动 identity、reference 或候选环境。
+
+| SDK | 本次核对 |
+|---|---|
+| 024–026、059 | 管理员为阅读者授予长期文字连接和一天语音连接，核对授权版本、成员姓名、协作权限边界和接收方默认选择。两个服务都能读取并撤销彼此写入的授权。重复撤销、失效选项及其他用户均不能替代原授权。 |
+| 027–034、037–038、040–041、044–045 | 建立、查询、重命名、置顶、归档、分支、确认已读、空闲停止、删除。重复上传和从网盘重新附加保持文件 ID，校验下载字节与正文导出，三个其他账号不能读取、移除或复用私有附件。 |
+| 036 | 模拟客户端分别接收 activity 和 delta-v1 的首个 snapshot，校验最新回执与缓存头。持续流和断线另有浏览器与回环模拟测试。 |
+| 047–049、051、053–055、057–058、060、340–342 | 校验别名归一化、模型与语音选项、提示词和工具结构、模板必填权限、并发版本、模型配置保留密钥，以及 MCP 整体写入与单项补丁。检测响应和私有文件不包含合成密钥明文。 |
+| 035、039、042、043 | 本次只验证另一个用户访问被拒绝。即使没有可用模型，只查询本账户目录，优先返回 404。落盘前仍在写锁内校验实际记录和当前身份。正向模型执行由独立模拟服务验证。 |
+
+`server/target/conversations-exchange-6.log` 记录三阶段真实服务测试通过。这里不需要验证码。023、046、050、052、056、061、062、343 的模型或外部服务调用不包含在此次读写演练内。没有向真实模型、语音服务或外部 MCP 发送任何请求。

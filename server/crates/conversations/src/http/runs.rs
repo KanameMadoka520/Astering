@@ -124,6 +124,17 @@ impl Request {
         Ok(input)
     }
 }
+// .81 hides other users' chats before selecting model or MCP credentials.
+// Inspect only the caller's directory. The writer still checks and decrypts
+// under the conversation lock, so this inexpensive probe cannot authorize writes.
+async fn owned_chat(api: &Api, owner: Owner, id: Uuid) -> Result<()> {
+    api.directory
+        .job(&api.directory.0.readers, move |inner, _| {
+            inner.files(owner)?.stamp(id).map(|_| ())
+        })
+        .await
+}
+
 async fn revisions(
     api: &Api,
     actor: &Principal,

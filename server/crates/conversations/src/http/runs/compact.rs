@@ -23,6 +23,9 @@ pub(super) async fn start(
     if input.connection_id.len() > 80 {
         return api.invalid();
     }
+    if let Err(error) = owned_chat(&api, owner, id).await {
+        return api.error(error);
+    }
     let Ok(selection) = api.select(actor.clone(), input.connection_id).await else {
         return api.failure(StatusCode::BAD_REQUEST, "connection_unavailable");
     };

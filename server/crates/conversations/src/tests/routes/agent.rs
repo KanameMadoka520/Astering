@@ -64,7 +64,7 @@ async fn go(db: PgPool, _: String) {
     assert_eq!(used["shared_connections"].as_array().unwrap().len(), 1);
     let choice = json!({"role":"assistant","expected_id":"","connection_id":shared});
     let path = "/api/v2/ai/settings/shared-choice";
-    api(&app, &c, "POST", path, choice.clone(), 403).await;
+    api(&app, &c, "POST", path, choice.clone(), 400).await;
     assert_eq!(
         api(&app, &b, "POST", path, choice.clone(), 200).await["assistant"],
         shared
@@ -133,7 +133,15 @@ async fn go(db: PgPool, _: String) {
     api(&app,&a,"POST","/api/v2/ai/models",json!({"id":"own","kind":"chat","base_url":"https://changed.example/v1","protocol":"openai-chat"}),422).await;
     api(&app,&b,"POST","/api/v2/ai/models",json!({"id":shared,"kind":"chat","base_url":"https://changed.example/v1","protocol":"openai-chat"}),422).await;
     let initial = api(&app, &a, "GET", PREFS, Value::Null, 200).await;
-    let custom = json!({"revision":0,"default_profile":"custom-1","profiles":[{"id":"custom-1","name":"阅读","options":{"max_rounds":2,"max_operations":5,"timeout_seconds":10}}]});
+    let custom = json!({"revision":0,"default_profile":"custom-1","profiles":[{"id":"custom-1","name":"阅读","options":{"mode":"read","approval":"smart","max_rounds":2,"max_operations":5,"timeout_seconds":10}}]});
+    for field in ["mode", "approval"] {
+        let mut incomplete = custom.clone();
+        incomplete["profiles"][0]["options"]
+            .as_object_mut()
+            .unwrap()
+            .remove(field);
+        api(&app, &a, "POST", PREFS, incomplete, 400).await;
+    }
     let (one, two) = tokio::join!(
         api(&app, &a, "POST", PREFS, custom.clone(), 200),
         api(&app, &b, "POST", PREFS, initial.clone(), 200)
@@ -582,7 +590,10 @@ async fn exercise(app: &Router, b: &str, a: &str, c: &str, shared: &str, tools: 
     let send = format!("{path}/messages");
     let payload = |message: &str| json!({"request_id":Uuid::new_v4(),"message":message,"history":[],"mode":"write","approval":"review","connection_id":shared,"write_project_ids":[4]});
     let input = payload("wait");
-    api(app, c, "POST", &send, input.clone(), 400).await;
+    api(app, c, "POST", &send, input.clone(), 404).await;
+    let private = api(app, c, "POST", BASE, json!({"title":"own"}), 201).await;
+    let unauthorized = format!("{BASE}/{}/messages", private["id"].as_str().unwrap());
+    api(app, c, "POST", &unauthorized, input.clone(), 400).await;
     let active = api(app, b, "POST", &send, input.clone(), 201).await;
     assert!(!active.to_string().contains("/owner/"));
     let turn = &active["turns"][0]["id"];

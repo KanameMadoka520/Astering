@@ -194,6 +194,12 @@ async fn verify(db: PgPool) {
         ("POST", "/organization", json!({"pinned":true})),
         ("POST", "/title", json!({"title":"cross-user"})),
         ("POST", "/fork", branch_input.clone()),
+        ("POST", "/compact", json!({})),
+        (
+            "POST",
+            "/messages",
+            json!({"request_id":Uuid::new_v4(),"message":"check","mode":"read"}),
+        ),
         ("POST", "/read", json!({"through_reply_id":"secret"})),
         ("DELETE", "", Value::Null),
     ] {

@@ -31,9 +31,9 @@ func check(err error) {
 	}
 }
 
-func seed(dir string, count, turns int) {
+func seed(dir string, count, turns, owner int, secret string) {
 	check(os.MkdirAll(dir, 0700))
-	key := sha256.Sum256([]byte("tcymc-ai-settings-v1:" + fixtureSecret))
+	key := sha256.Sum256([]byte("tcymc-ai-settings-v1:" + secret))
 	aesBlock, err := aes.NewCipher(key[:])
 	check(err)
 	aead, err := cipher.NewGCM(aesBlock)
@@ -119,7 +119,7 @@ func seed(dir string, count, turns int) {
 		nonce := make([]byte, aead.NonceSize())
 		_, err = rand.Read(nonce)
 		check(err)
-		blob := aead.Seal(nonce, nonce, raw, []byte(fmt.Sprintf("conversation:%d:%s", uid, id)))
+		blob := aead.Seal(nonce, nonce, raw, []byte(fmt.Sprintf("conversation:%d:%s", owner, id)))
 		check(os.WriteFile(filepath.Join(dir, id+".enc"), blob, 0600))
 	}
 }
@@ -174,6 +174,20 @@ func main() {
 	if !strings.HasPrefix(path, os.TempDir()+"/astering-test-") {
 		os.Exit(2)
 	}
+	// Only used by verify_roundtrip.py. A caller supplies the synthetic
+	// account and key of its disposable database, never a service config.
+	if os.Args[2] == "rehearsal" {
+		owner, err := strconv.Atoi(os.Args[3])
+		check(err)
+		secret := os.Getenv("LAB_SECRET")
+		if owner < 1 || secret == "" || filepath.Dir(filepath.Dir(path)) != os.TempDir() || filepath.Base(path) != "files" {
+			os.Exit(2)
+		}
+		check(os.Mkdir(path, 0700))
+		dir := filepath.Join(path, ".tcymc-ai", "conversations", strconv.Itoa(owner))
+		seed(dir, 1, 1, owner, secret)
+		return
+	}
 	count, err := strconv.Atoi(os.Args[2])
 	check(err)
 	detail := os.Args[3] == "detail"
@@ -196,7 +210,7 @@ func main() {
 			}
 			turns = 1000
 		}
-		seed(dir, count, turns)
+		seed(dir, count, turns, uid, fixtureSecret)
 	}
 	out := json.NewEncoder(os.Stdout)
 	if detail {

@@ -504,6 +504,9 @@ async fn choose(State(api): State<Api>, actor: Actor, input: Body<Choice>) -> Re
     let Ok(Json(body)) = input else {
         return api.invalid();
     };
+    if body.expected_id.chars().count() > 80 || body.connection_id.chars().count() > 80 {
+        return api.invalid();
+    }
     catalog(api, actor, Edit::Choose(body)).await
 }
 // Grant changes signal recipients via migration 0004. A name-only
@@ -574,7 +577,9 @@ async fn catalog(api: Api, Extension((owner, principal)): Actor, input: Edit) ->
                             format!("shared-{}", g.id) == choice.connection_id && c["kind"] == kind
                         })
                     {
-                        return Err(Error::Forbidden);
+                        // The caller may edit their own defaults. Invalid, foreign,
+                        // expired and mismatched references are indistinguishable.
+                        return Err(Error::UnavailableChoice);
                     }
                     catalog.private[&choice.role] = choice.connection_id.into();
                     catalog.private["settings_revision"] = Uuid::new_v4().to_string().into();
@@ -640,11 +645,29 @@ async fn preferences(State(api): State<Api>, Extension((owner, _)): Actor) -> Re
 async fn save_preferences(
     State(api): State<Api>,
     Extension((owner, principal)): Actor,
-    input: Body<Preferences>,
+    input: Body<Value>,
 ) -> Response {
-    let Ok(Json(mut prefs)) = input else {
+    let Ok(Json(submitted)) = input else {
         return api.invalid();
     };
+    // Ad-hoc runs have safe defaults. A saved scenario must instead carry
+    // both choices explicitly, just as .81 validates validAssistantOptions.
+    // Keep this check at the HTTP boundary so legacy records stay readable.
+    let missing_policy = submitted["profiles"].as_array().is_some_and(|profiles| {
+        profiles.iter().any(|p| {
+            let options = &p["options"];
+            options.get("mode").is_none() || options.get("approval").is_none()
+        })
+    });
+    let Ok(mut prefs) = serde_json::from_value::<Preferences>(submitted) else {
+        return api.invalid();
+    };
+    if missing_policy {
+        return api.failure(
+            axum::http::StatusCode::BAD_REQUEST,
+            "Missing scenario permissions",
+        );
+    }
     if prefs.validate().is_err() {
         return api.invalid();
     }
