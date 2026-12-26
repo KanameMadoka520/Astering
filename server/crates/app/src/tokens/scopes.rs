@@ -386,6 +386,30 @@ pub(super) fn valid(app: &Application, permissions: &Permissions) -> bool {
     })
 }
 
+// .81 autopatch grants the replacement scope to the corresponding partial
+// update on these resources. A PUT-only endpoint (bulk, position, uploads,
+// etc.) never implies PATCH. Explicit PATCH rows use their own exact entry.
+fn accepts(scope: &Scope, method: &str) -> bool {
+    scope.2 == method
+        || (method == "PATCH"
+            && scope.2 == "PUT"
+            && matches!(
+                (scope.0, scope.1),
+                (
+                    "time_entries"
+                        | "projects"
+                        | "filters"
+                        | "projects_views"
+                        | "tasks_comments"
+                        | "teams"
+                        | "compass_entries"
+                        | "compass_spaces",
+                    "update"
+                ) | ("projects", "versions_schedule_update")
+                    | ("tasks", "repeat_buckets_update")
+            ))
+}
+
 /// Only static operations with a registered route and the matching scope
 /// may be advertised. Path parameter *names* differ between .81 and Axum.
 pub(crate) fn registered(
@@ -399,7 +423,7 @@ pub(crate) fn registered(
         scope.0 == group
             && scope.1 == grant
             && visible(app, scope)
-            && (scope.2 == method || (method == "PATCH" && scope.2 == "PUT"))
+            && accepts(scope, method)
             && scope.3.split('/').count() == pattern.split('/').count()
             && scope.3.split('/').zip(pattern.split('/')).all(|(a, b)| {
                 a == b
@@ -425,9 +449,7 @@ fn expansion_allowed(key: &ApiKey, query: &str) -> bool {
 
 fn matched(method: &str, path: &str) -> Option<&'static Scope> {
     let route = path.strip_prefix("/api/v2")?;
-    all().find(|(_, _, verb, pattern)| {
-        *pattern == route && (*verb == method || (*verb == "PUT" && method == "PATCH"))
-    })
+    all().find(|scope| scope.3 == route && accepts(scope, method))
 }
 
 pub(crate) async fn authorize(app: &Application, parts: &Parts) -> Result<ApiKey> {
@@ -465,7 +487,19 @@ mod tests {
                 .1,
             "update"
         );
+        for path in ["/labels/{label}", "/tasks/{task}/routine", "/tasks/{task}"] {
+            let path = format!("/api/v2{path}");
+            let patch = matched("PATCH", &path).unwrap();
+            let put = matched("PUT", &path).unwrap();
+            assert_eq!(patch.2, "PATCH");
+            assert_eq!(put.2, "PUT");
+            assert_eq!((patch.0, patch.1), (put.0, put.1));
+        }
         for (verb, path) in [
+            ("PATCH", "/api/v2/tasks/bulk"),
+            ("PATCH", "/api/v2/tasks/{task}/position"),
+            ("PATCH", "/api/v2/tasks/{task}/read"),
+            ("PATCH", "/api/v2/projects/{project}/backgrounds/upload"),
             ("HEAD", "/api/v2/tasks"),
             ("GET", "/api/v1/tasks"),
             ("DELETE", "/api/v2/tasks"),
