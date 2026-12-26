@@ -218,3 +218,25 @@ nice -n 15 pnpm exec vitest run src/speech --maxWorkers=1
 ```
 
 9 个测试文件共 494 个用例通过，包括中文与英文命令、日期解析、拒绝修改、模糊候选、音频帧、噪声和短句。浏览器按上文运行 browser_journey。浏览器测试脚本中的语音服务与看板使用合成响应，Chromium 还采用本机振荡器模拟麦克风，验证实际 AudioWorklet 输出经套接字进入草稿和导航。此测试不能替代硬件、在线模型或回声环境验收。首次验证还在 320px 看板复现了标题栏账户被挤出屏幕，修改后已增加离线、公告与语音并存时的页面宽度及账户右边缘断言。
+
+## 场景模板、模型目录与连接诊断
+
+SDK-053 至 055 对应加密偏好、按版本提交的场景模板与系统提示词预览。对话模型选择器可进入“场景与偏好”，也支持 `/ai?panel=preferences`。一次性应用和保存默认分开处理。个人模板可另存、修改、设为默认或二次确认删除，最多 20 个。模板复制保留高级参数，不能越过账户权限、全局只读限制或项目白名单。预览根据当前账户、模块和工作模式返回工具说明，实际可见工具仍按需加载。新对话的运行上下文、工具审批结果与项目权限在运行时重新读取。
+
+SDK-046 按供应商协议拉取和分页合并模型列表，支持 OpenAI 兼容、Anthropic、Gemini 及 DeepSeek Anthropic 的模型目录。获取在用户点击后触发，改写服务地址、协议或密钥会取消旧请求，服务端拒绝将保存的凭据用于变更后的目标。未提供目录的语音协议使用预设或手工 ID。目录请求限定同源并固定解析目标，禁用重定向，最多 10 页和 10,000 条。页面每次只渲染 30 项，可按名称或 ID 搜索。选取模型仅回填 ID，不修改用户的上下文及输出设置。
+
+SDK-061 对已保存的个人连接提供文字与语音诊断。文字测试只提供一个合成的只读工具，不读取用户项目。直接文字回复与经过工具回传的结果分开标注。语音测试可选最大 16 MiB 的音频，阿里云两种实时协议支持无音频握手检测。测试时明示外发及可能的费用，仅在用户确认后发送。共享连接的凭据及主机不能通过此处探查。
+
+沿用上文的独立 conversations 合成库、已构建的独立 app、回环测试服务与浏览器夹具。下列 Cargo 命令在 server 内执行，使用 CARGO_BUILD_JOBS=1，浏览器按引擎串行。
+
+```sh
+nice -n 15 cargo test --locked -p astering-agent-runtime --lib
+nice -n 15 cargo test --locked --all-features -p astering-conversations --lib private_profiles -- --ignored --nocapture
+nice -n 15 cargo clippy --locked -p astering-agent-runtime -p astering-conversations --no-deps --all-targets --all-features -- -D warnings
+ASTERING_TEST_MODEL=local ENGINE=chromium nice -n 15 cargo test --locked --all-features -p astering-conversations --lib browser_journey -- --ignored --nocapture
+cd ../web
+nice -n 15 pnpm exec vitest run src/conversations/preferences.test.ts --maxWorkers=1
+nice -n 15 pnpm typecheck
+```
+
+本批回环单测 13 项、偏好单测 4 项、隔离 PostgreSQL 集成用例和两个 crate 的 Clippy 全部通过，Svelte 类型检查无错误及警告。Chromium 在 1440、390、320、430px 四种尺寸通过模板增改、设为默认、查看提示词、应用、删除、模型目录筛选回填、文字诊断及复制共享流程。浏览器内模型列表由 Playwright 提供合成响应，网络分页和重复游标由 Rust 本机回环服务测试。测试未连接真实模型。证据保存在 server/target 下的 conversations-model-runtime.log、conversations-diagnostics1.log、conversations-diagnostics-clippy.log、conversations-profile-unit.log、conversations-diag-types1.log 和 conversations-browser-chromium-diagnostics1.log。真实供应商、共享撤销途中断网、Android WebView 及联网搜索仍需单独验证。

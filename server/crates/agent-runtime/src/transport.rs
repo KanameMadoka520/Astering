@@ -217,6 +217,30 @@ fn public(ip: IpAddr) -> bool {
     }
 }
 
+pub(crate) fn authorize(
+    mut req: reqwest::RequestBuilder,
+    protocol: &str,
+    secret: &str,
+) -> Result<reqwest::RequestBuilder> {
+    if !secret.is_empty() {
+        let (header, key) = match protocol {
+            "anthropic" => {
+                req = req.header("anthropic-version", "2023-06-01");
+                ("x-api-key", HeaderValue::from_str(secret))
+            }
+            "gemini" => ("x-goog-api-key", HeaderValue::from_str(secret)),
+            _ => (
+                "authorization",
+                HeaderValue::from_str(&format!("Bearer {}", secret)),
+            ),
+        };
+        let mut key = key.map_err(|_| Failure::Invalid)?;
+        key.set_sensitive(true);
+        req = req.header(header, key);
+    }
+    Ok(req)
+}
+
 async fn send(
     client: &Client,
     p: &Provider,
@@ -226,23 +250,7 @@ async fn send(
     delta: &mut (dyn FnMut(&str) + Send),
 ) -> Result<Answer> {
     let started = Instant::now();
-    let mut req = client.post(url);
-    if !p.secret.is_empty() {
-        let (header, key) = match p.protocol.as_str() {
-            "anthropic" => {
-                req = req.header("anthropic-version", "2023-06-01");
-                ("x-api-key", HeaderValue::from_str(&p.secret))
-            }
-            "gemini" => ("x-goog-api-key", HeaderValue::from_str(&p.secret)),
-            _ => (
-                "authorization",
-                HeaderValue::from_str(&format!("Bearer {}", p.secret.as_str())),
-            ),
-        };
-        let mut key = key.map_err(|_| Failure::Invalid)?;
-        key.set_sensitive(true);
-        req = req.header(header, key);
-    }
+    let req = authorize(client.post(url), &p.protocol, &p.secret)?;
     let body = body(p, messages, tools)?;
     let mut res = req
         .json(&body)

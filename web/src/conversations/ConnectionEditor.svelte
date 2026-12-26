@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { KeyRound, X } from '@lucide/svelte'
 	import { untrack, onMount } from 'svelte'
+	import ModelList from './ModelList.svelte'
 	import type { Connection, ShareControl, SpeechProvider, SpeechOptions } from '@sdk/types.gen'
 	import type { Session } from '../core/session'
 	import { channel, modal, presets, type Entry } from './model-settings'
@@ -189,6 +190,16 @@
 						bind:value={form.api_key}
 					/>
 				</label>
+				{#if !voice || ['openai-transcription', 'openai-audio', 'gemini'].includes(form.protocol ?? '')}
+					<ModelList
+						{form}
+						{session}
+						{zh}
+						{busy}
+						from={preserve && copying && !form.api_key ? source?.id : undefined}
+						onpick={(id) => (form.model = id)}
+					/>
+				{/if}
 				{#if preserve && copying}
 					<p class="ar-wide">
 						<KeyRound size={15} />

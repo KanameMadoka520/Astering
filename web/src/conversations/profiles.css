@@ -1,0 +1,218 @@
+.ar-scenarios {
+	width: min(620px, 100vw - 20px);
+	padding: 0;
+	max-width: none;
+	border: 1px solid var(--ink);
+	background: var(--surface);
+	color: var(--ink);
+	height: min(860px, 100dvh - 26px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+	max-height: none;
+	overflow: hidden;
+	border-radius: 6px;
+	box-shadow: 0 12px 40px rgb(0 0 0 / 0.2);
+	font: 0.9rem/1.45 var(--font);
+}
+.ar-scenarios[open] {
+	display: flex;
+	flex-direction: column;
+}
+.ar-scenarios::backdrop {
+	background: rgb(13 17 21 / 48%);
+}
+.ar-scenarios > header,
+.ar-scenarios .ap-row,
+.ar-scenarios .ap-select,
+.ar-scenarios .ap-check {
+	display: flex;
+	gap: 8px;
+	align-items: center;
+}
+.ar-scenarios > header {
+	padding: 5px 10px 5px 16px;
+	background: var(--ink);
+	color: var(--surface);
+}
+.ar-scenarios > header strong {
+	flex: 1;
+}
+.ar-scenarios > header > svg {
+	color: var(--accent);
+}
+.ar-scenarios > header button:hover {
+	color: var(--ink);
+}
+.ar-scenarios .ap-editor {
+	padding: 0 16px 14px;
+	flex: 1;
+	overflow: auto;
+	overscroll-behavior: contain;
+}
+.ar-scenarios .ap-select {
+	padding-block: 12px;
+	align-items: end;
+	position: sticky;
+	background: var(--surface);
+	top: 0;
+	z-index: 1;
+	border-bottom: 1px solid var(--line);
+}
+.ar-scenarios label:not(.ap-check) {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 4px;
+	font-weight: 650;
+	min-width: 0;
+}
+.ar-scenarios .ap-select label {
+	flex: 1;
+}
+.ar-scenarios button,
+.ar-scenarios label {
+	overflow-wrap: anywhere;
+}
+.ar-scenarios small {
+	display: block;
+	color: var(--muted);
+	font-weight: 450;
+	font-size: 0.8rem;
+}
+.ar-scenarios input:not([type='checkbox']),
+.ar-scenarios select {
+	display: block;
+	min-width: 0;
+	width: 100%;
+	font: 400 1rem var(--font);
+	background: var(--paper);
+	color: var(--ink);
+	padding: 7px;
+	border: 1px solid var(--line);
+	min-height: 40px;
+	border-radius: 3px;
+	text-overflow: ellipsis;
+}
+.ar-scenarios input[type='checkbox'] {
+	flex-shrink: 0;
+	width: 17px;
+	height: 17px;
+}
+.ar-scenarios fieldset {
+	margin: 18px 0 0;
+	padding: 0;
+	min-width: 0;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 12px;
+	border: 0;
+}
+.ar-scenarios legend {
+	width: 100%;
+	margin-bottom: 10px;
+	padding-block: 5px;
+	border-bottom: 1px solid var(--line);
+	font-size: 0.94rem;
+	font-weight: 750;
+}
+.ar-scenarios legend::before {
+	content: '';
+	display: inline-block;
+	width: 5px;
+	height: 0.8em;
+	margin-inline-end: 6px;
+	background: var(--accent);
+	border: 1px solid var(--hot);
+}
+.ar-scenarios .ap-choice {
+	display: flex;
+	padding: 3px;
+	background: var(--paper);
+	border: 1px solid var(--line);
+}
+.ar-scenarios .ap-choice button {
+	flex: 1;
+	padding: 8px;
+	min-height: 40px;
+}
+.ar-scenarios .ap-choice button[aria-pressed='true'] {
+	background: var(--ink);
+	color: var(--surface);
+	font-weight: 700;
+}
+.ar-scenarios .ap-choice button:hover:not([aria-pressed='true']) {
+	background: var(--dim);
+}
+.ar-scenarios label.ap-module:not(.ap-check) {
+	grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+	align-items: center;
+}
+.ar-scenarios .ap-projects {
+	max-height: 23dvh;
+	overflow: auto;
+	overscroll-behavior: contain;
+	padding-inline: 5px;
+	background: var(--paper);
+}
+.ar-scenarios .ap-check {
+	min-height: 36px;
+}
+.ar-scenarios .ap-grid {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 8px;
+}
+.ar-scenarios p {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+.ar-scenarios .ap-warn {
+	color: var(--warn);
+}
+.ar-scenarios .ap-row {
+	flex-wrap: wrap;
+}
+.ar-scenarios > footer {
+	border-top: 1px solid var(--line);
+	background: var(--paper);
+	padding: 8px 12px;
+}
+.ar-scenarios > footer .ap-row {
+	justify-content: end;
+}
+.ar-scenarios > footer p {
+	font-size: 0.82rem;
+}
+.ar-scenarios [role='alert'] {
+	color: var(--error);
+}
+.ar-scenarios [role='status'] {
+	color: var(--success);
+}
+.ar-scenarios summary {
+	padding: 9px 0;
+	font-weight: 650;
+	cursor: pointer;
+}
+.ar-scenarios pre {
+	font: 400 0.78rem/1.65 var(--mono);
+	letter-spacing: -0.02em;
+	overflow: auto;
+	max-height: 24dvh;
+	background: var(--paper);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	padding: 10px;
+}
+@media (width<520px) {
+	.ar-scenarios .ap-grid {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.ar-scenarios .ap-editor {
+		padding-inline: 10px;
+	}
+	.ar-scenarios .action {
+		padding: 5px 8px;
+		gap: 4px;
+	}
+	.ar-scenarios .ap-select button {
+		font-size: 0.78rem;
+	}
+}

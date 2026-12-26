@@ -2,6 +2,8 @@
 //! Stateless model adapters and policy for the Astering Agent. A host owns
 //! authentication, persistence and access to domain data. No process-wide user
 //! registry, default credential or shared message cache is used here.
+mod discovery;
+pub use discovery::list_models;
 mod policy;
 mod protocol;
 pub mod speech;

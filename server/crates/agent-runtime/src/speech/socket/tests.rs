@@ -281,3 +281,52 @@ async fn file_sockets_require_end_of_stream() {
         assert_eq!(out.unwrap().0, "转写");
     }
 }
+
+#[tokio::test]
+async fn probes_wait_for_success_without_audio() {
+    for protocol in ["dashscope-asr", "qwen-asr-realtime"] {
+        let c = config(protocol);
+        let (mut client, mut server) = fixture().await;
+        let mock = async {
+            let setup = server.json().await.unwrap();
+            if protocol == "dashscope-asr" {
+                let task = &setup["header"]["task_id"];
+                server
+                    .send(event(
+                        json!({"header":{"task_id":task,"event":"task-started"}}),
+                    ))
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    server.json().await.unwrap()["header"]["action"],
+                    "finish-task"
+                );
+                server
+                    .send(event(
+                        json!({"header":{"task_id":task,"event":"task-finished"}}),
+                    ))
+                    .await
+                    .unwrap();
+            } else {
+                assert_eq!(setup["type"], "session.update");
+                server
+                    .send(event(json!({"type":"session.updated"})))
+                    .await
+                    .unwrap();
+                assert_eq!(server.json().await.unwrap()["type"], "session.finish");
+                server
+                    .send(event(json!({"type":"session.finished"})))
+                    .await
+                    .unwrap();
+            }
+        };
+        let (ok, ()) = tokio::join!(handshake(&mut client, &c), mock);
+        ok.unwrap();
+        let (mut client, mut server) = fixture().await;
+        server
+            .send(event(json!({"type":"session.finished"})))
+            .await
+            .unwrap();
+        assert_eq!(handshake(&mut client, &c).await, Err(Failure::Malformed));
+    }
+}

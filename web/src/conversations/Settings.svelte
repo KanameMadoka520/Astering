@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte'
 	import {
+		Activity,
 		AudioLines,
 		BrainCircuit,
 		Check,
@@ -33,6 +34,7 @@
 		type Role,
 	} from './model-settings'
 	import ConnectionEditor from './ConnectionEditor.svelte'
+	import Diagnostic from './Diagnostic.svelte'
 	import ShareDialog from './ShareDialog.svelte'
 	import './settings.css'
 	let { session, lang }: { session: Session; lang: 'zh-CN' | 'en' } = $props()
@@ -45,6 +47,7 @@
 		error = $state(''),
 		status = $state('')
 	let editor = $state.raw<{ draft: Entry; source?: Connection; control?: ShareControl }>()
+	let testing = $state.raw<Connection>()
 	let removing = $state.raw<Connection>()
 	let sharing = $state.raw<{ entry: Connection; control: ShareControl }>()
 	let info = $derived(snapshot?.data)
@@ -65,6 +68,7 @@
 		status = ''
 		editor = undefined
 		removing = undefined
+		testing = undefined
 		sharing = undefined
 	}
 	async function run(op: () => Promise<Revision>, notice = '') {
@@ -296,6 +300,17 @@
 						</p>
 					</div>
 					<div class="ar-commands">
+						<button
+							class="action"
+							data-test-connection
+							disabled={busy || item.speech?.disabled}
+							onclick={() => {
+								reset()
+								testing = item
+							}}
+						>
+							<Activity size={15} />{zh ? '测试' : 'Test'}
+						</button>
 						<button class="action" data-edit disabled={busy} onclick={() => edit(item)}>
 							<Pencil size={15} />{zh ? '编辑' : 'Edit'}
 						</button>
@@ -350,6 +365,7 @@
 			onclose={reset}
 			onsave={apply}
 		/>{/if}
+	{#if testing}<Diagnostic {session} {zh} connection={testing} onclose={reset} />{/if}
 	{#if sharing}<ShareDialog
 			{session}
 			{zh}

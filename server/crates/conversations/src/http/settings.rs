@@ -1,3 +1,5 @@
+mod diagnostics;
+mod prompt;
 pub(crate) mod service;
 mod share;
 mod writer;
@@ -29,11 +31,17 @@ type Body<T> = std::result::Result<Json<T>, JsonRejection>;
 pub(super) fn routes() -> Router<Api> {
     Router::new()
         .route("/ai/preferences", get(preferences).post(save_preferences))
+        .route("/ai/prompt", get(prompt::preview))
+        .route("/ai/models", post(diagnostics::models))
         .route("/ai/speech/providers", get(speech_presets))
         .route("/ai/settings", get(settings).post(writer::save))
         .merge(share::routes())
         .route("/ai/settings/shared-choice", post(choose))
         .layer(DefaultBodyLimit::max(512 * 1024))
+        .route(
+            "/ai/test",
+            post(diagnostics::check).layer(DefaultBodyLimit::max(23 * 1024 * 1024)),
+        )
 }
 
 // Exact, key-free snapshot of .81 SpeechProviders() in

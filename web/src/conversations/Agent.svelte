@@ -13,11 +13,13 @@
 		X,
 	} from '@lucide/svelte'
 	import { onDestroy, onMount, tick, untrack } from 'svelte'
-	import type { Conversation, ReviewInputWritable } from '@sdk/types.gen'
+	import type { Navigation } from '../core/navigation.svelte'
+	import type { AssistantProfile, Conversation, ReviewInputWritable } from '@sdk/types.gen'
 	import { Failure, type Session } from '../core/session'
 	import { models, profiles, unsupported } from './live'
 	import { issue, refreshDraft, settings, watchRun } from './api'
 	let {
+		nav,
 		initialDraft,
 		consumed,
 		session,
@@ -28,6 +30,7 @@
 		drive,
 		create,
 	}: {
+		nav: Navigation
 		initialDraft?: string
 		consumed: () => void
 		session: Session
@@ -44,8 +47,11 @@
 	let choices = $derived(profiles(services.data, zh))
 	let preset = $state(''),
 		connection = $state('')
+	let manager = $state(false)
+	let applied = $state.raw<AssistantProfile>()
 	let profile = $derived(
-		choices.find((x) => x.id === (preset || services.data?.preferences?.default_profile || 'ask')) ??
+		applied ??
+			choices.find((x) => x.id === (preset || services.data?.preferences?.default_profile || 'ask')) ??
 			choices[0],
 	)
 	let options = $derived(profile.options ?? {})
@@ -400,12 +406,23 @@
 			value={profile.id}
 			onchange={(e) => {
 				preset = e.currentTarget.value
+				applied = undefined
 				connection = ''
 			}}
 		>
 			{#each choices as item (item.id)}<option value={item.id}>{item.name}</option>{/each}
 		</select>
 	</label>
+	<button
+		class="action"
+		data-scenarios
+		onclick={() => {
+			dialog?.close()
+			manager = true
+		}}
+	>
+		{zh ? '场景、权限与偏好…' : 'Scenarios, permissions and preferences…'}
+	</button>
 	<p>
 		{options.mode !== 'write'
 			? zh
@@ -526,3 +543,29 @@
 		</div>
 	{/if}
 </dialog>
+
+{#if manager}
+	{#await import('./ScenarioEditor.svelte')}
+		<p class="ar-meta" role="status">{zh ? '正在读取模板…' : 'Loading scenarios…'}</p>
+	{:then module}
+		<module.default
+			{session}
+			{zh}
+			{nav}
+			active={{
+				...profile,
+				options: { ...options, connection_id: connection || options.connection_id || '' },
+			}}
+			onapply={(item) => {
+				applied = item
+				preset = item.id!
+				connection = ''
+			}}
+			onclose={() => (manager = false)}
+		/>
+	{:catch}
+		<button class="action" onclick={() => (manager = false)}>
+			{zh ? '加载失败，返回对话' : 'Could not load. Back to conversation'}
+		</button>
+	{/await}
+{/if}

@@ -288,5 +288,67 @@ async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
         }
     }
 }
+pub(super) async fn probe(c: &Speech) -> Result<()> {
+    if !matches!(c.protocol.as_str(), "dashscope-asr" | "qwen-asr-realtime") {
+        return Err(Failure::Invalid);
+    }
+    timeout(Duration::from_secs(15), async {
+        let mut wire = connect(c).await?;
+        handshake(&mut wire, c).await
+    })
+    .await
+    .map_err(|_| Failure::Interrupted)?
+}
+async fn handshake<S: AsyncRead + AsyncWrite + Unpin>(
+    wire: &mut Wire<S>,
+    c: &Speech,
+) -> Result<()> {
+    let dash = c.protocol == "dashscope-asr";
+    let task = id();
+    wire.send(event(ali::config(c, 16000, SpeechMode::Short, &task)))
+        .await?;
+    let mut started = false;
+    for _ in 0..64 {
+        let v = wire.json().await?;
+        if dash && v["header"]["task_id"] != task {
+            return Err(Failure::Malformed);
+        }
+        let action = if dash {
+            &v["header"]["event"]
+        } else {
+            &v["type"]
+        };
+        if action
+            == if dash {
+                "task-started"
+            } else {
+                "session.updated"
+            }
+        {
+            if started {
+                return Err(Failure::Malformed);
+            }
+            started = true;
+            // Do not commit any audio for a no-audio test.
+            for message in ali::encode(SpeechFrame::Finish, dash, SpeechMode::Note, &task)? {
+                wire.send(message).await?;
+            }
+        } else if action
+            == if dash {
+                "task-finished"
+            } else {
+                "session.finished"
+            }
+        {
+            return if started {
+                Ok(())
+            } else {
+                Err(Failure::Malformed)
+            };
+        }
+    }
+    Err(Failure::Malformed)
+}
+
 #[cfg(test)]
 mod tests;

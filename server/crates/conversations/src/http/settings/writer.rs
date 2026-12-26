@@ -405,6 +405,32 @@ pub(super) fn present(api: &Api, reply: Result<(Value, String)>) -> Response {
     }
 }
 
+pub(super) fn model_source(
+    old: &Value,
+    id: String,
+    kind: String,
+    base_url: String,
+    protocol: String,
+    api_key: String,
+) -> Result<(String, String, String)> {
+    let mut draft = Connection {
+        id,
+        kind,
+        base_url,
+        protocol,
+        api_key,
+        name: "Discovery".into(),
+        model: "discovery".into(),
+        ..Connection::default()
+    };
+    draft.validate()?;
+    if native(&draft.protocol) {
+        return Err(Error::InvalidPage);
+    }
+    draft.key(old)?;
+    Ok((draft.base_url, draft.protocol, draft.api_key))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

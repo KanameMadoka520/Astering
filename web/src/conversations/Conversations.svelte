@@ -65,6 +65,13 @@
 		working = $state(false)
 	let request = $state.raw<AbortController>()
 	let serial = 0
+	let manager = $derived(nav.url.searchParams.get('panel') === 'preferences')
+	function preferences(open: boolean) {
+		const url = new URL(nav.url)
+		if (open) url.searchParams.set('panel', 'preferences')
+		else url.searchParams.delete('panel')
+		nav.go(url.href, true)
+	}
 	let noteDraft = $state.raw<{ id?: string; text: string }>()
 	type Command = 'create' | 'manage' | 'details' | 'rename' | 'erase' | 'export' | 'upload'
 	const result = createQuery(() => api.directory(session, scope, page, q))
@@ -488,6 +495,9 @@
 						<button class="action solid" onclick={create}>
 							<Plus size={18} />{zh ? '新建对话' : 'New conversation'}
 						</button>
+						<button class="action" onclick={() => preferences(true)} data-scenarios>
+							{zh ? '场景与偏好' : 'Scenarios'}
+						</button>
 						{#if narrow || hidden}<button class="action" onclick={showHistory}>
 								<HistoryIcon size={17} />{zh ? '历史记录' : 'History'}
 							</button>{/if}
@@ -560,6 +570,7 @@
 					{/if}
 					<input type="file" multiple hidden bind:this={input} onchange={attach} />
 					<Agent
+						{nav}
 						initialDraft={noteDraft?.id === id ? noteDraft?.text : undefined}
 						consumed={() => (noteDraft = undefined)}
 						{session}
@@ -740,3 +751,15 @@
 		{/if}
 	</dialog>
 </div>
+
+{#if manager}
+	{#await import('./ScenarioEditor.svelte')}
+		<p role="status">{zh ? '正在读取模板…' : 'Loading scenarios…'}</p>
+	{:then module}
+		<module.default {session} {zh} {nav} onclose={() => preferences(false)} />
+	{:catch}
+		<button class="action" onclick={() => preferences(false)}>
+			{zh ? '加载失败，返回' : 'Could not load. Go back'}
+		</button>
+	{/await}
+{/if}

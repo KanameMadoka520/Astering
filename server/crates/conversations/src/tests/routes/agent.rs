@@ -69,6 +69,63 @@ async fn go(db: PgPool, _: String) {
         shared
     );
     api(&app, &b, "POST", path, choice.clone(), 409).await;
+    let preview = "/api/v2/ai/prompt";
+    for (options, allowed) in [
+        ("", false),
+        ("mode=read&allow_delete=true", false),
+        ("mode=write&project_tasks=read", false),
+        ("mode=write&project_tasks=off&compass=write", false),
+        ("mode=write&project_tasks=write", true),
+    ] {
+        let body = api(
+            &app,
+            &b,
+            "GET",
+            &format!("{preview}?{options}"),
+            Value::Null,
+            200,
+        )
+        .await;
+        assert_eq!(body["system_prompt"], astering_agent_runtime::prompt(true));
+        let raw = body["tool_schema"].as_str().unwrap();
+        let tools: Vec<Value> = serde_json::from_str(raw).unwrap();
+        assert_eq!(tools.len(), if allowed { 2 } else { 0 });
+        assert_eq!(raw.contains("move_task"), allowed);
+        assert_eq!(raw.contains("find_tools"), allowed);
+        assert!(!body.to_string().contains("owner"));
+    }
+    for options in [
+        "notes=invalid",
+        "mode=off",
+        "project_id=-1",
+        "tool_modules=all",
+    ] {
+        api(
+            &app,
+            &b,
+            "GET",
+            &format!("{preview}?{options}"),
+            Value::Null,
+            422,
+        )
+        .await;
+    }
+    let probe = "/api/v2/ai/test";
+    let ok = api(&app, &a, "POST", probe, json!({"connection_id":"own"}), 200).await;
+    assert_eq!(ok["text"], "confirmed");
+    assert_eq!(ok["warning"], "");
+    api(&app, &b, "POST", probe, json!({"connection_id":"own"}), 404).await;
+    api(
+        &app,
+        &b,
+        "POST",
+        probe,
+        json!({"connection_id":shared}),
+        404,
+    )
+    .await;
+    api(&app,&a,"POST","/api/v2/ai/models",json!({"id":"own","kind":"chat","base_url":"https://changed.example/v1","protocol":"openai-chat"}),422).await;
+    api(&app,&b,"POST","/api/v2/ai/models",json!({"id":shared,"kind":"chat","base_url":"https://changed.example/v1","protocol":"openai-chat"}),422).await;
     let initial = api(&app, &a, "GET", PREFS, Value::Null, 200).await;
     let custom = json!({"revision":0,"default_profile":"custom-1","profiles":[{"id":"custom-1","name":"阅读","options":{"max_rounds":2,"max_operations":5,"timeout_seconds":10}}]});
     let (one, two) = tokio::join!(
@@ -177,6 +234,35 @@ impl Gateway for Fixture {
         tools: &[Definition],
         delta: &mut (dyn FnMut(&str) + Send),
     ) -> std::result::Result<Answer, Failure> {
+        if messages[0]
+            .content
+            .starts_with("Connection capability test")
+        {
+            assert_eq!(tools.len(), 1);
+            assert_eq!(tools[0].name, "list_projects");
+            assert!(
+                p.endpoint()
+                    .starts_with("https://synthetic.example.test/owner/only/")
+            );
+            let mut message = Message::new("assistant", "confirmed");
+            if messages.len() == 1 {
+                message.tool_calls.push(Call {
+                    id: "check".into(),
+                    kind: "function".into(),
+                    function: Function {
+                        name: "list_projects".into(),
+                        arguments: "{}".into(),
+                    },
+                });
+            } else {
+                assert_eq!(messages.len(), 3);
+                assert!(messages[2].content.contains("synthetic_connection_test"));
+            }
+            return Ok(Answer {
+                message,
+                ..Default::default()
+            });
+        }
         assert!(p.endpoint().starts_with("shared:"));
         if messages[0].content.starts_with("Summarize earlier turns") {
             assert!(tools.is_empty());

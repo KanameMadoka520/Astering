@@ -173,3 +173,28 @@ export function modal(dialog: HTMLDialogElement) {
 	dialog.showModal()
 	return () => dialog.close()
 }
+
+export function diagnose(e: unknown, zh: boolean) {
+	if (e instanceof Failure) {
+		const messages: Record<string, [string, string]> = {
+			provider_credentials_rejected: [
+				'服务商拒绝了认证。请检查密钥与模型权限。',
+				'Provider rejected authentication. Check your key and model access.',
+			],
+			provider_busy: ['服务商暂时限流，请稍后重试。', 'Rate limited by the provider. Retry later.'],
+			provider_configuration_rejected: [
+				'服务商拒绝了请求。请检查协议、地址和模型。',
+				'Request rejected. Check protocol, URL and model.',
+			],
+			provider_response_limit: ['服务商返回内容超出限制。', 'The provider response exceeded the size limit.'],
+			provider_check_failed: [
+				'未能完成连接验证。请检查地址、网络及服务商状态。',
+				'Connection check failed. Check URL, network and service status.',
+			],
+			provider_timeout: ['验证超时，请稍后重试。', 'Connection check timed out. Please retry later.'],
+		}
+		const message = messages[e.detail ?? '']
+		if (Array.isArray(message)) return message[zh ? 0 : 1]
+	}
+	return explain(e, zh)
+}

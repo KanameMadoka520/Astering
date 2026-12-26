@@ -319,6 +319,13 @@ impl Speech {
         }
         Ok(headers)
     }
+    pub async fn transcribe_base64(&self, filename: &str, encoded: &str) -> Result<Transcript> {
+        if encoded.len() > MAX_AUDIO.div_ceil(3) * 4 {
+            return Err(Failure::Invalid);
+        }
+        let bytes = STANDARD.decode(encoded).map_err(|_| Failure::Invalid)?;
+        self.transcribe(filename, bytes).await
+    }
     pub async fn transcribe(&self, filename: &str, audio: Vec<u8>) -> Result<Transcript> {
         if audio.is_empty() || audio.len() > MAX_AUDIO {
             return Err(Failure::Invalid);
@@ -349,6 +356,9 @@ impl Speech {
         })
     }
 
+    pub async fn probe(&self) -> Result<()> {
+        socket::probe(self).await
+    }
     pub async fn stream(
         &self,
         mode: SpeechMode,

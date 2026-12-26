@@ -205,6 +205,7 @@ async function check(width, lang = 'zh-CN') {
 		}
 		if (simulator) {
 			await interact(p, name, width, mobile)
+			await profile(p, name)
 			if (ENGINE === 'chromium') await dictate(p, voice, shot, name)
 			await configure(p, name)
 			await navigate(p, voice, base, shot, name, ENGINE === 'chromium')
@@ -285,9 +286,48 @@ async function configure(p, name) {
 	const box = panel.locator('dialog[open]')
 	await row.waitFor()
 	await shot(p, name + '-connections')
+	await row.locator('[data-test-connection]').click()
+	await box.locator('[data-test-now]').click()
+	await expect(box.locator('[data-check-result]')).toContainText('模拟结果')
+	await shot(p, name + '-check')
+	await p.keyboard.press('Escape')
 	await row.locator('[data-copy]').click()
 	await expect(box.locator('input[name=api_key]')).toHaveValue('')
-	await box.locator('input[name=model]').fill('artemis-lab')
+	// The catalog is simulated in this browser. Provider pagination is separately
+	// exercised by the Rust loopback integration test.
+	let fetches = 0
+	const catalog = '**/api/v2/ai/models'
+	await p.route(catalog, async (route) => {
+		const req = route.request().postDataJSON()
+		assert.equal(req.id, 'only')
+		assert.ok(!req.api_key)
+		fetches++
+		await route.fulfill({
+			json: {
+				endpoint: 'https://synthetic.example/v1/models',
+				truncated: true,
+				details: [
+					...Array.from({ length: 44 }, (_, i) => ({ id: 'lab-' + i })),
+					{
+						id: 'artemis-lab',
+						name: 'Artemis',
+						context_window: 32000,
+						max_output_tokens: 16000,
+						input_types: ['text', 'image'],
+					},
+				],
+			},
+		})
+	})
+	await box.locator('[data-list-models]').click()
+	await expect(box.locator('[data-listed-model]')).toHaveCount(30)
+	await box.locator('[data-model-search]').fill('Artemis')
+	await expect(box.locator('[data-listed-model]')).toHaveCount(1)
+	await shot(p, name + '-models')
+	await box.locator('[data-listed-model]').click()
+	await expect(box.locator('input[name=model]')).toHaveValue('artemis-lab')
+	assert.equal(fetches, 1)
+	await p.unroute(catalog)
 	await box.locator('[data-connection-save]').click()
 	const copy = panel.locator('[data-arona-connection]').filter({ hasText: 'artemis-lab' })
 	await copy.waitFor()
@@ -327,4 +367,48 @@ async function configure(p, name) {
 	await expect(selection).toHaveValue('')
 	assert.equal(await panel.evaluate((el) => el.scrollWidth > el.clientWidth), false, name)
 	console.log('settings copy, grant, revoke, speech presets, role and delete OK', name)
+}
+
+async function profile(p, name) {
+	const modal = p.locator('.ar-scenarios[open]')
+	const open = async () => {
+		await p.locator('.ar-profile').click()
+		await p.locator('.ar-config[open] [data-scenarios]').click()
+		await modal.locator('[data-scenario]').waitFor()
+	}
+	await open()
+	const choose = modal.locator('[data-scenario]')
+	await choose.selectOption('ask')
+	await modal.locator('[data-module=notes]').selectOption('read')
+	await modal.locator('[data-budget=max_rounds]').fill('41')
+	await modal.locator('[data-profile-name]').fill('轻量查询')
+	await expect(modal.locator('[data-create]')).toBeDisabled()
+	await modal.locator('[data-budget=max_rounds]').fill('8')
+	await modal.locator('[data-create]').click()
+	await expect(choose).toHaveValue(/^custom-/)
+	const key = await choose.inputValue()
+	await modal.locator('[data-default]').click()
+	await expect(modal.locator('[data-default]')).toBeDisabled()
+	await expect(modal.locator('[data-profile-name]')).toBeEnabled()
+	await modal.locator('[data-profile-name]').fill('轻量查询更新')
+	await modal.locator('[data-update]').click()
+	await expect(modal.locator('[data-profile-name]')).toBeEnabled()
+	await expect(modal.locator('[data-update]')).toBeDisabled()
+	await modal.locator('[data-prompt] summary').click()
+	await expect(modal.locator('pre').first()).toContainText('find_tools')
+	await modal.locator('[data-scenario]').scrollIntoViewIfNeeded()
+	await modal.locator('.ap-editor').evaluate((el) => (el.scrollTop = 0))
+	await shot(p, name + '-scenarios')
+	assert.equal(await modal.locator('.ap-editor').evaluate((el) => el.scrollWidth > el.clientWidth), false)
+	await modal.locator('[data-apply]').click()
+	await expect(p.locator('.ar-profile')).toContainText('轻量查询更新')
+	await open()
+	await expect(choose).toHaveValue(key)
+	await expect(modal.locator('[data-module=notes]')).toHaveValue('read')
+	await modal.locator('[data-remove]').click()
+	await modal.locator('[data-confirm-remove]').click()
+	await expect(choose).toHaveValue('ask')
+	await modal.locator('[data-apply]').click()
+	await expect(modal).toHaveCount(0)
+	console.log('scenario create, validate, default, update, inspect, apply and delete OK', name)
 }
