@@ -23,6 +23,7 @@ mod projects;
 mod query;
 mod resources;
 mod retirement;
+mod schema;
 mod shares;
 mod showcase;
 mod system;

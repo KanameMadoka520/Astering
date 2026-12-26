@@ -13,6 +13,22 @@ async fn main() {
 }
 
 async fn serve() -> Result<(), &'static str> {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    match args.as_slice() {
+        [cmd] if matches!(cmd.as_str(), "version" | "--version" | "-V") => {
+            println!("Astering {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        [cmd, action] if cmd == "migrate" => return Config::load()?.migrate(action).await,
+        [cmd] if cmd == "migrate" => return Config::load()?.migrate("status").await,
+        [] => {}
+        [cmd] if cmd == "serve" || cmd == "web" => {}
+        _ => {
+            return Err(
+                "Usage: astering [serve|version|migrate [init|status|up|rollback-additions]]",
+            );
+        }
+    }
     let config = Config::load()?;
     let listener = TcpListener::bind(config.address)
         .await

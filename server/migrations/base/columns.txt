@@ -1,0 +1,553 @@
+account_admin_events|action|character varying(24)|true|
+account_admin_events|actor_id|bigint|true|
+account_admin_events|actor_username|character varying(250)|true|
+account_admin_events|created|timestamp without time zone|true|
+account_admin_events|id|bigint|true|nextval('account_admin_events_id_seq'::regclass)
+account_admin_events|new_status|integer|true|
+account_admin_events|old_status|integer|true|
+account_admin_events|reason|character varying(250)|true|
+account_admin_events|revoked_api_tokens|bigint|true|
+account_admin_events|revoked_sessions|bigint|true|
+account_admin_events|target_id|bigint|true|
+account_admin_events|target_username|character varying(250)|true|
+ai_connection_shares|allow_automations|boolean|true|false
+ai_connection_shares|created|timestamp without time zone|true|
+ai_connection_shares|expires_at|timestamp without time zone|false|
+ai_connection_shares|id|character varying(36)|true|
+ai_connection_shares|owner_id|bigint|true|
+ai_connection_shares|recipient_id|bigint|true|
+ai_connection_shares|source_id|character varying(36)|true|
+api_tokens|created|timestamp without time zone|true|
+api_tokens|expires_at|timestamp without time zone|true|
+api_tokens|id|bigint|true|nextval('api_tokens_id_seq'::regclass)
+api_tokens|owner_id|bigint|true|
+api_tokens|permissions|json|true|
+api_tokens|title|character varying(255)|true|
+api_tokens|token_hash|character varying(255)|false|
+api_tokens|token_last_eight|character varying(8)|false|
+api_tokens|token_salt|character varying(255)|false|
+api_tokens|token_sha256|character varying(64)|false|
+aster_account_devices|expires|timestamp without time zone|true|
+aster_account_devices|id|character varying(64)|true|
+aster_note_organizations|attempt|bigint|true|
+aster_note_organizations|completed_steps|bigint|true|0
+aster_note_organizations|connection_id|character varying(80)|true|
+aster_note_organizations|created|timestamp without time zone|true|
+aster_note_organizations|error|text|true|
+aster_note_organizations|id|bigint|true|nextval('aster_note_organizations_id_seq'::regclass)
+aster_note_organizations|input_tokens|bigint|true|0
+aster_note_organizations|level|bigint|true|0
+aster_note_organizations|model|character varying(150)|true|
+aster_note_organizations|note_id|bigint|true|
+aster_note_organizations|output_tokens|bigint|true|0
+aster_note_organizations|owner_id|bigint|true|
+aster_note_organizations|phase|character varying(20)|true|
+aster_note_organizations|processed_bytes|bigint|true|0
+aster_note_organizations|result|text|true|
+aster_note_organizations|session_id|character varying(100)|true|
+aster_note_organizations|source_article|text|true|
+aster_note_organizations|source_bytes|bigint|true|
+aster_note_organizations|source_end_id|bigint|true|
+aster_note_organizations|source_revision|bigint|true|
+aster_note_organizations|source|character varying(20)|true|
+aster_note_organizations|status|character varying(20)|true|
+aster_note_organizations|storage_bytes|bigint|true|0
+aster_note_organizations|updated|timestamp without time zone|true|
+aster_note_organizations|usage_partial|boolean|true|false
+aster_note_organizations|work|text|true|
+aster_note_segments|append_to_article|boolean|true|false
+aster_note_segments|article_appended|boolean|true|false
+aster_note_segments|captured_at|timestamp(3) without time zone|false|
+aster_note_segments|client_id|character varying(36)|true|
+aster_note_segments|created|timestamp without time zone|true|
+aster_note_segments|end_ms|bigint|true|
+aster_note_segments|id|bigint|true|nextval('aster_note_segments_id_seq'::regclass)
+aster_note_segments|note_id|bigint|true|
+aster_note_segments|recording_id|character varying(36)|true|''::character varying
+aster_note_segments|recording_offset_ms|bigint|true|0
+aster_note_segments|recording_started_at|timestamp(3) without time zone|false|
+aster_note_segments|start_ms|bigint|true|
+aster_note_segments|text|text|true|
+aster_note_segments|timezone|character varying(80)|true|''::character varying
+aster_note_segments|timing_estimated|boolean|true|false
+aster_notes|content_bytes|bigint|true|0
+aster_notes|content|text|true|
+aster_notes|created|timestamp without time zone|true|
+aster_notes|excerpt|text|true|
+aster_notes|id|bigint|true|nextval('aster_notes_id_seq'::regclass)
+aster_notes|owner_id|bigint|true|
+aster_notes|pinned|boolean|true|false
+aster_notes|revision|bigint|true|
+aster_notes|segment_count|bigint|true|0
+aster_notes|title_bytes|bigint|true|0
+aster_notes|title|character varying(250)|true|
+aster_notes|transcript_bytes|bigint|true|0
+aster_notes|updated|timestamp without time zone|true|
+aster_remembered_accounts|device_id|character varying(64)|true|
+aster_remembered_accounts|id|bigint|true|nextval('aster_remembered_accounts_id_seq'::regclass)
+aster_remembered_accounts|session_id|character varying(36)|true|
+buckets|created_by_id|bigint|true|
+buckets|created|timestamp without time zone|true|
+buckets|id|bigint|true|nextval('buckets_id_seq'::regclass)
+buckets|limit|bigint|false|0
+buckets|position|double precision|false|
+buckets|project_view_id|bigint|true|
+buckets|title|text|true|
+buckets|updated|timestamp without time zone|true|
+compass_entries|category|character varying(80)|false|
+compass_entries|content_bytes|bigint|true|
+compass_entries|content|text|false|
+compass_entries|created_by_id|bigint|true|
+compass_entries|created|timestamp without time zone|true|
+compass_entries|excerpt|text|false|
+compass_entries|id|bigint|true|nextval('compass_entries_id_seq'::regclass)
+compass_entries|image_count|integer|true|0
+compass_entries|kind|character varying(16)|true|
+compass_entries|pinned|boolean|true|false
+compass_entries|quote|text|false|
+compass_entries|revision|bigint|true|
+compass_entries|space_id|bigint|true|
+compass_entries|state|character varying(16)|true|
+compass_entries|subtitle|text|false|
+compass_entries|tags_search|text|false|
+compass_entries|tags|json|false|
+compass_entries|theme|character varying(16)|true|
+compass_entries|title|character varying(200)|true|
+compass_entries|updated_by_id|bigint|true|
+compass_entries|updated|timestamp without time zone|true|
+compass_entry_media|current|boolean|true|false
+compass_entry_media|entry_id|bigint|true|
+compass_entry_media|file_id|bigint|true|
+compass_entry_media|id|bigint|true|nextval('compass_entry_media_id_seq'::regclass)
+compass_entry_media|space_id|bigint|true|
+compass_media|added_by_id|bigint|true|
+compass_media|created|timestamp without time zone|true|
+compass_media|file_id|bigint|true|
+compass_media|height|integer|true|0
+compass_media|id|bigint|true|nextval('compass_media_id_seq'::regclass)
+compass_media|space_id|bigint|true|
+compass_media|width|integer|true|0
+compass_revisions|content_bytes|bigint|true|
+compass_revisions|created|timestamp without time zone|true|
+compass_revisions|entry_id|bigint|true|
+compass_revisions|id|bigint|true|nextval('compass_revisions_id_seq'::regclass)
+compass_revisions|kind|character varying(16)|true|
+compass_revisions|revision|bigint|true|
+compass_revisions|snapshot|text|true|
+compass_revisions|state|character varying(16)|true|
+compass_revisions|title|character varying(200)|true|
+compass_revisions|updated_by_id|bigint|true|
+compass_spaces|background_file_id|bigint|true|0
+compass_spaces|background_focus_x|integer|true|50
+compass_spaces|background_focus_y|integer|true|50
+compass_spaces|background_scrim|character varying(8)|true|'medium'::character varying
+compass_spaces|created|timestamp without time zone|true|
+compass_spaces|id|bigint|true|nextval('compass_spaces_id_seq'::regclass)
+compass_spaces|introduction|text|false|
+compass_spaces|motto|text|false|
+compass_spaces|owner_id|bigint|true|
+compass_spaces|revision|bigint|true|
+compass_spaces|team_id|bigint|true|0
+compass_spaces|theme|character varying(16)|true|
+compass_spaces|title|character varying(80)|true|
+compass_spaces|updated|timestamp without time zone|true|
+drive_chat_refs|conversation_id|character varying(36)|true|
+drive_chat_refs|created|timestamp without time zone|true|
+drive_chat_refs|file_id|bigint|true|
+drive_chat_refs|id|bigint|true|nextval('drive_chat_refs_id_seq'::regclass)
+drive_chat_refs|owner_id|bigint|true|
+drive_files|category|character varying(120)|false|
+drive_files|file_id|bigint|true|
+drive_files|owner_id|bigint|true|
+drive_files|pinned|boolean|true|false
+drive_files|purging|boolean|true|false
+drive_files|revision|bigint|true|1
+drive_files|trashed_at|timestamp without time zone|false|
+favorites|entity_id|bigint|true|
+favorites|kind|integer|true|
+favorites|user_id|bigint|true|
+files|created_by_id|bigint|true|
+files|created|timestamp without time zone|false|
+files|id|bigint|true|nextval('files_id_seq'::regclass)
+files|mime|text|false|
+files|name|text|true|
+files|size|bigint|true|
+label_tasks|created|timestamp without time zone|true|
+label_tasks|id|bigint|true|nextval('label_tasks_id_seq'::regclass)
+label_tasks|label_id|bigint|true|
+label_tasks|task_id|bigint|true|
+labels|created_by_id|bigint|true|
+labels|created|timestamp without time zone|true|
+labels|description|text|false|
+labels|hex_color|character varying(6)|false|
+labels|id|bigint|true|nextval('labels_id_seq'::regclass)
+labels|title|character varying(250)|true|
+labels|updated|timestamp without time zone|true|
+license_status|created|timestamp without time zone|true|
+license_status|id|bigint|true|nextval('license_status_id_seq'::regclass)
+license_status|instance_id|character varying(36)|true|
+license_status|response|text|true|
+license_status|updated|timestamp without time zone|true|
+license_status|validated_at|timestamp without time zone|false|
+link_shares|created|timestamp without time zone|true|
+link_shares|hash|character varying(40)|true|
+link_shares|id|bigint|true|nextval('link_shares_id_seq'::regclass)
+link_shares|name|text|false|
+link_shares|password|text|false|
+link_shares|permission|bigint|true|0
+link_shares|project_id|bigint|true|
+link_shares|shared_by_id|bigint|true|
+link_shares|sharing_type|bigint|true|0
+link_shares|updated|timestamp without time zone|true|
+migration_status|active_user_id|bigint|false|
+migration_status|error_kind|character varying(50)|false|
+migration_status|error_message|text|false|
+migration_status|finished_at|timestamp without time zone|false|
+migration_status|heartbeat_at|timestamp without time zone|false|
+migration_status|id|bigint|true|nextval('migration_status_id_seq'::regclass)
+migration_status|migrator_name|character varying(255)|false|
+migration_status|started_at|timestamp without time zone|true|
+migration_status|upload_file_id|bigint|false|
+migration_status|user_id|bigint|true|
+migration|description|character varying(255)|false|
+migration|id|character varying(255)|false|
+notifications|created|timestamp without time zone|true|
+notifications|id|bigint|true|nextval('notifications_id_seq'::regclass)
+notifications|name|character varying(250)|true|
+notifications|notifiable_id|bigint|true|
+notifications|notification|json|true|
+notifications|project_id|bigint|true|0
+notifications|read_at|timestamp without time zone|false|
+notifications|subject_id|bigint|false|
+oauth_codes|client_id|character varying(255)|true|
+oauth_codes|code_challenge_method|character varying(10)|true|
+oauth_codes|code_challenge|character varying(128)|true|
+oauth_codes|code|character varying(128)|true|
+oauth_codes|created|timestamp without time zone|true|
+oauth_codes|expires_at|timestamp without time zone|true|
+oauth_codes|id|bigint|true|nextval('oauth_codes_id_seq'::regclass)
+oauth_codes|redirect_uri|text|true|
+oauth_codes|user_id|bigint|true|
+project_ancestors|ancestor_id|bigint|true|
+project_ancestors|depth|integer|true|
+project_ancestors|project_id|bigint|true|
+project_announcements|content|text|false|
+project_announcements|project_id|bigint|true|
+project_announcements|revision|bigint|true|0
+project_announcements|title|character varying(160)|true|
+project_announcements|updated_by_id|bigint|true|
+project_announcements|updated|timestamp without time zone|true|
+project_lifecycle_events|id|bigint|true|nextval('project_lifecycle_events_id_seq'::regclass)
+project_lifecycle_events|kind|character varying(20)|true|
+project_lifecycle_events|occurred_at|timestamp without time zone|false|
+project_lifecycle_events|project_id|bigint|true|
+project_task_counters|last_index|bigint|true|0
+project_task_counters|project_id|bigint|true|
+project_version_counters|project_id|bigint|true|
+project_version_counters|sequence|bigint|true|
+project_version_entities|entity_id|character varying(100)|true|
+project_version_entities|hash|character varying(64)|true|
+project_version_entities|id|bigint|true|nextval('project_version_entities_id_seq'::regclass)
+project_version_entities|kind|character varying(24)|true|
+project_version_entities|object_id|bigint|true|
+project_version_entities|title|text|false|
+project_version_entities|version_id|bigint|true|
+project_version_file_refs|file_id|bigint|true|
+project_version_file_refs|id|bigint|true|nextval('project_version_file_refs_id_seq'::regclass)
+project_version_file_refs|project_id|bigint|true|
+project_version_file_refs|version_id|bigint|true|
+project_version_objects|content_bytes|bigint|true|
+project_version_objects|encoding|character varying(12)|true|
+project_version_objects|hash|character varying(64)|true|
+project_version_objects|id|bigint|true|nextval('project_version_objects_id_seq'::regclass)
+project_version_objects|payload|bytea|true|
+project_version_objects|project_id|bigint|true|
+project_version_schedules|next_run_at|timestamp without time zone|true|
+project_version_schedules|project_id|bigint|true|
+project_version_task_refs|id|bigint|true|nextval('project_version_task_refs_id_seq'::regclass)
+project_version_task_refs|project_id|bigint|true|
+project_version_task_refs|task_id|bigint|true|
+project_version_task_refs|version_id|bigint|true|
+project_versions|attachment_count|bigint|true|
+project_versions|bucket_count|bigint|true|
+project_versions|content_bytes|bigint|true|
+project_versions|content_hash|character varying(64)|true|
+project_versions|created_by_id|bigint|true|
+project_versions|created|timestamp without time zone|true|
+project_versions|creator_name|character varying(250)|true|
+project_versions|creator_username|character varying(250)|true|
+project_versions|file_count|bigint|true|
+project_versions|id|bigint|true|nextval('project_versions_id_seq'::regclass)
+project_versions|kind|character varying(24)|true|
+project_versions|name|character varying(160)|true|
+project_versions|new_object_bytes|bigint|true|
+project_versions|project_id|bigint|true|
+project_versions|referenced_file_bytes|bigint|true|
+project_versions|request_id|character varying(80)|true|
+project_versions|restore_receipt|text|false|
+project_versions|restored_from_version_id|bigint|true|0
+project_versions|schema_version|integer|true|
+project_versions|sequence|bigint|true|
+project_versions|task_count|bigint|true|
+project_versions|view_count|bigint|true|
+project_views|bucket_configuration_mode|integer|false|0
+project_views|bucket_configuration|json|false|
+project_views|created|timestamp without time zone|true|
+project_views|default_bucket_id|bigint|false|
+project_views|done_bucket_id|bigint|false|
+project_views|filter|json|false|
+project_views|id|bigint|true|nextval('project_views_id_seq'::regclass)
+project_views|position|double precision|false|
+project_views|project_id|bigint|true|
+project_views|title|character varying(255)|true|
+project_views|updated|timestamp without time zone|true|
+project_views|view_kind|integer|true|
+projects|background_blur_hash|character varying(50)|false|
+projects|background_file_id|bigint|false|
+projects|completed_at|timestamp without time zone|false|
+projects|created|timestamp without time zone|true|
+projects|description|text|false|
+projects|hex_color|character varying(6)|false|
+projects|identifier|character varying(10)|false|
+projects|id|bigint|true|nextval('projects_id_seq'::regclass)
+projects|is_archived|boolean|true|false
+projects|is_completed|boolean|true|false
+projects|owner_id|bigint|true|
+projects|parent_project_id|bigint|false|
+projects|position|double precision|false|
+projects|title|character varying(250)|true|
+projects|updated|timestamp without time zone|true|
+reactions|created|timestamp without time zone|true|
+reactions|entity_id|bigint|true|
+reactions|entity_kind|bigint|true|
+reactions|id|bigint|true|nextval('reactions_id_seq'::regclass)
+reactions|user_id|bigint|true|
+reactions|value|character varying(20)|true|
+saved_filters|created|timestamp without time zone|true|
+saved_filters|description|text|false|
+saved_filters|filters|json|true|
+saved_filters|id|bigint|true|nextval('saved_filters_id_seq'::regclass)
+saved_filters|is_favorite|boolean|false|false
+saved_filters|owner_id|bigint|true|
+saved_filters|title|character varying(250)|true|
+saved_filters|updated|timestamp without time zone|true|
+sessions|created|timestamp without time zone|true|
+sessions|device_info|text|false|
+sessions|id|character varying(36)|true|
+sessions|ip_address|character varying(100)|false|
+sessions|is_long_session|boolean|true|false
+sessions|last_active|timestamp without time zone|true|
+sessions|oidc_provider_key|character varying(250)|false|
+sessions|oidcid_token|text|false|
+sessions|token_hash|character varying(64)|true|
+sessions|user_id|bigint|true|
+subscriptions|created|timestamp without time zone|true|
+subscriptions|entity_id|bigint|true|
+subscriptions|entity_type|integer|true|
+subscriptions|id|bigint|true|nextval('subscriptions_id_seq'::regclass)
+subscriptions|muted|boolean|true|false
+subscriptions|user_id|bigint|true|
+task_assignees|created|timestamp without time zone|true|
+task_assignees|id|bigint|true|nextval('task_assignees_id_seq'::regclass)
+task_assignees|task_id|bigint|true|
+task_assignees|user_id|bigint|true|
+task_attachments|created_by_id|bigint|true|
+task_attachments|created|timestamp without time zone|false|
+task_attachments|file_id|bigint|true|
+task_attachments|id|bigint|true|nextval('task_attachments_id_seq'::regclass)
+task_attachments|task_id|bigint|true|
+task_buckets|bucket_id|bigint|true|
+task_buckets|project_view_id|bigint|true|
+task_buckets|repeat_return_bucket_id|bigint|true|0
+task_buckets|repeat_return_mode|character varying(10)|true|'default'::character varying
+task_buckets|task_id|bigint|true|
+task_comments|author_id|bigint|true|
+task_comments|comment|text|true|
+task_comments|created|timestamp without time zone|false|
+task_comments|id|bigint|true|nextval('task_comments_id_seq'::regclass)
+task_comments|task_id|bigint|true|
+task_comments|updated|timestamp without time zone|false|
+task_index_aliases|index|bigint|true|
+task_index_aliases|project_id|bigint|true|
+task_index_aliases|task_id|bigint|true|
+task_positions|position|double precision|true|
+task_positions|project_view_id|bigint|true|
+task_positions|task_id|bigint|true|
+task_relations|created_by_id|bigint|true|
+task_relations|created|timestamp without time zone|true|
+task_relations|id|bigint|true|nextval('task_relations_id_seq'::regclass)
+task_relations|other_task_id|bigint|true|
+task_relations|relation_kind|character varying(50)|true|
+task_relations|task_id|bigint|true|
+task_reminders|created|timestamp without time zone|true|
+task_reminders|id|bigint|true|nextval('task_reminders_id_seq'::regclass)
+task_reminders|relative_period|bigint|false|
+task_reminders|relative_to|character varying(50)|false|
+task_reminders|reminder|timestamp without time zone|true|
+task_reminders|task_id|bigint|true|
+task_routine_checkins|completed_at|timestamp without time zone|true|
+task_routine_checkins|completed_by_id|bigint|true|
+task_routine_checkins|id|bigint|true|nextval('task_routine_checkins_id_seq'::regclass)
+task_routine_checkins|local_date|date|true|
+task_routine_checkins|task_id|bigint|true|
+task_routine_checkins|timezone|character varying(100)|true|
+task_routine_progress|amount|bigint|true|
+task_routine_progress|completed_at|timestamp without time zone|false|
+task_routine_progress|completed_by_id|bigint|true|0
+task_routine_progress|created|timestamp without time zone|true|
+task_routine_progress|id|bigint|true|nextval('task_routine_progress_id_seq'::regclass)
+task_routine_progress|local_date|date|true|
+task_routine_progress|period_end_at|timestamp without time zone|true|
+task_routine_progress|period_start_at|timestamp without time zone|true|
+task_routine_progress|period|character varying(10)|true|
+task_routine_progress|schedule_key|character varying(64)|true|
+task_routine_progress|target|bigint|true|
+task_routine_progress|task_id|bigint|true|
+task_routine_progress|timezone|character varying(100)|true|
+task_routine_progress|unit|character varying(40)|true|''::character varying
+task_routine_progress|updated_by_id|bigint|true|
+task_routine_progress|updated|timestamp without time zone|true|
+task_routines|created|timestamp without time zone|true|
+task_routines|enabled|boolean|true|false
+task_routines|month_day|integer|true|1
+task_routines|paused|boolean|true|false
+task_routines|period|character varying(10)|true|'daily'::character varying
+task_routines|reset_hour|integer|true|0
+task_routines|reset_minute|integer|true|0
+task_routines|revision|bigint|true|0
+task_routines|target|bigint|true|1
+task_routines|task_id|bigint|true|
+task_routines|timezone|character varying(100)|true|
+task_routines|unit|character varying(40)|true|''::character varying
+task_routines|updated|timestamp without time zone|true|
+task_routines|week_start|integer|true|0
+task_unread_statuses|task_id|bigint|true|
+task_unread_statuses|user_id|bigint|true|
+tasks|all_day_end|character varying(10)|true|''::character varying
+tasks|all_day_start|character varying(10)|true|''::character varying
+tasks|all_day|boolean|true|false
+tasks|cover_image_attachment_id|bigint|false|0
+tasks|created_by_id|bigint|true|
+tasks|created|timestamp without time zone|true|
+tasks|deleted_at|timestamp without time zone|false|
+tasks|description|text|false|
+tasks|done_at|timestamp without time zone|false|
+tasks|done|boolean|false|
+tasks|due_date|timestamp without time zone|false|
+tasks|end_date|timestamp without time zone|false|
+tasks|hex_color|character varying(6)|false|
+tasks|id|bigint|true|nextval('tasks_id_seq'::regclass)
+tasks|index|bigint|true|0
+tasks|percent_done|double precision|false|
+tasks|priority|bigint|false|
+tasks|project_id|bigint|true|
+tasks|repeat_after|bigint|false|
+tasks|repeat_mode|integer|true|0
+tasks|start_date|timestamp without time zone|false|
+tasks|title|text|true|
+tasks|uid|character varying(250)|false|
+tasks|updated|timestamp without time zone|true|
+team_members|admin|boolean|false|
+team_members|created|timestamp without time zone|true|
+team_members|id|bigint|true|nextval('team_members_id_seq'::regclass)
+team_members|team_id|bigint|true|
+team_members|user_id|bigint|true|
+team_projects|created|timestamp without time zone|true|
+team_projects|id|bigint|true|nextval('team_projects_id_seq'::regclass)
+team_projects|permission|bigint|true|0
+team_projects|project_id|bigint|true|
+team_projects|team_id|bigint|true|
+team_projects|updated|timestamp without time zone|true|
+teams|created_by_id|bigint|true|
+teams|created|timestamp without time zone|false|
+teams|description|text|false|
+teams|external_id|character varying(250)|false|
+teams|id|bigint|true|nextval('teams_id_seq'::regclass)
+teams|is_public|boolean|true|false
+teams|issuer|text|false|
+teams|name|character varying(250)|true|
+teams|updated|timestamp without time zone|false|
+time_entries|comment|text|false|
+time_entries|created|timestamp without time zone|true|
+time_entries|end_time|timestamp without time zone|false|
+time_entries|id|bigint|true|nextval('time_entries_id_seq'::regclass)
+time_entries|project_id|bigint|false|
+time_entries|start_time|timestamp without time zone|true|
+time_entries|task_id|bigint|false|
+time_entries|updated|timestamp without time zone|true|
+time_entries|user_id|bigint|true|
+totp|enabled|boolean|false|
+totp|id|bigint|true|nextval('totp_id_seq'::regclass)
+totp|secret|text|true|
+totp|url|text|false|
+totp|user_id|bigint|true|
+unsplash_photos|author_name|text|false|
+unsplash_photos|author|text|false|
+unsplash_photos|file_id|bigint|true|
+unsplash_photos|id|bigint|true|nextval('unsplash_photos_id_seq'::regclass)
+unsplash_photos|unsplash_id|character varying(50)|false|
+user_invite_link_teams|created|timestamp without time zone|true|
+user_invite_link_teams|id|bigint|true|nextval('user_invite_link_teams_id_seq'::regclass)
+user_invite_link_teams|invite_link_id|bigint|true|
+user_invite_link_teams|team_id|bigint|true|
+user_invite_links|created_by_id|bigint|true|
+user_invite_links|created|timestamp without time zone|true|
+user_invite_links|expires_at|timestamp without time zone|false|
+user_invite_links|id|bigint|true|nextval('user_invite_links_id_seq'::regclass)
+user_invite_links|max_uses|bigint|false|
+user_invite_links|name|character varying(250)|true|
+user_invite_links|skip_email_confirm|boolean|true|false
+user_invite_links|token_hash|character varying(64)|true|
+user_invite_links|updated|timestamp without time zone|true|
+user_invite_links|uses|bigint|true|0
+user_tokens|created|timestamp without time zone|true|
+user_tokens|id|bigint|true|nextval('user_tokens_id_seq'::regclass)
+user_tokens|kind|integer|true|
+user_tokens|token|character varying(450)|true|
+user_tokens|user_id|bigint|true|
+users_projects|created|timestamp without time zone|true|
+users_projects|id|bigint|true|nextval('users_projects_id_seq'::regclass)
+users_projects|permission|bigint|true|0
+users_projects|project_id|bigint|true|
+users_projects|updated|timestamp without time zone|true|
+users_projects|user_id|bigint|true|
+users|avatar_file_id|bigint|false|
+users|avatar_provider|character varying(255)|false|
+users|bot_owner_id|bigint|false|
+users|created|timestamp without time zone|true|
+users|default_project_id|bigint|false|
+users|deletion_last_reminder_sent|timestamp without time zone|false|
+users|deletion_scheduled_at|timestamp without time zone|false|
+users|discoverable_by_email|boolean|false|false
+users|discoverable_by_name|boolean|false|false
+users|email_reminders_enabled|boolean|false|true
+users|email|character varying(250)|false|
+users|export_file_id|bigint|false|
+users|extra_settings_links|json|false|
+users|frontend_settings|json|false|
+users|id|bigint|true|nextval('users_id_seq'::regclass)
+users|is_admin|boolean|true|false
+users|issuer|text|false|
+users|language|character varying(50)|false|
+users|name|text|false|
+users|overdue_tasks_reminders_enabled|boolean|false|true
+users|overdue_tasks_reminders_time|character varying(5)|true|'09:00'::character varying
+users|password|character varying(250)|false|
+users|pending_email|character varying(250)|false|
+users|status|integer|false|0
+users|subject|text|false|
+users|timezone|character varying(255)|false|
+users|updated|timestamp without time zone|true|
+users|username|character varying(250)|true|
+users|week_start|integer|false|
+webhooks|basic_auth_password|character varying(255)|false|
+webhooks|basic_auth_user|character varying(255)|false|
+webhooks|created_by_id|bigint|true|
+webhooks|created|timestamp without time zone|true|
+webhooks|events|json|true|
+webhooks|id|bigint|true|nextval('webhooks_id_seq'::regclass)
+webhooks|project_id|bigint|false|
+webhooks|secret|character varying(255)|false|
+webhooks|target_url|character varying(255)|true|
+webhooks|updated|timestamp without time zone|true|
+webhooks|user_id|bigint|false|

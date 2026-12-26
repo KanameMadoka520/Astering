@@ -1,0 +1,247 @@
+//! Explicit and transactional PostgreSQL schema management. The normal HTTP
+//! entrypoint never runs DDL. Only an empty public schema can be initialized.
+use crate::Config;
+use sha2::{Digest, Sha256};
+use sqlx::{Connection, PgConnection};
+use std::collections::BTreeSet;
+
+const BASE: &str = include_str!("../../../migrations/base/structure.sql");
+const IDS: &str = include_str!("../../../migrations/base/ids.txt");
+const COLUMNS: &str = include_str!("../../../migrations/base/columns.txt");
+const SIGNATURES: &str = include_str!("../../../migrations/base/columns.sql");
+
+struct Change {
+    key: &'static str,
+    table: &'static str,
+    up: &'static str,
+    down: &'static str,
+}
+macro_rules! change {
+    ($key:literal,$table:literal) => {
+        Change {
+            key: $key,
+            table: $table,
+            up: include_str!(concat!("../../../migrations/", $key, ".up.sql")),
+            down: include_str!(concat!("../../../migrations/", $key, ".down.sql")),
+        }
+    };
+}
+const CHANGES: &[Change] = &[
+    change!("0001_reminders", "astering_reminder_state"),
+    change!("0002_account_cleanup", "astering_account_cleanup"),
+    change!("0003_webhooks", "astering_webhook_outbox"),
+    change!("0004_realtime", "astering_realtime_signal()"),
+];
+
+type Check<T> = Result<T, &'static str>;
+const READ: &str = "Cannot verify the current database schema";
+const WRITE: &str = "Migration failed. Check ownership, PostgreSQL version and locks";
+const DRIFT: &str =
+    "Incompatible schema. No changes applied. Compare with the .81 schema and migration ledger";
+const PENDING: &str =
+    "Rollback refused: preserve pending jobs and delivery receipts before removing their tables";
+const LOCK: &str = "Another migration is active. No changes applied";
+
+fn hash(change: &Change) -> String {
+    let mut digest = Sha256::new();
+    digest.update(change.up.as_bytes());
+    digest.update([0]);
+    digest.update(change.down.as_bytes());
+    format!("{:x}", digest.finalize())
+}
+async fn execute(db: &mut PgConnection, s: &str) -> Check<()> {
+    sqlx::raw_sql(s).execute(db).await.map_err(|e| {
+        if let Some(err) = e.as_database_error() {
+            tracing::error!(sqlstate=?err.code(),"Schema statement rejected");
+        }
+        WRITE
+    })?;
+    Ok(())
+}
+async fn initialize(db: &mut PgConnection) -> Check<()> {
+    execute(db, BASE).await?;
+    let ids = IDS.lines().collect::<Vec<_>>();
+    sqlx::query(
+        "INSERT INTO public.migration(id,description) SELECT v,'' FROM unnest($1::text[]) AS v",
+    )
+    .bind(ids)
+    .execute(&mut *db)
+    .await
+    .map_err(|_| WRITE)?;
+    Ok(())
+}
+async fn exists(db: &mut PgConnection, name: &str) -> Check<bool> {
+    sqlx::query_scalar("SELECT EXISTS(SELECT FROM pg_catalog.pg_class WHERE relnamespace='public'::regnamespace AND relname=$1 AND relkind='r')")
+ .bind(name).fetch_one(db).await.map_err(|_|READ)
+}
+async fn verify(db: &mut PgConnection) -> Check<()> {
+    if !exists(db, "migration").await? {
+        return Err(DRIFT);
+    }
+    let ids: Vec<String> = sqlx::query_scalar("SELECT id::text FROM public.migration")
+        .fetch_all(&mut *db)
+        .await
+        .map_err(|_| READ)?;
+    if ids.iter().map(String::as_str).collect::<BTreeSet<_>>() != IDS.lines().collect() {
+        return Err(DRIFT);
+    }
+    let columns: Vec<String> = sqlx::query_scalar(SIGNATURES)
+        .fetch_all(&mut *db)
+        .await
+        .map_err(|_| READ)?;
+    let found = columns.iter().map(String::as_str).collect::<BTreeSet<_>>();
+    if !COLUMNS.lines().all(|c| found.contains(c)) {
+        return Err(DRIFT);
+    }
+    Ok(())
+}
+
+async fn revision(db: &mut PgConnection) -> Check<usize> {
+    let rows = if exists(db, "astering_schema_versions").await? {
+        sqlx::query_as::<_, (String, String)>(
+            "SELECT version,digest FROM public.astering_schema_versions ORDER BY version",
+        )
+        .fetch_all(&mut *db)
+        .await
+        .map_err(|_| READ)?
+    } else {
+        vec![]
+    };
+    if rows.len() > CHANGES.len() {
+        return Err(DRIFT);
+    }
+    for (i, c) in CHANGES.iter().enumerate() {
+        let present = if c.table.ends_with("()") {
+            sqlx::query_scalar("SELECT pg_catalog.to_regprocedure($1) IS NOT NULL")
+                .bind(format!("public.{}", c.table))
+                .fetch_one(&mut *db)
+                .await
+                .map_err(|_| READ)?
+        } else {
+            exists(db, c.table).await?
+        };
+        if let Some((id, digest)) = rows.get(i) {
+            if id != c.key || *digest != hash(c) || !present {
+                return Err(DRIFT);
+            }
+        } else if present {
+            return Err(DRIFT);
+        }
+    }
+    Ok(rows.len())
+}
+
+async fn apply(db: &mut PgConnection, from: usize) -> Check<()> {
+    if from == 0 {
+        execute(db,"CREATE TABLE public.astering_schema_versions(version text PRIMARY KEY,digest text NOT NULL,installed_at timestamptz NOT NULL DEFAULT clock_timestamp())").await?;
+    }
+    for c in &CHANGES[from..] {
+        execute(db, c.up).await?;
+        sqlx::query("INSERT INTO public.astering_schema_versions(version,digest) VALUES ($1,$2)")
+            .bind(c.key)
+            .bind(hash(c))
+            .execute(&mut *db)
+            .await
+            .map_err(|_| WRITE)?;
+    }
+    Ok(())
+}
+
+async fn revert(db: &mut PgConnection, from: usize) -> Check<()> {
+    if from == 0 {
+        return Ok(());
+    }
+    // Do not race a worker which has persisted a delivery but hasn't committed.
+    for c in CHANGES[..from].iter().rev() {
+        if c.table.ends_with("()") {
+            execute(db, c.down).await?;
+            continue;
+        }
+        let table = if c.key == "0001_reminders" {
+            "astering_reminder_receipts"
+        } else {
+            c.table
+        };
+        execute(
+            db,
+            &format!("LOCK TABLE public.{table} IN ACCESS EXCLUSIVE MODE"),
+        )
+        .await?;
+        let pending: bool =
+            sqlx::query_scalar(&format!("SELECT EXISTS(SELECT FROM public.{table})"))
+                .fetch_one(&mut *db)
+                .await
+                .map_err(|_| READ)?;
+        if pending {
+            return Err(PENDING);
+        }
+        execute(db, c.down).await?;
+    }
+    execute(db, "DROP TABLE public.astering_schema_versions").await
+}
+
+impl Config {
+    pub async fn migrate(&self, action: &str) -> Check<()> {
+        if !matches!(action, "init" | "status" | "up" | "rollback-additions") {
+            return Err("Usage: astering migrate init|status|up|rollback-additions");
+        }
+        let mut db = PgConnection::connect_with(&self.database)
+            .await
+            .map_err(|_| "Cannot connect to PostgreSQL")?;
+        let mut tx = db.begin().await.map_err(|_| READ)?;
+        execute(&mut tx,"SET LOCAL search_path=public,pg_temp; SET LOCAL lock_timeout='5s'; SET LOCAL statement_timeout='5min'; SET LOCAL TIME ZONE 'UTC';").await?;
+        let locked: bool =
+            sqlx::query_scalar("SELECT pg_catalog.pg_try_advisory_xact_lock(18311991,301)")
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(|_| READ)?;
+        if !locked {
+            return Err(LOCK);
+        }
+        let empty:bool=sqlx::query_scalar("SELECT NOT EXISTS(SELECT FROM pg_catalog.pg_class WHERE relnamespace='public'::regnamespace) AND NOT EXISTS(SELECT FROM pg_catalog.pg_proc WHERE pronamespace='public'::regnamespace)")
+ .fetch_one(&mut *tx).await.map_err(|_|READ)?;
+        if action == "init" {
+            if !empty {
+                return Err(
+                    "Initialization requires an empty database. Use migrate status to inspect existing data.",
+                );
+            }
+            initialize(&mut tx).await?;
+        } else if empty {
+            if action == "status" {
+                println!("empty");
+                return Ok(());
+            }
+            return Err("Empty database. Use migrate init first");
+        }
+        verify(&mut tx).await?;
+        let was = revision(&mut tx).await?;
+        match action {
+            "init" | "up" => apply(&mut tx, was).await?,
+            "rollback-additions" => revert(&mut tx, was).await?,
+            _ => {}
+        }
+        let now = revision(&mut tx).await?;
+        verify(&mut tx).await?;
+        tx.commit()
+            .await
+            .map_err(|_| "Commit outcome uncertain. Check migrate status before retrying")?;
+        println!("base=.81 revisions={now}/{} action={action}", CHANGES.len());
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn fixed_schema_is_ddl_only() {
+        assert_eq!(BASE.matches("CREATE TABLE public.").count(), 68);
+        assert_eq!(BASE.matches("CREATE SEQUENCE public.").count(), 52);
+        assert_eq!(IDS.lines().count(), 169);
+        assert_eq!(COLUMNS.lines().count(), 553);
+        assert!(!BASE.contains("INSERT INTO"));
+        assert!(!BASE.contains("COPY "));
+        assert!(CHANGES.windows(2).all(|p| p[0].key < p[1].key));
+    }
+}
