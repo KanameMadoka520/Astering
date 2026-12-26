@@ -1,0 +1,189 @@
+//go:build ignore
+
+// Oracle for the rewrite tests only. Never import this into the Rust service.
+// The fixture uses a fresh directory, a synthetic fixed clock and no network.
+package main
+
+import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/KanameMadoka520/Astering/pkg/config"
+	"github.com/KanameMadoka520/Astering/pkg/modules/tcyai"
+)
+
+const fixtureSecret = "synthetic-conversation-compatibility"
+const uid = 71
+
+func check(err error) {
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "fixture failed")
+		os.Exit(1)
+	}
+}
+
+func seed(dir string, count, turns int) {
+	check(os.MkdirAll(dir, 0700))
+	key := sha256.Sum256([]byte("tcymc-ai-settings-v1:" + fixtureSecret))
+	aesBlock, err := aes.NewCipher(key[:])
+	check(err)
+	aead, err := cipher.NewGCM(aesBlock)
+	check(err)
+	now := time.Date(2026, 12, 27, 4, 5, 6, 710000000, time.UTC)
+	for i := range count {
+		id := fmt.Sprintf("018cf7ac-cee6-798d-9888-%012d", i)
+		started := now.Add(-time.Duration(i/2) * time.Minute)
+		finished := started.Add(279 * time.Second)
+		title := fmt.Sprintf("项目归档 %d", i)
+		prompt := "关于勘测计划"
+		if i%50 == 0 {
+			prompt = "关于双语计划"
+		}
+		if i == 2 {
+			title = "汇报 <季节> & 会议"
+		}
+		reply := "提交后 <A> & <B>；\u2028\n选择⛰︎\u2029 \"时间\""
+		result := tcyai.RunResult{
+			Reply:        reply,
+			SystemPrompt: "synthetic-hidden-symbol",
+		}
+		record := map[string]any{
+			"id":       id,
+			"title":    title,
+			"updated":  started,
+			"created":  started,
+			"pinned":   i%17 == 0 && i%10 != 0,
+			"archived": i%10 == 0,
+			"contexts": [][]map[string]string{{{
+				"role":    "assistant",
+				"content": strings.Repeat("X", 2048),
+			}}},
+			"turns": []tcyai.ChatTurn{{
+				ID:       fmt.Sprintf("048cf7ac-cee6-798d-9888-%012d", i),
+				Status:   "completed",
+				Prompt:   prompt,
+				Started:  started,
+				Finished: &finished,
+				Steering: []tcyai.SteeringInstruction{{
+					Message: "Add Section",
+				}},
+				Result: result,
+			}},
+		}
+		if turns > 1 {
+			first := record["turns"].([]tcyai.ChatTurn)[0]
+			transcript := make([]tcyai.ChatTurn, turns)
+			contexts := make([][]map[string]string, turns)
+			for n := range turns {
+				item := first
+				item.ID = fmt.Sprintf("058cf7ac-cee6-798d-9888-%012d", n)
+				item.RequestID = fmt.Sprintf("request-%d", n)
+				item.Result.Steps = []tcyai.ModelStep{{Model: "synthetic", Round: 1, Text: item.Result.Reply}}
+				switch n % 9 {
+				case 2:
+					item.Status = "paused"
+					item.Result.Pause = "time"
+				case 3:
+					item.Status = "failed"
+					item.Result.ErrorCode = "FAILED"
+				case 5:
+					item.Status = "stopped"
+				}
+				if n == turns-1 {
+					item.Status = "running"
+					item.Finished = nil
+					item.Result.Operations = []tcyai.Operation{{Status: "running"}}
+				}
+				transcript[n] = item
+				contexts[n] = []map[string]string{{"role": "user", "content": strings.Repeat("X", 2048)}}
+			}
+			record["turns"] = transcript
+			record["contexts"] = contexts
+			record["compacting"] = true
+			record["compact_text"] = "draft"
+		}
+		if i%3 != 0 {
+			record["read_through_reply_id"] = ""
+		}
+		raw, err := json.Marshal(record)
+		check(err)
+		nonce := make([]byte, aead.NonceSize())
+		_, err = rand.Read(nonce)
+		check(err)
+		blob := aead.Seal(nonce, nonce, raw, []byte(fmt.Sprintf("conversation:%d:%s", uid, id)))
+		check(os.WriteFile(filepath.Join(dir, id+".enc"), blob, 0600))
+	}
+}
+
+func main() {
+	if len(os.Args) != 4 {
+		os.Exit(2)
+	}
+	path, err := filepath.Abs(os.Args[1])
+	check(err)
+	if !strings.HasPrefix(path, os.TempDir()+"/astering-test-") {
+		os.Exit(2)
+	}
+	count, err := strconv.Atoi(os.Args[2])
+	check(err)
+	detail := os.Args[3] == "detail"
+	runCount := 7
+	if !detail {
+		runCount, err = strconv.Atoi(os.Args[3])
+		check(err)
+	}
+	config.FilesBasePath.Set(path)
+	config.ServiceSecret.Set(fixtureSecret)
+	dir := filepath.Join(path, ".tcymc-ai", "conversations", strconv.Itoa(uid))
+	if count != 0 {
+		if _, err := os.Stat(dir); !os.IsNotExist(err) || count > 10000 {
+			os.Exit(2)
+		}
+		turns := 1
+		if detail {
+			if count != 1 {
+				os.Exit(2)
+			}
+			turns = 1000
+		}
+		seed(dir, count, turns)
+	}
+	out := json.NewEncoder(os.Stdout)
+	if detail {
+		var samples []int64
+		var item tcyai.Conversation
+		for range runCount {
+			start := time.Now()
+			item, err = tcyai.GetConversation(uid, "018cf7ac-cee6-798d-9888-000000000000")
+			check(err)
+			samples = append(samples, time.Since(start).Microseconds())
+		}
+		check(out.Encode(map[string]any{"us": samples, "detail": item}))
+		return
+	}
+	for _, shape := range [][2]string{{"", "all"}, {"双语", "archived"}, {" Add SECtion ", "active"}, {"synthetic-hidden-symbol", "all"}} {
+		var samples []int64
+		var results []tcyai.ConversationSummary
+		for range runCount {
+			start := time.Now()
+			results, err = tcyai.SearchConversations(uid, shape[0], shape[1])
+			check(err)
+			samples = append(samples, time.Since(start).Microseconds())
+		}
+		check(out.Encode(map[string]any{
+			"query":   shape[0],
+			"scope":   shape[1],
+			"us":      samples,
+			"results": results,
+		}))
+	}
+}

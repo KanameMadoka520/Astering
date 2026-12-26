@@ -1,0 +1,410 @@
+use super::Api;
+use crate::{
+    Error, Metadata, Owner, Result, Uuid,
+    detail::{references::References, wire::Conversation},
+    files::Files,
+    record::{Record, go_time},
+};
+use astering_identity::{Identity, Principal};
+use axum::{
+    Extension, Json, Router,
+    extract::{
+        DefaultBodyLimit, Path, State,
+        rejection::{JsonRejection, PathRejection},
+    },
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use chrono::Utc;
+use serde::Deserialize;
+use sqlx::{Postgres, Transaction};
+use std::collections::{BTreeSet, HashMap};
+
+type Actor = Extension<(Owner, Principal)>;
+type ChatPath = std::result::Result<Path<String>, PathRejection>;
+type Body<T> = std::result::Result<Json<T>, JsonRejection>;
+
+pub(super) fn routes() -> Router<Api> {
+    Router::new()
+        .route("/ai/conversations", post(create))
+        .route("/ai/conversations/{id}", get(detail).delete(delete))
+        .route("/ai/conversations/{id}/organization", post(organize))
+        .route("/ai/conversations/{id}/title", post(rename))
+        .route("/ai/conversations/{id}/fork", post(fork))
+        .layer(DefaultBodyLimit::max(128 * 1024))
+}
+
+pub(super) fn id_of(path: ChatPath) -> Option<Uuid> {
+    path.ok().and_then(|Path(raw)| {
+        Uuid::parse_str(&raw)
+            .ok()
+            .filter(|id| id.to_string() == raw)
+    })
+}
+
+pub(super) struct Access {
+    pub identity: Identity,
+    pub principal: Principal,
+}
+
+impl Access {
+    // All methods of this guard run on a bounded blocking worker. A read-only
+    // transaction holds the SID and user share locks across atomic publication.
+    pub fn guard(&self) -> Result<Transaction<'static, Postgres>> {
+        tokio::runtime::Handle::current()
+            .block_on(self.identity.begin_authorized(&self.principal))
+            .map_err(|error| {
+                if error.status.is_server_error() {
+                    Error::Storage
+                } else {
+                    Error::Forbidden
+                }
+            })
+    }
+
+    fn drive(&self, ids: BTreeSet<i64>) -> Result<HashMap<i64, i64>> {
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut tx = self.guard()?;
+        let rows = tokio::runtime::Handle::current().block_on(
+            sqlx::query_as::<_, (i64, i64)>(
+                "SELECT d.file_id, f.size::bigint FROM drive_files d JOIN files f ON f.id=d.file_id
+                 WHERE d.owner_id=$1 AND d.file_id = ANY($2) AND NOT d.purging"
+            )
+            .bind(self.principal.user_id.get())
+            .bind(ids.into_iter().collect::<Vec<_>>())
+            .fetch_all(&mut *tx)
+        ).map_err(|_| Error::Storage)?;
+        Ok(rows.into_iter().collect())
+    }
+
+    fn pin(&self, id: Uuid, refs: &References) -> Result<()> {
+        if refs.drive.is_empty() {
+            return Ok(());
+        }
+        let mut tx = self.guard()?;
+        tokio::runtime::Handle::current().block_on(async {
+            let uid = self.principal.user_id.get();
+            let ids: Vec<_> = refs.drive.iter().copied().collect();
+            // The assignment invalidates any stale drive purge preview. Collect
+            // locks in numeric order when two branches share more than one file.
+            let owned = sqlx::query_scalar::<_, i64>(
+                "SELECT file_id FROM drive_files WHERE owner_id=$1 AND file_id=ANY($2)
+                 AND NOT purging ORDER BY file_id FOR UPDATE"
+            ).bind(uid).bind(&ids).fetch_all(&mut *tx).await?;
+            sqlx::query("UPDATE drive_files SET revision=revision+1 WHERE owner_id=$1 AND file_id=ANY($2)")
+                .bind(uid).bind(&owned).execute(&mut *tx).await?;
+            sqlx::query(
+                "INSERT INTO drive_chat_refs(owner_id,conversation_id,file_id,created)
+                 SELECT $1,$2,file_id,now() FROM drive_files WHERE owner_id=$1 AND file_id=ANY($3)
+                 ON CONFLICT DO NOTHING"
+            ).bind(uid).bind(id.to_string()).bind(&owned).execute(&mut *tx).await?;
+            tx.commit().await
+        }).map_err(|_| Error::Storage)
+    }
+
+    fn release(&self, id: Uuid) -> Result<()> {
+        let mut tx = self.guard()?;
+        tokio::runtime::Handle::current()
+            .block_on(async {
+                sqlx::query("DELETE FROM drive_chat_refs WHERE owner_id=$1 AND conversation_id=$2")
+                    .bind(self.principal.user_id.get())
+                    .bind(id.to_string())
+                    .execute(&mut *tx)
+                    .await?;
+                tx.commit().await
+            })
+            .map_err(|_| Error::Storage)
+    }
+}
+
+impl Api {
+    fn access(&self, principal: Principal) -> Access {
+        Access {
+            identity: self.identity.clone(),
+            principal,
+        }
+    }
+
+    fn invalid(&self) -> Response {
+        self.failure(StatusCode::UNPROCESSABLE_ENTITY, "validation failed")
+    }
+}
+
+async fn detail(
+    State(api): State<Api>,
+    Extension((owner, principal)): Actor,
+    path: ChatPath,
+) -> Response {
+    let Some(id) = id_of(path) else {
+        return api.invalid();
+    };
+    let access = api.access(principal);
+    let response = api.clone();
+    let result = api
+        .directory
+        .job(&api.directory.0.readers, move |inner, cancel| {
+            let files = inner.files(owner)?;
+            let (stamp, bytes) = files.load_record(id)?;
+            let record = Record::from_bytes(&bytes, id)?;
+            let mut detail = Conversation::from_record(&record, &bytes)?;
+            drop(record);
+            drop(bytes);
+            cancel.check()?;
+            let sizes = access.drive(detail.drive_ids())?;
+            detail.decorate(&files, stamp.size(), &sizes)?;
+            if stamp != files.stamp(id)? {
+                return Err(Error::Changed);
+            }
+            cancel.check()?;
+            Ok(response.success("Conversation", detail))
+        })
+        .await;
+    result.unwrap_or_else(|e| api.error(e))
+}
+
+async fn update(
+    api: Api,
+    Extension((owner, principal)): Actor,
+    path: ChatPath,
+    change: Metadata,
+) -> Response {
+    let Some(id) = id_of(path) else {
+        return api.invalid();
+    };
+    if change
+        .title
+        .as_ref()
+        .is_some_and(|s| !(1..=150).contains(&s.chars().count()))
+    {
+        return api.invalid();
+    }
+    let access = api.access(principal);
+    let response = api.clone();
+    api.directory
+        .edit(
+            owner,
+            id,
+            move |record| record.organize(change),
+            move || access.guard(),
+            move |record, raw| {
+                Ok(response.success("Conversation", Conversation::from_record(record, raw)?))
+            },
+        )
+        .await
+        .unwrap_or_else(|e| api.error(e))
+}
+
+async fn organize(
+    State(api): State<Api>,
+    actor: Actor,
+    path: ChatPath,
+    body: Body<Metadata>,
+) -> Response {
+    let Ok(Json(change)) = body else {
+        return api.invalid();
+    };
+    update(api, actor, path, change).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Title {
+    title: String,
+}
+
+async fn rename(
+    State(api): State<Api>,
+    actor: Actor,
+    path: ChatPath,
+    body: Body<Title>,
+) -> Response {
+    let Ok(Json(change)) = body else {
+        return api.invalid();
+    };
+    update(
+        api,
+        actor,
+        path,
+        Metadata {
+            title: Some(change.title),
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Create {
+    title: String,
+}
+
+async fn create(State(api): State<Api>, actor: Actor, body: Body<Create>) -> Response {
+    let Ok(Json(change)) = body else {
+        return api.invalid();
+    };
+    if change.title.chars().count() > 150 {
+        return api.invalid();
+    }
+    insert(api, actor, Origin::New(change.title)).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Branch {
+    turn_id: Uuid,
+}
+
+async fn fork(
+    State(api): State<Api>,
+    actor: Actor,
+    path: ChatPath,
+    body: Body<Branch>,
+) -> Response {
+    let (Some(source), Ok(Json(change))) = (id_of(path), body) else {
+        return api.invalid();
+    };
+    insert(api, actor, Origin::Branch(source, change.turn_id)).await
+}
+
+enum Origin {
+    New(String),
+    Branch(Uuid, Uuid),
+}
+
+async fn insert(api: Api, Extension((owner, principal)): Actor, origin: Origin) -> Response {
+    let access = api.access(principal);
+    let response = api.clone();
+    let result = api
+        .directory
+        .job(&api.directory.0.writers, move |inner, cancel| {
+            let account = inner.account(owner);
+            account.load(|| inner.files(owner), false, cancel)?;
+            let _shared = account.lifecycle.read();
+            let _membership = account.membership.lock();
+            cancel.check()?;
+            if account.index.lock().as_ref().ok_or(Error::Changed)?.len() >= 100 {
+                return Err(Error::Limit);
+            }
+            let files = Files::at(
+                &inner.base,
+                &inner.key,
+                owner,
+                matches!(origin, Origin::New(_)),
+            )?;
+            let new_id = Uuid::new_v4();
+            let now = go_time(&Utc::now().fixed_offset());
+            let bytes = match origin {
+                Origin::New(title) => Conversation::create(new_id, now, &title)?.to_private()?,
+                Origin::Branch(id, turn) => {
+                    let slot = account.writer(id);
+                    let _source = slot.lock();
+                    let (_, raw) = files.load_record(id)?;
+                    let record = Record::from_bytes(&raw, id)?;
+                    Conversation::from_record(&record, &raw)?.branch(&raw, new_id, turn, now)?
+                }
+            };
+            let record = Record::from_bytes(&bytes, new_id)?;
+            let result = Conversation::from_record(&record, &bytes)?;
+            let refs = References::from_bytes(&bytes)?;
+            cancel.check()?;
+            let mut pinned = false;
+            let stamp = files.save_record(new_id, bytes, || {
+                if !matches!(files.stamp(new_id), Err(Error::Missing)) {
+                    return Err(Error::Changed);
+                }
+                cancel.check()?;
+                access.pin(new_id, &refs)?;
+                pinned = !refs.drive.is_empty();
+                let grant = access.guard()?;
+                cancel.check()?;
+                Ok(grant)
+            });
+            match stamp {
+                Ok(stamp) => {
+                    if let Some(index) = account.index.lock().as_mut() {
+                        index.put(record.index(stamp)?);
+                    }
+                }
+                Err(Error::Unknown) => {
+                    *account.index.lock() = None;
+                    return Err(Error::Unknown);
+                }
+                Err(e) => {
+                    if pinned {
+                        let _ = access.release(new_id);
+                    }
+                    return Err(e);
+                }
+            }
+            Ok(response.success("Conversation", result))
+        })
+        .await;
+    result.unwrap_or_else(|e| api.error(e))
+}
+
+async fn delete(
+    State(api): State<Api>,
+    Extension((owner, principal)): Actor,
+    path: ChatPath,
+) -> Response {
+    let Some(id) = id_of(path) else {
+        return api.invalid();
+    };
+    let access = api.access(principal);
+    let result = api
+        .directory
+        .job(&api.directory.0.writers, move |inner, cancel| {
+            let account = inner.account(owner);
+            let _shared = account.lifecycle.read();
+            let _membership = account.membership.lock();
+            let slot = account.writer(id);
+            let _writer = slot.lock();
+            cancel.check()?;
+            let files = inner.files(owner)?;
+            let (stamp, bytes) = files.load_record(id)?;
+            Record::from_bytes(&bytes, id)?;
+            let refs = References::from_bytes(&bytes)?;
+            drop(bytes);
+            {
+                let _guard = access.guard()?;
+                if stamp != files.stamp(id)? {
+                    return Err(Error::Changed);
+                }
+                cancel.check()?;
+                if let Err(e) = files.remove_record(id) {
+                    if e == Error::Unknown {
+                        *account.index.lock() = None;
+                    }
+                    return Err(e);
+                }
+            }
+            if let Some(index) = account.index.lock().as_mut() {
+                index.remove(id);
+            }
+            // Only release pins after the ciphertext unlink and directory sync.
+            // On any ambiguity a redundant pin is safer than a dangling reference.
+            let _ = access.release(id);
+            if !refs.legacy.is_empty() {
+                let mut used = References::default();
+                let scan = files.visit(|other, _| {
+                    let (_, bytes) = files.load_record(other)?;
+                    used.scan(&bytes)
+                });
+                if scan.is_ok() {
+                    for hash in refs.legacy.difference(&used.legacy) {
+                        let _ = files.remove_attachment(hash);
+                    }
+                }
+            }
+            Ok(())
+        })
+        .await;
+    match result {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => api.error(e),
+    }
+}
