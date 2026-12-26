@@ -4,6 +4,7 @@
 //! registry, default credential or shared message cache is used here.
 mod policy;
 mod protocol;
+pub mod speech;
 mod transport;
 pub use async_trait::async_trait;
 pub use policy::*;

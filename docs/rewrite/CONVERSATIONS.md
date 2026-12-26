@@ -167,3 +167,26 @@ nice -n 10 cargo test --all-features -p astering-conversations --lib ::agent:: -
 ```
 
 `server/target/conversations-settings-{final,suite,clippy,svelte}.log` 和 `conversations-201-{agent,routes}.log` 记录了 10 项常规测试、部署超级管理员与普通管理员隔离、错误收件人、所有预设可写、重授权、并发保存、权限撤销、旧版 201 返回与停止响应复验。前端生产构建的 Chromium、Firefox、WebKit 在中文 1440、390 和英文 320、430 分别测试复制模型、长期共享、确认撤销、删除、语音预设、指定默认语音及删除后自动清空。三引擎均测试手动摘要。本批日志 `server/target/conversations-browser-{chromium,firefox,webkit}-settings2.log`，本地测试输出含短暂的目录版本冲突 409，客户端重查后断言通过，仍需降低高频更新和目录检索并发时的冲突率。未接触生产或真实服务商。待验收跨设备实时授权变化、原 Go 客户端的完整往返、自动化及浏览器与笔记的草稿交接。
+
+## 语音识别、长时听写与整理
+
+[语音协议](../../server/crates/agent-runtime/src/speech.rs) 负责文件转写、供应商套接字及字幕合并。[模型服务](../../server/crates/conversations/src/http/settings/service/audio.rs) 从账户原有的加密配置取得连接。私有与共享连接在开始、每两秒、结束及最终写入前核验账号、会话和配置。变更期间拒绝继续，避免录音的接收方悄悄切换。共享连接向接收者只返回共享编号作为端点。网络适配器检查目标、固定已核验的 DNS 结果并禁止重定向。测试使用内存中的双向套接字或回环模拟器，未调用外部模型。
+
+- SDK-023、062 的上传识别和文字整理遵循旧版 HTTP 200。指定文字整理连接与实际配置冲突时返回 409。整理失败时保留原始转写。
+- SDK-133 与 `/notes/live` 使用同一连接筛选，支持 DashScope、Qwen Realtime、OpenAI 的实时模型。单个套接字最长传入八分钟音频。就绪消息通知客户端提前轮转，并根据登录到期时间再预留 45 秒。时钟、导入、正文追加和计数走笔记公共事务。只有已确认的段落写入数据库，原始音频和临时字幕不落盘。诊断只含请求编号、时间、累计字节和事件计数。
+- `/ai/speech/live` 仅回传短口述，支持临时听写和明确提交每条指令。客户端意外断开不会提交指令。站内 X-ASR 经部署者指定的 Unix 套接字通信，不会回退到云端。此部署选项依赖原有识别进程，未在正式服务器使用。
+- OpenAI 实时笔记以 20 毫秒窗口测量交流信号，按实际噪声、有效语音、停顿、句尾和中英文连接语动态分段，保留 300 毫秒起音缓冲。最多八次提交等待确认。上游逆序完成时按提交顺序发布，丢失确认或收到冲突终稿即报错。阿里云服务端 VAD 模式下只发结束指令，避免重复提交。
+- SDK-138 至 141 支持整理原始转录或文章、按可用上下文拆分、分层归并、取消、断点重试和放弃。整理调用没有工具权限。每次模型请求前后复核账号与连接。后台任务仅在短事务中更新进度，检查文章版本再应用，避免静默覆盖新编辑。登录失效、转录变化、异步代次和重启后中断各自处理。
+
+在 server 目录按上文隔离环境执行下列命令。72 是测试 schema 中新建的合成管理员，仅对最后一个测试命令生效。
+
+```sh
+export CARGO_BUILD_JOBS=2
+nice -n 15 cargo test --locked -p astering-agent-runtime
+nice -n 15 cargo test --locked -p astering --lib live::socket::progress
+ASTERING_SUPERADMIN_IDS=72 nice -n 15 cargo test --locked -p astering --lib live::tests -- --ignored --nocapture
+```
+
+`server/target/conversations-speech-tests2.log` 记录 11 项通过，覆盖七种 HTTP 请求格式和六种套接字协议、命令半途断开、静音分段及乱序确认、受限目的地和压缩帧上限。`server/target/conversations-org4.log` 记录合成文章与转录的整理、取消、应用和冲突检验。尚需实测各供应商线上账号、实际设备长录音、弱网轮转及 X-ASR 解码性能。这些测试不表示完成了全部旧版故障提示和在线服务验收。
+
+`server/target/conversations-live3.log` 记录 3 项隔离集成通过。使用合成账户和真实 PostgreSQL 表结构，通过回环 HTTP 与 WebSocket 实测连接列表、文件转写、文字整理、配置版本冲突、字幕至正式段落、自动追加正文、再次连接偏移、跨用户拒绝、重复录音、错误帧、令牌失效不保存及共享语音撤权。合成语音源仅在测试构建可用。站内 X-ASR 的套接字路径在该测试构建中固定禁用。

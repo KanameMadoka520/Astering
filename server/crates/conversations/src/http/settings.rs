@@ -249,8 +249,13 @@ fn shared(g: &Grant, c: &Value) -> Value {
     v["disable_auto_compact"] = (c["disable_auto_compact"] == true).into();
     v["protocol"] = protocol(c).into();
     // Advertise only adapters mounted in this server.
-    v["short_live"] = false.into();
-    v["notes_live"] = false.into();
+    let speech = service::audio::provider(c).ok();
+    v["short_live"] = speech
+        .as_ref()
+        .and_then(|p| p.short_rate())
+        .is_some()
+        .into();
+    v["notes_live"] = speech.and_then(|p| p.live_rate()).is_some().into();
     v
 }
 

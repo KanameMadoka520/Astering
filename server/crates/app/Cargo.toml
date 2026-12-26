@@ -38,3 +38,4 @@ base64 = "0.22"
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
 bcrypt = "0.19"
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }

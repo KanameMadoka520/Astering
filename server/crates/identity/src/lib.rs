@@ -162,6 +162,12 @@ impl Principal {
         &self.sid
     }
 
+    /// Signed access expiry in Unix seconds. Live clients may use this to
+    /// plan renewal. It does not replace revalidation for revoked sessions.
+    pub fn expires_at(&self) -> i64 {
+        self.expires_at
+    }
+
     /// Within the caller's write transaction, before acquiring resource locks.
     /// Always take the user lock before any SID lock, as in revocation.
     pub async fn revalidate(&self, conn: &mut PgConnection) -> Result<(), AuthError> {

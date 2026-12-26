@@ -1,9 +1,11 @@
 //! Server-side capability for personal text tasks. Downstream note processing
 //! receives no credential, endpoint, user preference, implicit tool or history.
+pub(super) mod audio;
 use super::*;
 use crate::Directory;
 use astering_agent_runtime::{Gateway, Message, Network};
 use astering_identity::Identity;
+pub use audio::SpeechModel;
 use std::{sync::Arc, time::Duration};
 
 #[derive(Clone)]

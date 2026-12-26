@@ -228,3 +228,29 @@ pub(super) async fn import(
         app.envelope("AsterNoteImportReceipt", receipt),
     ))
 }
+
+pub(crate) async fn save_live(
+    app: &Application,
+    actor: &Actor,
+    id: i64,
+    wire: Value,
+) -> Result<(Value, Value)> {
+    let sentence = serde_json::from_value(wire).map_err(|_| Problem::invalid())?;
+    let (segment, stats) = persist(app, actor, id, sentence, false).await?;
+    Ok((segment.json(), stats.json()))
+}
+pub(crate) async fn check_live(
+    app: &Application,
+    actor: &Actor,
+    id: i64,
+    wire: Value,
+) -> Result<i64> {
+    let capture = serde_json::from_value::<Sentence>(wire)
+        .map_err(|_| Problem::invalid())?
+        .normalize()?;
+    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    capture.validate_zone(&mut tx).await?;
+    let offset=sqlx::query_scalar("SELECT COALESCE((SELECT MAX(end_ms) FROM aster_note_segments WHERE note_id=n.id),0) FROM aster_notes n WHERE n.id=$1 AND n.owner_id=$2").bind(note_id(id)?).bind(actor.id()).fetch_optional(&mut *tx).await?.ok_or(ABSENT)?;
+    tx.commit().await?;
+    Ok(offset)
+}

@@ -15,9 +15,10 @@ mod http;
 #[cfg(feature = "http")]
 pub use astering_agent_runtime::{
     Call, Definition, Effect, Module, Options, Plan, ToolError, async_trait,
+    speech::{Delta as SpeechDelta, SpeechEvent, SpeechFrame, SpeechMode, Transcript},
 };
 #[cfg(feature = "http")]
-pub use http::settings::service::{ModelSession, TextModel, TextReply};
+pub use http::settings::service::{ModelSession, SpeechModel, TextModel, TextReply};
 #[cfg(feature = "http")]
 pub use http::tools::Tools;
 

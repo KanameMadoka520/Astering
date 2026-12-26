@@ -1,7 +1,10 @@
 //! Personal speech and note organization. No note source, audio, transcript,
 //! credential or model response may enter diagnostic or tracing fields.
+mod audio;
+mod local;
 mod organization;
 mod process;
+mod socket;
 use crate::{Actor, Application, Problem, Result, notes, query::stamp};
 use axum::{
     Extension, Json, Router,
@@ -30,6 +33,21 @@ pub(crate) fn routes() -> Router<Application> {
         )
         .layer(Extension(organization::Jobs::default()))
         .layer(DefaultBodyLimit::max(16 * 1024))
+        .merge(
+            Router::new()
+                .route("/notes/live", get(socket::open))
+                .route("/ai/speech/live", get(socket::open))
+                .layer(Extension(socket::Slots::default())),
+        )
+        .route("/notes/live-connections", get(audio::connections))
+        .route(
+            "/ai/cleanup",
+            post(audio::cleanup).layer(DefaultBodyLimit::max(128 * 1024)),
+        )
+        .route(
+            "/ai/transcribe",
+            post(audio::transcribe).layer(DefaultBodyLimit::max(24 * 1024 * 1024)),
+        )
 }
 
 #[cfg(test)]

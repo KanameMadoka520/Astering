@@ -3,7 +3,7 @@
 mod capture;
 mod search;
 pub(crate) use search::list as list_notes;
-mod segments;
+pub(crate) mod segments;
 
 use crate::{
     Actor, Application, Problem, Result,

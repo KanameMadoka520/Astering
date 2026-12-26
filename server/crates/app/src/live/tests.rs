@@ -388,3 +388,49 @@ async fn contract(app: Application) {
     .unwrap();
     assert_eq!(final_status, ("failed".to_string(), String::new()));
 }
+
+use astering_conversations::{SpeechDelta, SpeechEvent, SpeechFrame, SpeechModel};
+pub(super) async fn microphone(
+    model: &SpeechModel,
+    mut frames: tokio::sync::mpsc::Receiver<SpeechFrame>,
+    events: tokio::sync::mpsc::Sender<SpeechEvent>,
+) -> socket::StreamResult<()> {
+    model.authorize().await.map_err(|_| "authentication")?;
+    events
+        .send(SpeechEvent::Ready)
+        .await
+        .map_err(|_| "disconnected")?;
+    let mut id = Uuid::new_v4().to_string();
+    let mut sent = false;
+    while let Some(frame) = frames.recv().await {
+        let (text, complete) = match &frame {
+            SpeechFrame::Pcm(_) => {
+                sent = true;
+                ("语音", false)
+            }
+            SpeechFrame::Finish if !sent => return Ok(()),
+            _ => ("语音转写", true),
+        };
+        let delta = SpeechDelta {
+            id: id.clone(),
+            text: text.into(),
+            start_ms: 20,
+            end_ms: 90,
+            complete,
+            timing_estimated: false,
+        };
+        events
+            .send(SpeechEvent::Caption(delta))
+            .await
+            .map_err(|_| "disconnected")?;
+        if matches!(frame, SpeechFrame::Finish) {
+            return Ok(());
+        }
+        if complete {
+            id = Uuid::new_v4().to_string();
+            sent = false;
+        }
+    }
+    Err("disconnected")
+}
+mod audio;

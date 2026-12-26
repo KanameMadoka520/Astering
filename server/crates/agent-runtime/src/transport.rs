@@ -147,22 +147,43 @@ impl Gateway for Network {
         tools: &[Definition],
         delta: &mut (dyn FnMut(&str) + Send),
     ) -> Result<Answer> {
-        let host = p.url.host_str().ok_or(Failure::Destination)?;
-        let port = p.url.port_or_known_default().ok_or(Failure::Destination)?;
-        let addresses = tokio::net::lookup_host((host, port))
-            .await
-            .map_err(|_| Failure::Transport)?
-            .collect::<Vec<_>>();
-        if addresses.is_empty() || addresses.iter().any(|a| !public(a.ip())) {
-            return Err(Failure::Destination);
-        }
-        let client = builder()
-            .https_only(true)
-            .resolve_to_addrs(host, &addresses)
-            .build()
-            .map_err(|_| Failure::Transport)?;
+        let client = checked_client(&p.url).await?;
         send(&client, p, p.url.clone(), messages, tools, delta).await
     }
+}
+
+pub(crate) async fn addresses(url: &Url) -> Result<Vec<std::net::SocketAddr>> {
+    if !matches!(url.scheme(), "https" | "wss")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(Failure::Destination);
+    }
+    let host = url.host_str().ok_or(Failure::Destination)?;
+    let port = url.port_or_known_default().ok_or(Failure::Destination)?;
+    let addresses = tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio::net::lookup_host((host, port)),
+    )
+    .await
+    .map_err(|_| Failure::Transport)?
+    .map_err(|_| Failure::Transport)?
+    .collect::<Vec<_>>();
+    if addresses.is_empty() || addresses.iter().any(|a| !public(a.ip())) {
+        return Err(Failure::Destination);
+    }
+    Ok(addresses)
+}
+
+pub(crate) async fn checked_client(url: &Url) -> Result<Client> {
+    let resolved = addresses(url).await?;
+    let host = url.host_str().ok_or(Failure::Destination)?;
+    builder()
+        .https_only(true)
+        .resolve_to_addrs(host, &resolved)
+        .build()
+        .map_err(|_| Failure::Transport)
 }
 
 fn builder() -> reqwest::ClientBuilder {
