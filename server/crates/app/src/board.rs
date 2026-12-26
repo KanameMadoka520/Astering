@@ -15,13 +15,17 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
 
+mod projection;
 pub fn routes() -> Router<Application> {
     Router::new()
         .route(
             "/projects/{project}/views/{view}/buckets",
             get(list::<SharedActor>).post(create),
         )
-        .route("/projects/{project}/views/{view}/buckets/tasks", get(cards))
+        .route(
+            "/projects/{project}/views/{view}/buckets/tasks",
+            get(projection::cards),
+        )
         .route(
             "/projects/{project}/views/{view}/buckets/{bucket}",
             put(update).delete(remove),
@@ -39,14 +43,17 @@ pub struct LaneView {
     pub done_id: BucketId,
 }
 pub async fn manual(db: &mut PgConnection, p: ProjectId, v: ViewId) -> Result<LaneView> {
-    let row=sqlx::query("SELECT id,view_kind,bucket_configuration_mode,coalesce(default_bucket_id,0) default_id,
-        coalesce(done_bucket_id,0) done_id, filter->>'filter' AS expr FROM project_views WHERE id=$1 AND project_id=$2")
-        .bind(v).bind(p).fetch_optional(db).await?.ok_or_else(Problem::no_view)?;
+    let row = sqlx::query(
+        "SELECT id,view_kind,bucket_configuration_mode,coalesce(default_bucket_id,0) default_id,
+        coalesce(done_bucket_id,0) done_id FROM project_views WHERE id=$1 AND project_id=$2",
+    )
+    .bind(v)
+    .bind(p)
+    .fetch_optional(db)
+    .await?
+    .ok_or_else(Problem::no_view)?;
     if row.try_get::<i32, _>("view_kind")? != 3
         || row.try_get::<Option<i32>, _>("bucket_configuration_mode")? != Some(1)
-        || row
-            .try_get::<Option<String>, _>("expr")?
-            .is_some_and(|s| !s.trim().is_empty())
     {
         return Err(Problem::unsupported());
     }
@@ -99,71 +106,6 @@ pub(crate) async fn list<S: Subject>(
         .take(page.size as usize)
         .collect();
     Ok(page.response(&app, "PaginatedBucket", items, total))
-}
-
-async fn cards(
-    State(app): State<Application>,
-    actor: SharedActor,
-    Path((p, v)): Path<(ProjectId, ViewId)>,
-    RawQuery(q): RawQuery,
-) -> Result<Json<Value>> {
-    let page = Page::parse(q.as_deref(), app.0.page_max)?;
-    let (mut tx, scope) = app.snapshot(&actor).await?;
-    scope.permission(p)?;
-    manual(&mut tx, p, v).await?;
-    let mut lanes = buckets(&mut tx, p, v).await?;
-    let done = match page.get("filter").trim() {
-        "" => None,
-        "done = true" => Some(true),
-        "done = false" => Some(false),
-        _ => return Err(Problem::unsupported()),
-    };
-    let search = page.get("q");
-    // Rank narrow IDs once across the view. Load full cards for the visible
-    // slice only. COUNT is evaluated before pagination, including deep pages.
-    let rows=sqlx::query_as::<_,(i64,i64,i64)>("SELECT bucket_id,id,total FROM (
-        SELECT b.bucket_id,t.id,row_number() OVER (PARTITION BY b.bucket_id ORDER BY pos.position,t.id) AS seq,
-        count(*) OVER (PARTITION BY b.bucket_id) AS total
-        FROM task_buckets b JOIN tasks t ON b.task_id=t.id AND t.project_id=$1 AND t.deleted_at IS NULL
-        LEFT JOIN task_positions pos ON pos.task_id=t.id AND pos.project_view_id=$2
-        WHERE b.project_view_id=$2 AND ($3::boolean IS NULL OR t.done=$3)
-        AND ($4='' OR position(lower($4) in lower(t.title))>0)
-    ) ranked WHERE (seq>$5 AND seq-$5<=$6) OR seq=1 ORDER BY bucket_id,seq")
-    .bind(p).bind(v).bind(done).bind(search).bind(page.offset).bind(page.size).fetch_all(&mut *tx).await?;
-    let lane_index: std::collections::BTreeMap<_, _> = lanes
-        .iter()
-        .enumerate()
-        .filter_map(|(i, l)| l["id"].as_i64().map(|id| (id, i)))
-        .collect();
-    for lane in &mut lanes {
-        lane["count"] = 0.into();
-    }
-    let mut keys = Vec::new();
-    for (lid, id, count) in rows {
-        let Some(index) = lane_index.get(&lid) else {
-            continue;
-        };
-        let lane = &mut lanes[*index];
-        let is_head = lane["count"] == 0;
-        lane["count"] = count.into();
-        if !is_head || page.offset == 0 {
-            keys.push((*index, lid, id));
-        }
-    }
-    let ids: Vec<_> = keys.iter().map(|(_, _, id)| *id).collect();
-    let mut items = tasks::hydrate(&mut tx, &scope, &actor, &ids, Some(v), &page).await?;
-    tx.commit().await?;
-    for (index, lid, id) in keys {
-        if let Some(mut item) = items.remove(&id) {
-            item["bucket_id"] = lid.into();
-            tasks::append(&mut lanes[index], "tasks", item);
-        }
-    }
-    let total = lanes.len();
-    Ok(app.envelope(
-        "BucketsWithTasksBodyBody",
-        json!({"items":lanes,"total":total}),
-    ))
 }
 
 #[derive(Deserialize)]

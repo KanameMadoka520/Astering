@@ -6,7 +6,21 @@ def exercise(base, previous, keep):
     req, owner, reader, editor, stranger = clients(base)
     views = '/projects/9/views'
     foreign = '/projects/10/views'
-    for path, end, ids in previous:
+    def verify_filter(path, ids):
+        groups = req(path+'/buckets/tasks?per_page=50',who=reader)['items']
+        assert len(groups) == 3
+        a,b,c = groups
+        assert [x['id'] for x in groups] == [0,1,2]
+        assert [x['count'] for x in groups]==[8,4,12]
+        assert sorted(x['id'] for x in a['tasks']+b['tasks'])==sorted(ids)
+        assert all(not x['done'] for x in a['tasks']) and all(x['done'] for x in b['tasks'])
+        assert [x['id'] for x in c['tasks']]==ids
+        req(path+'/buckets/tasks',who=stranger,status=(403,404))
+        second=req(path+'/buckets/tasks?per_page=3&page=2')['items']
+        for before, after in zip(groups,second):
+            assert [x['id'] for x in after['tasks']]==[x['id'] for x in before['tasks'][3:6]]
+    for path, end, ids, computed in previous:
+        verify_filter(computed,ids)
         stored = req(path, who=reader)
         assert stored['title'] == '保留资料' and stored['max_permission'] == 0
         assert stored['default_bucket_id'] == stored['done_bucket_id'] == 0
@@ -47,7 +61,12 @@ def exercise(base, previous, keep):
     [left]=read()
     assert [x['id'] for x in left['tasks']]==ids
     assert req(buckets+'/'+str(middle['id']),method='DELETE',status=412)['code']==10003
-    previous.append((path,middle['id'],ids))
+    computer = req(views,dict(title='自动分栏',view_kind='kanban',bucket_configuration_mode='filter',
+       bucket_configuration=[dict(title=k,filter=dict(filter=q)) for k,q in [
+          ('待完成','done = false'),('已完成','done = true'),('所有卡片','id > 0')]]),status=201)
+    computed=views+'/'+str(computer['id'])
+    verify_filter(computed,ids)
+    previous.append((path,middle['id'],ids,computed))
     second=req(views,dict(title='排序',view_kind='table'),status=201)
     alt=views+'/'+str(second['id'])
     assert second['position']==second['id']*65536

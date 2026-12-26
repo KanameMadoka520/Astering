@@ -1,0 +1,160 @@
+//! Filter columns are virtual, indexed from zero. A task may belong to more
+//! than one column. They never participate in manual moves or WIP accounting.
+use super::*;
+use sqlx::{Postgres, QueryBuilder};
+
+type Query = QueryBuilder<'static, Postgres>;
+
+fn search(q: &mut Query, s: &str) {
+    if !s.is_empty() {
+        q.push(" AND position(lower(")
+            .push_bind(s.to_owned())
+            .push(") in lower(t.title))>0");
+    }
+}
+fn apply(q: &mut Query, source: &Value, v: ViewId, zone: &str) -> Result<()> {
+    search(q, source["s"].as_str().unwrap_or_default());
+    tasks::filter::add(
+        q,
+        source["filter"].as_str().unwrap_or_default(),
+        source["filter_include_nulls"].as_bool().unwrap_or(false),
+        Some(v.0),
+        zone,
+    )
+}
+
+pub(super) async fn cards(
+    State(app): State<Application>,
+    actor: SharedActor,
+    Path((p, v)): Path<(ProjectId, ViewId)>,
+    RawQuery(q): RawQuery,
+) -> Result<Json<Value>> {
+    let page = Page::parse(q.as_deref(), app.0.page_max)?;
+    let (mut tx, scope) = app.snapshot(&actor).await?;
+    scope.permission(p)?;
+    let (mode,preset,config)=sqlx::query_as::<_,(i32,Option<Value>,Option<Value>)>(
+        "SELECT coalesce(bucket_configuration_mode,0),filter,bucket_configuration FROM project_views
+         WHERE id=$1 AND project_id=$2 AND view_kind=3")
+        .bind(v).bind(p).fetch_optional(&mut *tx).await?.ok_or_else(Problem::no_view)?;
+    let zone = tasks::timezone(&mut tx, &app, &actor, page.get("filter_timezone")).await?;
+    zone.parse::<chrono_tz::Tz>()
+        .map_err(|_| Problem::invalid())?;
+    // Rank narrow IDs once across the view. Load full cards for the visible
+    // slice only. COUNT is evaluated before pagination, including deep pages.
+    let mut query=Query::new("SELECT bucket_id,id,total FROM (
+        SELECT b.bucket_id,t.id,row_number() OVER (PARTITION BY b.bucket_id ORDER BY pos.position,t.id) AS seq,
+        count(*) OVER (PARTITION BY b.bucket_id) AS total
+        FROM tasks t LEFT JOIN task_positions pos ON pos.task_id=t.id AND pos.project_view_id=");
+    query.push_bind(v);
+    let mut lanes = match mode {
+        1 => {
+            query
+                .push(" JOIN task_buckets b ON b.task_id=t.id AND b.project_view_id=")
+                .push_bind(v);
+            buckets(&mut tx, p, v).await?
+        }
+        2 => {
+            let configs = config
+                .as_ref()
+                .and_then(Value::as_array)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            if configs.len() > 50 {
+                return Err(Problem::invalid());
+            }
+            if configs.is_empty() {
+                return Ok(app.envelope("BucketsWithTasksBodyBody", json!({"items":[],"total":0})));
+            }
+            let creator=sqlx::query("SELECT id AS author_id,username,name,created AS author_created,updated AS author_updated
+                FROM users WHERE id=$1 UNION ALL SELECT -id,'link-share-'||id,name,created,updated FROM link_shares
+                WHERE -id=$1 AND project_id=$2")
+                .bind(actor.id()).bind(p).fetch_optional(&mut *tx).await?.as_ref().map(tasks::user).transpose()?;
+            let at = stamp(Some(chrono::Utc::now().naive_utc()));
+            let mut out = Vec::with_capacity(configs.len());
+            query.push(" JOIN LATERAL (VALUES ");
+            for (id, column) in configs.iter().enumerate() {
+                if id > 0 {
+                    query.push(",");
+                }
+                query.push("(").push_bind(id as i64).push(",TRUE");
+                if !column["filter"].is_object() {
+                    return Err(Problem::invalid());
+                }
+                apply(&mut query, &column["filter"], v, &zone)?;
+                query.push(")");
+                out.push(json!({"id":id,"position":id,"project_view_id":v,"limit":0,"title":column["title"],
+                    "created_by":creator,"created":at,"updated":at}));
+            }
+            query.push(") AS b(bucket_id,included) ON b.included");
+            out
+        }
+        _ => return Err(Problem::unsupported()),
+    };
+    query
+        .push(" WHERE t.deleted_at IS NULL AND t.project_id=")
+        .push_bind(p);
+    if let Some(preset) = preset {
+        apply(&mut query, &preset, v, &zone)?;
+    }
+    search(&mut query, page.get("q"));
+    tasks::filter::add(
+        &mut query,
+        page.get("filter"),
+        matches!(page.get("filter_include_nulls"), "1" | "true"),
+        Some(v.0),
+        &zone,
+    )?;
+    let rows = query
+        .push(") ranked WHERE (seq>")
+        .push_bind(page.offset)
+        .push(" AND seq-")
+        .push_bind(page.offset)
+        .push("<=")
+        .push_bind(page.size)
+        .push(") OR seq=1 ORDER BY bucket_id,seq")
+        .build_query_as::<(i64, i64, i64)>()
+        .fetch_all(&mut *tx)
+        .await?;
+    let lane_index: std::collections::BTreeMap<_, _> = lanes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, l)| l["id"].as_i64().map(|id| (id, i)))
+        .collect();
+    for lane in &mut lanes {
+        lane["count"] = 0.into();
+    }
+    let mut keys = Vec::new();
+    for (lid, id, count) in rows {
+        let Some(index) = lane_index.get(&lid) else {
+            continue;
+        };
+        let lane = &mut lanes[*index];
+        let is_head = lane["count"] == 0;
+        lane["count"] = count.into();
+        if !is_head || page.offset == 0 {
+            keys.push((*index, lid, id));
+        }
+    }
+    let mut ids: Vec<_> = keys.iter().map(|(_, _, id)| *id).collect();
+    if mode == 2 {
+        ids.sort_unstable();
+        ids.dedup();
+    }
+    let mut items = tasks::hydrate(&mut tx, &scope, &actor, &ids, Some(v), &page).await?;
+    tx.commit().await?;
+    for (index, lid, id) in keys {
+        if let Some(mut item) = if mode == 2 {
+            items.get(&id).cloned()
+        } else {
+            items.remove(&id)
+        } {
+            item["bucket_id"] = lid.into();
+            tasks::append(&mut lanes[index], "tasks", item);
+        }
+    }
+    let total = lanes.len();
+    Ok(app.envelope(
+        "BucketsWithTasksBodyBody",
+        json!({"items":lanes,"total":total}),
+    ))
+}
