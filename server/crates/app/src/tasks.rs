@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
 use std::collections::BTreeMap;
 
+mod calendar;
 mod filter;
 mod labels;
 mod relations;
@@ -23,6 +24,7 @@ pub fn routes() -> Router<Application> {
         .merge(relations::routes())
         .merge(labels::routes())
         .route("/tasks", get(all))
+        .route("/tasks/calendar", get(calendar::read))
         .route("/projects/{project}/tasks/by-index/{index}", get(by_index))
         .route(
             "/projects/{project}/tasks",
@@ -403,13 +405,10 @@ async fn listing(
             || q.contains("created")
             || q.contains("updated")
     }) {
-        sqlx::query_scalar::<_, String>(
-            "SELECT coalesce(nullif(timezone,''),$2) FROM users WHERE id=$1",
-        )
-        .bind(actor.id())
-        .bind(&app.0.timezone)
-        .fetch_one(&mut *tx)
-        .await?
+        let zone = timezone(&mut tx, app, actor, page.get("filter_timezone")).await?;
+        zone.parse::<chrono_tz::Tz>()
+            .map_err(|_| Problem::invalid())?;
+        zone
     } else {
         "UTC".into()
     };
@@ -456,4 +455,22 @@ async fn listing(
         keys.iter().filter_map(|id| items.remove(id)).collect(),
         total,
     ))
+}
+
+async fn timezone(
+    db: &mut PgConnection,
+    app: &Application,
+    actor: &Actor,
+    requested: &str,
+) -> Result<String> {
+    if !requested.is_empty() {
+        return Ok(requested.to_string());
+    }
+    Ok(
+        sqlx::query_scalar("SELECT coalesce(nullif(timezone,''),$2) FROM users WHERE id=$1")
+            .bind(actor.id())
+            .bind(&app.0.timezone)
+            .fetch_one(db)
+            .await?,
+    )
 }

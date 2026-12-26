@@ -163,11 +163,80 @@ impl Parser<'_> {
             .count();
         let name = &self.text[..n];
         self.text = &self.text[n..];
-        let op = ["!=", "<=", ">=", "=", "<", ">", "like "]
+        let op = ["not in ", "in ", "!=", "<=", ">=", "=", "<", ">", "like "]
             .into_iter()
             .find(|t| self.take(t))
             .ok_or_else(Problem::invalid)?;
         let value = self.value()?;
+        if name == "labels" || name == "assignees" {
+            if !matches!(op, "=" | "!=" | "in " | "not in ") {
+                return Err(Problem::invalid());
+            }
+            let ids = value
+                .split(',')
+                .map(|s| number(s.trim()))
+                .collect::<Result<Vec<_>>>()?;
+            if ids.len() > 256
+                || ids.iter().any(|id| *id < 1)
+                || (ids.len() != 1 && matches!(op, "=" | "!="))
+            {
+                return Err(Problem::invalid());
+            }
+            let (table, column) = if name == "labels" {
+                ("label_tasks", "label_id")
+            } else {
+                ("task_assignees", "user_id")
+            };
+            self.output.push("(");
+            if matches!(op, "!=" | "not in ") {
+                self.output.push("NOT ");
+            }
+            self.output
+                .push("EXISTS (SELECT 1 FROM ")
+                .push(table)
+                .push(" r WHERE r.task_id=t.id AND r.")
+                .push(column)
+                .push("=ANY(")
+                .push_bind(ids)
+                .push("))");
+            if self.nulls {
+                self.output
+                    .push(" OR NOT EXISTS (SELECT 1 FROM ")
+                    .push(table)
+                    .push(" r WHERE r.task_id=t.id)");
+            }
+            self.output.push(")");
+            return Ok(());
+        }
+        if matches!(op, "in " | "not in ") {
+            let (field, kind) = column(name)?;
+            if kind != Kind::Int {
+                return Err(Problem::invalid());
+            }
+            let ids = value
+                .split(',')
+                .map(|s| number(s.trim()))
+                .collect::<Result<Vec<_>>>()?;
+            if ids.len() > 256 {
+                return Err(Problem::invalid());
+            }
+            self.output
+                .push("(")
+                .push(field)
+                .push(if op == "in " { "=ANY(" } else { "<>ALL(" })
+                .push_bind(ids)
+                .push(")");
+            if self.nulls {
+                self.output
+                    .push(" OR ")
+                    .push(field)
+                    .push(" IS NULL OR ")
+                    .push(field)
+                    .push("=0");
+            }
+            self.output.push(")");
+            return Ok(());
+        }
         if name == "bucket_id" {
             let v = self.view.ok_or_else(Problem::invalid)?;
             if !matches!(op, "=" | "!=") {
