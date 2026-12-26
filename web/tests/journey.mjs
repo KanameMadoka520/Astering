@@ -9,7 +9,7 @@ const url = 'http://127.0.0.1:13457'
 const out = ASTERING_LAB_DIR + '/journey/' + ENGINE
 mkdirSync(out, { recursive: true })
 const engine = { chromium, webkit, firefox }[ENGINE]
-const browser = await engine.launch()
+const browser = await engine.launch({executablePath:process.env.BROWSER_PATH})
 const errors = []
 async function login(page, username) {
 	await page.locator('input[autocomplete=username]').fill(username)

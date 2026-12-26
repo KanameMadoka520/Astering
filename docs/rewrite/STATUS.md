@@ -13,3 +13,12 @@
 ## 恢复顺序
 
 先核对 Git 分支和工作区、隔离服务、测试进程和已完成的日志。恢复现有测试库前确认身份，勿覆盖取证数据。执行书和 SDK 原表位于本机私有工作记录目录 `astering-3-brief`。下一阶段需要逐步建立验证过的数据迁移、恢复与上线流程，完整验收前不进行生产切换。
+
+## 2026-12-27　隔离端到端第一组
+
+- 工作分支 `feat-astering-3`。首组提交覆盖身份、加密会话目录与附件、Rust 项目和手动看板的读写、Svelte 登录与换号、工作台、项目目录及两套看板。身份、会话与交互验证分别在 [IDENTITY](IDENTITY.md)、[CONVERSATIONS](CONVERSATIONS.md)、[BOARD](BOARD.md)。前端使用原 .81 SDK 和独立会话查询缓存。当前代码仅用于隔离验证。
+- `ASTERING_WEB_ROOT="$PWD/web/dist" tools/rewrite/lab run server/target/debug/astering` 在本机回环启动。执行 `tools/rewrite/lab run python3 tools/rewrite/board_http.py`，验证读写边界、冲突、跨视图、容量、并行创建、授权和大看板翻页。脚本会往候选库增加数据。旧库只供对照。新建干净实验可重新指定独立 Compose 项目和卷，不可覆盖已有试验库。
+- 构建 Web 后执行 `cd web` 和 `../tools/rewrite/lab run node tests/journey.mjs`，环境变量 `ENGINE` 可选 chromium、firefox、webkit，`BROWSER_PATH` 可指定该引擎的本机启动器。每个引擎各 4 种组合，分别是 1440 多列、1440 目录、390 多列、320 目录。运行中的测试不会连接正式站点或向任何外部站点发出业务请求。
+- Chromium、Firefox 和 WebKit 三引擎 12 组通过。覆盖登录、工作台、项目、建卡、打开详情、浏览器返回、移动菜单、刷新后校对目标栏、标记完成、设备记住、切换到无权限用户、重访原地址拒绝、切回及退出。WebKit 使用工作目录内的运行库与软件 EGL。本组用真实前端构建和 Rust debug 进程，不宣称正式性能或手机真机通过。首次实际联调暴露错误使用 PUT，已改用生成 SDK 的 patchTasksRead 和 patchProjectsRead。移动端远端列未挂载须先选择目标站点再检查。
+- 旧栈定向回归 `mage test:e2e "tests/e2e/project/project-view-kanban"` 37 项通过。首次构建被外层进程中止，复用构建后再跑，按实际退出码核对。工作日志在本机 a3 下 e2e-81-b.log、board-http.log、journey-chromium.log、journey-firefox.log、wkdebug、journey 各浏览器截图。早期失败证据不能作为成功结果。
+- 当前缺口包括任务/项目完整筛选与写入副作用、旧版 API 和认证提供商、后台事件与日程、实时撤权、Android 等。服务公开信息、错误信封、归档及其他受限分支尚未逐个对照。未覆盖的业务和 24–72 小时验收禁止标记完成。下一步接入三维场景和项目新建、完成及历史。
