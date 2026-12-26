@@ -9,6 +9,12 @@ use serde_json::{Value, json};
 type Scope = (&'static str, &'static str, &'static str, &'static str);
 const ROUTES: &[Scope] = &[
     ("other", "routes", "GET", "/routes"),
+    (
+        "client",
+        "notifications_snapshot",
+        "GET",
+        "/client/notifications/snapshot",
+    ),
     ("projects", "read_all", "GET", "/projects"),
     ("projects", "read_one", "GET", "/projects/{project}"),
     (
@@ -239,7 +245,7 @@ pub(crate) async fn authorize(app: &Application, parts: &Parts) -> Result<ApiKey
         .filter(|s| enabled(app, s))
         .ok_or(AuthError::TOKEN)?;
     let key = app.0.auth.api_key(&parts.headers).await?;
-    if key.notification_only()
+    if (key.notification_only() && scope.3 != "/client/notifications/snapshot")
         || !key.allows(scope.0, scope.1)
         || (method == "GET" && !expansion_allowed(&key, parts.uri.query().unwrap_or_default()))
     {

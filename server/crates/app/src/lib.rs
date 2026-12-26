@@ -2,6 +2,7 @@
 mod access;
 mod assistant;
 mod board;
+mod client_notifications;
 mod collaboration;
 mod compass;
 mod config;
@@ -111,6 +112,7 @@ impl Application {
             .merge(projects::routes())
             .merge(collaboration::routes())
             .merge(shares::routes(&self.0.auth))
+            .merge(client_notifications::routes())
             .merge(tokens::routes())
             .merge(showcase::routes())
             .merge(compass::routes())
