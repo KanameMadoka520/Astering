@@ -5,6 +5,7 @@
 		Tags,
 		HardDrive,
 		CalendarDays,
+		SlidersHorizontal,
 		Clock3,
 		ArrowRightLeft,
 		MessageSquareText,
@@ -73,6 +74,7 @@
 		home: zh ? '工作台' : 'Workspace',
 		history: zh ? '项目时间线' : 'Project timeline',
 		upcoming: zh ? '近期' : 'Upcoming',
+		aiSettings: zh ? '模型与共享' : 'Models & sharing',
 		calendar: zh ? '日历' : 'Calendar',
 		drive: zh ? '我的网盘' : 'Drive',
 		tags: zh ? '标签' : 'Labels',
@@ -94,6 +96,7 @@
 			: (project?.title ||
 					(route.name === 'labels' && labels.tags) ||
 					(route.name === 'upcoming' && labels.upcoming) ||
+					(route.name === 'aiSettings' && labels.aiSettings) ||
 					(route.name === 'calendar' && labels.calendar) ||
 					(route.name === 'drive' && labels.drive) ||
 					(route.name === 'ai'
@@ -123,6 +126,7 @@
 		nav.go(url)
 	}
 	async function leave(remember: boolean) {
+		if (!nav.mayLeave()) return
 		busy = true
 		problem = false
 		try {
@@ -275,6 +279,14 @@
 			{:catch err}
 				<Issue {lang} error={err} />
 			{/await}
+		{:else if route.name === 'aiSettings'}
+			{#await import('../conversations/Settings.svelte')}
+				<div role="status" class="stage">{zh ? '正在打开模型与共享…' : 'Opening models and sharing…'}</div>
+			{:then page}
+				<page.default {session} {lang} />
+			{:catch err}
+				<Issue {lang} error={err} />
+			{/await}
 		{:else if route.name === 'labels'}
 			{#await import('../labels/Labels.svelte')}<div role="status" class="stage">
 					{zh ? '正在打开标签…' : 'Opening labels…'}
@@ -376,6 +388,15 @@
 		{#if !masked}
 			<hr />
 			<p>{name}</p>
+			<button
+				class="action"
+				onclick={() => {
+					account?.close()
+					nav.go('/user/settings/ai')
+				}}
+			>
+				<SlidersHorizontal size={18} />{labels.aiSettings}
+			</button>
 			<button class="action" disabled={busy} onclick={() => leave(true)}>
 				<ArrowRightLeft size={18} />{zh ? '记住此账号并切换' : 'Remember and switch'}
 			</button>

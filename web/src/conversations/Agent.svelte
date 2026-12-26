@@ -11,12 +11,14 @@
 		Square,
 		X,
 	} from '@lucide/svelte'
-	import { onDestroy, untrack } from 'svelte'
+	import { onDestroy, onMount, untrack } from 'svelte'
 	import type { Conversation, ReviewInputWritable } from '@sdk/types.gen'
 	import { Failure, type Session } from '../core/session'
 	import { models, profiles, unsupported } from './live'
 	import { issue, refreshDraft, settings, watchRun } from './api'
 	let {
+		initialDraft,
+		consumed,
 		session,
 		chat,
 		zh,
@@ -25,6 +27,8 @@
 		drive,
 		create,
 	}: {
+		initialDraft?: string
+		consumed: () => void
 		session: Session
 		chat: Conversation
 		zh: boolean
@@ -66,7 +70,7 @@
 		!running && model && !model.images && chat.draft_attachments?.some((a) => a.mime?.startsWith('image/')),
 	)
 	let unsupportedProfile = $derived(!running && unsupported(options))
-	let text = $state(''),
+	let text = $state(untrack(() => initialDraft ?? '')),
 		failure = $state(''),
 		pending = $state(false),
 		lost = $state(false)
@@ -82,6 +86,12 @@
 	)
 	let alive = true
 	let lastAttempt: { request: string; token: string } | undefined
+	onMount(() => {
+		if (initialDraft) {
+			fit()
+			consumed()
+		}
+	})
 	onDestroy(() => {
 		alive = false
 	})
@@ -281,7 +291,7 @@
 		</p>
 	{/if}
 	<div class="ar-composer">
-		{#if running || list.length}
+		{#if running || list.length || text}
 			<textarea
 				rows="1"
 				bind:this={box}

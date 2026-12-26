@@ -31,6 +31,9 @@ async fn go(db: PgPool, schema: String) {
                   VALUES ($1,'synthetic-reader','reader@example.test','local',$2,false,now(),now())")
         .bind(A.0).bind(bcrypt::hash(&password,4).unwrap()).execute(&db).await.unwrap();
 
+    sqlx::query("INSERT INTO users (id,username,email,issuer,password,is_admin,created,updated)
+                  VALUES ($1,'synthetic-member','member@example.test','local',$2,false,now(),now())")
+        .bind(B.0).bind(bcrypt::hash(Uuid::new_v4().simple().to_string(),4).unwrap()).execute(&db).await.unwrap();
     let lab = Lab::new();
     let replay = Lab::new();
     seed(&lab, 70, "1");
@@ -240,7 +243,7 @@ mod simulation {
         let registry = Directory::new(lab.0.path(), SECRET, 50).unwrap();
         let app = Router::new().nest(
             "/api/v2",
-            registry.configured(auth, vec![], Arc::new(Local), Arc::new(Local)),
+            registry.configured(auth, vec![A.0], Arc::new(Local), Arc::new(Local)),
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());

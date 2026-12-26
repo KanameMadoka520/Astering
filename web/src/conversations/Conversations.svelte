@@ -31,6 +31,7 @@
 	import Transcript from './Transcript.svelte'
 	import Agent from './Agent.svelte'
 	import './conversations.css'
+	import { takeDraft } from '../notes/handoff'
 	import { invalidateDrive } from '../drive/service'
 
 	let {
@@ -64,6 +65,7 @@
 		working = $state(false)
 	let request = $state.raw<AbortController>()
 	let serial = 0
+	let noteDraft = $state.raw<{ id?: string; text: string }>()
 	type Command = 'create' | 'manage' | 'details' | 'rename' | 'erase' | 'export' | 'upload'
 	const result = createQuery(() => api.directory(session, scope, page, q))
 	const current = createQuery(() => api.record(session, id))
@@ -77,6 +79,7 @@
 		return error instanceof Failure && [401, 403, 404].includes(error.status)
 	}
 	function close() {
+		if (noteDraft && !noteDraft.id) noteDraft = undefined
 		serial++
 		request?.abort()
 		request = undefined
@@ -182,7 +185,12 @@
 	}
 	function createNamed() {
 		const value = title.trim()
-		void run(() => api.create(session, value))
+		void run(async (signal) => {
+			const draft = noteDraft
+			const key = await api.create(session, value)
+			if (!signal.aborted && draft && !draft.id) noteDraft = { id: key, text: draft.text }
+			return key
+		})
 	}
 	function removeConversation() {
 		const key = target.id!
@@ -313,6 +321,18 @@
 		untrack(() => {
 			hideHistory()
 			close()
+		})
+	})
+	$effect(() => {
+		const source = nav.url.searchParams.get('source')
+		if (source !== 'notes' || id) return
+		untrack(() => {
+			const text = takeDraft(session)
+			if (!text) return
+			noteDraft = { text }
+			create()
+			title = zh ? '整理笔记' : 'Organize notes'
+			createNamed()
 		})
 	})
 	$effect(() => {
@@ -540,6 +560,8 @@
 					{/if}
 					<input type="file" multiple hidden bind:this={input} onchange={attach} />
 					<Agent
+						initialDraft={noteDraft?.id === id ? noteDraft?.text : undefined}
+						consumed={() => (noteDraft = undefined)}
 						{session}
 						{chat}
 						{zh}

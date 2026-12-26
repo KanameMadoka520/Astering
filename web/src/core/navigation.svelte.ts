@@ -10,6 +10,7 @@ export function projectURL(p: Project) {
 export function route(url: URL) {
 	const paths = {
 		'/calendar': 'calendar',
+		'/user/settings/ai': 'aiSettings',
 		'/tasks/by/upcoming': 'upcoming',
 		'/drive': 'drive',
 		'/labels': 'labels',
@@ -29,16 +30,51 @@ export function route(url: URL) {
 		task: Number(direct?.[1] ?? url.searchParams.get('task')) || null,
 	} as const
 }
+type LeaveGuard = (leavingDocument: boolean) => boolean
 export class Navigation {
+	private guards = new Set<LeaveGuard>()
+	private index = Number(history.state?.asteringIndex) || 0
+	constructor() {
+		history.replaceState({ ...history.state, asteringIndex: this.index }, '')
+	}
+	private unloading = (event: BeforeUnloadEvent) => {
+		for (const guard of this.guards)
+			if (!guard(true)) {
+				event.preventDefault()
+				event.returnValue = true
+				return
+			}
+	}
+	guard = (guard: LeaveGuard) => {
+		if (!this.guards.size) window.addEventListener('beforeunload', this.unloading)
+		this.guards.add(guard)
+		return () => {
+			this.guards.delete(guard)
+			if (!this.guards.size) window.removeEventListener('beforeunload', this.unloading)
+		}
+	}
+	mayLeave = () => {
+		for (const guard of this.guards) if (!guard(false)) return false
+		return true
+	}
+
 	url = $state.raw(new URL(location.href))
 	current = $derived(route(this.url))
 	pop = () => {
+		const next = history.state?.asteringIndex
+		if (location.href !== this.url.href && !this.mayLeave()) {
+			if (Number.isSafeInteger(next) && next !== this.index) history.go(this.index - next)
+			else history.pushState({ asteringIndex: this.index }, '', this.url)
+			return
+		}
+		this.index = Number.isSafeInteger(next) ? next : this.index
 		this.url = new URL(location.href)
 	}
 	go = (target: string, replace = false) => {
 		const url = new URL(target, location.href)
-		if (url.origin !== location.origin || url.href === location.href) return
-		history[replace ? 'replaceState' : 'pushState']({}, '', url)
+		if (url.origin !== location.origin || url.href === location.href || !this.mayLeave()) return
+		if (!replace) this.index++
+		history[replace ? 'replaceState' : 'pushState']({ asteringIndex: this.index }, '', url)
 		this.url = url
 	}
 	select = (id: number | null, replace = false) => {
@@ -49,9 +85,11 @@ export class Navigation {
 		const url = new URL(location.href)
 		if (id) url.searchParams.set('task', String(id))
 		else url.searchParams.delete('task')
+		if (url.href === this.url.href || !this.mayLeave()) return
 		const replacing = replace || !!this.current.task
+		if (!replacing) this.index++
 		history[replacing ? 'replaceState' : 'pushState'](
-			{ asteringDrawer: !!id && (!replacing || history.state?.asteringDrawer) },
+			{ asteringIndex: this.index, asteringDrawer: !!id && (!replacing || history.state?.asteringDrawer) },
 			'',
 			url,
 		)

@@ -1,0 +1,175 @@
+import * as sdk from '@sdk/sdk.gen'
+import type {
+	Connection,
+	ConnectionWritable,
+	Settings,
+	SettingsWritable,
+	ShareControl,
+	SharedChoiceWritable,
+	AiShareRecipient,
+	SpeechProvider,
+} from '@sdk/types.gen'
+import { Failure, type Session } from '../core/session'
+
+export type Entry = ConnectionWritable
+export type Kind = NonNullable<Entry['kind']>
+export type Role = SharedChoiceWritable['role']
+export const roles: Role[] = ['assistant', 'cleanup', 'transcription']
+export type Revision = { data: Settings; revision: string }
+export const channel = (kind: Kind) =>
+	({
+		chat: ['openai-chat', 'openai-responses', 'anthropic', 'gemini'],
+		transcription: [
+			'openai-transcription',
+			'openai-audio',
+			'openai-realtime',
+			'gemini',
+			'dashscope-asr',
+			'qwen-asr-realtime',
+			'dashscope-file-asr',
+			'volcengine-asr',
+			'elevenlabs-transcription',
+			'elevenlabs-realtime',
+			'soniox-realtime',
+			'mimo-asr',
+			'sensevoice',
+		],
+	})[kind] as Entry['protocol'][]
+
+export function writable(c: Connection): Entry {
+	const { has_key: _key, resolved: _resolved, ...rest } = c
+	return { ...rest, speech: rest.speech ? { ...rest.speech } : undefined }
+}
+
+export function asBody(data: Settings, change?: Entry, remove?: string): SettingsWritable {
+	const { assistant, cleanup, transcription, persona } = data
+	const connections = (data.connections ?? []).filter((c) => c.id !== remove).map(writable)
+	const body: SettingsWritable = { assistant, cleanup, transcription, persona, connections }
+	if (change) {
+		const found = connections.findIndex((c) => c.id === change.id)
+		if (found >= 0) connections[found] = change
+		else connections.push(change)
+	}
+	for (const role of roles) {
+		if (body[role] && (body[role] === remove || (body[role] === change?.id && change?.speech?.disabled)))
+			body[role] = ''
+	}
+	return body
+}
+
+export function chosen(data: Settings, role: Role, id: string) {
+	return [...(data.connections ?? []), ...(data.shared_connections ?? [])].find(
+		(c) =>
+			c.id === id &&
+			c.kind === (role === 'transcription' ? 'transcription' : 'chat') &&
+			(!('speech' in c) || !c.speech?.disabled),
+	)
+}
+export function host(raw?: string) {
+	try {
+		return new URL(raw ?? '').host
+	} catch {
+		return ''
+	}
+}
+
+export function explain(err: unknown, zh: boolean) {
+	if (err instanceof Failure) {
+		if (err.status === 409 || err.status === 404)
+			return zh ? '记录已变化，刷新后再试。' : 'The record has changed. Refresh and retry.'
+		if (err.status === 422 || err.status === 400)
+			return zh
+				? '请检查协议、地址和选项。更改密钥使用的地址后须重新填写密钥。'
+				: 'Check the protocol, URL and options. A new endpoint needs a new key.'
+		if (err.status === 403)
+			return zh
+				? '你没有此操作的权限。请刷新后查看可用的连接。'
+				: 'This action is unavailable. Refresh to see the connections you can use.'
+	}
+	return zh
+		? '请求未完成。请检查网络，刷新确认保存状态。'
+		: 'Request incomplete. Check your connection and refresh to verify the result.'
+}
+
+const account = (s: Session) => ({ client: s.client, signal: s.signal })
+function verified(s: Session, { data, response }: { data: Settings; response: Response }): Revision {
+	s.check()
+	const revision = response.headers.get('x-astering-settings-version')
+	if (!revision) throw new Failure(409)
+	s.cache.setQueryData(['arona', 'settings'], data)
+	return { data, revision }
+}
+
+export async function fetchSettings(s: Session) {
+	return verified(s, await sdk.tcyAiSettings(account(s)))
+}
+
+export async function save(s: Session, { revision }: Revision, body: SettingsWritable) {
+	return verified(
+		s,
+		await sdk.tcyAiSaveSettings({
+			...account(s),
+			headers: { 'x-astering-settings-version': revision },
+			body,
+		}),
+	)
+}
+
+export async function changeDefault(s: Session, snapshot: Revision, role: Role, id: string) {
+	const expected_id = snapshot.data[role] ?? ''
+	if (id.startsWith('shared-') || (!id && expected_id.startsWith('shared-'))) {
+		return verified(
+			s,
+			await sdk.aiConnectionShareChoose({ ...account(s), body: { role, expected_id, connection_id: id } }),
+		)
+	}
+	const body = asBody(snapshot.data)
+	body[role] = id
+	return save(s, snapshot, body)
+}
+
+export async function presets(s: Session): Promise<SpeechProvider[]> {
+	const { data } = await sdk.tcyAiSpeechProviders(account(s))
+	s.check()
+	return data ?? []
+}
+export async function recipients(
+	s: Session,
+	control: ShareControl,
+	page: number,
+	q: string,
+	shared_only: boolean,
+	signal: AbortSignal,
+) {
+	const { connection_id, version } = control
+	const { data } = await sdk.aiConnectionShareTargets({
+		client: s.client,
+		signal,
+		query: { connection_id, version, page, per_page: 12, q, shared_only },
+	})
+	s.check()
+	return data
+}
+export async function grant(
+	s: Session,
+	c: ShareControl,
+	recipients: AiShareRecipient[],
+	days: number,
+	automations: boolean,
+) {
+	const { connection_id, version } = c
+	await sdk.aiConnectionShareGrant({
+		...account(s),
+		body: { connection_id, version, recipients, days, allow_automations: automations },
+	})
+	s.check()
+}
+export async function revoke(s: Session, id: string) {
+	await sdk.aiConnectionShareRevoke({ ...account(s), path: { id } })
+	s.check()
+}
+
+export function modal(dialog: HTMLDialogElement) {
+	dialog.showModal()
+	return () => dialog.close()
+}

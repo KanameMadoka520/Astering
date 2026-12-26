@@ -1,0 +1,330 @@
+.ar-settings {
+	flex: 1;
+	min-height: 0;
+	min-width: 0;
+	overflow: auto;
+	overscroll-behavior: contain;
+	container-type: inline-size;
+	background:
+		linear-gradient(90deg, color-mix(in srgb, var(--line) 26%, transparent) 1px, transparent 1px) 0 0/76px
+			100%,
+		var(--paper);
+}
+.ar-setup {
+	display: grid;
+	gap: 14px;
+	max-width: 1120px;
+	padding: clamp(12px, 3cqi, 38px);
+	margin: auto;
+	overflow-wrap: anywhere;
+	grid-template-columns: minmax(0, 1fr);
+}
+.ar-settings :is(p, h1, h2, h3, small) {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+.ar-settings :is(p, small) {
+	color: var(--muted);
+	font-size: 0.875rem;
+	line-height: 1.55;
+}
+.ar-settings h1 {
+	font: 800 clamp(1.7rem, 4cqi, 2.4rem)/1.2 var(--display);
+	margin-block: 5px;
+}
+.ar-settings h2,
+.ar-settings .ar-saved {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	font-size: 1.04rem;
+}
+.ar-settings h3 {
+	font-size: 1.075rem;
+	font-weight: 720;
+}
+.ar-settings .issue {
+	color: var(--error);
+}
+.ar-settings .ar-saved {
+	color: var(--success);
+	font-size: 0.93rem;
+}
+.ar-setup-banner {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 16px 0;
+	border-block: 2px solid var(--ink);
+	position: relative;
+}
+.ar-setup-banner:before {
+	content: '';
+	position: absolute;
+	inset: auto 0 0 auto;
+	width: 65px;
+	height: 7px;
+	background: repeating-linear-gradient(-50deg, var(--hot) 0 4px, var(--accent) 4px 8px);
+}
+.ar-setup-banner svg {
+	width: 24%;
+	flex-shrink: 0;
+	fill: none;
+	stroke: var(--ink);
+	stroke-width: 1;
+}
+.ar-setup-banner .node {
+	fill: var(--accent);
+}
+.ar-setup-banner small,
+.ar-conn small,
+.ar-settings h2 small {
+	font: 540 0.74rem/1.35 var(--mono);
+}
+.ar-unit {
+	background: var(--surface);
+	border: 1px solid var(--line);
+	padding: clamp(12px, 2cqi, 20px);
+	display: grid;
+	gap: 12px;
+}
+.ar-conn,
+.ar-ui-row,
+.ar-commands,
+.ar-recipient,
+.ar-kind,
+.ar-picked {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+.ar-conn,
+.ar-ui-row,
+.ar-recipient {
+	justify-content: space-between;
+}
+.ar-conn > div:first-child {
+	min-width: 0;
+	flex: 1 1 270px;
+	display: grid;
+	gap: 4px;
+}
+.ar-conn {
+	position: relative;
+}
+.ar-conn:before {
+	content: '';
+	width: 5px;
+	height: 21px;
+	background: var(--ink);
+	position: absolute;
+	left: -1px;
+	top: 15px;
+}
+.ar-conn:hover {
+	border-color: var(--ink);
+}
+.ar-commands {
+	margin-left: auto;
+	justify-content: flex-end;
+	gap: 2px;
+}
+.ar-kind {
+	gap: 0;
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	border: 1px solid var(--ink);
+	background: var(--surface);
+}
+.ar-kind button {
+	display: inline-flex;
+	justify-content: center;
+	align-items: center;
+	gap: 7px;
+	padding: 8px 14px;
+	min-height: 42px;
+}
+.ar-settings [aria-pressed='true'] {
+	color: var(--surface);
+	background: var(--ink);
+}
+.ar-settings .ar-warning {
+	color: var(--warn);
+	padding: 10px 12px;
+	border-left: 3px solid currentColor;
+	background: color-mix(in srgb, var(--warn) 7%, var(--surface));
+}
+.ar-ui-fields {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(204px, 100%), 1fr));
+	gap: 14px;
+	min-width: 0;
+	padding: 0;
+	border: 0;
+	margin: 0;
+}
+.ar-dialog-body .ar-ui-fields {
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.ar-settings .ar-wide {
+	grid-column: 1/-1;
+}
+.ar-settings label {
+	display: grid;
+	gap: 7px;
+	font-size: 0.92rem;
+	font-weight: 620;
+	min-width: 0;
+	align-content: start;
+}
+.ar-settings label small {
+	font-weight: 420;
+	display: block;
+}
+.ar-settings :is(input:not([type='checkbox']), select, textarea) {
+	border: 1px solid var(--line);
+	color: var(--ink);
+	padding: 8px 10px;
+	width: 100%;
+	font-size: 1rem;
+	font-weight: 440;
+	min-height: 43px;
+	max-width: 100%;
+	border-radius: 1px;
+	background: var(--paper);
+}
+.ar-settings textarea {
+	min-height: 83px;
+	resize: vertical;
+}
+.ar-settings .ar-switch {
+	display: flex;
+	gap: 8px;
+	align-items: center;
+	align-self: center;
+	cursor: pointer;
+	min-height: 40px;
+}
+.ar-settings input[type='checkbox'] {
+	flex-shrink: 0;
+	width: 18px;
+	height: 18px;
+	margin: 0;
+	accent-color: var(--ink);
+}
+.ar-settings summary {
+	font-weight: 670;
+	cursor: pointer;
+	padding: 12px 0;
+	border-top: 1px solid var(--line);
+}
+.ar-ui-dialog {
+	padding: 0;
+	max-width: calc(100vw - 20px);
+	max-height: calc(100dvh - 26px);
+	width: 670px;
+	color: var(--ink);
+	background: var(--surface);
+	border: 1px solid var(--ink);
+	overflow-wrap: anywhere;
+	box-shadow: 7px 7px 0 color-mix(in srgb, var(--ink) 32%, transparent);
+}
+.ar-ui-dialog[open],
+.ar-ui-dialog form {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+}
+.ar-ui-dialog::backdrop {
+	background: #12131180;
+}
+.ar-ui-dialog.ar-small {
+	width: 455px;
+}
+.ar-ui-dialog :is(header, footer) {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	gap: 8px;
+	padding: 10px 18px;
+	flex-shrink: 0;
+	background: var(--paper);
+}
+.ar-ui-dialog header {
+	border-bottom: 1px solid var(--line);
+}
+.ar-ui-dialog footer {
+	border-top: 1px solid var(--line);
+	justify-content: flex-end;
+}
+.ar-ui-dialog .issue[role='alert'] {
+	padding: 6px 16px;
+}
+.ar-dialog-body {
+	min-height: 0;
+	overflow: auto;
+	overscroll-behavior: contain;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 14px;
+	padding: 18px;
+}
+.ar-recipient {
+	padding-block: 3px;
+	gap: 5px;
+	border-bottom: 1px dashed var(--line);
+}
+.ar-recipient label {
+	flex: 1 1 140px;
+}
+.ar-picked button {
+	background: var(--paper);
+}
+@container (width < 620px) {
+	.ar-setup-banner svg {
+		display: none;
+	}
+	.ar-commands {
+		justify-content: space-between;
+		margin: 0;
+		flex: 1 1 100%;
+	}
+	.ar-settings .action {
+		padding: 7px;
+		gap: 5px;
+		min-height: 43px;
+	}
+	.ar-kind {
+		width: 100%;
+	}
+	.ar-kind button {
+		padding-inline: 6px;
+	}
+	.ar-setup > .ar-ui-row > .primary {
+		width: 100%;
+	}
+}
+@media (max-width: 570px) {
+	.ar-dialog-body .ar-ui-fields {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.ar-dialog-body {
+		padding: 12px;
+	}
+	.ar-ui-dialog :is(header, footer) {
+		padding: 8px 12px;
+	}
+}
+@media (prefers-reduced-motion: no-preference) {
+	.ar-ui-dialog[open] {
+		animation: ar-sheet-in 0.18s var(--ease);
+	}
+	@keyframes ar-sheet-in {
+		from {
+			transform: translateY(12px);
+			opacity: 0;
+		}
+	}
+}

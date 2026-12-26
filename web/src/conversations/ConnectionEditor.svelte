@@ -1,0 +1,378 @@
+<script lang="ts">
+	import { KeyRound, X } from '@lucide/svelte'
+	import { untrack, onMount } from 'svelte'
+	import type { Connection, ShareControl, SpeechProvider, SpeechOptions } from '@sdk/types.gen'
+	import type { Session } from '../core/session'
+	import { channel, modal, presets, type Entry } from './model-settings'
+	let {
+		session,
+		zh,
+		draft,
+		source,
+		control,
+		busy,
+		error,
+		onclose,
+		onsave,
+	}: {
+		session: Session
+		zh: boolean
+		draft: Entry
+		source?: Connection
+		control?: ShareControl
+		busy: boolean
+		error: string
+		onclose: () => void
+		onsave: (item: Entry) => void
+	} = $props()
+	let form = $state<Entry>(untrack(() => ({ ...draft })))
+	let speech = $state<SpeechOptions>(untrack(() => ({ ...draft.speech })))
+	let words = $state(untrack(() => draft.speech?.hotwords?.join('\n') ?? ''))
+	let input = $state(
+		untrack(() => (draft.input_types?.includes('image') ? 'image' : draft.input_types?.length ? 'text' : '')),
+	)
+	let list = $state.raw<SpeechProvider[]>([]),
+		failed = $state(false)
+	let voice = $derived(form.kind === 'transcription')
+	let current = $derived(form.id === source?.id)
+	let copying = $derived(!!form.copy_key_from)
+	let models = $derived(list.flatMap((p) => (p.models ?? []).map((model) => ({ model, provider: p }))))
+	let changedKeyRoute = $derived(
+		source &&
+			(source.base_url !== form.base_url?.trim().replace(/\/+$/, '') ||
+				(voice &&
+					(source.protocol !== form.protocol ||
+						(speech.workspace_id ?? '') !== (source.speech?.workspace_id ?? '') ||
+						(speech.app_id ?? '') !== (source.speech?.app_id ?? ''))) ||
+				(!current && form.protocol !== source.protocol)),
+	)
+	let preserve = $derived(source?.has_key && !changedKeyRoute)
+	let needsKey = $derived(current && source?.has_key && changedKeyRoute)
+	let accept = $state(false)
+	onMount(() => {
+		if (voice)
+			void presets(session)
+				.then((data) => (list = data))
+				.catch(() => (failed = true))
+	})
+	function preset(value: string) {
+		if (value === '') return
+		const active = models[Number(value)]
+		if (!active) return
+		const { model, provider } = active
+		if (!channel('transcription').includes(model.protocol as Entry['protocol'])) return
+		// Avoid accidentally carrying a typed secret into another preset.
+		form.api_key = ''
+		form.model = model.id
+		form.base_url = model.base_url
+		form.protocol = model.protocol as Entry['protocol']
+		form.name = model.name
+		speech = { provider: provider.id }
+		words = ''
+	}
+	function submit(e: SubmitEvent) {
+		e.preventDefault()
+		if (busy || !form.id) return
+		const body: Entry = { ...form, name: form.name?.trim(), model: form.model?.trim() }
+		if (voice) {
+			body.speech = {
+				...speech,
+				hotwords: words
+					.split('\n')
+					.map((w) => w.trim())
+					.filter(Boolean),
+			}
+		} else {
+			body.input_types = input === 'image' ? ['text', 'image'] : input === 'text' ? ['text'] : []
+		}
+		if (body.api_key || !preserve) delete body.copy_key_from
+		onsave(body)
+	}
+</script>
+
+<dialog
+	class="ar-ui-dialog"
+	{@attach modal}
+	aria-labelledby="ar-editor-title"
+	oncancel={(e) => {
+		e.preventDefault()
+		if (!busy) onclose()
+	}}
+>
+	<form onsubmit={submit} autocomplete="off">
+		<header>
+			<h2 id="ar-editor-title">
+				{current
+					? zh
+						? '编辑连接'
+						: 'Edit connection'
+					: source
+						? zh
+							? '复制连接'
+							: 'Copy connection'
+						: zh
+							? '添加连接'
+							: 'Add connection'}
+			</h2>
+			<button
+				class="icon-key"
+				type="button"
+				disabled={busy}
+				aria-label={zh ? '关闭' : 'Close'}
+				onclick={onclose}
+			>
+				<X size={20} />
+			</button>
+		</header>
+		<div class="ar-dialog-body">
+			<fieldset disabled={busy} class="ar-ui-fields">
+				{#if voice}
+					<label class="ar-wide">
+						{zh ? '使用服务商预设' : 'Provider preset'}
+						<select data-preset onchange={(e) => preset(e.currentTarget.value)}>
+							<option value="">{zh ? '自定义连接' : 'Custom connection'}</option>
+							{#each models as row, i}<option value={i}>{row.provider.name} · {row.model.id}</option>{/each}
+						</select>
+						<small>
+							{failed
+								? zh
+									? '预设暂时无法读取，可以手动填写。'
+									: 'Presets unavailable. Enter the connection manually.'
+								: zh
+									? '选择预设会重填识别选项并清空尚未保存的密钥。'
+									: 'Changing a preset resets speech options and clears any unsaved key.'}
+						</small>
+					</label>
+				{/if}
+				<label>
+					{zh ? '连接名称' : 'Connection name'}<input
+						name="name"
+						required
+						maxlength="100"
+						bind:value={form.name}
+					/>
+				</label>
+				<label>
+					{zh ? '请求协议' : 'Protocol'}
+					<select bind:value={form.protocol}>
+						{#each channel(form.kind!) as protocol}<option value={protocol}>{protocol}</option>{/each}
+					</select>
+				</label>
+				<label class="ar-wide">
+					{zh ? '接口基础地址' : 'API base URL'}
+					<input
+						name="endpoint"
+						required
+						placeholder={voice ? 'wss://…' : 'https://…/v1'}
+						autocapitalize="off"
+						spellcheck="false"
+						bind:value={form.base_url}
+					/>
+				</label>
+				<label>
+					{zh ? '模型 ID' : 'Model ID'}<input
+						name="model"
+						required
+						maxlength="150"
+						bind:value={form.model}
+						autocapitalize="off"
+						spellcheck="false"
+					/>
+				</label>
+				<label>
+					{zh ? 'API 密钥' : 'API key'}<input
+						name="api_key"
+						type="password"
+						placeholder={preserve ? (zh ? '留空保留现有密钥' : 'Blank keeps saved key') : ''}
+						required={!!needsKey}
+						autocomplete="new-password"
+						bind:value={form.api_key}
+					/>
+				</label>
+				{#if preserve && copying}
+					<p class="ar-wide">
+						<KeyRound size={15} />
+						{zh
+							? '留空时，服务器只在同地址、同协议下复制原连接的密钥。'
+							: 'Leave blank to reuse the saved key at the same endpoint and protocol.'}
+					</p>
+				{:else if needsKey}
+					<p class="ar-warning ar-wide">
+						{zh ? '凭据目标已更改，必须重新填写密钥。' : 'The destination changed. Enter a new key.'}
+					</p>
+				{/if}
+				{#if voice}
+					<label>
+						{zh ? '语言提示' : 'Language hint'}<input
+							placeholder="auto"
+							maxlength="35"
+							bind:value={speech.language}
+						/>
+					</label>
+					<label class="ar-switch">
+						<input type="checkbox" bind:checked={speech.disabled} />{zh
+							? '禁用此连接并解除其默认设置'
+							: 'Disable and clear matching defaults'}
+					</label>
+					{#if form.protocol === 'openai-realtime'}
+						<label>
+							{zh ? '转录延迟' : 'Transcript delay'}
+							<select
+								value={speech.delay ?? ''}
+								onchange={(e) =>
+									(speech.delay = (e.currentTarget.value || undefined) as SpeechOptions['delay'])}
+							>
+								<option value="">{zh ? '服务商默认' : 'Provider default'}</option>
+								{#each ['minimal', 'low', 'medium', 'high', 'xhigh'] as level}<option value={level}>
+										{level}
+									</option>{/each}
+							</select>
+						</label>
+					{/if}
+					<details class="ar-wide">
+						<summary>{zh ? '热词与识别选项' : 'Vocabulary & recognition options'}</summary>
+						<div class="ar-ui-fields">
+							<label class="ar-wide">
+								{zh ? '识别提示' : 'Prompt'}<textarea maxlength="8000" bind:value={speech.prompt}></textarea>
+							</label>
+							<label>
+								{zh ? '热词，每行一个' : 'Hotwords, one per line'}<textarea bind:value={words}></textarea>
+							</label>
+							<label>
+								{zh ? '词表 ID · 可选' : 'Vocabulary ID · optional'}<input
+									maxlength="200"
+									bind:value={speech.vocabulary_id}
+								/>
+							</label>
+							<label>
+								{zh ? '工作空间 ID' : 'Workspace ID'}
+								<input
+									required={form.base_url?.includes('{workspace_id}')}
+									maxlength="100"
+									bind:value={speech.workspace_id}
+								/>
+								<small>
+									{zh
+										? '仅当地址含 {workspace_id} 时必填。'
+										: 'Required only if the URL includes {workspace_id}.'}
+								</small>
+							</label>
+							<label>{zh ? '应用 ID' : 'App ID'}<input maxlength="200" bind:value={speech.app_id} /></label>
+							<label>
+								{zh ? '服务资源 ID' : 'Resource ID'}<input maxlength="200" bind:value={speech.resource_id} />
+							</label>
+						</div>
+					</details>
+				{:else}
+					<label>
+						{zh ? '可用输入' : 'Input types'}
+						<select bind:value={input}>
+							<option value="">{zh ? '自动判断' : 'Automatic'}</option><option value="text">
+								{zh ? '仅文字' : 'Text'}
+							</option><option value="image">{zh ? '文字与图片' : 'Text and images'}</option>
+						</select>
+					</label>
+					<label class="ar-switch">
+						<input type="checkbox" bind:checked={form.non_streaming} />{zh
+							? '使用非流式回复'
+							: 'Disable streaming'}
+					</label>
+					<details class="ar-wide">
+						<summary>{zh ? '上下文、输出与压缩' : 'Context, output & compaction'}</summary>
+						<div class="ar-ui-fields">
+							<label>
+								{zh ? '上下文容量' : 'Context window'}<input
+									type="number"
+									min="0"
+									max="9007199254740991"
+									placeholder="0"
+									bind:value={form.context_window}
+								/>
+							</label>
+							<label>
+								{zh ? '输出上限' : 'Max output tokens'}<input
+									type="number"
+									min="0"
+									max="9007199254740991"
+									placeholder="0"
+									bind:value={form.max_output_tokens}
+								/>
+							</label>
+							<label>
+								{zh ? '输出参数' : 'Output parameter'}
+								<select
+									value={form.output_token_field ?? ''}
+									onchange={(e) =>
+										(form.output_token_field = e.currentTarget.value as Entry['output_token_field'])}
+								>
+									<option value="">{zh ? '自动' : 'Automatic'}</option><option>max_tokens</option><option>
+										max_completion_tokens
+									</option>
+								</select>
+							</label>
+							<label>
+								{zh ? '自动压缩阈值' : 'Auto-compact threshold'}<input
+									type="number"
+									min="0"
+									max="9007199254740991"
+									placeholder="0"
+									bind:value={form.auto_compact_tokens}
+								/>
+							</label>
+							<small class="ar-wide">
+								{zh
+									? '单位为 token，0 表示使用默认策略。'
+									: 'Values are in tokens. Zero uses the default policy.'}
+							</small>
+							<label class="ar-switch ar-wide">
+								<input type="checkbox" bind:checked={form.disable_auto_compact} />{zh
+									? '禁用自动压缩'
+									: 'Disable automatic compaction'}
+							</label>
+						</div>
+					</details>
+					<details class="ar-wide">
+						<summary>{zh ? '联网搜索配置' : 'Web search configuration'}</summary>
+						<div class="ar-ui-fields">
+							<label>
+								{zh ? '搜索协议' : 'Search protocol'}
+								<select
+									value={form.web_search_protocol ?? ''}
+									onchange={(e) =>
+										(form.web_search_protocol = e.currentTarget.value as Entry['web_search_protocol'])}
+								>
+									<option value="">{zh ? '关闭' : 'Off'}</option><option>
+										deepseek
+									</option>{#each channel('chat') as p}<option value={p}>{p}</option>{/each}
+								</select>
+							</label>
+							<label>
+								{zh ? '搜索模型' : 'Search model'}<input maxlength="150" bind:value={form.web_search_model} />
+							</label>
+							<label class="ar-wide">
+								{zh ? '搜索地址 · 仅限同源' : 'Search base URL · same origin only'}<input
+									bind:value={form.web_search_base_url}
+								/>
+							</label>
+						</div>
+					</details>
+				{/if}
+			</fieldset>
+			{#if control?.count}
+				<label class="ar-switch ar-warning">
+					<input type="checkbox" required bind:checked={accept} />
+					{zh
+						? `已共享给 ${control.count} 人。除更名和轮换密钥外，修改配置会撤销现有共享。我已了解。`
+						: `Shared with ${control.count}. I understand edits revoke grants except renaming or rotating keys.`}
+				</label>
+			{/if}
+		</div>
+		{#if error}<p class="issue" role="alert">{error}</p>{/if}
+		<footer>
+			<button type="button" class="action" disabled={busy} onclick={onclose}>{zh ? '取消' : 'Cancel'}</button>
+			<button data-connection-save class="action primary" type="submit" disabled={busy}>
+				{busy ? (zh ? '正在保存…' : 'Saving…') : zh ? '保存连接' : 'Save connection'}
+			</button>
+		</footer>
+	</form>
+</dialog>
