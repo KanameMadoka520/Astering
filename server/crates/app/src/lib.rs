@@ -17,6 +17,7 @@ mod filters;
 mod health;
 mod imports;
 mod inbound;
+mod ldap;
 mod legacy;
 mod live;
 mod mutations;
@@ -112,6 +113,11 @@ impl Application {
             .prepare_openid()
             .await
             .map_err(|_| "Required OpenID provider unavailable")?;
+        app.0
+            .auth
+            .prepare_ldap()
+            .await
+            .map_err(|_| "Configured LDAP directory unavailable")?;
         app.0.realtime.start(&app.0.pool).await?;
         match config::setting("JOBS_AUTH_MAINTENANCE", "hourly").as_str() {
             "hourly" => app.0.auth.start_maintenance(false),
@@ -132,8 +138,9 @@ impl Application {
         let registration_enabled = cfg.auth.registration_enabled;
         let totp_enabled = cfg.auth.totp_enabled;
         let timezone = cfg.auth.timezone.clone();
+        let directory = ldap::configure(&mut cfg.auth)?;
         let auth = Identity::new(pool.clone(), cfg.auth);
-        Ok(Self(Arc::new(Shared {
+        let app = Self(Arc::new(Shared {
             readiness: health::Probe::default(),
             features: features::load()?,
             pool,
@@ -153,7 +160,11 @@ impl Application {
             registration_enabled,
             totp_enabled,
             web_root: cfg.web_root,
-        })))
+        }));
+        if let Some(pending) = directory {
+            pending.listen(Arc::downgrade(&app.0))
+        }
+        Ok(app)
     }
     pub fn routes(&self) -> Router {
         let v2 = Router::new()
@@ -279,7 +290,7 @@ async fn info(State(app): State<Application>) -> Json<Value> {
         "max_file_size":app.0.drive.max_file_size(),
         "task_attachments_enabled":app.0.drive.attachments,
         "enabled_background_providers":app.0.drive.background_providers(),
-        "auth":{"ldap":{"enabled":false},"openid_connect":app.0.auth.openid_info(),"local":{"enabled":app.0.local_enabled,"registration_enabled":app.0.local_enabled && app.0.registration_enabled}},
+        "auth":{"ldap":{"enabled":app.0.auth.ldap_enabled()},"openid_connect":app.0.auth.openid_info(),"local":{"enabled":app.0.local_enabled,"registration_enabled":app.0.local_enabled && app.0.registration_enabled}},
         "concurrent_writes":true,"available_migrators":app.0.migrations.available(),"enabled_pro_features":app.0.auth.enabled_features(),"motd":features.motd
     }))
 }

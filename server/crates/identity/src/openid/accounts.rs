@@ -1,7 +1,7 @@
 //! Resolve existing identities under the same row lock as password login.
 //! Failure to satisfy TOTP occurs before profile changes and group grants.
 use super::{claims::Person, *};
-use crate::{local, registration, token};
+use crate::{external, local, token};
 use sqlx::{Postgres, Transaction};
 
 struct Account {
@@ -62,27 +62,16 @@ impl Provider {
             // A configured IdP can provision a non-local account when local
             // self-registration is disabled. Neither password nor role comes
             // from claims. The normal project and views bootstrap still runs.
-            let mut username = person.preferred_username.replace(' ', "-");
-            if registration::validate_name(&username).is_err()
-                || sqlx::query_scalar::<_, bool>(
-                    "SELECT exists(SELECT FROM users WHERE username=$1 OR email=$1)",
-                )
-                .bind(&username)
-                .fetch_one(&mut *db)
-                .await?
-            {
-                username = format!("oidc-{}", token::random::<12>()?);
+            let id = external::Profile {
+                issuer,
+                subject: &person.sub,
+                username: &person.preferred_username,
+                name: &person.name,
+                email: &person.email,
+                prefix: "oidc",
             }
-            let now = Utc::now().naive_utc();
-            let id=sqlx::query_scalar("INSERT INTO users (username,email,name,password,issuer,subject,status,is_admin,
-             pending_email,avatar_provider,avatar_file_id,email_reminders_enabled,discoverable_by_name,
-             discoverable_by_email,overdue_tasks_reminders_enabled,overdue_tasks_reminders_time,
-             bot_owner_id,week_start,language,timezone,export_file_id,created,updated)
-             VALUES ($1,$2,$3,'',$4,$5,0,false,'','initials',0,false,false,false,true,'9:00',
-              0,0,'',$6,0,$7,$7) RETURNING id")
-                .bind(&username).bind(&person.email).bind(&person.name).bind(issuer).bind(&person.sub)
-                .bind(&api.config.timezone).bind(now).fetch_one(&mut *db).await?;
-            registration::provision(db, id, &username, now).await?;
+            .create(api, db)
+            .await?;
             (id, true)
         };
         let user = api.lock_user(db, id).await?;
@@ -148,49 +137,10 @@ impl Provider {
                 return Err(REJECTED);
             }
         }
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 34719))")
-            .bind(issuer)
-            .execute(&mut **tx)
-            .await?;
-        let rows:Vec<(i64,String)>=sqlx::query_as("SELECT id,external_id FROM teams WHERE issuer=$1 AND external_id<>'' AND
-           (external_id=ANY($2) OR id IN(SELECT team_id FROM team_members WHERE user_id=$3)) ORDER BY id FOR UPDATE")
-            .bind(issuer).bind(groups.keys().collect::<Vec<_>>()).bind(uid).fetch_all(&mut **tx).await?;
-        let mut current = BTreeMap::new();
-        let mut removed = Vec::new();
-        for (id, external_id) in rows {
-            if !groups.contains_key(&external_id) {
-                removed.push(id);
-            }
-            if current.insert(external_id, id).is_some() {
-                return Err(REJECTED);
-            }
-        }
-        let mut ids = Vec::new();
-        for (external_id, (name, description)) in groups {
-            let id = if let Some(id) = current.get(&external_id) {
-                sqlx::query("UPDATE teams SET name=$2,description=$3,updated=clock_timestamp() WHERE id=$1 AND (name IS DISTINCT FROM $2 OR description IS DISTINCT FROM $3)")
-                   .bind(id).bind(name).bind(description).execute(&mut **tx).await?;
-                *id
-            } else {
-                sqlx::query_scalar("INSERT INTO teams(name,description,external_id,issuer,is_public,created_by_id,created,updated)
-                   VALUES($1,$2,$3,$4,false,$5,now(),now()) RETURNING id")
-                    .bind(name).bind(description).bind(external_id).bind(issuer).bind(uid).fetch_one(&mut **tx).await?
-            };
-            ids.push(id)
-        }
-        if !ids.is_empty() {
-            sqlx::query("INSERT INTO team_members(team_id,user_id,admin,created)
-               SELECT id,$1,false,now() FROM unnest($2::bigint[]) AS team(id)
-               WHERE NOT EXISTS(SELECT FROM team_members m WHERE m.team_id=team.id AND m.user_id=$1)")
-                .bind(uid).bind(ids).execute(&mut **tx).await?;
-        }
+        external::lock(tx, issuer).await?;
+        let removed = external::sync(tx, issuer, uid, groups, REJECTED).await?;
         if !removed.is_empty() {
-            sqlx::query("DELETE FROM team_members WHERE user_id=$1 AND team_id=ANY($2)")
-                .bind(uid)
-                .bind(&removed)
-                .execute(&mut **tx)
-                .await?;
-            all.host.cleanup(tx, uid, &removed).await?;
+            all.host.cleanup(tx, uid, &removed).await?
         }
         Ok(())
     }

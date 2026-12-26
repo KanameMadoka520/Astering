@@ -23,6 +23,8 @@ mod recovery;
 mod registration;
 pub use recovery::{AccountMail, Notice};
 mod error;
+mod external;
+pub mod ldap;
 mod link;
 mod local;
 pub use link::Link;
@@ -62,6 +64,7 @@ pub struct IdentityConfig {
     verified_features: Option<Arc<licensing::Service>>,
     calendar: caldav::Cache,
     openid: Option<Arc<openid::Providers>>,
+    ldap: Option<Arc<ldap::Directory>>,
     pub caldav_enabled: bool,
     signing: EncodingKey,
     verification: DecodingKey,
@@ -101,6 +104,7 @@ impl IdentityConfig {
             verified_features: None,
             calendar: caldav::Cache::new()?,
             openid: None,
+            ldap: None,
             caldav_enabled: true,
             signing: EncodingKey::from_secret(secret).map_err(|_| AuthError::CONFIG)?,
             verification: DecodingKey::from_secret(secret).map_err(|_| AuthError::CONFIG)?,
@@ -303,9 +307,11 @@ impl Identity {
         if self.config.link_sharing_enabled {
             public = public.route("/shares/{share}/auth", post(link::exchange));
         }
+        if self.config.local_enabled || self.ldap_enabled() {
+            public = public.route("/login", post(local::login));
+        }
         if self.config.local_enabled {
             public = public
-                .route("/login", post(local::login))
                 .route("/register", post(registration::register))
                 .route("/user/confirm", post(recovery::confirm))
                 .route("/user/password/token", post(recovery::request))

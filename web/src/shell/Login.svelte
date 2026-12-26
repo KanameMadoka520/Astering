@@ -52,6 +52,7 @@
 		providerError = $state('')
 	let providers = $derived(auth?.openid_connect?.enabled ? (auth.openid_connect.providers ?? []) : [])
 	let local = $derived(auth?.local?.enabled !== false)
+	let directory = $derived(auth?.ldap?.enabled === true)
 	let access = $derived(
 		entry && ['register', 'confirm', 'reset', 'invalid', 'recover'].includes(entry.kind) ? entry : undefined,
 	)
@@ -193,7 +194,16 @@
 	</section>
 	<section class="door">
 		{#if access}
-			{#if access.kind === 'register' && !access.invitation && unavailable}
+			{#if !local && access.kind !== 'invalid'}
+				<div role="alert" class="issue">
+					{zh
+						? '此站点已关闭本地账号服务，请使用组织提供的登录方式。'
+						: 'Local accounts are disabled. Use the sign-in method provided by your organization.'}
+					<button type="button" class="action" onclick={() => choose()}>
+						{zh ? '返回登录' : 'Back to sign in'}
+					</button>
+				</div>
+			{:else if access.kind === 'register' && !access.invitation && unavailable}
 				<div role="alert" class="issue">
 					{zh ? '无法读取注册设置。' : 'Could not load registration options.'}<button
 						type="button"
@@ -292,9 +302,15 @@
 						</button>
 					</div>
 				{/each}
-				{#if local}
+				{#if local || directory}
 					<label>
-						{zh ? '用户名或邮箱' : 'Username or email'}
+						{directory && !local
+							? zh
+								? '组织账号'
+								: 'Directory username'
+							: zh
+								? '用户名或邮箱'
+								: 'Username or email'}
 						<input
 							autocomplete="username"
 							required
@@ -338,19 +354,26 @@
 						{busy ? (zh ? '正在验证…' : 'Verifying…') : zh ? '登录' : 'Sign in'}
 						<ArrowRight size={20} />
 					</button>
-					<div class="more">
-						<button class="action" type="button" disabled={busy} onclick={() => choose({ kind: 'recover' })}>
-							{zh ? '忘记密码？' : 'Forgot password?'}
-						</button>
-						{#if auth?.local?.registration_enabled}<button
+					{#if local}
+						<div class="more">
+							<button
 								class="action"
 								type="button"
 								disabled={busy}
-								onclick={() => choose({ kind: 'register' })}
+								onclick={() => choose({ kind: 'recover' })}
 							>
-								{zh ? '创建账号' : 'Create account'}
-							</button>{/if}
-					</div>
+								{zh ? '忘记密码？' : 'Forgot password?'}
+							</button>
+							{#if auth?.local?.registration_enabled}<button
+									class="action"
+									type="button"
+									disabled={busy}
+									onclick={() => choose({ kind: 'register' })}
+								>
+									{zh ? '创建账号' : 'Create account'}
+								</button>{/if}
+						</div>
+					{/if}
 				{:else if !providers.length}<p class="issue">
 						{zh
 							? '当前没有可用的登录方式，请联系管理员。'

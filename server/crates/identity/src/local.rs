@@ -134,6 +134,16 @@ pub(super) async fn login(
     if username.is_empty() || password.is_empty() {
         return Err(AuthError::REQUIRED);
     }
+    if let Some(directory) = api.config.ldap.as_ref() {
+        if let Some(person) = directory.authenticate(&username, &password).await? {
+            return directory
+                .sign_in(&api, person, totp_passcode, long_token, peer, &headers)
+                .await;
+        }
+        if !api.config.local_enabled {
+            return Err(AuthError::PASSWORD);
+        }
+    }
     let candidates: Vec<LocalUser> = sqlx::query_as(
         "SELECT id, username, is_admin, status, bot_owner_id, issuer, password, email
          FROM users WHERE username=$1 OR email=$1 LIMIT 2",

@@ -95,19 +95,22 @@ impl Host for Network {
         user: i64,
         teams: &'a [i64],
     ) -> Task<'a, ()> {
-        Box::pin(async move {
-            let roots: Vec<i64> = sqlx::query_scalar(
-                "SELECT DISTINCT project_id FROM team_projects WHERE team_id=ANY($1)",
-            )
-            .bind(teams)
-            .fetch_all(&mut *db)
-            .await?;
-            crate::collaboration::lock_scope(db, &roots)
-                .await
-                .map_err(|_| AuthError::INTERNAL)?;
-            crate::collaboration::cleanup(db, &[user], &roots)
-                .await
-                .map_err(|_| AuthError::INTERNAL)
-        })
+        cleanup(db, user, teams)
     }
+}
+pub(super) fn cleanup<'a>(db: &'a mut PgConnection, user: i64, teams: &'a [i64]) -> Task<'a, ()> {
+    Box::pin(async move {
+        let roots: Vec<i64> = sqlx::query_scalar(
+            "SELECT DISTINCT project_id FROM team_projects WHERE team_id=ANY($1)",
+        )
+        .bind(teams)
+        .fetch_all(&mut *db)
+        .await?;
+        crate::collaboration::lock_scope(db, &roots)
+            .await
+            .map_err(|_| AuthError::INTERNAL)?;
+        crate::collaboration::cleanup(db, &[user], &roots)
+            .await
+            .map_err(|_| AuthError::INTERNAL)
+    })
 }

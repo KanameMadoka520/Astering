@@ -1,0 +1,78 @@
+//! Directory image import is asynchronous and intentionally limited to the
+//! account which just completed the entire sign-in, including a second factor.
+use super::*;
+use tokio::io::AsyncReadExt;
+
+impl Application {
+    pub(crate) async fn directory_avatar(&self, uid: i64, subject: &str, raw: &[u8]) -> Result<()> {
+        let store = &self.0.drive;
+        if raw.is_empty() || raw.len() > store.limit {
+            return Err(LARGE);
+        }
+        let _slot = store.upload_slots.try_acquire().map_err(|_| BUSY)?;
+        let current=sqlx::query_as::<_,(String,i64)>(
+            "SELECT coalesce(avatar_provider,''),coalesce(avatar_file_id,0)
+             FROM users WHERE id=$1 AND issuer='ldap' AND subject=$2 AND status=0 AND coalesce(bot_owner_id,0)=0")
+            .bind(uid).bind(subject).fetch_optional(&self.0.pool).await?;
+        let Some((provider, original)) = current else {
+            return Ok(());
+        };
+        let id: i64 = sqlx::query_scalar("SELECT nextval(pg_get_serial_sequence('files','id'))")
+            .fetch_one(&self.0.pool)
+            .await?;
+        let mut pending = blob::Pending::create(store, id).await?;
+        pending.write(raw).await?;
+        pending.sync().await?;
+        let mut file = File {
+            id,
+            name: "avatar.png".into(),
+            size: raw.len() as i64,
+            mime: blob::mime(raw).into(),
+            created: Some(Utc::now().naive_utc()),
+        };
+        let (encoded, _) = images::prepare(store, &file, false, images::Use::Avatar).await?;
+        let png = encoded.ok_or(STORAGE)?;
+        if png.len() > store.limit {
+            return Err(LARGE);
+        }
+        if provider == "ldap"
+            && original > 0
+            && self.same_directory_avatar(uid, original, &png).await?
+        {
+            return Ok(());
+        }
+        pending.replace(&png).await?;
+        file.size = png.len() as i64;
+        file.mime = "image/png".to_owned();
+        let mut tx = self.0.pool.begin().await?;
+        let changed=sqlx::query("UPDATE users SET avatar_provider='ldap',avatar_file_id=$3,updated=timezone('UTC',now())
+                WHERE id=$1 AND issuer='ldap' AND subject=$2 AND status=0 AND coalesce(bot_owner_id,0)=0
+                AND coalesce(avatar_file_id,0)=$4 AND coalesce(avatar_provider,'')=$5")
+                .bind(uid).bind(subject).bind(id).bind(original).bind(provider).execute(&mut *tx).await?;
+        if changed.rows_affected() == 1 {
+            upload::store_metadata(&mut tx, uid, &file).await?;
+            pending.commit();
+            tx.commit().await?;
+        }
+        Ok(())
+    }
+
+    async fn same_directory_avatar(&self, uid: i64, id: i64, png: &[u8]) -> Result<bool> {
+        let file=sqlx::query_as::<_,File>("SELECT f.id,f.name,f.mime,f.size,f.created
+            FROM files f JOIN drive_files d ON d.file_id=f.id
+            WHERE f.id=$1 AND d.owner_id=$2 AND f.size=$3 AND f.mime='image/png'
+            AND NOT coalesce(d.purging,false) AND NOT coalesce(d.trashed_at>TIMESTAMP '1971-01-01',false)")
+            .bind(id).bind(uid).bind(png.len() as i64).fetch_optional(&self.0.pool).await?;
+        let Some(file) = file else { return Ok(false) };
+        let Ok(opened) = blob::open(&self.0.drive, &file).await else {
+            return Ok(false);
+        };
+        let mut previous = Vec::with_capacity(png.len());
+        tokio::fs::File::from_std(opened.file)
+            .take(png.len() as u64 + 1)
+            .read_to_end(&mut previous)
+            .await
+            .map_err(|_| STORAGE)?;
+        Ok(previous == png)
+    }
+}
