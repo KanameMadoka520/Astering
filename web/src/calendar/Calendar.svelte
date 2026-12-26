@@ -1,0 +1,546 @@
+<script lang="ts">
+	import { onMount, tick } from 'svelte'
+	import { createQuery } from '@tanstack/svelte-query'
+	import {
+		ChevronLeft,
+		ChevronRight,
+		ChevronDown,
+		ChevronUp,
+		Plus,
+		SlidersHorizontal,
+		Settings2,
+		CalendarRange,
+		ListChecks,
+	} from '@lucide/svelte'
+	import { zoneFor, localDate } from '../history/dates'
+	import {
+		addCalendarDays,
+		addCalendarMonths,
+		calendarSegments,
+		clampCalendarDate,
+		type CalendarView,
+		type CalendarSegment,
+	} from './calendar'
+	import {
+		labels,
+		views,
+		options,
+		link,
+		period,
+		fullDay,
+		type Context,
+		type Display,
+		type Patch,
+		type Slot,
+	} from './model'
+	import { windowQuery } from './service'
+	import Agenda from './Agenda.svelte'
+	import Dates from './Dates.svelte'
+	import Timeline from './Timeline.svelte'
+	import Create from './Create.svelte'
+	import Modal from '../drive/Modal.svelte'
+	import Inspect from './Inspect.svelte'
+	import Issue from '../shell/Issue.svelte'
+	import './navigation.css'
+	let { session, nav, lang, projects }: Context = $props()
+	const initial = matchMedia('(max-width:768px)').matches ? 'agenda' : 'week'
+	let mobile = $state(initial === 'agenda')
+	let zh = $derived(lang === 'zh-CN')
+	let zone = $derived(zoneFor(session.user.settings?.timezone))
+	let week = $derived(session.user.settings?.week_start ?? 0)
+	let now = $state(Date.now())
+	let today = $derived(localDate(zone, now))
+	let opts = $derived(options(nav.url.searchParams, today, initial, week, lang))
+	let timed = $derived(opts.view === 'week' || opts.view === 'day')
+	let month = $derived(opts.view === 'month')
+	let width = $state(0)
+	let minimal = $derived(mobile || (width && width <= 748))
+	let showOptions = $state(false),
+		advanced = $state(false),
+		expanded = $state(false)
+
+	let day = $state('')
+	let selectedGroup = $state.raw<Set<string>>()
+	function showDay(date: string, group?: CalendarSegment[]) {
+		day = date
+		selectedGroup = group ? new Set(group.map((g) => g.id)) : undefined
+	}
+	let draft = $state.raw<Slot>()
+	let content = $state<HTMLElement>()
+	let known = $derived(projects.filter((p) => p.id && p.id > 0 && !p.is_archived))
+	let unknown = $derived(opts.project && !known.some((p) => p.id === opts.project))
+	const request = createQuery(() => ({ ...windowQuery(session, opts, zone), enabled: !unknown }))
+	let records = $derived((request.data?.items ?? []).filter((t) => !opts.important || (t.priority ?? 0) >= 3))
+	let segments = $derived(calendarSegments(records, request.data?.days ?? []))
+	let count = $derived(
+		new Set([...segments.values()].flatMap((events) => events.map((event) => event.taskId))).size,
+	)
+	let extra = $derived(Number(!!opts.project) + Number(!opts.hideDone) + Number(opts.important))
+	let display = $derived<Display>({
+		lang,
+		zone,
+		today,
+		selected: opts.selected,
+		lunar: opts.lunar,
+		compact: opts.compact,
+		segments,
+		choose,
+		inspect: (id) => {
+			day = ''
+			nav.select(id)
+		},
+		create: (slot) => {
+			day = ''
+			draft = { ...slot }
+		},
+	})
+	let groupDisplay = $derived(
+		selectedGroup && day
+			? {
+					...display,
+					segments: new Map([
+						[day, (segments.get(day) ?? []).filter((event) => selectedGroup!.has(event.id))],
+					]),
+				}
+			: display,
+	)
+	let current = $derived(period(opts, lang))
+	onMount(() => {
+		const media = matchMedia('(max-width:768px)')
+		const resize = () => (mobile = media.matches)
+		media.addEventListener('change', resize)
+		const timer = setInterval(() => (now = Date.now()), 30000)
+		return () => {
+			media.removeEventListener('change', resize)
+			clearInterval(timer)
+		}
+	})
+	function patch(change: Patch) {
+		nav.go(link(nav.url, change, opts), true)
+	}
+	function view(value: CalendarView) {
+		patch({ date: opts.selected, view: value, selected: null })
+		expanded = false
+		advanced = false
+	}
+	function jump(date: string) {
+		const next = clampCalendarDate(date)
+		if (next) patch({ date: next, selected: null })
+	}
+	function shift(direction: number) {
+		jump(
+			month
+				? addCalendarMonths(opts.date, direction)
+				: addCalendarDays(opts.range.from, direction * opts.range.dates.length),
+		)
+	}
+	async function choose(date: string) {
+		const next = clampCalendarDate(date)
+		if (!next) return
+		if (opts.range.dates.includes(next) && (!month || next.slice(0, 7) === opts.date.slice(0, 7)))
+			patch({ selected: next })
+		else jump(next)
+		if (opts.view === 'agenda') {
+			await tick()
+			content
+				?.querySelector<HTMLElement>('[data-agenda-date="' + next + '"]')
+				?.scrollIntoView({ block: 'nearest' })
+		}
+	}
+	const visible = (d: string) => d && clampCalendarDate(d)
+	function applyZoom(value: number) {
+		if (Number.isFinite(value)) patch({ zoom: Math.min(250, Math.max(25, value)) })
+	}
+	function keyboard(e: KeyboardEvent) {
+		if (
+			e.ctrlKey ||
+			e.altKey ||
+			e.metaKey ||
+			e.shiftKey ||
+			e.defaultPrevented ||
+			nav.current.task ||
+			draft ||
+			day ||
+			showOptions
+		)
+			return
+		if ((e.target as HTMLElement)?.closest('input,textarea,select,dialog,[contenteditable]')) return
+		const actions: Record<string, () => void> = {
+			t: () => jump(today),
+			m: () => view('month'),
+			w: () => view('week'),
+			d: () => view('day'),
+			a: () => view('agenda'),
+			n: () => display.create({ date: opts.selected }),
+			'[': () => shift(-1),
+			']': () => shift(1),
+		}
+		if (Object.hasOwn(actions, e.key)) {
+			e.preventDefault()
+			actions[e.key]()
+		}
+	}
+</script>
+
+<svelte:window onkeydown={keyboard} />
+{#snippet newEvent()}
+	<button class="action new" onclick={() => display.create({ date: opts.selected })}>
+		<Plus size={17} />{zh ? '新建安排' : 'Schedule'}
+	</button>
+{/snippet}
+{#snippet filters()}
+	<select
+		disabled={!!draft}
+		aria-label={zh ? '按项目筛选' : 'Filter project'}
+		value={opts.project ?? 0}
+		onchange={(e) => patch({ project: Number(e.currentTarget.value) || null })}
+	>
+		<option value="0">{zh ? '全部可访问项目' : 'All projects'}</option>
+		{#if unknown}<option value={opts.project}>{zh ? '项目不可用' : 'Unavailable project'}</option>{/if}
+		{#each known as p}<option value={p.id}>{p.title}</option>{/each}
+	</select>
+	<label>
+		<input
+			type="checkbox"
+			checked={opts.hideDone}
+			onchange={(e) => patch({ done: e.currentTarget.checked ? null : 'all' })}
+		/>{zh ? '隐藏已完成' : 'Hide done'}
+	</label>
+	<label>
+		<input
+			type="checkbox"
+			checked={opts.important}
+			onchange={(e) => patch({ important: e.currentTarget.checked ? 1 : null })}
+		/>{zh ? '高优先级' : 'High priority'}
+	</label>
+{/snippet}
+<section class="calendar-screen" aria-label={zh ? '日历' : 'Calendar'} bind:clientWidth={width}>
+	<header class="cal-controls">
+		<div class="top">
+			<div class="period">
+				<h1>{current}</h1>
+				<p>{zone} · {request.data ? count + ' ' + (zh ? '个任务' : 'tasks') : zh ? '日历' : 'Calendar'}</p>
+			</div>
+			{#if minimal}
+				<select
+					aria-label={zh ? '视图' : 'View'}
+					value={opts.view}
+					onchange={(e) => view(e.currentTarget.value as CalendarView)}
+				>
+					{#each views as v}<option value={v}>{labels[v][zh ? 0 : 1]}</option>{/each}
+				</select>
+			{:else}
+				<div class="switches">
+					{#each views as v}
+						<button class="action" aria-pressed={opts.view === v} onclick={() => view(v)}>
+							{labels[v][zh ? 0 : 1]}
+						</button>
+					{/each}
+				</div>
+				<button class="action" onclick={() => nav.go('/tasks/by/upcoming')}>
+					<ListChecks size={17} />{zh ? '近期' : 'Upcoming'}
+				</button>
+				{@render newEvent()}
+			{/if}
+		</div>
+		<div class="second">
+			<div class="steps">
+				<button class="icon-key" aria-label={zh ? '上一段' : 'Previous period'} onclick={() => shift(-1)}>
+					<ChevronLeft size={17} />
+				</button>
+				{#if !minimal}<button class="action" onclick={() => jump(today)}>{zh ? '今天' : 'Today'}</button>{/if}
+				<button class="icon-key" aria-label={zh ? '下一段' : 'Next period'} onclick={() => shift(1)}>
+					<ChevronRight size={17} />
+				</button>
+				<input
+					type="date"
+					min="1971-01-01"
+					max="9997-12-31"
+					aria-label={zh ? '跳转日期' : 'Go to date'}
+					value={opts.selected}
+					onchange={(e) => jump(e.currentTarget.value)}
+				/>
+			</div>
+			{#if minimal}
+				<button
+					class="icon-key filter"
+					aria-label={zh ? '筛选' : 'Filters'}
+					aria-expanded={advanced}
+					onclick={() => (advanced = !advanced)}
+				>
+					<SlidersHorizontal size={17} />{#if extra}<b>{extra}</b>{/if}
+				</button>
+			{:else}
+				<div class="filters">{@render filters()}</div>
+				{#if timed}<div class="zoom">
+						<button
+							class="icon-key"
+							aria-label={zh ? '缩小' : 'Zoom out'}
+							disabled={opts.zoom <= 25}
+							onclick={() => applyZoom(opts.zoom - 25)}
+						>
+							−
+						</button><span class="digits">{Math.round(opts.zoom)}%</span><button
+							class="icon-key"
+							aria-label={zh ? '放大' : 'Zoom in'}
+							disabled={opts.zoom >= 250}
+							onclick={() => applyZoom(opts.zoom + 25)}
+						>
+							+
+						</button>
+					</div>{/if}
+			{/if}
+			<button
+				class="icon-key"
+				aria-label={zh ? '显示设置' : 'Display settings'}
+				title={zh ? '显示设置' : 'Display settings'}
+				onclick={() => (showOptions = true)}
+			>
+				<Settings2 size={18} />
+			</button>
+		</div>
+		{#if advanced && minimal}<div class="filters collapsible">{@render filters()}</div>{/if}
+		{#if request.isFetching}<div
+				class="saving"
+				role="status"
+				aria-label={zh ? '正在加载日历' : 'Loading calendar'}
+			></div>{/if}
+	</header>
+	<div class={['calendar-content', { timed, month, agenda: opts.view === 'agenda' }]} bind:this={content}>
+		{#if unknown}
+			<div class="stage">
+				<p>{zh ? '该项目不可访问或已归档。' : 'Project unavailable or archived.'}</p>
+				<button class="action solid" onclick={() => patch({ project: null })}>
+					{zh ? '清除筛选' : 'Clear filter'}
+				</button>
+			</div>
+		{:else if request.isError}
+			<Issue error={request.error} {lang} retry={() => request.refetch()} />
+		{:else if !request.data}
+			<div class="stage">
+				<div class="tape"></div>
+				<p role="status">{zh ? '正在读取日程…' : 'Loading schedule…'}</p>
+			</div>
+		{:else if timed}
+			<Timeline {display} days={request.data.days} zoom={opts.zoom} {now} at={opts.at} show={showDay} />
+			<div class="caption">
+				<button class="action" onclick={() => showDay(opts.selected)}>
+					<CalendarRange size={15} />{zh ? '当天安排' : 'Day agenda'} · {opts.selected}
+				</button>
+				{#if !minimal}<span>
+						{zh
+							? '点击空白处新建，拖动选择时段。短安排适当放大，标注保留真实时间。'
+							: 'Click a free slot or drag a range. Short events keep their exact time labels.'}
+					</span>{/if}
+			</div>
+		{:else if month}
+			<div class="overview">
+				<div class="chart">
+					<Dates {display} {week} month={opts.date} fold={opts.fold} compact={opts.compact} />
+					<button
+						class="action unfold"
+						aria-expanded={!opts.fold}
+						onclick={() => patch({ fold: opts.fold ? null : 'week' })}
+					>
+						{#if opts.fold}<ChevronDown size={16} />{zh ? '展开整月' : 'Show month'}{:else}<ChevronUp
+								size={16}
+							/>{zh ? '折为一周' : 'Show week'}{/if}
+					</button>
+				</div>
+				<aside><Agenda {display} dates={[opts.selected]} single /></aside>
+			</div>
+		{:else}
+			<div class="date-strip">
+				<Dates {display} {week} month={opts.selected} fold={!expanded} mini />
+				<button class="action unfold" aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
+					{#if expanded}<ChevronUp size={16} />{zh ? '折为一周' : 'Show week'}{:else}<ChevronDown
+							size={16}
+						/>{zh ? '展开选日' : 'Pick date'}{/if}
+				</button>
+			</div>
+			<Agenda {display} dates={opts.range.dates} />
+		{/if}
+	</div>
+	{#if minimal}<footer class="mobile">
+			<button class="action" onclick={() => jump(today)}>{zh ? '今天' : 'Today'}</button>
+			<button
+				class="icon-key"
+				aria-label={zh ? '近期' : 'Upcoming'}
+				onclick={() => nav.go('/tasks/by/upcoming')}
+			>
+				<ListChecks size={17} />
+			</button>
+			{@render newEvent()}
+		</footer>{/if}
+</section>
+{#if showOptions}
+	<Modal
+		{lang}
+		title={zh ? '显示设置' : 'Display settings'}
+		kicker="CAL / DISPLAY"
+		close={() => (showOptions = false)}
+	>
+		<div class="options">
+			<label class="check">
+				<input
+					type="checkbox"
+					checked={opts.lunar}
+					onchange={(e) => patch({ lunar: e.currentTarget.checked ? 1 : 0 })}
+				/>{zh ? '显示农历日期' : 'Show lunar dates'}
+			</label>
+			<label class="check">
+				<input
+					type="checkbox"
+					checked={opts.compact}
+					onchange={(e) => patch({ density: e.currentTarget.checked ? 'compact' : null })}
+				/>{zh ? '紧凑排版' : 'Compact layout'}
+			</label>
+			{#if opts.view === 'week'}
+				<label class="field">
+					{zh ? '时间轴天数' : 'Timeline days'}<select
+						value={opts.days}
+						onchange={(e) => patch({ days: e.currentTarget.value, date: opts.selected, selected: null })}
+					>
+						{#each [3, 7, 14] as d}<option value={d}>{d} {zh ? '天' : 'days'}</option>{/each}
+					</select>
+				</label>
+			{/if}
+			{#if timed}
+				<label class="field">
+					{zh ? '时间轴缩放' : 'Time scale'} · {opts.zoom}%<input
+						type="range"
+						min="25"
+						max="250"
+						step="5"
+						value={opts.zoom}
+						oninput={(e) => applyZoom(Number(e.currentTarget.value))}
+					/>
+				</label>
+				<button class="action frame" onclick={() => applyZoom(100)}>
+					{zh ? '恢复 100%' : 'Reset to 100%'}
+				</button>
+			{/if}
+			<p class="hint">
+				{zh
+					? '时间和筛选条件保存在当前链接中。按 T 回到今天，M、W、D、A 切换视图，N 新建。'
+					: 'This link retains dates and filters. T jumps to today, M/W/D/A switch views, N schedules an event.'}
+			</p>
+		</div>
+		{#snippet footer()}<button class="action solid" onclick={() => (showOptions = false)}>
+				{zh ? '完成' : 'Done'}
+			</button>{/snippet}
+	</Modal>
+{/if}
+{#if visible(day)}
+	<Modal {lang} title={fullDay(day, lang)} kicker={'CAL / ' + zone} close={() => (day = '')}>
+		<Agenda display={groupDisplay} dates={[day]} single />
+		{#snippet footer()}
+			{#if selectedGroup}<button class="action frame" onclick={() => showDay(day)}>
+					{zh ? '查看当天全部安排' : 'Show full day'}
+				</button>{/if}
+		{/snippet}
+	</Modal>
+{/if}
+{#if draft}
+	<Create
+		{session}
+		{lang}
+		{projects}
+		{nav}
+		{zone}
+		project={opts.project}
+		slot={draft}
+		onclose={() => (draft = undefined)}
+	/>
+{/if}
+{#if nav.current.task}<Inspect {session} {lang} {projects} {nav} />{/if}
+
+<style>
+	.calendar-content.month,
+	.calendar-content.agenda {
+		padding: clamp(8px, 1.3cqw, 20px);
+	}
+	.calendar-content.agenda {
+		display: block;
+	}
+	.caption {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		font-size: 0.76rem;
+		color: var(--muted);
+	}
+	.caption button {
+		font-size: 0.77rem;
+		min-height: 32px;
+	}
+	.overview {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) clamp(18rem, 26cqw, 26rem);
+		gap: 14px;
+		min-height: 0;
+	}
+	.overview .chart {
+		min-width: 0;
+	}
+	aside {
+		min-width: 0;
+		overscroll-behavior: contain;
+	}
+	.unfold {
+		width: 100%;
+		font-size: 0.8rem;
+		color: var(--muted);
+		gap: 4px;
+	}
+	.mobile {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 54px;
+		padding: 4px 10px max(4px, env(safe-area-inset-bottom));
+		border-top: 1px solid var(--line);
+		background: var(--surface);
+	}
+	.mobile button {
+		min-height: 44px;
+	}
+	.mobile .new {
+		min-width: 7rem;
+	}
+	.filter {
+		position: relative;
+	}
+	.filter b {
+		position: absolute;
+		top: 3px;
+		right: 3px;
+		background: var(--accent);
+		color: var(--hot);
+		font-size: 0.7rem;
+		line-height: 1rem;
+		min-width: 1rem;
+	}
+	.options {
+		display: grid;
+		gap: 12px;
+	}
+	.options input[type='range'] {
+		padding: 0;
+	}
+	@container (max-width:940px) {
+		.overview {
+			grid-template-columns: minmax(0, 1fr);
+			gap: 6px;
+		}
+	}
+	@container (min-width:941px) {
+		.overview aside {
+			position: sticky;
+			align-self: start;
+			top: 0;
+			max-height: calc(100dvh - 190px);
+			overflow: auto;
+		}
+	}
+</style>

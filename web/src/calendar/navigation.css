@@ -1,0 +1,197 @@
+.calendar-screen {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+	container-type: inline-size;
+	isolation: isolate;
+	accent-color: var(--blue);
+}
+.calendar-screen :where(input:not([type='checkbox']), select) {
+	border: 1px solid var(--line);
+	background: var(--surface);
+	font-size: 0.84rem;
+	min-height: 36px;
+	padding: 5px 8px;
+	max-width: 100%;
+}
+.calendar-screen [type='checkbox'] {
+	width: 16px;
+	height: 16px;
+	margin: 0;
+}
+.calendar-screen .new {
+	background: var(--accent);
+	color: var(--hot);
+	font-weight: 750;
+}
+.calendar-screen .new:hover {
+	background: #ffdf00;
+}
+.calendar-content {
+	flex: 1;
+	min-height: 0;
+	min-width: 0;
+	overflow: auto;
+	overscroll-behavior: contain;
+}
+.calendar-content.timed {
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+	padding: 0 clamp(6px, 1.1cqw, 18px);
+}
+.cal-controls {
+	display: grid;
+	gap: 7px;
+	position: relative;
+	padding: 12px clamp(10px, 1.35cqw, 22px);
+	background: var(--surface);
+	border-bottom: 1px solid var(--line);
+}
+.cal-controls :is(.top, .second, .steps, .switches, .filters, .zoom) {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+.cal-controls :is(.top, .second, .filters) {
+	flex-wrap: wrap;
+}
+.cal-controls .period {
+	margin-right: auto;
+	display: flex;
+	align-items: baseline;
+	gap: 6px 12px;
+	flex-wrap: wrap;
+	min-width: 0;
+}
+.cal-controls .period h1 {
+	font: 750 clamp(1.13rem, 2cqw, 1.55rem)/1.25 var(--display);
+	margin: 0;
+	letter-spacing: -0.02em;
+}
+.cal-controls .period p {
+	font-size: 0.75rem;
+	color: var(--muted);
+	margin: 0;
+}
+.cal-controls .switches,
+.cal-controls .steps,
+.cal-controls .zoom {
+	gap: 0;
+	flex-shrink: 0;
+}
+.cal-controls .switches {
+	background: var(--paper);
+	border: 1px solid var(--line);
+}
+.cal-controls .action[aria-pressed='true'] {
+	background: var(--ink);
+	color: var(--surface);
+}
+.cal-controls .steps input {
+	margin-inline: 4px;
+	max-width: 10rem;
+}
+.cal-controls .filters {
+	gap: 4px 12px;
+	margin-right: auto;
+}
+.cal-controls .filters label {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	min-height: 36px;
+	font-size: 0.82rem;
+}
+.cal-controls .filters select {
+	max-width: clamp(10rem, 21cqw, 24rem);
+}
+.cal-controls .saving {
+	position: absolute;
+	bottom: 0;
+	left: 0;
+	height: 2px;
+	width: 100%;
+	background: repeating-linear-gradient(110deg, var(--blue) 0 12px, transparent 12px 16px);
+}
+@container (max-width:1060px) {
+	.cal-controls :is(.top, .second) {
+		gap: 4px;
+	}
+	.cal-controls .action {
+		padding: 6px 9px;
+	}
+	.cal-controls .filters {
+		gap: 4px 8px;
+	}
+	.cal-controls .filters select {
+		max-width: 10rem;
+	}
+	.cal-controls .zoom {
+		display: none;
+	}
+}
+@container (max-width:768px) {
+	.cal-controls {
+		padding: 8px 10px;
+		gap: 4px;
+	}
+	.cal-controls .top,
+	.cal-controls .second {
+		flex-wrap: nowrap;
+	}
+	.cal-controls .period {
+		display: grid;
+		gap: 2px;
+	}
+	.cal-controls .period h1 {
+		font-size: 1.04rem;
+	}
+	.cal-controls .period p {
+		font-size: 0.72rem;
+	}
+	.cal-controls .top select {
+		width: 6.25rem;
+	}
+	.cal-controls .steps {
+		min-width: 0;
+		flex: 1;
+	}
+	.cal-controls .steps input {
+		width: 100%;
+		max-width: 12rem;
+		padding: 3px;
+	}
+	.cal-controls .icon-key,
+	.cal-controls :is(input:not([type='checkbox']), select) {
+		min-height: 44px;
+	}
+	.cal-controls .icon-key {
+		min-width: 44px;
+	}
+	.cal-controls .filters {
+		margin: 0;
+	}
+	.cal-controls .filters select {
+		width: 100%;
+		max-width: none;
+	}
+}
+@container (max-width:355px) {
+	.cal-controls {
+		padding-inline: 6px;
+	}
+	.cal-controls .steps input {
+		font-size: 0.74rem;
+		margin: 0;
+	}
+	.cal-controls .top select {
+		width: 5.25rem;
+	}
+	.cal-controls .period h1 {
+		font-size: 0.98rem;
+	}
+}

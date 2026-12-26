@@ -1,0 +1,584 @@
+<script lang="ts">
+	import { untrack, tick } from 'svelte'
+	import { Plus } from '@lucide/svelte'
+	import {
+		calendarDateLabel,
+		calendarTimeLabel,
+		calendarHourHeight,
+		layoutCalendarTimeline,
+		resolveCalendarWallTime,
+		type CalendarDay,
+		type CalendarSegment,
+	} from './calendar'
+	import { calendarLunarLabel } from './calendarDisplay'
+	import { eventTime, fullDay, theme, type Display } from './model'
+	import { zoned } from '../views/schedule'
+	let {
+		display,
+		days,
+		zoom,
+		now,
+		at,
+		show,
+	}: {
+		display: Display
+		days: CalendarDay[]
+		zoom: number
+		now: number
+		at: string
+		show: (date: string, group?: CalendarSegment[]) => void
+	} = $props()
+	let zh = $derived(display.lang === 'zh-CN')
+	let clock = $derived(zoned(display.zone))
+	let px = $derived(calendarHourHeight(zoom) / 60)
+	let scroller = $state<HTMLElement>()
+	let width = $state(0),
+		headHeight = $state(0)
+	const gutter = 62
+	let col = $derived(
+		Math.max(display.compact ? 110 : 136, Math.floor((width - gutter) / Math.max(1, days.length))),
+	)
+	let columns = $derived(Math.max(1, Math.min(5, Math.floor(col / 108))))
+	const duration = (day: CalendarDay) => (Date.parse(day.end_at) - Date.parse(day.start_at)) / 60000
+	let length = $derived(Math.max(1440, ...days.map(duration)))
+	let step = $derived(px < 0.35 ? 120 : 60)
+	let data = $derived(
+		days.map((day) => {
+			const list = display.segments.get(day.date) ?? []
+			const minutes = duration(day)
+			const holiday = list.filter((e) => e.kind === 'all_day')
+			const layout = layoutCalendarTimeline(list, (display.compact ? 46 : 50) / px, columns)
+			const slots = Array.from({ length: Math.ceil(minutes / 60) }, (_, n) => n * 60)
+			return { day, holiday, minutes, layout, slots }
+		}),
+	)
+	let haveAllDay = $derived(data.some((c) => c.holiday.length))
+	let nowAt = $derived(now)
+	let drag = $state.raw<{ day: CalendarDay; top: number; end: number; id: number }>()
+	let cursor = $state({ day: 0, hour: 8 })
+	let stamp = ''
+	let previousPx = 0
+	let restore = 0
+	let initialized = false
+	const stampTime = (day: CalendarDay, t: number) => new Date(Date.parse(day.start_at) + t * 60000)
+	const label = (day: CalendarDay, t: number, offset = false) =>
+		calendarTimeLabel(stampTime(day, t), display.zone, display.lang, false, offset)
+	function request(day: CalendarDay, start: number, end: number) {
+		const toWall = (v: number) => clock.local(stampTime(day, v).toISOString()).slice(0, 16)
+		display.create({ date: day.date, start: toWall(start), end: toWall(Math.min(duration(day), end)) })
+	}
+	function position(e: PointerEvent, day: CalendarDay) {
+		const base = (e.currentTarget as HTMLElement).closest('.axis')!
+		const y = e.clientY - base.getBoundingClientRect().top
+		return Math.max(0, Math.min(duration(day) - 15, Math.floor(y / px / 15) * 15))
+	}
+	function begin(e: PointerEvent, day: CalendarDay) {
+		if (e.button !== 0 || !e.isPrimary) return
+		const top = position(e, day)
+		;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+		drag = { day, top, end: top, id: e.pointerId }
+	}
+	function move(e: PointerEvent) {
+		if (!drag || drag.id !== e.pointerId) return
+		const next = position(e, drag.day)
+		if (next !== drag.end) drag = { ...drag, end: next }
+	}
+	function finish(e: PointerEvent) {
+		if (!drag || drag.id !== e.pointerId) return
+		const { day, top } = drag
+		const end = position(e, day)
+		drag = undefined
+		request(day, Math.min(top, end), Math.max(top, end) + (top === end ? 30 : 15))
+	}
+	function keys(e: KeyboardEvent, d: number, h: number) {
+		if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return
+		e.preventDefault()
+		const day = Math.min(
+			data.length - 1,
+			Math.max(0, d + Number(e.key === 'ArrowRight') - Number(e.key === 'ArrowLeft')),
+		)
+		const limit = data[day].slots.length - 1
+		const hour =
+			e.key === 'Home'
+				? 0
+				: e.key === 'End'
+					? limit
+					: Math.min(limit, Math.max(0, h + Number(e.key === 'ArrowDown') - Number(e.key === 'ArrowUp')))
+		cursor = { day, hour }
+		scroller?.querySelector<HTMLButtonElement>('[data-cell="' + day + '-' + hour + '"]')?.focus()
+	}
+	// Keep time stable while zooming. A voice-control ?at= location is applied
+	// only once per explicit destination, never after ordinary task refreshes.
+	$effect.pre(() => {
+		const factor = px,
+			viewport = scroller,
+			range = days
+		const requested = at ? display.selected + 'T' + at : ''
+		if (!viewport || !range.length) return
+		const zone = display.zone
+		untrack(() => {
+			drag = undefined
+			const middle = Math.max(0, viewport.clientHeight - headHeight) / 2
+			const center = (viewport.scrollTop + middle) / (previousPx || factor)
+			const prev = previousPx
+			previousPx = factor
+			const locate = requested && requested !== stamp
+			stamp = requested
+			const first = !initialized
+			initialized = true
+			const next = locate ? resolveCalendarWallTime(requested, zone) : null
+			const selected = range.find((d) => d.date === display.selected)
+			const current = range.find((d) => d.date === display.today)
+			tick().then(() => {
+				if (!viewport.isConnected) return
+				if (next?.kind === 'valid' && selected) {
+					const n = (Date.parse(next.instant) - Date.parse(selected.start_at)) / 60000
+					viewport.scrollTop = Math.max(0, n * factor - middle * 0.6)
+				} else if (first) {
+					const minutes = current ? (now - Date.parse(current.start_at)) / 60000 - 60 : 8 * 60
+					viewport.scrollTop = Math.max(0, minutes * factor)
+				} else if (prev && prev !== factor) viewport.scrollTop = Math.max(0, center * factor - middle)
+				else if (!viewport.scrollTop && restore) viewport.scrollTop = restore * factor
+				if ((locate || first) && selected) {
+					const left = range.indexOf(selected) * col
+					viewport.scrollLeft = Math.max(0, left - (viewport.clientWidth - gutter - col) / 2)
+				}
+			})
+		})
+	})
+</script>
+
+<div
+	class="viewport"
+	bind:this={scroller}
+	bind:clientWidth={width}
+	onscroll={(e) => {
+		if (days.length && px > 0) restore = e.currentTarget.scrollTop / px
+	}}
+>
+	<div
+		class="grid"
+		style:--col={col + 'px'}
+		style:--count={days.length}
+		style:--gutter={gutter + 'px'}
+		style:--head={headHeight + 'px'}
+		style:--scale={px * 60 + 'px'}
+	>
+		<div class="heads" bind:offsetHeight={headHeight}>
+			<div class="corner"><span class="digits">{Math.round(zoom)}%</span></div>
+			{#each data as { day } (day.date)}
+				<button
+					class={['heading', { today: day.date === display.today, current: day.date === display.selected }]}
+					aria-label={fullDay(day.date, display.lang)}
+					aria-pressed={day.date === display.selected}
+					onclick={() => display.choose(day.date)}
+					ondblclick={() => show(day.date)}
+				>
+					<span>{calendarDateLabel(day.date, display.lang, { weekday: 'short' })}</span>
+					<b>{Number(day.date.slice(8))}</b>
+					{#if display.lunar && col > 145}<small>{calendarLunarLabel(day.date, display.lang)}</small>{/if}
+				</button>
+			{/each}
+			<div class="corner all">{zh ? '全天' : 'All day'}</div>
+			{#each data as { day, holiday } (day.date)}
+				<div class={['all-day', { filled: haveAllDay }]}>
+					{#if holiday.length}
+						{const first = $derived(holiday[0])}
+						<button
+							class="pill"
+							style:--swatch={theme(first.item)}
+							onclick={() => display.inspect(first.taskId)}
+							title={first.item.title}
+						>
+							{first.item.title}
+						</button>
+						{#if holiday.length > 1}<button class="others" onclick={() => show(day.date)}>
+								+{holiday.length - 1}
+							</button>{/if}
+					{/if}
+					<button
+						class="add"
+						aria-label={(zh ? '新建全天安排' : 'Add all-day event') + ' · ' + day.date}
+						onclick={() => display.create({ date: day.date, allDay: true })}
+					>
+						<Plus size={14} />
+					</button>
+				</div>
+			{/each}
+		</div>
+		<div class="tracks" style:height={length * px + 'px'}>
+			<div class="hours" aria-hidden="true">
+				{#each Array.from({ length: Math.ceil(length / step) }, (_, i) => i * step) as minute}
+					<span class="digits" style:top={minute * px + 'px'}>
+						{String(Math.floor(minute / 60)).padStart(2, '0')}:00
+					</span>
+				{/each}
+			</div>
+			{#each data as { day, minutes, layout, slots }, d (day.date)}
+				{const line = $derived((nowAt - Date.parse(day.start_at)) / 60000)}
+				{const shift = $derived(minutes !== 1440)}
+				<div
+					class={['axis', { today: day.date === display.today, shift }]}
+					data-timeline-date={day.date}
+					style:height={minutes * px + 'px'}
+				>
+					{#each slots as minute, h}
+						<button
+							class="slot"
+							data-cell={d + '-' + h}
+							aria-label={(zh ? '新建安排' : 'Schedule') + ' · ' + day.date + ' ' + label(day, minute, shift)}
+							style:top={minute * px + 'px'}
+							style:height={Math.min(60, minutes - minute) * px + 'px'}
+							tabindex={cursor.day === d && cursor.hour === h ? 0 : -1}
+							onkeydown={(e) => keys(e, d, h)}
+							onpointerdown={(e) => begin(e, day)}
+							onpointermove={move}
+							onpointerup={finish}
+							onpointercancel={() => (drag = undefined)}
+							onlostpointercapture={() => (drag = undefined)}
+							onclick={(e) => {
+								if (!e.detail) request(day, minute, minute + 30)
+							}}
+						>
+							{#if shift && minute % step === 0}<small>{label(day, minute, true)}</small>{/if}
+						</button>
+					{/each}
+					{#each layout.events as event (event.id)}
+						{const desc = $derived(eventTime(event, display.zone, display.lang))}
+						<button
+							class={[
+								'event',
+								{ point: event.kind !== 'range', deadline: event.kind === 'due', done: event.item.done },
+							]}
+							data-event={event.id}
+							title={desc + ' · ' + event.item.title + ' · ' + event.item.project_title}
+							aria-label={desc + ' · ' + event.item.title}
+							style:--swatch={theme(event.item)}
+							style:top={event.visualTopMinutes * px + 'px'}
+							style:height={event.visualDurationMinutes * px - 2 + 'px'}
+							style:left={'calc(' + (event.column / event.columnCount) * 100 + '% + 2px)'}
+							style:width={'calc(' + 100 / event.columnCount + '% - 4px)'}
+							onclick={() => display.inspect(event.taskId)}
+						>
+							<b dir="auto">{event.item.title}</b><small>{desc}</small>
+							{#if event.visualDurationMinutes * px > 72}<span>{event.item.project_title}</span>{/if}
+						</button>
+					{/each}
+					{#each layout.overflow as group (group.id)}
+						<button
+							class="overflow"
+							title={group.segments[0].item.title}
+							style:--swatch={theme(group.segments[0].item)}
+							aria-label={(zh ? '展开同时段安排' : 'View overlapping events') + ' · ' + group.segments.length}
+							style:top={group.visualTopMinutes * px + 'px'}
+							style:height={Math.min(72, group.visualDurationMinutes * px - 2) + 'px'}
+							style:left={'calc(' + (group.column / group.columnCount) * 100 + '% + 2px)'}
+							style:width={'calc(' + 100 / group.columnCount + '% - 4px)'}
+							onclick={() => show(day.date, group.segments)}
+						>
+							<b>{group.segments[0].item.title}</b><small>
+								{group.segments.length}{zh ? ' 项 · 展开' : ' events · View'}
+							</small>
+						</button>
+					{/each}
+					{#if line >= 0 && line < minutes}<div
+							class="now"
+							style:top={line * px + 'px'}
+							aria-hidden="true"
+						></div>{/if}
+					{#if drag?.day.date === day.date}
+						<span
+							class="preview"
+							style:top={Math.min(drag.top, drag.end) * px + 'px'}
+							style:height={(15 + Math.abs(drag.end - drag.top)) * px + 'px'}
+						>
+							{label(day, Math.min(drag.top, drag.end))}
+						</span>
+					{/if}
+				</div>
+			{/each}
+		</div>
+	</div>
+</div>
+
+<style>
+	.viewport {
+		height: 100%;
+		overflow: auto;
+		position: relative;
+		overscroll-behavior: contain;
+		isolation: isolate;
+		scrollbar-gutter: stable;
+		border: 1px solid var(--line);
+		background: var(--surface);
+	}
+	.grid {
+		width: 100%;
+		min-width: calc(var(--gutter) + var(--count) * var(--col));
+		position: relative;
+	}
+	.tracks,
+	.heads {
+		display: grid;
+		grid-template-columns: var(--gutter) repeat(var(--count), minmax(var(--col), 1fr));
+	}
+	.heads {
+		position: sticky;
+		top: 0;
+		z-index: 5;
+		background: var(--surface);
+		box-shadow: 0 1px 0 var(--ink);
+	}
+	.heading,
+	.all-day,
+	.axis {
+		border-inline-start: 1px solid var(--line);
+	}
+	.corner,
+	.hours {
+		position: sticky;
+		left: 0;
+		z-index: 3;
+		box-shadow: 1px 0 0 var(--line);
+		background: var(--paper);
+		color: var(--muted);
+	}
+	.corner {
+		display: grid;
+		place-items: center;
+		font-size: 0.75rem;
+	}
+	.heading {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 6px;
+		min-height: 44px;
+		font-size: 0.775rem;
+	}
+	.heading b {
+		display: grid;
+		place-items: center;
+		min-width: 28px;
+		height: 28px;
+		font-size: 1rem;
+	}
+	.heading small {
+		font-size: 0.7rem;
+		color: var(--muted);
+	}
+	.heading.today b {
+		background: var(--ink);
+		color: var(--surface);
+	}
+	.heading.current b {
+		background: var(--accent);
+		color: var(--hot);
+	}
+	.heading.current {
+		box-shadow: inset 0 2px 0 var(--ink);
+	}
+	.heading:hover {
+		background: var(--dim);
+	}
+	.all-day,
+	.all {
+		border-top: 1px solid var(--dim);
+	}
+	.all-day {
+		display: flex;
+		gap: 2px;
+		align-items: center;
+		padding: 1px 4px;
+	}
+	.add,
+	.others,
+	.pill {
+		min-height: 30px;
+		font-size: 0.75rem;
+	}
+	.others,
+	.add {
+		color: var(--blue);
+		min-width: 22px;
+	}
+	.add {
+		margin-left: auto;
+	}
+	.all-day:not(.filled) .add {
+		width: 100%;
+		color: var(--muted);
+	}
+	.pill {
+		flex: 1;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		text-align: left;
+		border-left: 3px solid var(--swatch);
+		padding-inline: 6px;
+		background: color-mix(in srgb, var(--swatch) 15%, var(--surface));
+		font-weight: 620;
+	}
+	.hours span {
+		position: absolute;
+		inset-inline-end: 8px;
+		margin-top: 3px;
+		font-size: 0.63rem;
+	}
+	.axis {
+		position: relative;
+		border-bottom: 1px solid var(--line);
+	}
+	.axis.today {
+		background: color-mix(in srgb, var(--blue) 3%, var(--surface));
+	}
+	.slot,
+	.event,
+	.overflow,
+	.preview,
+	.now {
+		position: absolute;
+		scroll-margin-block-start: calc(var(--head) + 10px);
+	}
+	.slot {
+		left: 0;
+		width: 100%;
+		text-align: left;
+		border-top: 1px solid var(--dim);
+		touch-action: pan-x pan-y;
+		user-select: none;
+		outline-offset: -2px;
+	}
+	.slot small {
+		position: absolute;
+		top: 1px;
+		left: 4px;
+		color: var(--muted);
+		font-size: 0.65rem;
+	}
+	.slot:focus-visible,
+	.add:hover,
+	.others:hover {
+		background: var(--dim);
+	}
+	@media (hover: hover) {
+		.slot:hover {
+			background: color-mix(in srgb, var(--blue) 7%, transparent);
+		}
+	}
+	.event,
+	.overflow {
+		z-index: 1;
+		display: flex;
+		flex-direction: column;
+		justify-content: flex-start;
+		align-items: stretch;
+		text-align: left;
+		overflow: hidden;
+		font-size: 0.8rem;
+		line-height: 1.28;
+		padding: 4px 6px;
+		gap: 2px;
+		transition: box-shadow 0.12s;
+	}
+	.event {
+		background: color-mix(in srgb, var(--swatch) 13%, var(--surface));
+		border-left: 3px solid var(--swatch);
+	}
+	.event b,
+	.event small,
+	.event span {
+		display: block;
+		flex: none;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		unicode-bidi: isolate;
+	}
+	.event small,
+	.event span {
+		font-size: 0.745rem;
+		font-variant-numeric: tabular-nums;
+	}
+	.event:hover,
+	.event:focus-visible,
+	.overflow:hover {
+		box-shadow: inset 0 0 0 1px var(--ink);
+		z-index: 2;
+	}
+	.event.point {
+		border-left-style: dashed;
+	}
+	.event.deadline {
+		border-left-color: var(--error);
+	}
+	.event.done b {
+		text-decoration: line-through;
+	}
+	.overflow {
+		background:
+			repeating-linear-gradient(
+				-45deg,
+				color-mix(in srgb, var(--blue) 5%, transparent) 0 3px,
+				transparent 3px 6px
+			),
+			var(--paper);
+		border: 1px solid var(--line);
+		border-inline-start: 3px solid var(--swatch);
+		font-size: 0.8rem;
+		justify-content: center;
+		font-weight: 650;
+		color: var(--blue);
+	}
+	.overflow b,
+	.overflow small {
+		display: block;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.overflow b {
+		color: var(--ink);
+	}
+	.overflow small {
+		font-size: 0.73rem;
+	}
+	.preview {
+		pointer-events: none;
+		background: color-mix(in srgb, var(--blue) 18%, transparent);
+		border-top: 2px solid var(--blue);
+		color: var(--blue);
+		font-size: 0.75rem;
+		inset-inline: 0;
+		z-index: 2;
+	}
+	.now {
+		inset-inline: 0;
+		pointer-events: none;
+		height: 2px;
+		background: var(--error);
+		z-index: 2;
+	}
+	.now::before {
+		content: '';
+		position: absolute;
+		top: -3px;
+		left: -1px;
+		width: 8px;
+		height: 8px;
+		border-radius: 50%;
+		background: var(--error);
+	}
+	@media (pointer: coarse) {
+		.add,
+		.others,
+		.pill {
+			min-height: 42px;
+		}
+		.add,
+		.others {
+			min-width: 38px;
+		}
+	}
+</style>

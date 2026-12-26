@@ -4,6 +4,8 @@
 	import {
 		Tags,
 		HardDrive,
+		CalendarDays,
+		Clock3,
 		ArrowRightLeft,
 		MessageSquareText,
 		History,
@@ -70,6 +72,8 @@
 	let labels = $derived({
 		home: zh ? '工作台' : 'Workspace',
 		history: zh ? '项目时间线' : 'Project timeline',
+		upcoming: zh ? '近期' : 'Upcoming',
+		calendar: zh ? '日历' : 'Calendar',
 		drive: zh ? '我的网盘' : 'Drive',
 		tags: zh ? '标签' : 'Labels',
 		library: zh ? '项目' : 'Projects',
@@ -89,6 +93,8 @@
 			? 'Astering'
 			: (project?.title ||
 					(route.name === 'labels' && labels.tags) ||
+					(route.name === 'upcoming' && labels.upcoming) ||
+					(route.name === 'calendar' && labels.calendar) ||
 					(route.name === 'drive' && labels.drive) ||
 					(route.name === 'ai'
 						? zh
@@ -153,6 +159,24 @@
 		title={labels.library}
 	>
 		<FolderKanban size={20} />{labels.library}
+	</a>
+	<a
+		class={{ current: route.name === 'upcoming' }}
+		href="/tasks/by/upcoming"
+		aria-current={route.name === 'upcoming' ? 'page' : undefined}
+		onclick={(e) => go(e, '/tasks/by/upcoming')}
+		title={labels.upcoming}
+	>
+		<Clock3 size={20} />{labels.upcoming}
+	</a>
+	<a
+		class={{ current: route.name === 'calendar' }}
+		href="/calendar"
+		aria-current={route.name === 'calendar' ? 'page' : undefined}
+		onclick={(e) => go(e, '/calendar')}
+		title={labels.calendar}
+	>
+		<CalendarDays size={20} />{labels.calendar}
 	</a>
 	<a
 		class={{ current: route.name === 'history' }}
@@ -269,6 +293,22 @@
 			<div class="stage" role="status">{zh ? '正在读取项目与访问权限…' : 'Loading projects and access…'}</div>
 		{:else if home}
 			<Dashboard {session} {lang} {nav} projects={active} />
+		{:else if route.name === 'upcoming'}
+			{#await import('../calendar/Upcoming.svelte')}
+				<div role="status" class="stage">{zh ? '正在打开近期任务…' : 'Opening upcoming tasks…'}</div>
+			{:then page}
+				<page.default {session} {lang} {nav} projects={active} />
+			{:catch err}
+				<Issue {lang} error={err} />
+			{/await}
+		{:else if route.name === 'calendar'}
+			{#await import('../calendar/Calendar.svelte')}
+				<div role="status" class="stage">{zh ? '正在打开日历…' : 'Opening calendar…'}</div>
+			{:then page}
+				<page.default {session} {lang} {nav} projects={active} />
+			{:catch err}
+				<Issue {lang} error={err} />
+			{/await}
 		{:else if route.name === 'history'}
 			{#await import('../history/History.svelte')}
 				<div role="status" class="stage">{zh ? '正在打开项目时间线…' : 'Opening timeline…'}</div>
@@ -544,7 +584,19 @@
 		max-height: 100dvh;
 		border: 0;
 	}
+	.side[open] {
+		display: flex;
+		flex-direction: column;
+		overflow: hidden;
+	}
+	.side .cap {
+		flex: none;
+	}
 	.side nav.expanded {
+		min-height: 0;
+		flex: 1;
+		overscroll-behavior: contain;
+		padding-bottom: max(12px, env(safe-area-inset-bottom));
 		width: 100%;
 		border: 0;
 	}
