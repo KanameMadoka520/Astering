@@ -1,8 +1,8 @@
-import { navigationTranscribe, tcyAiTranscribe } from '@sdk/sdk.gen'
+import { recognize } from './file'
 import type { Session } from '../core/session'
 import pcmURL from '../notes/livePcmCapture.js?url&no-inline'
 import { LiveTurn } from './live'
-import { Utterance, asBase64, isEmptyTranscript, type CaptureFrame } from './language/utterance'
+import { Utterance, isEmptyTranscript, type CaptureFrame } from './language/utterance'
 
 export type Recognizer = {
 	id: string
@@ -156,28 +156,6 @@ export class VoiceCapture {
 			this.fail('overloaded')
 		}
 	}
-	private async file(data: Blob) {
-		const { speech, dictate } = this.opts
-		const audio = await asBase64(data)
-		this.signal.throwIfAborted()
-		const common = {
-			client: this.session.client,
-			signal: AbortSignal.any([this.signal, AbortSignal.timeout(45000)]),
-		}
-		const { data: result } =
-			dictate && !speech.engine
-				? await tcyAiTranscribe({
-						...common,
-						body: { filename: 'command.wav', audio, connection_id: speech.id, cleanup: false },
-					})
-				: await navigationTranscribe({
-						...common,
-						body: speech.engine
-							? { audio, site_engine: speech.engine, source: 'local' }
-							: { audio, connection_id: speech.id, source: 'personal' },
-					})
-		return result.text ?? ''
-	}
 	private async finish() {
 		if (this.ended || this.waiting) return
 		this.waiting = true
@@ -190,7 +168,11 @@ export class VoiceCapture {
 				else this.fail('quiet')
 				return
 			}
-			const text = (await (this.live ? this.live.finish() : this.file(this.turn.finish()!))).trim()
+			const text = (
+				await (this.live
+					? this.live.finish()
+					: recognize(this.session, this.signal, this.opts.speech, this.opts.dictate, this.turn.finish()!))
+			).trim()
 			this.signal.throwIfAborted()
 			if (!this.live?.open) this.live = undefined
 			if (isEmptyTranscript(text)) {

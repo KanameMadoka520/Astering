@@ -463,3 +463,11 @@ nice -n15 tools/rewrite/lab run python3 -Bu server/crates/conversations/tests/le
 原版 `pkg/modules/tcyai/runtime.go` 将操作编号写入动作的 `result_ref`，Rust 写工具沿用这一关联，未生成操作的只读调用继续生成独立引用。任务插图、手动顺序、协作权限与项目背景卡片均匹配唯一回执编号、工具名、精确参数、成功状态、服务端验证结果和项目范围。缺少任一要素、来源是外接 MCP、重复编号、返回失败或结果不确定时均不生成快捷链接。旧版插图保存返回的 HTML 只做类型检查，不参与渲染。项目权限区分直接与实际权限，打开手动顺序时自动指向对应看板栏目或以位置升序展示的列表。
 
 `tests/legacy/main.go` 专为浏览器 70 行目录准备一条 .81 加密记录。用最新源码重新构建 `conversations-oracle` 后按上节起草交互复跑，可验证五条有效回执、一条错配动作及正文中的外部图片地址。浏览器测试切换整页前等候最终会话存储占用查询完成，避免中途打断触发 WebKit 网络错误。记录见 `server/target/conversations-browser-chromium-receipts1.log` 和 `conversations-browser-webkit-receipts4.log`，1440 中文和 320 英文均通过。运行时单测 28/28，Web 会话、语音与原生联动单测 557/557，类型检查零错误和警告。
+
+## 语音草稿和识别后整理
+
+阿罗娜麦克风面板的设置入口可选录音文件、手动整理全文、开启停止后整理。最后一项只在当前草稿里主动启用，记录期间输入的非音频内容不会提交给整理模型。连续说话的多段结果只在停止后整理一次。手工修改已识别的内容会跳过自动整理。若整理结果返回前用户又编辑过，原草稿优先保留，显示可供复制的建议。保留手动撤回、取消、直接发送和离开即终止的能力。请求携带当前整理连接的 expected_id，连接变更不会静默替换模型。
+
+复用现有语音请求和 WAV 编码，转写文件不自动发送到聊天，也不加入网盘。流式协议先转换至对应 16 或 24 kHz 单声道，本机短语音不超过 15 秒，在线原始与转换后各不超过 16 MiB，另外遵守不同协议上限。提交时将原文件名替换为通用名称。选择文件期间若连接变动需重新确认。
+
+用浏览器隔离命令设 `ASTERING_TIDY_ONLY=1 ASTERING_CONVERSATIONS_SMOKE=1 ASTERING_TEST_MODEL=local ENGINE=chromium` 运行。脚本合成音频，在浏览器替代模型、WebSocket 和转写响应，不访问真实麦克风。证据 `server/target/conversations-browser-chromium-tidy2.log`，1440 中文和 320 英文均通过，包括共享连接、逐段编辑、撤销、延迟响应保留手工修改、8 → 24 kHz 帧转换及无自动发送。Web 单测 562/562，类型检查零错误与警告。

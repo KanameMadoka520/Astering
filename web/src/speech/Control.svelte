@@ -7,12 +7,14 @@
 		lang,
 		nav,
 		ondictate,
+		tidy,
 		disabled = false,
 	}: {
 		session: Session
 		lang: 'zh-CN' | 'en'
 		nav?: Navigation
 		ondictate?: (text: string) => boolean
+		tidy?: import('./tidy.svelte').Tidier
 		disabled?: boolean
 	} = $props()
 	let panel = $state.raw<Promise<typeof import('./Panel.svelte')>>()
@@ -28,7 +30,7 @@
 		<button class="icon-key" aria-label={title} aria-expanded={true} onclick={() => (panel = undefined)}>
 			<Mic size={18} />
 		</button>
-		<module.default {session} {lang} {nav} {ondictate} onclose={() => (panel = undefined)} />
+		<module.default {session} {lang} {nav} {ondictate} {tidy} onclose={() => (panel = undefined)} />
 	{:catch}
 		<button
 			class="icon-key"

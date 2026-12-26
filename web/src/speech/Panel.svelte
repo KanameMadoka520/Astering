@@ -23,17 +23,20 @@
 	import { pages, messages, faults } from './labels'
 	import AliasBook from './AliasBook.svelte'
 	import './voice.css'
+	import { AudioIssue, upload } from './file'
 	let {
 		session,
 		lang,
 		nav,
 		ondictate,
+		tidy,
 		onclose,
 	}: {
 		session: Session
 		lang: 'zh-CN' | 'en'
 		nav?: Navigation
 		ondictate?: (text: string) => boolean
+		tidy?: import('./tidy.svelte').Tidier
 		onclose: () => void
 	} = $props()
 	const pref = untrack(() => preferences(session, !!ondictate))
@@ -201,6 +204,7 @@
 	function cancel() {
 		announcement = ''
 		stopReading(speech)
+		tidy?.abortBatch()
 		operation?.abort()
 		capture?.close()
 		continuation = ''
@@ -311,6 +315,77 @@
 			working = false
 		}
 	}
+
+	let phase = $state<'convert' | 'upload' | ''>('')
+	let files = $state<HTMLInputElement>()
+	let selection: { key: string; revision: number } | undefined
+	function pickAudio() {
+		if (!current || !ondictate || busy || refreshing) return
+		selection = { key: key(current), revision: session.connectionChanges }
+		files?.click()
+	}
+	async function fileSelected(input: HTMLInputElement) {
+		const file = input.files?.[0]
+		input.value = ''
+		const selectionAtOpen = selection
+		selection = undefined
+		if (!file || !selectionAtOpen || !current || !ondictate || busy || signal.aborted) return
+		const destination = current
+		if (
+			selectionAtOpen.key !== key(destination) ||
+			selectionAtOpen.revision !== session.connectionChanges ||
+			refreshing
+		) {
+			problem = zh
+				? '连接已变更，请确认后重新选择文件。'
+				: 'Your connection changed. Check it and pick the file again.'
+			return
+		}
+		show = false
+		problem = output = heard = ''
+		const started = performance.now()
+		const request = (operation = new AbortController())
+		const active = AbortSignal.any([request.signal, signal])
+		working = true
+		phase = 'convert'
+		tidy?.begin()
+		try {
+			const words = await upload(session, active, destination, tidy?.protocol(destination.id), file, () => {
+				phase = 'upload'
+			})
+			if (active.aborted) return
+			if (!ondictate(words)) {
+				heard = words
+				problem = zh ? '未能加入草稿，请复制识别结果。' : 'Could not add to the draft. Copy the transcript.'
+				return
+			}
+			heard = words.slice(-240)
+			output =
+				(zh ? '已加入草稿，尚未发送。' : 'Draft ready, not sent.') +
+				' · ' +
+				((performance.now() - started) / 1000).toFixed(2) +
+				' s'
+			void tidy?.finish()
+		} catch (e) {
+			if (active.aborted) return
+			const issue = e instanceof AudioIssue ? e.kind : 'failed'
+			problem = {
+				empty: ['没有识别到声音。', 'No speech detected.'],
+				size: ['文件或转换后的录音太大，请截短再试。', 'The recording is too large. Try a shorter clip.'],
+				length: ['录音过长，请截短再试。', 'The recording is too long. Trim it and retry.'],
+				unsupported: ['浏览器无法读取该录音，请尝试 WAV 或 MP3。', 'Cannot read the audio. Try WAV or MP3.'],
+				connection: ['连接已变更，请重新选择录音。', 'Your connection changed. Pick the file again.'],
+				failed: [
+					'识别失败，请检查语音连接或更换音频格式。',
+					'Could not transcribe. Check the connection or try a different audio format.',
+				],
+			}[issue][locale]
+		} finally {
+			tidy?.abortBatch()
+			phase = ''
+			working = false
+		}
+	}
 	function type() {
 		if (busy || !text.trim()) return
 		const input = text
@@ -335,6 +410,7 @@
 				: 'Stop the other recording before using the microphone.'
 			return
 		}
+		tidy?.begin()
 		release = holdMicrophone()
 		pause = 0
 		if (!ondictate) spoken = traceFor(mode, current)
@@ -386,11 +462,13 @@
 			ontext: run,
 			onerror: (f) => {
 				finishSpeech(traceOutcome(f))
+				tidy?.abortBatch()
 				operation?.abort()
 				problem = faults[f][locale]
 				small = false
 			},
 			onend: () => {
+				if (!signal.aborted) void tidy?.finish()
 				finishSpeech('cancelled')
 				release?.()
 				release = undefined
@@ -519,25 +597,33 @@
 		{#if capture || working}
 			<div class="v-line">
 				<small role="status">
-					{working
+					{phase === 'convert'
 						? zh
-							? '正在定位…'
-							: 'Finding…'
-						: stage === 'connecting'
+							? '正在转换音频…'
+							: 'Converting audio…'
+						: phase === 'upload'
 							? zh
-								? '正在连接麦克风…'
-								: 'Connecting microphone…'
-							: stage === 'listening'
-								? live
+								? '正在上传并转写…'
+								: 'Sending and transcribing…'
+							: working
+								? zh
+									? '正在定位…'
+									: 'Finding…'
+								: stage === 'connecting'
 									? zh
-										? '正在收音'
-										: 'Listening'
-									: zh
-										? '等待说话'
-										: 'Ready'
-								: zh
-									? '正在识别…'
-									: 'Transcribing…'}
+										? '正在连接麦克风…'
+										: 'Connecting microphone…'
+									: stage === 'listening'
+										? live
+											? zh
+												? '正在收音'
+												: 'Listening'
+											: zh
+												? '等待说话'
+												: 'Ready'
+										: zh
+											? '正在识别…'
+											: 'Transcribing…'}
 					{#if elapsed > 0}
 						· {elapsed.toFixed(1)} s{/if}
 				</small>
@@ -587,6 +673,58 @@
 								</option>{/each}
 						</select>
 					</label>
+					{#if ondictate && current}
+						<input
+							type="file"
+							hidden
+							bind:this={files}
+							accept="audio/*"
+							aria-label={zh ? '选择录音文件' : 'Choose an audio file'}
+							onchange={(e) => void fileSelected(e.currentTarget)}
+							oncancel={() => (selection = undefined)}
+						/>
+						<button class="action" disabled={refreshing} data-audio-file onclick={pickAudio}>
+							{zh ? '转写录音文件' : 'Transcribe an audio file'}
+						</button>
+						<small>
+							{current.name} · {current.engine
+								? zh
+									? '最长 15 秒'
+									: 'Up to 15 seconds'
+								: zh
+									? '原文件与转换后均不超过 16 MiB'
+									: '16 MiB max before and after conversion'}
+						</small>
+					{/if}
+					{#if tidy?.model}
+						<label class="v-check">
+							<input
+								type="checkbox"
+								checked={tidy.auto}
+								onchange={(e) => {
+									if (tidy) tidy.auto = e.currentTarget.checked
+								}}
+								data-auto-cleanup
+							/>
+							{zh ? '停止后只整理本次听写' : 'Tidy this dictation when I stop'}
+						</label>
+						<small>
+							{zh ? '仅这次对话，使用' : 'Only for this chat, using'}
+							{tidy.model.name} · {zh ? '编辑过文字则跳过自动整理。' : 'Editing skips automatic cleanup.'}
+						</small>
+						<button
+							class="action"
+							disabled={!tidy.canTidy}
+							data-cleanup
+							onclick={() => {
+								void tidy?.run()
+								show = false
+								small = true
+							}}
+						>
+							{zh ? '整理整个草稿' : 'Tidy the entire draft'}
+						</button>
+					{/if}
 					{#if !ondictate}
 						<label>
 							{zh ? '复杂指令理解' : 'Interpret complex requests'}

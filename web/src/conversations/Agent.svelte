@@ -1,5 +1,8 @@
 <script lang="ts">
 	import Control from '../speech/Control.svelte'
+	import { Tidier } from '../speech/tidy.svelte'
+	import TidyStatus from '../speech/TidyStatus.svelte'
+	import { tcyAiCleanup } from '@sdk/sdk.gen'
 	import McpPicker from './McpPicker.svelte'
 	import Clarify from './Clarify.svelte'
 	import { deletionPlan } from './evidence'
@@ -110,6 +113,48 @@
 			(!!running || (!!model && !full && !unsupportedProfile && !incompatible)),
 	)
 	let alive = true
+	let connections = $derived([
+		...(services.data?.connections ?? []),
+		...(services.data?.shared_connections ?? []),
+	])
+	let cleanModel = $derived(
+		connections.find((c) => c.id && c.kind === 'chat' && c.id === services.data?.cleanup),
+	)
+	let selectedCleaner = $derived(
+		cleanModel?.id
+			? {
+					id: cleanModel.id,
+					name: [cleanModel.name, cleanModel.model].filter(Boolean).join(' · ') || cleanModel.id,
+					scope: JSON.stringify(cleanModel),
+				}
+			: undefined,
+	)
+	const tidy = new Tidier({
+		read: () => draft.text,
+		replace: (next) => {
+			draft.text = next
+			void tick().then(fit)
+		},
+		writable: () => alive && !session.signal.aborted && !lock,
+		limit: () => (running ? 64000 : 12000),
+		model: () => selectedCleaner,
+		protocol: (target) => connections.find((c) => c.id === target && c.kind === 'transcription')?.protocol,
+		request: async (text, expected_id, signal) => {
+			const { data } = await tcyAiCleanup({
+				client: session.client,
+				body: { text, expected_id },
+				signal: AbortSignal.any([signal, session.signal, AbortSignal.timeout(90000)]),
+			})
+			session.check()
+			return data.text
+		},
+	})
+	$effect(() => {
+		const original = selectedCleaner?.scope
+		return () => {
+			if (untrack(() => selectedCleaner?.scope) !== original) tidy.changed()
+		}
+	})
 
 	onMount(() => {
 		if (draft.text) fit()
@@ -117,6 +162,7 @@
 	})
 	onDestroy(() => {
 		alive = false
+		tidy.reset()
 	})
 	function explain(error: unknown) {
 		if (error instanceof Failure) {
@@ -154,6 +200,7 @@
 	function dictate(words: string) {
 		const next = draft.text && !/\s$/.test(draft.text) ? draft.text + ' ' + words : draft.text + words
 		if (lock || next.length > (running ? 64000 : 12000)) return false
+		tidy.append(draft.text, next)
 		draft.text = next
 		void tick().then(fit)
 		return true
@@ -221,6 +268,7 @@
 	}
 	function submit() {
 		if (!allow) return
+		tidy.reset()
 		const message = outgoing(draft.text, running ? 0 : (chat.draft_attachments?.length ?? 0), zh)
 		const body = running
 			? { turn_id: running, message }
@@ -390,6 +438,7 @@
 				<ChevronDown size={14} />
 			</button>
 		{/if}
+		<TidyStatus {tidy} {zh} />
 		<div class="ar-composer">
 			{#if running || list.length || draft.text}
 				<textarea
@@ -398,7 +447,10 @@
 					bind:value={draft.text}
 					maxlength={running ? 64000 : 12000}
 					readonly={pending}
-					oninput={fit}
+					oninput={() => {
+						tidy.edited()
+						fit()
+					}}
 					onkeydown={onKey}
 					aria-label={running ? (zh ? '补充指令' : 'Add instruction') : zh ? '发送消息' : 'Message Arona'}
 					placeholder={running
@@ -410,7 +462,7 @@
 							: 'Message Arona…'}></textarea>
 			{/if}
 			<div class="ar-row">
-				<Control {session} {nav} lang={zh ? 'zh-CN' : 'en'} ondictate={dictate} disabled={lock} />
+				<Control {session} {nav} lang={zh ? 'zh-CN' : 'en'} ondictate={dictate} {tidy} disabled={lock} />
 				{#if !running}
 					<button
 						class="icon-key"

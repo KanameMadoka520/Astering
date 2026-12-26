@@ -1,3 +1,4 @@
+import { tidyJourney } from '../speech/tidy-journey.mjs'
 import assert from 'node:assert/strict'
 import { welcome, savedReceipts } from './welcome-journey.mjs'
 import { dockJourney } from './companion-journey.mjs'
@@ -109,6 +110,10 @@ async function check(width, lang = 'zh-CN') {
 		await p.locator('#password').fill(password)
 		await p.locator('button[type=submit]').click()
 		await p.locator('.ar-viewport article[data-index="999"]').waitFor()
+		if (simulator && process.env.ASTERING_TIDY_ONLY === '1') {
+			await tidyJourney(p, voice, base, shot, name)
+			return
+		}
 		if (simulator && process.env.ASTERING_WELCOME_ONLY === '1') {
 			await savedReceipts(p, base, shot, name)
 			await welcome(p, base, shot, name)
