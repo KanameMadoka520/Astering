@@ -1,3 +1,4 @@
+import { shareWorkspace } from './workspaceChanges'
 import { bindDevice, type NoteCommand } from '../native/bridge'
 import { fromStore, writable } from 'svelte/store'
 import { createClient } from '@sdk/client'
@@ -210,6 +211,11 @@ export class Session {
 	private readonly linked = fromStore(writable(false))
 	private readonly changes = fromStore(writable(0))
 	private subscribe?: () => void
+	private announce?: ReturnType<typeof shareWorkspace>
+	// Indirect changes (for example an agent run) do not have a task URL.
+	workspaceChanged() {
+		if (!this.signal.aborted) this.announce?.()
+	}
 	get realtime() {
 		return this.linked.current
 	}
@@ -229,6 +235,7 @@ export class Session {
 		this.check()
 		if (this.guest || !this.user.id || this.device) return
 		const user = this.user.id
+		this.announce ??= shareWorkspace(this.key, this.signal, this.cache)
 		const start = window.setTimeout(() => {
 			void import('./events')
 				.then(({ observeChanges }) => {
@@ -306,6 +313,7 @@ export class Session {
 					return res
 				}
 				const result = await send()
+				if (result.ok && !['GET', 'HEAD'].includes(req.method)) this.announce?.(req)
 				// Never resend an unsafe mutation or stream on a transport failure.
 				if (result.status !== 401 || !this.user) return result
 				if (original === this.token) await this.renew()
@@ -334,6 +342,7 @@ export class Session {
 			}
 			const response = await sendUpload(req, signal, original, progress)
 			signal.throwIfAborted()
+			if (response.ok) this.announce?.(req)
 			if (response.status === 401 && this.user && original === this.token) await this.renew()
 			signal.throwIfAborted()
 			return response
@@ -481,6 +490,7 @@ export class Session {
 		this.controller.abort()
 		this.device = undefined
 		this.subscribe = undefined
+		this.announce = undefined
 		this.token = ''
 		this.cache.clear()
 	}
