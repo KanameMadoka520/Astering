@@ -89,12 +89,25 @@ async fn favorite(
         .await?;
     Ok(())
 }
-async fn response(app: &Application, actor: &Actor, id: ProjectId) -> Result<Json<Value>> {
+pub(super) async fn response(app: &Application, actor: &Actor, id: ProjectId) -> Result<Json<Value>> {
     let Json(mut data) = projects(app, actor, Some(id), Page::parse(None, 1)?).await?;
     data.as_object_mut()
         .ok_or_else(Problem::invalid)?
         .remove("max_permission");
     Ok(app.envelope("Project", data))
+}
+pub(super) async fn init_tree(
+    db: &mut PgConnection,
+    id: ProjectId,
+    parent: Option<i64>,
+) -> Result<()> {
+    sqlx::query("WITH roots AS (
+        INSERT INTO project_ancestors(ancestor_id,project_id,depth)
+        SELECT $1::bigint,$1,0 UNION ALL SELECT ancestor_id,$1,depth+1 FROM project_ancestors WHERE project_id=$2),
+        counters AS (INSERT INTO project_task_counters(project_id,last_index) VALUES ($1,0))
+        UPDATE projects SET position=id*65536.0 WHERE id=$1 AND position=0")
+        .bind(id).bind(parent).execute(db).await?;
+    Ok(())
 }
 pub(super) async fn create(
     State(app): State<Application>,
@@ -113,12 +126,7 @@ pub(super) async fn create(
          VALUES ($1,$2,$3,$4,$5,0,'',$6,$7,$8,now(),now()) RETURNING id,created")
          .bind(f.title).bind(actor.id()).bind(f.description).bind(f.identifier).bind(f.hex_color)
          .bind(f.position).bind(parent).bind(f.is_archived).fetch_one(&mut *tx).await?;
-    sqlx::query("WITH roots AS (
-        INSERT INTO project_ancestors(ancestor_id,project_id,depth)
-        SELECT $1::bigint,$1,0 UNION ALL SELECT ancestor_id,$1,depth+1 FROM project_ancestors WHERE project_id=$2),
-        counters AS (INSERT INTO project_task_counters(project_id,last_index) VALUES ($1,0))
-        UPDATE projects SET position=id*65536.0 WHERE id=$1 AND position=0")
-        .bind(id).bind(parent).execute(&mut *tx).await?;
+    init_tree(&mut tx, id, parent).await?;
     if f.is_favorite {
         favorite(&mut tx, id, &actor, true).await?;
     }
