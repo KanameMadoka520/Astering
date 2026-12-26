@@ -1,11 +1,12 @@
 //! Browser identity and session lifecycle, compatible with the .81 PostgreSQL layout.
 //!
-//! Only a server-verified human SID can produce a Principal. Link shares, worker
-//! identities and API keys require separate capability checks in their adapters.
+//! Only verified human SIDs and non-exportable scheduled jobs can produce a
+//! Principal. Link shares and API keys use separate capability checks.
 #![forbid(unsafe_code)]
 
 mod accounts;
 mod api_keys;
+mod automation;
 pub use api_keys::{ApiKey, Permissions};
 mod cleanup;
 pub use cleanup::Expired;
@@ -160,12 +161,16 @@ impl AccountId {
 
 #[derive(Clone)]
 pub struct Principal {
+    automation: bool,
     pub user_id: AccountId,
     sid: String,
     expires_at: i64,
 }
 
 impl Principal {
+    pub fn is_automation(&self) -> bool {
+        self.automation
+    }
     pub fn session_id(&self) -> &str {
         &self.sid
     }
@@ -181,9 +186,11 @@ impl Principal {
     pub async fn revalidate(&self, conn: &mut PgConnection) -> Result<(), AuthError> {
         let user = sqlx::query_scalar::<_, i64>(
             "SELECT id FROM users
-             WHERE id=$1 AND status=0 AND COALESCE(bot_owner_id,0)=0 FOR SHARE",
+             WHERE id=$1 AND status=0 AND COALESCE(bot_owner_id,0)=0
+               AND (NOT $2 OR NULLIF(deletion_scheduled_at,TIMESTAMP '0001-01-01') IS NULL) FOR SHARE",
         )
         .bind(self.user_id.get())
+        .bind(self.automation)
         .fetch_optional(&mut *conn)
         .await?;
         if user.is_none() {

@@ -92,6 +92,7 @@ impl IdentityConfig {
             return Err(AuthError::TOKEN);
         }
         Ok(Principal {
+            automation: false,
             user_id: AccountId(claims.id),
             sid: claims.sid,
             expires_at: claims.exp,
