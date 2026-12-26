@@ -14,6 +14,7 @@ use sqlx::{PgConnection, Row};
 mod edit;
 mod history;
 mod timeline;
+mod tree;
 
 pub fn routes() -> Router<Application> {
     Router::new()

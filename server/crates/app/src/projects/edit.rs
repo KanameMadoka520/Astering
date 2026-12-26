@@ -218,7 +218,24 @@ async fn update(
     fields: Option<Fields>,
     ops: Vec<Op>,
 ) -> Result<Json<Value>> {
-    let mut tx = app.write(actor, id).await?;
+    let target = fields
+        .as_ref()
+        .and_then(|f| f.parent_project_id)
+        .or_else(|| {
+            ops.iter()
+                .rev()
+                .find(|op| op.path == "/parent_project_id" && op.op != "test")
+                .and_then(|op| op.value.as_i64())
+        });
+    let changes_tree = fields.is_some()
+        || ops.iter().any(|op| {
+            matches!(op.path.as_str(), "/is_archived" | "/parent_project_id") && op.op != "test"
+        });
+    let mut tx = if changes_tree {
+        tree::lock(app, actor, id, target.unwrap_or_default()).await?
+    } else {
+        app.write(actor, id).await?
+    };
     let row=sqlx::query("SELECT to_jsonb(p) AS doc,EXISTS(SELECT 1 FROM favorites WHERE entity_id=p.id AND kind=2 AND user_id=$2) AS star
         FROM projects p WHERE id=$1").bind(id).bind(actor.id()).fetch_one(&mut *tx).await?;
     let doc: Value = row.try_get("doc")?;
@@ -248,13 +265,23 @@ async fn update(
         }
         None => serde_json::from_value(form).map_err(|_| Problem::invalid())?,
     };
-    if f.parent_project_id.is_some_and(|p| p != parent) || f.is_archived {
-        return Err(Problem::unsupported());
-    }
     if !description {
         f.description.clear()
     }
     f.validate().await?;
+    if changes_tree {
+        tree::apply(
+            &mut tx,
+            actor,
+            id,
+            (parent, f.parent_project_id.unwrap_or(parent)),
+            (
+                doc["is_archived"].as_bool().ok_or_else(Problem::invalid)?,
+                f.is_archived,
+            ),
+        )
+        .await?;
+    }
     identifier(&mut tx, &f.identifier, id.0).await?;
     favorite(&mut tx, id, actor, f.is_favorite).await?;
     sqlx::query("UPDATE projects SET title=$2,identifier=$3,hex_color=$4,description=coalesce($5,description),position=$6,

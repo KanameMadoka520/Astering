@@ -36,3 +36,22 @@ pub async fn initial_views(
     .await?;
     Ok(())
 }
+
+// Match .81 project_access.go. A closer grant wins except that inherited
+// administration is sticky. A malformed grant must never confer access.
+pub const GRANTS: &str = r#"
+WITH direct_grants AS (
+ SELECT project_id, MAX(permission) AS permission FROM (
+    SELECT id AS project_id,2::bigint AS permission FROM projects WHERE owner_id=$1
+    UNION ALL SELECT project_id,permission FROM users_projects WHERE user_id=$1
+    UNION ALL SELECT tp.project_id,tp.permission FROM team_members tm
+        JOIN team_projects tp USING(team_id) WHERE tm.user_id=$1
+ ) all_grants GROUP BY project_id
+), ranked AS (
+ SELECT pa.project_id,g.permission,
+        ROW_NUMBER() OVER (PARTITION BY pa.project_id ORDER BY pa.depth) AS nearest
+ FROM direct_grants g JOIN project_ancestors pa ON pa.ancestor_id=g.project_id
+)
+SELECT project_id,
+ CASE WHEN MAX(permission)=2 THEN 2 ELSE MAX(CASE WHEN nearest=1 THEN permission END) END
+FROM ranked GROUP BY project_id"#;

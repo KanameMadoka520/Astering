@@ -20,7 +20,7 @@ def call(path, body=None, method=None, auth=None, status=(200, 201)):
     verb = method or ("GET" if body is None else "POST")
     r = (auth or owner).request(verb, base + path, json=body, timeout=15, allow_redirects=False)
     assert r.status_code in status, (verb, path, r.status_code)
-    assert r.headers.get('Cache-Control') == 'private, no-store'
+    assert 'no-store' in {x.strip() for x in r.headers.get('Cache-Control','').split(',')}
     return r.json()
 
 

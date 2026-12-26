@@ -166,7 +166,7 @@ fn person(row: &PgRow) -> Result<Value> {
 /// Only a final loss of read access removes assignments, subscriptions and
 /// outbound webhooks. Never erase content or unrelated user preferences.
 /// Evaluate surviving direct, team and ownership paths in the same transaction.
-async fn cleanup(db: &mut PgConnection, users: &[i64], roots: &[i64]) -> Result<()> {
+pub(crate) async fn cleanup(db: &mut PgConnection, users: &[i64], roots: &[i64]) -> Result<()> {
     if users.is_empty() || roots.is_empty() {
         return Ok(());
     }
