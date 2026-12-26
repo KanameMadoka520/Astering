@@ -185,7 +185,7 @@
 			<button
 				class="ba-control"
 				title={users?.map((u) => u.name || u.username).join(' · ')}
-				disabled={busy || !enabled}
+				disabled={busy || !enabled || !!session.guest}
 				aria-pressed={mine}
 				onclick={() => react(target, emoji, mine)}
 			>
@@ -193,7 +193,7 @@
 				{users?.length}
 			</button>
 		{/each}
-		{#if enabled}
+		{#if enabled && !session.guest}
 			<button
 				class="ba-control"
 				aria-expanded={picker === target}

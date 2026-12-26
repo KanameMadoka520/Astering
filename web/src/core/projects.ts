@@ -311,7 +311,19 @@ export function boardSource(session: Session, project: Project, view: ProjectVie
 			return data
 		},
 	}
-	return { getBoard, actions }
+	return {
+		getBoard,
+		actions: session.guest
+			? {
+					...actions,
+					identityType: 2,
+					oncheckin: undefined,
+					onfavorite: undefined,
+					relate: undefined,
+					findrelated: undefined,
+				}
+			: actions,
+	}
 }
 
 export async function saveProject(

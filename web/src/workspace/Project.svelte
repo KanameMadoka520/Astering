@@ -61,8 +61,10 @@
 		onselect={nav.select}
 		guard={nav.guard}
 		clean={nav.clean}
-		onlinked={(id: number) => nav.go('/tasks/' + id)}
-		onmanageviews={() => nav.go('/projects/' + project.id + '/settings/views?view=' + view.id)}
+		onlinked={(id: number) => (session.guest ? nav.select(id, true) : nav.go('/tasks/' + id))}
+		onmanageviews={session.guest
+			? undefined
+			: () => nav.go('/projects/' + project.id + '/settings/views?view=' + view.id)}
 		onview={(v) => nav.go(lastView(session, project.id!, v.id!))}
 		privateMode={masked}
 		onprivacy={(value) => (masked = value)}

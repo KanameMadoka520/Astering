@@ -119,7 +119,7 @@
 		onselect: nav.select,
 		guard: nav.guard,
 		clean: nav.clean,
-		onlinked: (id: number) => nav.go('/tasks/' + id),
+		onlinked: (id: number) => (session.guest ? nav.select(id, true) : nav.go('/tasks/' + id)),
 		privateMode: masked,
 		onprivacy: (value) => (masked = value),
 		onview: changeView,
@@ -386,7 +386,9 @@
 					{view}
 					{lang}
 					onselect={changeView}
-					manage={() => nav.go('/projects/' + pid + '/settings/views?view=' + vid)}
+					manage={session.guest
+						? undefined
+						: () => nav.go('/projects/' + pid + '/settings/views?view=' + vid)}
 				/>
 				<button
 					class="ba-control ba-icon"

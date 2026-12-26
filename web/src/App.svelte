@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte'
 	import { QueryClientProvider } from '@tanstack/svelte-query'
 	import { signIn, Failure, type Session, type SignIn } from './core/session'
+	import { takeInvitation } from './guest/invitation'
 	import { Navigation } from './core/navigation.svelte'
 	import { clearBoardPreferences } from './board/preferences'
 	import type { Lang } from './board/types'
@@ -18,6 +19,7 @@
 	)
 	let theme = $state<Theme>(readPreference('theme', ['auto', 'light', 'dark', 'stars'], 'auto'))
 	let dark = $state(matchMedia('(prefers-color-scheme: dark)').matches)
+	const invite = takeInvitation()
 	const nav = new Navigation()
 	let generation = 0
 	let channel: BroadcastChannel | undefined
@@ -72,18 +74,19 @@
 		const update = () => (dark = media.matches)
 		media.addEventListener('change', update)
 		window.addEventListener('popstate', nav.pop)
-		if (typeof BroadcastChannel !== 'undefined') {
+		if (!invite && typeof BroadcastChannel !== 'undefined') {
 			channel = new BroadcastChannel('astering.session')
 			channel.onmessage = () => {
 				reset()
 				nav.go('/', true)
 			}
 		}
-		void login({ kind: 'resume' })
-			.catch((error) => {
-				offline = !(error instanceof Failure && [400, 401, 403].includes(error.status))
-			})
-			.finally(() => (pending = false))
+		if (!invite)
+			void login({ kind: 'resume' })
+				.catch((error) => {
+					offline = !(error instanceof Failure && [400, 401, 403].includes(error.status))
+				})
+				.finally(() => (pending = false))
 		return () => {
 			channel?.close()
 			window.removeEventListener('popstate', nav.pop)
@@ -93,7 +96,19 @@
 	})
 </script>
 
-{#if pending}
+{#if invite}
+	{#await import('./guest/Entry.svelte')}
+		<div class="stage" role="status">
+			<Brand />{lang === 'zh-CN' ? '正在打开分享链接…' : 'Opening shared link…'}
+		</div>
+	{:then page}
+		<page.default {invite} {nav} {lang} {language} />
+	{:catch}
+		<div class="stage" role="alert">
+			{lang === 'zh-CN' ? '加载失败，请重新打开原分享链接。' : 'Reopen the original share link to retry.'}
+		</div>
+	{/await}
+{:else if pending}
 	<div class="stage" role="status">
 		<Brand /><span>{lang === 'zh-CN' ? '正在恢复登录…' : 'Restoring session…'}</span>
 	</div>

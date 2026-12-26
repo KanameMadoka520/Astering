@@ -95,9 +95,13 @@
 		note = ''
 		try {
 			await api.taskAttachmentsDelete({ client: session.client, path: path(removing), signal: life.signal })
-			note = zh
-				? '已解除任务附件关系。个人网盘原件保留。'
-				: 'Detached from this task. Personal Drive originals are kept.'
+			note = session.guest
+				? zh
+					? '已从任务移除附件。'
+					: 'Attachment removed.'
+				: zh
+					? '已解除任务附件关系。个人网盘原件保留。'
+					: 'Detached from this task. Personal Drive originals are kept.'
 		} catch {
 			failed()
 		} finally {
@@ -201,9 +205,9 @@
 				<button class="ba-control" {disabled} onclick={() => input?.click()}>
 					<Upload size={15} />{zh ? '上传附件' : 'Upload'}
 				</button>
-				<button class="ba-control" {disabled} onclick={() => (picker = true)}>
-					<HardDrive size={15} />{zh ? '从网盘选择' : 'Use Drive'}
-				</button>
+				{#if !session.guest}<button class="ba-control" {disabled} onclick={() => (picker = true)}>
+						<HardDrive size={15} />{zh ? '从网盘选择' : 'Use Drive'}
+					</button>{/if}
 			{/if}
 		</div>
 		{#if note}<small role="status">{note}</small>{/if}
@@ -272,9 +276,13 @@
 	>
 		<strong><bdi>{removing.file?.name}</bdi></strong>
 		<p>
-			{zh
-				? '这张任务卡的正文、封面和评论中相应的图片也会移除。个人网盘原件仍保留。'
-				: 'Matching images in the task description, cover and comments will be removed. Personal Drive originals are kept.'}
+			{session.guest
+				? zh
+					? '同时移除正文、封面和评论中的对应图片。'
+					: 'Also remove matching images from the description, cover and comments.'
+				: zh
+					? '这张任务卡的正文、封面和评论中相应的图片也会移除。个人网盘原件仍保留。'
+					: 'Matching images in the task description, cover and comments will be removed. Personal Drive originals are kept.'}
 		</p>
 		{#snippet footer()}<button class="action" disabled={busy} onclick={() => (removing = undefined)}>
 				{zh ? '取消' : 'Cancel'}

@@ -3,6 +3,8 @@
 	import { createQuery } from '@tanstack/svelte-query'
 	import {
 		Tags,
+		UsersRound,
+		Share2,
 		HardDrive,
 		CalendarDays,
 		Orbit,
@@ -96,6 +98,8 @@
 		calendar: zh ? '日历' : 'Calendar',
 		drive: zh ? '我的网盘' : 'Drive',
 		tags: zh ? '标签' : 'Labels',
+		teams: zh ? '团队' : 'Teams',
+		share: zh ? '项目共享' : 'Project sharing',
 		library: zh ? '项目' : 'Projects',
 		account: zh ? '账户与显示' : 'Account and display',
 		close: zh ? '关闭' : 'Close',
@@ -112,6 +116,7 @@
 		document.title = masked
 			? 'Astering'
 			: (project?.title ||
+					(route.name === 'teams' && labels.teams) ||
 					(route.name === 'labels' && labels.tags) ||
 					(route.name === 'upcoming' && labels.upcoming) ||
 					(route.name === 'aiSettings' && labels.aiSettings) ||
@@ -180,7 +185,7 @@
 		<LayoutDashboard size={20} />{full || zh ? labels.home : 'Home'}
 	</a>
 	<a
-		class={{ current: ['projects', 'project', 'task', 'layouts'].includes(route.name) }}
+		class={{ current: ['projects', 'project', 'task', 'share', 'layouts'].includes(route.name) }}
 		aria-current={route.name === 'projects' ? 'page' : undefined}
 		href="/projects"
 		onclick={(e) => go(e, '/projects')}
@@ -260,6 +265,15 @@
 	>
 		<HardDrive size={20} />{full ? labels.drive : zh ? '网盘' : labels.drive}
 	</a>
+	<a
+		class={{ current: route.name === 'teams' }}
+		href="/teams"
+		aria-current={route.name === 'teams' ? 'page' : undefined}
+		onclick={(e) => go(e, '/teams')}
+		title={labels.teams}
+	>
+		<UsersRound size={20} />{labels.teams}
+	</a>
 	{#if full && !masked}
 		<div class="shortcuts">
 			{#each active as p (p.id)}
@@ -295,6 +309,17 @@
 	<span class="tagline">{zh ? 'Aster的AI集成工业系统' : 'Aster’s AI-integrated industrial system'}</span>
 	<span class="grow"></span>
 	{#if project && !masked}
+		{#if project.max_permission === 2 && !project.is_archived && route.name !== 'share'}
+			<a
+				class="icon-key"
+				href={'/projects/' + project.id + '/settings/share'}
+				aria-label={labels.share}
+				title={labels.share}
+				onclick={(e) => go(e, e.currentTarget.href)}
+			>
+				<Share2 size={18} />
+			</a>
+		{/if}
 		{#key project.id}
 			{#await import('../workspace/Announcement.svelte') then page}
 				<page.default {lang} {session} {project} />
@@ -340,6 +365,12 @@
 			{:catch err}
 				<Issue {lang} error={err} />
 			{/await}
+		{:else if route.name === 'teams'}
+			{#await import('../sharing/Teams.svelte')}
+				<div role="status" class="stage">{zh ? '正在读取团队…' : 'Opening teams…'}</div>
+			{:then page}
+				<page.default {session} {lang} {nav} />
+			{:catch err}<Issue {lang} error={err} />{/await}
 		{:else if route.name === 'storage'}
 			{#await import('../storage/Storage.svelte')}
 				<div role="status" class="stage">{zh ? '正在读取存储空间…' : 'Opening storage…'}</div>
@@ -397,6 +428,14 @@
 			{/await}
 		{:else if route.name === 'projects'}
 			<Library {session} {nav} {lang} projects={records} />
+		{:else if project && route.name === 'share' && project.max_permission === 2 && !project.is_archived}
+			{#key project.id}
+				{#await import('../sharing/ProjectSharing.svelte')}
+					<div role="status" class="stage">{zh ? '正在读取项目权限…' : 'Opening access settings…'}</div>
+				{:then page}
+					<page.default {project} {session} {nav} {lang} projects={records} />
+				{:catch err}<Issue {lang} error={err} />{/await}
+			{/key}
 		{:else if project && (route.name === 'layouts' || (route.name === 'project' && !project.views?.length && project.max_permission === 2))}
 			{#key project.id}
 				{#await import('../views/Layouts.svelte')}

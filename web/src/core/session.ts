@@ -134,6 +134,27 @@ export async function signIn(request: SignIn, expired: () => void): Promise<Sess
 	})
 }
 
+export async function visit(share: string, password: string, signal: AbortSignal, expired: () => void) {
+	const { data } = await api.authLinkShare({
+		client: anonymous,
+		path: { share },
+		body: { password },
+		credentials: 'omit',
+		signal,
+	})
+	if (!data.token || !data.project_id || !data.id) throw new Failure(401)
+	const session = new Session(data.token, expired, data.project_id)
+	try {
+		const profile = await api.userShow({ client: session.client, signal })
+		if (profile.data.id !== -data.id) throw new Failure(401)
+		session.user = profile.data
+		return session
+	} catch (error) {
+		session.close()
+		throw error
+	}
+}
+
 export class Session {
 	user!: UserInfoBody
 	readonly client = transport()
@@ -149,9 +170,19 @@ export class Session {
 	constructor(
 		token: string,
 		private expired: () => void,
+		readonly guest?: number,
 	) {
 		this.token = token
-		this.key = keyOf(token)
+		this.key = guest ? 'guest' : keyOf(token)
+		if (guest)
+			this.client.interceptors.error.use((error) => {
+				// A revoked share can fail on any request, including in an already open drawer.
+				if (error instanceof Failure && error.code === 13003 && !this.signal.aborted) {
+					this.close()
+					this.expired()
+				}
+				return error
+			})
 		this.client.setConfig({
 			fetch: async (req) => {
 				if (!(req instanceof Request) || !req.url.startsWith(baseUrl + '/')) throw new Failure(400)
@@ -163,7 +194,11 @@ export class Session {
 					signal.throwIfAborted()
 					const headers = new Headers(req.headers)
 					headers.set('Authorization', 'Bearer ' + this.token)
-					const res = await fetch(req, { signal, headers })
+					const res = await fetch(req, {
+						signal,
+						headers,
+						credentials: this.guest ? 'omit' : req.credentials,
+					})
 					this.check()
 					return res
 				}
@@ -274,6 +309,11 @@ export class Session {
 		if (this.signal.aborted) cancelled()
 	}
 	private renew() {
+		if (this.guest) {
+			this.close()
+			this.expired()
+			throw new Failure(401)
+		}
 		return (this.renewing ??= exclusive(async () => {
 			this.check()
 			try {
@@ -303,9 +343,11 @@ export class Session {
 		})
 	}
 	async remember() {
+		if (this.guest) throw new Failure(403)
 		await api.authAccountSessionsRemember({ client: this.client, headers: manage })
 	}
 	async logout() {
+		if (this.guest) return this.close()
 		await api.authLogout({ client: this.client })
 		this.close()
 	}

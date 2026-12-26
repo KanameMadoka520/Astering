@@ -185,16 +185,16 @@
 					<dd>{task.priority}</dd>{/if}
 				{#if task.percent_done}<dt>{t('progress')}</dt>
 					<dd>{Math.round(task.percent_done * 100)}%</dd>{/if}
-				{#if !board.props.session && task.assignees?.length}
+				{#if (!board.props.session || board.props.session.guest) && task.assignees?.length}
 					<dt>{t('assignees')}</dt>
 					<dd>{task.assignees.map((person) => person.name || person.username).join(' · ')}</dd>
 				{/if}
-				{#if !board.props.session && task.labels?.length}
+				{#if (!board.props.session || board.props.session.guest) && task.labels?.length}
 					<dt>{t('labels')}</dt>
 					<dd>{task.labels.map((tag) => tag.title).join(' · ')}</dd>
 				{/if}
 			</dl>
-			{#if board.props.session}
+			{#if board.props.session && !board.props.session.guest}
 				<Routine session={board.props.session} {board} task={current} writable={!!writable} />
 				<Assignees
 					session={board.props.session}

@@ -10,6 +10,8 @@ export function projectURL(p: Project) {
 export function route(url: URL) {
 	const paths = {
 		'/calendar': 'calendar',
+		'/teams': 'teams',
+		'/teams/new': 'teams',
 		'/user/settings/storage': 'storage',
 		'/user/settings/ai': 'aiSettings',
 		'/tasks/by/upcoming': 'upcoming',
@@ -32,11 +34,22 @@ export function route(url: URL) {
 			: Object.hasOwn(paths, url.pathname)
 				? paths[url.pathname as keyof typeof paths]
 				: 'missing'
-	const settings = /^\/projects\/([1-9]\d*)\/settings\/views\/?$/.exec(url.pathname)
+	const team = /^\/teams\/[1-9]\d*\/edit\/?$/.test(url.pathname)
+	const settings = /^\/projects\/([1-9]\d*)\/settings\/(views|share)\/?$/.exec(url.pathname)
 	const match = /^\/projects\/(\d+)(?:\/(\d+))?\/?$/.exec(url.pathname)
 	const direct = /^\/tasks\/(\d+)\/?$/.exec(url.pathname)
 	return {
-		name: settings ? 'layouts' : match ? 'project' : direct ? 'task' : literal,
+		name: team
+			? 'teams'
+			: settings
+				? settings[2] === 'share'
+					? 'share'
+					: 'layouts'
+				: match
+					? 'project'
+					: direct
+						? 'task'
+						: literal,
 		project: Number(settings?.[1] ?? match?.[1]) || null,
 		view: Number(match?.[2]) || null,
 		task: Number(direct?.[1] ?? url.searchParams.get('task')) || null,
@@ -45,6 +58,7 @@ export function route(url: URL) {
 type LeaveGuard = (leavingDocument: boolean) => boolean
 export class Navigation {
 	private guards = new Set<LeaveGuard>()
+	private marker = history.state?.asteringGuest ? { asteringGuest: true } : {}
 	private index = Number(history.state?.asteringIndex) || 0
 	constructor() {
 		history.replaceState({ ...history.state, asteringIndex: this.index }, '')
@@ -78,10 +92,17 @@ export class Navigation {
 	url = $state.raw(new URL(location.href))
 	current = $derived(route(this.url))
 	pop = () => {
+		if (
+			location.hash.startsWith('#share-auth-token=') ||
+			Boolean(history.state?.asteringGuest) !== Boolean(this.marker.asteringGuest)
+		) {
+			location.reload()
+			return
+		}
 		const next = history.state?.asteringIndex
 		if (location.href !== this.url.href && !this.mayLeave()) {
 			if (Number.isSafeInteger(next) && next !== this.index) history.go(this.index - next)
-			else history.pushState({ asteringIndex: this.index }, '', this.url)
+			else history.pushState({ ...this.marker, asteringIndex: this.index }, '', this.url)
 			return
 		}
 		this.index = Number.isSafeInteger(next) ? next : this.index
@@ -91,7 +112,7 @@ export class Navigation {
 		const url = new URL(target, location.href)
 		if (url.origin !== location.origin || url.href === location.href || !this.mayLeave()) return
 		if (!replace) this.index++
-		history[replace ? 'replaceState' : 'pushState']({ asteringIndex: this.index }, '', url)
+		history[replace ? 'replaceState' : 'pushState']({ ...this.marker, asteringIndex: this.index }, '', url)
 		this.url = url
 	}
 	select = (id: number | null, replace = false) => {
@@ -106,7 +127,11 @@ export class Navigation {
 		const replacing = replace || !!this.current.task
 		if (!replacing) this.index++
 		history[replacing ? 'replaceState' : 'pushState'](
-			{ asteringIndex: this.index, asteringDrawer: !!id && (!replacing || history.state?.asteringDrawer) },
+			{
+				...this.marker,
+				asteringIndex: this.index,
+				asteringDrawer: !!id && (!replacing || history.state?.asteringDrawer),
+			},
 			'',
 			url,
 		)

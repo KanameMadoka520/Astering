@@ -1,0 +1,180 @@
+.sharing-ui {
+	container: sharing / inline-size;
+	min-block-size: 0;
+	min-inline-size: 0;
+	flex: 1;
+	overflow: auto;
+	overscroll-behavior: contain;
+	background: var(--paper);
+}
+.sharing-sheet {
+	margin: 0 auto;
+	width: min(100%, 1220px);
+	padding: clamp(16px, 3cqw, 38px) clamp(16px, 3cqw, 38px) 96px;
+}
+.sharing-ui .overline {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	color: var(--muted);
+	font: 600 0.76rem var(--mono);
+	letter-spacing: 0.045em;
+}
+.sharing-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	flex-wrap: wrap;
+	position: relative;
+	padding: 0 0 18px;
+	margin-block-end: 15px;
+	border-bottom: 2px solid currentColor;
+}
+.sharing-head::after {
+	content: '';
+	position: absolute;
+	inset: auto 0 -2px auto;
+	width: clamp(66px, 12%, 145px);
+	height: 8px;
+	background: repeating-linear-gradient(120deg, var(--ink) 0 3px, var(--paper) 3px 6px);
+}
+.sharing-head > div:first-child {
+	min-width: 0;
+	flex: 1 1 50%;
+}
+.sharing-head h1 {
+	font-size: clamp(1.7rem, 3.8cqw, 2.4rem);
+	line-height: 1.15;
+	letter-spacing: -0.03em;
+	margin: 8px 0 0;
+	overflow-wrap: anywhere;
+}
+.sharing-head > div > .action {
+	font-size: 0.84rem;
+	padding: 0 4px;
+	min-height: 32px;
+	color: var(--muted);
+}
+.sharing-panel {
+	border: 1px solid var(--line);
+	background: var(--surface);
+	min-width: 0;
+}
+.sharing-actions,
+.sharing-bar {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+.sharing-bar {
+	padding: 10px 0;
+	border-bottom: 1px solid var(--line);
+}
+.sharing-bar .digits {
+	color: var(--muted);
+	font-size: 0.8rem;
+}
+.sharing-ui .sharing-search {
+	position: relative;
+	min-width: min(100%, 150px);
+	flex: 1 1 170px;
+	max-width: 320px;
+	margin-inline-end: auto;
+}
+.sharing-ui .sharing-search svg {
+	color: var(--muted);
+	position: absolute;
+	left: 11px;
+	top: 50%;
+	transform: translateY(-50%);
+}
+.sharing-ui .sharing-search input {
+	padding-inline-start: 34px;
+}
+.sharing-ui .sharing-record {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	flex-wrap: wrap;
+	padding: 14px 0;
+}
+.sharing-ui .sharing-record + .sharing-record {
+	border-top: 1px solid var(--line);
+}
+.sharing-ui .sharing-record .sharing-actions {
+	margin-inline-start: auto;
+}
+.sharing-ui .sharing-record small {
+	font-size: 0.8rem;
+	color: var(--muted);
+	line-height: 1.4;
+}
+.sharing-ui .sharing-person {
+	min-width: 0;
+	flex: 1 1 165px;
+	display: grid;
+	gap: 5px;
+}
+.sharing-ui .role {
+	font-size: 0.82rem;
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	border: 1px solid var(--line);
+	padding: 4px 8px;
+	line-height: 1.25;
+	color: var(--ink);
+	font-weight: 550;
+}
+.sharing-ui .role.admin {
+	background: color-mix(in srgb, var(--accent) 18%, var(--surface));
+}
+.sharing-ui .role.edit {
+	background: color-mix(in srgb, var(--blue) 9%, var(--surface));
+}
+.sharing-ui button {
+	white-space: normal;
+	overflow-wrap: anywhere;
+	line-height: 1.3;
+}
+.sharing-ui .action {
+	max-width: 100%;
+}
+.sharing-ui .action:hover:not(:disabled, :where(.solid)) {
+	background: color-mix(in srgb, var(--blue) 7%, var(--surface));
+}
+.sharing-ui .row-name {
+	overflow-wrap: anywhere;
+	min-width: 0;
+}
+.sharing-ui .hint,
+.sharing-ui .notice {
+	overflow-wrap: anywhere;
+}
+@container sharing (max-width:580px) {
+	.sharing-sheet {
+		padding: 12px 12px 80px;
+	}
+	.sharing-head {
+		gap: 6px;
+		margin-block-end: 10px;
+	}
+	.sharing-ui .sharing-record {
+		gap: 8px;
+	}
+	.sharing-ui .sharing-record .sharing-actions {
+		justify-content: flex-end;
+	}
+	.sharing-ui .sharing-bar {
+		gap: 6px;
+	}
+	.sharing-ui .sharing-search {
+		max-width: none;
+		flex-basis: 135px;
+	}
+	.sharing-ui .sharing-actions .action {
+		padding: 7px 10px;
+	}
+}

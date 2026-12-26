@@ -42,7 +42,7 @@
 >
 	{#if !bodyOnly}<header>
 			<div>
-				<span class="digits">{kicker}</span>
+				<span class="digits" title={kicker}>{kicker}</span>
 				<h2>{title}</h2>
 			</div>
 			<button
@@ -102,13 +102,24 @@
 		border-block-end: 1px solid var(--line);
 		padding: 12px clamp(12px, 3vw, 20px);
 	}
+	header > div {
+		min-width: 0;
+	}
+	header > button {
+		flex-shrink: 0;
+	}
 	header span {
+		display: block;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
 		color: var(--muted);
 	}
 	h2 {
 		font-size: 1.2rem;
 		margin: 2px 0 0;
 		text-wrap: pretty;
+		overflow-wrap: anywhere;
 		line-height: 1.3;
 	}
 	.inner {

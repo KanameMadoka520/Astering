@@ -74,21 +74,21 @@
 	wide
 >
 	<div class="summary">
-		<strong>{task.title}</strong>
-		<button
-			class="action"
-			disabled={busy}
-			aria-pressed={form.favorite}
-			onclick={() => (form.favorite = !form.favorite)}
-		>
-			<Star size={16} fill={form.favorite ? 'currentColor' : 'none'} />{form.favorite
-				? zh
-					? '已收藏'
-					: 'In favorites'
-				: zh
-					? '收藏'
-					: 'Favorite'}
-		</button>
+		<strong>{task.title}</strong>{#if !board.props.session?.guest}
+			<button
+				class="action"
+				disabled={busy}
+				aria-pressed={form.favorite}
+				onclick={() => (form.favorite = !form.favorite)}
+			>
+				<Star size={16} fill={form.favorite ? 'currentColor' : 'none'} />{form.favorite
+					? zh
+						? '已收藏'
+						: 'In favorites'
+					: zh
+						? '收藏'
+						: 'Favorite'}
+			</button>{/if}
 	</div>
 	<fieldset disabled={busy} class="layout">
 		<section>
