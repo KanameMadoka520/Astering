@@ -54,3 +54,10 @@
 - Web 构建后在 web/ 运行 ../tools/rewrite/lab run python3 -B ../tools/rewrite/preview.py node tests/discussion.mjs。Chromium、Firefox、WebKit 各 1440、390、320 宽三种，comments42 三组进程退出码均为零。合成账户登录后在进程内复用各自会话，保持默认限流。未发出草稿、手机控件、只读和第二协作者、编辑删除回读与表情回读已检查。
 - 0a30aba92 的 13 个业务工具复用 Rust 领域事务，agent28.log 涵盖私密资料和审批后归档拒绝。426589250 的笔记整理离线协议夹具通过，见 server/target/conversations-org4.log。465ac7ba2 录音与文章的六种尺寸实测见 [笔记记录](NOTES.md)，WS 夹具与设备实测应分开记录。模型配置的后端与浏览器证据见 [会话记录](CONVERSATIONS.md)。
 - 继续任务负责人界面、重复打卡、工时、权限接口、星图、录音 WS 与工具覆盖。大型构建和浏览器联测串行降优先级。开放项目恢复和后台执行前先验证并发归属、密文兼容和引用保护。未达上线条件。
+
+## 2026-12-27　周期打卡、语音控制、视图生命周期
+
+- 7851ed6ab、680783a6f 接入打卡、负责人、周期提醒、旧式每日和配额记录。隔离日志 routine4 对照旧新旧三轮写读。web/tests/routine.mjs 在 Chromium、Firefox、WebKit 各 1440、390、320 宽完成分派、周目标、进度、历史、翻月和撤销。routine8 各引擎日志与退出码均成功。属性测试 6 项，含跨期与版本变化。初始定位器将选项文字一起匹配导致超时，已按可访问名称修正。
+- 118080aa3 的语音控制意图与个人别名见 [CONVERSATIONS](CONVERSATIONS.md)。5d50e81b1 为 Android 通知令牌与客户端快照，合成互通和待验范围见 server/crates/app/src/client_notifications/README.md。未完成真机测试。
+- b3b120ec4 的视图和栏目管理经 tools/rewrite/lab run python3 -B tools/rewrite/layouts_http.py 在临时 PostgreSQL 库对照旧新旧三轮，日志 layouts3-http。合成项目 SEA 共 12 张任务，删除默认栏和完成栏后在留存栏中顺序一致，保护最后一栏。另一视图在表格、看板、列表、看板间切换后不重复建栏。项目写者可删栏，无权删视图。
+- 继续界面集成、筛选与排序、任务生命周期，补设备、令牌和副作用验证。未完成的事项不得以通过行数替代验收。现网保持原样。
