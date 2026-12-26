@@ -152,6 +152,7 @@ mod tests {
             let raw = json!({"project_id":2,"version":{"id":3,"project_id":2},"verified":verified,"changed_task_ids":[8,9],"removed_task_ids":[10],"id_map":{"tasks":{"8":8}}});
             state.resolve(Some(id), Ok(raw.clone()), 30);
             assert_eq!(state.result["operations"][0]["verified"], expected);
+            assert_eq!(state.result["actions"][0]["result_ref"], id.to_string());
             assert_eq!(
                 serde_json::from_str::<Value>(
                     state.result["actions"][0]["result"].as_str().unwrap()
