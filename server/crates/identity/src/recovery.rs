@@ -80,6 +80,8 @@ pub enum Notice {
         link: Zeroizing<String>,
     },
     PasswordChanged,
+    InvalidTotp,
+    AccountLocked,
     ChangeRequested {
         new_email: String,
     },

@@ -114,7 +114,7 @@ impl IdentityConfig {
         Ok(())
     }
 
-    fn cutoffs(&self) -> (NaiveDateTime, NaiveDateTime) {
+    pub(super) fn cutoffs(&self) -> (NaiveDateTime, NaiveDateTime) {
         let now = Utc::now().naive_utc();
         (
             now - Duration::seconds(self.session_ttl.into()),

@@ -13,7 +13,6 @@ use axum::{
 };
 use chrono::Utc;
 use serde::Deserialize;
-use totp_rs::{Builder, Secret};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -57,7 +56,7 @@ struct Enrollment {
 impl TotpState {
     // All operations on one account run under the SQL user lock. Only the
     // short in-memory check needs the mutex. No database or bcrypt work here.
-    fn consume(&self, uid: i64, valid_step: Option<u64>) -> Result<bool, AuthError> {
+    pub(super) fn consume(&self, uid: i64, valid_step: Option<u64>) -> Result<u8, AuthError> {
         let now = Instant::now();
         let mut entries = self.entries.lock().map_err(|_| AuthError::INTERNAL)?;
         if entries.len() >= 65_536 && !entries.contains_key(&uid) {
@@ -72,14 +71,14 @@ impl TotpState {
         entry.used.retain(|(_, until)| *until > now);
         let Some(step) = valid_step else {
             entry.failures = entry.failures.saturating_add(1);
-            return Ok(entry.failures >= 10);
+            return Ok(entry.failures);
         };
         if entry.used.iter().any(|(used, _)| *used == step) {
             return Err(AuthError::TOTP_USED);
         }
         entry.used.push((step, now + Duration::from_secs(90)));
         entry.failures = 0;
-        Ok(false)
+        Ok(0)
     }
 
     pub(super) fn reset(&self, uid: i64) -> Result<(), AuthError> {
@@ -191,29 +190,9 @@ pub(super) async fn login(
     .fetch_optional(&mut *tx)
     .await?;
     if let Some(secret) = secret {
-        let secret = Zeroizing::new(secret);
-        let code = Zeroizing::new(totp_passcode);
-        let code = code.trim();
-        if code.is_empty() {
-            return Err(AuthError::TOTP);
-        }
-        let verifier = Builder::new()
-            .with_secret(Secret::try_from_base32(secret.as_str()).map_err(|_| AuthError::INTERNAL)?)
-            .build()
-            .map_err(|_| AuthError::INTERNAL)?;
-        let step = verifier.check_current(code);
-        if api.totp.consume(user.id, step)? {
-            sqlx::query("UPDATE users SET status=3, updated=$2 WHERE id=$1 AND status=0")
-                .bind(user.id)
-                .bind(Utc::now().naive_utc())
-                .execute(&mut *tx)
-                .await?;
-            tx.commit().await?;
-            api.totp.reset(user.id)?;
-        } else if step.is_some() {
-            return issue(&api, &user, long_token, peer, &headers, tx).await;
-        }
-        return Err(AuthError::TOTP);
+        tx = api
+            .verify_factor(tx, user.id, secret, totp_passcode)
+            .await?;
     }
     issue(&api, &user, long_token, peer, &headers, tx).await
 }

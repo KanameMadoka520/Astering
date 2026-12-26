@@ -191,8 +191,16 @@ def run(go, rust):
     call(rust, "/v2/user/password", token=other, data=dict(old_password=password, new_password=updated))
     call(go, "/v2/user/token/refresh", data={}, cookie=old_cookie, code=401)
     call(rust, "/v2/user", token=new, code=401)
-    pair(call(go, "/v2/login", data=dict(username=alternate, password=updated)))
+    signed, _ = pair(call(go, "/v2/login", data=dict(username=alternate, password=updated)))
     print("ok • Rust email, password rotation and all-session revocation read by .81")
+
+    setup = normalized(call(rust, "/v2/user/settings/totp/enroll", token=signed, data={"password":updated}))
+    legacy_setup = normalized(call(go, "/v2/user/settings/totp", token=signed))
+    assert setup == legacy_setup, ([k for k in set(setup)|set(legacy_setup) if setup.get(k)!=legacy_setup.get(k)], legacy_setup.get("$schema"))
+    for endpoint in (go,rust):
+        image = call(endpoint, "/v2/user/settings/totp/qrcode", token=signed)
+        assert image.headers["Content-Type"].startswith("image/jpeg") and image.content.startswith(b"\xff\xd8")
+    print("ok • .81 reads Rust draft TOTP enrollment and both sides generate JPEG")
 
 
 if __name__ == "__main__":

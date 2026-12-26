@@ -5,12 +5,15 @@
 #![forbid(unsafe_code)]
 
 mod accounts;
+mod cleanup;
+pub use cleanup::Expired;
 mod credentials;
 mod recovery;
 mod registration;
 pub use recovery::{AccountMail, Notice};
 mod error;
 mod local;
+mod mfa;
 mod profile;
 mod sessions;
 mod throttle;
@@ -45,6 +48,7 @@ pub struct IdentityConfig {
     pub local_enabled: bool,
     pub registration_enabled: bool,
     pub mailer_enabled: bool,
+    pub totp_enabled: bool,
     mail_queue: Option<tokio::sync::mpsc::Sender<AccountMail>>,
     pub max_items_per_page: u32,
     pub limits: RateLimits,
@@ -76,6 +80,7 @@ impl IdentityConfig {
             local_enabled: true,
             registration_enabled: false,
             mailer_enabled: false,
+            totp_enabled: true,
             mail_queue: None,
             max_items_per_page: 50,
             limits: RateLimits::default(),
@@ -119,6 +124,7 @@ pub struct Identity {
     pool: PgPool,
     config: Arc<IdentityConfig>,
     bcrypt_slots: Arc<Semaphore>,
+    qr_slots: Arc<Semaphore>,
     throttle: Arc<Throttle>,
     totp: Arc<local::TotpState>,
     reauth: Arc<credentials::Attempts>,
@@ -184,6 +190,7 @@ impl Identity {
             throttle: Arc::new(Throttle::new(config.limits)),
             config: Arc::new(config),
             bcrypt_slots: Arc::new(Semaphore::new(2)),
+            qr_slots: Arc::new(Semaphore::new(2)),
         }
     }
 
@@ -280,6 +287,15 @@ impl Identity {
                     "/user/settings/avatar/provider",
                     get(profile::avatar_provider),
                 );
+        }
+
+        if self.config.totp_enabled {
+            router = router
+                .route("/user/settings/totp", get(mfa::status))
+                .route("/user/settings/totp/enroll", post(mfa::enroll))
+                .route("/user/settings/totp/enable", post(mfa::enable))
+                .route("/user/settings/totp/disable", post(mfa::disable))
+                .route("/user/settings/totp/qrcode", get(mfa::qrcode));
         }
 
         let guard = |kind| middleware::from_fn_with_state((state.clone(), kind), throttle::guard);

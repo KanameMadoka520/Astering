@@ -858,3 +858,398 @@ async fn confirmation_email_swap_and_single_use_recovery() {
     .expect(200);
     f.finish().await;
 }
+
+#[tokio::test]
+#[ignore = "requires isolated identity PostgreSQL .81 schema"]
+async fn enrollment_qr_replay_activation_and_disable() {
+    let f = Fixture::prepare().await;
+    f.user("sample-user").await;
+    f.user("someone-else").await;
+    let first = f.login("sample-user").await;
+    let second = f.login("sample-user").await;
+    let unrelated = f.login("someone-else").await;
+    let path = "/api/v2/user/settings/totp";
+    let enrollment = "/api/v2/user/settings/totp/enroll";
+    let qr = "/api/v2/user/settings/totp/qrcode";
+    let bearer = first.bearer();
+    let headers = [("authorization", bearer.as_str())];
+    request(&f.app, "GET", path, None, &headers)
+        .await
+        .error(412, 1016);
+    request(
+        &f.app,
+        "POST",
+        enrollment,
+        Some(json!({"password":"wrong"})),
+        &headers,
+    )
+    .await
+    .error(403, 1011);
+    let enroll = || {
+        request(
+            &f.app,
+            "POST",
+            enrollment,
+            Some(json!({"password":"sample-user"})),
+            &headers,
+        )
+    };
+    let setup = enroll().await.expect(200);
+    enroll().await.error(412, 1015);
+    assert_eq!(setup.json["enabled"], false);
+    assert!(
+        setup.json["$schema"]
+            .as_str()
+            .unwrap()
+            .ends_with("/TOTP.json")
+    );
+    let uri = setup.json["url"].as_str().unwrap();
+    assert!(uri.starts_with("otpauth://totp/Astering:") && uri.contains("issuer=Astering"));
+    request(
+        &f.app,
+        "GET",
+        qr,
+        None,
+        &[("authorization", &unrelated.bearer())],
+    )
+    .await
+    .error(412, 1016);
+    let image = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(qr)
+                .header("authorization", &bearer)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(image.status(), 200);
+    assert_eq!(image.headers()[header::CONTENT_TYPE], "image/jpeg");
+    assert_eq!(image.headers()[header::CACHE_CONTROL], "no-store");
+    let bytes = to_bytes(image.into_body(), 1_000_000).await.unwrap();
+    let pixels = jpeg_decoder::Decoder::new(bytes.as_ref()).decode().unwrap();
+    let decoded = quircs::Quirc::default()
+        .identify(300, 300, &pixels)
+        .next()
+        .unwrap()
+        .unwrap()
+        .decode()
+        .unwrap();
+    assert!(decoded.payload == uri.as_bytes());
+    let verifier = totp_rs::Builder::new()
+        .with_secret(
+            totp_rs::Secret::try_from_base32(setup.json["secret"].as_str().unwrap()).unwrap(),
+        )
+        .build()
+        .unwrap();
+    let now = || chrono::Utc::now().timestamp().unsigned_abs();
+    // Exercise all three skew slots without relying on a particular wall-clock phase.
+    let wait = verifier.next_step_current() - now();
+    if wait < 3 {
+        tokio::time::sleep(std::time::Duration::from_secs(wait + 1)).await
+    }
+    let start = now();
+    let previous = verifier.generate(start - 30).to_string();
+    let current = verifier.generate(start).to_string();
+    let next = verifier.generate(start + 30).to_string();
+    let enable = |pass: &str| {
+        request(
+            &f.app,
+            "POST",
+            "/api/v2/user/settings/totp/enable",
+            Some(json!({"password":"sample-user","passcode":pass})),
+            &headers,
+        )
+    };
+    enable("not-valid").await.error(412, 1017);
+    enable(&previous).await.expect(200);
+    me(&f.app, &bearer).await.error(401, 11);
+    renew(&f.app, &second.cookie(REFRESH))
+        .await
+        .error(401, 16002);
+    me(&f.app, &unrelated.bearer()).await.expect(200);
+    let login = |pass: &str| {
+        request(
+            &f.app,
+            "POST",
+            "/api/v2/login",
+            Some(json!({"username":"sample-user","password":"sample-user","totp_passcode":pass})),
+            &[],
+        )
+    };
+    login(&previous).await.error(412, 1039);
+    let session = login(&current).await.expect(200);
+    let credential = session.bearer();
+    let headers = [("authorization", credential.as_str())];
+    let status = request(&f.app, "GET", path, None, &headers)
+        .await
+        .expect(200);
+    assert!(
+        status.json["secret"] == "" && status.json["url"] == "" && status.json["enabled"] == true
+    );
+    request(&f.app, "GET", qr, None, &headers)
+        .await
+        .error(403, 1037);
+    let disable = |code: &str| {
+        request(
+            &f.app,
+            "POST",
+            "/api/v2/user/settings/totp/disable",
+            Some(json!({"password":"sample-user","totp_passcode":code})),
+            &headers,
+        )
+    };
+    disable(&current).await.error(412, 1039);
+    disable("").await.error(412, 1017);
+    disable(&next).await.expect(200);
+    request(&f.app, "GET", path, None, &headers)
+        .await
+        .error(412, 1016);
+    f.login("sample-user").await;
+    f.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "requires isolated identity PostgreSQL .81 schema"]
+async fn sweep_is_bounded_and_skips_locked_rows() {
+    use astering_identity::Expired;
+    let f = Fixture::prepare().await;
+    let uid = f.user("sweep-user").await;
+    let active = f.login("sweep-user").await;
+    let remembered = device(&f.app, "/remember", &active.bearer(), "", None)
+        .await
+        .expect(200);
+    let stale = f.login("sweep-user").await;
+    let sid = remembered.json["accounts"][0]["session_id"]
+        .as_str()
+        .unwrap();
+    sqlx::query("UPDATE sessions SET last_active=now()-INTERVAL '5 days',is_long_session=(id=$1)")
+        .bind(sid)
+        .execute(&f.db)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE aster_account_devices SET expires=now()-INTERVAL '1 hour'")
+        .execute(&f.db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO user_tokens(user_id,token,kind,created)
+        SELECT $1,'not-a-credential',i,now()-INTERVAL '25 hours' FROM generate_series(1,4) AS i",
+    )
+    .bind(uid)
+    .execute(&f.db)
+    .await
+    .unwrap();
+    let mut tx = f.db.begin().await.unwrap();
+    sqlx::query("SELECT id FROM sessions WHERE NOT is_long_session FOR UPDATE")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let clean = f.identity.cleanup_expired(1).await.unwrap();
+    assert_eq!(
+        clean,
+        Expired {
+            sessions: 0,
+            devices: 1,
+            bindings: 1,
+            proofs: 1
+        }
+    );
+    tx.rollback().await.unwrap();
+    let clean = f.identity.cleanup_expired(20).await.unwrap();
+    assert_eq!(
+        clean,
+        Expired {
+            sessions: 1,
+            devices: 0,
+            bindings: 0,
+            proofs: 1
+        }
+    );
+    assert_eq!(
+        f.identity.cleanup_expired(2).await.unwrap(),
+        Expired::default()
+    );
+    renew(&f.app, &stale.cookie(REFRESH))
+        .await
+        .error(401, 16002);
+    renew(&f.app, &active.cookie(REFRESH)).await.expect(200);
+    let kinds: Vec<i32> = sqlx::query_scalar("SELECT kind FROM user_tokens ORDER BY kind")
+        .fetch_all(&f.db)
+        .await
+        .unwrap();
+    assert_eq!(kinds, [2, 4]);
+    sqlx::query("UPDATE users SET pending_email='other@example.test'")
+        .execute(&f.db)
+        .await
+        .unwrap();
+    assert_eq!(f.identity.cleanup_expired(2).await.unwrap().proofs, 1);
+    f.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "requires isolated identity PostgreSQL .81 schema"]
+async fn mail_rollback_resend_and_cancel() {
+    let f = Fixture::prepare().await;
+    let mut cfg = config();
+    cfg.registration_enabled = true;
+    cfg.mailer_enabled = true;
+    let disconnected = app(&Identity::new(f.db.clone(), cfg));
+    request(
+        &disconnected,
+        "POST",
+        "/api/v2/register",
+        Some(json!({
+            "username":"blocked-user","password":"blocked-user","email":"a@example.test"
+        })),
+        &[],
+    )
+    .await
+    .expect(503);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM users")
+            .fetch_one(&f.db)
+            .await
+            .unwrap(),
+        0
+    );
+    let id = f.user("new-user").await;
+    sqlx::query("UPDATE users SET pending_email='new.address@example.test' WHERE id=$1")
+        .bind(id)
+        .execute(&f.db)
+        .await
+        .unwrap();
+    let mut cfg = config();
+    let (sender, mut receiver) = tokio::sync::mpsc::channel(3);
+    cfg.enable_account_mail(sender);
+    let enabled = app(&Identity::new(f.db.clone(), cfg));
+    let login = request(
+        &enabled,
+        "POST",
+        "/api/v2/login",
+        Some(json!({"username":"new-user","password":"new-user"})),
+        &[],
+    )
+    .await
+    .expect(200);
+    let path = "/api/v2/user/settings/email";
+    let resend = "/api/v2/user/settings/email/resend";
+    let bearer = login.bearer();
+    let headers = [("authorization", bearer.as_str())];
+    request(&enabled, "POST", resend, None, &headers)
+        .await
+        .expect(200);
+    let msg = receiver.try_recv().unwrap();
+    let astering_identity::Notice::Confirmation { link, .. } = msg.notice else {
+        panic!("expected confirmation")
+    };
+    let raw = link.split_once('=').unwrap().1;
+    request(&enabled, "DELETE", path, None, &headers)
+        .await
+        .expect(200);
+    request(&enabled, "DELETE", path, None, &headers)
+        .await
+        .error(412, 1035);
+    request(&enabled, "POST", resend, None, &headers)
+        .await
+        .error(412, 1035);
+    request(
+        &enabled,
+        "POST",
+        "/api/v2/user/confirm",
+        Some(json!({"token":raw})),
+        &[],
+    )
+    .await
+    .error(412, 1010);
+    let profile = me(&enabled, &bearer).await.expect(200);
+    assert_eq!(profile.json["email"], "new-user@example.test");
+    assert!(profile.json.get("pending_email").is_none());
+    f.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "requires isolated identity PostgreSQL .81 schema"]
+async fn token_guards_owner_revocation_and_offline_account() {
+    let f = Fixture::prepare().await;
+    let uid = f.user("account").await;
+    let first = f.login("account").await;
+    let second = f.login("account").await;
+    let credential = first.bearer();
+    let headers = [("authorization", credential.as_str())];
+    let path = "/api/v2/token/test";
+    for method in ["GET", "POST"] {
+        request(&f.app, method, path, None, &headers)
+            .await
+            .expect(200);
+        request(&f.app, method, path, None, &[])
+            .await
+            .error(401, 11);
+    }
+    request(&f.app, "GET", path, None, &[headers[0], headers[0]])
+        .await
+        .error(401, 11);
+    let alternative = app(&Identity::new(f.db.clone(), config()));
+    request(&alternative, "POST", path, None, &headers)
+        .await
+        .error(401, 11);
+    sqlx::query("UPDATE users SET is_admin=true WHERE id=$1")
+        .bind(uid)
+        .execute(&f.db)
+        .await
+        .unwrap();
+    assert_eq!(
+        me(&f.app, &credential).await.expect(200).json["is_admin"],
+        true
+    );
+    sqlx::query("UPDATE users SET is_admin=false WHERE id=$1")
+        .bind(uid)
+        .execute(&f.db)
+        .await
+        .unwrap();
+    assert_eq!(
+        me(&f.app, &credential).await.expect(200).json["is_admin"],
+        false
+    );
+    let mut hm = HeaderMap::new();
+    hm.insert(header::AUTHORIZATION, second.bearer().parse().unwrap());
+    let actor = f.identity.authenticate(&hm).await.unwrap();
+    let route = format!("/api/v2/user/sessions/{}", actor.session_id());
+    request(&f.app, "DELETE", &route, None, &headers)
+        .await
+        .expect(204);
+    request(&f.app, "DELETE", &route, None, &headers)
+        .await
+        .error(404, 16001);
+    assert!(f.identity.begin_authorized(&actor).await.is_err());
+    me(&f.app, &second.bearer()).await.error(401, 11);
+    me(&f.app, &credential).await.expect(200);
+    sqlx::query("UPDATE users SET status=2 WHERE id=$1")
+        .bind(uid)
+        .execute(&f.db)
+        .await
+        .unwrap();
+    request(&f.app, "POST", path, None, &headers)
+        .await
+        .error(401, 11);
+    renew(&f.app, &first.cookie(REFRESH)).await.error(412, 1020);
+    sqlx::query("UPDATE users SET status=0,bot_owner_id=1 WHERE id=$1")
+        .bind(uid)
+        .execute(&f.db)
+        .await
+        .unwrap();
+    request(
+        &f.app,
+        "POST",
+        "/api/v2/login",
+        Some(json!({"username":"account","password":"account"})),
+        &[],
+    )
+    .await
+    .error(412, 1031);
+    f.finish().await;
+}
