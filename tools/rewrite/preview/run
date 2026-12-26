@@ -19,14 +19,23 @@ set +a
 case ${PREVIEW_PROFILE:-release} in debug|release) ;; *) exit 2;; esac
 export PREVIEW_IMAGE=astering3-preview:local-${PREVIEW_PROFILE:-release}
 compose=(docker compose --env-file "$state/preview.env" -p astering3-preview -f compose.yml)
+# Prevent mutating commands from invalidating an in-flight workload.
 case ${1:-status} in
+  up|stop|test|soak)
+    exec 9>"$state/workload.lock"
+    flock -n 9 || { echo "Preview workload already active." >&2; exit 3; } ;;
+esac
+case ${1:-status} in
+  check) "${compose[@]}" run --rm --no-deps --pull never candidate migrate status ;;
   up)
     docker image inspect "$PREVIEW_IMAGE" >/dev/null
     "${compose[@]}" up -d --wait --pull never db
     info=$("${compose[@]}" exec -T db psql -qAtX -U preview -d preview -c "select to_regclass('public.migration') is null")
     case "$info" in
       t) "${compose[@]}" run --rm --no-deps --pull never candidate migrate init ;;
-      f) "${compose[@]}" stop candidate
+      f) # Reject incompatible images before interrupting the previous service.
+         "${compose[@]}" run --rm --no-deps --pull never candidate migrate status
+         "${compose[@]}" stop candidate
          "${compose[@]}" run --rm --no-deps --pull never candidate migrate up ;;
       *) exit 1 ;;
     esac
@@ -51,7 +60,7 @@ case ${1:-status} in
     [[ "$PREVIEW_PID" =~ ^[1-9][0-9]+$ ]]
     unset PREVIEW_SECRET PREVIEW_PASSWORD
     if [[ $1 = soak ]]; then
-      flock -n "$state/workload.lock" python3 -B soak.py "$state"
+      python3 -B soak.py "$state"
     else
       python3 -B smoke.py
     fi
