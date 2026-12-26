@@ -393,3 +393,79 @@ async fn lab_snapshot_actions() {
 }
 
 mod domain;
+
+// Extracted only from the public Go tool catalogue. No URLs or credentials.
+#[test]
+#[ignore = "generate server/target/conversations-catalog.json from the .81 synthetic oracle"]
+fn legacy_tool_contracts() {
+    use std::collections::{BTreeMap, BTreeSet};
+    let raw = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../target/conversations-catalog.json"
+    ))
+    .unwrap();
+    let data: Vec<Value> = serde_json::from_slice(&raw).unwrap();
+    let old = data
+        .iter()
+        .map(|row| {
+            let function = &row["function"];
+            (function["name"].as_str().unwrap(), &function["parameters"])
+        })
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(old.len(), 90);
+    let mut names = BTreeSet::new();
+    let mut gaps = Vec::new();
+    for tool in &*catalog::TOOLS {
+        let name = tool.name.as_str();
+        assert!(names.insert(name), "{name}");
+        let legacy = old[name];
+        let current = &tool.parameters;
+        fn check(path: &str, old: &Value, current: &Value, problems: &mut Vec<String>) {
+            if old["type"] != current["type"] {
+                problems.push(format!(
+                    "Type {path} {} -> {}",
+                    old["type"], current["type"]
+                ));
+                return;
+            }
+            match old["type"].as_str() {
+                Some("object") => {
+                    let required = |v: &Value| {
+                        v["required"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .map(ToString::to_string)
+                            .collect::<BTreeSet<_>>()
+                    };
+                    if required(old) != required(current) {
+                        problems.push(format!(
+                            "Required {path} {} -> {}",
+                            old["required"], current["required"]
+                        ));
+                    }
+                    if let Some(fields) = old["properties"].as_object() {
+                        for (field, contract) in fields {
+                            check(
+                                &format!("{path}.{field}"),
+                                contract,
+                                &current["properties"][field],
+                                problems,
+                            );
+                        }
+                    }
+                }
+                Some("array") => check(
+                    &format!("{path}[]"),
+                    &old["items"],
+                    &current["items"],
+                    problems,
+                ),
+                _ => (),
+            }
+        }
+        check(name, legacy, current, &mut gaps);
+    }
+    assert_eq!(names.len(), 81);
+    assert!(gaps.is_empty(), "{}", gaps.join("\n"));
+}

@@ -144,7 +144,7 @@ impl Chat {
     async fn dispatch(&self, name: &str, args: Value, settings: Value, status: &str) -> Value {
         let mut discovery = request("find_tools", json!({"query":name}));
         discovery.id = Uuid::new_v4().simple().to_string();
-        let mut action = request(name, args);
+        let mut action = request("invoke_tool", json!({"name":name,"arguments":args}));
         action.id = Uuid::new_v4().simple().to_string();
         self.mock.calls.lock().unwrap().extend([discovery, action]);
         let mut body = json!({"message":"fixture","request_id":Uuid::new_v4(),"connection_id":"chat","mode":"write","approval":"unattended"});
