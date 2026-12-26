@@ -6,7 +6,7 @@ assign_task,tools.go,,待实现,,完整兼容验收
 bulk_update_tasks,tools.go,,待实现,,完整兼容验收
 call_mcp_tool,mcp_agent.go,server/crates/agent-runtime/src/engine/external.rs,会话合成验证,tests::routes::agent::private_profiles,真实提供商联调
 check_in_task_routine,routine_tools.go,,待实现,,完整兼容验收
-clear_project_background,project_collaboration_tools.go,,待实现,,完整兼容验收
+clear_project_background,project_collaboration_tools.go,server/crates/app/src/assistant/background.rs,会话及领域合成验证,assistant::tests::domain::real_image_actions,浏览器审批与真实服务商互通
 configure_task_routine,routine_tools.go,,待实现,,完整兼容验收
 create_bucket,bucket_tools.go,,待实现,,完整兼容验收
 create_compass_entry,compass_tools.go,,待实现,,完整兼容验收
@@ -27,16 +27,16 @@ get_compass_space,compass_tools.go,,待实现,,完整兼容验收
 get_note,notes_tools.go,server/crates/app/src/assistant/read.rs,领域合成验证,assistant::tests::lab_domain_actions,完整过滤与分页兼容
 get_project,tools.go,server/crates/app/src/assistant/read.rs,领域合成验证,assistant::tests::lab_domain_actions,完整过滤与分页兼容
 get_project_announcement,tools.go,,待实现,,完整兼容验收
-get_project_background,project_collaboration_tools.go,,待实现,,完整兼容验收
+get_project_background,project_collaboration_tools.go,server/crates/app/src/assistant/background.rs,会话及领域合成验证,assistant::tests::domain::real_image_actions,浏览器审批与真实服务商互通
 get_project_version,project_version_tools.go,server/crates/app/src/assistant/read.rs,领域合成验证,assistant::tests::lab_snapshot_actions,权限变更与历史版本联测
 get_project_version_entity,project_version_tools.go,server/crates/app/src/assistant/read.rs,领域合成验证,assistant::tests::lab_snapshot_actions,权限变更与历史版本联测
 get_project_version_preview,project_version_tools.go,server/crates/app/src/assistant/read.rs,领域合成验证,assistant::tests::lab_snapshot_actions,权限变更与历史版本联测
 get_task,agent.go,server/crates/app/src/assistant/read.rs,领域合成验证,assistant::tests::lab_domain_actions,完整过滤与分页兼容
-get_task_description_layout,tools_chat_images.go,server/crates/app/src/assistant/images.rs,解析器单测,assistant::images::tests,真实领域回写及后置断言
+get_task_description_layout,tools_chat_images.go,server/crates/app/src/assistant/images.rs,会话及领域合成验证,assistant::tests::domain::real_image_actions,旧版审核和正文边界兼容
 get_task_repeat_bucket,bucket_tools.go,server/crates/app/src/assistant/catalog.rs,已声明,,完整兼容验收
 get_task_routine,routine_tools.go,,待实现,,完整兼容验收
 get_task_routine_history,routine_tools.go,,待实现,,完整兼容验收
-insert_chat_image,tools_chat_images.go,server/crates/app/src/assistant/images.rs,会话合成验证,tests::routes::agent::private_profiles / conversation_cases；assistant::images::tests,真实领域回写及后置断言
+insert_chat_image,tools_chat_images.go,server/crates/app/src/assistant/images.rs,会话及领域合成验证,assistant::tests::domain::real_image_actions,旧版审核和正文边界兼容
 invoke_tool,prefix_cache.go,,待实现,,完整兼容验收
 list_buckets,bucket_tools.go,server/crates/app/src/assistant/read.rs,领域合成验证,assistant::tests::lab_domain_actions,完整过滤与分页兼容
 list_calendar_events,tools_calendar.go,server/crates/app/src/assistant/read.rs,领域合成验证,assistant::tests::lab_domain_actions,完整过滤与分页兼容
@@ -49,7 +49,7 @@ list_compass_topics,compass_tools.go,,待实现,,完整兼容验收
 list_labels,tools.go,server/crates/app/src/assistant/catalog.rs,已声明,,完整兼容验收
 list_note_segments,notes_tools.go,,待实现,,完整兼容验收
 list_notes,notes_tools.go,server/crates/app/src/assistant/catalog.rs,已声明,,完整兼容验收
-list_project_background_images,project_collaboration_tools.go,,待实现,,完整兼容验收
+list_project_background_images,project_collaboration_tools.go,server/crates/conversations/src/http/runs/worker/sources.rs,会话及领域合成验证,assistant::tests::domain::real_image_actions；only_owned_files_and_verified_web_evidence_enter_catalog,历史导入兼容
 list_project_history,tools.go,,待实现,,完整兼容验收
 list_project_share_candidates,project_collaboration_tools.go,,待实现,,完整兼容验收
 list_project_timeline,tools.go,,待实现,,完整兼容验收
@@ -64,14 +64,14 @@ move_task_to_bucket,bucket_tools.go,,待实现,,完整兼容验收
 read_tool_result,tools.go,server/crates/agent-runtime/src/engine/conversation.rs,会话合成验证,tests::routes::agent::private_profiles / conversation_cases,跨版本恢复和真实模型联调
 relate_tasks,tools.go,,待实现,,完整兼容验收
 remove_project_share,project_collaboration_tools.go,,待实现,,完整兼容验收
-remove_task_description_image,tools_chat_images.go,server/crates/app/src/assistant/images.rs,解析器单测,assistant::images::tests,真实领域回写及后置断言
+remove_task_description_image,tools_chat_images.go,server/crates/app/src/assistant/images.rs,会话及领域合成验证,assistant::tests::domain::real_image_actions,旧版审核和正文边界兼容
 remove_task_label,tools.go,,待实现,,完整兼容验收
 reorder_view_tasks,tools_task_order.go,,待实现,,完整兼容验收
 restore_compass_revision,compass_tools.go,,待实现,,完整兼容验收
 restore_project_version,project_version_tools.go,server/crates/app/src/assistant/write.rs,领域合成验证,assistant::tests::lab_snapshot_actions,前端审批与版本恢复联测
-save_chat_image_to_drive,project_collaboration_tools.go,,待实现,,完整兼容验收
+save_chat_image_to_drive,project_collaboration_tools.go,server/crates/app/src/assistant/background.rs,会话及领域合成验证,assistant::tests::domain::real_image_actions,浏览器审批与真实服务商互通
 save_project_version,project_version_tools.go,server/crates/app/src/assistant/write.rs,领域合成验证,assistant::tests::lab_snapshot_actions,前端审批与版本恢复联测
-set_project_background,project_collaboration_tools.go,,待实现,,完整兼容验收
+set_project_background,project_collaboration_tools.go,server/crates/app/src/assistant/background.rs,会话及领域合成验证,assistant::tests::domain::real_image_actions,浏览器审批与真实服务商互通
 set_project_completed,tools.go,,待实现,,完整兼容验收
 set_task_repeat_bucket,bucket_tools.go,,待实现,,完整兼容验收
 set_task_routine_progress,routine_tools.go,,待实现,,完整兼容验收
@@ -87,6 +87,6 @@ update_project,tools.go,,待实现,,完整兼容验收
 update_project_announcement,tools.go,,待实现,,完整兼容验收
 update_project_share,project_collaboration_tools.go,,待实现,,完整兼容验收
 update_task,agent.go,server/crates/app/src/assistant/write.rs,领域合成验证,assistant::tests::lab_domain_actions,人机审核端到端
-update_task_description_image,tools_chat_images.go,server/crates/app/src/assistant/images.rs,解析器单测,assistant::images::tests,真实领域回写及后置断言
+update_task_description_image,tools_chat_images.go,server/crates/app/src/assistant/images.rs,会话及领域合成验证,assistant::tests::domain::real_image_actions,旧版审核和正文边界兼容
 view_attachment,tools.go,server/crates/agent-runtime/src/engine/conversation.rs,会话合成验证,tests::routes::agent::private_profiles / conversation_cases,跨版本恢复和真实模型联调
 web_search,tools.go,server/crates/agent-runtime/src/engine/search.rs,会话合成验证,tests::routes::agent::private_profiles,真实提供商联调

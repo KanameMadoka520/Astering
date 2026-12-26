@@ -413,7 +413,10 @@ impl State {
                     && (receipts::project_tool(&call.function.name)
                         || matches!(
                             call.function.name.as_str(),
-                            "insert_chat_image"
+                            "set_project_background"
+                                | "save_chat_image_to_drive"
+                                | "clear_project_background"
+                                | "insert_chat_image"
                                 | "update_task_description_image"
                                 | "remove_task_description_image"
                         ))

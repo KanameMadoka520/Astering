@@ -36,7 +36,12 @@ fn schema(key: &str) -> Value {
         "block_index" | "image_index" => json!({"type":"integer","minimum":0}),
         "position" => json!({"type":"string","enum":["start","end","before","after"]}),
         "alt" => json!({"type":"string","maxLength":500}),
+        "offset" => json!({"type":"integer","minimum":0,"maximum":100000}),
+        "request_review" => {
+            json!({"type":"boolean","description":"When true, require explicit approval even in unattended mode."})
+        }
         "description_version"
+        | "source_id"
         | "image_hash"
         | "attachment_id"
         | "plan_hash"
@@ -126,6 +131,41 @@ pub(super) static TOOLS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
     let entity = &["project_id", "version_id", "kind", "entity_id"];
     let selected_image = &["id", "description_version", "image_index", "image_hash"];
     vec![
+        entry(
+            "get_project_background",
+            "读取项目背景 · Read the current project background. Only owners see file metadata.",
+            pid,
+            pid,
+            false,
+        ),
+        entry(
+            "list_project_background_images",
+            "项目背景 会话图片 · List sent images, previous imports and direct public image links from the user or verified search. Use source_id only.",
+            &["offset"],
+            &[],
+            false,
+        ),
+        entry(
+            "set_project_background",
+            "设置项目背景 封面 · Set project cover using source_id from list_project_background_images. Use request_review for explicit preview.",
+            &["project_id", "source_id", "request_review"],
+            &["project_id", "source_id"],
+            true,
+        ),
+        entry(
+            "clear_project_background",
+            "移除项目背景 · Clear background while keeping the original in Drive.",
+            &["project_id", "request_review"],
+            pid,
+            true,
+        ),
+        entry(
+            "save_chat_image_to_drive",
+            "会话图片保存到网盘 · Use source_id from list_project_background_images. Reuse an existing file without changing projects.",
+            &["source_id", "request_review"],
+            &["source_id"],
+            true,
+        ),
         entry(
             "get_task_description_layout",
             "任务描述图片布局 · Get version, top-level blocks and image hashes before editing.",

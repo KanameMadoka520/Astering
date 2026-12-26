@@ -65,6 +65,7 @@ impl Worker {
                 engine,
                 turn: json!({}),
                 lease: Lease {
+                    background: None,
                     owner: lease.owner,
                     id: lease.id,
                     actor: lease.actor.clone(),

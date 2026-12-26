@@ -27,15 +27,19 @@ struct Read {
 }
 
 pub(super) fn image_write(name: &str) -> bool {
-    matches!(
-        name,
-        "insert_chat_image" | "update_task_description_image" | "remove_task_description_image"
-    )
+    sources::write(name)
+        || matches!(
+            name,
+            "insert_chat_image" | "update_task_description_image" | "remove_task_description_image"
+        )
 }
 impl Worker {
     pub(super) async fn image_source(&self, call: &Call) -> Outcome<Option<crate::ChatImage>> {
         if !self.engine.interactive || self.lease.parent.is_some() {
             return Err(ToolError::Denied);
+        }
+        if sources::write(&call.function.name) {
+            return self.background_source(call).await;
         }
         let args = call.args()?;
         let Some(key) = args.get("attachment_id") else {
@@ -65,12 +69,21 @@ impl Worker {
                     hash,
                     mime: item.mime,
                     size: item.size,
+                    backdrop: None,
                 }))
             })
             .await
     }
-    pub(super) async fn execute_image(&self, op: &Execution) -> Outcome<Value> {
-        let source = self.image_source(&op.call).await?;
+    pub(super) async fn execute_image(&mut self, op: &Execution) -> Outcome<Value> {
+        let source = if sources::write(&op.call.function.name) {
+            let (id, source) = self.lease.background.take().ok_or(ToolError::Denied)?;
+            if id != op.id {
+                return Err(ToolError::Denied);
+            }
+            source
+        } else {
+            self.image_source(&op.call).await?
+        };
         self.lease
             .api
             .tools
@@ -284,7 +297,7 @@ impl Worker {
 }
 
 impl Lease {
-    async fn read_chat<T: Send + 'static>(
+    pub(super) async fn read_chat<T: Send + 'static>(
         &self,
         job: impl FnOnce(&crate::Inner, &Files<'_>, &Access, Conversation) -> Result<T> + Send + 'static,
     ) -> Outcome<T> {

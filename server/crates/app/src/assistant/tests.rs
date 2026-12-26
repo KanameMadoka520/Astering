@@ -383,3 +383,5 @@ async fn lab_snapshot_actions() {
     .unwrap();
     assert_eq!(versions["total"], 3);
 }
+
+mod domain;

@@ -37,3 +37,141 @@ pub(crate) async fn attach(
         .filter(|n| *n > 0)
         .ok_or_else(Problem::conflict)
 }
+
+/// A newly imported blob is removed on rollback. Mark it durable immediately
+/// before COMMIT so a lost database response cannot delete a committed file.
+pub(crate) struct Import(upload::Staged);
+impl Import {
+    pub(crate) fn keep(&mut self) {
+        self.0.pending.commit()
+    }
+}
+pub(crate) async fn stage(app: &Application, source: &ChatImage, name: &str) -> Result<Import> {
+    let bytes = source.import_bytes().ok_or_else(Problem::invalid)?;
+    if source.file_id() != 0
+        || !blob::valid_name(name)
+        || !blob::raster(source.mime())
+        || blob::mime(bytes) != source.mime()
+    {
+        return Err(Problem::invalid());
+    }
+    if bytes.len() > app.0.drive.limit {
+        return Err(LARGE);
+    }
+    let id = sqlx::query_scalar("SELECT nextval(pg_get_serial_sequence('files','id'))")
+        .fetch_one(&app.0.pool)
+        .await?;
+    let mut pending = blob::Pending::create(&app.0.drive, id).await?;
+    pending.write(bytes).await?;
+    pending.sync().await?;
+    let file = File {
+        id,
+        name: name.into(),
+        mime: source.mime().into(),
+        size: source.size(),
+        created: Some(Utc::now().naive_utc()),
+    };
+    Ok(Import(upload::Staged { file, pending }))
+}
+
+pub(crate) async fn status(
+    db: &mut PgConnection,
+    actor: &Actor,
+    project: ProjectId,
+) -> Result<Value> {
+    let file: i64 =
+        sqlx::query_scalar("SELECT COALESCE(background_file_id,0) FROM projects WHERE id=$1")
+            .bind(project)
+            .fetch_one(&mut *db)
+            .await?;
+    let mut info = json!({"project_id":project,"has_background":file>0});
+    if file > 0
+        && let Some(item) =
+            sqlx::query_as::<_, Personal>(&format!("{FILES} AND d.file_id=$2 AND NOT d.purging"))
+                .bind(actor.id())
+                .bind(file)
+                .fetch_optional(&mut *db)
+                .await?
+    {
+        info["drive_file_id"] = file.into();
+        info["file_name"] = item.file.name.into();
+        info["trashed"] = item.trashed_at.is_some().into();
+    }
+    Ok(info)
+}
+
+pub(crate) async fn source_revision(
+    app: &Application,
+    db: &mut PgConnection,
+    actor: &Actor,
+    source: &ChatImage,
+) -> Result<i64> {
+    if source.size() < 1
+        || source.size() as usize > app.0.drive.limit
+        || !blob::raster(source.mime())
+    {
+        return Err(Problem::invalid());
+    }
+    if source.file_id() == 0 && source.import_bytes().is_some() {
+        return Ok(0);
+    }
+    let item = owned(db, actor.id(), source.file_id(), true).await?;
+    item.available()?;
+    item.file.check(app)?;
+    if item.file.size != source.size() || item.file.mime != source.mime() {
+        return Err(Problem::conflict());
+    }
+    Ok(item.revision)
+}
+
+pub(crate) async fn save(
+    db: &mut PgConnection,
+    actor: &Actor,
+    source: &ChatImage,
+    revision: i64,
+    imported: Option<&Import>,
+    link: bool,
+) -> Result<(i64, String)> {
+    let item = if let Some(staged) = imported {
+        staged.0.save(db, actor.id()).await?;
+        owned(db, actor.id(), staged.0.file.id, true).await?
+    } else if link {
+        bump(db, actor.id(), source.file_id(), revision).await?
+    } else {
+        owned(db, actor.id(), source.file_id(), true).await?
+    };
+    item.available()?;
+    if item.file.size != source.size() || item.file.mime != source.mime() {
+        return Err(Problem::conflict());
+    }
+    Ok((item.file.id, item.file.name))
+}
+
+pub(crate) async fn set(
+    db: &mut PgConnection,
+    project: ProjectId,
+    id: i64,
+    source: Option<&ChatImage>,
+) -> Result<()> {
+    let blur = match source {
+        Some(file) => blurhash::encode(
+            4,
+            3,
+            32,
+            32,
+            file.blur_tile_rgba().ok_or_else(Problem::invalid)?,
+        )
+        .map_err(|_| Problem::invalid())?,
+        None => String::new(),
+    };
+    background::set(db, project, id, &blur).await?;
+    let actual: i64 =
+        sqlx::query_scalar("SELECT COALESCE(background_file_id,0) FROM projects WHERE id=$1")
+            .bind(project)
+            .fetch_one(db)
+            .await?;
+    if actual != id {
+        return Err(Problem::conflict());
+    }
+    Ok(())
+}

@@ -1,6 +1,7 @@
 //! Domain bridge for Arona. No arbitrary HTTP requests, account selectors or
 //! delegated admin authority. The runner persists its operation receipt before
 //! execute. Read and write entry points below share the human web user's ACL.
+mod background;
 mod catalog;
 mod images;
 mod read;
@@ -84,12 +85,18 @@ impl Tools for Application {
         tx.rollback().await.map_err(|_| ToolError::Unavailable)?;
         Ok(plan)
     }
+    async fn check_image_destination(&self, actor: &Principal, call: &Call) -> ToolResult<()> {
+        background::preflight(self, actor, call).await
+    }
     async fn prepare_image(
         &self,
         actor: &Principal,
         call: &Call,
         source: Option<&astering_conversations::ChatImage>,
     ) -> ToolResult<Plan> {
+        if background::write(&call.function.name) {
+            return background::prepare(self, actor, call, source).await;
+        }
         images::prepare(self, actor, call, source).await
     }
     async fn execute_image(
@@ -100,6 +107,9 @@ impl Tools for Application {
         plan: &Plan,
         op: Uuid,
     ) -> ToolResult<Value> {
+        if background::write(&call.function.name) {
+            return background::execute(self, actor, call, source, plan, op).await;
+        }
         images::execute(self, actor, call, source, plan, op).await
     }
     async fn execute(
@@ -119,7 +129,9 @@ impl Tools for Application {
             return write::execute(self, &Actor(actor.clone()), call, args, plan, op).await;
         }
         active(self, actor).await?;
-        let answer = if call.function.name == "get_task_description_layout" {
+        let answer = if call.function.name == "get_project_background" {
+            background::inspect(self, actor, &args).await?
+        } else if call.function.name == "get_task_description_layout" {
             images::inspect(self, actor, &args).await?
         } else if checkpoints::reads(&call.function.name) {
             checkpoints::inspect(self, actor, &call.function.name, &args)

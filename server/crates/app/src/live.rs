@@ -54,4 +54,4 @@ pub(crate) fn routes() -> Router<Application> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

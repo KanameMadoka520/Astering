@@ -509,3 +509,43 @@ pub(in crate::http) fn picture(
 pub(in crate::http) fn fingerprint(bytes: &[u8]) -> String {
     media::hash(bytes)
 }
+
+impl crate::ChatImage {
+    pub(in crate::http) fn from_picture(
+        actor: i64,
+        file: i64,
+        data: Vec<u8>,
+        mut source: crate::http::tools::ImageOrigin,
+    ) -> Result<Self> {
+        use image::{codecs::jpeg::JpegEncoder, imageops::FilterType};
+        let mime = media::content_type(&data);
+        if !media::is_image(mime) || !(1..=MAX_BYTES).contains(&data.len()) || file < 0 {
+            return Err(Error::InvalidAttachment);
+        }
+        source.name = media::clean(&source.name).ok_or(Error::InvalidAttachment)?;
+        let picture = media::decode(&data)?;
+        let tile = picture
+            .resize_exact(32, 32, FilterType::Nearest)
+            .to_rgba8()
+            .into_raw();
+        let mut thumbnail = Vec::new();
+        JpegEncoder::new_with_quality(&mut thumbnail, 75)
+            .encode_image(&picture.thumbnail(192, 144).into_rgb8())
+            .map_err(|_| Error::InvalidAttachment)?;
+        let size = (picture.width(), picture.height());
+        Ok(Self {
+            actor,
+            file,
+            hash: media::hash(&data),
+            size: data.len() as i64,
+            mime: mime.into(),
+            backdrop: Some(crate::http::tools::Backdrop {
+                source,
+                size,
+                tile,
+                thumbnail,
+                import: (file == 0).then_some(data),
+            }),
+        })
+    }
+}

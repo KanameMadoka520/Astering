@@ -3,17 +3,59 @@ use astering_identity::Principal;
 use serde_json::Value;
 use uuid::Uuid;
 
+pub(crate) struct ImageOrigin {
+    pub kind: &'static str,
+    pub host: String,
+    pub id: String,
+    pub name: String,
+}
+pub(crate) struct Backdrop {
+    pub source: ImageOrigin,
+    pub size: (u32, u32),
+    pub tile: Vec<u8>,
+    pub thumbnail: Vec<u8>,
+    pub import: Option<Vec<u8>>,
+}
 /// Proof of an exact content-addressed image in the authenticated actor's
-/// current conversation. No constructor, serialization, path or file bytes
-/// cross the domain boundary. Recreated on approval and again on execution.
+/// current conversation. No constructor, serialization, path or original
+/// Drive bytes cross the domain boundary. For authorized background import only
+/// we supply a validated raster if the file is not already in Drive.
 pub struct ChatImage {
     pub(crate) actor: i64,
     pub(crate) file: i64,
     pub(crate) hash: String,
     pub(crate) mime: String,
     pub(crate) size: i64,
+    pub(crate) backdrop: Option<Backdrop>,
 }
 impl ChatImage {
+    pub fn provenance(
+        &self,
+        actor: &Principal,
+        source: &str,
+    ) -> Option<(&'static str, &str, &str)> {
+        let b = self.backdrop.as_ref()?;
+        (self.actor == actor.user_id.get() && b.source.id == source).then_some((
+            b.source.kind,
+            b.source.host.as_str(),
+            b.source.name.as_str(),
+        ))
+    }
+    pub fn content_id(&self) -> &str {
+        &self.hash
+    }
+    pub fn dimensions(&self) -> Option<(u32, u32)> {
+        self.backdrop.as_ref().map(|b| b.size)
+    }
+    pub fn import_bytes(&self) -> Option<&[u8]> {
+        self.backdrop.as_ref()?.import.as_deref()
+    }
+    pub fn preview_jpeg(&self) -> Option<&[u8]> {
+        self.backdrop.as_ref().map(|b| b.thumbnail.as_slice())
+    }
+    pub fn blur_tile_rgba(&self) -> Option<&[u8]> {
+        self.backdrop.as_ref().map(|b| b.tile.as_slice())
+    }
     pub fn file_id(&self) -> i64 {
         self.file
     }
@@ -41,6 +83,13 @@ pub trait Tools: Send + Sync {
         Ok(vec![])
     }
     async fn prepare(&self, _actor: &Principal, _call: &Call) -> Result<Plan, ToolError> {
+        Err(ToolError::Denied)
+    }
+    async fn check_image_destination(
+        &self,
+        _actor: &Principal,
+        _call: &Call,
+    ) -> Result<(), ToolError> {
         Err(ToolError::Denied)
     }
     async fn prepare_image(
@@ -74,3 +123,22 @@ pub trait Tools: Send + Sync {
 
 pub(super) struct Disabled;
 impl Tools for Disabled {}
+
+impl crate::Directory {
+    /// Rust-only dependency injection for protocol simulators. Authentication,
+    /// operator settings, secrets, route scope and write policy are unchanged.
+    #[doc(hidden)]
+    pub fn router_with_gateway(
+        &self,
+        identity: astering_identity::Identity,
+        tools: std::sync::Arc<dyn Tools>,
+        gateway: std::sync::Arc<dyn astering_agent_runtime::Gateway>,
+    ) -> axum::Router {
+        self.configured(
+            identity,
+            super::settings::service::operators(),
+            tools,
+            gateway,
+        )
+    }
+}

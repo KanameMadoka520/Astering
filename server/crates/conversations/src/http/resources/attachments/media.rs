@@ -28,7 +28,7 @@ pub(super) fn is_image(mime: &str) -> bool {
     )
 }
 
-fn content_type(data: &[u8]) -> &'static str {
+pub(super) fn content_type(data: &[u8]) -> &'static str {
     // Use byte signatures. Never promote the client-provided filename or MIME
     // to the content type for rendering or model input.
     if let Ok(format) = image::guess_format(data) {
@@ -50,7 +50,7 @@ fn content_type(data: &[u8]) -> &'static str {
     "text/plain; charset=utf-8"
 }
 
-fn decode(data: &[u8]) -> Result<()> {
+pub(super) fn decode(data: &[u8]) -> Result<image::DynamicImage> {
     let invalid = |_| Error::InvalidAttachment;
     let format = image::guess_format(data).map_err(invalid)?;
     let (width, height) = ImageReader::with_format(Cursor::new(data), format)
@@ -66,8 +66,7 @@ fn decode(data: &[u8]) -> Result<()> {
     limits.max_alloc = Some(512 * 1024 * 1024);
     let mut reader = ImageReader::with_format(Cursor::new(data), format);
     reader.limits(limits);
-    reader.decode().map_err(invalid)?;
-    Ok(())
+    reader.decode().map_err(invalid)
 }
 
 pub(super) fn inspect(name: &str, data: &[u8], drive: i64) -> Result<ChatAttachment> {

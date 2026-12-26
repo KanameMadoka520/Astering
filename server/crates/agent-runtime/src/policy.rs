@@ -220,6 +220,13 @@ impl Options {
         {
             return Err(ToolError::Denied);
         }
+        if matches!(
+            d.name.as_str(),
+            "set_project_background" | "clear_project_background" | "save_chat_image_to_drive"
+        ) && plan.after["request_review"] == true
+        {
+            return Ok(true);
+        }
         Ok(match self.approval {
             Approval::Unattended => false,
             Approval::Review => true,
@@ -229,6 +236,9 @@ impl Options {
                     || matches!(
                         d.name.as_str(),
                         "restore_project_version"
+                            | "set_project_background"
+                            | "save_chat_image_to_drive"
+                            | "clear_project_background"
                             | "insert_chat_image"
                             | "update_task_description_image"
                             | "remove_task_description_image"

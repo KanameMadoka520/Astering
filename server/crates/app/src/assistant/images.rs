@@ -277,9 +277,7 @@ async fn locked(
     let task = TaskId(number(&args, "id")?);
     match (source, args.get("attachment_id")) {
         (None, None) => (),
-        (Some(image), Some(hash)) if hash.as_str().is_some_and(|h| image.matches(&actor.0, h)) => {
-            ()
-        }
+        (Some(image), Some(hash)) if hash.as_str().is_some_and(|h| image.matches(&actor.0, h)) => {}
         _ => return Err(ToolError::Denied),
     }
     let (mut tx, project) = mutations::begin_task(app, actor, task, None)

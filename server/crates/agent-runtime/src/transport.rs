@@ -129,6 +129,11 @@ impl Provider {
 
 #[async_trait]
 pub trait Gateway: Send + Sync {
+    /// Download only after a domain has established provenance and permission.
+    /// No implicit network traffic in isolated or mock gateways.
+    async fn public_picture(&self, _url: Url) -> Result<Vec<u8>> {
+        Err(Failure::Unavailable)
+    }
     async fn mcp(&self, _endpoint: crate::mcp::Endpoint) -> Result<Box<dyn crate::mcp::Peer>> {
         Err(Failure::Unavailable)
     }
@@ -149,6 +154,59 @@ pub trait Gateway: Send + Sync {
 pub struct Network;
 #[async_trait]
 impl Gateway for Network {
+    async fn public_picture(&self, url: Url) -> Result<Vec<u8>> {
+        if url.scheme() != "https"
+            || url.domain().is_none()
+            || url.port().is_some()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return Err(Failure::Destination);
+        }
+        let client = checked_client(&url).await?;
+        let mut response = client
+            .get(url)
+            .timeout(Duration::from_secs(12))
+            .header("Accept", "image/png,image/jpeg,image/webp,image/gif")
+            .send()
+            .await
+            .map_err(|_| Failure::Transport)?;
+        if response.status() != reqwest::StatusCode::OK {
+            return Err(Failure::Http(response.status().as_u16()));
+        }
+        let mime = response
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .split(';')
+            .next()
+            .unwrap_or_default()
+            .trim();
+        if !matches!(
+            mime,
+            "image/png" | "image/jpeg" | "image/webp" | "image/gif" | "application/octet-stream"
+        ) {
+            return Err(Failure::Malformed);
+        }
+        const MAX: usize = 8 * 1024 * 1024;
+        if response.content_length().is_some_and(|n| n > MAX as u64) {
+            return Err(Failure::Oversize);
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| Failure::Interrupted)? {
+            if chunk.len() > MAX - bytes.len() {
+                return Err(Failure::Oversize);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        if bytes.is_empty() {
+            return Err(Failure::Malformed);
+        }
+        Ok(bytes)
+    }
     async fn mcp(&self, endpoint: crate::mcp::Endpoint) -> Result<Box<dyn crate::mcp::Peer>> {
         crate::mcp::open(endpoint).await
     }

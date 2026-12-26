@@ -332,3 +332,17 @@ pnpm typecheck
 ```
 
 `server/target/conversations-interactive{1,2}.log` 记录了 23 个运行时单测、原子替换和硬链接回归、会话与 PostgreSQL 测试、两项图片定位及参数校验单测、14 个前端单测与全站零错误零警告。首轮轮询与原子替换竞争时遇到了 503，修复后复测通过。会话授权测试使用合成模型与替代领域实现，尚需真实隔离任务领域的端到端写入和多人协作复查。
+
+## 项目图片与会话到任务的隔离联测
+
+新增 `list_project_background_images`、`get_project_background`、`set_project_background`、`clear_project_background` 和 `save_chat_image_to_drive`。模型只能提交会话已有的来源摘要。来源包括用户已发送图片、已成功保存的本人原件、用户给出的公开图片直链和已验证搜索证据。关闭联网后仅使用已保存文件。候选列表不下载图片，不泄露完整链接，纯模型回复不会成为下载授权。公开图片下载限制 HTTPS、域名和格式，拒绝身份信息、查询串、跳转、私网目标和超过 8 MiB 的响应。请求沿用 DNS 校验与地址固定，绝不携带用户会话或模型认证头。
+
+审核预览展示真实缩略图，审核绑定原始内容摘要、原背景、来源、项目、用户和网盘修订。重新批准仍需重新校验。执行阶段复用本次校验的字节，避免在不可取消的事务阶段重复下载。`request_review=true` 始终要求明确审核。清空背景保留文件，项目只读成员看不到上传者的私人网盘 ID 和文件名。独立保存到网盘时拒绝带有项目写入白名单的请求。上传图片会复用网盘原件或导入经服务端校验的图片。
+
+```sh
+# 仅用于指定的隔离 PostgreSQL conversations 数据库和临时文件夹
+cargo test --locked --all-features -p astering-conversations --lib only_owned_files
+cargo test --locked -p astering --lib assistant::tests::domain::real_image_actions -- --ignored --nocapture --test-threads=1
+```
+
+`server/target/conversations-background2.log` 的来源单测与真实事务串联测试均通过。应用测试创建单独的 PostgreSQL schema，复制表结构并单独创建序列，使用真实登录、路由、服务端权限和持久化，只有提供商与图片下载由本地 Rust 对象模拟。覆盖草稿排除、读写隔离、错误的项目范围、强制审核、共享项目的背景隐私、图片插入与编辑移除、过期布局拒绝、联网关闭、只下载一次、已有网盘文件复用，以及删除对话后任务附件仍然存在。上批浏览器补验见 `server/target/conversations-browser-chromium-interactive.log`，1440 与 320 均通过。新增项目背景的界面联测及线上模型调试仍待完成。

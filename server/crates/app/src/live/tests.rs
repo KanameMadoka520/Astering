@@ -31,7 +31,7 @@ use std::{env, net::SocketAddr, time::Duration};
 use tower::ServiceExt;
 use uuid::Uuid;
 
-async fn isolated<F: std::future::Future<Output = ()> + Send + 'static>(
+pub(crate) async fn isolated<F: std::future::Future<Output = ()> + Send + 'static>(
     run: impl FnOnce(Application) -> F + Send + 'static,
 ) {
     let options: PgConnectOptions = env::var("ASTERING_TEST_PG").unwrap().parse().unwrap();
@@ -109,7 +109,7 @@ async fn isolated<F: std::future::Future<Output = ()> + Send + 'static>(
     db.close().await;
     checked.unwrap()
 }
-async fn api(
+pub(crate) async fn api(
     app: &Router,
     auth: &str,
     method: &str,
@@ -156,7 +156,7 @@ async fn api(
     }
 }
 
-async fn user(db: &PgPool, app: &Router, id: i64) -> String {
+pub(crate) async fn user(db: &PgPool, app: &Router, id: i64) -> String {
     let name = format!("synthetic-{id}");
     let secret = Uuid::new_v4().simple().to_string();
     sqlx::query(

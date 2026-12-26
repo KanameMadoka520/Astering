@@ -2,9 +2,11 @@ use super::*;
 mod conversation;
 mod delegate;
 mod external;
+mod sources;
 use astering_agent_runtime::{Call, Execution};
 
 pub(super) struct Lease {
+    background: Option<(Uuid, Option<crate::ChatImage>)>,
     parent: Option<delegate::Parent>,
     pub slot: Arc<Slot>,
     pub api: Api,
@@ -40,6 +42,7 @@ impl Lease {
         drop(entries);
         Ok(Self {
             parent: None,
+            background: None,
             api,
             owner,
             id,
@@ -265,7 +268,17 @@ impl Worker {
                 .map_err(|e| e.to_string())?
         };
         if !self.engine.interactive {
-            defs.retain(|d| !conversation::image_write(&d.name));
+            defs.retain(|d| !conversation::image_write(&d.name) && !sources::tied_to_chat(&d.name));
+        }
+        if let Step::Tool(call) = &step
+            && call.function.name == sources::MANIFEST
+        {
+            let start = Instant::now();
+            let web = selection.search.is_some()
+                && self.engine.input.search_mode != astering_agent_runtime::Search::Off;
+            let result = self.source_list(call, &defs, web).await;
+            self.engine.resolve(None, result, elapsed(start));
+            return Ok(None);
         }
         if let Step::Tool(call) = &step
             && self.conversation(call, &defs, selection.image).await
@@ -427,12 +440,13 @@ impl Worker {
         if self.lease.parent.is_some() && def.effect != astering_agent_runtime::Effect::Read {
             return Err(ToolError::Denied);
         }
+        let mut picture = None;
         let plan = if conversation::image_write(&call.function.name) {
-            let source = self.image_source(call).await?;
+            picture = self.image_source(call).await?;
             self.lease
                 .api
                 .tools
-                .prepare_image(&self.lease.actor, call, source.as_ref())
+                .prepare_image(&self.lease.actor, call, picture.as_ref())
                 .await?
         } else {
             self.lease
@@ -441,7 +455,15 @@ impl Worker {
                 .prepare(&self.lease.actor, call)
                 .await?
         };
-        self.engine.prepare(&def, call, plan)
+        let execution = self.engine.prepare(&def, call, plan)?;
+        // Bind exactly one validated thumbnail and blob to this operation.
+        // Never repeat a download after the mutation has been checkpointed.
+        if sources::write(&call.function.name)
+            && let Some(op) = execution.as_ref()
+        {
+            self.lease.background = Some((op.id, picture));
+        }
+        Ok(execution)
     }
     async fn execute(&mut self, op: Execution) -> std::result::Result<(), String> {
         let started = Instant::now();
