@@ -232,35 +232,7 @@ pub(super) async fn remove(
             }
         }
     }
-    // A personal original always survives attachment deletion. Keep a legacy
-    // file unless no Drive owner or reference of any kind remains.
-    let personal =
-        sqlx::query_scalar::<_, i64>("SELECT file_id FROM drive_files WHERE file_id=$1 FOR UPDATE")
-            .bind(file)
-            .fetch_optional(&mut *tx)
-            .await?
-            .is_some();
-    let mut release = false;
-    if !personal {
-        sqlx::query("SELECT id FROM files WHERE id=$1 FOR UPDATE")
-            .bind(file)
-            .execute(&mut *tx)
-            .await?;
-        if !references::used(&mut tx, file).await? {
-            release = sqlx::query("DELETE FROM files WHERE id=$1")
-                .bind(file)
-                .execute(&mut *tx)
-                .await?
-                .rows_affected()
-                == 1;
-        }
-    }
     tx.commit().await?;
-    if release && blob::purge(&app.0.drive, file).await.is_err() {
-        tracing::warn!(
-            file_id = file,
-            "Legacy orphan retained after metadata removal"
-        )
-    }
+    reap_attachments(&app, &[file]).await;
     Ok(StatusCode::NO_CONTENT)
 }

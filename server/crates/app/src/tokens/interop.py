@@ -41,7 +41,13 @@ def checks(go,base,accounts):
     assert printed["owner_id"]==uid and printed["token"].startswith("tk_") and len(printed["token"])==43
     assert sql(f"SELECT token_sha256 FROM api_tokens WHERE id={read_id}")==hashlib.sha256(printed["token"].encode()).hexdigest()
     assert sql(f"SELECT token_hash IS NULL AND token_salt IS NULL AND token_last_eight IS NULL FROM api_tokens WHERE id={read_id}")=="t"
-    assert identity["normalized"](owner("/tokens"))==identity["normalized"](old("/tokens"))
+    def listed(caller):
+        # Go RFC3339Nano omits trailing zeros while Chrono uses 3/6/9 digits.
+        result=identity["normalized"](caller("/tokens"))
+        for item in result["items"]:
+            item["expires_at"]=datetime.fromisoformat(item["expires_at"].replace("Z","+00:00"))
+        return result
+    assert listed(owner)==listed(old)
     assert owner("/tokens?q=CrEdEntiAL&per_page=1").json()["total"]==1
     assert "token" not in owner("/tokens").json()["items"][0]
     reader(f"/tokens/{read_id}",method="DELETE",code=403)

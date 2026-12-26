@@ -1,5 +1,6 @@
 //! .81 API token management is available to active, human SID holders only.
 //! Cleartext keys appear solely in a successful issuance response.
+mod bots;
 mod scopes;
 pub(crate) use scopes::authorize;
 
@@ -34,6 +35,7 @@ const SCOPE: Problem = Problem::Request(
 
 pub(crate) fn routes() -> Router<Application> {
     Router::new()
+        .merge(bots::routes())
         .route("/routes", get(available))
         .route("/tokens", get(list).post(create))
         .route("/tokens/{token}", delete(remove))

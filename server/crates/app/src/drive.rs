@@ -7,6 +7,8 @@ mod background;
 mod blob;
 mod images;
 pub(crate) mod mounts;
+mod orphan;
+pub(crate) use orphan::{reap_attachments, reap_bot};
 mod personal_storage;
 mod references;
 mod richtext;
