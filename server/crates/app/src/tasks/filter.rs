@@ -1,0 +1,315 @@
+//! .81 filter expressions. SQL fragments originate only in the field/operator
+//! tables here. Even values in saved project views are treated as user input.
+use super::{Page, Problem, Result};
+use chrono::{DateTime, NaiveDate, NaiveDateTime};
+use sqlx::{Postgres, QueryBuilder};
+
+type Sql = QueryBuilder<'static, Postgres>;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Int,
+    Float,
+    Bool,
+    Text,
+    Date,
+}
+fn column(field: &str) -> Result<(&'static str, Kind)> {
+    use Kind::*;
+    Ok(match field {
+        "id" => ("t.id", Int),
+        "project" | "project_id" => ("t.project_id", Int),
+        "index" => ("t.index", Int),
+        "priority" => ("t.priority", Int),
+        "repeat_after" => ("t.repeat_after", Int),
+        "created_by_id" => ("t.created_by_id", Int),
+        "percent_done" => ("t.percent_done", Float),
+        "done" => ("t.done", Bool),
+        "all_day" => ("t.all_day", Bool),
+        "title" => ("t.title", Text),
+        "description" => ("t.description", Text),
+        "hex_color" => ("t.hex_color", Text),
+        "uid" => ("t.uid", Text),
+        "all_day_start" => ("t.all_day_start", Text),
+        "all_day_end" => ("t.all_day_end", Text),
+        "created" => ("t.created", Date),
+        "updated" => ("t.updated", Date),
+        "start_date" => ("t.start_date", Date),
+        "end_date" => ("t.end_date", Date),
+        "due_date" => ("t.due_date", Date),
+        "done_at" => ("t.done_at", Date),
+        _ => return Err(Problem::invalid()),
+    })
+}
+
+pub(super) fn sort(page: &Page, view: bool) -> Result<String> {
+    let values = |key: &str| {
+        page.params
+            .get(key)
+            .into_iter()
+            .flatten()
+            .flat_map(|x| x.split(','))
+            .map(str::trim)
+            .collect::<Vec<_>>()
+    };
+    let mut keys = values("sort_by");
+    let dirs = values("order_by");
+    if keys.is_empty() {
+        keys.push(if view { "position" } else { "id" })
+    }
+    if dirs.len() > keys.len() || keys.len() > 16 {
+        return Err(Problem::invalid());
+    }
+    let mut order = Vec::new();
+    for (i, key) in keys.iter().enumerate() {
+        let field = match *key {
+            "position" if view => "pos.position",
+            _ => column(key)?.0,
+        };
+        let direction = match dirs.get(i).copied().unwrap_or("asc") {
+            "asc" => " ASC NULLS LAST",
+            "desc" => " DESC NULLS LAST",
+            _ => return Err(Problem::invalid()),
+        };
+        order.push(format!("{field}{direction}"));
+    }
+    if !keys.contains(&"id") {
+        order.push("t.id".into())
+    }
+    Ok(order.join(","))
+}
+
+struct Parser<'a> {
+    text: &'a str,
+    output: &'a mut Sql,
+    nulls: bool,
+    view: Option<i64>,
+    zone: &'a str,
+    count: usize,
+}
+impl Parser<'_> {
+    fn take(&mut self, token: &str) -> bool {
+        self.text = self.text.trim_start();
+        if let Some(after) = self.text.strip_prefix(token) {
+            self.text = after;
+            true
+        } else {
+            false
+        }
+    }
+    fn group(&mut self, depth: usize) -> Result<()> {
+        if depth > 16 {
+            return Err(Problem::invalid());
+        }
+        self.output.push("(");
+        loop {
+            if self.take("(") {
+                self.group(depth + 1)?;
+                if !self.take(")") {
+                    return Err(Problem::invalid());
+                }
+            } else {
+                self.count += 1;
+                if self.count > 128 {
+                    return Err(Problem::invalid());
+                }
+                self.condition()?;
+            }
+            if self.take("&&") {
+                self.output.push(" AND ");
+            } else if self.take("||") {
+                self.output.push(" OR ");
+            } else {
+                break;
+            }
+        }
+        self.output.push(")");
+        Ok(())
+    }
+    fn value(&mut self) -> Result<String> {
+        self.text = self.text.trim_start();
+        if let Some(c @ ('\'' | '"')) = self.text.chars().next() {
+            let mut quoted = String::new();
+            let mut chars = self.text[1..].chars();
+            while let Some(ch) = chars.next() {
+                if ch == c {
+                    self.text = chars.as_str();
+                    return Ok(quoted);
+                }
+                if ch == '\\' {
+                    quoted.push(chars.next().ok_or_else(Problem::invalid)?)
+                } else {
+                    quoted.push(ch)
+                }
+            }
+            return Err(Problem::invalid());
+        }
+        let end = self
+            .text
+            .find([')', '&', '|', '('])
+            .unwrap_or(self.text.len());
+        let value = self.text[..end].trim();
+        if value.is_empty() {
+            return Err(Problem::invalid());
+        }
+        self.text = &self.text[end..];
+        Ok(value.to_string())
+    }
+    fn condition(&mut self) -> Result<()> {
+        let n = self
+            .text
+            .bytes()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == b'_')
+            .count();
+        let name = &self.text[..n];
+        self.text = &self.text[n..];
+        let op = ["!=", "<=", ">=", "=", "<", ">", "like "]
+            .into_iter()
+            .find(|t| self.take(t))
+            .ok_or_else(Problem::invalid)?;
+        let value = self.value()?;
+        if name == "bucket_id" {
+            let v = self.view.ok_or_else(Problem::invalid)?;
+            if !matches!(op, "=" | "!=") {
+                return Err(Problem::invalid());
+            }
+            if op == "!=" {
+                self.output.push("NOT ");
+            }
+            self.output.push("EXISTS (SELECT 1 FROM task_buckets tb WHERE tb.task_id=t.id AND tb.project_view_id=")
+                .push_bind(v).push(" AND tb.bucket_id=").push_bind(number(&value)?).push(")");
+            return Ok(());
+        }
+        let (field, kind) = column(name)?;
+        self.output.push("(").push(field);
+        if op == "like " {
+            if kind != Kind::Text {
+                return Err(Problem::invalid());
+            }
+            self.output.push(" LIKE ").push_bind(format!("%{value}%"));
+        } else {
+            self.output.push(op);
+            match kind {
+                Kind::Int => {
+                    self.output.push_bind(number(&value)?);
+                }
+                Kind::Bool => {
+                    self.output.push_bind(match value.as_str() {
+                        "true" | "1" => true,
+                        "false" | "0" => false,
+                        _ => return Err(Problem::invalid()),
+                    });
+                }
+                Kind::Float => {
+                    self.output.push_bind(
+                        value
+                            .parse::<f64>()
+                            .ok()
+                            .filter(|v| v.is_finite())
+                            .ok_or_else(Problem::invalid)?,
+                    );
+                }
+                Kind::Text => {
+                    self.output.push_bind(value);
+                }
+                Kind::Date => self.timestamp(&value)?,
+            }
+        }
+        if self.nulls {
+            self.output.push(" OR ").push(field).push(" IS NULL");
+            if kind == Kind::Int {
+                self.output.push(" OR ").push(field).push("=0");
+            }
+        }
+        self.output.push(")");
+        Ok(())
+    }
+    fn timestamp(&mut self, value: &str) -> Result<()> {
+        if let Ok(date) = DateTime::parse_from_rfc3339(value) {
+            self.output.push_bind(date.naive_utc());
+            return Ok(());
+        }
+        let date = NaiveDate::parse_from_str(value, "%Y-%m-%d")
+            .map(|d| d.and_time(chrono::NaiveTime::MIN))
+            .or_else(|_| NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S"))
+            .map_err(|_| Problem::invalid())?;
+        self.output
+            .push("((")
+            .push_bind(date)
+            .push(" AT TIME ZONE ")
+            .push_bind(self.zone.to_owned())
+            .push(") AT TIME ZONE 'UTC')");
+        Ok(())
+    }
+}
+fn number(s: &str) -> Result<i64> {
+    s.parse().map_err(|_| Problem::invalid())
+}
+pub(super) fn add(
+    q: &mut Sql,
+    text: &str,
+    nulls: bool,
+    view: Option<i64>,
+    zone: &str,
+) -> Result<()> {
+    if text.trim().is_empty() {
+        return Ok(());
+    }
+    if text.len() > 16384 || text.contains('\0') {
+        return Err(Problem::invalid());
+    }
+    q.push(" AND ");
+    let mut parser = Parser {
+        text,
+        output: q,
+        nulls,
+        view,
+        zone,
+        count: 0,
+    };
+    parser.group(0)?;
+    if !parser.text.trim().is_empty() {
+        return Err(Problem::invalid());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn bounded_and_parameterized() {
+        let mut q = Sql::new("SELECT 1 WHERE true");
+        add(&mut q,"((start_date >= '2026-10-01' && end_date <= '2026-10-31') || title like '设计 && 回顾') && done = false",true,None,"UTC").unwrap();
+        assert!(!q.sql().contains("设计"));
+        assert!(!q.sql().contains("2026"));
+        assert!(q.sql().contains("t.end_date IS NULL"));
+        for bad in [
+            "priority > two",
+            "(",
+            ")",
+            "done = true &&",
+            "title = 'abc",
+            "start_date = 2026-02-29",
+            "bucket_id = 5",
+            "unsupported = 1",
+            "done == true",
+            "(done = true) x",
+        ] {
+            assert!(
+                add(&mut Sql::new(""), bad, false, None, "UTC").is_err(),
+                "{bad}"
+            );
+        }
+        let deep = format!("{}done = true{}", "(".repeat(19), ")".repeat(19));
+        assert!(add(&mut q, &deep, false, None, "UTC").is_err());
+    }
+    #[test]
+    fn total_order() {
+        let p=Page::parse(Some("sort_by=start_date&sort_by=done&sort_by=id&order_by=asc&order_by=asc&order_by=desc"),50).unwrap();
+        assert_eq!(
+            sort(&p, true).unwrap(),
+            "t.start_date ASC NULLS LAST,t.done ASC NULLS LAST,t.id DESC NULLS LAST"
+        )
+    }
+}

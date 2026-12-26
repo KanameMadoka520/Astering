@@ -1,0 +1,153 @@
+//! Civil all-day dates and instants are independent .81 fields. Never infer
+//! an all-day task from midnight or carry a stale reminder across rescheduling.
+use super::{Deserialize, PgConnection, Problem, Result, StatusCode, TaskId};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, Utc};
+use std::collections::BTreeMap;
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(super) struct Schedule {
+    start_date: Option<DateTime<Utc>>,
+    end_date: Option<DateTime<Utc>>,
+    due_date: Option<DateTime<Utc>>,
+    all_day: bool,
+    all_day_start: String,
+    all_day_end: String,
+    reminders: Option<Vec<Reminder>>,
+}
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Reminder {
+    reminder: Option<DateTime<Utc>>,
+    relative_period: i64,
+    relative_to: String,
+}
+fn zero() -> NaiveDateTime {
+    NaiveDate::from_ymd_opt(1, 1, 1)
+        .unwrap()
+        .and_time(chrono::NaiveTime::MIN)
+}
+fn civil(text: &str) -> Result<NaiveDate> {
+    text.parse::<NaiveDate>()
+        .ok()
+        .filter(|d| (1970..=9998).contains(&d.year()) && text == d.to_string())
+        .ok_or_else(Problem::invalid)
+}
+fn instant(t: Option<DateTime<Utc>>) -> Option<NaiveDateTime> {
+    t.map(|t| t.naive_utc()).filter(|date| *date != zero())
+}
+
+pub(super) fn field(name: &str) -> bool {
+    matches!(
+        name,
+        "start_date"
+            | "end_date"
+            | "due_date"
+            | "all_day"
+            | "all_day_start"
+            | "all_day_end"
+            | "reminders"
+    )
+}
+impl Schedule {
+    fn validate(&self, repeat_after: i64, repeat_mode: i64) -> Result<()> {
+        if self.all_day {
+            if civil(&self.all_day_start)? >= civil(&self.all_day_end)?
+                || instant(self.start_date).is_some()
+                || instant(self.end_date).is_some()
+                || (repeat_mode != 1 && repeat_after % 86400 != 0)
+            {
+                return Err(Problem::invalid());
+            }
+        } else if !self.all_day_start.is_empty() || !self.all_day_end.is_empty() {
+            return Err(Problem::invalid());
+        }
+        Ok(())
+    }
+    pub(super) async fn save(
+        &self,
+        db: &mut PgConnection,
+        id: TaskId,
+        repeat_after: i64,
+        repeat_mode: i64,
+    ) -> Result<()> {
+        self.validate(repeat_after, repeat_mode)?;
+        let start = instant(self.start_date);
+        let end = instant(self.end_date);
+        let due = instant(self.due_date);
+        let mut unique = BTreeMap::new();
+        for r in self.reminders.iter().flatten() {
+            if r.relative_period.unsigned_abs() > 10 * 365 * 24 * 60 * 60 {
+                return Err(Problem::invalid());
+            }
+            let anchor = match r.relative_to.as_str() {
+                "start_date" => start,
+                "end_date" => end,
+                "due_date" => due,
+                "" if r.relative_period == 0 => instant(r.reminder),
+                "routine_period_end" => return Err(Problem::unsupported()),
+                _ => {
+                    return Err(Problem::Request(
+                        StatusCode::BAD_REQUEST,
+                        4022,
+                        "Please provide what the reminder date is relative to",
+                    ));
+                }
+            };
+            let at = match anchor {
+                Some(time) => time
+                    .checked_add_signed(Duration::seconds(r.relative_period))
+                    .ok_or_else(Problem::invalid)?,
+                None => zero(),
+            };
+            let key = if r.relative_to.is_empty() {
+                at.and_utc().timestamp()
+            } else {
+                r.relative_period
+            };
+            unique.insert((&r.relative_to, key), (r, at));
+        }
+        sqlx::query("UPDATE tasks SET start_date=$2,end_date=$3,due_date=$4,all_day=$5,all_day_start=$6,all_day_end=$7 WHERE id=$1")
+        .bind(id).bind(start).bind(end).bind(due).bind(self.all_day).bind(&self.all_day_start).bind(&self.all_day_end)
+        .execute(&mut *db).await?;
+        sqlx::query("DELETE FROM task_reminders WHERE task_id=$1")
+            .bind(id)
+            .execute(&mut *db)
+            .await?;
+        if !unique.is_empty() {
+            let mut query = sqlx::QueryBuilder::new(
+                "INSERT INTO task_reminders(task_id,reminder,relative_period,relative_to,created) ",
+            );
+            query.push_values(unique.values(), |mut row, (r, at)| {
+                row.push_bind(id)
+                    .push_bind(at)
+                    .push_bind(r.relative_period)
+                    .push_bind(&r.relative_to)
+                    .push("now()");
+            });
+            query.build().execute(db).await?;
+        }
+        Ok(())
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn exclusive_end_and_utc_sentinel() {
+        let mut s = Schedule {
+            all_day: true,
+            all_day_start: "2024-02-29".into(),
+            all_day_end: "2024-03-01".into(),
+            start_date: Some(zero().and_utc()),
+            ..Default::default()
+        };
+        assert!(s.validate(86400, 0).is_ok());
+        assert!(s.validate(300, 0).is_err());
+        s.end_date = Some(Utc::now());
+        assert!(s.validate(0, 0).is_err());
+        s.end_date = None;
+        s.all_day_end = s.all_day_start.clone();
+        assert!(s.validate(0, 0).is_err());
+    }
+}

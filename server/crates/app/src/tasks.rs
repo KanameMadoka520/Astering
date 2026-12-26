@@ -13,6 +13,8 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
 use std::collections::BTreeMap;
 
+mod filter;
+
 pub fn routes() -> Router<Application> {
     Router::new()
         .route("/tasks", get(all))
@@ -305,75 +307,78 @@ async fn listing(
     } else {
         scope.ids()
     };
-    let mut done = None;
-    if let Some(v) = v {
-        let filter = sqlx::query_scalar::<_, Option<String>>(
-            "SELECT filter->>'filter' FROM project_views WHERE id=$1 AND project_id=$2",
+    let view_filter = if let Some(v) = v {
+        sqlx::query_scalar::<_, Option<Value>>(
+            "SELECT filter FROM project_views WHERE id=$1 AND project_id=$2",
         )
         .bind(v)
         .bind(p)
         .fetch_optional(&mut *tx)
         .await?
-        .ok_or_else(Problem::no_view)?;
-        match filter.as_deref().unwrap_or("").trim() {
-            "" => {}
-            "done = false" => done = Some(false),
-            "done = true" => done = Some(true),
-            _ => return Err(Problem::unsupported()),
-        }
-    }
-    let mut bucket = None;
-    match page.get("filter").trim() {
-        "" => {}
-        "done = false" if done != Some(true) => done = Some(false),
-        "done = true" if done != Some(false) => done = Some(true),
-        s if s.starts_with("bucket_id") && v.is_some() => {
-            bucket = Some(
-                s.trim_start_matches("bucket_id")
-                    .trim()
-                    .strip_prefix('=')
-                    .ok_or_else(Problem::invalid)?
-                    .trim()
-                    .parse::<i64>()
-                    .map_err(|_| Problem::invalid())?,
-            );
-        }
-        _ => return Err(Problem::unsupported()),
-    }
-    let search = page.get("q");
-    let order = match (page.get("sort_by"), page.get("order_by")) {
-        ("due_date", "asc" | "") => "t.due_date ASC NULLS LAST,t.id",
-        ("due_date", "desc") => "t.due_date DESC NULLS LAST,t.id",
-        ("updated", "desc") => "t.updated DESC,t.id",
-        ("id", "desc") => "t.id DESC",
-        ("position" | "", "asc" | "") if v.is_some() => "pos.position,t.id",
-        ("id" | "", "asc" | "") => "t.id",
-        _ => return Err(Problem::unsupported()),
+        .ok_or_else(Problem::no_view)?
+        .unwrap_or_default()
+    } else {
+        Value::Null
     };
-    let filter="FROM tasks t LEFT JOIN task_positions pos ON pos.task_id=t.id AND pos.project_view_id=$1
-            WHERE t.project_id=ANY($2) AND t.deleted_at IS NULL AND ($3::boolean IS NULL OR t.done=$3)
-            AND ($4='' OR position(lower($4) in lower(t.title))>0)
-            AND ($5::bigint IS NULL OR EXISTS (SELECT 1 FROM task_buckets b WHERE b.task_id=t.id AND b.project_view_id=$1 AND b.bucket_id=$5))";
-    let total = sqlx::query_scalar::<_, i64>(&format!("SELECT count(*) {filter}"))
-        .bind(v)
-        .bind(&ids)
-        .bind(done)
-        .bind(search)
-        .bind(bucket)
+    let order = filter::sort(&page, v.is_some())?;
+    let request = page.get("filter");
+    let preset = view_filter["filter"].as_str().unwrap_or_default();
+    let include_nulls = match page.get("filter_include_nulls") {
+        "" | "false" | "0" => false,
+        "true" | "1" => true,
+        _ => return Err(Problem::invalid()),
+    };
+    let zone = if [preset, request].iter().any(|q| {
+        q.contains("_date")
+            || q.contains("done_at")
+            || q.contains("created")
+            || q.contains("updated")
+    }) {
+        sqlx::query_scalar::<_, String>(
+            "SELECT coalesce(nullif(timezone,''),$2) FROM users WHERE id=$1",
+        )
+        .bind(actor.id())
+        .bind(&app.0.timezone)
+        .fetch_one(&mut *tx)
+        .await?
+    } else {
+        "UTC".into()
+    };
+    let build = |select: &'static str| -> Result<sqlx::QueryBuilder<'static, sqlx::Postgres>> {
+        let mut q = sqlx::QueryBuilder::new(select);
+        q.push(" FROM tasks t LEFT JOIN task_positions pos ON pos.task_id=t.id AND pos.project_view_id=")
+        .push_bind(v).push(" WHERE t.deleted_at IS NULL AND t.project_id=ANY(").push_bind(ids.clone()).push(")");
+        if !page.get("q").is_empty() {
+            q.push(" AND position(lower(")
+                .push_bind(page.get("q").to_owned())
+                .push(") in lower(t.title))>0");
+        }
+        filter::add(
+            &mut q,
+            preset,
+            view_filter["filter_include_nulls"]
+                .as_bool()
+                .unwrap_or(false),
+            v.map(|id| id.0),
+            &zone,
+        )?;
+        filter::add(&mut q, request, include_nulls, v.map(|id| id.0), &zone)?;
+        Ok(q)
+    };
+    let total = build("SELECT count(*)")?
+        .build_query_scalar::<i64>()
         .fetch_one(&mut *tx)
         .await?;
-    let keys = sqlx::query_scalar::<_, i64>(&format!(
-        "SELECT t.id {filter} ORDER BY {order} LIMIT $6 OFFSET $7"
-    ))
-    .bind(v)
-    .bind(&ids)
-    .bind(done)
-    .bind(search)
-    .bind(bucket)
-    .bind(page.size)
-    .bind(page.offset)
-    .fetch_all(&mut *tx)
-    .await?;
+    let keys = build("SELECT t.id")?
+        .push(" ORDER BY ")
+        .push(order)
+        .push(" LIMIT ")
+        .push_bind(page.size)
+        .push(" OFFSET ")
+        .push_bind(page.offset)
+        .build_query_scalar::<i64>()
+        .fetch_all(&mut *tx)
+        .await?;
     let mut items = hydrate(&mut tx, &scope, actor, &keys, v, &page).await?;
     tx.commit().await?;
     Ok(page.response(

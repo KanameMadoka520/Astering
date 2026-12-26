@@ -35,6 +35,7 @@ struct Shared {
     usage: collaboration::Usage,
     page_max: u32,
     public_url: String,
+    timezone: String,
     local_enabled: bool,
     registration_enabled: bool,
     totp_enabled: bool,
@@ -68,6 +69,7 @@ impl Application {
         let local_enabled = cfg.auth.local_enabled;
         let registration_enabled = cfg.auth.registration_enabled;
         let totp_enabled = cfg.auth.totp_enabled;
+        let timezone = cfg.auth.timezone.clone();
         let auth = Identity::new(pool.clone(), cfg.auth);
         auth.start_maintenance();
         Ok(Self(Arc::new(Shared {
@@ -77,6 +79,7 @@ impl Application {
             usage,
             page_max: cfg.page_max,
             public_url: cfg.public_url,
+            timezone,
             local_enabled,
             registration_enabled,
             totp_enabled,

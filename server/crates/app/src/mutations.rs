@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 mod ordering;
+mod schedule;
 pub use ordering::position;
 
 #[derive(Deserialize)]
@@ -72,7 +73,7 @@ async fn set_lane(
     Ok(())
 }
 
-async fn begin_task(
+pub(crate) async fn begin_task(
     app: &Application,
     actor: &Actor,
     id: TaskId,
@@ -121,7 +122,8 @@ pub struct NewTask {
     bucket_id: i64,
     #[serde(default)]
     project_id: Option<ProjectId>,
-    due_date: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(flatten)]
+    schedule: schedule::Schedule,
 }
 fn title_valid(title: &str) -> Result<()> {
     if title.trim().is_empty() {
@@ -188,12 +190,13 @@ pub async fn create(
                             coalesce((SELECT max(index) FROM task_index_aliases WHERE project_id=$1),0))
         ON CONFLICT(project_id) DO UPDATE SET last_index=project_task_counters.last_index+1 RETURNING last_index")
         .bind(p).fetch_one(&mut *tx).await?;
-    let id:TaskId=sqlx::query_scalar("INSERT INTO tasks(title,description,project_id,done,done_at,due_date,repeat_after,
+    let id:TaskId=sqlx::query_scalar("INSERT INTO tasks(title,description,project_id,done,done_at,repeat_after,
             priority,hex_color,percent_done,index,uid,created,updated,created_by_id)
-        VALUES ($1,$2,$3,$4,CASE WHEN $4 THEN now() END,$5,0,$6,$7,$8,$9,$10,now(),now(),$11) RETURNING id")
-        .bind(task.title).bind(description).bind(p).bind(done).bind(task.due_date.map(|v|v.naive_utc()))
+        VALUES ($1,$2,$3,$4,CASE WHEN $4 THEN now() END,0,$5,$6,$7,$8,$9,now(),now(),$10) RETURNING id")
+        .bind(task.title).bind(description).bind(p).bind(done)
         .bind(task.priority).bind(task.hex_color).bind(task.percent_done).bind(index)
         .bind(uuid::Uuid::new_v4().to_string()).bind(actor.id()).fetch_one(&mut *tx).await?;
+    task.schedule.save(&mut tx, id, 0, 0).await?;
     let mut assigned = Vec::new();
     for lane in views {
         let target = if done && lane.done_id.0 > 0 {
@@ -242,8 +245,7 @@ async fn mark(
 ) -> Result<()> {
     let complex: bool = sqlx::query_scalar(
         "SELECT coalesce(repeat_after,0)>0 OR
-        EXISTS(SELECT 1 FROM task_routines WHERE task_id=$1 AND enabled) OR
-        EXISTS(SELECT 1 FROM task_reminders WHERE task_id=$1) FROM tasks WHERE id=$1",
+        EXISTS(SELECT 1 FROM task_routines WHERE task_id=$1 AND enabled) FROM tasks WHERE id=$1",
     )
     .bind(id)
     .fetch_one(&mut *conn)
@@ -338,6 +340,8 @@ pub async fn patch(
     let (mut tx, p) = begin_task(&app, &actor, id, None).await?;
     let mut task = tasks::one(&mut tx, &actor, id).await?;
     let old_done = task["done"].as_bool().ok_or_else(Problem::invalid)?;
+    let mut reschedule = false;
+    let mut description = None;
     for op in ops {
         let key = op.path.strip_prefix('/').ok_or_else(Problem::invalid)?;
         if op.op == "test" {
@@ -351,6 +355,13 @@ pub async fn patch(
         }
         match key {
             "title" => title_valid(op.value.as_str().ok_or_else(Problem::invalid)?)?,
+            "description" => {
+                description =
+                    Some(clean(op.value.as_str().ok_or_else(Problem::invalid)?.to_string()).await?)
+            }
+            key if schedule::field(key) => {
+                reschedule = true;
+            }
             "done" if op.value.is_boolean() => {}
             "priority" if op.value.as_i64().is_some_and(|n| (0..=5).contains(&n)) => {}
             "percent_done" if op.value.as_f64().is_some_and(|n| (0.0..=1.0).contains(&n)) => {}
@@ -360,12 +371,24 @@ pub async fn patch(
         task[key] = op.value;
     }
     let done = task["done"].as_bool().ok_or_else(Problem::invalid)?;
+    if reschedule {
+        let dates: schedule::Schedule =
+            serde_json::from_value(task.clone()).map_err(|_| Problem::invalid())?;
+        dates
+            .save(
+                &mut tx,
+                id,
+                task["repeat_after"].as_i64().unwrap_or(0),
+                task["repeat_mode"].as_i64().unwrap_or(0),
+            )
+            .await?;
+    }
     if done != old_done {
         mark(&mut tx, id, p, done, None).await?;
     }
-    sqlx::query("UPDATE tasks SET title=$2,priority=$3,percent_done=$4,hex_color=$5,updated=clock_timestamp() WHERE id=$1")
+    sqlx::query("UPDATE tasks SET title=$2,priority=$3,percent_done=$4,hex_color=$5,description=coalesce($6,description),updated=clock_timestamp() WHERE id=$1")
       .bind(id).bind(task["title"].as_str()).bind(task["priority"].as_i64()).bind(task["percent_done"].as_f64())
-      .bind(task["hex_color"].as_str()).execute(&mut *tx).await?;
+      .bind(task["hex_color"].as_str()).bind(description).execute(&mut *tx).await?;
     let item = tasks::one(&mut tx, &actor, id).await?;
     tx.commit().await?;
     Ok(app.envelope("Task", item))
