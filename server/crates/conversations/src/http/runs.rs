@@ -73,6 +73,7 @@ impl Slot {
 }
 
 mod api;
+pub(super) use api::automated;
 mod compact;
 mod document;
 mod events;

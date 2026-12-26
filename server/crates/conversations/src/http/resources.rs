@@ -324,10 +324,31 @@ enum Origin {
 }
 
 async fn insert(api: Api, Extension((owner, principal)): Actor, origin: Origin) -> Response {
+    match insert_record(&api, owner, principal, origin).await {
+        Ok(c) => api.created("Conversation", c),
+        Err(e) => api.error(e),
+    }
+}
+pub(super) async fn automated_conversation(
+    api: &Api,
+    owner: Owner,
+    principal: Principal,
+    title: String,
+) -> Result<Uuid> {
+    if !principal.is_automation() || principal.user_id.get() != owner.0 {
+        return Err(Error::Forbidden);
+    }
+    let result = insert_record(api, owner, principal, Origin::New(title)).await?;
+    Uuid::parse_str(&result.id).map_err(|_| Error::InvalidRecord)
+}
+async fn insert_record(
+    api: &Api,
+    owner: Owner,
+    principal: Principal,
+    origin: Origin,
+) -> Result<Conversation> {
     let access = api.access(principal);
-    let response = api.clone();
-    let result = api
-        .directory
+    api.directory
         .job(&api.directory.0.writers, move |inner, cancel| {
             let account = inner.account(owner);
             account.load(|| inner.files(owner), false, cancel)?;
@@ -391,10 +412,9 @@ async fn insert(api: Api, Extension((owner, principal)): Actor, origin: Origin) 
                     return Err(e);
                 }
             }
-            Ok(response.created("Conversation", result))
+            Ok(result)
         })
-        .await;
-    result.unwrap_or_else(|e| api.error(e))
+        .await
 }
 
 async fn delete(

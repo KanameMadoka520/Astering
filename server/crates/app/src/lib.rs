@@ -166,6 +166,21 @@ impl Application {
         ))
         .layer(CompressionLayer::new())
     }
+    pub async fn start_automation_jobs(
+        &self,
+    ) -> std::result::Result<Option<tokio::task::JoinHandle<()>>, &'static str> {
+        match std::env::var("ASTERING_JOBS_AUTOMATIONS") {
+            Err(std::env::VarError::NotPresent) => Ok(None),
+            Ok(v) if v == "0" || v.eq_ignore_ascii_case("false") => Ok(None),
+            Ok(v) if v == "1" || v.eq_ignore_ascii_case("true") => self
+                .0
+                .conversations
+                .start_automations(self.0.auth.clone(), Arc::new(self.clone()))
+                .await
+                .map(Some),
+            _ => Err("Expected ASTERING_JOBS_AUTOMATIONS=0 or 1"),
+        }
+    }
     pub async fn close(&self) {
         self.0.pool.close().await;
     }

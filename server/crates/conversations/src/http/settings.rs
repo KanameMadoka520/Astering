@@ -438,6 +438,12 @@ fn load(
     };
     let mut sources = BTreeMap::new();
     for grant in grants(access, trusted, filter)? {
+        if access.principal.is_automation() && !grant.automation {
+            if !filter.is_empty() && grant.id.to_string() == filter {
+                return Err(Error::AutomationDenied);
+            }
+            continue;
+        }
         let record = sources
             .entry(grant.owner.0)
             .or_insert_with(|| read(inner, grant.owner).unwrap_or_default());

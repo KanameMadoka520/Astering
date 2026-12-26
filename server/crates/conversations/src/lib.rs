@@ -55,6 +55,8 @@ pub enum Error {
     Config,
     #[error("invalid conversation owner")]
     Forbidden,
+    #[error("model not shared for scheduled use")]
+    AutomationDenied,
     #[error("invalid pagination")]
     InvalidPage,
     #[error("invalid attachment")]
@@ -164,6 +166,8 @@ pub struct Directory(Arc<Inner>);
 struct Inner {
     #[cfg(feature = "http")]
     live: http::runs::Live,
+    #[cfg(feature = "http")]
+    jobs: http::automations::Jobs,
     base: PathBuf,
     key: Key,
     max_page: usize,
@@ -224,6 +228,8 @@ impl Directory {
         Ok(Self(Arc::new(Inner {
             #[cfg(feature = "http")]
             live: Default::default(),
+            #[cfg(feature = "http")]
+            jobs: Default::default(),
             base: base.to_owned(),
             key: Key::from_secret(service_secret)?,
             max_page: max_items_per_page,

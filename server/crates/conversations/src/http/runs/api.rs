@@ -41,7 +41,57 @@ enum Command {
     Review(Review),
 }
 
-async fn start(api: Api, Extension((owner, actor)): Actor, id: Uuid, command: Command) -> Response {
+async fn start(api: Api, actor: Actor, id: Uuid, command: Command) -> Response {
+    dispatch(api, actor, id, command, None).await
+}
+type WorkerHandle = (Arc<Slot>, tokio::task::JoinHandle<()>);
+pub(in crate::http) async fn automated(
+    api: Api,
+    owner: Owner,
+    principal: Principal,
+    id: Uuid,
+    input: Value,
+    deadline: tokio::time::Instant,
+) -> Result<String> {
+    if !principal.is_automation() || principal.user_id.get() != owner.0 {
+        return Err(Error::Forbidden);
+    }
+    let hash = resources::attachments::fingerprint(input.to_string().as_bytes());
+    let command = Command::New(Box::new(Request::parse(input)?), hash);
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    let response = dispatch(
+        api,
+        Extension((owner, principal)),
+        id,
+        command,
+        Some(sender),
+    )
+    .await;
+    if !response.status().is_success() {
+        return Err(Error::Changed);
+    }
+    let (slot, mut job) = receiver.await.map_err(|_| Error::Unknown)?;
+    if tokio::time::timeout_at(deadline, &mut job).await.is_err() {
+        // Cancel only the admitted execution, never a later human continuation.
+        slot.cancel.cancel();
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(30), job).await;
+        return Ok("timeout".into());
+    }
+    let status = slot
+        .turn
+        .lock()
+        .as_ref()
+        .and_then(|v| v.get("status")?.as_str().map(str::to_owned))
+        .ok_or(Error::Unknown)?;
+    Ok(status)
+}
+async fn dispatch(
+    api: Api,
+    Extension((owner, actor)): Actor,
+    id: Uuid,
+    command: Command,
+    automation: Option<tokio::sync::oneshot::Sender<WorkerHandle>>,
+) -> Response {
     let bindings = if let Command::New(input, _) = &command {
         match revisions(&api, &actor, &input.options.mcp_server_ids).await {
             Ok(grants) => grants,
@@ -153,7 +203,8 @@ async fn start(api: Api, Extension((owner, actor)): Actor, id: Uuid, command: Co
             lease.slot.set(turn.clone());
             // The task owns its lifecycle from durable admission onward. Dropping
             // an HTTP response or event subscriber must never cancel the run.
-            tokio::runtime::Handle::current().spawn(
+            let watch = lease.slot.clone();
+            let job = tokio::runtime::Handle::current().spawn(
                 worker::Worker {
                     lease,
                     engine,
@@ -161,6 +212,9 @@ async fn start(api: Api, Extension((owner, actor)): Actor, id: Uuid, command: Co
                 }
                 .run(),
             );
+            if let Some(sender) = automation {
+                let _ = sender.send((watch, job));
+            }
             Ok(out)
         })
         .await;

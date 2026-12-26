@@ -11,6 +11,7 @@ infer = { version = "0.19", default-features = false, optional = true }
 percent-encoding = { version = "2", optional = true }
 zip = { version = "6", default-features = false, features = ["deflate-flate2-zlib-rs"], optional = true }
 chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = "0.10.4"
 parking_lot = "0.12"
 ring = "0.17"
 rustix = { version = "1", features = ["fs"] }

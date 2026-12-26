@@ -2,6 +2,8 @@
 //! All descendant paths are single components, opened relative to directory
 //! descriptors so a replaced symlink cannot redirect a read, write or repair.
 #[cfg(feature = "http")]
+pub(crate) mod automations;
+#[cfg(feature = "http")]
 pub(crate) mod media;
 #[cfg(feature = "http")]
 pub(crate) mod purge;

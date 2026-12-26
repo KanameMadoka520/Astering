@@ -1,3 +1,4 @@
+mod automation;
 use super::*;
 use astering_agent_runtime::{Answer, Failure, Function, Gateway, Message, Provider};
 use astering_identity::Principal;

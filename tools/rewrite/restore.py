@@ -121,7 +121,7 @@ def old(db,files):
 
 
 @contextmanager
-def new(db,files):
+def new(db,files,*,automation_clock=False):
     assert db in created
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0))
@@ -129,6 +129,8 @@ def new(db,files):
     env={"DATABASE_URL":f"postgres://lab:{os.environ['LAB_PASSWORD']}@{os.environ['LAB_PG']}:5432/{db}",
          "ASTERING_SERVICE_SECRET":os.environ["LAB_SECRET"],"ASTERING_SERVICE_INTERFACE":listen,
          "ASTERING_SERVICE_PUBLICURL":lab["ORIGIN"]+"/","ASTERING_FILES_BASEPATH":str(files)}
+    if automation_clock:
+        env["ASTERING_JOBS_AUTOMATIONS"]="1"
     binary=ROOT/"server/target"/os.environ.get("ASTERING_TEST_PROFILE","debug")/"astering"
     app=sp.Popen([binary],env=env,stdout=sp.DEVNULL)
     try:
