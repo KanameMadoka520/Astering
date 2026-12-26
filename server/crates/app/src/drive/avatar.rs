@@ -64,7 +64,7 @@ pub(super) async fn upload(
 
 pub(super) async fn get_avatar(
     State(app): State<Application>,
-    _actor: Actor,
+    _actor: AccountActor,
     Path(username): Path<String>,
     Query(q): Query<Size>,
     headers: HeaderMap,

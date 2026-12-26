@@ -144,6 +144,20 @@ pub(super) async fn logout(
     State(api): State<Api>,
     headers: HeaderMap,
 ) -> Result<Response, AuthError> {
+    if crate::Identity::is_api_key(&headers) {
+        // .81 cleared the caller's local refresh cookie only. A scoped
+        // credential has no session ID, and must never revoke a user's
+        // browser session or select an identity-provider logout endpoint.
+        if api.legacy || !api.api_key(&headers).await?.allows("other", "logout") {
+            return Err(AuthError::TOKEN);
+        }
+        let mut response = api.response(
+            "LogoutBodyBody",
+            json!({"message":"Successfully logged out."}),
+        );
+        api.config.set_refresh(&mut response, "", 0)?;
+        return Ok(response);
+    }
     let principal = api.config.parse_access(&headers)?;
     let mut tx = api.pool.begin().await?;
     let owner = api

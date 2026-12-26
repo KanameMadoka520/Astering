@@ -369,6 +369,9 @@ pub(super) fn catalog(app: &Application) -> Value {
             out[group][action] = json!({"method":method,"path":path});
         }
     }
+    out["projects"]["projectusers"] = json!({
+        "method":"GET","path":"/api/v1/projects/:project/projectusers"
+    });
     out["mcp"]["access"] = json!({"method":"ANY","path":"/api/v2/mcp"});
     if app.0.auth.calendar_enabled() {
         out["caldav"]["access"] = json!({"method":"ANY","path":"/dav/*"});
@@ -380,7 +383,9 @@ pub(super) fn valid(app: &Application, permissions: &Permissions) -> bool {
     permissions.iter().all(|(stored, actions)| {
         let group = stored.replace('-', "_");
         actions.iter().all(|action| {
-            if group == "mcp" && action == "access" {
+            if (group == "projects" && action == "projectusers")
+                || (group == "mcp" && action == "access")
+            {
                 return true;
             }
             if group == "caldav" && action == "access" {
@@ -466,9 +471,21 @@ pub(crate) async fn authorize(app: &Application, parts: &Parts) -> Result<ApiKey
     let scope = matched(method, route.as_str())
         .filter(|s| enabled(app, s))
         .ok_or(AuthError::TOKEN)?;
+    let grant = if parts
+        .extensions
+        .get::<crate::legacy::ProjectUsers>()
+        .is_some()
+    {
+        if (scope.0, scope.1) != ("projects", "users_search") || method != "GET" {
+            return Err(AuthError::TOKEN.into());
+        }
+        "projectusers"
+    } else {
+        scope.1
+    };
     let key = app.0.auth.api_key(&parts.headers).await?;
     if (key.notification_only() && scope.3 != "/client/notifications/snapshot")
-        || !key.allows(scope.0, scope.1)
+        || !key.allows(scope.0, grant)
         || (method == "GET" && !expansion_allowed(&key, parts.uri.query().unwrap_or_default()))
     {
         return Err(AuthError::TOKEN.into());

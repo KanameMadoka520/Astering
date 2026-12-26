@@ -21,6 +21,11 @@ use url::form_urlencoded;
 #[derive(Clone, Copy)]
 pub(crate) struct ViewCollection;
 
+/// The v1 project member lookup has a separate grant from v2 users_search.
+/// Only the in-process v1 dispatcher can set this marker.
+#[derive(Clone, Copy)]
+pub(crate) struct ProjectUsers;
+
 pub(super) fn routes(inner: Router) -> Router {
     let api = Arc::new(Router::new().nest("/api/v2", inner));
     let mut router = Router::new();
@@ -178,6 +183,8 @@ async fn dispatch(
     *next.headers_mut() = headers;
     if pattern == "/projects/:project/views/:view/tasks" {
         next.extensions_mut().insert(ViewCollection);
+    } else if pattern == "/projects/:project/projectusers" {
+        next.extensions_mut().insert(ProjectUsers);
     }
     if let Some(peer) = parts.extensions.get::<ConnectInfo<SocketAddr>>() {
         next.extensions_mut().insert(*peer);

@@ -3,6 +3,8 @@
 use super::scopes::Scope;
 pub(super) const ROUTES: &[Scope] = &[
     ("other", "user", "GET", "/user"),
+    ("other", "avatar", "GET", "/avatar/{username}"),
+    ("other", "logout", "POST", "/logout"),
     (
         "projects",
         "announcement",
