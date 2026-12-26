@@ -26,7 +26,17 @@ async function run(width, token, sea) {
 	})
 	const modal = p.locator('dialog[open]').last()
 	const btn = (name) => modal.getByRole('button', { name, exact: true })
-	const photo = modal.locator('.task-body .task-image img')
+	const photo = modal.locator('.task-body .task-image')
+	async function checkPhotos(n) {
+		await expect(photo).toHaveCount(n)
+		for (let i = 0; i < n; i++) {
+			const item = photo.nth(i)
+			await item.scrollIntoViewIfNeeded()
+			await expect
+				.poll(() => item.evaluate((el) => el.querySelector('img')?.naturalWidth ?? 0))
+				.toBeGreaterThan(0)
+		}
+	}
 	const editor = modal.getByLabel('任务描述', { exact: true })
 	const choose = modal.getByLabel('选择任务附件图片')
 	async function shot(label) {
@@ -83,9 +93,7 @@ async function run(width, token, sea) {
 			await p.locator('#password').fill(LAB_LOGIN)
 			await p.locator('button[type=submit]').click()
 		}
-		await photo.first().scrollIntoViewIfNeeded()
-		await expect.poll(() => photo.first().evaluate((img) => img.naturalWidth)).toBeGreaterThan(0)
-		state = await p.context().storageState()
+		await checkPhotos(1)
 		await btn('编辑任务').click()
 		await expect(editor.locator('.task-image')).toHaveCount(1)
 		await editor.focus()
@@ -95,7 +103,7 @@ async function run(width, token, sea) {
 		await expect(editor.locator('.task-image')).toHaveCount(2)
 		await shot('edit')
 		await btn('保存').click()
-		await expect(photo).toHaveCount(2)
+		await checkPhotos(2)
 		const current = await request(path, undefined, token)
 		assert(current.description.includes('3.0'))
 		for (const f of [a, b]) assert(current.description.includes('/api/v2' + path + '/attachments/' + f.id))
@@ -103,7 +111,7 @@ async function run(width, token, sea) {
 		await btn('写评论').click()
 		await insert(a.id)
 		await btn('发布评论').click()
-		await expect(modal.locator('article .task-body .task-image img')).toHaveCount(1)
+		await expect(modal.locator('article .task-body .task-image')).toHaveCount(1)
 		await btn('编辑评论').click()
 		await insert(b.id)
 		await btn('保存评论').click()
@@ -113,7 +121,7 @@ async function run(width, token, sea) {
 		await btn('从正文移除').click()
 		await expect(modal).toContainText('原文件仍保留')
 		await btn('保存').click()
-		await expect(photo).toHaveCount(3)
+		await checkPhotos(3)
 		const after = await request(path, undefined, token)
 		assert.equal(after.attachments.length, 2)
 		assert.equal((after.description.match(/<img/g) ?? []).length, 1)
@@ -130,6 +138,8 @@ async function run(width, token, sea) {
 			width,
 			'legacy inline image, local add/remove, image-only comment, protected external references passed',
 		)
+		// Full-page navigation rotates the HttpOnly refresh cookie. Capture it only after the final navigation.
+		state = await p.context().storageState()
 	} catch (e) {
 		await p.screenshot({ path: out + '/media-' + width + '-error.png' })
 		console.log(errors)

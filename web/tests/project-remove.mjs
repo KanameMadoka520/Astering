@@ -35,7 +35,6 @@ async function run(width, token) {
 			await page.locator('button[type=submit]').click()
 		}
 		await open()
-		state = await page.context().storageState()
 		await field.fill('夜间校准')
 		await expect(btn('永久删除')).toBeDisabled()
 		await btn('取消').click()
@@ -64,6 +63,8 @@ async function run(width, token) {
 			width,
 			'subtree, typed name, cancel, concurrent addition, stale preview and renewed confirmation passed',
 		)
+		// Full-page navigation rotates the HttpOnly refresh cookie. Capture it only after the final navigation.
+		state = await page.context().storageState()
 	} catch (e) {
 		await page.screenshot({ path: out + '/project-removal-' + width + '-error.png' })
 		console.log(errors)

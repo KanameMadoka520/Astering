@@ -34,7 +34,6 @@ async function run(width, token, project, dest) {
 			await p.locator('button[type=submit]').click()
 		}
 		await col.locator('[data-add]').click()
-		state = await p.context().storageState()
 		const input = col.locator('.composer textarea')
 		const add = col.locator('.composer .ba-solid')
 		await input.fill('重复条目\n'.repeat(101))
@@ -109,6 +108,8 @@ async function run(width, token, project, dest) {
 			width,
 			'batch limits, ordering, cancel, stale revision, transfer, old board refresh passed',
 		)
+		// Full-page navigation rotates the HttpOnly refresh cookie. Capture it only after the final navigation.
+		state = await p.context().storageState()
 	} catch (e) {
 		await p.screenshot({ path: out + '/move-' + width + '-error.png' })
 		console.log(errors, responses)
