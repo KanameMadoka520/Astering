@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Control from '../speech/Control.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import {
 		ArrowUp,
@@ -11,7 +12,7 @@
 		Square,
 		X,
 	} from '@lucide/svelte'
-	import { onDestroy, onMount, untrack } from 'svelte'
+	import { onDestroy, onMount, tick, untrack } from 'svelte'
 	import type { Conversation, ReviewInputWritable } from '@sdk/types.gen'
 	import { Failure, type Session } from '../core/session'
 	import { models, profiles, unsupported } from './live'
@@ -119,6 +120,13 @@
 		return zh
 			? '尚未收到确认，请先核对会话。重试同一条消息不会重复发送。'
 			: 'No confirmation. Check the conversation before retrying the same message.'
+	}
+	function dictate(words: string) {
+		const next = text && !/\s$/.test(text) ? text + ' ' + words : text + words
+		if (lock || next.length > (running ? 64000 : 12000)) return false
+		text = next
+		void tick().then(fit)
+		return true
 	}
 	function fit() {
 		if (!box) return
@@ -310,6 +318,7 @@
 						: 'Message Arona…'}></textarea>
 		{/if}
 		<div class="ar-row">
+			<Control {session} lang={zh ? 'zh-CN' : 'en'} ondictate={dictate} disabled={lock} />
 			{#if !running}
 				<button
 					class="icon-key"

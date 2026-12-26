@@ -325,13 +325,13 @@
 	})
 	$effect(() => {
 		const source = nav.url.searchParams.get('source')
-		if (source !== 'notes' || id) return
+		if ((source !== 'notes' && source !== 'voice') || id) return
 		untrack(() => {
 			const text = takeDraft(session)
 			if (!text) return
 			noteDraft = { text }
 			create()
-			title = zh ? '整理笔记' : 'Organize notes'
+			title = source === 'voice' ? (zh ? '语音草稿' : 'Voice draft') : zh ? '整理笔记' : 'Organize notes'
 			createNamed()
 		})
 	})

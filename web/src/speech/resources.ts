@@ -1,0 +1,97 @@
+import * as api from '@sdk/sdk.gen'
+import type { Project } from '@sdk/types.gen'
+import type { Session } from '../core/session'
+import type { Navigation } from '../core/navigation.svelte'
+import { projectIndex } from '../core/projects'
+import type { Library } from './language/resolve'
+import { noteFilters } from './language/noteLookup'
+
+function items<T extends { id?: number; title?: string }>(list?: T[] | null) {
+	return (list ?? []).flatMap((item) =>
+		item.id && item.id > 0 && Number.isSafeInteger(item.id)
+			? [{ ...item, id: item.id, title: item.title || '#' + item.id }]
+			: [],
+	)
+}
+
+export function resources(session: Session, nav: Navigation, signal: AbortSignal) {
+	const base = { client: session.client, signal }
+	let snapshot: Promise<Project[]> | undefined
+	const projects = async () => {
+		snapshot ??= session.cache.fetchQuery(projectIndex(session))
+		const data = await snapshot
+		signal.throwIfAborted()
+		return items(data).map((p) => ({
+			...p,
+			aliases: p.identifier ? [p.identifier] : [],
+			views: p.views ?? [],
+			is_favorite: !!p.is_favorite,
+		}))
+	}
+	const notes = async (page: number, q = '') => {
+		const { data } = await api.notesList({ ...base, query: { page, per_page: 30, q: q || undefined } })
+		return { items: items(data.items), more: page < (data.total_pages ?? 1) }
+	}
+	const documents: Library['documents'] = async (page, q, id, project) => {
+		if (page === 'note') {
+			if (!id) return notes(1, q)
+			const { data } = await api.notesRead({ ...base, path: { id } })
+			return { items: items([data]), more: false }
+		}
+		if (id) {
+			const { data } = await api.tasksRead({ ...base, path: { task: id } })
+			return { items: items(project && project !== data.project_id ? [] : [data]), more: false }
+		}
+		const query = { q: q || undefined, page: 1, per_page: 30 }
+		const { data } = await (project
+			? api.projectTasksList({ ...base, path: { project }, query })
+			: api.tasksList({ ...base, query }))
+		return {
+			items: items(data.items).filter((t) => !project || t.project_id === project),
+			more: (data.total_pages ?? 1) > 1,
+		}
+	}
+	const library: Library = {
+		currentProject: nav.current.project ?? undefined,
+		currentSpace: Number(/^\/compass\/spaces\/(\d+)/.exec(nav.url.pathname)?.[1]) || undefined,
+		projects,
+		views: async (id) => (await projects()).find((p) => p.id === id)?.views ?? [],
+		spaces: async () => {
+			const all = []
+			for (let page = 1; ; page++) {
+				const { data } = await api.compassSpacesList({ ...base, query: { page, per_page: 50 } })
+				if (!data.items?.length) break
+				all.push(...items(data.items))
+				if (page >= (data.total_pages ?? 1)) break
+			}
+			return all
+		},
+		documents,
+		recentDocuments: async (page, project) => (await documents(page, '', undefined, project)).items,
+		notes: async (lookup) => {
+			const { data } = await api.notesLookup({
+				...base,
+				body: noteFilters(lookup, session.user.settings?.week_start ?? 0),
+			})
+			return {
+				items: items(data.items).map((n) => ({ ...n, segmentId: n.matched_segment_id })),
+				more: (data.total_pages ?? 1) > 1,
+			}
+		},
+	}
+	const columns = async (project: number, view: number) => {
+		const all = []
+		for (let page = 1; ; page++) {
+			const { data } = await api.bucketsList({
+				...base,
+				path: { project, view },
+				query: { page, per_page: 50 },
+			})
+			if (!data.items?.length) break
+			all.push(...items(data.items))
+			if (page >= (data.total_pages ?? 1)) break
+		}
+		return all
+	}
+	return { library, columns, notes }
+}

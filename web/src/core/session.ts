@@ -194,15 +194,9 @@ export class Session {
 	}
 
 	// The token travels only in the first frame of our fixed-origin socket.
-	// Never accept a websocket URL or an authorization override from a note.
-	async openLiveNote(start: Record<string, unknown>, cancel: AbortSignal): Promise<WebSocket> {
-		const signal = AbortSignal.any([this.signal, cancel])
-		signal.throwIfAborted()
-		const claims = JSON.parse(atob(this.token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))
-		if (!Number.isFinite(claims.exp) || claims.exp * 1000 <= Date.now() + 540000) await this.renew()
-		signal.throwIfAborted()
-		const url = new URL(baseUrl + '/notes/live')
-		url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+	// Only these two methods construct the signed first frame. No URL,
+	// authorization header or token can be supplied by a recording callback.
+	openLiveNote(start: Record<string, unknown>, cancel: AbortSignal): Promise<WebSocket> {
 		const first = Object.fromEntries(
 			[
 				'note_id',
@@ -216,6 +210,46 @@ export class Session {
 				'append_to_article',
 			].map((key) => [key, start[key]]),
 		)
+		return this.openSpeechSocket('notes', { ...first, action: 'start' }, cancel)
+	}
+
+	openLiveSpeech(
+		start: {
+			action: 'start' | 'dictate' | 'commands' | 'control'
+			connection_id?: string
+			site_engine?: 'balanced' | 'clear'
+			navigation?: boolean
+			turns?: boolean
+		},
+		cancel: AbortSignal,
+	): Promise<WebSocket> {
+		const { action, connection_id, site_engine, navigation, turns } = start
+		if (
+			(action === 'control' && (!site_engine || connection_id)) ||
+			(action !== 'control' && (site_engine || !connection_id))
+		) {
+			throw new Failure(400)
+		}
+		return this.openSpeechSocket(
+			'assistant',
+			{ action, connection_id, site_engine, navigation, turns },
+			cancel,
+		)
+	}
+
+	private async openSpeechSocket(
+		kind: 'notes' | 'assistant',
+		first: Record<string, unknown>,
+		cancel: AbortSignal,
+	) {
+		const signal = AbortSignal.any([this.signal, cancel])
+		signal.throwIfAborted()
+		const claims = JSON.parse(atob(this.token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))
+		const lead = kind === 'notes' ? 540000 : 240000
+		if (!Number.isFinite(claims.exp) || claims.exp * 1000 <= Date.now() + lead) await this.renew()
+		signal.throwIfAborted()
+		const url = new URL(baseUrl + (kind === 'notes' ? '/notes/live' : '/ai/speech/live'))
+		url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
 		const socket = new WebSocket(url)
 		const close = () => socket.close()
 		const release = () => signal.removeEventListener('abort', close)
@@ -226,7 +260,7 @@ export class Session {
 			() => {
 				if (signal.aborted) return close()
 				try {
-					socket.send(JSON.stringify({ ...first, action: 'start', token: this.token }))
+					socket.send(JSON.stringify({ ...first, token: this.token }))
 				} catch {
 					close()
 				}

@@ -1,0 +1,369 @@
+import { navigationInterpret } from '@sdk/sdk.gen'
+import type { VoiceAlias, VoiceChoice } from '@sdk/types.gen'
+import { route, type Navigation } from '../core/navigation.svelte'
+import type { Session } from '../core/session'
+import { addCalendarDays, addCalendarMonths, calendarDateAt, parseCalendarDate } from '../calendar/calendar'
+import { resources } from './resources'
+import { parseCommand, type Command, type Destination, type Target } from './language/parse'
+import { answerSelection } from './language/clarification'
+import { surfaceCommand, type Surface } from './language/controls'
+import { aliasTarget, safeAlias } from './language/aliases'
+import { suggestedTargets, isDestination } from './language/destinations'
+import { recallTarget, type VoiceLocation } from './language/recall'
+import {
+	resolveTarget,
+	resolveUnqualified,
+	resolveColumn,
+	refineProject,
+	type Choice,
+	type Resolution,
+} from './language/resolve'
+import type { RouteLocationRaw } from './language/wire'
+
+const simple: Record<string, string> = {
+	home: '/',
+	'tasks.range': '/tasks/by/upcoming',
+	'projects.index': '/projects',
+	notes: '/notes',
+	drive: '/drive',
+	'tcy-ai': '/ai',
+	automations: '/automations',
+	'labels.index': '/labels',
+	'teams.index': '/teams',
+	'user.settings.general': '/user/settings',
+	'user.settings.storage': '/user/settings/storage',
+	'user.settings.sessions': '/user/settings/sessions',
+	'user.settings.push': '/user/settings/push',
+	'user.settings.showcase': '/user/settings/showcase',
+	'user.settings.avatar': '/user/settings/avatar',
+	'user.settings.email-update': '/user/settings/email-update',
+	'user.settings.ai': '/user/settings/ai',
+	'projects.history': '/projects/history',
+	calendar: '/calendar',
+	'compass.index': '/compass',
+}
+
+export type Outcome =
+	| { kind: 'opened'; page: Destination; label?: string }
+	| { kind: 'options'; result: Resolution }
+	| {
+			kind:
+				| 'blocked'
+				| 'cancel'
+				| 'unsupported'
+				| 'clarify'
+				| 'settings'
+				| 'stayed'
+				| 'invalidDate'
+				| 'moved'
+				| 'noMatch'
+	  }
+
+function id(i?: number) {
+	if (!i || !Number.isSafeInteger(i) || i < 1) throw new Error('Bad resource')
+	return i
+}
+
+export function link({ name, params, query, hash }: RouteLocationRaw): URL | undefined {
+	let path = Object.hasOwn(simple, name) ? simple[name] : ''
+	switch (name) {
+		case 'project.view':
+			path = '/projects/' + id(params?.projectId) + '/' + id(params?.viewId)
+			break
+		case 'project.index':
+			path = '/projects/' + id(params?.projectId)
+			break
+		case 'project.versions':
+			path = '/projects/' + id(params?.projectId) + '/versions'
+			break
+		case 'task.detail':
+			path = '/tasks/' + id(params?.id)
+			break
+		case 'notes.detail':
+			path = '/notes/' + id(params?.noteId)
+			break
+		case 'compass.space':
+			path = '/compass/spaces/' + id(params?.spaceId)
+			break
+	}
+	if (!path) return
+	const url = new URL(path, location.origin)
+	if (route(url).name === 'missing') return
+	for (const [k, v] of Object.entries(query ?? {}))
+		if (
+			v &&
+			[
+				'show',
+				'kind',
+				'view',
+				'tab',
+				'section',
+				'project',
+				'page',
+				'at',
+				'date',
+				'year',
+				'panel',
+				'segment',
+				'bucket',
+			].includes(k)
+		)
+			url.searchParams.set(k, v)
+	if (hash === '#compass-library') url.hash = hash
+	return url
+}
+
+export type Options = { aliases: VoiceAlias[]; assistant?: VoiceChoice; local: boolean }
+
+type Visit = VoiceLocation & { url: string; text: string }
+export class Navigator {
+	private history: Visit[] = []
+	offered?: Resolution
+	private pending = ''
+	clear() {
+		this.history = []
+		this.offered = undefined
+		this.pending = ''
+	}
+
+	async execute(
+		session: Session,
+		nav: Navigation,
+		signal: AbortSignal,
+		input: string | Choice,
+		options: Options,
+	): Promise<Outcome> {
+		const current = nav.url
+		const base = current.href
+		const check = () => {
+			signal.throwIfAborted()
+			session.check()
+			if (nav.url.href !== base) throw new Error('Stale request')
+		}
+		const { library, columns, notes } = resources(session, nav, signal)
+		const today = calendarDateAt(new Date(), session.user.settings?.timezone || 'UTC')
+		const view = nav.current.view ?? undefined
+		const project = nav.current.project ?? undefined
+		const page = Math.max(1, Number(current.searchParams.get('page')) || 1)
+		const note = Number(/^\/notes\/(\d+)/.exec(current.pathname)?.[1]) || undefined
+		const text = typeof input === 'string' ? input.trim() : this.pending
+		const prior = this.offered
+		this.offered = undefined
+		const open = (url: URL, place: Destination, label?: string): Outcome => {
+			check()
+			if (url.origin !== location.origin || route(url).name === 'missing') return { kind: 'unsupported' }
+			nav.go(url.href)
+			if (nav.url.href !== url.href) return { kind: 'stayed' }
+			const resource =
+				nav.current.task ??
+				nav.current.project ??
+				Number(/^\/(?:notes|compass\/spaces)\/(\d+)/.exec(url.pathname)?.[1])
+			this.history = [
+				...this.history.slice(-3),
+				{ page: place, text, resource: resource || undefined, url: url.href },
+			]
+			return { kind: 'opened', page: place, label }
+		}
+		const resolve = async (result: Resolution): Promise<Outcome> => {
+			check()
+			if (result.choices.length === 1 && !result.prompt) return select(result.choices[0]!)
+			if (!result.prompt && !result.choices.length) return { kind: 'noMatch' }
+			this.pending = text
+			this.offered = result
+			return { kind: 'options', result }
+		}
+		const target = (t?: Target, projectId?: number): Promise<Outcome> =>
+			t ? resolveTarget(t, library, projectId).then(resolve) : Promise.resolve({ kind: 'noMatch' })
+		const column = async (command: Extract<Command, { kind: 'column' }>, url: URL): Promise<Outcome> => {
+			const { project, view } = route(url)
+			if (!project || !view) return { kind: 'noMatch' }
+			const result = resolveColumn(
+				command,
+				await columns(project, view),
+				Number(url.searchParams.get('bucket')) || undefined,
+			)
+			result.choices = result.choices.flatMap((c) =>
+				'column' in c
+					? [
+							{
+								page: 'board' as const,
+								label: c.label,
+								detail: c.detail,
+								route: {
+									name: 'project.view',
+									params: { projectId: project, viewId: view },
+									query: { bucket: String(id(c.column)) },
+								},
+							},
+						]
+					: [],
+			)
+			return resolve(result)
+		}
+		const select = async (c?: Choice): Promise<Outcome> => {
+			if (!c) return { kind: 'clarify' }
+			if ('target' in c) return target(c.target, c.projectId)
+			if (!('route' in c)) return { kind: 'noMatch' }
+			const url = link(c.route)
+			if (!url) return { kind: 'unsupported' }
+			if (c.focus?.kind === 'column') return column(c.focus, url)
+			if (c.focus?.kind === 'noteSection') {
+				url.searchParams.set('section', c.focus.section)
+				if (c.focus.segmentId) url.searchParams.set('segment', String(id(c.focus.segmentId)))
+			}
+			return open(url, c.page, c.label)
+		}
+		if (typeof input !== 'string') return prior?.choices.includes(input) ? select(input) : { kind: 'stayed' }
+		const surface: Surface =
+			nav.current.name === 'calendar'
+				? 'calendar'
+				: nav.current.name === 'notes'
+					? 'notes'
+					: project && view
+						? 'board'
+						: undefined
+		const cmd = parseCommand(text, today, surface)
+		if (cmd.kind === 'restate') return { kind: 'clarify' }
+		if (cmd.kind === 'blocked' || cmd.kind === 'invalidDate') return { kind: cmd.kind }
+		const answer = answerSelection(text, prior)
+		if (answer?.kind === 'pick') return select(prior?.choices[answer.index])
+		if (answer?.kind === 'subset') return resolve({ ...prior, choices: answer.choices, prompt: 'choose' })
+		if (answer?.kind === 'clarify' && prior) return resolve(prior)
+		const perform = async (command: Command): Promise<Outcome> => {
+			switch (command.kind) {
+				case 'open':
+					return target(command.target)
+				case 'recall':
+					return target(recallTarget(this.history, command.page))
+				case 'column':
+					return column(command, current)
+				case 'cancel':
+				case 'decline':
+					return { kind: 'cancel' }
+				case 'pick':
+					return select(prior?.choices[command.index])
+				case 'confirm':
+					return select(prior?.choices.length === 1 ? prior.choices[0] : undefined)
+				case 'voiceSettings':
+					return { kind: 'settings' }
+				case 'back': {
+					const last = this.history
+						.slice()
+						.reverse()
+						.find((x) => x.url !== base)
+					return last ? open(new URL(last.url), last.page) : { kind: 'noMatch' }
+				}
+				case 'scroll':
+				case 'tablePan': {
+					check()
+					const root = document.querySelector('main')
+					const panel = [
+						...(root?.querySelectorAll<HTMLElement>(':scope > *,[data-voice-scroll]') ?? []),
+					].find((el) =>
+						command.kind === 'scroll' ? el.scrollHeight > el.clientHeight : el.scrollWidth > el.clientWidth,
+					)
+					if (!panel) return { kind: 'unsupported' }
+					const d = command.direction
+					const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
+					if (command.kind === 'tablePan')
+						panel.scrollBy({ left: (d === 'left' ? -1 : 1) * panel.clientWidth * 0.8, behavior })
+					else if (d === 'top' || d === 'bottom')
+						panel.scrollTo({ top: d === 'top' ? 0 : panel.scrollHeight, behavior })
+					else panel.scrollBy({ top: (d === 'up' ? -1 : 1) * panel.clientHeight * 0.8, behavior })
+					return { kind: 'moved' }
+				}
+				case 'calendarStep': {
+					if (surface !== 'calendar') return { kind: 'noMatch' }
+					const next = new URL(current)
+					const unit = command.unit === 'page' ? (current.searchParams.get('view') ?? 'week') : command.unit
+					const start = parseCalendarDate(current.searchParams.get('date')) ?? today
+					next.searchParams.set(
+						'date',
+						unit === 'month'
+							? addCalendarMonths(start, command.direction)
+							: addCalendarDays(start, (unit === 'day' ? 1 : 7) * command.direction),
+					)
+					return open(next, 'calendar')
+				}
+				case 'noteSection':
+					return note ? target({ page: 'note', subject: '#' + note, focus: command }) : { kind: 'noMatch' }
+				case 'noteStep':
+				case 'noteIndex':
+				case 'notePage': {
+					let next = command.kind === 'notePage' ? command.page : page
+					let index = command.kind === 'noteIndex' ? command.position - 1 : 0
+					if (command.kind === 'noteStep' && command.unit === 'page') next += command.direction
+					if (next < 1 || next > 10000 || !Number.isInteger(next)) return { kind: 'noMatch' }
+					const data = await notes(next)
+					if (command.kind === 'notePage' || (command.kind === 'noteStep' && command.unit === 'page'))
+						return data.items.length
+							? open(new URL('/notes?page=' + next, base), 'notes')
+							: { kind: 'noMatch' }
+					if (command.kind === 'noteStep') {
+						index = data.items.findIndex((n) => n.id === note)
+						if (index < 0) return { kind: 'noMatch' }
+						index += command.direction
+					}
+					const item = data.items[index]
+					return item ? open(new URL('/notes/' + item.id, base), 'note', item.title) : { kind: 'noMatch' }
+				}
+				default:
+					return { kind: 'clarify' }
+			}
+		}
+		const alias = aliasTarget(options.aliases.filter(safeAlias), text)
+		if (alias) return target(alias)
+		if (cmd.kind === 'match') {
+			if (prior?.narrowProject) return target(refineProject(prior.narrowProject, cmd.name))
+			if (prior?.narrowDocument && !prior.narrowDocument.lookup) {
+				const { page, projectId, focus } = prior.narrowDocument
+				return target(
+					{ page, focus, subject: cmd.name, ...(projectId ? { inProject: '#' + projectId } : {}) },
+					projectId,
+				)
+			}
+		}
+		if (cmd.kind !== 'match' && cmd.kind !== 'clarify') return perform(cmd)
+		if (options.assistant || options.local) {
+			const recent = this.history.map(({ page, text }) => ({ page, text }))
+			const profile = options.assistant
+			const { data } = await navigationInterpret({
+				client: session.client,
+				signal,
+				body: profile
+					? {
+							method: 'assistant',
+							profile_id: profile.id,
+							connection_id: profile.connection_id,
+							text,
+							surface,
+							recent,
+						}
+					: { method: 'local', text },
+			})
+			check()
+			const { intent } = data
+			if (intent && !data.suggest_only) {
+				const local = surfaceCommand(intent, surface, text)
+				if (local) return perform(local)
+				if (intent.reference && isDestination(intent.page))
+					return target(recallTarget(this.history, intent.page, intent.reference))
+			}
+			const targets = suggestedTargets(
+				data,
+				text,
+				today,
+				recent.map((t) => t.text),
+			)
+			if (targets.length === 1 && !data.suggest_only) return target(targets[0])
+			if (targets.length)
+				return resolve({
+					choices: targets.map((t) => ({ page: t.page, target: t, label: t.subject })),
+					prompt: 'choose',
+				})
+			if (data.reason === 'scope') return { kind: 'blocked' }
+		}
+		if (cmd.kind === 'match') return resolve(await resolveUnqualified(cmd.name, library))
+		return { kind: 'clarify' }
+	}
+}

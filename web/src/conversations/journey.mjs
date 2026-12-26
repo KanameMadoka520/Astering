@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { dictate, navigate, voiceFixture } from '../speech/journey.mjs'
 import { mkdirSync } from 'node:fs'
 import { build, preview } from 'vite'
 import { chromium, firefox, webkit, expect } from '@playwright/test'
@@ -52,6 +53,7 @@ async function check(width, lang = 'zh-CN') {
 		timezoneId: 'Asia/Shanghai',
 	})
 	p.setDefaultTimeout(12000)
+	const voice = await voiceFixture(p)
 	const reads = []
 	await p.addInitScript(() => {
 		if (window === window.top) {
@@ -98,6 +100,10 @@ async function check(width, lang = 'zh-CN') {
 		await p.locator('#password').fill(password)
 		await p.locator('button[type=submit]').click()
 		await p.locator('.ar-viewport article[data-index="999"]').waitFor()
+		if (process.env.ASTERING_VOICE_ONLY === '1') {
+			await navigate(p, voice, base, shot, name, false)
+			return
+		}
 		const last = p.locator('[data-index="999"]')
 		await expect(last.locator('.ar-content')).toContainText('近岸测线')
 		await expect(last.locator('a[href^="https://example.test"]')).toHaveAttribute('target', '_blank')
@@ -199,7 +205,9 @@ async function check(width, lang = 'zh-CN') {
 		}
 		if (simulator) {
 			await interact(p, name, width, mobile)
+			if (ENGINE === 'chromium') await dictate(p, voice, shot, name)
 			await configure(p, name)
+			await navigate(p, voice, base, shot, name, ENGINE === 'chromium')
 		}
 	} catch (error) {
 		await p.screenshot({ path: out + '/' + name + '-failed.png' }).catch(() => {})

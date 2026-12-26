@@ -38,7 +38,9 @@
 	let { session, lang }: { session: Session; lang: 'zh-CN' | 'en' } = $props()
 	let zh = $derived(lang === 'zh-CN')
 	let snapshot = $state.raw<Revision>()
-	let kind = $state<Kind>('chat')
+	let kind = $state<Kind>(
+		new URL(location.href).searchParams.get('tab') === 'transcription' ? 'transcription' : 'chat',
+	)
 	let busy = $state(false),
 		error = $state(''),
 		status = $state('')
@@ -232,8 +234,8 @@
 			{#if limit}<p>{zh ? '已达 20 个自有连接上限。' : 'All 20 personal connection slots are used.'}</p>{/if}
 			{#if voice}<p class="ar-warning">
 					{zh
-						? '此版本支持保存和共享识别配置。录音与识别通道仍在接入中。'
-						: 'You can save and share speech settings. Recording and transcription are still being integrated.'}
+						? '阿罗娜和语音控制支持短句识别，笔记仅显示支持连续听写的连接。'
+						: 'Arona and voice control support short utterances. Notes only lists connections that support live dictation.'}
 				</p>{/if}
 			{#if shared.length}
 				<h2><Users size={18} />{zh ? '与我共享' : 'Shared with me'}</h2>

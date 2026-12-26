@@ -1,0 +1,581 @@
+<script lang="ts">
+	import { onDestroy, onMount, untrack } from 'svelte'
+	import { ChevronDown, ChevronUp, CornerDownLeft, Mic, Settings2, Square, X } from '@lucide/svelte'
+	import * as api from '@sdk/sdk.gen'
+	import type { VoiceAliasBook, VoiceChoice } from '@sdk/types.gen'
+	import type { Navigation } from '../core/navigation.svelte'
+	import type { Session } from '../core/session'
+	import { preferences } from './preferences'
+	import { Navigator } from './commands'
+	import { offerVoiceDraft } from './language/draft'
+	import { stageDraft } from '../notes/handoff'
+	import { VoiceCapture, type Recognizer, type Stage, type Mode } from './record'
+	import type { Resolution, Choice } from './language/resolve'
+	import { unfinishedPart, completePart } from './language/continuation'
+	import { calendarDateAt } from '../calendar/calendar'
+	import { pages, messages, faults } from './labels'
+	import AliasBook from './AliasBook.svelte'
+	import './voice.css'
+	let {
+		session,
+		lang,
+		nav,
+		ondictate,
+		onclose,
+	}: {
+		session: Session
+		lang: 'zh-CN' | 'en'
+		nav?: Navigation
+		ondictate?: (text: string) => boolean
+		onclose: () => void
+	} = $props()
+	const pref = untrack(() => preferences(session, !!ondictate))
+	const life = new AbortController()
+	const signal = untrack(() => AbortSignal.any([session.signal, life.signal]))
+	const commands = new Navigator()
+	let zh = $derived(lang === 'zh-CN')
+	let locale = $derived(zh ? 0 : 1)
+	let heading = $derived(ondictate ? (zh ? '语音输入' : 'Dictation') : zh ? '语音控制' : 'Voice control')
+	let show = $state(false),
+		small = $state(false)
+	let book = $state.raw<VoiceAliasBook>()
+	let recognizers = $state.raw<Recognizer[]>([]),
+		profiles = $state.raw<VoiceChoice[]>([])
+	let mode = $state<Mode>(pref.mode),
+		narrate = $state(pref.narrate)
+	let source = $state(''),
+		profile = $state(''),
+		local = $state(false)
+	let current = $derived(recognizers.find((row) => key(row) === source))
+	let selected = $derived(profiles.find((row) => profileKey(row) === profile))
+	let capture = $state.raw<VoiceCapture>()
+	let stage = $state<Stage>('connecting')
+	let bars = $state<number[]>(Array(34).fill(0))
+	let elapsed = $state(0)
+	let text = $state(''),
+		heard = $state(''),
+		output = $state(''),
+		problem = $state('')
+	let result = $state.raw<Resolution>()
+	let draft = $state('')
+	function transfer() {
+		if (busy || !nav || !draft || !offerVoiceDraft(draft)) return
+		const dispose = stageDraft(session, draft)
+		const target = '/ai?source=voice'
+		nav.go(target)
+		if (nav.url.href === new URL(target, location.href).href) onclose()
+		else {
+			dispose()
+			problem = messages.stayed[locale]
+		}
+	}
+	let working = $state(false),
+		loading = $state(true),
+		failed = $state(false)
+	let busy = $derived(working || !!capture)
+	let continuation = '',
+		until = 0
+	let live = $state(false)
+	let speech: SpeechSynthesisUtterance | undefined
+	const key = (v: Recognizer) =>
+		v.engine ? 'site/' + v.engine : JSON.stringify([v.id, v.name, v.rate, v.stream])
+	const profileKey = (v: VoiceChoice) => JSON.stringify([v.id, v.connection_id, v.model])
+	function save() {
+		commands.clear()
+		continuation = ''
+		draft = ''
+		result = undefined
+		pref.profile = profile
+		pref.source = source
+		pref.mode = mode
+		pref.narrate = narrate
+	}
+	async function load() {
+		loading = true
+		failed = false
+		try {
+			const base = { client: session.client, signal }
+			const [caps, choices, aliases] = await Promise.all([
+				api.navigationCapabilities(base),
+				api.voiceControlOptions(base),
+				ondictate ? undefined : api.voiceAliases(base),
+			])
+			signal.throwIfAborted()
+			local = !!caps.data.local
+			book = aliases?.data
+			profiles = choices.data.profiles ?? []
+			const list: Recognizer[] = []
+			if (local) {
+				list.push({
+					id: '',
+					name: zh ? '本站 · 均衡' : 'Site · Balanced',
+					stream: !!caps.data.streaming,
+					rate: 16000,
+					engine: 'balanced',
+				})
+				if (caps.data.alternate)
+					list.push({
+						id: '',
+						name: zh ? '本站 · 清晰' : 'Site · Clear',
+						stream: !!caps.data.streaming,
+						rate: 16000,
+						engine: 'clear',
+					})
+			}
+			for (const c of choices.data.speech ?? [])
+				if (c.id) {
+					const name = [c.name, c.model, c.shared_by].filter(Boolean).join(' · ')
+					list.push({ id: c.id, name: name || c.id, stream: !!c.streaming, rate: c.sample_rate || 16000 })
+				}
+			recognizers = list
+			const selectedId = choices.data.default_speech
+			const match = selectedId && list.find((item) => item.id === selectedId)
+			const preferred = match && (ondictate || !local) ? key(match) : local ? 'site/balanced' : ''
+			source = pref.source ?? preferred
+			profile = pref.profile ?? ''
+			if (!current || (profile && !selected)) show = true
+		} catch {
+			failed = true
+		} finally {
+			loading = false
+		}
+	}
+	function speak(label: string) {
+		if (!narrate || (capture && mode === 'continuous') || !globalThis.speechSynthesis) return
+		const voice = new SpeechSynthesisUtterance(label)
+		voice.lang = zh ? 'zh-CN' : 'en'
+		voice.onend = () => {
+			if (speech === voice) speech = undefined
+		}
+		speech = voice
+		speechSynthesis.speak(voice)
+	}
+	let operation: AbortController | undefined
+	function cancel() {
+		operation?.abort()
+		capture?.close()
+		continuation = ''
+		draft = ''
+		result = undefined
+		commands.clear()
+		heard = output = problem = ''
+	}
+	async function run(input: string | Choice): Promise<boolean> {
+		if (working || signal.aborted) return false
+		const request = (operation = new AbortController())
+		const active = AbortSignal.any([request.signal, signal])
+		working = true
+		problem = output = ''
+		draft = ''
+		result = undefined
+		try {
+			if (typeof input === 'string') {
+				heard = input.trim()
+				if (ondictate) {
+					if (!ondictate(heard)) {
+						problem = zh
+							? '输入框暂时无法接收，请复制识别结果。'
+							: 'The draft cannot accept more text. Copy your transcript.'
+						return false
+					}
+					output = zh ? '已加入草稿，尚未发送。' : 'Added to your draft, not sent.'
+					return true
+				}
+				if (capture && mode === 'continuous') {
+					const today = calendarDateAt(new Date(), session.user.settings?.timezone || 'UTC')
+					if (continuation && performance.now() < until) input = completePart(continuation, input, today)
+					continuation = unfinishedPart(input) ?? ''
+					if (continuation) {
+						until = performance.now() + 8000
+						output = zh ? '请继续说…' : 'Keep speaking…'
+						return true
+					}
+				}
+			}
+			if (!nav) return false
+			if (profile && !selected) {
+				problem = zh ? '模板已变更，请重新选择。' : 'Select an available profile.'
+				return false
+			}
+			const outcome = await commands.execute(session, nav, active, input, {
+				aliases: book?.aliases ?? [],
+				assistant: selected,
+				local,
+			})
+			active.throwIfAborted()
+			switch (outcome.kind) {
+				case 'opened': {
+					output =
+						(zh ? '已打开 ' : 'Opened ') +
+						pages[outcome.page][locale] +
+						(outcome.label ? ' · ' + outcome.label : '')
+					speak((zh ? '已打开' : 'Opened ') + pages[outcome.page][locale])
+					small = true
+					break
+				}
+				case 'options': {
+					result = outcome.result
+					output = messages[result.prompt ?? 'choose'][locale]
+					small = false
+					break
+				}
+				case 'cancel':
+					cancel()
+					return false
+				case 'blocked':
+					output = messages.blocked[locale]
+					if (typeof input === 'string' && offerVoiceDraft(input)) {
+						small = false
+						draft = input
+						return false
+					}
+					break
+				case 'settings':
+					show = true
+					small = false
+					return false
+				default:
+					output = messages[outcome.kind][locale]
+			}
+			return true
+		} catch {
+			if (!active.aborted)
+				problem = zh
+					? '无法完成这条指令。请检查连接和访问权限。'
+					: 'Could not complete the command. Check your connection and access.'
+			return false
+		} finally {
+			working = false
+		}
+	}
+	function type() {
+		if (busy || !text.trim()) return
+		const input = text
+		text = ''
+		show = false
+		void run(input)
+	}
+	function start() {
+		if (!current || busy || signal.aborted) return
+		show = false
+		small = false
+		problem = output = heard = draft = ''
+		elapsed = 0
+		live = false
+		bars = Array(34).fill(0)
+		if (speech) speechSynthesis.cancel()
+		const recorder = new VoiceCapture(session, {
+			speech: current,
+			mode,
+			dictate: !!ondictate,
+			onstage: (s) => {
+				stage = s
+				if (s === 'listening') live = false
+			},
+			onframe: (f) => {
+				elapsed = f.elapsed
+				if (f.voiced && !live) {
+					heard = ''
+					live = true
+				}
+				bars = [...bars.slice(1), f.level]
+			},
+			onpartial: (partial) => {
+				heard = partial.slice(-240)
+			},
+			ontext: run,
+			onerror: (f) => {
+				operation?.abort()
+				problem = faults[f][locale]
+				small = false
+			},
+			onend: () => {
+				capture = undefined
+				live = false
+			},
+		})
+		capture = recorder
+		void recorder.start()
+	}
+	function mount(dialog: HTMLDialogElement) {
+		// Keep the panel visible when the mobile shell hides its title bar.
+		const root = document.getElementById('app')
+		root?.dispatchEvent(new Event('voice-replace'))
+		root?.append(dialog)
+		root?.addEventListener('voice-replace', onclose, { signal })
+		dialog.show()
+		const escape = (e: KeyboardEvent) => {
+			if (e.key === 'Escape') {
+				e.preventDefault()
+				e.stopPropagation()
+				onclose()
+			}
+		}
+		window.addEventListener('keydown', escape, true)
+		return () => {
+			window.removeEventListener('keydown', escape, true)
+			dialog.close()
+			dialog.remove()
+		}
+	}
+	onMount(() => {
+		void load()
+	})
+	onDestroy(() => {
+		life.abort()
+		cancel()
+		if (speech) speechSynthesis.cancel()
+	})
+</script>
+
+<dialog class={['voice-unit', { minimal: small }]} aria-label={heading} {@attach mount}>
+	<header>
+		<small>VO / {ondictate ? '02' : '01'}</small>
+		<strong>{heading}</strong>
+		{#if capture}
+			<div class={['v-signal', { live }]} aria-hidden="true">
+				{#each bars as amplitude, i (i)}<i style:transform={'scaleY(' + Math.max(0.09, amplitude) + ')'}
+					></i>{/each}
+			</div>
+			<button
+				class="icon-key v-stop"
+				disabled={stage === 'finishing' && mode !== 'continuous'}
+				title={zh ? '停止并识别' : 'Stop and transcribe'}
+				aria-label={zh ? '停止并识别' : 'Stop and transcribe'}
+				onclick={() => capture?.stop()}
+			>
+				<Square size={15} fill="currentColor" />
+			</button>
+		{:else if small}
+			<button
+				class="icon-key"
+				disabled={!current || busy}
+				title={zh ? '开始录音' : 'Start recording'}
+				aria-label={zh ? '开始录音' : 'Start recording'}
+				onclick={start}
+			>
+				<Mic size={17} />
+			</button>
+		{/if}
+		{#if !capture}
+			<button
+				class="icon-key"
+				aria-label={zh ? '语音设置' : 'Voice settings'}
+				aria-expanded={show}
+				disabled={loading || failed || working}
+				onclick={() => {
+					show = !show
+					small = false
+				}}
+			>
+				<Settings2 size={17} />
+			</button>
+		{/if}
+		<button
+			class="icon-key"
+			aria-label={small ? (zh ? '展开' : 'Expand') : zh ? '收起' : 'Collapse'}
+			onclick={() => {
+				small = !small
+				show = false
+			}}
+		>
+			{#if small}<ChevronDown size={18} />{:else}<ChevronUp size={18} />{/if}
+		</button>
+		<button class="icon-key" aria-label={zh ? '关闭语音面板' : 'Close voice panel'} onclick={onclose}>
+			<X size={18} />
+		</button>
+	</header>
+	<div class="v-body">
+		{#if loading}<small>{zh ? '正在读取可用连接…' : 'Loading connections…'}</small>
+		{:else if failed}
+			<div class="v-line">
+				<p role="alert">
+					{zh ? '未能读取可用连接。' : 'Could not load connections.'}
+				</p>
+				<button class="action" onclick={load}>{zh ? '重试' : 'Retry'}</button>
+			</div>
+		{/if}
+		{#if capture || working}
+			<div class="v-line">
+				<small role="status">
+					{working
+						? zh
+							? '正在定位…'
+							: 'Finding…'
+						: stage === 'connecting'
+							? zh
+								? '正在连接麦克风…'
+								: 'Connecting microphone…'
+							: stage === 'listening'
+								? live
+									? zh
+										? '正在收音'
+										: 'Listening'
+									: zh
+										? '等待说话'
+										: 'Ready'
+								: zh
+									? '正在识别…'
+									: 'Transcribing…'}
+					{#if elapsed > 0}
+						· {elapsed.toFixed(1)} s{/if}
+				</small>
+				<button class="action" onclick={cancel}>{zh ? '取消' : 'Cancel'}</button>
+			</div>
+		{/if}
+		{#if heard}<p class="v-heard" title={heard}>{heard}</p>{/if}
+		{#if output}<p class="v-output" role="status">{output}</p>{/if}
+		{#if problem}<p role="alert">{problem}</p>{/if}
+		{#if !small}
+			{#if draft && !busy}
+				<button class="action solid" data-voice-draft onclick={transfer}>
+					{zh ? '新建阿罗娜草稿，不会自动发送' : 'Create Arona draft without sending'}
+				</button>
+			{/if}
+			{#if result?.choices.length}
+				<ol>
+					{#each result.choices as c, i (i)}
+						<li>
+							<button disabled={working} onclick={() => run(c)}>
+								<b>{i + 1}</b><span>
+									{c.label || pages[c.page][locale]}<small>
+										{[c.label ? pages[c.page][locale] : '', c.detail].filter(Boolean).join(' · ')}
+									</small>
+								</span>
+							</button>
+						</li>
+					{/each}
+				</ol>
+			{/if}
+			{#if !busy && !loading && !failed}
+				{#if show}
+					<label>
+						{zh ? '语音识别' : 'Speech recognition'}
+						<select
+							value={source}
+							onchange={(e) => {
+								source = e.currentTarget.value
+								save()
+							}}
+						>
+							{#if !current}<option value={source}>
+									{zh ? '请选择可用连接' : 'Select an available connection'}
+								</option>{/if}
+							{#each recognizers as row}<option value={key(row)}>
+									{row.name} · {row.stream ? (zh ? '流式' : 'Live') : zh ? '整段' : 'File'}
+								</option>{/each}
+						</select>
+					</label>
+					{#if !ondictate}
+						<label>
+							{zh ? '复杂指令理解' : 'Interpret complex requests'}
+							<select
+								value={profile}
+								onchange={(e) => {
+									profile = e.currentTarget.value
+									save()
+								}}
+							>
+								<option value="">{zh ? '基础识别 · 不调用大模型' : 'Basic · no language model'}</option>
+								{#if profile && !selected}<option value={profile} disabled>
+										{zh ? '原模板已不可用' : 'Previous profile unavailable'}
+									</option>{/if}
+								{#each profiles as p}
+									<option value={profileKey(p)}>
+										{[p.name || (zh ? '默认阿罗娜' : 'Default Arona'), p.model, p.shared_by]
+											.filter(Boolean)
+											.join(' · ')}
+									</option>
+								{/each}
+							</select>
+						</label>
+						<small>
+							{zh
+								? '优先识别明确口令。选择模板后，复杂指令及本次面板最近 4 条成功指令可发给该模型。只查找和翻页。'
+								: 'Exact commands run first. A selected model may receive a complex command and up to four previous successful instructions from this panel. Navigation only.'}
+						</small>
+						{#if 'speechSynthesis' in globalThis}
+							<label class="v-check">
+								<input
+									type="checkbox"
+									checked={narrate}
+									onchange={(e) => {
+										narrate = e.currentTarget.checked
+										save()
+									}}
+								/>{zh ? '简短播报结果，连续收音时静音' : 'Announce results, except during continuous input'}
+							</label>
+						{/if}
+						{#if book && nav}<AliasBook
+								{session}
+								{book}
+								{nav}
+								{zh}
+								{signal}
+								update={(b) => (book = b)}
+							/>{/if}
+					{/if}
+				{/if}
+				<div class="v-mode">
+					{#each ['once', 'manual', 'continuous'] as choice, i (choice)}
+						<button
+							aria-pressed={mode === choice}
+							onclick={() => {
+								mode = choice as Mode
+								save()
+							}}
+						>
+							{(zh ? ['说完识别', '手动停止', '连续收音'] : ['Automatic', 'Manual stop', 'Continuous'])[i]}
+						</button>
+					{/each}
+				</div>
+				{#if current}
+					<button class="action primary v-start" disabled={!!profile && !selected} onclick={start}>
+						<Mic size={18} />{zh ? '开始录音' : 'Start recording'}
+					</button>
+					<small>
+						{current.name} · {current.engine
+							? zh
+								? '本站识别'
+								: 'Site ASR'
+							: zh
+								? '录音将发至此连接'
+								: 'Audio goes to this connection'}
+					</small>
+				{:else}
+					<small>
+						{zh
+							? '没有选定的语音服务。请先在模型与共享中配置语音识别。'
+							: 'No speech service selected. Configure speech in Models & sharing.'}
+					</small>
+				{/if}
+			{/if}
+			{#if !ondictate && !capture}
+				<form
+					class="v-line"
+					onsubmit={(e) => {
+						e.preventDefault()
+						type()
+					}}
+				>
+					<input
+						type="text"
+						aria-label={zh ? '输入指令' : 'Type a command'}
+						maxlength={240}
+						autocomplete="off"
+						disabled={working || loading}
+						bind:value={text}
+						placeholder={zh ? '试试“打开明天的日历”' : 'Try “Open my calendar tomorrow”'}
+					/>
+					<button
+						class="icon-key"
+						disabled={!text.trim() || working || loading}
+						aria-label={zh ? '执行指令' : 'Run command'}
+					>
+						<CornerDownLeft size={17} />
+					</button>
+				</form>
+			{/if}
+		{/if}
+	</div>
+</dialog>
