@@ -101,7 +101,7 @@ pub(super) async fn insert(
     actor: &dyn Subject,
     p: ProjectId,
     mut items: Vec<NewTask>,
-    uid: Option<Uuid>,
+    uid: Option<String>,
 ) -> std::result::Result<Vec<Value>, Issue> {
     let views = lanes(tx, p).await?;
     let mut destinations = Vec::with_capacity(items.len());
@@ -166,7 +166,7 @@ pub(super) async fn insert(
             .push_bind(&t.hex_color)
             .push_bind(t.percent_done)
             .push_bind(first + i as i64)
-            .push_bind(uid.unwrap_or_else(Uuid::new_v4).to_string())
+            .push_bind(uid.clone().unwrap_or_else(|| Uuid::new_v4().to_string()))
             .push("now()")
             .push("now()")
             .push_bind(actor.id());

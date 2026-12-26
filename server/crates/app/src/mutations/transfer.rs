@@ -2,7 +2,7 @@
 //! Caller already holds the full set of ordered project, view and task locks.
 use super::*;
 
-pub(super) async fn move_to(db: &mut PgConnection, target: ProjectId, ids: &[i64]) -> Result<()> {
+pub(crate) async fn move_to(db: &mut PgConnection, target: ProjectId, ids: &[i64]) -> Result<()> {
     let first = insertion::reserve(db, target, ids.len() as i64).await?;
     sqlx::query(
         "INSERT INTO task_index_aliases(project_id,index,task_id)

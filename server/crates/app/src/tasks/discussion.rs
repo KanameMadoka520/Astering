@@ -115,7 +115,7 @@ async fn read(
     tx.commit().await?;
     Ok(app.envelope("TaskCommentReadBody", item))
 }
-async fn list(
+pub(crate) async fn list(
     State(app): State<Application>,
     actor: SharedActor,
     Path(id): Path<TaskId>,
@@ -163,7 +163,7 @@ async fn list(
 struct Edit {
     comment: String,
 }
-async fn body(text: String) -> Result<String> {
+pub(crate) async fn body(text: String) -> Result<String> {
     let result = clean(text).await?;
     if result.trim().is_empty() {
         return Err(Problem::invalid());
@@ -178,19 +178,29 @@ async fn create(
 ) -> Result<(StatusCode, Json<Value>)> {
     let text = body(input.comment).await?;
     let (mut tx, p) = begin_task(&app, &actor, id, None).await?;
+    let row = create_in(&mut tx, &actor, p, id, &text).await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(row)))
+}
+
+pub(crate) async fn create_in(
+    db: &mut PgConnection,
+    actor: &dyn Subject,
+    p: ProjectId,
+    id: TaskId,
+    text: &str,
+) -> Result<Value> {
     let cid = sqlx::query_scalar(
         "INSERT INTO task_comments(task_id,author_id,comment,created,updated)
                   VALUES($1,$2,$3,now(),now()) RETURNING id",
     )
     .bind(id)
     .bind(actor.id())
-    .bind(&text)
-    .fetch_one(&mut *tx)
+    .bind(text)
+    .fetch_one(&mut *db)
     .await?;
-    crate::notifications::events::comment(&mut tx, &actor, p, id, cid, &text, false).await?;
-    let row = one(&mut tx, id, cid).await?;
-    tx.commit().await?;
-    Ok((StatusCode::CREATED, Json(row)))
+    crate::notifications::events::comment(db, actor, p, id, cid, text, false).await?;
+    one(db, id, cid).await
 }
 async fn own(db: &mut PgConnection, actor: &SharedActor, id: TaskId, cid: i64) -> Result<String> {
     let (uid, text) = sqlx::query_as::<_, (i64, String)>(

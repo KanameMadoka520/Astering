@@ -17,7 +17,8 @@ pub(crate) use insertion::create_batch;
 mod ordering;
 mod replace;
 mod transfer;
-pub(crate) use replace::{replace, update_batch};
+pub(crate) use replace::{lock_many, replace, update_batch};
+pub(crate) use transfer::move_to as transfer_in;
 mod repeat;
 pub(crate) mod schedule;
 pub use ordering::position;
@@ -188,12 +189,12 @@ pub(crate) async fn create_in(
     actor: &dyn Subject,
     p: ProjectId,
     task: NewTask,
-    uid: uuid::Uuid,
+    uid: impl ToString,
 ) -> Result<Value> {
     if task.project_id.is_some_and(|id| id != p && id.0 != 0) {
         return Err(Problem::invalid());
     }
-    insertion::insert(tx, actor, p, vec![task], Some(uid))
+    insertion::insert(tx, actor, p, vec![task], Some(uid.to_string()))
         .await
         .map_err(|e| e.1)?
         .pop()

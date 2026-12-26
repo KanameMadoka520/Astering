@@ -70,7 +70,7 @@ fn already_assigned() -> Problem {
     )
 }
 
-async fn validate(db: &mut PgConnection, p: ProjectId, people: &[i64]) -> Result<()> {
+pub(crate) async fn validate(db: &mut PgConnection, p: ProjectId, people: &[i64]) -> Result<()> {
     if people.is_empty() {
         return Ok(());
     }
@@ -221,12 +221,21 @@ async fn remove(
         return Err(Problem::invalid());
     }
     let (mut tx, p) = mutations::begin_task(&app, &actor, id, None).await?;
+    remove_in(&mut tx, p, id, uid).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub(crate) async fn remove_in(
+    db: &mut PgConnection,
+    p: ProjectId,
+    id: TaskId,
+    uid: i64,
+) -> Result<()> {
     sqlx::query("DELETE FROM task_assignees WHERE task_id=$1 AND user_id=$2")
         .bind(id)
         .bind(uid)
-        .execute(&mut *tx)
+        .execute(&mut *db)
         .await?;
-    touch(&mut tx, p).await?;
-    tx.commit().await?;
-    Ok(StatusCode::NO_CONTENT)
+    touch(db, p).await
 }

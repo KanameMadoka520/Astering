@@ -13,18 +13,18 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
 use std::collections::BTreeMap;
 
-mod assignees;
+pub(crate) mod assignees;
 pub(crate) use assignees::assign;
 mod calendar;
-mod lifecycle;
+pub(crate) mod lifecycle;
 pub(crate) use calendar::read as read_calendar;
 pub(crate) use labels::list as list_labels;
-mod discussion;
+pub(crate) mod discussion;
 mod duplicate;
 pub(crate) mod filter;
-mod labels;
+pub(crate) mod labels;
 mod reactions;
-mod relations;
+pub(crate) mod relations;
 pub(crate) mod routine;
 use axum::response::{IntoResponse, Redirect, Response};
 

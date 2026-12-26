@@ -51,7 +51,7 @@ fn project(r: &PgRow) -> Result<Value> {
     "created":stamp(r.try_get("created")?),"updated":stamp(r.try_get("updated")?),"created_by":author}),
     )
 }
-async fn one(db: &mut PgConnection, actor: &Actor, id: i64, write: bool) -> Result<Value> {
+async fn one(db: &mut PgConnection, actor: &dyn Subject, id: i64, write: bool) -> Result<Value> {
     let mut q = format!(
         "SELECT {FIELDS} FROM labels l LEFT JOIN users u ON l.created_by_id=u.id WHERE l.id=$1"
     );
@@ -177,6 +177,12 @@ async fn create(
 ) -> Result<(StatusCode, Json<Value>)> {
     f.validate().await?;
     let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    let item = insert(&mut tx, &actor, f).await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, app.envelope("Label", item)))
+}
+
+async fn insert(db: &mut PgConnection, actor: &dyn Subject, f: Fields) -> Result<Value> {
     let id = sqlx::query_scalar(
         "INSERT INTO labels(title,description,hex_color,created_by_id,created,updated)
         VALUES($1,$2,$3,$4,now(),now()) RETURNING id",
@@ -185,11 +191,19 @@ async fn create(
     .bind(f.description)
     .bind(f.hex_color)
     .bind(actor.id())
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut *db)
     .await?;
-    let item = one(&mut tx, &actor, id, false).await?;
-    tx.commit().await?;
-    Ok((StatusCode::CREATED, app.envelope("Label", item)))
+    one(db, actor, id, false).await
+}
+pub(crate) async fn new_in(
+    db: &mut PgConnection,
+    actor: &dyn Subject,
+    args: &Value,
+) -> Result<Value> {
+    let mut fields: Fields =
+        serde_json::from_value(args.clone()).map_err(|_| Problem::invalid())?;
+    fields.validate().await?;
+    insert(db, actor, fields).await
 }
 async fn patch(
     State(app): State<Application>,
@@ -247,7 +261,11 @@ async fn remove(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn permitted(db: &mut PgConnection, actor: &Actor, ids: &[i64]) -> Result<Vec<Value>> {
+pub(crate) async fn permitted(
+    db: &mut PgConnection,
+    actor: &dyn Subject,
+    ids: &[i64],
+) -> Result<Vec<Value>> {
     if ids.is_empty() {
         return Ok(vec![]);
     }
@@ -288,11 +306,7 @@ async fn attach(
     Json(req): Json<Connect>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let (mut tx, _) = begin_task(&app, &actor, task, None).await?;
-    permitted(&mut tx, &actor, &[req.label_id]).await?;
-    let time=sqlx::query_scalar("INSERT INTO label_tasks(task_id,label_id,created)
-        SELECT $1,$2,now() WHERE NOT EXISTS(SELECT FROM label_tasks WHERE task_id=$1 AND label_id=$2) RETURNING created")
-        .bind(task).bind(req.label_id).fetch_optional(&mut *tx).await?
-        .ok_or(Problem::Request(StatusCode::BAD_REQUEST,8001,"This label already exists on the task."))?;
+    let time = attach_in(&mut tx, &actor, task, req.label_id).await?;
     tx.commit().await?;
     Ok((
         StatusCode::CREATED,
@@ -302,22 +316,40 @@ async fn attach(
         ),
     ))
 }
+
+pub(crate) async fn attach_in(
+    db: &mut PgConnection,
+    actor: &dyn Subject,
+    task: TaskId,
+    id: i64,
+) -> Result<chrono::NaiveDateTime> {
+    permitted(db, actor, &[id]).await?;
+    let time=sqlx::query_scalar("INSERT INTO label_tasks(task_id,label_id,created)
+        SELECT $1,$2,now() WHERE NOT EXISTS(SELECT FROM label_tasks WHERE task_id=$1 AND label_id=$2) RETURNING created")
+        .bind(task).bind(id).fetch_optional(&mut *db).await?
+        .ok_or(Problem::Request(StatusCode::BAD_REQUEST,8001,"This label already exists on the task."))?;
+    Ok(time)
+}
 async fn detach(
     State(app): State<Application>,
     actor: Actor,
     Path((task, id)): Path<(TaskId, i64)>,
 ) -> Result<StatusCode> {
     let (mut tx, _) = begin_task(&app, &actor, task, None).await?;
+    detach_in(&mut tx, task, id).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+pub(crate) async fn detach_in(db: &mut PgConnection, task: TaskId, id: i64) -> Result<()> {
     let result = sqlx::query("DELETE FROM label_tasks WHERE task_id=$1 AND label_id=$2")
         .bind(task)
         .bind(id)
-        .execute(&mut *tx)
+        .execute(&mut *db)
         .await?;
     if result.rows_affected() == 0 {
         return Err(Problem::denied());
     }
-    tx.commit().await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
 }
 #[derive(Deserialize)]
 struct LabelId {

@@ -141,11 +141,20 @@ pub(super) async fn lock(
     ids: &[i64],
     destination: Option<ProjectId>,
 ) -> Result<(Tx, BTreeMap<i64, ProjectId>)> {
+    lock_many(app, actor, ids, &destination.into_iter().collect()).await
+}
+
+pub(crate) async fn lock_many(
+    app: &Application,
+    actor: &dyn Subject,
+    ids: &[i64],
+    destinations: &BTreeSet<ProjectId>,
+) -> Result<(Tx, BTreeMap<i64, ProjectId>)> {
     let before = owners(&mut *app.0.pool.acquire().await?, ids, false).await?;
     let projects: Vec<_> = before
         .values()
         .copied()
-        .chain(destination)
+        .chain(destinations.iter().copied())
         .map(|p| p.0)
         .collect::<BTreeSet<_>>()
         .into_iter()

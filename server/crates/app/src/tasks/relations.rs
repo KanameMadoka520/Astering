@@ -56,7 +56,7 @@ async fn projects(
     Ok(pairs)
 }
 
-async fn gate(app: &Application, actor: &Actor, a: TaskId, b: TaskId) -> Result<Tx> {
+pub(crate) async fn gate(app: &Application, actor: &Actor, a: TaskId, b: TaskId) -> Result<Tx> {
     if a == b {
         return Err(Problem::Request(
             StatusCode::BAD_REQUEST,
@@ -110,8 +110,20 @@ async fn create(
 ) -> Result<(StatusCode, Json<Value>)> {
     let b = edge.other_task_id;
     let kind = edge.relation_kind;
-    let back = inverse(&kind)?;
     let mut tx = gate(&app, &actor, a, b).await?;
+    let data = create_in(&mut tx, &actor, a, b, &kind).await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, app.envelope("TaskRelation", data)))
+}
+
+pub(crate) async fn create_in(
+    db: &mut PgConnection,
+    actor: &dyn Subject,
+    a: TaskId,
+    b: TaskId,
+    kind: &str,
+) -> Result<Value> {
+    let back = inverse(kind)?;
     if sqlx::query_scalar::<_, bool>(
         "SELECT exists(SELECT 1 FROM task_relations WHERE
         (task_id=$1 AND other_task_id=$2 AND relation_kind=$3) OR
@@ -119,9 +131,9 @@ async fn create(
     )
     .bind(a)
     .bind(b)
-    .bind(&kind)
+    .bind(kind)
     .bind(back)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut *db)
     .await?
     {
         return Err(Problem::Request(
@@ -130,17 +142,17 @@ async fn create(
             "The task relation already exists.",
         ));
     }
-    if matches!(kind.as_str(), "subtask" | "parenttask") {
+    if matches!(kind, "subtask" | "parenttask") {
         // Even disjoint pairs of endpoints can close a long path concurrently.
         // Serialize only graph traversal plus insert, after acquiring resource locks.
         sqlx::query("SELECT pg_advisory_xact_lock(270,4023)")
-            .execute(&mut *tx)
+            .execute(&mut *db)
             .await?;
         let cycle:bool=sqlx::query_scalar("WITH RECURSIVE reach(id) AS (
             SELECT $2::bigint UNION SELECT other_task_id FROM task_relations r JOIN reach p ON p.id=r.task_id
             WHERE r.relation_kind=$3)
             SELECT EXISTS(SELECT 1 FROM reach WHERE id=$1)")
-            .bind(a).bind(b).bind(&kind).fetch_one(&mut *tx).await?;
+            .bind(a).bind(b).bind(kind).fetch_one(&mut *db).await?;
         if cycle {
             return Err(Problem::Request(
                 StatusCode::CONFLICT,
@@ -155,24 +167,34 @@ async fn create(
             RETURNING id,task_id,created_by_id,created)
         SELECT e.id,e.created,u.id AS author_id,u.username,u.name,u.created AS author_created,u.updated AS author_updated
         FROM edges e JOIN users u ON e.created_by_id=u.id WHERE e.task_id=$1")
-        .bind(a).bind(b).bind(&kind).bind(back).bind(actor.id()).fetch_one(&mut *tx).await?;
+        .bind(a).bind(b).bind(kind).bind(back).bind(actor.id()).fetch_one(&mut *db).await?;
     let data = json!({"id":r.try_get::<i64,_>("id")?, "task_id":a,"other_task_id":b,"relation_kind":kind,
             "created":stamp(r.try_get("created")?), "created_by": user(&r)?});
-    tx.commit().await?;
-    Ok((StatusCode::CREATED, app.envelope("TaskRelation", data)))
-}
 
+    Ok(data)
+}
 async fn remove(
     State(app): State<Application>,
     actor: Actor,
     Path((a, kind, b)): Path<(TaskId, String, TaskId)>,
 ) -> Result<StatusCode> {
-    let back = inverse(&kind)?;
     let mut tx = gate(&app, &actor, a, b).await?;
+    remove_in(&mut tx, a, b, &kind).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub(crate) async fn remove_in(
+    db: &mut PgConnection,
+    a: TaskId,
+    b: TaskId,
+    kind: &str,
+) -> Result<()> {
+    let back = inverse(kind)?;
     let ids:Vec<TaskId>=sqlx::query_scalar("DELETE FROM task_relations WHERE
             (task_id=$1 AND other_task_id=$2 AND relation_kind=$3) OR (task_id=$2 AND other_task_id=$1 AND relation_kind=$4)
             RETURNING task_id")
-        .bind(a).bind(b).bind(kind).bind(back).fetch_all(&mut *tx).await?;
+        .bind(a).bind(b).bind(kind).bind(back).fetch_all(&mut *db).await?;
     if !ids.contains(&a) {
         return Err(Problem::Request(
             StatusCode::NOT_FOUND,
@@ -180,10 +202,9 @@ async fn remove(
             "The task relation does not exist.",
         ));
     }
-    tx.commit().await?;
-    Ok(StatusCode::NO_CONTENT)
-}
 
+    Ok(())
+}
 async fn mark_read(
     State(app): State<Application>,
     actor: Actor,
