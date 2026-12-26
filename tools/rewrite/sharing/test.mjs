@@ -39,7 +39,7 @@ const call = async (path, body, method) => {
 }
 
 const stamp = '行星观测-' + String(Date.now()).slice(-8)
-const smoke=process.env.SHARING_SMOKE==='1'
+const smoke = process.env.SHARING_SMOKE === '1'
 const group = stamp + ' 协作组'
 let team
 const btn = (loc, name) => loc.getByRole('button', { name, exact: true })
@@ -188,9 +188,9 @@ async function check(w, h, p, child) {
 		await action('取消').click()
 		await page.goto(base + '/projects/' + child.id)
 		const top = page.locator('header.mast')
-		const menu=top.getByRole('button',{name:'项目操作'})
- const share=page.getByRole('link',{name:'项目共享'})
- await share.or(menu).first().waitFor()
+		const menu = top.getByRole('button', { name: '项目操作' })
+		const share = page.getByRole('link', { name: '项目共享' })
+		await share.or(menu).first().waitFor()
 		if (w === 320) {
 			await page.waitForTimeout(900)
 			await ctx.setOffline(true)
@@ -200,8 +200,8 @@ async function check(w, h, p, child) {
 			await capture('offline')
 			await ctx.setOffline(false)
 		}
-		if(await menu.isVisible())await menu.click()
- await share.click()
+		if (await menu.isVisible()) await menu.click()
+		await share.click()
 		await root.locator('details summary').filter({ hasText: p.title }).click()
 		await expect(root.locator('details').filter({ hasText: p.title })).toContainText(/reader/i)
 		await capture('project')
@@ -289,7 +289,7 @@ async function check(w, h, p, child) {
 		await expect(action('永久删除')).toBeDisabled()
 		await dialog.getByRole('textbox').fill(group)
 		await capture('confirm')
-		if (w === (smoke?320:2048)) {
+		if (w === (smoke ? 320 : 2048)) {
 			await action('永久删除').click()
 			await button('新建团队').waitFor()
 			assert.equal((await call('/projects/' + p.id + '/teams')).total, 0)
@@ -312,14 +312,19 @@ try {
 		parent_project_id: parent.id,
 	})
 	await call('/projects/' + parent.id + '/users', { username: 'reader', permission: 0 })
-	for (const [w, h] of (smoke?[[1366,720],[320,640]]:[
-		[1366, 720],
-		[320, 640],
-		[390, 844],
-		[768, 915],
-		[900, 845],
-		[2048, 1070],
-	]))
+	for (const [w, h] of smoke
+		? [
+				[1366, 720],
+				[320, 640],
+			]
+		: [
+				[1366, 720],
+				[320, 640],
+				[390, 844],
+				[768, 915],
+				[900, 845],
+				[2048, 1070],
+			])
 		await check(w, h, parent, child)
 	console.log('Team and project checks passed')
 } finally {

@@ -35,7 +35,7 @@ export function directory(s: Session, q: string, include_public: boolean, page: 
 	return {
 		...defaults,
 		refetchOnWindowFocus: 'always' as const,
- queryKey: ['sharing', 'teams', query],
+		queryKey: ['sharing', 'teams', query],
 		queryFn: async ({ signal }: Request) => {
 			const { data } = await sdk.teamsList({ client: s.client, query, signal })
 			guard(s, signal)
@@ -46,8 +46,9 @@ export function directory(s: Session, q: string, include_public: boolean, page: 
 export function team(s: Session, id: number) {
 	return {
 		...defaults,
-		refetchOnWindowFocus:'always' as const,refetchInterval:30000,
- queryKey: ['sharing', 'team', id],
+		refetchOnWindowFocus: 'always' as const,
+		refetchInterval: 30000,
+		queryKey: ['sharing', 'team', id],
 		queryFn: async ({ signal }: Request) => {
 			const { data } = await sdk.teamsRead({ client: s.client, path: { id }, signal })
 			guard(s, signal)
@@ -59,8 +60,9 @@ export function team(s: Session, id: number) {
 export function project(s: Session, id: number) {
 	return {
 		...defaults,
-		refetchOnWindowFocus:'always' as const,refetchInterval:30000,
- queryKey: ['sharing', 'project', id],
+		refetchOnWindowFocus: 'always' as const,
+		refetchInterval: 30000,
+		queryKey: ['sharing', 'project', id],
 		queryFn: async ({ signal }: Request) => {
 			const { data } = await sdk.projectsRead({ client: s.client, path: { id }, signal })
 			guard(s, signal)

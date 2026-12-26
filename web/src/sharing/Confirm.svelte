@@ -61,5 +61,7 @@
 </Modal>
 
 <style>
-.field{margin-top:12px}
+	.field {
+		margin-top: 12px;
+	}
 </style>

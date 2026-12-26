@@ -15,7 +15,10 @@
 	let editing = $state(false),
 		adding = $state(false),
 		prompt = $state.raw<Prompt>()
-	const stateQuery = createQuery(() => ({...team(session, id), ...(editing||adding||prompt?{refetchOnWindowFocus:false,refetchInterval:0}:{})}))
+	const stateQuery = createQuery(() => ({
+		...team(session, id),
+		...(editing || adding || prompt ? { refetchOnWindowFocus: false, refetchInterval: 0 } : {}),
+	}))
 	let data = $derived(stateQuery.data)
 	let admin = $derived(data?.max_permission === 2),
 		me = $derived(session.user.id!)

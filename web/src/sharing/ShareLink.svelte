@@ -215,8 +215,13 @@
 </Modal>
 
 <style>
- .summary,.field{margin-bottom:12px}
- .check {margin-top:8px}
+	.summary,
+	.field {
+		margin-bottom: 12px;
+	}
+	.check {
+		margin-top: 8px;
+	}
 	.summary {
 		overflow-wrap: anywhere;
 		line-height: 1.75;
