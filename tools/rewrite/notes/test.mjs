@@ -1,4 +1,3 @@
-import { createServer } from 'vite'
 import { chromium, expect as baseExpect } from '@playwright/test'
 import { mkdirSync, mkdtempSync } from 'node:fs'
 import assert from 'node:assert/strict'
@@ -9,20 +8,9 @@ assert.ok(
 		/^http:\/\/127\.0\.0\.1:\d+$/.test(backend),
 )
 const expect = baseExpect.configure({ timeout: 15000 })
-const base = 'http://127.0.0.1:13990'
+const base = backend
 const out = process.env.NOTES_EVIDENCE ?? mkdtempSync('/tmp/astering-notes-')
 mkdirSync(out, { recursive: true })
-const server = await createServer({
-	logLevel: 'error',
-	server: {
-		port: 13990,
-		host: '127.0.0.1',
-		strictPort: true,
-		hmr: false,
-		proxy: { '/api/': { target: backend, changeOrigin: false, ws: true } },
-	},
-})
-await server.listen()
 const browser = await chromium.launch({
 	args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
 })
@@ -83,7 +71,8 @@ async function check(width, height, seed) {
 
 	page.setDefaultTimeout(30000)
 
-	let gets = 0
+	let gets = 0,
+		readConnections = 0
 	await page.addInitScript(() => {
 		window.__events = []
 		if (!globalThis.AudioWorklet) return
@@ -113,6 +102,8 @@ async function check(width, height, seed) {
 	let external = 0
 	page.on('pageerror', (err) => errors.push(err.message))
 	page.on('response', (response) => {
+		if (new URL(response.url()).pathname.endsWith('/notes/live-connections') && response.status() === 200)
+			readConnections++
 		if (response.status() >= 400 && !response.url().endsWith('/token/refresh'))
 			console.log('HTTP', response.status(), new URL(response.url()).pathname)
 	})
@@ -238,6 +229,7 @@ async function check(width, height, seed) {
 		}
 		await button('录音选项与连接详情').click()
 		await capture('settings')
+		await expect.poll(() => readConnections).toBeGreaterThan(0)
 		if (width === 1366) {
 			const keep = field('录音时尽量保持屏幕常亮')
 			const read = async () =>
@@ -420,5 +412,4 @@ try {
 	}
 } finally {
 	await browser.close()
-	await server.close()
 }
