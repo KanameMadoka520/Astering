@@ -82,7 +82,7 @@ async fn read_label(
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?
-        .ok_or_else(Problem::denied)?;
+        .ok_or_else(Problem::read_denied)?;
     let mut doc = project(&row)?;
     doc["max_permission"] = if owned(&row, actor.id())? { 2 } else { 0 }.into();
     tx.commit().await?;
@@ -112,7 +112,14 @@ async fn listing_labels(
     let page = Page::parse(q.as_deref(), app.0.page_max)?;
     let (mut tx, acl) = app.snapshot(&actor).await?;
     if let Some(task) = id {
-        acl.permission(project_id(&mut tx, task).await?)?;
+        acl.permission(project_id(&mut tx, task).await?)
+            .map_err(|_| {
+                Problem::Request(
+                    axum::http::StatusCode::FORBIDDEN,
+                    4005,
+                    "You don't have the permission to see this task.",
+                )
+            })?;
     }
     let q = page.get("q").trim();
     let ids: Vec<i64> = q.split(',').filter_map(|s| s.trim().parse().ok()).collect();

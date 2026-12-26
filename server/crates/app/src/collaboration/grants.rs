@@ -108,7 +108,7 @@ async fn directory(
         .map(str::to_owned)
         .collect::<Vec<_>>();
     let (mut tx, scope) = app.snapshot(actor).await?;
-    let admin = project.map(|id| scope.permission(id)).transpose()? == Some(2);
+    let admin = project.map(|id| scope.read_one(id)).transpose()? == Some(2);
     let common_only = restrict_directory();
     let items=sqlx::query(
         "WITH memberships AS (

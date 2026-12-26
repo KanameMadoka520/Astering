@@ -194,7 +194,7 @@ async fn read(
     Path(id): Path<TaskId>,
 ) -> Result<Json<Value>> {
     let (mut tx, scope) = app.snapshot(&actor).await?;
-    scope.permission(project_id(&mut tx, id).await?)?;
+    scope.read_one(project_id(&mut tx, id).await?)?;
     let p = current(&app, &mut tx, &actor, id, Utc::now()).await?;
     tx.commit().await?;
     Ok(app.envelope("TaskRoutine", p.json()))

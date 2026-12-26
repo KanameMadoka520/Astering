@@ -162,7 +162,7 @@ async fn projection(
     let (mut tx, scope) = app.snapshot(actor).await?;
     let ids = match target {
         Some(id) => {
-            scope.permission(id)?;
+            scope.read_one(id)?;
             vec![id.0]
         }
         None => scope.ids(),
@@ -314,7 +314,7 @@ async fn view(
         crate::filters::rule(&mut tx, &actor, p).await?;
         2
     } else {
-        scope.permission(p)?
+        scope.read_one(p)?
     };
     let mut item = fetch_views(&mut tx, &[p.0])
         .await?

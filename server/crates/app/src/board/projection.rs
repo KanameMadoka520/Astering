@@ -86,7 +86,7 @@ async fn select(
     let saved = if p.0 < -1 {
         Some(crate::filters::rule(&mut tx, actor, p).await?)
     } else {
-        scope.permission(p)?;
+        scope.read_tasks(p)?;
         None
     };
     let (mode,preset,config,title,default,done)=sqlx::query_as::<_,(i32,Option<Value>,Option<Value>,String,i64,i64)>(

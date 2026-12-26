@@ -16,6 +16,17 @@ impl Problem {
     pub fn denied() -> Self {
         Self::Request(StatusCode::FORBIDDEN, 1, "You're not allowed to do this.")
     }
+    /// The old single-object reader returns a bare 403. Collection and
+    /// mutation errors carry their own numeric codes, which clients use.
+    pub fn read_denied() -> Self {
+        Self::Request(StatusCode::FORBIDDEN, 0, "Forbidden")
+    }
+    pub fn on_read(self) -> Self {
+        match self {
+            Self::Request(StatusCode::FORBIDDEN, 1, _) => Self::read_denied(),
+            error => error,
+        }
+    }
     pub fn no_task() -> Self {
         Self::Request(StatusCode::NOT_FOUND, 4002, "This task does not exist")
     }

@@ -47,7 +47,7 @@ pub(super) async fn read(
     headers: HeaderMap,
 ) -> Result<Response> {
     let (mut tx, acl) = app.snapshot(&actor).await?;
-    let permission = acl.permission(id)?;
+    let permission = acl.read_one(id)?;
     let mut note = get(&mut tx, id).await?;
     tx.commit().await?;
     note["max_permission"] = permission.into();

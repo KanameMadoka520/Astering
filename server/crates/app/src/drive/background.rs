@@ -12,7 +12,7 @@ pub(super) async fn download(
     headers: HeaderMap,
 ) -> Result<Response> {
     let (mut tx, scope) = app.snapshot(&actor).await?;
-    scope.permission(id)?;
+    scope.read_one(id)?;
     let item = sqlx::query_as::<_, File>(
         "SELECT f.id,f.name,COALESCE(f.mime,'') mime,f.size,f.created
         FROM projects p JOIN files f ON f.id=p.background_file_id

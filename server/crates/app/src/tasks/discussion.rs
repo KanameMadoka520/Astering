@@ -112,7 +112,7 @@ async fn read(
     Path((id, cid)): Path<(TaskId, i64)>,
 ) -> Result<Json<Value>> {
     let (mut tx, scope) = app.snapshot(&actor).await?;
-    let permission = scope.permission(project_id(&mut tx, id).await?)?;
+    let permission = scope.read_one(project_id(&mut tx, id).await?)?;
     let mut item = one(&mut tx, id, cid).await?;
     item["max_permission"] = permission.into();
     tx.commit().await?;

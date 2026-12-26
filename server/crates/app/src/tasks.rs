@@ -317,7 +317,7 @@ async fn by_index(
             "This project does not exist.",
         ))?,
     };
-    scope.permission(p)?;
+    scope.read_one(p)?;
     let current = sqlx::query_scalar::<_, TaskId>(
         "SELECT id FROM tasks WHERE project_id=$1 AND index=$2 AND deleted_at IS NULL",
     )
@@ -335,7 +335,7 @@ async fn by_index(
             "SELECT t.project_id,t.index FROM task_index_aliases a JOIN tasks t ON t.id=a.task_id
              WHERE a.project_id=$1 AND a.index=$2 AND t.deleted_at IS NULL")
           .bind(p).bind(index).fetch_optional(&mut *tx).await?.ok_or_else(Problem::no_task)?;
-            scope.permission(target)?;
+            scope.read_one(target)?;
             let mut dest = format!("/api/v2/projects/{}/tasks/by-index/{}", target.0, number);
             if let Some(q) = q {
                 dest.push('?');
@@ -356,7 +356,7 @@ async fn details(
     q: Option<String>,
 ) -> Result<Json<Value>> {
     let p = project_id(tx, id).await?;
-    let access = scope.permission(p)?;
+    let access = scope.read_one(p)?;
     let page = Page::parse(q.as_deref(), app.0.page_max)?;
     let mut values = hydrate(tx, scope, actor, &[id.0], None, &page).await?;
     crate::time_entries::expand(app, tx, actor, &page, &mut values).await?;
@@ -425,7 +425,7 @@ pub(crate) async fn listing(
             scope.ids()
         }
         Some(p) => {
-            scope.permission(p)?;
+            scope.read_tasks(p)?;
             vec![p.0]
         }
         None => scope.ids(),

@@ -42,7 +42,7 @@ pub(crate) async fn read<S: Subject>(
 ) -> Result<Json<Value>> {
     let (mut tx, scope) = app.snapshot(&actor).await?;
     let p = tasks::project_id(&mut tx, id).await?;
-    scope.permission(p)?;
+    scope.read_one(p)?;
     board::manual(&mut tx, p, v).await?;
     let (_, policy) = current(&mut tx, id, v).await?;
     tx.commit().await?;

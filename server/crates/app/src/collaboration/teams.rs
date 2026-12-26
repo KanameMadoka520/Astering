@@ -221,7 +221,7 @@ pub(super) async fn read(
     headers: HeaderMap,
 ) -> Result<Response> {
     let (mut tx, _) = app.snapshot(&actor).await?;
-    let admin = role(&mut tx, id, &actor).await?;
+    let admin = role(&mut tx, id, &actor).await.map_err(Problem::on_read)?;
     let response = representation(&app, &mut tx, id, admin, &headers).await?;
     tx.commit().await?;
     Ok(response)

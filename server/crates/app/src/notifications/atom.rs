@@ -31,11 +31,13 @@ async fn feed_key(app: &Application, headers: &HeaderMap) -> Option<(String, Sha
         .then_some((name, SharedActor::Key(key)))
 }
 fn challenge() -> Response {
-    (
-        StatusCode::UNAUTHORIZED,
-        [(header::WWW_AUTHENTICATE, "Basic realm=\"Restricted\"")],
-    )
-        .into_response()
+    let mut response =
+        crate::Problem::Request(StatusCode::UNAUTHORIZED, 0, "Unauthorized").into_response();
+    response.headers_mut().insert(
+        header::WWW_AUTHENTICATE,
+        HeaderValue::from_static("Basic realm=\"Restricted\""),
+    );
+    response
 }
 pub(crate) async fn feed(State(app): State<Application>, headers: HeaderMap) -> Result<Response> {
     let Some((username, actor)) = feed_key(&app, &headers).await else {

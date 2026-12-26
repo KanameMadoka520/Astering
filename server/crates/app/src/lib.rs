@@ -14,6 +14,7 @@ mod drive;
 mod error;
 mod features;
 mod filters;
+mod health;
 mod imports;
 mod inbound;
 mod legacy;
@@ -57,6 +58,7 @@ use tower_http::{compression::CompressionLayer, set_header::SetResponseHeaderLay
 pub struct Application(Arc<Shared>);
 
 struct Shared {
+    readiness: health::Probe,
     features: &'static features::Features,
     capture_hooks: bool,
     migrations: imports::Registry,
@@ -132,6 +134,7 @@ impl Application {
         let timezone = cfg.auth.timezone.clone();
         let auth = Identity::new(pool.clone(), cfg.auth);
         Ok(Self(Arc::new(Shared {
+            readiness: health::Probe::default(),
             features: features::load()?,
             pool,
             auth,
@@ -154,7 +157,7 @@ impl Application {
     }
     pub fn routes(&self) -> Router {
         let v2 = Router::new()
-            .route("/health", get(health))
+            .route("/health", get(health::check))
             .route("/info", get(info))
             .merge(admin::routes())
             .merge(imports::routes(
@@ -192,7 +195,7 @@ impl Application {
         let password_url = format!("{}user/settings/password-update", self.0.public_url);
         let api = Router::new()
             .merge(specification::routes(self))
-            .route("/health", get(health).with_state(self.clone()))
+            .route("/health", get(health::check).with_state(self.clone()))
             .route(
                 "/feeds/notifications.atom",
                 get(notifications::feed).with_state(self.clone()),
@@ -257,9 +260,6 @@ impl Application {
         data["$schema"] = self.0.auth.schema(name).into();
         Json(data)
     }
-}
-async fn health(State(app): State<Application>) -> Json<Value> {
-    Json(app.0.auth.openid_health())
 }
 async fn info(State(app): State<Application>) -> Json<Value> {
     let features = app.0.features;

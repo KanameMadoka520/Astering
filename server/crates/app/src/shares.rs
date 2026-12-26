@@ -132,7 +132,7 @@ async fn read(
     Path((p, id)): Path<(ProjectId, i64)>,
     headers: HeaderMap,
 ) -> Result<Response> {
-    let mut tx = admin(&app, &actor, p).await?;
+    let mut tx = admin(&app, &actor, p).await.map_err(Problem::on_read)?;
     let mut share = one(&mut tx, p, id).await?.json(false);
     tx.commit().await?;
     share["max_permission"] = 2.into();

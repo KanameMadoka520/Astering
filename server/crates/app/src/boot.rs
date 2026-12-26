@@ -34,9 +34,12 @@ async fn complete_router_starts_and_scopes_the_ui_fallback() {
             web_root: ui.then(|| dist.clone()),
             files: files.clone(),
         };
-        let app = Application::assemble(cfg, pool).unwrap().routes();
+        let app = Application::assemble(cfg, pool.clone()).unwrap().routes();
+        pool.close().await;
         for (path, status) in [
             ("/api/v2/info", StatusCode::OK),
+            ("/api/v2/health", StatusCode::INTERNAL_SERVER_ERROR),
+            ("/health", StatusCode::INTERNAL_SERVER_ERROR),
             ("/api/v2/tasks/42/comments", StatusCode::UNAUTHORIZED),
             ("/api/v2/not-a-route", StatusCode::NOT_FOUND),
             (

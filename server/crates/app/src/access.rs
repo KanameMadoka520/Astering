@@ -154,6 +154,18 @@ impl Access {
     pub fn ids(&self) -> Vec<i64> {
         self.0.keys().map(|p| p.0).collect()
     }
+    pub fn read_one(&self, p: ProjectId) -> Result<i64> {
+        self.permission(p).map_err(Problem::on_read)
+    }
+    pub fn read_tasks(&self, p: ProjectId) -> Result<()> {
+        self.permission(p).map(|_| ()).map_err(|_| {
+            Problem::Request(
+                axum::http::StatusCode::FORBIDDEN,
+                7003,
+                "This user does not have access to the project.",
+            )
+        })
+    }
     pub fn permission(&self, p: ProjectId) -> Result<i64> {
         self.0.get(&p).copied().ok_or_else(Problem::denied)
     }
