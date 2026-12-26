@@ -4,10 +4,12 @@
 	import type { Lang } from '../../board/types'
 	import type { Clock } from '../../views/schedule'
 	import type { ApiTokenWritable } from '@sdk/types.gen'
+	import { grant, mcpTemplates, access, type McpCatalog } from './mcp'
 	import { hint, preset, templates, permissions, expiry, type Choice } from './model'
 	let {
 		lang,
 		rows,
+		mcp,
 		suggested,
 		titleHint,
 		clock,
@@ -15,13 +17,16 @@
 	}: {
 		lang: Lang
 		rows: Choice[]
+		mcp?: McpCatalog
 		suggested: string
 		titleHint: string
 		clock: Clock
 		review: (draft: ApiTokenWritable) => void
 	} = $props()
 	let zh = $derived(lang === 'zh-CN')
-	const initial = untrack(() => hint(suggested, rows))
+	const initial = untrack(() =>
+		mcp ? { selected: grant('typed', mcp.presets, rows), unknown: 0 } : hint(suggested, rows),
+	)
 	let title = $state(untrack(() => titleHint.slice(0, 255)))
 	let selected = $state(initial.selected),
 		search = $state(''),
@@ -48,13 +53,15 @@
 		none: zh ? '清除' : 'Clear',
 	})
 	let writes = $derived(
-		rows.filter((r) => selected.includes(r.key) && !['GET', 'HEAD'].includes(r.method)).length,
+		rows.filter((r) => r.key !== access && selected.includes(r.key) && !['GET', 'HEAD'].includes(r.method))
+			.length,
 	)
 	function toggle(items: Choice[], checked: boolean) {
 		const values = new Set(selected)
 		for (const row of items)
 			if (checked) values.add(row.key)
 			else values.delete(row.key)
+		if (mcp) values.add(access)
 		selected = [...values]
 	}
 	function submit() {
@@ -114,14 +121,31 @@
 			: 'Presets replace the current selection. Account access still applies.'}
 	</p>
 	<div class="templates">
-		{#each templates as key}<button
-				type="button"
-				class="action frame"
-				onclick={() => (selected = preset(key, rows))}
-			>
-				{labels[key]}
-			</button>{/each}
+		{#if mcp}
+			{#each mcpTemplates as key, i}<button
+					type="button"
+					class="action frame"
+					onclick={() => mcp && (selected = grant(key, mcp.presets, rows))}
+				>
+					{zh
+						? ['只读', '常用工具', '全部可用权限', '仅连接'][i]
+						: ['Read only', 'Common tools', 'Full access', 'Connection only'][i]}
+				</button>{/each}
+		{:else}
+			{#each templates as key}<button
+					type="button"
+					class="action frame"
+					onclick={() => (selected = preset(key, rows))}
+				>
+					{labels[key]}
+				</button>{/each}{/if}
 	</div>
+	{#if mcp}
+		<p class="note">
+			{zh
+				? '已保留 MCP 接入权限。要调用具体工具，还需要对应的操作权限。请逐项核对。'
+				: 'MCP access is required. Review the additional permissions for each action.'}
+		</p>{/if}
 	<label class="find">
 		<Search size={16} /><input
 			aria-label={zh ? '筛选权限' : 'Filter permissions'}
@@ -138,6 +162,7 @@
 				<label class="permission all">
 					<input
 						type="checkbox"
+						disabled={!!mcp && items.every((r) => r.key === access)}
 						checked={count === items.length}
 						indeterminate={count > 0 && count < items.length}
 						onchange={(e) => toggle(items, e.currentTarget.checked)}
@@ -150,6 +175,7 @@
 							type="checkbox"
 							value={item.key}
 							aria-label={item.key}
+							disabled={!!mcp && item.key === access}
 							checked={selected.includes(item.key)}
 							onchange={(e) => toggle([item], e.currentTarget.checked)}
 						/>

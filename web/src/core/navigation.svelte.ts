@@ -11,12 +11,14 @@ export function projectURL(p: Project, settings?: UserGeneralSettings) {
 export function route(url: URL) {
 	const paths = {
 		'/calendar': 'calendar',
+		'/time-tracking': 'timeTracking',
 		'/teams': 'teams',
 		'/teams/new': 'teams',
 		'/notifications': 'notifications',
 		'/user/settings/push': 'push',
 		'/user/settings/webhooks': 'webhooks',
 		'/user/settings/bots': 'bots',
+		'/user/settings/mcp': 'mcpKeys',
 		'/user/settings/api-tokens': 'apiKeys',
 		'/user/settings/caldav': 'caldav',
 		'/user/settings/feeds': 'feeds',

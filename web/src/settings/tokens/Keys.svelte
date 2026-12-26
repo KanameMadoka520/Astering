@@ -23,25 +23,52 @@
 	import Modal from '../../drive/Modal.svelte'
 	import Grant from './Grant.svelte'
 	import { scopes, caldav, type Listing } from './model'
-	import { create, revoke, routes, list } from './service'
+	import { eligible } from './mcp'
+	import Client from './Client.svelte'
+	import { create, revoke, routes, list, tools } from './service'
 	let {
 		session,
 		lang,
 		nav,
 		dav = false,
+		mcp = false,
 		bot,
-	}: { session: Session; lang: Lang; nav: Navigation; dav?: boolean; bot?: Bot } = $props()
+	}: { session: Session; lang: Lang; nav: Navigation; dav?: boolean; mcp?: boolean; bot?: Bot } = $props()
 	let zh = $derived(lang === 'zh-CN')
-	let title = $derived(bot ? '@' + bot.username + ' · API' : dav ? 'CalDAV' : zh ? 'API 令牌' : 'API tokens')
+	let title = $derived(
+		mcp
+			? zh
+				? 'MCP 接入'
+				: 'MCP access'
+			: bot
+				? '@' + bot.username + ' · API'
+				: dav
+					? 'CalDAV'
+					: zh
+						? 'API 令牌'
+						: 'API tokens',
+	)
 	let addLabel = $derived(
-		dav ? (zh ? '创建 CalDAV 令牌' : 'Create CalDAV token') : zh ? '新建 API 令牌' : 'New API token',
+		mcp
+			? zh
+				? '新建 MCP 令牌'
+				: 'New MCP token'
+			: dav
+				? zh
+					? '创建 CalDAV 令牌'
+					: 'Create CalDAV token'
+				: zh
+					? '新建 API 令牌'
+					: 'New API token',
 	)
 	let clock = $derived(zoned(zoneFor(session.user.settings?.timezone)))
 	let page = $derived(
 		Math.max(1, Math.min(1_000_000, Math.floor(Number(nav.url.searchParams.get('page')) || 1))),
 	)
 	const [suggestion, titleHint] = untrack(() =>
-		bot ? ['', ''] : [nav.url.searchParams.get('scopes') ?? '', nav.url.searchParams.get('title') ?? ''],
+		bot || mcp
+			? ['', '']
+			: [nav.url.searchParams.get('scopes') ?? '', nav.url.searchParams.get('title') ?? ''],
 	)
 	let editing = $state(untrack(() => !!(suggestion || titleHint) && !dav))
 	let busy = $state(false),
@@ -61,8 +88,13 @@
 	}))
 	let allowed = $derived(!session.guest && (!dav || (info.data?.caldav_enabled === true && !info.isError)))
 	let url = $derived(caldav(location.origin, info.data?.frontend_url, session.user.username))
-	const query = createQuery(() => ({ ...list(session, dav, page, bot), enabled: allowed }))
-	const choices = createQuery(() => ({ ...routes(session), enabled: allowed && !dav && editing }))
+	const query = createQuery(() => ({ ...list(session, dav, page, bot, mcp), enabled: allowed }))
+	const choices = createQuery(() => ({ ...routes(session), enabled: allowed && !dav && !mcp && editing }))
+	const remote = createQuery(() => ({ ...tools(session), enabled: mcp && allowed }))
+	let view = $derived(remote.isError ? undefined : remote.data)
+	let ready = $derived(!mcp || (!!view?.url && !!view.available))
+	let rows = $derived(mcp ? view?.rows : choices.data)
+	let displayed = $derived(mcp ? query.data?.items.slice((page - 1) * 20, page * 20) : query.data?.items)
 	const fmt = (v?: string) => clock.local(v).slice(0, 16).replace('T', ' ') || '—'
 	onMount(() => {
 		const leave = nav.guard(
@@ -109,12 +141,19 @@
 	}
 	function begin() {
 		problem = status = ''
-		if (bot && bot.status !== 0) return
+		if (!ready || (bot && bot.status !== 0)) return
 		if (dav) review = true
 		else editing = true
 	}
 	async function submit() {
 		if (!allowed || !review || busy || uncertain) return
+		if (mcp && (!ready || review === true || !eligible(view, review.permissions))) {
+			problem = zh
+				? '所选权限已不可用，请核对后重试。'
+				: 'The selected permissions are unavailable. Review them before retrying.'
+			review = undefined
+			return
+		}
 		if (review !== true && (!review.expires_at || Date.parse(review.expires_at) <= Date.now())) {
 			problem = zh ? '所选到期时间已过，请重新设置。' : 'The selected expiry passed. Choose a future date.'
 			review = undefined
@@ -161,7 +200,7 @@
 		}
 		if (session.signal.aborted) return
 		await session.cache.invalidateQueries({ queryKey: ['personal-keys', dav] })
-		if (query.data && !query.data.items.length && page > 1) navigate(Math.max(1, query.data.pages), true)
+		if (query.data && !displayed?.length && page > 1) navigate(Math.max(1, query.data.pages), true)
 	}
 	async function copy(value: string) {
 		try {
@@ -189,6 +228,33 @@
 				{bot ? (zh ? '机器人账户' : 'Bot accounts') : zh ? '个人设置' : 'Account settings'}
 			</button>
 		</header>
+		{#if mcp}
+			<section>
+				<h2>{zh ? '允许外部助手使用 Astering' : 'Connect an external assistant to Astering'}</h2>
+				<p>
+					{zh
+						? '在外部客户端使用本账户允许的操作。若想让阿罗娜访问其他服务，请前往阿罗娜的 MCP 连接设置。'
+						: 'External clients use your permitted actions here. To let Arona access other services, use her MCP connection settings.'}
+				</p>
+				{#if remote.isError}<p class="issue" role="alert">
+						{zh
+							? '未能读取 MCP 服务配置。已有的令牌仍可在下方管理。'
+							: 'Cannot load MCP service settings. Existing tokens can still be managed below.'}
+					</p>
+					<button class="action frame" onclick={() => remote.refetch()}>
+						{zh ? '重新读取服务' : 'Reload service'}
+					</button>
+				{:else if remote.isPending}<p role="status">
+						{zh ? '正在读取 MCP 权限…' : 'Loading MCP permissions…'}
+					</p>
+				{:else if ready && view}<Client {zh} url={view.url} />
+				{:else}<p class="issue">
+						{zh
+							? '缺少同站安全地址或 MCP 权限，请联系站点管理员。'
+							: 'A secure same-site endpoint and MCP access are required. Contact the administrator.'}
+					</p>{/if}
+			</section>
+		{/if}
 		{#if dav}
 			<section>
 				<h2><CalendarRange size={19} />{zh ? '连接日历客户端' : 'Connect a calendar client'}</h2>
@@ -260,14 +326,15 @@
 						<h2>{addLabel}</h2>
 						<button class="action frame" onclick={listOnly}>{zh ? '取消' : 'Cancel'}</button>
 					</div>
-					{#if choices.isError}<button class="action frame" onclick={() => choices.refetch()}>
+					{#if !mcp && choices.isError}<button class="action frame" onclick={() => choices.refetch()}>
 							{zh ? '重新读取可用权限' : 'Reload available permissions'}
 						</button>
-					{:else if choices.data}
+					{:else if rows && ready}
 						<Grant
 							{lang}
 							{clock}
-							rows={choices.data}
+							{rows}
+							mcp={mcp ? view : undefined}
 							suggested={suggestion}
 							{titleHint}
 							review={(value) => {
@@ -280,13 +347,22 @@
 			<section>
 				<div class="row">
 					<h2>
-						<KeyRound size={18} />{bot ? (zh ? '机器人令牌' : 'Bot tokens') : zh ? '我的令牌' : 'My tokens'} · {query
-							.data?.total ?? '—'}
+						<KeyRound size={18} />{mcp
+							? zh
+								? '具有 MCP 权限的令牌'
+								: 'Tokens with MCP access'
+							: bot
+								? zh
+									? '机器人令牌'
+									: 'Bot tokens'
+								: zh
+									? '我的令牌'
+									: 'My tokens'} · {query.data?.total ?? '—'}
 					</h2>
 					{#if !editing}<button
 							class="action solid"
 							onclick={begin}
-							disabled={busy || uncertain || !!bot?.status}
+							disabled={busy || uncertain || !!bot?.status || !ready || (mcp && query.isError)}
 						>
 							<Plus size={16} />{addLabel}
 						</button>{/if}
@@ -301,7 +377,7 @@
 					</p>
 					<button class="action frame" onclick={() => query.refetch()}>{zh ? '重试' : 'Retry'}</button>
 				{:else if query.data}
-					{#each query.data.items as row (row.id)}
+					{#each displayed ?? [] as row (row.id)}
 						<article>
 							<div class="row">
 								<strong>{row.title || (dav ? 'CalDAV' : title)} <small>#{row.id}</small></strong>
@@ -413,6 +489,7 @@
 				? '关闭后无法再次查看。请保存在可信的密码管理器中，避免截图或分享。'
 				: 'You cannot view it again after closing. Store it in a trusted password manager and keep it out of screenshots.'}
 		</p>
+		{#if mcp && view?.url}<Client {zh} url={view.url} />{/if}
 		{#if shown}<code class="secret">{see.secret}</code>{/if}
 		<div class="row">
 			<button class="action frame" onclick={() => (shown = !shown)}>

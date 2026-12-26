@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tracking } from '../time/gate'
 	import { onMount, untrack } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { Save, Undo2, Plus, X, ExternalLink } from '@lucide/svelte'
@@ -27,6 +28,7 @@
 		initial,
 	}: Context & { initial: UserGeneralSettings } = $props()
 	let zh = $derived(lang === 'zh-CN')
+	const tracker = tracking()
 	const regional = createQuery(() => zones(session))
 	let base = $state.raw(untrack(() => normalize(initial, lang, theme)))
 	let draft = $state(untrack(() => normalize(initial, lang, theme)))
@@ -290,12 +292,12 @@
 							<option value="24h">24 h</option><option value="12h">12 h</option>
 						</select>
 					</label>
-					<label>
-						{zh ? '默认计时起点' : 'Time tracking start'}<input
-							type="time"
-							bind:value={f.time_tracking_default_start}
-						/>
-					</label>
+					{#if tracker?.enabled()}<label>
+							{zh ? '默认计时起点' : 'Time tracking start'}<input
+								type="time"
+								bind:value={f.time_tracking_default_start}
+							/>
+						</label>{/if}
 					<label>
 						{zh ? '背景亮度 (%)' : 'Background brightness (%)'}<input
 							type="number"

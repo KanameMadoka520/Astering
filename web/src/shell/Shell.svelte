@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { onMount } from 'svelte'
+	import { onMount, untrack } from 'svelte'
+	import { provideTracking } from '../time/gate'
 	import { createQuery } from '@tanstack/svelte-query'
 	import {
 		Tags,
@@ -60,6 +61,7 @@
 		theme: Theme
 		appearance: (v: Theme) => void
 	} = $props()
+	const tracker = untrack(() => provideTracking(session, nav))
 	const projects = createQuery(() => projectIndex(session))
 	const direct = createQuery(() => taskQuery(session, nav.current.name === 'task' ? nav.current.task : null))
 	let route = $derived(nav.current)
@@ -141,12 +143,14 @@
 					(route.name === 'bots' && (zh ? '机器人账户' : 'Bot accounts')) ||
 					(route.name === 'webhooks' && (zh ? '个人 Webhook' : 'Personal webhooks')) ||
 					(route.name === 'projectHooks' && (zh ? '项目 Webhook' : 'Project webhooks')) ||
+					(route.name === 'mcpKeys' && (zh ? 'MCP 接入' : 'MCP access')) ||
 					(route.name === 'apiKeys' && (zh ? 'API 令牌' : 'API tokens')) ||
 					(route.name === 'caldav' && 'CalDAV') ||
 					(route.name === 'storage' && labels.storage) ||
 					(route.name === 'notes' && labels.notes) ||
 					(route.name === 'compass' && labels.compass) ||
 					(route.name === 'automations' && labels.automations) ||
+					(route.name === 'timeTracking' && (zh ? '工时追踪' : 'Time tracking')) ||
 					(route.name === 'calendar' && labels.calendar) ||
 					(route.name === 'drive' && labels.drive) ||
 					(route.name === 'ai'
@@ -255,6 +259,21 @@
 	>
 		<CalendarDays size={20} />{labels.calendar}
 	</a>
+	{#if tracker.enabled()}
+		<a
+			class={{ current: route.name === 'timeTracking' }}
+			href="/time-tracking"
+			aria-current={route.name === 'timeTracking' ? 'page' : undefined}
+			onclick={(e) => go(e, '/time-tracking')}
+			title={zh ? '工时追踪' : 'Time tracking'}
+			aria-label={zh ? '工时追踪' : 'Time tracking'}
+		>
+			{#await import('../time/Badge.svelte')}
+				<Clock3 size={20} />{zh ? '工时追踪' : 'Time tracking'}
+			{:then part}<part.default {session} {zh} />
+			{:catch}<Clock3 size={20} />{zh ? '工时追踪' : 'Time tracking'}{/await}
+		</a>
+	{/if}
 	<a
 		class={{ current: route.name === 'notes' }}
 		href="/notes"
@@ -424,11 +443,17 @@
 			{#await import('../integrations/Webhooks.svelte')}
 				<div class="stage" role="status">{zh ? '正在读取订阅…' : 'Opening webhooks…'}</div>
 			{:then part}<part.default {session} {lang} {nav} />{/await}
-		{:else if !session.guest && (route.name === 'apiKeys' || route.name === 'caldav')}
+		{:else if !session.guest && (route.name === 'mcpKeys' || route.name === 'apiKeys' || route.name === 'caldav')}
 			{#key route.name}
 				{#await import('../settings/tokens/Keys.svelte')}
 					<div role="status" class="stage">{zh ? '正在打开令牌设置…' : 'Opening tokens…'}</div>
-				{:then part}<part.default {session} {lang} {nav} dav={route.name === 'caldav'} />
+				{:then part}<part.default
+						{session}
+						{lang}
+						{nav}
+						dav={route.name === 'caldav'}
+						mcp={route.name === 'mcpKeys'}
+					/>
 				{:catch err}<Issue {lang} error={err} />{/await}
 			{/key}
 		{:else if route.name === 'teams'}
@@ -500,6 +525,23 @@
 			{:catch err}
 				<Issue {lang} error={err} />
 			{/await}
+		{:else if route.name === 'timeTracking' && !session.guest}
+			{#if tracker.enabled()}
+				{#await import('../time/Clock.svelte')}
+					<div role="status" class="stage">{zh ? '正在打开工时…' : 'Opening time entries…'}</div>
+				{:then part}<part.default {session} {nav} {lang} projects={records} />
+				{:catch err}<Issue {lang} error={err} />{/await}
+			{:else if tracker.gate.isPending}<p class="stage" role="status">
+					{zh ? '正在检查站点功能…' : 'Checking site availability…'}
+				</p>
+			{:else if tracker.gate.isError}<div class="stage">
+					<button class="action frame" onclick={() => tracker.gate.refetch()}>
+						{zh ? '重新检查站点功能' : 'Check site availability'}
+					</button>
+				</div>
+			{:else}<p class="stage">
+					{zh ? '此站点未开放工时追踪。' : 'Time tracking is unavailable on this site.'}
+				</p>{/if}
 		{:else if route.name === 'calendar'}
 			{#await import('../calendar/Calendar.svelte')}
 				<div role="status" class="stage">{zh ? '正在打开日历…' : 'Opening calendar…'}</div>

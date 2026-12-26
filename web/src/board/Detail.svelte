@@ -1,6 +1,7 @@
 <script lang="ts">
 	import Subscribe from '../notifications/Subscribe.svelte'
-	import { Settings2 } from '@lucide/svelte'
+	import { tracking } from '../time/gate'
+	import { Timer, Settings2 } from '@lucide/svelte'
 	import TaskBody from '../tasks/TaskBody.svelte'
 	import Document from '../editor/Document.svelte'
 	import {
@@ -30,6 +31,7 @@
 	import Cover from './Cover.svelte'
 
 	let { board }: { board: BoardModel } = $props()
+	const tracker = tracking()
 	let t = $derived(board.t)
 	let task = $derived(board.detail)
 	let done = $derived(task && completed(task))
@@ -149,6 +151,14 @@
 					{/if}
 				{/if}
 				{#if board.props.session && !board.props.session.guest && current.id > 0 && board.props.detail?.id === current.id}
+					{#if tracker?.enabled()}
+						<button class="ba-control" onclick={() => tracker?.open(current.id!)}>
+							<Timer size={15} />{board.props.lang === 'zh-CN'
+								? '工时'
+								: 'Time'}{#if current.time_entries_count}
+								· {current.time_entries_count}{/if}
+						</button>
+					{/if}
 					<Subscribe
 						kind="task"
 						id={current.id}

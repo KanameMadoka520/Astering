@@ -24,6 +24,7 @@
 		...(info.data?.webhooks_enabled
 			? [['/user/settings/webhooks', zh ? '个人 Webhook' : 'Personal webhooks']]
 			: []),
+		['/user/settings/mcp', zh ? 'MCP 接入' : 'MCP access'],
 		['/user/settings/api-tokens', zh ? 'API 令牌' : 'API tokens'],
 		...(info.data?.caldav_enabled ? [['/user/settings/caldav', 'CalDAV']] : []),
 		['/user/settings/storage', zh ? '空间清理' : 'Storage'],
