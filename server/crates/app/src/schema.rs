@@ -32,6 +32,7 @@ const CHANGES: &[Change] = &[
     change!("0003_webhooks", "astering_webhook_outbox"),
     change!("0004_realtime", "astering_realtime_signal()"),
     change!("0005_notification_mail", "astering_notification_outbox"),
+    change!("0006_account_warnings", "astering_account_warnings"),
 ];
 
 type Check<T> = Result<T, &'static str>;

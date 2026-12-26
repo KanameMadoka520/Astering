@@ -18,6 +18,12 @@ struct Notice {
     event: Event,
 }
 
+pub(super) enum Outcome {
+    Done,
+    Retry(f64),
+    Unconfirmed,
+}
+
 impl Worker {
     async fn letter(&self, db: &mut PgConnection, job: &Job) -> Result<Option<Letter>> {
         if !job.valid || job.attempts >= 5 {
@@ -102,37 +108,50 @@ impl Worker {
         .await?;
         tx.commit().await?;
 
+        match self.transmit(letter, job.attempts).await {
+            Outcome::Done => {
+                sqlx::query("DELETE FROM astering_notification_outbox WHERE id=$1")
+                    .bind(job.id)
+                    .execute(self.pool())
+                    .await?;
+            }
+            Outcome::Retry(delay) => {
+                sqlx::query(
+                    "UPDATE astering_notification_outbox SET sending_at=NULL,
+                   available_at=now()+make_interval(secs=>$2) WHERE id=$1",
+                )
+                .bind(job.id)
+                .bind(delay)
+                .execute(self.pool())
+                .await?;
+            }
+            Outcome::Unconfirmed => {}
+        }
+        Ok(true)
+    }
+
+    pub(super) async fn transmit(&self, letter: Letter, attempts: i32) -> Outcome {
         let delivery =
             self.app
                 .0
                 .system
                 .notification(&letter.address, letter.subject, &letter.text);
         match tokio::time::timeout(Duration::from_secs(30), delivery).await {
-            Ok(Ok(())) => {}
+            Ok(Ok(())) => Outcome::Done,
             Ok(Err(stage @ ("settings" | "connect" | "secure connection" | "ehlo")))
-                if job.attempts < 4 =>
+                if (0..4).contains(&attempts) =>
             {
                 tracing::warn!(stage, "Notification mail deferred before submission");
-                sqlx::query(
-                    "UPDATE astering_notification_outbox SET sending_at=NULL,
-                    available_at=now()+make_interval(secs=>$2) WHERE id=$1",
-                )
-                .bind(job.id)
-                .bind(f64::from(10i32 << job.attempts))
-                .execute(self.pool())
-                .await?;
-                return Ok(true);
+                Outcome::Retry(f64::from(10i32 << attempts))
             }
             Err(_) | Ok(Err("delivery")) => {
                 tracing::warn!("Mail submission unconfirmed; automatic replay suppressed");
-                return Ok(true);
+                Outcome::Unconfirmed
             }
-            Ok(Err(stage)) => tracing::warn!(stage, "Notification mail not submitted"),
+            Ok(Err(stage)) => {
+                tracing::warn!(stage, "Notification mail not submitted");
+                Outcome::Done
+            }
         }
-        sqlx::query("DELETE FROM astering_notification_outbox WHERE id=$1")
-            .bind(job.id)
-            .execute(self.pool())
-            .await?;
-        Ok(true)
     }
 }

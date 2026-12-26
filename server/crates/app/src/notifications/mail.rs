@@ -13,6 +13,7 @@ mod delivery;
 pub(crate) mod hooks;
 mod projection;
 mod rules;
+mod warnings;
 
 const MIGRATE: &str = "Notification mail capture and overdue scheduling require server/migrations/0005_notification_mail.up.sql";
 const PREPARE: &str = "SELECT (SELECT bool_and(has_table_privilege(tbl,action))
@@ -30,6 +31,7 @@ const PREPARE: &str = "SELECT (SELECT bool_and(has_table_privilege(tbl,action))
 pub(crate) struct Options {
     pub(crate) capture: bool,
     pub(crate) reminders: bool,
+    warnings: bool,
     deliver: bool,
     overdue: bool,
     default_time: chrono::NaiveTime,
@@ -45,6 +47,10 @@ impl Options {
     pub(crate) fn load() -> std::result::Result<Self, &'static str> {
         let deliver = flag("JOBS_NOTIFICATION_MAIL", "0")?;
         let capture = flag("NOTIFICATION_MAIL_CAPTURE", "0")? || deliver;
+        let warnings = flag("JOBS_ACCOUNT_WARNINGS", "0")?;
+        if warnings && !capture {
+            return Err("Account warnings require notification mail capture");
+        }
         let overdue = flag("JOBS_OVERDUE", "0")?;
         let reminders = flag("SERVICE_ENABLEEMAILREMINDERS", "1")?;
         if overdue && !(capture && reminders || crate::webhooks::capture()?) {
@@ -56,6 +62,7 @@ impl Options {
         Ok(Self {
             capture,
             reminders,
+            warnings,
             deliver,
             overdue,
             default_time,
@@ -83,7 +90,7 @@ impl Application {
         {
             return Err(MIGRATE);
         }
-        if !(options.deliver || options.overdue) {
+        if !(options.deliver || options.overdue || options.warnings) {
             return Ok(None);
         }
         let zone = self
@@ -96,8 +103,13 @@ impl Application {
             options,
             zone,
         };
+        worker.warning_check().await?;
         Ok(Some(tokio::spawn(async move {
-            tokio::join!(worker.run_mail(), worker.run_calendar());
+            tokio::join!(
+                worker.run_mail(),
+                worker.run_calendar(),
+                worker.run_warnings()
+            );
         })))
     }
 }
@@ -107,6 +119,38 @@ impl Worker {
     }
     async fn pause(&self, delay: Duration) -> bool {
         tokio::select! { _=self.pool().close_event()=>true,_=tokio::time::sleep(delay)=>false }
+    }
+    async fn run_warnings(&self) {
+        if !self.options.warnings {
+            return;
+        }
+        let mut next = tokio::time::Instant::now();
+        loop {
+            if tokio::time::Instant::now() >= next {
+                let delay = if self.warning_scan().await.is_err() {
+                    tracing::warn!("Account warning scan deferred");
+                    60
+                } else {
+                    3600
+                };
+                next = tokio::time::Instant::now() + Duration::from_secs(delay);
+            }
+            let delay = if !self.options.deliver {
+                next.saturating_duration_since(tokio::time::Instant::now())
+            } else {
+                match self.send_warning().await {
+                    Ok(true) => Duration::from_millis(5),
+                    Ok(false) => Duration::from_secs(5),
+                    Err(_) => {
+                        tracing::warn!("Account warning delivery deferred");
+                        Duration::from_secs(15)
+                    }
+                }
+            };
+            if self.pause(delay).await {
+                break;
+            }
+        }
     }
     async fn run_mail(&self) {
         if !self.options.deliver {

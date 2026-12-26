@@ -11,7 +11,7 @@ pub(super) struct Letter {
 fn phrase(zh: bool, cn: &'static str, en: &'static str) -> &'static str {
     if zh { cn } else { en }
 }
-fn clean(input: &str, limit: usize) -> String {
+pub(super) fn clean(input: &str, limit: usize) -> String {
     let mut chars = input.chars().filter(|c| {
         !c.is_control() && !matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
     });

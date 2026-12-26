@@ -22,17 +22,23 @@ pub(crate) struct System {
 }
 
 impl System {
+    async fn smtp(&self) -> std::result::Result<mail::Runtime, &'static str> {
+        let mail = self.mail.clone();
+        tokio::task::spawn_blocking(move || mail.read())
+            .await
+            .map_err(|_| "settings")?
+            .map_err(|_| "settings")
+    }
+    pub(crate) async fn notification_enabled(&self) -> std::result::Result<bool, &'static str> {
+        self.smtp().await.map(|c| c.enabled)
+    }
     pub(crate) async fn notification(
         &self,
         recipient: &str,
         subject: &'static str,
         text: &str,
     ) -> std::result::Result<(), &'static str> {
-        let mail = self.mail.clone();
-        let runtime = tokio::task::spawn_blocking(move || mail.read())
-            .await
-            .map_err(|_| "settings")?
-            .map_err(|_| "settings")?;
+        let runtime = self.smtp().await?;
         mail::delivery::send(&runtime, recipient, subject, text).await
     }
     pub(crate) fn new(cfg: &mut Config) -> std::result::Result<Self, &'static str> {

@@ -55,3 +55,14 @@ tools/rewrite/lab run python3 -Bu server/crates/app/src/notifications/mail/inter
 ```
 
 脚本只允许在隔离网络使用合成的 identity 库，要求相关队列表尚未创建。测试仅使用进程内 127.0.0.1 伪 SMTP 与受限的 example.test 收件地址，Webhook 仅捕获。覆盖缺表与停用触发器、回退保护、两个消费者、继承订阅、撤权和邮箱变更、提交前失败与投递结果不确定、个人偏好、跨日、两次扫描、项目与个人 Webhook、邮件发出前完成任务及增量撤回。通知单测另覆盖纽约夏令时、加德满都 45 分钟偏移和跨年日期。尚未进行真实接收端、超大批量积压、72 小时稳定性和跨实例时钟漂移验收。
+
+## 令牌到期与账号注销倒计时
+
+`ASTERING_JOBS_ACCOUNT_WARNINGS=1` 启用 0006，默认关闭。必须同时设置 `ASTERING_NOTIFICATION_MAIL_CAPTURE=1` 或 `ASTERING_JOBS_NOTIFICATION_MAIL=1`，并确认站点 SMTP 启用。只有同时开启 `ASTERING_JOBS_NOTIFICATION_MAIL=1` 和 `ASTERING_JOBS_ACCOUNT_WARNINGS=1` 的消费者实际投递这两类邮件。扫描第一次在启动时运行，之后每小时一次。前两项设置均关闭时，单独开启警告任务会拒绝启动。
+
+- 有效真人账号的 API 令牌距到期不超过七天和一天时分别提醒一次。扫描只取当下最紧迫的档位。旧版同人、同类型、同令牌的提醒视为已处理。新提醒的事件和收据同一事务提交。清空收件箱不会在下个整点产生重复邮件。通知只投影令牌名称、编号及创建和到期日期，不读凭据摘要、盐值、末尾字符或权限列表。
+- 注销倒计时在剩余 72、48、24 小时范围内计算，每次间隔至少 24 小时，使用 .81 的最后提醒时间戳。邮件展示明确的本地时间及取消入口。该类通知不写入站内收件箱，取消注销、日期变化或账号已经到期都会阻止旧邮件发出。此开关不负责实际注销，实际清理仍由 `ASTERING_JOBS_ACCOUNT_EXPIRY` 控制。
+- 收据表 `astering_account_warnings` 按人、令牌、提醒类型、截止时刻去重。已处理与投递结果不确定的记录保留至截止后七天。与普通通知采用同一传输层和重试策略。
+- 用户凭据维护使用 `ASTERING_JOBS_AUTH_MAINTENANCE`。默认 `hourly` 从进程启动一小时后执行，显式 `1` 会在启动后立即执行第一次，之后每小时继续执行，`0` 停用。每小时每表清理至多 10,000 条，保留初次注册的确认凭据。授权检查独立于维护周期，过期凭据不会因清理延后而有效。
+
+`tools/rewrite/lab run python3 -Bu server/crates/app/src/notifications/mail/warnings/interop.py` 在隔离 identity 库另建一次性空 schema，通过 7 组验证。覆盖多批维护、缺表与停用、故障回滚、并发扫描、.81 收据、注销撤销、令牌撤销、本地化日期、收件箱清空及反向迁移。只使用回环 SMTP。

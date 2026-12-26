@@ -83,12 +83,13 @@ impl Identity {
 
     /// Start once in the application, never once per router or request.
     /// The process-level PostgreSQL pool is also the shutdown signal.
-    pub fn start_maintenance(&self) {
+    pub fn start_maintenance(&self, immediate: bool) {
         let identity = self.clone();
         tokio::spawn(async move {
             const BATCH: u16 = 1_000;
             let hour = Duration::from_secs(3600);
-            let mut timer = tokio::time::interval_at(tokio::time::Instant::now() + hour, hour);
+            let start = tokio::time::Instant::now() + if immediate { Duration::ZERO } else { hour };
+            let mut timer = tokio::time::interval_at(start, hour);
             timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 tokio::select! {

@@ -111,7 +111,12 @@ impl Application {
             .await
             .map_err(|_| "Required OpenID provider unavailable")?;
         app.0.realtime.start(&app.0.pool).await?;
-        app.0.auth.start_maintenance();
+        match config::setting("JOBS_AUTH_MAINTENANCE", "hourly").as_str() {
+            "hourly" => app.0.auth.start_maintenance(false),
+            "1" | "true" => app.0.auth.start_maintenance(true),
+            "0" | "false" => {}
+            _ => return Err("Expected ASTERING_JOBS_AUTH_MAINTENANCE=0, 1 or hourly"),
+        }
         Ok(app)
     }
     fn assemble(mut cfg: Config, pool: PgPool) -> std::result::Result<Self, &'static str> {
