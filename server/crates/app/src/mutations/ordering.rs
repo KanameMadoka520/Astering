@@ -1,0 +1,165 @@
+use super::*;
+
+async fn renumber(conn: &mut PgConnection, v: ViewId) -> Result<()> {
+    sqlx::query(
+        "WITH ranked AS (SELECT task_id,row_number() OVER (ORDER BY position,task_id) AS n
+         FROM task_positions WHERE project_view_id=$1)
+         UPDATE task_positions p SET position=r.n*65536.0 FROM ranked r
+         WHERE p.task_id=r.task_id AND p.project_view_id=$1",
+    )
+    .bind(v)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+pub(super) async fn prepend(
+    conn: &mut PgConnection,
+    p: ProjectId,
+    id: TaskId,
+) -> Result<Vec<Value>> {
+    let rows = sqlx::query_as::<_, (ViewId, f64)>(
+        "SELECT v.id,coalesce((SELECT min(position)/2
+        FROM task_positions WHERE project_view_id=v.id),65536) FROM project_views v
+        WHERE v.project_id=$1 ORDER BY v.id",
+    )
+    .bind(p)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for (view, mut pos) in rows {
+        if pos < 0.01 {
+            renumber(conn, view).await?;
+            pos = 32768.;
+        }
+        sqlx::query(
+            "INSERT INTO task_positions (task_id,project_view_id,position) VALUES($1,$2,$3)",
+        )
+        .bind(id)
+        .bind(view)
+        .bind(pos)
+        .execute(&mut *conn)
+        .await?;
+        out.push(json!({"task_id":id,"project_view_id":view,"position":pos}));
+    }
+    Ok(out)
+}
+
+#[derive(Deserialize)]
+pub struct Position {
+    project_view_id: ViewId,
+    position: f64,
+}
+pub async fn position(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(id): Path<TaskId>,
+    Json(req): Json<Position>,
+) -> Result<Json<Value>> {
+    let (mut tx, p) = begin_task(&app, &actor, id, None).await?;
+    let v = req.project_view_id;
+    let mut pos = req.position;
+    if !pos.is_finite() || pos < 0. {
+        return Err(Problem::invalid());
+    }
+    if !sqlx::query_scalar::<_, bool>(
+        "SELECT exists(SELECT 1 FROM project_views WHERE id=$1 AND project_id=$2)",
+    )
+    .bind(v)
+    .bind(p)
+    .fetch_one(&mut *tx)
+    .await?
+    {
+        return Err(Problem::no_view());
+    }
+    sqlx::query(
+        "INSERT INTO task_positions(task_id,project_view_id,position) VALUES ($1,$2,$3)
+        ON CONFLICT(task_id,project_view_id) DO UPDATE SET position=excluded.position",
+    )
+    .bind(id)
+    .bind(v)
+    .bind(pos)
+    .execute(&mut *tx)
+    .await?;
+    let crowded=sqlx::query_scalar::<_,bool>("SELECT exists(SELECT 1 FROM task_positions
+        WHERE task_id<>$1 AND project_view_id=$2 AND position BETWEEN $3::float8-0.01 AND $3::float8+0.01)")
+       .bind(id).bind(v).bind(pos).fetch_one(&mut *tx).await?;
+    if pos < 0.01 || crowded {
+        renumber(&mut tx, v).await?;
+        pos = sqlx::query_scalar(
+            "SELECT position FROM task_positions WHERE task_id=$1 AND project_view_id=$2",
+        )
+        .bind(id)
+        .bind(v)
+        .fetch_one(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(app.envelope(
+        "TaskPosition",
+        json!({"position":pos,"task_id":id,"project_view_id":v}),
+    ))
+}
+
+/// Position relative to a stable neighbour, even on a partially loaded board.
+/// The caller serializes view writes and has checked the actor and destination.
+pub(super) async fn insert_before(
+    conn: &mut PgConnection,
+    p: ProjectId,
+    v: ViewId,
+    b: BucketId,
+    id: TaskId,
+    before: TaskId,
+) -> Result<f64> {
+    if before == id || before.0 < 0 {
+        return Err(Problem::invalid());
+    }
+    let entries = sqlx::query_as::<_, (TaskId, Option<f64>)>("SELECT t.id,pos.position
+       FROM task_buckets tb JOIN tasks t ON tb.task_id=t.id AND t.project_id=$1 AND t.deleted_at IS NULL
+       LEFT JOIN task_positions pos ON t.id=pos.task_id AND pos.project_view_id=$2
+       WHERE tb.project_view_id=$2 AND tb.bucket_id=$3 AND t.id<>$4
+       ORDER BY pos.position,t.id")
+       .bind(p).bind(v).bind(b).bind(id).fetch_all(&mut *conn).await?;
+    let at = if before.0 == 0 {
+        entries.len()
+    } else {
+        entries
+            .iter()
+            .position(|(t, _)| *t == before)
+            .ok_or_else(Problem::conflict)?
+    };
+    let prev = if at == 0 { Some(0.) } else { entries[at - 1].1 };
+    let next = if at == entries.len() {
+        prev.map(|val| val + 131072.)
+    } else {
+        entries[at].1
+    };
+    if let (Some(a), Some(z)) = (prev, next) {
+        let pos = a.midpoint(z);
+        if a >= 0. && pos.is_finite() && pos - a > 0.01 && z - pos > 0.01 {
+            sqlx::query(
+                "INSERT INTO task_positions(task_id,project_view_id,position) VALUES ($1,$2,$3)
+                ON CONFLICT(task_id,project_view_id) DO UPDATE SET position=excluded.position",
+            )
+            .bind(id)
+            .bind(v)
+            .bind(pos)
+            .execute(conn)
+            .await?;
+            return Ok(pos);
+        }
+    }
+    // Repair only the affected lane. No order outside the destination is changed.
+    let mut ids: Vec<i64> = entries.iter().map(|(task, _)| task.0).collect();
+    ids.insert(at, id.0);
+    sqlx::query(
+        "INSERT INTO task_positions(task_id,project_view_id,position)
+       SELECT t.id,$1,t.n*65536.0 FROM unnest($2::bigint[]) WITH ORDINALITY t(id,n)
+       ON CONFLICT(task_id,project_view_id) DO UPDATE SET position=excluded.position",
+    )
+    .bind(v)
+    .bind(ids)
+    .execute(conn)
+    .await?;
+    Ok((at + 1) as f64 * 65536.)
+}

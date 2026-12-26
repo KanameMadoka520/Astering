@@ -1,0 +1,95 @@
+use axum::{
+    Router,
+    body::Body,
+    extract::Request,
+    http::{HeaderValue, StatusCode, Uri, header},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::get,
+};
+use std::path::Path;
+use tower_http::services::{ServeDir, ServeFile};
+
+/// Accept Vite output only. URLs without a build fingerprint must revalidate.
+fn hashed(path: &str) -> bool {
+    let Some((stem, ext)) = path.rsplit_once('.') else {
+        return false;
+    };
+    if !matches!(
+        ext,
+        "js" | "css" | "woff2" | "webp" | "png" | "avif" | "jpg" | "svg" | "wasm" | "glb"
+    ) {
+        return false;
+    }
+    stem.as_bytes().iter().rev().nth(8) == Some(&b'-')
+        && stem
+            .as_bytes()
+            .iter()
+            .rev()
+            .take(8)
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+}
+
+async fn cache(request: Request<Body>, next: Next) -> Response {
+    let fingerprinted = hashed(request.uri().path());
+    let mut result = next.run(request).await;
+    let policy = if !(result.status().is_success() || result.status() == StatusCode::NOT_MODIFIED) {
+        "no-store"
+    } else if fingerprinted {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    };
+    result
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static(policy));
+    result
+}
+
+// No directory listing, API-to-index fallthrough, or probing arbitrary paths
+// under the server's working directory. Static files are public build output.
+pub fn attach(root: Router, dir: &Path) -> Router {
+    let assets = ServeDir::new(dir.join("assets")).append_index_html_on_directories(false);
+    let credits = ServeDir::new(dir.join("credits")).append_index_html_on_directories(false);
+    let html = ServeFile::new(dir.join("index.html"));
+    let fallback = move |uri: Uri, req: Request| {
+        let mut html = html.clone();
+        async move {
+            let path = uri.path();
+            if path == "/api"
+                || path.starts_with("/api/")
+                || path.starts_with("/assets/")
+                || path.starts_with("/credits/")
+                || path.contains('.')
+            {
+                return StatusCode::NOT_FOUND.into_response();
+            }
+            match html.try_call(req).await {
+                Ok(res) => res.into_response(),
+                Err(_) => StatusCode::NOT_FOUND.into_response(),
+            }
+        }
+    };
+    let static_files = Router::new()
+        .nest_service("/assets", assets)
+        .nest_service("/credits", credits)
+        .fallback(get(fallback))
+        .layer(middleware::from_fn(cache));
+    root.merge(static_files)
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_hashed_assets_are_immutable() {
+        for file in [
+            "main.js",
+            "/manifest.json",
+            "/assets/index-A3x.css",
+            "/api/v2/tasks",
+            "/assets/index-Abcd/123.css",
+        ] {
+            assert!(!super::hashed(file));
+        }
+        assert!(super::hashed("/assets/index-AbC_012-.css"));
+    }
+}

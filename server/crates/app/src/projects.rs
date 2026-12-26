@@ -1,0 +1,205 @@
+use crate::{
+    Actor, Application, Problem, Result,
+    access::{ProjectId, ViewId},
+    query::{Page, stamp},
+};
+use axum::{
+    Json, Router,
+    extract::{Path, RawQuery, State},
+    routing::get,
+};
+use serde_json::{Value, json};
+use sqlx::{PgConnection, Row};
+
+pub fn routes() -> Router<Application> {
+    Router::new()
+        .route("/projects", get(list))
+        .route(
+            "/projects/{project}",
+            get(read).patch(crate::mutations::favorite),
+        )
+        .route("/projects/{project}/views", get(views))
+        .route("/projects/{project}/views/{view}", get(view))
+}
+
+const PROJECTS: &str = r#"
+SELECT p.id,p.title,coalesce(p.description,'') description,
+ coalesce(p.identifier,'') identifier,coalesce(p.hex_color,'') hex_color,p.owner_id,
+ coalesce(p.parent_project_id,0) parent_project_id,p.is_archived,p.is_completed,p.completed_at,
+ coalesce(p.position,0) AS position,coalesce(p.background_blur_hash,'') blur,
+ p.created,p.updated, u.username,coalesce(u.name,'') owner_name,u.created AS owner_created,u.updated AS owner_updated,
+ EXISTS(SELECT 1 FROM favorites WHERE user_id=$1 AND entity_id=p.id AND kind=2) AS favorite
+FROM projects p JOIN users u ON p.owner_id=u.id
+WHERE p.id=ANY($2) AND ($3 OR NOT p.is_archived)
+ AND ($4='' OR position(lower($4) in lower(p.title))>0)
+ORDER BY p.position,p.id LIMIT $5 OFFSET $6"#;
+
+async fn fetch_views(db: &mut PgConnection, ids: &[i64]) -> Result<Vec<Value>> {
+    sqlx::query("SELECT * FROM project_views WHERE project_id=ANY($1) ORDER BY project_id,position,id")
+    .bind(ids).fetch_all(db).await?.iter().map(|r|{
+        let kind=match r.try_get::<i32,_>("view_kind")? {
+            0=>"list",1=>"gantt",2=>"table",3=>"kanban",_=>return Err(Problem::unsupported())
+        };
+        let mode=match r.try_get::<Option<i32>,_>("bucket_configuration_mode")?.unwrap_or_default() {
+            0=>"none",1=>"manual",2=>"filter",_=>return Err(Problem::unsupported())
+        };
+        Ok(json!({
+            "id":r.try_get::<i64,_>("id")?, "project_id":r.try_get::<i64,_>("project_id")?,
+            "title":r.try_get::<String,_>("title")?,"position":r.try_get::<Option<f64>,_>("position")?.unwrap_or_default(),
+            "view_kind":kind,"bucket_configuration_mode":mode,
+            "filter":r.try_get::<Option<Value>,_>("filter")?,
+            "bucket_configuration":r.try_get::<Option<Value>,_>("bucket_configuration")?,
+            "default_bucket_id":r.try_get::<Option<i64>,_>("default_bucket_id")?.unwrap_or_default(),
+            "done_bucket_id":r.try_get::<Option<i64>,_>("done_bucket_id")?.unwrap_or_default(),
+            "created":stamp(r.try_get("created")?), "updated":stamp(r.try_get("updated")?)
+        }))
+    }).collect()
+}
+
+async fn list(
+    State(app): State<Application>,
+    actor: Actor,
+    RawQuery(q): RawQuery,
+) -> Result<Json<Value>> {
+    let page = Page::parse(q.as_deref(), app.0.page_max)?;
+    projects(&app, &actor, None, page).await
+}
+async fn read(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(pid): Path<ProjectId>,
+) -> Result<Json<Value>> {
+    projects(&app, &actor, Some(pid), Page::parse(None, 1)?).await
+}
+
+pub async fn projects(
+    app: &Application,
+    actor: &Actor,
+    target: Option<ProjectId>,
+    page: Page,
+) -> Result<Json<Value>> {
+    let (mut tx, scope) = app.snapshot(actor).await?;
+    let ids = match target {
+        Some(id) => {
+            scope.permission(id)?;
+            vec![id.0]
+        }
+        None => scope.ids(),
+    };
+    let archived = target.is_some() || page.get("is_archived") == "true";
+    let search = page.get("q");
+    let rows = sqlx::query(PROJECTS)
+        .bind(actor.id())
+        .bind(&ids)
+        .bind(archived)
+        .bind(search)
+        .bind(page.size)
+        .bind(page.offset)
+        .fetch_all(&mut *tx)
+        .await?;
+    let total: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM projects WHERE id=ANY($1) AND ($2 OR NOT is_archived)
+        AND ($3='' OR position(lower($3) in lower(title))>0)",
+    )
+    .bind(&ids)
+    .bind(archived)
+    .bind(search)
+    .fetch_one(&mut *tx)
+    .await?;
+    let mut projects = Vec::new();
+    let mut page_ids = Vec::new();
+    for r in rows {
+        let id = r.try_get::<i64, _>("id")?;
+        page_ids.push(id);
+        projects.push(json!({
+            "id":id,"title":r.try_get::<String,_>("title")?,"description":r.try_get::<String,_>("description")?,
+            "identifier":r.try_get::<String,_>("identifier")?,"hex_color":r.try_get::<String,_>("hex_color")?,
+            "parent_project_id":r.try_get::<i64,_>("parent_project_id")?,
+            "owner":{"id":r.try_get::<i64,_>("owner_id")?,"username":r.try_get::<String,_>("username")?,
+             "name":r.try_get::<String,_>("owner_name")?,"created":stamp(r.try_get("owner_created")?),"updated":stamp(r.try_get("owner_updated")?)},
+            "is_archived":r.try_get::<bool,_>("is_archived")?,"is_completed":r.try_get::<bool,_>("is_completed")?,
+            "completed_at":stamp(r.try_get("completed_at")?), "background_information":null,
+            "background_blur_hash":r.try_get::<String,_>("blur")?,"is_favorite":r.try_get::<bool,_>("favorite")?,
+            "position":r.try_get::<f64,_>("position")?,
+            "created":stamp(r.try_get("created")?), "updated":stamp(r.try_get("updated")?)
+        }));
+    }
+    if target.is_none() {
+        let filters=sqlx::query("SELECT -f.id-1 AS id, f.title,coalesce(f.description,'') description,f.is_favorite,u.username,coalesce(u.name,'') name
+           FROM saved_filters f JOIN users u ON f.owner_id=u.id WHERE f.owner_id=$1
+           AND ($2='' OR position(lower($2) in lower(f.title))>0) ORDER BY f.id LIMIT $3 OFFSET $4")
+           .bind(actor.id()).bind(search).bind(page.size).bind(page.offset).fetch_all(&mut *tx).await?;
+        for r in filters {
+            let id = r.try_get::<i64, _>("id")?;
+            page_ids.push(id);
+            projects.push(json!({"id":id,"title":r.try_get::<String,_>("title")?,"description":r.try_get::<String,_>("description")?,
+             "identifier":"","hex_color":"","parent_project_id":0,"is_archived":false,"is_completed":false,
+             "background_information":null,"background_blur_hash":"","position":0,"completed_at":stamp(None),
+             "created":stamp(None),"updated":stamp(None),"is_favorite":r.try_get::<bool,_>("is_favorite")?,
+             "owner":{"id":actor.id(),"username":r.try_get::<String,_>("username")?,"name":r.try_get::<String,_>("name")?,"created":stamp(None),"updated":stamp(None)}}));
+        }
+    }
+    let mut all_views = std::collections::BTreeMap::<i64, Vec<Value>>::new();
+    for v in fetch_views(&mut tx, &page_ids).await? {
+        all_views
+            .entry(v["project_id"].as_i64().ok_or_else(Problem::invalid)?)
+            .or_default()
+            .push(v);
+    }
+    tx.commit().await?;
+    for (item, id) in projects.iter_mut().zip(page_ids) {
+        item["views"] = all_views.remove(&id).unwrap_or_default().into();
+        item["max_permission"] = if target.is_some() || page.has("expand", "permissions") {
+            if id < 0 {
+                2.into()
+            } else {
+                scope.permission(ProjectId(id))?.into()
+            }
+        } else {
+            Value::Null
+        };
+    }
+    if target.is_some() {
+        return Ok(app.envelope(
+            "ProjectReadBody",
+            projects.pop().ok_or_else(Problem::denied)?,
+        ));
+    }
+    Ok(page.response(app, "PaginatedProject", projects, total))
+}
+
+async fn views(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(p): Path<ProjectId>,
+    RawQuery(q): RawQuery,
+) -> Result<Json<Value>> {
+    let page = Page::parse(q.as_deref(), app.0.page_max)?;
+    let (mut tx, scope) = app.snapshot(&actor).await?;
+    scope.permission(p)?;
+    let items = fetch_views(&mut tx, &[p.0]).await?;
+    tx.commit().await?;
+    let total = items.len() as i64;
+    let items = items
+        .into_iter()
+        .skip(page.offset as usize)
+        .take(page.size as usize)
+        .collect();
+    Ok(page.response(&app, "PaginatedProjectView", items, total))
+}
+
+async fn view(
+    State(app): State<Application>,
+    actor: Actor,
+    Path((p, v)): Path<(ProjectId, ViewId)>,
+) -> Result<Json<Value>> {
+    let (mut tx, scope) = app.snapshot(&actor).await?;
+    scope.permission(p)?;
+    let item = fetch_views(&mut tx, &[p.0])
+        .await?
+        .into_iter()
+        .find(|row| row["id"] == v.0)
+        .ok_or_else(Problem::no_view)?;
+    tx.commit().await?;
+    Ok(app.envelope("ProjectView", item))
+}

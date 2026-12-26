@@ -1,0 +1,93 @@
+use crate::{Application, Problem, Result};
+use axum::Json;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+pub struct Page {
+    pub number: i64,
+    pub size: i64,
+    pub offset: i64,
+    pub params: BTreeMap<String, Vec<String>>,
+}
+impl Page {
+    pub fn parse(query: Option<&str>, max: u32) -> Result<Self> {
+        let mut params = BTreeMap::<String, Vec<String>>::new();
+        for (key, value) in url::form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
+            params
+                .entry(key.into_owned())
+                .or_default()
+                .push(value.into_owned());
+        }
+        let int = |key: &str, default: i64| match params.get(key) {
+            None => Ok(default),
+            Some(values) if values.len() == 1 => values[0]
+                .parse::<i64>()
+                .ok()
+                .filter(|n| *n > 0)
+                .ok_or_else(Problem::invalid),
+            _ => Err(Problem::invalid()),
+        };
+        let number = int("page", 1)?;
+        let size = int("per_page", max as i64)?.min(max as i64);
+        let offset = (number - 1)
+            .checked_mul(size)
+            .ok_or_else(Problem::invalid)?;
+        Ok(Self {
+            number,
+            size,
+            offset,
+            params,
+        })
+    }
+    pub fn get(&self, key: &str) -> &str {
+        self.params
+            .get(key)
+            .and_then(|v| v.first())
+            .map(String::as_str)
+            .unwrap_or_default()
+    }
+    pub fn has(&self, key: &str, term: &str) -> bool {
+        self.params
+            .get(key)
+            .is_some_and(|v| v.iter().flat_map(|s| s.split(',')).any(|s| s == term))
+    }
+    pub fn response(
+        &self,
+        app: &Application,
+        schema: &str,
+        items: Vec<Value>,
+        total: i64,
+    ) -> Json<Value> {
+        app.envelope(schema,json!({"items":items,"total":total,"page":self.number,"per_page":self.size,"total_pages":total/self.size + i64::from(total%self.size>0)}))
+    }
+}
+pub fn stamp(t: Option<chrono::NaiveDateTime>) -> String {
+    t.map(|d| {
+        d.and_utc()
+            .to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
+    })
+    .unwrap_or_else(|| "0001-01-01T00:00:00Z".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn page_is_capped_and_overflow_is_rejected() {
+        let p = Page::parse(
+            Some("per_page=900&page=2&expand=comment_count&expand=is_unread"),
+            50,
+        )
+        .unwrap();
+        assert_eq!((p.size, p.offset), (50, 50));
+        assert!(p.has("expand", "is_unread"));
+        for q in [
+            "page=0",
+            "page=999999999999999999",
+            "page=3&page=2",
+            "per_page=-1",
+        ] {
+            assert!(Page::parse(Some(q), 50).is_err());
+        }
+    }
+}

@@ -1,0 +1,22 @@
+[package]
+name = "astering"
+version = "3.0.0-dev"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-or-later"
+
+[dependencies]
+axum = { version = "0.8", features = ["macros"] }
+chrono = { version = "0.4", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "chrono", "json", "derive"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
+tower-http = { version = "0.6", features = ["fs", "set-header", "compression-gzip", "limit"] }
+tracing = "0.1"
+tracing-subscriber = "0.3"
+astering-identity = { path = "../identity" }
+astering-conversations = { path = "../conversations", features = ["http"] }
+uuid = {version = "1", features = ["v4"]}
+url = "2"
+ammonia = "4"

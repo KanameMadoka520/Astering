@@ -1,0 +1,136 @@
+#![forbid(unsafe_code)]
+mod access;
+mod board;
+mod config;
+mod error;
+mod mutations;
+mod projects;
+mod query;
+mod resources;
+mod tasks;
+pub use config::Config;
+
+use crate::error::{Problem, Result};
+use astering_conversations::Directory;
+use astering_identity::{Identity, Principal};
+use axum::{
+    Json, Router,
+    extract::{FromRequestParts, State},
+    http::{HeaderValue, header, request::Parts},
+    routing::get,
+};
+use serde_json::{Value, json};
+use sqlx::{PgPool, postgres::PgPoolOptions};
+use std::{sync::Arc, time::Duration};
+use tower_http::{compression::CompressionLayer, set_header::SetResponseHeaderLayer};
+
+#[derive(Clone)]
+pub struct Application(Arc<Shared>);
+
+struct Shared {
+    pool: PgPool,
+    auth: Identity,
+    conversations: Directory,
+    page_max: u32,
+    public_url: String,
+    local_enabled: bool,
+    registration_enabled: bool,
+    totp_enabled: bool,
+    web_root: Option<std::path::PathBuf>,
+}
+
+struct Actor(Principal);
+impl FromRequestParts<Application> for Actor {
+    type Rejection = Problem;
+    async fn from_request_parts(parts: &mut Parts, app: &Application) -> Result<Self> {
+        Ok(Self(app.0.auth.authenticate(&parts.headers).await?))
+    }
+}
+impl Actor {
+    fn id(&self) -> i64 {
+        self.0.user_id.get()
+    }
+}
+
+impl Application {
+    pub async fn connect(cfg: Config) -> std::result::Result<Self, &'static str> {
+        let conversations = Directory::new(cfg.files, &cfg.secret, cfg.page_max as usize)
+            .map_err(|_| "Cannot initialize conversation directory")?;
+        let pool=PgPoolOptions::new().max_connections(cfg.connections)
+            .acquire_timeout(Duration::from_secs(5))
+            .after_connect(|db,_|Box::pin(async move {
+                sqlx::query("SELECT set_config('TimeZone','UTC',false), set_config('statement_timeout','15s',false), set_config('lock_timeout','4s',false)").execute(db).await?;
+                Ok(())
+            })).connect_with(cfg.database).await.map_err(|_|"Cannot connect to PostgreSQL")?;
+        let local_enabled = cfg.auth.local_enabled;
+        let registration_enabled = cfg.auth.registration_enabled;
+        let totp_enabled = cfg.auth.totp_enabled;
+        let auth = Identity::new(pool.clone(), cfg.auth);
+        auth.start_maintenance();
+        Ok(Self(Arc::new(Shared {
+            pool,
+            auth,
+            conversations,
+            page_max: cfg.page_max,
+            public_url: cfg.public_url,
+            local_enabled,
+            registration_enabled,
+            totp_enabled,
+            web_root: cfg.web_root,
+        })))
+    }
+    pub fn routes(&self) -> Router {
+        let v2 = Router::new()
+            .route("/health", get(health))
+            .route("/info", get(info))
+            .merge(projects::routes())
+            .merge(board::routes())
+            .merge(tasks::routes())
+            .with_state(self.clone())
+            .merge(self.0.auth.router())
+            .merge(self.0.conversations.router(self.0.auth.clone()));
+        let api = Router::new()
+            .route("/health", get(health))
+            .nest("/api/v2", v2)
+            .nest(
+                "/api/v1",
+                self.0.auth.v1_router().merge(
+                    Router::new()
+                        .route("/info", get(info))
+                        .with_state(self.clone()),
+                ),
+            )
+            .layer(SetResponseHeaderLayer::if_not_present(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("private, no-store"),
+            ));
+        // Mount absolute API paths once. HTML fallback is confined to the separate UI router.
+        let mut root = api;
+        if let Some(dir) = self.0.web_root.as_ref() {
+            root = resources::attach(root, dir);
+        }
+        root.layer(SetResponseHeaderLayer::overriding(
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        ))
+        .layer(CompressionLayer::new())
+    }
+    pub async fn close(&self) {
+        self.0.pool.close().await;
+    }
+    fn envelope(&self, name: &str, mut data: Value) -> Json<Value> {
+        data["$schema"] = self.0.auth.schema(name).into();
+        Json(data)
+    }
+}
+async fn health() -> Json<Value> {
+    Json(json!({"status":"OK"}))
+}
+async fn info(State(app): State<Application>) -> Json<Value> {
+    app.envelope("VikunjaInfos",json!({
+        "version":env!("CARGO_PKG_VERSION"),"frontend_url":app.0.public_url,"max_items_per_page":app.0.page_max,
+        "totp_enabled":app.0.totp_enabled,
+        "auth":{"local":{"enabled":app.0.local_enabled,"registration_enabled":app.0.registration_enabled}},
+        "concurrent_writes":true,"available_migrators":[],"enabled_pro_features":[],"motd":""
+    }))
+}

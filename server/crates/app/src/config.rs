@@ -1,0 +1,120 @@
+use sqlx::postgres::{PgConnectOptions, PgSslMode};
+use std::{env, net::SocketAddr, path::PathBuf};
+
+pub struct Config {
+    pub address: SocketAddr,
+    pub(crate) secret: String,
+    pub(crate) public_url: String,
+    pub(crate) auth: astering_identity::IdentityConfig,
+    pub(crate) database: PgConnectOptions,
+    pub(crate) connections: u32,
+    pub(crate) files: PathBuf,
+    pub(crate) page_max: u32,
+    pub(crate) web_root: Option<PathBuf>,
+}
+
+fn read(key: &str) -> Option<String> {
+    env::var(format!("ASTERING_{key}"))
+        .ok()
+        .or_else(|| env::var(format!("VIKUNJA_{key}")).ok())
+}
+
+fn setting(key: &str, default: &str) -> String {
+    read(key).unwrap_or_else(|| default.into())
+}
+fn positive(key: &str, default: u32) -> Result<u32, &'static str> {
+    match read(key) {
+        None => Ok(default),
+        Some(s) => s
+            .parse::<u32>()
+            .ok()
+            .filter(|n| *n > 0)
+            .ok_or("Expected a positive integer"),
+    }
+}
+
+impl Config {
+    pub fn load() -> Result<Self, &'static str> {
+        let secret = read("SERVICE_SECRET")
+            .or_else(|| read("SERVICE_JWTSECRET"))
+            .filter(|s| !s.is_empty())
+            .ok_or("Missing service secret")?;
+        let public_url = setting("SERVICE_PUBLICURL", "http://127.0.0.1:13457/");
+        let mut address = setting("SERVICE_INTERFACE", "127.0.0.1:13457");
+        if address.starts_with(':') {
+            address.insert_str(0, "0.0.0.0");
+        }
+        let address = address.parse().map_err(|_| "Invalid service address")?;
+        if setting("DATABASE_TYPE", "postgres") != "postgres" {
+            return Err("Expected PostgreSQL");
+        }
+        let database = if let Ok(url) = env::var("DATABASE_URL") {
+            url.parse()
+                .map_err(|_| "Invalid PostgreSQL connection string")?
+        } else {
+            let host = read("DATABASE_HOST").ok_or("Missing database host")?;
+            let (hostname, port) = match host.rsplit_once(':') {
+                Some((hostname, port)) => {
+                    (hostname, port.parse().map_err(|_| "Invalid database port")?)
+                }
+                None => (host.as_str(), 5432),
+            };
+            PgConnectOptions::new()
+                .host(hostname)
+                .port(port)
+                .username(&read("DATABASE_USER").ok_or("Missing database username")?)
+                .password(&setting("DATABASE_PASSWORD", ""))
+                .database(&read("DATABASE_DATABASE").ok_or("Missing database name")?)
+                .ssl_mode(
+                    setting("DATABASE_SSLMODE", "disable")
+                        .parse::<PgSslMode>()
+                        .map_err(|_| "Invalid database sslmode")?,
+                )
+        };
+        let mut auth = astering_identity::IdentityConfig::new(&secret, &public_url)
+            .map_err(|_| "Invalid service configuration")?;
+        auth.timezone = setting("SERVICE_TIMEZONE", "GMT");
+        auth.local_enabled = setting("AUTH_LOCAL_ENABLED", "true")
+            .parse()
+            .map_err(|_| "Invalid local auth flag")?;
+        auth.totp_enabled = setting("SERVICE_ENABLETOTP", "true")
+            .parse()
+            .map_err(|_| "Invalid TOTP flag")?;
+        auth.registration_enabled = auth.local_enabled
+            && setting("SERVICE_ENABLEREGISTRATION", "false")
+                .parse()
+                .map_err(|_| "Invalid registration flag")?;
+        let files = PathBuf::from(read("FILES_BASEPATH").ok_or("Missing file root")?);
+        // Until encrypted runtime overrides are loaded, a saved SMTP policy
+        // must never silently downgrade registration to unverified activation.
+        auth.mailer_enabled = files
+            .join(".tcymc-smtp.enc")
+            .try_exists()
+            .map_err(|_| "Cannot determine mail settings")?
+            || setting("MAILER_ENABLED", "false")
+                .parse()
+                .map_err(|_| "Invalid mailer flag")?;
+        auth.set_lifetimes(
+            positive("SERVICE_JWTTTLSHORT", 600)?,
+            positive("SERVICE_JWTTTL", 259_200)?,
+            positive("SERVICE_JWTTTLLONG", 2_592_000)?,
+        )
+        .map_err(|_| "Invalid session lifetime")?;
+        auth.set_bcrypt_cost(positive("SERVICE_BCRYPTROUNDS", 11)?)
+            .map_err(|_| "Invalid bcrypt cost")?;
+        auth.limits.credentials = positive("RATELIMIT_NOAUTHLIMIT", auth.limits.credentials)?;
+        auth.limits.refresh = positive("RATELIMIT_TOKENREFRESHLIMIT", auth.limits.refresh)?;
+        auth.max_items_per_page = positive("SERVICE_MAXITEMSPERPAGE", 50)?;
+        Ok(Self {
+            address,
+            secret,
+            public_url,
+            database,
+            connections: positive("DATABASE_MAXOPENCONNECTIONS", 12)?,
+            page_max: auth.max_items_per_page,
+            auth,
+            files,
+            web_root: read("WEB_ROOT").map(Into::into),
+        })
+    }
+}

@@ -1,0 +1,403 @@
+use crate::{
+    Actor, Application, Problem, Result,
+    access::{Access, BucketId, ProjectId, TaskId, Tx, ViewId},
+    board::{self, LaneView},
+    projects,
+    query::Page,
+    tasks,
+};
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::StatusCode,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sqlx::PgConnection;
+mod ordering;
+pub use ordering::position;
+
+#[derive(Deserialize)]
+pub struct Op {
+    op: String,
+    path: String,
+    #[serde(default)]
+    value: Value,
+}
+pub async fn favorite(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(p): Path<ProjectId>,
+    Json(ops): Json<Vec<Op>>,
+) -> Result<Json<Value>> {
+    let [op] = ops.as_slice() else {
+        return Err(Problem::unsupported());
+    };
+    if !matches!(op.op.as_str(), "add" | "replace") || op.path != "/is_favorite" {
+        return Err(Problem::unsupported());
+    }
+    let favorite = op.value.as_bool().ok_or_else(Problem::invalid)?;
+    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    Access::load(&mut tx, &actor).await?.permission(p)?;
+    let sql = if favorite {
+        "INSERT INTO favorites(entity_id,user_id,kind) VALUES($1,$2,2) ON CONFLICT DO NOTHING"
+    } else {
+        "DELETE FROM favorites WHERE entity_id=$1 AND user_id=$2 AND kind=2"
+    };
+    sqlx::query(sql)
+        .bind(p)
+        .bind(actor.id())
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    projects::projects(&app, &actor, Some(p), Page::parse(None, 1)?).await
+}
+
+async fn check_capacity(
+    conn: &mut PgConnection,
+    v: ViewId,
+    b: BucketId,
+    p: ProjectId,
+    id: TaskId,
+) -> Result<()> {
+    let (cap,count)=sqlx::query_as::<_,(i64,i64)>(r#"SELECT coalesce("limit",0),
+        (SELECT count(*) FROM task_buckets tb JOIN tasks t ON t.id=tb.task_id AND t.deleted_at IS NULL
+          WHERE tb.project_view_id=$1 AND tb.bucket_id=$2 AND t.project_id=$3 AND tb.task_id<>$4)
+        FROM buckets WHERE project_view_id=$1 AND id=$2 FOR UPDATE"#)
+        .bind(v).bind(b).bind(p).bind(id).fetch_optional(conn).await?.ok_or_else(Problem::no_bucket)?;
+    if cap > 0 && count >= cap {
+        return Err(Problem::Request(
+            StatusCode::PRECONDITION_FAILED,
+            10004,
+            "You cannot add the task to this bucket as it already exceeded the limit of tasks it can hold.",
+        ));
+    }
+    Ok(())
+}
+
+async fn lanes(db: &mut PgConnection, p: ProjectId) -> Result<Vec<LaneView>> {
+    Ok(sqlx::query_as::<_,LaneView>("SELECT v.id,coalesce(nullif(v.default_bucket_id,0),
+         (SELECT b.id FROM buckets b WHERE b.project_view_id=v.id ORDER BY coalesce(b.position,0),b.id LIMIT 1),0) default_id,
+         coalesce(v.done_bucket_id,0) done_id FROM project_views v WHERE v.project_id=$1 AND v.view_kind=3
+         AND v.bucket_configuration_mode=1 ORDER BY v.id")
+        .bind(p).fetch_all(db).await?)
+}
+
+async fn set_lane(
+    conn: &mut PgConnection,
+    v: ViewId,
+    b: BucketId,
+    p: ProjectId,
+    id: TaskId,
+) -> Result<()> {
+    check_capacity(conn, v, b, p, id).await?;
+    sqlx::query(
+        "INSERT INTO task_buckets (task_id,project_view_id,bucket_id) VALUES ($1,$2,$3)
+        ON CONFLICT (task_id,project_view_id) DO UPDATE SET bucket_id=excluded.bucket_id",
+    )
+    .bind(id)
+    .bind(v)
+    .bind(b)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+async fn begin_task(
+    app: &Application,
+    actor: &Actor,
+    id: TaskId,
+    expected: Option<ProjectId>,
+) -> Result<(Tx, ProjectId)> {
+    let p = tasks::project_id(&mut *app.0.pool.acquire().await?, id).await?;
+    if expected.is_some_and(|want| want != p) {
+        return Err(Problem::denied());
+    }
+    let mut tx = app.write(actor, p).await?;
+    let actual = sqlx::query_scalar::<_, ProjectId>(
+        "SELECT project_id FROM tasks WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(Problem::no_task)?;
+    if actual != p {
+        return Err(Problem::conflict());
+    }
+    Ok((tx, p))
+}
+
+#[derive(Deserialize)]
+struct Destination {
+    id: BucketId,
+    project_view_id: ViewId,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewTask {
+    title: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    done: bool,
+    #[serde(default)]
+    priority: i64,
+    #[serde(default)]
+    percent_done: f64,
+    #[serde(default)]
+    hex_color: String,
+    #[serde(default)]
+    buckets: Vec<Destination>,
+    #[serde(default)]
+    bucket_id: i64,
+    #[serde(default)]
+    project_id: Option<ProjectId>,
+    due_date: Option<chrono::DateTime<chrono::Utc>>,
+}
+fn title_valid(title: &str) -> Result<()> {
+    if title.trim().is_empty() {
+        return Err(Problem::Request(
+            StatusCode::BAD_REQUEST,
+            4001,
+            "You must provide at least a task title.",
+        ));
+    }
+    if title.len() > 65536 || title.contains('\0') {
+        return Err(Problem::invalid());
+    }
+    Ok(())
+}
+fn color_valid(hex: &str) -> bool {
+    hex.is_empty() || (hex.len() == 6 && hex.bytes().all(|c| c.is_ascii_hexdigit()))
+}
+pub async fn create(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(p): Path<ProjectId>,
+    Json(task): Json<NewTask>,
+) -> Result<(StatusCode, Json<Value>)> {
+    title_valid(&task.title)?;
+    if task.buckets.len() > 1
+        || task.project_id.is_some_and(|id| id != p && id.0 != 0)
+        || !color_valid(&task.hex_color)
+        || !(0..=5).contains(&task.priority)
+        || !(0.0..=1.0).contains(&task.percent_done)
+    {
+        return Err(Problem::invalid());
+    }
+    let description = clean(task.description).await?;
+    let mut tx = app.write(&actor, p).await?;
+    let views = lanes(&mut tx, p).await?;
+    let mut selected = task
+        .buckets
+        .first()
+        .map(|dest| (dest.project_view_id, dest.id));
+    if task.bucket_id != 0 {
+        let b = BucketId(task.bucket_id);
+        let v = sqlx::query_scalar::<_, ViewId>("SELECT project_view_id FROM buckets WHERE id=$1")
+            .bind(b)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(Problem::no_bucket)?;
+        if selected.is_some_and(|given| given != (v, b)) {
+            return Err(Problem::invalid());
+        }
+        selected = Some((v, b));
+    }
+    if let Some((v, b)) = selected {
+        if !views.iter().any(|lane| lane.id == v) {
+            return Err(Problem::no_view());
+        }
+        check_capacity(&mut tx, v, b, p, TaskId(0)).await?;
+    }
+    let done = task.done
+        || views
+            .iter()
+            .any(|lane| lane.done_id.0 > 0 && Some((lane.id, lane.done_id)) == selected);
+    let index=sqlx::query_scalar::<_,i64>("INSERT INTO project_task_counters(project_id,last_index)
+        SELECT $1,1+greatest(coalesce((SELECT max(index) FROM tasks WHERE project_id=$1),0),
+                            coalesce((SELECT max(index) FROM task_index_aliases WHERE project_id=$1),0))
+        ON CONFLICT(project_id) DO UPDATE SET last_index=project_task_counters.last_index+1 RETURNING last_index")
+        .bind(p).fetch_one(&mut *tx).await?;
+    let id:TaskId=sqlx::query_scalar("INSERT INTO tasks(title,description,project_id,done,done_at,due_date,repeat_after,
+            priority,hex_color,percent_done,index,uid,created,updated,created_by_id)
+        VALUES ($1,$2,$3,$4,CASE WHEN $4 THEN now() END,$5,0,$6,$7,$8,$9,$10,now(),now(),$11) RETURNING id")
+        .bind(task.title).bind(description).bind(p).bind(done).bind(task.due_date.map(|v|v.naive_utc()))
+        .bind(task.priority).bind(task.hex_color).bind(task.percent_done).bind(index)
+        .bind(uuid::Uuid::new_v4().to_string()).bind(actor.id()).fetch_one(&mut *tx).await?;
+    let mut assigned = Vec::new();
+    for lane in views {
+        let target = if done && lane.done_id.0 > 0 {
+            lane.done_id
+        } else {
+            selected
+                .filter(|(v, _)| *v == lane.id)
+                .map(|(_, b)| b)
+                .unwrap_or(lane.default_id)
+        };
+        set_lane(&mut tx, lane.id, target, p, id).await?;
+        assigned.push(json!({"id":target,"project_view_id":lane.id}));
+    }
+    let positions = ordering::prepend(&mut tx, p, id).await?;
+    sqlx::query("INSERT INTO subscriptions (entity_type,entity_id,user_id,created) VALUES(3,$1,$2,now()) ON CONFLICT DO NOTHING")
+     .bind(id).bind(actor.id()).execute(&mut *tx).await?;
+    let mut item = tasks::one(&mut tx, &actor, id).await?;
+    item["positions"] = positions.into();
+    item["assignees"] = json!([]);
+    item["related_tasks"] = Value::Null;
+    if !assigned.is_empty() {
+        item["buckets"] = assigned.into();
+    }
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, app.envelope("Task", item)))
+}
+
+async fn clean(body: String) -> Result<String> {
+    if body.is_empty() {
+        return Ok(body);
+    }
+    if body.len() > 1_000_000 {
+        return Err(Problem::invalid());
+    }
+    tokio::task::spawn_blocking(move || ammonia::clean(&body))
+        .await
+        .map_err(|_| Problem::invalid())
+}
+
+async fn mark(
+    conn: &mut PgConnection,
+    id: TaskId,
+    p: ProjectId,
+    done: bool,
+    source: Option<ViewId>,
+) -> Result<()> {
+    let complex: bool = sqlx::query_scalar(
+        "SELECT coalesce(repeat_after,0)>0 OR
+        EXISTS(SELECT 1 FROM task_routines WHERE task_id=$1 AND enabled) OR
+        EXISTS(SELECT 1 FROM task_reminders WHERE task_id=$1) FROM tasks WHERE id=$1",
+    )
+    .bind(id)
+    .fetch_one(&mut *conn)
+    .await?;
+    // Until the scheduler can advance dates and notifications atomically,
+    // a generic completion must never consume a recurring occurrence.
+    if complex {
+        return Err(Problem::unsupported());
+    }
+    for lane in lanes(conn, p).await? {
+        if Some(lane.id) == source || lane.done_id.0 == 0 || (!done && source.is_some()) {
+            continue;
+        }
+        let current = sqlx::query_scalar::<_, BucketId>(
+            "SELECT bucket_id FROM task_buckets WHERE task_id=$1 AND project_view_id=$2",
+        )
+        .bind(id)
+        .bind(lane.id)
+        .fetch_optional(&mut *conn)
+        .await?;
+        if done && current != Some(lane.done_id) {
+            set_lane(conn, lane.id, lane.done_id, p, id).await?;
+        }
+        if !done && current == Some(lane.done_id) {
+            set_lane(conn, lane.id, lane.default_id, p, id).await?;
+        }
+    }
+    sqlx::query("UPDATE tasks SET done=$2,done_at=CASE WHEN $2 THEN now() END,updated=clock_timestamp() WHERE id=$1")
+      .bind(id).bind(done).execute(conn).await?;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+pub struct Move {
+    task_id: TaskId,
+    from_bucket_id: Option<BucketId>,
+    before_task_id: Option<TaskId>,
+}
+pub async fn move_card(
+    State(app): State<Application>,
+    actor: Actor,
+    Path((p, v, b)): Path<(ProjectId, ViewId, BucketId)>,
+    Json(req): Json<Move>,
+) -> Result<Json<Value>> {
+    let id = req.task_id;
+    let (mut tx, _) = begin_task(&app, &actor, id, Some(p)).await?;
+    let lane = board::manual(&mut tx, p, v).await?;
+    let (from, done) = sqlx::query_as::<_, (Option<BucketId>, bool)>(
+        "SELECT b.bucket_id,coalesce(t.done,false) FROM tasks t
+        LEFT JOIN task_buckets b ON b.task_id=t.id AND b.project_view_id=$2 WHERE t.id=$1",
+    )
+    .bind(id)
+    .bind(v)
+    .fetch_one(&mut *tx)
+    .await?;
+    let mut result = json!({"bucket_id":b,"project_view_id":v,"task_id":id,"repeat_return_mode":"","repeat_return_bucket_id":0,"task":null,"bucket":null});
+    if req.from_bucket_id.is_some() && req.from_bucket_id != from {
+        return Err(Problem::conflict());
+    }
+    if from != Some(b) {
+        set_lane(&mut tx, v, b, p, id).await?;
+        if lane.done_id.0 > 0 {
+            if b == lane.done_id && !done {
+                mark(&mut tx, id, p, true, Some(v)).await?;
+            } else if from == Some(lane.done_id) && done {
+                mark(&mut tx, id, p, false, Some(v)).await?;
+            }
+        }
+    }
+    if let Some(before) = req.before_task_id {
+        result["position"] = ordering::insert_before(&mut tx, p, v, b, id, before)
+            .await?
+            .into();
+    }
+    if from != Some(b) || req.before_task_id.is_some() {
+        result["task"] = tasks::one(&mut tx, &actor, id).await?;
+        result["bucket"] = board::bucket(&mut tx, p, v, b).await?;
+    }
+    tx.commit().await?;
+    Ok(app.envelope("TaskBucket", result))
+}
+
+pub async fn patch(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(id): Path<TaskId>,
+    Json(ops): Json<Vec<Op>>,
+) -> Result<Json<Value>> {
+    if ops.is_empty() || ops.len() > 32 {
+        return Err(Problem::invalid());
+    }
+    let (mut tx, p) = begin_task(&app, &actor, id, None).await?;
+    let mut task = tasks::one(&mut tx, &actor, id).await?;
+    let old_done = task["done"].as_bool().ok_or_else(Problem::invalid)?;
+    for op in ops {
+        let key = op.path.strip_prefix('/').ok_or_else(Problem::invalid)?;
+        if op.op == "test" {
+            if task.get(key) != Some(&op.value) {
+                return Err(Problem::conflict());
+            }
+            continue;
+        }
+        if !matches!(op.op.as_str(), "add" | "replace") {
+            return Err(Problem::unsupported());
+        }
+        match key {
+            "title" => title_valid(op.value.as_str().ok_or_else(Problem::invalid)?)?,
+            "done" if op.value.is_boolean() => {}
+            "priority" if op.value.as_i64().is_some_and(|n| (0..=5).contains(&n)) => {}
+            "percent_done" if op.value.as_f64().is_some_and(|n| (0.0..=1.0).contains(&n)) => {}
+            "hex_color" if op.value.as_str().is_some_and(color_valid) => {}
+            _ => return Err(Problem::unsupported()),
+        }
+        task[key] = op.value;
+    }
+    let done = task["done"].as_bool().ok_or_else(Problem::invalid)?;
+    if done != old_done {
+        mark(&mut tx, id, p, done, None).await?;
+    }
+    sqlx::query("UPDATE tasks SET title=$2,priority=$3,percent_done=$4,hex_color=$5,updated=clock_timestamp() WHERE id=$1")
+      .bind(id).bind(task["title"].as_str()).bind(task["priority"].as_i64()).bind(task["percent_done"].as_f64())
+      .bind(task["hex_color"].as_str()).execute(&mut *tx).await?;
+    let item = tasks::one(&mut tx, &actor, id).await?;
+    tx.commit().await?;
+    Ok(app.envelope("Task", item))
+}
