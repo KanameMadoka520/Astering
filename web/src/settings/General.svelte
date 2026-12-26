@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { reserveLauncher } from '../conversations/launcher'
 	import { tracking } from '../time/gate'
 	import { onMount, untrack } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
@@ -406,7 +407,7 @@
 			</section>
 		{/if}
 	</fieldset>
-	<div class="commit">
+	<div class="commit" {@attach reserveLauncher}>
 		<div aria-live="polite">
 			{#if issue || problem}<span class="issue">{issue || problem}</span>
 			{:else if busy}{zh ? '正在保存…' : 'Saving…'}

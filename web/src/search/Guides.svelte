@@ -149,6 +149,7 @@
 </script>
 
 <dialog
+	data-guide-overlay
 	bind:this={dialog}
 	aria-label={title}
 	class={{ plain: !box }}

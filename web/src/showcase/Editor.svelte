@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { reserveLauncher } from '../conversations/launcher'
 	import { onMount, untrack } from 'svelte'
 	import {
 		ArrowLeft,
@@ -219,7 +220,7 @@
 			</div>
 		</section>
 	</main>
-	<footer>
+	<footer {@attach reserveLauncher}>
 		<div class="feedback" aria-live="polite">
 			{#if issue && !prompt}<span class="issue">{issue}</span>
 			{:else if busy}<span>{zh ? '正在等待服务器…' : 'Waiting for server…'}</span>

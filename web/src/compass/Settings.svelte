@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { reserveLauncher } from '../conversations/launcher'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { onMount, onDestroy, untrack } from 'svelte'
 	import { ImagePlus, FolderOpen, Save, X } from '@lucide/svelte'
@@ -283,7 +284,7 @@
 						</p>{/if}
 				</div>
 			</div>
-			<div class="line submit">
+			<div class="line submit" {@attach reserveLauncher}>
 				{#if stale && space}<p class="issue">
 						{zh ? '空间设置已有更新，请选择下一步。' : 'A newer version is available.'}
 					</p>
