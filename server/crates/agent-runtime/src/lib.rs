@@ -12,7 +12,9 @@ pub use async_trait::async_trait;
 pub use policy::*;
 pub use protocol::{Answer, Call, Function, Message, Picture, Usage};
 use thiserror::Error;
-pub use transport::{Gateway, Network, Provider};
+pub use transport::{
+    Gateway, Network, Provider, SearchProvider, SearchReport, Source, validate_query,
+};
 
 #[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]
 pub enum Failure {

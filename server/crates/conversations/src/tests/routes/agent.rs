@@ -47,7 +47,7 @@ async fn go(db: PgPool, _: String) {
     let grant = Uuid::new_v4();
     let shared = format!("shared-{grant}");
     let cfg = json!({"assistant":"own","connections":[
-        {"id":"own","name":"Share","input_types":["text","image"],"protocol":"openai-chat","model":"lab","api_key":"never-export","kind":"chat","base_url":"https://synthetic.example.test/owner/only/v1","speech":{"workspace_id":"owner-only"}},
+        {"id":"own","name":"Share","input_types":["text","image"],"protocol":"openai-chat","web_search_protocol":"openai-responses","model":"lab","api_key":"never-export","kind":"chat","base_url":"https://synthetic.example.test/owner/only/v1","speech":{"workspace_id":"owner-only"}},
         {"id":"notshared","name":"Personal","api_key":"never-export","kind":"chat","base_url":"https://synthetic.example.test/v1","model":"lab2"}],
         "share_sources":{"own":source},"voice_aliases":{"future":"never-export"},"future_private":"never-export"});
     settings(&lab, A)
@@ -145,6 +145,7 @@ async fn go(db: PgPool, _: String) {
         assert_eq!(saved[field], cfg[field]);
     }
     exercise(&app, &b, &a, &c, &shared, &tools).await;
+    search_cases(&app, &a, &b, &shared).await;
     let suspended = api(&app, &b, "POST", BASE, json!({"title":"revocation"}), 201).await;
     let path = format!("{BASE}/{}", suspended["id"].as_str().unwrap());
     let payload = json!({"request_id":Uuid::new_v4(),"message":"stop"});
@@ -227,6 +228,44 @@ impl Tools for TestTools {
 struct Fixture;
 #[async_trait]
 impl Gateway for Fixture {
+    async fn search(
+        &self,
+        p: &astering_agent_runtime::SearchProvider,
+        query: &str,
+    ) -> std::result::Result<astering_agent_runtime::SearchReport, Failure> {
+        use astering_agent_runtime::{SearchReport, Source, Usage};
+        assert_eq!(p.protocol(), "openai-responses");
+        if query != "Astering official documentation" {
+            assert!(p.endpoint().starts_with("shared:"));
+            assert!(matches!(query, "library" | "missing"))
+        }
+        let verified = query != "missing";
+        let sources = if verified {
+            vec![Source {
+                title: "Library".into(),
+                url: "https://city.example/library".into(),
+                snippet: String::new(),
+            }]
+        } else {
+            vec![]
+        };
+        let usage = Usage {
+            input: 19,
+            output: 21,
+            reported: true,
+            ..Default::default()
+        };
+        Ok(SearchReport {
+            endpoint: p.endpoint().into(),
+            protocol: p.protocol().into(),
+            query: query.into(),
+            verified,
+            sources,
+            usage,
+            step: Some(json!({"model":"fixture","usage":usage})),
+            ..Default::default()
+        })
+    }
     async fn request(
         &self,
         p: &Provider,
@@ -294,7 +333,14 @@ impl Gateway for Fixture {
                 arguments: arguments.to_string(),
             },
         };
-        if matches!(last.content.as_str(), "move" | "move with image") {
+        if let Some(q) = last.content.strip_prefix("lookup-") {
+            if q == "forbidden" {
+                assert!(tools.iter().all(|t| t.name != "web_search"));
+            } else {
+                assert!(tools.iter().any(|t| t.name == "web_search"));
+            }
+            msg.tool_calls.push(call("web_search", json!({"query":q})))
+        } else if matches!(last.content.as_str(), "move" | "move with image") {
             assert!(tools.iter().any(|d| d.name == "find_tools"));
             assert!(!tools.iter().any(|d| d.name == "move_task"));
             msg.tool_calls
@@ -508,3 +554,70 @@ async fn compact_result(app: &Router, auth: &str, path: &str) -> Value {
     panic!("compaction timed out")
 }
 mod sharing;
+
+async fn search_cases(app: &Router, a: &str, b: &str, shared: &str) {
+    let endpoint = "/api/v2/ai/test";
+    let search = json!({"connection_id":"own","web_search":true});
+    assert_eq!(
+        api(app, a, "POST", endpoint, search, 200).await["search"]["verified"],
+        true
+    );
+    api(
+        app,
+        b,
+        "POST",
+        endpoint,
+        json!({"web_search":true,"connection_id":shared}),
+        404,
+    )
+    .await;
+    let mut draft = json!({"connection":{"id":"own","kind":"chat","name":"draft","base_url":"https://synthetic.example.test/owner/only/v1","protocol":"openai-chat","model":"lab","web_search_protocol":"openai-responses"},"web_search":true});
+    assert_eq!(
+        api(app, a, "POST", endpoint, draft.clone(), 200).await["search"]["verified"],
+        true
+    );
+    draft["connection"]["web_search_base_url"] = json!("https://other.invalid");
+    api(app, a, "POST", endpoint, draft, 422).await;
+    let own = api(app, a, "POST", BASE, json!({"title":"private"}), 201).await;
+    api(app,a,"POST",&format!("{BASE}/{}/messages",own["id"].as_str().unwrap()),json!({"message":"x","request_id":Uuid::new_v4(),"connection_id":"notshared","search_mode":"required"}),422).await;
+    let chat = api(app, b, "POST", BASE, json!({"title":"web"}), 201).await;
+    let path = format!("{BASE}/{}", chat["id"].as_str().unwrap());
+    for (mode, command, status) in [
+        ("auto", "lookup-library", "completed"),
+        ("off", "lookup-forbidden", "completed"),
+        ("required", "lookup-library", "completed"),
+        ("required", "lookup-missing", "failed"),
+        ("required", "plain text", "failed"),
+    ] {
+        let body = json!({"message":command,"request_id":Uuid::new_v4(),"connection_id":shared,"search_mode":mode,
+            "tool_modules":{"project_tasks":"off","notes":"off","compass":"off"}});
+        api(app, b, "POST", &format!("{path}/messages"), body, 201).await;
+        let turn = wait_for(app, b, &path, status).await;
+        assert!(!turn.to_string().contains("/owner/"));
+        let result = &turn["result"];
+        let action = &result["actions"][0];
+        match command {
+            "lookup-library" => {
+                assert_eq!(action["search"]["verified"], true);
+                assert!(
+                    action["search"]["endpoint"]
+                        .as_str()
+                        .unwrap()
+                        .starts_with("shared:")
+                );
+                assert_eq!(action["search"]["sources"][0]["title"], "Library");
+                assert_eq!(result["usage"]["input"], 19);
+            }
+            "lookup-forbidden" => {
+                assert!(action["search"].is_null());
+                assert!(
+                    action["result"]
+                        .as_str()
+                        .unwrap()
+                        .contains("TOOL_PERMISSION_DENIED")
+                );
+            }
+            _ => assert_eq!(result["error_code"], "WEB_SEARCH_UNVERIFIED"),
+        }
+    }
+}

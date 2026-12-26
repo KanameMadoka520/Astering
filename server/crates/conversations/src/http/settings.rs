@@ -5,7 +5,7 @@ mod share;
 mod writer;
 use super::{Api, resources::Access};
 use crate::{Error, Files, Inner, Owner, Result, Uuid};
-use astering_agent_runtime::{Options, Provider, list};
+use astering_agent_runtime::{Options, Provider, SearchProvider, list};
 use astering_identity::Principal;
 use axum::{
     Extension, Json, Router,
@@ -115,6 +115,7 @@ struct Catalog {
 }
 pub(super) struct Selection {
     pub provider: Provider,
+    pub search: Option<SearchProvider>,
     pub persona: bool,
     pub id: String,
     pub image: bool,
@@ -324,8 +325,36 @@ impl Catalog {
         if let Some(grant) = grant {
             provider = provider.shared(grant)
         }
+        let web = text(connection, "web_search_protocol");
+        let base = text(connection, "base_url");
+        let custom = text(connection, "web_search_base_url");
+        let search_base = if !custom.is_empty() {
+            custom
+        } else if web == "deepseek"
+            && url::Url::parse(base)
+                .ok()
+                .is_some_and(|url| url.origin().ascii_serialization() == "https://api.deepseek.com")
+        {
+            "https://api.deepseek.com/v1"
+        } else {
+            base
+        };
+        // Imported connections may have outdated search settings. Don't
+        // reject unrelated chat, but never resolve them to a different host.
+        let search = if web.is_empty() {
+            None
+        } else {
+            SearchProvider::new(
+                &provider,
+                search_base,
+                web,
+                text(connection, "web_search_model"),
+            )
+            .ok()
+        };
         Ok(Selection {
             provider,
+            search,
             persona: self.private["persona"] != "none",
             id: id.to_owned(),
             image: resolved["input_types"]

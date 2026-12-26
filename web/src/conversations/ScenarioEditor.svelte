@@ -68,7 +68,11 @@
 	let missingModel = $derived(
 		!!draft.options.connection_id && !list.some((m) => m.id === draft.options.connection_id),
 	)
-	let saveable = $derived(!!valid && !busy && !retry && !!draft.name.trim() && !missingModel)
+	let canSearch = $derived(
+		!!list.find((m) => m.id === (draft.options.connection_id || services.data?.assistant))?.search,
+	)
+	let needsSearch = $derived(draft.options.search_mode === 'required' && !canSearch)
+	let saveable = $derived(!needsSearch && !!valid && !busy && !retry && !!draft.name.trim() && !missingModel)
 	let full = $derived((prefs?.profiles?.length ?? 0) >= 20)
 	let labels = $derived([
 		['project_tasks', zh ? '项目与任务' : 'Projects & tasks'],
@@ -169,7 +173,7 @@
 		}
 	}
 	function apply() {
-		if (!onapply || !valid || missingModel || busy || unsupported(valid)) return
+		if (!onapply || !valid || missingModel || busy || unsupported(valid, canSearch)) return
 		onapply({
 			id: selected,
 			name: changed ? (zh ? '本次设置' : 'Custom') : find(selected).name,
@@ -230,7 +234,7 @@
 						selected === current ||
 						!!missingModel ||
 						!valid ||
-						unsupported(draft.options)}
+						unsupported(draft.options, canSearch)}
 					onclick={() => commit('default')}
 					data-default
 				>
@@ -410,11 +414,20 @@
 					<select bind:value={draft.options.search_mode}>
 						<option value="off">{zh ? '关闭' : 'Off'}</option>
 						<option value="auto">{zh ? '跟随可用能力' : 'When supported'}</option>
-						{#if draft.options.search_mode === 'required'}<option value="required" disabled>
-								{zh ? '当前无法强制搜索' : 'Required search unavailable'}
-							</option>{/if}
+						<option value="required" disabled={!canSearch}>
+							{zh ? '必须先联网搜索' : 'Require search before answering'}
+						</option>
 					</select>
 				</label>
+				<small>
+					{canSearch
+						? zh
+							? '模型会向服务商提供搜索词。涉及隐私时请关闭联网。'
+							: 'Queries go to the provider. Disable search for private requests.'
+						: zh
+							? '所选连接未配置联网搜索。'
+							: 'Web search is not configured for this connection.'}
+				</small>
 				{#if draft.options.enable_subagents}<label class="ap-check">
 						<input type="checkbox" bind:checked={draft.options.enable_subagents} />{zh
 							? '实验性子代理（暂不可用）'
@@ -481,6 +494,11 @@
 				{zh ? '请检查参数范围和项目选择。' : 'Check limits and selected projects.'}
 			</p>
 		{:else if missingModel}<p role="alert">{zh ? '请选择可用的模型。' : 'Choose an available model.'}</p>
+		{:else if needsSearch}<p role="alert">
+				{zh
+					? '请选择支持搜索的模型或更改联网策略。'
+					: 'Choose a search-enabled model or change the search policy.'}
+			</p>
 		{:else if changed}<p>{zh ? '临时调整尚未保存。' : 'Changes have not been saved.'}</p>{/if}
 		<div class="ap-row">
 			{#if retry}<button class="action" disabled={busy} onclick={() => load(true)}>
@@ -490,7 +508,7 @@
 			{#if onapply}<button
 					class="action primary"
 					data-apply
-					disabled={busy || !prefs || !valid || missingModel || unsupported(draft.options)}
+					disabled={busy || !prefs || !valid || missingModel || unsupported(draft.options, canSearch)}
 					onclick={apply}
 				>
 					{zh ? '用于当前对话' : 'Use for this chat'}<ArrowRight size={15} />

@@ -14,7 +14,7 @@
 	} from '@lucide/svelte'
 	import { onDestroy, onMount, tick, untrack } from 'svelte'
 	import type { Navigation } from '../core/navigation.svelte'
-	import type { AssistantProfile, Conversation, ReviewInputWritable } from '@sdk/types.gen'
+	import type { AssistantOptions, AssistantProfile, Conversation, ReviewInputWritable } from '@sdk/types.gen'
 	import { Failure, type Session } from '../core/session'
 	import { models, profiles, unsupported } from './live'
 	import { issue, refreshDraft, settings, watchRun } from './api'
@@ -55,6 +55,8 @@
 			choices[0],
 	)
 	let options = $derived(profile.options ?? {})
+	let nextSearch = $state<AssistantOptions['search_mode']>()
+	let policy = $derived(nextSearch ?? options.search_mode ?? 'auto')
 	let model = $derived(
 		list.find((m) => m.id === (connection || options.connection_id || services.data?.assistant)),
 	)
@@ -76,7 +78,9 @@
 	let incompatible = $derived(
 		!running && model && !model.images && chat.draft_attachments?.some((a) => a.mime?.startsWith('image/')),
 	)
-	let unsupportedProfile = $derived(!running && unsupported(options))
+	let unsupportedProfile = $derived(
+		!running && unsupported({ ...options, search_mode: policy }, !!model?.search),
+	)
 	let text = $state(untrack(() => initialDraft ?? '')),
 		failure = $state(''),
 		pending = $state(false),
@@ -110,6 +114,10 @@
 					: 'The conversation changed. Check the latest reply before continuing.'
 			if (error.status === 429)
 				return zh ? '当前任务较多，请稍后重试。' : 'Too many active requests. Try again in a moment.'
+			if (error.detail === 'search_required_unavailable')
+				return zh
+					? '当前连接无法搜索，请更改模型或本轮搜索要求。'
+					: 'This connection cannot search. Change the model or search mode.'
 			if (error.status === 422)
 				return zh
 					? '请检查模型是否支持图片，以及附件是否仍可读取。'
@@ -149,6 +157,7 @@
 			if (!alive || session.signal.aborted) return
 			review?.close()
 			if ('steer' in command || 'send' in command) {
+				if ('send' in command) nextSearch = undefined
 				lastAttempt = undefined
 				text = ''
 				if (box) box.style.height = 'auto'
@@ -169,6 +178,7 @@
 			? { turn_id: running, message }
 			: {
 					...options,
+					search_mode: policy,
 					message,
 					connection_id: model!.id,
 					attachment_ids: (chat.draft_attachments ?? []).map((a) => a.id!),
@@ -295,13 +305,17 @@
 	{/if}
 	{#if incompatible || unsupportedProfile}
 		<p class="ar-warning">
-			{incompatible
+			{policy === 'required' && !model?.search
 				? zh
-					? '请选择能读取图片的模型，或移除图片。'
-					: 'Choose an image model or remove the images.'
-				: zh
-					? '模板要求尚未接入的功能，请切换模板。'
-					: 'This profile requires unavailable tools. Choose another profile.'}
+					? '本轮必须联网，请选择支持搜索的模型或调整本轮策略。'
+					: 'This turn needs web search. Select a search-enabled model or change the search mode.'
+				: incompatible
+					? zh
+						? '请选择能读取图片的模型，或移除图片。'
+						: 'Choose an image model or remove the images.'
+					: zh
+						? '模板要求尚未接入的功能，请切换模板。'
+						: 'This profile requires unavailable tools. Choose another profile.'}
 		</p>
 	{/if}
 	<div class="ar-composer">
@@ -363,7 +377,15 @@
 						aria-label={zh ? '选择模板和模型' : 'Choose profile and model'}
 					>
 						<strong>{profile.name}</strong><span>
-							{model?.name || (zh ? '选择模型' : 'Choose model')}
+							{policy === 'required'
+								? zh
+									? '联网 · '
+									: 'Web · '
+								: policy === 'off' && model?.search
+									? zh
+										? '不联网 · '
+										: 'Web off · '
+									: ''}{model?.name || (zh ? '选择模型' : 'Choose model')}
 						</span><ChevronDown size={14} />
 					</button>
 				{/if}
@@ -407,6 +429,7 @@
 			onchange={(e) => {
 				preset = e.currentTarget.value
 				applied = undefined
+				nextSearch = undefined
 				connection = ''
 			}}
 		>
@@ -469,6 +492,27 @@
 				: zh
 					? '仅支持文字'
 					: 'Text only'}
+		</p>
+	{/if}
+	{#if model?.search || policy === 'required'}
+		<label>
+			{zh ? '本轮联网搜索' : 'Web search this turn'}
+			<select
+				data-search-mode
+				value={policy}
+				onchange={(e) => (nextSearch = e.currentTarget.value as AssistantOptions['search_mode'])}
+			>
+				<option value="off">{zh ? '关闭' : 'Off'}</option>
+				<option value="auto">{zh ? '由模型按需搜索' : 'Let the model decide'}</option>
+				<option value="required" disabled={!model?.search}>
+					{zh ? '必须先联网搜索' : 'Require search before answering'}
+				</option>
+			</select>
+		</label>
+		<p>
+			{model?.search ?? (zh ? '此模型未配置联网搜索。' : 'Search is not configured.')}{zh
+				? ' · 搜索词会交给服务商。涉及隐私时请关闭。本轮发送后恢复模板设置。'
+				: ' · Queries go to the provider. Turn off for private requests. Resets to your profile after sending.'}
 		</p>
 	{/if}
 	<p>
@@ -558,6 +602,7 @@
 			}}
 			onapply={(item) => {
 				applied = item
+				nextSearch = undefined
 				preset = item.id!
 				connection = ''
 			}}

@@ -240,3 +240,13 @@ nice -n 15 pnpm typecheck
 ```
 
 本批回环单测 13 项、偏好单测 4 项、隔离 PostgreSQL 集成用例和两个 crate 的 Clippy 全部通过，Svelte 类型检查无错误及警告。Chromium 在 1440、390、320、430px 四种尺寸通过模板增改、设为默认、查看提示词、应用、删除、模型目录筛选回填、文字诊断及复制共享流程。浏览器内模型列表由 Playwright 提供合成响应，网络分页和重复游标由 Rust 本机回环服务测试。测试未连接真实模型。证据保存在 server/target 下的 conversations-model-runtime.log、conversations-diagnostics1.log、conversations-diagnostics-clippy.log、conversations-profile-unit.log、conversations-diag-types1.log 和 conversations-browser-chromium-diagnostics1.log。真实供应商、共享撤销途中断网、Android WebView 及联网搜索仍需单独验证。
+
+## 原生联网搜索
+
+SDK-039 的单轮搜索和 SDK-061 的搜索诊断共用 [搜索连接](../../server/crates/agent-runtime/src/transport/search.rs) 与 [证据解析](../../server/crates/agent-runtime/src/transport/search/evidence.rs)。支持 DeepSeek 独立搜索、OpenAI Chat、OpenAI Responses、Anthropic 和 Gemini。可测试个人保存连接或尚未保存的编辑草稿。更改目标后不得带出已保存的密钥，搜索服务必须与主连接同源。共享连接只能由获准用户随会话调用，诊断端点禁止探测共享配置。共享执行记录显示共享引用。
+
+模板和单次发送都能选关闭、自动或必须先搜索。会话运行时，关闭模式不下发搜索工具，并在收到未授权调用时拒绝执行。必须先搜索时，首轮只提供搜索定义，任何非搜索动作、服务商拒绝、缺少协议证据的回复都会终止该轮。普通网页链接或模型自述不能作为联网成功的依据。搜索工具不能执行系统内的业务操作。服务商只收到搜索所需的独立请求，查询词限制 128 个字符，主动拒绝明显凭据和邮箱。该过滤不能识别所有私人信息，敏感场景应关闭搜索。
+
+搜索记录保留耗时、来源、协议、令牌及实际响应，回送模型的摘要和引用列表受限，超过时标记截断。引用默认折叠，外链另开标签页，标题和摘要只按文本显示。Gemini 的原始搜索入口字段按兼容约定保留，不直接渲染 HTML，归因呈现仍待验收。
+
+按上一节命令复跑。回环模型测试 15 项与 PostgreSQL 隔离会话测试通过，覆盖五种协议、模拟 SSE、重复来源、伪造链接、强制搜索时缺少证据、关闭后强行调用、跨账户搜索配置和共享目标隐藏。Svelte 类型检查无错误及警告，使用 `nice -n 15 pnpm exec vitest run src/conversations --maxWorkers=1` 运行 web 中 10 个对话单测通过。证据保存在 server/target 下的 conversations-search2.log、conversations-searchpg1.log、conversations-search-webunit1.log 和 conversations-search-types1.log。模型和搜索均用本地测试替身，未测试真实对外联网。

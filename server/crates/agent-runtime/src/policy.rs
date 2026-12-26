@@ -128,6 +128,8 @@ impl Default for Plan {
 }
 #[derive(thiserror::Error, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolError {
+    #[error("WEB_SEARCH_UNVERIFIED")]
+    Unverified,
     #[error("TOOL_NOT_LOADED")]
     NotLoaded,
     #[error("TOOL_PERMISSION_DENIED")]

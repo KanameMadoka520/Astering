@@ -143,6 +143,28 @@ mod simulation {
 
     #[async_trait]
     impl Gateway for Local {
+        async fn search(
+            &self,
+            p: &astering_agent_runtime::SearchProvider,
+            q: &str,
+        ) -> std::result::Result<astering_agent_runtime::SearchReport, Failure> {
+            use astering_agent_runtime::{SearchReport, Source};
+            assert!(matches!(q, "Astering official documentation" | "library"));
+            assert_eq!(p.protocol(), "openai-responses");
+            Ok(SearchReport {
+                endpoint: p.endpoint().into(),
+                protocol: p.protocol().into(),
+                query: q.into(),
+                verified: true,
+                sources: vec![Source {
+                    title: "Library · 安排".into(),
+                    url: "https://city.example/library".into(),
+                    snippet: "<b>plain text</b>".into(),
+                }],
+                ..Default::default()
+            })
+        }
+
         async fn request(
             &self,
             provider: &Provider,
@@ -158,6 +180,17 @@ mod simulation {
                 delta("合成");
                 tokio::time::sleep(Duration::from_millis(650)).await;
                 answer.content = "合成摘要".into();
+            } else if last.content == "simulate_web" {
+                assert_eq!(tools.len(), 1);
+                assert_eq!(tools[0].name, "web_search");
+                answer.tool_calls.push(Call {
+                    id: Uuid::new_v4().to_string(),
+                    kind: "function".into(),
+                    function: Function {
+                        name: "web_search".into(),
+                        arguments: r#"{"query":"library"}"#.into(),
+                    },
+                })
             } else if last.content == "simulate_review" {
                 assert!(tools.iter().any(|t| t.name == "test_only"));
                 answer.tool_calls.push(Call {
@@ -231,7 +264,7 @@ mod simulation {
     }
     pub(super) async fn serve(db: PgPool, lab: &Lab) -> (String, tokio::task::JoinHandle<()>) {
         let cfg = json!({"assistant":"only","connections":[{"id":"only","name":"离线样本","model":"local-simulator",
-            "api_key":"never-export","kind":"chat","base_url":"https://synthetic.example.test/v1"}]});
+            "api_key":"never-export","web_search_protocol":"openai-responses","kind":"chat","base_url":"https://synthetic.example.test/v1"}]});
         Files::settings(lab.0.path(), &lab.1.0.key, A, true)
             .unwrap()
             .save_settings(serde_json::to_vec(&cfg).unwrap(), || Ok(()))

@@ -94,10 +94,10 @@ pub(super) async fn check(
     let Ok(Json(body)) = input else {
         return api.invalid();
     };
-    if body.web_search {
-        return api.failure(StatusCode::UNPROCESSABLE_ENTITY, "web_search_not_available");
-    }
-    if body.connection.is_some() || body.connection_id.is_empty() || body.connection_id.len() > 80 {
+    if (body.connection.is_some() && !body.web_search)
+        || (body.connection.is_none() && body.connection_id.is_empty())
+        || body.connection_id.len() > 80
+    {
         return api.invalid();
     }
     let id = body.connection_id.clone();
@@ -107,9 +107,11 @@ pub(super) async fn check(
         .job(&api.directory.0.readers, move |inner, cancel| {
             cancel.check()?;
             drop(access.guard()?);
-            owner_connection(&read(inner, owner)?, &id)
-                .cloned()
-                .ok_or(Error::Missing)
+            let old = read(inner, owner)?;
+            if let Some(raw) = body.connection {
+                return writer::search_draft(&old, raw);
+            }
+            owner_connection(&old, &id).cloned().ok_or(Error::Missing)
         })
         .await;
     let c = match row {
@@ -124,9 +126,23 @@ pub(super) async fn check(
                 private,
                 grants: vec![],
             }
-            .find(&body.connection_id)
+            .find(text(&c, "id"))
             .map_err(|_| Failure::Invalid)?;
-            test_chat(&api, &model.provider).await
+            if body.web_search {
+                let provider = model.search.as_ref().ok_or(Failure::Invalid)?;
+                let result = api
+                    .gateway
+                    .search(provider, "Astering official documentation")
+                    .await?;
+                Ok(
+                    json!({"endpoint":provider.endpoint(),"elapsed_ms":result.duration_ms,"search":result,
+                    "warning":if result.verified{""}else{"search_unverified"}}),
+                )
+            } else {
+                test_chat(&api, &model.provider).await
+            }
+        } else if body.web_search {
+            Err(Failure::Invalid)
         } else {
             let provider = service::audio::provider(&c).map_err(|_| Failure::Invalid)?;
             if body.audio.is_empty() {

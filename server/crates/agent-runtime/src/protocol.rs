@@ -527,7 +527,7 @@ impl Decoder {
         }
         Ok(())
     }
-    pub fn finish(mut self, p: &Provider, stream: bool) -> Result<Answer> {
+    pub fn finish(mut self, p: &Provider, stream: bool, verified_search: bool) -> Result<Answer> {
         if stream && !self.complete {
             return Err(Failure::Interrupted);
         }
@@ -544,7 +544,10 @@ impl Decoder {
         let a = &mut self.answer;
         a.message.role = "assistant".into();
         a.message.tool_calls = self.calls.into_values().collect();
-        if a.message.content.trim().is_empty() && a.message.tool_calls.is_empty() {
+        if !verified_search
+            && a.message.content.trim().is_empty()
+            && a.message.tool_calls.is_empty()
+        {
             return Err(Failure::Malformed);
         }
         if a.model.is_empty() {

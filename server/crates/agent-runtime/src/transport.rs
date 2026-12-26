@@ -9,6 +9,8 @@ use std::{
     time::{Duration, Instant},
 };
 use zeroize::Zeroizing;
+mod search;
+pub use search::{SearchProvider, SearchReport, Source, validate as validate_query};
 const MAX: usize = 32 * 1024 * 1024;
 
 /// Non-serializable. The key is never included in an endpoint or error.
@@ -127,6 +129,10 @@ impl Provider {
 
 #[async_trait]
 pub trait Gateway: Send + Sync {
+    /// Mock gateways never fall through to an external search service.
+    async fn search(&self, _p: &SearchProvider, _query: &str) -> Result<SearchReport> {
+        Err(Failure::Unavailable)
+    }
     async fn request(
         &self,
         p: &Provider,
@@ -140,6 +146,9 @@ pub trait Gateway: Send + Sync {
 pub struct Network;
 #[async_trait]
 impl Gateway for Network {
+    async fn search(&self, p: &SearchProvider, query: &str) -> Result<SearchReport> {
+        p.search(query).await
+    }
     async fn request(
         &self,
         p: &Provider,
@@ -249,9 +258,20 @@ async fn send(
     tools: &[Definition],
     delta: &mut (dyn FnMut(&str) + Send),
 ) -> Result<Answer> {
+    let json = body(p, messages, tools)?;
+    wire(client, p, url, json, delta, None).await
+}
+
+async fn wire(
+    client: &Client,
+    p: &Provider,
+    url: Url,
+    body: serde_json::Value,
+    delta: &mut (dyn FnMut(&str) + Send),
+    mut evidence: Option<&mut search::Evidence>,
+) -> Result<Answer> {
     let started = Instant::now();
     let req = authorize(client.post(url), &p.protocol, &p.secret)?;
-    let body = body(p, messages, tools)?;
     let mut res = req
         .json(&body)
         .send()
@@ -298,6 +318,16 @@ async fn send(
                 } else {
                     let n = decoder.answer.message.content.len();
                     let value = serde_json::from_slice(&event).map_err(|_| Failure::Malformed)?;
+                    if let Some(obs) = evidence.as_mut() {
+                        obs.observe(&p.protocol, &value)?;
+                        // Server search inputs never belong to application tool calls.
+                        if p.protocol == "anthropic" && value["delta"]["type"] == "input_json_delta"
+                        {
+                            event.clear();
+                            raw.clear();
+                            continue;
+                        }
+                    }
                     decoder.parse(&p.protocol, value, true)?;
                     if decoder.answer.message.content.len() > n {
                         decoder
@@ -322,9 +352,12 @@ async fn send(
     }
     if !stream {
         let value = serde_json::from_slice(&raw).map_err(|_| Failure::Malformed)?;
+        if let Some(obs) = evidence.as_mut() {
+            obs.observe(&p.protocol, &value)?
+        }
         decoder.parse(&p.protocol, value, false)?;
     }
-    let mut a = decoder.finish(p, stream)?;
+    let mut a = decoder.finish(p, stream, evidence.is_some_and(|e| e.verified))?;
     a.duration_ms = started.elapsed().as_millis() as u64;
     a.http_status = res.status().as_u16();
     Ok(a)

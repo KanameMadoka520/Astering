@@ -34,10 +34,7 @@ async fn send(State(api): State<Api>, actor: Actor, path: ChatPath, body: Body<V
     {
         return api.invalid();
     }
-    if !options.mcp_server_ids.is_empty()
-        || options.enable_subagents
-        || options.search_mode == astering_agent_runtime::Search::Required
-    {
+    if !options.mcp_server_ids.is_empty() || options.enable_subagents {
         return api.failure(
             StatusCode::NOT_IMPLEMENTED,
             "connection_capability_not_ready",
@@ -83,6 +80,14 @@ async fn start(api: Api, Extension((owner, actor)): Actor, id: Uuid, command: Co
         Ok(s) => s,
         Err(_) => return api.failure(StatusCode::BAD_REQUEST, "connection_unavailable"),
     };
+    if selection.search.is_none()
+        && matches!(&command,Command::New(input,_) if input.options.search_mode==astering_agent_runtime::Search::Required)
+    {
+        return api.failure(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "search_required_unavailable",
+        );
+    }
     let access = api.access(actor.clone());
 
     let copy = api.clone();

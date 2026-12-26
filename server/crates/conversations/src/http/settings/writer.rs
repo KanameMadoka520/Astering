@@ -405,6 +405,15 @@ pub(super) fn present(api: &Api, reply: Result<(Value, String)>) -> Response {
     }
 }
 
+pub(super) fn search_draft(old: &Value, raw: Value) -> Result<Value> {
+    let mut draft: Connection = serde_json::from_value(raw).map_err(|_| Error::InvalidPage)?;
+    if draft.kind != "chat" || draft.web_search_protocol.is_empty() {
+        return Err(Error::InvalidPage);
+    }
+    draft.validate()?;
+    draft.key(old)?;
+    Ok(serde_json::to_value(draft)?)
+}
 pub(super) fn model_source(
     old: &Value,
     id: String,

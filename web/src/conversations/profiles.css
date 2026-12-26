@@ -216,3 +216,15 @@
 		font-size: 0.78rem;
 	}
 }
+@media (width < 380px) {
+	.ar-scenarios > footer .action {
+		font-size: 0.82rem;
+		padding-inline: 5px;
+	}
+	.ar-scenarios > footer .action.primary :is(svg) {
+		display: none;
+	}
+	.ar-scenarios .ap-module select {
+		font-size: 0.86rem;
+	}
+}

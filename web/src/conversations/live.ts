@@ -72,6 +72,7 @@ export function models(settings: Settings | undefined) {
 			id: item.id!,
 			name: item.name || item.model || item.id!,
 			model: item.model,
+			search: item.web_search_protocol || undefined,
 			shared: 'shared_by' in item ? item.shared_by : undefined,
 			images: (item.resolved?.input_types ?? ('input_types' in item ? item.input_types : []))?.includes(
 				'image',
@@ -111,6 +112,10 @@ export function profiles(settings: Settings | undefined, zh: boolean): Assistant
 		...(settings?.preferences?.profiles ?? []),
 	]
 }
-export function unsupported(opts: AssistantOptions) {
-	return opts.search_mode === 'required' || !!opts.enable_subagents || !!opts.mcp_server_ids?.length
+export function unsupported(opts: AssistantOptions, hasSearch = false) {
+	return (
+		(opts.search_mode === 'required' && !hasSearch) ||
+		!!opts.enable_subagents ||
+		!!opts.mcp_server_ids?.length
+	)
 }

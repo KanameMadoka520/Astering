@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { KeyRound, X } from '@lucide/svelte'
 	import { untrack, onMount } from 'svelte'
+	import SearchProbe from './SearchProbe.svelte'
 	import ModelList from './ModelList.svelte'
 	import type { Connection, ShareControl, SpeechProvider, SpeechOptions } from '@sdk/types.gen'
 	import type { Session } from '../core/session'
@@ -343,11 +344,12 @@
 						</div>
 					</details>
 					<details class="ar-wide">
-						<summary>{zh ? '联网搜索配置' : 'Web search configuration'}</summary>
+						<summary data-search-config>{zh ? '联网搜索配置' : 'Web search configuration'}</summary>
 						<div class="ar-ui-fields">
 							<label>
 								{zh ? '搜索协议' : 'Search protocol'}
 								<select
+									data-search-protocol
 									value={form.web_search_protocol ?? ''}
 									onchange={(e) =>
 										(form.web_search_protocol = e.currentTarget.value as Entry['web_search_protocol'])}
@@ -365,6 +367,13 @@
 									bind:value={form.web_search_base_url}
 								/>
 							</label>
+							{#if form.web_search_protocol}<SearchProbe
+									{session}
+									{zh}
+									{form}
+									preserve={!!preserve}
+									{busy}
+								/>{/if}
 						</div>
 					</details>
 				{/if}

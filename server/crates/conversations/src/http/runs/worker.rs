@@ -186,20 +186,37 @@ impl Worker {
         let selection = self.authorized().await?;
         let api = &self.lease.api;
         let actor = &self.lease.actor;
-        let defs = api
-            .tools
-            .catalog(actor, &self.engine.input)
-            .await
-            .map_err(|e| e.to_string())?;
+        let required = self.engine.needs_search();
+        if required && selection.search.is_none() {
+            return Err("WEB_SEARCH_UNAVAILABLE".into());
+        }
+        // Web search is an isolated built-in. Never forward a search tool
+        // to an injected domain executor, even if its name was registered.
+        if let Step::Tool(call) = &step {
+            if call.function.name == "web_search" {
+                self.search(call, &selection).await?;
+                return Ok(None);
+            }
+            if required {
+                return Err("WEB_SEARCH_UNVERIFIED".into());
+            }
+        }
+        let defs = if required {
+            vec![]
+        } else {
+            api.tools
+                .catalog(actor, &self.engine.input)
+                .await
+                .map_err(|e| e.to_string())?
+        };
         match step {
             Step::Model => {
-                let visible = astering_agent_runtime::visible_tools(
-                    &self.engine.input,
-                    &defs,
-                    &self.engine.available,
-                );
+                let visible = self.engine.definitions(&defs, selection.search.is_some());
                 let slot = self.lease.slot.clone();
                 let mut progress = |part: &str| {
+                    if required {
+                        return;
+                    }
                     if let Some(t) = slot.turn.lock().as_mut()
                         && let Value::String(text) = &mut t["result"]["reply"]
                     {
@@ -224,6 +241,16 @@ impl Worker {
                     }
                 };
                 self.authorized().await?;
+                if required
+                    && (answer.message.tool_calls.is_empty()
+                        || answer
+                            .message
+                            .tool_calls
+                            .iter()
+                            .any(|c| c.function.name != "web_search"))
+                {
+                    return Err("WEB_SEARCH_UNVERIFIED".into());
+                }
                 self.engine.accept(
                     answer,
                     &selection.provider,
@@ -249,6 +276,67 @@ impl Worker {
         }
         Ok(None)
     }
+    async fn search(
+        &mut self,
+        call: &Call,
+        selection: &Selection,
+    ) -> std::result::Result<(), String> {
+        let started = Instant::now();
+        let required = self.engine.needs_search();
+        let Some(provider) = selection.search.as_ref() else {
+            self.engine.resolve(None, Err(ToolError::Denied), 0);
+            return Ok(());
+        };
+        let query = match self.engine.public_query(call) {
+            Ok(q) => q,
+            Err(e) => {
+                self.engine.resolve(None, Err(e), 0);
+                return Ok(());
+            }
+        };
+        let request = self.lease.api.gateway.search(provider, &query);
+        tokio::pin!(request);
+        let result = loop {
+            tokio::select! {
+                result=&mut request=>break result,
+                _=tokio::time::sleep(Duration::from_secs(2))=>self.search_authorized(provider).await?,
+            }
+        };
+        self.search_authorized(provider).await?;
+        match result {
+            Ok(data) => {
+                let verified = data.verified;
+                self.engine.resolve_search(data);
+                if required && !verified {
+                    return Err("WEB_SEARCH_UNVERIFIED".into());
+                }
+            }
+            Err(e) => {
+                self.engine
+                    .resolve(None, Err(ToolError::Unavailable), elapsed(started));
+                if required {
+                    return Err(e.to_string());
+                }
+            }
+        }
+        Ok(())
+    }
+    async fn search_authorized(
+        &self,
+        before: &astering_agent_runtime::SearchProvider,
+    ) -> std::result::Result<(), String> {
+        let now = self.authorized().await?;
+        if now.search.as_ref().is_some_and(|p| {
+            p.endpoint() == before.endpoint()
+                && p.model() == before.model()
+                && p.protocol() == before.protocol()
+        }) {
+            Ok(())
+        } else {
+            Err("WEB_SEARCH_UNAVAILABLE".into())
+        }
+    }
+
     async fn plan(
         &mut self,
         call: &Call,
