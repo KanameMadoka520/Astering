@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onNextPeriod } from '../tasks/periods'
 	import { onMount, tick } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import {
@@ -131,6 +132,7 @@
 		const timer = setInterval(() => (now = Date.now()), 60000)
 		return () => clearInterval(timer)
 	})
+	$effect(() => onNextPeriod([items], () => void request.refetch()))
 </script>
 
 <section class="calendar-screen" aria-label={zh ? '近期' : 'Upcoming'}>

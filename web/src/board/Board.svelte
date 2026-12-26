@@ -164,6 +164,19 @@
 		board.jump = { lane: lane.id }
 		if (focus) rail?.querySelector<HTMLElement>('[data-station="' + lane.id + '"]')?.focus()
 	}
+	let linkedBucket: number | undefined
+	$effect(() => {
+		const id = props.anchorBucket
+		if (!id) {
+			linkedBucket = undefined
+			return
+		}
+		if (!Number.isSafeInteger(id) || id < 1 || linkedBucket === id) return
+		const index = board.lanes.findIndex((lane) => lane.id === id)
+		if (index < 0) return
+		linkedBucket = id
+		untrack(() => go(index))
+	})
 	function stationKey(event: KeyboardEvent, index: number) {
 		const targets: Record<string, number> = {
 			ArrowRight: index + 1,

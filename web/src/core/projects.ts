@@ -1,3 +1,4 @@
+import { completed } from '../board/cards'
 import type { Relation } from '../board/types'
 import * as api from '@sdk/sdk.gen'
 import type {
@@ -133,6 +134,28 @@ export function boardSource(session: Session, project: Project, view: ProjectVie
 	}
 	const actions = {
 		session,
+		async oncheckin(task: Task) {
+			const routine = task.routine
+			if (!task.id || !routine?.date || !routine.enabled || routine.paused) throw new Failure(409)
+			try {
+				const { data } = await api.taskRoutineCheckIn({
+					client,
+					path: { task: task.id },
+					body: {
+						date: routine.date,
+						revision: routine.revision,
+						completed: !completed(task),
+					},
+				})
+				await changed(data)
+			} finally {
+				if (!session.signal.aborted) {
+					void invalidate(['routine', task.id])
+					void invalidate(['routine-history', task.id])
+					void invalidate(['task', task.id])
+				}
+			}
+		},
 		async findrelated(term: string, signal: AbortSignal) {
 			const ticket = /^([A-Za-z0-9_]+)-(\d+)$/.exec(term)
 			try {

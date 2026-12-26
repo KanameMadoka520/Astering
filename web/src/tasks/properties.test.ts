@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { sameProgress } from './periods'
 import { changes, initialize, switchDay, reminder } from './properties'
 import { zoned, EMPTY } from '../views/schedule'
 const z = zoned('America/New_York')
@@ -43,6 +44,22 @@ describe('task scheduling edits', () => {
 		})
 		f.reminders.push(reminder(z))
 		expect(changes(f, {}, z)).toBe('duplicate')
+	})
+	it('accepts reminders before reset and rejects those after', () => {
+		const f = initialize({}, z)
+		const entry = reminder(z, { relative_to: 'routine_period_end', relative_period: -3600 })
+		f.reminders.push(entry)
+		expect(changes(f, {}, z)).toEqual({
+			reminders: [{ relative_to: 'routine_period_end', relative_period: -3600 }],
+		})
+		entry.sign = 1
+		expect(changes(f, {}, z)).toBe('reminder')
+	})
+	it('does not rebase a typed total over another period, revision or concurrent change', () => {
+		const old = { date: '2026-01-01', revision: 4, current_amount: 2 }
+		expect(sameProgress(old, { ...old })).toBe(true)
+		for (const edit of [{ date: '2026-01-08' }, { revision: 5 }, { current_amount: 3 }])
+			expect(sameProgress(old, { ...old, ...edit })).toBe(false)
 	})
 	it('unsets civil dates and reminders explicitly', () => {
 		const t = {

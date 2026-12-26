@@ -14,6 +14,8 @@
 	} from '@lucide/svelte'
 	import { tick } from 'svelte'
 	import { completed, dueTime, safeColor } from './cards'
+	import Routine from '../tasks/Routine.svelte'
+	import Assignees from '../tasks/Assignees.svelte'
 	import TaskLabels from '../labels/TaskLabels.svelte'
 	import Files from '../tasks/Files.svelte'
 	import Discussion from '../tasks/Discussion.svelte'
@@ -182,7 +184,7 @@
 					<dd>{task.priority}</dd>{/if}
 				{#if task.percent_done}<dt>{t('progress')}</dt>
 					<dd>{Math.round(task.percent_done * 100)}%</dd>{/if}
-				{#if task.assignees?.length}
+				{#if !board.props.session && task.assignees?.length}
 					<dt>{t('assignees')}</dt>
 					<dd>{task.assignees.map((person) => person.name || person.username).join(' · ')}</dd>
 				{/if}
@@ -192,6 +194,13 @@
 				{/if}
 			</dl>
 			{#if board.props.session}
+				<Routine session={board.props.session} {board} task={current} writable={!!writable} />
+				<Assignees
+					session={board.props.session}
+					task={current}
+					lang={board.props.lang}
+					writable={!!writable}
+				/>
 				<TaskLabels
 					session={board.props.session}
 					lang={board.props.lang}

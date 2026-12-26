@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onNextPeriod } from '../tasks/periods'
 	import { onMount, untrack, tick } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import {
@@ -301,6 +302,7 @@
 			board.dispose()
 		}
 	})
+	$effect(() => onNextPeriod([tasks], () => void itemQuery.refetch()))
 </script>
 
 {#snippet sortControls()}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onNextPeriod } from '../tasks/periods'
 	import { untrack } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import type { Project, ProjectView, Lang } from '../board/types'
@@ -27,6 +28,12 @@
 	const board = createQuery(() => source.getBoard)
 	const detail = createQuery(() => taskQuery(session, nav.current.task))
 	let zh = $derived(lang === 'zh-CN')
+	$effect(() =>
+		onNextPeriod(
+			(board.data ?? []).map((b) => b.tasks),
+			() => void board.refetch(),
+		),
+	)
 </script>
 
 {#if board.isError}
@@ -49,6 +56,7 @@
 		timezone={session.user.settings?.timezone}
 		buckets={board.data}
 		selection={detail.isError ? null : nav.current.task}
+		anchorBucket={Number(nav.url.searchParams.get('bucket')) || undefined}
 		detail={detail.data}
 		onselect={nav.select}
 		guard={nav.guard}

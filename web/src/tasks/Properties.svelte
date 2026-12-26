@@ -208,12 +208,20 @@
 			{#each form.reminders as r, i (r)}
 				<div class="remind">
 					<div class="summary">
-						<select aria-label={(zh ? '提醒依据 ' : 'Reminder type ') + (i + 1)} bind:value={r.anchor}>
+						<select
+							aria-label={(zh ? '提醒依据 ' : 'Reminder type ') + (i + 1)}
+							bind:value={r.anchor}
+							onchange={(e) => {
+								if (e.currentTarget.value === 'routine_period_end') r.sign = -1
+							}}
+						>
 							<option value="">{zh ? '固定时间' : 'Fixed time'}</option>
 							{#each dateKeys as k}<option value={k} disabled={form.allDay && k !== 'due_date'}>
 									{fields[k][n]}
 								</option>{/each}
-							{#if r.anchor === 'routine_period_end'}<option value={r.anchor}>
+							{#if task.routine?.revision || r.anchor === 'routine_period_end'}<option
+									value="routine_period_end"
+								>
 									{zh ? '打卡周期结束' : 'End of check-in period'}
 								</option>{/if}
 						</select>
@@ -228,7 +236,10 @@
 					{#if r.anchor}
 						<div class="triple">
 							<select aria-label={zh ? '提醒方向' : 'Direction'} bind:value={r.sign}>
-								<option value={-1}>{zh ? '提前' : 'Before'}</option><option value={1}>
+								<option value={-1}>{zh ? '提前' : 'Before'}</option><option
+									value={1}
+									disabled={r.anchor === 'routine_period_end'}
+								>
 									{zh ? '延后' : 'After'}
 								</option>
 							</select>

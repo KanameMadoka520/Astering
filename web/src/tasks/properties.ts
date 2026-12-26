@@ -105,10 +105,14 @@ export function changes(f: Form, task: Task, clock: Clock): Issue | Partial<Task
 					!Number.isSafeInteger(period) ||
 					period < 0 ||
 					period > maxDelay ||
-					!['start_date', 'end_date', 'due_date'].includes(r.anchor)
+					!['start_date', 'end_date', 'due_date', 'routine_period_end'].includes(r.anchor) ||
+					(r.anchor === 'routine_period_end' && r.sign > 0 && period > 0)
 				)
 					return 'reminder'
-				if (!f.dates[r.anchor as keyof Form['dates']] || (f.allDay && r.anchor !== 'due_date'))
+				if (
+					r.anchor !== 'routine_period_end' &&
+					(!f.dates[r.anchor as keyof Form['dates']] || (f.allDay && r.anchor !== 'due_date'))
+				)
 					return 'missing'
 				const key = r.anchor + '/' + r.sign * period
 				if (seen.has(key)) return 'duplicate'

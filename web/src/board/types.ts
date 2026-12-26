@@ -22,6 +22,7 @@ export interface BoardProps {
 	view: ProjectView
 	buckets: Bucket[]
 	selection: number | null
+	anchorBucket?: number
 	onselect: (id: number | null, replace?: boolean) => void
 	oncreate: (bucketId: number, title: string) => Promise<Task>
 	onupdate: (task: Task, patch: Partial<Task>) => Promise<Task>
