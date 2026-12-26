@@ -60,9 +60,36 @@ export function evidence(run: RunResult) {
 	}
 	return { questions, images }
 }
+const compassWrites = new Set([
+	'create_compass_space',
+	'update_compass_space',
+	'create_compass_entry',
+	'update_compass_entry',
+	'restore_compass_revision',
+])
+const sharingWrites = new Set(['share_project', 'update_project_share', 'remove_project_share'])
+const projectWrites = new Set([
+	'create_project',
+	'update_project',
+	'set_project_completed',
+	'update_project_announcement',
+])
+const noteWrites = new Set(['create_note', 'update_note', 'delete_note'])
 const boardWrites = new Set([
 	'create_task',
 	'update_task',
+	'bulk_update_tasks',
+	'delete_task',
+	'assign_task',
+	'unassign_task',
+	'relate_tasks',
+	'unrelate_tasks',
+	'add_task_label',
+	'remove_task_label',
+	'add_comment',
+	'configure_task_routine',
+	'check_in_task_routine',
+	'set_task_routine_progress',
 	'create_bucket',
 	'update_bucket',
 	'delete_bucket',
@@ -78,34 +105,59 @@ export function affectedResources(run: RunResult) {
 	const { images } = evidence(run)
 	const projects = new Set(images.map((i) => i.project)),
 		tasks = new Set(images.map((i) => i.task))
-	let linked = false,
+	let shared = false,
+		labels = false,
+		compass = false,
+		notes = false,
+		linked = false,
 		metadata = false
 	for (const op of run.operations ?? []) {
 		if (op.external || !op.tool || op.status !== 'succeeded' || !op.verified) continue
 		if (backgrounds.has(op.tool)) linked = true
-		if (!boardWrites.has(op.tool) || op.project_ids?.length !== 1 || !positive(op.project_ids[0])) continue
-		projects.add(op.project_ids[0])
+		if (noteWrites.has(op.tool)) notes = true
+		if (projectWrites.has(op.tool)) {
+			metadata = true
+			for (const project of op.project_ids ?? []) if (positive(project)) projects.add(project)
+		}
+		if (sharingWrites.has(op.tool) && op.project_ids?.length && op.project_ids.every(positive)) {
+			shared = true
+			for (const project of op.project_ids) projects.add(project)
+		}
+		if (op.tool === 'create_label' || op.tool.endsWith('_task_label')) labels = true
+		if (compassWrites.has(op.tool)) compass = true
+		if (!boardWrites.has(op.tool) || !op.project_ids?.length || !op.project_ids.every(positive)) continue
+		for (const project of op.project_ids) projects.add(project)
 		if (op.tool === 'set_view_buckets' || op.tool === 'delete_bucket') metadata = true
 		try {
 			const fields = JSON.parse(op.arguments ?? '')
 			for (const id of [
 				fields.id,
 				fields.task_id,
+				fields.other_task_id,
 				...(Array.isArray(fields.task_ids) ? fields.task_ids : []),
+				...(op.tool === 'bulk_update_tasks' && Array.isArray(fields.updates)
+					? fields.updates.map((item: { id?: unknown }) => item?.id)
+					: []),
 			])
 				if (positive(id)) tasks.add(id)
 		} catch {
 			/* Refresh project-level data when older records contain no arguments. */
 		}
 	}
-	if (!images.length && !linked && !projects.size) return
+	if (!images.length && !linked && !projects.size && !metadata && !notes && !compass && !labels) return
 	return ({ queryKey: [key, id] }: { queryKey: readonly unknown[] }) =>
 		((linked || metadata) && key === 'projects') ||
 		((linked || images.length > 0) && key === 'drive') ||
 		key === 'storage' ||
+		((metadata || projects.size > 0) && key === 'history') ||
+		(metadata && key === 'announcement' && projects.has(Number(id))) ||
+		(shared && key === 'sharing') ||
+		(labels && key === 'labels') ||
+		(notes && key === 'notes') ||
+		(compass && key === 'compass' && id !== 'teams') ||
 		(projects.size > 0 && (key === 'upcoming' || key === 'calendar-tasks')) ||
 		(regional.has(String(key)) && projects.has(Number(id))) ||
-		((key === 'task' || key === 'attachments') && tasks.has(Number(id)))
+		((key === 'task' || key === 'attachments' || key === 'comments') && tasks.has(Number(id)))
 }
 export async function syncActions(session: Session, run: RunResult) {
 	const predicate = affectedResources(run)
@@ -178,6 +230,106 @@ export function imageProposal(op: import('@sdk/types.gen').Operation) {
 			host: typeof after.host === 'string' ? after.host : '',
 			reused: after.reused === true,
 		}
+	} catch {
+		return
+	}
+}
+
+// Approval summaries use the verified server plan only. Incomplete historical
+// data falls back to the full argument inspector. Never render task HTML.
+export function grantPlan(op: import('@sdk/types.gen').Operation) {
+	if (op.external || !op.tool || !sharingWrites.has(op.tool) || !op.project_ids?.length) return
+	try {
+		const before = JSON.parse(op.before ?? ''),
+			after = JSON.parse(op.after ?? ''),
+			args = JSON.parse(op.arguments ?? '')
+		const levels = ['none', 'read', 'write', 'admin']
+		if (
+			!positive(before.project_id) ||
+			!positive(before.user_id) ||
+			before.user_id !== args.user_id ||
+			before.username !== args.username ||
+			before.project_id !== args.project_id ||
+			!op.project_ids.includes(before.project_id) ||
+			before.descendant_count !== op.project_ids.length - 1 ||
+			typeof before.username !== 'string' ||
+			!levels.includes(before.permission) ||
+			!levels.includes(before.effective_permission) ||
+			!levels.includes(after.permission) ||
+			after.permission !== (op.tool === 'remove_project_share' ? 'none' : (args.permission ?? 'read'))
+		)
+			return
+		return {
+			project: String(before.project_title ?? ''),
+			projectId: Number(before.project_id),
+			count: Number(before.descendant_count),
+			user: String(before.username),
+			name: String(before.name ?? ''),
+			userId: Number(before.user_id),
+			prior: String(before.permission),
+			effective: String(before.effective_permission),
+			desired: String(after.permission),
+			notify: after.may_notify === true,
+		}
+	} catch {
+		return
+	}
+}
+type Patch = {
+	id: number
+	title: string
+	project: string
+	target?: string
+	changes: { field: string; before: string; after: string }[]
+}
+function excerpt(value: unknown) {
+	if (value == null) return '—'
+	const text = typeof value === 'string' ? value : JSON.stringify(value)
+	return text.length > 140 ? text.slice(0, 137) + '…' : text
+}
+export function taskPlan(op: import('@sdk/types.gen').Operation) {
+	if (
+		op.external ||
+		!op.tool ||
+		!['update_task', 'bulk_update_tasks', 'delete_task'].includes(op.tool) ||
+		!op.project_ids?.length
+	)
+		return
+	try {
+		const before = JSON.parse(op.before ?? ''),
+			args = JSON.parse(op.arguments ?? '')
+		if (!Array.isArray(before) || !before.length || before.length > 25) return
+		const { id, ...fields } = args
+		const updates = op.tool === 'bulk_update_tasks' ? args.updates : [{ id, changes: fields }]
+		if (!Array.isArray(updates) || updates.length !== before.length) return
+		const rows: Patch[] = []
+		for (const entry of updates) {
+			const prior = before.find((t) => t.id === entry.id)
+			if (
+				!prior ||
+				!positive(entry.id) ||
+				typeof prior.title !== 'string' ||
+				!op.project_ids.includes(prior.project_id) ||
+				rows.some((r) => r.id === entry.id)
+			)
+				return
+			const to = entry.changes.project_id
+			if (
+				to != null &&
+				(!positive(to) || !op.project_ids.includes(to) || typeof prior.destination_title !== 'string')
+			)
+				return
+			rows.push({
+				id: entry.id,
+				title: prior.title,
+				project: String(prior.project_title ?? '#' + prior.project_id),
+				target: to && to !== prior.project_id ? String(prior.destination_title) : undefined,
+				changes: Object.keys(entry.changes)
+					.filter((k) => k !== 'project_id')
+					.map((field) => ({ field, before: excerpt(prior[field]), after: excerpt(entry.changes[field]) })),
+			})
+		}
+		return { rows, remove: op.tool === 'delete_task', move: rows.some((r) => r.target) }
 	} catch {
 		return
 	}

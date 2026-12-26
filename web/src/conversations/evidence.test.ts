@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest'
-import { evidence, imageProposal, affectedResources, deletionPlan } from './evidence'
+import { evidence, imageProposal, affectedResources, deletionPlan, taskPlan, grantPlan } from './evidence'
 const record = {
 	tool: 'insert_chat_image',
 	arguments: '{"id":7}',
@@ -88,4 +88,64 @@ it('previews the confirmed destination and refreshes only the affected board', (
 	expect(affected({ queryKey: ['board', 8] })).toBe(false)
 	expect(affected({ queryKey: ['projects'] })).toBe(true)
 	expect(affectedResources({ operations: [{ ...operation, external: {} }] })).toBeUndefined()
+})
+it('separates notes, space, and unrelated query families for verified edits', () => {
+	const verified = { status: 'succeeded' as const, verified: true }
+	const notes = affectedResources({ operations: [{ ...verified, tool: 'update_note' }] })!
+	const space = affectedResources({ operations: [{ ...verified, tool: 'restore_compass_revision' }] })!
+	expect(notes({ queryKey: ['notes', 'record', 3] })).toBe(true)
+	expect(notes({ queryKey: ['compass', 'entry', 3] })).toBe(false)
+	expect(space({ queryKey: ['compass', 'entry', 3] })).toBe(true)
+	expect(space({ queryKey: ['compass', 'teams'] })).toBe(false)
+	expect(space({ queryKey: ['board', 3] })).toBe(false)
+	expect(
+		affectedResources({ operations: [{ ...verified, tool: 'delete_note', verified: false }] }),
+	).toBeUndefined()
+})
+it('limits project sharing previews to consistent, direct account grants', () => {
+	const op = {
+		tool: 'share_project',
+		project_ids: [3, 4],
+		before: JSON.stringify({
+			project_id: 3,
+			project_title: '研究',
+			username: 'alice',
+			user_id: 5,
+			permission: 'none',
+			effective_permission: 'read',
+			descendant_count: 1,
+		}),
+		arguments: JSON.stringify({ project_id: 3, user_id: 5, username: 'alice' }),
+		after: '{"permission":"read"}',
+	}
+	expect(grantPlan(op)?.user).toBe('alice')
+	expect(grantPlan({ ...op, external: {} })).toBeUndefined()
+	expect(grantPlan({ ...op, project_ids: [3] })).toBeUndefined()
+	expect(grantPlan({ ...op, after: '{"permission":"admin"}' })).toBeUndefined()
+})
+it('previews local bulk moves by actual ID and clears all affected task and board queries', () => {
+	const op = {
+		...receipt,
+		tool: 'bulk_update_tasks',
+		project_ids: [3, 4],
+		before: JSON.stringify([
+			{ id: 7, project_id: 3, title: '早班', destination_title: '实验' },
+			{ id: 8, project_id: 3, title: '晚班' },
+		]),
+		arguments: JSON.stringify({
+			updates: [
+				{ id: 8, changes: { title: '休息' } },
+				{ id: 7, changes: { project_id: 4 } },
+			],
+		}),
+	}
+	expect(taskPlan(op)?.rows[0].changes[0].before).toBe('晚班')
+	expect(taskPlan(op)?.move).toBe(true)
+	expect(taskPlan({ ...op, project_ids: [3] })).toBeUndefined()
+	expect(taskPlan({ ...op, external: {} })).toBeUndefined()
+	const changed = affectedResources({ operations: [op] })
+	expect(changed?.({ queryKey: ['task', 7] })).toBe(true)
+	expect(changed?.({ queryKey: ['task', 8] })).toBe(true)
+	expect(changed?.({ queryKey: ['board', 4] })).toBe(true)
+	expect(changed?.({ queryKey: ['board', 5] })).toBe(false)
 })

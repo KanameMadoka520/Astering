@@ -4,6 +4,7 @@
 	import Clarify from './Clarify.svelte'
 	import { deletionPlan } from './evidence'
 	import ImageReview from './ImageReview.svelte'
+	import ChangeReview from './ChangeReview.svelte'
 	import VersionReview from './VersionReview.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import {
@@ -643,6 +644,7 @@
 						: 'This also clears its default or Done status.'}{/if}
 			</p>
 		{/if}
+		<ChangeReview {operation} {zh} dirty={edited !== operation.arguments} />
 		<ImageReview {operation} {zh} dirty={edited !== operation.arguments} />
 		<strong>{zh ? '修改前' : 'Before'}</strong>
 		<pre>{pretty(operation.before)}</pre>
