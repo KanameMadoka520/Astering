@@ -84,7 +84,7 @@ impl Directory {
                     identity.begin_authorized(p).await
                 }else{identity.automation_account(uid).await}.map_err(|_|Error::Forbidden)?;
                 if write{
-                    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('astering:bark:'||$1::bigint::text,0))")
+                    sqlx::query("SELECT pg_advisory_xact_lock(0,hashtext('astering:bark:'||$1::bigint::text))")
                         .bind(uid).execute(&mut *tx).await.map_err(|_|Error::Busy)?;
                 }
                 Ok::<_,Error>(tx)

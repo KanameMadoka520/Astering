@@ -49,7 +49,7 @@ pub(crate) async fn inspect(
             note: Note,
             total: i32,
         }
-        let row=sqlx::query_as::<_,Hit>(&format!("SELECT {META},substring(content from $3 for $4) content,char_length(content) total FROM aster_notes WHERE id=$1 AND owner_id=$2"))
+        let row=sqlx::query_as::<_,Hit>(&format!("SELECT {META},substring(content from $3 for $4) AS content,char_length(content) total FROM aster_notes WHERE id=$1 AND owner_id=$2"))
              .bind(id).bind(actor.id()).bind(offset as i32+1).bind(limit as i32).fetch_optional(&app.0.pool).await?.ok_or(ABSENT)?;
         let expected = args["expected_revision"].as_i64();
         if (offset > 0 || expected.is_some()) && expected != Some(row.note.revision) {

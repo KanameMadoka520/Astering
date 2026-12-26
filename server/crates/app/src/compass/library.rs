@@ -78,7 +78,7 @@ pub(super) async fn list_payload(
         .fetch_one(&mut *tx)
         .await?;
     let rows = sqlx::query_as::<_, entries::Entry>(&format!(
-        "SELECT {},''::text content
+        "SELECT {},''::text AS content
         {FILTER} ORDER BY {pins}{order} LIMIT $8 OFFSET $9",
         entries::META
     ))

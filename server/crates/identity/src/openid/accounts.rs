@@ -50,7 +50,7 @@ impl Provider {
     }
     async fn resolve(&self, api: &Api, db: &mut PgConnection, person: &Person) -> Outcome<Account> {
         let issuer = &self.settings.authurl;
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 34718))")
+        sqlx::query("SELECT pg_advisory_xact_lock(34718,hashtext($1))")
             .bind(format!("{issuer}\n{}", person.sub))
             .execute(&mut *db)
             .await?;

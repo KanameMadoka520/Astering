@@ -43,7 +43,7 @@ impl Profile<'_> {
 }
 
 pub(super) async fn lock(db: &mut PgConnection, issuer: &str) -> Result<(), AuthError> {
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 34719))")
+    sqlx::query("SELECT pg_advisory_xact_lock(34719,hashtext($1))")
         .bind(issuer)
         .execute(db)
         .await?;

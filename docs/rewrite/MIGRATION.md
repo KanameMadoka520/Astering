@@ -20,3 +20,12 @@ tools/rewrite/lab run python3 -B tools/rewrite/restore.py
 ## 发布前未通过项
 
 生产体量和并发、加密配置、外部存储、全域关联、所有定时作业和队列、完整身份和分享、移动端、原生产反向代理、增量写入及恢复规范均需专门演练。正式操作前必须对用户数据、实际密钥、数据库模式、约束、序列、磁盘、引用和旧客户端逐一核对，在不联网的受控副本复跑。正式备份应保存在独立的访问受控位置，本测试临时材料自动删除。
+
+## PostgreSQL 版本对照
+
+2026-12-27 在内部 Docker 网络用 `tools/rewrite/lab run python3 -B tools/rewrite/postgres_versions.py` 测试 9.5.25、15.20、18.7。三种版本均使用临时内存盘独立建库，服务无公开端口。测试用的旧镜像仅在封闭环境运行，不应作为新部署建议。
+
+- 旧语法的处理参照 PostgreSQL 9.5 的[系统管理函数](https://www.postgresql.org/docs/9.5/functions-admin.html)、[触发器](https://www.postgresql.org/docs/9.5/sql-createtrigger.html)和[序列字段](https://www.postgresql.org/docs/9.5/datatype-numeric.html)。9.5 实例直接查询系统目录验证了参数类型。9.5 至 10 需要由数据库维护者预先在专用的 `astering_crypto` 命名空间提供 `pgcrypto`，并使迁移和运行角色具备使用该 schema 和执行 digest 的权限。应用不会自动安装或删除扩展。隔离测试在空库中使用 `CREATE SCHEMA astering_crypto; CREATE EXTENSION pgcrypto WITH SCHEMA astering_crypto;`。已有其他安装位置时先核对依赖，不能直接移动或删除扩展。9.5 的缺少依赖测试检查事务退出后基线表仍未生成。
+- 对较老实例以触发器维护提醒分钟列。兼容分支从只读的迁移源导出适用 SQL，摘要覆盖该版本实际执行的上、下行文本。回退时根据账本中已有摘要选择撤销语句，即使运行的数据库版本变化也不改写现有记录。应用事务锁选用两整数的固定命名空间，同名资源始终经过同一个入口。不要混合启用旧候选和新候选写进程。
+- `pg-9.5-gate17.log` 发现笔记的别名解析差异，已在笔记和星图补齐显式 AS。`pg-{9.5,15,18}-gate18.log` 三组完成初次建库、重复升级、撤销、旧版首次写入、新版读写和回退旧版再读。包括项目、任务、附件、网盘、笔记分段、局外人拒绝。候选库单测 116 通过，19 项需独立环境，静态检查通过。
+- 上述测试覆盖核心路径。并未在每个版本执行全部 API、通知消费者和极端数据量测试。9.6、10、11 及每个中间版本仍需按实际版本测试，不能把 9.5 的结果外推到其他所有版本。

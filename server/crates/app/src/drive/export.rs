@@ -94,7 +94,7 @@ async fn request(
     tx.commit().await?;
     let (mut snapshot, scope) = app.snapshot(&actor).await?;
     if !sqlx::query_scalar::<_, bool>(
-        "SELECT pg_try_advisory_xact_lock(hashtextextended('export:'||$1::text,0))",
+        "SELECT pg_try_advisory_xact_lock(0,hashtext('export:'||$1::text))",
     )
     .bind(uid.to_string())
     .fetch_one(&mut *snapshot)

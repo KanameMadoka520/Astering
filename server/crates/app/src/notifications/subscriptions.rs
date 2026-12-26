@@ -152,7 +152,7 @@ async fn write(
     // Serialise parent/child decisions for this account without preventing
     // unrelated accounts from subscribing, reading or writing.
     sqlx::query(
-        "SELECT pg_advisory_xact_lock(hashtextextended('astering.subscription:'||$1::bigint,0))",
+        "SELECT pg_advisory_xact_lock(0,hashtext('astering.subscription:'||$1::bigint))",
     )
     .bind(uid)
     .execute(&mut *tx)

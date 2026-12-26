@@ -151,7 +151,7 @@ pub(crate) async fn list(
             .bind(search)
             .fetch_one(&mut *tx)
             .await?;
-    let rows=sqlx::query_as::<_,Note>(&format!("SELECT {META},''::text content
+    let rows=sqlx::query_as::<_,Note>(&format!("SELECT {META},''::text AS content
         FROM aster_notes n WHERE {OWNED} ORDER BY pinned DESC,updated DESC,id DESC LIMIT $4 OFFSET $5"))
         .bind(actor.id()).bind(pinned).bind(search).bind(page.size).bind(page.offset).fetch_all(&mut *tx).await?;
     tx.commit().await?;
@@ -300,7 +300,7 @@ pub(super) async fn summaries(app: &Application, actor: &Actor, args: &Value) ->
         rows.first().map_or(0, |r| r.total)
     };
     let ids = rows.iter().map(|r| r.id).collect::<Vec<_>>();
-    let details=sqlx::query_as::<_,Note>(&format!("SELECT {META},''::text content FROM aster_notes WHERE owner_id=$1 AND id=ANY($2) ORDER BY array_position($2,id)")).bind(actor.id()).bind(&ids).fetch_all(&mut *tx).await?;
+    let details=sqlx::query_as::<_,Note>(&format!("SELECT {META},''::text AS content FROM aster_notes WHERE owner_id=$1 AND id=ANY($2) ORDER BY array_position($2,id)")).bind(actor.id()).bind(&ids).fetch_all(&mut *tx).await?;
     tx.commit().await?;
     if details.len() != rows.len() {
         return Err(CONFLICT);

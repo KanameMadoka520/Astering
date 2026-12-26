@@ -7,7 +7,7 @@ impl Person {
     async fn resolve(&self, api: &Api, db: &mut PgConnection) -> Outcome<token::User> {
         // Serialize the optional one-way migration from a .81 username subject
         // to an immutable directory ID. Never adopt a local or OpenID account.
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 34718))")
+        sqlx::query("SELECT pg_advisory_xact_lock(34718,hashtext($1))")
             .bind(format!("ldap\n{}", self.subject))
             .execute(&mut *db)
             .await?;

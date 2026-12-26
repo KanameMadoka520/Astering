@@ -183,7 +183,7 @@ pub(crate) async fn create_in(
     let row = sqlx::query_as::<_, Note>(&format!(
         "INSERT INTO aster_notes(owner_id,title,content,pinned,revision,
         content_bytes,title_bytes,transcript_bytes,segment_count,excerpt,created,updated)
-        VALUES($1,$2,$3,$4,1,$5,$6,0,0,$7,$8,$8) RETURNING {META},''::text content"
+        VALUES($1,$2,$3,$4,1,$5,$6,0,0,$7,$8,$8) RETURNING {META},''::text AS content"
     ))
     .bind(owner)
     .bind(&edit.title)
@@ -236,7 +236,7 @@ pub(crate) async fn write_article(
         row = sqlx::query_as::<_, Note>(&format!(
             "UPDATE aster_notes SET title=$3,content=$4,pinned=$5,
                 title_bytes=$6,content_bytes=$7,excerpt=$8,revision=revision+1,updated=$9
-                WHERE id=$1 AND owner_id=$2 AND revision=$10 RETURNING {META},''::text content"
+                WHERE id=$1 AND owner_id=$2 AND revision=$10 RETURNING {META},''::text AS content"
         ))
         .bind(id)
         .bind(owner)

@@ -116,7 +116,7 @@ impl Entry {
 }
 
 async fn load(db: &mut PgConnection, sid: i64, id: i64) -> Result<Entry> {
-    sqlx::query_as(&format!("SELECT {META},COALESCE(content,'') content FROM compass_entries WHERE id=$1 AND space_id=$2"))
+    sqlx::query_as(&format!("SELECT {META},COALESCE(content,'') AS content FROM compass_entries WHERE id=$1 AND space_id=$2"))
         .bind(id).bind(sid).fetch_optional(db).await?.ok_or(ABSENT)
 }
 

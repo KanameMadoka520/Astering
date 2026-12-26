@@ -310,7 +310,7 @@ pub(super) fn validate_email(address: &str) -> Result<(), AuthError> {
 
 pub(super) async fn reserve_email(db: &mut PgConnection, email: &str) -> Result<(), AuthError> {
     // .81 has no unique constraint on email (external identities may share it).
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 34715))")
+    sqlx::query("SELECT pg_advisory_xact_lock(34715,hashtext($1))")
         .bind(email)
         .execute(&mut *db)
         .await?;

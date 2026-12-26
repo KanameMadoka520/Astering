@@ -98,7 +98,7 @@ async fn begin(app: &Application, actor: &AccountActor) -> Result<Tx> {
     // .81 has no partial unique index. Serialize even when a user has no
     // running row yet; the second start observes the committed first one.
     sqlx::query(
-        "SELECT pg_advisory_xact_lock(hashtextextended('astering-time:'||$1::bigint::text,0))",
+        "SELECT pg_advisory_xact_lock(0,hashtext('astering-time:'||$1::bigint::text))",
     )
     .bind(actor.id())
     .execute(&mut *tx)

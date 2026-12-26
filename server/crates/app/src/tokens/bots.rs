@@ -174,7 +174,7 @@ fn collision(err: sqlx::Error) -> Problem {
 async fn available(db: &mut PgConnection, username: &str) -> Result<()> {
     // Match account registration's advisory namespace. A bot cannot mask a
     // real account's email login even when both requests arrive together.
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,34715))")
+    sqlx::query("SELECT pg_advisory_xact_lock(34715,hashtext($1))")
         .bind(username)
         .execute(&mut *db)
         .await?;

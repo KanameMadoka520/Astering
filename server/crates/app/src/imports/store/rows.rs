@@ -73,7 +73,7 @@ pub(super) async fn create(
                 .push_bind(&t.hex_color)
                 .push_bind(t.percent_done)
                 .push_bind(first + i as i64)
-                .push("gen_random_uuid()::text")
+                .push_bind(uuid::Uuid::new_v4().to_string())
                 .push_bind(created.naive_utc())
                 .push("now()")
                 .push_bind(user);

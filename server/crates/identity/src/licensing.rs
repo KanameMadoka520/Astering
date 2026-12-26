@@ -199,7 +199,7 @@ impl Service {
 
 async fn instance(pool: &PgPool) -> Result<String, &'static str> {
     let mut tx = pool.begin().await.map_err(|_| INVALID)?;
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('astering-license-instance',0))")
+    sqlx::query("SELECT pg_advisory_xact_lock(0,hashtext('astering-license-instance'))")
         .execute(&mut *tx)
         .await
         .map_err(|_| INVALID)?;

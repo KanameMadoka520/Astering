@@ -1,6 +1,8 @@
 //! Explicit and transactional PostgreSQL schema management. The normal HTTP
 //! entrypoint never runs DDL. Only an empty public schema can be initialized.
+mod compat;
 use crate::Config;
+use compat::Dialect;
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection};
 use std::collections::BTreeSet;
@@ -45,11 +47,11 @@ const PENDING: &str =
     "Rollback refused: preserve pending jobs and delivery receipts before removing their tables";
 const LOCK: &str = "Another migration is active. No changes applied";
 
-fn hash(change: &Change) -> String {
+fn hash(up: &str, down: &str) -> String {
     let mut digest = Sha256::new();
-    digest.update(change.up.as_bytes());
+    digest.update(up.as_bytes());
     digest.update([0]);
-    digest.update(change.down.as_bytes());
+    digest.update(down.as_bytes());
     format!("{:x}", digest.finalize())
 }
 async fn execute(db: &mut PgConnection, s: &str) -> Check<()> {
@@ -115,8 +117,8 @@ async fn revision(db: &mut PgConnection) -> Check<usize> {
     }
     for (i, c) in CHANGES.iter().enumerate() {
         let present = if c.table.ends_with("()") {
-            sqlx::query_scalar("SELECT pg_catalog.to_regprocedure($1) IS NOT NULL")
-                .bind(format!("public.{}", c.table))
+            sqlx::query_scalar("SELECT EXISTS(SELECT FROM pg_catalog.pg_proc WHERE pronamespace='public'::regnamespace AND proname=$1 AND pronargs=0)")
+                .bind(c.table.trim_end_matches("()"))
                 .fetch_one(&mut *db)
                 .await
                 .map_err(|_| READ)?
@@ -142,7 +144,7 @@ async fn revision(db: &mut PgConnection) -> Check<usize> {
             }
         }
         if let Some((id, digest)) = rows.get(i) {
-            if id != c.key || *digest != hash(c) || !present {
+            if id != c.key || Dialect::installed(c, digest).is_err() || !present {
                 return Err(DRIFT);
             }
         } else if present {
@@ -156,11 +158,25 @@ async fn apply(db: &mut PgConnection, from: usize) -> Check<()> {
     if from == 0 {
         execute(db,"CREATE TABLE public.astering_schema_versions(version text PRIMARY KEY,digest text NOT NULL,installed_at timestamptz NOT NULL DEFAULT clock_timestamp())").await?;
     }
+    let dialect = Dialect::detect(db).await?;
+    if dialect == Dialect::Pg95
+        && CHANGES[from..]
+            .iter()
+            .any(|c| c.key == "0005_notification_mail")
+    {
+        let ready:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM pg_extension e JOIN pg_namespace n ON e.extnamespace=n.oid WHERE e.extname='pgcrypto' AND n.nspname='astering_crypto')")
+            .fetch_one(&mut *db).await.map_err(|_|READ)?;
+        if !ready {
+            return Err(
+                "PostgreSQL <11 requires pgcrypto installed in astering_crypto before enabling mail migrations",
+            );
+        }
+    }
     for c in &CHANGES[from..] {
-        execute(db, c.up).await?;
+        execute(db, &dialect.up(c)).await?;
         sqlx::query("INSERT INTO public.astering_schema_versions(version,digest) VALUES ($1,$2)")
             .bind(c.key)
-            .bind(hash(c))
+            .bind(dialect.digest(c))
             .execute(&mut *db)
             .await
             .map_err(|_| WRITE)?;
@@ -174,10 +190,19 @@ async fn revert(db: &mut PgConnection, from: usize) -> Check<()> {
     }
     // Do not race a worker which has persisted a delivery but hasn't committed.
     for c in CHANGES[..from].iter().rev() {
+        let digest: String = sqlx::query_scalar(
+            "SELECT digest FROM public.astering_schema_versions WHERE version=$1",
+        )
+        .bind(c.key)
+        .fetch_one(&mut *db)
+        .await
+        .map_err(|_| READ)?;
+        let dialect = Dialect::installed(c, &digest)?;
+        let down = dialect.down(c);
         // The TOTP ledger has its own locked expiry check. Old entries do
         // not block a rollback once every usable step has expired.
         if c.table.ends_with("()") || c.key == "0007_totp_replay" {
-            execute(db, c.down).await?;
+            execute(db, &down).await?;
             continue;
         }
         let mut tables = Vec::with_capacity(2);
@@ -201,7 +226,7 @@ async fn revert(db: &mut PgConnection, from: usize) -> Check<()> {
                 return Err(PENDING);
             }
         }
-        execute(db, c.down).await?;
+        execute(db, &down).await?;
     }
     execute(db, "DROP TABLE public.astering_schema_versions").await
 }
