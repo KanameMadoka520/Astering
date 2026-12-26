@@ -22,6 +22,12 @@ use axum::response::{IntoResponse, Redirect, Response};
 pub fn routes() -> Router<Application> {
     Router::new()
         .merge(relations::routes())
+        .route(
+            "/tasks/{task}/repeat-buckets/{view}",
+            get(mutations::read_policy)
+                .put(mutations::update_policy)
+                .patch(mutations::patch_policy),
+        )
         .merge(labels::routes())
         .route("/tasks", get(all))
         .route("/tasks/calendar", get(calendar::read))
@@ -457,7 +463,7 @@ async fn listing(
     ))
 }
 
-async fn timezone(
+pub(crate) async fn timezone(
     db: &mut PgConnection,
     app: &Application,
     actor: &Actor,

@@ -13,8 +13,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 mod ordering;
+mod repeat;
 mod schedule;
 pub use ordering::position;
+pub(crate) use repeat::{patch as patch_policy, read as read_policy, update as update_policy};
 
 #[derive(Deserialize)]
 pub struct Op {
@@ -122,6 +124,10 @@ pub struct NewTask {
     bucket_id: i64,
     #[serde(default)]
     project_id: Option<ProjectId>,
+    #[serde(default)]
+    repeat_after: i64,
+    #[serde(default)]
+    repeat_mode: i64,
     #[serde(flatten)]
     schedule: schedule::Schedule,
 }
@@ -196,7 +202,9 @@ pub async fn create(
         .bind(task.title).bind(description).bind(p).bind(done)
         .bind(task.priority).bind(task.hex_color).bind(task.percent_done).bind(index)
         .bind(uuid::Uuid::new_v4().to_string()).bind(actor.id()).fetch_one(&mut *tx).await?;
-    task.schedule.save(&mut tx, id, 0, 0).await?;
+    task.schedule
+        .save(&mut tx, id, task.repeat_after, task.repeat_mode)
+        .await?;
     let mut assigned = Vec::new();
     for lane in views {
         let target = if done && lane.done_id.0 > 0 {
@@ -237,23 +245,27 @@ pub(crate) async fn clean(body: String) -> Result<String> {
 }
 
 async fn mark(
+    app: &Application,
+    actor: &Actor,
     conn: &mut PgConnection,
     id: TaskId,
     p: ProjectId,
     done: bool,
     source: Option<ViewId>,
-) -> Result<()> {
-    let complex: bool = sqlx::query_scalar(
-        "SELECT coalesce(repeat_after,0)>0 OR
+) -> Result<Option<BucketId>> {
+    let (recurring, routine) = sqlx::query_as::<_, (bool, bool)>(
+        "SELECT coalesce(repeat_after,0)>0 OR repeat_mode=1,
         EXISTS(SELECT 1 FROM task_routines WHERE task_id=$1 AND enabled) FROM tasks WHERE id=$1",
     )
     .bind(id)
     .fetch_one(&mut *conn)
     .await?;
-    // Until the scheduler can advance dates and notifications atomically,
-    // a generic completion must never consume a recurring occurrence.
-    if complex {
+    if routine {
+        // Check-ins have a different history and period boundary.
         return Err(Problem::unsupported());
+    }
+    if done && recurring {
+        return repeat::complete(app, conn, actor, id, p, source).await;
     }
     for lane in lanes(conn, p).await? {
         if Some(lane.id) == source || lane.done_id.0 == 0 || (!done && source.is_some()) {
@@ -275,13 +287,14 @@ async fn mark(
     }
     sqlx::query("UPDATE tasks SET done=$2,done_at=CASE WHEN $2 THEN now() END,updated=clock_timestamp() WHERE id=$1")
       .bind(id).bind(done).execute(conn).await?;
-    Ok(())
+    Ok(None)
 }
 
 #[derive(Deserialize)]
 pub struct Move {
     task_id: TaskId,
     from_bucket_id: Option<BucketId>,
+    expected_done_at: Option<String>,
     before_task_id: Option<TaskId>,
 }
 pub async fn move_card(
@@ -293,36 +306,46 @@ pub async fn move_card(
     let id = req.task_id;
     let (mut tx, _) = begin_task(&app, &actor, id, Some(p)).await?;
     let lane = board::manual(&mut tx, p, v).await?;
-    let (from, done) = sqlx::query_as::<_, (Option<BucketId>, bool)>(
-        "SELECT b.bucket_id,coalesce(t.done,false) FROM tasks t
+    let (from, done, done_at) =
+        sqlx::query_as::<_, (Option<BucketId>, bool, Option<chrono::NaiveDateTime>)>(
+            "SELECT b.bucket_id,coalesce(t.done,false),t.done_at FROM tasks t
         LEFT JOIN task_buckets b ON b.task_id=t.id AND b.project_view_id=$2 WHERE t.id=$1",
-    )
-    .bind(id)
-    .bind(v)
-    .fetch_one(&mut *tx)
-    .await?;
+        )
+        .bind(id)
+        .bind(v)
+        .fetch_one(&mut *tx)
+        .await?;
     let mut result = json!({"bucket_id":b,"project_view_id":v,"task_id":id,"repeat_return_mode":"","repeat_return_bucket_id":0,"task":null,"bucket":null});
     if req.from_bucket_id.is_some() && req.from_bucket_id != from {
         return Err(Problem::conflict());
     }
+    if req
+        .expected_done_at
+        .is_some_and(|expected| expected != crate::query::stamp(done_at))
+    {
+        return Err(Problem::conflict());
+    }
+    let mut returned = None;
     if from != Some(b) {
-        set_lane(&mut tx, v, b, p, id).await?;
-        if lane.done_id.0 > 0 {
-            if b == lane.done_id && !done {
-                mark(&mut tx, id, p, true, Some(v)).await?;
-            } else if from == Some(lane.done_id) && done {
-                mark(&mut tx, id, p, false, Some(v)).await?;
-            }
+        if lane.done_id.0 > 0 && b == lane.done_id && !done {
+            returned = mark(&app, &actor, &mut tx, id, p, true, Some(v)).await?;
+        } else if from == Some(lane.done_id) && done {
+            mark(&app, &actor, &mut tx, id, p, false, Some(v)).await?;
+        }
+        if returned.is_none() {
+            set_lane(&mut tx, v, b, p, id).await?;
         }
     }
-    if let Some(before) = req.before_task_id {
+    if let Some(before) = req.before_task_id.filter(|_| returned.is_none()) {
         result["position"] = ordering::insert_before(&mut tx, p, v, b, id, before)
             .await?
             .into();
     }
     if from != Some(b) || req.before_task_id.is_some() {
         result["task"] = tasks::one(&mut tx, &actor, id).await?;
-        result["bucket"] = board::bucket(&mut tx, p, v, b).await?;
+        let actual = returned.unwrap_or(b);
+        result["bucket_id"] = json!(actual);
+        result["bucket"] = board::bucket(&mut tx, p, v, actual).await?;
     }
     tx.commit().await?;
     Ok(app.envelope("TaskBucket", result))
@@ -389,6 +412,7 @@ pub(crate) async fn apply_patch(
                 description =
                     Some(clean(op.value.as_str().ok_or_else(Problem::invalid)?.to_string()).await?)
             }
+            "repeat_after" | "repeat_mode" if !op.value.is_i64() => return Err(Problem::invalid()),
             key if schedule::field(key) => {
                 reschedule = true;
             }
@@ -432,12 +456,12 @@ pub(crate) async fn apply_patch(
             )
             .await?;
     }
-    if done != old_done {
-        mark(tx, id, p, done, None).await?;
-    }
     sqlx::query("UPDATE tasks SET title=$2,priority=$3,percent_done=$4,hex_color=$5,description=coalesce($6,description),cover_image_attachment_id=coalesce($7,cover_image_attachment_id),updated=clock_timestamp() WHERE id=$1")
       .bind(id).bind(task["title"].as_str()).bind(task["priority"].as_i64()).bind(task["percent_done"].as_f64())
       .bind(task["hex_color"].as_str()).bind(description).bind(new_cover).execute(&mut *tx).await?;
+    if done != old_done {
+        mark(app, actor, tx, id, p, done, None).await?;
+    }
     tasks::one(tx, actor, id).await
 }
 

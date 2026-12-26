@@ -68,6 +68,15 @@ function patchBody(before: Partial<Task | Project>, patch: Partial<Task | Projec
 			{ op: 'replace', path, value },
 		]
 	})
+	if (
+		'done' in patch &&
+		patch.done &&
+		'done_at' in before &&
+		before.done_at &&
+		(before.repeat_after || before.repeat_mode === 1)
+	) {
+		ops.unshift({ op: 'test', path: '/done_at', value: before.done_at })
+	}
 	return { body: ops }
 }
 
@@ -117,6 +126,7 @@ export function boardSource(session: Session, project: Project, view: ProjectVie
 			void invalidate(key)
 		}
 		void invalidate(['upcoming'])
+		void invalidate(['calendar-tasks'])
 		void invalidate(['history'])
 		void invalidate(['views', path.project])
 		await invalidate(['board', path.project])
@@ -166,7 +176,7 @@ export function boardSource(session: Session, project: Project, view: ProjectVie
 					body: { relation_kind: kind, other_task_id: to.id! },
 				})
 			session.check()
-			const keys: unknown[][] = [['task', from.id], ['task', to.id], ['upcoming']]
+			const keys: unknown[][] = [['task', from.id], ['task', to.id], ['upcoming'], ['calendar-tasks']]
 			for (const pid of new Set([from.project_id, to.project_id]))
 				if (pid) keys.push(['board', pid], ['views', pid])
 			await Promise.all(keys.map(invalidate))
@@ -190,7 +200,12 @@ export function boardSource(session: Session, project: Project, view: ProjectVie
 			return data
 		},
 		async onmove(task: Task, bucket: number, before_task_id?: number) {
-			const body = { task_id: task.id, from_bucket_id: task.bucket_id, before_task_id }
+			const body = {
+				task_id: task.id,
+				from_bucket_id: task.bucket_id,
+				expected_done_at: task.repeat_after || task.repeat_mode === 1 ? task.done_at : undefined,
+				before_task_id,
+			}
 			const { data } = await api.taskBucketUpdate({ client, path: { ...path, bucket }, body })
 			await changed(data.task)
 		},
@@ -237,7 +252,8 @@ export function boardSource(session: Session, project: Project, view: ProjectVie
 			)
 		},
 		async getcover(task: Task, signal: AbortSignal): Promise<Blob> {
-			const { data } = await api.taskAttachmentsDownload({
+			const { data } = await api.taskAttachmentsPreview({
+				query: { size: 'xl' },
 				client,
 				path: { task: task.id!, attachment: task.cover_image_attachment_id! },
 				signal,
@@ -283,6 +299,7 @@ export async function saveProject(
 	}
 	await cache.invalidateQueries({ queryKey: ['projects'] })
 	void cache.invalidateQueries({ queryKey: ['history'] })
+	void cache.invalidateQueries({ queryKey: ['calendar-tasks'] })
 	return data
 }
 
@@ -300,6 +317,7 @@ function purgeProjectData(session: Session) {
 		'task',
 		'views',
 		'upcoming',
+		'calendar-tasks',
 		'history',
 		'announcement',
 		'labels',

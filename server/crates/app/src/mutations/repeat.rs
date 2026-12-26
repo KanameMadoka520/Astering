@@ -1,0 +1,236 @@
+// Recurrence is an atomic transition on an existing task. The source lane
+// must remain visible to the policy until after its destination is resolved.
+use super::*;
+use chrono::Utc;
+use lol_html::{Settings, element, rewrite_str};
+
+#[derive(Deserialize)]
+pub(crate) struct Policy {
+    repeat_return_mode: String,
+    #[serde(default)]
+    repeat_return_bucket_id: i64,
+}
+
+impl Policy {
+    fn payload(&self, id: TaskId, v: ViewId) -> Value {
+        json!({"task_id":id,"project_view_id":v,"repeat_return_mode":self.repeat_return_mode,"repeat_return_bucket_id":self.repeat_return_bucket_id})
+    }
+}
+async fn current(db: &mut PgConnection, id: TaskId, v: ViewId) -> Result<(BucketId, Policy)> {
+    let (b,mode,target)=sqlx::query_as::<_,(BucketId,String,i64)>(
+        "SELECT bucket_id,coalesce(nullif(repeat_return_mode,''),'default'),coalesce(repeat_return_bucket_id,0)
+         FROM task_buckets WHERE task_id=$1 AND project_view_id=$2")
+        .bind(id).bind(v).fetch_optional(db).await?.unwrap_or_else(||(BucketId(0),"default".into(),0));
+    Ok((
+        b,
+        Policy {
+            repeat_return_mode: mode,
+            repeat_return_bucket_id: target,
+        },
+    ))
+}
+pub(crate) async fn read(
+    State(app): State<Application>,
+    actor: Actor,
+    Path((id, v)): Path<(TaskId, ViewId)>,
+) -> Result<Json<Value>> {
+    let (mut tx, scope) = app.snapshot(&actor).await?;
+    let p = tasks::project_id(&mut tx, id).await?;
+    scope.permission(p)?;
+    board::manual(&mut tx, p, v).await?;
+    let (_, policy) = current(&mut tx, id, v).await?;
+    tx.commit().await?;
+    Ok(app.envelope("TaskRepeatBucketPolicy", policy.payload(id, v)))
+}
+pub(crate) async fn update(
+    State(app): State<Application>,
+    actor: Actor,
+    Path((id, v)): Path<(TaskId, ViewId)>,
+    Json(policy): Json<Policy>,
+) -> Result<Json<Value>> {
+    change(app, actor, id, v, Change::Set(policy)).await
+}
+pub(crate) async fn patch(
+    State(app): State<Application>,
+    actor: Actor,
+    Path((id, v)): Path<(TaskId, ViewId)>,
+    Json(ops): Json<Vec<Op>>,
+) -> Result<Json<Value>> {
+    change(app, actor, id, v, Change::Patch(ops)).await
+}
+enum Change {
+    Set(Policy),
+    Patch(Vec<Op>),
+}
+async fn change(
+    app: Application,
+    actor: Actor,
+    id: TaskId,
+    v: ViewId,
+    input: Change,
+) -> Result<Json<Value>> {
+    let (mut tx, p) = begin_task(&app, &actor, id, None).await?;
+    let lane = board::manual(&mut tx, p, v).await?;
+    let (b, original) = current(&mut tx, id, v).await?;
+    let policy = match input {
+        Change::Set(full) => full,
+        Change::Patch(ops) => {
+            let fields = json!({"repeat_return_mode":original.repeat_return_mode,"repeat_return_bucket_id":original.repeat_return_bucket_id});
+            serde_json::from_value(scalar_patch(fields, ops)?).map_err(|_| Problem::invalid())?
+        }
+    };
+    let target = BucketId(policy.repeat_return_bucket_id);
+    match policy.repeat_return_mode.as_str() {
+        "bucket"
+            if target.0 > 0 && target != lane.done_id && exists(&mut tx, v, target).await? => {}
+        "keep" | "default" if target.0 == 0 => {}
+        _ => return Err(Problem::invalid()),
+    }
+    if b.0 == 0 {
+        let default = first(&mut tx, v, BucketId(0), lane.default_id).await?;
+        set_lane(&mut tx, v, default, p, id).await?;
+    }
+    sqlx::query("UPDATE task_buckets SET repeat_return_mode=$3, repeat_return_bucket_id=$4 WHERE task_id=$1 AND project_view_id=$2")
+        .bind(id).bind(v).bind(&policy.repeat_return_mode).bind(target).execute(&mut *tx).await?;
+    sqlx::query("UPDATE tasks SET updated=clock_timestamp() WHERE id=$1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(app.envelope("TaskRepeatBucketPolicy", policy.payload(id, v)))
+}
+async fn exists(db: &mut PgConnection, v: ViewId, b: BucketId) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM buckets WHERE project_view_id=$1 AND id=$2)",
+    )
+    .bind(v)
+    .bind(b)
+    .fetch_one(db)
+    .await?)
+}
+async fn first(
+    db: &mut PgConnection,
+    v: ViewId,
+    done: BucketId,
+    preferred: BucketId,
+) -> Result<BucketId> {
+    sqlx::query_scalar(
+        "SELECT id FROM buckets WHERE project_view_id=$1 AND id<>$2
+        ORDER BY id=$3 DESC,coalesce(position,0),id LIMIT 1",
+    )
+    .bind(v)
+    .bind(done)
+    .bind(preferred)
+    .fetch_optional(db)
+    .await?
+    .ok_or_else(Problem::no_bucket)
+}
+async fn destination(
+    db: &mut PgConnection,
+    lane: &LaneView,
+    b: BucketId,
+    policy: Policy,
+) -> Result<BucketId> {
+    let valid = |id: BucketId| id.0 > 0 && id != lane.done_id;
+    if policy.repeat_return_mode == "keep" && valid(b) {
+        return Ok(b);
+    }
+    let wanted = BucketId(policy.repeat_return_bucket_id);
+    if policy.repeat_return_mode == "bucket" && valid(wanted) && exists(db, lane.id, wanted).await?
+    {
+        return Ok(wanted);
+    }
+    if valid(lane.default_id) && exists(db, lane.id, lane.default_id).await? {
+        return Ok(lane.default_id);
+    }
+    if valid(b) {
+        return Ok(b);
+    }
+    if b.0 == 0 && lane.default_id.0 == 0 && lane.done_id.0 == 0 {
+        return Ok(b);
+    }
+    first(db, lane.id, lane.done_id, BucketId(0)).await
+}
+fn reset(body: &str) -> Result<String> {
+    if !body.contains('<') {
+        return Ok(body.to_string());
+    }
+    rewrite_str(
+        body,
+        Settings {
+            element_content_handlers: vec![
+                element!(r#"[data-checked="true"]"#, |el| {
+                    el.set_attribute("data-checked", "false")?;
+                    Ok(())
+                }),
+                element!(r#"input[type="checkbox"][checked]"#, |el| {
+                    el.remove_attribute("checked");
+                    Ok(())
+                }),
+            ],
+            ..Settings::default()
+        },
+    )
+    .map_err(|_| Problem::invalid())
+}
+
+pub(crate) async fn complete(
+    app: &Application,
+    db: &mut PgConnection,
+    actor: &Actor,
+    id: TaskId,
+    p: ProjectId,
+    source: Option<ViewId>,
+) -> Result<Option<BucketId>> {
+    let task = tasks::one(db, actor, id).await?;
+    let seconds = task["repeat_after"].as_i64().ok_or_else(Problem::invalid)?;
+    let mode = task["repeat_mode"].as_i64().ok_or_else(Problem::invalid)?;
+    let description = reset(task["description"].as_str().ok_or_else(Problem::invalid)?)?;
+    let mut schedule: schedule::Schedule =
+        serde_json::from_value(task).map_err(|_| Problem::invalid())?;
+    let tz = tasks::timezone(db, app, actor, "")
+        .await?
+        .parse::<chrono_tz::Tz>()
+        .map_err(|_| Problem::invalid())?;
+    let now = Utc::now();
+    schedule.advance(now, now.with_timezone(&tz).date_naive(), seconds, mode)?;
+    schedule.save(db, id, seconds, mode).await?;
+    sqlx::query("UPDATE tasks SET done=false,done_at=$2,description=$3,updated=clock_timestamp() WHERE id=$1")
+        .bind(id).bind(now.naive_utc()).bind(description).execute(&mut *db).await?;
+    let mut result = None;
+    let views=sqlx::query_as::<_,LaneView>("SELECT id,coalesce(default_bucket_id,0) default_id,coalesce(done_bucket_id,0) done_id
+        FROM project_views WHERE project_id=$1 AND view_kind=3 AND bucket_configuration_mode=1 ORDER BY id")
+        .bind(p).fetch_all(&mut *db).await?;
+    for lane in views {
+        let (b, policy) = current(db, id, lane.id).await?;
+        let target = destination(db, &lane, b, policy).await?;
+        if b != target {
+            set_lane(db, lane.id, target, p, id).await?;
+            sqlx::query(
+                "INSERT INTO task_positions(task_id,project_view_id,position)
+                SELECT id,$2,index::double precision*65536 FROM tasks WHERE id=$1
+                ON CONFLICT (task_id,project_view_id) DO UPDATE SET position=excluded.position",
+            )
+            .bind(id)
+            .bind(lane.id)
+            .execute(&mut *db)
+            .await?;
+        }
+        if source == Some(lane.id) {
+            result = Some(target)
+        }
+    }
+    Ok(result)
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_reset_checklist_items() {
+        let text =
+            r#"<li data-checked="true">checked<input type="checkbox" checked></li><p>checked</p>"#;
+        assert_eq!(
+            super::reset(text).unwrap(),
+            r#"<li data-checked="false">checked<input type="checkbox"></li><p>checked</p>"#
+        );
+    }
+}

@@ -1,5 +1,6 @@
 //! Civil all-day dates and instants are independent .81 fields. Never infer
 //! an all-day task from midnight or carry a stale reminder across rescheduling.
+mod advance;
 use super::{Deserialize, PgConnection, Problem, Result, StatusCode, TaskId};
 use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, Utc};
 use std::collections::BTreeMap;
@@ -47,10 +48,15 @@ pub(super) fn field(name: &str) -> bool {
             | "all_day_start"
             | "all_day_end"
             | "reminders"
+            | "repeat_after"
+            | "repeat_mode"
     )
 }
 impl Schedule {
     fn validate(&self, repeat_after: i64, repeat_mode: i64) -> Result<()> {
+        if !(0..=10 * 365 * 86400).contains(&repeat_after) || !(0..=2).contains(&repeat_mode) {
+            return Err(Problem::invalid());
+        }
         if self.all_day {
             if civil(&self.all_day_start)? >= civil(&self.all_day_end)?
                 || instant(self.start_date).is_some()
@@ -107,8 +113,8 @@ impl Schedule {
             };
             unique.insert((&r.relative_to, key), (r, at));
         }
-        sqlx::query("UPDATE tasks SET start_date=$2,end_date=$3,due_date=$4,all_day=$5,all_day_start=$6,all_day_end=$7 WHERE id=$1")
-        .bind(id).bind(start).bind(end).bind(due).bind(self.all_day).bind(&self.all_day_start).bind(&self.all_day_end)
+        sqlx::query("UPDATE tasks SET start_date=$2,end_date=$3,due_date=$4,all_day=$5,all_day_start=$6,all_day_end=$7,repeat_after=$8,repeat_mode=$9 WHERE id=$1")
+        .bind(id).bind(start).bind(end).bind(due).bind(self.all_day).bind(&self.all_day_start).bind(&self.all_day_end).bind(repeat_after).bind(repeat_mode as i32)
         .execute(&mut *db).await?;
         sqlx::query("DELETE FROM task_reminders WHERE task_id=$1")
             .bind(id)
