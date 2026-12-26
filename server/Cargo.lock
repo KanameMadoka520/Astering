@@ -72,6 +72,7 @@ name = "astering"
 version = "3.0.0-dev"
 dependencies = [
  "ammonia",
+ "astering-agent-runtime",
  "astering-conversations",
  "astering-identity",
  "astering-project-core",

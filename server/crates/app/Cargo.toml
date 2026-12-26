@@ -41,6 +41,7 @@ zeroize = "1"
 email_address = {version = "0.2", default-features = false}
 
 [dev-dependencies]
+astering-agent-runtime = { path = "../agent-runtime" }
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
 bcrypt = "0.19"
