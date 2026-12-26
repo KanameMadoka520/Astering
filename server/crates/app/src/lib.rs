@@ -25,6 +25,7 @@ mod system;
 mod tasks;
 mod tokens;
 mod versions;
+mod webhooks;
 pub use config::Config;
 
 use crate::error::{Problem, Result};
@@ -134,6 +135,7 @@ impl Application {
             .merge(notes::routes())
             .merge(notifications::routes())
             .merge(bark::routes())
+            .merge(webhooks::routes())
             .merge(live::routes())
             .merge(board::routes())
             .merge(tasks::routes())
@@ -203,6 +205,7 @@ async fn info(State(app): State<Application>) -> Json<Value> {
         "user_deletion_enabled":app.0.auth.deletion_enabled(),
         "link_sharing_enabled":app.0.auth.links_enabled(),
         "public_teams_enabled":collaboration::public_teams(),
+        "webhooks_enabled":webhooks::enabled(),
         "max_file_size":app.0.drive.max_file_size(),
         "task_attachments_enabled":app.0.drive.attachments,
         "enabled_background_providers":app.0.drive.background_providers(),
