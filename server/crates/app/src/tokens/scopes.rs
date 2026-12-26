@@ -117,6 +117,7 @@ const ROUTES: &[Scope] = &[
         "/projects/{project}/views/{view}/buckets/{bucket}",
     ),
     ("projects", "read_one", "GET", "/projects/{project}"),
+    ("projects", "delete", "DELETE", "/projects/{project}"),
     (
         "projects",
         "background",

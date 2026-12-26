@@ -20,6 +20,7 @@ async fn serve() -> Result<(), &'static str> {
     let app = Application::connect(config).await?;
     let reminders = app.start_reminders().await?;
     let versions = app.start_daily_history().await?;
+    let expiry = app.start_task_expiry().await?;
     let router = app.routes();
     tracing::info!("Astering API ready");
     axum::serve(
@@ -29,7 +30,7 @@ async fn serve() -> Result<(), &'static str> {
     .with_graceful_shutdown(shutdown())
     .await
     .map_err(|_| "Service failure")?;
-    for worker in [versions, reminders].into_iter().flatten() {
+    for worker in [expiry, versions, reminders].into_iter().flatten() {
         worker.abort();
         let _ = worker.await;
     }

@@ -13,6 +13,7 @@ use sqlx::{PgConnection, Row};
 
 mod announcement;
 mod edit;
+mod eraser;
 mod history;
 mod layouts;
 mod order;
@@ -25,7 +26,10 @@ pub fn routes() -> Router<Application> {
         .route("/projects", get(list).post(edit::create))
         .route(
             "/projects/{project}",
-            get(read).patch(edit::patch).put(edit::replace),
+            get(read)
+                .patch(edit::patch)
+                .put(edit::replace)
+                .delete(eraser::remove),
         )
         .route(
             "/projects/{project}/announcement",
