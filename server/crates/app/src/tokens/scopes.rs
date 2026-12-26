@@ -122,6 +122,12 @@ const ROUTES: &[Scope] = &[
     ("tasks", "read_all", "GET", "/tasks"),
     ("tasks", "read_all", "GET", "/projects/{project}/tasks"),
     ("tasks", "create", "POST", "/projects/{project}/tasks"),
+    (
+        "tasks",
+        "create_bulk",
+        "POST",
+        "/projects/{project}/tasks/bulk",
+    ),
     ("tasks", "delete", "DELETE", "/tasks/{task}"),
     ("tasks", "read_one", "GET", "/tasks/{task}"),
     ("tasks", "update", "PATCH", "/tasks/{task}"),

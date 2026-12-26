@@ -120,6 +120,17 @@ impl Access {
                 .collect(),
         ))
     }
+    fn writable(&self, projects: &[i64]) -> Result<()> {
+        if projects.is_empty()
+            || projects
+                .iter()
+                .any(|id| self.0.get(&ProjectId(*id)).copied().unwrap_or_default() < 1)
+        {
+            Err(Problem::denied())
+        } else {
+            Ok(())
+        }
+    }
     pub fn ids(&self) -> Vec<i64> {
         self.0.keys().map(|p| p.0).collect()
     }
@@ -141,6 +152,9 @@ impl Application {
         Ok((tx, access))
     }
     pub(crate) async fn write(&self, actor: &dyn Subject, p: ProjectId) -> Result<Tx> {
+        self.write_many(actor, &[p.0]).await
+    }
+    pub(crate) async fn write_many(&self, actor: &dyn Subject, projects: &[i64]) -> Result<Tx> {
         let mut tx = match actor.subject() {
             SubjectRef::Human(user) => self.0.auth.begin_authorized(&user.0).await?,
             SubjectRef::Link(_) => self.0.pool.begin().await?,
@@ -150,20 +164,21 @@ impl Application {
                 tx
             }
         };
-        if Access::load(&mut tx, actor).await?.permission(p)? < 1 {
-            return Err(Problem::denied());
-        }
+        Access::load(&mut tx, actor).await?.writable(projects)?;
         // Project/ancestor gates precede ordered view and task locks. READ COMMITTED
         // gives the subsequent ACL query a fresh snapshot after any lock wait.
         let rows = sqlx::query_as::<_, (ProjectId, bool)>(
             "SELECT id,is_archived FROM projects
-        WHERE id IN (SELECT ancestor_id FROM project_ancestors WHERE project_id=$1)
+        WHERE id IN (SELECT ancestor_id FROM project_ancestors WHERE project_id=ANY($1))
         ORDER BY id FOR UPDATE",
         )
-        .bind(p)
+        .bind(projects)
         .fetch_all(&mut *tx)
         .await?;
-        if !rows.iter().any(|(id, _)| *id == p) {
+        if projects
+            .iter()
+            .any(|p| rows.binary_search_by_key(p, |(id, _)| id.0).is_err())
+        {
             return Err(Problem::denied());
         }
         if rows.iter().any(|(_, a)| *a) {
@@ -173,30 +188,22 @@ impl Application {
                 "This project is archived. Editing or creating new tasks is not possible.",
             ));
         }
-        sqlx::query("SELECT id FROM project_views WHERE project_id=$1 ORDER BY id FOR UPDATE")
-            .bind(p)
+        sqlx::query("SELECT id FROM project_views WHERE project_id=ANY($1) ORDER BY id FOR UPDATE")
+            .bind(projects)
             .execute(&mut *tx)
             .await?;
-        let permission = match actor.subject() {
-            SubjectRef::Human(user) => {
-                user.0.revalidate(&mut tx).await?;
-                Access::load(&mut tx, actor).await?.permission(p)?
-            }
-            SubjectRef::Key(key) => {
-                key.revalidate(&mut tx, false).await?;
-                Access::load(&mut tx, actor).await?.permission(p)?
-            }
+        match actor.subject() {
+            SubjectRef::Human(user) => user.0.revalidate(&mut tx).await?,
+            SubjectRef::Key(key) => key.revalidate(&mut tx, false).await?,
             SubjectRef::Link(link) => {
                 let (project, role) = link.current(&mut tx, true).await?;
-                if project != p.0 {
+                if role < 1 || projects.iter().any(|id| *id != project) {
                     return Err(Problem::denied());
                 }
-                role
+                return Ok(tx);
             }
         };
-        if permission < 1 {
-            return Err(Problem::denied());
-        }
+        Access::load(&mut tx, actor).await?.writable(projects)?;
         Ok(tx)
     }
 }

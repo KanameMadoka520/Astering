@@ -13,34 +13,47 @@ async fn renumber(conn: &mut PgConnection, v: ViewId) -> Result<()> {
     Ok(())
 }
 
+/// Distribute one batch across the free prefix of each view. Creating k
+/// items in order must not reverse them or halve the spacing k times.
 pub(super) async fn prepend(
     conn: &mut PgConnection,
     p: ProjectId,
-    id: TaskId,
-) -> Result<Vec<Value>> {
-    let rows = sqlx::query_as::<_, (ViewId, f64)>(
-        "SELECT v.id,coalesce((SELECT min(position)/2
-        FROM task_positions WHERE project_view_id=v.id),65536) FROM project_views v
-        WHERE v.project_id=$1 ORDER BY v.id",
+    ids: &[i64],
+    first: i64,
+) -> Result<Vec<Vec<Value>>> {
+    let rows = sqlx::query_as::<_, (ViewId, Option<f64>)>(
+        "SELECT v.id,(SELECT min(position) FROM task_positions WHERE project_view_id=v.id)
+         FROM project_views v WHERE v.project_id=$1 ORDER BY v.id",
     )
     .bind(p)
     .fetch_all(&mut *conn)
     .await?;
-    let mut out = Vec::with_capacity(rows.len());
-    for (view, mut pos) in rows {
-        if pos < 0.01 {
-            renumber(conn, view).await?;
-            pos = 32768.;
+    let count = (ids.len() + 1) as f64;
+    let mut out = vec![Vec::with_capacity(rows.len()); ids.len()];
+    for (view, lowest) in rows {
+        let (step, start) = match lowest {
+            None => (65536., first),
+            Some(low) if low.is_finite() && low / count >= 0.01 => (low / count, 1),
+            _ => {
+                renumber(conn, view).await?;
+                (65536. / count, 1)
+            }
+        };
+        let mut positions = Vec::with_capacity(ids.len());
+        for (i, &id) in ids.iter().enumerate() {
+            let pos = (start + i as i64) as f64 * step;
+            positions.push(pos);
+            out[i].push(json!({"task_id":id,"project_view_id":view,"position":pos}));
         }
         sqlx::query(
-            "INSERT INTO task_positions (task_id,project_view_id,position) VALUES($1,$2,$3)",
+            "INSERT INTO task_positions(task_id,project_view_id,position)
+        SELECT id,$1,pos FROM unnest($2::bigint[],$3::float8[]) AS row(id,pos)",
         )
-        .bind(id)
         .bind(view)
-        .bind(pos)
+        .bind(ids)
+        .bind(positions)
         .execute(&mut *conn)
         .await?;
-        out.push(json!({"task_id":id,"project_view_id":view,"position":pos}));
     }
     Ok(out)
 }

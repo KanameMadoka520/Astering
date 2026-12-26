@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
-pub(super) struct Schedule {
+pub(crate) struct Schedule {
     start_date: Option<DateTime<Utc>>,
     end_date: Option<DateTime<Utc>>,
     due_date: Option<DateTime<Utc>>,
@@ -53,7 +53,15 @@ pub(super) fn field(name: &str) -> bool {
     )
 }
 impl Schedule {
-    fn validate(&self, repeat_after: i64, repeat_mode: i64) -> Result<()> {
+    pub(super) fn supplied(&self) -> bool {
+        self.all_day
+            || self.start_date.is_some()
+            || self.end_date.is_some()
+            || self.due_date.is_some()
+            || self.reminders.as_ref().is_some_and(|rs| !rs.is_empty())
+    }
+
+    pub(crate) fn validate(&self, repeat_after: i64, repeat_mode: i64) -> Result<()> {
         if !(0..=10 * 365 * 86400).contains(&repeat_after) || !(0..=2).contains(&repeat_mode) {
             return Err(Problem::invalid());
         }

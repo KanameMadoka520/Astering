@@ -41,6 +41,10 @@ pub fn routes() -> Router<Application> {
         )
         .merge(labels::routes())
         .route("/tasks", get(all))
+        .route(
+            "/projects/{project}/tasks/bulk",
+            axum::routing::post(mutations::create_batch),
+        )
         .route("/tasks/calendar", get(calendar::read::<SharedActor>))
         .route("/projects/{project}/tasks/by-index/{index}", get(by_index))
         .route(

@@ -12,9 +12,11 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
+mod insertion;
+pub(crate) use insertion::create_batch;
 mod ordering;
 mod repeat;
-mod schedule;
+pub(crate) mod schedule;
 pub use ordering::position;
 pub(crate) use repeat::{patch as patch_policy, read as read_policy, update as update_policy};
 
@@ -25,6 +27,20 @@ pub struct Op {
     #[serde(default)]
     pub(crate) value: Value,
 }
+async fn occupancy(
+    conn: &mut PgConnection,
+    v: ViewId,
+    b: BucketId,
+    p: ProjectId,
+    id: TaskId,
+) -> Result<(i64, i64)> {
+    sqlx::query_as::<_,(i64,i64)>(r#"SELECT coalesce(b."limit",0),
+        (SELECT count(*) FROM task_buckets tb JOIN tasks t ON t.id=tb.task_id AND t.deleted_at IS NULL
+          WHERE tb.project_view_id=$1 AND tb.bucket_id=$2 AND t.project_id=$3 AND tb.task_id<>$4)
+        FROM buckets b JOIN project_views pv ON pv.id=b.project_view_id AND pv.project_id=$3
+        WHERE b.project_view_id=$1 AND b.id=$2 FOR UPDATE OF b"#)
+        .bind(v).bind(b).bind(p).bind(id).fetch_optional(conn).await?.ok_or_else(Problem::no_bucket)
+}
 async fn check_capacity(
     conn: &mut PgConnection,
     v: ViewId,
@@ -32,11 +48,7 @@ async fn check_capacity(
     p: ProjectId,
     id: TaskId,
 ) -> Result<()> {
-    let (cap,count)=sqlx::query_as::<_,(i64,i64)>(r#"SELECT coalesce("limit",0),
-        (SELECT count(*) FROM task_buckets tb JOIN tasks t ON t.id=tb.task_id AND t.deleted_at IS NULL
-          WHERE tb.project_view_id=$1 AND tb.bucket_id=$2 AND t.project_id=$3 AND tb.task_id<>$4)
-        FROM buckets WHERE project_view_id=$1 AND id=$2 FOR UPDATE"#)
-        .bind(v).bind(b).bind(p).bind(id).fetch_optional(conn).await?.ok_or_else(Problem::no_bucket)?;
+    let (cap, count) = occupancy(conn, v, b, p, id).await?;
     if cap > 0 && count >= cap {
         return Err(Problem::Request(
             StatusCode::PRECONDITION_FAILED,
@@ -119,6 +131,10 @@ pub struct NewTask {
     #[serde(default)]
     hex_color: String,
     #[serde(default)]
+    is_favorite: bool,
+    #[serde(default)]
+    cover_image_attachment_id: i64,
+    #[serde(default)]
     buckets: Vec<Destination>,
     #[serde(default)]
     bucket_id: i64,
@@ -166,83 +182,14 @@ pub(crate) async fn create_in(
     task: NewTask,
     uid: uuid::Uuid,
 ) -> Result<Value> {
-    title_valid(&task.title)?;
-    if task.buckets.len() > 1
-        || task.project_id.is_some_and(|id| id != p && id.0 != 0)
-        || !color_valid(&task.hex_color)
-        || !(0..=5).contains(&task.priority)
-        || !(0.0..=1.0).contains(&task.percent_done)
-    {
+    if task.project_id.is_some_and(|id| id != p && id.0 != 0) {
         return Err(Problem::invalid());
     }
-    let description = clean(task.description).await?;
-    let views = lanes(&mut *tx, p).await?;
-    let mut selected = task
-        .buckets
-        .first()
-        .map(|dest| (dest.project_view_id, dest.id));
-    if task.bucket_id != 0 {
-        let b = BucketId(task.bucket_id);
-        let v = sqlx::query_scalar::<_, ViewId>("SELECT project_view_id FROM buckets WHERE id=$1")
-            .bind(b)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or_else(Problem::no_bucket)?;
-        if selected.is_some_and(|given| given != (v, b)) {
-            return Err(Problem::invalid());
-        }
-        selected = Some((v, b));
-    }
-    if let Some((v, b)) = selected {
-        if !views.iter().any(|lane| lane.id == v) {
-            return Err(Problem::no_view());
-        }
-        check_capacity(&mut *tx, v, b, p, TaskId(0)).await?;
-    }
-    let done = task.done
-        || views
-            .iter()
-            .any(|lane| lane.done_id.0 > 0 && Some((lane.id, lane.done_id)) == selected);
-    let index=sqlx::query_scalar::<_,i64>("INSERT INTO project_task_counters(project_id,last_index)
-        SELECT $1,1+greatest(coalesce((SELECT max(index) FROM tasks WHERE project_id=$1),0),
-                            coalesce((SELECT max(index) FROM task_index_aliases WHERE project_id=$1),0))
-        ON CONFLICT(project_id) DO UPDATE SET last_index=project_task_counters.last_index+1 RETURNING last_index")
-        .bind(p).fetch_one(&mut *tx).await?;
-    let id:TaskId=sqlx::query_scalar("INSERT INTO tasks(title,description,project_id,done,done_at,repeat_after,
-            priority,hex_color,percent_done,index,uid,created,updated,created_by_id)
-        VALUES ($1,$2,$3,$4,CASE WHEN $4 THEN now() END,0,$5,$6,$7,$8,$9,now(),now(),$10) RETURNING id")
-        .bind(task.title).bind(&description).bind(p).bind(done)
-        .bind(task.priority).bind(task.hex_color).bind(task.percent_done).bind(index)
-        .bind(uid.to_string()).bind(actor.id()).fetch_one(&mut *tx).await?;
-    task.schedule
-        .save(&mut *tx, id, task.repeat_after, task.repeat_mode)
-        .await?;
-    let mut assigned = Vec::new();
-    for lane in views {
-        let target = if done && lane.done_id.0 > 0 {
-            lane.done_id
-        } else {
-            selected
-                .filter(|(v, _)| *v == lane.id)
-                .map(|(_, b)| b)
-                .unwrap_or(lane.default_id)
-        };
-        set_lane(&mut *tx, lane.id, target, p, id).await?;
-        assigned.push(json!({"id":target,"project_view_id":lane.id}));
-    }
-    let positions = ordering::prepend(&mut *tx, p, id).await?;
-    if actor.id() > 0 {
-        crate::notifications::subscriptions::implicit(&mut *tx, id, p, &[actor.id()]).await?;
-    }
-    crate::notifications::events::described(tx, actor, p, id, &description, true).await?;
-    let mut item = tasks::one(&mut *tx, actor, id).await?;
-    item["positions"] = positions.into();
-    item["assignees"] = json!([]);
-    item["related_tasks"] = Value::Null;
-    if !assigned.is_empty() {
-        item["buckets"] = assigned.into();
-    }
-    Ok(item)
+    insertion::insert(tx, actor, p, vec![task], Some(uid))
+        .await
+        .map_err(|e| e.1)?
+        .pop()
+        .ok_or_else(Problem::conflict)
 }
 
 pub(crate) async fn clean(body: String) -> Result<String> {
