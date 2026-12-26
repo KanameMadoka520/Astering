@@ -40,5 +40,20 @@ export default defineConfig({
 		fs: { allow: [searchForWorkspaceRoot(process.cwd()), sdk] },
 		proxy: { '/api/': api },
 	},
-	build: { target: 'es2022', manifest: true },
+	build: {
+		target: 'es2022',
+		manifest: true,
+		rolldownOptions: {
+			output: {
+				codeSplitting: {
+					groups: [
+						// Keep every symbol already needed by the initial screen in that
+						// entry. Share only the other icons used by multiple lazy routes.
+						{ name: 'primary', tags: ['$initial'], priority: 20 },
+						{ name: 'symbols', test: /\/@lucide\/svelte\/dist\/icons\//, minShareCount: 2 },
+					],
+				},
+			},
+		},
+	},
 })

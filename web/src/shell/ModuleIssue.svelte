@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { RefreshCw } from '@lucide/svelte'
 	import type { Navigation } from '../core/navigation.svelte'
-	let { zh, online, nav }: { zh: boolean; online: boolean; nav: Navigation } = $props()
+	let { zh, nav }: { zh: boolean; nav: Navigation } = $props()
+	let online = $state(navigator.onLine)
 	let unsaved = $state(false)
 	// Browser module maps can remember a failed import until the document is replaced.
 	// Never trigger a reload from a failed asset or on network changes alone.
@@ -11,6 +12,8 @@
 		if (!unsaved) location.reload()
 	}
 </script>
+
+<svelte:window bind:online />
 
 <div class="stage" role="status" data-module-issue>
 	<p>{zh ? '此页面的部分资源未能加载。' : 'Some files for this page could not be loaded.'}</p>

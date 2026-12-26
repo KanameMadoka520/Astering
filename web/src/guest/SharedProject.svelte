@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ProjectView from '../workspace/Project.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { projectsRead } from '@sdk/sdk.gen'
 	import type { Session } from '../core/session'
@@ -59,11 +60,7 @@
 		</p>
 	{:else if nav.current.project === session.guest}
 		{#key project.id + ':' + view.id + ':' + view.updated + ':' + project.max_permission}
-			{#await view.view_kind === 'kanban' ? import('../workspace/Project.svelte') : import('../views/Views.svelte')}
-				<p role="status" class="stage">{zh ? '正在加载视图…' : 'Opening view…'}</p>
-			{:then page}
-				<page.default {project} {view} {session} {lang} {nav} bind:masked />
-			{:catch err}<Issue {lang} error={err} />{/await}
+			<ProjectView {project} {view} {session} {lang} {nav} bind:masked />
 		{/key}
 	{/if}
 </main>

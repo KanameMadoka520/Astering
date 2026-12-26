@@ -30,7 +30,7 @@ try {
 		})
 		await page.context().setOffline(true)
 		await page.goto(target)
-		assert.equal(await page.locator('figure').count(), 28)
+		assert.equal(await page.locator('figure').count(), 29)
 		assert.equal(await page.locator('section').count(), 7)
 		await page.evaluate(async () => {
 			for (const image of document.querySelectorAll('figure img')) {
@@ -71,7 +71,7 @@ try {
 		assert.equal(await page.locator('dialog img').getAttribute('alt'), '英文界面 · 150% 字号')
 		await page.locator('button.close').click()
 		assert.deepEqual(issues, [])
-		console.log(width + ' OK · 28 PNGs · full resolution · keyboard · no network')
+		console.log(width + ' OK · 29 PNGs · full resolution · keyboard · no network')
 		await page.close()
 	}
 } finally {

@@ -197,6 +197,14 @@
     "rows": [
       [
         {
+          "title": "阿罗娜 · 新会话",
+          "caption": "对照置顶和未读标识，查看新会话的入口、场景与示例。",
+          "file": "board/edition/1440-zh-CN-welcome.png",
+          "sha256": "20c3237c2f11e808dce3111da78abe035b5701617bba00ef9dfe8ef64756549c"
+        }
+      ],
+      [
+        {
           "title": "语音控制",
           "caption": "展示日历上的指令诊断。计时来自合成语音和模型。",
           "file": "board/edition/1440-zh-CN-voice-diagnostics.png",

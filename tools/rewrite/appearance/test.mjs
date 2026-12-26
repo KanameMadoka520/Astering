@@ -158,7 +158,7 @@ async function review(mobile) {
 		await openBoard()
 		// Interrupt the real view module, then explicitly recover after reconnecting.
 		const interrupted = (url) =>
-			url.origin === base && /^\/assets\/Project-[a-z0-9._-]+\.js$/i.test(url.pathname)
+			url.origin === base && /^\/assets\/Board-[a-zA-Z0-9._-]+\.js$/.test(url.pathname)
 		await p.route(interrupted, (r) => r.abort('connectionreset'))
 		await p.reload()
 		await expect(button).toBeVisible()

@@ -1,12 +1,15 @@
 /** Run from web/ after pnpm build. Static imports of each entry once,
  * gzip level 6 per file. Does not represent browser transfer totals. */
 import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import assert from 'node:assert/strict'
-const manifest = JSON.parse(readFileSync('dist/.vite/manifest.json'))
+const root = process.argv[2] ?? 'dist'
+const manifest = JSON.parse(readFileSync(join(root, '.vite/manifest.json')))
+const board = manifest['src/board/Board.svelte'] ? 'src/board/Board.svelte' : 'src/workspace/Project.svelte'
 const sources = [
 	'index.html',
-	'src/workspace/Project.svelte',
+	board,
 	'src/views/Views.svelte',
 	'src/calendar/Calendar.svelte',
 	'src/notes/Notes.svelte',
@@ -20,7 +23,7 @@ for (const route of sources) {
 		seen.add(id)
 		const node = manifest[id]
 		const js = node.file.endsWith('.js')
-			? gzipSync(readFileSync('dist/' + node.file), { level: 6 }).byteLength
+			? gzipSync(readFileSync(join(root, node.file)), { level: 6 }).byteLength
 			: 0
 		return js + (node.imports ?? []).reduce((sum, imported) => sum + cost(imported), 0)
 	}
@@ -34,6 +37,6 @@ for (const route of sources) {
 		seen.size,
 		'chunks',
 	)
-	if (route === 'index.html' || route === 'src/workspace/Project.svelte')
+	if (route === 'index.html' || route === board)
 		assert.ok(bytes <= 250 * 1024, 'Initial bundle exceeded 250 KiB')
 }

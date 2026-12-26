@@ -1,3 +1,4 @@
+import { projectPages } from './projectPages'
 import { completed } from '../board/cards'
 import type { Relation } from '../board/types'
 import * as api from '@sdk/sdk.gen'
@@ -14,22 +15,17 @@ import { Failure, type Session } from './session'
 export const projectIndex = (session: Session) => ({
 	queryKey: ['projects'],
 	queryFn: async ({ signal }: { signal: AbortSignal }) => {
-		const list: Project[] = []
-		const seen = new Set<number>()
-		for (let page = 1; ; page++) {
-			const { data } = await api.projectsList({
-				client: session.client,
-				query: { expand: 'permissions', is_archived: true, page, per_page: 50 },
-				signal,
-			})
-			const old = list.length
-			for (const p of data.items ?? [])
-				if (p.id && !seen.has(p.id)) {
-					list.push(p)
-					seen.add(p.id)
-				}
-			if (list.length === old || page >= (data.total_pages ?? 1)) break
-		}
+		const list = await projectPages(
+			async (page, active) => {
+				const { data } = await api.projectsList({
+					client: session.client,
+					query: { expand: 'permissions', is_archived: true, page, per_page: 50 },
+					signal: active,
+				})
+				return data
+			},
+			AbortSignal.any([session.signal, signal]),
+		)
 		session.check()
 		return list
 	},

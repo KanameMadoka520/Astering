@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ProjectView from '../workspace/Project.svelte'
 	import { untrack } from 'svelte'
 	import {
 		ListFilter,
@@ -94,11 +95,7 @@
 		<div class="stage" role="status">{zh ? '正在读取条件…' : 'Opening rule…'}</div>
 	{:else if project && view}
 		{#key project.id + ':' + view.id + ':' + project.updated}
-			{#await view.view_kind === 'kanban' ? import('../workspace/Project.svelte') : import('../views/Views.svelte')}
-				<div class="stage" role="status">{zh ? '正在匹配任务…' : 'Finding matches…'}</div>
-			{:then page}
-				<page.default {project} {view} {session} {lang} {nav} bind:masked />
-			{:catch error}<Issue {lang} {error} />{/await}
+			<ProjectView {project} {view} {session} {lang} {nav} bind:masked />
 		{/key}
 	{:else}
 		<Issue {lang}>{zh ? '找不到这个筛选或视图。' : 'Filter or view not found.'}</Issue>

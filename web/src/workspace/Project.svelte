@@ -1,14 +1,9 @@
 <script lang="ts">
-	import { onNextPeriod } from '../tasks/periods'
-	import { untrack } from 'svelte'
-	import { createQuery } from '@tanstack/svelte-query'
 	import type { Project, ProjectView, Lang } from '../board/types'
 	import type { Navigation } from '../core/navigation.svelte'
-	import { boardSource, taskQuery } from '../core/projects'
 	import type { Session } from '../core/session'
-	import { lastView } from '../views/memory'
-	import Issue from '../shell/Issue.svelte'
-	import Board from '../board/Board.svelte'
+	import BoardPage from './BoardPage.svelte'
+	import ModuleIssue from '../shell/ModuleIssue.svelte'
 	let {
 		session,
 		project,
@@ -24,63 +19,16 @@
 		nav: Navigation
 		masked?: boolean
 	} = $props()
-	const source = untrack(() => boardSource(session, project, view))
-	const board = createQuery(() => source.getBoard)
-	const detail = createQuery(() => taskQuery(session, nav.current.task))
+
 	let zh = $derived(lang === 'zh-CN')
-	$effect(() =>
-		onNextPeriod(
-			(board.data ?? []).map((b) => b.tasks),
-			() => void board.refetch(),
-		),
-	)
 </script>
 
-{#if board.isError}
-	<Issue error={board.error} {lang} retry={() => board.refetch()} />
-{:else if !board.data}
-	<div role="status" class="stage">{zh ? '正在加载栏目和任务…' : 'Loading columns and tasks…'}</div>
+{#if view.view_kind === 'kanban'}
+	<BoardPage {session} {project} {view} {lang} {nav} bind:masked />
 {:else}
-	{#if detail.isError && nav.current.task}
-		<div class="problem" role="alert">
-			<span>{zh ? '无法打开此任务，请确认权限和网络。' : 'Check your access and connection.'}</span>
-			<button class="action" onclick={() => detail.refetch()}>{zh ? '重试' : 'Retry'}</button>
-			<button class="action" onclick={() => nav.select(null)}>{zh ? '返回看板' : 'Back to board'}</button>
-		</div>
-	{/if}
-	<Board
-		{lang}
-		{project}
-		{view}
-		userId={session.user.id!}
-		timezone={session.user.settings?.timezone}
-		buckets={board.data}
-		selection={detail.isError ? null : nav.current.task}
-		anchorBucket={Number(nav.url.searchParams.get('bucket')) || undefined}
-		detail={detail.data}
-		onselect={nav.select}
-		guard={nav.guard}
-		clean={nav.clean}
-		onlinked={(id: number) => (session.guest ? nav.select(id, true) : nav.go('/tasks/' + id))}
-		onmanageviews={session.guest || project.id! < 0
-			? undefined
-			: () => nav.go('/projects/' + project.id + '/settings/views?view=' + view.id)}
-		onview={(v) => nav.go(lastView(session, project.id!, v.id!))}
-		privateMode={masked}
-		onprivacy={(value) => (masked = value)}
-		apiBaseUrl={location.origin + '/api/v2'}
-		{...source.actions}
-	/>
+	{#await import('../views/Views.svelte')}
+		<div role="status" class="stage">{zh ? '正在打开项目视图…' : 'Opening project view…'}</div>
+	{:then page}
+		<page.default {project} {view} {session} {lang} {nav} bind:masked />
+	{:catch}<ModuleIssue {zh} {nav} />{/await}
 {/if}
-
-<style>
-	.problem {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 8px;
-		font-size: 0.875rem;
-		padding: 4px 12px;
-		color: var(--error);
-	}
-</style>
