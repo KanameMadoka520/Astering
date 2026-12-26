@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { welcome } from './welcome-journey.mjs'
+import { welcome, savedReceipts } from './welcome-journey.mjs'
 import { dockJourney } from './companion-journey.mjs'
 import { dictate, navigate, voiceFixture } from '../speech/journey.mjs'
 import { mkdirSync } from 'node:fs'
@@ -110,6 +110,7 @@ async function check(width, lang = 'zh-CN') {
 		await p.locator('button[type=submit]').click()
 		await p.locator('.ar-viewport article[data-index="999"]').waitFor()
 		if (simulator && process.env.ASTERING_WELCOME_ONLY === '1') {
+			await savedReceipts(p, base, shot, name)
 			await welcome(p, base, shot, name)
 			return
 		}
@@ -218,6 +219,7 @@ async function check(width, lang = 'zh-CN') {
 			assert.equal(new URL(p.url()).searchParams.has('chat'), false)
 		}
 		if (simulator) {
+			await savedReceipts(p, base, shot, name)
 			await welcome(p, base, shot, name)
 			await interact(p, name, width, mobile)
 			await profile(p, name)

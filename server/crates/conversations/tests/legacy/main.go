@@ -56,6 +56,9 @@ func seed(dir string, count, turns, owner int, secret string) {
 			Reply:        reply,
 			SystemPrompt: "synthetic-hidden-symbol",
 		}
+		if count == 70 && turns == 1 && i == 42 {
+			receiptFixture(&result)
+		}
 		record := map[string]any{
 			"id":       id,
 			"title":    title,
@@ -241,4 +244,25 @@ func main() {
 			"results": results,
 		}))
 	}
+}
+
+// Browser-only fixture. Keep the .81 JSON tags, operation IDs and encrypted
+// layout. The unrelated provider claim has no corresponding commit.
+func receiptFixture(result *tcyai.RunResult) {
+	result.Reply = "操作结果以执行回执为准。"
+	add := func(tool, args, data string, projects ...int64) {
+		id := fmt.Sprintf("018cf7ac-cee6-798d-9888-%012d", 300+len(result.Operations))
+		op := tcyai.Operation{ID: id, Tool: tool, Arguments: args, Status: "succeeded", Verified: true, ProjectIDs: projects}
+		result.Operations = append(result.Operations, op)
+		result.Actions = append(result.Actions, tcyai.Action{ResultRef: id, Tool: tool, Arguments: args, Result: data, Success: true})
+	}
+	hash := strings.Repeat("a", 64)
+	add("insert_chat_image", `{"id":11,"attachment_id":"test"}`, `{"id":11,"project_id":2,"title":"定稿","description":"<img src='https://example.test/never'>"}`, 2)
+	add("reorder_view_tasks", `{"project_id":2,"view_id":4,"bucket_id":9,"task_ids":[11,12]}`, `{"project_id":2,"view_id":4,"bucket_id":9,"task_ids":[11,12],"verified":true,"view_kind":"kanban","changed_positions":[],"manual_order_saved":true,"position_recalculated":false,"order_version":"`+hash+`"}`, 2)
+	add("remove_project_share", `{"project_id":2,"user_id":17,"username":"observer"}`, `{"project_id":2,"user_id":17,"username":"observer","verified":true,"permission":"none","effective_permission":"read"}`, 2)
+	add("save_chat_image_to_drive", `{"source_id":"`+hash+`"}`, `{"source_id":"`+hash+`","content_id":"`+hash+`","verified":true,"drive_file_id":15,"file_name":"接收机.png","reused":true}`)
+	add("set_project_background", `{"project_id":2,"source_id":"`+hash+`"}`, `{"project_id":2,"has_background":true,"source_id":"`+hash+`","content_id":"`+hash+`","verified":true,"drive_file_id":15,"file_name":"接收机.png","reused":true}`, 2)
+	claim := result.Actions[0]
+	claim.ResultRef = "not-committed"
+	result.Actions = append(result.Actions, claim)
 }

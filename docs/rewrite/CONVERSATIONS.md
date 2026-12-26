@@ -457,3 +457,9 @@ nice -n15 tools/rewrite/lab run python3 -Bu server/crates/conversations/tests/le
 保留深链的正整数 project 参数，避免把其他查询参数、临时草稿和 URL 片段带给模型。初次发送在会话已创建后失败时，保留原文字、请求键和已选范围，复用同一会话重试。仅发送附件时按界面语言附上明确的文件阅读提示。
 
 `server/target/conversations-speech-tests-welcome.log` 记录 552 条单测通过，`conversations-speech-types-welcome.log` 记录类型检查无错误与警告。在本节前的浏览器隔离命令中设置 `ASTERING_CONVERSATIONS_SMOKE=1`、`ASTERING_TEST_MODEL=local`、`ENGINE=chromium` 可复跑。加 `ASTERING_WELCOME_ONLY=1` 只跑起草交互。完整回归 `conversations-browser-chromium-welcome5.log` 通过 1440 中文与 320 英文两组。包括起草、示例、取消上传、纯附件发送、未配置模型，以及主动模拟首次请求被拒绝后重试，随后继续验证历史列表和千轮记录、语音、权限审核与悬浮窗恢复。日志中的每组一次 400 由脚本注入。
+
+## 兼容 .81 的工具回执
+
+原版 `pkg/modules/tcyai/runtime.go` 将操作编号写入动作的 `result_ref`，Rust 写工具沿用这一关联，未生成操作的只读调用继续生成独立引用。任务插图、手动顺序、协作权限与项目背景卡片均匹配唯一回执编号、工具名、精确参数、成功状态、服务端验证结果和项目范围。缺少任一要素、来源是外接 MCP、重复编号、返回失败或结果不确定时均不生成快捷链接。旧版插图保存返回的 HTML 只做类型检查，不参与渲染。项目权限区分直接与实际权限，打开手动顺序时自动指向对应看板栏目或以位置升序展示的列表。
+
+`tests/legacy/main.go` 专为浏览器 70 行目录准备一条 .81 加密记录。用最新源码重新构建 `conversations-oracle` 后按上节起草交互复跑，可验证五条有效回执、一条错配动作及正文中的外部图片地址。浏览器测试切换整页前等候最终会话存储占用查询完成，避免中途打断触发 WebKit 网络错误。记录见 `server/target/conversations-browser-chromium-receipts1.log` 和 `conversations-browser-webkit-receipts4.log`，1440 中文和 320 英文均通过。运行时单测 28/28，Web 会话、语音与原生联动单测 557/557，类型检查零错误和警告。

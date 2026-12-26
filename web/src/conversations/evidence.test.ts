@@ -1,6 +1,7 @@
 import { it, expect } from 'vitest'
 import { evidence, imageProposal, affectedResources, deletionPlan, taskPlan, grantPlan } from './evidence'
 const record = {
+	result_ref: 'synthetic-image',
 	tool: 'insert_chat_image',
 	arguments: '{"id":7}',
 	success: true,
@@ -14,6 +15,7 @@ const record = {
 	}),
 }
 const receipt = {
+	id: record.result_ref,
 	tool: record.tool,
 	arguments: record.arguments,
 	status: 'succeeded',

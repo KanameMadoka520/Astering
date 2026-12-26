@@ -1,64 +1,29 @@
 import type { RunResult } from '@sdk/types.gen'
 import type { Session } from '../core/session'
-const changes = new Set([
-	'insert_chat_image',
-	'update_task_description_image',
-	'remove_task_description_image',
-])
-const positive = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0
-const hash = (h: unknown): h is string => typeof h === 'string' && /^[a-f0-9]{64}$/.test(h)
-type ImageChange = { task: number; project: number; label: string; tool: string }
+import {
+	receipts,
+	positive,
+	hash,
+	imageTools as changes,
+	grantTools as sharingWrites,
+	backgroundTools as backgrounds,
+} from './receipts'
 type Reply = { question: string; answer: string }
 export function evidence(run: RunResult) {
 	const questions: Reply[] = []
-	const images: ImageChange[] = []
-	// Only local, verified receipts can produce navigation and cache updates.
-	const trusted = new Map<string, Set<number>>()
-	for (const op of run.operations ?? []) {
-		if (
-			!op.external &&
-			op.tool &&
-			changes.has(op.tool) &&
-			op.verified &&
-			op.status === 'succeeded' &&
-			op.project_ids?.length === 1
-		) {
-			const key = op.tool + ' ' + op.arguments
-			const projects = trusted.get(key) ?? new Set<number>()
-			projects.add(op.project_ids[0])
-			trusted.set(key, projects)
-		}
-	}
 	for (const action of run.actions ?? []) {
-		const tool = action.tool
-		if (!tool || !action.success || (!changes.has(tool) && tool !== 'ask_user')) continue
+		if (action.tool !== 'ask_user' || action.success !== true) continue
 		try {
 			const args = JSON.parse(action.arguments ?? '')
 			const result = JSON.parse(action.result ?? '')
-			if (tool === 'ask_user') {
-				if (typeof args.question === 'string' && typeof result.answer === 'string')
-					questions.push({ question: args.question, answer: result.answer })
-			} else if (
-				positive(result.id) &&
-				result.id === args.id &&
-				positive(result.project_id) &&
-				trusted.get(tool + ' ' + action.arguments)?.has(result.project_id) &&
-				hash(result.description_version) &&
-				result.verified === true &&
-				result.preserved_original === true
-			) {
-				images.push({
-					tool,
-					task: result.id,
-					project: result.project_id,
-					label: typeof result.title === 'string' && result.title ? result.title : '#' + result.id,
-				})
-			}
+			if (typeof args.question === 'string' && typeof result.answer === 'string')
+				questions.push({ question: args.question, answer: result.answer })
 		} catch {
-			/* Old or incomplete audit entries remain visible in the execution log. */
+			/* Older partial answers remain in the audit timeline. */
 		}
 	}
-	return { questions, images }
+	const entries = receipts(run)
+	return { questions, entries, images: entries.filter((v) => v.kind === 'image') }
 }
 const compassWrites = new Set([
 	'create_compass_space',
@@ -67,7 +32,6 @@ const compassWrites = new Set([
 	'update_compass_entry',
 	'restore_compass_revision',
 ])
-const sharingWrites = new Set(['share_project', 'update_project_share', 'remove_project_share'])
 const projectWrites = new Set(['create_project', 'update_project', 'set_project_completed'])
 const noteWrites = new Set(['create_note', 'update_note', 'delete_note'])
 const boardWrites = new Set([
@@ -218,11 +182,6 @@ export function deletionPlan(op: import('@sdk/types.gen').Operation) {
 		return
 	}
 }
-const backgrounds = new Set([
-	'save_chat_image_to_drive',
-	'set_project_background',
-	'clear_project_background',
-])
 export function imageProposal(op: import('@sdk/types.gen').Operation) {
 	if (op.external || !op.tool || !(changes.has(op.tool) || backgrounds.has(op.tool))) return
 	try {

@@ -31,6 +31,10 @@ export async function welcome(p, base, shot, name) {
 		await send.click()
 		await p.waitForURL(/chat=/)
 		await expect(p.locator('.ar-content')).toContainText('模拟结果')
+		// We hard-reload the whole document for the next fixture. Let the
+		// final storage/attachment reconciliation GET drain first, so WebKit
+		// can report real request failures separately from a page teardown.
+		await p.waitForLoadState('networkidle')
 		await expect(text).toHaveValue('')
 		assert.equal(created.length, 1)
 		assert.equal(messages.length, 1)
@@ -61,6 +65,10 @@ export async function welcome(p, base, shot, name) {
 		await text.clear()
 		await send.click()
 		await expect(p.locator('.ar-content')).toContainText('模拟结果')
+		// We hard-reload the whole document for the next fixture. Let the
+		// final storage/attachment reconciliation GET drain first, so WebKit
+		// can report real request failures separately from a page teardown.
+		await p.waitForLoadState('networkidle')
 		assert.equal(messages.length, 2)
 		assert.ok(messages[1].message)
 		assert.equal(messages[1].attachment_ids.length, 1)
@@ -76,6 +84,8 @@ export async function welcome(p, base, shot, name) {
 		await p.goto(base + 'ai')
 		await greeting.locator('button.solid').click()
 		await p.waitForURL(/\/user\/settings\/ai/)
+		await expect(p.locator('.ar-settings [data-ai-tab]')).toBeVisible()
+		await p.waitForLoadState('networkidle')
 		assert.equal(created.length, 2)
 		// Reject the first send after creating the record. Retry must reuse
 		// that chat, the exact idempotency key and the scoped project.
@@ -102,6 +112,10 @@ export async function welcome(p, base, shot, name) {
 		assert.equal(params.has('junk'), false)
 		await send.click()
 		await expect(p.locator('.ar-content')).toContainText('模拟结果')
+		// We hard-reload the whole document for the next fixture. Let the
+		// final storage/attachment reconciliation GET drain first, so WebKit
+		// can report real request failures separately from a page teardown.
+		await p.waitForLoadState('networkidle')
 		assert.equal(created.length, 3)
 		assert.equal(messages.length, 4)
 		assert.equal(messages[2].project_id, 6)
@@ -115,4 +129,22 @@ export async function welcome(p, base, shot, name) {
 	} finally {
 		p.off('request', inspect)
 	}
+}
+
+// A new schema and the Go .81 oracle seed this precise encrypted record.
+// Neither unpaired model claims nor the task's stored HTML produce links.
+export async function savedReceipts(p, base, shot, name) {
+	await p.goto(base + 'ai?chat=018cf7ac-cee6-798d-9888-000000000042')
+	const rows = p.locator('[data-receipt]')
+	await expect(rows).toHaveCount(5)
+	const link = (kind) => p.locator('[data-receipt="' + kind + '"] a')
+	await expect(link('image')).toHaveAttribute('href', '/tasks/11')
+	await expect(link('order')).toHaveAttribute('href', '/projects/2/4?bucket=9')
+	await expect(link('grant')).toHaveAttribute('href', '/projects/2/settings/share')
+	await expect(link('save')).toHaveAttribute('href', '/drive?file=15')
+	await expect(link('background').last()).toHaveAttribute('href', '/projects/2/settings/background')
+	await expect(rows.locator('img')).toHaveCount(0)
+	assert.ok(await rows.evaluateAll((items) => items.every((el) => el.scrollWidth <= el.clientWidth)))
+	await shot(p, name + '-receipts')
+	console.log('legacy .81 receipts validated, access separated, no remote media', name)
 }
