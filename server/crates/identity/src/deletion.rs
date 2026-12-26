@@ -223,6 +223,15 @@ pub(super) async fn confirm(
     }
     check_account_removal(&mut tx, id).await?;
     revoke(&mut tx, id).await?;
+    // A canceled account request must not revive an unattended execution
+    // that started before confirmation. Keep human sessions for cancellation.
+    sqlx::query(
+        "DELETE FROM sessions WHERE user_id=$1 AND ip_address='internal'
+                 AND device_info LIKE 'Astering automation/%'",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query("UPDATE users SET deletion_scheduled_at=(clock_timestamp() AT TIME ZONE 'UTC')+INTERVAL '72 hours',
                  deletion_last_reminder_sent=NULL WHERE id=$1")
         .bind(id).execute(&mut *tx).await?;

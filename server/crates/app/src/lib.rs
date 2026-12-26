@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 mod access;
+mod admin;
 mod assistant;
 mod board;
 mod client_notifications;
@@ -116,6 +117,7 @@ impl Application {
         let v2 = Router::new()
             .route("/health", get(health))
             .route("/info", get(info))
+            .merge(admin::routes())
             .merge(projects::routes())
             .merge(versions::routes())
             .merge(collaboration::routes())

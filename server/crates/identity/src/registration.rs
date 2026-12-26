@@ -90,63 +90,15 @@ pub(super) async fn register(
     // A licensed invite must be claimed by the invitation service. Never
     // convert a supplied invitation to a public signup behind the user's back.
     let invite = invites::digest(&api, invite_token.as_deref())?;
-    validate_name(&username)?;
-    recovery::validate_email(&email)?;
-    if !LANGUAGES.contains(&language.as_str()) {
-        return Err(AuthError::VALIDATION);
-    }
-    let hash = api.password_hash(password).await?;
+    let local = Local::prepare(&api, &username, password, &email, &language).await?;
     let mut tx = api.pool.begin().await?;
     let claim = match invite {
         Some(hash) => Some(invites::claim(&mut tx, &hash).await?),
         None => None,
     };
-    let existing: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT FROM users WHERE username=$1 OR email=$1)")
-            .bind(&username)
-            .fetch_one(&mut *tx)
-            .await?;
-    if existing {
-        return Err(NAME_EXISTS);
-    }
-    recovery::reserve_email(&mut tx, &email).await?;
-    let created = Utc::now().naive_utc();
-    let pending = api.mailer_enabled().await? && !claim.as_ref().is_some_and(|c| c.skip);
-    let id: i64 = sqlx::query_scalar(
-        "INSERT INTO users (username,email,name,password,issuer,subject,status,is_admin,
-         pending_email,avatar_provider,avatar_file_id,email_reminders_enabled,discoverable_by_name,
-         discoverable_by_email,overdue_tasks_reminders_enabled,overdue_tasks_reminders_time,
-         bot_owner_id,week_start,language,timezone,export_file_id,created,updated)
-         VALUES ($1,$2,'',$3,'local','',$4,false,'','initials',0,false,false,false,true,'9:00',
-          0,0,$5,$6,0,$7,$7) RETURNING id",
-    )
-    .bind(&username)
-    .bind(&email)
-    .bind(hash.as_str())
-    .bind(i32::from(pending))
-    .bind(language)
-    .bind(&api.config.timezone)
-    .bind(created)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(|e| {
-        if e.as_database_error()
-            .is_some_and(|e| e.is_unique_violation())
-        {
-            NAME_EXISTS
-        } else {
-            AuthError::INTERNAL
-        }
-    })?;
-    let notice = if pending {
-        Some(
-            api.email_token(&mut tx, id, &email, Kind::Confirm, true)
-                .await?,
-        )
-    } else {
-        None
-    };
-    provision(&mut tx, id, &username, created).await?;
+    let (id, created, notice) = local
+        .insert(&api, &mut tx, claim.as_ref().is_some_and(|c| c.skip))
+        .await?;
     if let Some(claim) = claim {
         claim.assign(&mut tx, id, created).await?;
         // Never complete an invited signup after local entitlement revocation.
@@ -163,6 +115,95 @@ pub(super) async fn register(
         *response.status_mut() = StatusCode::CREATED;
     }
     Ok(response)
+}
+
+// Public registration, invited signup and authorized provisioning all
+// create an ordinary account first. No role-setting field enters this type.
+pub(super) struct Local<'a> {
+    username: &'a str,
+    email: &'a str,
+    language: &'a str,
+    hash: zeroize::Zeroizing<String>,
+}
+impl<'a> Local<'a> {
+    pub(super) async fn prepare(
+        api: &Api,
+        username: &'a str,
+        password: String,
+        email: &'a str,
+        language: &'a str,
+    ) -> Result<Self, AuthError> {
+        validate_name(username)?;
+        recovery::validate_email(email)?;
+        if !LANGUAGES.contains(&language) {
+            return Err(AuthError::VALIDATION);
+        }
+        let hash = api.password_hash(password).await?;
+        Ok(Self {
+            username,
+            email,
+            language,
+            hash,
+        })
+    }
+
+    pub(super) async fn insert(
+        self,
+        api: &Api,
+        db: &mut PgConnection,
+        skip: bool,
+    ) -> Result<(i64, NaiveDateTime, Option<recovery::Pending>), AuthError> {
+        let Self {
+            username,
+            email,
+            language,
+            hash,
+        } = self;
+        let existing: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT FROM users WHERE username=$1 OR email=$1)")
+                .bind(username)
+                .fetch_one(&mut *db)
+                .await?;
+        if existing {
+            return Err(NAME_EXISTS);
+        }
+        recovery::reserve_email(db, email).await?;
+        let created = Utc::now().naive_utc();
+        let pending = api.mailer_enabled().await? && !skip;
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO users (username,email,name,password,issuer,subject,status,is_admin,
+         pending_email,avatar_provider,avatar_file_id,email_reminders_enabled,discoverable_by_name,
+         discoverable_by_email,overdue_tasks_reminders_enabled,overdue_tasks_reminders_time,
+         bot_owner_id,week_start,language,timezone,export_file_id,created,updated)
+         VALUES ($1,$2,'',$3,'local','',$4,false,'','initials',0,false,false,false,true,'9:00',
+          0,0,$5,$6,0,$7,$7) RETURNING id",
+        )
+        .bind(username)
+        .bind(email)
+        .bind(hash.as_str())
+        .bind(i32::from(pending))
+        .bind(language)
+        .bind(&api.config.timezone)
+        .bind(created)
+        .fetch_one(&mut *db)
+        .await
+        .map_err(|e| {
+            if e.as_database_error()
+                .is_some_and(|e| e.is_unique_violation())
+            {
+                NAME_EXISTS
+            } else {
+                AuthError::INTERNAL
+            }
+        })?;
+        let notice = if pending {
+            Some(api.email_token(db, id, email, Kind::Confirm, true).await?)
+        } else {
+            None
+        };
+        provision(db, id, username, created).await?;
+        Ok((id, created, notice))
+    }
 }
 
 fn filter(query: &str) -> Value {

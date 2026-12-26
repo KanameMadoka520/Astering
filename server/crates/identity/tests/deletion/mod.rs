@@ -140,3 +140,63 @@ async fn last_active_administrator_cannot_be_scheduled_twice() {
     assert_eq!(count, 1);
     f.finish().await;
 }
+
+#[tokio::test]
+#[ignore = "requires isolated identity PostgreSQL .81 schema"]
+async fn unattended_sessions_cannot_outlive_revocation_or_revive_after_cancellation() {
+    let mut f = Fixture::prepare().await;
+    let (sender, mut mail) = tokio::sync::mpsc::channel(10);
+    let mut cfg = config();
+    cfg.enable_account_mail(sender);
+    f.identity = Identity::new(f.db.clone(), cfg);
+    f.app = app(&f.identity);
+    let uid = f.user("signed-in").await;
+    let other = f.user("untouched").await;
+    let session = f.login("signed-in").await.bearer();
+    let deadline = chrono::Utc::now().timestamp() + 120;
+    let task = |id| f.identity.automation_session(id, Uuid::new_v4(), deadline);
+    let old = task(uid).await.unwrap();
+    let second = task(other).await.unwrap();
+    let json = json!({"password":"signed-in"});
+    send(&f.app, &session, "request", json.clone())
+        .await
+        .expect(204);
+    let proof = read(&mut mail);
+    send(&f.app, &session, "confirm", json!({"token":proof}))
+        .await
+        .expect(204);
+    assert!(f.identity.begin_authorized(&old).await.is_err());
+    assert!(task(uid).await.is_err());
+    send(&f.app, &session, "cancel", json).await.expect(204);
+    assert!(f.identity.begin_authorized(&old).await.is_err());
+    let fresh = task(uid).await.unwrap();
+    request(
+        &f.app,
+        "POST",
+        "/api/v2/user/password",
+        Some(json!({"old_password":"signed-in","new_password":"long-enough"})),
+        &[("authorization", &session)],
+    )
+    .await
+    .expect(200);
+    me(&f.app, &session).await.error(401, 11);
+    assert!(f.identity.begin_authorized(&fresh).await.is_err());
+    let pending = task(uid).await.unwrap();
+    sqlx::query("UPDATE users SET status=2 WHERE id=$1")
+        .bind(uid)
+        .execute(&f.db)
+        .await
+        .unwrap();
+    assert!(f.identity.begin_authorized(&pending).await.is_err());
+    assert!(task(uid).await.is_err());
+    f.identity
+        .begin_authorized(&second)
+        .await
+        .unwrap()
+        .commit()
+        .await
+        .unwrap();
+    f.identity.finish_automation(&second).await.unwrap();
+    assert!(f.identity.begin_authorized(&second).await.is_err());
+    f.finish().await;
+}

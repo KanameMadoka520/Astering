@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 mod accounts;
+pub mod admin;
 mod api_keys;
 mod automation;
 pub use api_keys::{ApiKey, Permissions};

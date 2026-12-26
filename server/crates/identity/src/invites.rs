@@ -17,6 +17,9 @@ use std::collections::BTreeSet;
 pub(super) trait VerifiedFeatures: Send + Sync {
     fn user_invites(&self) -> bool;
     fn admin_panel(&self) -> bool;
+    fn license_info(&self) -> crate::admin::LicenseInfo;
+    // Provider must check the independent audit-log entitlement each time.
+    fn record_admin(&self, actor: i64, event: crate::admin::Event);
 }
 
 const HIDDEN: AuthError = AuthError::new(StatusCode::NOT_FOUND, 0, "Not Found");

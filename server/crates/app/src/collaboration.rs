@@ -122,7 +122,7 @@ async fn scope(db: &mut PgConnection, roots: &[i64]) -> Result<Vec<i64>> {
 
 // Match ordinary writes' ordered ancestor locks. Also lock the descendants
 // affected by an inherited share and recheck the scope after any wait.
-async fn lock_scope(db: &mut PgConnection, roots: &[i64]) -> Result<()> {
+pub(crate) async fn lock_scope(db: &mut PgConnection, roots: &[i64]) -> Result<()> {
     if roots.is_empty() {
         return Ok(());
     }
