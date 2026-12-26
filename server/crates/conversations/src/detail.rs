@@ -1,5 +1,6 @@
 //! Project a private file onto the fixed v2 public schema. No response ever
 //! serializes an input, checkpoint, native provider field or retry history.
+pub(crate) mod drive;
 mod recovery;
 pub(crate) mod references;
 pub(crate) mod wire;

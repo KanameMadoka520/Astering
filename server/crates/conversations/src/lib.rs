@@ -28,6 +28,8 @@ use std::{
 use storage::{Files, Key};
 use tokio::sync::Semaphore;
 
+#[cfg(feature = "http")]
+pub use detail::drive::DriveUsage;
 pub use index::Metrics;
 pub use record::{Metadata, Receipt, Summary};
 pub use uuid::Uuid;

@@ -504,3 +504,26 @@ fn thousand_turns() {
         go[3], rust[3]
     );
 }
+
+#[cfg(feature = "http")]
+#[tokio::test]
+async fn drive_sweep_private_context_and_missing_pin() {
+    let lab = Lab::new();
+    let mut raw = example(CHAT);
+    let mut file = json!({"name":"test.png","id":"a".repeat(64),"mime":"image/png","size":12,"drive_file_id":51});
+    raw["draft_attachments"] = json!([file]);
+    raw["contexts"][0][0]["attachments"] = json!([file]);
+    file["drive_file_id"] = 52.into();
+    raw["states"][1]["known_attachments"] = json!([file]);
+    lab.write(A, CHAT, &raw);
+    let found = lab.1.drive_references(A, 51).await.unwrap();
+    assert_eq!(found.len(), 1);
+    assert!(found[0].sent && found[0].draft);
+    let hidden = lab.1.drive_references(A, 52).await.unwrap();
+    assert_eq!(hidden.len(), 1);
+    assert!(!hidden[0].sent && !hidden[0].draft);
+    assert!(lab.1.drive_references(B, 51).await.unwrap().is_empty());
+    assert!(lab.1.drive_references(A, 53).await.unwrap().is_empty());
+    fs::write(lab.account(A).join(format!("{CHAT}.enc")), b"broken").unwrap();
+    assert!(lab.1.drive_references(A, 53).await.is_err());
+}
