@@ -86,7 +86,7 @@
 	let announcement = ''
 
 	const key = (v: Recognizer) =>
-		v.engine ? 'site/' + v.engine : JSON.stringify([v.id, v.name, v.rate, v.stream])
+		v.engine ? 'site/' + v.engine : JSON.stringify([v.id, v.model, v.rate, v.stream])
 	const profileKey = (v: VoiceChoice) => JSON.stringify([v.id, v.connection_id, v.model])
 	function save() {
 		commands.clear()
@@ -98,23 +98,32 @@
 		pref.mode = mode
 		pref.narrate = narrate
 	}
-	async function load() {
-		loading = true
+	let received = untrack(() => session.connectionChanges)
+	let refreshing = $state(false)
+	$effect(() => {
+		const revision = session.connectionChanges
+		if (revision === received || busy || loading || refreshing || signal.aborted) return
+		received = revision
+		untrack(() => void load(true))
+	})
+	async function load(refresh = false) {
+		if (refresh) refreshing = true
+		else loading = true
 		failed = false
 		try {
 			const base = { client: session.client, signal }
 			const [caps, choices, aliases, liveChoices] = await Promise.all([
-				api.navigationCapabilities(base),
+				refresh ? undefined : api.navigationCapabilities(base),
 				api.voiceControlOptions(base),
-				ondictate ? undefined : api.voiceAliases(base),
+				ondictate || refresh ? undefined : api.voiceAliases(base),
 				ondictate ? api.notesLiveConnections(base).catch(() => undefined) : undefined,
 			])
 			signal.throwIfAborted()
-			local = !!caps.data.local
-			book = aliases?.data
+			if (caps) local = !!caps.data.local
+			if (aliases) book = aliases.data
 			profiles = choices.data.profiles ?? []
-			const list: Recognizer[] = []
-			if (local) {
+			const list: Recognizer[] = refresh ? recognizers.filter((x) => !!x.engine) : []
+			if (local && caps) {
 				list.push({
 					id: '',
 					name: zh ? '本站 · 均衡' : 'Site · Balanced',
@@ -137,6 +146,7 @@
 					list.push({
 						id: c.id,
 						name: name || c.id,
+						model: c.model,
 						stream: !!c.streaming,
 						rate: c.sample_rate || 16000,
 						multiple: liveDictation(c, liveChoices?.data),
@@ -146,13 +156,18 @@
 			const selectedId = choices.data.default_speech
 			const match = selectedId && list.find((item) => item.id === selectedId)
 			const preferred = match && (ondictate || !local) ? key(match) : local ? 'site/balanced' : ''
-			source = pref.source ?? preferred
-			profile = pref.profile ?? ''
-			if (!current || (profile && !selected)) show = true
+			// A grant appearing, expiring, or being renamed must never
+			// redirect audio, change the assistant or discard an alias draft.
+			source = source || (pref.source ?? preferred)
+			profile = profile || (pref.profile ?? '')
+			if (!current || (profile && !selected)) {
+				show = true
+				small = false
+			}
 		} catch {
-			failed = true
+			if (!signal.aborted) failed = true
 		} finally {
-			loading = false
+			loading = refreshing = false
 		}
 	}
 	function speak(label: string) {
@@ -278,7 +293,8 @@
 		void run(input)
 	}
 	function start() {
-		if (!current || busy || signal.aborted) return
+		if (!current || busy || loading || refreshing || failed || signal.aborted || (profile && !selected))
+			return
 		show = false
 		small = false
 		problem = output = heard = draft = ''
@@ -402,7 +418,7 @@
 		{:else if small}
 			<button
 				class="icon-key"
-				disabled={!current || busy}
+				disabled={!current || busy || loading || refreshing || failed || (!!profile && !selected)}
 				title={zh ? '开始录音' : 'Start recording'}
 				aria-label={zh ? '开始录音' : 'Start recording'}
 				onclick={start}
@@ -445,7 +461,7 @@
 				<p role="alert">
 					{zh ? '未能读取可用连接。' : 'Could not load connections.'}
 				</p>
-				<button class="action" onclick={load}>{zh ? '重试' : 'Retry'}</button>
+				<button class="action" onclick={() => void load()}>{zh ? '重试' : 'Retry'}</button>
 			</div>
 		{/if}
 		{#if capture || working}
@@ -590,7 +606,11 @@
 					{/each}
 				</div>
 				{#if current}
-					<button class="action primary v-start" disabled={!!profile && !selected} onclick={start}>
+					<button
+						class="action primary v-start"
+						disabled={refreshing || (!!profile && !selected)}
+						onclick={start}
+					>
 						<Mic size={18} />{zh ? '开始录音' : 'Start recording'}
 					</button>
 					<small>

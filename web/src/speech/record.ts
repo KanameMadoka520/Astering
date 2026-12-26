@@ -7,6 +7,7 @@ import { Utterance, asBase64, isEmptyTranscript, type CaptureFrame } from './lan
 export type Recognizer = {
 	id: string
 	name: string
+	model?: string
 	stream: boolean
 	multiple?: boolean
 	rate: number
