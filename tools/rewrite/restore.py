@@ -121,7 +121,7 @@ def old(db,files):
 
 
 @contextmanager
-def new(db,files,*,automation_clock=False):
+def new(db,files,*,automation_clock=False,bark_queue=False):
     assert db in created
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0))
@@ -131,6 +131,8 @@ def new(db,files,*,automation_clock=False):
          "ASTERING_SERVICE_PUBLICURL":lab["ORIGIN"]+"/","ASTERING_FILES_BASEPATH":str(files)}
     if automation_clock:
         env["ASTERING_JOBS_AUTOMATIONS"]="1"
+    if bark_queue:
+        env["ASTERING_JOBS_BARK"]="1"
     binary=ROOT/"server/target"/os.environ.get("ASTERING_TEST_PROFILE","debug")/"astering"
     app=sp.Popen([binary],env=env,stdout=sp.DEVNULL)
     try:

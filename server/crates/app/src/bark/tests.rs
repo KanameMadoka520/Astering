@@ -1,0 +1,92 @@
+#![allow(clippy::field_reassign_with_default)]
+use super::*;
+use remote::{Report, decode, message};
+#[test]
+fn destination_and_redaction() {
+    let mut old = Settings::default();
+    old.device_key = "synthetic-private".into();
+    old.enabled = true;
+    let mut next = Settings::default();
+    next.enabled = true;
+    assert!(!next.validate(&old).unwrap());
+    assert_eq!(next.device_key, old.device_key);
+    let r = Record {
+        settings: next,
+        ..Default::default()
+    };
+    let data = r.public();
+    assert_eq!(data["settings"]["has_key"], true);
+    assert!(!data.to_string().contains("synthetic-private"));
+    assert!(data["settings"].get("device_key").is_none());
+    for uri in [
+        "http://some.test",
+        "https://key@some.test",
+        "https://some.test/push",
+        "https://some.test/../foo",
+        "https://some.test/%2e%2e/foo",
+        "https://some.test/#secret",
+        "https://some.test/?secret",
+        "https://some.test/%70ush",
+    ] {
+        let mut s = Settings::default();
+        s.server_url = uri.to_owned();
+        assert!(s.endpoint().is_err(), "{uri}")
+    }
+    let mut other = Settings::default();
+    other.server_url = "https://another.test".into();
+    other.enabled = true;
+    assert!(other.validate(&old).is_err());
+    other.enabled = false;
+    assert!(other.validate(&old).unwrap());
+    assert!(other.device_key.is_empty());
+}
+#[test]
+fn scope_and_preview() {
+    let mut settings = Settings::default();
+    let test = message("https://my.test/", &settings, None);
+    assert!(!test.to_string().contains("device_key"));
+    let data = json!({"kind":"reminder","title":"private","message":"secret","automation_id":uuid::Uuid::new_v4()});
+    assert!(remote::reminder("ai.automation", &data));
+    assert!(!remote::reminder("ai.automation", &json!({"kind":"agent"})));
+    for mode in [false, true] {
+        settings.preview = mode;
+        let body = message("https://my.test", &settings, Some(("ai.automation", &data)));
+        assert_eq!(body["body"].as_str().unwrap().contains("secret"), mode);
+        let data = json!({"task":{"id":12,"title":"密".repeat(900)}});
+        let body = message(
+            "https://my.test/",
+            &settings,
+            Some(("task.reminder", &data)),
+        );
+        assert_eq!(body["url"], "https://my.test/tasks/12");
+        assert_eq!(
+            body["body"].as_str().unwrap().matches('密').count(),
+            if mode { 240 } else { 0 }
+        )
+    }
+}
+#[test]
+fn receipts_do_not_echo_the_provider() {
+    assert_eq!(
+        decode(302, b"secret"),
+        Report::Failure("HTTP_302".into(), false)
+    );
+    assert_eq!(
+        decode(200, br#"{"code":429,"error":"secret"}"#),
+        Report::Failure("BARK_429".into(), true)
+    );
+    assert_eq!(decode(200, br#"{"code":200}"#), Report::Accepted);
+    assert_eq!(
+        decode(200, &vec![0; 65537]),
+        Report::Failure("INVALID_RESPONSE".into(), true)
+    );
+}
+#[tokio::test]
+async fn nonpublic_destinations_never_receive_an_http_call() {
+    let mut s = Settings::default();
+    s.server_url = "https://127.0.0.1:1".into();
+    assert_eq!(
+        remote::send(&s, json!({})).await,
+        Report::Failure("NETWORK_ERROR".into(), true)
+    );
+}

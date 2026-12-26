@@ -2,6 +2,7 @@
 mod access;
 mod admin;
 mod assistant;
+mod bark;
 mod board;
 mod client_notifications;
 mod collaboration;
@@ -132,6 +133,7 @@ impl Application {
             .merge(self.0.drive.routes())
             .merge(notes::routes())
             .merge(notifications::routes())
+            .merge(bark::routes())
             .merge(live::routes())
             .merge(board::routes())
             .merge(tasks::routes())

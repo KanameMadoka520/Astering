@@ -170,6 +170,8 @@ struct Inner {
     jobs: http::automations::Jobs,
     base: PathBuf,
     key: Key,
+    #[cfg(feature = "http")]
+    push_key: Key,
     max_page: usize,
     accounts: Mutex<VecDeque<(Owner, Arc<Account>)>>,
     readers: Arc<Semaphore>,
@@ -232,6 +234,8 @@ impl Directory {
             jobs: Default::default(),
             base: base.to_owned(),
             key: Key::from_secret(service_secret)?,
+            #[cfg(feature = "http")]
+            push_key: Key::domain(b"tcymc-bark-v1:", service_secret)?,
             max_page: max_items_per_page,
             accounts: Mutex::default(),
             readers: Arc::new(Semaphore::new(3)),

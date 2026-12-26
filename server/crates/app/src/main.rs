@@ -23,6 +23,7 @@ async fn serve() -> Result<(), &'static str> {
     let expiry = app.start_task_expiry().await?;
     let retirement = app.start_account_expiry().await?;
     let automations = app.start_automation_jobs().await?;
+    let bark = app.start_bark().await?;
     let router = app.routes();
     tracing::info!("Astering API ready");
     axum::serve(
@@ -32,7 +33,7 @@ async fn serve() -> Result<(), &'static str> {
     .with_graceful_shutdown(shutdown())
     .await
     .map_err(|_| "Service failure")?;
-    for worker in [automations, retirement, expiry, versions, reminders]
+    for worker in [bark, automations, retirement, expiry, versions, reminders]
         .into_iter()
         .flatten()
     {

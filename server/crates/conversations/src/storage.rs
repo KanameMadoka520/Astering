@@ -7,6 +7,8 @@ pub(crate) mod automations;
 pub(crate) mod media;
 #[cfg(feature = "http")]
 pub(crate) mod purge;
+#[cfg(feature = "http")]
+mod push;
 use crate::{Error, Owner, Result};
 use ring::{
     aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey},
@@ -60,11 +62,14 @@ pub(crate) struct Key(LessSafeKey);
 
 impl Key {
     pub fn from_secret(secret: &str) -> Result<Self> {
+        Self::domain(b"tcymc-ai-settings-v1:", secret)
+    }
+    pub(super) fn domain(domain: &[u8], secret: &str) -> Result<Self> {
         if secret.is_empty() {
             return Err(Error::Config);
         }
         let mut hash = Context::new(&SHA256);
-        hash.update(b"tcymc-ai-settings-v1:");
+        hash.update(domain);
         hash.update(secret.as_bytes());
         let key =
             UnboundKey::new(&AES_256_GCM, hash.finish().as_ref()).map_err(|_| Error::Config)?;
@@ -264,7 +269,11 @@ impl<'a> Files<'a> {
             return Err(Error::Limit);
         }
         let (nonce, encrypted) = self.key.seal(plain, aad)?;
-        let tmp = format!(".conversation-{}", Uuid::new_v4());
+        let tmp = if name == format!("{}.enc", self.owner.0) {
+            format!(".push-{}-{}", self.owner.0, Uuid::new_v4())
+        } else {
+            format!(".conversation-{}", Uuid::new_v4())
+        };
         let fd = fs::openat(
             &self.dir,
             tmp.as_str(),
