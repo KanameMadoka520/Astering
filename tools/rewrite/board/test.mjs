@@ -64,6 +64,7 @@ const harness = path.resolve('src/board/Harness.svelte')
 const entry = path.resolve('src/board/entry.js')
 const { output } = await build({
 	configFile: false,
+	resolve: { alias: { '@sdk': path.resolve('../frontend/src/client/generated') } },
 	logLevel: 'error',
 	root,
 	plugins: [
@@ -237,7 +238,7 @@ try {
 	await page.waitForTimeout(120)
 	assert.equal((await openFirst.textContent()).trim(), '更新后的一条记录')
 	await first.locator('[data-add]').click()
-	const create = first.locator('input').first()
+	const create = first.locator('.composer textarea').first()
 	await create.fill('样本一号')
 	await create.press('Enter')
 	await page.waitForTimeout(120)
