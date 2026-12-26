@@ -6,8 +6,7 @@ use crate::{Actor, Application, Problem, Result, tokens::scopes};
 use astering_identity::{ApiKey, Identity};
 use axum::{
     Json, Router,
-    body::Bytes,
-    extract::{DefaultBodyLimit, State},
+    extract::{Request, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -52,7 +51,6 @@ pub(crate) fn routes(app: Application, inner: Router) -> Router {
             "/api/v2/mcp",
             post(dispatch).with_state(Bridge { app, inner }),
         )
-        .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
         .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
             header::CACHE_CONTROL,
             axum::http::HeaderValue::from_static("private, no-store"),
@@ -219,15 +217,13 @@ impl<'a> Session<'a> {
         let Some(method) = r["method"].as_str() else {
             return invalid();
         };
-        if r.get("id").is_none() {
-            return None;
-        }
+        r.get("id")?;
         let result = match method {
             "initialize" => {
-                let version = match r["params"]["protocolVersion"].as_str() {
-                    Some(v @ ("2024-11-05" | "2025-03-26" | "2025-06-18" | "2025-11-25")) => v,
-                    _ => "2025-11-25",
-                };
+                let version = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"]
+                    .into_iter()
+                    .find(|&v| Some(v) == r["params"]["protocolVersion"].as_str())
+                    .unwrap_or("2025-11-25");
                 json!({"protocolVersion":version,"capabilities":{"tools":{}},
                     "serverInfo":{"name":"Astering","version":env!("CARGO_PKG_VERSION")},
                     "instructions":"Use only listed tools. Query find_action for optional actions and their exact arguments. Use fields and pagination to bound results."})
@@ -265,11 +261,9 @@ fn error(id: &Value, code: i32, message: &str) -> Value {
     json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
 }
 
-async fn dispatch(
-    State(bridge): State<Bridge>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Result<Response> {
+async fn dispatch(State(bridge): State<Bridge>, req: Request) -> Result<Response> {
+    let (parts, body) = req.into_parts();
+    let headers = parts.headers;
     if !Identity::is_api_key(&headers) || headers.get_all(header::AUTHORIZATION).iter().count() != 1
     {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
@@ -296,6 +290,9 @@ async fn dispatch(
     {
         return Ok(StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response());
     }
+    let Ok(body) = axum::body::to_bytes(body, 4 * 1024 * 1024).await else {
+        return Ok(StatusCode::PAYLOAD_TOO_LARGE.into_response());
+    };
     let Ok(payload) = serde_json::from_slice::<Value>(&body) else {
         return Ok(Json(error(&Value::Null, -32700, "Invalid JSON")).into_response());
     };
