@@ -23,6 +23,16 @@ def promote(_):
 with ThreadPoolExecutor(max_workers=2) as executor:
     assert sorted(executor.map(promote,range(2))) == [200,412]
 assert call(team, auth=editor)['max_permission']==2
+assert owner.post(url+'/members',json=dict(username='reader'),headers=tag(),timeout=10).status_code==201
+observer = url+'/members/reader'
+revision = tag()
+assert editor.get(url,timeout=10).headers['ETag'] == revision['If-Match']
+def race(admin):
+    return admin.post(observer+'/admin',json={},headers=revision,timeout=15).status_code
+with ThreadPoolExecutor(max_workers=2) as executor:
+    assert sorted(executor.map(race,[owner,editor])) == [200,412]
+assert next(m['admin'] for m in call(team)['members'] if m['username']=='reader')
+print('Two administrators: concurrent promotion of third member committed only once')
 assert owner.delete(member, headers=present, timeout=10).status_code==412
 assert owner.delete(url, headers=present, timeout=10).status_code==412
 for method in ('PUT','PATCH'):
