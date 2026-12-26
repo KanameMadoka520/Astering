@@ -176,7 +176,7 @@ async fn go(db: PgPool, _: String) {
     ] {
         sqlx::query(cmd).execute(&db).await.unwrap();
         let data = api(&app, &b, "GET", SETTINGS, Value::Null, 200).await;
-        assert_eq!(data["shared_connections"], json!([]));
+        assert!(data.get("shared_connections").is_none());
         api(
             &app,
             &b,

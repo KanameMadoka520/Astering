@@ -54,6 +54,22 @@ async fn run(db: PgPool, _: String) {
     let b = user(&db, &app, B, false).await;
     let c = user(&db, &app, Owner(73), true).await;
     let _ = user(&db, &app, Owner(74), false).await;
+    let empty = api(&app, &b, "GET", SETTINGS, Value::Null, 200).await;
+    assert!(empty.get("shared_connections").is_none() && empty.get("persona").is_none());
+    for input in [
+        "connection_id=missing&version=1".to_string(),
+        format!("connection_id=&version={}", "a".repeat(64)),
+        format!(
+            "connection_id={}&version={}",
+            "x".repeat(81),
+            "a".repeat(64)
+        ),
+    ] {
+        let path = format!("{SHARES}?{input}");
+        for (actor, status) in [("", 401), (a.as_str(), 422), (b.as_str(), 422)] {
+            api(&app, actor, "GET", &path, Value::Null, status).await;
+        }
+    }
     let providers = api(
         &app,
         &a,
@@ -90,6 +106,7 @@ async fn run(db: PgPool, _: String) {
          "base_url":"wss://{workspace_id}.example.test/v1","speech":{"workspace_id":"owner-only","hotwords":["Aster"]},"model":"realtime"}]});
     let res = api(&app, &a, "POST", SETTINGS, body.clone(), 200).await;
     assert_eq!(res["preferences"]["revision"], 8);
+    assert_eq!(res["persona"], "none");
     assert_eq!(res["connections"][0]["protocol"], "openai-chat");
     assert_eq!(res["connections"][1]["has_key"], true);
     let controls = &res["share_controls"];
@@ -214,9 +231,11 @@ async fn run(db: PgPool, _: String) {
         204,
     )
     .await;
-    assert_eq!(
-        api(&app, &b, "GET", SETTINGS, Value::Null, 200).await["shared_connections"],
-        json!([])
+    assert!(
+        api(&app, &b, "GET", SETTINGS, Value::Null, 200)
+            .await
+            .get("shared_connections")
+            .is_none()
     );
     api(
         &app,
@@ -313,9 +332,11 @@ async fn run(db: PgPool, _: String) {
         checked(&app, &a, &altered, &revision)
     );
     assert!(matches!((a1, a2), (200, 409) | (409, 200)));
-    assert_eq!(
-        api(&app, &c, "GET", SETTINGS, Value::Null, 200).await["shared_connections"],
-        json!([])
+    assert!(
+        api(&app, &c, "GET", SETTINGS, Value::Null, 200)
+            .await
+            .get("shared_connections")
+            .is_none()
     );
     assert_eq!(
         sqlx::query_scalar::<_, i64>("SELECT count(*) FROM ai_connection_shares")
@@ -325,8 +346,10 @@ async fn run(db: PgPool, _: String) {
         0
     );
     api(&app, &a, "POST", SETTINGS, body, 200).await;
-    assert_eq!(
-        api(&app, &c, "GET", SETTINGS, Value::Null, 200).await["shared_connections"],
-        json!([])
+    assert!(
+        api(&app, &c, "GET", SETTINGS, Value::Null, 200)
+            .await
+            .get("shared_connections")
+            .is_none()
     );
 }

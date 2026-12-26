@@ -54,6 +54,14 @@ async fn check(db: PgPool, _: String) {
     );
     let a = user(&db, &app, A, true).await;
     let b = user(&db, &app, B, false).await;
+    for path in [
+        format!("{PLANS}/{}", 1),
+        format!("{PLANS}/{}/runs/1", Uuid::new_v4()),
+    ] {
+        for (actor, status) in [("", 401), (a.as_str(), 422), (b.as_str(), 422)] {
+            api(&app, actor, "GET", &path, Value::Null, status).await;
+        }
+    }
     let source = Uuid::new_v4();
     let grant = Uuid::new_v4();
     let cfg = json!({"assistant":"own","connections":[{"id":"own","name":"Share","protocol":"openai-chat","model":"lab","api_key":"never-export","kind":"chat","base_url":"https://synthetic.example.test/v1"}],"share_sources":{"own":source}});

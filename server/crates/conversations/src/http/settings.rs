@@ -281,10 +281,20 @@ impl Catalog {
         let v = &self.private;
         let models: Vec<_> = connections(v).iter().map(owned).collect();
         let shares: Vec<_> = self.grants.iter().map(|(g, c)| shared(g, c)).collect();
-        Ok(
-            json!({"connections":models,"shared_connections":shares,"persona":if v["persona"]=="none"{"none"}else{"arona"},
-            "assistant":text(v,"assistant"),"transcription":text(v,"transcription"),"cleanup":text(v,"cleanup"),"preferences":preferences_of(v)?}),
-        )
+        let mut public = json!({
+            "connections":models,"assistant":text(v,"assistant"),
+            "transcription":text(v,"transcription"),"cleanup":text(v,"cleanup"),
+            "preferences":preferences_of(v)?,
+        });
+        // Unset persona means the default tone, distinct on the wire from
+        // explicitly selecting it. As in .81, empty grants are omitted.
+        if let persona @ ("arona" | "none") = text(v, "persona") {
+            public["persona"] = persona.into();
+        }
+        if !shares.is_empty() {
+            public["shared_connections"] = Value::Array(shares);
+        }
+        Ok(public)
     }
     fn find(&self, key: &str) -> Result<Selection> {
         let id = if key.is_empty() {

@@ -152,8 +152,12 @@ pub(super) fn settings_tx(access: &Access, trusted: &[i64]) -> Result<Option<Tx>
     }
 }
 
+fn valid_source(id: &str, version: &str) -> bool {
+    (1..=80).contains(&id.chars().count()) && version.chars().count() == 64
+}
+
 fn source(private: &Value, id: &str, version: &str, automation: bool) -> Result<String> {
-    if id.is_empty() || id.chars().count() > 80 || version.len() != 64 {
+    if !valid_source(id, version) {
         return Err(Error::InvalidPage);
     }
     let connection = owner_connection(private, id).ok_or(Error::Changed)?;
@@ -185,7 +189,10 @@ async fn targets(
     let per_page = filter.per_page.unwrap_or(25);
     let page = filter.page.unwrap_or(1);
     let search = filter.q.unwrap_or_default();
-    if !(1..=100).contains(&per_page)
+    // Validate public query shape before the operator-only lookup, just
+    // like .81. A syntactically valid request still requires authorization.
+    if !valid_source(&filter.connection_id, &filter.version)
+        || !(1..=100).contains(&per_page)
         || !(1..=10_000_000).contains(&page)
         || search.chars().count() > 250
         || search.contains('\0')

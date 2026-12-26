@@ -33,14 +33,26 @@ impl Catalog {
                     .map(|(g, _)| format!("shared-{}", g.id)),
             )
     }
+    fn voice_capabilities(&self) -> Value {
+        let mut flags = json!({
+            "personal":self.audio(text(&self.private,"transcription")).is_ok(),
+            "assistant":self.find("").is_ok(),
+        });
+        if !connections(&self.private).is_empty() || !self.grants.is_empty() {
+            flags["options"] = true.into();
+        }
+        if self.private["voice_aliases"]["aliases"]
+            .as_array()
+            .is_some_and(|v| !v.is_empty())
+        {
+            flags["has_aliases"] = true.into();
+        }
+        flags
+    }
 }
 impl ModelSession {
     pub async fn voice_capabilities(&self) -> Result<Value> {
-        let c = self.catalog(None).await?;
-        Ok(
-            json!({"options":!connections(&c.private).is_empty()||!c.grants.is_empty(),"personal":c.audio(text(&c.private,"transcription")).is_ok(),
-            "assistant":c.find("").is_ok(),"has_aliases":c.private["voice_aliases"]["aliases"].as_array().is_some_and(|v|!v.is_empty())}),
-        )
+        Ok(self.catalog(None).await?.voice_capabilities())
     }
     pub async fn voice_options(&self) -> Result<Value> {
         let c = self.catalog(None).await?;
@@ -130,5 +142,26 @@ impl ModelSession {
                 Ok(json!({"revision":revision,"aliases":previous["aliases"].as_array().cloned().unwrap_or_default()}))
             }
         }).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn omit_optional_flags_but_preserve_explicit_true() {
+        let mut c = Catalog {
+            private: json!({}),
+            grants: vec![],
+        };
+        let empty = json!({"personal":false,"assistant":false});
+        assert_eq!(c.voice_capabilities(), empty);
+        c.private = json!({"connections":[],"voice_aliases":{"aliases":[]}});
+        assert_eq!(c.voice_capabilities(), empty);
+        c.private = json!({"connections":[{"id":"test"}],"voice_aliases":{"aliases":[{"phrase":"private"}]}});
+        assert_eq!(
+            c.voice_capabilities(),
+            json!({"personal":false,"assistant":false,"options":true,"has_aliases":true})
+        );
     }
 }

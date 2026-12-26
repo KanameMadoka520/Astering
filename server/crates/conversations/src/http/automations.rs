@@ -6,7 +6,8 @@ use super::{
 };
 use crate::{Error, Files};
 use axum::{
-    extract::DefaultBodyLimit,
+    extract::{DefaultBodyLimit, FromRequestParts},
+    http::request::Parts,
     response::IntoResponse,
     routing::{get, post},
 };
@@ -60,6 +61,23 @@ impl Fault {
             Self::Forbidden => (StatusCode::FORBIDDEN, "automation_human_session_required"),
         };
         a.failure(code, message)
+    }
+}
+
+// The .81 UUID formats are input constraints. Preserve the authenticated
+// validation response on malformed IDs, including nested receipt IDs. Never
+// return Axum's plain-text extractor errors or echo the path.
+struct AutomationPath<T>(T);
+impl<T: serde::de::DeserializeOwned + Send> FromRequestParts<Api> for AutomationPath<T> {
+    type Rejection = Response;
+    async fn from_request_parts(
+        parts: &mut Parts,
+        api: &Api,
+    ) -> std::result::Result<Self, Self::Rejection> {
+        Path::<T>::from_request_parts(parts, api)
+            .await
+            .map(|Path(path)| Self(path))
+            .map_err(|_| api.invalid())
     }
 }
 
@@ -132,7 +150,7 @@ async fn create(State(api): State<Api>, actor: Actor, Json(raw): Json<Value>) ->
 async fn update(
     State(api): State<Api>,
     actor: Actor,
-    Path(id): Path<Uuid>,
+    AutomationPath(id): AutomationPath<Uuid>,
     Json(raw): Json<Value>,
 ) -> Response {
     save(api, actor, Some(id), raw).await
@@ -163,7 +181,7 @@ struct Revision {
 async fn remove(
     State(api): State<Api>,
     Extension((owner, principal)): Actor,
-    Path(id): Path<Uuid>,
+    AutomationPath(id): AutomationPath<Uuid>,
     Json(input): Json<Revision>,
 ) -> Response {
     if input.expected_revision < 1 {
@@ -223,7 +241,7 @@ async fn list(
 async fn read(
     State(api): State<Api>,
     Extension((owner, principal)): Actor,
-    Path(id): Path<Uuid>,
+    AutomationPath(id): AutomationPath<Uuid>,
 ) -> Response {
     match store::access(&api, owner, Some(principal), false, move |book| {
         Ok(book.entry(id)?.plan.clone())
@@ -237,7 +255,7 @@ async fn read(
 async fn history(
     State(api): State<Api>,
     Extension((owner, principal)): Actor,
-    Path(id): Path<Uuid>,
+    AutomationPath(id): AutomationPath<Uuid>,
     Query(q): Query<ListQuery>,
 ) -> Response {
     let result = store::access(&api, owner, Some(principal), false, move |book| {
@@ -249,7 +267,7 @@ async fn history(
 async fn receipt(
     State(api): State<Api>,
     Extension((owner, principal)): Actor,
-    Path((id, key)): Path<(Uuid, Uuid)>,
+    AutomationPath((id, key)): AutomationPath<(Uuid, Uuid)>,
 ) -> Response {
     match store::access(&api, owner, Some(principal), false, move |book| {
         book.entry(id)?
@@ -272,7 +290,7 @@ struct Request {
 async fn run(
     State(api): State<Api>,
     Extension((owner, principal)): Actor,
-    Path(id): Path<Uuid>,
+    AutomationPath(id): AutomationPath<Uuid>,
     Json(input): Json<Request>,
 ) -> Response {
     if !(8..=80).contains(&input.request_id.len()) {
