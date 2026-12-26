@@ -16,14 +16,18 @@ use std::collections::BTreeMap;
 mod calendar;
 pub(crate) use calendar::read as read_calendar;
 pub(crate) use labels::list as list_labels;
+mod discussion;
 mod filter;
 mod labels;
+mod reactions;
 mod relations;
 use axum::response::{IntoResponse, Redirect, Response};
 
 pub fn routes() -> Router<Application> {
     Router::new()
         .merge(relations::routes())
+        .merge(discussion::routes())
+        .merge(reactions::routes())
         .route(
             "/tasks/{task}/repeat-buckets/{view}",
             get(mutations::read_policy::<SharedActor>)
@@ -156,6 +160,7 @@ pub async fn hydrate(
         }
         tasks.insert(id, v);
     }
+    discussion::expand(conn, &mut tasks, page).await?;
     let rows = sqlx::query(
         "SELECT r.task_id AS source,r.relation_kind,t.* FROM task_relations r
        JOIN tasks t ON t.id=r.other_task_id WHERE r.task_id=ANY($1) AND t.project_id=ANY($2)
