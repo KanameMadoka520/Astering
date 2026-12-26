@@ -20,6 +20,10 @@ async function run(width, token, sea) {
 		errors.push('external image')
 		return r.abort()
 	})
+	p.on('request', (r) => {
+		if (r.resourceType() === 'image' && /\/tasks\/\d+\/attachments\//.test(r.url()))
+			errors.push([width, 'unauthenticated image request'])
+	})
 	p.on('response', (r) => {
 		if (r.status() >= 400 && new URL(r.url()).pathname !== '/api/v2/user/token/refresh')
 			errors.push([width, r.status(), new URL(r.url()).pathname])
@@ -108,6 +112,8 @@ async function run(width, token, sea) {
 		assert(current.description.includes('3.0'))
 		for (const f of [a, b]) assert(current.description.includes('/api/v2' + path + '/attachments/' + f.id))
 		assert(!current.description.includes('blob:'))
+		assert(!current.description.includes('data-task-source'))
+		assert.equal((current.description.match(/<img src=/g) ?? []).length, 2)
 		await btn('写评论').click()
 		await insert(a.id)
 		await btn('发布评论').click()

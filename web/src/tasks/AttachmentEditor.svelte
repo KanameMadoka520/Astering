@@ -57,7 +57,12 @@
 		},
 		renderHTML({ node }) {
 			const { id, alt, title } = node.attrs
-			return ['img', { src: attachmentPath(original.id, id), alt, ...(title ? { title } : {}) }]
+			// WebKit fetches src even on detached nodes created during getHTML().
+			// Emit an inert attribute and materialize the URL only in the wire string.
+			return [
+				'img',
+				{ 'data-task-source': attachmentPath(original.id, id), alt, ...(title ? { title } : {}) },
+			]
 		},
 		addNodeView() {
 			return ({ node }) => {
@@ -110,7 +115,14 @@
 			: 'This text is read-only to preserve embedded media and special formatting.'}
 	</p>
 {:else}
-	<TextEditor {lang} {initial} {label} {disabled} {change} {extension} />
+	<TextEditor
+		{lang}
+		{initial}
+		{label}
+		{disabled}
+		change={(html) => change(html.replaceAll('<img data-task-source="', '<img src="'))}
+		{extension}
+	/>
 	{#if session && photos.length}
 		<div class="picker">
 			<select
