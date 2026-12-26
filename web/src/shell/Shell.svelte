@@ -4,6 +4,8 @@
 	import {
 		Tags,
 		UsersRound,
+		Globe2,
+		UserRoundCog,
 		HardDrive,
 		CalendarDays,
 		Orbit,
@@ -91,6 +93,8 @@
 		home: zh ? '工作台' : 'Workspace',
 		history: zh ? '项目时间线' : 'Project timeline',
 		upcoming: zh ? '近期' : 'Upcoming',
+		settings: zh ? '个人设置' : 'Account settings',
+		showcase: zh ? '公开主页' : 'Public profile',
 		storage: zh ? '存储空间' : 'Storage',
 		aiSettings: zh ? '模型与共享' : 'Models & sharing',
 		compass: zh ? '星图' : 'Compass',
@@ -120,6 +124,8 @@
 					(route.name === 'labels' && labels.tags) ||
 					(route.name === 'upcoming' && labels.upcoming) ||
 					(route.name === 'aiSettings' && labels.aiSettings) ||
+					(route.name === 'settings' && labels.settings) ||
+					(route.name === 'showcase' && labels.showcase) ||
 					(route.name === 'storage' && labels.storage) ||
 					(route.name === 'notes' && labels.notes) ||
 					(route.name === 'compass' && labels.compass) ||
@@ -394,6 +400,22 @@
 			<div class="stage" role="status">{zh ? '正在读取项目与访问权限…' : 'Loading projects and access…'}</div>
 		{:else if home}
 			<Dashboard {session} {lang} {nav} projects={active} />
+		{:else if route.name === 'settings'}
+			{#await import('../settings/Settings.svelte')}
+				<div role="status" class="stage">{zh ? '正在读取账户设置…' : 'Loading account settings…'}</div>
+			{:then page}
+				<page.default {session} {lang} {nav} {language} {theme} {appearance} {exit} projects={active} />
+			{/await}
+		{:else if route.name === 'showcase'}
+			{#await import('../showcase/Showcase.svelte')}
+				<div role="status" class="stage">
+					{zh ? '正在打开公开主页设置…' : 'Opening public profile settings…'}
+				</div>
+			{:then page}
+				<page.default {session} {lang} {nav} projects={active} />
+			{:catch err}
+				<Issue {lang} error={err} />
+			{/await}
 		{:else if route.name === 'upcoming'}
 			{#await import('../calendar/Upcoming.svelte')}
 				<div role="status" class="stage">{zh ? '正在打开近期任务…' : 'Opening upcoming tasks…'}</div>
@@ -505,6 +527,15 @@
 				class="action"
 				onclick={() => {
 					account?.close()
+					nav.go('/user/settings/general')
+				}}
+			>
+				<UserRoundCog size={18} />{labels.settings}
+			</button>
+			<button
+				class="action"
+				onclick={() => {
+					account?.close()
 					nav.go('/user/settings/ai')
 				}}
 			>
@@ -518,6 +549,15 @@
 				}}
 			>
 				<HardDrive size={18} />{labels.storage}
+			</button>
+			<button
+				class="action"
+				onclick={() => {
+					account?.close()
+					nav.go('/user/settings/showcase')
+				}}
+			>
+				<Globe2 size={18} />{labels.showcase}
 			</button>
 			<button class="action" disabled={busy} onclick={() => leave(true)}>
 				<ArrowRightLeft size={18} />{zh ? '记住此账号并切换' : 'Remember and switch'}

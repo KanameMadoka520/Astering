@@ -12,6 +12,7 @@ export function route(url: URL) {
 		'/calendar': 'calendar',
 		'/teams': 'teams',
 		'/teams/new': 'teams',
+		'/user/settings/showcase': 'showcase',
 		'/user/settings/storage': 'storage',
 		'/user/settings/ai': 'aiSettings',
 		'/tasks/by/upcoming': 'upcoming',
@@ -34,6 +35,12 @@ export function route(url: URL) {
 			: Object.hasOwn(paths, url.pathname)
 				? paths[url.pathname as keyof typeof paths]
 				: 'missing'
+	if (
+		/^\/user\/settings(?:\/(?:general|avatar|email-update|password-update|sessions|totp))?\/?$/.test(
+			url.pathname,
+		)
+	)
+		return { name: 'settings', project: null, view: null, task: null } as const
 	const history = /^\/projects\/([1-9]\d*)\/versions\/?$/.exec(url.pathname)
 	if (history) return { name: 'versions', project: Number(history[1]), view: null, task: null } as const
 	const team = /^\/teams\/[1-9]\d*\/edit\/?$/.test(url.pathname)

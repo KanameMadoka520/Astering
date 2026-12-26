@@ -19,7 +19,11 @@
 	)
 	let theme = $state<Theme>(readPreference('theme', ['auto', 'light', 'dark', 'stars'], 'auto'))
 	let dark = $state(matchMedia('(prefers-color-scheme: dark)').matches)
-	const invite = takeInvitation()
+	// Any public profile path, including an invalid one, must never trigger
+	// a private-session refresh or enroll the page in cross-tab account sync.
+	const publicPath = location.pathname.startsWith('/p/')
+	const slug = /^\/p\/([a-z0-9][a-z0-9-]{2,47})\/?$/.exec(location.pathname)?.[1]
+	const invite = publicPath ? undefined : takeInvitation()
 	const nav = new Navigation()
 	let generation = 0
 	let channel: BroadcastChannel | undefined
@@ -74,14 +78,14 @@
 		const update = () => (dark = media.matches)
 		media.addEventListener('change', update)
 		window.addEventListener('popstate', nav.pop)
-		if (!invite && typeof BroadcastChannel !== 'undefined') {
+		if (!publicPath && !invite && typeof BroadcastChannel !== 'undefined') {
 			channel = new BroadcastChannel('astering.session')
 			channel.onmessage = () => {
 				reset()
 				nav.go('/', true)
 			}
 		}
-		if (!invite)
+		if (!publicPath && !invite)
 			void login({ kind: 'resume' })
 				.catch((error) => {
 					offline = !(error instanceof Failure && [400, 401, 403].includes(error.status))
@@ -96,7 +100,25 @@
 	})
 </script>
 
-{#if invite}
+{#if publicPath}
+	{#if slug}
+		{#await import('./showcase/Public.svelte')}
+			<div class="stage" role="status">
+				<Brand />{lang === 'zh-CN' ? '正在打开公开主页…' : 'Opening public profile…'}
+			</div>
+		{:then page}
+			<page.default {lang} {slug} />
+		{:catch}
+			<div class="stage" role="alert">
+				{lang === 'zh-CN' ? '页面加载失败，请刷新重试。' : 'Could not load this page. Reload to try again.'}
+			</div>
+		{/await}
+	{:else}
+		<div class="stage" role="alert">
+			{lang === 'zh-CN' ? '公开主页不可用。' : 'Public profile unavailable.'}
+		</div>
+	{/if}
+{:else if invite}
 	{#await import('./guest/Entry.svelte')}
 		<div class="stage" role="status">
 			<Brand />{lang === 'zh-CN' ? '正在打开分享链接…' : 'Opening shared link…'}
