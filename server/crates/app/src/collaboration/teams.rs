@@ -1,3 +1,11 @@
+use super::{
+    MISSING_TEAM, READ_ACCESS, cleanup, lock_scope, member_ids, person, public_teams, user,
+};
+use crate::{
+    Actor, Application, Problem, Result,
+    access::{ProjectId, Tx},
+    query::{Page, stamp},
+};
 use axum::{
     Json,
     extract::{Path, RawQuery, State},
@@ -8,19 +16,7 @@ use chrono::Utc;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
-use std::{
-    collections::BTreeMap,
-    hash::{DefaultHasher, Hash, Hasher},
-};
-
-use super::{
-    MISSING_TEAM, READ_ACCESS, cleanup, lock_scope, member_ids, person, public_teams, user,
-};
-use crate::{
-    Actor, Application, Problem, Result,
-    access::{ProjectId, Tx},
-    query::{Page, stamp},
-};
+use std::collections::BTreeMap;
 
 const ONLY_ADMIN: Problem = Problem::Request(
     StatusCode::BAD_REQUEST,
@@ -226,22 +222,42 @@ pub(super) async fn read(
 ) -> Result<Response> {
     let (mut tx, _) = app.snapshot(&actor).await?;
     let admin = role(&mut tx, id, &actor).await?;
-    let mut team = one(&mut tx, id).await?;
+    let response = representation(&app, &mut tx, id, admin, &headers).await?;
     tx.commit().await?;
+    Ok(response)
+}
+
+async fn representation(
+    app: &Application,
+    db: &mut PgConnection,
+    id: i64,
+    admin: bool,
+    headers: &HeaderMap,
+) -> Result<Response> {
+    let mut team = one(db, id).await?;
     team["max_permission"] = if admin { 2 } else { 0 }.into();
-    let mut hasher = DefaultHasher::new();
-    team.hash(&mut hasher);
-    let tag = format!("\"{:016x}\"", hasher.finish());
-    let unchanged = headers
-        .get(header::IF_NONE_MATCH)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|tags| tags.split(',').any(|v| v.trim() == tag));
-    let response = if unchanged {
-        StatusCode::NOT_MODIFIED.into_response()
-    } else {
-        app.envelope("TeamReadBody", team).into_response()
-    };
-    Ok(([(header::ETAG, tag)], response).into_response())
+    crate::query::conditional(headers, app.envelope("TeamReadBody", team))
+}
+
+// Called after edit() has locked the team and revalidated the caller.
+async fn require_current(
+    app: &Application,
+    db: &mut PgConnection,
+    id: i64,
+    admin: bool,
+    headers: &HeaderMap,
+) -> Result<()> {
+    if headers.contains_key(header::IF_MATCH) {
+        let response = representation(app, db, id, admin, headers).await?;
+        if response.status() == StatusCode::PRECONDITION_FAILED {
+            return Err(Problem::Request(
+                StatusCode::PRECONDITION_FAILED,
+                0,
+                "The team has changed. Check its current details before retrying.",
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -288,28 +304,32 @@ pub(super) async fn replace(
     State(app): State<Application>,
     actor: Actor,
     Path(id): Path<i64>,
+    headers: HeaderMap,
     Json(body): Json<Team>,
 ) -> Result<Json<Value>> {
-    update(&app, &actor, id, body, false).await
+    update(&app, &actor, id, &headers, body, false).await
 }
 pub(super) async fn patch(
     State(app): State<Application>,
     actor: Actor,
     Path(id): Path<i64>,
+    headers: HeaderMap,
     Json(body): Json<Team>,
 ) -> Result<Json<Value>> {
-    update(&app, &actor, id, body, true).await
+    update(&app, &actor, id, &headers, body, true).await
 }
 async fn update(
     app: &Application,
     actor: &Actor,
     id: i64,
+    headers: &HeaderMap,
     team: Team,
     partial: bool,
 ) -> Result<Json<Value>> {
     validate(&team, partial)?;
     let description = team.description.map(|s| ammonia::clean(&s));
     let Edit { mut tx, .. } = edit(app, actor, id, false).await?;
+    require_current(app, &mut tx, id, true, headers).await?;
     sqlx::query(
         "UPDATE teams SET name=COALESCE($2,name),description=COALESCE($3,description),
         is_public=COALESCE($4,is_public),updated=$5 WHERE id=$1",
@@ -334,8 +354,10 @@ pub(super) async fn remove(
     State(app): State<Application>,
     actor: Actor,
     Path(id): Path<i64>,
+    headers: HeaderMap,
 ) -> Result<StatusCode> {
     let Edit { mut tx, roots, .. } = edit(&app, &actor, id, false).await?;
+    require_current(&app, &mut tx, id, true, &headers).await?;
     let members = member_ids(&mut tx, id).await?;
     let spaces: Vec<i64> =
         sqlx::query_scalar("SELECT id FROM compass_spaces WHERE team_id=$1 ORDER BY id FOR UPDATE")
@@ -381,9 +403,11 @@ pub(super) async fn add(
     State(app): State<Application>,
     actor: Actor,
     Path(id): Path<i64>,
+    headers: HeaderMap,
     Json(member): Json<NewMember>,
 ) -> Result<Response> {
     let Edit { mut tx, .. } = edit(&app, &actor, id, false).await?;
+    require_current(&app, &mut tx, id, true, &headers).await?;
     let uid = user(&mut tx, &member.username, true).await?;
     let now = Utc::now().naive_utc();
     let key:i64=sqlx::query_scalar("INSERT INTO team_members(team_id,user_id,admin,created)
@@ -398,15 +422,17 @@ pub(super) async fn leave(
     State(app): State<Application>,
     actor: Actor,
     Path((id, name)): Path<(i64, String)>,
+    headers: HeaderMap,
 ) -> Result<Response> {
-    membership(&app, &actor, id, name, false).await
+    membership(&app, &actor, id, name, &headers, false).await
 }
 pub(super) async fn toggle(
     State(app): State<Application>,
     actor: Actor,
     Path((id, name)): Path<(i64, String)>,
+    headers: HeaderMap,
 ) -> Result<Response> {
-    membership(&app, &actor, id, name, true).await
+    membership(&app, &actor, id, name, &headers, true).await
 }
 
 async fn membership(
@@ -414,6 +440,7 @@ async fn membership(
     actor: &Actor,
     id: i64,
     name: String,
+    headers: &HeaderMap,
     toggle: bool,
 ) -> Result<Response> {
     let Edit {
@@ -440,6 +467,9 @@ async fn membership(
     if external && !toggle {
         return Err(EXTERNAL);
     }
+    // A role update is a toggle. A replay of the same request must not
+    // reverse a successful change made by another administrator.
+    require_current(app, &mut tx, id, admin, headers).await?;
     let row = sqlx::query(
         "SELECT id,COALESCE(admin,false) AS admin,created FROM team_members
         WHERE team_id=$1 AND user_id=$2 FOR UPDATE",
