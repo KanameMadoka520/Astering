@@ -11,6 +11,21 @@ use tokio_tungstenite::{
 
 type Client = WebSocketStream<TcpStream>;
 
+async fn serve(service: &Router) -> (SocketAddr, tokio::task::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let running = service.clone();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            running.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    (addr, server)
+}
+
 async fn connect(addr: SocketAddr, path: &str) -> Client {
     let request = format!("ws://{addr}/api/v2{path}");
     let socket = TcpStream::connect(addr).await.unwrap();
@@ -116,17 +131,7 @@ async fn contract(app: Application) {
     )
     .await;
     let id = note["id"].as_i64().unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let running = service.clone();
-    let server = tokio::spawn(async move {
-        axum::serve(
-            listener,
-            running.into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .await
-        .unwrap();
-    });
+    let (addr, server) = serve(&service).await;
     for (path, origin) in [
         ("/notes/live", "https://evil.example"),
         ("/notes/live?token=forbidden", "http://127.0.0.1:13789"),
@@ -221,11 +226,11 @@ async fn sharing(app: Application) {
     let service = app.routes();
     let a = user(db, &service, 71).await;
     let b = user(db, &service, 72).await;
-    let cfg = json!({"connections":[
+    let mut cfg = json!({"connections":[
         {"id":"live","base_url":"wss://{workspace_id}.example.test","speech":{"workspace_id":"owner-only","hotwords":["owner-term"]},
         "protocol":"dashscope-asr","name":"mic","kind":"transcription","model":"synthetic-asr","api_key":"never-export"}
     ]});
-    let settings = api(&service, &b, "POST", "/ai/settings", cfg, 200).await;
+    let settings = api(&service, &b, "POST", "/ai/settings", cfg.clone(), 200).await;
     let version = &settings["share_controls"][0]["version"];
     assert!(version.is_string());
     let grant = json!({"connection_id":"live","version":version,"recipients":[{"id":71,"username":"synthetic-71"}],"days":0,"allow_automations":false});
@@ -261,12 +266,33 @@ async fn sharing(app: Application) {
         .await
         .unwrap();
     model.authorize().await.unwrap();
+    let (addr, server) = serve(&service).await;
+    let mut client = connect(addr, "/ai/speech/live").await;
+    send(
+        &mut client,
+        json!({"action":"start","token":&a[7..],"connection_id":id}),
+    )
+    .await;
+    let ready = read(&mut client, "ready").await;
+    assert_eq!(ready["endpoint"], format!("shared:{key}"));
+    assert!(!ready.to_string().contains("owner-"));
+    audio(&mut client).await;
+    assert_eq!(read(&mut client, "transcript").await["final"], false);
+    cfg["connections"][0]["name"] = "mic renamed".into();
+    api(&service, &b, "POST", "/ai/settings", cfg, 200).await;
+    // A rename keeps the grant and must not interrupt an ongoing stream.
+    model.authorize().await.unwrap();
     sqlx::query("DELETE FROM ai_connection_shares WHERE id=$1")
         .bind(key)
         .execute(db)
         .await
         .unwrap();
     assert!(model.authorize().await.is_err());
+    send(&mut client, json!({"action":"stop"})).await;
+    let failure = read(&mut client, "error").await;
+    assert_eq!(failure["code"], "authentication");
+    assert!(!failure.to_string().contains("语音"));
+    server.abort();
     api(&service, &a, "POST", "/ai/transcribe", input, 400).await;
     assert_eq!(
         api(

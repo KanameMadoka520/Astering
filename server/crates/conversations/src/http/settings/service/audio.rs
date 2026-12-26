@@ -51,7 +51,16 @@ impl Catalog {
         }
         .ok_or(Error::Forbidden)?;
         let provider = provider(connection)?;
-        let key = digest(&SHA256, &serde_json::to_vec(connection)?);
+        // Renaming a shared connection preserves its binding in settings.
+        // Do not interrupt a lecture because the owner edited its caption.
+        // All routing, credential and recognition options stay pinned.
+        let pinned = connection
+            .as_object()
+            .ok_or(Error::InvalidRecord)?
+            .iter()
+            .filter(|(k, _)| k.as_str() != "name")
+            .collect::<BTreeMap<_, _>>();
+        let key = digest(&SHA256, &serde_json::to_vec(&pinned)?);
         Ok((provider, key))
     }
 }

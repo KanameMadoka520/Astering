@@ -7,6 +7,7 @@ pub(super) struct Progress {
     pub stopped: Option<Instant>,
     pub saved: u32,
     bytes: u64,
+    first_audio: Option<Instant>,
     last_audio: u64,
     partial: u32,
     pub first_text: u64,
@@ -24,6 +25,7 @@ impl Default for Progress {
             stopped: None,
             saved: 0,
             bytes: 0,
+            first_audio: None,
             last_audio: 0,
             partial: 0,
             first_text: 0,
@@ -121,13 +123,16 @@ impl Progress {
                     return Err("invalid_audio");
                 }
                 let total = self.bytes + bytes.len() as u64;
-                if total
-                    > allowance(
-                        ready.elapsed().as_millis() as u64,
-                        self.rate,
-                        start.note_id > 0,
-                    )
-                {
+                let note = start.note_id > 0;
+                let origin = if note {
+                    ready
+                } else {
+                    *self.first_audio.get_or_insert_with(Instant::now)
+                };
+                if !note && total > 180 * self.rate as u64 * 2 {
+                    return Err("limit");
+                }
+                if total > allowance(origin.elapsed().as_millis() as u64, self.rate, note) {
                     return Err("invalid_audio");
                 }
                 self.bytes = total;

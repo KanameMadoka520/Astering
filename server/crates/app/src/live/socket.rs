@@ -21,6 +21,7 @@ use tokio::{
 };
 use uuid::Uuid;
 mod progress;
+mod transcript;
 use progress::Progress;
 pub(super) type StreamResult<T> = std::result::Result<T, &'static str>;
 
@@ -338,23 +339,38 @@ async fn session(
     let (events, mut receiver) = mpsc::channel(16);
     let provider = source.run(mode, frames, events);
     tokio::pin!(provider);
-    let mut result = None;
+    let mut provider_done = false;
     let mut check = tokio::time::interval(Duration::from_secs(3));
     check.tick().await;
-    let mut words = BTreeMap::new();
-    let mut order = Vec::new();
-    let finished = loop {
+    let mut words = transcript::Transcript::default();
+    let seconds = if start.action == "control" && !start.turns {
+        15
+    } else {
+        180
+    };
+    let deadline = tokio::time::sleep(Duration::from_secs(600));
+    tokio::pin!(deadline);
+    while !provider_done || !receiver.is_empty() {
         tokio::select! {
-            res=&mut provider, if result.is_none()=>{result=Some(res);}
+            _=&mut deadline=>return Err(if stats.stopped.is_some(){"finalize_timeout"}else{"limit"}),
+            // A failed authorization or cancelled provider invalidates queued
+            // captions too. Only a successful completion may drain the queue.
+            res=&mut provider, if !provider_done=>{res?;provider_done=true;}
             Some(event)=receiver.recv()=>{
                 match event{
                     SpeechEvent::Ready=>{
+                        if stats.ready.is_some() {return Err("provider")}
                         source.check(app,&actor).await?;
                         write(ws,source.ready(&start,&actor,stats)?).await?;
-                        stats.ready=Some(Instant::now());
+                        let ready=Instant::now();
+                        stats.ready=Some(ready);
+                        if !note {
+                            deadline.as_mut().reset(ready + Duration::from_secs(seconds + 2));
+                        }
                     }
                     SpeechEvent::Caption(delta)=>{
                         if stats.ready.is_none(){return Err("provider")}
+                        if !note && !words.update(&delta)? {continue;}
                         stats.text(&delta);
                         if note{
                             if !delta.complete||delta.text.trim().is_empty(){
@@ -374,9 +390,9 @@ async fn session(
                                 }
                             }
                         }else{
-                            if !words.contains_key(&delta.id){order.push(delta.id.clone());}
-                            words.insert(delta.id.clone(),delta.text.clone());
-                            if words.len()>2048 || words.values().map(|s|s.len()+1).sum::<usize>()>65537{return Err("limit")}
+                            // Never publish a final command after a session or
+                            // model grant was revoked while audio was in flight.
+                            if delta.complete {source.check(app,&actor).await?;}
                             write(ws,json!({"type":"transcript","id":delta.id,"text":delta.text,"final":delta.complete})).await?;
                         }
                     }
@@ -387,21 +403,18 @@ async fn session(
                 if matches!(message,Message::Ping(_)|Message::Pong(_)){continue}
                 if matches!(message,Message::Close(_)){return Err("disconnected")}
                 let Some(frame)=stats.parse(message,&mut start,app,&actor).await? else{continue};
+                if !note && matches!(frame, SpeechFrame::Finish) {
+                    deadline.as_mut().reset(Instant::now() + Duration::from_secs(35));
+                }
                 sender.try_send(frame).map_err(|_|"limit")?;
             }
             _=check.tick()=>{
                 if note{start.offset(app,&actor).await?;}
                 if matches!(source,Source::Site(_)){source.check(app,&actor).await?;}
-                if stats.ready.is_some_and(|t|t.elapsed().as_secs()>if note{510}else{210}){return Err("limit")}
+                if note && stats.ready.is_some_and(|t|t.elapsed().as_secs()>510){return Err("limit")}
             }
         }
-        if let Some(res) = &result
-            && receiver.is_empty()
-        {
-            break *res;
-        }
-    };
-    finished?;
+    }
     let stop = stats.stopped.ok_or("interrupted")?;
     source.check(app, &actor).await?;
     drop(stream_slot);
@@ -410,14 +423,7 @@ async fn session(
     if note {
         done["diagnostics"] = stats.snapshot();
     } else {
-        let content = order
-            .iter()
-            .filter_map(|k| words.get(k))
-            .filter(|s| !s.is_empty())
-            .map(String::as_str)
-            .collect::<Vec<_>>()
-            .join("\n");
-        done["text"] = content.into();
+        done["text"] = words.text().into();
         done["elapsed_ms"] = stats.elapsed().into();
         done["first_text_ms"] = stats.first_text.into();
         done["audio_duration_ms"] = stats.duration().into();
