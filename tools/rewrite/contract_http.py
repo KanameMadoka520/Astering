@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import os,json,re,csv,requests
 from specification import SPEC,ROOT
+from contract_paths import concrete, withheld
 
 host=os.environ['LAB_ORIGIN']
 assert re.fullmatch(r'http://127\.0\.0\.1:[1-9][0-9]{2,4}',host)
@@ -15,13 +16,6 @@ def fetch(op):
         response=session.request(method,host+path,allow_redirects=False,timeout=10)
         assert not response.is_redirect
         return response
-
-
-def concrete(s):
-    s=s.replace('{entitykind}','tasks').replace(':entitykind','tasks')
-    s=s.replace('{entity}','task').replace(':entity/','task/')
-    s=s.replace('{relationKind}','related').replace(':relationKind','related')
-    return re.sub(r'\{[^}]+\}|:[a-zA-Z]+','17',s)
 
 
 def probe(row):
@@ -39,7 +33,6 @@ def operations(spec):
 def audit():
     canonical=operations(json.loads(SPEC.read_bytes()))
     assert len(canonical)==369
-    withheld=lambda p:'unsplash' in p or '/auth/openid/' in p or bool(re.match('/migration/(todoist|trello|microsoft-todo)/',p))
     expected={(m,p) for m,p in canonical if not withheld(p)}
     assert len(expected)==355
     checks=[('v2',m,p) for m,p in sorted(expected)]
