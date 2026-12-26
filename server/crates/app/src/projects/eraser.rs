@@ -6,7 +6,8 @@ use crate::{
     access::{Access, Tx},
     drive,
 };
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode, header::IF_MATCH};
+use sha2::{Digest, Sha256};
 
 mod expiry;
 
@@ -105,38 +106,114 @@ async fn begin(app: &Application, actor: &SharedActor, root: ProjectId) -> Resul
     Ok((tx, branch.descendants))
 }
 
+/// The same authorized subtree drives the preview and the final DELETE.
+/// Bind the confirmation to the administrator and to the exact membership,
+/// titles, parents, task revisions and version set. No task text is returned.
+async fn impact(
+    db: &mut PgConnection,
+    user: i64,
+    root: ProjectId,
+    projects: &[i64],
+) -> Result<(Value, String)> {
+    let rows: Vec<Value> = sqlx::query_scalar(include_str!("eraser/impact.sql"))
+        .bind(projects)
+        .fetch_all(db)
+        .await?;
+    if rows.len() != projects.len() {
+        return Err(Problem::conflict());
+    }
+    let mut hash = Sha256::new();
+    hash.update(user.to_be_bytes());
+    hash.update(root.0.to_be_bytes());
+    let mut list = Vec::with_capacity(rows.len());
+    for mut item in rows {
+        hash.update(item.to_string().as_bytes());
+        if let Some(fields) = item.as_object_mut() {
+            fields.remove("task_revision");
+            fields.remove("version_revision");
+            fields.remove("project_revision");
+        }
+        list.push(item);
+    }
+    let tag = format!("\"{:x}\"", hash.finalize());
+    Ok((json!({"projects":list,"etag":tag}), tag))
+}
+
+pub(super) async fn preview(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(root): Path<ProjectId>,
+) -> Result<Json<Value>> {
+    let actor = SharedActor::Human(actor);
+    let (mut tx, projects) = begin(&app, &actor, root).await?;
+    let (summary, _) = impact(&mut tx, actor.id(), root, &projects).await?;
+    tx.commit().await?;
+    Ok(Json(summary))
+}
+
 pub(super) async fn remove(
     State(app): State<Application>,
     actor: SharedActor,
     Path(root): Path<ProjectId>,
+    headers: HeaderMap,
 ) -> Result<StatusCode> {
     let (mut tx, projects) = begin(&app, &actor, root).await?;
-    for lock in [
-        "SELECT id FROM project_views WHERE project_id=ANY($1) ORDER BY id FOR UPDATE",
-        "SELECT id FROM buckets WHERE project_view_id IN(SELECT id FROM project_views WHERE project_id=ANY($1)) ORDER BY id FOR UPDATE",
-    ] {
-        sqlx::query(lock).bind(&projects).execute(&mut *tx).await?;
-    }
-    let tasks: Vec<i64> =
-        sqlx::query_scalar("SELECT id FROM tasks WHERE project_id=ANY($1) ORDER BY id FOR UPDATE")
-            .bind(&projects)
-            .fetch_all(&mut *tx)
+    let files =
+        Application::erase_locked_projects(&mut tx, &projects, Some((actor.id(), root, &headers)))
             .await?;
-    let mut files = purge(&mut tx, &tasks).await?;
-    let (removed, released): (Vec<i64>, Vec<i64>) =
-        sqlx::query_as(include_str!("eraser/projects.sql"))
-            .bind(&projects)
-            .fetch_one(&mut *tx)
-            .await?;
-    if removed != projects {
-        return Err(Problem::conflict());
-    }
-    files.extend(released);
-    files.sort_unstable();
-    files.dedup();
     tx.commit().await?;
     drive::reap_attachments(&app, &files).await;
     Ok(StatusCode::NO_CONTENT)
+}
+
+impl Application {
+    /// Call only after checking a complete project forest, locking it in ID
+    /// order, and revalidating the user's authority or the retirement policy.
+    /// HTTP removal always forwards the confirmation, including absent tags.
+    /// Return file references for disposal *after* the transaction commits.
+    pub(crate) async fn erase_locked_projects(
+        db: &mut PgConnection,
+        projects: &[i64],
+        confirmation: Option<(i64, ProjectId, &HeaderMap)>,
+    ) -> Result<Vec<i64>> {
+        for lock in [
+            "SELECT id FROM project_views WHERE project_id=ANY($1) ORDER BY id FOR UPDATE",
+            "SELECT id FROM buckets WHERE project_view_id IN(SELECT id FROM project_views WHERE project_id=ANY($1)) ORDER BY id FOR UPDATE",
+        ] {
+            sqlx::query(lock).bind(projects).execute(&mut *db).await?;
+        }
+        let tasks: Vec<i64> = sqlx::query_scalar(
+            "SELECT id FROM tasks WHERE project_id=ANY($1) ORDER BY id FOR UPDATE",
+        )
+        .bind(projects)
+        .fetch_all(&mut *db)
+        .await?;
+        // Legacy callers may omit If-Match. Never accept a malformed tag,
+        // a wildcard or a different preview from the interactive application.
+        if let Some((user, root, headers)) = confirmation
+            && let Some(expected) = headers.get(IF_MATCH)
+        {
+            let (_, tag) = impact(db, user, root, projects).await?;
+            if expected.as_bytes() != tag.as_bytes()
+                || headers.get_all(IF_MATCH).iter().count() != 1
+            {
+                return Err(Problem::conflict());
+            }
+        }
+        let mut files = purge(db, &tasks).await?;
+        let (removed, released): (Vec<i64>, Vec<i64>) =
+            sqlx::query_as(include_str!("eraser/projects.sql"))
+                .bind(projects)
+                .fetch_one(&mut *db)
+                .await?;
+        if removed != projects {
+            return Err(Problem::conflict());
+        }
+        files.extend(released);
+        files.sort_unstable();
+        files.dedup();
+        Ok(files)
+    }
 }
 
 /// Call only with ordered project gates and a freshly checked, locked task set.

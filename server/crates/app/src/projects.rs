@@ -37,6 +37,7 @@ pub fn routes() -> Router<Application> {
                 .put(announcement::put)
                 .patch(announcement::patch),
         )
+        .route("/projects/{project}/deletion-preview", get(eraser::preview))
         .route("/projects/history", get(history::read))
         .route("/projects/timeline", get(timeline::read))
         .route(

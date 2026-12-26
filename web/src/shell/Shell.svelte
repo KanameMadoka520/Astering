@@ -310,7 +310,7 @@
 	<span class="grow"></span>
 	{#if project && !masked}
 		{#key project.id}
-			<ProjectMenu {nav} {lang} {project} />
+			<ProjectMenu {nav} {lang} {project} {session} />
 		{/key}
 		{#key project.id}
 			{#await import('../workspace/Announcement.svelte') then page}

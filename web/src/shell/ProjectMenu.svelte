@@ -1,10 +1,13 @@
 <script lang="ts">
-	import { Ellipsis, History, Share2, PanelsTopLeft, Settings2 } from '@lucide/svelte'
+	import { Trash2, Ellipsis, History, Share2, PanelsTopLeft, Settings2 } from '@lucide/svelte'
 	import type { Navigation } from '../core/navigation.svelte'
 	import { projectURL } from '../core/navigation.svelte'
 	import type { Lang, Project } from '../board/types'
 	import Modal from '../drive/Modal.svelte'
-	let { nav, project, lang }: { nav: Navigation; project: Project; lang: Lang } = $props()
+	import type { Session } from '../core/session'
+	let deleting = $state(false)
+	let { nav, project, lang, session }: { session: Session; nav: Navigation; project: Project; lang: Lang } =
+		$props()
 	let open = $state(false)
 	let zh = $derived(lang === 'zh-CN')
 	let title = $derived(zh ? '项目操作' : 'Project actions')
@@ -72,17 +75,68 @@
 					<span><strong>{option.label}</strong><small>{option.hint}</small></span>
 				</a>
 			{/each}
+			{#if admin && !session.guest}
+				<button
+					class="remove"
+					onclick={() => {
+						open = false
+						deleting = true
+					}}
+				>
+					<Trash2 size={19} /><span>
+						<strong>{zh ? '删除项目' : 'Delete project'}</strong><small>
+							{zh ? '先核对包含的子项目和任务' : 'Review included projects and tasks first'}
+						</small>
+					</span>
+				</button>
+			{/if}
 		</div>
 	</Modal>
 {/if}
 
+{#if deleting && project.id}
+	{#await import('./RemoveProject.svelte')}
+		<Modal
+			title={zh ? '删除项目' : 'Delete project'}
+			kicker="PROJECT"
+			{lang}
+			close={() => (deleting = false)}
+		>
+			<p role="status">{zh ? '正在打开确认窗口…' : 'Opening confirmation…'}</p>
+		</Modal>
+	{:then page}
+		<page.default {nav} {session} {lang} id={project.id} close={() => (deleting = false)} />
+	{:catch}
+		<Modal
+			title={zh ? '删除项目' : 'Delete project'}
+			kicker="PROJECT"
+			{lang}
+			close={() => (deleting = false)}
+		>
+			<p role="alert">
+				{zh ? '未能打开确认窗口，项目未删除。' : 'The confirmation could not open. No project was deleted.'}
+			</p>
+		</Modal>
+	{/await}
+{/if}
+
 <style>
+	.options .remove {
+		color: var(--error);
+		text-align: start;
+		font: inherit;
+	}
+	.remove:hover {
+		border-color: var(--error);
+	}
+
 	.options {
 		display: grid;
 		grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
 		gap: 7px;
 	}
-	a {
+	a,
+	button.remove {
 		display: flex;
 		align-items: center;
 		gap: 12px;
