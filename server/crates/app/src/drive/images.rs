@@ -103,11 +103,17 @@ async fn process<T: Send + 'static>(
     source: std::fs::File,
     operation: impl FnOnce(DynamicImage) -> Result<T> + Send + 'static,
 ) -> Result<T> {
-    let permit = store
-        .image_slots
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| BUSY)?;
+    // Give bursts from the picker and the board a short FIFO wait. Do not
+    // retain unbounded file handles or release a decoder while still blocking.
+    let waiting = store.image_waiters.try_acquire().map_err(|_| BUSY)?;
+    let permit = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        store.image_slots.clone().acquire_owned(),
+    )
+    .await
+    .map_err(|_| BUSY)?
+    .map_err(|_| BUSY)?;
+    drop(waiting);
     tokio::task::spawn_blocking(move || {
         let _slot = permit;
         operation(decode(source)?)

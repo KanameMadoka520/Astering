@@ -64,6 +64,7 @@ pub(crate) struct Store {
     pub(crate) background_upload: bool,
     avatar_size: u32,
     image_slots: Arc<Semaphore>,
+    image_waiters: Semaphore,
     upload_slots: Arc<Semaphore>,
     previews: images::Cache,
     roots: richtext::Roots,
@@ -129,6 +130,7 @@ impl Store {
             avatar_size,
             roots,
             image_slots: Arc::new(Semaphore::new(2)),
+            image_waiters: Semaphore::new(8),
             upload_slots: Arc::new(Semaphore::new(8)),
             previews: images::Cache::default(),
         })
