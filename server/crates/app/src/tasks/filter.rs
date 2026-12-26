@@ -314,7 +314,7 @@ impl Parser<'_> {
 fn number(s: &str) -> Result<i64> {
     s.parse().map_err(|_| Problem::invalid())
 }
-pub(super) fn add(
+pub(crate) fn add(
     q: &mut Sql,
     text: &str,
     nulls: bool,

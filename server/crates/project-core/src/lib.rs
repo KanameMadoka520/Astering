@@ -21,6 +21,15 @@ pub async fn initial_views(
                 RETURNING id,view_kind)
              SELECT id FROM views WHERE view_kind=3")
             .bind(id).bind(list_filter).bind(at).fetch_one(&mut *db).await?;
+    initial_buckets(db, board, uid, at).await
+}
+
+pub async fn initial_buckets(
+    db: &mut PgConnection,
+    board: i64,
+    uid: i64,
+    at: NaiveDateTime,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "WITH lanes AS (
                 INSERT INTO buckets(project_view_id,title,position,created_by_id,created,updated)

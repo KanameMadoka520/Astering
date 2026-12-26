@@ -18,7 +18,7 @@ mod calendar;
 pub(crate) use calendar::read as read_calendar;
 pub(crate) use labels::list as list_labels;
 mod discussion;
-mod filter;
+pub(crate) mod filter;
 mod labels;
 mod reactions;
 mod relations;

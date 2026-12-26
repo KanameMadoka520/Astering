@@ -16,6 +16,30 @@ const ROUTES: &[Scope] = &[
         "/client/notifications/snapshot",
     ),
     ("projects", "read_all", "GET", "/projects"),
+    (
+        "projects_views",
+        "create",
+        "POST",
+        "/projects/{project}/views",
+    ),
+    (
+        "projects_views",
+        "update",
+        "PUT",
+        "/projects/{project}/views/{view}",
+    ),
+    (
+        "projects_views",
+        "delete",
+        "DELETE",
+        "/projects/{project}/views/{view}",
+    ),
+    (
+        "projects",
+        "views_buckets_delete",
+        "DELETE",
+        "/projects/{project}/views/{view}/buckets/{bucket}",
+    ),
     ("projects", "read_one", "GET", "/projects/{project}"),
     (
         "projects",

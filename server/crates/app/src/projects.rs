@@ -14,6 +14,7 @@ use sqlx::{PgConnection, Row};
 mod announcement;
 mod edit;
 mod history;
+mod layouts;
 mod timeline;
 mod tree;
 
@@ -36,8 +37,17 @@ pub fn routes() -> Router<Application> {
             "/projects/{project}/completion",
             axum::routing::post(edit::complete),
         )
-        .route("/projects/{project}/views", get(views))
-        .route("/projects/{project}/views/{view}", get(view))
+        .route(
+            "/projects/{project}/views",
+            get(views).post(layouts::create),
+        )
+        .route(
+            "/projects/{project}/views/{view}",
+            get(view)
+                .put(layouts::put)
+                .patch(layouts::patch)
+                .delete(layouts::delete),
+        )
 }
 
 const PROJECTS: &str = r#"
@@ -216,12 +226,13 @@ async fn view(
     Path((p, v)): Path<(ProjectId, ViewId)>,
 ) -> Result<Json<Value>> {
     let (mut tx, scope) = app.snapshot(&actor).await?;
-    scope.permission(p)?;
-    let item = fetch_views(&mut tx, &[p.0])
+    let role = scope.permission(p)?;
+    let mut item = fetch_views(&mut tx, &[p.0])
         .await?
         .into_iter()
         .find(|row| row["id"] == v.0)
         .ok_or_else(Problem::no_view)?;
     tx.commit().await?;
-    Ok(app.envelope("ProjectView", item))
+    item["max_permission"] = role.into();
+    Ok(app.envelope("ProjectViewReadBody", item))
 }

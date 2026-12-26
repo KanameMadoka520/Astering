@@ -24,7 +24,7 @@ pub fn routes() -> Router<Application> {
         .route("/projects/{project}/views/{view}/buckets/tasks", get(cards))
         .route(
             "/projects/{project}/views/{view}/buckets/{bucket}",
-            put(update),
+            put(update).delete(remove),
         )
         .route(
             "/projects/{project}/views/{view}/buckets/{bucket}/tasks",
@@ -234,4 +234,56 @@ async fn update(
     let item = bucket(&mut tx, p, v, b).await?;
     tx.commit().await?;
     Ok(app.envelope("Bucket", item))
+}
+
+async fn remove(
+    State(app): State<Application>,
+    actor: SharedActor,
+    Path((p, v, b)): Path<(ProjectId, ViewId, BucketId)>,
+) -> Result<StatusCode> {
+    let mut tx = app.write(&actor, p).await?;
+    let view = manual(&mut tx, p, v).await?;
+    let mut lanes = sqlx::query_scalar::<_, BucketId>(
+        "SELECT id FROM buckets WHERE project_view_id=$1
+         ORDER BY COALESCE(position,0),id FOR UPDATE",
+    )
+    .bind(v)
+    .fetch_all(&mut *tx)
+    .await?;
+    if !lanes.contains(&b) {
+        return Err(Problem::no_bucket());
+    }
+    lanes.retain(|id| *id != b);
+    let Some(first) = lanes.first() else {
+        return Err(Problem::Request(
+            StatusCode::PRECONDITION_FAILED,
+            10003,
+            "Cannot remove the last bucket.",
+        ));
+    };
+    // Same semantics as .81: deleting a column is a structural operation,
+    // independent of completion, position, repeat rules and destination WIP.
+    let destination = if lanes.contains(&view.default_id) {
+        view.default_id
+    } else {
+        *first
+    };
+    sqlx::query("UPDATE project_views SET
+        default_bucket_id=CASE WHEN default_bucket_id=$2 THEN 0 ELSE default_bucket_id END,
+        done_bucket_id=CASE WHEN done_bucket_id=$2 THEN 0 ELSE done_bucket_id END,updated=clock_timestamp()
+        WHERE id=$1 AND (default_bucket_id=$2 OR done_bucket_id=$2)")
+        .bind(v).bind(b).execute(&mut *tx).await?;
+    sqlx::query("UPDATE task_buckets SET bucket_id=$3 WHERE project_view_id=$1 AND bucket_id=$2")
+        .bind(v)
+        .bind(b)
+        .bind(destination)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM buckets WHERE project_view_id=$1 AND id=$2")
+        .bind(v)
+        .bind(b)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
 }
