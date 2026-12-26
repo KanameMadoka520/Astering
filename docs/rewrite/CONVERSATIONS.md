@@ -250,3 +250,18 @@ SDK-039 的单轮搜索和 SDK-061 的搜索诊断共用 [搜索连接](../../se
 搜索记录保留耗时、来源、协议、令牌及实际响应，回送模型的摘要和引用列表受限，超过时标记截断。引用默认折叠，外链另开标签页，标题和摘要只按文本显示。Gemini 的原始搜索入口字段按兼容约定保留，不直接渲染 HTML，归因呈现仍待验收。
 
 按上一节命令复跑。回环模型测试 15 项与 PostgreSQL 隔离会话测试通过，覆盖五种协议、模拟 SSE、重复来源、伪造链接、强制搜索时缺少证据、关闭后强行调用、跨账户搜索配置和共享目标隐藏。Svelte 类型检查无错误及警告，使用 `nice -n 15 pnpm exec vitest run src/conversations --maxWorkers=1` 运行 web 中 10 个对话单测通过。证据保存在 server/target 下的 conversations-search2.log、conversations-searchpg1.log、conversations-search-webunit1.log 和 conversations-search-types1.log。模型和搜索均用本地测试替身，未测试真实对外联网。
+
+## 单次 Agent 请求与重放
+
+SDK-056 的 `POST /ai/run` 复用会话执行器、当前账户的模型授权、工具目录、审核与执行边界。独立请求不创建聊天文件，最多提供 12 条用户或助手文本历史。拒绝伪造系统指令、工具结果及不属于会话的附件。需要人工确认时返回待审核结果，调用者应使用有会话 ID 的接口进行后续交互。接收请求后任务和应答缓存独立于 HTTP 连接，已经递交给业务层的写入会等待真实回执。
+
+本机进程按账户和请求 ID 防重，单个账户同时只处理一个此类命令，其他独立会话仍可使用。相同请求需匹配会话身份及当前选中的模型。处理中重放和同 ID 不同内容返回 409，同账户其他并发命令返回 429。成功应答保留 10 分钟，最多 256 个条目和 32 MiB 应答正文，缓存不足或结果未知时保留防重记录并拒绝盲目重试。进程重启后该短期缓存消失，不能据此保证跨进程幂等。与 .81 不同，显式连接 ID 会按发起者权限选择。已失效的连接返回 400，防止错误操作其他默认服务。
+
+```sh
+cd server
+export CARGO_BUILD_JOBS=1
+flock /opt/astering/worklogs/a3/heavy.lock nice -n15 cargo test --locked --all-features -p astering-conversations --lib reservations_are_scoped
+flock /opt/astering/worklogs/a3/heavy.lock nice -n15 cargo test --locked --all-features -p astering-conversations --lib private_profiles -- --ignored --nocapture
+```
+
+隔离测试覆盖进程内预留、异常、容量、过期、跨用户和并发重放，使用合成操作计数断言审核模式零次写入、免审模式重复提交只执行一次。证据见 server/target/conversations-standalone1.log。上一节的 WebKit 串行回归在四种宽度下均通过，包含联网搜索回执、来源折叠、安全外链、测试草稿和单次搜索后恢复策略，见 server/target/conversations-browser-webkit-search1.log。

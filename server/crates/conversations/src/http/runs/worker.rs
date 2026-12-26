@@ -49,13 +49,24 @@ fn elapsed(started: Instant) -> u64 {
     started.elapsed().as_millis() as u64
 }
 impl Worker {
-    pub async fn run(mut self) {
+    pub async fn run(self) {
+        let _ = self.drive(false).await;
+    }
+    pub(super) async fn transient(self) -> Result<Value> {
+        self.drive(true).await
+    }
+    async fn drive(mut self, transient: bool) -> Result<Value> {
         let start = Instant::now();
         let base = self.engine.result["duration_ms"]
             .as_u64()
             .unwrap_or_default();
+        let seconds = self.engine.input.timeout_seconds;
         let deadline = tokio::time::Instant::now()
-            + Duration::from_secs(self.engine.input.timeout_seconds.into());
+            + Duration::from_secs(u64::from(if transient {
+                seconds.min(180)
+            } else {
+                seconds
+            }));
         let slot = self.lease.slot.clone();
         let mut previous: Option<Execution> = None;
         let mut outcome = "running";
@@ -123,18 +134,17 @@ impl Worker {
                 }
             }
             self.engine.result["duration_ms"] = base.saturating_add(elapsed(start)).into();
-            self.turn["status"] = outcome.into();
-            self.turn["result"] = self.engine.result.clone();
-            if outcome != "running" {
-                self.turn["finished"] = now().into();
+            if !transient {
+                self.turn["status"] = outcome.into();
+                self.turn["result"] = self.engine.result.clone();
+                if outcome != "running" {
+                    self.turn["finished"] = now().into();
+                }
+                self = self.checkpoint().await?;
             }
-            self = match self.checkpoint().await {
-                Ok(next) => next,
-                Err(_) => return,
-            };
             drop(queue);
             if outcome != "running" {
-                return;
+                return Ok(self.engine.result);
             }
             if let Some(execution) = previous.take() {
                 // Deliberately do not interrupt a mutation once handed to the

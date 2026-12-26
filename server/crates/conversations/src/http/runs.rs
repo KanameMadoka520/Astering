@@ -76,8 +76,10 @@ mod api;
 mod compact;
 mod document;
 mod events;
+mod standalone;
 mod worker;
 use document::Document;
+pub(super) use standalone::Ledger;
 fn now() -> String {
     go_time(&chrono::Utc::now().fixed_offset())
 }
@@ -103,6 +105,25 @@ struct Request {
     attachment_ids: Vec<String>,
     #[serde(flatten)]
     options: Options,
+}
+impl Request {
+    fn parse(raw: Value) -> Result<Self> {
+        let mut input = serde_json::from_value::<Self>(raw)?;
+        input.options = input.options.normalized().map_err(|_| Error::InvalidPage)?;
+        if !(8..=80).contains(&input.request_id.chars().count())
+            || input.message.trim().is_empty()
+            || input.message.chars().count() > 12000
+            || input.page_context.chars().count() > 2000
+            || input.attachment_ids.len() > 16
+            || input.history.len() > 12
+        {
+            return Err(Error::InvalidPage);
+        }
+        Ok(input)
+    }
+    fn unavailable(&self) -> bool {
+        !self.options.mcp_server_ids.is_empty() || self.options.enable_subagents
+    }
 }
 pub(super) fn routes() -> Router<Api> {
     api::routes()

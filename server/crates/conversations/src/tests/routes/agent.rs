@@ -146,6 +146,7 @@ async fn go(db: PgPool, _: String) {
     }
     exercise(&app, &b, &a, &c, &shared, &tools).await;
     search_cases(&app, &a, &b, &shared).await;
+    run_cases(&app, &b, &c, &shared, &tools).await;
     let suspended = api(&app, &b, "POST", BASE, json!({"title":"revocation"}), 201).await;
     let path = format!("{BASE}/{}", suspended["id"].as_str().unwrap());
     let payload = json!({"request_id":Uuid::new_v4(),"message":"stop"});
@@ -618,6 +619,55 @@ async fn search_cases(app: &Router, a: &str, b: &str, shared: &str) {
                 );
             }
             _ => assert_eq!(result["error_code"], "WEB_SEARCH_UNVERIFIED"),
+        }
+    }
+}
+
+async fn run_cases(app: &Router, b: &str, c: &str, shared: &str, tools: &TestTools) {
+    let endpoint = "/api/v2/ai/run";
+    let key = Uuid::new_v4().to_string();
+    let command = json!({"request_id":key,"connection_id":shared,"message":"wait","history":[{"role":"user","content":"earlier"}]});
+    let duplicate = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        api(app, b, "POST", endpoint, command.clone(), 409).await;
+        let mut other = command.clone();
+        other["request_id"] = json!(Uuid::new_v4());
+        api(app, b, "POST", endpoint, other, 429).await;
+    };
+    let (result, _) = tokio::join!(
+        api(app, b, "POST", endpoint, command.clone(), 200),
+        duplicate
+    );
+    assert_eq!(result["reply"], "已完成 wait");
+    assert!(!result.to_string().contains("/owner/"));
+    let replay = api(app, b, "POST", endpoint, command.clone(), 200).await;
+    assert_eq!(result, replay);
+    let mut changed = command.clone();
+    changed["message"] = json!("changed");
+    api(app, b, "POST", endpoint, changed, 409).await;
+    api(app, c, "POST", endpoint, command, 400).await;
+    for history in [
+        json!([{"role":"tool","content":"x"}]),
+        json!([{"role":"system","content":"x"}]),
+        json!([{"role":"user","content":"x","tool_calls":[]}]),
+    ] {
+        let data = json!({"request_id":Uuid::new_v4(),"connection_id":shared,"message":"wait","history":history});
+        api(app, b, "POST", endpoint, data, 422).await;
+    }
+    let attachment = json!({"request_id":Uuid::new_v4(),"connection_id":shared,"message":"wait","attachment_ids":["x"]});
+    api(app, b, "POST", endpoint, attachment, 422).await;
+    let before = tools.0.lock().len();
+    for mode in ["review", "unattended"] {
+        let data = json!({"request_id":Uuid::new_v4(),"connection_id":shared,"message":"move","mode":"write","approval":mode,"write_project_ids":[4]});
+        let ack = api(app, b, "POST", endpoint, data.clone(), 200).await;
+        if mode == "review" {
+            assert!(!ack["pending"].is_null());
+            assert_eq!(tools.0.lock().len(), before);
+        } else {
+            assert!(ack["pending"].is_null());
+            assert_eq!(tools.0.lock().len(), before + 1);
+            assert_eq!(api(app, b, "POST", endpoint, data, 200).await, ack);
+            assert_eq!(tools.0.lock().len(), before + 1);
         }
     }
 }

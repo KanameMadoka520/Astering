@@ -5,6 +5,7 @@ type Body<T> = std::result::Result<Json<T>, JsonRejection>;
 
 pub(super) fn routes() -> Router<Api> {
     Router::new()
+        .route("/ai/run", post(standalone::run))
         .route("/ai/conversations/{id}/messages", post(send))
         .route("/ai/conversations/{id}/compact", post(compact::start))
         .route("/ai/conversations/{id}/stop", post(stop))
@@ -19,28 +20,15 @@ async fn send(State(api): State<Api>, actor: Actor, path: ChatPath, body: Body<V
         return api.invalid();
     };
     let fp = resources::attachments::fingerprint(raw.to_string().as_bytes());
-    let Ok(mut input) = serde_json::from_value::<Request>(raw) else {
+    let Ok(input) = Request::parse(raw) else {
         return api.invalid();
     };
-    let Ok(options) = input.options.normalized() else {
-        return api.invalid();
-    };
-    if !(8..=80).contains(&input.request_id.chars().count())
-        || input.message.trim().is_empty()
-        || input.message.chars().count() > 12000
-        || input.page_context.chars().count() > 2000
-        || input.attachment_ids.len() > 16
-        || input.history.len() > 12
-    {
-        return api.invalid();
-    }
-    if !options.mcp_server_ids.is_empty() || options.enable_subagents {
+    if input.unavailable() {
         return api.failure(
             StatusCode::NOT_IMPLEMENTED,
             "connection_capability_not_ready",
         );
     }
-    input.options = options;
     start(api, actor, id, Command::New(Box::new(input), fp)).await
 }
 async fn review(

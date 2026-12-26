@@ -28,6 +28,7 @@ struct Api {
     operators: Arc<Vec<i64>>,
     tools: Arc<dyn Tools>,
     gateway: Arc<dyn Gateway>,
+    commands: runs::Ledger,
 }
 
 impl Api {
@@ -120,6 +121,7 @@ impl Directory {
             operators: Arc::new(operators),
             tools,
             gateway,
+            commands: Default::default(),
             directory: self.clone(),
             identity,
         };
