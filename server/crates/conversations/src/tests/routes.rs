@@ -382,6 +382,12 @@ async fn verify(db: PgPool) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "uses the isolated .81 conversations database and temporary files"]
 async fn owner_routes_and_references() {
+    isolated(|db, _| verify(db)).await;
+}
+
+async fn isolated<F: std::future::Future<Output = ()> + Send + 'static>(
+    run: impl FnOnce(PgPool, String) -> F,
+) {
     let options: PgConnectOptions = env::var("ASTERING_TEST_PG").unwrap().parse().unwrap();
     assert_eq!(options.get_database(), Some("conversations"));
     assert_eq!(options.get_host(), env::var("LAB_PG").unwrap());
@@ -395,7 +401,7 @@ async fn owner_routes_and_references() {
         .execute(&db)
         .await
         .unwrap();
-    let checked = tokio::spawn(verify(db.clone())).await;
+    let checked = tokio::spawn(run(db.clone(), schema.clone())).await;
     sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
         .execute(&db)
         .await
@@ -638,3 +644,5 @@ async fn revoke_during_publish(app: &Router, auth: &str, db: &PgPool, lab: &Lab)
     assert_eq!(lab.files(A).load_record(id).unwrap().1, bytes);
     assert!(!staged());
 }
+
+mod browser;

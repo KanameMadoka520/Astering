@@ -1,0 +1,323 @@
+<script lang="ts">
+	import { ArrowDownToLine, ArrowUpToLine, Check, Copy, GitBranch } from '@lucide/svelte'
+	import {
+		elementScroll,
+		observeElementOffset,
+		observeElementRect,
+		Virtualizer,
+		type VirtualItem,
+	} from '@tanstack/virtual-core'
+	import { onMount, tick, untrack } from 'svelte'
+	import type { ChatTurn, Conversation } from '@sdk/types.gen'
+	import type { Session } from '../core/session'
+	import type { Navigation } from '../core/navigation.svelte'
+	import { acknowledge } from './api'
+	import { stamp, seconds, number, speed, activity } from './format'
+	import Message from './Message.svelte'
+	import Attachment from './Attachment.svelte'
+	import Execution from './Execution.svelte'
+	let {
+		session,
+		chat,
+		nav,
+		zh,
+		fork,
+		busy,
+		covered,
+	}: {
+		session: Session
+		chat: Conversation
+		nav: Navigation
+		zh: boolean
+		fork: (turn: string) => void
+		busy: boolean
+		covered: boolean
+	} = $props()
+	let turns = $derived(chat.turns ?? [])
+	let view = $state<HTMLDivElement>(),
+		total = $state(0),
+		rows = $state.raw<VirtualItem[]>([])
+	let first = $state(0),
+		last = $state(0)
+	let copied = $state(''),
+		copyError = $state(''),
+		readError = $state(false),
+		readAttempt = $state(0)
+	let jump = $state(false)
+	let selected = $state(1)
+	let clearCopy: number, followFrame: number
+	let newest = $derived(chat.latest_reply_id?.split(':')[0])
+	function paint(v: Virtualizer<HTMLDivElement, HTMLElement>) {
+		total = v.getTotalSize()
+		rows = v.getVirtualItems()
+		first = v.range?.startIndex ?? 0
+		last = v.range?.endIndex ?? 0
+	}
+	const virtual = new Virtualizer<HTMLDivElement, HTMLElement>({
+		count: 0,
+		getScrollElement: () => view ?? null,
+		getItemKey: (i) => i,
+		estimateSize: () => 305,
+		overscan: 2,
+		observeElementOffset,
+		observeElementRect,
+		scrollToFn: elementScroll,
+		onChange: paint,
+	})
+	$effect.pre(() => {
+		const items = turns
+		untrack(() => {
+			virtual.setOptions({ ...virtual.options, count: items.length, getItemKey: (i) => items[i]?.id ?? i })
+			paint(virtual)
+		})
+	})
+	function measure(node: HTMLElement) {
+		virtual.measureElement(node)
+		return () => virtual.measureElement(null)
+	}
+	function move(index: number) {
+		const align = index === turns.length - 1 ? 'end' : 'start'
+		virtual.scrollToIndex(index, { align })
+		jump = false
+		view?.focus({ preventScroll: true })
+	}
+	onMount(() => {
+		const stop = virtual._didMount()
+		virtual._willUpdate()
+		followFrame = requestAnimationFrame(() => {
+			if (turns.length) virtual.scrollToIndex(turns.length - 1, { align: 'end' })
+		})
+		return () => {
+			stop()
+			clearTimeout(clearCopy)
+			cancelAnimationFrame(followFrame)
+		}
+	})
+
+	async function copy(turn: ChatTurn) {
+		const id = turn.id ?? ''
+		copyError = ''
+		try {
+			await navigator.clipboard.writeText(turn.result?.reply ?? '')
+			copied = id
+			clearTimeout(clearCopy)
+			clearCopy = window.setTimeout(() => (copied = ''), 1800)
+		} catch {
+			copyError = id
+		}
+	}
+
+	function watch(node: HTMLElement, version: string) {
+		let timer: number
+		let visible = false
+		let marked = false
+		const reset = () => {
+			clearTimeout(timer)
+			if (
+				marked ||
+				!visible ||
+				document.visibilityState !== 'visible' ||
+				document.querySelector('dialog[open]')
+			)
+				return
+			timer = window.setTimeout(() => {
+				if (
+					!node.isConnected ||
+					!visible ||
+					covered ||
+					document.visibilityState !== 'visible' ||
+					document.querySelector('dialog[open]')
+				)
+					return
+				const box = node.getBoundingClientRect()
+				const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+				if (!hit || !node.contains(hit)) return
+				marked = true
+				void acknowledge(session, chat.id!, version).catch(() => {
+					readError = true
+				})
+			}, 800)
+		}
+		const seen = new IntersectionObserver(
+			([e]) => {
+				visible = e.intersectionRatio >= 0.95
+				reset()
+			},
+			{ threshold: [0, 0.95, 1] },
+		)
+		seen.observe(node)
+		document.addEventListener('visibilitychange', reset)
+		document.addEventListener('close', reset, true)
+		return () => {
+			clearTimeout(timer)
+			seen.disconnect()
+			document.removeEventListener('visibilitychange', reset)
+			document.removeEventListener('close', reset, true)
+		}
+	}
+</script>
+
+<div class="ar-reader">
+	<div
+		class="ar-viewport"
+		bind:this={view}
+		tabindex="-1"
+		role="region"
+		aria-label={zh ? '对话记录' : 'Conversation transcript'}
+	>
+		<div class="ar-tape" style:height={total + 'px'}>
+			{#each rows as row (row.key)}
+				{const turn = $derived(turns[row.index])}
+				{#if turn}
+					{const run = $derived(turn.result)}
+					{const rate = $derived(speed(run?.steps?.at(-1)))}
+					<article
+						data-index={row.index}
+						{@attach measure}
+						style:transform={'translateY(' + row.start + 'px)'}
+						aria-label={(zh ? '第 ' : 'Turn ') + (row.index + 1) + (zh ? ' 轮' : '')}
+					>
+						<div class="ar-seq">
+							<span class="digits">{number(row.index + 1)}</span><i></i><time>{stamp(turn.started)}</time>
+						</div>
+						<div class="ar-user">{turn.prompt}</div>
+						{#if turn.attachments?.length}
+							<div class="ar-files">
+								{#each turn.attachments as file (file.id)}<Attachment
+										{session}
+										{file}
+										{zh}
+										id={chat.id!}
+									/>{/each}
+							</div>
+						{/if}
+						{#each turn.steering ?? [] as item}
+							<div class="ar-steer">
+								<small>
+									{zh ? '补充指令' : 'Additional instruction'}{#if stamp(item.created)}
+										· {stamp(item.created)}{/if}
+								</small>{item.message}
+							</div>
+						{/each}
+						<div class="ar-byline">
+							<span class="ar-star" aria-hidden="true">✦</span>
+							<strong>{zh ? '阿罗娜' : 'Arona'}</strong>
+							{#if run?.model}<span>{run.model}</span>{/if}
+							{#if turn.status !== 'completed'}<b>{activity(turn.status, zh)}</b>{/if}
+						</div>
+						{#if run}
+							{#if run.reply}<Message text={run.reply} {nav} />{/if}
+							{#if run.question}<p>{run.question}</p>{/if}
+							{#if run.error || run.error_code}<div class="ar-warning">
+									{run.error || run.error_code}
+								</div>{/if}
+							<div class="ar-metrics">
+								<time>{stamp(turn.finished)}</time>
+								{#if run.duration_ms}<span>{seconds(run.duration_ms)}</span>{/if}
+								{#if rate}<span>
+										{rate.mode === 'request'
+											? zh
+												? '请求均速 '
+												: 'Request '
+											: rate.mode === 'visible'
+												? zh
+													? '可见输出 '
+													: 'Visible '
+												: ''}{rate.rate.toFixed(1)} tok/s
+									</span>{/if}
+							</div>
+							<footer>
+								<Execution {run} {zh} />
+								<div>
+									{#if run.reply}
+										<button
+											class="icon-key"
+											aria-label={zh ? '复制回复' : 'Copy response'}
+											title={zh ? '复制回复' : 'Copy response'}
+											onclick={() => copy(turn)}
+										>
+											{#if copied === turn.id}<Check size={17} />{:else}<Copy size={16} />{/if}
+										</button>
+									{/if}
+									<button
+										class="icon-key"
+										aria-label={zh ? '从此处分支' : 'Branch from here'}
+										title={zh ? '从此处分支' : 'Branch from here'}
+										disabled={busy}
+										onclick={() => fork(turn.id!)}
+									>
+										<GitBranch size={16} />
+									</button>
+								</div>
+							</footer>
+						{/if}
+						{#if copyError === turn.id}<small class="issue">
+								{zh ? '复制失败，请手动选择文字。' : 'Copy failed. Select the text manually.'}
+							</small>{/if}
+						{#if chat.unread && turn.id === newest && chat.latest_reply_id && !covered}
+							{#key chat.latest_reply_id + readAttempt}
+								<div class="ar-sentinel" {@attach (node) => watch(node, chat.latest_reply_id!)}></div>
+							{/key}
+							{#if readError}<button
+									class="action"
+									onclick={() => {
+										readError = false
+										readAttempt++
+									}}
+								>
+									{zh ? '重试标为已读' : 'Retry marking as read'}
+								</button>{/if}
+						{/if}
+					</article>
+				{/if}
+			{/each}
+		</div>
+	</div>
+	{#if turns.length > 1}
+		<div class="ar-jump">
+			<button class="icon-key" aria-label={zh ? '第一轮' : 'First turn'} onclick={() => move(0)}>
+				<ArrowUpToLine size={15} />
+			</button>
+			{#if jump}
+				<form
+					onsubmit={(e) => {
+						e.preventDefault()
+						move(selected - 1)
+					}}
+				>
+					<input
+						type="number"
+						min={1}
+						max={turns.length}
+						required
+						bind:value={selected}
+						aria-label={zh ? '轮次' : 'Turn number'}
+					/>
+					<button class="action">{zh ? '定位' : 'Go'}</button>
+				</form>
+			{:else}
+				<button
+					class="digits"
+					aria-label={zh ? '跳转到某一轮' : 'Jump to turn'}
+					onclick={async () => {
+						selected = first + 1
+						jump = true
+						await tick()
+						const input = view?.parentElement?.querySelector('.ar-jump input') as HTMLInputElement
+						input?.focus()
+						input?.select()
+					}}
+				>
+					{number(last + 1)} / {turns.length}
+				</button>
+			{/if}
+			<button
+				class="icon-key"
+				aria-label={zh ? '最新一轮' : 'Latest turn'}
+				onclick={() => move(turns.length - 1)}
+			>
+				<ArrowDownToLine size={15} />
+			</button>
+		</div>
+	{/if}
+</div>

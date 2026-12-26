@@ -1,0 +1,87 @@
+<script lang="ts">
+	import type { RunResult } from '@sdk/types.gen'
+	import { safeLink, seconds } from './format'
+	let { run, zh }: { run: RunResult; zh: boolean } = $props()
+	let usage = $derived(run.usage)
+	let links = $derived(
+		run.actions
+			?.flatMap((a) => a.search?.sources ?? [])
+			.map((source) => ({ ...source, url: safeLink(source.url) }))
+			.filter((s) => s.url) ?? [],
+	)
+	let expanded = $state(false)
+</script>
+
+{#if links.length}
+	<details class="ar-sources">
+		<summary>{zh ? '参考资料' : 'Sources'} · {links.length}</summary>
+		<ol>
+			{#each links as item}
+				<li>
+					<a href={item.url!.href} target="_blank" rel="noopener noreferrer">
+						{item.title || item.url!.hostname}
+					</a>
+					{#if item.snippet}<small>{item.snippet}</small>{/if}
+				</li>
+			{/each}
+		</ol>
+	</details>
+{/if}
+<details class="ar-execution" bind:open={expanded}>
+	<summary>
+		{zh ? '执行记录' : 'Execution log'}{#if run.steps?.length}
+			· {run.steps.length}
+			{zh ? '轮' : run.steps.length === 1 ? 'round' : 'rounds'}{/if}{#if run.actions?.length}
+			· {run.actions.length} {zh ? '次工具调用' : run.actions.length === 1 ? 'tool call' : 'tool calls'}{/if}
+	</summary>
+	{#if expanded}
+		<dl>
+			<div>
+				<dt>{zh ? '首字' : 'First text'}</dt>
+				<dd>{seconds(run.first_text_ms)}</dd>
+			</div>
+			<div>
+				<dt>{zh ? '输入 / 输出' : 'Input / output'}</dt>
+				<dd>{usage?.reported ? (usage.input ?? '—') + ' / ' + (usage.output ?? '—') : '—'}</dd>
+			</div>
+			<div>
+				<dt>{zh ? '缓存命中' : 'Cached input'}</dt>
+				<dd>{usage?.cache_reported ? (usage.cached ?? '—') : '—'}</dd>
+			</div>
+			<div>
+				<dt>{zh ? '推理用量' : 'Reasoning'}</dt>
+				<dd>{usage?.reasoning_reported ? (usage.reasoning ?? '—') : '—'}</dd>
+			</div>
+		</dl>
+		{#if usage?.partial}<small>
+				{zh ? '服务商只报告了部分用量。' : 'The provider reported partial usage.'}
+			</small>{/if}
+		{#each run.steps ?? [] as step, i}
+			<details>
+				<summary>{step.round ?? i + 1} · {step.model || run.model} · {seconds(step.duration_ms)}</summary>
+				{#if step.text}<p>{step.text}</p>{/if}
+				{#if step.loaded_tools?.length}<small>
+						{zh ? '本轮可用工具' : 'Available tools'} · {step.loaded_tools.join(' / ')}
+					</small>{/if}
+				{#if step.stop_reason}<p>{step.stop_reason}</p>{/if}
+			</details>
+		{/each}
+		{#each run.operations ?? [] as op}
+			<p>{op.tool} · {op.status}{op.error_code ? ' · ' + op.error_code : ''}</p>
+		{/each}
+		{#each run.actions ?? [] as call}
+			<details>
+				<summary>
+					{call.tool} · {call.success ? (zh ? '完成' : 'Completed') : zh ? '失败' : 'Failed'} · {seconds(
+						call.duration_ms,
+					)}
+				</summary>
+				{#if call.result}<pre>{call.result}</pre>{/if}
+			</details>
+		{/each}
+		{#each run.subagents ?? [] as task}
+			<p>{zh ? '子任务' : 'Subagent'} · {task.status}{task.error ? ' · ' + task.error : ''}</p>
+		{/each}
+		{#if run.trace_id}<small>{zh ? '追踪编号' : 'Trace'} · {run.trace_id}</small>{/if}
+	{/if}
+</details>
