@@ -14,6 +14,8 @@ export async function voiceFixture(p) {
 	let decisions = []
 	let starts = 0
 	let longStarts = 0
+	let commands = 0
+	let commits = 0
 	let result = '合成听写，不自动发送。'
 	await p.route(/\/api\/v2\/projects(?:\?|$)/, (r) =>
 		r.fulfill({ json: { items: [project], total_pages: 1 } }),
@@ -40,7 +42,7 @@ export async function voiceFixture(p) {
 					json: {
 						default_speech: 'local',
 						speech: [
-							{ id: 'local', name: '合成收音', model: 'test-asr', sample_rate: 16000, streaming: true },
+							{ id: 'local', name: '合成收音', model: 'test-asr', sample_rate: 24000, streaming: true },
 						],
 						profiles: [{ id: 'fast', name: '合成模板', connection_id: 'mock', model: 'mock-llm' }],
 					},
@@ -59,8 +61,8 @@ export async function voiceFixture(p) {
 					id: 'local',
 					model: 'test-asr',
 					name: '合成收音',
-					sample_rate: 16000,
-					protocol: 'dashscope-asr',
+					sample_rate: 24000,
+					protocol: 'openai-realtime',
 					default: true,
 					endpoint: 'mock',
 				},
@@ -70,6 +72,7 @@ export async function voiceFixture(p) {
 	await p.routeWebSocket('**/api/v2/ai/speech/live', (ws) => {
 		let frames = 0
 		let dictating = false
+		let controlling = false
 		ws.onMessage((data) => {
 			if (typeof data !== 'string') {
 				frames++
@@ -82,7 +85,15 @@ export async function voiceFixture(p) {
 					}
 					return
 				}
-				if (frames === 1) ws.send(JSON.stringify({ type: 'transcript', id: 1, text: '合成', final: false }))
+				if (frames === 1)
+					ws.send(
+						JSON.stringify({
+							type: 'transcript',
+							id: controlling ? String(commits + 1) : 1,
+							text: '合成',
+							final: false,
+						}),
+					)
 				return
 			}
 			const message = JSON.parse(data)
@@ -94,9 +105,31 @@ export async function voiceFixture(p) {
 					dictating = true
 					longStarts++
 				} else starts++
-				ws.send(JSON.stringify({ type: 'ready', sample_rate: 16000 }))
+				ws.send(JSON.stringify({ type: 'ready', sample_rate: 24000, model: 'test-asr' }))
+			}
+			if (message.action === 'commands') {
+				assert.equal(message.navigation, true)
+				assert.equal(message.connection_id, 'local')
+				assert.ok(message.token)
+				controlling = true
+				commands++
+				ws.send(JSON.stringify({ type: 'ready', sample_rate: 24000, model: 'test-asr' }))
+			}
+			if (message.action === 'commit') {
+				assert.ok(frames > 0 && controlling)
+				frames = 0
+				commits++
+				const final = JSON.stringify({
+					type: 'transcript',
+					id: String(commits),
+					final: true,
+					text: commits === 1 ? '资料档案' : '打开日历',
+				})
+				ws.send(final)
+				ws.send(final)
 			}
 			if (message.action === 'stop') {
+				if (controlling) return
 				assert.ok(frames > 0)
 				if (dictating) {
 					ws.send(JSON.stringify({ type: 'transcript', id: 'c', text: '结束。', final: true }))
@@ -115,6 +148,9 @@ export async function voiceFixture(p) {
 				sink = ctx.createMediaStreamDestination()
 			tone.frequency.value = 445
 			gain.gain.value = 0.18
+			window.__tone = (on) => {
+				gain.gain.value = on ? 0.18 : 0
+			}
 			tone.connect(gain).connect(sink)
 			tone.start()
 			const track = sink.stream.getAudioTracks()[0]
@@ -130,6 +166,7 @@ export async function voiceFixture(p) {
 		decisions,
 		started: () => starts,
 		longStarts: () => longStarts,
+		control: () => [commands, commits],
 		set: (s) => {
 			result = s
 		},
@@ -223,6 +260,22 @@ export async function navigate(p, state, base, shot, name, media) {
 		await panel.locator('.v-stop').click()
 		await expect(p).toHaveURL(base + 'calendar')
 		assert.equal(state.started(), 2)
+		await panel.locator('button:has(.lucide-chevron-down)').click()
+		await panel.locator('.v-mode button').nth(2).click()
+		await panel.locator('.v-start').click()
+		const utterance = async () => {
+			await expect(panel.locator('.v-heard')).toContainText('合成')
+			await p.evaluate(() => window.__tone(false))
+		}
+		await utterance()
+		await expect(p).toHaveURL(base + 'drive')
+		await p.evaluate(() => window.__tone(true))
+		await utterance()
+		await expect(p).toHaveURL(base + 'calendar')
+		await panel.locator('.v-stop').click()
+		await panel.locator('.v-stop').waitFor({ state: 'hidden' })
+		assert.deepEqual(state.control(), [1, 2])
+		console.log('voice: one control socket and two commands, ignored duplicate finals')
 	}
 	await panel.locator('button:has(.lucide-chevron-down)').click()
 	await send('提醒我明天交报告')

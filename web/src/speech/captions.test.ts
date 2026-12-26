@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { Captions, liveDictation } from './captions'
+import { Captions, liveCommands, liveDictation } from './captions'
 
 describe('dictation', () => {
 	it('checks the exact logged-in connection, rate, model and live protocol', () => {
@@ -12,6 +12,8 @@ describe('dictation', () => {
 			protocol: 'qwen-asr-realtime',
 		}
 		expect(liveDictation(c, [live])).toBe(true)
+		expect(liveCommands(c, [live])).toBe(false)
+		expect(liveCommands(c, [{ ...live, protocol: 'openai-realtime' }])).toBe(true)
 		expect(liveDictation(c, [])).toBe(false)
 		for (const change of [
 			{ id: 'shared-72' },
@@ -20,6 +22,7 @@ describe('dictation', () => {
 			{ protocol: 'unknown' },
 		]) {
 			expect(liveDictation(c, [{ ...live, ...change }])).toBe(false)
+			expect(liveCommands(c, [{ ...live, protocol: 'openai-realtime', ...change }])).toBe(false)
 		}
 	})
 	it('never appends drafts and ignores out-of-order duplicates', () => {

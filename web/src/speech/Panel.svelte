@@ -11,7 +11,7 @@
 	import { Navigator } from './commands'
 	import { offerVoiceDraft } from './language/draft'
 	import { stageDraft } from '../notes/handoff'
-	import { liveDictation } from './captions'
+	import { liveCommands, liveDictation } from './captions'
 	import { VoiceCapture, type Recognizer, type Stage, type Mode } from './record'
 	import type { Resolution, Choice } from './language/resolve'
 	import { unfinishedPart, completePart } from './language/continuation'
@@ -116,7 +116,7 @@
 				refresh ? undefined : api.navigationCapabilities(base),
 				api.voiceControlOptions(base),
 				ondictate || refresh ? undefined : api.voiceAliases(base),
-				ondictate ? api.notesLiveConnections(base).catch(() => undefined) : undefined,
+				api.notesLiveConnections(base).catch(() => undefined),
 			])
 			signal.throwIfAborted()
 			if (caps) local = !!caps.data.local
@@ -150,6 +150,7 @@
 						stream: !!c.streaming,
 						rate: c.sample_rate || 16000,
 						multiple: liveDictation(c, liveChoices?.data),
+						commands: liveCommands(c, liveChoices?.data),
 					})
 				}
 			recognizers = list

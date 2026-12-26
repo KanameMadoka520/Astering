@@ -2,18 +2,15 @@ import type { LiveNoteConnection, VoiceChoice } from '@sdk/types.gen'
 
 // Short recognition and live dictation have different provider support.
 // Check the current login's live capabilities by connection ID and model.
+function liveProtocol(c: VoiceChoice, live: LiveNoteConnection[] | null | undefined) {
+	if (!c.id || !c.streaming) return
+	return live?.find((l) => l.id === c.id && l.model === c.model && l.sample_rate === c.sample_rate)?.protocol
+}
 export function liveDictation(c: VoiceChoice, live: LiveNoteConnection[] | null | undefined) {
-	return (
-		!!c.id &&
-		!!c.streaming &&
-		!!live?.some(
-			(l) =>
-				l.id === c.id &&
-				l.model === c.model &&
-				l.sample_rate === c.sample_rate &&
-				['openai-realtime', 'dashscope-asr', 'qwen-asr-realtime'].includes(l.protocol),
-		)
-	)
+	return ['openai-realtime', 'dashscope-asr', 'qwen-asr-realtime'].includes(liveProtocol(c, live) ?? '')
+}
+export function liveCommands(c: VoiceChoice, live: LiveNoteConnection[] | null | undefined) {
+	return liveProtocol(c, live) === 'openai-realtime'
 }
 
 type Line = { text: string; final: boolean }
