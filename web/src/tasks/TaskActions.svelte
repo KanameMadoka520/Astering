@@ -133,8 +133,11 @@
 		const keys = new Set(['task', 'task-image', 'task-reactions', 'comments', 'routine', 'routine-history'])
 		if (duplicate) void cache.invalidateQueries({ queryKey: ['task', id] })
 		else cache.removeQueries({ predicate: (q) => keys.has(String(q.queryKey[0])) && q.queryKey[1] === id })
-		for (const key of ['board', 'views', 'history', 'calendar-tasks', 'upcoming', 'projects'])
+		for (const key of ['board', 'views', 'history', 'calendar-tasks', 'upcoming'])
 			void cache.invalidateQueries({ queryKey: [key] })
+		// These changes update a project timestamp but no directory fields shown
+		// by the shell. Refresh on next use instead of replaying every project page.
+		void cache.invalidateQueries({ queryKey: ['projects'], refetchType: 'none' })
 		for (const related of linkedTasks) {
 			for (const item of related ?? [])
 				if (item.id) void cache.invalidateQueries({ queryKey: ['task', item.id] })

@@ -27,6 +27,7 @@ export async function save(session: Session, d: Draft, old?: SavedFilter, remove
 	const id = old?.id
 	session.check()
 	let next: number | null
+	let snapshot: SavedFilter | undefined
 	if (remove) {
 		if (!id || !old?.updated) throw Error()
 		await filtersDelete({
@@ -37,7 +38,8 @@ export async function save(session: Session, d: Draft, old?: SavedFilter, remove
 		next = null
 	} else if (id) {
 		if (!old.updated) throw Error()
-		await patchFiltersRead({ client, path: { filter: id }, body: changes(d, old.updated) })
+		const { data } = await patchFiltersRead({ client, path: { filter: id }, body: changes(d, old.updated) })
+		snapshot = data
 		next = projectID(id)
 	} else {
 		const { data } = await filtersCreate({ client, body: fields(d) })
@@ -50,6 +52,9 @@ export async function save(session: Session, d: Draft, old?: SavedFilter, remove
 			await session.cache.cancelQueries({ queryKey })
 			void session.cache.invalidateQueries({ queryKey, refetchType: 'none' })
 		}
+	// A newly opened editor captures its initial value exactly once. Publish the
+	// authoritative revision before navigation, even when revalidation is slow.
+	if (snapshot && next) session.cache.setQueryData(['saved-filter', next], snapshot)
 	await session.cache.invalidateQueries({ queryKey: ['projects'] })
 	session.check()
 	return next ? '/projects/' + next : '/filters'

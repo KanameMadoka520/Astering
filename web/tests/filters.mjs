@@ -12,8 +12,10 @@ async function verify(width, token) {
 	})
 	p.setDefaultTimeout(15500)
 	p.on('pageerror', (e) => errors.push([width, e.message]))
+	const loaded = new Set()
 	p.on('response', (r) => {
 		const path = new URL(r.url()).pathname
+		if (r.status() === 200) loaded.add(path)
 		if (r.status() >= 400 && path !== '/api/v2/user/token/refresh') errors.push([width, path, r.status()])
 	})
 	const name = '海岸高架 · 巡检 ' + width + ' ' + ENGINE + ' ' + Date.now().toString().slice(-5)
@@ -69,10 +71,11 @@ async function verify(width, token) {
 			const v = item.views[i]
 			const endpoint = path + '/views/' + v.id + (i === 3 ? '/buckets/tasks' : '/tasks')
 			if ((await select.inputValue()) === String(v.id)) continue
-			const next = p.waitForResponse((r) => new URL(r.url()).pathname === '/api/v2' + endpoint)
 			await select.selectOption(String(v.id))
-			assert.equal((await next).status(), 200)
 			await expect(select).toHaveValue(String(v.id))
+			// A previously visited view may be served by its query cache.
+			await expect.poll(() => loaded.has('/api/v2' + endpoint), { timeout: 12000 }).toBe(true)
+			await expect(p.locator(i === 3 ? '[data-lane]' : '[data-open]').first()).toBeVisible()
 			await capture(v.view_kind)
 		}
 		await p.getByRole('button', { name: '编辑条件' }).click()
@@ -93,7 +96,10 @@ async function verify(width, token) {
 		console.log(ENGINE, width, 'six presets, live preview, four views, rename, delete, source intact OK')
 	} catch (e) {
 		await p.screenshot({ path: out + '/filters-' + width + '-error.png' })
-		console.log(errors)
+		console.log(
+			errors,
+			[...loaded].filter((path) => path.includes('/views/')),
+		)
 		throw e
 	} finally {
 		await p.close()
