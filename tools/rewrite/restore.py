@@ -1,0 +1,207 @@
+"""Rehearse a fenced cutover on synthetic .81 records, then revert with newer writes.
+
+Only accepts the local, internal test network. All PostgreSQL writes use new
+databases. Each phase has a separate file tree. Nothing is bound to the web.
+"""
+from contextlib import contextmanager, ExitStack
+from hashlib import sha256
+from pathlib import Path
+import os
+import re
+import runpy
+import shutil
+import socket
+import subprocess as sp
+import tempfile
+import time
+from uuid import uuid4
+
+if not __debug__:
+    raise SystemExit("Assertions required")
+ROOT = Path(__file__).resolve().parents[2]
+drive = runpy.run_path(str(ROOT / "server/crates/app/src/drive/interop.py"))
+lab = drive["identity"]
+compose = lab["COMPOSE"]
+out = lab["output"]
+pg = [*compose, "exec", "-T", "db"]
+psql = [*pg, "psql", "-X", "-U", "lab", "-v", "ON_ERROR_STOP=1", "-qAt"]
+tag = uuid4().hex[:12]
+created = set()
+
+
+def verify_lab():
+    container = out(*compose, "ps", "-q", "db")
+    assert container and out("docker", "network", "inspect", "-f", "{{.Internal}}", lab["NETWORK"]) == "true"
+    assert out("docker", "inspect", "-f", '{{index .Config.Labels "com.docker.compose.project"}}',container) == "astering3-lab"
+    assert lab["address"](container) == os.environ["LAB_PG"]
+    assert out(*psql, "reference", "-c", "select current_database()") == "reference"
+    assert int(out(*psql, "reference", "-c", "select count(*) from tasks")) >= 11000
+    assert out(*psql, "reference", "-c", "select count(*) from files") == "0"
+
+
+@contextmanager
+def database(stage):
+    db = f"rehearsal_{tag}_{stage}"
+    assert re.fullmatch("rehearsal_[a-f0-9]{12}_[abc]", db)
+    sp.run([*pg,"createdb","-U","lab",db],check=True)
+    created.add(db)
+    try:
+        yield db
+    finally:
+        if db in created:
+            sp.run([*pg,"dropdb","-U","lab",db],check=True)
+            created.remove(db)
+
+
+def dump(db,path):
+    assert db in created or db == "reference"
+    with path.open("xb") as f:
+        sp.run([*pg,"pg_dump","-U","lab","-Fc",db],check=True,stdout=f)
+    return sha256(path.read_bytes()).digest()
+
+
+def restore(db,path,digest):
+    assert db in created and sha256(path.read_bytes()).digest() == digest
+    with path.open("rb") as f:
+        sp.run([*pg,"pg_restore","-U","lab","--single-transaction","-d",db],check=True,stdin=f)
+
+
+def manifest(db,folder):
+    assert db in created
+    # Compare every row of each ordinary .81 table and every sequence state.
+    relations=out(*psql,db,"-c","select relname,relkind from pg_class where relnamespace='public'::regnamespace and relkind in ('r','S') order by relname").splitlines()
+    names=dict(row.split('|') for row in relations)
+    assert len(names)>100 and all(re.fullmatch('[a-zA-Z0-9_]+',n) for n in names)
+    hashes={}
+    # Sequence log_cnt is PostgreSQL WAL bookkeeping. Only last_value and
+    # is_called govern the next generated key and are exported by pg_dump.
+    sql=""
+    for n,kind in names.items():
+        projection="json_build_array(last_value,is_called)" if kind=="S" else "row_to_json(x)"
+        sql+=f"""SELECT '{n}',{projection}::text FROM public."{n}" x ORDER BY 2;\n"""
+        hashes[n]=sha256()
+    rows=sp.check_output([*psql,db],input=sql.encode())
+    for line in rows.split(b'\n'):
+        if line:
+            table,payload=line.split(b'|',1)
+            hashes[table.decode()].update(payload+b'\n')
+    files={}
+    for path in folder.rglob("*"):
+        assert not path.is_symlink()
+        if path.is_file():
+            files[str(path.relative_to(folder))] = sha256(path.read_bytes()).hexdigest()
+    return len(names),{k:v.digest() for k,v in hashes.items()},files
+
+
+def transfer(db,folder,dest,tree,path):
+    start=time.monotonic()
+    before = manifest(db,folder)
+    digest=dump(db,path)
+    shutil.copytree(folder,tree)
+    restore(dest,path,digest)
+    after = manifest(dest,tree)
+    assert before==after, [name for name in before[1] if before[1][name]!=after[1].get(name)]
+    print(f"Restored {before[0]} tables/sequences and {len(before[2])} files, identical content. {path.stat().st_size} bytes, {time.monotonic()-start:.2f}s",flush=True)
+
+
+@contextmanager
+def old(db,files):
+    assert db in created
+    for p in (files,*files.rglob("*")):
+        os.chown(p,1000,1000)
+    container=out(*compose,"run","--rm","--pull","never","--no-deps","-d",
+                  "-v",str(files)+":/rehearsal","-e","ASTERING_FILES_BASEPATH=/rehearsal",
+                  "-e","ASTERING_DATABASE_DATABASE="+db,"baseline")
+    try:
+        base=f'http://{lab["address"](container)}:3456/api'
+        lab["wait_for_service"](base)
+        yield base
+    finally:
+        sp.run(["docker","stop","-t","10",container],check=True,stdout=sp.DEVNULL)
+
+
+@contextmanager
+def new(db,files):
+    assert db in created
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1",0))
+        listen=f"127.0.0.1:{sock.getsockname()[1]}"
+    env={"DATABASE_URL":f"postgres://lab:{os.environ['LAB_PASSWORD']}@{os.environ['LAB_PG']}:5432/{db}",
+         "ASTERING_SERVICE_SECRET":os.environ["LAB_SECRET"],"ASTERING_SERVICE_INTERFACE":listen,
+         "ASTERING_SERVICE_PUBLICURL":lab["ORIGIN"]+"/","ASTERING_FILES_BASEPATH":str(files)}
+    binary=ROOT/"server/target"/os.environ.get("ASTERING_TEST_PROFILE","debug")/"astering"
+    app=sp.Popen([binary],env=env,stdout=sp.DEVNULL)
+    try:
+        base=f"http://{listen}/api"
+        lab["wait_for_service"](base)
+        assert app.poll() is None
+        yield base
+    finally:
+        app.terminate()
+        app.wait(timeout=10)
+
+
+def session(base,username):
+    data={"username":username,"password":os.environ["LAB_LOGIN"]}
+    return drive["client"](base,lab["call"](base,"/v2/login",data=data).json()["token"])
+
+
+def write(base,name):
+    own=session(base,"mapper")
+    entry=own("/projects",body={"title":name},code=201).json()
+    task=own(f"/projects/{entry['id']}/tasks",body={"title":"交付 "+name},code=201).json()
+    note=own("/notes",body={"title":"观测 "+name,"content":"# "+name},code=201).json()
+    data={"client_id":str(uuid4()),"start_ms":25,"end_ms":930,"text":"文字 "+name}
+    own(f"/notes/{note['id']}/segments",body=data,code=201)
+    payload=drive["png"]()+name.encode()
+    result=own(f"/tasks/{task['id']}/attachments",files={"files":(name+".png",payload)},code=201).json()
+    attachment=result["success"][0]
+    return (name,entry["id"],task["id"],note["id"],attachment["id"],attachment["file"]["id"],data,payload)
+
+
+def check(base,records):
+    own=session(base,"mapper")
+    outsider=session(base,"visitor")
+    for name,pid,tid,nid,aid,fid,data,payload in records:
+        assert own(f"/projects/{pid}").json()["title"]==name
+        assert own(f"/tasks/{tid}").json()["title"]=="交付 "+name
+        assert own(f"/notes/{nid}").json()["content"]=="# "+name
+        values=own(f"/notes/{nid}/segments").json()["items"]
+        assert len(values)==1 and all(values[0][key]==value for key,value in data.items())
+        link=f"/tasks/{tid}/attachments/{aid}"
+        raw=f"/drive/files/{fid}/download"
+        assert own(link).content==own(raw).content==payload
+        for path in (f"/projects/{pid}",f"/tasks/{tid}",f"/notes/{nid}",link,raw):
+            assert outsider(path,code=None).status_code in (403,404),path
+    print(f"Verified {len(records)} private write sets and cross-account denials",flush=True)
+
+
+def main():
+    os.umask(0o077)
+    verify_lab()
+    with tempfile.TemporaryDirectory(prefix="astering3-restore-") as root, ExitStack() as stack:
+        a,b,c=(stack.enter_context(database(k)) for k in "abc")
+        work=Path(root)
+        fa,fb,fc=[work/k for k in "abc"]
+        fa.mkdir()
+        original=work/"original.dump"
+        restore(a,original,dump("reference",original))
+        with old(a,fa) as base:
+            previous=write(base,"before")
+            check(base,[previous])
+        transfer(a,fa,b,fb,work/"before.dump")
+        with new(b,fb) as base:
+            check(base,[previous])
+            current=write(base,"after")
+            check(base,[previous,current])
+        # Return to .81 from the *post-write* state. Never overwrite new records with an old dump.
+        transfer(b,fb,c,fc,work/"after.dump")
+        with old(c,fc) as base:
+            check(base,[previous,current])
+            final=write(base,"returned")
+            check(base,[previous,current,final])
+    print("Forward and reverse restoration passed. Ephemeral resources removed.")
+
+
+if __name__=="__main__":
+    main()
