@@ -48,8 +48,10 @@
 	const entities = createQuery(() =>
 		index(session, path, route.sheet, route.kind, content && record.isSuccess),
 	)
-	let detail = $derived(record.data),
-		plan = $derived(preview.isSuccess ? preview.data : undefined)
+	// A key change remounts this pane immediately, before the query GC timer.
+	// A 409 must never pin the previous cached plan as the next approval baseline.
+	let detail = $derived(record.isFetchedAfterMount ? record.data : undefined),
+		plan = $derived(preview.isSuccess && preview.isFetchedAfterMount ? preview.data : undefined)
 	let stale = $derived(!!plan && !!initial && initial !== plan.plan_hash)
 	let allowed = $derived(!stale && !preview.isFetching && !!detail && eligible(project, detail, plan))
 	let source = $derived(content ? entities : preview)
@@ -68,7 +70,7 @@
 		})) ?? [],
 	)
 	$effect(() => {
-		if (plan && !initial) initial = plan.plan_hash
+		if (plan && !preview.isFetching && !initial) initial = plan.plan_hash
 	})
 	function jump(content: boolean, sheet = 1, kind: Kind = '') {
 		active = ''
@@ -184,7 +186,9 @@
 		{/if}
 		{#if source.isError}<p class="critical" role="alert">{errorText(source.error, zh)}</p>
 			<button class="action frame" onclick={refresh}>{zh ? '重新读取' : 'Reload'}</button>
-		{:else if source.isPending}<p role="status">{zh ? '正在核对项目内容…' : 'Checking project content…'}</p>
+		{:else if source.isPending || (!content && !plan)}<p role="status">
+				{zh ? '正在核对项目内容…' : 'Checking project content…'}
+			</p>
 		{:else}
 			<div class="entities">
 				{#each rows as row (row.id)}
