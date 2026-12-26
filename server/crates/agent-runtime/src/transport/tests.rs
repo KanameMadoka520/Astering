@@ -1,0 +1,187 @@
+use super::*;
+use axum::{
+    Json, Router,
+    body::{Body, Bytes},
+    http::{HeaderMap, Response, StatusCode},
+    routing::post,
+};
+use serde_json::{Value, json};
+use std::convert::Infallible;
+use std::sync::Arc;
+use tokio::net::TcpListener;
+
+#[test]
+fn guarded_destinations() {
+    for ip in [
+        "127.0.0.1",
+        "169.254.169.254",
+        "10.3.2.1",
+        "::1",
+        "::ffff:127.0.0.1",
+        "192.0.2.1",
+        "100.96.0.1",
+        "2002:7f00:1::",
+        "fc00::1",
+        "2001:db8::1",
+        "3fff::1",
+    ] {
+        assert!(!public(ip.parse().unwrap()), "{ip}");
+    }
+    for url in [
+        "http://example.test",
+        "https://user:pass@example.test",
+        "https://example.test/v1?key=x",
+        "data:text/plain,x",
+    ] {
+        assert!(Provider::new(url, "openai-chat", "demo", String::new(), false).is_err());
+    }
+}
+
+fn frames(protocol: &str) -> Vec<Value> {
+    match protocol {
+        "anthropic" => vec![
+            json!({"type":"message_start","message":{"model":"demo","usage":{"input_tokens":11}}}),
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"收到"}}),
+            json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":4}}),
+            json!({"type":"message_stop"}),
+        ],
+        "openai-responses" => vec![
+            json!({"type":"response.output_text.delta","delta":"收到"}),
+            json!({"type":"response.completed","response":complete(protocol)}),
+        ],
+        "gemini" => vec![complete(protocol)],
+        _ => vec![
+            json!({"choices":[{"delta":{"content":"收到"},"finish_reason":"stop"}],"usage":{"prompt_tokens":11,"completion_tokens":4}}),
+        ],
+    }
+}
+fn complete(protocol: &str) -> Value {
+    let usage = json!({"input_tokens":11,"output_tokens":4});
+    match protocol {
+        "anthropic" => json!({"content":[{"type":"text","text":"收到"}],"usage":usage}),
+        "openai-responses" => {
+            json!({"output":[{"type":"message","content":[{"type":"output_text","text":"收到"}]}],"usage":usage,"status":"completed"})
+        }
+        "gemini" => {
+            json!({"candidates":[{"content":{"parts":[{"text":"收到"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":11,"candidatesTokenCount":4}})
+        }
+        _ => {
+            json!({"choices":[{"message":{"content":"收到"},"finish_reason":"stop"}],"usage":usage})
+        }
+    }
+}
+async fn simulate(protocol: &'static str, stream: bool, case: u8) -> Result<(Answer, String)> {
+    let p = Provider::new(
+        "https://synthetic.example.test/v1",
+        protocol,
+        "demo",
+        "fixture".into(),
+        stream,
+    )?
+    .shared(uuid::Uuid::new_v4());
+    assert!(p.endpoint().starts_with("shared:"));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut url = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+    url.set_path(p.url.path());
+    url.set_query(p.url.query());
+    let app = Router::new().route(
+        p.url.path(),
+        post(move |h: HeaderMap, Json(body): Json<Value>| async move {
+            let header = match protocol {
+                "anthropic" => "x-api-key",
+                "gemini" => "x-goog-api-key",
+                _ => "authorization",
+            };
+            assert_eq!(
+                h[header],
+                if header == "authorization" {
+                    "Bearer fixture"
+                } else {
+                    "fixture"
+                }
+            );
+            let text = body.to_string();
+            assert!(!text.contains("fixture") && text.contains("合成数据"));
+            match protocol {
+                "anthropic" => {
+                    assert!(body["messages"][0]["content"].is_array());
+                    assert_eq!(body["max_tokens"], 128000)
+                }
+                "openai-responses" => assert_eq!(body["store"], false),
+                "gemini" => assert!(body["contents"][0]["parts"].is_array()),
+                _ => assert!(body["messages"].is_array()),
+            }
+            let response = Response::builder();
+            if case == 2 {
+                return response
+                    .status(StatusCode::TEMPORARY_REDIRECT)
+                    .header("location", "/forbidden")
+                    .body(Body::empty())
+                    .unwrap();
+            }
+            if case == 3 {
+                return response.status(403).body(Body::from("fixture")).unwrap();
+            }
+            if !stream {
+                return response
+                    .header("content-type", "application/json")
+                    .body(Body::from(complete(protocol).to_string()))
+                    .unwrap();
+            }
+            let mut lines = String::from(": hello\r\n\r\n");
+            for v in frames(protocol) {
+                lines.push_str(&format!("data: {v}\r\n\r\n"))
+            }
+            if protocol == "openai-chat" && case == 0 {
+                lines.push_str("data: [DONE]\n\n")
+            }
+            let bytes: Arc<[u8]> = lines.into_bytes().into();
+            let body = futures_util::stream::unfold((bytes, 0), |(bytes, i)| async move {
+                let b = *bytes.get(i)?;
+                tokio::task::yield_now().await;
+                Some((Ok::<_, Infallible>(Bytes::from(vec![b])), (bytes, i + 1)))
+            });
+            response
+                .header("content-type", "text/event-stream; charset=utf-8")
+                .body(Body::from_stream(body))
+                .unwrap()
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let mut delta = String::new();
+    let mut user = Message::new("user", "合成数据");
+    user.pictures
+        .push(crate::Picture::encode("image/png", &[42; 16])?);
+    let result = send(
+        &builder().build().unwrap(),
+        &p,
+        url,
+        &[user],
+        &[],
+        &mut |text| delta.push_str(text),
+    )
+    .await;
+    server.abort();
+    result.map(|r| (r, delta))
+}
+
+#[tokio::test]
+async fn wire_fixture() {
+    for protocol in ["openai-chat", "openai-responses", "anthropic", "gemini"] {
+        for streaming in [true, false] {
+            let (response, delta) = simulate(protocol, streaming, 0).await.unwrap();
+            assert_eq!(response.streaming, streaming);
+            assert_eq!(response.message.content, "收到");
+            assert_eq!(response.usage.input, 11);
+            assert_eq!(response.usage.output, 4);
+            assert_eq!(delta, if streaming { "收到" } else { "" });
+        }
+    }
+    for (case, error) in [
+        (1, Failure::Interrupted),
+        (2, Failure::Http(307)),
+        (3, Failure::Http(403)),
+    ] {
+        assert_eq!(simulate("openai-chat", true, case).await.err(), Some(error));
+    }
+}

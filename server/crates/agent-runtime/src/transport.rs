@@ -1,0 +1,305 @@
+use crate::{
+    Answer, Definition, Failure, Message, Result,
+    protocol::{Decoder, body},
+};
+use async_trait::async_trait;
+use reqwest::{Client, Url, header::HeaderValue};
+use std::{
+    net::IpAddr,
+    time::{Duration, Instant},
+};
+use zeroize::Zeroizing;
+const MAX: usize = 32 * 1024 * 1024;
+
+/// Non-serializable. The key is never included in an endpoint or error.
+pub struct Provider {
+    pub(crate) protocol: String,
+    pub(crate) model: String,
+    pub(crate) max_output_tokens: u64,
+    pub(crate) streaming: bool,
+    pub(crate) output_field: String,
+    secret: Zeroizing<String>,
+    url: Url,
+    display: String,
+}
+impl Provider {
+    pub fn new(
+        base: &str,
+        protocol: &str,
+        model: &str,
+        secret: String,
+        streaming: bool,
+    ) -> Result<Self> {
+        let secret = Zeroizing::new(secret);
+        if model.trim().is_empty() || model.len() > 600 {
+            return Err(Failure::Invalid);
+        }
+        let mut url = Url::parse(base).map_err(|_| Failure::Destination)?;
+        if url.scheme() != "https"
+            || url.host_str().is_none()
+            || url.query().is_some()
+            || url.fragment().is_some()
+            || !url.username().is_empty()
+            || url.password().is_some()
+        {
+            return Err(Failure::Destination);
+        }
+        let gem = model.strip_prefix("models/").unwrap_or(model);
+        let suffix = match protocol {
+            "openai-chat" => "chat/completions".to_owned(),
+            "openai-responses" => "responses".to_owned(),
+            "anthropic" => "messages".to_owned(),
+            "gemini"
+                if gem
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+                    && !gem.is_empty() =>
+            {
+                format!(
+                    "models/{gem}:{}",
+                    if streaming {
+                        "streamGenerateContent"
+                    } else {
+                        "generateContent"
+                    }
+                )
+            }
+            _ => return Err(Failure::Invalid),
+        };
+        let path = format!("{}/{}", url.path().trim_end_matches('/'), suffix);
+        url.set_path(&path);
+        if protocol == "gemini" && streaming {
+            url.set_query(Some("alt=sse"))
+        }
+        let field = if url.host_str() == Some("api.deepseek.com") {
+            "max_tokens"
+        } else {
+            "max_completion_tokens"
+        };
+        Ok(Self {
+            protocol: protocol.into(),
+            model: model.into(),
+            streaming,
+            secret,
+            display: url.to_string(),
+            url,
+            max_output_tokens: 0,
+            output_field: field.into(),
+        })
+    }
+    pub fn shared(mut self, id: uuid::Uuid) -> Self {
+        self.display = format!("shared:{id}");
+        self
+    }
+    pub fn capacity(mut self, max: u64, field: &str) -> Result<Self> {
+        if max > 9_007_199_254_740_991 {
+            return Err(Failure::Invalid);
+        }
+        if !field.is_empty() {
+            if !matches!(field, "max_tokens" | "max_completion_tokens") {
+                return Err(Failure::Invalid);
+            }
+            self.output_field = field.into()
+        }
+        self.max_output_tokens = if self.protocol == "anthropic" && max == 0 {
+            128000
+        } else {
+            max
+        };
+        Ok(self)
+    }
+    pub fn endpoint(&self) -> &str {
+        &self.display
+    }
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+    pub fn protocol(&self) -> &str {
+        &self.protocol
+    }
+    pub fn streaming(&self) -> bool {
+        self.streaming
+    }
+    pub fn max_output(&self) -> u64 {
+        self.max_output_tokens
+    }
+}
+
+#[async_trait]
+pub trait Gateway: Send + Sync {
+    async fn request(
+        &self,
+        p: &Provider,
+        messages: &[Message],
+        tools: &[Definition],
+        delta: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<Answer>;
+}
+/// Validate the entire answer set and force the connector to use only that
+/// pinned set. Redirects, system proxies and implicit HTTP retries are off.
+pub struct Network;
+#[async_trait]
+impl Gateway for Network {
+    async fn request(
+        &self,
+        p: &Provider,
+        messages: &[Message],
+        tools: &[Definition],
+        delta: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<Answer> {
+        let host = p.url.host_str().ok_or(Failure::Destination)?;
+        let port = p.url.port_or_known_default().ok_or(Failure::Destination)?;
+        let addresses = tokio::net::lookup_host((host, port))
+            .await
+            .map_err(|_| Failure::Transport)?
+            .collect::<Vec<_>>();
+        if addresses.is_empty() || addresses.iter().any(|a| !public(a.ip())) {
+            return Err(Failure::Destination);
+        }
+        let client = builder()
+            .https_only(true)
+            .resolve_to_addrs(host, &addresses)
+            .build()
+            .map_err(|_| Failure::Transport)?;
+        send(&client, p, p.url.clone(), messages, tools, delta).await
+    }
+}
+
+fn builder() -> reqwest::ClientBuilder {
+    Client::builder()
+        .no_proxy()
+        .retry(reqwest::retry::never())
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(10))
+}
+fn public(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v) => {
+            let [a, b, c, _] = v.octets();
+            !(v.is_private()
+                || v.is_loopback()
+                || v.is_link_local()
+                || v.is_documentation()
+                || a == 0
+                || a >= 224
+                || (a == 100 && (64..128).contains(&b))
+                || (a == 192 && ((b == 0 && c == 0) || (b == 88 && c == 99)))
+                || (a == 198 && (18..=19).contains(&b)))
+        }
+        IpAddr::V6(v) => {
+            let [a, b, ..] = v.segments();
+            (0x2000..0x4000).contains(&a)
+                && a != 0x2002
+                && !(a == 0x2001 && (b < 0x200 || b == 0xdb8))
+                && !(a == 0x3fff && b < 0x1000)
+        }
+    }
+}
+
+async fn send(
+    client: &Client,
+    p: &Provider,
+    url: Url,
+    messages: &[Message],
+    tools: &[Definition],
+    delta: &mut (dyn FnMut(&str) + Send),
+) -> Result<Answer> {
+    let started = Instant::now();
+    let mut req = client.post(url);
+    if !p.secret.is_empty() {
+        let (header, key) = match p.protocol.as_str() {
+            "anthropic" => {
+                req = req.header("anthropic-version", "2023-06-01");
+                ("x-api-key", HeaderValue::from_str(&p.secret))
+            }
+            "gemini" => ("x-goog-api-key", HeaderValue::from_str(&p.secret)),
+            _ => (
+                "authorization",
+                HeaderValue::from_str(&format!("Bearer {}", p.secret.as_str())),
+            ),
+        };
+        let mut key = key.map_err(|_| Failure::Invalid)?;
+        key.set_sensitive(true);
+        req = req.header(header, key);
+    }
+    let body = body(p, messages, tools)?;
+    let mut res = req
+        .json(&body)
+        .send()
+        .await
+        .map_err(|_| Failure::Transport)?;
+    drop(body);
+    if !res.status().is_success() {
+        return Err(Failure::Http(res.status().as_u16()));
+    }
+    let stream = res
+        .headers()
+        .get("content-type")
+        .and_then(|h| h.to_str().ok())
+        .and_then(|s| s.split(';').next())
+        .is_some_and(|s| s.trim().eq_ignore_ascii_case("text/event-stream"));
+    let mut total = 0;
+    let mut raw = Vec::new();
+    let mut event = Vec::new();
+    let mut decoder = Decoder::default();
+    while let Some(bytes) = res.chunk().await.map_err(|_| Failure::Interrupted)? {
+        total += bytes.len();
+        if total > MAX {
+            return Err(Failure::Oversize);
+        }
+        if !stream {
+            raw.extend_from_slice(&bytes);
+            continue;
+        }
+        for part in bytes.split_inclusive(|b| *b == b'\n') {
+            raw.extend_from_slice(part);
+            if raw.last() != Some(&b'\n') {
+                continue;
+            }
+            raw.pop();
+            if raw.last() == Some(&b'\r') {
+                raw.pop();
+            }
+            if raw.is_empty() && !event.is_empty() {
+                event.pop();
+                if event == b"[DONE]" {
+                    if p.protocol == "openai-chat" {
+                        decoder.complete = true;
+                    }
+                } else {
+                    let n = decoder.answer.message.content.len();
+                    let value = serde_json::from_slice(&event).map_err(|_| Failure::Malformed)?;
+                    decoder.parse(&p.protocol, value, true)?;
+                    if decoder.answer.message.content.len() > n {
+                        decoder
+                            .answer
+                            .first_text_ms
+                            .get_or_insert(started.elapsed().as_millis() as u64);
+                        if let Some(part) = decoder.answer.message.content.get(n..) {
+                            delta(part)
+                        }
+                    }
+                }
+                event.clear();
+            } else if let Some(data) = raw.strip_prefix(b"data:") {
+                event.extend_from_slice(data.strip_prefix(b" ").unwrap_or(data));
+                event.push(b'\n');
+            }
+            raw.clear();
+        }
+        if decoder.complete && p.protocol != "gemini" {
+            break;
+        }
+    }
+    if !stream {
+        let value = serde_json::from_slice(&raw).map_err(|_| Failure::Malformed)?;
+        decoder.parse(&p.protocol, value, false)?;
+    }
+    let mut a = decoder.finish(p, stream)?;
+    a.duration_ms = started.elapsed().as_millis() as u64;
+    a.http_status = res.status().as_u16();
+    Ok(a)
+}
+
+#[cfg(test)]
+mod tests;

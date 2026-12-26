@@ -1,0 +1,556 @@
+use crate::{Definition, Failure, Provider, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Call {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub function: Function,
+}
+impl Call {
+    pub fn args(&self) -> std::result::Result<Value, crate::ToolError> {
+        let raw = &self.function.arguments;
+        if raw.len() > 256 * 1024 {
+            return Err(crate::ToolError::Invalid);
+        }
+        let parsed: Value = serde_json::from_str(raw).map_err(|_| crate::ToolError::Invalid)?;
+        if !parsed.is_object() {
+            return Err(crate::ToolError::Invalid);
+        }
+        Ok(parsed)
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Function {
+    pub name: String,
+    pub arguments: String,
+}
+
+#[derive(Clone)]
+pub struct Picture {
+    pub mime: String,
+    pub data: std::sync::Arc<str>,
+}
+impl Picture {
+    pub fn encode(mime: &str, bytes: &[u8]) -> Result<Self> {
+        use base64::Engine;
+        if !matches!(
+            mime,
+            "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+        ) {
+            return Err(Failure::Invalid);
+        }
+        Ok(Self {
+            mime: mime.into(),
+            data: base64::engine::general_purpose::STANDARD
+                .encode(bytes)
+                .into(),
+        })
+    }
+    fn url(&self) -> String {
+        format!("data:{};base64,{}", self.mime, self.data)
+    }
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Message {
+    pub role: String,
+    pub content: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tool_calls: Vec<Call>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tool_call_id: String,
+    #[serde(skip)]
+    pub pictures: Vec<Picture>,
+    #[serde(skip)]
+    native: Option<Value>,
+}
+impl Message {
+    pub fn new(role: &str, content: impl Into<String>) -> Self {
+        Self {
+            role: role.to_owned(),
+            content: content.into(),
+            ..Default::default()
+        }
+    }
+    pub fn tool(id: &str, text: impl Into<String>) -> Self {
+        Self {
+            tool_call_id: id.into(),
+            ..Self::new("tool", text)
+        }
+    }
+}
+
+#[derive(Default, Copy, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Usage {
+    pub input: u64,
+    pub output: u64,
+    pub cached: u64,
+    pub reasoning: u64,
+    pub partial: bool,
+    pub reported: bool,
+    pub cache_reported: bool,
+    pub reasoning_reported: bool,
+}
+impl Usage {
+    pub fn accumulate(&mut self, more: Self) {
+        self.input = self.input.saturating_add(more.input);
+        self.output = self.output.saturating_add(more.output);
+        self.cached = self.cached.saturating_add(more.cached);
+        self.reasoning = self.reasoning.saturating_add(more.reasoning);
+        self.partial |= more.partial || !more.reported;
+        self.reported |= more.reported;
+        self.cache_reported |= more.cache_reported;
+        self.reasoning_reported |= more.reasoning_reported;
+    }
+    fn update(&mut self, data: &Value) {
+        let n = |name: &str| {
+            data.pointer(name)
+                .and_then(Value::as_u64)
+                .filter(|n| *n <= u32::MAX as u64)
+        };
+        let first = |paths: &[&str]| paths.iter().find_map(|s| n(s));
+        let input = first(&["/input_tokens", "/prompt_tokens", "/promptTokenCount"]);
+        let output = first(&[
+            "/output_tokens",
+            "/completion_tokens",
+            "/candidatesTokenCount",
+        ]);
+        let cached = first(&[
+            "/input_tokens_details/cached_tokens",
+            "/prompt_tokens_details/cached_tokens",
+            "/cache_read_input_tokens",
+            "/cachedContentTokenCount",
+            "/prompt_cache_hit_tokens",
+        ]);
+        let reasoning = first(&[
+            "/output_tokens_details/reasoning_tokens",
+            "/completion_tokens_details/reasoning_tokens",
+            "/thoughtsTokenCount",
+        ]);
+        if let Some(v) = input {
+            self.input = v
+                + n("/cache_read_input_tokens").unwrap_or(0)
+                + n("/cache_creation_input_tokens").unwrap_or(0);
+        }
+        if let Some(v) = output {
+            self.output = v + n("/thoughtsTokenCount").unwrap_or(0)
+        }
+        if let Some(v) = cached {
+            self.cached = v;
+            self.cache_reported = true
+        }
+        if let Some(v) = reasoning {
+            self.reasoning = v;
+            self.reasoning_reported = true
+        }
+        self.reported |= input.is_some() || output.is_some();
+    }
+}
+
+#[derive(Default)]
+pub struct Answer {
+    pub message: Message,
+    pub model: String,
+    pub usage: Usage,
+    pub stop_reason: String,
+    pub streaming: bool,
+    pub first_text_ms: Option<u64>,
+    pub duration_ms: u64,
+    pub http_status: u16,
+}
+
+pub(crate) fn body(p: &Provider, messages: &[Message], tools: &[Definition]) -> Result<Value> {
+    let defs: Vec<_> = tools.iter().map(Definition::schema).collect();
+    let mut req = json!({"model":p.model,"stream":p.streaming});
+    let max = p.max_output_tokens;
+    match p.protocol.as_str() {
+        "openai-chat" => {
+            let mut list = Vec::new();
+            for m in messages {
+                let mut raw = json!(m);
+                if !m.pictures.is_empty() {
+                    let mut parts = vec![json!({"type":"text","text":m.content})];
+                    for file in &m.pictures {
+                        parts.push(json!({"type":"image_url","image_url":{"url":file.url()}}));
+                    }
+                    raw["content"] = parts.into();
+                }
+                list.push(raw)
+            }
+            req["messages"] = list.into();
+            if p.streaming {
+                req["stream_options"] = json!({"include_usage":true})
+            }
+            if max > 0 {
+                req[&p.output_field] = max.into();
+            }
+            if !defs.is_empty() {
+                req["tools"] = defs
+                    .iter()
+                    .map(|d| json!({"type":"function","function":d}))
+                    .collect()
+            }
+        }
+        "openai-responses" => {
+            let mut input = vec![];
+            for m in messages {
+                if let Some(items) = m.native.as_ref().and_then(Value::as_array) {
+                    input.extend(items.iter().cloned());
+                    continue;
+                }
+                if m.role == "tool" {
+                    input.push(json!({"type":"function_call_output","call_id":m.tool_call_id,"output":m.content}));
+                    continue;
+                }
+                if !m.content.is_empty() {
+                    let content = if m.pictures.is_empty() {
+                        Value::from(m.content.clone())
+                    } else {
+                        let mut parts = vec![json!({"type":"input_text","text":m.content})];
+                        for file in &m.pictures {
+                            parts.push(json!({"type":"input_image","image_url":file.url()}))
+                        }
+                        parts.into()
+                    };
+                    input.push(json!({"role":m.role,"content":content}))
+                }
+                for call in &m.tool_calls {
+                    input.push(json!({"type":"function_call","call_id":call.id,"name":call.function.name,"arguments":call.function.arguments}))
+                }
+            }
+            req["input"] = input.into();
+            req["store"] = false.into();
+            req["include"] = json!(["reasoning.encrypted_content"]);
+            if max > 0 {
+                req["max_output_tokens"] = max.into()
+            }
+            if !defs.is_empty() {
+                req["tools"] = defs
+                    .into_iter()
+                    .map(|mut d| {
+                        d["type"] = "function".into();
+                        d["strict"] = false.into();
+                        d
+                    })
+                    .collect()
+            }
+        }
+        "anthropic" | "gemini" => {
+            let anthropic = p.protocol == "anthropic";
+            let mut system = String::new();
+            let mut groups: Vec<Value> = vec![];
+            let key = if anthropic { "content" } else { "parts" };
+            let mut names = std::collections::BTreeMap::new();
+            for m in messages {
+                if m.role == "system" {
+                    system.push_str(&m.content);
+                    system.push('\n');
+                    continue;
+                }
+                let role = match m.role.as_str() {
+                    "tool" | "user" => "user",
+                    "assistant" if anthropic => "assistant",
+                    "assistant" => "model",
+                    _ => return Err(Failure::Invalid),
+                };
+                let mut parts = vec![];
+                if m.role == "tool" {
+                    parts.push(if anthropic{json!({"type":"tool_result","tool_use_id":m.tool_call_id,"content":m.content})}
+                    else{json!({"functionResponse":{"name":names.get(&m.tool_call_id).ok_or(Failure::Invalid)?,"response":{"result":m.content}}})});
+                } else if !m.content.is_empty() {
+                    parts.push(if anthropic {
+                        json!({"type":"text","text":m.content})
+                    } else {
+                        json!({"text":m.content})
+                    });
+                }
+                for file in &m.pictures {
+                    parts.push(if anthropic{json!({"type":"image","source":{"type":"base64","media_type":file.mime,"data":file.data.as_ref()}})}
+                    else{json!({"inlineData":{"mimeType":file.mime,"data":file.data.as_ref()}})});
+                }
+                for call in &m.tool_calls {
+                    let args = call.args().map_err(|_| Failure::Malformed)?;
+                    names.insert(call.id.clone(), call.function.name.clone());
+                    parts.push(if anthropic{json!({"type":"tool_use","id":call.id,"name":call.function.name,"input":args})}
+                    else{json!({"functionCall":{"name":call.function.name,"args":args}})});
+                }
+                if let Some(last) = groups.last_mut().filter(|x| x["role"] == role) {
+                    last[key]
+                        .as_array_mut()
+                        .ok_or(Failure::Invalid)?
+                        .append(&mut parts);
+                } else {
+                    groups.push(json!({"role":role,key:parts}))
+                }
+            }
+            if anthropic {
+                req["system"] = system.into();
+                req["messages"] = groups.into();
+                req["max_tokens"] = if max == 0 { 128000 } else { max }.into();
+                if !defs.is_empty() {
+                    req["tools"]=defs.iter().map(|d|json!({"name":d["name"],"description":d["description"],"input_schema":d["parameters"]})).collect()
+                }
+            } else {
+                req = json!({"systemInstruction":{"parts":[{"text":system}]},"contents":groups});
+                if !defs.is_empty() {
+                    req["tools"] = json!([{"functionDeclarations":defs}])
+                }
+                if max > 0 {
+                    req["generationConfig"] = json!({"maxOutputTokens":max})
+                }
+            }
+        }
+        _ => return Err(Failure::Invalid),
+    }
+    Ok(req)
+}
+
+#[derive(Default)]
+pub(crate) struct Decoder {
+    pub answer: Answer,
+    pub complete: bool,
+    calls: std::collections::BTreeMap<u64, Call>,
+}
+fn text<'a>(v: &'a Value, path: &str) -> &'a str {
+    v.pointer(path).and_then(Value::as_str).unwrap_or_default()
+}
+fn list<'a>(v: &'a Value, path: &str) -> &'a [Value] {
+    v.pointer(path)
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+}
+impl Decoder {
+    fn append_call(&mut self, index: u64, id: &str, name: &str, args: &str) -> Result<()> {
+        if index >= 128 {
+            return Err(Failure::Oversize);
+        }
+        let entry = self.calls.entry(index).or_insert_with(|| Call {
+            id: String::new(),
+            kind: "function".into(),
+            function: Function {
+                name: String::new(),
+                arguments: String::new(),
+            },
+        });
+        entry.id.push_str(id);
+        entry.function.name.push_str(name);
+        entry.function.arguments.push_str(args);
+        if entry.id.len() > 256
+            || entry.function.name.len() > 128
+            || entry.function.arguments.len() > 256 * 1024
+        {
+            return Err(Failure::Oversize);
+        }
+        Ok(())
+    }
+    fn push(&mut self, s: &str) {
+        self.answer.message.content.push_str(s)
+    }
+    fn stop(&mut self, s: &str) -> Result<()> {
+        if matches!(
+            s,
+            "length" | "max_tokens" | "MAX_TOKENS" | "max_output_tokens"
+        ) {
+            return Err(Failure::Limit);
+        }
+        if matches!(
+            s,
+            "content_filter" | "SAFETY" | "BLOCKLIST" | "failed" | "incomplete"
+        ) {
+            return Err(Failure::Interrupted);
+        }
+        if !s.is_empty() {
+            self.answer.stop_reason = s.into()
+        }
+        Ok(())
+    }
+    pub fn parse(&mut self, protocol: &str, v: Value, stream: bool) -> Result<()> {
+        if !v["error"].is_null()
+            || matches!(
+                text(&v, "/type"),
+                "error" | "response.failed" | "response.incomplete"
+            )
+        {
+            return Err(Failure::Interrupted);
+        }
+        self.answer.usage.update(&v["usage"]);
+        if let Some(model) = v["model"].as_str() {
+            self.answer.model = model.into()
+        }
+        match protocol {
+            "openai-chat" => {
+                let choice = &v["choices"][0];
+                let data = if stream {
+                    &choice["delta"]
+                } else {
+                    &choice["message"]
+                };
+                self.push(text(data, "/content"));
+                for (i, c) in list(data, "/tool_calls").iter().enumerate() {
+                    let index = if stream {
+                        c["index"].as_u64().ok_or(Failure::Malformed)?
+                    } else {
+                        i as u64
+                    };
+                    self.append_call(
+                        index,
+                        text(c, "/id"),
+                        text(c, "/function/name"),
+                        text(c, "/function/arguments"),
+                    )?;
+                }
+                self.stop(text(choice, "/finish_reason"))?;
+            }
+            "openai-responses" => {
+                if stream {
+                    match text(&v, "/type") {
+                        "response.output_text.delta" => {
+                            self.push(text(&v, "/delta"));
+                            return Ok(());
+                        }
+                        "response.completed" => self.complete = true,
+                        _ => return Ok(()),
+                    }
+                }
+                let result = if stream { &v["response"] } else { &v };
+                self.stop(text(result, "/incomplete_details/reason"))?;
+                self.stop(text(result, "/status"))?;
+                self.answer.usage.update(&result["usage"]);
+                if let Some(model) = result["model"].as_str() {
+                    self.answer.model = model.into()
+                }
+                let mut all = String::new();
+                for (i, item) in list(result, "/output").iter().enumerate() {
+                    if item["type"] == "function_call" {
+                        self.append_call(
+                            i as u64,
+                            text(item, "/call_id"),
+                            text(item, "/name"),
+                            text(item, "/arguments"),
+                        )?
+                    }
+                    for part in list(item, "/content") {
+                        if part["type"] == "output_text" {
+                            all.push_str(text(part, "/text"))
+                        }
+                    }
+                }
+                if !all.is_empty() {
+                    self.answer.message.content = all
+                }
+                self.answer.message.native = Some(result["output"].clone());
+            }
+            "anthropic" => {
+                if stream {
+                    let i = v["index"].as_u64().unwrap_or(0);
+                    match text(&v, "/type") {
+                        "message_start" => {
+                            self.answer.usage.update(&v["message"]["usage"]);
+                            self.answer.model = text(&v, "/message/model").into()
+                        }
+                        "content_block_start" => {
+                            if v["content_block"]["type"] == "tool_use" {
+                                self.append_call(
+                                    i,
+                                    text(&v, "/content_block/id"),
+                                    text(&v, "/content_block/name"),
+                                    "",
+                                )?
+                            } else if v["content_block"]["type"] == "text" {
+                                self.push(text(&v, "/content_block/text"))
+                            }
+                        }
+                        "content_block_delta" => match text(&v, "/delta/type") {
+                            "text_delta" => self.push(text(&v, "/delta/text")),
+                            "input_json_delta" => {
+                                self.append_call(i, "", "", text(&v, "/delta/partial_json"))?
+                            }
+                            _ => (),
+                        },
+                        "content_block_stop" => {
+                            if let Some(c) = self.calls.get_mut(&i)
+                                && c.function.arguments.is_empty()
+                            {
+                                c.function.arguments = "{}".into()
+                            }
+                        }
+                        "message_delta" => self.stop(text(&v, "/delta/stop_reason"))?,
+                        "message_stop" => self.complete = true,
+                        _ => (),
+                    }
+                } else {
+                    self.stop(text(&v, "/stop_reason"))?;
+                    for (i, b) in list(&v, "/content").iter().enumerate() {
+                        if b["type"] == "text" {
+                            self.push(text(b, "/text"))
+                        }
+                        if b["type"] == "tool_use" {
+                            self.append_call(
+                                i as u64,
+                                text(b, "/id"),
+                                text(b, "/name"),
+                                &b["input"].to_string(),
+                            )?
+                        }
+                    }
+                }
+            }
+            "gemini" => {
+                self.answer.usage.update(&v["usageMetadata"]);
+                if let Some(name) = v["modelVersion"].as_str() {
+                    self.answer.model = name.into()
+                }
+                for part in list(&v, "/candidates/0/content/parts") {
+                    if part["thought"] != true {
+                        self.push(text(part, "/text"))
+                    }
+                    if let Some(f) = part.get("functionCall") {
+                        self.append_call(
+                            self.calls.len() as u64,
+                            &uuid::Uuid::new_v4().to_string(),
+                            text(f, "/name"),
+                            &f["args"].to_string(),
+                        )?
+                    }
+                }
+                let reason = text(&v, "/candidates/0/finishReason");
+                self.stop(reason)?;
+                self.complete |= reason == "STOP";
+            }
+            _ => return Err(Failure::Invalid),
+        }
+        Ok(())
+    }
+    pub fn finish(mut self, p: &Provider, stream: bool) -> Result<Answer> {
+        if stream && !self.complete {
+            return Err(Failure::Interrupted);
+        }
+        let mut ids = std::collections::BTreeSet::new();
+        for call in self.calls.values() {
+            if call.id.is_empty()
+                || !ids.insert(&call.id)
+                || call.function.name.is_empty()
+                || call.args().is_err()
+            {
+                return Err(Failure::Malformed);
+            }
+        }
+        let a = &mut self.answer;
+        a.message.role = "assistant".into();
+        a.message.tool_calls = self.calls.into_values().collect();
+        if a.message.content.trim().is_empty() && a.message.tool_calls.is_empty() {
+            return Err(Failure::Malformed);
+        }
+        if a.model.is_empty() {
+            a.model = p.model.clone()
+        }
+        a.streaming = stream;
+        Ok(self.answer)
+    }
+}
