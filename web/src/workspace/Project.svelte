@@ -1,0 +1,70 @@
+<script lang="ts">
+	import { untrack } from 'svelte'
+	import { createQuery } from '@tanstack/svelte-query'
+	import type { Project, ProjectView, Lang } from '../board/types'
+	import type { Navigation } from '../core/navigation.svelte'
+	import { boardSource, taskQuery } from '../core/projects'
+	import type { Session } from '../core/session'
+	import Issue from '../shell/Issue.svelte'
+	import Board from '../board/Board.svelte'
+	let {
+		session,
+		project,
+		view,
+		lang,
+		nav,
+		masked = $bindable(false),
+	}: {
+		session: Session
+		project: Project
+		view: ProjectView
+		lang: Lang
+		nav: Navigation
+		masked?: boolean
+	} = $props()
+	const source = untrack(() => boardSource(session, project, view))
+	const board = createQuery(() => source.getBoard)
+	const detail = createQuery(() => taskQuery(session, nav.current.task))
+	let zh = $derived(lang === 'zh-CN')
+</script>
+
+{#if board.isError}
+	<Issue error={board.error} {lang} retry={() => board.refetch()} />
+{:else if !board.data}
+	<div role="status" class="stage">{zh ? '正在加载栏目和任务…' : 'Loading columns and tasks…'}</div>
+{:else}
+	{#if detail.isError && nav.current.task}
+		<div class="problem" role="alert">
+			<span>{zh ? '无法打开此任务，请确认权限和网络。' : 'Check your access and connection.'}</span>
+			<button class="action" onclick={() => detail.refetch()}>{zh ? '重试' : 'Retry'}</button>
+			<button class="action" onclick={() => nav.select(null)}>{zh ? '返回看板' : 'Back to board'}</button>
+		</div>
+	{/if}
+	<Board
+		{lang}
+		{project}
+		{view}
+		userId={session.user.id!}
+		timezone={session.user.settings?.timezone}
+		buckets={board.data}
+		selection={detail.isError ? null : nav.current.task}
+		detail={detail.data}
+		onselect={nav.select}
+		privateMode={masked}
+		onprivacy={(value) => (masked = value)}
+		apiBaseUrl={location.origin + '/api/v2'}
+		{...source.actions}
+	/>
+{/if}
+
+<style>
+	.problem {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+		font-size: 0.875rem;
+		padding: 4px 12px;
+		color: var(--error);
+	}
+</style>

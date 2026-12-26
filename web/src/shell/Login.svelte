@@ -1,0 +1,423 @@
+<script lang="ts">
+	import { onMount, tick } from 'svelte'
+	import { ArrowRight, Plus, Eye, EyeOff, KeyRound, X } from '@lucide/svelte'
+	import { Failure, accounts, forget, type SignIn } from '../core/session'
+	import type { RememberedAccount } from '@sdk/types.gen'
+	import type { Lang } from '../board/types'
+	import Brand from './Brand.svelte'
+	import scene from '../art/scene-01.webp'
+	let {
+		lang,
+		language,
+		login,
+		offline = false,
+	}: { lang: Lang; language: () => void; login: (req: SignIn) => Promise<void>; offline?: boolean } = $props()
+	let zh = $derived(lang === 'zh-CN')
+	let username = $state(''),
+		password = $state(''),
+		otp = $state(''),
+		long = $state(false),
+		shown = $state(false),
+		code = $state(false)
+	let busy = $state(false),
+		failure = $state(''),
+		known = $state.raw<RememberedAccount[]>([])
+	let otpInput = $state<HTMLInputElement>()
+	async function refresh() {
+		known = await accounts()
+	}
+	onMount(() => {
+		void refresh().catch(() => {
+			known = []
+		})
+	})
+	async function run(op: () => Promise<void>) {
+		if (busy) return
+		busy = true
+		failure = ''
+		try {
+			await op()
+		} catch (e) {
+			if (e instanceof Failure && (e.code === 1017 || e.code === 1039)) {
+				code = true
+				otp = ''
+				failure = zh ? '请输入新的两步验证码。' : 'Enter a fresh two-factor code.'
+				await tick()
+				otpInput?.focus()
+			} else if (e instanceof Failure && e.status === 429)
+				failure = zh ? '尝试次数较多，请稍后再试。' : 'Too many attempts. Try again later.'
+			else if (e instanceof Failure && e.status < 500)
+				failure = zh ? '登录失败，请核对账号和密码，或重新登录。' : 'Check your credentials or sign in again.'
+			else failure = zh ? '暂时无法连接，请检查网络后重试。' : 'Could not connect. Check your connection.'
+		} finally {
+			busy = false
+		}
+	}
+	function submit(e: SubmitEvent) {
+		e.preventDefault()
+		void run(() =>
+			login({
+				kind: 'login',
+				body: { username: username.trim(), password, long_token: long, ...(code && { totp_passcode: otp }) },
+			}),
+		)
+	}
+</script>
+
+<main class="entry">
+	<header>
+		<Brand />
+		<div class="rule"></div>
+		<button class="action" onclick={language}>{zh ? 'English' : '简体中文'}</button>
+	</header>
+	<section class="plate">
+		<img src={scene} alt="" fetchpriority="high" />
+		<div class="legend">
+			<div class="digits">
+				<span class="anchor"></span>
+				{zh ? '雪线观测站' : 'Snowline observatory'} <span class="division"></span> 01
+			</div>
+			<h1>Astering<span>✦</span></h1>
+			<strong>{zh ? 'Aster的AI集成工业系统' : 'Aster’s AI-integrated industrial system'}</strong>
+		</div>
+		<div class="cross"><Plus strokeWidth={1} size={26} /></div>
+		<div class="motto">
+			{zh ? '记录行动，让一路走来的点滴渐成星群。' : 'Record your steps. Watch a constellation take shape.'}
+		</div>
+	</section>
+	<section class="door">
+		<form onsubmit={submit}>
+			<div class="top">
+				<KeyRound size={20} />
+				<div class="tape"></div>
+			</div>
+			<h2>{zh ? '登录工作台' : 'Sign in'}</h2>
+			{#if offline}<p class="issue">
+					{zh ? '无法恢复登录。请检查网络。' : 'Unable to restore your session.'}
+					<button type="button" class="action" onclick={() => run(() => login({ kind: 'resume' }))}>
+						{zh ? '重试' : 'Retry'}
+					</button>
+				</p>{/if}
+			{#each known as entry (entry.session_id)}
+				<div class="remember">
+					<button
+						type="button"
+						disabled={busy}
+						class="action"
+						onclick={() => run(() => login({ kind: 'switch', session_id: entry.session_id! }))}
+					>
+						{entry.name || entry.username}<ArrowRight size={16} />
+					</button>
+					<button
+						type="button"
+						disabled={busy}
+						class="icon-key"
+						aria-label={(zh ? '从此设备移除 ' : 'Forget ') + entry.username}
+						onclick={() =>
+							run(async () => {
+								await forget(entry.session_id!)
+								await refresh()
+							})}
+					>
+						<X size={16} />
+					</button>
+				</div>
+			{/each}
+			<label>
+				{zh ? '用户名或邮箱' : 'Username or email'}
+				<input
+					autocomplete="username"
+					required
+					autocapitalize="off"
+					spellcheck="false"
+					bind:value={username}
+				/>
+			</label>
+			<label for="password">{zh ? '密码' : 'Password'}</label>
+			<div class="password">
+				<input
+					id="password"
+					type={shown ? 'text' : 'password'}
+					required
+					autocomplete="current-password"
+					bind:value={password}
+				/>
+				<button
+					type="button"
+					class="icon-key"
+					aria-label={shown ? (zh ? '隐藏密码' : 'Hide password') : zh ? '显示密码' : 'Show password'}
+					onclick={() => (shown = !shown)}
+				>
+					{#if shown}<EyeOff size={18} />{:else}<Eye size={18} />{/if}
+				</button>
+			</div>
+			{#if code}<label>
+					{zh ? '两步验证码' : 'Verification code'}<input
+						bind:this={otpInput}
+						required
+						autocomplete="one-time-code"
+						inputmode="numeric"
+						bind:value={otp}
+					/>
+				</label>{/if}
+			<label class="stay">
+				<input type="checkbox" bind:checked={long} />{zh ? '保持登录状态' : 'Stay signed in'}
+			</label>
+			{#if failure}<p class="issue" role="alert">{failure}</p>{/if}
+			<button class="action primary" type="submit" disabled={busy}>
+				{busy ? (zh ? '正在验证…' : 'Verifying…') : zh ? '登录' : 'Sign in'}
+				<ArrowRight size={20} />
+			</button>
+		</form>
+	</section>
+	<footer>
+		<span class="digits">Astering / AGPL-3.0</span><a href="/credits/YHMX.txt" target="_blank" rel="noopener">
+			YHMX · Field Terminal (2026) · CC BY-NC 4.0
+		</a>
+	</footer>
+</main>
+
+<style>
+	.entry {
+		margin: auto;
+		min-height: 100%;
+		width: 100%;
+		background: var(--paper);
+		display: grid;
+		grid-template-rows: auto 1fr auto;
+		grid-template-columns: 58% 42%;
+		overflow: auto;
+	}
+	header,
+	footer {
+		grid-column: 1/-1;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 16px;
+		padding: 10px clamp(16px, 3vw, 54px);
+		border-bottom: 1px solid var(--line);
+		flex-wrap: wrap;
+	}
+	footer {
+		border: 0;
+		border-top: 1px solid var(--line);
+		font-size: 0.72rem;
+		color: var(--muted);
+		gap: 10px;
+	}
+	.rule {
+		flex: 1;
+		height: 1px;
+		background: var(--line);
+	}
+	.plate {
+		isolation: isolate;
+		position: relative;
+		display: flex;
+		flex-direction: column;
+		justify-content: space-between;
+		gap: 18rem;
+		padding: clamp(28px, 5vw, 110px);
+		color: #171819;
+		background: #dedfdd;
+		overflow: hidden;
+	}
+	.plate img,
+	.plate:after {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+		z-index: -1;
+	}
+	.plate:after {
+		content: '';
+		background: linear-gradient(#f5f5f3 0%, #f5f5f3c4 19%, transparent 50%);
+	}
+	.plate .digits {
+		display: flex;
+		gap: 12px;
+		align-items: center;
+		font-size: 0.78rem;
+	}
+	.anchor {
+		width: 12px;
+		height: 12px;
+		background: var(--hot);
+		transform: rotate(45deg);
+		border: 3px solid var(--accent);
+		outline: 1px solid;
+	}
+	.division {
+		display: inline-block;
+		width: 48px;
+		height: 1px;
+		background: currentColor;
+	}
+	h1 {
+		font: 860 clamp(38px, 9vw, 260px)/0.95 var(--display);
+		letter-spacing: -0.034em;
+		margin: 4vh 0 12px -0.04em;
+	}
+	h1 span {
+		display: inline-block;
+		font: 500 0.27em var(--font);
+		color: #0065b3;
+		vertical-align: top;
+		transform: translate(-0.14em, -0.08em);
+	}
+	strong {
+		font-size: clamp(1rem, 1.8vw, 2.1rem);
+		letter-spacing: -0.035em;
+	}
+	.cross {
+		position: absolute;
+		top: 2.4vw;
+		right: 2.4vw;
+	}
+	.motto {
+		background: #171819;
+		color: white;
+		padding: 10px 16px;
+		font-weight: 600;
+		align-self: start;
+		border-left: 8px solid var(--accent);
+		font-size: clamp(0.875rem, 1.08vw, 1.25rem);
+	}
+	.door {
+		background: var(--surface);
+		display: grid;
+		align-items: center;
+		padding: clamp(28px, 5vw, 120px);
+	}
+	form {
+		margin: 0 auto;
+		width: min(100%, 25rem);
+		min-width: 0;
+	}
+	.top,
+	.remember {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		justify-content: space-between;
+	}
+	.remember {
+		border-bottom: 1px solid var(--line);
+	}
+	.remember .action {
+		overflow-wrap: anywhere;
+		justify-content: space-between;
+		flex: 1;
+	}
+	h2 {
+		font-size: clamp(1.7rem, 2.6vw, 3rem);
+		letter-spacing: -0.04em;
+		margin: 12px 0 32px;
+	}
+	label {
+		display: block;
+		font-weight: 660;
+		font-size: 0.875rem;
+		margin: 20px 0 7px;
+	}
+	label input:not([type='checkbox']) {
+		margin-top: 7px;
+	}
+	input:not([type='checkbox']) {
+		width: 100%;
+		min-height: 48px;
+		padding: 10px 12px;
+		font-size: 1rem;
+		color: var(--ink);
+		font-weight: 440;
+		background: var(--paper);
+		border: 1px solid var(--line);
+		border-bottom: 2px solid var(--muted);
+		border-radius: 0;
+	}
+	.password {
+		position: relative;
+	}
+	.password input {
+		padding-right: 50px;
+	}
+	.password button {
+		position: absolute;
+		top: 2px;
+		right: 2px;
+		height: 44px;
+		width: 44px;
+	}
+	.stay {
+		display: flex;
+		gap: 8px;
+		align-items: center;
+		min-height: 42px;
+		font-weight: 470;
+		margin: 8px 0 24px;
+	}
+	.stay input {
+		accent-color: var(--blue);
+		margin: 0;
+		width: 17px;
+		height: 17px;
+	}
+	.primary {
+		justify-content: space-between;
+		padding: 10px 18px;
+		width: 100%;
+	}
+	@media (max-width: 760px) {
+		.entry {
+			display: flex;
+			flex-direction: column;
+		}
+		.door {
+			flex: 1;
+			padding: 24px max(20px, 6vw);
+		}
+		.plate {
+			gap: 0;
+			min-height: clamp(116px, 23dvh, 225px);
+			padding: 22px max(20px, 6vw);
+			justify-content: center;
+			overflow: clip;
+			flex-shrink: 0;
+		}
+		.plate:after {
+			background: linear-gradient(90deg, #f5f5f3e8, transparent);
+		}
+		.plate img {
+			object-position: center 58%;
+		}
+		.plate .digits,
+		.motto {
+			display: none;
+		}
+		h1 {
+			font-size: clamp(40px, 14vw, 90px);
+			margin: 0 0 8px;
+		}
+		strong {
+			font-size: 0.86rem;
+			background: #f5f5f3;
+		}
+		.top {
+			display: none;
+		}
+		h2 {
+			margin: 0 0 20px;
+		}
+		header {
+			padding: 4px 14px;
+		}
+	}
+	@media (max-height: 530px) and (max-width: 760px) {
+		.plate {
+			display: none;
+		}
+	}
+</style>

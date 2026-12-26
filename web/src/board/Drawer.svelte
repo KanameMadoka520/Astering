@@ -1,0 +1,146 @@
+<script lang="ts">
+	import { onMount, type Snippet } from 'svelte'
+	import { X } from '@lucide/svelte'
+
+	let {
+		title,
+		closeLabel,
+		dismiss,
+		children,
+		detail = false,
+	}: {
+		title: string
+		closeLabel: string
+		dismiss: () => void
+		children: Snippet
+		detail?: boolean
+	} = $props()
+	let dialog: HTMLDialogElement
+	let pressedOutside = false
+	onMount(() => {
+		dialog.showModal()
+		return () => dialog.close()
+	})
+</script>
+
+<dialog
+	bind:this={dialog}
+	class={{ detail }}
+	aria-label={title}
+	oncancel={(event) => {
+		event.preventDefault()
+		dismiss()
+	}}
+	onpointerdown={(event) => {
+		pressedOutside = event.target === dialog
+	}}
+	onpointerup={(event) => {
+		if (pressedOutside && event.target === dialog) dismiss()
+		pressedOutside = false
+	}}
+>
+	<div class="inside">
+		<header>
+			<h2>{title}</h2>
+			<button class="ba-control" aria-label={closeLabel} onclick={dismiss}><X size={20} /></button>
+		</header>
+		<div class="content">
+			{@render children()}
+		</div>
+	</div>
+</dialog>
+
+<style>
+	dialog {
+		position: fixed;
+		color: var(--ink);
+		background: var(--surface);
+		border: 1px solid var(--line);
+		padding: 0;
+		top: calc(3rem + env(safe-area-inset-top, 0px));
+		right: 1.25rem;
+		bottom: auto;
+		left: auto;
+		width: min(390px, 96vw);
+		max-width: 100vw;
+		max-height: 100dvh;
+		box-shadow: 0 15px 44px #0e202e26;
+		margin: 0;
+	}
+	dialog::backdrop {
+		background: rgb(12 17 20 / 0.24);
+	}
+	.inside {
+		display: flex;
+		flex-direction: column;
+		max-height: calc(100dvh - 5rem - env(safe-area-inset-top, 0px));
+	}
+	header {
+		display: flex;
+		align-items: center;
+		min-height: 48px;
+		padding: 0 0.45rem 0 1.125rem;
+		border-top: 3px solid currentColor;
+		border-bottom: 1px solid var(--line);
+	}
+	header::before {
+		content: '';
+		position: absolute;
+		top: 0;
+		left: 0;
+		width: 48px;
+		height: 3px;
+		background: repeating-linear-gradient(-55deg, #1b2024 0 2px, var(--accent) 2px 6px);
+	}
+	h2 {
+		flex: 1;
+		font-size: 1.08rem;
+		margin: 0;
+		overflow-wrap: anywhere;
+	}
+	.content {
+		overflow-y: auto;
+		padding: 1rem 1.125rem max(1.25rem, env(safe-area-inset-bottom, 0px));
+		overscroll-behavior: contain;
+		overflow-wrap: anywhere;
+	}
+	dialog.detail {
+		top: env(safe-area-inset-top, 0px);
+		right: 0;
+		width: clamp(440px, 37vw, 680px);
+	}
+	.detail .inside {
+		height: calc(100dvh - env(safe-area-inset-top, 0px));
+		max-height: none;
+	}
+	.detail .content {
+		padding-inline: clamp(1.125rem, 3vw, 2rem);
+	}
+	@media (max-width: 600px), (max-height: 480px) {
+		dialog {
+			width: 100%;
+			inset: auto 0 0;
+		}
+		.inside {
+			max-height: calc(100dvh - env(safe-area-inset-top, 0px));
+		}
+		dialog.detail {
+			width: 100%;
+		}
+	}
+	@media (prefers-reduced-motion: no-preference) {
+		dialog[open] {
+			animation: enter 0.16s cubic-bezier(0.16, 0.88, 0.26, 1);
+		}
+		@keyframes enter {
+			from {
+				opacity: 0.56;
+				transform: translateX(14px);
+			}
+			to {
+				opacity: 1;
+				transform: none;
+			}
+		}
+	}
+</style>

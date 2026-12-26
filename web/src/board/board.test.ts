@@ -1,0 +1,161 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { blockedMove, completed, defaults, dropAnchor, dueTime, filterCards } from './cards'
+import { focusScope, groupRows, hierarchy, trail, type Card } from './hierarchy'
+import { clearBoardPreferences, preferences, storageKey } from './preferences'
+import type { BoardProps } from './types'
+
+const child = (id: number, ...parents: number[]): Card => ({
+	id,
+	project_id: 3,
+	title: 'Task ' + id,
+	related_tasks: { parenttask: parents.map((id) => ({ id, title: 'Parent ' + id })) },
+})
+
+describe('display hierarchy', () => {
+	it('keeps task positions per column, deduplicates child counts, and never makes a reference actionable', () => {
+		const parent = child(1)
+		const first = { ...child(2, 1), done: true }
+		const other = child(3, 1, 5)
+		const firstLane = [first, child(7), other]
+		const data = hierarchy([
+			{ id: 8, tasks: firstLane },
+			{ id: 9, tasks: [first, parent] },
+		])
+		expect(data.loaded.get(2)?.lanes).toEqual([8, 9])
+		expect(data.progress.get(1)).toEqual({ done: 1, total: 2 })
+		expect(data.progress.has(5)).toBe(false)
+		const grouped = groupRows(firstLane, data, data.display, new Set(), 8)
+		expect(grouped.rows.map((entry) => entry.key)).toEqual(['c1', 't2', 't3', 't7'])
+		expect(grouped.rows[0].context).toBe(true)
+		expect(grouped.rows[0].local).toEqual({ done: 1, total: 2 })
+		expect(grouped.groups).toEqual(['8:1'])
+		const folded = groupRows([first, parent], data, data.display, new Set(['8:1']), 9)
+		expect(folded.rows.map((entry) => entry.key)).toEqual(['t1', 't2'])
+		expect(
+			groupRows(firstLane, data, data.display, new Set(['8:1']), 8).rows.map((entry) => entry.key),
+		).toEqual(['c1', 't7'])
+		expect(trail(data, 2)).toBe('Task 1')
+	})
+	it('resolves cycles deterministically without modifying real relations or losing shared descendants', () => {
+		const cards = [child(3, 2, 1), child(1, 3), child(2, 1), child(4, 2), child(5, 5)]
+		const data = hierarchy([{ id: 1, tasks: cards }])
+		expect(data.display).toEqual(
+			new Map([
+				[1, 3],
+				[2, 1],
+				[4, 2],
+			]),
+		)
+		const focus = focusScope(data, 2)
+		expect(focus.family).toEqual(new Set([1, 2, 3, 4]))
+		expect(focus.display.has(2)).toBe(false)
+		expect(focus.display.get(3)).toBe(2)
+		expect(cards[0].related_tasks?.parenttask?.map((t) => t.id)).toEqual([2, 1])
+		expect(hierarchy([{ id: 2, tasks: [...cards].reverse() }]).display).toEqual(data.display)
+	})
+	it('does not recurse through a 10,000-level import', () => {
+		const cards = Array.from({ length: 10_000 }, (_, i) => child(i + 1, i || 1))
+		const data = hierarchy([{ id: 1, tasks: cards }])
+		const tree = groupRows(cards, data, data.display, new Set(), 1)
+		expect(tree.rows.length).toBe(10_000)
+		expect(tree.rows[0].local?.total).toBe(10_000)
+		expect(tree.rows.at(-1)?.depth).toBe(9999)
+		expect(focusScope(data, 1).family?.size).toBe(10_000)
+		expect(trail(data, 10000).split(' › ')).toHaveLength(9)
+	})
+})
+
+describe('move and filter semantics', () => {
+	it('rejects no-ops and ambiguous positions on incomplete pages', () => {
+		const tasks = [child(100), child(250), child(300)]
+		expect(dropAnchor(tasks, 0, 250, false)).toBe(100)
+		expect(dropAnchor(tasks, 1, 250, false)).toBeNull()
+		expect(dropAnchor(tasks, 2, 250, false)).toBeNull()
+		expect(dropAnchor(tasks, 3, 250, false)).toBe(0)
+		expect(dropAnchor(tasks, 3, 250, true)).toBeUndefined()
+		expect(dropAnchor(tasks, -1, 100, false)).toBeNull()
+		expect(dropAnchor([], 0, 250, false)).toBe(0)
+	})
+	it('guards missing permissions, archived projects, filter columns, capacity and routine completion', () => {
+		const props: BoardProps = {
+			project: { id: 3, max_permission: 1 },
+			buckets: [],
+			view: { bucket_configuration_mode: 'manual', done_bucket_id: 2 },
+			lang: 'en',
+			userId: 3,
+			selection: null,
+			onselect: vi.fn(),
+			oncreate: vi.fn(),
+			onupdate: vi.fn(),
+			onmove: vi.fn(),
+		}
+		const task = child(100)
+		const full = { id: 1, count: 2, limit: 2 }
+		expect(blockedMove(props, task, 1, full)).toBeNull()
+		expect(blockedMove(props, task, 2, full)).toBe('full')
+		expect(blockedMove(props, { ...task, routine: { enabled: true } }, 1, { id: 2 })).toBe('noRoutine')
+		expect(blockedMove({ ...props, project: { id: 3 } }, task, 2, full)).toBe('forbidden')
+		expect(blockedMove({ ...props, project: { ...props.project, is_archived: true } }, task, 2, full)).toBe(
+			'forbidden',
+		)
+		expect(blockedMove({ ...props, view: { bucket_configuration_mode: 'filter' } }, task, 2, full)).toBe(
+			'forbidden',
+		)
+		expect(blockedMove(props, { ...task, project_id: 8 }, 2, full)).toBe('forbidden')
+	})
+	it('filters only visible metadata, sorts without touching the original list, treats zero dates as absent', () => {
+		const cards = [
+			{ ...child(1), due_date: '0001-01-01T00:00:00Z' },
+			{ ...child(2), due_date: '2021-06-01T00:00:00Z', assignees: [{ id: 3, name: 'Hana' }] },
+			{ ...child(3), due_date: '2022-01-02T00:00:00Z', routine: { enabled: true, completed_period: true } },
+		]
+		expect(completed(cards[2])).toBe(true)
+		expect(dueTime(cards[0])).toBe(Infinity)
+		const now = Date.parse('2023-01-01T00:00Z')
+		expect(filterCards(cards, { ...defaults(), status: 'overdue' }, 3, now, 'en')).toEqual([cards[1]])
+		expect(filterCards(cards, { ...defaults(), query: 'HANA', mine: true }, 3, now, 'en')).toEqual([cards[1]])
+		expect(filterCards(cards, { ...defaults(), sort: 'due' }, 3, now, 'en').map((c) => c.id)).toEqual([
+			2, 3, 1,
+		])
+		expect(cards.map((c) => c.id)).toEqual([1, 2, 3])
+	})
+})
+
+describe('local view preferences', () => {
+	afterEach(() => {
+		vi.unstubAllGlobals()
+		clearBoardPreferences()
+	})
+	it('reads the v2 scope, ignores malformed fields and retains only bounded presentation data', () => {
+		const storage = new Map<string, string>()
+		vi.stubGlobal('localStorage', {
+			getItem: (key: string) => storage.get(key),
+			setItem: (key: string, value: string) => storage.set(key, value),
+		})
+		const key = storageKey({ userId: 1 })
+		expect(key).toBe('kanban-display:v1:["/api/v2",1,1]')
+		storage.set(
+			key,
+			JSON.stringify({
+				views: { '3:1': { mode: 'groups', collapsed: ['1:2', null, [], 'invalid'], used: 1 } },
+			}),
+		)
+		const view = preferences(key, '3:1')
+		expect(view.load()).toMatchObject({ mode: 'groups', showParents: true, collapsed: ['1:2'] })
+		view.save({ showParents: false, collapsed: Array.from({ length: 800 }, (_, i) => '1:' + i) })
+		expect(view.load().collapsed.length).toBe(400)
+		const other = preferences(storageKey({ userId: 2 }), '3:1')
+		expect(other.load()).toMatchObject({ mode: 'cards', showParents: true, collapsed: [] })
+		for (let i = 2; i < 44; i++) preferences(key, '3:' + i).save({ density: 'compact' })
+		expect(Object.keys(JSON.parse(storage.get(key)!).views)).toHaveLength(40)
+		expect(view.load().showParents).toBe(true)
+	})
+	it('keeps an ephemeral fallback when browser storage is unavailable and releases it on logout', () => {
+		vi.stubGlobal('localStorage', null)
+		const view = preferences(storageKey({ userId: 8 }), '1:2')
+		view.save({ showParents: false })
+		expect(view.load().showParents).toBe(false)
+		clearBoardPreferences()
+		expect(view.load().showParents).toBe(true)
+	})
+})

@@ -1,0 +1,474 @@
+<script lang="ts">
+	import { onMount, tick, untrack } from 'svelte'
+	import {
+		ChevronDown,
+		ChevronLeft,
+		ChevronRight,
+		Crosshair,
+		Eye,
+		EyeOff,
+		GitBranch,
+		Kanban,
+		ListFilter,
+		Plus,
+		Search,
+		SlidersHorizontal,
+		Star,
+		X,
+	} from '@lucide/svelte'
+	import type { BoardProps } from './types'
+	import { BoardModel } from './model.svelte'
+	import { BoardDrag } from './drag.svelte'
+	import { defaults } from './cards'
+	import Column from './Column.svelte'
+	import Detail from './Detail.svelte'
+	import Tool from './Tool.svelte'
+	import Survey from './Survey.svelte'
+	import Profile from './Profile.svelte'
+	import './board.css'
+
+	let props: BoardProps = $props()
+	const board = new BoardModel(() => props)
+	const drag = new BoardDrag(board)
+	let t = $derived(board.t)
+	let root = $state<HTMLElement>()
+	let track = $state<HTMLDivElement>()
+	let rail = $state<HTMLElement>()
+	let active = $derived(board.active)
+	let position = $derived(board.lanes.findIndex((lane) => lane.id === active?.id))
+	let loadingAll = $state(false)
+	let mask = $derived(board.mask)
+	let ledger = $derived(board.layout === 'ledger')
+	let addTo = $derived(
+		active && board.addable(active) ? active : board.lanes.find((lane) => board.addable(lane)),
+	)
+	let previous: number | null = null
+	let favoriteError = $derived(board.errors.get('favorite'))
+	let lanesWithMore = $derived(board.columns.filter((column) => column.more))
+	let missing = $derived(
+		board.focused
+			? [...(board.index.children.get(board.focused.id) ?? [])].filter((id) => !board.index.loaded.has(id))
+			: [],
+	)
+	let pointerScroll = false
+	let frame = 0
+
+	onMount(() => {
+		const timer = setInterval(() => {
+			if (!document.hidden) board.now = Date.now()
+		}, 60000)
+		const controller = new AbortController()
+		const { signal } = controller
+		window.addEventListener('keydown', hotkeys, { signal })
+		window.addEventListener(
+			'storage',
+			(event) => {
+				if (event.key === board.key || event.key === null) board.display = board.preferences.load()
+			},
+			{ signal },
+		)
+		document.addEventListener(
+			'visibilitychange',
+			() => {
+				if (!document.hidden) board.now = Date.now()
+			},
+			{ signal },
+		)
+		return () => {
+			clearInterval(timer)
+			cancelAnimationFrame(frame)
+			controller.abort()
+			drag.dispose()
+			board.dispose()
+		}
+	})
+
+	$effect(() => {
+		const focus = board.focus
+		if (focus !== null && !board.focused) board.focus = null
+		JSON.stringify(board.filters)
+		board.transient = new Set()
+	})
+
+	$effect(() => {
+		const selected = props.selection
+		untrack(() => {
+			if (selected === null && previous !== null && board.lastCard?.task !== undefined) {
+				board.jumpTo(board.lastCard.task, board.lastCard.lane)
+			}
+			previous = selected
+		})
+	})
+
+	$effect(() => {
+		const jump = board.jump
+		if (!jump) return
+		board.targetLane = jump.lane
+		tick().then(() => {
+			if (!track || board.closed || ledger) return
+			const target = track.querySelector<HTMLElement>('[data-lane="' + jump.lane + '"]')
+			if (!target) {
+				if (board.jump === jump) board.jump = null
+				return
+			}
+			const box = track.getBoundingClientRect()
+			const lane = target.getBoundingClientRect()
+			if (lane.left < box.left || lane.right > box.right || box.width < 630) {
+				const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches && !jump.editor
+				pointerScroll = false
+				track.scrollBy({ left: lane.left - box.left, behavior: motion ? 'smooth' : 'instant' })
+			}
+		})
+	})
+
+	$effect(() => {
+		const id = active?.id
+		if (!rail || id === undefined) return
+		const node = rail.querySelector<HTMLElement>('[data-station="' + id + '"]')
+		if (!node) return
+		const parent = rail.getBoundingClientRect()
+		const item = node.getBoundingClientRect()
+		if (item.left < parent.left || item.right > parent.right) {
+			rail.scrollLeft += item.left - parent.left - (parent.width - item.width) / 2
+		}
+		if (item.top < parent.top || item.bottom > parent.bottom) {
+			rail.scrollTop += item.top - parent.top - (parent.height - item.height) / 2
+		}
+	})
+
+	function onScroll() {
+		if (!track || ledger || frame || !pointerScroll) return
+		frame = requestAnimationFrame(() => {
+			frame = 0
+			if (!track || board.closed) return
+			const rect = track.getBoundingClientRect()
+			const items = [...track.querySelectorAll<HTMLElement>('[data-lane]')]
+			const last = items[items.length - 1]
+			const nearEnd =
+				track.scrollWidth > track.clientWidth + 2 &&
+				track.scrollLeft + track.clientWidth >= track.scrollWidth - 2
+			const nearest = nearEnd
+				? last
+				: items.find((item) => {
+						const box = item.getBoundingClientRect()
+						return (box.right + box.left) / 2 > rect.left
+					})
+			if (nearest) board.targetLane = Number(nearest.dataset.lane)
+		})
+	}
+
+	function go(index: number, focus = false) {
+		const lane = board.lanes[index]
+		if (!lane) return
+		board.jump = { lane: lane.id }
+		if (focus) rail?.querySelector<HTMLElement>('[data-station="' + lane.id + '"]')?.focus()
+	}
+	function stationKey(event: KeyboardEvent, index: number) {
+		const targets: Record<string, number> = {
+			ArrowRight: index + 1,
+			ArrowLeft: index - 1,
+			Home: 0,
+			End: board.lanes.length - 1,
+		}
+		if (!Object.hasOwn(targets, event.key)) return
+		event.preventDefault()
+		go(targets[event.key], true)
+	}
+	function unfocus() {
+		const id = board.focus
+		board.focus = null
+		if (id !== null) board.jumpTo(id, active?.id)
+	}
+	function hotkeys(event: KeyboardEvent) {
+		if (event.defaultPrevented || event.isComposing || drag.moving || mask) return
+		const target = event.target as HTMLElement
+		if (
+			target.closest('dialog,input,textarea,select,[contenteditable]') ||
+			document.querySelector('dialog[open]')
+		)
+			return
+		if (event.key === 'Escape' && board.focused) {
+			event.preventDefault()
+			unfocus()
+		}
+		if (event.altKey && !event.metaKey && !event.ctrlKey && event.key.toLowerCase() === 'n' && addTo) {
+			event.preventDefault()
+			board.add(addTo)
+		}
+	}
+	async function loadMore() {
+		const load = board.props.onloadmore
+		if (!load || loadingAll || board.closed) return
+		loadingAll = true
+		try {
+			for (const { lane } of lanesWithMore) {
+				if (board.closed || board.focus === null) break
+				await board.run('load:' + lane.id, () => load(lane.id))
+			}
+		} finally {
+			loadingAll = false
+		}
+	}
+</script>
+
+<section
+	bind:this={root}
+	class={['ba-board', { ledger, dragging: drag.moving, masked: mask }]}
+	aria-label={t('board')}
+	data-board
+	style:--ba-width={board.display.width + 'px'}
+>
+	<Survey />
+	<div class="ba-header">
+		<div class="ba-title">
+			<button
+				class="ba-project"
+				title={mask ? t('project') : props.project.title}
+				aria-label={t('info')}
+				aria-disabled={mask}
+				onclick={() => {
+					if (!mask) board.tool = { kind: 'info' }
+				}}
+			>
+				<span>{mask ? t('project') : props.project.title}</span>
+				{#if !mask}<ChevronDown size={16} />{/if}
+			</button>
+			{#if props.onfavorite && !mask}
+				<button
+					class="ba-control ba-icon ba-star"
+					aria-pressed={props.project.is_favorite}
+					aria-label={t(props.project.is_favorite ? 'unfavorite' : 'favorite')}
+					aria-disabled={board.pending.has('favorite')}
+					onclick={() => void board.run('favorite', () => props.onfavorite!(!props.project.is_favorite))}
+				>
+					<Star size={16} fill={props.project.is_favorite ? 'currentColor' : 'none'} />
+				</button>
+			{/if}
+			{#if !board.write && !mask}
+				<span class="ba-access">{t(props.project.is_archived ? 'archived' : 'read')}</span>
+			{/if}
+		</div>
+		{#if !mask}
+			<div class="ba-tools">
+				{#if board.index.loaded.size && !lanesWithMore.length && !board.focused && !board.filtered}
+					<Profile {board} />
+				{/if}
+				<div class="ba-search">
+					<Search size={15} />
+					<input
+						type="search"
+						aria-label={t('search')}
+						placeholder={t('search')}
+						bind:value={board.filters.query}
+					/>
+				</div>
+				<button
+					class="ba-control ba-icon ba-mobile-search"
+					aria-label={t('search')}
+					onclick={() => (board.tool = { kind: 'filter' })}
+				>
+					<Search size={17} />
+				</button>
+				<div class="ba-mode">
+					<button
+						class="ba-control"
+						aria-pressed={!board.grouped}
+						onclick={() => board.change({ mode: 'cards' })}
+					>
+						<Kanban size={15} />
+						{t('cards')}
+					</button>
+					<button
+						class="ba-control"
+						aria-pressed={board.grouped}
+						onclick={() => board.change({ mode: 'groups' })}
+					>
+						<GitBranch size={15} />
+						{t('groups')}
+					</button>
+				</div>
+				<button
+					class="ba-control ba-filter"
+					aria-pressed={board.filtered}
+					aria-label={t('filter')}
+					title={t('filter') + ' / ' + t('sort')}
+					onclick={() => (board.tool = { kind: 'filter' })}
+				>
+					<ListFilter size={17} /><span>{t('filter')}</span>
+				</button>
+				<button
+					class="ba-control ba-icon"
+					aria-label={t('show')}
+					title={t('show')}
+					onclick={() => (board.tool = { kind: 'show' })}
+				>
+					<SlidersHorizontal size={17} />
+				</button>
+				<button
+					class="ba-control ba-icon ba-mask"
+					aria-label={t('mask')}
+					title={t('mask')}
+					onclick={() => board.setMask(true)}
+				>
+					<EyeOff size={17} />
+				</button>
+				{#if addTo}
+					<button
+						class="ba-control ba-primary"
+						aria-label={t('create')}
+						title={t('create') + ' · Alt+N'}
+						onclick={() => addTo && board.add(addTo)}
+					>
+						<Plus size={18} /><span>{t('create')}</span>
+					</button>
+				{:else if board.manual && props.oncreatebucket}
+					<button
+						class="ba-control ba-primary"
+						aria-label={t('newLane')}
+						onclick={() => (board.tool = { kind: 'lane' })}
+					>
+						<Plus size={18} /><span>{t('newLane')}</span>
+					</button>
+				{/if}
+			</div>
+		{:else}
+			<button class="ba-control ba-solid" onclick={() => board.setMask(false)}>
+				<Eye size={16} />{t('unmask')}
+			</button>
+		{/if}
+	</div>
+	{#if !mask && (board.filtered || board.focused || favoriteError)}
+		<div class="ba-banner">
+			{#if board.focused}
+				<Crosshair size={16} />
+				<b>{board.focused.title}</b><span>{t('matching')} {board.matched}</span>
+				{#if missing.length}
+					<details>
+						<summary>{t('notLoaded')} {missing.length}</summary>
+						<ul>
+							{#each missing.slice(0, 12) as id}
+								<li>{board.index.known.get(id)?.title}</li>
+							{/each}
+						</ul>
+					</details>
+				{/if}
+				{#if lanesWithMore.length && props.onloadmore}
+					<button class="ba-control" aria-disabled={loadingAll} onclick={loadMore}>
+						{loadingAll ? t('loading') : t('loadAll')}
+					</button>
+				{/if}
+				<button class="ba-control" onclick={unfocus}><X size={15} /> {t('unfocus')}</button>
+			{/if}
+			{#if board.filtered}
+				<span>{t('matching')} {board.matched}</span>
+				<button class="ba-control" onclick={() => (board.filters = defaults())}>
+					<X size={15} />{t('clear')}
+				</button>
+			{/if}
+			{#if favoriteError}<span role="alert" class="ba-issue">{t(favoriteError)}</span>{/if}
+		</div>
+	{/if}
+
+	{#if board.lanes.length}
+		<div class="ba-layout">
+			<div class="ba-switcher">
+				<button
+					class="ba-control ba-icon"
+					aria-label={t('previousLane')}
+					aria-disabled={position <= 0}
+					onclick={() => go(position - 1)}
+				>
+					<ChevronLeft size={17} />
+				</button>
+				<nav bind:this={rail} class="ba-rail" aria-label={t('chooseLane')}>
+					{#each board.lanes as lane, i (lane.id)}
+						<button
+							class="ba-stop"
+							data-station={lane.id}
+							aria-current={position === i ? 'true' : undefined}
+							onkeydown={(e) => stationKey(e, i)}
+							onclick={() => go(i)}
+						>
+							<i aria-hidden="true"></i>
+							<b>{String(i + 1).padStart(2, '0')}</b>
+							<span>{mask ? t('lane') : lane.title}</span>
+							{#if ledger && !mask}<small>{lane.count ?? lane.tasks?.length ?? 0}</small>{/if}
+						</button>
+					{/each}
+				</nav>
+				<button
+					class="ba-control ba-icon"
+					aria-label={t('nextLane')}
+					aria-disabled={position >= board.lanes.length - 1}
+					onclick={() => go(position + 1)}
+				>
+					<ChevronRight size={17} />
+				</button>
+				{#if board.manual && props.oncreatebucket}
+					<button
+						class="ba-control ba-icon"
+						aria-label={t('newLane')}
+						title={t('newLane')}
+						onclick={() => (board.tool = { kind: 'lane' })}
+					>
+						<Plus size={17} />
+					</button>
+				{/if}
+			</div>
+			<div
+				class="ba-track"
+				role="group"
+				aria-label={t('columns')}
+				data-track
+				bind:this={track}
+				onscroll={onScroll}
+				onpointerdown={() => (pointerScroll = true)}
+				onwheel={() => (pointerScroll = true)}
+			>
+				{#each board.columns as column, order (column.lane.id)}
+					{#if !ledger || column.lane.id === active?.id}
+						<Column {board} {column} {order} {drag} />
+					{/if}
+				{/each}
+			</div>
+		</div>
+	{:else}
+		<div class="ba-empty">
+			<Kanban size={38} />
+			<strong>{t('noLane')}</strong>
+			{#if props.oncreatebucket && board.manual}
+				<button class="ba-control ba-primary" onclick={() => (board.tool = { kind: 'lane' })}>
+					<Plus size={18} />{t('newLane')}
+				</button>
+			{/if}
+		</div>
+	{/if}
+
+	{#if drag.moving && !mask}
+		{#if drag.mark}
+			<div
+				class="ba-drop"
+				style:width={drag.mark.width + 'px'}
+				style:transform={'translate(' + drag.mark.x + 'px,' + drag.mark.y + 'px)'}
+			></div>
+		{/if}
+		<div
+			class="ba-preview"
+			style:transform={'translate(' +
+				Math.max(0, Math.min(drag.preview.x - 90, (root?.clientWidth ?? innerWidth) - 190)) +
+				'px,' +
+				(drag.preview.y + 13) +
+				'px) rotate(1deg)'}
+		>
+			{drag.hint || drag.moving.task.title}
+		</div>
+	{/if}
+	<div class="ba-status" role="status">{board.notice && !mask ? t(board.notice) : ''}</div>
+	{#if props.selection !== null && !mask}
+		<Detail {board} />
+	{:else if board.tool && !mask}
+		{#key board.tool}
+			<Tool {board} />
+		{/key}
+	{/if}
+</section>

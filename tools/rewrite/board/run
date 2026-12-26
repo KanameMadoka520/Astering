@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Called via tools/rewrite/lab run. Only read the seeded, isolated baseline.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")"/..
+baseline=$(docker compose --env-file /dev/null -f compose.yml ps -q baseline)
+address=$(docker inspect --format '{{(index .NetworkSettings.Networks "astering3-lab_default").IPAddress}}' "$baseline")
+[[ -n "$address" && "$LAB_OLD" == "http://$address:3456" && -n "$LAB_LOGIN" ]]
+cd ../../web
+node --input-type=module < ../tools/rewrite/board/test.mjs

@@ -1,0 +1,33 @@
+{
+  "name": "astering-web",
+  "version": "3.0.0-dev",
+  "type": "module",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "svelte-check --tsconfig ./tsconfig.json",
+    "build": "vite build",
+    "test": "vitest run src"
+  },
+  "dependencies": {
+    "@lucide/svelte": "1.96.0",
+    "@tanstack/svelte-query": "^6.4.12",
+    "@tanstack/virtual-core": "^3.22.2",
+    "dompurify": "3.5.2",
+    "svelte": "^5.63.0",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "@sveltejs/vite-plugin-svelte": "7.4.0",
+    "@types/node": "^24.19.5",
+    "@types/three": "0.187.0",
+    "prettier": "3.10.3",
+    "prettier-plugin-svelte": "4.2.0",
+    "svelte-check": "4.8.2",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.6",
+    "vitest": "5.1.2"
+  }
+}

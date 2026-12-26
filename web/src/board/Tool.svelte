@@ -1,0 +1,455 @@
+<script lang="ts">
+	import {
+		ArrowDown,
+		ArrowUp,
+		Check,
+		ChevronsDown,
+		ChevronsUp,
+		Columns3,
+		Eye,
+		EyeOff,
+		List,
+		Search,
+		X,
+	} from '@lucide/svelte'
+	import { tick, untrack } from 'svelte'
+	import Drawer from './Drawer.svelte'
+	import { blockedMove, defaults, dropAnchor } from './cards'
+	import type { BoardModel, Layout } from './model.svelte'
+	import type { Display } from './preferences'
+	import type { Card, Lane } from './hierarchy'
+
+	let { board }: { board: BoardModel } = $props()
+	const tool = untrack(() => board.tool!)
+	const id = 'lane' in tool ? tool.lane : undefined
+	let t = $derived(board.t)
+	let title = $derived(t(tool.kind === 'lane' ? (id === undefined ? 'newLane' : 'editLane') : tool.kind))
+	let lane = $derived(board.lanes.find((item) => item.id === id))
+	let column = $derived(board.columns.find((col) => col.lane.id === id))
+	let key = $derived(tool.kind === 'move' ? 'task:' + tool.task : 'lane:' + (id ?? 'new'))
+	let pending = $derived(board.pending.has(key))
+	let error = $derived(board.errors.get(key))
+	const initial = untrack(() => lane)
+	let name = $state(initial?.title ?? '')
+	let limit = $state(initial?.limit ?? 0)
+	let stale = $derived(
+		id !== undefined &&
+			tool.kind === 'lane' &&
+			(initial?.title !== lane?.title || initial?.limit !== lane?.limit || !lane),
+	)
+	let task = $derived(tool.kind === 'move' ? column?.cards.find((item) => item.id === tool.task) : undefined)
+	let index = $derived(column?.cards.findIndex((item) => item.id === task?.id) ?? -1)
+	let search = $state('')
+	let options = $derived(
+		board.lanes.filter(
+			(item) => item.id !== id && (item.title ?? '').toLowerCase().includes(search.trim().toLowerCase()),
+		),
+	)
+	const fields = ['showParents', 'showCovers', 'showPeople', 'showLabels'] as const
+	const fieldNames = {
+		showParents: 'parents',
+		showCovers: 'covers',
+		showPeople: 'people',
+		showLabels: 'labels',
+	} as const
+
+	function dismiss() {
+		if (board.tool === tool) board.tool = null
+	}
+	function changeLayout(value: Layout) {
+		const active = board.active?.id
+		board.layout = value
+		if (active !== undefined) board.jump = { lane: active }
+	}
+	function toggleField(field: keyof Pick<Display, (typeof fields)[number]>) {
+		board.change({ [field]: !board.display[field] })
+	}
+
+	async function saveLane() {
+		if (pending || stale || !board.manual) return
+		if (!name.trim()) {
+			board.errors.set(key, 'required')
+			return
+		}
+		if (id === undefined) {
+			const create = board.props.oncreatebucket
+			if (!create) return
+			const saved = await board.run(key, () => create(name.trim()), 'saved')
+			if (!saved || board.tool !== tool) return
+			dismiss()
+			if (saved.result.id !== undefined) board.jump = { lane: saved.result.id, focus: true }
+		} else {
+			const update = board.props.onupdatebucket
+			const current = lane
+			if (!current || !update || !Number.isSafeInteger(limit) || limit < 0) return
+			const saved = await board.run(key, () => update(current, { title: name.trim(), limit }), 'saved')
+			if (saved) dismiss()
+		}
+	}
+
+	async function move(card: Card, lane: Lane, before?: number) {
+		if (pending || id === undefined || blockedMove(board.props, card, id, lane)) return
+		const moved = await board.move(card, id, lane, before)
+		if (!moved || board.tool !== tool) return
+		dismiss()
+		await tick()
+		await board.locateAfterMove(card, lane)
+	}
+
+	function reorder(offset: number) {
+		if (!column || !task || !board.orderable) return
+		const anchor = dropAnchor(column.cards, offset, task.id, column.more)
+		if (anchor === undefined) board.errors.set(key, 'unloaded')
+		else if (anchor !== null) void move(task, column.lane, anchor)
+	}
+</script>
+
+<Drawer {title} closeLabel={t('close')} {dismiss}>
+	{#if tool.kind === 'show'}
+		<div class="stack">
+			<div class="ba-row switch">
+				<button
+					class="ba-control"
+					aria-pressed={board.layout === 'rail'}
+					onclick={() => changeLayout('rail')}
+				>
+					<Columns3 size={16} />
+					{t('columns')}
+				</button>
+				<button
+					class="ba-control"
+					aria-pressed={board.layout === 'ledger'}
+					onclick={() => changeLayout('ledger')}
+				>
+					<List size={16} />
+					{t('ledger')}
+				</button>
+			</div>
+			<label>
+				<input
+					type="checkbox"
+					checked={board.grouped}
+					onchange={() => board.change({ mode: board.grouped ? 'cards' : 'groups' })}
+				/>{t('group')}
+			</label>
+			{#if board.groups.length}
+				{const expand = $derived(board.groups.some((group) => board.collapsed.has(group)))}
+				<button class="ba-control" onclick={() => board.toggleGroups(board.groups, !expand)}>
+					{t(expand ? 'expandAll' : 'collapseAll')}
+				</button>
+			{/if}
+			<label>
+				<input
+					type="checkbox"
+					checked={board.display.density === 'compact'}
+					onchange={(e) => board.change({ density: e.currentTarget.checked ? 'compact' : 'normal' })}
+				/>{t('compact')}
+			</label>
+			{#if board.layout === 'rail'}
+				<label class="width">
+					{t('width')}
+					<input
+						type="range"
+						min="280"
+						max="416"
+						step="4"
+						value={board.display.width}
+						oninput={(e) => board.change({ width: Number(e.currentTarget.value) })}
+					/>
+					<span>{board.display.width}px</span>
+				</label>
+			{/if}
+			{#each fields as field}
+				{#if field !== 'showCovers' || board.props.getcover}
+					<label>
+						<input type="checkbox" checked={board.display[field]} onchange={() => toggleField(field)} />
+						{t(fieldNames[field])}
+					</label>
+				{/if}
+			{/each}
+			<button class="ba-control ba-solid" onclick={() => board.setMask(!board.mask)}>
+				{#if board.mask}<Eye size={16} /> {t('unmask')}{:else}<EyeOff size={16} /> {t('mask')}{/if}
+			</button>
+		</div>
+	{:else if tool.kind === 'filter' && !board.mask}
+		<div class="stack">
+			<label class="field">
+				{t('search')}<input class="ba-field" type="search" bind:value={board.filters.query} />
+			</label>
+			<label class="field">
+				{t('status')}
+				<select class="ba-field" bind:value={board.filters.status}>
+					<option value="all">{t('all')}</option>
+					<option value="open">{t('incomplete')}</option>
+					<option value="done">{t('complete')}</option>
+					<option value="overdue">{t('overdue')}</option>
+				</select>
+			</label>
+			<label class="field">
+				{t('sort')}
+				<select class="ba-field" bind:value={board.filters.sort}>
+					<option value="original">{t('sortManual')}</option>
+					<option value="priority">{t('sortPriority')}</option>
+					<option value="due">{t('sortDue')}</option>
+					<option value="title">{t('sortTitle')}</option>
+				</select>
+			</label>
+			<label><input type="checkbox" bind:checked={board.filters.mine} /> {t('mine')}</label>
+			<label><input type="checkbox" bind:checked={board.filters.high} /> {t('high')}</label>
+			<p>{t('scope')} {t('matching')} {board.matched}</p>
+			<div class="ba-row">
+				<button class="ba-control ba-solid" onclick={dismiss}>{t('confirm')}</button>
+				<button class="ba-control" onclick={() => (board.filters = defaults())}>{t('clear')}</button>
+			</div>
+		</div>
+	{:else if tool.kind === 'info' && !board.mask}
+		<div class="stack">
+			<h3>{board.props.project.title}</h3>
+			{#if board.props.project.owner}
+				<p>{t('owner')} · {board.props.project.owner.name || board.props.project.owner.username}</p>
+			{/if}
+			<p>{t('loaded')} · {board.index.loaded.size}</p>
+			<p>{t(board.write ? 'write' : board.props.project.is_archived ? 'archived' : 'read')}</p>
+			{#if board.lanes.length}
+				<div class="overview">
+					{#each board.columns as column, i (column.lane.id)}
+						<button
+							class="ba-control lane-summary"
+							onclick={() => {
+								dismiss()
+								board.jump = { lane: column.lane.id, focus: true }
+							}}
+						>
+							<b>{String(i + 1).padStart(2, '0')}</b>
+							<span>{column.lane.title}</span>
+							<small>{column.loaded}/{column.total}</small>
+						</button>
+					{/each}
+				</div>
+			{/if}
+			{#if board.props.onfavorite}
+				<button
+					class="ba-control"
+					aria-disabled={board.pending.has('favorite')}
+					onclick={() =>
+						void board.run('favorite', () => board.props.onfavorite!(!board.props.project.is_favorite))}
+				>
+					{t(board.props.project.is_favorite ? 'unfavorite' : 'favorite')}
+				</button>
+			{/if}
+			{#if board.props.onview}
+				{#each board.props.project.views ?? [] as view}
+					<button
+						class="ba-control"
+						aria-pressed={view.id === board.props.view.id}
+						onclick={() => {
+							dismiss()
+							board.props.onview?.(view)
+						}}
+					>
+						{view.title}
+					</button>
+				{/each}
+			{/if}
+			{#if board.props.oncreatebucket && board.manual}
+				<button class="ba-control" onclick={() => (board.tool = { kind: 'lane' })}>{t('newLane')}</button>
+			{/if}
+		</div>
+	{:else if tool.kind === 'lane' && board.manual}
+		<form
+			class="stack"
+			onsubmit={(event) => {
+				event.preventDefault()
+				void saveLane()
+			}}
+		>
+			<label class="field">
+				{t('bucketTitle')}
+				<input class="ba-field" bind:value={name} readonly={pending} required />
+			</label>
+			{#if id !== undefined}
+				<label class="field">
+					{t('limit')}
+					<input
+						class="ba-field"
+						type="number"
+						min="0"
+						step="1"
+						bind:value={limit}
+						readonly={pending}
+						required
+					/>
+				</label>
+			{/if}
+			{#if stale}<p class="ba-issue" role="alert">{t('stale')}</p>{/if}
+			<div class="ba-row">
+				<button class="ba-control ba-solid" aria-disabled={pending || stale} type="submit">
+					<Check size={16} />
+					{pending ? t('saving') : t('save')}
+				</button>
+				<button class="ba-control" type="button" onclick={dismiss}><X size={16} />{t('cancel')}</button>
+			</div>
+		</form>
+	{:else if tool.kind === 'move' && task && board.manual && lane && column}
+		{const card = $derived(task)}
+		<div class="stack">
+			<h3>{card.title}</h3>
+			{#if board.orderable}
+				<div class="ba-row reorder">
+					<button
+						class="ba-control"
+						title={t('top')}
+						aria-label={t('top')}
+						aria-disabled={pending || index === 0}
+						onclick={() => reorder(0)}
+					>
+						<ChevronsUp size={18} />
+					</button>
+					<button
+						class="ba-control"
+						aria-disabled={pending || index === 0}
+						onclick={() => reorder(index - 1)}
+					>
+						<ArrowUp size={16} />
+						{t('up')}
+					</button>
+					<button
+						class="ba-control"
+						aria-disabled={pending || index >= column.cards.length - 1}
+						onclick={() => reorder(index + 2)}
+					>
+						<ArrowDown size={16} />
+						{t('down')}
+					</button>
+					<button
+						class="ba-control"
+						title={t('bottom')}
+						aria-label={t('bottom')}
+						aria-disabled={pending || column.more || index >= column.cards.length - 1}
+						onclick={() => reorder(column?.cards.length ?? 0)}
+					>
+						<ChevronsDown size={18} />
+					</button>
+				</div>
+				{#if column.more}<p>{t('unloaded')}</p>{/if}
+			{:else}
+				<p>{t('manual')}</p>
+			{/if}
+			<label class="field">
+				{t('destination')}
+				<div class="ba-row">
+					<Search size={16} />
+					<input class="ba-field" type="search" placeholder={t('moveSearch')} bind:value={search} />
+				</div>
+			</label>
+			{#each options as target (target.id)}
+				{const blocked = $derived(blockedMove(board.props, card, tool.lane, target))}
+				<button
+					class="ba-control destination"
+					data-destination={target.id}
+					aria-disabled={pending || Boolean(blocked)}
+					onclick={() => move(card, target)}
+				>
+					<span>{target.title}</span>
+					{#if blocked}<small>{t(blocked)}</small>
+					{:else if target.id === board.props.view.done_bucket_id}<small>{t('doneLane')}</small>{/if}
+				</button>
+			{:else}
+				<p>{t('noLane')}</p>
+			{/each}
+		</div>
+	{:else}
+		<p class="ba-issue">{t('forbidden')}</p>
+	{/if}
+	{#if error}
+		<p class="ba-issue" role="alert">{t(error)}</p>
+	{/if}
+</Drawer>
+
+<style>
+	.stack {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 0.625rem;
+	}
+	label {
+		display: flex;
+		align-items: center;
+		gap: 0.65rem;
+		min-height: 36px;
+		font-size: 0.9375rem;
+	}
+	label.field {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 0.25rem;
+	}
+	label .ba-row {
+		flex-wrap: nowrap;
+	}
+	input[type='checkbox'] {
+		width: 18px;
+		height: 18px;
+		accent-color: var(--blue);
+	}
+	input[type='range'] {
+		flex: 1;
+		min-width: 0;
+		accent-color: var(--blue);
+	}
+	h3 {
+		font-size: 1.125rem;
+		margin: 0;
+	}
+	p {
+		margin: 0;
+		color: var(--muted);
+		font-size: 0.875rem;
+		line-height: 1.55;
+	}
+	.overview {
+		border-block: 1px solid var(--line);
+	}
+	.lane-summary {
+		display: flex;
+		gap: 0.75rem;
+		width: 100%;
+		text-align: start;
+	}
+	.lane-summary span {
+		flex: 1;
+	}
+	.lane-summary :is(b, small) {
+		font-family: var(--ba-mono);
+	}
+	.lane-summary small {
+		color: var(--muted);
+	}
+	.switch button {
+		flex: 1;
+	}
+	.switch button[aria-pressed='true'] {
+		color: #14171b;
+		background: var(--accent);
+	}
+	.reorder {
+		justify-content: space-between;
+		gap: 2px;
+	}
+	.reorder button {
+		padding: 0.25rem;
+	}
+	.destination {
+		justify-content: space-between;
+		text-align: start;
+		border-bottom: 1px solid var(--line);
+	}
+	.destination small {
+		max-width: 50%;
+	}
+	@media (pointer: coarse), (max-width: 640px) {
+		label {
+			min-height: 44px;
+		}
+	}
+</style>

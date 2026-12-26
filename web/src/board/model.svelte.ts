@@ -1,0 +1,254 @@
+import { tick } from 'svelte'
+import { SvelteMap, SvelteSet } from 'svelte/reactivity'
+import {
+	blockedMove,
+	canUpdate,
+	defaults,
+	dueFormat,
+	filterCards,
+	hasFilters,
+	isFull,
+	writable,
+} from './cards'
+import { focusScope, groupRows, hasId, hierarchy, plainRow, type Card, type Lane } from './hierarchy'
+import { translator, type Label } from './i18n'
+import { preferences, storageKey, type Display } from './preferences'
+import type { BoardProps, Task } from './types'
+
+type Tool =
+	| { kind: 'show' | 'filter' | 'info' }
+	| { kind: 'lane'; lane?: number }
+	| { kind: 'move'; lane: number; task: number }
+
+export type Layout = 'rail' | 'ledger'
+export type Jump = { lane: number; task?: number; editor?: boolean; focus?: boolean }
+
+function issue(reason: unknown): Label {
+	if (reason instanceof TypeError) return 'uncertain'
+	const status = (reason as { status?: number } | null)?.status
+	if (status === 403 || status === 401) return 'forbidden'
+	if (status === 404 || status === 409 || status === 412) return 'stale'
+	return 'failed'
+}
+
+/** A single board lifetime. No server state is copied to the presentation model. */
+export class BoardModel {
+	private readonly getProps: () => BoardProps
+	get props() {
+		return this.getProps()
+	}
+	readonly key: string
+	readonly preferences: ReturnType<typeof preferences>
+	display!: Display
+	layout = $state<Layout>('rail')
+	filters = $state(defaults())
+	focus = $state<number | null>(null)
+	transient = $state.raw<Set<string>>(new Set())
+	now = $state(Date.now())
+	tool = $state.raw<Tool | null>(null)
+	notice = $state<Label | null>(null)
+	targetLane = $state<number | null>(null)
+	quick = $state<number | null>(null)
+	jump = $state.raw<Jump | null>(null)
+	lastCard = $state.raw<Jump | null>(null)
+	readonly quickDrafts = new SvelteMap<number, string>()
+	readonly drafts = new SvelteMap<number, { title: string; before: string }>()
+	readonly pending = new SvelteSet<string>()
+	readonly errors = new SvelteMap<string, Label>()
+	localMask = $state(false)
+	closed = false
+	private timer?: ReturnType<typeof setTimeout>
+
+	constructor(getProps: () => BoardProps) {
+		this.getProps = getProps
+		const props = getProps()
+		this.key = storageKey(props)
+		this.preferences = preferences(this.key, props.project.id + ':' + props.view.id)
+		this.display = $state.raw(this.preferences.load())
+		if (new URLSearchParams(location.search).get('layout') === 'ledger') this.layout = 'ledger'
+	}
+
+	t = $derived(translator(this.props.lang))
+	date = $derived(dueFormat(this.props.lang, this.props.timezone))
+	mask = $derived(this.props.privateMode ?? this.localMask)
+	write = $derived(!this.mask && writable(this.props))
+	manual = $derived(this.write && this.props.view.bucket_configuration_mode === 'manual')
+	grouped = $derived(this.display.mode === 'groups')
+	filtered = $derived(hasFilters(this.filters))
+	orderable = $derived(this.manual && !this.grouped && !this.filtered && this.focus === null)
+	lanes = $derived(this.props.buckets.filter(hasId))
+	active = $derived(this.lanes.find((lane) => lane.id === this.targetLane) ?? this.lanes[0])
+	index = $derived(hierarchy(this.lanes))
+	scope = $derived(focusScope(this.index, this.focus))
+	focused = $derived(this.focus === null ? undefined : this.index.known.get(this.focus))
+	collapsed = $derived(this.filtered || this.focused ? this.transient : new Set(this.display.collapsed))
+	columns = $derived.by(() => {
+		const now = this.filters.status === 'overdue' ? this.now : 0
+		return this.lanes.map((lane) => {
+			const raw = (lane.tasks ?? []).filter(hasId)
+			const loaded = raw.length
+			const total = Math.max(loaded, lane.count ?? 0)
+			const family = this.scope.family
+			const visible = family ? raw.filter((task) => family.has(task.id)) : raw
+			const cards = filterCards(visible, this.filters, this.props.userId, now, this.props.lang)
+			const tree = this.grouped
+				? groupRows(cards, this.index, this.scope.display, this.collapsed, lane.id)
+				: { rows: cards.map(plainRow), groups: [] }
+			return { lane, cards, loaded, total, more: total > loaded, ...tree }
+		})
+	})
+	groups = $derived(this.columns.flatMap((column) => column.groups))
+	matched = $derived(this.columns.reduce((sum, column) => sum + column.cards.length, 0))
+	detail = $derived.by(() => {
+		const id = this.props.selection
+		if (id === null) return undefined
+		const detail = this.props.detail
+		if (detail === null) return undefined
+		return detail && hasId(detail) && detail.id === id ? detail : this.index.loaded.get(id)?.task
+	})
+
+	dispose() {
+		this.closed = true
+		clearTimeout(this.timer)
+	}
+
+	setMask(value: boolean) {
+		this.tool = null
+		if (this.props.onprivacy) this.props.onprivacy(value)
+		else this.localMask = value
+	}
+
+	change(patch: Partial<Display>) {
+		if (patch.mode === 'cards') this.focus = null
+		this.display = this.preferences.save(patch)
+	}
+
+	toggleGroups(keys: string[], collapse: boolean) {
+		const set = new Set(this.collapsed)
+		for (const key of keys) {
+			if (collapse) set.add(key)
+			else set.delete(key)
+		}
+		if (this.filtered || this.focused) this.transient = set
+		else this.change({ collapsed: [...set] })
+	}
+
+	jumpTo(id: number, lane?: number) {
+		const record = this.index.loaded.get(id)
+		if (!record) return
+		const target = lane === undefined || !record.lanes.includes(lane) ? record.lanes[0] : lane
+		let parent = this.scope.display.get(id)
+		const groups: string[] = []
+		while (parent !== undefined) {
+			groups.push(target + ':' + parent)
+			parent = this.scope.display.get(parent)
+		}
+		if (groups.some((key) => this.collapsed.has(key))) this.toggleGroups(groups, false)
+		this.jump = { task: id, lane: target, focus: true }
+	}
+
+	editable(task: Task) {
+		return !this.mask && canUpdate(this.props, task)
+	}
+
+	addable(lane: Lane) {
+		return this.manual && !isFull(lane)
+	}
+
+	add(lane: Lane) {
+		if (!this.addable(lane)) return
+		this.quick = lane.id
+		this.jump = { lane: lane.id, editor: true }
+	}
+
+	open(lane: Lane, task: Card) {
+		if (this.mask) return
+		this.lastCard = { lane: lane.id, task: task.id }
+		this.props.onselect(task.id)
+	}
+
+	closeDetail() {
+		this.props.onselect(null)
+	}
+
+	inform(label: Label) {
+		clearTimeout(this.timer)
+		this.notice = label
+		this.timer = setTimeout(() => {
+			this.notice = null
+		}, 3200)
+	}
+
+	async run<T>(key: string, request: () => Promise<T>, confirm?: Label): Promise<{ result: T } | null> {
+		if (this.closed || this.pending.has(key) || this.mask) return null
+		this.errors.delete(key)
+		this.pending.add(key)
+		try {
+			const result = await request()
+			if (this.closed) return null
+			if (confirm) this.inform(confirm)
+			return { result }
+		} catch (error) {
+			if (!this.closed && (error as { name?: string })?.name !== 'AbortError') {
+				this.errors.set(key, key.startsWith('load:') ? 'loadFailed' : issue(error))
+			}
+			return null
+		} finally {
+			this.pending.delete(key)
+		}
+	}
+
+	async create(id: number) {
+		const lane = this.lanes.find((bucket) => bucket.id === id)
+		if (!lane || !this.addable(lane)) return
+		const key = 'create:' + id
+		const draft = this.quickDrafts.get(id)
+		if (!draft?.trim()) {
+			this.errors.set(key, 'required')
+			return
+		}
+		const saved = await this.run(key, () => this.props.oncreate(id, draft.trim()))
+		if (!saved) return
+		if (this.quickDrafts.get(id) === draft) this.quickDrafts.delete(id)
+		const hidden = this.filtered || this.focus !== null || !this.index.loaded.has(saved.result.id!)
+		this.inform(hidden ? 'createdHidden' : 'created')
+	}
+
+	async toggle(task: Card) {
+		if (!this.editable(task)) return
+		const key = 'task:' + task.id
+		if (task.routine?.enabled) {
+			const checkin = this.props.oncheckin
+			if (checkin && !task.routine.paused) await this.run(key, () => checkin(task), 'saved')
+		} else await this.run(key, () => this.props.onupdate(task, { done: !task.done }), 'saved')
+	}
+
+	async move(task: Card, from: number, lane: Lane, before?: number) {
+		const key = 'task:' + task.id
+		const blocked = blockedMove(this.props, task, from, lane)
+		if (blocked) {
+			this.errors.set(key, blocked)
+			return false
+		}
+		const column = this.columns.find((column) => column.lane.id === lane.id)
+		const member = this.index.loaded.get(task.id)
+		if (
+			!column ||
+			!member?.lanes.includes(from) ||
+			(before !== undefined &&
+				(!this.orderable || (before === 0 ? column.more : !column.cards.some((card) => card.id === before))))
+		) {
+			this.errors.set(key, 'stale')
+			return false
+		}
+		const saved = await this.run(key, () => this.props.onmove(member.task, lane.id, before), 'moved')
+		return saved !== null
+	}
+
+	async locateAfterMove(task: Card, lane: Lane) {
+		await tick()
+		if (!this.closed && this.index.loaded.get(task.id)?.lanes.includes(lane.id)) this.jumpTo(task.id, lane.id)
+	}
+}
+
+export type Column = BoardModel['columns'][number]

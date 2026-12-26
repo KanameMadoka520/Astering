@@ -1,0 +1,481 @@
+<script lang="ts">
+	import { onMount } from 'svelte'
+	import { createQuery } from '@tanstack/svelte-query'
+	import {
+		ArrowRightLeft,
+		ChevronDown,
+		FolderKanban,
+		LayoutDashboard,
+		Languages,
+		LogOut,
+		Menu,
+		PanelLeft,
+		X,
+		WifiOff,
+		Globe,
+	} from '@lucide/svelte'
+	import type { Lang } from '../board/types'
+	import type { Session } from '../core/session'
+	import { projectIndex, taskQuery } from '../core/projects'
+	import { boardView, projectURL, type Navigation } from '../core/navigation.svelte'
+	import { readPreference, writePreference, type Theme } from './prefs'
+	import Issue from './Issue.svelte'
+	import Brand from './Brand.svelte'
+	import Dashboard from '../workspace/Dashboard.svelte'
+	import Library from '../workspace/Library.svelte'
+	let {
+		session,
+		lang,
+		language,
+		nav,
+		exit,
+		appearance,
+		theme,
+	}: {
+		session: Session
+		lang: Lang
+		language: () => void
+		nav: Navigation
+		exit: () => void
+		theme: Theme
+		appearance: (v: Theme) => void
+	} = $props()
+	const projects = createQuery(() => projectIndex(session))
+	const direct = createQuery(() => taskQuery(session, nav.current.name === 'task' ? nav.current.task : null))
+	let route = $derived(nav.current)
+	let records = $derived((projects.data ?? []).filter((p) => (p.id ?? 0) > 0))
+	let project = $derived(records.find((p) => p.id === route.project))
+	let view = $derived(route.view ? project?.views?.find((v) => v.id === route.view) : boardView(project))
+	let zh = $derived(lang === 'zh-CN')
+	let online = $state(navigator.onLine),
+		expanded = $state(readPreference('rail', ['open', 'closed'], 'closed') === 'open')
+	let masked = $state(false)
+	let menu = $state<HTMLDialogElement>(),
+		account = $state<HTMLDialogElement>()
+	let busy = $state(false),
+		problem = $state(false)
+	let home = $derived(route.name === 'home')
+	let name = $derived(masked ? '•••' : session.user.name || session.user.username || '')
+	let themes = $derived([
+		['auto', zh ? '跟随系统' : 'System'],
+		['light', zh ? '浅色' : 'Light'],
+		['dark', zh ? '深色' : 'Dark'],
+		['stars', zh ? '星辰' : 'Starlight'],
+	] as const)
+	let labels = $derived({
+		home: zh ? '工作台' : 'Workspace',
+		library: zh ? '项目' : 'Projects',
+		account: zh ? '账户与显示' : 'Account and display',
+		close: zh ? '关闭' : 'Close',
+	})
+
+	$effect(() => {
+		if (route.name === 'task' && direct.data && projects.data) {
+			const p = records.find((p) => p.id === direct.data?.project_id)
+			if (p) nav.go(projectURL(p) + '?task=' + route.task, true)
+		}
+	})
+	$effect(() => {
+		if (route.name !== 'project') masked = false
+		document.title = masked
+			? 'Astering'
+			: (project?.title || (home ? labels.home : labels.library)) + ' · Astering'
+	})
+	onMount(() => {
+		const network = () => (online = navigator.onLine)
+		window.addEventListener('online', network)
+		window.addEventListener('offline', network)
+		return () => {
+			window.removeEventListener('online', network)
+			window.removeEventListener('offline', network)
+		}
+	})
+
+	function go(e: MouseEvent, url: string) {
+		if (e.altKey || e.shiftKey || e.ctrlKey || e.metaKey || e.button !== 0) return
+		e.preventDefault()
+		menu?.close()
+		nav.go(url)
+	}
+	async function leave(remember: boolean) {
+		busy = true
+		problem = false
+		try {
+			if (remember) await session.remember()
+			else await session.logout()
+			exit()
+		} catch {
+			problem = true
+		} finally {
+			busy = false
+		}
+	}
+	function toggle() {
+		expanded = !expanded
+		writePreference('rail', expanded ? 'open' : 'closed')
+	}
+</script>
+
+{#snippet links(full: boolean)}
+	<a
+		class={{ current: home }}
+		aria-current={home ? 'page' : undefined}
+		href="/"
+		onclick={(e) => go(e, '/')}
+		title={labels.home}
+	>
+		<LayoutDashboard size={20} />{labels.home}
+	</a>
+	<a
+		class={{ current: !home }}
+		aria-current={route.name === 'projects' ? 'page' : undefined}
+		href="/projects"
+		onclick={(e) => go(e, '/projects')}
+		title={labels.library}
+	>
+		<FolderKanban size={20} />{labels.library}
+	</a>
+	{#if full && !masked}
+		<div class="shortcuts">
+			{#each records as p (p.id)}
+				<a
+					aria-current={project?.id === p.id ? 'page' : undefined}
+					href={projectURL(p)}
+					onclick={(e) => go(e, projectURL(p))}
+				>
+					<span class="code">{p.identifier || '#' + p.id}</span>{p.title}
+				</a>
+			{/each}
+		</div>
+	{/if}
+{/snippet}
+<header class="mast">
+	<button
+		class="icon-key desktop"
+		aria-expanded={expanded}
+		aria-controls="rail"
+		aria-label={zh ? '切换侧栏' : 'Toggle sidebar'}
+		onclick={toggle}
+	>
+		<PanelLeft size={18} />
+	</button>
+	<button
+		class="icon-key mobile"
+		aria-label={zh ? '打开导航' : 'Open navigation'}
+		onclick={() => menu?.showModal()}
+	>
+		<Menu size={21} />
+	</button>
+	<a href="/" onclick={(e) => go(e, '/')}><Brand /></a>
+	<span class="tagline">{zh ? 'Aster的AI集成工业系统' : 'Aster’s AI-integrated industrial system'}</span>
+	<span class="grow"></span>
+	{#if !online}<span role="status" class="offline"><WifiOff size={16} /> {zh ? '离线' : 'Offline'}</span>{/if}
+	<button class="action identity" aria-label={labels.account} onclick={() => account?.showModal()}>
+		<span class="avatar">{name.slice(0, 1).toUpperCase()}</span><span class="unique">{name}</span><ChevronDown
+			size={14}
+		/>
+	</button>
+</header>
+<div class="below">
+	<nav id="rail" class={{ expanded }} aria-label={zh ? '主导航' : 'Main navigation'}>
+		{@render links(expanded)}
+	</nav>
+	<main>
+		{#if projects.isError}
+			<Issue {lang} error={projects.error} retry={() => projects.refetch()} />
+		{:else if projects.isPending}
+			<div class="stage" role="status">{zh ? '正在读取项目与访问权限…' : 'Loading projects and access…'}</div>
+		{:else if home}
+			<Dashboard {session} {lang} {nav} projects={records} />
+		{:else if route.name === 'projects'}
+			<Library {session} {nav} {lang} projects={records} />
+		{:else if route.name === 'project' && project && view?.view_kind === 'kanban'}
+			{#key project.id + ':' + view.id}
+				{#await import('../workspace/Project.svelte')}
+					<div class="stage" role="status">{zh ? '正在打开看板…' : 'Opening board…'}</div>
+				{:then page}
+					<page.default {project} {view} {session} {lang} {nav} bind:masked />
+				{:catch err}
+					<Issue {lang} error={err} />
+				{/await}
+			{/key}
+		{:else if route.name === 'task' && direct.isPending}
+			<div class="stage" role="status">{zh ? '正在定位任务…' : 'Locating task…'}</div>
+		{:else}
+			<div class="stage">
+				<p>
+					{project && view
+						? zh
+							? '此视图仍在迁移。'
+							: 'This view is still being migrated.'
+						: zh
+							? '页面不存在或当前账号没有访问权限。'
+							: 'Page not found or unavailable for this account.'}
+				</p>
+				<a class="action solid" href="/projects" onclick={(e) => go(e, '/projects')}>{labels.library}</a>
+			</div>
+		{/if}
+	</main>
+</div>
+<dialog bind:this={menu} class="side" aria-label={zh ? '导航' : 'Navigation'}>
+	<div class="cap">
+		<Brand /><button class="icon-key" onclick={() => menu?.close()} aria-label={labels.close}>
+			<X size={20} />
+		</button>
+	</div>
+	<nav class="expanded">{@render links(true)}</nav>
+</dialog>
+<dialog bind:this={account} aria-label={labels.account}>
+	<div class="cap">
+		<strong>{labels.account}</strong><button
+			class="icon-key"
+			onclick={() => account?.close()}
+			aria-label={labels.close}
+		>
+			<X size={20} />
+		</button>
+	</div>
+	<div class="settings">
+		<label>
+			<Globe size={18} />{zh ? '外观' : 'Theme'}
+			<select value={theme} onchange={(e) => appearance(e.currentTarget.value as Theme)}>
+				{#each themes as pair}<option value={pair[0]}>{pair[1]}</option>{/each}
+			</select>
+		</label>
+		<button class="action" onclick={language}><Languages size={18} />{zh ? 'English' : '简体中文'}</button>
+		{#if !masked}
+			<hr />
+			<p>{name}</p>
+			<button class="action" disabled={busy} onclick={() => leave(true)}>
+				<ArrowRightLeft size={18} />{zh ? '记住此账号并切换' : 'Remember and switch'}
+			</button>
+			<small>
+				{zh
+					? '仅在私人设备上使用。下次可直接切换，无需输入密码。'
+					: 'Use only on a private device. Next time you can switch without entering a password.'}
+			</small>
+			<button class="action" disabled={busy} onclick={() => leave(false)}>
+				<LogOut size={18} />{zh ? '退出登录' : 'Sign out'}
+			</button>
+			{#if problem}<p class="issue" role="alert">
+					{zh
+						? '未能完成账户操作，请确认网络后再试。'
+						: 'Could not complete the account action. Check your connection.'}
+				</p>{/if}
+		{/if}
+		<hr />
+		<a href="/credits/YHMX.txt" target="_blank" rel="noopener">YHMX · Field Terminal (2026) · CC BY-NC 4.0</a>
+	</div>
+</dialog>
+
+<style>
+	.mast,
+	.below,
+	.cap {
+		display: flex;
+		align-items: center;
+		min-width: 0;
+	}
+	.mast {
+		padding: 0 12px 0 14px;
+		min-height: 44px;
+		background: var(--surface);
+		gap: 14px;
+		border-bottom: 1px solid var(--line);
+		flex-shrink: 0;
+	}
+	.mast a {
+		text-decoration: none;
+		display: flex;
+	}
+	.tagline {
+		font-size: 0.77rem;
+		border-left: 1px solid var(--line);
+		padding-left: 12px;
+		color: var(--muted);
+	}
+	.grow {
+		flex: 1;
+	}
+	.avatar {
+		display: grid;
+		place-items: center;
+		width: 25px;
+		height: 25px;
+		border-radius: 50%;
+		background: var(--ink);
+		color: var(--surface);
+		font-size: 0.75rem;
+	}
+	.offline {
+		color: var(--warn);
+		font-size: 0.8rem;
+	}
+	.unique {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		max-width: 14vw;
+	}
+	.identity {
+		padding: 0 5px;
+	}
+	.below,
+	main {
+		flex: 1;
+		min-height: 0;
+		align-items: stretch;
+	}
+	main {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+		overflow: hidden;
+	}
+	nav {
+		flex: none;
+		padding: 12px 5px;
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		overflow: auto;
+		background: var(--surface);
+		border-right: 1px solid var(--line);
+		width: 64px;
+	}
+	nav a {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 5px;
+		font-size: 0.73rem;
+		font-weight: 650;
+		text-align: center;
+		padding: 11px 1px;
+		text-decoration: none;
+		overflow-wrap: anywhere;
+		line-height: 1.28;
+	}
+	nav a:hover {
+		background: var(--dim);
+	}
+	nav a.current {
+		background: var(--accent);
+		color: var(--hot);
+	}
+	nav.expanded {
+		width: min(245px, 32vw);
+		padding: 12px;
+	}
+	nav.expanded a {
+		flex-direction: row;
+		text-align: start;
+		padding: 12px;
+		font-size: 0.94rem;
+		gap: 10px;
+	}
+	.shortcuts {
+		margin: 8px 0;
+		border-top: 1px solid var(--line);
+		padding-top: 8px;
+	}
+	.shortcuts a {
+		flex-wrap: wrap;
+	}
+	.shortcuts [aria-current] {
+		background: var(--dim);
+	}
+	.code {
+		font: 500 0.68rem var(--mono);
+		color: var(--muted);
+	}
+	.mobile {
+		display: none;
+	}
+	dialog {
+		background: var(--surface);
+		border: 1px solid var(--ink);
+		color: var(--ink);
+		padding: 0;
+		width: min(22rem, calc(100vw - 24px));
+		max-height: 90dvh;
+	}
+	dialog::backdrop {
+		background: #10182060;
+	}
+	.cap {
+		justify-content: space-between;
+		padding: 6px 12px 6px 18px;
+		border-bottom: 1px solid var(--line);
+	}
+	.settings {
+		display: flex;
+		flex-direction: column;
+		text-align: left;
+		padding: 12px;
+		gap: 4px;
+	}
+	.settings .action,
+	.settings label {
+		display: flex;
+		gap: 12px;
+		align-items: center;
+		justify-content: start;
+		padding: 10px 12px;
+		font-size: 0.94rem;
+		font-weight: 550;
+	}
+	.settings select {
+		margin-left: auto;
+		background: var(--paper);
+		border: 1px solid var(--line);
+		padding: 6px;
+	}
+	.settings p,
+	.settings a,
+	.settings small {
+		margin: 6px 12px;
+		overflow-wrap: anywhere;
+	}
+	.settings small,
+	.settings a {
+		color: var(--muted);
+		font-size: 0.8rem;
+	}
+	hr {
+		border: 0;
+		border-bottom: 1px solid var(--line);
+		width: 100%;
+	}
+	dialog.side {
+		width: min(86vw, 22rem);
+		height: 100%;
+		margin: 0;
+		max-height: 100dvh;
+		border: 0;
+	}
+	.side nav.expanded {
+		width: 100%;
+		border: 0;
+	}
+	@media (max-width: 840px) {
+		#rail,
+		.desktop,
+		.tagline {
+			display: none;
+		}
+		.mobile {
+			display: inline-flex;
+		}
+		.mast {
+			gap: 4px;
+			padding: 0 6px;
+		}
+		.unique {
+			display: none;
+		}
+		nav.expanded a {
+			min-height: 44px;
+		}
+	}
+</style>

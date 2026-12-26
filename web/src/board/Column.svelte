@@ -1,0 +1,524 @@
+<script lang="ts">
+	import { Ellipsis, Plus, X } from '@lucide/svelte'
+	import {
+		elementScroll,
+		observeElementOffset,
+		observeElementRect,
+		Virtualizer,
+		type VirtualItem,
+	} from '@tanstack/virtual-core'
+	import { onMount, tick, untrack } from 'svelte'
+	import { isFull } from './cards'
+	import type { BoardDrag } from './drag.svelte'
+	import type { BoardModel, Column } from './model.svelte'
+	import TaskCard from './TaskCard.svelte'
+
+	let {
+		board,
+		column,
+		order,
+		drag,
+	}: {
+		board: BoardModel
+		column: Column
+		order: number
+		drag: BoardDrag
+	} = $props()
+
+	let t = $derived(board.t)
+	let lane = $derived(column.lane)
+	let active = $derived(board.active?.id === lane.id)
+	let name = $derived(board.mask ? t('lane') : lane.title || t('lane'))
+	let full = $derived(isFull(lane))
+	let loadKey = $derived('load:' + lane.id)
+	let loading = $derived(board.pending.has(loadKey))
+	let createKey = $derived('create:' + lane.id)
+	let creating = $derived(board.pending.has(createKey))
+	let owner = $state<HTMLElement>()
+	let viewport = $state<HTMLDivElement>()
+	let editor = $state<HTMLInputElement>()
+	let visible = $state(untrack(() => order < 5 || board.layout === 'ledger'))
+	let pinned = $state(false)
+	let items = $state.raw<VirtualItem[]>([])
+	let focusGeneration = 0
+	let total = $state(0)
+	let rows = $derived(column.rows)
+	let shown = $derived(visible || pinned || board.jump?.lane === lane.id)
+	let quick = $derived(board.quick === lane.id && board.manual)
+	let draft = $derived(board.quickDrafts.get(lane.id) ?? '')
+	let inputError = $derived(board.errors.get(createKey))
+
+	function paint(instance: Virtualizer<HTMLDivElement, HTMLElement>) {
+		total = instance.getTotalSize()
+		items = instance.getVirtualItems()
+	}
+
+	const list = new Virtualizer<HTMLDivElement, HTMLElement>({
+		count: 0,
+		getScrollElement: () => viewport ?? null,
+		getItemKey: (i) => i,
+		estimateSize: () => 96,
+		observeElementRect,
+		observeElementOffset,
+		scrollToFn: elementScroll,
+		overscan: 3,
+		onChange: paint,
+	})
+
+	$effect.pre(() => {
+		const entries = rows
+		const estimate = board.grouped ? 73 : board.layout === 'ledger' ? 66 : 100
+		untrack(() => {
+			list.setOptions({
+				...list.options,
+				count: entries.length,
+				getItemKey: (i) => entries[i]?.key ?? i,
+				estimateSize: () => estimate,
+			})
+			paint(list)
+		})
+	})
+
+	function measure(element: HTMLElement) {
+		list.measureElement(element)
+		return () => list.measureElement(null)
+	}
+
+	onMount(() => {
+		const end = list._didMount()
+		list._willUpdate()
+		const observer = new IntersectionObserver(
+			([entry]) => {
+				if (entry) visible = entry.isIntersecting
+			},
+			{ root: owner!.parentElement, rootMargin: '0px 180px' },
+		)
+		observer.observe(owner!)
+		return () => {
+			observer.disconnect()
+			end()
+		}
+	})
+
+	function focusEntry(index: number) {
+		const entry = rows[index]
+		if (!entry || !viewport) return
+		const from = document.activeElement
+		const generation = ++focusGeneration
+		const focus = () => {
+			if (!viewport?.isConnected || rows[index]?.key !== entry.key || generation !== focusGeneration) return
+			if (document.activeElement !== from && document.activeElement !== document.body) return
+			const node = viewport.querySelector<HTMLElement>('[data-row="' + index + '"]')
+			node?.querySelector<HTMLElement>('[data-open], [data-focus-target]')?.focus({ preventScroll: true })
+		}
+		list.scrollToIndex(index, {
+			align: 'auto',
+			behavior: 'instant',
+			onSettled: (reached) => {
+				if (reached) void tick().then(focus)
+			},
+		})
+		// Near moves can focus immediately. Far jumps need the virtual range to settle first.
+		focus()
+	}
+
+	function focusByKey(event: KeyboardEvent) {
+		if (event.isComposing || event.altKey || event.shiftKey || event.ctrlKey || event.metaKey) return
+		const element = event.target as HTMLElement
+		if (!element.matches('[data-open], [data-focus-target]')) return
+		const index = Number(element.closest<HTMLElement>('[data-row]')?.dataset.row)
+		if (!Number.isInteger(index)) return
+		const next: Record<string, number> = {
+			Home: 0,
+			End: rows.length - 1,
+			ArrowUp: index - 1,
+			ArrowDown: index + 1,
+		}
+		if (Object.hasOwn(next, event.key)) {
+			event.preventDefault()
+			void focusEntry(next[event.key])
+		}
+	}
+
+	$effect(() => {
+		const jump = board.jump
+		if (!jump || jump.lane !== lane.id || !owner || !viewport) return
+		const index = jump.task === undefined ? -1 : rows.findIndex((row) => row.task.id === jump.task)
+		tick().then(() => {
+			if (board.jump !== jump || !owner?.isConnected || board.closed) return
+			if (jump.editor) editor?.focus({ preventScroll: true })
+			else if (index >= 0) focusEntry(index)
+			else if (jump.focus) owner.querySelector('h2')?.focus({ preventScroll: true })
+			if (board.jump === jump) board.jump = null
+		})
+	})
+
+	async function submit() {
+		if (creating) return
+		const keepFocus = owner?.contains(document.activeElement)
+		await board.create(lane.id)
+		if (keepFocus && owner?.contains(document.activeElement)) editor?.focus({ preventScroll: true })
+	}
+	function cancel() {
+		if (creating) return
+		board.quickDrafts.delete(lane.id)
+		board.errors.delete(createKey)
+		board.quick = null
+		owner?.querySelector<HTMLButtonElement>('[data-add]')?.focus()
+	}
+	function inputKey(event: KeyboardEvent) {
+		if (event.isComposing || event.keyCode === 229) return
+		if (event.key === 'Enter' || event.key === 'Escape') {
+			event.preventDefault()
+			event.stopPropagation()
+			if (event.key === 'Enter') void submit()
+			else cancel()
+		}
+	}
+
+	function load() {
+		if (board.props.onloadmore) void board.run(loadKey, () => board.props.onloadmore!(lane.id))
+	}
+</script>
+
+<section
+	class={[
+		'lane',
+		{
+			active,
+			full,
+			target: drag.mark?.lane.id === lane.id,
+			compact: board.display.density === 'compact',
+		},
+	]}
+	aria-label={name}
+	data-lane={lane.id}
+	bind:this={owner}
+	onfocusin={() => {
+		pinned = true
+		board.targetLane = lane.id
+	}}
+	onfocusout={(event) => {
+		if (!owner?.contains(event.relatedTarget as Node | null)) pinned = false
+	}}
+>
+	<header>
+		<button
+			class="ba-control number"
+			aria-label={t('chooseLane') + ' ' + name}
+			aria-pressed={active}
+			onclick={() => (board.jump = { lane: lane.id })}
+		>
+			{String(order + 1).padStart(2, '0')}
+		</button>
+		<h2 tabindex="-1">{name}</h2>
+		{#if !board.mask}
+			<span class="count" title={t('total')}>
+				{#if board.filtered || board.focused}{column.cards.length}/{/if}{column.total}
+				{#if lane.limit}<span>/{lane.limit}</span>{/if}
+			</span>
+			{#if board.addable(lane)}
+				<button
+					class={['ba-control', 'icon', { draft: Boolean(draft) }]}
+					data-add={lane.id}
+					aria-label={t('create') + ' · ' + name}
+					title={t('create')}
+					onclick={() => board.add(lane)}
+				>
+					<Plus size={19} />
+				</button>
+			{/if}
+			{#if board.manual && board.props.onupdatebucket}
+				<button
+					class="ba-control icon"
+					aria-label={t('editLane') + ' · ' + name}
+					title={t('editLane')}
+					onclick={() => (board.tool = { kind: 'lane', lane: lane.id })}
+				>
+					<Ellipsis size={18} />
+				</button>
+			{/if}
+		{/if}
+	</header>
+
+	{#if quick}
+		<div class="composer">
+			<input
+				bind:this={editor}
+				class="ba-field"
+				aria-label={t('title')}
+				placeholder={t('title')}
+				value={draft}
+				onkeydown={inputKey}
+				oninput={(event) => {
+					board.quickDrafts.set(lane.id, event.currentTarget.value)
+					if (inputError === 'required') board.errors.delete(createKey)
+				}}
+			/>
+			{#if inputError}<p class="ba-issue" role="alert">{t(inputError)}</p>{/if}
+			<div class="ba-row">
+				<button class="ba-control ba-solid" aria-disabled={creating || full} onclick={submit}>
+					<Plus size={16} />
+					{full ? t('full') : creating ? t('saving') : t('add')}
+				</button>
+				<button class="ba-control" aria-disabled={creating} onclick={cancel}>
+					<X size={15} />
+					{t('cancel')}
+				</button>
+			</div>
+		</div>
+	{/if}
+	{#if column.loaded > column.cards.length && !board.mask}
+		<div class="scope">{t('focusHidden')} {column.loaded - column.cards.length}</div>
+	{/if}
+	<div
+		class="viewport"
+		data-viewport={lane.id}
+		bind:this={viewport}
+		role="region"
+		aria-label={t('cards') + ' · ' + name}
+	>
+		{#if rows.length}
+			<div role="list" class="rows" style:height={total + 'px'}>
+				{#if shown}
+					{#each items as item (item.key)}
+						{const row = $derived(rows[item.index])}
+						{#if row}
+							<div
+								data-row={item.index}
+								data-index={item.index}
+								class="item"
+								role="listitem"
+								aria-posinset={item.index + 1}
+								aria-setsize={rows.length}
+								style:transform={'translateY(' + item.start + 'px)'}
+								{@attach measure}
+							>
+								<TaskCard {board} {row} {lane} {drag} {focusByKey} />
+							</div>
+						{/if}
+					{/each}
+				{/if}
+			</div>
+		{:else}
+			<div class="empty">
+				{drag.moving ? t('drag') : column.loaded ? t('noMatches') : t('empty')}
+			</div>
+		{/if}
+		{#if column.more && !board.mask}
+			<div class="foot">
+				<span>{t('loaded')} {column.loaded}/{column.total}</span>
+				{#if board.props.onloadmore}
+					<button class="ba-control" aria-disabled={loading} onclick={load}>
+						{loading ? t('loading') : board.errors.has(loadKey) ? t('retry') : t('load')}
+					</button>
+				{/if}
+				{#if board.errors.has(loadKey)}<span class="ba-issue" role="alert">{t('loadFailed')}</span>{/if}
+			</div>
+		{/if}
+		{#if board.addable(lane) && !quick}
+			<button class="ba-control add" onclick={() => board.add(lane)}><Plus size={16} /> {t('create')}</button>
+		{:else if full && !board.mask}
+			<div class="scope">{t('full')}</div>
+		{/if}
+	</div>
+</section>
+
+<style>
+	.lane {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+		min-height: 0;
+		max-height: 100%;
+		height: 100%;
+		flex: 0 0 var(--ba-width);
+		scroll-snap-align: start;
+		container: bucket / inline-size;
+	}
+	header {
+		display: flex;
+		align-items: center;
+		min-width: 0;
+		gap: 5px;
+		padding-inline-end: 4px;
+		background-color: var(--surface);
+		color: var(--ink);
+		border-bottom: 2px solid currentColor;
+		margin-bottom: 4px;
+		position: relative;
+	}
+	header:after {
+		content: '';
+		position: absolute;
+		background: var(--paper);
+		bottom: -2px;
+		right: 4px;
+		width: 27px;
+		height: 2px;
+		background-image: repeating-linear-gradient(-60deg, currentColor 0 2px, transparent 2px 4px);
+	}
+	header .number {
+		background: #1b2024;
+		color: #fff;
+		align-self: stretch;
+		padding: 2px 8px;
+		flex: 0 0 43px;
+		min-height: 39px;
+		margin-inline-end: 6px;
+		font-family: var(--ba-mono);
+		font-size: 1.125rem;
+		font-weight: 850;
+		letter-spacing: -0.06em;
+	}
+	.active header {
+		background-color: #1b2024;
+		color: white;
+	}
+	.active header .number {
+		background: var(--accent);
+		color: #14171b;
+	}
+	.active .icon:hover {
+		background: #39414a;
+		color: white;
+	}
+	.active header .icon:focus-visible {
+		outline-color: var(--accent);
+	}
+	h2 {
+		font: 760 1rem/1.35 var(--ba-font);
+		flex: 1;
+		margin: 0;
+		padding-block: 7px;
+		min-width: 0;
+		overflow-wrap: anywhere;
+		max-height: min(20dvh, 8rem);
+		overflow: auto;
+	}
+	header .icon {
+		width: 26px;
+		min-width: 26px;
+		padding: 0;
+	}
+	header .draft {
+		box-shadow: inset 0 -3px 0 var(--blue);
+	}
+	.count {
+		font: 650 0.8125rem var(--ba-mono);
+		letter-spacing: -0.05em;
+		padding: 0.115rem 0.37rem;
+		background: color-mix(in srgb, currentColor 8%, transparent);
+	}
+	.count span {
+		font-weight: 450;
+	}
+	.full .count {
+		background: var(--ba-danger);
+		color: white;
+	}
+	.viewport {
+		min-height: 0;
+		flex: 1;
+		overflow: auto;
+		overscroll-behavior-y: contain;
+		overflow-anchor: none;
+		scroll-padding: 7px;
+		padding-top: 5px;
+		padding-bottom: calc(3rem + env(safe-area-inset-bottom, 0px));
+		scrollbar-width: thin;
+		scrollbar-color: var(--line) transparent;
+	}
+	.viewport:focus-visible {
+		outline-offset: -2px;
+	}
+	.lane.target .viewport {
+		background-color: color-mix(in srgb, var(--accent) 11%, transparent);
+	}
+	.scope,
+	.foot {
+		font-size: 0.8125rem;
+		font-weight: 550;
+		color: var(--muted);
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		padding: 7px 10px;
+		background-color: var(--surface);
+		margin-block-end: 6px;
+	}
+	.rows {
+		position: relative;
+	}
+	.item {
+		position: absolute;
+		top: 0;
+		left: 0;
+		right: 0;
+		padding-bottom: 9px;
+	}
+	.compact .item {
+		padding-bottom: 5px;
+	}
+	.composer {
+		padding: 9px;
+		background: var(--surface);
+		border: 1px solid var(--blue);
+		margin: 4px 0;
+		overflow: auto;
+		max-height: 70%;
+	}
+	.composer input {
+		margin-bottom: 6px;
+	}
+	.add {
+		background: color-mix(in srgb, var(--surface) 64%, transparent);
+		border: 1px dashed var(--line);
+		width: 100%;
+		justify-content: flex-start;
+		gap: 6px;
+		min-height: 37px;
+	}
+	.empty {
+		display: grid;
+		place-items: center;
+		font-size: 0.875rem;
+		color: var(--muted);
+		min-height: 100px;
+		background: repeating-linear-gradient(
+			-45deg,
+			color-mix(in srgb, var(--ink) 4%, transparent) 0 1px,
+			transparent 1px 5px
+		);
+		margin-bottom: 7px;
+		border: 1px dashed var(--line);
+	}
+	@media (pointer: coarse), (max-width: 640px) {
+		header .number,
+		header .icon {
+			min-height: 44px;
+			min-width: 44px;
+		}
+		header {
+			gap: 2px;
+		}
+		.composer input {
+			font-size: 1rem;
+		}
+		.add {
+			min-height: 44px;
+		}
+	}
+	@container bucket (max-width: 20rem) {
+		header {
+			flex-wrap: wrap;
+		}
+		h2 {
+			flex-basis: 3.25rem;
+		}
+		.count {
+			margin-inline-start: auto;
+		}
+	}
+</style>

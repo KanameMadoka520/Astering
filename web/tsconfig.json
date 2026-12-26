@@ -1,0 +1,16 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+    "noEmit": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "types": ["node", "vite/client"],
+    "paths": {"@sdk/*": ["../frontend/src/client/generated/*"]}
+  },
+  "include": ["src/**/*.ts", "src/**/*.svelte", "vite.config.ts", "tests/**/*.ts"]
+}
