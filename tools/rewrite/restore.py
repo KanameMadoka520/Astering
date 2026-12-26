@@ -104,14 +104,26 @@ def transfer(db,folder,dest,tree,path):
     print(f"Restored {before[0]} tables/sequences and {len(before[2])} files, identical content. {path.stat().st_size} bytes, {time.monotonic()-start:.2f}s",flush=True)
 
 
-@contextmanager
-def old(db,files):
+def mapper_operator(db,operator):
+    # No extra permissions by default. Only the known owner in this
+    # process's disposable copy may be used for operator-only routes.
     assert db in created
+    if not operator:
+        return {}
+    assert type(operator) is int and operator>0
+    assert str(operator)==out(*psql,db,"-c","select id from users where username='mapper'")
+    return {"ASTERING_SUPERADMIN_IDS":str(operator)}
+
+
+@contextmanager
+def old(db,files,*,operator=0):
+    extra=mapper_operator(db,operator)
+    options=[arg for k,v in extra.items() for arg in ("-e",k+"="+v)]
     for p in (files,*files.rglob("*")):
         os.chown(p,1000,1000)
     container=out(*compose,"run","--rm","--pull","never","--no-deps","-d",
                   "-v",str(files)+":/rehearsal","-e","ASTERING_FILES_BASEPATH=/rehearsal",
-                  "-e","ASTERING_DATABASE_DATABASE="+db,"baseline")
+                  "-e","ASTERING_DATABASE_DATABASE="+db,*options,"baseline")
     try:
         base=f'http://{lab["address"](container)}:3456/api'
         lab["wait_for_service"](base)
@@ -121,7 +133,7 @@ def old(db,files):
 
 
 @contextmanager
-def new(db,files,*,automation_clock=False,bark_queue=False,hook_mode=None,local_smtp=None,cloud_probe=False,account_preview=False):
+def new(db,files,*,automation_clock=False,bark_queue=False,hook_mode=None,local_smtp=None,cloud_probe=False,account_preview=False,operator=0):
     assert db in created
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0))
@@ -129,6 +141,7 @@ def new(db,files,*,automation_clock=False,bark_queue=False,hook_mode=None,local_
     env={"DATABASE_URL":f"postgres://lab:{os.environ['LAB_PASSWORD']}@{os.environ['LAB_PG']}:5432/{db}",
          "ASTERING_SERVICE_SECRET":os.environ["LAB_SECRET"],"ASTERING_SERVICE_INTERFACE":listen,
          "ASTERING_SERVICE_PUBLICURL":lab["ORIGIN"]+"/","ASTERING_FILES_BASEPATH":str(files)}
+    env.update(mapper_operator(db,operator))
     if local_smtp is not None:
         assert isinstance(local_smtp,int) and 1024 < local_smtp < 65536
         env.update(ASTERING_JOBS_MAIL="1",ASTERING_MAILER_ENABLED="true",
