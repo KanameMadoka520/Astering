@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
 
 mod announcement;
+mod duplicate;
 mod edit;
 mod eraser;
 mod history;
@@ -24,6 +25,10 @@ mod tree;
 pub fn routes() -> Router<Application> {
     Router::new()
         .merge(order::routes())
+        .route(
+            "/projects/{project}/duplicate",
+            axum::routing::post(duplicate::copy),
+        )
         .route("/projects", get(list).post(edit::create))
         .route(
             "/projects/{project}",

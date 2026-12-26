@@ -16,7 +16,7 @@ mod personal_storage;
 mod references;
 mod replica;
 mod richtext;
-pub(crate) use replica::Replicas;
+pub(crate) use replica::{Replicas,project as project_copy};
 mod unsplash;
 mod upload;
 

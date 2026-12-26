@@ -1,5 +1,6 @@
 //! Duplicate an immutable set of task files using the same numeric directory
 //! and create-exclusive semantics as uploads. No SQL locks are held during I/O.
+pub(crate) mod project;
 use super::*;
 use crate::{
     access::{SharedActor, Subject},
@@ -13,7 +14,7 @@ use rustix::{
 use std::collections::BTreeMap;
 use tokio::io::AsyncReadExt;
 
-#[derive(sqlx::FromRow, PartialEq)]
+#[derive(sqlx::FromRow, PartialEq, Clone)]
 struct Original {
     attachment: i64,
     #[sqlx(flatten)]
@@ -59,9 +60,21 @@ impl Replicas {
     ) -> Result<Self> {
         let (mut tx, project) = begin_task(app, actor, source, None).await?;
         let records = originals(&mut tx, source).await?;
-        let ids=sqlx::query_scalar::<_,i64>("SELECT nextval(pg_get_serial_sequence('files','id')) FROM generate_series(1,$1::bigint)")
-            .bind(records.len() as i64).fetch_all(&mut *tx).await?;
+        let ids = Self::allocate(&mut tx, records.len()).await?;
         tx.commit().await?;
+        Self::stage_records(app, source, project, records, ids).await
+    }
+    async fn allocate(db: &mut PgConnection, count: usize) -> Result<Vec<i64>> {
+        Ok(sqlx::query_scalar::<_,i64>("SELECT nextval(pg_get_serial_sequence('files','id')) FROM generate_series(1,$1::bigint)")
+            .bind(count as i64).fetch_all(db).await?)
+    }
+    async fn stage_records(
+        app: &Application,
+        source: TaskId,
+        project: ProjectId,
+        records: Vec<Original>,
+        ids: Vec<i64>,
+    ) -> Result<Self> {
         let mut batch = Self {
             dir: None,
             files: Vec::new(),
@@ -165,6 +178,15 @@ fn rewrite(
     new: i64,
     map: &BTreeMap<i64, i64>,
 ) -> Result<String> {
+    rewrite_matching(roots, body, |task, id| {
+        (task == old).then(|| map.get(&id).map(|attachment| (new, *attachment)))
+    })
+}
+fn rewrite_matching(
+    roots: &richtext::Roots,
+    body: &str,
+    replace: impl Fn(i64, i64) -> Option<Option<(i64, i64)>> + Send + Sync,
+) -> Result<String> {
     if !body.contains('<') {
         return Ok(body.into());
     }
@@ -179,10 +201,10 @@ fn rewrite(
                     let Some((task, id)) = roots.attachment(&src) else {
                         continue;
                     };
-                    if task != old {
+                    let Some(next) = replace(task, id) else {
                         continue;
-                    }
-                    if let Some(replacement) = map.get(&id) {
+                    };
+                    if let Some((new, replacement)) = next {
                         el.set_attribute(
                             attr,
                             &format!("/api/v2/tasks/{new}/attachments/{replacement}"),

@@ -2,13 +2,24 @@
 	import { createQuery } from '@tanstack/svelte-query'
 	import { info } from '@sdk/sdk.gen'
 	import { hasImage, writable } from '../backdrops/model'
-	import { Image, Pin, Trash2, Ellipsis, History, Share2, PanelsTopLeft, Settings2 } from '@lucide/svelte'
+	import {
+		Copy,
+		Image,
+		Pin,
+		Trash2,
+		Ellipsis,
+		History,
+		Share2,
+		PanelsTopLeft,
+		Settings2,
+	} from '@lucide/svelte'
 	import type { Navigation } from '../core/navigation.svelte'
 	import { projectURL } from '../core/navigation.svelte'
 	import type { Lang, Project } from '../board/types'
 	import Modal from '../drive/Modal.svelte'
 	import type { Session } from '../core/session'
-	let deleting = $state(false)
+	let deleting = $state(false),
+		copying = $state(false)
 	let { nav, project, lang, session }: { session: Session; nav: Navigation; project: Project; lang: Lang } =
 		$props()
 	let open = $state(false)
@@ -113,6 +124,21 @@
 					<span><strong>{option.label}</strong><small>{option.hint}</small></span>
 				</a>
 			{/each}
+			{#if !session.guest && project.id! > 0}
+				<button
+					class="personal"
+					data-copy-project
+					onclick={() => {
+						open = false
+						copying = true
+					}}
+				>
+					<Copy size={19} /><span>
+						<strong>{zh ? '复制项目' : 'Duplicate project'}</strong>
+						<small>{zh ? '选择副本位置和共享范围' : 'Choose a destination and sharing options'}</small>
+					</span>
+				</button>
+			{/if}
 			{#if writable(project) && !session.guest}
 				<button class="personal" disabled={changing} aria-pressed={isDefault} onclick={chooseDefault}>
 					<Pin size={19} /><span>
@@ -156,6 +182,29 @@
 	</Modal>
 {/if}
 
+{#if copying}
+	{#await import('../workspace/CopyProject.svelte')}
+		<Modal
+			title={zh ? '复制项目' : 'Duplicate project'}
+			kicker="AST / COPY"
+			{lang}
+			close={() => (copying = false)}
+		>
+			{zh ? '正在准备…' : 'Preparing…'}
+		</Modal>
+	{:then page}
+		<page.default {project} {session} {lang} {nav} close={() => (copying = false)} />
+	{:catch}
+		<Modal
+			title={zh ? '复制项目' : 'Duplicate project'}
+			kicker="AST / COPY"
+			{lang}
+			close={() => (copying = false)}
+		>
+			{zh ? '加载失败，请重试。' : 'Could not load. Try again.'}
+		</Modal>
+	{/await}
+{/if}
 {#if deleting && project.id}
 	{#await import('./RemoveProject.svelte')}
 		<Modal
