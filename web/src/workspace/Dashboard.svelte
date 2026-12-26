@@ -10,6 +10,8 @@
 	import type { Session } from '../core/session'
 	import { readPreference, writePreference } from '../shell/prefs'
 	import Issue from '../shell/Issue.svelte'
+	import Gauge from '../instruments/Gauge.svelte'
+	import type { Monitor } from '../instruments/monitor.svelte'
 	import Library from './Library.svelte'
 	import Terrain from '../terrain/Terrain.svelte'
 	import type { Site, Quality } from '../terrain/types'
@@ -20,7 +22,8 @@
 		lang,
 		nav,
 		projects,
-	}: { session: Session; lang: Lang; nav: Navigation; projects: Project[] } = $props()
+		meter,
+	}: { meter?: Monitor; session: Session; lang: Lang; nav: Navigation; projects: Project[] } = $props()
 	let zh = $derived(lang === 'zh-CN')
 	let now = $state(Date.now())
 	let zone = $derived(session.user.settings?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone)
@@ -115,6 +118,7 @@
 		<div class="date">
 			<div class="cap">
 				<h1>{homeTitle}</h1>
+				{#if meter && !session.guest}<Gauge {meter} {lang} mode="home" />{/if}
 				<button
 					class="icon-key"
 					aria-label={settingsTitle}

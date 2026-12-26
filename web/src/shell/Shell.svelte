@@ -42,6 +42,9 @@
 	import Issue from './Issue.svelte'
 	import Brand from './Brand.svelte'
 	import Bell from '../notifications/Bell.svelte'
+	import Gauge from '../instruments/Gauge.svelte'
+	import { monitor } from '../instruments/monitor.svelte'
+	import Release from '../instruments/Release.svelte'
 	import ProjectMenu from './ProjectMenu.svelte'
 	import Place from '../backdrops/Place.svelte'
 	import Control from '../speech/Control.svelte'
@@ -80,6 +83,10 @@
 	let online = $state(navigator.onLine),
 		expanded = $state(readPreference('rail', ['open', 'closed'], 'closed') === 'open')
 	let masked = $state(false)
+	const meter = untrack(() => monitor(session, () => !masked && online))
+	$effect(() => {
+		if (masked) meter.close()
+	})
 	let menu = $state<HTMLDialogElement>(),
 		account = $state<HTMLDialogElement>()
 	let deviceSupported = $state(false),
@@ -371,6 +378,7 @@
 	>
 		<UsersRound size={20} />{labels.teams}
 	</a>
+	{#if !masked && !session.guest}<Gauge {meter} {lang} mode={full ? 'full' : 'short'} />{/if}
 	{#if full && !masked}
 		<div class="shortcuts">
 			{#each active as p (p.id)}
@@ -426,6 +434,16 @@
 		/>
 	</button>
 </header>
+<Release {nav} {zh} enabled={online && !session.guest && !masked} />
+{#if meter.detailed}
+	{#await import('../instruments/Status.svelte')}
+		<div role="status">{zh ? '正在打开负载详情…' : 'Opening server metrics…'}</div>
+	{:then module}
+		<module.default {meter} {lang} timezone={session.user.settings?.timezone} />
+	{:catch}
+		<button class="action" onclick={meter.close}>{zh ? '加载失败，关闭' : 'Could not load. Close'}</button>
+	{/await}
+{/if}
 <div class="below">
 	<nav id="rail" class={{ expanded }} aria-label={zh ? '主导航' : 'Main navigation'}>
 		{@render links(expanded)}
@@ -541,7 +559,7 @@
 		{:else if projects.isPending}
 			<div class="stage" role="status">{zh ? '正在读取项目与访问权限…' : 'Loading projects and access…'}</div>
 		{:else if home}
-			<Dashboard {session} {lang} {nav} projects={active} />
+			<Dashboard {meter} {session} {lang} {nav} projects={active} />
 		{:else if route.name === 'settings'}
 			{#await import('../settings/Settings.svelte')}
 				<div role="status" class="stage">{zh ? '正在读取账户设置…' : 'Loading account settings…'}</div>
