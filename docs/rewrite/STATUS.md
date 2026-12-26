@@ -44,3 +44,13 @@
 - 笔记和星图的初步持久化接口分别见 6125caf5c、ab184ed06。网盘视图 7de02e9f2；任务附件 b05c5cb4f、解码等待队列 b11e6c3b7。Firefox 实测 multipart 的 Request.body 不可用但 blob() 可读，改为核对实际字节。Chromium、Firefox、WebKit 在 1440/390/320 下均通过成批上传、移除、重用、封面和下载，9 组均无预览 503。构建之后在 web 下设置 ASTERING_LAB_DIR 并执行前缀 ../tools/rewrite/lab run python3 -B ../tools/rewrite/preview.py，后接 node tests/files.mjs。ENGINE 指定引擎，必要时 BROWSER_PATH 指向独立运行环境。结果 files5-*.log/.exit。
 - 311ce4c76 接入会话压缩与流式执行审核。a0f0103c9 日历接口对比旧服务的时间窗与权限。f78e52806 重开重复任务、重算提醒、指定返回栏目，带旧值守卫的并发操作仅一次生效。同一 preview 前缀运行 python3 -B tools/rewrite/repeat_http.py，工作目录改仓库根。repeat2-http.log 通过。常规打卡暂拒绝走普通完成逻辑，正在补独立语义。
 - 继续任务详情编辑、日历和近期、个人空间与模型授权。PARITY.csv 仍保留未验证项。禁止切换服务。
+
+## 2026-12-27　跨版本写入、协作权限与笔记
+
+- 03:49 CST 在隔离区核对 369 项 SDK，196 项实现中，17 项待验证，156 项未开始。每项仍以实际证据为准。统计不代表整站可用度，另有 v1、WS、CLI、Android、作业与迁移清单。
+- 1b1eae837 和 341b39e45 支持按项目撤销分享与个人主页快照。旧版双向读写、角色降级、匿名拒绝、锁冲突等 7 与 5 组通过，见 app/src/shares/README.md 与 showcase/README.md。访客前端、完整授权矩阵与大数据集待测。
+- 6957f69dc 新增无需数据库的整站路由组装测试。独立编译不能检测 Axum 的重复路由，实测发现一次重复 PUT 已读注册，已保留单一原实现。使用 server 下的 cargo test --locked -p astering --lib boot:: 回归。
+- 0619960dc、5f672d3c4、89e8cffdd 的讨论、表情与分派以临时库运行旧版写入、新版接续、再切旧版复读。执行 tools/rewrite/lab run python3 -B tools/rewrite/discussion_http.py 或 assignees_http.py。结果在隔离工作日志 discussion-44.log 与 assignees-44.log。旧版单条评论不填表情，列表返回表情。旧端同秒创建排序不稳定，分开时间对照。新版增加 ID 作为第二排序键。事件推送、主体差异、格式与并发仍待验证。
+- Web 构建后在 web/ 运行 ../tools/rewrite/lab run python3 -B ../tools/rewrite/preview.py node tests/discussion.mjs。Chromium、Firefox、WebKit 各 1440、390、320 宽三种，comments42 三组进程退出码均为零。合成账户登录后在进程内复用各自会话，保持默认限流。未发出草稿、手机控件、只读和第二协作者、编辑删除回读与表情回读已检查。
+- 0a30aba92 的 13 个业务工具复用 Rust 领域事务，agent28.log 涵盖私密资料和审批后归档拒绝。426589250 的笔记整理离线协议夹具通过，见 server/target/conversations-org4.log。465ac7ba2 录音与文章的六种尺寸实测见 [笔记记录](NOTES.md)，WS 夹具与设备实测应分开记录。模型配置的后端与浏览器证据见 [会话记录](CONVERSATIONS.md)。
+- 继续任务负责人界面、重复打卡、工时、权限接口、星图、录音 WS 与工具覆盖。大型构建和浏览器联测串行降优先级。开放项目恢复和后台执行前先验证并发归属、密文兼容和引用保护。未达上线条件。
