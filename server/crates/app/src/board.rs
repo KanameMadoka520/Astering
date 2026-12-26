@@ -95,6 +95,17 @@ pub(crate) async fn list<S: Subject>(
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
     let page = Page::parse(q.as_deref(), app.0.page_max)?;
+    if p.0 < -1 {
+        let (_, lanes) =
+            projection::inspect(&app, &actor, p, v, Page::parse(None, 1)?, None).await?;
+        let total = lanes.len() as i64;
+        let items = lanes
+            .into_iter()
+            .skip(page.offset as usize)
+            .take(page.size as usize)
+            .collect();
+        return Ok(page.response(&app, "PaginatedBucket", items, total));
+    }
     let (mut tx, scope) = app.snapshot(&actor).await?;
     scope.permission(p)?;
     manual(&mut tx, p, v).await?;

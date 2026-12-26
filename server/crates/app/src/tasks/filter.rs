@@ -4,6 +4,8 @@ use super::{Page, Problem, Result};
 use chrono::{DateTime, NaiveDate, NaiveDateTime};
 use sqlx::{Postgres, QueryBuilder};
 
+mod relative;
+
 type Sql = QueryBuilder<'static, Postgres>;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -42,7 +44,7 @@ fn column(field: &str) -> Result<(&'static str, Kind)> {
     })
 }
 
-pub(super) fn sort(page: &Page, view: bool) -> Result<String> {
+pub(crate) fn sort(page: &Page, view: bool) -> Result<String> {
     let values = |key: &str| {
         page.params
             .get(key)
@@ -172,6 +174,32 @@ impl Parser<'_> {
             if !matches!(op, "=" | "!=" | "in " | "not in ") {
                 return Err(Problem::invalid());
             }
+            // The default .81 "My Open Tasks" filter stores a username.
+            // Resolve it only through the current task's assignments.
+            if name == "assignees" && value.split(',').any(|v| v.trim().parse::<i64>().is_err()) {
+                let usernames = value
+                    .split(',')
+                    .map(|s| s.trim().to_owned())
+                    .collect::<Vec<_>>();
+                if usernames.len() > 256
+                    || usernames.iter().any(|s| s.is_empty() || s.len() > 255)
+                    || (usernames.len() != 1 && matches!(op, "=" | "!="))
+                {
+                    return Err(Problem::invalid());
+                }
+                self.output.push("(");
+                if matches!(op, "!=" | "not in ") {
+                    self.output.push("NOT ");
+                }
+                self.output.push("EXISTS (SELECT 1 FROM task_assignees a JOIN users au ON au.id=a.user_id WHERE a.task_id=t.id AND au.username=ANY(").push_bind(usernames).push("))");
+                if self.nulls {
+                    self.output.push(
+                        " OR NOT EXISTS(SELECT 1 FROM task_assignees a WHERE a.task_id=t.id)",
+                    );
+                }
+                self.output.push(")");
+                return Ok(());
+            }
             let ids = value
                 .split(',')
                 .map(|s| number(s.trim()))
@@ -294,6 +322,9 @@ impl Parser<'_> {
         Ok(())
     }
     fn timestamp(&mut self, value: &str) -> Result<()> {
+        if let Some(text) = value.strip_prefix("now") {
+            return relative::write(self.output, text, self.zone);
+        }
         if let Ok(date) = DateTime::parse_from_rfc3339(value) {
             self.output.push_bind(date.naive_utc());
             return Ok(());
@@ -301,6 +332,7 @@ impl Parser<'_> {
         let date = NaiveDate::parse_from_str(value, "%Y-%m-%d")
             .map(|d| d.and_time(chrono::NaiveTime::MIN))
             .or_else(|_| NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S"))
+            .or_else(|_| NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M"))
             .map_err(|_| Problem::invalid())?;
         self.output
             .push("((")

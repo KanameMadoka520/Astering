@@ -70,7 +70,12 @@ async fn select(
     subset: Slice,
 ) -> Result<(Value, Vec<Value>)> {
     let (mut tx, scope) = app.snapshot(actor).await?;
-    scope.permission(p)?;
+    let saved = if p.0 < -1 {
+        Some(crate::filters::rule(&mut tx, actor, p).await?)
+    } else {
+        scope.permission(p)?;
+        None
+    };
     let (mode,preset,config,title,default,done)=sqlx::query_as::<_,(i32,Option<Value>,Option<Value>,String,i64,i64)>(
         "SELECT coalesce(bucket_configuration_mode,0),filter,bucket_configuration,title,COALESCE(default_bucket_id,0),COALESCE(done_bucket_id,0) FROM project_views
          WHERE id=$1 AND project_id=$2 AND view_kind=3")
@@ -89,9 +94,29 @@ async fn select(
     let mut lanes = match mode {
         1 => {
             let lanes = buckets(&mut tx, p, v).await?;
-            query
-                .push(" JOIN task_buckets b ON b.task_id=t.id AND b.project_view_id=")
-                .push_bind(v);
+            if saved.is_some() {
+                // Newly matching tasks may not yet have a stored placement.
+                // Project them into the default lane without mutating on read.
+                let first = lanes
+                    .first()
+                    .and_then(|r| r["id"].as_i64())
+                    .unwrap_or_default();
+                let fallback = if lanes.iter().any(|r| r["id"] == default) {
+                    default
+                } else {
+                    first
+                };
+                query
+                    .push(" LEFT JOIN task_buckets tb ON tb.task_id=t.id AND tb.project_view_id=")
+                    .push_bind(v)
+                    .push(" CROSS JOIN LATERAL (VALUES (coalesce(tb.bucket_id,")
+                    .push_bind(fallback)
+                    .push("))) AS b(bucket_id)");
+            } else {
+                query
+                    .push(" JOIN task_buckets b ON b.task_id=t.id AND b.project_view_id=")
+                    .push_bind(v);
+            }
             lanes
         }
         2 => {
@@ -131,9 +156,17 @@ async fn select(
         }
         _ => return Err(Problem::unsupported()),
     };
-    query
-        .push(" WHERE t.deleted_at IS NULL AND t.project_id=")
-        .push_bind(p);
+    if let Some(rule) = saved {
+        query
+            .push(" WHERE t.deleted_at IS NULL AND t.project_id=ANY(")
+            .push_bind(scope.ids())
+            .push(")");
+        rule.apply(&mut query, Some(v), &zone)?;
+    } else {
+        query
+            .push(" WHERE t.deleted_at IS NULL AND t.project_id=")
+            .push_bind(p);
+    }
     if let Some(preset) = preset {
         apply(&mut query, &preset, v, &zone)?;
     }

@@ -400,13 +400,26 @@ pub(crate) async fn listing(
     v: Option<ViewId>,
     q: Option<String>,
 ) -> Result<Json<Value>> {
-    let page = Page::parse(q.as_deref(), app.0.page_max)?;
+    let mut page = Page::parse(q.as_deref(), app.0.page_max)?;
     let (mut tx, scope) = app.snapshot(actor).await?;
-    let ids = if let Some(p) = p {
-        scope.permission(p)?;
-        vec![p.0]
-    } else {
-        scope.ids()
+    let mut saved = None;
+    let mut favorite = None;
+    let ids = match p {
+        Some(p) if p.0 < -1 => {
+            let rule = crate::filters::rule(&mut tx, actor, p).await?;
+            rule.defaults(&mut page);
+            saved = Some(rule);
+            scope.ids()
+        }
+        Some(ProjectId(-1)) if v.is_none() => {
+            favorite = Some(actor.human().ok_or_else(Problem::denied)?.id());
+            scope.ids()
+        }
+        Some(p) => {
+            scope.permission(p)?;
+            vec![p.0]
+        }
+        None => scope.ids(),
     };
     let view_filter = if let Some(v) = v {
         sqlx::query_scalar::<_, Option<Value>>(
@@ -429,7 +442,13 @@ pub(crate) async fn listing(
         "true" | "1" => true,
         _ => return Err(Problem::invalid()),
     };
-    let zone = if [preset, request].iter().any(|q| {
+    let zone = if [
+        preset,
+        request,
+        saved.as_ref().map_or("", |s| s.filter.as_str()),
+    ]
+    .iter()
+    .any(|q| {
         q.contains("_date")
             || q.contains("done_at")
             || q.contains("created")
@@ -450,6 +469,12 @@ pub(crate) async fn listing(
             q.push(" AND position(lower(")
                 .push_bind(page.get("q").to_owned())
                 .push(") in lower(t.title))>0");
+        }
+        if let Some(rule) = &saved {
+            rule.apply(&mut q, v, &zone)?;
+        }
+        if let Some(uid) = favorite {
+            q.push(" AND EXISTS (SELECT FROM favorites f WHERE f.entity_id=t.id AND f.kind=1 AND f.user_id=").push_bind(uid).push(")");
         }
         filter::add(
             &mut q,

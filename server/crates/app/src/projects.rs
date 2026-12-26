@@ -148,6 +148,11 @@ async fn projection(
     target: Option<ProjectId>,
     page: Page,
 ) -> Result<(Json<Value>, Option<String>)> {
+    if let Some(id) = target
+        && id.0 < -1
+    {
+        return Ok((crate::filters::project(app, actor, id).await?, None));
+    }
     let (mut tx, scope) = app.snapshot(actor).await?;
     let ids = match target {
         Some(id) => {
@@ -167,7 +172,7 @@ async fn projection(
         .bind(page.offset)
         .fetch_all(&mut *tx)
         .await?;
-    let total: i64 = sqlx::query_scalar(
+    let mut total: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM projects WHERE id=ANY($1) AND ($2 OR NOT is_archived)
         AND ($3='' OR position(lower($3) in lower(title))>0)",
     )
@@ -203,17 +208,29 @@ async fn projection(
         }));
     }
     if target.is_none() && actor.human().is_some() {
-        let filters=sqlx::query("SELECT -f.id-1 AS id, f.title,coalesce(f.description,'') description,f.is_favorite,u.username,coalesce(u.name,'') name
+        // Filter projections follow real projects in the same page stream.
+        // Count them even when a page happens to be full of real projects.
+        let skip = (page.offset - total).max(0);
+        let room = page.size - projects.len() as i64;
+        total += sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM saved_filters WHERE owner_id=$1
+            AND ($2='' OR position(lower($2) in lower(title))>0)",
+        )
+        .bind(actor.id())
+        .bind(search)
+        .fetch_one(&mut *tx)
+        .await?;
+        let filters=sqlx::query("SELECT -f.id-1 AS id, f.title, f.created, f.updated,coalesce(f.description,'') description,f.is_favorite,u.username,coalesce(u.name,'') name
            FROM saved_filters f JOIN users u ON f.owner_id=u.id WHERE f.owner_id=$1
            AND ($2='' OR position(lower($2) in lower(f.title))>0) ORDER BY f.id LIMIT $3 OFFSET $4")
-           .bind(actor.id()).bind(search).bind(page.size).bind(page.offset).fetch_all(&mut *tx).await?;
+           .bind(actor.id()).bind(search).bind(room).bind(skip).fetch_all(&mut *tx).await?;
         for r in filters {
             let id = r.try_get::<i64, _>("id")?;
             page_ids.push(id);
             projects.push(json!({"id":id,"title":r.try_get::<String,_>("title")?,"description":r.try_get::<String,_>("description")?,
              "identifier":"","hex_color":"","parent_project_id":0,"is_archived":false,"is_completed":false,
              "background_information":null,"background_blur_hash":"","position":0,"completed_at":stamp(None),
-             "created":stamp(None),"updated":stamp(None),"is_favorite":r.try_get::<bool,_>("is_favorite")?,
+             "created":stamp(r.try_get("created")?),"updated":stamp(r.try_get("updated")?),"is_favorite":r.try_get::<bool,_>("is_favorite")?,
              "owner":{"id":actor.id(),"username":r.try_get::<String,_>("username")?,"name":r.try_get::<String,_>("name")?,"created":stamp(None),"updated":stamp(None)}}));
         }
     }
@@ -265,7 +282,11 @@ async fn views(
 ) -> Result<Json<Value>> {
     let page = Page::parse(q.as_deref(), app.0.page_max)?;
     let (mut tx, scope) = app.snapshot(&actor).await?;
-    scope.permission(p)?;
+    if p.0 < -1 {
+        crate::filters::rule(&mut tx, &actor, p).await?;
+    } else {
+        scope.permission(p)?;
+    }
     let items = fetch_views(&mut tx, &[p.0]).await?;
     tx.commit().await?;
     let total = items.len() as i64;
@@ -283,7 +304,12 @@ async fn view(
     Path((p, v)): Path<(ProjectId, ViewId)>,
 ) -> Result<Json<Value>> {
     let (mut tx, scope) = app.snapshot(&actor).await?;
-    let role = scope.permission(p)?;
+    let role = if p.0 < -1 {
+        crate::filters::rule(&mut tx, &actor, p).await?;
+        2
+    } else {
+        scope.permission(p)?
+    };
     let mut item = fetch_views(&mut tx, &[p.0])
         .await?
         .into_iter()

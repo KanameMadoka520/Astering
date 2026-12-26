@@ -9,6 +9,7 @@ mod compass;
 mod config;
 mod drive;
 mod error;
+mod filters;
 mod live;
 mod mutations;
 mod notes;
@@ -119,6 +120,7 @@ impl Application {
             .route("/info", get(info))
             .merge(admin::routes())
             .merge(projects::routes())
+            .merge(filters::routes())
             .merge(versions::routes())
             .merge(collaboration::routes())
             .merge(system::routes())
