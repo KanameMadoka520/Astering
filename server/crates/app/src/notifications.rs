@@ -62,6 +62,24 @@ impl Event {
             "read_at":stamp(self.read_at),"created":stamp(Some(self.created))})
     }
 }
+/// Read the specific recipient and the current inherited project permission
+/// in one statement. The NOTIFY channel has no authority over either.
+pub(crate) async fn for_socket(db: &mut PgConnection, uid: i64, id: i64) -> Result<Option<Value>> {
+    let grants = astering_project_core::GRANTS;
+    let mut row = sqlx::query_as::<_, Event>(&format!(
+        "SELECT {FIELDS} FROM notifications n
+        WHERE n.id=$2 AND n.notifiable_id=$1 AND
+        (n.project_id=0 OR EXISTS(SELECT 1 FROM ({grants}) permitted(pid,permission)
+          WHERE pid=n.project_id AND permission BETWEEN 0 AND 2))"
+    ))
+    .bind(uid)
+    .bind(id)
+    .fetch_optional(&mut *db)
+    .await?;
+    refresh_users(db, row.as_mut_slice()).await?;
+    Ok(row.map(Event::payload))
+}
+
 async fn events(
     db: &mut PgConnection,
     uid: i64,

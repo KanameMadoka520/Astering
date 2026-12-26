@@ -1,0 +1,238 @@
+//! PostgreSQL only fans out invalidations. Never treat a NOTIFY payload as
+//! identity, authority, a session or message content. All consumer payloads
+//! are loaded through the subscriber's current authorization.
+use super::Signal;
+use sqlx::{
+    PgPool,
+    postgres::{PgListener, PgPoolOptions},
+};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::sync::{Semaphore, broadcast};
+
+const CHANNEL: &str = "astering_live_v1";
+const CAPACITY: usize = 64;
+const PER_USER: usize = 16;
+const DETECT: &str =
+    "SELECT count(*) FROM pg_trigger WHERE tgfoid=to_regprocedure('astering_realtime_signal()')
+    AND tgenabled IN ('A','O') AND (tgname,tgrelid) IN (
+    ('astering_live_users','users'::regclass),
+    ('astering_live_sessions','sessions'::regclass),
+    ('astering_live_grants','ai_connection_shares'::regclass),
+    ('astering_live_notifications','notifications'::regclass))";
+
+#[derive(Default)]
+struct Rooms {
+    alive: bool,
+    users: BTreeMap<i64, broadcast::Sender<Signal>>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Hub {
+    rooms: Arc<Mutex<Rooms>>,
+    pub(super) connecting: Arc<Semaphore>,
+    pub(super) capacity: Arc<Semaphore>,
+}
+impl Default for Hub {
+    fn default() -> Self {
+        Self {
+            rooms: Arc::default(),
+            connecting: Arc::new(Semaphore::new(128)),
+            capacity: Arc::new(Semaphore::new(2048)),
+        }
+    }
+}
+
+pub(super) struct Membership {
+    rooms: Arc<Mutex<Rooms>>,
+    uid: i64,
+    pub rx: Option<broadcast::Receiver<Signal>>,
+}
+
+impl Drop for Membership {
+    fn drop(&mut self) {
+        let mut rooms = self.rooms.lock().unwrap_or_else(|e| e.into_inner());
+        // Release the receiver while still holding the registry mutex. Two
+        // sessions exiting concurrently must not both see a nonempty room.
+        self.rx.take();
+        if let Some(tx) = rooms.users.get(&self.uid)
+            && tx.receiver_count() == 0
+        {
+            rooms.users.remove(&self.uid);
+        }
+    }
+}
+
+impl Hub {
+    pub(crate) async fn start(&self, app: &PgPool) -> Result<(), &'static str> {
+        let present: bool =
+            sqlx::query_scalar("SELECT to_regprocedure('astering_realtime_signal()') IS NOT NULL")
+                .fetch_one(app)
+                .await
+                .map_err(|_| "Cannot inspect realtime migration")?;
+        if !present {
+            return Ok(());
+        }
+        let n: i64 = sqlx::query_scalar(DETECT)
+            .fetch_one(app)
+            .await
+            .map_err(|_| "Cannot inspect realtime triggers")?;
+        if n != 4 {
+            return Err("Incomplete realtime migration 0004");
+        }
+        // Do not permanently borrow a worker slot, even in a one-connection
+        // deployment. No polling and no idle per-user database connections.
+        let pool = PgPoolOptions::new()
+            .max_connections(1)
+            .idle_timeout(None)
+            .max_lifetime(None)
+            .acquire_timeout(Duration::from_secs(5))
+            .connect_lazy_with((*app.connect_options()).clone());
+        let mut listener = PgListener::connect_with(&pool)
+            .await
+            .map_err(|_| "Cannot connect realtime listener")?;
+        listener
+            .listen(CHANNEL)
+            .await
+            .map_err(|_| "Cannot listen for realtime signals")?;
+        listener.eager_reconnect(false);
+        let app = app.clone();
+        let hub = self.clone();
+        self.online(true);
+        tokio::spawn(async move {
+            let mut delay = 1;
+            loop {
+                tokio::select! {
+                    _=app.close_event()=>break,
+                    result=listener.try_recv()=>{
+                        if let Ok(Some(note))=result{
+                            if let Some((uid,signal))=signal(note.payload()){hub.notify(uid,signal)}
+                            continue
+                        }
+                    }
+                }
+                // A disconnected listener can miss a revocation. Force all
+                // sockets to reauthenticate once LISTEN is restored.
+                hub.online(false);
+                tracing::warn!("Realtime database link lost. Closing subscriptions.");
+                drop(listener);
+                loop {
+                    tokio::select! {
+                        _=app.close_event()=>return,
+                        _=tokio::time::sleep(Duration::from_secs(delay))=>{}
+                    }
+                    delay = (delay * 2).min(30);
+                    if let Ok(mut next) = PgListener::connect_with(&pool).await
+                        && next.listen(CHANNEL).await.is_ok()
+                    {
+                        next.eager_reconnect(false);
+                        listener = next;
+                        hub.online(true);
+                        delay = 1;
+                        break;
+                    }
+                }
+            }
+            hub.online(false);
+        });
+        Ok(())
+    }
+    fn online(&self, enabled: bool) {
+        let mut rooms = self.rooms.lock().unwrap_or_else(|e| e.into_inner());
+        rooms.alive = enabled;
+        if !enabled {
+            rooms.users.clear()
+        }
+    }
+    pub(super) fn ready(&self) -> bool {
+        self.rooms.lock().unwrap_or_else(|e| e.into_inner()).alive
+    }
+    pub(super) fn join(&self, uid: i64) -> Option<Membership> {
+        let mut rooms = self.rooms.lock().unwrap_or_else(|e| e.into_inner());
+        if !rooms.alive || uid <= 0 {
+            return None;
+        }
+        let tx = rooms
+            .users
+            .entry(uid)
+            .or_insert_with(|| broadcast::channel(CAPACITY).0);
+        if tx.receiver_count() >= PER_USER {
+            return None;
+        }
+        Some(Membership {
+            rooms: self.rooms.clone(),
+            uid,
+            rx: Some(tx.subscribe()),
+        })
+    }
+    pub(super) fn notify(&self, uid: i64, signal: Signal) {
+        let rooms = self.rooms.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(tx) = rooms.users.get(&uid) {
+            let _ = tx.send(signal);
+        }
+    }
+}
+
+fn signal(payload: &str) -> Option<(i64, Signal)> {
+    let mut parts = payload.split(':');
+    let kind = parts.next()?;
+    let uid = parts.next()?.parse::<i64>().ok().filter(|n| *n > 0)?;
+    let notice = match kind {
+        "s" => Signal::Session,
+        "a" => Signal::Connections,
+        "n" => Signal::Notification(parts.next()?.parse::<i64>().ok().filter(|n| *n > 0)?),
+        _ => return None,
+    };
+    parts.next().is_none().then_some((uid, notice))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn hints_never_accept_credentials_or_text() {
+        assert!(matches!(
+            signal("n:7:5"),
+            Some((7, Signal::Notification(5)))
+        ));
+        for bad in [
+            "n:7:5:body",
+            "n:-5:5",
+            "s:2:sid",
+            "a:1:",
+            "timer:1",
+            "n:5:0",
+        ] {
+            assert!(signal(bad).is_none());
+        }
+    }
+    #[tokio::test]
+    async fn private_fanout_is_bounded_and_reconnect_starts_empty() {
+        let hub = Hub::default();
+        assert!(hub.join(2).is_none());
+        hub.online(true);
+        let mut first = hub.join(2).unwrap();
+        let mut second = hub.join(3).unwrap();
+        hub.notify(2, Signal::Connections);
+        assert!(matches!(
+            first.rx.as_mut().unwrap().recv().await,
+            Ok(Signal::Connections)
+        ));
+        assert!(second.rx.as_mut().unwrap().try_recv().is_err());
+        let rest = (1..PER_USER)
+            .map(|_| hub.join(2).unwrap())
+            .collect::<Vec<_>>();
+        assert!(hub.join(2).is_none());
+        hub.online(false);
+        assert!(first.rx.as_mut().unwrap().recv().await.is_err());
+        hub.online(true);
+        let next = hub.join(2).unwrap();
+        drop((first, second, rest));
+        assert_eq!(hub.rooms.lock().unwrap().users.len(), 1);
+        drop(next);
+        assert_eq!(hub.rooms.lock().unwrap().users.len(), 0);
+    }
+}

@@ -21,6 +21,7 @@ mod notifications;
 mod openid;
 mod projects;
 mod query;
+mod realtime;
 mod resources;
 mod retirement;
 mod schema;
@@ -54,6 +55,7 @@ pub struct Application(Arc<Shared>);
 struct Shared {
     capture_hooks: bool,
     migrations: imports::Registry,
+    realtime: realtime::Hub,
     pool: PgPool,
     auth: Identity,
     conversations: Directory,
@@ -99,6 +101,7 @@ impl Application {
             .prepare_openid()
             .await
             .map_err(|_| "Required OpenID provider unavailable")?;
+        app.0.realtime.start(&app.0.pool).await?;
         app.0.auth.start_maintenance();
         Ok(app)
     }
@@ -125,6 +128,7 @@ impl Application {
             capture_hooks: webhooks::capture()?,
             page_max: cfg.page_max,
             migrations: imports::Registry::load(&cfg.public_url)?,
+            realtime: realtime::Hub::default(),
             public_url: cfg.public_url,
             timezone,
             local_enabled,
@@ -159,6 +163,7 @@ impl Application {
             .merge(bark::routes())
             .merge(webhooks::routes())
             .merge(live::routes())
+            .merge(realtime::routes())
             .merge(board::routes())
             .merge(tasks::routes())
             .with_state(self.clone())
@@ -176,6 +181,7 @@ impl Application {
                 self.0.auth.v1_router().merge(
                     Router::new()
                         .route("/info", get(info))
+                        .merge(realtime::routes())
                         .with_state(self.clone()),
                 ),
             )

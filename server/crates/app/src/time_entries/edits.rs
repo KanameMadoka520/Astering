@@ -179,18 +179,23 @@ pub(super) async fn create(
     let mut tx = begin(&app, &actor).await?;
     let start = input.prepare(None)?;
     readable(&mut tx, &actor, input.task_id, input.project_id).await?;
-    if input.end_time.is_none() {
-        running(&mut tx, actor.id()).await?;
-    }
+    let prior = if input.end_time.is_none() {
+        running(&mut tx, actor.id()).await?
+    } else {
+        None
+    };
     let entry:Entry=sqlx::query_as(&format!("INSERT INTO time_entries (user_id,task_id,project_id,start_time,end_time,comment,created,updated)
       VALUES($1,$2,$3,$4,$5,$6,clock_timestamp(),clock_timestamp()) RETURNING {FIELDS}"))
       .bind(actor.id()).bind(input.task_id).bind(input.project_id).bind(start.naive_utc()).bind(input.end_time.map(|t|t.naive_utc()))
       .bind(input.comment).fetch_one(&mut *tx).await?;
+    let data = entry.value()?;
+    let stopped = prior.map(|e| e.value()).transpose()?;
     finish(&app, &actor, tx).await?;
-    Ok((
-        StatusCode::CREATED,
-        app.envelope("TimeEntry", entry.value()?),
-    ))
+    if let Some(value) = stopped {
+        app.timer(actor.id(), "timer.updated", value);
+    }
+    app.timer(actor.id(), "timer.created", data.clone());
+    Ok((StatusCode::CREATED, app.envelope("TimeEntry", data)))
 }
 
 pub(super) async fn update(
@@ -250,8 +255,10 @@ async fn save(
     .bind(input.comment)
     .fetch_one(&mut *tx)
     .await?;
+    let data = updated.value()?;
     finish(&app, &actor, tx).await?;
-    Ok(app.envelope("TimeEntry", updated.value()?))
+    app.timer(actor.id(), "timer.updated", data.clone());
+    Ok(app.envelope("TimeEntry", data))
 }
 
 pub(super) async fn remove(
@@ -271,7 +278,9 @@ pub(super) async fn remove(
         .bind(actor.id())
         .execute(&mut *tx)
         .await?;
+    let data = entry.value()?;
     finish(&app, &actor, tx).await?;
+    app.timer(actor.id(), "timer.deleted", data);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -282,8 +291,10 @@ pub(super) async fn stop(
     let actor = tracking.account()?;
     let mut tx = begin(&app, &actor).await?;
     let result = running(&mut tx, actor.id()).await?.ok_or(NO_TIMER)?;
+    let data = result.value()?;
     finish(&app, &actor, tx).await?;
-    Ok(app.envelope("TimeEntry", result.value()?))
+    app.timer(actor.id(), "timer.updated", data.clone());
+    Ok(app.envelope("TimeEntry", data))
 }
 
 #[cfg(test)]

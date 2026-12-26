@@ -496,6 +496,26 @@ async fn choose(State(api): State<Api>, actor: Actor, input: Body<Choice>) -> Re
     };
     catalog(api, actor, Edit::Choose(body)).await
 }
+// Grant changes signal recipients via migration 0004. A name-only
+// change preserves the grant and updates just the encrypted settings.
+const RENAME_HINT: &str = "SELECT pg_notify('astering_live_v1','a:' || recipient_id::text)
+ FROM ai_connection_shares WHERE owner_id=$1 AND source_id=ANY($2)
+ AND (expires_at IS NULL OR expires_at>now())";
+
+fn renamed_sources(old: &Value, next: &Value) -> Vec<String> {
+    let Some(sources) = next["share_sources"].as_object() else {
+        return Vec::new();
+    };
+    sources
+        .iter()
+        .filter_map(|(id, binding)| {
+            let previous = owner_connection(old, id)?;
+            let current = owner_connection(next, id)?;
+            (previous["name"] != current["name"]).then_some(binding.as_str()?.to_owned())
+        })
+        .collect()
+}
+
 async fn catalog(api: Api, Extension((owner, principal)): Actor, input: Edit) -> Response {
     let trusted = api.operators.clone();
     let access = api.access(principal);
@@ -513,6 +533,7 @@ async fn catalog(api: Api, Extension((owner, principal)): Actor, input: Edit) ->
             cancel.check()?;
             let mut catalog = load(inner, owner, &access, &trusted, None)?;
             let mut detached = vec![];
+            let mut renamed = Vec::new();
             match input {
                 Edit::Read => {}
                 Edit::Save(body, expected) => {
@@ -521,7 +542,10 @@ async fn catalog(api: Api, Extension((owner, principal)): Actor, input: Edit) ->
                     {
                         return Err(Error::Changed);
                     }
-                    (catalog.private, detached) = body.apply(&catalog)?;
+                    let (next, removed) = body.apply(&catalog)?;
+                    renamed = renamed_sources(&catalog.private, &next);
+                    catalog.private = next;
+                    detached = removed;
                 }
                 Edit::Choose(choice) => {
                     let kind = match choice.role.as_str() {
@@ -557,6 +581,16 @@ async fn catalog(api: Api, Extension((owner, principal)): Actor, input: Edit) ->
                     Some(tx) => tx,
                     None => access.guard()?,
                 };
+                if !renamed.is_empty() {
+                    tokio::runtime::Handle::current()
+                        .block_on(
+                            sqlx::query(RENAME_HINT)
+                                .bind(owner.0)
+                                .bind(&renamed)
+                                .execute(&mut *tx),
+                        )
+                        .map_err(|_| Error::Storage)?;
+                }
                 if !detached.is_empty() {
                     // A detached source is already unusable after atomic rename.
                     // DB cleanup is scoped to this owner. An interrupted commit
