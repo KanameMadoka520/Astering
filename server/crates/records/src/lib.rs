@@ -1,15 +1,18 @@
 //! Only identifiers compiled from the .81 schema enter SQL. No source DDL,
 //! expression, filename, or identifier is copied into a destination statement.
-use crate::{Issue, Result};
+#![forbid(unsafe_code)]
+#[derive(Debug)]
+pub struct Issue(pub &'static str);
+pub type Result<T> = std::result::Result<T, Issue>;
 use chrono::{DateTime, NaiveDate, NaiveDateTime};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-pub(crate) const COLUMNS: &str = include_str!("../../../migrations/base/columns.txt");
-pub(crate) const MIGRATIONS: &str = include_str!("../../../migrations/base/ids.txt");
+pub const COLUMNS: &str = include_str!("../../../migrations/base/columns.txt");
+pub const MIGRATIONS: &str = include_str!("../../../migrations/base/ids.txt");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Kind {
+pub enum Kind {
     Text,
     Int,
     Bool,
@@ -20,18 +23,18 @@ pub(crate) enum Kind {
 }
 
 #[derive(Debug)]
-pub(crate) struct Field {
+pub struct Field {
     pub name: &'static str,
     pub kind: Kind,
     pub required: bool,
     pub serial: bool,
 }
 
-pub(crate) type Table = Vec<Field>;
-pub(crate) type Catalog = BTreeMap<&'static str, Table>;
-pub(crate) type Row = Vec<Option<String>>;
+pub type Table = Vec<Field>;
+pub type Catalog = BTreeMap<&'static str, Table>;
+pub type Row = Vec<Option<String>>;
 
-pub(crate) fn catalog() -> Catalog {
+pub fn catalog() -> Catalog {
     let mut schema: Catalog = BTreeMap::new();
     for line in COLUMNS.lines() {
         let mut parts = line.splitn(5, '|');
@@ -89,7 +92,7 @@ fn timestamp(value: &str) -> Result<NaiveDateTime> {
         .ok_or(Issue("invalid date or time"))
 }
 
-pub(crate) fn cell(field: &Field, value: Option<String>) -> Result<Option<String>> {
+pub fn cell(field: &Field, value: Option<String>) -> Result<Option<String>> {
     let Some(value) = value else {
         return if field.required {
             Err(Issue("required column is null"))
@@ -144,7 +147,7 @@ pub(crate) fn cell(field: &Field, value: Option<String>) -> Result<Option<String
 
 // COPY text escapes are distinct from literal SQL escaping. In particular,
 // "\N" in a user's note must round-trip as text rather than SQL NULL.
-pub(crate) fn encode(buf: &mut Vec<u8>, row: &Row) {
+pub fn encode(buf: &mut Vec<u8>, row: &Row) {
     for (i, col) in row.iter().enumerate() {
         if i != 0 {
             buf.push(b'\t')
@@ -169,7 +172,7 @@ pub(crate) fn encode(buf: &mut Vec<u8>, row: &Row) {
 // Compare typed values instead of row order, including multiplicity. There
 // are tables without primary keys. Do not retain or print any row hashes.
 #[derive(Default, PartialEq, Eq)]
-pub(crate) struct Checksum {
+pub struct Checksum {
     pub count: u64,
     sum: [u64; 4],
 }

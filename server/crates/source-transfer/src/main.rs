@@ -2,7 +2,12 @@
 //! Offline bridge for a stopped .81 source and an empty, isolated PostgreSQL
 //! target. Nothing is written to the source. Never print data or connection strings.
 mod files;
-mod model;
+use astering_records as model;
+impl From<model::Issue> for Issue {
+    fn from(e: model::Issue) -> Self {
+        Self(e.0)
+    }
+}
 mod source;
 use futures_util::TryStreamExt;
 use model::{Checksum, Kind, Table};
@@ -95,7 +100,7 @@ async fn verify(
         let values = fields
             .iter()
             .enumerate()
-            .map(|(i, f)| model::cell(f, row.try_get(i)?))
+            .map(|(i, f)| -> Result<_> { Ok(model::cell(f, row.try_get(i)?)?) })
             .collect::<Result<_>>()?;
         actual.add(&values)
     }

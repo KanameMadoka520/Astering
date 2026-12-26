@@ -184,7 +184,7 @@ impl Source {
                                 } else {
                                     raw.try_get::<Option<String>, _>(i)?
                                 };
-                                model::cell(f, value)
+                                Ok(model::cell(f, value)?)
                             })
                             .collect()
                     })

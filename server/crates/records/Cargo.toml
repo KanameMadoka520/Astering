@@ -1,0 +1,10 @@
+[package]
+name = "astering-records"
+version = "3.0.0-dev"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-or-later"
+
+[dependencies]
+chrono = "0.4"
+sha2 = "0.10"

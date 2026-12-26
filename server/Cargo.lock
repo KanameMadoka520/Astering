@@ -115,6 +115,7 @@ dependencies = [
  "astering-conversations",
  "astering-identity",
  "astering-project-core",
+ "astering-records",
  "axum",
  "base64 0.22.1",
  "bcrypt",
@@ -256,10 +257,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "astering-source-transfer"
+name = "astering-records"
 version = "3.0.0-dev"
 dependencies = [
  "chrono",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "astering-source-transfer"
+version = "3.0.0-dev"
+dependencies = [
+ "astering-records",
  "futures-util",
  "rustix",
  "sha2 0.10.9",

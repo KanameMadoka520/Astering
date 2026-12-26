@@ -6,7 +6,7 @@ publish = false
 license = "AGPL-3.0-or-later"
 
 [dependencies]
-chrono = "0.4"
+astering-records = { path = "../records" }
 futures-util = "0.3"
 sha2 = "0.10"
 tempfile = "3"
