@@ -74,6 +74,9 @@ impl Config {
         let mut auth = astering_identity::IdentityConfig::new(&secret, &public_url)
             .map_err(|_| "Invalid service configuration")?;
         auth.timezone = setting("SERVICE_TIMEZONE", "GMT");
+        auth.caldav_enabled = setting("SERVICE_ENABLECALDAV", "true")
+            .parse()
+            .map_err(|_| "Invalid service.enablecaldav")?;
         auth.link_sharing_enabled = setting("SERVICE_ENABLELINKSHARING", "true")
             .parse()
             .map_err(|_| "Invalid link sharing flag")?;

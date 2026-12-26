@@ -174,6 +174,11 @@ impl crate::Identity {
 }
 
 pub(super) async fn revoke_logins(db: &mut PgConnection, id: i64) -> Result<(), AuthError> {
+    // A native sign-in in flight must not survive a local password reset.
+    sqlx::query("DELETE FROM oauth_codes WHERE user_id=$1")
+        .bind(id)
+        .execute(&mut *db)
+        .await?;
     // Device links have no independent authority. Removing them while holding
     // user locks would invert the device → user → session order used by switch.
     sqlx::query(

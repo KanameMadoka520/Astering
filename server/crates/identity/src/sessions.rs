@@ -65,9 +65,10 @@ impl Api {
         mut tx: Transaction<'_, Postgres>,
         user: User,
         session: Session,
+        mode: token::Delivery,
     ) -> Result<Response, AuthError> {
         let raw = Zeroizing::new(token::random::<128>()?);
-        let response = self.tokens(&user, &session.id, &raw, session.is_long_session)?;
+        let response = self.tokens(&user, &session.id, &raw, session.is_long_session, mode)?;
         let changed = sqlx::query(
             "UPDATE sessions SET token_hash=$1, last_active=$2
              WHERE id=$3 AND user_id=$4 AND token_hash=$5",
@@ -92,6 +93,17 @@ pub(super) async fn refresh(
     headers: HeaderMap,
 ) -> Result<Response, AuthError> {
     let raw = token::cookie(&headers, token::REFRESH)?.ok_or(AuthError::NO_REFRESH)?;
+    renew(&api, raw, token::Delivery::Cookie).await
+}
+
+pub(super) async fn renew(
+    api: &Api,
+    raw: &str,
+    mode: token::Delivery,
+) -> Result<Response, AuthError> {
+    if raw.is_empty() || raw.len() > 4096 {
+        return Err(AuthError::REFRESH);
+    }
     let hash = token::digest(raw);
     let mut tx = api.pool.begin().await?;
     // Only the lock order comes from this snapshot. Compare the token again once locked.
@@ -120,10 +132,12 @@ pub(super) async fn refresh(
         tx.commit().await?;
         // Never clear cookies on a lost rotation race or an operational error.
         let mut response = reason.into_response();
-        api.config.set_refresh(&mut response, "", 0)?;
+        if mode == token::Delivery::Cookie {
+            api.config.set_refresh(&mut response, "", 0)?;
+        }
         return Ok(response);
     }
-    api.rotate(tx, user, session).await
+    api.rotate(tx, user, session, mode).await
 }
 
 pub(super) async fn logout(

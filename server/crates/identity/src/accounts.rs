@@ -308,7 +308,8 @@ pub(super) async fn switch(
     if expires <= Utc::now().naive_utc() || api.expired(&session) {
         return Err(AuthError::REFRESH);
     }
-    api.rotate(tx, user, session).await
+    api.rotate(tx, user, session, crate::token::Delivery::Cookie)
+        .await
 }
 
 pub(super) async fn forget(

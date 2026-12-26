@@ -60,3 +60,9 @@ tools/rewrite/lab run bash -ec '
 - [数据库和 HTTP 测试](../../server/crates/identity/tests/identity.rs) 与限速单元测试合计 18 项通过。含并发登录凭据轮换、失权复查、二次认证、注册事务、密码恢复、邮箱切换和设备管理。
 - 双向 HTTP 检查共 8 组通过。覆盖旧密码与双方 JWT、双向合并偏好与头像来源、双路径刷新与拒绝重用、双向设备切换、登出对侧失效、新端注册后旧端读取 Inbox、新端改密与改邮箱后旧端登录，以及旧端读取新端 TOTP 草稿、双方生成 JPEG。
 - `cargo clippy -p astering-identity --all-targets -- -D warnings` 通过。当前清单应保留部分验证状态，待缺口补齐再晋级。
+
+## 原生授权与日历凭据
+
+- `/oauth/authorize` 接受真人会话，限定原生 URI 和字面回环回调。要求 S256，授权码摘要限时 10 分钟。旧端短验证串仍须通过原始挑战校验。禁止用户名、密码、片段和任意外部回调。令牌端点支持 JSON 和最多 64 KiB 的表单，验证失败后同一授权码作废。原生令牌只随正文返回。改密使未兑换授权码失效。
+- `ASTERING_SERVICE_ENABLECALDAV` 默认开启，可沿用对应的旧配置名。日历应用密码在数据库沿用 kind 4 的 bcrypt 凭据，列表不展示哈希与明文。Basic 凭据只在日历传输层使用，不签发 Web 登录态。账号启用 TOTP 后停用普通密码方式。双端不共享 Basic 缓存，Rust 缓存最多 256 项、120 秒，仅省去重复校验同一 bcrypt 的成本，每次均复查账户状态与当前凭据行。API 令牌必须满足用户匹配和 caldav.access 范围。
+- 合成验证使用上文的专用环境，构建后运行 `tools/rewrite/lab run python3 -B server/crates/identity/tests/oauth/interop.py`。通过 6 组 .81 双向签发和兑换、轮换、错误和过期销毁、四并发单胜、应用密码跨用户撤销隔离及 v1 兼容。identity 当前 7 项单测、19 项数据库及 HTTP 测试通过。尚需原生设备和第三方 DAV 客户端实测。

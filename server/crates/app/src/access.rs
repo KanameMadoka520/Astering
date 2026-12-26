@@ -1,5 +1,5 @@
 use crate::{Actor, Application, Problem, Result};
-use astering_identity::{ApiKey, AuthError, Identity, Link};
+use astering_identity::{ApiKey, AuthError, CalendarUser, Identity, Link};
 use astering_project_core::GRANTS;
 use axum::{
     extract::FromRequestParts,
@@ -46,6 +46,7 @@ pub(crate) enum SubjectRef<'a> {
     Human(&'a Actor),
     Link(&'a Link),
     Key(&'a ApiKey),
+    Calendar(&'a CalendarUser),
 }
 
 pub(crate) trait Subject: Send + Sync {
@@ -56,17 +57,25 @@ pub(crate) trait Subject: Send + Sync {
             SubjectRef::Human(user) => user.id(),
             SubjectRef::Link(link) => link.actor_id(),
             SubjectRef::Key(key) => key.owner(),
+            SubjectRef::Calendar(user) => user.id(),
         }
     }
 
     fn human(&self) -> Option<&Actor> {
         match self.subject() {
             SubjectRef::Human(user) => Some(user),
-            SubjectRef::Link(_) | SubjectRef::Key(_) => None,
+            SubjectRef::Link(_) | SubjectRef::Key(_) | SubjectRef::Calendar(_) => None,
         }
     }
 }
 
+// A calendar credential can only be obtained by the DAV transport. Do not
+// expose it through SharedActor or convert it to an interactive SID.
+impl Subject for CalendarUser {
+    fn subject(&self) -> SubjectRef<'_> {
+        SubjectRef::Calendar(self)
+    }
+}
 impl Subject for Actor {
     fn subject(&self) -> SubjectRef<'_> {
         SubjectRef::Human(self)
@@ -157,6 +166,9 @@ impl Application {
         if let SubjectRef::Key(key) = actor.subject() {
             key.revalidate(&mut tx, false).await?;
         }
+        if let SubjectRef::Calendar(user) = actor.subject() {
+            user.revalidate(&mut tx, false).await?;
+        }
         let access = Access::load(&mut tx, actor).await?;
         Ok((tx, access))
     }
@@ -167,6 +179,11 @@ impl Application {
         let mut tx = match actor.subject() {
             SubjectRef::Human(user) => self.0.auth.begin_authorized(&user.0).await?,
             SubjectRef::Link(_) => self.0.pool.begin().await?,
+            SubjectRef::Calendar(user) => {
+                let mut tx = self.0.pool.begin().await?;
+                user.revalidate(&mut tx, true).await?;
+                tx
+            }
             SubjectRef::Key(key) => {
                 let mut tx = self.0.pool.begin().await?;
                 key.revalidate(&mut tx, true).await?;
@@ -204,6 +221,7 @@ impl Application {
         match actor.subject() {
             SubjectRef::Human(user) => user.0.revalidate(&mut tx).await?,
             SubjectRef::Key(key) => key.revalidate(&mut tx, false).await?,
+            SubjectRef::Calendar(user) => user.revalidate(&mut tx, false).await?,
             SubjectRef::Link(link) => {
                 let (project, role) = link.current(&mut tx, true).await?;
                 if role < 1 || projects.iter().any(|id| *id != project) {

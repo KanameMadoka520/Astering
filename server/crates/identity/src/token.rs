@@ -152,6 +152,12 @@ impl User {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Delivery {
+    Cookie,
+    OAuth,
+}
+
 impl Api {
     pub(super) fn tokens(
         &self,
@@ -159,9 +165,17 @@ impl Api {
         sid: &str,
         raw: &str,
         long: bool,
+        mode: Delivery,
     ) -> Result<Response, AuthError> {
         user.active()?;
         let token = self.config.issue(user, sid)?;
+        if mode == Delivery::OAuth {
+            return Ok(self.response(
+                "TokenResponse",
+                json!({"access_token":token,"token_type":"bearer",
+                "expires_in":self.config.access_ttl,"refresh_token":raw}),
+            ));
+        }
         let mut response = self.response("AuthTokenBodyBody", json!({"token":token}));
         self.config
             .set_refresh(&mut response, raw, self.config.ttl(long))?;

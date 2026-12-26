@@ -9,6 +9,8 @@ pub mod admin;
 mod api_keys;
 mod automation;
 pub use api_keys::{ApiKey, Permissions};
+mod caldav;
+pub use caldav::CalendarUser;
 mod cleanup;
 pub use cleanup::Expired;
 mod credentials;
@@ -23,6 +25,7 @@ mod link;
 mod local;
 pub use link::Link;
 mod mfa;
+mod oauth;
 mod profile;
 use profile::preferences;
 mod sessions;
@@ -52,6 +55,8 @@ use throttle::Throttle;
 
 pub struct IdentityConfig {
     verified_features: Option<Arc<dyn invites::VerifiedFeatures>>,
+    calendar: caldav::Cache,
+    pub caldav_enabled: bool,
     signing: EncodingKey,
     verification: DecodingKey,
     public_url: Url,
@@ -88,6 +93,8 @@ impl IdentityConfig {
         let secret = service_secret.as_ref();
         Ok(Self {
             verified_features: None,
+            calendar: caldav::Cache::new()?,
+            caldav_enabled: true,
             signing: EncodingKey::from_secret(secret).map_err(|_| AuthError::CONFIG)?,
             verification: DecodingKey::from_secret(secret).map_err(|_| AuthError::CONFIG)?,
             public_url,
@@ -305,6 +312,15 @@ impl Identity {
                 .route("/user/account-sessions/clear", post(accounts::clear));
         }
         let mut router = Router::new()
+            .route(
+                "/user/settings/token/caldav",
+                if legacy {
+                    get(caldav::list).put(caldav::create)
+                } else {
+                    get(caldav::list).post(caldav::create)
+                },
+            )
+            .route("/user/settings/token/caldav/{id}", delete(caldav::remove))
             .route("/user", get(profile::current))
             .route("/user/timezones", get(preferences::timezones))
             .route("/user/password", post(credentials::change))
@@ -375,6 +391,10 @@ impl Identity {
         }
 
         let guard = |kind| middleware::from_fn_with_state((state.clone(), kind), throttle::guard);
+        let exchange = Router::new()
+            .route("/oauth/token", post(oauth::exchange))
+            .route_layer(guard(throttle::Kind::Refresh))
+            .layer(DefaultBodyLimit::max(64 * 1024));
         let refresh = Router::new()
             .route("/user/token/refresh", post(sessions::refresh))
             .route_layer(guard(throttle::Kind::Refresh));
@@ -382,9 +402,15 @@ impl Identity {
             router = router.merge(public.route_layer(guard(throttle::Kind::Credentials)));
         }
         router
+            .route(
+                "/oauth/authorize",
+                post(oauth::authorize).layer(guard(throttle::Kind::Refresh)),
+            )
             .merge(refresh)
             .layer(DefaultBodyLimit::max(16 * 1024))
             .layer(middleware::from_fn(reject_forms))
+            // OAuth token exchange alone accepts cross-client encoded forms.
+            .merge(exchange)
             .layer(middleware::map_response_with_state(
                 state.clone(),
                 error::render,

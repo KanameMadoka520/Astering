@@ -37,6 +37,7 @@ impl Default for RateLimits {
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
 pub(super) enum Kind {
     Credentials,
+    Calendar,
     Refresh,
 }
 
@@ -70,9 +71,14 @@ impl Throttle {
         }
     }
 
+    pub(super) fn calendar(&self, peer: IpAddr) -> Result<(), AuthError> {
+        let (window, limit) = self.reserve((Kind::Calendar, peer), Instant::now())?;
+        (window.hits <= limit).then_some(()).ok_or(AuthError::RATE)
+    }
+
     fn reserve(&self, key: (Kind, IpAddr), now: Instant) -> Result<(Window, u32), AuthError> {
         let limit = match key.0 {
-            Kind::Credentials => self.limits.credentials,
+            Kind::Credentials | Kind::Calendar => self.limits.credentials,
             Kind::Refresh => self.limits.refresh,
         };
         let mut state = self.windows.lock().map_err(|_| AuthError::INTERNAL)?;

@@ -12,6 +12,7 @@ pub struct Expired {
     pub devices: u64,
     pub bindings: u64,
     pub proofs: u64,
+    pub grants: u64,
 }
 
 impl Identity {
@@ -68,7 +69,11 @@ impl Identity {
         .execute(&self.pool)
         .await?
         .rows_affected();
+        let grants=sqlx::query("DELETE FROM oauth_codes WHERE id IN (
+            SELECT id FROM oauth_codes WHERE expires_at<=$1 ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED)")
+             .bind(now).bind(limit).execute(&self.pool).await?.rows_affected();
         Ok(Expired {
+            grants,
             sessions,
             devices,
             bindings,
@@ -93,9 +98,14 @@ impl Identity {
                 for _ in 0..10 {
                     match identity.cleanup_expired(BATCH).await {
                         Ok(count) => {
-                            let full =
-                                [count.sessions, count.devices, count.bindings, count.proofs]
-                                    .contains(&u64::from(BATCH));
+                            let full = [
+                                count.sessions,
+                                count.devices,
+                                count.bindings,
+                                count.proofs,
+                                count.grants,
+                            ]
+                            .contains(&u64::from(BATCH));
                             tracing::debug!(?count, "Expired authentication records cleaned");
                             if !full {
                                 break;

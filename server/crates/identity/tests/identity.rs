@@ -1,4 +1,5 @@
 mod deletion;
+mod oauth;
 use std::{env, net::SocketAddr};
 
 use astering_identity::{Identity, IdentityConfig};
@@ -71,6 +72,7 @@ impl Fixture {
             "sessions",
             "totp",
             "user_tokens",
+            "oauth_codes",
             "projects",
             "project_views",
             "project_ancestors",
@@ -96,6 +98,7 @@ impl Fixture {
             "totp",
             "aster_remembered_accounts",
             "user_tokens",
+            "oauth_codes",
             "projects",
             "project_views",
             "saved_filters",
@@ -1064,6 +1067,7 @@ async fn sweep_is_bounded_and_skips_locked_rows() {
             sessions: 0,
             devices: 1,
             bindings: 1,
+            grants: 0,
             proofs: 1
         }
     );
@@ -1075,6 +1079,7 @@ async fn sweep_is_bounded_and_skips_locked_rows() {
             sessions: 1,
             devices: 0,
             bindings: 0,
+            grants: 0,
             proofs: 1
         }
     );

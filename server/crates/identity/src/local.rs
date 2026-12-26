@@ -194,20 +194,30 @@ pub(super) async fn login(
             .verify_factor(tx, user.id, secret, totp_passcode)
             .await?;
     }
-    issue(&api, &user, long_token, peer, &headers, tx).await
+    issue(
+        &api,
+        &user,
+        long_token,
+        peer,
+        &headers,
+        tx,
+        token::Delivery::Cookie,
+    )
+    .await
 }
 
-async fn issue(
+pub(super) async fn issue(
     api: &Api,
     user: &User,
     long: bool,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: &HeaderMap,
     mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    mode: token::Delivery,
 ) -> Result<Response, AuthError> {
     let sid = Uuid::new_v4().to_string();
     let raw = Zeroizing::new(token::random::<128>()?);
-    let response = api.tokens(user, &sid, &raw, long)?;
+    let response = api.tokens(user, &sid, &raw, long, mode)?;
     let device_info = headers
         .get(header::USER_AGENT)
         .and_then(|v| v.to_str().ok())

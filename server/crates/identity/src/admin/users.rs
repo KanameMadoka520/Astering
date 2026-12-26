@@ -112,10 +112,6 @@ impl Administrator {
                     // A suspended account must not replay a password reset
                     // or exchange an authorization code after reactivation.
                     recovery::remove(&mut op.tx, user, Kind::Reset).await?;
-                    sqlx::query("DELETE FROM oauth_codes WHERE user_id=$1")
-                        .bind(user)
-                        .execute(&mut *op.tx)
-                        .await?;
                 }
                 Event::Status {
                     user,
