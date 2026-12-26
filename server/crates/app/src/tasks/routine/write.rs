@@ -1,0 +1,227 @@
+use super::*;
+use mutations::{Op, begin_task, scalar_patch};
+
+fn stale() -> Problem {
+    Problem::Request(
+        StatusCode::CONFLICT,
+        20002,
+        "Routine settings changed. Reload before saving.",
+    )
+}
+enum Update {
+    Put(Settings),
+    Patch(Vec<Op>),
+}
+pub(super) async fn replace(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(id): Path<TaskId>,
+    Json(cfg): Json<Settings>,
+) -> Result<Json<Value>> {
+    save(app, actor, id, Update::Put(cfg)).await
+}
+pub(super) async fn patch(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(id): Path<TaskId>,
+    Json(ops): Json<Vec<Op>>,
+) -> Result<Json<Value>> {
+    save(app, actor, id, Update::Patch(ops)).await
+}
+async fn save(app: Application, actor: Actor, id: TaskId, update: Update) -> Result<Json<Value>> {
+    let (mut tx, p) = begin_task(&app, &actor, id, None).await?;
+    let now = Utc::now();
+    let old = current(&app, &mut tx, &actor, id, now).await?;
+    let mut cfg = match update {
+        Update::Put(cfg) => cfg,
+        Update::Patch(ops) => serde_json::from_value(scalar_patch(json!(old.row.settings), ops)?)
+            .map_err(|_| Problem::invalid())?,
+    };
+    if cfg.timezone.is_empty() {
+        cfg.timezone = timezone(&mut tx, &app, &actor, "").await?
+    }
+    let tz = cfg.normalize()?;
+    if cfg.enabled&&sqlx::query_scalar::<_,bool>("SELECT coalesce(done,false) OR coalesce(repeat_after,0)<>0 OR coalesce(repeat_mode,0)<>0 FROM tasks WHERE id=$1")
+    .bind(id).fetch_one(&mut *tx).await?{
+    return Err(Problem::Request(StatusCode::BAD_REQUEST,20003,"Reopen the task and remove ordinary repeat settings before enabling periodic check-ins."))
+ }
+    if old.row.settings.revision != cfg.revision {
+        return Err(stale());
+    }
+    let offsets=sqlx::query_scalar::<_,i64>("SELECT relative_period FROM task_reminders WHERE task_id=$1 AND relative_to='routine_period_end'")
+   .bind(id).fetch_all(&mut *tx).await?;
+    validate(cfg.clone(), tz, offsets, now).await?;
+    let revision = cfg.revision.checked_add(1).ok_or_else(Problem::invalid)?;
+    let changed=sqlx::query("INSERT INTO task_routines(task_id,enabled,paused,timezone,period,reset_hour,reset_minute,
+       week_start,month_day,target,unit,revision,created,updated)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,clock_timestamp(),clock_timestamp())
+       ON CONFLICT(task_id) DO UPDATE SET enabled=EXCLUDED.enabled,paused=EXCLUDED.paused,
+       timezone=EXCLUDED.timezone,period=EXCLUDED.period,reset_hour=EXCLUDED.reset_hour,
+       reset_minute=EXCLUDED.reset_minute,week_start=EXCLUDED.week_start,month_day=EXCLUDED.month_day,
+       target=EXCLUDED.target,unit=EXCLUDED.unit,revision=EXCLUDED.revision,updated=EXCLUDED.updated
+       WHERE task_routines.revision=$13")
+    .bind(id).bind(cfg.enabled).bind(cfg.paused).bind(cfg.timezone).bind(cfg.period).bind(cfg.reset_hour)
+    .bind(cfg.reset_minute).bind(cfg.week_start).bind(cfg.month_day).bind(cfg.target).bind(cfg.unit)
+    .bind(revision).bind(cfg.revision).execute(&mut *tx).await?;
+    if changed.rows_affected() != 1 {
+        return Err(stale());
+    }
+    receipt(&app, &actor, tx, p, id, true).await
+}
+
+async fn receipt(
+    app: &Application,
+    actor: &Actor,
+    mut tx: crate::access::Tx,
+    p: ProjectId,
+    id: TaskId,
+    changed: bool,
+) -> Result<Json<Value>> {
+    if changed {
+        sqlx::query("UPDATE tasks SET updated=clock_timestamp() WHERE id=$1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE projects SET updated=clock_timestamp() WHERE id=$1")
+            .bind(p)
+            .execute(&mut *tx)
+            .await?;
+    }
+    let scope = Access::load(&mut tx, actor).await?;
+    let mut task = details(app, actor, &mut tx, &scope, id, None).await?;
+    if let Some(fields) = task.0.as_object_mut() {
+        fields.remove("max_permission");
+    }
+    tx.commit().await?;
+    Ok(app.envelope("Task", task.0))
+}
+
+#[derive(Deserialize)]
+pub(super) struct Check {
+    date: String,
+    revision: Option<i64>,
+    completed: bool,
+}
+#[derive(Deserialize)]
+pub(super) struct Progress {
+    date: String,
+    revision: i64,
+    amount: i64,
+}
+enum Fact {
+    Check(bool),
+    Amount(i64),
+}
+pub(super) async fn check(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(id): Path<TaskId>,
+    Json(body): Json<Check>,
+) -> Result<Json<Value>> {
+    apply(
+        app,
+        actor,
+        id,
+        body.date,
+        body.revision,
+        Fact::Check(body.completed),
+    )
+    .await
+}
+pub(super) async fn progress(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(id): Path<TaskId>,
+    Json(body): Json<Progress>,
+) -> Result<Json<Value>> {
+    apply(
+        app,
+        actor,
+        id,
+        body.date,
+        Some(body.revision),
+        Fact::Amount(body.amount),
+    )
+    .await
+}
+async fn apply(
+    app: Application,
+    actor: Actor,
+    id: TaskId,
+    date: String,
+    revision: Option<i64>,
+    fact: Fact,
+) -> Result<Json<Value>> {
+    if date.len() != 10 || date.parse::<NaiveDate>().is_err() || revision.is_some_and(|r| r < 0) {
+        return Err(Problem::invalid());
+    }
+    let (mut tx, p) = begin_task(&app, &actor, id, None).await?;
+    let now = Utc::now();
+    let period = current(&app, &mut tx, &actor, id, now).await?;
+    let cfg = &period.row.settings;
+    if !cfg.enabled || cfg.paused {
+        return Err(Problem::Request(
+            StatusCode::BAD_REQUEST,
+            20003,
+            "This routine is disabled or paused.",
+        ));
+    }
+    if date != period.window.date().to_string()
+        || revision.map_or(!cfg.legacy(), |r| r != cfg.revision)
+    {
+        return Err(stale());
+    }
+    let amount = match fact {
+        Fact::Check(true) => cfg.target.max(period.amount),
+        Fact::Check(false) => 0,
+        Fact::Amount(n) => n,
+    };
+    if !(0..=period::MAX).contains(&amount) {
+        return Err(Problem::invalid());
+    }
+    let legacy = matches!(fact, Fact::Check(_))
+        && cfg.legacy()
+        && !period.quantitative
+        && period
+            .legacy_zone
+            .as_ref()
+            .is_none_or(|tz| tz == &cfg.timezone);
+    if period.amount == amount && (legacy || period.quantitative) {
+        return receipt(&app, &actor, tx, p, id, false).await;
+    }
+    let local = period.window.date();
+    if legacy && amount > 0 {
+        sqlx::query("INSERT INTO task_routine_checkins(task_id,local_date,timezone,completed_at,completed_by_id)
+    VALUES($1,$2,$3,$4,$5)").bind(id).bind(local).bind(&cfg.timezone).bind(now.naive_utc()).bind(actor.id()).execute(&mut *tx).await?;
+    }
+    if !legacy {
+        let completed = (amount >= cfg.target).then(|| period.at.unwrap_or(now.naive_utc()));
+        let who = if completed.is_none() {
+            0
+        } else if period.at.is_some() {
+            period.author
+        } else {
+            actor.id()
+        };
+        sqlx::query("INSERT INTO task_routine_progress(task_id,schedule_key,local_date,period,timezone,
+     period_start_at,period_end_at,amount,target,unit,completed_at,completed_by_id,updated_by_id,created,updated)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$14)
+     ON CONFLICT (task_id,schedule_key,local_date) DO UPDATE SET amount=EXCLUDED.amount,
+     completed_at=EXCLUDED.completed_at,completed_by_id=EXCLUDED.completed_by_id,
+     updated_by_id=EXCLUDED.updated_by_id,updated=EXCLUDED.updated")
+     .bind(id).bind(&period.key).bind(local).bind(&cfg.period).bind(&cfg.timezone)
+     .bind(period.window.start.naive_utc()).bind(period.window.end.naive_utc()).bind(amount).bind(cfg.target)
+     .bind(&cfg.unit).bind(completed).bind(who).bind(actor.id()).bind(now.naive_utc()).execute(&mut *tx).await?;
+    }
+    if cfg.legacy() && (!legacy || amount == 0) {
+        sqlx::query(
+            "DELETE FROM task_routine_checkins WHERE task_id=$1 AND local_date=$2 AND timezone=$3",
+        )
+        .bind(id)
+        .bind(local)
+        .bind(&cfg.timezone)
+        .execute(&mut *tx)
+        .await?;
+    }
+    receipt(&app, &actor, tx, p, id, true).await
+}

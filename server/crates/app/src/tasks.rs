@@ -22,11 +22,13 @@ mod filter;
 mod labels;
 mod reactions;
 mod relations;
+pub(crate) mod routine;
 use axum::response::{IntoResponse, Redirect, Response};
 
 pub fn routes() -> Router<Application> {
     Router::new()
         .merge(relations::routes())
+        .merge(routine::routes())
         .merge(assignees::routes())
         .merge(discussion::routes())
         .merge(reactions::routes())
@@ -236,13 +238,14 @@ pub async fn hydrate(
         }
     }
     for r in sqlx::query("SELECT task_id,reminder,relative_period,relative_to FROM task_reminders WHERE task_id=ANY($1) ORDER BY reminder")
-          .bind(ids).fetch_all(conn).await?{
+          .bind(ids).fetch_all(&mut *conn).await?{
         if let Some(task)=tasks.get_mut(&r.try_get::<i64,_>("task_id")?){
             append(task,"reminders",json!({"reminder":stamp(r.try_get("reminder")?),
             "relative_period":r.try_get::<Option<i64>,_>("relative_period")?.unwrap_or_default(),
             "relative_to":r.try_get::<Option<String>,_>("relative_to")?.unwrap_or_default()}));
         }
     }
+    routine::expand(conn, &mut tasks).await?;
     Ok(tasks)
 }
 

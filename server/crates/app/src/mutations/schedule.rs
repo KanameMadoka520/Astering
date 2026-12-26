@@ -78,6 +78,28 @@ impl Schedule {
         repeat_mode: i64,
     ) -> Result<()> {
         self.validate(repeat_after, repeat_mode)?;
+        if (repeat_after != 0 || repeat_mode != 0)
+            && sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT FROM task_routines WHERE task_id=$1 AND enabled)",
+            )
+            .bind(id)
+            .fetch_one(&mut *db)
+            .await?
+        {
+            return Err(crate::tasks::routine::incompatible());
+        }
+        let offsets = self
+            .reminders
+            .iter()
+            .flatten()
+            .filter(|r| r.relative_to == "routine_period_end")
+            .map(|r| r.relative_period)
+            .collect::<Vec<_>>();
+        let period_end = if offsets.is_empty() {
+            None
+        } else {
+            Some(crate::tasks::routine::reminder_anchor(db, id, offsets).await?)
+        };
         let start = instant(self.start_date);
         let end = instant(self.end_date);
         let due = instant(self.due_date);
@@ -91,7 +113,7 @@ impl Schedule {
                 "end_date" => end,
                 "due_date" => due,
                 "" if r.relative_period == 0 => instant(r.reminder),
-                "routine_period_end" => return Err(Problem::unsupported()),
+                "routine_period_end" => period_end,
                 _ => {
                     return Err(Problem::Request(
                         StatusCode::BAD_REQUEST,

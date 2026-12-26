@@ -274,8 +274,7 @@ async fn mark(
     .fetch_one(&mut *conn)
     .await?;
     if routine {
-        // Check-ins have a different history and period boundary.
-        return Err(Problem::unsupported());
+        return Err(tasks::routine::incompatible());
     }
     if done && recurring {
         return repeat::complete(app, conn, actor, id, p, source).await;
