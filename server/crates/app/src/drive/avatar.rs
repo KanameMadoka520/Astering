@@ -1,0 +1,162 @@
+//! Avatars are visible to signed-in users. Never return the original file or
+//! metadata through this route. Unknown usernames have the same silhouette.
+use super::*;
+use axum::{extract::Multipart, http::header, response::IntoResponse};
+use sha2::{Digest, Sha256};
+
+#[derive(Deserialize)]
+pub(super) struct Size {
+    size: Option<u32>,
+}
+
+impl Size {
+    fn edge(&self, max: u32) -> Result<u32> {
+        let edge = self.size.unwrap_or(250);
+        if edge == 0 {
+            return Err(Problem::invalid());
+        }
+        Ok([16, 32, 48, 64, 128, 256, 512, 1024]
+            .into_iter()
+            .find(|&v| v >= edge)
+            .unwrap_or(max)
+            .min(max))
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct User {
+    id: i64,
+    display: String,
+    provider: String,
+    bot: bool,
+    avatar: i64,
+}
+
+pub(super) async fn upload(
+    State(app): State<Application>,
+    actor: Actor,
+    headers: HeaderMap,
+    form: Multipart,
+) -> Result<Json<Value>> {
+    let (mut stage, _) = upload::picture(&app, form, &headers, images::Use::Avatar).await?;
+    let mut tx = app.0.pool.begin().await?;
+    sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE")
+        .bind(actor.id())
+        .execute(&mut *tx)
+        .await?;
+    actor.0.revalidate(&mut tx).await?;
+    stage.save(&mut tx, actor.id()).await?;
+    sqlx::query(
+        "UPDATE users SET avatar_provider='upload',avatar_file_id=$2,updated=$3 WHERE id=$1",
+    )
+    .bind(actor.id())
+    .bind(stage.file.id)
+    .bind(Utc::now().naive_utc())
+    .execute(&mut *tx)
+    .await?;
+    stage.pending.commit();
+    tx.commit().await?;
+    Ok(app.envelope(
+        "Message",
+        json!({"message":"Avatar was uploaded successfully."}),
+    ))
+}
+
+pub(super) async fn get_avatar(
+    State(app): State<Application>,
+    _actor: Actor,
+    Path(username): Path<String>,
+    Query(q): Query<Size>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let edge = q.edge(app.0.drive.avatar_size)?;
+    let user=sqlx::query_as::<_,User>("SELECT id,COALESCE(NULLIF(name,''),username) display,
+        COALESCE(avatar_provider,'') provider,COALESCE(bot_owner_id,0)>0 bot,COALESCE(avatar_file_id,0) avatar
+        FROM users WHERE username=$1").bind(&username).fetch_optional(&app.0.pool).await?;
+    if let Some(u) = &user
+        && !u.bot
+        && u.avatar > 0
+        && matches!(u.provider.as_str(), "upload" | "ldap" | "openid")
+    {
+        let file=sqlx::query_as::<_,File>("SELECT f.id,f.name,COALESCE(f.mime,'') mime,f.size,f.created
+            FROM users u JOIN files f ON f.id=u.avatar_file_id LEFT JOIN drive_files d ON d.file_id=f.id
+            WHERE u.id=$1 AND f.id=$2 AND u.avatar_provider=$3 AND NOT COALESCE(d.purging,false)")
+            .bind(u.id).bind(u.avatar).bind(&u.provider).fetch_optional(&app.0.pool).await?;
+        if let Some(item) = file {
+            return images::avatar(&app.0.drive, item, edge, headers).await;
+        }
+    }
+    let svg = illustration(user.as_ref(), edge);
+    let tag = format!("user-v1-{:x}", Sha256::digest(svg.as_bytes()));
+    let response = (
+        [(
+            header::CONTENT_SECURITY_POLICY,
+            "default-src 'none'; sandbox",
+        )],
+        svg,
+    )
+        .into_response();
+    Ok(blob::image_response(
+        &headers,
+        &tag,
+        "image/svg+xml",
+        response,
+    ))
+}
+
+fn illustration(user: Option<&User>, size: u32) -> String {
+    let inner=match user{
+        Some(u) if u.bot||u.provider=="marble"=>marble(u.id,u.bot),
+        Some(u) if u.provider=="initials"=>{
+            // The sole variable text character is encoded as an XML entity.
+            let initial=u.display.to_uppercase().chars().next().filter(|c|!c.is_control()).unwrap_or('?');
+            let (bg,fg)=[("#e0f8d9","#005f00"),("#e3f5f8","#00548c"),("#faeefb","#822198"),
+                ("#f1efff","#5d26cd"),("#ffecf0","#9f0850"),("#ffefe4","#9b2200")][u.id.rem_euclid(6) as usize];
+            format!(r#"<rect width="100" height="100" fill="{bg}"/><text x="50" y="50" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="50" fill="{fg}">&#{};</text>"#,initial as u32)
+        }
+        _=>r##"<g fill="#ccc"><circle cx="50" cy="33" r="20"/><path d="M12 88C12 48 88 48 88 88Z"/></g>"##.into(),
+    };
+    format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 100 100">{inner}</svg>"#
+    )
+}
+
+fn marble(id: i64, bot: bool) -> String {
+    let palette = if bot {
+        ["#3B82F6", "#06B6D4", "#8B5CF6", "#14B8A6", "#6366F1"]
+    } else {
+        ["#A3A948", "#EDB92E", "#F85931", "#CE1836", "#009989"]
+    };
+    let i = id.rem_euclid(5) as usize;
+    let (base, top, bottom) = (palette[i], palette[(i + 1) % 5], palette[(i + 2) % 5]);
+    let angle = id.rem_euclid(360);
+    format!(
+        r##"<defs><clipPath id="round"><circle cx="50" cy="50" r="50"/></clipPath><filter id="soft"><feGaussianBlur stdDeviation="9"/></filter></defs>
+    <g clip-path="url(#round)"><rect width="100" height="100" fill="{base}"/>
+    <g transform="rotate({angle} 50 50)" filter="url(#soft)">
+    <path d="M15 -15H110V68L60 42Z" fill="{top}"/>
+    <path d="M-5 5L49 74L100 50V118H-5Z" fill="{bottom}"/></g></g>"##
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn bounded_avatar_size_and_xml() {
+        assert_eq!(Size { size: Some(22) }.edge(64).unwrap(), 32);
+        assert_eq!(Size { size: None }.edge(1024).unwrap(), 256);
+        assert_eq!(Size { size: Some(7654) }.edge(512).unwrap(), 512);
+        assert!(Size { size: Some(0) }.edge(512).is_err());
+        let u = User {
+            id: 1,
+            display: "<markup>".into(),
+            provider: "initials".into(),
+            avatar: 0,
+            bot: false,
+        };
+        let svg = illustration(Some(&u), 64);
+        assert!(svg.contains("&#60;"));
+        assert!(!svg.contains("<markup"));
+    }
+}

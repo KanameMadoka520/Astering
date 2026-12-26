@@ -1,0 +1,358 @@
+//! Only a label creator (or their bot's owner) may edit it. A second account
+//! can see it while it is used on at least one of their readable live tasks.
+use super::*;
+use crate::{
+    mutations::{Op, begin_task, clean, color_valid, scalar_patch},
+    query::conditional,
+};
+use axum::{
+    http::{HeaderMap, StatusCode},
+    routing::{delete, put},
+};
+use serde::Deserialize;
+use sqlx::postgres::PgRow;
+use std::collections::BTreeSet;
+
+pub(super) fn routes() -> Router<Application> {
+    Router::new()
+        .route("/labels", get(list).post(create))
+        .route(
+            "/labels/{label}",
+            get(read_label).put(update).patch(patch).delete(remove),
+        )
+        .route("/tasks/{task}/labels", get(task_list).post(attach))
+        .route("/tasks/{task}/labels/{label}", delete(detach))
+        .route("/tasks/{task}/labels/bulk", put(replace))
+}
+fn missing() -> Problem {
+    Problem::Request(StatusCode::NOT_FOUND, 8002, "This label does not exist.")
+}
+const FIELDS: &str =
+    "l.id,l.title,coalesce(l.description,'') description,coalesce(l.hex_color,'') hex_color,
+    l.created,l.updated,l.created_by_id,u.id author_id,u.username,u.name,u.created author_created,
+    u.updated author_updated,coalesce(u.bot_owner_id,0) bot_owner_id";
+const VISIBLE: &str = " FROM labels l LEFT JOIN users u ON l.created_by_id=u.id WHERE
+    (l.created_by_id=$1 OR u.bot_owner_id=$1 OR EXISTS(
+        SELECT 1 FROM label_tasks lt JOIN tasks t ON t.id=lt.task_id WHERE lt.label_id=l.id
+        AND t.project_id=ANY($2) AND t.deleted_at IS NULL))";
+
+fn owned(r: &PgRow, uid: i64) -> Result<bool> {
+    Ok(r.try_get::<i64, _>("created_by_id")? == uid || r.try_get::<i64, _>("bot_owner_id")? == uid)
+}
+fn project(r: &PgRow) -> Result<Value> {
+    let author = if r.try_get::<Option<i64>, _>("author_id")?.is_some() {
+        user(r)?
+    } else {
+        Value::Null
+    };
+    Ok(
+        json!({"id":r.try_get::<i64,_>("id")?,"title":r.try_get::<String,_>("title")?,
+    "hex_color":r.try_get::<String,_>("hex_color")?,"description":r.try_get::<String,_>("description")?,
+    "created":stamp(r.try_get("created")?),"updated":stamp(r.try_get("updated")?),"created_by":author}),
+    )
+}
+async fn one(db: &mut PgConnection, actor: &Actor, id: i64, write: bool) -> Result<Value> {
+    let mut q = format!(
+        "SELECT {FIELDS} FROM labels l LEFT JOIN users u ON l.created_by_id=u.id WHERE l.id=$1"
+    );
+    if write {
+        q.push_str(" FOR UPDATE OF l")
+    }
+    let row = sqlx::query(&q)
+        .bind(id)
+        .fetch_optional(&mut *db)
+        .await?
+        .ok_or_else(missing)?;
+    if !owned(&row, actor.id())? {
+        return Err(Problem::denied());
+    }
+    project(&row)
+}
+async fn read_label(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let (mut tx, acl) = app.snapshot(&actor).await?;
+    let row = sqlx::query(&format!("SELECT {FIELDS} {VISIBLE} AND l.id=$3"))
+        .bind(actor.id())
+        .bind(acl.ids())
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(Problem::denied)?;
+    let mut doc = project(&row)?;
+    doc["max_permission"] = if owned(&row, actor.id())? { 2 } else { 0 }.into();
+    tx.commit().await?;
+    conditional(&headers, app.envelope("LabelReadBody", doc))
+}
+async fn list(
+    State(app): State<Application>,
+    actor: Actor,
+    RawQuery(q): RawQuery,
+) -> Result<Json<Value>> {
+    listing_labels(app, actor, q, None).await
+}
+async fn task_list(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(id): Path<TaskId>,
+    RawQuery(q): RawQuery,
+) -> Result<Json<Value>> {
+    listing_labels(app, actor, q, Some(id)).await
+}
+async fn listing_labels(
+    app: Application,
+    actor: Actor,
+    q: Option<String>,
+    id: Option<TaskId>,
+) -> Result<Json<Value>> {
+    let page = Page::parse(q.as_deref(), app.0.page_max)?;
+    let (mut tx, acl) = app.snapshot(&actor).await?;
+    if let Some(task) = id {
+        acl.permission(project_id(&mut tx, task).await?)?;
+    }
+    let q = page.get("q").trim();
+    let ids: Vec<i64> = q.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+    let tail=format!("{VISIBLE} AND ($3::bigint IS NULL OR EXISTS (SELECT FROM label_tasks x WHERE x.label_id=l.id AND x.task_id=$3))
+        AND (CASE WHEN cardinality($4::bigint[])>0 THEN l.id=ANY($4) ELSE
+             ($5='' OR position(lower($5) in lower(l.title))>0 OR position(lower($5) in lower(l.description))>0) END)");
+    let visible = acl.ids();
+    let total = sqlx::query_scalar(&format!("SELECT count(*) {tail}"))
+        .bind(actor.id())
+        .bind(&visible)
+        .bind(id)
+        .bind(&ids)
+        .bind(q)
+        .fetch_one(&mut *tx)
+        .await?;
+    let rows = sqlx::query(&format!(
+        "SELECT {FIELDS} {tail} ORDER BY l.id LIMIT $6 OFFSET $7"
+    ))
+    .bind(actor.id())
+    .bind(visible)
+    .bind(id)
+    .bind(ids)
+    .bind(q)
+    .bind(page.size)
+    .bind(page.offset)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(page.response(
+        &app,
+        "PaginatedLabelWithTaskID",
+        rows.iter().map(project).collect::<Result<Vec<_>>>()?,
+        total,
+    ))
+}
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Fields {
+    title: String,
+    description: String,
+    hex_color: String,
+}
+impl Fields {
+    async fn validate(&mut self) -> Result<()> {
+        if let Some(hex) = self.hex_color.strip_prefix('#') {
+            self.hex_color = hex.to_owned()
+        }
+        if self.title.trim().is_empty()
+            || self.title.contains('\0')
+            || self.title.chars().count() > 250
+            || !color_valid(&self.hex_color)
+        {
+            return Err(Problem::invalid());
+        }
+        self.description = clean(std::mem::take(&mut self.description)).await?;
+        Ok(())
+    }
+}
+async fn create(
+    State(app): State<Application>,
+    actor: Actor,
+    Json(mut f): Json<Fields>,
+) -> Result<(StatusCode, Json<Value>)> {
+    f.validate().await?;
+    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    let id = sqlx::query_scalar(
+        "INSERT INTO labels(title,description,hex_color,created_by_id,created,updated)
+        VALUES($1,$2,$3,$4,now(),now()) RETURNING id",
+    )
+    .bind(f.title)
+    .bind(f.description)
+    .bind(f.hex_color)
+    .bind(actor.id())
+    .fetch_one(&mut *tx)
+    .await?;
+    let item = one(&mut tx, &actor, id, false).await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, app.envelope("Label", item)))
+}
+async fn patch(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(id): Path<i64>,
+    Json(ops): Json<Vec<Op>>,
+) -> Result<Json<Value>> {
+    save(app, actor, id, None, ops).await
+}
+async fn update(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(id): Path<i64>,
+    Json(f): Json<Fields>,
+) -> Result<Json<Value>> {
+    save(app, actor, id, Some(f), vec![]).await
+}
+async fn save(
+    app: Application,
+    actor: Actor,
+    id: i64,
+    fields: Option<Fields>,
+    ops: Vec<Op>,
+) -> Result<Json<Value>> {
+    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    let old = one(&mut tx, &actor, id, true).await?;
+    let mut f = match fields {
+        Some(f) => f,
+        None => {
+            let input = json!({"title":old["title"],"description":old["description"],"hex_color":old["hex_color"]});
+            serde_json::from_value(scalar_patch(input, ops)?).map_err(|_| Problem::invalid())?
+        }
+    };
+    f.validate().await?;
+    sqlx::query("UPDATE labels SET title=$2,description=$3,hex_color=$4,updated=clock_timestamp() WHERE id=$1")
+        .bind(id).bind(f.title).bind(f.description).bind(f.hex_color).execute(&mut *tx).await?;
+    let item = one(&mut tx, &actor, id, false).await?;
+    tx.commit().await?;
+    Ok(app.envelope("Label", item))
+}
+async fn remove(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(id): Path<i64>,
+) -> Result<StatusCode> {
+    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    one(&mut tx, &actor, id, true).await?;
+    sqlx::query(
+        "WITH gone AS (DELETE FROM label_tasks WHERE label_id=$1) DELETE FROM labels WHERE id=$1",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn permitted(db: &mut PgConnection, actor: &Actor, ids: &[i64]) -> Result<Vec<Value>> {
+    if ids.is_empty() {
+        return Ok(vec![]);
+    }
+    let locked: Vec<i64> =
+        sqlx::query_scalar("SELECT id FROM labels WHERE id=ANY($1) ORDER BY id FOR SHARE")
+            .bind(ids)
+            .fetch_all(&mut *db)
+            .await?;
+    if locked.len() != ids.len() {
+        return Err(missing());
+    }
+    let visible = Access::load(db, actor).await?;
+    let rows = sqlx::query(&format!(
+        "SELECT {FIELDS} {VISIBLE} AND l.id=ANY($3) ORDER BY l.id"
+    ))
+    .bind(actor.id())
+    .bind(visible.ids())
+    .bind(ids)
+    .fetch_all(db)
+    .await?;
+    if rows.len() != ids.len() {
+        return Err(Problem::Request(
+            StatusCode::FORBIDDEN,
+            8003,
+            "You don't have access to this label.",
+        ));
+    }
+    rows.iter().map(project).collect()
+}
+#[derive(Deserialize)]
+struct Connect {
+    label_id: i64,
+}
+async fn attach(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(task): Path<TaskId>,
+    Json(req): Json<Connect>,
+) -> Result<(StatusCode, Json<Value>)> {
+    let (mut tx, _) = begin_task(&app, &actor, task, None).await?;
+    permitted(&mut tx, &actor, &[req.label_id]).await?;
+    let time=sqlx::query_scalar("INSERT INTO label_tasks(task_id,label_id,created)
+        SELECT $1,$2,now() WHERE NOT EXISTS(SELECT FROM label_tasks WHERE task_id=$1 AND label_id=$2) RETURNING created")
+        .bind(task).bind(req.label_id).fetch_optional(&mut *tx).await?
+        .ok_or(Problem::Request(StatusCode::BAD_REQUEST,8001,"This label already exists on the task."))?;
+    tx.commit().await?;
+    Ok((
+        StatusCode::CREATED,
+        app.envelope(
+            "LabelTask",
+            json!({"label_id":req.label_id,"created":stamp(Some(time))}),
+        ),
+    ))
+}
+async fn detach(
+    State(app): State<Application>,
+    actor: Actor,
+    Path((task, id)): Path<(TaskId, i64)>,
+) -> Result<StatusCode> {
+    let (mut tx, _) = begin_task(&app, &actor, task, None).await?;
+    let result = sqlx::query("DELETE FROM label_tasks WHERE task_id=$1 AND label_id=$2")
+        .bind(task)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    if result.rows_affected() == 0 {
+        return Err(Problem::denied());
+    }
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+#[derive(Deserialize)]
+struct LabelId {
+    id: i64,
+}
+#[derive(Deserialize)]
+struct Set {
+    labels: Option<Vec<LabelId>>,
+}
+async fn replace(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(task): Path<TaskId>,
+    Json(req): Json<Set>,
+) -> Result<Json<Value>> {
+    let ids = req
+        .labels
+        .ok_or_else(Problem::invalid)?
+        .into_iter()
+        .map(|l| l.id)
+        .collect::<BTreeSet<i64>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let (mut tx, _) = begin_task(&app, &actor, task, None).await?;
+    let labels = permitted(&mut tx, &actor, &ids).await?;
+    sqlx::query(
+        "WITH gone AS (DELETE FROM label_tasks WHERE task_id=$1 AND NOT label_id=ANY($2))
+        INSERT INTO label_tasks(task_id,label_id,created)
+        SELECT $1,n,now() FROM unnest($2::bigint[]) AS ids(n)
+        WHERE NOT EXISTS(SELECT FROM label_tasks WHERE task_id=$1 AND label_id=n)",
+    )
+    .bind(task)
+    .bind(ids)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(app.envelope("LabelTaskBulk", json!({"labels":labels})))
+}

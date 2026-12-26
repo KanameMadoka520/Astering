@@ -11,6 +11,7 @@ use axum::{
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
 
+mod announcement;
 mod edit;
 mod history;
 mod timeline;
@@ -22,6 +23,12 @@ pub fn routes() -> Router<Application> {
         .route(
             "/projects/{project}",
             get(read).patch(edit::patch).put(edit::replace),
+        )
+        .route(
+            "/projects/{project}/announcement",
+            get(announcement::read)
+                .put(announcement::put)
+                .patch(announcement::patch),
         )
         .route("/projects/history", get(history::read))
         .route("/projects/timeline", get(timeline::read))
@@ -38,6 +45,10 @@ SELECT p.id,p.title,coalesce(p.description,'') description,
  coalesce(p.identifier,'') identifier,coalesce(p.hex_color,'') hex_color,p.owner_id,
  coalesce(p.parent_project_id,0) parent_project_id,p.is_archived,p.is_completed,p.completed_at,
  coalesce(p.position,0) AS position,coalesce(p.background_blur_hash,'') blur,
+ CASE WHEN p.background_file_id>0 THEN COALESCE(
+   (SELECT jsonb_build_object('id',s.id,'unsplash_id',s.unsplash_id,'author',s.author,'author_name',s.author_name)
+    FROM unsplash_photos s WHERE s.file_id=p.background_file_id ORDER BY s.id LIMIT 1),
+   '{"Type":"upload"}'::jsonb) END background,
  p.created,p.updated, u.username,coalesce(u.name,'') owner_name,u.created AS owner_created,u.updated AS owner_updated,
  EXISTS(SELECT 1 FROM favorites WHERE user_id=$1 AND entity_id=p.id AND kind=2) AS favorite
 FROM projects p JOIN users u ON p.owner_id=u.id
@@ -129,7 +140,7 @@ pub async fn projects(
             "owner":{"id":r.try_get::<i64,_>("owner_id")?,"username":r.try_get::<String,_>("username")?,
              "name":r.try_get::<String,_>("owner_name")?,"created":stamp(r.try_get("owner_created")?),"updated":stamp(r.try_get("owner_updated")?)},
             "is_archived":r.try_get::<bool,_>("is_archived")?,"is_completed":r.try_get::<bool,_>("is_completed")?,
-            "completed_at":stamp(r.try_get("completed_at")?), "background_information":null,
+            "completed_at":stamp(r.try_get("completed_at")?), "background_information":r.try_get::<Option<Value>,_>("background")?,
             "background_blur_hash":r.try_get::<String,_>("blur")?,"is_favorite":r.try_get::<bool,_>("favorite")?,
             "position":r.try_get::<f64,_>("position")?,
             "created":stamp(r.try_get("created")?), "updated":stamp(r.try_get("updated")?)

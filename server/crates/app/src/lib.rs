@@ -3,6 +3,7 @@ mod access;
 mod board;
 mod collaboration;
 mod config;
+mod drive;
 mod error;
 mod mutations;
 mod projects;
@@ -33,6 +34,7 @@ struct Shared {
     auth: Identity,
     conversations: Directory,
     usage: collaboration::Usage,
+    drive: drive::Store,
     page_max: u32,
     public_url: String,
     timezone: String,
@@ -57,6 +59,7 @@ impl Actor {
 
 impl Application {
     pub async fn connect(cfg: Config) -> std::result::Result<Self, &'static str> {
+        let drive = drive::Store::new(cfg.files.clone(), &cfg.public_url)?;
         let usage = collaboration::Usage::new(cfg.files.clone());
         let conversations = Directory::new(cfg.files, &cfg.secret, cfg.page_max as usize)
             .map_err(|_| "Cannot initialize conversation directory")?;
@@ -77,6 +80,7 @@ impl Application {
             auth,
             conversations,
             usage,
+            drive,
             page_max: cfg.page_max,
             public_url: cfg.public_url,
             timezone,
@@ -92,6 +96,7 @@ impl Application {
             .route("/info", get(info))
             .merge(projects::routes())
             .merge(collaboration::routes())
+            .merge(self.0.drive.routes())
             .merge(board::routes())
             .merge(tasks::routes())
             .with_state(self.clone())
@@ -138,6 +143,9 @@ async fn info(State(app): State<Application>) -> Json<Value> {
     app.envelope("VikunjaInfos",json!({
         "version":env!("CARGO_PKG_VERSION"),"frontend_url":app.0.public_url,"max_items_per_page":app.0.page_max,
         "totp_enabled":app.0.totp_enabled,
+        "max_file_size":app.0.drive.max_file_size(),
+        "task_attachments_enabled":app.0.drive.attachments,
+        "enabled_background_providers":if app.0.drive.background_upload{vec!["upload"]}else{vec![]},
         "auth":{"local":{"enabled":app.0.local_enabled,"registration_enabled":app.0.registration_enabled}},
         "concurrent_writes":true,"available_migrators":[],"enabled_pro_features":[],"motd":""
     }))

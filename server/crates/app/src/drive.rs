@@ -1,0 +1,513 @@
+//! Personal originals and project attachments have independent lifetimes.
+//! Database locks cover authorization and references, never network streaming.
+mod attachments;
+mod avatar;
+mod background;
+mod blob;
+mod images;
+mod references;
+mod richtext;
+mod upload;
+
+use crate::{
+    Actor, Application, Problem, Result,
+    access::{ProjectId, TaskId},
+    query::{Page, stamp},
+};
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, Path, Query, State},
+    http::{HeaderMap, StatusCode},
+    response::Response,
+    routing::{get, patch, post},
+};
+use chrono::{NaiveDateTime, Utc};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sqlx::PgConnection;
+use std::{path::PathBuf, sync::Arc};
+use tokio::sync::Semaphore;
+
+const MIB: usize = 1024 * 1024;
+const MISSING: Problem = Problem::Request(StatusCode::NOT_FOUND, 0, "drive_missing");
+const CHANGED: Problem = Problem::Request(StatusCode::CONFLICT, 0, "drive_changed");
+const TRASHED: Problem = Problem::Request(StatusCode::CONFLICT, 0, "drive_trashed");
+const IN_USE: Problem = Problem::Request(StatusCode::CONFLICT, 0, "drive_in_use");
+const CONFIRM: Problem = Problem::Request(StatusCode::CONFLICT, 0, "drive_confirm");
+const PURGE_FAILED: Problem =
+    Problem::Request(StatusCode::INTERNAL_SERVER_ERROR, 0, "drive_purge_retry");
+const STORAGE: Problem =
+    Problem::Request(StatusCode::INTERNAL_SERVER_ERROR, 0, "drive_storage_error");
+const LARGE: Problem = Problem::Request(
+    StatusCode::PAYLOAD_TOO_LARGE,
+    4035,
+    "The uploaded file exceeds the maximum configured file size",
+);
+const BUSY: Problem = Problem::Request(
+    StatusCode::SERVICE_UNAVAILABLE,
+    4037,
+    "The image preview service is busy.",
+);
+const NO_PREVIEW: Problem = Problem::Request(
+    StatusCode::UNPROCESSABLE_ENTITY,
+    4038,
+    "This attachment has no preview.",
+);
+
+pub(crate) struct Store {
+    root: PathBuf,
+    limit: usize,
+    pub(crate) attachments: bool,
+    backgrounds: bool,
+    pub(crate) background_upload: bool,
+    avatar_size: u32,
+    image_slots: Arc<Semaphore>,
+    upload_slots: Arc<Semaphore>,
+    previews: images::Cache,
+    roots: richtext::Roots,
+}
+
+fn setting(name: &str) -> Option<String> {
+    std::env::var(format!("ASTERING_{name}"))
+        .or_else(|_| std::env::var(format!("VIKUNJA_{name}")))
+        .ok()
+}
+
+fn upload_limit(value: &str) -> Option<usize> {
+    let s = value.trim().to_ascii_uppercase();
+    let split = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+    let bytes = s[..split]
+        .parse::<usize>()
+        .ok()?
+        .checked_mul(match s[split..].trim() {
+            "" | "B" => 1,
+            "K" | "KB" | "KIB" => 1024,
+            "M" | "MB" | "MIB" => MIB,
+            "G" | "GB" | "GIB" => 1024 * MIB,
+            _ => return None,
+        })?;
+    Some(if bytes < MIB {
+        20 * MIB
+    } else {
+        bytes / MIB * MIB
+    })
+}
+
+impl Store {
+    pub(crate) fn new(root: PathBuf, public: &str) -> std::result::Result<Self, &'static str> {
+        let limit = upload_limit(&setting("FILES_MAXSIZE").unwrap_or_else(|| "20MB".into()))
+            .ok_or("Invalid files.maxsize")?;
+        let attachments = setting("SERVICE_ENABLETASKATTACHMENTS")
+            .unwrap_or_else(|| "true".into())
+            .parse()
+            .map_err(|_| "Invalid service.enabletaskattachments")?;
+        let backgrounds = setting("BACKGROUNDS_ENABLED")
+            .unwrap_or_else(|| "true".into())
+            .parse()
+            .map_err(|_| "Invalid backgrounds.enabled")?;
+        let background_upload = backgrounds
+            && setting("BACKGROUNDS_PROVIDERS_UPLOAD_ENABLED")
+                .unwrap_or_else(|| "true".into())
+                .parse()
+                .map_err(|_| "Invalid backgrounds.providers.upload.enabled")?;
+        let avatar_size = setting("SERVICE_MAXAVATARSIZE")
+            .unwrap_or_else(|| "1024".into())
+            .parse::<u32>()
+            .ok()
+            .filter(|x| *x > 0)
+            .ok_or("Invalid service.maxavatarsize")?
+            .min(1024);
+        let roots = richtext::Roots::new(public, setting("SERVICE_APIURL").as_deref())?;
+        Ok(Self {
+            root,
+            limit,
+            attachments,
+            backgrounds,
+            background_upload,
+            avatar_size,
+            roots,
+            image_slots: Arc::new(Semaphore::new(2)),
+            upload_slots: Arc::new(Semaphore::new(8)),
+            previews: images::Cache::default(),
+        })
+    }
+    pub(crate) fn max_file_size(&self) -> String {
+        format!("{}MB", self.limit / MIB)
+    }
+    pub(crate) fn routes(&self) -> Router<Application> {
+        let single = DefaultBodyLimit::max(self.limit.saturating_add(MIB));
+        let batch = DefaultBodyLimit::max(self.limit.saturating_mul(16).saturating_add(MIB));
+        let mut routes = Router::new()
+            .route(
+                "/drive/files",
+                get(list).post(upload::personal).layer(single),
+            )
+            .route("/drive/files/{file}", patch(change))
+            .route("/drive/files/{file}/usages", get(references::usages))
+            .route("/avatar/{username}", get(avatar::get_avatar))
+            .route(
+                "/user/settings/avatar",
+                axum::routing::put(avatar::upload).layer(single),
+            )
+            .route("/drive/files/{file}/download", get(download))
+            .route("/drive/files/{file}/preview", get(preview));
+        if self.backgrounds {
+            routes = routes.route(
+                "/projects/{project}/background",
+                get(background::download).delete(background::remove),
+            );
+        }
+        if self.background_upload {
+            routes = routes
+                .route("/drive/files/{file}/cover", post(cover))
+                .route(
+                    "/projects/{project}/backgrounds/upload",
+                    axum::routing::put(background::upload).layer(single),
+                );
+        }
+        if self.attachments {
+            routes = routes
+                .route("/drive/files/{file}/attach", post(attachments::attach))
+                .route(
+                    "/tasks/{task}/attachments",
+                    get(attachments::list).post(upload::task).layer(batch),
+                )
+                .route(
+                    "/tasks/{task}/attachments/{attachment}",
+                    get(attachments::download).delete(attachments::remove),
+                )
+                .route(
+                    "/tasks/{task}/attachments/{attachment}/preview",
+                    get(attachments::preview),
+                );
+        }
+        routes
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct File {
+    id: i64,
+    name: String,
+    mime: String,
+    size: i64,
+    created: Option<NaiveDateTime>,
+}
+impl File {
+    fn json(&self) -> Value {
+        json!({"id":self.id,"name":self.name,"mime":self.mime,"size":self.size,"created":stamp(self.created)})
+    }
+    fn check(&self, app: &Application) -> Result<()> {
+        if self.size < 0 || self.size as usize > app.0.drive.limit {
+            return Err(LARGE);
+        }
+        Ok(())
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct Personal {
+    #[sqlx(flatten)]
+    file: File,
+    category: String,
+    pinned: bool,
+    trashed_at: Option<NaiveDateTime>,
+    purging: bool,
+    revision: i64,
+}
+
+impl Personal {
+    fn json(&self) -> Value {
+        json!({"file_id":self.file.id,"category":self.category,"pinned":self.pinned,"trashed_at":stamp(self.trashed_at),
+            "purging":self.purging,"revision":self.revision,"file":self.file.json()})
+    }
+    fn available(&self) -> Result<()> {
+        if self.trashed_at.is_some() || self.purging {
+            return Err(TRASHED);
+        }
+        Ok(())
+    }
+}
+
+const FILES: &str = "SELECT f.id,f.name,COALESCE(f.mime,'') mime,f.size,f.created,
+    COALESCE(d.category,'') category,d.pinned,d.revision,d.purging,
+    CASE WHEN d.trashed_at>TIMESTAMP '1971-01-01' THEN d.trashed_at END AS trashed_at
+    FROM drive_files d JOIN files f ON f.id=d.file_id WHERE d.owner_id=$1";
+
+async fn owned(db: &mut PgConnection, uid: i64, id: i64, lock: bool) -> Result<Personal> {
+    let clause = if lock { " FOR UPDATE OF d,f" } else { "" };
+    sqlx::query_as(&format!("{FILES} AND d.file_id=$2{clause}"))
+        .bind(uid)
+        .bind(id)
+        .fetch_optional(db)
+        .await?
+        .ok_or(MISSING)
+}
+
+async fn lookup(app: &Application, actor: &Actor, id: i64) -> Result<Personal> {
+    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    let item = owned(&mut tx, actor.id(), id, false).await?;
+    tx.commit().await?;
+    Ok(item)
+}
+
+async fn bump(db: &mut PgConnection, uid: i64, id: i64, revision: i64) -> Result<Personal> {
+    if revision < 1 {
+        return Err(Problem::invalid());
+    }
+    let mut item = owned(db, uid, id, true).await?;
+    if item.revision != revision {
+        return Err(CHANGED);
+    }
+    item.revision=sqlx::query_scalar("UPDATE drive_files SET revision=revision+1 WHERE file_id=$1 AND owner_id=$2 RETURNING revision")
+        .bind(id).bind(uid).fetch_one(db).await?;
+    Ok(item)
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Filters {
+    file_id: Option<i64>,
+    page: Option<i64>,
+    search: String,
+    category: String,
+    trash: bool,
+    pinned: bool,
+    images: bool,
+}
+
+async fn list(
+    State(app): State<Application>,
+    actor: Actor,
+    Query(filter): Query<Filters>,
+) -> Result<Json<Value>> {
+    if filter.search.chars().count() > 255
+        || filter.category.chars().count() > 120
+        || filter.file_id.is_some_and(|id| id < 1)
+        || filter.page.is_some_and(|p| p < 1)
+    {
+        return Err(Problem::invalid());
+    }
+    let offset = (filter.page.unwrap_or(1) - 1)
+        .checked_mul(60)
+        .ok_or_else(Problem::invalid)?;
+    let mut tx = app.0.pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    let keys=sqlx::query_as::<_,(Vec<i64>,i64)>(
+        "WITH candidates AS (
+           SELECT d.file_id,d.pinned FROM drive_files d JOIN files f ON f.id=d.file_id WHERE d.owner_id=$1
+           AND ($2::bigint IS NULL OR d.file_id=$2) AND COALESCE(d.trashed_at>TIMESTAMP '1971-01-01',false)=$3
+           AND ($4='' OR position(lower($4) IN lower(f.name))>0)
+           AND ($5='' OR d.category=$5) AND (NOT $6 OR d.pinned) AND (NOT $7 OR f.mime LIKE 'image/%'))
+         SELECT ARRAY(SELECT file_id FROM candidates ORDER BY pinned DESC,file_id DESC LIMIT 60 OFFSET $8),count(*) FROM candidates")
+        .bind(actor.id()).bind(filter.file_id).bind(filter.trash).bind(filter.search).bind(filter.category)
+        .bind(filter.pinned).bind(filter.images).bind(offset).fetch_one(&mut *tx).await?;
+    let items = sqlx::query_as::<_, Personal>(&format!(
+        "{FILES} AND f.id=ANY($2) ORDER BY d.pinned DESC,d.file_id DESC"
+    ))
+    .bind(actor.id())
+    .bind(keys.0)
+    .fetch_all(&mut *tx)
+    .await?;
+    let (categories,bytes):(Vec<String>,i64)=sqlx::query_as(
+        "SELECT COALESCE(array_agg(DISTINCT category ORDER BY category) FILTER (WHERE category<>''),'{}'),
+         COALESCE(SUM(size),0)::bigint FROM drive_files d JOIN files f ON f.id=d.file_id WHERE d.owner_id=$1")
+        .bind(actor.id()).fetch_one(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(app.envelope(
+        "DriveListBodyBody",
+        json!({"files":items.iter().map(Personal::json).collect::<Vec<_>>(),
+        "total":keys.1,"bytes":bytes,"categories":categories}),
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Action {
+    Edit,
+    Trash,
+    Restore,
+    Purge,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Change {
+    revision: i64,
+    action: Action,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    category: String,
+    #[serde(default)]
+    pinned: bool,
+    #[serde(default)]
+    confirm: bool,
+    #[serde(default)]
+    confirm_name: String,
+}
+
+async fn change(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(id): Path<i64>,
+    Json(form): Json<Change>,
+) -> Result<Json<Value>> {
+    if matches!(form.action, Action::Purge) {
+        let item = lookup(&app, &actor, id).await?;
+        if item.revision != form.revision {
+            return Err(CHANGED);
+        }
+        if !form.confirm || item.trashed_at.is_none() || item.file.name != form.confirm_name {
+            return Err(CONFIRM);
+        }
+        // This touches encrypted conversations. Never wait for it with a DB lock.
+        if !item.purging && !references::chats(&app, &actor, id).await?.is_empty() {
+            return Err(IN_USE);
+        }
+    }
+    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    let mut item = bump(&mut tx, actor.id(), id, form.revision).await?;
+    if item.purging && !matches!(form.action, Action::Purge) {
+        return Err(TRASHED);
+    }
+    match form.action {
+        Action::Edit => {
+            item.available()?;
+            let name = form.name.trim();
+            if !blob::valid_name(name)
+                || form.category.chars().count() > 120
+                || form.category.contains('\0')
+            {
+                return Err(CONFIRM);
+            }
+            item.category = form.category.trim().into();
+            item.pinned = form.pinned;
+            item.file.name = name.into();
+            sqlx::query("UPDATE files SET name=$2 WHERE id=$1")
+                .bind(id)
+                .bind(name)
+                .execute(&mut *tx)
+                .await?;
+        }
+        Action::Trash => {
+            if !form.confirm && references::used(&mut tx, id).await? {
+                return Err(CONFIRM);
+            }
+            item.trashed_at = Some(Utc::now().naive_utc())
+        }
+        Action::Restore => item.trashed_at = None,
+        Action::Purge => {
+            if item.trashed_at.is_none() || !form.confirm || form.confirm_name != item.file.name {
+                return Err(CONFIRM);
+            }
+            if references::used(&mut tx, id).await? {
+                return Err(IN_USE);
+            }
+            item.purging = true;
+        }
+    }
+    sqlx::query(
+        "UPDATE drive_files SET category=$2,pinned=$3,trashed_at=$4,purging=$5 WHERE file_id=$1",
+    )
+    .bind(id)
+    .bind(&item.category)
+    .bind(item.pinned)
+    .bind(item.trashed_at)
+    .bind(item.purging)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    if item.purging {
+        finish(&app, actor.id(), id)
+            .await
+            .map_err(|_| PURGE_FAILED)?
+    }
+    Ok(app.envelope("DriveFile", item.json()))
+}
+
+// The committed tombstone prevents any new references. On failure it persists
+// and only a confirmed retry may finish it, even when the file is already gone.
+async fn finish(app: &Application, uid: i64, id: i64) -> Result<()> {
+    let mut tx = app.0.pool.begin().await?;
+    let tomb = sqlx::query_scalar::<_, bool>(
+        "SELECT purging FROM drive_files WHERE file_id=$1 AND owner_id=$2 FOR UPDATE",
+    )
+    .bind(id)
+    .bind(uid)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if tomb.is_none() {
+        return Ok(());
+    }
+    if tomb != Some(true) || references::used(&mut tx, id).await? {
+        return Err(IN_USE);
+    }
+    blob::purge(&app.0.drive, id).await?;
+    sqlx::query("DELETE FROM drive_files WHERE file_id=$1 AND purging")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM files WHERE id=$1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn download(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let item = lookup(&app, &actor, id).await?;
+    if item.purging {
+        return Err(TRASHED);
+    }
+    blob::download(&app.0.drive, item.file, headers).await
+}
+
+async fn preview(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let item = lookup(&app, &actor, id).await?;
+    if item.purging {
+        return Err(TRASHED);
+    }
+    images::preview(&app.0.drive, item.file, 100, headers).await
+}
+
+#[derive(Deserialize)]
+struct Cover {
+    revision: i64,
+    project_id: ProjectId,
+}
+
+async fn cover(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(id): Path<i64>,
+    Json(body): Json<Cover>,
+) -> Result<Json<Value>> {
+    let p = body.project_id;
+    let item = lookup(&app, &actor, id).await?;
+    if item.revision != body.revision {
+        return Err(CHANGED);
+    }
+    item.available()?;
+    item.file.check(&app)?;
+    images::validate(&app.0.drive, &item.file).await?;
+    let mut tx = app.write(&actor, p).await?;
+    let item = bump(&mut tx, actor.id(), id, body.revision).await?;
+    item.available()?;
+    background::set(&mut tx, p, id, "").await?;
+    tx.commit().await?;
+    crate::projects::projects(&app, &actor, Some(p), Page::parse(None, 1)?).await
+}

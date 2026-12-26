@@ -1,0 +1,60 @@
+# 网盘和任务附件
+
+仅在隔离环境使用。当前目标是本机文件系统和 PostgreSQL .81 表结构，常规网页账户用登录 SID 访问。未验证生产迁移。
+
+## 客户端对接
+
+SDK 路径都相对 `/api/v2`。以 `file_id` 标记网盘原件，以任务和附件两个 ID 标记任务里的使用关系。后两者只能在对应任务的权限范围内读取。普通成员、团队管理员和系统管理员均不能用自己的令牌打开他人网盘。
+
+| 操作 | 请求与响应 |
+| --- | --- |
+| 浏览和筛选 | `GET /drive/files` 接受 `file_id`、`page`、`search`、`category`、`trash`、`pinned` 和 `images`。布尔参数用 true 或 false。每页 60 条，置顶在前，再按文件 ID 倒序。total 是筛选结果总数，categories 和 bytes 始终覆盖原件及回收站。 |
+| 上传 | `POST /drive/files` 以 FormData 单字段 `file` 提交，返回包含 revision 的 DriveFile。浏览器自动生成 multipart boundary。上传进度宜用 XMLHttpRequest.upload，上传结束到确认之间显示正在保存。 |
+| 预览和下载 | `GET /drive/files/{file}/preview` 和 `/download` 使用当前账户的凭据。登录账户切换或预览卸载时应中断请求并释放对象 URL。422 及 4038 表示没有可用缩略图，503 及 4037 表示繁忙。预览失败可以显示文件类型和下载入口，不能直接把未知 MIME 的文件嵌进页面。 |
+| 修改分类和置顶 | `PATCH /drive/files/{file}` 传 `action: "edit"` 和完整的 name、category、pinned、revision。服务端按原件检查 revision，成功后使用返回的新值。 |
+| 引用 | `GET /drive/files/{file}/usages` 返回数组。restricted 为 true 时，展示“仍有你无权查看的引用”，无跳转。移除聊天、正文插图或附件并不会删除网盘原件。 |
+| 回收站 | PATCH 传 action 为 trash 或 restore，以及当前 revision。移入回收站前要给用户展示引用。有引用时须二次确认，发 confirm=true。已有任务附件保持可读，此时不能新增附加或选作背景。 |
+| 永久删除 | 回收站内 PATCH 传 action 为 purge、revision、confirm=true 和完全匹配的 confirm_name。purging=true 仅允许再次确认删除。批量操作须按文件使用独立 revision 和名称，限制并发、分别列出失败项。 |
+| 复用 | `POST /drive/files/{file}/attach` 传 task_id 和 revision；`POST /drive/files/{file}/cover` 传 project_id 和 revision。两者分别返回任务附件和项目。成功时原件 revision 也会变化，再次使用前按 file_id 刷新。重复附加到同一任务只保留一个关系。 |
+| 任务附件 | `GET /tasks/{task}/attachments` 分页返回 items。POST 使用重复字段 `files`，一次至多 256 个字段，总请求限制为单个上限的 16 倍另加 1 MiB。即使收到 201 也要读取 success 和 errors，单件超限为 4012。 |
+| 使用任务附件 | `GET /tasks/{task}/attachments/{attachment}` 直接取文件，附加 `/preview?size=sm` 取预览，可选 sm、md、lg 或 xl。DELETE 原路径返回 204，同步清除该任务的封面及正文、评论本地图片。 |
+
+并发冲突返回 409，查看 problem+json 的 detail。drive_changed 应重新拉取关联文件。drive_confirm 需要明确确认。drive_in_use 应查看使用位置。drive_trashed 禁止复用。drive_chat_unreadable 表示暂时无法可靠核对聊天引用，应稍后重试或请求管理员检查存储。500 drive_purge_retry 表示清理未完成，需要重新读取回收站和最新 revision，然后单独确认重试。避免后台自动重放改写请求。
+
+## 封面与头像
+
+- `GET /info` 返回 max_file_size、task_attachments_enabled 和 enabled_background_providers。上传上限来自 ASTERING_FILES_MAXSIZE。ASTERING_SERVICE_ENABLETASKATTACHMENTS、ASTERING_BACKGROUNDS_ENABLED 和 ASTERING_BACKGROUNDS_PROVIDERS_UPLOAD_ENABLED 默认为 true。
+- `PUT /projects/{project}/backgrounds/upload` 用 multipart 的 background 字段。GET 或 DELETE `/projects/{project}/background` 查看或解除背景，删除关系后网盘原件仍保留。项目接口中 background_information 为空代表未设置。上传背景显示 Type 为 upload，旧 Unsplash 图片保留作者字段。新上传同步计算 4×3 BlurHash。
+- `PUT /user/settings/avatar` 用 multipart 的 avatar 字段。上传成功后头像来源切换为 upload。登录用户通过 `GET /avatar/{username}?size=64` 读取独立生成的头像，不能直接获取其他用户的原图和网盘文件名。尺寸按 16、32、48、64、128、256、512 和 1024 向上取整，受 ASTERING_SERVICE_MAXAVATARSIZE 限制。未上传或未知账户使用占位图。
+- 两条 PUT 可附 X-Vikunja-Image-Mode，original 和 webp 都验证解码并保留实际原件，后者需由客户端先转换。无此请求头时背景按最长边 3840 的 JPEG 保存，头像居中裁成最长边 1024 的 PNG。支持 PNG、JPEG、GIF、WebP、BMP 和 TIFF。拒绝将上传的 SVG 直接用作头像或背景。
+- 服务端会读取现有 LDAP 和 OpenID 存储的头像。本地生成首字、普通和机器人纹理，纹理图案与旧版存在视觉差异。未接入 Gravatar 出网请求、LDAP/OpenID 新头像同步和 Unsplash 检索或远程设图，Gravatar 用户暂时显示占位图。
+
+## 一致性和资源管理
+
+- 文件名仅作元数据，物理文件用数据库正整数序列号。私有目录内用排他创建、无跟随链接和 0600 权限，读时核对类型、单硬链接和长度。先完成写入与同步，再提交元数据。上传中途失败会释放临时原件。提交结果不确定或进程崩溃可能留下孤儿文件，迁移时须通过离线清点比对，不能按文件名自动清除。
+- 下载先检查权限、资源所属关系和源文件，再处理 ETag。图片为 private, no-cache，Vary 包含 Authorization 和 Cookie。其他文件强制下载且 no-store。预览解码与网络上传分别限制为 2 和 8 个并发，预览缓存最多 24 MiB、256 条。所有锁在流式返回前释放。
+- 删除先在事务外核对本账户的加密会话，无法读取时拒绝。再锁原件和网盘记录，在同一事务内重新检查 revision 与引用，包含聊天固定引用、头像、导出、任务、项目封面、历史版本、星图正文和背景。提交 purging 后才允许移除文件，失败保留可重试标记。后续所有新增引用的代码也必须锁定 drive_files 并拒绝 purging。
+- 目前 `search` 中百分号和下划线按字面匹配。使用本地磁盘，未接入对象存储。独立 API Token、公开分享、v1、附件事件与通知、项目版本恢复并发、多实例和大文件高压尚待联测。图像上限为 5000 万像素、单边 65536、解码后 192 MiB 和原件 50 MiB。极端长图和高位深图可能比旧端更早拒绝。旧版无网盘归属的附件在删除最后引用后若磁盘清理失败会写告警，须纳入迁移前孤儿核对。
+
+## 复跑与合成数据
+
+在专用实验室已创建名为 identity 的空 .81 数据库后，从仓库根执行下列本机命令。脚本只允许使用实验室内网，创建随机账户、项目和文件，退出时清理临时服务和文件，不携带用户数据。
+
+```sh
+export CARGO_BUILD_JOBS=2
+(cd server && nice -n 10 cargo build --locked -p astering)
+(cd server && nice -n 10 cargo test --locked -p astering --lib drive)
+(cd server && nice -n 10 cargo clippy --locked -p astering --no-deps --all-targets -- -D warnings)
+tools/rewrite/lab run python3 -Bu server/crates/app/src/drive/interop.py
+```
+
+可在已有隔离测试的 Python 会话复用合成图片。base 以 /api 结尾，token 仅来自该实验室的临时账户。
+
+```python
+import runpy
+module = runpy.run_path("server/crates/app/src/drive/interop.py")
+call = module["client"](base, token)
+item = call("/drive/files", files={"file": ("sample.png", module["png"]())}).json()
+```
+
+通过 4 项单元测试和 9 组跨端及文件集成测试，含 6 种图片编码、头像来源与缩放、原图和转码切换、项目背景撤权及封面复用。覆盖 .81 读取新文件列表和任务附件、相同版本并发、上传超限清理、伪装 MIME、两级授权、撤权后条件请求、手工历史与聊天引用、清理富文本、损坏会话、符号链接，以及删除失败的回收站恢复流程。旧服务使用独立文件目录，仅核对其数据库视图，未用作共享文件卷压力测试。

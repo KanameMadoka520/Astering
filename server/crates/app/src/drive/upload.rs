@@ -1,0 +1,192 @@
+//! Stream the form once. Only complete, durable originals enter the transaction.
+//! No DB connection or project lock is held while a client sends multipart data.
+use super::*;
+use crate::mutations::begin_task;
+use axum::extract::{
+    Multipart,
+    multipart::{Field, MultipartError},
+};
+
+fn multipart(e: MultipartError) -> Problem {
+    if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
+        LARGE
+    } else {
+        Problem::invalid()
+    }
+}
+
+pub(super) struct Staged {
+    pub(super) file: File,
+    pub(super) pending: blob::Pending,
+}
+
+impl Staged {
+    pub(super) async fn save(&self, db: &mut PgConnection, uid: i64) -> Result<()> {
+        sqlx::query("WITH original AS (
+            INSERT INTO files(id,name,mime,size,created,created_by_id) VALUES($1,$2,$3,$4,$5,$6) RETURNING id)
+            INSERT INTO drive_files(file_id,owner_id,category,pinned,revision,purging)
+            SELECT id,$6,'',false,1,false FROM original")
+            .bind(self.file.id).bind(&self.file.name).bind(&self.file.mime).bind(self.file.size)
+            .bind(self.file.created).bind(uid).execute(db).await?;
+        Ok(())
+    }
+}
+
+async fn stage(app: &Application, mut field: Field<'_>) -> Result<Staged> {
+    let name = field.file_name().unwrap_or("").trim().to_string();
+    if !blob::valid_name(&name) {
+        return Err(Problem::invalid());
+    }
+    let id = sqlx::query_scalar("SELECT nextval(pg_get_serial_sequence('files','id'))")
+        .fetch_one(&app.0.pool)
+        .await?;
+    let mut pending = blob::Pending::create(&app.0.drive, id).await?;
+    let mut size = 0usize;
+    let mut header = Vec::with_capacity(8192);
+    while let Some(chunk) = field.chunk().await.map_err(multipart)? {
+        size = size.checked_add(chunk.len()).ok_or(LARGE)?;
+        if size > app.0.drive.limit {
+            continue;
+        }
+        if header.len() < 8192 {
+            header.extend_from_slice(&chunk[..(8192 - header.len()).min(chunk.len())])
+        }
+        pending.write(&chunk).await?;
+    }
+    if size > app.0.drive.limit {
+        return Err(LARGE);
+    }
+    pending.sync().await?;
+    let file = File {
+        id,
+        name,
+        mime: blob::mime(&header).into(),
+        size: size as i64,
+        created: Some(Utc::now().naive_utc()),
+    };
+    Ok(Staged { file, pending })
+}
+
+async fn single(app: &Application, mut form: Multipart, name: &str) -> Result<Staged> {
+    let field = form
+        .next_field()
+        .await
+        .map_err(multipart)?
+        .ok_or_else(Problem::invalid)?;
+    if field.name() != Some(name) {
+        return Err(Problem::invalid());
+    }
+    let item = stage(app, field).await?;
+    if form.next_field().await.map_err(multipart)?.is_some() {
+        return Err(Problem::invalid());
+    }
+    Ok(item)
+}
+
+pub(super) async fn personal(
+    State(app): State<Application>,
+    actor: Actor,
+    form: Multipart,
+) -> Result<Json<Value>> {
+    let _slot = app.0.drive.upload_slots.try_acquire().map_err(|_| BUSY)?;
+    let mut item = single(&app, form, "file").await?;
+    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    item.save(&mut tx, actor.id()).await?;
+    let result = owned(&mut tx, actor.id(), item.file.id, false).await?;
+    // Commit can fail with an uncertain outcome. Preserve the bytes then.
+    item.pending.commit();
+    tx.commit().await?;
+    Ok(app.envelope("DriveFile", result.json()))
+}
+
+pub(super) async fn task(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(id): Path<TaskId>,
+    mut form: Multipart,
+) -> Result<(StatusCode, Json<Value>)> {
+    let _slot = app.0.drive.upload_slots.try_acquire().map_err(|_| BUSY)?;
+    let (tx, _) = begin_task(&app, &actor, id, None).await?;
+    tx.commit().await?;
+    let mut staged = Vec::new();
+    let mut errors = Vec::new();
+    while let Some(field) = form.next_field().await.map_err(multipart)? {
+        if field.name() != Some("files") || staged.len() + errors.len() >= 256 {
+            return Err(Problem::invalid());
+        }
+        match stage(&app,field).await{
+            Ok(item)=>staged.push(item),
+            Err(Problem::Request(StatusCode::PAYLOAD_TOO_LARGE,..))=>errors.push(
+                json!({"code":4012,"message":"The task attachment exceeds the configured file size."})),
+            Err(Problem::Request(StatusCode::UNPROCESSABLE_ENTITY,..))=>
+                errors.push(json!({"message":"Invalid upload."})),
+            Err(failure)=>return Err(failure)
+        }
+    }
+    if staged.is_empty() && errors.is_empty() {
+        return Err(Problem::invalid());
+    }
+    let (mut tx, _) = begin_task(&app, &actor, id, None).await?;
+    let mut results = Vec::new();
+    for item in &staged {
+        item.save(&mut tx, actor.id()).await?;
+        results.push(attachments::insert(&mut tx, actor.id(), id, item.file.id).await?);
+    }
+    for item in &mut staged {
+        item.pending.commit()
+    }
+    tx.commit().await?;
+    let errors = (!errors.is_empty()).then_some(errors);
+    Ok((
+        StatusCode::CREATED,
+        app.envelope(
+            "AttachmentUploadResult",
+            json!({"success":results,"errors":errors}),
+        ),
+    ))
+}
+
+pub(super) async fn picture(
+    app: &Application,
+    form: Multipart,
+    headers: &HeaderMap,
+    usage: images::Use,
+) -> Result<(Staged, String)> {
+    let _slot = app.0.drive.upload_slots.try_acquire().map_err(|_| BUSY)?;
+    let preserve = match headers.get("x-vikunja-image-mode").map(|v| v.as_bytes()) {
+        None | Some(b"") => false,
+        Some(b"webp" | b"original") => true,
+        _ => return Err(Problem::invalid()),
+    };
+    let mut item = single(
+        app,
+        form,
+        match usage {
+            images::Use::Avatar => "avatar",
+            images::Use::Background => "background",
+        },
+    )
+    .await?;
+    let (replacement, hash) = images::prepare(&app.0.drive, &item.file, preserve, usage).await?;
+    if let Some(data) = replacement {
+        if data.len() > app.0.drive.limit {
+            return Err(LARGE);
+        }
+        item.pending.replace(&data).await?;
+        item.file.size = data.len() as i64;
+        item.file.mime = blob::mime(&data).into();
+    }
+    if matches!(usage, images::Use::Avatar) {
+        let ext = match item.file.mime.as_str() {
+            "image/jpeg" => "jpg",
+            "image/png" => "png",
+            "image/webp" => "webp",
+            "image/bmp" => "bmp",
+            "image/tiff" => "tiff",
+            "image/gif" => "gif",
+            _ => return Err(Problem::invalid()),
+        };
+        item.file.name = format!("avatar.{ext}");
+    }
+    Ok((item, hash))
+}

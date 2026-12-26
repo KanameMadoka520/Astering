@@ -1,0 +1,128 @@
+use super::*;
+use lol_html::{Settings, element, rewrite_str};
+use url::Url;
+
+pub(super) struct Roots(Vec<Url>);
+
+impl Roots {
+    pub(super) fn new(public: &str, api: Option<&str>) -> std::result::Result<Self, &'static str> {
+        let mut roots = Vec::new();
+        for (i, s) in [Some(public), api.filter(|v| !v.is_empty())]
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            let mut url = Url::parse(s).map_err(|_| "Invalid public address")?;
+            if !matches!(url.scheme(), "http" | "https")
+                || !url.has_host()
+                || url.password().is_some()
+                || !url.username().is_empty()
+                || url.query().is_some()
+                || url.fragment().is_some()
+            {
+                return Err("Invalid public address");
+            }
+            if i > 0 {
+                let path = url.path().trim_end_matches('/').to_owned();
+                if let Some(prefix) = path
+                    .strip_suffix("/api/v2")
+                    .or_else(|| path.strip_suffix("/api/v1"))
+                {
+                    url.set_path(prefix)
+                }
+            }
+            roots.push(url);
+        }
+        Ok(Self(roots))
+    }
+
+    fn matches(&self, source: &str, task: i64, attachment: i64) -> bool {
+        if source.contains('\\') || source.is_empty() || source.chars().any(|c| c.is_control()) {
+            return false;
+        }
+        let relative = source.starts_with('/') && !source.starts_with("//");
+        if !relative && !source.starts_with("//") && Url::parse(source).is_err() {
+            return false;
+        }
+        let Ok(url) = self.0[0].join(source) else {
+            return false;
+        };
+        if !url.username().is_empty() || url.password().is_some() {
+            return false;
+        }
+        let path = url.path();
+        let same = |path: &str| {
+            let path = path.trim_end_matches('/');
+            let path = path.strip_suffix("/preview").unwrap_or(path);
+            let path = path
+                .strip_prefix("/api/v1/")
+                .or_else(|| path.strip_prefix("/api/v2/"))
+                .unwrap_or_else(|| path.strip_prefix('/').unwrap_or(path));
+            let parts = path.split('/').collect::<Vec<_>>();
+            matches!(&parts[..],["tasks",t,"attachments",a] if t.parse()==Ok(task) && a.parse()==Ok(attachment))
+        };
+        (relative && same(path))
+            || self.0.iter().any(|root| {
+                (relative || root.origin() == url.origin())
+                    && path
+                        .strip_prefix(root.path().trim_end_matches('/'))
+                        .is_some_and(|p| p.starts_with('/') && same(p))
+            })
+    }
+
+    pub(super) fn detach(&self, source: &str, task: i64, attachment: i64) -> Result<String> {
+        if !source.contains('<') {
+            return Ok(source.into());
+        }
+        // Keep every other source byte, including external images and examples.
+        rewrite_str(
+            source,
+            Settings {
+                element_content_handlers: vec![element!("img", |el| {
+                    let src = el
+                        .get_attribute("data-src")
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| el.get_attribute("src"));
+                    if src
+                        .as_deref()
+                        .is_some_and(|s| self.matches(s, task, attachment))
+                    {
+                        el.remove()
+                    }
+                    Ok(())
+                })],
+                ..Settings::default()
+            },
+        )
+        .map_err(|_| Problem::invalid())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_remove_exact_local_image() {
+        let roots = Roots::new(
+            "https://example.test/a/",
+            Some("https://api.example.test/b/api/v2"),
+        )
+        .unwrap();
+        let source = r#"<p>note<img src='/tasks/7/attachments/3'><img data-src="https://api.example.test/b/api/v2/tasks/7/attachments/3/preview?size=lg"><a href='/tasks/7/attachments/3'>ref</a></p>"#;
+        assert_eq!(
+            roots.detach(source, 7, 3).unwrap(),
+            "<p>note<a href='/tasks/7/attachments/3'>ref</a></p>"
+        );
+        for keep in [
+            "https://unrelated.example/tasks/7/attachments/3",
+            "//api.example.test/a/tasks/7/attachments/3",
+            "https://example.test/b/tasks/7/attachments/3",
+            "https://example.test:23/a/tasks/7/attachments/3",
+            "/tasks/7/attachments/33",
+            "/tasks/70/attachments/3",
+            "data:image/png;base64,abc",
+        ] {
+            assert!(!roots.matches(keep, 7, 3))
+        }
+    }
+}

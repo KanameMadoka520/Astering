@@ -393,3 +393,22 @@ pub async fn patch(
     tx.commit().await?;
     Ok(app.envelope("Task", item))
 }
+
+/// Top-level scalar JSON Patch for resources with no editable nested fields.
+/// Read-only fields and unknown operations are rejected before applying edits.
+pub(crate) fn scalar_patch(mut fields: Value, ops: Vec<Op>) -> Result<Value> {
+    if ops.is_empty() || ops.len() > 64 {
+        return Err(Problem::invalid());
+    }
+    for op in ops {
+        let name = op.path.strip_prefix('/').ok_or_else(Problem::invalid)?;
+        let slot = fields.get_mut(name).ok_or_else(Problem::invalid)?;
+        match op.op.as_str() {
+            "test" if *slot != op.value => return Err(Problem::conflict()),
+            "test" => {}
+            "add" | "replace" if !op.value.is_array() && !op.value.is_object() => *slot = op.value,
+            _ => return Err(Problem::invalid()),
+        }
+    }
+    Ok(fields)
+}

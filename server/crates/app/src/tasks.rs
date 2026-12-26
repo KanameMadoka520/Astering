@@ -14,12 +14,14 @@ use sqlx::{PgConnection, Row};
 use std::collections::BTreeMap;
 
 mod filter;
+mod labels;
 mod relations;
 use axum::response::{IntoResponse, Redirect, Response};
 
 pub fn routes() -> Router<Application> {
     Router::new()
         .merge(relations::routes())
+        .merge(labels::routes())
         .route("/tasks", get(all))
         .route("/projects/{project}/tasks/by-index/{index}", get(by_index))
         .route(

@@ -69,6 +69,41 @@ pub fn stamp(t: Option<chrono::NaiveDateTime>) -> String {
     .unwrap_or_else(|| "0001-01-01T00:00:00Z".into())
 }
 
+/// Evaluate only after authentication, resource permissions and the complete
+/// authorized projection. A shared resource can change without updated_at
+/// changing, for example after a grant, attachment or related task changes.
+pub(crate) fn conditional(
+    headers: &axum::http::HeaderMap,
+    Json(data): Json<Value>,
+) -> Result<axum::response::Response> {
+    use axum::{
+        http::{StatusCode, header},
+        response::IntoResponse,
+    };
+    use sha2::{Digest, Sha256};
+    let bytes = serde_json::to_vec(&data).map_err(|_| Problem::invalid())?;
+    let tag = format!("\"{:x}\"", Sha256::digest(&bytes));
+    let matches = |key, weak: bool| {
+        headers
+            .get_all(key)
+            .iter()
+            .filter_map(|h| h.to_str().ok())
+            .flat_map(|h| h.split(','))
+            .map(str::trim)
+            .any(|s| s == "*" || s == tag || weak && s.strip_prefix("W/") == Some(&tag))
+    };
+    let mut res = if headers.contains_key(header::IF_MATCH) && !matches(header::IF_MATCH, false) {
+        StatusCode::PRECONDITION_FAILED.into_response()
+    } else if matches(header::IF_NONE_MATCH, true) {
+        StatusCode::NOT_MODIFIED.into_response()
+    } else {
+        ([(header::CONTENT_TYPE, "application/json")], bytes).into_response()
+    };
+    res.headers_mut()
+        .insert(header::ETAG, tag.parse().map_err(|_| Problem::invalid())?);
+    Ok(res)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
