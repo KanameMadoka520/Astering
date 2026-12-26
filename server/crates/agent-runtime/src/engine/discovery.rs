@@ -77,6 +77,20 @@ struct Search {
     limit: Option<usize>,
 }
 
+// Keep word-prefix queries (assign → assignees) but do not match inside
+// an opposite verb (move → remove, assign → unassign). A Han query can
+// occur anywhere. Parameter names are not a searchable document.
+fn contains_term(text: &str, term: &str) -> bool {
+    if term.is_empty() {
+        return false;
+    }
+    if !term.as_bytes()[0].is_ascii_lowercase() {
+        return text.contains(term);
+    }
+    text.match_indices(term)
+        .any(|(i, _)| i == 0 || !text.as_bytes()[i - 1].is_ascii_lowercase())
+}
+
 impl State {
     pub fn discover(
         &mut self,
@@ -107,15 +121,18 @@ impl State {
             .chain(own.iter().filter(|_| self.interactive))
             .filter_map(|d| {
                 let text = d.description.to_lowercase();
+                let (topic, prose) = text.split_once('·').unwrap_or(("", &text));
                 let score: usize = terms
                     .iter()
                     .map(|term| {
                         if d.name == *term {
                             1000
-                        } else if d.name.contains(*term) {
+                        } else if contains_term(&d.name, term) {
                             20
+                        } else if contains_term(topic, term) {
+                            5
                         } else {
-                            usize::from(text.contains(*term))
+                            usize::from(contains_term(prose, term))
                         }
                     })
                     .sum();
@@ -186,6 +203,25 @@ mod tests {
     }
     fn load(name: &str) -> Call {
         call("find_tools", json!({"query":name}))
+    }
+    #[test]
+    fn search_prefixes_are_not_opposite_verbs() {
+        for (text, term) in [
+            ("move_task_to_bucket", "move"),
+            ("list_task_assignees", "assign"),
+            ("remove or move", "move"),
+            ("任务移动到列", "移动"),
+        ] {
+            assert!(contains_term(text, term));
+        }
+        for (text, term) in [
+            ("remove_project_share", "move"),
+            ("revoke or remove", "move"),
+            ("unassign_task", "assign"),
+            ("aaa_task", "a_task"),
+        ] {
+            assert!(!contains_term(text, term));
+        }
     }
     #[test]
     fn stable_prefix_past_32_tools_with_fresh_authorization() {

@@ -124,7 +124,43 @@ func seed(dir string, count, turns int) {
 	}
 }
 
+// Compare authorization and review independently of provider transport.
+// 3 module choices ^ 3 modules × 3 global modes × 4 review policies.
+func policyMatrix() {
+	type row struct {
+		Policy map[string]any  `json:"policy"`
+		Review map[string]bool `json:"review"`
+	}
+	var rows []row
+	modes := []string{"off", "read", "write"}
+	for i := 0; i < 27; i++ {
+		modules := tcyai.ToolModules{ProjectTasks: modes[i%3], Compass: modes[(i/3)%3], Notes: modes[i/9]}
+		for _, global := range []string{"read", "write", "delete"} {
+			for _, approval := range []string{"auto", "smart", "review", "unattended"} {
+				mode := global
+				if mode == "delete" {
+					mode = "write"
+				}
+				input := tcyai.RunInput{Mode: mode, AllowDelete: global == "delete", Approval: approval, ToolModules: modules}
+				review := make(map[string]bool)
+				for _, def := range tcyai.ScopedTools(input) {
+					fn := def["function"].(map[string]any)
+					name := fn["name"].(string)
+					review[name] = tcyai.NeedsReview(name, input)
+				}
+				rows = append(rows, row{Policy: map[string]any{"tool_modules": modules, "mode": mode, "approval": approval, "allow_delete": input.AllowDelete}, Review: review})
+			}
+		}
+	}
+	check(json.NewEncoder(os.Stdout).Encode(rows))
+}
+
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "matrix" {
+		policyMatrix()
+		return
+	}
+
 	if len(os.Args) == 2 && os.Args[1] == "tools" {
 		tools := tcyai.AllTools("write", true)
 		check(json.NewEncoder(os.Stdout).Encode(tools))

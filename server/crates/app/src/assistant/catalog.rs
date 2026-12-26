@@ -315,28 +315,28 @@ pub(super) static TOOLS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
         ),
         entry(
             "list_project_background_images",
-            "项目背景 会话图片 · List sent images, previous imports and direct public image links from the user or verified search. Use source_id only.",
+            "项目背景 会话图片 插图 · List sent images, previous imports and direct public image links from the user or verified search. Use source_id only.",
             &["offset"],
             &[],
             false,
         ),
         entry(
             "set_project_background",
-            "设置项目背景 封面 · Set project cover using source_id from list_project_background_images. Use request_review for explicit preview.",
+            "设置项目背景图 项目插图 封面 cover · Set project cover using source_id from list_project_background_images. Use request_review for explicit preview.",
             &["project_id", "source_id", "request_review"],
             &["project_id", "source_id"],
             true,
         ),
         entry(
             "clear_project_background",
-            "移除项目背景 · Clear background while keeping the original in Drive.",
+            "移除项目背景图 · Clear background while keeping the original in Drive.",
             &["project_id", "request_review"],
             pid,
             true,
         ),
         entry(
             "save_chat_image_to_drive",
-            "会话图片保存到网盘 · Use source_id from list_project_background_images. Reuse an existing file without changing projects.",
+            "保存图片到网盘 · Use source_id from list_project_background_images. Reuse an existing file without changing projects.",
             &["source_id", "request_review"],
             &["source_id"],
             true,
@@ -496,7 +496,7 @@ pub(super) static TOOLS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
         ),
         entry(
             "list_buckets",
-            "栏目 桶 看板 · List manual or filter-generated columns. Supply bucket_id for a page of 25 tasks. Only manual columns can be changed.",
+            "看板栏目 桶 · List manual or filter-generated columns. Supply bucket_id for a page of 25 tasks. Only manual columns can be changed.",
             &["project_id", "view_id", "bucket_id", "page"],
             &["project_id", "view_id"],
             false,
@@ -539,7 +539,7 @@ pub(super) static TOOLS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
         ),
         entry(
             "create_bucket",
-            "新增栏目 · Add a column on a manual board. Omit after_bucket_id to append, use 0 for first. Limit 0 means no WIP cap.",
+            "新建栏目 新增栏目 · Add a column on a manual board. Omit after_bucket_id to append, use 0 for first. Limit 0 means no WIP cap.",
             &["project_id", "view_id", "title", "limit", "after_bucket_id"],
             &["project_id", "view_id", "title"],
             true,
@@ -560,14 +560,14 @@ pub(super) static TOOLS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
         ),
         entry(
             "delete_bucket",
-            "移除栏目 · Keep all tasks, move them to the default or first remaining column, clear affected defaults. Cannot remove the only column or an occupied fallback.",
+            "删除栏目 移除栏目 · Keep all tasks, move them to the default or first remaining column, clear affected defaults. Cannot remove the only column or an occupied fallback.",
             &["project_id", "view_id", "bucket_id"],
             &["project_id", "view_id", "bucket_id"],
             true,
         ),
         entry(
             "move_task_to_bucket",
-            "移动任务 · Moving into Done completes a task, with recurring return rules. Moving out reopens it.",
+            "移动任务 移动到栏目 · Moving into Done completes a task, with recurring return rules. Moving out reopens it.",
             &["project_id", "view_id", "task_id", "bucket_id"],
             &["project_id", "view_id", "task_id", "bucket_id"],
             true,
@@ -593,7 +593,7 @@ pub(super) static TOOLS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
         ),
         entry(
             "set_view_buckets",
-            "设置默认或完成栏目 · Project administrators may change board defaults. Use 0 to clear. Existing tasks stay in place.",
+            "设置默认列 设置完成列 done bucket · Project administrators may change board defaults. Use 0 to clear. Existing tasks stay in place.",
             &[
                 "project_id",
                 "view_id",
@@ -710,14 +710,14 @@ pub(super) static TOOLS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
         ),
         entry(
             "list_project_share_candidates",
-            "共享项目 邀请成员 · Admin only. Search one exact username or discoverable display name. Ask when ambiguous, never guess user IDs or account names.",
+            "共享项目 搜索用户 邀请成员 invite search_users list_users · Admin only. Search one exact username or discoverable display name. Ask when ambiguous, never guess user IDs or account names.",
             &["project_id", "query"],
             &["project_id", "query"],
             false,
         ),
         entry(
             "share_project",
-            "添加共享成员 · Use exact username and user_id from list_project_share_candidates. Defaults to read. Affects descendants. Set request_review=true for requested previews.",
+            "添加共享成员 邀请用户 invite add_project_user · Use exact username and user_id from list_project_share_candidates. Defaults to read. Affects descendants. Set request_review=true for requested previews.",
             &[
                 "project_id",
                 "user_id",
@@ -730,7 +730,7 @@ pub(super) static TOOLS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
         ),
         entry(
             "update_project_share",
-            "修改共享权限 · Change only the selected account's existing direct grant. Team and ancestor rights may survive. Set request_review=true for preview.",
+            "修改共享权限 分享 协作 sharing member access · Change only the selected account's existing direct grant. Team and ancestor rights may survive. Set request_review=true for preview.",
             &[
                 "project_id",
                 "user_id",
@@ -743,7 +743,7 @@ pub(super) static TOOLS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
         ),
         entry(
             "remove_project_share",
-            "撤回直接共享 · Revokes only a direct grant. Projects and users remain. Other access paths may survive. Set request_review=true for preview.",
+            "撤回直接共享 分享 协作 权限 sharing member access · Revokes only a direct grant. Projects and users remain. Other access paths may survive. Set request_review=true for preview.",
             &["project_id", "user_id", "username", "request_review"],
             &["project_id", "user_id", "username"],
             true,
@@ -897,7 +897,7 @@ pub(super) static TOOLS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
         ),
         entry(
             "update_task",
-            "修改任务 完成 进度 提醒 排期 · Change only specified fields. Completing a recurring task advances it.",
+            "修改任务 完成 进度 颜色 提醒 排期 收藏 重复 移动 封面 hex_color percent_done progress favorite repeat move cover · Change only specified fields. Completing a recurring task advances it.",
             &[
                 "id",
                 "is_favorite",

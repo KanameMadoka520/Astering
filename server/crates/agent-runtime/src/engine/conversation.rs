@@ -44,7 +44,7 @@ pub(super) fn catalog() -> [Definition; 4] {
         tool(
             "list_chat_attachments",
             false,
-            "List images and files sent to this chat with IDs, newest turns first. 图片 附件 文件",
+            "附件清单 list_attachments 图片 文件 · List images and files sent to this chat with IDs, newest turns first.",
             json!({"offset":{"type":"integer","minimum":0,"maximum":10000000},"limit":{"type":"integer","minimum":1,"maximum":50}}),
             &[],
         ),

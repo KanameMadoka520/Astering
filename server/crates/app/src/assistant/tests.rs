@@ -469,3 +469,5 @@ fn legacy_tool_contracts() {
     assert_eq!(names.len(), 81);
     assert!(gaps.is_empty(), "{}", gaps.join("\n"));
 }
+
+mod discovery;
