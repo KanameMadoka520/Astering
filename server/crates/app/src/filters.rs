@@ -2,8 +2,8 @@
 //! The negative project number is a view key only. It never grants access to
 //! a task and is never inserted into the real project permission map.
 use crate::{
-    Actor, Application, Problem, Result,
-    access::{Access, ProjectId, Subject, ViewId},
+    Application, Problem, Result,
+    access::{Access, AccountActor, ProjectId, Subject, ViewId},
     query::{Page, conditional, stamp},
     tasks::{self, filter},
 };
@@ -204,7 +204,7 @@ pub(crate) async fn project(
 
 async fn read(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<i64>,
     headers: HeaderMap,
 ) -> Result<Response> {
@@ -215,14 +215,14 @@ async fn read(
 }
 async fn create(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Json(body): Json<Value>,
 ) -> Result<(StatusCode, Json<Value>)> {
     Ok((StatusCode::CREATED, save(app, actor, None, body).await?))
 }
 async fn put(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<i64>,
     Json(body): Json<Value>,
 ) -> Result<Json<Value>> {
@@ -230,7 +230,7 @@ async fn put(
 }
 async fn patch(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<i64>,
     Json(body): Json<Value>,
 ) -> Result<Json<Value>> {
@@ -267,14 +267,15 @@ fn patched(mut doc: Value, body: Value) -> Result<Value> {
 }
 async fn save(
     app: Application,
-    actor: Actor,
+    actor: AccountActor,
     edit: Option<(i64, bool)>,
     mut body: Value,
 ) -> Result<Json<Value>> {
     let uid = actor.id();
-    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    let mut tx = actor.begin(&app).await?;
     if let Some((id, patch)) = edit {
         let old = record(&mut tx, uid, id, true).await?;
+        actor.revalidate(&mut tx).await?;
         if patch {
             body = patched(old, body)?;
         }
@@ -313,11 +314,11 @@ async fn save(
 }
 async fn remove(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<i64>,
     headers: HeaderMap,
 ) -> Result<StatusCode> {
-    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    let mut tx = actor.begin(&app).await?;
     let current = record(&mut tx, actor.id(), id, true).await?;
     if let Some(version) = headers.get("x-astering-filter-updated")
         && version.to_str().ok() != current["updated"].as_str()

@@ -1,6 +1,7 @@
 //! Only a label creator (or their bot's owner) may edit it. A second account
 //! can see it while it is used on at least one of their readable live tasks.
 use super::*;
+use crate::access::AccountActor;
 use crate::{
     mutations::{Op, begin_task, clean, color_valid, scalar_patch},
     query::conditional,
@@ -70,7 +71,7 @@ async fn one(db: &mut PgConnection, actor: &dyn Subject, id: i64, write: bool) -
 }
 async fn read_label(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<i64>,
     headers: HeaderMap,
 ) -> Result<Response> {
@@ -89,14 +90,14 @@ async fn read_label(
 }
 pub(crate) async fn list(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
     listing_labels(app, actor, q, None).await
 }
 async fn task_list(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<TaskId>,
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
@@ -104,7 +105,7 @@ async fn task_list(
 }
 async fn listing_labels(
     app: Application,
-    actor: Actor,
+    actor: AccountActor,
     q: Option<String>,
     id: Option<TaskId>,
 ) -> Result<Json<Value>> {
@@ -172,12 +173,13 @@ impl Fields {
 }
 async fn create(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Json(mut f): Json<Fields>,
 ) -> Result<(StatusCode, Json<Value>)> {
     f.validate().await?;
-    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    let mut tx = actor.begin(&app).await?;
     let item = insert(&mut tx, &actor, f).await?;
+    actor.revalidate(&mut tx).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, app.envelope("Label", item)))
 }
@@ -207,7 +209,7 @@ pub(crate) async fn new_in(
 }
 async fn patch(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<i64>,
     Json(ops): Json<Vec<Op>>,
 ) -> Result<Json<Value>> {
@@ -215,7 +217,7 @@ async fn patch(
 }
 async fn update(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<i64>,
     Json(f): Json<Fields>,
 ) -> Result<Json<Value>> {
@@ -223,12 +225,12 @@ async fn update(
 }
 async fn save(
     app: Application,
-    actor: Actor,
+    actor: AccountActor,
     id: i64,
     fields: Option<Fields>,
     ops: Vec<Op>,
 ) -> Result<Json<Value>> {
-    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    let mut tx = actor.begin(&app).await?;
     let old = one(&mut tx, &actor, id, true).await?;
     let mut f = match fields {
         Some(f) => f,
@@ -241,15 +243,16 @@ async fn save(
     sqlx::query("UPDATE labels SET title=$2,description=$3,hex_color=$4,updated=clock_timestamp() WHERE id=$1")
         .bind(id).bind(f.title).bind(f.description).bind(f.hex_color).execute(&mut *tx).await?;
     let item = one(&mut tx, &actor, id, false).await?;
+    actor.revalidate(&mut tx).await?;
     tx.commit().await?;
     Ok(app.envelope("Label", item))
 }
 async fn remove(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<i64>,
 ) -> Result<StatusCode> {
-    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    let mut tx = actor.begin(&app).await?;
     one(&mut tx, &actor, id, true).await?;
     sqlx::query(
         "WITH gone AS (DELETE FROM label_tasks WHERE label_id=$1) DELETE FROM labels WHERE id=$1",
@@ -257,6 +260,7 @@ async fn remove(
     .bind(id)
     .execute(&mut *tx)
     .await?;
+    actor.revalidate(&mut tx).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -301,7 +305,7 @@ struct Connect {
 }
 async fn attach(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(task): Path<TaskId>,
     Json(req): Json<Connect>,
 ) -> Result<(StatusCode, Json<Value>)> {
@@ -332,7 +336,7 @@ pub(crate) async fn attach_in(
 }
 async fn detach(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path((task, id)): Path<(TaskId, i64)>,
 ) -> Result<StatusCode> {
     let (mut tx, _) = begin_task(&app, &actor, task, None).await?;
@@ -361,7 +365,7 @@ struct Set {
 }
 async fn replace(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(task): Path<TaskId>,
     Json(req): Json<Set>,
 ) -> Result<Json<Value>> {

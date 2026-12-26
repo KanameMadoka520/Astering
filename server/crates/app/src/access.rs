@@ -1,4 +1,6 @@
+mod account;
 use crate::{Actor, Application, Problem, Result};
+pub(crate) use account::AccountActor;
 use astering_identity::{ApiKey, AuthError, CalendarUser, Identity, Link};
 use astering_project_core::GRANTS;
 use axum::{

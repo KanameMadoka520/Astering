@@ -1,0 +1,78 @@
+//! Extra .81 task scopes. Match the exact Axum route, never a user-supplied
+//! entity type. The original reaction scopes cover both tasks and comments.
+pub(super) const ROUTES: &[(&str, &str, &str, &str)] = &[
+    ("tasks", "duplicate", "POST", "/tasks/{task}/duplicate"),
+    ("tasks", "read", "PUT", "/tasks/{task}/read"),
+    (
+        "tasks_relations",
+        "create",
+        "POST",
+        "/tasks/{task}/relations",
+    ),
+    (
+        "tasks_relations",
+        "delete",
+        "DELETE",
+        "/tasks/{task}/relations/{kind}/{other}",
+    ),
+    ("reactions", "create", "POST", "/tasks/{task}/reactions"),
+    (
+        "reactions",
+        "delete",
+        "POST",
+        "/tasks/{task}/reactions/delete",
+    ),
+    (
+        "reactions",
+        "create",
+        "POST",
+        "/comments/{comment}/reactions",
+    ),
+    (
+        "reactions",
+        "delete",
+        "POST",
+        "/comments/{comment}/reactions/delete",
+    ),
+    ("labels", "read_all", "GET", "/labels"),
+    ("labels", "read_one", "GET", "/labels/{label}"),
+    ("labels", "create", "POST", "/labels"),
+    ("labels", "update", "PUT", "/labels/{label}"),
+    ("labels", "update", "PATCH", "/labels/{label}"),
+    ("labels", "delete", "DELETE", "/labels/{label}"),
+    ("tasks_labels", "read_all", "GET", "/tasks/{task}/labels"),
+    ("tasks_labels", "create", "POST", "/tasks/{task}/labels"),
+    (
+        "tasks_labels",
+        "delete",
+        "DELETE",
+        "/tasks/{task}/labels/{label}",
+    ),
+    (
+        "tasks_labels",
+        "update_bulk",
+        "PUT",
+        "/tasks/{task}/labels/bulk",
+    ),
+    ("tasks", "routine", "GET", "/tasks/{task}/routine"),
+    ("tasks", "routine_update", "PUT", "/tasks/{task}/routine"),
+    ("tasks", "routine_update", "PATCH", "/tasks/{task}/routine"),
+    (
+        "tasks",
+        "routine_check_in",
+        "POST",
+        "/tasks/{task}/routine/check-in",
+    ),
+    (
+        "tasks",
+        "routine_progress",
+        "POST",
+        "/tasks/{task}/routine/progress",
+    ),
+    (
+        "tasks",
+        "routine_history",
+        "GET",
+        "/tasks/{task}/routine/history",
+    ),
+];

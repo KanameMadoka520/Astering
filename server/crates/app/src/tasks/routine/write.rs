@@ -14,7 +14,7 @@ enum Update {
 }
 pub(super) async fn replace(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<TaskId>,
     Json(cfg): Json<Settings>,
 ) -> Result<Json<Value>> {
@@ -22,13 +22,18 @@ pub(super) async fn replace(
 }
 pub(super) async fn patch(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<TaskId>,
     Json(ops): Json<Vec<Op>>,
 ) -> Result<Json<Value>> {
     save(app, actor, id, Update::Patch(ops)).await
 }
-async fn save(app: Application, actor: Actor, id: TaskId, update: Update) -> Result<Json<Value>> {
+async fn save(
+    app: Application,
+    actor: AccountActor,
+    id: TaskId,
+    update: Update,
+) -> Result<Json<Value>> {
     let (mut tx, p) = begin_task(&app, &actor, id, None).await?;
 
     save_in(
@@ -47,7 +52,7 @@ async fn save(app: Application, actor: Actor, id: TaskId, update: Update) -> Res
 struct Target<'db> {
     app: &'db Application,
     db: &'db mut PgConnection,
-    actor: &'db Actor,
+    actor: &'db dyn Subject,
     id: TaskId,
     p: ProjectId,
 }
@@ -112,7 +117,7 @@ async fn touch(db: &mut PgConnection, p: ProjectId, id: TaskId) -> Result<()> {
 }
 async fn receipt(
     app: &Application,
-    actor: &Actor,
+    actor: &dyn Subject,
     mut tx: crate::access::Tx,
     id: TaskId,
 ) -> Result<Json<Value>> {
@@ -143,7 +148,7 @@ enum Fact {
 }
 pub(super) async fn check(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<TaskId>,
     Json(body): Json<Check>,
 ) -> Result<Json<Value>> {
@@ -159,7 +164,7 @@ pub(super) async fn check(
 }
 pub(super) async fn progress(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<TaskId>,
     Json(body): Json<Progress>,
 ) -> Result<Json<Value>> {
@@ -175,7 +180,7 @@ pub(super) async fn progress(
 }
 async fn apply(
     app: Application,
-    actor: Actor,
+    actor: AccountActor,
     id: TaskId,
     date: String,
     revision: Option<i64>,

@@ -1,7 +1,7 @@
 //! Reaction targets are typed by the registered route. For comments, always
 //! resolve the owning task on the server and check it again after row locks.
 use super::*;
-use crate::Actor;
+use crate::access::AccountActor;
 use axum::{Extension, http::StatusCode, routing::post};
 use serde::Deserialize;
 
@@ -84,7 +84,7 @@ struct Reaction {
 }
 async fn change(
     app: Application,
-    actor: Actor,
+    actor: AccountActor,
     kind: Kind,
     id: i64,
     value: &str,
@@ -114,7 +114,7 @@ async fn change(
 }
 async fn create(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Extension(kind): Extension<Kind>,
     Path(id): Path<i64>,
     Json(input): Json<Reaction>,
@@ -127,7 +127,7 @@ async fn create(
 }
 async fn remove(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Extension(kind): Extension<Kind>,
     Path(id): Path<i64>,
     Json(input): Json<Reaction>,

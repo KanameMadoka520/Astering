@@ -3,8 +3,8 @@ use super::{
     MISSING_TEAM, READ_ACCESS, cleanup, member_ids, person, project_tx, public_teams, user,
 };
 use crate::{
-    Actor, Application, Problem, Result,
-    access::ProjectId,
+    Application, Problem, Result,
+    access::{AccountActor, ProjectId, Subject},
     query::{Page, stamp},
 };
 use axum::{
@@ -38,7 +38,7 @@ const NO_TEAM: Problem = Problem::Request(
 
 pub(super) async fn users(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(p): Path<ProjectId>,
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
@@ -72,7 +72,7 @@ pub(super) async fn users(
 
 pub(super) async fn search(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
     directory(&app, &actor, None, q).await
@@ -80,7 +80,7 @@ pub(super) async fn search(
 
 pub(super) async fn project_search(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(p): Path<ProjectId>,
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
@@ -94,7 +94,7 @@ fn restrict_directory() -> bool {
 }
 async fn directory(
     app: &Application,
-    actor: &Actor,
+    actor: &AccountActor,
     project: Option<ProjectId>,
     q: Option<String>,
 ) -> Result<Json<Value>> {
@@ -169,7 +169,7 @@ enum Change {
 
 pub(super) async fn share_user(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(p): Path<ProjectId>,
     Json(body): Json<Grant>,
 ) -> Result<Response> {
@@ -184,7 +184,7 @@ pub(super) async fn share_user(
 }
 pub(super) async fn share_team(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(p): Path<ProjectId>,
     Json(body): Json<Grant>,
 ) -> Result<Response> {
@@ -199,7 +199,7 @@ pub(super) async fn share_team(
 }
 pub(super) async fn update_user(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path((p, name)): Path<(ProjectId, String)>,
     Json(body): Json<Grant>,
 ) -> Result<Response> {
@@ -214,7 +214,7 @@ pub(super) async fn update_user(
 }
 pub(super) async fn update_team(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path((p, id)): Path<(ProjectId, i64)>,
     Json(body): Json<Grant>,
 ) -> Result<Response> {
@@ -229,14 +229,14 @@ pub(super) async fn update_team(
 }
 pub(super) async fn remove_user(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path((p, name)): Path<(ProjectId, String)>,
 ) -> Result<Response> {
     change(&app, &actor, p, Recipient::User(name), Change::Revoke).await
 }
 pub(super) async fn remove_team(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path((p, id)): Path<(ProjectId, i64)>,
 ) -> Result<Response> {
     change(&app, &actor, p, Recipient::Team(id), Change::Revoke).await
@@ -261,19 +261,20 @@ async fn allowed_team(db: &mut PgConnection, id: i64, uid: i64, create: bool) ->
 
 async fn change(
     app: &Application,
-    actor: &Actor,
+    actor: &AccountActor,
     p: ProjectId,
     recipient: Recipient,
     change: Change,
 ) -> Result<Response> {
     let mut tx = project_tx(app, actor, p).await?;
     let result = change_in(&mut tx, actor, p, recipient, change).await?;
+    actor.revalidate(&mut tx).await?;
     tx.commit().await?;
     Ok(result)
 }
 async fn change_in(
     db: &mut PgConnection,
-    actor: &Actor,
+    actor: &dyn Subject,
     p: ProjectId,
     recipient: Recipient,
     change: Change,

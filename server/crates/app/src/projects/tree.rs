@@ -18,7 +18,7 @@ async fn scope(db: &mut PgConnection, root: ProjectId, target: i64) -> Result<Ve
 
 pub(super) async fn lock(
     app: &Application,
-    actor: &Actor,
+    actor: &AccountActor,
     id: ProjectId,
     target: i64,
 ) -> Result<Tx> {
@@ -29,7 +29,7 @@ pub(super) async fn lock(
             "Invalid parent project.",
         ));
     }
-    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    let mut tx = actor.begin(app).await?;
     let acl = Access::load(&mut tx, actor).await?;
     if acl.permission(id)? < 1 {
         return Err(Problem::denied());
@@ -58,7 +58,7 @@ pub(super) async fn lock(
     {
         return Err(Problem::conflict());
     }
-    actor.0.revalidate(&mut tx).await?;
+    actor.revalidate(&mut tx).await?;
     if Access::load(&mut tx, actor).await?.permission(id)? < 1 {
         return Err(Problem::denied());
     }
@@ -67,7 +67,7 @@ pub(super) async fn lock(
 
 pub(super) async fn apply(
     db: &mut PgConnection,
-    actor: &Actor,
+    actor: &dyn Subject,
     id: ProjectId,
     (prev, next): (i64, i64),
     (archived, archive): (bool, bool),

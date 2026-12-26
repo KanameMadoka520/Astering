@@ -1,4 +1,5 @@
 use super::*;
+use crate::access::AccountActor;
 use crate::access::Tx;
 use axum::{
     http::StatusCode,
@@ -56,7 +57,12 @@ async fn projects(
     Ok(pairs)
 }
 
-pub(crate) async fn gate(app: &Application, actor: &Actor, a: TaskId, b: TaskId) -> Result<Tx> {
+pub(crate) async fn gate(
+    app: &Application,
+    actor: &AccountActor,
+    a: TaskId,
+    b: TaskId,
+) -> Result<Tx> {
     if a == b {
         return Err(Problem::Request(
             StatusCode::BAD_REQUEST,
@@ -64,7 +70,7 @@ pub(crate) async fn gate(app: &Application, actor: &Actor, a: TaskId, b: TaskId)
             "You cannot relate a task with itself",
         ));
     }
-    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    let mut tx = actor.begin(app).await?;
     let pairs = projects(&mut tx, a, b, false).await?;
     let left = pairs[usize::from(a > b)].1;
     let right = pairs[usize::from(a < b)].1;
@@ -96,7 +102,7 @@ pub(crate) async fn gate(app: &Application, actor: &Actor, a: TaskId, b: TaskId)
             if pairs != projects(&mut tx, a, b, true).await? {
                 return Err(Problem::conflict());
             }
-            actor.0.revalidate(&mut tx).await?;
+            actor.revalidate(&mut tx).await?;
         }
     }
     Ok(tx)
@@ -104,7 +110,7 @@ pub(crate) async fn gate(app: &Application, actor: &Actor, a: TaskId, b: TaskId)
 
 async fn create(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(a): Path<TaskId>,
     Json(edge): Json<Edge>,
 ) -> Result<(StatusCode, Json<Value>)> {
@@ -175,7 +181,7 @@ pub(crate) async fn create_in(
 }
 async fn remove(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path((a, kind, b)): Path<(TaskId, String, TaskId)>,
 ) -> Result<StatusCode> {
     let mut tx = gate(&app, &actor, a, b).await?;
@@ -207,15 +213,16 @@ pub(crate) async fn remove_in(
 }
 async fn mark_read(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<TaskId>,
 ) -> Result<Json<Value>> {
-    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    let mut tx = actor.begin(&app).await?;
     sqlx::query("DELETE FROM task_unread_statuses WHERE user_id=$1 AND task_id=$2")
         .bind(actor.id())
         .bind(id)
         .execute(&mut *tx)
         .await?;
+    actor.revalidate(&mut tx).await?;
     tx.commit().await?;
     Ok(app.envelope("TaskReadBodyBody", json!({"message":"success"})))
 }

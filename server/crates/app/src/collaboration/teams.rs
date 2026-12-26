@@ -2,8 +2,8 @@ use super::{
     MISSING_TEAM, READ_ACCESS, cleanup, lock_scope, member_ids, person, public_teams, user,
 };
 use crate::{
-    Actor, Application, Problem, Result,
-    access::{ProjectId, Tx},
+    Application, Problem, Result,
+    access::{AccountActor, ProjectId, Subject, Tx},
     query::{Page, stamp},
 };
 use axum::{
@@ -34,7 +34,7 @@ const EXTERNAL: Problem = Problem::Request(
     "Users cannot be removed from an external team.",
 );
 
-async fn role(db: &mut PgConnection, id: i64, actor: &Actor) -> Result<bool> {
+async fn role(db: &mut PgConnection, id: i64, actor: &AccountActor) -> Result<bool> {
     sqlx::query_scalar(
         "SELECT COALESCE(admin,false) FROM team_members WHERE user_id=$1 AND team_id=$2",
     )
@@ -61,8 +61,8 @@ struct Edit {
     admin: bool,
 }
 
-async fn edit(app: &Application, actor: &Actor, id: i64, allow_self: bool) -> Result<Edit> {
-    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+async fn edit(app: &Application, actor: &AccountActor, id: i64, allow_self: bool) -> Result<Edit> {
+    let mut tx = actor.begin(app).await?;
     if !role(&mut tx, id, actor).await? && !allow_self {
         return Err(Problem::denied());
     }
@@ -83,7 +83,7 @@ async fn edit(app: &Application, actor: &Actor, id: i64, allow_self: bool) -> Re
     if !admin && !allow_self {
         return Err(Problem::denied());
     }
-    actor.0.revalidate(&mut tx).await?;
+    actor.revalidate(&mut tx).await?;
     Ok(Edit {
         tx,
         roots,
@@ -148,7 +148,7 @@ async fn one(db: &mut PgConnection, id: i64) -> Result<Value> {
 
 pub(super) async fn list(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
     let page = Page::parse(q.as_deref(), app.0.page_max)?;
@@ -169,7 +169,7 @@ pub(super) async fn list(
 
 pub(super) async fn for_project(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(p): Path<ProjectId>,
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
@@ -216,7 +216,7 @@ pub(super) async fn for_project(
 
 pub(super) async fn read(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<i64>,
     headers: HeaderMap,
 ) -> Result<Response> {
@@ -279,12 +279,12 @@ fn validate(team: &Team, partial: bool) -> Result<()> {
 }
 pub(super) async fn create(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Json(body): Json<Team>,
 ) -> Result<Response> {
     validate(&body, false)?;
     let description = ammonia::clean(&body.description.unwrap_or_default());
-    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    let mut tx = actor.begin(&app).await?;
     let now = Utc::now().naive_utc();
     let id:i64=sqlx::query_scalar("INSERT INTO teams(name,description,is_public,created_by_id,created,updated,external_id,issuer)
         VALUES($1,$2,$3,$4,$5,$5,'','') RETURNING id")
@@ -297,12 +297,13 @@ pub(super) async fn create(
         .execute(&mut *tx)
         .await?;
     let result = one(&mut tx, id).await?;
+    actor.revalidate(&mut tx).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(result)).into_response())
 }
 pub(super) async fn replace(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<i64>,
     headers: HeaderMap,
     Json(body): Json<Team>,
@@ -311,7 +312,7 @@ pub(super) async fn replace(
 }
 pub(super) async fn patch(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<i64>,
     headers: HeaderMap,
     Json(body): Json<Team>,
@@ -320,7 +321,7 @@ pub(super) async fn patch(
 }
 async fn update(
     app: &Application,
-    actor: &Actor,
+    actor: &AccountActor,
     id: i64,
     headers: &HeaderMap,
     team: Team,
@@ -346,13 +347,14 @@ async fn update(
     .execute(&mut *tx)
     .await?;
     let value = one(&mut tx, id).await?;
+    actor.revalidate(&mut tx).await?;
     tx.commit().await?;
     Ok(Json(value))
 }
 
 pub(super) async fn remove(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<i64>,
     headers: HeaderMap,
 ) -> Result<StatusCode> {
@@ -389,6 +391,7 @@ pub(super) async fn remove(
         .execute(&mut *tx)
         .await?;
     cleanup(&mut tx, &members, &roots).await?;
+    actor.revalidate(&mut tx).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -401,7 +404,7 @@ pub(super) struct NewMember {
 }
 pub(super) async fn add(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<i64>,
     headers: HeaderMap,
     Json(member): Json<NewMember>,
@@ -414,13 +417,14 @@ pub(super) async fn add(
         SELECT $1,$2,$3,$4 WHERE NOT EXISTS(SELECT FROM team_members WHERE team_id=$1 AND user_id=$2) RETURNING id")
         .bind(id).bind(uid).bind(member.admin).bind(now).fetch_optional(&mut *tx).await?
         .ok_or(Problem::Request(StatusCode::CONFLICT,6005,"This user is already a member of that team."))?;
+    actor.revalidate(&mut tx).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED,Json(json!({"id":key,"username":member.username,"admin":member.admin,"created":stamp(Some(now))}))).into_response())
 }
 
 pub(super) async fn leave(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path((id, name)): Path<(i64, String)>,
     headers: HeaderMap,
 ) -> Result<Response> {
@@ -428,7 +432,7 @@ pub(super) async fn leave(
 }
 pub(super) async fn toggle(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path((id, name)): Path<(i64, String)>,
     headers: HeaderMap,
 ) -> Result<Response> {
@@ -437,7 +441,7 @@ pub(super) async fn toggle(
 
 async fn membership(
     app: &Application,
-    actor: &Actor,
+    actor: &AccountActor,
     id: i64,
     name: String,
     headers: &HeaderMap,
@@ -514,6 +518,7 @@ async fn membership(
         cleanup(&mut tx, &[uid], &roots).await?;
         StatusCode::NO_CONTENT.into_response()
     };
+    actor.revalidate(&mut tx).await?;
     tx.commit().await?;
     Ok(result)
 }

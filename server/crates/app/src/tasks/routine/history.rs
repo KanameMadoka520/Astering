@@ -37,7 +37,7 @@ fn streaks(mut spans: Vec<Span>, active: &Window) -> (usize, usize) {
 }
 pub(super) async fn list(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<TaskId>,
     Query(Month { year, month }): Query<Month>,
 ) -> Result<Json<Value>> {

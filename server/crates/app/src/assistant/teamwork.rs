@@ -5,7 +5,7 @@
 use super::*;
 use crate::{
     Result,
-    access::{SharedActor, Tx},
+    access::{AccountActor, SharedActor, Tx},
     query::stamp,
     tasks::{assignees, discussion, labels, relations},
 };
@@ -121,7 +121,8 @@ async fn locked(app: &Application, actor: &Actor, name: &str, args: &Value) -> R
         let kind = args["relation_kind"]
             .as_str()
             .ok_or_else(Problem::invalid)?;
-        let mut tx = relations::gate(app, actor, a, b).await?;
+        let mut tx =
+            relations::gate(app, &AccountActor::Human(Actor(actor.0.clone())), a, b).await?;
         let left = task(&mut tx, a).await?;
         let right = task(&mut tx, b).await?;
         let mut projects = vec![id(&left, "project_id")?, id(&right, "project_id")?];

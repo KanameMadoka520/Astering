@@ -74,7 +74,7 @@ async fn identifier(conn: &mut PgConnection, value: &str, id: i64) -> Result<()>
 async fn favorite(
     conn: &mut PgConnection,
     id: ProjectId,
-    actor: &Actor,
+    actor: &dyn Subject,
     enabled: bool,
 ) -> Result<()> {
     let sql = if enabled {
@@ -91,7 +91,7 @@ async fn favorite(
 }
 pub(super) async fn response(
     app: &Application,
-    actor: &Actor,
+    actor: &dyn Subject,
     id: ProjectId,
 ) -> Result<Json<Value>> {
     let Json(mut data) = projects(app, actor, Some(id), Page::parse(None, 1)?).await?;
@@ -115,14 +115,14 @@ pub(super) async fn init_tree(
 }
 pub(super) async fn create(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Json(mut f): Json<Fields>,
 ) -> Result<(StatusCode, Json<Value>)> {
     f.validate().await?;
     let parent = f.parent_project_id.filter(|id| *id > 0);
     let mut tx = match parent {
         Some(id) => app.write(&actor, ProjectId(id)).await?,
-        None => app.0.auth.begin_authorized(&actor.0).await?,
+        None => actor.begin(&app).await?,
     };
     let id = insert(&mut tx, &actor, f, parent).await?;
     tx.commit().await?;
@@ -131,7 +131,7 @@ pub(super) async fn create(
 
 pub(super) async fn insert(
     db: &mut PgConnection,
-    actor: &Actor,
+    actor: &dyn Subject,
     f: Fields,
     parent: Option<i64>,
 ) -> Result<ProjectId> {
@@ -213,7 +213,7 @@ pub(super) async fn complete_in(
 
 pub(super) async fn patch(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<ProjectId>,
     Json(ops): Json<Vec<Op>>,
 ) -> Result<Json<Value>> {
@@ -224,7 +224,7 @@ pub(super) async fn patch(
         && op.path == "/is_favorite"
         && matches!(op.op.as_str(), "add" | "replace")
     {
-        let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+        let mut tx = actor.begin(&app).await?;
         crate::access::Access::load(&mut tx, &actor)
             .await?
             .permission(id)?;
@@ -243,7 +243,7 @@ pub(super) async fn patch(
 
 pub(super) async fn replace(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<ProjectId>,
     Json(fields): Json<Fields>,
 ) -> Result<Json<Value>> {
@@ -252,7 +252,7 @@ pub(super) async fn replace(
 
 async fn update(
     app: &Application,
-    actor: &Actor,
+    actor: &AccountActor,
     id: ProjectId,
     fields: Option<Fields>,
     ops: Vec<Op>,
@@ -309,7 +309,7 @@ pub(super) async fn patch_in(
 }
 async fn update_in(
     db: &mut PgConnection,
-    actor: &Actor,
+    actor: &dyn Subject,
     id: ProjectId,
     fields: Option<Fields>,
     ops: Vec<Op>,

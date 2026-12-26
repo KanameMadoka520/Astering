@@ -1,8 +1,8 @@
-//! .81 project link management. Every operation requires a human project
-//! administrator. A link can never issue, enumerate or revoke other links.
+//! .81 project link management. Every operation requires a project
+//! administrator and a session or matching API scope. A link can never issue, enumerate or revoke other links.
 use crate::{
-    Actor, Application, Problem, Result,
-    access::ProjectId,
+    Application, Problem, Result,
+    access::{AccountActor, ProjectId, Subject},
     collaboration::project_tx,
     query::{Page, conditional, stamp},
 };
@@ -78,7 +78,7 @@ async fn one(db: &mut sqlx::PgConnection, p: ProjectId, id: i64) -> Result<Share
         .ok_or(NOT_FOUND)
 }
 
-async fn admin(app: &Application, actor: &Actor, p: ProjectId) -> Result<crate::access::Tx> {
+async fn admin(app: &Application, actor: &AccountActor, p: ProjectId) -> Result<crate::access::Tx> {
     let (tx, scope) = app.snapshot(actor).await?;
     if scope.permission(p)? != 2 {
         return Err(Problem::denied());
@@ -88,7 +88,7 @@ async fn admin(app: &Application, actor: &Actor, p: ProjectId) -> Result<crate::
 
 async fn list(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(p): Path<ProjectId>,
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
@@ -128,7 +128,7 @@ async fn list(
 
 async fn read(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path((p, id)): Path<(ProjectId, i64)>,
     headers: HeaderMap,
 ) -> Result<Response> {
@@ -149,7 +149,7 @@ struct Create {
 
 async fn create(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(p): Path<ProjectId>,
     Json(input): Json<Create>,
 ) -> Result<Response> {
@@ -168,13 +168,14 @@ async fn create(
         .bind(p).bind(hash).bind(input.name).bind(input.permission).bind(kind).bind(password.as_str()).bind(actor.id())
         .fetch_one(&mut *tx).await?;
     let value = one(&mut tx, p, id).await?.json(true);
+    actor.revalidate(&mut tx).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(value)).into_response())
 }
 
 async fn remove(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path((p, id)): Path<(ProjectId, i64)>,
 ) -> Result<StatusCode> {
     let mut tx = project_tx(&app, &actor, p).await?;
@@ -186,6 +187,7 @@ async fn remove(
     if deleted.rows_affected() != 1 {
         return Err(NOT_FOUND);
     }
+    actor.revalidate(&mut tx).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

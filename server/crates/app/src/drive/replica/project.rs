@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Actor, access::Access};
+use crate::access::{Access, AccountActor, Subject};
 
 /// A zero attachment identifies the optional background. Keep its ownership
 /// policy separate from attachments, including for Unsplash-backed images.
@@ -39,11 +39,11 @@ pub(crate) struct Attachments {
 impl ProjectCopies {
     pub(crate) async fn stage(
         app: &Application,
-        actor: &Actor,
+        actor: &AccountActor,
         p: ProjectId,
         parent: Option<ProjectId>,
     ) -> Result<Self> {
-        let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+        let mut tx = actor.begin(app).await?;
         let scope = Access::load(&mut tx, actor).await?;
         scope.permission(p)?;
         if let Some(target) = parent
@@ -66,7 +66,7 @@ impl ProjectCopies {
     pub(crate) async fn persist(
         &self,
         db: &mut PgConnection,
-        actor: &Actor,
+        actor: &AccountActor,
     ) -> Result<Attachments> {
         let batch = &self.batch;
         if self.refs != references(db, batch.project).await? {

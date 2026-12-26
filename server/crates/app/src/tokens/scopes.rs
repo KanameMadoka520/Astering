@@ -7,7 +7,25 @@ use axum::{extract::MatchedPath, http::request::Parts};
 use serde_json::{Value, json};
 
 type Scope = (&'static str, &'static str, &'static str, &'static str);
+fn all() -> impl Iterator<Item = &'static Scope> {
+    ROUTES
+        .iter()
+        .chain(super::task_scopes::ROUTES)
+        .chain(super::team_scopes::ROUTES)
+}
 const ROUTES: &[Scope] = &[
+    ("projects", "create", "POST", "/projects"),
+    ("projects", "update", "PUT", "/projects/{project}"),
+    (
+        "projects",
+        "duplicate",
+        "POST",
+        "/projects/{project}/duplicate",
+    ),
+    ("filters", "read_one", "GET", "/filters/{filter}"),
+    ("filters", "create", "POST", "/filters"),
+    ("filters", "update", "PUT", "/filters/{filter}"),
+    ("filters", "delete", "DELETE", "/filters/{filter}"),
     ("other", "routes", "GET", "/routes"),
     ("notifications", "read_all", "GET", "/notifications"),
     ("notifications", "update", "PUT", "/notifications/{id}"),
@@ -297,6 +315,7 @@ const ROUTES: &[Scope] = &[
 fn enabled(app: &Application, scope: &Scope) -> bool {
     match (scope.0, scope.1) {
         ("tasks_attachments", _) | ("tasks", "attachments_preview") => app.0.drive.attachments,
+        ("projects_shares", _) => app.0.auth.links_enabled(),
         ("projects", "background") => app.0.drive.backgrounds_enabled(),
         _ => true,
     }
@@ -304,12 +323,13 @@ fn enabled(app: &Application, scope: &Scope) -> bool {
 
 pub(super) fn catalog(app: &Application) -> Value {
     let mut out = json!({});
-    for (group, action, method, pattern) in ROUTES.iter().filter(|s| enabled(app, s)) {
+    for (group, action, method, pattern) in all().filter(|s| enabled(app, s)) {
         if out[group][action].is_null() {
             let path = format!("/api/v2{}", pattern.replace('{', ":").replace('}', ""));
             out[group][action] = json!({"method":method,"path":path});
         }
     }
+    out["mcp"]["access"] = json!({"method":"ANY","path":"/api/v2/mcp"});
     if app.0.auth.calendar_enabled() {
         out["caldav"]["access"] = json!({"method":"ANY","path":"/dav/*"});
     }
@@ -320,13 +340,37 @@ pub(super) fn valid(app: &Application, permissions: &Permissions) -> bool {
     permissions.iter().all(|(stored, actions)| {
         let group = stored.replace('-', "_");
         actions.iter().all(|action| {
+            if group == "mcp" && action == "access" {
+                return true;
+            }
             if group == "caldav" && action == "access" {
                 return app.0.auth.calendar_enabled();
             }
-            ROUTES
-                .iter()
-                .any(|scope| scope.0 == group && scope.1 == action && enabled(app, scope))
+            all().any(|scope| scope.0 == group && scope.1 == action && enabled(app, scope))
         })
+    })
+}
+
+/// Only static operations with a registered route and the matching scope
+/// may be advertised. Path parameter *names* differ between .81 and Axum.
+pub(crate) fn registered(
+    app: &Application,
+    group: &str,
+    grant: &str,
+    method: &str,
+    pattern: &str,
+) -> bool {
+    all().any(|scope| {
+        scope.0 == group
+            && scope.1 == grant
+            && enabled(app, scope)
+            && (scope.2 == method || (method == "PATCH" && scope.2 == "PUT"))
+            && scope.3.split('/').count() == pattern.split('/').count()
+            && scope.3.split('/').zip(pattern.split('/')).all(|(a, b)| {
+                a == b
+                    || (a.starts_with('{') && b.starts_with('{'))
+                    || (b == "{entitykind}" && matches!(a, "tasks" | "comments"))
+            })
     })
 }
 
@@ -346,7 +390,7 @@ fn expansion_allowed(key: &ApiKey, query: &str) -> bool {
 
 fn matched(method: &str, path: &str) -> Option<&'static Scope> {
     let route = path.strip_prefix("/api/v2")?;
-    ROUTES.iter().find(|(_, _, verb, pattern)| {
+    all().find(|(_, _, verb, pattern)| {
         *pattern == route && (*verb == method || (*verb == "PUT" && method == "PATCH"))
     })
 }
@@ -376,7 +420,7 @@ mod tests {
     #[test]
     fn exact_path_and_method_only() {
         let mut seen = std::collections::BTreeSet::new();
-        for row in ROUTES {
+        for row in all() {
             assert!(seen.insert((row.2, row.3)));
             assert_eq!(matched(row.2, &format!("/api/v2{}", row.3)), Some(row));
         }
@@ -392,7 +436,7 @@ mod tests {
             ("DELETE", "/api/v2/tasks"),
             ("GET", "/api/v2/tasks/42"),
             ("GET", "/api/v2/tokens"),
-            ("POST", "/api/v2/projects/{project}/shares"),
+            ("PUT", "/api/v2/projects/{project}/shares"),
         ] {
             assert!(matched(verb, path).is_none());
         }

@@ -19,7 +19,7 @@ pub(super) struct Target {
 
 async fn validate(
     db: &mut PgConnection,
-    actor: &Actor,
+    actor: &AccountActor,
     source: ProjectId,
     parent: Option<ProjectId>,
 ) -> Result<()> {
@@ -35,7 +35,7 @@ async fn validate(
 
 async fn lock(
     db: &mut PgConnection,
-    actor: &Actor,
+    actor: &AccountActor,
     source: ProjectId,
     parent: Option<ProjectId>,
 ) -> Result<()> {
@@ -63,7 +63,7 @@ async fn lock(
 async fn share(
     db: &mut PgConnection,
     app: &Application,
-    actor: &Actor,
+    actor: &AccountActor,
     src: ProjectId,
     dest: ProjectId,
 ) -> Result<()> {
@@ -91,7 +91,7 @@ async fn share(
 
 pub(super) async fn copy(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(src): Path<ProjectId>,
     headers: HeaderMap,
     Json(input): Json<Target>,
@@ -101,8 +101,9 @@ pub(super) async fn copy(
     }
     let parent = (input.parent_project_id > 0).then_some(ProjectId(input.parent_project_id));
     let batch = ProjectCopies::stage(&app, &actor, src, parent).await?;
-    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    let mut tx = actor.begin(&app).await?;
     lock(&mut tx, &actor, src, parent).await?;
+    actor.revalidate(&mut tx).await?;
     if let Some(version) = headers.get("x-astering-project-updated") {
         let current = sqlx::query_scalar::<_, Option<chrono::NaiveDateTime>>(
             "SELECT updated FROM projects WHERE id=$1",

@@ -1,6 +1,7 @@
 //! Resource permissions and deployment-level account operations are independent.
-//! These routes only accept authenticated human sessions. They do not inherit
-//! access from email, usage, AI or upstream licensed administration roles.
+//! Only explicitly scoped /teams, /users and project membership operations
+//! may accept account keys. System management requires a human session and
+//! checks the independent deployment-level role.
 
 mod accounts;
 pub(crate) use accounts::usage::{AiUsage, Usage};
@@ -9,8 +10,8 @@ pub(crate) use grants::agent;
 mod teams;
 
 use crate::{
-    Actor, Application, Problem, Result,
-    access::{Access, ProjectId, Tx},
+    Application, Problem, Result,
+    access::{Access, AccountActor, ProjectId, Tx},
 };
 use axum::{
     Router,
@@ -104,7 +105,7 @@ async fn member_ids(db: &mut PgConnection, team: i64) -> Result<Vec<i64>> {
     )
 }
 
-async fn project_admin(db: &mut PgConnection, actor: &Actor, id: ProjectId) -> Result<()> {
+async fn project_admin(db: &mut PgConnection, actor: &AccountActor, id: ProjectId) -> Result<()> {
     if Access::load(db, actor).await?.permission(id)? != 2 {
         return Err(Problem::denied());
     }
@@ -142,10 +143,15 @@ pub(crate) async fn lock_scope(db: &mut PgConnection, roots: &[i64]) -> Result<(
     Ok(())
 }
 
-pub(crate) async fn project_tx(app: &Application, actor: &Actor, p: ProjectId) -> Result<Tx> {
-    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+pub(crate) async fn project_tx(
+    app: &Application,
+    actor: &AccountActor,
+    p: ProjectId,
+) -> Result<Tx> {
+    let mut tx = actor.begin(app).await?;
     project_admin(&mut tx, actor, p).await?;
     lock_scope(&mut tx, &[p.0]).await?;
+    actor.revalidate(&mut tx).await?;
     project_admin(&mut tx, actor, p).await?;
     Ok(tx)
 }

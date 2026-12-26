@@ -3,6 +3,7 @@
 //! the transaction so the receipt cannot confuse revocation with lost access.
 use super::*;
 use crate::{
+    Actor,
     access::{Access, Tx},
     assistant::map_error,
 };
@@ -86,7 +87,7 @@ pub(crate) async fn inspect(
     if name == "list_project_users" {
         let mut data = users(
             State(app.clone()),
-            Actor(actor.0.clone()),
+            AccountActor::Human(Actor(actor.0.clone())),
             Path(p),
             RawQuery(query),
         )
@@ -150,7 +151,8 @@ async fn locked(app: &Application, actor: &Actor, name: &str, args: &Value) -> R
     if actor.id() == uid || target.is_empty() {
         return Err(Problem::denied());
     }
-    let mut tx = project_tx(app, actor, p).await?;
+    let account = AccountActor::Human(Actor(actor.0.clone()));
+    let mut tx = project_tx(app, &account, p).await?;
     let title: String=sqlx::query_scalar("SELECT title FROM projects p WHERE p.id=$1 AND owner_id<>$2
         AND NOT EXISTS(SELECT FROM project_ancestors a JOIN projects parent ON parent.id=a.ancestor_id WHERE a.project_id=p.id AND parent.is_archived)")
          .bind(p).bind(uid).fetch_optional(&mut *tx).await?.ok_or_else(Problem::denied)?;
