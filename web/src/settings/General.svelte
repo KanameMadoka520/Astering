@@ -342,11 +342,27 @@
 				<label>
 					{zh ? '快速添加语法' : 'Quick entry syntax'}<select bind:value={f.quick_add_magic_mode}>
 						<option value="disabled">{zh ? '关闭' : 'Off'}</option>
-						<option value="vikunja">Astering · *{zh ? '标签' : 'label'} +{zh ? '项目' : 'project'}</option>
-						<option value="todoist">Todoist · @{zh ? '标签' : 'label'} #{zh ? '项目' : 'project'}</option>
+						<option value="vikunja">
+							Astering · *{zh ? '标签' : 'label'} +{zh ? '项目' : 'project'} @{zh ? '成员' : 'user'}
+						</option>
+						<option value="todoist">
+							Todoist · @{zh ? '标签' : 'label'} #{zh ? '项目' : 'project'} +{zh ? '成员' : 'user'}
+						</option>
 					</select>
 				</label>
 				{#if f.quick_add_magic_mode !== 'disabled'}
+					<p>
+						{zh
+							? '在看板、列表、表格或甘特图里新建任务，用空格分隔标题和条件。识别后可先核对，也能按原文添加。'
+							: 'Separate titles and fields with spaces when adding tasks from a board, list, table or Gantt chart. Review the parsed fields or keep your original text.'}
+					</p>
+					<p>
+						{zh ? '例如' : 'Example'}
+						<code>
+							{zh ? '整理资料 明天 下午3点 !3' : 'Review notes tomorrow at 3 pm !3'}
+							{f.quick_add_magic_mode === 'todoist' ? '@' : '*'}{zh ? '研究' : 'Research'}
+						</code>
+					</p>
 					<p>
 						{zh
 							? '默认提醒相对截止时刻的分钟数，提前填负数，延后填正数。'

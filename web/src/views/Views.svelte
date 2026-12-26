@@ -18,6 +18,9 @@
 		CalendarRange,
 		GitBranch,
 	} from '@lucide/svelte'
+	import Preview from '../quick/Preview.svelte'
+	import { parse as parseEntry, type Plan } from '../quick/parse'
+	import type { Options } from '../quick/plan'
 	import { projectViewTasksList, tasksCreate } from '@sdk/sdk.gen'
 	import type { Session } from '../core/session'
 	import type { Lang, Project, ProjectView } from '../board/types'
@@ -131,6 +134,9 @@
 	let panel = $state<'columns' | 'schedule' | 'create' | 'filters'>()
 	let q = $derived(params.q)
 	let draft = $state('')
+	let review = $state.raw<{ parsed: Plan; options: Options }>()
+	let entryComposing = false,
+		composingReturn = false
 
 	let composing = false
 	let pending: ReturnType<typeof setTimeout>
@@ -217,7 +223,7 @@
 		panel = undefined
 	}
 	async function create() {
-		if (!canWrite || !draft.trim() || saving) return
+		if (!canWrite || !draft.trim() || saving || review || entryComposing || composingReturn) return
 		const title = draft.trim()
 		let schedule = {}
 		if (kind === 'gantt') {
@@ -229,6 +235,13 @@
 			}
 			schedule = { start_date, end_date }
 		}
+		if (!session.guest) {
+			const parsed = parseEntry([title], session.user.settings)
+			if (parsed) {
+				review = { parsed, options: schedule }
+				return
+			}
+		}
 		const saved = await board.run('create', async () => {
 			const { data } = await tasksCreate({
 				client: session.client,
@@ -236,7 +249,7 @@
 				body: { title, ...schedule },
 			})
 			session.check()
-			for (const key of [['board', pid], ['history'], ['upcoming']])
+			for (const key of [['board', pid], ['history'], ['upcoming'], ['calendar-tasks']])
 				void session.cache.invalidateQueries({ queryKey: key })
 			await session.cache.invalidateQueries({ queryKey: ['views', pid] })
 			return data
@@ -585,6 +598,16 @@
 								element.focus()
 							}}
 							bind:value={draft}
+							oncompositionstart={() => (entryComposing = true)}
+							oncompositionend={() => (entryComposing = false)}
+							onblur={() => (entryComposing = false)}
+							onkeydown={(e) => {
+								if (e.key === 'Enter' && (entryComposing || e.isComposing || e.keyCode === 229)) {
+									composingReturn = true
+									e.stopPropagation()
+									setTimeout(() => (composingReturn = false), 0)
+								}
+							}}
 							readonly={saving}
 						/>
 					</label>
@@ -597,6 +620,23 @@
 					</button>
 				</form>
 			</Drawer>
+			{#if review}
+				<Preview
+					{session}
+					{lang}
+					source={project}
+					guard={nav.guard}
+					options={review.options}
+					parsed={review.parsed}
+					close={() => (review = undefined)}
+					finish={(created) => {
+						draft = ''
+						panel = undefined
+						review = undefined
+						board.inform(tasks.some((t) => t.id === created[0]?.id) ? 'created' : 'createdHidden')
+					}}
+				/>
+			{/if}
 		{:else if panel === 'columns'}
 			<Drawer title={zh ? '显示列' : 'Columns'} closeLabel={t('close')} dismiss={close}>
 				<div class="column-list">

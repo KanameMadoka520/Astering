@@ -12,6 +12,9 @@
 	import type { BoardDrag } from './drag.svelte'
 	import type { BoardModel, Column } from './model.svelte'
 	import TaskCard from './TaskCard.svelte'
+	import Preview from '../quick/Preview.svelte'
+	import { parse, type Plan } from '../quick/parse'
+	import type { Task } from './types'
 
 	let {
 		board,
@@ -37,6 +40,8 @@
 	let owner = $state<HTMLElement>()
 	let viewport = $state<HTMLDivElement>()
 	let editor = $state<HTMLTextAreaElement>()
+	let composing = false
+	let review = $state.raw<{ parsed: Plan; draft: string }>()
 	let visible = $state(untrack(() => order < 5 || board.layout === 'ledger'))
 	let pinned = $state(false)
 	let items = $state.raw<VirtualItem[]>([])
@@ -160,8 +165,26 @@
 		})
 	})
 
+	function closeReview() {
+		review = undefined
+		void tick().then(() => editor?.focus({ preventScroll: true }))
+	}
+	function finish(tasks: Task[]) {
+		if (review?.draft === draft) board.quickDrafts.delete(lane.id)
+		board.inform(tasks.some((task) => !board.index.loaded.has(task.id!)) ? 'createdHidden' : 'created')
+		closeReview()
+	}
 	async function submit() {
-		if (creating) return
+		if (creating || composing || review || blocked || !board.addable(lane)) return
+		const s = board.props.session
+		if (s && !s.guest && !board.mask && titles.length) {
+			board.errors.delete(createKey)
+			const parsed = parse(titles, s.user.settings)
+			if (parsed) {
+				review = { parsed, draft }
+				return
+			}
+		}
 		const keepFocus = owner?.contains(document.activeElement)
 		await board.create(lane.id)
 		if (keepFocus && owner?.contains(document.activeElement)) editor?.focus({ preventScroll: true })
@@ -174,7 +197,7 @@
 		owner?.querySelector<HTMLButtonElement>('[data-add]')?.focus()
 	}
 	function inputKey(event: KeyboardEvent) {
-		if (event.isComposing || event.keyCode === 229) return
+		if (composing || event.isComposing || event.keyCode === 229) return
 		if (
 			event.key === 'Enter' &&
 			board.props.oncreatebatch &&
@@ -267,6 +290,9 @@
 				placeholder={t('title')}
 				value={draft}
 				onkeydown={inputKey}
+				oncompositionstart={() => (composing = true)}
+				oncompositionend={() => (composing = false)}
+				onblur={() => (composing = false)}
 				oninput={(event) => {
 					board.quickDrafts.set(lane.id, event.currentTarget.value)
 					board.errors.delete(createKey)
@@ -299,6 +325,18 @@
 				</button>
 			</div>
 		</div>
+	{/if}
+	{#if review && board.props.session && !board.mask}
+		<Preview
+			session={board.props.session}
+			lang={board.props.lang}
+			guard={board.props.guard}
+			source={board.props.project}
+			parsed={review.parsed}
+			options={{ bucket_id: lane.id }}
+			close={closeReview}
+			{finish}
+		/>
 	{/if}
 	{#if column.loaded > column.cards.length && !board.mask}
 		<div class="scope">{t('focusHidden')} {column.loaded - column.cards.length}</div>
