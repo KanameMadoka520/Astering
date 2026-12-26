@@ -1,0 +1,352 @@
+//! Reconstruct a portable .81 export without extracting arbitrary paths.
+//! The declared size bound and the actual bytes read are checked separately.
+use super::{extras::Extras, sources::*};
+use crate::{Problem, Result};
+use axum::http::StatusCode;
+use chrono::{DateTime, Utc};
+use serde_json::Value;
+use std::{
+    collections::{HashMap, HashSet},
+    io::{Cursor, Read},
+};
+use zip::ZipArchive;
+
+const INVALID: Problem = Problem::Request(StatusCode::BAD_REQUEST, 14010, "Invalid backup.");
+const LARGE: Problem = Problem::Request(
+    StatusCode::BAD_REQUEST,
+    14018,
+    "The backup exceeds the import limit.",
+);
+const MIB: usize = 1024 * 1024;
+type Archive<'a> = ZipArchive<Cursor<&'a [u8]>>;
+struct Backup<'a> {
+    source: Archive<'a>,
+    bytes: usize,
+    count: usize,
+}
+fn id(v: &Value, key: &str) -> Result<i64> {
+    v[key].as_i64().filter(|n| *n > 0).ok_or(INVALID)
+}
+fn string(v: &Value, key: &str) -> String {
+    v[key].as_str().unwrap_or_default().into()
+}
+fn date(v: &Value) -> Option<DateTime<Utc>> {
+    v.as_str()
+        .filter(|d| !d.starts_with("0001-"))
+        .and_then(|d| d.parse().ok())
+}
+fn items<'a>(v: &'a Value, k: &str) -> Result<&'a [Value]> {
+    match &v[k] {
+        Value::Null => Ok(&[]),
+        Value::Array(a) => Ok(a),
+        _ => Err(INVALID),
+    }
+}
+fn check_version(v: &[u8]) -> Result<()> {
+    let raw = std::str::from_utf8(v)
+        .map_err(|_| INVALID)?
+        .trim()
+        .trim_start_matches('v');
+    let mut parts = raw.split(['+', '-']).next().ok_or(INVALID)?.split('.');
+    let mut num = || {
+        parts
+            .next()
+            .and_then(|s| s.parse::<u32>().ok())
+            .ok_or(INVALID)
+    };
+    if (num()?, num()?, num()?) < (0, 20, 1) {
+        return Err(Problem::Request(
+            StatusCode::BAD_REQUEST,
+            14013,
+            "Unsupported export version.",
+        ));
+    }
+    if parts.next().is_some() {
+        return Err(INVALID);
+    }
+    Ok(())
+}
+impl Backup<'_> {
+    fn read(&mut self, path: &str, max: usize) -> Result<Vec<u8>> {
+        let file = self.source.by_name(path).map_err(|_| INVALID)?;
+        if !file.is_file() || file.encrypted() || file.is_symlink() {
+            return Err(INVALID);
+        }
+        let size = usize::try_from(file.size()).map_err(|_| LARGE)?;
+        if size > max || size > self.bytes {
+            return Err(LARGE);
+        }
+        let mut data = Vec::with_capacity(size);
+        file.take(size as u64 + 1)
+            .read_to_end(&mut data)
+            .map_err(|_| INVALID)?;
+        if data.len() != size {
+            return Err(INVALID);
+        }
+        self.bytes -= size;
+        Ok(data)
+    }
+    fn charge(&mut self, n: usize) -> Result<()> {
+        self.count = self.count.checked_sub(n).ok_or(LARGE)?;
+        Ok(())
+    }
+    fn project(&mut self, p: &Value, root: Option<i64>, all: &mut Vec<Project>) -> Result<()> {
+        self.charge(1)?;
+        let pid = id(p, "id")?;
+        let mut project = Project {
+            id: pid,
+            parent: root.or_else(|| id(p, "parent_project_id").ok()),
+            title: string(p, "title"),
+            description: string(p, "description"),
+            hex_color: string(p, "hex_color"),
+            archived: p["is_archived"].as_bool().unwrap_or_default(),
+            ..Default::default()
+        };
+        if let Ok(bg) = id(p, "background_file_id") {
+            project.background = Some(Attachment {
+                name: "background".into(),
+                data: self.read(&format!("files/{bg}"), 64 * MIB)?,
+                ..Default::default()
+            })
+        }
+        let mut buckets = HashMap::new();
+        for b in items(p, "buckets")? {
+            self.charge(1)?;
+            if buckets
+                .insert(id(b, "id")?, project.buckets.len())
+                .is_some()
+            {
+                return Err(INVALID);
+            }
+            project.buckets.push(string(b, "title"));
+        }
+        let mut lanes = HashMap::new();
+        for b in items(p, "task_buckets")? {
+            if let Some(idx) = buckets.get(&id(b, "bucket_id")?) {
+                lanes.entry(id(b, "task_id")?).or_insert(*idx);
+            }
+        }
+        let mut positions = HashMap::new();
+        for b in items(p, "positions")? {
+            if let Some(n) = b["position"].as_f64() {
+                positions.entry(id(b, "task_id")?).or_insert(n);
+            }
+        }
+        for t in items(p, "tasks")? {
+            self.charge(1)?;
+            let tid = id(t, "id")?;
+            let parent = items(&t["related_tasks"], "parenttask")?.first();
+
+            let mut task = Task {
+                id: tid,
+                title: string(t, "title"),
+                description: string(t, "description"),
+                parent: parent.and_then(|v| id(v, "id").ok()),
+                parent_project: parent.and_then(|v| id(v, "project_id").ok()),
+                done: t["done"].as_bool().unwrap_or(false),
+                done_at: date(&t["done_at"]),
+                created: date(&t["created"]),
+                due: date(&t["due_date"]),
+                start: date(&t["start_date"]),
+                end: date(&t["end_date"]),
+                percent_done: t["percent_done"].as_f64().unwrap_or_default(),
+                priority: t["priority"].as_i64().unwrap_or_default(),
+                hex_color: string(t, "hex_color"),
+                position: positions
+                    .get(&tid)
+                    .copied()
+                    .or_else(|| t["position"].as_f64())
+                    .unwrap_or_default(),
+                bucket: lanes
+                    .get(&tid)
+                    .copied()
+                    .or_else(|| buckets.get(&t["bucket_id"].as_i64()?).copied()),
+                repeat_after: t["repeat_after"].as_i64().unwrap_or_default(),
+                repeat_mode: t["repeat_mode"].as_i64().unwrap_or_default(),
+                all_day: t["all_day"].as_bool().unwrap_or_default(),
+                all_day_start: string(t, "all_day_start"),
+                all_day_end: string(t, "all_day_end"),
+                ..Default::default()
+            };
+            for r in items(t, "reminders")? {
+                self.charge(1)?;
+                task.reminders.push(Reminder {
+                    reminder: date(&r["reminder"]),
+                    relative_period: r["relative_period"].as_i64().unwrap_or_default(),
+                    relative_to: string(r, "relative_to"),
+                });
+            }
+            if task.reminders.is_empty() {
+                for r in items(t, "reminder_dates")? {
+                    self.charge(1)?;
+                    if let Some(dt) = date(r) {
+                        task.reminders.push(Reminder {
+                            reminder: Some(dt),
+                            relative_period: 0,
+                            relative_to: String::new(),
+                        });
+                    }
+                }
+            }
+            for l in items(t, "labels")? {
+                self.charge(1)?;
+                task.labels.push(Label {
+                    id: id(l, "id").ok(),
+                    title: string(l, "title"),
+                    color: string(l, "hex_color"),
+                });
+            }
+            for c in items(t, "comments")? {
+                self.charge(1)?;
+                task.comments.push(Comment {
+                    text: string(c, "comment"),
+                    created: date(&c["created"]),
+                });
+            }
+            for a in items(t, "attachments")? {
+                self.charge(1)?;
+                let aid = id(a, "id")?;
+                let file = &a["file"];
+                let fid = id(file, "id")?;
+                let data = self.read(&format!("files/{fid}"), 64 * MIB)?;
+                task.attachments.push(Attachment {
+                    id: Some(aid),
+                    name: string(file, "name"),
+                    mime: string(file, "mime"),
+                    created: date(&a["created"]),
+                    cover: t["cover_image_attachment_id"].as_i64() == Some(aid),
+                    data,
+                });
+            }
+            project.tasks.push(task)
+        }
+        all.push(project);
+        for child in items(p, "child_projects")? {
+            self.project(child, Some(pid), all)?
+        }
+        Ok(())
+    }
+}
+pub(super) fn projects(bytes: &[u8]) -> Result<(Vec<Project>, Extras)> {
+    let mut source = ZipArchive::new(Cursor::new(bytes))
+        .map_err(|_| Problem::Request(StatusCode::BAD_REQUEST, 14011, "Not a ZIP file."))?;
+    if source.len() > 20_000 {
+        return Err(LARGE);
+    }
+    let mut budget = 128u64 * 1024 * 1024;
+    let mut names = HashSet::new();
+    let mut extra = vec![];
+    for i in 0..source.len() {
+        let f = source.by_index_raw(i).map_err(|_| INVALID)?;
+        budget = budget.checked_sub(f.size()).ok_or(LARGE)?;
+        let n = f.name();
+        if f.enclosed_name().is_none()
+            || f.is_symlink()
+            || f.encrypted()
+            || !names.insert(n.to_string())
+        {
+            return Err(INVALID);
+        }
+        if f.is_dir() {
+            continue;
+        }
+        if n.starts_with("files/") && n[6..].parse::<i64>().ok().filter(|n| *n > 0).is_none() {
+            return Err(INVALID);
+        }
+        if n == "filters.json"
+            || n.starts_with("notes/")
+                && (n.ends_with("/note.json") || n.ends_with("/transcript.jsonl"))
+        {
+            extra.push(n.to_owned());
+        }
+    }
+    if !names.contains("data.json") {
+        return Err(Problem::Request(
+            StatusCode::BAD_REQUEST,
+            14009,
+            "Missing data.json.",
+        ));
+    }
+    let mut archive = Backup {
+        source,
+        bytes: 128 * MIB,
+        count: 100_000,
+    };
+    check_version(&archive.read("VERSION", 128)?)?;
+    let mut extras = Extras::default();
+    for name in extra {
+        extras.add(&name, &archive.read(&name, 16 * MIB)?)?;
+    }
+    let data = archive.read("data.json", 16 * MIB)?;
+    let records: Vec<Value> = serde_json::from_slice(&data).map_err(|_| INVALID)?;
+    if records.len() > 100_000 {
+        return Err(LARGE);
+    }
+    let mut all = vec![];
+    for p in records {
+        archive.project(&p, None, &mut all)?
+    }
+    let pids = all.iter().map(|p| p.id).collect::<HashSet<_>>();
+    let tids = all
+        .iter()
+        .flat_map(|p| p.tasks.iter().map(move |t| (p.id, t.id)))
+        .collect::<HashSet<_>>();
+    for p in &mut all {
+        p.parent = p.parent.filter(|id| pids.contains(id));
+        for t in &mut p.tasks {
+            if t.parent
+                .is_some_and(|id| !tids.contains(&(t.parent_project.unwrap_or(p.id), id)))
+            {
+                t.parent = None;
+                t.parent_project = None;
+            }
+        }
+    }
+    Ok((all, extras))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use zip::{ZipWriter, write::SimpleFileOptions};
+    fn archive(data: &str, entry: &str) -> Vec<u8> {
+        let mut out = ZipWriter::new(Cursor::new(vec![]));
+        for (name, bytes) in [
+            ("VERSION", "v2.7.1-aster.81"),
+            ("data.json", data),
+            (entry, "attached"),
+        ] {
+            out.start_file(name, SimpleFileOptions::default()).unwrap();
+            out.write_all(bytes.as_bytes()).unwrap();
+        }
+        out.finish().unwrap().into_inner()
+    }
+    #[test]
+    fn legacy_files_and_limits() {
+        assert!(projects(b"broken").is_err());
+        assert!(projects(&archive("[]", "../remove")).is_err());
+        assert!(projects(&archive("[]", "files/-20")).is_err());
+        assert!(check_version(b"0.19.1").is_err());
+        assert!(check_version(b"dev").is_err());
+        assert!(check_version(b"3.0.0-dev").is_ok());
+        assert!(check_version(b"0.20.1+61").is_ok());
+    }
+    #[test]
+    fn graph_and_attachments() {
+        let data = archive(
+            r#"[{"id":13,"title":"Parent","parent_project_id":99,"child_projects":[{"id":16,"title":"Child","tasks":[{"id":1,"title":"A","related_tasks":{"parenttask":[{"id":2}]},"cover_image_attachment_id":12,"attachments":[{"id":12,"file":{"id":23,"name":"a.png"}}]},{"id":2,"title":"B","related_tasks":{"parenttask":[{"id":83}]},"reminder_dates":["2026-01-01T10:00:00Z","2026-01-01T11:00:00Z"]}]}]}]"#,
+            "files/23",
+        );
+        let (list, _) = projects(&data).unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].parent, None);
+        assert_eq!(list[1].parent, Some(13));
+        let tasks = &list[1].tasks;
+        assert_eq!(tasks[0].parent, Some(2));
+        assert!(tasks[0].attachments[0].cover);
+        assert_eq!(tasks[0].attachments[0].data, b"attached");
+        assert_eq!(tasks[1].parent, None);
+        assert_eq!(tasks[1].reminders.len(), 2);
+    }
+}

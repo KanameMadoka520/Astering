@@ -81,6 +81,12 @@ pub(crate) fn sort(page: &Page, view: bool) -> Result<String> {
     Ok(order.join(","))
 }
 
+struct ImportedId {
+    field: String,
+    from_end: (usize, usize),
+    value: String,
+}
+
 struct Parser<'a> {
     text: &'a str,
     output: &'a mut Sql,
@@ -88,6 +94,7 @@ struct Parser<'a> {
     view: Option<i64>,
     zone: &'a str,
     count: usize,
+    references: Option<Vec<ImportedId>>,
 }
 impl Parser<'_> {
     fn take(&mut self, token: &str) -> bool {
@@ -169,7 +176,19 @@ impl Parser<'_> {
             .into_iter()
             .find(|t| self.take(t))
             .ok_or_else(Problem::invalid)?;
+        self.text = self.text.trim_start();
+        let start = self.text.len();
         let value = self.value()?;
+        if let Some(keys) = self.references.as_mut()
+            && matches!(name, "id" | "project" | "project_id" | "labels")
+            && matches!(op, "=" | "!=" | "in " | "not in ")
+        {
+            keys.push(ImportedId {
+                field: name.to_owned(),
+                from_end: (start, self.text.len()),
+                value: value.clone(),
+            });
+        }
         if name == "labels" || name == "assignees" {
             if !matches!(op, "=" | "!=" | "in " | "not in ") {
                 return Err(Problem::invalid());
@@ -367,12 +386,49 @@ pub(crate) fn add(
         view,
         zone,
         count: 0,
+        references: None,
     };
     parser.group(0)?;
     if !parser.text.trim().is_empty() {
         return Err(Problem::invalid());
     }
     Ok(())
+}
+
+/// Remap only numeric identifiers parsed by the real grammar. A search
+/// expression inside an escaped quoted title must remain byte-for-byte intact.
+pub(crate) fn import_ids(text: &str, resolve: impl Fn(&str, i64) -> i64) -> Result<String> {
+    if text.trim().is_empty() {
+        return Ok(text.into());
+    }
+    if text.len() > 16384 || text.contains('\0') {
+        return Err(Problem::invalid());
+    }
+    let mut query = Sql::new("SELECT 1 WHERE true");
+    let mut parser = Parser {
+        text,
+        output: &mut query,
+        nulls: false,
+        view: Some(1),
+        zone: "UTC",
+        count: 0,
+        references: Some(Vec::new()),
+    };
+    parser.group(0)?;
+    if !parser.text.trim().is_empty() {
+        return Err(Problem::invalid());
+    }
+    let mut result = text.to_owned();
+    for key in parser.references.unwrap_or_default().into_iter().rev() {
+        let ids = key
+            .value
+            .split(',')
+            .map(|s| number(s.trim()).map(|n| resolve(&key.field, n).to_string()))
+            .collect::<Result<Vec<_>>>()?;
+        let (start, end) = key.from_end;
+        result.replace_range(text.len() - start..text.len() - end, &ids.join(","));
+    }
+    Ok(result)
 }
 
 #[cfg(test)]

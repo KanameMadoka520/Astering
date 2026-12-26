@@ -182,7 +182,7 @@ fn rewrite(
         (task == old).then(|| map.get(&id).map(|attachment| (new, *attachment)))
     })
 }
-fn rewrite_matching(
+pub(super) fn rewrite_matching(
     roots: &richtext::Roots,
     body: &str,
     replace: impl Fn(i64, i64) -> Option<Option<(i64, i64)>> + Send + Sync,

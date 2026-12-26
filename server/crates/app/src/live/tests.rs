@@ -475,3 +475,24 @@ async fn navigation_contract() {
         api(&service,&a,"POST","/ai/navigation/transcribe",json!({"source":"personal","audio":"YQ=="}),400).await;
     }).await;
 }
+
+pub(crate) async fn install_domains(app: &Application) {
+    // live::tests::isolated creates a fresh, random schema on the designated
+    // conversations database, removes it on panic, and creates identity tables.
+    // Copy DDL only. Never share sequence counters or rows with public.
+    sqlx::raw_sql(r#"
+    DO $block$
+    DECLARE tbl text;
+    BEGIN
+      IF current_schema !~ '^live_[0-9a-f]{32}$' THEN RAISE EXCEPTION 'expected isolated schema'; END IF;
+      FOR tbl IN SELECT tablename FROM pg_tables WHERE schemaname='public' AND NOT EXISTS
+        (SELECT FROM pg_tables own WHERE own.schemaname=current_schema AND own.tablename=pg_tables.tablename)
+      LOOP
+        EXECUTE format('CREATE TABLE %I (LIKE public.%I INCLUDING ALL)',tbl,tbl);
+        IF EXISTS(SELECT FROM information_schema.columns WHERE table_schema='public' AND table_name=tbl AND column_name='id' AND column_default LIKE 'nextval%') THEN
+          EXECUTE format('CREATE SEQUENCE %I OWNED BY %I.id',tbl||'_seq',tbl);
+          EXECUTE format('ALTER TABLE %I ALTER COLUMN id SET DEFAULT nextval(%L)',tbl,tbl||'_seq');
+        END IF;
+      END LOOP;
+    END $block$;"#).execute(&app.0.pool).await.unwrap();
+}

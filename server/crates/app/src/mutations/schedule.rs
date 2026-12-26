@@ -8,20 +8,20 @@ use std::collections::BTreeMap;
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(crate) struct Schedule {
-    start_date: Option<DateTime<Utc>>,
-    end_date: Option<DateTime<Utc>>,
-    due_date: Option<DateTime<Utc>>,
-    all_day: bool,
-    all_day_start: String,
-    all_day_end: String,
-    reminders: Option<Vec<Reminder>>,
+    pub(crate) start_date: Option<DateTime<Utc>>,
+    pub(crate) end_date: Option<DateTime<Utc>>,
+    pub(crate) due_date: Option<DateTime<Utc>>,
+    pub(crate) all_day: bool,
+    pub(crate) all_day_start: String,
+    pub(crate) all_day_end: String,
+    pub(crate) reminders: Option<Vec<Reminder>>,
 }
-#[derive(Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
-struct Reminder {
-    reminder: Option<DateTime<Utc>>,
-    relative_period: i64,
-    relative_to: String,
+pub(crate) struct Reminder {
+    pub(crate) reminder: Option<DateTime<Utc>>,
+    pub(crate) relative_period: i64,
+    pub(crate) relative_to: String,
 }
 fn zero() -> NaiveDateTime {
     NaiveDate::from_ymd_opt(1, 1, 1)
@@ -78,7 +78,7 @@ impl Schedule {
         }
         Ok(())
     }
-    pub(super) async fn save(
+    pub(crate) async fn save(
         &self,
         db: &mut PgConnection,
         id: TaskId,

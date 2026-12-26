@@ -12,6 +12,7 @@ mod dav;
 mod drive;
 mod error;
 mod filters;
+mod imports;
 mod inbound;
 mod live;
 mod mutations;
@@ -132,6 +133,7 @@ impl Application {
             .route("/health", get(health))
             .route("/info", get(info))
             .merge(admin::routes())
+            .merge(imports::routes(self.0.drive.upload_bytes()))
             .merge(projects::routes())
             .merge(filters::routes())
             .merge(versions::routes())
@@ -225,7 +227,7 @@ async fn info(State(app): State<Application>) -> Json<Value> {
         "task_attachments_enabled":app.0.drive.attachments,
         "enabled_background_providers":app.0.drive.background_providers(),
         "auth":{"openid_connect":app.0.auth.openid_info(),"local":{"enabled":app.0.local_enabled,"registration_enabled":app.0.registration_enabled}},
-        "concurrent_writes":true,"available_migrators":[],"enabled_pro_features":[],"motd":""
+        "concurrent_writes":true,"available_migrators":imports::NAMES,"enabled_pro_features":[],"motd":""
     }))
 }
 

@@ -129,6 +129,28 @@ pub(super) async fn create(
     Ok((StatusCode::CREATED, response(&app, &actor, id).await?))
 }
 
+/// Import jobs may name only a parent created earlier in this same
+/// transaction. They never accept an existing database ID from an export.
+pub(crate) async fn imported(
+    db: &mut PgConnection,
+    actor: &Actor,
+    title: String,
+    description: String,
+    hex_color: String,
+    is_archived:bool,
+    parent: Option<i64>,
+) -> Result<ProjectId> {
+    let mut fields = Fields {
+        title,
+        description,
+        hex_color,
+        is_archived,
+        ..Fields::default()
+    };
+    fields.validate().await?;
+    insert(db, actor, fields, parent).await
+}
+
 pub(super) async fn insert(
     db: &mut PgConnection,
     actor: &dyn Subject,

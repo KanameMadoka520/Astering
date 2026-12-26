@@ -8,6 +8,7 @@ mod background_revision;
 mod blob;
 pub(crate) mod chat_images;
 mod export;
+pub(crate) mod import;
 pub(crate) mod history;
 mod images;
 pub(crate) mod mounts;
@@ -169,6 +170,9 @@ impl Store {
             providers.push("unsplash")
         }
         providers
+    }
+    pub(crate) fn upload_bytes(&self) -> usize {
+        self.limit
     }
     pub(crate) fn max_file_size(&self) -> String {
         format!("{}MB", self.limit / MIB)

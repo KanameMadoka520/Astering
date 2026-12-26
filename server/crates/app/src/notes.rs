@@ -1,7 +1,7 @@
 //! Personal Markdown and immutable final speech. Only an authenticated human
 //! session enters these routes. The .81 tables remain readable in both directions.
 pub(crate) mod agent;
-mod capture;
+pub(crate) mod capture;
 mod search;
 pub(crate) mod segments;
 
@@ -174,7 +174,11 @@ async fn create(
     tx.commit().await?;
     Ok((StatusCode::CREATED, app.envelope("AsterNote", item)))
 }
-async fn create_in(db: &mut sqlx::PgConnection, owner: i64, mut edit: Edit) -> Result<Value> {
+pub(crate) async fn create_in(
+    db: &mut sqlx::PgConnection,
+    owner: i64,
+    mut edit: Edit,
+) -> Result<Value> {
     edit.normalize()?;
     let row = sqlx::query_as::<_, Note>(&format!(
         "INSERT INTO aster_notes(owner_id,title,content,pinned,revision,

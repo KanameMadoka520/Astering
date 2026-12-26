@@ -271,6 +271,18 @@ pub async fn checked_post(url: Url) -> Result<reqwest::RequestBuilder> {
     Ok(checked_client(&url).await?.post(url))
 }
 
+/// Only for releasing a Planka login created by this import. The caller
+/// must verify the exact original origin before adding the session header.
+pub async fn checked_planka_logout(url: Url) -> Result<reqwest::RequestBuilder> {
+    if url.scheme() != "https"
+        || url.query().is_some()
+        || !url.path().ends_with("/api/access-tokens/me")
+    {
+        return Err(Failure::Destination);
+    }
+    Ok(checked_client(&url).await?.delete(url))
+}
+
 /// Legacy webhooks alone can explicitly opt into public HTTP. This path
 /// never returns a general-purpose client and is not used by model adapters.
 pub async fn webhook_request(url: Url, allow_http: bool) -> Result<reqwest::RequestBuilder> {

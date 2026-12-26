@@ -280,6 +280,32 @@ async fn save(
             body = patched(old, body)?;
         }
     }
+    let id = store(&mut tx, &app, &actor, edit, body).await?;
+    let mut data = record(&mut tx, uid, id, false).await?;
+    tx.commit().await?;
+    data.as_object_mut().unwrap().remove("max_permission");
+    data["owner"] = Value::Null;
+    Ok(app.envelope("SavedFilter", data))
+}
+
+/// Reuse exactly the normal parser, owner and placement logic. The archive
+/// may not identify an existing filter to overwrite.
+pub(crate) async fn imported(
+    db: &mut PgConnection,
+    app: &Application,
+    actor: &crate::Actor,
+    body: Value,
+) -> Result<()> {
+    store(db, app, actor, None, body).await.map(|_| ())
+}
+async fn store(
+    db: &mut PgConnection,
+    app: &Application,
+    actor: &dyn Subject,
+    edit: Option<(i64, bool)>,
+    body: Value,
+) -> Result<i64> {
+    let uid = actor.id();
     let f = Fields::parse(body).await?;
     let value = json!(f.filters);
     let query = if edit.is_some() {
@@ -298,19 +324,16 @@ async fn save(
     if let Some((id, _)) = edit {
         q = q.bind(id);
     }
-    let (id, created) = q.fetch_one(&mut *tx).await?;
+    let (id, created) = q.fetch_one(&mut *db).await?;
     let p = virtual_id(id)?;
     if edit.is_none() {
-        astering_project_core::initial_views(&mut tx, p, uid, None, created).await?
+        astering_project_core::initial_views(db, p, uid, None, created).await?
     }
-    let zone = tasks::timezone(&mut tx, &app, &actor, "").await?;
-    let access = Access::load(&mut tx, &actor).await?;
-    placement::sync(&mut tx, p, &f.filters, &zone, access.ids()).await?;
-    let mut data = record(&mut tx, uid, id, false).await?;
-    tx.commit().await?;
-    data.as_object_mut().unwrap().remove("max_permission");
-    data["owner"] = Value::Null;
-    Ok(app.envelope("SavedFilter", data))
+    let zone = tasks::timezone(db, app, actor, "").await?;
+    let access = Access::load(db, actor).await?;
+    placement::sync(db, p, &f.filters, &zone, access.ids()).await?;
+
+    Ok(id)
 }
 async fn remove(
     State(app): State<Application>,

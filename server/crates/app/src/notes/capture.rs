@@ -17,7 +17,7 @@ const TIME: Problem = Problem::Request(
 );
 
 #[derive(Deserialize)]
-pub(super) struct Sentence {
+pub(crate) struct Sentence {
     client_id: String,
     text: String,
     start_ms: i64,
@@ -37,7 +37,7 @@ pub(super) struct Sentence {
 }
 
 #[derive(sqlx::FromRow, PartialEq, Eq)]
-pub(super) struct Capture {
+pub(crate) struct Capture {
     pub client_id: String,
     pub text: String,
     pub start_ms: i64,
@@ -68,7 +68,7 @@ fn uuid(s: &str) -> Option<String> {
 }
 
 impl Sentence {
-    pub(super) fn normalize(self) -> Result<Capture> {
+    pub(crate) fn normalize(self) -> Result<Capture> {
         let client_id = uuid(&self.client_id).ok_or_else(|| invalid("note_invalid_client_id"))?;
         if self.text.len() > 65536 || self.text.trim().is_empty() || self.text.contains('\0') {
             return Err(invalid("note_invalid_segment"));
@@ -129,7 +129,7 @@ pub(super) async fn known_zone(db: &mut PgConnection, zone: &str) -> Result<bool
 }
 
 impl Capture {
-    pub(super) async fn validate_zone(&self, db: &mut PgConnection) -> Result<()> {
+    pub(crate) async fn validate_zone(&self, db: &mut PgConnection) -> Result<()> {
         if !self.timezone.is_empty() && !known_zone(db, &self.timezone).await? {
             return Err(CLOCK);
         }

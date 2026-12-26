@@ -15,7 +15,7 @@ use sqlx::{PgConnection, Row};
 pub(crate) mod agent;
 mod announcement;
 mod duplicate;
-mod edit;
+pub(crate) mod edit;
 mod eraser;
 mod history;
 mod layouts;
