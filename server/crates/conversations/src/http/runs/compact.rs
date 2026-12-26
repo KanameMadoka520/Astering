@@ -60,7 +60,7 @@ pub(super) async fn start(
         })
         .await;
     match result {
-        Ok(out) => api.success("Conversation", out),
+        Ok(out) => api.created("Conversation", out),
         Err(e) => api.error(e),
     }
 }

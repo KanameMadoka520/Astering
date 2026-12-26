@@ -39,7 +39,11 @@ pub(super) async fn usages(
     actor: Actor,
     Path(id): Path<i64>,
 ) -> Result<Json<Vec<Value>>> {
-    lookup(&app, &actor, id).await?;
+    Ok(Json(locations(&app, &actor, id).await?))
+}
+
+pub(super) async fn locations(app: &Application, actor: &Actor, id: i64) -> Result<Vec<Value>> {
+    lookup(app, actor, id).await?;
     let pinned: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT FROM drive_chat_refs WHERE file_id=$1 AND owner_id=$2)",
     )
@@ -49,7 +53,7 @@ pub(super) async fn usages(
     .await?;
     let mut chat = BTreeMap::new();
     if pinned {
-        for c in chats(&app, &actor, id).await? {
+        for c in chats(app, actor, id).await? {
             chat.insert(c.id.to_string(), c);
         }
     }
@@ -109,5 +113,5 @@ pub(super) async fn usages(
             "title":c.title,"url":format!("/ai?chat={}",c.id),"restricted":false}),
         );
     }
-    Ok(Json(rows))
+    Ok(rows)
 }

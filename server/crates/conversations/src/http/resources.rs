@@ -1,4 +1,5 @@
 pub(super) mod attachments;
+mod personal_storage;
 use super::Api;
 use crate::{
     Error, Metadata, Owner, Result, Uuid,
@@ -28,6 +29,7 @@ type Body<T> = std::result::Result<Json<T>, JsonRejection>;
 
 pub(super) fn routes() -> Router<Api> {
     Router::new()
+        .route("/user/storage/conversations", get(personal_storage::list))
         .route("/ai/conversations", post(create))
         .route("/ai/conversations/{id}", get(detail).delete(delete))
         .route("/ai/conversations/{id}/organization", post(organize))
@@ -236,7 +238,7 @@ async fn update(
                 if let Some(live) = response.directory.0.live.get(owner, id) {
                     live.overlay(&mut out)
                 }
-                Ok(response.success("Conversation", out))
+                Ok(response.created("Conversation", out))
             },
         )
         .await
@@ -389,7 +391,7 @@ async fn insert(api: Api, Extension((owner, principal)): Actor, origin: Origin) 
                     return Err(e);
                 }
             }
-            Ok(response.success("Conversation", result))
+            Ok(response.created("Conversation", result))
         })
         .await;
     result.unwrap_or_else(|e| api.error(e))
@@ -403,21 +405,46 @@ async fn delete(
     let Some(id) = id_of(path) else {
         return api.invalid();
     };
-    let access = api.access(principal);
-    let result = api
-        .directory
-        .job(&api.directory.0.writers, move |inner, cancel| {
+    match remove(&api.directory, api.access(principal), owner, id, None).await {
+        Ok(_) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => api.error(e),
+    }
+}
+
+// Normal deletion and space cleanup share the writer, running check, SID
+// guard, ciphertext unlink, directory sync, index, pins and legacy GC.
+async fn remove(
+    directory: &crate::Directory,
+    access: Access,
+    owner: Owner,
+    id: Uuid,
+    expected: Option<String>,
+) -> Result<i64> {
+    directory
+        .job(&directory.0.writers, move |inner, cancel| {
             let account = inner.account(owner);
             let _shared = account.lifecycle.read();
             let _membership = account.membership.lock();
             let slot = account.writer(id);
             let _writer = slot.lock();
             if inner.live.get(owner, id).is_some() {
-                return Err(Error::Changed);
+                return Err(if expected.is_some() {
+                    Error::Busy
+                } else {
+                    Error::Changed
+                });
             }
             cancel.check()?;
             let files = inner.files(owner)?;
-            let (stamp, bytes) = files.load_record(id)?;
+            let (stamp, bytes) = if let Some(revision) = expected {
+                let (stamp, bytes, current) = files.reviewed(id)?;
+                if current != revision {
+                    return Err(Error::Changed);
+                }
+                (stamp, bytes)
+            } else {
+                files.load_record(id)?
+            };
             Record::from_bytes(&bytes, id)?;
             let refs = References::from_bytes(&bytes)?;
             drop(bytes);
@@ -441,13 +468,9 @@ async fn delete(
             // On any ambiguity a redundant pin is safer than a dangling reference.
             let _ = access.release(id);
             cleanup_legacy(&files, &refs.legacy);
-            Ok(())
+            Ok(stamp.size() as i64)
         })
-        .await;
-    match result {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(e) => api.error(e),
-    }
+        .await
 }
 
 fn cleanup_legacy(files: &Files<'_>, candidates: &BTreeSet<String>) {

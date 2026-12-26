@@ -46,6 +46,13 @@ impl Api {
         .into_response()
     }
 
+    // .81 uses 201 for successful conversation commands except /read.
+    fn created(&self, name: &str, body: impl Serialize) -> Response {
+        let mut response = self.success(name, body);
+        *response.status_mut() = StatusCode::CREATED;
+        response
+    }
+
     fn failure(&self, status: StatusCode, detail: &'static str) -> Response {
         let mut response = (
             status,

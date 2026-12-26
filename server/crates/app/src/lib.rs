@@ -61,7 +61,7 @@ impl Actor {
 
 impl Application {
     pub async fn connect(cfg: Config) -> std::result::Result<Self, &'static str> {
-        let drive = drive::Store::new(cfg.files.clone(), &cfg.public_url)?;
+        let drive = drive::Store::new(cfg.files.clone(), &cfg.public_url, &cfg.secret)?;
         let usage = collaboration::Usage::new(cfg.files.clone());
         let conversations = Directory::new(cfg.files, &cfg.secret, cfg.page_max as usize)
             .map_err(|_| "Cannot initialize conversation directory")?;

@@ -34,6 +34,42 @@ impl Document {
             self.turns()?.last().ok_or(Error::Changed)?.get(),
         )?)
     }
+    /// Stopping a paused .81 turn is a durable cancellation. Preserve
+    /// unknown extension fields, other turns and retained model contexts.
+    pub fn stop_paused(&mut self) -> Result<bool> {
+        let mut turns = self.turns()?;
+        let n = turns.len();
+        let Some(last) = turns.last_mut() else {
+            return Ok(false);
+        };
+        let mut turn = Self::parse(last.get().as_bytes())?;
+        if !matches!(
+            turn.get::<String>("status")?.as_str(),
+            "awaiting_approval" | "awaiting_input" | "paused"
+        ) {
+            return Ok(false);
+        }
+        let at = now();
+        turn.set("status", "stopped")?;
+        turn.set("finished", &at)?;
+        let mut result: BTreeMap<String, Raw> = turn.get("result")?;
+        result.remove("pending");
+        result.remove("pause");
+        turn.set("result", result)?;
+        *last = to_raw_value(&turn.0)?;
+        let mut states: Vec<Raw> = self.get("states")?;
+        if states.len() > n {
+            return Err(Error::InvalidRecord);
+        }
+        if states.len() == n {
+            states[n - 1] = to_raw_value(&Value::Null)?;
+            self.set("states", states)?;
+        }
+        self.set("turns", turns)?;
+        self.set("updated", at)?;
+        Ok(true)
+    }
+
     pub fn update(&mut self, turn: &Value, state: &Engine, append: bool) -> Result<()> {
         let mut turns = self.turns()?;
         if !append {

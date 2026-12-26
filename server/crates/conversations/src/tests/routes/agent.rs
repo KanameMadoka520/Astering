@@ -88,7 +88,7 @@ async fn go(db: PgPool, _: String) {
         assert_eq!(saved[field], cfg[field]);
     }
     exercise(&app, &b, &a, &c, &shared, &tools).await;
-    let suspended = api(&app, &b, "POST", BASE, json!({"title":"revocation"}), 200).await;
+    let suspended = api(&app, &b, "POST", BASE, json!({"title":"revocation"}), 201).await;
     let path = format!("{BASE}/{}", suspended["id"].as_str().unwrap());
     let payload = json!({"request_id":Uuid::new_v4(),"message":"stop"});
     api(
@@ -97,7 +97,7 @@ async fn go(db: PgPool, _: String) {
         "POST",
         &format!("{path}/messages"),
         payload.clone(),
-        200,
+        201,
     )
     .await;
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -194,7 +194,7 @@ impl Gateway for Fixture {
                 ..Default::default()
             });
         }
-        if let Some(move_task) = messages.iter().find(|m| m.content == "move") {
+        if let Some(move_task) = messages.iter().find(|m| m.content == "move with image") {
             assert_eq!(move_task.pictures.len(), 1);
             assert_eq!(move_task.pictures[0].mime, "image/png");
         }
@@ -208,7 +208,7 @@ impl Gateway for Fixture {
                 arguments: arguments.to_string(),
             },
         };
-        if last.content == "move" {
+        if matches!(last.content.as_str(), "move" | "move with image") {
             assert!(tools.iter().any(|d| d.name == "find_tools"));
             assert!(!tools.iter().any(|d| d.name == "move_task"));
             msg.tool_calls
@@ -255,13 +255,13 @@ async fn wait_for(app: &Router, auth: &str, path: &str, status: &str) -> Value {
     panic!("worker timed out")
 }
 async fn exercise(app: &Router, b: &str, a: &str, c: &str, shared: &str, tools: &TestTools) {
-    let chat = api(app, b, "POST", BASE, json!({"title":"agent"}), 200).await;
+    let chat = api(app, b, "POST", BASE, json!({"title":"agent"}), 201).await;
     let path = format!("{BASE}/{}", chat["id"].as_str().unwrap());
     let send = format!("{path}/messages");
     let payload = |message: &str| json!({"request_id":Uuid::new_v4(),"message":message,"history":[],"mode":"write","approval":"review","connection_id":shared,"write_project_ids":[4]});
     let input = payload("wait");
     api(app, c, "POST", &send, input.clone(), 400).await;
-    let active = api(app, b, "POST", &send, input.clone(), 200).await;
+    let active = api(app, b, "POST", &send, input.clone(), 201).await;
     assert!(!active.to_string().contains("/owner/"));
     let turn = &active["turns"][0]["id"];
     let receipt = json!({"turn_id":turn,"request_id":Uuid::new_v4(),"message":"additional"});
@@ -271,14 +271,14 @@ async fn exercise(app: &Router, b: &str, a: &str, c: &str, shared: &str, tools: 
         "POST",
         &format!("{path}/steer"),
         receipt.clone(),
-        200,
+        201,
     )
     .await;
-    api(app, b, "POST", &format!("{path}/steer"), receipt, 200).await;
+    api(app, b, "POST", &format!("{path}/steer"), receipt, 201).await;
     api(app, b, "POST", &send, payload("busy"), 409).await;
     api(app, b, "DELETE", &path, Value::Null, 409).await;
     api(app, a, "GET", &path, Value::Null, 404).await;
-    let second = api(app, b, "POST", BASE, json!({"title":"second"}), 200).await;
+    let second = api(app, b, "POST", BASE, json!({"title":"second"}), 201).await;
     let other = format!("{BASE}/{}", second["id"].as_str().unwrap());
     api(
         app,
@@ -286,10 +286,10 @@ async fn exercise(app: &Router, b: &str, a: &str, c: &str, shared: &str, tools: 
         "POST",
         &format!("{other}/messages"),
         payload("stop"),
-        200,
+        201,
     )
     .await;
-    api(app, b, "POST", &format!("{other}/stop"), Value::Null, 204).await;
+    api(app, b, "POST", &format!("{other}/stop"), Value::Null, 201).await;
     wait_for(app, b, &other, "stopped").await;
     let req = Request::builder()
         .uri(format!("{path}/events"))
@@ -318,7 +318,7 @@ async fn exercise(app: &Router, b: &str, a: &str, c: &str, shared: &str, tools: 
     let done = wait_for(app, b, &path, "completed").await;
     assert_eq!(done["result"]["reply"], "已完成 additional");
     assert_eq!(done["steering"][0]["status"], "applied");
-    let replay = api(app, b, "POST", &send, input, 200).await;
+    let replay = api(app, b, "POST", &send, input, 201).await;
     assert_eq!(replay["turns"].as_array().unwrap().len(), 1);
     let mut png = std::io::Cursor::new(Vec::new());
     image::DynamicImage::new_rgba8(2, 2)
@@ -329,17 +329,17 @@ async fn exercise(app: &Router, b: &str, a: &str, c: &str, shared: &str, tools: 
         b,
         &format!("{path}/attachments"),
         &png.into_inner(),
-        200,
+        201,
     )
     .await;
-    let mut move_image = payload("move");
+    let mut move_image = payload("move with image");
     move_image["attachment_ids"] = json!([image["id"]]);
-    api(app, b, "POST", &send, move_image, 200).await;
+    api(app, b, "POST", &send, move_image, 201).await;
     let paused = wait_for(app, b, &path, "awaiting_approval").await;
     assert!(tools.0.lock().is_empty());
     let mut approve = json!({"decision":"approve","turn_id":paused["id"],"operation_id":paused["result"]["pending"]["id"]});
     let review = format!("{path}/review");
-    api(app, b, "POST", &review, approve.clone(), 200).await;
+    api(app, b, "POST", &review, approve.clone(), 201).await;
     let done = wait_for(app, b, &path, "completed").await;
     assert_eq!(done["result"]["operations"][0]["status"], "succeeded");
     assert_eq!(tools.0.lock().len(), 1);
@@ -349,7 +349,7 @@ async fn exercise(app: &Router, b: &str, a: &str, c: &str, shared: &str, tools: 
     let mut limited = payload("move");
     limited["write_project_ids"] = json!([8]);
     limited["approval"] = "unattended".into();
-    api(app, b, "POST", &send, limited, 200).await;
+    api(app, b, "POST", &send, limited, 201).await;
     let done = wait_for(app, b, &path, "completed").await;
     assert!(
         done["result"]["reply"]
@@ -359,7 +359,7 @@ async fn exercise(app: &Router, b: &str, a: &str, c: &str, shared: &str, tools: 
     );
     assert_eq!(tools.0.lock().len(), 1);
     let compact = format!("{path}/compact");
-    let start = api(app, b, "POST", &compact, json!({}), 200).await;
+    let start = api(app, b, "POST", &compact, json!({}), 201).await;
     assert_eq!(start["compacting"], true);
     api(app, b, "POST", &compact, json!({}), 409).await;
     api(app, b, "POST", &send, payload("not now"), 409).await;
@@ -369,7 +369,7 @@ async fn exercise(app: &Router, b: &str, a: &str, c: &str, shared: &str, tools: 
         "POST",
         &format!("{other}/messages"),
         payload("different conversation"),
-        200,
+        201,
     )
     .await;
     wait_for(app, b, &other, "completed").await;
@@ -386,19 +386,28 @@ async fn exercise(app: &Router, b: &str, a: &str, c: &str, shared: &str, tools: 
         "POST",
         &send,
         payload("simulate_summary_failure"),
-        200,
+        201,
     )
     .await;
     wait_for(app, b, &path, "completed").await;
-    api(app, b, "POST", &compact, json!({}), 200).await;
+    api(app, b, "POST", &compact, json!({}), 201).await;
     let failed = compact_result(app, b, &path).await;
     assert_eq!(failed["compact_error"], "PROVIDER_UNREACHABLE");
     assert_eq!(failed["compactions"], summary["compactions"]);
-    api(app, b, "POST", &compact, json!({}), 200).await;
-    api(app, b, "POST", &format!("{path}/stop"), Value::Null, 204).await;
+    api(app, b, "POST", &compact, json!({}), 201).await;
+    api(app, b, "POST", &format!("{path}/stop"), Value::Null, 201).await;
     let stop = compact_result(app, b, &path).await;
     assert_eq!(stop["compact_error"], "STOPPED");
     assert_eq!(stop["compactions"], summary["compactions"]);
+    let action = payload("move");
+    api(app, b, "POST", &send, action, 201).await;
+    let pending = wait_for(app, b, &path, "awaiting_approval").await;
+    assert!(!pending["result"]["pending"].is_null());
+    let cancel = format!("{path}/stop");
+    api(app, b, "POST", &cancel, Value::Null, 201).await;
+    let stopped = wait_for(app, b, &path, "stopped").await;
+    assert!(stopped["result"]["pending"].is_null());
+    api(app, b, "POST", &cancel, Value::Null, 201).await;
     assert_eq!(tools.0.lock().len(), 1);
 }
 

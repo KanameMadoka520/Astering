@@ -260,7 +260,7 @@ async fn apply(api: Api, Extension((user, principal)): Actor, id: Uuid, draft: D
         .await
     {
         Ok(None) => StatusCode::NO_CONTENT.into_response(),
-        Ok(Some(file)) => api.success("ChatAttachment", file),
+        Ok(Some(file)) => api.created("ChatAttachment", file),
         Err(e) => api.error(e),
     }
 }

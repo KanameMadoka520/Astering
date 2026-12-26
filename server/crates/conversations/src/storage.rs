@@ -170,6 +170,15 @@ impl<'a> Files<'a> {
     }
 
     pub fn visit(&self, mut visit: impl FnMut(Uuid, Stamp) -> Result<()>) -> Result<()> {
+        self.visit_stamps(|id, stamp| visit(id, stamp?))
+    }
+
+    /// The personal inventory skips unreadable entries and marks its totals
+    /// incomplete. Other callers continue to fail closed through visit().
+    pub fn visit_stamps(
+        &self,
+        mut visit: impl FnMut(Uuid, Result<Stamp>) -> Result<()>,
+    ) -> Result<()> {
         for (i, entry) in Dir::read_from(&self.dir)?.enumerate() {
             if i >= 100_000 {
                 return Err(Error::Limit);
@@ -186,7 +195,7 @@ impl<'a> Files<'a> {
             if let Ok(id) = Uuid::parse_str(name)
                 && id.to_string() == name
             {
-                visit(id, self.stamp(id)?)?;
+                visit(id, self.stamp(id))?;
             }
         }
         Ok(())
@@ -201,7 +210,7 @@ impl<'a> Files<'a> {
         )?))
     }
 
-    fn load(&self, name: &str, aad: &str, limit: usize) -> Result<(Stamp, Vec<u8>)> {
+    fn sealed(&self, name: &str, limit: usize) -> Result<(Stamp, Vec<u8>)> {
         let mut file = self.file(name)?;
         let stamp = Stamp::for_file(&file)?;
         if stamp.size > (limit + OVERHEAD) as u64 {
@@ -212,7 +221,25 @@ impl<'a> Files<'a> {
         if stamp != Stamp::for_file(&file)? {
             return Err(Error::Changed);
         }
+        Ok((stamp, data))
+    }
+
+    fn load(&self, name: &str, aad: &str, limit: usize) -> Result<(Stamp, Vec<u8>)> {
+        let (stamp, data) = self.sealed(name, limit)?;
         Ok((stamp, self.key.open(data, aad)?))
+    }
+
+    /// Hash precisely the bytes authenticated below, without a second path
+    /// lookup or copy. No record body leaves the conversations crate.
+    #[cfg(feature = "http")]
+    pub fn reviewed(&self, id: Uuid) -> Result<(Stamp, Vec<u8>, String)> {
+        use std::fmt::Write as _;
+        let (stamp, data) = self.sealed(&format!("{id}.enc"), RECORD_LIMIT)?;
+        let mut revision = String::with_capacity(64);
+        for b in ring::digest::digest(&SHA256, &data).as_ref() {
+            write!(revision, "{b:02x}").map_err(|_| Error::Storage)?;
+        }
+        Ok((stamp, self.key.open(data, &self.aad(id))?, revision))
     }
 
     fn save<G>(

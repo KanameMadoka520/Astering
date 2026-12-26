@@ -50,6 +50,9 @@ impl Live {
     }
 }
 impl Slot {
+    pub(super) fn compacting(&self) -> bool {
+        self.compact.lock().is_some()
+    }
     pub fn overlay(&self, doc: &mut Conversation) {
         if let Some(data) = self.compact.lock().as_ref() {
             doc.compacting = true;

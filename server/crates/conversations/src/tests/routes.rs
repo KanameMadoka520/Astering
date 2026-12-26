@@ -209,7 +209,7 @@ async fn verify(db: PgPool) {
         422,
     )
     .await;
-    let created = api(&app, &a, "POST", BASE, json!({"title":"  新会话 "}), 200).await;
+    let created = api(&app, &a, "POST", BASE, json!({"title":"  新会话 "}), 201).await;
     assert_eq!(created["title"], "新会话");
     assert_eq!(created["turns"], json!([]));
     let detail = api(&app, &a, "GET", &chat, Value::Null, 200).await;
@@ -282,7 +282,7 @@ async fn verify(db: PgPool) {
             "POST",
             &format!("{chat}/title"),
             json!({"title":"更新"}),
-            200
+            201
         )
         .await["title"],
         "更新"
@@ -297,7 +297,7 @@ async fn verify(db: PgPool) {
         400,
     )
     .await;
-    let archived = api(&app, &a, "POST", &meta, json!({"archived":true}), 200).await;
+    let archived = api(&app, &a, "POST", &meta, json!({"archived":true}), 201).await;
     assert_eq!(archived["archived"], true);
     let results = api(
         &app,
@@ -330,7 +330,7 @@ async fn verify(db: PgPool) {
         .execute(&db)
         .await
         .unwrap();
-    let fork = api(&app, &a, "POST", &format!("{chat}/fork"), branch_input, 200).await;
+    let fork = api(&app, &a, "POST", &format!("{chat}/fork"), branch_input, 201).await;
     assert_eq!(fork["title"], "更新");
     assert_eq!(fork["archived"], false);
     assert_eq!(fork["unread"], false);
@@ -373,6 +373,9 @@ async fn verify(db: PgPool) {
         1
     );
     let url = format!("{BASE}/{}", created["id"].as_str().unwrap());
+    let stop = format!("{url}/stop");
+    api(&app, &admin, "POST", &stop, Value::Null, 404).await;
+    api(&app, &a, "POST", &stop, Value::Null, 201).await;
     check_draft(&app, &a, &admin, &lab, &db, &url).await;
     revoke_during_publish(&app, &a, &db, &lab).await;
     api(&app, &a, "GET", BASE, Value::Null, 401).await;
@@ -492,8 +495,8 @@ async fn check_draft(app: &Router, a: &str, b: &str, lab: &Lab, db: &PgPool, cha
     upload(app, a, &attachments, &raw[..12], 422).await;
     upload(app, b, &attachments, &raw, 404).await;
     let (first, second) = tokio::join!(
-        upload(app, a, &attachments, &raw, 200),
-        upload(app, a, &attachments, &raw, 200)
+        upload(app, a, &attachments, &raw, 201),
+        upload(app, a, &attachments, &raw, 201)
     );
     assert_eq!(first, second);
     assert_eq!(first["mime"], "image/png");
@@ -511,7 +514,7 @@ async fn check_draft(app: &Router, a: &str, b: &str, lab: &Lab, db: &PgPool, cha
     api(app, a, "POST", &add, json!({"file_id":UPLOAD+1}), 404).await;
     let from_drive = json!({"file_id":id});
     assert_eq!(
-        api(app, a, "POST", &add, from_drive.clone(), 200).await,
+        api(app, a, "POST", &add, from_drive.clone(), 201).await,
         first
     );
     assert_eq!(
@@ -544,12 +547,12 @@ async fn check_draft(app: &Router, a: &str, b: &str, lab: &Lab, db: &PgPool, cha
         .execute(db)
         .await
         .unwrap();
-    assert_eq!(api(app, a, "POST", &add, from_drive, 200).await, first);
+    assert_eq!(api(app, a, "POST", &add, from_drive, 201).await, first);
     for n in 1..16 {
-        upload(app, a, &attachments, format!("Plain {n}").as_bytes(), 200).await;
+        upload(app, a, &attachments, format!("Plain {n}").as_bytes(), 201).await;
     }
     upload(app, a, &attachments, b"overflow", 422).await;
-    assert_eq!(upload(app, a, &attachments, &raw, 200).await, first);
+    assert_eq!(upload(app, a, &attachments, &raw, 201).await, first);
     assert_eq!(
         api(app, a, "GET", chat, Value::Null, 200).await["draft_attachments"]
             .as_array()
@@ -597,7 +600,7 @@ async fn check_exports(app: &Router, owner: &str, admin: &str, chat: &str, hash:
 }
 
 async fn revoke_during_publish(app: &Router, auth: &str, db: &PgPool, lab: &Lab) {
-    let before = api(app, auth, "POST", BASE, json!({"title":"initial"}), 200).await;
+    let before = api(app, auth, "POST", BASE, json!({"title":"initial"}), 201).await;
     let id = Uuid::parse_str(before["id"].as_str().unwrap()).unwrap();
     let bytes = lab.files(A).load_record(id).unwrap().1;
     let mut tx = db.begin().await.unwrap();

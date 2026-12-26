@@ -16,7 +16,8 @@ use std::{io::Read, os::unix::fs::MetadataExt};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio_util::io::ReaderStream;
 
-const DIR: OFlags = OFlags::RDONLY
+pub(super) const SIZES: [&str; 4] = ["sm", "md", "lg", "xl"];
+pub(super) const DIR: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
@@ -112,40 +113,65 @@ impl Drop for Pending {
     }
 }
 
-pub(super) async fn purge(store: &Store, id: i64) -> Result<()> {
+pub(super) struct Removal {
+    pub bytes: i64,
+    pub complete: bool,
+}
+
+pub(super) async fn purge(store: &Store, id: i64) -> Result<Removal> {
+    unlink(store, id, true).await
+}
+
+pub(super) async fn clear_previews(store: &Store, id: i64) -> Result<Removal> {
+    unlink(store, id, false).await
+}
+
+async fn unlink(store: &Store, id: i64, original: bool) -> Result<Removal> {
     if id <= 0 {
         return Err(PURGE_FAILED);
     }
     let root = store.root.clone();
-    tokio::task::spawn_blocking(move || {
-        fn remove(dir: &OwnedFd, name: String) -> Result<()> {
-            match fs::statat(dir, &name, AtFlags::SYMLINK_NOFOLLOW) {
+    let result = tokio::task::spawn_blocking(move || {
+        // Count only canonical files successfully unlinked by this operation.
+        fn remove(dir: &OwnedFd, name: String, total: &mut i64) -> Result<bool> {
+            let bytes = match fs::statat(dir, &name, AtFlags::SYMLINK_NOFOLLOW) {
                 Ok(meta)
                     if FileType::from_raw_mode(meta.st_mode) == FileType::RegularFile
-                        && meta.st_nlink == 1 => {}
-                Err(Errno::NOENT) => return Ok(()),
+                        && meta.st_nlink == 1
+                        && meta.st_size >= 0 =>
+                {
+                    meta.st_size
+                }
+                Err(Errno::NOENT) => return Ok(false),
                 _ => return Err(PURGE_FAILED),
-            }
-            fs::unlinkat(dir, name, AtFlags::empty()).map_err(|_| PURGE_FAILED)
+            };
+            let next = total.checked_add(bytes).ok_or(PURGE_FAILED)?;
+            fs::unlinkat(dir, name, AtFlags::empty()).map_err(|_| PURGE_FAILED)?;
+            *total = next;
+            Ok(true)
         }
+        let mut bytes = 0;
         let dir = fs::open(root, DIR, Mode::empty()).map_err(|_| PURGE_FAILED)?;
         match fs::openat(&dir, "previews", DIR, Mode::empty()) {
             Ok(previews) => {
-                for size in ["sm", "md", "lg", "xl"] {
-                    remove(&previews, format!("{id}_{size}"))?
+                for size in SIZES {
+                    remove(&previews, format!("{id}_{size}"), &mut bytes)?;
                 }
                 fs::fsync(previews).map_err(|_| PURGE_FAILED)?;
             }
-            Err(Errno::NOENT) => {}
+            Err(Errno::NOENT) => (),
             Err(_) => return Err(PURGE_FAILED),
         }
-        remove(&dir, id.to_string())?;
-        fs::fsync(dir).map_err(|_| PURGE_FAILED)
+        let complete = !original || remove(&dir, id.to_string(), &mut bytes)?;
+        if original {
+            fs::fsync(dir).map_err(|_| PURGE_FAILED)?;
+        }
+        Ok(Removal { bytes, complete })
     })
     .await
     .map_err(|_| PURGE_FAILED)??;
     store.previews.evict(id);
-    Ok(())
+    Ok(result)
 }
 
 pub(super) struct Opened {

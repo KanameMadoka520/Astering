@@ -7,6 +7,7 @@ mod background;
 mod blob;
 mod images;
 pub(crate) mod mounts;
+mod personal_storage;
 mod references;
 mod richtext;
 mod upload;
@@ -68,6 +69,7 @@ pub(crate) struct Store {
     upload_slots: Arc<Semaphore>,
     previews: images::Cache,
     roots: richtext::Roots,
+    storage: personal_storage::Storage,
 }
 
 fn setting(name: &str) -> Option<String> {
@@ -97,7 +99,11 @@ fn upload_limit(value: &str) -> Option<usize> {
 }
 
 impl Store {
-    pub(crate) fn new(root: PathBuf, public: &str) -> std::result::Result<Self, &'static str> {
+    pub(crate) fn new(
+        root: PathBuf,
+        public: &str,
+        secret: &str,
+    ) -> std::result::Result<Self, &'static str> {
         let limit = upload_limit(&setting("FILES_MAXSIZE").unwrap_or_else(|| "20MB".into()))
             .ok_or("Invalid files.maxsize")?;
         let attachments = setting("SERVICE_ENABLETASKATTACHMENTS")
@@ -129,6 +135,7 @@ impl Store {
             background_upload,
             avatar_size,
             roots,
+            storage: personal_storage::Storage::new(secret)?,
             image_slots: Arc::new(Semaphore::new(2)),
             image_waiters: Semaphore::new(8),
             upload_slots: Arc::new(Semaphore::new(8)),
@@ -142,6 +149,7 @@ impl Store {
         let single = DefaultBodyLimit::max(self.limit.saturating_add(MIB));
         let batch = DefaultBodyLimit::max(self.limit.saturating_mul(16).saturating_add(MIB));
         let mut routes = Router::new()
+            .merge(personal_storage::routes())
             .route(
                 "/drive/files",
                 get(list).post(upload::personal).layer(single),
@@ -359,8 +367,21 @@ async fn change(
     Path(id): Path<i64>,
     Json(form): Json<Change>,
 ) -> Result<Json<Value>> {
+    let (item, _) = apply_change(&app, &actor, id, form, false).await?;
+    Ok(app.envelope("DriveFile", item.json()))
+}
+
+// The space cleaner can only trash an unreferenced original after reviewing
+// that exact revision. An ordinary Drive action can explicitly keep references.
+async fn apply_change(
+    app: &Application,
+    actor: &Actor,
+    id: i64,
+    form: Change,
+    cleanup: bool,
+) -> Result<(Personal, Option<blob::Removal>)> {
     if matches!(form.action, Action::Purge) {
-        let item = lookup(&app, &actor, id).await?;
+        let item = lookup(app, actor, id).await?;
         if item.revision != form.revision {
             return Err(CHANGED);
         }
@@ -368,7 +389,7 @@ async fn change(
             return Err(CONFIRM);
         }
         // This touches encrypted conversations. Never wait for it with a DB lock.
-        if !item.purging && !references::chats(&app, &actor, id).await?.is_empty() {
+        if !item.purging && !references::chats(app, actor, id).await?.is_empty() {
             return Err(IN_USE);
         }
     }
@@ -397,6 +418,13 @@ async fn change(
                 .await?;
         }
         Action::Trash => {
+            if cleanup
+                && (item.file.name != form.confirm_name
+                    || item.trashed_at.is_some()
+                    || form.confirm)
+            {
+                return Err(CHANGED);
+            }
             if !form.confirm && references::used(&mut tx, id).await? {
                 return Err(CONFIRM);
             }
@@ -424,32 +452,35 @@ async fn change(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    if item.purging {
-        finish(&app, actor.id(), id)
-            .await
-            .map_err(|_| PURGE_FAILED)?
-    }
-    Ok(app.envelope("DriveFile", item.json()))
+    let freed = if item.purging {
+        Some(finish(app, actor, id).await.map_err(|_| PURGE_FAILED)?)
+    } else {
+        None
+    };
+    Ok((item, freed))
 }
 
 // The committed tombstone prevents any new references. On failure it persists
 // and only a confirmed retry may finish it, even when the file is already gone.
-async fn finish(app: &Application, uid: i64, id: i64) -> Result<()> {
-    let mut tx = app.0.pool.begin().await?;
+async fn finish(app: &Application, actor: &Actor, id: i64) -> Result<blob::Removal> {
+    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
     let tomb = sqlx::query_scalar::<_, bool>(
         "SELECT purging FROM drive_files WHERE file_id=$1 AND owner_id=$2 FOR UPDATE",
     )
     .bind(id)
-    .bind(uid)
+    .bind(actor.id())
     .fetch_optional(&mut *tx)
     .await?;
     if tomb.is_none() {
-        return Ok(());
+        return Ok(blob::Removal {
+            bytes: 0,
+            complete: true,
+        });
     }
     if tomb != Some(true) || references::used(&mut tx, id).await? {
         return Err(IN_USE);
     }
-    blob::purge(&app.0.drive, id).await?;
+    let removed = blob::purge(&app.0.drive, id).await?;
     sqlx::query("DELETE FROM drive_files WHERE file_id=$1 AND purging")
         .bind(id)
         .execute(&mut *tx)
@@ -459,7 +490,7 @@ async fn finish(app: &Application, uid: i64, id: i64) -> Result<()> {
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok(())
+    Ok(removed)
 }
 
 async fn download(

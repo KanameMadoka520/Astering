@@ -167,19 +167,54 @@ async fn start(api: Api, Extension((owner, actor)): Actor, id: Uuid, command: Co
         })
         .await;
     match result {
-        Ok(out) => api.success("Conversation", out),
+        Ok(out) => api.created("Conversation", out),
         Err(e) => api.error(e),
     }
 }
-async fn stop(State(api): State<Api>, Extension((owner, _)): Actor, path: ChatPath) -> Response {
+async fn stop(
+    State(api): State<Api>,
+    Extension((owner, actor)): Actor,
+    path: ChatPath,
+) -> Response {
     let Some(id) = resources::id_of(path) else {
         return api.invalid();
     };
+    let access = api.access(actor);
+    // Stopping a live run should not wait behind provider I/O. If admission was
+    // racing us, check the slot again under this conversation's writer lock.
     if let Some(slot) = api.directory.0.live.get(owner, id) {
         slot.cancel.cancel();
-        return StatusCode::NO_CONTENT.into_response();
+        return StatusCode::CREATED.into_response();
     }
-    api.error(Error::Changed)
+    let result = api
+        .directory
+        .job(&api.directory.0.writers, move |inner, cancel| {
+            let account = inner.account(owner);
+            let _shared = account.lifecycle.read();
+            let writer = account.writer(id);
+            let _guard = writer.lock();
+            cancel.check()?;
+            if let Some(slot) = inner.live.get(owner, id) {
+                let _auth = access.guard()?;
+                slot.cancel.cancel();
+                return Ok(());
+            }
+            let files = inner.files(owner)?;
+            let (stamp, raw) = files.load_record(id)?;
+            Record::from_bytes(&raw, id)?;
+            let mut doc = Document::parse(&raw)?;
+            if doc.stop_paused()? {
+                let bytes = doc.encode()?;
+                let record = Record::from_bytes(&bytes, id)?;
+                account.replace(&files, stamp, &record, bytes, cancel, || access.guard())?;
+            }
+            Ok(())
+        })
+        .await;
+    match result {
+        Ok(()) => StatusCode::CREATED.into_response(),
+        Err(e) => api.error(e),
+    }
 }
 #[derive(Deserialize)]
 struct Steering {
@@ -280,12 +315,16 @@ async fn steer(
     if let Err(e) = result {
         return api.error(e);
     }
-    resources::detail(
+    let mut reply = resources::detail(
         State(api),
         Extension((owner, principal)),
         Ok(Path(id.to_string())),
     )
-    .await
+    .await;
+    if reply.status() == StatusCode::OK {
+        *reply.status_mut() = StatusCode::CREATED;
+    }
+    reply
 }
 
 async fn snapshot(api: &Api, owner: Owner, id: Uuid) -> Result<Value> {

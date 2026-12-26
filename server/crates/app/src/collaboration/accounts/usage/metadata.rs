@@ -53,6 +53,43 @@ fn attachment(name: &str) -> bool {
     })
 }
 
+/// Encrypted file lengths only. Personal cleanup must never use the
+/// administrator's cached cross-account snapshot or enumerate other accounts.
+#[derive(Default)]
+pub(crate) struct AiUsage {
+    pub(crate) ai_settings_bytes: i64,
+    pub(crate) ai_automation_bytes: i64,
+    pub(crate) ai_conversations: i64,
+    pub(crate) ai_conversation_bytes: i64,
+    pub(crate) ai_attachments: i64,
+    pub(crate) ai_attachment_bytes: i64,
+    pub(crate) complete: bool,
+}
+
+impl AiUsage {
+    pub(crate) fn personal(root: &Path, uid: i64, until: Instant) -> Self {
+        let mut result = Self::default();
+        let mut budget = Budget {
+            until,
+            remaining: 100_000,
+        };
+        let mut open = || -> Result<(), Errno> {
+            let base = fs::open(root, FLAGS, Mode::empty())?;
+            if let Some(ai) = child(&base, ".tcymc-ai")? {
+                let records = child(&ai, "conversations")?;
+                budget.account(&ai, records.as_ref(), uid, &mut result)?;
+            } else {
+                result.complete = true;
+            }
+            Ok(())
+        };
+        if open().is_err() {
+            result.complete = false;
+        }
+        result
+    }
+}
+
 struct Budget {
     until: Instant,
     remaining: usize,
@@ -110,11 +147,12 @@ impl Budget {
         &mut self,
         ai: &OwnedFd,
         conversations: Option<&OwnedFd>,
-        row: &mut Account,
+        user_id: i64,
+        c: &mut AiUsage,
     ) -> Result<(), Errno> {
-        let uid = row.user.id.to_string();
-        let complete = &mut row.ai_scan_complete;
-        let c = &mut row.counts;
+        let uid = user_id.to_string();
+        c.complete = true;
+        let complete = &mut c.complete;
         c.ai_settings_bytes = size(ai, &format!("{uid}.enc"), complete).unwrap_or_default();
         let Some(conversations) = conversations else {
             return Ok(());
@@ -130,7 +168,8 @@ impl Budget {
         c.ai_automation_bytes = size(&dir, ".automations.enc", complete).unwrap_or_default();
         (c.ai_conversations, c.ai_conversation_bytes) = self.files(&dir, conversation, complete);
         if let Some(attachments) = child(&dir, "attachments")? {
-            c.ai_attachment_bytes = self.files(&attachments, attachment, complete).1;
+            (c.ai_attachments, c.ai_attachment_bytes) =
+                self.files(&attachments, attachment, complete);
         }
         Ok(())
     }
@@ -148,19 +187,26 @@ pub(super) fn scan(root: &Path, rows: &mut [Account], until: Instant) {
     };
     for row in rows {
         row.ai_scan_complete = ai.is_ok() && conversations.is_ok() && budget.available();
+        let c = &mut row.counts;
         if row.ai_scan_complete
             && let Ok(Some(ai)) = &ai
-            && budget
+        {
+            let mut item = AiUsage::default();
+            row.ai_scan_complete = budget
                 .account(
                     ai,
                     conversations.as_ref().ok().and_then(Option::as_ref),
-                    row,
+                    row.user.id,
+                    &mut item,
                 )
-                .is_err()
-        {
-            row.ai_scan_complete = false;
+                .is_ok()
+                && item.complete;
+            c.ai_settings_bytes = item.ai_settings_bytes;
+            c.ai_automation_bytes = item.ai_automation_bytes;
+            c.ai_conversations = item.ai_conversations;
+            c.ai_conversation_bytes = item.ai_conversation_bytes;
+            c.ai_attachment_bytes = item.ai_attachment_bytes;
         }
-        let c = &mut row.counts;
         for value in [
             c.ai_settings_bytes,
             c.ai_automation_bytes,

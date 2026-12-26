@@ -7,7 +7,7 @@ license = "AGPL-3.0-or-later"
 
 [dependencies]
 astering-project-core = {path="../project-core"}
-axum = { version = "0.8", features = ["macros", "multipart"] }
+axum = { version = "0.8", features = ["macros", "multipart", "ws"] }
 chrono = { version = "0.4", features = ["serde"] }
 futures-util = "0.3"
 serde = { version = "1", features = ["derive"] }
@@ -31,3 +31,5 @@ lol_html = "2"
 sha2 = "0.10"
 blurhash = {version = "0.2", default-features = false}
 chrono-tz = "0.10"
+hmac = "0.12"
+base64 = "0.22"

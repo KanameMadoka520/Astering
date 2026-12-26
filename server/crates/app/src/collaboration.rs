@@ -3,7 +3,7 @@
 //! access from email, usage, AI or upstream licensed administration roles.
 
 mod accounts;
-pub(crate) use accounts::usage::Usage;
+pub(crate) use accounts::usage::{AiUsage, Usage};
 mod grants;
 mod teams;
 

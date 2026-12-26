@@ -1,6 +1,7 @@
 //! Shared operational counters. Keep scans bounded and single-flight per app,
 //! never hold an actor lock while doing file I/O, and reauthorize on delivery.
 mod metadata;
+pub(crate) use metadata::AiUsage;
 
 use super::{Actor, Application, Page, Problem, Result, User, authorized, configured, stamp};
 use axum::{
