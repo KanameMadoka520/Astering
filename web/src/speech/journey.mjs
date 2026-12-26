@@ -9,7 +9,28 @@ export async function voiceFixture(p) {
 		title: '光路',
 		views: [{ id: 715, title: '主视图', project_id: 714, view_kind: 'kanban' }],
 	}
-	const bucket = { id: 716, title: '验收', project_view_id: 715, tasks: [] }
+	const task = {
+		id: 717,
+		project_id: 714,
+		title: '合成任务',
+		position: 1,
+		index: 1,
+		done: false,
+		labels: [],
+		assignees: [],
+	}
+	const bucket = { id: 716, title: '验收', project_view_id: 715, count: 1, tasks: [task] }
+	await p.route('**/api/v2/tasks/717**', (r) => {
+		const path = new URL(r.request().url()).pathname
+		if (path.endsWith('/reactions')) return r.fulfill({ json: {} })
+		return r.fulfill({
+			json: path.endsWith('/717')
+				? task
+				: path.endsWith('routine')
+					? { enabled: false }
+					: { items: [], total_pages: 1 },
+		})
+	})
 	let book = { revision: 0, aliases: [] }
 	let decisions = []
 	let starts = 0
@@ -233,7 +254,11 @@ export async function navigate(p, state, base, shot, name, media) {
 	await expect(panel.locator('.v-output')).toBeVisible()
 	assert.equal(new URL(p.url()).pathname, '/projects/714/715')
 	assert.equal(state.decisions.length, 0)
+	await p.locator('[data-open="717"]').evaluate((node) => node.click())
+	await expect(p.locator('dialog.detail[open] .voice-unit')).toBeVisible()
+	await expect(p.locator('dialog.detail[open] .ar-open')).toBeVisible()
 	await send('资料档案')
+	await expect(p.locator('dialog.detail[open]')).toHaveCount(0)
 	await expect(p).toHaveURL(base + 'drive')
 	assert.equal(state.decisions.length, 0)
 	await panel.locator('button:has(.lucide-chevron-down)').click()
@@ -278,6 +303,34 @@ export async function navigate(p, state, base, shot, name, media) {
 		console.log('voice: one control socket and two commands, ignored duplicate finals')
 	}
 	await panel.locator('button:has(.lucide-chevron-down)').click()
+	await panel.locator('button:has(.lucide-settings-2)').click()
+	await panel.locator('[data-voice-diagnostics]').click()
+	await expect(panel.locator('.trace-row').first()).toBeVisible()
+	await p.evaluate(() => {
+		Object.defineProperty(navigator, 'clipboard', {
+			value: {
+				writeText: async (value) => {
+					window.__traceCopy = value
+				},
+			},
+			configurable: true,
+		})
+	})
+	await panel.locator('[data-copy-trace]').click()
+	const report = JSON.parse(await p.evaluate(() => window.__traceCopy))
+	assert.equal(report.format, 'astering-voice-1')
+	assert.ok(report.attempts.some((r) => r.path === 'shortcut' && r.outcome === 'done'))
+	assert.ok(
+		report.attempts.some((r) => r.path === 'assistant' && r.outcome === 'choose' && r.preview === true),
+	)
+	assert.ok(report.attempts.some((r) => r.path === 'selection' && r.outcome === 'done'))
+	assert.ok(report.attempts.some((r) => r.outcome === 'unsafe'))
+	if (media) assert.ok(report.attempts.some((r) => r.source === 'personal' && r.asrMs >= 0 && r.pauseMs >= 0))
+	assert.doesNotMatch(JSON.stringify(report), /光路|资料|文件夹|mock|fast|projects|synthetic|test-asr/)
+	await shot(p, name + '-voice-diagnostics')
+	await panel.locator('[data-clear-trace]').click()
+	await expect(panel.locator('.trace-row')).toHaveCount(0)
+	console.log('voice: private timing report, copied and cleared', name)
 	await send('提醒我明天交报告')
 	await panel.locator('[data-voice-draft]').click()
 	await expect(p.locator('.ar-composer textarea')).toHaveValue('提醒我明天交报告')

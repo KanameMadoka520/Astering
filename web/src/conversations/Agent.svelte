@@ -347,7 +347,7 @@
 						: 'Message Arona…'}></textarea>
 		{/if}
 		<div class="ar-row">
-			<Control {session} lang={zh ? 'zh-CN' : 'en'} ondictate={dictate} disabled={lock} />
+			<Control {session} {nav} lang={zh ? 'zh-CN' : 'en'} ondictate={dictate} disabled={lock} />
 			{#if !running}
 				<button
 					class="icon-key"

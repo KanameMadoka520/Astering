@@ -2,7 +2,9 @@
 	import { tick, onMount } from 'svelte'
 	import { recover, selectChat } from './memory'
 	import type { Session } from '../core/session'
+	import { joinTaskLayer } from '../core/taskLayer'
 	import type { Navigation } from '../core/navigation.svelte'
+	import { movableLauncher } from './launcher'
 	import portrait from './arona.png'
 	import { monitor, type Activity } from './companion'
 	let { session, lang, nav }: { session: Session; lang: 'zh-CN' | 'en'; nav: Navigation } = $props()
@@ -28,6 +30,14 @@
 						? '有新回复'
 						: 'New reply'
 					: '',
+	)
+	let preferredTop = $state<number>()
+	const movable = movableLauncher(
+		(top) => (preferredTop = top),
+		() => preferredTop,
+	)
+	let hint = $derived(
+		zh ? '上下拖动或按 ↑ ↓ 移动，Home 复位' : 'Drag vertically or use ↑ and ↓. Home resets the position.',
 	)
 	let panel = $state.raw<Promise<typeof import('./Dock.svelte')>>()
 	function select(next: string) {
@@ -68,37 +78,11 @@
 			activity = value
 		}),
 	)
-	// The task drawer uses showModal(). Keep this same mounted subtree inside
-	// that native top layer, never above approval or confirmation dialogs.
 	$effect(() => {
-		const task = nav.current.task
 		const node = anchor
 		const home = node?.parentElement
-		if (!node || !home || !task || full) return
-		const abort = new AbortController()
-		const watcher = new MutationObserver(move)
-		function move() {
-			const detail = document.querySelector<HTMLDialogElement>('dialog.detail[open]')
-			if (!detail) return
-			watcher.disconnect()
-			detail.append(node!)
-			detail.addEventListener('close', restore, { once: true, signal: abort.signal })
-		}
-		function restore() {
-			if (node!.parentElement !== home) home!.append(node!)
-		}
-		watcher.observe(document.body, {
-			subtree: true,
-			childList: true,
-			attributes: true,
-			attributeFilter: ['open'],
-		})
-		move()
-		return () => {
-			watcher.disconnect()
-			abort.abort()
-			restore()
-		}
+		if (!node || !home || !nav.current.task || full) return
+		return joinTaskLayer(node, home)
 	})
 </script>
 
@@ -121,10 +105,13 @@
 				{/await}
 			{:else}
 				<button
-					class="ar-open"
-					title={description ? label + ' · ' + description : label}
+					class={['ar-open', { positioned: preferredTop !== undefined }]}
+					title={[label, description, hint].filter(Boolean).join(' · ')}
+					aria-keyshortcuts="ArrowUp ArrowDown Home"
+					style:--preferred-top={preferredTop === undefined ? undefined : preferredTop + 'px'}
+					{@attach movable}
 					aria-label={label}
-					aria-describedby={description ? 'ar-companion-activity' : undefined}
+					aria-describedby={description ? 'ar-companion-activity ar-drag-help' : 'ar-drag-help'}
 					aria-haspopup="dialog"
 					onclick={show}
 					bind:this={launcher}
@@ -139,6 +126,7 @@
 						decoding="async"
 						fetchpriority="low"
 					/>
+					<span id="ar-drag-help" hidden>{hint}</span>
 					{#if description}<span class={['ar-status', activity]} id="ar-companion-activity" role="status">
 							{description}
 						</span>{/if}
@@ -153,11 +141,14 @@
 	.ar-holder > div {
 		display: contents;
 	}
+	:global(body:has([data-guide-overlay][open])) .ar-holder {
+		visibility: hidden;
+	}
 	.ar-open,
 	.ar-error {
 		position: fixed;
 		z-index: 64;
-		bottom: max(16px, env(safe-area-inset-bottom));
+		bottom: min(max(var(--ar-footer, 0px), 78px + env(safe-area-inset-bottom, 0px)), 100dvh - 106px);
 		right: max(17px, env(safe-area-inset-right));
 		display: flex;
 		align-items: center;
@@ -179,7 +170,16 @@
 		cursor: pointer;
 		background: linear-gradient(125deg, var(--surface) 30%, var(--accent));
 	}
+	.ar-open.positioned {
+		top: clamp(52px, var(--preferred-top), calc(100dvh - 56px - env(safe-area-inset-bottom, 0px)));
+		bottom: auto;
+	}
+	.ar-open {
+		touch-action: none;
+		user-select: none;
+	}
 	.ar-open img {
+		pointer-events: none;
 		object-fit: cover;
 		object-position: center 20%;
 		border-radius: 50%;
@@ -205,7 +205,7 @@
 	@media (max-width: 760px) {
 		.ar-open {
 			right: 7px;
-			bottom: calc(74px + env(safe-area-inset-bottom));
+			bottom: min(max(var(--ar-footer, 0px), 74px + env(safe-area-inset-bottom, 0px)), 100dvh - 106px);
 			height: 44px;
 			width: 44px;
 		}

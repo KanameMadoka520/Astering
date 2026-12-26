@@ -123,6 +123,7 @@
 	}
 	function escape(e: KeyboardEvent) {
 		if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return
+		if (!drag && document.querySelector('.voice-unit[open]')) return
 		if (
 			!drag &&
 			(!(e.target instanceof Element) ||

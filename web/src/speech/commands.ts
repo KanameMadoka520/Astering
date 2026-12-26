@@ -18,6 +18,7 @@ import {
 	type Choice,
 	type Resolution,
 } from './language/resolve'
+import type { CommandTrace } from './trace'
 import type { RouteLocationRaw } from './language/wire'
 
 const simple: Record<string, string> = {
@@ -113,7 +114,7 @@ export function link({ name, params, query, hash }: RouteLocationRaw): URL | und
 	return url
 }
 
-export type Options = { aliases: VoiceAlias[]; assistant?: VoiceChoice; local: boolean }
+export type Options = { aliases: VoiceAlias[]; assistant?: VoiceChoice; local: boolean; trace?: CommandTrace }
 
 type Visit = VoiceLocation & { url: string; text: string }
 export class Navigator {
@@ -133,6 +134,8 @@ export class Navigator {
 		input: string | Choice,
 		options: Options,
 	): Promise<Outcome> {
+		const { trace } = options
+		trace?.mark('matching', performance.now())
 		const current = nav.url
 		const base = current.href
 		const check = () => {
@@ -152,6 +155,7 @@ export class Navigator {
 		const open = (url: URL, place: Destination, label?: string): Outcome => {
 			check()
 			if (url.origin !== location.origin || route(url).name === 'missing') return { kind: 'unsupported' }
+			trace?.mark('opening', performance.now())
 			nav.go(url.href)
 			if (nav.url.href !== url.href) return { kind: 'stayed' }
 			const resource =
@@ -226,6 +230,7 @@ export class Navigator {
 		if (cmd.kind === 'restate') return { kind: 'clarify' }
 		if (cmd.kind === 'blocked' || cmd.kind === 'invalidDate') return { kind: cmd.kind }
 		const answer = answerSelection(text, prior)
+		if (answer) trace?.via('selection')
 		if (answer?.kind === 'pick') return select(prior?.choices[answer.index])
 		if (answer?.kind === 'subset') return resolve({ ...prior, choices: answer.choices, prompt: 'choose' })
 		if (answer?.kind === 'clarify' && prior) return resolve(prior)
@@ -312,7 +317,10 @@ export class Navigator {
 			}
 		}
 		const alias = aliasTarget(options.aliases.filter(safeAlias), text)
-		if (alias) return target(alias)
+		if (alias) {
+			trace?.via('shortcut')
+			return target(alias)
+		}
 		if (cmd.kind === 'match') {
 			if (prior?.narrowProject) return target(refineProject(prior.narrowProject, cmd.name))
 			if (prior?.narrowDocument && !prior.narrowDocument.lookup) {
@@ -327,6 +335,7 @@ export class Navigator {
 		if (options.assistant || options.local) {
 			const recent = this.history.map(({ page, text }) => ({ page, text }))
 			const profile = options.assistant
+			trace?.mark(profile ? 'assistant' : 'local', performance.now())
 			const { data } = await navigationInterpret({
 				client: session.client,
 				signal,
@@ -342,6 +351,8 @@ export class Navigator {
 					: { method: 'local', text },
 			})
 			check()
+			trace?.mark('matching', performance.now())
+			trace?.diagnose(data.reason, !!data.suggest_only)
 			const { intent } = data
 			if (intent && !data.suggest_only) {
 				const local = surfaceCommand(intent, surface, text)

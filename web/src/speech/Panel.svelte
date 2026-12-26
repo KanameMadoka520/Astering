@@ -3,12 +3,16 @@
 	import { ChevronDown, ChevronUp, CornerDownLeft, Mic, Settings2, Square, X } from '@lucide/svelte'
 	import * as api from '@sdk/sdk.gen'
 	import type { VoiceAliasBook, VoiceChoice } from '@sdk/types.gen'
+	import { joinTaskLayer } from '../core/taskLayer'
 	import type { Navigation } from '../core/navigation.svelte'
-	import type { Session } from '../core/session'
+	import { Failure, type Session } from '../core/session'
 	import { preferences } from './preferences'
 	import { readAloud, stopReading, holdMicrophone, microphoneInUse, replyReading } from '../native/playback'
 	import { getNativeAndroidClientInfo } from '../native/bridge'
 	import { Navigator } from './commands'
+	import { activityLog, traceFor, resultFor } from './diagnostics'
+	import { outcome as traceOutcome, type CommandTrace, type TraceResult } from './trace'
+	import TracePane from './TracePane.svelte'
 	import { offerVoiceDraft } from './language/draft'
 	import { stageDraft } from '../notes/handoff'
 	import { liveCommands, liveDictation } from './captions'
@@ -36,6 +40,13 @@
 	const life = new AbortController()
 	const signal = untrack(() => AbortSignal.any([session.signal, life.signal]))
 	const commands = new Navigator()
+	const log = untrack(() => activityLog(session))
+	let spoken: CommandTrace | undefined
+	let pause = 0
+	function finishSpeech(value: TraceResult) {
+		log.finish(spoken, value)
+		spoken = undefined
+	}
 	let zh = $derived(lang === 'zh-CN')
 	let locale = $derived(zh ? 0 : 1)
 	let heading = $derived(ondictate ? (zh ? '语音输入' : 'Dictation') : zh ? '语音控制' : 'Voice control')
@@ -200,6 +211,12 @@
 	}
 	async function run(input: string | Choice): Promise<boolean> {
 		if (working || signal.aborted) return false
+		const trace = ondictate ? undefined : (spoken ?? traceFor(mode))
+		spoken = undefined
+		trace?.submit(performance.now())
+		if (typeof input !== 'string') trace?.via('selection')
+		let classification: TraceResult = 'network'
+		let choices: number | undefined
 		const request = (operation = new AbortController())
 		const active = AbortSignal.any([request.signal, signal])
 		working = true
@@ -224,6 +241,7 @@
 					if (continuation && performance.now() < until) input = completePart(continuation, input, today)
 					continuation = unfinishedPart(input) ?? ''
 					if (continuation) {
+						classification = 'incomplete'
 						until = performance.now() + 8000
 						output = zh ? '请继续说…' : 'Keep speaking…'
 						return true
@@ -232,6 +250,7 @@
 			}
 			if (!nav) return false
 			if (profile && !selected) {
+				classification = 'profile'
 				problem = zh ? '模板已变更，请重新选择。' : 'Select an available profile.'
 				return false
 			}
@@ -239,8 +258,10 @@
 				aliases: book?.aliases ?? [],
 				assistant: selected,
 				local,
+				trace,
 			})
 			active.throwIfAborted()
+			classification = resultFor[outcome.kind]
 			switch (outcome.kind) {
 				case 'opened': {
 					output =
@@ -253,6 +274,7 @@
 				}
 				case 'options': {
 					result = outcome.result
+					choices = result.choices.length
 					output = messages[result.prompt ?? 'choose'][locale]
 					small = false
 					break
@@ -276,13 +298,16 @@
 					output = messages[outcome.kind][locale]
 			}
 			return true
-		} catch {
+		} catch (error) {
+			if (error instanceof Failure && (error.status === 401 || error.status === 403))
+				classification = 'forbidden'
 			if (!active.aborted)
 				problem = zh
 					? '无法完成这条指令。请检查连接和访问权限。'
 					: 'Could not complete the command. Check your connection and access.'
 			return false
 		} finally {
+			log.finish(trace, active.aborted ? 'cancelled' : classification, choices)
 			working = false
 		}
 	}
@@ -304,29 +329,43 @@
 		bars = Array(34).fill(0)
 		announcement = ''
 		if (microphoneInUse()) {
+			if (!ondictate) log.finish(traceFor(mode, current), 'busy')
 			problem = zh
 				? '麦克风正在使用，请先结束其他录音。'
 				: 'Stop the other recording before using the microphone.'
 			return
 		}
 		release = holdMicrophone()
+		pause = 0
+		if (!ondictate) spoken = traceFor(mode, current)
 		const recorder = new VoiceCapture(session, {
 			speech: current,
 			mode,
 			dictate: !!ondictate,
 			onstage: (s) => {
 				stage = s
-				if (s === 'listening') live = false
+				if (s === 'listening') {
+					if (live) finishSpeech('silent')
+					live = false
+					pause = 0
+				}
+				if (s === 'finishing') spoken?.commit(performance.now(), pause)
 			},
 			onframe: (f) => {
 				elapsed = f.elapsed
+				pause = f.pause
 				if (f.voiced && !live) {
+					if (!ondictate) {
+						spoken ??= traceFor(mode, current)
+						spoken.speaking(performance.now())
+					}
 					heard = ''
 					live = true
 				}
 				bars = [...bars.slice(1), f.level]
 			},
 			onpartial: (partial) => {
+				if (partial.trim()) spoken?.caption(performance.now())
 				heard = partial.slice(-240)
 			},
 			onconfirmed: ondictate
@@ -346,11 +385,13 @@
 				: undefined,
 			ontext: run,
 			onerror: (f) => {
+				finishSpeech(traceOutcome(f))
 				operation?.abort()
 				problem = faults[f][locale]
 				small = false
 			},
 			onend: () => {
+				finishSpeech('cancelled')
 				release?.()
 				release = undefined
 				capture = undefined
@@ -363,6 +404,13 @@
 		capture = recorder
 		void recorder.start()
 	}
+	let mounted = $state<HTMLDialogElement>()
+	$effect(() => {
+		const node = mounted
+		const home = document.getElementById('app')
+		if (!node || !home || !nav?.current.task) return
+		return joinTaskLayer(node, home)
+	})
 	function mount(dialog: HTMLDialogElement) {
 		// Keep the panel visible when the mobile shell hides its title bar.
 		const root = document.getElementById('app')
@@ -370,8 +418,11 @@
 		root?.append(dialog)
 		root?.addEventListener('voice-replace', onclose, { signal })
 		dialog.show()
+		mounted = dialog
 		const escape = (e: KeyboardEvent) => {
-			if (e.key === 'Escape') {
+			if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing) {
+				const owner = e.target instanceof Element ? e.target.closest('dialog[open]') : null
+				if (owner && owner !== dialog && owner !== dialog.parentElement) return
 				e.preventDefault()
 				e.stopPropagation()
 				onclose()
@@ -591,6 +642,7 @@
 								{signal}
 								update={(b) => (book = b)}
 							/>{/if}
+						<TracePane {session} {zh} />
 					{/if}
 				{/if}
 				<div class="v-mode">
