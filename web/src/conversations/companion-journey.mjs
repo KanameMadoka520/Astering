@@ -101,4 +101,25 @@ export async function dockJourney(p, shot, name, mobile, base) {
 	await expect(p).toHaveURL(base + 'drive')
 	await shot(p, name + '-dock-chat')
 	console.log('dock: resized, cancelled, draft survives navigation, background SSE, unread', name)
+	if (!mobile) {
+		const path = '**/ai/conversations/' + chat + '/events'
+		let empty = 0
+		await p.route(path, (route) => {
+			empty++
+			return route.fulfill({ contentType: 'text/event-stream', body: ': nothing\n\n' })
+		})
+		try {
+			await text.fill('simulate_wait')
+			await p.locator('.ar-composer .ar-send').click()
+			await p.locator('.ar-stop').waitFor()
+			await minimize.click()
+			await p.locator('.ar-open .ar-status.unread').waitFor()
+			await p.locator('.ar-open').click()
+			await expect(dock.locator('.ar-content')).toHaveCount(2)
+			assert.ok(empty > 0 && empty <= 4)
+			console.log('dock: empty SSE recovered with bounded GET fallback', empty)
+		} finally {
+			await p.unroute(path)
+		}
+	}
 }

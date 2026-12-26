@@ -10,6 +10,7 @@ type Follow = (lost: boolean) => void
 type Read = (signal: AbortSignal, ledger: Receipts) => Promise<boolean>
 type Watch = {
 	turn: string
+	ledger: Receipts
 	stop: () => void
 	listeners: Set<Follow>
 	lost: boolean
@@ -18,18 +19,55 @@ const sessions = new WeakMap<Session, Map<string, Watch>>()
 
 export class Receipts {
 	private seen = new Set<string>()
-	constructor(private compact: boolean) {}
-	changed(run?: RunResult) {
-		if (this.compact || !run) return false
-		let changed = false
+	constructor(
+		readonly compact: boolean,
+		existing?: RunResult,
+	) {
+		// A GET of an old turn and a review of a suspended turn both present
+		// earlier receipts. Record those without replaying the old changes.
+		if (!compact)
+			for (const op of existing?.operations ?? []) {
+				if (op.id && op.status === 'succeeded') this.seen.add(op.id)
+			}
+	}
+	take(run?: RunResult): RunResult | undefined {
+		if (this.compact || !run) return
+		const operations: NonNullable<RunResult['operations']> = []
 		for (const op of run.operations ?? []) {
 			if (!op.id || this.seen.has(op.id) || op.external || op.status !== 'succeeded' || op.verified !== true)
 				continue
 			this.seen.add(op.id)
-			changed = true
+			operations.push(op)
 		}
-		return changed
+		if (!operations.length) return
+		// The .81 action format has no operation ID. A run can repeat the
+		// same arguments, e.g. two consecutive saves of the same version
+		// name. Only pair the newest successful actions, at most once.
+		const wanted = new Map<string, number>()
+		for (const op of operations) {
+			const key = op.tool + ' ' + op.arguments
+			wanted.set(key, (wanted.get(key) ?? 0) + 1)
+		}
+		const actions: NonNullable<RunResult['actions']> = []
+		for (let i = (run.actions?.length ?? 0) - 1; i >= 0 && wanted.size; i--) {
+			const action = run.actions![i]
+			if (!action.success) continue
+			const key = action.tool + ' ' + action.arguments
+			const count = wanted.get(key)
+			if (!count) continue
+			if (count === 1) wanted.delete(key)
+			else wanted.set(key, count - 1)
+			actions.push(action)
+		}
+		return { operations, actions: actions.reverse() }
 	}
+}
+
+export function ledgerFor(s: Session, id: string, turn: string, compact: boolean, existing?: RunResult) {
+	const active = sessions.get(s)?.get(id)
+	return active?.turn === turn && active.ledger.compact === compact
+		? active.ledger
+		: new Receipts(compact, existing)
 }
 
 export function forgetObserver(s: Session, id: string) {
@@ -44,6 +82,7 @@ export function follow(
 	read: Read,
 	refresh: () => void,
 	listener?: Follow,
+	ledger = ledgerFor(s, id, turn, compact),
 ) {
 	const noop = () => {}
 	if (s.signal.aborted || !id || !turn) return noop
@@ -61,7 +100,7 @@ export function follow(
 		)
 	}
 	const active = runs.get(id)
-	if (active?.turn === turn) {
+	if (active?.turn === turn && active.ledger.compact === compact) {
 		if (listener) {
 			active.listeners.add(listener)
 			listener(active.lost)
@@ -74,7 +113,6 @@ export function follow(
 	active?.stop()
 	const controller = new AbortController()
 	const signal = controller.signal
-	const ledger = new Receipts(compact)
 	let timer: number | undefined
 	const stop = () => {
 		if (signal.aborted) return
@@ -84,7 +122,7 @@ export function follow(
 		remember(s, id)
 		entry.listeners.clear()
 	}
-	const entry: Watch = { turn, lost: false, stop, listeners: new Set(listener ? [listener] : []) }
+	const entry: Watch = { turn, ledger, lost: false, stop, listeners: new Set(listener ? [listener] : []) }
 	runs.set(id, entry)
 	remember(s, id, turn, compact)
 	status(s, id, 'working')
@@ -120,7 +158,6 @@ export function follow(
 				return
 			}
 			lost(true)
-			refresh()
 			timer = window.setTimeout(() => void listen(), Math.min(30000, 1500 * 2 ** Math.min(5, attempts++)))
 		}
 	}

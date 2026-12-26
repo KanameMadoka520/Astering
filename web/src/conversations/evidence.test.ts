@@ -149,3 +149,23 @@ it('previews local bulk moves by actual ID and clears all affected task and boar
 	expect(changed?.({ queryKey: ['board', 4] })).toBe(true)
 	expect(changed?.({ queryKey: ['board', 5] })).toBe(false)
 })
+it('refreshes routines and virtual boards, and limits covers and notices to their project', () => {
+	const edit = { verified: true, status: 'succeeded' as const, project_ids: [3] }
+	const check = affectedResources({
+		operations: [{ ...edit, tool: 'check_in_task_routine', arguments: '{"id":7}' }],
+	})!
+	for (const key of ['task', 'routine', 'routine-history']) {
+		expect(check({ queryKey: [key, 7] })).toBe(true)
+		expect(check({ queryKey: [key, 8] })).toBe(false)
+	}
+	for (const key of ['board', 'views']) expect(check({ queryKey: [key, -3] })).toBe(true)
+	const notice = affectedResources({ operations: [{ ...edit, tool: 'update_project_announcement' }] })!
+	expect(notice({ queryKey: ['announcement', 3] })).toBe(true)
+	for (const key of [['announcement', 4], ['projects'], ['history'], ['board', 3], ['storage']])
+		expect(notice({ queryKey: key })).toBe(false)
+	const cover = affectedResources({ operations: [{ ...edit, tool: 'set_project_background' }] })!
+	for (const key of ['backdrop', 'background-editor']) {
+		expect(cover({ queryKey: [key, 3] })).toBe(true)
+		expect(cover({ queryKey: [key, 8] })).toBe(false)
+	}
+})

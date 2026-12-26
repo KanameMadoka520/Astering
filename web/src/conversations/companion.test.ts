@@ -8,7 +8,7 @@ import {
 	changePanelGeometry,
 	type ResizeEdge,
 } from './geometry'
-import { monitor, pageHints } from './companion'
+import { markRead, monitor, pageHints, status } from './companion'
 import { Receipts, follow, forgetObserver } from './observer'
 vi.mock('../core/session', () => ({ Failure: class Failure extends Error {} }))
 
@@ -66,10 +66,37 @@ describe('session observers', () => {
 			{ ...op, verified: false },
 			{ ...op, id: undefined },
 		])
-			expect(ledger.changed({ operations: [v] })).toBe(false)
-		expect(ledger.changed({ operations: [op] })).toBe(true)
-		expect(ledger.changed({ operations: [op] })).toBe(false)
-		expect(new Receipts(true).changed({ operations: [op] })).toBe(false)
+			expect(ledger.take({ operations: [v] })).toBeUndefined()
+		expect(ledger.take({ operations: [op] })).toBeDefined()
+		expect(ledger.take({ operations: [op] })).toBeUndefined()
+		expect(new Receipts(true).take({ operations: [op] })).toBeUndefined()
+	})
+	it('selects only new receipts after a review and pairs repeated calls from the end', () => {
+		const op = {
+			id: 'a',
+			tool: 'save_project_version',
+			arguments: '{}',
+			status: 'succeeded' as const,
+			verified: true,
+		}
+		const first = { tool: op.tool, arguments: '{}', success: true, result: 'old' }
+		const second = { ...first, result: 'new' }
+		const seed = { operations: [op], actions: [first] }
+		const next = { ...op, id: 'b' }
+		const ledger = new Receipts(false, seed)
+		const run = { operations: [op, next], actions: [first, second] }
+		expect(ledger.take(run)).toEqual({ operations: [next], actions: [second] })
+		expect(ledger.take(run)).toBeUndefined()
+	})
+	it('does not erase working or approval state for a late read response', () => {
+		const s = { signal: new AbortController().signal } as Session
+		const seen = vi.fn()
+		monitor(s, 'a', seen)
+		for (const next of ['waiting', 'working', 'unread'] as const) {
+			status(s, 'a', next)
+			markRead(s, 'a')
+			expect(seen).toHaveBeenLastCalledWith(next === 'unread' ? '' : next)
+		}
 	})
 	it('only shares listeners within the same login and cancels on account switch', () => {
 		vi.stubGlobal('navigator', { onLine: true })

@@ -31,6 +31,9 @@ export function status(session: Session, id: string, activity: Activity) {
 	else state.delete(id)
 	for (const listener of listeners) listener(id, activity)
 }
+export function markRead(s: Session, id: string) {
+	if (accounts.get(s)?.state.get(id) === 'unread') status(s, id, '')
+}
 export function monitor(s: Session, id: string, notify: (state: Activity) => void) {
 	const ledger = records(s)
 	const emit = (key: string, state: Activity) => {

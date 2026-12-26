@@ -68,12 +68,7 @@ const compassWrites = new Set([
 	'restore_compass_revision',
 ])
 const sharingWrites = new Set(['share_project', 'update_project_share', 'remove_project_share'])
-const projectWrites = new Set([
-	'create_project',
-	'update_project',
-	'set_project_completed',
-	'update_project_announcement',
-])
+const projectWrites = new Set(['create_project', 'update_project', 'set_project_completed'])
 const noteWrites = new Set(['create_note', 'update_note', 'delete_note'])
 const boardWrites = new Set([
 	'create_task',
@@ -98,13 +93,24 @@ const boardWrites = new Set([
 	'set_task_repeat_bucket',
 	'reorder_view_tasks',
 ])
+const taskDetails = new Set([
+	'task',
+	'task-reactions',
+	'comments',
+	'attachments',
+	'routine',
+	'routine-history',
+	'time-tasks',
+])
 const regional = new Set(['board', 'columns', 'views', 'project-versions'])
 // Cache invalidation only. Regardless of model prose and tool payloads, the
 // server re-establishes the caller's access to every piece of freshly read data.
 export function affectedResources(run: RunResult) {
 	const { images } = evidence(run)
 	const projects = new Set(images.map((i) => i.project)),
-		tasks = new Set(images.map((i) => i.task))
+		tasks = new Set(images.map((i) => i.task)),
+		covers = new Set<number>(),
+		notices = new Set<number>()
 	let shared = false,
 		labels = false,
 		compass = false,
@@ -113,7 +119,13 @@ export function affectedResources(run: RunResult) {
 		metadata = false
 	for (const op of run.operations ?? []) {
 		if (op.external || !op.tool || op.status !== 'succeeded' || !op.verified) continue
-		if (backgrounds.has(op.tool)) linked = true
+		if (backgrounds.has(op.tool)) {
+			linked = true
+			if (op.tool !== 'save_chat_image_to_drive')
+				for (const project of op.project_ids ?? []) if (positive(project)) covers.add(project)
+		}
+		if (op.tool === 'update_project_announcement')
+			for (const project of op.project_ids ?? []) if (positive(project)) notices.add(project)
 		if (noteWrites.has(op.tool)) notes = true
 		if (projectWrites.has(op.tool)) {
 			metadata = true
@@ -144,20 +156,33 @@ export function affectedResources(run: RunResult) {
 			/* Refresh project-level data when older records contain no arguments. */
 		}
 	}
-	if (!images.length && !linked && !projects.size && !metadata && !notes && !compass && !labels) return
+	if (
+		!images.length &&
+		!linked &&
+		!projects.size &&
+		!metadata &&
+		!notes &&
+		!compass &&
+		!labels &&
+		!notices.size
+	)
+		return
 	return ({ queryKey: [key, id] }: { queryKey: readonly unknown[] }) =>
-		((linked || metadata) && key === 'projects') ||
+		((covers.size > 0 || metadata) && key === 'projects') ||
+		((key === 'backdrop' || key === 'background-editor') && covers.has(Number(id))) ||
 		((linked || images.length > 0) && key === 'drive') ||
-		key === 'storage' ||
+		(key === 'storage' && (linked || images.length > 0 || notes || compass || projects.size > 0)) ||
 		((metadata || projects.size > 0) && key === 'history') ||
-		(metadata && key === 'announcement' && projects.has(Number(id))) ||
+		(key === 'announcement' && notices.has(Number(id))) ||
+		(shared && key === 'assignable' && projects.has(Number(id))) ||
 		(shared && key === 'sharing') ||
 		(labels && key === 'labels') ||
-		(notes && key === 'notes') ||
+		(notes && key === 'notes' && id !== 'preferences') ||
 		(compass && key === 'compass' && id !== 'teams') ||
 		(projects.size > 0 && (key === 'upcoming' || key === 'calendar-tasks')) ||
 		(regional.has(String(key)) && projects.has(Number(id))) ||
-		((key === 'task' || key === 'attachments' || key === 'comments') && tasks.has(Number(id)))
+		(projects.size > 0 && (key === 'board' || key === 'views') && typeof id === 'number' && id < 0) ||
+		(taskDetails.has(String(key)) && tasks.has(Number(id)))
 }
 export async function syncActions(session: Session, run: RunResult) {
 	const predicate = affectedResources(run)

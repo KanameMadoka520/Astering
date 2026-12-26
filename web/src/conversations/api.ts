@@ -1,6 +1,6 @@
 import { clearComposition } from './composition.svelte'
-import { status } from './companion'
-import { follow, forgetObserver, type Receipts } from './observer'
+import { markRead, status } from './companion'
+import { follow, forgetObserver, ledgerFor, type Receipts } from './observer'
 import { syncActions } from './evidence'
 import { receipts } from '../versions/receipts'
 import { syncSnapshots } from '../versions/refresh'
@@ -8,6 +8,7 @@ import * as sdk from '@sdk/sdk.gen'
 import { activities } from './live'
 import type {
 	RunInputWritable,
+	RunResult,
 	ReviewInputWritable,
 	SteeringInputWritable,
 	Conversation,
@@ -93,7 +94,7 @@ export async function acknowledge(session: Session, id: string, reply: string) {
 		await invalidate(session, id)
 		return
 	}
-	if (!data.unread) status(session, id, '')
+	if (!data.unread) markRead(session, id)
 	const matches = (value: ConversationSummary | Conversation) =>
 		value.id === id && value.latest_reply_id === reply
 	const apply = () => {
@@ -272,6 +273,7 @@ export async function issue(session: Session, id: string, command: Command) {
 		void invalidate(session, id)
 		return
 	}
+	const prior = session.cache.getQueryData<Conversation>(detail(id))?.turns?.at(-1)
 	const { data } =
 		'steer' in command
 			? await sdk.tcyAiConversationsSteer({ ...args, body: command.steer })
@@ -284,20 +286,37 @@ export async function issue(session: Session, id: string, command: Command) {
 	if (data.id !== id) throw new Error('conversation_mismatch')
 	await session.cache.cancelQueries({ queryKey: detail(id) })
 	session.check()
+	let superseded = false
 	// The stream can settle before the steering response reaches this tab.
 	// Keep the final receipt when a stale request resolves out of order.
 	session.cache.setQueryData<Conversation>(detail(id), (prev) => {
 		if (!prev) return
 		const active = data.turns?.at(-1),
 			last = prev.turns?.at(-1)
-		if ('steer' in command && (last?.id !== active?.id || last?.status !== 'running')) return prev
-		if ((prev.turns?.length ?? 0) > (data.turns?.length ?? 0)) return prev
+		if (
+			('steer' in command && (last?.id !== active?.id || last?.status !== 'running')) ||
+			(prev.turns?.length ?? 0) > (data.turns?.length ?? 0)
+		) {
+			superseded = true
+			return prev
+		}
 		return data
 	})
 	void invalidate(session)
 	const active = data.turns?.at(-1)
-	if (active?.id && (active.status === 'running' || data.compacting))
-		observe(session, id, active.id, !!data.compacting)
+	if (!active?.id || superseded) return
+	const compact = !!data.compacting || 'compact' in command
+	const ledger = ledgerFor(
+		session,
+		id,
+		active.id,
+		compact,
+		prior?.id === active.id ? prior.result : undefined,
+	)
+	reconcile(session, ledger, active.result)
+	if (active.status === 'running' || data.compacting)
+		observe(session, id, active.id, compact, undefined, ledger)
+	else if (!compact) status(session, id, terminal(active.status, data.unread))
 }
 
 export function observe(
@@ -306,7 +325,9 @@ export function observe(
 	turn: string,
 	compact: boolean,
 	listener?: (lost: boolean) => void,
+	ledger?: Receipts,
 ) {
+	const current = listener ? s.cache.getQueryData<Conversation>(detail(id))?.turns?.at(-1) : undefined
 	return follow(
 		s,
 		id,
@@ -315,9 +336,62 @@ export function observe(
 		(signal, ledger) => watchRun(s, id, turn, signal, ledger),
 		() => void invalidate(s, id),
 		listener,
+		ledger ?? ledgerFor(s, id, turn, compact, current?.id === turn ? current.result : undefined),
 	)
 }
+function terminal(state?: string, unread?: boolean) {
+	const waiting = ['paused', 'awaiting_approval', 'awaiting_input'].includes(state ?? '')
+	return waiting ? 'waiting' : unread ? 'unread' : ''
+}
+function reconcile(session: Session, ledger: Receipts, data?: RunResult) {
+	const result = ledger.take(data)
+	if (!result) return
+	const versions = receipts(result)
+	if (versions.length) void syncSnapshots(session, versions)
+	void syncActions(session, result)
+	if (
+		result.operations?.some(
+			(op) =>
+				op.tool &&
+				!op.tool.includes('compass') &&
+				!op.tool.endsWith('_note') &&
+				op.tool !== 'save_chat_image_to_drive',
+		)
+	)
+		session.workspaceChanged()
+}
 async function watchRun(session: Session, id: string, turn: string, signal: AbortSignal, ledger: Receipts) {
+	try {
+		return await receive(session, id, turn, signal, ledger)
+	} catch (error) {
+		signal.throwIfAborted()
+		if (!navigator.onLine || (error instanceof Failure && [400, 401, 403, 404, 429].includes(error.status)))
+			throw error
+		// An intermediary can close EventSource without a single frame.
+		// Also reconcile minimized chats, which have no active detail query
+		// to refetch. Use the existing stream reconnect backoff for retries.
+		const { data } = await sdk.tcyAiConversationsRead({ client: session.client, signal, path: { id } })
+		session.check()
+		signal.throwIfAborted()
+		if (data.id !== id) throw new Error('conversation_mismatch')
+		const active = data.turns?.at(-1)
+		if (turn !== active?.id) {
+			status(session, id, '')
+			void invalidate(session, id)
+			return true
+		}
+		session.cache.setQueryData<Conversation>(detail(id), (prev) => {
+			const prior = prev?.turns?.at(-1)
+			return prior?.id === turn && (prior.status === 'running' || prev?.compacting) ? data : prev
+		})
+		reconcile(session, ledger, active.result)
+		if (active.status === 'running' || data.compacting) throw error
+		status(session, id, terminal(active.status, data.unread))
+		void invalidate(session)
+		return true
+	}
+}
+async function receive(session: Session, id: string, turn: string, signal: AbortSignal, ledger: Receipts) {
 	const { response } = await sdk.tcyAiConversationsEvents({
 		client: session.client,
 		path: { id },
@@ -327,9 +401,11 @@ async function watchRun(session: Session, id: string, turn: string, signal: Abor
 	})
 	if (!response.body || !response.headers.get('content-type')?.startsWith('text/event-stream'))
 		throw new Error('stream_unavailable')
+	let received = false
 	for await (const event of activities(response.body, signal)) {
 		session.check()
 		signal.throwIfAborted()
+		received = true
 		if (event.turn.id !== turn) {
 			status(session, id, '')
 			void invalidate(session, id)
@@ -355,32 +431,15 @@ async function watchRun(session: Session, id: string, turn: string, signal: Abor
 				latest_reply_id: event.latest_reply_id ?? prev.latest_reply_id,
 			}
 		})
-		const result = event.turn.result
-		if (result && ledger.changed(result)) {
-			const versions = receipts(result)
-			if (versions.length) void syncSnapshots(session, versions)
-			void syncActions(session, result)
-			if (
-				versions.length ||
-				result.operations?.some(
-					(op) =>
-						op.status === 'succeeded' &&
-						op.verified &&
-						!op.external &&
-						!op.tool?.includes('compass') &&
-						!op.tool?.endsWith('_note'),
-				)
-			)
-				session.workspaceChanged()
-		}
+		reconcile(session, ledger, event.turn.result)
 		if (event.turn.status !== 'running' && !event.compacting) {
-			const waiting = ['paused', 'awaiting_approval', 'awaiting_input'].includes(event.turn.status ?? '')
-			status(session, id, waiting ? 'waiting' : event.unread ? 'unread' : '')
+			status(session, id, terminal(event.turn.status, event.unread))
 			void invalidate(session, id)
 			return true
 		}
 	}
 	session.check()
 	signal.throwIfAborted()
+	if (!received) throw new Error('stream_empty')
 	return false
 }
