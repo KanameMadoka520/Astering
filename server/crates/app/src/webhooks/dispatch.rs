@@ -33,7 +33,9 @@ impl Application {
         }
         let pool = self.0.pool.clone();
         let err = "Webhook capture requires server/migrations/0003_webhooks.up.sql";
-        let ok=sqlx::query_scalar::<_,bool>("SELECT has_table_privilege('astering_webhook_outbox','SELECT,INSERT,UPDATE,DELETE')
+        let ok=sqlx::query_scalar::<_,bool>("SELECT (SELECT bool_and(has_table_privilege('astering_webhook_outbox',action))
+            FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE']) action)
+            AND has_sequence_privilege(pg_get_serial_sequence('astering_webhook_outbox','id'),'USAGE')
             AND (SELECT count(*)=9 FROM pg_trigger WHERE tgfoid='astering_hook_change()'::regprocedure
             AND tgname='astering_hooks' AND tgenabled IN ('O','A'))").fetch_one(&pool).await.map_err(|_|err)?;
         if !ok {

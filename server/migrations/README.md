@@ -65,7 +65,7 @@ psql -X --set=ON_ERROR_STOP=1 --single-transaction --file=server/migrations/0003
 psql -X --set=ON_ERROR_STOP=1 --single-transaction --file=server/migrations/0003_webhooks.down.sql
 ```
 
-使用 `tools/rewrite/lab run python3 -Bu tools/rewrite/webhooks_queue.py` 在一次性合成库测试安装、事务回滚、多类事件、身份归属、后台拒绝本机目的地、取消及撤回。投递覆盖仍在开发，待补齐逾期汇总、已删除项目、外部接收端与多实例长时验证。此迁移不应直接在生产运行。
+使用 `tools/rewrite/lab run python3 -Bu tools/rewrite/webhooks_queue.py` 在一次性合成库测试安装、事务回滚、多类事件、身份归属、后台拒绝本机目的地、取消及撤回。投递覆盖仍在开发，已接入 0005 的逾期捕获，已删除项目、外部接收端与多实例长时验证待补齐。此迁移不应直接在生产运行。
 
 ## 自包含初始化和可逆升级
 
@@ -83,6 +83,12 @@ psql -X --set=ON_ERROR_STOP=1 --single-transaction --file=server/migrations/0003
 ### 0004 实时更新
 
 PostgreSQL 在事务提交后发出失效通知，发送目标是对应账号。消息仅含类型和定位编号。邮件地址、凭据和正文不通过通道发送。撤回前停止实时服务，反向迁移会删除触发器和函数。增量本身没有持久化队列。
+
+### 0005 协作邮件与本地日历逾期汇总
+
+增量包含邮件发件箱、站内事件触发器、逾期调度游标与每日去重收据。各开关默认关闭。按[通知投递说明](../crates/app/src/notifications/mail/README.md)选择捕获、调度和实际发信角色，并确保每个负责发件的进程都能读取正确的站点发信配置。日历提醒可启用邮件、Webhook 或二者。Webhook 使用 0003 已有发件箱，显式提醒使用 0001 已有站内通知。
+
+回退前停止写入、调度和投递，分别盘点两个发件箱、所有提醒与逾期收据，留存经验证的备份。队列或去重收据非空时撤回会被拒绝。处于发送中的邮件可能已被对方接收，人工逐项核实后再继续。不要清空队列或重置游标来跳过检查。增量撤回不删除原收件箱内容。
 
 ## 关闭注册时的本地运维
 

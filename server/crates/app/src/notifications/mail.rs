@@ -15,11 +15,12 @@ mod projection;
 mod rules;
 
 const MIGRATE: &str = "Notification mail capture and overdue scheduling require server/migrations/0005_notification_mail.up.sql";
-const PREPARE: &str =
-    "SELECT has_table_privilege('astering_notification_outbox','SELECT,INSERT,DELETE,UPDATE')
- AND has_table_privilege('astering_overdue_receipts','SELECT,INSERT,DELETE,UPDATE')
+const PREPARE: &str = "SELECT (SELECT bool_and(has_table_privilege(tbl,action))
+        FROM unnest(ARRAY['astering_notification_outbox','astering_overdue_receipts']) tbl
+        CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE']) action)
  AND has_sequence_privilege(pg_get_serial_sequence('astering_notification_outbox','id'),'USAGE')
- AND has_table_privilege('astering_overdue_state','SELECT,UPDATE')
+ AND has_table_privilege('astering_overdue_state','SELECT')
+ AND has_table_privilege('astering_overdue_state','UPDATE')
  AND EXISTS(SELECT FROM astering_overdue_state WHERE singleton)
  AND EXISTS(SELECT FROM pg_trigger WHERE tgrelid='notifications'::regclass
     AND tgfoid='astering_notification_mail()'::regprocedure
