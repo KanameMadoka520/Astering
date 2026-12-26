@@ -20,7 +20,7 @@ const NAME_EXISTS: AuthError = AuthError::new(
     1001,
     "A user with this username already exists.",
 );
-const NOT_FOUND: AuthError = AuthError::new(StatusCode::NOT_FOUND, 0, "Not Found");
+const NOT_FOUND: AuthError = AuthError::UNLISTED;
 
 // Language identifiers from pkg/i18n/lang in .81.
 const LANGUAGES: &[&str] = &[

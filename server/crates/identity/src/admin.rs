@@ -10,7 +10,7 @@ use sqlx::{PgConnection, Postgres, Transaction};
 mod users;
 pub use users::{Create, UserChange};
 
-const HIDDEN: AuthError = AuthError::new(StatusCode::NOT_FOUND, 0, "Not Found");
+const HIDDEN: AuthError = AuthError::UNLISTED;
 const MISSING: AuthError = AuthError::new(StatusCode::NOT_FOUND, 1005, "The user does not exist.");
 
 // The source delivers these fields from its verified cache. Never expose

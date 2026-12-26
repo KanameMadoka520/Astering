@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, Postgres, Transaction};
 use std::collections::BTreeSet;
 
-const HIDDEN: AuthError = AuthError::new(StatusCode::NOT_FOUND, 0, "Not Found");
+const HIDDEN: AuthError = AuthError::UNLISTED;
 const INVALID: AuthError = AuthError::new(
     StatusCode::NOT_FOUND,
     2005,

@@ -17,6 +17,7 @@ pub struct AuthError {
 }
 
 impl AuthError {
+    pub(crate) const UNLISTED: Self = Self::new(StatusCode::NOT_FOUND, 0, "Not Found");
     pub(crate) const fn new(status: StatusCode, code: u32, message: &'static str) -> Self {
         Self {
             status,
@@ -123,7 +124,8 @@ impl AuthError {
     fn body(self, api: Option<&Api>) -> Response {
         // Echo authenticates before invoking the v2 handler. Keep this envelope
         // for the existing client's 401 + code 11 refresh coordinator.
-        let legacy = self == Self::TOKEN || api.is_some_and(|a| a.legacy);
+        // Routes hidden by a deployment switch or licence were unmatched in .81.
+        let legacy = self == Self::TOKEN || self == Self::UNLISTED || api.is_some_and(|a| a.legacy);
         let mut json = if legacy {
             json!({"message": self.message})
         } else {
