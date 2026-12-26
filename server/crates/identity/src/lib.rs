@@ -1,0 +1,370 @@
+//! Browser identity and session lifecycle, compatible with the .81 PostgreSQL layout.
+//!
+//! Only a server-verified human SID can produce a Principal. Link shares, worker
+//! identities and API keys require separate capability checks in their adapters.
+#![forbid(unsafe_code)]
+
+mod accounts;
+mod credentials;
+mod recovery;
+mod registration;
+pub use recovery::{AccountMail, Notice};
+mod error;
+mod local;
+mod profile;
+mod sessions;
+mod throttle;
+mod token;
+
+use std::sync::Arc;
+
+use axum::{
+    Json, Router,
+    extract::DefaultBodyLimit,
+    http::{HeaderMap, HeaderValue, header},
+    middleware,
+    response::{IntoResponse, Response},
+    routing::{delete, get, post},
+};
+use chrono::Utc;
+use jsonwebtoken::{DecodingKey, EncodingKey};
+use serde::Serialize;
+use sqlx::{PgConnection, PgPool};
+use tokio::sync::Semaphore;
+use url::Url;
+
+pub use error::AuthError;
+pub use throttle::RateLimits;
+use throttle::Throttle;
+
+pub struct IdentityConfig {
+    signing: EncodingKey,
+    verification: DecodingKey,
+    public_url: Url,
+    pub timezone: String,
+    pub local_enabled: bool,
+    pub registration_enabled: bool,
+    pub mailer_enabled: bool,
+    mail_queue: Option<tokio::sync::mpsc::Sender<AccountMail>>,
+    pub max_items_per_page: u32,
+    pub limits: RateLimits,
+    access_ttl: u32,
+    session_ttl: u32,
+    long_ttl: u32,
+    bcrypt_cost: u32,
+}
+
+impl IdentityConfig {
+    pub fn new(service_secret: impl AsRef<[u8]>, public_url: &str) -> Result<Self, AuthError> {
+        let public_url = Url::parse(public_url).map_err(|_| AuthError::CONFIG)?;
+        if !matches!(public_url.scheme(), "http" | "https")
+            || public_url.host().is_none()
+            || !public_url.username().is_empty()
+            || public_url.password().is_some()
+            || public_url.query().is_some()
+            || public_url.fragment().is_some()
+            || public_url.path().contains(';')
+        {
+            return Err(AuthError::CONFIG);
+        }
+        let secret = service_secret.as_ref();
+        Ok(Self {
+            signing: EncodingKey::from_secret(secret).map_err(|_| AuthError::CONFIG)?,
+            verification: DecodingKey::from_secret(secret).map_err(|_| AuthError::CONFIG)?,
+            public_url,
+            timezone: "GMT".into(),
+            local_enabled: true,
+            registration_enabled: false,
+            mailer_enabled: false,
+            mail_queue: None,
+            max_items_per_page: 50,
+            limits: RateLimits::default(),
+            access_ttl: 600,
+            session_ttl: 259_200,
+            long_ttl: 2_592_000,
+            bcrypt_cost: 11,
+        })
+    }
+
+    /// The existing service.jwtttlshort, service.jwtttl and service.jwtttllong values in seconds.
+    pub fn set_lifetimes(&mut self, access: u32, session: u32, long: u32) -> Result<(), AuthError> {
+        if [access, session, long].contains(&0) {
+            return Err(AuthError::CONFIG);
+        }
+        self.access_ttl = access;
+        self.session_ttl = session;
+        self.long_ttl = long;
+        Ok(())
+    }
+
+    pub fn set_bcrypt_cost(&mut self, cost: u32) -> Result<(), AuthError> {
+        if !(4..=31).contains(&cost) {
+            return Err(AuthError::CONFIG);
+        }
+        self.bcrypt_cost = cost;
+        Ok(())
+    }
+
+    fn ttl(&self, long: bool) -> u32 {
+        if long {
+            self.long_ttl
+        } else {
+            self.session_ttl
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Identity {
+    pool: PgPool,
+    config: Arc<IdentityConfig>,
+    bcrypt_slots: Arc<Semaphore>,
+    throttle: Arc<Throttle>,
+    totp: Arc<local::TotpState>,
+    reauth: Arc<credentials::Attempts>,
+    cooldown: Arc<recovery::Cooldown>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize)]
+#[serde(transparent)]
+pub struct AccountId(i64);
+
+impl AccountId {
+    pub fn get(self) -> i64 {
+        self.0
+    }
+}
+
+#[derive(Clone)]
+pub struct Principal {
+    pub user_id: AccountId,
+    sid: String,
+    expires_at: i64,
+}
+
+impl Principal {
+    pub fn session_id(&self) -> &str {
+        &self.sid
+    }
+
+    /// Within the caller's write transaction, before acquiring resource locks.
+    /// Always take the user lock before any SID lock, as in revocation.
+    pub async fn revalidate(&self, conn: &mut PgConnection) -> Result<(), AuthError> {
+        let user = sqlx::query_scalar::<_, i64>(
+            "SELECT id FROM users
+             WHERE id=$1 AND status=0 AND COALESCE(bot_owner_id,0)=0 FOR SHARE",
+        )
+        .bind(self.user_id.get())
+        .fetch_optional(&mut *conn)
+        .await?;
+        if user.is_none() {
+            return Err(AuthError::TOKEN);
+        }
+        let session = sqlx::query_scalar::<_, i64>(
+            "SELECT user_id FROM sessions WHERE id=$1 AND user_id=$2 FOR SHARE",
+        )
+        .bind(&self.sid)
+        .bind(self.user_id.get())
+        .fetch_optional(conn)
+        .await?;
+        if session.is_none() || self.expires_at <= Utc::now().timestamp() {
+            return Err(AuthError::TOKEN);
+        }
+        Ok(())
+    }
+}
+
+impl Identity {
+    pub fn new(pool: PgPool, config: IdentityConfig) -> Self {
+        Self {
+            pool,
+            totp: Arc::default(),
+            reauth: Arc::default(),
+            cooldown: Arc::default(),
+            throttle: Arc::new(Throttle::new(config.limits)),
+            config: Arc::new(config),
+            bcrypt_slots: Arc::new(Semaphore::new(2)),
+        }
+    }
+
+    /// Verifies the JWT and current account/session state. Does not trust role
+    /// claims and does not cache positive results across requests.
+    pub async fn authenticate(&self, headers: &HeaderMap) -> Result<Principal, AuthError> {
+        let principal = self.config.parse_access(headers)?;
+        let live: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM sessions s JOIN users u ON u.id=s.user_id
+             WHERE s.id=$1 AND s.user_id=$2 AND u.status=0 AND COALESCE(u.bot_owner_id,0)=0)",
+        )
+        .bind(principal.session_id())
+        .bind(principal.user_id.get())
+        .fetch_one(&self.pool)
+        .await?;
+        if !live || principal.expires_at <= Utc::now().timestamp() {
+            return Err(AuthError::TOKEN);
+        }
+        Ok(principal)
+    }
+
+    /// Recheck a previously authenticated SID in a short write transaction.
+    /// No external call or response streaming may run while this is held.
+    pub async fn begin_authorized(
+        &self,
+        principal: &Principal,
+    ) -> Result<sqlx::Transaction<'static, sqlx::Postgres>, AuthError> {
+        let mut tx = self.pool.begin().await?;
+        principal.revalidate(&mut tx).await?;
+        Ok(tx)
+    }
+
+    pub fn schema(&self, name: &str) -> String {
+        format!(
+            "{}/api/v2/schemas/{name}.json",
+            self.config.public_url.as_str().trim_end_matches('/')
+        )
+    }
+
+    /// Mount with Router::nest("/api/v2", identity.router()).
+    pub fn router(&self) -> Router {
+        self.routes(false)
+    }
+
+    /// Mount separately under /api/v1 for legacy clients.
+    pub fn v1_router(&self) -> Router {
+        self.routes(true)
+    }
+
+    fn routes(&self, legacy: bool) -> Router {
+        let state = Api {
+            identity: self.clone(),
+            legacy,
+        };
+        let mut public = Router::new();
+        if self.config.local_enabled {
+            public = public
+                .route("/login", post(local::login))
+                .route("/register", post(registration::register))
+                .route("/user/confirm", post(recovery::confirm))
+                .route("/user/password/token", post(recovery::request))
+                .route("/user/password/reset", post(credentials::reset));
+        }
+        if !legacy {
+            public = public
+                .route("/user/account-sessions", get(accounts::list))
+                .route("/user/account-sessions/remember", post(accounts::remember))
+                .route("/user/account-sessions/switch", post(accounts::switch))
+                .route("/user/account-sessions/forget", post(accounts::forget))
+                .route("/user/account-sessions/clear", post(accounts::clear));
+        }
+        let mut router = Router::new()
+            .route("/user", get(profile::current))
+            .route("/user/password", post(credentials::change))
+            .route("/token/test", get(sessions::test).post(sessions::check))
+            .route("/user/sessions", get(sessions::list))
+            .route("/user/sessions/{id}", delete(sessions::revoke));
+
+        if legacy {
+            router = router
+                .route("/user/logout", post(sessions::logout))
+                .route("/user/settings/email", post(recovery::update))
+                .route("/user/settings/avatar", get(profile::avatar_provider));
+        } else {
+            router = router
+                .route("/logout", post(sessions::logout))
+                .route(
+                    "/user/settings/email",
+                    delete(recovery::cancel).put(recovery::update),
+                )
+                .route("/user/settings/email/resend", post(recovery::resend))
+                .route("/user/settings/general", get(profile::general))
+                .route(
+                    "/user/settings/avatar/provider",
+                    get(profile::avatar_provider),
+                );
+        }
+
+        let guard = |kind| middleware::from_fn_with_state((state.clone(), kind), throttle::guard);
+        let refresh = Router::new()
+            .route("/user/token/refresh", post(sessions::refresh))
+            .route_layer(guard(throttle::Kind::Refresh));
+        if self.config.local_enabled || !legacy {
+            router = router.merge(public.route_layer(guard(throttle::Kind::Credentials)));
+        }
+        router
+            .merge(refresh)
+            .layer(DefaultBodyLimit::max(16 * 1024))
+            .layer(middleware::from_fn(reject_forms))
+            .layer(middleware::map_response_with_state(
+                state.clone(),
+                error::render,
+            ))
+            .with_state(state)
+    }
+}
+
+#[derive(Clone)]
+struct Api {
+    identity: Identity,
+    legacy: bool,
+}
+
+impl std::ops::Deref for Api {
+    type Target = Identity;
+    fn deref(&self) -> &Self::Target {
+        &self.identity
+    }
+}
+
+impl Api {
+    fn response(&self, schema: &str, body: impl Serialize) -> Response {
+        #[derive(Serialize)]
+        struct Envelope<T> {
+            #[serde(rename = "$schema")]
+            schema: String,
+            #[serde(flatten)]
+            body: T,
+        }
+        if self.legacy {
+            Json(body).into_response()
+        } else {
+            Json(Envelope {
+                schema: self.schema(schema),
+                body,
+            })
+            .into_response()
+        }
+    }
+}
+
+fn no_store(response: &mut Response) {
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+}
+
+async fn reject_forms(
+    request: axum::extract::Request,
+    next: middleware::Next,
+) -> Result<Response, AuthError> {
+    if request
+        .headers()
+        .get_all(header::CONTENT_TYPE)
+        .iter()
+        .any(|v| {
+            v.to_str()
+                .ok()
+                .and_then(|h| h.split(';').next())
+                .is_some_and(|media| {
+                    media
+                        .trim()
+                        .eq_ignore_ascii_case("application/x-www-form-urlencoded")
+                })
+        })
+    {
+        return Err(AuthError::new(
+            axum::http::StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            0,
+            "application/x-www-form-urlencoded bodies are not accepted",
+        ));
+    }
+    Ok(next.run(request).await)
+}
