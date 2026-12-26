@@ -38,6 +38,19 @@ pub(super) async fn cards(
         json!({"items":lanes,"total":total}),
     ))
 }
+pub(crate) async fn legacy_groups(
+    app: &Application,
+    actor: &SharedActor,
+    p: ProjectId,
+    v: ViewId,
+    page: Page,
+) -> Result<Json<Value>> {
+    let (_, lanes) = select(app, actor, p, v, page, Slice::All).await?;
+    let total = lanes.len();
+    Ok(Json(
+        json!({"items":lanes,"total":total,"total_pages":usize::from(total>0)}),
+    ))
+}
 enum Slice {
     All,
     Metadata,

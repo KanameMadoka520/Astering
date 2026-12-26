@@ -384,11 +384,21 @@ async fn project(
     listing(&app, &actor, Some(p), None, q).await
 }
 async fn view(
+    legacy: Option<axum::Extension<crate::legacy::ViewCollection>>,
     State(app): State<Application>,
     actor: SharedActor,
     Path((p, v)): Path<(ProjectId, ViewId)>,
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
+    if legacy.is_some() {
+        let page = Page::parse(q.as_deref(), app.0.page_max)?;
+        if !page.get("filter").contains("bucket_id") {
+            match crate::board::legacy_groups(&app, &actor, p, v, page).await {
+                Err(Problem::Request(_, 3014, _)) => {} // Other view kinds use a flat collection.
+                result => return result,
+            }
+        }
+    }
     listing(&app, &actor, Some(p), Some(v), q).await
 }
 

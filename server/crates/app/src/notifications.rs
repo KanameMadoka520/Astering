@@ -1,6 +1,7 @@
 //! The web inbox and the Android snapshot use separate permissions and
 //! payloads. Scope and page in SQL before loading any event content.
 mod atom;
+pub(super) use atom::feed;
 pub(crate) mod events;
 mod jobs;
 pub(crate) mod subscriptions;

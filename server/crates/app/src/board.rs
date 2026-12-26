@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
 
 mod projection;
-pub(crate) use projection::inspect;
+pub(crate) use projection::{inspect, legacy_groups};
 pub fn routes() -> Router<Application> {
     Router::new()
         .route(

@@ -37,7 +37,7 @@ fn challenge() -> Response {
     )
         .into_response()
 }
-pub(super) async fn feed(State(app): State<Application>, headers: HeaderMap) -> Result<Response> {
+pub(crate) async fn feed(State(app): State<Application>, headers: HeaderMap) -> Result<Response> {
     let Some((username, actor)) = feed_key(&app, &headers).await else {
         return Ok(challenge());
     };

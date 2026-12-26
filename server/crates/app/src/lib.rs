@@ -15,6 +15,7 @@ mod error;
 mod filters;
 mod imports;
 mod inbound;
+mod legacy;
 mod live;
 mod mutations;
 mod notes;
@@ -174,12 +175,27 @@ impl Application {
                     .conversations
                     .router_with_tools(self.0.auth.clone(), Arc::new(self.clone())),
             );
+        let compatibility = legacy::routes(v2.clone());
+        let password_url = format!("{}user/settings/password-update", self.0.public_url);
         let api = Router::new()
             .route("/health", get(health).with_state(self.clone()))
+            .route(
+                "/feeds/notifications.atom",
+                get(notifications::feed).with_state(self.clone()),
+            )
+            .route(
+                "/.well-known/change-password",
+                get(move || async move {
+                    (
+                        axum::http::StatusCode::FOUND,
+                        [(header::LOCATION, password_url)],
+                    )
+                }),
+            )
             .nest("/api/v2", v2)
             .nest(
                 "/api/v1",
-                self.0.auth.v1_router().merge(
+                self.0.auth.v1_router().merge(compatibility).merge(
                     Router::new()
                         .route("/info", get(info))
                         .merge(realtime::routes())

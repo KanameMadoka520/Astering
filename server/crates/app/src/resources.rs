@@ -31,9 +31,12 @@ fn hashed(path: &str) -> bool {
 }
 
 async fn cache(request: Request<Body>, next: Next) -> Response {
+    let version = request.uri().path() == "/web-version.json";
     let fingerprinted = hashed(request.uri().path());
     let mut result = next.run(request).await;
-    let policy = if !(result.status().is_success() || result.status() == StatusCode::NOT_MODIFIED) {
+    let policy = if version
+        || !(result.status().is_success() || result.status() == StatusCode::NOT_MODIFIED)
+    {
         "no-store"
     } else if fingerprinted {
         "public, max-age=31536000, immutable"
@@ -71,6 +74,10 @@ pub fn attach(root: Router, dir: &Path) -> Router {
         }
     };
     let static_files = Router::new()
+        .route_service(
+            "/web-version.json",
+            ServeFile::new(dir.join("web-version.json")),
+        )
         .nest_service("/assets", assets)
         .nest_service("/credits", credits)
         .fallback(get(fallback))
