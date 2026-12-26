@@ -180,7 +180,7 @@ async fn dispatch(
                         return Err(Error::Changed);
                     }
                     state.review(&input).map_err(|_| Error::Changed)?;
-                    source.restore_images(&mut state)?;
+                    source.restore_evidence(&mut state)?;
                     turn["status"] = "running".into();
                     turn["finished"] = Value::Null;
                     turn["result"] = state.result.clone();

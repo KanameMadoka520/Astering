@@ -32,7 +32,9 @@ pub struct State {
     pub result: Value,
     pub history_start: usize,
     /// Host-resolved (message index, conversation turn index, attachment ID).
-    /// Image data itself must never be serialized into a checkpoint.
+    /// Includes image and plain text evidence. Keep the v3 field name
+    /// compatible with checkpoints created before text preview support.
+    /// No raw content can enter a checkpoint.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub image_refs: Vec<(usize, usize, String)>,
     /// Only a durable chat, never a delegated or standalone request.

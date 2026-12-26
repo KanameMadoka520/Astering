@@ -380,6 +380,14 @@ impl Gateway for Fixture {
         if let Some(move_task) = messages.iter().find(|m| m.content == "move with image") {
             assert_eq!(move_task.pictures.len(), 1);
             assert_eq!(move_task.pictures[0].mime, "image/png");
+            assert!(move_task.attachment_context.contains("Image 1."));
+            assert!(move_task.attachment_context.contains("inline preview"));
+            assert!(!move_task.attachment_context.contains("drive_file_id"));
+            assert!(
+                !serde_json::to_string(move_task)
+                    .unwrap()
+                    .contains("inline preview")
+            );
         }
         let last = messages.last().unwrap();
         let mut msg = Message::new("assistant", "");
@@ -646,11 +654,30 @@ async fn exercise(app: &Router, b: &str, a: &str, c: &str, shared: &str, tools: 
         201,
     )
     .await;
+    let plain = upload(
+        app,
+        b,
+        &format!("{path}/attachments"),
+        b"inline preview",
+        201,
+    )
+    .await;
     let mut move_image = payload("move with image");
-    move_image["attachment_ids"] = json!([image["id"]]);
+    move_image["attachment_ids"] = json!([image["id"], plain["id"], image["id"]]);
+    api(
+        app,
+        b,
+        "POST",
+        &format!("{other}/messages"),
+        move_image.clone(),
+        422,
+    )
+    .await;
     api(app, b, "POST", &send, move_image, 201).await;
     let paused = wait_for(app, b, &path, "awaiting_approval").await;
     assert!(tools.0.lock().is_empty());
+    assert_eq!(paused["attachments"].as_array().unwrap().len(), 2);
+    assert!(!paused.to_string().contains("inline preview"));
     let mut approve = json!({"decision":"approve","turn_id":paused["id"],"operation_id":paused["result"]["pending"]["id"]});
     let review = format!("{path}/review");
     api(app, b, "POST", &review, approve.clone(), 201).await;

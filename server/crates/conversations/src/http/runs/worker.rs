@@ -344,6 +344,7 @@ impl Worker {
                 {
                     return Err("WEB_SEARCH_UNVERIFIED".into());
                 }
+                self.engine.queued_images.clear();
                 self.engine.accept(
                     answer,
                     &selection.provider,

@@ -1,5 +1,7 @@
 mod drive;
+mod evidence;
 mod export;
+pub(in crate::http) use evidence::{Budget as EvidenceBudget, Evidence};
 mod media;
 
 use super::{Access, Actor, Api, Body, ChatPath, id_of};
@@ -486,25 +488,6 @@ pub(in crate::http) fn sent_file(
     let sent = chat.turns.iter().rev().flat_map(|t| t.attachments.iter());
     let (selected, bytes) = auth.choose(sent, hash)?;
     Ok((selected.clone(), bytes))
-}
-pub(in crate::http) fn picture(
-    inner: &crate::Inner,
-    files: &Files<'_>,
-    access: &Access,
-    item: &ChatAttachment,
-) -> Result<astering_agent_runtime::Picture> {
-    if !media::is_image(&item.mime) {
-        return Err(Error::InvalidAttachment);
-    }
-    let bytes = Blobs {
-        base: &inner.base,
-        files,
-        access,
-        authorized: None,
-    }
-    .read(item)?;
-    astering_agent_runtime::Picture::encode(&item.mime, &bytes)
-        .map_err(|_| Error::InvalidAttachment)
 }
 pub(in crate::http) fn fingerprint(bytes: &[u8]) -> String {
     media::hash(bytes)

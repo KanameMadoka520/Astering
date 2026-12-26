@@ -102,6 +102,7 @@ async fn simulate(protocol: &'static str, stream: bool, case: u8) -> Result<(Ans
             );
             let text = body.to_string();
             assert!(!text.contains("fixture") && text.contains("合成数据"));
+            assert!(text.contains("附件预览") && text.contains("无图正文"));
             match protocol {
                 "anthropic" => {
                     assert!(body["messages"][0]["content"].is_array());
@@ -164,13 +165,17 @@ async fn simulate(protocol: &'static str, stream: bool, case: u8) -> Result<(Ans
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let mut delta = String::new();
     let mut user = Message::new("user", "合成数据");
+    user.attachment_context = "\n附件预览".into();
+    let mut plain = Message::new("user", "内容");
+    plain.attachment_context = "\n无图正文".into();
+    assert!(!serde_json::to_string(&plain).unwrap().contains("无图正文"));
     user.pictures
         .push(crate::Picture::encode("image/png", &[42; 16])?);
     let result = send(
         &builder().build().unwrap(),
         &p,
         url,
-        &[user],
+        &[user, plain],
         &[],
         &mut |text| delta.push_str(text),
     )

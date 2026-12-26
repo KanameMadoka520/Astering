@@ -65,6 +65,12 @@ pub struct Message {
     pub tool_call_id: String,
     #[serde(skip)]
     pub pictures: Vec<Picture>,
+    /// Generated at the authenticated file boundary only. Never accept inline
+    /// evidence from a client or copy its contents into execution checkpoints.
+    #[serde(skip)]
+    pub attachment_context: String,
+    #[serde(skip)]
+    pub attachment_bytes: usize,
     #[serde(skip)]
     native: Option<Value>,
     #[serde(skip)]
@@ -76,6 +82,13 @@ impl Message {
             role: role.to_owned(),
             content: content.into(),
             ..Default::default()
+        }
+    }
+    fn text(&self) -> std::borrow::Cow<'_, str> {
+        if self.role == "user" && !self.attachment_context.is_empty() {
+            format!("{}{}", self.content, self.attachment_context).into()
+        } else {
+            self.content.as_str().into()
         }
     }
     pub fn tool(id: &str, text: impl Into<String>) -> Self {
@@ -176,11 +189,13 @@ pub(crate) fn body(p: &Provider, messages: &[Message], tools: &[Definition]) -> 
             for m in messages {
                 let mut raw = json!(m);
                 if !m.pictures.is_empty() {
-                    let mut parts = vec![json!({"type":"text","text":m.content})];
+                    let mut parts = vec![json!({"type":"text","text":m.text()})];
                     for file in &m.pictures {
                         parts.push(json!({"type":"image_url","image_url":{"url":file.url()}}));
                     }
                     raw["content"] = parts.into();
+                } else if !m.attachment_context.is_empty() {
+                    raw["content"] = m.text().as_ref().into();
                 }
                 list.push(raw)
             }
@@ -209,11 +224,14 @@ pub(crate) fn body(p: &Provider, messages: &[Message], tools: &[Definition]) -> 
                     input.push(json!({"type":"function_call_output","call_id":m.tool_call_id,"output":m.content}));
                     continue;
                 }
-                if !m.content.is_empty() {
+                if !m.content.is_empty()
+                    || !m.attachment_context.is_empty()
+                    || !m.pictures.is_empty()
+                {
                     let content = if m.pictures.is_empty() {
-                        Value::from(m.content.clone())
+                        Value::from(m.text().into_owned())
                     } else {
-                        let mut parts = vec![json!({"type":"input_text","text":m.content})];
+                        let mut parts = vec![json!({"type":"input_text","text":m.text()})];
                         for file in &m.pictures {
                             parts.push(json!({"type":"input_image","image_url":file.url()}))
                         }
@@ -271,11 +289,11 @@ pub(crate) fn body(p: &Provider, messages: &[Message], tools: &[Definition]) -> 
                         }
                         parts.push(json!({"functionResponse":result}));
                     }
-                } else if !m.content.is_empty() {
+                } else if !m.content.is_empty() || !m.attachment_context.is_empty() {
                     parts.push(if anthropic {
-                        json!({"type":"text","text":m.content})
+                        json!({"type":"text","text":m.text()})
                     } else {
-                        json!({"text":m.content})
+                        json!({"text":m.text()})
                     });
                 }
                 for file in &m.pictures {

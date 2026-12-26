@@ -385,3 +385,22 @@ pnpm typecheck
 cargo test --locked -p astering-agent-runtime --lib -- --test-threads=1
 cargo test --locked --all-features -p astering-conversations --lib private_profiles -- --ignored --nocapture
 ```
+
+### 工具权限、连续听写与多模态证据的补充回归
+
+从 .81 的 `ScopedTools` 和 `NeedsReview` 生成 324 组策略组合，核对项目任务、笔记、星图、模式、批准和删除权限。增加动作关键词区分，避免“移动”和“移除”、“分配”和“取消分配”误命中。用途是核对工具可见性与审核判断，不能替代业务变更的逐项副作用验收。于 `server/crates/conversations` 下执行下列命令，合成库、Go 环境与前文一致。
+
+```sh
+go run -p=1 tests/legacy/main.go matrix > ../../target/conversations-policy.json
+go run -p=1 tests/legacy/main.go tools > ../../target/conversations-catalog.json
+cargo test --locked -p astering --lib -- assistant::tests::discovery assistant::tests::legacy_tool_contracts --include-ignored --nocapture --test-threads=1
+cargo test --locked -p astering-agent-runtime --lib -- engine::discovery policy:: --test-threads=1
+cargo test --locked -p astering --lib -- live:: assistant::tests::domain:: --include-ignored --nocapture --test-threads=1
+cargo test --locked --all-features -p astering-conversations --lib
+cargo clippy --locked -p astering-conversations -p astering-agent-runtime --all-features --lib --tests --no-deps -- -D warnings
+```
+
+- `server/target/conversations-authority-1.log` 应用 3 项和运行时 5 项均通过。`conversations-speech-review-1.log` 的 19 项通过，覆盖合成 PostgreSQL、授权撤销、模拟上游 WebSocket、不重复执行和多域工具。
+- 语音流只对已定稿结果执行操作。分句顺序取自首次出现位置，忽略迟到的草稿和重复定稿，相互矛盾的定稿中止本轮。接收结束时再次核验会话与共享权限。录音时不因共享目录刷新切换提供商。连续听写可直接向未发送的草稿分句追加，保留用户手工修改。语音、原生前端用例共 509 项通过，结果见 `conversations-speech-tests-2.log`。Chromium 合成麦克风覆盖桌面与 320 像素视口、离线和公告共存，见 `conversations-browser-chromium-speech-review2.log`。尚未用真实设备、麦克风或线上供应商测量速度和准确率。
+- 发送时只在当前账户的当前会话内解析授权附件。当前轮优先，再由近及远补充历史，保留每条消息内的附件顺序。相同文件只送一次。使用网盘所有者、大小与内容指纹核对文件，模型只能看到文件名、类型、大小及工具可用的附件 ID。图片允许读取像素，GIF 只传第一帧 PNG。UTF-8 文本按 64,000 字节边界截取，二进制文档只附元数据。读入和图像编码总量各限制 64 MiB，预览及元数据合计 1 MiB。历史附件放不下时保留查询线索，当前附件失败直接报告。
+- 附件正文和图像字节在运行时内存中临时装配，不直接写入工具回执、持久消息或检查点。审批恢复时按原始轮次和附件 ID 重新获取。模型对内容的引用仍可能出现在回复中。`server/target/conversations-media2.log` 记录四种协议的本机模拟、跨会话拒绝、审批恢复、重复附件和预览边界。运行时 28 项、会话库 22 项及独立的 `private_profiles` 联测通过。另 6 项显式隔离测试不随普通单元测试执行，包含已单跑的 `private_profiles`，详见前文。两个库的 clippy 检查通过。

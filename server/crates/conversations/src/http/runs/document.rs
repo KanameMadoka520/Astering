@@ -1,7 +1,8 @@
 //! Patch only current runtime fields. Older turns, private model fields,
 //! untouched contexts and extension data retain their exact JSON representation.
 use super::*;
-use crate::{Inner, detail::wire::ChatAttachment};
+use crate::Inner;
+use resources::attachments::Evidence;
 use serde::Serialize;
 use serde_json::value::{RawValue, to_raw_value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -144,27 +145,6 @@ pub(super) fn duplicate(raw: &[u8], id: Uuid, input: &Request, fingerprint: &str
     }
     Ok(false)
 }
-struct Images<'a> {
-    inner: &'a Inner,
-    access: &'a Access,
-    files: &'a Files<'a>,
-    left: i64,
-}
-impl Images<'_> {
-    fn load(&mut self, m: &mut Message, a: &ChatAttachment) -> Result<()> {
-        if a.size <= 0 || a.size > self.left {
-            return Err(Error::InvalidAttachment);
-        }
-        self.left -= a.size;
-        m.pictures.push(resources::attachments::picture(
-            self.inner,
-            self.files,
-            self.access,
-            a,
-        )?);
-        Ok(())
-    }
-}
 pub(super) struct Source<'a> {
     pub raw: &'a [u8],
     pub inner: &'a Inner,
@@ -174,20 +154,19 @@ pub(super) struct Source<'a> {
     pub selection: &'a Selection,
 }
 impl Source<'_> {
-    pub fn restore_images(&self, state: &mut Engine) -> Result<()> {
+    pub fn restore_evidence(&self, state: &mut Engine) -> Result<()> {
         if state.image_refs.is_empty() {
             return Ok(());
         }
-        if !self.selection.image {
-            return Err(Error::InvalidAttachment);
-        }
-        let mut images = Images {
-            inner: self.inner,
-            access: self.access,
-            files: self.files,
-            left: 64 * 1024 * 1024,
-        };
         let chat: Conversation = serde_json::from_slice(self.raw)?;
+        let mut evidence = Evidence::open(
+            self.inner,
+            self.files,
+            self.access,
+            &chat,
+            self.selection.image,
+            Default::default(),
+        )?;
         for (index, turn, id) in &state.image_refs {
             let item = chat
                 .turns
@@ -199,7 +178,7 @@ impl Source<'_> {
                 .get_mut(*index)
                 .filter(|m| m.role == "user")
                 .ok_or(Error::InvalidRecord)?;
-            images.load(msg, item)?;
+            evidence.load(msg, id, Some(item))?;
         }
         Ok(())
     }
@@ -224,12 +203,6 @@ impl Source<'_> {
             return Err(Error::Changed);
         }
         let mut history = Vec::new();
-        let mut images = Images {
-            inner: self.inner,
-            access: self.access,
-            files: self.files,
-            left: 64 * 1024 * 1024,
-        };
         let mut through = if let Some(c) = view.compactions.last() {
             history.push(Message::new(
                 "user",
@@ -265,25 +238,15 @@ impl Source<'_> {
             through = index;
         }
         let mut image_refs = vec![];
+        let mut earlier = vec![];
         for (turn, t) in view.turns.iter().enumerate().skip(through) {
             let mut m = Message::new("user", &t.prompt);
             for s in &t.steering {
                 m.content.push('\n');
                 m.content.push_str(&s.message)
             }
-            if model.image {
-                for file in &t.attachments {
-                    if file.mime.starts_with("image/") {
-                        if images.load(&mut m, file).is_err() {
-                            m.content.push_str("\n[Earlier image unavailable]");
-                        } else {
-                            image_refs.push((1 + history.len(), turn, file.id.clone()));
-                        }
-                    }
-                }
-            } else if !t.attachments.is_empty() {
-                m.content
-                    .push_str("\n[Earlier files not sent to this model]")
+            if !t.attachments.is_empty() {
+                earlier.push((history.len(), turn));
             }
             history.push(m);
             for action in t
@@ -309,28 +272,48 @@ impl Source<'_> {
         let mut msg = Message::new("user", &input.message);
         let mut attachments = Vec::new();
         let mut used = BTreeSet::new();
-        for id in &input.attachment_ids {
-            if !used.insert(id) {
-                return Err(Error::InvalidAttachment);
-            }
-            let a = view
-                .draft_attachments
-                .iter()
-                .find(|f| f.id == *id)
-                .ok_or(Error::InvalidAttachment)?;
-            if a.mime.starts_with("image/") {
-                if !model.image {
-                    return Err(Error::InvalidAttachment);
+        if !input.attachment_ids.is_empty() || !earlier.is_empty() {
+            let mut evidence = Evidence::open(
+                self.inner,
+                self.files,
+                self.access,
+                &view,
+                model.image,
+                Default::default(),
+            )?;
+            // This turn always takes precedence. Spend any remaining budget
+            // from recent to old turns, retaining each turn's original order.
+            for id in &input.attachment_ids {
+                if used.insert(id.clone()) {
+                    let file = evidence.load(&mut msg, id, None).map_err(|e| match e {
+                        Error::Missing => Error::InvalidAttachment,
+                        other => other,
+                    })?;
+                    image_refs.push((2 + history.len(), view.turns.len(), file.id.clone()));
+                    attachments.push(file);
                 }
-                images.load(&mut msg, a)?;
-                image_refs.push((2 + history.len(), view.turns.len(), a.id.clone()));
-            } else {
-                msg.content.push_str(&format!(
-                    "\n[File metadata only: {}]",
-                    json!({"name":a.name,"bytes":a.size,"id":a.id})
-                ));
             }
-            attachments.push(a);
+            let mut loaded = used.clone();
+            for (index, turn) in earlier.into_iter().rev() {
+                let m = &mut history[index];
+                for file in &view.turns[turn].attachments {
+                    if !loaded.insert(file.id.clone()) {
+                        m.content.push_str(&format!(
+                            "\n[Repeated attachment, supplied in a later message: {}]",
+                            file.id
+                        ));
+                        continue;
+                    }
+                    match evidence.load(m, &file.id, Some(file)) {
+                        Ok(_) => image_refs.push((1 + index, turn, file.id.clone())),
+                        Err(Error::Missing | Error::Limit | Error::InvalidAttachment) => {
+                            loaded.remove(&file.id);
+                            m.content.push_str(&format!("\n[Attachment {} not included. Check list_chat_attachments for availability.]",file.id));
+                        }
+                        Err(e) => return Err(e),
+                    }
+                }
+            }
         }
         input.options.connection_id = model.id.clone();
         let mut engine = Engine::new(
