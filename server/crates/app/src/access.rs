@@ -110,8 +110,17 @@ impl Access {
             let (project, permission) = link.current(conn, false).await?;
             return Ok(Self(BTreeMap::from([(ProjectId(project), permission)])));
         }
+        Self::for_user(conn, actor.id()).await
+    }
+
+    /// The caller checks account eligibility or the live credential first.
+    /// This projection contains grants only; links never reach it.
+    pub(crate) async fn for_user(conn: &mut PgConnection, uid: i64) -> Result<Self> {
+        if uid <= 0 {
+            return Err(Problem::denied());
+        }
         let rows = sqlx::query_as::<_, (ProjectId, i64)>(GRANTS)
-            .bind(actor.id())
+            .bind(uid)
             .fetch_all(conn)
             .await?;
         Ok(Self(
