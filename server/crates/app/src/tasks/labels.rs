@@ -87,7 +87,7 @@ async fn read_label(
     tx.commit().await?;
     conditional(&headers, app.envelope("LabelReadBody", doc))
 }
-async fn list(
+pub(crate) async fn list(
     State(app): State<Application>,
     actor: Actor,
     RawQuery(q): RawQuery,

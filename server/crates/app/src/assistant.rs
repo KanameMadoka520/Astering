@@ -1,0 +1,96 @@
+//! Domain bridge for Arona. No arbitrary HTTP requests, account selectors or
+//! delegated admin authority. The runner persists its operation receipt before
+//! execute. Read and write entry points below share the human web user's ACL.
+mod catalog;
+mod read;
+#[cfg(test)]
+mod tests;
+mod write;
+use crate::{
+    Actor, Application, Problem,
+    access::{ProjectId, TaskId, ViewId},
+    board, mutations, notes, projects,
+    query::Page,
+    tasks,
+};
+use astering_conversations::{
+    Call, Definition, Effect, Module, Options, Plan, ToolError, Tools, async_trait,
+};
+use astering_identity::Principal;
+use axum::{
+    extract::{Path, RawQuery, State},
+    http::StatusCode,
+};
+use serde_json::{Value, json};
+use uuid::Uuid;
+type ToolResult<T> = std::result::Result<T, ToolError>;
+fn map_error(e: Problem) -> ToolError {
+    match e {
+        Problem::Auth(_)
+        | Problem::Request(StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN, _, _) => {
+            ToolError::Denied
+        }
+        Problem::Request(StatusCode::NOT_FOUND, _, _) => ToolError::Missing,
+        Problem::Request(StatusCode::CONFLICT | StatusCode::PRECONDITION_FAILED, _, _) => {
+            ToolError::Conflict
+        }
+        Problem::Request(s, _, _) if s.is_client_error() => ToolError::Invalid,
+        _ => ToolError::Unavailable,
+    }
+}
+fn number(args: &Value, key: &str) -> ToolResult<i64> {
+    args[key]
+        .as_i64()
+        .filter(|n| *n > 0)
+        .ok_or(ToolError::Invalid)
+}
+async fn active(app: &Application, actor: &Principal) -> ToolResult<()> {
+    let mut db = app
+        .0
+        .pool
+        .acquire()
+        .await
+        .map_err(|_| ToolError::Unavailable)?;
+    actor
+        .revalidate(&mut db)
+        .await
+        .map_err(|_| ToolError::Denied)
+}
+
+#[async_trait]
+impl Tools for Application {
+    async fn catalog(&self, actor: &Principal, options: &Options) -> ToolResult<Vec<Definition>> {
+        active(self, actor).await?;
+        Ok(catalog::TOOLS
+            .iter()
+            .filter(|tool| options.allows(tool))
+            .cloned()
+            .collect())
+    }
+    async fn prepare(&self, actor: &Principal, call: &Call) -> ToolResult<Plan> {
+        let args = catalog::arguments(call)?;
+        if !write::mutating(call) {
+            return Ok(Plan::default());
+        }
+        let (tx, plan) = write::locked(self, &Actor(actor.clone()), call, &args).await?;
+        // Never hold a row lock during inference or a human review.
+        tx.rollback().await.map_err(|_| ToolError::Unavailable)?;
+        Ok(plan)
+    }
+    async fn execute(
+        &self,
+        actor: &Principal,
+        call: &Call,
+        plan: &Plan,
+        op: Uuid,
+    ) -> ToolResult<Value> {
+        let args = catalog::arguments(call)?;
+        if write::mutating(call) {
+            return write::execute(self, &Actor(actor.clone()), call, args, plan, op).await;
+        }
+        active(self, actor).await?;
+        let answer = read::execute(self, Actor(actor.clone()), &call.function.name, &args).await?;
+        active(self, actor).await?;
+        Ok(answer)
+    }
+}

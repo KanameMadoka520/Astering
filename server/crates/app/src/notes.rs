@@ -2,6 +2,7 @@
 //! session enters these routes. The .81 tables remain readable in both directions.
 mod capture;
 mod search;
+pub(crate) use search::list as list_notes;
 mod segments;
 
 use crate::{
@@ -18,9 +19,10 @@ use chrono::{NaiveDateTime, Timelike, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-const ARTICLE: usize = 8 * 1024 * 1024;
-const ABSENT: Problem = Problem::Request(StatusCode::NOT_FOUND, 0, "note_not_found");
-const CONFLICT: Problem = Problem::Request(StatusCode::CONFLICT, 0, "note_revision_conflict");
+pub(crate) const ARTICLE: usize = 8 * 1024 * 1024;
+pub(crate) const ABSENT: Problem = Problem::Request(StatusCode::NOT_FOUND, 0, "note_not_found");
+pub(crate) const CONFLICT: Problem =
+    Problem::Request(StatusCode::CONFLICT, 0, "note_revision_conflict");
 
 pub(crate) fn routes() -> Router<Application> {
     let article = DefaultBodyLimit::max(10 * 1024 * 1024);
@@ -55,7 +57,7 @@ fn note_id(id: i64) -> Result<i64> {
 
 // Xorm stores these .81 timestamps to whole seconds. Capture clocks have a
 // separate millisecond precision and are never inferred from 'created'.
-fn now() -> NaiveDateTime {
+pub(crate) fn now() -> NaiveDateTime {
     Utc::now()
         .with_nanosecond(0)
         .expect("zero nanoseconds")
@@ -90,13 +92,13 @@ fn excerpt(text: &str) -> String {
 }
 
 #[derive(Deserialize)]
-struct Edit {
-    title: String,
+pub(crate) struct Edit {
+    pub title: String,
     #[serde(default)]
-    content: String,
+    pub content: String,
     #[serde(default)]
-    pinned: bool,
-    expected_revision: Option<i64>,
+    pub pinned: bool,
+    pub expected_revision: Option<i64>,
 }
 
 impl Edit {
@@ -146,7 +148,7 @@ impl Note {
     }
 }
 
-async fn read(
+pub(crate) async fn read(
     State(app): State<Application>,
     actor: Actor,
     Path(id): Path<i64>,
@@ -196,15 +198,26 @@ async fn update(
     State(app): State<Application>,
     actor: Actor,
     Path(id): Path<i64>,
-    Json(mut edit): Json<Edit>,
+    Json(edit): Json<Edit>,
 ) -> Result<Json<Value>> {
     let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    let data = write_article(&mut tx, actor.id(), id, edit).await?;
+    tx.commit().await?;
+    Ok(app.envelope("AsterNote", data))
+}
+
+pub(crate) async fn write_article(
+    db: &mut sqlx::PgConnection,
+    owner: i64,
+    id: i64,
+    mut edit: Edit,
+) -> Result<Value> {
     let mut row = sqlx::query_as::<_, Note>(&format!(
         "SELECT {META},content FROM aster_notes WHERE id=$1 AND owner_id=$2 FOR UPDATE"
     ))
     .bind(note_id(id)?)
-    .bind(actor.id())
-    .fetch_optional(&mut *tx)
+    .bind(owner)
+    .fetch_optional(&mut *db)
     .await?
     .ok_or(ABSENT)?;
     if edit.expected_revision != Some(row.revision) {
@@ -218,7 +231,7 @@ async fn update(
                 WHERE id=$1 AND owner_id=$2 AND revision=$10 RETURNING {META},''::text content"
         ))
         .bind(id)
-        .bind(actor.id())
+        .bind(owner)
         .bind(&edit.title)
         .bind(&edit.content)
         .bind(edit.pinned)
@@ -227,13 +240,12 @@ async fn update(
         .bind(excerpt(&edit.content))
         .bind(now())
         .bind(row.revision)
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut *db)
         .await?
         .ok_or(CONFLICT)?;
         row.content = edit.content;
     }
-    tx.commit().await?;
-    Ok(app.envelope("AsterNote", row.json()))
+    Ok(row.json())
 }
 
 #[derive(Deserialize)]

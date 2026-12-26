@@ -113,7 +113,7 @@ impl Item {
     }
 }
 
-pub(super) async fn read(
+pub(crate) async fn read(
     State(app): State<Application>,
     actor: Actor,
     RawQuery(q): RawQuery,

@@ -14,6 +14,8 @@ use sqlx::{PgConnection, Row};
 use std::collections::BTreeMap;
 
 mod calendar;
+pub(crate) use calendar::read as read_calendar;
+pub(crate) use labels::list as list_labels;
 mod filter;
 mod labels;
 mod relations;
@@ -369,7 +371,7 @@ async fn view(
     listing(&app, &actor, Some(p), Some(v), q).await
 }
 
-async fn listing(
+pub(crate) async fn listing(
     app: &Application,
     actor: &Actor,
     p: Option<ProjectId>,

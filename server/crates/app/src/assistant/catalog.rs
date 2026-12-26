@@ -1,0 +1,242 @@
+// Each name has a fixed schema and a typed dispatch target. The runtime
+// exposes the expensive schemas only after discovery. No model-supplied URL.
+use super::*;
+use serde_json::Map;
+use std::sync::LazyLock;
+
+const TASK_FIELDS: &[&str] = &[
+    "title",
+    "description",
+    "priority",
+    "hex_color",
+    "percent_done",
+    "done",
+    "start_date",
+    "end_date",
+    "due_date",
+    "all_day",
+    "all_day_start",
+    "all_day_end",
+    "repeat_after",
+    "repeat_mode",
+    "reminders",
+];
+fn schema(key: &str) -> Value {
+    match key {
+        "id" | "project_id" | "view_id" | "bucket_id" | "task_id" | "page" => {
+            json!({"type":"integer","minimum":1})
+        }
+        "title" => json!({"type":"string","minLength":1,"maxLength":1024}),
+        "description" => {
+            json!({"type":"string","description":"HTML; replace only when requested.","maxLength":32768})
+        }
+        "priority" => json!({"type":"integer","minimum":0,"maximum":5}),
+        "hex_color" => json!({"type":"string","pattern":"^([0-9a-fA-F]{6})?$"}),
+        "percent_done" => json!({"type":"number","minimum":0,"maximum":1}),
+        "done" | "all_day" | "pinned" | "include_archived" | "is_favorite" => {
+            json!({"type":"boolean"})
+        }
+        "start_date" | "end_date" | "due_date" => {
+            json!({"type":"string","format":"date-time","description":"RFC3339 with offset. Clear with 0001-01-01T00:00:00Z."})
+        }
+        "all_day_start" | "all_day_end" => {
+            json!({"type":"string","description":"YYYY-MM-DD, end is exclusive; clear both with empty strings."})
+        }
+        "from" | "to" => json!({"type":"string","format":"date"}),
+        "query" | "filter" | "timezone" => json!({"type":"string","maxLength":1024}),
+        "repeat_after" => {
+            json!({"type":"integer","minimum":0,"maximum":315360000,"description":"Seconds. Whole days for all-day tasks."})
+        }
+        "repeat_mode" => {
+            json!({"type":"integer","enum":[0,1,2],"description":"0 interval, 1 monthly, 2 after completion"})
+        }
+        "reminders" => json!({"type":"array","maxItems":64,"items":{"type":"object","properties":{
+            "reminder":{"type":"string","format":"date-time"},
+            "relative_to":{"type":"string","enum":["","start_date","end_date","due_date"]},
+            "relative_period":{"type":"integer","description":"Signed seconds from relative_to"}
+        },"additionalProperties":false}}),
+        _ => unreachable!("unknown field in built-in catalog"),
+    }
+}
+fn entry(
+    name: &str,
+    description: &str,
+    keys: &[&str],
+    required: &[&str],
+    write: bool,
+) -> Definition {
+    let mut fields = Map::new();
+    for &k in keys.iter().chain(if write { TASK_FIELDS } else { &[] }) {
+        fields.insert(k.into(), schema(k));
+    }
+    if name == "list_calendar_events" {
+        fields.insert(
+            "done".into(),
+            json!({"type":"string","enum":["all","open","done"]}),
+        );
+    }
+    Definition {
+        module: match name {
+            "list_notes" | "get_note" => Module::Notes,
+            _ => Module::ProjectTasks,
+        },
+        effect: if write { Effect::Write } else { Effect::Read },
+        name: name.into(),
+        description: description.into(),
+        core: matches!(name, "list_projects" | "list_tasks" | "get_task"),
+        parameters: json!({"type":"object","properties":fields,"required":required,"additionalProperties":false}),
+    }
+}
+pub(super) static TOOLS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
+    vec![
+        entry(
+            "list_projects",
+            "项目目录 · Find accessible projects by title.",
+            &["query", "page"],
+            &[],
+            false,
+        ),
+        entry(
+            "get_project",
+            "项目详情 · Read a project and its views.",
+            &["id"],
+            &["id"],
+            false,
+        ),
+        entry(
+            "list_tasks",
+            "任务列表 · Find tasks by title or filter, e.g. done = false.",
+            &["project_id", "query", "filter", "page"],
+            &[],
+            false,
+        ),
+        entry(
+            "get_task",
+            "任务详情 · Read dates, description, labels, reminders and bucket IDs.",
+            &["id"],
+            &["id"],
+            false,
+        ),
+        entry(
+            "list_labels",
+            "标签 · Find accessible labels.",
+            &["query", "page"],
+            &[],
+            false,
+        ),
+        entry(
+            "list_calendar_events",
+            "日历 日程 时间 · Calendar events. Use civil dates in an IANA timezone.",
+            &[
+                "from",
+                "to",
+                "timezone",
+                "done",
+                "project_id",
+                "include_archived",
+                "page",
+            ],
+            &["from", "to"],
+            false,
+        ),
+        entry(
+            "list_project_views",
+            "视图 看板 · Read board and view IDs of one project.",
+            &["project_id"],
+            &["project_id"],
+            false,
+        ),
+        entry(
+            "list_buckets",
+            "栏目 桶 看板 · List columns of a manual kanban view.",
+            &["project_id", "view_id", "page"],
+            &["project_id", "view_id"],
+            false,
+        ),
+        entry(
+            "get_task_repeat_bucket",
+            "重复归位 · Read a recurring task's return column policy.",
+            &["task_id", "view_id"],
+            &["task_id", "view_id"],
+            false,
+        ),
+        entry(
+            "list_notes",
+            "笔记 搜索 · Search only the caller's notes.",
+            &["query", "page", "pinned"],
+            &[],
+            false,
+        ),
+        entry(
+            "get_note",
+            "读取笔记 · Read a private note by ID.",
+            &["id"],
+            &["id"],
+            false,
+        ),
+        entry(
+            "create_task",
+            "新建任务 · Create one task; optionally set a known bucket_id.",
+            &["project_id", "bucket_id"],
+            &["project_id", "title"],
+            true,
+        ),
+        entry(
+            "update_task",
+            "修改任务 完成 进度 提醒 排期 · Change only specified fields. Completing a recurring task advances it.",
+            &["id", "is_favorite"],
+            &["id"],
+            true,
+        ),
+    ]
+});
+
+// Providers may ignore their JSON schema. The domain performs additional
+// range, grant, calendar and relationship checks during the transaction.
+fn matches(schema: &Value, field: &Value) -> bool {
+    let valid = match schema["type"].as_str() {
+        Some("integer") => field.is_i64(),
+        Some("number") => field.is_number(),
+        Some("boolean") => field.is_boolean(),
+        Some("string") => field.as_str().is_some_and(|s| {
+            !s.contains('\0')
+                && s.len() <= schema["maxLength"].as_u64().unwrap_or(128) as usize
+                && s.len() >= schema["minLength"].as_u64().unwrap_or(0) as usize
+        }),
+        Some("array") => field
+            .as_array()
+            .is_some_and(|a| a.len() <= 64 && a.iter().all(|v| matches(&schema["items"], v))),
+        Some("object") => field.as_object().is_some_and(|obj| {
+            schema["required"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .all(|v| v.as_str().is_some_and(|s| obj.contains_key(s)))
+                && obj
+                    .iter()
+                    .all(|(k, v)| schema["properties"].get(k).is_some_and(|f| matches(f, v)))
+        }),
+        _ => false,
+    };
+    valid
+        && schema["enum"].as_array().is_none_or(|a| a.contains(field))
+        && schema["minimum"]
+            .as_f64()
+            .is_none_or(|min| field.as_f64().is_some_and(|n| n >= min))
+        && schema["maximum"]
+            .as_f64()
+            .is_none_or(|max| field.as_f64().is_some_and(|n| n <= max))
+}
+pub(super) fn arguments(call: &Call) -> ToolResult<Value> {
+    let d = TOOLS
+        .iter()
+        .find(|t| t.name == call.function.name)
+        .ok_or(ToolError::Denied)?;
+    let args = call.args()?;
+    if !matches(&d.parameters, &args)
+        || (d.name == "update_task" && args.as_object().is_none_or(|a| a.len() <= 1))
+    {
+        return Err(ToolError::Invalid);
+    }
+    Ok(args)
+}

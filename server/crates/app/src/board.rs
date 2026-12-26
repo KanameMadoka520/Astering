@@ -77,7 +77,7 @@ pub async fn bucket(db: &mut PgConnection, p: ProjectId, v: ViewId, b: BucketId)
         .ok_or_else(Problem::no_bucket)
 }
 
-async fn list(
+pub(crate) async fn list(
     State(app): State<Application>,
     actor: Actor,
     Path((p, v)): Path<(ProjectId, ViewId)>,

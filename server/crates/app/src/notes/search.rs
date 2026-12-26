@@ -121,7 +121,7 @@ impl Lookup {
 const OWNED: &str = "n.owner_id=$1 AND ($2::boolean IS NULL OR n.pinned=$2)
     AND ($3::text='' OR n.title ILIKE '%'||$3||'%' OR n.content ILIKE '%'||$3||'%')";
 
-pub(super) async fn list(
+pub(crate) async fn list(
     State(app): State<Application>,
     actor: Actor,
     RawQuery(q): RawQuery,

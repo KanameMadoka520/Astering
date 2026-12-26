@@ -1,0 +1,237 @@
+use super::*;
+fn request(name: &str, args: Value) -> Call {
+    serde_json::from_value(json!({"id":"receipt-1","type":"function","function":{"name":name,"arguments":args.to_string()}})).unwrap()
+}
+#[test]
+fn arguments_are_not_grants() {
+    for (name, args) in [
+        ("create_task", json!({"title":"x","project_id":0})),
+        ("update_task", json!({"id":1})),
+        ("update_task", json!({"id":1,"project_id":2})),
+        ("update_task", json!({"id":1,"title":"ok","owner_id":1})),
+        ("update_task", json!({"id":1,"done":1})),
+        (
+            "update_task",
+            json!({"id":1,"reminders":[{"relative_period":1,"account":1}]}),
+        ),
+        ("update_task", json!({"id":1,"priority":6})),
+        ("get_task", json!({"id":2,"token":"other"})),
+        ("other_tool", json!({})),
+    ] {
+        assert!(catalog::arguments(&request(name, args)).is_err())
+    }
+    let opts = Options::default();
+    let notes = catalog::TOOLS
+        .iter()
+        .find(|t| t.name == "get_note")
+        .unwrap();
+    assert!(!opts.allows(notes));
+}
+
+use axum::{
+    body::{Body, to_bytes},
+    http::{HeaderMap, Request, header},
+};
+use tower::ServiceExt;
+
+async fn post(app: &Application, url: &str, headers: &HeaderMap, body: Value) -> Value {
+    let mut req = Request::post(format!("/api/v2{url}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    req.headers_mut().extend(headers.clone());
+    let res = app.routes().oneshot(req).await.unwrap();
+    assert!(res.status().is_success(), "{url} {}", res.status());
+    serde_json::from_slice(&to_bytes(res.into_body(), 1024 * 1024).await.unwrap()).unwrap()
+}
+async fn signin(app: &Application, name: &str) -> (Principal, HeaderMap) {
+    let result = post(
+        app,
+        "/login",
+        &HeaderMap::new(),
+        json!({"username":name,"password":std::env::var("LAB_LOGIN").unwrap()}),
+    )
+    .await;
+    let mut headers = HeaderMap::new();
+    let mut token: axum::http::HeaderValue =
+        format!("Bearer {}", result["token"].as_str().unwrap())
+            .parse()
+            .unwrap();
+    token.set_sensitive(true);
+    headers.insert(header::AUTHORIZATION, token);
+    (app.0.auth.authenticate(&headers).await.unwrap(), headers)
+}
+async fn invoke(app: &Application, user: &Principal, name: &str, args: Value) -> ToolResult<Value> {
+    let call = request(name, args);
+    let plan = app.prepare(user, &call).await?;
+    app.execute(user, &call, &plan, Uuid::new_v4()).await
+}
+
+#[tokio::test]
+#[ignore = "run only through tools/rewrite/lab run on the synthetic candidate"]
+async fn lab_domain_actions() {
+    let uri = std::env::var("DATABASE_URL").unwrap();
+    let pg = std::env::var("LAB_PG").unwrap();
+    assert!(uri.starts_with("postgres://lab:") && uri.ends_with(&format!("@{pg}:5432/candidate")));
+    let app = Application::connect(crate::Config::load().unwrap())
+        .await
+        .unwrap();
+    let (owner, h) = signin(&app, "mapper").await;
+    let (reader, _) = signin(&app, "reader").await;
+    let (editor, _) = signin(&app, "editor").await;
+    let (visitor, _) = signin(&app, "visitor").await;
+    let list = invoke(&app, &owner, "list_projects", json!({}))
+        .await
+        .unwrap();
+    let sea = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["identifier"] == "SEA")
+        .unwrap();
+    let project = post(
+        &app,
+        "/projects",
+        &h,
+        json!({"parent_project_id":sea["id"],"title":"Arona · 度量"}),
+    )
+    .await;
+    let pid = project["id"].as_i64().unwrap();
+    let meta = invoke(&app, &reader, "get_project", json!({"id":pid}))
+        .await
+        .unwrap();
+    assert_eq!(meta["id"], pid);
+    let board = meta["views"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["view_kind"] == "kanban")
+        .unwrap();
+    let lanes = invoke(
+        &app,
+        &editor,
+        "list_buckets",
+        json!({"project_id":pid,"view_id":board["id"]}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(lanes["total"], 3);
+    let create = request(
+        "create_task",
+        json!({"title":"跟进观测","project_id":pid,"bucket_id":board["default_bucket_id"],"due_date":"2029-01-01T04:30:00Z"}),
+    );
+    assert!(matches!(
+        app.prepare(&reader, &create).await,
+        Err(ToolError::Denied)
+    ));
+    assert!(matches!(
+        app.prepare(&visitor, &create).await,
+        Err(ToolError::Denied)
+    ));
+    let plan = app.prepare(&editor, &create).await.unwrap();
+    assert_eq!(plan.project_ids, vec![pid]);
+    let limited: Options =
+        serde_json::from_value(json!({"mode":"write","write_project_ids":[pid+1]})).unwrap();
+    let tool = app
+        .catalog(&editor, &limited)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|t| t.name == "create_task")
+        .unwrap();
+    assert_eq!(limited.review(&tool, &plan), Err(ToolError::Denied));
+    let op = Uuid::new_v4();
+    let (a, b) = tokio::join!(
+        app.execute(&editor, &create, &plan, op),
+        app.execute(&editor, &create, &plan, op)
+    );
+    let id = match (a, b) {
+        (Ok(v), Err(ToolError::Conflict)) | (Err(ToolError::Conflict), Ok(v)) => {
+            v["id"].as_i64().unwrap()
+        }
+        _ => panic!("concurrent create must commit once"),
+    };
+    let list = invoke(&app, &reader, "list_tasks", json!({"project_id":pid}))
+        .await
+        .unwrap();
+    assert_eq!(list["total"], 1);
+    assert_eq!(list["items"][0]["id"], id);
+    assert!(
+        invoke(&app, &visitor, "get_task", json!({"id":id}))
+            .await
+            .is_err()
+    );
+    let window = invoke(
+        &app,
+        &reader,
+        "list_calendar_events",
+        json!({"project_id":pid,"timezone":"Asia/Shanghai","from":"2029-01-01","to":"2029-01-02"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(window["total"], 1);
+    assert_eq!(window["items"][0]["title"], "跟进观测");
+    let edit = request("update_task", json!({"id":id,"priority":3}));
+    let preview = app.prepare(&editor, &edit).await.unwrap();
+    let changed = invoke(&app, &owner, "update_task", json!({"id":id,"priority":4}))
+        .await
+        .unwrap();
+    assert_eq!(changed["priority"], 4);
+    assert_eq!(
+        app.execute(&editor, &edit, &preview, Uuid::new_v4()).await,
+        Err(ToolError::Conflict)
+    );
+    let now = invoke(&app, &reader, "get_task", json!({"id":id}))
+        .await
+        .unwrap();
+    assert_eq!(now["priority"], 4);
+    let note = post(
+        &app,
+        "/notes",
+        &h,
+        json!({"title":"观测带","content":"仅所有者可读"}),
+    )
+    .await;
+    assert!(
+        !app.catalog(&owner, &Options::default())
+            .await
+            .unwrap()
+            .iter()
+            .any(|d| d.name == "get_note" || d.name == "update_task")
+    );
+    let opts: Options = serde_json::from_value(
+        json!({"mode":"read","tool_modules":{"project_tasks":"off","notes":"read"}}),
+    )
+    .unwrap();
+    let names = app.catalog(&owner, &opts).await.unwrap();
+    assert!(!names.is_empty() && names.iter().all(|d| d.module == Module::Notes));
+    let target = json!({"id":note["id"]});
+    assert_eq!(
+        invoke(&app, &owner, "get_note", target.clone())
+            .await
+            .unwrap()["content"],
+        "仅所有者可读"
+    );
+    assert!(invoke(&app, &editor, "get_note", target).await.is_err());
+    let stale = app.prepare(&editor, &edit).await.unwrap();
+    let mut tx = app
+        .write(&Actor(owner.clone()), ProjectId(pid))
+        .await
+        .unwrap();
+    sqlx::query("UPDATE projects SET is_archived=true WHERE id=$1")
+        .bind(pid)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert!(
+        app.execute(&editor, &edit, &stale, Uuid::new_v4())
+            .await
+            .is_err()
+    );
+    sqlx::query("UPDATE projects SET is_archived=false WHERE id=$1")
+        .bind(pid)
+        .execute(&app.0.pool)
+        .await
+        .unwrap();
+}

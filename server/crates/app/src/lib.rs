@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 mod access;
+mod assistant;
 mod board;
 mod collaboration;
 mod compass;
@@ -105,7 +106,11 @@ impl Application {
             .merge(tasks::routes())
             .with_state(self.clone())
             .merge(self.0.auth.router())
-            .merge(self.0.conversations.router(self.0.auth.clone()));
+            .merge(
+                self.0
+                    .conversations
+                    .router_with_tools(self.0.auth.clone(), Arc::new(self.clone())),
+            );
         let api = Router::new()
             .route("/health", get(health))
             .nest("/api/v2", v2)

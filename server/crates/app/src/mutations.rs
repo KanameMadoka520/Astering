@@ -153,6 +153,19 @@ pub async fn create(
     Path(p): Path<ProjectId>,
     Json(task): Json<NewTask>,
 ) -> Result<(StatusCode, Json<Value>)> {
+    let mut tx = app.write(&actor, p).await?;
+    let item = create_in(&mut tx, &actor, p, task, uuid::Uuid::new_v4()).await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, app.envelope("Task", item)))
+}
+
+pub(crate) async fn create_in(
+    tx: &mut PgConnection,
+    actor: &Actor,
+    p: ProjectId,
+    task: NewTask,
+    uid: uuid::Uuid,
+) -> Result<Value> {
     title_valid(&task.title)?;
     if task.buckets.len() > 1
         || task.project_id.is_some_and(|id| id != p && id.0 != 0)
@@ -163,8 +176,7 @@ pub async fn create(
         return Err(Problem::invalid());
     }
     let description = clean(task.description).await?;
-    let mut tx = app.write(&actor, p).await?;
-    let views = lanes(&mut tx, p).await?;
+    let views = lanes(&mut *tx, p).await?;
     let mut selected = task
         .buckets
         .first()
@@ -185,7 +197,7 @@ pub async fn create(
         if !views.iter().any(|lane| lane.id == v) {
             return Err(Problem::no_view());
         }
-        check_capacity(&mut tx, v, b, p, TaskId(0)).await?;
+        check_capacity(&mut *tx, v, b, p, TaskId(0)).await?;
     }
     let done = task.done
         || views
@@ -201,9 +213,9 @@ pub async fn create(
         VALUES ($1,$2,$3,$4,CASE WHEN $4 THEN now() END,0,$5,$6,$7,$8,$9,now(),now(),$10) RETURNING id")
         .bind(task.title).bind(description).bind(p).bind(done)
         .bind(task.priority).bind(task.hex_color).bind(task.percent_done).bind(index)
-        .bind(uuid::Uuid::new_v4().to_string()).bind(actor.id()).fetch_one(&mut *tx).await?;
+        .bind(uid.to_string()).bind(actor.id()).fetch_one(&mut *tx).await?;
     task.schedule
-        .save(&mut tx, id, task.repeat_after, task.repeat_mode)
+        .save(&mut *tx, id, task.repeat_after, task.repeat_mode)
         .await?;
     let mut assigned = Vec::new();
     for lane in views {
@@ -215,21 +227,20 @@ pub async fn create(
                 .map(|(_, b)| b)
                 .unwrap_or(lane.default_id)
         };
-        set_lane(&mut tx, lane.id, target, p, id).await?;
+        set_lane(&mut *tx, lane.id, target, p, id).await?;
         assigned.push(json!({"id":target,"project_view_id":lane.id}));
     }
-    let positions = ordering::prepend(&mut tx, p, id).await?;
+    let positions = ordering::prepend(&mut *tx, p, id).await?;
     sqlx::query("INSERT INTO subscriptions (entity_type,entity_id,user_id,created) VALUES(3,$1,$2,now()) ON CONFLICT DO NOTHING")
      .bind(id).bind(actor.id()).execute(&mut *tx).await?;
-    let mut item = tasks::one(&mut tx, &actor, id).await?;
+    let mut item = tasks::one(&mut *tx, actor, id).await?;
     item["positions"] = positions.into();
     item["assignees"] = json!([]);
     item["related_tasks"] = Value::Null;
     if !assigned.is_empty() {
         item["buckets"] = assigned.into();
     }
-    tx.commit().await?;
-    Ok((StatusCode::CREATED, app.envelope("Task", item)))
+    Ok(item)
 }
 
 pub(crate) async fn clean(body: String) -> Result<String> {
