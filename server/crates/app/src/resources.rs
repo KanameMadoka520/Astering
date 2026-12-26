@@ -5,7 +5,6 @@ use axum::{
     http::{HeaderValue, StatusCode, Uri, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::get,
 };
 use std::path::Path;
 use tower_http::services::{ServeDir, ServeFile};
@@ -59,8 +58,13 @@ pub fn attach(root: Router, dir: &Path) -> Router {
         let mut html = html.clone();
         async move {
             let path = uri.path();
-            if path == "/api"
+            if !matches!(
+                *req.method(),
+                axum::http::Method::GET | axum::http::Method::HEAD
+            ) || path == "/api"
                 || path.starts_with("/api/")
+                || path == "/dav"
+                || path.starts_with("/dav/")
                 || path.starts_with("/assets/")
                 || path.starts_with("/credits/")
                 || path.contains('.')
@@ -80,7 +84,7 @@ pub fn attach(root: Router, dir: &Path) -> Router {
         )
         .nest_service("/assets", assets)
         .nest_service("/credits", credits)
-        .fallback(get(fallback))
+        .fallback(fallback)
         .layer(middleware::from_fn(cache));
     root.merge(static_files)
 }

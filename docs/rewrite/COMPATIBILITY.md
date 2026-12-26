@@ -13,3 +13,9 @@
 - legacy-http4 通过上述往返测试。v1 资源适配仅允许预先登记的路径和方法，在进程内交给鉴权后的业务路由，保留独立的会话、流式及协议入口。
 
 路由命中只能证明方法已接线。仍须逐项对照实际返回值、权限、错误码、并发与副作用。运行实测前不得把文档快照或 OPTIONS 计为 SDK 验收通过。
+
+## 站点开关
+
+`tools/rewrite/lab run python3 -B tools/rewrite/features_http.py` 分别启动默认和受限的临时服务。features4 通过。公开元数据与 .81 合成站点逐字段比较，单独处理版本、地址、结构链接和关闭注册。关闭评论后不再提供评论路由、评论回应、令牌授权和 MCP 目录项，任务只保留自身回应。手动恢复的阿罗娜操作也须重新检查。关闭配置只影响在线访问，不删除历史评论。管理员变更服务环境后需重启。
+
+浏览器运行 `tools/rewrite/lab run python3 -B -c 'import sys; sys.path.insert(0,"tools/rewrite");from preview import run;sys.exit(run(["node","web/tests/features.mjs"],restricted=True))'`。测试仅使用合成库，验证登录公告显示纯文本、外链协议限制、关闭附件和评论后没有无效请求以及任务回应仍可用。站点元数据缓存随当前登录释放。

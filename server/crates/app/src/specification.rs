@@ -45,6 +45,9 @@ struct Features {
 }
 impl Features {
     fn enabled(&self, path: &str) -> bool {
+        if crate::features::comment_path(path) && !crate::features::comments() {
+            return false;
+        }
         if path.starts_with("/migration/") {
             return path
                 .split('/')
@@ -114,6 +117,30 @@ impl Features {
             .as_object_mut()
             .ok_or(ERROR)?
             .retain(|s, _| self.enabled(s));
+        if !crate::features::comments() {
+            for (path, operations) in document["paths"].as_object_mut().ok_or(ERROR)? {
+                if !path.starts_with("/{entitykind}/") {
+                    continue;
+                }
+                for operation in operations.as_object_mut().ok_or(ERROR)?.values_mut() {
+                    let Some(params) = operation
+                        .get_mut("parameters")
+                        .and_then(Value::as_array_mut)
+                    else {
+                        continue;
+                    };
+                    for parameter in params.iter_mut().filter(|v| v["name"] == "entitykind") {
+                        parameter["description"] = json!("Task reactions");
+                        if parameter.get("schema").is_some() {
+                            parameter["schema"]["description"] = json!("Task reactions");
+                            parameter["schema"]["enum"] = json!(["tasks"]);
+                        } else {
+                            parameter["enum"] = json!(["tasks"]);
+                        }
+                    }
+                }
+            }
+        }
         Ok(document)
     }
 }

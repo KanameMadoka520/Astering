@@ -150,7 +150,7 @@ pub async fn hydrate(
      LEFT JOIN link_shares s ON t.created_by_id<0 AND s.id=-t.created_by_id AND s.project_id=t.project_id
      LEFT JOIN task_positions pos ON pos.task_id=t.id AND pos.project_view_id=$4
      WHERE t.id=ANY($2) AND t.project_id=ANY($3) AND t.deleted_at IS NULL")
-      .bind(actor.id()).bind(ids).bind(&projects).bind(view).bind(page.has("expand","comment_count"))
+      .bind(actor.id()).bind(ids).bind(&projects).bind(view).bind(crate::features::comments() && page.has("expand","comment_count"))
       .fetch_all(&mut *conn).await?;
     let mut tasks = BTreeMap::new();
     for row in rows {

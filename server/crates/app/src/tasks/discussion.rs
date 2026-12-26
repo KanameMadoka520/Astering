@@ -5,6 +5,9 @@ use mutations::{Op, begin_task, clean, scalar_patch};
 use serde::Deserialize;
 
 pub(super) fn routes() -> Router<Application> {
+    if !crate::features::comments() {
+        return Router::new();
+    }
     Router::new()
         .route("/tasks/{task}/comments", get(list).post(create))
         .route(
@@ -61,7 +64,7 @@ pub(super) async fn expand(
     page: &Page,
     actor: &dyn Subject,
 ) -> Result<()> {
-    let want_comments = page.has("expand", "comments");
+    let want_comments = crate::features::comments() && page.has("expand", "comments");
     let want_reactions = page.has("expand", "reactions");
     if (!want_comments && !want_reactions) || tasks.is_empty() {
         return Ok(());

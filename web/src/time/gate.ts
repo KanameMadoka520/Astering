@@ -1,6 +1,5 @@
 import { getContext, setContext } from 'svelte'
-import { info } from '@sdk/sdk.gen'
-import { createQuery } from '@tanstack/svelte-query'
+import { provideInstance } from '../core/instance'
 import type { Session } from '../core/session'
 import type { Navigation } from '../core/navigation.svelte'
 
@@ -10,13 +9,7 @@ export function canTrack(guest: boolean, features?: string[] | null) {
 type Gate = { enabled: () => boolean; open: (task: number) => void }
 const key = Symbol('tracking')
 export function provideTracking(session: Session, nav: Navigation) {
-	const gate = createQuery(() => ({
-		queryKey: ['settings', 'capabilities'],
-		enabled: !session.guest,
-		staleTime: 60000,
-		retry: false,
-		queryFn: async ({ signal }) => (await info({ client: session.client, signal })).data,
-	}))
+	const gate = provideInstance(session)
 	const enabled = () => !gate.isError && canTrack(!!session.guest, gate.data?.enabled_pro_features)
 	setContext<Gate>(key, {
 		enabled,

@@ -19,7 +19,12 @@
 	import type { Session } from '../core/session'
 	import TaskBody from './TaskBody.svelte'
 
-	let { session, task, board }: { session: Session; task: Card; board: BoardModel } = $props()
+	let {
+		session,
+		task,
+		board,
+		allowComments = true,
+	}: { allowComments?: boolean; session: Session; task: Card; board: BoardModel } = $props()
 	let zh = $derived(board.props.lang === 'zh-CN')
 	let enabled = $derived(board.editable(task))
 	let page = $state(1),
@@ -37,7 +42,10 @@
 	let formatting = $state(false)
 	const life = new AbortController()
 	onDestroy(() => life.abort())
-	const comments = createQuery(() => commentPage(session.client, task.id, page, desc, term))
+	const comments = createQuery(() => ({
+		...commentPage(session.client, task.id, page, desc, term),
+		enabled: allowComments,
+	}))
 	const reactions = createQuery(() => taskReactions(session.client, task.id))
 	let dirty = $derived(formatting && text !== (editing?.comment ?? ''))
 	$effect(() => {
@@ -80,7 +88,7 @@
 		issue = ''
 	}
 	async function run(action: () => Promise<unknown>, key = 'comments') {
-		if (busy || !enabled) return
+		if (busy || !enabled || (key === 'comments' && !allowComments)) return
 		issue = ''
 		notice = ''
 		busy = true
@@ -249,23 +257,26 @@
 
 <section aria-label={zh ? '讨论' : 'Discussion'} class="discussion">
 	<div class="head">
-		<h4><MessageSquareText size={17} />{zh ? '讨论' : 'Discussion'} {comments.data?.total ?? ''}</h4>
+		{#if allowComments}<h4>
+				<MessageSquareText size={17} />{zh ? '讨论' : 'Discussion'}
+				{comments.data?.total ?? ''}
+			</h4>{:else}<h4>{zh ? '任务回应' : 'Task reactions'}</h4>{/if}
 		<div class="actions">
-			<button class="ba-control" disabled={busy || formatting || sorting} onclick={sort}>
-				<ArrowDownUp size={14} />{desc
-					? zh
-						? '最新优先'
-						: 'Newest first'
-					: zh
-						? '最早优先'
-						: 'Oldest first'}
-			</button>
+			{#if allowComments}<button class="ba-control" disabled={busy || formatting || sorting} onclick={sort}>
+					<ArrowDownUp size={14} />{desc
+						? zh
+							? '最新优先'
+							: 'Newest first'
+						: zh
+							? '最早优先'
+							: 'Oldest first'}
+				</button>{/if}
 			<button
 				class="ba-control"
 				aria-label={zh ? '刷新讨论' : 'Reload discussion'}
 				disabled={busy}
 				onclick={() => {
-					void comments.refetch()
+					if (allowComments) void comments.refetch()
 					void reactions.refetch()
 				}}
 			>
@@ -275,111 +286,114 @@
 	</div>
 	{#if reactions.isError}<p class="ba-issue">{zh ? '任务回应加载失败' : 'Cannot load task reactions'}</p>
 	{:else if reactions.data}{@render replies(0, reactions.data)}{/if}
-	{#if (comments.data?.total ?? 0) > 5 || query || term}
-		<form onsubmit={search}>
-			<input
-				type="search"
-				aria-label={zh ? '搜索评论' : 'Search comments'}
-				placeholder={zh ? '搜索评论' : 'Search comments'}
-				bind:value={query}
-				disabled={busy || formatting}
-			/><button class="ba-control" aria-label={zh ? '查找' : 'Find'} disabled={busy || formatting}>
-				<Search size={16} />
-			</button>
-			{#if term}<button
-					type="button"
-					class="ba-control"
-					disabled={busy || formatting}
-					onclick={() => {
-						query = term = ''
-						page = 1
-					}}
-				>
-					{zh ? '清除' : 'Clear'}
-				</button>{/if}
-		</form>
-	{/if}
-	{#if enabled}
-		{#if formatting && !editing}{@render composer()}
-		{:else if !formatting}<button class="ba-control write" disabled={busy} onclick={() => choose()}>
-				<Pencil size={14} />{zh ? '写评论' : 'Write a comment'}
-			</button>{/if}
-	{/if}
 	{#if issue}<p role="alert" class="ba-issue">{issue}</p>{/if}
 	{#if notice}<span role="status">{notice}</span>{/if}
-	{#if comments.isError}<p role="alert">
-			{zh ? '无法获取评论，请检查权限或刷新。' : 'Could not load comments. Check access or refresh.'}
-		</p>
-	{:else if !comments.data}<p role="status">{zh ? '正在加载评论…' : 'Loading comments…'}</p>
-	{:else}
-		{#each comments.data.items ?? [] as row (row.id)}
-			{#if row.id}
-				{const own = $derived(enabled && row.author?.id === session.user.id)}
-				{const id = $derived(row.id)}
-				<article>
-					<div class="head">
-						<strong>{row.author?.name || row.author?.username || '—'}</strong>
-						{#if row.created}<time datetime={row.created}>{time(row.created)}</time>{/if}
-					</div>
-					{#if editing?.id === id && enabled}{@render composer()}
-					{:else}
-						<TaskBody {session} {task} lang={board.props.lang} html={row.comment ?? ''} />
+	{#if allowComments}
+		{#if (comments.data?.total ?? 0) > 5 || query || term}
+			<form onsubmit={search}>
+				<input
+					type="search"
+					aria-label={zh ? '搜索评论' : 'Search comments'}
+					placeholder={zh ? '搜索评论' : 'Search comments'}
+					bind:value={query}
+					disabled={busy || formatting}
+				/><button class="ba-control" aria-label={zh ? '查找' : 'Find'} disabled={busy || formatting}>
+					<Search size={16} />
+				</button>
+				{#if term}<button
+						type="button"
+						class="ba-control"
+						disabled={busy || formatting}
+						onclick={() => {
+							query = term = ''
+							page = 1
+						}}
+					>
+						{zh ? '清除' : 'Clear'}
+					</button>{/if}
+			</form>
+		{/if}
+		{#if enabled}
+			{#if formatting && !editing}{@render composer()}
+			{:else if !formatting}<button class="ba-control write" disabled={busy} onclick={() => choose()}>
+					<Pencil size={14} />{zh ? '写评论' : 'Write a comment'}
+				</button>{/if}
+		{/if}
+
+		{#if comments.isError}<p role="alert">
+				{zh ? '无法获取评论，请检查权限或刷新。' : 'Could not load comments. Check access or refresh.'}
+			</p>
+		{:else if !comments.data}<p role="status">{zh ? '正在加载评论…' : 'Loading comments…'}</p>
+		{:else}
+			{#each comments.data.items ?? [] as row (row.id)}
+				{#if row.id}
+					{const own = $derived(enabled && row.author?.id === session.user.id)}
+					{const id = $derived(row.id)}
+					<article>
 						<div class="head">
-							{@render replies(id, row.reactions)}
-							{#if own && !formatting}
-								<div class="actions">
-									{#if confirming === id}
-										<button class="ba-control" disabled={busy} onclick={() => (confirming = 0)}>
-											{zh ? '取消' : 'Cancel'}
-										</button>
-										<button class="ba-control danger" disabled={busy} onclick={() => remove(id)}>
-											{zh ? '确认删除' : 'Confirm deletion'}
-										</button>
-									{:else}
-										{#if !/<(input|video|audio|iframe)\b/i.test(row.comment ?? '')}
+							<strong>{row.author?.name || row.author?.username || '—'}</strong>
+							{#if row.created}<time datetime={row.created}>{time(row.created)}</time>{/if}
+						</div>
+						{#if editing?.id === id && enabled}{@render composer()}
+						{:else}
+							<TaskBody {session} {task} lang={board.props.lang} html={row.comment ?? ''} />
+							<div class="head">
+								{@render replies(id, row.reactions)}
+								{#if own && !formatting}
+									<div class="actions">
+										{#if confirming === id}
+											<button class="ba-control" disabled={busy} onclick={() => (confirming = 0)}>
+												{zh ? '取消' : 'Cancel'}
+											</button>
+											<button class="ba-control danger" disabled={busy} onclick={() => remove(id)}>
+												{zh ? '确认删除' : 'Confirm deletion'}
+											</button>
+										{:else}
+											{#if !/<(input|video|audio|iframe)\b/i.test(row.comment ?? '')}
+												<button
+													class="ba-control"
+													disabled={busy}
+													aria-label={zh ? '编辑评论' : 'Edit comment'}
+													onclick={() => choose(row)}
+												>
+													<Pencil size={14} />
+												</button>
+											{/if}
 											<button
 												class="ba-control"
 												disabled={busy}
-												aria-label={zh ? '编辑评论' : 'Edit comment'}
-												onclick={() => choose(row)}
+												aria-label={zh ? '删除评论' : 'Delete comment'}
+												onclick={() => (confirming = id)}
 											>
-												<Pencil size={14} />
+												<Trash2 size={14} />
 											</button>
 										{/if}
-										<button
-											class="ba-control"
-											disabled={busy}
-											aria-label={zh ? '删除评论' : 'Delete comment'}
-											onclick={() => (confirming = id)}
-										>
-											<Trash2 size={14} />
-										</button>
-									{/if}
-								</div>
-							{/if}
-						</div>
-					{/if}
-				</article>
+									</div>
+								{/if}
+							</div>
+						{/if}
+					</article>
+				{/if}
+			{:else}
+				<p class="muted">
+					{term ? (zh ? '未找到匹配的评论' : 'No matching comments') : zh ? '还没有评论' : 'No comments yet'}
+				</p>
+			{/each}
+			{#if page > 1 || (comments.data.total_pages ?? 0) > 1}
+				<div class="head">
+					<button class="ba-control" disabled={page <= 1 || busy || formatting} onclick={() => page--}>
+						{zh ? '上一页' : 'Previous'}
+					</button>
+					<span>{page} / {comments.data.total_pages}</span>
+					<button
+						class="ba-control"
+						disabled={page >= (comments.data.total_pages ?? 1) || busy || formatting}
+						onclick={() => page++}
+					>
+						{zh ? '下一页' : 'Next'}
+					</button>
+				</div>
 			{/if}
-		{:else}
-			<p class="muted">
-				{term ? (zh ? '未找到匹配的评论' : 'No matching comments') : zh ? '还没有评论' : 'No comments yet'}
-			</p>
-		{/each}
-		{#if page > 1 || (comments.data.total_pages ?? 0) > 1}
-			<div class="head">
-				<button class="ba-control" disabled={page <= 1 || busy || formatting} onclick={() => page--}>
-					{zh ? '上一页' : 'Previous'}
-				</button>
-				<span>{page} / {comments.data.total_pages}</span>
-				<button
-					class="ba-control"
-					disabled={page >= (comments.data.total_pages ?? 1) || busy || formatting}
-					onclick={() => page++}
-				>
-					{zh ? '下一页' : 'Next'}
-				</button>
-			</div>
 		{/if}
 	{/if}
 </section>

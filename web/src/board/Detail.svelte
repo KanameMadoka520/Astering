@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Subscribe from '../notifications/Subscribe.svelte'
+	import { instance } from '../core/instance'
 	import { tracking } from '../time/gate'
 	import { Timer, Settings2 } from '@lucide/svelte'
 	import TaskBody from '../tasks/TaskBody.svelte'
@@ -32,6 +33,7 @@
 
 	let { board }: { board: BoardModel } = $props()
 	const tracker = tracking()
+	const features = instance()
 	let t = $derived(board.t)
 	let task = $derived(board.detail)
 	let done = $derived(task && completed(task))
@@ -239,12 +241,21 @@
 			{/if}
 			<Links {board} task={current} {select} />
 			{#if board.props.session}
-				<Files session={board.props.session} task={current} {board} />
+				{#if features?.data?.task_attachments_enabled !== false}<Files
+						session={board.props.session}
+						task={current}
+						{board}
+					/>{/if}
 				<!-- Known comments or unread activity load alongside the task.
 				     For a plain card, skip two speculative requests until its
 				     details arrive. Quickly switching cards cancels just one. -->
 				{#if board.props.detail?.id === current.id || current.is_unread || current.comment_count || current.comments?.length}
-					<Discussion session={board.props.session} task={current} {board} />
+					<Discussion
+						session={board.props.session}
+						task={current}
+						{board}
+						allowComments={features?.data?.task_comments_enabled !== false}
+					/>
 				{:else}
 					<p role="status">{t('loading')}</p>
 				{/if}

@@ -3,7 +3,8 @@
 	import { ArrowRight, Plus, Eye, EyeOff, KeyRound, X } from '@lucide/svelte'
 	import { info } from '@sdk/sdk.gen'
 	import { begin, readEntry, receive, type Entry } from '../access/entry'
-	import type { AuthInfo, Provider } from '@sdk/types.gen'
+	import { legalLink } from '../core/instance'
+	import type { AuthInfo, Provider, VikunjaInfos } from '@sdk/types.gen'
 	import { anonymous, Failure, accounts, forget, type SignIn } from '../core/session'
 	import type { RememberedAccount } from '@sdk/types.gen'
 	import type { Lang } from '../board/types'
@@ -41,6 +42,9 @@
 		known = await accounts()
 	}
 
+	let site = $state.raw<VikunjaInfos>()
+	let privacy = $derived(legalLink(site?.legal?.privacy_policy_url))
+	let imprint = $derived(legalLink(site?.legal?.imprint_url))
 	let auth = $state.raw<AuthInfo>(),
 		unavailable = $state(false)
 	let callback = $state.raw<ReturnType<typeof receive>>()
@@ -55,7 +59,8 @@
 	async function discover() {
 		unavailable = false
 		try {
-			auth = (await info({ client: anonymous, signal: scope.signal })).data.auth || {}
+			site = (await info({ client: anonymous, signal: scope.signal })).data
+			auth = site.auth || {}
 		} catch {
 			unavailable = true
 		}
@@ -244,6 +249,10 @@
 					<div class="tape"></div>
 				</div>
 				<h2>{zh ? '登录工作台' : 'Sign in'}</h2>
+				{#if site?.demo_mode_enabled}<p class="notice">
+						{zh ? '演示环境，请勿保存重要资料。' : 'Demo site. Do not store important data here.'}
+					</p>{/if}
+				{#if site?.motd?.trim()}<p class="notice bulletin">{site.motd}</p>{/if}
 				{#if entry?.kind === 'remove'}<p class="notice">
 						{zh
 							? '请先登录要注销的账号，再核对注销申请。'
@@ -371,6 +380,12 @@
 		<span class="digits">Astering / AGPL-3.0</span><a href="/credits/YHMX.txt" target="_blank" rel="noopener">
 			YHMX · Field Terminal (2026) · CC BY-NC 4.0
 		</a>
+		{#if privacy}<a href={privacy} target="_blank" rel="noopener noreferrer">
+				{zh ? '隐私政策' : 'Privacy policy'}
+			</a>{/if}
+		{#if imprint}<a href={imprint} target="_blank" rel="noopener noreferrer">
+				{zh ? '法律声明' : 'Legal notice'}
+			</a>{/if}
 	</footer>
 </main>
 
@@ -397,6 +412,12 @@
 		white-space: normal;
 		overflow-wrap: anywhere;
 		min-height: 46px;
+	}
+	.bulletin {
+		overflow-wrap: anywhere;
+		white-space: pre-wrap;
+		max-block-size: min(8rem, 24dvh);
+		overflow-y: auto;
 	}
 	.notice {
 		font-size: 0.875rem;

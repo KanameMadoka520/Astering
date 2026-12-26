@@ -25,6 +25,9 @@ pub(super) fn routes(inner: Router) -> Router {
     let api = Arc::new(Router::new().nest("/api/v2", inner));
     let mut router = Router::new();
     for (method, pattern, verb) in catalog::ROUTES {
+        if crate::features::comment_path(pattern) && !crate::features::comments() {
+            continue;
+        }
         let mask = MethodFilter::try_from(method.clone()).expect("standard legacy method");
         let ready = api.clone();
         let route = pattern

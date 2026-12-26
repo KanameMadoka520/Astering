@@ -12,6 +12,7 @@ mod config;
 mod dav;
 mod drive;
 mod error;
+mod features;
 mod filters;
 mod imports;
 mod inbound;
@@ -28,8 +29,8 @@ mod resources;
 mod retirement;
 mod schema;
 mod shares;
-mod specification;
 mod showcase;
+mod specification;
 mod system;
 mod tasks;
 mod time_entries;
@@ -56,6 +57,7 @@ use tower_http::{compression::CompressionLayer, set_header::SetResponseHeaderLay
 pub struct Application(Arc<Shared>);
 
 struct Shared {
+    features: &'static features::Features,
     capture_hooks: bool,
     migrations: imports::Registry,
     realtime: realtime::Hub,
@@ -125,6 +127,7 @@ impl Application {
         let timezone = cfg.auth.timezone.clone();
         let auth = Identity::new(pool.clone(), cfg.auth);
         Ok(Self(Arc::new(Shared {
+            features: features::load()?,
             pool,
             auth,
             conversations,
@@ -254,7 +257,13 @@ async fn health(State(app): State<Application>) -> Json<Value> {
     Json(app.0.auth.openid_health())
 }
 async fn info(State(app): State<Application>) -> Json<Value> {
+    let features = app.0.features;
     app.envelope("VikunjaInfos",json!({
+        "email_reminders_enabled":features.reminders,
+        "demo_mode_enabled":features.demo,
+        "task_comments_enabled":features.comments,
+        "allow_icon_changes":features.icons,
+        "legal":{"imprint_url":features.imprint,"privacy_policy_url":features.privacy},
         "version":env!("CARGO_PKG_VERSION"),"frontend_url":app.0.public_url,"max_items_per_page":app.0.page_max,
         "totp_enabled":app.0.totp_enabled,
         "caldav_enabled":app.0.auth.calendar_enabled(),
@@ -265,8 +274,8 @@ async fn info(State(app): State<Application>) -> Json<Value> {
         "max_file_size":app.0.drive.max_file_size(),
         "task_attachments_enabled":app.0.drive.attachments,
         "enabled_background_providers":app.0.drive.background_providers(),
-        "auth":{"openid_connect":app.0.auth.openid_info(),"local":{"enabled":app.0.local_enabled,"registration_enabled":app.0.registration_enabled}},
-        "concurrent_writes":true,"available_migrators":app.0.migrations.available(),"enabled_pro_features":app.0.auth.enabled_features(),"motd":""
+        "auth":{"ldap":{"enabled":false},"openid_connect":app.0.auth.openid_info(),"local":{"enabled":app.0.local_enabled,"registration_enabled":app.0.local_enabled && app.0.registration_enabled}},
+        "concurrent_writes":true,"available_migrators":app.0.migrations.available(),"enabled_pro_features":app.0.auth.enabled_features(),"motd":features.motd
     }))
 }
 

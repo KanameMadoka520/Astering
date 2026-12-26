@@ -17,6 +17,9 @@ pub(super) fn routes() -> Router<Application> {
         (Kind::Task, "/tasks/{task}/reactions"),
         (Kind::Comment, "/comments/{comment}/reactions"),
     ] {
+        if kind == Kind::Comment && !crate::features::comments() {
+            continue;
+        }
         routes = routes.merge(
             Router::new()
                 .route(path, get(read).post(create))

@@ -332,6 +332,9 @@ const ROUTES: &[Scope] = &[
 ];
 
 fn enabled(app: &Application, scope: &Scope) -> bool {
+    if crate::features::comment_path(scope.3) && !app.0.features.comments {
+        return false;
+    }
     match (scope.0, scope.1) {
         ("tasks_attachments", _) | ("tasks", "attachments_preview") | ("drive", "files_attach") => {
             app.0.drive.attachments

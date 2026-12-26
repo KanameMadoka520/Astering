@@ -65,17 +65,24 @@ async fn active(app: &Application, actor: &Principal) -> ToolResult<()> {
         .map_err(|_| ToolError::Denied)
 }
 
+fn enabled(name: &str) -> bool {
+    !matches!(name, "list_comments" | "add_comment") || crate::features::comments()
+}
+
 #[async_trait]
 impl Tools for Application {
     async fn catalog(&self, actor: &Principal, options: &Options) -> ToolResult<Vec<Definition>> {
         active(self, actor).await?;
         Ok(catalog::TOOLS
             .iter()
-            .filter(|tool| options.allows(tool))
+            .filter(|tool| enabled(&tool.name) && options.allows(tool))
             .cloned()
             .collect())
     }
     async fn prepare(&self, actor: &Principal, call: &Call) -> ToolResult<Plan> {
+        if !enabled(&call.function.name) {
+            return Err(ToolError::Denied);
+        }
         let args = catalog::arguments(call)?;
         if batch::writes(&call.function.name) {
             return batch::prepare(self, &Actor(actor.clone()), &call.function.name, &args).await;
@@ -166,6 +173,9 @@ impl Tools for Application {
         plan: &Plan,
         op: Uuid,
     ) -> ToolResult<Value> {
+        if !enabled(&call.function.name) {
+            return Err(ToolError::Denied);
+        }
         let args = catalog::arguments(call)?;
         if batch::writes(&call.function.name) {
             return batch::execute(
