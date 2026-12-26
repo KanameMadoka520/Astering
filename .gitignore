@@ -57,3 +57,10 @@ PLAN.md
 plans/
 /.crush/
 /.playwright-mcp
+
+# Rust and Svelte working directories
+/server/target/
+/web/node_modules/
+/web/test-results/
+/web/playwright-report/
+/web/.svelte-kit/

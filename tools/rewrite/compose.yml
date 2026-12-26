@@ -1,0 +1,46 @@
+name: astering3-lab
+services:
+  db:
+    image: postgres:18.7-alpine
+    environment:
+      POSTGRES_USER: lab
+      POSTGRES_PASSWORD: ${LAB_PASSWORD:?run lab setup first}
+      POSTGRES_DB: reference
+    volumes:
+      - db:/var/lib/postgresql
+    mem_limit: 512m
+    cpus: 1.5
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "lab", "-d", "reference"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+  baseline:
+    image: astering:v2.7.1-aster.81
+    environment:
+      ASTERING_SERVICE_SECRET: ${LAB_SECRET:?run lab setup first}
+      ASTERING_SERVICE_PUBLICURL: http://127.0.0.1:13456/
+      ASTERING_SERVICE_ENABLEREGISTRATION: "true"
+      ASTERING_DATABASE_TYPE: postgres
+      ASTERING_DATABASE_USER: lab
+      ASTERING_DATABASE_PASSWORD: ${LAB_PASSWORD}
+      ASTERING_DATABASE_DATABASE: reference
+      ASTERING_DATABASE_HOST: db
+      ASTERING_DATABASE_MAXOPENCONNECTIONS: "12"
+      ASTERING_MAILER_ENABLED: "false"
+      ASTERING_LOG_HTTP: "off"
+      ASTERING_LOG_LEVEL: WARNING
+      ASTERING_SERVICE_ENABLELINKSHARING: "true"
+      ASTERING_FILES_BASEPATH: /tmp/files
+    depends_on:
+      db:
+        condition: service_healthy
+    tmpfs:
+      - /tmp:uid=1000,gid=1000,size=128M
+    mem_limit: 512m
+    cpus: 1.5
+networks:
+  default:
+    internal: true
+volumes:
+  db:

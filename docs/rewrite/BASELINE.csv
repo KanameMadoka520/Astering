@@ -1,0 +1,1122 @@
+﻿类别,旧版入口或检查线索,基线源码定位
+raw,Any /.well-known/caldav,pkg/routes/routes.go:227
+raw,Any /.well-known/caldav/,pkg/routes/routes.go:228
+raw,GET /feeds/notifications.atom,pkg/routes/routes.go:238
+raw,GET /.well-known/change-password,pkg/routes/routes.go:240
+raw,GET /health,pkg/routes/routes.go:243
+raw,GET /api/v2/docs,pkg/routes/routes.go:499
+raw,GET /api/v2/docs/scalar.standalone.js,pkg/routes/routes.go:500
+raw,GET /api/v2/ws,pkg/routes/routes.go:507
+raw,GET /api/v2/notes/live,pkg/routes/routes.go:509
+raw,GET /api/v2/ai/speech/live,pkg/routes/routes.go:510
+v1,GET /api/v1/docs.json,pkg/routes/routes.go:540
+v1,GET /api/v1/docs,pkg/routes/routes.go:541
+v1,GET /api/v1/docs/redoc.standalone.js,pkg/routes/routes.go:542
+v1,GET /api/v1/ws,pkg/routes/routes.go:545
+v1,POST /api/v1/register,pkg/routes/routes.go:555
+v1,POST /api/v1/user/password/token,pkg/routes/routes.go:556
+v1,POST /api/v1/user/password/reset,pkg/routes/routes.go:557
+v1,POST /api/v1/user/confirm,pkg/routes/routes.go:558
+v1,POST /api/v1/login,pkg/routes/routes.go:562
+v1,POST /api/v1/auth/openid/:provider/callback,pkg/routes/routes.go:566
+v1,POST /api/v1/user/token/refresh,pkg/routes/routes.go:574
+v1,POST /api/v1/oauth/token,pkg/routes/routes.go:578
+v1,DELETE /api/v1/test/all,pkg/routes/routes.go:582
+v1,PATCH /api/v1/test/:table,pkg/routes/routes.go:583
+v1,GET /api/v1/info,pkg/routes/routes.go:587
+v1,POST /api/v1/shares/:share/auth,pkg/routes/routes.go:591
+v1,GET /api/v1/token/test,pkg/routes/routes.go:603
+v1,POST /api/v1/token/test,pkg/routes/routes.go:604
+v1,GET /api/v1/routes,pkg/routes/routes.go:605
+v1,POST /api/v1/oauth/authorize,pkg/routes/routes.go:608
+v1,GET /api/v1/avatar/:username,pkg/routes/routes.go:611
+v1,GET /api/v1/user,pkg/routes/routes.go:616
+v1,POST /api/v1/user/password,pkg/routes/routes.go:617
+v1,GET /api/v1/users,pkg/routes/routes.go:618
+v1,POST /api/v1/user/token,pkg/routes/routes.go:619
+v1,POST /api/v1/user/logout,pkg/routes/routes.go:620
+v1,POST /api/v1/user/settings/email,pkg/routes/routes.go:621
+v1,GET /api/v1/user/settings/avatar,pkg/routes/routes.go:622
+v1,POST /api/v1/user/settings/avatar,pkg/routes/routes.go:623
+v1,PUT /api/v1/user/settings/avatar/upload,pkg/routes/routes.go:624
+v1,POST /api/v1/user/settings/general,pkg/routes/routes.go:625
+v1,POST /api/v1/user/export/request,pkg/routes/routes.go:626
+v1,POST /api/v1/user/export/download,pkg/routes/routes.go:627
+v1,GET /api/v1/user/export,pkg/routes/routes.go:628
+v1,GET /api/v1/user/timezones,pkg/routes/routes.go:629
+v1,PUT /api/v1/user/settings/token/caldav,pkg/routes/routes.go:630
+v1,GET /api/v1/user/settings/token/caldav,pkg/routes/routes.go:631
+v1,DELETE /api/v1/user/settings/token/caldav/:id,pkg/routes/routes.go:632
+v1,GET /api/v1/user/sessions,pkg/routes/routes.go:639
+v1,DELETE /api/v1/user/sessions/:session,pkg/routes/routes.go:640
+v1,GET /api/v1/user/settings/webhooks,pkg/routes/routes.go:644
+v1,GET /api/v1/user/settings/webhooks/events,pkg/routes/routes.go:645
+v1,PUT /api/v1/user/settings/webhooks,pkg/routes/routes.go:646
+v1,POST /api/v1/user/settings/webhooks/:webhook,pkg/routes/routes.go:647
+v1,DELETE /api/v1/user/settings/webhooks/:webhook,pkg/routes/routes.go:648
+v1,GET /api/v1/user/settings/totp,pkg/routes/routes.go:652
+v1,POST /api/v1/user/settings/totp/enroll,pkg/routes/routes.go:653
+v1,POST /api/v1/user/settings/totp/enable,pkg/routes/routes.go:654
+v1,POST /api/v1/user/settings/totp/disable,pkg/routes/routes.go:655
+v1,GET /api/v1/user/settings/totp/qrcode,pkg/routes/routes.go:656
+v1,POST /api/v1/user/deletion/request,pkg/routes/routes.go:661
+v1,POST /api/v1/user/deletion/confirm,pkg/routes/routes.go:662
+v1,POST /api/v1/user/deletion/cancel,pkg/routes/routes.go:663
+v1,PUT /api/v1/user/bots,pkg/routes/routes.go:672
+v1,GET /api/v1/user/bots,pkg/routes/routes.go:673
+v1,GET /api/v1/user/bots/:bot,pkg/routes/routes.go:674
+v1,POST /api/v1/user/bots/:bot,pkg/routes/routes.go:675
+v1,DELETE /api/v1/user/bots/:bot,pkg/routes/routes.go:676
+v1,GET /api/v1/projects,pkg/routes/routes.go:683
+v1,GET /api/v1/projects/:project,pkg/routes/routes.go:684
+v1,POST /api/v1/projects/:project,pkg/routes/routes.go:685
+v1,DELETE /api/v1/projects/:project,pkg/routes/routes.go:686
+v1,PUT /api/v1/projects,pkg/routes/routes.go:687
+v1,GET /api/v1/projects/:project/projectusers,pkg/routes/routes.go:688
+v1,PUT /api/v1/projects/:project/shares,pkg/routes/routes.go:696
+v1,GET /api/v1/projects/:project/shares,pkg/routes/routes.go:697
+v1,GET /api/v1/projects/:project/shares/:share,pkg/routes/routes.go:698
+v1,DELETE /api/v1/projects/:project/shares/:share,pkg/routes/routes.go:699
+v1,GET /api/v1/projects/:project/views/:view/tasks,pkg/routes/routes.go:707
+v1,GET /api/v1/projects/:project/tasks,pkg/routes/routes.go:708
+v1,GET /api/v1/projects/:project/views/:view/buckets,pkg/routes/routes.go:715
+v1,PUT /api/v1/projects/:project/views/:view/buckets,pkg/routes/routes.go:716
+v1,POST /api/v1/projects/:project/views/:view/buckets/:bucket,pkg/routes/routes.go:717
+v1,DELETE /api/v1/projects/:project/views/:view/buckets/:bucket,pkg/routes/routes.go:718
+v1,PUT /api/v1/projects/:projectid/duplicate,pkg/routes/routes.go:725
+v1,PUT /api/v1/projects/:project/tasks,pkg/routes/routes.go:732
+v1,GET /api/v1/tasks/:projecttask,pkg/routes/routes.go:733
+v1,GET /api/v1/projects/:project/tasks/by-index/:index,pkg/routes/routes.go:734
+v1,GET /api/v1/tasks,pkg/routes/routes.go:735
+v1,DELETE /api/v1/tasks/:projecttask,pkg/routes/routes.go:736
+v1,POST /api/v1/tasks/:projecttask,pkg/routes/routes.go:737
+v1,PUT /api/v1/tasks/:projecttask/duplicate,pkg/routes/routes.go:744
+v1,POST /api/v1/tasks/:projecttask/read,pkg/routes/routes.go:752
+v1,POST /api/v1/tasks/:task/position,pkg/routes/routes.go:759
+v1,POST /api/v1/tasks/bulk,pkg/routes/routes.go:766
+v1,PUT /api/v1/tasks/:projecttask/assignees,pkg/routes/routes.go:773
+v1,DELETE /api/v1/tasks/:projecttask/assignees/:user,pkg/routes/routes.go:774
+v1,GET /api/v1/tasks/:projecttask/assignees,pkg/routes/routes.go:775
+v1,POST /api/v1/tasks/:projecttask/assignees/bulk,pkg/routes/routes.go:782
+v1,PUT /api/v1/tasks/:projecttask/labels,pkg/routes/routes.go:789
+v1,DELETE /api/v1/tasks/:projecttask/labels/:label,pkg/routes/routes.go:790
+v1,GET /api/v1/tasks/:projecttask/labels,pkg/routes/routes.go:791
+v1,POST /api/v1/tasks/:projecttask/labels/bulk,pkg/routes/routes.go:798
+v1,PUT /api/v1/tasks/:task/relations,pkg/routes/routes.go:805
+v1,DELETE /api/v1/tasks/:task/relations/:relationKind/:otherTask,pkg/routes/routes.go:806
+v1,GET /api/v1/tasks/:task/attachments,pkg/routes/routes.go:814
+v1,DELETE /api/v1/tasks/:task/attachments/:attachment,pkg/routes/routes.go:815
+v1,PUT /api/v1/tasks/:task/attachments,pkg/routes/routes.go:816
+v1,GET /api/v1/tasks/:task/attachments/:attachment,pkg/routes/routes.go:817
+v1,GET /api/v1/tasks/:task/comments,pkg/routes/routes.go:826
+v1,PUT /api/v1/tasks/:task/comments,pkg/routes/routes.go:827
+v1,DELETE /api/v1/tasks/:task/comments/:commentid,pkg/routes/routes.go:828
+v1,POST /api/v1/tasks/:task/comments/:commentid,pkg/routes/routes.go:829
+v1,GET /api/v1/tasks/:task/comments/:commentid,pkg/routes/routes.go:830
+v1,GET /api/v1/labels,pkg/routes/routes.go:838
+v1,GET /api/v1/labels/:label,pkg/routes/routes.go:839
+v1,PUT /api/v1/labels,pkg/routes/routes.go:840
+v1,DELETE /api/v1/labels/:label,pkg/routes/routes.go:841
+v1,POST /api/v1/labels/:label,pkg/routes/routes.go:842
+v1,GET /api/v1/projects/:project/teams,pkg/routes/routes.go:849
+v1,PUT /api/v1/projects/:project/teams,pkg/routes/routes.go:850
+v1,DELETE /api/v1/projects/:project/teams/:team,pkg/routes/routes.go:851
+v1,POST /api/v1/projects/:project/teams/:team,pkg/routes/routes.go:852
+v1,GET /api/v1/projects/:project/users,pkg/routes/routes.go:859
+v1,PUT /api/v1/projects/:project/users,pkg/routes/routes.go:860
+v1,DELETE /api/v1/projects/:project/users/:user,pkg/routes/routes.go:861
+v1,POST /api/v1/projects/:project/users/:user,pkg/routes/routes.go:862
+v1,GET /api/v1/filters/:filter,pkg/routes/routes.go:869
+v1,PUT /api/v1/filters,pkg/routes/routes.go:870
+v1,DELETE /api/v1/filters/:filter,pkg/routes/routes.go:871
+v1,POST /api/v1/filters/:filter,pkg/routes/routes.go:872
+v1,GET /api/v1/teams,pkg/routes/routes.go:879
+v1,GET /api/v1/teams/:team,pkg/routes/routes.go:880
+v1,PUT /api/v1/teams,pkg/routes/routes.go:881
+v1,POST /api/v1/teams/:team,pkg/routes/routes.go:882
+v1,DELETE /api/v1/teams/:team,pkg/routes/routes.go:883
+v1,PUT /api/v1/teams/:team/members,pkg/routes/routes.go:890
+v1,DELETE /api/v1/teams/:team/members/:user,pkg/routes/routes.go:891
+v1,POST /api/v1/teams/:team/members/:user/admin,pkg/routes/routes.go:892
+v1,PUT /api/v1/subscriptions/:entity/:entityID,pkg/routes/routes.go:900
+v1,DELETE /api/v1/subscriptions/:entity/:entityID,pkg/routes/routes.go:901
+v1,GET /api/v1/notifications,pkg/routes/routes.go:909
+v1,POST /api/v1/notifications/:notificationid,pkg/routes/routes.go:910
+v1,POST /api/v1/notifications,pkg/routes/routes.go:911
+v1,DELETE /api/v1/notifications,pkg/routes/routes.go:912
+v1,GET /api/v1/projects/:project/background,pkg/routes/routes.go:920
+v1,DELETE /api/v1/projects/:project/background,pkg/routes/routes.go:921
+v1,PUT /api/v1/projects/:project/backgrounds/upload,pkg/routes/routes.go:928
+v1,GET /api/v1/backgrounds/unsplash/search,pkg/routes/routes.go:936
+v1,POST /api/v1/projects/:project/backgrounds/unsplash,pkg/routes/routes.go:937
+v1,GET /api/v1/backgrounds/unsplash/images/:image/thumb,pkg/routes/routes.go:938
+v1,GET /api/v1/backgrounds/unsplash/images/:image,pkg/routes/routes.go:939
+v1,GET /api/v1/tokens,pkg/routes/routes.go:949
+v1,PUT /api/v1/tokens,pkg/routes/routes.go:950
+v1,DELETE /api/v1/tokens/:token,pkg/routes/routes.go:951
+v1,GET /api/v1/projects/:project/webhooks,pkg/routes/routes.go:960
+v1,PUT /api/v1/projects/:project/webhooks,pkg/routes/routes.go:961
+v1,DELETE /api/v1/projects/:project/webhooks/:webhook,pkg/routes/routes.go:962
+v1,POST /api/v1/projects/:project/webhooks/:webhook,pkg/routes/routes.go:963
+v1,GET /api/v1/webhooks/events,pkg/routes/routes.go:964
+v1,GET /api/v1/:entitykind/:entityid/reactions,pkg/routes/routes.go:973
+v1,POST /api/v1/:entitykind/:entityid/reactions/delete,pkg/routes/routes.go:974
+v1,PUT /api/v1/:entitykind/:entityid/reactions,pkg/routes/routes.go:975
+v1,GET /api/v1/projects/:project/views,pkg/routes/routes.go:983
+v1,GET /api/v1/projects/:project/views/:view,pkg/routes/routes.go:984
+v1,PUT /api/v1/projects/:project/views,pkg/routes/routes.go:985
+v1,DELETE /api/v1/projects/:project/views/:view,pkg/routes/routes.go:986
+v1,POST /api/v1/projects/:project/views/:view,pkg/routes/routes.go:987
+v1,POST /api/v1/projects/:project/views/:view/buckets/:bucket/tasks,pkg/routes/routes.go:995
+v1,GET /api/v1/admin/overview,pkg/routes/routes.go:1011
+v1,GET /api/v1/admin/users,pkg/routes/routes.go:1012
+v1,POST /api/v1/admin/users,pkg/routes/routes.go:1013
+v1,PATCH /api/v1/admin/users/:id/admin,pkg/routes/routes.go:1014
+v1,PATCH /api/v1/admin/users/:id/status,pkg/routes/routes.go:1015
+v1,DELETE /api/v1/admin/users/:id,pkg/routes/routes.go:1016
+v1,GET /api/v1/admin/projects,pkg/routes/routes.go:1017
+v1,PATCH /api/v1/admin/projects/:id/owner,pkg/routes/routes.go:1018
+raw,Any /dav,pkg/routes/routes.go:1098
+raw,Any /dav/,pkg/routes/routes.go:1099
+raw,Any /dav/principals/*,pkg/routes/routes.go:1100
+raw,Any /dav/principals/*/,pkg/routes/routes.go:1101
+raw,Any /dav/projects,pkg/routes/routes.go:1102
+raw,Any /dav/projects/,pkg/routes/routes.go:1103
+raw,Any /dav/projects/:project,pkg/routes/routes.go:1104
+raw,Any /dav/projects/:project/,pkg/routes/routes.go:1105
+raw,Any /dav/projects/:project/:task,pkg/routes/routes.go:1106
+web,/p/:slug,frontend/src/router/index.ts:55
+web,/drive,frontend/src/router/index.ts:57
+web,/ai,frontend/src/router/index.ts:64
+web,/notes,frontend/src/router/index.ts:66
+web,/notes/:noteId(\\d+),frontend/src/router/index.ts:73
+web,/,frontend/src/router/index.ts:80
+web,/:pathMatch(.*)*,frontend/src/router/index.ts:88
+web,/:pathMatch(.*),frontend/src/router/index.ts:94
+web,/login,frontend/src/router/index.ts:99
+web,/get-password-reset,frontend/src/router/index.ts:107
+web,/password-reset,frontend/src/router/index.ts:115
+web,/register,frontend/src/router/index.ts:123
+web,/user/settings,frontend/src/router/index.ts:133
+web,/user/settings/storage,frontend/src/router/index.ts:141
+web,/user/settings/showcase,frontend/src/router/index.ts:142
+web,/user/settings/accounts,frontend/src/router/index.ts:143
+web,/user/settings/usage,frontend/src/router/index.ts:144
+web,/user/settings/mail-server,frontend/src/router/index.ts:145
+web,/user/settings/push,frontend/src/router/index.ts:146
+web,/user/settings/ai,frontend/src/router/index.ts:147
+web,/user/settings/avatar,frontend/src/router/index.ts:149
+web,/user/settings/caldav,frontend/src/router/index.ts:154
+web,/user/settings/mcp,frontend/src/router/index.ts:165
+web,/user/settings/data-export,frontend/src/router/index.ts:170
+web,/user/settings/feeds,frontend/src/router/index.ts:175
+web,/user/settings/deletion,frontend/src/router/index.ts:180
+web,/user/settings/email-update,frontend/src/router/index.ts:185
+web,/user/settings/general,frontend/src/router/index.ts:190
+web,/user/settings/password-update,frontend/src/router/index.ts:195
+web,/user/settings/totp,frontend/src/router/index.ts:200
+web,/user/settings/api-tokens,frontend/src/router/index.ts:211
+web,/user/settings/sessions,frontend/src/router/index.ts:216
+web,/user/settings/webhooks,frontend/src/router/index.ts:221
+web,/user/settings/bots,frontend/src/router/index.ts:226
+web,/user/settings/migrate,frontend/src/router/index.ts:231
+web,/migrate/csv,frontend/src/router/index.ts:236
+web,/migrate/:service,frontend/src/router/index.ts:241
+web,/user/export/download,frontend/src/router/index.ts:253
+web,/share/:share/auth,frontend/src/router/index.ts:258
+web,/tasks/:id,frontend/src/router/index.ts:265
+web,/compass,frontend/src/router/index.ts:271
+web,/compass/new,frontend/src/router/index.ts:280
+web,/compass/spaces/:spaceId(\\d+),frontend/src/router/index.ts:289
+web,/compass/spaces/:spaceId(\\d+)/settings,frontend/src/router/index.ts:299
+web,/compass/spaces/:spaceId(\\d+)/write,frontend/src/router/index.ts:309
+web,/compass/entries/:entryId(\\d+),frontend/src/router/index.ts:322
+web,/compass/entries/:entryId(\\d+)/edit,frontend/src/router/index.ts:332
+web,/compass/entries/:entryId(\\d+)/history,frontend/src/router/index.ts:345
+web,/projects/history,frontend/src/router/index.ts:355
+web,/automations/:automationId?,frontend/src/router/index.ts:363
+web,/calendar,frontend/src/router/index.ts:371
+web,/tasks/by/upcoming,frontend/src/router/index.ts:379
+web,/lists:pathMatch(.*)*,frontend/src/router/index.ts:395
+web,/projects,frontend/src/router/index.ts:406
+web,/projects/new,frontend/src/router/index.ts:414
+web,/projects/:parentProjectId/new,frontend/src/router/index.ts:422
+web,/projects/:projectId(\\d+)/versions,frontend/src/router/index.ts:431
+web,/projects/:projectId(\\d+)/settings/edit,frontend/src/router/index.ts:439
+web,/projects/:projectId/settings/background,frontend/src/router/index.ts:448
+web,/projects/:projectId/settings/duplicate,frontend/src/router/index.ts:456
+web,/projects/:projectId/settings/share,frontend/src/router/index.ts:464
+web,/projects/:projectId/settings/webhooks,frontend/src/router/index.ts:472
+web,/projects/:projectId(\\d+)/settings/delete,frontend/src/router/index.ts:480
+web,/projects/:projectId/settings/archive,frontend/src/router/index.ts:488
+web,/projects/:projectId/settings/views,frontend/src/router/index.ts:496
+web,/projects/:projectId(-[2-9]\\d*|-1\\d+)/settings/edit,frontend/src/router/index.ts:506
+web,/projects/:projectId(-[2-9]\\d*|-1\\d+)/settings/delete,frontend/src/router/index.ts:515
+web,/projects/:projectId/info,frontend/src/router/index.ts:524
+web,/projects/:projectId,frontend/src/router/index.ts:533
+web,/projects/:projectId/:viewId,frontend/src/router/index.ts:552
+web,/teams,frontend/src/router/index.ts:561
+web,/teams/new,frontend/src/router/index.ts:569
+web,/teams/:id/edit,frontend/src/router/index.ts:577
+web,/labels,frontend/src/router/index.ts:582
+web,/labels/new,frontend/src/router/index.ts:590
+web,/filters/new,frontend/src/router/index.ts:598
+web,/auth/openid/:provider,frontend/src/router/index.ts:606
+web,/oauth/authorize,frontend/src/router/index.ts:611
+web,/about,frontend/src/router/index.ts:616
+web,/time-tracking,frontend/src/router/index.ts:621
+web,/admin,frontend/src/router/index.ts:630
+web,users,frontend/src/router/index.ts:643
+web,projects,frontend/src/router/index.ts:648
+web,invite-links,frontend/src/router/index.ts:653
+MCP,buckets-create catalogTool,pkg/modules/mcp/exposure.go:36
+MCP,buckets-delete catalogTool,pkg/modules/mcp/exposure.go:37
+MCP,buckets-list catalogTool,pkg/modules/mcp/exposure.go:38
+MCP,buckets-update catalogTool,pkg/modules/mcp/exposure.go:39
+MCP,filters-create catalogTool,pkg/modules/mcp/exposure.go:40
+MCP,filters-delete catalogTool,pkg/modules/mcp/exposure.go:41
+MCP,filters-read catalogTool,pkg/modules/mcp/exposure.go:42
+MCP,filters-update catalogTool,pkg/modules/mcp/exposure.go:43
+MCP,labels-create typedTool,pkg/modules/mcp/exposure.go:44
+MCP,labels-delete typedTool,pkg/modules/mcp/exposure.go:45
+MCP,labels-list typedTool,pkg/modules/mcp/exposure.go:46
+MCP,labels-read typedTool,pkg/modules/mcp/exposure.go:47
+MCP,labels-update typedTool,pkg/modules/mcp/exposure.go:48
+MCP,notifications-delete-all catalogTool,pkg/modules/mcp/exposure.go:49
+MCP,notifications-list catalogTool,pkg/modules/mcp/exposure.go:50
+MCP,notifications-mark-all-read catalogTool,pkg/modules/mcp/exposure.go:51
+MCP,notifications-mark-read catalogTool,pkg/modules/mcp/exposure.go:52
+MCP,project-tasks-list catalogTool,pkg/modules/mcp/exposure.go:53
+MCP,project-teams-create catalogTool,pkg/modules/mcp/exposure.go:54
+MCP,project-teams-delete catalogTool,pkg/modules/mcp/exposure.go:55
+MCP,project-teams-list catalogTool,pkg/modules/mcp/exposure.go:56
+MCP,project-teams-update catalogTool,pkg/modules/mcp/exposure.go:57
+MCP,project-time-entries-list catalogTool,pkg/modules/mcp/exposure.go:58
+MCP,project-users-create catalogTool,pkg/modules/mcp/exposure.go:59
+MCP,project-users-delete catalogTool,pkg/modules/mcp/exposure.go:60
+MCP,project-users-list catalogTool,pkg/modules/mcp/exposure.go:61
+MCP,project-users-update catalogTool,pkg/modules/mcp/exposure.go:62
+MCP,project-view-buckets-tasks-list catalogTool,pkg/modules/mcp/exposure.go:63
+MCP,project-view-tasks-list catalogTool,pkg/modules/mcp/exposure.go:64
+MCP,project-views-create catalogTool,pkg/modules/mcp/exposure.go:65
+MCP,project-views-delete catalogTool,pkg/modules/mcp/exposure.go:66
+MCP,project-views-list catalogTool,pkg/modules/mcp/exposure.go:67
+MCP,project-views-read catalogTool,pkg/modules/mcp/exposure.go:68
+MCP,project-views-update catalogTool,pkg/modules/mcp/exposure.go:69
+MCP,projects-create typedTool,pkg/modules/mcp/exposure.go:70
+MCP,projects-delete typedTool,pkg/modules/mcp/exposure.go:71
+MCP,projects-duplicate catalogTool,pkg/modules/mcp/exposure.go:72
+MCP,projects-list typedTool,pkg/modules/mcp/exposure.go:73
+MCP,projects-read typedTool,pkg/modules/mcp/exposure.go:74
+MCP,projects-update typedTool,pkg/modules/mcp/exposure.go:75
+MCP,projects-users-search catalogTool,pkg/modules/mcp/exposure.go:76
+MCP,reactions-create catalogTool,pkg/modules/mcp/exposure.go:77
+MCP,reactions-delete catalogTool,pkg/modules/mcp/exposure.go:78
+MCP,reactions-list catalogTool,pkg/modules/mcp/exposure.go:79
+MCP,task-assignees-bulk catalogTool,pkg/modules/mcp/exposure.go:80
+MCP,task-assignees-create typedTool,pkg/modules/mcp/exposure.go:81
+MCP,task-assignees-delete typedTool,pkg/modules/mcp/exposure.go:82
+MCP,task-assignees-list typedTool,pkg/modules/mcp/exposure.go:83
+MCP,task-attachments-delete catalogTool,pkg/modules/mcp/exposure.go:84
+MCP,task-attachments-list catalogTool,pkg/modules/mcp/exposure.go:85
+MCP,task-bucket-update catalogTool,pkg/modules/mcp/exposure.go:86
+MCP,task-comments-create typedTool,pkg/modules/mcp/exposure.go:87
+MCP,task-comments-delete typedTool,pkg/modules/mcp/exposure.go:88
+MCP,task-comments-list typedTool,pkg/modules/mcp/exposure.go:89
+MCP,task-comments-read typedTool,pkg/modules/mcp/exposure.go:90
+MCP,task-comments-update typedTool,pkg/modules/mcp/exposure.go:91
+MCP,task-labels-bulk-replace catalogTool,pkg/modules/mcp/exposure.go:92
+MCP,task-labels-create catalogTool,pkg/modules/mcp/exposure.go:93
+MCP,task-labels-delete catalogTool,pkg/modules/mcp/exposure.go:94
+MCP,task-labels-list catalogTool,pkg/modules/mcp/exposure.go:95
+MCP,task-time-entries-list catalogTool,pkg/modules/mcp/exposure.go:96
+MCP,tasks-bulk-create catalogTool,pkg/modules/mcp/exposure.go:97
+MCP,tasks-bulk-update catalogTool,pkg/modules/mcp/exposure.go:98
+MCP,tasks-create typedTool,pkg/modules/mcp/exposure.go:99
+MCP,tasks-delete typedTool,pkg/modules/mcp/exposure.go:100
+MCP,tasks-duplicate catalogTool,pkg/modules/mcp/exposure.go:101
+MCP,tasks-list typedTool,pkg/modules/mcp/exposure.go:102
+MCP,tasks-mark-read catalogTool,pkg/modules/mcp/exposure.go:103
+MCP,tasks-position-update catalogTool,pkg/modules/mcp/exposure.go:104
+MCP,tasks-read typedTool,pkg/modules/mcp/exposure.go:105
+MCP,tasks-read-by-index catalogTool,pkg/modules/mcp/exposure.go:106
+MCP,tasks-relations-create catalogTool,pkg/modules/mcp/exposure.go:107
+MCP,tasks-relations-delete catalogTool,pkg/modules/mcp/exposure.go:108
+MCP,tasks-update typedTool,pkg/modules/mcp/exposure.go:109
+MCP,teams-create catalogTool,pkg/modules/mcp/exposure.go:110
+MCP,teams-delete catalogTool,pkg/modules/mcp/exposure.go:111
+MCP,teams-list catalogTool,pkg/modules/mcp/exposure.go:112
+MCP,teams-members-add catalogTool,pkg/modules/mcp/exposure.go:113
+MCP,teams-members-remove catalogTool,pkg/modules/mcp/exposure.go:114
+MCP,teams-members-toggle-admin catalogTool,pkg/modules/mcp/exposure.go:115
+MCP,teams-read catalogTool,pkg/modules/mcp/exposure.go:116
+MCP,teams-update catalogTool,pkg/modules/mcp/exposure.go:117
+MCP,time-entries-create catalogTool,pkg/modules/mcp/exposure.go:118
+MCP,time-entries-delete catalogTool,pkg/modules/mcp/exposure.go:119
+MCP,time-entries-list catalogTool,pkg/modules/mcp/exposure.go:120
+MCP,time-entries-read catalogTool,pkg/modules/mcp/exposure.go:121
+MCP,time-entries-timer-stop catalogTool,pkg/modules/mcp/exposure.go:122
+MCP,time-entries-update catalogTool,pkg/modules/mcp/exposure.go:123
+MCP,users-search typedTool,pkg/modules/mcp/exposure.go:124
+config,service.secret,pkg/config/config.go:44
+config,service.JWTSecret,pkg/config/config.go:45
+config,service.jwtttl,pkg/config/config.go:46
+config,service.jwtttllong,pkg/config/config.go:47
+config,service.jwtttlshort,pkg/config/config.go:48
+config,service.interface,pkg/config/config.go:49
+config,service.unixsocket,pkg/config/config.go:50
+config,service.unixsocketmode,pkg/config/config.go:51
+config,service.publicurl,pkg/config/config.go:52
+config,service.apiurl,pkg/config/config.go:53
+config,service.enablecaldav,pkg/config/config.go:54
+config,service.rootpath,pkg/config/config.go:55
+config,service.maxitemsperpage,pkg/config/config.go:56
+config,service.demomode,pkg/config/config.go:57
+config,service.motd,pkg/config/config.go:58
+config,service.enablelinksharing,pkg/config/config.go:59
+config,service.enableregistration,pkg/config/config.go:60
+config,service.enabletaskattachments,pkg/config/config.go:61
+config,service.timezone,pkg/config/config.go:62
+config,service.enabletaskcomments,pkg/config/config.go:63
+config,service.enabletotp,pkg/config/config.go:64
+config,service.testingtoken,pkg/config/config.go:65
+config,service.enableemailreminders,pkg/config/config.go:66
+config,service.enableuserdeletion,pkg/config/config.go:67
+config,service.maxavatarsize,pkg/config/config.go:68
+config,service.allowiconchanges,pkg/config/config.go:69
+config,service.customlogourl,pkg/config/config.go:70
+config,service.customlogourldark,pkg/config/config.go:71
+config,service.enablepublicteams,pkg/config/config.go:72
+config,service.bcryptrounds,pkg/config/config.go:73
+config,service.enableopenidteamusersearch,pkg/config/config.go:74
+config,service.ipextractionmethod,pkg/config/config.go:75
+config,service.trustedproxies,pkg/config/config.go:76
+config,sentry.enabled,pkg/config/config.go:78
+config,sentry.dsn,pkg/config/config.go:79
+config,sentry.frontendenabled,pkg/config/config.go:80
+config,sentry.frontenddsn,pkg/config/config.go:81
+config,auth.local.enabled,pkg/config/config.go:83
+config,auth.openid.enabled,pkg/config/config.go:84
+config,auth.openid.providers,pkg/config/config.go:85
+config,auth.ldap.enabled,pkg/config/config.go:87
+config,auth.ldap.host,pkg/config/config.go:88
+config,auth.ldap.port,pkg/config/config.go:89
+config,auth.ldap.basedn,pkg/config/config.go:90
+config,auth.ldap.userfilter,pkg/config/config.go:91
+config,auth.ldap.usetls,pkg/config/config.go:92
+config,auth.ldap.verifytls,pkg/config/config.go:93
+config,auth.ldap.binddn,pkg/config/config.go:94
+config,auth.ldap.bindpassword,pkg/config/config.go:96
+config,auth.ldap.groupsyncenabled,pkg/config/config.go:97
+config,auth.ldap.groupsyncfilter,pkg/config/config.go:98
+config,auth.ldap.groupsyncuseserviceaccount,pkg/config/config.go:99
+config,auth.ldap.avatarsyncattribute,pkg/config/config.go:100
+config,auth.ldap.attribute.username,pkg/config/config.go:101
+config,auth.ldap.attribute.email,pkg/config/config.go:102
+config,auth.ldap.attribute.displayname,pkg/config/config.go:103
+config,auth.ldap.attribute.memberid,pkg/config/config.go:104
+config,auth.ldap.attribute.id,pkg/config/config.go:105
+config,legal.imprinturl,pkg/config/config.go:107
+config,legal.privacyurl,pkg/config/config.go:108
+config,database.type,pkg/config/config.go:110
+config,database.host,pkg/config/config.go:111
+config,database.user,pkg/config/config.go:112
+config,database.password,pkg/config/config.go:113
+config,database.database,pkg/config/config.go:114
+config,database.path,pkg/config/config.go:115
+config,database.maxopenconnections,pkg/config/config.go:116
+config,database.maxidleconnections,pkg/config/config.go:117
+config,database.maxconnectionlifetime,pkg/config/config.go:118
+config,database.sslmode,pkg/config/config.go:119
+config,database.sslcert,pkg/config/config.go:120
+config,database.sslkey,pkg/config/config.go:121
+config,database.sslrootcert,pkg/config/config.go:122
+config,database.tls,pkg/config/config.go:123
+config,database.schema,pkg/config/config.go:124
+config,mailer.enabled,pkg/config/config.go:126
+config,mailer.host,pkg/config/config.go:127
+config,mailer.port,pkg/config/config.go:128
+config,mailer.username,pkg/config/config.go:129
+config,mailer.password,pkg/config/config.go:130
+config,mailer.authtype,pkg/config/config.go:131
+config,mailer.skiptlsverify,pkg/config/config.go:132
+config,mailer.fromemail,pkg/config/config.go:133
+config,mailer.queuelength,pkg/config/config.go:134
+config,mailer.queuetimeout,pkg/config/config.go:135
+config,mailer.forcessl,pkg/config/config.go:136
+config,redis.enabled,pkg/config/config.go:138
+config,redis.host,pkg/config/config.go:139
+config,redis.password,pkg/config/config.go:140
+config,redis.db,pkg/config/config.go:141
+config,log.enabled,pkg/config/config.go:143
+config,log.standard,pkg/config/config.go:144
+config,log.level,pkg/config/config.go:145
+config,log.format,pkg/config/config.go:146
+config,log.database,pkg/config/config.go:147
+config,log.databaselevel,pkg/config/config.go:148
+config,log.http,pkg/config/config.go:149
+config,log.httplevel,pkg/config/config.go:150
+config,log.path,pkg/config/config.go:151
+config,log.events,pkg/config/config.go:152
+config,log.eventslevel,pkg/config/config.go:153
+config,log.mail,pkg/config/config.go:154
+config,log.maillevel,pkg/config/config.go:155
+config,ratelimit.enabled,pkg/config/config.go:157
+config,ratelimit.kind,pkg/config/config.go:158
+config,ratelimit.period,pkg/config/config.go:159
+config,ratelimit.limit,pkg/config/config.go:160
+config,ratelimit.store,pkg/config/config.go:161
+config,ratelimit.noauthlimit,pkg/config/config.go:162
+config,ratelimit.tokenrefreshlimit,pkg/config/config.go:163
+config,ratelimit.basicauthlimit,pkg/config/config.go:164
+config,files.basepath,pkg/config/config.go:166
+config,files.maxsize,pkg/config/config.go:167
+config,files.type,pkg/config/config.go:168
+config,files.s3.endpoint,pkg/config/config.go:171
+config,files.s3.bucket,pkg/config/config.go:172
+config,files.s3.region,pkg/config/config.go:173
+config,files.s3.accesskey,pkg/config/config.go:174
+config,files.s3.secretkey,pkg/config/config.go:175
+config,files.s3.usepathstyle,pkg/config/config.go:176
+config,files.s3.disablesigning,pkg/config/config.go:177
+config,files.s3.tempdir,pkg/config/config.go:178
+config,migration.todoist.enable,pkg/config/config.go:180
+config,migration.todoist.clientid,pkg/config/config.go:181
+config,migration.todoist.clientsecret,pkg/config/config.go:182
+config,migration.todoist.redirecturl,pkg/config/config.go:183
+config,migration.trello.enable,pkg/config/config.go:184
+config,migration.trello.key,pkg/config/config.go:185
+config,migration.trello.redirecturl,pkg/config/config.go:186
+config,migration.microsofttodo.enable,pkg/config/config.go:187
+config,migration.microsofttodo.clientid,pkg/config/config.go:188
+config,migration.microsofttodo.clientsecret,pkg/config/config.go:189
+config,migration.microsofttodo.redirecturl,pkg/config/config.go:190
+config,migration.claimtimeout,pkg/config/config.go:191
+config,migration.maxcsvrows,pkg/config/config.go:192
+config,migration.maxitems,pkg/config/config.go:193
+config,migration.vikunjafile.maxsize,pkg/config/config.go:194
+config,migration.vikunjafile.maxfiles,pkg/config/config.go:195
+config,migration.vikunjafile.maxuserstorage,pkg/config/config.go:196
+config,cors.enable,pkg/config/config.go:198
+config,cors.origins,pkg/config/config.go:199
+config,cors.maxage,pkg/config/config.go:200
+config,avatar.gravatarexpiration,pkg/config/config.go:202
+config,avatar.gravatarbaseurl,pkg/config/config.go:203
+config,backgrounds.enabled,pkg/config/config.go:205
+config,backgrounds.providers.upload.enabled,pkg/config/config.go:206
+config,backgrounds.providers.unsplash.enabled,pkg/config/config.go:207
+config,backgrounds.providers.unsplash.accesstoken,pkg/config/config.go:208
+config,backgrounds.providers.unsplash.applicationid,pkg/config/config.go:209
+config,keyvalue.type,pkg/config/config.go:211
+config,metrics.enabled,pkg/config/config.go:213
+config,metrics.username,pkg/config/config.go:214
+config,metrics.password,pkg/config/config.go:215
+config,metrics.pprof,pkg/config/config.go:216
+config,defaultsettings.avatar_provider,pkg/config/config.go:218
+config,defaultsettings.avatar_file_id,pkg/config/config.go:219
+config,defaultsettings.email_reminders_enabled,pkg/config/config.go:220
+config,defaultsettings.discoverable_by_name,pkg/config/config.go:221
+config,defaultsettings.discoverable_by_email,pkg/config/config.go:222
+config,defaultsettings.overdue_tasks_reminders_enabled,pkg/config/config.go:223
+config,defaultsettings.default_project_id,pkg/config/config.go:224
+config,defaultsettings.week_start,pkg/config/config.go:225
+config,defaultsettings.language,pkg/config/config.go:226
+config,defaultsettings.timezone,pkg/config/config.go:227
+config,defaultsettings.overdue_tasks_reminders_time,pkg/config/config.go:228
+config,webhooks.enabled,pkg/config/config.go:230
+config,webhooks.timeoutseconds,pkg/config/config.go:231
+config,webhooks.proxyurl,pkg/config/config.go:232
+config,webhooks.proxypassword,pkg/config/config.go:233
+config,webhooks.allownonroutableips,pkg/config/config.go:234
+config,audit.enabled,pkg/config/config.go:236
+config,audit.logfile,pkg/config/config.go:237
+config,audit.rotation.maxsizemb,pkg/config/config.go:238
+config,audit.rotation.maxage,pkg/config/config.go:239
+config,outgoingrequests.allownonroutableips,pkg/config/config.go:241
+config,outgoingrequests.proxyurl,pkg/config/config.go:242
+config,outgoingrequests.proxypassword,pkg/config/config.go:243
+config,outgoingrequests.timeoutseconds,pkg/config/config.go:244
+config,autotls.enabled,pkg/config/config.go:246
+config,autotls.email,pkg/config/config.go:247
+config,autotls.renewbefore,pkg/config/config.go:248
+config,plugins.enabled,pkg/config/config.go:250
+config,plugins.dir,pkg/config/config.go:251
+config,plugins.loader,pkg/config/config.go:252
+config,license.key,pkg/config/config.go:256
+Android,clientInfo,android/app/src/main/java/space/tcymc/astering/MainActivity.java:590
+Android,speak,android/app/src/main/java/space/tcymc/astering/MainActivity.java:595
+Android,stopSpeech,android/app/src/main/java/space/tcymc/astering/MainActivity.java:596
+Android,openClientSettings,android/app/src/main/java/space/tcymc/astering/MainActivity.java:615
+Android,session,android/app/src/main/java/space/tcymc/astering/MainActivity.java:618
+Android,clearSession,android/app/src/main/java/space/tcymc/astering/MainActivity.java:626
+Android,refresh,android/app/src/main/java/space/tcymc/astering/MainActivity.java:632
+Android,notificationsReadChanged,android/app/src/main/java/space/tcymc/astering/MainActivity.java:636
+Android,offlineStatus,android/app/src/main/java/space/tcymc/astering/MainActivity.java:640
+Android,listOffline,android/app/src/main/java/space/tcymc/astering/MainActivity.java:643
+Android,syncOffline,android/app/src/main/java/space/tcymc/astering/MainActivity.java:647
+Android,clearOffline,android/app/src/main/java/space/tcymc/astering/MainActivity.java:652
+Android,recordingStatus,android/app/src/main/java/space/tcymc/astering/MainActivity.java:656
+Android,startRecording,android/app/src/main/java/space/tcymc/astering/MainActivity.java:659
+Android,stopRecording,android/app/src/main/java/space/tcymc/astering/MainActivity.java:662
+journey,小星标识与星辰主题（aster.53）,docs/product-reference.md:5
+journey,斜切 A 标识与独立会话执行（aster.52）,docs/product-reference.md:11
+journey,星孔标识与共用矢量素材（aster.51）,docs/product-reference.md:17
+journey,Astering 品牌与版本迁移（aster.50）,docs/product-reference.md:21
+journey,弱网加载与阿罗娜工具模块（aster.49）,docs/product-reference.md:25
+journey,紧凑日历工具栏（aster.48）,docs/product-reference.md:33
+journey,日历交互与全天日程（aster.47）,docs/product-reference.md:37
+journey,阿罗娜视图排序（aster.46）,docs/product-reference.md:43
+journey,日历、精确排期与阿罗娜日程工具（aster.45）,docs/product-reference.md:49
+journey,按需外部 MCP 与聊天插图（aster.44）,docs/product-reference.md:55
+journey,点按与长按语音输入（aster.43）,docs/product-reference.md:61
+journey,工具定义失效与重试恢复（aster.42）,docs/product-reference.md:67
+journey,专用语音接入与周期任务（aster.41）,docs/product-reference.md:75
+journey,异步操作与模型连接检修（aster.40）,docs/product-reference.md:81
+journey,阿罗娜链接导航（aster.39）,docs/product-reference.md:89
+journey,长对话性能与输入体验（aster.38）,docs/product-reference.md:93
+journey,运行中补充要求与 GMT+8 回复时间（aster.36）,docs/product-reference.md:99
+journey,记录保护、协作体验与事件流性能（aster.35）,docs/product-reference.md:105
+journey,看板阶段分组与子任务聚焦（aster.34）,docs/product-reference.md:121
+journey,角色品牌形象（aster.33）,docs/product-reference.md:129
+journey,阿罗娜长程运行、附件复用与栏目操作（aster.32）,docs/product-reference.md:133
+journey,星图图文记录与完整日期回顾（aster.32）,docs/product-reference.md:145
+journey,星图：原则、理想与长期记忆（aster.31）,docs/product-reference.md:151
+journey,项目公告与每日打卡（aster.30）,docs/product-reference.md:159
+journey,品牌说明,docs/product-reference.md:165
+journey,全站界面与交互更新（aster.28）,docs/product-reference.md:174
+journey,阿罗娜跨页面同步与编辑保护（aster.28）,docs/product-reference.md:182
+journey,项目时间线与实际日期（aster.28）,docs/product-reference.md:192
+journey,个人工作台与项目回顾（aster.27）,docs/product-reference.md:200
+journey,会话历史管理（aster.25）,docs/product-reference.md:210
+journey,长对话缓存与工具输入效率（aster.24）,docs/product-reference.md:216
+journey,工具定义兼容与流式错误诊断（aster.23）,docs/product-reference.md:226
+journey,中断恢复与个人 Bark 推送（aster.22）,docs/product-reference.md:232
+journey,悬浮阿罗娜、工具补全与应用监控（aster.21）,docs/product-reference.md:240
+journey,图标对齐与回复输出速度（aster.21）,docs/product-reference.md:248
+journey,模型设置与对话交互（aster.20）,docs/product-reference.md:254
+journey,阶段清单与可选联网搜索（aster.19）,docs/product-reference.md:262
+journey,阿罗娜：多模态会话与导出,docs/product-reference.md:270
+journey,任务层级的可视化（aster.16）,docs/product-reference.md:274
+journey,附件上传百分比与网速（aster.15）,docs/product-reference.md:282
+journey,任务进度的设置与移除（aster.14）,docs/product-reference.md:288
+journey,一键截图脱敏（aster.13）,docs/product-reference.md:292
+journey,封面、附件与描述保存（aster.13）,docs/product-reference.md:298
+journey,邮箱与网站发信配置（aster.12）,docs/product-reference.md:305
+journey,服务器负载（aster.12）,docs/product-reference.md:312
+journey,WebP 封面（aster.11）,docs/product-reference.md:318
+journey,会话配置与手机首次访问修复（aster.11）,docs/product-reference.md:322
+journey,压缩可靠性与页面语境修复（aster.10）,docs/product-reference.md:328
+journey,本轮交互修复（aster.8）,docs/product-reference.md:335
+journey,模型能力与容量配置,docs/product-reference.md:343
+journey,个人网盘、文件复用与封面预设,docs/product-reference.md:353
+journey,可重放的界面引导,docs/product-reference.md:372
+journey,保存会话的任务助手,docs/product-reference.md:384
+journey,可审核、可继续的 Agent 执行,docs/product-reference.md:399
+journey,交互、配色与图片上传,docs/product-reference.md:421
+journey,报错与调试窗口,docs/product-reference.md:437
+journey,对话场景与按需工具加载,docs/product-reference.md:447
+journey,AI 与语音,docs/product-reference.md:458
+journey,公开主页与忙闲时间,docs/product-reference.md:489
+journey,中英文、移动端与更新提示,docs/product-reference.md:509
+journey,账户与阿罗娜,docs/releases/v2.7.1-aster.54.md:5
+journey,站点用量,docs/releases/v2.7.1-aster.54.md:11
+journey,加载活动,docs/releases/v2.7.1-aster.54.md:19
+journey,星蓝品牌配色,docs/releases/v2.7.1-aster.54.md:26
+journey,本站防护兼容,docs/releases/v2.7.1-aster.54.md:31
+journey,边界与升级,docs/releases/v2.7.1-aster.54.md:36
+journey,账户管理,docs/releases/v2.7.1-aster.60.md:5
+journey,手机看板,docs/releases/v2.7.1-aster.60.md:17
+journey,本机验证,docs/releases/v2.7.1-aster.60.md:27
+journey,手机页面与录音,docs/releases/v2.7.1-aster.69.md:5
+journey,离线模型安装,docs/releases/v2.7.1-aster.69.md:14
+journey,验证与边界,docs/releases/v2.7.1-aster.69.md:20
+journey,语音输入,docs/releases/v2.7.1-aster.70.md:5
+journey,实测与验证边界,docs/releases/v2.7.1-aster.70.md:15
+journey,录音状态与恢复,docs/releases/v2.7.1-aster.71.md:5
+journey,错误可定位,docs/releases/v2.7.1-aster.71.md:12
+journey,验证边界,docs/releases/v2.7.1-aster.71.md:19
+journey,笔记与语音,docs/releases/v2.7.1-aster.72.md:5
+journey,上传与可维护性,docs/releases/v2.7.1-aster.72.md:11
+journey,本机验证,docs/releases/v2.7.1-aster.72.md:18
+journey,自动化,docs/releases/v2.7.1-aster.73.md:5
+journey,无人值守与隔离,docs/releases/v2.7.1-aster.73.md:13
+journey,安卓通知与任务提醒,docs/releases/v2.7.1-aster.73.md:20
+journey,交互与维护,docs/releases/v2.7.1-aster.73.md:29
+journey,用一句话打开想看的位置,docs/releases/v2.7.1-aster.76.md:3
+journey,更顺畅地打开工作台和切换页面,docs/releases/v2.7.1-aster.76.md:11
+journey,升级说明,docs/releases/v2.7.1-aster.76.md:17
+journey,说出想去的地方,docs/releases/v2.7.1-aster.77.md:3
+journey,一次只听一句,docs/releases/v2.7.1-aster.77.md:17
+journey,更顺畅地打开工作台和切换页面,docs/releases/v2.7.1-aster.77.md:24
+journey,升级说明,docs/releases/v2.7.1-aster.77.md:31
+journey,语音控制可以接着说,docs/releases/v2.7.1-aster.78.md:3
+journey,分别选择识别、理解和朗读,docs/releases/v2.7.1-aster.78.md:15
+journey,浅色界面与移动端,docs/releases/v2.7.1-aster.78.md:24
+journey,升级,docs/releases/v2.7.1-aster.78.md:33
+journey,给同事共享阿罗娜和语音识别,docs/releases/v2.7.1-aster.79.md:3
+journey,权限、费用与撤销,docs/releases/v2.7.1-aster.79.md:9
+journey,其他修复,docs/releases/v2.7.1-aster.79.md:16
+journey,升级,docs/releases/v2.7.1-aster.79.md:21
+journey,语音控制可以一直听下一句,docs/releases/v2.7.1-aster.80.md:3
+journey,说给阿罗娜，或留在笔记中,docs/releases/v2.7.1-aster.80.md:9
+journey,共享管理,docs/releases/v2.7.1-aster.80.md:16
+journey,升级,docs/releases/v2.7.1-aster.80.md:20
+journey,说出要找的内容，直接到那一处,docs/releases/v2.7.1-aster.81.md:3
+journey,阿罗娜可以共享项目、保存图片和设置背景,docs/releases/v2.7.1-aster.81.md:15
+journey,升级与下载,docs/releases/v2.7.1-aster.81.md:23
+E2E,account-actions.spec,frontend/tests/e2e/admin/account-actions.spec.ts:1
+E2E,admin-panel.spec,frontend/tests/e2e/admin/admin-panel.spec.ts:1
+E2E,admin-projects.spec,frontend/tests/e2e/admin/admin-projects.spec.ts:1
+E2E,invite-links.spec,frontend/tests/e2e/admin/invite-links.spec.ts:1
+E2E,arona-attachments.spec,frontend/tests/e2e/ai/arona-attachments.spec.ts:1
+E2E,arona-compass-receipts.spec,frontend/tests/e2e/ai/arona-compass-receipts.spec.ts:1
+E2E,arona-floating-geometry.spec,frontend/tests/e2e/ai/arona-floating-geometry.spec.ts:1
+E2E,arona-live-receipts.spec,frontend/tests/e2e/ai/arona-live-receipts.spec.ts:1
+E2E,arona-mobile-layout.spec,frontend/tests/e2e/ai/arona-mobile-layout.spec.ts:1
+E2E,arona-note-receipts.spec,frontend/tests/e2e/ai/arona-note-receipts.spec.ts:1
+E2E,arona-review.spec,frontend/tests/e2e/ai/arona-review.spec.ts:1
+E2E,arona-task-order.spec,frontend/tests/e2e/ai/arona-task-order.spec.ts:1
+E2E,arona-timeline.spec,frontend/tests/e2e/ai/arona-timeline.spec.ts:1
+E2E,arona-tool-modules.spec,frontend/tests/e2e/ai/arona-tool-modules.spec.ts:1
+E2E,arona-unread.spec,frontend/tests/e2e/ai/arona-unread.spec.ts:1
+E2E,arona-voice-input.spec,frontend/tests/e2e/ai/arona-voice-input.spec.ts:1
+E2E,compass-background-ui-root.spec,frontend/tests/e2e/compass/compass-background-ui-root.spec.ts:1
+E2E,compass-core-root.spec,frontend/tests/e2e/compass/compass-core-root.spec.ts:1
+E2E,compass-media-editor-root.spec,frontend/tests/e2e/compass/compass-media-editor-root.spec.ts:1
+E2E,compass-media-root.spec,frontend/tests/e2e/compass/compass-media-root.spec.ts:1
+E2E,compass-visual-root.spec,frontend/tests/e2e/compass/compass-visual-root.spec.ts:1
+E2E,editor.spec,frontend/tests/e2e/compass/editor.spec.ts:1
+E2E,library.spec,frontend/tests/e2e/compass/library.spec.ts:1
+E2E,reader.spec,frontend/tests/e2e/compass/reader.spec.ts:1
+E2E,settings.spec,frontend/tests/e2e/compass/settings.spec.ts:1
+E2E,dblclick-to-edit.spec,frontend/tests/e2e/editor/dblclick-to-edit.spec.ts:1
+E2E,emoji-autocomplete.spec,frontend/tests/e2e/editor/emoji-autocomplete.spec.ts:1
+E2E,image-alt-text.spec,frontend/tests/e2e/editor/image-alt-text.spec.ts:1
+E2E,link-prompt-kanban-popup.spec,frontend/tests/e2e/editor/link-prompt-kanban-popup.spec.ts:1
+E2E,suggestion-popup-position.spec,frontend/tests/e2e/editor/suggestion-popup-position.spec.ts:1
+E2E,toolbar-navigation.spec,frontend/tests/e2e/editor/toolbar-navigation.spec.ts:1
+E2E,filter-autocomplete.spec,frontend/tests/e2e/filters/filter-autocomplete.spec.ts:1
+E2E,filter-date-picker.spec,frontend/tests/e2e/filters/filter-date-picker.spec.ts:1
+E2E,workspace.spec,frontend/tests/e2e/home/workspace.spec.ts:1
+E2E,availability.spec,frontend/tests/e2e/migrate/availability.spec.ts:1
+E2E,csv.spec,frontend/tests/e2e/migrate/csv.spec.ts:1
+E2E,android-shell-layout.spec,frontend/tests/e2e/misc/android-shell-layout.spec.ts:1
+E2E,brand-identity.spec,frontend/tests/e2e/misc/brand-identity.spec.ts:1
+E2E,browser-cache.spec,frontend/tests/e2e/misc/browser-cache.spec.ts:1
+E2E,daylight.spec,frontend/tests/e2e/misc/daylight.spec.ts:1
+E2E,design-tour.spec,frontend/tests/e2e/misc/design-tour.spec.ts:1
+E2E,history-offline-navigation.spec,frontend/tests/e2e/misc/history-offline-navigation.spec.ts:1
+E2E,language-recovery.spec,frontend/tests/e2e/misc/language-recovery.spec.ts:1
+E2E,menu.spec,frontend/tests/e2e/misc/menu.spec.ts:1
+E2E,navigation-recovery.spec,frontend/tests/e2e/misc/navigation-recovery.spec.ts:1
+E2E,network-activity.spec,frontend/tests/e2e/misc/network-activity.spec.ts:1
+E2E,notification-inbox.spec,frontend/tests/e2e/misc/notification-inbox.spec.ts:1
+E2E,notifications.spec,frontend/tests/e2e/misc/notifications.spec.ts:1
+E2E,offline.spec,frontend/tests/e2e/misc/offline.spec.ts:1
+E2E,pwa-banners.spec,frontend/tests/e2e/misc/pwa-banners.spec.ts:1
+E2E,quick-actions-ime.spec,frontend/tests/e2e/misc/quick-actions-ime.spec.ts:1
+E2E,service-worker-demand-cache.spec,frontend/tests/e2e/misc/service-worker-demand-cache.spec.ts:1
+E2E,sidebar-resize.spec,frontend/tests/e2e/misc/sidebar-resize.spec.ts:1
+E2E,voice-control.spec,frontend/tests/e2e/misc/voice-control.spec.ts:1
+E2E,voice-device.spec,frontend/tests/e2e/misc/voice-device.spec.ts:1
+E2E,voice-navigation.spec,frontend/tests/e2e/misc/voice-navigation.spec.ts:1
+E2E,voice-recovery.spec,frontend/tests/e2e/misc/voice-recovery.spec.ts:1
+E2E,weak-network-navigation.spec,frontend/tests/e2e/misc/weak-network-navigation.spec.ts:1
+E2E,capture-clock.spec,frontend/tests/e2e/notes/capture-clock.spec.ts:1
+E2E,live-voice.spec,frontend/tests/e2e/notes/live-voice.spec.ts:1
+E2E,notes.spec,frontend/tests/e2e/notes/notes.spec.ts:1
+E2E,organization.spec,frontend/tests/e2e/notes/organization.spec.ts:1
+E2E,arona-files.spec,frontend/tests/e2e/onboarding/arona-files.spec.ts:1
+E2E,assistant-chat.spec,frontend/tests/e2e/onboarding/assistant-chat.spec.ts:1
+E2E,assistant-preferences.spec,frontend/tests/e2e/onboarding/assistant-preferences.spec.ts:1
+E2E,drive-ux.spec,frontend/tests/e2e/onboarding/drive-ux.spec.ts:1
+E2E,drive.spec,frontend/tests/e2e/onboarding/drive.spec.ts:1
+E2E,flow-media.spec,frontend/tests/e2e/onboarding/flow-media.spec.ts:1
+E2E,guided-tour.spec,frontend/tests/e2e/onboarding/guided-tour.spec.ts:1
+E2E,mail-settings.spec,frontend/tests/e2e/onboarding/mail-settings.spec.ts:1
+E2E,model-capabilities.spec,frontend/tests/e2e/onboarding/model-capabilities.spec.ts:1
+E2E,project-context.spec,frontend/tests/e2e/onboarding/project-context.spec.ts:1
+E2E,system-status.spec,frontend/tests/e2e/onboarding/system-status.spec.ts:1
+E2E,filter-persistence.spec,frontend/tests/e2e/project/filter-persistence.spec.ts:1
+E2E,history.spec,frontend/tests/e2e/project/history.spec.ts:1
+E2E,parent-project-clear.spec,frontend/tests/e2e/project/parent-project-clear.spec.ts:1
+E2E,project-announcement.spec,frontend/tests/e2e/project/project-announcement.spec.ts:1
+E2E,project-history.spec,frontend/tests/e2e/project/project-history.spec.ts:1
+E2E,project-routines-layout.spec,frontend/tests/e2e/project/project-routines-layout.spec.ts:1
+E2E,project-sidebar-drag-handle.spec,frontend/tests/e2e/project/project-sidebar-drag-handle.spec.ts:1
+E2E,project-sidebar-performance.spec,frontend/tests/e2e/project/project-sidebar-performance.spec.ts:1
+E2E,project-timeline.spec,frontend/tests/e2e/project/project-timeline.spec.ts:1
+E2E,project-versions.spec,frontend/tests/e2e/project/project-versions.spec.ts:1
+E2E,project-view-gantt.spec,frontend/tests/e2e/project/project-view-gantt.spec.ts:1
+E2E,project-view-kanban-hierarchy.spec,frontend/tests/e2e/project/project-view-kanban-hierarchy.spec.ts:1
+E2E,project-view-kanban-mobile.spec,frontend/tests/e2e/project/project-view-kanban-mobile.spec.ts:1
+E2E,project-view-kanban.spec,frontend/tests/e2e/project/project-view-kanban.spec.ts:1
+E2E,project-view-list.spec,frontend/tests/e2e/project/project-view-list.spec.ts:1
+E2E,project-view-table.spec,frontend/tests/e2e/project/project-view-table.spec.ts:1
+E2E,project.spec,frontend/tests/e2e/project/project.spec.ts:1
+E2E,saved-filter-favorite.spec,frontend/tests/e2e/project/saved-filter-favorite.spec.ts:1
+E2E,saved-filter-settings.spec,frontend/tests/e2e/project/saved-filter-settings.spec.ts:1
+E2E,saved-filter-subtasks.spec,frontend/tests/e2e/project/saved-filter-subtasks.spec.ts:1
+E2E,screenshot-privacy.spec,frontend/tests/e2e/project/screenshot-privacy.spec.ts:1
+E2E,sort-persistence.spec,frontend/tests/e2e/project/sort-persistence.spec.ts:1
+E2E,task-cache-pseudo-boards.spec,frontend/tests/e2e/project/task-cache-pseudo-boards.spec.ts:1
+E2E,webhooks.spec,frontend/tests/e2e/project/webhooks.spec.ts:1
+E2E,linkShare.spec,frontend/tests/e2e/sharing/linkShare.spec.ts:1
+E2E,project-sharing.spec,frontend/tests/e2e/sharing/project-sharing.spec.ts:1
+E2E,team.spec,frontend/tests/e2e/sharing/team.spec.ts:1
+E2E,assignee-search-narrow-column.spec,frontend/tests/e2e/task/assignee-search-narrow-column.spec.ts:1
+E2E,attachment-lifecycle.spec,frontend/tests/e2e/task/attachment-lifecycle.spec.ts:1
+E2E,bucket-select.spec,frontend/tests/e2e/task/bucket-select.spec.ts:1
+E2E,bulk-create-recovery.spec,frontend/tests/e2e/task/bulk-create-recovery.spec.ts:1
+E2E,calendar.spec,frontend/tests/e2e/task/calendar.spec.ts:1
+E2E,comment-crud.spec,frontend/tests/e2e/task/comment-crud.spec.ts:1
+E2E,comment-pagination.spec,frontend/tests/e2e/task/comment-pagination.spec.ts:1
+E2E,comment-reply.spec,frontend/tests/e2e/task/comment-reply.spec.ts:1
+E2E,comment-sort-order.spec,frontend/tests/e2e/task/comment-sort-order.spec.ts:1
+E2E,date-display.spec,frontend/tests/e2e/task/date-display.spec.ts:1
+E2E,description-stages.spec,frontend/tests/e2e/task/description-stages.spec.ts:1
+E2E,drag-to-project.spec,frontend/tests/e2e/task/drag-to-project.spec.ts:1
+E2E,hierarchy.spec,frontend/tests/e2e/task/hierarchy.spec.ts:1
+E2E,mention-in-comment.spec,frontend/tests/e2e/task/mention-in-comment.spec.ts:1
+E2E,mobile-bottom-sheet.spec,frontend/tests/e2e/task/mobile-bottom-sheet.spec.ts:1
+E2E,nested-checklist-strikethrough.spec,frontend/tests/e2e/task/nested-checklist-strikethrough.spec.ts:1
+E2E,overview.spec,frontend/tests/e2e/task/overview.spec.ts:1
+E2E,progress.spec,frontend/tests/e2e/task/progress.spec.ts:1
+E2E,quick-add-default-reminders.spec,frontend/tests/e2e/task/quick-add-default-reminders.spec.ts:1
+E2E,quick-add-recovery.spec,frontend/tests/e2e/task/quick-add-recovery.spec.ts:1
+E2E,reactions.spec,frontend/tests/e2e/task/reactions.spec.ts:1
+E2E,read-only-checkbox-overview.spec,frontend/tests/e2e/task/read-only-checkbox-overview.spec.ts:1
+E2E,recurrence.spec,frontend/tests/e2e/task/recurrence.spec.ts:1
+E2E,related-tasks-quick-add-magic.spec,frontend/tests/e2e/task/related-tasks-quick-add-magic.spec.ts:1
+E2E,routine-period-reminder.spec,frontend/tests/e2e/task/routine-period-reminder.spec.ts:1
+E2E,subscription.spec,frontend/tests/e2e/task/subscription.spec.ts:1
+E2E,subtask-duplicates.spec,frontend/tests/e2e/task/subtask-duplicates.spec.ts:1
+E2E,task-detail-live.spec,frontend/tests/e2e/task/task-detail-live.spec.ts:1
+E2E,task-routine-detail.spec,frontend/tests/e2e/task/task-routine-detail.spec.ts:1
+E2E,task-routine-views.spec,frontend/tests/e2e/task/task-routine-views.spec.ts:1
+E2E,task.spec,frontend/tests/e2e/task/task.spec.ts:1
+E2E,tiptap-editor-save.spec,frontend/tests/e2e/task/tiptap-editor-save.spec.ts:1
+E2E,upload-progress.spec,frontend/tests/e2e/task/upload-progress.spec.ts:1
+E2E,arona-preferences.spec,frontend/tests/e2e/tcy/arona-preferences.spec.ts:1
+E2E,arona-steering.spec,frontend/tests/e2e/tcy/arona-steering.spec.ts:1
+E2E,automations-agent.spec,frontend/tests/e2e/tcy/automations-agent.spec.ts:1
+E2E,automations.spec,frontend/tests/e2e/tcy/automations.spec.ts:1
+E2E,time-tracking.spec,frontend/tests/e2e/time-tracking/time-tracking.spec.ts:1
+E2E,account-switching.spec,frontend/tests/e2e/user/account-switching.spec.ts:1
+E2E,api-tokens.spec,frontend/tests/e2e/user/api-tokens.spec.ts:1
+E2E,clock-skew.spec,frontend/tests/e2e/user/clock-skew.spec.ts:1
+E2E,drive-batch.spec,frontend/tests/e2e/user/drive-batch.spec.ts:1
+E2E,email-confirmation.spec,frontend/tests/e2e/user/email-confirmation.spec.ts:1
+E2E,login.spec,frontend/tests/e2e/user/login.spec.ts:1
+E2E,logout.spec,frontend/tests/e2e/user/logout.spec.ts:1
+E2E,native-client-settings.spec,frontend/tests/e2e/user/native-client-settings.spec.ts:1
+E2E,oauth-authorize.spec,frontend/tests/e2e/user/oauth-authorize.spec.ts:1
+E2E,openid-login.spec,frontend/tests/e2e/user/openid-login.spec.ts:1
+E2E,password-reset.spec,frontend/tests/e2e/user/password-reset.spec.ts:1
+E2E,registration.spec,frontend/tests/e2e/user/registration.spec.ts:1
+E2E,session-refresh.spec,frontend/tests/e2e/user/session-refresh.spec.ts:1
+E2E,settings.spec,frontend/tests/e2e/user/settings.spec.ts:1
+E2E,ai-sharing.spec,frontend/tests/e2e/user/settings/ai-sharing.spec.ts:1
+E2E,bark.spec,frontend/tests/e2e/user/settings/bark.spec.ts:1
+E2E,bots.spec,frontend/tests/e2e/user/settings/bots.spec.ts:1
+E2E,caldav.spec,frontend/tests/e2e/user/settings/caldav.spec.ts:1
+E2E,data-export.spec,frontend/tests/e2e/user/settings/data-export.spec.ts:1
+E2E,deletion.spec,frontend/tests/e2e/user/settings/deletion.spec.ts:1
+E2E,email.spec,frontend/tests/e2e/user/settings/email.spec.ts:1
+E2E,mcp.spec,frontend/tests/e2e/user/settings/mcp.spec.ts:1
+E2E,password.spec,frontend/tests/e2e/user/settings/password.spec.ts:1
+E2E,sessions.spec,frontend/tests/e2e/user/settings/sessions.spec.ts:1
+E2E,tcy-ai-copy.spec,frontend/tests/e2e/user/settings/tcy-ai-copy.spec.ts:1
+E2E,tcy-ai.spec,frontend/tests/e2e/user/settings/tcy-ai.spec.ts:1
+E2E,tcy-aliyun-speech.spec,frontend/tests/e2e/user/settings/tcy-aliyun-speech.spec.ts:1
+E2E,tcy-mcp.spec,frontend/tests/e2e/user/settings/tcy-mcp.spec.ts:1
+E2E,tcy-mobile.spec,frontend/tests/e2e/user/settings/tcy-mobile.spec.ts:1
+E2E,tcy-showcase.spec,frontend/tests/e2e/user/settings/tcy-showcase.spec.ts:1
+E2E,tcy-updates.spec,frontend/tests/e2e/user/settings/tcy-updates.spec.ts:1
+E2E,totp.spec,frontend/tests/e2e/user/settings/totp.spec.ts:1
+E2E,webhooks.spec,frontend/tests/e2e/user/settings/webhooks.spec.ts:1
+E2E,site-accounts.spec,frontend/tests/e2e/user/site-accounts.spec.ts:1
+E2E,site-usage.spec,frontend/tests/e2e/user/site-usage.spec.ts:1
+E2E,starlight.spec,frontend/tests/e2e/user/starlight.spec.ts:1
+E2E,storage.spec,frontend/tests/e2e/user/storage.spec.ts:1
+E2E,comment-notification.spec,frontend/tests/e2e/websocket/comment-notification.spec.ts:1
+E2E,frontend.spec,frontend/tests/e2e/websocket/frontend.spec.ts:1
+E2E,protocol.spec,frontend/tests/e2e/websocket/protocol.spec.ts:1
+E2E,query-cache.spec,frontend/tests/e2e/websocket/query-cache.spec.ts:1
+CLI,astering,pkg/cmd/cmd.go:29
+CLI,doctor,pkg/cmd/doctor.go:35
+CLI,dump,pkg/cmd/dump.go:42
+CLI,healthcheck,pkg/cmd/healthcheck.go:34
+CLI,migrate,pkg/cmd/migrate.go:37
+CLI,list,pkg/cmd/migrate.go:48
+CLI,rollback,pkg/cmd/migrate.go:58
+CLI,repair,pkg/cmd/repair.go:28
+CLI,attachment-previews,pkg/cmd/repair_attachment_previews.go:32
+CLI,file-mime-types,pkg/cmd/repair_file_mime_types.go:34
+CLI,orphan-positions,pkg/cmd/repair_orphan_positions.go:34
+CLI,projects,pkg/cmd/repair_projects.go:34
+CLI,task-positions,pkg/cmd/repair_task_positions.go:34
+CLI,restore [filename],pkg/cmd/restore.go:34
+CLI,testmail [email],pkg/cmd/testmail.go:35
+CLI,set-admin [username-or-id],pkg/cmd/user.go:121
+CLI,user,pkg/cmd/user.go:191
+CLI,list,pkg/cmd/user.go:202
+CLI,create,pkg/cmd/user.go:264
+CLI,update [user id],pkg/cmd/user.go:307
+CLI,reset-password [user id],pkg/cmd/user.go:344
+CLI,change-status [user id],pkg/cmd/user.go:380
+CLI,delete [user id],pkg/cmd/user.go:420
+CLI,version,pkg/cmd/version.go:32
+CLI,web,pkg/cmd/web.go:139
+migration,20190324205606,pkg/migration/20190324205606.go:1
+migration,20190328074430,pkg/migration/20190328074430.go:1
+migration,20190430111111,pkg/migration/20190430111111.go:1
+migration,20190511202210,pkg/migration/20190511202210.go:1
+migration,20190514192749,pkg/migration/20190514192749.go:1
+migration,20190524205441,pkg/migration/20190524205441.go:1
+migration,20190718200716,pkg/migration/20190718200716.go:1
+migration,20190818210133,pkg/migration/20190818210133.go:1
+migration,20190920185205,pkg/migration/20190920185205.go:1
+migration,20190922205826,pkg/migration/20190922205826.go:1
+migration,20191008194238,pkg/migration/20191008194238.go:1
+migration,20191010131430,pkg/migration/20191010131430.go:1
+migration,20191207204427,pkg/migration/20191207204427.go:1
+migration,20191207220736,pkg/migration/20191207220736.go:1
+migration,20200120201756,pkg/migration/20200120201756.go:1
+migration,20200219183248,pkg/migration/20200219183248.go:1
+migration,20200308205855,pkg/migration/20200308205855.go:1
+migration,20200308210130,pkg/migration/20200308210130.go:1
+migration,20200322214440,pkg/migration/20200322214440.go:1
+migration,20200322214624,pkg/migration/20200322214624.go:1
+migration,20200417175201,pkg/migration/20200417175201.go:1
+migration,20200418230432,pkg/migration/20200418230432.go:1
+migration,20200418230605,pkg/migration/20200418230605.go:1
+migration,20200420215928,pkg/migration/20200420215928.go:1
+migration,20200425182634,pkg/migration/20200425182634.go:1
+migration,20200509103709,pkg/migration/20200509103709.go:1
+migration,20200515172220,pkg/migration/20200515172220.go:1
+migration,20200515195546,pkg/migration/20200515195546.go:1
+migration,20200516123847,pkg/migration/20200516123847.go:1
+migration,20200524221534,pkg/migration/20200524221534.go:1
+migration,20200524224611,pkg/migration/20200524224611.go:1
+migration,20200614113230,pkg/migration/20200614113230.go:1
+migration,20200621214452,pkg/migration/20200621214452.go:1
+migration,20200801183357,pkg/migration/20200801183357.go:1
+migration,20200904101559,pkg/migration/20200904101559.go:1
+migration,20200905151040,pkg/migration/20200905151040.go:1
+migration,20200905232458,pkg/migration/20200905232458.go:1
+migration,20200906184746,pkg/migration/20200906184746.go:1
+migration,20201025195822,pkg/migration/20201025195822.go:1
+migration,20201121181647,pkg/migration/20201121181647.go:1
+migration,20201218152741,pkg/migration/20201218152741.go:1
+migration,20201218220204,pkg/migration/20201218220204.go:1
+migration,20201219145028,pkg/migration/20201219145028.go:1
+migration,20210207192805,pkg/migration/20210207192805.go:1
+migration,20210209204715,pkg/migration/20210209204715.go:1
+migration,20210220222121,pkg/migration/20210220222121.go:1
+migration,20210221111953,pkg/migration/20210221111953.go:1
+migration,20210321185225,pkg/migration/20210321185225.go:1
+migration,20210328191017,pkg/migration/20210328191017.go:1
+migration,20210403145503,pkg/migration/20210403145503.go:1
+migration,20210403220653,pkg/migration/20210403220653.go:1
+migration,20210407170753,pkg/migration/20210407170753.go:1
+migration,20210411113105,pkg/migration/20210411113105.go:1
+migration,20210411161337,pkg/migration/20210411161337.go:1
+migration,20210413131057,pkg/migration/20210413131057.go:1
+migration,20210527105701,pkg/migration/20210527105701.go:1
+migration,20210603174608,pkg/migration/20210603174608.go:1
+migration,20210709191101,pkg/migration/20210709191101.go:1
+migration,20210709211508,pkg/migration/20210709211508.go:1
+migration,20210711173657,pkg/migration/20210711173657.go:1
+migration,20210713213622,pkg/migration/20210713213622.go:1
+migration,20210725153703,pkg/migration/20210725153703.go:1
+migration,20210727204942,pkg/migration/20210727204942.go:1
+migration,20210727211037,pkg/migration/20210727211037.go:1
+migration,20210729142940,pkg/migration/20210729142940.go:1
+migration,20210802081716,pkg/migration/20210802081716.go:1
+migration,20210829194722,pkg/migration/20210829194722.go:1
+migration,20211212151642,pkg/migration/20211212151642.go:1
+migration,20211212210054,pkg/migration/20211212210054.go:1
+migration,20220112211537,pkg/migration/20220112211537.go:1
+migration,20220616145228,pkg/migration/20220616145228.go:1
+migration,20220815200851,pkg/migration/20220815200851.go:1
+migration,20221002120521,pkg/migration/20221002120521.go:1
+migration,20221113170740,pkg/migration/20221113170740.go:1
+migration,20221228112131,pkg/migration/20221228112131.go:1
+migration,20230104152903,pkg/migration/20230104152903.go:1
+migration,20230307171848,pkg/migration/20230307171848.go:1
+migration,20230611170341,pkg/migration/20230611170341.go:1
+migration,20230824132533,pkg/migration/20230824132533.go:1
+migration,20230828125443,pkg/migration/20230828125443.go:1
+migration,20230831155832,pkg/migration/20230831155832.go:1
+migration,20230903143017,pkg/migration/20230903143017.go:1
+migration,20230913202615,pkg/migration/20230913202615.go:1
+migration,20231022144641,pkg/migration/20231022144641.go:1
+migration,20231108231513,pkg/migration/20231108231513.go:1
+migration,20231121191822,pkg/migration/20231121191822.go:1
+migration,20240114224713,pkg/migration/20240114224713.go:1
+migration,20240304153738,pkg/migration/20240304153738.go:1
+migration,20240309111148,pkg/migration/20240309111148.go:1
+migration,20240311173251,pkg/migration/20240311173251.go:1
+migration,20240313230538,pkg/migration/20240313230538.go:1
+migration,20240314214802,pkg/migration/20240314214802.go:1
+migration,20240315093418,pkg/migration/20240315093418.go:1
+migration,20240315104205,pkg/migration/20240315104205.go:1
+migration,20240315110428,pkg/migration/20240315110428.go:1
+migration,20240329170952,pkg/migration/20240329170952.go:1
+migration,20240406125227,pkg/migration/20240406125227.go:1
+migration,20240603172746,pkg/migration/20240603172746.go:1
+migration,20240919130957,pkg/migration/20240919130957.go:1
+migration,20241028131622,pkg/migration/20241028131622.go:1
+migration,20241118123644,pkg/migration/20241118123644.go:1
+migration,20241119115012,pkg/migration/20241119115012.go:1
+migration,20250317174522,pkg/migration/20250317174522.go:1
+migration,20250323212553,pkg/migration/20250323212553.go:1
+migration,20250402173109,pkg/migration/20250402173109.go:1
+migration,20250624092830,pkg/migration/20250624092830.go:1
+migration,20250813093602,pkg/migration/20250813093602.go:1
+migration,20251001113831,pkg/migration/20251001113831.go:1
+migration,20251108154913,pkg/migration/20251108154913.go:1
+migration,20251118125156,pkg/migration/20251118125156.go:1
+migration,20260123000717,pkg/migration/20260123000717.go:1
+migration,20260224113347,pkg/migration/20260224113347.go:1
+migration,20260224122023,pkg/migration/20260224122023.go:1
+migration,20260224215050,pkg/migration/20260224215050.go:1
+migration,20260225114726,pkg/migration/20260225114726.go:1
+migration,20260226172819,pkg/migration/20260226172819.go:1
+migration,20260324120000,pkg/migration/20260324120000.go:1
+migration,20260405194817,pkg/migration/20260405194817.go:1
+migration,20260411013328,pkg/migration/20260411013328.go:1
+migration,20260415143536,pkg/migration/20260415143536.go:1
+migration,20260519120000,pkg/migration/20260519120000.go:1
+migration,20260607132257,pkg/migration/20260607132257.go:1
+migration,20260617153629,pkg/migration/20260617153629.go:1
+migration,20260619155410,pkg/migration/20260619155410.go:1
+migration,20260627101958,pkg/migration/20260627101958.go:1
+migration,20260707094311,pkg/migration/20260707094311.go:1
+migration,20260719145922,pkg/migration/20260719145922.go:1
+migration,20260720120000,pkg/migration/20260720120000.go:1
+migration,20260725164934,pkg/migration/20260725164934.go:1
+migration,20260728130118,pkg/migration/20260728130118.go:1
+migration,20260728131931,pkg/migration/20260728131931.go:1
+migration,20260802162816,pkg/migration/20260802162816.go:1
+migration,20260818100000,pkg/migration/20260818100000.go:1
+migration,20260819212842,pkg/migration/20260819212842.go:1
+migration,20260829165019,pkg/migration/20260829165019.go:1
+migration,20260829180000,pkg/migration/20260829180000.go:1
+migration,20260829190000,pkg/migration/20260829190000.go:1
+migration,20260830162731,pkg/migration/20260830162731.go:1
+migration,20260901001942,pkg/migration/20260901001942.go:1
+migration,20260901220330,pkg/migration/20260901220330.go:1
+migration,20260903104500,pkg/migration/20260903104500.go:1
+migration,20260903120000,pkg/migration/20260903120000.go:1
+migration,20260906010000,pkg/migration/20260906010000.go:1
+migration,20260906180128,pkg/migration/20260906180128.go:1
+migration,20260908202544,pkg/migration/20260908202544.go:1
+migration,20260911150507,pkg/migration/20260911150507.go:1
+migration,20260911193534,pkg/migration/20260911193534.go:1
+migration,20260911193552,pkg/migration/20260911193552.go:1
+migration,20260914185746,pkg/migration/20260914185746.go:1
+migration,20260928140648,pkg/migration/20260928140648.go:1
+migration,20261012090000,pkg/migration/20261012090000.go:1
+migration,20261020024804,pkg/migration/20261020024804.go:1
+migration,20261026171504,pkg/migration/20261026171504.go:1
+migration,20261031032235,pkg/migration/20261031032235.go:1
+migration,20261031234639,pkg/migration/20261031234639.go:1
+migration,20261101011920,pkg/migration/20261101011920.go:1
+migration,20261101160000,pkg/migration/20261101160000.go:1
+migration,20261101170000,pkg/migration/20261101170000.go:1
+migration,20261102191757,pkg/migration/20261102191757.go:1
+migration,20261102192742,pkg/migration/20261102192742.go:1
+migration,20261103031634,pkg/migration/20261103031634.go:1
+migration,20261107014133,pkg/migration/20261107014133.go:1
+migration,20261107154242,pkg/migration/20261107154242.go:1
+migration,20261108185654,pkg/migration/20261108185654.go:1
+migration,20261109000001,pkg/migration/20261109000001.go:1
+migration,20261109000002,pkg/migration/20261109000002.go:1
+migration,20261124173844,pkg/migration/20261124173844.go:1
+migration,20261221210108,pkg/migration/20261221210108.go:1
+Arona,list_project_views,pkg/modules/tcyai/bucket_tools.go:98
+Arona,list_buckets,pkg/modules/tcyai/bucket_tools.go:101
+Arona,get_task_repeat_bucket,pkg/modules/tcyai/bucket_tools.go:108
+Arona,set_task_repeat_bucket,pkg/modules/tcyai/bucket_tools.go:117
+Arona,create_bucket,pkg/modules/tcyai/bucket_tools.go:127
+Arona,update_bucket,pkg/modules/tcyai/bucket_tools.go:134
+Arona,move_task_to_bucket,pkg/modules/tcyai/bucket_tools.go:142
+Arona,set_view_buckets,pkg/modules/tcyai/bucket_tools.go:148
+Arona,delete_bucket,pkg/modules/tcyai/bucket_tools.go:154
+Arona,list_compass_spaces,pkg/modules/tcyai/compass_tools.go:73
+Arona,get_compass_space,pkg/modules/tcyai/compass_tools.go:74
+Arona,list_compass_entries,pkg/modules/tcyai/compass_tools.go:75
+Arona,get_compass_entry,pkg/modules/tcyai/compass_tools.go:76
+Arona,list_compass_revisions,pkg/modules/tcyai/compass_tools.go:77
+Arona,get_compass_revision,pkg/modules/tcyai/compass_tools.go:78
+Arona,list_compass_topics,pkg/modules/tcyai/compass_tools.go:82
+Arona,create_compass_space,pkg/modules/tcyai/compass_tools.go:134
+Arona,update_compass_space,pkg/modules/tcyai/compass_tools.go:135
+Arona,create_compass_entry,pkg/modules/tcyai/compass_tools.go:136
+Arona,update_compass_entry,pkg/modules/tcyai/compass_tools.go:137
+Arona,restore_compass_revision,pkg/modules/tcyai/compass_tools.go:138
+Arona,find_mcp_tools,pkg/modules/tcyai/mcp_agent.go:30
+Arona,call_mcp_tool,pkg/modules/tcyai/mcp_agent.go:35
+Arona,list_notes,pkg/modules/tcyai/notes_tools.go:68
+Arona,get_note,pkg/modules/tcyai/notes_tools.go:89
+Arona,list_note_segments,pkg/modules/tcyai/notes_tools.go:90
+Arona,create_note,pkg/modules/tcyai/notes_tools.go:117
+Arona,update_note,pkg/modules/tcyai/notes_tools.go:118
+Arona,delete_note,pkg/modules/tcyai/notes_tools.go:121
+Arona,invoke_tool,pkg/modules/tcyai/prefix_cache.go:39
+Arona,list_project_share_candidates,pkg/modules/tcyai/project_collaboration_tools.go:66
+Arona,get_project_background,pkg/modules/tcyai/project_collaboration_tools.go:70
+Arona,list_project_background_images,pkg/modules/tcyai/project_collaboration_tools.go:71
+Arona,share_project,pkg/modules/tcyai/project_collaboration_tools.go:93
+Arona,update_project_share,pkg/modules/tcyai/project_collaboration_tools.go:100
+Arona,remove_project_share,pkg/modules/tcyai/project_collaboration_tools.go:107
+Arona,set_project_background,pkg/modules/tcyai/project_collaboration_tools.go:113
+Arona,clear_project_background,pkg/modules/tcyai/project_collaboration_tools.go:118
+Arona,save_chat_image_to_drive,pkg/modules/tcyai/project_collaboration_tools.go:122
+Arona,list_project_versions,pkg/modules/tcyai/project_version_tools.go:38
+Arona,get_project_version,pkg/modules/tcyai/project_version_tools.go:41
+Arona,list_project_version_entities,pkg/modules/tcyai/project_version_tools.go:44
+Arona,get_project_version_entity,pkg/modules/tcyai/project_version_tools.go:47
+Arona,get_project_version_preview,pkg/modules/tcyai/project_version_tools.go:50
+Arona,save_project_version,pkg/modules/tcyai/project_version_tools.go:58
+Arona,restore_project_version,pkg/modules/tcyai/project_version_tools.go:61
+Arona,get_task_routine,pkg/modules/tcyai/routine_tools.go:36
+Arona,get_task_routine_history,pkg/modules/tcyai/routine_tools.go:39
+Arona,configure_task_routine,pkg/modules/tcyai/routine_tools.go:57
+Arona,check_in_task_routine,pkg/modules/tcyai/routine_tools.go:111
+Arona,set_task_routine_progress,pkg/modules/tcyai/routine_tools.go:117
+Arona,delegate_tasks,pkg/modules/tcyai/tools.go:104
+Arona,view_attachment,pkg/modules/tcyai/tools.go:105
+Arona,list_chat_attachments,pkg/modules/tcyai/tools.go:106
+Arona,read_tool_result,pkg/modules/tcyai/tools.go:118
+Arona,web_search,pkg/modules/tcyai/tools.go:119
+Arona,find_tools,pkg/modules/tcyai/tools.go:120
+Arona,ask_user,pkg/modules/tcyai/tools.go:121
+Arona,get_project,pkg/modules/tcyai/tools.go:122
+Arona,list_project_history,pkg/modules/tcyai/tools.go:123
+Arona,list_project_timeline,pkg/modules/tcyai/tools.go:150
+Arona,list_labels,pkg/modules/tcyai/tools.go:176
+Arona,list_comments,pkg/modules/tcyai/tools.go:177
+Arona,list_project_users,pkg/modules/tcyai/tools.go:178
+Arona,get_project_announcement,pkg/modules/tcyai/tools.go:181
+Arona,set_project_completed,pkg/modules/tcyai/tools.go:197
+Arona,update_project,pkg/modules/tcyai/tools.go:201
+Arona,bulk_update_tasks,pkg/modules/tcyai/tools.go:202
+Arona,create_label,pkg/modules/tcyai/tools.go:203
+Arona,add_task_label,pkg/modules/tcyai/tools.go:204
+Arona,remove_task_label,pkg/modules/tcyai/tools.go:205
+Arona,add_comment,pkg/modules/tcyai/tools.go:206
+Arona,assign_task,pkg/modules/tcyai/tools.go:207
+Arona,unassign_task,pkg/modules/tcyai/tools.go:208
+Arona,relate_tasks,pkg/modules/tcyai/tools.go:209
+Arona,unrelate_tasks,pkg/modules/tcyai/tools.go:210
+Arona,update_project_announcement,pkg/modules/tcyai/tools.go:213
+Arona,list_calendar_events,pkg/modules/tcyai/tools_calendar.go:25
+Arona,get_task_description_layout,pkg/modules/tcyai/tools_chat_images.go:57
+Arona,insert_chat_image,pkg/modules/tcyai/tools_chat_images.go:62
+Arona,update_task_description_image,pkg/modules/tcyai/tools_chat_images.go:71
+Arona,remove_task_description_image,pkg/modules/tcyai/tools_chat_images.go:82
+Arona,list_view_tasks,pkg/modules/tcyai/tools_task_order.go:47
+Arona,reorder_view_tasks,pkg/modules/tcyai/tools_task_order.go:67

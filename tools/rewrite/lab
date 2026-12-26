@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Linux-only. No production config, published database ports, or shared volumes.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")"
+state="${ASTERING_LAB_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/astering3-lab}"
+mkdir -p "$state"
+if ! test -s "$state/lab.env"; then
+  (set -C; python3 - <<'PY' > "$state/lab.env"
+import secrets
+for key in ('LAB_PASSWORD', 'LAB_SECRET', 'LAB_LOGIN'):
+    print(key, secrets.token_hex(24), sep='=')
+PY
+  )
+fi
+compose=(docker compose --env-file "$state/lab.env" -f compose.yml)
+case ${1:-status} in
+  up) "${compose[@]}" up -d --wait --pull never ;;
+  stop) "${compose[@]}" stop; exit ;;
+  status) "${compose[@]}" ps; exit ;;
+  seed|run) ;;
+  *) echo "usage: lab up|seed|status|stop|run command ..." >&2; exit 2 ;;
+esac
+function lab_address() {
+  docker inspect --format '{{(index .NetworkSettings.Networks "astering3-lab_default").IPAddress}}' "$("${compose[@]}" ps -q "$1")"
+}
+export LAB_OLD=http://$(lab_address baseline):3456
+export LAB_PG=$(lab_address db)
+[[ -n "$LAB_PG" && "$LAB_OLD" != http://:3456 ]]
+set -a
+source "$state/lab.env"
+set +a
+export DATABASE_URL="postgres://lab:$LAB_PASSWORD@$LAB_PG:5432/candidate"
+export ASTERING_SERVICE_SECRET=$LAB_SECRET
+export ASTERING_SERVICE_PUBLICURL=http://127.0.0.1:13457/
+export ASTERING_SERVICE_INTERFACE=127.0.0.1:13457
+export ASTERING_FILES_BASEPATH="$state/candidate-files"
+mkdir -p "$ASTERING_FILES_BASEPATH"
+if [[ $1 = run ]]; then
+  shift; cd - >/dev/null; exec "$@"
+fi
+curl --noproxy '*' -fsS --retry 20 --retry-delay 1 --retry-connrefused "$LAB_OLD/api/v2/health"
+if [[ $1 = seed ]]; then
+  db=("${compose[@]}" exec -T db)
+  # Never overwrite a carried-forward DB. Capture a fresh synthetic snapshot once.
+  if [[ $("${db[@]}" psql -U lab reference -tAc "SELECT 1 FROM pg_database WHERE datname='candidate'") = 1 ]]; then
+    echo "Candidate already exists. No data replaced." >&2; exit 1
+  fi
+  python3 seed.py
+  "${db[@]}" createdb -U lab candidate
+  "${db[@]}" pg_dump -U lab reference | "${db[@]}" psql -X -q -v ON_ERROR_STOP=1 -U lab candidate >/dev/null
+  "${db[@]}" psql -U lab candidate -c 'SELECT count(*) AS copied_tasks FROM tasks'
+fi

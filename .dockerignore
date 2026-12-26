@@ -32,3 +32,7 @@ frontend/playwright-report/
 /android/local.properties
 *.jks
 *.keystore
+
+/server/target/
+/web/node_modules/
+/web/dist/

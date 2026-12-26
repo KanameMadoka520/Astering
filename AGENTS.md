@@ -17,7 +17,8 @@ Astering: personal projects, records and native AI assistance, based on Vikunja.
 - 语音控制只查找和打开当前登录人有权访问的站内页面。保留文字与键盘听写，站内识别严禁悄悄切到外部服务。模型理解和两项设备朗读分别授权，默认关闭。只复用所选模板的模型，严禁继承写入、联网或 MCP 权限。字幕和提前分类不能触发跳转。仅最终指令发起的路由允许延续同一次收音，手动切页、后台、关闭及换号后释放麦克风并丢弃迟到结果。添加目的地和自测方法见[语音控制](docs/voice-navigation.md)。
 - 语音控制限定的项目、名称与时间范围不得在回退时被放宽。近音命中须确认，个人叫法按账号隔离。转交阿罗娜只允许本人选择后带入未发送草稿。诊断仅保留当前页面内存中有限的阶段与耗时，不记录原话、转写、文件、标识、页面地址或模型响应。项目共享和图片操作还需遵循[授权与预览约束](docs/project-collaboration-tools.md)。
 - 区分连续控制、[阿罗娜持续听写](docs/voice-input-v43.md)和[笔记实时录音](docs/voice-notes.md)。控制只能执行确认过的当前指令，聊天听写只追加到当前草稿，笔记按授权与录音顺序保存。临时字幕不得进入草稿存储或触发操作。更换协议时复测长静默后继续、句中犹豫与改口、跨句乱序、尾帧、设备释放和共享撤销，避免无限缓存音频。
-- 浅色视觉采用紧凑层次、小面积星蓝与浅青纹理。新样式通过 `has-daylight` 显式启用，保持看板原有展示、交互和打开的任务弹窗，保护自定义背景、暗色、星辰主题、打印和减少动态效果偏好。参见[全站设计](docs/whole-site-design.md)。
+- Astering 3.0 开发明确允许重排全站，包括所有看板布局。保留操作能力、数据语义、权限、分组、偏好、深链接、移动端、自定义背景、暗色、星辰主题、打印和减少动态效果。旧栈的 `has-daylight` 仅用于对照。设计与现网的边界见[重构进度](docs/rewrite/STATUS.md)。
+- 3.0 的独立后端位于 `server/`，执行 `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`。数据库用参数绑定，身份、权限与对象归属在服务端复核。Svelte 5 位于 `web/`，复用生成 SDK，经查询模块接入，执行 `pnpm typecheck`、`pnpm test`、`pnpm build` 和浏览器验收。旧 Go、Vue 的测试命令与技能仍适用于原目录。禁止用旧服务代理替代 Rust 业务实现。
 
 - 产品名称为 **Astering**，自有版本使用 `aster` 序列（当前服务端 `v2.7.1-aster.81`、Android `2.7.1-aster.78`），源码仓库为 `KanameMadoka520/Astering`。开篇保留“基于 Vikunja 改造而来”及真实上游版权；历史产物与配置兼容规则见[品牌迁移](docs/brand-migration.md)，不因更名重置数据或凭据。
 - 品牌名称下的副标题为 **Aster的AI集成工业系统**；英文为 **Aster’s AI-integrated industrial system**。维护共用 `Logo.vue` 与 `brand.subtitle`，保留登录、页头和手机导航的适配。
