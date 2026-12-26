@@ -3,6 +3,8 @@ from pathlib import Path
 import tempfile
 import subprocess as sp
 import os
+import json
+from secrets import token_urlsafe
 from restore import database, verify_lab, old, new, psql, out, ROOT, dump, restore, manifest
 from roundtrip import clients
 from schema import snapshot
@@ -49,6 +51,67 @@ def run(db, files):
             assert sql('SELECT count(*) FROM users')=='0'
             assert sql('SELECT count(*) FROM migration')=='169'
         print('Empty database init and dual boot passed.',flush=True)
+
+        # A local operator can bootstrap a private deployment without
+        # opening anonymous registration or creating an administrator.
+        client=requests.Session()
+        client.trust_env=False
+        initial=token_urlsafe(21)
+        replaced=token_urlsafe(21)
+
+        def login(base,name,pw,success=True):
+            r=client.post(base+'/v2/login',json={'username':name,'password':pw},timeout=15)
+            if not success:
+                assert r.status_code in (400,401,403,404,412,423),r.status_code
+                return
+            assert r.status_code==200,r.status_code
+            return {'Authorization':'Bearer '+r.json()['token']}
+
+        def private(base,auth,success=True):
+            r=client.get(base+'/v2/projects',headers=auth,timeout=10)
+            assert r.status_code in ((200,) if success else (401,403)),r.status_code
+            if success:
+                assert len([p for p in r.json()['items'] if p['id']>0])==1
+
+        flags=('user','create','-u','bootstrap','-e','sample@example.test','--password-stdin')
+        cli(*flags,password=initial+'\n')
+        cli(*flags,password=initial+'\n',fail=True)
+        row=json.loads(cli('user','list','-e','sample@example.test'))
+        assert row['username']=='bootstrap' and row['status']==0 and row['is_admin'] is False
+        assert set(row)=={'id','username','name','email','status','is_admin','created','updated','is_bot'}
+        uid=str(row['id'])
+        cli('user','set-admin',uid,'--admin',fail=True)
+        cli('user','delete',uid,'--now',fail=True)
+        cli('user','change-status',uid,'--enable','--disable',fail=True)
+        with new(db,files) as base:
+            assert client.post(base+'/v2/register',json={},timeout=10).status_code==404
+            auth=login(base,'bootstrap',initial)
+            private(base,auth)
+            cli('user','change-status',uid,'--disable')
+            private(base,auth,False)
+            login(base,'bootstrap',initial,False)
+            cli('user','change-status',uid,'--enable')
+            private(base,auth,False)
+            auth=login(base,'bootstrap',initial)
+            cli('user','reset-password',uid,'--direct','--password-stdin',password=replaced+'\n')
+            private(base,auth,False)
+            login(base,'bootstrap',initial,False)
+            auth=login(base,'bootstrap',replaced)
+            cli('user','update',uid,'-u','second','-e','second@example.test','-a','initials')
+            private(base,auth,False)
+        with old(db,files) as base:
+            private(base,login(base,'second',replaced))
+        assert not cli('user','list','-e','sample@example.test').strip()
+        assert json.loads(cli('user','list'))['email']=='second@example.test'
+        sql('UPDATE users SET is_admin=true WHERE id='+uid)
+        cli('user','change-status',uid,'--disable',fail=True)
+        cli('user','delete',uid,'--now','--confirm',fail=True)
+        sql('UPDATE users SET is_admin=false WHERE id='+uid)
+        cli('user','delete',uid,'--now','--confirm')
+        assert sql('SELECT count(*) FROM users')=='0'
+        assert sql('SELECT count(*) FROM projects')=='0'
+        assert sql('SELECT count(*) FROM astering_account_cleanup')=='0'
+        print('Private bootstrap, password rotation, .81 login, revocation and last-admin veto passed.',flush=True)
         return
     before=manifest(db,files)
     migrate('init',True)

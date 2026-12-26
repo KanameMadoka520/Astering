@@ -83,3 +83,17 @@ psql -X --set=ON_ERROR_STOP=1 --single-transaction --file=server/migrations/0003
 ### 0004 实时更新
 
 PostgreSQL 在事务提交后发出失效通知，发送目标是对应账号。消息仅含类型和定位编号。邮件地址、凭据和正文不通过通道发送。撤回前停止实时服务，反向迁移会删除触发器和函数。增量本身没有持久化队列。
+
+## 关闭注册时的本地运维
+
+在目标数据库完成迁移并复核连接后，运维进程可用 `astering user create -u NAME -e EMAIL --password-stdin` 接收单行密码。新账户为普通用户，自动建立收件箱和个人筛选。密码不可在 shell 历史或日志中出现。旧脚本的 `--password` 会使密码出现在进程参数中，迁移脚本优先改用受保护的标准输入。
+
+`user list [-e EMAIL]` 逐行输出 JSON，不含密码、哈希或会话。使用返回的数字 ID 调用以下子命令。
+
+- `user update ID [-u NAME] [-e EMAIL] [-a PROVIDER]`。用户名或邮箱变化会撤销旧登录。
+- `user change-status ID --disable|--enable`。兼容旧命令的无参数切换。脚本应明确目标状态。
+- `user reset-password ID` 请求投递重置邮件，需开启账户发信。加 `--direct --password-stdin` 可由运维直接换密。
+- `user set-admin ID --admin|--no-admin` 沿用独立管理面板的许可检查。邮件设置与站点监管角色仍分别由部署配置授权。
+- `user delete ID --confirm` 请求确认邮件。追加 `--now` 会直接删除，先核实备份、对象和引用。最后一位管理员保护、共享资源检查与待处理文件队列同站点接口。
+
+`tools/rewrite/schema_http.py` 仅连接临时隔离数据库。验收了空库开通、拒绝重复创建、禁用启用、凭据撤销、旧版登录、最后管理员和立即删除保护。未连接真实邮件，未执行生产命令。

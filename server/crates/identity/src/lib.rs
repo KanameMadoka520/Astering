@@ -29,6 +29,8 @@ pub use link::Link;
 mod mfa;
 mod oauth;
 pub mod openid;
+mod operator;
+pub use operator::AccountCommand;
 mod profile;
 use profile::preferences;
 mod sessions;

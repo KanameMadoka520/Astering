@@ -14,6 +14,10 @@ async fn main() {
 
 async fn serve() -> Result<(), &'static str> {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|s| s == "user") {
+        return Application::user_command(Config::load()?, args.into_iter().skip(1).collect())
+            .await;
+    }
     match args.as_slice() {
         [cmd] if matches!(cmd.as_str(), "version" | "--version" | "-V") => {
             println!("Astering {}", env!("CARGO_PKG_VERSION"));
@@ -25,7 +29,7 @@ async fn serve() -> Result<(), &'static str> {
         [cmd] if cmd == "serve" || cmd == "web" => {}
         _ => {
             return Err(
-                "Usage: astering [serve|version|migrate [init|status|up|rollback-additions]]",
+                "Usage: astering [serve|version|user COMMAND|migrate [init|status|up|rollback-additions]]",
             );
         }
     }

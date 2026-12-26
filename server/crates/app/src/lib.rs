@@ -4,6 +4,7 @@ mod admin;
 mod assistant;
 mod bark;
 mod board;
+mod cli;
 mod client_notifications;
 mod collaboration;
 mod compass;

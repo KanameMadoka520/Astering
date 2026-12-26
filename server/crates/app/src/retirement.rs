@@ -209,3 +209,11 @@ pub(crate) async fn retire(
         .bind(&accounts).bind(id).bind(&files).execute(db).await?;
     Ok(())
 }
+
+pub(super) async fn cleanup_after_delete(
+    app: &Application,
+) -> std::result::Result<(), &'static str> {
+    queue::drain(app)
+        .await
+        .map_err(|_| "Account deleted. Retry pending file cleanup before rollback.")
+}
