@@ -81,6 +81,7 @@ dependencies = [
  "blurhash",
  "chrono",
  "chrono-tz",
+ "email_address",
  "flate2",
  "futures-util",
  "hmac 0.12.1",
@@ -88,6 +89,7 @@ dependencies = [
  "infer",
  "lol_html",
  "percent-encoding",
+ "ring",
  "rustix",
  "ryu",
  "serde",
@@ -105,6 +107,7 @@ dependencies = [
  "unicode-normalization",
  "url",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]

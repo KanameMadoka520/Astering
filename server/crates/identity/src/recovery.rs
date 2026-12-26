@@ -88,6 +88,12 @@ pub enum Notice {
 }
 
 impl IdentityConfig {
+    /// Called on a blocking worker before each mail-sensitive action. A
+    /// missing result must fail closed, never become disabled activation.
+    pub fn set_mailer_policy(&mut self, policy: impl Fn() -> Option<bool> + Send + Sync + 'static) {
+        self.mailer_policy = Some(std::sync::Arc::new(policy));
+    }
+
     pub fn enable_account_mail(&mut self, queue: Sender<AccountMail>) {
         self.mailer_enabled = true;
         self.mail_queue = Some(queue);
@@ -121,8 +127,19 @@ pub(super) struct User {
 }
 
 impl Api {
-    pub(super) fn notice(&self, to: &str, notice: Notice) -> Result<Pending, AuthError> {
-        if !self.config.mailer_enabled {
+    pub(super) async fn mailer_enabled(&self) -> Result<bool, AuthError> {
+        let Some(policy) = self.config.mailer_policy.clone() else {
+            return Ok(self.config.mailer_enabled);
+        };
+        tokio::task::spawn_blocking(move || policy())
+            .await
+            .ok()
+            .flatten()
+            .ok_or(MAIL_UNAVAILABLE)
+    }
+
+    pub(super) async fn notice(&self, to: &str, notice: Notice) -> Result<Pending, AuthError> {
+        if !self.mailer_enabled().await? {
             return Ok(Pending(None));
         }
         let permit = self
@@ -159,14 +176,19 @@ impl Api {
             self.config.public_url,
             raw.as_str()
         ));
-        let mail = self.notice(
-            addr,
-            match kind {
-                Kind::Reset => Notice::Reset { link },
-                Kind::Confirm => Notice::Confirmation { link, registration },
-            },
-        )?;
+        let mail = self
+            .notice(
+                addr,
+                match kind {
+                    Kind::Reset => Notice::Reset { link },
+                    Kind::Confirm => Notice::Confirmation { link, registration },
+                },
+            )
+            .await?;
         if kind == Kind::Confirm {
+            if mail.0.is_none() {
+                return Err(MAIL_UNAVAILABLE);
+            }
             if !registration {
                 self.cooldown.reserve(id)?;
             }
@@ -404,7 +426,7 @@ pub(super) async fn update(
     let mut tx = api.lock_proof(&proof).await?;
     let uid = proof.actor.user_id.get();
     reserve_email(&mut tx, &new_email).await?;
-    if !api.config.mailer_enabled {
+    if !api.mailer_enabled().await? {
         apply_email(&mut tx, uid, &new_email).await?;
         tx.commit().await?;
         return Ok(api.action("Your email address was updated."));
@@ -420,7 +442,9 @@ pub(super) async fn update(
     let confirmation = api
         .email_token(&mut tx, uid, &new_email, Kind::Confirm, false)
         .await?;
-    let notice = api.notice(&old, Notice::ChangeRequested { new_email })?;
+    let notice = api
+        .notice(&old, Notice::ChangeRequested { new_email })
+        .await?;
     tx.commit().await?;
     confirmation.send();
     notice.send();
@@ -466,7 +490,7 @@ pub(super) async fn resend(
     headers: HeaderMap,
 ) -> Result<Response, AuthError> {
     let (mut tx, uid, email) = pending(&api, &headers).await?;
-    if !api.config.mailer_enabled {
+    if !api.mailer_enabled().await? {
         return Err(MAIL_UNAVAILABLE);
     }
     let notice = api

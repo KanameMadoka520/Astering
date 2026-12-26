@@ -262,7 +262,7 @@ pub(super) async fn reset(
     let token = api.lookup(&body.token, Kind::Reset).await?;
     let hash = api.password_hash(body.new_password).await?;
     let (mut tx, user) = api.lock_token(&token).await?;
-    let notification = api.notice(&user.email, Notice::PasswordChanged)?;
+    let notification = api.notice(&user.email, Notice::PasswordChanged).await?;
     replace(&mut tx, user.id, hash.as_str()).await?;
     tx.commit().await?;
     api.totp.reset(user.id)?;

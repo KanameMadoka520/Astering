@@ -111,7 +111,7 @@ pub(super) async fn register(
     }
     recovery::reserve_email(&mut tx, &email).await?;
     let created = Utc::now().naive_utc();
-    let pending = api.config.mailer_enabled && !claim.as_ref().is_some_and(|c| c.skip);
+    let pending = api.mailer_enabled().await? && !claim.as_ref().is_some_and(|c| c.skip);
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO users (username,email,name,password,issuer,subject,status,is_admin,
          pending_email,avatar_provider,avatar_file_id,email_reminders_enabled,discoverable_by_name,

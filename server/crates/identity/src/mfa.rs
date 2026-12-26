@@ -99,12 +99,12 @@ impl Api {
             return Ok(tx);
         }
         match attempts {
-            3 if self.config.mailer_enabled => {
+            3 => {
                 let email: String = sqlx::query_scalar("SELECT email FROM users WHERE id=$1")
                     .bind(uid)
                     .fetch_one(&mut *tx)
                     .await?;
-                if let Ok(msg) = self.notice(&email, Notice::InvalidTotp) {
+                if let Ok(msg) = self.notice(&email, Notice::InvalidTotp).await {
                     tx.commit().await?;
                     msg.send();
                 }
@@ -128,7 +128,7 @@ impl Api {
                     Err(err) if err.status == StatusCode::SERVICE_UNAVAILABLE => None,
                     Err(err) => return Err(err),
                 };
-                let warning = self.notice(&email, Notice::AccountLocked).ok();
+                let warning = self.notice(&email, Notice::AccountLocked).await.ok();
                 tx.commit().await?;
                 if let Some(mail) = reset {
                     mail.send()

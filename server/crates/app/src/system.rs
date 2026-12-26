@@ -1,0 +1,48 @@
+//! Astering's site controls are separate from the licensed Admin Panel.
+//! These endpoints only recognize active human sessions.
+use crate::{Actor, Application, Config, Problem, Result};
+use axum::{
+    Json, Router,
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    routing::get,
+};
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+mod mail;
+mod metrics;
+mod settings;
+mod storage;
+
+pub(crate) struct System {
+    mail: Arc<settings::Store>,
+    telemetry: metrics::Telemetry,
+}
+
+impl System {
+    pub(crate) fn new(cfg: &mut Config) -> std::result::Result<Self, &'static str> {
+        let mail = Arc::new(settings::Store::new(
+            &cfg.files,
+            &cfg.secret,
+            mail::Runtime::environment()?,
+        )?);
+        let policy = mail.clone();
+        cfg.auth
+            .set_mailer_policy(move || policy.read().ok().map(|m| m.enabled));
+        Ok(Self {
+            mail,
+            telemetry: metrics::Telemetry::new(cfg.files.clone()),
+        })
+    }
+}
+pub(crate) fn routes() -> Router<Application> {
+    Router::new()
+        .route("/system/settings-access", get(mail::access))
+        .route("/system/mail-settings", get(mail::read).post(mail::update))
+        .route("/system/status", get(status))
+}
+async fn status(State(app): State<Application>, _: Actor) -> Result<Json<Value>> {
+    let data = app.0.system.telemetry.read(&app.0.pool).await?;
+    Ok(app.envelope("Snapshot", data))
+}

@@ -19,7 +19,7 @@ fn read(key: &str) -> Option<String> {
         .or_else(|| env::var(format!("VIKUNJA_{key}")).ok())
 }
 
-fn setting(key: &str, default: &str) -> String {
+pub(crate) fn setting(key: &str, default: &str) -> String {
     read(key).unwrap_or_else(|| default.into())
 }
 fn positive(key: &str, default: u32) -> Result<u32, &'static str> {
@@ -88,15 +88,6 @@ impl Config {
                 .parse()
                 .map_err(|_| "Invalid registration flag")?;
         let files = PathBuf::from(read("FILES_BASEPATH").ok_or("Missing file root")?);
-        // Until encrypted runtime overrides are loaded, a saved SMTP policy
-        // must never silently downgrade registration to unverified activation.
-        auth.mailer_enabled = files
-            .join(".tcymc-smtp.enc")
-            .try_exists()
-            .map_err(|_| "Cannot determine mail settings")?
-            || setting("MAILER_ENABLED", "false")
-                .parse()
-                .map_err(|_| "Invalid mailer flag")?;
         auth.set_lifetimes(
             positive("SERVICE_JWTTTLSHORT", 600)?,
             positive("SERVICE_JWTTTL", 259_200)?,

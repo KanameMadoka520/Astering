@@ -17,6 +17,7 @@ mod query;
 mod resources;
 mod shares;
 mod showcase;
+mod system;
 mod tasks;
 mod tokens;
 mod versions;
@@ -45,6 +46,7 @@ struct Shared {
     conversations: Directory,
     usage: collaboration::Usage,
     showcase: showcase::Store,
+    system: system::System,
     drive: drive::Store,
     page_max: u32,
     public_url: String,
@@ -80,7 +82,8 @@ impl Application {
         app.0.auth.start_maintenance();
         Ok(app)
     }
-    fn assemble(cfg: Config, pool: PgPool) -> std::result::Result<Self, &'static str> {
+    fn assemble(mut cfg: Config, pool: PgPool) -> std::result::Result<Self, &'static str> {
+        let system = system::System::new(&mut cfg)?;
         let drive = drive::Store::new(cfg.files.clone(), &cfg.public_url, &cfg.secret)?;
         let usage = collaboration::Usage::new(cfg.files.clone());
         let showcase = showcase::Store::new(cfg.files.clone());
@@ -97,6 +100,7 @@ impl Application {
             conversations,
             usage,
             showcase,
+            system,
             drive,
             page_max: cfg.page_max,
             public_url: cfg.public_url,
@@ -114,6 +118,7 @@ impl Application {
             .merge(projects::routes())
             .merge(versions::routes())
             .merge(collaboration::routes())
+            .merge(system::routes())
             .merge(shares::routes(&self.0.auth))
             .merge(client_notifications::routes())
             .merge(tokens::routes())
