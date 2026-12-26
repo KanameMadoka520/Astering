@@ -43,7 +43,7 @@
 
 按账户保存小型三字节片段过滤器，仅用于排除不可能匹配的记录。正候选必须读取并核对正文。只匹配标题、用户输入、追加指令和最终回复，不匹配私有上下文或错误诊断。短词和常见词可能仍需遍历全量候选。搜索快照不锁住其他会话的写操作，发生并发变化时返回 409 让调用方重新读取。冷载入合并同账户的并发请求。索引、磁盘作业和写作业都限制并发，过载可返回 429。按会话加写锁，创建、分支及移除引用另有账户级保护。
 
-**运行约束** 当前同一文件根目录只能由单个 Rust 进程的共享实例写入。离线导入或恢复后必须重新核对，不能让 Go 和 Rust 同时写同一目录。尚未接入运行中 Agent 的覆盖状态、自动化、流式事件及账户删除协调。运行中的实际写入必须复用同一锁与索引，并接入禁止删除或分支活动会话的保护。当前只验证 Linux 本地文件和 PostgreSQL。尚未完成真实迁移、客户端、远端对象存储及全量兼容验收。
+**运行约束** 当前同一文件根目录只能由单个 Rust 进程的共享实例写入。离线导入或恢复后必须重新核对，不能让 Go 和 Rust 同时写同一目录。Agent 共用同一把会话写锁和索引。活动会话禁止删除、分支及编辑附件。自动化与账户删除仍需联调。当前只验证 Linux 本地文件和 PostgreSQL。尚未完成真实迁移、客户端、远端对象存储及全量兼容验收。
 
 ## 同机对照
 
@@ -90,7 +90,7 @@ nice -n 10 cargo test -p astering-conversations --all-features --lib owner_route
 
 入口 [Conversations.svelte](../../web/src/conversations/Conversations.svelte) 使用会话专属的 SDK 和内存查询缓存。目录分页、输入法组合完成后搜索、置顶、归档、改名、创建、分支、删除和刷新失败重试复用同一路由。手机目录从侧边展开，保留主导航入口。聊天正文按实际高度虚拟化，支持首轮、末轮和指定轮次定位。仅在当前回复末尾可见并且未被弹窗覆盖 800 毫秒后才提交对应版本的回执。对话变化、关闭页面或登录失效时放弃旧的界面更新。渲染 Markdown 前拒绝远程图片和原始 HTML，再应用 DOMPurify 白名单。外链在独立标签页打开。
 
-图片和通用文件按需读取。上传可批量选择转 WebP 或保留原件，显示文件序号和传输体积。复用个人网盘文件目前依靠文件编号，后续需要接入网盘选择器。JSON、Markdown、ZIP 使用服务端导出，PDF 调用浏览器的打印和保存功能，独立排版所有轮次，在附件原位置放置图片或不可用说明。浏览器测试检查打印前的文档内容，不操作系统打印对话框。此批只覆盖已保存的聊天、分支及附件。消息发送和 Agent 运行待后续接入，尚未验证真机、软键盘和长时间运行。
+图片和通用文件按需读取。上传可批量选择转 WebP 或保留原件，显示文件序号和传输体积。下方运行界面已改用网盘选择器。JSON、Markdown、ZIP 使用服务端导出，PDF 调用浏览器的打印和保存功能，独立排版所有轮次，在附件原位置放置图片或不可用说明。浏览器测试检查打印前的文档内容，不操作系统打印对话框。此批检查覆盖已保存的聊天、分支及附件。运行界面的联测独立记录，真机、软键盘和长时间运行待验。
 
 使用 Go 生成的 1,000 轮密文和带图片的两轮记录，由实际 Rust 进程登录后查看。每次测试建立新的 PostgreSQL schema、文件目录、随机测试密码，API 只绑定回环地址的随机端口，Vite 独占 127.0.0.1:13786。Chromium、Firefox、WebKit 各通过中文 1440×885、390×800 和英文 320×800、430×800 四种视口，含深色。在这批固定样本首屏均只挂载 4 个 article，无横向溢出，最后一轮底部偏差 0 至 1 px。手机正文可用高度 668 px。每个引擎验证搜索、页面切换、首末定位与恶意媒体不加载，桌面场景另测未读回执、跳第 501 轮、前进后退、附件预览、打印前原图与缺图位置、JSON 下载、草稿上传移除、重命名和分支后删除。未模拟模型回复。日志保存在 `server/target/conversations-browser-{chromium2,firefox2,webkit5}.log`，截图在 `server/target/conversations-browser/<引擎>/`，其他检查见 `server/target/conversations-{svelte-final,vite-unit,clippy-ui}.log`。
 
@@ -112,3 +112,43 @@ for ENGINE in chromium firefox webkit; do
     nice -n 10 cargo test --all-features -p astering-conversations --lib browser_journey -- --ignored --nocapture
 done
 ```
+
+## 运行阿罗娜和共享连接
+
+独立库 [agent-runtime](../../server/crates/agent-runtime) 持有请求适配器、流式解码、工具发现、预算和运行状态机。会话服务 [runs](../../server/crates/conversations/src/http/runs) 负责授权、持久化、进程内运行和事件订阅。默认没有业务写工具。接入方使用 `Directory::router_with_tools(identity, Arc<dyn Tools>)` 并实现 [Tools](../../server/crates/conversations/src/http/tools.rs)。
+
+1. `catalog` 按真人身份与可见范围列出潜在工具。运行时再取当前权限、模式、工具模块与删除许可的交集。非核心工具经 `find_tools` 发现后才向模型发送定义。工具未加载时返回结构化下一步。
+2. `prepare` 在业务域内核验权限，返回服务端取得的受影响项目、实际工作量、版本和变更前后数据。作用于多个项目的写入检查全部项目。批准的操作如果预览变化必须重新提交用户审核。
+3. `execute` 负责在短事务中重验主体、业务权限、项目与版本，按操作 ID 去重后应用确切的变更。模型、SSE 及客户端不得充当授权源。结果不确定时必须返回 `ToolError::Unknown`，不得自动重放。运行时在交付执行前将收据写盘，进程中断时将未完成收据展示为未知。
+
+| 迁移编号 | 当前范围 |
+|---|---|
+| SDK-035 | 手动按批生成摘要、展示进度和停止，复用最近完成的摘要 |
+| SDK-036、039、042、043、044 | 独立聊天并发、后台运行、插话、显式停止、审核、预算续段、部分服务商错误重试、SSE 全量和 delta-v1 差量帧 |
+| SDK-053、054 | 加密偏好读取和按 revision 保存，保留其他配置和密钥 |
+| SDK-057、059 | 读取个人连接和共享能力，按 expected_id 切换共享角色 |
+
+共享配置校验受信任的 `ASTERING_SUPERADMIN_IDS`、有效账户、接受人、来源绑定和有效期。服务端从发送者加密配置载入实际连接，不将密钥、私有路径、工作空间或其他连接返回给使用者。发送中每隔两秒复查，模型响应及工具交付前再确认。单个模型请求开始后，撤权无法收回已发出的内容。当前每账户允许四次并行执行，整个实例最多 32 次。插话和本轮检查点使用同一个队列锁，避免插话刚保存就被后续快照覆盖。模型调用不持有数据库事务或会话写锁。用户停止时，已交付的变更等待确定的执行结果。用户关闭浏览器只中断观察。聊天记录中仅持久化图片引用，继续审核前重新验证归属并从附件读取。
+
+在上文隔离数据库环境下验证。具体脚本见 [agent.rs](../../server/crates/conversations/src/tests/routes/agent.rs) 和 [网络协议夹具](../../server/crates/agent-runtime/src/transport/tests.rs)。运行日志 `server/target/conversations-agent-runtime.log` 记录了连续三次 private_profiles、一次 owner_routes、两个 crate 的常规测试及 Clippy。测试发现读取详情与模型进度写盘偶尔冲突。当前按乐观快照优先，遇到版本冲突时仅锁定该会话再取一次。测试验证共享被撤销、绑定漂移、过期、跨用户访问拒绝、配置过期冲突、幂等请求、独立聊天停止、插话、审批后图片重载、收据防重放、无人审核时跨项目拒绝和不返回测试密钥。协议夹具只使用回环 HTTP，涵盖 OpenAI Chat、Responses、Anthropic、Gemini，逐字节分帧、拒绝、重定向与断流。
+
+```bash
+for i in 1 2 3; do
+    nice -n 10 cargo test --all-features -p astering-conversations --lib private_profiles -- --ignored --nocapture
+done
+nice -n 10 cargo test --all-features -p astering-conversations --lib owner_routes -- --ignored
+nice -n 10 cargo test --all-features -p astering-agent-runtime -p astering-conversations
+nice -n 10 cargo clippy -p astering-agent-runtime -p astering-conversations --all-features --all-targets --no-deps -- -D warnings
+```
+
+这批仍处于实现中。旧版检查点只供读取，不能直接继续执行。新请求沿用旧版单会话 200 轮上限，1,000 轮夹具只测历史阅读。尚未完成旧版上下文全部字段的无损复用、自动摘要、真实领域工具、子代理、MCP、联网、在线模型、语音、自动化、端到端长期负载和所有旧响应状态逐项比对。显式要求尚未支持的搜索、MCP 或子代理时拒绝运行。非图片附件只传文件名、大小和编号。正式切换前需要逐项复验。
+
+## 增量响应、压缩及浏览器交互
+
+事件发布和消费遵循 .81 版本序列。建立连接先发快照，稳定文本只发新增后缀，路径异常或过于复杂时退回快照。浏览器按基准版本号校验、按路径复制，丢帧或畸形数据时重新获取当前记录。用户主动停止才会请求 stop，页面卸载只中断读取。流式回复仅在读者接近末尾时跟随滚动。采用 SDK 访问模型配置，显示个人和共享的聊天连接、模板用途与权限约束。草稿使用统一的 DrivePicker，多选附加文件，不再要求手工输入文件编号。桌面 Enter 发送，移动端回车换行。工作中能插话、停止，审核时查看变更前后和修改参数，新的预览必须再次确认。
+
+“压缩对话上下文”在模板与模型面板内。按 .81 实际实现，手动摘要覆盖当前全部轮次，历史摘要只取最近成功的一份。按 UTF-8 字节划分新历史，发送公开文字、文件元数据、操作结果预览和执行收据，不发密钥、原图或私有状态。摘要调用没有工具。空响应和明确的输出截断允许缩短目标再试一次。只在全部批次成功后写入新摘要，原始记录、附件及已读版本保留。中途停止、服务商拒绝和超时均不会覆盖旧摘要。此处未涵盖运行中的自动压缩。
+
+`server/target/conversations-agent-{final,compact-clippy,delta}.log` 包含 Clippy、常规和专门的 PostgreSQL 测试。验证另一会话在压缩过程中仍能运行，重复压缩同一范围被拒绝，失败和停止后前一份摘要仍可使用。差量测试在含 40 KiB 不变文本的样本上验证包含三项改动的帧小于 350 字节。前端 `conversations-agent-{svelte-final,vite-unit}.log` 为 0 类型错误、0 警告、6 项测试通过，含拆分 UTF-8 字符、重连、错误版本和非法路径保护。
+
+浏览器运行使用上文相同的隔离数据库和登录夹具，启用 `export ASTERING_TEST_MODEL=local` 后再执行上文三引擎循环。测试脚本自己构建到 `server/target/conversations-browser/build` 并用 Vite preview 提供静态文件。独立回环 Axum 服务挂载真实会话 API，使用同一隔离登录、单独文件目录、模拟 Gateway 和无副作用的测试工具。未向任何外部模型发请求。Chromium、Firefox、WebKit 在中文 1440、390 和英文 320、430 均实测会话发送、事件观察、插话、停止、切换模板、修改预览和确认执行。桌面另验已上传原件从网盘附加。1,000 轮夹具只挂载 4 个 article，末轮底部偏差 0 至 1 px，正文可用高度桌面 694 px、手机 658 px，滚动区域无横向溢出。日志 `server/target/conversations-browser-{chromium,firefox,webkit}-runtime5.log`，其中 WebKit 还测试手动摘要及结果查看。

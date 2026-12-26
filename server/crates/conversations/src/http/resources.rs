@@ -232,7 +232,11 @@ async fn update(
             move |record| record.organize(change),
             move || access.guard(),
             move |record, raw| {
-                Ok(response.success("Conversation", Conversation::from_record(record, raw)?))
+                let mut out = Conversation::from_record(record, raw)?;
+                if let Some(live) = response.directory.0.live.get(owner, id) {
+                    live.overlay(&mut out)
+                }
+                Ok(response.success("Conversation", out))
             },
         )
         .await

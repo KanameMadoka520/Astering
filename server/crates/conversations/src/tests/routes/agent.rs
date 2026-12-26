@@ -178,6 +178,22 @@ impl Gateway for Fixture {
         delta: &mut (dyn FnMut(&str) + Send),
     ) -> std::result::Result<Answer, Failure> {
         assert!(p.endpoint().starts_with("shared:"));
+        if messages[0].content.starts_with("Summarize earlier turns") {
+            assert!(tools.is_empty());
+            assert_eq!(messages.len(), 2);
+            let request = &messages[1].content;
+            assert!(!request.contains("never-export") && !request.contains("drive_file_id"));
+            delta("简");
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            if request.contains("simulate_summary_failure") {
+                return Err(Failure::Transport);
+            }
+            return Ok(Answer {
+                message: Message::new("assistant", "简报"),
+                model: "fixture".into(),
+                ..Default::default()
+            });
+        }
         if let Some(move_task) = messages.iter().find(|m| m.content == "move") {
             assert_eq!(move_task.pictures.len(), 1);
             assert_eq!(move_task.pictures[0].mime, "image/png");
@@ -292,7 +308,12 @@ async fn exercise(app: &Router, b: &str, a: &str, c: &str, shared: &str, tools: 
             .to_vec(),
     )
     .unwrap();
-    assert!(body.contains("event: snapshot") && body.contains("已完成 additional"));
+    assert!(
+        body.contains("event: snapshot")
+            && body.contains("event: delta")
+            && body.contains("additional")
+            && body.contains("completed")
+    );
     assert!(!body.contains("never-export") && !body.contains("/owner/"));
     let done = wait_for(app, b, &path, "completed").await;
     assert_eq!(done["result"]["reply"], "已完成 additional");
@@ -337,4 +358,57 @@ async fn exercise(app: &Router, b: &str, a: &str, c: &str, shared: &str, tools: 
             .contains("TOOL_PERMISSION_DENIED")
     );
     assert_eq!(tools.0.lock().len(), 1);
+    let compact = format!("{path}/compact");
+    let start = api(app, b, "POST", &compact, json!({}), 200).await;
+    assert_eq!(start["compacting"], true);
+    api(app, b, "POST", &compact, json!({}), 409).await;
+    api(app, b, "POST", &send, payload("not now"), 409).await;
+    api(
+        app,
+        b,
+        "POST",
+        &format!("{other}/messages"),
+        payload("different conversation"),
+        200,
+    )
+    .await;
+    wait_for(app, b, &other, "completed").await;
+    let summary = compact_result(app, b, &path).await;
+    assert_eq!(summary["compactions"][0]["summary"], "简报");
+    assert_eq!(summary["compactions"][0]["through"], 3);
+    assert_eq!(summary["turns"], start["turns"]);
+    assert_eq!(summary["latest_reply_id"], start["latest_reply_id"]);
+    assert_eq!(summary["compact_progress"]["steps"][0]["text"], "");
+    api(app, b, "POST", &compact, json!({}), 409).await;
+    api(
+        app,
+        b,
+        "POST",
+        &send,
+        payload("simulate_summary_failure"),
+        200,
+    )
+    .await;
+    wait_for(app, b, &path, "completed").await;
+    api(app, b, "POST", &compact, json!({}), 200).await;
+    let failed = compact_result(app, b, &path).await;
+    assert_eq!(failed["compact_error"], "PROVIDER_UNREACHABLE");
+    assert_eq!(failed["compactions"], summary["compactions"]);
+    api(app, b, "POST", &compact, json!({}), 200).await;
+    api(app, b, "POST", &format!("{path}/stop"), Value::Null, 204).await;
+    let stop = compact_result(app, b, &path).await;
+    assert_eq!(stop["compact_error"], "STOPPED");
+    assert_eq!(stop["compactions"], summary["compactions"]);
+    assert_eq!(tools.0.lock().len(), 1);
+}
+
+async fn compact_result(app: &Router, auth: &str, path: &str) -> Value {
+    for _ in 0..100 {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        let v = api(app, auth, "GET", path, Value::Null, 200).await;
+        if v["compacting"] == false {
+            return v;
+        }
+    }
+    panic!("compaction timed out")
 }

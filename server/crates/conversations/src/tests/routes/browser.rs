@@ -85,6 +85,12 @@ async fn go(db: PgPool, schema: String) {
         .unwrap()
         .local_addr()
         .unwrap();
+    let simulated = if env::var("ASTERING_TEST_MODEL").as_deref() == Ok("local") {
+        Some(simulation::serve(db.clone(), &lab).await)
+    } else {
+        None
+    };
+    let isolated_files = tempfile::tempdir().unwrap();
     let mut child = Command::new("../../target/debug/astering")
         .env_clear()
         .env("DATABASE_URL", url)
@@ -92,18 +98,153 @@ async fn go(db: PgPool, schema: String) {
         .env("ASTERING_SERVICE_INTERFACE", addr.to_string())
         .env("ASTERING_SERVICE_PUBLICURL", "http://127.0.0.1:13786/")
         .env("ASTERING_RATELIMIT_NOAUTHLIMIT", "200")
-        .env("ASTERING_FILES_BASEPATH", lab.0.path())
+        .env(
+            "ASTERING_FILES_BASEPATH",
+            if simulated.is_some() {
+                isolated_files.path()
+            } else {
+                lab.0.path()
+            },
+        )
         .spawn()
         .unwrap();
-    let result = Command::new("node")
+    let mut browser = Command::new("node");
+    browser
         .current_dir("../../../web")
         .arg("src/conversations/journey.mjs")
         .env("ASTERING_FIXTURE_PASSWORD", password)
         .env("ASTERING_FIXTURE_API", format!("http://{addr}"))
         .env("ASTERING_FIXTURE_LONG", long.to_string())
         .env("ASTERING_FIXTURE_SHORT", id.to_string())
-        .status();
+        .env_remove("ASTERING_FIXTURE_MODEL");
+    if let Some((base, _)) = &simulated {
+        browser.env("ASTERING_FIXTURE_MODEL", base);
+    }
+    let result = tokio::task::spawn_blocking(move || browser.status())
+        .await
+        .unwrap();
+    if let Some((_, task)) = simulated {
+        task.abort();
+        let _ = task.await;
+    }
     let _ = child.kill();
     let _ = child.wait();
     assert!(result.unwrap().success());
+}
+
+mod simulation {
+    use super::*;
+    use astering_agent_runtime::{Answer, Failure, Function, Gateway, Message, Provider};
+    use astering_identity::Principal;
+    struct Local;
+
+    #[async_trait]
+    impl Gateway for Local {
+        async fn request(
+            &self,
+            provider: &Provider,
+            messages: &[Message],
+            tools: &[Definition],
+            delta: &mut (dyn FnMut(&str) + Send),
+        ) -> std::result::Result<Answer, Failure> {
+            assert_eq!(provider.model(), "local-simulator");
+            let last = messages.last().unwrap();
+            let mut answer = Message::new("assistant", "");
+            if messages[0].content.starts_with("Summarize earlier turns") {
+                assert!(tools.is_empty());
+                delta("合成");
+                tokio::time::sleep(Duration::from_millis(650)).await;
+                answer.content = "合成摘要".into();
+            } else if last.content == "simulate_review" {
+                assert!(tools.iter().any(|t| t.name == "test_only"));
+                answer.tool_calls.push(Call {
+                    id: Uuid::new_v4().to_string(),
+                    kind: "function".into(),
+                    function: Function {
+                        name: "test_only".into(),
+                        arguments: r#"{"value":7}"#.into(),
+                    },
+                });
+            } else {
+                delta("模拟结果");
+                let wait = match last.content.as_str() {
+                    "simulate_wait" => 2500,
+                    "simulate_stop" => 10000,
+                    _ => 180,
+                };
+                tokio::time::sleep(Duration::from_millis(wait)).await;
+                answer.content = format!("模拟结果 · {}", last.content);
+            }
+            Ok(Answer {
+                message: answer,
+                model: "local-simulator".into(),
+                streaming: true,
+                ..Default::default()
+            })
+        }
+    }
+
+    #[async_trait]
+    impl Tools for Local {
+        async fn catalog(
+            &self,
+            actor: &Principal,
+            _options: &Options,
+        ) -> std::result::Result<Vec<Definition>, ToolError> {
+            assert_eq!(actor.user_id.get(), A.0);
+            Ok(vec![Definition {
+                module: Module::ProjectTasks,
+                effect: Effect::Write,
+                name: "test_only".into(),
+                core: true,
+                description: "Synthetic preview".into(),
+                parameters: json!({"type":"object"}),
+            }])
+        }
+        async fn prepare(
+            &self,
+            actor: &Principal,
+            call: &Call,
+        ) -> std::result::Result<Plan, ToolError> {
+            assert_eq!(actor.user_id.get(), A.0);
+            Ok(Plan {
+                project_ids: vec![2],
+                version: "demo".into(),
+                before: json!({"value":6}),
+                after: call.args()?,
+                ..Default::default()
+            })
+        }
+        async fn execute(
+            &self,
+            actor: &Principal,
+            _: &Call,
+            plan: &Plan,
+            _: Uuid,
+        ) -> std::result::Result<Value, ToolError> {
+            assert_eq!(actor.user_id.get(), A.0);
+            Ok(json!({"simulated":plan.after}))
+        }
+    }
+    pub(super) async fn serve(db: PgPool, lab: &Lab) -> (String, tokio::task::JoinHandle<()>) {
+        let cfg = json!({"assistant":"only","connections":[{"id":"only","name":"离线样本","model":"local-simulator",
+            "api_key":"never-export","kind":"chat","base_url":"https://synthetic.example.test/v1"}]});
+        Files::settings(lab.0.path(), &lab.1.0.key, A, true)
+            .unwrap()
+            .save_settings(serde_json::to_vec(&cfg).unwrap(), || Ok(()))
+            .unwrap();
+        let auth = Identity::new(
+            db,
+            IdentityConfig::new(SECRET, "http://127.0.0.1:13786/").unwrap(),
+        );
+        let registry = Directory::new(lab.0.path(), SECRET, 50).unwrap();
+        let app = Router::new().nest(
+            "/api/v2",
+            registry.configured(auth, vec![], Arc::new(Local), Arc::new(Local)),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (base, task)
+    }
 }

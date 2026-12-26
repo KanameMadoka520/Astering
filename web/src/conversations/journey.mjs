@@ -1,26 +1,38 @@
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
-import { createServer } from 'vite'
+import { build, preview } from 'vite'
 import { chromium, firefox, webkit, expect } from '@playwright/test'
 
 const {
 	ASTERING_FIXTURE_PASSWORD: password,
 	ASTERING_FIXTURE_API: api,
+	ASTERING_FIXTURE_MODEL: simulator,
 	ASTERING_FIXTURE_LONG: long,
 	ASTERING_FIXTURE_SHORT: short,
 	ENGINE = 'chromium',
 } = process.env
 assert.ok(/^http:\/\/127\.0\.0\.1:\d+$/.test(api) && long && short && password)
+if (simulator) assert.match(simulator, /^http:\/\/127\.0\.0\.1:\d+$/)
 const out = '../server/target/conversations-browser/' + ENGINE
 mkdirSync(out, { recursive: true })
-const server = await createServer({
-	server: { host: '127.0.0.1', port: 13786, strictPort: true, proxy: { '/api/': api } },
+const testBuild = {
+	build: { outDir: '../server/target/conversations-browser/build', emptyOutDir: true },
 	cacheDir: '../server/target/conversations-vite',
 	logLevel: 'error',
+}
+await build(testBuild)
+const server = await preview({
+	...testBuild,
+	preview: {
+		host: '127.0.0.1',
+		port: 13786,
+		strictPort: true,
+		proxy: simulator ? { '/api/v2/ai/': simulator, '/api/': api } : { '/api/': api },
+	},
 })
-await server.listen()
 const base = server.resolvedUrls.local[0]
-assert.equal(server.config.server.proxy['/api/'], api)
+assert.equal(server.config.preview.proxy['/api/'], api)
+if (simulator) assert.equal(Object.keys(server.config.preview.proxy)[0], '/api/v2/ai/')
 const browser = await { chromium, webkit, firefox }[ENGINE].launch({
 	executablePath: process.env.BROWSER_PATH,
 })
@@ -160,9 +172,15 @@ async function check(width, lang = 'zh-CN') {
 			await p.locator('.ar-draft .ar-file').waitFor()
 			await p.locator('.ar-draft .ar-file button').last().click()
 			await expect(p.locator('.ar-draft .ar-file')).toHaveCount(0)
+			await p.getByRole('button', { name: '从网盘选择' }).click()
+			await p.locator('.library .record[title="observations.txt"]').click()
+			await p.locator('.bulk button.highlight').click()
+			await expect(p.locator('.ar-draft .ar-file')).toHaveCount(1)
+			await p.locator('.ar-draft .ar-file button').last().click()
+			await expect(p.locator('.ar-draft .ar-file')).toHaveCount(0)
 			await p.locator('.ar-bar button').last().click()
 			await p.getByRole('button', { name: '重命名' }).click()
-			await p.locator('.ar-modal input').fill('接下来一周的安排 02')
+			await p.locator('.ar-modal[open] input').fill('接下来一周的安排 02')
 			await p.getByRole('button', { name: '保存' }).click()
 			await expect(p.locator('.ar-title')).toContainText('02')
 		}
@@ -179,12 +197,64 @@ async function check(width, lang = 'zh-CN') {
 			await expect(p.locator('.ar-landing')).toBeVisible()
 			assert.equal(new URL(p.url()).searchParams.has('chat'), false)
 		}
+		if (simulator) await interact(p, name, width, mobile)
 	} catch (error) {
 		await p.screenshot({ path: out + '/' + name + '-failed.png' }).catch(() => {})
 		throw error
 	} finally {
 		await p.close()
 	}
+}
+async function interact(p, name, width, mobile) {
+	await p
+		.locator('.ar-bar button[title]')
+		.filter({ has: p.locator('svg.lucide-plus') })
+		.click()
+	const chat = '模拟 ' + width
+	await p.locator('.ar-modal[open] input').fill(chat)
+	await p.locator('.ar-modal[open] form button').click()
+	await expect(p.locator('.ar-title')).toContainText(chat)
+	const send = p.locator('.ar-send')
+	const box = p.locator('.ar-composer textarea')
+	await box.fill('simulate_wait')
+	await send.click()
+	await p.locator('.ar-stop').waitFor()
+	await expect(p.locator('.ar-content')).toContainText('模拟结果')
+	await box.fill('补充 ' + width)
+	await send.click()
+	await expect(p.locator('.ar-steer')).toContainText('补充 ' + width)
+	await expect(p.locator('.ar-content')).toContainText('模拟结果 · 补充 ' + width)
+	await shot(p, name + '-running')
+	await box.fill('simulate_stop')
+	await send.click()
+	await p.locator('.ar-stop').click()
+	await p.locator('.ar-profile').waitFor()
+	const menu = p.locator('.ar-config[open]')
+	await p.locator('.ar-profile').click()
+	await menu.locator('select').first().selectOption('plan')
+	await menu.locator('button.solid').click()
+	await box.fill('simulate_review')
+	if (mobile) await send.click()
+	else await box.press('Enter')
+	await p.locator('.ar-waiting button.solid').click()
+	await expect(menu.locator('pre').last()).toContainText('7')
+	await shot(p, name + '-review')
+	await menu.locator('textarea').fill('{"value":12}')
+	await menu.locator('button.action').last().click()
+	await p.locator('.ar-waiting button.solid').click()
+	await expect(menu.locator('pre').last()).toContainText('12')
+	await menu.locator('button.solid').click()
+	await expect(p.locator('.ar-content').last()).toContainText('simulated')
+	await shot(p, name + '-completed')
+	await p.locator('.ar-profile').click()
+	await menu.locator('details > summary').click()
+	await menu.locator('button.ar-compact').click()
+	await expect(p.locator('.ar-waiting')).toContainText('1/1')
+	await p.locator('.ar-profile').waitFor()
+	await p.locator('.ar-title').click()
+	await expect(p.locator('.ar-modal[open] details')).toContainText('合成摘要')
+	await p.keyboard.press('Escape')
+	console.log('agent events, steer, stop, preview, edit, approve and compact OK', name)
 }
 try {
 	await check(1440)

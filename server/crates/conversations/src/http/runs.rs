@@ -40,6 +40,7 @@ pub(crate) struct Live(Mutex<HashMap<(i64, Uuid), Arc<Slot>>>);
 pub(crate) struct Slot {
     cancel: CancellationToken,
     turn: Mutex<Option<Value>>,
+    compact: Mutex<Option<Value>>,
     queue: Arc<tokio::sync::Mutex<Vec<Value>>>,
     sequence: std::sync::atomic::AtomicU64,
 }
@@ -50,6 +51,13 @@ impl Live {
 }
 impl Slot {
     pub fn overlay(&self, doc: &mut Conversation) {
+        if let Some(data) = self.compact.lock().as_ref() {
+            doc.compacting = true;
+            doc.compact_error.clear();
+            doc.compact_text = data["compact_text"].as_str().unwrap_or_default().into();
+            doc.compact_progress = serde_json::from_value(data["compact_progress"].clone()).ok();
+            return;
+        }
         if let Some(last) = doc.turns.last_mut()
             && last.status == "running"
             && let Some(turn) = self.turn.lock().as_ref()
@@ -62,7 +70,9 @@ impl Slot {
 }
 
 mod api;
+mod compact;
 mod document;
+mod events;
 mod worker;
 use document::Document;
 fn now() -> String {

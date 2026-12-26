@@ -67,8 +67,15 @@
 	$effect.pre(() => {
 		const items = turns
 		untrack(() => {
+			const pinned = view && view.scrollHeight - view.scrollTop - view.clientHeight < 60
 			virtual.setOptions({ ...virtual.options, count: items.length, getItemKey: (i) => items[i]?.id ?? i })
 			paint(virtual)
+			if (pinned && items.length) {
+				cancelAnimationFrame(followFrame)
+				followFrame = requestAnimationFrame(() => {
+					if (view) virtual.scrollToIndex(items.length - 1, { align: 'end' })
+				})
+			}
 		})
 	})
 	function measure(node: HTMLElement) {

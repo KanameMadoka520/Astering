@@ -9,7 +9,6 @@
 		Ellipsis,
 		FileDown,
 		Files,
-		FolderOpen,
 		History as HistoryIcon,
 		Menu,
 		Paperclip,
@@ -21,7 +20,7 @@
 		Trash2,
 		X,
 	} from '@lucide/svelte'
-	import type { Conversation, ConversationSummary, ChatAttachment } from '@sdk/types.gen'
+	import type { Conversation, ConversationSummary, ChatAttachment, DriveFile } from '@sdk/types.gen'
 	import { Failure, type Session } from '../core/session'
 	import type { Navigation } from '../core/navigation.svelte'
 	import Issue from '../shell/Issue.svelte'
@@ -30,7 +29,9 @@
 	import { asWebp, size, stamp } from './format'
 	import History from './History.svelte'
 	import Transcript from './Transcript.svelte'
+	import Agent from './Agent.svelte'
 	import './conversations.css'
+	import { invalidateDrive } from '../drive/service'
 
 	let {
 		session,
@@ -53,8 +54,9 @@
 		covered = $state(false)
 	let command = $state<Command>('manage'),
 		target = $state.raw<ConversationSummary>({}),
-		title = $state(''),
-		drive = $state<number>()
+		title = $state('')
+	let choosing = $state(false)
+	let picker = $state.raw<(typeof import('../drive/DrivePicker.svelte'))['default']>()
 	let input = $state<HTMLInputElement>(),
 		files = $state.raw<File[]>([])
 	let failure = $state(''),
@@ -62,7 +64,7 @@
 		working = $state(false)
 	let request = $state.raw<AbortController>()
 	let serial = 0
-	type Command = 'create' | 'manage' | 'details' | 'rename' | 'erase' | 'export' | 'drive' | 'upload'
+	type Command = 'create' | 'manage' | 'details' | 'rename' | 'erase' | 'export' | 'upload'
 	const result = createQuery(() => api.directory(session, scope, page, q))
 	const current = createQuery(() => api.record(session, id))
 	let data = $derived(result.data)
@@ -82,6 +84,7 @@
 		working = false
 		modal?.close()
 		covered = false
+		choosing = false
 		files = []
 	}
 	function hideHistory() {
@@ -112,7 +115,7 @@
 		target = item
 		command = cmd
 		title = cmd === 'create' ? '' : (item.title ?? '')
-		drive = undefined
+
 		covered = true
 		if (!modal?.open) modal?.showModal()
 		void tick().then(() => modal?.querySelector<HTMLInputElement>('input')?.focus())
@@ -186,13 +189,18 @@
 		const here = nav.url.href
 		void run(async (signal) => {
 			await api.erase(session, key)
+			void invalidateDrive(session)
 			signal.throwIfAborted()
 			if (id === key && here === nav.url.href) nav.go('/ai', true)
 		})
 	}
 	function fork(turn: string) {
 		const from = id
-		void run(() => api.branch(session, from, turn))
+		void run(async () => {
+			const id = await api.branch(session, from, turn)
+			void invalidateDrive(session)
+			return id
+		})
 	}
 	async function updateDraft(
 		action: (key: string, signal: AbortSignal, report: (v: string) => void) => Promise<void>,
@@ -202,9 +210,42 @@
 			try {
 				await action(key, signal, report)
 			} finally {
-				if (!session.signal.aborted) await api.refreshDraft(session, key)
+				if (!session.signal.aborted)
+					await Promise.all([api.refreshDraft(session, key), invalidateDrive(session)])
 			}
 		})
+	}
+	async function chooseFile() {
+		const key = id
+		if (working || choosing) return
+		choosing = true
+		try {
+			const { default: Picker } = await import('../drive/DrivePicker.svelte')
+			if (choosing && key === id && !session.signal.aborted) picker = Picker
+		} catch (e) {
+			if (key === id) {
+				failure = explain(e)
+				choosing = false
+			}
+		}
+	}
+	async function addFromDrive(files: DriveFile[]) {
+		const key = id,
+			active = chat
+		if (!active?.id || key !== active.id) return
+		const seen = new Set((active.draft_attachments ?? []).map((a) => a.drive_file_id))
+		const fresh = files.filter((f) => !seen.has(f.file_id))
+		if (fresh.length + (active.draft_attachments?.length ?? 0) > 16) throw new Failure(422)
+		try {
+			for (const file of fresh) {
+				if (!choosing || key !== id) return
+				if (!file.file_id) throw new Failure(422)
+				await api.editDraft(session, key, file.file_id)
+			}
+		} finally {
+			if (!session.signal.aborted)
+				await Promise.all([api.refreshDraft(session, key), invalidateDrive(session)])
+		}
 	}
 	function removeFile(file: ChatAttachment) {
 		void updateDraft((key) => api.editDraft(session, key, file.id!))
@@ -457,7 +498,15 @@
 				</div>{/if}
 			{#key chat.id}
 				{#if chat.turns?.length}
-					<Transcript {session} {chat} {nav} {zh} {fork} busy={working} covered={covered || inHistory} />
+					<Transcript
+						{session}
+						{chat}
+						{nav}
+						{zh}
+						{fork}
+						busy={working || !!chat.compacting || chat.turns?.at(-1)?.status === 'running'}
+						covered={covered || inHistory || choosing}
+					/>
 				{:else}
 					<div class="ar-landing">
 						<section>
@@ -465,8 +514,8 @@
 							<h1>{zh ? '这段对话还没有消息' : 'No messages yet'}</h1>
 							<p>
 								{zh
-									? '可以先把资料加到草稿中。当前版本只支持管理记录与附件，尚不能发送给模型。'
-									: 'Add files to the draft. This build supports records and attachments. Sending a message is not available yet.'}
+									? '发送第一条消息，也可以先在草稿里附上需要一起查看的资料。'
+									: 'Send a message or attach files for Arona to review.'}
 							</p>
 							<button class="action solid" onclick={() => input?.click()}>
 								<Paperclip size={17} />{zh ? '选择附件' : 'Choose files'}
@@ -489,20 +538,24 @@
 							{/each}
 						</div>
 					{/if}
-					<div class="ar-row">
-						<input type="file" multiple hidden bind:this={input} onchange={attach} />
-						<button class="action" disabled={working} onclick={() => input?.click()}>
-							<Paperclip size={17} />{zh ? '添加附件' : 'Attach'}
-						</button>
-						<button class="action" disabled={working} onclick={() => show('drive')}>
-							<FolderOpen size={17} />{zh ? '网盘' : 'Drive'}
-						</button>
-						<span class="ar-meta">{zh ? '未发送' : 'Unsent'} · {chat.draft_attachments?.length ?? 0}/16</span>
-					</div>
+					<input type="file" multiple hidden bind:this={input} onchange={attach} />
+					<Agent
+						{session}
+						{chat}
+						{zh}
+						busy={working}
+						pick={() => input?.click()}
+						drive={chooseFile}
+						{create}
+					/>
 				</div>
 			{/key}
 		{/if}
 	</section>
+	{#if choosing && picker}
+		{const Picker = $derived(picker)}
+		<Picker {session} {lang} multiple onpick={addFromDrive} onclose={() => (choosing = false)} />
+	{/if}
 	<dialog
 		class="ar-history"
 		bind:this={historyDialog}
@@ -576,16 +629,26 @@
 			<form
 				onsubmit={(e) => {
 					e.preventDefault()
-					if (title.trim()) {
+					if (command === 'create' || title.trim()) {
 						if (command === 'create') createNamed()
 						else void run(() => api.change(session, target.id!, { title: title.trim() }))
 					}
 				}}
 			>
 				<label>
-					{zh ? '对话标题' : 'Title'}<input type="text" bind:value={title} required maxlength="150" />
+					{zh ? '对话标题' : 'Title'}<input
+						type="text"
+						bind:value={title}
+						required={command !== 'create'}
+						maxlength="150"
+						placeholder={command === 'create'
+							? zh
+								? '留空时使用首条消息'
+								: 'Optional. Defaults to your first message.'
+							: ''}
+					/>
 				</label>
-				<button class="action solid" disabled={working || !title.trim()}>
+				<button class="action solid" disabled={working || (command !== 'create' && !title.trim())}>
 					{command === 'create' ? (zh ? '创建' : 'Create') : zh ? '保存' : 'Save'}
 				</button>
 			</form>
@@ -618,31 +681,6 @@
 			<button class="action" disabled={working} onclick={() => output('pdf')}>
 				<Printer size={17} />{zh ? '打印或保存为 PDF' : 'Print or save as PDF'}
 			</button>
-		{:else if command === 'drive'}
-			<form
-				onsubmit={(e) => {
-					e.preventDefault()
-					if (drive) void updateDraft((key) => api.editDraft(session, key, drive!))
-				}}
-			>
-				<label>
-					{zh ? '个人网盘文件 ID' : 'Personal drive file ID'}<input
-						type="number"
-						min="1"
-						step="1"
-						required
-						bind:value={drive}
-					/>
-				</label>
-				<p>
-					{zh
-						? '复用个人网盘里未移至回收站的文件，最大 32 MiB。'
-						: 'Reuse an active file from your drive, up to 32 MiB.'}
-				</p>
-				<button class="action solid" disabled={working || !drive}>
-					{zh ? '添加到草稿' : 'Add to draft'}
-				</button>
-			</form>
 		{:else if command === 'upload'}
 			<p>{files.length} {zh ? '个文件' : 'files'} · {size(files.reduce((sum, f) => sum + f.size, 0))}</p>
 			<p>

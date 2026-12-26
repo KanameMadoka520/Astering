@@ -6,6 +6,7 @@ type Body<T> = std::result::Result<Json<T>, JsonRejection>;
 pub(super) fn routes() -> Router<Api> {
     Router::new()
         .route("/ai/conversations/{id}/messages", post(send))
+        .route("/ai/conversations/{id}/compact", post(compact::start))
         .route("/ai/conversations/{id}/stop", post(stop))
         .route("/ai/conversations/{id}/steer", post(steer))
         .route("/ai/conversations/{id}/review", post(review))
@@ -208,44 +209,74 @@ async fn steer(
     // Keep ownership of the queue guard in the write job. If the initiating
     // browser disconnects during commit, the worker still receives the
     // durably recorded message before its next checkpoint.
-    let result=api.directory.job(&api.directory.0.writers,move|inner,cancel|{
-        let account=inner.account(owner);
-        let _shared=account.lifecycle.read();
-        let writer=account.writer(id);
-        let _guard=writer.lock();
-        let files=inner.files(owner)?;
-        let (stamp,raw)=files.load_record(id)?;
-        let mut doc=Document::parse(&raw)?;
-        let mut turns=doc.turns()?;
-        let key=input.request_id.to_string();
-        let turn_id=input.turn_id.to_string();
-        for raw in &turns{
-            let turn:ChatTurn=serde_json::from_str(raw.get())?;
-            if turn.request_id==key{return Err(Error::Changed)}
-            if let Some(found)=turn.steering.iter().find(|row|row.request_id==key){
-                return if turn.id==turn_id&&found.message==input.message{Ok(())}else{Err(Error::Changed)}
+    let result = api
+        .directory
+        .job(&api.directory.0.writers, move |inner, cancel| {
+            let account = inner.account(owner);
+            let _shared = account.lifecycle.read();
+            let writer = account.writer(id);
+            let _guard = writer.lock();
+            let files = inner.files(owner)?;
+            let (stamp, raw) = files.load_record(id)?;
+            let mut doc = Document::parse(&raw)?;
+            let mut turns = doc.turns()?;
+            let key = input.request_id.to_string();
+            let turn_id = input.turn_id.to_string();
+            for raw in &turns {
+                let turn: ChatTurn = serde_json::from_str(raw.get())?;
+                if turn.request_id == key {
+                    return Err(Error::Changed);
+                }
+                if let Some(found) = turn.steering.iter().find(|row| row.request_id == key) {
+                    return if turn.id == turn_id && found.message == input.message {
+                        Ok(())
+                    } else {
+                        Err(Error::Changed)
+                    };
+                }
             }
-        }
-        let (Some(slot),Some(mut queue))=(live,queue) else{return Err(Error::Changed)};
-        let mut turn=doc.last()?;
-        if slot.cancel.is_cancelled()||!inner.live.get(owner,id).is_some_and(|s|Arc::ptr_eq(&s,&slot))
-            ||turn["status"]!="running"||turn["id"]!=turn_id{return Err(Error::Changed)}
-        let receipt=json!({"id":Uuid::new_v4(),"turn_id":input.turn_id,"request_id":input.request_id,"message":input.message,
-             "created":now(),"status":"pending"});
-        if turn["steering"].is_null(){turn["steering"]=json!([])}
-        turn["steering"].as_array_mut().ok_or(Error::Changed)?.push(receipt.clone());
-        *turns.last_mut().ok_or(Error::Changed)?=serde_json::value::to_raw_value(&turn)?;
-        doc.set("turns",turns)?;
-        let bytes=doc.encode()?;
-        let record=Record::parse(&bytes,id,true)?;
-        account.replace(&files,stamp,&record,bytes,cancel,||access.guard())?;
-        queue.push(receipt);
-        if let Some(overlay)=slot.turn.lock().as_mut(){
-            overlay["steering"]=turn["steering"].take();
-        }
-        slot.changed();
-        Ok(())
-    }).await;
+            let (Some(slot), Some(mut queue)) = (live, queue) else {
+                return Err(Error::Changed);
+            };
+            let mut turn = doc.last()?;
+            if slot.cancel.is_cancelled()
+                || !inner
+                    .live
+                    .get(owner, id)
+                    .is_some_and(|s| Arc::ptr_eq(&s, &slot))
+                || turn["status"] != "running"
+                || turn["id"] != turn_id
+            {
+                return Err(Error::Changed);
+            }
+            let receipt = json!({
+                "id":Uuid::new_v4(),
+                "turn_id":input.turn_id,
+                "request_id":input.request_id,
+                "message":input.message,
+                "created":now(),
+                "status":"pending"
+            });
+            if turn["steering"].is_null() {
+                turn["steering"] = json!([])
+            }
+            turn["steering"]
+                .as_array_mut()
+                .ok_or(Error::Changed)?
+                .push(receipt.clone());
+            *turns.last_mut().ok_or(Error::Changed)? = serde_json::value::to_raw_value(&turn)?;
+            doc.set("turns", turns)?;
+            let bytes = doc.encode()?;
+            let record = Record::parse(&bytes, id, true)?;
+            account.replace(&files, stamp, &record, bytes, cancel, || access.guard())?;
+            queue.push(receipt);
+            if let Some(overlay) = slot.turn.lock().as_mut() {
+                overlay["steering"] = turn["steering"].take();
+            }
+            slot.changed();
+            Ok(())
+        })
+        .await;
     if let Err(e) = result {
         return api.error(e);
     }
@@ -258,19 +289,58 @@ async fn steer(
 }
 
 async fn snapshot(api: &Api, owner: Owner, id: Uuid) -> Result<Value> {
-    api.directory.job(&api.directory.0.readers,move|inner,cancel|{
-        let account=inner.account(owner);
-        let writer=account.writer(id);
-        let _guard=writer.lock();
-        let (stamp,raw)=inner.files(owner)?.load_record(id)?;
-        let slot=inner.live.get(owner,id);
-        let record=Record::parse(&raw,id,slot.is_some())?;
-        let mut chat=Conversation::from_record(&record,&raw)?;
-        if let Some(slot)=slot{slot.overlay(&mut chat)}
-        cancel.check()?;
-        if stamp!=inner.files(owner)?.stamp(id)?{return Err(Error::Changed)}
-        Ok(json!({"turn":chat.turns.last(),"compactions":chat.compactions,"compacting":false,"latest_reply_id":chat.latest_reply_id,"unread":chat.unread}))
-    }).await
+    api.directory
+        .job(&api.directory.0.readers, move |inner, cancel| {
+            let account = inner.account(owner);
+            let writer = account.writer(id);
+            let _guard = writer.lock();
+            let (stamp, raw) = inner.files(owner)?.load_record(id)?;
+            let slot = inner.live.get(owner, id);
+            let record = Record::parse(&raw, id, slot.is_some())?;
+            let mut chat = Conversation::from_record(&record, &raw)?;
+            if let Some(slot) = slot {
+                slot.overlay(&mut chat)
+            }
+            cancel.check()?;
+            if stamp != inner.files(owner)?.stamp(id)? {
+                return Err(Error::Changed);
+            }
+            Ok(json!({
+                "turn":chat.turns.last(),
+                "compactions":chat.compactions,
+                "compacting":chat.compacting,
+                "compact_error":chat.compact_error,
+                "compact_text":chat.compact_text,
+                "compact_progress":chat.compact_progress,
+                "latest_reply_id":chat.latest_reply_id,
+                "unread":chat.unread
+            }))
+        })
+        .await
+}
+
+// A live snapshot can be taken from memory. Reload the durable snapshot on
+// completion, interruption, or a switch to another turn.
+fn live_snapshot(slot: &Slot, previous: &Value) -> Option<Value> {
+    if let Some(active) = slot.compact.lock().as_ref() {
+        let mut next = previous.clone();
+        next["compact_progress"] = active["compact_progress"].clone();
+        next["compact_text"] = active["compact_text"].clone();
+        next["compacting"] = true.into();
+        return Some(next);
+    }
+    let raw = slot.turn.lock().clone()?;
+    if raw["status"] != "running" || raw["id"] != previous["turn"]["id"] {
+        return None;
+    }
+    let turn = serde_json::from_value::<ChatTurn>(raw).ok()?;
+    Some(json!({
+        "turn":turn,
+        "compactions":previous["compactions"],
+        "compacting":false,
+        "latest_reply_id":previous["latest_reply_id"],
+        "unread":previous["unread"]
+    }))
 }
 
 async fn events(
@@ -289,33 +359,36 @@ async fn events(
     let delta = headers
         .get("accept")
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|s| s.contains("vikunja-events=delta-v1"));
+        .is_some_and(events::accepts);
     let stream = async_stream::stream! {
-        let deadline=tokio::time::Instant::now()+Duration::from_secs(25);
-        let mut revision=0u64;
-        let mut seen=0;
-        loop{
-            if api.identity.begin_authorized(&actor).await.is_err(){break}
-            revision+=1;
-            let event=if delta{
-                Event::default().event("snapshot").json_data(json!({"revision":revision,"snapshot":value}))
-            }else{Event::default().event("activity").json_data(&value)};
-            let Ok(event)=event else{break};
-            yield Ok::<_,std::convert::Infallible>(event);
-            if value["turn"]["status"]!="running"{break}
-            loop{
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(25);
+        let mut revision = 0u64;
+        let mut seen = 0;
+        let mut previous = Value::Null;
+        loop {
+            if previous != value {
+                if api.identity.begin_authorized(&actor).await.is_err() { break }
+                revision += 1;
+                let (name, data) = events::frame(delta, revision, &previous, &value);
+                let Ok(event) = Event::default().event(name).json_data(data) else { break };
+                yield Ok::<_, std::convert::Infallible>(event);
+            }
+            if value["turn"]["status"] != "running" && value["compacting"] != true { break }
+            previous = value;
+            loop {
                 tokio::time::sleep(Duration::from_millis(120)).await;
-                if tokio::time::Instant::now()>=deadline{return}
-                if let Some(slot)=api.directory.0.live.get(owner,id){
-                    let current=slot.sequence.load(std::sync::atomic::Ordering::Acquire);
-                    if current==seen{continue}
-                    seen=current;
-                    if let Some(raw)=slot.turn.lock().as_ref()&&raw["status"]=="running"&&let Ok(t)=serde_json::from_value::<ChatTurn>(raw.clone()){
-                        value["turn"]=json!(t);
+                if tokio::time::Instant::now() >= deadline { return }
+                if let Some(slot) = api.directory.0.live.get(owner, id) {
+                    let current = slot.sequence.load(std::sync::atomic::Ordering::Acquire);
+                    if current == seen { continue }
+                    seen = current;
+                    if let Some(next) = live_snapshot(&slot, &previous) {
+                        value = next;
                         break
                     }
                 }
-                match snapshot(&api,owner,id).await{Ok(v)=>value=v,Err(_)=>return}
+                let Ok(fresh) = snapshot(&api, owner, id).await else { return };
+                value = fresh;
                 break
             }
         }
