@@ -81,6 +81,15 @@ impl Pending {
         .await
         .map_err(|_| STORAGE)?
     }
+    pub(super) async fn writer(&self) -> Result<std::fs::File> {
+        Ok(self
+            .file
+            .try_clone()
+            .await
+            .map_err(|_| STORAGE)?
+            .into_std()
+            .await)
+    }
     pub(super) async fn write(&mut self, chunk: &[u8]) -> Result<()> {
         self.file.write_all(chunk).await.map_err(|_| STORAGE)
     }

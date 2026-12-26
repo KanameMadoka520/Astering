@@ -7,6 +7,7 @@ mod background;
 mod background_revision;
 mod blob;
 pub(crate) mod chat_images;
+mod export;
 pub(crate) mod history;
 mod images;
 pub(crate) mod mounts;
@@ -16,7 +17,7 @@ mod personal_storage;
 mod references;
 mod replica;
 mod richtext;
-pub(crate) use replica::{Replicas,project as project_copy};
+pub(crate) use replica::{Replicas, project as project_copy};
 mod unsplash;
 mod upload;
 
@@ -77,6 +78,7 @@ pub(crate) struct Store {
     image_slots: Arc<Semaphore>,
     image_waiters: Semaphore,
     upload_slots: Arc<Semaphore>,
+    export_slots: Arc<Semaphore>,
     previews: images::Cache,
     roots: richtext::Roots,
     storage: personal_storage::Storage,
@@ -151,6 +153,7 @@ impl Store {
             image_slots: Arc::new(Semaphore::new(2)),
             image_waiters: Semaphore::new(8),
             upload_slots: Arc::new(Semaphore::new(8)),
+            export_slots: Arc::new(Semaphore::new(2)),
             previews: images::Cache::default(),
         })
     }
@@ -175,6 +178,7 @@ impl Store {
         let batch = DefaultBodyLimit::max(self.limit.saturating_mul(16).saturating_add(MIB));
         let mut routes = Router::new()
             .merge(personal_storage::routes())
+            .merge(export::routes())
             .route(
                 "/drive/files",
                 get(list).post(upload::personal).layer(single),

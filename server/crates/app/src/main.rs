@@ -24,6 +24,7 @@ async fn serve() -> Result<(), &'static str> {
     let retirement = app.start_account_expiry().await?;
     let automations = app.start_automation_jobs().await?;
     let hooks = app.start_webhooks().await?;
+    let exports = app.start_export_expiry().await?;
     let bark = app.start_bark().await?;
     let router = app.routes();
     tracing::info!("Astering API ready");
@@ -36,6 +37,7 @@ async fn serve() -> Result<(), &'static str> {
     .map_err(|_| "Service failure")?;
     for worker in [
         hooks,
+        exports,
         bark,
         automations,
         retirement,

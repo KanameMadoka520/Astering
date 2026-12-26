@@ -255,3 +255,27 @@ pub(super) async fn cancel(
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
+
+impl crate::Identity {
+    /// Use the same rate-limited password proof and locked session recheck
+    /// as sensitive account changes. Never accept a missing local issuer as SSO.
+    pub async fn verify_export(
+        &self,
+        headers: &HeaderMap,
+        password: String,
+    ) -> Result<(Transaction<'static, Postgres>, i64), AuthError> {
+        let api = Api {
+            identity: self.clone(),
+            legacy: false,
+        };
+        proof(
+            &api,
+            headers,
+            Ok(Json(Password {
+                password,
+                _schema: None,
+            })),
+        )
+        .await
+    }
+}
