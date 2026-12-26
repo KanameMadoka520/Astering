@@ -28,7 +28,10 @@ def checks(go,base,accounts):
     routes=owner("/routes").json()
     for group,entries in routes.items():
         assert set(entries)<=set(old_routes[group])
-        assert all(m["path"].startswith("/api/v2/") for m in entries.values())
+        if group=="caldav":
+            assert entries==old_routes[group]
+        else:
+            assert all(m["path"].startswith("/api/v2/") for m in entries.values())
     assert "tokens" not in routes and "admin" not in routes
     assert routes["tasks"]["read_all"]["method"]=="GET"
     client(base,None)("/routes",code=401)

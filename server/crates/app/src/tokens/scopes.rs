@@ -310,6 +310,9 @@ pub(super) fn catalog(app: &Application) -> Value {
             out[group][action] = json!({"method":method,"path":path});
         }
     }
+    if app.0.auth.calendar_enabled() {
+        out["caldav"]["access"] = json!({"method":"ANY","path":"/dav/*"});
+    }
     out
 }
 
@@ -317,6 +320,9 @@ pub(super) fn valid(app: &Application, permissions: &Permissions) -> bool {
     permissions.iter().all(|(stored, actions)| {
         let group = stored.replace('-', "_");
         actions.iter().all(|action| {
+            if group == "caldav" && action == "access" {
+                return app.0.auth.calendar_enabled();
+            }
             ROUTES
                 .iter()
                 .any(|scope| scope.0 == group && scope.1 == action && enabled(app, scope))
