@@ -63,7 +63,7 @@ async fn execute(db: &mut PgConnection, s: &str) -> Check<()> {
     })?;
     Ok(())
 }
-async fn initialize(db: &mut PgConnection) -> Check<()> {
+pub(super) async fn initialize(db: &mut PgConnection) -> Check<()> {
     execute(db, BASE).await?;
     let ids = IDS.lines().collect::<Vec<_>>();
     sqlx::query(
@@ -79,7 +79,7 @@ async fn exists(db: &mut PgConnection, name: &str) -> Check<bool> {
     sqlx::query_scalar("SELECT EXISTS(SELECT FROM pg_catalog.pg_class WHERE relnamespace='public'::regnamespace AND relname=$1 AND relkind='r')")
  .bind(name).fetch_one(db).await.map_err(|_|READ)
 }
-async fn verify(db: &mut PgConnection) -> Check<()> {
+pub(super) async fn verify(db: &mut PgConnection) -> Check<()> {
     if !exists(db, "migration").await? {
         return Err(DRIFT);
     }
@@ -154,7 +154,7 @@ async fn revision(db: &mut PgConnection) -> Check<usize> {
     Ok(rows.len())
 }
 
-async fn apply(db: &mut PgConnection, from: usize) -> Check<()> {
+pub(super) async fn apply(db: &mut PgConnection, from: usize) -> Check<()> {
     if from == 0 {
         execute(db,"CREATE TABLE public.astering_schema_versions(version text PRIMARY KEY,digest text NOT NULL,installed_at timestamptz NOT NULL DEFAULT clock_timestamp())").await?;
     }
@@ -231,10 +231,19 @@ async fn revert(db: &mut PgConnection, from: usize) -> Check<()> {
     execute(db, "DROP TABLE public.astering_schema_versions").await
 }
 
+/// Validate an existing .81 base and any applied extensions, without running DDL.
+pub(crate) async fn inspect(db: &mut PgConnection) -> Check<usize> {
+    verify(db).await?;
+    revision(db).await
+}
+
 impl Config {
     pub async fn migrate(&self, action: &str) -> Check<()> {
-        if !matches!(action, "init" | "status" | "up" | "rollback-additions") {
-            return Err("Usage: astering migrate init|status|up|rollback-additions");
+        if !matches!(
+            action,
+            "init" | "status" | "list" | "up" | "rollback-additions"
+        ) {
+            return Err("Usage: astering migrate init|status|list|up|rollback-additions");
         }
         let mut db = PgConnection::connect_with(&self.database)
             .await
@@ -259,14 +268,16 @@ impl Config {
             }
             initialize(&mut tx).await?;
         } else if empty {
-            if action == "status" {
+            if matches!(action, "status" | "list") {
                 println!("empty");
                 return Ok(());
             }
             return Err("Empty database. Use migrate init first");
         }
-        verify(&mut tx).await?;
-        let was = revision(&mut tx).await?;
+        let was = inspect(&mut tx).await?;
+        if action == "list" {
+            return list_migrations(&mut tx, was).await;
+        }
         match action {
             "init" | "up" => apply(&mut tx, was).await?,
             "rollback-additions" => revert(&mut tx, was).await?,
@@ -280,6 +291,30 @@ impl Config {
         println!("base=.81 revisions={now}/{} action={action}", CHANGES.len());
         Ok(())
     }
+}
+
+// Read only after the same structural and digest checks used by status.
+// Escape descriptions originating in existing databases before terminal output.
+async fn list_migrations(db: &mut PgConnection, applied: usize) -> Check<()> {
+    let rows: Vec<(String, String)> =
+        sqlx::query_as("SELECT id,COALESCE(description,'') FROM public.migration ORDER BY id")
+            .fetch_all(db)
+            .await
+            .map_err(|_| READ)?;
+    println!("base=.81 revisions={applied}/{} action=list", CHANGES.len());
+    println!("ID\tStatus\tDescription");
+    for (id, description) in rows {
+        println!("{id}\tapplied\t{}", description.escape_debug());
+    }
+    for (index, change) in CHANGES.iter().enumerate() {
+        let state = if index < applied {
+            "applied"
+        } else {
+            "pending"
+        };
+        println!("{}\t{state}\t{}", change.key, change.table);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

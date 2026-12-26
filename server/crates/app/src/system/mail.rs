@@ -313,3 +313,48 @@ async fn public(
 }
 
 pub(super) mod delivery;
+
+/// Check effective settings without logging the relay, credentials or sender.
+/// The optional .81-compatible TCP test never issues SMTP commands.
+pub(super) async fn diagnose(
+    runtime: &Runtime,
+    connect: bool,
+) -> std::result::Result<&'static str, &'static str> {
+    if !runtime.enabled {
+        return Ok("disabled");
+    }
+    if runtime.port == 0
+        || runtime.host.is_empty()
+        || runtime
+            .host
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace())
+        || runtime.host.contains(['/', '@', '?', '#', '\\'])
+        || runtime.host.contains(':') && runtime.host.parse::<IpAddr>().is_err()
+        || !EmailAddress::is_valid(&runtime.from_email)
+        || !matches!(
+            runtime.auth_type.as_str(),
+            "plain" | "login" | "cram-md5" | "none"
+        )
+        || runtime.auth_type != "none"
+            && (runtime.username.is_empty() || runtime.password.is_empty())
+        || !matches!(runtime.tls_mode.as_str(), "auto" | "tls" | "starttls")
+    {
+        return Err("Check the SMTP host, port, sender and authentication settings");
+    }
+    if runtime.skip_tls_verify {
+        return Err("SMTP certificate verification is disabled");
+    }
+    if connect {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            tokio::net::TcpStream::connect((runtime.host.as_str(), runtime.port)),
+        )
+        .await
+        .map_err(|_| "SMTP probe timed out")?
+        .map_err(|_| "SMTP TCP probe failed")?;
+        Ok("TCP connection accepted, no message sent")
+    } else {
+        Ok("configured, network not probed")
+    }
+}

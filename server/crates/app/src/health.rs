@@ -10,7 +10,7 @@ use tokio::{
 pub(crate) struct Probe(Mutex<Option<(Instant, bool)>>);
 
 impl Probe {
-    async fn database(&self, pool: &PgPool) -> bool {
+    pub(crate) async fn database(&self, pool: &PgPool) -> bool {
         if pool.is_closed() {
             return false;
         }

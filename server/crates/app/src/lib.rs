@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 mod access;
 mod admin;
+mod archive;
 mod assistant;
 mod bark;
 mod board;
@@ -94,7 +95,8 @@ impl Actor {
 }
 
 impl Application {
-    pub async fn connect(mut cfg: Config) -> std::result::Result<Self, &'static str> {
+    // HTTP and operator commands share transactional policy, not lifecycle.
+    async fn prepare(mut cfg: Config) -> std::result::Result<(Config, PgPool), &'static str> {
         let capture_hooks = webhooks::capture()?;
         let mail = notifications::mail::Options::load()?;
         let pool=PgPoolOptions::new().max_connections(cfg.connections)
@@ -106,24 +108,35 @@ impl Application {
                     .bind(if mail.reminders{"on"}else{"off"}).execute(db).await?;
                 Ok(())
             })).connect_with(cfg.database.clone()).await.map_err(|_|"Cannot connect to PostgreSQL")?;
+        Self::configure_factors(&mut cfg, &pool).await?;
+        config::licensing(&mut cfg.auth, &pool).await?;
+        Ok((cfg, pool))
+    }
+    async fn configure_factors(
+        cfg: &mut Config,
+        pool: &PgPool,
+    ) -> std::result::Result<bool, &'static str> {
         let require_shared = match config::setting("AUTH_TOTP_REQUIRE_SHARED", "false").as_str() {
             "true" | "1" => true,
             "false" | "0" => false,
             _ => return Err("Expected ASTERING_AUTH_TOTP_REQUIRE_SHARED=true or false"),
         };
-        if !cfg
+        let shared = cfg
             .auth
-            .prepare_totp_replay(&pool, require_shared)
+            .prepare_totp_replay(pool, require_shared)
             .await
             .map_err(
                 |_| "Shared TOTP guard unavailable. Check migration 0007 and database permissions",
-            )?
-        {
+            )?;
+        if !shared {
             tracing::warn!(
                 "TOTP replay checks are limited to this process. Apply migration 0007 before using multiple processes and set ASTERING_AUTH_TOTP_REQUIRE_SHARED=true"
             );
         }
-        config::licensing(&mut cfg.auth, &pool).await?;
+        Ok(shared)
+    }
+    pub async fn connect(cfg: Config) -> std::result::Result<Self, &'static str> {
+        let (cfg, pool) = Self::prepare(cfg).await?;
         let app = Self::assemble(cfg, pool)?;
         app.0
             .auth
@@ -144,7 +157,14 @@ impl Application {
         }
         Ok(app)
     }
-    fn assemble(mut cfg: Config, pool: PgPool) -> std::result::Result<Self, &'static str> {
+    fn assemble(cfg: Config, pool: PgPool) -> std::result::Result<Self, &'static str> {
+        Self::components(cfg, pool, true)
+    }
+    fn components(
+        mut cfg: Config,
+        pool: PgPool,
+        serve: bool,
+    ) -> std::result::Result<Self, &'static str> {
         let system = system::System::new(&mut cfg)?;
         let drive = drive::Store::new(cfg.files.clone(), &cfg.public_url, &cfg.secret)?;
         let usage = collaboration::Usage::new(cfg.files.clone());
@@ -178,7 +198,7 @@ impl Application {
             totp_enabled,
             web_root: cfg.web_root,
         }));
-        if let Some(pending) = directory {
+        if serve && let Some(pending) = directory {
             pending.listen(Arc::downgrade(&app.0))
         }
         Ok(app)

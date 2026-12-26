@@ -41,12 +41,42 @@ impl System {
         let runtime = self.smtp().await?;
         mail::delivery::send(&runtime, recipient, subject, text).await
     }
+    fn settings(cfg: &Config) -> std::result::Result<settings::Store, &'static str> {
+        settings::Store::new(&cfg.files, &cfg.secret, mail::Runtime::environment()?)
+    }
+
+    /// CLI checks and explicit delivery use the exact encrypted store used
+    /// by the server, without spawning a background account-mail receiver.
+    pub(crate) async fn diagnose_mail(
+        cfg: &Config,
+        connect: bool,
+    ) -> std::result::Result<&'static str, &'static str> {
+        let runtime = Self::settings(cfg)?
+            .read()
+            .map_err(|_| "Cannot read SMTP settings")?;
+        mail::diagnose(&runtime, connect).await
+    }
+    pub(crate) async fn test_mail(
+        cfg: &Config,
+        recipient: &str,
+    ) -> std::result::Result<(), &'static str> {
+        let runtime = Self::settings(cfg)?
+            .read()
+            .map_err(|_| "Cannot read SMTP settings")?;
+        let body = format!(
+            "This is a test mail!\nIf you received this, Astering is correctly set up to send emails.\n\nGo to your instance: {}\n",
+            cfg.public_url
+        );
+        tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            mail::delivery::send(&runtime, recipient, "Test from Astering", &body),
+        )
+        .await
+        .map_err(|_| "Delivery timed out. Check the relay before retrying.")?
+    }
+
     pub(crate) fn new(cfg: &mut Config) -> std::result::Result<Self, &'static str> {
-        let mail = Arc::new(settings::Store::new(
-            &cfg.files,
-            &cfg.secret,
-            mail::Runtime::environment()?,
-        )?);
+        let mail = Arc::new(Self::settings(cfg)?);
         let policy = mail.clone();
         cfg.auth
             .set_mailer_policy(move || policy.read().ok().map(|m| m.enabled));

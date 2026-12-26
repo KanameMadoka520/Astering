@@ -69,6 +69,15 @@ impl Identity {
         }
         Ok(())
     }
+    /// CLI only. Resolve the legacy username-or-id selector while holding
+    /// the row lock until the destructive operation commits or rolls back.
+    pub async fn operator_lock_target(
+        &self,
+        db: &mut PgConnection,
+        selector: &str,
+    ) -> Result<i64, AuthError> {
+        selected(db, selector).await.map(|row| row.0)
+    }
     pub async fn operator_users(
         &self,
         email: Option<&str>,
