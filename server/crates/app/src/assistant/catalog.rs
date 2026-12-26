@@ -36,6 +36,22 @@ fn schema(key: &str) -> Value {
         "block_index" | "image_index" => json!({"type":"integer","minimum":0}),
         "position" => json!({"type":"string","enum":["start","end","before","after"]}),
         "alt" => json!({"type":"string","maxLength":500}),
+        "limit" => json!({"type":"integer","minimum":0,"maximum":2147483647}),
+        "after_bucket_id"
+        | "before_task_id"
+        | "after_task_id"
+        | "default_bucket_id"
+        | "done_bucket_id"
+        | "repeat_return_bucket_id" => {
+            json!({"type":"integer","minimum":0,"maximum":9_007_199_254_740_991i64})
+        }
+        "repeat_return_mode" => json!({"type":"string","enum":["default","keep","bucket"]}),
+        "task_ids" => {
+            json!({"type":"array","minItems":1,"maxItems":100,"uniqueItems":true,"items":{"type":"integer","minimum":1,"maximum":9_007_199_254_740_991i64}})
+        }
+        "order_version" => {
+            json!({"type":"string","minLength":64,"maxLength":64,"pattern":"^[a-f0-9]{64}$"})
+        }
         "offset" => json!({"type":"integer","minimum":0,"maximum":100000}),
         "request_review" => {
             json!({"type":"boolean","description":"When true, require explicit approval even in unattended mode."})
@@ -101,7 +117,20 @@ fn entry(
     if matches!(name, "insert_chat_image" | "update_task_description_image") {
         fields.insert("title".into(), json!({"type":"string","maxLength":200}));
     }
+    if matches!(
+        name,
+        "list_buckets" | "list_view_tasks" | "reorder_view_tasks"
+    ) {
+        fields.insert("bucket_id".into(), schema("after_bucket_id"));
+    }
+    if matches!(name, "create_bucket" | "update_bucket") {
+        fields.insert(
+            "title".into(),
+            json!({"type":"string","minLength":1,"maxLength":250}),
+        );
+    }
     if name == "list_calendar_events" {
+        fields.insert("project_id".into(), schema("after_bucket_id"));
         fields.insert(
             "done".into(),
             json!({"type":"string","enum":["all","open","done"]}),
@@ -298,7 +327,7 @@ pub(super) static TOOLS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
         ),
         entry(
             "list_calendar_events",
-            "日历 日程 时间 · Calendar events. Use civil dates in an IANA timezone.",
+            "日历 日程 时间 · Calendar events. Use [from, to) civil dates in an IANA timezone, max 62 days. Open tasks by default. Keep all-day dates separate from timed starts/ends and deadlines. Use create_task or update_task to schedule.",
             &[
                 "from",
                 "to",
@@ -307,6 +336,7 @@ pub(super) static TOOLS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
                 "project_id",
                 "include_archived",
                 "page",
+                "per_page",
             ],
             &["from", "to"],
             false,
@@ -320,17 +350,112 @@ pub(super) static TOOLS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
         ),
         entry(
             "list_buckets",
-            "栏目 桶 看板 · List columns of a manual kanban view.",
-            &["project_id", "view_id", "page"],
+            "栏目 桶 看板 · List manual or filter-generated columns. Supply bucket_id for a page of 25 tasks. Only manual columns can be changed.",
+            &["project_id", "view_id", "bucket_id", "page"],
             &["project_id", "view_id"],
             false,
         ),
         entry(
             "get_task_repeat_bucket",
             "重复归位 · Read a recurring task's return column policy.",
-            &["task_id", "view_id"],
-            &["task_id", "view_id"],
+            &["project_id", "task_id", "view_id"],
+            &["project_id", "task_id", "view_id"],
             false,
+        ),
+        entry(
+            "list_view_tasks",
+            "读取手动顺序 · List 25 positions with order_version. Supply bucket_id only for a manual board, others must be list/table.",
+            &["project_id", "view_id", "bucket_id", "page"],
+            &["project_id", "view_id"],
+            false,
+        ),
+        entry(
+            "reorder_view_tasks",
+            "调整顺序 · Move 1–100 tasks as one block inside a view or column using the latest order_version from list_view_tasks. Neighbours must be adjacent after removing the selected tasks. Zero at each boundary.",
+            &[
+                "project_id",
+                "view_id",
+                "bucket_id",
+                "task_ids",
+                "after_task_id",
+                "before_task_id",
+                "order_version",
+            ],
+            &[
+                "project_id",
+                "view_id",
+                "task_ids",
+                "after_task_id",
+                "before_task_id",
+                "order_version",
+            ],
+            true,
+        ),
+        entry(
+            "create_bucket",
+            "新增栏目 · Add a column on a manual board. Omit after_bucket_id to append, use 0 for first. Limit 0 means no WIP cap.",
+            &["project_id", "view_id", "title", "limit", "after_bucket_id"],
+            &["project_id", "view_id", "title"],
+            true,
+        ),
+        entry(
+            "update_bucket",
+            "编辑栏目 · Rename, move or change a column limit. Omitted fields unchanged. after_bucket_id=0 places it first.",
+            &[
+                "project_id",
+                "view_id",
+                "bucket_id",
+                "title",
+                "limit",
+                "after_bucket_id",
+            ],
+            &["project_id", "view_id", "bucket_id"],
+            true,
+        ),
+        entry(
+            "delete_bucket",
+            "移除栏目 · Keep all tasks, move them to the default or first remaining column, clear affected defaults. Cannot remove the only column or an occupied fallback.",
+            &["project_id", "view_id", "bucket_id"],
+            &["project_id", "view_id", "bucket_id"],
+            true,
+        ),
+        entry(
+            "move_task_to_bucket",
+            "移动任务 · Moving into Done completes a task, with recurring return rules. Moving out reopens it.",
+            &["project_id", "view_id", "task_id", "bucket_id"],
+            &["project_id", "view_id", "task_id", "bucket_id"],
+            true,
+        ),
+        entry(
+            "set_task_repeat_bucket",
+            "设置重复归位 · Choose default, keep or a non-done bucket for a recurring task. Pass target 0 unless mode=bucket. Does not enable recurrence.",
+            &[
+                "project_id",
+                "view_id",
+                "task_id",
+                "repeat_return_mode",
+                "repeat_return_bucket_id",
+            ],
+            &[
+                "project_id",
+                "view_id",
+                "task_id",
+                "repeat_return_mode",
+                "repeat_return_bucket_id",
+            ],
+            true,
+        ),
+        entry(
+            "set_view_buckets",
+            "设置默认或完成栏目 · Project administrators may change board defaults. Use 0 to clear. Existing tasks stay in place.",
+            &[
+                "project_id",
+                "view_id",
+                "default_bucket_id",
+                "done_bucket_id",
+            ],
+            &["project_id", "view_id"],
+            true,
         ),
         entry(
             "list_notes",
@@ -375,9 +500,11 @@ fn matches(schema: &Value, field: &Value) -> bool {
                 && s.chars().count() <= schema["maxLength"].as_u64().unwrap_or(128) as usize
                 && s.chars().count() >= schema["minLength"].as_u64().unwrap_or(0) as usize
         }),
-        Some("array") => field
-            .as_array()
-            .is_some_and(|a| a.len() <= 64 && a.iter().all(|v| matches(&schema["items"], v))),
+        Some("array") => field.as_array().is_some_and(|a| {
+            a.len() <= schema["maxItems"].as_u64().unwrap_or(64) as usize
+                && a.len() >= schema["minItems"].as_u64().unwrap_or_default() as usize
+                && a.iter().all(|v| matches(&schema["items"], v))
+        }),
         Some("object") => field.as_object().is_some_and(|obj| {
             schema["required"]
                 .as_array()

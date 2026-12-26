@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
 
 mod projection;
+pub(crate) use projection::inspect;
 pub fn routes() -> Router<Application> {
     Router::new()
         .route(
@@ -60,7 +61,7 @@ pub async fn manual(db: &mut PgConnection, p: ProjectId, v: ViewId) -> Result<La
     Ok(sqlx::FromRow::from_row(&row)?)
 }
 
-async fn buckets(db: &mut PgConnection, p: ProjectId, v: ViewId) -> Result<Vec<Value>> {
+pub(crate) async fn buckets(db: &mut PgConnection, p: ProjectId, v: ViewId) -> Result<Vec<Value>> {
     sqlx::query(r#"SELECT b.*,COALESCE(u.id,-s.id) author_id,COALESCE(u.username,'link-share-'||s.id) username,
        CASE WHEN s.id IS NULL THEN u.name WHEN COALESCE(s.name,'')='' THEN 'Link Share' ELSE s.name||' (Link Share)' END AS name,
        COALESCE(u.created,s.created) AS author_created,COALESCE(u.updated,s.updated) AS author_updated,
@@ -109,13 +110,13 @@ pub(crate) async fn list<S: Subject>(
 }
 
 #[derive(Deserialize)]
-struct Change {
-    title: String,
-    position: Option<f64>,
-    limit: Option<i64>,
+pub(crate) struct Change {
+    pub(crate) title: String,
+    pub(crate) position: Option<f64>,
+    pub(crate) limit: Option<i64>,
 }
 impl Change {
-    fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         if self.title.trim().is_empty()
             || self.title.chars().count() > 250
             || self.limit.is_some_and(|n| n < 0)
@@ -135,12 +136,25 @@ async fn create(
 ) -> Result<(StatusCode, Json<Value>)> {
     req.validate()?;
     let mut tx = app.write(&actor, p).await?;
-    manual(&mut tx, p, v).await?;
+
+    let item = create_in(&mut tx, actor.id(), p, v, req).await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, app.envelope("Bucket", item)))
+}
+pub(crate) async fn create_in(
+    db: &mut PgConnection,
+    user: i64,
+    p: ProjectId,
+    v: ViewId,
+    req: Change,
+) -> Result<Value> {
+    req.validate()?;
+    manual(db, p, v).await?;
     let (n, last) = sqlx::query_as::<_, (i64, Option<f64>)>(
         "SELECT count(*),max(position) FROM buckets WHERE project_view_id=$1",
     )
     .bind(v)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut *db)
     .await?;
     if n >= 100 {
         return Err(Problem::Request(
@@ -152,11 +166,11 @@ async fn create(
     let id:BucketId=sqlx::query_scalar(r#"INSERT INTO buckets (title,project_view_id,"limit",position,created_by_id,created,updated)
       VALUES ($1,$2,$3,$4,$5,now(),now()) RETURNING id"#)
         .bind(req.title).bind(v).bind(req.limit.unwrap_or_default())
-        .bind(req.position.filter(|v|*v>0.).unwrap_or_else(||last.unwrap_or_default()+100.)).bind(actor.id())
-        .fetch_one(&mut *tx).await?;
-    let item = bucket(&mut tx, p, v, id).await?;
-    tx.commit().await?;
-    Ok((StatusCode::CREATED, app.envelope("Bucket", item)))
+        .bind(req.position.filter(|v|*v>0.).unwrap_or_else(||last.unwrap_or_default()+100.)).bind(user)
+        .fetch_one(&mut *db).await?;
+    let item = bucket(db, p, v, id).await?;
+
+    Ok(item)
 }
 
 async fn update(
@@ -167,15 +181,28 @@ async fn update(
 ) -> Result<Json<Value>> {
     req.validate()?;
     let mut tx = app.write(&actor, p).await?;
-    manual(&mut tx, p, v).await?;
+
+    let item = update_in(&mut tx, p, v, b, req).await?;
+    tx.commit().await?;
+    Ok(app.envelope("Bucket", item))
+}
+pub(crate) async fn update_in(
+    db: &mut PgConnection,
+    p: ProjectId,
+    v: ViewId,
+    b: BucketId,
+    req: Change,
+) -> Result<Value> {
+    req.validate()?;
+    manual(db, p, v).await?;
     let rows=sqlx::query(r#"UPDATE buckets SET title=$3,position=coalesce($4,position),"limit"=coalesce($5,"limit"),updated=now()
-      WHERE id=$1 AND project_view_id=$2"#).bind(b).bind(v).bind(req.title).bind(req.position).bind(req.limit).execute(&mut *tx).await?;
+      WHERE id=$1 AND project_view_id=$2"#).bind(b).bind(v).bind(req.title).bind(req.position).bind(req.limit).execute(&mut *db).await?;
     if rows.rows_affected() != 1 {
         return Err(Problem::no_bucket());
     }
-    let item = bucket(&mut tx, p, v, b).await?;
-    tx.commit().await?;
-    Ok(app.envelope("Bucket", item))
+    let item = bucket(db, p, v, b).await?;
+
+    Ok(item)
 }
 
 async fn remove(
@@ -184,13 +211,24 @@ async fn remove(
     Path((p, v, b)): Path<(ProjectId, ViewId, BucketId)>,
 ) -> Result<StatusCode> {
     let mut tx = app.write(&actor, p).await?;
-    let view = manual(&mut tx, p, v).await?;
+
+    remove_in(&mut tx, p, v, b).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+pub(crate) async fn remove_in(
+    db: &mut PgConnection,
+    p: ProjectId,
+    v: ViewId,
+    b: BucketId,
+) -> Result<BucketId> {
+    let view = manual(db, p, v).await?;
     let mut lanes = sqlx::query_scalar::<_, BucketId>(
         "SELECT id FROM buckets WHERE project_view_id=$1
          ORDER BY COALESCE(position,0),id FOR UPDATE",
     )
     .bind(v)
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut *db)
     .await?;
     if !lanes.contains(&b) {
         return Err(Problem::no_bucket());
@@ -214,18 +252,17 @@ async fn remove(
         default_bucket_id=CASE WHEN default_bucket_id=$2 THEN 0 ELSE default_bucket_id END,
         done_bucket_id=CASE WHEN done_bucket_id=$2 THEN 0 ELSE done_bucket_id END,updated=clock_timestamp()
         WHERE id=$1 AND (default_bucket_id=$2 OR done_bucket_id=$2)")
-        .bind(v).bind(b).execute(&mut *tx).await?;
+        .bind(v).bind(b).execute(&mut *db).await?;
     sqlx::query("UPDATE task_buckets SET bucket_id=$3 WHERE project_view_id=$1 AND bucket_id=$2")
         .bind(v)
         .bind(b)
         .bind(destination)
-        .execute(&mut *tx)
+        .execute(&mut *db)
         .await?;
     sqlx::query("DELETE FROM buckets WHERE project_view_id=$1 AND id=$2")
         .bind(v)
         .bind(b)
-        .execute(&mut *tx)
+        .execute(&mut *db)
         .await?;
-    tx.commit().await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(destination)
 }

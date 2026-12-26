@@ -4,6 +4,7 @@
 mod background;
 mod catalog;
 mod images;
+mod lanes;
 mod read;
 #[cfg(test)]
 mod tests;
@@ -72,6 +73,9 @@ impl Tools for Application {
     }
     async fn prepare(&self, actor: &Principal, call: &Call) -> ToolResult<Plan> {
         let args = catalog::arguments(call)?;
+        if lanes::writes(&call.function.name) {
+            return lanes::prepare(self, actor, call, &args).await;
+        }
         if checkpoints::writes(&call.function.name) {
             return checkpoints::prepare(self, actor, &call.function.name, &args)
                 .await
@@ -120,6 +124,9 @@ impl Tools for Application {
         op: Uuid,
     ) -> ToolResult<Value> {
         let args = catalog::arguments(call)?;
+        if lanes::writes(&call.function.name) {
+            return lanes::execute(self, actor, call, args, plan, op).await;
+        }
         if checkpoints::writes(&call.function.name) {
             return checkpoints::commit(self, actor, &call.function.name, args, plan, op)
                 .await
@@ -129,7 +136,9 @@ impl Tools for Application {
             return write::execute(self, &Actor(actor.clone()), call, args, plan, op).await;
         }
         active(self, actor).await?;
-        let answer = if call.function.name == "get_project_background" {
+        let answer = if lanes::reads(&call.function.name) {
+            lanes::inspect(self, actor, &call.function.name, &args).await?
+        } else if call.function.name == "get_project_background" {
             background::inspect(self, actor, &args).await?
         } else if call.function.name == "get_task_description_layout" {
             images::inspect(self, actor, &args).await?

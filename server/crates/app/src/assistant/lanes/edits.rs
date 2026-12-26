@@ -1,0 +1,397 @@
+//! The preview and commit paths use the same ACL, project locks and
+//! snapshot. Do not retain transactions while waiting for user approval.
+use super::*;
+use placement::Position;
+
+enum Change {
+    Save(Option<BucketId>, board::Change, Option<usize>),
+    Move(TaskId, BucketId),
+    Policy(TaskId),
+    Links(i64, i64),
+    Remove(BucketId, BucketId),
+    Order,
+}
+struct Checked {
+    tx: Tx,
+    p: ProjectId,
+    v: ViewId,
+    plan: Plan,
+    change: Change,
+}
+struct Layout {
+    rows: Vec<Value>,
+    default: i64,
+    done: i64,
+}
+impl Layout {
+    fn lane(&self, id: i64) -> ToolResult<&Value> {
+        self.rows
+            .iter()
+            .find(|r| r["id"] == id)
+            .ok_or(ToolError::Missing)
+    }
+    fn fallback(&self) -> i64 {
+        if self.default > 0 && self.lane(self.default).is_ok() {
+            return self.default;
+        }
+        self.rows
+            .first()
+            .and_then(|row| row["id"].as_i64())
+            .unwrap_or_default()
+    }
+    fn change(&self, args: &Value, id: Option<BucketId>, after: &mut Value) -> ToolResult<Change> {
+        let row = if let Some(row_id) = id {
+            if !["title", "after_bucket_id", "limit"]
+                .iter()
+                .any(|key| args.get(key).is_some())
+            {
+                return Err(ToolError::Invalid);
+            }
+            self.lane(row_id.0)?
+        } else {
+            if self.rows.len() >= 100 {
+                return Err(ToolError::Conflict);
+            }
+            &Value::Null
+        };
+        let title = args
+            .get("title")
+            .unwrap_or(&row["title"])
+            .as_str()
+            .ok_or(ToolError::Invalid)?
+            .trim();
+        let limit = int(args, "limit", row["limit"].as_i64().unwrap_or_default())?;
+        let anchor = args
+            .get("after_bucket_id")
+            .map(|_| int(args, "after_bucket_id", 0))
+            .transpose()?;
+        let position = if id.is_none() || anchor.is_some() {
+            Some(Position::new(&self.rows, id.map(|b| b.0), anchor)?)
+        } else {
+            None
+        };
+        let edit = board::Change {
+            title: title.into(),
+            limit: Some(limit),
+            position: position.as_ref().and_then(|p| p.value),
+        };
+        edit.validate().map_err(map_error)?;
+        after["title"] = title.into();
+        after["limit"] = limit.into();
+        if let Some(pos) = position.as_ref() {
+            after["order"] = (pos.index + 1).into();
+        }
+        Ok(Change::Save(id, edit, position.map(|p| p.index)))
+    }
+}
+async fn locked(
+    app: &Application,
+    actor: &Actor,
+    call: &Call,
+    args: &Value,
+) -> ToolResult<Checked> {
+    let name = call.function.name.as_str();
+    let p = ProjectId(number(args, "project_id")?);
+    let v = ViewId(number(args, "view_id")?);
+    let task = args
+        .get("task_id")
+        .map(|_| number(args, "task_id").map(TaskId))
+        .transpose()?;
+    let mut tx = if let Some(t) = task {
+        mutations::begin_task(app, actor, t, Some(p))
+            .await
+            .map_err(map_error)?
+            .0
+    } else {
+        app.write(actor, p).await.map_err(map_error)?
+    };
+    if name == "reorder_view_tasks" {
+        let units = args["task_ids"]
+            .as_array()
+            .filter(|a| (1..=100).contains(&a.len()))
+            .ok_or(ToolError::Invalid)?
+            .len();
+        let before = order::proposed(&mut tx, p, v, args)
+            .await
+            .map_err(map_error)?;
+        let version = before["order_version"]
+            .as_str()
+            .ok_or(ToolError::Invalid)?
+            .to_owned();
+        return Ok(Checked {
+            tx,
+            p,
+            v,
+            plan: Plan {
+                project_ids: vec![p.0],
+                units: units as u32,
+                before,
+                after: args.clone(),
+                version,
+            },
+            change: Change::Order,
+        });
+    }
+    let lane = board::manual(&mut tx, p, v).await.map_err(map_error)?;
+    let rows = board::buckets(&mut tx, p, v).await.map_err(map_error)?;
+    let layout = Layout {
+        rows,
+        default: lane.default_id.0,
+        done: lane.done_id.0,
+    };
+    let mut before = json!({"project_id":p,"view_id":v,"default_bucket_id":layout.default,"done_bucket_id":layout.done});
+    let mut after = args.clone();
+    let id = || number(args, "bucket_id").map(BucketId);
+    let mut members = Vec::<i64>::new();
+    if let Some(task) = task {
+        let item = tasks::one(&mut tx, actor, task).await.map_err(map_error)?;
+        before["task"] = read::card(&item);
+        before["policy"] = mutations::inspect_policy(&mut tx, task, v)
+            .await
+            .map_err(map_error)?;
+    }
+    let change = match name {
+        "create_bucket" => layout.change(args, None, &mut after)?,
+        "update_bucket" => {
+            let b = id()?;
+            before["bucket"] = summary(layout.lane(b.0)?);
+            layout.change(args, Some(b), &mut after)?
+        }
+        "delete_bucket" => {
+            let b = id()?;
+            let row = layout.lane(b.0)?;
+            if layout.rows.len() <= 1 {
+                return Err(ToolError::Conflict);
+            }
+            let target = layout.fallback();
+            if b.0 == target && row["count"] != 0 {
+                return Err(ToolError::Conflict);
+            }
+            let next = if b.0 == target {
+                layout
+                    .rows
+                    .iter()
+                    .find_map(|r| r["id"].as_i64().filter(|n| *n != b.0))
+                    .ok_or(ToolError::Conflict)?
+            } else {
+                target
+            };
+            members=sqlx::query_scalar("SELECT t.id FROM tasks t JOIN task_buckets tb ON tb.task_id=t.id AND tb.project_view_id=$2 WHERE t.project_id=$1 AND tb.bucket_id=$3 AND t.deleted_at IS NULL ORDER BY t.id").bind(p).bind(v).bind(b).fetch_all(&mut *tx).await.map_err(|_|ToolError::Unavailable)?;
+            before["bucket"] = summary(row);
+            after["moved_task_count"] = members.len().into();
+            after["destination_bucket_id"] = next.into();
+            after["destination_title"] = layout.lane(next)?["title"].clone();
+            after["clears_default"] = (b.0 == layout.default).into();
+            after["clears_done"] = (b.0 == layout.done).into();
+            after["tasks_preserved"] = true.into();
+            Change::Remove(b, BucketId(next))
+        }
+        "set_view_buckets" => {
+            if Access::load(&mut tx, actor)
+                .await
+                .map_err(map_error)?
+                .permission(p)
+                .map_err(map_error)?
+                != 2
+            {
+                return Err(ToolError::Denied);
+            }
+            if args.get("default_bucket_id").is_none() && args.get("done_bucket_id").is_none() {
+                return Err(ToolError::Invalid);
+            }
+            let default = int(args, "default_bucket_id", layout.default)?;
+            let done = int(args, "done_bucket_id", layout.done)?;
+            for id in [default, done] {
+                if id > 0 {
+                    layout.lane(id)?;
+                }
+            }
+            if default > 0 && default == done {
+                return Err(ToolError::Invalid);
+            }
+            after["default_bucket_id"] = default.into();
+            after["done_bucket_id"] = done.into();
+            Change::Links(default, done)
+        }
+        "move_task_to_bucket" => {
+            let t = task.ok_or(ToolError::Invalid)?;
+            let b = id()?;
+            let row = layout.lane(b.0)?;
+            before["bucket_id"] = before["policy"]["bucket_id"].clone();
+            after["bucket_title"] = row["title"].clone();
+            after["enters_done"] = (layout.done == b.0).into();
+            if before["bucket_id"] != b.0 {
+                mutations::check_capacity(&mut tx, v, b, p, t)
+                    .await
+                    .map_err(map_error)?;
+            }
+            Change::Move(t, b)
+        }
+        "set_task_repeat_bucket" => {
+            let target = int(args, "repeat_return_bucket_id", 0)?;
+            match args["repeat_return_mode"].as_str() {
+                Some("bucket") if target > 0 && target != layout.done => {
+                    after["bucket_title"] = layout.lane(target)?["title"].clone();
+                }
+                Some("default" | "keep") if target == 0 => {}
+                _ => return Err(ToolError::Invalid),
+            };
+            Change::Policy(task.ok_or(ToolError::Invalid)?)
+        }
+        _ => return Err(ToolError::Denied),
+    };
+    let mut hash = Sha256::new();
+    hash.update(json!([name, actor.id(), args, before, after]).to_string());
+    for r in &layout.rows {
+        hash.update(summary(r).to_string())
+    }
+    for id in members {
+        hash.update(id.to_le_bytes())
+    }
+    let version = format!("{:x}", hash.finalize());
+    let plan = Plan {
+        project_ids: vec![p.0],
+        before,
+        after,
+        units: 1,
+        version,
+    };
+    Ok(Checked {
+        tx,
+        p,
+        v,
+        change,
+        plan,
+    })
+}
+fn summary(row: &Value) -> Value {
+    read::pick(
+        row,
+        &["id", "title", "limit", "position", "count", "updated"],
+    )
+}
+pub(in crate::assistant) async fn prepare(
+    app: &Application,
+    principal: &Principal,
+    call: &Call,
+    args: &Value,
+) -> ToolResult<Plan> {
+    let checked = locked(app, &Actor(principal.clone()), call, args).await?;
+    checked
+        .tx
+        .rollback()
+        .await
+        .map_err(|_| ToolError::Unavailable)?;
+    Ok(checked.plan)
+}
+pub(in crate::assistant) async fn execute(
+    app: &Application,
+    principal: &Principal,
+    call: &Call,
+    args: Value,
+    plan: &Plan,
+    op: Uuid,
+) -> ToolResult<Value> {
+    let actor = Actor(principal.clone());
+    let Checked {
+        mut tx,
+        p,
+        v,
+        change,
+        plan: actual,
+    } = locked(app, &actor, call, &args).await?;
+    if op.is_nil() || &actual != plan {
+        return Err(ToolError::Conflict);
+    }
+    let mut receipt = match change {
+        Change::Order => order::commit(&mut tx, p, v, args)
+            .await
+            .map_err(map_error)?,
+        Change::Save(id, req, at) => {
+            let item = if let Some(b) = id {
+                board::update_in(&mut tx, p, v, b, req).await
+            } else {
+                board::create_in(&mut tx, actor.id(), p, v, req).await
+            }
+            .map_err(map_error)?;
+            let lanes = board::buckets(&mut tx, p, v).await.map_err(map_error)?;
+            let index = lanes
+                .iter()
+                .position(|b| b["id"] == item["id"])
+                .ok_or(ToolError::Conflict)?;
+            if at.is_some_and(|want| want != index)
+                || item["title"] != plan.after["title"]
+                || item["limit"] != plan.after["limit"]
+            {
+                return Err(ToolError::Conflict);
+            }
+            json!({"bucket_id":item["id"],"bucket":summary(&item),"order":index+1})
+        }
+        Change::Remove(b, target) => {
+            let got = board::remove_in(&mut tx, p, v, b)
+                .await
+                .map_err(map_error)?;
+            if got != target {
+                return Err(ToolError::Conflict);
+            }
+            let leftovers = sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT FROM task_buckets WHERE project_view_id=$1 AND bucket_id=$2)",
+            )
+            .bind(v)
+            .bind(b)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|_| ToolError::Unavailable)?;
+            if leftovers {
+                return Err(ToolError::Conflict);
+            }
+            plan.after.clone()
+        }
+        Change::Links(default, done) => {
+            let changed=sqlx::query("UPDATE project_views SET default_bucket_id=$3,done_bucket_id=$4,updated=clock_timestamp() WHERE project_id=$1 AND id=$2").bind(p).bind(v).bind(default).bind(done).execute(&mut *tx).await.map_err(|_|ToolError::Unavailable)?;
+            let got = board::manual(&mut tx, p, v).await.map_err(map_error)?;
+            if changed.rows_affected() != 1 || got.default_id.0 != default || got.done_id.0 != done
+            {
+                return Err(ToolError::Conflict);
+            }
+            plan.after.clone()
+        }
+        Change::Move(task, b) => {
+            let req = serde_json::from_value(args).map_err(|_| ToolError::Invalid)?;
+            let moved = mutations::move_in(app, &actor, &mut tx, (p, v, b), req)
+                .await
+                .map_err(map_error)?;
+            let saved = mutations::inspect_policy(&mut tx, task, v)
+                .await
+                .map_err(map_error)?;
+            if saved["bucket_id"] != moved["bucket_id"] {
+                return Err(ToolError::Conflict);
+            }
+            json!({"task_id":task,"bucket_id":moved["bucket_id"],"requested_bucket_id":b,"task":read::card(&tasks::one(&mut tx,&actor,task).await.map_err(map_error)?)})
+        }
+        Change::Policy(task) => {
+            let changed = mutations::apply_policy(&mut tx, p, task, v, args)
+                .await
+                .map_err(map_error)?;
+            let saved = mutations::inspect_policy(&mut tx, task, v)
+                .await
+                .map_err(map_error)?;
+            for key in ["repeat_return_mode", "repeat_return_bucket_id"] {
+                if changed[key] != saved[key] {
+                    return Err(ToolError::Conflict);
+                }
+            }
+            saved
+        }
+    };
+    receipt["operation_id"] = json!(op);
+    receipt["project_id"] = json!(p);
+    receipt["view_id"] = json!(v);
+    receipt["verified"] = true.into();
+    principal
+        .revalidate(&mut tx)
+        .await
+        .map_err(|_| ToolError::Denied)?;
+    tx.commit().await.map_err(|_| ToolError::Unknown)?;
+    Ok(receipt)
+}

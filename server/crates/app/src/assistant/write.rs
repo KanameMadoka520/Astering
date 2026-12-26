@@ -117,7 +117,12 @@ pub(super) async fn execute(
         }
         _ => return Err(ToolError::Denied),
     };
+    if item["project_id"] != p.0 || item["id"].as_i64().is_none_or(|id| id <= 0) {
+        return Err(ToolError::Conflict);
+    }
     let mut answer = read::card(&item);
+    answer["verified"] = true.into();
+    answer["operation_id"] = json!(op);
     for k in current.after.as_object().ok_or(ToolError::Invalid)?.keys() {
         if item.get(k).is_some() {
             answer[k] = item[k].clone()

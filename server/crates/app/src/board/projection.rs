@@ -30,13 +30,53 @@ pub(super) async fn cards(
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
     let page = Page::parse(q.as_deref(), app.0.page_max)?;
-    let (mut tx, scope) = app.snapshot(&actor).await?;
+
+    let (_, lanes) = select(&app, &actor, p, v, page, Slice::All).await?;
+    let total = lanes.len();
+    Ok(app.envelope(
+        "BucketsWithTasksBodyBody",
+        json!({"items":lanes,"total":total}),
+    ))
+}
+enum Slice {
+    All,
+    Metadata,
+    One(i64),
+}
+pub(crate) async fn inspect(
+    app: &Application,
+    actor: &dyn Subject,
+    p: ProjectId,
+    v: ViewId,
+    page: Page,
+    lane: Option<i64>,
+) -> Result<(Value, Vec<Value>)> {
+    select(
+        app,
+        actor,
+        p,
+        v,
+        page,
+        lane.map_or(Slice::Metadata, Slice::One),
+    )
+    .await
+}
+async fn select(
+    app: &Application,
+    actor: &dyn Subject,
+    p: ProjectId,
+    v: ViewId,
+    page: Page,
+    subset: Slice,
+) -> Result<(Value, Vec<Value>)> {
+    let (mut tx, scope) = app.snapshot(actor).await?;
     scope.permission(p)?;
-    let (mode,preset,config)=sqlx::query_as::<_,(i32,Option<Value>,Option<Value>)>(
-        "SELECT coalesce(bucket_configuration_mode,0),filter,bucket_configuration FROM project_views
+    let (mode,preset,config,title,default,done)=sqlx::query_as::<_,(i32,Option<Value>,Option<Value>,String,i64,i64)>(
+        "SELECT coalesce(bucket_configuration_mode,0),filter,bucket_configuration,title,COALESCE(default_bucket_id,0),COALESCE(done_bucket_id,0) FROM project_views
          WHERE id=$1 AND project_id=$2 AND view_kind=3")
         .bind(v).bind(p).fetch_optional(&mut *tx).await?.ok_or_else(Problem::no_view)?;
-    let zone = tasks::timezone(&mut tx, &app, &actor, page.get("filter_timezone")).await?;
+    let view = json!({"id":v,"title":title,"default_bucket_id":default,"done_bucket_id":done,"bucket_configuration_mode":if mode==1{"manual"}else{"filter"}});
+    let zone = tasks::timezone(&mut tx, app, actor, page.get("filter_timezone")).await?;
     zone.parse::<chrono_tz::Tz>()
         .map_err(|_| Problem::invalid())?;
     // Rank narrow IDs once across the view. Load full cards for the visible
@@ -48,10 +88,11 @@ pub(super) async fn cards(
     query.push_bind(v);
     let mut lanes = match mode {
         1 => {
+            let lanes = buckets(&mut tx, p, v).await?;
             query
                 .push(" JOIN task_buckets b ON b.task_id=t.id AND b.project_view_id=")
                 .push_bind(v);
-            buckets(&mut tx, p, v).await?
+            lanes
         }
         2 => {
             let configs = config
@@ -63,7 +104,7 @@ pub(super) async fn cards(
                 return Err(Problem::invalid());
             }
             if configs.is_empty() {
-                return Ok(app.envelope("BucketsWithTasksBodyBody", json!({"items":[],"total":0})));
+                return Ok((view, vec![]));
             }
             let creator=sqlx::query("SELECT id AS author_id,username,name,created AS author_created,updated AS author_updated
                 FROM users WHERE id=$1 UNION ALL SELECT -id,'link-share-'||id,name,created,updated FROM link_shares
@@ -104,13 +145,20 @@ pub(super) async fn cards(
         Some(v.0),
         &zone,
     )?;
+    if let Slice::One(id) = subset {
+        query.push(" AND b.bucket_id=").push_bind(id);
+    }
     let rows = query
         .push(") ranked WHERE (seq>")
         .push_bind(page.offset)
         .push(" AND seq-")
         .push_bind(page.offset)
         .push("<=")
-        .push_bind(page.size)
+        .push_bind(if matches!(subset, Slice::Metadata) {
+            0
+        } else {
+            page.size
+        })
         .push(") OR seq=1 ORDER BY bucket_id,seq")
         .build_query_as::<(i64, i64, i64)>()
         .fetch_all(&mut *tx)
@@ -131,7 +179,7 @@ pub(super) async fn cards(
         let lane = &mut lanes[*index];
         let is_head = lane["count"] == 0;
         lane["count"] = count.into();
-        if !is_head || page.offset == 0 {
+        if (!is_head || page.offset == 0) && !matches!(subset, Slice::Metadata) {
             keys.push((*index, lid, id));
         }
     }
@@ -140,7 +188,7 @@ pub(super) async fn cards(
         ids.sort_unstable();
         ids.dedup();
     }
-    let mut items = tasks::hydrate(&mut tx, &scope, &actor, &ids, Some(v), &page).await?;
+    let mut items = tasks::hydrate(&mut tx, &scope, actor, &ids, Some(v), &page).await?;
     tx.commit().await?;
     for (index, lid, id) in keys {
         if let Some(mut item) = if mode == 2 {
@@ -152,9 +200,5 @@ pub(super) async fn cards(
             tasks::append(&mut lanes[index], "tasks", item);
         }
     }
-    let total = lanes.len();
-    Ok(app.envelope(
-        "BucketsWithTasksBodyBody",
-        json!({"items":lanes,"total":total}),
-    ))
+    Ok((view, lanes))
 }

@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest'
-import { evidence } from './evidence'
+import { evidence, imageProposal, affectedResources, deletionPlan } from './evidence'
 const record = {
 	tool: 'insert_chat_image',
 	arguments: '{"id":7}',
@@ -44,4 +44,48 @@ it('extracts clarifications only from successful answers', () => {
 	expect(
 		evidence({ actions: [ask, { ...ask, success: false }, { ...ask, result: 'partial' }] }).questions,
 	).toEqual([{ question: '几点？', answer: '三点' }])
+})
+
+it('accepts a bounded local JPEG preview and never embeds external addresses', () => {
+	const draft = {
+		tool: 'set_project_background',
+		before: JSON.stringify({ project_id: 7, project_title: '海风' }),
+		project_ids: [7],
+	}
+	const proposal = (preview_jpeg: string) => ({
+		...draft,
+		after: JSON.stringify({ preview_jpeg, source_id: 'a'.repeat(64), content_id: 'b'.repeat(64) }),
+	})
+	expect(imageProposal(proposal('/9j/AAAA'))?.preview).toBe('data:image/jpeg;base64,/9j/AAAA')
+	for (const src of ['https://example.test/1.jpg', 'data:text/html,Hello', '/9j/' + 'a'.repeat(65536)]) {
+		expect(imageProposal(proposal(src))?.preview).toBe('')
+	}
+	expect(imageProposal({ ...proposal('/9j/AAAA'), external: {} })).toBeUndefined()
+	expect(imageProposal({ ...proposal('/9j/AAAA'), project_ids: [8] })).toBeUndefined()
+})
+
+it('previews the confirmed destination and refreshes only the affected board', () => {
+	const operation = {
+		...receipt,
+		tool: 'delete_bucket',
+		project_ids: [3],
+		before: JSON.stringify({ project_id: 3, view_id: 2, bucket: { id: 4, title: '日程' } }),
+		after: JSON.stringify({
+			project_id: 3,
+			view_id: 2,
+			bucket_id: 4,
+			destination_bucket_id: 7,
+			destination_title: '收纳',
+			moved_task_count: 32,
+			tasks_preserved: true,
+			clears_done: true,
+		}),
+	}
+	expect(deletionPlan(operation)).toEqual({ title: '日程', to: '收纳', count: 32, clear: true })
+	expect(deletionPlan({ ...operation, project_ids: [4] })).toBeUndefined()
+	const affected = affectedResources({ operations: [operation] })!
+	expect(affected({ queryKey: ['board', 3] })).toBe(true)
+	expect(affected({ queryKey: ['board', 8] })).toBe(false)
+	expect(affected({ queryKey: ['projects'] })).toBe(true)
+	expect(affectedResources({ operations: [{ ...operation, external: {} }] })).toBeUndefined()
 })

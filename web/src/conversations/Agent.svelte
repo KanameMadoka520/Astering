@@ -2,6 +2,8 @@
 	import Control from '../speech/Control.svelte'
 	import McpPicker from './McpPicker.svelte'
 	import Clarify from './Clarify.svelte'
+	import { deletionPlan } from './evidence'
+	import ImageReview from './ImageReview.svelte'
 	import VersionReview from './VersionReview.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import {
@@ -76,6 +78,7 @@
 			(chat.compactions?.at(-1)?.through ?? 0) < (chat.turns?.length ?? 0),
 	)
 	let operation = $derived(last?.status === 'awaiting_approval' ? last.result?.pending : undefined)
+	let deletion = $derived(operation && deletionPlan(operation))
 	let paused = $derived(last?.status === 'paused')
 	let retry = $derived(
 		last?.status === 'failed' && last.retryable && last.result?.error_code?.startsWith('PROVIDER_'),
@@ -218,7 +221,11 @@
 	function pretty(value?: string) {
 		if (!value) return '—'
 		try {
-			return JSON.stringify(JSON.parse(value), null, 2)
+			return JSON.stringify(
+				JSON.parse(value),
+				(key, field) => (key === 'preview_jpeg' && typeof field === 'string' ? '[JPEG]' : field),
+				2,
+			)
 		} catch {
 			return value
 		}
@@ -625,6 +632,18 @@
 		{#if !operation.external && (operation.tool === 'save_project_version' || operation.tool === 'restore_project_version')}
 			<VersionReview {operation} {zh} dirty={edited !== operation.arguments} />
 		{/if}
+		{#if deletion && edited === operation.arguments}
+			<p class="ar-warning">
+				{zh ? '将移除栏目' : 'Remove column'} <strong>{deletion.title}</strong> · {deletion.count}
+				{zh ? '项任务将保留并移至' : 'tasks will be kept and moved to'} <strong>{deletion.to}</strong>{zh
+					? '。'
+					: '.'}
+				{#if deletion.clear}{zh
+						? '同时清除该栏目的默认或完成标记。'
+						: 'This also clears its default or Done status.'}{/if}
+			</p>
+		{/if}
+		<ImageReview {operation} {zh} dirty={edited !== operation.arguments} />
 		<strong>{zh ? '修改前' : 'Before'}</strong>
 		<pre>{pretty(operation.before)}</pre>
 		<strong>{zh ? '修改后' : 'After'}</strong>

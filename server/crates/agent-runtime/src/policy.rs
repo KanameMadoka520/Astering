@@ -235,7 +235,8 @@ impl Options {
                     || d.module == Module::Notes
                     || matches!(
                         d.name.as_str(),
-                        "restore_project_version"
+                        "delete_bucket"
+                            | "restore_project_version"
                             | "set_project_background"
                             | "save_chat_image_to_drive"
                             | "clear_project_background"

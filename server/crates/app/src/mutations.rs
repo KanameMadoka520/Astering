@@ -21,7 +21,10 @@ pub(crate) use replace::{replace, update_batch};
 mod repeat;
 pub(crate) mod schedule;
 pub use ordering::position;
-pub(crate) use repeat::{patch as patch_policy, read as read_policy, update as update_policy};
+pub(crate) use repeat::{
+    apply_policy, inspect_policy, patch as patch_policy, read as read_policy,
+    update as update_policy,
+};
 
 #[derive(Clone, Deserialize)]
 pub struct Op {
@@ -44,7 +47,7 @@ async fn occupancy(
         WHERE b.project_view_id=$1 AND b.id=$2 FOR UPDATE OF b"#)
         .bind(v).bind(b).bind(p).bind(id).fetch_optional(conn).await?.ok_or_else(Problem::no_bucket)
 }
-async fn check_capacity(
+pub(crate) async fn check_capacity(
     conn: &mut PgConnection,
     v: ViewId,
     b: BucketId,
@@ -276,7 +279,21 @@ pub async fn move_card(
 ) -> Result<Json<Value>> {
     let id = req.task_id;
     let (mut tx, _) = begin_task(&app, &actor, id, Some(p)).await?;
-    let lane = board::manual(&mut tx, p, v).await?;
+
+    let result = move_in(&app, &actor, &mut tx, (p, v, b), req).await?;
+    tx.commit().await?;
+    Ok(app.envelope("TaskBucket", result))
+}
+/// Caller holds project/ancestor and task locks via begin_task.
+pub(crate) async fn move_in(
+    app: &Application,
+    actor: &dyn Subject,
+    db: &mut PgConnection,
+    (p, v, b): (ProjectId, ViewId, BucketId),
+    req: Move,
+) -> Result<Value> {
+    let id = req.task_id;
+    let lane = board::manual(db, p, v).await?;
     let (from, done, done_at) =
         sqlx::query_as::<_, (Option<BucketId>, bool, Option<chrono::NaiveDateTime>)>(
             "SELECT b.bucket_id,coalesce(t.done,false),t.done_at FROM tasks t
@@ -284,7 +301,7 @@ pub async fn move_card(
         )
         .bind(id)
         .bind(v)
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut *db)
         .await?;
     let mut result = json!({"bucket_id":b,"project_view_id":v,"task_id":id,"repeat_return_mode":"","repeat_return_bucket_id":0,"task":null,"bucket":null});
     if req.from_bucket_id.is_some() && req.from_bucket_id != from {
@@ -299,27 +316,26 @@ pub async fn move_card(
     let mut returned = None;
     if from != Some(b) {
         if lane.done_id.0 > 0 && b == lane.done_id && !done {
-            returned = mark(&app, &actor, &mut tx, id, p, true, Some(v)).await?;
+            returned = mark(app, actor, db, id, p, true, Some(v)).await?;
         } else if from == Some(lane.done_id) && done {
-            mark(&app, &actor, &mut tx, id, p, false, Some(v)).await?;
+            mark(app, actor, db, id, p, false, Some(v)).await?;
         }
         if returned.is_none() {
-            set_lane(&mut tx, v, b, p, id).await?;
+            set_lane(db, v, b, p, id).await?;
         }
     }
     if let Some(before) = req.before_task_id.filter(|_| returned.is_none()) {
-        result["position"] = ordering::insert_before(&mut tx, p, v, b, id, before)
+        result["position"] = ordering::insert_before(db, p, v, b, id, before)
             .await?
             .into();
     }
     if from != Some(b) || req.before_task_id.is_some() {
-        result["task"] = tasks::one(&mut tx, &actor, id).await?;
+        result["task"] = tasks::one(db, actor, id).await?;
         let actual = returned.unwrap_or(b);
         result["bucket_id"] = json!(actual);
-        result["bucket"] = board::bucket(&mut tx, p, v, actual).await?;
+        result["bucket"] = board::bucket(db, p, v, actual).await?;
     }
-    tx.commit().await?;
-    Ok(app.envelope("TaskBucket", result))
+    Ok(result)
 }
 
 pub async fn patch(

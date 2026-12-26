@@ -138,6 +138,15 @@ impl Snapshot {
         let start = total.min((n - 1) * 25);
         let end = total.min(start + 25);
         let ids = &self.visible[start..end];
+        let items = self.items(db, ids).await?;
+        Ok(
+            json!({"project_id":self.p,"view_id":self.v,"bucket_id":self.bucket,"view_kind":self.kind,
+            "order_version":self.version,"items":items,"total":total,"page":n,"per_page":25,
+            "total_pages":total.div_ceil(25),"previous_task_id":start.checked_sub(1).map(|i|self.visible[i]).unwrap_or_default(),
+            "next_task_id":self.visible.get(end).copied().unwrap_or_default(),"manual_order":true}),
+        )
+    }
+    async fn items(&self, db: &mut PgConnection, ids: &[i64]) -> Result<Vec<Value>> {
         let details=sqlx::query("SELECT id,title,start_date,end_date,due_date FROM tasks
              WHERE project_id=$1 AND id=ANY($2) AND deleted_at IS NULL ORDER BY array_position($2,id)")
             .bind(self.p).bind(ids).fetch_all(&mut *db).await?;
@@ -158,12 +167,7 @@ impl Snapshot {
                 "position":r.position(),"done":r.done.unwrap_or_default(),"start_date":stamp(row.try_get("start_date")?),
                 "end_date":stamp(row.try_get("end_date")?),"due_date":stamp(row.try_get("due_date")?)}));
         }
-        Ok(
-            json!({"project_id":self.p,"view_id":self.v,"bucket_id":self.bucket,"view_kind":self.kind,
-            "order_version":self.version,"items":items,"total":total,"page":n,"per_page":25,
-            "total_pages":total.div_ceil(25),"previous_task_id":start.checked_sub(1).map(|i|self.visible[i]).unwrap_or_default(),
-            "next_task_id":self.visible.get(end).copied().unwrap_or_default(),"manual_order":true}),
-        )
+        Ok(items)
     }
 }
 
@@ -219,7 +223,53 @@ async fn update(
         return Err(Problem::invalid());
     }
     let mut tx = app.write(&actor, p).await?;
-    let snapshot = Snapshot::load(&mut tx, p, v, req.bucket_id).await?;
+
+    let result = apply(&mut tx, p, v, req).await?;
+    tx.commit().await?;
+    Ok(app.envelope("TaskOrderResult", result))
+}
+pub(crate) async fn inspect(
+    db: &mut PgConnection,
+    p: ProjectId,
+    v: ViewId,
+    bucket: i64,
+    page: usize,
+) -> Result<Value> {
+    if !(1..=10_000_000).contains(&page) || bucket < 0 {
+        return Err(Problem::invalid());
+    }
+    Snapshot::load(db, p, v, bucket).await?.page(db, page).await
+}
+pub(crate) async fn proposed(
+    db: &mut PgConnection,
+    p: ProjectId,
+    v: ViewId,
+    args: &Value,
+) -> Result<Value> {
+    let req: Change = serde_json::from_value(args.clone()).map_err(|_| Problem::invalid())?;
+    let snapshot = Snapshot::load(db, p, v, req.bucket_id).await?;
+    let plan = placement::plan(&snapshot, &req)?;
+    let items = snapshot.items(db, &req.task_ids).await?;
+    Ok(
+        json!({"project_id":p,"view_id":v,"bucket_id":req.bucket_id,"items":items,"order_version":snapshot.version,"position_recalculated":plan.repair,"positions_to_change":plan.changes.len()}),
+    )
+}
+pub(crate) async fn commit(
+    db: &mut PgConnection,
+    p: ProjectId,
+    v: ViewId,
+    args: Value,
+) -> Result<Value> {
+    apply(
+        db,
+        p,
+        v,
+        serde_json::from_value(args).map_err(|_| Problem::invalid())?,
+    )
+    .await
+}
+async fn apply(db: &mut PgConnection, p: ProjectId, v: ViewId, req: Change) -> Result<Value> {
+    let snapshot = Snapshot::load(db, p, v, req.bucket_id).await?;
     let plan = placement::plan(&snapshot, &req)?;
     let (ids, positions): (Vec<i64>, Vec<f64>) = plan.changes.iter().copied().unzip();
     if !ids.is_empty() {
@@ -233,22 +283,23 @@ async fn update(
         .bind(v)
         .bind(&ids)
         .bind(&positions)
-        .execute(&mut *tx)
+        .execute(&mut *db)
         .await?;
         if applied.rows_affected() != ids.len() as u64 {
             return Err(Problem::conflict());
         }
     }
-    let fresh = Snapshot::load(&mut tx, p, v, req.bucket_id).await?;
+    let fresh = Snapshot::load(db, p, v, req.bucket_id).await?;
     if plan.expected != fresh.visible {
         return Err(Problem::conflict());
     }
-    tx.commit().await?;
     let changed: Vec<_> = plan
         .changes
         .into_iter()
         .map(|(id, pos)| json!({"task_id":id,"project_view_id":v,"position":pos}))
         .collect();
-    Ok(app.envelope("TaskOrderResult",json!({"project_id":p,"view_id":v,"bucket_id":fresh.bucket,"view_kind":fresh.kind,"task_ids":req.task_ids,
-      "order_version":fresh.version,"changed_positions":changed,"manual_order_saved":true,"verified":true,"position_recalculated":plan.repair})))
+    Ok(
+        json!({"project_id":p,"view_id":v,"bucket_id":fresh.bucket,"view_kind":fresh.kind,"task_ids":req.task_ids,
+      "order_version":fresh.version,"changed_positions":changed,"manual_order_saved":true,"verified":true,"position_recalculated":plan.repair}),
+    )
 }

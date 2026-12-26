@@ -29,6 +29,12 @@ async fn current(db: &mut PgConnection, id: TaskId, v: ViewId) -> Result<(Bucket
         },
     ))
 }
+pub(crate) async fn inspect_policy(db: &mut PgConnection, id: TaskId, v: ViewId) -> Result<Value> {
+    let (b, policy) = current(db, id, v).await?;
+    let mut row = policy.payload(id, v);
+    row["bucket_id"] = json!(b);
+    Ok(row)
+}
 pub(crate) async fn read<S: Subject>(
     State(app): State<Application>,
     actor: S,
@@ -70,8 +76,30 @@ async fn change(
     input: Change,
 ) -> Result<Json<Value>> {
     let (mut tx, p) = begin_task(&app, &actor, id, None).await?;
-    let lane = board::manual(&mut tx, p, v).await?;
-    let (b, original) = current(&mut tx, id, v).await?;
+
+    let item = apply(&mut tx, p, id, v, input).await?;
+    tx.commit().await?;
+    Ok(app.envelope("TaskRepeatBucketPolicy", item))
+}
+pub(crate) async fn apply_policy(
+    db: &mut PgConnection,
+    p: ProjectId,
+    id: TaskId,
+    v: ViewId,
+    fields: Value,
+) -> Result<Value> {
+    let policy = serde_json::from_value(fields).map_err(|_| Problem::invalid())?;
+    apply(db, p, id, v, Change::Set(policy)).await
+}
+async fn apply(
+    db: &mut PgConnection,
+    p: ProjectId,
+    id: TaskId,
+    v: ViewId,
+    input: Change,
+) -> Result<Value> {
+    let lane = board::manual(db, p, v).await?;
+    let (b, original) = current(db, id, v).await?;
     let policy = match input {
         Change::Set(full) => full,
         Change::Patch(ops) => {
@@ -81,23 +109,21 @@ async fn change(
     };
     let target = BucketId(policy.repeat_return_bucket_id);
     match policy.repeat_return_mode.as_str() {
-        "bucket"
-            if target.0 > 0 && target != lane.done_id && exists(&mut tx, v, target).await? => {}
+        "bucket" if target.0 > 0 && target != lane.done_id && exists(db, v, target).await? => {}
         "keep" | "default" if target.0 == 0 => {}
         _ => return Err(Problem::invalid()),
     }
     if b.0 == 0 {
-        let default = first(&mut tx, v, BucketId(0), lane.default_id).await?;
-        set_lane(&mut tx, v, default, p, id).await?;
+        let default = first(db, v, BucketId(0), lane.default_id).await?;
+        set_lane(db, v, default, p, id).await?;
     }
     sqlx::query("UPDATE task_buckets SET repeat_return_mode=$3, repeat_return_bucket_id=$4 WHERE task_id=$1 AND project_view_id=$2")
-        .bind(id).bind(v).bind(&policy.repeat_return_mode).bind(target).execute(&mut *tx).await?;
+        .bind(id).bind(v).bind(&policy.repeat_return_mode).bind(target).execute(&mut *db).await?;
     sqlx::query("UPDATE tasks SET updated=clock_timestamp() WHERE id=$1")
         .bind(id)
-        .execute(&mut *tx)
+        .execute(&mut *db)
         .await?;
-    tx.commit().await?;
-    Ok(app.envelope("TaskRepeatBucketPolicy", policy.payload(id, v)))
+    Ok(policy.payload(id, v))
 }
 async fn exists(db: &mut PgConnection, v: ViewId, b: BucketId) -> Result<bool> {
     Ok(sqlx::query_scalar(

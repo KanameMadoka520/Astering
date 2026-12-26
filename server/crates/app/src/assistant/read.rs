@@ -27,6 +27,7 @@ pub(super) fn card(item: &Value) -> Value {
             "start_date",
             "end_date",
             "due_date",
+            "all_day",
             "all_day_start",
             "all_day_end",
             "repeat_mode",
@@ -62,7 +63,9 @@ fn page(mut data: Value, keys: &[&str]) -> Value {
 }
 fn parameters(args: &Value, skip_project: bool) -> Option<String> {
     let mut query = url::form_urlencoded::Serializer::new(String::new());
-    query.append_pair("per_page", "25");
+    if args.get("per_page").is_none() {
+        query.append_pair("per_page", "25");
+    }
     for (key, value) in args.as_object()? {
         if matches!(key.as_str(), "view_id" | "id" | "task_id")
             || skip_project && key == "project_id"
@@ -90,7 +93,7 @@ pub(super) async fn execute(
     let state = State(app.clone());
     let id = || number(args, "id");
     let project = || number(args, "project_id").map(ProjectId);
-    let view = || number(args, "view_id").map(ViewId);
+
     let default_page = || Page::parse(q.as_deref(), app.0.page_max).map_err(map_error);
     match name {
         "list_projects" => {
@@ -110,12 +113,8 @@ pub(super) async fn execute(
                 ],
             ))
         }
-        "get_project" | "list_project_views" => {
-            let p = if name == "get_project" {
-                ProjectId(id()?)
-            } else {
-                project()?
-            };
+        "get_project" => {
+            let p = ProjectId(id()?);
             let data = projects::projects(app, &actor, Some(p), default_page()?)
                 .await
                 .map_err(map_error)?
@@ -131,9 +130,7 @@ pub(super) async fn execute(
                     "updated",
                 ],
             );
-            if name == "get_project" {
-                answer["description"] = data["description"].clone();
-            }
+            answer["description"] = data["description"].clone();
             answer["views"] = data["views"]
                 .as_array()
                 .into_iter()
@@ -225,36 +222,6 @@ pub(super) async fn execute(
                 .map_err(map_error)?
                 .0,
             &["id", "title", "hex_color"],
-        )),
-        "list_buckets" => Ok(page(
-            board::list(state, actor, Path((project()?, view()?)), RawQuery(q))
-                .await
-                .map_err(map_error)?
-                .0,
-            &[
-                "id",
-                "title",
-                "position",
-                "count",
-                "limit",
-                "project_view_id",
-            ],
-        )),
-        "get_task_repeat_bucket" => Ok(pick(
-            &mutations::read_policy(
-                state,
-                actor,
-                Path((TaskId(number(args, "task_id")?), view()?)),
-            )
-            .await
-            .map_err(map_error)?
-            .0,
-            &[
-                "task_id",
-                "project_view_id",
-                "repeat_return_mode",
-                "repeat_return_bucket_id",
-            ],
         )),
         "list_notes" => Ok(page(
             notes::list_notes(state, actor, RawQuery(q))

@@ -346,3 +346,9 @@ cargo test --locked -p astering --lib assistant::tests::domain::real_image_actio
 ```
 
 `server/target/conversations-background2.log` 的来源单测与真实事务串联测试均通过。应用测试创建单独的 PostgreSQL schema，复制表结构并单独创建序列，使用真实登录、路由、服务端权限和持久化，只有提供商与图片下载由本地 Rust 对象模拟。覆盖草稿排除、读写隔离、错误的项目范围、强制审核、共享项目的背景隐私、图片插入与编辑移除、过期布局拒绝、联网关闭、只下载一次、已有网盘文件复用，以及删除对话后任务附件仍然存在。上批浏览器补验见 `server/target/conversations-browser-chromium-interactive.log`，1440 与 320 均通过。新增项目背景的界面联测及线上模型调试仍待完成。
+
+### 看板、项目视图与日历工具
+
+`assistant/lanes` 将工具读取接到网页的权限、视图筛选和排序版本上。只看栏目时只算数量，指定栏目后按页加载其任务。创建、更新、移动、重复任务返回栏、默认与完成栏、手排顺序和删除均复用人工操作的事务函数。删除栏目会预览目标和受影响任务数量，指纹还绑定当前成员范围内的任务集合。审核后服务端重新鉴权、检查指纹和容量，文案不能充当审核或成功凭证。日历按指定时区和半开日期区间过滤。前端仅从服务端核验过且成功的内建操作失效相关缓存，忽略第三方工具和失败记录。
+
+在上述合成库、私有文件夹和模拟提供商上，从 `server` 运行 `cargo test --locked -p astering --lib assistant:: -- --include-ignored --skip lab_domain_actions --skip lab_snapshot_actions --test-threads=1`。`server/target/conversations-lanes1.log` 记录 6 项通过，覆盖真实登录、发现与聊天调用、访客与只读权限、编辑者和管理员范围、栏目上限、单栏翻页、截止日期、审核中变更、手排顺序冲突与删除后两个任务保留。在 `web` 运行 `pnpm exec vitest run src/conversations --maxWorkers=1`，16 项通过。负 ID 保存筛选器、真实模型与多浏览器审核重放仍待联调。
