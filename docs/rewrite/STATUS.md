@@ -30,3 +30,10 @@
 - Svelte 项目创建、快捷编辑、移动、完成和恢复。项目目录按归档状态分组。实测 320 宽时编号与状态文字重合，已分别占据两个网格位置并检查边界框。构建 Web 后在 web 目录用三个 ENGINE 各执行 `../tools/rewrite/lab run node tests/projects.mjs`。三引擎各 1440、390、320 宽共九组通过，含新建、冲突、空看板、改名、刷新、重开、移动、归档与恢复。时间线与里程碑见 [HISTORY](HISTORY.md)。三维画质及释放见 [TERRAIN](TERRAIN.md)。
 - 协作与账户管理 623151027 的 26 个入口和权限证据在 [协作模块](../../server/crates/app/src/collaboration/README.md)。旧进程缓存会话约 30 秒，在线迁移禁止两套进程并行接收真实请求。切换与回滚均需关闭旧监听、清空活跃连接、在新进程验证被撤销的身份失效。
 - 阿罗娜目录与长记录 e897edec9 三引擎检查见 [CONVERSATIONS](CONVERSATIONS.md)。尚未完成真实智能体循环、工具授权和完整 Web 体验。项目历史页记录完成与归档，不等同于版本快照和恢复。现阶段仍无发布条件。
+
+## 2026-12-27　项目视图、关联、网盘与公告
+
+- 可复跑的列表、表格、甘特图联调见 [VIEWS](VIEWS.md)，提交 5dc99d9d2、de1d4e490。任务关联 705732d19、98bb53273 已测搜索、跨项目跳转、只读隔离和删除关系，三个引擎各 1440、390、320 宽。隔离库依次运行 tools/rewrite 的 schedule_http.py、relations_http.py、labels_http.py。前端构建后在 web 运行 `../tools/rewrite/lab run node tests/relations.mjs` 和 `../tools/rewrite/lab run node tests/notice.mjs`。均须指定本机实验环境，命令会增加合成测试数据。
+- 共享网盘、附件、头像、背景与引用约束见 [网盘复跑](../../server/crates/app/src/drive/README.md)，提交 831267ac9，同时覆盖公告与标签的读写和并发。公告编辑 a2c03ae6e 测双人同版编辑后对照、放弃未保存内容、只读查看、清除重开，构建后曾出现按下粗体紧接输入丢字，已增加同步聚焦和输入断言，需保留回归。
+- 会话与执行实现 99331fe74、dc7477557 测本机合成服务商和隔离 PostgreSQL。实际业务工具尚未挂载。个人偏好 7499f5527。完整服务端库测试 `cd server && cargo test --locked --workspace --lib` 日志 test17.log 中 26 通过、5 项需显式使用专库的测试被忽略，不将它们计为通过。
+- 下一步为任务详情编辑和互动、.81 与新版互读及文件回滚演练。隔离库和原站不能共用挂载。测试中的未验证项见 CSV。发布门槛未达到。
