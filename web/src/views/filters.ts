@@ -136,11 +136,24 @@ export function initial(
 	view: ProjectView,
 	table: Pair & { more?: Pair[] },
 ): Params {
+	const saved: Pair[] =
+		(view.project_id ?? 0) < -1 && kind !== 'gantt'
+			? (view.filter?.sort_by ?? []).flatMap((key, i) =>
+					Object.hasOwn(fields, key)
+						? [
+								{
+									field: key as Field,
+									order: view.filter?.order_by?.[i] === 'desc' ? ('desc' as const) : ('asc' as const),
+								},
+							]
+						: [],
+				)
+			: []
 	const field = kind === 'table' ? table.field : kind === 'list' ? 'position' : 'start_date'
 	return {
-		field,
-		order: kind === 'table' ? table.order : 'asc',
-		more: kind === 'table' ? table.more : undefined,
+		field: saved[0]?.field ?? field,
+		order: saved[0]?.order ?? (kind === 'table' ? table.order : 'asc'),
+		more: saved.length ? saved.slice(1) : kind === 'table' ? table.more : undefined,
 		status: forcedStatus(view) ?? 'all',
 		page: 1,
 		q: '',
@@ -197,7 +210,7 @@ export function viewPath(project: number, view: number, kind: Kind, params: Para
 		if (params.status !== 'all') query.set('status', params.status)
 		query.set('sort_by', params.field)
 		query.set('order_by', params.order)
-		if (kind === 'table')
+		if (kind === 'table' || project < -1)
 			for (const extra of params.more ?? []) {
 				query.append('sort_by', extra.field)
 				query.append('order_by', extra.order)
@@ -253,8 +266,8 @@ export function taskParams(
 	}
 	return {
 		...base,
-		sort_by: kind === 'table' ? ordered(params).map((p) => p.field) : [field],
-		order_by: kind === 'table' ? ordered(params).map((p) => p.order) : [order],
+		sort_by: kind === 'table' || params.more?.length ? ordered(params).map((p) => p.field) : [field],
+		order_by: kind === 'table' || params.more?.length ? ordered(params).map((p) => p.order) : [order],
 		expand: ['comment_count', 'is_unread'],
 		filter: status === 'all' ? undefined : 'done = ' + String(status === 'done'),
 	}

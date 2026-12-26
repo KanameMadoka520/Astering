@@ -92,7 +92,7 @@ export function boardSource(session: Session, project: Project, view: ProjectVie
 		signal: AbortSignal,
 		pages = new Map<number, Bucket[]>(),
 	) => {
-		if (view.bucket_configuration_mode === 'filter') {
+		if (view.bucket_configuration_mode === 'filter' || path.project < -1) {
 			let lanes = pages.get(page)
 			if (!lanes) {
 				const { data } = await api.projectViewBucketsTasksList({
@@ -147,6 +147,10 @@ export function boardSource(session: Session, project: Project, view: ProjectVie
 			cache.setQueryData<Task>(key, (old) => (old ? { ...old, ...task } : undefined))
 			void invalidate(key)
 		}
+		void cache.invalidateQueries({
+			predicate: ({ queryKey: [kind, id] }) =>
+				(kind === 'board' || kind === 'views') && typeof id === 'number' && id < -1 && id !== path.project,
+		})
 		void invalidate(['upcoming'])
 		void invalidate(['calendar-tasks'])
 		void invalidate(['history'])
@@ -155,6 +159,14 @@ export function boardSource(session: Session, project: Project, view: ProjectVie
 	}
 	const actions = {
 		session,
+		...(path.project < -1
+			? {
+					canEditTask: (task: Task) => {
+						const origin = cache.getQueryData<Project[]>(['projects'])?.find((p) => p.id === task.project_id)
+						return Boolean(origin && !origin.is_archived && (origin.max_permission ?? 0) > 0)
+					},
+				}
+			: {}),
 		async oncheckin(task: Task) {
 			const routine = task.routine
 			if (!task.id || !routine?.date || !routine.enabled || routine.paused) throw new Failure(409)

@@ -399,7 +399,7 @@
 					{view}
 					{lang}
 					onselect={changeView}
-					manage={session.guest
+					manage={session.guest || pid < 0
 						? undefined
 						: () => nav.go('/projects/' + pid + '/settings/views?view=' + vid)}
 				/>

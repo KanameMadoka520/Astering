@@ -18,6 +18,7 @@
 		History,
 		ChevronDown,
 		FolderKanban,
+		ListFilter,
 		LayoutDashboard,
 		Languages,
 		LogOut,
@@ -102,6 +103,7 @@
 		aiSettings: zh ? '模型与共享' : 'Models & sharing',
 		compass: zh ? '星图' : 'Compass',
 		notes: zh ? '笔记' : 'Notes',
+		filters: zh ? '我的筛选' : 'Filters',
 		automations: zh ? '自动化' : 'Automations',
 		calendar: zh ? '日历' : 'Calendar',
 		drive: zh ? '我的网盘' : 'Drive',
@@ -120,11 +122,12 @@
 		}
 	})
 	$effect(() => {
-		if (route.name !== 'project') masked = false
+		if (route.name !== 'project' && (route.name !== 'filters' || !route.project)) masked = false
 		else if (project && view && !masked && !session.guest) rememberProject(session.user, project)
 		document.title = masked
 			? 'Astering'
 			: (project?.title ||
+					(route.name === 'filters' && labels.filters) ||
 					(route.name === 'teams' && labels.teams) ||
 					(route.name === 'labels' && labels.tags) ||
 					(route.name === 'upcoming' && labels.upcoming) ||
@@ -208,6 +211,15 @@
 		title={labels.library}
 	>
 		<FolderKanban size={20} />{labels.library}
+	</a>
+	<a
+		class={{ current: route.name === 'filters' }}
+		aria-current={route.name === 'filters' ? 'page' : undefined}
+		href="/filters"
+		onclick={(e) => go(e, '/filters')}
+		title={labels.filters}
+	>
+		<ListFilter size={20} />{labels.filters}
 	</a>
 	<a
 		class={{ current: route.name === 'upcoming' }}
@@ -467,6 +479,12 @@
 			{:catch err}
 				<Issue {lang} error={err} />
 			{/await}
+		{:else if route.name === 'filters' && !session.guest}
+			{#await import('../filters/Filters.svelte')}
+				<div role="status" class="stage">{zh ? '正在打开筛选…' : 'Opening filters…'}</div>
+			{:then page}
+				<page.default {session} {lang} {nav} projects={projects.data ?? []} bind:masked />
+			{:catch err}<Issue {lang} error={err} />{/await}
 		{:else if route.name === 'projects'}
 			<Library {session} {nav} {lang} projects={records} />
 		{:else if project && route.name === 'background' && !session.guest}

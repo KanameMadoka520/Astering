@@ -44,6 +44,18 @@ export function route(url: URL) {
 		return { name: 'settings', project: null, view: null, task: null } as const
 	if (/^\/automations(?:\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})?\/?$/i.test(url.pathname))
 		return { name: 'automations', project: null, view: null, task: null } as const
+	if (/^\/filters(?:\/new)?\/?$/.test(url.pathname))
+		return { name: 'filters', project: null, view: null, task: null } as const
+	const filter = /^\/projects\/(-(?:[2-9]|[1-9]\d+))(?:\/(?:([1-9]\d*)|settings\/(edit|delete)))?\/?$/.exec(
+		url.pathname,
+	)
+	if (filter && Number.isSafeInteger(Number(filter[1])))
+		return {
+			name: 'filters',
+			project: Number(filter[1]),
+			view: Number(filter[2]) || null,
+			task: filter[3] ? null : Number(url.searchParams.get('task')) || null,
+		} as const
 	const history = /^\/projects\/([1-9]\d*)\/versions\/?$/.exec(url.pathname)
 	if (history) return { name: 'versions', project: Number(history[1]), view: null, task: null } as const
 	const background = /^\/projects\/([1-9]\d*)\/settings\/background\/?$/.exec(url.pathname)
