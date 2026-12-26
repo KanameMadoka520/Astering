@@ -334,18 +334,38 @@ pub async fn patch(
     Path(id): Path<TaskId>,
     Json(ops): Json<Vec<Op>>,
 ) -> Result<Json<Value>> {
-    if ops.is_empty() || ops.len() > 32 {
+    let (mut tx, p) = begin_task(&app, &actor, id, None).await?;
+    let item = apply_patch(&app, &mut tx, &actor, id, p, ops).await?;
+    tx.commit().await?;
+    Ok(app.envelope("Task", item))
+}
+
+pub(crate) async fn apply_patch(
+    app: &Application,
+    tx: &mut PgConnection,
+    actor: &Actor,
+    id: TaskId,
+    p: ProjectId,
+    ops: Vec<Op>,
+) -> Result<Value> {
+    if ops.is_empty() || ops.len() > 64 {
         return Err(Problem::invalid());
     }
-    let (mut tx, p) = begin_task(&app, &actor, id, None).await?;
-    let mut task = tasks::one(&mut tx, &actor, id).await?;
+    let mut task = tasks::one(tx, actor, id).await?;
     let old_done = task["done"].as_bool().ok_or_else(Problem::invalid)?;
+    let initial_fav = task["is_favorite"].as_bool().ok_or_else(Problem::invalid)?;
+    let mut content_change = false;
+    let mut new_cover = None;
     let mut reschedule = false;
     let mut description = None;
     for op in ops {
         let key = op.path.strip_prefix('/').ok_or_else(Problem::invalid)?;
         if op.op == "test" {
-            if task.get(key) != Some(&op.value) {
+            // JSON has a single numeric type. JS encodes progress 0.0 as 0.
+            let equal_progress = key == "percent_done"
+                && op.value.as_f64().is_some()
+                && task[key].as_f64() == op.value.as_f64();
+            if !equal_progress && task.get(key) != Some(&op.value) {
                 return Err(Problem::conflict());
             }
             continue;
@@ -353,7 +373,17 @@ pub async fn patch(
         if !matches!(op.op.as_str(), "add" | "replace") {
             return Err(Problem::unsupported());
         }
+        content_change |= key != "is_favorite";
         match key {
+            "is_favorite" if op.value.is_boolean() => {}
+            "cover_image_attachment_id" => {
+                new_cover = Some(
+                    op.value
+                        .as_i64()
+                        .filter(|v| *v >= 0)
+                        .ok_or_else(Problem::invalid)?,
+                );
+            }
             "title" => title_valid(op.value.as_str().ok_or_else(Problem::invalid)?)?,
             "description" => {
                 description =
@@ -370,13 +400,32 @@ pub async fn patch(
         }
         task[key] = op.value;
     }
+    if let Some(cover) = new_cover.filter(|id| *id != 0) {
+        crate::drive::validate_cover(app, tx, id, cover).await?;
+    }
+    let favorite = task["is_favorite"].as_bool().ok_or_else(Problem::invalid)?;
+    if favorite != initial_fav {
+        let statement = if favorite {
+            "INSERT INTO favorites(entity_id,user_id,kind) VALUES($1,$2,1) ON CONFLICT DO NOTHING"
+        } else {
+            "DELETE FROM favorites WHERE entity_id=$1 AND user_id=$2 AND kind=1"
+        };
+        sqlx::query(statement)
+            .bind(id)
+            .bind(actor.id())
+            .execute(&mut *tx)
+            .await?;
+    }
+    if !content_change {
+        return Ok(task);
+    }
     let done = task["done"].as_bool().ok_or_else(Problem::invalid)?;
     if reschedule {
         let dates: schedule::Schedule =
             serde_json::from_value(task.clone()).map_err(|_| Problem::invalid())?;
         dates
             .save(
-                &mut tx,
+                tx,
                 id,
                 task["repeat_after"].as_i64().unwrap_or(0),
                 task["repeat_mode"].as_i64().unwrap_or(0),
@@ -384,14 +433,12 @@ pub async fn patch(
             .await?;
     }
     if done != old_done {
-        mark(&mut tx, id, p, done, None).await?;
+        mark(tx, id, p, done, None).await?;
     }
-    sqlx::query("UPDATE tasks SET title=$2,priority=$3,percent_done=$4,hex_color=$5,description=coalesce($6,description),updated=clock_timestamp() WHERE id=$1")
+    sqlx::query("UPDATE tasks SET title=$2,priority=$3,percent_done=$4,hex_color=$5,description=coalesce($6,description),cover_image_attachment_id=coalesce($7,cover_image_attachment_id),updated=clock_timestamp() WHERE id=$1")
       .bind(id).bind(task["title"].as_str()).bind(task["priority"].as_i64()).bind(task["percent_done"].as_f64())
-      .bind(task["hex_color"].as_str()).bind(description).execute(&mut *tx).await?;
-    let item = tasks::one(&mut tx, &actor, id).await?;
-    tx.commit().await?;
-    Ok(app.envelope("Task", item))
+      .bind(task["hex_color"].as_str()).bind(description).bind(new_cover).execute(&mut *tx).await?;
+    tasks::one(tx, actor, id).await
 }
 
 /// Top-level scalar JSON Patch for resources with no editable nested fields.

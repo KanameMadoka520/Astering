@@ -2,8 +2,11 @@
 from os import environ
 
 import requests
+import re
 
-base = "http://127.0.0.1:13457/api/v2"
+origin = environ.get("LAB_ORIGIN", "http://127.0.0.1:13457")
+assert re.fullmatch(r"http://127\.0\.0\.1:[0-9]{4,5}", origin)
+base = origin + "/api/v2"
 assert environ['DATABASE_URL'].endswith('/candidate') and environ['LAB_PG']
 
 

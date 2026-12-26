@@ -112,13 +112,30 @@ pub(super) async fn list(
     ))
 }
 
-async fn authorized(app: &Application, actor: &Actor, task: TaskId, id: i64) -> Result<File> {
-    let (mut tx, scope) = app.snapshot(actor).await?;
-    scope.permission(tasks::project_id(&mut tx, task).await?)?;
+async fn attached(db: &mut PgConnection, task: TaskId, id: i64) -> Result<File> {
     let file=sqlx::query_as::<_,File>("SELECT f.id,f.name,COALESCE(f.mime,'') AS mime,f.size,f.created
         FROM task_attachments a JOIN files f ON f.id=a.file_id LEFT JOIN drive_files d ON d.file_id=f.id
         WHERE a.task_id=$1 AND a.id=$2 AND NOT COALESCE(d.purging,false)")
-        .bind(task).bind(id).fetch_optional(&mut *tx).await?.ok_or(MISSING_ATTACHMENT)?;
+        .bind(task).bind(id).fetch_optional(db).await?.ok_or(MISSING_ATTACHMENT)?;
+    Ok(file)
+}
+
+// Called only after begin_task has locked the destination task. A drive ID or
+// an attachment in another project cannot be used as an image for this task.
+pub(crate) async fn validate_cover(
+    app: &Application,
+    db: &mut PgConnection,
+    task: TaskId,
+    id: i64,
+) -> Result<()> {
+    let source = attached(db, task, id).await?;
+    images::validate(&app.0.drive, &source).await
+}
+
+async fn authorized(app: &Application, actor: &Actor, task: TaskId, id: i64) -> Result<File> {
+    let (mut tx, scope) = app.snapshot(actor).await?;
+    scope.permission(tasks::project_id(&mut tx, task).await?)?;
+    let file = attached(&mut tx, task, id).await?;
     tx.commit().await?;
     Ok(file)
 }

@@ -1,6 +1,7 @@
 //! Personal originals and project attachments have independent lifetimes.
 //! Database locks cover authorization and references, never network streaming.
 mod attachments;
+pub(crate) use attachments::validate_cover;
 mod avatar;
 mod background;
 mod blob;
