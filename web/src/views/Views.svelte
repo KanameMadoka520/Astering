@@ -380,7 +380,13 @@
 			</button>
 		{:else}
 			<div class="ba-tools">
-				<ViewSelect {project} {view} {lang} onselect={changeView} />
+				<ViewSelect
+					{project}
+					{view}
+					{lang}
+					onselect={changeView}
+					manage={() => nav.go('/projects/' + pid + '/settings/views?view=' + vid)}
+				/>
 				<button
 					class="ba-control ba-icon"
 					title={t('mask')}

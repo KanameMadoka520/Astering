@@ -265,7 +265,13 @@
 		{#if !mask}
 			<div class="ba-tools">
 				{#if props.onview}
-					<ViewSelect project={props.project} view={props.view} lang={props.lang} onselect={props.onview} />
+					<ViewSelect
+						project={props.project}
+						view={props.view}
+						lang={props.lang}
+						onselect={props.onview}
+						manage={props.onmanageviews}
+					/>
 				{/if}
 				{#if board.index.loaded.size && !lanesWithMore.length && !board.focused && !board.filtered}
 					<Profile {board} />

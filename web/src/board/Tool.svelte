@@ -3,6 +3,7 @@
 		ArrowDown,
 		ArrowUp,
 		Check,
+		Trash2,
 		ChevronsDown,
 		ChevronsUp,
 		Columns3,
@@ -30,6 +31,23 @@
 	let pending = $derived(board.pending.has(key))
 	let error = $derived(board.errors.get(key))
 	const initial = untrack(() => lane)
+	let confirmRemoval = $state(false)
+	let zh = $derived(board.props.lang === 'zh-CN')
+	let remaining = $derived(board.lanes.filter((l) => l.id !== id))
+	let destination = $derived(
+		remaining.find((l) => l.id === board.props.view.default_bucket_id) ?? remaining[0],
+	)
+	async function removeColumn() {
+		const remove = board.props.ondeletebucket
+		if (!remove || id === undefined || pending || stale || !destination || !confirmRemoval || !board.manual)
+			return
+		const target = destination.id
+		const saved = await board.run(key, () => remove(id), 'saved')
+		if (saved && board.tool === tool) {
+			dismiss()
+			board.jump = { lane: target, focus: true }
+		}
+	}
 	let name = $state(initial?.title ?? '')
 	let limit = $state(initial?.limit ?? 0)
 	let stale = $derived(
@@ -66,7 +84,7 @@
 	}
 
 	async function saveLane() {
-		if (pending || stale || !board.manual) return
+		if (pending || stale || confirmRemoval || !board.manual) return
 		if (!name.trim()) {
 			board.errors.set(key, 'required')
 			return
@@ -256,40 +274,66 @@
 			{/if}
 		</div>
 	{:else if tool.kind === 'lane' && board.manual}
-		<form
-			class="stack"
-			onsubmit={(event) => {
-				event.preventDefault()
-				void saveLane()
-			}}
-		>
-			<label class="field">
-				{t('bucketTitle')}
-				<input class="ba-field" bind:value={name} readonly={pending} required />
-			</label>
-			{#if id !== undefined}
-				<label class="field">
-					{t('limit')}
-					<input
-						class="ba-field"
-						type="number"
-						min="0"
-						step="1"
-						bind:value={limit}
-						readonly={pending}
-						required
-					/>
-				</label>
-			{/if}
-			{#if stale}<p class="ba-issue" role="alert">{t('stale')}</p>{/if}
-			<div class="ba-row">
-				<button class="ba-control ba-solid" aria-disabled={pending || stale} type="submit">
-					<Check size={16} />
-					{pending ? t('saving') : t('save')}
-				</button>
-				<button class="ba-control" type="button" onclick={dismiss}><X size={16} />{t('cancel')}</button>
+		{#if confirmRemoval && destination}
+			<div class="stack">
+				<h3>{zh ? '删除栏目' : 'Delete column'} · {lane?.title}</h3>
+				<p>
+					{zh ? '该栏的全部任务将移到' : 'All tasks in this column will move to'}
+					<strong>{destination.title}</strong>{zh
+						? '。保留任务内容和完成状态，栏目本身将被删除。'
+						: '. Tasks and completion status are preserved. The column will be removed.'}
+				</p>
+				{#if stale}<p class="ba-issue" role="alert">{t('stale')}</p>{/if}
+				<div class="ba-row">
+					<button class="ba-control" disabled={pending} onclick={() => (confirmRemoval = false)}>
+						{t('cancel')}
+					</button>
+					<button class="ba-control remove" disabled={pending || stale} onclick={removeColumn}>
+						<Trash2 size={16} />{zh ? '确认删除栏目' : 'Confirm deletion'}
+					</button>
+				</div>
 			</div>
-		</form>
+		{:else}
+			<form
+				class="stack"
+				onsubmit={(event) => {
+					event.preventDefault()
+					void saveLane()
+				}}
+			>
+				<label class="field">
+					{t('bucketTitle')}
+					<input class="ba-field" bind:value={name} readonly={pending} required />
+				</label>
+				{#if id !== undefined}
+					<label class="field">
+						{t('limit')}
+						<input
+							class="ba-field"
+							type="number"
+							min="0"
+							step="1"
+							bind:value={limit}
+							readonly={pending}
+							required
+						/>
+					</label>
+				{/if}
+				{#if stale}<p class="ba-issue" role="alert">{t('stale')}</p>{/if}
+				<div class="ba-row">
+					<button class="ba-control ba-solid" aria-disabled={pending || stale} type="submit">
+						<Check size={16} />
+						{pending ? t('saving') : t('save')}
+					</button>
+					<button class="ba-control" type="button" onclick={dismiss}><X size={16} />{t('cancel')}</button>
+				</div>
+			</form>
+			{#if board.props.ondeletebucket && lane && destination}
+				<button class="ba-control remove" disabled={pending || stale} onclick={() => (confirmRemoval = true)}>
+					<Trash2 size={16} />{zh ? '删除栏目' : 'Delete column'}
+				</button>
+			{/if}
+		{/if}
 	{:else if tool.kind === 'move' && task && board.manual && lane && column}
 		{const card = $derived(task)}
 		<div class="stack">
@@ -367,6 +411,11 @@
 </Drawer>
 
 <style>
+	.remove {
+		margin-top: 8px;
+		color: var(--error);
+		white-space: normal;
+	}
 	.stack {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);

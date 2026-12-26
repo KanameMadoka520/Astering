@@ -1,0 +1,321 @@
+.storage-ui {
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+	container: storage / inline-size;
+	background: var(--paper);
+	overflow-wrap: anywhere;
+}
+.storage-ui .scroll {
+	overflow: auto;
+	min-height: 0;
+	flex: 1;
+	overscroll-behavior: contain;
+}
+.storage-ui .shell {
+	max-width: 90rem;
+	margin: auto;
+	padding: clamp(10px, 2.1cqw, 34px);
+}
+.storage-ui
+	:is(header, .tabs, .summary, .selected, .pager, .method, .filters, .record, .describe, .meta, .find) {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+.storage-ui header {
+	justify-content: space-between;
+	margin-bottom: 16px;
+}
+.storage-ui header .digits {
+	font-size: 0.64rem;
+	letter-spacing: 0.13em;
+	color: var(--muted);
+}
+.storage-ui header h1 {
+	margin: 0.16em 0 0;
+	font: 810 clamp(1.48rem, 2.6cqw, 2.65rem)/1.14 var(--display);
+	letter-spacing: -0.03em;
+}
+.storage-ui .frame {
+	border: 1px solid var(--line);
+	background: var(--surface);
+}
+.storage-ui .frame:hover {
+	border-color: var(--ink);
+}
+.storage-ui .inventory {
+	padding-top: 16px;
+}
+.storage-ui .tabs {
+	gap: 4px;
+	padding-block: 6px;
+	border-bottom: 1px solid var(--ink);
+}
+.storage-ui .action[aria-pressed='true'] {
+	background: var(--ink);
+	color: var(--surface);
+}
+.storage-ui .space {
+	flex: 1;
+}
+.storage-ui .method {
+	padding-block: 10px;
+	gap: 16px;
+	font-size: 0.92rem;
+}
+.storage-ui .method span {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	line-height: 1.55;
+	font-size: 0.85rem;
+	color: var(--muted);
+}
+.storage-ui .method svg,
+.storage-ui .action,
+.storage-ui .method select {
+	flex: none;
+}
+.storage-ui .filters {
+	gap: 6px;
+	flex-wrap: wrap;
+}
+.storage-ui :is(select, .find) {
+	border: 1px solid var(--line);
+	min-height: 38px;
+	min-width: 0;
+	border-radius: 0;
+	font: 500 0.9rem var(--font);
+	color: var(--ink);
+	background: var(--surface);
+	padding-inline: 9px;
+}
+.storage-ui .filters select {
+	min-width: min(8rem, 100%);
+}
+.storage-ui .find {
+	flex: 1;
+	gap: 8px;
+	padding-right: 2px;
+}
+.storage-ui .find:focus-within {
+	border-color: var(--ink);
+}
+.storage-ui .find input {
+	border: none;
+	background: none;
+	min-width: 0;
+	flex: 1;
+	color: inherit;
+	font: inherit;
+}
+.storage-ui .extended {
+	padding-top: 7px;
+}
+.storage-ui .loading {
+	display: grid;
+	place-items: center;
+	min-height: 160px;
+	background: var(--surface);
+	border: 1px solid var(--line);
+	font-size: 0.95rem;
+	color: var(--muted);
+}
+.storage-ui .warning {
+	font-size: 0.85rem;
+	color: var(--warn);
+}
+.storage-ui .summary {
+	border-bottom: 2px solid var(--ink);
+	padding-block: 7px;
+	font-size: 0.81rem;
+}
+.storage-ui .summary button {
+	color: var(--blue);
+}
+.storage-ui .record {
+	gap: 0;
+	min-height: 63px;
+}
+.storage-ui .record label {
+	cursor: pointer;
+	min-width: 49px;
+	align-self: stretch;
+	display: grid;
+	place-items: center;
+}
+.storage-ui input[type='checkbox'] {
+	width: 19px;
+	height: 19px;
+	margin: 0;
+	accent-color: var(--blue);
+}
+.storage-ui .unit {
+	border: 1px solid var(--line);
+	border-top: none;
+	background: var(--surface);
+}
+.storage-ui .unit:has(input:checked) {
+	box-shadow: inset 4px 0 var(--blue);
+	background: color-mix(in srgb, var(--blue) 6%, var(--surface));
+}
+.storage-ui .describe {
+	display: grid;
+	flex: 1;
+	grid-template-columns: 1fr minmax(100px, 0.26fr) minmax(125px, 0.24fr) 22px;
+	gap: 12px;
+	padding: 12px 10px 12px 1px;
+	text-align: left;
+	overflow-wrap: anywhere;
+	color: inherit;
+}
+.storage-ui .describe[aria-expanded='true'] svg:last-child {
+	transform: rotate(180deg);
+}
+.storage-ui .describe:hover bdi {
+	text-decoration: underline;
+	text-underline-offset: 0.18em;
+}
+.storage-ui .name,
+.storage-ui .weight {
+	display: grid;
+	gap: 4px;
+	line-height: 1.4;
+	min-width: 0;
+}
+.storage-ui .name bdi {
+	font-size: 0.95rem;
+	font-weight: 650;
+}
+.storage-ui .weight,
+.storage-ui .stamp {
+	text-align: right;
+}
+.storage-ui .weight b {
+	font: 670 0.89rem var(--mono);
+	letter-spacing: -0.03em;
+}
+.storage-ui .weight small,
+.storage-ui .stamp,
+.storage-ui .meta {
+	font-size: 0.8rem;
+	color: var(--muted);
+}
+.storage-ui .meta {
+	gap: 4px;
+	display: inline;
+}
+.storage-ui .meta svg {
+	vertical-align: middle;
+}
+.storage-ui .selected {
+	padding: 10px clamp(10px, 2.1cqw, 34px) calc(10px + env(safe-area-inset-bottom, 0px));
+	border-top: 2px solid var(--ink);
+	background: var(--surface);
+}
+.storage-ui .selected div {
+	display: grid;
+	gap: 4px;
+	font-size: 0.89rem;
+}
+.storage-ui .selected small {
+	font-size: 0.8rem;
+	color: var(--muted);
+}
+.storage-ui .pager {
+	gap: 16px;
+	justify-content: center;
+	padding: 12px 0;
+}
+.storage-ui button:disabled,
+.storage-ui input:disabled {
+	cursor: not-allowed;
+}
+.storage-ui button:disabled {
+	opacity: 0.55;
+}
+@container storage (max-width:680px) {
+	.storage-ui :is(select, .find, .action, .icon-key) {
+		min-height: 44px;
+	}
+	.storage-ui :is(select, .find) {
+		font-size: 1rem;
+	}
+	.storage-ui .method {
+		display: grid;
+		gap: 8px;
+	}
+	.storage-ui .method select {
+		width: 100%;
+	}
+	.storage-ui .find {
+		flex: 1 0 100%;
+	}
+	.storage-ui .filters select {
+		flex: 1;
+		min-width: 0;
+		width: 0;
+	}
+	.storage-ui .describe {
+		grid-template-columns: 1fr auto 16px;
+		gap: 5px 8px;
+		padding-right: 8px;
+	}
+	.storage-ui .describe > svg {
+		grid-column: 3;
+		grid-row: 1/3;
+	}
+	.storage-ui .name {
+		grid-column: 1/3;
+	}
+	.storage-ui .weight {
+		grid-column: 2;
+		grid-row: 2;
+	}
+	.storage-ui .weight b {
+		font-size: 0.81rem;
+	}
+	.storage-ui .stamp {
+		text-align: left;
+	}
+	.storage-ui .record label {
+		min-width: 42px;
+	}
+	.storage-ui .tabs .action {
+		padding: 6px;
+		gap: 5px;
+	}
+	.storage-ui header .action {
+		font-size: 0.81rem;
+		padding: 5px 8px;
+	}
+	.storage-ui .selected {
+		flex-wrap: wrap;
+		gap: 3px;
+	}
+	.storage-ui .selected div {
+		flex: 1;
+	}
+	.storage-ui .selected .space {
+		flex: 0;
+	}
+}
+@container storage (max-width:390px) {
+	.storage-ui .tabs .action {
+		font-size: 0.8rem;
+	}
+	.storage-ui .method span {
+		font-size: 0.81rem;
+	}
+	.storage-ui .selected .action {
+		font-size: 0.83rem;
+		padding: 6px 8px;
+	}
+	.storage-ui .weight small {
+		max-width: 120px;
+	}
+}

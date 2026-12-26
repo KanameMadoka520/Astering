@@ -31,6 +31,8 @@ export interface BoardProps {
 	onloadmore?: (bucketId: number) => Promise<unknown>
 	oncreatebucket?: (title: string) => Promise<Bucket>
 	onupdatebucket?: (bucket: Bucket, patch: Partial<Bucket>) => Promise<Bucket>
+	onmanageviews?: () => void
+	ondeletebucket?: (id: number) => Promise<void>
 	onview?: (view: ProjectView) => void
 	onfavorite?: (value: boolean) => Promise<unknown>
 	getcover?: (task: Task, signal: AbortSignal) => Promise<Blob>

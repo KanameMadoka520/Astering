@@ -10,6 +10,7 @@ export function projectURL(p: Project) {
 export function route(url: URL) {
 	const paths = {
 		'/calendar': 'calendar',
+		'/user/settings/storage': 'storage',
 		'/user/settings/ai': 'aiSettings',
 		'/tasks/by/upcoming': 'upcoming',
 		'/drive': 'drive',
@@ -20,16 +21,23 @@ export function route(url: URL) {
 		'/projects': 'projects',
 		'/': 'home',
 	} as const
-	const literal = /^\/notes(?:\/[1-9]\d*)?\/?$/.test(url.pathname)
-		? 'notes'
-		: Object.hasOwn(paths, url.pathname)
-			? paths[url.pathname as keyof typeof paths]
-			: 'missing'
+	const compass =
+		/^\/compass(?:\/new|\/spaces\/[1-9]\d*(?:\/(?:settings|write))?|\/entries\/[1-9]\d*(?:\/(?:edit|history))?)?\/?$/.test(
+			url.pathname,
+		)
+	const literal = compass
+		? 'compass'
+		: /^\/notes(?:\/[1-9]\d*)?\/?$/.test(url.pathname)
+			? 'notes'
+			: Object.hasOwn(paths, url.pathname)
+				? paths[url.pathname as keyof typeof paths]
+				: 'missing'
+	const settings = /^\/projects\/([1-9]\d*)\/settings\/views\/?$/.exec(url.pathname)
 	const match = /^\/projects\/(\d+)(?:\/(\d+))?\/?$/.exec(url.pathname)
 	const direct = /^\/tasks\/(\d+)\/?$/.exec(url.pathname)
 	return {
-		name: match ? 'project' : direct ? 'task' : literal,
-		project: Number(match?.[1]) || null,
+		name: settings ? 'layouts' : match ? 'project' : direct ? 'task' : literal,
+		project: Number(settings?.[1] ?? match?.[1]) || null,
 		view: Number(match?.[2]) || null,
 		task: Number(direct?.[1] ?? url.searchParams.get('task')) || null,
 	} as const

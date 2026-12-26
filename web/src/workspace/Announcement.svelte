@@ -325,12 +325,15 @@
 			display: none;
 		}
 	}
-	@media (max-width: 380px) {
+	@media (max-width: 32rem) {
 		.notice span {
 			display: none;
 		}
 		.notice {
-			min-width: 34px;
+			min-width: 44px;
+			min-height: 44px;
+			justify-content: center;
+			padding: 0;
 		}
 	}
 </style>

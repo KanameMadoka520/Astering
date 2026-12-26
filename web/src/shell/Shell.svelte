@@ -5,6 +5,7 @@
 		Tags,
 		HardDrive,
 		CalendarDays,
+		Orbit,
 		NotebookPen,
 		SlidersHorizontal,
 		Clock3,
@@ -27,8 +28,10 @@
 	import { projectIndex, taskQuery } from '../core/projects'
 	import { boardView, projectURL, type Navigation } from '../core/navigation.svelte'
 	import { readPreference, writePreference, type Theme } from './prefs'
+	import { countDeviceDrafts, clearDeviceDrafts } from '../compass/storage'
 	import Issue from './Issue.svelte'
 	import Brand from './Brand.svelte'
+	import Control from '../speech/Control.svelte'
 	import Dashboard from '../workspace/Dashboard.svelte'
 	import Library from '../workspace/Library.svelte'
 	let {
@@ -54,13 +57,24 @@
 	let records = $derived((projects.data ?? []).filter((p) => (p.id ?? 0) > 0))
 	let active = $derived(records.filter((p) => !p.is_archived))
 	let project = $derived(records.find((p) => p.id === route.project))
-	let view = $derived(route.view ? project?.views?.find((v) => v.id === route.view) : boardView(project))
+	let view = $derived(
+		route.view
+			? project?.views?.find((v) => v.id === route.view)
+			: (boardView(project) ?? project?.views?.[0]),
+	)
 	let zh = $derived(lang === 'zh-CN')
 	let online = $state(navigator.onLine),
 		expanded = $state(readPreference('rail', ['open', 'closed'], 'closed') === 'open')
 	let masked = $state(false)
 	let menu = $state<HTMLDialogElement>(),
 		account = $state<HTMLDialogElement>()
+	let draftCount = $state(0),
+		clearDrafts = $state(false)
+	function showAccount() {
+		draftCount = countDeviceDrafts(session.user.id!)
+		clearDrafts = false
+		account?.showModal()
+	}
 	let busy = $state(false),
 		problem = $state(false)
 	let home = $derived(route.name === 'home')
@@ -75,7 +89,9 @@
 		home: zh ? '工作台' : 'Workspace',
 		history: zh ? '项目时间线' : 'Project timeline',
 		upcoming: zh ? '近期' : 'Upcoming',
+		storage: zh ? '存储空间' : 'Storage',
 		aiSettings: zh ? '模型与共享' : 'Models & sharing',
+		compass: zh ? '星图' : 'Compass',
 		notes: zh ? '笔记' : 'Notes',
 		calendar: zh ? '日历' : 'Calendar',
 		drive: zh ? '我的网盘' : 'Drive',
@@ -99,7 +115,9 @@
 					(route.name === 'labels' && labels.tags) ||
 					(route.name === 'upcoming' && labels.upcoming) ||
 					(route.name === 'aiSettings' && labels.aiSettings) ||
+					(route.name === 'storage' && labels.storage) ||
 					(route.name === 'notes' && labels.notes) ||
+					(route.name === 'compass' && labels.compass) ||
 					(route.name === 'calendar' && labels.calendar) ||
 					(route.name === 'drive' && labels.drive) ||
 					(route.name === 'ai'
@@ -134,7 +152,10 @@
 		problem = false
 		try {
 			if (remember) await session.remember()
-			else await session.logout()
+			else {
+				await session.logout()
+				if (clearDrafts) clearDeviceDrafts(session.user.id!)
+			}
 			exit()
 		} catch {
 			problem = true
@@ -159,7 +180,7 @@
 		<LayoutDashboard size={20} />{full || zh ? labels.home : 'Home'}
 	</a>
 	<a
-		class={{ current: ['projects', 'project', 'task'].includes(route.name) }}
+		class={{ current: ['projects', 'project', 'task', 'layouts'].includes(route.name) }}
 		aria-current={route.name === 'projects' ? 'page' : undefined}
 		href="/projects"
 		onclick={(e) => go(e, '/projects')}
@@ -193,6 +214,15 @@
 		title={labels.notes}
 	>
 		<NotebookPen size={20} />{labels.notes}
+	</a>
+	<a
+		class={{ current: route.name === 'compass' }}
+		href="/compass"
+		aria-current={route.name === 'compass' ? 'page' : undefined}
+		onclick={(e) => go(e, '/compass')}
+		title={labels.compass}
+	>
+		<Orbit size={20} />{labels.compass}
 	</a>
 	<a
 		class={{ current: route.name === 'history' }}
@@ -261,7 +291,7 @@
 	>
 		<Menu size={21} />
 	</button>
-	<a href="/" onclick={(e) => go(e, '/')}><Brand /></a>
+	<a aria-label="Astering" href="/" onclick={(e) => go(e, '/')}><Brand /></a>
 	<span class="tagline">{zh ? 'Aster的AI集成工业系统' : 'Aster’s AI-integrated industrial system'}</span>
 	<span class="grow"></span>
 	{#if project && !masked}
@@ -271,8 +301,11 @@
 			{/await}
 		{/key}
 	{/if}
-	{#if !online}<span role="status" class="offline"><WifiOff size={16} /> {zh ? '离线' : 'Offline'}</span>{/if}
-	<button class="action identity" aria-label={labels.account} onclick={() => account?.showModal()}>
+	{#if !online}<span role="status" class="offline" title={zh ? '离线' : 'Offline'}>
+			<WifiOff size={16} /><span>{zh ? '离线' : 'Offline'}</span>
+		</span>{/if}
+	<Control {session} {lang} {nav} />
+	<button class="action identity" aria-label={labels.account} onclick={showAccount}>
 		<span class="avatar">{name.slice(0, 1).toUpperCase()}</span><span class="unique">{name}</span><ChevronDown
 			size={14}
 		/>
@@ -299,6 +332,19 @@
 			{:catch err}
 				<Issue {lang} error={err} />
 			{/await}
+		{:else if route.name === 'compass'}
+			{#await import('../compass/Compass.svelte')}
+				<div role="status" class="stage">{zh ? '正在打开星图…' : 'Opening Compass…'}</div>
+			{:then page}
+				<page.default {session} {lang} {nav} />
+			{:catch err}
+				<Issue {lang} error={err} />
+			{/await}
+		{:else if route.name === 'storage'}
+			{#await import('../storage/Storage.svelte')}
+				<div role="status" class="stage">{zh ? '正在读取存储空间…' : 'Opening storage…'}</div>
+			{:then page}<page.default {lang} {session} {nav} />
+			{:catch err}<Issue {lang} error={err} />{/await}
 		{:else if route.name === 'aiSettings'}
 			{#await import('../conversations/Settings.svelte')}
 				<div role="status" class="stage">{zh ? '正在打开模型与共享…' : 'Opening models and sharing…'}</div>
@@ -351,8 +397,16 @@
 			{/await}
 		{:else if route.name === 'projects'}
 			<Library {session} {nav} {lang} projects={records} />
+		{:else if project && (route.name === 'layouts' || (route.name === 'project' && !project.views?.length && project.max_permission === 2))}
+			{#key project.id}
+				{#await import('../views/Layouts.svelte')}
+					<div role="status" class="stage">{zh ? '正在读取视图…' : 'Opening views…'}</div>
+				{:then page}
+					<page.default {project} {lang} {session} {nav} />
+				{:catch err}<Issue {lang} error={err} />{/await}
+			{/key}
 		{:else if route.name === 'project' && project && view}
-			{#key project.id + ':' + view.id}
+			{#key project.id + ':' + view.id + ':' + view.updated}
 				{#await view.view_kind === 'kanban' ? import('../workspace/Project.svelte') : import('../views/Views.svelte')}
 					<div class="stage" role="status">{zh ? '正在打开项目视图…' : 'Opening project view…'}</div>
 				{:then page}
@@ -417,6 +471,15 @@
 			>
 				<SlidersHorizontal size={18} />{labels.aiSettings}
 			</button>
+			<button
+				class="action"
+				onclick={() => {
+					account?.close()
+					nav.go('/user/settings/storage')
+				}}
+			>
+				<HardDrive size={18} />{labels.storage}
+			</button>
 			<button class="action" disabled={busy} onclick={() => leave(true)}>
 				<ArrowRightLeft size={18} />{zh ? '记住此账号并切换' : 'Remember and switch'}
 			</button>
@@ -425,6 +488,14 @@
 					? '仅在私人设备上使用。下次可直接切换，无需输入密码。'
 					: 'Use only on a private device. Next time you can switch without entering a password.'}
 			</small>
+			{#if draftCount > 0}
+				<label>
+					<input type="checkbox" disabled={busy} bind:checked={clearDrafts} />
+					{zh
+						? '退出时清除本机的星图草稿（' + draftCount + '）'
+						: 'Clear local Compass drafts on sign out (' + draftCount + ')'}
+				</label>
+			{/if}
 			<button class="action" disabled={busy} onclick={() => leave(false)}>
 				<LogOut size={18} />{zh ? '退出登录' : 'Sign out'}
 			</button>
@@ -469,6 +540,7 @@
 		flex: 1;
 	}
 	.avatar {
+		flex-shrink: 0;
 		display: grid;
 		place-items: center;
 		width: 25px;
@@ -479,6 +551,11 @@
 		font-size: 0.75rem;
 	}
 	.offline {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		white-space: nowrap;
+		flex-shrink: 0;
 		color: var(--warn);
 		font-size: 0.8rem;
 	}
@@ -489,6 +566,7 @@
 		max-width: 14vw;
 	}
 	.identity {
+		flex-shrink: 0;
 		padding: 0 5px;
 	}
 	.below,
@@ -661,8 +739,44 @@
 			min-height: 44px;
 		}
 	}
+	@media (max-width: 32rem) {
+		.mast :global(.brand) {
+			font-size: 0;
+			gap: 0;
+		}
+		.mast a {
+			min-width: 40px;
+			height: 44px;
+			align-items: center;
+			justify-content: center;
+		}
+		.mast .identity {
+			height: 44px;
+			min-width: 44px;
+			justify-content: center;
+		}
+		.mast .identity :global(svg) {
+			display: none;
+		}
+		.mast :global(.icon-key) {
+			width: 44px;
+			min-height: 44px;
+			flex-shrink: 0;
+		}
+		.offline {
+			justify-content: center;
+			width: 26px;
+		}
+		.offline span {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+		}
+	}
 	@media (max-width: 760px) {
-		.mast.conversation {
+		.mast.conversation:not(:has(dialog[open])) {
 			display: none;
 		}
 	}

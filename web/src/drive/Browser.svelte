@@ -15,6 +15,7 @@
 		Search,
 		Image,
 		HardDrive,
+		ChartPie,
 		SquareCheck,
 		Square,
 		Trash2,
@@ -277,6 +278,17 @@
 			</div>
 			<span class="space"></span>
 			{#if !picker}
+				{#if nav}
+					<button
+						class="action frame disk-control"
+						disabled={busy}
+						title={zh ? '存储空间' : 'Storage'}
+						aria-label={zh ? '存储空间' : 'Storage'}
+						onclick={() => nav?.go('/user/settings/storage')}
+					>
+						<ChartPie size={16} /><span>{zh ? '存储空间' : 'Storage'}</span>
+					</button>
+				{/if}
 				<button class="action frame manage" aria-pressed={manage} disabled={busy} onclick={toggle}>
 					<SquareCheck size={16} />{manage ? (zh ? '退出多选' : 'Cancel') : zh ? '多选管理' : 'Select'}
 				</button>
@@ -943,6 +955,16 @@
 		}
 	}
 	@container (max-width:885px) {
+		.disk-control span {
+			display: none;
+		}
+		.mast .disk-control.action {
+			padding: 0;
+			min-width: 40px;
+			min-height: 40px;
+			justify-content: center;
+		}
+
 		.bar {
 			display: grid;
 			grid-template-columns: 1fr auto;

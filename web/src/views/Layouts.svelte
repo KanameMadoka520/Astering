@@ -1,0 +1,582 @@
+<script lang="ts">
+	import { untrack, tick } from 'svelte'
+	import { createQuery } from '@tanstack/svelte-query'
+	import {
+		ChevronLeft,
+		ArrowUp,
+		ArrowDown,
+		Plus,
+		Trash2,
+		ArrowUpRight,
+		Check,
+		ChartGantt,
+		Table2,
+		Kanban,
+		ListChecks,
+	} from '@lucide/svelte'
+	import * as api from '@sdk/sdk.gen'
+	import type { Project, ProjectView } from '@sdk/types.gen'
+	import type { Lang } from '../board/types'
+	import { Failure, type Session } from '../core/session'
+	import { projectURL, type Navigation } from '../core/navigation.svelte'
+	import { initialize, kinds, persist, columns } from './layouts'
+	import { labelFor } from './filters'
+	import Modal from '../drive/Modal.svelte'
+	let { nav, project, lang, session }: { nav: Navigation; project: Project; lang: Lang; session: Session } =
+		$props()
+	const icons = { kanban: Kanban, list: ListChecks, table: Table2, gantt: ChartGantt }
+	let zh = $derived(lang === 'zh-CN')
+	let pid = $derived(project.id!)
+	let views = $derived(project.views ?? [])
+	let can = $derived(project.max_permission === 2 && !project.is_archived)
+	let preferred = $derived(Number(nav.url.searchParams.get('view')))
+	let selected = $state.raw<ProjectView>(
+		untrack(() => views.find((v) => v.id === preferred) ?? views[0] ?? {}),
+	)
+	let last = $derived(views.at(-1)?.position ?? 0)
+	let form = $state(untrack(() => initialize(selected, last)))
+	let snapshot = $state(untrack(() => JSON.stringify(form)))
+	let dirty = $derived(snapshot !== JSON.stringify(form))
+	let saving = $state(false),
+		confirm = $state(false),
+		message = $state(''),
+		error = $state('')
+	let selectedIndex = $derived(views.findIndex((v) => v.id === selected.id))
+	let stale = $derived(
+		!!selected.id && (selectedIndex < 0 || views[selectedIndex].updated !== selected.updated),
+	)
+	let canSave = $derived(
+		can &&
+			!saving &&
+			!stale &&
+			(!selected.id || dirty) &&
+			!!form.title.trim() &&
+			Number.isFinite(form.position) &&
+			(form.view_kind !== 'kanban' ||
+				form.mode === 'manual' ||
+				(!!form.columns.length && form.columns.every((c) => !!c.title.trim()))),
+	)
+	let manual = $derived(selected.view_kind === 'kanban' && selected.bucket_configuration_mode === 'manual')
+	const lanes = createQuery(() => columns(session, pid, manual ? selected.id : undefined))
+	let contents = $state<HTMLFormElement>()
+	function leave(unload = false) {
+		return (
+			!saving &&
+			(!dirty || (!unload && window.confirm(zh ? '放弃尚未保存的视图修改？' : 'Discard unsaved view edits?')))
+		)
+	}
+	$effect(() => nav.guard(leave))
+	function load(view: ProjectView) {
+		selected = view
+		form = initialize(view, last)
+		snapshot = JSON.stringify(form)
+		error = message = ''
+		confirm = false
+	}
+	function choose(view: ProjectView) {
+		if (!leave()) return
+		load(view)
+		if (matchMedia('(max-width: 720px)').matches)
+			void tick().then(() => contents?.scrollIntoView({ block: 'start' }))
+	}
+	async function refresh() {
+		session.check()
+		await Promise.all(
+			[['projects'], ['views', pid], ['board', pid], ['columns', pid]].map((queryKey) =>
+				session.cache.invalidateQueries({ queryKey }),
+			),
+		)
+		session.check()
+		await tick()
+	}
+	async function save(removing = false) {
+		if (!can || saving || stale || (!removing && !canSave) || (removing && (!selected.id || !confirm))) return
+		saving = true
+		message = error = ''
+		try {
+			const id = selected.id
+			if (removing) {
+				await api.projectViewsDelete({
+					client: session.client,
+					signal: session.signal,
+					path: { project: pid, view: id! },
+				})
+				confirm = false
+				const next = views.find((v) => v.id !== id)
+				load(next ?? {})
+				await refresh()
+				message = zh ? '已删除视图，项目任务保留。' : 'View removed. Project tasks are intact.'
+			} else {
+				const data = await persist(session, pid, selected, form)
+				load(data)
+				await refresh()
+				message = zh ? '已保存视图' : 'View saved'
+			}
+		} catch (e) {
+			error =
+				e instanceof Failure && e.status === 409
+					? zh
+						? '其他成员已修改视图，请重新读取。'
+						: 'View changed. Reload first.'
+					: e instanceof Failure && e.status === 403
+						? zh
+							? '当前账户没有管理权限。'
+							: 'You no longer have permission.'
+						: e instanceof Failure && e.status === 422
+							? zh
+								? '请检查视图名称和筛选表达式。'
+								: 'Check the name and filters.'
+							: zh
+								? '未能确认保存结果，请重新读取后再操作。'
+								: 'Could not confirm the change. Reload before retrying.'
+			confirm = false
+		} finally {
+			saving = false
+		}
+	}
+	function swap(i: number, j: number) {
+		const row = form.columns.splice(i, 1)[0]
+		form.columns.splice(j, 0, row)
+	}
+	async function reload() {
+		if (!leave()) return
+		await refresh()
+		load(views.find((v) => v.id === selected.id) ?? views[0] ?? {})
+	}
+</script>
+
+<section class="settings">
+	<div class="page">
+		<header>
+			<button class="action" onclick={() => nav.go(projectURL(project))}>
+				<ChevronLeft size={17} />{zh ? '返回项目' : 'Project'}
+			</button>
+			<span>{project.title}</span>
+		</header>
+		<h1>{zh ? '管理视图' : 'Manage views'} <small>{String(views.length).padStart(2, '0')}</small></h1>
+		{#if !can}
+			<p>
+				{zh
+					? '只有项目管理员可以编辑未归档项目的视图。'
+					: 'Only project admins can edit views of active projects.'}
+			</p>
+		{:else}
+			<div class="spread">
+				<aside aria-label={zh ? '项目视图' : 'Project views'}>
+					{#each views as v, i (v.id)}
+						{const Icon = $derived(icons[v.view_kind ?? 'list'])}
+						<button
+							class="entry"
+							aria-pressed={selected.id === v.id}
+							disabled={saving}
+							onclick={() => choose(v)}
+						>
+							<small>{String(i + 1).padStart(2, '0')}</small><Icon size={18} /><span>
+								{labelFor(v, lang)}
+							</span>
+						</button>
+					{/each}
+					<button class="action primary" disabled={saving} onclick={() => choose({})}>
+						<Plus size={18} />{zh ? '新建视图' : 'New view'}
+					</button>
+				</aside>
+				<form
+					bind:this={contents}
+					onsubmit={(e) => {
+						e.preventDefault()
+						void save()
+					}}
+				>
+					<div class="head">
+						<strong>
+							{selected.id ? (zh ? '视图设置' : 'View settings') : zh ? '新建视图' : 'New view'}
+						</strong>
+						{#if selected.id}<button
+								type="button"
+								class="action"
+								onclick={() => nav.go('/projects/' + pid + '/' + selected.id)}
+							>
+								{zh ? '打开视图' : 'Open view'}<ArrowUpRight size={16} />
+							</button>{/if}
+					</div>
+					<fieldset disabled={saving}>
+						<label>
+							{zh ? '视图名称' : 'View name'}<input bind:value={form.title} required maxlength="250" />
+						</label>
+						<div class="modes">
+							{#each kinds as k}
+								{const Icon = $derived(icons[k])}
+								<button
+									type="button"
+									class="action"
+									aria-pressed={form.view_kind === k}
+									onclick={() => (form.view_kind = k)}
+								>
+									<Icon size={17} />{labelFor({ view_kind: k, title: k[0].toUpperCase() + k.slice(1) }, lang)}
+								</button>
+							{/each}
+						</div>
+						{#if form.view_kind === 'kanban'}
+							<label>
+								{zh ? '分栏方式' : 'Column layout'}<select bind:value={form.mode}>
+									<option value="manual">{zh ? '手动拖放' : 'Manual drag and drop'}</option>
+									<option value="filter">{zh ? '按规则自动分栏' : 'Automatic by filter'}</option>
+								</select>
+							</label>
+							{#if form.mode === 'filter'}
+								<p>
+									{zh
+										? '一张任务卡可以出现在多个匹配的栏目里。修改任务后自动更新，不能直接拖动换栏。'
+										: 'Tasks appear in every matching column. Edit tasks to change their placement. Dragging is disabled.'}
+								</p>
+								{#each form.columns as col, i}
+									<div class="rule">
+										<div class="row">
+											<small>{String(i + 1).padStart(2, '0')}</small>
+											<input
+												placeholder={zh ? '栏目名称' : 'Column name'}
+												aria-label={(zh ? '栏目名称 ' : 'Column name ') + (i + 1)}
+												maxlength="250"
+												required
+												bind:value={col.title}
+											/>
+											<button
+												class="icon-key"
+												type="button"
+												disabled={!i}
+												aria-label={zh ? '上移' : 'Move up'}
+												onclick={() => swap(i, i - 1)}
+											>
+												<ArrowUp size={16} />
+											</button>
+											<button
+												class="icon-key"
+												type="button"
+												disabled={i + 1 === form.columns.length}
+												aria-label={zh ? '下移' : 'Move down'}
+												onclick={() => swap(i, i + 1)}
+											>
+												<ArrowDown size={16} />
+											</button>
+											<button
+												class="icon-key remove"
+												type="button"
+												aria-label={zh ? '移除规则' : 'Remove rule'}
+												onclick={() => form.columns.splice(i, 1)}
+											>
+												<Trash2 size={16} />
+											</button>
+										</div>
+										<input
+											aria-label={(zh ? '分栏条件 ' : 'Filter ') + (i + 1)}
+											bind:value={col.filter.filter}
+											placeholder="done = false"
+										/>
+									</div>
+								{/each}
+								<button
+									type="button"
+									class="action add"
+									disabled={form.columns.length >= 50}
+									onclick={() => form.columns.push({ title: '', filter: { filter: '' } })}
+								>
+									<Plus size={16} />{zh ? '添加栏目规则' : 'Add column rule'}
+								</button>
+							{:else if manual}
+								{#if lanes.isError}<button type="button" class="action" onclick={() => lanes.refetch()}>
+										{zh ? '重新读取栏目' : 'Reload columns'}
+									</button>
+								{:else if lanes.data}
+									<div class="pair">
+										<label>
+											{zh ? '默认栏目' : 'Default column'}<select bind:value={form.defaultId}>
+												<option value={0}>{zh ? '最左侧栏目' : 'Leftmost'}</option>
+												{#each lanes.data as lane}<option value={lane.id}>{lane.title}</option>{/each}
+											</select>
+										</label>
+										<label>
+											{zh ? '完成栏目' : 'Done column'}<select bind:value={form.doneId}>
+												<option value={0}>{zh ? '不联动完成状态' : 'No completion sync'}</option>
+												{#each lanes.data as lane}<option value={lane.id}>{lane.title}</option>{/each}
+											</select>
+										</label>
+									</div>
+									<p>
+										{zh
+											? '拖到完成栏会完成任务。未指定栏目的新任务放入默认栏。'
+											: 'Moving to the done column completes tasks. New tasks go to the default column.'}
+									</p>
+								{/if}
+							{:else}
+								<p>
+									{zh
+										? '首次创建手动看板时会准备待办、进行中和完成三栏。'
+										: 'A new manual board starts with To-Do, Doing and Done.'}
+								</p>
+							{/if}
+						{/if}
+						<label>
+							{zh ? '视图筛选条件' : 'View filter'}<input
+								bind:value={form.filter}
+								placeholder="priority >= 3"
+								maxlength="16384"
+							/>
+						</label>
+						<p>
+							{zh
+								? '留空显示所有任务。可用 && 和 || 组合条件。排序数值小的视图排在前面。'
+								: 'Leave blank to show all tasks. Combine rules using && and ||. Lower position numbers appear first.'}
+						</p>
+						<div class="pair">
+							<label>
+								{zh ? '排序位置' : 'Position'}<input
+									type="number"
+									step="any"
+									required
+									bind:value={form.position}
+								/>
+							</label>
+							<label class="toggle">
+								<input type="checkbox" bind:checked={form.include} />{zh
+									? '包含筛选字段为空的任务'
+									: 'Include tasks with missing values'}
+							</label>
+						</div>
+					</fieldset>
+					{#if stale || error}<p role="alert" class="issue">
+							{error || (zh ? '视图已发生变化。' : 'View changed.')}
+							<button type="button" class="action" disabled={saving} onclick={reload}>
+								{zh ? '重新读取' : 'Reload'}
+							</button>
+						</p>{/if}
+					{#if message}<p role="status">{message}</p>{/if}
+					<footer>
+						{#if selected.id}<button
+								class="action remove"
+								type="button"
+								disabled={stale || saving}
+								onclick={() => (confirm = true)}
+							>
+								<Trash2 size={16} />{zh ? '删除视图' : 'Delete view'}
+							</button>{/if}
+						<button class="action solid" type="submit" disabled={!canSave}>
+							<Check size={17} />{saving ? (zh ? '保存中…' : 'Saving…') : zh ? '保存视图' : 'Save view'}
+						</button>
+					</footer>
+				</form>
+			</div>
+		{/if}
+	</div>
+</section>
+{#if confirm}
+	<Modal
+		{lang}
+		title={zh ? '删除视图' : 'Delete view'}
+		kicker={selected.title ?? ''}
+		locked={saving}
+		close={() => (confirm = false)}
+	>
+		<p>
+			{zh
+				? '此视图的栏目和卡片排序将被删除。任务及其他视图会保留。'
+				: 'This removes columns and card order for this view. Tasks and other views are kept.'}
+		</p>
+		{#snippet footer()}
+			<button class="action" disabled={saving} onclick={() => (confirm = false)}>
+				{zh ? '取消' : 'Cancel'}
+			</button>
+			<button class="action solid" disabled={saving || stale} onclick={() => save(true)}>
+				{zh ? '确认删除视图' : 'Delete permanently'}
+			</button>
+		{/snippet}
+	</Modal>
+{/if}
+
+<style>
+	.settings {
+		overflow: auto;
+		overscroll-behavior: contain;
+		flex: 1;
+		container-type: inline-size;
+	}
+	.page {
+		max-width: 1060px;
+		margin: auto;
+		padding: clamp(12px, 3vw, 34px);
+		overflow-wrap: anywhere;
+	}
+	header,
+	.head,
+	.row,
+	footer,
+	.entry,
+	.modes,
+	.toggle {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+	header {
+		color: var(--muted);
+		font-size: 0.875rem;
+	}
+	header button {
+		flex: none;
+	}
+	h1 {
+		font: 800 clamp(1.45rem, 4cqw, 2rem)/1.2 var(--display);
+		margin: 16px 0;
+	}
+	small {
+		flex-shrink: 0;
+		white-space: nowrap;
+		font: 500 0.75rem var(--mono);
+		color: var(--muted);
+	}
+	.spread {
+		display: grid;
+		grid-template-columns: minmax(180px, 30%) minmax(0, 1fr);
+		gap: clamp(12px, 2vw, 24px);
+	}
+	aside,
+	form {
+		align-self: start;
+		min-width: 0;
+		background: var(--surface);
+		border-top: 4px solid var(--ink);
+		padding: 14px;
+	}
+	aside {
+		display: grid;
+		gap: 6px;
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.entry {
+		padding: 10px 8px;
+		text-align: start;
+		font-size: 0.925rem;
+		border-left: 4px solid transparent;
+	}
+	.entry[aria-pressed='true'] {
+		background: var(--dim);
+		border-color: var(--blue);
+	}
+	.head,
+	footer {
+		justify-content: space-between;
+		flex-wrap: wrap;
+	}
+	.head {
+		padding-bottom: 12px;
+		border-bottom: 1px solid var(--line);
+	}
+	.head strong {
+		font-size: 1.12rem;
+	}
+	fieldset {
+		display: grid;
+		gap: 14px;
+		border: none;
+		padding: 14px 0;
+		margin: 0;
+		min-width: 0;
+		grid-template-columns: minmax(0, 1fr);
+	}
+	label,
+	.rule {
+		display: grid;
+		gap: 6px;
+		min-width: 0;
+		font-size: 0.9rem;
+		font-weight: 600;
+	}
+	input,
+	select {
+		min-width: 0;
+		width: 100%;
+		background: var(--paper);
+		border: 1px solid var(--line);
+		padding: 8px;
+		color: inherit;
+		font-size: 1rem;
+	}
+	.toggle {
+		align-self: end;
+		min-height: 44px;
+	}
+	.toggle input {
+		width: 18px;
+		height: 18px;
+		flex: none;
+	}
+	.modes {
+		flex-wrap: wrap;
+	}
+	.modes button {
+		flex: 1 0 auto;
+		background: var(--paper);
+	}
+	.modes button[aria-pressed='true'] {
+		background: var(--ink);
+		color: var(--surface);
+	}
+	.pair {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 10px;
+	}
+	.rule {
+		border-left: 3px solid var(--blue);
+		padding-inline-start: 8px;
+	}
+	.row {
+		gap: 3px;
+	}
+	.add {
+		justify-self: start;
+	}
+	p {
+		font-size: 0.875rem;
+		line-height: 1.5;
+		margin: 0;
+		color: var(--muted);
+	}
+	p.issue,
+	.remove {
+		color: var(--error);
+	}
+	p[role='status'] {
+		color: var(--success);
+	}
+	footer {
+		position: sticky;
+		bottom: 0;
+		background: var(--surface);
+		padding-top: 10px;
+		border-top: 1px solid var(--line);
+	}
+	footer button:last-child {
+		margin-left: auto;
+	}
+	@container (max-width:720px) {
+		.spread,
+		.pair {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		aside {
+			max-height: 13rem;
+			overflow: auto;
+		}
+		form,
+		aside {
+			padding: 10px;
+		}
+		.entry {
+			min-height: 44px;
+		}
+		.modes {
+			display: grid;
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+	}
+</style>

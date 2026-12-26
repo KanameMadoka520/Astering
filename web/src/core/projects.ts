@@ -59,7 +59,7 @@ const query: ProjectViewBucketsTasksListData['query'] = {
 	expand: ['comment_count', 'is_unread'],
 	per_page: size,
 }
-const keyFor = (p: number, v: number) => ['board', p, v] as const
+const keyFor = (p: number, v: number, revision?: string) => ['board', p, v, revision] as const
 function patchBody(before: Partial<Task | Project>, patch: Partial<Task | Project>) {
 	const ops = Object.entries(patch).flatMap<JsonPatchOp>(([k, value]) => {
 		const path = '/' + k
@@ -84,9 +84,29 @@ function patchBody(before: Partial<Task | Project>, patch: Partial<Task | Projec
 export function boardSource(session: Session, project: Project, view: ProjectView) {
 	const { cache, client } = session
 	const path = { project: project.id!, view: view.id! }
-	const queryKey = keyFor(path.project, path.view)
+	const queryKey = keyFor(path.project, path.view, view.updated)
 	const snapshot = () => cache.getQueryData<Bucket[]>(queryKey)
-	const extra = async (id: number, page: number, signal: AbortSignal) => {
+	const extra = async (
+		id: number,
+		page: number,
+		signal: AbortSignal,
+		pages = new Map<number, Bucket[]>(),
+	) => {
+		if (view.bucket_configuration_mode === 'filter') {
+			let lanes = pages.get(page)
+			if (!lanes) {
+				const { data } = await api.projectViewBucketsTasksList({
+					client,
+					path,
+					query: { ...query, page },
+					signal,
+				})
+				session.check()
+				lanes = data.items ?? []
+				pages.set(page, lanes)
+			}
+			return lanes.find((b) => b.id === id)?.tasks ?? []
+		}
 		const { data } = await api.projectViewTasksList({
 			client,
 			path,
@@ -105,11 +125,12 @@ export function boardSource(session: Session, project: Project, view: ProjectVie
 			const lanes = data.items ?? []
 			if (!existing) return lanes
 			// Keep the user's loaded pages across refetches. Avoid fetching any unopened lane tail.
+			const pages = new Map<number, Bucket[]>()
 			for (const b of lanes) {
 				const loaded = existing.find((l) => l.id === b.id)?.tasks?.length ?? 0
 				const count = Math.min(loaded, b.count ?? 0)
 				for (let page = 2; (page - 1) * size < count; page++) {
-					b.tasks = (b.tasks ?? []).concat(await extra(b.id!, page, signal))
+					b.tasks = (b.tasks ?? []).concat(await extra(b.id!, page, signal, pages))
 				}
 			}
 			return lanes
@@ -252,6 +273,10 @@ export function boardSource(session: Session, project: Project, view: ProjectVie
 			const { data } = await api.bucketsCreate({ client, path, body: { title } })
 			await changed()
 			return data
+		},
+		async ondeletebucket(bucket: number) {
+			await api.bucketsDelete({ client, path: { ...path, bucket } })
+			await Promise.all([invalidate(['projects']), changed()])
 		},
 		async onupdatebucket(b: Bucket, changes: Partial<Bucket>) {
 			const { data } = await api.bucketsUpdate({

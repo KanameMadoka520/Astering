@@ -7,11 +7,19 @@
 		view,
 		lang,
 		onselect,
-	}: { project: Project; view: ProjectView; lang: Lang; onselect: (view: ProjectView) => void } = $props()
+		manage,
+	}: {
+		project: Project
+		view: ProjectView
+		lang: Lang
+		onselect: (view: ProjectView) => void
+		manage?: () => void
+	} = $props()
 	const icons = { list: ListChecks, gantt: ChartGantt, table: Table2, kanban: Kanban }
 	let Icon = $derived(icons[view.view_kind ?? 'list'])
 	let zh = $derived(lang === 'zh-CN')
 	function choose(id: number) {
+		if (id === 0 && manage) return manage()
 		const next = project.views?.find((v) => v.id === id)
 		if (next) onselect(next)
 	}
@@ -22,11 +30,19 @@
 	<select
 		aria-label={zh ? '项目视图' : 'Project view'}
 		value={view.id}
-		onchange={(e) => choose(Number(e.currentTarget.value))}
+		onchange={(e) => {
+			const el = e.currentTarget
+			const id = Number(el.value)
+			el.value = String(view.id)
+			choose(id)
+		}}
 	>
 		{#each project.views ?? [] as option (option.id)}
 			<option value={option.id}>{labelFor(option, lang)}</option>
 		{/each}
+		{#if manage && project.max_permission === 2 && !project.is_archived}
+			<option value="0">{zh ? '管理视图…' : 'Manage views…'}</option>
+		{/if}
 	</select>
 </label>
 

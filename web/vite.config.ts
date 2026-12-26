@@ -6,6 +6,21 @@ const sdk = fileURLToPath(new URL('../frontend/src/client/generated', import.met
 const api = 'http://127.0.0.1:13457'
 export default defineConfig({
 	plugins: [svelte()],
+	optimizeDeps: {
+		include: [
+			'three',
+			'dompurify',
+			'marked',
+			'@tiptap/core',
+			'@tiptap/extension-table',
+			'@tiptap/extension-highlight',
+			'@tiptap/extension-subscript',
+			'@tiptap/extension-superscript',
+			'@tiptap/starter-kit',
+			'@tiptap/pm/state',
+			'@tanstack/virtual-core',
+		],
+	},
 	resolve: { alias: { '@sdk': sdk } },
 	server: {
 		host: '127.0.0.1',
