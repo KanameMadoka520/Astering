@@ -175,6 +175,7 @@ async fn save_due(app: &Application, p: i64, at: NaiveDateTime, zone: Tz) -> Res
     }
     let now = Utc::now();
     let date = now.with_timezone(&zone).date_naive().to_string();
+    let mut released = Vec::new();
     if !archived
         && store::previous(&mut tx, p, 0, "daily", &date)
             .await?
@@ -200,7 +201,7 @@ async fn save_due(app: &Application, p: i64, at: NaiveDateTime, zone: Tz) -> Res
             let expired:Option<i64>=sqlx::query_scalar("SELECT id FROM project_versions WHERE project_id=$1 AND kind='daily' ORDER BY sequence DESC LIMIT 1 OFFSET 30")
                 .bind(p).fetch_optional(&mut *tx).await?;
             if let Some(id) = expired {
-                store::remove(&mut tx, p, id).await?;
+                released = store::remove(&mut tx, p, id).await?;
             }
         }
     }
@@ -210,6 +211,7 @@ async fn save_due(app: &Application, p: i64, at: NaiveDateTime, zone: Tz) -> Res
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    crate::drive::reap_attachments(app, &released).await;
     Ok(())
 }
 

@@ -298,8 +298,9 @@ async fn remove(
     if input.confirm_name.is_empty() || row["name"] != input.confirm_name {
         return Err(INVALID);
     }
-    store::remove(&mut tx, p, v).await?;
+    let released = store::remove(&mut tx, p, v).await?;
     tx.commit().await?;
+    crate::drive::reap_attachments(&app, &released).await;
     Ok(StatusCode::NO_CONTENT)
 }
 

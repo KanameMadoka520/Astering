@@ -47,8 +47,9 @@ def isolated(root):
             END $$;""")
         assert sql("SELECT current_schema()")==schema
         url=f"postgres://lab:{os.environ['LAB_PASSWORD']}@{os.environ['LAB_PG']}:5432/identity?options=-csearch_path%3D{schema}"
-        def service(*,worker=False,fail=False):
-            return local(root,fail=fail,DATABASE_URL=url,ASTERING_JOBS_ACCOUNT_EXPIRY="1" if worker else "0")
+        def service(*,worker=False,fail=False,versions=False):
+            return local(root,fail=fail,DATABASE_URL=url,ASTERING_JOBS_ACCOUNT_EXPIRY="1" if worker else "0",
+                         ASTERING_JOBS_PROJECT_VERSIONS="1" if versions else "0")
         yield service
     finally:
         original(f"SET client_min_messages=warning; DROP SCHEMA {schema} CASCADE")
@@ -114,6 +115,13 @@ def checks(root,service):
             return fid
         deleted=mount(owner,tid)
         retained=mount(owner,shared_task)
+        daily=project(partner,"Historical reference")
+        daily_task=task(partner,daily)
+        partner(f"/projects/{daily}/users",body={"username":login["username"],"permission":1},code=201)
+        first=mount(owner,daily_task)
+        daily_aid=sql(f"SELECT id FROM task_attachments WHERE task_id={daily_task} AND file_id={first}")
+        path=f"/projects/{daily}/versions"
+        partner(path,body=save("Retired owner's reference"))
         rollback=mount(fault,fault_task)
         aid=sql(f"SELECT id FROM task_attachments WHERE task_id={shared_task} AND file_id={retained}")
         version=partner(f"/projects/{kept}/versions",body=save("Retain the original")).json()
@@ -213,6 +221,21 @@ def checks(root,service):
         assert not (root/str(retained)).exists()
         assert sql(f"SELECT count(*) FROM files WHERE id={retained}")=="0"
         print("ok • only the last snapshot pin releases the deleted owner's file after its live attachment is gone")
+        partner(f"/tasks/{daily_task}/attachments/{daily_aid}",method="DELETE",code=204)
+        assert (root/str(first)).read_bytes()==image
+        for n in range(29):
+            partner(path,body=save(f"Day {n+2}"))
+        sql(f"""UPDATE project_versions SET kind='daily',created_by_id=0,request_id='day-'||sequence
+            WHERE project_id={daily};
+            UPDATE projects SET title='New day' WHERE id={daily};
+            INSERT INTO project_version_schedules(project_id,next_run_at)
+            VALUES({daily},now()-interval '1 day')""")
+        with service(versions=True):
+            wait(f"NOT EXISTS(SELECT FROM files WHERE id={first})")
+        assert not (root/str(first)).exists()
+        assert partner(path).json()["total"]==30
+        assert partner(path).json()["items"][0]["sequence"]==31
+        print("ok • automatic rotation released the last file pin and preserved 30 daily snapshots")
         migration("down")
         assert sql("SELECT to_regclass('astering_account_cleanup') IS NULL")=="t"
         print("ok • shared task file, preserved history pins and check-in facts, stale sessions gone, successful migration reversal")
