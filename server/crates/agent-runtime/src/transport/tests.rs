@@ -122,6 +122,20 @@ async fn simulate(protocol: &'static str, stream: bool, case: u8) -> Result<(Ans
             if case == 3 {
                 return response.status(403).body(Body::from("fixture")).unwrap();
             }
+            if matches!(case, 4 | 5) {
+                let code = if case == 4 {
+                    "context_length_exceeded"
+                } else {
+                    "invalid_request"
+                };
+                return response
+                    .status(400)
+                    .body(Body::from(
+                        json!({"error":{"code":code,"message":"synthetic private data"}})
+                            .to_string(),
+                    ))
+                    .unwrap();
+            }
             if !stream {
                 return response
                     .header("content-type", "application/json")
@@ -181,6 +195,8 @@ async fn wire_fixture() {
         (1, Failure::Interrupted),
         (2, Failure::Http(307)),
         (3, Failure::Http(403)),
+        (4, Failure::Context),
+        (5, Failure::Http(400)),
     ] {
         assert_eq!(simulate("openai-chat", true, case).await.err(), Some(error));
     }

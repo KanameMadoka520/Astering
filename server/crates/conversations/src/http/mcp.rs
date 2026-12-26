@@ -1,0 +1,347 @@
+//! Private per-user remote MCP servers. Never return the decrypted record,
+//! and never apply JSON Patch against the record containing credentials.
+use super::Api;
+use axum::extract::rejection::JsonRejection;
+type Actor = Extension<(Owner, Principal)>;
+type Body<T> = std::result::Result<Json<T>, JsonRejection>;
+use crate::{Error, Files, Inner, Owner, Result, Uuid};
+use astering_agent_runtime::{
+    list,
+    mcp::{Endpoint, Peer},
+};
+use astering_identity::Principal;
+use axum::{
+    Extension, Json, Router,
+    extract::{DefaultBodyLimit, State},
+    http::StatusCode,
+    response::Response,
+    routing::{get, post},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
+mod catalog;
+
+pub(super) fn routes() -> Router<Api> {
+    Router::new()
+        .route(
+            "/user/settings/tcy-ai/mcp",
+            get(show).put(replace).patch(patch),
+        )
+        .route("/user/settings/tcy-ai/mcp/test", post(test))
+        .layer(DefaultBodyLimit::max(512 * 1024))
+}
+#[derive(Clone, Deserialize, Serialize, Default, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub(super) struct Connection {
+    #[serde(rename = "$schema", skip_serializing)]
+    _schema: Option<String>,
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    pub preset: String,
+    pub transport: String,
+    pub enabled: bool,
+    pub allow_write: bool,
+    pub allow_delete: bool,
+    #[serde(deserialize_with = "list")]
+    pub read_tools: Vec<String>,
+    pub revision: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    api_key: String,
+    pub has_key: bool,
+}
+#[derive(Deserialize, Serialize, Default)]
+#[serde(default, deny_unknown_fields)]
+struct Settings {
+    #[serde(rename = "$schema", skip_serializing)]
+    _schema: Option<String>,
+    revision: u64,
+    #[serde(deserialize_with = "list")]
+    connections: Vec<Connection>,
+}
+fn identifier(s: &str, n: usize) -> bool {
+    !s.is_empty()
+        && s.len() <= n
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+}
+// Every request, including a paged catalog or a legacy POST, must
+// recheck both the principal and the same credential destination. Never
+// hold an authorization transaction while connecting to another service.
+struct Guard {
+    api: Api,
+    actor: Principal,
+    id: String,
+    revision: String,
+    draft: Option<u64>,
+}
+#[astering_agent_runtime::async_trait]
+impl astering_agent_runtime::mcp::Authorization for Guard {
+    async fn current(&self) -> bool {
+        let Ok(tx) = self.api.identity.begin_authorized(&self.actor).await else {
+            return false;
+        };
+        if tx.commit().await.is_err() {
+            return false;
+        }
+        let Ok(owner) = Owner::new(self.actor.user_id.get()) else {
+            return false;
+        };
+        let Ok(data) = load(&self.api, owner).await else {
+            return false;
+        };
+        if let Some(revision) = self.draft {
+            return data.revision == revision;
+        }
+        data.connections
+            .iter()
+            .any(|c| c.enabled && c.id == self.id && c.revision == self.revision)
+    }
+}
+impl Connection {
+    fn reconcile(&mut self, old: &Settings) -> Result<()> {
+        self._schema = None;
+        self.has_key = false;
+        if !identifier(&self.id, 80)
+            || self.name.trim().is_empty()
+            || self.name.chars().count() > 100
+            || self.name.chars().any(char::is_control)
+            || self.api_key.len() > 8192
+            || self.api_key.chars().any(char::is_control)
+            || self.url.len() > 2048
+            || self.url.chars().any(char::is_whitespace)
+            || !matches!(self.transport.as_str(), "streamable_http" | "sse")
+            || !matches!(self.preset.as_str(), "wallos" | "custom")
+            || self.read_tools.len() > 100
+            || self.read_tools.iter().any(|name| !identifier(name, 128))
+        {
+            return Err(Error::InvalidPage);
+        }
+        let address = url::Url::parse(&self.url).map_err(|_| Error::InvalidPage)?;
+        if address.scheme() != "https"
+            || address.host_str().is_none()
+            || address.query().is_some()
+            || address.fragment().is_some()
+            || !address.username().is_empty()
+            || address.password().is_some()
+        {
+            return Err(Error::InvalidPage);
+        }
+        self.read_tools.sort();
+        self.read_tools.dedup();
+        let previous = old.connections.iter().find(|c| c.id == self.id);
+        if self.api_key.is_empty()
+            && let Some(prev) = previous
+            && !prev.api_key.is_empty()
+        {
+            if self.url != prev.url || self.transport != prev.transport {
+                return Err(Error::InvalidMetadata);
+            }
+            self.api_key.clone_from(&prev.api_key);
+        }
+        if self.enabled && self.api_key.trim().is_empty() {
+            return Err(Error::InvalidMetadata);
+        }
+        self.revision = previous.map(|c| c.revision.clone()).unwrap_or_default();
+        if self.revision.is_empty() || previous != Some(self) {
+            self.revision = Uuid::new_v4().to_string()
+        }
+        Ok(())
+    }
+    pub(super) async fn peer(
+        &self,
+        api: &Api,
+        actor: &Principal,
+        draft: Option<u64>,
+    ) -> Result<Box<dyn Peer>> {
+        let endpoint = Endpoint::new(&self.url, self.api_key.clone(), self.transport == "sse")
+            .map_err(|_| Error::InvalidMetadata)?;
+        let guard = Guard {
+            api: api.clone(),
+            actor: actor.clone(),
+            id: self.id.clone(),
+            revision: self.revision.clone(),
+            draft,
+        };
+        api.gateway
+            .mcp(endpoint.guarded(guard))
+            .await
+            .map_err(|_| Error::Remote)
+    }
+}
+impl Settings {
+    fn read(inner: &Inner, owner: Owner) -> Result<Self> {
+        match inner.files(owner).and_then(|f| f.load_mcp()) {
+            Err(Error::Missing) => Ok(Self::default()),
+            Err(e) => Err(e),
+            Ok(data) => Ok(serde_json::from_slice(&data)?),
+        }
+    }
+    fn redacted(mut self) -> Self {
+        for c in &mut self.connections {
+            c.has_key = !c.api_key.is_empty();
+            c.api_key = String::new();
+        }
+        self
+    }
+    fn apply(mut self, old: &Self) -> Result<Self> {
+        if self.revision != old.revision {
+            return Err(Error::Changed);
+        }
+        if self.revision >= 9_007_199_254_740_991 || self.connections.len() > 20 {
+            return Err(Error::InvalidPage);
+        }
+        let mut ids = BTreeSet::new();
+        for c in &mut self.connections {
+            if !ids.insert(c.id.clone()) {
+                return Err(Error::InvalidPage);
+            }
+            c.reconcile(old)?
+        }
+        self.revision += 1;
+        Ok(self)
+    }
+}
+async fn load(api: &Api, owner: Owner) -> Result<Settings> {
+    api.directory
+        .job(&api.directory.0.readers, move |inner, _| {
+            Settings::read(inner, owner)
+        })
+        .await
+}
+fn status(api: &Api, error: Error) -> Response {
+    match error {
+        Error::Changed => api.failure(StatusCode::CONFLICT, "mcp_settings_changed"),
+        Error::InvalidMetadata => api.failure(StatusCode::BAD_REQUEST, "mcp_credentials_required"),
+        Error::Remote => api.failure(StatusCode::BAD_GATEWAY, "mcp_connection_unavailable"),
+        other => api.error(other),
+    }
+}
+async fn show(State(api): State<Api>, Extension((owner, _)): Actor) -> Response {
+    match load(&api, owner).await {
+        Ok(data) => api.success("MCPSettings", data.redacted()),
+        Err(e) => status(&api, e),
+    }
+}
+async fn replace(State(api): State<Api>, actor: Actor, body: Body<Settings>) -> Response {
+    let Ok(Json(settings)) = body else {
+        return api.invalid();
+    };
+    save(api, actor, settings).await
+}
+async fn patch(State(api): State<Api>, actor: Actor, body: Body<Value>) -> Response {
+    let Ok(Json(patch)) = body else {
+        return api.invalid();
+    };
+    let old = match load(&api, actor.0.0).await {
+        Ok(v) => v.redacted(),
+        Err(e) => return status(&api, e),
+    };
+    let mut redacted = json!(old);
+    if patch.is_array() {
+        let Ok(ops) = serde_json::from_value::<json_patch::Patch>(patch) else {
+            return api.invalid();
+        };
+        if ops.0.len() > 128 {
+            return api.invalid();
+        }
+        for op in ops.0 {
+            if json_patch::patch(&mut redacted, &[op]).is_err() {
+                return status(&api, Error::Changed);
+            }
+            if redacted.to_string().len() > 512 * 1024 {
+                return api.invalid();
+            }
+        }
+    } else if patch.is_object() {
+        json_patch::merge(&mut redacted, &patch);
+    } else {
+        return api.invalid();
+    }
+    if redacted["revision"] != old.revision {
+        return status(&api, Error::Changed);
+    }
+    let Ok(data) = serde_json::from_value(redacted) else {
+        return api.invalid();
+    };
+    save(api, actor, data).await
+}
+async fn save(api: Api, Extension((owner, principal)): Actor, settings: Settings) -> Response {
+    let access = api.access(principal);
+    let response = api
+        .directory
+        .job(&api.directory.0.writers, move |inner, cancel| {
+            let account = inner.account(owner);
+            let _shared = account.lifecycle.read();
+            let _saved = account.settings.lock();
+            let settings = settings.apply(&Settings::read(inner, owner)?)?;
+            let files = Files::at(&inner.base, &inner.key, owner, true)?;
+            files.save_mcp(serde_json::to_vec(&settings)?, || {
+                cancel.check()?;
+                access.guard()
+            })?;
+            Ok(settings.redacted())
+        })
+        .await;
+    match response {
+        Ok(v) => api.success("MCPSettings", v),
+        Err(e) => status(&api, e),
+    }
+}
+async fn test(
+    State(api): State<Api>,
+    Extension((owner, actor)): Actor,
+    body: Body<Connection>,
+) -> Response {
+    let Ok(Json(mut c)) = body else {
+        return api.invalid();
+    };
+    let run = async {
+        let old = load(&api, owner).await?;
+        c.reconcile(&old)?;
+        let mut peer = c.peer(&api, &actor, Some(old.revision)).await?;
+        let tools = c.catalog(peer.as_mut()).await?;
+        let (name, version) = peer.info();
+        let data = json!({"endpoint":c.url,"server_name":name,"server_version":version,"tools":tools,"matched":tools.len(),"more_available":false});
+        peer.close().await;
+        if old.revision != load(&api, owner).await?.revision {
+            return Err(Error::Changed);
+        }
+        api.identity
+            .begin_authorized(&actor)
+            .await
+            .map_err(|_| Error::Forbidden)?
+            .commit()
+            .await
+            .map_err(|_| Error::Storage)?;
+        Ok(data)
+    };
+    match tokio::time::timeout(Duration::from_secs(20), run).await {
+        Ok(Ok(v)) => api.success("MCPTestResult", v),
+        Ok(Err(e)) => status(&api, e),
+        Err(_) => status(&api, Error::Remote),
+    }
+}
+pub(super) async fn selected(
+    api: &Api,
+    actor: &Principal,
+    ids: &[String],
+) -> Result<BTreeMap<String, Connection>> {
+    if ids.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let owner = Owner::new(actor.user_id.get())?;
+    let list = load(api, owner)
+        .await?
+        .connections
+        .into_iter()
+        .filter(|c| c.enabled && ids.contains(&c.id))
+        .map(|c| (c.id.clone(), c))
+        .collect::<BTreeMap<_, _>>();
+    if list.len() != ids.len() {
+        return Err(Error::Forbidden);
+    }
+    Ok(list)
+}

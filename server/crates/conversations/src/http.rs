@@ -1,3 +1,4 @@
+mod mcp;
 mod resources;
 pub(crate) mod runs;
 pub(crate) mod settings;
@@ -129,6 +130,7 @@ impl Directory {
             .route("/ai/conversations", get(list))
             .merge(resources::routes())
             .merge(settings::routes())
+            .merge(mcp::routes())
             .merge(runs::routes())
             .route(
                 "/ai/conversations/{id}/read",

@@ -138,12 +138,9 @@ pub(super) async fn run(
     if !input.attachment_ids.is_empty() {
         return api.error(Error::InvalidAttachment);
     }
-    if input.unavailable() {
-        return api.failure(
-            StatusCode::NOT_IMPLEMENTED,
-            "connection_capability_not_ready",
-        );
-    }
+    let Ok(bindings) = revisions(&api, &actor, &input.options.mcp_server_ids).await else {
+        return api.failure(StatusCode::BAD_REQUEST, "mcp_connection_unavailable");
+    };
     let mut history = Vec::new();
     for row in input.history {
         let Ok(item) = serde_json::from_value::<Turn>(row) else {
@@ -177,6 +174,7 @@ pub(super) async fn run(
         &serde_json::to_vec(&(
             fp,
             actor.session_id(),
+            &bindings,
             &selection.id,
             selection.provider.endpoint(),
             selection.provider.protocol(),
@@ -194,7 +192,7 @@ pub(super) async fn run(
         Err(e) => return api.error(e),
     };
     input.options.connection_id = selection.id;
-    let engine = Engine::new(
+    let mut engine = Engine::new(
         input.options,
         &selection.provider,
         selection.persona,
@@ -202,6 +200,7 @@ pub(super) async fn run(
         Message::new("user", input.message),
         &input.page_context,
     );
+    engine.mcp_revisions = bindings;
     let worker = Worker {
         lease,
         engine,

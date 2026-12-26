@@ -47,6 +47,8 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, thiserror::Error, Eq, PartialEq)]
 pub enum Error {
+    #[error("remote service unavailable")]
+    Remote,
     #[error("invalid conversation configuration")]
     Config,
     #[error("invalid conversation owner")]

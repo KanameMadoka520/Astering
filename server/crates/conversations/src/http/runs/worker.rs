@@ -1,5 +1,6 @@
 use super::*;
 mod delegate;
+mod external;
 use astering_agent_runtime::{Call, Execution};
 
 pub(super) struct Lease {
@@ -133,6 +134,7 @@ impl Worker {
             }
             if let Some(code) = &failure {
                 self.engine.stop_children();
+                self.engine.abandon_checkpoint(code);
                 self.engine.result["error_code"] = code.clone().into();
                 if let Some(old) = slot.turn.lock().as_ref()
                     && old["result"]["reply"]
@@ -198,6 +200,11 @@ impl Worker {
         if !self.engine.matches(&model.provider) {
             return Err("CONNECTION_CHANGED".into());
         }
+        if !self.engine.input.mcp_server_ids.is_empty() {
+            self.selected_mcp()
+                .await
+                .map_err(|_| "MCP_CONNECTION_CHANGED")?;
+        }
         Ok(model)
     }
     async fn advance(
@@ -215,6 +222,22 @@ impl Worker {
         // Web search is an isolated built-in. Never forward a search tool
         // to an injected domain executor, even if its name was registered.
         if let Step::Tool(call) = &step {
+            if call.function.name == "find_mcp_tools" && !required {
+                let started = Instant::now();
+                let result = self.discover_mcp(call).await;
+                self.engine.resolve(None, result, elapsed(started));
+                return Ok(None);
+            }
+            if call.function.name == "call_mcp_tool" && !required {
+                let started = Instant::now();
+                return match self.prepare_mcp(call).await {
+                    Ok(op) => Ok(op),
+                    Err(e) => {
+                        self.engine.resolve(None, Err(e), elapsed(started));
+                        Ok(None)
+                    }
+                };
+            }
             if call.function.name == "delegate_tasks" && !required {
                 self.delegate(call, &selection).await?;
                 return Ok(None);
@@ -237,6 +260,9 @@ impl Worker {
         };
         match step {
             Step::Model => {
+                if compact::automatic(&self.lease, &mut self.engine, &selection, false).await? {
+                    return Ok(None);
+                }
                 let visible = self.engine.definitions(&defs, selection.search.is_some());
                 let slot = self.lease.slot.clone();
                 let mut progress = |part: &str| {
@@ -261,12 +287,22 @@ impl Worker {
                     tokio::pin!(request);
                     loop {
                         tokio::select! {
-                            result=&mut request=>break result.map_err(|e|e.to_string())?,
+                            result=&mut request=>break result,
                             _=tokio::time::sleep(Duration::from_secs(2))=>{self.authorized().await?;}
                         }
                     }
                 };
                 self.authorized().await?;
+                let answer = match answer {
+                    Ok(reply) => reply,
+                    Err(astering_agent_runtime::Failure::Context)
+                        if compact::automatic(&self.lease, &mut self.engine, &selection, true)
+                            .await? =>
+                    {
+                        return Ok(None);
+                    }
+                    Err(e) => return Err(e.to_string()),
+                };
                 if required
                     && (answer.message.tool_calls.is_empty()
                         || answer
@@ -285,6 +321,7 @@ impl Worker {
                     offset,
                     selection.window,
                 );
+                self.engine.estimate_context(selection.context);
             }
             Step::Tool(call) => {
                 if call.function.name == "find_tools" {
@@ -390,12 +427,15 @@ impl Worker {
             self.engine.resolve(Some(op.id), Err(ToolError::Denied), 0);
             return Err("STOPPED".into());
         }
-        let result = self
-            .lease
-            .api
-            .tools
-            .execute(&self.lease.actor, &op.call, &op.plan, op.id)
-            .await;
+        let result = if op.call.function.name == "call_mcp_tool" {
+            self.execute_mcp(&op).await
+        } else {
+            self.lease
+                .api
+                .tools
+                .execute(&self.lease.actor, &op.call, &op.plan, op.id)
+                .await
+        };
         let unknown = matches!(result, Err(ToolError::Unknown));
         self.engine.resolve(Some(op.id), result, elapsed(started));
         if unknown {

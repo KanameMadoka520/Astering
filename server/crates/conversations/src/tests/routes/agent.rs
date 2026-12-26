@@ -148,6 +148,7 @@ async fn go(db: PgPool, _: String) {
     search_cases(&app, &a, &b, &shared).await;
     run_cases(&app, &b, &c, &shared, &tools).await;
     child_cases(&app, &b, &shared, &tools).await;
+    external::exercise(&app, &a, &b, &shared).await;
     let suspended = api(&app, &b, "POST", BASE, json!({"title":"revocation"}), 201).await;
     let path = format!("{BASE}/{}", suspended["id"].as_str().unwrap());
     let payload = json!({"request_id":Uuid::new_v4(),"message":"stop"});
@@ -227,9 +228,17 @@ impl Tools for TestTools {
         Ok(json!({"applied":true}))
     }
 }
+mod external;
 struct Fixture;
 #[async_trait]
 impl Gateway for Fixture {
+    async fn mcp(
+        &self,
+        endpoint: astering_agent_runtime::mcp::Endpoint,
+    ) -> std::result::Result<Box<dyn astering_agent_runtime::mcp::Peer>, Failure> {
+        assert_eq!(endpoint.url(), "https://remote.invalid/mcp");
+        Ok(Box::new(external::FakeServer))
+    }
     async fn search(
         &self,
         p: &astering_agent_runtime::SearchProvider,
@@ -335,7 +344,29 @@ impl Gateway for Fixture {
                 arguments: arguments.to_string(),
             },
         };
-        if let Some(mode) = last.content.strip_prefix("split-") {
+        if last.content.starts_with("mcp-")
+            || last.content.contains("discovery") && last.content.contains("server_id")
+        {
+            let m = messages
+                .iter()
+                .rev()
+                .find_map(|m| m.content.strip_prefix("mcp-"))
+                .unwrap();
+            assert!(tools.iter().any(|d| d.name == "find_mcp_tools"));
+            assert!(tools.iter().any(|d| d.name == "call_mcp_tool"));
+            if last.content.starts_with("mcp-") && m != "missing" {
+                msg.tool_calls
+                    .push(call("find_mcp_tools", json!({"server_id":"remote"})));
+            } else {
+                msg.tool_calls.push(call("call_mcp_tool",json!({"server_id":"remote","tool_name":if m=="read"{"read"}else{"write"},"arguments":{"id":if m=="invalid"{0}else{7}}})));
+            }
+        } else if last.content == "over-context" {
+            if messages.iter().any(|m| m.content.starts_with("obsolete")) {
+                return Err(Failure::Context);
+            }
+            assert!(messages.iter().any(|m| m.content.contains("简报")));
+            msg.content = "resumed".into()
+        } else if let Some(mode) = last.content.strip_prefix("split-") {
             assert_eq!(
                 tools.iter().any(|d| d.name == "delegate_tasks"),
                 mode != "off"
@@ -676,6 +707,30 @@ async fn search_cases(app: &Router, a: &str, b: &str, shared: &str) {
 
 async fn run_cases(app: &Router, b: &str, c: &str, shared: &str, tools: &TestTools) {
     let endpoint = "/api/v2/ai/run";
+    for fail in [false, true] {
+        let text = format!(
+            "obsolete{}{}",
+            " text".repeat(1500),
+            if fail { "simulate_summary_failure" } else { "" }
+        );
+        let data = json!({"request_id":Uuid::new_v4(),"connection_id":shared,"message":"over-context",
+            "history":[{"role":"user","content":text}]});
+        let reply = api(app, b, "POST", endpoint, data, 200).await;
+        let checkpoint = &reply["auto_compactions"][0];
+        if fail {
+            assert_eq!(checkpoint["status"], "failed");
+            assert!(reply["reply"].as_str().unwrap_or_default().is_empty())
+        } else {
+            assert_eq!(checkpoint["status"], "completed");
+            assert_eq!(checkpoint["summary"], "简报");
+            assert_eq!(reply["budget"]["rounds"], 1);
+            assert_eq!(reply["reply"], "resumed");
+            assert!(
+                checkpoint["after_tokens"].as_i64().unwrap()
+                    < checkpoint["before_tokens"].as_i64().unwrap()
+            );
+        }
+    }
     let key = Uuid::new_v4().to_string();
     let command = json!({"request_id":key,"connection_id":shared,"message":"wait","history":[{"role":"user","content":"earlier"}]});
     let duplicate = async {

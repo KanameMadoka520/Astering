@@ -33,6 +33,9 @@ impl State {
         } else {
             visible_tools(&self.input, domain, &self.available)
         };
+        if !self.input.mcp_server_ids.is_empty() && !required {
+            defs.extend(super::external::definitions())
+        }
         if self.input.enable_subagents && !required {
             defs.push(super::delegate::delegate_definition())
         }

@@ -4,6 +4,7 @@
 //! registry, default credential or shared message cache is used here.
 mod discovery;
 pub use discovery::list_models;
+pub mod mcp;
 mod policy;
 mod protocol;
 pub mod speech;
@@ -18,6 +19,8 @@ pub use transport::{
 
 #[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]
 pub enum Failure {
+    #[error("PROVIDER_CONTEXT_OVERFLOW")]
+    Context,
     #[error("INVALID_SETTINGS")]
     Invalid,
     #[error("CONNECTION_UNAVAILABLE")]
@@ -39,4 +42,6 @@ pub enum Failure {
 }
 type Result<T> = std::result::Result<T, Failure>;
 mod engine;
-pub use engine::{Execution, Review, State, Step, prompt, visible_tools};
+pub use engine::{
+    ContextPolicy, Execution, Review, State, Step, prompt, version_summary, visible_tools,
+};

@@ -8,12 +8,21 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, VecDeque};
 use uuid::Uuid;
+mod context;
 mod delegate;
+mod external;
+mod receipts;
+pub use context::ContextPolicy;
+pub use receipts::version_summary;
 mod search;
 
 #[derive(Serialize, Deserialize)]
 pub struct State {
     pub input: Options,
+    #[serde(default)]
+    pub mcp_revisions: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub mcp_tickets: Vec<Value>,
     pub messages: Vec<Message>,
     pub pending: VecDeque<Call>,
     pub available: BTreeSet<String>,
@@ -25,6 +34,8 @@ pub struct State {
     pub image_refs: Vec<(usize, usize, String)>,
     pub v3_state: u8,
     usage: Usage,
+    #[serde(default)]
+    context: context::Calibration,
     preview: Option<Plan>,
     #[serde(rename = "v3_approved")]
     approved: bool,
@@ -87,7 +98,7 @@ pub fn visible_tools(
         if !options.allows(d)
             || matches!(
                 d.name.as_str(),
-                "find_tools" | "web_search" | "delegate_tasks"
+                "find_tools" | "web_search" | "delegate_tasks" | "find_mcp_tools" | "call_mcp_tool"
             )
         {
             continue;
@@ -138,12 +149,15 @@ impl State {
             input,
             messages,
             history_start,
+            mcp_revisions: Default::default(),
+            mcp_tickets: vec![],
             image_refs: vec![],
             pending: VecDeque::new(),
             available: BTreeSet::new(),
             result,
             v3_state: 1,
             usage: Usage::default(),
+            context: context::Calibration::default(),
             preview: None,
             approved: false,
             force_review: false,
@@ -211,6 +225,7 @@ impl State {
             "tool_calls":answer.message.tool_calls,"loaded_tools":defs.iter().map(|d|&d.name).collect::<Vec<_>>(),
             "text":answer.message.content,"output_characters":answer.message.content.chars().count(),
             "stop_reason":answer.stop_reason,"context_window":window,"max_output_tokens":p.max_output()});
+        self.calibrate(answer.usage);
         self.usage.accumulate(answer.usage);
         self.result["usage"] = json!(self.usage);
         self.result["model"] = answer.model.into();
@@ -269,7 +284,11 @@ impl State {
                 self.input.allows(d)
                     && !matches!(
                         d.name.as_str(),
-                        "find_tools" | "web_search" | "delegate_tasks"
+                        "find_tools"
+                            | "web_search"
+                            | "delegate_tasks"
+                            | "find_mcp_tools"
+                            | "call_mcp_tool"
                     )
             })
             .filter(|d| {
@@ -299,6 +318,15 @@ impl State {
             return Err(ToolError::Invalid);
         }
         let review = self.input.review(d, &plan)?;
+        self.prepare_checked(call, plan, review, false)
+    }
+    fn prepare_checked(
+        &mut self,
+        call: &Call,
+        plan: Plan,
+        review: bool,
+        external: bool,
+    ) -> std::result::Result<Option<Execution>, ToolError> {
         let b = &self.result["budget"];
         let cost = number(&b["operations"]).saturating_add(plan.units.into());
         if cost > number(&b["operation_limit"]) {
@@ -316,8 +344,11 @@ impl State {
             .and_then(|s| Uuid::parse_str(s).ok())
             .filter(|_| approved)
             .unwrap_or_else(Uuid::new_v4);
-        let mut receipt = json!({"id":id,"tool":d.name,"arguments":call.function.arguments,"before":plan.before.to_string(),"after":plan.after.to_string(),
+        let mut receipt = json!({"id":id,"tool":call.function.name,"arguments":call.function.arguments,"before":plan.before.to_string(),"after":plan.after.to_string(),
             "version":plan.version,"units":plan.units,"project_ids":plan.project_ids,"approved":approved,"verified":false,"status":"prepared"});
+        if external {
+            receipt["external"] = plan.before.clone()
+        }
         if (review || self.force_review) && !approved {
             self.preview = Some(plan);
             self.approved = false;
@@ -364,6 +395,13 @@ impl State {
                     Err(_) => "failed",
                 };
                 receipt["status"] = code.into();
+                if receipt["external"].is_null()
+                    && receipt["tool"] == call.function.name
+                    && receipts::project_tool(&call.function.name)
+                    && result.as_ref().is_ok_and(|v| v["verified"] == true)
+                {
+                    receipt["verified"] = true.into();
+                }
                 if let Err(e) = &result {
                     receipt["error_code"] = e.to_string().into()
                 }
@@ -372,15 +410,24 @@ impl State {
             inc(&mut self.result["budget"]["operations"], 1)
         }
         self.clear_review();
+        let projection = result
+            .as_ref()
+            .ok()
+            .and_then(|v| version_summary(&call.function.name, v));
         let ok = result.is_ok();
         let value = result
-            .unwrap_or_else(|e| if e==ToolError::NotLoaded {
+            .unwrap_or_else(|e| if e==ToolError::NotLoaded && call.function.name=="call_mcp_tool"{
+                json!({"error_code":e.to_string(),"next":{"name":"find_mcp_tools","note":"Load the exact external tool for this turn."}})
+            }else if e==ToolError::NotLoaded {
                 json!({"error_code":e.to_string(),"next":{"name":"find_tools","arguments":{"query":call.function.name}}})
             } else {json!({"error_code":e.to_string()})})
             .to_string();
         let round = self.result["budget"]["rounds"].clone();
         arr(&mut self.result["actions"]).push(json!({"round":round,"tool":call.function.name,"arguments":call.function.arguments,"result":value,"success":ok,"duration_ms":duration}));
-        self.messages.push(Message::tool(&call.id, value));
+        self.messages.push(Message::tool(
+            &call.id,
+            projection.map_or(value, |summary| summary.to_string()),
+        ));
     }
     pub fn steer(&mut self, text: &str) {
         while let Some(call) = self.pending.pop_front() {

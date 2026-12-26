@@ -142,7 +142,28 @@ mod simulation {
     struct Local;
 
     #[async_trait]
+    impl astering_agent_runtime::mcp::Peer for Local {
+        fn info(&self) -> (&str, &str) {
+            ("Synthetic peer", "1")
+        }
+        async fn catalog(&mut self) -> std::result::Result<Vec<Value>, Failure> {
+            Ok(vec![
+                json!({"name":"inspect","description":"Synthetic test","inputSchema":{"type":"object"}}),
+            ])
+        }
+        async fn call(&mut self, _: &str, _: &Value) -> std::result::Result<Value, Failure> {
+            panic!("a browser probe must not execute a remote tool")
+        }
+    }
+    #[async_trait]
     impl Gateway for Local {
+        async fn mcp(
+            &self,
+            endpoint: astering_agent_runtime::mcp::Endpoint,
+        ) -> std::result::Result<Box<dyn astering_agent_runtime::mcp::Peer>, Failure> {
+            assert_eq!(endpoint.url(), "https://remote.invalid/mcp");
+            Ok(Box::new(Local))
+        }
         async fn search(
             &self,
             p: &astering_agent_runtime::SearchProvider,

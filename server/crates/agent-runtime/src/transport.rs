@@ -129,6 +129,9 @@ impl Provider {
 
 #[async_trait]
 pub trait Gateway: Send + Sync {
+    async fn mcp(&self, _endpoint: crate::mcp::Endpoint) -> Result<Box<dyn crate::mcp::Peer>> {
+        Err(Failure::Unavailable)
+    }
     /// Mock gateways never fall through to an external search service.
     async fn search(&self, _p: &SearchProvider, _query: &str) -> Result<SearchReport> {
         Err(Failure::Unavailable)
@@ -146,6 +149,9 @@ pub trait Gateway: Send + Sync {
 pub struct Network;
 #[async_trait]
 impl Gateway for Network {
+    async fn mcp(&self, endpoint: crate::mcp::Endpoint) -> Result<Box<dyn crate::mcp::Peer>> {
+        crate::mcp::open(endpoint).await
+    }
     async fn search(&self, p: &SearchProvider, query: &str) -> Result<SearchReport> {
         p.search(query).await
     }
@@ -279,7 +285,40 @@ async fn wire(
         .map_err(|_| Failure::Transport)?;
     drop(body);
     if !res.status().is_success() {
-        return Err(Failure::Http(res.status().as_u16()));
+        let status = res.status().as_u16();
+        // Retry only an explicit context rejection. Never surface the
+        // provider body, which may contain parts of the prompt.
+        if matches!(status, 400 | 413 | 422) {
+            let mut reason = Vec::new();
+            while let Ok(Some(chunk)) = res.chunk().await {
+                if reason.len() + chunk.len() > 16384 {
+                    break;
+                }
+                reason.extend_from_slice(&chunk)
+            }
+            if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&reason) {
+                let code = v["error"]["code"].as_str().unwrap_or_default();
+                let text = v["error"]["message"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                if matches!(
+                    code,
+                    "context_length_exceeded" | "context_window_exceeded" | "input_too_long"
+                ) || [
+                    "maximum context length",
+                    "input token count exceeds",
+                    "context window exceeded",
+                    "prompt is too long",
+                ]
+                .iter()
+                .any(|message| text.contains(message))
+                {
+                    return Err(Failure::Context);
+                }
+            }
+        }
+        return Err(Failure::Http(status));
     }
     let stream = res
         .headers()

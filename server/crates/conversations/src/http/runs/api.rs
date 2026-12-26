@@ -23,12 +23,6 @@ async fn send(State(api): State<Api>, actor: Actor, path: ChatPath, body: Body<V
     let Ok(input) = Request::parse(raw) else {
         return api.invalid();
     };
-    if input.unavailable() {
-        return api.failure(
-            StatusCode::NOT_IMPLEMENTED,
-            "connection_capability_not_ready",
-        );
-    }
     start(api, actor, id, Command::New(Box::new(input), fp)).await
 }
 async fn review(
@@ -48,6 +42,14 @@ enum Command {
 }
 
 async fn start(api: Api, Extension((owner, actor)): Actor, id: Uuid, command: Command) -> Response {
+    let bindings = if let Command::New(input, _) = &command {
+        match revisions(&api, &actor, &input.options.mcp_server_ids).await {
+            Ok(grants) => grants,
+            Err(_) => return api.failure(StatusCode::BAD_REQUEST, "mcp_connection_unavailable"),
+        }
+    } else {
+        Default::default()
+    };
     let key = match &command {
         Command::New(input, _) => input.options.connection_id.clone(),
         Command::Review(_) => {
@@ -111,7 +113,7 @@ async fn start(api: Api, Extension((owner, actor)): Actor, id: Uuid, command: Co
                 files: &files,
                 raw: &raw,
             };
-            let (turn, engine) = match command {
+            let (turn, mut engine) = match command {
                 Command::New(input, fp) => source.start(&mut doc, *input, fp)?,
                 Command::Review(input) => {
                     let mut turn = doc.last()?;
@@ -135,6 +137,9 @@ async fn start(api: Api, Extension((owner, actor)): Actor, id: Uuid, command: Co
                     (turn, state)
                 }
             };
+            if append {
+                engine.mcp_revisions = bindings;
+            }
             doc.update(&turn, &engine, append)?;
             let bytes = doc.encode()?;
             let record = Record::parse(&bytes, id, true)?;

@@ -376,6 +376,24 @@ impl<'a> Files<'a> {
     pub fn settings(base: &Path, key: &'a Key, owner: Owner, create: bool) -> Result<Self> {
         Self::under(base, key, owner, create, &[".tcymc-ai"])
     }
+    pub fn load_mcp(&self) -> Result<Vec<u8>> {
+        Ok(self
+            .load(
+                ".mcp-settings",
+                &format!("mcp:{}", self.owner.0),
+                512 * 1024,
+            )?
+            .1)
+    }
+    pub fn save_mcp<G>(&self, plain: Vec<u8>, validate: impl FnOnce() -> Result<G>) -> Result<()> {
+        self.save(
+            ".mcp-settings",
+            &format!("mcp:{}", self.owner.0),
+            plain,
+            512 * 1024 - OVERHEAD,
+            validate,
+        )
+    }
     pub fn load_settings(&self) -> Result<Vec<u8>> {
         let uid = self.owner.0.to_string();
         Ok(self.load(&format!("{uid}.enc"), &uid, 24 * 1024 * 1024)?.1)

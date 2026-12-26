@@ -120,6 +120,7 @@ pub(super) struct Selection {
     pub id: String,
     pub image: bool,
     pub window: u64,
+    pub context: astering_agent_runtime::ContextPolicy,
 }
 
 fn read(inner: &Inner, owner: Owner) -> Result<Value> {
@@ -361,6 +362,14 @@ impl Catalog {
                 .as_array()
                 .is_some_and(|a| a.iter().any(|k| k == "image")),
             window: resolved["context_window"].as_u64().unwrap_or_default(),
+            context: astering_agent_runtime::ContextPolicy {
+                window: resolved["context_window"].as_u64().unwrap_or_default(),
+                output: resolved["max_output_tokens"].as_u64().unwrap_or_default(),
+                disabled: connection["disable_auto_compact"] == true,
+                threshold: connection["auto_compact_tokens"]
+                    .as_u64()
+                    .unwrap_or_default(),
+            },
         })
     }
 }

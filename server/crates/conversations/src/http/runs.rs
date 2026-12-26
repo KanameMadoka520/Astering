@@ -121,9 +121,17 @@ impl Request {
         }
         Ok(input)
     }
-    fn unavailable(&self) -> bool {
-        !self.options.mcp_server_ids.is_empty()
-    }
+}
+async fn revisions(
+    api: &Api,
+    actor: &Principal,
+    ids: &[String],
+) -> Result<std::collections::BTreeMap<String, String>> {
+    Ok(super::mcp::selected(api, actor, ids)
+        .await?
+        .into_iter()
+        .map(|(id, c)| (id, c.revision))
+        .collect())
 }
 pub(super) fn routes() -> Router<Api> {
     api::routes()
