@@ -231,9 +231,8 @@ pub(crate) async fn create_in(
         assigned.push(json!({"id":target,"project_view_id":lane.id}));
     }
     let positions = ordering::prepend(&mut *tx, p, id).await?;
-    if actor.human().is_some() {
-        sqlx::query("INSERT INTO subscriptions (entity_type,entity_id,user_id,created) VALUES(3,$1,$2,now()) ON CONFLICT DO NOTHING")
-     .bind(id).bind(actor.id()).execute(&mut *tx).await?;
+    if actor.id() > 0 {
+        crate::notifications::subscriptions::implicit(&mut *tx, id, p, &[actor.id()]).await?;
     }
     let mut item = tasks::one(&mut *tx, actor, id).await?;
     item["positions"] = positions.into();

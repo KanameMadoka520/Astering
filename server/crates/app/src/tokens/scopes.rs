@@ -9,6 +9,16 @@ use serde_json::{Value, json};
 type Scope = (&'static str, &'static str, &'static str, &'static str);
 const ROUTES: &[Scope] = &[
     ("other", "routes", "GET", "/routes"),
+    ("notifications", "read_all", "GET", "/notifications"),
+    ("notifications", "update", "PUT", "/notifications/{id}"),
+    ("notifications", "delete", "DELETE", "/notifications"),
+    (
+        "notifications",
+        "mark_all_as_read",
+        "POST",
+        "/notifications",
+    ),
+    ("feeds", "access", "GET", "/notifications.atom"),
     (
         "client",
         "notifications_snapshot",

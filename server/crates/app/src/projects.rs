@@ -178,8 +178,13 @@ pub async fn projects(
             .or_default()
             .push(v);
     }
+    let mut subscriptions =
+        crate::notifications::subscriptions::projects(&mut tx, actor.id(), &page_ids).await?;
     tx.commit().await?;
     for (item, id) in projects.iter_mut().zip(page_ids) {
+        if let Some(sub) = subscriptions.remove(&id) {
+            item["subscription"] = sub;
+        }
         item["views"] = all_views.remove(&id).unwrap_or_default().into();
         item["max_permission"] = if target.is_some() || page.has("expand", "permissions") {
             if id < 0 {

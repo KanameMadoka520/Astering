@@ -172,6 +172,7 @@ pub(super) async fn assign(
         .bind(&adding)
         .execute(&mut *db)
         .await?;
+        crate::notifications::subscriptions::implicit(db, id, p, &adding).await?;
     }
     touch(db, p).await
 }

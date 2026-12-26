@@ -345,17 +345,8 @@ async fn details(
         .remove(&id.0)
         .ok_or_else(Problem::no_task)?;
     item["max_permission"] = access.into();
-    if let Some((sid, created)) = sqlx::query_as::<_, (i64, chrono::NaiveDateTime)>(
-        "SELECT id,created FROM subscriptions
-        WHERE user_id=$1 AND entity_type=3 AND entity_id=$2 AND NOT muted",
-    )
-    .bind(actor.id())
-    .bind(id)
-    .fetch_optional(&mut *tx)
-    .await?
-    {
-        item["subscription"] =
-            json!({"id":sid,"created":stamp(Some(created)),"entity_id":id,"entity":"task"});
+    if let Some(sub) = crate::notifications::subscriptions::task(tx, actor.id(), p, id).await? {
+        item["subscription"] = sub;
     }
     Ok(app.envelope("TaskReadOneBody", item))
 }

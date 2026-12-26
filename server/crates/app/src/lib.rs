@@ -11,6 +11,7 @@ mod error;
 mod live;
 mod mutations;
 mod notes;
+mod notifications;
 mod projects;
 mod query;
 mod resources;
@@ -118,6 +119,7 @@ impl Application {
             .merge(compass::routes())
             .merge(self.0.drive.routes())
             .merge(notes::routes())
+            .merge(notifications::routes())
             .merge(live::routes())
             .merge(board::routes())
             .merge(tasks::routes())
