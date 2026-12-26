@@ -39,7 +39,7 @@ export function taskQuery(session: Session, id: number | null) {
 			const { data } = await api.tasksRead({
 				client: session.client,
 				path: { task: id! },
-				query: { expand: ['buckets', 'comment_count'] },
+				query: { expand: ['buckets', 'comment_count', 'is_unread'] },
 				signal,
 			})
 			session.check()

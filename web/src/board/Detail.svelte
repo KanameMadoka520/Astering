@@ -1,4 +1,5 @@
 <script lang="ts">
+	import TaskRead from '../tasks/TaskRead.svelte'
 	import Subscribe from '../notifications/Subscribe.svelte'
 	import { instance } from '../core/instance'
 	import { tracking } from '../time/gate'
@@ -108,6 +109,9 @@
 			{/if}
 		</div>
 		{#key task.id}
+			{#if !board.mask && current.is_unread && board.props.selection === current.id && board.props.detail?.id === current.id && board.props.session && !board.props.session.guest}
+				<TaskRead session={board.props.session} id={current.id} zh={board.props.lang === 'zh-CN'} />
+			{/if}
 			{#if path && parent !== undefined}
 				{#if board.index.loaded.has(parent)}
 					<button class="ba-control path" onclick={() => select(board.index.loaded.get(parent!)?.task)}>

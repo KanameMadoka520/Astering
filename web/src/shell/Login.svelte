@@ -5,7 +5,8 @@
 	import { begin, readEntry, receive, type Entry } from '../access/entry'
 	import { legalLink } from '../core/instance'
 	import type { AuthInfo, Provider, VikunjaInfos } from '@sdk/types.gen'
-	import { anonymous, Failure, accounts, forget, type SignIn } from '../core/session'
+	import SignOutAll from './SignOutAll.svelte'
+	import { retryClearBrowser, anonymous, Failure, accounts, forget, type SignIn } from '../core/session'
 	import type { RememberedAccount } from '@sdk/types.gen'
 	import type { Lang } from '../board/types'
 	import Brand from './Brand.svelte'
@@ -18,6 +19,8 @@
 		change,
 		navigate,
 		offline = false,
+		partialSignOut,
+		cleared,
 	}: {
 		entry?: Entry
 		change: (v?: Entry) => void
@@ -26,6 +29,8 @@
 		language: () => void
 		login: (req: SignIn) => Promise<void>
 		offline?: boolean
+		partialSignOut: boolean
+		cleared: () => void
 	} = $props()
 	let zh = $derived(lang === 'zh-CN')
 	let username = $state(''),
@@ -38,8 +43,11 @@
 		failure = $state(''),
 		known = $state.raw<RememberedAccount[]>([])
 	let otpInput = $state<HTMLInputElement>()
+	let generation = 0
 	async function refresh() {
-		known = await accounts()
+		const current = ++generation
+		const list = await accounts()
+		if (generation === current) known = list
 	}
 
 	let site = $state.raw<VikunjaInfos>()
@@ -277,6 +285,24 @@
 							{zh ? '重试' : 'Retry'}
 						</button>
 					</p>{/if}
+				{#if partialSignOut}
+					<p role="alert">
+						{zh
+							? '当前登录已退出，其他账号的退出状态尚未确认。请核对后重试。'
+							: 'Your current session ended. We could not confirm the remaining sign-outs. Review and retry.'}
+					</p>
+					<SignOutAll
+						{zh}
+						{busy}
+						action={() =>
+							run(async () => {
+								await retryClearBrowser(scope.signal)
+								generation++
+								known = []
+								cleared()
+							})}
+					/>
+				{/if}
 				{#each known as entry (entry.session_id)}
 					<div class="remember">
 						<button

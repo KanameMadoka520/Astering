@@ -60,7 +60,9 @@
 		offline = false
 		document.title = 'Astering'
 	}
-	function exit() {
+	let partialSignOut = $state(false)
+	function exit(reason?: 'partial') {
+		partialSignOut = reason === 'partial'
 		reset()
 		nav.go('/', true)
 		channel?.postMessage('ended')
@@ -75,6 +77,7 @@
 			return
 		}
 		session?.close()
+		partialSignOut = false
 		session = next
 		if (entry?.kind === 'remove')
 			nav.go('/user/settings/deletion#accountDeletionConfirm=' + entry.token, true)
@@ -129,6 +132,7 @@
 		if (!publicPath && !invite && typeof BroadcastChannel !== 'undefined') {
 			channel = new BroadcastChannel('astering.session')
 			channel.onmessage = () => {
+				partialSignOut = false
 				if (!session && entry && !['authorize', 'remove'].includes(entry.kind)) return
 				entry = undefined
 				reset()
@@ -210,6 +214,11 @@
 	{/key}
 {:else}
 	<Login
+		{partialSignOut}
+		cleared={() => {
+			partialSignOut = false
+			channel?.postMessage('ended')
+		}}
 		{entry}
 		change={(next) => (entry = next)}
 		navigate={(path) => nav.go(path, true)}

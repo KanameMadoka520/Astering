@@ -1,5 +1,6 @@
 <script lang="ts">
 	import ProjectView from '../workspace/Project.svelte'
+	import SignOutAll from './SignOutAll.svelte'
 	import { loadProgress, progressKey, saveProgress } from '../search/progress'
 	import { onMount, untrack } from 'svelte'
 	import { getNativeAndroidClientInfo, openNativeAndroidClientSettings } from '../native/bridge'
@@ -69,7 +70,7 @@
 		lang: Lang
 		language: () => void
 		nav: Navigation
-		exit: () => void
+		exit: (reason?: 'partial') => void
 		theme: Theme
 		appearance: (v: Theme) => void
 	} = $props()
@@ -217,17 +218,20 @@
 		menu?.close()
 		nav.go(url)
 	}
-	async function leave(remember: boolean) {
+	async function leave(remember: boolean, all = false) {
+		if (busy) return
 		if (!nav.mayLeave()) return
 		busy = true
 		problem = false
 		try {
+			let partial = false
 			if (remember) await session.remember()
 			else {
-				await session.logout()
+				if (all) partial = !(await session.logoutBrowser())
+				else await session.logout()
 				if (clearDrafts) clearDeviceDrafts(session.user.id!)
 			}
-			exit()
+			exit(partial ? 'partial' : undefined)
 		} catch {
 			problem = true
 		} finally {
@@ -875,13 +879,14 @@
 				<label>
 					<input type="checkbox" disabled={busy} bind:checked={clearDrafts} />
 					{zh
-						? '退出时清除本机的星图草稿（' + draftCount + '）'
-						: 'Clear local Compass drafts on sign out (' + draftCount + ')'}
+						? '退出时清除本账号在本机的星图草稿（' + draftCount + '）'
+						: 'Clear this account’s local Compass drafts on sign out (' + draftCount + ')'}
 				</label>
 			{/if}
 			<button class="action" disabled={busy} onclick={() => leave(false)}>
 				<LogOut size={18} />{zh ? '退出登录' : 'Sign out'}
 			</button>
+			<SignOutAll {zh} {busy} action={() => leave(false, true)} />
 			{#if problem}<p class="issue" role="alert">
 					{zh
 						? '未能完成账户操作，请确认网络后再试。'

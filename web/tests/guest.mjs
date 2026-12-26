@@ -54,6 +54,10 @@ async function run(width, token, sea, view) {
 			const route = new URL(req.url()).pathname
 			if (route.startsWith('/api/v2/')) paths.push(route.replace(/shares\/[^/]+\/auth/, 'shares/key/auth'))
 		})
+		await p.addInitScript(() => {
+			const now = Date.now.bind(Date)
+			Date.now = () => now() + (globalThis.advance || 0)
+		})
 		await p.goto(url + entry)
 		if (protectedLink) {
 			const field = p.getByLabel('分享密码', { exact: true })
@@ -69,6 +73,14 @@ async function run(width, token, sea, view) {
 		await expect(detail).toBeVisible()
 		await expect(detail).toContainText(task.title)
 		await expect(p.locator('#rail')).toHaveCount(0)
+		const renewal = p.waitForResponse((r) => new URL(r.url()).pathname === '/api/v2/user/token')
+		await p.evaluate(() => {
+			globalThis.advance = 365 * 86400000
+			document.dispatchEvent(new Event('visibilitychange'))
+		})
+		const reply = await renewal
+		assert.equal(reply.status(), 200)
+		assert.equal(await reply.request().headerValue('cookie'), null)
 		assert.equal(new URL(p.url()).pathname, '/projects/' + sea + '/' + view)
 		assert.ok(!p.url().includes(share.hash))
 		await expect(button('删除任务')).toHaveCount(protectedLink ? 1 : 0)
@@ -107,6 +119,7 @@ async function run(width, token, sea, view) {
 			paths.filter((path) => /token\/refresh|\/drive|\/accounts|\/notes|\/ai\/|\/compass|login/.test(path)),
 			[],
 		)
+		assert.ok(!paths.some((path) => path.endsWith('/read')))
 		assert.deepEqual(issues, [])
 		console.log(ENGINE, width, 'visitor scope, cookie isolation, access level and credential cleanup OK')
 	} catch (error) {

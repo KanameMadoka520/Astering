@@ -1,3 +1,4 @@
+import { linkLifetime, watchGuest } from '../guest/lease'
 import { shareWorkspace, workspaceChannel } from './workspaceChanges'
 import { bindDevice, type NoteCommand } from '../native/bridge'
 import { fromStore, writable } from 'svelte/store'
@@ -115,6 +116,19 @@ export async function forget(session_id: string) {
 	await api.authAccountSessionsForget({ client: anonymous, headers: manage, body: { session_id } })
 }
 
+const clearBrowser = (signal: AbortSignal) =>
+	api.authAccountSessionsClear({
+		client: anonymous,
+		headers: manage,
+		signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]),
+	})
+export function retryClearBrowser(signal: AbortSignal) {
+	return exclusive(async () => {
+		signal.throwIfAborted()
+		await clearBrowser(signal)
+	})
+}
+
 // Serialize rotation of the shared HttpOnly refresh cookie across tabs.
 function exclusive<T>(op: () => Promise<T>): Promise<T> {
 	return navigator.locks ? navigator.locks.request('astering.session', op) : op()
@@ -183,6 +197,7 @@ export async function visit(share: string, password: string, signal: AbortSignal
 		const profile = await api.userShow({ client: session.client, signal })
 		if (profile.data.id !== -data.id) throw new Failure(401)
 		session.user = profile.data
+		session.keepGuestAlive(data.id, share)
 		return session
 	} catch (error) {
 		session.close()
@@ -437,6 +452,44 @@ export class Session {
 	check() {
 		if (this.signal.aborted) cancelled()
 	}
+	private guestLease = false
+	keepGuestAlive(shareID: number, hash: string) {
+		this.check()
+		const project = this.guest
+		if (!project || this.guestLease || this.user.id !== -shareID) throw new Failure(401)
+		const life = (token: string) => linkLifetime(token, project, shareID, hash)
+		const duration = life(this.token)
+		if (!duration) throw new Failure(401)
+		this.guestLease = true
+		watchGuest(
+			this.signal,
+			duration,
+			async () => {
+				try {
+					// Don't route through this.client. Its reactive 401 handler must not
+					// attempt cookie login, retry a mutation or recursively refresh.
+					const { data } = await api.tokenRenew({
+						client: anonymous,
+						credentials: 'omit',
+						signal: AbortSignal.any([this.signal, AbortSignal.timeout(20000)]),
+						headers: { Authorization: 'Bearer ' + this.token },
+					})
+					this.check()
+					const ttl = data.token && life(data.token)
+					if (!ttl || !data.token) return 0
+					this.token = data.token
+					return ttl
+				} catch (error) {
+					if (error instanceof Failure && [400, 401, 403, 404].includes(error.status)) return 0
+					throw error
+				}
+			},
+			() => {
+				this.close()
+				this.expired()
+			},
+		)
+	}
 	private renew() {
 		if (this.guest) {
 			this.close()
@@ -488,6 +541,34 @@ export class Session {
 	async remember() {
 		if (this.guest) throw new Failure(403)
 		await api.authAccountSessionsRemember({ client: this.client, headers: manage })
+	}
+	// The device account list can omit the current login. Sign this one out
+	// first, then revoke remembered sessions under the same cross-tab lock.
+	async logoutBrowser() {
+		this.check()
+		if (this.guest) throw new Failure(403)
+		const claims = JSON.parse(atob(this.token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))
+		if (!Number.isFinite(claims.exp) || claims.exp * 1000 <= Date.now() + 10000) await this.renew()
+		return exclusive(async () => {
+			this.check()
+			// No automatic refresh under this lock. The user must confirm again on failure.
+			await api.authLogout({
+				client: anonymous,
+				headers: { Authorization: 'Bearer ' + this.token },
+				signal: this.signal,
+			})
+			this.check()
+			try {
+				await clearBrowser(this.signal)
+				this.check()
+				return true
+			} catch {
+				this.check()
+				return false
+			} finally {
+				this.close()
+			}
+		})
 	}
 	async logout() {
 		if (this.guest) return this.close()
