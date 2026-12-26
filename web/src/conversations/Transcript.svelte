@@ -16,6 +16,7 @@
 	import Message from './Message.svelte'
 	import Attachment from './Attachment.svelte'
 	import Execution from './Execution.svelte'
+	import Evidence from './Evidence.svelte'
 	import VersionReceipts from './VersionReceipts.svelte'
 	let {
 		session,
@@ -214,6 +215,7 @@
 							{#if turn.status !== 'completed'}<b>{activity(turn.status, zh)}</b>{/if}
 						</div>
 						{#if run}
+							<Evidence {nav} {run} {zh} />
 							{#if run.reply}<Message text={run.reply} {nav} />{/if}
 							{#if run.question}<p>{run.question}</p>{/if}
 							{#if run.error || run.error_code}<div class="ar-warning">

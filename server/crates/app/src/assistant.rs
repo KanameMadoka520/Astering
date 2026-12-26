@@ -2,6 +2,7 @@
 //! delegated admin authority. The runner persists its operation receipt before
 //! execute. Read and write entry points below share the human web user's ACL.
 mod catalog;
+mod images;
 mod read;
 #[cfg(test)]
 mod tests;
@@ -83,6 +84,24 @@ impl Tools for Application {
         tx.rollback().await.map_err(|_| ToolError::Unavailable)?;
         Ok(plan)
     }
+    async fn prepare_image(
+        &self,
+        actor: &Principal,
+        call: &Call,
+        source: Option<&astering_conversations::ChatImage>,
+    ) -> ToolResult<Plan> {
+        images::prepare(self, actor, call, source).await
+    }
+    async fn execute_image(
+        &self,
+        actor: &Principal,
+        call: &Call,
+        source: Option<&astering_conversations::ChatImage>,
+        plan: &Plan,
+        op: Uuid,
+    ) -> ToolResult<Value> {
+        images::execute(self, actor, call, source, plan, op).await
+    }
     async fn execute(
         &self,
         actor: &Principal,
@@ -100,7 +119,9 @@ impl Tools for Application {
             return write::execute(self, &Actor(actor.clone()), call, args, plan, op).await;
         }
         active(self, actor).await?;
-        let answer = if checkpoints::reads(&call.function.name) {
+        let answer = if call.function.name == "get_task_description_layout" {
+            images::inspect(self, actor, &args).await?
+        } else if checkpoints::reads(&call.function.name) {
             checkpoints::inspect(self, actor, &call.function.name, &args)
                 .await
                 .map_err(map_error)?

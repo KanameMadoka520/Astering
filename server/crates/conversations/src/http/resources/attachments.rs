@@ -470,6 +470,23 @@ impl Change {
     }
 }
 
+pub(in crate::http) fn sent_file(
+    inner: &crate::Inner,
+    files: &Files<'_>,
+    access: &Access,
+    chat: crate::detail::wire::Conversation,
+    hash: &str,
+) -> Result<(ChatAttachment, Vec<u8>)> {
+    let auth = Blobs {
+        base: &inner.base,
+        files,
+        access,
+        authorized: None,
+    };
+    let sent = chat.turns.iter().rev().flat_map(|t| t.attachments.iter());
+    let (selected, bytes) = auth.choose(sent, hash)?;
+    Ok((selected.clone(), bytes))
+}
 pub(in crate::http) fn picture(
     inner: &crate::Inner,
     files: &Files<'_>,

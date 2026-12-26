@@ -308,3 +308,27 @@ flock /opt/astering/worklogs/a3/heavy.lock nice -n15 pnpm typecheck
 ```
 
 本批验证见工作区 server/target/conversations-mcp1.log 与隔离构建目录 agent3a.log。运行时单测 21 项、应用工具集成 2 项、合成账户与回环 MCP 服务、Chromium 1440 及 320 两档、会话界面单测 12 项均通过，浏览器覆盖改地址要求重新输入密钥、测试工具目录、保存、删除及密钥不回显。该轮整站类型检查只在并行开发的 Avatar.svelte 报出两个图片事件类型问题，会话模块无异常。尚未验收真实第三方连接、整站迁移或线上部署。
+
+## 会话内追问、导入图片与工具验收台账
+
+`tests/legacy/tools.csv` 位于 `server/crates/conversations` 下。Go 的 `AllTools("write",true)` 实测导出 90 个工具，包含原清点遗漏的 7 个基础定义。另列 `invoke_tool` 调用包装器，逐项注明 Rust 路径、验证范围以及待办。运行时与应用统计分别为 9 项、24 项，未验证的声明不计为已通过。新增工具后应重新运行下方比对并补填实际验证结果。
+
+会话能在需要补充信息时停在 `awaiting_input`，保存选项、用户回答和后续工具记录。已发附件在当前会话范围内按内容摘要读取，排除草稿。只在已授权并支持图像的请求中重新提供图像，文件明文不会留在恢复点。模型可以按 `result_ref` 分段查看当前对话的结果，读取前复查可用工具。连续八次相同调用停止并报告 `NO_PROGRESS`。目录遇到原子替换的旧文件描述符时按并发修改重读，仍拒绝硬链接。
+
+任务描述的插图、替换与移除使用服务端布局、版本及图片摘要定位。仅接受当前会话已发送、归本人所有且可用的图片，写入时锁定任务并复查范围、附件及版本。移除正文节点保留文件和原附件。读写授权、任务附件关联和描述保存落在同一笔事务。旧版布局节点序列化与 Rust 源码片段的字节摘要可能不同，跨版本操作要刷新布局，旧审核无法确认时应重新预览。
+
+```sh
+# 在 server/crates/conversations 运行，仅使用独立 PostgreSQL 测试库
+mkdir -p ../../target
+go run -p=1 tests/legacy/main.go tools > ../../target/conversations-catalog.json
+python3 tests/legacy/tools.py ../../target/conversations-catalog.json
+cargo test --locked -p astering-agent-runtime --lib
+cargo test --locked --all-features -p astering-conversations --lib replacing_a_snapshot
+cargo test --locked --all-features -p astering-conversations --lib private_profiles -- --ignored --nocapture
+cargo test --locked -p astering --lib assistant::images::tests
+cd ../../../web
+pnpm exec vitest run src/conversations --maxWorkers=1
+pnpm typecheck
+```
+
+`server/target/conversations-interactive{1,2}.log` 记录了 23 个运行时单测、原子替换和硬链接回归、会话与 PostgreSQL 测试、两项图片定位及参数校验单测、14 个前端单测与全站零错误零警告。首轮轮询与原子替换竞争时遇到了 503，修复后复测通过。会话授权测试使用合成模型与替代领域实现，尚需真实隔离任务领域的端到端写入和多人协作复查。

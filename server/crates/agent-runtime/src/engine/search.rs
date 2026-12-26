@@ -33,6 +33,9 @@ impl State {
         } else {
             visible_tools(&self.input, domain, &self.available)
         };
+        if self.interactive && !required {
+            super::conversation::extend(&mut defs, Some(&self.available));
+        }
         if !self.input.mcp_server_ids.is_empty() && !required {
             defs.extend(super::external::definitions())
         }

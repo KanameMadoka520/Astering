@@ -1,3 +1,4 @@
+import { syncImages } from './evidence'
 import { receipts } from '../versions/receipts'
 import { syncSnapshots } from '../versions/refresh'
 import * as sdk from '@sdk/sdk.gen'
@@ -325,7 +326,10 @@ export async function watchRun(session: Session, id: string, turn: string, signa
 			}
 		})
 		if (event.turn.status !== 'running' && !event.compacting) {
-			if (event.turn.result) void syncSnapshots(session, receipts(event.turn.result))
+			if (event.turn.result) {
+				void syncSnapshots(session, receipts(event.turn.result))
+				void syncImages(session, event.turn.result)
+			}
 			void invalidate(session, id)
 			return
 		}

@@ -1,4 +1,5 @@
 use super::*;
+mod conversation;
 mod delegate;
 mod external;
 use astering_agent_runtime::{Call, Execution};
@@ -78,6 +79,7 @@ impl Worker {
             }));
         let slot = self.lease.slot.clone();
         let mut previous: Option<Execution> = None;
+        let start_actions = self.engine.result["actions"].as_array().map_or(0, Vec::len);
         let mut outcome = "running";
         let mut failure = None;
         loop {
@@ -117,6 +119,10 @@ impl Worker {
                 if let Some(entries) = self.turn["steering"].as_array_mut() {
                     entries.append(&mut queue)
                 }
+            }
+            if failure.is_none() && self.engine.no_progress(start_actions) {
+                outcome = "failed";
+                failure = Some("NO_PROGRESS".into());
             }
             let step = if failure.is_some() {
                 Step::Complete
@@ -250,7 +256,7 @@ impl Worker {
                 return Err("WEB_SEARCH_UNVERIFIED".into());
             }
         }
-        let defs = if required {
+        let mut defs = if required {
             vec![]
         } else {
             api.tools
@@ -258,8 +264,20 @@ impl Worker {
                 .await
                 .map_err(|e| e.to_string())?
         };
+        if !self.engine.interactive {
+            defs.retain(|d| !conversation::image_write(&d.name));
+        }
+        if let Step::Tool(call) = &step
+            && self.conversation(call, &defs, selection.image).await
+        {
+            return Ok(None);
+        }
         match step {
             Step::Model => {
+                self.deliver_images(selection.image)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let api = &self.lease.api;
                 if compact::automatic(&self.lease, &mut self.engine, &selection, false).await? {
                     return Ok(None);
                 }
@@ -409,12 +427,20 @@ impl Worker {
         if self.lease.parent.is_some() && def.effect != astering_agent_runtime::Effect::Read {
             return Err(ToolError::Denied);
         }
-        let plan = self
-            .lease
-            .api
-            .tools
-            .prepare(&self.lease.actor, call)
-            .await?;
+        let plan = if conversation::image_write(&call.function.name) {
+            let source = self.image_source(call).await?;
+            self.lease
+                .api
+                .tools
+                .prepare_image(&self.lease.actor, call, source.as_ref())
+                .await?
+        } else {
+            self.lease
+                .api
+                .tools
+                .prepare(&self.lease.actor, call)
+                .await?
+        };
         self.engine.prepare(&def, call, plan)
     }
     async fn execute(&mut self, op: Execution) -> std::result::Result<(), String> {
@@ -429,6 +455,8 @@ impl Worker {
         }
         let result = if op.call.function.name == "call_mcp_tool" {
             self.execute_mcp(&op).await
+        } else if conversation::image_write(&op.call.function.name) {
+            self.execute_image(&op).await
         } else {
             self.lease
                 .api

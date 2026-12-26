@@ -33,7 +33,14 @@ fn schema(key: &str) -> Value {
             json!({"type":"string","minLength":1,"maxLength":100,"pattern":"^[a-zA-Z0-9_:.=-]+$"})
         }
         "name" => json!({"type":"string","minLength":1,"maxLength":160}),
-        "plan_hash" | "expected_current_hash" => {
+        "block_index" | "image_index" => json!({"type":"integer","minimum":0}),
+        "position" => json!({"type":"string","enum":["start","end","before","after"]}),
+        "alt" => json!({"type":"string","maxLength":500}),
+        "description_version"
+        | "image_hash"
+        | "attachment_id"
+        | "plan_hash"
+        | "expected_current_hash" => {
             json!({"type":"string","minLength":64,"maxLength":64,"pattern":"^[a-f0-9]{64}$"})
         }
         "title" => json!({"type":"string","minLength":1,"maxLength":1024}),
@@ -86,6 +93,9 @@ fn entry(
     {
         fields.insert(k.into(), schema(k));
     }
+    if matches!(name, "insert_chat_image" | "update_task_description_image") {
+        fields.insert("title".into(), json!({"type":"string","maxLength":200}));
+    }
     if name == "list_calendar_events" {
         fields.insert(
             "done".into(),
@@ -114,7 +124,54 @@ pub(super) static TOOLS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
         "plan_hash",
     ];
     let entity = &["project_id", "version_id", "kind", "entity_id"];
+    let selected_image = &["id", "description_version", "image_index", "image_hash"];
     vec![
+        entry(
+            "get_task_description_layout",
+            "任务描述图片布局 · Get version, top-level blocks and image hashes before editing.",
+            &["id"],
+            &["id"],
+            false,
+        ),
+        entry(
+            "insert_chat_image",
+            "插入会话图片到任务描述 · Load layout and list_chat_attachments first. Use the exact sent image ID and description_version. before/after needs block_index.",
+            &[
+                "id",
+                "description_version",
+                "attachment_id",
+                "position",
+                "block_index",
+                "alt",
+                "title",
+            ],
+            &["id", "description_version", "attachment_id", "position"],
+            true,
+        ),
+        entry(
+            "update_task_description_image",
+            "替换、移动或标注图片 · Use the exact latest layout. Optional replacement attachment_id must belong to this conversation.",
+            &[
+                "id",
+                "description_version",
+                "attachment_id",
+                "image_index",
+                "image_hash",
+                "position",
+                "block_index",
+                "alt",
+                "title",
+            ],
+            selected_image,
+            true,
+        ),
+        entry(
+            "remove_task_description_image",
+            "从任务正文移除图片 · Remove only the selected image from this description. Keeps the file, attachment and cover.",
+            selected_image,
+            selected_image,
+            true,
+        ),
         entry(
             "list_project_versions",
             "历史版本 保存点 · List snapshots of this project. Separate from completion history.",

@@ -1,6 +1,6 @@
 use super::{Actor, Api, read};
 use crate::{Error, Result};
-use astering_agent_runtime::{Mode, Modules, Options, ToolError, prompt, visible_tools};
+use astering_agent_runtime::{Mode, Modules, Options, State as Runtime, ToolError, prompt};
 use axum::{
     Extension,
     extract::{Query, State, rejection::QueryRejection},
@@ -66,8 +66,7 @@ pub(super) async fn preview(
         Err(ToolError::Denied) => return api.error(Error::Forbidden),
         Err(_) => return api.error(Error::Storage),
     };
-    let names = definitions.iter().map(|d| d.name.clone()).collect();
-    let schema: Vec<Value> = visible_tools(&options, &definitions, &names)
+    let schema: Vec<Value> = Runtime::conversation_catalog(&options, &definitions)
         .into_iter()
         .map(|tool| json!({"type":"function","function":tool.schema()}))
         .collect();

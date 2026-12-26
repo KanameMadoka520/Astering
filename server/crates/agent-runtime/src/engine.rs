@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeSet, VecDeque};
 use uuid::Uuid;
 mod context;
+mod conversation;
 mod delegate;
 mod external;
 mod receipts;
@@ -32,6 +33,11 @@ pub struct State {
     /// Image data itself must never be serialized into a checkpoint.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub image_refs: Vec<(usize, usize, String)>,
+    /// Only a durable chat, never a delegated or standalone request.
+    #[serde(default)]
+    pub interactive: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queued_images: Vec<String>,
     pub v3_state: u8,
     usage: Usage,
     #[serde(default)]
@@ -95,7 +101,8 @@ pub fn visible_tools(
     let mut list = Vec::new();
     let mut deferred = false;
     for d in defs {
-        if !options.allows(d)
+        if conversation::builtin(&d.name)
+            || !options.allows(d)
             || matches!(
                 d.name.as_str(),
                 "find_tools" | "web_search" | "delegate_tasks" | "find_mcp_tools" | "call_mcp_tool"
@@ -155,6 +162,8 @@ impl State {
             pending: VecDeque::new(),
             available: BTreeSet::new(),
             result,
+            interactive: false,
+            queued_images: vec![],
             v3_state: 1,
             usage: Usage::default(),
             context: context::Calibration::default(),
@@ -177,6 +186,7 @@ impl State {
     }
     pub fn next_step(&mut self) -> Step {
         match self.result["pause"].as_str() {
+            Some("question") => return Step::Pause("awaiting_input"),
             Some("review") => return Step::Pause("awaiting_approval"),
             Some("budget") => return Step::Pause("paused"),
             _ => (),
@@ -278,10 +288,12 @@ impl State {
         if q.is_empty() || q.len() > 640 {
             return Err(ToolError::Invalid);
         }
+        let own = conversation::catalog();
         let mut found: Vec<_> = catalog
             .iter()
             .filter(|d| {
                 self.input.allows(d)
+                    && !conversation::builtin(&d.name)
                     && !matches!(
                         d.name.as_str(),
                         "find_tools"
@@ -291,6 +303,7 @@ impl State {
                             | "call_mcp_tool"
                     )
             })
+            .chain(own.iter().filter(|_| self.interactive))
             .filter(|d| {
                 q.split_whitespace().any(|token| {
                     d.name.contains(token) || d.description.to_lowercase().contains(token)
@@ -397,7 +410,13 @@ impl State {
                 receipt["status"] = code.into();
                 if receipt["external"].is_null()
                     && receipt["tool"] == call.function.name
-                    && receipts::project_tool(&call.function.name)
+                    && (receipts::project_tool(&call.function.name)
+                        || matches!(
+                            call.function.name.as_str(),
+                            "insert_chat_image"
+                                | "update_task_description_image"
+                                | "remove_task_description_image"
+                        ))
                     && result.as_ref().is_ok_and(|v| v["verified"] == true)
                 {
                     receipt["verified"] = true.into();
@@ -423,11 +442,10 @@ impl State {
             } else {json!({"error_code":e.to_string()})})
             .to_string();
         let round = self.result["budget"]["rounds"].clone();
-        arr(&mut self.result["actions"]).push(json!({"round":round,"tool":call.function.name,"arguments":call.function.arguments,"result":value,"success":ok,"duration_ms":duration}));
-        self.messages.push(Message::tool(
-            &call.id,
-            projection.map_or(value, |summary| summary.to_string()),
-        ));
+        let reference = Uuid::new_v4().to_string();
+        let summary = self.model_result(&call.function.name, &value, projection, &reference);
+        arr(&mut self.result["actions"]).push(json!({"result_ref":reference,"round":round,"tool":call.function.name,"arguments":call.function.arguments,"result":value,"success":ok,"duration_ms":duration}));
+        self.messages.push(Message::tool(&call.id, summary));
     }
     pub fn steer(&mut self, text: &str) {
         while let Some(call) = self.pending.pop_front() {
@@ -445,6 +463,22 @@ impl State {
             return Err(ToolError::Invalid);
         }
         match r.decision.as_str() {
+            "answer"
+                if self.interactive
+                    && self.result["pause"] == "question"
+                    && self
+                        .pending
+                        .front()
+                        .is_some_and(|c| c.function.name == "ask_user") =>
+            {
+                if r.answer.trim().is_empty() {
+                    return Err(ToolError::Invalid);
+                }
+                self.resolve(None, Ok(json!({"answer":r.answer.trim()})), 0);
+                self.result["question"] = "".into();
+                self.result["choices"] = json!([]);
+                self.result["stage"] = "model".into();
+            }
             "retry"
                 if self.pending.is_empty()
                     && self.result["stage"] == "model"

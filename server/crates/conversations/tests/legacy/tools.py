@@ -1,0 +1,64 @@
+"""Generate and cross-check a local tool ledger. No login or app startup."""
+from pathlib import Path
+import csv
+import json
+import re
+import sys
+
+dst = Path(__file__).with_name("tools.csv")
+repo = dst.resolve().parents[5]
+source = repo / "pkg/modules/tcyai"
+host = repo / "server/crates/app/src/assistant"
+agent = repo / "server/crates/agent-runtime/src"
+catalog = {}
+rows = {}
+for path in sorted(source.glob("*.go")):
+    if path.name.endswith("_test.go"):
+        continue
+    for hit in re.finditer(r'(?:tool|add)\("(\w+)"', path.read_text()):
+        key = hit.group(1)
+        if key in catalog:
+            raise ValueError(f"duplicate declaration {key}")
+        catalog[key] = path.name
+if len(sys.argv) > 1:
+    actual = [row['function']['name'] for row in json.loads(Path(sys.argv[1]).read_text())]
+    assert len(set(actual)) == len(actual)
+    assert set(actual) == set(catalog) - {"invoke_tool"}, set(catalog).symmetric_difference(actual)
+if dst.exists():
+    with dst.open() as f:
+        rows.update((row["tool"], row) for row in csv.DictReader(f))
+
+fields = ["tool", "legacy", "rust", "stage", "evidence", "pending"]
+declarations = set(re.findall(r'entry\(\s*"(\w+)"', (host / "catalog.rs").read_text()))
+assert declarations <= catalog.keys(), declarations - catalog.keys()
+runtime = {
+    "ask_user": "engine/conversation",
+    "find_tools": "engine",
+    "list_chat_attachments": "engine/conversation",
+    "read_tool_result": "engine/conversation",
+    "view_attachment": "engine/conversation",
+    "delegate_tasks": "engine/delegate",
+    "web_search": "engine/search",
+    "find_mcp_tools": "engine/external",
+    "call_mcp_tool": "engine/external",
+}
+
+with dst.open("w", newline="") as f:
+    writer = csv.DictWriter(f, fieldnames=fields, lineterminator="\n")
+    writer.writeheader()
+    for name in sorted(catalog):
+        rust = stage = evidence = ""
+        if name in runtime:
+            path = agent / (runtime[name]+".rs")
+            assert path.exists()
+            rust = str(path.relative_to(repo))
+            stage = "已接线"
+        if name in declarations:
+            rust = str((host / "catalog.rs").relative_to(repo))
+            stage = "已声明"
+        item = rows.get(name, {})
+        writer.writerow(dict(
+            tool=name, legacy=catalog[name], rust=item.get("rust") or rust,
+            stage=item.get("stage") if item.get("stage") and item["stage"] != "待实现" else (stage or "待实现"),
+            evidence=item.get("evidence", ""), pending=item.get("pending", "完整兼容验收")))
+print(f"{len(catalog)-1} tools + invoke_tool | {len(runtime)} runtime entries, {len(declarations)} app declarations")

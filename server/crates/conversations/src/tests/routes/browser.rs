@@ -231,6 +231,17 @@ mod simulation {
                         arguments: r#"{"query":"library"}"#.into(),
                     },
                 })
+            } else if last.content == "simulate_clarify" {
+                assert!(tools.iter().any(|t| t.name == "ask_user"));
+                answer.tool_calls.push(Call {
+                    id: Uuid::new_v4().to_string(),
+                    kind: "function".into(),
+                    function: Function {
+                        name: "ask_user".into(),
+                        arguments: json!({"question":"请确认时间","choices":["十点","十一点"]})
+                            .to_string(),
+                    },
+                });
             } else if last.content == "simulate_review" {
                 assert!(tools.iter().any(|t| t.name == "test_only"));
                 answer.tool_calls.push(Call {

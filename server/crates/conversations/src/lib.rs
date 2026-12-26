@@ -20,7 +20,7 @@ pub use astering_agent_runtime::{
 #[cfg(feature = "http")]
 pub use http::settings::service::{ModelSession, SpeechModel, TextModel, TextReply};
 #[cfg(feature = "http")]
-pub use http::tools::Tools;
+pub use http::tools::{ChatImage, Tools};
 
 use index::{Account, Cancellation};
 use parking_lot::Mutex;

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import Control from '../speech/Control.svelte'
 	import McpPicker from './McpPicker.svelte'
+	import Clarify from './Clarify.svelte'
 	import VersionReview from './VersionReview.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import {
@@ -281,6 +282,16 @@
 		</button>
 	</div>
 	{#if chat.compact_text}<small class="ar-compact-text">{chat.compact_text.slice(-200)}</small>{/if}
+{:else if last?.status === 'awaiting_input'}
+	{#key last.id}
+		<Clarify
+			{zh}
+			choices={last.result?.choices ?? []}
+			{lock}
+			onanswer={(answer) => perform({ review: { turn_id: last?.id, decision: 'answer', answer } })}
+			onstop={() => perform({ stop: true })}
+		/>
+	{/key}
 {:else if operation}
 	<div class="ar-row ar-waiting">
 		<strong>{zh ? '等待你审核' : 'Needs review'} · {operation.tool}</strong>

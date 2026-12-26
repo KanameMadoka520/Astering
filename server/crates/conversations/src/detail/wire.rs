@@ -36,7 +36,7 @@ pub(crate) struct Conversation {
     pub compactions: Vec<Compaction>,
 }
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub(crate) struct ChatAttachment {
     pub id: String,

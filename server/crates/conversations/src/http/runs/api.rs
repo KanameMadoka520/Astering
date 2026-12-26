@@ -120,7 +120,7 @@ async fn start(api: Api, Extension((owner, actor)): Actor, id: Uuid, command: Co
                     if turn["id"] != input.turn_id.to_string()
                         || !matches!(
                             turn["status"].as_str(),
-                            Some("awaiting_approval" | "paused" | "failed")
+                            Some("awaiting_approval" | "awaiting_input" | "paused" | "failed")
                         )
                     {
                         return Err(Error::Changed);

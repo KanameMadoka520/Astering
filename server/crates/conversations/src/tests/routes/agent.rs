@@ -89,9 +89,13 @@ async fn go(db: PgPool, _: String) {
         assert_eq!(body["system_prompt"], astering_agent_runtime::prompt(true));
         let raw = body["tool_schema"].as_str().unwrap();
         let tools: Vec<Value> = serde_json::from_str(raw).unwrap();
-        assert_eq!(tools.len(), if allowed { 2 } else { 0 });
+        assert_eq!(tools.len(), if allowed { 6 } else { 5 });
         assert_eq!(raw.contains("move_task"), allowed);
-        assert_eq!(raw.contains("find_tools"), allowed);
+        assert!(
+            raw.contains("find_tools")
+                && raw.contains("ask_user")
+                && raw.contains("list_chat_attachments")
+        );
         assert!(!body.to_string().contains("owner"));
     }
     for options in [
@@ -149,6 +153,7 @@ async fn go(db: PgPool, _: String) {
     run_cases(&app, &b, &c, &shared, &tools).await;
     child_cases(&app, &b, &shared, &tools).await;
     external::exercise(&app, &a, &b, &shared).await;
+    conversation::conversation_cases(&app, &b, &a, &shared).await;
     let suspended = api(&app, &b, "POST", BASE, json!({"title":"revocation"}), 201).await;
     let path = format!("{BASE}/{}", suspended["id"].as_str().unwrap());
     let payload = json!({"request_id":Uuid::new_v4(),"message":"stop"});
@@ -194,14 +199,53 @@ impl Tools for TestTools {
         _options: &Options,
     ) -> std::result::Result<Vec<Definition>, ToolError> {
         assert_eq!(actor.user_id.get(), B.0);
-        Ok(vec![Definition {
+        let mut defs = vec![Definition {
             module: Module::ProjectTasks,
             effect: Effect::Write,
             name: "move_task".into(),
             core: false,
             description: "move".into(),
             parameters: json!({"type":"object"}),
-        }])
+        }];
+        if _options.write_project_ids == [77] {
+            defs.push(Definition {
+                module: Module::ProjectTasks,
+                effect: Effect::Write,
+                name: "insert_chat_image".into(),
+                core: false,
+                description: "insert".into(),
+                parameters: json!({"type":"object"}),
+            });
+        }
+        Ok(defs)
+    }
+    async fn prepare_image(
+        &self,
+        actor: &Principal,
+        call: &Call,
+        source: Option<&crate::ChatImage>,
+    ) -> std::result::Result<Plan, ToolError> {
+        let image = source.unwrap();
+        assert_eq!(actor.user_id.get(), B.0);
+        assert!(image.matches(actor, call.args()?["attachment_id"].as_str().unwrap()));
+        assert!(image.file_id() > 0 && image.size() > 0);
+        assert_eq!(image.mime(), "image/png");
+        Ok(Plan {
+            version: "layout".into(),
+            project_ids: vec![77],
+            ..Default::default()
+        })
+    }
+    async fn execute_image(
+        &self,
+        actor: &Principal,
+        call: &Call,
+        source: Option<&crate::ChatImage>,
+        plan: &Plan,
+        _op: Uuid,
+    ) -> std::result::Result<Value, ToolError> {
+        assert!(*plan == self.prepare_image(actor, call, source).await?);
+        Ok(json!({"verified":true,"preserved_original":true}))
     }
     async fn prepare(
         &self,
@@ -228,6 +272,7 @@ impl Tools for TestTools {
         Ok(json!({"applied":true}))
     }
 }
+mod conversation;
 mod external;
 struct Fixture;
 #[async_trait]
@@ -344,7 +389,49 @@ impl Gateway for Fixture {
                 arguments: arguments.to_string(),
             },
         };
-        if last.content.starts_with("mcp-")
+        if last.content.starts_with("fixture-image:") {
+            msg.tool_calls
+                .push(call("find_tools", json!({"query":"insert_chat_image"})));
+        } else if last.content.contains("insert_chat_image") && last.content.contains("\"tools\"") {
+            let hash = messages
+                .iter()
+                .rev()
+                .find_map(|m| m.content.strip_prefix("fixture-image:"))
+                .unwrap();
+            msg.tool_calls.push(call(
+                "insert_chat_image",
+                json!({"id":8,"attachment_id":hash}),
+            ));
+        } else if last.content == "clarify-fixture" {
+            assert!(tools.iter().any(|d| d.name == "ask_user"));
+            msg.tool_calls.push(call(
+                "ask_user",
+                json!({"question":"哪天？","choices":["今天","明天"]}),
+            ));
+        } else if let Some(key) = last.content.strip_prefix("get-result-fixture:") {
+            msg.tool_calls.push(call(
+                "read_tool_result",
+                json!({"result_ref":key,"part":"result"}),
+            ));
+        } else if last.content == "loop-fixture" || last.content == "{\"tools\":[]}" {
+            msg.tool_calls
+                .push(call("find_tools", json!({"query":"absent-xyz"})));
+        } else if last.content == "files-fixture" {
+            msg.tool_calls
+                .push(call("find_tools", json!({"query":"attachment"})));
+        } else if last.content.contains("list_chat_attachments")
+            && last.content.contains("\"tools\"")
+        {
+            assert!(tools.iter().any(|d| d.name == "list_chat_attachments"));
+            msg.tool_calls
+                .push(call("list_chat_attachments", json!({})));
+        } else if last.content.contains("Sent files only") && last.content.contains("image/png") {
+            let list: Value = serde_json::from_str(&last.content).unwrap();
+            msg.tool_calls.push(call(
+                "view_attachment",
+                json!({"attachment_id":list["items"][0]["id"]}),
+            ));
+        } else if last.content.starts_with("mcp-")
             || last.content.contains("discovery") && last.content.contains("server_id")
         {
             let m = messages

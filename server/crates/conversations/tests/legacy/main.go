@@ -125,6 +125,11 @@ func seed(dir string, count, turns int) {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "tools" {
+		tools := tcyai.AllTools("write", true)
+		check(json.NewEncoder(os.Stdout).Encode(tools))
+		return
+	}
 	if len(os.Args) != 4 {
 		os.Exit(2)
 	}

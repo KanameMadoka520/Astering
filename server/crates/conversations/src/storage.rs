@@ -114,6 +114,12 @@ pub(crate) struct Stamp {
 impl Stamp {
     fn for_file(file: &File) -> Result<Self> {
         let md = file.metadata()?;
+        // An atomic checkpoint may have replaced this path since openat.
+        // Never consume an unlinked old descriptor. Let the reader retry
+        // under the writer lock like every other changed snapshot.
+        if md.is_file() && md.nlink() == 0 {
+            return Err(Error::Changed);
+        }
         if !md.is_file() || md.nlink() != 1 {
             return Err(Error::UnsafePath);
         }
@@ -412,4 +418,18 @@ impl<'a> Files<'a> {
             validate,
         )
     }
+}
+
+#[test]
+fn replacing_a_snapshot_is_retryable_but_hardlinks_are_unsafe() {
+    let lab = tempfile::tempdir().unwrap();
+    let path = lab.path().join("record");
+    let fd = File::create(&path).unwrap();
+    assert!(Stamp::for_file(&fd).is_ok());
+    let pending = lab.path().join("next");
+    let fresh = File::create(&pending).unwrap();
+    std::fs::rename(pending, &path).unwrap();
+    assert!(matches!(Stamp::for_file(&fd), Err(Error::Changed)));
+    std::fs::hard_link(path, lab.path().join("link")).unwrap();
+    assert!(matches!(Stamp::for_file(&fresh), Err(Error::UnsafePath)));
 }

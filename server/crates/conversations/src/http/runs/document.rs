@@ -286,6 +286,22 @@ impl Source<'_> {
                     .push_str("\n[Earlier files not sent to this model]")
             }
             history.push(m);
+            for action in t
+                .result
+                .actions
+                .iter()
+                .filter(|a| a.success && a.tool == "ask_user")
+            {
+                if let (Ok(raw), Ok(reply)) = (
+                    serde_json::from_str::<Value>(&action.arguments),
+                    serde_json::from_str::<Value>(&action.result),
+                ) && let (Some(q), Some(answer)) =
+                    (raw["question"].as_str(), reply["answer"].as_str())
+                {
+                    history.push(Message::new("assistant", q));
+                    history.push(Message::new("user", answer));
+                }
+            }
             if !t.result.reply.is_empty() {
                 history.push(Message::new("assistant", &t.result.reply))
             }
@@ -325,6 +341,7 @@ impl Source<'_> {
             msg,
             &input.page_context,
         );
+        engine.interactive = true;
         engine.image_refs = image_refs;
         let turn = json!({"id":Uuid::new_v4(),"request_id":input.request_id,"started":now(),"status":"running","prompt":input.message,
             "result":engine.result,"attachments":attachments});
