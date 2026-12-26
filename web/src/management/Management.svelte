@@ -1,0 +1,93 @@
+<script lang="ts">
+	import { createQuery } from '@tanstack/svelte-query'
+	import { ArrowLeft, ShieldCheck, LockKeyhole } from '@lucide/svelte'
+	import { access, destinations, pageAt, type Props } from './access'
+	import { message } from '../settings/service'
+	import Accounts from './Accounts.svelte'
+	import Outgoing from './Outgoing.svelte'
+	import Deletion from './Deletion.svelte'
+	import './panels.css'
+	let { session, lang, nav }: Props = $props()
+	let zh = $derived(lang === 'zh-CN'),
+		page = $derived(pageAt(nav.url))
+	const rights = createQuery(() => access(session))
+	let links = $derived(destinations(zh, rights.data))
+	let current = $derived(links.find((item) => item.key === page))
+	let permit = $derived(rights.data?.id === session.user.id && !rights.isError && !session.guest && !!current)
+	let confirmation = $state('')
+	$effect(() => {
+		const url = nav.url
+		if (page === 'deletion' && url.hash.startsWith('#accountDeletionConfirm=')) {
+			const raw = new URLSearchParams(url.hash.slice(1)).get('accountDeletionConfirm')
+			confirmation = raw && /^[a-zA-Z0-9._-]{1,512}$/.test(raw) ? raw : '!'
+			nav.go('/user/settings/deletion', true)
+		} else if (page !== 'deletion') confirmation = ''
+	})
+	function go(event: MouseEvent & { currentTarget: HTMLAnchorElement }) {
+		if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.button !== 0) return
+		event.preventDefault()
+		nav.go(event.currentTarget.href)
+	}
+</script>
+
+<div class="mg-console">
+	<header class="mg-top">
+		<div class="mg-id">
+			<a href="/user/settings/general" onclick={go}><ArrowLeft size={15} />{zh ? '个人设置' : 'Settings'}</a>
+			<small class="digits">{page === 'deletion' ? 'ID / 08' : 'SYS / ACCESS'}</small>
+		</div>
+		<div class="mg-title">
+			<h1>{current?.label ?? (zh ? '站点与账号' : 'Site & account')}</h1>
+			{#if permit}<span><ShieldCheck size={16} /> @{session.user.username}</span>{/if}
+		</div>
+		{#if permit && links.length > 1 && page !== 'deletion'}
+			<nav aria-label={zh ? '管理栏目' : 'Administration'}>
+				{#each links as item}
+					{#if item.key !== 'deletion'}<a
+							onclick={go}
+							aria-current={page === item.key ? 'page' : undefined}
+							href={item.href}
+						>
+							{item.label}
+						</a>{/if}
+				{/each}
+			</nav>
+		{/if}
+	</header>
+	{#if !session.guest && rights.isPending}<p role="status">{zh ? '正在核对站点权限…' : 'Checking access…'}</p>
+	{:else if !permit}
+		<div class="mg-block mg-stack">
+			<LockKeyhole size={26} />
+			<p role="alert">
+				{rights.isError
+					? message(rights.error, zh)
+					: rights.data?.incomplete
+						? zh
+							? '部分权限暂时无法核对，请重试。'
+							: 'Could not check every permission. Try again.'
+						: zh
+							? '此账号不能使用这个功能，或站点尚未启用。'
+							: 'This feature is unavailable for this account or site.'}
+			</p>
+			{#if !session.guest}<button
+					class="action"
+					onclick={() => rights.refetch()}
+					disabled={rights.isFetching}
+				>
+					{zh ? '重新检查' : 'Check again'}
+				</button>{/if}
+		</div>
+	{:else}
+		{#key page}
+			{#if page === 'mail'}<Outgoing {session} {lang} {nav} />
+			{:else if page === 'deletion'}<Deletion {session} {lang} {nav} bind:confirmation />
+			{:else if page === 'accounts' || page === 'usage'}<Accounts
+					{session}
+					{lang}
+					managed={page === 'accounts'}
+				/>
+				<!-- ROUTES -->
+			{/if}
+		{/key}
+	{/if}
+</div>

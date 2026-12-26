@@ -3,6 +3,7 @@
 	import { ArrowUpRight, Image, Mail, Monitor, KeyRound, UserRound, Shield } from '@lucide/svelte'
 	import { section, sections, captions, route, type Context } from './model'
 	import { general, capabilities, message } from './service'
+	import { access, destinations } from '../management/access'
 	import General from './General.svelte'
 	import Avatar from './Avatar.svelte'
 	import Devices from './Devices.svelte'
@@ -13,6 +14,7 @@
 		tab = $derived(section(nav.url))
 	let names = $derived(captions(zh))
 	const icons = [UserRound, Image, Mail, Monitor, KeyRound, Shield]
+	const accessQuery = createQuery(() => access(session, true))
 	const info = createQuery(() => ({ ...capabilities(session), enabled: !session.guest }))
 	const query = createQuery(() => ({ ...general(session), enabled: !session.guest && tab === 'general' }))
 	let totp = $derived(info.data?.totp_enabled && session.user.is_local_user)
@@ -32,6 +34,9 @@
 		['/user/settings/migrate', zh ? '导入数据' : 'Import data'],
 		['/user/settings/showcase', zh ? '个人公开页' : 'Public page'],
 		['/user/settings/ai', zh ? '模型接入' : 'AI connections'],
+		...destinations(zh, accessQuery.data)
+			.filter((d) => !['users', 'projects', 'invites'].includes(d.key))
+			.map((d) => [d.href, d.label]),
 	])
 	function go(e: MouseEvent & { currentTarget: HTMLAnchorElement }) {
 		if (e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || e.button !== 0) return
@@ -64,6 +69,11 @@
 					{#each more as link}
 						<a href={link[0]} onclick={go}>{link[1]}<ArrowUpRight size={14} /></a>
 					{/each}
+					{#if accessQuery.isError || accessQuery.data?.incomplete}
+						<button class="action" onclick={() => accessQuery.refetch()} disabled={accessQuery.isFetching}>
+							{zh ? '重新检查管理权限' : 'Recheck access'}
+						</button>
+					{/if}
 				</div>
 			</nav>
 			{#key tab}

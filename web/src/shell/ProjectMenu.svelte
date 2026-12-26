@@ -5,6 +5,7 @@
 	import { hasImage, writable } from '../backdrops/model'
 	import {
 		Copy,
+		FolderOpen,
 		Image,
 		Pin,
 		Trash2,
@@ -58,6 +59,12 @@
 			label: zh ? '打开项目' : 'Open project',
 			hint: zh ? '返回项目的默认视图' : 'Return to the default view',
 			icon: PanelsTopLeft,
+		},
+		{
+			href: path + '/info',
+			label: zh ? '项目说明' : 'Project information',
+			hint: zh ? '查看说明、上级项目与子项目' : 'Description, parent and subprojects',
+			icon: FolderOpen,
 		},
 		{
 			href: path + '/versions',

@@ -353,6 +353,7 @@ export async function saveProject(
 	input: {
 		title: string
 		identifier: string
+		description?: string
 		hex_color: string
 		is_favorite: boolean
 		parent_project_id?: number

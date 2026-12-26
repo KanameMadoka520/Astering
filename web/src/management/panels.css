@@ -1,0 +1,318 @@
+.mg-console {
+	width: 100%;
+	height: 100%;
+	min-width: 0;
+	min-height: 0;
+	overflow: auto;
+	overscroll-behavior: contain;
+	max-inline-size: 1360px;
+	margin-inline: auto;
+	padding: clamp(12px, 2.4vw, 36px);
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 18px;
+	align-content: start;
+	font-size: 14px;
+	line-height: 1.55;
+	overflow-wrap: anywhere;
+	container-type: inline-size;
+}
+.mg-console :where(h1, h2, h3, p, dl, dd) {
+	margin: 0;
+}
+.mg-console h1 {
+	font-size: clamp(24px, 3vw, 38px);
+	line-height: 1.15;
+	font-weight: 650;
+	letter-spacing: -0.04em;
+}
+.mg-console h2 {
+	font-size: 18px;
+	letter-spacing: -0.02em;
+}
+.mg-console h3 {
+	font-size: 15px;
+}
+.mg-console :where(small, .mg-muted, dt) {
+	color: var(--muted);
+	font-size: 12px;
+}
+.mg-console :where(a, button) {
+	touch-action: manipulation;
+}
+.mg-console :where(button, label) {
+	overflow-wrap: normal;
+}
+.mg-console :where(button, a, select, input, textarea):focus-visible {
+	outline: 2px solid var(--blue);
+	outline-offset: 3px;
+}
+.mg-top {
+	border-block-start: 3px solid var(--ink);
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 12px;
+	padding-top: 9px;
+}
+.mg-id,
+.mg-title,
+.mg-console .mg-line,
+.mg-console .mg-row,
+.mg-console .mg-actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+.mg-id,
+.mg-title,
+.mg-console .mg-line {
+	justify-content: space-between;
+}
+.mg-id a,
+.mg-title span {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	min-width: 0;
+	font-size: 13px;
+	font-weight: 550;
+}
+.mg-id small {
+	display: inline-flex;
+	align-items: center;
+	gap: 12px;
+	letter-spacing: 0.08em;
+	font-size: 10px;
+}
+.mg-id small::before {
+	content: '';
+	display: block;
+	width: 52px;
+	height: 9px;
+	background: repeating-linear-gradient(110deg, currentColor 0 2px, transparent 2px 6px);
+}
+.mg-id a:hover {
+	color: var(--blue);
+}
+.mg-title span {
+	color: var(--muted);
+	overflow-wrap: anywhere;
+}
+.mg-top nav {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+	border-block-end: 1px solid var(--ink);
+	padding-block: 3px;
+}
+.mg-top nav a {
+	padding: 9px 13px;
+	font-weight: 570;
+	font-size: 13px;
+	transition: background 0.15s;
+}
+.mg-top nav a:hover {
+	background: var(--line);
+}
+.mg-top nav a[aria-current] {
+	background: var(--ink);
+	color: var(--paper);
+}
+.mg-console .mg-stack {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 14px;
+	align-content: start;
+}
+.mg-console .mg-block {
+	padding: clamp(12px, 2cqw, 24px);
+	background: var(--surface);
+	border: 1px solid var(--line);
+	min-inline-size: 0;
+}
+.mg-console .mg-fields {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(224px, 100%), 1fr));
+	gap: 14px;
+}
+.mg-console label {
+	font-weight: 560;
+}
+.mg-console label:has(input:not([type='checkbox'], [type='radio']), select, textarea) {
+	display: grid;
+	gap: 4px;
+	align-content: start;
+	min-width: 0;
+}
+.mg-console :is(input:not([type='checkbox'], [type='radio']), textarea, select) {
+	border: 1px solid var(--line);
+	color: var(--ink);
+	background: var(--paper);
+	padding: 9px 10px;
+	width: 100%;
+	min-width: 0;
+	min-height: 42px;
+	font-size: 15px;
+	line-height: 1.35;
+	border-radius: 4px;
+	font-weight: 400;
+}
+.mg-console input[type='checkbox'] {
+	accent-color: var(--ink);
+	width: 18px;
+	height: 18px;
+	flex-shrink: 0;
+}
+.mg-console .mg-check {
+	display: flex;
+	align-items: center;
+	gap: 9px;
+	min-height: 38px;
+	cursor: pointer;
+}
+.mg-console .mg-tag {
+	display: inline-block;
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 1.35;
+	border: 1px solid var(--line);
+	padding: 3px 6px;
+	max-inline-size: 100%;
+}
+.mg-console .mg-warn {
+	color: var(--error);
+}
+.mg-console .mg-success {
+	color: var(--success);
+}
+.mg-console .mg-safe {
+	border-left: 3px solid var(--success);
+	padding: 6px 12px;
+}
+.mg-console .mg-aside {
+	border-left: 3px solid var(--accent);
+	padding: 6px 12px;
+}
+.mg-console .mg-error,
+.mg-console .mg-caution {
+	border-inline-start: 3px solid var(--error);
+	padding: 8px 12px;
+	background: color-mix(in srgb, var(--error) 5%, var(--surface));
+}
+.mg-console .mg-danger {
+	background: var(--error);
+	color: var(--surface);
+	border-color: transparent;
+}
+.mg-console .mg-danger:hover {
+	background: color-mix(in srgb, var(--error), black 10%);
+}
+.mg-console .action {
+	min-height: 38px;
+	max-inline-size: 100%;
+	white-space: normal;
+	justify-content: center;
+	text-align: center;
+	padding-block: 7px;
+	height: auto;
+}
+.mg-console .mg-stack > .action {
+	justify-self: start;
+}
+.mg-console button:disabled {
+	cursor: not-allowed;
+	opacity: 0.5;
+}
+.mg-console summary {
+	cursor: pointer;
+	min-height: 36px;
+	font-weight: 550;
+	align-content: center;
+}
+.mg-console .mg-radio {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+	border: 0;
+	margin: 0;
+	padding: 0;
+}
+.mg-console .mg-radio button {
+	padding: 9px 12px;
+	border: 1px solid var(--line);
+}
+.mg-console .mg-radio button[aria-pressed='true'] {
+	background: var(--ink);
+	color: var(--paper);
+}
+.mg-console .mg-count {
+	font-family: var(--mono);
+	font-variant-numeric: tabular-nums;
+	font-size: 12px;
+}
+.mg-console .mg-items {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 1px;
+	background: var(--line);
+	border: 1px solid var(--line);
+	align-self: start;
+}
+.mg-console .mg-items > article {
+	background: var(--surface);
+	padding: 14px;
+}
+.mg-console .mg-stats {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
+	background: var(--line);
+	gap: 1px;
+	border: 1px solid var(--line);
+}
+.mg-console .mg-stats > div {
+	padding: 12px;
+	background: var(--surface);
+}
+.mg-console .mg-stats dd {
+	font-family: var(--mono);
+	letter-spacing: -0.035em;
+	font-weight: 500;
+	line-height: 1.35;
+}
+.mg-console .mg-stats dt {
+	margin-block-end: 6px;
+}
+@container (max-width:600px) {
+	.mg-console :is(input:not([type='checkbox'], [type='radio']), textarea, select) {
+		font-size: 16px;
+		min-height: 44px;
+	}
+	.mg-console .action {
+		min-height: 44px;
+	}
+	.mg-top nav a {
+		padding: 9px;
+		font-size: 13px;
+	}
+	.mg-console .mg-stats {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.mg-console .mg-stats > div {
+		padding: 10px;
+	}
+}
+
+.mg-console .mg-modal {
+	width: min(calc(100vw - 20px), 520px);
+	overflow: auto;
+	max-height: calc(100dvh - 28px);
+	background: var(--surface);
+	color: var(--ink);
+	border: 1px solid var(--ink);
+	padding: clamp(14px, 3vw, 26px);
+	border-block-start: 5px solid var(--accent);
+}
+.mg-console .mg-modal::backdrop {
+	background: #090f1a9c;
+}

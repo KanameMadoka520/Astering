@@ -173,7 +173,7 @@
 				</span>
 				<ArrowUpRight size={17} />
 			</a>
-			{#if !compact && (p.max_permission ?? 0) >= 1}
+			{#if !compact && (p.max_permission ?? 0) >= (p.is_archived ? 2 : 1)}
 				<button
 					class="icon-key"
 					aria-label={(p.is_archived ? (zh ? '恢复 ' : 'Restore ') : zh ? '编辑 ' : 'Edit ') + p.title}
@@ -219,6 +219,7 @@
 
 {#if editing}
 	<ProjectForm
+		{nav}
 		{session}
 		{lang}
 		{projects}

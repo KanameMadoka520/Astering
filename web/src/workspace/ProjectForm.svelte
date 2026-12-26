@@ -2,6 +2,7 @@
 	import { onMount, untrack } from 'svelte'
 	import { Archive, X, Star, CornerDownRight, ArchiveRestore, CircleCheckBig } from '@lucide/svelte'
 	import type { Lang, Project } from '../board/types'
+	import type { Navigation } from '../core/navigation.svelte'
 	import { Failure, type Session } from '../core/session'
 	import { saveProject, completeProject, archiveProject, subtree } from '../core/projects'
 	let {
@@ -9,36 +10,70 @@
 		lang,
 		projects,
 		current,
+		nav,
+		initialParent = 0,
+		startArchive = false,
 		close,
 	}: {
 		session: Session
 		lang: Lang
 		projects: Project[]
 		current?: Project
+		nav: Navigation
+		initialParent?: number
+		startArchive?: boolean
 		close: (created?: Project) => void
 	} = $props()
 	const original = untrack(() => current)
 	import Palette from '../editor/Palette.svelte'
+	const parentAtOpen = untrack(() => initialParent)
+	const modeAtOpen = untrack(() => startArchive)
+	const oldText = original?.description ?? ''
+	const keepMarkup =
+		/<(?:img|svg|video|details|iframe|audio|picture|canvas|figure|object|embed|input|label|button)\b/i.test(
+			oldText,
+		)
+	let editingText = $state(false),
+		description = $state(oldText)
 	let zh = $derived(lang === 'zh-CN')
 	let title = $state(original?.title ?? ''),
 		identifier = $state(original?.identifier ?? ''),
-		parent = $state(original?.parent_project_id ?? 0),
+		parent = $state(original?.parent_project_id ?? parentAtOpen),
 		color = $state(original?.hex_color ?? ''),
 		fav = $state(original?.is_favorite ?? false)
 	let dialog = $state<HTMLDialogElement>(),
 		busy = $state(false),
 		problem = $state(''),
-		confirm = $state<'archive' | 'complete' | 'move' | null>(original?.is_archived ? 'archive' : null)
+		confirm = $state<'archive' | 'complete' | 'move' | null>(
+			original?.is_archived || modeAtOpen ? 'archive' : null,
+		)
 	const creating = !original
 	let changedParent = $derived(!!original && parent !== (original.parent_project_id ?? 0))
 	let changed = $derived(
-		!!original &&
-			(changedParent ||
-				title !== original.title ||
-				color !== original.hex_color ||
-				fav !== original.is_favorite ||
-				identifier !== original.identifier),
+		parent !== (original?.parent_project_id ?? parentAtOpen) ||
+			title !== (original?.title ?? '') ||
+			description !== oldText ||
+			color !== (original?.hex_color ?? '') ||
+			fav !== (original?.is_favorite ?? false) ||
+			identifier !== (original?.identifier ?? ''),
 	)
+	let leaving = false
+	function finish(project?: Project) {
+		leaving = true
+		close(project)
+	}
+	function ask(leavingDocument = false) {
+		if (leaving) return true
+		if (busy) return false
+		return (
+			!changed ||
+			(!leavingDocument &&
+				window.confirm(zh ? '放弃尚未保存的项目修改？' : 'Discard unsaved project changes?'))
+		)
+	}
+	function cancel() {
+		if (ask()) finish()
+	}
 	let excluded = $derived(original?.id ? subtree(projects, original.id) : new Set<number>())
 	let editable = $derived(
 		projects.filter(
@@ -48,6 +83,7 @@
 	let heading = $derived(creating ? (zh ? '新建项目' : 'Create project') : zh ? '编辑项目' : 'Edit project')
 	onMount(() => {
 		dialog?.showModal()
+		return nav.guard(ask)
 	})
 	async function submit(e: SubmitEvent) {
 		e.preventDefault()
@@ -61,10 +97,10 @@
 			}
 			if (confirm === 'archive' && original) {
 				await archiveProject(session, original)
-				close()
+				finish()
 			} else if (confirm === 'complete' && original) {
 				await completeProject(session, original, !original.is_completed)
-				close()
+				finish()
 			} else {
 				const data = await saveProject(
 					session,
@@ -73,11 +109,12 @@
 						identifier: identifier.trim(),
 						hex_color: color,
 						is_favorite: fav,
+						...(description !== oldText ? { description } : {}),
 						...(creating || changedParent ? { parent_project_id: parent } : {}),
 					},
 					original,
 				)
-				close(creating ? data : undefined)
+				finish(creating ? data : undefined)
 			}
 		} catch (error) {
 			if (error instanceof Failure && error.code === 3013)
@@ -111,7 +148,7 @@
 	aria-label={heading}
 	oncancel={(e) => {
 		e.preventDefault()
-		if (!busy) close()
+		if (!busy) cancel()
 	}}
 >
 	<form onsubmit={submit}>
@@ -122,7 +159,7 @@
 				type="button"
 				disabled={busy}
 				aria-label={zh ? '关闭' : 'Close'}
-				onclick={() => close()}
+				onclick={cancel}
 			>
 				<X size={20} />
 			</button>
@@ -198,11 +235,51 @@
 							: 'Members inherit access from the parent project.'}
 					</small>{/if}
 			{/if}
+			<details
+				class="description"
+				ontoggle={(e) => {
+					if (e.currentTarget.open) editingText = true
+				}}
+			>
+				<summary>{zh ? '项目说明' : 'Description'}</summary>
+				{#if editingText}
+					{#if keepMarkup}
+						<p>
+							{zh
+								? '此说明含旧版嵌入内容。请保留仍需要的 HTML 标记。'
+								: 'This description has embedded content. Keep the HTML for anything you want to retain.'}
+						</p>
+						<textarea
+							rows="8"
+							aria-label={zh ? '说明 HTML' : 'Description HTML'}
+							disabled={busy}
+							bind:value={description}></textarea>
+					{:else}
+						{#await import('../editor/Editor.svelte')}
+							<span role="status">{zh ? '正在打开编辑器…' : 'Loading editor…'}</span>
+						{:then module}
+							<module.default
+								{lang}
+								initial={oldText}
+								label={zh ? '项目说明' : 'Description'}
+								disabled={busy}
+								change={(html) => (description = html)}
+							/>
+						{:catch}
+							<p role="alert">
+								{zh
+									? '编辑器未能打开，原说明已保留。'
+									: 'The editor is unavailable. The original description is preserved.'}
+							</p>
+						{/await}
+					{/if}
+				{/if}
+			</details>
 			<Palette {lang} bind:color name={zh ? '项目颜色' : 'Project color'} />
 			<button type="button" class="action pin" aria-pressed={fav} onclick={() => (fav = !fav)}>
 				<Star size={16} fill={fav ? 'currentColor' : 'none'} />{zh ? '收藏项目' : 'Favorite project'}
 			</button>
-			{#if original && !changed}
+			{#if original?.max_permission === 2 && !changed}
 				<button
 					type="button"
 					class="action"
@@ -237,8 +314,8 @@
 				disabled={busy}
 				onclick={() => {
 					problem = ''
-					if (confirm && !original?.is_archived) confirm = null
-					else close()
+					if (confirm && !original?.is_archived && !modeAtOpen) confirm = null
+					else cancel()
 				}}
 			>
 				{zh ? '取消' : 'Cancel'}
@@ -266,7 +343,7 @@
 
 <style>
 	dialog {
-		width: min(440px, calc(100vw - 22px));
+		width: min(490px, calc(100vw - 22px));
 		max-width: none;
 		max-height: calc(100dvh - 26px);
 		border: 1px solid var(--ink);
@@ -276,6 +353,28 @@
 	}
 	dialog::backdrop {
 		background: #12182264;
+	}
+	dialog:has(details[open]) {
+		width: min(660px, calc(100vw - 22px));
+	}
+	.description {
+		font-size: 0.875rem;
+		border-block: 1px solid var(--line);
+		margin-block: 14px;
+	}
+	.description summary {
+		padding: 10px 0;
+		cursor: pointer;
+		font-weight: 600;
+	}
+	.description textarea {
+		display: block;
+		width: 100%;
+		border: 1px solid var(--line);
+		background: var(--surface);
+		font-size: 0.875rem;
+		padding: 8px;
+		resize: vertical;
 	}
 	form {
 		padding: 18px 22px;

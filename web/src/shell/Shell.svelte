@@ -6,6 +6,7 @@
 	import {
 		Tags,
 		UsersRound,
+		Info,
 		Globe2,
 		UserRoundCog,
 		Smartphone,
@@ -154,6 +155,8 @@
 					(route.name === 'labels' && labels.tags) ||
 					(route.name === 'upcoming' && labels.upcoming) ||
 					(route.name === 'aiSettings' && labels.aiSettings) ||
+					(route.name === 'management' && (zh ? '管理与安全' : 'Management')) ||
+					(route.name === 'about' && (zh ? '关于' : 'About')) ||
 					(route.name === 'settings' && labels.settings) ||
 					(route.name === 'showcase' && labels.showcase) ||
 					(route.name === 'notifications' && (zh ? '通知中心' : 'Notifications')) ||
@@ -521,6 +524,18 @@
 				</div>
 			{:then page}<page.default {session} {lang} {nav} />
 			{:catch err}<Issue {lang} error={err} />{/await}
+		{:else if route.name === 'about'}
+			{#await import('./About.svelte')}
+				<div role="status" class="stage">{zh ? '正在打开关于页…' : 'Opening About…'}</div>
+			{:then page}
+				<page.default {session} {lang} {nav} />
+			{:catch err}<Issue {lang} error={err} />{/await}
+		{:else if route.name === 'management' && !session.guest}
+			{#await import('../management/Management.svelte')}
+				<div role="status" class="stage">{zh ? '正在读取账户权限…' : 'Checking account permissions…'}</div>
+			{:then page}
+				<page.default {session} {lang} {nav} {exit} />
+			{:catch err}<Issue {lang} error={err} />{/await}
 		{:else if projects.isError}
 			<Issue {lang} error={projects.error} retry={() => projects.refetch()} />
 		{:else if projects.isPending}
@@ -598,6 +613,22 @@
 			{:then page}
 				<page.default {session} {lang} {nav} projects={projects.data ?? []} bind:masked />
 			{:catch err}<Issue {lang} error={err} />{/await}
+		{:else if route.name === 'projectAction'}
+			{#key nav.url.pathname}
+				{#await import('../workspace/ProjectEntry.svelte')}
+					<div role="status" class="stage">{zh ? '正在读取项目…' : 'Loading project…'}</div>
+				{:then page}
+					<page.default
+						{session}
+						{lang}
+						{nav}
+						projects={records}
+						{project}
+						action={route.action}
+						expected={route.project}
+					/>
+				{:catch err}<Issue {lang} error={err} />{/await}
+			{/key}
 		{:else if route.name === 'projects'}
 			<Library {session} {nav} {lang} projects={records} />
 		{:else if project && route.name === 'projectHooks' && !session.guest}
@@ -740,6 +771,15 @@
 				}}
 			>
 				<Globe2 size={18} />{labels.showcase}
+			</button>
+			<button
+				class="action"
+				onclick={() => {
+					account?.close()
+					nav.go('/about')
+				}}
+			>
+				<Info size={18} />{zh ? '关于 Astering' : 'About Astering'}
 			</button>
 			<button class="action" disabled={busy} onclick={() => leave(true)}>
 				<ArrowRightLeft size={18} />{zh ? '记住此账号并切换' : 'Remember and switch'}

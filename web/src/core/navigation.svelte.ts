@@ -1,3 +1,4 @@
+import { canonical, projectEntry } from './projectEntry'
 import { defaultView } from '../settings/preferred'
 import type { Project, UserGeneralSettings } from '@sdk/types.gen'
 
@@ -8,13 +9,25 @@ export function projectURL(p: Project, settings?: UserGeneralSettings) {
 	const view = defaultView(p, settings)
 	return '/projects/' + p.id + (view?.id ? '/' + view.id : '')
 }
-export function route(url: URL) {
+export function route(raw: URL) {
+	const url = canonical(raw)
+	const entry = projectEntry(url.pathname)
+	if (entry) return entry
 	const paths = {
 		'/calendar': 'calendar',
+		'/about': 'about',
 		'/time-tracking': 'timeTracking',
 		'/teams': 'teams',
 		'/teams/new': 'teams',
 		'/notifications': 'notifications',
+		'/user/settings/accounts': 'management',
+		'/user/settings/usage': 'management',
+		'/user/settings/mail-server': 'management',
+		'/user/settings/deletion': 'management',
+		'/admin': 'management',
+		'/admin/users': 'management',
+		'/admin/projects': 'management',
+		'/admin/invite-links': 'management',
 		'/user/settings/push': 'push',
 		'/user/settings/webhooks': 'webhooks',
 		'/user/settings/bots': 'bots',
@@ -43,12 +56,13 @@ export function route(url: URL) {
 		/^\/compass(?:\/new|\/spaces\/[1-9]\d*(?:\/(?:settings|write))?|\/entries\/[1-9]\d*(?:\/(?:edit|history))?)?\/?$/.test(
 			url.pathname,
 		)
+	const pathname = url.pathname.replace(/\/$/, '') || '/'
 	const literal = compass
 		? 'compass'
 		: /^\/notes(?:\/[1-9]\d*)?\/?$/.test(url.pathname)
 			? 'notes'
-			: Object.hasOwn(paths, url.pathname)
-				? paths[url.pathname as keyof typeof paths]
+			: Object.hasOwn(paths, pathname)
+				? paths[pathname as keyof typeof paths]
 				: 'missing'
 	if (
 		/^\/user\/settings(?:\/(?:general|avatar|email-update|password-update|sessions|totp))?\/?$/.test(
@@ -104,7 +118,7 @@ export class Navigation {
 	private marker = history.state?.asteringGuest ? { asteringGuest: true } : {}
 	private index = Number(history.state?.asteringIndex) || 0
 	constructor() {
-		history.replaceState({ ...history.state, asteringIndex: this.index }, '')
+		history.replaceState({ ...history.state, asteringIndex: this.index }, '', this.url)
 	}
 	private unloading = (event: BeforeUnloadEvent) => {
 		for (const guard of this.guards)
@@ -132,7 +146,7 @@ export class Navigation {
 		return true
 	}
 
-	url = $state.raw(new URL(location.href))
+	url = $state.raw(canonical(new URL(location.href)))
 	current = $derived(route(this.url))
 	pop = () => {
 		if (
@@ -149,10 +163,11 @@ export class Navigation {
 			return
 		}
 		this.index = Number.isSafeInteger(next) ? next : this.index
-		this.url = new URL(location.href)
+		this.url = canonical(new URL(location.href))
+		if (this.url.href !== location.href) history.replaceState(history.state, '', this.url)
 	}
 	go = (target: string, replace = false) => {
-		const url = new URL(target, location.href)
+		const url = canonical(new URL(target, location.href))
 		if (url.origin !== location.origin || url.href === location.href || !this.mayLeave()) return
 		if (!replace) this.index++
 		history[replace ? 'replaceState' : 'pushState']({ ...this.marker, asteringIndex: this.index }, '', url)
