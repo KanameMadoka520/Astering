@@ -1,0 +1,331 @@
+use super::*;
+type Actor = Extension<(Owner, Principal)>;
+type ChatPath = std::result::Result<Path<String>, PathRejection>;
+type Body<T> = std::result::Result<Json<T>, JsonRejection>;
+
+pub(super) fn routes() -> Router<Api> {
+    Router::new()
+        .route("/ai/conversations/{id}/messages", post(send))
+        .route("/ai/conversations/{id}/stop", post(stop))
+        .route("/ai/conversations/{id}/steer", post(steer))
+        .route("/ai/conversations/{id}/review", post(review))
+        .route("/ai/conversations/{id}/events", get(events))
+        .layer(DefaultBodyLimit::max(384 * 1024))
+}
+
+async fn send(State(api): State<Api>, actor: Actor, path: ChatPath, body: Body<Value>) -> Response {
+    let (Some(id), Ok(Json(raw))) = (resources::id_of(path), body) else {
+        return api.invalid();
+    };
+    let fp = resources::attachments::fingerprint(raw.to_string().as_bytes());
+    let Ok(mut input) = serde_json::from_value::<Request>(raw) else {
+        return api.invalid();
+    };
+    let Ok(options) = input.options.normalized() else {
+        return api.invalid();
+    };
+    if !(8..=80).contains(&input.request_id.chars().count())
+        || input.message.trim().is_empty()
+        || input.message.chars().count() > 12000
+        || input.page_context.chars().count() > 2000
+        || input.attachment_ids.len() > 16
+        || input.history.len() > 12
+    {
+        return api.invalid();
+    }
+    if !options.mcp_server_ids.is_empty()
+        || options.enable_subagents
+        || options.search_mode == astering_agent_runtime::Search::Required
+    {
+        return api.failure(
+            StatusCode::NOT_IMPLEMENTED,
+            "connection_capability_not_ready",
+        );
+    }
+    input.options = options;
+    start(api, actor, id, Command::New(Box::new(input), fp)).await
+}
+async fn review(
+    State(api): State<Api>,
+    actor: Actor,
+    path: ChatPath,
+    body: Body<Review>,
+) -> Response {
+    let (Some(id), Ok(Json(input))) = (resources::id_of(path), body) else {
+        return api.invalid();
+    };
+    start(api, actor, id, Command::Review(input)).await
+}
+enum Command {
+    New(Box<Request>, String),
+    Review(Review),
+}
+
+async fn start(api: Api, Extension((owner, actor)): Actor, id: Uuid, command: Command) -> Response {
+    let key = match &command {
+        Command::New(input, _) => input.options.connection_id.clone(),
+        Command::Review(_) => {
+            let key = api
+                .directory
+                .job(&api.directory.0.readers, move |inner, _| {
+                    let raw = inner.files(owner)?.load_record(id)?.1;
+                    Ok(Document::parse(&raw)?.resume()?.input.connection_id)
+                })
+                .await;
+            match key {
+                Ok(key) => key,
+                Err(e) => return api.error(e),
+            }
+        }
+    };
+    let selection = match api.select(actor.clone(), key).await {
+        Ok(s) => s,
+        Err(_) => return api.failure(StatusCode::BAD_REQUEST, "connection_unavailable"),
+    };
+    let access = api.access(actor.clone());
+
+    let copy = api.clone();
+    let result = api
+        .directory
+        .job(&api.directory.0.writers, move |inner, cancel| {
+            let account = inner.account(owner);
+            let _shared = account.lifecycle.read();
+            let writer = account.writer(id);
+            let _guard = writer.lock();
+            let files = inner.files(owner)?;
+            let (stamp, raw) = files.load_record(id)?;
+            if let Command::New(input, fp) = &command
+                && document::duplicate(&raw, id, input, fp)?
+            {
+                let active = inner.live.get(owner, id);
+                let mut out =
+                    Conversation::from_record(&Record::parse(&raw, id, active.is_some())?, &raw)?;
+                if let Some(slot) = active {
+                    slot.overlay(&mut out)
+                }
+                out.decorate(&files, stamp.size(), &access.drive(out.drive_ids())?)?;
+                return Ok(out);
+            }
+            let lease = worker::Lease::claim(copy, owner, id, actor.clone())?;
+            let mut doc = Document::parse(&raw)?;
+            let append = matches!(command, Command::New(..));
+            let source = document::Source {
+                inner,
+                id,
+                selection: &selection,
+                access: &access,
+                files: &files,
+                raw: &raw,
+            };
+            let (turn, engine) = match command {
+                Command::New(input, fp) => source.start(&mut doc, *input, fp)?,
+                Command::Review(input) => {
+                    let mut turn = doc.last()?;
+                    if turn["id"] != input.turn_id.to_string()
+                        || !matches!(
+                            turn["status"].as_str(),
+                            Some("awaiting_approval" | "paused" | "failed")
+                        )
+                    {
+                        return Err(Error::Changed);
+                    }
+                    let mut state = doc.resume()?;
+                    if !state.matches(&selection.provider) {
+                        return Err(Error::Changed);
+                    }
+                    state.review(&input).map_err(|_| Error::Changed)?;
+                    source.restore_images(&mut state)?;
+                    turn["status"] = "running".into();
+                    turn["finished"] = Value::Null;
+                    turn["result"] = state.result.clone();
+                    (turn, state)
+                }
+            };
+            doc.update(&turn, &engine, append)?;
+            let bytes = doc.encode()?;
+            let record = Record::parse(&bytes, id, true)?;
+            let mut out = Conversation::from_record(&record, &bytes)?;
+            out.decorate(
+                &files,
+                (bytes.len() + crate::storage::OVERHEAD) as u64,
+                &access.drive(out.drive_ids())?,
+            )?;
+            account.replace(&files, stamp, &record, bytes, cancel, || access.guard())?;
+            lease.slot.set(turn.clone());
+            // The task owns its lifecycle from durable admission onward. Dropping
+            // an HTTP response or event subscriber must never cancel the run.
+            tokio::runtime::Handle::current().spawn(
+                worker::Worker {
+                    lease,
+                    engine,
+                    turn,
+                }
+                .run(),
+            );
+            Ok(out)
+        })
+        .await;
+    match result {
+        Ok(out) => api.success("Conversation", out),
+        Err(e) => api.error(e),
+    }
+}
+async fn stop(State(api): State<Api>, Extension((owner, _)): Actor, path: ChatPath) -> Response {
+    let Some(id) = resources::id_of(path) else {
+        return api.invalid();
+    };
+    if let Some(slot) = api.directory.0.live.get(owner, id) {
+        slot.cancel.cancel();
+        return StatusCode::NO_CONTENT.into_response();
+    }
+    api.error(Error::Changed)
+}
+#[derive(Deserialize)]
+struct Steering {
+    turn_id: Uuid,
+    request_id: Uuid,
+    message: String,
+}
+async fn steer(
+    State(api): State<Api>,
+    Extension((owner, principal)): Actor,
+    path: ChatPath,
+    body: Body<Steering>,
+) -> Response {
+    let (Some(id), Ok(Json(input))) = (resources::id_of(path), body) else {
+        return api.invalid();
+    };
+    if input.message.trim().is_empty() || input.message.chars().count() > 64_000 {
+        return api.invalid();
+    }
+    let live = api.directory.0.live.get(owner, id);
+    let access = api.access(principal.clone());
+    let queue = if let Some(slot) = live.as_ref() {
+        Some(slot.queue.clone().lock_owned().await)
+    } else {
+        None
+    };
+    // Keep ownership of the queue guard in the write job. If the initiating
+    // browser disconnects during commit, the worker still receives the
+    // durably recorded message before its next checkpoint.
+    let result=api.directory.job(&api.directory.0.writers,move|inner,cancel|{
+        let account=inner.account(owner);
+        let _shared=account.lifecycle.read();
+        let writer=account.writer(id);
+        let _guard=writer.lock();
+        let files=inner.files(owner)?;
+        let (stamp,raw)=files.load_record(id)?;
+        let mut doc=Document::parse(&raw)?;
+        let mut turns=doc.turns()?;
+        let key=input.request_id.to_string();
+        let turn_id=input.turn_id.to_string();
+        for raw in &turns{
+            let turn:ChatTurn=serde_json::from_str(raw.get())?;
+            if turn.request_id==key{return Err(Error::Changed)}
+            if let Some(found)=turn.steering.iter().find(|row|row.request_id==key){
+                return if turn.id==turn_id&&found.message==input.message{Ok(())}else{Err(Error::Changed)}
+            }
+        }
+        let (Some(slot),Some(mut queue))=(live,queue) else{return Err(Error::Changed)};
+        let mut turn=doc.last()?;
+        if slot.cancel.is_cancelled()||!inner.live.get(owner,id).is_some_and(|s|Arc::ptr_eq(&s,&slot))
+            ||turn["status"]!="running"||turn["id"]!=turn_id{return Err(Error::Changed)}
+        let receipt=json!({"id":Uuid::new_v4(),"turn_id":input.turn_id,"request_id":input.request_id,"message":input.message,
+             "created":now(),"status":"pending"});
+        if turn["steering"].is_null(){turn["steering"]=json!([])}
+        turn["steering"].as_array_mut().ok_or(Error::Changed)?.push(receipt.clone());
+        *turns.last_mut().ok_or(Error::Changed)?=serde_json::value::to_raw_value(&turn)?;
+        doc.set("turns",turns)?;
+        let bytes=doc.encode()?;
+        let record=Record::parse(&bytes,id,true)?;
+        account.replace(&files,stamp,&record,bytes,cancel,||access.guard())?;
+        queue.push(receipt);
+        if let Some(overlay)=slot.turn.lock().as_mut(){
+            overlay["steering"]=turn["steering"].take();
+        }
+        slot.changed();
+        Ok(())
+    }).await;
+    if let Err(e) = result {
+        return api.error(e);
+    }
+    resources::detail(
+        State(api),
+        Extension((owner, principal)),
+        Ok(Path(id.to_string())),
+    )
+    .await
+}
+
+async fn snapshot(api: &Api, owner: Owner, id: Uuid) -> Result<Value> {
+    api.directory.job(&api.directory.0.readers,move|inner,cancel|{
+        let account=inner.account(owner);
+        let writer=account.writer(id);
+        let _guard=writer.lock();
+        let (stamp,raw)=inner.files(owner)?.load_record(id)?;
+        let slot=inner.live.get(owner,id);
+        let record=Record::parse(&raw,id,slot.is_some())?;
+        let mut chat=Conversation::from_record(&record,&raw)?;
+        if let Some(slot)=slot{slot.overlay(&mut chat)}
+        cancel.check()?;
+        if stamp!=inner.files(owner)?.stamp(id)?{return Err(Error::Changed)}
+        Ok(json!({"turn":chat.turns.last(),"compactions":chat.compactions,"compacting":false,"latest_reply_id":chat.latest_reply_id,"unread":chat.unread}))
+    }).await
+}
+
+async fn events(
+    State(api): State<Api>,
+    Extension((owner, actor)): Actor,
+    path: ChatPath,
+    headers: HeaderMap,
+) -> Response {
+    let Some(id) = resources::id_of(path) else {
+        return api.invalid();
+    };
+    let mut value = match snapshot(&api, owner, id).await {
+        Ok(v) => v,
+        Err(e) => return api.error(e),
+    };
+    let delta = headers
+        .get("accept")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|s| s.contains("vikunja-events=delta-v1"));
+    let stream = async_stream::stream! {
+        let deadline=tokio::time::Instant::now()+Duration::from_secs(25);
+        let mut revision=0u64;
+        let mut seen=0;
+        loop{
+            if api.identity.begin_authorized(&actor).await.is_err(){break}
+            revision+=1;
+            let event=if delta{
+                Event::default().event("snapshot").json_data(json!({"revision":revision,"snapshot":value}))
+            }else{Event::default().event("activity").json_data(&value)};
+            let Ok(event)=event else{break};
+            yield Ok::<_,std::convert::Infallible>(event);
+            if value["turn"]["status"]!="running"{break}
+            loop{
+                tokio::time::sleep(Duration::from_millis(120)).await;
+                if tokio::time::Instant::now()>=deadline{return}
+                if let Some(slot)=api.directory.0.live.get(owner,id){
+                    let current=slot.sequence.load(std::sync::atomic::Ordering::Acquire);
+                    if current==seen{continue}
+                    seen=current;
+                    if let Some(raw)=slot.turn.lock().as_ref()&&raw["status"]=="running"&&let Ok(t)=serde_json::from_value::<ChatTurn>(raw.clone()){
+                        value["turn"]=json!(t);
+                        break
+                    }
+                }
+                match snapshot(&api,owner,id).await{Ok(v)=>value=v,Err(_)=>return}
+                break
+            }
+        }
+    };
+    let mut response = Sse::new(stream).into_response();
+    response
+        .headers_mut()
+        .insert("x-accel-buffering", "no".parse().unwrap());
+    response
+        .headers_mut()
+        .insert("cache-control", "no-store, no-transform".parse().unwrap());
+    response
+}

@@ -1,0 +1,340 @@
+use super::*;
+use astering_agent_runtime::{Answer, Failure, Function, Gateway, Message, Provider};
+use astering_identity::Principal;
+const SETTINGS: &str = "/api/v2/ai/settings";
+const PREFS: &str = "/api/v2/ai/preferences";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "uses an isolated .81 schema with encrypted synthetic settings"]
+async fn private_profiles() {
+    isolated(go).await
+}
+fn settings(lab: &Lab, user: Owner) -> Files<'_> {
+    Files::settings(lab.0.path(), &lab.1.0.key, user, true).unwrap()
+}
+
+async fn go(db: PgPool, _: String) {
+    prep(&db).await;
+    sqlx::query(
+        "CREATE TABLE ai_connection_shares (LIKE public.ai_connection_shares INCLUDING ALL)",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let lab = Lab::new();
+    let identity = Identity::new(
+        db.clone(),
+        IdentityConfig::new(
+            Uuid::new_v4().simple().to_string(),
+            "https://synthetic.example.test/",
+        )
+        .unwrap(),
+    );
+    let tools = Arc::new(TestTools::default());
+    let app = Router::new().nest(
+        "/api/v2",
+        identity.router().merge(lab.1.configured(
+            identity.clone(),
+            vec![A.0],
+            tools.clone(),
+            Arc::new(Fixture),
+        )),
+    );
+    let a = user(&db, &app, A, true).await;
+    let b = user(&db, &app, B, false).await;
+    let c = user(&db, &app, Owner(73), true).await;
+    let source = Uuid::new_v4();
+    let grant = Uuid::new_v4();
+    let shared = format!("shared-{grant}");
+    let cfg = json!({"assistant":"own","connections":[
+        {"id":"own","name":"Share","input_types":["text","image"],"protocol":"openai-chat","model":"lab","api_key":"never-export","kind":"chat","base_url":"https://synthetic.example.test/owner/only/v1","speech":{"workspace_id":"owner-only"}},
+        {"id":"notshared","name":"Personal","api_key":"never-export","kind":"chat","base_url":"https://synthetic.example.test/v1","model":"lab2"}],
+        "share_sources":{"own":source},"voice_aliases":{"future":"never-export"},"future_private":"never-export"});
+    settings(&lab, A)
+        .save_settings(serde_json::to_vec(&cfg).unwrap(), || Ok(()))
+        .unwrap();
+    sqlx::query("INSERT INTO ai_connection_shares(id,owner_id,recipient_id,source_id,created,allow_automations) VALUES($1,$2,$3,$4,now(),false)")
+        .bind(grant.to_string()).bind(A.0).bind(B.0).bind(source.to_string()).execute(&db).await.unwrap();
+    let own = api(&app, &a, "GET", SETTINGS, Value::Null, 200).await;
+    assert_eq!(own["connections"][0]["has_key"], true);
+    let used = api(&app, &b, "GET", SETTINGS, Value::Null, 200).await;
+    assert!(!used.to_string().contains("owner"));
+    assert_eq!(used["shared_connections"][0]["id"], shared);
+    assert_eq!(used["shared_connections"].as_array().unwrap().len(), 1);
+    let choice = json!({"role":"assistant","expected_id":"","connection_id":shared});
+    let path = "/api/v2/ai/settings/shared-choice";
+    api(&app, &c, "POST", path, choice.clone(), 403).await;
+    assert_eq!(
+        api(&app, &b, "POST", path, choice.clone(), 200).await["assistant"],
+        shared
+    );
+    api(&app, &b, "POST", path, choice.clone(), 409).await;
+    let initial = api(&app, &a, "GET", PREFS, Value::Null, 200).await;
+    let custom = json!({"revision":0,"default_profile":"custom-1","profiles":[{"id":"custom-1","name":"阅读","options":{"max_rounds":2,"max_operations":5,"timeout_seconds":10}}]});
+    let (one, two) = tokio::join!(
+        api(&app, &a, "POST", PREFS, custom.clone(), 200),
+        api(&app, &b, "POST", PREFS, initial.clone(), 200)
+    );
+    assert_eq!(one["revision"], 1);
+    assert_eq!(two["revision"], 1);
+    api(&app, &a, "POST", PREFS, initial, 409).await;
+    let saved: Value = serde_json::from_slice(&settings(&lab, A).load_settings().unwrap()).unwrap();
+    for field in [
+        "connections",
+        "share_sources",
+        "voice_aliases",
+        "future_private",
+    ] {
+        assert_eq!(saved[field], cfg[field]);
+    }
+    exercise(&app, &b, &a, &c, &shared, &tools).await;
+    let suspended = api(&app, &b, "POST", BASE, json!({"title":"revocation"}), 200).await;
+    let path = format!("{BASE}/{}", suspended["id"].as_str().unwrap());
+    let payload = json!({"request_id":Uuid::new_v4(),"message":"stop"});
+    api(
+        &app,
+        &b,
+        "POST",
+        &format!("{path}/messages"),
+        payload.clone(),
+        200,
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    for cmd in [
+        "UPDATE ai_connection_shares SET expires_at=now()-interval '1 minute'",
+        "UPDATE ai_connection_shares SET expires_at=NULL, source_id='detached'",
+        "DELETE FROM ai_connection_shares",
+    ] {
+        sqlx::query(cmd).execute(&db).await.unwrap();
+        let data = api(&app, &b, "GET", SETTINGS, Value::Null, 200).await;
+        assert_eq!(data["shared_connections"], json!([]));
+        api(
+            &app,
+            &b,
+            "POST",
+            &format!("{path}/messages"),
+            payload.clone(),
+            400,
+        )
+        .await;
+    }
+    let failure = wait_for(&app, &b, &path, "failed").await;
+    assert_eq!(failure["result"]["error_code"], "CONNECTION_UNAVAILABLE");
+}
+
+#[derive(Default)]
+struct TestTools(Mutex<Vec<Uuid>>);
+#[async_trait]
+impl Tools for TestTools {
+    async fn catalog(
+        &self,
+        actor: &Principal,
+        _options: &Options,
+    ) -> std::result::Result<Vec<Definition>, ToolError> {
+        assert_eq!(actor.user_id.get(), B.0);
+        Ok(vec![Definition {
+            module: Module::ProjectTasks,
+            effect: Effect::Write,
+            name: "move_task".into(),
+            core: false,
+            description: "move".into(),
+            parameters: json!({"type":"object"}),
+        }])
+    }
+    async fn prepare(
+        &self,
+        actor: &Principal,
+        _call: &Call,
+    ) -> std::result::Result<Plan, ToolError> {
+        assert_eq!(actor.user_id.get(), B.0);
+        Ok(Plan {
+            version: "r1".into(),
+            project_ids: vec![4],
+            ..Default::default()
+        })
+    }
+    async fn execute(
+        &self,
+        actor: &Principal,
+        _call: &Call,
+        _plan: &Plan,
+        id: Uuid,
+    ) -> std::result::Result<Value, ToolError> {
+        assert_eq!(actor.user_id.get(), B.0);
+        assert!(!self.0.lock().contains(&id));
+        self.0.lock().push(id);
+        Ok(json!({"applied":true}))
+    }
+}
+struct Fixture;
+#[async_trait]
+impl Gateway for Fixture {
+    async fn request(
+        &self,
+        p: &Provider,
+        messages: &[Message],
+        tools: &[Definition],
+        delta: &mut (dyn FnMut(&str) + Send),
+    ) -> std::result::Result<Answer, Failure> {
+        assert!(p.endpoint().starts_with("shared:"));
+        if let Some(move_task) = messages.iter().find(|m| m.content == "move") {
+            assert_eq!(move_task.pictures.len(), 1);
+            assert_eq!(move_task.pictures[0].mime, "image/png");
+        }
+        let last = messages.last().unwrap();
+        let mut msg = Message::new("assistant", "");
+        let call = |name: &str, arguments: Value| Call {
+            id: Uuid::new_v4().to_string(),
+            kind: "function".into(),
+            function: Function {
+                name: name.into(),
+                arguments: arguments.to_string(),
+            },
+        };
+        if last.content == "move" {
+            assert!(tools.iter().any(|d| d.name == "find_tools"));
+            assert!(!tools.iter().any(|d| d.name == "move_task"));
+            msg.tool_calls
+                .push(call("find_tools", json!({"query":"move_task"})));
+        } else if last.content.contains("move_task") {
+            assert!(tools.iter().any(|d| d.name == "move_task"));
+            msg.tool_calls.push(call("move_task", json!({})));
+        } else {
+            delta("已");
+            if last.content == "wait" || last.content == "stop" {
+                tokio::time::sleep(Duration::from_millis(if last.content == "wait" {
+                    450
+                } else {
+                    3000
+                }))
+                .await;
+            }
+            msg.content = format!("已完成 {}", last.content);
+        }
+        Ok(Answer {
+            message: msg,
+            model: "fixture".into(),
+            streaming: true,
+            ..Default::default()
+        })
+    }
+}
+
+async fn wait_for(app: &Router, auth: &str, path: &str, status: &str) -> Value {
+    for _ in 0..100 {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        let v = api(app, auth, "GET", path, Value::Null, 200).await;
+        let last = v["turns"].as_array().unwrap().last().unwrap().clone();
+        if last["status"] == status {
+            return last;
+        }
+        if last["status"] != "running" {
+            panic!(
+                "unexpected {} error {}",
+                last["status"], last["result"]["error_code"]
+            )
+        }
+    }
+    panic!("worker timed out")
+}
+async fn exercise(app: &Router, b: &str, a: &str, c: &str, shared: &str, tools: &TestTools) {
+    let chat = api(app, b, "POST", BASE, json!({"title":"agent"}), 200).await;
+    let path = format!("{BASE}/{}", chat["id"].as_str().unwrap());
+    let send = format!("{path}/messages");
+    let payload = |message: &str| json!({"request_id":Uuid::new_v4(),"message":message,"history":[],"mode":"write","approval":"review","connection_id":shared,"write_project_ids":[4]});
+    let input = payload("wait");
+    api(app, c, "POST", &send, input.clone(), 400).await;
+    let active = api(app, b, "POST", &send, input.clone(), 200).await;
+    assert!(!active.to_string().contains("/owner/"));
+    let turn = &active["turns"][0]["id"];
+    let receipt = json!({"turn_id":turn,"request_id":Uuid::new_v4(),"message":"additional"});
+    api(
+        app,
+        b,
+        "POST",
+        &format!("{path}/steer"),
+        receipt.clone(),
+        200,
+    )
+    .await;
+    api(app, b, "POST", &format!("{path}/steer"), receipt, 200).await;
+    api(app, b, "POST", &send, payload("busy"), 409).await;
+    api(app, b, "DELETE", &path, Value::Null, 409).await;
+    api(app, a, "GET", &path, Value::Null, 404).await;
+    let second = api(app, b, "POST", BASE, json!({"title":"second"}), 200).await;
+    let other = format!("{BASE}/{}", second["id"].as_str().unwrap());
+    api(
+        app,
+        b,
+        "POST",
+        &format!("{other}/messages"),
+        payload("stop"),
+        200,
+    )
+    .await;
+    api(app, b, "POST", &format!("{other}/stop"), Value::Null, 204).await;
+    wait_for(app, b, &other, "stopped").await;
+    let req = Request::builder()
+        .uri(format!("{path}/events"))
+        .extension(ConnectInfo("127.0.0.1:8080".parse::<SocketAddr>().unwrap()))
+        .header(header::AUTHORIZATION, b)
+        .header("accept", "text/event-stream; vikunja-events=delta-v1")
+        .body(Body::empty())
+        .unwrap();
+    let stream = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(stream.status(), 200);
+    assert_eq!(stream.headers()["cache-control"], "no-store, no-transform");
+    let body = String::from_utf8(
+        to_bytes(stream.into_body(), 1024 * 1024)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(body.contains("event: snapshot") && body.contains("已完成 additional"));
+    assert!(!body.contains("never-export") && !body.contains("/owner/"));
+    let done = wait_for(app, b, &path, "completed").await;
+    assert_eq!(done["result"]["reply"], "已完成 additional");
+    assert_eq!(done["steering"][0]["status"], "applied");
+    let replay = api(app, b, "POST", &send, input, 200).await;
+    assert_eq!(replay["turns"].as_array().unwrap().len(), 1);
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgba8(2, 2)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let image = upload(
+        app,
+        b,
+        &format!("{path}/attachments"),
+        &png.into_inner(),
+        200,
+    )
+    .await;
+    let mut move_image = payload("move");
+    move_image["attachment_ids"] = json!([image["id"]]);
+    api(app, b, "POST", &send, move_image, 200).await;
+    let paused = wait_for(app, b, &path, "awaiting_approval").await;
+    assert!(tools.0.lock().is_empty());
+    let mut approve = json!({"decision":"approve","turn_id":paused["id"],"operation_id":paused["result"]["pending"]["id"]});
+    let review = format!("{path}/review");
+    api(app, b, "POST", &review, approve.clone(), 200).await;
+    let done = wait_for(app, b, &path, "completed").await;
+    assert_eq!(done["result"]["operations"][0]["status"], "succeeded");
+    assert_eq!(tools.0.lock().len(), 1);
+    approve["decision"] = "approve".into();
+    api(app, b, "POST", &review, approve, 409).await;
+    assert_eq!(tools.0.lock().len(), 1);
+    let mut limited = payload("move");
+    limited["write_project_ids"] = json!([8]);
+    limited["approval"] = "unattended".into();
+    api(app, b, "POST", &send, limited, 200).await;
+    let done = wait_for(app, b, &path, "completed").await;
+    assert!(
+        done["result"]["reply"]
+            .as_str()
+            .unwrap()
+            .contains("TOOL_PERMISSION_DENIED")
+    );
+    assert_eq!(tools.0.lock().len(), 1);
+}

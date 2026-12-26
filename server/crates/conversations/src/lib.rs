@@ -12,6 +12,12 @@ mod tests;
 mod detail;
 #[cfg(feature = "http")]
 mod http;
+#[cfg(feature = "http")]
+pub use astering_agent_runtime::{
+    Call, Definition, Effect, Module, Options, Plan, ToolError, async_trait,
+};
+#[cfg(feature = "http")]
+pub use http::tools::Tools;
 
 use index::{Account, Cancellation};
 use parking_lot::Mutex;
@@ -149,6 +155,8 @@ impl Page {
 pub struct Directory(Arc<Inner>);
 
 struct Inner {
+    #[cfg(feature = "http")]
+    live: http::runs::Live,
     base: PathBuf,
     key: Key,
     max_page: usize,
@@ -207,6 +215,8 @@ impl Directory {
             return Err(Error::Config);
         }
         Ok(Self(Arc::new(Inner {
+            #[cfg(feature = "http")]
+            live: Default::default(),
             base: base.to_owned(),
             key: Key::from_secret(service_secret)?,
             max_page: max_items_per_page,
@@ -226,6 +236,14 @@ impl Directory {
         let permit = Arc::clone(slots)
             .try_acquire_owned()
             .map_err(|_| Error::Busy)?;
+        self.dispatch(permit, action).await
+    }
+
+    async fn dispatch<T: Send + 'static>(
+        &self,
+        permit: tokio::sync::OwnedSemaphorePermit,
+        action: impl FnOnce(&Inner, &Cancellation) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
         let inner = self.0.clone();
         let signal = StopOnDrop(Arc::new(AtomicBool::new(false)));
         let cancellation = Cancellation(Arc::clone(&signal.0));
@@ -333,6 +351,9 @@ impl Directory {
             cancel.check()?;
             let files = inner.files(user)?;
             let (stamp, bytes) = files.load_record(id)?;
+            #[cfg(feature = "http")]
+            let mut record = Record::parse(&bytes, id, inner.live.get(user, id).is_some())?;
+            #[cfg(not(feature = "http"))]
             let mut record = Record::from_bytes(&bytes, id)?;
             let changed = apply(&mut record)?;
             let response = output(&record, &bytes)?;

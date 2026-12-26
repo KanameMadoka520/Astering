@@ -31,7 +31,7 @@ const FILE_FLAGS: OFlags = OFlags::NOFOLLOW
     .union(OFlags::CLOEXEC)
     .union(OFlags::NONBLOCK);
 const NONCE_LEN: usize = 12;
-const OVERHEAD: usize = NONCE_LEN + 16;
+pub(crate) const OVERHEAD: usize = NONCE_LEN + 16;
 const CACHE: &str = ".directory-v1";
 const CACHE_LIMIT: usize = 64 * 1024 * 1024;
 const RECORD_LIMIT: usize = 256 * 1024 * 1024;
@@ -139,8 +139,24 @@ pub(crate) struct Files<'a> {
 
 impl<'a> Files<'a> {
     pub fn at(base: &Path, key: &'a Key, owner: Owner, create: bool) -> Result<Self> {
+        Self::under(
+            base,
+            key,
+            owner,
+            create,
+            &[".tcymc-ai", "conversations", &owner.0.to_string()],
+        )
+    }
+
+    fn under(
+        base: &Path,
+        key: &'a Key,
+        owner: Owner,
+        create: bool,
+        components: &[&str],
+    ) -> Result<Self> {
         let mut dir = fs::open(base, DIR_FLAGS, Mode::empty())?;
-        for component in [".tcymc-ai", "conversations", &owner.0.to_string()] {
+        for &component in components {
             if create {
                 match fs::mkdirat(&dir, component, Mode::RWXU) {
                     Ok(_) => fs::fsync(&dir)?,
@@ -325,5 +341,30 @@ impl<'a> Files<'a> {
 
     pub fn save_cache(&self, plain: Vec<u8>) -> Result<()> {
         self.save(CACHE, &self.cache_aad(), plain, CACHE_LIMIT, || Ok(()))
+    }
+}
+
+#[cfg(feature = "http")]
+impl<'a> Files<'a> {
+    pub fn settings(base: &Path, key: &'a Key, owner: Owner, create: bool) -> Result<Self> {
+        Self::under(base, key, owner, create, &[".tcymc-ai"])
+    }
+    pub fn load_settings(&self) -> Result<Vec<u8>> {
+        let uid = self.owner.0.to_string();
+        Ok(self.load(&format!("{uid}.enc"), &uid, 24 * 1024 * 1024)?.1)
+    }
+    pub fn save_settings<G>(
+        &self,
+        plain: Vec<u8>,
+        validate: impl FnOnce() -> Result<G>,
+    ) -> Result<()> {
+        let uid = self.owner.0.to_string();
+        self.save(
+            &format!("{uid}.enc"),
+            &uid,
+            plain,
+            24 * 1024 * 1024,
+            validate,
+        )
     }
 }

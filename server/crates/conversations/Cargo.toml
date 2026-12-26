@@ -27,7 +27,7 @@ tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 
 [features]
-http = ["dep:astering-identity", "dep:axum", "dep:sqlx", "dep:image", "dep:infer", "dep:percent-encoding", "dep:zip"]
+http = ["dep:astering-agent-runtime","dep:async-stream","dep:tokio-util","dep:url","dep:astering-identity", "dep:axum", "dep:sqlx", "dep:image", "dep:infer", "dep:percent-encoding", "dep:zip"]
 
 [dependencies.astering-identity]
 path = "../identity"
@@ -42,4 +42,21 @@ optional = true
 version = "0.8.6"
 default-features = false
 features = ["postgres", "runtime-tokio"]
+optional = true
+
+
+[dependencies.astering-agent-runtime]
+path = "../agent-runtime"
+optional = true
+
+[dependencies.async-stream]
+version = "0.3"
+optional = true
+
+[dependencies.tokio-util]
+version = "0.7"
+optional = true
+
+[dependencies.url]
+version = "2"
 optional = true

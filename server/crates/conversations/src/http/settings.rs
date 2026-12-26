@@ -1,0 +1,511 @@
+use super::{Api, resources::Access};
+use crate::{Error, Files, Inner, Owner, Result, Uuid};
+use astering_agent_runtime::{Options, Provider, list};
+use astering_identity::Principal;
+use axum::{
+    Extension, Json, Router,
+    extract::{DefaultBodyLimit, State, rejection::JsonRejection},
+    response::Response,
+    routing::{get, post},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+
+type Actor = Extension<(Owner, Principal)>;
+type Body<T> = std::result::Result<Json<T>, JsonRejection>;
+pub(super) fn routes() -> Router<Api> {
+    Router::new()
+        .route("/ai/preferences", get(preferences).post(save_preferences))
+        .route("/ai/settings", get(settings))
+        .route("/ai/settings/shared-choice", post(choose))
+        .layer(DefaultBodyLimit::max(512 * 1024))
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Preferences {
+    #[serde(rename = "$schema", skip_serializing)]
+    _schema: Option<String>,
+    revision: i64,
+    default_profile: String,
+    #[serde(deserialize_with = "list")]
+    profiles: Vec<Profile>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Profile {
+    id: String,
+    name: String,
+    options: Options,
+}
+impl Preferences {
+    fn validate(&self) -> Result<()> {
+        if self.revision < 0 || self.revision >= 9_007_199_254_740_991 || self.profiles.len() > 20 {
+            return Err(Error::InvalidPage);
+        }
+        let mut ids = BTreeSet::from(["", "ask", "plan", "assist", "batch"]);
+        for p in &self.profiles {
+            if !p.id.starts_with("custom-")
+                || p.id.len() > 80
+                || !ids.insert(p.id.as_str())
+                || p.name.trim().is_empty()
+                || p.name.chars().count() > 80
+                || p.options.validate().is_err()
+            {
+                return Err(Error::InvalidPage);
+            }
+        }
+        if !ids.contains(self.default_profile.as_str()) {
+            return Err(Error::InvalidPage);
+        }
+        Ok(())
+    }
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Choice {
+    role: String,
+    expected_id: String,
+    connection_id: String,
+}
+struct Grant {
+    id: Uuid,
+    owner: Owner,
+    name: String,
+    binding: String,
+    expiry: Option<String>,
+    automation: bool,
+}
+struct Catalog {
+    private: Value,
+    grants: Vec<(Grant, Value)>,
+}
+pub(super) struct Selection {
+    pub provider: Provider,
+    pub persona: bool,
+    pub id: String,
+    pub image: bool,
+    pub window: u64,
+}
+
+fn read(inner: &Inner, owner: Owner) -> Result<Value> {
+    let bytes =
+        Files::settings(&inner.base, &inner.key, owner, false).and_then(|f| f.load_settings());
+    match bytes {
+        Ok(buf) => {
+            let v: Value = serde_json::from_slice(&buf)?;
+            if !v.is_object() {
+                return Err(Error::InvalidRecord);
+            }
+            Ok(v)
+        }
+        Err(Error::Missing) => Ok(json!({})),
+        Err(error) => Err(error),
+    }
+}
+fn text<'a>(v: &'a Value, k: &str) -> &'a str {
+    v[k].as_str().unwrap_or_default()
+}
+fn connections(v: &Value) -> &[Value] {
+    v["connections"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+}
+fn owner_connection<'a>(v: &'a Value, id: &str) -> Option<&'a Value> {
+    if id.is_empty() || id.starts_with("shared-") {
+        return None;
+    }
+    let mut found = connections(v).iter().filter(|c| text(c, "id") == id);
+    let c = found.next()?;
+    (found.next().is_none() && c["speech"]["disabled"] != true).then_some(c)
+}
+fn protocol(c: &Value) -> &str {
+    match text(c, "protocol") {
+        "" if c["kind"] == "transcription" => "openai-transcription",
+        "" => "openai-chat",
+        p => p,
+    }
+}
+fn capabilities(c: &Value) -> Value {
+    let mut max = c["max_output_tokens"].as_u64().unwrap_or(0);
+    let mut window = c["context_window"].as_u64().unwrap_or(0);
+    let mut input = c["input_types"].clone();
+    if url::Url::parse(text(c, "base_url")).is_ok_and(|u| {
+        u.scheme() == "https" && u.host_str() == Some("api.deepseek.com") && u.port().is_none()
+    }) && matches!(text(c, "model"), "deepseek-flash" | "deepseek-v4-pro")
+    {
+        if window == 0 {
+            window = 1_048_576
+        }
+        if max == 0 {
+            max = 393_216
+        }
+        if input.as_array().is_none_or(Vec::is_empty) && c["model"] == "deepseek-flash" {
+            input = json!(["text", "image"])
+        }
+    }
+    if max == 0 && protocol(c) == "anthropic" {
+        max = 128_000
+    }
+    if input.as_array().is_none_or(Vec::is_empty) {
+        input = json!(["text"])
+    }
+    json!({"max_output_tokens":max,"context_window":window,"input_types":input})
+}
+fn select(v: &Value, keys: &[&str]) -> Value {
+    let mut out = json!({});
+    for k in keys {
+        if !v[k].is_null() {
+            out[k] = v[k].clone()
+        }
+    }
+    out
+}
+fn owned(c: &Value) -> Value {
+    let mut v = select(
+        c,
+        &[
+            "id",
+            "name",
+            "kind",
+            "model",
+            "base_url",
+            "auto_compact_tokens",
+            "disable_auto_compact",
+            "web_search_protocol",
+            "web_search_base_url",
+            "web_search_model",
+            "context_window",
+            "max_output_tokens",
+            "input_types",
+            "output_token_field",
+            "non_streaming",
+        ],
+    );
+    if c["speech"].is_object() {
+        v["speech"] = select(
+            &c["speech"],
+            &[
+                "delay",
+                "provider",
+                "language",
+                "prompt",
+                "hotwords",
+                "vocabulary_id",
+                "workspace_id",
+                "app_id",
+                "resource_id",
+                "disabled",
+            ],
+        );
+    }
+    v["has_key"] = (!text(c, "api_key").is_empty()).into();
+    v["resolved"] = capabilities(c);
+    v["protocol"] = protocol(c).into();
+    v
+}
+fn shared(g: &Grant, c: &Value) -> Value {
+    let mut v = select(c, &["name", "kind", "model", "web_search_protocol"]);
+    v["id"] = format!("shared-{}", g.id).into();
+    v["shared_by"] = g.name.clone().into();
+    if let Ok(url) = url::Url::parse(text(c, "base_url"))
+        && let Some(host) = url.host_str()
+        && !host.contains('{')
+    {
+        v["host"] = host.into();
+    }
+    if let Some(exp) = &g.expiry {
+        v["expires_at"] = exp.clone().into()
+    }
+    v["allow_automations"] = g.automation.into();
+    v["resolved"] = capabilities(c);
+    v["non_streaming"] = (c["non_streaming"] == true).into();
+    v["disable_auto_compact"] = (c["disable_auto_compact"] == true).into();
+    v["protocol"] = protocol(c).into();
+    // Advertise only adapters mounted in this server.
+    v["short_live"] = false.into();
+    v["notes_live"] = false.into();
+    v
+}
+
+fn preferences_of(v: &Value) -> Result<Preferences> {
+    if v["preferences"].is_null() {
+        return Ok(Preferences::default());
+    }
+    Ok(serde_json::from_value(v["preferences"].clone())?)
+}
+
+impl Catalog {
+    fn public(&self) -> Result<Value> {
+        let v = &self.private;
+        let models: Vec<_> = connections(v).iter().map(owned).collect();
+        let shares: Vec<_> = self.grants.iter().map(|(g, c)| shared(g, c)).collect();
+        Ok(
+            json!({"connections":models,"shared_connections":shares,"persona":if v["persona"]=="none"{"none"}else{"arona"},
+            "assistant":text(v,"assistant"),"transcription":text(v,"transcription"),"cleanup":text(v,"cleanup"),"preferences":preferences_of(v)?}),
+        )
+    }
+    fn find(&self, key: &str) -> Result<Selection> {
+        let id = if key.is_empty() {
+            text(&self.private, "assistant")
+        } else {
+            key
+        };
+        let (connection, grant) = if let Some(token) = id.strip_prefix("shared-") {
+            let (g, c) = self
+                .grants
+                .iter()
+                .find(|(g, _)| g.id.to_string() == token)
+                .ok_or(Error::Forbidden)?;
+            (c, Some(g.id))
+        } else {
+            (
+                owner_connection(&self.private, id).ok_or(Error::Forbidden)?,
+                None,
+            )
+        };
+        if connection["kind"] != "chat" {
+            return Err(Error::Forbidden);
+        }
+        let resolved = capabilities(connection);
+        let mut provider = Provider::new(
+            text(connection, "base_url"),
+            protocol(connection),
+            text(connection, "model"),
+            text(connection, "api_key").to_owned(),
+            connection["non_streaming"] != true,
+        )
+        .and_then(|p| {
+            p.capacity(
+                resolved["max_output_tokens"].as_u64().unwrap_or_default(),
+                text(connection, "output_token_field"),
+            )
+        })
+        .map_err(|_| Error::InvalidPage)?;
+        if let Some(grant) = grant {
+            provider = provider.shared(grant)
+        }
+        Ok(Selection {
+            provider,
+            persona: self.private["persona"] != "none",
+            id: id.to_owned(),
+            image: resolved["input_types"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|k| k == "image")),
+            window: resolved["context_window"].as_u64().unwrap_or_default(),
+        })
+    }
+}
+
+fn grants(access: &Access, trusted: &[i64], id: &str) -> Result<Vec<Grant>> {
+    if trusted.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut tx = access.guard()?;
+    let rows=tokio::runtime::Handle::current().block_on(
+        sqlx::query_as::<_,(String,i64,String,String,Option<String>,bool)>(
+            "SELECT g.id,g.owner_id,o.username,g.source_id,to_char(g.expires_at,'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),g.allow_automations
+            FROM ai_connection_shares g JOIN users o ON o.id=g.owner_id JOIN users u ON u.id=g.recipient_id
+            WHERE g.recipient_id=$1 AND g.owner_id=ANY($2) AND g.owner_id<>g.recipient_id AND ($3='' OR g.id=$3)
+            AND o.status=0 AND u.status=0 AND COALESCE(o.bot_owner_id,0)=0 AND COALESCE(u.bot_owner_id,0)=0
+            AND COALESCE(o.deletion_scheduled_at,TIMESTAMP '0001-01-01')=TIMESTAMP '0001-01-01'
+            AND COALESCE(u.deletion_scheduled_at,TIMESTAMP '0001-01-01')=TIMESTAMP '0001-01-01'
+            AND (g.expires_at IS NULL OR g.expires_at>now() AT TIME ZONE 'UTC') ORDER BY g.created,g.id")
+        .bind(access.principal.user_id.get()).bind(trusted).bind(id).fetch_all(&mut *tx)).map_err(|_|Error::Storage)?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(id, uid, name, binding, expiry, automation)| {
+            if binding.is_empty() {
+                return None;
+            }
+            Some(Grant {
+                id: Uuid::parse_str(&id).ok()?,
+                owner: Owner::new(uid).ok()?,
+                name,
+                binding,
+                expiry,
+                automation,
+            })
+        })
+        .collect())
+}
+fn load(
+    inner: &Inner,
+    owner: Owner,
+    access: &Access,
+    trusted: &[i64],
+    only: Option<&str>,
+) -> Result<Catalog> {
+    let private = read(inner, owner)?;
+    let mut found = vec![];
+    let filter = match only {
+        Some(key) => {
+            let target = if key.is_empty() {
+                text(&private, "assistant")
+            } else {
+                key
+            };
+            let Some(token) = target.strip_prefix("shared-") else {
+                return Ok(Catalog {
+                    private,
+                    grants: found,
+                });
+            };
+            if Uuid::parse_str(token).is_err() {
+                return Err(Error::Forbidden);
+            }
+            token
+        }
+        None => "",
+    };
+    let mut sources = BTreeMap::new();
+    for grant in grants(access, trusted, filter)? {
+        let record = sources
+            .entry(grant.owner.0)
+            .or_insert_with(|| read(inner, grant.owner).unwrap_or_default());
+        let Some(map) = record["share_sources"].as_object() else {
+            continue;
+        };
+        let mut matches = map
+            .iter()
+            .filter(|(_, key)| key.as_str() == Some(&grant.binding));
+        let Some((id, _)) = matches.next() else {
+            continue;
+        };
+        if matches.next().is_none()
+            && let Some(c) = owner_connection(record, id)
+        {
+            found.push((grant, c.clone()));
+        }
+    }
+    Ok(Catalog {
+        private,
+        grants: found,
+    })
+}
+
+impl Api {
+    pub(super) async fn select(&self, principal: Principal, key: String) -> Result<Selection> {
+        let owner = Owner::new(principal.user_id.get())?;
+        let trusted = self.operators.clone();
+        let access = self.access(principal);
+        self.directory
+            .job(&self.directory.0.readers, move |inner, cancel| {
+                cancel.check()?;
+                drop(access.guard()?);
+                load(inner, owner, &access, &trusted, Some(&key))?.find(&key)
+            })
+            .await
+    }
+}
+async fn settings(State(api): State<Api>, actor: Actor) -> Response {
+    catalog(api, actor, None).await
+}
+async fn choose(State(api): State<Api>, actor: Actor, input: Body<Choice>) -> Response {
+    let Ok(Json(body)) = input else {
+        return api.invalid();
+    };
+    catalog(api, actor, Some(body)).await
+}
+async fn catalog(
+    api: Api,
+    Extension((owner, principal)): Actor,
+    input: Option<Choice>,
+) -> Response {
+    let trusted = api.operators.clone();
+    let access = api.access(principal);
+    let lane = if input.is_some() {
+        &api.directory.0.writers
+    } else {
+        &api.directory.0.readers
+    };
+    let result = api
+        .directory
+        .job(lane, move |inner, cancel| {
+            let account = inner.account(owner);
+            let _lock = input.is_some().then(|| account.settings.lock());
+            let mut catalog = load(inner, owner, &access, &trusted, None)?;
+            if let Some(choice) = input {
+                let kind = match choice.role.as_str() {
+                    "assistant" | "cleanup" => "chat",
+                    "transcription" => "transcription",
+                    _ => return Err(Error::InvalidPage),
+                };
+                let old = text(&catalog.private, &choice.role);
+                if choice.expected_id != old
+                    || (choice.connection_id.is_empty() && !old.starts_with("shared-"))
+                {
+                    return Err(Error::Changed);
+                }
+                if !choice.connection_id.is_empty()
+                    && !catalog.grants.iter().any(|(g, c)| {
+                        format!("shared-{}", g.id) == choice.connection_id && c["kind"] == kind
+                    })
+                {
+                    return Err(Error::Forbidden);
+                }
+                catalog.private[&choice.role] = choice.connection_id.into();
+                let files = Files::settings(&inner.base, &inner.key, owner, true)?;
+                files.save_settings(serde_json::to_vec(&catalog.private)?, || {
+                    cancel.check()?;
+                    access.guard()
+                })?;
+            }
+            catalog.public()
+        })
+        .await;
+    match result {
+        Ok(data) => api.success("Settings", data),
+        Err(e) => api.error(e),
+    }
+}
+async fn preferences(State(api): State<Api>, Extension((owner, _)): Actor) -> Response {
+    match api
+        .directory
+        .job(&api.directory.0.readers, move |inner, _| {
+            preferences_of(&read(inner, owner)?)
+        })
+        .await
+    {
+        Ok(data) => api.success("AssistantPreferences", data),
+        Err(e) => api.error(e),
+    }
+}
+async fn save_preferences(
+    State(api): State<Api>,
+    Extension((owner, principal)): Actor,
+    input: Body<Preferences>,
+) -> Response {
+    let Ok(Json(mut prefs)) = input else {
+        return api.invalid();
+    };
+    if prefs.validate().is_err() {
+        return api.invalid();
+    }
+    let access = api.access(principal);
+    match api
+        .directory
+        .job(&api.directory.0.writers, move |inner, cancel| {
+            let account = inner.account(owner);
+            let _lock = account.settings.lock();
+            let mut private = read(inner, owner)?;
+            if preferences_of(&private)?.revision != prefs.revision {
+                return Err(Error::Changed);
+            }
+            prefs.revision += 1;
+            private["preferences"] = json!(prefs);
+            let files = Files::settings(&inner.base, &inner.key, owner, true)?;
+            files.save_settings(serde_json::to_vec(&private)?, || {
+                cancel.check()?;
+                access.guard()
+            })?;
+            Ok(prefs)
+        })
+        .await
+    {
+        Ok(data) => api.success("AssistantPreferences", data),
+        Err(e) => api.error(e),
+    }
+}

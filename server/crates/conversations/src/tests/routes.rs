@@ -645,4 +645,5 @@ async fn revoke_during_publish(app: &Router, auth: &str, db: &PgPool, lab: &Lab)
     assert!(!staged());
 }
 
+mod agent;
 mod browser;

@@ -1,0 +1,324 @@
+use super::*;
+use astering_agent_runtime::{Call, Execution};
+
+pub(super) struct Lease {
+    pub slot: Arc<Slot>,
+    pub api: Api,
+    pub owner: Owner,
+    pub id: Uuid,
+    pub actor: Principal,
+}
+impl Drop for Lease {
+    fn drop(&mut self) {
+        self.api
+            .directory
+            .0
+            .live
+            .0
+            .lock()
+            .remove(&(self.owner.0, self.id));
+    }
+}
+impl Lease {
+    pub fn claim(api: Api, owner: Owner, id: Uuid, actor: Principal) -> Result<Self> {
+        let mut entries = api.directory.0.live.0.lock();
+        if entries.contains_key(&(owner.0, id)) {
+            return Err(Error::Changed);
+        }
+        if entries.len() >= 32 || entries.keys().filter(|(uid, _)| *uid == owner.0).count() >= 4 {
+            return Err(Error::Busy);
+        }
+        let slot = Arc::default();
+        entries.insert((owner.0, id), Arc::clone(&slot));
+        drop(entries);
+        Ok(Self {
+            api,
+            owner,
+            id,
+            actor,
+            slot,
+        })
+    }
+}
+pub(super) struct Worker {
+    pub lease: Lease,
+    pub engine: Engine,
+    pub turn: Value,
+}
+fn elapsed(started: Instant) -> u64 {
+    started.elapsed().as_millis() as u64
+}
+impl Worker {
+    pub async fn run(mut self) {
+        let start = Instant::now();
+        let base = self.engine.result["duration_ms"]
+            .as_u64()
+            .unwrap_or_default();
+        let deadline = tokio::time::Instant::now()
+            + Duration::from_secs(self.engine.input.timeout_seconds.into());
+        let slot = self.lease.slot.clone();
+        let mut previous: Option<Execution> = None;
+        let mut outcome = "running";
+        let mut failure = None;
+        loop {
+            let mut queue = slot.queue.lock().await;
+            if slot.cancel.is_cancelled() {
+                outcome = "stopped";
+                failure = Some("STOPPED".to_owned())
+            } else if tokio::time::Instant::now() >= deadline {
+                outcome = "failed";
+                failure = Some("DEADLINE_EXCEEDED".to_owned())
+            }
+            if (!queue.is_empty() || failure.is_some())
+                && let Some(skipped) = previous.take()
+            {
+                self.engine
+                    .resolve(Some(skipped.id), Err(ToolError::Denied), 0);
+            }
+            if !queue.is_empty() && failure.is_none() {
+                for mut row in queue.drain(..) {
+                    row["status"] = "applied".into();
+                    row["applied_at"] = now().into();
+                    if self.turn["steering"].is_null() {
+                        self.turn["steering"] = json!([])
+                    }
+                    if let Some(entries) = self.turn["steering"].as_array_mut() {
+                        entries.push(row.clone())
+                    }
+                    self.engine
+                        .steer(row["message"].as_str().unwrap_or_default());
+                }
+                previous = None;
+            }
+            if !queue.is_empty() && failure.is_some() {
+                if self.turn["steering"].is_null() {
+                    self.turn["steering"] = json!([])
+                }
+                if let Some(entries) = self.turn["steering"].as_array_mut() {
+                    entries.append(&mut queue)
+                }
+            }
+            let step = if failure.is_some() {
+                Step::Complete
+            } else if previous.is_some() {
+                Step::Pause("running")
+            } else {
+                self.engine.next_step()
+            };
+            if failure.is_none() {
+                outcome = match step {
+                    Step::Complete => "completed",
+                    Step::Pause(s) => s,
+                    _ => "running",
+                };
+            }
+            if let Some(code) = &failure {
+                self.engine.result["error_code"] = code.clone().into();
+                if let Some(old) = slot.turn.lock().as_ref()
+                    && old["result"]["reply"]
+                        .as_str()
+                        .is_some_and(|s| !s.is_empty())
+                {
+                    self.engine.result["reply"] = old["result"]["reply"].clone()
+                }
+            }
+            self.engine.result["duration_ms"] = base.saturating_add(elapsed(start)).into();
+            self.turn["status"] = outcome.into();
+            self.turn["result"] = self.engine.result.clone();
+            if outcome != "running" {
+                self.turn["finished"] = now().into();
+            }
+            self = match self.checkpoint().await {
+                Ok(next) => next,
+                Err(_) => return,
+            };
+            drop(queue);
+            if outcome != "running" {
+                return;
+            }
+            if let Some(execution) = previous.take() {
+                // Deliberately do not interrupt a mutation once handed to the
+                // domain. The domain owns a short atomic transaction and must
+                // report ambiguous writes as Unknown, never as retryable.
+                if let Err(code) = self.execute(execution).await {
+                    failure = Some(code);
+                    outcome = "failed";
+                }
+                continue;
+            }
+            let result = tokio::select! {
+                biased;
+                _=slot.cancel.cancelled()=>continue,
+                _=tokio::time::sleep_until(deadline)=>continue,
+                next=self.advance(step,base+elapsed(start))=>next
+            };
+            match result {
+                Ok(Some(op)) => previous = Some(op),
+                Ok(None) => (),
+                Err(code) => {
+                    failure = Some(code);
+                    outcome = "failed"
+                }
+            }
+        }
+    }
+
+    async fn authorized(&self) -> std::result::Result<Selection, String> {
+        let model = self
+            .lease
+            .api
+            .select(
+                self.lease.actor.clone(),
+                self.engine.input.connection_id.clone(),
+            )
+            .await
+            .map_err(|_| "CONNECTION_UNAVAILABLE".to_owned())?;
+        if !self.engine.matches(&model.provider) {
+            return Err("CONNECTION_CHANGED".into());
+        }
+        Ok(model)
+    }
+    async fn advance(
+        &mut self,
+        step: Step,
+        offset: u64,
+    ) -> std::result::Result<Option<Execution>, String> {
+        let selection = self.authorized().await?;
+        let api = &self.lease.api;
+        let actor = &self.lease.actor;
+        let defs = api
+            .tools
+            .catalog(actor, &self.engine.input)
+            .await
+            .map_err(|e| e.to_string())?;
+        match step {
+            Step::Model => {
+                let visible = astering_agent_runtime::visible_tools(
+                    &self.engine.input,
+                    &defs,
+                    &self.engine.available,
+                );
+                let slot = self.lease.slot.clone();
+                let mut progress = |part: &str| {
+                    if let Some(t) = slot.turn.lock().as_mut()
+                        && let Value::String(text) = &mut t["result"]["reply"]
+                    {
+                        text.push_str(part)
+                    }
+                    slot.changed()
+                };
+                let started = now();
+                let answer = {
+                    let request = api.gateway.request(
+                        &selection.provider,
+                        &self.engine.messages,
+                        &visible,
+                        &mut progress,
+                    );
+                    tokio::pin!(request);
+                    loop {
+                        tokio::select! {
+                            result=&mut request=>break result.map_err(|e|e.to_string())?,
+                            _=tokio::time::sleep(Duration::from_secs(2))=>{self.authorized().await?;}
+                        }
+                    }
+                };
+                self.authorized().await?;
+                self.engine.accept(
+                    answer,
+                    &selection.provider,
+                    &visible,
+                    started,
+                    offset,
+                    selection.window,
+                );
+            }
+            Step::Tool(call) => {
+                if call.function.name == "find_tools" {
+                    let result = self.engine.discover(&call, &defs);
+                    self.engine.resolve(None, result, 0);
+                } else {
+                    match self.plan(&call, &defs).await {
+                        Ok(Some(op)) => return Ok(Some(op)),
+                        Ok(None) => (),
+                        Err(error) => self.engine.resolve(None, Err(error), 0),
+                    }
+                }
+            }
+            _ => return Err("INVALID_TRANSITION".into()),
+        }
+        Ok(None)
+    }
+    async fn plan(
+        &mut self,
+        call: &Call,
+        defs: &[crate::Definition],
+    ) -> std::result::Result<Option<Execution>, ToolError> {
+        let def = self.engine.locate(call, defs)?;
+        let plan = self
+            .lease
+            .api
+            .tools
+            .prepare(&self.lease.actor, call)
+            .await?;
+        self.engine.prepare(&def, call, plan)
+    }
+    async fn execute(&mut self, op: Execution) -> std::result::Result<(), String> {
+        let started = Instant::now();
+        if let Err(code) = self.authorized().await {
+            self.engine.resolve(Some(op.id), Err(ToolError::Denied), 0);
+            return Err(code);
+        }
+        if self.lease.slot.cancel.is_cancelled() {
+            self.engine.resolve(Some(op.id), Err(ToolError::Denied), 0);
+            return Err("STOPPED".into());
+        }
+        let result = self
+            .lease
+            .api
+            .tools
+            .execute(&self.lease.actor, &op.call, &op.plan, op.id)
+            .await;
+        let unknown = matches!(result, Err(ToolError::Unknown));
+        self.engine.resolve(Some(op.id), result, elapsed(started));
+        if unknown {
+            return Err(ToolError::Unknown.to_string());
+        }
+        Ok(())
+    }
+
+    async fn checkpoint(self) -> Result<Self> {
+        let r = self.lease.api.directory.clone();
+        // Already admitted work must wait for a disk worker, never lose a
+        // receipt merely because an unrelated request is writing a file.
+        let permit =
+            r.0.writers
+                .clone()
+                .acquire_owned()
+                .await
+                .map_err(|_| Error::Cancelled)?;
+        r.dispatch(permit, move |inner, cancel| {
+            let (owner, id) = (self.lease.owner, self.lease.id);
+            let access = self.lease.api.access(self.lease.actor.clone());
+            let turn = &self.turn;
+            let account = inner.account(owner);
+            let _shared = account.lifecycle.read();
+            let slot = account.writer(id);
+            let _write = slot.lock();
+            let files = inner.files(owner)?;
+            let (stamp, raw) = files.load_record(id)?;
+            let mut doc = Document::parse(&raw)?;
+            let last = doc.last()?;
+            if last["id"] != turn["id"] || last["status"] != "running" {
+                return Err(Error::Changed);
+            }
+            doc.update(turn, &self.engine, false)?;
+            let bytes = doc.encode()?;
+            let record = Record::parse(&bytes, id, true)?;
+            account.replace(&files, stamp, &record, bytes, cancel, || access.guard())?;
+            self.lease.slot.set(self.turn.clone());
+            Ok(self)
+        })
+        .await
+    }
+}

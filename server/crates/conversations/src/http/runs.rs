@@ -1,0 +1,96 @@
+use super::{
+    Api,
+    resources::{self, Access},
+    settings::Selection,
+};
+use crate::{
+    Error, Files, Owner, Result, Uuid,
+    detail::wire::{ChatTurn, Conversation},
+    record::{Record, go_time},
+};
+use astering_agent_runtime::{Message, Options, Review, State as Engine, Step, ToolError};
+use astering_identity::Principal;
+use axum::{
+    Extension, Json, Router,
+    extract::{
+        DefaultBodyLimit, Path, State,
+        rejection::{JsonRejection, PathRejection},
+    },
+    http::{HeaderMap, StatusCode},
+    response::{
+        IntoResponse, Response,
+        sse::{Event, Sse},
+    },
+    routing::{get, post},
+};
+use parking_lot::Mutex;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use tokio_util::sync::CancellationToken;
+
+#[derive(Default)]
+pub(crate) struct Live(Mutex<HashMap<(i64, Uuid), Arc<Slot>>>);
+
+#[derive(Default)]
+pub(crate) struct Slot {
+    cancel: CancellationToken,
+    turn: Mutex<Option<Value>>,
+    queue: Arc<tokio::sync::Mutex<Vec<Value>>>,
+    sequence: std::sync::atomic::AtomicU64,
+}
+impl Live {
+    pub(crate) fn get(&self, owner: Owner, id: Uuid) -> Option<Arc<Slot>> {
+        self.0.lock().get(&(owner.0, id)).cloned()
+    }
+}
+impl Slot {
+    pub fn overlay(&self, doc: &mut Conversation) {
+        if let Some(last) = doc.turns.last_mut()
+            && last.status == "running"
+            && let Some(turn) = self.turn.lock().as_ref()
+            && turn["id"] == last.id
+            && let Ok(snapshot) = serde_json::from_value(turn.clone())
+        {
+            *last = snapshot;
+        }
+    }
+}
+
+mod api;
+mod document;
+mod worker;
+use document::Document;
+fn now() -> String {
+    go_time(&chrono::Utc::now().fixed_offset())
+}
+impl Slot {
+    fn changed(&self) {
+        self.sequence
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
+    }
+    fn set(&self, value: Value) {
+        *self.turn.lock() = Some(value);
+        self.changed()
+    }
+}
+#[derive(Deserialize)]
+struct Request {
+    message: String,
+    request_id: String,
+    #[serde(default)]
+    page_context: String,
+    #[serde(default, deserialize_with = "astering_agent_runtime::list")]
+    history: Vec<Value>,
+    #[serde(default, deserialize_with = "astering_agent_runtime::list")]
+    attachment_ids: Vec<String>,
+    #[serde(flatten)]
+    options: Options,
+}
+pub(super) fn routes() -> Router<Api> {
+    api::routes()
+}

@@ -125,6 +125,8 @@ pub(crate) struct Account {
     pub search: Mutex<()>,
     #[cfg(feature = "http")]
     pub membership: Mutex<()>,
+    #[cfg(feature = "http")]
+    pub settings: Mutex<()>,
 }
 
 impl Account {

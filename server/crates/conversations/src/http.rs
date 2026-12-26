@@ -1,5 +1,9 @@
 mod resources;
+pub(crate) mod runs;
+mod settings;
+pub(crate) mod tools;
 use crate::{Directory, Error, ListQuery, Owner};
+use astering_agent_runtime::{Gateway, Network};
 use astering_identity::{Identity, Principal};
 use axum::{
     Extension, Json, Router,
@@ -14,11 +18,16 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::sync::Arc;
+use tools::Tools;
 
 #[derive(Clone)]
 struct Api {
     directory: Directory,
     identity: Identity,
+    operators: Arc<Vec<i64>>,
+    tools: Arc<dyn Tools>,
+    gateway: Arc<dyn Gateway>,
 }
 
 impl Api {
@@ -87,13 +96,36 @@ impl Directory {
     /// Mount with Router::nest("/api/v2", directory.router(identity)).
     /// Never expose these operations via MCP or the agent's tool registry.
     pub fn router(&self, identity: Identity) -> Router {
+        self.router_with_tools(identity, Arc::new(tools::Disabled))
+    }
+    pub fn router_with_tools(&self, identity: Identity, tools: Arc<dyn Tools>) -> Router {
+        let operators = std::env::var("ASTERING_SUPERADMIN_IDS")
+            .unwrap_or_default()
+            .split(',')
+            .filter_map(|s| s.trim().parse::<i64>().ok())
+            .filter(|id| *id > 0)
+            .collect();
+        self.configured(identity, operators, tools, Arc::new(Network))
+    }
+    pub(crate) fn configured(
+        &self,
+        identity: Identity,
+        operators: Vec<i64>,
+        tools: Arc<dyn Tools>,
+        gateway: Arc<dyn Gateway>,
+    ) -> Router {
         let api = Api {
+            operators: Arc::new(operators),
+            tools,
+            gateway,
             directory: self.clone(),
             identity,
         };
         Router::new()
             .route("/ai/conversations", get(list))
             .merge(resources::routes())
+            .merge(settings::routes())
+            .merge(runs::routes())
             .route(
                 "/ai/conversations/{id}/read",
                 post(mark_read).layer(DefaultBodyLimit::max(1024)),
@@ -139,7 +171,12 @@ async fn list(
         return api.error(Error::InvalidPage);
     };
     match api.directory.list(owner, query).await {
-        Ok(page) => api.success("PaginatedConversationSummary", page),
+        Ok(mut page) => {
+            for row in &mut page.items {
+                row.running = api.directory.0.live.get(owner, row.id).is_some();
+            }
+            api.success("PaginatedConversationSummary", page)
+        }
         Err(e) => api.error(e),
     }
 }

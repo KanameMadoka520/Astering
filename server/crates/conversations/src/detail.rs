@@ -35,7 +35,7 @@ impl Conversation {
         out.latest_reply_id = receipt.latest_reply_id;
         out.unread = receipt.unread;
         out.storage = None;
-        recovery::recover(&mut out, raw)?;
+        recovery::recover(&mut out, raw, summary.running)?;
         Ok(out)
     }
 

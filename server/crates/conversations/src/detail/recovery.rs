@@ -193,7 +193,7 @@ fn interrupt(run: &mut RunResult) {
     }
 }
 
-pub(super) fn recover(out: &mut Conversation, raw: &[u8]) -> Result<()> {
+pub(super) fn recover(out: &mut Conversation, raw: &[u8], live: bool) -> Result<()> {
     if out.compacting {
         out.compacting = false;
         out.compact_text.clear();
@@ -202,7 +202,7 @@ pub(super) fn recover(out: &mut Conversation, raw: &[u8]) -> Result<()> {
     let mut private: Private = serde_json::from_slice(raw)?;
     let count = out.turns.len();
     for (i, turn) in out.turns.iter_mut().enumerate() {
-        let interrupted = turn.status == "running";
+        let interrupted = turn.status == "running" && (!live || i + 1 != count);
         if interrupted {
             turn.status = "interrupted".to_owned();
             interrupt(&mut turn.result);

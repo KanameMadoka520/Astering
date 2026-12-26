@@ -155,17 +155,21 @@ pub(crate) struct Record {
 
 impl Record {
     pub fn from_bytes(raw: &[u8], id: Uuid) -> Result<Self> {
+        Self::parse(raw, id, false)
+    }
+    pub fn parse(raw: &[u8], id: Uuid, active: bool) -> Result<Self> {
         let mut this: Self = serde_json::from_slice(raw)?;
         if this.id != id || this.title.len() > 4096 {
             return Err(Error::InvalidRecord);
         }
         // Persisted, unowned work was interrupted. The agent runtime owns live
         // overlays. Never present an abandoned operation as still executing.
-        for turn in this.turns.iter_mut().flatten() {
+        let count = this.turns.as_ref().map_or(0, Vec::len);
+        for (i, turn) in this.turns.iter_mut().flatten().enumerate() {
             if turn.id.is_empty() || turn.id.len() > 63 {
                 return Err(Error::InvalidRecord);
             }
-            if turn.status == "running" {
+            if turn.status == "running" && (!active || i + 1 != count) {
                 turn.status = "interrupted".to_owned();
                 turn.result.error_code = "INTERRUPTED".to_owned();
             }
@@ -244,7 +248,7 @@ impl Record {
             parent_id: self.parent_id,
             unread: receipt.unread,
             latest_reply_id: receipt.latest_reply_id,
-            running: false,
+            running: self.turns().last().is_some_and(|t| t.status == "running"),
             turn_count: self.turns().len(),
         })
     }

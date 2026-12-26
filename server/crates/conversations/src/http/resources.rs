@@ -1,4 +1,4 @@
-mod attachments;
+pub(super) mod attachments;
 use super::Api;
 use crate::{
     Error, Metadata, Owner, Result, Uuid,
@@ -65,7 +65,7 @@ impl Access {
             })
     }
 
-    fn drive(&self, ids: BTreeSet<i64>) -> Result<HashMap<i64, i64>> {
+    pub(super) fn drive(&self, ids: BTreeSet<i64>) -> Result<HashMap<i64, i64>> {
         if ids.is_empty() {
             return Ok(HashMap::new());
         }
@@ -144,19 +144,19 @@ impl Access {
 }
 
 impl Api {
-    fn access(&self, principal: Principal) -> Access {
+    pub(super) fn access(&self, principal: Principal) -> Access {
         Access {
             identity: self.identity.clone(),
             principal,
         }
     }
 
-    fn invalid(&self) -> Response {
+    pub(super) fn invalid(&self) -> Response {
         self.failure(StatusCode::UNPROCESSABLE_ENTITY, "validation failed")
     }
 }
 
-async fn detail(
+pub(super) async fn detail(
     State(api): State<Api>,
     Extension((owner, principal)): Actor,
     path: ChatPath,
@@ -169,20 +169,39 @@ async fn detail(
     let result = api
         .directory
         .job(&api.directory.0.readers, move |inner, cancel| {
-            let files = inner.files(owner)?;
-            let (stamp, bytes) = files.load_record(id)?;
-            let record = Record::from_bytes(&bytes, id)?;
-            let mut detail = Conversation::from_record(&record, &bytes)?;
-            drop(record);
-            drop(bytes);
-            cancel.check()?;
-            let sizes = access.drive(detail.drive_ids())?;
-            detail.decorate(&files, stamp.size(), &sizes)?;
-            if stamp != files.stamp(id)? {
-                return Err(Error::Changed);
+            // Optimistic snapshot for ordinary reads. A busy agent may have
+            // checkpointed during attachment validation. In that case serialize
+            // one retry against only this conversation's writer.
+            let snapshot = || {
+                let files = inner.files(owner)?;
+                let (stamp, bytes) = files.load_record(id)?;
+                let live = inner.live.get(owner, id);
+                let record = Record::parse(&bytes, id, live.is_some())?;
+                let mut detail = Conversation::from_record(&record, &bytes)?;
+                if let Some(live) = live {
+                    live.overlay(&mut detail)
+                }
+                drop(record);
+                drop(bytes);
+                cancel.check()?;
+                let sizes = access.drive(detail.drive_ids())?;
+                detail.decorate(&files, stamp.size(), &sizes)?;
+                if stamp != files.stamp(id)? {
+                    return Err(Error::Changed);
+                }
+                cancel.check()?;
+                Ok(response.success("Conversation", detail))
+            };
+            match snapshot() {
+                Err(Error::Changed) => {
+                    let account = inner.account(owner);
+                    let writer = account.writer(id);
+                    let _write = writer.lock();
+                    cancel.check()?;
+                    snapshot()
+                }
+                result => result,
             }
-            cancel.check()?;
-            Ok(response.success("Conversation", detail))
         })
         .await;
     result.unwrap_or_else(|e| api.error(e))
@@ -325,6 +344,9 @@ async fn insert(api: Api, Extension((owner, principal)): Actor, origin: Origin) 
                 Origin::Branch(id, turn) => {
                     let slot = account.writer(id);
                     let _source = slot.lock();
+                    if inner.live.get(owner, id).is_some() {
+                        return Err(Error::Changed);
+                    }
                     let (_, raw) = files.load_record(id)?;
                     let record = Record::from_bytes(&raw, id)?;
                     Conversation::from_record(&record, &raw)?.branch(&raw, new_id, turn, now)?
@@ -386,6 +408,9 @@ async fn delete(
             let _membership = account.membership.lock();
             let slot = account.writer(id);
             let _writer = slot.lock();
+            if inner.live.get(owner, id).is_some() {
+                return Err(Error::Changed);
+            }
             cancel.check()?;
             let files = inner.files(owner)?;
             let (stamp, bytes) = files.load_record(id)?;

@@ -371,6 +371,9 @@ impl Change {
         let _membership = account.membership.lock();
         let slot = account.writer(id);
         let _write = slot.lock();
+        if inner.live.get(user, id).is_some() {
+            return Err(Error::Changed);
+        }
         cancel.check()?;
         let (stamp, raw) = files.load_record(id)?;
         let mut fields: BTreeMap<&str, &RawValue> = serde_json::from_slice(&raw)?;
@@ -465,4 +468,27 @@ impl Change {
         }
         Ok(new)
     }
+}
+
+pub(in crate::http) fn picture(
+    inner: &crate::Inner,
+    files: &Files<'_>,
+    access: &Access,
+    item: &ChatAttachment,
+) -> Result<astering_agent_runtime::Picture> {
+    if !media::is_image(&item.mime) {
+        return Err(Error::InvalidAttachment);
+    }
+    let bytes = Blobs {
+        base: &inner.base,
+        files,
+        access,
+        authorized: None,
+    }
+    .read(item)?;
+    astering_agent_runtime::Picture::encode(&item.mime, &bytes)
+        .map_err(|_| Error::InvalidAttachment)
+}
+pub(in crate::http) fn fingerprint(bytes: &[u8]) -> String {
+    media::hash(bytes)
 }
