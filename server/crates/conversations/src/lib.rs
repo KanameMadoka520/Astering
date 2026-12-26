@@ -1,9 +1,9 @@
 //! Private conversation storage and per-account, disposable history indexes.
 #![forbid(unsafe_code)]
 
-mod files;
 mod index;
 mod record;
+mod storage;
 
 #[cfg(test)]
 mod tests;
@@ -13,7 +13,6 @@ mod detail;
 #[cfg(feature = "http")]
 mod http;
 
-use files::{Files, Key};
 use index::{Account, Cancellation};
 use parking_lot::Mutex;
 use record::Record;
@@ -26,6 +25,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
+use storage::{Files, Key};
 use tokio::sync::Semaphore;
 
 pub use index::Metrics;
@@ -42,6 +42,10 @@ pub enum Error {
     Forbidden,
     #[error("invalid pagination")]
     InvalidPage,
+    #[error("invalid attachment")]
+    InvalidAttachment,
+    #[error("attachment in recycle bin")]
+    Trashed,
     #[error("invalid conversation metadata")]
     InvalidMetadata,
     #[error("conversation not found")]
@@ -149,6 +153,8 @@ struct Inner {
     accounts: Mutex<VecDeque<(Owner, Arc<Account>)>>,
     readers: Arc<Semaphore>,
     writers: Arc<Semaphore>,
+    #[cfg(feature = "http")]
+    uploads: Arc<Semaphore>,
 }
 
 impl Inner {
@@ -205,6 +211,8 @@ impl Directory {
             accounts: Mutex::default(),
             readers: Arc::new(Semaphore::new(3)),
             writers: Arc::new(Semaphore::new(3)),
+            #[cfg(feature = "http")]
+            uploads: Arc::new(Semaphore::new(2)),
         })))
     }
 
@@ -331,30 +339,7 @@ impl Directory {
             }
             let patched = record.patch(&bytes)?;
             drop(bytes);
-            let mut row = record.index(stamp)?;
-            cancel.check()?;
-            let validate = || {
-                cancel.check()?;
-                let grant = authorize()?;
-                if stamp != files.stamp(id)? {
-                    return Err(Error::Changed);
-                }
-                cancel.check()?;
-                Ok(grant)
-            };
-            match files.save_record(id, patched, validate) {
-                Ok(updated) => {
-                    row.stamp = updated;
-                    if let Some(index) = account.index.lock().as_mut() {
-                        index.put(row);
-                    }
-                }
-                Err(Error::Unknown) => {
-                    *account.index.lock() = None;
-                    return Err(Error::Unknown);
-                }
-                Err(e) => return Err(e),
-            }
+            account.replace(&files, stamp, &record, patched, cancel, authorize)?;
             Ok(response)
         })
         .await

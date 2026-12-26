@@ -111,6 +111,10 @@ async fn prep(db: &PgPool) {
             .execute(db)
             .await
             .unwrap();
+        sqlx::query(&format!("ALTER SEQUENCE {table}_seq OWNED BY {table}.id"))
+            .execute(db)
+            .await
+            .unwrap();
         sqlx::query(&format!(
             "ALTER TABLE {table} ALTER COLUMN id SET DEFAULT nextval('{table}_seq')"
         ))
@@ -148,7 +152,7 @@ async fn verify(db: PgPool) {
     let admin = user(&db, &app, B, true).await;
     let chat = format!("{BASE}/{CHAT}");
     let branch_input = json!({"turn_id":TURN});
-    let legacy = "b".repeat(64);
+    let legacy = digest(&[5; 13]);
     let mut example = example(CHAT);
     example["turns"][0]["attachments"] = json!([
         {"id":"a".repeat(64),"name":"drive.png","mime":"image/png","size":12,"drive_file_id":UPLOAD},
@@ -159,7 +163,7 @@ async fn verify(db: PgPool) {
     let folder = lab.account(A).join("attachments");
     fs::create_dir(&folder).unwrap();
     let old_content = folder.join(format!("{legacy}.enc"));
-    fs::write(&old_content, [5; 41]).unwrap();
+    lab.files(A).put_legacy_fixture(&legacy, &[5; 13]).unwrap();
     for (file, uid, size) in [(UPLOAD, A.0, 12i64), (UPLOAD + 1, B.0, 14)] {
         sqlx::query("INSERT INTO files(id,name,size,created,created_by_id) VALUES ($1,'fake.png',$2,now(),$3)")
             .bind(file).bind(size).bind(uid).execute(&db).await.unwrap();
@@ -235,6 +239,19 @@ async fn verify(db: PgPool) {
     assert_eq!(detail["storage"]["attachment_bytes"], 53);
     assert_eq!(detail["storage"]["missing_count"], 1);
     assert_eq!(detail["turns"][0]["attachments"][2]["missing"], true);
+    let legacy_url = format!("{chat}/attachments/{legacy}");
+    assert_eq!(
+        get_file(&app, &a, &legacy_url, None, 200).await,
+        vec![5; 13]
+    );
+    assert!(
+        get_file(&app, &a, &legacy_url, Some(&legacy), 304)
+            .await
+            .is_empty()
+    );
+    get_file(&app, &admin, &legacy_url, Some(&legacy), 404).await;
+    api(&app, &a, "DELETE", &legacy_url, Value::Null, 404).await;
+    check_exports(&app, &a, &admin, &chat, &legacy).await;
     let receipt = &detail["latest_reply_id"];
     let read = format!("{chat}/read");
     api(
@@ -293,6 +310,26 @@ async fn verify(db: PgPool) {
     .await;
     assert_eq!(results["total"], 1);
     assert_eq!(results["items"][0]["unread"], false);
+    sqlx::query("UPDATE drive_files SET purging=true WHERE file_id=$1")
+        .bind(UPLOAD)
+        .execute(&db)
+        .await
+        .unwrap();
+    api(
+        &app,
+        &a,
+        "POST",
+        &format!("{chat}/fork"),
+        branch_input.clone(),
+        409,
+    )
+    .await;
+    assert_eq!(pin_count(&db).await, 1);
+    sqlx::query("UPDATE drive_files SET purging=false WHERE file_id=$1")
+        .bind(UPLOAD)
+        .execute(&db)
+        .await
+        .unwrap();
     let fork = api(&app, &a, "POST", &format!("{chat}/fork"), branch_input, 200).await;
     assert_eq!(fork["title"], "更新");
     assert_eq!(fork["archived"], false);
@@ -335,11 +372,9 @@ async fn verify(db: PgPool) {
         api(&app, &a, "GET", BASE, Value::Null, 200).await["total"],
         1
     );
-    sqlx::query("DELETE FROM sessions WHERE user_id=$1")
-        .bind(A.0)
-        .execute(&db)
-        .await
-        .unwrap();
+    let url = format!("{BASE}/{}", created["id"].as_str().unwrap());
+    check_draft(&app, &a, &admin, &lab, &db, &url).await;
+    revoke_during_publish(&app, &a, &db, &lab).await;
     api(&app, &a, "GET", BASE, Value::Null, 401).await;
     api(&app, &a, "POST", BASE, json!({"title":"revoked"}), 401).await;
 }
@@ -367,4 +402,239 @@ async fn owner_routes_and_references() {
         .unwrap();
     db.close().await;
     checked.unwrap();
+}
+
+fn digest(data: &[u8]) -> String {
+    ring::digest::digest(&ring::digest::SHA256, data)
+        .as_ref()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+async fn get_file(
+    app: &Router,
+    auth: &str,
+    path: &str,
+    etag: Option<&str>,
+    status: u16,
+) -> Vec<u8> {
+    let mut request = Request::builder()
+        .method("GET")
+        .uri(path)
+        .header(header::AUTHORIZATION, auth);
+    if let Some(tag) = etag {
+        request = request.header(header::IF_NONE_MATCH, format!("W/\"{tag}\""));
+    }
+    let (parts, body) = app
+        .clone()
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+        .into_parts();
+    assert_eq!(parts.status.as_u16(), status);
+    if matches!(status, 200 | 304)
+        && parts.headers[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .starts_with("image/")
+    {
+        assert_eq!(parts.headers[header::CACHE_CONTROL], "private, no-cache");
+        assert_eq!(parts.headers[header::VARY], "Authorization, Cookie");
+        assert_eq!(parts.headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        if let Some(tag) = etag {
+            assert_eq!(parts.headers[header::ETAG], format!("\"{tag}\""));
+        }
+    } else {
+        assert_eq!(parts.headers[header::CACHE_CONTROL], "no-store");
+    }
+    to_bytes(body, 1_000_000).await.unwrap().to_vec()
+}
+
+async fn upload(app: &Router, auth: &str, path: &str, data: &[u8], status: u16) -> Value {
+    let request = Request::builder()
+        .method("POST")
+        .uri(path)
+        .header(header::AUTHORIZATION, auth)
+        .header(header::CONTENT_TYPE, "multipart/form-data; boundary=TEST");
+    let body=[
+        b"--TEST\r\nContent-Disposition: form-data; name=\"file\"; filename=\"../sample.png\"\r\nContent-Type: text/html\r\n\r\n".as_slice(),
+        data,
+        b"\r\n--TEST--\r\n"
+    ].concat();
+    let (parts, body) = app
+        .clone()
+        .oneshot(request.body(Body::from(body)).unwrap())
+        .await
+        .unwrap()
+        .into_parts();
+    assert_eq!(parts.status.as_u16(), status);
+    assert_eq!(parts.headers[header::CACHE_CONTROL], "no-store");
+    serde_json::from_slice(&to_bytes(body, 1_000_000).await.unwrap()).unwrap()
+}
+
+async fn check_draft(app: &Router, a: &str, b: &str, lab: &Lab, db: &PgPool, chat: &str) {
+    let attachments = format!("{chat}/attachments");
+    let add = format!("{attachments}/from-drive");
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgba8(2, 2)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let raw = png.into_inner();
+    let hash = digest(&raw);
+    let url = format!("{attachments}/{hash}");
+    upload(app, a, &attachments, &raw[..12], 422).await;
+    upload(app, b, &attachments, &raw, 404).await;
+    let (first, second) = tokio::join!(
+        upload(app, a, &attachments, &raw, 200),
+        upload(app, a, &attachments, &raw, 200)
+    );
+    assert_eq!(first, second);
+    assert_eq!(first["mime"], "image/png");
+    assert_eq!(first["name"], "sample.png");
+    assert_eq!(first["id"], hash);
+    let id = first["drive_file_id"].as_i64().unwrap();
+    let path = lab.0.path().join(id.to_string());
+    assert_eq!(fs::read(&path).unwrap(), raw);
+    assert_eq!(get_file(app, a, &url, None, 200).await, raw);
+    get_file(app, a, &url, Some(&hash), 304).await;
+    get_file(app, b, &url, Some(&hash), 404).await;
+    fs::write(&path, vec![0; raw.len()]).unwrap();
+    get_file(app, a, &url, Some(&hash), 404).await;
+    fs::write(&path, &raw).unwrap();
+    api(app, a, "POST", &add, json!({"file_id":UPLOAD+1}), 404).await;
+    let from_drive = json!({"file_id":id});
+    assert_eq!(
+        api(app, a, "POST", &add, from_drive.clone(), 200).await,
+        first
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM drive_files")
+            .fetch_one(db)
+            .await
+            .unwrap(),
+        3
+    );
+    sqlx::query("UPDATE drive_files SET trashed_at=now() WHERE file_id=$1")
+        .bind(id)
+        .execute(db)
+        .await
+        .unwrap();
+    get_file(app, a, &url, None, 200).await;
+    api(app, a, "DELETE", &url, Value::Null, 204).await;
+    get_file(app, a, &url, Some(&hash), 404).await;
+    assert_eq!(fs::read(&path).unwrap(), raw);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM drive_chat_refs WHERE file_id=$1")
+            .bind(id)
+            .fetch_one(db)
+            .await
+            .unwrap(),
+        0
+    );
+    api(app, a, "POST", &add, from_drive.clone(), 409).await;
+    sqlx::query("UPDATE drive_files SET trashed_at=NULL WHERE file_id=$1")
+        .bind(id)
+        .execute(db)
+        .await
+        .unwrap();
+    assert_eq!(api(app, a, "POST", &add, from_drive, 200).await, first);
+    for n in 1..16 {
+        upload(app, a, &attachments, format!("Plain {n}").as_bytes(), 200).await;
+    }
+    upload(app, a, &attachments, b"overflow", 422).await;
+    assert_eq!(upload(app, a, &attachments, &raw, 200).await, first);
+    assert_eq!(
+        api(app, a, "GET", chat, Value::Null, 200).await["draft_attachments"]
+            .as_array()
+            .unwrap()
+            .len(),
+        16
+    );
+    api(app, a, "DELETE", chat, Value::Null, 204).await;
+    get_file(app, a, &url, Some(&hash), 404).await;
+    assert_eq!(fs::read(&path).unwrap(), raw);
+}
+
+async fn check_exports(app: &Router, owner: &str, admin: &str, chat: &str, hash: &str) {
+    use std::io::{Cursor, Read};
+    let url = format!("{chat}/export");
+    get_file(app, admin, &url, None, 404).await;
+    get_file(app, owner, &format!("{url}?format=unknown"), None, 422).await;
+    let exported = get_file(app, owner, &format!("{url}?format=json"), None, 200).await;
+    assert!(!String::from_utf8_lossy(&exported).contains("never-export"));
+    let plain: Value = serde_json::from_slice(&exported).unwrap();
+    assert!(plain.get("contexts").is_none());
+    let text =
+        String::from_utf8(get_file(app, owner, &format!("{url}?format=md"), None, 200).await)
+            .unwrap();
+    assert!(text.contains("GMT+8"));
+    assert!(text.contains("附件已丢失"));
+    assert!(text.contains(&format!("![prior.png](<attachments/{hash}/prior.png>)")));
+    let bytes = get_file(app, owner, &url, None, 200).await;
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    assert_eq!(zip.len(), 3);
+    let mut payload = Vec::new();
+    zip.by_name(&format!("attachments/{hash}/prior.png"))
+        .unwrap()
+        .read_to_end(&mut payload)
+        .unwrap();
+    assert_eq!(payload, [5; 13]);
+    let mut markdown = String::new();
+    zip.by_name("conversation.md")
+        .unwrap()
+        .read_to_string(&mut markdown)
+        .unwrap();
+    assert!(markdown.contains("附件已丢失"));
+    let zipped: Value = serde_json::from_reader(zip.by_name("conversation.json").unwrap()).unwrap();
+    assert_eq!(zipped, plain);
+}
+
+async fn revoke_during_publish(app: &Router, auth: &str, db: &PgPool, lab: &Lab) {
+    let before = api(app, auth, "POST", BASE, json!({"title":"initial"}), 200).await;
+    let id = Uuid::parse_str(before["id"].as_str().unwrap()).unwrap();
+    let bytes = lab.files(A).load_record(id).unwrap().1;
+    let mut tx = db.begin().await.unwrap();
+    sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE")
+        .bind(A.0)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    let changed = app.clone();
+    let token = auth.to_string();
+    let write = tokio::spawn(async move {
+        api(
+            &changed,
+            &token,
+            "POST",
+            &format!("{BASE}/{id}/title"),
+            json!({"title":"revoked"}),
+            401,
+        )
+        .await
+    });
+    let staged = || {
+        fs::read_dir(lab.account(A)).unwrap().any(|e| {
+            e.unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".conversation-")
+        })
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !staged() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    sqlx::query("DELETE FROM sessions WHERE user_id=$1")
+        .bind(A.0)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    write.await.unwrap();
+    assert_eq!(lab.files(A).load_record(id).unwrap().1, bytes);
+    assert!(!staged());
 }

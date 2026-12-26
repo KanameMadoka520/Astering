@@ -61,6 +61,8 @@ impl Api {
             Error::Missing => (StatusCode::NOT_FOUND, "Conversation or message not found."),
             Error::ReplyChanged => (StatusCode::CONFLICT, "conversation_reply_changed"),
             Error::Changed => (StatusCode::CONFLICT, "conversation_changed"),
+            Error::InvalidAttachment => (StatusCode::UNPROCESSABLE_ENTITY, "invalid_attachment"),
+            Error::Trashed => (StatusCode::CONFLICT, "attachment_trashed"),
             Error::InvalidMetadata => (
                 StatusCode::BAD_REQUEST,
                 "Enter a non-empty title up to 150 characters. A chat cannot be pinned and archived at the same time.",
@@ -105,7 +107,8 @@ impl Directory {
 async fn no_store(mut response: Response) -> Response {
     response
         .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        .entry(header::CACHE_CONTROL)
+        .or_insert(HeaderValue::from_static("no-store"));
     response
 }
 

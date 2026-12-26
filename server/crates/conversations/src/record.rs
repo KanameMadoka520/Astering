@@ -1,4 +1,4 @@
-use crate::{Error, Result, files::Stamp};
+use crate::{Error, Result, storage::Stamp};
 use chrono::{DateTime, FixedOffset, SecondsFormat};
 use ring::digest::{SHA256, digest};
 use serde::{Deserialize, Serialize};

@@ -1,7 +1,7 @@
 use crate::{
     Error, ListQuery, Page, Result, Scope, Summary,
-    files::Files,
     record::{Record, Row, lower},
+    storage::Files,
 };
 use chrono::{DateTime, FixedOffset};
 use parking_lot::{Mutex, RwLock};
@@ -128,6 +128,48 @@ pub(crate) struct Account {
 }
 
 impl Account {
+    // All callers hold this conversation's writer slot and a lifecycle lease.
+    pub fn replace<G>(
+        &self,
+        files: &Files<'_>,
+        stamp: crate::storage::Stamp,
+        record: &Record,
+        patched: Vec<u8>,
+        cancel: &Cancellation,
+        authorize: impl FnOnce() -> Result<G>,
+    ) -> Result<()> {
+        let id = record.id;
+        let mut row = record.index(stamp)?;
+        cancel.check()?;
+        let validate = || {
+            cancel.check()?;
+            if stamp != files.stamp(id)? {
+                return Err(Error::Changed);
+            }
+            let grant = authorize()?;
+            if stamp != files.stamp(id)? {
+                return Err(Error::Changed);
+            }
+            cancel.check()?;
+            Ok(grant)
+        };
+        match files.save_record(id, patched, validate) {
+            Ok(updated) => {
+                row.stamp = updated;
+                if let Some(index) = self.index.lock().as_mut() {
+                    index.put(row);
+                }
+            }
+            Err(Error::Unknown) => {
+                *self.index.lock() = None;
+                return Err(Error::Unknown);
+            }
+            Err(e) => return Err(e),
+        }
+
+        Ok(())
+    }
+
     pub fn writer(&self, id: Uuid) -> Arc<Mutex<()>> {
         let mut writers = self.writers.lock();
         writers.retain(|_, slot| slot.strong_count() > 0);

@@ -4,7 +4,7 @@ mod recovery;
 pub(crate) mod references;
 pub(crate) mod wire;
 
-use crate::{Error, Result, files::Files, record::Record};
+use crate::{Error, Result, record::Record, storage::Files};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -38,7 +38,7 @@ impl Conversation {
         Ok(out)
     }
 
-    fn attachments(&self) -> impl Iterator<Item = &ChatAttachment> {
+    pub(crate) fn attachments(&self) -> impl Iterator<Item = &ChatAttachment> {
         self.draft_attachments
             .iter()
             .chain(self.turns.iter().flat_map(|t| t.attachments.iter()))

@@ -1,6 +1,8 @@
 //! Compatibility boundary for .tcymc-ai/conversations/<uid>/<id>.enc.
 //! All descendant paths are single components, opened relative to directory
 //! descriptors so a replaced symlink cannot redirect a read, write or repair.
+#[cfg(feature = "http")]
+pub(crate) mod media;
 use crate::{Error, Owner, Result};
 use ring::{
     aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey},

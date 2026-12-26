@@ -1,9 +1,10 @@
+mod attachments;
 use super::Api;
 use crate::{
     Error, Metadata, Owner, Result, Uuid,
     detail::{references::References, wire::Conversation},
-    files::Files,
     record::{Record, go_time},
+    storage::Files,
 };
 use astering_identity::{Identity, Principal};
 use axum::{
@@ -33,6 +34,7 @@ pub(super) fn routes() -> Router<Api> {
         .route("/ai/conversations/{id}/title", post(rename))
         .route("/ai/conversations/{id}/fork", post(fork))
         .layer(DefaultBodyLimit::max(128 * 1024))
+        .merge(attachments::routes())
 }
 
 pub(super) fn id_of(path: ChatPath) -> Option<Uuid> {
@@ -90,19 +92,40 @@ impl Access {
             let ids: Vec<_> = refs.drive.iter().copied().collect();
             // The assignment invalidates any stale drive purge preview. Collect
             // locks in numeric order when two branches share more than one file.
-            let owned = sqlx::query_scalar::<_, i64>(
-                "SELECT file_id FROM drive_files WHERE owner_id=$1 AND file_id=ANY($2)
-                 AND NOT purging ORDER BY file_id FOR UPDATE"
-            ).bind(uid).bind(&ids).fetch_all(&mut *tx).await?;
-            sqlx::query("UPDATE drive_files SET revision=revision+1 WHERE owner_id=$1 AND file_id=ANY($2)")
-                .bind(uid).bind(&owned).execute(&mut *tx).await?;
+            let rows = sqlx::query_as::<_, (i64, bool)>(
+                "SELECT file_id,purging FROM drive_files WHERE owner_id=$1 AND file_id=ANY($2)
+                 ORDER BY file_id FOR UPDATE",
+            )
+            .bind(uid)
+            .bind(&ids)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(|_| Error::Storage)?;
+            if rows.iter().any(|(_, purging)| *purging) {
+                return Err(Error::Changed);
+            }
+            let owned: Vec<i64> = rows.into_iter().map(|(file, _)| file).collect();
+            sqlx::query(
+                "UPDATE drive_files SET revision=revision+1 WHERE owner_id=$1 AND file_id=ANY($2)",
+            )
+            .bind(uid)
+            .bind(&owned)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| Error::Storage)?;
             sqlx::query(
                 "INSERT INTO drive_chat_refs(owner_id,conversation_id,file_id,created)
                  SELECT $1,$2,file_id,now() FROM drive_files WHERE owner_id=$1 AND file_id=ANY($3)
-                 ON CONFLICT DO NOTHING"
-            ).bind(uid).bind(id.to_string()).bind(&owned).execute(&mut *tx).await?;
-            tx.commit().await
-        }).map_err(|_| Error::Storage)
+                 ON CONFLICT DO NOTHING",
+            )
+            .bind(uid)
+            .bind(id.to_string())
+            .bind(&owned)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| Error::Storage)?;
+            tx.commit().await.map_err(|_| Error::Unknown)
+        })
     }
 
     fn release(&self, id: Uuid) -> Result<()> {
@@ -388,23 +411,28 @@ async fn delete(
             // Only release pins after the ciphertext unlink and directory sync.
             // On any ambiguity a redundant pin is safer than a dangling reference.
             let _ = access.release(id);
-            if !refs.legacy.is_empty() {
-                let mut used = References::default();
-                let scan = files.visit(|other, _| {
-                    let (_, bytes) = files.load_record(other)?;
-                    used.scan(&bytes)
-                });
-                if scan.is_ok() {
-                    for hash in refs.legacy.difference(&used.legacy) {
-                        let _ = files.remove_attachment(hash);
-                    }
-                }
-            }
+            cleanup_legacy(&files, &refs.legacy);
             Ok(())
         })
         .await;
     match result {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => api.error(e),
+    }
+}
+
+fn cleanup_legacy(files: &Files<'_>, candidates: &BTreeSet<String>) {
+    if candidates.is_empty() {
+        return;
+    }
+    let mut used = References::default();
+    let scan = files.visit(|id, _| {
+        let (_, raw) = files.load_record(id)?;
+        used.scan(&raw)
+    });
+    if scan.is_ok() {
+        for hash in candidates.difference(&used.legacy) {
+            let _ = files.remove_attachment(hash);
+        }
     }
 }
