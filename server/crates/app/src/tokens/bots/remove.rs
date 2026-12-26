@@ -6,9 +6,11 @@ pub(super) async fn delete(
     State(app): State<Application>,
     actor: Actor,
     Path(id): Path<i64>,
+    headers: HeaderMap,
 ) -> Result<StatusCode> {
     let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
-    one(&mut tx, actor.id(), id, true).await?;
+    let bot = one(&mut tx, actor.id(), id, true).await?;
+    check_revision(&app, &headers, &bot)?;
     // Membership edits take team locks before looking up users. Fail fast
     // on an in-flight edit rather than waiting with the bot row locked.
     sqlx::query(

@@ -93,9 +93,32 @@ async fn read(
     headers: HeaderMap,
 ) -> Result<Response> {
     let mut db = app.0.pool.acquire().await?;
-    let mut data = one(&mut db, actor.id(), id, false).await?.payload();
+    representation(&app, &headers, &one(&mut db, actor.id(), id, false).await?)
+}
+
+fn representation(app: &Application, headers: &HeaderMap, bot: &Bot) -> Result<Response> {
+    let mut data = bot.payload();
     data["max_permission"] = 0.into();
-    conditional(&headers, app.envelope("BotUserReadBody", data))
+    let mut response = conditional(headers, app.envelope("BotUserReadBody", data))?;
+    response.headers_mut().insert(
+        axum::http::header::ACCESS_CONTROL_EXPOSE_HEADERS,
+        axum::http::HeaderValue::from_static("ETag"),
+    );
+    Ok(response)
+}
+
+fn check_revision(app: &Application, headers: &HeaderMap, bot: &Bot) -> Result<()> {
+    if (headers.contains_key(axum::http::header::IF_MATCH)
+        || headers.contains_key(axum::http::header::IF_NONE_MATCH))
+        && representation(app, headers, bot)?.status() != StatusCode::OK
+    {
+        return Err(Problem::Request(
+            StatusCode::PRECONDITION_FAILED,
+            0,
+            "The bot changed. Reload and retry.",
+        ));
+    }
+    Ok(())
 }
 
 // GET echoes and .81 clients may include read-only fields. They can never
@@ -189,17 +212,19 @@ async fn put(
     State(app): State<Application>,
     actor: Actor,
     Path(id): Path<i64>,
+    headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Result<Json<Value>> {
-    save(app, actor, id, body, false).await
+    save(app, actor, id, headers, body, false).await
 }
 async fn patch(
     State(app): State<Application>,
     actor: Actor,
     Path(id): Path<i64>,
+    headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Result<Json<Value>> {
-    save(app, actor, id, body, true).await
+    save(app, actor, id, headers, body, true).await
 }
 fn partial(bot: &Bot, body: Value) -> Result<Value> {
     let mut editable = json!({"name":bot.name,"username":bot.username,"status":bot.status});
@@ -226,11 +251,13 @@ async fn save(
     app: Application,
     actor: Actor,
     id: i64,
+    headers: HeaderMap,
     body: Value,
     patch: bool,
 ) -> Result<Json<Value>> {
     let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
     let before = one(&mut tx, actor.id(), id, true).await?;
+    check_revision(&app, &headers, &before)?;
     let body = if patch { partial(&before, body)? } else { body };
     let req: Change = serde_json::from_value(body).map_err(|_| Problem::invalid())?;
     req.validate()?;

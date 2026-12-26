@@ -45,9 +45,11 @@ def checks(go,base,root,accounts):
         for method in ["GET","DELETE","PUT","PATCH"]:
             req={"status":0} if method in {"PUT","PATCH"} else None
             assert reader(target,method=method,body=req,code=404,**{"If-None-Match":tag}).json()["code"]==1005
-    disabled=owner(single,method="PATCH",body=[{"op":"replace","path":"/status","value":2}]).json()
+    disabled=owner(single,method="PATCH",body=[{"op":"replace","path":"/status","value":2}],**{"If-Match":tag}).json()
     assert disabled["name"]=="助手" and disabled["status"]==2
     assert owner(single,**{"If-None-Match":tag}).headers["ETag"]!=tag
+    for method in ["PUT","PATCH","DELETE"]:
+        owner(single,method=method,body={"status":0} if method!="DELETE" else None,code=412,**{"If-Match":tag})
     assert old(single).json()["status"]==2
     owner(single,method="PUT",body={"name":"Keep disabled"},code=422)
     owner(single,method="PUT",body={"status":1},code=422)

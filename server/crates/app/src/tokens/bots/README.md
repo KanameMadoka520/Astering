@@ -17,3 +17,5 @@ tools/rewrite/lab run python3 -Bu server/crates/app/src/tokens/interop.py
 ```
 
 脚本只在隔离实验网络的 identity 库和临时文件夹运行，核对 .81 双向读写、状态变更、越权与请求体注入、令牌、并发重名、删除失败回滚和引用保留。尚需接入审计事件和旧版复杂资产的全量移交或安全删除，验证跨进程清理中断的恢复。
+
+机器人账号详情返回的 ETag 也可用于 PUT、PATCH 和 DELETE 的 If-Match。服务器先校验所有者并锁定当前行，版本不符时返回 412，不修改机器人或其资源。旧版无条件请求仍可用。
