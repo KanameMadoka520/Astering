@@ -6,6 +6,7 @@ export type Lang = 'zh-CN' | 'en'
 /** Remount per account session, API, project and view. The host owns the authoritative data cache. */
 export type Relation = NonNullable<TaskRelationWritable['relation_kind']>
 export interface BoardProps {
+	session?: import('../core/session').Session
 	onlinked?: (id: number) => void
 	findrelated?: (query: string, signal: AbortSignal) => Promise<Task[]>
 	relate?: (from: Task, to: Task, kind: Relation, remove: boolean) => Promise<void>

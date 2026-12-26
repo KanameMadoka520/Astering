@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import {
+		Tags,
 		ArrowRightLeft,
 		MessageSquareText,
 		History,
@@ -68,6 +69,7 @@
 	let labels = $derived({
 		home: zh ? '工作台' : 'Workspace',
 		history: zh ? '项目时间线' : 'Project timeline',
+		tags: zh ? '标签' : 'Labels',
 		library: zh ? '项目' : 'Projects',
 		account: zh ? '账户与显示' : 'Account and display',
 		close: zh ? '关闭' : 'Close',
@@ -84,6 +86,7 @@
 		document.title = masked
 			? 'Astering'
 			: (project?.title ||
+					(route.name === 'labels' && labels.tags) ||
 					(route.name === 'ai'
 						? zh
 							? '阿罗娜'
@@ -166,6 +169,15 @@
 	>
 		<MessageSquareText size={20} />{zh ? '阿罗娜' : 'Arona'}
 	</a>
+	<a
+		class={{ current: route.name === 'labels' }}
+		href="/labels"
+		aria-current={route.name === 'labels' ? 'page' : undefined}
+		onclick={(e) => go(e, '/labels')}
+		title={labels.tags}
+	>
+		<Tags size={20} />{labels.tags}
+	</a>
 	{#if full && !masked}
 		<div class="shortcuts">
 			{#each active as p (p.id)}
@@ -227,6 +239,12 @@
 			{:catch err}
 				<Issue {lang} error={err} />
 			{/await}
+		{:else if route.name === 'labels'}
+			{#await import('../labels/Labels.svelte')}<div role="status" class="stage">
+					{zh ? '正在打开标签…' : 'Opening labels…'}
+				</div>
+			{:then page}<page.default {session} {lang} {nav} />
+			{:catch err}<Issue {lang} error={err} />{/await}
 		{:else if projects.isError}
 			<Issue {lang} error={projects.error} retry={() => projects.refetch()} />
 		{:else if projects.isPending}

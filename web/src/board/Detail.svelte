@@ -13,6 +13,7 @@
 	} from '@lucide/svelte'
 	import { tick } from 'svelte'
 	import { completed, dueTime, safeColor } from './cards'
+	import TaskLabels from '../labels/TaskLabels.svelte'
 	import Links from './Links.svelte'
 	import { trail, type Card } from './hierarchy'
 	import type { BoardModel } from './model.svelte'
@@ -166,11 +167,19 @@
 					<dt>{t('assignees')}</dt>
 					<dd>{task.assignees.map((person) => person.name || person.username).join(' · ')}</dd>
 				{/if}
-				{#if task.labels?.length}
+				{#if !board.props.session && task.labels?.length}
 					<dt>{t('labels')}</dt>
 					<dd>{task.labels.map((tag) => tag.title).join(' · ')}</dd>
 				{/if}
 			</dl>
+			{#if board.props.session}
+				<TaskLabels
+					session={board.props.session}
+					lang={board.props.lang}
+					task={current}
+					writable={!!writable}
+				/>
+			{/if}
 			{#if body}
 				<h4>{t('body')}</h4>
 				<div class="prose" {@attach attachBody}></div>
@@ -248,5 +257,14 @@
 	}
 	.prose :global(pre) {
 		white-space: pre-wrap;
+	}
+	.tools span:empty {
+		display: none;
+	}
+	@media (max-width: 375px) {
+		.tools .ba-control {
+			padding-inline: 6px;
+			min-width: 40px;
+		}
 	}
 </style>

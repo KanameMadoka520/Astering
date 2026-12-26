@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte'
-	import { Archive, Check, X, Star, CornerDownRight, ArchiveRestore, CircleCheckBig } from '@lucide/svelte'
+	import { Archive, X, Star, CornerDownRight, ArchiveRestore, CircleCheckBig } from '@lucide/svelte'
 	import type { Lang, Project } from '../board/types'
 	import { Failure, type Session } from '../core/session'
 	import { saveProject, completeProject, archiveProject, subtree } from '../core/projects'
@@ -18,18 +18,7 @@
 		close: (created?: Project) => void
 	} = $props()
 	const original = untrack(() => current)
-	const colors = [
-		'',
-		'0577c6',
-		'05858c',
-		'457648',
-		'934cbc',
-		'dc471a',
-		'df8a11',
-		'c53460',
-		'546174',
-		'282c34',
-	]
+	import Palette from '../editor/Palette.svelte'
 	let zh = $derived(lang === 'zh-CN')
 	let title = $state(original?.title ?? ''),
 		identifier = $state(original?.identifier ?? ''),
@@ -209,28 +198,7 @@
 							: 'Members inherit access from the parent project.'}
 					</small>{/if}
 			{/if}
-			<fieldset>
-				<legend>{zh ? '项目颜色' : 'Project color'}</legend>
-				{#each colors as c}
-					<button
-						class="swatch"
-						type="button"
-						aria-label={c ? '#' + c : zh ? '无颜色' : 'No color'}
-						aria-pressed={color === c}
-						onclick={() => (color = c)}
-					>
-						<span style:background={c ? '#' + c : 'transparent'}>
-							{#if !c}<X size={18} />{:else if c === color}<Check size={18} />{/if}
-						</span>
-					</button>
-				{/each}
-				<input
-					type="color"
-					aria-label={zh ? '自定颜色' : 'Custom color'}
-					value={'#' + (color || '0577c6')}
-					oninput={(e) => (color = e.currentTarget.value.slice(1))}
-				/>
-			</fieldset>
+			<Palette {lang} bind:color name={zh ? '项目颜色' : 'Project color'} />
 			<button type="button" class="action pin" aria-pressed={fav} onclick={() => (fav = !fav)}>
 				<Star size={16} fill={fav ? 'currentColor' : 'none'} />{zh ? '收藏项目' : 'Favorite project'}
 			</button>
@@ -328,8 +296,7 @@
 		font-size: 1.42rem;
 		margin: 0;
 	}
-	label,
-	legend {
+	label {
 		font-size: 0.875rem;
 		font-weight: 650;
 		padding: 0;
@@ -356,33 +323,6 @@
 		color: var(--muted);
 		display: block;
 	}
-	fieldset {
-		padding: 4px 0;
-		margin: 16px 0 8px;
-		min-width: 0;
-		border: 0;
-	}
-	.swatch,
-	input[type='color'] {
-		vertical-align: middle;
-		width: 35px;
-		height: 40px;
-		padding: 4px;
-	}
-	.swatch span {
-		display: grid;
-		place-items: center;
-		width: 25px;
-		height: 25px;
-		border: 1px solid var(--line);
-	}
-	.swatch[aria-pressed='true'] span {
-		outline: 2px solid var(--ink);
-		outline-offset: 2px;
-	}
-	.swatch:not(:first-of-type) {
-		color: white;
-	}
 	.pin[aria-pressed='true'] {
 		color: var(--blue);
 	}
@@ -390,12 +330,5 @@
 		margin-top: 18px;
 		border-top: 1px solid var(--line);
 		padding-top: 14px;
-	}
-	@media (pointer: coarse) {
-		.swatch,
-		input[type='color'] {
-			width: 44px;
-			height: 44px;
-		}
 	}
 </style>

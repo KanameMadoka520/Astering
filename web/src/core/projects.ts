@@ -122,6 +122,7 @@ export function boardSource(session: Session, project: Project, view: ProjectVie
 		await invalidate(['board', path.project])
 	}
 	const actions = {
+		session,
 		async findrelated(term: string, signal: AbortSignal) {
 			const ticket = /^([A-Za-z0-9_]+)-(\d+)$/.exec(term)
 			try {
@@ -294,7 +295,16 @@ export async function completeProject(session: Session, project: Project, comple
 }
 
 function purgeProjectData(session: Session) {
-	const affected = new Set(['board', 'task', 'views', 'upcoming', 'history'])
+	const affected = new Set([
+		'board',
+		'task',
+		'views',
+		'upcoming',
+		'history',
+		'announcement',
+		'labels',
+		'comments',
+	])
 	session.cache.removeQueries({ predicate: (q) => affected.has(String(q.queryKey[0])) })
 }
 export async function archiveProject(session: Session, project: Project) {
