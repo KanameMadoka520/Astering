@@ -15,11 +15,13 @@ mod announcement;
 mod edit;
 mod history;
 mod layouts;
+mod order;
 mod timeline;
 mod tree;
 
 pub fn routes() -> Router<Application> {
     Router::new()
+        .merge(order::routes())
         .route("/projects", get(list).post(edit::create))
         .route(
             "/projects/{project}",

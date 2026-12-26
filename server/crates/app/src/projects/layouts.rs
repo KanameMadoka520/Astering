@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
-struct Collection {
+pub(super) struct Collection {
     s: String,
     sort_by: Option<Vec<String>>,
     order_by: Option<Vec<String>>,
