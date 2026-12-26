@@ -1,0 +1,230 @@
+use super::capture::{Capture, Sentence};
+use super::*;
+
+#[derive(sqlx::FromRow)]
+struct Segment {
+    id: i64,
+    note_id: i64,
+    created: NaiveDateTime,
+    article_appended: bool,
+    #[sqlx(flatten)]
+    capture: Capture,
+}
+
+impl Segment {
+    fn json(self) -> Value {
+        let c = self.capture;
+        let mut result = json!({"id":self.id,"note_id":self.note_id,"client_id":c.client_id,
+            "start_ms":c.start_ms,"end_ms":c.end_ms,"created":stamp(Some(self.created)),
+            "article_appended":self.article_appended});
+        result["text"] = Value::String(c.text);
+        if c.timing_estimated {
+            result["timing_estimated"] = true.into()
+        }
+        if c.append_to_article {
+            result["append_to_article"] = true.into()
+        }
+        if !c.recording_id.is_empty() {
+            result["recording_id"] = c.recording_id.into()
+        }
+        if !c.timezone.is_empty() {
+            result["timezone"] = c.timezone.into()
+        }
+        if c.recording_offset_ms != 0 {
+            result["recording_offset_ms"] = c.recording_offset_ms.into()
+        }
+        if c.recording_started_at.is_some() {
+            result["recording_started_at"] = stamp(c.recording_started_at).into()
+        }
+        if c.captured_at.is_some() {
+            result["captured_at"] = stamp(c.captured_at).into()
+        }
+        result
+    }
+}
+
+#[derive(Deserialize)]
+pub(super) struct Cursor {
+    #[serde(default)]
+    after_id: i64,
+    per_page: Option<i64>,
+    #[serde(default)]
+    latest: bool,
+}
+
+pub(super) async fn list(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(id): Path<i64>,
+    Query(q): Query<Cursor>,
+) -> Result<Json<Value>> {
+    let size = q.per_page.unwrap_or(100);
+    if !(1..=100).contains(&size) || q.after_id < 0 || q.latest && q.after_id != 0 {
+        return Err(invalid("note_invalid_cursor"));
+    }
+    let mut tx = app.0.pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    let total = sqlx::query_scalar::<_, i64>(
+        "SELECT segment_count FROM aster_notes WHERE id=$1 AND owner_id=$2",
+    )
+    .bind(note_id(id)?)
+    .bind(actor.id())
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(ABSENT)?;
+    let order = if q.latest { "DESC" } else { "ASC" };
+    let mut rows = sqlx::query_as::<_, Segment>(&format!(
+        "SELECT * FROM aster_note_segments
+         WHERE note_id=$1 AND id>$2 ORDER BY id {order} LIMIT $3"
+    ))
+    .bind(id)
+    .bind(q.after_id)
+    .bind(if q.latest { size } else { size + 1 })
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let more = rows.len() > size as usize;
+    rows.truncate(size as usize);
+    if q.latest {
+        rows.reverse()
+    }
+    let cursor = rows.last().map_or(q.after_id, |r| r.id);
+    let mut result =
+        json!({"total":total,"next_cursor":cursor,"has_more":more,"from_end":q.latest});
+    result["items"] = Value::Array(rows.into_iter().map(Segment::json).collect());
+    Ok(app.envelope("AsterNoteSegmentPage", result))
+}
+
+#[derive(sqlx::FromRow)]
+struct Stats {
+    revision: i64,
+    segment_count: i64,
+    transcript_bytes: i64,
+    updated: NaiveDateTime,
+    content_bytes: i64,
+    excerpt: String,
+}
+
+impl Stats {
+    fn json(&self) -> Value {
+        json!({"article_revision":self.revision,"segment_count":self.segment_count,
+            "transcript_bytes":self.transcript_bytes,"updated":stamp(Some(self.updated))})
+    }
+}
+
+const STATS: &str = "revision,segment_count,transcript_bytes,updated,content_bytes,excerpt";
+
+/// Shared commit point for imported speech and future live-ASR final frames.
+/// Return to the client only after the row, counters and optional article line
+/// commit together. Never pass an audio buffer to this layer.
+async fn persist(
+    app: &Application,
+    actor: &Actor,
+    id: i64,
+    input: Sentence,
+    import: bool,
+) -> Result<(Segment, Stats)> {
+    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    let stats = sqlx::query_as::<_, Stats>(&format!(
+        "SELECT {STATS} FROM aster_notes WHERE id=$1 AND owner_id=$2 FOR UPDATE"
+    ))
+    .bind(note_id(id)?)
+    .bind(actor.id())
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(ABSENT)?;
+    let mut c = input.normalize()?;
+    c.validate_zone(&mut tx).await?;
+    if import {
+        c.rebase(&mut tx, id).await?
+    }
+    if let Some(old) = sqlx::query_as::<_, Segment>(
+        "SELECT * FROM aster_note_segments WHERE note_id=$1 AND client_id=$2",
+    )
+    .bind(id)
+    .bind(&c.client_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    {
+        if old.capture != c {
+            return Err(Problem::Request(
+                StatusCode::CONFLICT,
+                0,
+                "note_segment_conflict",
+            ));
+        }
+        tx.commit().await?;
+        return Ok((old, stats));
+    }
+    let mut line = String::new();
+    if c.append_to_article {
+        line = c.line(&mut tx, stats.content_bytes > 0).await?;
+        if stats.content_bytes > ARTICLE as i64 - line.len() as i64 {
+            line.clear()
+        }
+    }
+    let mirror = !line.is_empty();
+    let created = now();
+    let row=sqlx::query_as::<_,Segment>(
+        "INSERT INTO aster_note_segments(note_id,client_id,text,start_ms,end_ms,timing_estimated,recording_id,
+            recording_started_at,recording_offset_ms,captured_at,timezone,append_to_article,article_appended,created)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *")
+        .bind(id).bind(&c.client_id).bind(&c.text).bind(c.start_ms).bind(c.end_ms).bind(c.timing_estimated)
+        .bind(&c.recording_id).bind(c.recording_started_at).bind(c.recording_offset_ms).bind(c.captured_at)
+        .bind(&c.timezone).bind(c.append_to_article).bind(mirror).bind(created)
+        .fetch_one(&mut *tx).await?;
+
+    // No article read on the wire. The accumulated excerpt already contains
+    // all significant prefix characters, and a new line always has a separator.
+    let patch = if mirror {
+        ",content=content||$6,content_bytes=content_bytes+$7,excerpt=$8,revision=revision+1"
+    } else {
+        ""
+    };
+    let sql = format!(
+        "UPDATE aster_notes SET segment_count=segment_count+1,transcript_bytes=transcript_bytes+$3,
+        updated=$4{patch} WHERE id=$1 AND owner_id=$2 AND revision=$5 RETURNING {STATS}"
+    );
+    let mut query = sqlx::query_as::<_, Stats>(&sql)
+        .bind(id)
+        .bind(actor.id())
+        .bind(c.text.len() as i64)
+        .bind(created)
+        .bind(stats.revision);
+    if mirror {
+        query = query
+            .bind(&line)
+            .bind(line.len() as i64)
+            .bind(excerpt(&(stats.excerpt + &line)));
+    }
+    let stats = query.fetch_optional(&mut *tx).await?.ok_or(CONFLICT)?;
+    tx.commit().await?;
+    Ok((row, stats))
+}
+
+pub(super) async fn append(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(id): Path<i64>,
+    Json(input): Json<Sentence>,
+) -> Result<(StatusCode, Json<Value>)> {
+    let (row, _) = persist(&app, &actor, id, input, false).await?;
+    Ok((StatusCode::CREATED, Json(row.json())))
+}
+
+pub(super) async fn import(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(id): Path<i64>,
+    Json(input): Json<Sentence>,
+) -> Result<(StatusCode, Json<Value>)> {
+    let (row, stats) = persist(&app, &actor, id, input, true).await?;
+    let mut receipt = json!({"stats":stats.json()});
+    receipt["segment"] = row.json();
+    Ok((
+        StatusCode::CREATED,
+        app.envelope("AsterNoteImportReceipt", receipt),
+    ))
+}

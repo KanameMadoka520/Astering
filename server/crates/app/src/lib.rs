@@ -6,6 +6,7 @@ mod config;
 mod drive;
 mod error;
 mod mutations;
+mod notes;
 mod projects;
 mod query;
 mod resources;
@@ -97,6 +98,7 @@ impl Application {
             .merge(projects::routes())
             .merge(collaboration::routes())
             .merge(self.0.drive.routes())
+            .merge(notes::routes())
             .merge(board::routes())
             .merge(tasks::routes())
             .with_state(self.clone())
