@@ -1,0 +1,53 @@
+name: astering3-preview
+services:
+  db:
+    image: postgres:18.7-alpine
+    environment:
+      POSTGRES_USER: preview
+      POSTGRES_DB: preview
+      POSTGRES_PASSWORD: ${PREVIEW_PASSWORD:?private preview only}
+    volumes:
+      - pgdata:/var/lib/postgresql
+    mem_limit: 512m
+    cpus: 1.0
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "preview", "-d", "preview"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+  candidate:
+    image: ${PREVIEW_IMAGE:?local image required}
+    environment:
+      ASTERING_SERVICE_SECRET: ${PREVIEW_SECRET:?private preview only}
+      ASTERING_SERVICE_PUBLICURL: http://127.0.0.1:13458/
+      ASTERING_DATABASE_HOST: db
+      ASTERING_DATABASE_TYPE: postgres
+      ASTERING_DATABASE_DATABASE: preview
+      ASTERING_DATABASE_PASSWORD: ${PREVIEW_PASSWORD}
+      ASTERING_DATABASE_USER: preview
+      ASTERING_SERVICE_ENABLEREGISTRATION: "false"
+      ASTERING_SERVICE_TIMEZONE: Asia/Shanghai
+      ASTERING_MAILER_ENABLED: "false"
+      ASTERING_DATABASE_MAXOPENCONNECTIONS: "8"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - originals:/srv/astering/files
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp:uid=10001,gid=10001,mode=0700,size=64m
+    stop_grace_period: 45s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    mem_limit: 768m
+    pids_limit: 180
+    cpus: 1.5
+networks:
+  default:
+    internal: true
+volumes:
+  pgdata:
+  originals:

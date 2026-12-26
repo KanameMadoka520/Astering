@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Every persistent resource belongs to the dedicated astering3-preview project.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")"
+state="${ASTERING_LAB_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/astering3-lab}/preview"
+mkdir -p "$state"
+if ! test -s "$state/preview.env";then
+  (set -C; python3 - <<'PY' > "$state/preview.env"
+import secrets
+for key in ('PREVIEW_PASSWORD','PREVIEW_SECRET','PREVIEW_LOGIN'):
+    print(key,secrets.token_hex(24),sep='=')
+PY
+  )
+fi
+set -a
+source "$state/preview.env"
+set +a
+case ${PREVIEW_PROFILE:-release} in debug|release) ;; *) exit 2;; esac
+export PREVIEW_IMAGE=astering3-preview:local-${PREVIEW_PROFILE:-release}
+compose=(docker compose --env-file "$state/preview.env" -p astering3-preview -f compose.yml)
+case ${1:-status} in
+  up)
+    docker image inspect "$PREVIEW_IMAGE" >/dev/null
+    "${compose[@]}" up -d --wait --pull never db
+    info=$("${compose[@]}" exec -T db psql -qAtX -U preview -d preview -c "select to_regclass('public.migration') is null")
+    case "$info" in
+      t) "${compose[@]}" run --rm --no-deps --pull never candidate migrate init ;;
+      f) "${compose[@]}" stop candidate
+         "${compose[@]}" run --rm --no-deps --pull never candidate migrate up ;;
+      *) exit 1 ;;
+    esac
+    "${compose[@]}" up -d --wait --pull never candidate
+    ;;
+  stop) "${compose[@]}" stop ;;
+  status) "${compose[@]}" ps ;;
+  test|soak)
+    id=$("${compose[@]}" ps -q candidate)
+    [[ -n "$id" && "$(docker network inspect -f '{{.Internal}}' astering3-preview_default)" == true ]]
+    running=$(docker inspect -f '{{.Config.Image}}' "$id")
+    [[ "$running" == "$PREVIEW_IMAGE" ]]
+    ip=$(docker inspect -f '{{(index .NetworkSettings.Networks "astering3-preview_default").IPAddress}}' "$id")
+    [[ -n "$ip" && "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$id")" == true ]]
+    [[ -z $(docker port "$id") ]]
+    if [[ -z $("${compose[@]}" exec -T candidate astering user list -e preview@example.test) ]];then
+      printf '%s\n' "$PREVIEW_LOGIN" | "${compose[@]}" exec -T candidate astering user create --password-stdin -u preview -e preview@example.test
+    fi
+    export PREVIEW_ORIGIN="http://$ip:3456"
+    export PREVIEW_PID=$(docker inspect -f '{{.State.Pid}}' "$id")
+    export PREVIEW_BUILD=$(docker inspect -f '{{.Image}}' "$id")
+    [[ "$PREVIEW_PID" =~ ^[1-9][0-9]+$ ]]
+    unset PREVIEW_SECRET PREVIEW_PASSWORD
+    if [[ $1 = soak ]]; then
+      flock -n "$state/workload.lock" python3 -B soak.py "$state"
+    else
+      python3 -B smoke.py
+    fi
+    ;;
+  *) exit 2 ;;
+esac

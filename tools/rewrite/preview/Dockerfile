@@ -1,0 +1,14 @@
+# The build context is assembled by image.sh. Only the binary and the static
+# client are copied, without a compiler, source checkout or environment file.
+FROM debian:trixie-slim@sha256:62bd423aeee912639ca8ee681c2b762cb3e25137e0a92b20be455898a9f034ad
+RUN mkdir -p /srv/astering/files && chown 10001:10001 /srv/astering/files && chmod 0700 /srv/astering/files
+COPY --chmod=0555 astering /usr/local/bin/astering
+COPY site/ /srv/astering/site/
+ENV ASTERING_SERVICE_INTERFACE=0.0.0.0:3456 ASTERING_WEB_ROOT=/srv/astering/site ASTERING_FILES_BASEPATH=/srv/astering/files
+WORKDIR /srv/astering
+USER 10001:10001
+EXPOSE 3456
+STOPSIGNAL SIGTERM
+HEALTHCHECK --interval=15s --timeout=4s --retries=4 --start-period=5s CMD ["bash","-euc","exec 3<>/dev/tcp/127.0.0.1/3456; printf 'GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3; read -r proto code info <&3; test \"$code\" = 200"]
+ENTRYPOINT ["/usr/local/bin/astering"]
+CMD ["serve"]
