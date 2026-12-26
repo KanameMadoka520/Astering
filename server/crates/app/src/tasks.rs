@@ -14,6 +14,7 @@ use sqlx::{PgConnection, Row};
 use std::collections::BTreeMap;
 
 mod assignees;
+pub(crate) use assignees::assign;
 mod calendar;
 mod lifecycle;
 pub(crate) use calendar::read as read_calendar;
@@ -41,6 +42,7 @@ pub fn routes() -> Router<Application> {
         )
         .merge(labels::routes())
         .route("/tasks", get(all))
+        .route("/tasks/bulk", put(mutations::update_batch))
         .route(
             "/projects/{project}/tasks/bulk",
             axum::routing::post(mutations::create_batch),
@@ -54,7 +56,10 @@ pub fn routes() -> Router<Application> {
         .route("/projects/{project}/views/{view}/tasks", get(view))
         .route(
             "/tasks/{task}",
-            get(read).patch(mutations::patch).delete(lifecycle::remove),
+            get(read)
+                .patch(mutations::patch)
+                .put(mutations::replace)
+                .delete(lifecycle::remove),
         )
         .route("/tasks/{task}/position", put(mutations::position))
 }

@@ -87,11 +87,11 @@ async fn destination(
     Ok(dest)
 }
 
-async fn reserve(tx: &mut PgConnection, p: ProjectId, count: i64) -> Result<i64> {
+pub(super) async fn reserve(tx: &mut PgConnection, p: ProjectId, count: i64) -> Result<i64> {
     let last=sqlx::query_scalar::<_,i64>("INSERT INTO project_task_counters(project_id,last_index)
         SELECT $1,$2::bigint+greatest(coalesce((SELECT max(index) FROM tasks WHERE project_id=$1),0),
                             coalesce((SELECT max(index) FROM task_index_aliases WHERE project_id=$1),0))
-        ON CONFLICT(project_id) DO UPDATE SET last_index=project_task_counters.last_index+$2 RETURNING last_index")
+        ON CONFLICT(project_id) DO UPDATE SET last_index=greatest(project_task_counters.last_index+$2,excluded.last_index) RETURNING last_index")
         .bind(p).bind(count).fetch_one(tx).await?;
     Ok(last - count + 1)
 }

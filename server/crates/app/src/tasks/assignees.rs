@@ -131,7 +131,7 @@ async fn validate(db: &mut PgConnection, p: ProjectId, people: &[i64]) -> Result
     Ok(())
 }
 
-pub(super) async fn assign(
+pub(crate) async fn assign(
     db: &mut PgConnection,
     p: ProjectId,
     id: TaskId,

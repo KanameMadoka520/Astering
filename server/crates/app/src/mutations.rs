@@ -15,12 +15,15 @@ use sqlx::PgConnection;
 mod insertion;
 pub(crate) use insertion::create_batch;
 mod ordering;
+mod replace;
+mod transfer;
+pub(crate) use replace::{replace, update_batch};
 mod repeat;
 pub(crate) mod schedule;
 pub use ordering::position;
 pub(crate) use repeat::{patch as patch_policy, read as read_policy, update as update_policy};
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Op {
     pub(crate) op: String,
     pub(crate) path: String,
@@ -48,8 +51,10 @@ async fn check_capacity(
     p: ProjectId,
     id: TaskId,
 ) -> Result<()> {
-    let (cap, count) = occupancy(conn, v, b, p, id).await?;
-    if cap > 0 && count >= cap {
+    require_capacity(occupancy(conn, v, b, p, id).await?, 1)
+}
+fn require_capacity((cap, count): (i64, i64), needed: i64) -> Result<()> {
+    if cap > 0 && needed > cap - count {
         return Err(Problem::Request(
             StatusCode::PRECONDITION_FAILED,
             10004,
@@ -323,6 +328,15 @@ pub async fn patch(
     Path(id): Path<TaskId>,
     Json(ops): Json<Vec<Op>>,
 ) -> Result<Json<Value>> {
+    if ops.len() > 64 {
+        return Err(Problem::invalid());
+    }
+    if ops
+        .iter()
+        .any(|op| op.path == "/project_id" && op.op != "test")
+    {
+        return Ok(app.envelope("Task", transfer::patch(&app, &actor, id, ops).await?));
+    }
     let (mut tx, p) = begin_task(&app, &actor, id, None).await?;
     let item = apply_patch(&app, &mut tx, &actor, id, p, ops).await?;
     tx.commit().await?;
