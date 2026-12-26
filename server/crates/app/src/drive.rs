@@ -4,6 +4,7 @@ mod attachments;
 pub(crate) use attachments::validate_cover;
 mod avatar;
 mod background;
+mod background_revision;
 mod blob;
 pub(crate) mod chat_images;
 pub(crate) mod history;
@@ -68,6 +69,7 @@ pub(crate) struct Store {
     limit: usize,
     pub(crate) attachments: bool,
     backgrounds: bool,
+    background_revision: background_revision::Revision,
     pub(crate) background_upload: bool,
     avatar_size: u32,
     image_slots: Arc<Semaphore>,
@@ -138,6 +140,7 @@ impl Store {
             limit,
             attachments,
             backgrounds,
+            background_revision: background_revision::Revision::new(secret)?,
             background_upload,
             avatar_size,
             roots,
@@ -551,8 +554,9 @@ async fn cover(
     State(app): State<Application>,
     actor: Actor,
     Path(id): Path<i64>,
+    headers: HeaderMap,
     Json(body): Json<Cover>,
-) -> Result<Json<Value>> {
+) -> Result<Response> {
     let p = body.project_id;
     let item = lookup(&app, &actor, id).await?;
     if item.revision != body.revision {
@@ -562,9 +566,10 @@ async fn cover(
     item.file.check(&app)?;
     images::validate(&app.0.drive, &item.file).await?;
     let mut tx = app.write(&actor, p).await?;
+    app.0.drive.check_background(&mut tx, p, &headers).await?;
     let item = bump(&mut tx, actor.id(), id, body.revision).await?;
     item.available()?;
     background::set(&mut tx, p, id, "").await?;
     tx.commit().await?;
-    crate::projects::projects(&app, &actor, Some(p), Page::parse(None, 1)?).await
+    crate::projects::project_response(&app, &actor, p).await
 }

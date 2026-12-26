@@ -251,12 +251,29 @@ def presentation(go, base, root, accounts):
     reader(upload, method="PUT", files={part:("test.png", img)}, code=403)
     owner(upload, method="PUT", files={part:("bad.png", b"<html>not an image", "image/png")}, code=400)
     owner(upload, method="PUT", files={part:("test.png", img)}, code=422, **{"X-Vikunja-Image-Mode":"bad"})
-    data = owner(upload, method="PUT", files={part:("test.png", img)}).json()
+    header="X-Astering-Background-ETag"
+    initial=owner(project)
+    empty=initial.headers[header]
+    assert len(empty)==66 and empty[0]==empty[-1]=='"' and int(empty[1:-1],16)>=0
+    assert header.lower() in initial.headers["Access-Control-Expose-Headers"].lower()
+    assert "background_revision" not in initial.json()
+    assert reader(project).headers[header]==empty
+    attached=owner(upload,method="PUT",files={part:("test.png",img)},**{"If-Match":empty})
+    data=attached.json()
+    changed=attached.headers[header]
+    assert changed!=empty and changed==owner(project).headers[header]
+    before=sql(f"SELECT count(*) FROM files WHERE created_by_id={uid}")
+    owner(upload,method="PUT",files={part:("test.png",img)},code=412,**{"If-Match":empty})
+    assert sql(f"SELECT count(*) FROM files WHERE created_by_id={uid}")==before
+    for stale in (empty,"*","W/"+changed,changed+","+empty):
+        owner(bg,method="DELETE",code=412,**{"If-Match":stale})
+    assert owner(project).headers[header]==changed
     assert data["background_information"] == {"Type": "upload"} and len(data["background_blur_hash"]) == 28
     assert old(project).json()["background_information"] == data["background_information"]
     jpg = assert_revalidate(reader, bg, "image/jpeg")
     reader(bg, method="DELETE", code=403)
-    assert owner(bg, method="DELETE").json()["background_information"] is None
+    erased=owner(bg,method="DELETE",**{"If-Match":changed})
+    assert erased.json()["background_information"] is None and erased.headers[header]==empty
     owner(bg, code=404, **jpg)
     owner(upload, method="PUT", files={part:("test.png", img)}, **{"X-Vikunja-Image-Mode":"original"})
     etag = assert_revalidate(reader, bg, "image/png", img)
@@ -271,7 +288,11 @@ def presentation(go, base, root, accounts):
     data = {"project_id": pid, "revision": 1}
     reader(path+"/cover", body=data, code=403)
     owner(project+"/users", body={"username": reader_login["username"], "permission": 1}, code=201)
-    assert reader(path+"/cover", body=data).json()["background_information"] == {"Type":"upload"}
+    reader(path+"/cover",body=data,code=412,**{"If-Match":changed})
+    applied=reader(path+"/cover",body=data,**{"If-Match":empty})
+    assert applied.json()["background_information"]=={"Type":"upload"}
+    assert applied.headers[header] not in (empty,changed)
+    print("ok • private background revision protects PUT, DELETE and Drive cover writes and leaves .81 bodies unchanged")
     reader(path+"/cover", body=data, code=409)
     assert reader(path+"/usages").json()[0]["url"] == project
     owner(project+"/users/"+reader_login["username"], method="DELETE", code=204)

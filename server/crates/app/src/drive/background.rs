@@ -32,7 +32,7 @@ pub(super) async fn upload(
     Path(id): Path<ProjectId>,
     headers: HeaderMap,
     form: Multipart,
-) -> Result<Json<Value>> {
+) -> Result<Response> {
     // Reject non-writers before receiving files, then recheck after decoding.
     let (tx, scope) = app.snapshot(&actor).await?;
     if scope.permission(id)? < 1 {
@@ -41,22 +41,25 @@ pub(super) async fn upload(
     tx.commit().await?;
     let (mut stage, hash) = upload::picture(&app, form, &headers, images::Use::Background).await?;
     let mut tx = app.write(&actor, id).await?;
+    app.0.drive.check_background(&mut tx, id, &headers).await?;
     stage.save(&mut tx, actor.id()).await?;
     set(&mut tx, id, stage.file.id, &hash).await?;
     stage.pending.commit();
     tx.commit().await?;
-    crate::projects::projects(&app, &actor, Some(id), Page::parse(None, 1)?).await
+    crate::projects::project_response(&app, &actor, id).await
 }
 
 pub(super) async fn remove(
     State(app): State<Application>,
     actor: Actor,
     Path(id): Path<ProjectId>,
-) -> Result<Json<Value>> {
+    headers: HeaderMap,
+) -> Result<Response> {
     let mut tx = app.write(&actor, id).await?;
+    app.0.drive.check_background(&mut tx, id, &headers).await?;
     set(&mut tx, id, 0, "").await?;
     tx.commit().await?;
-    crate::projects::projects(&app, &actor, Some(id), Page::parse(None, 1)?).await
+    crate::projects::project_response(&app, &actor, id).await
 }
 
 pub(super) async fn set(

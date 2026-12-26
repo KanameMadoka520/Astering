@@ -6,6 +6,7 @@ use crate::{
 use axum::{
     Json, Router,
     extract::{Path, RawQuery, State},
+    response::{IntoResponse, Response},
     routing::get,
 };
 use serde_json::{Value, json};
@@ -16,7 +17,7 @@ mod edit;
 mod eraser;
 mod history;
 mod layouts;
-mod order;
+pub(crate) mod order;
 mod timeline;
 mod tree;
 
@@ -62,6 +63,7 @@ SELECT p.id,p.title,coalesce(p.description,'') description,
  coalesce(p.identifier,'') identifier,coalesce(p.hex_color,'') hex_color,p.owner_id,
  coalesce(p.parent_project_id,0) parent_project_id,p.is_archived,p.is_completed,p.completed_at,
  coalesce(p.position,0) AS position,coalesce(p.background_blur_hash,'') blur,
+ coalesce(p.background_file_id,0) AS file_id,
  CASE WHEN p.background_file_id>0 THEN COALESCE(
    (SELECT jsonb_build_object('id',s.id,'unsplash_id',s.unsplash_id,'author',s.author,'author_name',s.author_name)
     FROM unsplash_photos s WHERE s.file_id=p.background_file_id ORDER BY s.id LIMIT 1),
@@ -73,7 +75,7 @@ WHERE p.id=ANY($2) AND ($3 OR NOT p.is_archived)
  AND ($4='' OR position(lower($4) in lower(p.title))>0)
 ORDER BY p.position,p.id LIMIT $5 OFFSET $6"#;
 
-async fn fetch_views(db: &mut PgConnection, ids: &[i64]) -> Result<Vec<Value>> {
+pub(crate) async fn fetch_views(db: &mut PgConnection, ids: &[i64]) -> Result<Vec<Value>> {
     sqlx::query("SELECT * FROM project_views WHERE project_id=ANY($1) ORDER BY project_id,position,id")
     .bind(ids).fetch_all(db).await?.iter().map(|r|{
         let kind=match r.try_get::<i32,_>("view_kind")? {
@@ -107,8 +109,23 @@ async fn read(
     State(app): State<Application>,
     actor: SharedActor,
     Path(pid): Path<ProjectId>,
-) -> Result<Json<Value>> {
-    projects(&app, &actor, Some(pid), Page::parse(None, 1)?).await
+) -> Result<Response> {
+    project_response(&app, &actor, pid).await
+}
+
+pub(crate) async fn project_response(
+    app: &Application,
+    actor: &dyn Subject,
+    id: ProjectId,
+) -> Result<Response> {
+    let (body, tag) = projection(app, actor, Some(id), Page::parse(None, 1)?).await?;
+    let mut response = body.into_response();
+    if let Some(tag) = tag {
+        app.0
+            .drive
+            .expose_background_tag(response.headers_mut(), tag)?;
+    }
+    Ok(response)
 }
 
 pub async fn projects(
@@ -117,6 +134,15 @@ pub async fn projects(
     target: Option<ProjectId>,
     page: Page,
 ) -> Result<Json<Value>> {
+    Ok(projection(app, actor, target, page).await?.0)
+}
+
+async fn projection(
+    app: &Application,
+    actor: &dyn Subject,
+    target: Option<ProjectId>,
+    page: Page,
+) -> Result<(Json<Value>, Option<String>)> {
     let (mut tx, scope) = app.snapshot(actor).await?;
     let ids = match target {
         Some(id) => {
@@ -146,10 +172,18 @@ pub async fn projects(
     .fetch_one(&mut *tx)
     .await?;
     let mut projects = Vec::new();
+    let mut tag = None;
     let mut page_ids = Vec::new();
     for r in rows {
         let id = r.try_get::<i64, _>("id")?;
         page_ids.push(id);
+        if target.is_some() && app.0.drive.backgrounds_enabled() {
+            tag = Some(
+                app.0
+                    .drive
+                    .background_tag(id, r.try_get("file_id")?, r.try_get("blur")?),
+            );
+        }
         projects.push(json!({
             "id":id,"title":r.try_get::<String,_>("title")?,"description":r.try_get::<String,_>("description")?,
             "identifier":r.try_get::<String,_>("identifier")?,"hex_color":r.try_get::<String,_>("hex_color")?,
@@ -204,12 +238,18 @@ pub async fn projects(
         };
     }
     if target.is_some() {
-        return Ok(app.envelope(
-            "ProjectReadBody",
-            projects.pop().ok_or_else(Problem::denied)?,
+        return Ok((
+            app.envelope(
+                "ProjectReadBody",
+                projects.pop().ok_or_else(Problem::denied)?,
+            ),
+            tag,
         ));
     }
-    Ok(page.response(app, "PaginatedProject", projects, total))
+    Ok((
+        page.response(app, "PaginatedProject", projects, total),
+        None,
+    ))
 }
 
 async fn views(
