@@ -19,6 +19,7 @@ async fn serve() -> Result<(), &'static str> {
         .map_err(|_| "Cannot bind service listener")?;
     let app = Application::connect(config).await?;
     let reminders = app.start_reminders().await?;
+    let versions = app.start_daily_history().await?;
     let router = app.routes();
     tracing::info!("Astering API ready");
     axum::serve(
@@ -28,7 +29,7 @@ async fn serve() -> Result<(), &'static str> {
     .with_graceful_shutdown(shutdown())
     .await
     .map_err(|_| "Service failure")?;
-    if let Some(worker) = reminders {
+    for worker in [versions, reminders].into_iter().flatten() {
         worker.abort();
         let _ = worker.await;
     }

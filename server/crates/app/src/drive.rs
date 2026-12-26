@@ -5,6 +5,7 @@ pub(crate) use attachments::validate_cover;
 mod avatar;
 mod background;
 mod blob;
+pub(crate) mod history;
 mod images;
 pub(crate) mod mounts;
 mod orphan;

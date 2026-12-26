@@ -19,6 +19,7 @@ mod shares;
 mod showcase;
 mod tasks;
 mod tokens;
+mod versions;
 pub use config::Config;
 
 use crate::error::{Problem, Result};
@@ -111,6 +112,7 @@ impl Application {
             .route("/health", get(health))
             .route("/info", get(info))
             .merge(projects::routes())
+            .merge(versions::routes())
             .merge(collaboration::routes())
             .merge(shares::routes(&self.0.auth))
             .merge(client_notifications::routes())

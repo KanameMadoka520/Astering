@@ -36,19 +36,17 @@ impl Roots {
         Ok(Self(roots))
     }
 
-    fn matches(&self, source: &str, task: i64, attachment: i64) -> bool {
+    pub(super) fn attachment(&self, source: &str) -> Option<(i64, i64)> {
         if source.contains('\\') || source.is_empty() || source.chars().any(|c| c.is_control()) {
-            return false;
+            return None;
         }
         let relative = source.starts_with('/') && !source.starts_with("//");
         if !relative && !source.starts_with("//") && Url::parse(source).is_err() {
-            return false;
+            return None;
         }
-        let Ok(url) = self.0[0].join(source) else {
-            return false;
-        };
+        let url = self.0[0].join(source).ok()?;
         if !url.username().is_empty() || url.password().is_some() {
-            return false;
+            return None;
         }
         let path = url.path();
         let same = |path: &str| {
@@ -58,16 +56,25 @@ impl Roots {
                 .strip_prefix("/api/v1/")
                 .or_else(|| path.strip_prefix("/api/v2/"))
                 .unwrap_or_else(|| path.strip_prefix('/').unwrap_or(path));
-            let parts = path.split('/').collect::<Vec<_>>();
-            matches!(&parts[..],["tasks",t,"attachments",a] if t.parse()==Ok(task) && a.parse()==Ok(attachment))
+            let (task, attachment) = path.strip_prefix("tasks/")?.split_once("/attachments/")?;
+            let pair = (task.parse().ok()?, attachment.parse().ok()?);
+            (pair.0 > 0 && pair.1 > 0).then_some(pair)
         };
-        (relative && same(path))
-            || self.0.iter().any(|root| {
-                (relative || root.origin() == url.origin())
-                    && path
-                        .strip_prefix(root.path().trim_end_matches('/'))
-                        .is_some_and(|p| p.starts_with('/') && same(p))
-            })
+        if relative && let Some(local) = same(path) {
+            return Some(local);
+        }
+        self.0.iter().find_map(|root| {
+            if !relative && root.origin() != url.origin() {
+                return None;
+            }
+            path.strip_prefix(root.path().trim_end_matches('/'))
+                .filter(|p| p.starts_with('/'))
+                .and_then(same)
+        })
+    }
+
+    fn matches(&self, source: &str, task: i64, attachment: i64) -> bool {
+        self.attachment(source) == Some((task, attachment))
     }
 
     pub(super) fn detach(&self, source: &str, task: i64, attachment: i64) -> Result<String> {
