@@ -311,3 +311,5 @@ async fn public(
     tx.commit().await?;
     Ok(app.envelope("MailSettings", output))
 }
+
+pub(super) mod delivery;

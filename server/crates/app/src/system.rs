@@ -17,6 +17,7 @@ mod storage;
 
 pub(crate) struct System {
     mail: Arc<settings::Store>,
+    pub(crate) delivery: mail::delivery::Dispatch,
     telemetry: metrics::Telemetry,
 }
 
@@ -31,6 +32,7 @@ impl System {
         cfg.auth
             .set_mailer_policy(move || policy.read().ok().map(|m| m.enabled));
         Ok(Self {
+            delivery: mail::delivery::Dispatch::new(cfg, mail.clone())?,
             mail,
             telemetry: metrics::Telemetry::new(cfg.files.clone()),
         })

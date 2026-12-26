@@ -219,6 +219,7 @@ impl Application {
         }
     }
     pub async fn close(&self) {
+        self.0.system.delivery.drain().await;
         self.0.pool.close().await;
     }
     fn envelope(&self, name: &str, mut data: Value) -> Json<Value> {

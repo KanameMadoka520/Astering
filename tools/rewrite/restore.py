@@ -121,7 +121,7 @@ def old(db,files):
 
 
 @contextmanager
-def new(db,files,*,automation_clock=False,bark_queue=False,hook_mode=None):
+def new(db,files,*,automation_clock=False,bark_queue=False,hook_mode=None,local_smtp=None,cloud_probe=False):
     assert db in created
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0))
@@ -129,6 +129,18 @@ def new(db,files,*,automation_clock=False,bark_queue=False,hook_mode=None):
     env={"DATABASE_URL":f"postgres://lab:{os.environ['LAB_PASSWORD']}@{os.environ['LAB_PG']}:5432/{db}",
          "ASTERING_SERVICE_SECRET":os.environ["LAB_SECRET"],"ASTERING_SERVICE_INTERFACE":listen,
          "ASTERING_SERVICE_PUBLICURL":lab["ORIGIN"]+"/","ASTERING_FILES_BASEPATH":str(files)}
+    if local_smtp is not None:
+        assert isinstance(local_smtp,int) and 1024 < local_smtp < 65536
+        env.update(ASTERING_JOBS_MAIL="1",ASTERING_MAILER_ENABLED="true",
+            ASTERING_MAILER_HOST="127.0.0.1",ASTERING_MAILER_PORT=str(local_smtp),
+            ASTERING_MAILER_AUTHTYPE="none",ASTERING_MAILER_FROMEMAIL="sender@example.test")
+    if cloud_probe:
+        # Noncredentials. Never redeem codes or invoke an upstream in tests.
+        for provider in ("TODOIST","MICROSOFTTODO","TRELLO"):
+            prefix="ASTERING_MIGRATION_"+provider+"_"
+            env[prefix+"ENABLE"]="1"
+            env[prefix+("KEY" if provider=="TRELLO" else "CLIENTID")]="client-fixture"
+            env[prefix+"CLIENTSECRET"]="fixture-not-in-url"
     if automation_clock:
         env["ASTERING_JOBS_AUTOMATIONS"]="1"
     if hook_mode is not None:
