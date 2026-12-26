@@ -17,7 +17,7 @@ pub(super) struct Fields {
 }
 
 impl Fields {
-    async fn validate(&mut self) -> Result<()> {
+    pub(super) async fn validate(&mut self) -> Result<()> {
         self.identifier = self.identifier.to_uppercase();
         self.hex_color = self
             .hex_color
@@ -89,7 +89,11 @@ async fn favorite(
         .await?;
     Ok(())
 }
-pub(super) async fn response(app: &Application, actor: &Actor, id: ProjectId) -> Result<Json<Value>> {
+pub(super) async fn response(
+    app: &Application,
+    actor: &Actor,
+    id: ProjectId,
+) -> Result<Json<Value>> {
     let Json(mut data) = projects(app, actor, Some(id), Page::parse(None, 1)?).await?;
     data.as_object_mut()
         .ok_or_else(Problem::invalid)?
@@ -120,24 +124,34 @@ pub(super) async fn create(
         Some(id) => app.write(&actor, ProjectId(id)).await?,
         None => app.0.auth.begin_authorized(&actor.0).await?,
     };
-    identifier(&mut tx, &f.identifier, 0).await?;
+    let id = insert(&mut tx, &actor, f, parent).await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, response(&app, &actor, id).await?))
+}
+
+pub(super) async fn insert(
+    db: &mut PgConnection,
+    actor: &Actor,
+    f: Fields,
+    parent: Option<i64>,
+) -> Result<ProjectId> {
+    identifier(db, &f.identifier, 0).await?;
     let (id,at)=sqlx::query_as::<_,(ProjectId,chrono::NaiveDateTime)>("INSERT INTO projects(title,owner_id,description,identifier,hex_color,
          background_file_id,background_blur_hash,position,parent_project_id,is_archived,created,updated)
          VALUES ($1,$2,$3,$4,$5,0,'',$6,$7,$8,now(),now()) RETURNING id,created")
          .bind(f.title).bind(actor.id()).bind(f.description).bind(f.identifier).bind(f.hex_color)
-         .bind(f.position).bind(parent).bind(f.is_archived).fetch_one(&mut *tx).await?;
-    init_tree(&mut tx, id, parent).await?;
+         .bind(f.position).bind(parent).bind(f.is_archived).fetch_one(&mut *db).await?;
+    init_tree(db, id, parent).await?;
     if f.is_favorite {
-        favorite(&mut tx, id, &actor, true).await?;
+        favorite(db, id, actor, true).await?;
     }
     if f.is_archived {
         sqlx::query("INSERT INTO project_lifecycle_events(project_id,kind,occurred_at) VALUES($1,'archived',now())")
-            .bind(id).execute(&mut *tx).await?;
+            .bind(id).execute(&mut *db).await?;
     }
     let list = json!({"s":"","sort_by":null,"order_by":null,"filter":"done = false","filter_include_nulls":false});
-    astering_project_core::initial_views(&mut tx, id.0, actor.id(), Some(list), at).await?;
-    tx.commit().await?;
-    Ok((StatusCode::CREATED, response(&app, &actor, id).await?))
+    astering_project_core::initial_views(db, id.0, actor.id(), Some(list), at).await?;
+    Ok(id)
 }
 
 #[derive(Deserialize)]
@@ -151,9 +165,20 @@ pub(super) async fn complete(
     Path(id): Path<ProjectId>,
     Json(req): Json<Completion>,
 ) -> Result<(StatusCode, Json<Value>)> {
+    let mut tx = completion_lock(&app, &actor, id).await?;
+    complete_in(&mut tx, id, req.completed).await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, response(&app, &actor, id).await?))
+}
+
+pub(super) async fn completion_lock(
+    app: &Application,
+    actor: &Actor,
+    id: ProjectId,
+) -> Result<crate::access::Tx> {
     let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
     for pass in 0..2 {
-        if crate::access::Access::load(&mut tx, &actor)
+        if crate::access::Access::load(&mut tx, actor)
             .await?
             .permission(id)?
             != 2
@@ -165,6 +190,13 @@ pub(super) async fn complete(
                .bind(id).execute(&mut *tx).await?;
         }
     }
+    Ok(tx)
+}
+pub(super) async fn complete_in(
+    db: &mut PgConnection,
+    id: ProjectId,
+    completed: bool,
+) -> Result<()> {
     sqlx::query(
         "WITH changed AS (
        UPDATE projects SET is_completed=$2,completed_at=CASE WHEN $2 THEN now() END,updated=now()
@@ -173,11 +205,10 @@ pub(super) async fn complete(
        SELECT id,CASE WHEN $2 THEN 'completed' ELSE 'reopened' END,now() FROM changed",
     )
     .bind(id)
-    .bind(req.completed)
-    .execute(&mut *tx)
+    .bind(completed)
+    .execute(db)
     .await?;
-    tx.commit().await?;
-    Ok((StatusCode::CREATED, response(&app, &actor, id).await?))
+    Ok(())
 }
 
 pub(super) async fn patch(
@@ -244,8 +275,48 @@ async fn update(
     } else {
         app.write(actor, id).await?
     };
+    update_in(&mut tx, actor, id, fields, ops, changes_tree).await?;
+    tx.commit().await?;
+    response(app, actor, id).await
+}
+pub(super) async fn patch_in(
+    db: &mut PgConnection,
+    actor: &Actor,
+    id: ProjectId,
+    args: &Value,
+) -> Result<()> {
+    let mut ops = Vec::new();
+    for (field, value) in args.as_object().ok_or_else(Problem::invalid)? {
+        if field == "id" {
+            continue;
+        }
+        if !matches!(
+            field.as_str(),
+            "title" | "identifier" | "description" | "hex_color" | "is_favorite"
+        ) {
+            return Err(Problem::denied());
+        }
+        ops.push(Op {
+            op: "replace".into(),
+            path: format!("/{field}"),
+            value: value.clone(),
+        });
+    }
+    if ops.is_empty() {
+        return Err(Problem::invalid());
+    }
+    update_in(db, actor, id, None, ops, false).await
+}
+async fn update_in(
+    db: &mut PgConnection,
+    actor: &Actor,
+    id: ProjectId,
+    fields: Option<Fields>,
+    ops: Vec<Op>,
+    changes_tree: bool,
+) -> Result<()> {
     let row=sqlx::query("SELECT to_jsonb(p) AS doc,EXISTS(SELECT 1 FROM favorites WHERE entity_id=p.id AND kind=2 AND user_id=$2) AS star
-        FROM projects p WHERE id=$1").bind(id).bind(actor.id()).fetch_one(&mut *tx).await?;
+        FROM projects p WHERE id=$1").bind(id).bind(actor.id()).fetch_one(&mut *db).await?;
     let doc: Value = row.try_get("doc")?;
     let parent = doc["parent_project_id"].as_i64().unwrap_or(0);
     let mut form = json!({"title":doc["title"],"hex_color":doc["hex_color"].as_str().unwrap_or_default(),
@@ -279,7 +350,7 @@ async fn update(
     f.validate().await?;
     if changes_tree {
         tree::apply(
-            &mut tx,
+            db,
             actor,
             id,
             (parent, f.parent_project_id.unwrap_or(parent)),
@@ -290,11 +361,10 @@ async fn update(
         )
         .await?;
     }
-    identifier(&mut tx, &f.identifier, id.0).await?;
-    favorite(&mut tx, id, actor, f.is_favorite).await?;
+    identifier(db, &f.identifier, id.0).await?;
+    favorite(db, id, actor, f.is_favorite).await?;
     sqlx::query("UPDATE projects SET title=$2,identifier=$3,hex_color=$4,description=coalesce($5,description),position=$6,
         updated=now() WHERE id=$1").bind(id).bind(f.title).bind(f.identifier).bind(f.hex_color)
-        .bind(description.then_some(f.description)).bind(f.position).execute(&mut *tx).await?;
-    tx.commit().await?;
-    response(app, actor, id).await
+        .bind(description.then_some(f.description)).bind(f.position).execute(&mut *db).await?;
+    Ok(())
 }

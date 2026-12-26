@@ -61,7 +61,7 @@ fn page(mut data: Value, keys: &[&str]) -> Value {
         ],
     )
 }
-fn parameters(args: &Value, skip_project: bool) -> Option<String> {
+pub(super) fn parameters(args: &Value, skip_project: bool) -> Option<String> {
     let mut query = url::form_urlencoded::Serializer::new(String::new());
     if args.get("per_page").is_none() {
         query.append_pair("per_page", "25");
@@ -96,6 +96,21 @@ pub(super) async fn execute(
 
     let default_page = || Page::parse(q.as_deref(), app.0.page_max).map_err(map_error);
     match name {
+        "get_task_routine" | "get_task_routine_history" => tasks::routine::inspect(
+            app,
+            &actor,
+            TaskId(id()?),
+            if name == "get_task_routine_history" {
+                Some(args.clone())
+            } else {
+                None
+            },
+        )
+        .await
+        .map_err(map_error),
+        "list_comments" => teamwork::comments(app, &actor, TaskId(id()?), q)
+            .await
+            .map_err(map_error),
         "list_projects" => {
             let data = projects::projects(app, &actor, None, default_page()?)
                 .await
@@ -222,36 +237,6 @@ pub(super) async fn execute(
                 .map_err(map_error)?
                 .0,
             &["id", "title", "hex_color"],
-        )),
-        "list_notes" => Ok(page(
-            notes::list_notes(state, actor, RawQuery(q))
-                .await
-                .map_err(map_error)?
-                .0,
-            &[
-                "id",
-                "title",
-                "pinned",
-                "revision",
-                "updated",
-                "segment_count",
-                "excerpt",
-            ],
-        )),
-        "get_note" => Ok(pick(
-            &notes::read(state, actor, Path(id()?))
-                .await
-                .map_err(map_error)?
-                .0,
-            &[
-                "id",
-                "title",
-                "pinned",
-                "revision",
-                "updated",
-                "content",
-                "segment_count",
-            ],
         )),
         _ => Err(ToolError::Denied),
     }

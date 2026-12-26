@@ -1,11 +1,13 @@
 use super::*;
-use crate::{
-    access::Tx,
-    mutations::{NewTask, Op},
-    query::stamp,
-};
+use crate::{access::Tx, mutations::NewTask, query::stamp};
+fn periodic(name: &str) -> bool {
+    matches!(
+        name,
+        "configure_task_routine" | "check_in_task_routine" | "set_task_routine_progress"
+    )
+}
 pub(super) fn mutating(call: &Call) -> bool {
-    matches!(call.function.name.as_str(), "create_task" | "update_task")
+    periodic(&call.function.name) || call.function.name == "create_task"
 }
 
 pub(super) async fn locked(
@@ -36,16 +38,26 @@ pub(super) async fn locked(
             }
             (tx, p, before, stamp(Some(updated)))
         }
-        "update_task" => {
+        name if periodic(name) => {
             let id = TaskId(number(args, "id")?);
             let (mut tx, p) = mutations::begin_task(app, actor, id, None)
                 .await
                 .map_err(map_error)?;
             let item = tasks::one(&mut tx, actor, id).await.map_err(map_error)?;
             let mut before = read::card(&item);
-            for k in args.as_object().ok_or(ToolError::Invalid)?.keys() {
-                before[k] = item[k].clone()
+            let routine = if let Some(stored) = item.get("routine").filter(|v| v.is_object()) {
+                stored.clone()
+            } else {
+                tasks::routine::summary(app, &mut tx, actor, id)
+                    .await
+                    .map_err(map_error)?
+            };
+            if args["revision"] != routine["revision"]
+                || name != "configure_task_routine" && args["date"] != routine["date"]
+            {
+                return Err(ToolError::Conflict);
             }
+            before["routine"] = routine;
             let version = item["updated"]
                 .as_str()
                 .ok_or(ToolError::Missing)?
@@ -98,23 +110,17 @@ pub(super) async fn execute(
                 .await
                 .map_err(map_error)?
         }
-        "update_task" => {
-            let id = TaskId(number(&args, "id")?);
-            let ops = args
-                .as_object()
-                .ok_or(ToolError::Invalid)?
-                .iter()
-                .filter(|(k, _)| k.as_str() != "id")
-                .map(|(key, value)| Op {
-                    op: "replace".into(),
-                    path: format!("/{key}"),
-                    value: value.clone(),
-                })
-                .collect();
-            mutations::apply_patch(app, &mut tx, actor, id, p, ops)
-                .await
-                .map_err(map_error)?
-        }
+        name if periodic(name) => tasks::routine::mutate(
+            app,
+            &mut tx,
+            actor,
+            p,
+            TaskId(number(&args, "id")?),
+            name,
+            args,
+        )
+        .await
+        .map_err(map_error)?,
         _ => return Err(ToolError::Denied),
     };
     if item["project_id"] != p.0 || item["id"].as_i64().is_none_or(|id| id <= 0) {
@@ -127,6 +133,9 @@ pub(super) async fn execute(
         if item.get(k).is_some() {
             answer[k] = item[k].clone()
         }
+    }
+    if let Some(routine) = item.get("routine") {
+        answer["routine"] = routine.clone();
     }
     if let Some(buckets) = item.get("buckets") {
         answer["buckets"] = buckets.clone();

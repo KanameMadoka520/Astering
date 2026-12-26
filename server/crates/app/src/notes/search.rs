@@ -30,7 +30,10 @@ impl Lookup {
         matches!(self.time_field.as_str(), "recorded" | "latest_recording")
     }
     fn validate(&self) -> Result<()> {
-        if self.q.chars().count() > 240 || self.q.contains('\0') {
+        self.validate_limit(240)
+    }
+    fn validate_limit(&self, maximum: usize) -> Result<()> {
+        if self.q.chars().count() > maximum || self.q.contains('\0') {
             return Err(Problem::invalid());
         }
         let phrase = &self.transcript_contains;
@@ -177,7 +180,26 @@ pub(super) async fn lookup(
 ) -> Result<Json<Value>> {
     q.validate()?;
     let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
-    let (from, to) = q.bounds(&mut tx, &app, &actor).await?;
+    let rows = hits(&app, &actor, &mut tx, &q, 12, 0).await?;
+    tx.commit().await?;
+    let total = rows.first().map_or(0, |r| r.total);
+    let items=rows.into_iter().map(|r|{
+        let mut v=json!({"id":r.id,"title":r.title,"created":stamp(Some(r.created)),"updated":stamp(Some(r.updated))});
+        if let Some(id)=r.matched{v["matched_segment_id"]=id.into()}
+        v
+    }).collect();
+    Ok(Page::parse(None, 12)?.response(&app, "PaginatedAsterNoteMatch", items, total))
+}
+
+async fn hits(
+    app: &Application,
+    actor: &Actor,
+    db: &mut PgConnection,
+    q: &Lookup,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<Hit>> {
+    let (from, to) = q.bounds(db, app, actor).await?;
     let latest = q.time_field == "latest_recording";
     let segment = latest || q.recording() && q.bounded();
     let mut predicate = OWNED.to_string();
@@ -213,7 +235,7 @@ pub(super) async fn lookup(
     } else {
         "n.updated DESC,n.id DESC"
     };
-    let limit = if latest { 1 } else { 12 };
+    let limit = if latest { 1 } else { limit };
     let count = if latest {
         "1::bigint"
     } else {
@@ -221,7 +243,7 @@ pub(super) async fn lookup(
     };
     let sql = format!(
         "SELECT n.id,n.title,n.created,n.updated,{matched} matched,{count} total
-        FROM aster_notes n {join} WHERE {predicate} ORDER BY {order} LIMIT {limit}"
+        FROM aster_notes n {join} WHERE {predicate} ORDER BY {order} LIMIT {limit} OFFSET {offset}"
     );
     let mut query = sqlx::query_as::<_, Hit>(&sql)
         .bind(actor.id())
@@ -231,17 +253,69 @@ pub(super) async fn lookup(
         query = query.bind(from).bind(to)
     }
     if segment {
-        query = query.bind(q.transcript_contains)
+        query = query.bind(&q.transcript_contains)
     }
-    let rows = query.fetch_all(&mut *tx).await?;
+    Ok(query.fetch_all(db).await?)
+}
+/// Shared date and transcript predicates. Voice results never include the
+/// article excerpt. The agent additionally gets metadata and revision.
+pub(super) async fn summaries(app: &Application, actor: &Actor, args: &Value) -> Result<Value> {
+    let page = args["page"].as_i64().unwrap_or(1);
+    let per_page = args["per_page"]
+        .as_i64()
+        .unwrap_or(25)
+        .min(i64::from(app.0.page_max));
+    if !(1..=10_000_000).contains(&page) || !(1..=25).contains(&per_page) {
+        return Err(Problem::invalid());
+    }
+    let mut fields = args.as_object().cloned().ok_or_else(Problem::invalid)?;
+    fields.remove("page");
+    fields.remove("per_page");
+    if let Some(q) = fields.remove("query") {
+        fields.insert("q".into(), q);
+    }
+    let q: Lookup = serde_json::from_value(fields.into()).map_err(|_| Problem::invalid())?;
+    q.validate_limit(250)?;
+    let mut tx = app.0.pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        .execute(&mut *tx)
+        .await?;
+    actor.0.revalidate(&mut tx).await?;
+    let size = if q.time_field == "latest_recording" {
+        1
+    } else {
+        per_page
+    };
+    let rows = if q.time_field == "latest_recording" && page > 1 {
+        vec![]
+    } else {
+        hits(app, actor, &mut tx, &q, size, (page - 1) * size).await?
+    };
+    let total = if rows.is_empty() && page > 1 {
+        hits(app, actor, &mut tx, &q, 1, 0)
+            .await?
+            .first()
+            .map_or(0, |r| r.total)
+    } else {
+        rows.first().map_or(0, |r| r.total)
+    };
+    let ids = rows.iter().map(|r| r.id).collect::<Vec<_>>();
+    let details=sqlx::query_as::<_,Note>(&format!("SELECT {META},''::text content FROM aster_notes WHERE owner_id=$1 AND id=ANY($2) ORDER BY array_position($2,id)")).bind(actor.id()).bind(&ids).fetch_all(&mut *tx).await?;
     tx.commit().await?;
-    let total = rows.first().map_or(0, |r| r.total);
-    let items=rows.into_iter().map(|r|{
-        let mut v=json!({"id":r.id,"title":r.title,"created":stamp(Some(r.created)),"updated":stamp(Some(r.updated))});
-        if let Some(id)=r.matched{v["matched_segment_id"]=id.into()}
-        v
-    }).collect();
-    Ok(Page::parse(None, 12)?.response(&app, "PaginatedAsterNoteMatch", items, total))
+    if details.len() != rows.len() {
+        return Err(CONFLICT);
+    }
+    let mut items = Vec::new();
+    for (row, note) in rows.into_iter().zip(details) {
+        let mut item = note.json();
+        if let Some(id) = row.matched {
+            item["matched_segment_id"] = id.into()
+        }
+        items.push(item)
+    }
+    Ok(
+        json!({"items":items,"total":total,"page":page,"per_page":per_page,"total_pages":(total+per_page-1)/per_page}),
+    )
 }
 
 #[cfg(test)]

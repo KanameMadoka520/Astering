@@ -254,3 +254,9 @@ pub(crate) async fn check_live(
     tx.commit().await?;
     Ok(offset)
 }
+
+pub(super) async fn by_id(app: &Application, actor: &Actor, note: i64, id: i64) -> Result<Value> {
+    let item=sqlx::query_as::<_,Segment>("SELECT s.* FROM aster_note_segments s JOIN aster_notes n ON s.note_id=n.id WHERE n.id=$1 AND n.owner_id=$2 AND s.id=$3")
+        .bind(note).bind(actor.id()).bind(id).fetch_optional(&app.0.pool).await?.ok_or(ABSENT)?;
+    Ok(item.json())
+}

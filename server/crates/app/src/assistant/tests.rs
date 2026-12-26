@@ -7,7 +7,15 @@ fn arguments_are_not_grants() {
     for (name, args) in [
         ("create_task", json!({"title":"x","project_id":0})),
         ("update_task", json!({"id":1})),
-        ("update_task", json!({"id":1,"project_id":2})),
+        ("update_task", json!({"id":1,"project_id":-2})),
+        (
+            "bulk_update_tasks",
+            json!({"updates":[{"id":1,"changes":{"owner_id":1}}]}),
+        ),
+        (
+            "bulk_update_tasks",
+            json!({"updates":[{"id":1,"changes":{}}]}),
+        ),
         ("update_task", json!({"id":1,"title":"ok","owner_id":1})),
         ("update_task", json!({"id":1,"done":1})),
         (
@@ -209,7 +217,7 @@ async fn lab_domain_actions() {
     assert_eq!(
         invoke(&app, &owner, "get_note", target.clone())
             .await
-            .unwrap()["content"],
+            .unwrap()["content_page"]["text"],
         "仅所有者可读"
     );
     assert!(invoke(&app, &editor, "get_note", target).await.is_err());

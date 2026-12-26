@@ -10,6 +10,17 @@ pub(super) async fn list(
     RawQuery(q): RawQuery,
     headers: HeaderMap,
 ) -> Result<Response> {
+    conditional(
+        &headers,
+        list_payload(State(app), actor, Path(sid), RawQuery(q)).await?,
+    )
+}
+pub(super) async fn list_payload(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(sid): Path<i64>,
+    RawQuery(q): RawQuery,
+) -> Result<Json<Value>> {
     let page = Page::parse(q.as_deref(), app.0.page_max)?;
     let state = match page.get("state") {
         "" => "active",
@@ -87,10 +98,7 @@ pub(super) async fn list(
         .into_iter()
         .map(|r| r.json(role))
         .collect::<Result<_>>()?;
-    conditional(
-        &headers,
-        page.response(&app, "PaginatedCompassEntryBody", items, total),
-    )
+    Ok(page.response(&app, "PaginatedCompassEntryBody", items, total))
 }
 
 pub(super) async fn history(
@@ -100,6 +108,17 @@ pub(super) async fn history(
     RawQuery(q): RawQuery,
     headers: HeaderMap,
 ) -> Result<Response> {
+    conditional(
+        &headers,
+        history_payload(State(app), actor, Path(id), RawQuery(q)).await?,
+    )
+}
+pub(super) async fn history_payload(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(id): Path<i64>,
+    RawQuery(q): RawQuery,
+) -> Result<Json<Value>> {
     let page = Page::parse(q.as_deref(), app.0.page_max)?;
     let mut tx = snapshot(&app).await?;
     let sid = parent(&mut tx, id).await?;
@@ -124,10 +143,7 @@ pub(super) async fn history(
         "updated_by_id":r.try_get::<i64,_>("updated_by_id")?,"created":stamp(r.try_get("created")?),
         "content_bytes":r.try_get::<i64,_>("content_bytes")?
     }))).collect::<Result<_>>()?;
-    conditional(
-        &headers,
-        page.response(&app, "PaginatedCompassRevision", items, total),
-    )
+    Ok(page.response(&app, "PaginatedCompassRevision", items, total))
 }
 
 pub(super) async fn topics(
@@ -136,6 +152,16 @@ pub(super) async fn topics(
     Path(sid): Path<i64>,
     headers: HeaderMap,
 ) -> Result<Response> {
+    conditional(
+        &headers,
+        topics_payload(State(app), actor, Path(sid)).await?,
+    )
+}
+pub(super) async fn topics_payload(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(sid): Path<i64>,
+) -> Result<Json<Value>> {
     let mut tx = snapshot(&app).await?;
     access(&mut tx, actor.id(), sid, false).await?;
     let tuples:Vec<(bool,String,i64)>=sqlx::query_as(
@@ -151,8 +177,5 @@ pub(super) async fn topics(
         let bucket = if tag { &mut tags } else { &mut categories };
         bucket.push(json!({"name":name,"count":count}));
     }
-    conditional(
-        &headers,
-        app.envelope("CompassTopics", json!({"items":categories,"tags":tags})),
-    )
+    Ok(app.envelope("CompassTopics", json!({"items":categories,"tags":tags})))
 }

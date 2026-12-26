@@ -1,3 +1,4 @@
+pub(crate) mod agent;
 use super::{
     MISSING_TEAM, READ_ACCESS, cleanup, member_ids, person, project_tx, public_teams, user,
 };
@@ -86,6 +87,11 @@ pub(super) async fn project_search(
     directory(&app, &actor, Some(p), q).await
 }
 
+fn restrict_directory() -> bool {
+    std::env::var("ASTERING_SERVICE_ENABLEOPENIDTEAMUSERSEARCH")
+        .or_else(|_| std::env::var("VIKUNJA_SERVICE_ENABLEOPENIDTEAMUSERSEARCH"))
+        .is_ok_and(|v| v.eq_ignore_ascii_case("true"))
+}
 async fn directory(
     app: &Application,
     actor: &Actor,
@@ -103,9 +109,7 @@ async fn directory(
         .collect::<Vec<_>>();
     let (mut tx, scope) = app.snapshot(actor).await?;
     let admin = project.map(|id| scope.permission(id)).transpose()? == Some(2);
-    let common_only = std::env::var("ASTERING_SERVICE_ENABLEOPENIDTEAMUSERSEARCH")
-        .or_else(|_| std::env::var("VIKUNJA_SERVICE_ENABLEOPENIDTEAMUSERSEARCH"))
-        .is_ok_and(|v| v.eq_ignore_ascii_case("true"));
+    let common_only = restrict_directory();
     let items=sqlx::query(
         "WITH memberships AS (
             SELECT tm.user_id,bool_or(COALESCE(t.external_id,'')<>'') AS external
@@ -262,6 +266,18 @@ async fn change(
     recipient: Recipient,
     change: Change,
 ) -> Result<Response> {
+    let mut tx = project_tx(app, actor, p).await?;
+    let result = change_in(&mut tx, actor, p, recipient, change).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+async fn change_in(
+    db: &mut PgConnection,
+    actor: &Actor,
+    p: ProjectId,
+    recipient: Recipient,
+    change: Change,
+) -> Result<Response> {
     let permission = match change {
         Change::Grant(level) | Change::Update(level) if !(0..=2).contains(&level) => {
             return Err(Problem::Request(
@@ -274,13 +290,13 @@ async fn change(
         Change::Revoke => 0,
     };
     let create = matches!(change, Change::Grant(_));
-    let mut tx = project_tx(app, actor, p).await?;
+
     let (table, key, id, duplicate, missing, mut body) = match &recipient {
         Recipient::User(name) => {
-            let uid = user(&mut tx, name, create).await?;
+            let uid = user(db, name, create).await?;
             let owner: i64 = sqlx::query_scalar("SELECT owner_id FROM projects WHERE id=$1")
                 .bind(p)
-                .fetch_one(&mut *tx)
+                .fetch_one(&mut *db)
                 .await?;
             if owner == uid && create {
                 return Err(USER_EXISTS);
@@ -295,7 +311,7 @@ async fn change(
             )
         }
         Recipient::Team(team) => {
-            allowed_team(&mut tx, *team, actor.id(), create).await?;
+            allowed_team(db, *team, actor.id(), create).await?;
             (
                 "team_projects",
                 "team_id",
@@ -313,16 +329,16 @@ async fn change(
         let deleted = sqlx::query(&format!("DELETE FROM {table} WHERE {condition}"))
             .bind(p)
             .bind(id)
-            .execute(&mut *tx)
+            .execute(&mut *db)
             .await?;
         if deleted.rows_affected() == 0 {
             return Err(missing);
         }
         let users = match recipient {
             Recipient::User(_) => vec![id],
-            Recipient::Team(team) => member_ids(&mut tx, team).await?,
+            Recipient::Team(team) => member_ids(db, team).await?,
         };
-        cleanup(&mut tx, &users, &[p.0]).await?;
+        cleanup(db, &users, &[p.0]).await?;
         StatusCode::NO_CONTENT.into_response()
     } else {
         let (sql, status) = if create {
@@ -345,7 +361,7 @@ async fn change(
                 .bind(id)
                 .bind(permission)
                 .bind(now)
-                .fetch_optional(&mut *tx)
+                .fetch_optional(&mut *db)
                 .await?;
         let (key, created, updated) = row.ok_or(if create { duplicate } else { missing })?;
         body["id"] = key.into();
@@ -357,8 +373,7 @@ async fn change(
     sqlx::query("UPDATE projects SET updated=$2 WHERE id=$1")
         .bind(p)
         .bind(now)
-        .execute(&mut *tx)
+        .execute(&mut *db)
         .await?;
-    tx.commit().await?;
     Ok(result)
 }

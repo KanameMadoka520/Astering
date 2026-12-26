@@ -51,18 +51,73 @@ pub fn version_summary(name: &str, data: &Value) -> Option<Value> {
     }
     Some(summary)
 }
+/// Trust a verified response only for a named, built-in mutation. Arbitrary
+/// JSON from model tools, MCP and untrusted imported data is never proof.
+pub(super) fn local_mutation(name: &str) -> bool {
+    project_tool(name)
+        || matches!(
+            name,
+            "create_compass_space"
+                | "update_compass_space"
+                | "create_compass_entry"
+                | "update_compass_entry"
+                | "restore_compass_revision"
+                | "create_note"
+                | "update_note"
+                | "delete_note"
+                | "create_task"
+                | "update_task"
+                | "bulk_update_tasks"
+                | "delete_task"
+                | "share_project"
+                | "update_project_share"
+                | "remove_project_share"
+                | "create_project"
+                | "update_project"
+                | "set_project_completed"
+                | "update_project_announcement"
+                | "create_label"
+                | "add_task_label"
+                | "remove_task_label"
+                | "add_comment"
+                | "assign_task"
+                | "unassign_task"
+                | "relate_tasks"
+                | "unrelate_tasks"
+                | "configure_task_routine"
+                | "check_in_task_routine"
+                | "set_task_routine_progress"
+                | "create_bucket"
+                | "update_bucket"
+                | "delete_bucket"
+                | "set_view_buckets"
+                | "set_task_repeat_bucket"
+                | "move_task_to_bucket"
+                | "reorder_view_tasks"
+                | "set_project_background"
+                | "save_chat_image_to_drive"
+                | "clear_project_background"
+                | "insert_chat_image"
+                | "update_task_description_image"
+                | "remove_task_description_image"
+        )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn only_confirmed_internal_version_receipts_are_verified() {
+    fn only_confirmed_named_internal_mutations_are_verified() {
         for (name, verified, external, expected) in [
             ("restore_project_version", true, false, true),
             ("save_project_version", true, false, true),
             ("restore_project_version", false, false, false),
             ("restore_project_version", true, true, false),
             ("call_mcp_tool", true, true, false),
-            ("update_task", true, false, false),
+            ("update_task", true, false, true),
+            ("update_task", true, true, false),
+            ("get_task", true, false, false),
+            ("unknown_tool", true, false, false),
         ] {
             let p = Provider::new(
                 "https://test.invalid",
@@ -104,7 +159,7 @@ mod tests {
                 .unwrap(),
                 raw
             );
-            if expected {
+            if expected && project_tool(name) {
                 let summary: Value =
                     serde_json::from_str(&state.messages.last().unwrap().content).unwrap();
                 assert_eq!(

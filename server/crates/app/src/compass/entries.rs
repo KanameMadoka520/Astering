@@ -150,12 +150,19 @@ pub(super) async fn read(
     Path(id): Path<i64>,
     headers: HeaderMap,
 ) -> Result<Response> {
+    conditional(&headers, read_payload(State(app), actor, Path(id)).await?)
+}
+pub(super) async fn read_payload(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>> {
     let mut tx = snapshot(&app).await?;
     let sid = parent(&mut tx, id).await?;
     let role = access(&mut tx, actor.id(), sid, false).await?;
     let row = load(&mut tx, sid, id).await?;
     tx.commit().await?;
-    conditional(&headers, Json(row.json(role)?))
+    Ok(Json(row.json(role)?))
 }
 
 pub(super) async fn version(
@@ -164,15 +171,25 @@ pub(super) async fn version(
     Path((id, n)): Path<(i64, i64)>,
     headers: HeaderMap,
 ) -> Result<Response> {
+    conditional(
+        &headers,
+        version_payload(State(app), actor, Path((id, n))).await?,
+    )
+}
+pub(super) async fn version_payload(
+    State(app): State<Application>,
+    actor: Actor,
+    Path((id, n)): Path<(i64, i64)>,
+) -> Result<Json<Value>> {
     let mut tx = snapshot(&app).await?;
     let sid = parent(&mut tx, id).await?;
     let role = access(&mut tx, actor.id(), sid, false).await?;
     let row = revision(&mut tx, sid, id, n, role).await?;
     tx.commit().await?;
-    conditional(&headers, Json(row))
+    Ok(Json(row))
 }
 
-enum Write {
+pub(super) enum Write {
     Create(i64, Fields),
     Replace(i64, Fields),
     Patch(i64, Value),
@@ -231,9 +248,23 @@ impl Write {
     }
 
     async fn save(self, app: &Application, actor: &Actor) -> Result<Json<Value>> {
+        self.persist(app, actor, true).await
+    }
+    /// The agent can repeat references already visible within this space.
+    /// The model may never turn an arbitrary Drive ID into a shared file.
+    pub(super) async fn persist_agent(self, app: &Application, actor: &Actor) -> Result<Json<Value>> {
+        self.persist(app, actor, false).await
+    }
+    async fn persist(
+        self,
+        app: &Application,
+        actor: &Actor,
+        allow_drive: bool,
+    ) -> Result<Json<Value>> {
         let (sid, old, mut f) = self.prepare(app, actor).await?;
         let (ids, excerpt) = f.normalize().await?;
-        let prepared = Prepared::load(app, actor, sid, &ids).await?;
+        let prepared =
+            Prepared::load(app, actor, sid, if allow_drive { &ids } else { &[] }).await?;
         let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
         let role = access(&mut tx, actor.id(), sid, true).await?;
         let existing = if let Some(row) = old {

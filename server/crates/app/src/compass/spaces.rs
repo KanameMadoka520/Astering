@@ -114,6 +114,16 @@ pub(super) async fn list(
     RawQuery(q): RawQuery,
     headers: HeaderMap,
 ) -> Result<Response> {
+    conditional(
+        &headers,
+        list_payload(State(app), actor, RawQuery(q)).await?,
+    )
+}
+pub(super) async fn list_payload(
+    State(app): State<Application>,
+    actor: Actor,
+    RawQuery(q): RawQuery,
+) -> Result<Json<Value>> {
     let page = Page::parse(q.as_deref(), app.0.page_max)?;
     let search = page.get("q");
     if search.contains('\0') {
@@ -137,10 +147,7 @@ pub(super) async fn list(
     .await?;
     tx.commit().await?;
     let items = rows.into_iter().map(Space::json).collect::<Result<_>>()?;
-    conditional(
-        &headers,
-        page.response(&app, "PaginatedCompassSpaceBody", items, total),
-    )
+    Ok(page.response(&app, "PaginatedCompassSpaceBody", items, total))
 }
 
 async fn get(app: &Application, actor: &Actor, sid: i64) -> Result<Space> {
@@ -157,7 +164,14 @@ pub(super) async fn read(
     Path(sid): Path<i64>,
     headers: HeaderMap,
 ) -> Result<Response> {
-    conditional(&headers, Json(get(&app, &actor, sid).await?.json()?))
+    conditional(&headers, read_payload(State(app), actor, Path(sid)).await?)
+}
+pub(super) async fn read_payload(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(sid): Path<i64>,
+) -> Result<Json<Value>> {
+    Ok(Json(get(&app, &actor, sid).await?.json()?))
 }
 
 pub(super) async fn create(

@@ -1,5 +1,6 @@
 //! Personal writings and explicitly shared team spaces. Current membership
 //! governs every entry, revision and image, independent of global admin roles.
+pub(crate) mod agent;
 mod content;
 mod entries;
 mod library;

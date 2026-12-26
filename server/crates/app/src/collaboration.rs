@@ -5,6 +5,7 @@
 mod accounts;
 pub(crate) use accounts::usage::{AiUsage, Usage};
 mod grants;
+pub(crate) use grants::agent;
 mod teams;
 
 use crate::{

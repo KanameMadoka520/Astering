@@ -9,6 +9,7 @@ use sqlx::FromRow;
 mod history;
 mod period;
 mod write;
+pub(crate) use write::mutate;
 pub(super) fn routes() -> Router<Application> {
     Router::new()
         .route(
@@ -249,4 +250,29 @@ pub(crate) async fn reminder_windows(
                 .then(|| (id, (p.window.start.naive_utc(), p.window.end.naive_utc())))
         })
         .collect())
+}
+
+pub(crate) async fn inspect(
+    app: &Application,
+    actor: &Actor,
+    id: TaskId,
+    history_args: Option<Value>,
+) -> Result<Value> {
+    let state = State(app.clone());
+    let actor = Actor(actor.0.clone());
+    let result = if let Some(values) = history_args {
+        let query = serde_json::from_value(values).map_err(|_| Problem::invalid())?;
+        history::list(state, actor, Path(id), axum::extract::Query(query)).await?
+    } else {
+        read(state, actor, Path(id)).await?
+    };
+    Ok(result.0)
+}
+pub(crate) async fn summary(
+    app: &Application,
+    db: &mut PgConnection,
+    actor: &Actor,
+    id: TaskId,
+) -> Result<Value> {
+    Ok(current(app, db, actor, id, Utc::now()).await?.json())
 }

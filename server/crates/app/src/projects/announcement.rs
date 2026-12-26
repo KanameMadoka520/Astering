@@ -30,7 +30,7 @@ fn conflict() -> Problem {
     )
 }
 
-async fn get(db: &mut PgConnection, id: ProjectId) -> Result<Value> {
+pub(super) async fn get(db: &mut PgConnection, id: ProjectId) -> Result<Value> {
     let row=sqlx::query("SELECT title,coalesce(content,'') AS content,revision,updated,updated_by_id FROM project_announcements WHERE project_id=$1")
         .bind(id).fetch_optional(db).await?;
     Ok(if let Some(r) = row {
@@ -112,6 +112,17 @@ async fn update(
             serde_json::from_value(value).map_err(|_| Problem::invalid())?
         }
     };
+    let output = replace_in(&mut tx, &actor, id, &old, notice).await?;
+    tx.commit().await?;
+    Ok(app.envelope("ProjectAnnouncement", output))
+}
+pub(super) async fn replace_in(
+    db: &mut PgConnection,
+    actor: &Actor,
+    id: ProjectId,
+    old: &Value,
+    notice: Notice,
+) -> Result<Value> {
     if notice.revision < 0
         || notice.title.chars().count() > 160
         || notice.content.len() > 65536
@@ -128,15 +139,13 @@ async fn update(
     let n=sqlx::query("INSERT INTO project_announcements(project_id,title,content,revision,updated,updated_by_id)
         VALUES($1,$2,$3,1,now(),$4) ON CONFLICT(project_id) DO UPDATE SET title=$2,content=$3,revision=project_announcements.revision+1,
         updated=now(),updated_by_id=$4 WHERE project_announcements.revision=$5")
-        .bind(id).bind(notice.title.trim()).bind(body).bind(actor.id()).bind(notice.revision).execute(&mut *tx).await?;
+        .bind(id).bind(notice.title.trim()).bind(body).bind(actor.id()).bind(notice.revision).execute(&mut *db).await?;
     if n.rows_affected() != 1 {
         return Err(conflict());
     }
     sqlx::query("UPDATE projects SET updated=now() WHERE id=$1")
         .bind(id)
-        .execute(&mut *tx)
+        .execute(&mut *db)
         .await?;
-    let output = get(&mut tx, id).await?;
-    tx.commit().await?;
-    Ok(app.envelope("ProjectAnnouncement", output))
+    get(db, id).await
 }

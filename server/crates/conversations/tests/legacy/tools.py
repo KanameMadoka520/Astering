@@ -30,6 +30,10 @@ if dst.exists():
 
 fields = ["tool", "legacy", "rust", "stage", "evidence", "pending"]
 declarations = set(re.findall(r'entry\(\s*"(\w+)"', (host / "catalog.rs").read_text()))
+for path in sorted((host / "catalog").glob("*.rs")):
+    declared = set(re.findall(r'entry\(\s*"(\w+)"', path.read_text()))
+    assert not declared.intersection(declarations), path
+    declarations.update(declared)
 assert declarations <= catalog.keys(), declarations - catalog.keys()
 runtime = {
     "ask_user": "engine/conversation",

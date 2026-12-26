@@ -2,17 +2,21 @@
 //! delegated admin authority. The runner persists its operation receipt before
 //! execute. Read and write entry points below share the human web user's ACL.
 mod background;
+mod batch;
 mod catalog;
 mod images;
 mod lanes;
 mod read;
+mod teamwork;
 #[cfg(test)]
 mod tests;
 mod write;
 use crate::{
     Actor, Application, Problem,
     access::{ProjectId, TaskId, ViewId},
-    board, mutations, notes, projects,
+    board,
+    collaboration::agent as grants,
+    compass, mutations, notes, projects,
     query::Page,
     tasks,
     versions::agent as checkpoints,
@@ -22,13 +26,13 @@ use astering_conversations::{
 };
 use astering_identity::Principal;
 use axum::{
-    extract::{Path, RawQuery, State},
+    extract::{RawQuery, State},
     http::StatusCode,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
 type ToolResult<T> = std::result::Result<T, ToolError>;
-fn map_error(e: Problem) -> ToolError {
+pub(crate) fn map_error(e: Problem) -> ToolError {
     match e {
         Problem::Auth(_)
         | Problem::Request(StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN, _, _) => {
@@ -73,6 +77,45 @@ impl Tools for Application {
     }
     async fn prepare(&self, actor: &Principal, call: &Call) -> ToolResult<Plan> {
         let args = catalog::arguments(call)?;
+        if batch::writes(&call.function.name) {
+            return batch::prepare(self, &Actor(actor.clone()), &call.function.name, &args).await;
+        }
+        if projects::agent::writes(&call.function.name) {
+            return projects::agent::prepare(
+                self,
+                &Actor(actor.clone()),
+                &call.function.name,
+                &args,
+            )
+            .await
+            .map_err(map_error);
+        }
+        if grants::writes(&call.function.name) {
+            return grants::prepare(self, &Actor(actor.clone()), &call.function.name, &args)
+                .await
+                .map_err(map_error);
+        }
+        if teamwork::writes(&call.function.name) {
+            return teamwork::prepare(self, &Actor(actor.clone()), &call.function.name, &args)
+                .await
+                .map_err(map_error);
+        }
+        if compass::agent::writes(&call.function.name) {
+            active(self, actor).await?;
+            return compass::agent::prepare(
+                self,
+                &Actor(actor.clone()),
+                &call.function.name,
+                &args,
+            )
+            .await
+            .map_err(map_error);
+        }
+        if notes::agent::writes(&call.function.name) {
+            return notes::agent::prepare(self, &Actor(actor.clone()), &call.function.name, &args)
+                .await
+                .map_err(map_error);
+        }
         if lanes::writes(&call.function.name) {
             return lanes::prepare(self, actor, call, &args).await;
         }
@@ -124,6 +167,74 @@ impl Tools for Application {
         op: Uuid,
     ) -> ToolResult<Value> {
         let args = catalog::arguments(call)?;
+        if batch::writes(&call.function.name) {
+            return batch::execute(
+                self,
+                &Actor(actor.clone()),
+                &call.function.name,
+                &args,
+                plan,
+                op,
+            )
+            .await;
+        }
+        if projects::agent::writes(&call.function.name) {
+            return projects::agent::execute(
+                self,
+                &Actor(actor.clone()),
+                &call.function.name,
+                &args,
+                plan,
+                op,
+            )
+            .await;
+        }
+        if grants::writes(&call.function.name) {
+            return grants::execute(
+                self,
+                &Actor(actor.clone()),
+                &call.function.name,
+                &args,
+                plan,
+                op,
+            )
+            .await;
+        }
+        if teamwork::writes(&call.function.name) {
+            return teamwork::execute(
+                self,
+                &Actor(actor.clone()),
+                &call.function.name,
+                &args,
+                plan,
+                op,
+            )
+            .await;
+        }
+        if compass::agent::writes(&call.function.name) {
+            active(self, actor).await?;
+            return compass::agent::execute(
+                self,
+                &Actor(actor.clone()),
+                &call.function.name,
+                &args,
+                plan,
+                op,
+            )
+            .await
+            .map_err(map_error);
+        }
+        if notes::agent::writes(&call.function.name) {
+            return notes::agent::execute(
+                self,
+                &Actor(actor.clone()),
+                &call.function.name,
+                &args,
+                plan,
+                op,
+            )
+            .await;
+        }
         if lanes::writes(&call.function.name) {
             return lanes::execute(self, actor, call, args, plan, op).await;
         }
@@ -136,7 +247,35 @@ impl Tools for Application {
             return write::execute(self, &Actor(actor.clone()), call, args, plan, op).await;
         }
         active(self, actor).await?;
-        let answer = if lanes::reads(&call.function.name) {
+        let answer = if projects::agent::reads(&call.function.name) {
+            projects::agent::inspect(self, &Actor(actor.clone()), &call.function.name, &args)
+                .await
+                .map_err(map_error)?
+        } else if grants::reads(&call.function.name) {
+            grants::inspect(
+                self,
+                &Actor(actor.clone()),
+                &call.function.name,
+                &args,
+                read::parameters(&args, true),
+            )
+            .await
+            .map_err(map_error)?
+        } else if compass::agent::reads(&call.function.name) {
+            compass::agent::inspect(
+                self,
+                &Actor(actor.clone()),
+                &call.function.name,
+                &args,
+                read::parameters(&args, false),
+            )
+            .await
+            .map_err(map_error)?
+        } else if notes::agent::reads(&call.function.name) {
+            notes::agent::inspect(self, &Actor(actor.clone()), &call.function.name, &args)
+                .await
+                .map_err(map_error)?
+        } else if lanes::reads(&call.function.name) {
             lanes::inspect(self, actor, &call.function.name, &args).await?
         } else if call.function.name == "get_project_background" {
             background::inspect(self, actor, &args).await?

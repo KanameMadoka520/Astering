@@ -1,8 +1,8 @@
 //! Personal Markdown and immutable final speech. Only an authenticated human
 //! session enters these routes. The .81 tables remain readable in both directions.
+pub(crate) mod agent;
 mod capture;
 mod search;
-pub(crate) use search::list as list_notes;
 pub(crate) mod segments;
 
 use crate::{
@@ -167,16 +167,21 @@ pub(crate) async fn read(
 async fn create(
     State(app): State<Application>,
     actor: Actor,
-    Json(mut edit): Json<Edit>,
+    Json(edit): Json<Edit>,
 ) -> Result<(StatusCode, Json<Value>)> {
-    edit.normalize()?;
     let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    let item = create_in(&mut tx, actor.id(), edit).await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, app.envelope("AsterNote", item)))
+}
+async fn create_in(db: &mut sqlx::PgConnection, owner: i64, mut edit: Edit) -> Result<Value> {
+    edit.normalize()?;
     let row = sqlx::query_as::<_, Note>(&format!(
         "INSERT INTO aster_notes(owner_id,title,content,pinned,revision,
         content_bytes,title_bytes,transcript_bytes,segment_count,excerpt,created,updated)
         VALUES($1,$2,$3,$4,1,$5,$6,0,0,$7,$8,$8) RETURNING {META},''::text content"
     ))
-    .bind(actor.id())
+    .bind(owner)
     .bind(&edit.title)
     .bind(&edit.content)
     .bind(edit.pinned)
@@ -184,14 +189,13 @@ async fn create(
     .bind(edit.title.len() as i64)
     .bind(excerpt(&edit.content))
     .bind(now())
-    .fetch_one(&mut *tx)
+    .fetch_one(db)
     .await?;
-    tx.commit().await?;
-    let note = Note {
+    Ok(Note {
         content: edit.content,
         ..row
-    };
-    Ok((StatusCode::CREATED, app.envelope("AsterNote", note.json())))
+    }
+    .json())
 }
 
 async fn update(
@@ -264,34 +268,38 @@ async fn remove(
         return Err(Problem::invalid());
     }
     let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    delete_in(&mut tx, actor.id(), id, guard.expected_revision).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+async fn delete_in(db: &mut sqlx::PgConnection, owner: i64, id: i64, expected: i64) -> Result<()> {
     let revision = sqlx::query_scalar::<_, i64>(
         "SELECT revision FROM aster_notes
         WHERE id=$1 AND owner_id=$2 FOR UPDATE",
     )
     .bind(note_id(id)?)
-    .bind(actor.id())
-    .fetch_optional(&mut *tx)
+    .bind(owner)
+    .fetch_optional(&mut *db)
     .await?
     .ok_or(ABSENT)?;
-    if guard.expected_revision > 0 && guard.expected_revision != revision {
+    if expected > 0 && expected != revision {
         return Err(CONFLICT);
     }
     sqlx::query("DELETE FROM aster_note_organizations WHERE note_id=$1 AND owner_id=$2")
         .bind(id)
-        .bind(actor.id())
-        .execute(&mut *tx)
+        .bind(owner)
+        .execute(&mut *db)
         .await?;
     sqlx::query("DELETE FROM aster_note_segments WHERE note_id=$1")
         .bind(id)
-        .execute(&mut *tx)
+        .execute(&mut *db)
         .await?;
     sqlx::query("DELETE FROM aster_notes WHERE id=$1 AND owner_id=$2")
         .bind(id)
-        .bind(actor.id())
-        .execute(&mut *tx)
+        .bind(owner)
+        .execute(&mut *db)
         .await?;
-    tx.commit().await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
 }
 
 #[cfg(test)]

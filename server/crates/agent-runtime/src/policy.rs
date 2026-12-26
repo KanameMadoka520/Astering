@@ -222,7 +222,12 @@ impl Options {
         }
         if matches!(
             d.name.as_str(),
-            "set_project_background" | "clear_project_background" | "save_chat_image_to_drive"
+            "share_project"
+                | "update_project_share"
+                | "remove_project_share"
+                | "set_project_background"
+                | "clear_project_background"
+                | "save_chat_image_to_drive"
         ) && plan.after["request_review"] == true
         {
             return Ok(true);
@@ -232,10 +237,12 @@ impl Options {
             Approval::Review => true,
             _ => {
                 d.effect != Effect::Write
-                    || d.module == Module::Notes
+                    || matches!(d.module, Module::Notes | Module::Compass)
                     || matches!(
                         d.name.as_str(),
                         "delete_bucket"
+                            | "create_project"
+                            | "update_project_announcement"
                             | "restore_project_version"
                             | "set_project_background"
                             | "save_chat_image_to_drive"
@@ -244,7 +251,12 @@ impl Options {
                             | "update_task_description_image"
                             | "remove_task_description_image"
                     )
-                    || (self.approval == Approval::Smart && plan.units > 1)
+                    || (self.approval == Approval::Smart
+                        && (plan.units > 1
+                            || matches!(
+                                d.name.as_str(),
+                                "bulk_update_tasks" | "reorder_view_tasks"
+                            )))
             }
         })
     }
@@ -292,6 +304,18 @@ mod tests {
             o.approval = Approval::Unattended;
             assert_eq!(o.review(&def, &plan), Ok(false));
         }
+        for name in ["bulk_update_tasks", "reorder_view_tasks"] {
+            def.name = name.into();
+            for units in [1, 2] {
+                plan.units = units;
+                o.approval = Approval::Smart;
+                assert_eq!(o.review(&def, &plan), Ok(true));
+                o.approval = Approval::Auto;
+                assert_eq!(o.review(&def, &plan), Ok(false));
+            }
+        }
+        o.approval = Approval::Unattended;
+        plan.units = 1;
         plan.project_ids.push(8);
         assert_eq!(o.review(&def, &plan), Err(ToolError::Denied));
         plan.project_ids.pop();

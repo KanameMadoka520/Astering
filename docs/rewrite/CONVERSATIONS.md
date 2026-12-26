@@ -352,3 +352,23 @@ cargo test --locked -p astering --lib assistant::tests::domain::real_image_actio
 `assistant/lanes` 将工具读取接到网页的权限、视图筛选和排序版本上。只看栏目时只算数量，指定栏目后按页加载其任务。创建、更新、移动、重复任务返回栏、默认与完成栏、手排顺序和删除均复用人工操作的事务函数。删除栏目会预览目标和受影响任务数量，指纹还绑定当前成员范围内的任务集合。审核后服务端重新鉴权、检查指纹和容量，文案不能充当审核或成功凭证。日历按指定时区和半开日期区间过滤。前端仅从服务端核验过且成功的内建操作失效相关缓存，忽略第三方工具和失败记录。
 
 在上述合成库、私有文件夹和模拟提供商上，从 `server` 运行 `cargo test --locked -p astering --lib assistant:: -- --include-ignored --skip lab_domain_actions --skip lab_snapshot_actions --test-threads=1`。`server/target/conversations-lanes1.log` 记录 6 项通过，覆盖真实登录、发现与聊天调用、访客与只读权限、编辑者和管理员范围、栏目上限、单栏翻页、截止日期、审核中变更、手排顺序冲突与删除后两个任务保留。在 `web` 运行 `pnpm exec vitest run src/conversations --maxWorkers=1`，16 项通过。负 ID 保存筛选器、真实模型与多浏览器审核重放仍待联调。
+
+### 笔记、星图、协作及跨项目批量工具
+
+Rust 的应用目录已声明 81 项工具。另有 9 项位于运行时，合计覆盖 .81 合成目录里的 90 个直接名称。相同名称不保证请求、响应与业务副作用完全等价。清单按实际验证范围记录，仍需按旧版样本做副作用、错误和边界差分。
+
+- 在模板的工具模块中分别控制笔记、星图、项目和任务。站内账号及项目授权仍是上限，关闭某个模块后它的工具不会出现在发现结果中。写入时取服务端实际数据生成预览，等待审核期间不持有数据库锁。批准后重新鉴权并核对版本。只有运行时白名单内的本机写操作及服务端成功回执能更新界面缓存。
+- 笔记正文按字符而非字节分页。后续页和修改均绑定版本，删除预览还核对原始分句状态。星图复用空间权限、团队角色、HTML 清洗、历史修订和回收站规则。重新授权前不能凭一份旧预览继续编辑。
+- 项目新建、完成、公告、时间线、历程、任务标签、评论、打卡、负责人、关联与直接用户共享调用人工操作的读写逻辑。共享审核显示账号、直接权限变化、实际权限和下级项目数。移除直接共享后，继承和团队授权仍可能有效。非管理员、账号名称与编号不符、跨越受限项目和失效账号不能新增授权。
+- 批量修改只接受 1 至 25 个不同的任务。按序锁定源和目标项目、视图及任务行，校验当前任务所属范围、版本和目标栏容量。任一项失败会回滚整批修改。跨项目移动沿用任务编号别名与默认栏目规则，审核中列出移动目标和任务字段差异。删除需要明确允许删除任务，并沿用人工软删除逻辑。前端按服务端核实的项目与任务编号刷新相关缓存，不把模型回复或外部 MCP 数据当作授权。
+
+使用此前的 .81 合成工具目录以及隔离 PG 连接 `ASTERING_TEST_PG`，并设置 `ASTERING_SUPERADMIN_IDS=72`。数据库必须为独立的 `conversations` 测试库。各领域用例在随机 schema 复用表定义，临时分配用户，不读取现网行，也不连接真实模型。下列命令分别在 `server` 和 `web` 执行。
+
+```sh
+cargo test --locked -p astering --lib -- assistant:: notes:: compass:: tasks::routine:: --skip lab_domain_actions --skip lab_snapshot_actions --include-ignored --test-threads=1
+cargo test --locked -p astering-agent-runtime --lib -- policy:: engine:: --test-threads=1
+pnpm exec vitest run src/conversations --maxWorkers=1
+pnpm typecheck
+```
+
+`server/target/conversations-notes4.log` 的应用测试 22 项通过，覆盖一批跨项目更改中的回滚、再次授权、成员访问、评论与关联、录音分句、版本冲突、剧本化的工具发现和审核。以上使用合成账号和本机模拟模型。另有 19 项对话前端单测在 `server/target/conversations-notes2.log` 通过。完整浏览器联测、旧版副作用差分及父级隔离测试库的用例仍需另跑。

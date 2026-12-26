@@ -12,6 +12,7 @@ use axum::{
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
 
+pub(crate) mod agent;
 mod announcement;
 mod duplicate;
 mod edit;
