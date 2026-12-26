@@ -190,3 +190,16 @@ ASTERING_SUPERADMIN_IDS=72 nice -n 15 cargo test --locked -p astering --lib live
 `server/target/conversations-speech-tests2.log` 记录 11 项通过，覆盖七种 HTTP 请求格式和六种套接字协议、命令半途断开、静音分段及乱序确认、受限目的地和压缩帧上限。`server/target/conversations-org4.log` 记录合成文章与转录的整理、取消、应用和冲突检验。尚需实测各供应商线上账号、实际设备长录音、弱网轮转及 X-ASR 解码性能。这些测试不表示完成了全部旧版故障提示和在线服务验收。
 
 `server/target/conversations-live3.log` 记录 3 项隔离集成通过。使用合成账户和真实 PostgreSQL 表结构，通过回环 HTTP 与 WebSocket 实测连接列表、文件转写、文字整理、配置版本冲突、字幕至正式段落、自动追加正文、再次连接偏移、跨用户拒绝、重复录音、错误帧、令牌失效不保存及共享语音撤权。合成语音源仅在测试构建可用。站内 X-ASR 的套接字路径在该测试构建中固定禁用。
+
+## 语音控制服务
+
+SDK-047 至 052 通过 [导航服务](../../server/crates/app/src/live/navigation.rs) 和 [账户模型选择](../../server/crates/conversations/src/http/settings/service/voice.rs) 暴露能力、个人别名、模板选项、短音频转写与意图识别。别名采用 NFKC、大小写及空白规范化后去重。修改基于私有加密配置的当前版本，使用与其他设置相同的写锁。别名指向的项目、任务、笔记或空间仍需按登录者当前权限查询。模板 id 与预期连接必须一致，每次调用只传当前命令、可选的四条近期命令和页面种类，不向模型提供标题列表、笔记正文、工具或路由写入能力。模型回复严格限制为命名页面和受支持的只读交互。拒绝额外属性、重复键、越界引用、跨页面控件及原话中不存在的资源名称。站内离线服务不可用时不自动向第三方发送命令。
+
+沿用上节的隔离数据库和环境，运行以下测试。
+
+```sh
+nice -n 15 cargo test --locked -p astering --lib live::
+ASTERING_SUPERADMIN_IDS=72 nice -n 15 cargo test --locked -p astering --lib live::tests -- --ignored --nocapture
+```
+
+`server/target/conversations-navigation1.log` 记录 4 项隔离测试通过，包含别名规范化与冲突、个人与他人模板隔离、错误连接、返回未提及目标时拒绝自动打开。`server/target/conversations-navigation3.log` 记录 4 项常规测试通过，覆盖本地模拟 Unix 套接字操作码、请求长度、响应上限、拒绝软链接、意图白名单和录音进度。语音导航正常转写仍需使用实际解码器与硬件验收。

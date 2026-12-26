@@ -1,6 +1,7 @@
 //! Server-side capability for personal text tasks. Downstream note processing
 //! receives no credential, endpoint, user preference, implicit tool or history.
 pub(super) mod audio;
+mod voice;
 use super::*;
 use crate::Directory;
 use astering_agent_runtime::{Gateway, Message, Network};
@@ -81,9 +82,14 @@ impl ModelSession {
             key
         };
         let selected = catalog.find(id)?;
+        Ok(TextModel::selected(self, selected))
+    }
+}
+impl TextModel {
+    fn selected(auth: &ModelSession, selected: Selection) -> Self {
         let p = selected.provider;
-        Ok(TextModel {
-            auth: self.clone(),
+        Self {
+            auth: auth.clone(),
             id: selected.id,
             model: p.model().into(),
             endpoint: p.endpoint().into(),
@@ -91,10 +97,8 @@ impl ModelSession {
             window: selected.window,
             output: p.max_output(),
             streaming: p.streaming(),
-        })
+        }
     }
-}
-impl TextModel {
     pub fn id(&self) -> &str {
         &self.id
     }

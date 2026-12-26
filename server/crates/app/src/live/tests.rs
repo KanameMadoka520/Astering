@@ -434,3 +434,44 @@ pub(super) async fn microphone(
     Err("disconnected")
 }
 mod audio;
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "uses the isolated .81 conversations database and an offline model fixture"]
+async fn navigation_contract() {
+    isolated(|app|async move{
+        let service=app.routes();
+        let a=user(&app.0.pool,&service,71).await;
+        let b=user(&app.0.pool,&service,72).await;
+        let cfg=json!({"assistant":"only","transcription":"live","connections":[
+            {"id":"only","base_url":"https://synthetic.example.test/v1","kind":"chat","name":"text","model":"synthetic"},
+            {"id":"live","base_url":"wss://synthetic.example.test/v1","kind":"transcription","name":"live","model":"gpt-live-transcribe","protocol":"openai-realtime"}
+        ]});
+        api(&service,&a,"POST","/ai/settings",cfg,200).await;
+        let aliases="/ai/navigation/aliases";
+        let book=json!({"revision":0,"aliases":[{"phrase":"Ａｓｔｅｒ 组","page":"board","resource_id":14}]});
+        let saved=api(&service,&a,"POST",aliases,book.clone(),200).await;
+        assert_eq!(saved["revision"],1);
+        assert_eq!(saved["aliases"][0]["phrase"],"Aster 组");
+        api(&service,&a,"POST",aliases,book,409).await;
+        api(&service,&a,"POST",aliases,json!({"revision":1,"aliases":[{"phrase":"test","page":"https://example.com/"}]}),400).await;
+        api(&service,&a,"POST",aliases,json!({"revision":1,"aliases":[{"phrase":"会议","page":"note"}]}),400).await;
+        api(&service,&a,"POST",aliases,json!({"revision":1,"aliases":[{"phrase":"T E St","page":"notes"},{"phrase":"test","page":"calendar"}]}),400).await;
+        assert_eq!(api(&service,&b,"GET",aliases,Value::Null,200).await["aliases"],json!([]));
+        let caps=api(&service,&a,"GET","/ai/navigation",Value::Null,200).await;
+        assert_eq!(caps["has_aliases"],true);assert_eq!(caps["assistant"],true);assert_eq!(caps["personal"],true);
+        assert_eq!(caps["local"],false);
+        let options=api(&service,&a,"GET","/ai/navigation/options",Value::Null,200).await;
+        assert_eq!(options["speech"][0]["sample_rate"],24000);
+        assert_eq!(options["profiles"][0]["connection_id"],"only");
+        assert!(!options.to_string().contains("example.test"));
+        let path="/ai/navigation/intent";
+        let command=json!({"method":"assistant","connection_id":"only","text":"打开会议笔记"});
+        let chosen=api(&service,&a,"POST",path,command.clone(),200).await;
+        assert_eq!(chosen["intent"]["page"],"note");
+        let other=api(&service,&a,"POST",path,json!({"method":"assistant","text":"打开日历"}),200).await;
+        assert_eq!(other["reason"],"ungrounded");
+        api(&service,&b,"POST",path,command,503).await;
+        api(&service,&a,"POST",path,json!({"method":"local","text":"今日","surface":"board"}),400).await;
+        api(&service,&a,"POST",path,json!({"method":"assistant","text":"今日","connection_id":"stale"}),503).await;
+        api(&service,&a,"POST","/ai/navigation/transcribe",json!({"source":"personal","audio":"YQ=="}),400).await;
+    }).await;
+}

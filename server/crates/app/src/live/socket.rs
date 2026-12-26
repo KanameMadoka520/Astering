@@ -66,6 +66,7 @@ impl Drop for Lease {
 pub(super) async fn open(
     State(app): State<Application>,
     Extension(slots): Extension<Slots>,
+    Extension(limits): Extension<navigation::Capacity>,
     OriginalUri(uri): OriginalUri,
     headers: HeaderMap,
     upgrade: WebSocketUpgrade,
@@ -85,7 +86,7 @@ pub(super) async fn open(
     Ok(upgrade.max_frame_size(32768).max_message_size(32768).on_upgrade(move|mut ws|async move{
         let mut stats=Progress::default();
         let limit=Duration::from_secs(if note{600}else{245});
-        let result=timeout(limit,session(&app,&slots,&mut ws,note,&mut stats)).await.unwrap_or(Err("limit"));
+        let result=timeout(limit,session(&app,&slots,&limits,&mut ws,note,&mut stats)).await.unwrap_or(Err("limit"));
         if let Err(code)=result && !matches!(code,"disconnected"|"save_failed"){
             let _=write(&mut ws,json!({"type":"error","code":code,"request_id":stats.id,"diagnostics":stats.snapshot()})).await;
         }
@@ -190,7 +191,7 @@ impl Start {
 }
 enum Source {
     Site(String),
-    Connection(SpeechModel),
+    Connection(Box<SpeechModel>),
 }
 impl Source {
     async fn new(app: &Application, actor: &Actor, start: &Start) -> StreamResult<Self> {
@@ -204,11 +205,11 @@ impl Source {
         if start.mode() == SpeechMode::Command && model.protocol() != "openai-realtime" {
             return Err("unsupported");
         }
-        Ok(Self::Connection(if start.navigation {
+        Ok(Self::Connection(Box::new(if start.navigation {
             model.navigation()
         } else {
             model
-        }))
+        })))
     }
     fn rate(&self, mode: SpeechMode) -> StreamResult<u32> {
         match self {
@@ -285,6 +286,7 @@ impl Source {
 async fn session(
     app: &Application,
     slots: &Slots,
+    limits: &navigation::Capacity,
     ws: &mut WebSocket,
     note: bool,
     stats: &mut Progress,
@@ -320,6 +322,15 @@ async fn session(
     if note {
         start.offset_ms = start.offset_ms.max(start.offset(app, &actor).await?);
     }
+    let stream_slot = if start.action == "control" {
+        Some(
+            limits
+                .acquire(actor.id(), true, true)
+                .map_err(|_| "navigation_busy")?,
+        )
+    } else {
+        None
+    };
     let mode = start.mode();
     let source = Source::new(app, &actor, &start).await?;
     stats.rate = source.rate(mode)?;
@@ -393,6 +404,7 @@ async fn session(
     finished?;
     let stop = stats.stopped.ok_or("interrupted")?;
     source.check(app, &actor).await?;
+    drop(stream_slot);
     drop(slot);
     let mut done = json!({"type":"done","request_id":stats.id});
     if note {

@@ -40,7 +40,7 @@ pub(in crate::http::settings) fn provider(c: &Value) -> Result<Speech> {
     .map_err(|_| Error::InvalidPage)
 }
 impl Catalog {
-    fn audio(&self, id: &str) -> Result<(Speech, Digest)> {
+    pub(super) fn audio(&self, id: &str) -> Result<(Speech, Digest)> {
         let connection = if let Some(token) = id.strip_prefix("shared-") {
             self.grants
                 .iter()

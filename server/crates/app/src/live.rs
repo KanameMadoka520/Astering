@@ -2,6 +2,7 @@
 //! credential or model response may enter diagnostic or tracing fields.
 mod audio;
 mod local;
+mod navigation;
 mod organization;
 mod process;
 mod socket;
@@ -37,7 +38,9 @@ pub(crate) fn routes() -> Router<Application> {
             Router::new()
                 .route("/notes/live", get(socket::open))
                 .route("/ai/speech/live", get(socket::open))
-                .layer(Extension(socket::Slots::default())),
+                .layer(Extension(socket::Slots::default()))
+                .merge(navigation::routes())
+                .layer(Extension(navigation::Capacity::default())),
         )
         .route("/notes/live-connections", get(audio::connections))
         .route(

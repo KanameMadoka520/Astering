@@ -1,0 +1,134 @@
+//! Navigation receives model choices, not arbitrary tools or private chat
+//! settings. An expected connection verifies a template, never overrides it.
+use super::*;
+
+impl Catalog {
+    fn candidate(&self, profile: Option<&Profile>) -> Result<(Selection, u64)> {
+        let opt = profile.map(|p| &p.options);
+        let id = opt.map_or("", |o| o.connection_id.as_str());
+        let timeout = opt.map_or(0, |o| o.timeout_seconds);
+        let timeout = if timeout == 0 { 25 } else { timeout.min(25) };
+        Ok((self.find(id)?, timeout.into()))
+    }
+    fn with_grant(&self, id: &str, mut choice: Value) -> Value {
+        if let Some(key) = id.strip_prefix("shared-")
+            && let Some((g, _)) = self.grants.iter().find(|(g, _)| g.id.to_string() == key)
+        {
+            choice["shared_by"] = json!(g.name);
+            if let Some(exp) = &g.expiry {
+                choice["expires_at"] = json!(exp);
+            }
+        }
+        choice
+    }
+    fn speech_ids(&self) -> impl Iterator<Item = String> + '_ {
+        connections(&self.private)
+            .iter()
+            .filter(|c| c["kind"] == "transcription")
+            .map(|c| text(c, "id").to_owned())
+            .chain(
+                self.grants
+                    .iter()
+                    .filter(|(_, c)| c["kind"] == "transcription")
+                    .map(|(g, _)| format!("shared-{}", g.id)),
+            )
+    }
+}
+impl ModelSession {
+    pub async fn voice_capabilities(&self) -> Result<Value> {
+        let c = self.catalog(None).await?;
+        Ok(
+            json!({"options":!connections(&c.private).is_empty()||!c.grants.is_empty(),"personal":c.audio(text(&c.private,"transcription")).is_ok(),
+            "assistant":c.find("").is_ok(),"has_aliases":c.private["voice_aliases"]["aliases"].as_array().is_some_and(|v|!v.is_empty())}),
+        )
+    }
+    pub async fn voice_options(&self) -> Result<Value> {
+        let c = self.catalog(None).await?;
+        let preferences = preferences_of(&c.private)?;
+        let mut profiles = vec![];
+        for profile in std::iter::once(None).chain(preferences.profiles.iter().map(Some)) {
+            let Ok((selection, _)) = c.candidate(profile) else {
+                continue;
+            };
+            profiles.push(c.with_grant(&selection.id,json!({"id":profile.map_or("",|p|p.id.as_str()),"name":profile.map_or("",|p|p.name.as_str()),
+                "model":selection.provider.model(),"streaming":selection.provider.streaming(),"connection_id":selection.id})));
+        }
+        let mut speech = vec![];
+        let mut default_speech = String::new();
+        for id in c.speech_ids() {
+            let Ok((p, _)) = c.audio(&id) else { continue };
+            let name = if let Some(token) = id.strip_prefix("shared-") {
+                c.grants
+                    .iter()
+                    .find(|(g, _)| g.id.to_string() == token)
+                    .map(|(_, v)| v)
+            } else {
+                owner_connection(&c.private, &id)
+            }
+            .map_or("", |v| text(v, "name"));
+            let mut item = json!({"name":name,"id":id,"model":p.model(),"streaming":p.short_rate().is_some(),"connection_id":id});
+            if let Some(rate) = p.short_rate() {
+                item["sample_rate"] = rate.into();
+            }
+            if id == text(&c.private, "transcription") {
+                default_speech = id.clone();
+            }
+            speech.push(c.with_grant(&id, item));
+        }
+        Ok(json!({"profiles":profiles,"speech":speech,"default_speech":default_speech}))
+    }
+    pub async fn voice_assistant(
+        &self,
+        profile_id: &str,
+        expected: &str,
+    ) -> Result<(TextModel, u64)> {
+        let c = self.catalog(None).await?;
+        let prefs = preferences_of(&c.private)?;
+        let profile = if profile_id.is_empty() {
+            None
+        } else {
+            Some(
+                prefs
+                    .profiles
+                    .iter()
+                    .find(|p| p.id == profile_id)
+                    .ok_or(Error::Forbidden)?,
+            )
+        };
+        let (choice, timeout) = c.candidate(profile)?;
+        if !expected.is_empty() && choice.id != expected {
+            return Err(Error::Changed);
+        }
+        Ok((TextModel::selected(self, choice), timeout))
+    }
+
+    /// The caller validates and normalizes spoken aliases. Replace only
+    /// this field under the same CAS lock as all encrypted preferences.
+    pub async fn voice_aliases(&self, replace: Option<Value>) -> Result<Value> {
+        let owner = Owner::new(self.principal.user_id.get())?;
+        let access = Access {
+            identity: self.identity.clone(),
+            principal: self.principal.clone(),
+        };
+        self.directory.job(&self.directory.0.writers,move|inner,cancel|{
+            let account=inner.account(owner);
+            let _lock=account.settings.lock();
+            cancel.check()?;
+            drop(access.guard()?);
+            let mut private=read(inner,owner)?;
+            let previous=&private["voice_aliases"];
+            let revision=previous["revision"].as_i64().unwrap_or_default();
+            if let Some(mut item)=replace{
+                if item["revision"].as_i64()!=Some(revision){return Err(Error::Changed)}
+                if !(0..9_007_199_254_740_991).contains(&revision) || item["aliases"].as_array().is_none_or(|a|a.len()>48){return Err(Error::InvalidPage)}
+                item["revision"]=(revision+1).into();
+                private["voice_aliases"]=item.clone();
+                let files=Files::settings(&inner.base,&inner.key,owner,true)?;
+                files.save_settings(serde_json::to_vec(&private)?,||{cancel.check()?;access.guard()})?;
+                Ok(item)
+            }else{
+                Ok(json!({"revision":revision,"aliases":previous["aliases"].as_array().cloned().unwrap_or_default()}))
+            }
+        }).await
+    }
+}

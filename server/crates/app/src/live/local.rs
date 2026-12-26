@@ -71,7 +71,7 @@ pub(super) async fn exchange(
         .map_err(|_| "navigation_unavailable")?;
     let text = String::from_utf8(raw).map_err(|_| "navigation_unavailable")?;
     let words = text.trim();
-    if words.chars().count() > 240 || words.contains(char::is_control) {
+    if opcode != b'I' && (words.chars().count() > 240 || words.contains(char::is_control)) {
         return Err("invalid_audio");
     }
     Ok(words.to_owned())
@@ -231,5 +231,61 @@ pub(super) async fn stream(
             ordinal += 1;
             deadline = None;
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::UnixListener,
+    };
+    #[tokio::test]
+    async fn private_recognizer_frames() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = dir.path().join("worker");
+        let socket = UnixListener::bind(&server).unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&server, &link).unwrap();
+        assert!(exchange(&link, b'S', b"abc").await.is_err());
+        let provider = async {
+            for (opcode, audio) in [
+                (b'C', b"".as_slice()),
+                (b'Q', b"abc"),
+                (b'S', b"def"),
+                (b'Z', b"ghi"),
+            ] {
+                let (mut client, _) = socket.accept().await.unwrap();
+                assert_eq!(client.read_u8().await.unwrap(), opcode);
+                let len = client.read_u32().await.unwrap();
+                let mut raw = vec![0u8; len as usize];
+                client.read_exact(&mut raw).await.unwrap();
+                assert_eq!(raw, audio);
+                let data = match opcode {
+                    b'C' => "live-x2",
+                    b'Q' => "打开",
+                    _ => "打开日历",
+                };
+                client
+                    .write_u32(if opcode == b'Z' {
+                        1025
+                    } else {
+                        data.len() as u32
+                    })
+                    .await
+                    .unwrap();
+                if opcode != b'Z' {
+                    client.write_all(data.as_bytes()).await.unwrap();
+                }
+            }
+        };
+        let requester = async {
+            assert_eq!(exchange(&server, b'C', b"").await.unwrap(), "live-x2");
+            assert_eq!(exchange(&server, b'Q', b"abc").await.unwrap(), "打开");
+            assert_eq!(exchange(&server, b'S', b"def").await.unwrap(), "打开日历");
+            assert!(exchange(&server, b'Z', b"ghi").await.is_err());
+        };
+        tokio::join!(provider, requester);
     }
 }
