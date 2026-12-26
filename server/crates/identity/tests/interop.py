@@ -134,6 +134,32 @@ def normalized(reply):
     return data
 
 
+def preferences(go, rust, old, new):
+    general = "/v2/user/settings/general"
+    avatar = "/v2/user/settings/avatar/provider"
+    snapshot = call(go, general, token=new).json()
+    call(rust, general, token=old, method="PATCH", data={
+        "timezone": "Asia/Shanghai", "week_start": 1, "name": "合成昵称",
+        "frontend_settings": {"board": {"keep": True, "old": False}, "read": [1]}})
+    call(go, general, token=new, method="PATCH", data={
+        "frontend_settings": {"board": {"old": None, "more": True}}})
+    for server in (go, rust):
+        effective = call(server, general, token=new).json()
+        assert effective["frontend_settings"] == {"board": {"keep": True, "more": True}, "read": [1]}
+        assert effective["timezone"] == "Asia/Shanghai"
+        assert "Asia/Shanghai" in call(server, "/v2/user/timezones", token=old).json()
+        assert call(server, general, token=old, method="PATCH",
+                    data={"timezone": "No/Unknown"}, code=400).json()["code"] == 1025
+    call(rust, general, token=old, method="PUT", data=snapshot)
+    assert normalized(call(rust, general, token=old)) == normalized(call(go, general, token=new))
+    assert call(rust, avatar, method="PUT", data={"avatar_provider": "marble"},
+                token=old).json()["avatar_provider"] == "marble"
+    assert call(go, avatar, token=new).json()["avatar_provider"] == "marble"
+    call(rust, avatar, method="PATCH", data={"avatar_provider": "initials"}, token=old)
+    assert normalized(call(go, avatar, token=old)) == normalized(call(rust, avatar, token=new))
+    print("ok • bidirectional nested preferences, timezone validation and avatar-provider updates")
+
+
 def run(go, rust):
     username = "ident-" + secrets.token_hex(7)
     login = dict(username=username, password=secrets.token_hex(18), long_token=True)
@@ -144,6 +170,7 @@ def run(go, rust):
                  "/v2/user/settings/avatar/provider"):
         assert normalized(call(go, path, token=new)) == normalized(call(rust, path, token=old)), path
     print("ok • existing Go bcrypt hash, bidirectional JWT, identity/settings/provider projections")
+    preferences(go, rust, old, new)
     rotated_go, _ = pair(call(go, "/v2/user/token/refresh", data={}, cookie=fresh_cookie))
     rotated_rust, from_rust = pair(call(rust, "/v1/user/token/refresh", data={}, cookie=legacy_cookie))
     call(go, "/v2/user", token=rotated_rust)

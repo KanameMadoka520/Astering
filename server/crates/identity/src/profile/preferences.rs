@@ -1,0 +1,283 @@
+//! Profile writes are scoped to the current human session. A row lock precedes
+//! the read/merge step, so concurrent PATCH requests do not lose unrelated keys.
+use super::{Api, AuthError, Settings};
+use crate::Principal;
+use axum::{
+    Json,
+    extract::{State, rejection::JsonRejection},
+    http::{HeaderMap, Method, StatusCode},
+    response::{IntoResponse, Response},
+};
+use chrono::Utc;
+use serde_json::{Value, json};
+use sqlx::{PgConnection, Postgres, Transaction};
+
+const UNWRITABLE: AuthError = AuthError::new(
+    StatusCode::BAD_REQUEST,
+    3017,
+    "The default project must be a project you can write to.",
+);
+const BAD_ZONE: AuthError = AuthError::new(
+    StatusCode::BAD_REQUEST,
+    1025,
+    "Invalid timezone. Please select a valid timezone from the list.",
+);
+const BAD_TIME: AuthError = AuthError::new(
+    StatusCode::UNPROCESSABLE_ENTITY,
+    2002,
+    "Struct is invalid. Invalid Data",
+);
+const BAD_AVATAR: AuthError = AuthError::new(
+    StatusCode::PRECONDITION_FAILED,
+    1018,
+    "Invalid avatar provider setting. See docs for valid types.",
+);
+
+async fn zones(api: &Api) -> Result<&Vec<String>, AuthError> {
+    // Match the database's timezone vocabulary used by task/calendar queries.
+    Ok(api
+        .zones
+        .get_or_try_init(|| async {
+            sqlx::query_scalar(
+                "SELECT name FROM pg_timezone_names
+            WHERE name NOT LIKE 'posix/%' AND name NOT LIKE 'right/%'
+              AND name NOT IN ('localtime','posixrules') ORDER BY name COLLATE \"C\"",
+            )
+            .fetch_all(&api.pool)
+            .await
+        })
+        .await?)
+}
+
+pub(crate) async fn timezones(
+    State(api): State<Api>,
+    headers: HeaderMap,
+) -> Result<Response, AuthError> {
+    api.authenticate(&headers).await?;
+    Ok(Json(zones(&api).await?).into_response())
+}
+
+async fn lock(
+    api: &Api,
+    principal: &Principal,
+) -> Result<Transaction<'static, Postgres>, AuthError> {
+    let mut tx = api.pool.begin().await?;
+    sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE")
+        .bind(principal.user_id.get())
+        .execute(&mut *tx)
+        .await?;
+    principal.revalidate(&mut tx).await?;
+    Ok(tx)
+}
+
+async fn writable(db: &mut PgConnection, uid: i64, id: i64) -> Result<bool, AuthError> {
+    if id <= 0 {
+        return Ok(false);
+    }
+    let check = format!(
+        "SELECT EXISTS(SELECT FROM ({}) AS access(project_id,permission)
+        WHERE project_id=$2 AND permission IN(1,2))",
+        astering_project_core::GRANTS
+    );
+    // Do not take locks on a foreign user's projects based on an untrusted ID.
+    if !sqlx::query_scalar::<_, bool>(&check)
+        .bind(uid)
+        .bind(id)
+        .fetch_one(&mut *db)
+        .await?
+    {
+        return Ok(false);
+    }
+    let ancestors: Vec<(i64, bool)> = sqlx::query_as(
+        "SELECT id,is_archived FROM projects WHERE id IN
+         (SELECT ancestor_id FROM project_ancestors WHERE project_id=$1) ORDER BY id FOR SHARE",
+    )
+    .bind(id)
+    .fetch_all(&mut *db)
+    .await?;
+    if ancestors.iter().any(|(_, archived)| *archived) || !ancestors.iter().any(|(p, _)| *p == id) {
+        return Ok(false);
+    }
+    Ok(sqlx::query_scalar(&check)
+        .bind(uid)
+        .bind(id)
+        .fetch_one(db)
+        .await?)
+}
+
+// RFC 7396. An object merges recursively, null removes a key, arrays replace.
+fn merge(target: &mut Value, patch: Value) {
+    match patch {
+        Value::Object(part) => {
+            if !target.is_object() {
+                *target = json!({})
+            }
+            let Some(object) = target.as_object_mut() else {
+                return;
+            };
+            for (key, value) in part {
+                if value.is_null() {
+                    object.remove(&key);
+                } else {
+                    merge(object.entry(key).or_insert(Value::Null), value)
+                }
+            }
+        }
+        value => *target = value,
+    }
+}
+
+fn reminder(value: &str) -> bool {
+    let Some((hours, minutes)) = value.split_once(':') else {
+        return false;
+    };
+    (1..=2).contains(&hours.len())
+        && minutes.len() == 2
+        && hours
+            .bytes()
+            .chain(minutes.bytes())
+            .all(|b| b.is_ascii_digit())
+        && hours.parse::<u8>().is_ok_and(|v| v < 24)
+        && minutes.parse::<u8>().is_ok_and(|v| v < 60)
+}
+
+fn body(input: Result<Json<Value>, JsonRejection>) -> Result<Value, AuthError> {
+    let mut body = input?.0;
+    let fields = body.as_object_mut().ok_or(AuthError::VALIDATION)?;
+    fields.remove("$schema");
+    Ok(body)
+}
+
+pub(crate) async fn settings(
+    State(api): State<Api>,
+    method: Method,
+    headers: HeaderMap,
+    input: Result<Json<Value>, JsonRejection>,
+) -> Result<Response, AuthError> {
+    let principal = api.authenticate(&headers).await?;
+    let uid = principal.user_id.get();
+    let mut request = body(input)?;
+    // Server-owned provider links are accepted on a read-modify-write roundtrip
+    // but no client field is ever used to set them.
+    if let Some(fields) = request.as_object_mut() {
+        fields.remove("extra_settings_links");
+    }
+    let zones = zones(&api).await?;
+    let mut tx = lock(&api, &principal).await?;
+    let original:Settings=sqlx::query_as(
+        "SELECT COALESCE(name,'') AS name,COALESCE(email_reminders_enabled,false) AS email_reminders_enabled,
+         COALESCE(discoverable_by_name,false) AS discoverable_by_name,
+         COALESCE(discoverable_by_email,false) AS discoverable_by_email,
+         COALESCE(overdue_tasks_reminders_enabled,false) AS overdue_tasks_reminders_enabled,
+         overdue_tasks_reminders_time,COALESCE(default_project_id,0) AS default_project_id,
+         COALESCE(week_start,0) AS week_start,COALESCE(language,'') AS language,
+         COALESCE(NULLIF(timezone,''),$2) AS timezone,frontend_settings,extra_settings_links
+         FROM users WHERE id=$1")
+        .bind(uid).bind(&api.config.timezone).fetch_one(&mut *tx).await?;
+    let old_default = original.default_project_id;
+    if method == Method::PATCH {
+        let mut current = json!(original);
+        merge(&mut current, request);
+        request = current;
+    }
+    let mut next: Settings = serde_json::from_value(request).map_err(|_| AuthError::VALIDATION)?;
+    if next.timezone.is_empty() {
+        next.timezone = api.config.timezone.clone()
+    }
+    if zones.binary_search(&next.timezone).is_err() {
+        return Err(BAD_ZONE);
+    }
+    if !(0..=6).contains(&next.week_start)
+        || next.language.chars().count() > 250
+        || next.name.contains('\0')
+        || next.language.contains('\0')
+    {
+        return Err(AuthError::VALIDATION);
+    }
+    if !reminder(&next.overdue_tasks_reminders_time) {
+        return Err(BAD_TIME);
+    }
+    if next.default_project_id != 0
+        && next.default_project_id != old_default
+        && !writable(&mut tx, uid, next.default_project_id).await?
+    {
+        return Err(UNWRITABLE);
+    }
+    sqlx::query("UPDATE users SET name=$2,email_reminders_enabled=$3,discoverable_by_name=$4,
+        discoverable_by_email=$5,overdue_tasks_reminders_enabled=$6,overdue_tasks_reminders_time=$7,
+        default_project_id=$8,week_start=$9,language=$10,timezone=$11,frontend_settings=$12,updated=$13
+        WHERE id=$1")
+        .bind(uid).bind(next.name).bind(next.email_reminders_enabled).bind(next.discoverable_by_name)
+        .bind(next.discoverable_by_email).bind(next.overdue_tasks_reminders_enabled)
+        .bind(next.overdue_tasks_reminders_time).bind(next.default_project_id).bind(next.week_start)
+        .bind(next.language).bind(next.timezone).bind(next.frontend_settings).bind(Utc::now().naive_utc())
+        .execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(api.response(
+        "UserActionMessageBody",
+        json!({"message":"The settings were updated successfully."}),
+    ))
+}
+
+pub(crate) async fn avatar(
+    State(api): State<Api>,
+    method: Method,
+    headers: HeaderMap,
+    input: Result<Json<Value>, JsonRejection>,
+) -> Result<Response, AuthError> {
+    let principal = api.authenticate(&headers).await?;
+    let request = body(input)?;
+    if request
+        .as_object()
+        .is_none_or(|o| o.keys().any(|k| k != "avatar_provider"))
+    {
+        return Err(AuthError::VALIDATION);
+    }
+    if method == Method::PATCH && request.get("avatar_provider").is_none() {
+        return super::avatar_provider(State(api), headers).await;
+    }
+    let provider = request["avatar_provider"]
+        .as_str()
+        .ok_or(AuthError::VALIDATION)?;
+    if !matches!(
+        provider,
+        "default" | "gravatar" | "initials" | "upload" | "marble" | "ldap" | "openid"
+    ) {
+        return Err(BAD_AVATAR);
+    }
+    let mut tx = lock(&api, &principal).await?;
+    sqlx::query("UPDATE users SET avatar_provider=$2,updated=$3 WHERE id=$1")
+        .bind(principal.user_id.get())
+        .bind(provider)
+        .bind(Utc::now().naive_utc())
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    if api.legacy {
+        return Ok(Json(json!({"message":"Avatar was changed successfully."})).into_response());
+    }
+    Ok(api.response(
+        "UserAvatarProviderBody",
+        json!({"avatar_provider":provider}),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn nested_patch_and_optional_key_removal() {
+        let mut value = json!({"prefs":{"a":1,"b":2},"list":[1,2],"keep":true});
+        merge(&mut value, json!({"prefs":{"a":null,"c":3},"list":[4]}));
+        assert_eq!(value, json!({"prefs":{"b":2,"c":3},"list":[4],"keep":true}));
+    }
+    #[test]
+    fn validates_legacy_clocks() {
+        for value in ["9:00", "09:00", "00:00", "23:59"] {
+            assert!(reminder(value))
+        }
+        for value in ["24:00", "-1:00", "01:60", "9:9", "9:000", "+1:00", "8am"] {
+            assert!(!reminder(value))
+        }
+    }
+}

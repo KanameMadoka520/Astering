@@ -1,7 +1,7 @@
 //! .81 local registration. A user and the two independent view sets (Inbox
 //! and My Open Tasks) either commit together or do not exist at all.
 use crate::{
-    Api, AuthError,
+    Api, AuthError, invites,
     recovery::{self, Kind},
 };
 use axum::{
@@ -89,13 +89,7 @@ pub(super) async fn register(
     } = input?.0;
     // A licensed invite must be claimed by the invitation service. Never
     // convert a supplied invitation to a public signup behind the user's back.
-    if invite_token.is_some() {
-        return Err(AuthError::new(
-            StatusCode::NOT_FOUND,
-            2005,
-            "This invite link is invalid or expired.",
-        ));
-    }
+    let invite = invites::digest(&api, invite_token.as_deref())?;
     validate_name(&username)?;
     recovery::validate_email(&email)?;
     if !LANGUAGES.contains(&language.as_str()) {
@@ -103,6 +97,10 @@ pub(super) async fn register(
     }
     let hash = api.password_hash(password).await?;
     let mut tx = api.pool.begin().await?;
+    let claim = match invite {
+        Some(hash) => Some(invites::claim(&mut tx, &hash).await?),
+        None => None,
+    };
     let existing: bool =
         sqlx::query_scalar("SELECT EXISTS(SELECT FROM users WHERE username=$1 OR email=$1)")
             .bind(&username)
@@ -113,7 +111,7 @@ pub(super) async fn register(
     }
     recovery::reserve_email(&mut tx, &email).await?;
     let created = Utc::now().naive_utc();
-    let pending = api.config.mailer_enabled;
+    let pending = api.config.mailer_enabled && !claim.as_ref().is_some_and(|c| c.skip);
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO users (username,email,name,password,issuer,subject,status,is_admin,
          pending_email,avatar_provider,avatar_file_id,email_reminders_enabled,discoverable_by_name,
@@ -149,6 +147,11 @@ pub(super) async fn register(
         None
     };
     provision(&mut tx, id, &username, created).await?;
+    if let Some(claim) = claim {
+        claim.assign(&mut tx, id, created).await?;
+        // Never complete an invited signup after local entitlement revocation.
+        invites::digest(&api, invite_token.as_deref())?;
+    }
     tx.commit().await?;
     if let Some(notice) = notice {
         notice.send();

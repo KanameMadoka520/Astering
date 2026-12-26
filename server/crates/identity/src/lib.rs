@@ -8,6 +8,7 @@ mod accounts;
 mod cleanup;
 pub use cleanup::Expired;
 mod credentials;
+mod invites;
 mod recovery;
 mod registration;
 pub use recovery::{AccountMail, Notice};
@@ -15,6 +16,7 @@ mod error;
 mod local;
 mod mfa;
 mod profile;
+use profile::preferences;
 mod sessions;
 mod throttle;
 mod token;
@@ -41,6 +43,7 @@ pub use throttle::RateLimits;
 use throttle::Throttle;
 
 pub struct IdentityConfig {
+    verified_features: Option<Arc<dyn invites::VerifiedFeatures>>,
     signing: EncodingKey,
     verification: DecodingKey,
     public_url: Url,
@@ -73,6 +76,7 @@ impl IdentityConfig {
         }
         let secret = service_secret.as_ref();
         Ok(Self {
+            verified_features: None,
             signing: EncodingKey::from_secret(secret).map_err(|_| AuthError::CONFIG)?,
             verification: DecodingKey::from_secret(secret).map_err(|_| AuthError::CONFIG)?,
             public_url,
@@ -121,6 +125,7 @@ impl IdentityConfig {
 
 #[derive(Clone)]
 pub struct Identity {
+    zones: Arc<tokio::sync::OnceCell<Vec<String>>>,
     pool: PgPool,
     config: Arc<IdentityConfig>,
     bcrypt_slots: Arc<Semaphore>,
@@ -184,6 +189,7 @@ impl Identity {
     pub fn new(pool: PgPool, config: IdentityConfig) -> Self {
         Self {
             pool,
+            zones: Arc::default(),
             totp: Arc::default(),
             reauth: Arc::default(),
             cooldown: Arc::default(),
@@ -254,6 +260,9 @@ impl Identity {
                 .route("/user/password/token", post(recovery::request))
                 .route("/user/password/reset", post(credentials::reset));
         }
+        if !legacy && self.config.local_enabled {
+            public = public.route("/invite-links/check", post(invites::check));
+        }
         if !legacy {
             public = public
                 .route("/user/account-sessions", get(accounts::list))
@@ -264,6 +273,7 @@ impl Identity {
         }
         let mut router = Router::new()
             .route("/user", get(profile::current))
+            .route("/user/timezones", get(preferences::timezones))
             .route("/user/password", post(credentials::change))
             .route("/token/test", get(sessions::test).post(sessions::check))
             .route("/user/sessions", get(sessions::list))
@@ -273,19 +283,40 @@ impl Identity {
             router = router
                 .route("/user/logout", post(sessions::logout))
                 .route("/user/settings/email", post(recovery::update))
-                .route("/user/settings/avatar", get(profile::avatar_provider));
+                .route(
+                    "/user/settings/avatar",
+                    get(profile::avatar_provider).post(preferences::avatar),
+                )
+                .route(
+                    "/user/settings/general",
+                    post(preferences::settings).layer(DefaultBodyLimit::max(1024 * 1024)),
+                );
         } else {
             router = router
                 .route("/logout", post(sessions::logout))
+                .route(
+                    "/admin/invite-links",
+                    get(invites::list).post(invites::create),
+                )
+                .route("/admin/invite-links/{id}", delete(invites::delete))
+                .route("/admin/teams", get(invites::teams))
                 .route(
                     "/user/settings/email",
                     delete(recovery::cancel).put(recovery::update),
                 )
                 .route("/user/settings/email/resend", post(recovery::resend))
-                .route("/user/settings/general", get(profile::general))
+                .route(
+                    "/user/settings/general",
+                    get(profile::general)
+                        .put(preferences::settings)
+                        .patch(preferences::settings)
+                        .layer(DefaultBodyLimit::max(1024 * 1024)),
+                )
                 .route(
                     "/user/settings/avatar/provider",
-                    get(profile::avatar_provider),
+                    get(profile::avatar_provider)
+                        .put(preferences::avatar)
+                        .patch(preferences::avatar),
                 );
         }
 

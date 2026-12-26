@@ -76,6 +76,9 @@ impl Fixture {
             "project_task_counters",
             "saved_filters",
             "buckets",
+            "users_projects",
+            "team_projects",
+            "team_members",
             "aster_account_devices",
             "aster_remembered_accounts",
         ] {
@@ -95,6 +98,9 @@ impl Fixture {
             "project_views",
             "saved_filters",
             "buckets",
+            "users_projects",
+            "team_projects",
+            "team_members",
         ] {
             sqlx::query(&format!("CREATE SEQUENCE {table}_seq"))
                 .execute(&db)
@@ -1251,5 +1257,205 @@ async fn token_guards_owner_revocation_and_offline_account() {
     )
     .await
     .error(412, 1031);
+    f.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "requires isolated identity PostgreSQL .81 schema"]
+async fn preferences_lock_merge_and_default_acl() {
+    let f = Fixture::prepare().await;
+    let user = f.user("pref-user").await;
+    let owner = f.user("other-user").await;
+    let project: i64 = sqlx::query_scalar(
+        "INSERT INTO projects(title,owner_id,created,updated)
+        VALUES('restricted',$1,now(),now()) RETURNING id",
+    )
+    .bind(owner)
+    .fetch_one(&f.db)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO project_ancestors(ancestor_id,project_id,depth) VALUES($1,$1,0)")
+        .bind(project)
+        .execute(&f.db)
+        .await
+        .unwrap();
+    let bearer = f.login("pref-user").await.bearer();
+    let auth = [("authorization", bearer.as_str())];
+    let path = "/api/v2/user/settings/general";
+    let patch = |data| request(&f.app, "PATCH", path, Some(data), &auth);
+    let read = || request(&f.app, "GET", path, None, &auth);
+    request(&f.app, "GET", "/api/v2/user/timezones", None, &[])
+        .await
+        .expect(401);
+    let tz = request(&f.app, "GET", "/api/v2/user/timezones", None, &auth)
+        .await
+        .expect(200);
+    assert!(
+        tz.json
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|z| z == "Asia/Shanghai")
+    );
+    patch(json!({"timezone":"unknown/timezone"}))
+        .await
+        .error(400, 1025);
+    patch(json!({"week_start":7})).await.expect(422);
+    patch(json!({"overdue_tasks_reminders_time":"24:00"}))
+        .await
+        .error(422, 2002);
+    patch(json!({"is_admin":true})).await.expect(422);
+    let make_default = || patch(json!({"default_project_id":project}));
+    make_default().await.error(400, 3017);
+    sqlx::query("INSERT INTO users_projects(project_id,user_id,permission,created,updated) VALUES($1,$2,0,now(),now())")
+        .bind(project).bind(user).execute(&f.db).await.unwrap();
+    make_default().await.error(400, 3017);
+    sqlx::query("UPDATE users_projects SET permission=1")
+        .execute(&f.db)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE projects SET is_archived=true")
+        .execute(&f.db)
+        .await
+        .unwrap();
+    make_default().await.error(400, 3017);
+    sqlx::query("UPDATE projects SET is_archived=false")
+        .execute(&f.db)
+        .await
+        .unwrap();
+    make_default().await.expect(200);
+    sqlx::query("DELETE FROM users_projects")
+        .execute(&f.db)
+        .await
+        .unwrap();
+    patch(
+        json!({"name":"合成账号","timezone":"Asia/Shanghai","extra_settings_links":{"x":1},
+        "frontend_settings":{"first":true,"nested":{"a":1,"b":false}}}),
+    )
+    .await
+    .expect(200);
+    let (a, b) = tokio::join!(
+        patch(json!({"frontend_settings":{"nested":{"a":null,"c":3}}})),
+        patch(json!({"frontend_settings":{"other":[1,2,3]}}))
+    );
+    a.expect(200);
+    b.expect(200);
+    let mut current = read().await.expect(200).json;
+    assert_eq!(
+        current["frontend_settings"],
+        json!({"first":true,"nested":{"b":false,"c":3},"other":[1,2,3]})
+    );
+    assert_eq!(current["timezone"], "Asia/Shanghai");
+    assert_eq!(current["default_project_id"], project);
+    assert!(current["extra_settings_links"].is_null());
+    current["frontend_settings"] = json!({"replacement":"x".repeat(22000)});
+    request(&f.app, "PUT", path, Some(current.clone()), &auth)
+        .await
+        .expect(200);
+    assert_eq!(read().await.expect(200).json, current);
+    let provider = "/api/v2/user/settings/avatar/provider";
+    request(
+        &f.app,
+        "PUT",
+        provider,
+        Some(json!({"avatar_provider":"unknown"})),
+        &auth,
+    )
+    .await
+    .error(412, 1018);
+    request(
+        &f.app,
+        "PUT",
+        provider,
+        Some(json!({"avatar_provider":"marble"})),
+        &auth,
+    )
+    .await
+    .expect(200);
+    request(
+        &f.app,
+        "PATCH",
+        provider,
+        Some(json!({"avatar_provider":"initials"})),
+        &auth,
+    )
+    .await
+    .expect(200);
+    assert_eq!(
+        request(&f.app, "GET", provider, None, &auth)
+            .await
+            .expect(200)
+            .json["avatar_provider"],
+        "initials"
+    );
+    sqlx::query("DELETE FROM sessions")
+        .execute(&f.db)
+        .await
+        .unwrap();
+    patch(json!({"name":"expired"})).await.expect(401);
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("SELECT name FROM users WHERE id=$1")
+            .bind(user)
+            .fetch_one(&f.db)
+            .await
+            .unwrap(),
+        "合成账号"
+    );
+    f.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "requires isolated identity PostgreSQL .81 schema"]
+async fn invitation_routes_preserve_unlicensed_baseline() {
+    let f = Fixture::prepare().await;
+    f.user("sample-user").await;
+    sqlx::query("UPDATE users SET is_admin=true")
+        .execute(&f.db)
+        .await
+        .unwrap();
+    let bearer = f.login("sample-user").await.bearer();
+    let auth = [("authorization", bearer.as_str())];
+    for (method, path) in [
+        ("GET", "/api/v2/admin/invite-links"),
+        ("POST", "/api/v2/admin/invite-links"),
+        ("DELETE", "/api/v2/admin/invite-links/1"),
+        ("GET", "/api/v2/admin/teams"),
+    ] {
+        request(&f.app, method, path, Some(json!({"name":"invite"})), &auth)
+            .await
+            .expect(404);
+    }
+    request(
+        &f.app,
+        "POST",
+        "/api/v2/invite-links/check",
+        Some(json!({"token":"not-issued"})),
+        &[],
+    )
+    .await
+    .error(404, 2005);
+    let payload = json!({"username":"never-join","email":"unused@example.test",
+        "password":"testing-new-credential","invite_token":"not-issued"});
+    for registration_enabled in [false, true] {
+        let mut cfg = config();
+        cfg.registration_enabled = registration_enabled;
+        let server = app(&Identity::new(f.db.clone(), cfg));
+        request(
+            &server,
+            "POST",
+            "/api/v2/register",
+            Some(payload.clone()),
+            &[],
+        )
+        .await
+        .error(404, 2005);
+    }
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM users")
+            .fetch_one(&f.db)
+            .await
+            .unwrap(),
+        1
+    );
     f.finish().await;
 }

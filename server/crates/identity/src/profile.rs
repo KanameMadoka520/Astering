@@ -1,11 +1,13 @@
 use axum::{extract::State, http::HeaderMap, response::Response};
 use chrono::{DateTime, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+pub(super) mod preferences;
 use serde_json::{Value, json};
 
 use crate::{Api, AuthError};
 
-#[derive(Serialize, sqlx::FromRow)]
+#[derive(Default, Deserialize, Serialize, sqlx::FromRow)]
+#[serde(default, deny_unknown_fields)]
 struct Settings {
     name: String,
     email_reminders_enabled: bool,
