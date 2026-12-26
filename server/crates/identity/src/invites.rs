@@ -14,14 +14,6 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, Postgres, Transaction};
 use std::collections::BTreeSet;
 
-pub(super) trait VerifiedFeatures: Send + Sync {
-    fn user_invites(&self) -> bool;
-    fn admin_panel(&self) -> bool;
-    fn license_info(&self) -> crate::admin::LicenseInfo;
-    // Provider must check the independent audit-log entitlement each time.
-    fn record_admin(&self, actor: i64, event: crate::admin::Event);
-}
-
 const HIDDEN: AuthError = AuthError::new(StatusCode::NOT_FOUND, 0, "Not Found");
 const INVALID: AuthError = AuthError::new(
     StatusCode::NOT_FOUND,
@@ -40,19 +32,25 @@ const EXTERNAL: AuthError = AuthError::new(
 );
 const NO_TEAM: AuthError = AuthError::new(StatusCode::NOT_FOUND, 6002, "This team does not exist.");
 
+fn grant(api: &Api) -> Result<&crate::licensing::Service, AuthError> {
+    api.config
+        .verified_features
+        .as_deref()
+        .filter(|provider| {
+            provider.license_info().is_some_and(|info| {
+                info.features.iter().any(|f| f == "user_invites")
+                    && info.features.iter().any(|f| f == "admin_panel")
+            })
+        })
+        .ok_or(HIDDEN)
+}
+
 async fn admin(
     api: &Api,
     headers: &HeaderMap,
 ) -> Result<Transaction<'static, Postgres>, AuthError> {
     let principal = api.authenticate(headers).await?;
-    if !api
-        .config
-        .verified_features
-        .as_ref()
-        .is_some_and(|grant| grant.user_invites() && grant.admin_panel())
-    {
-        return Err(HIDDEN);
-    }
+    grant(api)?;
     let mut tx = api.begin_authorized(&principal).await?;
     if !sqlx::query_scalar::<_, bool>("SELECT COALESCE(is_admin,false) FROM users WHERE id=$1")
         .bind(principal.user_id.get())
@@ -61,6 +59,7 @@ async fn admin(
     {
         return Err(HIDDEN);
     }
+    grant(api)?;
     Ok(tx)
 }
 
@@ -236,7 +235,9 @@ pub(super) async fn create(
     let uid = api.config.parse_access(&headers)?.user_id.get();
     let (id, secret) = insert(&mut tx, uid, input?.0).await?;
     let mut item = details(&mut tx, &[id]).await?.pop().ok_or(MISSING)?;
+    let trusted = grant(&api)?;
     tx.commit().await?;
+    trusted.record_admin(uid, crate::admin::Event::InviteCreated(id));
     // The secret appears in exactly one private response, never the listing.
     item["token"] = secret.into();
     Ok((StatusCode::CREATED, api.response("UserInviteLink", item)).into_response())
@@ -357,8 +358,11 @@ pub(super) async fn delete(
     Path(id): Path<i64>,
 ) -> Result<StatusCode, AuthError> {
     let mut tx = admin(&api, &headers).await?;
+    let uid = api.config.parse_access(&headers)?.user_id.get();
     remove(&mut tx, id).await?;
+    let trusted = grant(&api)?;
     tx.commit().await?;
+    trusted.record_admin(uid, crate::admin::Event::InviteDeleted(id));
     Ok(StatusCode::NO_CONTENT)
 }
 

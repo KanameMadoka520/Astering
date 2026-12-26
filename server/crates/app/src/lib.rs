@@ -81,7 +81,7 @@ impl Actor {
 }
 
 impl Application {
-    pub async fn connect(cfg: Config) -> std::result::Result<Self, &'static str> {
+    pub async fn connect(mut cfg: Config) -> std::result::Result<Self, &'static str> {
         let capture_hooks = webhooks::capture()?;
         let pool=PgPoolOptions::new().max_connections(cfg.connections)
             .acquire_timeout(Duration::from_secs(5))
@@ -89,6 +89,7 @@ impl Application {
                 sqlx::query("SELECT set_config('TimeZone','UTC',false), set_config('statement_timeout','15s',false), set_config('lock_timeout','4s',false),set_config('astering.capture_hooks',$1,false)").bind(if capture_hooks{"on"}else{"off"}).execute(db).await?;
                 Ok(())
             })).connect_with(cfg.database.clone()).await.map_err(|_|"Cannot connect to PostgreSQL")?;
+        config::licensing(&mut cfg.auth, &pool).await?;
         let app = Self::assemble(cfg, pool)?;
         app.0
             .auth
@@ -227,7 +228,7 @@ async fn info(State(app): State<Application>) -> Json<Value> {
         "task_attachments_enabled":app.0.drive.attachments,
         "enabled_background_providers":app.0.drive.background_providers(),
         "auth":{"openid_connect":app.0.auth.openid_info(),"local":{"enabled":app.0.local_enabled,"registration_enabled":app.0.registration_enabled}},
-        "concurrent_writes":true,"available_migrators":imports::NAMES,"enabled_pro_features":[],"motd":""
+        "concurrent_writes":true,"available_migrators":imports::NAMES,"enabled_pro_features":app.0.auth.enabled_features(),"motd":""
     }))
 }
 

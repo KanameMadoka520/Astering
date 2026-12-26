@@ -15,7 +15,7 @@ const MISSING: AuthError = AuthError::new(StatusCode::NOT_FOUND, 1005, "The user
 
 // The source delivers these fields from its verified cache. Never expose
 // the signed key, raw response, credentials, addresses, or connection data.
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct LicenseInfo {
     pub licensed: bool,
     pub instance_id: String,
@@ -29,6 +29,8 @@ pub struct LicenseInfo {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Event {
     UsersListed,
+    InviteCreated(i64),
+    InviteDeleted(i64),
     UserCreated(i64),
     Role {
         user: i64,
@@ -105,8 +107,8 @@ impl Administrator {
             .verified_features
             .as_ref()
             .filter(|provider| provider.admin_panel())
-            .map(|provider| provider.license_info())
-            .filter(|info| info.licensed)
+            .and_then(|provider| provider.license_info())
+            .filter(|info| info.licensed && info.features.iter().any(|f| f == "admin_panel"))
             .ok_or(HIDDEN)
     }
 

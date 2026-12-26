@@ -17,6 +17,8 @@ mod credentials;
 mod deletion;
 pub use deletion::check_account_removal;
 mod invites;
+mod licensing;
+pub use licensing::AuditOptions;
 mod recovery;
 mod registration;
 pub use recovery::{AccountMail, Notice};
@@ -55,7 +57,7 @@ pub use throttle::RateLimits;
 use throttle::Throttle;
 
 pub struct IdentityConfig {
-    verified_features: Option<Arc<dyn invites::VerifiedFeatures>>,
+    verified_features: Option<Arc<licensing::Service>>,
     calendar: caldav::Cache,
     openid: Option<Arc<openid::Providers>>,
     pub caldav_enabled: bool,

@@ -119,3 +119,33 @@ impl Config {
         })
     }
 }
+
+pub(crate) async fn licensing(
+    auth: &mut astering_identity::IdentityConfig,
+    pool: &sqlx::PgPool,
+) -> Result<(), &'static str> {
+    let key = setting("LICENSE_KEY", "");
+    if key.is_empty() {
+        return Ok(());
+    }
+    let audit = if setting("AUDIT_ENABLED", "false")
+        .parse::<bool>()
+        .map_err(|_| "Invalid audit flag")?
+    {
+        let path = setting("AUDIT_LOGFILE", "");
+        Some(astering_identity::AuditOptions {
+            path: if path.is_empty() {
+                PathBuf::from(setting("LOG_PATH", "logs")).join("audit.log")
+            } else {
+                path.into()
+            },
+            max_mib: positive("AUDIT_ROTATION_MAXSIZEMB", 100)?,
+            max_age_days: setting("AUDIT_ROTATION_MAXAGE", "30")
+                .parse()
+                .map_err(|_| "Invalid audit retention")?,
+        })
+    } else {
+        None
+    };
+    auth.configure_license(pool, key, audit).await
+}
