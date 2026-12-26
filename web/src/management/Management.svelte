@@ -15,6 +15,10 @@
 	let current = $derived(links.find((item) => item.key === page))
 	let permit = $derived(rights.data?.id === session.user.id && !rights.isError && !session.guest && !!current)
 	let confirmation = $state('')
+	let viewport = $state<HTMLDivElement>()
+	$effect(() => {
+		if (page) viewport?.scrollTo({ top: 0, behavior: 'instant' })
+	})
 	$effect(() => {
 		const url = nav.url
 		if (page === 'deletion' && url.hash.startsWith('#accountDeletionConfirm=')) {
@@ -30,7 +34,7 @@
 	}
 </script>
 
-<div class="mg-console">
+<div class="mg-console" bind:this={viewport}>
 	<header class="mg-top">
 		<div class="mg-id">
 			<a href="/user/settings/general" onclick={go}><ArrowLeft size={15} />{zh ? '个人设置' : 'Settings'}</a>
@@ -86,7 +90,16 @@
 					{lang}
 					managed={page === 'accounts'}
 				/>
-				<!-- ROUTES -->
+			{:else if page}
+				{#await import('./admin/Licensed.svelte')}
+					<p role="status">{zh ? '正在读取站点管理界面…' : 'Loading site controls…'}</p>
+				{:then panel}
+					<panel.default {page} {session} {nav} {lang} />
+				{:catch}
+					<p role="alert" class="mg-error">
+						{zh ? '无法加载站点管理界面，请刷新页面。' : 'Could not load site controls. Reload this page.'}
+					</p>
+				{/await}
 			{/if}
 		{/key}
 	{/if}

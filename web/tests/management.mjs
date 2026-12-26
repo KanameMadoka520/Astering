@@ -1,20 +1,21 @@
 import assert from 'node:assert/strict'
-import { chromium, webkit, expect as checks } from '@playwright/test'
+import { chromium, firefox, webkit, expect as checks } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 const { admin, member, reader, api, proof } = JSON.parse(readFileSync(0, 'utf8'))
 assert.match(api, /^http:\/\/127\.0\.0\.1:\d+\/api$/)
 const url = api.slice(0, -4),
 	out = process.env.ASTERING_EVIDENCE
 const engine = process.env.ENGINE ?? 'chromium'
-const agent = { chromium, webkit }[engine]
+const agent = { chromium, firefox, webkit }[engine]
 const browser = await agent.launch({ executablePath: process.env.BROWSER_PATH })
 const expect = checks.configure({ timeout: 11000 })
 const issues = []
+let adminRequests = 0
 async function open(width, user, path, locale = 'zh-CN') {
 	const page = await browser.newPage({
 		locale,
 		viewport: { width, height: width > 500 ? 880 : 760 },
-		isMobile: width < 500,
+		isMobile: engine !== 'firefox' && width < 500,
 		hasTouch: width < 500,
 	})
 	page.on('pageerror', (e) => issues.push(e.name))
@@ -22,6 +23,7 @@ async function open(width, user, path, locale = 'zh-CN') {
 	await page.route('**/*', async (r) => {
 		const u = new URL(r.request().url())
 		if (u.origin !== url || u.pathname.includes('..')) return r.abort()
+		if (u.pathname.startsWith('/api/v2/admin/')) adminRequests++
 		if (u.pathname.startsWith('/api/')) return r.continue()
 		const file = /^\/(assets|fonts|brand)\/[a-zA-Z0-9._/-]+$/.test(u.pathname) ? u.pathname : '/index.html'
 		return r.fulfill({ path: out + '/dist' + file })
@@ -121,7 +123,15 @@ try {
 	await btn(form, '撤销申请').click()
 	await expect(p.locator('.mg-console .mg-safe')).toContainText('已撤销')
 	console.log('ok • private email-fragment handoff, explicit scheduling and password cancellation')
-	for (const path of ['/admin', '/user/settings/accounts', '/user/settings/mail-server']) {
+	for (const path of [
+		'/admin',
+		'/admin/users',
+		'/admin/projects',
+		'/admin/invite-links',
+		'/user/settings/usage',
+		'/user/settings/accounts',
+		'/user/settings/mail-server',
+	]) {
 		const page = p
 		await page.evaluate((path) => {
 			history.pushState(history.state, '', path)
@@ -133,6 +143,7 @@ try {
 	console.log(
 		'ok • deployment roles are independent; unlicensed administration and nonmember deep links are denied',
 	)
+	assert.equal(adminRequests, 0)
 	assert.deepEqual(issues, [])
 } catch (e) {
 	let note = e.message.split(/(?:- heading|Aria snapshot|actual values)/i)[0].slice(0, 800)
