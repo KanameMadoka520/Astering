@@ -1,5 +1,5 @@
-use crate::access::ProjectId;
 use super::*;
+use crate::access::ProjectId;
 pub(super) struct Lanes {
     board: i64,
     ids: Vec<i64>,

@@ -10,7 +10,7 @@ pub(crate) struct Project {
     pub(crate) title: String,
     pub(crate) description: String,
     pub(crate) hex_color: String,
-    pub(crate) archived:bool,
+    pub(crate) archived: bool,
     pub(crate) buckets: Vec<String>,
     pub(crate) background: Option<Attachment>,
     pub(crate) tasks: Vec<Task>,
@@ -138,7 +138,7 @@ pub(crate) fn file(provider: &str, bytes: &[u8]) -> Result<Vec<Project>> {
     }
 }
 
-fn markdown(raw: &str) -> String {
+pub(super) fn markdown(raw: &str) -> String {
     use pulldown_cmark::{Event, Options, Parser, html};
     if raw.is_empty() {
         return String::new();
@@ -153,7 +153,7 @@ fn markdown(raw: &str) -> String {
     html::push_html(&mut out, input);
     out
 }
-fn escape(raw: &str) -> String {
+pub(super) fn escape(raw: &str) -> String {
     raw.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")

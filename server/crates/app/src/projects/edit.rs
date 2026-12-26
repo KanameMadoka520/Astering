@@ -137,7 +137,7 @@ pub(crate) async fn imported(
     title: String,
     description: String,
     hex_color: String,
-    is_archived:bool,
+    is_archived: bool,
     parent: Option<i64>,
 ) -> Result<ProjectId> {
     let mut fields = Fields {

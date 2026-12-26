@@ -1,7 +1,9 @@
 //! Account-scoped imports. Untrusted file IDs never become local IDs. Claim
 //! completion is committed in the same transaction as the resulting projects.
 mod backup;
+mod cloud;
 mod csv_source;
+pub(super) use cloud::Registry;
 mod extras;
 use extras::Extras;
 pub(crate) mod sources;
@@ -47,8 +49,43 @@ fn permit() -> Result<SemaphorePermit<'static>> {
         )
     })
 }
-pub(super) fn routes(limit: usize) -> Router<Application> {
-    Router::new()
+impl Registry {
+    pub(super) fn available(&self) -> Vec<&'static str> {
+        NAMES.iter().copied().chain(self.names()).collect()
+    }
+}
+pub(super) fn routes(limit: usize, registry: &Registry) -> Router<Application> {
+    let mut routes = Router::new();
+    for provider in registry.names() {
+        routes = routes
+            .route(
+                &format!("/migration/{provider}/auth"),
+                get(
+                    move |State(app): State<Application>, actor: Actor| async move {
+                        let url = app.0.migrations.issue(provider, actor.id())?;
+                        Ok::<_, Problem>(app.envelope("AuthURL", json!({"url":url})))
+                    },
+                ),
+            )
+            .route(
+                &format!("/migration/{provider}/migrate"),
+                post(
+                    move |State(app): State<Application>,
+                          actor: Actor,
+                          Json(receipt): Json<Receipt>| async move {
+                        let slot = permit()?;
+                        let client = app
+                            .0
+                            .migrations
+                            .exchange(provider, actor.id(), &receipt.state, receipt.code)
+                            .await?;
+                        start(app, actor, provider, Work::Cloud(client), slot).await
+                    },
+                )
+                .layer(DefaultBodyLimit::max(16 * 1024)),
+            );
+    }
+    routes
         .route("/migration/{provider}/status", get(status))
         .route(
             "/migration/{provider}/migrate",
@@ -78,7 +115,7 @@ async fn status(
     actor: Actor,
     Path(provider): Path<String>,
 ) -> Reply {
-    if !NAMES.contains(&provider.as_str()) {
+    if !app.0.migrations.available().contains(&provider.as_str()) {
         return Err(MISSING);
     }
     let mut db = app.0.pool.acquire().await?;
@@ -110,7 +147,14 @@ async fn complete(db: &mut PgConnection, uid: i64, run: i64) -> Result<()> {
     Ok(())
 }
 
+#[derive(serde::Deserialize)]
+struct Receipt {
+    state: String,
+    code: String,
+}
+
 enum Work {
+    Cloud(cloud::Client),
     File(Vec<Project>, Extras),
     Csv(Vec<u8>, csv_source::Config, Tz),
     Remote(Planka),
@@ -125,6 +169,7 @@ impl Work {
                     .map_err(|_| FAILED)?
                     .map(|p| (p, Extras::default()))
             }
+            Self::Cloud(client) => client.load().await.map(|p| (p, Extras::default())),
             Self::Remote(config) => sources::planka(&config)
                 .await
                 .map(|p| (p, Extras::default())),

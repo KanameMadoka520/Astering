@@ -25,6 +25,8 @@ describe('导入方式', () => {
 	})
 	it('只跳转到当前服务对应的 HTTPS 授权页', () => {
 		expect(authorize('todoist', 'https://todoist.com/oauth/authorize?code=x')).toContain('code=x')
+		expect(authorize('todoist', 'https://app.todoist.com/oauth/authorize?state=a')).toContain('state=a')
+		expect(authorize('todoist', 'https://app.todoist.com.example/oauth/authorize')).toBe('')
 		expect(authorize('todoist', 'https://trello.com/1/authorize')).toBe('')
 		expect(authorize('trello', 'https://trello.com.evil.example/1/authorize')).toBe('')
 		expect(authorize('trello', 'https://other@trello.com/1/authorize')).toBe('')

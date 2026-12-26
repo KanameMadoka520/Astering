@@ -52,7 +52,8 @@ pub(super) fn prepare(mut projects: Vec<Project>) -> Result<Vec<Project>> {
         for t in &mut p.tasks {
             count += t.attachments.len() + t.comments.len() + t.labels.len();
             normalize(&mut t.hex_color)?;
-            if !valid_title(&t.title, 65536)
+            if t.reminders.len() > 1024
+                || !valid_title(&t.title, 65536)
                 || !t.position.is_finite()
                 || !(0..=5).contains(&t.priority)
                 || !(0.0..=1.0).contains(&t.percent_done)

@@ -1,6 +1,6 @@
 use super::*;
 #[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 pub(super) struct Projects {
     #[serde(deserialize_with = "bounded")]
     pub(super) items: Vec<Source>,

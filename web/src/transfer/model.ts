@@ -38,7 +38,9 @@ export function authorize(provider: OAuth, raw?: string) {
 	if (!raw || /[\s\\#]/.test(raw)) return ''
 	try {
 		const url = new URL(raw)
-		if (url.username || url.password || url.origin + url.pathname !== origins[provider]) return ''
+		const path = url.origin + url.pathname
+		const todoist = provider === 'todoist' && path === 'https://app.todoist.com/oauth/authorize'
+		if (url.username || url.password || (!todoist && path !== origins[provider])) return ''
 		return url.href
 	} catch {
 		return ''

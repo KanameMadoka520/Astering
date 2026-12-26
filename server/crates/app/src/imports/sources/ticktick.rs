@@ -84,6 +84,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Vec<Project>> {
         ..Project::default()
     }];
     let mut ids = HashMap::new();
+    let mut tag_count = 0;
     for (i, row) in reader.records().enumerate() {
         if i >= ITEMS {
             return Err(Problem::Request(
@@ -136,15 +137,21 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Vec<Project>> {
             .trim_start_matches(['p', 'P'])
             .parse::<i64>()
             .unwrap_or_default();
-        let labels = get("Tags")
+        let mut labels = Vec::new();
+        for tag in get("Tags")
             .split(", ")
             .map(str::trim)
             .filter(|v| !v.is_empty())
-            .map(|s| Label {
-                title: s.into(),
-                ..Label::default()
-            })
-            .collect();
+        {
+            tag_count += 1;
+            if tag_count > ITEMS {
+                return Err(limit());
+            }
+            labels.push(Label {
+                title: tag.into(),
+                ..Default::default()
+            });
+        }
         project.tasks.push(Task {
             id,
             parent,
