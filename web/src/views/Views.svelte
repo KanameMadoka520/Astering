@@ -116,6 +116,7 @@
 		selection: inspect.isError ? null : nav.current.task,
 		detail: inspect.data,
 		onselect: nav.select,
+		guard: nav.guard,
 		onlinked: (id: number) => nav.go('/tasks/' + id),
 		privateMode: masked,
 		onprivacy: (value) => (masked = value),

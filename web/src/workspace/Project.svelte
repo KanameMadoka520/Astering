@@ -51,6 +51,7 @@
 		selection={detail.isError ? null : nav.current.task}
 		detail={detail.data}
 		onselect={nav.select}
+		guard={nav.guard}
 		onlinked={(id: number) => nav.go('/tasks/' + id)}
 		onview={(v) => nav.go(lastView(session, project.id!, v.id!))}
 		privateMode={masked}

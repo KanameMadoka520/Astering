@@ -25,6 +25,7 @@
 		detail: task,
 		buckets: [],
 		onselect: nav.select,
+		guard: nav.guard,
 		onlinked: (id: number) => nav.select(id, true),
 		...source.actions,
 	}))
