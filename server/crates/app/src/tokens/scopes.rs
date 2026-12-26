@@ -15,6 +15,24 @@ fn all() -> impl Iterator<Item = &'static Scope> {
         .chain(super::personal_scopes::ROUTES)
 }
 const ROUTES: &[Scope] = &[
+    ("time_entries", "read_all", "GET", "/time-entries"),
+    ("time_entries", "create", "POST", "/time-entries"),
+    ("time_entries", "read_one", "GET", "/time-entries/{id}"),
+    ("time_entries", "update", "PUT", "/time-entries/{id}"),
+    ("time_entries", "delete", "DELETE", "/time-entries/{id}"),
+    (
+        "time_entries",
+        "timer_stop",
+        "POST",
+        "/time-entries/timer/stop",
+    ),
+    ("tasks", "time_entries", "GET", "/tasks/{task}/time-entries"),
+    (
+        "projects",
+        "time_entries",
+        "GET",
+        "/projects/{project}/time-entries",
+    ),
     ("projects", "create", "POST", "/projects"),
     ("projects", "update", "PUT", "/projects/{project}"),
     (
@@ -327,9 +345,20 @@ fn enabled(app: &Application, scope: &Scope) -> bool {
     }
 }
 
+// Preserve .81 dormant permission strings across renewals. A valid grant
+// still has to pass Tracking on the actual endpoint. Never advertise dormant
+// scopes to /routes or MCP.
+fn visible(app: &Application, scope: &Scope) -> bool {
+    enabled(app, scope)
+        && (!matches!(
+            (scope.0, scope.1),
+            ("time_entries", _) | ("tasks" | "projects", "time_entries")
+        ) || app.0.auth.time_tracking_enabled())
+}
+
 pub(super) fn catalog(app: &Application) -> Value {
     let mut out = json!({});
-    for (group, action, method, pattern) in all().filter(|s| enabled(app, s)) {
+    for (group, action, method, pattern) in all().filter(|s| visible(app, s)) {
         if out[group][action].is_null() {
             let path = format!("/api/v2{}", pattern.replace('{', ":").replace('}', ""));
             out[group][action] = json!({"method":method,"path":path});
@@ -369,7 +398,7 @@ pub(crate) fn registered(
     all().any(|scope| {
         scope.0 == group
             && scope.1 == grant
-            && enabled(app, scope)
+            && visible(app, scope)
             && (scope.2 == method || (method == "PATCH" && scope.2 == "PUT"))
             && scope.3.split('/').count() == pattern.split('/').count()
             && scope.3.split('/').zip(pattern.split('/')).all(|(a, b)| {

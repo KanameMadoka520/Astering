@@ -5,6 +5,7 @@ use chrono::{DateTime, NaiveDate, NaiveDateTime};
 use sqlx::{Postgres, QueryBuilder};
 
 mod relative;
+mod time;
 
 type Sql = QueryBuilder<'static, Postgres>;
 
@@ -95,6 +96,7 @@ struct Parser<'a> {
     zone: &'a str,
     count: usize,
     references: Option<Vec<ImportedId>>,
+    time_entries: bool,
 }
 impl Parser<'_> {
     fn take(&mut self, token: &str) -> bool {
@@ -179,6 +181,9 @@ impl Parser<'_> {
         self.text = self.text.trim_start();
         let start = self.text.len();
         let value = self.value()?;
+        if self.time_entries {
+            return self.time_condition(name, op, &value);
+        }
         if let Some(keys) = self.references.as_mut()
             && matches!(name, "id" | "project" | "project_id" | "labels")
             && matches!(op, "=" | "!=" | "in " | "not in ")
@@ -372,6 +377,19 @@ pub(crate) fn add(
     view: Option<i64>,
     zone: &str,
 ) -> Result<()> {
+    expression(q, text, nulls, view, zone, false)
+}
+pub(crate) fn add_time_entry(q: &mut Sql, text: &str, zone: &str) -> Result<()> {
+    expression(q, text, false, None, zone, true)
+}
+fn expression(
+    q: &mut Sql,
+    text: &str,
+    nulls: bool,
+    view: Option<i64>,
+    zone: &str,
+    time_entries: bool,
+) -> Result<()> {
     if text.trim().is_empty() {
         return Ok(());
     }
@@ -387,6 +405,7 @@ pub(crate) fn add(
         zone,
         count: 0,
         references: None,
+        time_entries,
     };
     parser.group(0)?;
     if !parser.text.trim().is_empty() {
@@ -413,6 +432,7 @@ pub(crate) fn import_ids(text: &str, resolve: impl Fn(&str, i64) -> i64) -> Resu
         zone: "UTC",
         count: 0,
         references: Some(Vec::new()),
+        time_entries: false,
     };
     parser.group(0)?;
     if !parser.text.trim().is_empty() {

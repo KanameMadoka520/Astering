@@ -358,10 +358,9 @@ async fn details(
     let p = project_id(tx, id).await?;
     let access = scope.permission(p)?;
     let page = Page::parse(q.as_deref(), app.0.page_max)?;
-    let mut item = hydrate(tx, scope, actor, &[id.0], None, &page)
-        .await?
-        .remove(&id.0)
-        .ok_or_else(Problem::no_task)?;
+    let mut values = hydrate(tx, scope, actor, &[id.0], None, &page).await?;
+    crate::time_entries::expand(app, tx, actor, &page, &mut values).await?;
+    let mut item = values.remove(&id.0).ok_or_else(Problem::no_task)?;
     item["max_permission"] = access.into();
     if let Some(sub) = crate::notifications::subscriptions::task(tx, actor.id(), p, id).await? {
         item["subscription"] = sub;
@@ -503,6 +502,7 @@ pub(crate) async fn listing(
         .fetch_all(&mut *tx)
         .await?;
     let mut items = hydrate(&mut tx, &scope, actor, &keys, v, &page).await?;
+    crate::time_entries::expand(app, &mut tx, actor, &page, &mut items).await?;
     tx.commit().await?;
     Ok(page.response(
         app,

@@ -27,6 +27,7 @@ mod shares;
 mod showcase;
 mod system;
 mod tasks;
+mod time_entries;
 mod tokens;
 mod versions;
 mod webhooks;
@@ -148,6 +149,7 @@ impl Application {
             .merge(shares::routes(&self.0.auth))
             .merge(client_notifications::routes())
             .merge(tokens::routes())
+            .merge(time_entries::routes())
             .merge(showcase::routes())
             .merge(compass::routes())
             .merge(self.0.drive.routes())

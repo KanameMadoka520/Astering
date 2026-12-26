@@ -222,6 +222,7 @@ async fn select(
         ids.dedup();
     }
     let mut items = tasks::hydrate(&mut tx, &scope, actor, &ids, Some(v), &page).await?;
+    crate::time_entries::expand(app, &mut tx, actor, &page, &mut items).await?;
     tx.commit().await?;
     for (index, lid, id) in keys {
         if let Some(mut item) = if mode == 2 {
