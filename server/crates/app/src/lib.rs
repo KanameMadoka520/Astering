@@ -12,6 +12,7 @@ mod dav;
 mod drive;
 mod error;
 mod filters;
+mod inbound;
 mod live;
 mod mutations;
 mod notes;
@@ -172,7 +173,7 @@ impl Application {
                 HeaderValue::from_static("private, no-store"),
             ));
         // Mount absolute API paths once. HTML fallback is confined to the separate UI router.
-        let mut root = api;
+        let mut root = api.clone().merge(inbound::routes(self.clone(), api));
         if self.0.auth.calendar_enabled() {
             root = root.merge(dav::routes().with_state(self.clone()));
         }
