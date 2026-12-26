@@ -22,8 +22,19 @@ pub(super) async fn download(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(NO_BACKGROUND)?;
+    let provider = app.0.drive.unsplash.as_ref();
+    let photo = if provider.is_some() {
+        sqlx::query_scalar::<_,String>("SELECT unsplash_id FROM unsplash_photos WHERE file_id=$1 AND unsplash_id IS NOT NULL ORDER BY id LIMIT 1")
+            .bind(item.id).fetch_optional(&mut *tx).await?
+    } else {
+        None
+    };
     tx.commit().await?;
-    blob::download(&app.0.drive, item, headers).await
+    let response = blob::download(&app.0.drive, item, headers).await?;
+    if let (Some(provider), Some(photo)) = (provider, photo) {
+        provider.viewed(&photo)
+    }
+    Ok(response)
 }
 
 pub(super) async fn upload(
@@ -43,10 +54,11 @@ pub(super) async fn upload(
     let mut tx = app.write(&actor, id).await?;
     app.0.drive.check_background(&mut tx, id, &headers).await?;
     stage.save(&mut tx, actor.id()).await?;
-    set(&mut tx, id, stage.file.id, &hash).await?;
+    let released = set(&mut tx, id, stage.file.id, &hash).await?;
     stage.pending.commit();
     tx.commit().await?;
-    crate::projects::project_response(&app, &actor, id).await
+    reap_attachments(&app, &released).await;
+    crate::projects::background_response(&app, &actor, id).await
 }
 
 pub(super) async fn remove(
@@ -57,9 +69,10 @@ pub(super) async fn remove(
 ) -> Result<Response> {
     let mut tx = app.write(&actor, id).await?;
     app.0.drive.check_background(&mut tx, id, &headers).await?;
-    set(&mut tx, id, 0, "").await?;
+    let released = set(&mut tx, id, 0, "").await?;
     tx.commit().await?;
-    crate::projects::project_response(&app, &actor, id).await
+    reap_attachments(&app, &released).await;
+    crate::projects::background_response(&app, &actor, id).await
 }
 
 pub(super) async fn set(
@@ -67,7 +80,18 @@ pub(super) async fn set(
     id: ProjectId,
     file_id: i64,
     hash: &str,
-) -> Result<()> {
+) -> Result<Vec<i64>> {
+    // An Unsplash image is a standalone original, not a Drive item.
+    // Release only proven previous provider files, and only after commit.
+    let released = sqlx::query_scalar(
+        "SELECT p.background_file_id FROM projects p WHERE p.id=$1
+        AND p.background_file_id>0 AND p.background_file_id<>$2
+        AND EXISTS(SELECT FROM unsplash_photos s WHERE s.file_id=p.background_file_id)",
+    )
+    .bind(id)
+    .bind(file_id)
+    .fetch_all(&mut *db)
+    .await?;
     sqlx::query(
         "UPDATE projects SET background_file_id=$2,background_blur_hash=$3,updated=$4 WHERE id=$1",
     )
@@ -77,5 +101,5 @@ pub(super) async fn set(
     .bind(Utc::now().naive_utc())
     .execute(db)
     .await?;
-    Ok(())
+    Ok(released)
 }

@@ -17,6 +17,7 @@ mod references;
 mod replica;
 mod richtext;
 pub(crate) use replica::Replicas;
+mod unsplash;
 mod upload;
 
 use crate::{
@@ -71,6 +72,7 @@ pub(crate) struct Store {
     backgrounds: bool,
     background_revision: background_revision::Revision,
     pub(crate) background_upload: bool,
+    unsplash: Option<unsplash::Provider>,
     avatar_size: u32,
     image_slots: Arc<Semaphore>,
     image_waiters: Semaphore,
@@ -142,6 +144,7 @@ impl Store {
             backgrounds,
             background_revision: background_revision::Revision::new(secret)?,
             background_upload,
+            unsplash: unsplash::Provider::configured(backgrounds)?,
             avatar_size,
             roots,
             storage: personal_storage::Storage::new(secret)?,
@@ -153,6 +156,16 @@ impl Store {
     }
     pub(crate) fn backgrounds_enabled(&self) -> bool {
         self.backgrounds
+    }
+    pub(crate) fn background_providers(&self) -> Vec<&'static str> {
+        let mut providers = Vec::new();
+        if self.background_upload {
+            providers.push("upload")
+        }
+        if self.unsplash.is_some() {
+            providers.push("unsplash")
+        }
+        providers
     }
     pub(crate) fn max_file_size(&self) -> String {
         format!("{}MB", self.limit / MIB)
@@ -188,6 +201,9 @@ impl Store {
                     "/projects/{project}/backgrounds/upload",
                     axum::routing::put(background::upload).layer(single),
                 );
+        }
+        if self.unsplash.is_some() {
+            routes = routes.merge(unsplash::routes());
         }
         if self.attachments {
             routes = routes
@@ -569,7 +585,8 @@ async fn cover(
     app.0.drive.check_background(&mut tx, p, &headers).await?;
     let item = bump(&mut tx, actor.id(), id, body.revision).await?;
     item.available()?;
-    background::set(&mut tx, p, id, "").await?;
+    let released = background::set(&mut tx, p, id, "").await?;
     tx.commit().await?;
-    crate::projects::project_response(&app, &actor, p).await
+    reap_attachments(&app, &released).await;
+    crate::projects::background_response(&app, &actor, p).await
 }

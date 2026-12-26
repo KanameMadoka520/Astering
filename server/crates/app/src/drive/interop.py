@@ -254,12 +254,14 @@ def presentation(go, base, root, accounts):
     header="X-Astering-Background-ETag"
     initial=owner(project)
     empty=initial.headers[header]
+    assert initial.json()["$schema"].endswith("/ProjectReadBody.json")
     assert len(empty)==66 and empty[0]==empty[-1]=='"' and int(empty[1:-1],16)>=0
     assert header.lower() in initial.headers["Access-Control-Expose-Headers"].lower()
     assert "background_revision" not in initial.json()
     assert reader(project).headers[header]==empty
     attached=owner(upload,method="PUT",files={part:("test.png",img)},**{"If-Match":empty})
     data=attached.json()
+    assert data["$schema"].endswith("/Project.json")
     changed=attached.headers[header]
     assert changed!=empty and changed==owner(project).headers[header]
     before=sql(f"SELECT count(*) FROM files WHERE created_by_id={uid}")
@@ -273,6 +275,7 @@ def presentation(go, base, root, accounts):
     jpg = assert_revalidate(reader, bg, "image/jpeg")
     reader(bg, method="DELETE", code=403)
     erased=owner(bg,method="DELETE",**{"If-Match":changed})
+    assert erased.json()["$schema"].endswith("/Project.json")
     assert erased.json()["background_information"] is None and erased.headers[header]==empty
     owner(bg, code=404, **jpg)
     owner(upload, method="PUT", files={part:("test.png", img)}, **{"X-Vikunja-Image-Mode":"original"})
@@ -290,6 +293,7 @@ def presentation(go, base, root, accounts):
     owner(project+"/users", body={"username": reader_login["username"], "permission": 1}, code=201)
     reader(path+"/cover",body=data,code=412,**{"If-Match":changed})
     applied=reader(path+"/cover",body=data,**{"If-Match":empty})
+    assert applied.json()["$schema"].endswith("/Project.json")
     assert applied.json()["background_information"]=={"Type":"upload"}
     assert applied.headers[header] not in (empty,changed)
     print("ok • private background revision protects PUT, DELETE and Drive cover writes and leaves .81 bodies unchanged")

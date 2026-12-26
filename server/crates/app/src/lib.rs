@@ -201,7 +201,7 @@ async fn info(State(app): State<Application>) -> Json<Value> {
         "public_teams_enabled":collaboration::public_teams(),
         "max_file_size":app.0.drive.max_file_size(),
         "task_attachments_enabled":app.0.drive.attachments,
-        "enabled_background_providers":if app.0.drive.background_upload{vec!["upload"]}else{vec![]},
+        "enabled_background_providers":app.0.drive.background_providers(),
         "auth":{"local":{"enabled":app.0.local_enabled,"registration_enabled":app.0.registration_enabled}},
         "concurrent_writes":true,"available_migrators":[],"enabled_pro_features":[],"motd":""
     }))

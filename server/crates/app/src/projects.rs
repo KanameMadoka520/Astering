@@ -110,15 +110,20 @@ async fn read(
     actor: SharedActor,
     Path(pid): Path<ProjectId>,
 ) -> Result<Response> {
-    project_response(&app, &actor, pid).await
+    let (body, tag) = projection(&app, &actor, Some(pid), Page::parse(None, 1)?).await?;
+    project_response(&app, body, tag)
 }
 
-pub(crate) async fn project_response(
+pub(crate) async fn background_response(
     app: &Application,
     actor: &dyn Subject,
     id: ProjectId,
 ) -> Result<Response> {
     let (body, tag) = projection(app, actor, Some(id), Page::parse(None, 1)?).await?;
+    project_response(app, app.envelope("Project", body.0), tag)
+}
+
+fn project_response(app: &Application, body: Json<Value>, tag: Option<String>) -> Result<Response> {
     let mut response = body.into_response();
     if let Some(tag) = tag {
         app.0

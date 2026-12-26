@@ -135,6 +135,12 @@ async fn collect(app: &Application, id: i64, owner: Option<i64>) -> Result<()> {
         .execute(&mut *tx)
         .await?
         .rows_affected();
+        if n == 1 {
+            sqlx::query("DELETE FROM unsplash_photos WHERE file_id=$1")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
         tx.commit().await?;
         if n == 1 {
             blob::purge(&app.0.drive, id).await?;

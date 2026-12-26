@@ -187,8 +187,9 @@ pub(super) async fn remove(db: &mut PgConnection, p: i64, v: i64) -> Result<Vec<
     // possibly stale numeric identifier in an imported manifest.
     let released = sqlx::query_scalar("WITH refs AS (
         DELETE FROM project_version_file_refs WHERE project_id=$1 AND version_id=$2 RETURNING file_id)
-        SELECT DISTINCT d.file_id FROM refs r JOIN drive_files d ON d.file_id=r.file_id
-        WHERE d.owner_id>0 AND NOT EXISTS(SELECT FROM users WHERE id=d.owner_id)")
+        SELECT DISTINCT r.file_id FROM refs r LEFT JOIN drive_files d ON d.file_id=r.file_id
+        WHERE (d.owner_id>0 AND NOT EXISTS(SELECT FROM users WHERE id=d.owner_id))
+           OR (d.file_id IS NULL AND EXISTS(SELECT FROM unsplash_photos WHERE file_id=r.file_id))")
         .bind(p).bind(v).fetch_all(&mut *db).await?;
     let ids: Vec<i64> = sqlx::query_scalar(
         "DELETE FROM project_version_entities WHERE version_id=$1 RETURNING object_id",
