@@ -90,7 +90,11 @@ def checks(go,base,accounts):
         ('unknown',-1,{other},'{{"hidden":"yes"}}',now()),
         ('other',0,{uid},'{{"other":true}}',now());""")
     mine=owner(inbox).json()["items"][0]["id"]
-    data=reader(inbox).json()
+    counter="X-Astering-Unread"
+    head=reader(inbox)
+    assert head.headers[counter]=="3" and counter.lower() in head.headers["Access-Control-Expose-Headers"].lower()
+    assert reader(inbox+"?page=2&per_page=2").headers[counter]=="3"
+    data=head.json()
     assert data["total"]==3 and data["$schema"].endswith("PaginatedDatabaseNotification.json")
     assert [n["name"] for n in data["items"]]==["account","api_token.expiring.week","task.created"]
     assert "secret" not in repr(data) and "hidden" not in repr(data)
@@ -101,6 +105,7 @@ def checks(go,base,accounts):
     reader(inbox+f"/{mine}",method="PUT",body={"read":True},code=403)
     marked=reader(inbox+f"/{nid}",method="PUT",body={"read":True,"id":mine}).json()
     assert marked["read"] and marked["id"]==nid
+    assert reader(inbox).headers[counter]=="2"
     assert not client(go,second)(inbox).json()["items"][-1]["read_at"].startswith("0001")
     reader(inbox+f"/{nid}",method="PUT",body={"read":False})
     assert client(go,second)(inbox).json()["items"][-1]["read_at"].startswith("0001")
@@ -134,9 +139,11 @@ def checks(go,base,accounts):
         FROM generate_series(1,52)""")
     limited=titles(anonymous,creds)
     assert len(limited)==50 and limited==titles(client(go,None),creds)
+    assert scoped(inbox+"?per_page=2").headers[counter]=="55"
     print("ok • 50-entry Atom contract, .81 stable IDs and XML titles, username-bound Basic, no implicit reads")
 
     owner(parent+"/users/"+second_login["username"],method="DELETE",code=204)
+    assert scoped(inbox).headers[counter]=="2"
     data=scoped(inbox).json()
     assert data["total"]==2 and all(r["id"]!=nid for r in data["items"])
     assert len(titles(anonymous,creds))==1
@@ -154,6 +161,7 @@ def checks(go,base,accounts):
     response=bulk(inbox,method="POST").json()
     assert response["message"]=="success" and response["$schema"].endswith("MarkAllReadBodyBody.json")
     assert all(not e["read_at"].startswith("0001") for e in reader(inbox).json()["items"])
+    assert reader(inbox).headers[counter]=="0"
     bulk(inbox,method="DELETE",code=204)
     assert reader(inbox).json()["total"]==0 and owner(inbox).json()["total"]==1
     assert sql(f"SELECT count(*) FROM notifications WHERE notifiable_id={other}")=="0"

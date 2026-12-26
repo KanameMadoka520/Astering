@@ -13,7 +13,8 @@ use crate::{
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, RawQuery, State},
-    http::StatusCode,
+    http::{HeaderValue, StatusCode, header::ACCESS_CONTROL_EXPOSE_HEADERS},
+    response::{IntoResponse, Response},
     routing::{get, put},
 };
 use chrono::{NaiveDateTime, Utc};
@@ -82,27 +83,40 @@ async fn list(
     State(app): State<Application>,
     actor: SharedActor,
     RawQuery(q): RawQuery,
-) -> Result<Json<Value>> {
+) -> Result<Response> {
     if actor.id() <= 0 {
         return Err(Problem::denied());
     }
     let page = Page::parse(q.as_deref(), app.0.page_max)?;
     let (mut tx, acl) = app.snapshot(&actor).await?;
     let ids = acl.ids();
-    let count = sqlx::query_scalar(&format!("SELECT count(*){VISIBLE}"))
-        .bind(actor.id())
-        .bind(&ids)
-        .fetch_one(&mut *tx)
-        .await?;
+    let (count, unread): (i64, i64) = sqlx::query_as(&format!(
+        "SELECT count(*),
+        count(*) FILTER(WHERE read_at IS NULL OR read_at=timestamp '0001-01-01'){VISIBLE}"
+    ))
+    .bind(actor.id())
+    .bind(&ids)
+    .fetch_one(&mut *tx)
+    .await?;
     let mut batch = events(&mut tx, actor.id(), &ids, page.size, page.offset).await?;
     refresh_users(&mut tx, &mut batch).await?;
     tx.commit().await?;
-    Ok(page.response(
-        &app,
-        "PaginatedDatabaseNotification",
-        batch.into_iter().map(Event::payload).collect(),
-        count,
-    ))
+    let mut response = page
+        .response(
+            &app,
+            "PaginatedDatabaseNotification",
+            batch.into_iter().map(Event::payload).collect(),
+            count,
+        )
+        .into_response();
+    response
+        .headers_mut()
+        .insert("x-astering-unread", HeaderValue::from(unread as u64));
+    response.headers_mut().append(
+        ACCESS_CONTROL_EXPOSE_HEADERS,
+        HeaderValue::from_static("x-astering-unread"),
+    );
+    Ok(response)
 }
 
 fn actors(name: &str) -> &'static [&'static str] {
