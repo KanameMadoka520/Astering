@@ -412,3 +412,4 @@ async fn compact_result(app: &Router, auth: &str, path: &str) -> Value {
     }
     panic!("compaction timed out")
 }
+mod sharing;

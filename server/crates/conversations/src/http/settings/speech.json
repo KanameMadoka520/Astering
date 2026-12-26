@@ -1,0 +1,260 @@
+[
+  {
+    "id": "aliyun",
+    "name": "Alibaba Cloud",
+    "docs_url": "https://help.aliyun.com/zh/model-studio/real-time-speech-recognition-user-guide",
+    "key_url": "https://bailian.console.aliyun.com/",
+    "local": false,
+    "models": [
+      {
+        "id": "qwen-audio-3.1-asr-flash-streaming",
+        "name": "qwen-audio-3.1-asr-flash-streaming",
+        "protocol": "dashscope-asr",
+        "base_url": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+        "recommended": true,
+        "sample_rate": 16000,
+        "language": true,
+        "prompt": true,
+        "hotwords": true,
+        "vocabulary": true,
+        "workspace": true,
+        "app_id": false,
+        "resource_id": false
+      },
+      {
+        "id": "fun-asr-realtime",
+        "name": "fun-asr-realtime",
+        "protocol": "dashscope-asr",
+        "base_url": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+        "recommended": false,
+        "sample_rate": 16000,
+        "language": true,
+        "prompt": true,
+        "hotwords": false,
+        "vocabulary": true,
+        "workspace": true,
+        "app_id": false,
+        "resource_id": false
+      },
+      {
+        "id": "qwen3-asr-flash-realtime",
+        "name": "qwen3-asr-flash-realtime",
+        "protocol": "qwen-asr-realtime",
+        "base_url": "wss://dashscope.aliyuncs.com/api-ws/v1/realtime",
+        "recommended": false,
+        "sample_rate": 16000,
+        "language": true,
+        "prompt": false,
+        "hotwords": false,
+        "vocabulary": false,
+        "workspace": true,
+        "app_id": false,
+        "resource_id": false
+      },
+      {
+        "id": "fun-asr-flash-2026-06-15",
+        "name": "fun-asr-flash-2026-06-15",
+        "protocol": "dashscope-file-asr",
+        "base_url": "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation",
+        "recommended": false,
+        "sample_rate": 0,
+        "language": true,
+        "prompt": true,
+        "hotwords": true,
+        "vocabulary": true,
+        "workspace": true,
+        "app_id": false,
+        "resource_id": false
+      }
+    ]
+  },
+  {
+    "id": "sensevoice",
+    "name": "SenseVoice Small",
+    "docs_url": "https://github.com/FunAudioLLM/SenseVoice/blob/main/api.py",
+    "key_url": "",
+    "local": true,
+    "models": [
+      {
+        "id": "iic/SenseVoiceSmall",
+        "name": "SenseVoice Small",
+        "protocol": "sensevoice",
+        "base_url": "https://your-sensevoice.example",
+        "recommended": true,
+        "sample_rate": 0,
+        "language": true,
+        "prompt": false,
+        "hotwords": false,
+        "vocabulary": false,
+        "workspace": false,
+        "app_id": false,
+        "resource_id": false
+      }
+    ]
+  },
+  {
+    "id": "volcengine",
+    "name": "Volcengine",
+    "docs_url": "https://www.volcengine.com/docs/6561/1354869",
+    "key_url": "https://console.volcengine.com/speech/",
+    "local": false,
+    "models": [
+      {
+        "id": "bigmodel",
+        "name": "Doubao Streaming ASR",
+        "protocol": "volcengine-asr",
+        "base_url": "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel",
+        "recommended": true,
+        "sample_rate": 16000,
+        "language": false,
+        "prompt": false,
+        "hotwords": false,
+        "vocabulary": false,
+        "workspace": false,
+        "app_id": true,
+        "resource_id": true
+      }
+    ]
+  },
+  {
+    "id": "mimo",
+    "name": "Xiaomi MiMo",
+    "docs_url": "https://mimo.mi.com/docs/zh-CN/api/audio/Speech-Recognition",
+    "key_url": "https://platform.xiaomimimo.com/",
+    "local": false,
+    "models": [
+      {
+        "id": "mimo-v2.5-asr",
+        "name": "MiMo-V2.5-ASR",
+        "protocol": "mimo-asr",
+        "base_url": "https://api.xiaomimimo.com/v1",
+        "recommended": true,
+        "sample_rate": 0,
+        "language": true,
+        "prompt": false,
+        "hotwords": false,
+        "vocabulary": false,
+        "workspace": false,
+        "app_id": false,
+        "resource_id": false
+      }
+    ]
+  },
+  {
+    "id": "openai",
+    "name": "OpenAI",
+    "docs_url": "https://developers.openai.com/api/docs/guides/transcription",
+    "key_url": "https://platform.openai.com/api-keys",
+    "local": false,
+    "models": [
+      {
+        "id": "gpt-live-transcribe",
+        "name": "GPT-Live-Transcribe",
+        "protocol": "openai-realtime",
+        "base_url": "wss://api.openai.com/v1",
+        "recommended": true,
+        "sample_rate": 24000,
+        "language": true,
+        "prompt": true,
+        "hotwords": true,
+        "vocabulary": false,
+        "workspace": false,
+        "app_id": false,
+        "resource_id": false
+      },
+      {
+        "id": "gpt-realtime-whisper",
+        "name": "GPT-Realtime-Whisper",
+        "protocol": "openai-realtime",
+        "base_url": "wss://api.openai.com/v1",
+        "recommended": false,
+        "sample_rate": 24000,
+        "language": true,
+        "prompt": false,
+        "hotwords": false,
+        "vocabulary": false,
+        "workspace": false,
+        "app_id": false,
+        "resource_id": false
+      },
+      {
+        "id": "gpt-transcribe",
+        "name": "GPT-Transcribe (file)",
+        "protocol": "openai-transcription",
+        "base_url": "https://api.openai.com/v1",
+        "recommended": false,
+        "sample_rate": 0,
+        "language": true,
+        "prompt": true,
+        "hotwords": false,
+        "vocabulary": false,
+        "workspace": false,
+        "app_id": false,
+        "resource_id": false
+      }
+    ]
+  },
+  {
+    "id": "elevenlabs",
+    "name": "ElevenLabs",
+    "docs_url": "https://elevenlabs.io/docs/api-reference/speech-to-text/v-1-speech-to-text-realtime",
+    "key_url": "https://elevenlabs.io/app/settings/api-keys",
+    "local": false,
+    "models": [
+      {
+        "id": "scribe_v2_realtime",
+        "name": "Scribe v2 Realtime",
+        "protocol": "elevenlabs-realtime",
+        "base_url": "wss://api.elevenlabs.io/v1",
+        "recommended": true,
+        "sample_rate": 16000,
+        "language": true,
+        "prompt": false,
+        "hotwords": false,
+        "vocabulary": false,
+        "workspace": false,
+        "app_id": false,
+        "resource_id": false
+      },
+      {
+        "id": "scribe_v2",
+        "name": "Scribe v2",
+        "protocol": "elevenlabs-transcription",
+        "base_url": "https://api.elevenlabs.io/v1",
+        "recommended": false,
+        "sample_rate": 0,
+        "language": true,
+        "prompt": false,
+        "hotwords": false,
+        "vocabulary": false,
+        "workspace": false,
+        "app_id": false,
+        "resource_id": false
+      }
+    ]
+  },
+  {
+    "id": "soniox",
+    "name": "Soniox",
+    "docs_url": "https://docs.soniox.com/api-reference/stt/websocket-api",
+    "key_url": "https://console.soniox.com/",
+    "local": false,
+    "models": [
+      {
+        "id": "stt-rt-v5",
+        "name": "Soniox Real-time",
+        "protocol": "soniox-realtime",
+        "base_url": "wss://stt-rt.soniox.com/transcribe-websocket",
+        "recommended": true,
+        "sample_rate": 16000,
+        "language": true,
+        "prompt": true,
+        "hotwords": true,
+        "vocabulary": false,
+        "workspace": false,
+        "app_id": false,
+        "resource_id": false
+      }
+    ]
+  }
+]

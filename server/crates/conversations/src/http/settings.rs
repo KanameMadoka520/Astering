@@ -1,3 +1,5 @@
+mod share;
+mod writer;
 use super::{Api, resources::Access};
 use crate::{Error, Files, Inner, Owner, Result, Uuid};
 use astering_agent_runtime::{Options, Provider, list};
@@ -12,14 +14,35 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+const RECIPIENT_GRANTS: &str = "SELECT g.id,g.owner_id,o.username,g.source_id,to_char(g.expires_at,'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),g.allow_automations
+            FROM ai_connection_shares g JOIN users o ON o.id=g.owner_id JOIN users u ON u.id=g.recipient_id
+            WHERE g.recipient_id=$1 AND g.owner_id=ANY($2) AND g.owner_id<>g.recipient_id AND ($3='' OR g.id=$3)
+            AND o.status=0 AND u.status=0 AND COALESCE(o.bot_owner_id,0)=0 AND COALESCE(u.bot_owner_id,0)=0
+            AND COALESCE(o.deletion_scheduled_at,TIMESTAMP '0001-01-01')=TIMESTAMP '0001-01-01'
+            AND COALESCE(u.deletion_scheduled_at,TIMESTAMP '0001-01-01')=TIMESTAMP '0001-01-01'
+            AND (g.expires_at IS NULL OR g.expires_at>now() AT TIME ZONE 'UTC') ORDER BY g.created,g.id";
+const DETACH: &str = "DELETE FROM ai_connection_shares WHERE owner_id=$1 AND source_id=ANY($2)";
+
 type Actor = Extension<(Owner, Principal)>;
 type Body<T> = std::result::Result<Json<T>, JsonRejection>;
 pub(super) fn routes() -> Router<Api> {
     Router::new()
         .route("/ai/preferences", get(preferences).post(save_preferences))
-        .route("/ai/settings", get(settings))
+        .route("/ai/speech/providers", get(speech_presets))
+        .route("/ai/settings", get(settings).post(writer::save))
+        .merge(share::routes())
         .route("/ai/settings/shared-choice", post(choose))
         .layer(DefaultBodyLimit::max(512 * 1024))
+}
+
+// Exact, key-free snapshot of .81 SpeechProviders() in
+// pkg/modules/tcyai/speech_providers.go. Availability of live streaming is
+// separately checked against installed adapters for each connection.
+async fn speech_presets() -> impl axum::response::IntoResponse {
+    (
+        [("content-type", "application/json")],
+        include_str!("settings/speech.json"),
+    )
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -304,16 +327,17 @@ fn grants(access: &Access, trusted: &[i64], id: &str) -> Result<Vec<Grant>> {
         return Ok(vec![]);
     }
     let mut tx = access.guard()?;
-    let rows=tokio::runtime::Handle::current().block_on(
-        sqlx::query_as::<_,(String,i64,String,String,Option<String>,bool)>(
-            "SELECT g.id,g.owner_id,o.username,g.source_id,to_char(g.expires_at,'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),g.allow_automations
-            FROM ai_connection_shares g JOIN users o ON o.id=g.owner_id JOIN users u ON u.id=g.recipient_id
-            WHERE g.recipient_id=$1 AND g.owner_id=ANY($2) AND g.owner_id<>g.recipient_id AND ($3='' OR g.id=$3)
-            AND o.status=0 AND u.status=0 AND COALESCE(o.bot_owner_id,0)=0 AND COALESCE(u.bot_owner_id,0)=0
-            AND COALESCE(o.deletion_scheduled_at,TIMESTAMP '0001-01-01')=TIMESTAMP '0001-01-01'
-            AND COALESCE(u.deletion_scheduled_at,TIMESTAMP '0001-01-01')=TIMESTAMP '0001-01-01'
-            AND (g.expires_at IS NULL OR g.expires_at>now() AT TIME ZONE 'UTC') ORDER BY g.created,g.id")
-        .bind(access.principal.user_id.get()).bind(trusted).bind(id).fetch_all(&mut *tx)).map_err(|_|Error::Storage)?;
+    let rows = tokio::runtime::Handle::current()
+        .block_on(
+            sqlx::query_as::<_, (String, i64, String, String, Option<String>, bool)>(
+                RECIPIENT_GRANTS,
+            )
+            .bind(access.principal.user_id.get())
+            .bind(trusted)
+            .bind(id)
+            .fetch_all(&mut *tx),
+        )
+        .map_err(|_| Error::Storage)?;
     Ok(rows
         .into_iter()
         .filter_map(|(id, uid, name, binding, expiry, automation)| {
@@ -400,23 +424,25 @@ impl Api {
             .await
     }
 }
+enum Edit {
+    Read,
+    Choose(Choice),
+    Save(writer::Settings, Option<String>),
+}
 async fn settings(State(api): State<Api>, actor: Actor) -> Response {
-    catalog(api, actor, None).await
+    catalog(api, actor, Edit::Read).await
 }
 async fn choose(State(api): State<Api>, actor: Actor, input: Body<Choice>) -> Response {
     let Ok(Json(body)) = input else {
         return api.invalid();
     };
-    catalog(api, actor, Some(body)).await
+    catalog(api, actor, Edit::Choose(body)).await
 }
-async fn catalog(
-    api: Api,
-    Extension((owner, principal)): Actor,
-    input: Option<Choice>,
-) -> Response {
+async fn catalog(api: Api, Extension((owner, principal)): Actor, input: Edit) -> Response {
     let trusted = api.operators.clone();
     let access = api.access(principal);
-    let lane = if input.is_some() {
+    let save = !matches!(input, Edit::Read);
+    let lane = if save {
         &api.directory.0.writers
     } else {
         &api.directory.0.readers
@@ -425,41 +451,77 @@ async fn catalog(
         .directory
         .job(lane, move |inner, cancel| {
             let account = inner.account(owner);
-            let _lock = input.is_some().then(|| account.settings.lock());
+            let _lock = account.settings.lock();
+            cancel.check()?;
             let mut catalog = load(inner, owner, &access, &trusted, None)?;
-            if let Some(choice) = input {
-                let kind = match choice.role.as_str() {
-                    "assistant" | "cleanup" => "chat",
-                    "transcription" => "transcription",
-                    _ => return Err(Error::InvalidPage),
-                };
-                let old = text(&catalog.private, &choice.role);
-                if choice.expected_id != old
-                    || (choice.connection_id.is_empty() && !old.starts_with("shared-"))
-                {
-                    return Err(Error::Changed);
+            let mut detached = vec![];
+            match input {
+                Edit::Read => {}
+                Edit::Save(body, expected) => {
+                    if let Some(expected) = expected
+                        && writer::revision(&catalog.private)? != expected
+                    {
+                        return Err(Error::Changed);
+                    }
+                    (catalog.private, detached) = body.apply(&catalog)?;
                 }
-                if !choice.connection_id.is_empty()
-                    && !catalog.grants.iter().any(|(g, c)| {
-                        format!("shared-{}", g.id) == choice.connection_id && c["kind"] == kind
-                    })
-                {
-                    return Err(Error::Forbidden);
+                Edit::Choose(choice) => {
+                    let kind = match choice.role.as_str() {
+                        "assistant" | "cleanup" => "chat",
+                        "transcription" => "transcription",
+                        _ => return Err(Error::InvalidPage),
+                    };
+                    let old = text(&catalog.private, &choice.role);
+                    if choice.expected_id != old
+                        || (choice.connection_id.is_empty() && !old.starts_with("shared-"))
+                    {
+                        return Err(Error::Changed);
+                    }
+                    if !choice.connection_id.is_empty()
+                        && !catalog.grants.iter().any(|(g, c)| {
+                            format!("shared-{}", g.id) == choice.connection_id && c["kind"] == kind
+                        })
+                    {
+                        return Err(Error::Forbidden);
+                    }
+                    catalog.private[&choice.role] = choice.connection_id.into();
+                    catalog.private["settings_revision"] = Uuid::new_v4().to_string().into();
                 }
-                catalog.private[&choice.role] = choice.connection_id.into();
-                let files = Files::settings(&inner.base, &inner.key, owner, true)?;
-                files.save_settings(serde_json::to_vec(&catalog.private)?, || {
-                    cancel.check()?;
-                    access.guard()
-                })?;
             }
-            catalog.public()
+            let mut out = catalog.public()?;
+            let revision = writer::revision(&catalog.private)?;
+            let mut admin = share::settings_tx(&access, &trusted)?;
+            if let Some(tx) = &mut admin {
+                share::controls(owner, &catalog.private, tx, &mut out)?;
+            }
+            if save {
+                let mut tx = match admin {
+                    Some(tx) => tx,
+                    None => access.guard()?,
+                };
+                if !detached.is_empty() {
+                    // A detached source is already unusable after atomic rename.
+                    // DB cleanup is scoped to this owner. An interrupted commit
+                    // leaves only stale, unresolvable rows, never live access.
+                    tokio::runtime::Handle::current()
+                        .block_on(
+                            sqlx::query(DETACH)
+                                .bind(owner.0)
+                                .bind(&detached)
+                                .execute(&mut *tx),
+                        )
+                        .map_err(|_| Error::Storage)?;
+                }
+                let files = Files::settings(&inner.base, &inner.key, owner, true)?;
+                files.save_settings(serde_json::to_vec(&catalog.private)?, || cancel.check())?;
+                tokio::runtime::Handle::current()
+                    .block_on(tx.commit())
+                    .map_err(|_| Error::Unknown)?;
+            }
+            Ok((out, revision))
         })
         .await;
-    match result {
-        Ok(data) => api.success("Settings", data),
-        Err(e) => api.error(e),
-    }
+    writer::present(&api, result)
 }
 async fn preferences(State(api): State<Api>, Extension((owner, _)): Actor) -> Response {
     match api
