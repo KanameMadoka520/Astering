@@ -1,0 +1,567 @@
+<script lang="ts">
+	import { onMount, tick } from 'svelte'
+	import {
+		ArrowDown,
+		ArrowUp,
+		ChevronsDown,
+		ChevronsUp,
+		ChevronRight,
+		ChevronDown,
+		GitBranch,
+		GripVertical,
+		MessageSquare,
+		CalendarDays,
+		Paperclip,
+		UserRound,
+		Flag,
+	} from '@lucide/svelte'
+	import { projectViewTasksList, tasksPositionUpdate } from '@sdk/sdk.gen'
+	import { groupRows, plainRow, hasId, trail, type Card } from '../board/hierarchy'
+	import { dueTime, completed, safeColor } from '../board/cards'
+	import type { BoardModel } from '../board/model.svelte'
+	import type { Session } from '../core/session'
+	import { taskParams, type Params } from './filters'
+	import { between } from './order'
+	import Drawer from '../board/Drawer.svelte'
+	import State from './State.svelte'
+	import TitleEdit from '../board/TitleEdit.svelte'
+	let {
+		board,
+		tasks,
+		params,
+		session,
+		grouped,
+		pages,
+	}: { board: BoardModel; tasks: Card[]; params: Params; session: Session; grouped: boolean; pages: number } =
+		$props()
+	let t = $derived(board.t)
+	let zh = $derived(board.props.lang === 'zh-CN')
+	let pid = $derived(board.props.project.id!)
+	let vid = $derived(board.props.view.id!)
+	let folded = $state.raw(new Set<string>())
+	let rows = $derived(
+		grouped ? groupRows(tasks, board.index, board.index.display, folded, vid).rows : tasks.map(plainRow),
+	)
+	let scroll = $state<HTMLElement>()
+	let moving = $state<Card>()
+	let editing = $state<number>()
+	let orderable = $derived(board.write && !grouped && !params.q && params.field === 'position')
+	let busy = $derived(board.pending.has('position'))
+	let error = $derived(board.errors.get('position'))
+	let grip = $state<{ index: number; target: number; top: number; left: number; width: number; y: number }>()
+	let start:
+		| { button: HTMLButtonElement; index: number; pointer: number; y: number; x: number; items: Card[] }
+		| undefined
+	let mouseY = 0
+	let animation = 0
+	let suppress = false
+	let suppressTimer: ReturnType<typeof setTimeout>
+
+	function toggle(id: number) {
+		const key = vid + ':' + id
+		const next = new Set(folded)
+		if (next.has(key)) next.delete(key)
+		else next.add(key)
+		folded = next
+	}
+	async function move(task: Card, to: number) {
+		const index = tasks.findIndex((t) => t.id === task.id)
+		if (
+			!orderable ||
+			!board.editable(task) ||
+			busy ||
+			to === index ||
+			index < 0 ||
+			to < 0 ||
+			to >= tasks.length
+		)
+			return
+		const path = { project: pid, view: vid }
+		const query = taskParams('list', params, board.props.timezone || 'GMT')
+		const original = tasks
+		const page = async (p: number) => {
+			const { data } = await projectViewTasksList({
+				client: session.client,
+				path,
+				signal: session.signal,
+				query: { ...query, page: p },
+			})
+			return (data.items ?? []).filter(hasId)
+		}
+		const saved = await board.run(
+			'position',
+			async () => {
+				const before = to === 0 && params.page > 1 ? (await page(params.page - 1)).at(-1) : undefined
+				const after =
+					to === original.length - 1 && params.page < pages ? (await page(params.page + 1))[0] : undefined
+				const position = between(task, original, to, before, after)
+				if (
+					tasks !== original ||
+					!position ||
+					board.closed ||
+					!orderable ||
+					(to === 0 && params.page > 1 && !before) ||
+					(to === original.length - 1 && params.page < pages && !after)
+				)
+					throw { status: 409 }
+				await tasksPositionUpdate({
+					client: session.client,
+					path: { task: task.id },
+					body: { project_view_id: vid, position },
+				})
+				session.check()
+				await session.cache.invalidateQueries({ queryKey: ['views', pid, vid] })
+				if (!board.closed && tasks[to]?.id !== task.id) throw { status: 409 }
+			},
+			'moved',
+		)
+		if (saved) {
+			moving = undefined
+			await tick()
+			scroll?.querySelector<HTMLButtonElement>('[data-open="' + task.id + '"]')?.focus()
+		}
+	}
+	function begin(e: PointerEvent, index: number) {
+		if (e.button !== 0 || !e.isPrimary || busy || !orderable || start) return
+		const button = e.currentTarget as HTMLButtonElement
+		button.setPointerCapture(e.pointerId)
+		start = { button, index, pointer: e.pointerId, x: e.clientX, y: e.clientY, items: tasks }
+		suppress = false
+		clearTimeout(suppressTimer)
+	}
+	function frame() {
+		animation = 0
+		if (!start || !scroll || start.items !== tasks || !orderable) {
+			cancel()
+			return
+		}
+		const viewport = scroll.getBoundingClientRect()
+		const speed = Math.min(
+			20,
+			Math.max(
+				-20,
+				mouseY < viewport.top + 42
+					? (mouseY - viewport.top - 42) / 2
+					: mouseY > viewport.bottom - 42
+						? (mouseY - viewport.bottom + 42) / 2
+						: 0,
+			),
+		)
+		const previous = scroll.scrollTop
+		if (speed) scroll.scrollTop += speed
+		const cards = [...scroll.querySelectorAll<HTMLElement>('[data-row]')]
+		let offset = 0
+		for (const card of cards) {
+			const b = card.getBoundingClientRect()
+			if (mouseY < b.top + b.height / 2) break
+			offset++
+		}
+		const target = offset > start.index ? offset - 1 : offset
+		const b = cards[Math.min(offset, cards.length - 1)]?.getBoundingClientRect()
+		if (!b) {
+			cancel()
+			return
+		}
+		grip = {
+			index: start.index,
+			target,
+			top: offset === cards.length ? b.bottom : b.top,
+			left: b.left,
+			width: b.width,
+			y: mouseY,
+		}
+		if (speed && scroll.scrollTop !== previous) animation = requestAnimationFrame(frame)
+	}
+	function drag(e: PointerEvent) {
+		if (!start || start.pointer !== e.pointerId) return
+		if (!grip && Math.hypot(e.clientX - start.x, e.clientY - start.y) < 5) return
+		mouseY = e.clientY
+		if (!animation) animation = requestAnimationFrame(frame)
+	}
+	function cancel() {
+		if (animation) cancelAnimationFrame(animation)
+		animation = 0
+		const old = start
+		start = undefined
+		if (old?.button.hasPointerCapture(old.pointer)) old.button.releasePointerCapture(old.pointer)
+		if (grip) {
+			suppress = true
+			suppressTimer = setTimeout(() => (suppress = false), 300)
+		}
+		grip = undefined
+	}
+	function finish(e: PointerEvent) {
+		if (!start || start.pointer !== e.pointerId) return
+		if (animation) {
+			cancelAnimationFrame(animation)
+			mouseY = e.clientY
+			frame()
+		}
+		const last = grip
+		const row = last && start && start.items === tasks ? tasks[last.index] : undefined
+		const box = scroll?.getBoundingClientRect()
+		cancel()
+		if (
+			row &&
+			box &&
+			last &&
+			e.clientX >= box.left &&
+			e.clientX <= box.right &&
+			e.clientY >= box.top &&
+			e.clientY <= box.bottom
+		)
+			move(row, last.target)
+	}
+	function keys(e: KeyboardEvent) {
+		if (e.key === 'Escape' && start) {
+			e.preventDefault()
+			cancel()
+			return
+		}
+		if (
+			board.mask ||
+			e.defaultPrevented ||
+			e.metaKey ||
+			e.ctrlKey ||
+			e.altKey ||
+			e.isComposing ||
+			document.querySelector('dialog[open]')
+		)
+			return
+		if ((e.target as HTMLElement)?.closest('select,input,textarea,[contenteditable]') || !scroll) return
+		if (e.code !== 'KeyJ' && e.code !== 'KeyK') return
+		const all = [...scroll.querySelectorAll<HTMLButtonElement>('[data-open]')]
+		const i = all.findIndex((el) => el === document.activeElement)
+		e.preventDefault()
+		all[
+			Math.max(0, Math.min(all.length - 1, e.code === 'KeyJ' ? i + 1 : i === -1 ? all.length - 1 : i - 1))
+		]?.focus()
+	}
+	$effect(() => {
+		params.page
+		if (scroll) scroll.scrollTop = 0
+	})
+	onMount(() => {
+		window.addEventListener('keydown', keys)
+		window.addEventListener('blur', cancel)
+		return () => {
+			window.removeEventListener('keydown', keys)
+			window.removeEventListener('blur', cancel)
+			cancel()
+			clearTimeout(suppressTimer)
+		}
+	})
+</script>
+
+{#if error && !moving && !board.mask}<div class="ba-issue" role="alert">{t(error)}</div>{/if}
+<div class="list" bind:this={scroll}>
+	<ol>
+		{#each rows as row, i (row.key)}
+			{const task = $derived(row.task)}
+			{const due = $derived(dueTime(task))}
+			{const key = $derived('task:' + task.id)}
+			{const progress = $derived(board.index.progress.get(task.id))}
+			{const path = $derived(trail(board.index, task.id))}
+			{const locked = $derived(board.mask || row.context || !board.editable(task))}
+			<li
+				class={{ done: completed(task), context: row.context, lifted: grip?.index === i }}
+				data-row={task.id}
+				style:--depth={Math.min(row.depth, 4)}
+				style:--mark={safeColor(task.hex_color)}
+			>
+				{#if !row.context && !board.mask}<State {board} {task} />{:else}<span class="space"></span>{/if}
+				<div class="entry">
+					{#if board.mask}<span>{t('task')} · {i + 1}</span>
+					{:else}
+						<div class="top">
+							<span class="id">{task.identifier || '#' + task.index}</span>
+							{#if row.context}<small>{t('context')}</small>{/if}
+							{#if path && (!grouped || !row.depth)}<small><GitBranch size={13} /> {path}</small>{/if}
+							{#if task.is_unread}<i title={zh ? '未读' : 'Unread'}></i>{/if}
+						</div>
+						{#if !locked && (editing === task.id || board.drafts.has(task.id))}
+							<TitleEdit {board} {task} onfinish={() => (editing = undefined)} />
+						{:else}
+							<div class="subject">
+								{#if row.local}
+									{const closed = $derived(folded.has(vid + ':' + task.id))}
+									<button
+										class="ba-control ba-icon"
+										onclick={() => toggle(task.id)}
+										aria-expanded={!closed}
+										aria-label={t(closed ? 'expand' : 'collapse')}
+									>
+										{#if closed}<ChevronRight size={16} />{:else}<ChevronDown size={16} />{/if}
+									</button>
+								{/if}
+								{#if row.context}<span>{task.title}</span>
+								{:else}
+									<button
+										class="name"
+										data-open={task.id}
+										onclick={() => board.open(board.lanes[0], task)}
+										onkeydown={(e) => {
+											if (!locked && e.key === 'F2') {
+												e.preventDefault()
+												editing = task.id
+											}
+										}}
+									>
+										{task.title}
+									</button>
+								{/if}
+							</div>
+						{/if}
+						{#if !row.context}
+							<div class="meta">
+								{#if task.priority}<span><Flag size={14} /> {t('priority')} {task.priority}</span>{/if}
+								{#if progress}<span><GitBranch size={13} /> {progress.done} / {progress.total}</span>{/if}
+								{#if task.percent_done}<span>
+										<progress max="1" value={task.percent_done} aria-label={t('progress')}></progress>
+										{Math.round(task.percent_done * 100)}%
+									</span>{/if}
+								{#if task.comment_count}<span><MessageSquare size={13} /> {task.comment_count}</span>{/if}
+								{#if task.attachments?.length}<span>
+										<Paperclip size={13} />
+										{task.attachments.length}
+									</span>{/if}
+								{#if task.assignees?.length}<span>
+										<UserRound size={13} />
+										{task.assignees.map((u) => u.name || u.username).join(' · ')}
+									</span>{/if}
+								{#each task.labels ?? [] as tag}<span class="tag" style:--label={safeColor(tag.hex_color)}>
+										{tag.title}
+									</span>{/each}
+							</div>
+						{/if}
+						{#if board.errors.has(key)}<div class="ba-issue" role="alert">
+								{t(board.errors.get(key)!)}
+							</div>{/if}
+					{/if}
+				</div>
+				{#if Number.isFinite(due) && !board.mask && !row.context}
+					<time datetime={task.due_date} class={{ late: due < board.now && !completed(task) }}>
+						<CalendarDays size={14} />
+						{board.date.format(due)}
+					</time>
+				{/if}
+				{#if orderable && !locked}
+					<button
+						class="handle ba-control ba-icon"
+						aria-label={zh ? '调整顺序' : 'Reorder'}
+						title={zh ? '拖动或点击调整顺序' : 'Drag or select to reorder'}
+						disabled={busy}
+						onpointerdown={(e) => begin(e, i)}
+						onpointermove={drag}
+						onlostpointercapture={cancel}
+						onpointercancel={cancel}
+						onpointerup={finish}
+						onclick={(e) => {
+							if (!suppress || !e.detail) moving = task
+						}}
+					>
+						<GripVertical size={17} />
+					</button>
+				{/if}
+			</li>
+		{/each}
+	</ol>
+</div>
+{#if grip}
+	<div
+		class="marker"
+		style:top={grip.top + 'px'}
+		style:left={grip.left + 'px'}
+		style:width={grip.width + 'px'}
+	></div>
+{/if}
+{#if moving && orderable}
+	{const task = $derived(moving)}
+	{const index = $derived(tasks.findIndex((t) => t.id === task.id))}
+	<Drawer
+		title={zh ? '调整本页顺序' : 'Reorder this page'}
+		closeLabel={t('close')}
+		dismiss={() => (moving = undefined)}
+	>
+		<p>{task.title}</p>
+		<div class="ba-row">
+			<button class="ba-control" disabled={busy || index <= 0} onclick={() => move(task, 0)}>
+				<ChevronsUp size={16} />{t('top')}
+			</button>
+			<button class="ba-control" disabled={busy || index <= 0} onclick={() => move(task, index - 1)}>
+				<ArrowUp size={16} />{t('up')}
+			</button>
+			<button
+				class="ba-control"
+				disabled={busy || index < 0 || index >= tasks.length - 1}
+				onclick={() => move(task, index + 1)}
+			>
+				<ArrowDown size={16} />{t('down')}
+			</button>
+			<button
+				class="ba-control"
+				disabled={busy || index < 0 || index >= tasks.length - 1}
+				onclick={() => move(task, tasks.length - 1)}
+			>
+				<ChevronsDown size={16} />{t('bottom')}
+			</button>
+		</div>
+		{#if error}<p class="ba-issue" role="alert">{t(error)}</p>{/if}
+	</Drawer>
+{/if}
+
+<style>
+	.list {
+		flex: 1;
+		overflow: auto;
+		overscroll-behavior: contain;
+	}
+	ol {
+		max-width: 1260px;
+		margin: 0 auto;
+		list-style: none;
+		padding-inline: var(--ba-edge);
+	}
+	li {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr) auto auto;
+		gap: 8px;
+		align-items: center;
+		padding: 11px 6px 11px calc(var(--depth) * 1.6rem);
+		border-bottom: 1px solid var(--line);
+		position: relative;
+	}
+	li::before {
+		content: '';
+		position: absolute;
+		inset: 10px auto 10px 0;
+		width: 3px;
+		background: var(--mark, transparent);
+	}
+	li:hover,
+	li:focus-within {
+		background: var(--surface);
+	}
+	.entry,
+	.name {
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+	.name {
+		text-align: start;
+		font-size: 1.04rem;
+		line-height: 1.45;
+		font-weight: 650;
+		min-height: 31px;
+	}
+	.name:hover {
+		color: var(--blue);
+	}
+	.done .name {
+		color: var(--muted);
+		text-decoration: line-through;
+	}
+	.top,
+	.subject,
+	.meta {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		min-width: 0;
+	}
+	.top,
+	.meta {
+		flex-wrap: wrap;
+		color: var(--muted);
+		font-size: 0.8rem;
+	}
+	.top i {
+		background: var(--blue);
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+	}
+	.id {
+		font: 650 0.78rem var(--mono);
+		letter-spacing: 0.025em;
+	}
+	small {
+		font-size: 0.8rem;
+	}
+	.meta {
+		gap: 4px 14px;
+	}
+	.meta:empty {
+		display: none;
+	}
+	.meta span,
+	time {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		font-size: 0.81rem;
+	}
+	time {
+		color: var(--muted);
+		margin-left: auto;
+	}
+	.late {
+		color: var(--error);
+	}
+	.tag {
+		padding: 1px 5px;
+		border-inline-start: 3px solid var(--label, var(--muted));
+		background: var(--dim);
+	}
+	progress {
+		width: 56px;
+		height: 5px;
+		accent-color: var(--blue);
+	}
+	.handle {
+		grid-column: 4;
+		touch-action: none;
+		cursor: grab;
+		color: var(--muted);
+	}
+	.space {
+		width: 36px;
+	}
+	.lifted {
+		opacity: 0.52;
+	}
+	.marker {
+		position: fixed;
+		pointer-events: none;
+		z-index: 3;
+		border-top: 3px solid var(--blue);
+	}
+	.context {
+		background: color-mix(in srgb, var(--blue) 6%, var(--surface));
+	}
+	button:disabled {
+		opacity: 0.45;
+	}
+	@container board (max-width:680px) {
+		ol {
+			padding-inline: 6px;
+		}
+		li {
+			grid-template-columns: auto minmax(0, 1fr) auto;
+			gap: 2px 3px;
+			padding: 8px 0 8px calc(var(--depth) * 0.45rem);
+		}
+		time {
+			grid-row: 2;
+			grid-column: 2;
+			margin: 0;
+		}
+		.handle {
+			grid-column: 3;
+			grid-row: 1;
+		}
+		.name {
+			min-height: 42px;
+		}
+	}
+</style>

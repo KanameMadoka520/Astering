@@ -236,10 +236,10 @@
 			{/await}
 		{:else if route.name === 'projects'}
 			<Library {session} {nav} {lang} projects={records} />
-		{:else if route.name === 'project' && project && view?.view_kind === 'kanban'}
+		{:else if route.name === 'project' && project && view}
 			{#key project.id + ':' + view.id}
-				{#await import('../workspace/Project.svelte')}
-					<div class="stage" role="status">{zh ? '正在打开看板…' : 'Opening board…'}</div>
+				{#await view.view_kind === 'kanban' ? import('../workspace/Project.svelte') : import('../views/Views.svelte')}
+					<div class="stage" role="status">{zh ? '正在打开项目视图…' : 'Opening project view…'}</div>
 				{:then page}
 					<page.default {project} {view} {session} {lang} {nav} bind:masked />
 				{:catch err}

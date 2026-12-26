@@ -1,0 +1,353 @@
+<script lang="ts">
+	import { ArrowUp, ArrowDown, ChevronsUpDown, GitBranch, ChevronLeft, ChevronRight } from '@lucide/svelte'
+	import type { BoardModel } from '../board/model.svelte'
+	import { trail, type Card } from '../board/hierarchy'
+	import { dueTime, completed, safeColor } from '../board/cards'
+	import { ordered, fieldFor, columns, columnKeys, type Params, type Column, type Field } from './filters'
+	import { epoch } from './schedule'
+	import State from './State.svelte'
+	let {
+		board,
+		tasks,
+		visible,
+		params,
+		onsort,
+	}: {
+		board: BoardModel
+		tasks: Card[]
+		visible: Column[]
+		params: Params
+		onsort: (field: Field, append: boolean) => void
+	} = $props()
+	let sorted = $derived(ordered(params))
+	let active = $derived(columnKeys.filter((k) => visible.includes(k)))
+	let zh = $derived(board.props.lang === 'zh-CN')
+	let zone = $derived(board.props.timezone || 'GMT')
+	let fmt = $derived.by(() => {
+		const options = {
+			year: 'numeric',
+			month: '2-digit',
+			day: '2-digit',
+			hour: '2-digit',
+			minute: '2-digit',
+			hourCycle: 'h23',
+		} as const
+		try {
+			return new Intl.DateTimeFormat(board.props.lang, { ...options, timeZone: zone })
+		} catch {
+			return new Intl.DateTimeFormat(board.props.lang, { ...options, timeZone: 'GMT' })
+		}
+	})
+	let root = $state<HTMLElement>()
+	let left = $state(0),
+		inner = $state(0),
+		outer = $state(0)
+	let dateKeys = ['created', 'updated', 'doneAt', 'startDate', 'endDate', 'dueDate']
+	let direct = $derived(active.includes('title') || active.includes('index'))
+	let offset = $derived(active.includes('title') ? 'title' : active[0])
+	function formatted(value?: string) {
+		const t = epoch(value)
+		return t === undefined ? '—' : fmt.format(t)
+	}
+	function open(task: Card) {
+		if (!board.mask) {
+			board.lastCard = { task: task.id, lane: board.props.view.id! }
+			board.props.onselect(task.id)
+		}
+	}
+	function pan(direction: number) {
+		root?.scrollBy({
+			left: direction * outer * 0.7,
+			behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+		})
+	}
+	function monitor() {
+		left = root?.scrollLeft ?? 0
+	}
+	$effect(() => {
+		params.page
+		if (root) root.scrollTop = 0
+	})
+</script>
+
+<div class="table-wrap">
+	<div class="scroll" bind:this={root} bind:clientWidth={outer} onscroll={monitor}>
+		<table bind:offsetWidth={inner} aria-label={zh ? '任务表格' : 'Task table'}>
+			<thead>
+				<tr>
+					{#each active as column (column)}
+						{const field = $derived(fieldFor(column))}
+						{const rank = $derived(sorted.findIndex((s) => s.field === field))}
+						<th
+							scope="col"
+							class={{ fixed: offset === column }}
+							aria-sort={field && params.field === field
+								? params.order === 'asc'
+									? 'ascending'
+									: 'descending'
+								: undefined}
+						>
+							{#if field}
+								<button
+									onclick={(e) => onsort(field, e.ctrlKey || e.metaKey)}
+									disabled={board.mask}
+									title={zh ? '按住 Ctrl 或 ⌘ 组合排序' : 'Hold Ctrl or ⌘ to sort by multiple columns'}
+								>
+									{columns[column][zh ? 0 : 1]}
+									{#if rank >= 0}
+										{#if sorted.length > 1}<small>{rank + 1}</small>{/if}
+										{#if sorted[rank].order === 'asc'}<ArrowUp size={14} />{:else}<ArrowDown size={14} />{/if}
+									{:else}<ChevronsUpDown size={14} />{/if}
+								</button>
+							{:else}<span>{columns[column][zh ? 0 : 1]}</span>{/if}
+						</th>
+					{/each}
+				</tr>
+			</thead>
+			<tbody>
+				{#each tasks as task (task.id)}
+					{const key = $derived('task:' + task.id)}
+					{const late = $derived(!completed(task) && dueTime(task) < board.now)}
+					<tr class={{ done: completed(task) }} data-row={task.id}>
+						{#each active as column (column)}
+							<td
+								class={{
+									fixed: offset === column,
+									late: column === 'dueDate' && late,
+									date: dateKeys.includes(column),
+								}}
+							>
+								{#if !board.mask && !direct && column === offset}
+									<button data-open={task.id} class="index" onclick={() => open(task)}>
+										{task.identifier || '#' + task.index}
+									</button>
+								{/if}
+								{#if board.mask}<span class="mask">••••</span>
+								{:else if column === 'title' || column === 'index'}
+									<button
+										data-open={column === offset ? task.id : undefined}
+										class={column}
+										onclick={() => open(task)}
+									>
+										{#if column === 'title'}
+											{const path = $derived(trail(board.index, task.id))}
+											{#if path}<small><GitBranch size={13} /> {path}</small>{/if}
+											<b>{task.title}</b>
+											{#if board.index.progress.has(task.id)}
+												{const progress = $derived(board.index.progress.get(task.id)!)}
+												<small>{board.t('allChildren')} {progress.done}/{progress.total}</small>
+											{/if}
+										{:else}{task.identifier || '#' + task.index}{/if}
+									</button>
+								{:else if column === 'done'}<State {board} {task} />
+								{:else if column === 'project'}{board.props.project.title}
+								{:else if column === 'assignees'}{task.assignees
+										?.map((u) => u.name || u.username)
+										.join(' · ') || '—'}
+								{:else if column === 'labels'}
+									{#each task.labels ?? [] as tag}
+										<span class="label" style:--swatch={safeColor(tag.hex_color)}>{tag.title}</span>
+									{:else}—{/each}
+								{:else if column === 'priority'}{task.priority || '—'}
+								{:else if column === 'createdBy'}{task.created_by?.name || task.created_by?.username || '—'}
+								{:else if column === 'commentCount'}{task.comment_count ?? '—'}
+								{:else if column === 'percentDone'}
+									{const progress = $derived(Math.round(100 * (task.percent_done ?? 0)))}
+									<progress value={progress} max="100" aria-label={board.t('progress')}></progress>
+									{progress}%
+								{:else if column === 'startDate' && task.all_day}{task.all_day_start || '—'}
+								{:else if column === 'endDate' && task.all_day}{task.all_day_end || '—'}
+									{zh ? '（不含）' : '(exclusive)'}
+								{:else}{formatted(
+										task[
+											fieldFor(column)! as
+												'start_date' | 'end_date' | 'due_date' | 'created' | 'updated' | 'done_at'
+										],
+									)}{/if}
+							</td>
+						{/each}
+					</tr>
+					{#if !board.mask && board.errors.has(key)}
+						<tr>
+							<td class="ba-issue" colspan={active.length}>
+								<span role="alert">{board.t(board.errors.get(key)!)}</span>
+							</td>
+						</tr>
+					{/if}
+				{/each}
+			</tbody>
+		</table>
+	</div>
+	{#if inner > outer + 2}
+		<div class="pan">
+			<button
+				class="ba-control ba-icon"
+				disabled={left <= 1}
+				aria-label={zh ? '向左滚动' : 'Scroll left'}
+				onclick={() => pan(-1)}
+			>
+				<ChevronLeft size={17} />
+			</button>
+			<div><i style:width={(outer / inner) * 100 + '%'} style:left={(left / inner) * 100 + '%'}></i></div>
+			<button
+				class="ba-control ba-icon"
+				disabled={left + outer >= inner - 1}
+				aria-label={zh ? '向右滚动' : 'Scroll right'}
+				onclick={() => pan(1)}
+			>
+				<ChevronRight size={17} />
+			</button>
+		</div>
+	{/if}
+</div>
+
+<style>
+	.table-wrap {
+		flex: 1;
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+		min-height: 0;
+	}
+	.scroll {
+		overflow: auto;
+		overscroll-behavior: contain;
+		flex: 1;
+	}
+	table {
+		width: 100%;
+		border-spacing: 0;
+		border-collapse: separate;
+		background: var(--surface);
+		text-align: left;
+		font-size: 0.875rem;
+		line-height: 1.55;
+	}
+	thead {
+		position: sticky;
+		top: 0;
+		z-index: 3;
+	}
+	th,
+	td {
+		border-inline-end: 1px solid var(--line);
+		border-bottom: 1px solid var(--line);
+		padding: 5px 12px;
+		max-width: 350px;
+		overflow-wrap: anywhere;
+	}
+	th {
+		color: var(--surface);
+		background: var(--ink);
+		white-space: nowrap;
+		font-weight: 625;
+	}
+	th[aria-sort] {
+		box-shadow: inset 0 -3px 0 var(--accent);
+	}
+	th button,
+	th span {
+		min-height: 34px;
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		white-space: nowrap;
+	}
+	.date {
+		font: 500 0.825rem var(--mono);
+		white-space: nowrap;
+	}
+	tr {
+		background: var(--surface);
+	}
+	tr:nth-child(even) {
+		background: color-mix(in srgb, var(--paper) 60%, var(--surface));
+	}
+	tr:hover,
+	tr:focus-within {
+		background: color-mix(in srgb, var(--blue) 8%, var(--surface));
+	}
+	td {
+		background: inherit;
+	}
+	.title {
+		text-align: start;
+		width: 100%;
+		min-width: clamp(210px, 30cqi, 320px);
+		min-height: 44px;
+		padding-block: 4px;
+		overflow-wrap: anywhere;
+	}
+	.fixed {
+		position: sticky;
+		left: 0;
+		z-index: 1;
+	}
+	.title small {
+		display: block;
+		color: var(--muted);
+		font-size: 0.77rem;
+		line-height: 1.5;
+	}
+	.done b {
+		color: var(--muted);
+		text-decoration: line-through;
+	}
+	.title:hover b,
+	.index:hover {
+		color: var(--blue);
+		text-decoration: underline;
+	}
+	.index {
+		font: 620 0.875rem var(--mono);
+		color: var(--blue);
+		white-space: nowrap;
+		min-height: 42px;
+	}
+	.late {
+		color: var(--error);
+	}
+	.label {
+		display: inline-block;
+		border-inline-start: 3px solid var(--swatch, var(--muted));
+		margin: 3px;
+		padding: 1px 5px;
+	}
+	progress {
+		width: 52px;
+		accent-color: var(--blue);
+	}
+	.pan {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		border-top: 1px solid var(--line);
+		background: var(--surface);
+	}
+	.pan div {
+		flex: 1;
+		position: relative;
+		background: var(--dim);
+		height: 3px;
+	}
+	.pan i {
+		position: absolute;
+		background: var(--ink);
+		height: 3px;
+	}
+	.pan button:disabled {
+		opacity: 0.42;
+	}
+	@container board (max-width:760px) {
+		.fixed {
+			position: static;
+		}
+		th,
+		td {
+			padding: 4px 8px;
+		}
+		th button {
+			min-height: 44px;
+		}
+	}
+</style>

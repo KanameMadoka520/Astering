@@ -5,6 +5,7 @@
 	import type { Navigation } from '../core/navigation.svelte'
 	import { boardSource, taskQuery } from '../core/projects'
 	import type { Session } from '../core/session'
+	import { lastView } from '../views/memory'
 	import Issue from '../shell/Issue.svelte'
 	import Board from '../board/Board.svelte'
 	let {
@@ -50,6 +51,8 @@
 		selection={detail.isError ? null : nav.current.task}
 		detail={detail.data}
 		onselect={nav.select}
+		onlinked={(id: number) => nav.go('/tasks/' + id)}
+		onview={(v) => nav.go(lastView(session, project.id!, v.id!))}
 		privateMode={masked}
 		onprivacy={(value) => (masked = value)}
 		apiBaseUrl={location.origin + '/api/v2'}

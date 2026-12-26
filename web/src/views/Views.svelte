@@ -1,0 +1,791 @@
+<script lang="ts">
+	import { onMount, untrack, tick } from 'svelte'
+	import { createQuery } from '@tanstack/svelte-query'
+	import {
+		ArrowUp,
+		ArrowDown,
+		ListFilter,
+		RotateCcw,
+		Plus,
+		ChevronLeft,
+		ChevronRight,
+		X,
+		Search,
+		Eye,
+		EyeOff,
+		Columns3,
+		CalendarRange,
+		GitBranch,
+	} from '@lucide/svelte'
+	import { projectViewTasksList, tasksCreate } from '@sdk/sdk.gen'
+	import type { Session } from '../core/session'
+	import type { Lang, Project, ProjectView } from '../board/types'
+	import { type Navigation } from '../core/navigation.svelte'
+	import { boardSource, taskQuery } from '../core/projects'
+	import { BoardModel } from '../board/model.svelte'
+	import { hasId } from '../board/hierarchy'
+	import { zoneFor, localDate } from '../history/dates'
+	import {
+		columnKeys,
+		headerSort,
+		columns,
+		defaultColumns,
+		fields,
+		fieldKeys,
+		forcedStatus,
+		initial,
+		parse,
+		preferences,
+		direction,
+		taskParams,
+		viewPath,
+		type Field,
+		type Params,
+		type Column,
+		type Kind,
+	} from './filters'
+	import { remember, lastView } from './memory'
+	import { dateShift, isDay, zoned } from './schedule'
+	import Drawer from '../board/Drawer.svelte'
+	import Detail from '../board/Detail.svelte'
+	import ViewSelect from '../board/ViewSelect.svelte'
+	import Tool from '../board/Tool.svelte'
+	import Issue from '../shell/Issue.svelte'
+	import List from './List.svelte'
+	import Table from './Table.svelte'
+	import Gantt from './Gantt.svelte'
+	import '../board/board.css'
+
+	let {
+		session,
+		lang,
+		nav,
+		view,
+		project,
+		masked = $bindable(false),
+	}: {
+		session: Session
+		lang: Lang
+		nav: Navigation
+		project: Project
+		view: ProjectView
+		masked?: boolean
+	} = $props()
+	const [kind, pid, vid] = untrack(() => [view.view_kind as Kind, project.id!, view.id!] as const)
+	let zone = $derived(zoneFor(session.user.settings?.timezone))
+	let clock = $derived(zoned(zone))
+	let time = $state(Date.now())
+	let today = $derived(localDate(zone, time))
+	let zh = $derived(lang === 'zh-CN')
+	const prefs = untrack(() => preferences(() => localStorage, session.user.id!, vid))
+	let visible = $state.raw(prefs.columns)
+	let defaults = $derived(initial(kind, today, view, prefs))
+	let params = $derived(parse(nav.url.searchParams, defaults))
+	let fixed = $derived(forcedStatus(view))
+	let query = $derived(taskParams(kind, params, zone))
+	const itemQuery = createQuery(() => {
+		const pinned = query
+		return {
+			queryKey: ['views', pid, vid, pinned],
+			queryFn: async ({ signal }) => {
+				const { data } = await projectViewTasksList({
+					client: session.client,
+					path: { project: pid, view: vid },
+					query: pinned,
+					signal,
+				})
+				session.check()
+				return data
+			},
+			placeholderData: (previous) => previous,
+		}
+	})
+	const inspect = createQuery(() => taskQuery(session, nav.current.task))
+	const source = untrack(() => boardSource(session, project, view))
+	let tasks = $derived((itemQuery.data?.items ?? []).filter(hasId))
+	let pages = $derived(Math.max(1, itemQuery.data?.total_pages ?? 0))
+	let stale = $derived(itemQuery.isPlaceholderData)
+	let valid = $derived(!itemQuery.isError && !stale)
+	const board = new BoardModel(() => ({
+		project,
+		view,
+		lang,
+		userId: session.user.id!,
+		timezone: zone,
+		apiBaseUrl: location.origin + '/api/v2',
+		selection: inspect.isError ? null : nav.current.task,
+		detail: inspect.data,
+		onselect: nav.select,
+		onlinked: (id: number) => nav.go('/tasks/' + id),
+		privateMode: masked,
+		onprivacy: (value) => (masked = value),
+		onview: changeView,
+		// This is the ordered page shown in the task drawer. It never writes bucket relationships.
+		buckets: [{ id: vid, title: view.title, tasks: valid ? tasks : [] }],
+		...source.actions,
+	}))
+	let t = $derived(board.t)
+	let panel = $state<'columns' | 'schedule' | 'create' | 'filters'>()
+	let q = $derived(params.q)
+	let draft = $state('')
+
+	let composing = false
+	let pending: ReturnType<typeof setTimeout>
+	let from = $state(''),
+		to = $state(''),
+		untimed = $state(false)
+	let createFrom = $state(''),
+		createTo = $state('')
+	let saving = $derived(board.pending.has('create'))
+	let windowError = $state(false)
+	let grouped = $state(false)
+	let body = $state<HTMLElement>()
+	let previous = $state<number | null>(null)
+	let canWrite = $derived(board.write && pid > 0 && valid)
+	let search = $state<HTMLInputElement>()
+	let active = $derived(
+		Boolean(
+			params.q ||
+			params.status !== defaults.status ||
+			params.showTasksWithoutDates ||
+			(kind === 'gantt' && (params.dateFrom !== defaults.dateFrom || params.dateTo !== defaults.dateTo)),
+		),
+	)
+	function changeView(next: ProjectView) {
+		if (next.id !== vid) nav.go(lastView(session, pid, next.id!))
+	}
+	function change(delta: Partial<Params>) {
+		clearTimeout(pending)
+		nav.go(viewPath(pid, vid, kind, { ...params, page: 1, ...delta }), true)
+	}
+	function updateField(field: Field, flip = true) {
+		const order =
+			field === params.field && flip && field !== 'position'
+				? params.order === 'asc'
+					? 'desc'
+					: 'asc'
+				: direction(field)
+		if (kind === 'table') prefs.save(visible, field, order)
+		change({ field, order, more: [] })
+	}
+	function sortTable(field: Field, append: boolean) {
+		const next = headerSort(params, field, append)
+		prefs.save(visible, next.field, next.order, next.more)
+		change(next)
+	}
+	function setColumns(next: Column[]) {
+		visible = next
+		prefs.save(visible, params.field, params.order, params.more)
+	}
+	function queue() {
+		clearTimeout(pending)
+		if (composing) return
+		const href = nav.url.href
+		pending = setTimeout(() => {
+			if (href === nav.url.href) change({ q: q.trim() })
+		}, 250)
+	}
+	function show(mode: typeof panel) {
+		if (masked) return
+		windowError = false
+		if (mode === 'schedule') {
+			from = params.dateFrom
+			to = params.dateTo
+			untimed = params.showTasksWithoutDates
+		}
+		if (mode === 'create') {
+			if (!canWrite) return
+			if (!draft) {
+				const inRange = today >= params.dateFrom && today <= params.dateTo
+				createFrom = inRange ? today : params.dateFrom
+				createTo = dateShift(createFrom, 7)
+				if (createTo > params.dateTo || !isDay(createTo)) createTo = params.dateTo
+			}
+			board.errors.delete('create')
+		}
+		panel = mode
+	}
+	function applyWindow() {
+		if (!isDay(from) || !isDay(to) || from > to) {
+			windowError = true
+			return
+		}
+		change({ dateFrom: from, dateTo: to, showTasksWithoutDates: untimed })
+		panel = undefined
+	}
+	async function create() {
+		if (!canWrite || !draft.trim() || saving) return
+		const title = draft.trim()
+		let schedule = {}
+		if (kind === 'gantt') {
+			const start_date = clock.utc(createFrom + 'T00:00')
+			const end_date = clock.utc(createTo + 'T23:59:59')
+			if (!start_date || !end_date || createFrom > createTo) {
+				windowError = true
+				return
+			}
+			schedule = { start_date, end_date }
+		}
+		const saved = await board.run('create', async () => {
+			const { data } = await tasksCreate({
+				client: session.client,
+				path: { project: pid },
+				body: { title, ...schedule },
+			})
+			session.check()
+			for (const key of [['board', pid], ['history'], ['upcoming']])
+				void session.cache.invalidateQueries({ queryKey: key })
+			await session.cache.invalidateQueries({ queryKey: ['views', pid] })
+			return data
+		})
+		if (saved) {
+			draft = ''
+			panel = undefined
+			board.inform(tasks.some((task) => task.id === saved.result.id) ? 'created' : 'createdHidden')
+		}
+	}
+	function close() {
+		if (!saving) panel = undefined
+	}
+	function hotkeys(e: KeyboardEvent) {
+		if (
+			masked ||
+			panel ||
+			e.isComposing ||
+			e.defaultPrevented ||
+			e.metaKey ||
+			e.ctrlKey ||
+			document.querySelector('dialog[open]')
+		)
+			return
+		if ((e.target as HTMLElement)?.closest('input,textarea,select,[contenteditable]')) return
+		if (e.altKey && e.code === 'KeyN' && canWrite) {
+			e.preventDefault()
+			show('create')
+		}
+		if (e.key === '/' && !e.altKey) {
+			e.preventDefault()
+			search?.focus()
+		}
+	}
+	$effect(() => {
+		if (valid && itemQuery.data) remember(session, pid, vid, kind, params)
+	})
+	$effect(() => {
+		if (valid && itemQuery.data && params.page > pages) change({ page: pages })
+	})
+	$effect(() => {
+		const current = nav.current.task
+		if (!current && previous && body) {
+			const target = board.lastCard?.task ?? previous
+			tick().then(() => body?.querySelector<HTMLElement>('[data-open="' + target + '"]')?.focus())
+		}
+		previous = current
+	})
+	$effect(() => {
+		if (!canWrite && panel === 'create') panel = undefined
+	})
+	onMount(() => {
+		const timer = setInterval(() => {
+			if (!document.hidden) {
+				time = Date.now()
+				board.now = time
+			}
+		}, 60000)
+		window.addEventListener('keydown', hotkeys)
+		return () => {
+			clearInterval(timer)
+			clearTimeout(pending)
+			window.removeEventListener('keydown', hotkeys)
+			board.dispose()
+		}
+	})
+</script>
+
+{#snippet sortControls()}
+	<select
+		aria-label={t('sort')}
+		value={params.field}
+		onchange={(e) => updateField(e.currentTarget.value as Field, false)}
+	>
+		{#each fieldKeys as field}<option value={field}>{fields[field][zh ? 0 : 1]}</option>{/each}
+	</select>
+	{#if params.field !== 'position'}
+		<button
+			class="ba-control ba-icon"
+			aria-label={params.order === 'asc'
+				? zh
+					? '改为降序'
+					: 'Sort descending'
+				: zh
+					? '改为升序'
+					: 'Sort ascending'}
+			onclick={() => updateField(params.field)}
+		>
+			{#if params.order === 'asc'}<ArrowUp size={16} />{:else}<ArrowDown size={16} />{/if}
+		</button>
+	{/if}
+	<select
+		aria-label={t('status')}
+		disabled={!!fixed}
+		title={fixed ? (zh ? '由项目视图的筛选条件固定' : 'Set by this view’s saved filter') : undefined}
+		value={params.status}
+		onchange={(e) => change({ status: e.currentTarget.value as Params['status'] })}
+	>
+		<option value="all">{t('all')}</option><option value="open">{t('incomplete')}</option><option
+			value="done"
+		>
+			{t('complete')}
+		</option>
+	</select>
+{/snippet}
+{#snippet dates(creating: boolean)}
+	<label>
+		{zh ? '开始日期' : 'From'}
+		{#if creating}<input type="date" required min="1970-01-01" max="9998-12-31" bind:value={createFrom} />
+		{:else}<input type="date" required min="1970-01-01" max="9998-12-31" bind:value={from} />{/if}
+	</label>
+	<label>
+		{zh ? '结束日期' : 'To'}
+		{#if creating}<input type="date" required min={createFrom} max="9998-12-31" bind:value={createTo} />
+		{:else}<input type="date" required min={from} max="9998-12-31" bind:value={to} />{/if}
+	</label>
+	<small>{zone}{creating ? ' · 00:00 – 23:59:59' : ''}</small>
+	{#if windowError}<p class="ba-issue" role="alert">
+			{zh ? '请检查起止日期与时区。' : 'Check the date range and time zone.'}
+		</p>{/if}
+{/snippet}
+
+<section class="ba-board views" data-view={kind} aria-label={t('view')}>
+	<div class="ba-header">
+		<div class="ba-title">
+			<button
+				class="ba-project"
+				title={masked ? t('project') : project.title}
+				disabled={masked}
+				onclick={() => (board.tool = { kind: 'info' })}
+			>
+				<span>{masked ? t('project') : project.title}</span>
+			</button>
+			{#if !board.write && !masked}<span class="ba-access">
+					{t(project.is_archived ? 'archived' : 'read')}
+				</span>{/if}
+		</div>
+		{#if masked}
+			<button class="ba-control ba-solid" onclick={() => board.setMask(false)}>
+				<Eye size={16} />{t('unmask')}
+			</button>
+		{:else}
+			<div class="ba-tools">
+				<ViewSelect {project} {view} {lang} onselect={changeView} />
+				<button
+					class="ba-control ba-icon"
+					title={t('mask')}
+					aria-label={t('mask')}
+					onclick={() => board.setMask(true)}
+				>
+					<EyeOff size={17} />
+				</button>
+				{#if canWrite}
+					<button
+						class="ba-control ba-primary"
+						aria-label={t('create')}
+						title={t('create') + ' · Alt+N'}
+						onclick={() => show('create')}
+					>
+						<Plus size={18} /><span>{t('create')}</span>
+					</button>
+				{/if}
+			</div>
+		{/if}
+	</div>
+	{#if !masked}
+		<div class="ribbon">
+			<label class="find">
+				<Search size={16} />
+				<input
+					bind:this={search}
+					type="search"
+					aria-label={zh ? '搜索任务' : 'Search tasks'}
+					placeholder={zh ? '搜索任务' : 'Search tasks'}
+					maxlength="250"
+					value={q}
+					oninput={(e) => {
+						q = e.currentTarget.value
+						queue()
+					}}
+					oncompositionstart={() => {
+						composing = true
+						clearTimeout(pending)
+					}}
+					oncompositionend={() => {
+						composing = false
+						queue()
+					}}
+				/>
+			</label>
+			{#if kind === 'gantt'}
+				<button
+					class="ba-control range"
+					aria-pressed={params.showTasksWithoutDates}
+					onclick={() => show('schedule')}
+					aria-label={zh ? '时间范围' : 'Date range'}
+				>
+					<CalendarRange size={17} /><span>{params.dateFrom} – {params.dateTo}</span>
+				</button>
+			{:else}
+				<div class="wide">{@render sortControls()}</div>
+				<button class="ba-control ba-icon narrow" aria-label={t('filter')} onclick={() => show('filters')}>
+					<ListFilter size={17} />
+				</button>
+				{#if kind === 'list'}
+					<button
+						class="ba-control ba-icon"
+						title={t('group')}
+						aria-label={t('group')}
+						aria-pressed={grouped}
+						onclick={() => (grouped = !grouped)}
+					>
+						<GitBranch size={16} />
+					</button>
+				{:else}
+					<button
+						class="ba-control ba-icon"
+						title={zh ? '显示列' : 'Columns'}
+						aria-label={zh ? '显示列' : 'Columns'}
+						onclick={() => show('columns')}
+					>
+						<Columns3 size={17} />
+					</button>
+				{/if}
+			{/if}
+			{#if active}<button
+					class="ba-control ba-icon"
+					title={t('clear')}
+					aria-label={t('clear')}
+					onclick={() => change(defaults)}
+				>
+					<X size={15} />
+				</button>{/if}
+			<button
+				class="ba-control ba-icon"
+				title={zh ? '刷新' : 'Refresh'}
+				aria-label={zh ? '刷新' : 'Refresh'}
+				disabled={itemQuery.isFetching}
+				onclick={() => itemQuery.refetch()}
+			>
+				<RotateCcw size={15} />
+			</button>
+		</div>
+	{/if}
+	{#if inspect.isError && nav.current.task && !masked}
+		<div class="ba-row problem" role="alert">
+			<span>{t('loadFailed')}</span>
+			<button class="ba-control" onclick={() => inspect.refetch()}>{t('retry')}</button>
+			<button class="ba-control" onclick={() => nav.select(null)}>{t('close')}</button>
+		</div>
+	{/if}
+	{#if itemQuery.isError}
+		<Issue {lang} error={itemQuery.error} retry={() => itemQuery.refetch()} />
+	{:else if !itemQuery.data}
+		<div class="stage" role="status">{t('loading')}</div>
+	{:else}
+		<div class="body" inert={stale} bind:this={body}>
+			{#if !tasks.length}
+				<div class="stage">
+					<h2>{t('empty')}</h2>
+					{#if kind === 'gantt'}
+						<p>{params.dateFrom} – {params.dateTo} · {zone}</p>
+						<button class="ba-control ba-solid" onclick={() => show('schedule')}>
+							{zh ? '调整时间范围' : 'Choose dates'}
+						</button>
+					{/if}
+					{#if active}<button class="ba-control" onclick={() => change(defaults)}>{t('clear')}</button>{/if}
+				</div>
+			{:else if kind === 'table'}
+				<Table {board} {tasks} {visible} {params} onsort={sortTable} />
+			{:else if kind === 'gantt'}
+				<Gantt {board} {tasks} {params} {clock} {today} onwindow={change} />
+			{:else}
+				<List {board} {tasks} {params} {grouped} {session} {pages} />
+			{/if}
+		</div>
+		<footer>
+			<span aria-live="polite">
+				{#if masked}{t('masked')}
+				{:else if board.notice}{t(board.notice)}
+				{:else if itemQuery.isFetching}{t('loading')}
+				{:else}{t('total')} {itemQuery.data.total ?? 0} · {zone}{/if}
+			</span>
+			{#if pages > 1}
+				<button
+					class="ba-control ba-icon"
+					disabled={params.page <= 1}
+					aria-label={zh ? '上一页' : 'Previous page'}
+					onclick={() => change({ page: params.page - 1 })}
+				>
+					<ChevronLeft size={16} />
+				</button>
+				<select
+					value={params.page}
+					aria-label={zh ? '页码' : 'Page'}
+					onchange={(e) => change({ page: Number(e.currentTarget.value) })}
+				>
+					{#each Array.from(new Set( [1, ...Array.from({ length: Math.min(pages, 21) }, (_, i) => Math.min(Math.max(1, params.page - 10), Math.max(1, pages - 20)) + i), pages] )) as p}
+						<option value={p}>{p} / {pages}</option>
+					{/each}
+				</select>
+				<button
+					class="ba-control ba-icon"
+					disabled={params.page >= pages}
+					aria-label={zh ? '下一页' : 'Next page'}
+					onclick={() => change({ page: params.page + 1 })}
+				>
+					<ChevronRight size={16} />
+				</button>
+			{/if}
+		</footer>
+	{/if}
+
+	{#if !masked && valid}
+		{#if nav.current.task && !inspect.isError}
+			{#if board.detail}<Detail {board} />{:else}<Drawer
+					title={t('details')}
+					closeLabel={t('close')}
+					dismiss={() => nav.select(null)}
+				>
+					{t('loading')}
+				</Drawer>{/if}
+		{:else if board.tool}<Tool {board} />
+		{:else if panel === 'create' && canWrite}
+			<Drawer title={t('create')} closeLabel={t('close')} dismiss={close}>
+				<form
+					onsubmit={(e) => {
+						e.preventDefault()
+						create()
+					}}
+				>
+					<label>
+						{t('title')}<input
+							type="text"
+							required
+							{@attach (element: HTMLInputElement) => {
+								element.focus()
+							}}
+							bind:value={draft}
+							readonly={saving}
+						/>
+					</label>
+					{#if kind === 'gantt'}{@render dates(true)}{/if}
+					{#if board.errors.has('create')}<p class="ba-issue" role="alert">
+							{t(board.errors.get('create')!)}
+						</p>{/if}
+					<button class="ba-control ba-solid" disabled={saving || !draft.trim()}>
+						{saving ? t('saving') : t('create')}
+					</button>
+				</form>
+			</Drawer>
+		{:else if panel === 'columns'}
+			<Drawer title={zh ? '显示列' : 'Columns'} closeLabel={t('close')} dismiss={close}>
+				<div class="column-list">
+					{#each columnKeys as col}
+						<label>
+							<input
+								type="checkbox"
+								checked={visible.includes(col)}
+								disabled={visible.length === 1 && visible[0] === col}
+								onchange={(e) =>
+									setColumns(e.currentTarget.checked ? [...visible, col] : visible.filter((c) => c !== col))}
+							/>{columns[col][zh ? 0 : 1]}
+						</label>
+					{/each}
+				</div>
+				<button class="ba-control ba-solid" onclick={() => setColumns(defaultColumns)}>
+					{zh ? '恢复默认' : 'Reset columns'}
+				</button>
+			</Drawer>
+		{:else if panel === 'schedule'}
+			<Drawer title={zh ? '时间范围' : 'Date range'} closeLabel={t('close')} dismiss={close}>
+				<form
+					onsubmit={(e) => {
+						e.preventDefault()
+						applyWindow()
+					}}
+				>
+					{@render dates(false)}
+					<label class="check">
+						<input type="checkbox" bind:checked={untimed} />{zh
+							? '也显示未安排日期的任务'
+							: 'Include undated tasks'}
+					</label>
+					<button class="ba-control ba-solid">{t('confirm')}</button>
+				</form>
+			</Drawer>
+		{:else if panel === 'filters'}
+			<Drawer title={t('filter')} closeLabel={t('close')} dismiss={close}>
+				<div class="filter-options">{@render sortControls()}</div>
+				<button class="ba-control ba-solid" onclick={close}>{t('confirm')}</button>
+			</Drawer>
+		{/if}
+	{/if}
+</section>
+
+<style>
+	.views .ribbon,
+	.wide,
+	footer,
+	.find,
+	.filter-options {
+		display: flex;
+		align-items: center;
+		min-width: 0;
+		gap: 6px;
+	}
+	.views .ribbon,
+	footer {
+		padding: 6px var(--ba-edge);
+		border-block-end: 1px solid var(--line);
+		background: var(--surface);
+	}
+	.views select,
+	.views form input:not([type='checkbox']) {
+		min-width: 0;
+		max-width: 100%;
+		border: 1px solid var(--line);
+		background: var(--surface);
+		color: var(--ink);
+		font: 500 0.875rem var(--font);
+		padding: 5px 8px;
+		min-height: 34px;
+		border-radius: 0;
+	}
+	.find {
+		flex: 1;
+		max-width: 465px;
+		height: 34px;
+		background: var(--paper);
+		color: var(--muted);
+		padding: 4px 9px;
+		border: 1px solid var(--line);
+	}
+	.find input {
+		border: none;
+		background: none;
+		min-width: 0;
+		width: 100%;
+		color: var(--ink);
+		padding: 0;
+		font-size: 0.875rem;
+	}
+	.find input:focus-visible {
+		outline: none;
+	}
+	.find:focus-within {
+		outline: 2px solid var(--blue);
+	}
+	.wide,
+	.range {
+		margin-left: auto;
+	}
+	.narrow {
+		display: none;
+	}
+	.body {
+		display: flex;
+		flex-direction: column;
+		flex: 1;
+		min-width: 0;
+		min-height: 0;
+	}
+	.body[inert] {
+		opacity: 0.64;
+	}
+	.stage {
+		flex: 1;
+		overflow: auto;
+	}
+	.stage p {
+		margin: 0;
+	}
+	.problem {
+		padding: 6px var(--ba-edge);
+		color: var(--error);
+	}
+	.ba-control[aria-pressed='true'] {
+		background: var(--ink);
+		color: var(--surface);
+	}
+	.views button:disabled {
+		opacity: 0.55;
+		cursor: default;
+	}
+	footer {
+		border-top: 1px solid var(--line);
+		min-height: 2.5rem;
+		color: var(--muted);
+		font: 550 0.8125rem var(--mono);
+		padding-block: 3px;
+	}
+	footer span {
+		min-width: 0;
+		flex: 1;
+		overflow-wrap: anywhere;
+	}
+	form,
+	.column-list {
+		display: grid;
+		gap: 12px;
+	}
+	.column-list {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 4px;
+		margin-bottom: 12px;
+	}
+	.column-list label,
+	.check {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-height: 42px;
+	}
+	form label:not(.check) {
+		display: grid;
+		min-width: 0;
+		gap: 6px;
+	}
+	.filter-options {
+		flex-wrap: wrap;
+		margin-bottom: 12px;
+	}
+	@container board (max-width:720px) {
+		.wide,
+		.range span {
+			display: none;
+		}
+		.narrow {
+			display: inline-flex;
+		}
+		.views .ribbon {
+			padding: 4px 8px;
+			gap: 1px;
+		}
+		.find {
+			max-width: none;
+			padding-inline: 5px;
+		}
+		.find input,
+		.views select,
+		.views form input:not([type='checkbox']) {
+			font-size: 1rem;
+		}
+		.find,
+		.views select,
+		.views form input:not([type='checkbox']) {
+			min-height: 44px;
+		}
+		footer {
+			padding-inline: 8px;
+			gap: 2px;
+		}
+	}
+</style>

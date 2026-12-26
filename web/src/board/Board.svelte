@@ -23,6 +23,7 @@
 	import Column from './Column.svelte'
 	import Detail from './Detail.svelte'
 	import Tool from './Tool.svelte'
+	import ViewSelect from './ViewSelect.svelte'
 	import Survey from './Survey.svelte'
 	import Profile from './Profile.svelte'
 	import './board.css'
@@ -250,6 +251,9 @@
 		</div>
 		{#if !mask}
 			<div class="ba-tools">
+				{#if props.onview}
+					<ViewSelect project={props.project} view={props.view} lang={props.lang} onselect={props.onview} />
+				{/if}
 				{#if board.index.loaded.size && !lanesWithMore.length && !board.focused && !board.filtered}
 					<Profile {board} />
 				{/if}
