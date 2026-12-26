@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { commentPage, taskReactions } from './reader'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { onDestroy } from 'svelte'
 	import {
@@ -36,30 +37,8 @@
 	let formatting = $state(false)
 	const life = new AbortController()
 	onDestroy(() => life.abort())
-	const comments = createQuery(() => {
-		const id = task.id
-		const params = { page, per_page: 12, order_by: desc ? ('desc' as const) : ('asc' as const), q: term }
-		return {
-			queryKey: ['comments', id, params],
-			queryFn: async ({ signal }) =>
-				(await api.taskCommentsList({ client: session.client, signal, path: { task: id }, query: params }))
-					.data,
-		}
-	})
-	const reactions = createQuery(() => {
-		const id = task.id
-		return {
-			queryKey: ['task-reactions', id],
-			queryFn: async ({ signal }) =>
-				(
-					await api.reactionsList({
-						client: session.client,
-						signal,
-						path: { entitykind: 'tasks', entityid: id },
-					})
-				).data,
-		}
-	})
+	const comments = createQuery(() => commentPage(session.client, task.id, page, desc, term))
+	const reactions = createQuery(() => taskReactions(session.client, task.id))
 	let dirty = $derived(formatting && text !== (editing?.comment ?? ''))
 	$effect(() => {
 		if (!dirty && !busy) return

@@ -10,6 +10,7 @@ assert.ok(
 )
 const out = process.env.PROFILE_BOARD ?? mkdtempSync('/tmp/astering-profile-')
 mkdirSync(out, { recursive: true })
+const traverse = process.env.PROFILE_TRAVERSE === '1'
 const browser = await chromium.launch()
 const projects = new Map()
 const all = []
@@ -71,7 +72,7 @@ async function trial(width, height, state) {
 		await expect.poll(() => projects.size, { timeout: 15000 }).toBe(2)
 	}
 	await page.locator('.mast').waitFor()
-	for (const name of ['ICE', 'ATLAS']) {
+	for (const name of traverse ? ['ATLAS'] : ['ICE', 'ATLAS']) {
 		const p = projects.get(name)
 		const v = p.views.find((v) => v.view_kind === 'kanban')
 		await page.goto(url + '/projects/' + p.id + '/' + v.id)
@@ -111,7 +112,7 @@ async function trial(width, height, state) {
 			}
 		}
 		// Keep profiler overhead and warm-network measurements separate.
-		for (const mode of ['local', 'weak', 'profile']) {
+		for (const mode of traverse ? ['traverse'] : ['local', 'weak', 'profile']) {
 			if (mode === 'profile' && (width < 600 || name !== 'ATLAS')) continue
 			const weak = mode === 'weak'
 			if (mode !== 'local') {
@@ -138,7 +139,7 @@ async function trial(width, height, state) {
 			const start = await snapshot(),
 				network = { ...totals }
 			const values = await page.evaluate(
-				async ({ passes, weak }) => {
+				async ({ passes, weak, traverse }) => {
 					const at = () => performance.now()
 					const wait = () => new Promise((r) => requestAnimationFrame(r))
 					const ms = (t) => Math.round((at() - t) * 10) / 10
@@ -173,14 +174,15 @@ async function trial(width, height, state) {
 						throw Error('Timed out waiting for project render')
 					}
 					for (let i = 0; i < passes; i++) {
-						const station = stations[(i + 1) % 3]
+						const station = stations[(i + 1) % (traverse ? stations.length : 3)]
 						const lane = () => document.querySelector('[data-lane="' + station.dataset.station + '"]')
 						await tick(
 							() => station.click(),
 							() => lane()?.classList.contains('active') && lane()?.querySelector('[data-card]'),
 							actions.stations,
 						)
-						const row = lane().querySelector('[data-card]')
+						const rows = lane().querySelectorAll('[data-card]')
+						const row = rows[traverse ? Math.floor(i / stations.length) % rows.length : 0]
 						const id = row.dataset.card
 						const visible = () => document.querySelector('dialog[open] .navigation')
 						const current = () => new URL(location.href).searchParams.get('task')
@@ -198,6 +200,7 @@ async function trial(width, height, state) {
 									actions.switchTask,
 								)
 						}
+						if (traverse) await new Promise((r) => setTimeout(r, 80))
 						if (weak && i === 0) await new Promise((r) => setTimeout(r, 450))
 						await tick(
 							() => document.querySelector('dialog[open] header button').click(),
@@ -214,7 +217,7 @@ async function trial(width, height, state) {
 					}
 					return Object.fromEntries(Object.entries(actions).map(([k, a]) => [k, stats(a)]))
 				},
-				{ passes: mode === 'profile' ? 12 : 20, weak },
+				{ passes: traverse ? 90 : mode === 'profile' ? 12 : 20, weak, traverse },
 			)
 			if (mode === 'profile') {
 				const { profile } = await cdp.send('Profiler.stop')
@@ -228,6 +231,15 @@ async function trial(width, height, state) {
 			await page.waitForTimeout(300)
 			await cdp.send('HeapProfiler.collectGarbage')
 			const end = await snapshot()
+			if (traverse) {
+				await cdp.send('DOM.enable')
+				const { detachedNodes } = await cdp.send('DOM.getDetachedDomNodes')
+				values.detachedRoots = detachedNodes.length
+				values.retained = detachedNodes.reduce((sum, node) => sum + node.retainedNodeIds.length, 0)
+				values.detachedDialogs = detachedNodes.filter(({ treeNode }) => treeNode.nodeName === 'DIALOG').length
+				values.live = await page.evaluate(() => document.querySelectorAll('*').length)
+				await cdp.send('DOM.disable')
+			}
 			const requests = Object.fromEntries(
 				Object.entries(totals)
 					.map(([k, n]) => [k, n - (network[k] ?? 0)])

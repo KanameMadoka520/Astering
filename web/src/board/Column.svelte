@@ -42,7 +42,7 @@
 	let editor = $state<HTMLTextAreaElement>()
 	let composing = false
 	let review = $state.raw<{ parsed: Plan; draft: string }>()
-	let visible = $state(untrack(() => order < 5 || board.layout === 'ledger'))
+	let visible = $state(untrack(() => order < (window.innerWidth <= 560 ? 2 : 5) || board.layout === 'ledger'))
 	let pinned = $state(false)
 	let items = $state.raw<VirtualItem[]>([])
 	let focusGeneration = 0
@@ -71,7 +71,7 @@
 		observeElementRect,
 		observeElementOffset,
 		scrollToFn: elementScroll,
-		overscan: 3,
+		overscan: 2,
 		// Keep row measurements outside the resize notification that triggered a relayout.
 		useAnimationFrameWithResizeObserver: true,
 		onChange: paint,
@@ -97,8 +97,6 @@
 	}
 
 	onMount(() => {
-		const end = list._didMount()
-		list._willUpdate()
 		const observer = new IntersectionObserver(
 			([entry]) => {
 				if (entry) visible = entry.isIntersecting
@@ -108,8 +106,18 @@
 		observer.observe(owner!)
 		return () => {
 			observer.disconnect()
-			end()
 		}
+	})
+
+	// Inactive columns retain estimates and scroll offsets without holding
+	// resize/scroll listeners. Observe only columns that may paint or jump.
+	$effect(() => {
+		if (!shown || !viewport) return
+		return untrack(() => {
+			const end = list._didMount()
+			list._willUpdate()
+			return end
+		})
 	})
 
 	function focusEntry(index: number) {
@@ -121,7 +129,8 @@
 			if (!viewport?.isConnected || rows[index]?.key !== entry.key || generation !== focusGeneration) return
 			if (document.activeElement !== from && document.activeElement !== document.body) return
 			const node = viewport.querySelector<HTMLElement>('[data-row="' + index + '"]')
-			node?.querySelector<HTMLElement>('[data-open], [data-focus-target]')?.focus({ preventScroll: true })
+			const target = node?.querySelector<HTMLElement>('[data-open], [data-focus-target]')
+			if (target && target !== document.activeElement) target.focus({ preventScroll: true })
 		}
 		// Native modal close normally restores an already-visible card.
 		// Avoid synchronous scroll-range reads when nothing needs scrolling.
@@ -496,6 +505,7 @@
 		color: white;
 	}
 	.viewport {
+		contain: layout style;
 		min-height: 0;
 		flex: 1;
 		overflow: auto;

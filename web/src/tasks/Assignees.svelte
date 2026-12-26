@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { possibleAssignees } from './reader'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { Check, UsersRound, UserPlus, X } from '@lucide/svelte'
 	import { tick } from 'svelte'
@@ -21,17 +22,9 @@
 		const timer = setTimeout(() => (term = value), 150)
 		return () => clearTimeout(timer)
 	})
-	const people = createQuery(() => {
-		const project = task.project_id!,
-			q = term
-		return {
-			queryKey: ['assignable', project, q],
-			enabled: open && writable,
-			queryFn: async ({ signal }) =>
-				(await api.projectsUsersSearch({ client: session.client, path: { project }, query: { q }, signal }))
-					.data.items ?? [],
-		}
-	})
+	const people = createQuery(() =>
+		possibleAssignees(session.client, task.project_id!, term, open && writable),
+	)
 	async function toggle(id: number) {
 		if (busy || !writable) return
 		busy = true
