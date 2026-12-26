@@ -144,6 +144,9 @@
 					(route.name === 'webhooks' && (zh ? '个人 Webhook' : 'Personal webhooks')) ||
 					(route.name === 'projectHooks' && (zh ? '项目 Webhook' : 'Project webhooks')) ||
 					(route.name === 'mcpKeys' && (zh ? 'MCP 接入' : 'MCP access')) ||
+					(route.name === 'export' && (zh ? '导出个人数据' : 'Export personal data')) ||
+					(route.name === 'exportDownload' && (zh ? '下载数据包' : 'Download archive')) ||
+					(route.name === 'migrate' && (zh ? '导入数据' : 'Import data')) ||
 					(route.name === 'apiKeys' && (zh ? 'API 令牌' : 'API tokens')) ||
 					(route.name === 'caldav' && 'CalDAV') ||
 					(route.name === 'storage' && labels.storage) ||
@@ -443,6 +446,18 @@
 			{#await import('../integrations/Webhooks.svelte')}
 				<div class="stage" role="status">{zh ? '正在读取订阅…' : 'Opening webhooks…'}</div>
 			{:then part}<part.default {session} {lang} {nav} />{/await}
+		{:else if !session.guest && (route.name === 'export' || route.name === 'exportDownload')}
+			{#await import('../transfer/Export.svelte')}
+				<div role="status" class="stage">{zh ? '正在读取导出信息…' : 'Loading export details…'}</div>
+			{:then part}<part.default {session} {lang} {nav} />
+			{:catch err}<Issue {lang} error={err} />{/await}
+		{:else if !session.guest && route.name === 'migrate'}
+			{#key nav.url.pathname}
+				{#await import('../transfer/Migrate.svelte')}
+					<div role="status" class="stage">{zh ? '正在读取导入方式…' : 'Loading import options…'}</div>
+				{:then part}<part.default {session} {lang} {nav} />
+				{:catch err}<Issue {lang} error={err} />{/await}
+			{/key}
 		{:else if !session.guest && (route.name === 'mcpKeys' || route.name === 'apiKeys' || route.name === 'caldav')}
 			{#key route.name}
 				{#await import('../settings/tokens/Keys.svelte')}

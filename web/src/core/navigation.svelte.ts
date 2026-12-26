@@ -19,6 +19,9 @@ export function route(url: URL) {
 		'/user/settings/webhooks': 'webhooks',
 		'/user/settings/bots': 'bots',
 		'/user/settings/mcp': 'mcpKeys',
+		'/user/settings/data-export': 'export',
+		'/user/export/download': 'exportDownload',
+		'/user/settings/migrate': 'migrate',
 		'/user/settings/api-tokens': 'apiKeys',
 		'/user/settings/caldav': 'caldav',
 		'/user/settings/feeds': 'feeds',
@@ -34,6 +37,8 @@ export function route(url: URL) {
 		'/projects': 'projects',
 		'/': 'home',
 	} as const
+	if (/^\/migrate\/[a-z0-9-]+\/?$/.test(url.pathname))
+		return { name: 'migrate', project: null, view: null, task: null } as const
 	const compass =
 		/^\/compass(?:\/new|\/spaces\/[1-9]\d*(?:\/(?:settings|write))?|\/entries\/[1-9]\d*(?:\/(?:edit|history))?)?\/?$/.test(
 			url.pathname,

@@ -28,6 +28,8 @@
 		['/user/settings/api-tokens', zh ? 'API 令牌' : 'API tokens'],
 		...(info.data?.caldav_enabled ? [['/user/settings/caldav', 'CalDAV']] : []),
 		['/user/settings/storage', zh ? '空间清理' : 'Storage'],
+		['/user/settings/data-export', zh ? '导出个人数据' : 'Export personal data'],
+		['/user/settings/migrate', zh ? '导入数据' : 'Import data'],
 		['/user/settings/showcase', zh ? '个人公开页' : 'Public page'],
 		['/user/settings/ai', zh ? '模型接入' : 'AI connections'],
 	])

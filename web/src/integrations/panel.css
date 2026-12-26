@@ -22,14 +22,14 @@
 	padding: clamp(12px, 1.8vw, 22px);
 	min-width: 0;
 }
-.integral header {
+.integral > header {
 	border-top: 3px solid var(--ink);
 	display: flex;
 	align-items: center;
 	gap: 12px;
 	flex-wrap: wrap;
 }
-.integral header div {
+.integral > header div {
 	flex: 1;
 	min-width: min(100%, 14rem);
 }
