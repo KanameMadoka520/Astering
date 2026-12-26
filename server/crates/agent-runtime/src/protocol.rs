@@ -67,6 +67,8 @@ pub struct Message {
     pub pictures: Vec<Picture>,
     #[serde(skip)]
     native: Option<Value>,
+    #[serde(skip)]
+    gemini_signatures: std::collections::BTreeMap<String, String>,
 }
 impl Message {
     pub fn new(role: &str, content: impl Into<String>) -> Self {
@@ -260,8 +262,15 @@ pub(crate) fn body(p: &Provider, messages: &[Message], tools: &[Definition]) -> 
                 };
                 let mut parts = vec![];
                 if m.role == "tool" {
-                    parts.push(if anthropic{json!({"type":"tool_result","tool_use_id":m.tool_call_id,"content":m.content})}
-                    else{json!({"functionResponse":{"name":names.get(&m.tool_call_id).ok_or(Failure::Invalid)?,"response":{"result":m.content}}})});
+                    if anthropic {
+                        parts.push(json!({"type":"tool_result","tool_use_id":m.tool_call_id,"content":m.content}));
+                    } else {
+                        let mut result = json!({"name":names.get(&m.tool_call_id).ok_or(Failure::Invalid)?,"response":{"result":m.content}});
+                        if !m.tool_call_id.starts_with("gemini-call-") {
+                            result["id"] = m.tool_call_id.clone().into()
+                        }
+                        parts.push(json!({"functionResponse":result}));
+                    }
                 } else if !m.content.is_empty() {
                     parts.push(if anthropic {
                         json!({"type":"text","text":m.content})
@@ -276,8 +285,19 @@ pub(crate) fn body(p: &Provider, messages: &[Message], tools: &[Definition]) -> 
                 for call in &m.tool_calls {
                     let args = call.args().map_err(|_| Failure::Malformed)?;
                     names.insert(call.id.clone(), call.function.name.clone());
-                    parts.push(if anthropic{json!({"type":"tool_use","id":call.id,"name":call.function.name,"input":args})}
-                    else{json!({"functionCall":{"name":call.function.name,"args":args}})});
+                    if anthropic {
+                        parts.push(json!({"type":"tool_use","id":call.id,"name":call.function.name,"input":args}));
+                    } else {
+                        let mut part =
+                            json!({"functionCall":{"name":call.function.name,"args":args}});
+                        if !call.id.starts_with("gemini-call-") {
+                            part["functionCall"]["id"] = call.id.clone().into()
+                        }
+                        if let Some(signature) = m.gemini_signatures.get(&call.id) {
+                            part["thoughtSignature"] = signature.clone().into()
+                        }
+                        parts.push(part);
+                    }
                 }
                 if let Some(last) = groups.last_mut().filter(|x| x["role"] == role) {
                     last[key]
@@ -298,7 +318,8 @@ pub(crate) fn body(p: &Provider, messages: &[Message], tools: &[Definition]) -> 
             } else {
                 req = json!({"systemInstruction":{"parts":[{"text":system}]},"contents":groups});
                 if !defs.is_empty() {
-                    req["tools"] = json!([{"functionDeclarations":defs}])
+                    let declarations:Vec<_>=defs.iter().map(|d|json!({"name":d["name"],"description":d["description"],"parametersJsonSchema":d["parameters"]})).collect();
+                    req["tools"] = json!([{"functionDeclarations":declarations}])
                 }
                 if max > 0 {
                     req["generationConfig"] = json!({"maxOutputTokens":max})
@@ -507,16 +528,32 @@ impl Decoder {
                     self.answer.model = name.into()
                 }
                 for part in list(&v, "/candidates/0/content/parts") {
-                    if part["thought"] != true {
-                        self.push(text(part, "/text"))
+                    if part["thought"] == true {
+                        continue;
                     }
+                    self.push(text(part, "/text"));
                     if let Some(f) = part.get("functionCall") {
-                        self.append_call(
-                            self.calls.len() as u64,
-                            &uuid::Uuid::new_v4().to_string(),
-                            text(f, "/name"),
-                            &f["args"].to_string(),
-                        )?
+                        let id = f["id"]
+                            .as_str()
+                            .filter(|v| !v.is_empty())
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| format!("gemini-call-{}", uuid::Uuid::new_v4()));
+                        let args = f
+                            .get("args")
+                            .map(Value::to_string)
+                            .unwrap_or_else(|| "{}".into());
+                        self.append_call(self.calls.len() as u64, &id, text(f, "/name"), &args)?;
+                        if let Some(signature) =
+                            part["thoughtSignature"].as_str().filter(|x| !x.is_empty())
+                        {
+                            if signature.len() > 128 * 1024 {
+                                return Err(Failure::Oversize);
+                            }
+                            self.answer
+                                .message
+                                .gemini_signatures
+                                .insert(id, signature.to_owned());
+                        }
                     }
                 }
                 let reason = text(&v, "/candidates/0/finishReason");
@@ -555,5 +592,109 @@ impl Decoder {
         }
         a.streaming = stream;
         Ok(self.answer)
+    }
+}
+
+/// Provider-issued call signatures are required when an encrypted, suspended
+/// run resumes. They never enter public messages, exports, model summaries,
+/// tool receipts, completed contexts or another protocol's wire format.
+pub(crate) mod checkpoint {
+    use super::*;
+    use std::collections::BTreeMap;
+    #[derive(Serialize)]
+    struct Borrowed<'a> {
+        #[serde(flatten)]
+        message: &'a Message,
+        #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+        gemini_signatures: &'a BTreeMap<String, String>,
+    }
+    #[derive(Deserialize)]
+    struct Owned {
+        #[serde(flatten)]
+        message: Message,
+        #[serde(default)]
+        gemini_signatures: BTreeMap<String, String>,
+    }
+    pub fn serialize<S: serde::Serializer>(
+        messages: &[Message],
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        serializer.collect_seq(messages.iter().map(|message| Borrowed {
+            message,
+            gemini_signatures: &message.gemini_signatures,
+        }))
+    }
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Vec<Message>, D::Error> {
+        let rows = Vec::<Owned>::deserialize(deserializer)?;
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                let mut message = row.message;
+                message.gemini_signatures = row.gemini_signatures;
+                message
+            })
+            .collect())
+    }
+}
+#[cfg(test)]
+mod gemini_tests {
+    use super::*;
+    use crate::{Options, State};
+    #[test]
+    fn wire_contract_and_private_signature_survive_an_approval_checkpoint() {
+        let p = Provider::new(
+            "https://test.invalid",
+            "gemini",
+            "fixture",
+            "".into(),
+            false,
+        )
+        .unwrap();
+        let mut decoder = Decoder::default();
+        let part = json!({"functionCall":{"id":"real-id","name":"invoke_tool","args":{"name":"history","arguments":{"id":1}}},"thoughtSignature":"opaque-signature"});
+        let second = json!({"functionCall":{"name":"ask_user","args":{"question":"who?"}}});
+        decoder.parse("gemini",json!({"candidates":[{"content":{"parts":[{"thought":true,"text":"hidden-fixture"},part,second]},"finishReason":"STOP"}]}),false).unwrap();
+        let answer = decoder.finish(&p, false, false).unwrap();
+        let mut state = State::new(
+            Options::default().normalized().unwrap(),
+            &p,
+            false,
+            vec![],
+            Message::new("user", "task"),
+            "",
+        );
+        state.interactive = true;
+        let defs = state.definitions(&[], false);
+        state.accept(answer, &p, &defs, String::new(), 0, 0);
+        let sealed = serde_json::to_string(&state).unwrap();
+        assert!(sealed.contains("opaque-signature"));
+        assert!(!sealed.contains("hidden-fixture"));
+        let mut checkpoint: State = serde_json::from_str(&sealed).unwrap();
+        checkpoint.messages.push(Message::tool("real-id", "1"));
+        let second_id = checkpoint.pending[1].id.clone();
+        checkpoint.messages.push(Message::tool(&second_id, "2"));
+        let messages = &checkpoint.messages;
+        assert!(
+            !serde_json::to_string(messages)
+                .unwrap()
+                .contains("opaque-signature")
+        );
+        assert!(!checkpoint.result.to_string().contains("opaque-signature"));
+        let req = body(&p, messages, &defs).unwrap();
+        let groups = req["contents"].as_array().unwrap();
+        let model = &groups[groups.len() - 2]["parts"];
+        assert_eq!(model[0], part);
+        assert_eq!(model[1], second);
+        let results = &groups.last().unwrap()["parts"];
+        assert_eq!(results[0]["functionResponse"]["name"], "invoke_tool");
+        assert_eq!(results[0]["functionResponse"]["id"], "real-id");
+        assert!(results[1]["functionResponse"].get("id").is_none());
+        let defs = req["tools"][0]["functionDeclarations"].as_array().unwrap();
+        assert!(
+            defs.iter()
+                .all(|d| d["parametersJsonSchema"].is_object() && d.get("parameters").is_none())
+        );
     }
 }

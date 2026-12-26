@@ -90,10 +90,11 @@ async fn go(db: PgPool, _: String) {
         assert_eq!(body["system_prompt"], astering_agent_runtime::prompt(true));
         let raw = body["tool_schema"].as_str().unwrap();
         let tools: Vec<Value> = serde_json::from_str(raw).unwrap();
-        assert_eq!(tools.len(), if allowed { 6 } else { 5 });
+        assert_eq!(tools.len(), if allowed { 7 } else { 6 });
         assert_eq!(raw.contains("move_task"), allowed);
         assert!(
             raw.contains("find_tools")
+                && raw.contains("invoke_tool")
                 && raw.contains("ask_user")
                 && raw.contains("list_chat_attachments")
         );
@@ -423,9 +424,12 @@ impl Gateway for Fixture {
         } else if last.content.contains("list_chat_attachments")
             && last.content.contains("\"tools\"")
         {
-            assert!(tools.iter().any(|d| d.name == "list_chat_attachments"));
-            msg.tool_calls
-                .push(call("list_chat_attachments", json!({})));
+            assert!(!tools.iter().any(|d| d.name == "list_chat_attachments"));
+            assert!(tools.iter().any(|d| d.name == "invoke_tool"));
+            msg.tool_calls.push(call(
+                "invoke_tool",
+                json!({"name":"list_chat_attachments","arguments":{}}),
+            ));
         } else if last.content.contains("Sent files only") && last.content.contains("image/png") {
             let list: Value = serde_json::from_str(&last.content).unwrap();
             msg.tool_calls.push(call(
@@ -517,8 +521,15 @@ impl Gateway for Fixture {
             msg.tool_calls
                 .push(call("find_tools", json!({"query":"move_task"})));
         } else if last.content.contains("move_task") {
-            assert!(tools.iter().any(|d| d.name == "move_task"));
-            msg.tool_calls.push(call("move_task", json!({})));
+            assert!(!tools.iter().any(|d| d.name == "move_task"));
+            assert!(tools.iter().any(|d| d.name == "invoke_tool"));
+            let found: Value = serde_json::from_str(&last.content).unwrap();
+            assert_eq!(found["transport"], "invoke_tool_v1");
+            assert_eq!(found["tools"][0]["name"], "move_task");
+            msg.tool_calls.push(call(
+                "invoke_tool",
+                json!({"name":"move_task","arguments":{}}),
+            ));
         } else {
             delta("已");
             if last.content == "wait" || last.content == "stop" {

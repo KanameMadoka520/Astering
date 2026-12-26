@@ -20,7 +20,7 @@ delete_bucket,bucket_tools.go,server/crates/app/src/assistant/lanes/edits.rs,领
 delete_note,notes_tools.go,server/crates/app/src/notes/agent.rs,领域合成验证,assistant::tests::domain::real_note_actions,旧版参数及副作用全量差分 / 浏览器回归
 delete_task,agent.go,server/crates/app/src/assistant/batch.rs,领域合成验证,assistant::tests::domain::real_batch_actions,旧版参数及副作用全量差分 / 浏览器回归
 find_mcp_tools,mcp_agent.go,server/crates/agent-runtime/src/engine/external.rs,会话合成验证,tests::routes::agent::private_profiles,真实提供商联调
-find_tools,tools.go,server/crates/agent-runtime/src/engine.rs,会话合成验证,tests::routes::agent::private_profiles / conversation_cases,跨版本恢复和真实模型联调
+find_tools,tools.go,server/crates/agent-runtime/src/engine/discovery.rs,运行时合成验证,engine::discovery::tests,真实付费渠道和多浏览器测试
 get_compass_entry,compass_tools.go,server/crates/app/src/compass/agent.rs,领域合成验证,assistant::tests::domain::real_compass_actions,旧版参数及副作用全量差分 / 浏览器回归
 get_compass_revision,compass_tools.go,server/crates/app/src/compass/agent.rs,领域合成验证,assistant::tests::domain::real_compass_actions,旧版参数及副作用全量差分 / 浏览器回归
 get_compass_space,compass_tools.go,server/crates/app/src/compass/agent.rs,领域合成验证,assistant::tests::domain::real_compass_actions,旧版参数及副作用全量差分 / 浏览器回归
@@ -37,7 +37,7 @@ get_task_repeat_bucket,bucket_tools.go,server/crates/app/src/assistant/lanes.rs,
 get_task_routine,routine_tools.go,server/crates/app/src/assistant/read.rs,领域合成验证,assistant::tests::domain::real_routine_actions,旧版参数及副作用全量差分 / 浏览器回归
 get_task_routine_history,routine_tools.go,server/crates/app/src/assistant/read.rs,领域合成验证,assistant::tests::domain::real_routine_actions,旧版参数及副作用全量差分 / 浏览器回归
 insert_chat_image,tools_chat_images.go,server/crates/app/src/assistant/images.rs,会话及领域合成验证,assistant::tests::domain::real_image_actions,旧版审核和正文边界兼容
-invoke_tool,prefix_cache.go,,待实现,,完整兼容验收
+invoke_tool,prefix_cache.go,server/crates/agent-runtime/src/engine/discovery.rs,运行时合成验证,engine::discovery::tests,真实付费渠道和多浏览器测试
 list_buckets,bucket_tools.go,server/crates/app/src/assistant/lanes.rs,领域合成验证,assistant::tests::domain::real_board_actions,负 ID 保存筛选器联调
 list_calendar_events,tools_calendar.go,server/crates/app/src/assistant/read.rs,领域合成验证,assistant::tests::lab_domain_actions,完整过滤与分页兼容
 list_chat_attachments,tools.go,server/crates/agent-runtime/src/engine/conversation.rs,会话合成验证,tests::routes::agent::private_profiles / conversation_cases,跨版本恢复和真实模型联调

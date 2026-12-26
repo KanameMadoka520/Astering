@@ -37,7 +37,8 @@ for path in sorted((host / "catalog").glob("*.rs")):
 assert declarations <= catalog.keys(), declarations - catalog.keys()
 runtime = {
     "ask_user": "engine/conversation",
-    "find_tools": "engine",
+    "find_tools": "engine/discovery",
+    "invoke_tool": "engine/discovery",
     "list_chat_attachments": "engine/conversation",
     "read_tool_result": "engine/conversation",
     "view_attachment": "engine/conversation",

@@ -372,3 +372,16 @@ pnpm typecheck
 ```
 
 `server/target/conversations-notes4.log` 的应用测试 22 项通过，覆盖一批跨项目更改中的回滚、再次授权、成员访问、评论与关联、录音分句、版本冲突、剧本化的工具发现和审核。以上使用合成账号和本机模拟模型。另有 19 项对话前端单测在 `server/target/conversations-notes2.log` 通过。完整浏览器联测、旧版副作用差分及父级隔离测试库的用例仍需另跑。
+
+### 固定工具声明与模型协议
+
+保留 90 个直接名称，另有 .81 的 `invoke_tool` 包装器。运行时用稳定的函数入口发送请求。调用 `find_tools` 后把授权范围内的参数结构写入工具结果。按全名命中时只提供该项，关键词一次最多五项，后续请求的工具声明不随发现列表增长。已加载工具可在当前轮次内复用，自动压缩后按需重新发现。跨对话不会继承其他人的授权。兼容直接工具调用，未加载的非核心调用仍需发现。交互入口不能把 `invoke_tool` 再嵌套成另一个入口，也不能经由它调用联网搜索、委派或 MCP。
+
+执行队列按实际工具名称验权、审核和计费。原请求保留模型给出的调用编号与函数名，审核时编辑的参数回填原包装。Gemini 请求使用 `parametersJsonSchema`，按上游返回的真实编号配对；缺少编号时仅在本地追踪，临时编号不回送。上游签名只在当前请求或加密暂停记录内保留，恢复后用于同一模型的协议配对。公开消息、工具回执、完成记录和摘要不带签名。思考文本不写入上述记录。
+
+`server/target/conversations-prefix1.log` 中运行时 27 项和隔离服务 `private_profiles` 联测通过。包括 60 个工具逐个发现后声明未变、上限校验、禁止跨入口、审核编辑、切换权限、Gemini 暂停恢复、共享连接及附件读取。仍需在线协议互通和长时间负载验证。没有在本轮使用真实服务商密钥。
+
+```sh
+cargo test --locked -p astering-agent-runtime --lib -- --test-threads=1
+cargo test --locked --all-features -p astering-conversations --lib private_profiles -- --ignored --nocapture
+```

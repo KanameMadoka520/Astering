@@ -31,11 +31,12 @@ impl State {
         let mut defs = if required {
             vec![]
         } else {
-            visible_tools(&self.input, domain, &self.available)
+            visible_tools(&self.input, domain, &BTreeSet::new())
         };
         if self.interactive && !required {
-            super::conversation::extend(&mut defs, Some(&self.available));
+            super::conversation::extend(&mut defs, Some(&BTreeSet::new()));
         }
+        super::discovery::advertise(&mut defs);
         if !self.input.mcp_server_ids.is_empty() && !required {
             defs.extend(super::external::definitions())
         }

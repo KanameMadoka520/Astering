@@ -86,6 +86,7 @@ impl State {
         let names = domain.iter().map(|d| d.name.clone()).collect();
         let mut defs = visible_tools(options, domain, &names);
         extend(&mut defs, None);
+        super::discovery::advertise(&mut defs);
         defs
     }
 
