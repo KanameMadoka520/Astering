@@ -33,6 +33,7 @@ const CHANGES: &[Change] = &[
     change!("0004_realtime", "astering_realtime_signal()"),
     change!("0005_notification_mail", "astering_notification_outbox"),
     change!("0006_account_warnings", "astering_account_warnings"),
+    change!("0007_totp_replay", "aster_totp_replay"),
 ];
 
 type Check<T> = Result<T, &'static str>;
@@ -173,7 +174,9 @@ async fn revert(db: &mut PgConnection, from: usize) -> Check<()> {
     }
     // Do not race a worker which has persisted a delivery but hasn't committed.
     for c in CHANGES[..from].iter().rev() {
-        if c.table.ends_with("()") {
+        // The TOTP ledger has its own locked expiry check. Old entries do
+        // not block a rollback once every usable step has expired.
+        if c.table.ends_with("()") || c.key == "0007_totp_replay" {
             execute(db, c.down).await?;
             continue;
         }
