@@ -2,6 +2,7 @@
 mod access;
 mod board;
 mod collaboration;
+mod compass;
 mod config;
 mod drive;
 mod error;
@@ -97,6 +98,7 @@ impl Application {
             .route("/info", get(info))
             .merge(projects::routes())
             .merge(collaboration::routes())
+            .merge(compass::routes())
             .merge(self.0.drive.routes())
             .merge(notes::routes())
             .merge(board::routes())

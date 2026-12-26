@@ -10,7 +10,7 @@ SDK 路径都相对 `/api/v2`。以 `file_id` 标记网盘原件，以任务和�
 | --- | --- |
 | 浏览和筛选 | `GET /drive/files` 接受 `file_id`、`page`、`search`、`category`、`trash`、`pinned` 和 `images`。布尔参数用 true 或 false。每页 60 条，置顶在前，再按文件 ID 倒序。total 是筛选结果总数，categories 和 bytes 始终覆盖原件及回收站。 |
 | 上传 | `POST /drive/files` 以 FormData 单字段 `file` 提交，返回包含 revision 的 DriveFile。浏览器自动生成 multipart boundary。上传进度宜用 XMLHttpRequest.upload，上传结束到确认之间显示正在保存。 |
-| 预览和下载 | `GET /drive/files/{file}/preview` 和 `/download` 使用当前账户的凭据。登录账户切换或预览卸载时应中断请求并释放对象 URL。422 及 4038 表示没有可用缩略图，503 及 4037 表示繁忙。预览失败可以显示文件类型和下载入口，不能直接把未知 MIME 的文件嵌进页面。 |
+| 预览和下载 | `GET /drive/files/{file}/preview` 和 `/download` 使用当前账户的凭据。网盘预览可选 ?size=sm、md、lg 或 xl，默认 100 像素，网格可按 400 像素的 lg 请求。登录账户切换或预览卸载时应中断请求并释放对象 URL。422 及 4038 表示没有可用缩略图，503 及 4037 表示繁忙。预览失败可以显示文件类型和下载入口，不能直接把未知 MIME 的文件嵌进页面。 |
 | 修改分类和置顶 | `PATCH /drive/files/{file}` 传 `action: "edit"` 和完整的 name、category、pinned、revision。服务端按原件检查 revision，成功后使用返回的新值。 |
 | 引用 | `GET /drive/files/{file}/usages` 返回数组。restricted 为 true 时，展示“仍有你无权查看的引用”，无跳转。移除聊天、正文插图或附件并不会删除网盘原件。 |
 | 回收站 | PATCH 传 action 为 trash 或 restore，以及当前 revision。移入回收站前要给用户展示引用。有引用时须二次确认，发 confirm=true。已有任务附件保持可读，此时不能新增附加或选作背景。 |

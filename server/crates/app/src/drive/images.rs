@@ -117,6 +117,10 @@ async fn process<T: Send + 'static>(
 }
 
 pub(super) async fn validate(store: &Store, item: &File) -> Result<()> {
+    dimensions(store, item).await.map(|_| ())
+}
+
+pub(super) async fn dimensions(store: &Store, item: &File) -> Result<(i32, i32)> {
     if item.size > MAX_SOURCE {
         return Err(LARGE);
     }
@@ -124,7 +128,10 @@ pub(super) async fn validate(store: &Store, item: &File) -> Result<()> {
     if source.image.is_none() {
         return Err(NO_PREVIEW);
     }
-    process(store, source.file, |_| Ok(())).await
+    process(store, source.file, |raster| {
+        Ok((raster.width() as i32, raster.height() as i32))
+    })
+    .await
 }
 
 pub(super) async fn preview(

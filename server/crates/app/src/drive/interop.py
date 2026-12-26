@@ -140,7 +140,10 @@ def checks(go, base, root, accounts):
     assert owner(DRIVE+"?pinned=true&category=目录&search=画面").json()["total"] == 1
     assert owner(DRIVE+"?page=2").json()["files"] == []
     original_headers = assert_revalidate(owner, path+"/download", "image/png", image)
-    assert_revalidate(owner, path+"/preview", "image/jpeg")
+    small = assert_revalidate(owner, path+"/preview", "image/jpeg")
+    large = assert_revalidate(owner, path+"/preview?size=lg", "image/jpeg")
+    assert small != large
+    owner(path+"/preview?size=oversize", code=422)
     assert owner(path+"/download", Range="bytes=2-6", code=206).content == image[2:7]
     owner(path+"/download", Range="bytes=9999-", code=416)
     print("ok • revisions, pinning, categories, pagination, ranges and authenticated revalidation")

@@ -6,6 +6,7 @@ mod avatar;
 mod background;
 mod blob;
 mod images;
+pub(crate) mod mounts;
 mod references;
 mod richtext;
 mod upload;
@@ -472,17 +473,30 @@ async fn download(
     blob::download(&app.0.drive, item.file, headers).await
 }
 
+#[derive(Deserialize)]
+struct Preview {
+    size: Option<String>,
+}
+
 async fn preview(
     State(app): State<Application>,
     actor: Actor,
     Path(id): Path<i64>,
     headers: HeaderMap,
+    Query(q): Query<Preview>,
 ) -> Result<Response> {
+    let width = match q.size.as_deref().unwrap_or("sm") {
+        "sm" => 100,
+        "md" => 200,
+        "lg" => 400,
+        "xl" => 800,
+        _ => return Err(Problem::invalid()),
+    };
     let item = lookup(&app, &actor, id).await?;
     if item.purging {
         return Err(TRASHED);
     }
-    images::preview(&app.0.drive, item.file, 100, headers).await
+    images::preview(&app.0.drive, item.file, width, headers).await
 }
 
 #[derive(Deserialize)]
