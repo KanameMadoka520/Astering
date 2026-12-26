@@ -3,6 +3,7 @@
 	import { forgetDevice } from './native/bridge'
 	import { QueryClientProvider } from '@tanstack/svelte-query'
 	import { signIn, Failure, type Session, type SignIn } from './core/session'
+	import { readEntry, takeEntry, type Entry } from './access/entry'
 	import { takeInvitation } from './guest/invitation'
 	import { Navigation } from './core/navigation.svelte'
 	import { clearBoardPreferences } from './board/preferences'
@@ -26,6 +27,7 @@
 	const publicPath = location.pathname.startsWith('/p/')
 	const slug = /^\/p\/([a-z0-9][a-z0-9-]{2,47})\/?$/.exec(location.pathname)?.[1]
 	const invite = publicPath ? undefined : takeInvitation()
+	let entry = $state.raw<Entry | undefined>(publicPath || invite ? undefined : takeEntry())
 	const nav = new Navigation()
 	let generation = 0
 	let channel: BroadcastChannel | undefined
@@ -74,6 +76,9 @@
 		}
 		session?.close()
 		session = next
+		if (entry?.kind === 'remove')
+			nav.go('/user/settings/deletion#accountDeletionConfirm=' + entry.token, true)
+		if (entry?.kind !== 'authorize') entry = undefined
 		next.connectDevice(nav.go)
 		offline = false
 		displayFor(next)
@@ -96,15 +101,42 @@
 		const media = matchMedia('(prefers-color-scheme: dark)')
 		const update = () => (dark = media.matches)
 		media.addEventListener('change', update)
-		window.addEventListener('popstate', nav.pop)
+		// Pasting an emailed fragment into the current tab is a same-document
+		// navigation. Consume it before the router stores a URL snapshot.
+		const receiveEntry = () => {
+			if (publicPath || invite) return false
+			const incoming = readEntry(new URL(location.href))
+			if (!incoming) return false
+			if (!nav.mayLeave()) {
+				history.replaceState(history.state, '', nav.url)
+				return true
+			}
+			history.replaceState(history.state, '', '/')
+			nav.url = new URL(location.href)
+			if (incoming.kind === 'remove' && session) {
+				nav.go('/user/settings/deletion#accountDeletionConfirm=' + incoming.token, true)
+				return true
+			}
+			if (!['authorize', 'remove', 'login'].includes(incoming.kind)) reset()
+			entry = incoming
+			return true
+		}
+		const pop = () => {
+			if (!receiveEntry()) nav.pop()
+		}
+		window.addEventListener('popstate', pop)
+		window.addEventListener('hashchange', receiveEntry)
 		if (!publicPath && !invite && typeof BroadcastChannel !== 'undefined') {
 			channel = new BroadcastChannel('astering.session')
 			channel.onmessage = () => {
+				if (!session && entry && !['authorize', 'remove'].includes(entry.kind)) return
+				entry = undefined
 				reset()
 				nav.go('/', true)
 			}
 		}
-		if (!publicPath && !invite)
+		if (entry && !['login', 'authorize', 'remove'].includes(entry.kind)) pending = false
+		else if (!publicPath && !invite)
 			void login({ kind: 'resume' })
 				.catch((error) => {
 					offline = !(error instanceof Failure && [400, 401, 403].includes(error.status))
@@ -113,7 +145,8 @@
 				.finally(() => (pending = false))
 		return () => {
 			channel?.close()
-			window.removeEventListener('popstate', nav.pop)
+			window.removeEventListener('popstate', pop)
+			window.removeEventListener('hashchange', receiveEntry)
 			media.removeEventListener('change', update)
 			reset()
 		}
@@ -154,6 +187,21 @@
 	<div class="stage" role="status">
 		<Brand /><span>{lang === 'zh-CN' ? '正在恢复登录…' : 'Restoring session…'}</span>
 	</div>
+{:else if session && entry?.kind === 'authorize'}
+	{#await import('./access/Authorize.svelte')}
+		<div class="stage" role="status">
+			<Brand />
+			{lang === 'zh-CN' ? '正在核对授权…' : 'Checking authorization…'}
+		</div>
+	{:then page}
+		<page.default {entry} {session} zh={lang === 'zh-CN'} leave={() => (entry = undefined)} />
+	{:catch}
+		<div class="stage" role="alert">
+			{lang === 'zh-CN'
+				? '授权页面加载失败，请返回原应用重试。'
+				: 'Could not load authorization. Retry from the app.'}
+		</div>
+	{/await}
 {:else if session}
 	{#key session}
 		<QueryClientProvider client={session.cache}>
@@ -161,5 +209,13 @@
 		</QueryClientProvider>
 	{/key}
 {:else}
-	<Login {lang} {language} {login} {offline} />
+	<Login
+		{entry}
+		change={(next) => (entry = next)}
+		navigate={(path) => nav.go(path, true)}
+		{lang}
+		{language}
+		{login}
+		{offline}
+	/>
 {/if}

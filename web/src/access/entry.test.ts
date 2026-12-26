@@ -1,0 +1,115 @@
+import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest'
+import { readEntry, nativeTarget, begin, receive } from './entry'
+const origin = 'https://astering.example.test'
+const parse = (s: string) => readEntry(new URL(s, origin))
+const credential = 'abcd'.repeat(16)
+describe('mail and native sign-in entry', () => {
+	for (const [name, kind] of [
+		['userEmailConfirm', 'confirm'],
+		['userPasswordReset', 'reset'],
+		['accountDeletionConfirm', 'remove'],
+	]) {
+		it('handles a fresh and a legacy ' + kind + ' link', () => {
+			for (const delimiter of ['#', '?'])
+				expect(parse('/' + delimiter + name + '=' + credential)).toEqual({ kind, token: credential })
+			expect(parse('/?' + name + '=' + credential + '#' + name + '=' + credential)).toEqual({
+				kind: 'invalid',
+			})
+		})
+	}
+	it('does not treat a public share as an invitation', () => {
+		expect(parse('/register#invite-link=' + credential)).toEqual({ kind: 'register', invitation: credential })
+		expect(parse('/#invite-link=' + credential)?.kind).toBe('invalid')
+		expect(parse('/#share-auth-token=' + credential)).toBeUndefined()
+	})
+	for (const unsafe of [
+		'https://example.test/x',
+		'https://127.0.0.1:42',
+		'javascript:void(0)',
+		'http://127.1:42',
+		'http://127.0.0.1.test',
+		'http://user@localhost',
+		'http://localhost:20/?state=other',
+		'http://localhost:3/?code=old',
+		'http://127.0.0.1/#foo',
+		'astering-login://cb?error=fake',
+	]) {
+		it('declines callback ' + unsafe, () => expect(nativeTarget(unsafe)).toBeUndefined())
+	}
+	for (const safe of [
+		'astering-phone://native',
+		'vikunja-cli://login',
+		'http://[::1]:8000/callback',
+		'http://localhost/',
+		'http://127.0.0.1:24/callback',
+	]) {
+		it('accepts ' + safe, () => {
+			const query = new URLSearchParams({
+				response_type: 'code',
+				client_id: 'app',
+				redirect_uri: safe,
+				state: 'a+b@c',
+				code_challenge: 'a'.repeat(43),
+				code_challenge_method: 'S256',
+			})
+			const url = '/oauth/authorize?' + query.toString()
+			const action = parse(url)
+			expect(action).toEqual({ kind: 'authorize', body: Object.fromEntries(query) })
+			expect(parse('/login#redirect=' + encodeURIComponent(url))).toEqual(action)
+			expect(parse(url + '&state=other')?.kind).toBe('invalid')
+		})
+	}
+	it('never sends a login to a copied external destination', () => {
+		expect(parse('/login#redirect=https://example.test')?.kind).toBe('invalid')
+	})
+})
+describe('provider handoff', () => {
+	beforeEach(() => vi.stubGlobal('location', { origin }))
+	afterEach(() => vi.unstubAllGlobals())
+	function flow() {
+		const mem = new Map<string, string>()
+		const storage = {
+			getItem: (k: string) => mem.get(k) ?? null,
+			setItem: (k: string, v: string) => mem.set(k, v),
+			removeItem: (k: string) => mem.delete(k),
+		}
+		const login = new URL(
+			begin(
+				{ key: 'lab', client_id: 'client', auth_url: 'https://id.example.test/login' },
+				true,
+				'/calendar',
+				storage,
+			),
+		)
+		const callback = parse('/auth/openid/lab?code=test&state=' + login.searchParams.get('state'))
+		if (callback?.kind !== 'openid') throw Error()
+		return { storage, login, callback }
+	}
+	it('matches issuer and state once, preserving nonce without a password', () => {
+		const { login, storage, callback } = flow()
+		expect(receive(callback, storage)).toEqual({
+			body: {
+				code: 'test',
+				nonce: login.searchParams.get('nonce'),
+				redirect_url: origin + '/auth/openid/lab',
+			},
+			provider: 'lab',
+			factor: true,
+			target: '/calendar',
+		})
+		expect(receive(callback, storage)).toBeUndefined()
+	})
+	it('refuses another issuer, an altered state or an expired link', () => {
+		for (const change of [{ state: 'other' }, { provider: 'else' }]) {
+			const { storage, callback } = flow()
+			expect(receive({ ...callback, ...change }, storage)).toBeUndefined()
+		}
+		const { storage, callback } = flow()
+		const time = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 610000)
+		try {
+			expect(receive(callback, storage)).toBeUndefined()
+		} finally {
+			time.mockRestore()
+		}
+	})
+})

@@ -1,0 +1,192 @@
+import type { AuthorizeRequestWritable, Provider } from '@sdk/types.gen'
+
+export type Entry =
+	| { kind: 'confirm' | 'reset' | 'remove'; token: string }
+	| { kind: 'register'; invitation?: string }
+	| { kind: 'recover' | 'invalid' | 'login' }
+	| { kind: 'authorize'; body: AuthorizeRequestWritable }
+	| { kind: 'openid'; provider: string; code: string; state: string }
+
+const keyPattern = /^[A-Za-z0-9_-]{1,128}$/
+function single(params: URLSearchParams, name: string) {
+	const values = params.getAll(name)
+	return values.length === 1 ? values[0] : ''
+}
+function accountLink(url: URL): Entry | undefined {
+	const fragment = new URLSearchParams(url.hash.slice(1))
+	const fields = ['userEmailConfirm', 'userPasswordReset', 'accountDeletionConfirm', 'invite-link'] as const
+	const links = fields.flatMap((name) =>
+		[...fragment.getAll(name), ...url.searchParams.getAll(name)].map((raw) => ({ name, raw })),
+	)
+	if (links.length === 0) return
+	const { name, raw } = links[0]
+	if (links.length !== 1 || !/^[a-zA-Z0-9_-]{12,512}$/.test(raw)) return { kind: 'invalid' }
+	if (name === 'invite-link')
+		return /^\/register\/?$/.test(url.pathname) ? { kind: 'register', invitation: raw } : { kind: 'invalid' }
+	return {
+		kind: name === 'userEmailConfirm' ? 'confirm' : name === 'userPasswordReset' ? 'reset' : 'remove',
+		token: raw,
+	}
+}
+
+// Only the app's custom schemes and literal loopback hosts accepted by
+// the server may receive a one-use code. Never forward a bearer token.
+export function nativeTarget(raw: string) {
+	if (!raw || raw.length > 4096 || /[\s#\\]/.test(raw)) return
+	let url: URL
+	try {
+		url = new URL(raw)
+	} catch {
+		return
+	}
+	if (
+		url.username ||
+		url.password ||
+		url.searchParams.has('state') ||
+		url.searchParams.has('code') ||
+		url.searchParams.has('error')
+	)
+		return
+	if (/^(?:astering|vikunja)-[a-z0-9.+-]*:$/.test(url.protocol)) return url
+	const host = /^http:\/\/(\[.*?\]|[^\/?#:]+)(?::\d+)?(?:[\/?]|$)/i.exec(raw)?.[1]?.toLowerCase()
+	if (
+		host &&
+		host === url.hostname &&
+		(host === 'localhost' || host === '[::1]' || /^127(?:\.\d{1,3}){3}$/.test(host))
+	)
+		return url
+}
+export function readEntry(url: URL): Entry | undefined {
+	const account = accountLink(url)
+	if (account) return account
+	const path = url.pathname.replace(/\/$/, '')
+	if (path === '/register') return { kind: 'register' }
+	if (path === '/get-password-reset') return { kind: 'recover' }
+	if (path === '/password-reset') return { kind: 'invalid' }
+	if (path.startsWith('/auth/openid/')) {
+		const provider = path.slice('/auth/openid/'.length)
+		const code = single(url.searchParams, 'code'),
+			state = single(url.searchParams, 'state')
+		if (!keyPattern.test(provider) || !code || code.length > 8192 || !state || url.searchParams.has('error'))
+			return { kind: 'invalid' }
+		return { kind: 'openid', provider, code, state }
+	}
+	if (path === '/login') {
+		if (!url.hash.startsWith('#redirect=')) return { kind: 'login' }
+		let next = ''
+		try {
+			next = decodeURIComponent(url.hash.slice(10))
+		} catch {
+			return { kind: 'invalid' }
+		}
+		if (!next.startsWith('/oauth/authorize?')) return { kind: 'invalid' }
+		return readEntry(new URL(next, url.origin))
+	}
+	if (path === '/oauth/authorize') {
+		const query = url.searchParams
+		const body: AuthorizeRequestWritable = {}
+		for (const k of [
+			'client_id',
+			'code_challenge',
+			'code_challenge_method',
+			'redirect_uri',
+			'response_type',
+			'state',
+		] as const) {
+			if (query.getAll(k).length > 1) return { kind: 'invalid' }
+			body[k] = single(query, k)
+		}
+		if (
+			body.response_type !== 'code' ||
+			!body.client_id ||
+			body.client_id.length > 255 ||
+			body.code_challenge_method !== 'S256' ||
+			!/^([\w-]{43})$/.test(body.code_challenge || '') ||
+			!nativeTarget(body.redirect_uri || '') ||
+			(body.state?.length || 0) > 4096
+		)
+			return { kind: 'invalid' }
+		return { kind: 'authorize', body }
+	}
+}
+export function takeEntry() {
+	const entry = readEntry(new URL(location.href))
+	if (entry) history.replaceState(null, '', '/')
+	return entry
+}
+
+interface Pending {
+	key: string
+	nonce: string
+	state: string
+	expires: number
+	factor: boolean
+	target: string
+}
+const pendingKey = 'astering.openid.pending'
+function random() {
+	return Array.from(crypto.getRandomValues(new Uint8Array(32)), (v) => v.toString(16).padStart(2, '0')).join(
+		'',
+	)
+}
+export function begin(
+	provider: Provider,
+	factor: boolean,
+	target: string,
+	store: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> = sessionStorage,
+) {
+	const key = provider.key || ''
+	if (!provider.client_id || !keyPattern.test(key)) throw new Error('Invalid provider')
+	const url = new URL(provider.auth_url || '')
+	if (url.protocol !== 'https:' || url.username || url.password || url.hash)
+		throw new Error('Invalid authorization endpoint')
+	const pending: Pending = {
+		key,
+		nonce: random(),
+		state: random(),
+		expires: Date.now() + 600000,
+		factor,
+		target,
+	}
+	for (const [k, v] of Object.entries({
+		client_id: provider.client_id,
+		redirect_uri: location.origin + '/auth/openid/' + key,
+		response_type: 'code',
+		scope: provider.scope || 'openid profile email',
+		state: pending.state,
+		nonce: pending.nonce,
+	}))
+		url.searchParams.set(k, v)
+	store.setItem(pendingKey, JSON.stringify(pending))
+	return url.href
+}
+export function receive(
+	entry: Extract<Entry, { kind: 'openid' }>,
+	store: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> = sessionStorage,
+) {
+	const saved = store.getItem(pendingKey)
+	if (!saved) return
+	store.removeItem(pendingKey)
+	let p: Pending
+	try {
+		p = JSON.parse(saved)
+	} catch {
+		return
+	}
+	if (
+		!p ||
+		p.key !== entry.provider ||
+		!Number.isFinite(p.expires) ||
+		p.expires <= Date.now() ||
+		entry.state !== p.state ||
+		!/^[0-9a-f]{64}$/.test(p.nonce) ||
+		typeof p.target !== 'string'
+	)
+		return
+	return {
+		provider: p.key,
+		body: { code: entry.code, redirect_url: location.origin + '/auth/openid/' + p.key, nonce: p.nonce },
+		factor: !!p.factor,
+		target: p.target,
+	}
+}

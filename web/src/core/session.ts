@@ -107,7 +107,7 @@ async function sendUpload(req: Request, signal: AbortSignal, token: string, prog
 	}).finally(() => signal.removeEventListener('abort', interrupt))
 }
 
-const anonymous = transport()
+export const anonymous = transport()
 export const accounts = async () =>
 	(await api.authAccountSessionsList({ client: anonymous, headers: manage })).data.accounts ?? []
 export async function forget(session_id: string) {
@@ -131,20 +131,29 @@ function keyOf(token?: string) {
 }
 
 export type SignIn =
-	{ kind: 'resume' } | { kind: 'login'; body: LoginWritable } | { kind: 'switch'; session_id: string }
+	| {
+			kind: 'openid'
+			provider: string
+			body: { code: string; redirect_url: string; nonce: string; totp_passcode?: string }
+	  }
+	| { kind: 'resume' }
+	| { kind: 'login'; body: LoginWritable }
+	| { kind: 'switch'; session_id: string }
 export async function signIn(request: SignIn, expired: () => void): Promise<Session> {
 	return exclusive(async () => {
 		const client = anonymous
 		const result =
-			request.kind === 'login'
-				? await api.authLogin({ client, body: request.body })
-				: request.kind === 'switch'
-					? await api.authAccountSessionsSwitch({
-							client,
-							headers: manage,
-							body: { session_id: request.session_id },
-						})
-					: await api.authRefreshToken({ client })
+			request.kind === 'openid'
+				? await api.authOpenidCallback({ client, body: request.body, path: { provider: request.provider } })
+				: request.kind === 'login'
+					? await api.authLogin({ client, body: request.body })
+					: request.kind === 'switch'
+						? await api.authAccountSessionsSwitch({
+								client,
+								headers: manage,
+								body: { session_id: request.session_id },
+							})
+						: await api.authRefreshToken({ client })
 		if (!result.data.token) throw new Failure(401)
 		const session = new Session(result.data.token, expired)
 		try {

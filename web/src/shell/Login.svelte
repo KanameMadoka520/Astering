@@ -1,7 +1,10 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte'
 	import { ArrowRight, Plus, Eye, EyeOff, KeyRound, X } from '@lucide/svelte'
-	import { Failure, accounts, forget, type SignIn } from '../core/session'
+	import { info } from '@sdk/sdk.gen'
+	import { begin, readEntry, receive, type Entry } from '../access/entry'
+	import type { AuthInfo, Provider } from '@sdk/types.gen'
+	import { anonymous, Failure, accounts, forget, type SignIn } from '../core/session'
 	import type { RememberedAccount } from '@sdk/types.gen'
 	import type { Lang } from '../board/types'
 	import Brand from './Brand.svelte'
@@ -10,8 +13,19 @@
 		lang,
 		language,
 		login,
+		entry,
+		change,
+		navigate,
 		offline = false,
-	}: { lang: Lang; language: () => void; login: (req: SignIn) => Promise<void>; offline?: boolean } = $props()
+	}: {
+		entry?: Entry
+		change: (v?: Entry) => void
+		navigate: (path: string) => void
+		lang: Lang
+		language: () => void
+		login: (req: SignIn) => Promise<void>
+		offline?: boolean
+	} = $props()
 	let zh = $derived(lang === 'zh-CN')
 	let username = $state(''),
 		password = $state(''),
@@ -26,10 +40,97 @@
 	async function refresh() {
 		known = await accounts()
 	}
+
+	let auth = $state.raw<AuthInfo>(),
+		unavailable = $state(false)
+	let callback = $state.raw<ReturnType<typeof receive>>()
+	let challenge = $state(''),
+		providerError = $state('')
+	let providers = $derived(auth?.openid_connect?.enabled ? (auth.openid_connect.providers ?? []) : [])
+	let local = $derived(auth?.local?.enabled !== false)
+	let access = $derived(
+		entry && ['register', 'confirm', 'reset', 'invalid', 'recover'].includes(entry.kind) ? entry : undefined,
+	)
+	const scope = new AbortController()
+	async function discover() {
+		unavailable = false
+		try {
+			auth = (await info({ client: anonymous, signal: scope.signal })).data.auth || {}
+		} catch {
+			unavailable = true
+		}
+	}
+	function choose(next?: Entry) {
+		password = ''
+		otp = ''
+		shown = false
+		code = false
+		failure = ''
+		providerError = ''
+		challenge = ''
+		callback = undefined
+		change(next)
+	}
+	function external(provider: Provider) {
+		try {
+			const target =
+				entry?.kind === 'authorize'
+					? '/oauth/authorize?' + new URLSearchParams(entry.body as Record<string, string>).toString()
+					: location.pathname
+			location.assign(begin(provider, challenge === provider.key, target))
+		} catch {
+			providerError = zh
+				? '无法打开登录服务。请确认允许此页面使用会话存储。'
+				: 'Unable to open the provider. Allow session storage and try again.'
+		}
+	}
+	async function finish() {
+		if (!callback || busy) return
+		const action = callback
+		callback = undefined
+		busy = true
+		try {
+			if (action.target.startsWith('/oauth/authorize?')) {
+				const redirect = readEntry(new URL(action.target, location.origin))
+				if (redirect?.kind === 'authorize') change(redirect)
+			}
+			await login({
+				kind: 'openid',
+				provider: action.provider,
+				body: { ...action.body, totp_passcode: otp || undefined },
+			})
+			if (/^\/(?:projects|tasks|ai|calendar|notes|compass|drive|user)(?:\/|$)/.test(action.target))
+				navigate(action.target)
+		} catch (e) {
+			if (e instanceof Failure && (e.code === 1017 || e.code === 1039)) {
+				challenge = action.provider
+				providerError = zh
+					? '请再次选择刚才的登录服务，然后输入两步验证码。'
+					: 'Select the same provider again, then enter your two-factor code.'
+			} else
+				providerError = zh
+					? '登录授权已失效或被拒绝，请重新登录。'
+					: 'Sign-in was refused or expired. Please start again.'
+		} finally {
+			busy = false
+			otp = ''
+		}
+	}
 	onMount(() => {
 		void refresh().catch(() => {
 			known = []
 		})
+		void discover()
+		if (entry?.kind === 'openid') {
+			try {
+				callback = receive(entry)
+			} catch {
+				callback = undefined
+			}
+			if (!callback) choose({ kind: 'invalid' })
+			else if (!callback.factor) void finish()
+		}
+		return () => scope.abort()
 	})
 	async function run(op: () => Promise<void>) {
 		if (busy) return
@@ -64,7 +165,7 @@
 	}
 </script>
 
-<main class="entry">
+<main class={['entry', { compact: access?.kind === 'register' }]}>
 	<header>
 		<Brand />
 		<div class="rule"></div>
@@ -86,89 +187,185 @@
 		</div>
 	</section>
 	<section class="door">
-		<form onsubmit={submit}>
-			<div class="top">
-				<KeyRound size={20} />
-				<div class="tape"></div>
-			</div>
-			<h2>{zh ? '登录工作台' : 'Sign in'}</h2>
-			{#if offline}<p class="issue">
-					{zh ? '无法恢复登录。请检查网络。' : 'Unable to restore your session.'}
-					<button type="button" class="action" onclick={() => run(() => login({ kind: 'resume' }))}>
-						{zh ? '重试' : 'Retry'}
-					</button>
-				</p>{/if}
-			{#each known as entry (entry.session_id)}
-				<div class="remember">
-					<button
+		{#if access}
+			{#if access.kind === 'register' && !access.invitation && unavailable}
+				<div role="alert" class="issue">
+					{zh ? '无法读取注册设置。' : 'Could not load registration options.'}<button
 						type="button"
-						disabled={busy}
 						class="action"
-						onclick={() => run(() => login({ kind: 'switch', session_id: entry.session_id! }))}
+						onclick={discover}
 					>
-						{entry.name || entry.username}<ArrowRight size={16} />
-					</button>
-					<button
-						type="button"
-						disabled={busy}
-						class="icon-key"
-						aria-label={(zh ? '从此设备移除 ' : 'Forget ') + entry.username}
-						onclick={() =>
-							run(async () => {
-								await forget(entry.session_id!)
-								await refresh()
-							})}
-					>
-						<X size={16} />
+						{zh ? '重试' : 'Retry'}
+					</button><button type="button" class="action" onclick={() => choose()}>
+						{zh ? '返回登录' : 'Back to sign in'}
 					</button>
 				</div>
-			{/each}
-			<label>
-				{zh ? '用户名或邮箱' : 'Username or email'}
-				<input
-					autocomplete="username"
-					required
-					autocapitalize="off"
-					spellcheck="false"
-					bind:value={username}
-				/>
-			</label>
-			<label for="password">{zh ? '密码' : 'Password'}</label>
-			<div class="password">
-				<input
-					id="password"
-					type={shown ? 'text' : 'password'}
-					required
-					autocomplete="current-password"
-					bind:value={password}
-				/>
-				<button
-					type="button"
-					class="icon-key"
-					aria-label={shown ? (zh ? '隐藏密码' : 'Hide password') : zh ? '显示密码' : 'Show password'}
-					onclick={() => (shown = !shown)}
-				>
-					{#if shown}<EyeOff size={18} />{:else}<Eye size={18} />{/if}
-				</button>
-			</div>
-			{#if code}<label>
+			{:else}
+				{#await import('../access/Account.svelte')}
+					<p role="status">{zh ? '正在打开账号页面…' : 'Opening account page…'}</p>
+				{:then account}
+					{#key access}<account.default
+							entry={access}
+							{zh}
+							registration={auth ? local && !!auth.local?.registration_enabled : undefined}
+							back={() => choose()}
+						/>{/key}
+				{:catch}<p role="alert">
+						{zh ? '账号页面加载失败，请重新打开原链接。' : 'Reopen the original link to retry.'}
+					</p>{/await}
+			{/if}
+		{:else if callback?.factor}
+			<form
+				onsubmit={(e) => {
+					e.preventDefault()
+					void finish()
+				}}
+			>
+				<h2>{zh ? '两步验证' : 'Two-factor verification'}</h2>
+				<label>
 					{zh ? '两步验证码' : 'Verification code'}<input
-						bind:this={otpInput}
 						required
 						autocomplete="one-time-code"
 						inputmode="numeric"
 						bind:value={otp}
 					/>
-				</label>{/if}
-			<label class="stay">
-				<input type="checkbox" bind:checked={long} />{zh ? '保持登录状态' : 'Stay signed in'}
-			</label>
-			{#if failure}<p class="issue" role="alert">{failure}</p>{/if}
-			<button class="action primary" type="submit" disabled={busy}>
-				{busy ? (zh ? '正在验证…' : 'Verifying…') : zh ? '登录' : 'Sign in'}
-				<ArrowRight size={20} />
-			</button>
-		</form>
+				</label>
+				<button type="submit" class="primary action" disabled={busy}>
+					{zh ? '完成登录' : 'Finish sign-in'}<ArrowRight size={18} />
+				</button>
+				<button type="button" class="action" disabled={busy} onclick={() => choose()}>
+					{zh ? '取消' : 'Cancel'}
+				</button>
+			</form>
+		{:else}
+			<form onsubmit={submit}>
+				<div class="top">
+					<KeyRound size={20} />
+					<div class="tape"></div>
+				</div>
+				<h2>{zh ? '登录工作台' : 'Sign in'}</h2>
+				{#if entry?.kind === 'remove'}<p class="notice">
+						{zh
+							? '请先登录要注销的账号，再核对注销申请。'
+							: 'Sign in to the account you wish to delete to review the request.'}
+					</p>
+				{:else if entry?.kind === 'authorize'}<p class="notice">
+						{zh ? '登录后可核对应用权限，再决定是否授权。' : 'Review app access after signing in.'}
+					</p>{/if}
+				{#if offline}<p class="issue">
+						{zh ? '无法恢复登录。请检查网络。' : 'Unable to restore your session.'}
+						<button type="button" class="action" onclick={() => run(() => login({ kind: 'resume' }))}>
+							{zh ? '重试' : 'Retry'}
+						</button>
+					</p>{/if}
+				{#each known as entry (entry.session_id)}
+					<div class="remember">
+						<button
+							type="button"
+							disabled={busy}
+							class="action"
+							onclick={() => run(() => login({ kind: 'switch', session_id: entry.session_id! }))}
+						>
+							{entry.name || entry.username}<ArrowRight size={16} />
+						</button>
+						<button
+							type="button"
+							disabled={busy}
+							class="icon-key"
+							aria-label={(zh ? '从此设备移除 ' : 'Forget ') + entry.username}
+							onclick={() =>
+								run(async () => {
+									await forget(entry.session_id!)
+									await refresh()
+								})}
+						>
+							<X size={16} />
+						</button>
+					</div>
+				{/each}
+				{#if local}
+					<label>
+						{zh ? '用户名或邮箱' : 'Username or email'}
+						<input
+							autocomplete="username"
+							required
+							autocapitalize="off"
+							spellcheck="false"
+							bind:value={username}
+						/>
+					</label>
+					<label for="password">{zh ? '密码' : 'Password'}</label>
+					<div class="password">
+						<input
+							id="password"
+							type={shown ? 'text' : 'password'}
+							required
+							autocomplete="current-password"
+							bind:value={password}
+						/>
+						<button
+							type="button"
+							class="icon-key"
+							aria-label={shown ? (zh ? '隐藏密码' : 'Hide password') : zh ? '显示密码' : 'Show password'}
+							onclick={() => (shown = !shown)}
+						>
+							{#if shown}<EyeOff size={18} />{:else}<Eye size={18} />{/if}
+						</button>
+					</div>
+					{#if code}<label>
+							{zh ? '两步验证码' : 'Verification code'}<input
+								bind:this={otpInput}
+								required
+								autocomplete="one-time-code"
+								inputmode="numeric"
+								bind:value={otp}
+							/>
+						</label>{/if}
+					<label class="stay">
+						<input type="checkbox" bind:checked={long} />{zh ? '保持登录状态' : 'Stay signed in'}
+					</label>
+					{#if failure}<p class="issue" role="alert">{failure}</p>{/if}
+					<button class="action primary" type="submit" disabled={busy}>
+						{busy ? (zh ? '正在验证…' : 'Verifying…') : zh ? '登录' : 'Sign in'}
+						<ArrowRight size={20} />
+					</button>
+					<div class="more">
+						<button class="action" type="button" disabled={busy} onclick={() => choose({ kind: 'recover' })}>
+							{zh ? '忘记密码？' : 'Forgot password?'}
+						</button>
+						{#if auth?.local?.registration_enabled}<button
+								class="action"
+								type="button"
+								disabled={busy}
+								onclick={() => choose({ kind: 'register' })}
+							>
+								{zh ? '创建账号' : 'Create account'}
+							</button>{/if}
+					</div>
+				{:else if !providers.length}<p class="issue">
+						{zh
+							? '当前没有可用的登录方式，请联系管理员。'
+							: 'No sign-in method is available. Contact your administrator.'}
+					</p>
+				{/if}
+				{#if unavailable}<div class="more" role="status">
+						{zh ? '其他登录方式未加载' : 'Other sign-in options unavailable'}<button
+							disabled={busy}
+							type="button"
+							class="action"
+							onclick={discover}
+						>
+							{zh ? '重试' : 'Retry'}
+						</button>
+					</div>{/if}
+				{#if providerError}<p class="issue" role="alert">{providerError}</p>{/if}
+				{#each providers as provider (provider.key)}
+					<button class="action provider" type="button" disabled={busy} onclick={() => external(provider)}>
+						{zh ? '使用 ' + provider.name + ' 登录' : 'Sign in with ' + provider.name}<ArrowRight size={18} />
+					</button>
+				{/each}
+			</form>
+		{/if}
 	</section>
 	<footer>
 		<span class="digits">Astering / AGPL-3.0</span><a href="/credits/YHMX.txt" target="_blank" rel="noopener">
@@ -178,6 +375,40 @@
 </main>
 
 <style>
+	.more {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		align-items: center;
+		margin-top: 8px;
+		gap: 4px;
+		font-size: 0.875rem;
+	}
+	.more .action {
+		padding: 8px 0;
+		min-height: 44px;
+		background: transparent;
+		border: 0;
+	}
+	.provider {
+		width: 100%;
+		margin-top: 12px;
+		justify-content: space-between;
+		white-space: normal;
+		overflow-wrap: anywhere;
+		min-height: 46px;
+	}
+	.notice {
+		font-size: 0.875rem;
+		line-height: 1.55;
+		border-left: 3px solid var(--accent);
+		padding-inline-start: 10px;
+	}
+	form,
+	.door {
+		min-width: 0;
+	}
+
 	.entry {
 		margin: auto;
 		min-height: 100%;
@@ -418,6 +649,22 @@
 	@media (max-height: 530px) and (max-width: 760px) {
 		.plate {
 			display: none;
+		}
+	}
+	@media (max-width: 760px) and (max-height: 840px) {
+		.compact .plate {
+			padding-block: 12px;
+			min-height: 74px;
+		}
+		.compact strong {
+			display: none;
+		}
+		.compact h1 {
+			font-size: clamp(34px, 10vw, 46px);
+			margin: 0;
+		}
+		.compact .door {
+			padding-block: 16px;
 		}
 	}
 </style>

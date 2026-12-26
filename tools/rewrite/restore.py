@@ -121,7 +121,7 @@ def old(db,files):
 
 
 @contextmanager
-def new(db,files,*,automation_clock=False,bark_queue=False,hook_mode=None,local_smtp=None,cloud_probe=False):
+def new(db,files,*,automation_clock=False,bark_queue=False,hook_mode=None,local_smtp=None,cloud_probe=False,account_preview=False):
     assert db in created
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0))
@@ -134,6 +134,10 @@ def new(db,files,*,automation_clock=False,bark_queue=False,hook_mode=None,local_
         env.update(ASTERING_JOBS_MAIL="1",ASTERING_MAILER_ENABLED="true",
             ASTERING_MAILER_HOST="127.0.0.1",ASTERING_MAILER_PORT=str(local_smtp),
             ASTERING_MAILER_AUTHTYPE="none",ASTERING_MAILER_FROMEMAIL="sender@example.test")
+    if account_preview:
+        assert local_smtp is not None
+        env.update(ASTERING_SERVICE_ENABLEREGISTRATION='true',ASTERING_WEB_ROOT=str(ROOT/'web/dist'),
+                   ASTERING_SERVICE_PUBLICURL=f'http://{listen}/')
     if cloud_probe:
         # Noncredentials. Never redeem codes or invoke an upstream in tests.
         for provider in ("TODOIST","MICROSOFTTODO","TRELLO"):
