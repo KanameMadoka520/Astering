@@ -43,7 +43,7 @@ pub(super) struct Register {
     _schema: Option<String>,
 }
 
-fn validate_name(name: &str) -> Result<(), AuthError> {
+pub(super) fn validate_name(name: &str) -> Result<(), AuthError> {
     if !(3..=250).contains(&name.chars().count())
         || name.contains(|c: char| c.is_control() || c.is_whitespace())
         || name.contains([',', '@', '/', '\\', ':'])
@@ -210,7 +210,7 @@ fn filter(query: &str) -> Value {
     json!({"s":"","sort_by":null,"order_by":null,"filter":query,"filter_include_nulls":false})
 }
 
-async fn provision(
+pub(super) async fn provision(
     db: &mut PgConnection,
     uid: i64,
     name: &str,

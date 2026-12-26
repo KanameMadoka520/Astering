@@ -212,9 +212,36 @@ pub(super) async fn issue(
     long: bool,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: &HeaderMap,
-    mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    tx: sqlx::Transaction<'_, sqlx::Postgres>,
     mode: token::Delivery,
 ) -> Result<Response, AuthError> {
+    issue_session(
+        api,
+        user,
+        peer,
+        headers,
+        tx,
+        LoginMode::Ordinary(long, mode),
+    )
+    .await
+}
+
+pub(super) enum LoginMode<'a> {
+    Ordinary(bool, token::Delivery),
+    OpenId(&'a str, &'a str),
+}
+pub(super) async fn issue_session(
+    api: &Api,
+    user: &User,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: &HeaderMap,
+    mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    login: LoginMode<'_>,
+) -> Result<Response, AuthError> {
+    let (long, mode) = match login {
+        LoginMode::Ordinary(long, mode) => (long, mode),
+        LoginMode::OpenId(_, _) => (false, token::Delivery::Cookie),
+    };
     let sid = Uuid::new_v4().to_string();
     let raw = Zeroizing::new(token::random::<128>()?);
     let response = api.tokens(user, &sid, &raw, long, mode)?;
@@ -239,6 +266,14 @@ pub(super) async fn issue(
     .bind(Utc::now().naive_utc())
     .execute(&mut *tx)
     .await?;
+    if let LoginMode::OpenId(provider, hint) = login {
+        sqlx::query("UPDATE sessions SET oidc_provider_key=$2,oidcid_token=$3 WHERE id=$1")
+            .bind(sid)
+            .bind(provider)
+            .bind(hint)
+            .execute(&mut *tx)
+            .await?;
+    }
     tx.commit().await?;
     Ok(response)
 }

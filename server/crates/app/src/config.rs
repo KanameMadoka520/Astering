@@ -73,6 +73,7 @@ impl Config {
         };
         let mut auth = astering_identity::IdentityConfig::new(&secret, &public_url)
             .map_err(|_| "Invalid service configuration")?;
+        crate::openid::configure(&mut auth)?;
         auth.timezone = setting("SERVICE_TIMEZONE", "GMT");
         auth.caldav_enabled = setting("SERVICE_ENABLECALDAV", "true")
             .parse()

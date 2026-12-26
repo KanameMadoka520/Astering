@@ -46,14 +46,14 @@ impl Api {
     async fn profile(&self, headers: &HeaderMap) -> Result<Profile, AuthError> {
         let principal = self.config.parse_access(headers)?;
         // Explicit projection keeps credential and provider internals off the wire.
-        let profile = sqlx::query_as(
+        let mut profile:Profile = sqlx::query_as(
             "SELECT u.id, COALESCE(u.name,'') AS name, u.username,
                CASE WHEN $3 THEN NULL ELSE NULLIF(u.email,'') END AS email,
                NULLIF(u.pending_email,'') AS pending_email,
                u.created AT TIME ZONE 'UTC' AS created, u.updated AT TIME ZONE 'UTC' AS updated,
                COALESCE(u.deletion_scheduled_at, TIMESTAMP '0001-01-01') AT TIME ZONE 'UTC' AS deletion_scheduled_at,
                COALESCE(u.issuer='local',false) AS is_local_user,
-               CASE WHEN u.issuer IN ('local', 'ldap') THEN u.issuer ELSE '' END AS auth_provider,
+               coalesce(u.issuer,'') AS auth_provider,
                u.is_admin, COALESCE(u.email_reminders_enabled,false) AS email_reminders_enabled,
                COALESCE(u.discoverable_by_name,false) AS discoverable_by_name,
                COALESCE(u.discoverable_by_email,false) AS discoverable_by_email,
@@ -73,6 +73,7 @@ impl Api {
         if principal.expires_at <= Utc::now().timestamp() {
             return Err(AuthError::TOKEN);
         }
+        profile.auth_provider = self.config.provider_name(&profile.auth_provider);
         Ok(profile)
     }
 }

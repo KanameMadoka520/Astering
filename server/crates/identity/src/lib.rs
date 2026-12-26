@@ -26,6 +26,7 @@ mod local;
 pub use link::Link;
 mod mfa;
 mod oauth;
+pub mod openid;
 mod profile;
 use profile::preferences;
 mod sessions;
@@ -56,6 +57,7 @@ use throttle::Throttle;
 pub struct IdentityConfig {
     verified_features: Option<Arc<dyn invites::VerifiedFeatures>>,
     calendar: caldav::Cache,
+    openid: Option<Arc<openid::Providers>>,
     pub caldav_enabled: bool,
     signing: EncodingKey,
     verification: DecodingKey,
@@ -94,6 +96,7 @@ impl IdentityConfig {
         Ok(Self {
             verified_features: None,
             calendar: caldav::Cache::new()?,
+            openid: None,
             caldav_enabled: true,
             signing: EncodingKey::from_secret(secret).map_err(|_| AuthError::CONFIG)?,
             verification: DecodingKey::from_secret(secret).map_err(|_| AuthError::CONFIG)?,
@@ -290,6 +293,9 @@ impl Identity {
             legacy,
         };
         let mut public = Router::new();
+        if self.config.openid.is_some() {
+            public = public.route("/auth/openid/{provider}/callback", post(openid::callback));
+        }
         if self.config.link_sharing_enabled {
             public = public.route("/shares/{share}/auth", post(link::exchange));
         }
@@ -399,7 +405,11 @@ impl Identity {
         let refresh = Router::new()
             .route("/user/token/refresh", post(sessions::refresh))
             .route_layer(guard(throttle::Kind::Refresh));
-        if self.config.local_enabled || self.config.link_sharing_enabled || !legacy {
+        if self.config.local_enabled
+            || self.config.link_sharing_enabled
+            || self.config.openid.is_some()
+            || !legacy
+        {
             router = router.merge(public.route_layer(guard(throttle::Kind::Credentials)));
         }
         router

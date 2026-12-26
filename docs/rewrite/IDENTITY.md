@@ -66,3 +66,11 @@ tools/rewrite/lab run bash -ec '
 - `/oauth/authorize` 接受真人会话，限定原生 URI 和字面回环回调。要求 S256，授权码摘要限时 10 分钟。旧端短验证串仍须通过原始挑战校验。禁止用户名、密码、片段和任意外部回调。令牌端点支持 JSON 和最多 64 KiB 的表单，验证失败后同一授权码作废。原生令牌只随正文返回。改密使未兑换授权码失效。
 - `ASTERING_SERVICE_ENABLECALDAV` 默认开启，可沿用对应的旧配置名。日历应用密码在数据库沿用 kind 4 的 bcrypt 凭据，列表不展示哈希与明文。Basic 凭据只在日历传输层使用，不签发 Web 登录态。账号启用 TOTP 后停用普通密码方式。双端不共享 Basic 缓存，Rust 缓存最多 256 项、120 秒，仅省去重复校验同一 bcrypt 的成本，每次均复查账户状态与当前凭据行。API 令牌必须满足用户匹配和 caldav.access 范围。
 - 合成验证使用上文的专用环境，构建后运行 `tools/rewrite/lab run python3 -B server/crates/identity/tests/oauth/interop.py`。通过 6 组 .81 双向签发和兑换、轮换、错误和过期销毁、四并发单胜、应用密码跨用户撤销隔离及 v1 兼容。identity 当前 7 项单测、19 项数据库及 HTTP 测试通过。尚需原生设备和第三方 DAV 客户端实测。
+
+## OpenID Connect
+
+- `ASTERING_AUTH_OPENID_ENABLED` 默认关闭。启用时通过部署密钥配置 `ASTERING_AUTH_OPENID_PROVIDERS`，值是按提供商代号分组的 JSON 对象，沿用 `name`、`authurl`、`clientid`、`clientsecret`、`scope` 等字段。管理人员只应在提供商能够控制账号归属时启用 `usernamefallback`。通过 `emailfallback` 关联本地身份要求已验证的邮箱。多个本地候选冲突时拒绝关联。禁止提交含真实密钥的配置。
+- 回调固定为本站配置的公开路径加 `auth/openid/{provider}`。发现文档、签名密钥集和令牌服务限于指定发行方的 HTTPS 源，额外的 HTTPS 源必须逐一配置为 `allowed_origins`。服务端检查目标地址、限制请求体和耗时并禁用重定向。元数据与密钥每五分钟刷新，故障时缓存十五分钟内有效。必需提供商设置 `requireavailability` 后，初始化失败会阻止启动。可选提供商异常只会将健康状态降级，并从登录选项中隐藏。
+- 校验 ID Token 签名、签发方、客户端、有效期、授权方、可选随机数和令牌摘要。补取 UserInfo 时要求主体一致。使用发行方与主体标识联合解析，不把远端角色映射为实例管理员。检查账户状态及二次验证后，在同一数据库事务同步当前发行方的团队成员、移除失权分派并创建会话。会话按旧表保存退出登录所需的提供商和提示令牌。
+- 复跑使用上文的专用库及 identity 完整测试命令。也可在 server 目录针对性运行 `cargo test --locked -p astering-identity openid:: -- --include-ignored --test-threads=1`。新增[提供商模拟测试](../../server/crates/identity/tests/openid/mod.rs)以临时签名密钥与内存传输覆盖发现越界、错误签名或主体、错误回调、本地回退、停用与二次验证、团队出入及退出链接。身份层合计通过 7 项单测和 21 项集成测试。没有调用任何外部身份服务。
+- 待验收项包括真实授权提供商、浏览器登录起始页的 state 与 nonce 绑定、客户端二次验证重试、旧桌面回调和登录头像同步。严格限制回调地址可能影响使用其他重定向地址的旧客户端。令牌提示沿用 .81 存储格式，数据库及备份均应视为敏感数据。

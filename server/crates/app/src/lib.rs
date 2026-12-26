@@ -16,6 +16,7 @@ mod live;
 mod mutations;
 mod notes;
 mod notifications;
+mod openid;
 mod projects;
 mod query;
 mod resources;
@@ -87,6 +88,11 @@ impl Application {
                 Ok(())
             })).connect_with(cfg.database.clone()).await.map_err(|_|"Cannot connect to PostgreSQL")?;
         let app = Self::assemble(cfg, pool)?;
+        app.0
+            .auth
+            .prepare_openid()
+            .await
+            .map_err(|_| "Required OpenID provider unavailable")?;
         app.0.auth.start_maintenance();
         Ok(app)
     }
@@ -151,7 +157,7 @@ impl Application {
                     .router_with_tools(self.0.auth.clone(), Arc::new(self.clone())),
             );
         let api = Router::new()
-            .route("/health", get(health))
+            .route("/health", get(health).with_state(self.clone()))
             .nest("/api/v2", v2)
             .nest(
                 "/api/v1",
@@ -202,22 +208,22 @@ impl Application {
         Json(data)
     }
 }
-async fn health() -> Json<Value> {
-    Json(json!({"status":"OK"}))
+async fn health(State(app): State<Application>) -> Json<Value> {
+    Json(app.0.auth.openid_health())
 }
 async fn info(State(app): State<Application>) -> Json<Value> {
     app.envelope("VikunjaInfos",json!({
         "version":env!("CARGO_PKG_VERSION"),"frontend_url":app.0.public_url,"max_items_per_page":app.0.page_max,
         "totp_enabled":app.0.totp_enabled,
+        "caldav_enabled":app.0.auth.calendar_enabled(),
         "user_deletion_enabled":app.0.auth.deletion_enabled(),
         "link_sharing_enabled":app.0.auth.links_enabled(),
         "public_teams_enabled":collaboration::public_teams(),
-        "caldav_enabled":app.0.auth.calendar_enabled(),
         "webhooks_enabled":webhooks::enabled(),
         "max_file_size":app.0.drive.max_file_size(),
         "task_attachments_enabled":app.0.drive.attachments,
         "enabled_background_providers":app.0.drive.background_providers(),
-        "auth":{"local":{"enabled":app.0.local_enabled,"registration_enabled":app.0.registration_enabled}},
+        "auth":{"openid_connect":app.0.auth.openid_info(),"local":{"enabled":app.0.local_enabled,"registration_enabled":app.0.registration_enabled}},
         "concurrent_writes":true,"available_migrators":[],"enabled_pro_features":[],"motd":""
     }))
 }

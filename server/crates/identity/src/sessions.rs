@@ -157,6 +157,19 @@ pub(super) async fn logout(
             }
         })?;
     owner.active().map_err(|_| AuthError::TOKEN)?;
+    let endpoint = if api.config.openid.is_some() {
+        let meta: Option<(String, String)> = sqlx::query_as(
+            "SELECT oidc_provider_key,coalesce(oidcid_token,'') FROM sessions
+          WHERE id=$1 AND user_id=$2 AND oidc_provider_key<>'' FOR UPDATE",
+        )
+        .bind(principal.session_id())
+        .bind(principal.user_id.get())
+        .fetch_optional(&mut *tx)
+        .await?;
+        meta.and_then(|(key, hint)| api.config.end_session(&key, &hint))
+    } else {
+        None
+    };
     let deleted = sqlx::query("DELETE FROM sessions WHERE id=$1 AND user_id=$2")
         .bind(principal.session_id())
         .bind(principal.user_id.get())
@@ -166,10 +179,11 @@ pub(super) async fn logout(
         return Err(AuthError::TOKEN);
     }
     tx.commit().await?;
-    let mut response = api.response(
-        "LogoutBodyBody",
-        json!({"message":"Successfully logged out."}),
-    );
+    let mut payload = json!({"message":"Successfully logged out."});
+    if let Some(url) = endpoint {
+        payload["oidc_logout_url"] = url.into()
+    }
+    let mut response = api.response("LogoutBodyBody", payload);
     api.config.set_refresh(&mut response, "", 0)?;
     Ok(response)
 }

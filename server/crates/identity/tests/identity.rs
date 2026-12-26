@@ -1,5 +1,6 @@
 mod deletion;
 mod oauth;
+mod openid;
 use std::{env, net::SocketAddr};
 
 use astering_identity::{Identity, IdentityConfig};
@@ -81,6 +82,7 @@ impl Fixture {
             "buckets",
             "users_projects",
             "team_projects",
+            "teams",
             "team_members",
             "link_shares",
             "aster_account_devices",
@@ -105,6 +107,7 @@ impl Fixture {
             "buckets",
             "users_projects",
             "team_projects",
+            "teams",
             "team_members",
         ] {
             sqlx::query(&format!("CREATE SEQUENCE {table}_seq"))
