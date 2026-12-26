@@ -1,6 +1,6 @@
 //! Read-only Android scheduling grants. An installation ID is a rotation
 //! key within one account, never an identity proof or a device credential.
-mod schedule;
+pub(crate) mod schedule;
 mod unread;
 
 use crate::{

@@ -87,7 +87,10 @@ struct Explicit {
     offset_seconds: i64,
 }
 
-fn routine_at((start, end): (NaiveDateTime, NaiveDateTime), offset: i64) -> Option<NaiveDateTime> {
+pub(crate) fn routine_at(
+    (start, end): (NaiveDateTime, NaiveDateTime),
+    offset: i64,
+) -> Option<NaiveDateTime> {
     if !(-315_360_000..=0).contains(&offset) {
         return None;
     }

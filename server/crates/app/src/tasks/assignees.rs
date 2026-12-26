@@ -135,6 +135,7 @@ pub(super) async fn assign(
     db: &mut PgConnection,
     p: ProjectId,
     id: TaskId,
+    actor: &dyn Subject,
     requested: &[i64],
     replace: bool,
 ) -> Result<()> {
@@ -173,6 +174,7 @@ pub(super) async fn assign(
         .execute(&mut *db)
         .await?;
         crate::notifications::subscriptions::implicit(db, id, p, &adding).await?;
+        crate::notifications::events::assigned(db, actor, p, id, &adding).await?;
     }
     touch(db, p).await
 }
@@ -190,7 +192,7 @@ async fn add(
     Json(data): Json<Addition>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let (mut tx, p) = mutations::begin_task(&app, &actor, id, None).await?;
-    assign(&mut tx, p, id, &[data.user_id], false).await?;
+    assign(&mut tx, p, id, &actor, &[data.user_id], false).await?;
     tx.commit().await?;
     Ok((
         StatusCode::CREATED,
@@ -205,7 +207,7 @@ async fn replace(
 ) -> Result<Json<Value>> {
     let people = data.assignees.into_iter().map(|u| u.id).collect::<Vec<_>>();
     let (mut tx, p) = mutations::begin_task(&app, &actor, id, None).await?;
-    assign(&mut tx, p, id, &people, true).await?;
+    assign(&mut tx, p, id, &actor, &people, true).await?;
     tx.commit().await?;
     let rows=people.into_iter().map(|uid|json!({"id":uid,"name":"","username":"","created":stamp(None),"updated":stamp(None)})).collect::<Vec<_>>();
     Ok(Json(json!({"assignees":rows})))

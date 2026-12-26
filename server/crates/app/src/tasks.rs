@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 
 mod assignees;
 mod calendar;
+mod lifecycle;
 pub(crate) use calendar::read as read_calendar;
 pub(crate) use labels::list as list_labels;
 mod discussion;
@@ -47,7 +48,10 @@ pub fn routes() -> Router<Application> {
             get(project).post(mutations::create),
         )
         .route("/projects/{project}/views/{view}/tasks", get(view))
-        .route("/tasks/{task}", get(read).patch(mutations::patch))
+        .route(
+            "/tasks/{task}",
+            get(read).patch(mutations::patch).delete(lifecycle::remove),
+        )
         .route("/tasks/{task}/position", put(mutations::position))
 }
 

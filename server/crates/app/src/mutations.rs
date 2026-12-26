@@ -211,7 +211,7 @@ pub(crate) async fn create_in(
     let id:TaskId=sqlx::query_scalar("INSERT INTO tasks(title,description,project_id,done,done_at,repeat_after,
             priority,hex_color,percent_done,index,uid,created,updated,created_by_id)
         VALUES ($1,$2,$3,$4,CASE WHEN $4 THEN now() END,0,$5,$6,$7,$8,$9,now(),now(),$10) RETURNING id")
-        .bind(task.title).bind(description).bind(p).bind(done)
+        .bind(task.title).bind(&description).bind(p).bind(done)
         .bind(task.priority).bind(task.hex_color).bind(task.percent_done).bind(index)
         .bind(uid.to_string()).bind(actor.id()).fetch_one(&mut *tx).await?;
     task.schedule
@@ -234,6 +234,7 @@ pub(crate) async fn create_in(
     if actor.id() > 0 {
         crate::notifications::subscriptions::implicit(&mut *tx, id, p, &[actor.id()]).await?;
     }
+    crate::notifications::events::described(tx, actor, p, id, &description, true).await?;
     let mut item = tasks::one(&mut *tx, actor, id).await?;
     item["positions"] = positions.into();
     item["assignees"] = json!([]);
@@ -251,9 +252,16 @@ pub(crate) async fn clean(body: String) -> Result<String> {
     if body.len() > 1_000_000 {
         return Err(Problem::invalid());
     }
-    tokio::task::spawn_blocking(move || ammonia::clean(&body))
-        .await
-        .map_err(|_| Problem::invalid())
+    tokio::task::spawn_blocking(move || {
+        ammonia::Builder::new()
+            .add_tags(["mention-user"])
+            .add_tag_attributes("mention-user", ["data-id", "data-label"])
+            .add_tag_attributes("blockquote", ["data-comment-id"])
+            .clean(&body)
+            .to_string()
+    })
+    .await
+    .map_err(|_| Problem::invalid())
 }
 
 async fn mark(
@@ -472,7 +480,10 @@ pub(crate) async fn apply_patch(
     }
     sqlx::query("UPDATE tasks SET title=$2,priority=$3,percent_done=$4,hex_color=$5,description=coalesce($6,description),cover_image_attachment_id=coalesce($7,cover_image_attachment_id),updated=clock_timestamp() WHERE id=$1")
       .bind(id).bind(task["title"].as_str()).bind(task["priority"].as_i64()).bind(task["percent_done"].as_f64())
-      .bind(task["hex_color"].as_str()).bind(description).bind(new_cover).execute(&mut *tx).await?;
+      .bind(task["hex_color"].as_str()).bind(&description).bind(new_cover).execute(&mut *tx).await?;
+    if let Some(text) = description.as_deref() {
+        crate::notifications::events::described(tx, actor, p, id, text, false).await?;
+    }
     if done != old_done {
         mark(app, actor, tx, id, p, done, None).await?;
     }

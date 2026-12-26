@@ -177,16 +177,17 @@ async fn create(
     Json(input): Json<Edit>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let text = body(input.comment).await?;
-    let (mut tx, _) = begin_task(&app, &actor, id, None).await?;
+    let (mut tx, p) = begin_task(&app, &actor, id, None).await?;
     let cid = sqlx::query_scalar(
         "INSERT INTO task_comments(task_id,author_id,comment,created,updated)
                   VALUES($1,$2,$3,now(),now()) RETURNING id",
     )
     .bind(id)
     .bind(actor.id())
-    .bind(text)
+    .bind(&text)
     .fetch_one(&mut *tx)
     .await?;
+    crate::notifications::events::comment(&mut tx, &actor, p, id, cid, &text, false).await?;
     let row = one(&mut tx, id, cid).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(row)))
@@ -215,7 +216,7 @@ async fn save(
     (id, cid): (TaskId, i64),
     input: Change,
 ) -> Result<Json<Value>> {
-    let (mut tx, _) = begin_task(&app, &actor, id, None).await?;
+    let (mut tx, p) = begin_task(&app, &actor, id, None).await?;
     let old = own(&mut tx, &actor, id, cid).await?;
     let edit = match input {
         Change::Replace(value) => value,
@@ -233,6 +234,7 @@ async fn save(
     .bind(actor.id())
     .fetch_one(&mut *tx)
     .await?;
+    crate::notifications::events::comment(&mut tx, &actor, p, id, cid, &text, true).await?;
     tx.commit().await?;
     Ok(Json(
         json!({"id":cid,"comment":text,"author":null,"reactions":null,"created":stamp(None),"updated":stamp(Some(updated))}),
