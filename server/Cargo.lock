@@ -88,9 +88,12 @@ dependencies = [
  "hmac 0.12.1",
  "image",
  "infer",
+ "json-patch",
  "lol_html",
  "percent-encoding",
+ "reqwest",
  "ring",
+ "roxmltree",
  "rustix",
  "ryu",
  "serde",
@@ -168,6 +171,7 @@ version = "3.0.0-dev"
 dependencies = [
  "astering-project-core",
  "axum",
+ "base64 0.22.1",
  "bcrypt",
  "chrono",
  "email_address",
@@ -184,6 +188,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "sqlx",
+ "subtle",
  "tokio",
  "totp-rs",
  "tower",
@@ -2819,6 +2824,15 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "roxmltree"
+version = "0.21.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]

@@ -249,6 +249,24 @@ pub(crate) async fn addresses(url: &Url) -> Result<Vec<std::net::SocketAddr>> {
     Ok(addresses)
 }
 
+/// Build a single GET pinned to the validated HTTPS destination. Callers
+/// must first apply their own origin, path, credential and payload policies.
+/// Never return a reusable client that could be pointed to a different host.
+pub async fn checked_get(url: Url) -> Result<reqwest::RequestBuilder> {
+    if url.scheme() != "https" {
+        return Err(Failure::Destination);
+    }
+    Ok(checked_client(&url).await?.get(url))
+}
+
+/// POST to one fixed HTTPS destination using the same address and redirect policy.
+pub async fn checked_post(url: Url) -> Result<reqwest::RequestBuilder> {
+    if url.scheme() != "https" {
+        return Err(Failure::Destination);
+    }
+    Ok(checked_client(&url).await?.post(url))
+}
+
 pub(crate) async fn checked_client(url: &Url) -> Result<Client> {
     let resolved = addresses(url).await?;
     let host = url.host_str().ok_or(Failure::Destination)?;

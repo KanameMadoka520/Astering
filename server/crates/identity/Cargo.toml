@@ -8,6 +8,7 @@ license = "AGPL-3.0-or-later"
 [dependencies]
 astering-project-core = {path="../project-core"}
 axum = "0.8"
+base64 = "0.22"
 bcrypt = "0.19"
 chrono = { version = "0.4", features = ["serde"] }
 email_address = { version = "0.2", default-features = false }
@@ -22,6 +23,7 @@ serde_json = "1"
 sha2 = "0.10"
 ring = "0.17"
 sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "chrono", "json", "derive"] }
+subtle = "2"
 tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
 totp-rs = { version = "6", default-features = false, features = ["std", "zeroize", "otpauth"] }
 tracing = "0.1"
