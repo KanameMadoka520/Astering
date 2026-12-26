@@ -119,6 +119,28 @@ describe('Completed SDK request boundary', () => {
 		const root = origin + '/api/v2/'
 		expect(valid(root + 'drive/files')).toBe(true)
 		expect(valid(root + 'tasks/12/attachments')).toBe(true)
+		expect(valid(root + 'projects/22/backgrounds/upload', 'PUT')).toBe(true)
+		const conditional = (tag: string, path = 'projects/22/backgrounds/upload') =>
+			platform.isUploadRequest(
+				new Request(root + path, { method: 'PUT', body: form, headers: { 'If-Match': tag } }),
+			)
+		const revision = '"' + 'a'.repeat(64) + '"'
+		expect(conditional(revision)).toBe(true)
+		expect(conditional(revision, 'user/settings/avatar')).toBe(false)
+		expect(conditional('*')).toBe(false)
+		expect(conditional('invalid')).toBe(false)
+		for (const path of [
+			'projects/0/backgrounds/upload',
+			'projects/22/backgrounds/upload?x',
+			'projects/22/backgrounds/upload/',
+			'projects/22%2Fbackgrounds/upload',
+			'projects/22/backgrounds/upload/x',
+			'projects/22/background',
+		])
+			expect(valid(root + path, 'PUT')).toBe(false)
+		expect(valid('https://lab.invalid.other/api/v2/projects/2/backgrounds/upload', 'PUT')).toBe(false)
+		expect(valid(root + 'projects/2/backgrounds/upload', 'POST')).toBe(false)
+		expect(valid(root + 'projects/2/backgrounds/upload', 'PUT', 'plain')).toBe(false)
 		expect(valid(root + 'user/settings/avatar', 'PUT')).toBe(true)
 		expect(valid(root + 'user/settings/avatar', 'POST')).toBe(false)
 		expect(valid(root + 'user/settings/avatar?x', 'PUT')).toBe(false)

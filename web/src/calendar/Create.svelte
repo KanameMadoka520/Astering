@@ -6,6 +6,7 @@
 	import { create } from './service'
 	import type { Context, Slot } from './model'
 	import Modal from '../drive/Modal.svelte'
+	import { projectChoice } from '../settings/preferred'
 	let {
 		nav,
 		session,
@@ -20,9 +21,7 @@
 	let accessible = $derived(
 		projects.filter((p) => p.id && p.id > 0 && !p.is_archived && (p.max_permission ?? 0) >= 1),
 	)
-	const initial = untrack(() =>
-		draft(slot, accessible.find((p) => p.id === project)?.id ?? accessible[0]?.id ?? 0),
-	)
+	const initial = untrack(() => draft(slot, projectChoice(accessible, session.user.settings, project)))
 	const baseline = JSON.stringify(initial)
 	let form = $state(initial)
 	let busy = $state(false),
@@ -191,7 +190,18 @@
 				<div class="pair">
 					<label class="field">
 						{zh ? '项目' : 'Project'}<select bind:value={form.project}>
-							{#each accessible as p}<option value={p.id}>{p.title}</option>{/each}
+							{#if !accessible.some((p) => p.id === form.project)}
+								<option disabled value={form.project}>
+									{zh ? '项目不可用，请选择' : 'Unavailable · choose project'}
+								</option>
+							{/if}
+							{#each accessible as p}<option value={p.id}>
+									{p.title}{p.id === session.user.settings?.default_project_id
+										? zh
+											? ' · 默认'
+											: ' · Default'
+										: ''}
+								</option>{/each}
 						</select>
 					</label>
 					<label class="field">

@@ -62,6 +62,15 @@ export function defaultView(p?: Project, settings?: UserGeneralSettings) {
 	const kind = views.find((view) => view === requested) ?? 'kanban'
 	return p?.views?.find((view) => view.view_kind === kind) ?? p?.views?.[0]
 }
+/** Never silently switch a draft to an unrelated team project if the
+ * requested project or personal default has become read-only. */
+export function projectChoice(projects: Project[], settings: Settings, explicit?: number) {
+	const target = explicit || settings?.default_project_id
+	const match = projects.find(
+		(p) => p.id && p.id > 0 && !p.is_archived && (p.max_permission ?? 0) >= 1 && (!target || target === p.id),
+	)
+	return match?.id ?? 0
+}
 export function defaultsFor(settings: Settings) {
 	const pref = frontend(settings)
 	const minimum = pref.minimum_priority

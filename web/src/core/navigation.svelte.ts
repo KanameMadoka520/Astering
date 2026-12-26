@@ -46,6 +46,9 @@ export function route(url: URL) {
 		return { name: 'automations', project: null, view: null, task: null } as const
 	const history = /^\/projects\/([1-9]\d*)\/versions\/?$/.exec(url.pathname)
 	if (history) return { name: 'versions', project: Number(history[1]), view: null, task: null } as const
+	const background = /^\/projects\/([1-9]\d*)\/settings\/background\/?$/.exec(url.pathname)
+	if (background)
+		return { name: 'background', project: Number(background[1]), view: null, task: null } as const
 	const team = /^\/teams\/[1-9]\d*\/edit\/?$/.test(url.pathname)
 	const settings = /^\/projects\/([1-9]\d*)\/settings\/(views|share)\/?$/.exec(url.pathname)
 	const match = /^\/projects\/(\d+)(?:\/(\d+))?\/?$/.exec(url.pathname)

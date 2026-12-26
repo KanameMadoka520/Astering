@@ -9,6 +9,7 @@
 		ChevronRight,
 		ChevronDown,
 	} from '@lucide/svelte'
+	import { hasImage } from '../backdrops/model'
 	import { recentProjects } from '../settings/preferred'
 	import { projectURL, type Navigation } from '../core/navigation.svelte'
 	import type { Lang, Project } from '../board/types'
@@ -151,7 +152,9 @@
 			>
 				<span class="digits">{p.identifier || '#' + p.id}</span>
 				<strong>
-					{p.title}{#if p.is_favorite}
+					{p.title}{#if session.user.settings?.default_project_id === p.id}<small class="primary">
+							{zh ? '默认' : 'Default'}
+						</small>{/if}{#if p.is_favorite}
 						<Star size={13} fill="currentColor" />{/if}
 				</strong>
 				<span class="role">
@@ -182,6 +185,15 @@
 		</article>
 		{#if open}
 			<div class="preview">
+				{#if hasImage(p) && !session.guest}
+					<div class="cover">
+						{#await import('../backdrops/Picture.svelte') then picture}
+							<picture.default {session} project={p} alt={zh ? '项目背景' : 'Project background'} />
+						{:catch}
+							<p role="status">{zh ? '背景预览暂时不可用。' : 'Background preview unavailable.'}</p>
+						{/await}
+					</div>
+				{/if}
 				{#if tasks.isError}<Issue {lang} error={tasks.error} retry={() => tasks.refetch()} />
 				{:else if tasks.data}
 					<p>{zh ? '未完成' : 'Open'} · {tasks.data.total}</p>
@@ -219,6 +231,24 @@
 {/if}
 
 <style>
+	.primary {
+		font-size: 0.72rem;
+		color: var(--blue);
+		font-weight: 550;
+		margin-inline-start: 6px;
+	}
+	.cover {
+		height: clamp(72px, 18cqw, 180px);
+		overflow: hidden;
+		display: grid;
+		place-items: center;
+		position: relative;
+	}
+	.cover :global(img) {
+		position: absolute;
+		inset: 0;
+	}
+
 	section {
 		min-width: 0;
 		container: library/inline-size;

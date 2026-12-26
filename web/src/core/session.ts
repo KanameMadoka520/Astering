@@ -43,12 +43,23 @@ function taskUpload(req: Request) {
 		/^\/tasks\/[1-9]\d*\/attachments$/.test(req.url.slice(baseUrl.length))
 	)
 }
+function validImageTag(req: Request) {
+	const tag = req.headers.get('If-Match')
+	return tag === null || (req.url.startsWith(baseUrl + '/projects/') && /^"[0-9a-f]{64}"$/i.test(tag))
+}
+function imageUpload(req: Request) {
+	return (
+		req.method === 'PUT' &&
+		validImageTag(req) &&
+		(req.url === baseUrl + '/user/settings/avatar' ||
+			(req.url.startsWith(baseUrl + '/projects/') &&
+				/^\/projects\/[1-9]\d*\/backgrounds\/upload$/.test(req.url.slice(baseUrl.length))))
+	)
+}
 export function isUploadRequest(req: Request) {
 	return (
 		req.headers.get('content-type')?.startsWith('multipart/form-data; boundary=') === true &&
-		(taskUpload(req) ||
-			(req.method === 'POST' && req.url === baseUrl + '/drive/files') ||
-			(req.method === 'PUT' && req.url === baseUrl + '/user/settings/avatar'))
+		(taskUpload(req) || (req.method === 'POST' && req.url === baseUrl + '/drive/files') || imageUpload(req))
 	)
 }
 async function sendUpload(req: Request, signal: AbortSignal, token: string, progress: UploadProgress) {
@@ -66,8 +77,10 @@ async function sendUpload(req: Request, signal: AbortSignal, token: string, prog
 		xhr.responseType = 'blob'
 		xhr.setRequestHeader('Content-Type', req.headers.get('content-type')!)
 		xhr.setRequestHeader('Authorization', 'Bearer ' + token)
-		if (req.method === 'PUT' && req.url === baseUrl + '/user/settings/avatar') {
+		if (imageUpload(req)) {
 			const mode = req.headers.get('X-Vikunja-Image-Mode')
+			const tag = req.headers.get('If-Match')
+			if (tag) xhr.setRequestHeader('If-Match', tag)
 			if (mode === 'original' || mode === 'webp') xhr.setRequestHeader('X-Vikunja-Image-Mode', mode)
 		}
 		xhr.upload.onprogress = ({ loaded, total, lengthComputable }) => {

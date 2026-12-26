@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import type { Project } from '@sdk/types.gen'
 import {
 	defaultView,
+	projectChoice,
 	defaultsFor,
 	taskDates,
 	accountTheme,
@@ -33,6 +34,22 @@ const saved = {
 }
 const identity = { id: 1, settings: saved }
 describe('Preference consumers', () => {
+	it('chooses a writable destination, without falling through on a stale preference', () => {
+		const projects: Project[] = [
+			{ id: 1, max_permission: 0 },
+			{ id: 2, max_permission: 2 },
+			{ id: 3, max_permission: 1 },
+			{ id: 4, is_archived: true, max_permission: 2 },
+		]
+		const saved = { default_project_id: 3 }
+		expect(projectChoice(projects, undefined)).toBe(2)
+		expect(projectChoice(projects, saved)).toBe(3)
+		expect(projectChoice(projects, saved, 2)).toBe(2)
+		for (const id of [1, 4, 123]) {
+			expect(projectChoice(projects, { default_project_id: id })).toBe(0)
+			expect(projectChoice(projects, saved, id)).toBe(0)
+		}
+	})
 	it('honors an explicit default view, and preserves kanban when no preference exists', () => {
 		expect(projectURL(project)).toBe('/projects/1/4')
 		expect(projectURL(project, saved)).toBe('/projects/1/2')

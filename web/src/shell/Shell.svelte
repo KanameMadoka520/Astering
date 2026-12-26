@@ -37,6 +37,7 @@
 	import Issue from './Issue.svelte'
 	import Brand from './Brand.svelte'
 	import ProjectMenu from './ProjectMenu.svelte'
+	import Place from '../backdrops/Place.svelte'
 	import Control from '../speech/Control.svelte'
 	import Dashboard from '../workspace/Dashboard.svelte'
 	import Library from '../workspace/Library.svelte'
@@ -196,7 +197,11 @@
 		<LayoutDashboard size={20} />{full || zh ? labels.home : 'Home'}
 	</a>
 	<a
-		class={{ current: ['projects', 'project', 'task', 'versions', 'share', 'layouts'].includes(route.name) }}
+		class={{
+			current: ['projects', 'project', 'task', 'versions', 'share', 'layouts', 'background'].includes(
+				route.name,
+			),
+		}}
 		aria-current={route.name === 'projects' ? 'page' : undefined}
 		href="/projects"
 		onclick={(e) => go(e, '/projects')}
@@ -464,6 +469,14 @@
 			{/await}
 		{:else if route.name === 'projects'}
 			<Library {session} {nav} {lang} projects={records} />
+		{:else if project && route.name === 'background' && !session.guest}
+			{#key project.id}
+				{#await import('../backdrops/Background.svelte')}
+					<div role="status" class="stage">{zh ? '正在读取背景设置…' : 'Opening background settings…'}</div>
+				{:then page}
+					<page.default {project} {session} {lang} {nav} />
+				{:catch err}<Issue {lang} error={err} />{/await}
+			{/key}
 		{:else if project && route.name === 'versions'}
 			{#key project.id}
 				{#await import('../versions/Versions.svelte')}
@@ -493,7 +506,9 @@
 				{#await view.view_kind === 'kanban' ? import('../workspace/Project.svelte') : import('../views/Views.svelte')}
 					<div class="stage" role="status">{zh ? '正在打开项目视图…' : 'Opening project view…'}</div>
 				{:then page}
-					<page.default {project} {view} {session} {lang} {nav} bind:masked />
+					<Place {session} {project} {masked}>
+						<page.default {project} {view} {session} {lang} {nav} bind:masked />
+					</Place>
 				{:catch err}
 					<Issue {lang} error={err} />
 				{/await}

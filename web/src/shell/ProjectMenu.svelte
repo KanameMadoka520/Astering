@@ -1,5 +1,8 @@
 <script lang="ts">
-	import { Trash2, Ellipsis, History, Share2, PanelsTopLeft, Settings2 } from '@lucide/svelte'
+	import { createQuery } from '@tanstack/svelte-query'
+	import { info } from '@sdk/sdk.gen'
+	import { hasImage, writable } from '../backdrops/model'
+	import { Image, Pin, Trash2, Ellipsis, History, Share2, PanelsTopLeft, Settings2 } from '@lucide/svelte'
 	import type { Navigation } from '../core/navigation.svelte'
 	import { projectURL } from '../core/navigation.svelte'
 	import type { Lang, Project } from '../board/types'
@@ -13,9 +16,32 @@
 	let title = $derived(zh ? '项目操作' : 'Project actions')
 	let admin = $derived(project.max_permission === 2 && !project.is_archived)
 	let path = $derived('/projects/' + project.id)
+	let isDefault = $derived(session.user.settings?.default_project_id === project.id)
+	let changing = $state(false),
+		failed = $state(false)
+	let projectPage = $derived(nav.current.name === 'project' || nav.current.name === 'background')
+	const providers = createQuery(() => ({
+		queryKey: ['settings', 'capabilities'],
+		enabled: open && projectPage && !session.guest && writable(project),
+		staleTime: 60000,
+		queryFn: async ({ signal }) => (await info({ client: session.client, signal })).data,
+	}))
+	async function chooseDefault() {
+		if (changing || session.guest || !writable(project)) return
+		changing = true
+		failed = false
+		try {
+			const { store } = await import('../settings/service')
+			await store(session, { default_project_id: isDefault ? 0 : project.id }, session.signal)
+		} catch {
+			failed = true
+		} finally {
+			changing = false
+		}
+	}
 	let options = $derived([
 		{
-			href: projectURL(project),
+			href: projectURL(project, session.user.settings),
 			label: zh ? '打开项目' : 'Open project',
 			hint: zh ? '返回项目的默认视图' : 'Return to the default view',
 			icon: PanelsTopLeft,
@@ -26,6 +52,18 @@
 			hint: zh ? '查看项目内容和变更记录' : 'Browse saved versions and changes',
 			icon: History,
 		},
+		...(projectPage &&
+		!session.guest &&
+		(hasImage(project) || (writable(project) && providers.data?.enabled_background_providers?.length))
+			? [
+					{
+						href: path + '/settings/background',
+						label: zh ? '项目背景' : 'Project background',
+						hint: zh ? '预览项目封面和背景' : 'Preview this project’s cover and background',
+						icon: Image,
+					},
+				]
+			: []),
 		...(admin
 			? [
 					{
@@ -75,6 +113,30 @@
 					<span><strong>{option.label}</strong><small>{option.hint}</small></span>
 				</a>
 			{/each}
+			{#if writable(project) && !session.guest}
+				<button class="personal" disabled={changing} aria-pressed={isDefault} onclick={chooseDefault}>
+					<Pin size={19} /><span>
+						<strong>
+							{isDefault
+								? zh
+									? '取消默认项目'
+									: 'Unset default project'
+								: zh
+									? '设为默认项目'
+									: 'Set as default project'}
+						</strong>
+						<small>
+							{failed
+								? zh
+									? '设置未保存，请重试。'
+									: 'Could not save. Try again.'
+								: zh
+									? '仅影响自己的新建任务首选项目'
+									: 'Only changes your personal default for new tasks'}
+						</small>
+					</span>
+				</button>
+			{/if}
 			{#if admin && !session.guest}
 				<button
 					class="remove"
@@ -136,7 +198,10 @@
 		gap: 7px;
 	}
 	a,
+	button.personal,
 	button.remove {
+		text-align: start;
+		font: inherit;
 		display: flex;
 		align-items: center;
 		gap: 12px;
@@ -146,6 +211,8 @@
 		border: 1px solid var(--line);
 		text-decoration: none;
 	}
+	button.personal:hover,
+	button.personal[aria-pressed='true'],
 	a:hover,
 	a[aria-current='page'] {
 		border-color: var(--ink);
