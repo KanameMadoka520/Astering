@@ -18,6 +18,7 @@ axum = { version = "0.8", features = ["macros", "multipart", "ws"] }
 chrono = { version = "0.4", features = ["serde"] }
 futures-util = "0.3"
 serde = { version = "1", features = ["derive"] }
+serde-saphyr = { version = "3.2", default-features = false, features = ["deserialize"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 json-patch = { version = "6.0.0", default-features = false }
 flate2 = "1"
