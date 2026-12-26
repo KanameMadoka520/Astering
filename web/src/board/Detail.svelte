@@ -1,5 +1,5 @@
 <script lang="ts">
-	import DOMPurify from 'dompurify'
+	import { fragment } from '../editor/clean'
 	import {
 		Check,
 		ChevronLeft,
@@ -41,60 +41,7 @@
 	let editButton = $state<HTMLButtonElement>()
 	let error = $derived(board.errors.get(key))
 	let copyStatus = $state('')
-	let body = $derived.by(() => {
-		if (!task?.description) return null
-		// The panel does not load external embeds or arbitrary images. Attachment access goes through the host.
-		const root = DOMPurify.sanitize(task.description, {
-			RETURN_DOM_FRAGMENT: true,
-			ALLOWED_TAGS: [
-				'p',
-				'br',
-				'em',
-				'strong',
-				'sub',
-				'sup',
-				's',
-				'u',
-				'code',
-				'pre',
-				'ul',
-				'ol',
-				'li',
-				'h1',
-				'h2',
-				'h3',
-				'h4',
-				'h5',
-				'h6',
-				'blockquote',
-				'a',
-				'table',
-				'thead',
-				'tr',
-				'td',
-				'th',
-				'tbody',
-				'hr',
-			],
-			ALLOWED_ATTR: ['href', 'title', 'colspan', 'rowspan'],
-			ALLOW_DATA_ATTR: false,
-			ALLOW_ARIA_ATTR: false,
-		})
-		if (!root) return null
-		for (const link of root.querySelectorAll<HTMLAnchorElement>('a[href]')) {
-			try {
-				const url = new URL(link.getAttribute('href')!, location.href)
-				if (!['https:', 'http:', 'mailto:'].includes(url.protocol)) link.removeAttribute('href')
-				else {
-					link.target = '_blank'
-					link.rel = 'noopener noreferrer'
-				}
-			} catch {
-				link.removeAttribute('href')
-			}
-		}
-		return root
-	})
+	let body = $derived(task?.description ? fragment(task.description) : null)
 	function attachBody(element: HTMLElement) {
 		const safe = body
 		if (safe) element.replaceChildren(safe.cloneNode(true))

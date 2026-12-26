@@ -200,6 +200,13 @@
 	<a href="/" onclick={(e) => go(e, '/')}><Brand /></a>
 	<span class="tagline">{zh ? 'Aster的AI集成工业系统' : 'Aster’s AI-integrated industrial system'}</span>
 	<span class="grow"></span>
+	{#if project && !masked}
+		{#key project.id}
+			{#await import('../workspace/Announcement.svelte') then page}
+				<page.default {lang} {session} {project} />
+			{/await}
+		{/key}
+	{/if}
 	{#if !online}<span role="status" class="offline"><WifiOff size={16} /> {zh ? '离线' : 'Offline'}</span>{/if}
 	<button class="action identity" aria-label={labels.account} onclick={() => account?.showModal()}>
 		<span class="avatar">{name.slice(0, 1).toUpperCase()}</span><span class="unique">{name}</span><ChevronDown

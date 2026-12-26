@@ -1,0 +1,336 @@
+<script lang="ts">
+	import { createQuery } from '@tanstack/svelte-query'
+	import { Megaphone, X, Pencil, Trash2, ArrowRight } from '@lucide/svelte'
+	import * as api from '@sdk/sdk.gen'
+	import type { Lang, Project } from '../board/types'
+	import type { Session } from '../core/session'
+	import { Failure } from '../core/session'
+	import Document from '../editor/Document.svelte'
+	let { session, lang, project }: { session: Session; lang: Lang; project: Project } = $props()
+	let zh = $derived(lang === 'zh-CN')
+	let title = $state(''),
+		content = $state(''),
+		revision = $state(0),
+		editing = $state(false),
+		busy = $state(false),
+		problem = $state(''),
+		conflict = $state(false),
+		clear = $state(false),
+		discard = $state(false),
+		dirty = $state(false)
+	let dialog: HTMLDialogElement
+	let path = $derived({ project: project.id! })
+	let key = $derived(['announcement', project.id])
+	const announcement = createQuery(() => ({
+		queryKey: key,
+		queryFn: async ({ signal }) =>
+			(await api.projectAnnouncementRead({ client: session.client, path, signal })).data,
+	}))
+	let doc = $derived(announcement.isError ? null : announcement.data)
+	let shown = $derived(!!doc && (!!doc.title || !!doc.content))
+	let canEdit = $derived(!project.is_archived && (doc?.max_permission ?? 0) > 0)
+	let label = $derived(zh ? '项目公告' : 'Announcement')
+	function edit() {
+		title = doc?.title ?? ''
+		content = doc?.content ?? ''
+		revision = doc?.revision ?? 0
+		editing = true
+		dirty = false
+		problem = ''
+		conflict = false
+		clear = false
+		discard = false
+	}
+	function close() {
+		if (busy) return
+		if (dirty && !discard) {
+			discard = true
+			return
+		}
+		dirty = false
+		editing = false
+		clear = false
+		discard = false
+		conflict = false
+		problem = ''
+		dialog.close()
+	}
+	async function publish() {
+		if (!canEdit || busy) return
+		if (!clear && !title.trim() && !content) {
+			if (shown) clear = true
+			return
+		}
+		busy = true
+		problem = ''
+		try {
+			const { data } = await api.projectAnnouncementUpdate({
+				client: session.client,
+				path,
+				body: { title: clear ? '' : title, content: clear ? '' : content, revision },
+			})
+			session.check()
+			await session.cache.cancelQueries({ queryKey: key })
+			session.check()
+			session.cache.setQueryData(key, { ...doc, ...data })
+			editing = false
+			dirty = false
+			clear = false
+			conflict = false
+			void session.cache.invalidateQueries({ queryKey: ['projects'] })
+			if (!data.title && !data.content) dialog.close()
+		} catch (err) {
+			if (err instanceof Failure && err.status === 409) {
+				conflict = true
+				clear = false
+				await announcement.refetch()
+			} else if (err instanceof Failure && err.status === 422)
+				problem = zh ? '内容过长或格式有误，请检查后再试。' : 'Check the length and formatting.'
+			else
+				problem = zh ? '保存结果待核对，草稿已保留。' : 'The change is unconfirmed. Your draft is still here.'
+		} finally {
+			busy = false
+		}
+	}
+</script>
+
+{#if shown || canEdit || announcement.isError}
+	<button
+		class={['action', 'notice', { shown }]}
+		aria-label={label}
+		onclick={() => {
+			if (!shown && canEdit) edit()
+			dialog.showModal()
+		}}
+		title={doc?.title || label}
+	>
+		<Megaphone size={17} /><span>{doc?.title || label}</span>{#if shown}<ArrowRight size={14} />{/if}
+	</button>
+{/if}
+<dialog
+	bind:this={dialog}
+	aria-label={label}
+	oncancel={(e) => {
+		e.preventDefault()
+		close()
+	}}
+>
+	<header>
+		<h2><Megaphone size={19} />{label}</h2>
+		<button class="icon-key" aria-label={zh ? '关闭' : 'Close'} onclick={close}><X size={20} /></button>
+	</header>
+	{#if announcement.isError}
+		<p>{zh ? '暂时无法读取公告。' : 'Could not load this announcement.'}</p>
+		<button class="action" onclick={() => announcement.refetch()}>{zh ? '重试' : 'Retry'}</button>
+	{:else if editing}
+		<label>
+			{zh ? '标题' : 'Title'}<input
+				type="text"
+				maxlength="160"
+				bind:value={title}
+				oninput={() => (dirty = true)}
+				disabled={busy}
+			/>
+		</label>
+		{#await import('../editor/Editor.svelte')}
+			<p role="status">{zh ? '正在打开编辑器…' : 'Loading editor…'}</p>
+		{:then page}
+			<page.default
+				{lang}
+				label={zh ? '公告正文' : 'Announcement text'}
+				initial={content}
+				disabled={busy}
+				change={(html) => {
+					content = html
+					dirty = true
+				}}
+			/>
+		{:catch}
+			<p class="issue">{zh ? '编辑器未能加载，请检查网络。' : 'Check your connection to load the editor.'}</p>
+		{/await}
+		{#if conflict && doc}
+			<div class="review">
+				<p role="alert">
+					{zh
+						? '有成员已更新公告。下面是最新版本，请对照上方草稿。'
+						: 'The announcement changed. Compare the latest version below with your draft above.'}
+				</p>
+				<strong>{doc.title}</strong><Document html={doc.content ?? ''} />
+				<button
+					class="action"
+					onclick={() => {
+						revision = doc?.revision ?? 0
+						conflict = false
+					}}
+				>
+					{zh ? '已对照，继续修改草稿' : 'Keep editing my draft'}
+				</button>
+			</div>
+		{/if}
+	{:else if shown}
+		<h3>{doc?.title}</h3>
+		<Document html={doc?.content ?? ''} />
+		<p class="meta">
+			{zh ? '修订' : 'Revision'}
+			{doc?.revision} · {new Intl.DateTimeFormat(lang, {
+				dateStyle: 'medium',
+				timeStyle: 'short',
+				timeZone: session.user.settings?.timezone || 'UTC',
+			}).format(new Date(doc!.updated!))}
+		</p>
+	{:else}
+		<p>{zh ? '暂无公告。' : 'No announcement yet.'}</p>
+	{/if}
+	{#if problem}<p class="issue" role="alert">{problem}</p>{/if}
+	{#if discard || clear}
+		<p role="alert">
+			{discard
+				? zh
+					? '丢弃未发布的修改？'
+					: 'Discard unpublished changes?'
+				: zh
+					? '清除后，所有成员将不再看到该公告。'
+					: 'Clear this announcement for all members?'}
+		</p>
+		<footer>
+			<button
+				class="action"
+				disabled={busy}
+				onclick={() => {
+					clear = false
+					discard = false
+				}}
+			>
+				{zh ? '取消' : 'Cancel'}
+			</button>
+			<button class="action solid" disabled={busy} onclick={() => (discard ? close() : publish())}>
+				{discard ? (zh ? '丢弃' : 'Discard') : zh ? '确认清除' : 'Clear now'}
+			</button>
+		</footer>
+	{:else if canEdit}
+		<footer>
+			{#if editing}
+				<button class="action" disabled={busy} onclick={close}>{zh ? '取消' : 'Cancel'}</button>
+				<button
+					class="action primary"
+					disabled={busy || conflict || (!shown && !title.trim() && !content)}
+					onclick={publish}
+				>
+					{busy ? (zh ? '发布中…' : 'Publishing…') : zh ? '发布公告' : 'Publish'}
+				</button>
+			{:else}
+				{#if shown}<button
+						class="action"
+						onclick={() => {
+							revision = doc?.revision ?? 0
+							clear = true
+						}}
+					>
+						<Trash2 size={16} />{zh ? '清除' : 'Clear'}
+					</button>{/if}
+				<button class="action solid" onclick={edit}><Pencil size={16} />{zh ? '编辑公告' : 'Edit'}</button>
+			{/if}
+		</footer>
+	{/if}
+</dialog>
+
+<style>
+	.notice {
+		max-width: min(38vw, 460px);
+		min-width: 0;
+		padding: 0 8px;
+		gap: 6px;
+	}
+	.notice span {
+		min-width: 0;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.notice.shown {
+		border-inline-start: 4px solid var(--accent);
+	}
+	.notice :global(svg) {
+		flex: none;
+	}
+	dialog {
+		background: var(--surface);
+		color: var(--ink);
+		width: min(660px, calc(100vw - 22px));
+		max-width: none;
+		max-height: calc(100dvh - 26px);
+		border: 1px solid var(--ink);
+		padding: 12px 18px;
+		overflow-wrap: anywhere;
+	}
+	dialog::backdrop {
+		background: #12182264;
+	}
+	header,
+	footer,
+	h2 {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		justify-content: space-between;
+	}
+	h2 {
+		font-size: 1.14rem;
+		margin: 0;
+	}
+	h3 {
+		font-size: 1.4rem;
+		margin-bottom: 0;
+	}
+	label {
+		display: block;
+		margin: 10px 0;
+		font-size: 0.875rem;
+	}
+	input {
+		display: block;
+		width: 100%;
+		margin-top: 5px;
+		padding: 8px;
+		font-size: 1rem;
+		background: var(--paper);
+		border: 1px solid var(--line);
+		border-bottom-color: var(--ink);
+		color: var(--ink);
+	}
+	header {
+		border-top: 4px solid var(--ink);
+		border-bottom: 1px solid var(--line);
+	}
+	footer {
+		margin-top: 18px;
+		border-top: 1px solid var(--line);
+		padding-top: 10px;
+	}
+	.review {
+		border-inline-start: 4px solid var(--accent);
+		padding: 6px 12px;
+		background: var(--dim);
+		margin-top: 12px;
+	}
+	.meta {
+		color: var(--muted);
+		font-size: 0.8rem;
+	}
+	@media (max-width: 600px) {
+		.notice {
+			max-width: 28vw;
+		}
+		.notice :global(svg:last-child) {
+			display: none;
+		}
+	}
+	@media (max-width: 380px) {
+		.notice span {
+			display: none;
+		}
+		.notice {
+			min-width: 34px;
+		}
+	}
+</style>
