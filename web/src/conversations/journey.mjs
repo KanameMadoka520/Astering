@@ -28,7 +28,9 @@ const server = await preview({
 		host: '127.0.0.1',
 		port: 13786,
 		strictPort: true,
-		proxy: simulator ? { '/api/v2/ai/': simulator, '/api/': api } : { '/api/': api },
+		proxy: simulator
+			? { '/api/v2/ai/': simulator, '/api/v2/user/settings/tcy-ai/mcp': simulator, '/api/': api }
+			: { '/api/': api },
 	},
 })
 const base = server.resolvedUrls.local[0]
@@ -172,7 +174,7 @@ async function check(width, lang = 'zh-CN') {
 			await p.getByRole('button', { name: 'JSON', exact: true }).click()
 			assert.match((await dl).suggestedFilename(), /\.json$/)
 			await p
-				.locator('.ar-draft input')
+				.locator('.ar-draft input[type="file"]')
 				.setInputFiles({ name: 'observations.txt', mimeType: 'text/plain', buffer: Buffer.from('synthetic') })
 			await p.getByRole('button', { name: '上传原件' }).click()
 			await p.locator('.ar-draft .ar-file').waitFor()
@@ -376,7 +378,7 @@ async function configure(p, name) {
 	await copy.locator('[data-remove]').click()
 	await box.locator('[data-remove-confirm]').click()
 	await expect(copy).toHaveCount(0)
-	await p.locator('.ar-kind button').nth(1).click()
+	await p.locator('.ar-kind:not([data-ai-tab]) button').nth(1).click()
 	await panel.locator('[data-connection-add]').click()
 	await expect(box.locator('select[data-preset] option')).toHaveCount(14)
 	await box.locator('select[data-preset]').selectOption({ index: 8 })
@@ -394,6 +396,31 @@ async function configure(p, name) {
 	await box.locator('[data-remove-confirm]').click()
 	await expect(asr).toHaveCount(0)
 	await expect(selection).toHaveValue('')
+	await panel.locator('[data-mcp-tab]').click()
+	await p.locator('[data-mcp-add]').click()
+	await box.locator('[data-mcp-name]').fill('Lab tool')
+	await box.locator('[data-mcp-url]').fill('https://remote.invalid/mcp')
+	await box.locator('[data-mcp-key]').fill('lab-key')
+	await box.locator('[data-mcp-reads]').fill('inspect')
+	await box.locator('input[type=checkbox]').first().check()
+	await box.locator('[data-mcp-test]').click()
+	await expect(box.locator('[data-mcp-evidence]')).toContainText('inspect')
+	await box.locator('[data-mcp-key]').fill('')
+	await expect(box.locator('[data-mcp-evidence]')).toHaveCount(0)
+	await box.locator('[data-mcp-key]').fill('lab-key')
+	await box.locator('[data-mcp-save]').click()
+	const saved = panel.locator('article').filter({ hasText: 'Lab tool' })
+	await saved.locator('button').first().click()
+	await expect(box.locator('[data-mcp-key]')).toHaveValue('')
+	await box.locator('[data-mcp-url]').fill('https://other.invalid/mcp')
+	await expect(box.locator('[data-mcp-test]')).toBeDisabled()
+	await expect(box.locator('[data-mcp-save]')).toBeDisabled()
+	await shot(p, name + '-mcp')
+	await p.keyboard.press('Escape')
+	await saved.locator('button').last().click()
+	await box.locator('footer button').last().click()
+	await expect(saved).toHaveCount(0)
+	console.log('MCP catalog, destination change, save, redaction and delete OK', name)
 	assert.equal(await panel.evaluate((el) => el.scrollWidth > el.clientWidth), false, name)
 	console.log('settings copy, grant, revoke, speech presets, role and delete OK', name)
 }

@@ -1,0 +1,84 @@
+<script lang="ts">
+	import { createQuery } from '@tanstack/svelte-query'
+	import type { Session } from '../core/session'
+	import { mcpQuery } from './mcp'
+	let {
+		session,
+		zh,
+		selected,
+		change,
+		settings,
+	}: {
+		session: Session
+		zh: boolean
+		selected: string[]
+		change: (ids: string[]) => void
+		settings: () => void
+	} = $props()
+	let expanded = $state(false)
+	const source = createQuery(() => mcpQuery(session, expanded || selected.length > 0))
+	let missing = $derived(
+		selected.filter((id) => !source.data?.connections?.some((c) => c.id === id && c.enabled && c.has_key)),
+	)
+</script>
+
+<section class="ar-remote">
+	<button class="action" data-mcp-pick aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
+		{zh ? '外接工具' : 'External tools'} · MCP {selected.length ? '· ' + selected.length : ''}
+	</button>
+	{#if expanded}
+		<small>
+			{zh
+				? '仅给当前会话选择服务。外部操作会把调用参数发送给所选服务。'
+				: 'Choose servers for this conversation. Tool arguments are sent to the selected service.'}
+		</small>
+		{#if source.isError}
+			<button class="action" onclick={() => source.refetch()}>
+				{zh ? '读取失败，重试' : 'Could not load. Retry'}
+			</button>
+		{:else if source.isPending}<small>{zh ? '正在读取连接…' : 'Loading connections…'}</small>
+		{:else}
+			{#each source.data?.connections ?? [] as c (c.id)}
+				{const used = $derived(selected.includes(c.id!))}
+				<label class="ar-delegate">
+					<input
+						type="checkbox"
+						checked={used}
+						disabled={!used && (!c.enabled || !c.has_key)}
+						onchange={(e) =>
+							change(e.currentTarget.checked ? [...selected, c.id!] : selected.filter((s) => s !== c.id))}
+					/>
+					<span>
+						{c.name} · {!c.enabled || !c.has_key
+							? zh
+								? '未启用'
+								: 'Disabled'
+							: c.allow_write
+								? zh
+									? '允许写入'
+									: 'Writes allowed'
+								: zh
+									? '只读'
+									: 'Read only'}
+					</span>
+				</label>
+			{/each}
+			{#if missing.length}<small role="alert">
+					{zh ? '所选连接已失效。' : 'Selected servers unavailable.'}
+				</small>{/if}
+		{/if}
+		{#if selected.length}<button class="action" onclick={() => change([])}>
+				{zh ? '全部取消' : 'Clear selection'}
+			</button>{/if}
+		<button class="action" onclick={settings}>{zh ? '管理个人连接' : 'Manage servers'}</button>
+	{/if}
+</section>
+
+<style>
+	.ar-remote {
+		display: grid;
+		gap: 8px;
+		overflow-wrap: anywhere;
+		min-width: 0;
+	}
+</style>

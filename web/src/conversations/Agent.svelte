@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Control from '../speech/Control.svelte'
+	import McpPicker from './McpPicker.svelte'
 	import VersionReview from './VersionReview.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import {
@@ -57,6 +58,7 @@
 	)
 	let options = $derived(profile.options ?? {})
 	let nextGroup = $state<boolean>()
+	let remotes = $state<string[]>([])
 	let group = $derived(nextGroup ?? options.enable_subagents ?? false)
 	let nextSearch = $state<AssistantOptions['search_mode']>()
 	let policy = $derived(nextSearch ?? options.search_mode ?? 'auto')
@@ -117,6 +119,10 @@
 					: 'The conversation changed. Check the latest reply before continuing.'
 			if (error.status === 429)
 				return zh ? '当前任务较多，请稍后重试。' : 'Too many active requests. Try again in a moment.'
+			if (error.detail === 'mcp_connection_unavailable')
+				return zh
+					? '外接工具已停用，请检查当前会话的 MCP 选择。'
+					: 'An external server is unavailable. Check your MCP selection.'
 			if (error.detail === 'search_required_unavailable')
 				return zh
 					? '当前连接无法搜索，请更改模型或本轮搜索要求。'
@@ -186,6 +192,7 @@
 					...options,
 					search_mode: policy,
 					enable_subagents: group,
+					mcp_server_ids: [...remotes],
 					message,
 					connection_id: model!.id,
 					attachment_ids: (chat.draft_attachments ?? []).map((a) => a.id!),
@@ -384,7 +391,7 @@
 						aria-label={zh ? '选择模板和模型' : 'Choose profile and model'}
 					>
 						<strong>{profile.name}</strong><span>
-							{policy === 'required'
+							{remotes.length ? 'MCP × ' + remotes.length + ' · ' : ''}{policy === 'required'
 								? zh
 									? '联网 · '
 									: 'Web · '
@@ -510,6 +517,16 @@
 					: 'Text only'}
 		</p>
 	{/if}
+	<McpPicker
+		{session}
+		{zh}
+		selected={remotes}
+		change={(ids) => (remotes = ids)}
+		settings={() => {
+			dialog?.close()
+			nav.go('/user/settings/ai?tab=mcp')
+		}}
+	/>
 	<label class="ar-delegate">
 		<input
 			type="checkbox"

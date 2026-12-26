@@ -1,0 +1,384 @@
+<script lang="ts">
+	import { createQuery } from '@tanstack/svelte-query'
+	import { Pencil, Plus, RefreshCw, Trash2, X } from '@lucide/svelte'
+	import { Failure, type Session } from '../core/session'
+	import type { McpConnection, McpConnectionWritable, McpTestResult, McpSettings } from '@sdk/types.gen'
+	import { modal, explain } from './model-settings'
+	import { mcpQuery, writableMcp, wallos, saveMcp, testMcp } from './mcp'
+	let { session, zh }: { session: Session; zh: boolean } = $props()
+	const source = createQuery(() => mcpQuery(session))
+	let saved = $state.raw<McpSettings>()
+	let prev = $state.raw<McpConnection>()
+	let form = $state<McpConnectionWritable>()
+	let removing = $state(false)
+	let reading = $state('')
+	let evidence = $state.raw<McpTestResult>()
+	let busy = $state(''),
+		error = $state(''),
+		notice = $state('')
+	let entries = $derived(source.data?.connections ?? [])
+	let changed = $derived(!!prev?.has_key && (prev.url !== form?.url || prev.transport !== form?.transport))
+	let needsKey = $derived(changed || !prev?.has_key)
+	let stale = $derived(!!saved && saved.revision !== source.data?.revision)
+	let ready = $derived(
+		!!form?.name?.trim() &&
+			!!form.url?.trim() &&
+			form.url.startsWith('https://') &&
+			(!needsKey || !!form.api_key?.trim()),
+	)
+	function edit(c?: McpConnection, remove = false) {
+		if (busy || !source.data) return
+		saved = source.data
+		prev = c
+		form = c
+			? writableMcp(c)
+			: {
+					id: crypto.randomUUID(),
+					enabled: false,
+					preset: 'custom',
+					transport: 'streamable_http',
+					url: '',
+					name: '',
+					allow_write: false,
+					allow_delete: false,
+				}
+		reading = c?.read_tools?.join('\n') ?? ''
+		removing = remove
+		notice = error = ''
+		evidence = undefined
+	}
+	function close() {
+		if (busy) return
+		saved = undefined
+		prev = undefined
+		form = undefined
+		evidence = undefined
+	}
+	async function submit(kind: 'save' | 'test' | 'remove') {
+		if (!saved || !form?.id || busy || stale) return
+		const handle = session
+		busy = kind
+		error = notice = ''
+		evidence = undefined
+		const entry = {
+			...form,
+			allow_delete: !!form.allow_write && !!form.allow_delete,
+			read_tools: [...new Set(reading.split(/[\s,，]+/).filter(Boolean))],
+		}
+		try {
+			if (kind === 'test') {
+				evidence = await testMcp(handle, entry)
+			} else {
+				await saveMcp(handle, saved, form.id, kind === 'remove' ? undefined : entry)
+				if (handle !== session || handle.signal.aborted) return
+				busy = ''
+				close()
+				notice = zh
+					? '已保存。下次调用会重新核对权限。'
+					: 'Saved. Permissions will be checked on the next call.'
+			}
+		} catch (e) {
+			if (handle.signal.aborted || handle !== session) return
+			if (e instanceof Failure && e.status === 409) void source.refetch()
+			error =
+				e instanceof Failure && e.status === 502
+					? zh
+						? '连接失败，请核对服务地址、协议及密钥。'
+						: 'Could not connect. Check URL, transport and key.'
+					: explain(e, zh)
+		} finally {
+			if (session === handle) busy = ''
+		}
+	}
+</script>
+
+<div class="ar-ui-row">
+	<h2>{zh ? '个人外部工具' : 'Private MCP servers'}</h2>
+	<div class="ar-commands">
+		<button
+			class="icon-key"
+			onclick={() => source.refetch()}
+			disabled={!!busy || source.isFetching}
+			aria-label={zh ? '重新读取' : 'Reload'}
+		>
+			<RefreshCw size={17} />
+		</button>
+		<button
+			class="action primary"
+			data-mcp-add
+			onclick={() => edit()}
+			disabled={!source.data || entries.length >= 20}
+		>
+			<Plus size={17} />{zh ? '添加 MCP' : 'Add MCP'}
+		</button>
+	</div>
+</div>
+<p>
+	{zh
+		? '连接默认关闭。启用后还需在对话中选择，模型才能使用。共享模型不会共享你的外部工具或密钥。'
+		: 'Disabled by default. Enable a server and select it in a conversation to make it available. Sharing a model never shares servers or secrets.'}
+</p>
+{#if source.isPending}<p role="status">{zh ? '正在读取工具连接…' : 'Loading servers…'}</p>
+{:else if source.isError}<p class="issue" role="alert">
+		{zh ? '无法读取，请重新加载。' : 'Could not load servers. Retry.'}
+	</p>{/if}
+{#if notice}<p class="ar-saved" role="status">{notice}</p>{/if}
+{#each entries as c (c.id)}
+	<article class="ar-unit ar-conn">
+		<div>
+			<h3>{c.name}</h3>
+			<p>{c.url}</p>
+			<small>
+				{c.transport === 'sse' ? 'SSE' : 'Streamable HTTP'} · {!c.enabled
+					? zh
+						? '停用'
+						: 'Disabled'
+					: c.allow_write
+						? zh
+							? '可申请写入'
+							: 'Writes allowed'
+						: zh
+							? '只读'
+							: 'Read only'} · {c.has_key
+					? zh
+						? '密钥已保存'
+						: 'Key stored'
+					: zh
+						? '未填密钥'
+						: 'Missing key'}
+			</small>
+		</div>
+		<div class="ar-commands">
+			<button class="action" onclick={() => edit(c)}>
+				<Pencil size={16} />{zh ? '配置与测试' : 'Edit & test'}
+			</button>
+			<button
+				class="icon-key issue"
+				aria-label={zh ? '移除连接' : 'Remove server'}
+				onclick={() => edit(c, true)}
+			>
+				<Trash2 size={17} />
+			</button>
+		</div>
+	</article>
+{:else}{#if source.data}<p class="ar-unit">
+			{zh
+				? '尚未添加外部服务。添加后可先测试工具目录，再决定是否启用。'
+				: 'No servers yet. Test the tool list before enabling a server.'}
+		</p>{/if}{/each}
+
+{#if form}
+	<dialog
+		class={['ar-ui-dialog', removing && 'ar-small']}
+		{@attach modal}
+		aria-label={removing ? (zh ? '移除服务' : 'Remove server') : 'MCP'}
+		oncancel={(e) => {
+			e.preventDefault()
+			close()
+		}}
+	>
+		<header>
+			<h2>{removing ? (zh ? '移除服务' : 'Remove server') : 'MCP'}</h2>
+			<button class="icon-key" disabled={!!busy} onclick={close} aria-label={zh ? '关闭' : 'Close'}>
+				<X size={18} />
+			</button>
+		</header>
+		<div class="ar-dialog-body">
+			{#if removing}
+				<p>{form.name} · {form.url}</p>
+				<p>
+					{zh
+						? '后续调用会停用该服务。已保留在对话中的回执不会删除。'
+						: 'Future calls will be blocked. Existing chat receipts are preserved.'}
+				</p>
+			{:else}
+				<fieldset class="ar-ui-fields" disabled={!!busy} oninput={() => (evidence = undefined)}>
+					<label>
+						{zh ? '名称' : 'Display name'}<input data-mcp-name bind:value={form.name} maxlength="100" />
+					</label>
+					<label>
+						{zh ? '权限预设' : 'Tool policy'}
+						<select
+							value={form.preset}
+							onchange={(e) => {
+								if (!form) return
+								form.preset = e.currentTarget.value === 'wallos' ? 'wallos' : 'custom'
+								if (form.preset === 'wallos') {
+									form.url = wallos
+									form.transport = 'streamable_http'
+									form.api_key = ''
+									reading = ''
+								}
+								form.allow_write = false
+								form.allow_delete = false
+							}}
+						>
+							<option value="custom">{zh ? '自行配置' : 'Custom'}</option>
+							<option value="wallos">Wallos</option>
+						</select>
+					</label>
+					<label class="ar-wide">
+						{zh ? 'HTTPS 服务地址' : 'HTTPS endpoint'}
+						<input
+							data-mcp-url
+							type="url"
+							autocomplete="off"
+							disabled={form.preset === 'wallos' && form.url === wallos}
+							maxlength="2048"
+							oninput={() => {
+								if (form) form.api_key = ''
+							}}
+							bind:value={form.url}
+							placeholder="https://example.org/mcp"
+						/>
+						<small>
+							{zh
+								? '地址不能包含密钥、查询参数或用户信息。'
+								: 'Do not include credentials or query parameters.'}
+						</small>
+					</label>
+					<label>
+						{zh ? '通信方式' : 'Transport'}
+						<select
+							bind:value={form.transport}
+							onchange={() => {
+								if (form) form.api_key = ''
+							}}
+						>
+							<option value="streamable_http">Streamable HTTP</option><option value="sse">SSE</option>
+						</select>
+					</label>
+					<label>
+						{zh ? '服务密钥' : 'Bearer token'}<input
+							data-mcp-key
+							type="password"
+							maxlength="8192"
+							autocomplete="new-password"
+							bind:value={form.api_key}
+							placeholder={!needsKey ? (zh ? '留空保留当前密钥' : 'Leave blank to keep key') : ''}
+						/>
+					</label>
+					{#if changed}<p class="ar-warning ar-wide">
+							{zh
+								? '地址或通信方式已变更，请填写新密钥。'
+								: 'Changed destination or transport. Enter the key again.'}
+						</p>{/if}
+					{#if form.preset !== 'wallos' || form.url !== wallos}
+						<label class="ar-wide">
+							{zh ? '信任为只读的工具名' : 'Trusted read-only tools'}
+							<textarea
+								data-mcp-reads
+								bind:value={reading}
+								placeholder={zh ? '每行一个准确工具名' : 'One exact tool name per line'}
+								maxlength="13000"></textarea>
+							<small>
+								{zh
+									? '请先核实工具行为。这里列出的工具可免审执行，其余工具按高风险操作处理。'
+									: 'Verify each name. These tools run without approval. Others require destructive access.'}
+							</small>
+						</label>
+					{:else}
+						<small class="ar-wide">
+							{zh
+								? '内置 Wallos 名单仅信任指定地址及已知查询。'
+								: 'The Wallos policy trusts known read operations only at this exact URL.'}
+						</small>
+					{/if}
+					<label class="ar-switch ar-wide">
+						<input
+							type="checkbox"
+							checked={form.enabled}
+							onchange={(e) => {
+								if (form) form.enabled = e.currentTarget.checked
+							}}
+						/>{zh ? '允许在对话中选择此连接' : 'Enable for conversation selection'}
+					</label>
+					<label class="ar-switch ar-wide">
+						<input type="checkbox" bind:checked={form.allow_write} />{zh ? '允许写入' : 'Allow writes'}
+					</label>
+					{#if form.allow_write}
+						<label class="ar-switch ar-wide">
+							<input type="checkbox" bind:checked={form.allow_delete} />{zh
+								? '允许删除及未知风险工具'
+								: 'Allow destructive and unknown operations'}
+						</label>
+						<p class="ar-wide ar-warning">
+							{zh
+								? '仅可在写入模式下使用，指定项目范围时拒绝外部写入。无人值守可直接执行其他已获准操作。'
+								: 'Writes need write mode and no project restriction. Unattended mode can execute permitted writes without review.'}
+						</p>
+					{/if}
+				</fieldset>
+				{#if evidence}
+					<section class="ar-unit" data-mcp-evidence>
+						<h3>{evidence.server_name} · {evidence.server_version}</h3>
+						<p>{evidence.endpoint} · {evidence.matched ?? 0} {zh ? '项工具' : 'tools'}</p>
+						{#each evidence.tools ?? [] as t}
+							<details>
+								<summary>
+									{t.name} · {t.read_only
+										? zh
+											? '只读'
+											: 'Read'
+										: t.destructive
+											? zh
+												? '高风险'
+												: 'High risk'
+											: zh
+												? '写入'
+												: 'Write'}
+								</summary>
+								<p>{t.description}</p>
+								<pre>{JSON.stringify(t.parameters, null, 2)}</pre>
+							</details>
+						{/each}
+					</section>
+				{/if}
+			{/if}
+		</div>
+		{#if stale}<p role="alert" class="issue">
+				{zh
+					? '另一页面刚修改了连接。请关闭并重新编辑。'
+					: 'Server settings changed. Close and reopen the editor.'}
+			</p>{:else if error}<p role="alert" class="issue">{error}</p>{/if}
+		<footer>
+			{#if removing}
+				<button class="action" disabled={!!busy} onclick={close}>{zh ? '取消' : 'Cancel'}</button>
+				<button class="action issue" disabled={!!busy || stale} onclick={() => submit('remove')}>
+					{zh ? '确认移除' : 'Confirm removal'}
+				</button>
+			{:else}
+				<button
+					class="action"
+					data-mcp-test
+					disabled={!!busy || stale || !ready}
+					onclick={() => submit('test')}
+				>
+					{busy === 'test' ? (zh ? '测试中…' : 'Testing…') : zh ? '测试目录' : 'Test tools'}
+				</button>
+				<button
+					class="action primary"
+					data-mcp-save
+					disabled={!!busy ||
+						stale ||
+						(!ready && (changed || form.enabled || !form.name?.trim() || !form.url?.trim()))}
+					onclick={() => submit('save')}
+				>
+					{busy === 'save' ? (zh ? '保存中…' : 'Saving…') : zh ? '保存' : 'Save'}
+				</button>
+			{/if}
+		</footer>
+	</dialog>
+{/if}
+
+<style>
+	pre {
+		overflow: auto;
+		max-height: 12rem;
+		font-size: 0.8rem;
+	}
+	summary {
+		cursor: pointer;
+		overflow-wrap: anywhere;
+	}
+</style>

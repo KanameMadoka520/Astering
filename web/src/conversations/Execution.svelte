@@ -3,6 +3,7 @@
 	import { safeLink, seconds } from './format'
 	let { run, zh }: { run: RunResult; zh: boolean } = $props()
 	let usage = $derived(run.usage)
+	let budget = $derived(run.context_status)
 	let links = $derived(
 		run.actions
 			?.flatMap((a) => a.search?.sources ?? [])
@@ -70,6 +71,42 @@
 		{/each}
 	</details>
 {/if}
+{#if run.auto_compactions?.length}
+	<details class="ar-sources ar-group" data-checkpoint>
+		<summary>
+			{zh ? '自动压缩' : 'Context summaries'} · {run.auto_compactions.filter((s) => s.status === 'completed')
+				.length} / {run.auto_compactions.length}
+		</summary>
+		{#each run.auto_compactions as step}
+			<details>
+				<summary>
+					{step.status === 'running' ? (zh ? '正在整理' : 'Summarizing') : progress(step.status)} · {seconds(
+						step.duration_ms,
+					)}
+				</summary>
+				{#if step.progress}<small>
+						{zh ? '分批处理' : 'Batch'}
+						{step.progress.batch ?? 1} / {step.progress.batches ?? 1}
+					</small>{/if}
+				<small>
+					{zh ? '上下文估计' : 'Estimated context'} · {step.before_tokens ?? '—'} → {step.after_tokens || '—'} tokens
+				</small>
+				{#if step.attachment_count}<small>
+						{zh ? '关联图片' : 'Images referenced'} · {step.attachment_count}
+					</small>{/if}
+				{#if step.usage?.reported}<small>
+						{zh ? '本次压缩输入 / 输出' : 'Summary input / output'} · {step.usage.input ?? 0} / {step.usage
+							.output ?? 0}
+					</small>{/if}
+				{#if step.summary}<p>{step.summary}</p>{/if}
+				{#if step.error}<small>
+						{zh ? '原记录保留，本次摘要未应用。' : 'History was preserved. This summary was not applied.'}
+						{step.error}
+					</small>{/if}
+			</details>
+		{/each}
+	</details>
+{/if}
 <details class="ar-execution" bind:open={expanded}>
 	<summary>
 		{zh ? '执行记录' : 'Execution log'}{#if run.steps?.length}
@@ -84,7 +121,7 @@
 				<dd>{seconds(run.first_text_ms)}</dd>
 			</div>
 			<div>
-				<dt>{zh ? '输入 / 输出' : 'Input / output'}</dt>
+				<dt>{zh ? '累计输入 / 输出' : 'Total input / output'}</dt>
 				<dd>{usage?.reported ? (usage.input ?? '—') + ' / ' + (usage.output ?? '—') : '—'}</dd>
 			</div>
 			<div>
@@ -96,6 +133,16 @@
 				<dd>{usage?.reasoning_reported ? (usage.reasoning ?? '—') : '—'}</dd>
 			</div>
 		</dl>
+		{#if budget}
+			<small>
+				{zh ? '当前上下文' : 'Current context'} · {budget.estimated ? '≈' : ''}{budget.tokens ?? '—'}
+				{#if budget.context_window}
+					/ {budget.context_window}{/if} tokens
+				{#if budget.threshold_tokens}
+					· {zh ? '自动压缩阈值' : 'Auto-compact at'} {budget.threshold_tokens}
+				{/if}
+			</small>
+		{/if}
 		{#if usage?.partial}<small>
 				{zh ? '服务商只报告了部分用量。' : 'The provider reported partial usage.'}
 			</small>{/if}

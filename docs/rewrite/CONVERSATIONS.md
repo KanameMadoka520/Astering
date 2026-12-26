@@ -283,3 +283,28 @@ flock /opt/astering/worklogs/a3/heavy.lock nice -n15 pnpm typecheck
 ```
 
 合成服务设置同步屏障，两个调查必须确实并发才能完成。禁用时伪造委派被拒，开启后只给一个任务提供的上下文不会传给另一个任务。强制请求写入仍被拒绝，业务层写计数保持不变。断言父级汇总用量与停止状态。运行时单测 15 项、隔离 PostgreSQL 集成、前端单测 10 项通过，Svelte 类型检查无错误及警告。见 server/target/conversations-delegate1.log。浏览器测试设置 ASTERING_CONVERSATIONS_SMOKE=1 可只跑 1440 及 320 两档。
+
+## 自动压缩、项目回执与外部 MCP
+
+在会话执行器中，累计计费用量和当前上下文占用分开计算。服务商报告输入用量后，只估算其后的增量。每张图片按 4,096 token 估算。触发值遵循连接的停用开关、显式阈值、上下文窗口与输出预留，无窗口声明时沿用 128,000。明确的上下文溢出允许额外尝试一次压缩，其他 4xx、断流和普通网络故障仍按对应失败处理。等待批准和工具批次执行中不会启动压缩。
+
+摘要沿用手工压缩的分片器和模型授权复核。摘要成功且确实缩短才替换推理上下文，系统约束、当前用户原话、插话、刚附上的图片及本轮执行回执仍保留。历史图片只携带引用。重新开始后要重新发现工具。原会话正文、附件、操作流水不受替换影响。前端可以查看处理阶段和用量。服务端仅对两个本地项目版本工具的明确确认结果置 verified，回执内任务 ID 供浏览器刷新，模型默认只收到变更数量和版本信息。
+
+出站 MCP 的 SDK-340 至 343 沿用 .81 各账户的加密文件、附加认证数据和接口。设置页可以建立、查看、测试、禁用和删除服务器，发起对话前单独挑选当前轮允许使用的连接，默认全关。子代理不继承外部能力。更新比较版本，对脱敏后的公开文档执行 JSON Patch，并限制密钥、目的地址及补丁的来源路径。改地址必须重新提供密钥。服务端与测试响应均不回传密钥。
+
+传输提供 Streamable HTTP 和旧式 SSE。当前仅允许公网 HTTPS，无重定向、系统代理、自动重放或部署方私网例外。地址和 DNS 在建立会话时校验并固定，每次协议请求前重查身份与所选连接修订。工具发现限制页数、总量及字节数。离线 JSON Schema 验证拒绝外部引用、循环、过深组合和超出上限的计算，使用有界正则。发现工具生成本次上下文有效的调用凭据，审核和执行重新取目录与核验契约。外部操作和项目写入范围分开，未知动作按危险操作控制。外部可见的结果始终作为不可信数据。测试期间使用独立 PostgreSQL、回环协议模拟器及内存网关，没有向真实 MCP 或模型提供商发送数据。
+
+复跑前按本文的隔离测试环境设置 ASTERING_TEST_PG、ASTERING_TEST_ORACLE、浏览器依赖及 ASTERING_TEST_MODEL=local，插件生产密钥不可用于测试。
+
+```sh
+cd server
+export CARGO_BUILD_JOBS=1
+flock /opt/astering/worklogs/a3/heavy.lock nice -n15 cargo test --locked -p astering-agent-runtime --lib
+flock /opt/astering/worklogs/a3/heavy.lock nice -n15 cargo test --locked --all-features -p astering-conversations --lib private_profiles -- --ignored --nocapture
+ASTERING_CONVERSATIONS_SMOKE=1 ENGINE=chromium flock /opt/astering/worklogs/a3/heavy.lock nice -n15 cargo test --locked --all-features -p astering-conversations --lib browser_journey -- --ignored --nocapture
+cd ../web
+flock /opt/astering/worklogs/a3/heavy.lock nice -n15 pnpm exec vitest run src/conversations --maxWorkers=1
+flock /opt/astering/worklogs/a3/heavy.lock nice -n15 pnpm typecheck
+```
+
+本批验证见工作区 server/target/conversations-mcp1.log 与隔离构建目录 agent3a.log。运行时单测 21 项、应用工具集成 2 项、合成账户与回环 MCP 服务、Chromium 1440 及 320 两档、会话界面单测 12 项均通过，浏览器覆盖改地址要求重新输入密钥、测试工具目录、保存、删除及密钥不回显。该轮整站类型检查只在并行开发的 Avatar.svelte 报出两个图片事件类型问题，会话模块无异常。尚未验收真实第三方连接、整站迁移或线上部署。
