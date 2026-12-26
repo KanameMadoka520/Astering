@@ -23,6 +23,7 @@
 		filter = $bindable(),
 		page = $bindable(),
 		open,
+		link,
 		manage,
 		create,
 		compact = false,
@@ -37,6 +38,7 @@
 		filter: string
 		page: number
 		open: (id: string) => void
+		link: (id: string) => string
 		manage: (entry: ConversationSummary) => void
 		create: () => void
 		compact?: boolean
@@ -153,7 +155,7 @@
 				{const title = $derived(row.title || (zh ? '未命名对话' : 'Untitled chat'))}
 				<div class={['ar-entry', { here: row.id === current }]}>
 					<a
-						href={'/ai?chat=' + row.id}
+						href={link(row.id!)}
 						aria-current={row.id === current ? 'page' : undefined}
 						{title}
 						onclick={(e) => follow(e, row.id!)}

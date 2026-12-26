@@ -11,7 +11,6 @@
 		Files,
 		History as HistoryIcon,
 		Menu,
-		Paperclip,
 		PenLine,
 		Pin,
 		PinOff,
@@ -28,11 +27,13 @@
 	import * as api from './api'
 	import { asWebp, size, stamp } from './format'
 	import History from './History.svelte'
-	import type { Dock } from './companion'
+	import { chatLink, type Dock } from './companion'
+	import arona from './arona.png'
 	import Transcript from './Transcript.svelte'
 	import Agent from './Agent.svelte'
 	import './conversations.css'
 	import { takeDraft } from '../notes/handoff'
+	import { promote } from './composition.svelte'
 	import { invalidateDrive } from '../drive/service'
 
 	let {
@@ -69,6 +70,7 @@
 		working = $state(false)
 	let request = $state.raw<AbortController>()
 	let serial = 0
+	let opening = $state(false)
 	let localManager = $state(false)
 	let manager = $derived(dock ? localManager : nav.url.searchParams.get('panel') === 'preferences')
 	function preferences(open: boolean) {
@@ -126,7 +128,7 @@
 		hideHistory()
 		close()
 		if (dock) dock.select(chatID)
-		else nav.go('/ai?chat=' + encodeURIComponent(chatID), replace)
+		else nav.go(chatLink(nav, chatID), replace)
 	}
 	function show(cmd: Command, item: ConversationSummary | Conversation = chat ?? {}) {
 		if (working) return
@@ -195,6 +197,7 @@
 		}
 	}
 	function create() {
+		if (opening || choosing) return
 		show('create')
 	}
 	function manage(row: ConversationSummary) {
@@ -218,7 +221,7 @@
 			signal.throwIfAborted()
 			if (id === key && here === routeKey) {
 				if (dock) dock.select('')
-				else nav.go('/ai', true)
+				else nav.go(chatLink(nav), true)
 			}
 		})
 	}
@@ -230,18 +233,51 @@
 			return id
 		})
 	}
+	// Typing, choosing a suggestion or dismissing a file picker never
+	// creates a conversation. Materialize only after the user acts.
+	async function begin() {
+		if (opening) return
+		const initiating = serial,
+			origin = routeKey
+		opening = true
+		try {
+			const key = await api.create(session, '')
+			if (serial !== initiating || id || origin !== routeKey || choosing || covered || working) return
+			promote(session, key)
+			open(key, true)
+			return key
+		} finally {
+			opening = false
+		}
+	}
+	async function reviseFiles(action: (key: string) => Promise<void>, current: () => boolean) {
+		const before = id
+		const key = before || (await api.create(session, ''))
+		if (!current()) return
+		let problem = ''
+		try {
+			await action(key)
+		} catch (e) {
+			if (before) throw e
+			problem = explain(e)
+		} finally {
+			if (!session.signal.aborted)
+				await Promise.all([api.refreshDraft(session, key), invalidateDrive(session)])
+		}
+		if (!before && current() && !session.signal.aborted) {
+			promote(session, key).failure = problem
+			open(key, true)
+		}
+	}
 	async function updateDraft(
 		action: (key: string, signal: AbortSignal, report: (v: string) => void) => Promise<void>,
 	) {
-		const key = id
-		await run(async (signal, report) => {
-			try {
-				await action(key, signal, report)
-			} finally {
-				if (!session.signal.aborted)
-					await Promise.all([api.refreshDraft(session, key), invalidateDrive(session)])
-			}
-		})
+		await run((signal, report) =>
+			reviseFiles(
+				(key) => action(key, signal, report),
+				() => !signal.aborted,
+			),
+		)
 	}
 	async function chooseFile() {
 		const key = id
@@ -258,22 +294,21 @@
 		}
 	}
 	async function addFromDrive(files: DriveFile[]) {
-		const key = id,
-			active = chat
-		if (!active?.id || key !== active.id) return
-		const seen = new Set((active.draft_attachments ?? []).map((a) => a.drive_file_id))
+		const active = chat
+		if (id && active?.id !== id) return
+		const seen = new Set((active?.draft_attachments ?? []).map((a) => a.drive_file_id))
 		const fresh = files.filter((f) => !seen.has(f.file_id))
-		if (fresh.length + (active.draft_attachments?.length ?? 0) > 16) throw new Failure(422)
-		try {
+		if (!fresh.length) return
+		if (fresh.length + (active?.draft_attachments?.length ?? 0) > 16) throw new Failure(422)
+		const initiating = serial
+		const valid = () => choosing && initiating === serial && !session.signal.aborted
+		await reviseFiles(async (key) => {
 			for (const file of fresh) {
-				if (!choosing || key !== id) return
+				if (!valid()) return
 				if (!file.file_id) throw new Failure(422)
 				await api.editDraft(session, key, file.file_id)
 			}
-		} finally {
-			if (!session.signal.aborted)
-				await Promise.all([api.refreshDraft(session, key), invalidateDrive(session)])
-		}
+		}, valid)
 	}
 	function removeFile(file: ChatAttachment) {
 		void updateDraft((key) => api.editDraft(session, key, file.id!))
@@ -401,6 +436,7 @@
 	{:else}
 		<History
 			current={id}
+			link={(key) => chatLink(nav, key)}
 			{zh}
 			{data}
 			bind:scope
@@ -451,11 +487,14 @@
 					<Download size={16} />{zh ? '导出' : 'Export'}
 				</button>
 			{:else}
-				<strong class="ar-title">{zh ? '阿罗娜' : 'Arona'}</strong>
+				<strong class="ar-title ar-identity">
+					<img src={arona} alt="" width="26" height="26" />{zh ? '阿罗娜' : 'Arona'}
+				</strong>
 			{/if}
 			<button
 				class="icon-key"
 				onclick={create}
+				disabled={opening || working || choosing}
 				aria-label={zh ? '新建对话' : 'New conversation'}
 				title={zh ? '新建对话' : 'New conversation'}
 			>
@@ -476,59 +515,9 @@
 			{/if}
 		</header>
 		{#if !covered}{@render fault()}{/if}
-		{#if !id}
-			<div class="ar-landing">
-				<section>
-					<div class="ar-emblem" aria-hidden="true">
-						<svg viewBox="0 0 270 142" fill="none" stroke="currentColor">
-							{#each Array(10) as _, i}
-								<ellipse
-									cx="145"
-									cy="73"
-									rx={55 + i * 7}
-									ry={10 + i * 5}
-									transform="rotate(-12 145 73)"
-									opacity={1 - i * 0.07}
-								/>
-							{/each}
-							<path d="M3 73H263M145 4V140M17 37h12M23 31v12M233 128h12M239 122v12" stroke-dasharray="3 3" />
-							<path
-								d="M145 17Q149 68 200 73Q149 77 145 127Q141 77 91 73Q141 68 145 17Z"
-								fill="var(--accent)"
-								stroke-width="2"
-							/>
-							<circle cx="221" cy="39" r="5" fill="var(--ink)" />
-						</svg>
-					</div>
-					<h1>{zh ? '对话记录' : 'Conversations'}</h1>
-					<p>
-						{zh
-							? '回看阿罗娜的回复、工具执行和随附资料。'
-							: 'Revisit Arona’s answers, tool activity and attachments.'}
-					</p>
-					<div class="ar-choices">
-						<button class="action solid" onclick={create}>
-							<Plus size={18} />{zh ? '新建对话' : 'New conversation'}
-						</button>
-						<button class="action" onclick={() => preferences(true)} data-scenarios>
-							{zh ? '场景与偏好' : 'Scenarios'}
-						</button>
-						{#if narrow || hidden}<button class="action" onclick={showHistory}>
-								<HistoryIcon size={17} />{zh ? '历史记录' : 'History'}
-							</button>{/if}
-					</div>
-					{#each data?.items?.slice(0, 3) ?? [] as row (row.id)}
-						<button class="ar-recent" onclick={() => open(row.id!)}>
-							<span>{row.title || unnamed}</span><time>{stamp(row.updated, true)}</time><ArrowUpRight
-								size={16}
-							/>
-						</button>
-					{/each}
-				</section>
-			</div>
-		{:else if !chat && current.isError}
+		{#if id && !chat && current.isError}
 			<Issue {lang} error={current.error} retry={() => current.refetch()} />
-		{:else if !chat}
+		{:else if id && !chat}
 			<div class="stage" role="status">{zh ? '正在读取这段对话…' : 'Loading this conversation…'}</div>
 		{:else}
 			{#if current.isRefetchError}<div class="ar-warning">
@@ -541,8 +530,8 @@
 						{zh ? '重试' : 'Retry'}
 					</button>
 				</div>{/if}
-			{#key chat.id}
-				{#if chat.turns?.length}
+			{#key id}
+				{#if chat?.turns?.length}
 					<Transcript
 						{session}
 						{chat}
@@ -552,51 +541,55 @@
 						busy={working || !!chat.compacting || chat.turns?.at(-1)?.status === 'running'}
 						covered={covered || inHistory || choosing}
 					/>
-				{:else}
-					<div class="ar-landing">
-						<section>
-							<Files size={36} />
-							<h1>{zh ? '这段对话还没有消息' : 'No messages yet'}</h1>
-							<p>
-								{zh
-									? '发送第一条消息，也可以先在草稿里附上需要一起查看的资料。'
-									: 'Send a message or attach files for Arona to review.'}
-							</p>
-							<button class="action solid" onclick={() => input?.click()}>
-								<Paperclip size={17} />{zh ? '选择附件' : 'Choose files'}
-							</button>
-						</section>
-					</div>
 				{/if}
-				<div class="ar-draft">
-					{#if chat.draft_attachments?.length}
-						<div class="ar-files">
-							{#each chat.draft_attachments as file (file.id)}
-								<Attachment
-									{session}
-									id={chat.id!}
-									{file}
-									{zh}
-									remove={() => removeFile(file)}
-									busy={working}
-								/>
-							{/each}
+				<Agent
+					{nav}
+					initialDraft={noteDraft?.id === id ? noteDraft?.text : undefined}
+					consumed={() => (noteDraft = undefined)}
+					{session}
+					chat={chat ?? { id: '' }}
+					{zh}
+					busy={working || choosing || covered}
+					pick={() => input?.click()}
+					drive={chooseFile}
+					{create}
+					{begin}
+				>
+					{#snippet attachments()}
+						{#if chat?.draft_attachments?.length}
+							<div class="ar-files">
+								{#each chat.draft_attachments as file (file.id)}
+									<Attachment
+										{session}
+										id={chat.id!}
+										{file}
+										{zh}
+										remove={() => removeFile(file)}
+										busy={working}
+									/>
+								{/each}
+							</div>
+						{/if}
+						<input type="file" multiple hidden bind:this={input} onchange={attach} />
+					{/snippet}
+					{#snippet recent()}
+						<div class="ar-choices">
+							<button class="action" onclick={() => preferences(true)} data-scenarios>
+								{zh ? '场景与偏好' : 'Scenarios'}
+							</button>
+							{#if narrow || hidden}<button class="action" onclick={showHistory}>
+									<HistoryIcon size={17} />{zh ? '历史记录' : 'History'}
+								</button>{/if}
 						</div>
-					{/if}
-					<input type="file" multiple hidden bind:this={input} onchange={attach} />
-					<Agent
-						{nav}
-						initialDraft={noteDraft?.id === id ? noteDraft?.text : undefined}
-						consumed={() => (noteDraft = undefined)}
-						{session}
-						{chat}
-						{zh}
-						busy={working}
-						pick={() => input?.click()}
-						drive={chooseFile}
-						{create}
-					/>
-				</div>
+						{#each data?.items?.slice(0, 3) ?? [] as row (row.id)}
+							<button class="ar-recent" onclick={() => open(row.id!)}>
+								<span>{row.title || unnamed}</span><time>{stamp(row.updated, true)}</time><ArrowUpRight
+									size={16}
+								/>
+							</button>
+						{/each}
+					{/snippet}
+				</Agent>
 			{/key}
 		{/if}
 	</section>

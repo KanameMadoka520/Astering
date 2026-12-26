@@ -18,7 +18,9 @@
 		Square,
 		X,
 	} from '@lucide/svelte'
-	import { onDestroy, onMount, tick, untrack } from 'svelte'
+	import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte'
+	import Welcome from './Welcome.svelte'
+	import { suggestedPlan, outgoing, type Start } from './welcome'
 	import type { Navigation } from '../core/navigation.svelte'
 	import type { AssistantOptions, Conversation, ReviewInputWritable } from '@sdk/types.gen'
 	import { Failure, type Session } from '../core/session'
@@ -28,6 +30,9 @@
 	import { composition } from './composition.svelte'
 	let {
 		nav,
+		begin,
+		attachments,
+		recent,
 		initialDraft,
 		consumed,
 		session,
@@ -39,6 +44,9 @@
 		create,
 	}: {
 		nav: Navigation
+		begin: () => Promise<string | undefined>
+		attachments: Snippet
+		recent?: Snippet
 		initialDraft?: string
 		consumed: () => void
 		session: Session
@@ -61,6 +69,7 @@
 			choices[0],
 	)
 	let options = $derived(profile.options ?? {})
+	let context = $derived(pageHints(nav, options.project_id, options.tool_modules))
 	let group = $derived(draft.nextGroup ?? options.enable_subagents ?? false)
 	let policy = $derived(draft.nextSearch ?? options.search_mode ?? 'auto')
 	let model = $derived(
@@ -88,8 +97,7 @@
 	let unsupportedProfile = $derived(
 		!running && unsupported({ ...options, search_mode: policy }, !!model?.search),
 	)
-	let failure = $state(''),
-		pending = $derived(draft.pending),
+	let pending = $derived(draft.pending),
 		lost = $state(false)
 	let dialog = $state<HTMLDialogElement>(),
 		review = $state<HTMLDialogElement>(),
@@ -98,7 +106,7 @@
 	let lock = $derived(pending || busy)
 	let allow = $derived(
 		!lock &&
-			draft.text.trim().length > 0 &&
+			(draft.text.trim().length > 0 || (!running && !!chat.draft_attachments?.length)) &&
 			(!!running || (!!model && !full && !unsupportedProfile && !incompatible)),
 	)
 	let alive = true
@@ -157,10 +165,16 @@
 	}
 	async function perform(command: Parameters<typeof issue>[2]) {
 		if (lock) return
-		const active = id
+		let active = id
 		draft.pending = true
-		failure = ''
+		draft.failure = ''
 		try {
+			if (!active) {
+				if (!('send' in command)) return
+				const created = await begin()
+				if (!created) return
+				active = created
+			}
 			await issue(session, active, command)
 			if (session.signal.aborted) return
 			if ('steer' in command || 'send' in command) {
@@ -177,22 +191,42 @@
 				if (box) box.style.height = 'auto'
 			}
 		} catch (e) {
-			if (!alive || session.signal.aborted) return
-			failure = explain(e)
-			if (e instanceof Failure && [400, 403].includes(e.status)) void services.refetch()
-			void refreshDraft(session, active)
+			if (session.signal.aborted) return
+			draft.failure =
+				!active && e instanceof Failure && e.status === 400
+					? zh
+						? '无法创建对话，请先检查会话数量是否已达上限。'
+						: 'Could not start a chat. Check your conversation limit.'
+					: explain(e)
+			if (alive && e instanceof Failure && [400, 403].includes(e.status)) void services.refetch()
+			if (active) void refreshDraft(session, active)
 		} finally {
 			draft.pending = false
 		}
 	}
+	function choose(value: Start) {
+		if (lock || draft.text || chat.turns?.length || !list.length) return
+		if (value.plan) {
+			const plan = choices.find((item) => item.id === 'plan')
+			if (!plan) return
+			draft.applied = suggestedPlan(profile, plan)
+			draft.preset = 'plan'
+		}
+		draft.text = value.prompt[zh ? 0 : 1]
+		box?.focus()
+		void tick().then(() => {
+			fit()
+			box?.setSelectionRange(draft.text.length, draft.text.length)
+		})
+	}
 	function submit() {
 		if (!allow) return
-		const message = draft.text.trim()
+		const message = outgoing(draft.text, running ? 0 : (chat.draft_attachments?.length ?? 0), zh)
 		const body = running
 			? { turn_id: running, message }
 			: {
 					...options,
-					...pageHints(nav, options.project_id, options.tool_modules),
+					...context,
 					search_mode: policy,
 					enable_subagents: group,
 					mcp_server_ids: [...draft.remotes],
@@ -243,195 +277,226 @@
 	})
 </script>
 
-{#if failure && !review?.open}
-	<div class="ar-warning" role="alert">
-		{failure}<button class="icon-key" onclick={() => (failure = '')} aria-label={zh ? '关闭' : 'Dismiss'}>
-			<X size={15} />
-		</button>
-	</div>
+{#if !chat.turns?.length}
+	<Welcome
+		{zh}
+		busy={lock}
+		drafting={!!draft.text || !!chat.draft_attachments?.length}
+		enabled={!!list.length}
+		configured={!!model}
+		configure={() => dialog?.showModal()}
+		loaded={services.isSuccess}
+		{choose}
+		settings={() => nav.go('/user/settings/ai')}
+		recent={!id ? recent : undefined}
+	/>
 {/if}
-{#if lost}
-	<div role="status" class="ar-meta">
-		{zh ? '正在重新连接，后台任务继续执行。' : 'Reconnecting. The run continues in the background.'}
-	</div>
-{/if}
-{#if chat.compacting}
-	<div class="ar-row ar-waiting">
-		<span role="status">
-			{zh ? '正在压缩上下文' : 'Summarizing context'} · {chat.compact_progress?.batch ?? 1}/{chat
-				.compact_progress?.batches ?? 1}
-		</span>
-		<button class="action" disabled={lock} onclick={() => perform({ stop: true })}>
-			<Square size={13} fill="currentColor" />{zh ? '停止压缩' : 'Stop'}
-		</button>
-	</div>
-	{#if chat.compact_text}<small class="ar-compact-text">{chat.compact_text.slice(-200)}</small>{/if}
-{:else if last?.status === 'awaiting_input'}
-	{#key last.id}
-		<Clarify
-			{zh}
-			choices={last.result?.choices ?? []}
-			{lock}
-			onanswer={(answer) => perform({ review: { turn_id: last?.id, decision: 'answer', answer } })}
-			onstop={() => perform({ stop: true })}
-		/>
-	{/key}
-{:else if operation}
-	<div class="ar-row ar-waiting">
-		<strong>{zh ? '等待你审核' : 'Needs review'} · {operation.tool}</strong>
-		<button
-			class="action solid"
-			onclick={() => {
-				edited = operation?.arguments ?? ''
-				review?.showModal()
-			}}
-		>
-			{zh ? '查看变更' : 'Review changes'}
-		</button>
-	</div>
-{:else if paused}
-	<div class="ar-row ar-waiting">
-		<span><Pause size={15} />{zh ? '已达到本段预算上限' : 'Segment limit reached'}</span>
-		<button class="action" disabled={lock} onclick={() => decide('continue')}>
-			{zh ? '继续执行' : 'Continue'}
-		</button>
-	</div>
-{:else if full}
-	<div class="ar-row ar-waiting">
-		<span>{zh ? '已达到本会话的轮数上限。' : 'This conversation reached its turn limit.'}</span>
-		<button class="action" onclick={create}>{zh ? '新建对话' : 'New chat'}</button>
-	</div>
-{:else}
-	{#if retry}
-		<div class="ar-row ar-waiting">
-			<span>
-				{zh ? '模型响应中断，已完成的操作保留。' : 'The model response stopped. Completed changes remain.'}
-			</span>
-			<button class="action" disabled={lock} onclick={() => decide('retry')}>
-				<RotateCw size={15} />{zh ? '重试' : 'Retry'}
+<div class="ar-draft">
+	{@render attachments()}
+	{#if draft.failure && !review?.open}
+		<div class="ar-warning" role="alert">
+			{draft.failure}<button
+				class="icon-key"
+				onclick={() => (draft.failure = '')}
+				aria-label={zh ? '关闭' : 'Dismiss'}
+			>
+				<X size={15} />
 			</button>
 		</div>
 	{/if}
-	{#if incompatible || unsupportedProfile}
-		<p class="ar-warning">
-			{policy === 'required' && !model?.search
-				? zh
-					? '本轮必须联网，请选择支持搜索的模型或调整本轮策略。'
-					: 'This turn needs web search. Select a search-enabled model or change the search mode.'
-				: incompatible
-					? zh
-						? '请选择能读取图片的模型，或移除图片。'
-						: 'Choose an image model or remove the images.'
-					: zh
-						? '模板要求尚未接入的功能，请切换模板。'
-						: 'This profile requires unavailable tools. Choose another profile.'}
-		</p>
+	{#if lost}
+		<div role="status" class="ar-meta">
+			{zh ? '正在重新连接，后台任务继续执行。' : 'Reconnecting. The run continues in the background.'}
+		</div>
 	{/if}
-	<div class="ar-composer">
-		{#if running || list.length || draft.text}
-			<textarea
-				rows="1"
-				bind:this={box}
-				bind:value={draft.text}
-				maxlength={running ? 64000 : 12000}
-				readonly={pending}
-				oninput={fit}
-				onkeydown={onKey}
-				aria-label={running ? (zh ? '补充指令' : 'Add instruction') : zh ? '发送消息' : 'Message Arona'}
-				placeholder={running
-					? zh
-						? '补充这次任务的要求…'
-						: 'Add to the current request…'
-					: zh
-						? '告诉阿罗娜你想做什么…'
-						: 'Message Arona…'}></textarea>
+	{#if chat.compacting}
+		<div class="ar-row ar-waiting">
+			<span role="status">
+				{zh ? '正在压缩上下文' : 'Summarizing context'} · {chat.compact_progress?.batch ?? 1}/{chat
+					.compact_progress?.batches ?? 1}
+			</span>
+			<button class="action" disabled={lock} onclick={() => perform({ stop: true })}>
+				<Square size={13} fill="currentColor" />{zh ? '停止压缩' : 'Stop'}
+			</button>
+		</div>
+		{#if chat.compact_text}<small class="ar-compact-text">{chat.compact_text.slice(-200)}</small>{/if}
+	{:else if last?.status === 'awaiting_input'}
+		{#key last.id}
+			<Clarify
+				{zh}
+				choices={last.result?.choices ?? []}
+				{lock}
+				onanswer={(answer) => perform({ review: { turn_id: last?.id, decision: 'answer', answer } })}
+				onstop={() => perform({ stop: true })}
+			/>
+		{/key}
+	{:else if operation}
+		<div class="ar-row ar-waiting">
+			<strong>{zh ? '等待你审核' : 'Needs review'} · {operation.tool}</strong>
+			<button
+				class="action solid"
+				onclick={() => {
+					edited = operation?.arguments ?? ''
+					review?.showModal()
+				}}
+			>
+				{zh ? '查看变更' : 'Review changes'}
+			</button>
+		</div>
+	{:else if paused}
+		<div class="ar-row ar-waiting">
+			<span><Pause size={15} />{zh ? '已达到本段预算上限' : 'Segment limit reached'}</span>
+			<button class="action" disabled={lock} onclick={() => decide('continue')}>
+				{zh ? '继续执行' : 'Continue'}
+			</button>
+		</div>
+	{:else if full}
+		<div class="ar-row ar-waiting">
+			<span>{zh ? '已达到本会话的轮数上限。' : 'This conversation reached its turn limit.'}</span>
+			<button class="action" onclick={create}>{zh ? '新建对话' : 'New chat'}</button>
+		</div>
+	{:else}
+		{#if retry}
+			<div class="ar-row ar-waiting">
+				<span>
+					{zh ? '模型响应中断，已完成的操作保留。' : 'The model response stopped. Completed changes remain.'}
+				</span>
+				<button class="action" disabled={lock} onclick={() => decide('retry')}>
+					<RotateCw size={15} />{zh ? '重试' : 'Retry'}
+				</button>
+			</div>
 		{/if}
-		<div class="ar-row">
-			<Control {session} {nav} lang={zh ? 'zh-CN' : 'en'} ondictate={dictate} disabled={lock} />
-			{#if !running}
-				<button
-					class="icon-key"
-					disabled={lock}
-					onclick={pick}
-					title={zh ? '添加附件' : 'Attach'}
-					aria-label={zh ? '添加附件' : 'Attach'}
-				>
-					<Paperclip size={17} />
-				</button>
-				<button
-					class="icon-key"
-					disabled={lock}
-					onclick={drive}
-					title={zh ? '从网盘选择' : 'Choose from drive'}
-					aria-label={zh ? '从网盘选择' : 'Choose from drive'}
-				>
-					<FolderOpen size={18} />
-				</button>
-				{#if services.isPending}
-					<small>{zh ? '加载模型…' : 'Loading models…'}</small>
-				{:else if !list.length}
-					<button class="action" onclick={() => services.refetch()} disabled={services.isFetching}>
-						<RotateCw size={15} />{services.isError
-							? zh
-								? '重试加载模型'
-								: 'Reload models'
-							: zh
-								? '暂无可用模型 · 刷新'
-								: 'No model · Refresh'}
-					</button>
-				{:else}
+		{#if incompatible || unsupportedProfile}
+			<p class="ar-warning">
+				{policy === 'required' && !model?.search
+					? zh
+						? '本轮必须联网，请选择支持搜索的模型或调整本轮策略。'
+						: 'This turn needs web search. Select a search-enabled model or change the search mode.'
+					: incompatible
+						? zh
+							? '请选择能读取图片的模型，或移除图片。'
+							: 'Choose an image model or remove the images.'
+						: zh
+							? '模板要求尚未接入的功能，请切换模板。'
+							: 'This profile requires unavailable tools. Choose another profile.'}
+			</p>
+		{/if}
+		{#if !running && (context.project_id || (options.approval === 'unattended' && options.mode === 'write'))}
+			<button class="ar-scope" disabled={lock || !list.length} onclick={() => dialog?.showModal()}>
+				{#if context.project_id}<span>{zh ? '当前项目' : 'Project'} #{context.project_id}</span>{/if}
+				{#if options.approval === 'unattended' && options.mode === 'write'}
+					<strong>{zh ? '无需逐项审核' : 'Unattended writes'}</strong>
+				{/if}
+				<ChevronDown size={14} />
+			</button>
+		{/if}
+		<div class="ar-composer">
+			{#if running || list.length || draft.text}
+				<textarea
+					rows="1"
+					bind:this={box}
+					bind:value={draft.text}
+					maxlength={running ? 64000 : 12000}
+					readonly={pending}
+					oninput={fit}
+					onkeydown={onKey}
+					aria-label={running ? (zh ? '补充指令' : 'Add instruction') : zh ? '发送消息' : 'Message Arona'}
+					placeholder={running
+						? zh
+							? '补充这次任务的要求…'
+							: 'Add to the current request…'
+						: zh
+							? '告诉阿罗娜你想做什么…'
+							: 'Message Arona…'}></textarea>
+			{/if}
+			<div class="ar-row">
+				<Control {session} {nav} lang={zh ? 'zh-CN' : 'en'} ondictate={dictate} disabled={lock} />
+				{#if !running}
 					<button
-						class="ar-profile"
-						onclick={() => dialog?.showModal()}
-						aria-label={zh ? '选择模板和模型' : 'Choose profile and model'}
+						class="icon-key"
+						disabled={lock}
+						onclick={pick}
+						title={zh ? '添加附件' : 'Attach'}
+						aria-label={zh ? '添加附件' : 'Attach'}
 					>
-						<strong>{profile.name}</strong><span>
-							{draft.remotes.length ? 'MCP × ' + draft.remotes.length + ' · ' : ''}{policy === 'required'
+						<Paperclip size={17} />
+					</button>
+					<button
+						class="icon-key"
+						disabled={lock}
+						onclick={drive}
+						title={zh ? '从网盘选择' : 'Choose from drive'}
+						aria-label={zh ? '从网盘选择' : 'Choose from drive'}
+					>
+						<FolderOpen size={18} />
+					</button>
+					{#if services.isPending}
+						<small>{zh ? '加载模型…' : 'Loading models…'}</small>
+					{:else if !list.length}
+						<button class="action" onclick={() => services.refetch()} disabled={services.isFetching}>
+							<RotateCw size={15} />{services.isError
 								? zh
-									? '联网 · '
-									: 'Web · '
-								: policy === 'off' && model?.search
+									? '重试加载模型'
+									: 'Reload models'
+								: zh
+									? '暂无可用模型 · 刷新'
+									: 'No model · Refresh'}
+						</button>
+					{:else}
+						<button
+							class="ar-profile"
+							disabled={lock}
+							onclick={() => dialog?.showModal()}
+							aria-label={zh ? '选择模板和模型' : 'Choose profile and model'}
+						>
+							<strong>{profile.name}</strong><span>
+								{draft.remotes.length ? 'MCP × ' + draft.remotes.length + ' · ' : ''}{policy === 'required'
 									? zh
-										? '不联网 · '
-										: 'Web off · '
-									: ''}{model?.name || (zh ? '选择模型' : 'Choose model')}
-						</span><ChevronDown size={14} />
+										? '联网 · '
+										: 'Web · '
+									: policy === 'off' && model?.search
+										? zh
+											? '不联网 · '
+											: 'Web off · '
+										: ''}{model?.name || (zh ? '选择模型' : 'Choose model')}
+							</span><ChevronDown size={14} />
+						</button>
+					{/if}
+				{:else}
+					<small role="status">
+						{last?.result?.stage === 'compacting'
+							? zh
+								? '正在压缩'
+								: 'Summarizing'
+							: zh
+								? '执行中'
+								: 'Working'}
+					</small>
+					<button
+						class="icon-key ar-stop"
+						disabled={lock}
+						onclick={() => perform({ stop: true })}
+						title={zh ? '停止执行' : 'Stop'}
+						aria-label={zh ? '停止执行' : 'Stop'}
+					>
+						<Square size={13} fill="currentColor" />
 					</button>
 				{/if}
-			{:else}
-				<small role="status">
-					{last?.result?.stage === 'compacting'
-						? zh
-							? '正在压缩'
-							: 'Summarizing'
-						: zh
-							? '执行中'
-							: 'Working'}
-				</small>
-				<button
-					class="icon-key ar-stop"
-					disabled={lock}
-					onclick={() => perform({ stop: true })}
-					title={zh ? '停止执行' : 'Stop'}
-					aria-label={zh ? '停止执行' : 'Stop'}
-				>
-					<Square size={13} fill="currentColor" />
-				</button>
-			{/if}
-			{#if running || list.length}
-				<button
-					class="ar-send"
-					disabled={!allow}
-					onclick={submit}
-					title={running ? (zh ? '插话' : 'Steer') : zh ? '发送' : 'Send'}
-					aria-label={running ? (zh ? '插话' : 'Steer') : zh ? '发送' : 'Send'}
-				>
-					<ArrowUp size={19} />
-				</button>
-			{/if}
+				{#if running || list.length}
+					<button
+						class="ar-send"
+						disabled={!allow}
+						onclick={submit}
+						title={running ? (zh ? '插话' : 'Steer') : zh ? '发送' : 'Send'}
+						aria-label={running ? (zh ? '插话' : 'Steer') : zh ? '发送' : 'Send'}
+					>
+						{#if pending}<span class="ar-pulse" aria-hidden="true"></span>{:else}<ArrowUp size={19} />{/if}
+					</button>
+				{/if}
+			</div>
 		</div>
-	</div>
-{/if}
+	{/if}
+</div>
 <dialog class="ar-modal ar-config" bind:this={dialog} aria-label={zh ? '模板与模型' : 'Profile and model'}>
 	<header class="ar-line">
 		<strong>{zh ? '本次对话' : 'This conversation'}</strong>
@@ -605,7 +670,7 @@
 				<X size={19} />
 			</button>
 		</header>
-		{#if failure}<div class="ar-warning" role="alert">{failure}</div>{/if}
+		{#if draft.failure}<div class="ar-warning" role="alert">{draft.failure}</div>{/if}
 		{#if !operation.external && (operation.tool === 'save_project_version' || operation.tool === 'restore_project_version')}
 			<VersionReview {operation} {zh} dirty={edited !== operation.arguments} />
 		{/if}

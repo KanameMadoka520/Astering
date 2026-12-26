@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { welcome } from './welcome-journey.mjs'
 import { dockJourney } from './companion-journey.mjs'
 import { dictate, navigate, voiceFixture } from '../speech/journey.mjs'
 import { mkdirSync } from 'node:fs'
@@ -108,6 +109,10 @@ async function check(width, lang = 'zh-CN') {
 		await p.locator('#password').fill(password)
 		await p.locator('button[type=submit]').click()
 		await p.locator('.ar-viewport article[data-index="999"]').waitFor()
+		if (simulator && process.env.ASTERING_WELCOME_ONLY === '1') {
+			await welcome(p, base, shot, name)
+			return
+		}
 		if (process.env.ASTERING_VOICE_ONLY === '1' || process.env.ASTERING_DOCK_ONLY === '1') {
 			await navigate(p, voice, base, shot, name, false)
 			if (simulator && process.env.ASTERING_DOCK_ONLY === '1') await dockJourney(p, shot, name, mobile, base)
@@ -213,6 +218,7 @@ async function check(width, lang = 'zh-CN') {
 			assert.equal(new URL(p.url()).searchParams.has('chat'), false)
 		}
 		if (simulator) {
+			await welcome(p, base, shot, name)
 			await interact(p, name, width, mobile)
 			await profile(p, name)
 			if (ENGINE === 'chromium') await dictate(p, voice, shot, name)

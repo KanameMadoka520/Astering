@@ -449,3 +449,11 @@ nice -n15 tools/rewrite/lab run python3 -Bu server/crates/conversations/tests/le
 | 035、039、042、043 | 本次只验证另一个用户访问被拒绝。即使没有可用模型，只查询本账户目录，优先返回 404。落盘前仍在写锁内校验实际记录和当前身份。正向模型执行由独立模拟服务验证。 |
 
 `server/target/conversations-exchange-6.log` 记录三阶段真实服务测试通过。这里不需要验证码。023、046、050、052、056、061、062、343 的模型或外部服务调用不包含在此次读写演练内。没有向真实模型、语音服务或外部 MCP 发送任何请求。
+
+## 进入阿罗娜直接起草
+
+`/ai` 和悬浮窗共用新消息输入区。点示例只填入草稿，仍需用户手动发送。需要写入的示例显示“逐项审核”，保留当前模型、作用域、模块和预算，切到逐项审核并禁用删除。没有配置或未选默认模型时直接给出相应入口。只有明确发送、确定上传、从网盘选入文件、主动新建或接收其他页面交接的草稿才会创建会话。草稿和待重试键只保留在当前登录的内存中。
+
+保留深链的正整数 project 参数，避免把其他查询参数、临时草稿和 URL 片段带给模型。初次发送在会话已创建后失败时，保留原文字、请求键和已选范围，复用同一会话重试。仅发送附件时按界面语言附上明确的文件阅读提示。
+
+`server/target/conversations-speech-tests-welcome.log` 记录 552 条单测通过，`conversations-speech-types-welcome.log` 记录类型检查无错误与警告。在本节前的浏览器隔离命令中设置 `ASTERING_CONVERSATIONS_SMOKE=1`、`ASTERING_TEST_MODEL=local`、`ENGINE=chromium` 可复跑。加 `ASTERING_WELCOME_ONLY=1` 只跑起草交互。完整回归 `conversations-browser-chromium-welcome5.log` 通过 1440 中文与 320 英文两组。包括起草、示例、取消上传、纯附件发送、未配置模型，以及主动模拟首次请求被拒绝后重试，随后继续验证历史列表和千轮记录、语音、权限审核与悬浮窗恢复。日志中的每组一次 400 由脚本注入。

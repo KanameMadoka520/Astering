@@ -5,6 +5,7 @@ import type { Session } from '../core/session'
 // storage. An idempotency key belongs to the exact input, including its scope.
 class Composition {
 	text = $state('')
+	failure = $state('')
 	attempt?: { request: string; token: string }
 	pending = $state(false)
 	// Keep the same model, profile and approval scope when the editor moves
@@ -19,6 +20,7 @@ class Composition {
 		return (
 			!this.text &&
 			!this.pending &&
+			!this.failure &&
 			!this.preset &&
 			!this.connection &&
 			!this.applied &&
@@ -56,4 +58,14 @@ export function composition(session: Session, id: string, initial = '') {
 }
 export function clearComposition(session: Session, id: string) {
 	buffers.get(session)?.delete(id)
+}
+
+// Promote the in-memory landing draft only after the server confirms the new
+// id. Keep the same object so failures and pending edits follow it across a remount.
+export function promote(session: Session, id: string) {
+	const pending = composition(session, '')
+	const drafts = buffers.get(session)!
+	drafts.delete('')
+	drafts.set(id, pending)
+	return pending
 }

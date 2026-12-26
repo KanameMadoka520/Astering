@@ -120,6 +120,7 @@ export async function create(session: Session, title: string) {
 	const { data } = await sdk.tcyAiConversationsCreate({ ...account(session), body: { title } })
 	session.check()
 	if (!data.id) throw new Error('missing_conversation')
+	session.cache.setQueryData<Conversation>(detail(data.id), data)
 	void invalidate(session)
 	return data.id
 }

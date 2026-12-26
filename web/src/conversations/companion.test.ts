@@ -8,7 +8,7 @@ import {
 	changePanelGeometry,
 	type ResizeEdge,
 } from './geometry'
-import { markRead, monitor, pageHints, status } from './companion'
+import { chatLink, markRead, monitor, pageHints, status } from './companion'
 import { Receipts, follow, forgetObserver } from './observer'
 vi.mock('../core/session', () => ({ Failure: class Failure extends Error {} }))
 
@@ -41,6 +41,7 @@ describe('floating panel', () => {
 			current: { name: 'project', project: 6, view: 35, task: 11 },
 			url: new URL('https://local.test/projects/6/35?task=11&secret=private#notice'),
 		} as Navigation
+		expect(chatLink(nav, 'abc')).toEqual('/ai?chat=abc&project=6')
 		expect(JSON.parse(pageHints(nav).page_context)).toEqual({
 			page: 'project',
 			project_id: 6,
@@ -54,6 +55,10 @@ describe('floating panel', () => {
 			url: new URL('https://local.test/ai?project=6&chat=abc'),
 		} as Navigation
 		expect(JSON.parse(pageHints(chat).page_context)).toEqual({ page: 'ai', project_id: 6 })
+		expect(chatLink(chat, 'def')).toEqual('/ai?chat=def&project=6')
+		expect(chatLink(chat)).toEqual('/ai?project=6')
+		chat.url.search = 'project=-1&source=voice&secret=private'
+		expect(chatLink(chat, 'def')).toEqual('/ai?chat=def')
 	})
 })
 

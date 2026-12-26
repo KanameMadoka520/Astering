@@ -47,6 +47,17 @@ function positive(n: unknown) {
 	const id = typeof n === 'number' ? n : /^[1-9]\d*$/.test(String(n)) ? Number(n) : 0
 	return Number.isSafeInteger(id) && id > 0 ? id : undefined
 }
+// Preserve the explicitly linked project when starting a conversation or
+// opening history, but never forward temporary draft, dialog or hash data.
+export function chatLink(nav: Navigation, id = '') {
+	const project =
+		nav.current.name === 'ai' ? positive(nav.url.searchParams.get('project')) : positive(nav.current.project)
+	const params = new URLSearchParams()
+	if (id) params.set('chat', id)
+	if (project) params.set('project', String(project))
+	return params.size ? '/ai?' + params.toString() : '/ai'
+}
+
 // Never send a URL, query string, note content, title or modal text. Page
 // hints do not alter the current profile's write allowlist or tool grants.
 export function pageHints(nav: Navigation, configured?: number, grants?: ToolModules) {
