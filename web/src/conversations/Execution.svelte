@@ -10,6 +10,12 @@
 			.filter((s) => s.url) ?? [],
 	)
 	let expanded = $state(false)
+	function progress(status?: string) {
+		if (status === 'completed') return zh ? '已完成' : 'Completed'
+		if (status === 'stopped') return zh ? '已停止' : 'Stopped'
+		if (status === 'failed') return zh ? '未完成' : 'Incomplete'
+		return zh ? '调查中' : 'Working'
+	}
 </script>
 
 {#if links.length}
@@ -25,6 +31,43 @@
 				</li>
 			{/each}
 		</ol>
+	</details>
+{/if}
+{#if run.subagents?.length}
+	<details class="ar-sources ar-group" data-group>
+		<summary>
+			{zh ? '并行调查' : 'Parallel investigations'} · {run.subagents.filter((s) => s.status === 'completed')
+				.length} / {run.subagents.length}
+		</summary>
+		{#each run.subagents as item}
+			<details>
+				<summary>{progress(item.status)} · {item.goal}</summary>
+				<small>
+					{item.model} · {seconds(item.duration_ms)} · {item.actions?.length ?? 0}
+					{zh ? '次工具调用' : 'tool calls'}
+				</small>
+				{#if item.usage?.reported}<small>
+						{zh ? '输入 / 输出' : 'Input / output'}
+						{item.usage.input ?? 0} / {item.usage.output ?? 0}
+					</small>{/if}
+				{#if item.reply}<p>{item.reply}</p>{/if}
+				{#if item.error}<p>
+						{item.error === 'PARTIAL'
+							? zh
+								? '达到子任务上限，需要进一步核实。'
+								: 'Child limit reached. Further verification needed.'
+							: item.error}
+					</p>{/if}
+				{#each item.actions ?? [] as call}
+					<details>
+						<summary>
+							{call.tool} · {call.success ? (zh ? '完成' : 'Completed') : zh ? '失败' : 'Failed'}
+						</summary>
+						<pre>{call.result ?? '—'}</pre>
+					</details>
+				{/each}
+			</details>
+		{/each}
 	</details>
 {/if}
 <details class="ar-execution" bind:open={expanded}>
@@ -78,9 +121,6 @@
 				</summary>
 				{#if call.result}<pre>{call.result}</pre>{/if}
 			</details>
-		{/each}
-		{#each run.subagents ?? [] as task}
-			<p>{zh ? '子任务' : 'Subagent'} · {task.status}{task.error ? ' · ' + task.error : ''}</p>
 		{/each}
 		{#if run.trace_id}<small>{zh ? '追踪编号' : 'Trace'} · {run.trace_id}</small>{/if}
 	{/if}

@@ -180,6 +180,25 @@ mod simulation {
                 delta("合成");
                 tokio::time::sleep(Duration::from_millis(650)).await;
                 answer.content = "合成摘要".into();
+            } else if last.content == "simulate_group" {
+                assert!(tools.iter().any(|d| d.name == "delegate_tasks"));
+                answer.tool_calls.push(Call {
+                    id: Uuid::new_v4().to_string(),
+                    kind: "function".into(),
+                    function: Function {
+                        name: "delegate_tasks".into(),
+                        arguments: r#"{"tasks":[{"goal":"时间安排"},{"goal":"资料检查"}]}"#.into(),
+                    },
+                })
+            } else if matches!(last.content.as_str(), "时间安排" | "资料检查") {
+                assert!(
+                    !tools
+                        .iter()
+                        .any(|t| t.name == "delegate_tasks" || t.name == "test_only")
+                );
+                answer.content = "核实完成".into();
+            } else if last.content.contains("all_joined") {
+                answer.content = "已汇总".into();
             } else if last.content == "simulate_web" {
                 assert_eq!(tools.len(), 1);
                 assert_eq!(tools[0].name, "web_search");

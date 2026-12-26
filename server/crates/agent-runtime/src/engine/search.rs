@@ -33,6 +33,9 @@ impl State {
         } else {
             visible_tools(&self.input, domain, &self.available)
         };
+        if self.input.enable_subagents && !required {
+            defs.push(super::delegate::delegate_definition())
+        }
         if configured && self.input.search_mode != Search::Off {
             defs.push(search_definition(required))
         }

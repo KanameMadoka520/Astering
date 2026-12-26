@@ -1,7 +1,9 @@
 use super::*;
+mod delegate;
 use astering_agent_runtime::{Call, Execution};
 
 pub(super) struct Lease {
+    parent: Option<delegate::Parent>,
     pub slot: Arc<Slot>,
     pub api: Api,
     pub owner: Owner,
@@ -10,6 +12,9 @@ pub(super) struct Lease {
 }
 impl Drop for Lease {
     fn drop(&mut self) {
+        if self.parent.is_some() {
+            return;
+        }
         self.api
             .directory
             .0
@@ -32,6 +37,7 @@ impl Lease {
         entries.insert((owner.0, id), Arc::clone(&slot));
         drop(entries);
         Ok(Self {
+            parent: None,
             api,
             owner,
             id,
@@ -52,8 +58,10 @@ impl Worker {
     pub async fn run(self) {
         let _ = self.drive(false).await;
     }
-    pub(super) async fn transient(self) -> Result<Value> {
-        self.drive(true).await
+    pub(super) fn transient(
+        self,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value>> + Send>> {
+        Box::pin(self.drive(true))
     }
     async fn drive(mut self, transient: bool) -> Result<Value> {
         let start = Instant::now();
@@ -62,7 +70,7 @@ impl Worker {
             .unwrap_or_default();
         let seconds = self.engine.input.timeout_seconds;
         let deadline = tokio::time::Instant::now()
-            + Duration::from_secs(u64::from(if transient {
+            + Duration::from_secs(u64::from(if transient && self.lease.parent.is_none() {
                 seconds.min(180)
             } else {
                 seconds
@@ -124,6 +132,7 @@ impl Worker {
                 };
             }
             if let Some(code) = &failure {
+                self.engine.stop_children();
                 self.engine.result["error_code"] = code.clone().into();
                 if let Some(old) = slot.turn.lock().as_ref()
                     && old["result"]["reply"]
@@ -134,6 +143,9 @@ impl Worker {
                 }
             }
             self.engine.result["duration_ms"] = base.saturating_add(elapsed(start)).into();
+            if let Some(parent) = &self.lease.parent {
+                parent.step(&self.engine.result);
+            }
             if !transient {
                 self.turn["status"] = outcome.into();
                 self.turn["result"] = self.engine.result.clone();
@@ -203,6 +215,10 @@ impl Worker {
         // Web search is an isolated built-in. Never forward a search tool
         // to an injected domain executor, even if its name was registered.
         if let Step::Tool(call) = &step {
+            if call.function.name == "delegate_tasks" && !required {
+                self.delegate(call, &selection).await?;
+                return Ok(None);
+            }
             if call.function.name == "web_search" {
                 self.search(call, &selection).await?;
                 return Ok(None);
@@ -353,6 +369,9 @@ impl Worker {
         defs: &[crate::Definition],
     ) -> std::result::Result<Option<Execution>, ToolError> {
         let def = self.engine.locate(call, defs)?;
+        if self.lease.parent.is_some() && def.effect != astering_agent_runtime::Effect::Read {
+            return Err(ToolError::Denied);
+        }
         let plan = self
             .lease
             .api

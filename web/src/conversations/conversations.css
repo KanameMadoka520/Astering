@@ -965,3 +965,26 @@
 	font-size: 0.94rem;
 	padding: 8px 0;
 }
+
+.ar-config label.ar-delegate {
+	display: flex;
+	align-items: center;
+	gap: 9px;
+	min-height: 40px;
+	cursor: pointer;
+}
+.ar-config label.ar-delegate input {
+	width: 18px;
+	height: 18px;
+	flex-shrink: 0;
+}
+.ar-group details {
+	padding-inline-start: 10px;
+	border-inline-start: 2px solid var(--line);
+	overflow-wrap: anywhere;
+}
+.ar-group pre {
+	max-height: 24dvh;
+	white-space: pre-wrap;
+	overflow: auto;
+}

@@ -113,9 +113,5 @@ export function profiles(settings: Settings | undefined, zh: boolean): Assistant
 	]
 }
 export function unsupported(opts: AssistantOptions, hasSearch = false) {
-	return (
-		(opts.search_mode === 'required' && !hasSearch) ||
-		!!opts.enable_subagents ||
-		!!opts.mcp_server_ids?.length
-	)
+	return (opts.search_mode === 'required' && !hasSearch) || !!opts.mcp_server_ids?.length
 }

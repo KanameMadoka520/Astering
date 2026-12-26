@@ -230,7 +230,7 @@ mod tests {
     #[tokio::test]
     async fn reservations_are_scoped_bounded_and_fail_closed() {
         let ledger = Ledger::default();
-        let admit = |id:&str, user| ledger.admit(Owner(user), id, "same".into());
+        let admit = |id: &str, user| ledger.admit(Owner(user), id, "same".into());
         let Ok(Reservation::Start(ticket)) = admit("A", 1) else {
             panic!()
         };

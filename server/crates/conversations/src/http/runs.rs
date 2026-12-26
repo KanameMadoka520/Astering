@@ -122,7 +122,7 @@ impl Request {
         Ok(input)
     }
     fn unavailable(&self) -> bool {
-        !self.options.mcp_server_ids.is_empty() || self.options.enable_subagents
+        !self.options.mcp_server_ids.is_empty()
     }
 }
 pub(super) fn routes() -> Router<Api> {

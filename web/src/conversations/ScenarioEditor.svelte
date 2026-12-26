@@ -428,11 +428,15 @@
 							? '所选连接未配置联网搜索。'
 							: 'Web search is not configured for this connection.'}
 				</small>
-				{#if draft.options.enable_subagents}<label class="ap-check">
-						<input type="checkbox" bind:checked={draft.options.enable_subagents} />{zh
-							? '实验性子代理（暂不可用）'
-							: 'Subagents (currently unavailable)'}
-					</label>{/if}
+				<label class="ap-check">
+					<input type="checkbox" bind:checked={draft.options.enable_subagents} />
+					{zh ? '允许子代理并行调查（实验）' : 'Allow parallel subagents (experimental)'}
+				</label>
+				<small>
+					{zh
+						? '可额外发起 1 到 4 项只读调查。只会使用本模板允许的模块，不能继续分派。可能增加模型用量。'
+						: 'Can request one to four additional read-only investigations. Children inherit allowed modules, cannot delegate and may increase model usage.'}
+				</small>
 				{#if draft.options.mcp_server_ids.length}<small>
 						{zh ? '保存模板不会携带 MCP 连接。' : 'Saved profiles exclude MCP connections.'}
 					</small>{/if}

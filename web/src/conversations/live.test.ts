@@ -31,7 +31,7 @@ test('profile defaults match .81 and required unsupported domains never silently
 		['review', 80],
 		[undefined, undefined],
 	])
-	expect(unsupported(custom.options)).toBe(true)
+	expect(unsupported(custom.options)).toBe(false)
 	expect(unsupported({ search_mode: 'required' })).toBe(true)
 	expect(unsupported({ search_mode: 'required' }, true)).toBe(false)
 	expect(unsupported({ mcp_server_ids: ['one'] })).toBe(true)

@@ -55,6 +55,8 @@
 			choices[0],
 	)
 	let options = $derived(profile.options ?? {})
+	let nextGroup = $state<boolean>()
+	let group = $derived(nextGroup ?? options.enable_subagents ?? false)
 	let nextSearch = $state<AssistantOptions['search_mode']>()
 	let policy = $derived(nextSearch ?? options.search_mode ?? 'auto')
 	let model = $derived(
@@ -157,7 +159,10 @@
 			if (!alive || session.signal.aborted) return
 			review?.close()
 			if ('steer' in command || 'send' in command) {
-				if ('send' in command) nextSearch = undefined
+				if ('send' in command) {
+					nextSearch = undefined
+					nextGroup = undefined
+				}
 				lastAttempt = undefined
 				text = ''
 				if (box) box.style.height = 'auto'
@@ -179,6 +184,7 @@
 			: {
 					...options,
 					search_mode: policy,
+					enable_subagents: group,
 					message,
 					connection_id: model!.id,
 					attachment_ids: (chat.draft_attachments ?? []).map((a) => a.id!),
@@ -429,6 +435,7 @@
 			onchange={(e) => {
 				preset = e.currentTarget.value
 				applied = undefined
+				nextGroup = undefined
 				nextSearch = undefined
 				connection = ''
 			}}
@@ -494,6 +501,20 @@
 					: 'Text only'}
 		</p>
 	{/if}
+	<label class="ar-delegate">
+		<input
+			type="checkbox"
+			data-delegate
+			checked={group}
+			onchange={(e) => (nextGroup = e.currentTarget.checked)}
+		/>
+		{zh ? '本轮允许并行子代理（实验）' : 'Allow subagents this turn (experimental)'}
+	</label>
+	{#if group}<small>
+			{zh
+				? '最多 4 项只读调查，可能增加用量。本轮发送后恢复模板设置。'
+				: 'Up to four read-only investigations may increase usage. Resets after sending.'}
+		</small>{/if}
 	{#if model?.search || policy === 'required'}
 		<label>
 			{zh ? '本轮联网搜索' : 'Web search this turn'}
@@ -602,6 +623,7 @@
 			}}
 			onapply={(item) => {
 				applied = item
+				nextGroup = undefined
 				nextSearch = undefined
 				preset = item.id!
 				connection = ''

@@ -265,3 +265,21 @@ flock /opt/astering/worklogs/a3/heavy.lock nice -n15 cargo test --locked --all-f
 ```
 
 隔离测试覆盖进程内预留、异常、容量、过期、跨用户和并发重放，使用合成操作计数断言审核模式零次写入、免审模式重复提交只执行一次。证据见 server/target/conversations-standalone1.log。上一节的 WebKit 串行回归在四种宽度下均通过，包含联网搜索回执、来源折叠、安全外链、测试草稿和单次搜索后恢复策略，见 server/target/conversations-browser-webkit-search1.log。
+
+## 并行调查
+
+实验性子代理默认关闭。可以在场景里保存，或在发送前只为本轮勾选。启用后主模型可在一次调用中发起一到四项独立调查。每个子任务有自身的输入、工具发现状态、取消令牌和只读权限，只接收目标与显式补充上下文。子任务不得递归委派、使用外接 MCP、执行写入、扩大模块权限或接收完整父会话和图片。主模型明确提供的上下文仍可能含有私人内容。网络搜索遵循该轮策略。
+
+父执行器持有所有调查，等待全部完成后向模型回送限长报告、失败状态和核实提示。停止或超时会终止在途子任务。每项调查使用剩余操作、轮次及令牌预算的份额，实际报告的用量计入父级。令牌预算仍为软限制，未上报的消耗无法计量。附件和历史继续由父会话管理，子任务不会出现在会话列表里。
+
+```sh
+cd server
+export CARGO_BUILD_JOBS=1
+flock /opt/astering/worklogs/a3/heavy.lock nice -n15 cargo test --locked -p astering-agent-runtime --lib
+flock /opt/astering/worklogs/a3/heavy.lock nice -n15 cargo test --locked --all-features -p astering-conversations --lib private_profiles -- --ignored --nocapture
+cd ../web
+flock /opt/astering/worklogs/a3/heavy.lock nice -n15 pnpm exec vitest run src/conversations --maxWorkers=1
+flock /opt/astering/worklogs/a3/heavy.lock nice -n15 pnpm typecheck
+```
+
+合成服务设置同步屏障，两个调查必须确实并发才能完成。禁用时伪造委派被拒，开启后只给一个任务提供的上下文不会传给另一个任务。强制请求写入仍被拒绝，业务层写计数保持不变。断言父级汇总用量与停止状态。运行时单测 15 项、隔离 PostgreSQL 集成、前端单测 10 项通过，Svelte 类型检查无错误及警告。见 server/target/conversations-delegate1.log。浏览器测试设置 ASTERING_CONVERSATIONS_SMOKE=1 可只跑 1440 及 320 两档。

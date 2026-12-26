@@ -147,6 +147,7 @@ async fn go(db: PgPool, _: String) {
     exercise(&app, &b, &a, &c, &shared, &tools).await;
     search_cases(&app, &a, &b, &shared).await;
     run_cases(&app, &b, &c, &shared, &tools).await;
+    child_cases(&app, &b, &shared, &tools).await;
     let suspended = api(&app, &b, "POST", BASE, json!({"title":"revocation"}), 201).await;
     let path = format!("{BASE}/{}", suspended["id"].as_str().unwrap());
     let payload = json!({"request_id":Uuid::new_v4(),"message":"stop"});
@@ -334,7 +335,57 @@ impl Gateway for Fixture {
                 arguments: arguments.to_string(),
             },
         };
-        if let Some(q) = last.content.strip_prefix("lookup-") {
+        if let Some(mode) = last.content.strip_prefix("split-") {
+            assert_eq!(
+                tools.iter().any(|d| d.name == "delegate_tasks"),
+                mode != "off"
+            );
+            let tasks = if mode == "stop" {
+                json!([{"goal":"child-stop"}])
+            } else {
+                json!([{"goal":"child-a","context":"safe context"},{"goal":"child-b"}])
+            };
+            msg.tool_calls
+                .push(call("delegate_tasks", json!({"tasks":tasks})))
+        } else if matches!(last.content.as_str(), "child-a" | "child-b") {
+            static JOIN: std::sync::LazyLock<tokio::sync::Barrier> =
+                std::sync::LazyLock::new(|| tokio::sync::Barrier::new(2));
+            tokio::time::timeout(Duration::from_secs(2), JOIN.wait())
+                .await
+                .unwrap();
+            assert!(!messages.iter().any(|m| m.content == "split-on"));
+            assert!(
+                !tools
+                    .iter()
+                    .any(|d| matches!(d.name.as_str(), "delegate_tasks" | "move_task"))
+            );
+            if last.content == "child-a" {
+                assert!(messages.iter().any(|m| m.content.contains("safe context")));
+                msg.tool_calls.push(call("move_task", json!({})));
+            } else {
+                assert!(!messages.iter().any(|m| m.content.contains("safe context")));
+                msg.content = "child answer".into();
+            }
+            return Ok(Answer {
+                message: msg,
+                model: "fixture".into(),
+                usage: astering_agent_runtime::Usage {
+                    input: 33,
+                    output: 7,
+                    reported: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+        } else if last.content == "child-stop" {
+            tokio::time::sleep(Duration::from_secs(8)).await;
+            msg.content = "unexpected".into();
+        } else if last.content.contains("all_joined") {
+            let report: Value = serde_json::from_str(&last.content).unwrap();
+            assert_eq!(report["all_joined"], true);
+            assert_eq!(report["children"][1]["reply"], "child answer");
+            msg.content = "joined".into()
+        } else if let Some(q) = last.content.strip_prefix("lookup-") {
             if q == "forbidden" {
                 assert!(tools.iter().all(|t| t.name != "web_search"));
             } else {
@@ -669,5 +720,45 @@ async fn run_cases(app: &Router, b: &str, c: &str, shared: &str, tools: &TestToo
             assert_eq!(api(app, b, "POST", endpoint, data, 200).await, ack);
             assert_eq!(tools.0.lock().len(), before + 1);
         }
+    }
+}
+
+async fn child_cases(app: &Router, b: &str, shared: &str, tools: &TestTools) {
+    let before = tools.0.lock().len();
+    let chat = api(app, b, "POST", BASE, json!({"title":"group"}), 201).await;
+    let path = format!("{BASE}/{}", chat["id"].as_str().unwrap());
+    for name in ["split-off", "split-on", "split-stop"] {
+        let body = json!({"request_id":Uuid::new_v4(),"connection_id":shared,"message":name,
+        "enable_subagents":name!="split-off","mode":"write","approval":"unattended","allow_delete":true});
+        api(app, b, "POST", &format!("{path}/messages"), body, 201).await;
+        if name == "split-stop" {
+            for _ in 0..50 {
+                let chat = api(app, b, "GET", &path, Value::Null, 200).await;
+                if chat["turns"][2]["result"]["subagents"][0]["status"] == "running" {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            api(app, b, "POST", &format!("{path}/stop"), Value::Null, 201).await;
+            let turn = wait_for(app, b, &path, "stopped").await;
+            assert_eq!(turn["result"]["subagents"][0]["status"], "stopped");
+            break;
+        }
+        let turn = wait_for(app, b, &path, "completed").await;
+        let result = &turn["result"];
+        let children = &result["subagents"];
+        if name == "split-off" {
+            assert!(children.is_null());
+            assert_eq!(result["actions"][0]["success"], false);
+        } else {
+            assert_eq!(result["reply"], "joined");
+            assert_eq!(children[0]["status"], "completed");
+            assert_eq!(children[0]["actions"][0]["success"], false);
+            assert_eq!(children[1]["reply"], "child answer");
+            assert_eq!(result["usage"]["input"], 66);
+            assert_eq!(result["usage"]["output"], 14);
+            assert_eq!(result["budget"]["operations"], 2);
+        }
+        assert_eq!(tools.0.lock().len(), before);
     }
 }

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, VecDeque};
 use uuid::Uuid;
+mod delegate;
 mod search;
 
 #[derive(Serialize, Deserialize)]
@@ -83,7 +84,12 @@ pub fn visible_tools(
     let mut list = Vec::new();
     let mut deferred = false;
     for d in defs {
-        if !options.allows(d) || matches!(d.name.as_str(), "find_tools" | "web_search") {
+        if !options.allows(d)
+            || matches!(
+                d.name.as_str(),
+                "find_tools" | "web_search" | "delegate_tasks"
+            )
+        {
             continue;
         }
         if d.core || active.contains(&d.name) {
@@ -260,7 +266,11 @@ impl State {
         let mut found: Vec<_> = catalog
             .iter()
             .filter(|d| {
-                self.input.allows(d) && !matches!(d.name.as_str(), "find_tools" | "web_search")
+                self.input.allows(d)
+                    && !matches!(
+                        d.name.as_str(),
+                        "find_tools" | "web_search" | "delegate_tasks"
+                    )
             })
             .filter(|d| {
                 q.split_whitespace().any(|token| {
