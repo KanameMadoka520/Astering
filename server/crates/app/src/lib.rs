@@ -28,6 +28,7 @@ mod resources;
 mod retirement;
 mod schema;
 mod shares;
+mod specification;
 mod showcase;
 mod system;
 mod tasks;
@@ -178,6 +179,7 @@ impl Application {
         let compatibility = legacy::routes(v2.clone());
         let password_url = format!("{}user/settings/password-update", self.0.public_url);
         let api = Router::new()
+            .merge(specification::routes(self))
             .route("/health", get(health).with_state(self.clone()))
             .route(
                 "/feeds/notifications.atom",
