@@ -64,22 +64,26 @@ impl Actor {
 
 impl Application {
     pub async fn connect(cfg: Config) -> std::result::Result<Self, &'static str> {
-        let drive = drive::Store::new(cfg.files.clone(), &cfg.public_url, &cfg.secret)?;
-        let usage = collaboration::Usage::new(cfg.files.clone());
-        let conversations = Directory::new(cfg.files, &cfg.secret, cfg.page_max as usize)
-            .map_err(|_| "Cannot initialize conversation directory")?;
         let pool=PgPoolOptions::new().max_connections(cfg.connections)
             .acquire_timeout(Duration::from_secs(5))
             .after_connect(|db,_|Box::pin(async move {
                 sqlx::query("SELECT set_config('TimeZone','UTC',false), set_config('statement_timeout','15s',false), set_config('lock_timeout','4s',false)").execute(db).await?;
                 Ok(())
-            })).connect_with(cfg.database).await.map_err(|_|"Cannot connect to PostgreSQL")?;
+            })).connect_with(cfg.database.clone()).await.map_err(|_|"Cannot connect to PostgreSQL")?;
+        let app = Self::assemble(cfg, pool)?;
+        app.0.auth.start_maintenance();
+        Ok(app)
+    }
+    fn assemble(cfg: Config, pool: PgPool) -> std::result::Result<Self, &'static str> {
+        let drive = drive::Store::new(cfg.files.clone(), &cfg.public_url, &cfg.secret)?;
+        let usage = collaboration::Usage::new(cfg.files.clone());
+        let conversations = Directory::new(cfg.files, &cfg.secret, cfg.page_max as usize)
+            .map_err(|_| "Cannot initialize conversation directory")?;
         let local_enabled = cfg.auth.local_enabled;
         let registration_enabled = cfg.auth.registration_enabled;
         let totp_enabled = cfg.auth.totp_enabled;
         let timezone = cfg.auth.timezone.clone();
         let auth = Identity::new(pool.clone(), cfg.auth);
-        auth.start_maintenance();
         Ok(Self(Arc::new(Shared {
             pool,
             auth,
@@ -164,3 +168,6 @@ async fn info(State(app): State<Application>) -> Json<Value> {
         "concurrent_writes":true,"available_migrators":[],"enabled_pro_features":[],"motd":""
     }))
 }
+
+#[cfg(test)]
+mod boot;
