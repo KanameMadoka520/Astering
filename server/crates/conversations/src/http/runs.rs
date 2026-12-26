@@ -76,6 +76,7 @@ mod api;
 mod compact;
 mod document;
 mod events;
+mod purge;
 mod standalone;
 mod worker;
 use document::Document;

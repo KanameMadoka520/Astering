@@ -3,6 +3,8 @@
 //! descriptors so a replaced symlink cannot redirect a read, write or repair.
 #[cfg(feature = "http")]
 pub(crate) mod media;
+#[cfg(feature = "http")]
+pub(crate) mod purge;
 use crate::{Error, Owner, Result};
 use ring::{
     aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey},

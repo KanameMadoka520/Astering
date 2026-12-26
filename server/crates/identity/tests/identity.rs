@@ -1,3 +1,4 @@
+mod deletion;
 use std::{env, net::SocketAddr};
 
 use astering_identity::{Identity, IdentityConfig};
@@ -79,6 +80,7 @@ impl Fixture {
             "users_projects",
             "team_projects",
             "team_members",
+            "link_shares",
             "aster_account_devices",
             "aster_remembered_accounts",
         ] {

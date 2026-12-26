@@ -10,6 +10,8 @@ pub use api_keys::{ApiKey, Permissions};
 mod cleanup;
 pub use cleanup::Expired;
 mod credentials;
+mod deletion;
+pub use deletion::check_account_removal;
 mod invites;
 mod recovery;
 mod registration;
@@ -55,6 +57,7 @@ pub struct IdentityConfig {
     pub local_enabled: bool,
     pub link_sharing_enabled: bool,
     pub registration_enabled: bool,
+    pub deletion_enabled: bool,
     pub mailer_enabled: bool,
     mailer_policy: Option<Arc<dyn Fn() -> Option<bool> + Send + Sync>>,
     pub totp_enabled: bool,
@@ -90,6 +93,7 @@ impl IdentityConfig {
             local_enabled: true,
             link_sharing_enabled: true,
             registration_enabled: false,
+            deletion_enabled: true,
             mailer_enabled: false,
             mailer_policy: None,
             totp_enabled: true,
@@ -200,6 +204,10 @@ impl Principal {
 }
 
 impl Identity {
+    pub fn deletion_enabled(&self) -> bool {
+        self.config.deletion_enabled
+    }
+
     pub fn new(pool: PgPool, config: IdentityConfig) -> Self {
         Self {
             pool,
@@ -340,6 +348,15 @@ impl Identity {
                 );
         }
 
+        if self.config.deletion_enabled {
+            router = router
+                .route("/user/deletion/request", post(deletion::request))
+                .route("/user/deletion/confirm", post(deletion::confirm));
+        }
+        // Keep v2 cancellation reachable even when new requests are disabled.
+        if self.config.deletion_enabled || !legacy {
+            router = router.route("/user/deletion/cancel", post(deletion::cancel));
+        }
         if self.config.totp_enabled {
             router = router
                 .route("/user/settings/totp", get(mfa::status))

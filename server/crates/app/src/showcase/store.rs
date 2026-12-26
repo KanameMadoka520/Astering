@@ -83,6 +83,27 @@ impl Store {
         .map_err(|_| UNAVAILABLE)?
     }
 
+    /// Called only from the post-commit, account-bound cleanup queue.
+    pub(crate) async fn forget_retired(&self, id: i64) -> Result<()> {
+        if id <= 0 {
+            return Err(UNAVAILABLE);
+        }
+        if !self.load().await?.contains_key(&id) {
+            return Ok(());
+        }
+        let mut writer = self.lease().await?;
+        let cache = self.cache.clone();
+        tokio::task::spawn_blocking(move || {
+            if writer.data.remove(&id).is_some() {
+                writer.flush()?;
+                *cache.lock().map_err(|_| UNAVAILABLE)? = None;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|_| UNAVAILABLE)?
+    }
+
     pub(super) async fn lease(&self) -> Result<Lease> {
         let permit = gate(&self.writers).await?;
         let root = self.root.clone();
@@ -202,6 +223,11 @@ impl Lease {
             Change::Unpublish => state.published = None,
         }
         self.data.insert(id, state.clone());
+        self.flush()?;
+        Ok(state)
+    }
+
+    fn flush(&self) -> Result<()> {
         let bytes = serde_json::to_vec(&self.data).map_err(|_| UNAVAILABLE)?;
         if bytes.len() as u64 > MAX_BYTES {
             return Err(UNAVAILABLE);
@@ -223,7 +249,7 @@ impl Lease {
             return Err(UNAVAILABLE);
         }
         fs::fsync(&self.dir).map_err(|_| UNAVAILABLE)?;
-        Ok(state)
+        Ok(())
     }
 }
 

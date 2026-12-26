@@ -89,7 +89,7 @@ async fn collect(app: &Application, id: i64, owner: Option<i64>) -> Result<()> {
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?;
-    if found.is_none() || references::used(&mut tx, id).await? {
+    if found.is_none() || retained(&mut tx, id).await? {
         return Ok(());
     }
     if let Some(uid) = current {
@@ -110,7 +110,7 @@ async fn collect(app: &Application, id: i64, owner: Option<i64>) -> Result<()> {
         .bind(uid)
         .fetch_optional(&mut *tx)
         .await?;
-        if ready.is_none() || references::used(&mut tx, id).await? {
+        if ready.is_none() || retained(&mut tx, id).await? {
             return Ok(());
         }
         blob::purge(&app.0.drive, id).await?;
@@ -141,4 +141,80 @@ async fn collect(app: &Application, id: i64, owner: Option<i64>) -> Result<()> {
         }
     }
     Ok(())
+}
+
+// Keep unlinked workspace media and incomplete upload records for inspection,
+// even if they have no ordinary task or Drive reference yet.
+async fn retained(db: &mut PgConnection, id: i64) -> Result<bool> {
+    if references::used(db, id).await? {
+        return Ok(true);
+    }
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM compass_media WHERE file_id=$1)
+          OR EXISTS(SELECT FROM migration_status WHERE upload_file_id=$1)",
+    )
+    .bind(id)
+    .fetch_one(db)
+    .await?)
+}
+
+impl Application {
+    /// Called after the private-store barrier. If the owner, lease or file
+    /// association has changed, never infer authority from a stale upload ID.
+    pub(crate) async fn cleanup_retired_files(&self, owner: i64, attempt: i64) -> Result<()> {
+        // A claimant can have many more personal files than project files,
+        // or vice versa. Seek the two lists independently. Sorting the whole
+        // union again for every batch makes retirement quadratic.
+        let mut offset = 0i32;
+        let mut after = 0i64;
+        loop {
+            let legacy: Vec<i64> = sqlx::query_scalar(
+                "UPDATE astering_account_cleanup SET retry_at=clock_timestamp()+interval '5 minutes'
+                 WHERE owner_id=$1 AND attempts=$2 AND NOT EXISTS(SELECT FROM users WHERE id=$1)
+                 RETURNING file_ids[($3::int+1):($3::int+128)]",
+            )
+            .bind(owner).bind(attempt).bind(offset)
+            .fetch_optional(&self.0.pool).await?.ok_or(CHANGED)?;
+            let originals: Vec<i64> = sqlx::query_scalar(
+                "SELECT d.file_id FROM drive_files d WHERE d.owner_id=$1 AND d.file_id>$2
+                 ORDER BY d.file_id LIMIT 128",
+            )
+            .bind(owner)
+            .bind(after)
+            .fetch_all(&self.0.pool)
+            .await?;
+            let more = legacy.len() == 128 || originals.len() == 128;
+            offset = offset.checked_add(128).ok_or(CHANGED)?;
+            for file in originals {
+                after = file;
+                collect(self, file, Some(owner)).await?;
+            }
+            // Older uploads have no drive_files row. An unlink failure
+            // after the metadata commit must still be retryable. The
+            // immutable list above came only from locked file rows.
+            for file in &legacy {
+                collect(self, *file, None).await?;
+            }
+            if !legacy.is_empty() {
+                let retired: Vec<i64> = sqlx::query_scalar(
+                    "SELECT id FROM unnest($3::bigint[]) AS prior(id)
+                    WHERE EXISTS(SELECT FROM astering_account_cleanup WHERE owner_id=$1 AND attempts=$2)
+                      AND NOT EXISTS(SELECT FROM users WHERE id=$1)
+                      AND NOT EXISTS(SELECT FROM files WHERE id=prior.id)
+                      AND NOT EXISTS(SELECT FROM drive_files WHERE file_id=prior.id)",
+                )
+                .bind(owner).bind(attempt).bind(&legacy)
+                .fetch_all(&self.0.pool).await?;
+                for file in retired {
+                    let mut db = self.0.pool.acquire().await?;
+                    if !retained(&mut db, file).await? {
+                        blob::purge(&self.0.drive, file).await?;
+                    }
+                }
+            }
+            if !more {
+                return Ok(());
+            }
+        }
+    }
 }

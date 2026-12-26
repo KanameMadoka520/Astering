@@ -15,6 +15,7 @@ mod notifications;
 mod projects;
 mod query;
 mod resources;
+mod retirement;
 mod shares;
 mod showcase;
 mod system;
@@ -178,6 +179,7 @@ async fn info(State(app): State<Application>) -> Json<Value> {
     app.envelope("VikunjaInfos",json!({
         "version":env!("CARGO_PKG_VERSION"),"frontend_url":app.0.public_url,"max_items_per_page":app.0.page_max,
         "totp_enabled":app.0.totp_enabled,
+        "user_deletion_enabled":app.0.auth.deletion_enabled(),
         "link_sharing_enabled":app.0.auth.links_enabled(),
         "public_teams_enabled":collaboration::public_teams(),
         "max_file_size":app.0.drive.max_file_size(),

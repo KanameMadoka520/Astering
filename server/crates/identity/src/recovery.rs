@@ -72,6 +72,9 @@ pub struct AccountMail {
 }
 
 pub enum Notice {
+    Deletion {
+        link: Zeroizing<String>,
+    },
     Confirmation {
         link: Zeroizing<String>,
         registration: bool,
@@ -105,6 +108,14 @@ impl IdentityConfig {
 pub(super) struct Pending(Option<(OwnedPermit<AccountMail>, AccountMail)>);
 
 impl Pending {
+    pub(super) fn required(self) -> Result<Self, AuthError> {
+        if self.0.is_none() {
+            Err(MAIL_UNAVAILABLE)
+        } else {
+            Ok(self)
+        }
+    }
+
     pub fn send(self) {
         if let Some((permit, mail)) = self.0 {
             permit.send(mail);

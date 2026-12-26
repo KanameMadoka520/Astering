@@ -83,6 +83,9 @@ impl Config {
         auth.totp_enabled = setting("SERVICE_ENABLETOTP", "true")
             .parse()
             .map_err(|_| "Invalid TOTP flag")?;
+        auth.deletion_enabled = setting("SERVICE_ENABLEUSERDELETION", "true")
+            .parse()
+            .map_err(|_| "Invalid account deletion flag")?;
         auth.registration_enabled = auth.local_enabled
             && setting("SERVICE_ENABLEREGISTRATION", "false")
                 .parse()

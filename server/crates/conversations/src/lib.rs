@@ -13,6 +13,8 @@ mod detail;
 #[cfg(feature = "http")]
 mod http;
 #[cfg(feature = "http")]
+mod purge;
+#[cfg(feature = "http")]
 pub use astering_agent_runtime::{
     Call, Definition, Effect, Module, Options, Plan, ToolError, async_trait,
     speech::{Delta as SpeechDelta, SpeechEvent, SpeechFrame, SpeechMode, Transcript},

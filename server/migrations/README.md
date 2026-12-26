@@ -27,3 +27,22 @@ psql -X --set=ON_ERROR_STOP=1 --single-transaction --file=server/migrations/0001
 ## 可复跑检查
 
 `tools/rewrite/lab run python3 -Bu server/crates/app/src/notifications/jobs.py` 只接受内部实验网络、没有迁移的 identity 测试库和临时候选进程。脚本自行应用与撤回本迁移，模拟事务失败、双进程运行、退出重启、旧版接管及停用账号，结束后保留合成收件箱用于审计。不要和其他操作同一测试库的调度测试同时启动。
+
+## 0002 账号注销后的恢复队列
+
+只在完整、独立且已备份的 .81 数据库副本演练。先停止新旧写入、自动调度和账号注销进程，同步备份数据库、附件、隐藏目录和恢复所需的密钥，验证备份可读。以下命令使用已核对的独立数据库连接。应用启动不建表。
+
+```bash
+psql -X --set=ON_ERROR_STOP=1 --file=server/crates/app/src/retirement/audit.sql
+psql -X --set=ON_ERROR_STOP=1 --single-transaction --file=server/migrations/0002_account_cleanup.up.sql
+```
+
+新增一张清理队列表和两个索引。创建用户表索引会短时阻塞写入。队列与用户删除同步提交，包含原账号编号、重试时间、尝试次数、待复核文件编号，不能与成员、附件或存储目录分开迁移。请禁止复用用户编号和文件编号。无主记录可能来自不完整的数据恢复，迁移不会将它们自动纳入清理队列。
+
+仅在允许永久删除的演练副本上打开 `ASTERING_JOBS_ACCOUNT_EXPIRY=1`。首次启动扫描到期账号，每小时再次检查，每分钟回收已提交的队列。仅关闭自助注销申请不会停止已存在的计划。迁移首日须在启用前逐项审核尚未撤销的计划、团队管理权、跨账号项目和共享引用。撤回前停止全部清理进程，保留队列快照。只要仍有未完成的任务，脚本就会拒绝删除队列表。
+
+```bash
+psql -X --set=ON_ERROR_STOP=1 --single-transaction --file=server/migrations/0002_account_cleanup.down.sql
+```
+
+撤回脚本只移除这张表和索引。已经提交的用户删除和已清理的文件不会恢复。如需还原内容，使用同一时点的完整离线备份。旧版在启动和整点执行的清理、角色分派逻辑有差异，切回前必须保持旧调度关闭，核实未完成的计划与无主数据，确保不会意外转交管理权或删除仍需保留的文件。验证步骤见 [账号注销](../crates/app/src/retirement/README.md)。
