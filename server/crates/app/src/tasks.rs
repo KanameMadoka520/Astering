@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
 use std::collections::BTreeMap;
 
+mod assignees;
 mod calendar;
 pub(crate) use calendar::read as read_calendar;
 pub(crate) use labels::list as list_labels;
@@ -26,6 +27,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 pub fn routes() -> Router<Application> {
     Router::new()
         .merge(relations::routes())
+        .merge(assignees::routes())
         .merge(discussion::routes())
         .merge(reactions::routes())
         .route(
