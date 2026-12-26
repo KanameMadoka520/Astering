@@ -416,6 +416,7 @@ impl Identity {
             .route("/user/token/refresh", post(sessions::refresh))
             .route_layer(guard(throttle::Kind::Refresh));
         if self.config.local_enabled
+            || self.ldap_enabled()
             || self.config.link_sharing_enabled
             || self.config.openid.is_some()
             || !legacy

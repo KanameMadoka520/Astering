@@ -9,8 +9,8 @@ use std::{
 
 use axum::{
     Json,
-    extract::{State, rejection::JsonRejection},
-    http::{HeaderMap, StatusCode},
+    extract::{FromRequestParts, State, rejection::JsonRejection},
+    http::{StatusCode, request::Parts},
     response::Response,
 };
 use chrono::Utc;
@@ -88,6 +88,16 @@ impl Attempts {
     }
 }
 
+// Only the interactive credential router can request this extractor.
+// Axum validates it before accepting a sensitive JSON body. The transaction
+// rechecks the SID and locked password after the costly bcrypt operation.
+impl FromRequestParts<Api> for Principal {
+    type Rejection = AuthError;
+    async fn from_request_parts(parts: &mut Parts, api: &Api) -> Result<Self, AuthError> {
+        api.authenticate(&parts.headers).await
+    }
+}
+
 pub(super) struct Proof {
     pub actor: Principal,
     password: Zeroizing<String>,
@@ -99,10 +109,9 @@ impl Api {
     }
     pub(super) async fn verify(
         &self,
-        headers: &HeaderMap,
+        actor: Principal,
         password: String,
     ) -> Result<Proof, AuthError> {
-        let actor = self.authenticate(headers).await?;
         let id = actor.user_id.get();
         let password_hash=sqlx::query_scalar::<_,String>(
             "SELECT password FROM users WHERE id=$1 AND issuer='local' AND password IS NOT NULL AND password<>''"
@@ -222,19 +231,18 @@ pub(super) struct Change {
 
 pub(super) async fn change(
     State(api): State<Api>,
-    headers: HeaderMap,
+    actor: Principal,
     input: Result<Json<Change>, JsonRejection>,
 ) -> Result<Response, AuthError> {
     let body = input?.0;
     if body.old_password.is_empty() {
-        api.authenticate(&headers).await?;
         return Err(AuthError::new(
             StatusCode::PRECONDITION_FAILED,
             1014,
             "Please specify old password.",
         ));
     }
-    let proof = api.verify(&headers, body.old_password).await?;
+    let proof = api.verify(actor, body.old_password).await?;
     let hash = api.password_hash(body.new_password).await?;
     let mut tx = api.lock_proof(&proof).await?;
     replace(&mut tx, proof.actor.user_id.get(), hash.as_str()).await?;
@@ -247,6 +255,7 @@ pub(super) async fn change(
 pub(super) struct Reset {
     #[serde(default)]
     token: String,
+    #[serde(default)]
     new_password: String,
     #[serde(rename = "$schema")]
     _schema: Option<String>,
@@ -257,6 +266,9 @@ pub(super) async fn reset(
     input: Result<Json<Reset>, JsonRejection>,
 ) -> Result<Response, AuthError> {
     let body = input?.0;
+    if body.new_password.is_empty() {
+        return Err(AuthError::REQUIRED);
+    }
     if body.token.is_empty() {
         return Err(AuthError::new(
             StatusCode::PRECONDITION_FAILED,

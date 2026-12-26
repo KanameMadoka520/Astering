@@ -53,7 +53,11 @@ def run(go,base,work):
                 time.sleep(.06)
             photo_id=int(sql(photo))
             assert photo_id>0
-            print("PASS directory picture imported via Drive")
+            for path in ["/user/settings/avatar/provider","/user/settings/general"]:
+                assert identity["normalized"](guest(path)) == identity["normalized"](client(go,token)(path))
+            assert guest("/user/settings/totp",code=412).json()["code"]==1021
+            assert guest("/user/settings/totp/enroll",body={"password":personal["password"]},code=412).json()["code"]==1021
+            print("PASS directory picture, .81 profile parity and external MFA restrictions")
         cfg.update(
             ASTERING_AUTH_LDAP_ATTRIBUTE_ID="entryUUID",
             ASTERING_AUTH_LDAP_GROUPSYNCFILTER="(&(objectClass=groupOfNames)(member={userdn}))",

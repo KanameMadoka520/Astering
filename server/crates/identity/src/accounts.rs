@@ -281,11 +281,11 @@ pub(super) async fn switch(
     headers: HeaderMap,
     input: Result<Json<Target>, JsonRejection>,
 ) -> Result<Response, AuthError> {
+    let sid = input?.0.sid()?;
     let raw = api
         .config
         .device_token(&headers)?
         .ok_or(AuthError::REFRESH)?;
-    let sid = input?.0.sid()?;
     let hash = token::digest(raw);
     let mut tx = api.pool.begin().await?;
     let expires = lock_device(&mut tx, &hash)

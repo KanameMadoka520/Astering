@@ -86,7 +86,7 @@ async fn proof(
         }
         tx
     } else {
-        let proof = api.verify(headers, password?.0.password).await?;
+        let proof = api.verify(principal, password?.0.password).await?;
         api.lock_proof(&proof).await?
     };
     Ok((tx, id))

@@ -337,6 +337,7 @@ pub(super) async fn remove(db: &mut PgConnection, id: i64, kind: Kind) -> Result
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Email {
+    #[serde(default)]
     email: String,
     #[serde(rename = "$schema")]
     _schema: Option<String>,
@@ -347,6 +348,9 @@ pub(super) async fn request(
     input: Result<Json<Email>, JsonRejection>,
 ) -> Result<Response, AuthError> {
     let address = input?.0.email;
+    if address.is_empty() {
+        return Err(AuthError::REQUIRED);
+    }
     validate_email(&address)?;
     let mut tx = api.pool.begin().await?;
     let users:Vec<(i64,i32)>=sqlx::query_as(
@@ -424,7 +428,7 @@ pub(super) struct ChangeEmail {
 
 pub(super) async fn update(
     State(api): State<Api>,
-    headers: HeaderMap,
+    actor: crate::Principal,
     input: Result<Json<ChangeEmail>, JsonRejection>,
 ) -> Result<Response, AuthError> {
     let ChangeEmail {
@@ -433,7 +437,7 @@ pub(super) async fn update(
         ..
     } = input?.0;
     validate_email(&new_email)?;
-    let proof = api.verify(&headers, password).await?;
+    let proof = api.verify(actor, password).await?;
     let mut tx = api.lock_proof(&proof).await?;
     let uid = proof.actor.user_id.get();
     reserve_email(&mut tx, &new_email).await?;

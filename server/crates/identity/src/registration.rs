@@ -30,8 +30,8 @@ const LANGUAGES: &[&str] = &[
     "sr-CS", "sv-SE", "th-TH", "tr-TR", "uk-UA", "vi-VN", "zh-CN", "zh-TW",
 ];
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
 pub(super) struct Register {
     username: String,
     password: String,
@@ -90,6 +90,9 @@ pub(super) async fn register(
     // A licensed invite must be claimed by the invitation service. Never
     // convert a supplied invitation to a public signup behind the user's back.
     let invite = invites::digest(&api, invite_token.as_deref())?;
+    if username.is_empty() || password.is_empty() || email.is_empty() {
+        return Err(AuthError::REQUIRED);
+    }
     let local = Local::prepare(&api, &username, password, &email, &language).await?;
     let mut tx = api.pool.begin().await?;
     let claim = match invite {

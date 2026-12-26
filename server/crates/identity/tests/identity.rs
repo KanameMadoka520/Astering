@@ -980,7 +980,12 @@ async fn enrollment_qr_replay_activation_and_disable() {
         )
     };
     enable("not-valid").await.error(412, 1017);
-    enable(&previous).await.expect(200);
+    let (a, b) = tokio::join!(enable(&previous), enable(&previous));
+    let mut codes = [a.status, b.status];
+    codes.sort();
+    // Activating a factor revokes every existing SID. Even a concurrent
+    // activation that has already verified the password must recheck it.
+    assert_eq!(codes, [200, 401]);
     me(&f.app, &bearer).await.error(401, 11);
     renew(&f.app, &second.cookie(REFRESH))
         .await
@@ -1185,6 +1190,65 @@ async fn mail_rollback_resend_and_cancel() {
     let profile = me(&enabled, &bearer).await.expect(200);
     assert_eq!(profile.json["email"], "new-user@example.test");
     assert!(profile.json.get("pending_email").is_none());
+
+    request(
+        &enabled,
+        "PUT",
+        path,
+        Some(json!({"password":"new-user","new_email":"raced@example.test"})),
+        &headers,
+    )
+    .await
+    .error(429, 1036);
+
+    // Independent user, same service instance. The previous user's cooldown
+    // remains intact and does not interfere with this race.
+    f.user("email-race").await;
+    let bearer = request(
+        &enabled,
+        "POST",
+        "/api/v2/login",
+        Some(json!({"username":"email-race","password":"email-race"})),
+        &[],
+    )
+    .await
+    .expect(200)
+    .bearer();
+    let headers = [("authorization", bearer.as_str())];
+    request(
+        &enabled,
+        "PUT",
+        path,
+        Some(json!({"password":"email-race","new_email":"raced@example.test"})),
+        &headers,
+    )
+    .await
+    .expect(200);
+    let astering_identity::Notice::Confirmation { link, .. } = receiver.try_recv().unwrap().notice
+    else {
+        panic!("expected confirmation")
+    };
+    let token = link.split_once('=').unwrap().1;
+    let confirm = || {
+        request(
+            &enabled,
+            "POST",
+            "/api/v2/user/confirm",
+            Some(json!({"token":token})),
+            &[],
+        )
+    };
+    let (applied, removed) =
+        tokio::join!(confirm(), request(&enabled, "DELETE", path, None, &headers));
+    let expected = match (applied.status, removed.status) {
+        (200, 412) => "raced@example.test",
+        (412, 200) => "email-race@example.test",
+        statuses => panic!("concurrent email confirmation and cancellation: {statuses:?}"),
+    };
+    let profile = me(&enabled, &bearer).await.expect(200);
+    assert_eq!(profile.json["email"], expected);
+    assert!(profile.json.get("pending_email").is_none());
+    confirm().await.error(412, 1010);
     f.finish().await;
 }
 
@@ -1468,4 +1532,76 @@ async fn invitation_routes_preserve_unlicensed_baseline() {
         1
     );
     f.finish().await;
+}
+
+#[tokio::test]
+async fn anonymous_precedence_and_registration_gate() {
+    // All rejected before DB access. Missing credentials take precedence
+    // over a malformed body on authenticated password and MFA actions.
+    let pool = PgPoolOptions::new().connect_lazy_with(PgConnectOptions::new());
+    let closed = app(&Identity::new(pool.clone(), config()));
+    for (method, path) in [
+        ("POST", "/api/v2/user/password"),
+        ("PUT", "/api/v2/user/settings/email"),
+        ("POST", "/api/v2/user/settings/totp/enroll"),
+        ("POST", "/api/v2/user/settings/totp/enable"),
+        ("POST", "/api/v2/user/settings/totp/disable"),
+    ] {
+        request(&closed, method, path, Some(json!({})), &[])
+            .await
+            .error(401, 11);
+        let sample = Uuid::new_v4().to_string();
+        let reply = request(
+            &closed,
+            method,
+            path,
+            Some(json!({"password":[sample]})),
+            &[("authorization", "Bearer invalid")],
+        )
+        .await
+        .expect(401);
+        assert!(!reply.json.to_string().contains(&sample));
+    }
+    for body in [
+        json!({}),
+        json!({"username":"never-join","email":"unused@example.test","password":"random-fixture"}),
+    ] {
+        request(&closed, "POST", "/api/v2/register", Some(body), &[])
+            .await
+            .expect(404);
+    }
+    let mut cfg = config();
+    cfg.registration_enabled = true;
+    let open = app(&Identity::new(pool, cfg));
+    for path in [
+        "/api/v2/register",
+        "/api/v2/user/password/token",
+        "/api/v2/user/password/reset",
+    ] {
+        request(&open, "POST", path, Some(json!({})), &[])
+            .await
+            .error(400, 1004);
+    }
+    request(
+        &open,
+        "POST",
+        "/api/v2/invite-links/check",
+        Some(json!({})),
+        &[],
+    )
+    .await
+    .error(404, 2005);
+    let switch = "/api/v2/user/account-sessions/switch";
+    request(&open, "POST", switch, Some(json!({})), &[])
+        .await
+        .expect(422);
+    request(
+        &open,
+        "POST",
+        switch,
+        Some(json!({"session_id":Uuid::new_v4().to_string()})),
+        &[],
+    )
+    .await
+    .expect(403);
 }

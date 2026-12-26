@@ -161,10 +161,10 @@ pub(super) struct Enrollment {
 
 pub(super) async fn enroll(
     State(api): State<Api>,
-    headers: HeaderMap,
+    actor: crate::Principal,
     input: Result<Json<Enrollment>, JsonRejection>,
 ) -> Result<Response, AuthError> {
-    let proof = api.verify(&headers, input?.0.password).await?;
+    let proof = api.verify(actor, input?.0.password).await?;
     let uid = proof.actor.user_id.get();
     let mut tx = api.lock_proof(&proof).await?;
     let name: String = sqlx::query_scalar(
@@ -216,30 +216,30 @@ pub(super) struct Disable {
 
 pub(super) async fn enable(
     State(api): State<Api>,
-    headers: HeaderMap,
+    actor: crate::Principal,
     input: Result<Json<Enable>, JsonRejection>,
 ) -> Result<Response, AuthError> {
     let input = input?.0;
-    toggle(&api, &headers, input.password, input.passcode, true).await
+    toggle(&api, actor, input.password, input.passcode, true).await
 }
 
 pub(super) async fn disable(
     State(api): State<Api>,
-    headers: HeaderMap,
+    actor: crate::Principal,
     input: Result<Json<Disable>, JsonRejection>,
 ) -> Result<Response, AuthError> {
     let input = input?.0;
-    toggle(&api, &headers, input.password, input.totp_passcode, false).await
+    toggle(&api, actor, input.password, input.totp_passcode, false).await
 }
 
 async fn toggle(
     api: &Api,
-    headers: &HeaderMap,
+    actor: crate::Principal,
     password: String,
     passcode: String,
     enable: bool,
 ) -> Result<Response, AuthError> {
-    let proof = api.verify(headers, password).await?;
+    let proof = api.verify(actor, password).await?;
     let uid = proof.actor.user_id.get();
     let mut tx = api.lock_proof(&proof).await?;
     let (id,secret):(i64,String)=sqlx::query_as(

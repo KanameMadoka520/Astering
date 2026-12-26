@@ -65,6 +65,7 @@ async fn admin(
 
 #[derive(Deserialize)]
 pub(super) struct Check {
+    #[serde(default)]
     token: String,
 }
 
