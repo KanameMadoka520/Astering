@@ -1,0 +1,216 @@
+use super::*;
+use crate::access::Tx;
+use axum::{
+    http::StatusCode,
+    routing::{delete, post},
+};
+use serde::Deserialize;
+
+pub(super) fn routes() -> Router<Application> {
+    Router::new()
+        .route("/tasks/{task}/relations", post(create))
+        .route("/tasks/{task}/relations/{kind}/{other}", delete(remove))
+        .route("/tasks/{task}/read", put(mark_read))
+}
+
+fn inverse(kind: &str) -> Result<&'static str> {
+    Ok(match kind {
+        "subtask" => "parenttask",
+        "parenttask" => "subtask",
+        "related" => "related",
+        "duplicateof" => "duplicates",
+        "duplicates" => "duplicateof",
+        "blocked" => "blocking",
+        "blocking" => "blocked",
+        "precedes" => "follows",
+        "follows" => "precedes",
+        "copiedfrom" => "copiedto",
+        "copiedto" => "copiedfrom",
+        _ => return Err(Problem::invalid()),
+    })
+}
+
+#[derive(Deserialize)]
+struct Edge {
+    other_task_id: TaskId,
+    relation_kind: String,
+}
+
+async fn projects(
+    db: &mut PgConnection,
+    a: TaskId,
+    b: TaskId,
+    lock: bool,
+) -> Result<Vec<(TaskId, ProjectId)>> {
+    let query =
+        "SELECT id,project_id FROM tasks WHERE id IN ($1,$2) AND deleted_at IS NULL ORDER BY id";
+    let query = if lock {
+        format!("{query} FOR UPDATE")
+    } else {
+        query.to_string()
+    };
+    let pairs = sqlx::query_as(&query).bind(a).bind(b).fetch_all(db).await?;
+    if pairs.len() != 2 {
+        return Err(Problem::no_task());
+    }
+    Ok(pairs)
+}
+
+async fn gate(app: &Application, actor: &Actor, a: TaskId, b: TaskId) -> Result<Tx> {
+    if a == b {
+        return Err(Problem::Request(
+            StatusCode::BAD_REQUEST,
+            4010,
+            "You cannot relate a task with itself",
+        ));
+    }
+    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    let pairs = projects(&mut tx, a, b, false).await?;
+    let left = pairs[usize::from(a > b)].1;
+    let right = pairs[usize::from(a < b)].1;
+    for attempt in 0..2 {
+        let acl = Access::load(&mut tx, actor).await?;
+        if acl.permission(left)? < 1 {
+            return Err(Problem::denied());
+        }
+        acl.permission(right)?;
+        if attempt == 0 {
+            let locked:Vec<(ProjectId,bool)>=sqlx::query_as(
+                "SELECT id,is_archived AND id IN (SELECT ancestor_id FROM project_ancestors WHERE project_id=$1)
+                 FROM projects WHERE id IN (SELECT ancestor_id FROM project_ancestors WHERE project_id IN ($1,$2))
+                 ORDER BY id FOR UPDATE")
+                .bind(left).bind(right).fetch_all(&mut *tx).await?;
+            if ![left, right]
+                .iter()
+                .all(|id| locked.iter().any(|(locked, _)| id == locked))
+            {
+                return Err(Problem::conflict());
+            }
+            if locked.iter().any(|(_, archived)| *archived) {
+                return Err(Problem::Request(
+                    StatusCode::PRECONDITION_FAILED,
+                    3008,
+                    "This project is archived. Editing or creating new tasks is not possible.",
+                ));
+            }
+            if pairs != projects(&mut tx, a, b, true).await? {
+                return Err(Problem::conflict());
+            }
+            actor.0.revalidate(&mut tx).await?;
+        }
+    }
+    Ok(tx)
+}
+
+async fn create(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(a): Path<TaskId>,
+    Json(edge): Json<Edge>,
+) -> Result<(StatusCode, Json<Value>)> {
+    let b = edge.other_task_id;
+    let kind = edge.relation_kind;
+    let back = inverse(&kind)?;
+    let mut tx = gate(&app, &actor, a, b).await?;
+    if sqlx::query_scalar::<_, bool>(
+        "SELECT exists(SELECT 1 FROM task_relations WHERE
+        (task_id=$1 AND other_task_id=$2 AND relation_kind=$3) OR
+        (task_id=$2 AND other_task_id=$1 AND relation_kind=$4))",
+    )
+    .bind(a)
+    .bind(b)
+    .bind(&kind)
+    .bind(back)
+    .fetch_one(&mut *tx)
+    .await?
+    {
+        return Err(Problem::Request(
+            StatusCode::CONFLICT,
+            4008,
+            "The task relation already exists.",
+        ));
+    }
+    if matches!(kind.as_str(), "subtask" | "parenttask") {
+        // Even disjoint pairs of endpoints can close a long path concurrently.
+        // Serialize only graph traversal plus insert, after acquiring resource locks.
+        sqlx::query("SELECT pg_advisory_xact_lock(270,4023)")
+            .execute(&mut *tx)
+            .await?;
+        let cycle:bool=sqlx::query_scalar("WITH RECURSIVE reach(id) AS (
+            SELECT $2::bigint UNION SELECT other_task_id FROM task_relations r JOIN reach p ON p.id=r.task_id
+            WHERE r.relation_kind=$3)
+            SELECT EXISTS(SELECT 1 FROM reach WHERE id=$1)")
+            .bind(a).bind(b).bind(&kind).fetch_one(&mut *tx).await?;
+        if cycle {
+            return Err(Problem::Request(
+                StatusCode::CONFLICT,
+                4023,
+                "This task relation would create a cycle.",
+            ));
+        }
+    }
+    let r=sqlx::query(
+        "WITH edges AS (INSERT INTO task_relations(task_id,other_task_id,relation_kind,created_by_id,created)
+            VALUES($1,$2,$3,$5,clock_timestamp()),($2,$1,$4,$5,clock_timestamp())
+            RETURNING id,task_id,created_by_id,created)
+        SELECT e.id,e.created,u.id AS author_id,u.username,u.name,u.created AS author_created,u.updated AS author_updated
+        FROM edges e JOIN users u ON e.created_by_id=u.id WHERE e.task_id=$1")
+        .bind(a).bind(b).bind(&kind).bind(back).bind(actor.id()).fetch_one(&mut *tx).await?;
+    let data = json!({"id":r.try_get::<i64,_>("id")?, "task_id":a,"other_task_id":b,"relation_kind":kind,
+            "created":stamp(r.try_get("created")?), "created_by": user(&r)?});
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, app.envelope("TaskRelation", data)))
+}
+
+async fn remove(
+    State(app): State<Application>,
+    actor: Actor,
+    Path((a, kind, b)): Path<(TaskId, String, TaskId)>,
+) -> Result<StatusCode> {
+    let back = inverse(&kind)?;
+    let mut tx = gate(&app, &actor, a, b).await?;
+    let ids:Vec<TaskId>=sqlx::query_scalar("DELETE FROM task_relations WHERE
+            (task_id=$1 AND other_task_id=$2 AND relation_kind=$3) OR (task_id=$2 AND other_task_id=$1 AND relation_kind=$4)
+            RETURNING task_id")
+        .bind(a).bind(b).bind(kind).bind(back).fetch_all(&mut *tx).await?;
+    if !ids.contains(&a) {
+        return Err(Problem::Request(
+            StatusCode::NOT_FOUND,
+            4009,
+            "The task relation does not exist.",
+        ));
+    }
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn mark_read(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(id): Path<TaskId>,
+) -> Result<Json<Value>> {
+    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    sqlx::query("DELETE FROM task_unread_statuses WHERE user_id=$1 AND task_id=$2")
+        .bind(actor.id())
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(app.envelope("TaskReadBodyBody", json!({"message":"success"})))
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn inverse_round_trip() {
+        for name in [
+            "related",
+            "blocking",
+            "duplicates",
+            "precedes",
+            "parenttask",
+            "copiedto",
+        ] {
+            assert_eq!(super::inverse(super::inverse(name).unwrap()).unwrap(), name);
+        }
+    }
+}

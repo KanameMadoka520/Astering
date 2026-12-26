@@ -14,10 +14,14 @@ use sqlx::{PgConnection, Row};
 use std::collections::BTreeMap;
 
 mod filter;
+mod relations;
+use axum::response::{IntoResponse, Redirect, Response};
 
 pub fn routes() -> Router<Application> {
     Router::new()
+        .merge(relations::routes())
         .route("/tasks", get(all))
+        .route("/projects/{project}/tasks/by-index/{index}", get(by_index))
         .route(
             "/projects/{project}/tasks",
             get(project).post(mutations::create),
@@ -244,10 +248,74 @@ async fn read(
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
     let (mut tx, scope) = app.snapshot(&actor).await?;
-    let p = project_id(&mut tx, id).await?;
+    let item = details(&app, &actor, &mut tx, &scope, id, q).await?;
+    tx.commit().await?;
+    Ok(item)
+}
+
+async fn by_index(
+    State(app): State<Application>,
+    actor: Actor,
+    Path((key, index)): Path<(String, i64)>,
+    RawQuery(q): RawQuery,
+) -> Result<Response> {
+    let (mut tx, scope) = app.snapshot(&actor).await?;
+    let p = match key.parse::<i64>() {
+        Ok(id) => ProjectId(id),
+        Err(_) => sqlx::query_scalar::<_, ProjectId>(
+            "SELECT id FROM projects WHERE upper(identifier)=upper($1) AND identifier<>''",
+        )
+        .bind(key)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(Problem::Request(
+            axum::http::StatusCode::NOT_FOUND,
+            3001,
+            "This project does not exist.",
+        ))?,
+    };
+    scope.permission(p)?;
+    let current = sqlx::query_scalar::<_, TaskId>(
+        "SELECT id FROM tasks WHERE project_id=$1 AND index=$2 AND deleted_at IS NULL",
+    )
+    .bind(p)
+    .bind(index)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let response =
+        if let Some(id) = current {
+            details(&app, &actor, &mut tx, &scope, id, q)
+                .await?
+                .into_response()
+        } else {
+            let (target,number)=sqlx::query_as::<_,(ProjectId,i64)>(
+            "SELECT t.project_id,t.index FROM task_index_aliases a JOIN tasks t ON t.id=a.task_id
+             WHERE a.project_id=$1 AND a.index=$2 AND t.deleted_at IS NULL")
+          .bind(p).bind(index).fetch_optional(&mut *tx).await?.ok_or_else(Problem::no_task)?;
+            scope.permission(target)?;
+            let mut dest = format!("/api/v2/projects/{}/tasks/by-index/{}", target.0, number);
+            if let Some(q) = q {
+                dest.push('?');
+                dest.push_str(&q);
+            }
+            Redirect::temporary(&dest).into_response()
+        };
+    tx.commit().await?;
+    Ok(response)
+}
+
+async fn details(
+    app: &Application,
+    actor: &Actor,
+    tx: &mut PgConnection,
+    scope: &Access,
+    id: TaskId,
+    q: Option<String>,
+) -> Result<Json<Value>> {
+    let p = project_id(tx, id).await?;
     let access = scope.permission(p)?;
     let page = Page::parse(q.as_deref(), app.0.page_max)?;
-    let mut item = hydrate(&mut tx, &scope, &actor, &[id.0], None, &page)
+    let mut item = hydrate(tx, scope, actor, &[id.0], None, &page)
         .await?
         .remove(&id.0)
         .ok_or_else(Problem::no_task)?;
@@ -264,7 +332,6 @@ async fn read(
         item["subscription"] =
             json!({"id":sid,"created":stamp(Some(created)),"entity_id":id,"entity":"task"});
     }
-    tx.commit().await?;
     Ok(app.envelope("TaskReadOneBody", item))
 }
 
