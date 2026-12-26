@@ -13,7 +13,8 @@
 	} from '@lucide/svelte'
 	import { tick } from 'svelte'
 	import { completed, dueTime, safeColor } from './cards'
-	import { hasId, trail, type Card } from './hierarchy'
+	import Links from './Links.svelte'
+	import { trail, type Card } from './hierarchy'
 	import type { BoardModel } from './model.svelte'
 	import Drawer from './Drawer.svelte'
 	import TitleEdit from './TitleEdit.svelte'
@@ -36,7 +37,7 @@
 		) ?? board.columns.find((col) => col.cards.some((card) => card.id === task?.id)),
 	)
 	let pos = $derived(lane?.cards.findIndex((card) => card.id === task?.id) ?? -1)
-	let children = $derived(task?.related_tasks?.subtask?.filter(hasId) ?? [])
+
 	let editButton = $state<HTMLButtonElement>()
 	let error = $derived(board.errors.get(key))
 	let copyStatus = $state('')
@@ -227,19 +228,7 @@
 				<h4>{t('body')}</h4>
 				<div class="prose" {@attach attachBody}></div>
 			{/if}
-			{#if children.length}
-				<h4>{t('allChildren')} · {children.length}</h4>
-				{#each children as child}
-					{#if board.index.loaded.has(child.id)}
-						<button class="child ba-control" onclick={() => select(child)}>
-							<GitBranch size={15} />
-							{child.title}
-						</button>
-					{:else}
-						<p>{child.title} · {t('notLoaded')}</p>
-					{/if}
-				{/each}
-			{/if}
+			<Links {board} task={current} {select} />
 			{#if task.attachments?.length}
 				<h4>{t('attachments')} · {task.attachments.length}</h4>
 				{#each task.attachments as attachment}
@@ -312,11 +301,5 @@
 	}
 	.prose :global(pre) {
 		white-space: pre-wrap;
-	}
-	.child {
-		width: 100%;
-		justify-content: flex-start;
-		text-align: start;
-		border-bottom: 1px solid var(--line);
 	}
 </style>

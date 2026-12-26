@@ -1,3 +1,4 @@
+import type { Relation } from '../board/types'
 import * as api from '@sdk/sdk.gen'
 import type {
 	JsonPatchOp,
@@ -121,6 +122,54 @@ export function boardSource(session: Session, project: Project, view: ProjectVie
 		await invalidate(['board', path.project])
 	}
 	const actions = {
+		async findrelated(term: string, signal: AbortSignal) {
+			const ticket = /^([A-Za-z0-9_]+)-(\d+)$/.exec(term)
+			try {
+				if (ticket) {
+					const { data } = await api.tasksReadByIndex({
+						client,
+						signal,
+						path: { project: ticket[1], index: Number(ticket[2]) },
+					})
+					session.check()
+					return [data]
+				}
+				const direct = /^#(\d+)$/.exec(term)
+				const { data } = await api.tasksList({
+					client,
+					signal,
+					query: {
+						per_page: 12,
+						sort_by: ['updated'],
+						order_by: ['desc'],
+						...(direct ? { filter: 'id = ' + direct[1] } : { q: term }),
+					},
+				})
+				session.check()
+				return data.items ?? []
+			} catch (error) {
+				if (error instanceof Failure && [403, 404].includes(error.status)) return []
+				throw error
+			}
+		},
+		async relate(from: Task, to: Task, kind: Relation, remove: boolean) {
+			if (remove)
+				await api.tasksRelationsDelete({
+					client,
+					path: { task: from.id!, otherTask: to.id!, relationKind: kind },
+				})
+			else
+				await api.tasksRelationsCreate({
+					client,
+					path: { task: from.id! },
+					body: { relation_kind: kind, other_task_id: to.id! },
+				})
+			session.check()
+			const keys: unknown[][] = [['task', from.id], ['task', to.id], ['upcoming']]
+			for (const pid of new Set([from.project_id, to.project_id]))
+				if (pid) keys.push(['board', pid], ['views', pid])
+			await Promise.all(keys.map(invalidate))
+		},
 		async oncreate(bucket_id: number, title: string) {
 			const { data } = await api.tasksCreate({
 				client,
