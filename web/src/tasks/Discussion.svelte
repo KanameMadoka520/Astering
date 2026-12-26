@@ -16,7 +16,7 @@
 	import type { BoardModel } from '../board/model.svelte'
 	import type { Card } from '../board/hierarchy'
 	import type { Session } from '../core/session'
-	import Document from '../editor/Document.svelte'
+	import TaskBody from './TaskBody.svelte'
 
 	let { session, task, board }: { session: Session; task: Card; board: BoardModel } = $props()
 	let zh = $derived(board.props.lang === 'zh-CN')
@@ -218,10 +218,12 @@
 {/snippet}
 {#snippet composer()}
 	<div class="entry">
-		{#await import('../editor/Editor.svelte')}
+		{#await import('./AttachmentEditor.svelte')}
 			<span role="status">{zh ? '正在加载编辑器…' : 'Loading editor…'}</span>
 		{:then editor}
 			<editor.default
+				{task}
+				{session}
 				initial={editing?.comment ?? ''}
 				lang={board.props.lang}
 				disabled={busy}
@@ -325,7 +327,7 @@
 					</div>
 					{#if editing?.id === id && enabled}{@render composer()}
 					{:else}
-						<Document html={row.comment ?? ''} />
+						<TaskBody {session} {task} lang={board.props.lang} html={row.comment ?? ''} />
 						<div class="head">
 							{@render replies(id, row.reactions)}
 							{#if own && !formatting}
@@ -338,7 +340,7 @@
 											{zh ? '确认删除' : 'Confirm deletion'}
 										</button>
 									{:else}
-										{#if !/<(img|input|video|audio|iframe)\b/i.test(row.comment ?? '')}
+										{#if !/<(input|video|audio|iframe)\b/i.test(row.comment ?? '')}
 											<button
 												class="ba-control"
 												disabled={busy}

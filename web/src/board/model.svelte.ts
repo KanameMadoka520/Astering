@@ -8,6 +8,8 @@ import {
 	filterCards,
 	hasFilters,
 	isFull,
+	quickTitles,
+	remainingSlots,
 	writable,
 } from './cards'
 import { focusScope, groupRows, hasId, hierarchy, plainRow, type Card, type Lane } from './hierarchy'
@@ -207,10 +209,20 @@ export class BoardModel {
 			this.errors.set(key, 'required')
 			return
 		}
-		const saved = await this.run(key, () => this.props.oncreate(id, draft.trim()))
+		const batch = this.props.oncreatebatch
+		const titles = batch ? quickTitles(draft) : [draft.trim()]
+		if (titles.length > 100 || titles.length > remainingSlots(lane)) {
+			this.errors.set(key, titles.length > 100 ? 'batchMax' : 'batchFull')
+			return
+		}
+		const saved = await this.run(key, async () => {
+			if (batch && titles.length > 1) return batch(id, titles)
+			return [await this.props.oncreate(id, titles[0])]
+		})
 		if (!saved) return
 		if (this.quickDrafts.get(id) === draft) this.quickDrafts.delete(id)
-		const hidden = this.filtered || this.focus !== null || !this.index.loaded.has(saved.result.id!)
+		const hidden =
+			this.filtered || this.focus !== null || saved.result.some((task) => !this.index.loaded.has(task.id!))
 		this.inform(hidden ? 'createdHidden' : 'created')
 	}
 

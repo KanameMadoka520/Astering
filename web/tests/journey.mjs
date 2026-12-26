@@ -62,7 +62,7 @@ async function go(layout, width, username = 'editor') {
 		const title = '复核剖面图 ' + randomUUID().slice(-6)
 		const lane = p.locator('[data-lane]').first()
 		await lane.locator('[data-add]').click()
-		const entry = lane.locator('.composer input')
+		const entry = lane.locator('.composer textarea')
 		await entry.fill(title)
 		const created = p.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/tasks'))
 		await entry.press('Enter')

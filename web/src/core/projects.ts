@@ -234,6 +234,16 @@ export function boardSource(session: Session, project: Project, view: ProjectVie
 			await changed(data)
 			return data
 		},
+		async oncreatebatch(bucket_id: number, titles: string[]) {
+			const { data } = await api.tasksBulkCreate({
+				client,
+				path: { project: path.project },
+				body: { tasks: titles.map((title) => ({ bucket_id, title })) },
+			})
+			await changed()
+			if (data.tasks?.length !== titles.length) throw new TypeError('Missing batch receipt')
+			return data.tasks
+		},
 		async onupdate(task: Task, changes: Partial<Task>) {
 			const { data } = await api.patchTasksRead({
 				client,

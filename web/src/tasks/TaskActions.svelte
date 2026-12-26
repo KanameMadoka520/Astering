@@ -1,0 +1,319 @@
+<script lang="ts">
+	import { CopyPlus, FolderInput, Trash2 } from '@lucide/svelte'
+	import { patchTasksRead, tasksDelete, tasksDuplicate } from '@sdk/sdk.gen'
+	import { createQuery } from '@tanstack/svelte-query'
+	import { Failure, type Session } from '../core/session'
+	import { projectIndex } from '../core/projects'
+	import type { Card } from '../board/hierarchy'
+	import type { BoardModel } from '../board/model.svelte'
+	import Modal from '../drive/Modal.svelte'
+	import { invalidateDrive } from '../drive/service'
+	let {
+		session,
+		task,
+		board,
+		editing,
+	}: { session: Session; task: Card; board: BoardModel; editing: boolean } = $props()
+	let lang = $derived(board.props.lang),
+		zh = $derived(lang === 'zh-CN')
+	let busy = $state(false),
+		message = $state('')
+	let target = $state.raw<{
+		action: 'move' | 'delete' | 'duplicate'
+		id: number
+		project: number
+		title: string
+		updated: string
+	}>()
+	let duplicating = $derived(target?.action === 'duplicate')
+	let moving = $derived(target?.action === 'move')
+	const projects = createQuery(() => ({ ...projectIndex(session), enabled: moving && !session.guest }))
+	let chosen = $state(0),
+		search = $state('')
+	let destinations = $derived(
+		(projects.data ?? []).filter(
+			(p) => p.id && p.id > 0 && p.id !== target?.project && !p.is_archived && (p.max_permission ?? 0) >= 1,
+		),
+	)
+	let results = $derived.by(() => {
+		const term = search.trim().toLocaleLowerCase()
+		return destinations
+			.filter((p) => !term || [p.id, p.identifier, p.title].join(' ').toLocaleLowerCase().includes(term))
+			.slice(0, 40)
+	})
+	let destination = $derived(results.find((p) => p.id === chosen))
+	function prepare(action: 'move' | 'delete' | 'duplicate') {
+		message = ''
+		if (busy || !board.editable(task) || (action === 'move' && session.guest)) return
+		if (editing || board.pending.size || board.drafts.has(task.id) || board.props.clean?.() === false) {
+			message = zh
+				? '有未保存的内容或正在处理的操作。请先保存、取消编辑或等操作完成。'
+				: 'Save or discard your draft and let pending changes finish first.'
+			return
+		}
+		if (!task.updated || !task.project_id) {
+			message = zh ? '请等任务详情加载完成。' : 'Wait for the task details to load.'
+			return
+		}
+		chosen = 0
+		search = ''
+		target = { action, id: task.id, project: task.project_id, title: task.title ?? '', updated: task.updated }
+	}
+	function cancel() {
+		if (busy) return
+		target = undefined
+		message = ''
+	}
+	async function submit() {
+		if (busy || !target || !board.editable(task) || target.id !== task.id) return
+		const { id, updated, project, action } = target
+		const next = destination?.id
+		if (action === 'move' && (!next || next === project || session.guest)) return
+		let duplicate: number | undefined
+		const linkedTasks = Object.values(task.related_tasks ?? {})
+		const release = board.props.guard?.(() => false)
+		busy = true
+		message = ''
+		try {
+			const call = { client: session.client, path: { task: id } }
+			if (action === 'move') {
+				await patchTasksRead({
+					...call,
+					body: [
+						{ op: 'test', path: '/updated', value: updated },
+						{ op: 'test', path: '/project_id', value: project },
+						{ op: 'replace', path: '/project_id', value: next },
+					],
+				})
+			} else if (action === 'duplicate') {
+				const { data } = await tasksDuplicate({ ...call, headers: { 'X-Astering-Task-Updated': updated } })
+				duplicate = data.duplicated_task?.id
+				if (!duplicate || id === duplicate || data.duplicated_task?.project_id !== project)
+					throw new TypeError('Invalid copy receipt')
+			} else {
+				await tasksDelete({ ...call, headers: { 'X-Astering-Task-Updated': updated } })
+			}
+			session.check()
+		} catch (error) {
+			if (error instanceof Failure && error.status === 409) {
+				target = undefined
+				message =
+					action === 'duplicate'
+						? zh
+							? '任务已被修改，已取消复制。请检查最新内容。'
+							: 'This task changed. Review it before duplicating.'
+						: action === 'delete'
+							? zh
+								? '任务已被修改，已取消删除。请检查最新内容。'
+								: 'This task changed. Deletion cancelled. Review the latest details.'
+							: zh
+								? '任务已被修改，已取消移动。请检查最新内容。'
+								: 'This task changed. Move cancelled. Review the latest details.'
+				void session.cache.invalidateQueries({ queryKey: ['task', id] })
+			} else if (error instanceof Failure && error.status === 412) {
+				message = zh ? '目标项目的栏目已满。' : 'The destination column is full.'
+			} else if (error instanceof Failure && [401, 403, 404].includes(error.status)) {
+				message = zh
+					? '任务或项目不可用，请检查访问权限。'
+					: 'Task or project unavailable. Check your access.'
+				void session.cache.invalidateQueries({ queryKey: ['projects'] })
+			} else {
+				message = zh
+					? '无法确认操作结果。请重新打开任务核对状态。'
+					: 'Action unconfirmed. Reopen this task to check its status.'
+			}
+			return
+		} finally {
+			busy = false
+			release?.()
+		}
+		target = undefined
+		if (!board.closed && board.props.selection === id) board.props.onselect(duplicate ?? null, true)
+		const { cache } = session
+		const keys = new Set(['task', 'task-image', 'task-reactions', 'comments', 'routine', 'routine-history'])
+		if (duplicate) void cache.invalidateQueries({ queryKey: ['task', id] })
+		else cache.removeQueries({ predicate: (q) => keys.has(String(q.queryKey[0])) && q.queryKey[1] === id })
+		for (const key of ['board', 'views', 'history', 'calendar-tasks', 'upcoming', 'projects'])
+			void cache.invalidateQueries({ queryKey: [key] })
+		for (const related of linkedTasks) {
+			for (const item of related ?? [])
+				if (item.id) void cache.invalidateQueries({ queryKey: ['task', item.id] })
+		}
+		void invalidateDrive(session)
+		if (duplicate && !board.closed) board.inform('duplicated')
+		if (action === 'move' && !board.closed) board.inform('projectMoved')
+	}
+</script>
+
+<div class="remove">
+	<button class="ba-control" onclick={() => prepare('duplicate')} disabled={busy}>
+		<CopyPlus size={16} />{zh ? '复制任务' : 'Duplicate task'}
+	</button>
+	{#if !session.guest}
+		<button class="ba-control" onclick={() => prepare('move')} disabled={busy}>
+			<FolderInput size={16} />{zh ? '移到其他项目' : 'Move to project'}
+		</button>
+	{/if}
+	<button class="ba-control red" onclick={() => prepare('delete')} disabled={busy}>
+		<Trash2 size={15} />{zh ? '删除任务' : 'Delete task'}
+	</button>
+	{#if message && !target}<p role="alert">{message}</p>{/if}
+</div>
+{#if target}
+	<Modal
+		title={duplicating
+			? zh
+				? '创建任务副本？'
+				: 'Duplicate this task?'
+			: moving
+				? zh
+					? '移到其他项目'
+					: 'Move to project'
+				: zh
+					? '删除这项任务？'
+					: 'Delete this task?'}
+		kicker={'TASK / ' + target.id}
+		{lang}
+		close={cancel}
+		locked={busy}
+	>
+		<strong>{target.title}</strong>
+		{#if duplicating}
+			<p>
+				{zh
+					? '将在当前项目创建未完成的任务，保留标签、负责人、时间和提醒。评论和打卡记录留在原任务中。'
+					: 'Creates an open task in this project with its labels, assignees, dates and reminders. Comments and check-ins stay on the original.'}
+			</p>
+			{#if task.attachments?.length}
+				<p>
+					{session.guest
+						? zh
+							? '附件将生成独立副本。'
+							: 'Attachments will be copied independently.'
+						: zh
+							? '附件会复制到你的网盘，占用额外空间。'
+							: 'Attachments will use additional space in your Drive.'}
+				</p>
+			{/if}
+		{:else if moving}
+			<p>
+				{zh
+					? '任务、已有评论和附件会对目标项目的成员及有权查看的访客可见。子任务留在原项目。'
+					: 'Members and authorized guests of the destination will see the task, its comments and files. Subtasks stay in their projects.'}
+			</p>
+			{#if projects.isPending}
+				<p role="status">{zh ? '正在读取可写项目…' : 'Loading writable projects…'}</p>
+			{:else if projects.isError}
+				<button class="action" onclick={() => projects.refetch()}>
+					{zh ? '重试加载项目' : 'Reload projects'}
+				</button>
+			{:else if !destinations.length}
+				<p>{zh ? '暂无其他可写入的项目。' : 'No other writable projects.'}</p>
+			{:else}
+				<label>
+					{zh ? '查找目标项目' : 'Find destination'}
+					<input
+						type="search"
+						bind:value={search}
+						oninput={() => (chosen = 0)}
+						disabled={busy}
+						placeholder={zh ? '输入项目名或编号' : 'Name or ID'}
+					/>
+				</label>
+				<div class="choices">
+					{#each results as project (project.id)}
+						<label class={{ chosen: chosen === project.id }}>
+							<input type="radio" name="destination" bind:group={chosen} value={project.id} disabled={busy} />
+							<span>{project.title}</span><small>#{project.id}</small>
+						</label>
+					{:else}
+						<p>{zh ? '没有匹配的项目。' : 'No matches.'}</p>
+					{/each}
+				</div>
+				{#if results.length === 40}<small>
+						{zh
+							? '最多显示前 40 项，输入关键词可以缩小范围。'
+							: 'Showing the first 40 matches. Type to narrow the list.'}
+					</small>{/if}
+				{#if destination}<p role="status">
+						{zh ? '将移入' : 'Moving to'} <strong>{destination.title}</strong> · #{destination.id}
+					</p>{/if}
+			{/if}
+		{:else}
+			<p>
+				{zh
+					? '所有成员都将看不到这项任务。关联的其他任务和网盘原件会保留。'
+					: 'This task will disappear for all members. Linked tasks and original Drive files will remain.'}
+			</p>
+		{/if}
+		{#if message}<p role="alert">{message}</p>{/if}
+		{#snippet footer()}
+			<button class="action" onclick={cancel} disabled={busy}>{zh ? '取消' : 'Cancel'}</button>
+			<button
+				class={['action', { danger: target?.action === 'delete' }]}
+				disabled={busy || !!message || (moving && !destination)}
+				onclick={submit}
+			>
+				{#if duplicating}
+					{busy ? (zh ? '正在复制…' : 'Copying…') : zh ? '确认复制' : 'Duplicate'}
+				{:else if moving}
+					{busy ? (zh ? '正在移动…' : 'Moving…') : zh ? '确认移动' : 'Move task'}
+				{:else}
+					{busy ? (zh ? '正在删除…' : 'Deleting…') : zh ? '确认删除' : 'Delete task'}
+				{/if}
+			</button>
+		{/snippet}
+	</Modal>
+{/if}
+
+<style>
+	.remove {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+		margin-block-start: 18px;
+		border-block-start: 1px solid var(--line);
+		padding-block: 14px 6px;
+	}
+	.remove .red,
+	[role='alert'] {
+		color: var(--error);
+	}
+	.danger {
+		background: var(--error);
+		color: white;
+		border-color: var(--error);
+	}
+	.choices {
+		max-height: min(28dvh, 18rem);
+		overflow: auto;
+		border: 1px solid var(--line);
+		overscroll-behavior: contain;
+	}
+	.choices label {
+		display: flex;
+		align-items: center;
+		min-height: 44px;
+		padding: 0.45rem;
+		gap: 0.55rem;
+		cursor: pointer;
+	}
+	.choices span {
+		flex: 1;
+		overflow-wrap: anywhere;
+	}
+	.choices .chosen {
+		background: color-mix(in srgb, var(--blue) 12%, var(--surface));
+	}
+	input[type='search'] {
+		display: block;
+		width: 100%;
+		margin: 6px 0;
+		padding: 0.6rem;
+		font: inherit;
+		font-size: 1rem;
+		background: var(--surface);
+		color: inherit;
+		border: 1px solid var(--line);
+	}
+</style>

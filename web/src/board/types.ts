@@ -26,6 +26,7 @@ export interface BoardProps {
 	anchorBucket?: number
 	onselect: (id: number | null, replace?: boolean) => void
 	oncreate: (bucketId: number, title: string) => Promise<Task>
+	oncreatebatch?: (bucketId: number, titles: string[]) => Promise<Task[]>
 	onupdate: (task: Task, patch: Partial<Task>) => Promise<Task>
 	/** 0 means after the last task. Omitted on moves that retain position. */
 	onmove: (task: Task, targetBucketId: number, beforeTaskId?: number) => Promise<unknown>

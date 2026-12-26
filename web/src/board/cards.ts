@@ -25,8 +25,19 @@ export function completed(task: Task) {
 		: Boolean(task.done)
 }
 
+export function quickTitles(draft: string) {
+	return draft
+		.split(/\r\n?|\n/)
+		.map((line) => line.trim())
+		.filter(Boolean)
+}
+
+export function remainingSlots(lane: Lane) {
+	return (lane.limit ?? 0) > 0 ? Math.max(0, lane.limit! - (lane.count ?? lane.tasks?.length ?? 0)) : Infinity
+}
+
 export function isFull(lane: Lane) {
-	return (lane.limit ?? 0) > 0 && (lane.count ?? lane.tasks?.length ?? 0) >= lane.limit!
+	return remainingSlots(lane) === 0
 }
 
 export function writable(props: BoardProps) {

@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { blockedMove, completed, defaults, dropAnchor, dueTime, filterCards } from './cards'
+import {
+	quickTitles,
+	remainingSlots,
+	blockedMove,
+	completed,
+	defaults,
+	dropAnchor,
+	dueTime,
+	filterCards,
+} from './cards'
 import { focusScope, groupRows, hierarchy, trail, type Card } from './hierarchy'
 import { clearBoardPreferences, preferences, storageKey } from './preferences'
 import type { BoardProps } from './types'
@@ -157,5 +166,17 @@ describe('local view preferences', () => {
 		expect(view.load().showParents).toBe(false)
 		clearBoardPreferences()
 		expect(view.load().showParents).toBe(true)
+	})
+})
+
+describe('batch input', () => {
+	it('trims line endings and whitespace without sorting or discarding repeated titles', () => {
+		expect(quickTitles('  1 \r\n\n第二项\r 1  \r')).toEqual(['1', '第二项', '1'])
+		expect(quickTitles(' \n \t ')).toEqual([])
+	})
+	it('uses the entire column count rather than the loaded page', () => {
+		expect(remainingSlots({ id: 1, limit: 10, count: 9, tasks: [] })).toBe(1)
+		expect(remainingSlots({ id: 1, limit: 10, count: 12 })).toBe(0)
+		expect(remainingSlots({ id: 1, limit: 0, count: 12 })).toBe(Infinity)
 	})
 })

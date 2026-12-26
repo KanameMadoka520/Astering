@@ -11,9 +11,16 @@ const basic = {
 }
 
 export const safeMarkup = (html: string) => DOMPurify.sanitize(html, basic)
-export function fragment(html: string) {
+const withAttachments = {
+	...basic,
+	ALLOWED_TAGS: [...basic.ALLOWED_TAGS, 'span'],
+	ALLOWED_ATTR: [...basic.ALLOWED_ATTR, 'data-attachment', 'data-alt'],
+}
+export const taskMarkup = (html: string) => DOMPurify.sanitize(html, withAttachments)
+export function fragment(html: string, attachments = false) {
 	const root =
-		DOMPurify.sanitize(html, { ...basic, RETURN_DOM_FRAGMENT: true }) ?? document.createDocumentFragment()
+		DOMPurify.sanitize(html, { ...(attachments ? withAttachments : basic), RETURN_DOM_FRAGMENT: true }) ??
+		document.createDocumentFragment()
 	for (const a of root.querySelectorAll<HTMLAnchorElement>('a[href]')) {
 		try {
 			const u = new URL(a.getAttribute('href')!, location.href)

@@ -1,0 +1,147 @@
+import { expect } from '@playwright/test'
+import assert from 'node:assert/strict'
+import { browser, out, url, ENGINE, LAB_LOGIN, request } from './lab.mjs'
+let state
+const errors = []
+async function run(width, token, sea) {
+	const task = await request('/projects/' + sea + '/tasks', { title: '勘测日志 · 参照物' }, token)
+	const path = '/tasks/' + task.id,
+		endpoint = url + '/api/v2' + path
+	const headers = { Authorization: 'Bearer ' + token }
+	const p = await browser.newPage({
+		locale: 'zh-CN',
+		hasTouch: width < 500,
+		storageState: state,
+		viewport: { width, height: width > 500 ? 900 : 740 },
+	})
+	p.setDefaultTimeout(11000)
+	p.on('pageerror', (e) => errors.push(e.message))
+	await p.route('https://outside.invalid/**', (r) => {
+		errors.push('external image')
+		return r.abort()
+	})
+	p.on('response', (r) => {
+		if (r.status() >= 400 && new URL(r.url()).pathname !== '/api/v2/user/token/refresh')
+			errors.push([width, r.status(), new URL(r.url()).pathname])
+	})
+	const modal = p.locator('dialog[open]').last()
+	const btn = (name) => modal.getByRole('button', { name, exact: true })
+	const photo = modal.locator('.task-body .task-image img')
+	const editor = modal.getByLabel('任务描述', { exact: true })
+	const choose = modal.getByLabel('选择任务附件图片')
+	async function shot(label) {
+		await p.screenshot({ path: out + '/media-' + width + '-' + label + '.png' })
+		const sizes = await p
+			.locator('html,dialog[open],dialog[open] .inner,.task-body,.picker')
+			.evaluateAll((nodes) => nodes.filter((n) => n.scrollWidth > n.clientWidth + 1).map((n) => n.className))
+		assert.deepEqual(sizes, [])
+	}
+	async function patch(description, aid) {
+		const res = await fetch(endpoint, {
+			method: 'PATCH',
+			headers: { ...headers, 'Content-Type': 'application/json-patch+json' },
+			body: JSON.stringify([
+				{ op: 'replace', path: '/description', value: description },
+				{ op: 'replace', path: '/cover_image_attachment_id', value: aid },
+			]),
+		})
+		assert.equal(res.status, 200)
+	}
+	async function insert(id) {
+		await choose.selectOption({ value: String(id) })
+		await btn('插入图片').click()
+	}
+	try {
+		const data = new FormData()
+		for (const id of [1, 2]) {
+			const bytes = await p.evaluate((k) => {
+				const el = document.createElement('canvas')
+				el.width = 520
+				el.height = 170
+				const g = el.getContext('2d')
+				g.fillStyle = k === 1 ? '#191a1d' : '#ffed00'
+				g.fillRect(0, 0, 520, 170)
+				g.fillStyle = k === 1 ? '#ffed00' : '#191a1d'
+				g.font = 'bold 62px sans-serif'
+				g.fillText('FIELD / 0' + k, 44, 106)
+				return el.toDataURL('image/png').split(',')[1]
+			}, id)
+			data.append(
+				'files',
+				new Blob([Buffer.from(bytes, 'base64')], { type: 'image/png' }),
+				'field-' + id + '.png',
+			)
+		}
+		const upload = await fetch(endpoint + '/attachments', { method: 'POST', headers, body: data })
+		assert.equal(upload.status, 201)
+		const [a, b] = (await upload.json()).success
+		const base = '/api/v1' + path + '/attachments/' + a.id
+		await patch('<p>地表温度 · 08:00</p><p><img src="' + base + '" alt="地点一"></p><p>西坡 25 米</p>', a.id)
+		await p.goto(url + path)
+		if (!state) {
+			await p.locator('input[autocomplete=username]').fill('mapper')
+			await p.locator('#password').fill(LAB_LOGIN)
+			await p.locator('button[type=submit]').click()
+		}
+		await photo.first().scrollIntoViewIfNeeded()
+		await expect.poll(() => photo.first().evaluate((img) => img.naturalWidth)).toBeGreaterThan(0)
+		state = await p.context().storageState()
+		await btn('编辑任务').click()
+		await expect(editor.locator('.task-image')).toHaveCount(1)
+		await editor.focus()
+		await p.keyboard.press('Control+End')
+		await p.keyboard.type(' / 3.0')
+		await insert(b.id)
+		await expect(editor.locator('.task-image')).toHaveCount(2)
+		await shot('edit')
+		await btn('保存').click()
+		await expect(photo).toHaveCount(2)
+		const current = await request(path, undefined, token)
+		assert(current.description.includes('3.0'))
+		for (const f of [a, b]) assert(current.description.includes('/api/v2' + path + '/attachments/' + f.id))
+		assert(!current.description.includes('blob:'))
+		await btn('写评论').click()
+		await insert(a.id)
+		await btn('发布评论').click()
+		await expect(modal.locator('article .task-body .task-image img')).toHaveCount(1)
+		await btn('编辑评论').click()
+		await insert(b.id)
+		await btn('保存评论').click()
+		await expect(modal.locator('article .task-body .task-image')).toHaveCount(2)
+		await btn('编辑任务').click()
+		await editor.locator('.task-image').last().click()
+		await btn('从正文移除').click()
+		await expect(modal).toContainText('原文件仍保留')
+		await btn('保存').click()
+		await expect(photo).toHaveCount(3)
+		const after = await request(path, undefined, token)
+		assert.equal(after.attachments.length, 2)
+		assert.equal((after.description.match(/<img/g) ?? []).length, 1)
+		await photo.first().scrollIntoViewIfNeeded()
+		await shot('view')
+		await patch('<p>外部来源<img src="https://outside.invalid/tasks/7/attachments/5" alt="地图"></p>', a.id)
+		await p.reload()
+		await expect(modal).toContainText('图片缺失或来自外部')
+		await btn('编辑任务').click()
+		await expect(modal).toContainText('只读方式保留')
+		await expect(editor).toHaveCount(0)
+		console.log(
+			ENGINE,
+			width,
+			'legacy inline image, local add/remove, image-only comment, protected external references passed',
+		)
+	} catch (e) {
+		await p.screenshot({ path: out + '/media-' + width + '-error.png' })
+		console.log(errors)
+		throw e
+	} finally {
+		await p.close()
+	}
+}
+try {
+	const { token } = await request('/login', { username: 'mapper', password: LAB_LOGIN })
+	for (const width of [1440, 390, 320]) await run(width, token, 9)
+	assert.deepEqual(errors, [])
+} finally {
+	await browser.close()
+}

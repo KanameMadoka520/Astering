@@ -30,6 +30,13 @@
 
 	let props: BoardProps = $props()
 	const board = new BoardModel(() => props)
+	$effect(() =>
+		props.guard?.((silent) => {
+			if ([...board.pending].some((k) => k.startsWith('create:'))) return false
+			if (![...board.quickDrafts.values()].some((draft) => draft.trim())) return true
+			return !silent && window.confirm(board.t('discardBatch'))
+		}),
+	)
 	const drag = new BoardDrag(board)
 	let t = $derived(board.t)
 	let root = $state<HTMLElement>()

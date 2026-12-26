@@ -23,10 +23,6 @@
 	let discard = $state(false)
 	let error = $derived(board.errors.get(key))
 	let invalid = $derived(typeof delta === 'string' ? delta : undefined)
-	const protectedBody =
-		/<(?:img|video|audio|iframe|figure|input|label|svg|details|summary|object|picture)\b|\s(?:data-(?:checked|type|src|id)|style)\s*=/i.test(
-			initial.description,
-		)
 	const issues: Record<Issue, string[]> = {
 		range: [
 			'检查起止时间，避开夏令时跳过或重复的时刻。',
@@ -120,31 +116,25 @@
 			</div>
 			<Palette bind:color={form.color} name={zh ? '任务颜色' : 'Task color'} {lang} />
 			<h3><FileText size={17} />{zh ? '任务描述' : 'Description'}</h3>
-			{#if protectedBody}
+			{#await import('./AttachmentEditor.svelte')}
+				<p class="hint" role="status">{zh ? '正在打开编辑器…' : 'Loading editor…'}</p>
+			{:then editor}
+				<editor.default
+					session={board.props.session}
+					task={original}
+					{lang}
+					label={zh ? '任务描述' : 'Description'}
+					initial={initial.description}
+					change={(html) => (form.description = html)}
+					disabled={busy}
+				/>
+			{:catch}
 				<p class="notice">
 					{zh
-						? '描述含嵌入内容。为完整保留图片与格式，此处仅修改其他属性。'
-						: 'Embedded content is preserved. Edit other fields here.'}
+						? '编辑器未载入，原描述将保留。'
+						: 'The editor is unavailable. The original description will be kept.'}
 				</p>
-			{:else}
-				{#await import('../editor/Editor.svelte')}
-					<p class="hint" role="status">{zh ? '正在打开编辑器…' : 'Loading editor…'}</p>
-				{:then editor}
-					<editor.default
-						{lang}
-						label={zh ? '任务描述' : 'Description'}
-						initial={initial.description}
-						change={(html) => (form.description = html)}
-						disabled={busy}
-					/>
-				{:catch}
-					<p class="notice">
-						{zh
-							? '编辑器未载入，原描述将保留。'
-							: 'The editor is unavailable. The original description will be kept.'}
-					</p>
-				{/await}
-			{/if}
+			{/await}
 		</section>
 		<section>
 			<h3><CalendarDays size={17} />{zh ? '排期' : 'Schedule'} <small>{clock.zone}</small></h3>

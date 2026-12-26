@@ -8,7 +8,7 @@
 		type VirtualItem,
 	} from '@tanstack/virtual-core'
 	import { onMount, tick, untrack } from 'svelte'
-	import { isFull } from './cards'
+	import { isFull, remainingSlots, quickTitles } from './cards'
 	import type { BoardDrag } from './drag.svelte'
 	import type { BoardModel, Column } from './model.svelte'
 	import TaskCard from './TaskCard.svelte'
@@ -36,7 +36,7 @@
 	let creating = $derived(board.pending.has(createKey))
 	let owner = $state<HTMLElement>()
 	let viewport = $state<HTMLDivElement>()
-	let editor = $state<HTMLInputElement>()
+	let editor = $state<HTMLTextAreaElement>()
 	let visible = $state(untrack(() => order < 5 || board.layout === 'ledger'))
 	let pinned = $state(false)
 	let items = $state.raw<VirtualItem[]>([])
@@ -46,6 +46,11 @@
 	let shown = $derived(visible || pinned || board.jump?.lane === lane.id)
 	let quick = $derived(board.quick === lane.id && board.manual)
 	let draft = $derived(board.quickDrafts.get(lane.id) ?? '')
+	let titles = $derived(board.props.oncreatebatch ? quickTitles(draft) : [draft])
+	let multiline = $derived(!!board.props.oncreatebatch && draft.includes('\n'))
+	let blocked: 'batchMax' | 'batchFull' | null = $derived(
+		titles.length > 100 ? 'batchMax' : titles.length > remainingSlots(lane) ? 'batchFull' : null,
+	)
 	let inputError = $derived(board.errors.get(createKey))
 
 	function paint(instance: Virtualizer<HTMLDivElement, HTMLElement>) {
@@ -170,6 +175,12 @@
 	}
 	function inputKey(event: KeyboardEvent) {
 		if (event.isComposing || event.keyCode === 229) return
+		if (
+			event.key === 'Enter' &&
+			board.props.oncreatebatch &&
+			(event.shiftKey || (multiline && !event.ctrlKey && !event.metaKey))
+		)
+			return
 		if (event.key === 'Enter' || event.key === 'Escape') {
 			event.preventDefault()
 			event.stopPropagation()
@@ -245,7 +256,9 @@
 
 	{#if quick}
 		<div class="composer">
-			<input
+			<textarea
+				rows={multiline ? Math.min(5, draft.split('\n').length) : 1}
+				enterkeyhint={multiline ? 'enter' : 'done'}
 				bind:this={editor}
 				class="ba-field"
 				aria-label={t('title')}
@@ -254,14 +267,29 @@
 				onkeydown={inputKey}
 				oninput={(event) => {
 					board.quickDrafts.set(lane.id, event.currentTarget.value)
-					if (inputError === 'required') board.errors.delete(createKey)
-				}}
-			/>
-			{#if inputError}<p class="ba-issue" role="alert">{t(inputError)}</p>{/if}
+					board.errors.delete(createKey)
+				}}></textarea>
+			{#if board.props.oncreatebatch}
+				<p class="paste-hint" aria-live="polite">
+					{#if multiline}<b>{titles.length} / 100</b> {t('batchHint')}{:else}{t('pasteHint')}{/if}
+				</p>
+			{/if}
+			{#if blocked}<p class="ba-issue" role="alert">{t(blocked)}</p>{:else if inputError}<p
+					class="ba-issue"
+					role="alert"
+				>
+					{t(inputError)}
+				</p>{/if}
 			<div class="ba-row">
-				<button class="ba-control ba-solid" aria-disabled={creating || full} onclick={submit}>
+				<button
+					class="ba-control ba-solid"
+					aria-disabled={creating || full}
+					disabled={!!blocked}
+					onclick={submit}
+				>
 					<Plus size={16} />
 					{full ? t('full') : creating ? t('saving') : t('add')}
+					{#if titles.length > 1}<b>{titles.length}</b>{/if}
 				</button>
 				<button class="ba-control" aria-disabled={creating} onclick={cancel}>
 					<X size={15} />
@@ -471,7 +499,18 @@
 		overflow: auto;
 		max-height: 70%;
 	}
-	.composer input {
+	.paste-hint {
+		font-size: 0.79rem;
+		margin: 0 0 0.45rem;
+		line-height: 1.4;
+		color: var(--muted);
+	}
+	.composer textarea {
+		display: block;
+		resize: vertical;
+		height: auto;
+		max-height: 22dvh;
+		line-height: 1.45;
 		margin-bottom: 6px;
 	}
 	.add {
@@ -505,7 +544,7 @@
 		header {
 			gap: 2px;
 		}
-		.composer input {
+		.composer textarea {
 			font-size: 1rem;
 		}
 		.add {

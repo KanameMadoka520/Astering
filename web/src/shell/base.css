@@ -195,3 +195,25 @@ button:disabled {
 		outline-offset: -1px;
 	}
 }
+
+.task-image {
+	display: inline-flex;
+	max-inline-size: 100%;
+	min-block-size: 2rem;
+	align-items: center;
+	vertical-align: middle;
+	overflow-wrap: anywhere;
+	color: var(--muted);
+	background-color: var(--dim);
+	font-size: 0.86rem;
+}
+.task-image img {
+	display: block;
+	max-inline-size: 100%;
+	max-block-size: 60dvh;
+	object-fit: contain;
+}
+.task-image.ProseMirror-selectednode {
+	outline: 2px solid var(--blue);
+	outline-offset: -2px;
+}

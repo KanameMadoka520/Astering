@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Settings2 } from '@lucide/svelte'
-	import { fragment } from '../editor/clean'
+	import TaskBody from '../tasks/TaskBody.svelte'
+	import Document from '../editor/Document.svelte'
 	import {
 		Check,
 		ChevronLeft,
@@ -19,7 +20,7 @@
 	import TaskLabels from '../labels/TaskLabels.svelte'
 	import Files from '../tasks/Files.svelte'
 	import Discussion from '../tasks/Discussion.svelte'
-	import DeleteTask from '../tasks/DeleteTask.svelte'
+	import TaskActions from '../tasks/TaskActions.svelte'
 	import Links from './Links.svelte'
 	import { trail, type Card } from './hierarchy'
 	import type { BoardModel } from './model.svelte'
@@ -49,12 +50,6 @@
 	let editButton = $state<HTMLButtonElement>()
 	let error = $derived(board.errors.get(key))
 	let copyStatus = $state('')
-	let body = $derived(task?.description ? fragment(task.description) : null)
-	function attachBody(element: HTMLElement) {
-		const safe = body
-		if (safe) element.replaceChildren(safe.cloneNode(true))
-	}
-
 	function select(card?: Card) {
 		if (!card || !board.index.loaded.has(card.id)) return
 		board.lastCard = { task: card.id, lane: board.index.loaded.get(card.id)!.lanes[0] }
@@ -209,16 +204,25 @@
 					writable={!!writable}
 				/>
 			{/if}
-			{#if body}
+			{#if current.description}
 				<h4>{t('body')}</h4>
-				<div class="prose" {@attach attachBody}></div>
+				{#if board.props.session}
+					<TaskBody
+						task={current}
+						html={current.description}
+						lang={board.props.lang}
+						session={board.props.session}
+					/>
+				{:else}
+					<Document html={current.description} />
+				{/if}
 			{/if}
 			<Links {board} task={current} {select} />
 			{#if board.props.session}
 				<Files session={board.props.session} task={current} {board} />
 				<Discussion session={board.props.session} task={current} {board} />
 				{#if writable}
-					<DeleteTask
+					<TaskActions
 						session={board.props.session}
 						task={current}
 						{board}
@@ -286,17 +290,6 @@
 	}
 	dd {
 		margin: 0;
-	}
-	.prose {
-		line-height: 1.75;
-		overflow: auto;
-	}
-	.prose :global(a) {
-		color: var(--blue);
-		text-decoration: underline;
-	}
-	.prose :global(pre) {
-		white-space: pre-wrap;
 	}
 	.tools span:empty {
 		display: none;
