@@ -62,6 +62,8 @@
 		observeElementOffset,
 		scrollToFn: elementScroll,
 		overscan: 3,
+		// Keep row measurements outside the resize notification that triggered a relayout.
+		useAnimationFrameWithResizeObserver: true,
 		onChange: paint,
 	})
 
