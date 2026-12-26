@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte'
+	import { HoldButton, type Hold } from './hold.svelte'
 	import { Mic, RotateCw } from '@lucide/svelte'
 	import type { Navigation } from '../core/navigation.svelte'
 	import type { Session } from '../core/session'
@@ -18,31 +20,96 @@
 		disabled?: boolean
 	} = $props()
 	let panel = $state.raw<Promise<typeof import('./Panel.svelte')>>()
+	let condition = $state<'loading' | 'failed' | 'idle'>('idle')
+	function load() {
+		condition = 'loading'
+		const request = import('./Panel.svelte')
+		panel = request
+		void request.then(
+			() => {
+				if (request === panel) condition = 'idle'
+			},
+			() => {
+				if (request === panel) condition = 'failed'
+			},
+		)
+	}
 	let zh = $derived(lang === 'zh-CN')
 	let title = $derived(ondictate ? (zh ? '语音输入' : 'Dictate') : zh ? '语音控制' : 'Voice control')
-	const open = () => (panel = import('./Panel.svelte'))
+	let held = $state.raw<Hold>()
+	function close() {
+		condition = 'idle'
+		panel = undefined
+		held = undefined
+	}
+	const button = new HoldButton(
+		() => !!ondictate && !panel && !disabled && !session.signal.aborted,
+		(hold) => {
+			held = hold
+			load()
+		},
+		close,
+	)
+	function toggle(e: MouseEvent) {
+		if (button.eat(e)) {
+			e.preventDefault()
+			return
+		}
+		if (condition === 'failed') {
+			dismiss()
+			load()
+		} else if (panel) dismiss()
+		else if (!disabled) load()
+	}
+	function dismiss() {
+		button.cancel()
+		close()
+	}
+	onDestroy(() => button.cancel())
 </script>
 
+<button
+	class={['icon-key', { 'dictation-control': !!ondictate, holding: held?.active }]}
+	disabled={disabled && !panel}
+	title={ondictate
+		? zh
+			? '点击设置语音，长按说话，上滑取消'
+			: 'Tap for dictation. Hold to speak, slide up to cancel.'
+		: title}
+	aria-label={condition === 'failed' ? (zh ? '重新加载语音' : 'Retry loading voice') : title}
+	aria-busy={condition === 'loading'}
+	aria-expanded={!!panel}
+	aria-haspopup="dialog"
+	onpointerdown={(e) => button.down(e)}
+	onpointermove={(e) => button.move(e)}
+	onpointerup={(e) => button.up(e)}
+	onpointercancel={(e) => button.up(e, true)}
+	onlostpointercapture={(e) => button.up(e, true)}
+	oncontextmenu={(e) => {
+		if (ondictate) e.preventDefault()
+	}}
+	onclick={toggle}
+>
+	{#if condition === 'idle'}<Mic size={18} />{:else}<RotateCw size={17} />{/if}
+</button>
 {#if panel}
-	{#await panel}
-		<button class="icon-key" disabled aria-label={title} aria-busy="true"><Mic size={18} /></button>
-	{:then module}
-		<button class="icon-key" aria-label={title} aria-expanded={true} onclick={() => (panel = undefined)}>
-			<Mic size={18} />
-		</button>
-		<module.default {session} {lang} {nav} {ondictate} {tidy} onclose={() => (panel = undefined)} />
+	{#await panel then module}
+		<module.default {session} {lang} {nav} {ondictate} {tidy} {held} onclose={dismiss} />
 	{:catch}
-		<button
-			class="icon-key"
-			title={zh ? '重新加载' : 'Retry loading'}
-			aria-label={zh ? '重新加载' : 'Retry loading'}
-			onclick={open}
-		>
-			<RotateCw size={17} />
-		</button>
+		<small class="sr-only" role="status">
+			{zh ? '语音加载失败，点击重试' : 'Could not load voice. Tap to retry.'}
+		</small>
 	{/await}
-{:else}
-	<button class="icon-key" {disabled} {title} aria-label={title} aria-haspopup="dialog" onclick={open}>
-		<Mic size={18} />
-	</button>
 {/if}
+
+<style>
+	.dictation-control {
+		touch-action: none;
+		user-select: none;
+		-webkit-touch-callout: none;
+	}
+	.dictation-control.holding {
+		background: var(--accent);
+		color: #141414;
+	}
+</style>

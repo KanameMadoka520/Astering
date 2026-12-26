@@ -213,7 +213,14 @@
 	}
 	.voice-unit .v-signal {
 		max-width: 92px;
-		gap: 0;
+		margin-inline: 5px;
+		overflow: hidden;
+	}
+	.voice-unit .v-signal i:nth-child(-n + 20) {
+		display: none;
+	}
+	.voice-unit .v-signal i {
+		max-width: 4px;
 	}
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -238,4 +245,10 @@
 	flex-shrink: 0;
 	width: 17px;
 	height: 17px;
+}
+
+@media (pointer: fine) {
+	.voice-unit .v-hold-hint {
+		display: none;
+	}
 }

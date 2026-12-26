@@ -471,3 +471,9 @@ nice -n15 tools/rewrite/lab run python3 -Bu server/crates/conversations/tests/le
 复用现有语音请求和 WAV 编码，转写文件不自动发送到聊天，也不加入网盘。流式协议先转换至对应 16 或 24 kHz 单声道，本机短语音不超过 15 秒，在线原始与转换后各不超过 16 MiB，另外遵守不同协议上限。提交时将原文件名替换为通用名称。选择文件期间若连接变动需重新确认。
 
 用浏览器隔离命令设 `ASTERING_TIDY_ONLY=1 ASTERING_CONVERSATIONS_SMOKE=1 ASTERING_TEST_MODEL=local ENGINE=chromium` 运行。脚本合成音频，在浏览器替代模型、WebSocket 和转写响应，不访问真实麦克风。证据 `server/target/conversations-browser-chromium-tidy2.log`，1440 中文和 320 英文均通过，包括共享连接、逐段编辑、撤销、延迟响应保留手工修改、8 → 24 kHz 帧转换及无自动发送。Web 单测 562/562，类型检查零错误与警告。
+
+## 触摸长按听写
+
+阿罗娜输入区支持触控和手写笔按住 350 毫秒说话，松开将最终结果放进草稿，向上或横向移动 72 像素可取消。最左端的麦克风也能向上取消。短按和桌面点击仅打开面板。录音权限尚未就绪、出现第二触点、指针捕获丢失、切换到后台和页面卸载时会放弃当前手势。录音提前达到时限时，先保留结果，松开确认后再写入。
+
+复用上节的浏览器隔离命令，`server/target/conversations-browser-chromium-hold2.log` 记录桌面鼠标长按不自动录音，320 像素移动端通过浏览器调试协议派发触摸，实际验证加载中松开、按住、松开、上滑取消和轻点。使用本地合成音频，不涉及物理设备授权弹窗。语音、对话和原生联动单测合计 564 条通过。

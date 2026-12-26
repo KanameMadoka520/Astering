@@ -30,6 +30,7 @@
 		nav,
 		ondictate,
 		tidy,
+		held,
 		onclose,
 	}: {
 		session: Session
@@ -37,6 +38,7 @@
 		nav?: Navigation
 		ondictate?: (text: string) => boolean
 		tidy?: import('./tidy.svelte').Tidier
+		held?: import('./hold.svelte').Hold
 		onclose: () => void
 	} = $props()
 	const pref = untrack(() => preferences(session, !!ondictate))
@@ -393,7 +395,7 @@
 		show = false
 		void run(input)
 	}
-	function start() {
+	function start(press?: import('./hold.svelte').Hold) {
 		if (!current || busy || loading || refreshing || failed || signal.aborted || (profile && !selected))
 			return
 		show = false
@@ -414,9 +416,10 @@
 		release = holdMicrophone()
 		pause = 0
 		if (!ondictate) spoken = traceFor(mode, current)
+		let accepted = false
 		const recorder = new VoiceCapture(session, {
 			speech: current,
-			mode,
+			mode: press ? 'manual' : mode,
 			dictate: !!ondictate,
 			onstage: (s) => {
 				stage = s
@@ -459,7 +462,11 @@
 						return true
 					}
 				: undefined,
-			ontext: run,
+			ontext: async (words) => {
+				if (press && (!(await press.released) || signal.aborted)) return false
+				accepted = await run(words)
+				return accepted
+			},
 			onerror: (f) => {
 				finishSpeech(traceOutcome(f))
 				tidy?.abortBatch()
@@ -477,9 +484,18 @@
 				announcement = ''
 				if (pending) speak(pending)
 				live = false
+				if (press && accepted && !signal.aborted) onclose()
 			},
 		})
 		capture = recorder
+		if (press)
+			press.stop = () => {
+				if (capture !== recorder) return
+				if (stage === 'connecting') {
+					cancel()
+					onclose()
+				} else if (stage === 'listening') recorder.stop()
+			}
 		void recorder.start()
 	}
 	let mounted = $state<HTMLDialogElement>()
@@ -518,7 +534,9 @@
 			void getNativeAndroidClientInfo().then((info) => {
 				availableVoice = !!info?.capabilities.speechPlayback
 			})
-		void load()
+		void load().then(() => {
+			if (!signal.aborted && held?.active && ondictate) start(held)
+		})
 	})
 	onDestroy(() => {
 		life.abort()
@@ -551,7 +569,7 @@
 				disabled={!current || busy || loading || refreshing || failed || (!!profile && !selected)}
 				title={zh ? '开始录音' : 'Start recording'}
 				aria-label={zh ? '开始录音' : 'Start recording'}
-				onclick={start}
+				onclick={() => start()}
 			>
 				<Mic size={17} />
 			</button>
@@ -597,33 +615,43 @@
 		{#if capture || working}
 			<div class="v-line">
 				<small role="status">
-					{phase === 'convert'
-						? zh
-							? '正在转换音频…'
-							: 'Converting audio…'
-						: phase === 'upload'
+					{#if held?.active && stage !== 'connecting'}
+						{held.discard
 							? zh
-								? '正在上传并转写…'
-								: 'Sending and transcribing…'
-							: working
+								? '松开取消'
+								: 'Release to cancel'
+							: zh
+								? '松开输入 · 上滑取消'
+								: 'Release to insert · Slide up to cancel'}
+					{:else}
+						{phase === 'convert'
+							? zh
+								? '正在转换音频…'
+								: 'Converting audio…'
+							: phase === 'upload'
 								? zh
-									? '正在定位…'
-									: 'Finding…'
-								: stage === 'connecting'
+									? '正在上传并转写…'
+									: 'Sending and transcribing…'
+								: working
 									? zh
-										? '正在连接麦克风…'
-										: 'Connecting microphone…'
-									: stage === 'listening'
-										? live
-											? zh
-												? '正在收音'
-												: 'Listening'
+										? '正在定位…'
+										: 'Finding…'
+									: stage === 'connecting'
+										? zh
+											? '正在连接麦克风…'
+											: 'Connecting microphone…'
+										: stage === 'listening'
+											? live
+												? zh
+													? '正在收音'
+													: 'Listening'
+												: zh
+													? '等待说话'
+													: 'Ready'
 											: zh
-												? '等待说话'
-												: 'Ready'
-										: zh
-											? '正在识别…'
-											: 'Transcribing…'}
+												? '正在识别…'
+												: 'Transcribing…'}
+					{/if}
 					{#if elapsed > 0}
 						· {elapsed.toFixed(1)} s{/if}
 				</small>
@@ -674,6 +702,11 @@
 						</select>
 					</label>
 					{#if ondictate && current}
+						<small class="v-hold-hint">
+							{zh
+								? '也可以在输入框长按麦克风说话。松开输入，上滑取消。'
+								: 'You can also hold the mic in the chat. Release to insert, slide up to cancel.'}
+						</small>
 						<input
 							type="file"
 							hidden
@@ -800,7 +833,7 @@
 					<button
 						class="action primary v-start"
 						disabled={refreshing || (!!profile && !selected)}
-						onclick={start}
+						onclick={() => start()}
 					>
 						<Mic size={18} />{zh ? '开始录音' : 'Start recording'}
 					</button>

@@ -119,8 +119,83 @@ export async function tidyJourney(p, state, base, shot, name) {
 	assert.equal(calls.length, 2)
 	assert.equal(messages.length, 0)
 	await shot(p, name + '-recording-import')
+	await hold(p, state, shot, name)
+	assert.equal(messages.length, 0)
 	console.log(
 		'voice cleanup: opt-in suffix only, undo, late proposal, private file conversion 8→24 kHz, no messages',
 		name,
 	)
+}
+
+// Real pointer capture and Web Audio on the local Chromium test browser.
+// No runtime JS hooks call the hold implementation directly.
+async function hold(p, state, shot, name) {
+	const mic = p.locator('.ar-composer .dictation-control')
+	const box = p.locator('.ar-composer textarea')
+	const panel = p.locator('.voice-unit')
+	const cdp = await p.context().newCDPSession(p)
+	const touch = async (type, point) =>
+		cdp.send('Input.dispatchTouchEvent', { type, touchPoints: point ? [point] : [] })
+	try {
+		await panel.locator('header button:last-child').click()
+		await box.clear()
+		if (name.startsWith('1440')) {
+			await mic.hover()
+			await p.mouse.down()
+			await p.waitForTimeout(380)
+			await expect(panel).not.toBeVisible()
+			await p.mouse.up()
+			await panel.locator('.v-start').waitFor()
+			await expect(panel.locator('.v-stop')).toHaveCount(0)
+			await panel.locator('header button:last-child').click()
+			return
+		}
+		const start = async () => {
+			const { x, y, width, height } = await mic.boundingBox()
+			const point = { x: x + width / 2, y: y + height / 2, id: 1 }
+			await touch('touchStart', point)
+			return point
+		}
+		state.set('Press and release')
+		// Permission / module loading may finish after the finger is gone.
+		let ready
+		const options = new Promise((resolve) => {
+			ready = resolve
+		})
+		await p.route(
+			'**/api/v2/ai/navigation/options',
+			async (r) => {
+				await options
+				return r.fallback()
+			},
+			{ times: 1 },
+		)
+		const started = state.started()
+		await start()
+		await panel.waitFor()
+		await touch('touchEnd')
+		ready()
+		await expect(panel).not.toBeVisible()
+		assert.equal(state.started(), started)
+		await start()
+		await expect(panel.locator('.v-heard')).toContainText('合成')
+		await touch('touchEnd')
+		await expect(box).toHaveValue('Press and release')
+		await expect(panel).not.toBeVisible()
+		const point = await start()
+		await expect(panel.locator('.v-heard')).toContainText('合成')
+		await touch('touchMove', { ...point, y: point.y - 96 })
+		await expect(panel).toContainText('Release to cancel')
+		await shot(p, name + '-hold-cancel')
+		await touch('touchEnd')
+		await expect(panel).not.toBeVisible()
+		await expect(box).toHaveValue('Press and release')
+		await mic.tap()
+		await panel.locator('.v-start').waitFor()
+		await expect(panel.locator('.v-stop')).toHaveCount(0)
+		await panel.locator('header button:last-child').click()
+		console.log('touch: late permission, hold, release, slide-up cancellation and tap', name)
+	} finally {
+		await cdp.detach()
+	}
 }
