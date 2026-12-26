@@ -1,6 +1,6 @@
 mod resources;
 pub(crate) mod runs;
-mod settings;
+pub(crate) mod settings;
 pub(crate) mod tools;
 use crate::{Directory, Error, ListQuery, Owner};
 use astering_agent_runtime::{Gateway, Network};
@@ -106,12 +106,7 @@ impl Directory {
         self.router_with_tools(identity, Arc::new(tools::Disabled))
     }
     pub fn router_with_tools(&self, identity: Identity, tools: Arc<dyn Tools>) -> Router {
-        let operators = std::env::var("ASTERING_SUPERADMIN_IDS")
-            .unwrap_or_default()
-            .split(',')
-            .filter_map(|s| s.trim().parse::<i64>().ok())
-            .filter(|id| *id > 0)
-            .collect();
+        let operators = settings::service::operators();
         self.configured(identity, operators, tools, Arc::new(Network))
     }
     pub(crate) fn configured(

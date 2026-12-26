@@ -1,3 +1,4 @@
+pub(crate) mod service;
 mod share;
 mod writer;
 use super::{Api, resources::Access};

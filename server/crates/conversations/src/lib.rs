@@ -17,6 +17,8 @@ pub use astering_agent_runtime::{
     Call, Definition, Effect, Module, Options, Plan, ToolError, async_trait,
 };
 #[cfg(feature = "http")]
+pub use http::settings::service::{ModelSession, TextModel, TextReply};
+#[cfg(feature = "http")]
 pub use http::tools::Tools;
 
 use index::{Account, Cancellation};
