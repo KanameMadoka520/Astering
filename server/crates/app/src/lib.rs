@@ -106,6 +106,23 @@ impl Application {
                     .bind(if mail.reminders{"on"}else{"off"}).execute(db).await?;
                 Ok(())
             })).connect_with(cfg.database.clone()).await.map_err(|_|"Cannot connect to PostgreSQL")?;
+        let require_shared = match config::setting("AUTH_TOTP_REQUIRE_SHARED", "false").as_str() {
+            "true" | "1" => true,
+            "false" | "0" => false,
+            _ => return Err("Expected ASTERING_AUTH_TOTP_REQUIRE_SHARED=true or false"),
+        };
+        if !cfg
+            .auth
+            .prepare_totp_replay(&pool, require_shared)
+            .await
+            .map_err(
+                |_| "Shared TOTP guard unavailable. Check migration 0007 and database permissions",
+            )?
+        {
+            tracing::warn!(
+                "TOTP replay checks are limited to this process. Apply migration 0007 before using multiple processes and set ASTERING_AUTH_TOTP_REQUIRE_SHARED=true"
+            );
+        }
         config::licensing(&mut cfg.auth, &pool).await?;
         let app = Self::assemble(cfg, pool)?;
         app.0

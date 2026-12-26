@@ -21,6 +21,7 @@ mod licensing;
 pub use licensing::AuditOptions;
 mod recovery;
 mod registration;
+mod replay;
 pub use recovery::{AccountMail, Notice};
 mod error;
 mod external;
@@ -77,6 +78,7 @@ pub struct IdentityConfig {
     pub mailer_enabled: bool,
     mailer_policy: Option<Arc<dyn Fn() -> Option<bool> + Send + Sync>>,
     pub totp_enabled: bool,
+    shared_totp: bool,
     mail_queue: Option<tokio::sync::mpsc::Sender<AccountMail>>,
     pub max_items_per_page: u32,
     pub limits: RateLimits,
@@ -117,6 +119,7 @@ impl IdentityConfig {
             mailer_enabled: false,
             mailer_policy: None,
             totp_enabled: true,
+            shared_totp: false,
             mail_queue: None,
             max_items_per_page: 50,
             limits: RateLimits::default(),

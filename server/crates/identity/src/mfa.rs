@@ -93,9 +93,10 @@ impl Api {
             .with_secret(Secret::try_from_base32(secret.as_str()).map_err(|_| AuthError::INTERNAL)?)
             .build()
             .map_err(|_| AuthError::INTERNAL)?;
-        let step = verifier.check_current(code.trim());
-        let attempts = self.totp.consume(uid, step)?;
-        if step.is_some() {
+        let attempts = self
+            .consume_factor(&mut tx, uid, &verifier, code.trim())
+            .await?;
+        if attempts == 0 {
             return Ok(tx);
         }
         match attempts {
@@ -104,8 +105,9 @@ impl Api {
                     .bind(uid)
                     .fetch_one(&mut *tx)
                     .await?;
-                if let Ok(msg) = self.notice(&email, Notice::InvalidTotp).await {
-                    tx.commit().await?;
+                let warning = self.notice(&email, Notice::InvalidTotp).await.ok();
+                tx.commit().await?;
+                if let Some(msg) = warning {
                     msg.send();
                 }
             }
@@ -137,7 +139,7 @@ impl Api {
                     mail.send()
                 }
             }
-            _ => {}
+            _ => tx.commit().await?,
         }
         Err(AuthError::TOTP)
     }
@@ -265,9 +267,6 @@ async fn toggle(
         "TOTP was disabled successfully."
     };
     tx.commit().await?;
-    if !enable {
-        api.totp.reset(uid)?;
-    }
     Ok(api.response("Message", json!({"message":message})))
 }
 

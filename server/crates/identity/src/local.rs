@@ -81,11 +81,15 @@ impl TotpState {
         Ok(0)
     }
 
-    pub(super) fn reset(&self, uid: i64) -> Result<(), AuthError> {
-        self.entries
+    pub(super) fn clear_failures(&self, uid: i64) -> Result<(), AuthError> {
+        if let Some(entry) = self
+            .entries
             .lock()
             .map_err(|_| AuthError::INTERNAL)?
-            .remove(&uid);
+            .get_mut(&uid)
+        {
+            entry.failures = 0;
+        }
         Ok(())
     }
 }

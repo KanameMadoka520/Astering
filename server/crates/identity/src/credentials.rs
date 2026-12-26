@@ -281,8 +281,8 @@ pub(super) async fn reset(
     let (mut tx, user) = api.lock_token(&token).await?;
     let notification = api.notice(&user.email, Notice::PasswordChanged).await?;
     replace(&mut tx, user.id, hash.as_str()).await?;
+    api.clear_factor_failures(&mut tx, user.id).await?;
     tx.commit().await?;
-    api.totp.reset(user.id)?;
     notification.send();
     Ok(api.response("MessageBodyBody", json!({"message":PASSWORD_UPDATED})))
 }
