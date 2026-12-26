@@ -1,6 +1,6 @@
 # 账户与会话迁移记录
 
-2026-12-27，隔离环境。旧端为 v2.7.1-aster.81，使用 PostgreSQL 18.7。以下结论只涉及合成普通本地账户，不能据此开放生产注册、接入真实 SMTP、替换线上认证或宣布迁移验收完成。
+2026-12-27，隔离环境。旧端为 v2.7.1-aster.81，使用 PostgreSQL 18.7。以下结论涉及合成本地、机器人与外部身份，不能据此开放生产注册、接入真实 SMTP、替换线上认证或宣布迁移验收完成。
 
 ## 已接入的路由
 
@@ -8,14 +8,14 @@
 
 | SDK | 实现 | 验证和已知差异 |
 |---|---|---|
-| 107、108、297、298、364 | [本地登录](../../server/crates/identity/src/local.rs)、[令牌](../../server/crates/identity/src/token.rs)、[刷新与退出](../../server/crates/identity/src/sessions.rs) | 旧 bcrypt、HS256、有效真人 SID 与两条刷新 Cookie 双向验证。v1 保留 `/user/logout` 和 POST `/token/test` 的 418。未实现外部登录、OIDC 退出、API 密钥及分享令牌 |
-| 302、331、337 | [账户和设置](../../server/crates/identity/src/profile.rs) | v2 返回当前用户自己的邮箱，v1 继续隐藏。与 .81 比对用户、常规设置和头像来源。缺少外部提供商显示名及部分运行时设置 |
-| 303 至 307、328、329 | [设备账户](../../server/crates/identity/src/accounts.rs)、会话管理 | 记住、切换、替换、移除和清空，设备上限 5 个；跨账户删除、禁用、旧 SID、同源与凭据轮换测试。按小时分批清理已过期会话和失效设备关联，待联动 WebSocket 撤权 |
+| 107、108、297、298、364 | [本地登录](../../server/crates/identity/src/local.rs)、[令牌](../../server/crates/identity/src/token.rs)、[刷新与退出](../../server/crates/identity/src/sessions.rs) | 旧 bcrypt、HS256、有效真人 SID 与两条刷新 Cookie 双向验证。v1 保留 `/user/logout` 和 POST `/token/test` 的 418。另有 LDAP、OIDC 登录和退出、普通 API 令牌及链接凭据校验。仅限通知的安装令牌不允许身份探测 |
+| 302、331、337 | [账户和设置](../../server/crates/identity/src/profile.rs) | v2 返回当前用户自己的邮箱，v1 继续隐藏。与 .81 比对用户、常规设置和头像来源。支持外部提供商显示名和独立的 `other.user` 授权，细节见下文 |
+| 303 至 307、328、329 | [设备账户](../../server/crates/identity/src/accounts.rs)、会话管理 | 记住、切换、替换、移除和清空，设备上限 5 个；跨账户删除、禁用、旧 SID、同源与凭据轮换测试。按小时分批清理已过期会话和失效设备关联，已联动[WebSocket 撤权](../../server/crates/app/src/realtime/README.md)，长时重连待验 |
 | 332、333、338、339、362 | [个人偏好](../../server/crates/identity/src/profile/preferences.rs) | v2 常规设置和头像来源支持替换与部分更新，v1 保留 POST。按用户加锁合并嵌套 JSON，数组替换，null 移除键。允许覆盖过期默认项目，切换默认项目时重新校验可写和归档状态。时区采用 PostgreSQL 时区目录，完整名称差异和头像缓存联动待验 |
 | 001 至 003、007、100 | [邀请链接](../../server/crates/identity/src/invites.rs) | 仅验证 .81 未授权基线与独立存储事务，已接入[官方许可协议](../../server/crates/app/src/time_entries/README.md)，没有真实授权测试结果 |
 | 219 | [注册与初始项目](../../server/crates/identity/src/registration.rs) | 默认关闭。显式启用后在同一事务生成本地普通账户、Inbox、项目祖先与计数器、个人筛选、8 个视图和 6 个桶。旧端能使用新密码登录、读取项目。未启用授权邀请分支，携带邀请令牌时返回 2005。仍需对照非默认注册模板、用户名验证、用户数限制及事件 |
-| 315、322 至 324、334 至 336 | [改密与撤销](../../server/crates/identity/src/credentials.rs)、[确认与恢复](../../server/crates/identity/src/recovery.rs) | 旧账户可改密和更新邮箱。并发单次消费、禁用状态、原邮箱令牌失效、全设备撤销、二次认证限流和发信冷却。确认和重置使用独立内存收件队列验证，真实 SMTP 尚未接入 |
-| 347 至 351 | [TOTP 二步验证](../../server/crates/identity/src/mfa.rs) | 旧端可读取新端登记草稿并生成二维码。已使用 JPEG 解码器和独立二维码读取器核实 300×300 图像，确认启用后隐藏密钥并撤销全部 SID，禁止复用动态码。待验证真机扫码及多进程重放 |
+| 315、322 至 324、334 至 336 | [改密与撤销](../../server/crates/identity/src/credentials.rs)、[确认与恢复](../../server/crates/identity/src/recovery.rs) | 旧账户可改密和更新邮箱。并发单次消费、禁用状态、原邮箱令牌失效、全设备撤销、二次认证限流和发信冷却。确认和重置使用独立内存收件队列验证，另有[受控 SMTP 传输](../../server/crates/app/src/system/README.md)，只使用回环测试 |
+| 347 至 351 | [TOTP 二步验证](../../server/crates/identity/src/mfa.rs) | 旧端可读取新端登记草稿并生成二维码。已使用 JPEG 解码器和独立二维码读取器核实 300×300 图像，确认启用后隐藏密钥并撤销全部 SID，禁止复用动态码。跨进程需要 0007。仍须实测手机扫码 |
 
 ## 安全与配置
 
@@ -24,8 +24,8 @@
 - `Identity::authenticate` 校验令牌类型、签名、时间和数据库中的账户与会话关系，不以 JWT 中的管理员字段作授权。调用方写入前使用 `begin_authorized`，或在自己的事务内先调用 `Principal::revalidate`，再检查资源权限。不跨外部模型、文件传输或网络请求持有事务。
 - 有设备时先锁设备，随后按账户、会话顺序获得锁。bcrypt 在数据库事务外执行，最多两个并行计算。改密重新验证当前密码摘要与会话后才写入。注销与改密会删除对应会话。失效的设备关联无法再登录。
 - `app/src/config.rs` 读取 `ASTERING_` 前缀，兼容 `VIKUNJA_`。旧环境应保留相同的服务密钥、公开地址、时区和期限。对应项为 `SERVICE_JWTTTLSHORT`、`SERVICE_JWTTTL`、`SERVICE_JWTTTLLONG`、`SERVICE_BCRYPTROUNDS`、`RATELIMIT_NOAUTHLIMIT`、`RATELIMIT_TOKENREFRESHLIMIT`、`AUTH_LOCAL_ENABLED`、`SERVICE_ENABLEREGISTRATION`。公开注册缺省关闭。v2 的 schema 地址取自配置的公开地址，忽略外部 Host。
-- 设置 `MAILER_ENABLED` 或发现原有的加密 SMTP 设置文件时，需通过 `IdentityConfig::enable_account_mail` 接入可信队列。无接收方或队列满时，需要投递的变更返回 503 并回滚。邮件接口预留容量，在数据库提交后释放通知。测试未发外部邮件。运行时加密配置、持久队列、投递重试和双语模板仍待统一邮件模块。明确关闭邮件时，重置请求沿用旧端的响应和摘要写入行为，不产生外发邮件。
-- 与 .81 的有意差异包括校验错误不回显请求体内密码，拒绝重复敏感 Cookie 和重复 Authorization，在消费时核对重置令牌 24 小时期限，改密及邮箱变更作废旧重置链接。登录与二次认证限流、TOTP 重放记录和邮箱冷却暂为进程内状态。尚未验证多实例同步、可信反向代理地址、长连接撤销、小时定时器长稳、管理操作和 Android 真机。
+- 设置 `MAILER_ENABLED` 或发现原有的加密 SMTP 设置文件时，需通过 `IdentityConfig::enable_account_mail` 接入可信队列。无接收方或队列满时，需要投递的变更返回 503 并回滚。邮件接口预留容量，在数据库提交后释放通知。测试未发外部邮件。运行时加密配置已接入。账户邮件使用进程内队列，协作通知另有[数据库队列](../../server/crates/app/src/notifications/mail/README.md)。明确关闭邮件时，重置请求沿用旧端的响应和摘要写入行为，不产生外发邮件。
+- 与 .81 的有意差异包括校验错误不回显请求体内密码，拒绝重复敏感 Cookie 和重复 Authorization，在消费时核对重置令牌 24 小时期限，改密及邮箱变更作废旧重置链接。登录请求、按账户二次认证限流与邮箱冷却暂为进程内状态。TOTP 的步号与失败次数可通过 0007 共享。仍需验证限流多实例同步、可信反向代理地址、长连接和定时器长稳、许可管理操作和 Android 真机。
 
 ## 邀请权限边界
 
@@ -45,6 +45,7 @@ tools/rewrite/lab run docker compose -f tools/rewrite/compose.yml exec -T db cre
 
 (cd server && nice -n 10 cargo build --locked -p astering)
 tools/rewrite/lab run python3 -B server/crates/identity/tests/interop.py
+tools/rewrite/lab run python3 -B server/crates/identity/tests/continuity.py
 tools/rewrite/lab run bash -ec '
   export DATABASE_URL="${DATABASE_URL%/*}/identity"
   cd server
@@ -82,3 +83,14 @@ tools/rewrite/lab run bash -ec '
 - 在隔离库运行 `tools/rewrite/lab run python3 -B tools/rewrite/access_browser.py`。以 ENGINE 分别选择 chromium、firefox、webkit，浏览器环境和 web/dist 需预先准备。使用回环 SMTP、一次性数据副本和本机应用回调，只在这次预览中打开注册，凭据在管道内交接。
 - access-http3 三引擎均通过创建账号、邮件确认、密码重置、重复链接拒绝、重新登录、原生授权前不跳转、确认后返回本机及错误 OpenID 状态拒绝。320×680 CSS 像素视口还检查首屏注册按钮和横向排版。access3 类型检查 0 错误 0 警告，入口解析测试 22 项通过。
 - 真实 OpenID 服务商授权、已授权的邀请链接、原生设备回跳及密钥轮换仍须单独验证。旧查询链接可能已进入代理访问日志，浏览器只能清除页面历史中的副本。
+
+## LDAP 目录和个人令牌
+
+- 当站点只启用目录时，登录页使用组织账号与口令，未开放本地密码找回或注册。部署前请核对[绑定、证书、稳定主体迁移和完整组筛选](../../server/crates/identity/tests/ldap/README.md)。九组隔离联调使用临时 LDAPS、只读目录与合成数据库。没有连接生产目录，AD 专用二进制 ID 仅有单元测试。
+- `other.user` 适用于 v1、v2 `GET /user`。只返回令牌主体资料，机器人不能借此读取创建者。与 .81 相比额外隐藏待确认邮箱。无权访问用户设置接口、会话、管理或受限的设备凭据。参见[合成令牌实测](../../server/crates/app/src/tokens/profile_interop.py)。
+
+## 权限复查和会话竞态
+
+- [匿名请求矩阵](../../tools/rewrite/anonymous_http.py)使用 220 项非 GET 的空输入与基线对照。原版隔离 Compose 显式开启了注册。新端在此单项比较中也显式设置相同开关，逐轮检查两端信息接口和数据库、文件变更。两端状态码一致，均无持久化变化。注册默认仍关闭并单独验证关闭入口返回 404。改密、改邮箱和 TOTP 操作优先验证真人 SID，再解析 JSON，锁定凭据后还会复核一次。无效请求保留原有限流。
+- [会话并发](../../server/crates/identity/tests/continuity.py)使用彼此独立的设备凭据。五组检查覆盖双端记住账号、v1 分页响应头和 v2 会话列表、单项撤销、切换时移除账号、切换时清空设备。删除完成后原令牌和切换所签发的令牌都不能恢复设备授权。其他设备和未删除的账号仍能正常访问。还需验证真实浏览器分区和移动端 Cookie。
+- 临时 schema 运行 11 项单测和 22 项集成测试。补测了关闭注册、空输入、邮件冷却、并发确认与取消、同时启用 TOTP。确认与取消只能有一方生效。多实例重放保护的配置与迁移见[0007](../../server/migrations/README.md#0007-跨进程-totp-验证)。旧版服务和候选服务不能同时接受动态码登录。
