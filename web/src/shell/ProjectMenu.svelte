@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Subscribe from '../notifications/Subscribe.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { info } from '@sdk/sdk.gen'
 	import { hasImage, writable } from '../backdrops/model'
@@ -10,6 +11,7 @@
 		Ellipsis,
 		History,
 		Share2,
+		Webhook,
 		PanelsTopLeft,
 		Settings2,
 	} from '@lucide/svelte'
@@ -33,7 +35,7 @@
 	let projectPage = $derived(nav.current.name === 'project' || nav.current.name === 'background')
 	const providers = createQuery(() => ({
 		queryKey: ['settings', 'capabilities'],
-		enabled: open && projectPage && !session.guest && writable(project),
+		enabled: open && !session.guest && writable(project),
 		staleTime: 60000,
 		queryFn: async ({ signal }) => (await info({ client: session.client, signal })).data,
 	}))
@@ -72,6 +74,16 @@
 						label: zh ? '项目背景' : 'Project background',
 						hint: zh ? '预览项目封面和背景' : 'Preview this project’s cover and background',
 						icon: Image,
+					},
+				]
+			: []),
+		...(!session.guest && writable(project) && !providers.isError && providers.data?.webhooks_enabled
+			? [
+					{
+						href: path + '/settings/webhooks',
+						label: zh ? '项目 Webhook' : 'Project webhooks',
+						hint: zh ? '向外部服务发送项目事件' : 'Forward project events to other services',
+						icon: Webhook,
 					},
 				]
 			: []),
@@ -124,6 +136,9 @@
 					<span><strong>{option.label}</strong><small>{option.hint}</small></span>
 				</a>
 			{/each}
+			{#if !session.guest && !project.is_archived && project.id && project.id > 0}
+				<Subscribe kind="project" id={project.id} {lang} {session} subscription={project.subscription} />
+			{/if}
 			{#if !session.guest && project.id! > 0}
 				<button
 					class="personal"

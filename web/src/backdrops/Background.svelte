@@ -18,8 +18,16 @@
 	let { nav, session, project, lang }: { nav: Navigation; session: Session; project: Project; lang: Lang } =
 		$props()
 	let zh = $derived(lang === 'zh-CN')
-	const info = createQuery(() => capabilities(session))
-	const record = createQuery(() => snapshot(session, project.id!))
+	// Do not wait on a provider query when the user has only read access.
+	const info = createQuery(() => ({
+		...capabilities(session),
+		enabled: writable(project) && !session.guest,
+		notifyOnChangeProps: 'all' as const,
+	}))
+	const record = createQuery(() => ({
+		...snapshot(session, project.id!),
+		notifyOnChangeProps: 'all' as const,
+	}))
 	let existing = $derived(record.data?.project ?? project)
 	let by = $derived(unsplash(existing))
 	let allowed = $derived(
@@ -86,6 +94,7 @@
 		object = URL.createObjectURL(data)
 		source = choice
 		selected = plate?.id
+		webp = !!plate
 		void tick().then(() => previewBox?.scrollIntoView({ block: 'nearest' }))
 	}
 	function file(input: HTMLInputElement) {
@@ -109,7 +118,7 @@
 		waiting = true
 		try {
 			const file = await preset(item)
-			choose({ kind: 'upload', file, webp: false }, file, item)
+			choose({ kind: 'upload', file, webp: true }, file, item)
 		} catch {
 			issue = zh ? '无法在此浏览器生成图片。' : 'Your browser could not generate the image.'
 		} finally {
@@ -243,13 +252,17 @@
 								: 'Compress as WebP'}
 						</label>
 						<p class="hint">
-							{webp
+							{selected
 								? zh
-									? '在此设备压缩，最长边 2560 像素。'
-									: 'Compress on this device to a maximum of 2560 px.'
-								: zh
-									? '保留图片原件和原有格式，可能包含拍摄地点等元数据。'
-									: 'Keep the original file and metadata, which may include location.'}
+									? '图样在本机生成。建议使用 WebP 以便在弱网下加载。'
+									: 'Generated locally. WebP is recommended for slower connections.'
+								: webp
+									? zh
+										? '在此设备压缩，最长边 2560 像素。'
+										: 'Compress on this device to a maximum of 2560 px.'
+									: zh
+										? '保留图片原件和原有格式，可能包含拍摄地点等元数据。'
+										: 'Keep the original file and metadata, which may include location.'}
 						</p>
 					{/if}
 				{:else if source?.kind === 'drive'}
@@ -335,14 +348,14 @@
 			<section class="materials">
 				{#if record.isError}
 					<p class="notice critical" role="alert">{message(record.error, zh)}</p>
+				{:else if !writable(project) || !writable(existing)}
+					<p class="notice">{zh ? '当前仅可查看此项目。' : 'This project is read-only.'}</p>
 				{:else if info.isError}
 					<button class="action frame" onclick={() => info.refetch()}>
 						{zh ? '重新检查图片来源' : 'Retry sources'}
 					</button>
-				{:else if record.isPending || info.isPending}
+				{:else if !allowed || info.isPending}
 					<progress aria-label={zh ? '正在读取背景' : 'Loading background'}></progress>
-				{:else if !allowed}
-					<p class="notice">{zh ? '当前仅可查看此项目。' : 'This project is read-only.'}</p>
 				{:else}
 					{#if upload}
 						<h2>{zh ? '选择图片' : 'Choose an image'}</h2>

@@ -1,0 +1,130 @@
+.integration {
+	flex: 1;
+	overflow: auto;
+	overscroll-behavior: contain;
+	min-width: 0;
+	min-height: 0;
+	background-image: radial-gradient(var(--line) 0.6px, transparent 0.8px);
+	background-size: 10px 10px;
+	overflow-wrap: anywhere;
+	scrollbar-gutter: stable;
+}
+.integral {
+	display: grid;
+	gap: 14px;
+	width: min(100%, 980px);
+	margin: 0 auto;
+	padding: clamp(14px, 3vw, 34px) 18px max(34px, env(safe-area-inset-bottom));
+}
+.integral > :is(header, section, nav) {
+	background: var(--surface);
+	border: 1px solid var(--line);
+	padding: clamp(12px, 1.8vw, 22px);
+	min-width: 0;
+}
+.integral header {
+	border-top: 3px solid var(--ink);
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	flex-wrap: wrap;
+}
+.integral header div {
+	flex: 1;
+	min-width: min(100%, 14rem);
+}
+.integral h1 {
+	font-size: clamp(1.3rem, 2.4vw, 2rem);
+	line-height: 1.28;
+	margin: 4px 0;
+}
+.integral h2 {
+	font-size: 1.05rem;
+	margin: 0;
+}
+.integral .digits {
+	color: var(--muted);
+	font-size: 0.77rem;
+	letter-spacing: 0.03em;
+}
+.integral .tape {
+	width: 3.4rem;
+	height: 9px;
+	display: inline-block;
+	margin-right: 8px;
+}
+.integral section {
+	display: grid;
+	gap: 12px;
+}
+.integral article {
+	border-top: 1px solid var(--line);
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 12px;
+	padding: 14px 0 4px;
+	min-width: 0;
+}
+.integral .group {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+.integral .spread {
+	justify-content: space-between;
+}
+.integral h2,
+.integral p,
+.integral .hint {
+	overflow-wrap: anywhere;
+	margin: 0;
+}
+.integral .issue {
+	color: var(--error);
+}
+.integral .chip {
+	display: inline-flex;
+	align-items: center;
+	max-width: 100%;
+	padding: 4px 7px;
+	background: var(--paper);
+	font-size: 0.8rem;
+}
+.integration-form {
+	display: grid;
+	gap: 12px;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.integration-form .issue {
+	color: var(--error);
+	margin: 0;
+}
+.integration-form .pair {
+	display: grid;
+	gap: 10px;
+	grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
+}
+.integral .action,
+.integration-form .action {
+	max-width: 100%;
+	white-space: normal;
+}
+@media (max-width: 680px) {
+	.integral {
+		padding: 10px 8px max(24px, env(safe-area-inset-bottom));
+		gap: 10px;
+	}
+	.integral article {
+		grid-template-columns: minmax(0, 1fr);
+		align-items: start;
+	}
+	.integration {
+		scrollbar-gutter: auto;
+	}
+	.integral .group {
+		gap: 6px;
+	}
+}

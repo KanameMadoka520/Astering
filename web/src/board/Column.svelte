@@ -48,7 +48,7 @@
 	let focusGeneration = 0
 	let total = $state(0)
 	let rows = $derived(column.rows)
-	let shown = $derived(visible || pinned || board.jump?.lane === lane.id)
+	let shown = $derived(active || visible || pinned || board.jump?.lane === lane.id)
 	let quick = $derived(board.quick === lane.id && board.manual)
 	let draft = $derived(board.quickDrafts.get(lane.id) ?? '')
 	let titles = $derived(board.props.oncreatebatch ? quickTitles(draft) : [draft])
@@ -122,6 +122,14 @@
 			if (document.activeElement !== from && document.activeElement !== document.body) return
 			const node = viewport.querySelector<HTMLElement>('[data-row="' + index + '"]')
 			node?.querySelector<HTMLElement>('[data-open], [data-focus-target]')?.focus({ preventScroll: true })
+		}
+		// Native modal close normally restores an already-visible card.
+		// Avoid synchronous scroll-range reads when nothing needs scrolling.
+		const cell = items.find((item) => item.index === index)
+		const top = list.scrollOffset ?? 0
+		if (cell && cell.start >= top && cell.end <= top + (list.scrollRect?.height ?? 0)) {
+			focus()
+			return
 		}
 		list.scrollToIndex(index, {
 			align: 'auto',

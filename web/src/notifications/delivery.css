@@ -1,0 +1,124 @@
+.dispatch {
+	height: 100%;
+	width: 100%;
+	min-width: 0;
+	min-height: 0;
+	overflow: auto;
+	background: radial-gradient(var(--line) 0.7px, transparent 0.85px) 0 0/9px 9px var(--paper);
+	container: delivery / inline-size;
+}
+.dispatch .report {
+	margin: auto;
+	max-width: 65rem;
+	padding: clamp(12px, 3cqi, 50px);
+}
+.dispatch header {
+	display: grid;
+	grid-template-columns: 1fr auto;
+	align-items: center;
+	gap: 6px;
+	margin-block: 8px 18px;
+}
+.dispatch .digits {
+	font-size: 0.77rem;
+	grid-column: 1/-1;
+}
+.dispatch h1,
+.dispatch h2 {
+	line-height: 1.2;
+	margin: 0;
+	font-size: clamp(1.38rem, 4cqi, 2rem);
+}
+.dispatch h2 {
+	font-size: 1.08rem;
+}
+.dispatch .split {
+	display: grid;
+	grid-template-columns: minmax(0, 1.52fr) minmax(0, 1fr);
+	gap: 18px;
+	align-items: start;
+}
+.dispatch section {
+	padding: clamp(12px, 2.4cqi, 28px);
+	background: var(--surface);
+	border: 1px solid var(--line);
+	border-top: 4px solid var(--ink);
+	font-size: 0.9rem;
+	overflow-wrap: anywhere;
+}
+.dispatch .row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+.dispatch .pair {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 10px;
+}
+.dispatch p {
+	font-size: 0.86rem;
+	color: var(--muted);
+	line-height: 1.55;
+}
+.dispatch .entry {
+	border-top: 1px solid var(--line);
+	padding-block: 10px;
+}
+.dispatch .entry p {
+	margin: 4px 0;
+}
+.dispatch .warning {
+	color: var(--error);
+}
+.dispatch fieldset {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	min-width: 0;
+}
+.dispatch label {
+	display: grid;
+	gap: 6px;
+	margin-bottom: 12px;
+	min-width: 0;
+}
+.dispatch input:not([type='checkbox']),
+.dispatch select {
+	font: inherit;
+	color: inherit;
+	background: var(--surface);
+	border: 1px solid var(--line);
+	padding: 8px;
+	width: 100%;
+	min-width: 0;
+	min-height: 42px;
+}
+.dispatch input[type='checkbox'] {
+	width: 18px;
+	height: 18px;
+	accent-color: var(--blue);
+}
+.dispatch label.toggle {
+	display: flex;
+	gap: 8px;
+	align-items: center;
+	min-height: 36px;
+	font-weight: 650;
+}
+@container delivery (max-width:740px) {
+	.dispatch .split {
+		grid-template-columns: 1fr;
+	}
+}
+@container delivery (max-width:450px) {
+	.dispatch .pair {
+		grid-template-columns: 1fr;
+		gap: 0;
+	}
+	.dispatch header {
+		grid-template-columns: 1fr;
+		justify-items: start;
+	}
+}

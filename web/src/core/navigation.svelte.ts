@@ -13,6 +13,13 @@ export function route(url: URL) {
 		'/calendar': 'calendar',
 		'/teams': 'teams',
 		'/teams/new': 'teams',
+		'/notifications': 'notifications',
+		'/user/settings/push': 'push',
+		'/user/settings/webhooks': 'webhooks',
+		'/user/settings/bots': 'bots',
+		'/user/settings/api-tokens': 'apiKeys',
+		'/user/settings/caldav': 'caldav',
+		'/user/settings/feeds': 'feeds',
 		'/user/settings/showcase': 'showcase',
 		'/user/settings/storage': 'storage',
 		'/user/settings/ai': 'aiSettings',
@@ -58,6 +65,8 @@ export function route(url: URL) {
 		} as const
 	const history = /^\/projects\/([1-9]\d*)\/versions\/?$/.exec(url.pathname)
 	if (history) return { name: 'versions', project: Number(history[1]), view: null, task: null } as const
+	const hooks = /^\/projects\/([1-9]\d*)\/settings\/webhooks\/?$/.exec(url.pathname)
+	if (hooks) return { name: 'projectHooks', project: Number(hooks[1]), view: null, task: null } as const
 	const background = /^\/projects\/([1-9]\d*)\/settings\/background\/?$/.exec(url.pathname)
 	if (background)
 		return { name: 'background', project: Number(background[1]), view: null, task: null } as const

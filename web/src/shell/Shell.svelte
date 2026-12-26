@@ -37,6 +37,7 @@
 	import { countDeviceDrafts, clearDeviceDrafts } from '../compass/storage'
 	import Issue from './Issue.svelte'
 	import Brand from './Brand.svelte'
+	import Bell from '../notifications/Bell.svelte'
 	import ProjectMenu from './ProjectMenu.svelte'
 	import Place from '../backdrops/Place.svelte'
 	import Control from '../speech/Control.svelte'
@@ -134,6 +135,14 @@
 					(route.name === 'aiSettings' && labels.aiSettings) ||
 					(route.name === 'settings' && labels.settings) ||
 					(route.name === 'showcase' && labels.showcase) ||
+					(route.name === 'notifications' && (zh ? '通知中心' : 'Notifications')) ||
+					(route.name === 'feeds' && (zh ? '通知订阅' : 'Notification feed')) ||
+					(route.name === 'push' && (zh ? '手机推送' : 'Mobile push')) ||
+					(route.name === 'bots' && (zh ? '机器人账户' : 'Bot accounts')) ||
+					(route.name === 'webhooks' && (zh ? '个人 Webhook' : 'Personal webhooks')) ||
+					(route.name === 'projectHooks' && (zh ? '项目 Webhook' : 'Project webhooks')) ||
+					(route.name === 'apiKeys' && (zh ? 'API 令牌' : 'API tokens')) ||
+					(route.name === 'caldav' && 'CalDAV') ||
 					(route.name === 'storage' && labels.storage) ||
 					(route.name === 'notes' && labels.notes) ||
 					(route.name === 'compass' && labels.compass) ||
@@ -201,9 +210,16 @@
 	</a>
 	<a
 		class={{
-			current: ['projects', 'project', 'task', 'versions', 'share', 'layouts', 'background'].includes(
-				route.name,
-			),
+			current: [
+				'projects',
+				'project',
+				'task',
+				'versions',
+				'share',
+				'layouts',
+				'background',
+				'projectHooks',
+			].includes(route.name),
 		}}
 		aria-current={route.name === 'projects' ? 'page' : undefined}
 		href="/projects"
@@ -325,7 +341,7 @@
 		</div>
 	{/if}
 {/snippet}
-<header class={['mast', { conversation: route.name === 'ai' }]}>
+<header class={['mast', { projectTools: !!project && !masked, conversation: route.name === 'ai' }]}>
 	<button
 		class="icon-key desktop"
 		aria-expanded={expanded}
@@ -358,6 +374,7 @@
 	{#if !online}<span role="status" class="offline" title={zh ? '离线' : 'Offline'}>
 			<WifiOff size={16} /><span>{zh ? '离线' : 'Offline'}</span>
 		</span>{/if}
+	{#if !session.guest && !masked}<Bell {nav} {lang} {session} {online} />{/if}
 	<Control {session} {lang} {nav} />
 	<button class="action identity" aria-label={labels.account} onclick={showAccount}>
 		<span class="avatar">{name.slice(0, 1).toUpperCase()}</span><span class="unique">{name}</span><ChevronDown
@@ -394,6 +411,26 @@
 			{:catch err}
 				<Issue {lang} error={err} />
 			{/await}
+		{:else if !session.guest && (route.name === 'notifications' || route.name === 'feeds' || route.name === 'push')}
+			{#await route.name === 'notifications' ? import('../notifications/Inbox.svelte') : route.name === 'feeds' ? import('../notifications/Feeds.svelte') : import('../notifications/Push.svelte')}
+				<div role="status" class="stage">{zh ? '正在打开通知…' : 'Opening notifications…'}</div>
+			{:then part}<part.default {session} {lang} {nav} />
+			{:catch err}<Issue {lang} error={err} />{/await}
+		{:else if !session.guest && route.name === 'bots'}
+			{#await import('../integrations/Bots.svelte')}
+				<div class="stage" role="status">{zh ? '正在打开机器人设置…' : 'Opening bots…'}</div>
+			{:then part}<part.default {session} {lang} {nav} />{/await}
+		{:else if !session.guest && route.name === 'webhooks'}
+			{#await import('../integrations/Webhooks.svelte')}
+				<div class="stage" role="status">{zh ? '正在读取订阅…' : 'Opening webhooks…'}</div>
+			{:then part}<part.default {session} {lang} {nav} />{/await}
+		{:else if !session.guest && (route.name === 'apiKeys' || route.name === 'caldav')}
+			{#key route.name}
+				{#await import('../settings/tokens/Keys.svelte')}
+					<div role="status" class="stage">{zh ? '正在打开令牌设置…' : 'Opening tokens…'}</div>
+				{:then part}<part.default {session} {lang} {nav} dav={route.name === 'caldav'} />
+				{:catch err}<Issue {lang} error={err} />{/await}
+			{/key}
 		{:else if route.name === 'teams'}
 			{#await import('../sharing/Teams.svelte')}
 				<div role="status" class="stage">{zh ? '正在读取团队…' : 'Opening teams…'}</div>
@@ -487,6 +524,12 @@
 			{:catch err}<Issue {lang} error={err} />{/await}
 		{:else if route.name === 'projects'}
 			<Library {session} {nav} {lang} projects={records} />
+		{:else if project && route.name === 'projectHooks' && !session.guest}
+			{#key project.id}
+				{#await import('../integrations/Webhooks.svelte')}
+					<div class="stage" role="status">{zh ? '正在读取订阅…' : 'Opening webhooks…'}</div>
+				{:then part}<part.default {session} {lang} {nav} {project} />{/await}
+			{/key}
 		{:else if project && route.name === 'background' && !session.guest}
 			{#key project.id}
 				{#await import('../backdrops/Background.svelte')}
@@ -907,6 +950,11 @@
 			height: 1px;
 			overflow: hidden;
 			clip-path: inset(50%);
+		}
+	}
+	@media (max-width: 360px) {
+		.mast.projectTools > a {
+			display: none;
 		}
 	}
 	@media (max-width: 760px) {

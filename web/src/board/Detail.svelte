@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Subscribe from '../notifications/Subscribe.svelte'
 	import { Settings2 } from '@lucide/svelte'
 	import TaskBody from '../tasks/TaskBody.svelte'
 	import Document from '../editor/Document.svelte'
@@ -147,6 +148,15 @@
 						</button>
 					{/if}
 				{/if}
+				{#if board.props.session && !board.props.session.guest && current.id > 0 && board.props.detail?.id === current.id}
+					<Subscribe
+						kind="task"
+						id={current.id}
+						session={board.props.session}
+						lang={board.props.lang}
+						subscription={current.subscription}
+					/>
+				{/if}
 				<button class="ba-control" title={t('copy')} aria-label={t('copy')} onclick={() => copy(current)}>
 					<Copy size={15} />
 				</button>
@@ -220,7 +230,14 @@
 			<Links {board} task={current} {select} />
 			{#if board.props.session}
 				<Files session={board.props.session} task={current} {board} />
-				<Discussion session={board.props.session} task={current} {board} />
+				<!-- Known comments or unread activity load alongside the task.
+				     For a plain card, skip two speculative requests until its
+				     details arrive. Quickly switching cards cancels just one. -->
+				{#if board.props.detail?.id === current.id || current.is_unread || current.comment_count || current.comments?.length}
+					<Discussion session={board.props.session} task={current} {board} />
+				{:else}
+					<p role="status">{t('loading')}</p>
+				{/if}
 				{#if writable}
 					<TaskActions
 						session={board.props.session}

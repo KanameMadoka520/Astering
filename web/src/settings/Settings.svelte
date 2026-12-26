@@ -17,6 +17,15 @@
 	const query = createQuery(() => ({ ...general(session), enabled: !session.guest && tab === 'general' }))
 	let totp = $derived(info.data?.totp_enabled && session.user.is_local_user)
 	let more = $derived([
+		['/notifications', zh ? '通知中心' : 'Notifications'],
+		['/user/settings/push', zh ? '手机推送' : 'Mobile push'],
+		['/user/settings/feeds', zh ? '通知订阅' : 'Atom feed'],
+		['/user/settings/bots', zh ? '机器人账户' : 'Bot accounts'],
+		...(info.data?.webhooks_enabled
+			? [['/user/settings/webhooks', zh ? '个人 Webhook' : 'Personal webhooks']]
+			: []),
+		['/user/settings/api-tokens', zh ? 'API 令牌' : 'API tokens'],
+		...(info.data?.caldav_enabled ? [['/user/settings/caldav', 'CalDAV']] : []),
 		['/user/settings/storage', zh ? '空间清理' : 'Storage'],
 		['/user/settings/showcase', zh ? '个人公开页' : 'Public page'],
 		['/user/settings/ai', zh ? '模型接入' : 'AI connections'],
