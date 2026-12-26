@@ -152,3 +152,18 @@ nice -n 10 cargo clippy -p astering-agent-runtime -p astering-conversations --al
 `server/target/conversations-agent-{final,compact-clippy,delta}.log` 包含 Clippy、常规和专门的 PostgreSQL 测试。验证另一会话在压缩过程中仍能运行，重复压缩同一范围被拒绝，失败和停止后前一份摘要仍可使用。差量测试在含 40 KiB 不变文本的样本上验证包含三项改动的帧小于 350 字节。前端 `conversations-agent-{svelte-final,vite-unit}.log` 为 0 类型错误、0 警告、6 项测试通过，含拆分 UTF-8 字符、重连、错误版本和非法路径保护。
 
 浏览器运行使用上文相同的隔离数据库和登录夹具，启用 `export ASTERING_TEST_MODEL=local` 后再执行上文三引擎循环。测试脚本自己构建到 `server/target/conversations-browser/build` 并用 Vite preview 提供静态文件。独立回环 Axum 服务挂载真实会话 API，使用同一隔离登录、单独文件目录、模拟 Gateway 和无副作用的测试工具。未向任何外部模型发请求。Chromium、Firefox、WebKit 在中文 1440、390 和英文 320、430 均实测会话发送、事件观察、插话、停止、切换模板、修改预览和确认执行。桌面另验已上传原件从网盘附加。1,000 轮夹具只挂载 4 个 article，末轮底部偏差 0 至 1 px，正文可用高度桌面 694 px、手机 658 px，滚动区域无横向溢出。日志 `server/target/conversations-browser-{chromium,firefox,webkit}-runtime5.log`，其中 WebKit 还测试手动摘要及结果查看。
+
+## 自有与共享模型设置
+
+SDK-024 至 SDK-026、SDK-057 至 SDK-060 的服务端配置与管理交互已迁入。配置 POST 沿用 .81 全量可写连接集合，服务器另行合并现有偏好、语音别名和未触及的私有字段。浏览器按一个连接保存，不会一并覆盖其他页面的未提交草稿。新客户端回传 `x-astering-settings-version`，避免同一账户在几个页面同时修改造成静默覆盖，版本冲突为 409。旧客户端仍可不带该请求头提交。明文密钥不进入任何响应，安全复制仅接受已保存的同账户、同地址、同协议聊天连接，不能复制共享连接的授权。更换地址以及敏感语音参数时必须重新填写密钥。
+
+接收方只得到该人的共享 ID、公开能力和服务商主机名。可用性检查绑定部署超级管理员名单、双方当前账户状态、限期、加密来源和授权 UUID。授权只涉及模型使用，不授权笔记、会话、任务或工具。管理员选择人时仅返回用户名和显示名等必要字段，不搜索邮箱。批量授权必须全部有效，未到期授权不能重复覆盖，重新授权会产生新的 ID。撤销必须匹配旧授权本身。主机、模型、协议、能力配置、停用或删除会让旧的共享绑定失效。改名和更新凭据保留绑定。临时绑定先写入加密文件，数据库事务失败时它不会授予任何使用权限。脱离绑定后数据库中即使残留失效行也不会重新激活。语音预设由本仓库 .81 的 `pkg/modules/tcyai/speech_providers.go` 函数直接导出，含 7 个提供商与 13 个模型，预设读写通过不代表已完成各家录音通道验收。
+
+按上文隔离 PostgreSQL 环境，在 server/crates/conversations 下使用以下命令复跑。
+
+```sh
+nice -n 10 cargo test --all-features -p astering-conversations --lib
+nice -n 10 cargo test --all-features -p astering-conversations --lib ::agent:: -- --ignored --nocapture
+```
+
+`server/target/conversations-settings-{final,suite,clippy,svelte}.log` 和 `conversations-201-{agent,routes}.log` 记录了 10 项常规测试、部署超级管理员与普通管理员隔离、错误收件人、所有预设可写、重授权、并发保存、权限撤销、旧版 201 返回与停止响应复验。前端生产构建的 Chromium、Firefox、WebKit 在中文 1440、390 和英文 320、430 分别测试复制模型、长期共享、确认撤销、删除、语音预设、指定默认语音及删除后自动清空。三引擎均测试手动摘要。本批日志 `server/target/conversations-browser-{chromium,firefox,webkit}-settings2.log`，本地测试输出含短暂的目录版本冲突 409，客户端重查后断言通过，仍需降低高频更新和目录检索并发时的冲突率。未接触生产或真实服务商。待验收跨设备实时授权变化、原 Go 客户端的完整往返、自动化及浏览器与笔记的草稿交接。

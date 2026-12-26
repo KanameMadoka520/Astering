@@ -1,0 +1,390 @@
+use astering_conversations::{TextModel, TextReply};
+pub(super) async fn fixture_reply(
+    model: &TextModel,
+    system: &str,
+    prompt: String,
+) -> astering_conversations::Result<TextReply> {
+    assert_eq!(model.model(), "synthetic");
+    assert!(prompt.starts_with("<SOURCE>") && !system.is_empty());
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    Ok(TextReply {
+        text: "整理结果".into(),
+        model: "synthetic".into(),
+        input: 10,
+        output: 4,
+        partial: false,
+    })
+}
+
+use super::*;
+use astering_identity::IdentityConfig;
+use axum::{
+    body::{Body, to_bytes},
+    extract::ConnectInfo,
+    http::{Request, header},
+};
+use sqlx::{
+    PgPool,
+    postgres::{PgConnectOptions, PgPoolOptions},
+};
+use std::{env, net::SocketAddr, time::Duration};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+async fn isolated<F: std::future::Future<Output = ()> + Send + 'static>(
+    run: impl FnOnce(Application) -> F + Send + 'static,
+) {
+    let options: PgConnectOptions = env::var("ASTERING_TEST_PG").unwrap().parse().unwrap();
+    assert_eq!(options.get_database(), Some("conversations"));
+    assert_eq!(options.get_host(), env::var("LAB_PG").unwrap());
+    let schema = format!("live_{}", Uuid::new_v4().simple());
+    let options = options.options([("search_path", schema.clone())]);
+    let db = PgPoolOptions::new()
+        .max_connections(2)
+        .connect_with(options.clone())
+        .await
+        .unwrap();
+    sqlx::query(&format!("CREATE SCHEMA {schema}"))
+        .execute(&db)
+        .await
+        .unwrap();
+    let checked = tokio::spawn(async move {
+        let dir = tempfile::tempdir().unwrap();
+        let secret = Uuid::new_v4().simple().to_string();
+        let url = "http://127.0.0.1:13789/";
+        let app = Application::connect(crate::Config {
+            address: "127.0.0.1:13789".parse().unwrap(),
+            auth: IdentityConfig::new(secret.clone(), url).unwrap(),
+            secret,
+            public_url: url.into(),
+            database: options,
+            connections: 6,
+            files: dir.path().to_owned(),
+            page_max: 50,
+            web_root: None,
+        })
+        .await
+        .unwrap();
+        for table in [
+            "users",
+            "sessions",
+            "totp",
+            "aster_account_devices",
+            "aster_remembered_accounts",
+            "ai_connection_shares",
+            "aster_notes",
+            "aster_note_segments",
+            "aster_note_organizations",
+        ] {
+            sqlx::query(&format!(
+                "CREATE TABLE {table} (LIKE public.{table} INCLUDING ALL)"
+            ))
+            .execute(&app.0.pool)
+            .await
+            .unwrap();
+            if !matches!(
+                table,
+                "sessions" | "aster_account_devices" | "ai_connection_shares"
+            ) {
+                sqlx::query(&format!("CREATE SEQUENCE {table}_seq OWNED BY {table}.id"))
+                    .execute(&app.0.pool)
+                    .await
+                    .unwrap();
+                sqlx::query(&format!(
+                    "ALTER TABLE {table} ALTER COLUMN id SET DEFAULT nextval('{table}_seq')"
+                ))
+                .execute(&app.0.pool)
+                .await
+                .unwrap();
+            }
+        }
+        run(app.clone()).await;
+        app.close().await;
+    })
+    .await;
+    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
+        .execute(&db)
+        .await
+        .unwrap();
+    db.close().await;
+    checked.unwrap()
+}
+async fn api(
+    app: &Router,
+    auth: &str,
+    method: &str,
+    path: &str,
+    data: Value,
+    status: u16,
+) -> Value {
+    let request = Request::builder()
+        .method(method)
+        .uri(format!("/api/v2{path}"))
+        .extension(ConnectInfo(
+            "127.0.0.1:13789".parse::<SocketAddr>().unwrap(),
+        ))
+        .header("content-type", "application/json")
+        .header("authorization", auth);
+    let response = app
+        .clone()
+        .oneshot(
+            request
+                .body(if data.is_null() {
+                    Body::empty()
+                } else {
+                    Body::from(data.to_string())
+                })
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let (parts, body) = response.into_parts();
+    assert!(
+        parts.headers[header::CACHE_CONTROL]
+            .to_str()
+            .unwrap()
+            .contains("no-store")
+    );
+    let bytes = to_bytes(body, 1024 * 1024).await.unwrap();
+    let raw = String::from_utf8_lossy(&bytes);
+    assert!(!raw.contains("never-export"));
+    assert_eq!(parts.status.as_u16(), status, "{method} {path}, {raw}");
+    if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap()
+    }
+}
+
+async fn user(db: &PgPool, app: &Router, id: i64) -> String {
+    let name = format!("synthetic-{id}");
+    let secret = Uuid::new_v4().simple().to_string();
+    sqlx::query(
+        "INSERT INTO users (id,username,email,issuer,password,is_admin,created,updated)
+         VALUES ($1,$2,$3,'local',$4,$5,now(),now())",
+    )
+    .bind(id)
+    .bind(&name)
+    .bind(format!("{name}@example.test"))
+    .bind(bcrypt::hash(&secret, 4).unwrap())
+    .bind(id == 72)
+    .execute(db)
+    .await
+    .unwrap();
+    let data = api(
+        app,
+        "",
+        "POST",
+        "/login",
+        json!({"username":name,"password":secret}),
+        200,
+    )
+    .await;
+    format!("Bearer {}", data["token"].as_str().unwrap())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "uses the isolated .81 conversations database and an offline model fixture"]
+async fn organization_contract() {
+    isolated(contract).await
+}
+
+async fn wait(app: &Router, auth: &str, path: &str, kind: &str) -> Value {
+    for _ in 0..120 {
+        tokio::time::sleep(Duration::from_millis(45)).await;
+        let result = api(app, auth, "GET", path, Value::Null, 200).await;
+        let job = &result["job"];
+        assert!(
+            job["work"].is_null()
+                && job["source_article"].is_null()
+                && job["session_id"].is_null()
+                && job["owner_id"].is_null()
+        );
+        if kind == "progress" && job["completed_steps"].as_i64().unwrap_or_default() > 0
+            || job["status"] == kind
+        {
+            return job.clone();
+        }
+        if job["status"] == "failed" {
+            panic!("job failed {:?}", job["error"])
+        }
+    }
+    panic!("worker timeout")
+}
+
+async fn contract(app: Application) {
+    let db = &app.0.pool;
+    let service = app.routes();
+    let a = user(db, &service, 71).await;
+    let b = user(db, &service, 72).await;
+    let article = "记录 data 🐟".repeat(900);
+    let cfg = json!({"assistant":"only","connections":[{"id":"only","base_url":"https://synthetic.example.test/v1","kind":"chat","name":"test","model":"synthetic","context_window":8192,"max_output_tokens":2048}]});
+    api(&service, &a, "POST", "/ai/settings", cfg.clone(), 200).await;
+    api(&service, &b, "POST", "/ai/settings", cfg, 200).await;
+    let note = api(
+        &service,
+        &a,
+        "POST",
+        "/notes",
+        json!({"title":"n","content":article}),
+        201,
+    )
+    .await;
+    let key = note["id"].as_i64().unwrap();
+    let path = format!("/notes/{key}");
+    let org = format!("{path}/organization");
+    let source = json!({"source":"article","connection_id":"only"});
+    api(&service, &b, "GET", &org, Value::Null, 404).await;
+    api(&service, &b, "POST", &org, source.clone(), 404).await;
+    api(&service, &a, "POST", &org, json!({}), 422).await;
+    assert!(api(&service, &a, "GET", &org, Value::Null, 200).await["job"].is_null());
+    let queued = api(&service, &a, "POST", &org, source.clone(), 201).await;
+    assert_eq!(queued["job"]["status"], "queued");
+    let job = queued["job"]["id"].as_i64().unwrap();
+    let control = format!("{org}/{job}/control");
+    let apply = format!("{org}/{job}/apply");
+    api(&service, &a, "POST", &org, source.clone(), 409).await;
+    api(
+        &service,
+        &a,
+        "POST",
+        &control,
+        json!({"action":"discard"}),
+        409,
+    )
+    .await;
+    let progress = wait(&service, &a, &org, "progress").await;
+    assert!(progress["processed_bytes"].as_i64().unwrap() > 0);
+    api(
+        &service,
+        &b,
+        "POST",
+        &control,
+        json!({"action":"cancel"}),
+        404,
+    )
+    .await;
+    let status = api(
+        &service,
+        &a,
+        "POST",
+        &control,
+        json!({"action":"cancel"}),
+        201,
+    )
+    .await;
+    assert_eq!(status["job"]["status"], "cancelled");
+    tokio::time::sleep(Duration::from_millis(170)).await;
+    let retry = api(
+        &service,
+        &a,
+        "POST",
+        &control,
+        json!({"action":"retry"}),
+        201,
+    )
+    .await;
+    assert_eq!(retry["job"]["attempt"], 2);
+    assert_eq!(
+        retry["job"]["processed_bytes"],
+        status["job"]["processed_bytes"]
+    );
+    api(
+        &service,
+        &a,
+        "PUT",
+        &path,
+        json!({"title":"n","content":"new","expected_revision":1}),
+        200,
+    )
+    .await;
+    let done = wait(&service, &a, &org, "completed").await;
+    assert_eq!(done["result"], "整理结果");
+    assert_eq!(done["source_bytes"], article.len());
+    assert_eq!(done["processed_bytes"], article.len());
+    assert_eq!(done["storage_bytes"], "整理结果".len());
+    assert!(done["completed_steps"].as_i64().unwrap() > 3 && done["level"].as_i64().unwrap() >= 2);
+    assert_eq!(
+        api(&service, &a, "GET", &path, Value::Null, 200).await["content"],
+        "new"
+    );
+    api(
+        &service,
+        &a,
+        "POST",
+        &apply,
+        json!({"mode":"replace","expected_revision":1}),
+        409,
+    )
+    .await;
+    api(
+        &service,
+        &b,
+        "POST",
+        &apply,
+        json!({"mode":"replace","expected_revision":2}),
+        404,
+    )
+    .await;
+    let merged = api(
+        &service,
+        &a,
+        "POST",
+        &apply,
+        json!({"mode":"append","expected_revision":2}),
+        201,
+    )
+    .await;
+    assert_eq!(merged["content"], "new\n\n整理结果");
+    let replaced = api(
+        &service,
+        &a,
+        "POST",
+        &apply,
+        json!({"mode":"replace","expected_revision":3}),
+        201,
+    )
+    .await;
+    assert_eq!(replaced["content"], "整理结果");
+    api(
+        &service,
+        &a,
+        "POST",
+        &control,
+        json!({"action":"discard"}),
+        201,
+    )
+    .await;
+    assert!(api(&service, &a, "GET", &org, Value::Null, 200).await["job"].is_null());
+    let sentences = format!("{path}/segments");
+    let input = |text: &str| json!({"client_id":Uuid::new_v4().to_string(),"start_ms":0,"end_ms":3500,"text":text});
+    let prior = api(&service, &a, "POST", &sentences, input(&article), 201).await;
+    let run = api(&service, &a, "POST", &org, json!({}), 201).await;
+    assert_eq!(run["job"]["source_end_id"], prior["id"]);
+    api(&service, &a, "POST", &sentences, input("later"), 201).await;
+    let done = wait(&service, &a, &org, "completed").await;
+    assert_eq!(done["source_bytes"], article.len());
+    assert_eq!(done["processed_bytes"], article.len());
+    sqlx::query("UPDATE aster_note_organizations SET status='running' WHERE note_id=$1")
+        .bind(key)
+        .execute(db)
+        .await
+        .unwrap();
+    let stale = api(&service, &a, "GET", &org, Value::Null, 200).await;
+    assert_eq!(stale["job"]["status"], "interrupted");
+    let next = api(&service, &a, "POST", &org, json!({}), 201).await;
+    assert_eq!(next["job"]["status"], "queued");
+    sqlx::query("DELETE FROM sessions WHERE user_id=71")
+        .execute(db)
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(380)).await;
+    let final_status = sqlx::query_as::<_, (String, String)>(
+        "SELECT status,result FROM aster_note_organizations WHERE note_id=$1",
+    )
+    .bind(key)
+    .fetch_one(db)
+    .await
+    .unwrap();
+    assert_eq!(final_status, ("failed".to_string(), String::new()));
+}
