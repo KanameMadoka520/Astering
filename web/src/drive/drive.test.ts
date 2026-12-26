@@ -119,6 +119,9 @@ describe('Completed SDK request boundary', () => {
 		const root = origin + '/api/v2/'
 		expect(valid(root + 'drive/files')).toBe(true)
 		expect(valid(root + 'tasks/12/attachments')).toBe(true)
+		expect(valid(root + 'user/settings/avatar', 'PUT')).toBe(true)
+		expect(valid(root + 'user/settings/avatar', 'POST')).toBe(false)
+		expect(valid(root + 'user/settings/avatar?x', 'PUT')).toBe(false)
 		for (const path of [
 			'drive/files?x',
 			'drive/files/',
@@ -131,6 +134,32 @@ describe('Completed SDK request boundary', () => {
 		expect(valid(root + 'drive/files', 'PUT')).toBe(false)
 		expect(valid(root + 'drive/files', 'POST', 'plain')).toBe(false)
 		expect(valid('https://lab.invalid.other/api/v2/drive/files')).toBe(false)
+	})
+	it('can update the active profile but never change its identity', () => {
+		const s = open()
+		s.user = { id: 42, name: 'Atlas' }
+		expect(s.isCurrentSession('one')).toBe(true)
+		expect(s.isCurrentSession('two')).toBe(false)
+		s.user = { id: 42, name: 'Line' }
+		expect(s.user.name).toBe('Line')
+		expect(() => (s.user = { id: 5 })).toThrow()
+		s.close()
+		expect(s.isCurrentSession('one')).toBe(false)
+		expect(() => (s.user = { id: 42 })).toThrow()
+	})
+	it('never sends same-origin account cookies on guest uploads', async () => {
+		const g = new platform.Session('guest-key', () => {}, 8)
+		const form = new FormData()
+		form.append('files', 'test')
+		const network = vi.fn().mockResolvedValue(new Response('{}', { status: 201 }))
+		vi.stubGlobal('fetch', network)
+		const upload = (path: string) =>
+			g.upload(() => {})(new Request(origin + '/api/v2/' + path, { method: 'POST', body: form }))
+		await expect(upload('drive/files')).rejects.toThrow()
+		await upload('tasks/2/attachments')
+		expect(network).toHaveBeenCalledTimes(1)
+		expect(network.mock.calls[0][1]).toMatchObject({ credentials: 'omit', redirect: 'error' })
+		g.close()
 	})
 	for (const mutation of ['upload', 'edit'])
 		it('does not send ' + mutation + ' when leaving during an SDK interceptor', async () => {

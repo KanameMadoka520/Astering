@@ -1,3 +1,4 @@
+import { fromStore, writable } from 'svelte/store'
 import { createClient } from '@sdk/client'
 import * as api from '@sdk/sdk.gen'
 import type { UserInfoBody, LoginWritable } from '@sdk/types.gen'
@@ -33,15 +34,21 @@ const transport = () => {
 
 type UploadProgress = (sent: number, total: number | undefined) => void
 
-// XHR has real upload progress but cannot opt out of redirects. Use only the two
-// same-origin POST routes owned by our API. Neither route may issue a redirect.
-export function isUploadRequest(req: Request) {
+// XHR has transfer progress but follows redirects. Only use the known
+// non-redirecting API paths. A guest must always omit personal cookies.
+function taskUpload(req: Request) {
 	return (
 		req.method === 'POST' &&
+		req.url.startsWith(baseUrl + '/tasks/') &&
+		/^\/tasks\/[1-9]\d*\/attachments$/.test(req.url.slice(baseUrl.length))
+	)
+}
+export function isUploadRequest(req: Request) {
+	return (
 		req.headers.get('content-type')?.startsWith('multipart/form-data; boundary=') === true &&
-		(req.url === baseUrl + '/drive/files' ||
-			(req.url.startsWith(baseUrl + '/tasks/') &&
-				/^\/tasks\/[1-9]\d*\/attachments$/.test(req.url.slice(baseUrl.length))))
+		(taskUpload(req) ||
+			(req.method === 'POST' && req.url === baseUrl + '/drive/files') ||
+			(req.method === 'PUT' && req.url === baseUrl + '/user/settings/avatar'))
 	)
 }
 async function sendUpload(req: Request, signal: AbortSignal, token: string, progress: UploadProgress) {
@@ -55,10 +62,14 @@ async function sendUpload(req: Request, signal: AbortSignal, token: string, prog
 	const xhr = new XMLHttpRequest()
 	const interrupt = () => xhr.abort()
 	return new Promise<Response>((resolve, reject) => {
-		xhr.open('POST', req.url)
+		xhr.open(req.method, req.url)
 		xhr.responseType = 'blob'
 		xhr.setRequestHeader('Content-Type', req.headers.get('content-type')!)
 		xhr.setRequestHeader('Authorization', 'Bearer ' + token)
+		if (req.method === 'PUT' && req.url === baseUrl + '/user/settings/avatar') {
+			const mode = req.headers.get('X-Vikunja-Image-Mode')
+			if (mode === 'original' || mode === 'webp') xhr.setRequestHeader('X-Vikunja-Image-Mode', mode)
+		}
 		xhr.upload.onprogress = ({ loaded, total, lengthComputable }) => {
 			if (!signal.aborted) progress(loaded, lengthComputable ? total : undefined)
 		}
@@ -156,7 +167,18 @@ export async function visit(share: string, password: string, signal: AbortSignal
 }
 
 export class Session {
-	user!: UserInfoBody
+	private readonly profile = fromStore(writable<UserInfoBody>())
+	get user(): UserInfoBody {
+		return this.profile.current
+	}
+	set user(value: UserInfoBody) {
+		this.check()
+		if (this.profile.current?.id !== undefined && this.profile.current.id !== value.id) throw new Failure(403)
+		this.profile.current = value
+	}
+	isCurrentSession(sid: string) {
+		return !this.guest && !this.signal.aborted && !!sid && this.key === String(this.user?.id) + '/' + sid
+	}
 	readonly client = transport()
 	readonly cache = new QueryClient({
 		defaultOptions: { queries: { retry: false, staleTime: 8000, gcTime: 120000, networkMode: 'always' } },
@@ -220,6 +242,15 @@ export class Session {
 			this.check()
 			const signal = AbortSignal.any([this.signal, req.signal])
 			const original = this.token
+			if (this.guest) {
+				if (!isUploadRequest(req) || !taskUpload(req)) throw new Failure(403)
+				const headers = new Headers(req.headers)
+				headers.set('Authorization', 'Bearer ' + original)
+				const response = await fetch(req, { signal, headers, credentials: 'omit', redirect: 'error' })
+				signal.throwIfAborted()
+				if (response.status === 401) await this.renew()
+				return response
+			}
 			const response = await sendUpload(req, signal, original, progress)
 			signal.throwIfAborted()
 			if (response.status === 401 && this.user && original === this.token) await this.renew()
