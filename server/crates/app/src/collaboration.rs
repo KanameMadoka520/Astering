@@ -1,0 +1,199 @@
+//! Resource permissions and deployment-level account operations are independent.
+//! These routes only accept authenticated human sessions. They do not inherit
+//! access from email, usage, AI or upstream licensed administration roles.
+
+mod accounts;
+pub(crate) use accounts::usage::Usage;
+mod grants;
+mod teams;
+
+use crate::{
+    Actor, Application, Problem, Result,
+    access::{Access, ProjectId, Tx},
+};
+use axum::{
+    Router,
+    http::StatusCode,
+    routing::{delete, get, post, put},
+};
+use serde_json::Value;
+use sqlx::{PgConnection, Row, postgres::PgRow};
+
+pub fn routes() -> Router<Application> {
+    Router::new()
+        .route("/system/accounts", get(accounts::usage::managed))
+        .route("/system/usage/access", get(accounts::usage::access))
+        .route("/system/usage/users", get(accounts::usage::users))
+        .route("/system/accounts/access", get(accounts::access))
+        .route("/system/accounts/events", get(accounts::events))
+        .route("/system/accounts/{id}/status", post(accounts::status))
+        .route(
+            "/system/accounts/{id}/revoke-access",
+            post(accounts::revoke),
+        )
+        .route("/teams", get(teams::list).post(teams::create))
+        .route(
+            "/teams/{id}",
+            get(teams::read)
+                .put(teams::replace)
+                .patch(teams::patch)
+                .delete(teams::remove),
+        )
+        .route("/teams/{id}/members", post(teams::add))
+        .route("/teams/{id}/members/{username}", delete(teams::leave))
+        .route("/teams/{id}/members/{username}/admin", post(teams::toggle))
+        .route("/users", get(grants::search))
+        .route(
+            "/projects/{project}/users/search",
+            get(grants::project_search),
+        )
+        .route(
+            "/projects/{project}/users",
+            get(grants::users).post(grants::share_user),
+        )
+        .route(
+            "/projects/{project}/users/{username}",
+            put(grants::update_user).delete(grants::remove_user),
+        )
+        .route(
+            "/projects/{project}/teams",
+            get(teams::for_project).post(grants::share_team),
+        )
+        .route(
+            "/projects/{project}/teams/{team}",
+            put(grants::update_team).delete(grants::remove_team),
+        )
+}
+
+const MISSING_USER: Problem =
+    Problem::Request(StatusCode::NOT_FOUND, 1005, "The user does not exist.");
+const MISSING_TEAM: Problem =
+    Problem::Request(StatusCode::NOT_FOUND, 6002, "This team does not exist.");
+const READ_ACCESS: Problem = Problem::Request(
+    StatusCode::FORBIDDEN,
+    3004,
+    "You need to have read access to this project.",
+);
+
+fn public_teams() -> bool {
+    std::env::var("ASTERING_SERVICE_ENABLEPUBLICTEAMS")
+        .or_else(|_| std::env::var("VIKUNJA_SERVICE_ENABLEPUBLICTEAMS"))
+        .is_ok_and(|value| value.eq_ignore_ascii_case("true"))
+}
+
+async fn user(db: &mut PgConnection, username: &str, active: bool) -> Result<i64> {
+    let (id, status): (i64, i32) =
+        sqlx::query_as("SELECT id,status FROM users WHERE username=$1 FOR SHARE")
+            .bind(username)
+            .fetch_optional(db)
+            .await?
+            .ok_or(MISSING_USER)?;
+    if active && status != 0 {
+        return Err(Problem::denied());
+    }
+    Ok(id)
+}
+
+async fn member_ids(db: &mut PgConnection, team: i64) -> Result<Vec<i64>> {
+    Ok(
+        sqlx::query_scalar("SELECT user_id FROM team_members WHERE team_id=$1 ORDER BY user_id")
+            .bind(team)
+            .fetch_all(db)
+            .await?,
+    )
+}
+
+async fn project_admin(db: &mut PgConnection, actor: &Actor, id: ProjectId) -> Result<()> {
+    if Access::load(db, actor).await?.permission(id)? != 2 {
+        return Err(Problem::denied());
+    }
+    Ok(())
+}
+
+async fn scope(db: &mut PgConnection, roots: &[i64]) -> Result<Vec<i64>> {
+    Ok(sqlx::query_scalar(
+        "SELECT ancestor_id FROM project_ancestors WHERE project_id=ANY($1)
+         UNION SELECT project_id FROM project_ancestors WHERE ancestor_id=ANY($1) ORDER BY 1",
+    )
+    .bind(roots)
+    .fetch_all(db)
+    .await?)
+}
+
+// Match ordinary writes' ordered ancestor locks. Also lock the descendants
+// affected by an inherited share and recheck the scope after any wait.
+async fn lock_scope(db: &mut PgConnection, roots: &[i64]) -> Result<()> {
+    if roots.is_empty() {
+        return Ok(());
+    }
+    let ids = scope(db, roots).await?;
+    if roots.iter().any(|id| ids.binary_search(id).is_err()) {
+        return Err(Problem::conflict());
+    }
+    let locked: Vec<i64> =
+        sqlx::query_scalar("SELECT id FROM projects WHERE id=ANY($1) ORDER BY id FOR UPDATE")
+            .bind(&ids)
+            .fetch_all(&mut *db)
+            .await?;
+    if locked != ids || scope(db, roots).await? != ids {
+        return Err(Problem::conflict());
+    }
+    Ok(())
+}
+
+async fn project_tx(app: &Application, actor: &Actor, p: ProjectId) -> Result<Tx> {
+    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    project_admin(&mut tx, actor, p).await?;
+    lock_scope(&mut tx, &[p.0]).await?;
+    project_admin(&mut tx, actor, p).await?;
+    Ok(tx)
+}
+
+fn person(row: &PgRow) -> Result<Value> {
+    use crate::query::stamp;
+    let mut value = serde_json::json!({"id":row.try_get::<i64,_>("id")?,
+      "name":row.try_get::<String,_>("name")?,"username":row.try_get::<String,_>("username")?,
+      "created":stamp(row.try_get("created")?), "updated":stamp(row.try_get("updated")?)});
+    if let Some(owner) = row
+        .try_get::<Option<i64>, _>("bot_owner_id")?
+        .filter(|id| *id > 0)
+    {
+        value["bot_owner_id"] = owner.into()
+    }
+    Ok(value)
+}
+
+/// Only a final loss of read access removes assignments, subscriptions and
+/// outbound webhooks. Never erase content or unrelated user preferences.
+/// Evaluate surviving direct, team and ownership paths in the same transaction.
+async fn cleanup(db: &mut PgConnection, users: &[i64], roots: &[i64]) -> Result<()> {
+    if users.is_empty() || roots.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(
+        "WITH affected AS (
+           SELECT DISTINCT project_id FROM project_ancestors WHERE ancestor_id=ANY($1)
+        ), lost AS MATERIALIZED (
+           SELECT project_id,uid FROM affected CROSS JOIN unnest($2::bigint[]) AS usr(uid)
+           WHERE NOT EXISTS (
+             SELECT 1 FROM project_ancestors a JOIN projects p ON p.id=a.ancestor_id
+             WHERE a.project_id=affected.project_id AND
+             (p.owner_id=uid OR EXISTS(
+                 SELECT 1 FROM users_projects up WHERE up.project_id=p.id AND up.user_id=uid AND up.permission BETWEEN 0 AND 2
+             ) OR EXISTS(
+                 SELECT 1 FROM team_projects tp JOIN team_members tm USING(team_id)
+                 WHERE tp.project_id=p.id AND tm.user_id=uid AND tp.permission BETWEEN 0 AND 2
+             )))
+        ), assignments AS (
+           DELETE FROM task_assignees a USING tasks t,lost l
+           WHERE a.user_id=l.uid AND a.task_id=t.id AND t.project_id=l.project_id
+        ), task_subs AS (
+           DELETE FROM subscriptions s USING tasks t,lost l
+           WHERE s.user_id=l.uid AND s.entity_type=3 AND s.entity_id=t.id AND t.project_id=l.project_id
+        ), project_subs AS (
+           DELETE FROM subscriptions s USING lost l
+           WHERE s.user_id=l.uid AND s.entity_type=2 AND s.entity_id=l.project_id
+        ) DELETE FROM webhooks w USING lost l WHERE w.created_by_id=l.uid AND w.project_id=l.project_id")
+        .bind(roots).bind(users).execute(db).await?;
+    Ok(())
+}

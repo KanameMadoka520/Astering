@@ -1,0 +1,489 @@
+use axum::{
+    Json,
+    extract::{Path, RawQuery, State},
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use chrono::Utc;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sqlx::{PgConnection, Row};
+use std::{
+    collections::BTreeMap,
+    hash::{DefaultHasher, Hash, Hasher},
+};
+
+use super::{
+    MISSING_TEAM, READ_ACCESS, cleanup, lock_scope, member_ids, person, public_teams, user,
+};
+use crate::{
+    Actor, Application, Problem, Result,
+    access::{ProjectId, Tx},
+    query::{Page, stamp},
+};
+
+const ONLY_ADMIN: Problem = Problem::Request(
+    StatusCode::BAD_REQUEST,
+    6011,
+    "A team must keep at least one administrator. Make another member an administrator first.",
+);
+const ONLY_MEMBER: Problem = Problem::Request(
+    StatusCode::BAD_REQUEST,
+    6006,
+    "You cannot delete the last member of a team.",
+);
+const EXTERNAL: Problem = Problem::Request(
+    StatusCode::PRECONDITION_FAILED,
+    6010,
+    "Users cannot be removed from an external team.",
+);
+
+async fn role(db: &mut PgConnection, id: i64, actor: &Actor) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT COALESCE(admin,false) FROM team_members WHERE user_id=$1 AND team_id=$2",
+    )
+    .bind(actor.id())
+    .bind(id)
+    .fetch_optional(db)
+    .await?
+    .ok_or_else(Problem::denied)
+}
+
+async fn projects(db: &mut PgConnection, id: i64) -> Result<Vec<i64>> {
+    Ok(sqlx::query_scalar(
+        "SELECT project_id FROM team_projects WHERE team_id=$1 ORDER BY project_id",
+    )
+    .bind(id)
+    .fetch_all(db)
+    .await?)
+}
+
+struct Edit {
+    tx: Tx,
+    roots: Vec<i64>,
+    external: bool,
+    admin: bool,
+}
+
+async fn edit(app: &Application, actor: &Actor, id: i64, allow_self: bool) -> Result<Edit> {
+    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    if !role(&mut tx, id, actor).await? && !allow_self {
+        return Err(Problem::denied());
+    }
+    let roots = projects(&mut tx, id).await?;
+    lock_scope(&mut tx, &roots).await?;
+    let external: bool =
+        sqlx::query_scalar("SELECT COALESCE(external_id,'')<>'' FROM teams WHERE id=$1 FOR UPDATE")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(MISSING_TEAM)?;
+    // Never acquire new project locks after taking the team lock. A share
+    // created concurrently must be included on retry in the right lock order.
+    if roots != projects(&mut tx, id).await? {
+        return Err(Problem::conflict());
+    }
+    let admin = role(&mut tx, id, actor).await?;
+    if !admin && !allow_self {
+        return Err(Problem::denied());
+    }
+    actor.0.revalidate(&mut tx).await?;
+    Ok(Edit {
+        tx,
+        roots,
+        external,
+        admin,
+    })
+}
+
+// Batch all profile reads. Unreadable private teams are never passed in.
+async fn load(db: &mut PgConnection, ids: &[i64]) -> Result<BTreeMap<i64, Value>> {
+    let mut result = BTreeMap::new();
+    if ids.is_empty() {
+        return Ok(result);
+    }
+    let rows = sqlx::query(
+        "SELECT t.id AS team_id,t.name AS team_name,t.description,t.is_public,t.external_id,
+           t.created AS team_created,t.updated AS team_updated,
+           u.id,u.username,COALESCE(u.name,'') name,u.bot_owner_id,u.created,u.updated
+         FROM teams t LEFT JOIN users u ON u.id=t.created_by_id WHERE t.id=ANY($1)",
+    )
+    .bind(ids)
+    .fetch_all(&mut *db)
+    .await?;
+    for row in rows {
+        let id: i64 = row.try_get("team_id")?;
+        let creator = if row.try_get::<Option<i64>, _>("id")?.is_some() {
+            person(&row)?
+        } else {
+            Value::Null
+        };
+        result.insert(id,json!({
+            "id":id,"name":row.try_get::<String,_>("team_name")?,
+            "description":row.try_get::<Option<String>,_>("description")?.unwrap_or_default(),
+            "is_public":row.try_get::<bool,_>("is_public")?,
+            "external_id":row.try_get::<Option<String>,_>("external_id")?.unwrap_or_default(),
+            "created":stamp(row.try_get("team_created")?),"updated":stamp(row.try_get("team_updated")?),
+            "created_by":creator,"members":[]
+        }));
+    }
+    let members=sqlx::query(
+        "SELECT m.team_id,COALESCE(m.admin,false) AS admin,u.id,u.username,COALESCE(u.name,'') name,
+           u.bot_owner_id,u.created,u.updated
+         FROM team_members m JOIN users u ON u.id=m.user_id WHERE m.team_id=ANY($1) ORDER BY m.id")
+        .bind(ids).fetch_all(db).await?;
+    for row in members {
+        let id: i64 = row.try_get("team_id")?;
+        let mut u = person(&row)?;
+        u["admin"] = row.try_get::<bool, _>("admin")?.into();
+        if let Some(team) = result.get_mut(&id) {
+            team["members"]
+                .as_array_mut()
+                .ok_or_else(Problem::conflict)?
+                .push(u)
+        }
+    }
+    Ok(result)
+}
+
+async fn one(db: &mut PgConnection, id: i64) -> Result<Value> {
+    load(db, &[id]).await?.remove(&id).ok_or(MISSING_TEAM)
+}
+
+pub(super) async fn list(
+    State(app): State<Application>,
+    actor: Actor,
+    RawQuery(q): RawQuery,
+) -> Result<Json<Value>> {
+    let page = Page::parse(q.as_deref(), app.0.page_max)?;
+    let include_public = public_teams() && page.get("include_public") == "true";
+    let (mut tx, _) = app.snapshot(&actor).await?;
+    let (keys,total):(Vec<i64>,i64)=sqlx::query_as(
+        "WITH candidates AS (
+           SELECT id FROM teams t WHERE (EXISTS(SELECT FROM team_members WHERE team_id=t.id AND user_id=$1)
+             OR ($2 AND t.is_public)) AND position(lower($3) in lower(t.name))>0)
+         SELECT ARRAY(SELECT id FROM candidates ORDER BY id LIMIT $4 OFFSET $5),COUNT(*) FROM candidates")
+        .bind(actor.id()).bind(include_public).bind(page.get("q")).bind(page.size).bind(page.offset)
+        .fetch_one(&mut *tx).await?;
+    // The following batched reads must see the same membership snapshot.
+    let items = load(&mut tx, &keys).await?.into_values().collect();
+    tx.commit().await?;
+    Ok(page.response(&app, "PaginatedTeam", items, total))
+}
+
+pub(super) async fn for_project(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(p): Path<ProjectId>,
+    RawQuery(q): RawQuery,
+) -> Result<Json<Value>> {
+    let page = Page::parse(q.as_deref(), app.0.page_max)?;
+    let (mut tx, scope) = app.snapshot(&actor).await?;
+    scope.permission(p).map_err(|_| READ_ACCESS)?;
+    let rows=sqlx::query(
+        "WITH candidates AS (SELECT t.id,tp.permission,t.name,
+          (($2 AND t.is_public) OR EXISTS(SELECT FROM team_members WHERE team_id=t.id AND user_id=$3)) AS visible
+          FROM teams t JOIN team_projects tp ON tp.team_id=t.id WHERE tp.project_id=$1),
+        filtered AS (SELECT * FROM candidates WHERE $4='' OR (visible AND position(lower($4) IN lower(name))>0))
+        SELECT s.id,s.permission,s.visible,c.n FROM (SELECT COUNT(*) AS n FROM filtered)c
+        LEFT JOIN (SELECT * FROM filtered ORDER BY id LIMIT $5 OFFSET $6)s ON TRUE")
+        .bind(p).bind(public_teams()).bind(actor.id()).bind(page.get("q")).bind(page.size).bind(page.offset)
+        .fetch_all(&mut *tx).await?;
+    let mut grants = Vec::new();
+    let mut total = 0;
+    let mut visible = Vec::new();
+    for row in rows {
+        total = row.try_get("n")?;
+        if let Some(id) = row.try_get::<Option<i64>, _>("id")? {
+            if row.try_get::<bool, _>("visible")? {
+                visible.push(id)
+            }
+            grants.push((id, row.try_get::<i64, _>("permission")?));
+        }
+    }
+    let mut details = load(&mut tx, &visible).await?;
+    tx.commit().await?;
+    let items = grants
+        .into_iter()
+        .map(|(id, permission)| {
+            let mut team = details.remove(&id).unwrap_or_else(|| {
+                json!({
+            "id":id,"name":"","description":"","external_id":"","created_by":null,"members":null,
+            "created":stamp(None),"updated":stamp(None),"is_public":false})
+            });
+            team["permission"] = permission.into();
+            team
+        })
+        .collect();
+    Ok(page.response(&app, "PaginatedTeamWithPermission", items, total))
+}
+
+pub(super) async fn read(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let (mut tx, _) = app.snapshot(&actor).await?;
+    let admin = role(&mut tx, id, &actor).await?;
+    let mut team = one(&mut tx, id).await?;
+    tx.commit().await?;
+    team["max_permission"] = if admin { 2 } else { 0 }.into();
+    let mut hasher = DefaultHasher::new();
+    team.hash(&mut hasher);
+    let tag = format!("\"{:016x}\"", hasher.finish());
+    let unchanged = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|tags| tags.split(',').any(|v| v.trim() == tag));
+    let response = if unchanged {
+        StatusCode::NOT_MODIFIED.into_response()
+    } else {
+        app.envelope("TeamReadBody", team).into_response()
+    };
+    Ok(([(header::ETAG, tag)], response).into_response())
+}
+
+#[derive(Deserialize)]
+pub(super) struct Team {
+    name: Option<String>,
+    description: Option<String>,
+    is_public: Option<bool>,
+}
+fn validate(team: &Team, partial: bool) -> Result<()> {
+    if (!partial && team.name.is_none())
+        || team
+            .name
+            .as_ref()
+            .is_some_and(|s| s.trim().is_empty() || s.chars().count() > 250)
+    {
+        return Err(Problem::invalid());
+    }
+    Ok(())
+}
+pub(super) async fn create(
+    State(app): State<Application>,
+    actor: Actor,
+    Json(body): Json<Team>,
+) -> Result<Response> {
+    validate(&body, false)?;
+    let description = ammonia::clean(&body.description.unwrap_or_default());
+    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    let now = Utc::now().naive_utc();
+    let id:i64=sqlx::query_scalar("INSERT INTO teams(name,description,is_public,created_by_id,created,updated,external_id,issuer)
+        VALUES($1,$2,$3,$4,$5,$5,'','') RETURNING id")
+        .bind(body.name).bind(description).bind(body.is_public.unwrap_or(false)).bind(actor.id()).bind(now)
+        .fetch_one(&mut *tx).await?;
+    sqlx::query("INSERT INTO team_members(team_id,user_id,admin,created) VALUES($1,$2,true,$3)")
+        .bind(id)
+        .bind(actor.id())
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+    let result = one(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(result)).into_response())
+}
+pub(super) async fn replace(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(id): Path<i64>,
+    Json(body): Json<Team>,
+) -> Result<Json<Value>> {
+    update(&app, &actor, id, body, false).await
+}
+pub(super) async fn patch(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(id): Path<i64>,
+    Json(body): Json<Team>,
+) -> Result<Json<Value>> {
+    update(&app, &actor, id, body, true).await
+}
+async fn update(
+    app: &Application,
+    actor: &Actor,
+    id: i64,
+    team: Team,
+    partial: bool,
+) -> Result<Json<Value>> {
+    validate(&team, partial)?;
+    let description = team.description.map(|s| ammonia::clean(&s));
+    let Edit { mut tx, .. } = edit(app, actor, id, false).await?;
+    sqlx::query(
+        "UPDATE teams SET name=COALESCE($2,name),description=COALESCE($3,description),
+        is_public=COALESCE($4,is_public),updated=$5 WHERE id=$1",
+    )
+    .bind(id)
+    .bind(team.name)
+    .bind(description)
+    .bind(if partial {
+        team.is_public
+    } else {
+        Some(team.is_public.unwrap_or(false))
+    })
+    .bind(Utc::now().naive_utc())
+    .execute(&mut *tx)
+    .await?;
+    let value = one(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok(Json(value))
+}
+
+pub(super) async fn remove(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(id): Path<i64>,
+) -> Result<StatusCode> {
+    let Edit { mut tx, roots, .. } = edit(&app, &actor, id, false).await?;
+    let members = member_ids(&mut tx, id).await?;
+    let spaces: Vec<i64> =
+        sqlx::query_scalar("SELECT id FROM compass_spaces WHERE team_id=$1 ORDER BY id FOR UPDATE")
+            .bind(id)
+            .fetch_all(&mut *tx)
+            .await?;
+    if !spaces.is_empty() {
+        sqlx::query("DELETE FROM compass_revisions WHERE entry_id IN (SELECT id FROM compass_entries WHERE space_id=ANY($1))")
+            .bind(&spaces).execute(&mut *tx).await?;
+        for table in ["compass_entries", "compass_entry_media", "compass_media"] {
+            sqlx::query(&format!("DELETE FROM {table} WHERE space_id=ANY($1)"))
+                .bind(&spaces)
+                .execute(&mut *tx)
+                .await?;
+        }
+        sqlx::query("DELETE FROM compass_spaces WHERE team_id=$1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    for table in ["team_members", "team_projects", "user_invite_link_teams"] {
+        sqlx::query(&format!("DELETE FROM {table} WHERE team_id=$1"))
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    sqlx::query("DELETE FROM teams WHERE id=$1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    cleanup(&mut tx, &members, &roots).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+pub(super) struct NewMember {
+    username: String,
+    #[serde(default)]
+    admin: bool,
+}
+pub(super) async fn add(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(id): Path<i64>,
+    Json(member): Json<NewMember>,
+) -> Result<Response> {
+    let Edit { mut tx, .. } = edit(&app, &actor, id, false).await?;
+    let uid = user(&mut tx, &member.username, true).await?;
+    let now = Utc::now().naive_utc();
+    let key:i64=sqlx::query_scalar("INSERT INTO team_members(team_id,user_id,admin,created)
+        SELECT $1,$2,$3,$4 WHERE NOT EXISTS(SELECT FROM team_members WHERE team_id=$1 AND user_id=$2) RETURNING id")
+        .bind(id).bind(uid).bind(member.admin).bind(now).fetch_optional(&mut *tx).await?
+        .ok_or(Problem::Request(StatusCode::CONFLICT,6005,"This user is already a member of that team."))?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED,Json(json!({"id":key,"username":member.username,"admin":member.admin,"created":stamp(Some(now))}))).into_response())
+}
+
+pub(super) async fn leave(
+    State(app): State<Application>,
+    actor: Actor,
+    Path((id, name)): Path<(i64, String)>,
+) -> Result<Response> {
+    membership(&app, &actor, id, name, false).await
+}
+pub(super) async fn toggle(
+    State(app): State<Application>,
+    actor: Actor,
+    Path((id, name)): Path<(i64, String)>,
+) -> Result<Response> {
+    membership(&app, &actor, id, name, true).await
+}
+
+async fn membership(
+    app: &Application,
+    actor: &Actor,
+    id: i64,
+    name: String,
+    toggle: bool,
+) -> Result<Response> {
+    let Edit {
+        mut tx,
+        roots,
+        external,
+        admin,
+    } = edit(app, actor, id, !toggle).await?;
+    if !admin
+        && !sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT FROM users WHERE id=$1 AND username=$2)",
+        )
+        .bind(actor.id())
+        .bind(&name)
+        .fetch_one(&mut *tx)
+        .await?
+    {
+        return Err(Problem::denied());
+    }
+    let uid = user(&mut tx, &name, false).await?;
+    if !admin && uid != actor.id() {
+        return Err(Problem::denied());
+    }
+    if external && !toggle {
+        return Err(EXTERNAL);
+    }
+    let row = sqlx::query(
+        "SELECT id,COALESCE(admin,false) AS admin,created FROM team_members
+        WHERE team_id=$1 AND user_id=$2 FOR UPDATE",
+    )
+    .bind(id)
+    .bind(uid)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(row) = row else {
+        return if toggle {
+            Err(Problem::invalid())
+        } else {
+            Ok(StatusCode::NO_CONTENT.into_response())
+        };
+    };
+    let grant: i64 = row.try_get("id")?;
+    let current: bool = row.try_get("admin")?;
+    let (members, admins): (i64, i64) = sqlx::query_as(
+        "SELECT count(*),count(*) FILTER(WHERE admin) FROM team_members WHERE team_id=$1",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !toggle && members == 1 {
+        return Err(ONLY_MEMBER);
+    }
+    if current && admins <= 1 {
+        return Err(ONLY_ADMIN);
+    }
+    let result = if toggle {
+        sqlx::query("UPDATE team_members SET admin=$2 WHERE id=$1")
+            .bind(grant)
+            .bind(!current)
+            .execute(&mut *tx)
+            .await?;
+        Json(json!({"id":grant,"username":name,"admin":!current,"created":stamp(row.try_get("created")?)})).into_response()
+    } else {
+        sqlx::query("DELETE FROM team_members WHERE id=$1")
+            .bind(grant)
+            .execute(&mut *tx)
+            .await?;
+        cleanup(&mut tx, &[uid], &roots).await?;
+        StatusCode::NO_CONTENT.into_response()
+    };
+    tx.commit().await?;
+    Ok(result)
+}

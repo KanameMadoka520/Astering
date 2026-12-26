@@ -1,0 +1,364 @@
+use super::{
+    MISSING_TEAM, READ_ACCESS, cleanup, member_ids, person, project_tx, public_teams, user,
+};
+use crate::{
+    Actor, Application, Problem, Result,
+    access::ProjectId,
+    query::{Page, stamp},
+};
+use axum::{
+    Json,
+    extract::{Path, RawQuery, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use chrono::{NaiveDateTime, Utc};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sqlx::{PgConnection, Row};
+
+const USER_EXISTS: Problem = Problem::Request(
+    StatusCode::CONFLICT,
+    7002,
+    "This user already has access to this project.",
+);
+const TEAM_EXISTS: Problem =
+    Problem::Request(StatusCode::CONFLICT, 6004, "This team already has access.");
+const NO_USER: Problem = Problem::Request(
+    StatusCode::FORBIDDEN,
+    7003,
+    "This user does not have access to the project.",
+);
+const NO_TEAM: Problem = Problem::Request(
+    StatusCode::FORBIDDEN,
+    6007,
+    "This team does not have access to the project.",
+);
+
+pub(super) async fn users(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(p): Path<ProjectId>,
+    RawQuery(q): RawQuery,
+) -> Result<Json<Value>> {
+    let page = Page::parse(q.as_deref(), app.0.page_max)?;
+    let (mut tx, scope) = app.snapshot(&actor).await?;
+    scope.permission(p).map_err(|_| READ_ACCESS)?;
+    let search = page.get("q");
+    let rows=sqlx::query("SELECT u.id,COALESCE(u.name,'') AS name,u.username,u.created,u.updated,u.bot_owner_id,p.permission
+        FROM users_projects p JOIN users u ON u.id=p.user_id
+        WHERE p.project_id=$1 AND position(lower($2) in lower(u.username))>0 ORDER BY u.id LIMIT $3 OFFSET $4")
+        .bind(p).bind(search).bind(page.size).bind(page.offset).fetch_all(&mut *tx).await?;
+    let total: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM users_projects p JOIN users u ON u.id=p.user_id
+        WHERE p.project_id=$1 AND position(lower($2) in lower(u.username))>0",
+    )
+    .bind(p)
+    .bind(search)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let items = rows
+        .iter()
+        .map(|row| {
+            let mut u = person(row)?;
+            u["permission"] = row.try_get::<i64, _>("permission")?.into();
+            Ok(u)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(page.response(&app, "PaginatedUserWithPermission", items, total))
+}
+
+pub(super) async fn search(
+    State(app): State<Application>,
+    actor: Actor,
+    RawQuery(q): RawQuery,
+) -> Result<Json<Value>> {
+    directory(&app, &actor, None, q).await
+}
+
+pub(super) async fn project_search(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(p): Path<ProjectId>,
+    RawQuery(q): RawQuery,
+) -> Result<Json<Value>> {
+    directory(&app, &actor, Some(p), q).await
+}
+
+async fn directory(
+    app: &Application,
+    actor: &Actor,
+    project: Option<ProjectId>,
+    q: Option<String>,
+) -> Result<Json<Value>> {
+    let page = Page::parse(q.as_deref(), app.0.page_max)?;
+    let terms = page
+        .get("q")
+        .replace('%', "")
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let (mut tx, scope) = app.snapshot(actor).await?;
+    let admin = project.map(|id| scope.permission(id)).transpose()? == Some(2);
+    let common_only = std::env::var("ASTERING_SERVICE_ENABLEOPENIDTEAMUSERSEARCH")
+        .or_else(|_| std::env::var("VIKUNJA_SERVICE_ENABLEOPENIDTEAMUSERSEARCH"))
+        .is_ok_and(|v| v.eq_ignore_ascii_case("true"));
+    let items=sqlx::query(
+        "WITH memberships AS (
+            SELECT tm.user_id,bool_or(COALESCE(t.external_id,'')<>'') AS external
+            FROM team_members mine JOIN team_members tm USING(team_id) JOIN teams t ON t.id=tm.team_id
+            WHERE mine.user_id=$1 GROUP BY tm.user_id
+         ), ancestors AS (SELECT ancestor_id AS id FROM project_ancestors WHERE project_id=$2),
+         participants AS (
+            SELECT owner_id uid FROM projects JOIN ancestors USING(id)
+            UNION SELECT user_id FROM users_projects up JOIN ancestors a ON a.id=up.project_id
+            UNION SELECT tm.user_id FROM team_projects tp JOIN ancestors a ON a.id=tp.project_id
+              JOIN team_members tm USING(team_id) JOIN teams t ON t.id=tm.team_id
+              WHERE $4 OR ($5 AND t.is_public) OR EXISTS(SELECT FROM team_members x
+                WHERE x.team_id=tm.team_id AND x.user_id=$1)
+         )
+         SELECT u.id,COALESCE(u.name,'') name,u.username,u.created,u.updated,u.bot_owner_id
+         FROM users u LEFT JOIN memberships m ON m.user_id=u.id
+         WHERE (COALESCE(u.bot_owner_id,0)=0 OR u.bot_owner_id=$1)
+           AND (NOT $6 OR m.user_id IS NOT NULL OR u.bot_owner_id=$1)
+           AND ($2 IS NULL OR u.id IN(SELECT uid FROM participants))
+           AND (($2 IS NOT NULL AND cardinality($3::text[])=0)
+             OR EXISTS(SELECT FROM unnest($3::text[]) terms(q)
+                WHERE lower(u.username)=lower(q)
+                  OR (($2 IS NOT NULL OR u.bot_owner_id=$1) AND position(lower(q) in lower(u.username))>0)
+                  OR (($2 IS NOT NULL OR u.bot_owner_id=$1 OR u.discoverable_by_name OR m.external)
+                      AND position(lower(q) in lower(u.name))>0)
+                  OR ((u.discoverable_by_email OR m.external) AND u.email=q)))
+         ORDER BY u.id")
+        .bind(actor.id()).bind(project.map(|id|id.0)).bind(&terms).bind(admin).bind(public_teams()).bind(common_only)
+        .fetch_all(&mut *tx).await?.iter().map(person).collect::<Result<Vec<_>>>()?;
+    tx.commit().await?;
+    Ok(app.envelope(
+        "PaginatedUser",
+        json!({"page":1,"per_page":items.len(),"total":items.len(),
+        "total_pages":usize::from(!items.is_empty()),"items":items}),
+    ))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub(super) struct Grant {
+    username: String,
+    team_id: i64,
+    permission: i64,
+    #[serde(rename = "$schema")]
+    _schema: Option<String>,
+}
+
+enum Recipient {
+    User(String),
+    Team(i64),
+}
+enum Change {
+    Grant(i64),
+    Update(i64),
+    Revoke,
+}
+
+pub(super) async fn share_user(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(p): Path<ProjectId>,
+    Json(body): Json<Grant>,
+) -> Result<Response> {
+    change(
+        &app,
+        &actor,
+        p,
+        Recipient::User(body.username),
+        Change::Grant(body.permission),
+    )
+    .await
+}
+pub(super) async fn share_team(
+    State(app): State<Application>,
+    actor: Actor,
+    Path(p): Path<ProjectId>,
+    Json(body): Json<Grant>,
+) -> Result<Response> {
+    change(
+        &app,
+        &actor,
+        p,
+        Recipient::Team(body.team_id),
+        Change::Grant(body.permission),
+    )
+    .await
+}
+pub(super) async fn update_user(
+    State(app): State<Application>,
+    actor: Actor,
+    Path((p, name)): Path<(ProjectId, String)>,
+    Json(body): Json<Grant>,
+) -> Result<Response> {
+    change(
+        &app,
+        &actor,
+        p,
+        Recipient::User(name),
+        Change::Update(body.permission),
+    )
+    .await
+}
+pub(super) async fn update_team(
+    State(app): State<Application>,
+    actor: Actor,
+    Path((p, id)): Path<(ProjectId, i64)>,
+    Json(body): Json<Grant>,
+) -> Result<Response> {
+    change(
+        &app,
+        &actor,
+        p,
+        Recipient::Team(id),
+        Change::Update(body.permission),
+    )
+    .await
+}
+pub(super) async fn remove_user(
+    State(app): State<Application>,
+    actor: Actor,
+    Path((p, name)): Path<(ProjectId, String)>,
+) -> Result<Response> {
+    change(&app, &actor, p, Recipient::User(name), Change::Revoke).await
+}
+pub(super) async fn remove_team(
+    State(app): State<Application>,
+    actor: Actor,
+    Path((p, id)): Path<(ProjectId, i64)>,
+) -> Result<Response> {
+    change(&app, &actor, p, Recipient::Team(id), Change::Revoke).await
+}
+
+async fn allowed_team(db: &mut PgConnection, id: i64, uid: i64, create: bool) -> Result<()> {
+    let visible: bool = sqlx::query_scalar(
+        "SELECT (is_public AND $2) OR EXISTS(
+        SELECT FROM team_members WHERE user_id=$3 AND team_id=$1) FROM teams WHERE id=$1 FOR SHARE",
+    )
+    .bind(id)
+    .bind(public_teams())
+    .bind(uid)
+    .fetch_optional(db)
+    .await?
+    .ok_or(MISSING_TEAM)?;
+    if create && !visible {
+        return Err(Problem::denied());
+    }
+    Ok(())
+}
+
+async fn change(
+    app: &Application,
+    actor: &Actor,
+    p: ProjectId,
+    recipient: Recipient,
+    change: Change,
+) -> Result<Response> {
+    let permission = match change {
+        Change::Grant(level) | Change::Update(level) if !(0..=2).contains(&level) => {
+            return Err(Problem::Request(
+                StatusCode::BAD_REQUEST,
+                9001,
+                "The permission is invalid.",
+            ));
+        }
+        Change::Grant(level) | Change::Update(level) => level,
+        Change::Revoke => 0,
+    };
+    let create = matches!(change, Change::Grant(_));
+    let mut tx = project_tx(app, actor, p).await?;
+    let (table, key, id, duplicate, missing, mut body) = match &recipient {
+        Recipient::User(name) => {
+            let uid = user(&mut tx, name, create).await?;
+            let owner: i64 = sqlx::query_scalar("SELECT owner_id FROM projects WHERE id=$1")
+                .bind(p)
+                .fetch_one(&mut *tx)
+                .await?;
+            if owner == uid && create {
+                return Err(USER_EXISTS);
+            }
+            (
+                "users_projects",
+                "user_id",
+                uid,
+                USER_EXISTS,
+                NO_USER,
+                json!({"username":name}),
+            )
+        }
+        Recipient::Team(team) => {
+            allowed_team(&mut tx, *team, actor.id(), create).await?;
+            (
+                "team_projects",
+                "team_id",
+                *team,
+                TEAM_EXISTS,
+                NO_TEAM,
+                json!({"team_id":team}),
+            )
+        }
+    };
+    // Only the two table/key constants above can reach the statement text.
+    let condition = format!("project_id=$1 AND {key}=$2");
+    let now = Utc::now().naive_utc();
+    let result = if matches!(change, Change::Revoke) {
+        let deleted = sqlx::query(&format!("DELETE FROM {table} WHERE {condition}"))
+            .bind(p)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        if deleted.rows_affected() == 0 {
+            return Err(missing);
+        }
+        let users = match recipient {
+            Recipient::User(_) => vec![id],
+            Recipient::Team(team) => member_ids(&mut tx, team).await?,
+        };
+        cleanup(&mut tx, &users, &[p.0]).await?;
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        let (sql, status) = if create {
+            (
+                format!(
+                    "INSERT INTO {table}(project_id,{key},permission,created,updated)
+                SELECT $1,$2,$3,$4,$4 WHERE NOT EXISTS(SELECT FROM {table} WHERE {condition})"
+                ),
+                StatusCode::CREATED,
+            )
+        } else {
+            (
+                format!("UPDATE {table} SET permission=$3,updated=$4 WHERE {condition}"),
+                StatusCode::OK,
+            )
+        };
+        let row: Option<(i64, NaiveDateTime, NaiveDateTime)> =
+            sqlx::query_as(&format!("{sql} RETURNING id,created,updated"))
+                .bind(p)
+                .bind(id)
+                .bind(permission)
+                .bind(now)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let (key, created, updated) = row.ok_or(if create { duplicate } else { missing })?;
+        body["id"] = key.into();
+        body["permission"] = permission.into();
+        body["created"] = stamp(Some(created)).into();
+        body["updated"] = stamp(Some(updated)).into();
+        (status, Json(body)).into_response()
+    };
+    sqlx::query("UPDATE projects SET updated=$2 WHERE id=$1")
+        .bind(p)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(result)
+}

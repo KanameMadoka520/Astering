@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 mod access;
 mod board;
+mod collaboration;
 mod config;
 mod error;
 mod mutations;
@@ -31,6 +32,7 @@ struct Shared {
     pool: PgPool,
     auth: Identity,
     conversations: Directory,
+    usage: collaboration::Usage,
     page_max: u32,
     public_url: String,
     local_enabled: bool,
@@ -54,6 +56,7 @@ impl Actor {
 
 impl Application {
     pub async fn connect(cfg: Config) -> std::result::Result<Self, &'static str> {
+        let usage = collaboration::Usage::new(cfg.files.clone());
         let conversations = Directory::new(cfg.files, &cfg.secret, cfg.page_max as usize)
             .map_err(|_| "Cannot initialize conversation directory")?;
         let pool=PgPoolOptions::new().max_connections(cfg.connections)
@@ -71,6 +74,7 @@ impl Application {
             pool,
             auth,
             conversations,
+            usage,
             page_max: cfg.page_max,
             public_url: cfg.public_url,
             local_enabled,
@@ -84,6 +88,7 @@ impl Application {
             .route("/health", get(health))
             .route("/info", get(info))
             .merge(projects::routes())
+            .merge(collaboration::routes())
             .merge(board::routes())
             .merge(tasks::routes())
             .with_state(self.clone())
