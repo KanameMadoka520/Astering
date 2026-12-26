@@ -1,0 +1,276 @@
+//! All changes, including placeholders and alarms, share the same transaction
+//! and notification hooks as native task edits. Never look up a foreign UID
+//! without first restricting the query to the viewer's project scope.
+use super::{parse::Edit, *};
+use crate::{
+    mutations::{self, Op},
+    tasks::{labels, lifecycle, relations},
+};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+
+fn validate(uid: &str) -> Result<()> {
+    if uid.is_empty() || uid.chars().count() > 250 || uid.contains(char::is_control) {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+pub(super) async fn store(
+    app: &Application,
+    actor: &CalendarUser,
+    p: ProjectId,
+    uid: String,
+    headers: &HeaderMap,
+    body: Option<&[u8]>,
+) -> Result<Response> {
+    validate(&uid)?;
+    let parsed = body.map(|b| parse::edit(b, &uid)).transpose()?;
+    let mut tx = app.write(actor, p).await?;
+    let current: Vec<(TaskId, NaiveDateTime)> = sqlx::query_as(
+        "SELECT id,updated FROM tasks
+       WHERE project_id=$1 AND uid=$2 AND deleted_at IS NULL ORDER BY id LIMIT 2 FOR UPDATE",
+    )
+    .bind(p)
+    .bind(&uid)
+    .fetch_all(&mut *tx)
+    .await?;
+    if current.len() > 1 {
+        return Err(Problem::conflict());
+    }
+    let old = current.first().map(|(id, t)| agenda::tag(id.0, *t));
+    condition(headers, old.as_deref(), false)?;
+    let Some(mut edit) = parsed else {
+        let (id, _) = current.first().ok_or_else(missing)?;
+        lifecycle::remove_in(&mut tx, actor, p, *id).await?;
+        tx.commit().await?;
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    };
+    let id = if let Some((id, _)) = current.first() {
+        prepare(&mut tx, *id, &mut edit).await?;
+        let ops = edit
+            .fields
+            .into_iter()
+            .map(|(key, value)| Op {
+                op: "replace".into(),
+                path: format!("/{key}"),
+                value,
+            })
+            .collect::<Vec<_>>();
+        if !ops.is_empty() {
+            mutations::apply_patch(app, &mut tx, actor, *id, p, ops).await?;
+        }
+        *id
+    } else {
+        // A placeholder with this identifier in a different visible project
+        // does not authorize creation through a mismatched project URL.
+        let visible = Access::load(&mut tx, actor).await?.ids();
+        if sqlx::query_scalar::<_,bool>("SELECT exists(SELECT FROM tasks WHERE uid=$1 AND deleted_at IS NULL AND project_id=ANY($2))").bind(&uid).bind(visible).fetch_one(&mut *tx).await?{
+            return Err(missing())
+        }
+        prepare_html(&mut edit, None).await?;
+        create(&mut tx, actor, p, &uid, json!(edit.fields)).await?
+    };
+    if let Some(selected) = edit.labels {
+        apply_labels(&mut tx, actor, id, selected).await?;
+    }
+    apply_edges(&mut tx, actor, p, id, edit.edges).await?;
+    let updated: NaiveDateTime = sqlx::query_scalar(
+        "UPDATE tasks SET updated=clock_timestamp()
+        WHERE id=$1 AND project_id=$2 AND deleted_at IS NULL RETURNING updated",
+    )
+    .bind(id)
+    .bind(p)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE projects SET updated=$2 WHERE id=$1")
+        .bind(p)
+        .bind(updated)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok((
+        StatusCode::CREATED,
+        [(header::ETAG, agenda::tag(id.0, updated))],
+    )
+        .into_response())
+}
+
+async fn create(
+    db: &mut PgConnection,
+    actor: &CalendarUser,
+    p: ProjectId,
+    uid: &str,
+    value: Value,
+) -> Result<TaskId> {
+    let task = serde_json::from_value(value).map_err(|_| invalid())?;
+    let item = mutations::create_in(db, actor, p, task, uid).await?;
+    Ok(TaskId(item["id"].as_i64().ok_or_else(invalid)?))
+}
+async fn prepare_html(edit: &mut Edit, before: Option<String>) -> Result<()> {
+    let Some(Value::String(raw)) = edit.fields.remove("description") else {
+        return Ok(());
+    };
+    if raw.len() > 1_000_000 {
+        return Err(invalid());
+    }
+    let html = tokio::task::spawn_blocking(move || {
+        use pulldown_cmark::{Event, Options, Parser, html};
+        if let Some(article) = before
+            && calendar::markdown(&article)? == raw
+        {
+            return Ok(None);
+        }
+        let items = Parser::new_ext(&raw, Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES)
+            .map(|event| match event {
+                Event::Html(t) | Event::InlineHtml(t) => Event::Text(t),
+                v => v,
+            });
+        let mut output = String::new();
+        html::push_html(&mut output, items);
+        Ok::<_, Problem>(Some(output))
+    })
+    .await
+    .map_err(|_| limit())??;
+    if let Some(html) = html {
+        edit.fields.insert("description", json!(html));
+    }
+    Ok(())
+}
+async fn prepare(db: &mut PgConnection, id: TaskId, edit: &mut Edit) -> Result<()> {
+    let (body, mode, seconds): (Option<String>, i32, Option<i64>) =
+        sqlx::query_as("SELECT description,repeat_mode,repeat_after FROM tasks WHERE id=$1")
+            .bind(id)
+            .fetch_one(&mut *db)
+            .await?;
+    prepare_html(edit, body).await?;
+    // The exported INTERVAL cannot encode .81's repeat-from-completion mode.
+    if mode == 2 && edit.fields.get("repeat_after") == Some(&json!(seconds)) {
+        edit.fields.remove("repeat_mode");
+    }
+    if let Some(Value::Array(reminders)) = edit.fields.get_mut("reminders") {
+        let offsets:Vec<i64>=sqlx::query_scalar("SELECT coalesce(relative_period,0) FROM task_reminders WHERE task_id=$1 AND relative_to='routine_period_end'")
+          .bind(id).fetch_all(db).await?;
+        reminders.extend(
+            offsets
+                .iter()
+                .map(|n| json!({"relative_to":"routine_period_end","relative_period":n})),
+        );
+    }
+    Ok(())
+}
+
+async fn apply_labels(
+    db: &mut PgConnection,
+    actor: &CalendarUser,
+    id: TaskId,
+    mut names: BTreeSet<String>,
+) -> Result<()> {
+    let previous:Vec<(i64,String)>=sqlx::query_as("SELECT l.id,l.title FROM labels l JOIN label_tasks t ON l.id=t.label_id WHERE t.task_id=$1 ORDER BY l.id FOR SHARE OF l")
+        .bind(id).fetch_all(&mut *db).await?;
+    for (key, name) in previous {
+        if !names.remove(&name) {
+            labels::detach_in(db, id, key).await?;
+        }
+    }
+    if names.is_empty() {
+        return Ok(());
+    }
+    let acl = Access::load(db, actor).await?;
+    let known:BTreeMap<String,i64>=sqlx::query_as("SELECT l.title,min(l.id) FROM labels l LEFT JOIN users u ON u.id=l.created_by_id WHERE l.title=ANY($1)
+        AND (l.created_by_id=$2 OR u.bot_owner_id=$2 OR EXISTS(SELECT FROM label_tasks lt JOIN tasks t ON t.id=lt.task_id WHERE lt.label_id=l.id
+        AND t.project_id=ANY($3) AND t.deleted_at IS NULL)) GROUP BY l.title")
+        .bind(names.iter().collect::<Vec<_>>()).bind(actor.id()).bind(acl.ids()).fetch_all(&mut *db).await?
+        .into_iter().collect();
+    for title in names {
+        let label = if let Some(label) = known.get(&title) {
+            *label
+        } else {
+            labels::new_in(db, actor, &json!({"title":title})).await?["id"]
+                .as_i64()
+                .ok_or_else(invalid)?
+        };
+        labels::attach_in(db, actor, id, label).await?;
+    }
+    Ok(())
+}
+
+async fn apply_edges(
+    db: &mut PgConnection,
+    actor: &CalendarUser,
+    p: ProjectId,
+    id: TaskId,
+    requested: BTreeSet<(&'static str, String)>,
+) -> Result<()> {
+    let acl = Access::load(db, actor).await?;
+    let candidates = requested.iter().map(|(_, key)| key).collect::<Vec<_>>();
+    for uid in &candidates {
+        validate(uid)?
+    }
+    let rows:Vec<(TaskId,ProjectId,String,Option<String>)>=sqlx::query_as("SELECT t.id,t.project_id,t.uid,r.relation_kind
+        FROM tasks t LEFT JOIN task_relations r ON r.other_task_id=t.id AND r.task_id=$1 AND r.relation_kind IN ('parenttask','subtask')
+        WHERE (r.id IS NOT NULL OR t.uid=ANY($2)) AND t.project_id=ANY($3) AND t.deleted_at IS NULL AND t.uid<>''
+        ORDER BY t.id LIMIT 2049 FOR UPDATE OF t NOWAIT")
+        .bind(id).bind(&candidates).bind(acl.ids()).fetch_all(&mut *db).await?;
+    if rows.len() > 2048 {
+        return Err(limit());
+    }
+    let projects = rows.iter().map(|r| r.1.0).collect::<Vec<_>>();
+    if !projects.is_empty() {
+        // We already hold the edited project. Never wait on a remote lock
+        // while holding it. Recheck all remote grants after the gate.
+        sqlx::query("SELECT id FROM projects WHERE id IN (SELECT ancestor_id FROM project_ancestors WHERE project_id=ANY($1)) ORDER BY id FOR SHARE NOWAIT")
+            .bind(&projects).execute(&mut *db).await?;
+        let acl = Access::load(db, actor).await?;
+        for project in projects {
+            acl.permission(ProjectId(project))?;
+        }
+    }
+    let mut targets = BTreeMap::new();
+    let mut retained = BTreeSet::new();
+    let explicit_children = requested.iter().any(|(kind, _)| *kind == "subtask");
+    for (other, _, uid, edge) in rows {
+        if other == id
+            || targets
+                .insert(uid.clone(), other)
+                .is_some_and(|prior| prior != other)
+        {
+            return Err(Problem::conflict());
+        }
+        if let Some(kind) = edge {
+            if requested.contains(&(kind.as_str(), uid.clone())) {
+                retained.insert((kind, uid));
+            } else if kind == "parenttask" || explicit_children {
+                relations::remove_in(db, id, other, &kind).await?;
+            }
+        }
+    }
+    let mut pending = 0;
+    for (kind, uid) in requested {
+        if retained.contains(&(kind.to_owned(), uid.clone())) {
+            continue;
+        }
+        let other = if let Some(other) = targets.get(&uid) {
+            *other
+        } else {
+            // Match .81's out-of-order sync. Missing and unauthorized UIDs
+            // both produce a placeholder solely in the caller's own scope.
+            if pending == 50 {
+                continue;
+            }
+            pending += 1;
+            let other = create(
+                db,
+                actor,
+                p,
+                &uid,
+                json!({"title":format!("DUMMY-UID-{uid}")}),
+            )
+            .await?;
+            targets.insert(uid, other);
+            other
+        };
+        relations::create_in(db, actor, id, other, kind).await?;
+    }
+    Ok(())
+}

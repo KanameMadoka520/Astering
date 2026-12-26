@@ -8,6 +8,7 @@ mod client_notifications;
 mod collaboration;
 mod compass;
 mod config;
+mod dav;
 mod drive;
 mod error;
 mod filters;
@@ -166,6 +167,9 @@ impl Application {
             ));
         // Mount absolute API paths once. HTML fallback is confined to the separate UI router.
         let mut root = api;
+        if self.0.auth.calendar_enabled() {
+            root = root.merge(dav::routes().with_state(self.clone()));
+        }
         if let Some(dir) = self.0.web_root.as_ref() {
             root = resources::attach(root, dir);
         }
@@ -208,6 +212,7 @@ async fn info(State(app): State<Application>) -> Json<Value> {
         "user_deletion_enabled":app.0.auth.deletion_enabled(),
         "link_sharing_enabled":app.0.auth.links_enabled(),
         "public_teams_enabled":collaboration::public_teams(),
+        "caldav_enabled":app.0.auth.calendar_enabled(),
         "webhooks_enabled":webhooks::enabled(),
         "max_file_size":app.0.drive.max_file_size(),
         "task_attachments_enabled":app.0.drive.attachments,
