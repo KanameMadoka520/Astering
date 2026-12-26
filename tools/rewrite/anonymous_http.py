@@ -28,14 +28,26 @@ def observe(base,cases):
                 params.update(json=[],headers={'Content-Type':'application/json-patch+json'})
             elif method != 'DELETE':
                 params.update(json={})
-            with client.request(method,base+'/v2'+path,timeout=10,allow_redirects=False,**params) as r:
+            try:
+                reply=client.request(method,base+'/v2'+path,timeout=10,allow_redirects=False,**params)
+            except requests.RequestException as error:
+                raise RuntimeError(f'{i} {name} anonymous request aborted') from error
+            with reply as r:
                 if r.status_code == 429 or r.status_code>=500:
                     raise RuntimeError(f'{i} HTTP {r.status_code}')
                 yield i,name,r.status_code
 
 
 def verify(db,files,engine,cases):
-    with engine(db,files) as base:
+    # The disposable .81 compose service explicitly enables registration.
+    # Match that switch for this comparison only. Keep the candidate's actual
+    # default closed and continue to test the closed path in identity tests.
+    options = {"enable_registration": True} if engine is new else {}
+    with engine(db,files,**options) as base:
+        with requests.Session() as client:
+            client.trust_env=False
+            info=client.get(base+"/v2/info",timeout=10).json()
+            assert info["auth"]["local"]["registration_enabled"] is True
         before = manifest(db,files)
         result = list(observe(base,cases))
         after = manifest(db,files)

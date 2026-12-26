@@ -133,7 +133,7 @@ def old(db,files,*,operator=0):
 
 
 @contextmanager
-def new(db,files,*,automation_clock=False,bark_queue=False,hook_mode=None,local_smtp=None,cloud_probe=False,account_preview=False,operator=0):
+def new(db,files,*,automation_clock=False,bark_queue=False,hook_mode=None,local_smtp=None,cloud_probe=False,account_preview=False,operator=0,enable_registration=False):
     assert db in created
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0))
@@ -147,6 +147,8 @@ def new(db,files,*,automation_clock=False,bark_queue=False,hook_mode=None,local_
         env.update(ASTERING_JOBS_MAIL="1",ASTERING_MAILER_ENABLED="true",
             ASTERING_MAILER_HOST="127.0.0.1",ASTERING_MAILER_PORT=str(local_smtp),
             ASTERING_MAILER_AUTHTYPE="none",ASTERING_MAILER_FROMEMAIL="sender@example.test")
+    if enable_registration:
+        env["ASTERING_SERVICE_ENABLEREGISTRATION"]="true"
     if account_preview:
         assert local_smtp is not None
         env.update(ASTERING_SERVICE_ENABLEREGISTRATION='true',ASTERING_WEB_ROOT=str(ROOT/'web/dist'),
