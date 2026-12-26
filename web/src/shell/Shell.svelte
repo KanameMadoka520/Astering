@@ -4,7 +4,6 @@
 	import {
 		Tags,
 		UsersRound,
-		Share2,
 		HardDrive,
 		CalendarDays,
 		Orbit,
@@ -33,6 +32,7 @@
 	import { countDeviceDrafts, clearDeviceDrafts } from '../compass/storage'
 	import Issue from './Issue.svelte'
 	import Brand from './Brand.svelte'
+	import ProjectMenu from './ProjectMenu.svelte'
 	import Control from '../speech/Control.svelte'
 	import Dashboard from '../workspace/Dashboard.svelte'
 	import Library from '../workspace/Library.svelte'
@@ -99,7 +99,7 @@
 		drive: zh ? '我的网盘' : 'Drive',
 		tags: zh ? '标签' : 'Labels',
 		teams: zh ? '团队' : 'Teams',
-		share: zh ? '项目共享' : 'Project sharing',
+
 		library: zh ? '项目' : 'Projects',
 		account: zh ? '账户与显示' : 'Account and display',
 		close: zh ? '关闭' : 'Close',
@@ -185,7 +185,7 @@
 		<LayoutDashboard size={20} />{full || zh ? labels.home : 'Home'}
 	</a>
 	<a
-		class={{ current: ['projects', 'project', 'task', 'share', 'layouts'].includes(route.name) }}
+		class={{ current: ['projects', 'project', 'task', 'versions', 'share', 'layouts'].includes(route.name) }}
 		aria-current={route.name === 'projects' ? 'page' : undefined}
 		href="/projects"
 		onclick={(e) => go(e, '/projects')}
@@ -309,17 +309,9 @@
 	<span class="tagline">{zh ? 'Aster的AI集成工业系统' : 'Aster’s AI-integrated industrial system'}</span>
 	<span class="grow"></span>
 	{#if project && !masked}
-		{#if project.max_permission === 2 && !project.is_archived && route.name !== 'share'}
-			<a
-				class="icon-key"
-				href={'/projects/' + project.id + '/settings/share'}
-				aria-label={labels.share}
-				title={labels.share}
-				onclick={(e) => go(e, e.currentTarget.href)}
-			>
-				<Share2 size={18} />
-			</a>
-		{/if}
+		{#key project.id}
+			<ProjectMenu {nav} {lang} {project} />
+		{/key}
 		{#key project.id}
 			{#await import('../workspace/Announcement.svelte') then page}
 				<page.default {lang} {session} {project} />
@@ -428,6 +420,14 @@
 			{/await}
 		{:else if route.name === 'projects'}
 			<Library {session} {nav} {lang} projects={records} />
+		{:else if project && route.name === 'versions'}
+			{#key project.id}
+				{#await import('../versions/Versions.svelte')}
+					<div role="status" class="stage">{zh ? '正在读取历史版本…' : 'Opening version history…'}</div>
+				{:then page}
+					<page.default {project} {session} {lang} {nav} />
+				{:catch err}<Issue {lang} error={err} />{/await}
+			{/key}
 		{:else if project && route.name === 'share' && project.max_permission === 2 && !project.is_archived}
 			{#key project.id}
 				{#await import('../sharing/ProjectSharing.svelte')}

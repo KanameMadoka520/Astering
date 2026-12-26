@@ -16,6 +16,7 @@
 	import Message from './Message.svelte'
 	import Attachment from './Attachment.svelte'
 	import Execution from './Execution.svelte'
+	import VersionReceipts from './VersionReceipts.svelte'
 	let {
 		session,
 		chat,
@@ -218,6 +219,7 @@
 							{#if run.error || run.error_code}<div class="ar-warning">
 									{run.error || run.error_code}
 								</div>{/if}
+							<VersionReceipts {nav} {run} {zh} />
 							<div class="ar-metrics">
 								<time>{stamp(turn.finished)}</time>
 								{#if run.duration_ms}<span>{seconds(run.duration_ms)}</span>{/if}

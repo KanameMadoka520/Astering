@@ -34,6 +34,8 @@ export function route(url: URL) {
 			: Object.hasOwn(paths, url.pathname)
 				? paths[url.pathname as keyof typeof paths]
 				: 'missing'
+	const history = /^\/projects\/([1-9]\d*)\/versions\/?$/.exec(url.pathname)
+	if (history) return { name: 'versions', project: Number(history[1]), view: null, task: null } as const
 	const team = /^\/teams\/[1-9]\d*\/edit\/?$/.test(url.pathname)
 	const settings = /^\/projects\/([1-9]\d*)\/settings\/(views|share)\/?$/.exec(url.pathname)
 	const match = /^\/projects\/(\d+)(?:\/(\d+))?\/?$/.exec(url.pathname)

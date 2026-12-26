@@ -1,0 +1,118 @@
+<script lang="ts">
+	import { createQuery } from '@tanstack/svelte-query'
+	import { entity } from './service'
+	import { knownField, formatValue, fieldName } from './labels'
+	import type { Context, Entity } from './model'
+	import { positive } from '../drive/model'
+	import { zoneFor } from '../history/dates'
+	import Content from './Content.svelte'
+	import Issue from '../shell/Issue.svelte'
+	import Attachment from './Attachment.svelte'
+	let {
+		path,
+		session,
+		lang,
+		changes,
+	}: Pick<Context, 'session' | 'lang'> & { path: Entity; changes?: string[] | null } = $props()
+	let zh = $derived(lang === 'zh-CN'),
+		zone = $derived(zoneFor(session.user.settings?.timezone))
+	const result = createQuery(() => entity(session, path))
+	let current = $derived(result.data?.current_content)
+	let saved = $derived(result.data?.content)
+	let all = $state(false)
+	let filterable = $derived(!!current && !!saved && !!changes?.length)
+	let allowed = $derived(
+		[...new Set([...Object.keys(current ?? {}), ...Object.keys(saved ?? {})])].filter(knownField),
+	)
+	let keys = $derived(!all && filterable ? allowed.filter((k) => changes?.includes(k)) : allowed)
+	let sides = $derived([
+		{ label: zh ? '当前内容' : 'Current', item: current, saved: false },
+		{ label: zh ? '保存的内容' : 'Snapshot', item: saved, saved: true },
+	])
+</script>
+
+{#if result.isError}<Issue {lang} error={result.error} retry={() => result.refetch()} />
+{:else if result.isPending}<p role="status">{zh ? '正在比较内容…' : 'Comparing content…'}</p>
+{:else}
+	<div class="comparison">
+		{#if filterable}
+			<button class="action frame" aria-pressed={all} onclick={() => (all = !all)}>
+				{all ? (zh ? '仅显示差异' : 'Only changes') : zh ? '查看全部字段' : 'All fields'}
+			</button>
+			{#if changes?.some((k) => !knownField(k))}<p class="hint">
+					{zh
+						? '有些变化属于内部设置，未显示在字段列表中。'
+						: 'Some changed internal settings are not shown.'}
+				</p>{/if}
+		{/if}
+		<div class="sides">
+			{#each sides as side}
+				<section>
+					<h4>{side.label}</h4>
+					{#if side.item}
+						<dl>
+							{#each keys as key (key)}
+								<dt>{fieldName(key, path.kind, zh)}</dt>
+								<dd>
+									{#if ['content', 'body', 'description'].includes(key) && typeof side.item[key] === 'string' && side.item[key]}
+										<Content {session} scope={path} html={String(side.item[key])} saved={side.saved} {zh} />
+									{:else}{formatValue(side.item[key], key, path.kind, lang, zone)}{/if}
+								</dd>
+							{/each}
+						</dl>
+					{:else}<p class="hint">{zh ? '此处不存在该内容。' : 'This item is absent.'}</p>{/if}
+				</section>
+			{/each}
+		</div>
+		{#if path.kind === 'attachment' && positive(saved?.file_id)}
+			<Attachment
+				{session}
+				scope={path}
+				id={saved.file_id}
+				name={String(saved.name || saved.file_name || '#' + saved.file_id)}
+				image={String(saved.mime).startsWith('image/')}
+				{zh}
+			/>
+		{/if}
+	</div>
+{/if}
+
+<style>
+	.comparison {
+		padding: 10px 0;
+		overflow-wrap: anywhere;
+	}
+	.sides {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+		gap: 10px;
+		margin-block: 10px;
+	}
+	section {
+		min-width: 0;
+		background: var(--paper);
+		padding: 12px;
+	}
+	section + section {
+		box-shadow: inset 0 2px var(--blue);
+	}
+	h4 {
+		margin: 0 0 8px;
+	}
+	dl {
+		margin: 0;
+	}
+	dt {
+		font-size: 0.77rem;
+		color: var(--muted);
+		margin: 8px 0 1px;
+	}
+	dd {
+		margin: 0;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+		max-height: 46dvh;
+		overflow: auto;
+		line-height: 1.55;
+	}
+</style>

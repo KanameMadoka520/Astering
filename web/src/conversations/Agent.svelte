@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Control from '../speech/Control.svelte'
+	import VersionReview from './VersionReview.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import {
 		ArrowUp,
@@ -396,7 +397,15 @@
 					</button>
 				{/if}
 			{:else}
-				<small role="status">{zh ? '执行中' : 'Working'}</small>
+				<small role="status">
+					{last?.result?.stage === 'compacting'
+						? zh
+							? '正在压缩'
+							: 'Summarizing'
+						: zh
+							? '执行中'
+							: 'Working'}
+				</small>
 				<button
 					class="icon-key ar-stop"
 					disabled={lock}
@@ -585,6 +594,9 @@
 			</button>
 		</header>
 		{#if failure}<div class="ar-warning" role="alert">{failure}</div>{/if}
+		{#if !operation.external && (operation.tool === 'save_project_version' || operation.tool === 'restore_project_version')}
+			<VersionReview {operation} {zh} dirty={edited !== operation.arguments} />
+		{/if}
 		<strong>{zh ? '修改前' : 'Before'}</strong>
 		<pre>{pretty(operation.before)}</pre>
 		<strong>{zh ? '修改后' : 'After'}</strong>
