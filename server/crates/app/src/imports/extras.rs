@@ -2,8 +2,8 @@
 //! pending model jobs. Sentences retain their timeline and are not appended
 //! a second time to an already exported article.
 use crate::{
-    Actor, Application, Problem, Result,
-    access::ProjectId,
+    Application, Problem, Result,
+    access::{ProjectId, Subject},
     notes::{
         self,
         capture::{Capture, Sentence},
@@ -148,7 +148,7 @@ impl Extras {
         self,
         db: &mut PgConnection,
         app: &Application,
-        actor: &Actor,
+        actor: &dyn Subject,
         keys: &Keys,
     ) -> Result<()> {
         let uid = actor.id();

@@ -2,7 +2,11 @@
 //! maps scoped to the job. No old project, membership or credential can be
 //! referenced by an archive. All records and success state commit together.
 use super::sources::{Project, Task};
-use crate::{Actor, Application, Problem, Result, access::TaskId, drive::import::Batch};
+use crate::{
+    Application, Problem, Result,
+    access::{AccountActor, Subject, TaskId},
+    drive::import::Batch,
+};
 use sqlx::PgConnection;
 use std::collections::{BTreeMap, HashMap, HashSet};
 mod rows;
@@ -12,7 +16,7 @@ type LabelKey = (String, String);
 
 pub(super) async fn write(
     app: &Application,
-    actor: &Actor,
+    actor: &AccountActor,
     projects: Vec<Project>,
     run: i64,
     extra: super::extras::Extras,
@@ -26,7 +30,7 @@ pub(super) async fn write(
         .await
         .map_err(|_| Problem::invalid())??;
     let batch = Batch::stage(app, &mut projects).await?;
-    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    let mut tx = actor.begin(app).await?;
     let mut keys = super::extras::Keys::default();
     let mut tasks = HashMap::new();
     let mut links = Vec::new();
@@ -109,7 +113,7 @@ pub(super) async fn write(
         .await?;
     }
     extra.save(&mut tx, app, actor, &keys).await?;
-    actor.0.revalidate(&mut tx).await?;
+    actor.revalidate(&mut tx).await?;
     super::complete(&mut tx, actor.id(), run).await?;
     // Only the outcome of COMMIT can be ambiguous. Do not lose data on
     // connection interruption after PostgreSQL has already persisted it.
@@ -120,7 +124,7 @@ pub(super) async fn write(
 
 async fn label_id(
     db: &mut PgConnection,
-    actor: &Actor,
+    actor: &AccountActor,
     labels: &mut HashMap<LabelKey, i64>,
     key: LabelKey,
 ) -> Result<i64> {

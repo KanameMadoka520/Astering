@@ -1,0 +1,115 @@
+//! One grant per verb and domain. A task-order grant must not imply general
+//! task update, and project hooks must never give access to personal hooks.
+use super::scopes::Scope;
+pub(super) const ROUTES: &[Scope] = &[
+    ("other", "user", "GET", "/user"),
+    (
+        "projects",
+        "announcement",
+        "GET",
+        "/projects/{project}/announcement",
+    ),
+    (
+        "projects",
+        "announcement_update",
+        "PUT",
+        "/projects/{project}/announcement",
+    ),
+    (
+        "projects",
+        "completion",
+        "POST",
+        "/projects/{project}/completion",
+    ),
+    ("projects", "history", "GET", "/projects/history"),
+    ("projects", "timeline", "GET", "/projects/timeline"),
+    (
+        "projects",
+        "views_task_order",
+        "GET",
+        "/projects/{project}/views/{view}/task-order",
+    ),
+    (
+        "projects",
+        "views_task_order_create",
+        "POST",
+        "/projects/{project}/views/{view}/task-order",
+    ),
+    (
+        "projects_webhooks",
+        "read_all",
+        "GET",
+        "/projects/{project}/webhooks",
+    ),
+    (
+        "projects_webhooks",
+        "create",
+        "POST",
+        "/projects/{project}/webhooks",
+    ),
+    (
+        "projects_webhooks",
+        "update",
+        "PUT",
+        "/projects/{project}/webhooks/{webhook}",
+    ),
+    (
+        "projects_webhooks",
+        "delete",
+        "DELETE",
+        "/projects/{project}/webhooks/{webhook}",
+    ),
+    ("webhooks", "events", "GET", "/webhooks/events"),
+    ("migration", "csv_detect", "POST", "/migration/csv/detect"),
+    ("migration", "csv_preview", "POST", "/migration/csv/preview"),
+    ("migration", "csv_migrate", "POST", "/migration/csv/migrate"),
+    ("migration", "csv_status", "GET", "/migration/csv/status"),
+    (
+        "migration",
+        "planka_migrate",
+        "POST",
+        "/migration/planka/migrate",
+    ),
+    (
+        "migration",
+        "planka_status",
+        "GET",
+        "/migration/planka/status",
+    ),
+    (
+        "migration",
+        "ticktick_migrate",
+        "POST",
+        "/migration/ticktick/migrate",
+    ),
+    (
+        "migration",
+        "ticktick_status",
+        "GET",
+        "/migration/ticktick/status",
+    ),
+    (
+        "migration",
+        "vikunja_file_migrate",
+        "POST",
+        "/migration/vikunja-file/migrate",
+    ),
+    (
+        "migration",
+        "vikunja_file_status",
+        "GET",
+        "/migration/vikunja-file/status",
+    ),
+    (
+        "migration",
+        "wekan_migrate",
+        "POST",
+        "/migration/wekan/migrate",
+    ),
+    (
+        "migration",
+        "wekan_status",
+        "GET",
+        "/migration/wekan/status",
+    ),
+];

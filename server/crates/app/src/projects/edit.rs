@@ -133,7 +133,7 @@ pub(super) async fn create(
 /// transaction. They never accept an existing database ID from an export.
 pub(crate) async fn imported(
     db: &mut PgConnection,
-    actor: &Actor,
+    actor: &dyn Subject,
     title: String,
     description: String,
     hex_color: String,
@@ -186,7 +186,7 @@ pub(super) struct Completion {
 
 pub(super) async fn complete(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<ProjectId>,
     Json(req): Json<Completion>,
 ) -> Result<(StatusCode, Json<Value>)> {
@@ -198,10 +198,10 @@ pub(super) async fn complete(
 
 pub(super) async fn completion_lock(
     app: &Application,
-    actor: &Actor,
+    actor: &AccountActor,
     id: ProjectId,
 ) -> Result<crate::access::Tx> {
-    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    let mut tx = actor.begin(app).await?;
     for pass in 0..2 {
         if crate::access::Access::load(&mut tx, actor)
             .await?
@@ -215,6 +215,7 @@ pub(super) async fn completion_lock(
                .bind(id).execute(&mut *tx).await?;
         }
     }
+    actor.revalidate(&mut tx).await?;
     Ok(tx)
 }
 pub(super) async fn complete_in(

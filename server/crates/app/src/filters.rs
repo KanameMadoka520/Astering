@@ -293,7 +293,7 @@ async fn save(
 pub(crate) async fn imported(
     db: &mut PgConnection,
     app: &Application,
-    actor: &crate::Actor,
+    actor: &dyn Subject,
     body: Value,
 ) -> Result<()> {
     store(db, app, actor, None, body).await.map(|_| ())

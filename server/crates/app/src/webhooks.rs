@@ -3,7 +3,7 @@
 //! link guest or an unrelated user, and never fetch credentials in list queries.
 use crate::{
     Actor, Application, Problem, Result,
-    access::{ProjectId, Tx},
+    access::{AccountActor, ProjectId, Subject, Tx},
     config::setting,
     query::Page,
 };
@@ -45,14 +45,22 @@ const EVENTS: &[&str] = &[
 ];
 
 pub(crate) fn enabled() -> bool {
-    setting("WEBHOOKS_ENABLED", "true").eq_ignore_ascii_case("true")
+    matches!(
+        setting("WEBHOOKS_ENABLED", "true")
+            .to_ascii_lowercase()
+            .as_str(),
+        "true" | "1"
+    )
 }
 pub(crate) fn routes() -> Router<Application> {
     if !enabled() {
         return Router::new();
     }
     Router::new()
-        .route("/webhooks/events", get(|_: Actor| async { Json(EVENTS) }))
+        .route(
+            "/webhooks/events",
+            get(|_: AccountActor| async { Json(EVENTS) }),
+        )
         .route(
             "/user/settings/webhooks/events",
             get(|_: Actor| async { Json(DIRECT) }),
@@ -81,7 +89,12 @@ struct Owner {
     user: i64,
 }
 impl Route {
-    async fn scope(&self, app: &Application, actor: &Actor, write: bool) -> Result<(Tx, Owner)> {
+    async fn scope(
+        &self,
+        app: &Application,
+        actor: &AccountActor,
+        write: bool,
+    ) -> Result<(Tx, Owner)> {
         if let Some(p) = self.project {
             if p.0 <= 0 {
                 return Err(Problem::denied());
@@ -103,6 +116,10 @@ impl Route {
                 },
             ))
         } else {
+            // The account routes intentionally have no API-key grants.
+            let AccountActor::Human(actor) = actor else {
+                return Err(Problem::denied());
+            };
             Ok((
                 app.0.auth.begin_authorized(&actor.0).await?,
                 Owner {
@@ -207,7 +224,7 @@ impl Owner {
 }
 async fn list(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(route): Path<Route>,
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
@@ -230,7 +247,7 @@ async fn list(
 }
 async fn create(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(route): Path<Route>,
     Json(target): Json<Target>,
 ) -> Result<(StatusCode, Json<Value>)> {
@@ -247,7 +264,7 @@ async fn create(
 }
 async fn update(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(route): Path<Route>,
     Json(changes): Json<Subscription>,
 ) -> Result<Json<Value>> {
@@ -274,7 +291,7 @@ async fn update(
 }
 async fn remove(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(route): Path<Route>,
 ) -> Result<StatusCode> {
     let (mut tx, scope) = route.scope(&app, &actor, true).await?;

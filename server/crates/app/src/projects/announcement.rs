@@ -42,7 +42,7 @@ pub(super) async fn get(db: &mut PgConnection, id: ProjectId) -> Result<Value> {
 
 pub(super) async fn read(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<ProjectId>,
     headers: HeaderMap,
 ) -> Result<Response> {
@@ -74,7 +74,7 @@ fn sanitize(body: String) -> String {
 
 pub(super) async fn put(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<ProjectId>,
     Json(note): Json<Notice>,
 ) -> Result<Json<Value>> {
@@ -82,7 +82,7 @@ pub(super) async fn put(
 }
 pub(super) async fn patch(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Path(id): Path<ProjectId>,
     Json(ops): Json<Vec<Op>>,
 ) -> Result<Json<Value>> {
@@ -91,7 +91,7 @@ pub(super) async fn patch(
 
 async fn update(
     app: Application,
-    actor: Actor,
+    actor: AccountActor,
     id: ProjectId,
     payload: Write,
 ) -> Result<Json<Value>> {
@@ -118,7 +118,7 @@ async fn update(
 }
 pub(super) async fn replace_in(
     db: &mut PgConnection,
-    actor: &Actor,
+    actor: &dyn Subject,
     id: ProjectId,
     old: &Value,
     notice: Notice,

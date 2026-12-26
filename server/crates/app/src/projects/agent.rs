@@ -52,7 +52,7 @@ pub(crate) async fn inspect(
         fields.insert("project".into(), pid);
     }
     let state = State(app.clone());
-    let actor = Actor(actor.0.clone());
+    let actor = AccountActor::from(actor);
     let result = match name {
         "list_project_timeline" => {
             timeline::read(
@@ -95,7 +95,9 @@ async fn locked(app: &Application, actor: &Actor, name: &str, args: &Value) -> R
     } else {
         let p = id(args)?;
         let mut tx = match name {
-            "set_project_completed" => edit::completion_lock(app, actor, p).await?,
+            "set_project_completed" => {
+                edit::completion_lock(app, &AccountActor::from(actor), p).await?
+            }
             "update_project" | "update_project_announcement" => app.write(actor, p).await?,
             _ => return Err(Problem::denied()),
         };

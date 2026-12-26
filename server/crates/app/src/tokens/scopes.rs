@@ -6,10 +6,11 @@ use astering_identity::{ApiKey, AuthError, Permissions};
 use axum::{extract::MatchedPath, http::request::Parts};
 use serde_json::{Value, json};
 
-type Scope = (&'static str, &'static str, &'static str, &'static str);
+pub(super) type Scope = (&'static str, &'static str, &'static str, &'static str);
 fn all() -> impl Iterator<Item = &'static Scope> {
     ROUTES
         .iter()
+        .chain(super::project_scopes::ROUTES)
         .chain(super::task_scopes::ROUTES)
         .chain(super::team_scopes::ROUTES)
         .chain(super::personal_scopes::ROUTES)
@@ -339,6 +340,7 @@ fn enabled(app: &Application, scope: &Scope) -> bool {
         ("tasks_attachments", _) | ("tasks", "attachments_preview") | ("drive", "files_attach") => {
             app.0.drive.attachments
         }
+        ("projects_webhooks" | "webhooks", _) => crate::webhooks::enabled(),
         ("projects_shares", _) => app.0.auth.links_enabled(),
         ("drive", "files_cover") | ("projects", "backgrounds_upload") => {
             app.0.drive.background_upload

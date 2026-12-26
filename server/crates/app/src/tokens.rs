@@ -2,6 +2,7 @@
 //! Cleartext keys appear solely in a successful issuance response.
 mod bots;
 pub(crate) mod personal_scopes;
+mod project_scopes;
 pub(crate) mod scopes;
 pub(crate) mod task_scopes;
 pub(crate) mod team_scopes;

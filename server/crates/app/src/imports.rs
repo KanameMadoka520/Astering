@@ -9,10 +9,13 @@ use extras::Extras;
 pub(crate) mod sources;
 mod store;
 
-use crate::{Actor, Application, Problem, Result};
+use crate::{
+    Actor, Application, Problem, Result,
+    access::{AccountActor, Subject},
+};
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Multipart, Path, State},
+    extract::{DefaultBodyLimit, Multipart, State},
     http::StatusCode,
     routing::{get, post},
 };
@@ -79,18 +82,38 @@ pub(super) fn routes(limit: usize, registry: &Registry) -> Router<Application> {
                             .migrations
                             .exchange(provider, actor.id(), &receipt.state, receipt.code)
                             .await?;
-                        start(app, actor, provider, Work::Cloud(client), slot).await
+                        start(
+                            app,
+                            AccountActor::Human(actor),
+                            provider,
+                            Work::Cloud(client),
+                            slot,
+                        )
+                        .await
                     },
                 )
                 .layer(DefaultBodyLimit::max(16 * 1024)),
             );
     }
+    // Match literal provider routes. Tokens must always bind to exactly one
+    // configured integration, including before multipart parsing begins.
+    for provider in registry.available() {
+        routes = routes.route(
+            &format!("/migration/{provider}/status"),
+            get(status).layer(axum::Extension(provider)),
+        );
+    }
+    for &provider in NAMES {
+        if provider != "planka" {
+            routes = routes.route(
+                &format!("/migration/{provider}/migrate"),
+                post(upload)
+                    .layer::<_, std::convert::Infallible>(axum::Extension(provider))
+                    .layer(DefaultBodyLimit::max(limit.min(64 * MIB) + MIB)),
+            );
+        }
+    }
     routes
-        .route("/migration/{provider}/status", get(status))
-        .route(
-            "/migration/{provider}/migrate",
-            post(upload).layer(DefaultBodyLimit::max(limit.min(64 * MIB) + MIB)),
-        )
         .route(
             "/migration/csv/detect",
             post(detect).layer(DefaultBodyLimit::max(limit.min(32 * MIB) + MIB)),
@@ -112,10 +135,10 @@ async fn release(db: &mut PgConnection, uid: i64) -> Result<()> {
 }
 async fn status(
     State(app): State<Application>,
-    actor: Actor,
-    Path(provider): Path<String>,
+    actor: AccountActor,
+    axum::Extension(provider): axum::Extension<&'static str>,
 ) -> Reply {
-    if !app.0.migrations.available().contains(&provider.as_str()) {
+    if !app.0.migrations.available().contains(&provider) {
         return Err(MISSING);
     }
     let mut db = app.0.pool.acquire().await?;
@@ -178,7 +201,7 @@ impl Work {
 }
 async fn start(
     app: Application,
-    actor: Actor,
+    actor: AccountActor,
     provider: &str,
     work: Work,
     permit: SemaphorePermit<'static>,
@@ -289,7 +312,7 @@ impl Form {
         Ok(Form { data, config, slot })
     }
 }
-async fn detect(State(app): State<Application>, _: Actor, parts: Multipart) -> Reply {
+async fn detect(State(app): State<Application>, _: AccountActor, parts: Multipart) -> Reply {
     let form = Form::read(parts, app.0.drive.upload_bytes().min(32 * MIB), false).await?;
     let result = tokio::task::spawn_blocking(move || {
         let _slot = form.slot;
@@ -299,7 +322,7 @@ async fn detect(State(app): State<Application>, _: Actor, parts: Multipart) -> R
     .map_err(|_| FAILED)??;
     Ok(app.envelope("DetectionResult", result))
 }
-async fn preview(State(app): State<Application>, _: Actor, parts: Multipart) -> Reply {
+async fn preview(State(app): State<Application>, _: AccountActor, parts: Multipart) -> Reply {
     let form = Form::read(parts, app.0.drive.upload_bytes().min(32 * MIB), true).await?;
     let result = tokio::task::spawn_blocking(move || {
         let _slot = form.slot;
@@ -311,11 +334,11 @@ async fn preview(State(app): State<Application>, _: Actor, parts: Multipart) -> 
 }
 async fn upload(
     State(app): State<Application>,
-    actor: Actor,
-    Path(provider): Path<String>,
+    actor: AccountActor,
+    axum::Extension(provider): axum::Extension<&'static str>,
     parts: Multipart,
 ) -> Reply {
-    if !NAMES.contains(&provider.as_str()) || provider == "planka" {
+    if !NAMES.contains(&provider) || provider == "planka" {
         return Err(MISSING);
     }
     let csv = provider == "csv";
@@ -335,7 +358,7 @@ async fn upload(
             form.slot,
         )
     } else {
-        let name = provider.clone();
+        let name = provider.to_string();
         tokio::task::spawn_blocking(move || {
             let (all, extra) = if name == "vikunja-file" {
                 backup::projects(&form.data)?
@@ -347,9 +370,13 @@ async fn upload(
         .await
         .map_err(|_| FAILED)??
     };
-    start(app, actor, &provider, work, slot).await
+    start(app, actor, provider, work, slot).await
 }
-async fn planka(State(app): State<Application>, actor: Actor, Json(config): Json<Planka>) -> Reply {
+async fn planka(
+    State(app): State<Application>,
+    actor: AccountActor,
+    Json(config): Json<Planka>,
+) -> Reply {
     let slot = permit()?;
     sources::check_planka(&config).await?;
     start(app, actor, "planka", Work::Remote(config), slot).await

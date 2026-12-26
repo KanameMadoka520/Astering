@@ -315,7 +315,7 @@ impl ResultSet {
 
 pub(super) async fn read(
     State(app): State<Application>,
-    actor: Actor,
+    actor: AccountActor,
     Query(input): Query<Params>,
 ) -> Result<Json<Value>> {
     let page = input.page.unwrap_or(1);
