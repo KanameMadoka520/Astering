@@ -74,6 +74,7 @@ try {
 			await body(a).fill('天文测绘 · 26 号')
 			await btn(a, '粗体').click()
 			await a.keyboard.insertText(' 北岸集合')
+			await expect(body(a).locator('strong')).toHaveText('北岸集合')
 			await dialog(a).locator('input').first().fill('北岸 · 远足计划')
 			await body(b).fill('下午三点出发')
 			await shot(a, 'edit', width)

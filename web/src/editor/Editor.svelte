@@ -136,8 +136,11 @@
 				aria-label={zh ? cn : en}
 				title={zh ? cn : en}
 				aria-pressed={active.includes(key)}
+				onmousedown={(e) => e.preventDefault()}
 				onclick={() => {
-					if (instance) command(instance)
+					if (!instance) return
+					command(instance)
+					if (key !== 'link') instance.view.focus()
 				}}
 			>
 				<Icon size={16} />
