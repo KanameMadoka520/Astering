@@ -19,6 +19,7 @@ serde_json = { version = "1", features = ["raw_value"] }
 thiserror = "2"
 tokio = { version = "1", features = ["rt", "sync", "time"] }
 uuid = { version = "1", features = ["serde", "v4"] }
+json-patch = { version = "6.0.0", default-features = false }
 
 [dev-dependencies]
 bcrypt = "0.19"
