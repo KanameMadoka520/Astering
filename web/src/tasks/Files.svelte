@@ -1,0 +1,383 @@
+<script lang="ts">
+	import { onDestroy } from 'svelte'
+	import { HardDrive, Paperclip, Image, Download, Upload, Unlink, ImageOff } from '@lucide/svelte'
+	import * as api from '@sdk/sdk.gen'
+	import type { DriveFile, TaskAttachment } from '@sdk/types.gen'
+	import type { Session } from '../core/session'
+	import type { Card } from '../board/hierarchy'
+	import type { BoardModel } from '../board/model.svelte'
+	import { size, entry } from '../drive/model'
+	import { downloadBlob, invalidateDrive } from '../drive/service'
+	import Modal from '../drive/Modal.svelte'
+	let { session, task, board }: { session: Session; task: Card; board: BoardModel } = $props()
+	let lang = $derived(board.props.lang),
+		zh = $derived(lang === 'zh-CN')
+	let writable = $derived(board.editable(task))
+	let picker = $state(false),
+		files = $state.raw<File[]>(),
+		removing = $state.raw<TaskAttachment>()
+	let display = $state.raw<TaskAttachment>(),
+		preview = $state('')
+	let note = $state(''),
+		error = $state(''),
+		busy = $state(false)
+	let input = $state<HTMLInputElement>()
+	let key = $derived('task:' + task.id)
+	let disabled = $derived(busy || board.pending.has(key))
+	let attachments = $derived(task.attachments ?? [])
+	let more = $state(12)
+	const life = new AbortController()
+	onDestroy(() => life.abort())
+	const image = (f: TaskAttachment) => /^image\/(png|jpe?g|gif|webp|bmp|tiff)$/i.test(f.file?.mime ?? '')
+	function failed() {
+		error = zh ? '未能确认操作。请先核对附件列表。' : 'Action unconfirmed. Check the attachment list.'
+	}
+	function path(f: TaskAttachment) {
+		return { task: task.id, attachment: f.id! }
+	}
+	async function refresh() {
+		if (session.signal.aborted) return
+		const keys = [
+			['board', task.project_id],
+			['views', task.project_id],
+			['task', task.id],
+			['upcoming'],
+			['calendar-tasks'],
+			['comments', task.id],
+		]
+		await Promise.all([
+			...keys.map((queryKey) => session.cache.invalidateQueries({ queryKey })),
+			invalidateDrive(session),
+		])
+	}
+	async function fromDrive(rows: DriveFile[]) {
+		if (disabled || !writable) return
+		busy = true
+		error = ''
+		note = ''
+		const selected = rows.map(entry)
+		const used = new Set(attachments.map((a) => a.file?.id))
+		let count = 0
+		try {
+			for (const row of selected) {
+				if (used.has(row.file_id)) continue
+				const { data } = await api.driveAttach({
+					client: session.client,
+					path: { file: row.file_id },
+					body: { task_id: task.id, revision: row.revision },
+					signal: life.signal,
+				})
+				if (!data.id || data.task_id !== task.id || data.file?.id !== row.file_id)
+					throw Error('Missing receipt')
+				used.add(row.file_id)
+				count++
+			}
+			note = count
+				? zh
+					? '已附加 ' + count + ' 个文件，复用网盘原件。'
+					: 'Attached ' + count + ' files using originals in Drive.'
+				: zh
+					? '这些文件已在任务中。'
+					: 'Already attached.'
+		} catch (err) {
+			failed()
+			throw err
+		} finally {
+			busy = false
+			await refresh()
+		}
+	}
+	async function detach() {
+		if (!removing || disabled || !writable) return
+		busy = true
+		error = ''
+		note = ''
+		try {
+			await api.taskAttachmentsDelete({ client: session.client, path: path(removing), signal: life.signal })
+			note = zh
+				? '已解除任务附件关系。个人网盘原件保留。'
+				: 'Detached from this task. Personal Drive originals are kept.'
+		} catch {
+			failed()
+		} finally {
+			removing = undefined
+			await refresh()
+			busy = false
+		}
+	}
+	async function cover(f: TaskAttachment) {
+		if (disabled || !writable) return
+		error = ''
+		note = ''
+		const change = task.cover_image_attachment_id === f.id ? 0 : f.id
+		const saved = await board.run(
+			key,
+			() => board.props.onupdate(task, { cover_image_attachment_id: change }),
+			'saved',
+		)
+		if (saved)
+			note = change
+				? zh
+					? '已设为任务封面。'
+					: 'Cover set.'
+				: zh
+					? '已取消封面，附件保留。'
+					: 'Cover cleared. Attachment kept.'
+		else
+			error = zh
+				? '无法更新封面，请检查图片格式及任务权限。'
+				: 'Could not update cover. Check the file format and permissions.'
+	}
+	async function download(f: TaskAttachment) {
+		if (busy) return
+		busy = true
+		error = ''
+		note = ''
+		try {
+			const { data } = await api.taskAttachmentsDownload({
+				client: session.client,
+				path: path(f),
+				parseAs: 'blob',
+				signal: life.signal,
+			})
+			life.signal.throwIfAborted()
+			if (!(data instanceof Blob)) throw Error()
+			downloadBlob(session, data, f.file?.name ?? 'file')
+		} catch {
+			error = zh ? '无法下载，请重试。' : 'Could not download. Try again.'
+		} finally {
+			busy = false
+		}
+	}
+	$effect(() => {
+		const current = display
+		if (!current) return
+		const controller = new AbortController()
+		let url = ''
+		preview = ''
+		api
+			.taskAttachmentsPreview({
+				client: session.client,
+				path: path(current),
+				query: { size: 'xl' },
+				parseAs: 'blob',
+				signal: controller.signal,
+			})
+			.then(({ data }) => {
+				if (controller.signal.aborted) return
+				if (!(data instanceof Blob) || data.type !== 'image/jpeg') throw Error()
+				url = URL.createObjectURL(data)
+				preview = url
+			})
+			.catch(() => {
+				if (!controller.signal.aborted) preview = 'failed'
+			})
+		return () => {
+			controller.abort()
+			if (url) URL.revokeObjectURL(url)
+		}
+	})
+</script>
+
+{#if writable || attachments.length}
+	<section class="files">
+		<div class="bar">
+			<h4><Paperclip size={16} />{zh ? '附件' : 'Files'} · {attachments.length}</h4>
+			{#if writable}
+				<input
+					type="file"
+					multiple
+					hidden
+					bind:this={input}
+					onchange={(event) => {
+						const input = event.currentTarget
+						if (input.files?.length) files = [...input.files]
+						input.value = ''
+						error = ''
+						note = ''
+					}}
+				/>
+				<button class="ba-control" {disabled} onclick={() => input?.click()}>
+					<Upload size={15} />{zh ? '上传附件' : 'Upload'}
+				</button>
+				<button class="ba-control" {disabled} onclick={() => (picker = true)}>
+					<HardDrive size={15} />{zh ? '从网盘选择' : 'Use Drive'}
+				</button>
+			{/if}
+		</div>
+		{#if note}<small role="status">{note}</small>{/if}
+		{#if error}<p class="issue" role="alert">{error}</p>{/if}
+		{#each attachments.slice(0, more) as file (file.id)}
+			{const current = $derived(task.cover_image_attachment_id === file.id)}
+			{const name = $derived(file.file?.name ?? '#' + file.id)}
+			<div class="file">
+				<div class="name">
+					{#if image(file)}
+						<button class="title" title={name} onclick={() => (display = file)}><bdi>{name}</bdi></button>
+					{:else}
+						<bdi>{name}</bdi>
+					{/if}
+					<small>{size(file.file?.size)} {current ? (zh ? '· 封面' : '· Cover') : ''}</small>
+				</div>
+				<button
+					class="ba-control"
+					disabled={busy}
+					aria-label={(zh ? '下载 ' : 'Download ') + name}
+					title={zh ? '下载' : 'Download'}
+					onclick={() => download(file)}
+				>
+					<Download size={16} />
+				</button>
+				{#if writable}
+					{#if image(file) || current}
+						{const title = $derived(
+							current ? (zh ? '取消封面' : 'Clear cover') : zh ? '设为封面' : 'Set cover',
+						)}
+						<button
+							class="ba-control"
+							{title}
+							aria-label={title + ' ' + name}
+							aria-pressed={current}
+							{disabled}
+							onclick={() => cover(file)}
+						>
+							{#if current}<ImageOff size={16} />{:else}<Image size={16} />{/if}
+						</button>
+					{/if}
+					<button
+						class="ba-control"
+						{disabled}
+						title={zh ? '移除附件' : 'Detach'}
+						aria-label={(zh ? '移除附件 ' : 'Detach ') + name}
+						onclick={() => (removing = file)}
+					>
+						<Unlink size={16} />
+					</button>
+				{/if}
+			</div>
+		{/each}
+		{#if more < attachments.length}<button class="ba-control" onclick={() => (more += 24)}>
+				{zh ? '更多附件' : 'More files'} · {attachments.length - more}
+			</button>{/if}
+	</section>
+{/if}
+{#if removing}
+	<Modal
+		{lang}
+		title={zh ? '移除任务附件' : 'Detach from task'}
+		kicker="TASK / FILE"
+		locked={busy}
+		close={() => (removing = undefined)}
+	>
+		<strong><bdi>{removing.file?.name}</bdi></strong>
+		<p>
+			{zh
+				? '这张任务卡的正文、封面和评论中相应的图片也会移除。个人网盘原件仍保留。'
+				: 'Matching images in the task description, cover and comments will be removed. Personal Drive originals are kept.'}
+		</p>
+		{#snippet footer()}<button class="action" disabled={busy} onclick={() => (removing = undefined)}>
+				{zh ? '取消' : 'Cancel'}
+			</button>
+			<button class="action solid" {disabled} onclick={detach}>{zh ? '确认移除' : 'Detach'}</button>{/snippet}
+	</Modal>
+{:else if display}
+	<Modal {lang} title={display.file?.name ?? ''} kicker="PREVIEW" wide close={() => (display = undefined)}>
+		{#if preview === 'failed'}<p role="alert">
+				{zh ? '预览不可用，可以下载原件。' : 'No preview. Download the original instead.'}
+			</p>
+		{:else if preview}<img src={preview} alt={display.file?.name ?? ''} />
+		{:else}<p role="status">{zh ? '正在读取预览…' : 'Loading preview…'}</p>{/if}
+		{#snippet footer()}<button class="action" disabled={busy} onclick={() => display && download(display)}>
+				<Download size={16} />{zh ? '下载原件' : 'Download original'}
+			</button>{/snippet}
+	</Modal>
+{:else if picker}
+	{#await import('../drive/DrivePicker.svelte') then source}
+		<source.default {lang} {session} multiple onpick={fromDrive} onclose={() => (picker = false)} />
+	{:catch}<button class="action" onclick={() => (picker = false)}>
+			{zh ? '网盘暂时不可用，关闭' : 'Drive unavailable. Close'}
+		</button>{/await}
+{:else if files}
+	{#await import('../drive/Uploader.svelte') then uploader}
+		<uploader.default
+			{lang}
+			{session}
+			{files}
+			taskId={task.id}
+			onattached={() => {
+				note = zh ? '附件已保存至任务和个人网盘。' : 'Saved to the task and your Drive.'
+			}}
+			onclose={() => {
+				files = undefined
+				void refresh()
+			}}
+		/>
+	{:catch}<button class="action" onclick={() => (files = undefined)}>
+			{zh ? '上传暂时不可用，关闭' : 'Upload unavailable. Close'}
+		</button>{/await}
+{/if}
+
+<style>
+	.files {
+		margin-block: 18px;
+		border-top: 1px solid var(--line);
+		font-size: 0.875rem;
+	}
+	.bar,
+	.file,
+	h4 {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		min-width: 0;
+	}
+	.bar,
+	.file {
+		padding: 7px 0;
+		flex-wrap: wrap;
+	}
+	.file {
+		border-top: 1px solid var(--line);
+	}
+	h4 {
+		margin: 0 auto 0 0;
+		min-height: 40px;
+	}
+	.name {
+		display: grid;
+		min-width: 80px;
+		flex: 1;
+		overflow-wrap: anywhere;
+		gap: 4px;
+	}
+	small {
+		color: var(--muted);
+	}
+	.title {
+		color: var(--blue);
+		text-decoration: underline;
+		text-align: start;
+		padding: 0;
+		overflow-wrap: anywhere;
+		min-width: 0;
+	}
+	img {
+		display: block;
+		max-width: 100%;
+		max-height: 70dvh;
+		margin: auto;
+	}
+	.ba-control[aria-pressed='true'] {
+		background: var(--accent);
+		color: var(--hot);
+	}
+	@media (max-width: 425px) {
+		.bar h4 {
+			width: 100%;
+		}
+		.file .ba-control {
+			min-width: 40px;
+			padding-inline: 5px;
+		}
+	}
+</style>

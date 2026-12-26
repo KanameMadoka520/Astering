@@ -38,7 +38,6 @@ type UploadProgress = (sent: number, total: number | undefined) => void
 export function isUploadRequest(req: Request) {
 	return (
 		req.method === 'POST' &&
-		!!req.body &&
 		req.headers.get('content-type')?.startsWith('multipart/form-data; boundary=') === true &&
 		(req.url === baseUrl + '/drive/files' ||
 			(req.url.startsWith(baseUrl + '/tasks/') &&
@@ -50,6 +49,8 @@ async function sendUpload(req: Request, signal: AbortSignal, token: string, prog
 	signal.throwIfAborted()
 	// Preserve the SDK's multipart encoding, field names and boundary.
 	const body = await req.blob()
+	// Firefox can read the multipart payload even when Request.body is unavailable.
+	if (!body.size) throw new Failure(400)
 	signal.throwIfAborted()
 	const xhr = new XMLHttpRequest()
 	const interrupt = () => xhr.abort()

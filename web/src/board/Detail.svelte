@@ -14,6 +14,7 @@
 	import { tick } from 'svelte'
 	import { completed, dueTime, safeColor } from './cards'
 	import TaskLabels from '../labels/TaskLabels.svelte'
+	import Files from '../tasks/Files.svelte'
 	import Links from './Links.svelte'
 	import { trail, type Card } from './hierarchy'
 	import type { BoardModel } from './model.svelte'
@@ -185,7 +186,9 @@
 				<div class="prose" {@attach attachBody}></div>
 			{/if}
 			<Links {board} task={current} {select} />
-			{#if task.attachments?.length}
+			{#if board.props.session}
+				<Files session={board.props.session} task={current} {board} />
+			{:else if task.attachments?.length}
 				<h4>{t('attachments')} · {task.attachments.length}</h4>
 				{#each task.attachments as attachment}
 					<p><Paperclip size={14} /> {attachment.file?.name}</p>
