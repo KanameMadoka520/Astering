@@ -81,7 +81,7 @@
 		color: var(--ink);
 		background: var(--surface);
 	}
-	@container board (max-width:1150px) {
+	@container board (max-width: 1150px) or (max-width: 72rem) {
 		span {
 			display: none;
 		}

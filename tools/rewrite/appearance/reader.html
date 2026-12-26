@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-@@DIGEST@@'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Astering 3.0 · 界面核阅</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light;--ink:#13171b;--blue:#0654a6;--yellow:#fff100;--paper:#f4f4ef;--line:#c5c8c9;--mono:ui-monospace,Consolas,monospace}
+body{margin:0;color:var(--ink);background:var(--paper);font:1rem/1.6 system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
+button,a{color:inherit;font:inherit;cursor:pointer}
+a{text-decoration:none}
+button{border:none;background:none;padding:0}
+:focus-visible{outline:3px solid #0465d8;outline-offset:3px}
+h1,h2,h3,p,figure{margin:0}
+small,b,.stamp,.mark{font:600 .85rem/1.35 var(--mono);letter-spacing:.025em}
+.wrap{width:min(1376px,94%);margin:auto}
+.cover{background:white;border-top:6px solid var(--ink)}
+.bar,.signature,nav a,.label,.credit{display:flex;align-items:center}
+.bar{justify-content:space-between;border-bottom:1px solid var(--line);min-height:56px;gap:8px}
+.signature{font-weight:860;font-size:1.55rem;letter-spacing:-.06em;gap:8px}
+.signature svg{width:30px}
+.bar .stamp{font-size:.77rem;letter-spacing:.075em;text-align:right}
+h1{font-size:clamp(2rem,4vw,4.2rem);line-height:1.13;letter-spacing:-.05em;font-weight:840}
+h1 span{display:inline-block}
+.lede{display:grid;grid-template-columns:1fr minmax(230px,30%);gap:20px;align-items:center;padding:clamp(24px,3vw,42px) 0}
+.lede p{max-width:45em;color:#38424b;margin-top:12px}
+.label{gap:12px;margin-bottom:12px;color:var(--blue)}
+.label:before{content:"";width:64px;height:13px;background:repeating-linear-gradient(115deg,var(--ink) 0 3px,var(--yellow) 3px 7px)}
+.chart{width:100%;height:auto;color:#344a5f}
+nav{position:sticky;top:0;z-index:2;background:var(--ink);color:#fff}
+nav .wrap{display:flex;overflow:auto;scrollbar-width:thin}
+nav a{min-height:48px;gap:8px;white-space:nowrap;padding:0 clamp(10px,1.35vw,22px);font-size:.95rem;font-weight:620}
+nav a b{color:var(--yellow)}
+nav a:hover,nav a:focus-visible,nav a[aria-current]{background:var(--yellow);color:var(--ink);outline-offset:-4px}
+nav a:hover b,nav a:focus-visible b,nav a[aria-current] b{color:inherit}
+section{padding:24px 0 40px;scroll-margin-top:54px}
+section+section{border-top:1px solid var(--ink)}
+section header{display:flex;align-items:center;gap:16px;margin:0 0 18px}
+section header>b{font:800 clamp(1.7rem,3vw,2.4rem)/1 var(--mono);background:var(--yellow);padding:10px 16px 10px 9px;clip-path:polygon(0 0,100% 0,100% 76%,84% 100%,0 100%)}
+h2{font-size:clamp(1.35rem,2.2vw,2rem);font-weight:780;line-height:1.3}
+section header p,figcaption p,footer p{font-size:.94rem;color:#414c54}
+section header p{margin-top:3px}
+.row{display:grid;gap:18px;align-items:start;justify-content:center}
+.row+.row{margin-top:30px}
+.wide-wide{grid-template-columns:repeat(2,minmax(0,1fr))}
+.wide-phone{grid-template-columns:minmax(0,4fr) minmax(240px,1fr)}
+.phone-phone{grid-template-columns:repeat(2,minmax(0,390px))}
+.phone-phone-phone{grid-template-columns:repeat(3,minmax(0,390px))}
+figure{min-width:0}
+.plate{display:block;width:100%;cursor:zoom-in;border:1px solid #939ba2;background:#e1e4e6;box-shadow:0 3px 0 #161c240c}
+.plate:hover{border-color:var(--blue);box-shadow:0 3px 0 var(--blue)}
+.plate img{display:block;width:100%;height:auto}
+figcaption{padding:12px 0 0}
+figcaption div{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+figcaption b{font-size:.83rem;color:white;padding:2px 6px;background:var(--ink)}
+h3{font-size:1.035rem;line-height:1.25}
+figcaption small{margin-left:auto;color:#42505a;font-size:.81rem}
+figcaption p{margin-top:5px}
+footer{padding:22px 0 48px;border-top:3px solid var(--ink);overflow-wrap:anywhere}
+.credit{justify-content:space-between;gap:12px;margin-bottom:8px}
+.credit a{background:var(--yellow);padding:8px 12px;white-space:nowrap;font-weight:660}
+footer p+p{margin-top:6px}
+dialog{background:#12161a;color:white;border:0;margin:0;padding:0;max-width:none;max-height:none;width:100%;height:100dvh;overflow:hidden}
+dialog[open]{display:flex;flex-direction:column}
+body:has(dialog[open]){overflow:hidden}
+.controls{display:flex;align-items:center;flex-wrap:wrap;gap:4px;padding:max(8px,env(safe-area-inset-top)) 12px 8px;border-bottom:1px solid #555}
+output{flex:1;padding-right:6px;min-width:14rem;font-weight:640}
+.controls button{font-size:.94rem;background:#343a41;min-height:44px;padding:4px 14px}
+.controls .close,.controls button:hover{background:var(--yellow);color:#111}
+.stage{display:flex;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
+.stage img{display:block;width:100%;height:100%;object-fit:contain}
+.original img{flex:none;width:auto;height:auto;margin:auto}
+@media(max-width:850px){
+ .wide-phone{grid-template-columns:minmax(0,1fr)}
+ .wide-phone figure:last-child{width:min(100%,390px);justify-self:center}
+ .chart{display:none}
+ .lede{grid-template-columns:1fr}
+ .row{gap:16px}
+}
+@media(max-width:640px){
+ .wrap{width:calc(100% - 28px)}
+ .signature{font-size:1.28rem}
+ .signature svg{width:24px}
+ .bar .stamp{font-size:.71rem}
+ .label:before{width:36px}
+ .label b{font-size:.77rem}
+ .lede p{font-size:.927rem}
+ nav .wrap{width:100%}
+ section{padding:19px 0 28px}
+ section header{gap:10px}
+ section header>b{align-self:flex-start;padding:8px 12px 8px 6px}
+ .row{display:flex;flex-direction:column;align-items:center;gap:24px}
+ figure{width:100%}
+ .phone-phone-phone figure,.phone-phone figure{max-width:390px}
+ .controls{padding-inline:6px}
+ .controls button{padding:3px 4px;flex:1}
+ output{width:100%;flex:auto;padding:2px 4px 6px;font-size:.96rem}
+}
+@media print{
+ nav,.chart,.credit a,dialog{display:none}
+ .wrap{width:100%}
+ .cover{border-top-width:2px}
+ section header{break-after:avoid}
+ figure{break-inside:avoid}
+ .row{display:block}
+ img{max-height:75vh;object-fit:contain}
+ section{break-before:page}
+}
+</style>
+</head>
+<body id="top">
+<div class="cover">
+<div class="wrap">
+<div class="bar">
+<div class="signature">
+<svg viewBox="0 0 34 31" aria-hidden="true"><path fill="currentColor" d="M0 29 20 2h9L9 29zm14-11 5-7 11 18H20z"/><path fill="#0654a6" d="m30 0 1 4 3 1-3 1-1 4-1-4-4-1 4-1z"/></svg>Astering
+</div>
+<div class="stamp">03　/　DESIGN REVIEW</div>
+</div>
+<div class="lede">
+<div>
+<div class="label"><b>3.0　·　隔离测试　/　@@COUNT@@ 张截图</b></div>
+<h1>界面核阅<span>手册</span></h1>
+<p>从工作台进入看板，换到小屏幕，再把文字放大。点击任一截图查看原尺寸，用左右方向键翻页，按 Esc 返回。</p>
+<p>图片来自不同阶段的候选构建。人物、任务与会话均为合成数据，手机布局由浏览器模拟。截图用于核对排版，实际帧率、设备续航及上线条件需要单独验证。</p>
+</div>
+<svg class="chart" viewBox="0 0 400 180" aria-hidden="true" fill="none">
+<defs><pattern id="grid" width="16" height="16" patternUnits="userSpaceOnUse"><path d="M0 16V0H16" stroke="#b3bfca"/></pattern></defs>
+<path d="M0 0H400V180H0Z" fill="url(#grid)" opacity=".55"/>
+<path d="M0 90h400M228 0v180" stroke="#43515f" stroke-dasharray="10 3 2 3"/>
+<g transform="rotate(-16,228,90)" stroke="#384c5e">
+<ellipse cx="228" cy="90" rx="162" ry="48"/>
+<ellipse cx="228" cy="90" rx="118" ry="40"/>
+<ellipse cx="228" cy="90" rx="83" ry="29"/>
+<circle cx="228" cy="90" r="73" stroke-width="2" stroke-dasharray="1 3"/>
+<circle cx="228" cy="90" r="63"/>
+<circle cx="133" cy="122" r="8" fill="#121619" stroke="white"/>
+<circle cx="345" cy="57" r="6" fill="#0654a6" stroke="white"/>
+</g>
+<path d="M228 38l9 41 39 11-39 9-9 43-10-43-40-9 40-11Z" fill="#fff100" stroke="#13171b" stroke-width="2"/>
+<path d="M10 15h13M16 9v13m-6 145h13m-7-7v14M380 152h13m-7-7v14" stroke="#13171b" stroke-width="2"/>
+</svg>
+</div>
+</div>
+</div>
+<nav aria-label="按章节浏览"><div class="wrap">@@NAV@@</div></nav>
+<main class="wrap">@@SECTIONS@@</main>
+<footer class="wrap">
+<div class="credit"><b>来源与许可</b><a href="#top">回到顶部 ↑</a></div>
+<p>Astering 由 Vikunja 改造而来。工作台、看板与星图沿用 Astering 的品牌和项目数据。登录页采用 YHMX 的雪线观测站画面，经过裁切并叠加表单。工作台微缩建筑使用其 MIT 许可的程序几何。Three.js 使用 MIT 许可，Anybody 与 Martian Mono 字体使用 SIL OFL 1.1 许可。</p>
+<p>YHMX · Field Terminal　© 2026 YHMX　图像采用 CC BY-NC 4.0，含人工智能辅助创作的场景。商业用途需另行确认授权。原作、许可与镜像地址仅以文字列出，离线阅读不会请求外部资源。</p>
+<p>https://github.com/Yhmx6/YHMX　·　https://creativecommons.org/licenses/by-nc/4.0/　·　https://github.com/KanameMadoka520/YHMX/tree/bf356537acc4a16eaa1f3c57a5946316db4f0755</p>
+</footer>
+<dialog aria-label="查看截图">
+<div class="controls"><output aria-live="polite"></output><button type="button" class="prev">上一张</button><button type="button" class="next">下一张</button><button type="button" class="zoom" aria-pressed="false">原尺寸</button><button type="button" class="close">关闭</button></div>
+<div class="stage" tabindex="0" role="region" aria-label="截图，可在原尺寸下滚动"><img alt=""></div>
+</dialog>
+<script>@@JS@@</script>
+</body>
+</html>

@@ -419,7 +419,10 @@
 		min-height: 0;
 		max-height: 100%;
 		height: 100%;
-		flex: 0 0 var(--ba-width);
+		/* Responsive basis is supplied by .ba-track. A flex shorthand here
+		   would reset it whenever this chunk loads after the board stylesheet. */
+		flex-grow: 0;
+		flex-shrink: 0;
 		scroll-snap-align: start;
 		container: bucket / inline-size;
 	}
@@ -450,7 +453,7 @@
 		color: #fff;
 		align-self: stretch;
 		padding: 2px 8px;
-		flex: 0 0 43px;
+		flex: 0 0 max(43px, 1.65rem);
 		min-height: 39px;
 		margin-inline-end: 6px;
 		font-family: var(--ba-mono);
@@ -492,6 +495,8 @@
 		box-shadow: inset 0 -3px 0 var(--blue);
 	}
 	.count {
+		overflow-wrap: anywhere;
+		max-width: 100%;
 		font: 650 0.8125rem var(--ba-mono);
 		letter-spacing: -0.05em;
 		padding: 0.115rem 0.37rem;
@@ -618,6 +623,14 @@
 		}
 		.count {
 			margin-inline-start: auto;
+		}
+	}
+	@container bucket (max-width: 11rem) {
+		header {
+			justify-content: flex-end;
+		}
+		h2 {
+			flex-basis: calc(100% - 2.2rem);
 		}
 	}
 </style>

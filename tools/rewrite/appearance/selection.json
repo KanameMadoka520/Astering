@@ -1,0 +1,252 @@
+[
+  {
+    "title": "工作台与导航",
+    "intro": "从登录到第一次搜索，检查常用入口能否快速找到。",
+    "rows": [
+      [
+        {
+          "title": "登录",
+          "caption": "雪地观测站和账号表单分占两侧。检查输入焦点、操作入口和品牌对比度。",
+          "file": "selected/access-login-1366.png",
+          "sha256": "989b28bdb429ec891ec8273e65d56daf3f7b861fb22ef94032b94e9ce9d9dca3"
+        }
+      ],
+      [
+        {
+          "title": "工作台",
+          "caption": "左侧列出行动和日程，右侧地形展示项目位置。",
+          "file": "board/search39/search-1366-home.png",
+          "sha256": "fad90e3511437b3c6f88179702ca87a842bc481179b33940da3fba6e730c118e"
+        }
+      ],
+      [
+        {
+          "title": "工作台 · 窄屏",
+          "caption": "同一工作台改成纵向阅读。",
+          "file": "board/search39/search-320-home.png",
+          "sha256": "db29515d85d9a77455b79fb76bdf2a1adfb20fd91f6f18d5133062b18e19b7e5"
+        },
+        {
+          "title": "操作引导",
+          "caption": "重点检查高亮区和说明是否彼此遮挡。",
+          "file": "board/search39/search-320-guide-0-1.png",
+          "sha256": "b38b52d41320140cd2f2daf4a1ce10cb4a1f76ad233998cbac065bca3fb6bfa5"
+        },
+        {
+          "title": "搜索任务",
+          "caption": "检查结果换行和触控间距。",
+          "file": "board/search39/search-320-tasks.png",
+          "sha256": "8b6573e7834ea4ad231933fecc9feeda7c5d4b20c229fe037da5397566e39544"
+        }
+      ]
+    ]
+  },
+  {
+    "title": "工作台地形",
+    "intro": "三种地貌和不同画质档位的局部截图。观察项目标记与地表的对比度。",
+    "rows": [
+      [
+        {
+          "title": "赤沙 · 精细",
+          "caption": "三维天线阵列和项目标记。",
+          "file": "board/terrain4/red-fine-1280.png",
+          "sha256": "95d64273734a80b0d775cfc0fe4642d28e4f605e5907f7f6555dc588919c3f9e"
+        }
+      ],
+      [
+        {
+          "title": "雪线 · 标准",
+          "caption": "中等宽度下标记与场景的关系。",
+          "file": "board/terrain4/snow-standard-630.png",
+          "sha256": "944f517ac3bb1d64096d8e5a7c5fda0b32e35948885d9884a66fc5d57eedc574"
+        },
+        {
+          "title": "海岸 · 静态",
+          "caption": "无需实时三维渲染的替代画面。",
+          "file": "board/terrain4/coast-static-390.png",
+          "sha256": "5a8e1849b228ecfc65573b9fff88d5e0cdd6a6d76f8c8ab81f553679e8e238e8"
+        }
+      ]
+    ]
+  },
+  {
+    "title": "看板与详情",
+    "intro": "同一个项目按两种方式呈现，分别比较跨栏浏览与长标题阅读。",
+    "rows": [
+      [
+        {
+          "title": "多列看板",
+          "caption": "检查每列的任务数、状态和快速操作是否易读。",
+          "file": "board/inspect47/wide-rail.png",
+          "sha256": "f26fa2894a09e2849c45a2e7ce4bd1ec46b2aa4237287a14044621d9f60403b3"
+        }
+      ],
+      [
+        {
+          "title": "栏目目录",
+          "caption": "相同任务改用目录和集中列表，便于阅读长标题。",
+          "file": "board/inspect47/wide-index.png",
+          "sha256": "927b7e9d215dc3de6bb2177ee925b0a678aa6670582413f39967797dad8b29fb"
+        }
+      ],
+      [
+        {
+          "title": "单列浏览",
+          "caption": "完整显示第一列，同时预留右侧的下一列提示。",
+          "file": "board/inspect47/board-320.png",
+          "sha256": "f99323e0106bb48ba41647e705ecd773e628a96729c4e662a7801469e6fe2ef7"
+        },
+        {
+          "title": "任务详情",
+          "caption": "检查长内容下的详情区域和关闭入口。",
+          "file": "board/inspect47/mobile-detail.png",
+          "sha256": "d64ebd556049c21c8c26c1bae92803a13818d9213800b6672b6f60679a030abd"
+        },
+        {
+          "title": "极窄屏 · 200% 字号",
+          "caption": "项目编号和操作区可以换行，卡片仍能完整放入可视区。",
+          "file": "board/inspect47/stars-320-200.png",
+          "sha256": "08992f3a4f8621d4b3b0b91b4417142d9365d97d87dbea68d4d734bd14a42686"
+        }
+      ],
+      [
+        {
+          "title": "英文界面 · 150% 字号",
+          "caption": "星辰主题、断网提示和放大文字同时出现。检查项目名和操作区。",
+          "file": "board/inspect47/stars-1366-150.png",
+          "sha256": "97abe522e4492fbe81737e5e50adad5c55f2c4e7c54ebba4a436672117e31908"
+        }
+      ]
+    ]
+  },
+  {
+    "title": "日程与历史",
+    "intro": "项目的时间关系、活动重叠和版本差异各用一组图说明。",
+    "rows": [
+      [
+        {
+          "title": "甘特图",
+          "caption": "记录计划时间跨度，便于对比多个任务的重叠区间。",
+          "file": "board/views5/views-1440-gantt.png",
+          "sha256": "407e66f415cba48f342b12acbdac1e1132f8f9270e1ea88b06b6e23b98996ee5"
+        }
+      ],
+      [
+        {
+          "title": "日历 · 周",
+          "caption": "检查密集活动能否区分。",
+          "file": "selected/calendar-week.png",
+          "sha256": "78ff169d76ba9cac522e326787ac2f444d0a151b81a5df2ac14ea68db2ebf7e8"
+        },
+        {
+          "title": "日历 · 日",
+          "caption": "在窄屏上查看每日时间段和活动。",
+          "file": "selected/calendar-day-390.png",
+          "sha256": "308ba612abb214018650ae603431a0d832ad02e3430c6262dc2f91fc9ba1abf7"
+        }
+      ],
+      [
+        {
+          "title": "历史版本",
+          "caption": "变动预览和恢复范围需要一目了然。",
+          "file": "board/ver3/versions-1366-compare.png",
+          "sha256": "87780ec314e2a77eec30bd420566aa8d221633e705d19edeb93b63311f07ff97"
+        }
+      ]
+    ]
+  },
+  {
+    "title": "星图与笔记",
+    "intro": "从条目阅读到转录整理，观察图形与长文之间的空间分配。",
+    "rows": [
+      [
+        {
+          "title": "星图",
+          "caption": "聚焦个人理念和记录的空间。",
+          "file": "board/cmp10/cs-1366-atlas.png",
+          "sha256": "2e27ce7a1d6acea5992383522e208f5d84ddfe9797d7cfa47a7361600cbef548"
+        }
+      ],
+      [
+        {
+          "title": "星图 · 仪器",
+          "caption": "分解视图展示仪器结构。",
+          "file": "board/cmp10/cs-1366-exploded.png",
+          "sha256": "66498dcd033be3657f77845127a6ae915d112cde2152fcf301b484cdde2c2f43"
+        }
+      ],
+      [
+        {
+          "title": "星图 · 阅读",
+          "caption": "窄屏下打开条目。",
+          "file": "board/cmp10/cs-320-read.png",
+          "sha256": "aba1589387dea6453caca666cf9d39dc774b6cf133275fe18d543d0347430876"
+        },
+        {
+          "title": "长时笔记",
+          "caption": "采用浏览器模拟转录。",
+          "file": "board/notes20/note-320-tape.png",
+          "sha256": "2487b2189ebe6c5fde624936f5ef42a4abd46931f6410b52aa0b5e1748541f5b"
+        }
+      ]
+    ]
+  },
+  {
+    "title": "阿罗娜与自动化",
+    "intro": "语音和模型使用本机合成服务。截图中的计时不代表实际服务速度。",
+    "rows": [
+      [
+        {
+          "title": "语音控制",
+          "caption": "展示日历上的指令诊断。计时来自合成语音和模型。",
+          "file": "board/edition/1440-zh-CN-voice-diagnostics.png",
+          "sha256": "56f4e5bb75c599bb69b30b49ce0174148856981ab8e0f422e848af571a41a221"
+        }
+      ],
+      [
+        {
+          "title": "阿罗娜悬浮窗",
+          "caption": "网盘与悬浮窗并列使用，方便查看上下文。",
+          "file": "board/edition/1440-zh-CN-dock-chat.png",
+          "sha256": "b2e5e9332f87939b9e105f3fdf6636c60d6c8e45ff44ef3c58f8be7c55bca27a"
+        }
+      ],
+      [
+        {
+          "title": "长会话",
+          "caption": "检查第 1,000 轮、执行记录和新会话入口。",
+          "file": "board/edition/390-zh-CN.png",
+          "sha256": "79264a6971b7dc104efd942b5e52c564d4a7d5be53317d57397f583b6073e42e"
+        },
+        {
+          "title": "自动化",
+          "caption": "检查计划和执行时区。",
+          "file": "selected/automation-390-edit.png",
+          "sha256": "6d92753122f51232d6e456cd6d6d540ea884f6a7c2e7d44af48b6ecc20473162"
+        }
+      ]
+    ]
+  },
+  {
+    "title": "空间与导入",
+    "intro": "核对哪些内容占用空间，以及导入前后有哪些核对步骤。",
+    "rows": [
+      [
+        {
+          "title": "存储空间",
+          "caption": "按资源类型查看占用情况。",
+          "file": "board/sto4/storage-1366-meter.png",
+          "sha256": "7353cf5b6d6f9dc4efcdd9ae892332a816026a0e0addf90e9e9c2ffe16fba71e"
+        }
+      ],
+      [
+        {
+          "title": "导入预览",
+          "caption": "检查执行前展示的字段、风险和操作。",
+          "file": "board/transfer15/transfer-1366-preview.png",
+          "sha256": "1dbbd102a3f87f2de7d22f7823979aba90b94b34f017a8ac16426f206e279ce3"
+        }
+      ]
+    ]
+  }
+]

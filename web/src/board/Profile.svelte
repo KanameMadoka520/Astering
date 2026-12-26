@@ -66,7 +66,7 @@
 		height: 100%;
 		background-color: var(--blue);
 	}
-	@container board (max-width: 1160px) {
+	@container board (max-width: 1160px) or (max-width: 73rem) {
 		.ba-control.strip {
 			display: none;
 		}

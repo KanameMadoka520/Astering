@@ -485,13 +485,20 @@
 .ba-board.ledger .ba-track > .lane {
 	flex: 1;
 }
+/* Fit a complete fourth lane at common notebook widths. Only adapt the
+   default lane width, so custom view settings keep their meaning. */
+@container board (min-width: 1220px) and (max-width: 1390px) {
+	.ba-board:not(.custom-track):not(.ledger) .ba-track > .lane {
+		flex-basis: min(var(--ba-width), calc((100% - var(--ba-gap) * 3) / 4));
+	}
+}
 @container board (min-width: 875px) and (max-width: 1080px) {
-	.ba-track > .lane {
+	.ba-board:not(.custom-track):not(.ledger) .ba-track > .lane {
 		flex-basis: min(var(--ba-width), calc((100% - var(--ba-gap) * 2) / 3));
 	}
 }
 @container board (min-width: 615px) and (max-width: 680px) {
-	.ba-track > .lane {
+	.ba-board:not(.custom-track):not(.ledger) .ba-track > .lane {
 		flex-basis: min(var(--ba-width), calc((100% - var(--ba-gap)) / 2));
 	}
 }
@@ -559,7 +566,7 @@
 		margin-inline-start: auto;
 	}
 }
-@container board (max-width: 1020px) {
+@container board (max-width: 1020px) or (max-width: 64rem) {
 	.ba-tools .ba-mask,
 	.ba-filter span {
 		display: none;
@@ -571,7 +578,7 @@
 		width: 11rem;
 	}
 }
-@container board (max-width: 875px) {
+@container board (max-width: 875px) or (max-width: 56rem) {
 	.ba-search,
 	.ba-tools .ba-mode,
 	.ba-header .ba-star {
@@ -626,6 +633,16 @@
 	.ba-banner {
 		max-height: 20dvh;
 		overflow-y: auto;
+	}
+}
+@container board (max-width: 15rem) {
+	.ba-header {
+		flex-wrap: wrap;
+	}
+	.ba-header .ba-title,
+	.ba-header .ba-tools {
+		flex-basis: 100%;
+		justify-content: space-between;
 	}
 }
 @media (hover: hover) and (pointer: fine) {

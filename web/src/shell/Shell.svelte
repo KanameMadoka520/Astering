@@ -43,6 +43,7 @@
 	import { readPreference, writePreference, type Theme } from './prefs'
 	import { countDeviceDrafts, clearDeviceDrafts } from '../compass/storage'
 	import Issue from './Issue.svelte'
+	import ModuleIssue from './ModuleIssue.svelte'
 	import Brand from './Brand.svelte'
 	import Bell from '../notifications/Bell.svelte'
 	import Gauge from '../instruments/Gauge.svelte'
@@ -522,49 +523,43 @@
 				<div role="status" class="stage">{zh ? '正在打开阿罗娜…' : 'Opening Arona…'}</div>
 			{:then page}
 				<page.default {session} {lang} {nav} openMenu={() => menu?.showModal()} />
-			{:catch err}
-				<Issue {lang} error={err} />
-			{/await}
+			{:catch}<ModuleIssue {zh} {nav} {online} />{/await}
 		{:else if route.name === 'notes'}
 			{#await import('../notes/Notes.svelte')}
 				<div role="status" class="stage">{zh ? '正在打开笔记…' : 'Opening notes…'}</div>
 			{:then page}
 				<page.default {session} {lang} {nav} />
-			{:catch err}
-				<Issue {lang} error={err} />
-			{/await}
+			{:catch}<ModuleIssue {zh} {nav} {online} />{/await}
 		{:else if route.name === 'compass'}
 			{#await import('../compass/Compass.svelte')}
 				<div role="status" class="stage">{zh ? '正在打开星图…' : 'Opening Compass…'}</div>
 			{:then page}
 				<page.default {session} {lang} {nav} />
-			{:catch err}
-				<Issue {lang} error={err} />
-			{/await}
+			{:catch}<ModuleIssue {zh} {nav} {online} />{/await}
 		{:else if !session.guest && (route.name === 'notifications' || route.name === 'feeds' || route.name === 'push')}
 			{#await route.name === 'notifications' ? import('../notifications/Inbox.svelte') : route.name === 'feeds' ? import('../notifications/Feeds.svelte') : import('../notifications/Push.svelte')}
 				<div role="status" class="stage">{zh ? '正在打开通知…' : 'Opening notifications…'}</div>
 			{:then part}<part.default {session} {lang} {nav} />
-			{:catch err}<Issue {lang} error={err} />{/await}
+			{:catch}<ModuleIssue {zh} {nav} {online} />{/await}
 		{:else if !session.guest && route.name === 'bots'}
 			{#await import('../integrations/Bots.svelte')}
 				<div class="stage" role="status">{zh ? '正在打开机器人设置…' : 'Opening bots…'}</div>
-			{:then part}<part.default {session} {lang} {nav} />{/await}
+			{:then part}<part.default {session} {lang} {nav} />{:catch}<ModuleIssue {zh} {nav} {online} />{/await}
 		{:else if !session.guest && route.name === 'webhooks'}
 			{#await import('../integrations/Webhooks.svelte')}
 				<div class="stage" role="status">{zh ? '正在读取订阅…' : 'Opening webhooks…'}</div>
-			{:then part}<part.default {session} {lang} {nav} />{/await}
+			{:then part}<part.default {session} {lang} {nav} />{:catch}<ModuleIssue {zh} {nav} {online} />{/await}
 		{:else if !session.guest && (route.name === 'export' || route.name === 'exportDownload')}
 			{#await import('../transfer/Export.svelte')}
 				<div role="status" class="stage">{zh ? '正在读取导出信息…' : 'Loading export details…'}</div>
 			{:then part}<part.default {session} {lang} {nav} />
-			{:catch err}<Issue {lang} error={err} />{/await}
+			{:catch}<ModuleIssue {zh} {nav} {online} />{/await}
 		{:else if !session.guest && route.name === 'migrate'}
 			{#key nav.url.pathname}
 				{#await import('../transfer/Migrate.svelte')}
 					<div role="status" class="stage">{zh ? '正在读取导入方式…' : 'Loading import options…'}</div>
 				{:then part}<part.default {session} {lang} {nav} />
-				{:catch err}<Issue {lang} error={err} />{/await}
+				{:catch}<ModuleIssue {zh} {nav} {online} />{/await}
 			{/key}
 		{:else if !session.guest && (route.name === 'mcpKeys' || route.name === 'apiKeys' || route.name === 'caldav')}
 			{#key route.name}
@@ -577,51 +572,49 @@
 						dav={route.name === 'caldav'}
 						mcp={route.name === 'mcpKeys'}
 					/>
-				{:catch err}<Issue {lang} error={err} />{/await}
+				{:catch}<ModuleIssue {zh} {nav} {online} />{/await}
 			{/key}
 		{:else if route.name === 'teams'}
 			{#await import('../sharing/Teams.svelte')}
 				<div role="status" class="stage">{zh ? '正在读取团队…' : 'Opening teams…'}</div>
 			{:then page}
 				<page.default {session} {lang} {nav} />
-			{:catch err}<Issue {lang} error={err} />{/await}
+			{:catch}<ModuleIssue {zh} {nav} {online} />{/await}
 		{:else if route.name === 'storage'}
 			{#await import('../storage/Storage.svelte')}
 				<div role="status" class="stage">{zh ? '正在读取存储空间…' : 'Opening storage…'}</div>
 			{:then page}<page.default {lang} {session} {nav} />
-			{:catch err}<Issue {lang} error={err} />{/await}
+			{:catch}<ModuleIssue {zh} {nav} {online} />{/await}
 		{:else if route.name === 'aiSettings'}
 			{#await import('../conversations/Settings.svelte')}
 				<div role="status" class="stage">{zh ? '正在打开模型与共享…' : 'Opening models and sharing…'}</div>
 			{:then page}
 				<page.default {session} {lang} />
-			{:catch err}
-				<Issue {lang} error={err} />
-			{/await}
+			{:catch}<ModuleIssue {zh} {nav} {online} />{/await}
 		{:else if route.name === 'labels'}
 			{#await import('../labels/Labels.svelte')}<div role="status" class="stage">
 					{zh ? '正在打开标签…' : 'Opening labels…'}
 				</div>
 			{:then page}<page.default {session} {lang} {nav} />
-			{:catch err}<Issue {lang} error={err} />{/await}
+			{:catch}<ModuleIssue {zh} {nav} {online} />{/await}
 		{:else if route.name === 'drive'}
 			{#await import('../drive/Drive.svelte')}<div role="status" class="stage">
 					{zh ? '正在打开网盘…' : 'Opening drive…'}
 				</div>
 			{:then page}<page.default {session} {lang} {nav} />
-			{:catch err}<Issue {lang} error={err} />{/await}
+			{:catch}<ModuleIssue {zh} {nav} {online} />{/await}
 		{:else if route.name === 'about'}
 			{#await import('./About.svelte')}
 				<div role="status" class="stage">{zh ? '正在打开关于页…' : 'Opening About…'}</div>
 			{:then page}
 				<page.default {session} {lang} {nav} />
-			{:catch err}<Issue {lang} error={err} />{/await}
+			{:catch}<ModuleIssue {zh} {nav} {online} />{/await}
 		{:else if route.name === 'management' && !session.guest}
 			{#await import('../management/Management.svelte')}
 				<div role="status" class="stage">{zh ? '正在读取账户权限…' : 'Checking account permissions…'}</div>
 			{:then page}
 				<page.default {session} {lang} {nav} {exit} />
-			{:catch err}<Issue {lang} error={err} />{/await}
+			{:catch}<ModuleIssue {zh} {nav} {online} />{/await}
 		{:else if projects.isError}
 			<Issue {lang} error={projects.error} retry={() => projects.refetch()} />
 		{:else if projects.isPending}
@@ -642,7 +635,7 @@
 				<div role="status" class="stage">{zh ? '正在读取账户设置…' : 'Loading account settings…'}</div>
 			{:then page}
 				<page.default {session} {lang} {nav} {language} {theme} {appearance} {exit} projects={active} />
-			{/await}
+			{:catch}<ModuleIssue {zh} {nav} {online} />{/await}
 		{:else if route.name === 'showcase'}
 			{#await import('../showcase/Showcase.svelte')}
 				<div role="status" class="stage">
@@ -650,31 +643,25 @@
 				</div>
 			{:then page}
 				<page.default {session} {lang} {nav} projects={active} />
-			{:catch err}
-				<Issue {lang} error={err} />
-			{/await}
+			{:catch}<ModuleIssue {zh} {nav} {online} />{/await}
 		{:else if route.name === 'upcoming'}
 			{#await import('../calendar/Upcoming.svelte')}
 				<div role="status" class="stage">{zh ? '正在打开近期任务…' : 'Opening upcoming tasks…'}</div>
 			{:then page}
 				<page.default {session} {lang} {nav} projects={active} />
-			{:catch err}
-				<Issue {lang} error={err} />
-			{/await}
+			{:catch}<ModuleIssue {zh} {nav} {online} />{/await}
 		{:else if route.name === 'automations'}
 			{#await import('../automations/Automations.svelte')}
 				<div role="status" class="stage">{zh ? '正在打开自动化…' : 'Opening automations…'}</div>
 			{:then page}
 				<page.default {session} {lang} {nav} projects={active} />
-			{:catch err}
-				<Issue {lang} error={err} />
-			{/await}
+			{:catch}<ModuleIssue {zh} {nav} {online} />{/await}
 		{:else if route.name === 'timeTracking' && !session.guest}
 			{#if tracker.enabled()}
 				{#await import('../time/Clock.svelte')}
 					<div role="status" class="stage">{zh ? '正在打开工时…' : 'Opening time entries…'}</div>
 				{:then part}<part.default {session} {nav} {lang} projects={records} />
-				{:catch err}<Issue {lang} error={err} />{/await}
+				{:catch}<ModuleIssue {zh} {nav} {online} />{/await}
 			{:else if tracker.gate.isPending}<p class="stage" role="status">
 					{zh ? '正在检查站点功能…' : 'Checking site availability…'}
 				</p>
@@ -691,23 +678,19 @@
 				<div role="status" class="stage">{zh ? '正在打开日历…' : 'Opening calendar…'}</div>
 			{:then page}
 				<page.default {session} {lang} {nav} projects={active} />
-			{:catch err}
-				<Issue {lang} error={err} />
-			{/await}
+			{:catch}<ModuleIssue {zh} {nav} {online} />{/await}
 		{:else if route.name === 'history'}
 			{#await import('../history/History.svelte')}
 				<div role="status" class="stage">{zh ? '正在打开项目时间线…' : 'Opening timeline…'}</div>
 			{:then page}
 				<page.default {session} {lang} {nav} projects={records} />
-			{:catch err}
-				<Issue {lang} error={err} />
-			{/await}
+			{:catch}<ModuleIssue {zh} {nav} {online} />{/await}
 		{:else if route.name === 'filters' && !session.guest}
 			{#await import('../filters/Filters.svelte')}
 				<div role="status" class="stage">{zh ? '正在打开筛选…' : 'Opening filters…'}</div>
 			{:then page}
 				<page.default {session} {lang} {nav} projects={projects.data ?? []} bind:masked />
-			{:catch err}<Issue {lang} error={err} />{/await}
+			{:catch}<ModuleIssue {zh} {nav} {online} />{/await}
 		{:else if route.name === 'projectAction'}
 			{#key nav.url.pathname}
 				{#await import('../workspace/ProjectEntry.svelte')}
@@ -722,7 +705,7 @@
 						action={route.action}
 						expected={route.project}
 					/>
-				{:catch err}<Issue {lang} error={err} />{/await}
+				{:catch}<ModuleIssue {zh} {nav} {online} />{/await}
 			{/key}
 		{:else if route.name === 'projects'}
 			<Library {session} {nav} {lang} projects={records} />
@@ -730,7 +713,11 @@
 			{#key project.id}
 				{#await import('../integrations/Webhooks.svelte')}
 					<div class="stage" role="status">{zh ? '正在读取订阅…' : 'Opening webhooks…'}</div>
-				{:then part}<part.default {session} {lang} {nav} {project} />{/await}
+				{:then part}<part.default {session} {lang} {nav} {project} />{:catch}<ModuleIssue
+						{zh}
+						{nav}
+						{online}
+					/>{/await}
 			{/key}
 		{:else if project && route.name === 'background' && !session.guest}
 			{#key project.id}
@@ -738,7 +725,7 @@
 					<div role="status" class="stage">{zh ? '正在读取背景设置…' : 'Opening background settings…'}</div>
 				{:then page}
 					<page.default {project} {session} {lang} {nav} />
-				{:catch err}<Issue {lang} error={err} />{/await}
+				{:catch}<ModuleIssue {zh} {nav} {online} />{/await}
 			{/key}
 		{:else if project && route.name === 'versions'}
 			{#key project.id}
@@ -746,7 +733,7 @@
 					<div role="status" class="stage">{zh ? '正在读取历史版本…' : 'Opening version history…'}</div>
 				{:then page}
 					<page.default {project} {session} {lang} {nav} />
-				{:catch err}<Issue {lang} error={err} />{/await}
+				{:catch}<ModuleIssue {zh} {nav} {online} />{/await}
 			{/key}
 		{:else if project && route.name === 'share' && project.max_permission === 2 && !project.is_archived}
 			{#key project.id}
@@ -754,7 +741,7 @@
 					<div role="status" class="stage">{zh ? '正在读取项目权限…' : 'Opening access settings…'}</div>
 				{:then page}
 					<page.default {project} {session} {nav} {lang} projects={records} />
-				{:catch err}<Issue {lang} error={err} />{/await}
+				{:catch}<ModuleIssue {zh} {nav} {online} />{/await}
 			{/key}
 		{:else if project && (route.name === 'layouts' || (route.name === 'project' && !project.views?.length && project.max_permission === 2))}
 			{#key project.id}
@@ -762,7 +749,7 @@
 					<div role="status" class="stage">{zh ? '正在读取视图…' : 'Opening views…'}</div>
 				{:then page}
 					<page.default {project} {lang} {session} {nav} />
-				{:catch err}<Issue {lang} error={err} />{/await}
+				{:catch}<ModuleIssue {zh} {nav} {online} />{/await}
 			{/key}
 		{:else if route.name === 'project' && project && view}
 			{#key project.id + ':' + view.id + ':' + view.updated}
@@ -772,9 +759,7 @@
 					<Place {session} {project} {masked}>
 						<page.default {project} {view} {session} {lang} {nav} bind:masked />
 					</Place>
-				{:catch err}
-					<Issue {lang} error={err} />
-				{/await}
+				{:catch}<ModuleIssue {zh} {nav} {online} />{/await}
 			{/key}
 		{:else if route.name === 'task' && direct.isPending}
 			<div class="stage" role="status">{zh ? '正在定位任务…' : 'Locating task…'}</div>
@@ -972,10 +957,31 @@
 	.side kbd {
 		display: none;
 	}
-	@media (min-width: 841px) and (max-width: 1079px) {
+	@container toolbar (max-width: 68rem) {
 		.tagline,
 		.find kbd {
 			display: none;
+		}
+	}
+	@container toolbar (max-width: 49rem) {
+		.unique {
+			display: none;
+		}
+	}
+	@container toolbar (max-width: 36rem) {
+		.mast :global(.brand) {
+			font-size: 0;
+			gap: 0;
+		}
+		.mast .identity :global(svg) {
+			display: none;
+		}
+		.offline span {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
 		}
 	}
 
@@ -987,6 +993,7 @@
 		min-width: 0;
 	}
 	.mast {
+		container: toolbar / inline-size;
 		padding: 0 12px 0 14px;
 		min-height: 44px;
 		background: var(--surface);
@@ -1016,7 +1023,7 @@
 		border-radius: 50%;
 		background: var(--ink);
 		color: var(--surface);
-		font-size: 0.75rem;
+		font-size: min(0.75rem, 18px);
 	}
 	.offline {
 		display: inline-flex;
@@ -1059,6 +1066,12 @@
 		background: var(--surface);
 		border-right: 1px solid var(--line);
 		width: 64px;
+	}
+	nav:not(.expanded) {
+		width: max(64px, 3.9rem);
+	}
+	nav:lang(en):not(.expanded) {
+		width: max(76px, 5.2rem);
 	}
 	nav a {
 		display: flex;
@@ -1208,10 +1221,6 @@
 		}
 	}
 	@media (max-width: 32rem) {
-		.mast :global(.brand) {
-			font-size: 0;
-			gap: 0;
-		}
 		.mast a {
 			min-width: 40px;
 			height: 44px;
@@ -1223,9 +1232,6 @@
 			min-width: 44px;
 			justify-content: center;
 		}
-		.mast .identity :global(svg) {
-			display: none;
-		}
 		.mast :global(.icon-key) {
 			width: 44px;
 			min-height: 44px;
@@ -1234,13 +1240,6 @@
 		.offline {
 			justify-content: center;
 			width: 26px;
-		}
-		.offline span {
-			position: absolute;
-			width: 1px;
-			height: 1px;
-			overflow: hidden;
-			clip-path: inset(50%);
 		}
 	}
 	@media (max-width: 360px) {

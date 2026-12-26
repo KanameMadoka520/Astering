@@ -234,7 +234,10 @@
 
 <section
 	bind:this={root}
-	class={['ba-board', { ledger, dragging: drag.moving, masked: mask }]}
+	class={[
+		'ba-board',
+		{ ledger, dragging: drag.moving, masked: mask, 'custom-track': board.display.width !== 316 },
+	]}
 	aria-label={t('board')}
 	data-board
 	style:--ba-width={board.display.width + 'px'}
