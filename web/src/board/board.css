@@ -29,12 +29,12 @@
 .ba-board *::after {
 	box-sizing: border-box;
 }
-.ba-board :where(button, input, select, textarea) {
+:where(.ba-board) :where(button, input, select, textarea) {
 	font: inherit;
 	color: inherit;
 	margin: 0;
 }
-.ba-board :where(button) {
+:where(.ba-board) :where(button) {
 	border: none;
 	background: none;
 	border-radius: 0;

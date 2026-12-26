@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { Settings2 } from '@lucide/svelte'
 	import { fragment } from '../editor/clean'
 	import {
 		Check,
@@ -27,6 +28,7 @@
 	let task = $derived(board.detail)
 	let done = $derived(task && completed(task))
 	let due = $derived(task && dueTime(task))
+	let editingFields = $state<number>()
 	let editing = $state<number | null>(null)
 	let writable = $derived(task && board.editable(task))
 	let key = $derived('task:' + task?.id)
@@ -55,6 +57,7 @@
 		board.props.onselect(card.id, true)
 		copyStatus = ''
 		editing = null
+		editingFields = undefined
 	}
 	async function finish() {
 		editing = null
@@ -123,6 +126,20 @@
 							{#if done}<RotateCcw size={15} />{:else}<Check size={15} />{/if}
 							{task.routine?.enabled ? t(done ? 'uncheck' : 'checkin') : t(done ? 'reopen' : 'done')}
 						</button>
+					{/if}
+					{#if board.props.session}
+						<button class="ba-control" disabled={pending} onclick={() => (editingFields = current.id)}>
+							<Settings2 size={15} />{board.props.lang === 'zh-CN' ? '编辑任务' : 'Edit task'}
+						</button>
+						{#if editingFields === current.id}
+							{#await import('../tasks/Properties.svelte')}
+								<span role="status">{t('loading')}</span>
+							{:then panel}
+								<panel.default {board} task={current} close={() => (editingFields = undefined)} />
+							{:catch}
+								<button class="ba-control" onclick={() => (editingFields = undefined)}>{t('close')}</button>
+							{/await}
+						{/if}
 					{/if}
 					{#if editing !== task.id && !board.drafts.has(task.id)}
 						<button class="ba-control" bind:this={editButton} onclick={() => (editing = current.id)}>

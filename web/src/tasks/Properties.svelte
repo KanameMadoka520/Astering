@@ -1,0 +1,399 @@
+<script lang="ts">
+	import { untrack } from 'svelte'
+	import { BellPlus, Trash2, Star, CalendarDays, Repeat, FileText, SlidersHorizontal } from '@lucide/svelte'
+	import type { Card } from '../board/hierarchy'
+	import type { BoardModel } from '../board/model.svelte'
+	import { dateKeys, zoned } from '../views/schedule'
+	import { fields } from '../views/filters'
+	import Modal from '../drive/Modal.svelte'
+	import Palette from '../editor/Palette.svelte'
+	import { changes, initialize, reminder, switchDay, units, type Issue } from './properties'
+	let { board, task, close }: { board: BoardModel; task: Card; close: () => void } = $props()
+	const original = untrack(() => task)
+	const clock = zoned(untrack(() => board.props.timezone) || 'UTC')
+	const initial = initialize(original, clock)
+	let form = $state(structuredClone(initial))
+	let lang = $derived(board.props.lang),
+		zh = $derived(lang === 'zh-CN'),
+		n = $derived(zh ? 0 : 1)
+	let key = $derived('task:' + task.id),
+		busy = $derived(board.pending.has(key))
+	let delta = $derived(changes(form, original, clock))
+	let dirty = $derived(typeof delta === 'string' || Object.keys(delta).length > 0)
+	let discard = $state(false)
+	let error = $derived(board.errors.get(key))
+	let invalid = $derived(typeof delta === 'string' ? delta : undefined)
+	const protectedBody =
+		/<(?:img|video|audio|iframe|figure|input|label|svg|details|summary|object|picture)\b|\s(?:data-(?:checked|type|src|id)|style)\s*=/i.test(
+			initial.description,
+		)
+	const issues: Record<Issue, string[]> = {
+		range: [
+			'检查起止时间，避开夏令时跳过或重复的时刻。',
+			'Check dates and avoid skipped or ambiguous wall times.',
+		],
+		delay: [
+			'请填入有效间隔，最长 3650 天。全天任务用整天重复。',
+			'Use a positive interval up to 3650 days. All-day tasks repeat in whole days.',
+		],
+		reminder: [
+			'请检查提醒时间，偏移量限 3650 天内。',
+			'Check the reminder time or enter an offset within 3650 days.',
+		],
+		duplicate: ['两条提醒时间相同，请移除重复项。', 'Remove duplicate reminders.'],
+		missing: ['请先设置提醒所依据的时间，或选固定时间。', 'Set the referenced date or choose a fixed time.'],
+		progress: ['进度应为 0 到 100 之间的整数。', 'Enter a whole percentage from 0 to 100.'],
+	}
+	const names = [
+		['周', 'weeks'],
+		['天', 'days'],
+		['小时', 'hours'],
+		['分钟', 'minutes'],
+		['秒', 'seconds'],
+	]
+	async function save() {
+		if (!board.editable(task) || busy || !dirty || typeof delta === 'string') return
+		const patch = $state.snapshot(delta)
+		const ok = await board.run(key, () => board.props.onupdate(original, patch), 'saved')
+		if (ok) close()
+	}
+	function dismiss() {
+		if (!busy) {
+			if (dirty) discard = true
+			else close()
+		}
+	}
+</script>
+
+<Modal
+	title={zh ? '编辑任务' : 'Edit task'}
+	kicker={'TASK / ' + (task.identifier || '#' + task.id)}
+	{lang}
+	close={dismiss}
+	locked={busy}
+	wide
+>
+	<div class="summary">
+		<strong>{task.title}</strong>
+		<button
+			class="action"
+			disabled={busy}
+			aria-pressed={form.favorite}
+			onclick={() => (form.favorite = !form.favorite)}
+		>
+			<Star size={16} fill={form.favorite ? 'currentColor' : 'none'} />{form.favorite
+				? zh
+					? '已收藏'
+					: 'In favorites'
+				: zh
+					? '收藏'
+					: 'Favorite'}
+		</button>
+	</div>
+	<fieldset disabled={busy} class="layout">
+		<section>
+			<h3><SlidersHorizontal size={17} />{zh ? '任务属性' : 'Properties'}</h3>
+			<div class="pair">
+				<label class="field">
+					{fields.priority[n]}<select bind:value={form.priority}>
+						{#each zh ? ['未设置', '低', '中', '高', '紧急', '最高'] : ['None', 'Low', 'Medium', 'High', 'Urgent', 'Critical'] as name, i}<option
+								value={i}
+							>
+								{i} · {name}
+							</option>{/each}
+					</select>
+				</label>
+				<div class="progress">
+					<label class="field">
+						{zh ? '进度（%）' : 'Progress (%)'}<input
+							type="number"
+							min="0"
+							max="100"
+							step="1"
+							bind:value={form.progress}
+						/>
+					</label>
+					<button class="action" disabled={!form.progress} onclick={() => (form.progress = 0)}>
+						{zh ? '清除' : 'Clear'}
+					</button>
+				</div>
+			</div>
+			<Palette bind:color={form.color} name={zh ? '任务颜色' : 'Task color'} {lang} />
+			<h3><FileText size={17} />{zh ? '任务描述' : 'Description'}</h3>
+			{#if protectedBody}
+				<p class="notice">
+					{zh
+						? '描述含嵌入内容。为完整保留图片与格式，此处仅修改其他属性。'
+						: 'Embedded content is preserved. Edit other fields here.'}
+				</p>
+			{:else}
+				{#await import('../editor/Editor.svelte')}
+					<p class="hint" role="status">{zh ? '正在打开编辑器…' : 'Loading editor…'}</p>
+				{:then editor}
+					<editor.default
+						{lang}
+						label={zh ? '任务描述' : 'Description'}
+						initial={initial.description}
+						change={(html) => (form.description = html)}
+						disabled={busy}
+					/>
+				{:catch}
+					<p class="notice">
+						{zh
+							? '编辑器未载入，原描述将保留。'
+							: 'The editor is unavailable. The original description will be kept.'}
+					</p>
+				{/await}
+			{/if}
+		</section>
+		<section>
+			<h3><CalendarDays size={17} />{zh ? '排期' : 'Schedule'} <small>{clock.zone}</small></h3>
+			<label class="check">
+				<input
+					type="checkbox"
+					checked={form.allDay}
+					onchange={(e) => switchDay(form, e.currentTarget.checked, clock)}
+				/>{zh ? '全天，包含首尾两天' : 'All day, including both dates'}
+			</label>
+			<div class="dates">
+				{#each dateKeys as k}
+					<label class="field">
+						{fields[k][n]}
+						{#if form.allDay && k !== 'due_date'}
+							<input type="date" min="1970-01-01" max="9998-12-30" bind:value={form.dates[k]} />
+						{:else}
+							<input
+								type="datetime-local"
+								step="1"
+								min="1970-01-01T00:00:00"
+								max="9998-12-31T23:59:59"
+								bind:value={form.dates[k]}
+							/>
+						{/if}
+					</label>
+				{/each}
+			</div>
+			{#if !task.routine?.enabled}
+				<h3><Repeat size={17} />{zh ? '完成后' : 'After completion'}</h3>
+				<label class="field">
+					{zh ? '重复方式' : 'Recurrence'}
+					<select bind:value={form.mode}>
+						<option value={-1}>{zh ? '不重复' : 'Never'}</option>
+						<option value={0}>
+							{zh ? '按原排期重复，跳过已过期的周期' : 'Repeat on schedule, skipping missed intervals'}
+						</option>
+						<option value={1}>{zh ? '每月同日，短月取月末' : 'Monthly, clamped to month end'}</option>
+						<option value={2}>{zh ? '从完成时开始计时' : 'Delay from completion'}</option>
+					</select>
+				</label>
+				{#if form.mode === 0 || form.mode === 2}
+					<div class="pair">
+						<label class="field">
+							{zh ? '间隔' : 'Interval'}<input
+								type="number"
+								min="1"
+								step="1"
+								bind:value={form.repeat.amount}
+							/>
+						</label>
+						<label class="field">
+							{zh ? '单位' : 'Unit'}<select bind:value={form.repeat.unit}>
+								{#each units as unit, i}<option value={unit}>{names[i][n]}</option>{/each}
+							</select>
+						</label>
+					</div>
+				{/if}
+			{/if}
+			<h3><BellPlus size={17} />{zh ? '提醒' : 'Reminders'} · {form.reminders.length}</h3>
+			{#each form.reminders as r, i (r)}
+				<div class="remind">
+					<div class="summary">
+						<select aria-label={(zh ? '提醒依据 ' : 'Reminder type ') + (i + 1)} bind:value={r.anchor}>
+							<option value="">{zh ? '固定时间' : 'Fixed time'}</option>
+							{#each dateKeys as k}<option value={k} disabled={form.allDay && k !== 'due_date'}>
+									{fields[k][n]}
+								</option>{/each}
+							{#if r.anchor === 'routine_period_end'}<option value={r.anchor}>
+									{zh ? '打卡周期结束' : 'End of check-in period'}
+								</option>{/if}
+						</select>
+						<button
+							class="icon-key"
+							aria-label={(zh ? '删除提醒 ' : 'Delete reminder ') + (i + 1)}
+							onclick={() => form.reminders.splice(i, 1)}
+						>
+							<Trash2 size={16} />
+						</button>
+					</div>
+					{#if r.anchor}
+						<div class="triple">
+							<select aria-label={zh ? '提醒方向' : 'Direction'} bind:value={r.sign}>
+								<option value={-1}>{zh ? '提前' : 'Before'}</option><option value={1}>
+									{zh ? '延后' : 'After'}
+								</option>
+							</select>
+							<input
+								aria-label={zh ? '提醒间隔' : 'Offset'}
+								type="number"
+								min="0"
+								step="1"
+								bind:value={r.amount}
+							/>
+							<select aria-label={zh ? '提醒单位' : 'Offset unit'} bind:value={r.unit}>
+								{#each units as unit, j}<option value={unit}>{names[j][n]}</option>{/each}
+							</select>
+						</div>
+					{:else}
+						<input
+							type="datetime-local"
+							aria-label={zh ? '提醒时间' : 'Reminder time'}
+							step="1"
+							bind:value={r.at}
+						/>
+					{/if}
+				</div>
+			{/each}
+			<button class="action add" onclick={() => form.reminders.push(reminder(clock))}>
+				<BellPlus size={15} />{zh ? '添加提醒' : 'Add reminder'}
+			</button>
+		</section>
+	</fieldset>
+	{#snippet footer()}
+		<div class="actions">
+			{#if discard}
+				<p role="alert">{zh ? '放弃未保存的修改？' : 'Discard your edits?'}</p>
+				<button class="action" onclick={close}>{zh ? '放弃修改' : 'Discard'}</button>
+				<button class="action solid" onclick={() => (discard = false)}>
+					{zh ? '继续编辑' : 'Keep editing'}
+				</button>
+			{:else}
+				{#if invalid || error}<p class="critical" role="alert">
+						{invalid ? issues[invalid][n] : error ? board.t(error) : ''}
+					</p>{/if}
+				<button class="action" disabled={busy} onclick={dismiss}>{board.t('cancel')}</button>
+				<button class="action solid" disabled={busy || !dirty || !!invalid} onclick={save}>
+					{board.t(busy ? 'saving' : 'save')}
+				</button>
+			{/if}
+		</div>
+	{/snippet}
+</Modal>
+
+<style>
+	fieldset,
+	section,
+	h3,
+	p {
+		min-width: 0;
+		margin: 0;
+		padding: 0;
+		border: none;
+	}
+	.layout {
+		display: grid;
+		grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+		gap: clamp(16px, 3vw, 34px);
+		margin-top: 14px;
+	}
+	section,
+	.dates,
+	.remind {
+		display: grid;
+		align-content: start;
+		gap: 12px;
+	}
+	.summary,
+	.progress,
+	.actions,
+	h3 {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-width: 0;
+	}
+	.summary {
+		justify-content: space-between;
+	}
+	.summary strong {
+		font-size: 1rem;
+		text-wrap: pretty;
+		min-width: 0;
+	}
+	.summary button {
+		flex: none;
+	}
+	.pair,
+	.triple {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 8px;
+	}
+	.triple {
+		grid-template-columns: 1.2fr 1fr 1.15fr;
+	}
+	.triple > * {
+		min-width: 0;
+	}
+	.progress {
+		align-items: flex-end;
+	}
+	.progress button {
+		min-height: 38px;
+		flex-shrink: 0;
+	}
+	h3 {
+		margin-top: 5px;
+		border-top: 1px solid var(--ink);
+		padding: 11px 0 0;
+		font-size: 0.95rem;
+		flex-wrap: wrap;
+	}
+	small {
+		margin-left: auto;
+		color: var(--muted);
+		font-weight: 500;
+		overflow-wrap: anywhere;
+	}
+	.actions {
+		width: 100%;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+	}
+	p {
+		margin-inline-end: auto;
+		line-height: 1.45;
+	}
+	.remind {
+		background: var(--paper);
+		padding: 10px;
+	}
+	.add {
+		justify-self: start;
+	}
+	.layout :global(input),
+	.layout :global(select) {
+		min-width: 0;
+		box-sizing: border-box;
+		color: var(--ink);
+	}
+	@media (max-width: 760px) {
+		.layout {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+	@media (max-width: 480px) {
+		.pair {
+			grid-template-columns: 1fr;
+		}
+		.progress label {
+			flex: 1;
+		}
+		.layout :global(input),
+		.layout :global(select) {
+			font-size: 16px;
+		}
+		.triple {
+			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+		}
+	}
+</style>

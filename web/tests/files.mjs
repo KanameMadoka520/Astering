@@ -1,26 +1,7 @@
-import { chromium, webkit, firefox, expect } from '@playwright/test'
-import { mkdirSync } from 'node:fs'
+import { expect } from '@playwright/test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-const { LAB_LOGIN, ASTERING_LAB_DIR, ENGINE = 'chromium' } = process.env
-assert.ok(LAB_LOGIN && ASTERING_LAB_DIR && process.env.DATABASE_URL?.endsWith('/candidate'))
-const url = process.env.LAB_ORIGIN
-assert.ok(url && url.startsWith('http://127.0.0.1:'))
-const out = ASTERING_LAB_DIR + '/journey/' + ENGINE
-mkdirSync(out, { recursive: true })
-const browser = await { chromium, webkit, firefox }[ENGINE].launch({
-	executablePath: process.env.BROWSER_PATH,
-})
-async function request(path, data, token) {
-	const res = await fetch(url + '/api/v2' + path, {
-		redirect: 'error',
-		method: data ? 'POST' : 'GET',
-		headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
-		body: data ? JSON.stringify(data) : undefined,
-	})
-	assert.ok(res.ok, path + ' ' + res.status)
-	return await res.json()
-}
+import { browser, out, url, ENGINE, LAB_LOGIN, request } from './lab.mjs'
 const errors = []
 async function run(width, token, sea) {
 	const tag = randomUUID().slice(-6)
