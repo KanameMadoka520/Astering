@@ -46,6 +46,7 @@ hmac = "0.12"
 base64 = "0.22"
 ring = "0.17"
 zeroize = "1"
+rpassword = "7"
 email_address = {version = "0.2", default-features = false}
 mail-send = { version = "0.7", default-features=false, features=["ring","tls12","builder","cram-md5"] }
 smtp-proto = "0.2"
