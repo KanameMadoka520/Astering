@@ -23,7 +23,19 @@
 		nav,
 		projects,
 		meter,
-	}: { meter?: Monitor; session: Session; lang: Lang; nav: Navigation; projects: Project[] } = $props()
+		welcome,
+		guide,
+		hideWelcome,
+	}: {
+		welcome?: boolean
+		guide?: () => void
+		hideWelcome?: () => void
+		meter?: Monitor
+		session: Session
+		lang: Lang
+		nav: Navigation
+		projects: Project[]
+	} = $props()
 	let zh = $derived(lang === 'zh-CN')
 	let now = $state(Date.now())
 	let zone = $derived(session.user.settings?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone)
@@ -128,6 +140,21 @@
 					<SlidersHorizontal size={19} />
 				</button>
 			</div>
+			{#if welcome && guide && !session.guest}
+				<div class="welcome">
+					<button class="learn" onclick={guide}>
+						{zh ? '第一次用？查看使用指南' : 'New here? Take a tour'}
+						<ArrowUpRight size={16} />
+					</button>
+					<button
+						class="icon-key"
+						aria-label={zh ? '收起指南提示' : 'Dismiss tour tip'}
+						onclick={hideWelcome}
+					>
+						<X size={15} />
+					</button>
+				</div>
+			{/if}
 			<div class="today">
 				<strong>{day}</strong><span>{date}</span>
 			</div>
@@ -241,6 +268,32 @@
 </dialog>
 
 <style>
+	.welcome {
+		display: flex;
+		align-items: center;
+		border-inline-start: 4px solid var(--accent);
+		background: var(--dim);
+	}
+	.learn {
+		flex: 1;
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 44px;
+		color: var(--ink);
+		font: inherit;
+		font-weight: 600;
+		font-size: 0.81rem;
+		text-align: start;
+		padding: 5px 8px;
+		cursor: pointer;
+		border: none;
+		background: none;
+	}
+	.learn:hover {
+		text-decoration: underline;
+	}
+
 	.desk {
 		overflow: auto;
 		flex: 1;
@@ -455,16 +508,17 @@
 		}
 		.today span {
 			word-break: keep-all;
+			overflow-wrap: anywhere;
 			font-size: 0.81rem;
 			margin: 0;
 		}
 		.cap {
+			grid-area: 1/2;
 			border: none;
 			padding: 0;
-		}
-		.cap {
 			gap: 4px;
 		}
+		.welcome,
 		.summary {
 			grid-column: 1/-1;
 		}
@@ -479,6 +533,16 @@
 		}
 		.indexes {
 			margin-top: 18px;
+		}
+	}
+	@media (max-width: 460px) {
+		/* The date identifies this screen visually. Keep its title for heading navigation. */
+		h1 {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
 		}
 	}
 </style>

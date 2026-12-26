@@ -1,10 +1,13 @@
 <script lang="ts">
+	import { loadProgress, progressKey, saveProgress } from '../search/progress'
 	import { onMount, untrack } from 'svelte'
 	import { getNativeAndroidClientInfo, openNativeAndroidClientSettings } from '../native/bridge'
 	import { provideTracking } from '../time/gate'
 	import { createQuery } from '@tanstack/svelte-query'
 	import {
 		Tags,
+		CircleHelp,
+		Search,
 		UsersRound,
 		Info,
 		Globe2,
@@ -229,12 +232,75 @@
 			busy = false
 		}
 	}
+	let popup = $state<'search' | 'guide'>()
+	const guideKey = untrack(() => progressKey(location.origin + '/api/v2', session.user.id!))
+	let welcome = $state(untrack(() => !session.guest && !loadProgress(guideKey).welcomed))
+	function hideWelcome() {
+		welcome = false
+		saveProgress(guideKey, loadProgress(guideKey).completed)
+	}
+	function launch(which: 'search' | 'guide') {
+		if (masked || session.guest) return
+		menu?.close()
+		account?.close()
+		if (which === 'guide') hideWelcome()
+		popup = which
+	}
+	function keydown(event: KeyboardEvent) {
+		if (
+			masked ||
+			session.guest ||
+			popup ||
+			event.defaultPrevented ||
+			event.repeat ||
+			event.isComposing ||
+			event.altKey ||
+			document.querySelector('dialog[open]')
+		)
+			return
+		const active = event.target
+		if (
+			active instanceof HTMLElement &&
+			(active.isContentEditable || active.closest('textarea,input,select,[role=textbox]'))
+		)
+			return
+		if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+			event.preventDefault()
+			launch('search')
+		} else if (event.key === '?' && !event.metaKey && !event.ctrlKey) {
+			event.preventDefault()
+			launch('guide')
+		}
+	}
 	function toggle() {
 		expanded = !expanded
 		writePreference('rail', expanded ? 'open' : 'closed')
 	}
 </script>
 
+<svelte:window onkeydown={keydown} />
+{#snippet globalTools()}
+	{#if !session.guest && !masked}
+		<button
+			class="action find"
+			data-global-search
+			aria-label={zh ? '搜索与快速操作' : 'Search and actions'}
+			aria-keyshortcuts="Control+k Meta+k"
+			onclick={() => launch('search')}
+		>
+			<Search size={16} />{zh ? '搜索' : 'Search'}<kbd>Ctrl K</kbd>
+		</button>
+		<button
+			class="icon-key"
+			data-global-guide
+			title={zh ? '使用指南' : 'Guides'}
+			aria-label={zh ? '使用指南' : 'Guides'}
+			onclick={() => launch('guide')}
+		>
+			<CircleHelp size={18} />
+		</button>
+	{/if}
+{/snippet}
 {#snippet links(full: boolean)}
 	<a
 		class={{ current: home }}
@@ -414,6 +480,7 @@
 	<a aria-label="Astering" href="/" onclick={(e) => go(e, '/')}><Brand /></a>
 	<span class="tagline">{zh ? 'Aster的AI集成工业系统' : 'Aster’s AI-integrated industrial system'}</span>
 	<span class="grow"></span>
+	<div class="desktop shortcuts-primary">{@render globalTools()}</div>
 	{#if project && !masked}
 		{#key project.id}
 			<ProjectMenu {nav} {lang} {project} {session} />
@@ -560,7 +627,16 @@
 		{:else if projects.isPending}
 			<div class="stage" role="status">{zh ? '正在读取项目与访问权限…' : 'Loading projects and access…'}</div>
 		{:else if home}
-			<Dashboard {meter} {session} {lang} {nav} projects={active} />
+			<Dashboard
+				welcome={welcome && !masked}
+				guide={() => launch('guide')}
+				{hideWelcome}
+				{meter}
+				{session}
+				{lang}
+				{nav}
+				projects={active}
+			/>
 		{:else if route.name === 'settings'}
 			{#await import('../settings/Settings.svelte')}
 				<div role="status" class="stage">{zh ? '正在读取账户设置…' : 'Loading account settings…'}</div>
@@ -727,7 +803,10 @@
 			<X size={20} />
 		</button>
 	</div>
-	<nav class="expanded">{@render links(true)}</nav>
+	<nav class="expanded">
+		{#if !session.guest && !masked}<div class="shortcuts-primary">{@render globalTools()}</div>{/if}
+		{@render links(true)}
+	</nav>
 </dialog>
 <dialog bind:this={account} aria-label={labels.account}>
 	<div class="cap">
@@ -833,7 +912,73 @@
 	</div>
 </dialog>
 
+{#if !session.guest && !masked && popup}
+	{#if popup === 'search'}
+		{#await import('../search/Palette.svelte')}
+			<button class="action" onclick={() => (popup = undefined)}>
+				{zh ? '正在打开搜索，点击取消' : 'Opening search · Cancel'}
+			</button>
+		{:then module}
+			<module.default
+				{session}
+				{lang}
+				{nav}
+				projects={records}
+				close={() => (popup = undefined)}
+				help={() => launch('guide')}
+			/>
+		{:catch}
+			<button class="action" onclick={() => (popup = undefined)}>
+				{zh ? '搜索加载失败，关闭' : 'Could not load search · Close'}
+			</button>
+		{/await}
+	{:else}
+		{#await import('../search/Guides.svelte')}
+			<button class="action" onclick={() => (popup = undefined)}>
+				{zh ? '正在打开指南，点击取消' : 'Opening guide · Cancel'}
+			</button>
+		{:then module}
+			<module.default {zh} {nav} {menu} storageKey={guideKey} close={() => (popup = undefined)} />
+		{:catch}
+			<button class="action" onclick={() => (popup = undefined)}>
+				{zh ? '指南加载失败，关闭' : 'Could not load guide · Close'}
+			</button>
+		{/await}
+	{/if}
+{/if}
+
 <style>
+	.shortcuts-primary {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		flex-shrink: 0;
+	}
+	.find {
+		font-size: 0.84rem;
+		min-height: 36px;
+		border-color: transparent;
+		background: var(--dim);
+	}
+	kbd {
+		font: 0.72rem var(--mono);
+		color: var(--muted);
+	}
+	.side .find {
+		flex: 1;
+		justify-content: flex-start;
+		min-height: 44px;
+	}
+	.side kbd {
+		display: none;
+	}
+	@media (min-width: 841px) and (max-width: 1079px) {
+		.tagline,
+		.find kbd {
+			display: none;
+		}
+	}
+
 	.mast,
 	.below,
 	.cap {

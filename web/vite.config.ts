@@ -1,7 +1,7 @@
 import { defineConfig, searchForWorkspaceRoot } from 'vite'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 import { fileURLToPath } from 'node:url'
-import { version } from './package.json'
+import metadata from './package.json' with { type: 'json' }
 
 const sdk = fileURLToPath(new URL('../frontend/src/client/generated', import.meta.url))
 const api = 'http://127.0.0.1:13457'
@@ -11,7 +11,11 @@ export default defineConfig({
 		{
 			name: 'astering-web-version',
 			generateBundle() {
-				this.emitFile({ type: 'asset', fileName: 'web-version.json', source: JSON.stringify({ version }) })
+				this.emitFile({
+					type: 'asset',
+					fileName: 'web-version.json',
+					source: JSON.stringify({ version: metadata.version }),
+				})
 			},
 		},
 	],
