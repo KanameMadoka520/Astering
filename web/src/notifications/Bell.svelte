@@ -27,7 +27,8 @@
 	const list = createQuery(() => ({
 		...inbox(session, 1),
 		enabled: (ready || open) && visible && online && !session.guest,
-		refetchInterval: cadence,
+		// A low-rate reconciliation still catches reads made by other devices.
+		refetchInterval: session.realtime ? 300_000 : cadence,
 		refetchIntervalInBackground: false,
 	}))
 	let unread = $derived(!list.isError ? list.data?.unread : undefined)

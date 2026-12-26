@@ -1,0 +1,239 @@
+import type { QueryClient } from '@tanstack/svelte-query'
+
+// The socket signals changes. Only authenticated HTTP reads feed the UI.
+// Don't put event payloads, notification text or connection names in caches.
+const notifications = 'notification.created'
+const connections = 'ai.connections.changed'
+const timers = ['timer.created', 'timer.updated', 'timer.deleted']
+type Topic = 'notifications' | 'connections' | 'timers'
+type Listen = {
+	user: number
+	cache: QueryClient
+	signal: AbortSignal
+	token: () => string
+	online: (value: boolean) => void
+	changed: () => void
+}
+type Packet =
+	{ kind: 'ready' | 'rejected' } | { kind: 'notifications'; id: number } | { kind: 'connections' | 'timers' }
+const id = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0
+export function packet(raw: unknown, user: number): Packet | undefined {
+	if (typeof raw !== 'string' || raw.length > 262144 || !id(user)) return
+	let body
+	try {
+		body = JSON.parse(raw)
+	} catch {
+		return
+	}
+	if (!body || typeof body !== 'object' || Array.isArray(body)) return
+	if (body.error)
+		return ['auth_required', 'invalid_token'].includes(body.error) ? { kind: 'rejected' } : undefined
+	if (body.action === 'auth.success' && body.success === true) return { kind: 'ready' }
+	const data = body.data
+	if (!data || typeof data !== 'object' || Array.isArray(data)) return
+	if (body.event === notifications && id(data.id)) return { kind: 'notifications', id: data.id }
+	if (body.event === connections && data.user_id === user) return { kind: 'connections' }
+	if (timers.includes(body.event) && data.user_id === user && id(data.id)) return { kind: 'timers' }
+}
+
+export function retryDelay(attempt: number, random = Math.random()) {
+	return Math.round(Math.min(120_000, 3000 * 2 ** Math.min(6, attempt)) * (0.75 + random / 2))
+}
+
+export function observeChanges({ user, cache, signal, token, online, changed }: Listen) {
+	if (
+		signal.aborted ||
+		!id(user) ||
+		typeof WebSocket === 'undefined' ||
+		!['https:', 'http:'].includes(location.protocol)
+	)
+		return
+	const address = new URL('/api/v2/ws', location.origin)
+	address.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
+	const visible = () => !signal.aborted && !document.hidden && navigator.onLine !== false
+	const track = () =>
+		cache
+			.getQueryData<{ enabled_pro_features?: string[] | null }>(['settings', 'capabilities'])
+			?.enabled_pro_features?.includes('time_tracking') === true
+	const pending = new Set<Topic>(),
+		seen = new Set<number>()
+	let socket: WebSocket | undefined
+	let reconnect: number | undefined, timeout: number | undefined, debounce: number | undefined
+	let authorized = false,
+		waiting = false,
+		dirty = false,
+		denied = false,
+		gap = false,
+		linked = false
+	let attempts = 0,
+		lastFlush = 0
+	function invalidate(topic: Topic) {
+		pending.add(topic)
+		if (debounce !== undefined || !visible()) return
+		debounce = window.setTimeout(
+			() => {
+				debounce = undefined
+				if (!visible()) return
+				lastFlush = Date.now()
+				if (pending.has('notifications')) void cache.invalidateQueries({ queryKey: ['notifications'] })
+				if (pending.has('connections')) {
+					for (const queryKey of [
+						['arona', 'settings'],
+						['notes', 'models'],
+						['notes', 'live-connections'],
+					])
+						void cache.invalidateQueries({ queryKey })
+					changed()
+				}
+				if (pending.has('timers') && track()) void cache.invalidateQueries({ queryKey: ['time-entries'] })
+				pending.clear()
+			},
+			Math.max(100, Math.min(1500, 1500 + lastFlush - Date.now())),
+		)
+	}
+	function schedule(delay: number) {
+		if (reconnect !== undefined || !visible() || socket || denied) return
+		reconnect = window.setTimeout(open, delay)
+	}
+	function close() {
+		const old = socket
+		socket = undefined
+		gap ||= linked
+		authorized = waiting = dirty = false
+		online(false)
+		clearTimeout(timeout)
+		clearTimeout(reconnect)
+		reconnect = undefined
+		if (!old) return
+		old.onmessage = old.onclose = old.onopen = old.onerror = null
+		old.close()
+	}
+	function fail(permanent = false) {
+		close()
+		denied = permanent
+		// Stop probing older sites that have no real-time endpoint. Recheck
+		// on the next foreground/network transition. HTTP polling stays on.
+		if (!linked && attempts >= 2) return
+		schedule(retryDelay(attempts++))
+	}
+	function send(value: Record<string, string>) {
+		if (!socket || socket.readyState !== WebSocket.OPEN || !visible()) return false
+		try {
+			socket.send(JSON.stringify(value))
+			return true
+		} catch {
+			fail()
+			return false
+		}
+	}
+	function authorize() {
+		if (waiting) {
+			dirty = true
+			return
+		}
+		if (!send({ action: 'auth', token: token() })) return
+		waiting = true
+		clearTimeout(timeout)
+		timeout = window.setTimeout(() => fail(), 12000)
+	}
+	function receive(raw: unknown) {
+		const value = packet(raw, user)
+		if (!value) return
+		if (value.kind === 'rejected') return fail(true)
+		if (value.kind === 'ready') {
+			if (!waiting) return
+			clearTimeout(timeout)
+			waiting = false
+			if (!authorized) {
+				for (const event of [notifications, connections, ...(track() ? timers : [])])
+					if (!send({ action: 'subscribe', event })) return
+				authorized = linked = true
+				attempts = 0
+				online(true)
+				// Don't overlap the first lazy GET. After a gap all active
+				// affected queries must reconcile; no writes are replayed.
+				if (gap || cache.getQueriesData({ queryKey: ['notifications'] }).some(([, data]) => !!data))
+					invalidate('notifications')
+				if (gap) {
+					invalidate('connections')
+					invalidate('timers')
+				}
+				gap = false
+			}
+			if (dirty) {
+				dirty = false
+				authorize()
+			}
+			return
+		}
+		if (!authorized) return
+		if (value.kind === 'notifications') {
+			if (seen.has(value.id)) return
+			if (seen.size === 64) seen.delete(seen.values().next().value!)
+			seen.add(value.id)
+			invalidate('notifications')
+		} else if (value.kind === 'connections' || value.kind === 'timers') invalidate(value.kind)
+	}
+	function open() {
+		reconnect = undefined
+		if (!visible() || socket || denied) return
+		try {
+			const current = new WebSocket(address.href)
+			socket = current
+			current.onopen = () => {
+				if (current === socket) authorize()
+			}
+			current.onmessage = ({ data }) => {
+				if (current === socket && visible()) receive(data)
+			}
+			current.onclose = ({ code }) => {
+				if (current === socket) fail(code === 1008)
+			}
+			// The close event carries the status. Bound stalled handshakes.
+			timeout = window.setTimeout(() => fail(), 12000)
+		} catch {
+			fail()
+		}
+	}
+	function suspend() {
+		if (signal.aborted) return
+		close()
+		clearTimeout(debounce)
+		debounce = undefined
+		pending.clear()
+	}
+	function resume() {
+		if (!visible()) return suspend()
+		if (!linked) attempts = 0
+		schedule(350)
+	}
+	const options = { signal }
+	document.addEventListener('visibilitychange', resume, options)
+	window.addEventListener('offline', suspend, options)
+	window.addEventListener('online', resume, options)
+	window.addEventListener('pagehide', suspend, options)
+	window.addEventListener('pageshow', resume, options)
+	signal.addEventListener(
+		'abort',
+		() => {
+			close()
+			clearTimeout(debounce)
+			seen.clear()
+			pending.clear()
+		},
+		{ once: true },
+	)
+	schedule(850)
+	return () => {
+		if (!visible()) {
+			denied = false
+			return
+		}
+		if (socket?.readyState === WebSocket.OPEN) authorize()
+		else if (denied) {
+			denied = false
+			attempts = 0
+			schedule(250)
+		}
+	}
+}

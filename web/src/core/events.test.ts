@@ -1,0 +1,204 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import { QueryClient } from '@tanstack/svelte-query'
+import { observeChanges, packet, retryDelay } from './events'
+
+const ok = { action: 'auth.success', success: true }
+const changed = { event: 'ai.connections.changed', data: { user_id: 42 } }
+const notify = { event: 'notification.created', data: { id: 5 } }
+const timer = { event: 'timer.updated', data: { id: 14, user_id: 42 } }
+
+class Device {
+	static sockets: Device[] = []
+	static OPEN = 1
+	readyState = 0
+	messages: { action: string; event?: string; token?: string }[] = []
+	onopen?: () => void
+	onclose?: (e: { code: number }) => void
+	onmessage?: (e: { data: string }) => void
+	constructor(readonly url: string) {
+		Device.sockets.push(this)
+	}
+	open() {
+		this.readyState = 1
+		this.onopen?.()
+	}
+	send(raw: string) {
+		this.messages.push(JSON.parse(raw))
+	}
+	notify(data: unknown) {
+		this.onmessage?.({ data: JSON.stringify(data) })
+	}
+	close(code = 1000) {
+		this.readyState = 3
+		this.onclose?.({ code })
+	}
+}
+
+function fixture(licensed = false) {
+	vi.useFakeTimers()
+	Device.sockets = []
+	const document = Object.assign(new EventTarget(), { hidden: false })
+	const window = Object.assign(new EventTarget(), { setTimeout })
+	const nav = { onLine: true }
+	vi.stubGlobal('navigator', nav)
+	vi.stubGlobal('location', new URL('https://events.example.test/ai?chat=never'))
+	vi.stubGlobal('document', document)
+	vi.stubGlobal('window', window)
+	vi.stubGlobal('WebSocket', Device)
+	const stop = new AbortController()
+	const cache = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } })
+	if (licensed) cache.setQueryData(['settings', 'capabilities'], { enabled_pro_features: ['time_tracking'] })
+	const invalid = vi.spyOn(cache, 'invalidateQueries')
+	const labels = () => invalid.mock.calls.map(([arg]) => arg?.queryKey?.join('.'))
+	let generation = 0
+	const online = vi.fn(),
+		changed = vi.fn()
+	const rotate = observeChanges({
+		user: 42,
+		cache,
+		signal: stop.signal,
+		online,
+		changed,
+		token: () => 'v' + ++generation,
+	})
+	return { stop, online, changed, rotate, labels, document, window, nav, cache }
+}
+
+function first(ms = 900) {
+	vi.advanceTimersByTime(ms)
+	const socket = Device.sockets.at(-1)!
+	socket.open()
+	return socket
+}
+
+afterEach(() => {
+	vi.unstubAllGlobals()
+	vi.useRealTimers()
+})
+
+it('忽略畸形、过大、跨用户和未支持的帧', () => {
+	for (const data of [
+		null,
+		4,
+		false,
+		{},
+		[],
+		{ action: 'auth.success', success: 1 },
+		{ event: 'unknown' },
+		{ ...changed, data: { user_id: 1 } },
+		{ ...timer, data: { id: 9, user_id: 3 } },
+		{ ...notify, data: { id: 0 } },
+	])
+		expect(packet(JSON.stringify(data), 42)).toBeUndefined()
+	expect(packet('{', 42)).toBeUndefined()
+	expect(packet(JSON.stringify({ ...notify, x: 'x'.repeat(262145) }), 42)).toBeUndefined()
+	expect(packet(JSON.stringify(notify), 42)).toEqual({ kind: 'notifications', id: 5 })
+	expect(packet(JSON.stringify(changed), 42)).toEqual({ kind: 'connections' })
+})
+
+it('订阅前不收数据，丢弃重复编号，合并刷新且不写入事件正文', () => {
+	const f = fixture()
+	const ws = first()
+	expect(ws.url).toBe('wss://events.example.test/api/v2/ws')
+	expect(ws.messages).toEqual([{ action: 'auth', token: 'v1' }])
+	ws.notify(changed)
+	vi.advanceTimersByTime(2000)
+	expect(f.labels()).toEqual([])
+	ws.notify(ok)
+	expect(f.online).toHaveBeenLastCalledWith(true)
+	expect(ws.messages.slice(1).map((x) => x.event)).toEqual(['notification.created', 'ai.connections.changed'])
+	for (let i = 0; i < 50; i++) {
+		ws.notify(notify)
+		ws.notify(changed)
+		ws.notify(timer)
+	}
+	vi.advanceTimersByTime(200)
+	expect(f.labels()).toEqual(['notifications', 'arona.settings', 'notes.models', 'notes.live-connections'])
+	expect(f.changed).toHaveBeenCalledOnce()
+	expect(f.cache.getQueryData(['notifications', 1])).toBeUndefined()
+	ws.notify(notify)
+	vi.advanceTimersByTime(2000)
+	expect(f.labels()).toHaveLength(4)
+	f.stop.abort()
+	expect(ws.readyState).toBe(3)
+})
+
+it('计时订阅遵守服务端许可，令牌续期不重复订阅', () => {
+	const f = fixture(true),
+		ws = first()
+	ws.notify(ok)
+	ws.notify(timer)
+	f.rotate?.()
+	f.rotate?.()
+	expect(ws.messages.at(-1)).toEqual({ action: 'auth', token: 'v2' })
+	ws.notify(ok)
+	expect(ws.messages.at(-1)).toEqual({ action: 'auth', token: 'v3' })
+	ws.notify(ok)
+	expect(ws.messages.filter((x) => x.action === 'subscribe')).toHaveLength(5)
+	vi.advanceTimersByTime(200)
+	expect(f.labels()).toEqual(['time-entries'])
+	f.stop.abort()
+})
+
+it('离线、后台和退出不保活，恢复时按账户补拉', () => {
+	const f = fixture(),
+		ws = first()
+	ws.notify(ok)
+	f.document.hidden = true
+	f.document.dispatchEvent(new Event('visibilitychange'))
+	ws.notify(changed)
+	vi.advanceTimersByTime(300000)
+	expect(Device.sockets).toHaveLength(1)
+	expect(f.labels()).toEqual([])
+	f.document.hidden = false
+	f.document.dispatchEvent(new Event('visibilitychange'))
+	const active = first(500)
+	expect(active).not.toBe(ws)
+	active.notify(ok)
+	vi.advanceTimersByTime(250)
+	expect(f.labels()).toContain('notifications')
+	expect(f.changed).toHaveBeenCalledOnce()
+	f.nav.onLine = false
+	f.window.dispatchEvent(new Event('offline'))
+	vi.advanceTimersByTime(300000)
+	expect(Device.sockets).toHaveLength(2)
+	f.stop.abort()
+	f.nav.onLine = true
+	f.window.dispatchEvent(new Event('online'))
+	vi.advanceTimersByTime(300000)
+	expect(Device.sockets).toHaveLength(2)
+})
+
+it('鉴权失败停止重连，只有新令牌触发重试', () => {
+	const f = fixture(),
+		ws = first()
+	ws.notify({ error: 'invalid_token' })
+	vi.advanceTimersByTime(900000)
+	expect(Device.sockets).toHaveLength(1)
+	f.rotate?.()
+	const again = first(350)
+	expect(again.messages[0]).toEqual({ action: 'auth', token: 'v2' })
+	again.notify(ok)
+	again.close(1008)
+	vi.advanceTimersByTime(900000)
+	expect(Device.sockets).toHaveLength(2)
+	f.stop.abort()
+})
+
+it('旧站未启用时只做有限探测，已连接的可在网络故障后恢复', () => {
+	const f = fixture()
+	vi.advanceTimersByTime(900000)
+	expect(Device.sockets).toHaveLength(3)
+	expect(f.online).not.toHaveBeenCalledWith(true)
+	f.window.dispatchEvent(new Event('online'))
+	const again = first(400)
+	again.notify(ok)
+	again.close(1013)
+	const next = first(3900)
+	expect(next).not.toBe(again)
+	next.notify(ok)
+	expect(f.online).toHaveBeenLastCalledWith(true)
+	f.stop.abort()
+	expect(retryDelay(0, 0)).toBe(2250)
+	expect(retryDelay(30, 1)).toBe(150000)
+})

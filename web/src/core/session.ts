@@ -198,6 +198,15 @@ export class Session {
 		defaultOptions: { queries: { retry: false, staleTime: 8000, gcTime: 120000, networkMode: 'always' } },
 	})
 	private device?: ReturnType<typeof bindDevice>
+	private readonly linked = fromStore(writable(false))
+	private readonly changes = fromStore(writable(0))
+	private subscribe?: () => void
+	get realtime() {
+		return this.linked.current
+	}
+	get connectionChanges() {
+		return this.changes.current
+	}
 	get deviceSid() {
 		return this.device?.sid
 	}
@@ -210,6 +219,28 @@ export class Session {
 	connectDevice(go: (url: string) => void) {
 		this.check()
 		if (this.guest || !this.user.id || this.device) return
+		const user = this.user.id
+		const start = window.setTimeout(() => {
+			void import('./events')
+				.then(({ observeChanges }) => {
+					this.subscribe = observeChanges({
+						user,
+						cache: this.cache,
+						signal: this.signal,
+						token: () => this.token,
+						online: (value) => {
+							this.linked.current = value
+						},
+						changed: () => {
+							this.changes.current++
+						},
+					})
+				})
+				.catch(() => {
+					/* The existing HTTP polling fallback remains available. */
+				})
+		}, 600)
+		this.signal.addEventListener('abort', () => clearTimeout(start), { once: true })
 		this.device = bindDevice(
 			baseUrl,
 			this.user.id,
@@ -220,6 +251,7 @@ export class Session {
 			(next) => {
 				this.check()
 				this.token = next
+				this.subscribe?.()
 			},
 		)
 	}
@@ -405,6 +437,7 @@ export class Session {
 				this.check()
 				if (!data.token || keyOf(data.token) !== this.key) throw new Failure(401)
 				this.token = data.token
+				this.subscribe?.()
 			} catch (error) {
 				if (error instanceof Failure && [400, 401, 403].includes(error.status)) {
 					this.close()
@@ -438,6 +471,7 @@ export class Session {
 	close() {
 		this.controller.abort()
 		this.device = undefined
+		this.subscribe = undefined
 		this.token = ''
 		this.cache.clear()
 	}

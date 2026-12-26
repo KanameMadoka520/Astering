@@ -103,6 +103,14 @@
 			if (!s.signal.aborted) reload()
 		})
 	})
+	// Incoming grants cannot discard an unsaved connection or close a review.
+	let applied = untrack(() => session.connectionChanges)
+	$effect(() => {
+		const revision = session.connectionChanges
+		if (revision === applied || busy || editor || testing || removing || sharing || mcp) return
+		applied = revision
+		untrack(reload)
+	})
 	function update(role: Role, id: string) {
 		if (!snapshot || busy) return
 		void run(() => changeDefault(session, snapshot!, role, id), zh ? '默认连接已更新。' : 'Default updated.')
