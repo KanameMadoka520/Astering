@@ -5,6 +5,7 @@
 		Tags,
 		HardDrive,
 		CalendarDays,
+		NotebookPen,
 		SlidersHorizontal,
 		Clock3,
 		ArrowRightLeft,
@@ -75,6 +76,7 @@
 		history: zh ? '项目时间线' : 'Project timeline',
 		upcoming: zh ? '近期' : 'Upcoming',
 		aiSettings: zh ? '模型与共享' : 'Models & sharing',
+		notes: zh ? '笔记' : 'Notes',
 		calendar: zh ? '日历' : 'Calendar',
 		drive: zh ? '我的网盘' : 'Drive',
 		tags: zh ? '标签' : 'Labels',
@@ -97,6 +99,7 @@
 					(route.name === 'labels' && labels.tags) ||
 					(route.name === 'upcoming' && labels.upcoming) ||
 					(route.name === 'aiSettings' && labels.aiSettings) ||
+					(route.name === 'notes' && labels.notes) ||
 					(route.name === 'calendar' && labels.calendar) ||
 					(route.name === 'drive' && labels.drive) ||
 					(route.name === 'ai'
@@ -181,6 +184,15 @@
 		title={labels.calendar}
 	>
 		<CalendarDays size={20} />{labels.calendar}
+	</a>
+	<a
+		class={{ current: route.name === 'notes' }}
+		href="/notes"
+		aria-current={route.name === 'notes' ? 'page' : undefined}
+		onclick={(e) => go(e, '/notes')}
+		title={labels.notes}
+	>
+		<NotebookPen size={20} />{labels.notes}
 	</a>
 	<a
 		class={{ current: route.name === 'history' }}
@@ -276,6 +288,14 @@
 				<div role="status" class="stage">{zh ? '正在打开阿罗娜…' : 'Opening Arona…'}</div>
 			{:then page}
 				<page.default {session} {lang} {nav} openMenu={() => menu?.showModal()} />
+			{:catch err}
+				<Issue {lang} error={err} />
+			{/await}
+		{:else if route.name === 'notes'}
+			{#await import('../notes/Notes.svelte')}
+				<div role="status" class="stage">{zh ? '正在打开笔记…' : 'Opening notes…'}</div>
+			{:then page}
+				<page.default {session} {lang} {nav} />
 			{:catch err}
 				<Issue {lang} error={err} />
 			{/await}

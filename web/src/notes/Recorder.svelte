@@ -1,0 +1,502 @@
+<script lang="ts">
+	import { onDestroy, untrack } from 'svelte'
+	import { createQuery } from '@tanstack/svelte-query'
+	import { Mic, Square, SlidersHorizontal } from '@lucide/svelte'
+	import { notesLiveConnections } from '@sdk/sdk.gen'
+	import { elapsed, type Context, type Receipt } from './model'
+	import { normalize, persist, preferenceQuery, type Preferences } from './preferences'
+	import { capture } from './capture.svelte'
+	import Modal from '../drive/Modal.svelte'
+	import Instrument from './Instrument.svelte'
+	import { size } from '../drive/model'
+	let {
+		session,
+		lang,
+		nav,
+		id,
+		receive,
+		recording = $bindable(false),
+		blocked,
+	}: Context & {
+		id: number
+		receive: (receipt: Receipt) => void
+		recording: boolean
+		blocked: boolean
+	} = $props()
+	let zh = $derived(lang === 'zh-CN')
+	const account = untrack(() => session)
+	const life = new AbortController()
+	onDestroy(() => life.abort())
+	const connections = createQuery(() => ({
+		queryKey: ['notes', 'live-connections'],
+		gcTime: 0,
+		refetchOnWindowFocus: 'always',
+		queryFn: async ({ signal }) => {
+			const { data } = await notesLiveConnections({ client: session.client, signal })
+			session.check()
+			return (data ?? []).filter((c) => c.id && [16000, 24000].includes(c.sample_rate))
+		},
+		refetchInterval: ({ state }) => (state.data?.some((item) => item.shared_by) ? 30000 : false),
+	}))
+	const prefs = createQuery(() => preferenceQuery(session))
+	let pending = $state<Partial<Preferences>>({}),
+		saving = $state(false),
+		saveError = $state(false),
+		options = $state(false)
+	let current = $derived({
+		...(prefs.data ?? normalize(session.user.settings?.frontend_settings, session.user.settings?.timezone)),
+		...pending,
+	})
+	let picked = $state('')
+	let selection = $derived(connections.data?.find((c) => c.id === picked))
+	let language = $state(untrack(() => lang))
+	let zones = $derived([
+		...new Set([
+			current.live_notes_timezone,
+			session.user.settings?.timezone || 'UTC',
+			'UTC',
+			...(Intl.supportedValuesOf?.('timeZone') ?? []),
+		]),
+	])
+	let available = $derived(
+		!!selection &&
+			!connections.isError &&
+			!prefs.isError &&
+			!!prefs.data &&
+			!saving &&
+			!saveError &&
+			!blocked,
+	)
+	$effect(() => {
+		const list = connections.data
+		if (!list || picked) return
+		picked = (list.find((c) => c.default) || list.find((c) => !c.shared_by))?.id ?? ''
+	})
+	const rec = capture(account, {
+		noteID: () => id,
+		connectionID: () => picked,
+		sampleRate: () => selection?.sample_rate ?? 16000,
+		language: () => language,
+		timezone: () => current.live_notes_timezone,
+		appendToArticle: () => current.live_notes_auto_append,
+		allowBackground: () => current.live_notes_allow_background,
+		keepAwake: () => current.live_notes_keep_awake,
+		onSegment: (receipt) => receive(receipt),
+	})
+	let active = $derived(rec.active())
+	let meter = $derived(rec.display)
+	let diagnostic = $derived(meter.diagnostics)
+	let decibels = $derived(diagnostic.rms ? 20 * Math.log10(diagnostic.rms) : null)
+	let energy = $state.raw<number[]>([])
+	let open = $state(false)
+	let motion = $derived(active && meter.state !== 'stopping')
+	let priorFrame = 0
+	$effect(() => {
+		recording = active
+		if (!motion) {
+			energy = []
+			priorFrame = 0
+		}
+	})
+	$effect(() => {
+		const frame = diagnostic.captureFrames
+		const level = diagnostic.rms
+		if (motion && frame > priorFrame) {
+			priorFrame = frame
+			energy = [...untrack(() => energy.slice(-39)), Math.min(1, Math.sqrt(level) * 2.5)]
+		}
+	})
+	const flat = Array<number>(18).fill(0)
+	let bars = $derived(flat.concat(energy).slice(-18))
+	$effect(() => {
+		if (active && !connections.isFetching && !connections.isError && !selection) rec.revoke()
+	})
+	async function change(patch: Partial<Preferences>) {
+		if (saving || active || !prefs.data) return
+		pending = { ...pending, ...patch }
+		saving = true
+		saveError = false
+		try {
+			await persist(session, pending, life.signal)
+			pending = {}
+		} catch {
+			saveError = true
+		} finally {
+			saving = false
+		}
+	}
+	function toggle() {
+		if (active) void rec.stop()
+		else if (available) void rec.start()
+	}
+	let error = $derived(
+		(
+			{
+				unsupported: zh ? '当前浏览器不支持实时采音。' : 'Live capture is unsupported in this browser.',
+				permission: zh
+					? '麦克风权限被拒绝，请在系统和站点设置中检查。'
+					: 'Check microphone permission in your OS and browser.',
+				capture_empty: zh
+					? '浏览器没有发出音频帧，请检查输入设备。'
+					: 'No audio frames. Check the input device.',
+				microphone: zh ? '麦克风输入被中断，请检查设备。' : 'Microphone capture was interrupted.',
+				permission_changed: zh
+					? '原连接失效，已停止发送。请重新选择。'
+					: 'Connection no longer available. Choose again.',
+				network: zh
+					? '网络中断，最后未确认的分段可能不完整。'
+					: 'Network interrupted. Check unconfirmed segments.',
+				capture_failed: zh
+					? '无法启动音频处理器，请检查浏览器版本和网络后重试。'
+					: 'Could not start the audio processor. Check browser support and connection.',
+				invalid_audio: zh
+					? '音频流被拒绝，请检查连接的格式和采样率。'
+					: 'Audio stream rejected. Check audio format and sample rate.',
+				note_unavailable: zh
+					? '已无法访问这篇笔记，采音已停止。'
+					: 'This note is no longer available. Capture stopped.',
+				already_recording: zh
+					? '录音已在进行，请先结束其他录音。'
+					: 'A recording is in progress. End other recordings first.',
+				connection: zh
+					? '语音连接不可用，请检查 AI 设置中的模型与密钥。'
+					: 'Speech connection unavailable. Check your model and key in AI settings.',
+				provider: zh
+					? '服务商未能完成识别，请查看连接详情。已保存的分段保留。'
+					: 'Provider error. Review connection details. Saved segments are retained.',
+				save_failed: zh
+					? '分段未能保存，录音已停止。请复制下方临时字幕。'
+					: 'Saving failed. Recording stopped. Copy any interim text below.',
+				no_input: zh ? '未找到麦克风，请确认设备已连接。' : 'No microphone found. Check the input device.',
+				busy: zh
+					? '麦克风不可用，请检查设备是否被占用。'
+					: 'Cannot read microphone. Check whether another app is using it.',
+				authentication: zh ? '登录已失效，请重新登录。' : 'Sign in again.',
+				buffer_full: zh ? '缓冲已满，采音已暂停。' : 'Capture paused because the buffer filled.',
+				retry_exhausted: zh ? '重连未成功，请检查网络。' : 'Reconnection failed. Check your network.',
+				finalize_timeout: zh
+					? '尾段没有完成确认，请检查原始转录。'
+					: 'Final audio was not confirmed. Check the transcript.',
+				background: zh ? '页面已隐藏，听写已停止。' : 'Recording stopped when the page was hidden.',
+				protocol: zh ? '连接数据不符合录音协议，请检查设置。' : 'Unexpected data. Check connection settings.',
+			} as Record<string, string>
+		)[meter.error] ??
+			(zh
+				? '听写中断，请检查连接详情。已确认分段会保留。'
+				: 'Transcription stopped. Check connection details. Saved segments remain available.'),
+	)
+	let phase = $derived(
+		{
+			idle: zh ? '待机' : 'Ready',
+			permission: zh ? '等待授权' : 'Permission',
+			connecting: zh ? '连接中' : 'Connecting',
+			recording: diagnostic.captureFrames
+				? zh
+					? '听写中'
+					: 'Recording'
+				: zh
+					? '等待采音'
+					: 'Awaiting audio',
+			reconnecting: zh ? '重连中' : 'Reconnecting',
+			stopping: zh ? '等待尾段' : 'Finishing',
+			paused: zh ? '已暂停' : 'Paused',
+		}[meter.state],
+	)
+	let warning = $derived(
+		{
+			input_quiet: zh ? '输入电平较低' : 'Low input level',
+			upload_waiting: zh ? '等待发送音频' : 'Waiting for upload',
+			recognizer_waiting: zh ? '已上传，等待字幕' : 'Uploaded, waiting for speech text',
+			capture_waiting: zh ? '等待音频帧' : 'Waiting for audio frames',
+			'': '',
+		}[diagnostic.warning],
+	)
+	let bools = $derived([
+		['live_notes_auto_append', zh ? '新识别的分段直接追加到笔记正文' : 'Append new segments to the article'],
+		[
+			'live_notes_allow_background',
+			zh ? '浏览器支持时，切换标签页后继续录音' : 'Keep recording in background tabs when supported',
+		],
+		[
+			'live_notes_keep_awake',
+			zh ? '录音时尽量保持屏幕常亮' : 'Keep screen awake while recording if supported',
+		],
+	] as const)
+</script>
+
+<div class="recorder">
+	<div class="deck">
+		<button
+			class={['action', { yellow: !active, stop: active }]}
+			disabled={active ? meter.state === 'stopping' : !available}
+			onclick={toggle}
+		>
+			{#if active}<Square size={14} fill="currentColor" />{zh ? '结束' : 'Stop'}{:else}<Mic size={16} />{zh
+					? '开始听写'
+					: 'Dictate'}{/if}
+		</button>
+		<button
+			type="button"
+			class="ticks"
+			aria-expanded={open}
+			aria-label={open ? (zh ? '收起录音仪' : 'Collapse meters') : zh ? '展开录音仪' : 'Expand meters'}
+			onclick={() => (open = !open)}
+		>
+			{#each bars as n}<i style:height={3 + Math.round(28 * n) + 'px'}></i>{/each}
+		</button>
+		<span class="digits">{elapsed(meter.elapsed * 1000)}</span>
+		<button
+			class="icon-key"
+			aria-label={zh ? '录音选项与连接详情' : 'Recording settings and diagnostics'}
+			onclick={() => (options = true)}
+		>
+			<SlidersHorizontal size={17} />
+		</button>
+	</div>
+	<div class="state" role="status">
+		{#if active}{phase} · {meter.savedSegments}
+			{zh ? '段已保存' : 'saved'} · {size(meter.bytesPerSecond)}/s {#if meter.bufferedSeconds > 0.3}· {meter.bufferedSeconds.toFixed(
+					1,
+				)} s {zh ? '待传' : 'queued'}{/if}
+		{:else if connections.isPending || prefs.isPending}{zh ? '正在读取录音设置…' : 'Loading settings…'}
+		{:else if connections.isError || prefs.isError}<button
+				class="link"
+				onclick={() => {
+					connections.refetch()
+					prefs.refetch()
+				}}
+			>
+				{zh ? '连接不可用，重试' : 'Connection unavailable. Retry'}
+			</button>
+		{:else if selection}<button class="link" onclick={() => (options = true)}>
+				{selection.name} · {selection.model}{selection.shared_by ? ' / ' + selection.shared_by : ''}
+			</button>
+		{:else}<button class="link" onclick={() => (options = true)}>
+				{zh ? '选择或配置语音连接' : 'Select or configure speech'}
+			</button>{/if}
+	</div>
+	{#if open}
+		<Instrument
+			{lang}
+			samples={energy}
+			elapsedSeconds={meter.elapsed}
+			peak={motion ? diagnostic.peak : 0}
+			saved={meter.savedSegments}
+		/>
+	{/if}
+	{#if warning}<small>{warning}</small>{/if}
+	{#if meter.error}<small class="issue" role="alert">{error}</small>{/if}
+	{#if meter.recoveryWarning}<small>
+			{zh ? '网络曾中断，请检查可能缺失的尾句。' : 'Network interrupted. Check for missing final words.'}
+		</small>{/if}
+	{#if meter.partial}<p class="partial">
+			<b>{zh ? '临时字幕，未保存' : 'Interim · not saved'}</b>
+			{meter.partial}
+		</p>{/if}
+</div>
+{#if options}
+	<Modal
+		{lang}
+		title={zh ? '录音选项与连接详情' : 'Recording settings and diagnostics'}
+		kicker={'REC / ' + phase}
+		close={() => (options = false)}
+	>
+		<div class="settings">
+			<label class="field">
+				{zh ? '实时识别连接' : 'Live speech connection'}
+				<select
+					value={picked}
+					disabled={active || connections.isPending}
+					onchange={(e) => (picked = e.currentTarget.value)}
+				>
+					<option value="">{zh ? '请选择' : 'Choose'}</option>
+					{#each connections.data ?? [] as c (c.id)}<option value={c.id}>
+							{c.name} · {c.model}{c.shared_by ? ' / ' + c.shared_by : ''}
+						</option>{/each}
+				</select>
+			</label>
+			{#if !selection && !active}<button class="action frame" onclick={() => nav.go('/user/settings/ai')}>
+					{zh ? '配置模型' : 'Configure models'}
+				</button>{/if}
+			{#if selection}<p class="hint">
+					{selection.protocol} · {selection.sample_rate} Hz · {selection.endpoint}
+				</p>{/if}
+			<p class="notice">
+				{zh
+					? '开始后，音频会发给所选服务商。本站保存确认后的文字，不保留录音。切换标签页和锁屏能否持续采音取决于设备。'
+					: 'Audio goes to your chosen provider. Only confirmed text is saved here. Browsers and devices may pause recording in the background.'}
+			</p>
+			<label class="field">
+				{zh ? '识别语言' : 'Language'}<select bind:value={language} disabled={active}>
+					<option value="zh-CN">中文</option><option value="en">English</option>
+				</select>
+			</label>
+			<label class="field">
+				{zh ? '采集时区' : 'Capture time zone'}<select
+					disabled={active || saving || !prefs.data}
+					value={current.live_notes_timezone}
+					onchange={(e) => change({ live_notes_timezone: e.currentTarget.value })}
+				>
+					{#each zones as zone}<option>{zone}</option>{/each}
+				</select>
+			</label>
+			{#each bools as [key, title]}
+				<label class="check">
+					<input
+						type="checkbox"
+						checked={current[key]}
+						disabled={active || saving || !prefs.data}
+						onchange={(e) => change({ [key]: e.currentTarget.checked })}
+					/>{title}
+				</label>
+			{/each}
+			{#if saveError}<button class="action frame" onclick={() => change({})}>
+					{zh ? '偏好保存失败，重试' : 'Save failed. Retry'}
+				</button>{:else if saving}<span role="status">
+					{zh ? '正在保存偏好…' : 'Saving preferences…'}
+				</span>{/if}
+			<details>
+				<summary>{zh ? '本次诊断' : 'Session diagnostics'}</summary>
+				<dl>
+					<dt>{zh ? '麦克风' : 'Input'}</dt>
+					<dd>{diagnostic.microphoneName || '—'}</dd>
+					<dt>{zh ? '输入电平' : 'Level'}</dt>
+					<dd>{decibels === null ? '—' : decibels.toFixed(1) + ' dBFS'}</dd>
+					<dt>{zh ? '采集' : 'Captured'}</dt>
+					<dd>{size(diagnostic.capturedBytes)} · {diagnostic.captureFrames}</dd>
+					<dt>{zh ? '已交给浏览器发送' : 'Sent to socket'}</dt>
+					<dd>{size(meter.sentBytes)} · {diagnostic.uploadFrames}</dd>
+					<dt>{zh ? '待传' : 'Queued'}</dt>
+					<dd>{meter.bufferedSeconds.toFixed(1)} s</dd>
+					<dt>{zh ? '已保存' : 'Saved'}</dt>
+					<dd>{meter.savedSegments}</dd>
+					<dt>{zh ? '常亮锁' : 'Wake lock'}</dt>
+					<dd>{meter.screenAwake ? (zh ? '已取得' : 'Held') : zh ? '未取得' : 'Not held'}</dd>
+					<dt>{zh ? '重试次数' : 'Retry'}</dt>
+					<dd>{meter.retryAttempt}</dd>
+					{#if diagnostic.server}
+						<dt>{zh ? '服务端已收' : 'Server received'}</dt>
+						<dd>{size(diagnostic.server.received_bytes)} · {elapsed(diagnostic.server.audio_duration_ms)}</dd>
+						<dt>{zh ? '首段文字' : 'First text'}</dt>
+						<dd>{diagnostic.server.first_text_ms ? diagnostic.server.first_text_ms + ' ms' : '—'}</dd>
+						<dt>{zh ? '临时字幕' : 'Interim events'}</dt>
+						<dd>{diagnostic.server.partial_updates}</dd>
+					{/if}
+					<dt>{zh ? '诊断编号' : 'Request ID'}</dt>
+					<dd>{diagnostic.requestID || '—'}</dd>
+					<dt>{zh ? '服务商状态' : 'Provider status'}</dt>
+					<dd>{diagnostic.providerCode || '—'}</dd>
+					<dt>{zh ? '服务商编号' : 'Provider ID'}</dt>
+					<dd>{diagnostic.providerRequestID || diagnostic.providerTaskID || '—'}</dd>
+				</dl>
+			</details>
+		</div>
+		{#snippet footer()}<button class="action solid" onclick={() => (options = false)}>
+				{zh ? '完成' : 'Done'}
+			</button>{/snippet}
+	</Modal>
+{/if}
+
+<style>
+	.recorder {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		padding: 10px 12px 8px;
+		gap: 4px;
+		background: var(--ink);
+		color: var(--surface);
+		max-height: 38dvh;
+		overflow: auto;
+	}
+	.deck {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+	}
+	.stop {
+		background: var(--surface);
+		color: var(--error);
+	}
+	.ticks {
+		display: flex;
+		align-items: center;
+		overflow: hidden;
+		flex: 1;
+		gap: 2px;
+		max-width: 22rem;
+		height: 36px;
+		min-width: 32px;
+		padding: 0 3px;
+		color: inherit;
+	}
+	.ticks:hover,
+	.ticks[aria-expanded='true'] {
+		background: color-mix(in srgb, var(--surface) 17%, transparent);
+	}
+	.ticks i {
+		min-width: 1px;
+		flex: 1;
+		max-width: 6px;
+		background: var(--surface);
+		transition: height 70ms linear;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.ticks i {
+			transition: none;
+		}
+	}
+	.digits {
+		margin-left: auto;
+	}
+	.deck .icon-key:hover {
+		color: var(--ink);
+	}
+	.state,
+	small,
+	.link {
+		font-size: 0.77rem;
+		line-height: 1.55;
+		overflow-wrap: anywhere;
+	}
+	.link {
+		text-align: left;
+		text-decoration: underline;
+		text-underline-offset: 2px;
+	}
+	.recorder small.issue {
+		color: var(--surface);
+		border-left: 3px solid currentColor;
+		padding-inline-start: 6px;
+	}
+	.partial {
+		margin: 0;
+		max-height: 5rem;
+		overflow: auto;
+		line-height: 1.55;
+		overflow-wrap: anywhere;
+	}
+	.partial b {
+		font-size: 0.76rem;
+	}
+	.settings {
+		display: grid;
+		gap: 10px;
+		grid-template-columns: minmax(0, 1fr);
+	}
+	dl {
+		display: grid;
+		grid-template-columns: minmax(85px, 34%) minmax(0, 1fr);
+		gap: 8px;
+		font-size: 0.81rem;
+	}
+	dt {
+		color: var(--muted);
+	}
+	dd {
+		margin: 0;
+	}
+	summary {
+		cursor: pointer;
+		padding: 8px 0;
+	}
+</style>

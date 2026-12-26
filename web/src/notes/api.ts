@@ -1,0 +1,146 @@
+import * as sdk from '@sdk/sdk.gen'
+import type { AsterNoteLookupBodyWritable, AsterNoteSegmentWritable, AsterNote } from '@sdk/types.gen'
+import type { Session } from '../core/session'
+import { article, segment, isId, type Page, type Text, type Article } from './model'
+export const record = (id: number) => ['notes', 'record', id] as const
+const lists = ['notes', 'list'] as const
+export const pages = (id: number) => ['notes', 'segments', id] as const
+export const latest = (id: number) => [...pages(id), -1] as const
+function guard(session: Session, signal: AbortSignal) {
+	session.check()
+	signal.throwIfAborted()
+}
+export function library(
+	session: Session,
+	page: number,
+	q: string,
+	pinned: boolean,
+	filter?: AsterNoteLookupBodyWritable,
+) {
+	return {
+		queryKey: [...lists, page, q, pinned, filter],
+		gcTime: q || filter ? 0 : 30000,
+		queryFn: async ({ signal }: { signal: AbortSignal }) => {
+			const options = { client: session.client, signal }
+			const { data } = filter
+				? await sdk.notesLookup({ ...options, body: filter })
+				: await sdk.notesList({
+						...options,
+						query: { page, per_page: 30, q: q || undefined, pinned: pinned ? 'true' : undefined },
+					})
+			guard(session, signal)
+			const items: AsterNote[] = (data.items ?? []).filter((n) => isId(n.id))
+			return { items, pages: Math.max(data.total_pages ?? 0, 1), total: data.total ?? items.length }
+		},
+	}
+}
+export function noteQuery(session: Session, id: number) {
+	return {
+		queryKey: record(id),
+		enabled: isId(id),
+		gcTime: 0,
+		structuralSharing: false,
+		queryFn: async ({ signal }: { signal: AbortSignal }) => {
+			const { data } = await sdk.notesRead({ client: session.client, path: { id }, signal })
+			guard(session, signal)
+			return article(data, id)
+		},
+	}
+}
+export function segmentQuery(session: Session, id: number, after: number) {
+	return {
+		queryKey: [...pages(id), after],
+		gcTime: 0,
+		structuralSharing: false,
+		refetchOnWindowFocus: false,
+		queryFn: async ({ signal }: { signal: AbortSignal }): Promise<Page> => {
+			const { data } = await sdk.noteSegmentsList({
+				client: session.client,
+				path: { id },
+				query: after < 0 ? { latest: true, per_page: 100 } : { after_id: after, per_page: 100 },
+				signal,
+			})
+			guard(session, signal)
+			const items = (data.items ?? []).map((r) => segment(r, id))
+			const next = data.next_cursor ?? items.at(-1)?.id ?? 0
+			if (
+				items.length > 100 ||
+				items.some((s, i) => s.id <= (items[i - 1]?.id ?? after)) ||
+				(data.has_more && next <= after)
+			)
+				throw new Error('Invalid cursor')
+			return { items, hasMore: !!data.has_more, total: data.total ?? items.length, next, incomplete: false }
+		},
+	}
+}
+export function changed(session: Session) {
+	session.check()
+	void session.cache.invalidateQueries({ queryKey: lists })
+	void session.cache.invalidateQueries({ queryKey: ['storage'] })
+}
+export async function publish(session: Session, note: Article) {
+	session.check()
+	const key = record(note.id)
+	await session.cache.cancelQueries({ queryKey: key })
+	session.check()
+	session.cache.setQueryData<Article>(key, (old) => (old && old.revision > note.revision ? old : note))
+	changed(session)
+}
+export async function save(
+	session: Session,
+	id: number,
+	fields: Text,
+	revision: number,
+	signal: AbortSignal,
+) {
+	const { data } = await sdk.notesUpdate({
+		client: session.client,
+		path: { id },
+		body: { ...fields, title: fields.title.trim(), expected_revision: revision },
+		signal,
+	})
+	guard(session, signal)
+	const note = article(data, id)
+	await publish(session, note)
+	return note
+}
+export async function add(session: Session, title: string, signal: AbortSignal) {
+	const { data } = await sdk.notesCreate({
+		client: session.client,
+		signal,
+		body: { title, pinned: false, content: '' },
+	})
+	guard(session, signal)
+	const note = article(data)
+	changed(session)
+	return note
+}
+export async function remove(session: Session, note: Article, signal: AbortSignal) {
+	const { id, revision } = note
+	await sdk.notesDelete({
+		client: session.client,
+		path: { id },
+		query: { expected_revision: revision },
+		signal,
+	})
+	guard(session, signal)
+	await session.cache.cancelQueries({ queryKey: record(id) })
+	session.cache.removeQueries({ queryKey: pages(id) })
+	session.cache.removeQueries({ queryKey: record(id) })
+	session.cache.removeQueries({ queryKey: lists, type: 'inactive' })
+	changed(session)
+}
+export async function append(
+	session: Session,
+	id: number,
+	body: AsterNoteSegmentWritable,
+	signal: AbortSignal,
+) {
+	const { data } = await sdk.noteSegmentsAppend({ client: session.client, path: { id }, body, signal })
+	guard(session, signal)
+	const item = segment(data, id)
+	if (item.client_id !== body.client_id) throw new Error('Mismatched receipt')
+	changed(session)
+	await Promise.all([record(id), pages(id)].map((queryKey) => session.cache.invalidateQueries({ queryKey })))
+	return item
+}

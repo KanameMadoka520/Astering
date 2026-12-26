@@ -20,7 +20,11 @@ export function route(url: URL) {
 		'/projects': 'projects',
 		'/': 'home',
 	} as const
-	const literal = Object.hasOwn(paths, url.pathname) ? paths[url.pathname as keyof typeof paths] : 'missing'
+	const literal = /^\/notes(?:\/[1-9]\d*)?\/?$/.test(url.pathname)
+		? 'notes'
+		: Object.hasOwn(paths, url.pathname)
+			? paths[url.pathname as keyof typeof paths]
+			: 'missing'
 	const match = /^\/projects\/(\d+)(?:\/(\d+))?\/?$/.exec(url.pathname)
 	const direct = /^\/tasks\/(\d+)\/?$/.exec(url.pathname)
 	return {

@@ -1,0 +1,620 @@
+<script lang="ts">
+	import { createQuery } from '@tanstack/svelte-query'
+	import { onDestroy, untrack } from 'svelte'
+	import {
+		ChevronRight,
+		ChevronLeft,
+		Plus,
+		Pin,
+		PinOff,
+		Search,
+		SlidersHorizontal,
+		AudioLines,
+		NotebookPen,
+		LockKeyhole,
+		X,
+		FileText,
+	} from '@lucide/svelte'
+	import Issue from '../shell/Issue.svelte'
+	import Modal from '../drive/Modal.svelte'
+	import { size } from '../drive/model'
+	import { zoneFor, localDate } from '../history/dates'
+	import { add, library, noteQuery } from './api'
+	import { dateTime, target, pageParam, isId, searchBody, type Lookup, type Context } from './model'
+	import Workspace from './Workspace.svelte'
+	import './notes.css'
+	let { session, lang, nav }: Context = $props()
+	let zh = $derived(lang === 'zh-CN')
+	let zone = $derived(zoneFor(session.user.settings?.timezone))
+	let id = $derived(Number(/^\/notes\/(\d+)\/?$/.exec(nav.url.pathname)?.[1]) || 0)
+	let start = $derived(pageParam(nav.url.searchParams.get('page')))
+	let page = $state(untrack(() => start))
+	let field = $state(''),
+		q = $state(''),
+		pinned = $state(false)
+	let searching = $state(false),
+		creating = $state(false),
+		failed = $state(false),
+		adding = $state(false)
+	let title = $state('')
+	let lookup = $state<Lookup>()
+	let form = $state<Lookup>({ first: '', last: '', time_field: 'recorded', phrase: '', part: '' })
+	let needle = $derived(q.trim())
+	let extended = $derived(lookup && searchBody(lookup, needle, pinned))
+	let long = $derived(needle.length > 480 || [...needle].length > 240)
+	let invalid = $derived(long || (!!lookup && !extended))
+	const directories = createQuery(() => ({
+		...library(session, page, needle, pinned, extended),
+		enabled: !invalid,
+	}))
+	const record = createQuery(() => noteQuery(session, id))
+	let denied = $derived([401, 403, 404].includes((record.error as { status?: number } | null)?.status ?? 0))
+	let rows = $derived(!invalid && !directories.isError ? (directories.data?.items ?? []) : [])
+	let total = $derived(directories.data?.total ?? 0)
+	let count = $derived(directories.data?.pages ?? 1)
+	let listing = $state<HTMLElement>()
+	const life = new AbortController()
+	onDestroy(() => life.abort())
+	$effect(() => {
+		page = start
+	})
+	$effect(() => {
+		const pending = field
+		const timer = setTimeout(() => {
+			if (q !== pending) {
+				q = pending
+				page = 1
+			}
+		}, 275)
+		return () => clearTimeout(timer)
+	})
+	$effect(() => {
+		if (
+			!invalid &&
+			!lookup &&
+			directories.data &&
+			!directories.isFetching &&
+			!directories.isError &&
+			count < page
+		)
+			page = count
+	})
+	function flip(n: number) {
+		page = n
+		if (listing) listing.scrollTop = 0
+		if (!id) nav.go(target(0, page), true)
+	}
+	function refine() {
+		const today = localDate(zone, Date.now())
+		form = lookup
+			? { ...lookup }
+			: { first: today, last: today, time_field: 'recorded', part: '', phrase: '' }
+		searching = true
+	}
+	let query = $derived(searchBody(form, field, pinned))
+	function apply() {
+		if (!query) return
+		q = field
+		lookup = { ...form }
+		page = 1
+		searching = false
+	}
+	async function create() {
+		if (adding || !title.trim() || [...title.trim()].length > 250) return
+		const origin = nav.url.href
+		adding = true
+		failed = false
+		try {
+			const fresh = await add(session, title.trim(), life.signal)
+			if (!life.signal.aborted && origin === nav.url.href) {
+				creating = false
+				nav.go(target(fresh.id, 1))
+			}
+		} catch {
+			if (!life.signal.aborted) failed = true
+		} finally {
+			adding = false
+		}
+	}
+	function make() {
+		title = zh ? '未命名笔记' : 'Untitled note'
+		failed = false
+		creating = true
+	}
+</script>
+
+<section class={['notebook', { 'has-note': !!id }]} aria-label={zh ? '个人笔记' : 'Personal notes'}>
+	<aside class="library">
+		<header>
+			<h1>{zh ? '笔记' : 'Notes'} <span class="digits">{invalid ? '—' : total}</span></h1>
+			<button class="action yellow" onclick={make}><Plus size={16} />{zh ? '新建笔记' : 'New note'}</button>
+		</header>
+		<div class="toolbar">
+			<label class="search">
+				<Search size={16} /><input
+					type="search"
+					bind:value={field}
+					placeholder={zh ? '搜索标题和正文' : 'Search titles and text'}
+					aria-label={zh ? '搜索笔记' : 'Search notes'}
+				/>
+			</label>
+			<button
+				class="icon-key"
+				aria-label={zh ? '只看置顶' : 'Pinned only'}
+				aria-pressed={pinned}
+				onclick={() => {
+					pinned = !pinned
+					page = 1
+				}}
+			>
+				{#if pinned}<PinOff size={17} />{:else}<Pin size={17} />{/if}
+			</button>
+			<button
+				class="icon-key"
+				aria-label={zh ? '筛选日期和录音' : 'Date and recording filters'}
+				aria-pressed={!!lookup}
+				onclick={refine}
+			>
+				<SlidersHorizontal size={17} />
+			</button>
+		</div>
+		{#if lookup}<button
+				class="action criterion"
+				onclick={() => {
+					lookup = undefined
+					page = 1
+				}}
+			>
+				{lookup.first}{lookup.last !== lookup.first ? ' – ' + lookup.last : ''}<X size={15} />
+			</button>{/if}
+		<div class="directory" bind:this={listing} aria-busy={directories.isFetching}>
+			{#if invalid}<p class="issue">
+					{zh
+						? '搜索词最多 240 字，请检查日期与转录条件。'
+						: 'Use up to 240 characters. Check the recording filters.'}
+				</p>
+			{:else if directories.isError}<Issue
+					{lang}
+					error={directories.error}
+					retry={() => directories.refetch()}
+				/>
+			{:else if !directories.data}<p role="status">{zh ? '正在读取目录…' : 'Loading notebook…'}</p>
+			{:else if !rows.length}<div class="stage">
+					<FileText size={28} />
+					<p>
+						{needle || pinned || lookup
+							? zh
+								? '找不到符合条件的笔记。'
+								: 'No matches.'
+							: zh
+								? '还没有笔记。先记下一个想法吧。'
+								: 'Create your first note.'}
+					</p>
+				</div>
+			{:else}
+				{#each rows as row (row.id)}
+					{const href = $derived(target(row.id!, page, row.matched_segment_id))}
+					<a
+						{href}
+						data-note={row.id}
+						aria-current={row.id === id ? 'page' : undefined}
+						onclick={(e) => {
+							if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
+							e.preventDefault()
+							nav.go(href)
+						}}
+					>
+						<strong dir="auto">
+							{#if row.pinned}<Pin size={13} />{/if}{row.title}
+						</strong>
+						{#if row.excerpt}<p>{row.excerpt}</p>{/if}
+						<small>
+							<time>{dateTime(row.updated, zone, lang)}</time>
+							{#if row.matched_segment_id}<span>
+									<AudioLines size={13} />{zh ? '定位分段' : 'Open match'}
+								</span>
+							{:else if row.segment_count}<span><AudioLines size={13} />{row.segment_count}</span>
+							{:else if row.content_bytes}<span>{size(row.content_bytes)}</span>{/if}
+						</small>
+					</a>
+				{/each}
+				{#if lookup}<p class="tip">
+						{zh
+							? '精确查找最多显示 12 篇，可进一步缩小日期范围。'
+							: 'Up to 12 results. Narrow the date range to refine them.'}
+					</p>{/if}
+			{/if}
+		</div>
+		{#if !lookup && count > 1}<footer>
+				<button
+					class="icon-key"
+					disabled={page <= 1 || directories.isFetching}
+					aria-label={zh ? '上一页' : 'Previous page'}
+					onclick={() => flip(page - 1)}
+				>
+					<ChevronLeft size={16} />
+				</button>
+				<span class="digits">{page} / {count}</span>
+				<button
+					class="icon-key"
+					disabled={page >= count || directories.isFetching}
+					aria-label={zh ? '下一页' : 'Next page'}
+					onclick={() => flip(page + 1)}
+				>
+					<ChevronRight size={16} />
+				</button>
+			</footer>{/if}
+	</aside>
+	<div class="desk">
+		{#if !id}
+			<section class="intro">
+				<div class="print" aria-hidden="true">
+					{#each Array.from({ length: 54 }, (_, i) => i) as i}<i
+							style:--n={i}
+							style:height={14 + Math.abs(Math.sin(i * 0.27) * Math.cos(i * 0.05)) * 111 + 'px'}
+						></i>{/each}
+				</div>
+				<span class="digits">ASTERING / FIELD NOTES</span>
+				<h2>{zh ? '记下此刻的想法' : 'Capture a thought'}</h2>
+				<p>
+					{zh
+						? '写一篇文章，或开始听写。正文可以反复编辑，每段原始转录都能单独查找。'
+						: 'Write or dictate. Edit the article while keeping the original transcript searchable.'}
+				</p>
+				<button class="action solid" onclick={make}>
+					<NotebookPen size={17} />{zh ? '新建笔记' : 'New note'}
+				</button>
+				<small>
+					<LockKeyhole size={13} />{zh ? '个人笔记仅本人可见。' : 'Your personal notes are private.'}
+				</small>
+			</section>
+		{:else if !isId(id) || denied || (record.isError && !record.data)}
+			<div class="stage">
+				<p role="alert">
+					{denied
+						? zh
+							? '笔记不存在或当前账号没有查看权限。'
+							: 'This note does not exist or is unavailable.'
+						: zh
+							? '未能读取笔记。'
+							: 'Could not load note.'}
+				</p>
+				<button class="action frame" onclick={() => nav.go(target(0, page))}>
+					{zh ? '返回目录' : 'Back to notes'}
+				</button>
+				{#if !denied && isId(id)}<button class="action solid" onclick={() => record.refetch()}>
+						{zh ? '重试' : 'Retry'}
+					</button>{/if}
+			</div>
+		{:else if record.data?.id === id}
+			{#key id}<Workspace
+					{session}
+					{lang}
+					{nav}
+					{page}
+					{zone}
+					note={record.data}
+					stale={record.isError}
+					reload={async () => {
+						const result = await record.refetch()
+						if (result.error || result.data?.id !== id) throw new Error('Unavailable')
+						return result.data
+					}}
+				/>{/key}
+		{:else}<div class="stage">
+				<div class="tape"></div>
+				<p role="status">{zh ? '正在读取笔记…' : 'Loading note…'}</p>
+			</div>{/if}
+	</div>
+</section>
+{#if creating}
+	<Modal
+		{lang}
+		kicker="NOTES / NEW"
+		title={zh ? '新建笔记' : 'New note'}
+		locked={adding}
+		close={() => (creating = false)}
+	>
+		<form
+			id="new-note"
+			onsubmit={(e) => {
+				e.preventDefault()
+				create()
+			}}
+		>
+			<label class="field">
+				{zh ? '标题' : 'Title'}<input
+					type="text"
+					required
+					bind:value={title}
+					disabled={adding}
+					{@attach (node: HTMLInputElement) => {
+						node.focus()
+						node.select()
+					}}
+				/>
+			</label>
+			{#if [...title.trim()].length > 250}<p class="issue">
+					{zh ? '标题最多 250 个字。' : 'Use a title up to 250 characters.'}
+				</p>{/if}
+			{#if failed}<p class="issue" role="alert">
+					{zh
+						? '未能确认创建结果，请先检查目录再试。'
+						: 'Could not confirm creation. Check the library before retrying.'}
+				</p>{/if}
+		</form>
+		{#snippet footer()}<button class="action" disabled={adding} onclick={() => (creating = false)}>
+				{zh ? '取消' : 'Cancel'}
+			</button><button
+				type="submit"
+				form="new-note"
+				class="action highlight"
+				disabled={adding || !title.trim() || [...title.trim()].length > 250}
+			>
+				{zh ? '创建' : 'Create'}
+			</button>{/snippet}
+	</Modal>
+{/if}
+{#if searching}
+	<Modal
+		{lang}
+		title={zh ? '筛选日期和录音' : 'Date and recording filters'}
+		kicker={zone}
+		close={() => (searching = false)}
+	>
+		<div class="criteria">
+			<label class="field">
+				{zh ? '时间依据' : 'Date field'}<select bind:value={form.time_field}>
+					<option value="recorded">{zh ? '录音采集时间' : 'Recorded'}</option><option
+						value="latest_recording"
+					>
+						{zh ? '最后一次录音' : 'Last recording'}
+					</option>
+					<option value="activity">{zh ? '笔记更新时间' : 'Last edit'}</option><option value="created">
+						{zh ? '笔记创建时间' : 'Created'}
+					</option>
+				</select>
+			</label>
+			<label class="field">
+				{zh ? '第一天' : 'First day'}<input
+					type="date"
+					min="1970-01-01"
+					max="9998-12-30"
+					bind:value={form.first}
+				/>
+			</label>
+			<label class="field">
+				{zh ? '最后一天（含当天）' : 'Last day, inclusive'}<input
+					type="date"
+					min={form.first}
+					max="9998-12-30"
+					bind:value={form.last}
+				/>
+			</label>
+			<label class="field">
+				{zh ? '时段（限单日）' : 'Time of day (one date only)'}<select bind:value={form.part}>
+					<option value="">{zh ? '不限' : 'Any time'}</option><option value="morning">
+						{zh ? '上午' : 'Morning'}
+					</option><option value="afternoon">{zh ? '下午' : 'Afternoon'}</option><option value="evening">
+						{zh ? '晚上' : 'Evening'}
+					</option>
+				</select>
+			</label>
+			{#if ['recorded', 'latest_recording'].includes(form.time_field)}
+				<label class="field">
+					{zh ? '分段包含的原话' : 'Phrase within a segment'}<input type="text" bind:value={form.phrase} />
+				</label>
+				<p class="hint">
+					{zh
+						? '只会找到有采集时间的分段。输入最多 120 个字，不含通配符。'
+						: 'Matches only segments with known capture times. Up to 120 characters, no wildcards.'}
+				</p>{/if}
+			<p class={query ? 'hint' : 'issue'}>
+				{zh
+					? '可搜索同一时区内连续 1 至 31 天。选定时段时，起止日应相同。'
+					: 'Choose 1–31 consecutive days. Select a single day to filter by time.'}
+			</p>
+		</div>
+		{#snippet footer()}<button
+				class="action"
+				onclick={() => {
+					lookup = undefined
+					searching = false
+					page = 1
+				}}
+			>
+				{zh ? '清除' : 'Clear'}
+			</button>
+			<button class="action solid" disabled={!query} onclick={apply}>
+				{zh ? '应用' : 'Apply'}
+			</button>{/snippet}
+	</Modal>
+{/if}
+
+<style>
+	.notebook {
+		display: flex;
+		flex: 1;
+		min-width: 0;
+		min-height: 0;
+		container: notes / inline-size;
+	}
+	.library,
+	.desk {
+		min-width: 0;
+		min-height: 0;
+		display: flex;
+		flex-direction: column;
+		overflow: hidden;
+	}
+	.library {
+		background: var(--surface);
+		width: clamp(16rem, 24cqw, 22rem);
+		border-right: 1px solid var(--line);
+	}
+	header,
+	footer,
+	.toolbar,
+	.search {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+	}
+	header,
+	footer {
+		justify-content: space-between;
+		padding: 11px 12px;
+	}
+	h1 {
+		font: 770 1.28rem var(--display);
+		margin: 0;
+	}
+	.digits {
+		color: var(--muted);
+	}
+	.toolbar {
+		padding: 0 10px 10px;
+		border-bottom: 1px solid var(--line);
+	}
+	.search {
+		flex: 1;
+		min-width: 0;
+		border: 1px solid var(--line);
+		padding-left: 9px;
+		color: var(--muted);
+	}
+	.search input {
+		flex: 1;
+		border: 0;
+		background: transparent;
+		color: var(--ink);
+		font-size: 0.86rem;
+		height: 36px;
+	}
+	[aria-pressed='true'] {
+		color: var(--blue);
+		background: var(--paper);
+	}
+	.criterion {
+		justify-content: space-between;
+		width: 100%;
+		font-size: 0.78rem;
+		color: var(--blue);
+	}
+	.directory {
+		overflow: auto;
+		overscroll-behavior: contain;
+		flex: 1;
+	}
+	.directory > a {
+		display: grid;
+		gap: 6px;
+		padding: 14px 16px;
+		text-decoration: none;
+		border-bottom: 1px solid var(--dim);
+		font-size: 0.91rem;
+		overflow-wrap: anywhere;
+		transition: background 0.15s;
+	}
+	.directory > a[aria-current='page'] {
+		box-shadow: inset 4px 0 0 var(--blue);
+		background: var(--paper);
+	}
+	.directory > a:hover {
+		background: var(--dim);
+	}
+	.directory > a:focus-visible {
+		outline-offset: -3px;
+	}
+	.directory strong,
+	.directory p {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		overflow: hidden;
+		margin: 0;
+	}
+	.directory p,
+	.tip,
+	small {
+		font-size: 0.79rem;
+		line-height: 1.55;
+		color: var(--muted);
+	}
+	.directory small {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		gap: 8px;
+		flex-wrap: wrap;
+	}
+	small :global(svg) {
+		margin-right: 5px;
+	}
+	.directory > p {
+		margin: 12px;
+	}
+	footer {
+		padding: 4px 10px;
+		border-top: 1px solid var(--line);
+	}
+	.desk {
+		position: relative;
+		flex: 1;
+		background: radial-gradient(var(--line) 0.65px, transparent 0.7px) 0 0/14px 14px;
+	}
+	.intro {
+		width: min(28rem, 90%);
+		display: flex;
+		flex-direction: column;
+		gap: 14px;
+		align-items: flex-start;
+		margin: auto;
+		padding-block: 20px;
+		overflow: auto;
+	}
+	.intro h2 {
+		margin: 0;
+		font: 790 clamp(1.6rem, 3.8cqw, 2.7rem)/1.16 var(--display);
+	}
+	.intro p {
+		line-height: 1.68;
+		margin: 0 0 5px;
+	}
+	.print {
+		width: 100%;
+		min-height: 132px;
+		background: var(--ink);
+		display: flex;
+		gap: 3px;
+		align-items: center;
+		padding: 10px 16px;
+		justify-content: center;
+	}
+	.print i {
+		flex: 1;
+		background: var(--accent);
+		max-width: 5px;
+	}
+	.print i:nth-child(4n) {
+		background: var(--surface);
+	}
+	.criteria {
+		display: grid;
+		gap: 12px;
+	}
+	@container notes (max-width: 860px) {
+		.library {
+			width: 100%;
+			border: 0;
+		}
+		.notebook.has-note .library,
+		.notebook:not(.has-note) .desk {
+			display: none;
+		}
+		.search input {
+			height: 42px;
+		}
+	}
+</style>

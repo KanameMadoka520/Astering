@@ -1,0 +1,759 @@
+<script lang="ts">
+	import { onDestroy, onMount, tick, untrack } from 'svelte'
+	import {
+		ArrowLeft,
+		Pin,
+		PinOff,
+		Save,
+		Ellipsis,
+		FileText,
+		AudioLines,
+		Sparkles,
+		Trash2,
+		ArrowDownToLine,
+		PanelTop,
+		Check,
+		TriangleAlert,
+	} from '@lucide/svelte'
+	import Modal from '../drive/Modal.svelte'
+	import { downloadBlob } from '../drive/service'
+	import { size } from '../drive/model'
+	import { plain, same, validate, bytes, dateTime, target, isId, type Article, type Context } from './model'
+	import { remove, save } from './api'
+	let {
+		session,
+		lang,
+		nav,
+		note,
+		stale,
+		page,
+		reload,
+		zone,
+	}: Context & { note: Article; page: number; stale: boolean; reload: () => Promise<Article>; zone: string } =
+		$props()
+	let zh = $derived(lang === 'zh-CN')
+	const life = new AbortController()
+	let base = $state.raw(untrack(() => note))
+	let form = $state(untrack(() => plain(note)))
+	let dirty = $derived(!same(base, form))
+	let saving = $state(false),
+		deleting = $state(false),
+		loading = $state(false),
+		recording = $state(false),
+		segmentDraft = $state(false),
+		applying = $state(false)
+	let latest = $state.raw<Article>()
+	let conflict = $state(false)
+	let message = $state<
+		'title' | 'content' | 'network' | 'compare' | 'deleted' | 'review' | 'refresh' | 'append' | ''
+	>('')
+	let tab = $state<'article' | 'transcript'>('article'),
+		preview = $state(false)
+	let more = $state(false),
+		confirming = $state(false),
+		comparing = $state(false),
+		organizing = $state(false)
+	let area = $state<HTMLTextAreaElement>()
+
+	let lock = $derived(saving || deleting || loading || applying)
+	let reason = $derived({
+		title: zh ? '标题不能为空，最多 250 个字。' : 'Enter a title of 1–250 characters.',
+		content: zh ? '正文不能超过 8 MiB 或包含空字符。' : 'Text must be at most 8 MiB with no null characters.',
+		network: zh
+			? '保存未确认。草稿已保留，请重试。'
+			: 'Save unconfirmed. Your draft is retained. Retry to check.',
+		compare: zh
+			? '无法读取最新版本，请检查网络和权限。'
+			: 'Could not read the latest version. Check access and connection.',
+		deleted: zh ? '删除未确认。请重新读取后核对。' : 'Deletion not confirmed. Reload to check.',
+		review: zh ? '已保留草稿，请先检查内容，再点保存。' : 'Draft kept. Review before saving.',
+		refresh: zh ? '无法刷新笔记。请检查网络。' : 'Refresh failed. Check your connection.',
+		append: zh ? '本次追加会超过 8 MiB，正文未修改。' : 'Appending would exceed 8 MiB. No changes were made.',
+	})
+	let status = $derived(
+		conflict
+			? zh
+				? '版本冲突'
+				: 'Version conflict'
+			: saving
+				? zh
+					? '正在保存'
+					: 'Saving'
+				: dirty
+					? zh
+						? '草稿未保存'
+						: 'Unsaved'
+					: zh
+						? '已保存'
+						: 'Saved',
+	)
+	let match = $derived(Number(nav.url.searchParams.get('segment')))
+	let initial = $derived(nav.url.searchParams.get('section') || '')
+	let route = $derived(nav.url.href)
+	let expanded = $state(false)
+	let bypass = false
+	let newest: Article | undefined
+	let retryRead = $state(0),
+		retryTranscript = $state(0)
+	function edit() {
+		if (message === 'title' || message === 'content' || message === 'append') message = ''
+	}
+	function sync(next: Article) {
+		base = next
+		form = plain(next)
+		conflict = false
+		latest = undefined
+		message = ''
+	}
+	function reconcile(next: Article) {
+		if (next.id !== base.id || life.signal.aborted || session.signal.aborted) return
+		if (saving) {
+			if (!newest || newest.revision < next.revision) newest = next
+			return
+		}
+		if (next.revision <= base.revision) return
+		if (dirty) {
+			conflict = true
+			latest = next
+		} else sync(next)
+	}
+	$effect(() => {
+		const incoming = note
+		untrack(() => reconcile(incoming))
+	})
+	$effect(() => {
+		void route
+		const transcript = isId(match) || initial === 'transcript'
+		tab = transcript ? 'transcript' : 'article'
+		preview = initial === 'preview'
+		if (transcript) expanded = true
+	})
+	$effect(() => {
+		if (!dirty || lock || conflict || message || confirming || stale) return
+		void form.title
+		void form.content
+		void form.pinned
+		const timer = setTimeout(() => void write(), 1200)
+		return () => clearTimeout(timer)
+	})
+	onMount(() =>
+		nav.guard((leaving) => {
+			if (bypass || life.signal.aborted || session.signal.aborted) return true
+			if (!dirty && !recording && !segmentDraft && !lock) return true
+			if (leaving) return false
+			if (lock) return false
+			return window.confirm(
+				recording
+					? zh
+						? '录音尚未结束，离开可能丢失未确认的片段或未保存的编辑。仍要离开吗？'
+						: 'Recording in progress. Unconfirmed audio and unsaved edits may be lost. Leave?'
+					: zh
+						? '仍有未保存的内容，确认离开并放弃草稿吗？'
+						: 'Leave and discard unsaved changes?',
+			)
+		}),
+	)
+	onDestroy(() => life.abort())
+	async function refresh() {
+		if (loading || deleting) return
+		loading = true
+		try {
+			const fresh = await reload()
+			if (life.signal.aborted) return
+			reconcile(fresh)
+			if (conflict) {
+				latest = fresh
+				comparing = true
+			} else message = ''
+		} catch {
+			message = 'compare'
+		} finally {
+			loading = false
+		}
+	}
+	function adopt(keep: boolean) {
+		if (!latest || lock) return
+		if (keep) {
+			base = latest
+			conflict = false
+			latest = undefined
+			message = dirty ? 'review' : ''
+		} else sync(latest)
+		comparing = false
+	}
+	async function write() {
+		if (lock || conflict || !dirty) return
+		const problem = validate(form)
+		if (problem) {
+			message = problem
+			return
+		}
+		const sent = plain(form)
+		saving = true
+		message = ''
+		try {
+			const final = await save(session, base.id, sent, base.revision, life.signal)
+			if (life.signal.aborted) return
+			if (same(form, sent)) sync(final)
+			else base = final
+		} catch (e) {
+			if (life.signal.aborted) return
+			const code = (e as { status?: number }).status
+			if (code === 409) conflict = true
+			else {
+				message = 'network'
+				if (code === 403 || code === 404) void reload().catch(() => {})
+			}
+		} finally {
+			saving = false
+			if (newest) {
+				const next = newest
+				newest = undefined
+				reconcile(next)
+			}
+		}
+	}
+	function shortcut(e: KeyboardEvent) {
+		if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && !e.isComposing) {
+			e.preventDefault()
+			if (!document.querySelector('dialog[open]')) void write()
+		}
+	}
+	function download(ext: 'txt' | 'md') {
+		const body =
+			(ext === 'md' ? '# ' : '') + form.title.replace(/[\r\n]/g, ' ') + '\n\n' + form.content + '\n'
+		downloadBlob(
+			session,
+			new Blob([body], { type: 'text/plain;charset=utf-8' }),
+			(form.title.trim().slice(0, 120) || 'note') + '.' + ext,
+		)
+		more = false
+	}
+	let removal = $state.raw<Article>()
+	function ask() {
+		if (lock || recording || dirty || conflict || segmentDraft) return
+		more = false
+		removal = note
+		confirming = true
+	}
+	async function erase() {
+		if (
+			lock ||
+			recording ||
+			dirty ||
+			!removal ||
+			removal?.revision !== note.revision ||
+			removal?.segment_count !== note.segment_count
+		)
+			return
+		deleting = true
+		try {
+			await remove(session, removal, life.signal)
+			if (life.signal.aborted) return
+			confirming = false
+			bypass = true
+			nav.go(target(0, page), true)
+		} catch (e) {
+			message = 'deleted'
+			confirming = false
+			if ((e as { status: number })?.status === 409) void reload().catch(() => {})
+		} finally {
+			deleting = false
+		}
+	}
+	function append(value: string) {
+		if (lock || !value.trim() || conflict) return false
+		const combined = [form.content.trimEnd(), value].filter(Boolean).join('\n\n')
+		if (bytes(combined) > 8388608) {
+			message = 'append'
+			return false
+		}
+		form.content = combined
+		tab = 'article'
+		preview = false
+		message = ''
+		tick().then(() => {
+			if (area) {
+				area.focus()
+				area.setSelectionRange(form.content.length, form.content.length)
+				area.scrollTop = area.scrollHeight
+			}
+		})
+		return true
+	}
+	function showPanel(section: 'article' | 'transcript') {
+		tab = section
+		if (section === 'transcript') expanded = true
+	}
+</script>
+
+<svelte:window onkeydown={shortcut} />
+{#snippet offline(action: () => void)}
+	<div class="stage">
+		<p role="alert">
+			{zh ? '组件暂时无法加载，草稿仍在当前页面。' : 'Could not load this section. Your draft is still here.'}
+		</p>
+		<button class="action frame" onclick={action}>{zh ? '重试' : 'Retry'}</button>
+	</div>
+{/snippet}
+<div class="workspace">
+	<header class="toolbar">
+		<button
+			class="icon-key back"
+			aria-label={zh ? '返回目录' : 'Back to notes'}
+			onclick={() => nav.go(target(0, page))}
+		>
+			<ArrowLeft size={18} />
+		</button>
+		<button
+			class="icon-key"
+			aria-label={zh ? '置顶笔记' : 'Pin note'}
+			aria-pressed={form.pinned}
+			disabled={deleting || applying}
+			onclick={() => (form.pinned = !form.pinned)}
+		>
+			{#if form.pinned}<PinOff size={17} />{:else}<Pin size={17} />{/if}
+		</button>
+		<div role="status" class={['status', { warning: dirty || conflict }]}>
+			{#if conflict}<TriangleAlert size={14} />{:else if !dirty}<Check size={14} />{/if}{status}
+		</div>
+		<button class="action arona" onclick={() => (organizing = true)}>
+			<Sparkles size={16} />{zh ? '整理' : 'Organize'}
+		</button>
+		<button class="action solid" disabled={lock || !dirty || conflict} onclick={write}>
+			<Save size={16} />{zh ? '保存' : 'Save'}
+		</button>
+		<button class="icon-key" aria-label={zh ? '更多操作' : 'More actions'} onclick={() => (more = true)}>
+			<Ellipsis size={18} />
+		</button>
+	</header>
+	{#if conflict || message || stale}<div class="notice" role="alert">
+			<span>
+				{conflict
+					? zh
+						? '服务器已有更新。自动保存已暂停，草稿已保留。'
+						: 'The server has a new version. Autosave paused. Draft retained.'
+					: reason[message || 'refresh']}
+			</span>
+			{#if conflict || stale || message === 'deleted'}<button
+					class="action frame"
+					disabled={lock}
+					onclick={refresh}
+				>
+					{conflict ? (zh ? '比较版本' : 'Compare') : zh ? '重试' : 'Retry'}
+				</button>{/if}
+		</div>{/if}
+	<div class="sheet">
+		<input
+			class="title"
+			aria-label={zh ? '笔记标题' : 'Note title'}
+			disabled={applying || deleting}
+			placeholder={zh ? '标题' : 'Title'}
+			oninput={edit}
+			bind:value={form.title}
+		/>
+		<nav class="tabs" aria-label={zh ? '笔记分区' : 'Note sections'}>
+			<button
+				class="action"
+				aria-pressed={tab === 'article' && !preview}
+				onclick={() => {
+					preview = false
+					showPanel('article')
+				}}
+			>
+				<FileText size={15} />{zh ? '正文' : 'Edit'}
+			</button>
+			<button
+				class="action"
+				aria-pressed={tab === 'article' && preview}
+				onclick={() => {
+					preview = true
+					showPanel('article')
+				}}
+			>
+				<PanelTop size={15} />{zh ? '预览' : 'Read'}
+			</button>
+			<button class="action" aria-pressed={tab === 'transcript'} onclick={() => showPanel('transcript')}>
+				<AudioLines size={16} />{zh ? '转录' : 'Transcript'}
+				<span class="digits">{note.segment_count}</span>{#if recording}<i></i>{/if}
+			</button>
+			<span class="digits version">REV {base.revision} · {size(note.content_bytes)}</span>
+		</nav>
+		<div class={['panels', { source: tab === 'transcript' }]}>
+			<div class="article">
+				{#if preview}
+					{#key retryRead}{#await import('./Read.svelte')}<div class="stage">
+								{zh ? '正在排版…' : 'Formatting…'}
+							</div>{:then p}<p.default {lang} {nav} text={form.content} />{:catch}{@render offline(
+								() => retryRead++,
+							)}{/await}{/key}
+				{:else}
+					<textarea
+						aria-label={zh ? '笔记正文' : 'Article'}
+						spellcheck={false}
+						disabled={applying || deleting}
+						bind:this={area}
+						oninput={edit}
+						bind:value={form.content}
+						placeholder={zh
+							? '从这里开始写。支持 Markdown，按 Ctrl / ⌘ + S 保存。'
+							: 'Start writing. Supports Markdown. Press Ctrl / ⌘ + S to save.'}></textarea>
+				{/if}
+			</div>
+			{#if expanded}
+				<div class="transcript">
+					{#key retryTranscript}{#await import('./Transcript.svelte')}<div class="stage">
+								{zh ? '正在读取分段…' : 'Loading transcript…'}
+							</div>{:then panel}
+							<panel.default
+								{session}
+								{lang}
+								{nav}
+								{note}
+								{append}
+								bind:recording
+								bind:segmentDraft
+								active={tab === 'transcript'}
+								locked={lock || conflict}
+								match={isId(match) ? match : undefined}
+							/>
+						{:catch}{@render offline(() => retryTranscript++)}{/await}{/key}
+				</div>
+			{/if}
+		</div>
+	</div>
+</div>
+{#if more}
+	<Modal
+		{lang}
+		title={zh ? '笔记信息' : 'Note information'}
+		kicker={'NOTES / ' + note.id}
+		close={() => (more = false)}
+	>
+		<p>{note.title}</p>
+		<p class="hint">
+			{zh ? '正文' : 'Article'} · {size(note.content_bytes)}<br />{zh ? '原始转录' : 'Original transcript'} · {note.segment_count}
+			· {size(note.transcript_bytes)}<br />{zh ? '更新于' : 'Updated'}
+			{dateTime(note.updated, zone, lang, true)}
+		</p>
+		<div class="exports">
+			{#each ['md', 'txt'] as format}<button
+					class="action frame"
+					onclick={() => download(format === 'md' ? 'md' : 'txt')}
+				>
+					<ArrowDownToLine size={16} />{zh ? '导出' : 'Export'}
+					{format.toUpperCase()}
+				</button>{/each}
+		</div>
+		<p class="hint">
+			{zh ? '导出编辑器中的当前正文，包含尚未保存的更改。' : 'Exports current text including unsaved edits.'}
+		</p>
+		{#snippet footer()}<button
+				class="action danger"
+				disabled={lock || recording || dirty || conflict || segmentDraft}
+				onclick={ask}
+			>
+				<Trash2 size={16} />{zh ? '删除笔记' : 'Delete note'}
+			</button>{/snippet}
+	</Modal>
+{/if}
+{#if confirming && removal}
+	<Modal
+		{lang}
+		title={zh ? '永久删除笔记？' : 'Permanently delete note?'}
+		kicker={'NOTES / ' + removal.id}
+		locked={deleting}
+		close={() => (confirming = false)}
+	>
+		<p>{removal.title}</p>
+		<p>
+			{zh
+				? '将同时删除正文、原始转录及整理记录，无法恢复。'
+				: 'The article, transcript, and organization records will be erased permanently.'}
+		</p>
+		<p class="notice">
+			{removal?.segment_count}
+			{zh ? '段原始转录' : 'original segments'} · {size(
+				removal.transcript_bytes + (removal.content_bytes ?? 0),
+			)}
+		</p>
+		{#if removal?.revision !== note.revision || removal?.segment_count !== note.segment_count}<p
+				class="issue"
+			>
+				{zh ? '笔记已更新，请重新检查。' : 'Note changed. Review it again.'}
+			</p>{/if}
+		{#snippet footer()}<button class="action" disabled={deleting} onclick={() => (confirming = false)}>
+				{zh ? '取消' : 'Cancel'}
+			</button>
+			<button
+				class="action danger"
+				disabled={deleting ||
+					removal?.revision !== note.revision ||
+					removal?.segment_count !== note.segment_count}
+				onclick={erase}
+			>
+				{zh ? '永久删除' : 'Delete permanently'}
+			</button>{/snippet}
+	</Modal>
+{/if}
+{#if comparing && latest}
+	<Modal
+		{lang}
+		wide
+		title={zh ? '比较版本' : 'Compare versions'}
+		kicker={'NOTES / ' + note.id}
+		close={() => (comparing = false)}
+	>
+		<div class="compare">
+			{#each [form, latest] as side, i}
+				<div>
+					<h3>
+						{i ? (zh ? '服务器版本' : 'Server') : zh ? '本地草稿' : 'Draft'} · {i
+							? latest.revision
+							: base.revision}
+					</h3>
+					<strong>
+						{side.title}
+						{#if side.pinned}<Pin size={16} />{/if}
+					</strong>
+					<textarea
+						readonly
+						aria-label={i ? (zh ? '服务器正文' : 'Server article') : zh ? '草稿正文' : 'Draft article'}
+						value={side.content}></textarea>
+				</div>
+			{/each}
+		</div>
+		<p class="hint">
+			{zh
+				? '保留草稿后请手动保存。使用服务器版本将放弃本地修改。'
+				: 'Save manually after keeping your draft. Using the server version discards your edits.'}
+		</p>
+		{#snippet footer()}<button class="action frame" onclick={() => adopt(false)}>
+				{zh ? '使用服务器版本' : 'Use server version'}
+			</button><button class="action solid" onclick={() => adopt(true)}>
+				{zh ? '保留草稿' : 'Keep draft'}
+			</button>{/snippet}
+	</Modal>
+{/if}
+{#if organizing}
+	{#await import('./Organize.svelte')}
+		<Modal {lang} title={zh ? '正在打开整理…' : 'Opening…'} kicker="NOTES" close={() => (organizing = false)}>
+			<div class="tape"></div>
+		</Modal>
+	{:then modal}
+		<modal.default
+			{session}
+			{nav}
+			{lang}
+			{note}
+			locked={lock || dirty || conflict || recording}
+			bind:applying
+			close={() => (organizing = false)}
+		/>
+	{:catch}
+		<Modal
+			{lang}
+			title={zh ? '无法打开整理' : 'Could not open'}
+			kicker="NOTES"
+			close={() => (organizing = false)}
+		>
+			<p role="alert">{zh ? '请检查网络后重试。' : 'Check your network and try again.'}</p>
+		</Modal>
+	{/await}
+{/if}
+
+<style>
+	.workspace,
+	.sheet,
+	.article,
+	.transcript {
+		display: flex;
+		flex-direction: column;
+		flex: 1;
+		min-width: 0;
+		min-height: 0;
+	}
+	.workspace {
+		padding: 0 clamp(10px, 2.4cqw, 42px) 16px;
+	}
+	.sheet {
+		max-width: 96rem;
+		width: 100%;
+		margin-inline: auto;
+		background: var(--surface);
+		border: 1px solid var(--line);
+		border-top: 3px solid var(--ink);
+		box-shadow: 0 6px 12px #00000006;
+	}
+	.toolbar,
+	.tabs,
+	.status,
+	.notice,
+	.exports {
+		display: flex;
+		gap: 6px;
+		align-items: center;
+	}
+	.toolbar {
+		padding: 8px 0;
+	}
+	.toolbar button[aria-pressed='true'] {
+		color: var(--blue);
+	}
+	.status {
+		font-size: 0.77rem;
+		line-height: 1.28;
+		color: var(--success);
+		margin-right: auto;
+		gap: 3px;
+	}
+	.status.warning,
+	.notice {
+		color: var(--warn);
+	}
+	.notice {
+		background: var(--surface);
+		padding: 10px 12px;
+		justify-content: space-between;
+		font-size: 0.81rem;
+		border-inline-start: 3px solid var(--warn);
+		margin-bottom: 6px;
+	}
+	.title {
+		font-size: clamp(1.25rem, 2cqw, 2rem);
+		font-weight: 730;
+		letter-spacing: -0.02em;
+		color: var(--ink);
+		background: var(--surface);
+		border: 0;
+		padding: 16px clamp(14px, 2cqw, 35px) 9px;
+		width: 100%;
+	}
+	.tabs {
+		padding: 0 clamp(12px, 1.6cqw, 26px);
+		gap: 2px;
+		border-bottom: 1px solid var(--line);
+	}
+	.tabs .action {
+		color: var(--muted);
+		gap: 6px;
+		border-bottom: 2px solid transparent;
+	}
+	.tabs button[aria-pressed='true'] {
+		border-bottom-color: var(--blue);
+		color: var(--blue);
+	}
+	.tabs .version {
+		margin-left: auto;
+		color: var(--muted);
+	}
+	.tabs i {
+		width: 7px;
+		height: 7px;
+		background: var(--error);
+		border-radius: 100%;
+	}
+	.panels {
+		display: flex;
+		flex: 1;
+		min-height: 0;
+	}
+	.article textarea {
+		display: block;
+		width: 100%;
+		flex: 1;
+		min-height: 0;
+		resize: none;
+		padding: 17px clamp(14px, 2cqw, 35px);
+		border: 0;
+		font: 400 1rem/1.76 var(--font);
+		color: var(--ink);
+		background: var(--surface);
+		tab-size: 4;
+	}
+	textarea:focus-visible,
+	.title:focus-visible {
+		outline-offset: -1px;
+	}
+	.panels.source .article,
+	.panels:not(.source) .transcript {
+		display: none;
+	}
+	.back {
+		display: none;
+	}
+	.exports {
+		margin: 18px 0 8px;
+		flex-wrap: wrap;
+	}
+	.compare {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr));
+		gap: 12px;
+	}
+	.compare textarea {
+		display: block;
+		width: 100%;
+		resize: vertical;
+		min-height: 30dvh;
+		padding: 14px;
+		line-height: 1.6;
+		background: var(--surface);
+		margin-top: 8px;
+	}
+	@container notes (min-width:1300px) {
+		.panels.source .article {
+			display: flex;
+			flex: 1.17;
+			border-right: 1px solid var(--line);
+		}
+	}
+	@container notes (max-width:860px) {
+		.workspace {
+			padding: 0;
+		}
+		.back {
+			display: inline-flex;
+		}
+		.toolbar {
+			background: var(--surface);
+			padding: 4px 8px;
+			gap: 2px;
+		}
+		.sheet {
+			border-inline: 0;
+			border-bottom: 0;
+		}
+	}
+	@container notes (max-width:540px) {
+		.version {
+			display: none;
+		}
+		.tabs {
+			padding: 0 7px;
+		}
+		.tabs .action,
+		.toolbar .action {
+			font-size: 0.81rem;
+			padding: 5px 8px;
+			gap: 4px;
+		}
+		.toolbar {
+			padding: 3px 4px;
+			gap: 1px;
+		}
+		.toolbar .status {
+			font-size: 0.72rem;
+		}
+		.title {
+			padding-top: 12px;
+		}
+	}
+	@container notes (max-width:376px) {
+		.toolbar .action :global(svg),
+		.status :global(svg),
+		.tabs :global(svg) {
+			display: none;
+		}
+	}
+</style>
