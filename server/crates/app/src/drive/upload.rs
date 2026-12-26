@@ -23,16 +23,19 @@ pub(super) struct Staged {
 
 impl Staged {
     pub(super) async fn save(&self, db: &mut PgConnection, uid: i64) -> Result<()> {
-        // .81 gives a guest upload a negative creator ID and a task reference,
-        // never a personal Drive row belonging to a similarly numbered person.
-        sqlx::query("WITH original AS (
+        store_metadata(db, uid, &self.file).await
+    }
+}
+pub(super) async fn store_metadata(db: &mut PgConnection, uid: i64, file: &File) -> Result<()> {
+    // .81 gives a guest upload a negative creator ID and a task reference,
+    // never a personal Drive row belonging to a similarly numbered person.
+    sqlx::query("WITH original AS (
             INSERT INTO files(id,name,mime,size,created,created_by_id) VALUES($1,$2,$3,$4,$5,$6) RETURNING id)
             INSERT INTO drive_files(file_id,owner_id,category,pinned,revision,purging)
             SELECT id,$6,'',false,1,false FROM original WHERE $6>0")
-            .bind(self.file.id).bind(&self.file.name).bind(&self.file.mime).bind(self.file.size)
-            .bind(self.file.created).bind(uid).execute(db).await?;
-        Ok(())
-    }
+            .bind(file.id).bind(&file.name).bind(&file.mime).bind(file.size)
+            .bind(file.created).bind(uid).execute(db).await?;
+    Ok(())
 }
 
 async fn stage(app: &Application, mut field: Field<'_>) -> Result<Staged> {

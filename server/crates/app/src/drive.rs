@@ -12,7 +12,9 @@ mod orphan;
 pub(crate) use orphan::{reap_attachments, reap_bot};
 mod personal_storage;
 mod references;
+mod replica;
 mod richtext;
+pub(crate) use replica::Replicas;
 mod upload;
 
 use crate::{
@@ -203,7 +205,7 @@ impl Store {
     }
 }
 
-#[derive(sqlx::FromRow)]
+#[derive(sqlx::FromRow, Clone, PartialEq)]
 struct File {
     id: i64,
     name: String,

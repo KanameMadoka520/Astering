@@ -20,6 +20,7 @@ mod lifecycle;
 pub(crate) use calendar::read as read_calendar;
 pub(crate) use labels::list as list_labels;
 mod discussion;
+mod duplicate;
 pub(crate) mod filter;
 mod labels;
 mod reactions;
@@ -42,6 +43,10 @@ pub fn routes() -> Router<Application> {
         )
         .merge(labels::routes())
         .route("/tasks", get(all))
+        .route(
+            "/tasks/{task}/duplicate",
+            axum::routing::post(duplicate::copy),
+        )
         .route("/tasks/bulk", put(mutations::update_batch))
         .route(
             "/projects/{project}/tasks/bulk",
