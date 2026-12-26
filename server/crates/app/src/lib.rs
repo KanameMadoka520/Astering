@@ -14,6 +14,7 @@ mod projects;
 mod query;
 mod resources;
 mod shares;
+mod showcase;
 mod tasks;
 pub use config::Config;
 
@@ -39,6 +40,7 @@ struct Shared {
     auth: Identity,
     conversations: Directory,
     usage: collaboration::Usage,
+    showcase: showcase::Store,
     drive: drive::Store,
     page_max: u32,
     public_url: String,
@@ -77,6 +79,7 @@ impl Application {
     fn assemble(cfg: Config, pool: PgPool) -> std::result::Result<Self, &'static str> {
         let drive = drive::Store::new(cfg.files.clone(), &cfg.public_url, &cfg.secret)?;
         let usage = collaboration::Usage::new(cfg.files.clone());
+        let showcase = showcase::Store::new(cfg.files.clone());
         let conversations = Directory::new(cfg.files, &cfg.secret, cfg.page_max as usize)
             .map_err(|_| "Cannot initialize conversation directory")?;
         let local_enabled = cfg.auth.local_enabled;
@@ -89,6 +92,7 @@ impl Application {
             auth,
             conversations,
             usage,
+            showcase,
             drive,
             page_max: cfg.page_max,
             public_url: cfg.public_url,
@@ -106,6 +110,7 @@ impl Application {
             .merge(projects::routes())
             .merge(collaboration::routes())
             .merge(shares::routes(&self.0.auth))
+            .merge(showcase::routes())
             .merge(compass::routes())
             .merge(self.0.drive.routes())
             .merge(notes::routes())
