@@ -2,7 +2,9 @@
 	import ProjectView from '../workspace/Project.svelte'
 	import SignOutAll from './SignOutAll.svelte'
 	import { loadProgress, progressKey, saveProgress } from '../search/progress'
-	import { onMount, untrack } from 'svelte'
+	import { onMount, untrack, flushSync } from 'svelte'
+	import { MediaQuery } from 'svelte/reactivity'
+	import RailProjects from './RailProjects.svelte'
 	import { getNativeAndroidClientInfo, openNativeAndroidClientSettings } from '../native/bridge'
 	import { provideTracking } from '../time/gate'
 	import { createQuery } from '@tanstack/svelte-query'
@@ -38,6 +40,8 @@
 		Globe,
 	} from '@lucide/svelte'
 	import type { Lang } from '../board/types'
+	import CooldownMessage from '../access/CooldownMessage.svelte'
+	import { Cooldown } from '../core/cooldown.svelte'
 	import type { Session } from '../core/session'
 	import { projectIndex, taskQuery } from '../core/projects'
 	import { defaultView, rememberProject } from '../settings/preferred'
@@ -58,6 +62,7 @@
 	import Dashboard from '../workspace/Dashboard.svelte'
 	import Library from '../workspace/Library.svelte'
 	let {
+		credentials,
 		session,
 		lang,
 		language,
@@ -66,6 +71,7 @@
 		appearance,
 		theme,
 	}: {
+		credentials: Cooldown
 		session: Session
 		lang: Lang
 		language: () => void
@@ -97,6 +103,16 @@
 	let dockHost = $state<HTMLDivElement>()
 	let menu = $state<HTMLDialogElement>(),
 		account = $state<HTMLDialogElement>()
+	// Do not mount a hidden duplicate of either navigation tree. Opening the
+	// native dialog is synchronous so its focusable descendants already exist.
+	const mobile = new MediaQuery('max-width: 840px')
+	let showLinks = $state(false)
+	let showOptions = $state(false)
+	function openMenu() {
+		if (!menu?.isConnected || menu.open) return
+		flushSync(() => (showLinks = true))
+		menu.showModal()
+	}
 	let deviceSupported = $state(false),
 		deviceFailed = $state(false)
 	onMount(() => {
@@ -119,6 +135,7 @@
 	function showAccount() {
 		draftCount = countDeviceDrafts(session.user.id!)
 		clearDrafts = false
+		flushSync(() => (showOptions = true))
 		account?.showModal()
 	}
 	let busy = $state(false),
@@ -219,8 +236,11 @@
 		menu?.close()
 		nav.go(url)
 	}
+	const logout = new Cooldown()
 	async function leave(remember: boolean, all = false) {
 		if (busy) return
+		if ((remember || all) && !credentials.ready()) return
+		if (!remember && !logout.ready()) return
 		if (!nav.mayLeave()) return
 		busy = true
 		problem = false
@@ -228,13 +248,16 @@
 			let partial = false
 			if (remember) await session.remember()
 			else {
-				if (all) partial = !(await session.logoutBrowser())
-				else await session.logout()
+				if (all) {
+					const result = await session.logoutBrowser()
+					partial = result.partial
+					if (partial) credentials.capture(result.error)
+				} else await session.logout()
 				if (clearDrafts) clearDeviceDrafts(session.user.id!)
 			}
 			exit(partial ? 'partial' : undefined)
-		} catch {
-			problem = true
+		} catch (e) {
+			problem = !(remember ? credentials : logout).capture(e)
 		} finally {
 			busy = false
 		}
@@ -454,17 +477,7 @@
 	</a>
 	{#if !masked && !session.guest}<Gauge {meter} {lang} mode={full ? 'full' : 'short'} />{/if}
 	{#if full && !masked}
-		<div class="shortcuts">
-			{#each active as p (p.id)}
-				<a
-					aria-current={project?.id === p.id ? 'page' : undefined}
-					href={projectURL(p, session.user.settings)}
-					onclick={(e) => go(e, projectURL(p, session.user.settings))}
-				>
-					<span class="code">{p.identifier || '#' + p.id}</span>{p.title}
-				</a>
-			{/each}
-		</div>
+		<RailProjects {zh} projects={active} current={project?.id} settings={session.user.settings} {go} />
 	{/if}
 {/snippet}
 <header class={['mast', { projectTools: !!project && !masked, conversation: route.name === 'ai' }]}>
@@ -477,17 +490,13 @@
 	>
 		<PanelLeft size={18} />
 	</button>
-	<button
-		class="icon-key mobile"
-		aria-label={zh ? '打开导航' : 'Open navigation'}
-		onclick={() => menu?.showModal()}
-	>
+	<button class="icon-key mobile" aria-label={zh ? '打开导航' : 'Open navigation'} onclick={openMenu}>
 		<Menu size={21} />
 	</button>
 	<a aria-label="Astering" href="/" onclick={(e) => go(e, '/')}><Brand /></a>
 	<span class="tagline">{zh ? 'Aster的AI集成工业系统' : 'Aster’s AI-integrated industrial system'}</span>
 	<span class="grow"></span>
-	<div class="desktop shortcuts-primary">{@render globalTools()}</div>
+	{#if !mobile.current}<div class="desktop shortcuts-primary">{@render globalTools()}</div>{/if}
 	{#if project && !masked}
 		{#key project.id}
 			<ProjectMenu {nav} {lang} {project} {session} />
@@ -524,14 +533,14 @@
 {/if}
 <div class="below">
 	<nav id="rail" class={{ expanded }} aria-label={zh ? '主导航' : 'Main navigation'}>
-		{@render links(expanded)}
+		{#if !mobile.current}{@render links(expanded)}{/if}
 	</nav>
 	<main>
 		{#if route.name === 'ai'}
 			{#await import('../conversations/Conversations.svelte')}
 				<div role="status" class="stage">{zh ? '正在打开阿罗娜…' : 'Opening Arona…'}</div>
 			{:then page}
-				<page.default {session} {lang} {nav} openMenu={() => menu?.showModal()} />
+				<page.default {session} {lang} {nav} {openMenu} />
 			{:catch}<ModuleIssue {zh} {nav} />{/await}
 		{:else if route.name === 'notes'}
 			{#await import('../notes/Notes.svelte')}
@@ -786,120 +795,145 @@
 {#if !session.guest && !masked}
 	{#key session}<Companion {session} {lang} {nav} {dockHost} />{/key}
 {/if}
-<dialog bind:this={menu} class="side" aria-label={zh ? '导航' : 'Navigation'}>
-	<div class="cap">
-		<Brand /><button class="icon-key" onclick={() => menu?.close()} aria-label={labels.close}>
-			<X size={20} />
-		</button>
-	</div>
-	<nav class="expanded">
-		{#if !session.guest && !masked}<div class="shortcuts-primary">{@render globalTools()}</div>{/if}
-		{@render links(true)}
-	</nav>
+<dialog
+	bind:this={menu}
+	class="side"
+	aria-label={zh ? '导航' : 'Navigation'}
+	onclose={() => {
+		if (!menu?.open) showLinks = false
+	}}
+>
+	{#if showLinks || popup === 'guide'}
+		<div class="cap">
+			<Brand /><button class="icon-key" onclick={() => menu?.close()} aria-label={labels.close}>
+				<X size={20} />
+			</button>
+		</div>
+		<nav class="expanded">
+			{#if !session.guest && !masked}<div class="shortcuts-primary">{@render globalTools()}</div>{/if}
+			{@render links(true)}
+		</nav>
+	{/if}
 </dialog>
-<dialog bind:this={account} aria-label={labels.account}>
-	<div class="cap">
-		<strong>{labels.account}</strong><button
-			class="icon-key"
-			onclick={() => account?.close()}
-			aria-label={labels.close}
-		>
-			<X size={20} />
-		</button>
-	</div>
-	<div class="settings">
-		<label>
-			<Globe size={18} />{zh ? '外观' : 'Theme'}
-			<select value={theme} onchange={(e) => appearance(e.currentTarget.value as Theme)}>
-				{#each themes as pair}<option value={pair[0]}>{pair[1]}</option>{/each}
-			</select>
-		</label>
-		<button class="action" onclick={language}><Languages size={18} />{zh ? 'English' : '简体中文'}</button>
-		{#if !masked}
-			<hr />
-			<p>{name}</p>
-			{#if deviceSupported}
-				<button class="action" onclick={openDevice}>
-					<Smartphone size={18} />{zh ? '客户端设置' : 'App settings'}
+<dialog
+	bind:this={account}
+	aria-label={labels.account}
+	onclose={() => {
+		if (!account?.open) showOptions = false
+	}}
+>
+	{#if showOptions}
+		<div class="cap">
+			<strong>{labels.account}</strong><button
+				class="icon-key"
+				onclick={() => account?.close()}
+				aria-label={labels.close}
+			>
+				<X size={20} />
+			</button>
+		</div>
+		<div class="settings">
+			<label>
+				<Globe size={18} />{zh ? '外观' : 'Theme'}
+				<select value={theme} onchange={(e) => appearance(e.currentTarget.value as Theme)}>
+					{#each themes as pair}<option value={pair[0]}>{pair[1]}</option>{/each}
+				</select>
+			</label>
+			<button class="action" onclick={language}><Languages size={18} />{zh ? 'English' : '简体中文'}</button>
+			{#if !masked}
+				<hr />
+				<p>{name}</p>
+				{#if deviceSupported}
+					<button class="action" onclick={openDevice}>
+						<Smartphone size={18} />{zh ? '客户端设置' : 'App settings'}
+					</button>
+					{#if deviceFailed}<small role="alert">
+							{zh ? '请将客户端切回前台，再打开设置。' : 'Return to the app and reopen settings.'}
+						</small>{/if}
+				{/if}
+				<button
+					class="action"
+					onclick={() => {
+						account?.close()
+						nav.go('/user/settings/general')
+					}}
+				>
+					<UserRoundCog size={18} />{labels.settings}
 				</button>
-				{#if deviceFailed}<small role="alert">
-						{zh ? '请将客户端切回前台，再打开设置。' : 'Return to the app and reopen settings.'}
-					</small>{/if}
-			{/if}
-			<button
-				class="action"
-				onclick={() => {
-					account?.close()
-					nav.go('/user/settings/general')
-				}}
-			>
-				<UserRoundCog size={18} />{labels.settings}
-			</button>
-			<button
-				class="action"
-				onclick={() => {
-					account?.close()
-					nav.go('/user/settings/ai')
-				}}
-			>
-				<SlidersHorizontal size={18} />{labels.aiSettings}
-			</button>
-			<button
-				class="action"
-				onclick={() => {
-					account?.close()
-					nav.go('/user/settings/storage')
-				}}
-			>
-				<HardDrive size={18} />{labels.storage}
-			</button>
-			<button
-				class="action"
-				onclick={() => {
-					account?.close()
-					nav.go('/user/settings/showcase')
-				}}
-			>
-				<Globe2 size={18} />{labels.showcase}
-			</button>
-			<button
-				class="action"
-				onclick={() => {
-					account?.close()
-					nav.go('/about')
-				}}
-			>
-				<Info size={18} />{zh ? '关于 Astering' : 'About Astering'}
-			</button>
-			<button class="action" disabled={busy} onclick={() => leave(true)}>
-				<ArrowRightLeft size={18} />{zh ? '记住此账号并切换' : 'Remember and switch'}
-			</button>
-			<small>
-				{zh
-					? '仅在私人设备上使用。下次可直接切换，无需输入密码。'
-					: 'Use only on a private device. Next time you can switch without entering a password.'}
-			</small>
-			{#if draftCount > 0}
-				<label>
-					<input type="checkbox" disabled={busy} bind:checked={clearDrafts} />
+				<button
+					class="action"
+					onclick={() => {
+						account?.close()
+						nav.go('/user/settings/ai')
+					}}
+				>
+					<SlidersHorizontal size={18} />{labels.aiSettings}
+				</button>
+				<button
+					class="action"
+					onclick={() => {
+						account?.close()
+						nav.go('/user/settings/storage')
+					}}
+				>
+					<HardDrive size={18} />{labels.storage}
+				</button>
+				<button
+					class="action"
+					onclick={() => {
+						account?.close()
+						nav.go('/user/settings/showcase')
+					}}
+				>
+					<Globe2 size={18} />{labels.showcase}
+				</button>
+				<button
+					class="action"
+					onclick={() => {
+						account?.close()
+						nav.go('/about')
+					}}
+				>
+					<Info size={18} />{zh ? '关于 Astering' : 'About Astering'}
+				</button>
+				<CooldownMessage clock={credentials} {zh} />
+				<button class="action" disabled={busy || !!credentials.seconds} onclick={() => leave(true)}>
+					<ArrowRightLeft size={18} />{zh ? '记住此账号并切换' : 'Remember and switch'}
+				</button>
+				<small>
 					{zh
-						? '退出时清除本账号在本机的星图草稿（' + draftCount + '）'
-						: 'Clear this account’s local Compass drafts on sign out (' + draftCount + ')'}
-				</label>
+						? '仅在私人设备上使用。下次可直接切换，无需输入密码。'
+						: 'Use only on a private device. Next time you can switch without entering a password.'}
+				</small>
+				{#if draftCount > 0}
+					<label>
+						<input type="checkbox" disabled={busy} bind:checked={clearDrafts} />
+						{zh
+							? '退出时清除本账号在本机的星图草稿（' + draftCount + '）'
+							: 'Clear this account’s local Compass drafts on sign out (' + draftCount + ')'}
+					</label>
+				{/if}
+				<CooldownMessage clock={logout} {zh} />
+				<button class="action" disabled={busy || !!logout.seconds} onclick={() => leave(false)}>
+					<LogOut size={18} />{zh ? '退出登录' : 'Sign out'}
+				</button>
+				<SignOutAll
+					{zh}
+					busy={busy || !!credentials.seconds || !!logout.seconds}
+					action={() => leave(false, true)}
+				/>
+				{#if problem}<p class="issue" role="alert">
+						{zh
+							? '未能完成账户操作，请确认网络后再试。'
+							: 'Could not complete the account action. Check your connection.'}
+					</p>{/if}
 			{/if}
-			<button class="action" disabled={busy} onclick={() => leave(false)}>
-				<LogOut size={18} />{zh ? '退出登录' : 'Sign out'}
-			</button>
-			<SignOutAll {zh} {busy} action={() => leave(false, true)} />
-			{#if problem}<p class="issue" role="alert">
-					{zh
-						? '未能完成账户操作，请确认网络后再试。'
-						: 'Could not complete the account action. Check your connection.'}
-				</p>{/if}
-		{/if}
-		<hr />
-		<a href="/credits/YHMX.txt" target="_blank" rel="noopener">YHMX · Field Terminal (2026) · CC BY-NC 4.0</a>
-	</div>
+			<hr />
+			<a href="/credits/YHMX.txt" target="_blank" rel="noopener">
+				YHMX · Field Terminal (2026) · CC BY-NC 4.0
+			</a>
+		</div>
+	{/if}
 </dialog>
 
 {#if !session.guest && !masked && popup}
@@ -1108,21 +1142,6 @@
 		padding: 12px;
 		font-size: 0.94rem;
 		gap: 10px;
-	}
-	.shortcuts {
-		margin: 8px 0;
-		border-top: 1px solid var(--line);
-		padding-top: 8px;
-	}
-	.shortcuts a {
-		flex-wrap: wrap;
-	}
-	.shortcuts [aria-current] {
-		background: var(--dim);
-	}
-	.code {
-		font: 500 0.68rem var(--mono);
-		color: var(--muted);
 	}
 	.mobile {
 		display: none;

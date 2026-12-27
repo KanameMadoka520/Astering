@@ -66,7 +66,8 @@ export function observeChanges({ user, cache, signal, token, online, changed }: 
 		gap = false,
 		linked = false
 	let attempts = 0,
-		lastFlush = 0
+		lastFlush = 0,
+		nextProbe = 0
 	function invalidate(topic: Topic) {
 		pending.add(topic)
 		if (debounce !== undefined || !visible()) return
@@ -93,7 +94,7 @@ export function observeChanges({ user, cache, signal, token, online, changed }: 
 	}
 	function schedule(delay: number) {
 		if (reconnect !== undefined || !visible() || socket || denied) return
-		reconnect = window.setTimeout(open, delay)
+		reconnect = window.setTimeout(open, Math.max(delay, Math.min(150000, nextProbe - Date.now())))
 	}
 	function close() {
 		const old = socket
@@ -109,8 +110,13 @@ export function observeChanges({ user, cache, signal, token, online, changed }: 
 		old.close()
 	}
 	function fail(permanent = false) {
+		const handshake = !authorized
 		close()
 		denied = permanent
+		if (permanent) return
+		// Browsers hide 429/503 and response headers on upgrade failure.
+		// Delay anonymous probes even if users switch tabs in the meantime.
+		if (handshake) nextProbe = Date.now() + retryDelay(attempts + 4)
 		// Stop probing older sites that have no real-time endpoint. Recheck
 		// on the next foreground/network transition. HTTP polling stays on.
 		if (!linked && attempts >= 2) return
@@ -148,6 +154,7 @@ export function observeChanges({ user, cache, signal, token, online, changed }: 
 				for (const event of [notifications, connections, ...(track() ? timers : [])])
 					if (!send({ action: 'subscribe', event })) return
 				authorized = linked = true
+				nextProbe = 0
 				attempts = 0
 				online(true)
 				// Don't overlap the first lazy GET. After a gap all active
@@ -204,7 +211,7 @@ export function observeChanges({ user, cache, signal, token, online, changed }: 
 	}
 	function resume() {
 		if (!visible()) return suspend()
-		if (!linked) attempts = 0
+		if (!linked && Date.now() >= nextProbe) attempts = 0
 		schedule(350)
 	}
 	const options = { signal }

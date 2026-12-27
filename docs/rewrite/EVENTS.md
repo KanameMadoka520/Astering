@@ -17,3 +17,9 @@ flock "$L/heavy.lock" nice -n15 ../tools/rewrite/lab run python3 -B ../tools/rew
 ```
 
 [单测](../../web/src/core/events.test.ts) 覆盖异常帧、SID 续期顺序、事件合并、工时许可、离线、后台、退避和撤销。候选 Web 通过 typecheck 与 787 项前端测试，见 `$L/board/alerts23-{types,units}.log`。 [浏览器回归](../../tools/rewrite/events/test.mjs) 使用临时个人账号、真实 Rust 收件箱、设置和会话刷新，Playwright 接管 WS 以精确注入重复、断线和错误帧。验证 60 次重复仅补读一次、令牌更新不新开连接、断线补拉、1008 回退和共享设置账户隔离，见 `$L/board/events-23-replay.log`。实际数据库通知与跨进程派发独立由 [Rust 互操作测试](../../server/crates/app/src/realtime/interop.py) 验收。
+
+### 握手退避与前后台切换
+
+浏览器的 WebSocket API 无法读取握手失败的 HTTP 状态码和 Retry-After。客户端在获得认证前的意外断开按失败探测处理，首次等待 36 至 60 秒，接下来逐步增加到最多 150 秒。快速切换标签页不能绕过等待时间。未建立过连接时仍只安排两次自动探测，之后仅恢复前台或网络时再检查。曾经认证成功的连接正常断开仍能快速恢复，明确拒绝认证时等待令牌换新。浏览器隐藏时停止定时器。通知的 HTTP 回退持续可用。
+
+验证见 `$L/board/entry68-events.log` 和 `web/src/core/events.test.ts`，含握手遭拒后连续 40 次标签切换、网络重连、拒绝后转 HTTP 和授权更新。

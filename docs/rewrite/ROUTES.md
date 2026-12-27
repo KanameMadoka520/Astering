@@ -70,3 +70,22 @@ done
 flock "$L/heavy.lock" nice -n15 ../tools/rewrite/lab run \
   python3 -B ../tools/rewrite/preview.py env ASTERING_LAB_DIR="$L/board/access" node tests/guest.mjs
 ```
+
+## 账户请求的等待与重试
+
+登录、记住账号、切换、清除记住的账号、邀请验证、注册、密码找回和邮箱确认共享一组限流提示。会话刷新和普通退出分别独立。HTTP 429 响应优先采用 Retry-After 的剩余秒数或 HTTP 日期，缺少时可读取 X-RateLimit-Reset。日期使用响应的 Date 对齐服务器时钟。没有有效时限时仅显示手动重试提示。计时采用截止时间，应用回到前台立即校准，隐藏时不运行计时器。读屏只播报一次限流原因，秒数可按需读取。
+
+倒计时结束只重新启用按钮，不重新发送登录、退出或清除操作。当前会话已注销而设备会话清除失败时，保留明确的部分完成提示。选择再次清除仍须二次确认。在其他标签页切换或退出时，本页销毁当前登录表单和旧的账号名称，可手动重新加载记住的账号，避免多个标签页同时请求同一设备清单。
+
+在候选端运行 `tools/rewrite/routes/accounts.mjs` 的命令见上节。另可重放两种限流情形，只发送合成请求并在浏览器内拦截全部写操作。
+
+```bash
+cd web
+export ASTERING_LAB_DIR="$L"
+flock "$L/heavy.lock" nice -n15 ../tools/rewrite/lab run \
+  python3 -B ../tools/rewrite/preview.py node --input-type=module < ../tools/rewrite/routes/cooldown.mjs
+```
+
+2026-12-27，Chromium、WebKit 和 Firefox 的 320 宽中文、1366 宽英文浏览器均通过刷新与登录各自冷却、表单保留、到期不自动提交和手动重试，见 `$L/board/{th,wkth,ffth}68-throttle.log`。首次问题复现使用了默认限流，未放宽服务端额度。客户端另增加[握手退避](EVENTS.md)。
+
+候选浏览器使用未修改的限流配置和新的 WS 预算，在 `auth69-account.log` 中以 1366 宽度为普通退出注入 HTTP 429，核对“记住此账号并切换”按钮仍可用，待倒计时结束由用户重新选择全部退出。320 宽 `auth69-small.log` 先为清理记住的账号注入 HTTP 503，再注入带两秒等待的 HTTP 429，核对期间保留账号、不自动提交、再次确认后真实清除。无关设备的会话仍可使用。前端 `alerts69-types.log` 0 个错误、0 个警告，`alerts69-units.log` 927 项单测通过。

@@ -104,7 +104,10 @@ try {
 		let clears = 0
 		await p.route('**' + remembered, (route) => {
 			clears++
-			return width === 320 && clears === 1 ? route.fulfill({ status: 503, json: {} }) : route.continue()
+			if (width === 320 && clears === 1) return route.fulfill({ status: 503, json: {} })
+			if (width === 320 && clears === 2)
+				return route.fulfill({ status: 429, headers: { 'Retry-After': '2' }, json: {} })
+			return route.continue()
 		})
 		await button(all).click()
 		await expect(modal).toBeVisible()
@@ -112,11 +115,33 @@ try {
 		await modal.getByRole('button', { name: '取消' }).click()
 		await expect(modal).toHaveCount(0)
 		assert.equal(clears, 0)
+		if (width === 1366) {
+			let signs = 0
+			await p.route('**/api/v2/logout', (r) =>
+				++signs === 1 ? r.fulfill({ status: 429, headers: { 'retry-after': '2' }, json: {} }) : r.continue(),
+			)
+			await button('退出登录').click()
+			await expect(button('退出登录')).toBeDisabled()
+			await expect(button(all)).toBeDisabled()
+			await expect(button('记住此账号并切换')).toBeEnabled()
+			await expect(p.getByRole('timer')).toContainText('秒')
+			await expect(button(all)).toBeEnabled()
+			assert.equal(signs, 1)
+			assert.equal(clears, 0)
+		}
 		await button(all).click()
 		await button(confirm).click()
 		await expect(second.locator('input[autocomplete=username]')).toBeVisible()
+		await expect(second.locator('.remember')).toHaveCount(0)
 		if (width === 320) {
 			await expect(p.getByText('当前登录已退出', { exact: false })).toBeVisible()
+			await expect(p.locator('.remember')).toHaveCount(1)
+			await button(all).click()
+			await button(confirm).click()
+			await expect(button(all)).toBeDisabled()
+			await expect(p.getByRole('timer')).toContainText('秒')
+			await expect(button(all)).toBeEnabled()
+			assert.equal(clears, 2)
 			await expect(p.locator('.remember')).toHaveCount(1)
 			await button(all).click()
 			await button(confirm).click()
@@ -125,7 +150,7 @@ try {
 		}
 		await expect(p.locator('input[autocomplete=username]')).toBeVisible()
 		await expect(p.locator('.remember')).toHaveCount(0)
-		assert.equal(clears, width === 320 ? 2 : 1)
+		assert.equal(clears, width === 320 ? 3 : 1)
 		await p.reload()
 		await expect(p.locator('input[autocomplete=username]')).toBeVisible()
 		await expect(p.locator('.remember')).toHaveCount(0)
@@ -135,7 +160,7 @@ try {
 		await ctx.close()
 		console.log(
 			width,
-			'real unread, hidden guard, retry and cache, explicit current+remembered signout, separate session alive',
+			'real unread, hidden guard, manual retry after 503/429, current+remembered signout, separate session alive',
 			width === 320 ? 'partial clear/retry' : '',
 		)
 	}

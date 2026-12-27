@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte'
 	import { forgetDevice } from './native/bridge'
 	import { QueryClientProvider } from '@tanstack/svelte-query'
+	import { Cooldown } from './core/cooldown.svelte'
 	import { signIn, Failure, type Session, type SignIn } from './core/session'
 	import { readEntry, takeEntry, type Entry } from './access/entry'
 	import { takeInvitation } from './guest/invitation'
@@ -60,7 +61,10 @@
 		offline = false
 		document.title = 'Astering'
 	}
+	const credentials = new Cooldown()
+	const renewal = new Cooldown()
 	let partialSignOut = $state(false)
+	let remoteChange = $state(0)
 	function exit(reason?: 'partial') {
 		partialSignOut = reason === 'partial'
 		reset()
@@ -78,6 +82,7 @@
 		}
 		session?.close()
 		partialSignOut = false
+		remoteChange = 0
 		session = next
 		if (entry?.kind === 'remove')
 			nav.go('/user/settings/deletion#accountDeletionConfirm=' + entry.token, true)
@@ -134,6 +139,9 @@
 			channel.onmessage = () => {
 				partialSignOut = false
 				if (!session && entry && !['authorize', 'remove'].includes(entry.kind)) return
+				// Discard any old login form and remembered names. Other tabs
+				// should not all query the device list on each account change.
+				remoteChange++
 				entry = undefined
 				reset()
 				nav.go('/', true)
@@ -143,6 +151,7 @@
 		else if (!publicPath && !invite)
 			void login({ kind: 'resume' })
 				.catch((error) => {
+					renewal.capture(error)
 					offline = !(error instanceof Failure && [400, 401, 403].includes(error.status))
 					if (!offline && !session) forgetDevice()
 				})
@@ -209,22 +218,27 @@
 {:else if session}
 	{#key session}
 		<QueryClientProvider client={session.cache}>
-			<Shell {session} {lang} {language} {theme} {appearance} {nav} {exit} />
+			<Shell {credentials} {session} {lang} {language} {theme} {appearance} {nav} {exit} />
 		</QueryClientProvider>
 	{/key}
 {:else}
-	<Login
-		{partialSignOut}
-		cleared={() => {
-			partialSignOut = false
-			channel?.postMessage('ended')
-		}}
-		{entry}
-		change={(next) => (entry = next)}
-		navigate={(path) => nav.go(path, true)}
-		{lang}
-		{language}
-		{login}
-		{offline}
-	/>
+	{#key remoteChange}
+		<Login
+			accountsChanged={remoteChange > 0}
+			{credentials}
+			{renewal}
+			{partialSignOut}
+			cleared={() => {
+				partialSignOut = false
+				channel?.postMessage('ended')
+			}}
+			{entry}
+			change={(next) => (entry = next)}
+			navigate={(path) => nav.go(path, true)}
+			{lang}
+			{language}
+			{login}
+			{offline}
+		/>
+	{/key}
 {/if}

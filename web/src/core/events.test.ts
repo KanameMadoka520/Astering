@@ -202,3 +202,19 @@ it('旧站未启用时只做有限探测，已连接的可在网络故障后恢�
 	expect(retryDelay(0, 0)).toBe(2250)
 	expect(retryDelay(30, 1)).toBe(150000)
 })
+
+it('握手被服务端拒绝后，重复切换标签不能绕过退避窗口', () => {
+	const f = fixture()
+	first().close(1006)
+	for (let n = 0; n < 40; n++) {
+		f.document.hidden = true
+		f.document.dispatchEvent(new Event('visibilitychange'))
+		f.document.hidden = false
+		f.document.dispatchEvent(new Event('visibilitychange'))
+		vi.advanceTimersByTime(600)
+	}
+	expect(Device.sockets).toHaveLength(1)
+	vi.advanceTimersByTime(40000)
+	expect(Device.sockets).toHaveLength(2)
+	f.stop.abort()
+})

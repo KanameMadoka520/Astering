@@ -1,3 +1,4 @@
+import { retryAt } from './retry'
 import { linkLifetime, watchGuest } from '../guest/lease'
 import { shareWorkspace, workspaceChannel } from './workspaceChanges'
 import { bindDevice, type NoteCommand } from '../native/bridge'
@@ -12,6 +13,7 @@ export class Failure extends Error {
 		readonly status: number,
 		readonly code?: number,
 		readonly detail?: string,
+		readonly retryAt?: number,
 	) {
 		super('HTTP ' + status)
 	}
@@ -30,7 +32,12 @@ const transport = () => {
 	client.interceptors.error.use((err, res) => {
 		if (!res) return err
 		const body = err as { code?: number; detail?: string }
-		return new Failure(res.status, body?.code, typeof body?.detail === 'string' ? body.detail : undefined)
+		return new Failure(
+			res.status,
+			body?.code,
+			typeof body?.detail === 'string' ? body.detail : undefined,
+			res.status === 429 ? retryAt(res.headers) : undefined,
+		)
 	})
 	return client
 }
@@ -573,10 +580,10 @@ export class Session {
 			try {
 				await clearBrowser(this.signal)
 				this.check()
-				return true
-			} catch {
+				return { partial: false }
+			} catch (error) {
 				this.check()
-				return false
+				return { partial: true, error }
 			} finally {
 				this.close()
 			}

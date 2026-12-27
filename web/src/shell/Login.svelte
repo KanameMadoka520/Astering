@@ -6,6 +6,8 @@
 	import { legalLink } from '../core/instance'
 	import type { AuthInfo, Provider, VikunjaInfos } from '@sdk/types.gen'
 	import SignOutAll from './SignOutAll.svelte'
+	import type { Cooldown } from '../core/cooldown.svelte'
+	import CooldownMessage from '../access/CooldownMessage.svelte'
 	import { retryClearBrowser, anonymous, Failure, accounts, forget, type SignIn } from '../core/session'
 	import type { RememberedAccount } from '@sdk/types.gen'
 	import type { Lang } from '../board/types'
@@ -21,6 +23,9 @@
 		offline = false,
 		partialSignOut,
 		cleared,
+		credentials,
+		renewal,
+		accountsChanged,
 	}: {
 		entry?: Entry
 		change: (v?: Entry) => void
@@ -29,6 +34,9 @@
 		language: () => void
 		login: (req: SignIn) => Promise<void>
 		offline?: boolean
+		credentials: Cooldown
+		renewal: Cooldown
+		accountsChanged: boolean
 		partialSignOut: boolean
 		cleared: () => void
 	} = $props()
@@ -43,11 +51,26 @@
 		failure = $state(''),
 		known = $state.raw<RememberedAccount[]>([])
 	let otpInput = $state<HTMLInputElement>()
+	let listMissing = $state(false)
+	let locked = $derived(busy || !!credentials.seconds)
 	let generation = 0
 	async function refresh() {
 		const current = ++generation
-		const list = await accounts()
-		if (generation === current) known = list
+		if (!credentials.ready()) {
+			listMissing = true
+			return
+		}
+		try {
+			const list = await accounts()
+			if (generation !== current || scope.signal.aborted) return
+			known = list
+			listMissing = false
+		} catch (e) {
+			if (generation !== current || scope.signal.aborted) return
+			credentials.capture(e)
+			known = []
+			listMissing = true
+		}
 	}
 
 	let site = $state.raw<VikunjaInfos>()
@@ -84,6 +107,7 @@
 		challenge = ''
 		callback = undefined
 		change(next)
+		if (!next) void refresh()
 	}
 	function external(provider: Provider) {
 		try {
@@ -99,7 +123,7 @@
 		}
 	}
 	async function finish() {
-		if (!callback || busy) return
+		if (!callback || busy || !credentials.ready()) return
 		const action = callback
 		callback = undefined
 		busy = true
@@ -116,7 +140,9 @@
 			if (/^\/(?:projects|tasks|ai|calendar|notes|compass|drive|user)(?:\/|$)/.test(action.target))
 				navigate(action.target)
 		} catch (e) {
-			if (e instanceof Failure && (e.code === 1017 || e.code === 1039)) {
+			if (credentials.capture(e)) {
+				providerError = zh ? '请重新选择登录服务。' : 'Choose the sign-in provider again.'
+			} else if (e instanceof Failure && (e.code === 1017 || e.code === 1039)) {
 				challenge = action.provider
 				providerError = zh
 					? '请再次选择刚才的登录服务，然后输入两步验证码。'
@@ -131,9 +157,8 @@
 		}
 	}
 	onMount(() => {
-		void refresh().catch(() => {
-			known = []
-		})
+		if (accountsChanged) listMissing = true
+		else if (!access && entry?.kind !== 'openid') void refresh()
 		void discover()
 		if (entry?.kind === 'openid') {
 			try {
@@ -146,22 +171,21 @@
 		}
 		return () => scope.abort()
 	})
-	async function run(op: () => Promise<void>) {
-		if (busy) return
+	async function run(op: () => Promise<void>, clock = credentials) {
+		if (busy || !clock.ready()) return
 		busy = true
 		failure = ''
 		try {
 			await op()
 		} catch (e) {
+			if (clock.capture(e)) return
 			if (e instanceof Failure && (e.code === 1017 || e.code === 1039)) {
 				code = true
 				otp = ''
 				failure = zh ? '请输入新的两步验证码。' : 'Enter a fresh two-factor code.'
 				await tick()
 				otpInput?.focus()
-			} else if (e instanceof Failure && e.status === 429)
-				failure = zh ? '尝试次数较多，请稍后再试。' : 'Too many attempts. Try again later.'
-			else if (e instanceof Failure && e.status < 500)
+			} else if (e instanceof Failure && e.status < 500)
 				failure = zh ? '登录失败，请核对账号和密码，或重新登录。' : 'Check your credentials or sign in again.'
 			else failure = zh ? '暂时无法连接，请检查网络后重试。' : 'Could not connect. Check your connection.'
 		} finally {
@@ -228,6 +252,7 @@
 					<p role="status">{zh ? '正在打开账号页面…' : 'Opening account page…'}</p>
 				{:then account}
 					{#key access}<account.default
+							{credentials}
 							entry={access}
 							{zh}
 							registration={auth ? local && !!auth.local?.registration_enabled : undefined}
@@ -245,6 +270,7 @@
 				}}
 			>
 				<h2>{zh ? '两步验证' : 'Two-factor verification'}</h2>
+				<CooldownMessage {zh} clock={credentials} />
 				<label>
 					{zh ? '两步验证码' : 'Verification code'}<input
 						required
@@ -253,7 +279,7 @@
 						bind:value={otp}
 					/>
 				</label>
-				<button type="submit" class="primary action" disabled={busy}>
+				<button type="submit" class="primary action" disabled={locked}>
 					{zh ? '完成登录' : 'Finish sign-in'}<ArrowRight size={18} />
 				</button>
 				<button type="button" class="action" disabled={busy} onclick={() => choose()}>
@@ -279,12 +305,21 @@
 				{:else if entry?.kind === 'authorize'}<p class="notice">
 						{zh ? '登录后可核对应用权限，再决定是否授权。' : 'Review app access after signing in.'}
 					</p>{/if}
-				{#if offline}<p class="issue">
-						{zh ? '无法恢复登录。请检查网络。' : 'Unable to restore your session.'}
-						<button type="button" class="action" onclick={() => run(() => login({ kind: 'resume' }))}>
+				{#if offline}
+					<CooldownMessage {zh} clock={renewal} />
+					<p class="issue">
+						{zh ? '无法恢复登录。' : 'Unable to restore your session.'}
+						<button
+							type="button"
+							class="action"
+							disabled={busy || !!renewal.seconds}
+							onclick={() => run(() => login({ kind: 'resume' }), renewal)}
+						>
 							{zh ? '重试' : 'Retry'}
 						</button>
 					</p>{/if}
+				<CooldownMessage {zh} clock={credentials} />
+				{#if failure}<p class="issue" role="alert">{failure}</p>{/if}
 				{#if partialSignOut}
 					<p role="alert">
 						{zh
@@ -293,21 +328,27 @@
 					</p>
 					<SignOutAll
 						{zh}
-						{busy}
+						busy={locked}
 						action={() =>
 							run(async () => {
 								await retryClearBrowser(scope.signal)
 								generation++
 								known = []
+								listMissing = false
 								cleared()
 							})}
 					/>
+				{/if}
+				{#if listMissing}
+					<button type="button" class="action" disabled={locked} onclick={() => run(refresh)}>
+						{zh ? '重新加载此浏览器记住的账号' : 'Reload remembered accounts'}
+					</button>
 				{/if}
 				{#each known as entry (entry.session_id)}
 					<div class="remember">
 						<button
 							type="button"
-							disabled={busy}
+							disabled={locked}
 							class="action"
 							onclick={() => run(() => login({ kind: 'switch', session_id: entry.session_id! }))}
 						>
@@ -315,7 +356,7 @@
 						</button>
 						<button
 							type="button"
-							disabled={busy}
+							disabled={locked}
 							class="icon-key"
 							aria-label={(zh ? '从此设备移除 ' : 'Forget ') + entry.username}
 							onclick={() =>
@@ -375,8 +416,7 @@
 					<label class="stay">
 						<input type="checkbox" bind:checked={long} />{zh ? '保持登录状态' : 'Stay signed in'}
 					</label>
-					{#if failure}<p class="issue" role="alert">{failure}</p>{/if}
-					<button class="action primary" type="submit" disabled={busy}>
+					<button class="action primary" type="submit" disabled={locked}>
 						{busy ? (zh ? '正在验证…' : 'Verifying…') : zh ? '登录' : 'Sign in'}
 						<ArrowRight size={20} />
 					</button>
@@ -418,7 +458,7 @@
 					</div>{/if}
 				{#if providerError}<p class="issue" role="alert">{providerError}</p>{/if}
 				{#each providers as provider (provider.key)}
-					<button class="action provider" type="button" disabled={busy} onclick={() => external(provider)}>
+					<button class="action provider" type="button" disabled={locked} onclick={() => external(provider)}>
 						{zh ? '使用 ' + provider.name + ' 登录' : 'Sign in with ' + provider.name}<ArrowRight size={18} />
 					</button>
 				{/each}

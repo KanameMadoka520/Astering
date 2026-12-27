@@ -9,6 +9,8 @@
 		inviteLinksCheck,
 	} from '@sdk/sdk.gen'
 	import { anonymous, Failure } from '../core/session'
+	import type { Cooldown } from '../core/cooldown.svelte'
+	import CooldownMessage from './CooldownMessage.svelte'
 	import type { Entry } from './entry'
 	import type { PublicInviteLink } from '@sdk/types.gen'
 	let {
@@ -16,7 +18,8 @@
 		zh,
 		back,
 		registration,
-	}: { entry: Entry; zh: boolean; back: () => void; registration?: boolean } = $props()
+		credentials,
+	}: { credentials: Cooldown; entry: Entry; zh: boolean; back: () => void; registration?: boolean } = $props()
 	let email = $state(''),
 		username = $state(''),
 		password = $state(''),
@@ -70,11 +73,16 @@
 	)
 	async function check() {
 		if (!invitation || busy) return
+		if (!credentials.ready()) {
+			inviteError = true
+			return
+		}
 		busy = true
 		inviteError = false
 		try {
 			invited = (await inviteLinksCheck({ ...opts, body: { token: invitation } })).data
-		} catch {
+		} catch (e) {
+			credentials.capture(e)
 			inviteError = true
 		} finally {
 			busy = false
@@ -86,7 +94,7 @@
 	})
 	async function submit(e: SubmitEvent) {
 		e.preventDefault()
-		if (busy || done || !offered) return
+		if (busy || done || !offered || !credentials.ready()) return
 		error = ''
 		if (entry.kind === 'register' || entry.kind === 'reset') {
 			if (Array.from(password).length < 8 || new TextEncoder().encode(password).length > 72) {
@@ -133,9 +141,8 @@
 			password = ''
 			repeat = ''
 		} catch (e) {
-			if (e instanceof Failure && e.status === 429)
-				error = zh ? '操作过于频繁，请稍后重试。' : 'Too many attempts. Try later.'
-			else if (e instanceof Failure && [1001, 1002].includes(e.code || 0))
+			if (credentials.capture(e)) return
+			if (e instanceof Failure && [1001, 1002].includes(e.code || 0))
 				error = zh ? '用户名或邮箱已被使用，请尝试登录。' : 'Username or email is in use. Try signing in.'
 			else if (e instanceof Failure && [1009, 1010].includes(e.code || 0))
 				error = zh
@@ -163,6 +170,7 @@
 		<div class="tape"></div>
 	</div>
 	<h2>{title}</h2>
+	<CooldownMessage {zh} clock={credentials} />
 	{#if done}
 		<p role="status">{completed}</p>
 	{:else if entry.kind === 'invalid'}
@@ -171,12 +179,12 @@
 		</p>
 	{:else if !offered}
 		{#if invitation}
-			{#if inviteError}<p class="issue" role="alert">
-					{zh
-						? '无法核验此邀请，请检查网络或联系邀请人。'
-						: 'Could not verify the invitation. Check your connection or contact the sender.'}
-				</p>
-				<button type="button" class="action" disabled={busy} onclick={check}>
+			{#if inviteError}{#if !credentials.visible}<p class="issue" role="alert">
+						{zh
+							? '无法核验此邀请，请检查网络或联系邀请人。'
+							: 'Could not verify the invitation. Check your connection or contact the sender.'}
+					</p>{/if}
+				<button type="button" class="action" disabled={busy || !!credentials.seconds} onclick={check}>
 					{zh ? '重新核验' : 'Retry'}
 				</button>
 			{:else}<p role="status">{zh ? '正在核验邀请…' : 'Checking invitation…'}</p>{/if}
@@ -246,7 +254,7 @@
 			</label>
 		{/if}
 		{#if error}<p role="alert" class="issue">{error}</p>{/if}
-		<button class="primary action" type="submit" disabled={busy}>
+		<button class="primary action" type="submit" disabled={busy || !!credentials.seconds}>
 			{busy
 				? zh
 					? '处理中…'
