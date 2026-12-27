@@ -2,6 +2,8 @@
 	import { Globe2, Clock3, Layers3, CalendarDays } from '@lucide/svelte'
 	import Brand from '../shell/Brand.svelte'
 	import Orbit from './Orbit.svelte'
+	import Week from './Week.svelte'
+	import { during, timetable, type PublicDay } from './timetable'
 	import type { Lang } from '../board/types'
 	import { display, type Publication } from './model'
 	let { page, lang, embedded = false }: { page: Publication; lang: Lang; embedded?: boolean } = $props()
@@ -10,8 +12,23 @@
 	let eventLimit = $state(32),
 		freeLimit = $state(32),
 		availability = $state(false)
-	let eventRows = $derived(page.events.slice(0, eventLimit)),
-		freeRows = $derived(page.free.slice(0, freeLimit))
+
+	let selected = $state<number>()
+	let days = $derived(timetable(page)),
+		current = $derived(days.find((d) => d.start === selected))
+	let events = $derived(during(page.events, current)),
+		free = $derived(during(page.free, current))
+	let eventRows = $derived(events.slice(0, eventLimit)),
+		freeRows = $derived(free.slice(0, freeLimit))
+	function choose(day?: PublicDay) {
+		selected = day?.start
+		eventLimit = 32
+		freeLimit = 32
+		if (day) {
+			if (!day.activities && !day.deadlines && day.hours) availability = true
+			else if (!day.hours && (day.activities || day.deadlines)) availability = false
+		}
+	}
 </script>
 
 <article class="publication">
@@ -49,12 +66,13 @@
 				<Layers3 size={16} />{#each page.projects as name}<span>{name}</span>{/each}
 			</div>
 		{/if}
+		{#if days.length}<Week {lang} {days} value={current} onchange={choose} />{/if}
 		<div class="switch">
 			<button class="action" aria-pressed={!availability} onclick={() => (availability = false)}>
-				{zh ? '日程' : 'Schedule'} · {page.events.length}
+				{zh ? '日程' : 'Schedule'} · {events.length}
 			</button>
 			<button class="action" aria-pressed={availability} onclick={() => (availability = true)}>
-				{zh ? '可联系' : 'Availability'} · {page.free.length}
+				{zh ? '可联系' : 'Availability'} · {free.length}
 			</button>
 		</div>
 		<div class={['entries', { availability }]}>
@@ -62,7 +80,7 @@
 				<div class="title">
 					<CalendarDays size={20} /><svelte:element this={embedded ? 'h4' : 'h2'}>
 						{zh ? '近期日程' : 'Upcoming events'}
-					</svelte:element><span class="digits">{page.events.length}</span>
+					</svelte:element><span class="digits">{events.length}</span>
 				</div>
 				{#if !eventRows.length}<p>
 						{zh ? '这段时间没有公开的日程。' : 'No published events for this period.'}
@@ -79,15 +97,15 @@
 						</li>
 					{/each}
 				</ol>
-				{#if page.events.length > eventLimit}<button class="action more" onclick={() => (eventLimit += 32)}>
-						{zh ? '更多日程' : 'More events'} · {page.events.length - eventLimit}
+				{#if events.length > eventLimit}<button class="action more" onclick={() => (eventLimit += 32)}>
+						{zh ? '更多日程' : 'More events'} · {events.length - eventLimit}
 					</button>{/if}
 			</section>
 			<section>
 				<div class="title">
 					<Clock3 size={20} /><svelte:element this={embedded ? 'h4' : 'h2'}>
 						{zh ? '可联系时段' : 'Available hours'}
-					</svelte:element><span class="digits">{page.free.length}</span>
+					</svelte:element><span class="digits">{free.length}</span>
 				</div>
 				<p>
 					{zh
@@ -100,8 +118,8 @@
 						<li class="free"><i aria-hidden="true"></i><time datetime={row.start}>{date.text(row)}</time></li>
 					{/each}
 				</ol>
-				{#if page.free.length > freeLimit}<button class="action more" onclick={() => (freeLimit += 32)}>
-						{zh ? '更多时段' : 'More hours'} · {page.free.length - freeLimit}
+				{#if free.length > freeLimit}<button class="action more" onclick={() => (freeLimit += 32)}>
+						{zh ? '更多时段' : 'More hours'} · {free.length - freeLimit}
 					</button>{/if}
 			</section>
 		</div>
@@ -118,10 +136,10 @@
 		overflow-wrap: anywhere;
 	}
 	.banner {
-		padding: clamp(14px, 4cqi, 50px);
+		padding: clamp(16px, 2.4cqi, 34px) clamp(14px, 4cqi, 50px);
 		display: grid;
 		align-items: center;
-		grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+		grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr);
 		gap: 10px;
 		position: relative;
 		isolation: isolate;
@@ -155,17 +173,18 @@
 		font-family: var(--mono), var(--font);
 	}
 	.times {
-		margin-top: 22px;
+		margin-top: 16px;
 	}
 	.times strong {
 		display: block;
 	}
 	h1,
 	h3 {
-		font: 810 clamp(2rem, 5.25cqi, 4.4rem)/1.13 var(--display);
+		font: 810 clamp(1.95rem, 4.5cqi, 4rem)/1.16 var(--display);
 		letter-spacing: -0.04em;
 		margin: 20px 0 12px;
 		text-wrap: balance;
+		line-break: strict;
 	}
 	p {
 		margin: 0;
@@ -188,7 +207,7 @@
 		grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
 	}
 	section {
-		padding: clamp(14px, 3.8cqi, 42px);
+		padding: clamp(14px, 2.2cqi, 30px) clamp(14px, 3.8cqi, 42px);
 	}
 	section + section {
 		border-left: 1px solid var(--line);

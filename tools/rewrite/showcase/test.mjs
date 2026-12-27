@@ -79,7 +79,7 @@ async function run(w, h, project) {
 			attempts.push(u.hostname)
 			return r.abort()
 		}
-		if (req.frame().page() !== page && u.pathname.startsWith('/api/')) {
+		if (u.pathname.startsWith('/api/') && (req.serviceWorker() || req.frame().page() !== page)) {
 			const headers = await req.allHeaders()
 			if (headers.cookie || headers.authorization || headers.referer || u.pathname !== '/api/v2' + url)
 				failures.push('unexpected API or credentials')
@@ -94,7 +94,7 @@ async function run(w, h, project) {
 		const overflow = await where.evaluate(() =>
 			[
 				...document.querySelectorAll(
-					'body,.mast,.showcase-editor,.showcase-editor header,.showcase-editor footer,.panel,.editor,.panel section,.actions,.summary,.shot,.scope,.publication,.banner,.entries,.public-showcase,dialog[open],dialog[open] .inner,dialog[open] footer',
+					'body,.mast,.showcase-editor,.showcase-editor header,.showcase-editor footer,.panel,.editor,.panel section,.actions,.summary,.shot,.scope,.publication,.banner,.entries,.publication .calendar,.calendar .tile,.calendar .days,.public-showcase,dialog[open],dialog[open] .inner,dialog[open] footer',
 				),
 			]
 				.filter((el) => el.clientHeight && el.scrollWidth > el.clientWidth + 1)
@@ -144,6 +144,11 @@ async function run(w, h, project) {
 		await expect(ui.locator('.publication')).toContainText('忙碌')
 		await expect(ui.locator('.publication')).not.toContainText('内部')
 		await capture('preview')
+		const clock = ui.locator('.publication .calendar')
+		await clock.locator('[data-day]').nth(2).click()
+		await expect(ui.locator('.publication .entries')).toContainText('全天')
+		await expect(ui.locator('.publication .entries section:first-child li')).toHaveCount(1)
+		await btn(clock, '全部').click()
 		await editor('任务别名')
 		const target = ui.getByRole('group', { name: '内部会议' })
 		await target.getByLabel('任务别名').fill('开放交流')
@@ -189,6 +194,27 @@ async function run(w, h, project) {
 		const frame = pub.frameLocator('iframe')
 		await expect(frame.getByText('可见日程')).toBeVisible()
 		await capture('public', other)
+		const days = pub.locator('.calendar')
+		const events = pub.locator('.entries section:first-child li')
+		await days.locator('[data-day]').nth(1).focus()
+		await other.keyboard.press('Enter')
+		await expect(events).toHaveCount(2)
+		await expect(events.first()).toContainText('开放交流')
+		await expect(events.last()).toContainText('13:00 截止')
+		await expect(days.locator('[data-day]').nth(1)).toHaveAttribute('aria-pressed', 'true')
+		await capture('tomorrow', other)
+		await days.locator('[data-day]').nth(2).click()
+		await expect(events).toHaveCount(1)
+		await expect(events.first()).toContainText('全天')
+		await expect(pub.locator('.entries .free')).toHaveCount(0)
+		if (await btn(days, '后七天').count()) {
+			await btn(days, '后七天').click()
+			await expect(events).toHaveCount(0)
+			await btn(days, '前七天').click()
+		}
+		await btn(days, '全部').click()
+		await expect(events).toHaveCount(3)
+		await expect(pub.locator('.entries')).not.toContainText('内部')
 		if (w === 1366) {
 			allowImage = true
 			await btn(pub, '允许本次加载').click()
