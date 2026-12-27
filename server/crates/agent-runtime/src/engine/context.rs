@@ -234,7 +234,7 @@ mod tests {
             false,
         )
         .unwrap();
-        State::new(
+        State::new_at(
             Options::default().normalized().unwrap(),
             &p,
             false,
@@ -244,6 +244,10 @@ mod tests {
             ],
             Message::new("user", "latest request"),
             "reader page",
+            Some((
+                "2026-11-01T01:30:00-04:00".into(),
+                "America/New_York".into(),
+            )),
         )
     }
     #[test]
@@ -320,6 +324,13 @@ mod tests {
         assert!(engine.start_checkpoint(policy, true, "time").is_none());
         let resume: State = serde_json::from_slice(&serde_json::to_vec(&engine).unwrap()).unwrap();
         assert_eq!(resume.image_refs, engine.image_refs);
+        assert_eq!(resume.anchor, engine.anchor);
+        assert!(
+            resume.messages[resume.history_start]
+                .content
+                .contains("2026-11-01T01:30:00-04:00")
+        );
+        assert!(!resume.messages[0].content.contains("America/New_York"));
     }
     #[test]
     fn summary_must_shrink_and_keep_originals_on_failure() {

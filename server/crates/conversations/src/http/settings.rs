@@ -480,17 +480,62 @@ fn load(
 
 impl Api {
     pub(super) async fn select(&self, principal: Principal, key: String) -> Result<Selection> {
+        self.resolve_selection(principal, key, |_, _| Ok(()))
+            .await
+            .map(|(selection, ())| selection)
+    }
+
+    /// The caller sets the civil clock even when the provider belongs to
+    /// another account. Resolve once per admission, not on every tool call.
+    pub(super) async fn select_for_run(
+        &self,
+        principal: Principal,
+        key: String,
+    ) -> Result<(Selection, chrono_tz::Tz)> {
+        self.resolve_selection(principal, key, |access, tx| {
+            let zone = tokio::runtime::Handle::current()
+                .block_on(
+                    sqlx::query_scalar::<_, Option<String>>(
+                        "SELECT timezone FROM users WHERE id=$1",
+                    )
+                    .bind(access.principal.user_id.get())
+                    .fetch_one(tx),
+                )
+                .map_err(|_| Error::Storage)?;
+            Ok(account_zone(
+                zone.as_deref(),
+                access.identity.default_timezone(),
+            ))
+        })
+        .await
+    }
+
+    async fn resolve_selection<T: Send + 'static>(
+        &self,
+        principal: Principal,
+        key: String,
+        resolve: impl FnOnce(&Access, &mut sqlx::PgConnection) -> Result<T> + Send + 'static,
+    ) -> Result<(Selection, T)> {
         let owner = Owner::new(principal.user_id.get())?;
         let trusted = self.operators.clone();
         let access = self.access(principal);
         self.directory
             .job(&self.directory.0.readers, move |inner, cancel| {
                 cancel.check()?;
-                drop(access.guard()?);
-                load(inner, owner, &access, &trusted, Some(&key))?.find(&key)
+                let extra = {
+                    let mut tx = access.guard()?;
+                    resolve(&access, &mut tx)?
+                };
+                let s = load(inner, owner, &access, &trusted, Some(&key))?.find(&key)?;
+                Ok((s, extra))
             })
             .await
     }
+}
+fn account_zone(zone: Option<&str>, server: &str) -> chrono_tz::Tz {
+    zone.and_then(|z| z.parse().ok())
+        .or_else(|| server.parse().ok())
+        .unwrap_or(chrono_tz::UTC)
 }
 enum Edit {
     Read,

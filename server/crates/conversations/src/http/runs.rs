@@ -83,6 +83,13 @@ mod standalone;
 mod worker;
 use document::Document;
 pub(super) use standalone::Ledger;
+fn anchor(at: chrono::DateTime<chrono::Utc>, zone: chrono_tz::Tz) -> (String, String) {
+    (
+        at.with_timezone(&zone)
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        zone.name().into(),
+    )
+}
 fn now() -> String {
     go_time(&chrono::Utc::now().fixed_offset())
 }
@@ -149,4 +156,26 @@ async fn revisions(
 }
 pub(super) fn routes() -> Router<Api> {
     api::routes()
+}
+
+#[cfg(test)]
+mod time_tests {
+    use super::*;
+    #[test]
+    fn anchor_accounts_for_non_hour_zones_and_ambiguous_wall_time() {
+        let local = |s: &str, tz| anchor(s.parse().unwrap(), tz);
+        let zone = chrono_tz::America::New_York;
+        assert_eq!(
+            local("2026-11-01T05:30:00Z", zone).0,
+            "2026-11-01T01:30:00-04:00"
+        );
+        assert_eq!(
+            local("2026-11-01T06:30:00Z", zone).0,
+            "2026-11-01T01:30:00-05:00"
+        );
+        assert_eq!(
+            local("2026-02-28T18:15:00Z", chrono_tz::Asia::Kathmandu),
+            ("2026-03-01T00:00:00+05:45".into(), "Asia/Kathmandu".into())
+        );
+    }
 }

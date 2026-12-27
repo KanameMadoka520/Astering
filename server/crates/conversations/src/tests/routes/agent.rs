@@ -56,6 +56,13 @@ async fn harness(db: &PgPool) -> Harness {
     let a = user(db, &app, A, true).await;
     let b = user(db, &app, B, false).await;
     let c = user(db, &app, Owner(73), true).await;
+    sqlx::query(
+        "UPDATE users SET timezone = CASE WHEN id=$1 THEN 'America/New_York' ELSE 'Asia/Tokyo' END",
+    )
+    .bind(B.0)
+    .execute(db)
+    .await
+    .unwrap();
     let source = Uuid::new_v4();
     let grant = Uuid::new_v4();
     let shared = format!("shared-{grant}");
@@ -438,6 +445,41 @@ impl Gateway for Fixture {
             );
         }
         let last = messages.last().unwrap();
+        if matches!(
+            last.content.as_str(),
+            "split-on" | "over-context" | "move with image" | "child-a" | "child-b"
+        ) || messages
+            .iter()
+            .any(|m| m.content == "compatibility continuation")
+        {
+            let context = messages
+                .iter()
+                .rev()
+                .filter(|m| m.role == "user")
+                .filter_map(|m| serde_json::from_str::<Value>(&m.content).ok())
+                .find_map(|v| v.get("execution_context").cloned())
+                .unwrap();
+            assert!(!messages[0].content.contains("America/New_York"));
+            if messages
+                .iter()
+                .any(|m| m.content == "compatibility continuation")
+            {
+                assert_eq!(context["timezone"], "Asia/Shanghai");
+                assert_eq!(context["time"], "2026-03-01T12:05:06+08:00");
+            } else {
+                assert_eq!(context["timezone"], "America/New_York");
+                let local = chrono::DateTime::parse_from_rfc3339(context["time"].as_str().unwrap())
+                    .unwrap();
+                assert_eq!(
+                    *local.offset(),
+                    *local
+                        .with_timezone(&chrono_tz::America::New_York)
+                        .fixed_offset()
+                        .offset()
+                );
+            }
+        }
+
         let mut msg = Message::new("assistant", "");
         let call = |name: &str, arguments: Value| Call {
             id: Uuid::new_v4().to_string(),

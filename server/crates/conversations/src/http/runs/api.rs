@@ -121,7 +121,7 @@ async fn dispatch(
             }
         }
     };
-    let selection = match api.select(actor.clone(), key).await {
+    let (selection, zone) = match api.select_for_run(actor.clone(), key).await {
         Ok(s) => s,
         Err(_) => return api.failure(StatusCode::BAD_REQUEST, "connection_unavailable"),
     };
@@ -166,6 +166,7 @@ async fn dispatch(
                 inner,
                 id,
                 selection: &selection,
+                zone,
                 access: &access,
                 files: &files,
                 raw: &raw,

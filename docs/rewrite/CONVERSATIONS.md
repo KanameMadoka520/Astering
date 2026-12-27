@@ -557,3 +557,17 @@ ENGINE=chromium nice -n 15 cargo test --locked --all-features -p astering-conver
 ```bash
 ASTERING_SUPERADMIN_IDS=72 CARGO_BUILD_JOBS=1 nice -n 15 cargo test --locked -p astering --lib -- assistant:: --skip lab_domain_actions --skip lab_snapshot_actions --include-ignored --test-threads=1
 ```
+
+### 阿罗娜的相对日期与本轮权限
+
+旧版 `pkg/modules/tcyai/prefix_cache.go` 固定用北京时间锚定每个用户请求。新版将服务端接收时刻转换为调用账户的时区，账户未设置时沿用服务端配置。只有服务器可以产生这两个字段，页面数据单独保留。本轮重试、自动压缩、委派都保留请求时刻。续作旧版回合会按原始开始时间和原有上海时区恢复。接收共享模型时使用调用者的时区，连接所有者保持独立。
+
+动态 `execution_context` 放在历史末尾。模块等级按全局模式取交集，服务端照常独立校验每个动作。系统前缀不带时间、账号时区、连接标识或个人页面数据。模型参数不透传账户连接 ID，外部 MCP 按需发现。
+
+`server/target/conversations-clock1.log` 中运行时 33 项通过，随后为让出浏览器锁取消了尚未拿到构建锁的下一步。续跑 `conversations-clock2.log` 中三项通过，涵盖纽约夏令时重复小时、尼泊尔 45 分钟时差及跨日，另以两名异时区用户共享同一连接，检查实际交给本机模拟模型的会话、子代理、自动压缩与旧回合续作上下文。复用同一测试程序，`conversations-clock3.log` 中普通测试 25 项通过，7 项需另设环境。使用上节的合成库、旧版夹具和 ASTERING_TEST_ORACLE 后可复跑。
+
+```bash
+nice -n 15 cargo test --locked -j1 -p astering-agent-runtime --lib
+nice -n 15 cargo test --locked -j1 --all-features -p astering-conversations --lib
+nice -n 15 cargo test --locked -j1 --all-features -p astering-conversations --lib -- --include-ignored --test-threads=1 resume_v81 private_profiles time_tests
+```

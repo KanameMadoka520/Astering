@@ -153,8 +153,8 @@ pub(super) async fn run(
         }
         history.push(Message::new(&item.role, item.content));
     }
-    let selection = match api
-        .select(actor.clone(), input.options.connection_id.clone())
+    let (selection, zone) = match api
+        .select_for_run(actor.clone(), input.options.connection_id.clone())
         .await
     {
         Ok(s) => s,
@@ -192,13 +192,14 @@ pub(super) async fn run(
         Err(e) => return api.error(e),
     };
     input.options.connection_id = selection.id;
-    let mut engine = Engine::new(
+    let mut engine = Engine::new_at(
         input.options,
         &selection.provider,
         selection.persona,
         history,
         Message::new("user", input.message),
         &input.page_context,
+        Some(anchor(chrono::Utc::now(), zone)),
     );
     engine.mcp_revisions = bindings;
     let worker = Worker {

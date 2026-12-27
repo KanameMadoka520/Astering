@@ -380,13 +380,21 @@ impl Legacy {
             self.input.connection_id = source.selection.id.clone();
         }
         self.input.approval = Approval::Review;
-        let mut engine = Engine::new(
+        // .81 always interpreted relative dates in Shanghai civil time.
+        // Never reinterpret an old request relative to the retry date.
+        let original = view
+            .turns
+            .last()
+            .and_then(|t| t.started.parse::<chrono::DateTime<chrono::Utc>>().ok())
+            .map(|at| anchor(at, chrono_tz::Asia::Shanghai));
+        let mut engine = Engine::new_at(
             self.input,
             &source.selection.provider,
             source.selection.persona,
             Vec::new(),
             Message::new("user", ""),
             &self.page,
+            original,
         );
         let context = engine.messages.swap_remove(1);
         engine.messages.truncate(1);

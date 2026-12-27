@@ -242,6 +242,11 @@ impl Principal {
 }
 
 impl Identity {
+    /// Server zone used when the account has no explicit timezone.
+    pub fn default_timezone(&self) -> &str {
+        &self.config.timezone
+    }
+
     pub fn deletion_enabled(&self) -> bool {
         self.config.deletion_enabled
     }

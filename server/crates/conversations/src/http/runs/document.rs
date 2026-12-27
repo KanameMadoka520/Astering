@@ -152,6 +152,7 @@ pub(super) struct Source<'a> {
     pub files: &'a Files<'a>,
     pub id: Uuid,
     pub selection: &'a Selection,
+    pub zone: chrono_tz::Tz,
 }
 impl Source<'_> {
     pub fn restore_evidence(&self, state: &mut Engine) -> Result<()> {
@@ -316,17 +317,19 @@ impl Source<'_> {
             }
         }
         input.options.connection_id = model.id.clone();
-        let mut engine = Engine::new(
+        let started = chrono::Utc::now();
+        let mut engine = Engine::new_at(
             input.options,
             &model.provider,
             model.persona,
             history,
             msg,
             &input.page_context,
+            Some(anchor(started, self.zone)),
         );
         engine.interactive = true;
         engine.image_refs = image_refs;
-        let turn = json!({"id":Uuid::new_v4(),"request_id":input.request_id,"started":now(),"status":"running","prompt":input.message,
+        let turn = json!({"id":Uuid::new_v4(),"request_id":input.request_id,"started":go_time(&started.fixed_offset()),"status":"running","prompt":input.message,
             "result":engine.result,"attachments":attachments});
         let mut requests: BTreeMap<String, String> = doc.get("requests")?;
         requests.insert(input.request_id, fp);
