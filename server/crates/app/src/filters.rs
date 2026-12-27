@@ -3,14 +3,14 @@
 //! a task and is never inserted into the real project permission map.
 use crate::{
     Application, Problem, Result,
-    access::{Access, AccountActor, ProjectId, Subject, ViewId},
+    access::{Access, AccountActor, ProjectId, SharedActor, Subject, ViewId},
     query::{Page, conditional, stamp},
     tasks::{self, filter},
 };
 use axum::{
     Json, Router,
-    extract::{Path, State},
-    http::{HeaderMap, StatusCode},
+    extract::{FromRequestParts, Path, State},
+    http::{HeaderMap, Method, StatusCode, header, request::Parts},
     response::Response,
     routing::{get, post},
 };
@@ -24,6 +24,27 @@ pub fn routes() -> Router<Application> {
         "/filters/{filter}",
         get(read).put(put).patch(patch).delete(remove),
     )
+}
+
+// An authenticated project link gets .81's domain error before looking up
+// any filter. Only sessions and exact API grants reach the account handlers.
+struct FilterActor(AccountActor);
+impl FromRequestParts<Application> for FilterActor {
+    type Rejection = Problem;
+    async fn from_request_parts(parts: &mut Parts, app: &Application) -> Result<Self> {
+        let actor = SharedActor::from_request_parts(parts, app).await?;
+        actor.require_account().map(Self).map_err(|_| {
+            if parts.method == Method::POST {
+                Problem::read_denied()
+            } else {
+                Problem::Request(
+                    StatusCode::PRECONDITION_FAILED,
+                    11002,
+                    "Saved filters are not available for link shares.",
+                )
+            }
+        })
+    }
 }
 
 fn missing() -> Problem {
@@ -46,7 +67,7 @@ fn virtual_id(id: i64) -> Result<i64> {
     Ok(-id - 1)
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Rule {
     s: String,
@@ -57,14 +78,14 @@ pub(crate) struct Rule {
 }
 impl Rule {
     pub(crate) fn defaults(&self, page: &mut Page) {
-        if !page.params.contains_key("sort_by") {
-            if let Some(keys) = &self.sort_by {
-                page.params.insert("sort_by".into(), keys.clone());
-            }
-            if let Some(order) = &self.order_by {
+        // A request sorts first. The .81 task collection appends the stored
+        // sort and direction arrays so ties still follow the saved order.
+        for (field, values) in [("sort_by", &self.sort_by), ("order_by", &self.order_by)] {
+            if let Some(values) = values {
                 page.params
-                    .entry("order_by".into())
-                    .or_insert_with(|| order.clone());
+                    .entry(field.into())
+                    .or_default()
+                    .extend_from_slice(values);
             }
         }
     }
@@ -115,6 +136,22 @@ impl Fields {
                 "Invalid filter fields.",
             )
         })?;
+        // .81 requires a nonzero collection. An explicit [] is a real
+        // collection option while an omitted or null array is not.
+        if f.filters == Rule::default() {
+            return Err(Problem::Request(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                2002,
+                "A filter rule is required.",
+            ));
+        }
+        if !f.filters.filter.is_empty() && f.filters.filter.trim().is_empty() {
+            return Err(Problem::Request(
+                StatusCode::BAD_REQUEST,
+                4024,
+                "Invalid saved filter expression.",
+            ));
+        }
         if f.title.trim().is_empty()
             || f.title.chars().count() > 250
             || f.title.contains('\0')
@@ -141,23 +178,33 @@ impl Fields {
     }
 }
 
+// Never read or take a row lock on another account's filter contents.
+// Only the existence bit is needed to reproduce .81's 403 / 404 distinction.
+async fn unavailable(db: &mut PgConnection, id: i64) -> Result<Problem> {
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT FROM saved_filters WHERE id=$1)")
+        .bind(id)
+        .fetch_one(db)
+        .await?;
+    Ok(if exists { Problem::denied() } else { missing() })
+}
+
 async fn record(db: &mut PgConnection, uid: i64, id: i64, lock: bool) -> Result<Value> {
     let sql="SELECT f.id,f.title,coalesce(f.description,'') description,f.is_favorite,f.filters,
-        f.created,f.updated,f.owner_id,u.username,coalesce(u.name,'') name,u.created owner_created,u.updated owner_updated
-        FROM saved_filters f JOIN users u ON u.id=f.owner_id WHERE f.id=$1";
+        f.created,f.updated,u.username,coalesce(u.name,'') name,u.created owner_created,u.updated owner_updated
+        FROM saved_filters f JOIN users u ON u.id=f.owner_id WHERE f.id=$1 AND f.owner_id=$2";
     let query = if lock {
         format!("{sql} FOR UPDATE OF f")
     } else {
         sql.to_owned()
     };
-    let r = sqlx::query(&query)
+    let Some(r) = sqlx::query(&query)
         .bind(id)
-        .fetch_optional(db)
+        .bind(uid)
+        .fetch_optional(&mut *db)
         .await?
-        .ok_or_else(missing)?;
-    if r.try_get::<i64, _>("owner_id")? != uid {
-        return Err(Problem::denied());
-    }
+    else {
+        return Err(unavailable(db, id).await?.on_read());
+    };
     Ok(
         json!({"id":id, "title":r.try_get::<String,_>("title")?,"description":r.try_get::<String,_>("description")?,
         "filters":r.try_get::<Value,_>("filters")?,"is_favorite":r.try_get::<bool,_>("is_favorite")?,
@@ -173,14 +220,17 @@ pub(crate) async fn rule(db: &mut PgConnection, actor: &dyn Subject, p: ProjectI
 // A scoped board credential has already passed its own exact route check.
 // Keep the non-board reader above limited to interactive users.
 pub(crate) async fn owned_rule(db: &mut PgConnection, uid: i64, p: ProjectId) -> Result<Rule> {
-    let value = sqlx::query_scalar::<_, Value>(
+    let id = from_project(p)?;
+    let Some(value) = sqlx::query_scalar::<_, Value>(
         "SELECT filters FROM saved_filters WHERE id=$1 AND owner_id=$2",
     )
-    .bind(from_project(p)?)
+    .bind(id)
     .bind(uid)
-    .fetch_optional(db)
+    .fetch_optional(&mut *db)
     .await?
-    .ok_or_else(Problem::denied)?;
+    else {
+        return Err(unavailable(db, id).await?);
+    };
     serde_json::from_value(value).map_err(|_| Problem::invalid())
 }
 pub(crate) async fn project(
@@ -200,13 +250,20 @@ pub(crate) async fn project(
     );
     fields.insert("parent_project_id".into(), 0.into());
     fields.insert("is_archived".into(), false.into());
+    fields.insert("is_completed".into(), false.into());
+    fields.insert("completed_at".into(), stamp(None).into());
+    fields.insert("background_information".into(), Value::Null);
+    fields.insert("position".into(), 0.into());
+    for name in ["identifier", "hex_color", "background_blur_hash"] {
+        fields.insert(name.into(), "".into());
+    }
     tx.commit().await?;
     Ok(app.envelope("ProjectReadBody", item))
 }
 
 async fn read(
     State(app): State<Application>,
-    actor: AccountActor,
+    FilterActor(actor): FilterActor,
     Path(id): Path<i64>,
     headers: HeaderMap,
 ) -> Result<Response> {
@@ -217,26 +274,28 @@ async fn read(
 }
 async fn create(
     State(app): State<Application>,
-    actor: AccountActor,
+    FilterActor(actor): FilterActor,
     crate::markup::Payload(body): crate::markup::Payload<Value>,
 ) -> Result<(StatusCode, Json<Value>)> {
     Ok((StatusCode::CREATED, save(app, actor, None, body).await?))
 }
 async fn put(
     State(app): State<Application>,
-    actor: AccountActor,
+    FilterActor(actor): FilterActor,
     Path(id): Path<i64>,
+    headers: HeaderMap,
     crate::markup::Payload(body): crate::markup::Payload<Value>,
 ) -> Result<Json<Value>> {
-    save(app, actor, Some((id, false)), body).await
+    save(app, actor, Some((id, false, headers)), body).await
 }
 async fn patch(
     State(app): State<Application>,
-    actor: AccountActor,
+    FilterActor(actor): FilterActor,
     Path(id): Path<i64>,
+    headers: HeaderMap,
     crate::markup::Patch(body): crate::markup::Patch,
 ) -> Result<Json<Value>> {
-    save(app, actor, Some((id, true)), body).await
+    save(app, actor, Some((id, true, headers)), body).await
 }
 fn patched(mut doc: Value, body: Value) -> Result<Value> {
     if let Some(changes) = body.as_object() {
@@ -257,7 +316,7 @@ fn patched(mut doc: Value, body: Value) -> Result<Value> {
     }
     let ops = body
         .as_array()
-        .filter(|v| !v.is_empty() && v.len() <= 64)
+        .filter(|v| v.len() <= 64)
         .ok_or_else(Problem::invalid)?;
     for op in ops {
         let path = op["path"].as_str().ok_or_else(Problem::invalid)?;
@@ -274,6 +333,7 @@ fn patched(mut doc: Value, body: Value) -> Result<Value> {
         }
     }
     let changes = json_patch::Patch::deserialize(body).map_err(|_| Problem::invalid())?;
+    let old = doc.clone();
     json_patch::patch(&mut doc, &changes).map_err(|e| {
         if matches!(e.kind, json_patch::PatchErrorKind::TestFailed) {
             Problem::conflict()
@@ -281,28 +341,61 @@ fn patched(mut doc: Value, body: Value) -> Result<Value> {
             Problem::invalid()
         }
     })?;
+    if old == doc {
+        return Err(Problem::unchanged());
+    }
     Ok(doc)
 }
+
+fn check_revision(app: &Application, headers: &HeaderMap, current: &Value) -> Result<()> {
+    if (headers.contains_key(header::IF_MATCH) || headers.contains_key(header::IF_NONE_MATCH))
+        && conditional(
+            headers,
+            app.envelope("SavedFilterReadBody", current.clone()),
+        )?
+        .status()
+            != StatusCode::OK
+    {
+        return Err(Problem::Request(
+            StatusCode::PRECONDITION_FAILED,
+            0,
+            "The saved filter changed. Reload and retry.",
+        ));
+    }
+    if let Some(version) = headers.get("x-astering-filter-updated")
+        && version.to_str().ok() != current["updated"].as_str()
+    {
+        return Err(Problem::conflict());
+    }
+    Ok(())
+}
+
 async fn save(
     app: Application,
     actor: AccountActor,
-    edit: Option<(i64, bool)>,
+    edit: Option<(i64, bool, HeaderMap)>,
     mut body: Value,
 ) -> Result<Json<Value>> {
     let uid = actor.id();
     let mut tx = actor.begin(&app).await?;
-    if let Some((id, patch)) = edit {
-        let old = record(&mut tx, uid, id, true).await?;
+    if let Some((id, patch, headers)) = &edit {
+        let old = record(&mut tx, uid, *id, true).await?;
         actor.revalidate(&mut tx).await?;
-        if patch {
+        check_revision(&app, headers, &old)?;
+        if *patch {
             body = patched(old, body)?;
         }
     }
-    let id = store(&mut tx, &app, &actor, edit, body).await?;
+    let patch = matches!(&edit, Some((_, true, _)));
+    let id = store(&mut tx, &app, &actor, edit.map(|(id, ..)| id), body).await?;
     let mut data = record(&mut tx, uid, id, false).await?;
     tx.commit().await?;
     data.as_object_mut().unwrap().remove("max_permission");
-    data["owner"] = Value::Null;
+    // .81 AutoPatch carries forward the approved GET's owner. Never copy
+    // client-supplied identity data from POST or PUT back to the caller.
+    if !patch {
+        data["owner"] = Value::Null;
+    }
     Ok(app.envelope("SavedFilter", data))
 }
 
@@ -320,7 +413,7 @@ async fn store(
     db: &mut PgConnection,
     app: &Application,
     actor: &dyn Subject,
-    edit: Option<(i64, bool)>,
+    edit: Option<i64>,
     body: Value,
 ) -> Result<i64> {
     let uid = actor.id();
@@ -339,7 +432,7 @@ async fn store(
         .bind(&f.description)
         .bind(value)
         .bind(f.is_favorite);
-    if let Some((id, _)) = edit {
+    if let Some(id) = edit {
         q = q.bind(id);
     }
     let (id, created) = q.fetch_one(&mut *db).await?;
@@ -355,17 +448,14 @@ async fn store(
 }
 async fn remove(
     State(app): State<Application>,
-    actor: AccountActor,
+    FilterActor(actor): FilterActor,
     Path(id): Path<i64>,
     headers: HeaderMap,
 ) -> Result<StatusCode> {
     let mut tx = actor.begin(&app).await?;
     let current = record(&mut tx, actor.id(), id, true).await?;
-    if let Some(version) = headers.get("x-astering-filter-updated")
-        && version.to_str().ok() != current["updated"].as_str()
-    {
-        return Err(Problem::conflict());
-    }
+    actor.revalidate(&mut tx).await?;
+    check_revision(&app, &headers, &current)?;
     placement::remove(&mut tx, virtual_id(id)?).await?;
     sqlx::query("DELETE FROM saved_filters WHERE owner_id=$1 AND id=$2")
         .bind(actor.id())
@@ -377,39 +467,4 @@ async fn remove(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn negative_ids_and_reserved_favorites() {
-        for n in [1, 34, i64::MAX] {
-            assert_eq!(from_project(ProjectId(virtual_id(n).unwrap())).unwrap(), n);
-        }
-        for n in [0, -1, 1] {
-            assert!(from_project(ProjectId(n)).is_err())
-        }
-    }
-    #[test]
-    fn owner_is_immutable_and_old_revision_is_rejected() {
-        let doc = json!({"owner":{"id":4},"updated":"v2","filters":{"sort_by":["id"]}});
-        assert!(
-            patched(
-                doc.clone(),
-                json!([{"op":"replace","path":"/owner/id","value":2}])
-            )
-            .is_err()
-        );
-        assert!(matches!(
-            patched(
-                doc.clone(),
-                json!([{"op":"test","path":"/updated","value":"v1"}])
-            ),
-            Err(Problem::Request(StatusCode::CONFLICT, ..))
-        ));
-        let item = patched(
-            doc,
-            json!([{"op":"add","path":"/filters/sort_by/-","value":"title"}]),
-        )
-        .unwrap();
-        assert_eq!(item["filters"]["sort_by"], json!(["id", "title"]));
-    }
-}
+mod tests;

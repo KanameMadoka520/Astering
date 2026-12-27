@@ -1,0 +1,53 @@
+# 私人筛选器兼容检查 / Private saved filters
+
+2026-12-27 在独立的合成库对照 .81 和 gate87。[专项检查](../../tools/rewrite/filters_contract.py)先从实验室 `reference` 只读导出，在全新的临时库中分别由 .81 和 Rust 建立项目、任务、授权与筛选，两端使用同一个临时副本相互回读。并发阶段另启动第二个 Rust 进程。闭环后销毁临时库和临时服务。没有改动基线、候选库或现有验收脚本。专项脚本通过 17 组检查。另行在 gate87 复跑原有三阶段筛选与任务搜索脚本，均通过。
+
+## 路由与数据
+
+| SDK | v2 路由 | 实测范围 |
+| --- | --- | --- |
+| 093 | `POST /filters` | 忽略伪造的所有者与 ID，在数据库核对真实账户。只匹配一个任务时生成四个视图、三个栏目、四个任务位置、一个栏目关联。 |
+| 094 | `DELETE /filters/{filter}` | 核对 204 空响应、清理前后行数、原项目与任务及其关联行的版本。删除后读取筛选、虚拟项目及其任务与视图均为 404 / 11001。 |
+| 095 | `GET /filters/{filter}` | 所有者、最大权限 2、完整规则及 ETag。其他项目成员、外部用户和未登录请求均无法通过验证标签获取内容。 |
+| 096 | `PATCH /filters/{filter}` | 合并补丁保留未指定字段，JSON Patch 可修改嵌套排序并检查前值。空数组、仅测试、同值替换和空合并均返回空体 304。 |
+| 097 | `PUT /filters/{filter}` | URL 决定目标，全量替换未提供的描述与收藏标记回到默认值。旧版写入在候选端读取，反向也成立。 |
+
+.81 要求集合至少有一个非零选项。`{}`、仅空表达式、仅空值排序和仅 `filter_include_nulls: false` 返回 422 / 2002。显式空排序数组、非空搜索词或开启包含空值均满足这个条件。仅空白的表达式返回 400 / 4024，未知字段表达式返回 400 / 4016。250 个汉字的标题可保存，251 个被拒绝。检查还覆盖非法根数组、嵌套位置数组、错误类型、越权修改所有者、部分操作成功后最后一步失败。无操作及错误写入前后，对照筛选、视图、栏目、位置和任务栏目关联的 `xmin` 与 `ctid`。
+
+虚拟项目 ID 为 `-1 - filter_id`。权限按真实来源项目取交集。测试用表达式同时包含四项任务，分别来自自有项目、临时获准读取的项目和私有项目。在两端逐次检查列表、甘特、表格、看板与分栏结果。撤销来源权限时可见任务从三项降到两项，恢复后回到三项。私有项没有写入任何投影位置。显式请求先按优先级排序，优先级相同时沿用已保存的 ID 倒序。虚拟项目的单项读取也包含默认的标识符、完成状态、完成时间、颜色、背景及位置字段。
+
+## 并发与清理边界
+
+- 使用数据库行锁确认两个 Rust 写请求同时在等待，随后释放锁。分别竞争 ETag、JSON Patch 的 `/updated`、修改与删除。每轮只有一个提交成功，随后 .81 回读，数据库死锁计数为零。持锁时，非所有者的 PUT 直接拒绝，无需排在所有者后面等锁。
+- 延迟约束触发器让新增、替换、局部修改、删除在最终提交时失败。四次预期 500 后检查五张表的行版本，还从 .81 回读原值。触发器及函数仅存在于临时库。
+- 项目共享链接和四种单独授权的 API 密钥在两端逐个调用五个接口，共 50 次。共享链接创建筛选返回 403，其他四条返回 412 / 11002。密钥只允许所授操作，PUT 与 PATCH 复用 `filters.update`，撤销后在两端重试原授权操作，全部被拒绝。
+- 同一删除场景中，.81 保留了四个视图、三个栏目、十二个位置和三个关联，Rust 清理这四类投影行。两者都保留源任务。虚拟项目订阅按[订阅专项](../../tools/rewrite/subscription_contract.py)保留可撤销记录，不能由此访问已删除的筛选。
+
+- HTML 与 Markdown 表示使用不同的 ETag。用另一种表示的标签发起 PATCH 返回 412，两次错误尝试未写入。以正确的 Markdown 标签更新描述后，.81 读回含有加粗标记的 HTML。
+
+## 保留差异
+
+.81 在本组写请求中忽略过期 `If-Match`。Rust 在锁内复验，过期或弱匹配以及命中 `If-None-Match` 均返回 412。显式修订号偏旧返回 409。失败的 JSON Patch 测试在 .81 为 422，在 Rust 为 409。Rust 拒绝写入只读字段的补丁，应用输入长度及排序校验，不复刻旧版对错误输入的 500。旧版有些非法排序能保存，随后取任务才报错。
+
+任务搜索专项的四条任务中，仅一条的描述包含“深水坐标”。.81 虽然保存了 `s`，读取项目任务仍返回四条。Rust 保持已实现的缩小搜索范围的行为，亦见[任务搜索校验](../../tools/rewrite/task_search_http.py)。两端分配的新位置数值间隔不同，检查按可见顺序、归属与原行保留判断。本轮限于所列 HTTP、数据库和并发样本，未穷举表达式、移动端或跨库迁移。相关证据另见[原有三阶段互读](../../tools/rewrite/filters_http.py)、[视图](VIEWS.md)和[局部更新格式](../../tools/rewrite/patch_formats.py)。
+
+## 本机复验 / Local reproduction
+
+在[隔离环境](IDENTITY.md#本机复跑)准备好后，从仓库根执行。将 `gate87` 换成本地已构建的候选目录名。
+
+```bash
+(cd server && cargo test --offline --locked -p astering --lib -- filters::tests::)
+ASTERING_TEST_PROFILE=gate87 nice -n15 tools/rewrite/lab run python3 -Bu tools/rewrite/filters_contract.py
+ASTERING_TEST_PROFILE=gate87 nice -n15 tools/rewrite/lab run python3 -Bu tools/rewrite/filters_http.py
+ASTERING_TEST_PROFILE=gate87 nice -n15 tools/rewrite/lab run python3 -Bu tools/rewrite/task_search_http.py
+```
+
+## English summary
+
+The .81 and gate87 processes exercised SDK 093–097 against one temporary copy of the synthetic database. Each side created its own projects, tasks and saved filter. Both servers read back the other server’s changes. All 17 checks passed, along with the existing three-stage filter and task search rehearsals. No production service or baseline database was modified.
+
+The Rust implementation now rejects empty rule objects, preserves saved sort keys when a request adds a primary sort, and returns a bodyless 304 for unchanged JSON Patch documents. It scopes record reads and locks to the owner, checks write preconditions under the lock and restores the missing virtual-project fields. A private task never received a projection position. Removing and restoring access to a shared project changed task counts from three to two and back to three across all four views.
+
+Fifty credential checks covered project links and four single-action API grants. Both servers rejected revoked keys on their previously allowed operations. Three simultaneous pairs of writes across two Rust processes each produced one winner and no deadlocks. An unrelated account was denied even while the target row was locked. Four intentionally failed commits preserved all five tables’ row versions. A Markdown PATCH with the correct representation tag round-tripped through the legacy HTML reader.
+
+Deleting the filter left four views, three buckets, twelve positions and three task links in .81. Rust removed those rows while preserving the original projects and tasks. A separately removable subscription remains compatible with .81. Rust honors the saved search string and rejects stale conditional writes. The legacy reader ignored the saved string in the search sample and accepted stale write tags. A failed JSON Patch test returns 422 in .81 and 409 in Rust. These HTTP and database checks cover the sampled expressions and races. They do not measure mobile rendering or establish exhaustive expression compatibility.
