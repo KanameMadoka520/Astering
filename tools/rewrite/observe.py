@@ -34,7 +34,7 @@ SINGLE = 'board calendar cover deletion features labels project relations repeat
 # These own their disposable databases and launch the old and new processes.
 PAIRED = '''assignees automations bulk checklist discussion duplicate edits export filters import
             layouts legacy lifecycle mail mcp order ownership project_copy routine subtasks task_search webhooks bark'''.split()
-CROSS = 'automations_clock legacy_grants project_keys webhooks_queue read_matrix anonymous_http subtasks_scale'.split()
+CROSS = 'assignee_contention automations_clock legacy_grants project_keys webhooks_queue read_matrix anonymous_http subtasks_scale'.split()
 # Existing identity fixture. No destructive tests, external services or licence overrides.
 MODULES = '''admin client_notifications collaboration compass dav drive notes notifications
              realtime retirement shares showcase system time_entries tokens versions'''.split()
@@ -88,6 +88,7 @@ class Observer:
         self.by_shape = defaultdict(list)
         self.lock = Lock()
         self.seen = defaultdict(set)
+        self.last = None
         for row in catalog():
             self.by_shape[row.method, len(row.pattern)].append(row)
 
@@ -122,6 +123,7 @@ class Observer:
         if key:
             with self.lock:
                 self.seen[key, server].add(code)
+                self.last = (key,server,code)
 
     def failed(self,request,error):
         """Only report the fixed catalogue identity and transport exception class."""
@@ -187,11 +189,15 @@ def child(name, path):
     observer = Observer(ipaddress.ip_network(network))
     sys.argv[:] = [str(SUITES[name])]
     sys.path.insert(0,str(SUITES[name].parent))
-    with observer.hook():
-        if name in SINGLE:
-            run_single(name)
-        else:
-            exercise(name)
+    try:
+        with observer.hook():
+            if name in SINGLE:
+                run_single(name)
+            else:
+                exercise(name)
+    except (Exception, SystemExit) as exc:
+        exc.witness = observer.last
+        raise
     if not any(key[1] == 'rust' for key in observer.seen):
         raise SystemExit('No Rust SDK requests observed')
     observer.save(path, name)
@@ -215,6 +221,11 @@ def run(args, folder):
             # exception strings. Only persist code locations and the exception class.
             frames = traceback.extract_tb(exc.__traceback__)
             summary = [type(exc).__name__]
+            last = getattr(exc,'witness',None)
+            if last:
+                key, role, code = last
+                if re.fullmatch(r'SDK-[0-9]{3}',key) and role in ('old','rust') and type(code) is int:
+                    summary.append(f'last {role} {key} {code}')
             cause = exc
             for _ in range(5):
                 if cause is None:
