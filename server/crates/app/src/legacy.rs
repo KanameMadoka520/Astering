@@ -26,6 +26,10 @@ pub(crate) struct ViewCollection;
 #[derive(Clone, Copy)]
 pub(crate) struct ProjectUsers;
 
+/// Only the v1 adapter may select Echo's more permissive reaction payload.
+#[derive(Clone, Copy)]
+pub(crate) struct ReactionWrite;
+
 pub(super) fn routes(inner: Router, max: u32) -> Router {
     let api = Arc::new(Router::new().nest("/api/v2", inner));
     let mut router = Router::new();
@@ -200,6 +204,12 @@ async fn dispatch(
         next.extensions_mut().insert(ViewCollection);
     } else if pattern == "/projects/:project/projectusers" {
         next.extensions_mut().insert(ProjectUsers);
+    } else if matches!(
+        (pattern, &parts.method),
+        ("/:entitykind/:entityid/reactions", &Method::PUT)
+            | ("/:entitykind/:entityid/reactions/delete", &Method::POST)
+    ) {
+        next.extensions_mut().insert(ReactionWrite);
     }
     if let Some(peer) = parts.extensions.get::<ConnectInfo<SocketAddr>>() {
         next.extensions_mut().insert(*peer);

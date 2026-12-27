@@ -137,7 +137,11 @@ pub(super) async fn adapt(
     reaction_page: Option<i64>,
 ) -> Result<Response> {
     let status = response.status();
-    if status == StatusCode::NO_CONTENT && *method == Method::DELETE {
+    if (status == StatusCode::NO_CONTENT && *method == Method::DELETE)
+        || (status == StatusCode::OK
+            && *method == Method::POST
+            && pattern == "/:entitykind/:entityid/reactions/delete")
+    {
         return Ok(Json(json!({"message":"Successfully deleted."})).into_response());
     }
     let json_body = response

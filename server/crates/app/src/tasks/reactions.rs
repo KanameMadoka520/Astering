@@ -2,8 +2,8 @@
 //! resolve the owning task on the server and check it again after row locks.
 use super::*;
 
+use crate::legacy::ReactionWrite;
 use axum::{Extension, http::StatusCode, routing::post};
-use serde::Deserialize;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Kind {
@@ -81,9 +81,83 @@ async fn read(
     tx.commit().await?;
     Ok(Json(rows.remove(&id).unwrap_or_else(|| json!({}))))
 }
-#[derive(Deserialize)]
-struct Reaction {
-    value: String,
+// Old clients sometimes send a complete reaction, including computed fields.
+// Validate those fields but never trust or echo a supplied author or timestamp.
+fn timestamp(v: &Value) -> bool {
+    v.is_null()
+        || v.as_str()
+            .is_some_and(|s| chrono::DateTime::parse_from_rfc3339(s).is_ok())
+}
+
+fn author(v: &Value, legacy: bool) -> bool {
+    v.is_null()
+        || v.as_object().is_some_and(|fields| {
+            fields
+                .iter()
+                .all(|(name, value)| match name.to_ascii_lowercase().as_str() {
+                    "id" | "bot_owner_id" => value.is_null() || value.is_i64(),
+                    "username" | "name" | "email" => value.is_null() || value.is_string(),
+                    "created" | "updated" => timestamp(value),
+                    _ => legacy,
+                })
+        })
+}
+
+fn reaction(body: Option<Json<Value>>, legacy: bool, add: bool) -> Result<String> {
+    let malformed = || {
+        if legacy {
+            Problem::Request(StatusCode::BAD_REQUEST, 2004, "Invalid reaction.")
+        } else {
+            Problem::invalid()
+        }
+    };
+    let fields = match body {
+        Some(Json(Value::Object(fields))) => fields,
+        None if legacy => Default::default(),
+        None => {
+            return Err(Problem::Request(
+                StatusCode::BAD_REQUEST,
+                0,
+                "Missing reaction.",
+            ));
+        }
+        _ => return Err(malformed()),
+    };
+    let mut text = None;
+    for (name, value) in fields {
+        match name.to_ascii_lowercase().as_str() {
+            "value" if text.is_none() => {
+                text = Some(match value {
+                    Value::String(s) => s,
+                    Value::Null => String::new(),
+                    _ => return Err(malformed()),
+                })
+            }
+            "value" => return Err(malformed()),
+            "created" if !timestamp(&value) => return Err(malformed()),
+            "user" if !author(&value, legacy) => return Err(malformed()),
+            "created" | "user" | "$schema" => {}
+            _ if legacy => {}
+            _ => return Err(malformed()),
+        }
+    }
+    let text = text.unwrap_or_default();
+    if text.is_empty() && (add || !legacy) {
+        let status = if legacy {
+            StatusCode::PRECONDITION_FAILED
+        } else {
+            StatusCode::UNPROCESSABLE_ENTITY
+        };
+        return Err(Problem::Request(
+            status,
+            2002,
+            "A reaction value is required.",
+        ));
+    }
+    if text.contains('\0') || text.chars().count() > 20 {
+        return Err(Problem::invalid());
+    }
+    Ok(text)
 }
 async fn change(
     app: Application,
@@ -94,9 +168,6 @@ async fn change(
     add: bool,
 ) -> Result<Option<chrono::NaiveDateTime>> {
     let actor = actor.require_account()?;
-    if value.is_empty() || value.contains('\0') || value.chars().count() > 20 {
-        return Err(Problem::invalid());
-    }
     let target = task(&mut *app.0.pool.acquire().await?, kind, id).await?;
     let (mut tx, _) = mutations::begin_task(&app, &actor, target, None).await?;
     if task(&mut tx, kind, id).await? != target {
@@ -121,12 +192,14 @@ async fn create(
     actor: SharedActor,
     Extension(kind): Extension<Kind>,
     Path(id): Path<i64>,
-    Json(input): Json<Reaction>,
+    legacy: Option<Extension<ReactionWrite>>,
+    body: Option<Json<Value>>,
 ) -> Result<(StatusCode, Json<Value>)> {
-    let at = change(app, actor, kind, id, &input.value, true).await?;
+    let value = reaction(body, legacy.is_some(), true)?;
+    let at = change(app, actor, kind, id, &value, true).await?;
     Ok((
         StatusCode::CREATED,
-        Json(json!({"value":input.value,"user":null,"created":stamp(at)})),
+        Json(json!({"value":value,"user":null,"created":stamp(at)})),
     ))
 }
 async fn remove(
@@ -134,8 +207,57 @@ async fn remove(
     actor: SharedActor,
     Extension(kind): Extension<Kind>,
     Path(id): Path<i64>,
-    Json(input): Json<Reaction>,
+    legacy: Option<Extension<ReactionWrite>>,
+    body: Option<Json<Value>>,
 ) -> Result<StatusCode> {
-    change(app, actor, kind, id, &input.value, false).await?;
+    let value = reaction(body, legacy.is_some(), false)?;
+    change(app, actor, kind, id, &value, false).await?;
     Ok(StatusCode::OK)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn versioned_reaction_fields_and_lengths() {
+        let field = |body: Value, v1, add| reaction(Some(Json(body)), v1, add);
+        for add in [false, true] {
+            for bad in [
+                json!({"value": "a", "extra": 1}),
+                json!({"value":"a","user":{"unexpected":1}}),
+            ] {
+                assert!(field(bad.clone(), false, add).is_err());
+                assert_eq!(field(bad, true, add).unwrap(), "a");
+            }
+            for bad in [
+                json!({"value":false}),
+                json!({"value":"x","user":2}),
+                json!({"value":"x","created":"bad"}),
+            ] {
+                assert!(matches!(
+                    field(bad.clone(), true, add),
+                    Err(Problem::Request(StatusCode::BAD_REQUEST, 2004, _))
+                ));
+                assert!(field(bad, false, add).is_err());
+            }
+            let valid =
+                json!({"Value":"🌘".repeat(20), "user":{"id":12},"created":"2025-01-02T03:04:05Z"});
+            assert_eq!(field(valid, false, add).unwrap(), "🌘".repeat(20));
+            for v1 in [true, false] {
+                assert!(field(json!({"value":"🌘".repeat(21)}), v1, add).is_err());
+                assert!(field(json!({"value":"a\0b"}), v1, add).is_err());
+            }
+        }
+        for empty in [json!({}), json!({"value":null}), json!({"value":""})] {
+            assert_eq!(field(empty.clone(), true, false).unwrap(), "");
+            assert!(matches!(
+                field(empty.clone(), true, true),
+                Err(Problem::Request(StatusCode::PRECONDITION_FAILED, 2002, _))
+            ));
+            assert!(matches!(
+                field(empty, false, false),
+                Err(Problem::Request(StatusCode::UNPROCESSABLE_ENTITY, 2002, _))
+            ));
+        }
+    }
 }
