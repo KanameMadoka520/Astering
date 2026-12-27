@@ -112,7 +112,7 @@
 			observeElementRect,
 			observeElementOffset,
 			scrollToFn: elementScroll,
-			overscan: 2,
+			overscan: window.innerWidth <= 560 ? 1 : 2,
 			// Keep row measurements outside the resize notification that triggered a relayout.
 			useAnimationFrameWithResizeObserver: true,
 			onChange: paint,
@@ -150,13 +150,15 @@
 	}
 
 	onMount(() => {
+		// The narrow layout exposes a thin edge of the next station. Do not
+		// activate an entire virtualizer just to paint that decorative strip.
 		const observer = new IntersectionObserver(
 			([entry]) => {
 				if (!entry) return
 				if (!entry.isIntersecting) scrolled = (viewport?.scrollTop ?? 0) > 0
 				visible = entry.isIntersecting
 			},
-			{ root: owner!.parentElement, rootMargin: '0px 180px' },
+			{ root: owner!.parentElement, rootMargin: window.innerWidth <= 560 ? '0px -24px' : '0px 180px' },
 		)
 		observer.observe(owner!)
 		return () => {

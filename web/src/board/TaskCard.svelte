@@ -230,30 +230,26 @@
 					{name}
 				</button>
 			{/if}
-			{#if writable && !editing}
-				<div class="row-tools">
-					{#if board.manual}
-						<button
-							class={['ba-control icon move', { grab: board.orderable }]}
-							aria-disabled={pending}
-							data-move={task.id}
-							title={t(board.orderable ? 'moveHelp' : 'move') + ' · Alt+M'}
-							aria-label={t('move') + ' ' + name}
-							onpointerdown={(event) => drag.arm(event, lane, task)}
-							onclick={move}
-						>
-							{#if board.orderable}<svg width="17" height="17" viewBox="0 0 17 17" aria-hidden="true">
-									<path
-										d="M6 4h.1 M11 4h.1 M6 8.5h.1 M11 8.5h.1 M6 13h.1 M11 13h.1"
-										fill="none"
-										stroke="currentColor"
-										stroke-width="2.6"
-										stroke-linecap="round"
-									/>
-								</svg>{:else}<ArrowRightLeft size={16} />{/if}
-						</button>
-					{/if}
-				</div>
+			{#if writable && !editing && board.manual}
+				<button
+					class={['ba-control icon move', { grab: board.orderable }]}
+					aria-disabled={pending}
+					data-move={task.id}
+					title={t(board.orderable ? 'moveHelp' : 'move') + ' · Alt+M'}
+					aria-label={t('move') + ' ' + name}
+					onpointerdown={(event) => drag.arm(event, lane, task)}
+					onclick={move}
+				>
+					{#if board.orderable}<svg width="17" height="17" viewBox="0 0 17 17" aria-hidden="true">
+							<path
+								d="M6 4h.1 M11 4h.1 M6 8.5h.1 M11 8.5h.1 M6 13h.1 M11 13h.1"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="2.6"
+								stroke-linecap="round"
+							/>
+						</svg>{:else}<ArrowRightLeft size={16} />{/if}
+				</button>
 			{/if}
 		</div>
 		{#if !row.context}
@@ -504,8 +500,7 @@
 		text-decoration: line-through;
 		color: var(--muted);
 	}
-	.row-tools {
-		display: flex;
+	.face .icon.move {
 		margin-inline-end: -7px;
 	}
 	.grab {

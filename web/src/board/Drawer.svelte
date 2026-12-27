@@ -147,4 +147,20 @@
 			}
 		}
 	}
+
+	/* A phone drawer is opaque edge-to-edge. Animate the contents rather
+       than alpha-compositing every card through the moving dialog. */
+	@media (max-width: 600px) {
+		dialog.detail::backdrop {
+			background: var(--surface);
+		}
+		dialog.detail[open] {
+			animation: none;
+		}
+	}
+	@media (max-width: 600px) and (prefers-reduced-motion: no-preference) {
+		dialog.detail[open] .inside {
+			animation: enter 0.16s cubic-bezier(0.16, 0.88, 0.26, 1);
+		}
+	}
 </style>

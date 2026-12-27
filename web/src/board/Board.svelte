@@ -123,54 +123,60 @@
 		})
 	})
 
+	// Read stable bounds before changing the active station. Reading them
+	// afterwards can force layout of the new column before it has mounted.
+	function centerLane(id: number, animate: boolean) {
+		if (!track || ledger) return false
+		const target = track.querySelector<HTMLElement>('[data-lane="' + id + '"]')
+		if (!target) return false
+		const box = track.getBoundingClientRect()
+		const lane = target.getBoundingClientRect()
+		if (lane.left < box.left || lane.right > box.right || box.width < 630) {
+			// A narrow board is a pager. A station tap should land immediately,
+			// leaving momentum scrolling to touch swipes. On a wide board only
+			// animate short hops so we do not mount every intermediate lane.
+			const motion =
+				animate &&
+				box.width >= 630 &&
+				Math.abs(lane.left - box.left) <= box.width * 1.5 &&
+				!matchMedia('(prefers-reduced-motion: reduce)').matches
+			pointerScroll = false
+			track.scrollBy({ left: lane.left - box.left, behavior: motion ? 'smooth' : 'instant' })
+		}
+		return true
+	}
+
 	$effect(() => {
 		const jump = board.jump
 		if (!jump) return
 		board.targetLane = jump.lane
 		untrack(() => board.setFold(jump.lane, false))
 		tick().then(() => {
-			if (!track || board.closed || ledger) return
-			const target = track.querySelector<HTMLElement>('[data-lane="' + jump.lane + '"]')
-			if (!target) {
-				if (board.jump === jump) board.jump = null
-				return
-			}
-			const box = track.getBoundingClientRect()
-			const lane = target.getBoundingClientRect()
-			if (lane.left < box.left || lane.right > box.right || box.width < 630) {
-				// A long smooth scroll can mount dozens of intermediate columns. It
-				// also races keyboard focus when a virtual item is requested mid-pan.
-				const motion =
-					!jump.instant &&
-					!jump.focus &&
-					!jump.editor &&
-					Math.abs(lane.left - box.left) <= box.width * 1.5 &&
-					!matchMedia('(prefers-reduced-motion: reduce)').matches
-				pointerScroll = false
-				track.scrollBy({ left: lane.left - box.left, behavior: motion ? 'smooth' : 'instant' })
-			}
+			if (board.closed || (board.jump && board.jump !== jump) || ledger) return
+			if (!centerLane(jump.lane, !jump.instant && !jump.focus && !jump.editor)) board.jump = null
 		})
 	})
 
-	let openedRail = false
-	$effect(() => {
-		const id = active?.id
-		if (!rail || id === undefined) return
+	let centered: number | undefined
+	function centerRail(id: number) {
+		if (!rail) return
 		const node = rail.querySelector<HTMLElement>('[data-station="' + id + '"]')
 		if (!node) return
-		// A freshly mounted rail already exposes its first station. Do not
-		// synchronously flush board layout before the cards have mounted.
-		const first = !openedRail
-		openedRail = true
+		// A freshly mounted rail already exposes its first station.
+		const first = centered === undefined
+		centered = id
 		if (first && node === rail.firstElementChild) return
 		const parent = rail.getBoundingClientRect()
 		const item = node.getBoundingClientRect()
-		if (item.left < parent.left || item.right > parent.right) {
+		if (item.left < parent.left + 2 || item.right > parent.right - 2) {
 			rail.scrollLeft += item.left - parent.left - (parent.width - item.width) / 2
 		}
 		if (item.top < parent.top || item.bottom > parent.bottom) {
 			rail.scrollTop += item.top - parent.top - (parent.height - item.height) / 2
 		}
+	}
+	$effect(() => {
+		if (active && active.id !== centered) centerRail(active.id)
 	})
 
 	function onScroll() {
@@ -197,7 +203,10 @@
 	function go(index: number, focus = false) {
 		const lane = board.lanes[index]
 		if (!lane) return
-		board.jump = { lane: lane.id, instant: focus }
+		if (!board.jump && !board.folded.has(lane.id) && centerLane(lane.id, !focus)) {
+			centerRail(lane.id)
+			board.targetLane = lane.id
+		} else board.jump = { lane: lane.id, instant: focus }
 		if (focus) rail?.querySelector<HTMLElement>('[data-station="' + lane.id + '"]')?.focus()
 	}
 	let linkedBucket: number | undefined
