@@ -269,9 +269,17 @@ impl Stored {
         Ok(e)
     }
 }
-const OBJECTS:&str="SELECT e.kind,e.entity_id,coalesce(e.title,'') title,e.hash,o.payload,o.content_bytes
-    FROM project_version_entities e LEFT JOIN project_version_objects o ON
-    o.id=e.object_id AND o.project_id=$1 AND o.hash=e.hash AND o.encoding='gzip' AND o.content_bytes BETWEEN 1 AND 268435456
+// A freshly imported project can have tens of thousands of objects before
+// ANALYZE sees a single one. Join on the globally unique key only. Filtering
+// objects by project first can lead to rescanning the entire project once per
+// entity when the estimated project cardinality is one. Validate all bindings
+// in the projection so an invalid reference still fails closed, not silently
+// disappearing in an inner join. Never return another project's payload.
+const OBJECTS: &str = "SELECT e.kind,e.entity_id,coalesce(e.title,'') title,e.hash,
+    CASE WHEN o.project_id=$1 AND o.hash=e.hash AND o.encoding='gzip'
+        AND o.content_bytes BETWEEN 1 AND 268435456 THEN o.payload END AS payload,
+    o.content_bytes
+    FROM project_version_entities e LEFT JOIN project_version_objects o ON o.id=e.object_id
     WHERE e.version_id=$2";
 pub(super) async fn load(
     db: &mut PgConnection,

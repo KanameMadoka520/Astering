@@ -368,6 +368,10 @@ def guards(go,base,accounts):
     assert owner(v+"/restore",body=restore(plan)).json()["version"]["sequence"]==3
     print("ok • fault injected after write rolls back content, version counter, saved objects and both checkpoints")
 
+    # The successful restore changed the base. Compare against the new
+    # state and supply genuinely current preconditions to every fault trial.
+    validated=owner(v+"/preview").json()
+    assert validated["changes"]["total"]==0 and validated["can_restore"]
     oid=int(sql(f"SELECT object_id FROM project_version_entities WHERE version_id={int(v.split('/')[-1])} AND kind='task'"))
     original=sql(f"SELECT encode(payload,'hex') FROM project_version_objects WHERE id={oid}")
     assert bytes.fromhex(original).startswith(b"\x1f\x8b")
@@ -375,11 +379,26 @@ def guards(go,base,accounts):
     try:
         assert owner(v+"/preview",code=409).json()["detail"]=="project_version_corrupt"
         owner(v+f"/entities/task/{tid}",code=409)
-        owner(v+"/restore",body=restore(plan),code=409)
+        owner(v+"/restore",body=restore(validated),code=409)
         assert owner(versions,body=save("Avoid damaged object"),code=409).json()["detail"]=="project_version_corrupt"
         assert owner(versions).json()["total"]==3
     finally:
         sql(f"UPDATE project_version_objects SET payload=decode('{original}','hex') WHERE id={oid}")
+    # Even a byte-identical object can never be borrowed from another
+    # project. The entry must remain in the result and fail validation.
+    for field,value in [('project_id',str(-p)),('encoding',"'bad'")]:
+        original_value=sql(f"SELECT {field} FROM project_version_objects WHERE id={oid}")
+        assert original_value in (str(p),'gzip')
+        sql(f"UPDATE project_version_objects SET {field}={value} WHERE id={oid}")
+        try:
+            assert owner(v+"/preview",code=409).json()["detail"]=="project_version_corrupt"
+            owner(v+f"/entities/task/{tid}",code=409)
+            owner(v+"/restore",body=restore(validated),code=409)
+            assert owner(versions).json()["total"]==3
+        finally:
+            sql(f"UPDATE project_version_objects SET {field}='{original_value}' WHERE id={oid}")
+    assert owner(v+"/preview").json()["plan_hash"]==validated["plan_hash"]
+    print("ok • foreign and unsupported objects cannot be read or restored")
     print("ok • gzip corruption reported consistently without partial restore or unsafe deduplication")
 
 
