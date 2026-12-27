@@ -1,6 +1,8 @@
 use super::*;
 use crate::object::NamedJson;
 use astering_conversations::TextModel;
+use axum::{extract::FromRequestParts, http::request::Parts};
+use serde::de::{DeserializeOwned, IgnoredAny};
 use sqlx::{PgConnection, Postgres, Transaction};
 use std::{
     collections::BTreeMap,
@@ -17,7 +19,7 @@ const ACTION: Problem = Problem::Request(
     "note_organization_action_invalid",
 );
 const MODEL: Problem = Problem::Request(
-    StatusCode::UNPROCESSABLE_ENTITY,
+    StatusCode::BAD_REQUEST,
     0,
     "note_organization_connection_unavailable",
 );
@@ -175,11 +177,24 @@ async fn fetch(
         .await?)
 }
 
+pub(super) struct Route<T>(T);
+
+impl<S: Send + Sync, T: DeserializeOwned + Send> FromRequestParts<S> for Route<T> {
+    type Rejection = Problem;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self> {
+        let Path(value) = Path::<T>::from_request_parts(parts, state)
+            .await
+            .map_err(|_| Problem::invalid())?;
+        Ok(Self(value))
+    }
+}
+
 pub(super) async fn read(
     State(app): State<Application>,
     actor: Actor,
     Extension(jobs): Extension<Jobs>,
-    Path(id): Path<i64>,
+    Route(id): Route<i64>,
 ) -> Result<Json<Value>> {
     let mut tx = owner(&app, &actor, id, false).await?;
     let mut activity = json!({});
@@ -188,23 +203,18 @@ pub(super) async fn read(
             .get(&(actor.id(), id))
             .filter(|flight| flight.generation.get() == Some(&(job.id, job.attempt)))
             .cloned();
-        if job.running()
-            && flight.is_none()
-            && (job.status == "running"
-                || notes::now() - job.updated > chrono::Duration::seconds(5))
-        {
-            // Only a missing local worker can be marked interrupted. Never
-            // schedule model work on a page view or after a restart.
-            let mark = "note_organization_interrupted";
-            job.storage_bytes = job.storage_bytes - job.error.len() as i64 + mark.len() as i64;
-            job.error = mark.into();
-            job.status = "interrupted".into();
-            job.updated = notes::now();
-            let n=sqlx::query("UPDATE aster_note_organizations SET status='interrupted',error=$1,storage_bytes=$2,updated=$3
-                 WHERE id=$4 AND owner_id=$5 AND attempt=$6 AND status IN ('queued','running')")
-                .bind(mark).bind(job.storage_bytes).bind(job.updated).bind(job.id).bind(actor.id()).bind(job.attempt)
+        if job.running() && flight.is_none() {
+            // A different process may own this attempt. Compare and change
+            // status in one statement, using the same clock as checkpoints
+            // and slow-request heartbeats. A read never restarts model work.
+            let n=sqlx::query("UPDATE aster_note_organizations SET status='interrupted',
+                error=$1,storage_bytes=storage_bytes-octet_length(error)+octet_length($1::text),
+                updated=date_trunc('second',clock_timestamp() AT TIME ZONE 'UTC')
+                WHERE id=$2 AND owner_id=$3 AND note_id=$4 AND attempt=$5 AND status IN ('queued','running')
+                AND updated < (clock_timestamp() AT TIME ZONE 'UTC')-interval '90 seconds'")
+                .bind("note_organization_interrupted").bind(job.id).bind(actor.id()).bind(id).bind(job.attempt)
                 .execute(&mut *tx).await?.rows_affected();
-            if n == 0 {
+            if n == 1 {
                 job = fetch(&mut tx, actor.id(), id, job.id, false)
                     .await?
                     .ok_or(ABSENT)?
@@ -227,8 +237,9 @@ pub(super) async fn read(
 pub(super) struct Start {
     #[serde(default)]
     source: Option<String>,
-    #[serde(default)]
-    connection_id: String,
+    connection_id: Option<String>,
+    #[serde(rename = "$schema")]
+    _schema: Option<IgnoredAny>,
 }
 
 async fn model(app: &Application, actor: &Actor, id: &str) -> Result<TextModel> {
@@ -244,14 +255,15 @@ pub(super) async fn start(
     State(app): State<Application>,
     actor: Actor,
     Extension(jobs): Extension<Jobs>,
-    Path(id): Path<i64>,
+    Route(id): Route<i64>,
     NamedJson(input): NamedJson<Start>,
 ) -> Result<Response> {
     let source = input.source.as_deref().unwrap_or("transcript");
-    if !matches!(source, "article" | "transcript") || input.connection_id.chars().count() > 80 {
+    let connection = input.connection_id.as_deref().unwrap_or_default();
+    if id <= 0 || !matches!(source, "article" | "transcript") || connection.chars().count() > 80 {
         return Err(Problem::invalid());
     }
-    let request = model(&app, &actor, &input.connection_id).await?;
+    let request = model(&app, &actor, connection).await?;
     let lease = jobs.reserve((actor.id(), id))?;
     let mut tx = owner(&app, &actor, id, true).await?;
     let active = sqlx::query_scalar::<_, bool>(
@@ -277,10 +289,12 @@ pub(super) async fn start(
       SELECT owner_id,id,$3,$4,$5,$6,revision,
         CASE WHEN $6='article' THEN 0 ELSE COALESCE((SELECT MAX(id) FROM aster_note_segments WHERE note_id=$2),0) END,
         CASE WHEN $6='article' THEN content ELSE '' END,CASE WHEN $6='article' THEN content_bytes ELSE transcript_bytes END,
-        CASE WHEN $6='article' THEN content_bytes ELSE 0 END,0,'queued','map',0,0,1,0,0,false,'','','',$7,$7
+        CASE WHEN $6='article' THEN content_bytes ELSE 0 END,0,'queued','map',0,0,1,0,0,false,'','','',
+        date_trunc('second',statement_timestamp() AT TIME ZONE 'UTC'),
+        date_trunc('second',statement_timestamp() AT TIME ZONE 'UTC')
       FROM aster_notes WHERE owner_id=$1 AND id=$2 RETURNING *")
         .bind(actor.id()).bind(id).bind(actor.0.session_id()).bind(request.id()).bind(request.model())
-        .bind(source).bind(notes::now()).fetch_one(&mut *tx).await?;
+        .bind(source).fetch_one(&mut *tx).await?;
     if job.source_bytes <= 0 {
         return Err(Problem::Request(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -299,6 +313,7 @@ fn launch(app: Application, actor: Actor, job: Job, request: TextModel, lease: L
     tokio::spawn(async move {
         let uid = actor.id();
         let key = job.id;
+        let note = job.note_id;
         let attempt = job.attempt;
         let end = tokio::select! {
             biased;
@@ -310,8 +325,11 @@ fn launch(app: Application, actor: Actor, job: Job, request: TextModel, lease: L
             // No source, generated text or checkpoints are written here.
             let _=tokio::time::timeout(Duration::from_secs(3),
                 sqlx::query("UPDATE aster_note_organizations SET status='failed',storage_bytes=storage_bytes-octet_length(error)+octet_length($1::text),
-                error=$1,updated=$2 WHERE owner_id=$3 AND id=$4 AND attempt=$5 AND status IN ('queued','running')")
-                .bind(message).bind(notes::now()).bind(uid).bind(key).bind(attempt).execute(&app.0.pool)).await;
+                error=$1,updated=date_trunc('second',clock_timestamp() AT TIME ZONE 'UTC')
+                WHERE owner_id=$2 AND id=$3 AND attempt=$4 AND note_id=$5 AND session_id=$6
+                AND status IN ('queued','running')")
+                .bind(message).bind(uid).bind(key).bind(attempt).bind(note).bind(actor.0.session_id())
+                .execute(&app.0.pool)).await;
         }
     });
 }
@@ -320,15 +338,17 @@ fn launch(app: Application, actor: Actor, job: Job, request: TextModel, lease: L
 #[serde(deny_unknown_fields)]
 pub(super) struct Control {
     action: String,
+    #[serde(rename = "$schema")]
+    _schema: Option<IgnoredAny>,
 }
 pub(super) async fn control(
     State(app): State<Application>,
     actor: Actor,
     Extension(jobs): Extension<Jobs>,
-    Path((id, key)): Path<(i64, i64)>,
+    Route((id, key)): Route<(i64, i64)>,
     NamedJson(input): NamedJson<Control>,
 ) -> Result<Response> {
-    if key <= 0 {
+    if key <= 0 || !matches!(input.action.as_str(), "cancel" | "discard" | "retry") {
         return Err(Problem::invalid());
     }
     // Resolve the connection outside a transaction. The attempt and note
@@ -392,11 +412,22 @@ pub(super) async fn control(
         }
         _ => return Err(ACTION),
     }
-    job.updated = notes::now();
-    sqlx::query("UPDATE aster_note_organizations SET status=$1,error=$2,attempt=$3,storage_bytes=$4,
-         session_id=CASE WHEN $1='queued' THEN $5 ELSE session_id END,updated=$6 WHERE owner_id=$7 AND note_id=$8 AND id=$9")
-        .bind(&job.status).bind(&job.error).bind(job.attempt).bind(job.storage_bytes).bind(actor.0.session_id())
-        .bind(job.updated).bind(actor.id()).bind(id).bind(key).execute(&mut *tx).await?;
+    job.updated = sqlx::query_scalar(
+        "UPDATE aster_note_organizations SET status=$1,error=$2,attempt=$3,storage_bytes=$4,
+         session_id=CASE WHEN $1='queued' THEN $5 ELSE session_id END,
+         updated=date_trunc('second',clock_timestamp() AT TIME ZONE 'UTC')
+         WHERE owner_id=$6 AND note_id=$7 AND id=$8 RETURNING updated",
+    )
+    .bind(&job.status)
+    .bind(&job.error)
+    .bind(job.attempt)
+    .bind(job.storage_bytes)
+    .bind(actor.0.session_id())
+    .bind(actor.id())
+    .bind(id)
+    .bind(key)
+    .fetch_one(&mut *tx)
+    .await?;
     let result = app.envelope("NoteOrganizationActivity", job.view());
     if let Some((_, lease, _)) = &retry {
         let _ = lease.flight.generation.set((job.id, job.attempt));
@@ -424,14 +455,19 @@ pub(super) async fn control(
 pub(super) struct Apply {
     expected_revision: i64,
     mode: String,
+    #[serde(rename = "$schema")]
+    _schema: Option<IgnoredAny>,
 }
 pub(super) async fn apply(
     State(app): State<Application>,
     actor: Actor,
-    Path((id, key)): Path<(i64, i64)>,
+    Route((id, key)): Route<(i64, i64)>,
     NamedJson(input): NamedJson<Apply>,
 ) -> Result<Response> {
-    if key <= 0 || input.expected_revision <= 0 {
+    if key <= 0
+        || input.expected_revision <= 0
+        || !matches!(input.mode.as_str(), "append" | "replace")
+    {
         return Err(Problem::invalid());
     }
     let mut tx = owner(&app, &actor, id, true).await?;

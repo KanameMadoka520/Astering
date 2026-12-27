@@ -183,12 +183,12 @@ async fn persist(app: &Application, actor: &Actor, job: &Job, work: &Work) -> Ou
     }
     let n=sqlx::query("UPDATE aster_note_organizations SET status=$1,phase=$2,completed_steps=$3,level=$4,
           processed_bytes=$5,input_tokens=$6,output_tokens=$7,usage_partial=$8,result=$9,error=$10,
-          work=$11,storage_bytes=$12,model=$13,updated=$14,
+          work=$11,storage_bytes=$12,model=$13,updated=date_trunc('second',clock_timestamp() AT TIME ZONE 'UTC'),
           source_article=CASE WHEN $1='completed' THEN '' ELSE source_article END
-          WHERE id=$15 AND owner_id=$16 AND note_id=$17 AND attempt=$18 AND session_id=$19 AND status IN ('queued','running')")
+          WHERE id=$14 AND owner_id=$15 AND note_id=$16 AND attempt=$17 AND session_id=$18 AND status IN ('queued','running')")
         .bind(&job.status).bind(&job.phase).bind(job.completed_steps).bind(job.level).bind(job.processed_bytes)
         .bind(job.input_tokens).bind(job.output_tokens).bind(job.usage_partial).bind(&job.result).bind(&job.error)
-        .bind(packed).bind(bytes as i64).bind(&job.model).bind(notes::now()).bind(job.id).bind(actor.id())
+        .bind(packed).bind(bytes as i64).bind(&job.model).bind(job.id).bind(actor.id())
         .bind(job.note_id).bind(job.attempt).bind(actor.0.session_id()).execute(&mut *tx).await.map_err(|_|CHECKPOINT)?.rows_affected();
     if n != 1 {
         return Err(LOST);
@@ -197,8 +197,30 @@ async fn persist(app: &Application, actor: &Actor, job: &Job, work: &Work) -> Ou
     Ok(())
 }
 
+// Keep the poll for revoked work cheap. Only a long provider request with
+// no recent checkpoint updates the private job timestamp. No connection
+// is held between polls and neither article nor segment metadata changes.
+async fn current(app: &Application, actor: &Actor, job: &Job) -> Outcome<bool> {
+    sqlx::query_scalar("WITH live AS (
+        SELECT j.id FROM aster_note_organizations j
+        JOIN aster_notes n ON n.id=j.note_id AND n.owner_id=j.owner_id
+        JOIN sessions s ON s.id=j.session_id AND s.user_id=j.owner_id
+        JOIN users u ON u.id=s.user_id AND u.status=0 AND COALESCE(u.bot_owner_id,0)=0
+        WHERE j.id=$1 AND j.owner_id=$2 AND j.note_id=$3 AND j.attempt=$4
+        AND j.session_id=$5 AND j.status='running'
+    ), heartbeat AS (
+        UPDATE aster_note_organizations SET updated=date_trunc('second',clock_timestamp() AT TIME ZONE 'UTC')
+        WHERE id IN (SELECT id FROM live) AND owner_id=$2 AND note_id=$3 AND attempt=$4
+        AND session_id=$5 AND status='running'
+        AND updated < (clock_timestamp() AT TIME ZONE 'UTC')-interval '30 seconds'
+    ) SELECT EXISTS(SELECT FROM live)")
+        .bind(job.id).bind(actor.id()).bind(job.note_id).bind(job.attempt).bind(actor.0.session_id())
+        .fetch_one(&app.0.pool).await.map_err(|_|CHECKPOINT)
+}
+
 async fn infer(
     app: &Application,
+    actor: &Actor,
     job: &Job,
     model: &TextModel,
     part: String,
@@ -225,11 +247,7 @@ async fn infer(
                 return Ok(reply)
             }
             _=watcher.tick()=>{
-                let permitted=sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM aster_note_organizations
-                    WHERE id=$1 AND owner_id=$2 AND note_id=$3 AND attempt=$4 AND status='running')")
-                    .bind(job.id).bind(job.owner_id).bind(job.note_id).bind(job.attempt)
-                    .fetch_one(&app.0.pool).await.map_err(|_|CHECKPOINT)?;
-                if !permitted{return Err(LOST)}
+                if !current(app,actor,job).await? {return Err(LOST)}
             }
         }
     }
@@ -293,7 +311,7 @@ pub(super) async fn run(
         let step = json!({"round":job.completed_steps+1,"model":model.model(),"started":stamp(Some(notes::now())),
             "requested_streaming":model.streaming(),"context_window":model.window(),"max_output_tokens":model.max_output()});
         *lease.flight.step.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), step));
-        let reply = infer(app, &job, &model, part).await?;
+        let reply = infer(app, actor, &job, &model, part).await?;
         *lease.flight.step.lock().unwrap_or_else(|e| e.into_inner()) = None;
         if !reply.model.is_empty()
             && reply.model.chars().count() <= 150

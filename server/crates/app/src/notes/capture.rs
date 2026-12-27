@@ -16,24 +16,39 @@ const TIME: Problem = Problem::Request(
     "note_invalid_segment_time",
 );
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub(crate) struct Sentence {
+    #[serde(deserialize_with = "input::zero")]
     client_id: String,
+    #[serde(deserialize_with = "input::zero")]
     text: String,
+    #[serde(deserialize_with = "input::zero")]
     start_ms: i64,
+    #[serde(deserialize_with = "input::zero")]
     end_ms: i64,
-    #[serde(default)]
+    #[serde(deserialize_with = "input::zero")]
     timing_estimated: bool,
-    #[serde(default)]
+    #[serde(deserialize_with = "input::zero")]
     recording_id: String,
     recording_started_at: Option<DateTime<FixedOffset>>,
-    #[serde(default)]
+    #[serde(deserialize_with = "input::zero")]
     recording_offset_ms: i64,
     captured_at: Option<DateTime<FixedOffset>>,
-    #[serde(default)]
+    #[serde(deserialize_with = "input::zero")]
     timezone: String,
-    #[serde(default)]
+    #[serde(deserialize_with = "input::zero")]
     append_to_article: bool,
+    #[serde(rename = "$schema")]
+    _schema: Option<serde::de::IgnoredAny>,
+    #[serde(rename = "note_id")]
+    _note_id: Option<i64>,
+    #[serde(rename = "id")]
+    _id: Option<i64>,
+    #[serde(rename = "created")]
+    _created: Option<DateTime<FixedOffset>>,
+    #[serde(rename = "article_appended")]
+    _article_appended: Option<bool>,
 }
 
 #[derive(sqlx::FromRow, PartialEq, Eq)]

@@ -3,6 +3,7 @@
 use crate::object::NamedJson;
 pub(crate) mod agent;
 pub(crate) mod capture;
+mod input;
 mod search;
 pub(crate) mod segments;
 
@@ -17,6 +18,7 @@ use axum::{
     routing::{get, post},
 };
 use chrono::{NaiveDateTime, Timelike, Utc};
+use input::{Article, Key};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -37,7 +39,7 @@ pub(crate) fn routes() -> Router<Application> {
         )
         .route(
             "/notes/{id}/segments",
-            get(segments::list).post(segments::append).layer(sentence),
+            get(segments::page).post(segments::append).layer(sentence),
         )
         .route(
             "/notes/{id}/segments/import",
@@ -92,6 +94,8 @@ fn excerpt(text: &str) -> String {
     out
 }
 
+// The archive importer has its own decoding contract. HTTP edits are
+// checked by input::Article before reaching this shared domain type.
 #[derive(Deserialize)]
 pub(crate) struct Edit {
     pub title: String,
@@ -149,11 +153,7 @@ impl Note {
     }
 }
 
-pub(crate) async fn read(
-    State(app): State<Application>,
-    actor: Actor,
-    Path(id): Path<i64>,
-) -> Result<Json<Value>> {
+async fn read(State(app): State<Application>, actor: Actor, Key(id): Key) -> Result<Json<Value>> {
     let item = sqlx::query_as::<_, Note>(&format!(
         "SELECT {META},content FROM aster_notes WHERE id=$1 AND owner_id=$2"
     ))
@@ -168,8 +168,9 @@ pub(crate) async fn read(
 async fn create(
     State(app): State<Application>,
     actor: Actor,
-    NamedJson(edit): NamedJson<Edit>,
+    NamedJson(body): NamedJson<Article>,
 ) -> Result<(StatusCode, Json<Value>)> {
+    let edit = body.edit()?;
     let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
     let item = create_in(&mut tx, actor.id(), edit).await?;
     tx.commit().await?;
@@ -206,9 +207,10 @@ pub(crate) async fn create_in(
 async fn update(
     State(app): State<Application>,
     actor: Actor,
-    Path(id): Path<i64>,
-    NamedJson(edit): NamedJson<Edit>,
+    Key(id): Key,
+    NamedJson(body): NamedJson<Article>,
 ) -> Result<Json<Value>> {
+    let edit = body.edit()?;
     let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
     let data = write_article(&mut tx, actor.id(), id, edit).await?;
     tx.commit().await?;
@@ -266,9 +268,10 @@ struct Delete {
 async fn remove(
     State(app): State<Application>,
     actor: Actor,
-    Path(id): Path<i64>,
-    Query(guard): Query<Delete>,
+    Key(id): Key,
+    query: std::result::Result<Query<Delete>, axum::extract::rejection::QueryRejection>,
 ) -> Result<StatusCode> {
+    let Query(guard) = query.map_err(|_| Problem::invalid())?;
     if guard.expected_revision < 0 {
         return Err(Problem::invalid());
     }

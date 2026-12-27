@@ -53,6 +53,39 @@ pub(super) struct Cursor {
     latest: bool,
 }
 
+pub(super) async fn page(
+    app: State<Application>,
+    actor: Actor,
+    Key(id): Key,
+    axum::extract::RawQuery(query): axum::extract::RawQuery,
+) -> Result<Json<Value>> {
+    // Echo/Huma uses the first query value and treats empty fields as
+    // omitted. Keep typed agent arguments separate from URL decoding.
+    let query = query.as_deref().unwrap_or_default();
+    let field = |key: &str| {
+        url::form_urlencoded::parse(query.as_bytes())
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value)
+            .filter(|value| !value.is_empty())
+    };
+    let number = |name| {
+        field(name)
+            .map(|s| s.parse::<i64>())
+            .transpose()
+            .map_err(|_| Problem::invalid())
+    };
+    let cursor = Cursor {
+        after_id: number("after_id")?.unwrap_or_default(),
+        per_page: number("per_page")?,
+        latest: match field("latest").as_deref() {
+            None | Some("false" | "False" | "FALSE" | "f" | "F" | "0") => false,
+            Some("true" | "True" | "TRUE" | "t" | "T" | "1") => true,
+            _ => return Err(Problem::invalid()),
+        },
+    };
+    list(app, actor, Path(id), Query(cursor)).await
+}
+
 pub(super) async fn list(
     State(app): State<Application>,
     actor: Actor,
@@ -208,7 +241,7 @@ async fn persist(
 pub(super) async fn append(
     State(app): State<Application>,
     actor: Actor,
-    Path(id): Path<i64>,
+    Key(id): Key,
     NamedJson(input): NamedJson<Sentence>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let (row, _) = persist(&app, &actor, id, input, false).await?;
@@ -218,7 +251,7 @@ pub(super) async fn append(
 pub(super) async fn import(
     State(app): State<Application>,
     actor: Actor,
-    Path(id): Path<i64>,
+    Key(id): Key,
     NamedJson(input): NamedJson<Sentence>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let (row, stats) = persist(&app, &actor, id, input, true).await?;

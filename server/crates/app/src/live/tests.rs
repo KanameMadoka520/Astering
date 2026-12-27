@@ -6,7 +6,12 @@ pub(super) async fn fixture_reply(
 ) -> astering_conversations::Result<TextReply> {
     assert_eq!(model.model(), "synthetic");
     assert!(prompt.starts_with("<SOURCE>") && !system.is_empty());
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let ms = if prompt.contains("synthetic slow checkpoint") {
+        3600
+    } else {
+        100
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
     Ok(TextReply {
         text: "整理结果".into(),
         model: "synthetic".into(),
@@ -222,6 +227,44 @@ async fn contract(app: Application) {
     let cfg = json!({"assistant":"only","connections":[{"id":"only","base_url":"https://synthetic.example.test/v1","kind":"chat","name":"test","model":"synthetic","context_window":8192,"max_output_tokens":2048}]});
     api(&service, &a, "POST", "/ai/settings", cfg.clone(), 200).await;
     api(&service, &b, "POST", "/ai/settings", cfg, 200).await;
+    // A second router has an independent registry. Give the first worker
+    // a slow request, simulate a 45s-old checkpoint and wait for its real
+    // polling loop to refresh that checkpoint before the reply arrives.
+    let peer = app.routes();
+    let slow = api(
+        &service,
+        &a,
+        "POST",
+        "/notes",
+        json!({"title":"slow","content":"synthetic slow checkpoint"}),
+        201,
+    )
+    .await;
+    let slow_id = slow["id"].as_i64().unwrap();
+    let status_path = format!("/notes/{slow_id}/organization");
+    api(
+        &service,
+        &a,
+        "POST",
+        &status_path,
+        json!({"source":"article","connection_id":"only"}),
+        201,
+    )
+    .await;
+    wait(&service, &a, &status_path, "running").await;
+    sqlx::query("UPDATE aster_note_organizations SET updated=(clock_timestamp() AT TIME ZONE 'UTC')-interval '45 seconds' WHERE note_id=$1")
+        .bind(slow_id).execute(db).await.unwrap();
+    let observed = api(&peer, &a, "GET", &status_path, Value::Null, 200).await;
+    assert_eq!(observed["job"]["status"], "running");
+    assert!(observed["step"].is_null());
+    tokio::time::sleep(Duration::from_millis(2400)).await;
+    let renewed = api(&peer, &a, "GET", &status_path, Value::Null, 200).await;
+    assert_eq!(renewed["job"]["status"], "running");
+    assert_ne!(observed["job"]["updated"], renewed["job"]["updated"]);
+    assert_eq!(
+        wait(&peer, &a, &status_path, "completed").await["result"],
+        "整理结果"
+    );
     let note = api(
         &service,
         &a,
@@ -366,7 +409,8 @@ async fn contract(app: Application) {
     let done = wait(&service, &a, &org, "completed").await;
     assert_eq!(done["source_bytes"], article.len());
     assert_eq!(done["processed_bytes"], article.len());
-    sqlx::query("UPDATE aster_note_organizations SET status='running' WHERE note_id=$1")
+    sqlx::query("UPDATE aster_note_organizations SET status='running',
+                       updated=(clock_timestamp() AT TIME ZONE 'UTC')-interval '2 minutes' WHERE note_id=$1")
         .bind(key)
         .execute(db)
         .await

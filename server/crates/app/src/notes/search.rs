@@ -1,7 +1,6 @@
 //! Personal, bounded spoken lookup. The JSON result has no content, excerpts
 //! or transcript text. A transcript phrase and capture time must match the
 //! very same segment, including in latest-recording mode.
-use super::capture::known_zone;
 use super::*;
 use crate::object::NamedJson;
 use axum::extract::RawQuery;
@@ -21,6 +20,53 @@ pub(super) struct Lookup {
     time_field: String,
     day_part: String,
     transcript_contains: String,
+}
+
+// On HTTP, an omitted or null filter is unrestricted. A present, empty
+// date or transcript filter is invalid and must not broaden the search.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Filters {
+    q: Option<String>,
+    pinned: Option<bool>,
+    date_from: Option<String>,
+    date_until: Option<String>,
+    time_field: Option<String>,
+    day_part: Option<String>,
+    transcript_contains: Option<String>,
+    #[serde(rename = "$schema")]
+    _schema: Option<serde::de::IgnoredAny>,
+}
+
+impl Filters {
+    fn query(self) -> Result<Lookup> {
+        if [&self.date_from, &self.date_until]
+            .iter()
+            .any(|value| value.as_ref().is_some_and(|s| s.chars().count() != 10))
+            || self.time_field.as_deref().is_some_and(|s| {
+                !matches!(s, "activity" | "created" | "recorded" | "latest_recording")
+            })
+            || self
+                .day_part
+                .as_deref()
+                .is_some_and(|s| !matches!(s, "morning" | "afternoon" | "evening"))
+            || self
+                .transcript_contains
+                .as_ref()
+                .is_some_and(|s| !(1..=120).contains(&s.chars().count()))
+        {
+            return Err(Problem::invalid());
+        }
+        Ok(Lookup {
+            q: self.q.unwrap_or_default(),
+            pinned: self.pinned,
+            date_from: self.date_from.unwrap_or_default(),
+            date_until: self.date_until.unwrap_or_default(),
+            time_field: self.time_field.unwrap_or_default(),
+            day_part: self.day_part.unwrap_or_default(),
+            transcript_contains: self.transcript_contains.unwrap_or_default(),
+        })
+    }
 }
 
 impl Lookup {
@@ -96,17 +142,9 @@ impl Lookup {
             return Ok((None, None));
         }
         let (start, end, from, to) = self.local_times()?;
-        let zone = sqlx::query_scalar::<_, String>(
-            "SELECT COALESCE(NULLIF(timezone,''),$2)
-            FROM users WHERE id=$1",
-        )
-        .bind(actor.id())
-        .bind(&app.0.timezone)
-        .fetch_one(&mut *db)
-        .await?;
-        if !known_zone(db, &zone).await? {
-            return Err(WINDOW);
-        }
+        // Use the same fallback as calendar days for an old account's
+        // machine-local or unresolved preference. Captures remain strict.
+        let zone = crate::tasks::timezone(db, app, actor, "").await?;
         // Convert civil times independently across DST transitions. Reject
         // skipped local dates instead of inventing a day (Pacific/Apia, 2011).
         let (left,right,valid):(NaiveDateTime,NaiveDateTime,bool)=sqlx::query_as(
@@ -177,8 +215,9 @@ struct Hit {
 pub(super) async fn lookup(
     State(app): State<Application>,
     actor: Actor,
-    NamedJson(q): NamedJson<Lookup>,
+    NamedJson(filters): NamedJson<Filters>,
 ) -> Result<Json<Value>> {
+    let q = filters.query()?;
     q.validate()?;
     let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
     let rows = hits(&app, &actor, &mut tx, &q, 12, 0).await?;
