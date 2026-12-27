@@ -6,6 +6,7 @@ publish = false
 license = "AGPL-3.0-or-later"
 
 [dependencies]
+astering-richtext = {path="../richtext"}
 astering-partial = { path = "../partial" }
 astering-certificates = { path = "../certificates" }
 tempfile = "3"

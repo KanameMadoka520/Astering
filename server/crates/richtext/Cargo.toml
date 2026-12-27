@@ -1,0 +1,12 @@
+[package]
+name = "astering-richtext"
+version = "3.0.0-dev"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-or-later"
+
+[dependencies]
+htmd = "0.8.1"
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+regex = "1"
+pulldown-cmark-escape = "0.11"
