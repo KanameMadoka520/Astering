@@ -58,7 +58,8 @@ export async function invalidateDrive(session: Session) {
 	if (session.signal.aborted) return
 	await Promise.all(['drive', 'storage'].map((key) => session.cache.invalidateQueries({ queryKey: [key] })))
 }
-export async function download(session: Session, item: Entry, signal: AbortSignal) {
+export async function original(session: Session, item: Entry, signal: AbortSignal) {
+	guard(session, signal)
 	const { data } = await driveDownload({
 		client: session.client,
 		path: { file: item.file_id },
@@ -67,6 +68,11 @@ export async function download(session: Session, item: Entry, signal: AbortSigna
 	})
 	guard(session, signal)
 	if (!(data instanceof Blob)) throw new Error('Invalid file')
+	return data
+}
+export async function download(session: Session, item: Entry, signal: AbortSignal) {
+	const data = await original(session, item, signal)
+	guard(session, signal)
 	downloadBlob(session, data, item.file.name)
 }
 export function downloadBlob(session: Session, data: Blob, name: string) {

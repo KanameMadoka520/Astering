@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte'
-	import { ArrowUpRight, Download, LockKeyhole, RotateCcw, Trash2, Pin } from '@lucide/svelte'
+	import { ArrowUpRight, Download, LockKeyhole, RotateCcw, Trash2, Pin, Expand } from '@lucide/svelte'
 	import type { DriveUsage, DriveChangeWritable } from '@sdk/types.gen'
 	import type { Lang } from '../board/types'
 	import type { Navigation } from '../core/navigation.svelte'
@@ -23,6 +23,9 @@
 	} from './model'
 	import Modal from './Modal.svelte'
 	import Thumb from './Thumb.svelte'
+	import Original from './Original.svelte'
+	import { canOpen } from './original'
+	let viewing = $state(false)
 	let {
 		session,
 		lang,
@@ -159,7 +162,19 @@
 	kicker={'FILE / ' + String(item.file_id).padStart(6, '0') + ' · REV ' + item.revision}
 >
 	<div class="summary">
-		<div class="sample"><Thumb {session} {item} full /></div>
+		{#if mode === 'detail' && canOpen(item)}
+			<button
+				class="sample open"
+				disabled={busy || downloading}
+				aria-haspopup="dialog"
+				onclick={() => (viewing = true)}
+			>
+				<Thumb {session} {item} full />
+				<span class="expand"><Expand size={14} />{zh ? '查看原图' : 'View original'}</span>
+			</button>
+		{:else}
+			<div class="sample"><Thumb {session} {item} full /></div>
+		{/if}
 		<div>
 			<h3 id={filenameId} class="row-name" dir="auto" title={item.file.name}>
 				{mode === 'detail' && shortened && !expandName ? shortened : item.file.name}
@@ -357,6 +372,9 @@
 		{/if}
 	{/snippet}
 </Modal>
+{#if viewing}
+	<Original {session} {item} {zh} close={() => (viewing = false)} />
+{/if}
 
 <style>
 	.full-name {
@@ -381,6 +399,30 @@
 	}
 	.sample {
 		height: clamp(110px, 21vh, 170px);
+	}
+	.open {
+		position: relative;
+		cursor: zoom-in;
+		border: 1px solid var(--line);
+	}
+	.expand {
+		position: absolute;
+		display: flex;
+		align-items: center;
+		gap: 5px;
+		right: 6px;
+		bottom: 6px;
+		background: #101318db;
+		color: #fff;
+		padding: 6px 9px;
+		font-size: 0.8125rem;
+		font-weight: 650;
+		line-height: 1.35;
+	}
+	.open:hover .expand,
+	.open:active .expand {
+		background: var(--blue);
+		color: var(--surface);
 	}
 	.edit {
 		display: grid;
@@ -434,6 +476,14 @@
 	.critical {
 		margin-right: auto;
 	}
+	@media (max-width: 365px) {
+		.action.critical,
+		.action.solid {
+			font-size: 0.8125rem;
+			padding-inline: 6px;
+			gap: 5px;
+		}
+	}
 	@media (max-width: 450px) {
 		.summary {
 			grid-template-columns: 1fr;
@@ -441,6 +491,9 @@
 		}
 		.sample {
 			height: 100px;
+		}
+		.open {
+			height: clamp(124px, 20dvh, 180px);
 		}
 	}
 </style>

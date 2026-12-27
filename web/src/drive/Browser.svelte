@@ -8,6 +8,9 @@
 		LayoutGrid,
 		List,
 		FolderOpen,
+		FolderInput,
+		RotateCcw,
+		Check,
 		Pin,
 		PinOff,
 		RefreshCw,
@@ -47,6 +50,7 @@
 		type Scope,
 		type Filter,
 	} from './model'
+	import { holdToSelect } from './hold'
 	import Pager from './Pager.svelte'
 	import Categories from './Categories.svelte'
 	import Thumb from './Thumb.svelte'
@@ -96,6 +100,8 @@
 	let drag = $state(false)
 	let depth = 0
 	let layout = $state(readPreference('drive-layout', ['grid', 'list'] as const, 'grid'))
+	const hold = holdToSelect()
+	onDestroy(hold.cancel)
 	let manage = $state(false)
 	let batch = $state<Action>()
 	let files = $state.raw<File[]>()
@@ -142,6 +148,7 @@
 
 	$effect(() => {
 		if (scope !== prior) {
+			hold.cancel()
 			prior = scope
 			choosing = false
 			clearTimeout(timer)
@@ -194,6 +201,20 @@
 		selected = selectedIds.has(item.file_id)
 			? selected.filter((v) => v.file_id !== item.file_id)
 			: [...selected, entry(item)]
+	}
+	function startHold(e: PointerEvent, item: Entry) {
+		hold.start(
+			e,
+			item.file_id,
+			picker || selecting || !idle || !eligible.includes(item)
+				? undefined
+				: () => {
+						if (!idle || selecting || !eligible.includes(item)) return false
+						manage = true
+						selected = [entry(item)]
+						return true
+					},
+		)
 	}
 	function open(item: Entry) {
 		if (!idle) return
@@ -342,7 +363,7 @@
 					<Search size={16} /><input
 						aria-label={zh ? '搜索文件名' : 'Search files'}
 						type="search"
-						placeholder={zh ? '搜索文件名' : 'Search files'}
+						placeholder={zh ? '搜索文件名' : 'Search'}
 						value={q}
 						maxlength="510"
 						disabled={busy}
@@ -512,7 +533,16 @@
 							aria-label={item.file.name}
 							title={item.file.name}
 							data-file={item.file_id}
-							onclick={() => open(item)}
+							onpointerdown={(e) => startHold(e, item)}
+							onpointermove={hold.move}
+							onpointerup={hold.cancel}
+							onpointercancel={hold.cancel}
+							oncontextmenu={(e) => {
+								if (hold.active(item.file_id)) e.preventDefault()
+							}}
+							onclick={(e) => {
+								if (!hold.consume(e, item.file_id)) open(item)
+							}}
 						>
 							<span class="sample"><Thumb {session} {item} compact={layout === 'list'} /></span>
 							<span class="ref digits">{String(item.file_id).padStart(5, '0')}</span>
@@ -524,7 +554,7 @@
 							<span class="right">
 								{#if item.purging}<span class="critical">{zh ? '待重试' : 'Retry'}</span>
 								{:else if selecting}
-									{#if checked}<SquareCheck size={19} />{:else}<Square size={19} />{/if}
+									{#if checked}<Check size={18} strokeWidth={3} />{:else}<Square size={19} />{/if}
 								{:else if item.pinned}<Pin
 										size={15}
 										fill="currentColor"
@@ -539,51 +569,74 @@
 		{/if}
 	</div>
 	{#if selecting}
-		<section class="bulk">
-			<button class="action" disabled={!idle || !eligible.length} aria-pressed={all} onclick={allFiles}>
-				{#if all}<SquareCheck size={18} />{:else}<Square size={18} />{/if}{all
-					? zh
-						? '取消本页'
-						: 'Deselect page'
-					: zh
-						? '全选本页'
-						: 'Select page'}
-			</button>
-			<strong>{zh ? '已选' : 'Selected'} {selected.length} / {eligible.length}</strong>
-			<span class="space"></span>
+		<section class="bulk" aria-label={zh ? '多选管理' : 'Selection'}>
+			<div class="count">
+				<button class="action" disabled={!idle || !eligible.length} aria-pressed={all} onclick={allFiles}>
+					{#if all}<SquareCheck size={18} />{:else}<Square size={18} />{/if}{all
+						? zh
+							? '取消本页'
+							: 'Deselect page'
+						: zh
+							? '全选本页'
+							: 'Select page'}
+				</button>
+				<strong aria-live="polite" aria-atomic="true">
+					{zh ? '已选' : 'Selected'}
+					{selected.length} / {eligible.length}
+				</strong>
+			</div>
 			{#if picker}
 				<button class="action highlight" disabled={!ready} onclick={() => choose(selected)}>
 					{zh ? '使用所选文件' : 'Use selection'}
 				</button>
 			{:else}
-				{#each options as action}
-					<button
-						class={['action', { critical: action === 'trash' }]}
-						disabled={!ready}
-						onclick={() => (batch = action)}
-					>
-						{#if action === 'pin'}<Pin size={15} />{:else if action === 'unpin'}<PinOff size={15} />{/if}
-						{actions[action][zh ? 0 : 1]}
-					</button>
-				{/each}
+				<div class={['commands', { restore: trash }]}>
+					{#each options as action}
+						{const Icon = $derived(
+							{ pin: Pin, unpin: PinOff, category: FolderInput, trash: Trash2, restore: RotateCcw }[action],
+						)}
+						<button
+							class={['action', { critical: action === 'trash' }]}
+							disabled={!ready}
+							aria-label={actions[action][zh ? 0 : 1]}
+							onclick={() => (batch = action)}
+						>
+							<Icon size={17} />
+							{#if !zh && (action === 'category' || action === 'trash')}
+								<span class="long">{actions[action][1]}</span><span class="short">
+									{action === 'category' ? 'Category' : 'Trash'}
+								</span>
+							{:else}{actions[action][zh ? 0 : 1]}{/if}
+						</button>
+					{/each}
+				</div>
 			{/if}
 			{#if stale}<p class="issue">
 					{zh ? '文件已有变更，请重新选择。' : 'Files changed. Reselect them to continue.'}
 				</p>{/if}
 		</section>
 	{/if}
-	<footer>
-		<span class="digits">{total === undefined ? '—' : total.toLocaleString(lang)} {zh ? '项' : total === 1 ? 'file' : 'files'}</span>
-		<span class="space"></span>
-		{#if request.isFetching || busy}<span role="status">
-				{busy ? (zh ? '正在附加…' : 'Attaching…') : zh ? '读取中…' : 'Loading…'}
-			</span>{/if}
-		{#if pages > 1}
-			<Pager {zh} page={filter.page} {pages} disabled={!idle} go={(page) => change({ page })} />
-		{:else if !picker && !trash}<span class="drop-msg">
-				{zh ? '拖放文件到此处上传' : 'Drop files here to upload'}
-			</span>{/if}
-	</footer>
+	{#if !selecting || pages > 1 || busy || request.isFetching}
+		<footer>
+			<span class="digits">
+				{total === undefined ? '—' : total.toLocaleString(lang)}
+				{zh ? '项' : total === 1 ? 'file' : 'files'}
+			</span>
+			<span class="space"></span>
+			{#if request.isFetching || busy}<span role="status">
+					{busy ? (zh ? '正在附加…' : 'Attaching…') : zh ? '读取中…' : 'Loading…'}
+				</span>{/if}
+			{#if pages > 1}
+				<Pager {zh} page={filter.page} {pages} disabled={!idle} go={(page) => change({ page })} />
+			{:else if !picker && !trash}<span class="drop-msg">
+					{zh ? '拖放文件到此处上传' : 'Drop files here to upload'}
+				</span>
+				{#if idle && !selecting && eligible.length}<span class="hold-msg">
+						{zh ? '长按文件可多选' : 'Touch and hold to select'}
+					</span>{/if}
+			{/if}
+		</footer>
+	{/if}
 	{#if drag}<div class="overlay">
 			<ArrowUpFromLine size={34} />{zh ? '松开以上传到网盘' : 'Drop to upload'}
 		</div>{/if}
@@ -803,7 +856,19 @@
 		isolation: isolate;
 		min-width: 0;
 		line-height: 1.35;
-		transition: box-shadow 0.16s;
+		transition:
+			box-shadow 0.16s,
+			background-color 0.12s;
+		touch-action: manipulation;
+		-webkit-touch-callout: none;
+		user-select: none;
+	}
+	.record:active:not(:disabled) {
+		background: color-mix(in srgb, var(--blue) 12%, transparent);
+		box-shadow: inset 0 0 0 2px var(--blue);
+	}
+	.record:active:not(:disabled) .sample {
+		filter: brightness(0.86);
 	}
 	.record:disabled {
 		opacity: 0.9;
@@ -917,7 +982,16 @@
 		grid-area: right;
 	}
 	.rows .checked .right {
-		color: var(--blue);
+		color: var(--surface);
+		background: var(--blue);
+	}
+	.checked .right :global(svg) {
+		animation: mark 0.16s var(--ease);
+	}
+	@keyframes mark {
+		from {
+			transform: scale(0.62);
+		}
 	}
 	.rows .record > span,
 	.rows time {
@@ -940,18 +1014,37 @@
 		font-size: 0.8rem;
 	}
 	.bulk {
+		justify-content: space-between;
 		gap: 4px;
 		background: var(--surface);
 		border-top: 2px solid var(--ink);
 		padding: 6px clamp(10px, 2.4cqw, 32px);
 		flex-wrap: wrap;
+		flex-shrink: 0;
 	}
-	.bulk strong {
-		font-size: 0.8rem;
-		margin-right: 8px;
+	.bulk .issue {
+		flex-basis: 100%;
+	}
+	.count,
+	.commands {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+	}
+	.count strong {
+		font-variant-numeric: tabular-nums;
+		font-size: 0.875rem;
+		color: var(--blue);
 	}
 	.bulk .action {
 		padding: 7px 10px;
+	}
+	.commands .critical {
+		margin-inline-start: 5px;
+		border-inline-start: 1px solid var(--line);
+	}
+	.short {
+		display: none;
 	}
 	.issue {
 		margin: 8px 12px;
@@ -981,7 +1074,13 @@
 			opacity: 1;
 		}
 	}
+	.hold-msg {
+		display: none;
+	}
 	@media (pointer: coarse) {
+		.hold-msg {
+			display: inline;
+		}
 		.drop-msg {
 			display: none;
 		}
@@ -992,8 +1091,8 @@
 		}
 		.mast .disk-control.action {
 			padding: 0;
-			min-width: 40px;
-			min-height: 40px;
+			min-width: 44px;
+			min-height: 44px;
 			justify-content: center;
 		}
 
@@ -1041,7 +1140,8 @@
 			min-height: 40px;
 		}
 		.views .icon-key {
-			min-width: 36px;
+			min-width: 44px;
+			padding-inline: 1px;
 		}
 		.library {
 			grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
@@ -1052,7 +1152,7 @@
 			margin-right: 8px;
 		}
 		.name {
-			font-size: 0.8rem;
+			font-size: 0.875rem;
 		}
 		.meta {
 			margin-left: 8px;
@@ -1078,6 +1178,49 @@
 		}
 		.bulk {
 			gap: 0;
+			padding: 0 10px 5px;
+		}
+		.count {
+			justify-content: space-between;
+			flex: 1;
+			gap: 10px;
+		}
+		.count .action {
+			padding-inline: 0;
+		}
+		.count strong {
+			margin-right: 6px;
+		}
+		.commands {
+			display: grid;
+			grid-template-columns: repeat(4, minmax(0, 1fr));
+			width: 100%;
+			gap: 0;
+			padding-top: 4px;
+			border-top: 1px solid var(--line);
+		}
+		.commands.restore {
+			grid-template-columns: 1fr;
+		}
+		.commands .action {
+			padding: 3px 1px;
+			min-height: 46px;
+			flex-direction: column;
+			gap: 4px;
+			line-height: 1.2;
+			font-size: 0.8125rem;
+		}
+		.commands .critical {
+			margin: 0;
+		}
+		.long {
+			display: none;
+		}
+		.short {
+			display: inline;
+		}
+		.commands.restore .action {
+			flex-direction: row;
 		}
 	}
 	@container (max-width:460px) {
@@ -1093,15 +1236,14 @@
 			padding: 4px;
 			font-size: 0.79rem;
 		}
+		.tools select:lang(en) {
+			min-width: 6.8rem;
+		}
 		.tools input {
 			font-size: 0.9rem;
 		}
 		.modes .action {
 			padding-inline: 6px;
-		}
-		.views .icon-key {
-			min-width: 33px;
-			padding: 1px;
 		}
 		.ref {
 			display: none;
@@ -1115,9 +1257,6 @@
 		.strip {
 			font-size: 0.72rem;
 		}
-		.bulk .action {
-			padding-inline: 6px;
-		}
 	}
 	@container (max-width:365px) {
 		h1 {
@@ -1129,10 +1268,6 @@
 		}
 		.mast .action {
 			padding-inline: 6px;
-		}
-		.tools .choose-category,
-		.tools select {
-			min-width: 5rem;
 		}
 		.record {
 			grid-template-areas: 'img img' 'name name' 'cat cat' 'meta meta' 'date date';
@@ -1152,12 +1287,6 @@
 		.rows .meta {
 			text-align: left;
 		}
-		.bulk .action {
-			font-size: 0.75rem;
-		}
-		.bulk strong {
-			margin: 0;
-		}
 	}
 	@container (max-width:335px) {
 		.modes .action {
@@ -1167,9 +1296,6 @@
 		.mast .action {
 			line-height: 1.1;
 			overflow-wrap: anywhere;
-		}
-		.bar .views button {
-			min-width: 31px;
 		}
 	}
 </style>
