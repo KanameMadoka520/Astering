@@ -217,8 +217,7 @@ impl Lease {
                 }
                 state.published = Some(draft.clone());
                 state.draft = draft;
-                state.published_at =
-                    Utc::now().to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
+                state.published_at = crate::query::snapshot_instant(Utc::now());
             }
             Change::Unpublish => state.published = None,
         }

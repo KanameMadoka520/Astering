@@ -6,6 +6,7 @@ from pathlib import Path
 import fcntl
 import json
 import os
+import re
 import runpy
 import time
 
@@ -138,6 +139,19 @@ def checks(go,base,root,accounts):
     copy_snapshot(go,snapshot,uid,back=True)
     assert identity["normalized"](old(settings))==identity["normalized"](owner(settings))
     assert projection(client(go,None)(public))==projection(anonymous(public))
+    # Chrono can pad a fraction to nine digits. .81 reads time.Time and
+    # emits only significant digits, including in the anonymous projection.
+    original=snapshot.read_text()
+    for zone_suffix in ["Z","+05:45"]:
+        when="2026-03-19T13:40:00.123456780"+zone_suffix
+        fixed,n=re.subn(r'("published_at":\s*")[^"]+"',r'\g<1>'+when+'"',original)
+        assert n==1
+        snapshot.write_text(fixed)
+        copy_snapshot(go,snapshot,uid,back=True)
+        a,b=identity["normalized"](old(settings)),identity["normalized"](owner(settings))
+        assert a==b and a["published_at"]==when.replace("780","78")
+        assert projection(client(go,None)(public))==projection(anonymous(public))
+    print("ok • .81 fractional publication precision, UTC and non-hour local offset")
     owner(f"/tasks/{first}",method="PATCH",body=[{"op":"replace","path":"/title","value":"新标题"}])
     assert "新标题" in anonymous(public).text
     owner(unpublish,body={})

@@ -72,17 +72,7 @@ pub(super) fn encode(value: &impl Serialize) -> Result<Vec<u8>> {
 struct Instant(chrono::DateTime<Utc>);
 impl Serialize for Instant {
     fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
-        let t = self.0;
-        if t.timestamp_subsec_nanos() == 0 {
-            s.serialize_str(&t.format("%Y-%m-%dT%H:%M:%SZ").to_string())
-        } else {
-            let frac = format!("{:09}", t.timestamp_subsec_nanos());
-            s.serialize_str(&format!(
-                "{}.{}Z",
-                t.format("%Y-%m-%dT%H:%M:%S"),
-                frac.trim_end_matches('0')
-            ))
-        }
+        s.serialize_str(&crate::query::snapshot_instant(self.0))
     }
 }
 

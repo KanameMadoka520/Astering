@@ -61,6 +61,21 @@ impl Page {
         app.envelope(schema,json!({"items":items,"total":total,"page":self.number,"per_page":self.size,"total_pages":total/self.size + i64::from(total%self.size>0)}))
     }
 }
+/// File-backed .81 snapshots use Go's RFC3339Nano wire form. Chrono's
+/// AutoSi pads to a multiple of three digits, changing a read-after-write.
+pub(crate) fn snapshot_instant(value: impl Into<chrono::DateTime<chrono::FixedOffset>>) -> String {
+    let mut stamp = value
+        .into()
+        .to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
+    if stamp.contains('.') {
+        // Preserve the publisher's UTC offset, including non-hour offsets.
+        let end = stamp.len() - if stamp.ends_with('Z') { 1 } else { 6 };
+        let digits = stamp[..end].trim_end_matches('0').len();
+        stamp.replace_range(digits..end, "");
+    }
+    stamp
+}
+
 pub fn stamp(t: Option<chrono::NaiveDateTime>) -> String {
     t.map(|d| {
         d.and_utc()
@@ -107,6 +122,23 @@ pub(crate) fn conditional(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn snapshot_preserves_significant_nanoseconds_only() {
+        for suffix in [
+            "",
+            ".1",
+            ".12",
+            ".123",
+            ".000001",
+            ".00000001",
+            ".123456789",
+        ] {
+            let time = format!("2026-03-19T02:30:00{suffix}Z");
+            let input = time.parse::<chrono::DateTime<chrono::Utc>>().unwrap();
+            assert_eq!(snapshot_instant(input), time);
+        }
+    }
+
     #[test]
     fn page_is_capped_and_overflow_is_rejected() {
         let p = Page::parse(

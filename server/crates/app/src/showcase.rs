@@ -141,7 +141,14 @@ impl Draft {
 struct Document {
     draft: Draft,
     published: Option<Draft>,
+    #[serde(deserialize_with = "publication_time")]
     published_at: String,
+}
+
+fn publication_time<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> std::result::Result<String, D::Error> {
+    chrono::DateTime::<chrono::FixedOffset>::deserialize(input).map(crate::query::snapshot_instant)
 }
 
 impl Default for Document {
