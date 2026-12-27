@@ -1,4 +1,5 @@
-import { exclusive } from './accountChanges'
+import { firstProfile } from './firstProfile'
+import { exclusive, loginNotice, watchLogin, type LoginGuard, type LoginNotice } from './accountChanges'
 import { patchConflict } from './patchFailure'
 import { retryAt } from './retry'
 import { linkLifetime, watchGuest } from '../guest/lease'
@@ -176,8 +177,13 @@ export type SignIn =
 	| { kind: 'resume' }
 	| { kind: 'login'; body: LoginWritable }
 	| { kind: 'switch'; session_id: string }
-export async function signIn(request: SignIn, expired: () => void, signal: AbortSignal): Promise<Session> {
+export async function signIn(
+	request: SignIn,
+	expired: (guard?: LoginGuard, notice?: LoginNotice) => void,
+	signal: AbortSignal,
+): Promise<Session> {
 	return exclusive(async () => {
+		const unchanged = watchLogin()
 		const options = { client: anonymous, signal }
 		const result =
 			request.kind === 'openid'
@@ -196,7 +202,10 @@ export async function signIn(request: SignIn, expired: () => void, signal: Abort
 							})
 						: await api.authRefreshToken(options)
 		if (!result.data.token) throw new Failure(401)
-		const session = new Session(result.data.token, expired)
+		const session = new Session(result.data.token, expired, undefined, {
+			unchanged,
+			resume: request.kind === 'resume',
+		})
 		try {
 			const { data } = await api.userShow({ client: session.client, signal })
 			if (!data.id) throw new Failure(401)
@@ -238,6 +247,7 @@ export class Session {
 	}
 	set user(value: UserInfoBody) {
 		this.check()
+		if (!this.guest && !this.key.startsWith(String(value.id) + '/')) throw new Failure(403)
 		if (this.profile.current?.id !== undefined && this.profile.current.id !== value.id) throw new Failure(403)
 		this.profile.current = value
 	}
@@ -335,8 +345,9 @@ export class Session {
 
 	constructor(
 		token: string,
-		private expired: () => void,
+		private expired: (guard?: LoginGuard, notice?: LoginNotice) => void,
 		readonly guest?: number,
+		bootstrap?: { unchanged: LoginGuard; resume: boolean },
 	) {
 		this.token = token
 		this.key = guest ? 'guest' : keyOf(token)
@@ -360,11 +371,24 @@ export class Session {
 					signal.throwIfAborted()
 					const headers = new Headers(req.headers)
 					headers.set('Authorization', 'Bearer ' + this.token)
-					const res = await fetch(req, {
-						signal,
-						headers,
-						credentials: this.guest ? 'omit' : req.credentials,
-					})
+					const read = () =>
+						fetch(req, {
+							signal,
+							headers,
+							credentials: this.guest ? 'omit' : req.credentials,
+						})
+					const guard = bootstrap
+					bootstrap = undefined
+					const res =
+						guard && !this.guest && !this.user && req.method === 'GET' && req.url === baseUrl + '/user'
+							? await firstProfile(
+									read,
+									signal,
+									() =>
+										original === this.token &&
+										guard.unchanged(guard.resume ? (value) => this.matchesLegacy(value) : undefined),
+								)
+							: await read()
 					this.check()
 					return res
 				}
@@ -531,6 +555,7 @@ export class Session {
 		}
 		return (this.renewing ??= exclusive(async () => {
 			this.check()
+			const unchanged = watchLogin()
 			try {
 				if (this.device) {
 					try {
@@ -551,9 +576,14 @@ export class Session {
 				this.token = data.token
 				this.subscribe?.()
 			} catch (error) {
-				if (error instanceof Failure && [400, 401, 403].includes(error.status)) {
+				if (
+					!this.signal.aborted &&
+					error instanceof Failure &&
+					([400, 401, 403].includes(error.status) || loginNotice(error))
+				) {
+					const notice = loginNotice(error)
+					this.expired(notice ? unchanged : undefined, notice)
 					this.close()
-					this.expired()
 				}
 				throw error
 			}

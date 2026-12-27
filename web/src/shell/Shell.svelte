@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { scheduled } from '../management/access'
 	import { viewIdentity } from '../core/viewIdentity'
 	import ProjectView from '../workspace/Project.svelte'
 	import SignOutAll from './SignOutAll.svelte'
@@ -98,6 +99,10 @@
 	let online = $state(navigator.onLine),
 		expanded = $state(readPreference('rail', ['open', 'closed'], 'closed') === 'open')
 	let masked = $state(false)
+	let scheduledDeletion = $derived(!masked && !session.guest && scheduled(session.user.deletion_scheduled_at))
+	let deletionHint = $derived(
+		zh ? '账号待注销，查看或撤销申请' : 'Account deletion pending. Review or cancel.',
+	)
 	const meter = untrack(() => monitor(session, () => !masked && online))
 	$effect(() => {
 		if (masked) meter.close()
@@ -530,10 +535,17 @@
 	{#if !masked && !session.guest && route.name !== 'ai'}
 		<div class="board-companion" bind:this={dockHost}></div>
 	{/if}
-	<button class="action identity" aria-label={labels.account} onclick={showAccount}>
-		<span class="avatar">{name.slice(0, 1).toUpperCase()}</span><span class="unique">{name}</span><ChevronDown
-			size={14}
-		/>
+	<button
+		class="action identity"
+		aria-label={scheduledDeletion ? labels.account + ' · ' + deletionHint : labels.account}
+		title={scheduledDeletion ? deletionHint : undefined}
+		onclick={showAccount}
+	>
+		<span class={['avatar', { warning: scheduledDeletion }]}>
+			{scheduledDeletion ? '!' : name.slice(0, 1).toUpperCase()}
+		</span><span class="unique">
+			{scheduledDeletion ? (zh ? '待注销' : 'Deletion pending') : name}
+		</span><ChevronDown size={14} />
 	</button>
 </header>
 <Release {nav} {zh} enabled={online && !session.guest && !masked} />
@@ -858,6 +870,18 @@
 			{#if !masked}
 				<hr />
 				<p>{name}</p>
+				{#if scheduledDeletion}
+					<a
+						class="deletion-link"
+						href="/user/settings/deletion"
+						onclick={(event) => {
+							account?.close()
+							go(event, '/user/settings/deletion')
+						}}
+					>
+						{deletionHint}
+					</a>
+				{/if}
 				{#if deviceSupported}
 					<button class="action" onclick={openDevice}>
 						<Smartphone size={18} />{zh ? '客户端设置' : 'App settings'}
@@ -1084,6 +1108,10 @@
 		color: var(--surface);
 		font-size: min(0.75rem, 18px);
 	}
+	.avatar.warning {
+		background: var(--warn);
+		font-weight: 900;
+	}
 	.offline {
 		display: inline-flex;
 		align-items: center;
@@ -1215,6 +1243,13 @@
 	.settings a {
 		color: var(--muted);
 		font-size: 0.8rem;
+	}
+	.settings .deletion-link {
+		margin: 0;
+		padding: 12px;
+		color: var(--warn);
+		font-size: 0.94rem;
+		font-weight: 650;
 	}
 	hr {
 		border: 0;

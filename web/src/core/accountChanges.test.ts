@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { accountChanges, exclusive, refreshLock } from './accountChanges'
+import { accountChanges, exclusive, refreshLock, loginNotice, watchLogin } from './accountChanges'
 
 const marker = 'astering.session.change'
 afterEach(() => vi.unstubAllGlobals())
@@ -148,5 +148,87 @@ describe('mixed .81 and 3.0 browser sessions', () => {
 		f.deliver({ stamp: 'other' })
 		f.restore()
 		expect(f.lost).toHaveBeenCalledTimes(2)
+	})
+})
+
+describe('account continuity while resuming a cookie', () => {
+	it('does not drop an old tab until a pending cookie response can be compared', () => {
+		const f = fixture()
+		f.data.set('token', 'bob.1')
+		const pending = f.changes.resume()
+		f.focus()
+		f.restore()
+		expect(f.lost).not.toHaveBeenCalled()
+		expect(pending.unchanged((v) => v === 'bob.1')).toBe(true)
+		expect(pending.unchanged((v) => v === 'alice.1')).toBe(false)
+		pending.finish()
+		f.focus()
+		expect(f.lost).toHaveBeenCalledOnce()
+	})
+	it('rejects a late response and keeps the replacement legacy credential', () => {
+		const f = fixture()
+		const pending = f.changes.resume()
+		f.data.set('token', 'bob.1')
+		f.notify('token')
+		expect(f.lost).toHaveBeenCalledOnce()
+		expect(pending.unchanged()).toBe(false)
+		f.changes.reject(pending.unchanged, 'resume')
+		expect(f.data.get('token')).toBe('bob.1')
+		expect(f.post).not.toHaveBeenCalled()
+	})
+	it('does not let a previous cancellation remove a second pending guard', () => {
+		const f = fixture()
+		f.data.set('token', 'bob.1')
+		const before = f.changes.resume()
+		const current = f.changes.resume()
+		before.finish()
+		f.focus()
+		expect(f.lost).not.toHaveBeenCalled()
+		current.finish()
+		f.focus()
+		expect(f.lost).toHaveBeenCalledOnce()
+	})
+	it.each(['resume', 'live'] as const)('clears only a matching, unchanged legacy login on %s', (source) => {
+		const f = fixture()
+		const stale = watchLogin()
+		f.data.set(marker, 'changed')
+		f.changes.reject(stale, source)
+		expect(f.post).not.toHaveBeenCalled()
+		const current = watchLogin()
+		f.changes.reject(current, source)
+		f.changes.reject(current, source)
+		expect(f.data.has('token')).toBe(false)
+		expect(f.post).toHaveBeenCalledOnce()
+		expect([...f.data.keys()]).toEqual([marker])
+	})
+	it('protects another session and independent desktop OAuth credentials', () => {
+		const f = fixture()
+		f.data.set('token', 'bob.1')
+		f.changes.reject(watchLogin(), 'live')
+		f.data.set('desktopOAuthRefreshToken', 'desktop')
+		f.changes.reject(watchLogin(), 'resume')
+		expect(f.post).not.toHaveBeenCalled()
+		expect(f.data.get('token')).toBe('bob.1')
+		expect(f.data.get('desktopOAuthRefreshToken')).toBe('desktop')
+	})
+	it('treats a new browser without a stored legacy credential as signed out locally', () => {
+		const f = fixture({ legacy: false })
+		f.changes.reject(watchLogin(), 'resume')
+		expect(f.post).not.toHaveBeenCalled()
+		f.changes.reject(watchLogin(), 'live')
+		expect(f.post).toHaveBeenCalledOnce()
+	})
+	it('distinguishes authoritative failures from cookie races and network errors', () => {
+		for (const code of [16002, 16003]) expect(loginNotice({ status: 401, code })).toBe('expired')
+		for (const [code, reason] of [
+			[1012, 'pending'],
+			[1020, 'disabled'],
+			[1031, 'bot'],
+			[1040, 'locked'],
+		] as const)
+			expect(loginNotice({ status: 412, code })).toBe(reason)
+		for (const code of [11, 16004, 16005]) expect(loginNotice({ status: 401, code })).toBeUndefined()
+		for (const code of [1017, 1039, 16002]) expect(loginNotice({ status: 412, code })).toBeUndefined()
+		for (const status of [0, 401, 403, 412, 429, 503]) expect(loginNotice({ status })).toBeUndefined()
 	})
 })

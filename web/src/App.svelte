@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte'
-	import { accountChanges } from './core/accountChanges'
+	import { accountChanges, loginNotice, type LoginNotice } from './core/accountChanges'
 	import { forgetDevice } from './native/bridge'
 	import { QueryClientProvider } from '@tanstack/svelte-query'
 	import { Cooldown } from './core/cooldown.svelte'
@@ -17,6 +17,7 @@
 	import { readPreference, writePreference, type Theme } from './shell/prefs'
 
 	let session = $state.raw<Session>()
+	let notice = $state<LoginNotice>()
 	let pending = $state(true),
 		offline = $state(false)
 	let lang = $state<Lang>(
@@ -54,6 +55,7 @@
 			: readPreference('theme', appearances, 'auto')
 	}
 	function reset() {
+		notice = undefined
 		generation++
 		authenticating?.abort()
 		authenticating = undefined
@@ -76,21 +78,44 @@
 		channel?.publish()
 	}
 	async function login(req: SignIn) {
+		notice = undefined
 		const cycle = ++generation
 		authenticating?.abort()
 		const current = new AbortController()
 		authenticating = current
+		const guard = req.kind === 'resume' ? channel?.resume() : undefined
 		const next = await signIn(
 			req,
-			() => {
-				if (generation === cycle) reset()
+			(proof, reason) => {
+				if (generation !== cycle) return
+				if (proof) channel?.reject(proof, 'live')
+				reset()
+				notice = reason
 			},
 			current.signal,
-		).finally(() => {
-			if (authenticating === current) authenticating = undefined
-		})
+		)
+			.catch((error) => {
+				if (cycle !== generation) throw new DOMException('Session changed', 'AbortError')
+				notice = error instanceof Failure ? loginNotice(error) : undefined
+				if (notice) {
+					if (guard) channel?.reject(guard.unchanged, 'resume')
+					offline = false
+				}
+				throw error
+			})
+			.finally(() => {
+				guard?.finish()
+				if (authenticating === current) authenticating = undefined
+			})
 		if (cycle !== generation) {
 			next.close()
+			return
+		}
+		if (guard && !guard.unchanged((value) => next.matchesLegacy(value))) {
+			next.close()
+			remoteChange++
+			reset()
+			nav.afterSignOut()
 			return
 		}
 		session?.close()
@@ -169,7 +194,10 @@
 				.catch((error) => {
 					if (error instanceof DOMException && error.name === 'AbortError') return
 					renewal.capture(error)
-					offline = !(error instanceof Failure && [400, 401, 403].includes(error.status))
+					offline = !(
+						error instanceof Failure &&
+						([400, 401, 403].includes(error.status) || loginNotice(error))
+					)
 					if (!offline && !session) forgetDevice()
 				})
 				.finally(() => (pending = false))
@@ -256,6 +284,7 @@
 			{language}
 			{login}
 			{offline}
+			{notice}
 		/>
 	{/key}
 {/if}

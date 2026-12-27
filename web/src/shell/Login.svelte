@@ -6,6 +6,7 @@
 	import { legalLink } from '../core/instance'
 	import type { AuthInfo, Provider, VikunjaInfos } from '@sdk/types.gen'
 	import SignOutAll from './SignOutAll.svelte'
+	import { loginNotice, type LoginNotice } from '../core/accountChanges'
 	import type { Cooldown } from '../core/cooldown.svelte'
 	import CooldownMessage from '../access/CooldownMessage.svelte'
 	import { retryClearBrowser, anonymous, Failure, accounts, forget, type SignIn } from '../core/session'
@@ -21,6 +22,7 @@
 		change,
 		navigate,
 		offline = false,
+		notice,
 		partialSignOut,
 		cleared,
 		credentials,
@@ -34,6 +36,7 @@
 		language: () => void
 		login: (req: SignIn) => Promise<void>
 		offline?: boolean
+		notice?: LoginNotice
 		credentials: Cooldown
 		renewal: Cooldown
 		accountsChanged: boolean
@@ -41,6 +44,22 @@
 		cleared: () => void
 	} = $props()
 	let zh = $derived(lang === 'zh-CN')
+	const reasons: Record<LoginNotice, [string, string]> = {
+		expired: ['登录已失效，请重新登录。', 'Your session ended. Please sign in again.'],
+		pending: [
+			'账号尚未激活，请先点击邮件中的确认链接。',
+			'Check your inbox and confirm your email before signing in.',
+		],
+		disabled: [
+			'账号已停用，请查看邮件或联系管理员。',
+			'This account is disabled. Check your email or contact your administrator.',
+		],
+		locked: [
+			'登录失败次数过多，账号已锁定。请重置密码或联系管理员。',
+			'Too many failed sign-in attempts. Reset your password or contact your administrator to unlock this account.',
+		],
+		bot: ['机器人账号无法登录网页，请改用个人账号。', 'Bots cannot sign in here. Use your personal account.'],
+	}
 	let username = $state(''),
 		password = $state(''),
 		otp = $state(''),
@@ -140,7 +159,8 @@
 			if (/^\/(?:projects|tasks|ai|calendar|notes|compass|drive|user)(?:\/|$)/.test(action.target))
 				navigate(action.target)
 		} catch (e) {
-			if (credentials.capture(e)) {
+			if (e instanceof Failure && loginNotice(e)) choose(undefined)
+			else if (credentials.capture(e)) {
 				providerError = zh ? '请重新选择登录服务。' : 'Choose the sign-in provider again.'
 			} else if (e instanceof Failure && (e.code === 1017 || e.code === 1039)) {
 				challenge = action.provider
@@ -178,7 +198,7 @@
 		try {
 			await op()
 		} catch (e) {
-			if (clock.capture(e)) return
+			if (clock.capture(e) || (e instanceof Failure && loginNotice(e) === notice && !!notice)) return
 			if (e instanceof Failure && (e.code === 1017 || e.code === 1039)) {
 				code = true
 				otp = ''
@@ -305,7 +325,9 @@
 				{:else if entry?.kind === 'authorize'}<p class="notice">
 						{zh ? '登录后可核对应用权限，再决定是否授权。' : 'Review app access after signing in.'}
 					</p>{/if}
-				{#if offline}
+				{#if notice}<p class="notice session-rejected" role="status">
+						{reasons[notice][zh ? 0 : 1]}
+					</p>{:else if offline}
 					<CooldownMessage {zh} clock={renewal} />
 					<p class="issue">
 						{zh ? '无法恢复登录。' : 'Unable to restore your session.'}

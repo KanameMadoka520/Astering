@@ -28,6 +28,34 @@ export function exclusive<T>(op: () => Promise<T>, signal?: AbortSignal): Promis
 		: navigator.locks.request(refreshLock, run)
 }
 
+// Compare only, never adopt or send the previous client's access token.
+// A rotation, account change or logout during the request invalidates the guard.
+export function watchLogin() {
+	const revision = read(key)
+	const previous = read(legacy)
+	return (matches?: (value: string) => boolean) =>
+		revision === read(key) && previous === read(legacy) && (!previous || !matches || matches(previous))
+}
+export type LoginGuard = ReturnType<typeof watchLogin>
+
+// Only authoritative session or account rejections may affect other tabs.
+// 16004 lost a cookie rotation, 16005 has no cookie. Neither proves revocation.
+export function loginNotice({ status, code }: { status: number; code?: number }) {
+	if (status === 401 && (code === 16002 || code === 16003)) return 'expired'
+	if (status !== 412) return
+	switch (code) {
+		case 1012:
+			return 'pending'
+		case 1020:
+			return 'disabled'
+		case 1031:
+			return 'bot'
+		case 1040:
+			return 'locked'
+	}
+}
+export type LoginNotice = NonNullable<ReturnType<typeof loginNotice>>
+
 function stamp() {
 	// No identity, credential, email, timing or device information is shared.
 	return [...crypto.getRandomValues(new Uint32Array(4))].map((n) => n.toString(16).padStart(8, '0')).join('')
@@ -38,6 +66,7 @@ export function accountChanges(invalidate: () => void, sameSession: (value: stri
 	const options = { signal: lifetime.signal }
 	let seen = read(key)
 	let legacyPresent = !!read(legacy)
+	let resuming: LoginGuard | undefined
 	let channel: BroadcastChannel | undefined
 	const receive = (next: string | null | undefined) => {
 		if (next !== undefined && next === seen) return
@@ -66,6 +95,9 @@ export function accountChanges(invalidate: () => void, sameSession: (value: stri
 			return
 		}
 		if (next !== seen) return receive(next)
+		// When an old tab still exists, visibility can change before /user
+		// has verified the cookie. Only defer the exact pending login.
+		if (resuming?.()) return
 		// .81 may rotate its JWT without changing the user or login.
 		// Never adopt the token or forward it anywhere.
 		const token = read(legacy)
@@ -106,29 +138,49 @@ export function accountChanges(invalidate: () => void, sameSession: (value: stri
 		},
 		options,
 	)
+	function announce(clearDesktop: boolean) {
+		const id = stamp()
+		seen = id
+		legacyPresent = false
+		try {
+			localStorage.setItem(key, id)
+		} catch {
+			/* Fall back to the live channel. */
+		}
+		try {
+			// Explicit sign-in/out changes the cookie shared with .81.
+			// Clear its obsolete credentials, never publish our new JWT.
+			localStorage.removeItem(legacy)
+			if (clearDesktop) localStorage.removeItem('desktopOAuthRefreshToken')
+		} catch {
+			/* No persistent storage is available here. */
+		}
+		try {
+			channel?.postMessage({ stamp: id })
+		} catch {
+			/* Storage notification already attempted. */
+		}
+	}
 	return {
+		resume() {
+			const unchanged = watchLogin()
+			resuming = unchanged
+			return {
+				unchanged,
+				finish() {
+					if (resuming === unchanged) resuming = undefined
+				},
+			}
+		},
+		reject(unchanged: LoginGuard, source: 'live' | 'resume') {
+			if (!unchanged(source === 'live' ? sameSession : undefined)) return
+			// A rejected cookie on a fresh page cannot invalidate the desktop
+			// client's independent OAuth grant or a different signed-in tab.
+			if (read('desktopOAuthRefreshToken') || (source === 'resume' && !read(legacy))) return
+			announce(false)
+		},
 		publish() {
-			const id = stamp()
-			seen = id
-			legacyPresent = false
-			try {
-				localStorage.setItem(key, id)
-			} catch {
-				/* Fall back to the live channel. */
-			}
-			try {
-				// Explicit sign-in/out changes the cookie shared with .81.
-				// Clear its obsolete credentials, never publish our new JWT.
-				localStorage.removeItem(legacy)
-				localStorage.removeItem('desktopOAuthRefreshToken')
-			} catch {
-				/* No persistent storage is available here. */
-			}
-			try {
-				channel?.postMessage({ stamp: id })
-			} catch {
-				/* Storage notification already attempted. */
-			}
+			announce(true)
 		},
 		close() {
 			lifetime.abort()
