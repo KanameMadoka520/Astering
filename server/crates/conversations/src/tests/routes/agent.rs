@@ -370,6 +370,7 @@ impl Tools for TestTools {
 }
 mod conversation;
 mod external;
+mod grants;
 struct Fixture;
 #[async_trait]
 impl Gateway for Fixture {
@@ -377,6 +378,9 @@ impl Gateway for Fixture {
         &self,
         endpoint: astering_agent_runtime::mcp::Endpoint,
     ) -> std::result::Result<Box<dyn astering_agent_runtime::mcp::Peer>, Failure> {
+        if endpoint.url() == "https://scope.invalid/mcp" {
+            return Ok(Box::new(grants::ScopePeer));
+        }
         assert_eq!(endpoint.url(), "https://remote.invalid/mcp");
         Ok(Box::new(external::FakeServer))
     }
@@ -519,6 +523,13 @@ impl Gateway for Fixture {
             }
         }
 
+        if let Some(message) = grants::respond(messages, tools).await {
+            return Ok(Answer {
+                message,
+                model: "fixture".into(),
+                ..Default::default()
+            });
+        }
         let mut msg = Message::new("assistant", "");
         let call = |name: &str, arguments: Value| Call {
             id: Uuid::new_v4().to_string(),

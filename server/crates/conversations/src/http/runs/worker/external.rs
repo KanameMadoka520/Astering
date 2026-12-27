@@ -27,6 +27,14 @@ impl Worker {
     pub(super) async fn selected_mcp(
         &self,
     ) -> Outcome<std::collections::BTreeMap<String, Connection>> {
+        if let Some(parent) = &self.lease.parent
+            && (self.engine.input.mode != astering_agent_runtime::Mode::Read
+                || self.engine.input.enable_subagents
+                || self.engine.input.allow_delete
+                || self.engine.input.mcp_server_ids != parent.read_servers)
+        {
+            return Err(ToolError::Denied);
+        }
         let selected = mcp::selected(
             &self.lease.api,
             &self.lease.actor,
@@ -44,7 +52,7 @@ impl Worker {
         Ok(selected)
     }
     pub(super) async fn discover_mcp(&mut self, call: &Call) -> Outcome<Value> {
-        if self.lease.parent.is_some() || self.engine.input.mcp_server_ids.is_empty() {
+        if self.engine.input.mcp_server_ids.is_empty() {
             return Err(ToolError::Denied);
         }
         let request: Find = serde_json::from_value(call.args()?).map_err(|_| ToolError::Invalid)?;
@@ -57,7 +65,8 @@ impl Worker {
                 .values()
                 .map(|c| {
                     json!({"id":c.id,"name":c.name,"preset":c.preset,
-            "allow_write":c.allow_write,"allow_delete":c.allow_delete})
+            "allow_write":self.lease.parent.is_none() && c.allow_write,
+            "allow_delete":self.lease.parent.is_none() && c.allow_delete})
                 })
                 .collect::<Vec<_>>();
             return Ok(
@@ -85,6 +94,9 @@ impl Worker {
         self.authorized().await.map_err(|_| ToolError::Denied)?;
         let query = request.query.trim().to_lowercase();
         catalog.retain(|t| {
+            if self.lease.parent.is_some() && (!t.read_only || t.destructive) {
+                return false;
+            }
             query.is_empty()
                 || format!("{} {}", t.name, t.description)
                     .to_lowercase()
@@ -123,9 +135,6 @@ impl Worker {
         )
     }
     async fn proposal(&self, call: &Call) -> Outcome<(Plan, Box<dyn Peer>, Invoke)> {
-        if self.lease.parent.is_some() {
-            return Err(ToolError::Denied);
-        }
         let args = call.args()?;
         let req: Invoke = serde_json::from_value(args.clone()).map_err(|_| ToolError::Invalid)?;
         let c = self
@@ -155,6 +164,11 @@ impl Worker {
             .into_iter()
             .find(|t| t.name == req.tool_name)
             .ok_or(ToolError::Missing)?;
+        // A server's readOnlyHint is not a grant. The local connection
+        // policy must explicitly classify this tool as read-only.
+        if self.lease.parent.is_some() && (!tool.read_only || tool.destructive) {
+            return Err(ToolError::Denied);
+        }
         if tool.ticket != *ticket {
             return Err(ToolError::Conflict);
         }

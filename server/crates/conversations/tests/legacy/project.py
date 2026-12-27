@@ -46,6 +46,12 @@ use serde::{Deserialize, Serialize};"""
         extra = "Clone, " if name == "ChatAttachment" else ""
         yield f"\n#[derive({extra}Default, Deserialize, Serialize)]\n#[serde(default)]"
         yield f"pub(crate) struct {name} {{"
+        if name == "RunResult":
+            yield '    #[cfg(feature = "http")]'
+            yield '    #[serde(skip_serializing_if = "Option::is_none")]'
+            yield '    pub subagent_access: Option<astering_agent_runtime::ChildAccess>,'
+            yield '    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]'
+            yield '    pub subagent_servers: std::collections::BTreeMap<String, String>,'
         exported = set()
         for line in go[name].splitlines():
             field = re.search(r'^\s*\w+\s+([\w.\[\]*]+)\s+`json:"([^"]+)', line)

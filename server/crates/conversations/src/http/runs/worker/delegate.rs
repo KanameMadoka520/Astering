@@ -6,6 +6,7 @@ use tokio::task::JoinSet;
 pub(super) struct Parent {
     slot: Arc<Slot>,
     index: usize,
+    pub(super) read_servers: Vec<String>,
 }
 
 impl Parent {
@@ -32,6 +33,49 @@ impl Worker {
         }
         slot.changed();
     }
+    // Resolve only the IDs explicitly attached to this turn. An older image
+    // must be re-referenced by ID at admission. Reopen it here so removal,
+    // a broken reference, or a concurrent account change fails closed.
+    async fn child_images(&self, vision: bool) -> std::result::Result<Option<Message>, ToolError> {
+        let ids = self.engine.subagent_access.image_ids.clone();
+        if ids.is_empty() {
+            return Ok(None);
+        }
+        let turn = self.turn["id"]
+            .as_str()
+            .ok_or(ToolError::Denied)?
+            .to_owned();
+        if !self.engine.interactive || !vision {
+            return Err(ToolError::Denied);
+        }
+        self.lease
+            .read_chat(move |inner, files, access, chat| {
+                let current = chat
+                    .turns
+                    .last()
+                    .filter(|row| row.id == turn)
+                    .ok_or(Error::Changed)?;
+                let mut evidence = resources::attachments::Evidence::open(
+                    inner,
+                    files,
+                    access,
+                    &chat,
+                    true,
+                    Default::default(),
+                )?;
+                let mut message = Message::new("user", "");
+                for id in ids {
+                    let item = current
+                        .attachments
+                        .iter()
+                        .find(|a| a.id == id && a.mime.starts_with("image/"))
+                        .ok_or(Error::Missing)?;
+                    evidence.load(&mut message, &id, Some(item))?;
+                }
+                Ok(Some(message))
+            })
+            .await
+    }
     pub(super) async fn delegate(
         &mut self,
         call: &Call,
@@ -42,6 +86,13 @@ impl Worker {
             self.engine.resolve(None, Err(ToolError::Denied), 0);
             return Ok(());
         }
+        let evidence = match self.child_images(selection.image).await {
+            Ok(data) => data,
+            Err(error) => {
+                self.engine.resolve(None, Err(error), elapsed(started));
+                return Ok(());
+            }
+        };
         let first = self.engine.result["subagents"]
             .as_array()
             .map_or(0, Vec::len);
@@ -59,7 +110,16 @@ impl Worker {
         self.publish_group();
         let lease = &self.lease;
         let mut running = JoinSet::new();
-        for (i, engine) in engines.into_iter().enumerate() {
+        for (i, mut engine) in engines.into_iter().enumerate() {
+            if let Some(selected) = evidence.as_ref() {
+                let Some(goal) = engine.messages.last_mut().filter(|m| m.role == "user") else {
+                    return Err("DELEGATION_INTERRUPTED".into());
+                };
+                goal.pictures.clone_from(&selected.pictures);
+                goal.attachment_bytes = selected.attachment_bytes;
+                goal.attachment_context
+                    .clone_from(&selected.attachment_context);
+            }
             let index = first + i;
             let worker = Worker {
                 engine,
@@ -73,6 +133,7 @@ impl Worker {
                     parent: Some(Parent {
                         slot: lease.slot.clone(),
                         index,
+                        read_servers: self.engine.subagent_access.mcp_server_ids.clone(),
                     }),
                     slot: Arc::new(Slot {
                         cancel: lease.slot.cancel.child_token(),

@@ -41,7 +41,7 @@ impl State {
             defs.extend(super::external::definitions())
         }
         if self.input.enable_subagents && !required {
-            defs.push(super::delegate::delegate_definition())
+            defs.push(self.subagent_access.definition())
         }
         if configured && self.input.search_mode != Search::Off {
             defs.push(search_definition(required))

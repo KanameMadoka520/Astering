@@ -798,4 +798,29 @@ python3 -B "$probe/compare_agent.py" target/conversations-go-imgagent1.log targe
 python3 -B "$probe/test_agent_guards.py"
 ```
 
-实测两端 23 项匹配，Rust 两组集成测试全过，检查器 4 例覆盖漏项、失败、重复、混杂、非预期成功。原版与新实现的默认子代理授权范围另有差异，尚需额外检查。上述工具调用的效力边界是已测的权限、状态和副作用，未覆盖全部真实模型、外部服务和 Android 宿主。
+实测两端 23 项匹配，Rust 两组集成测试全过，检查器 4 例覆盖漏项、失败、重复、混杂、非预期成功。默认子代理授权范围的差异见下节。上述工具调用的效力边界是已测的权限、状态和副作用，未覆盖全部真实模型、外部服务和 Android 宿主。
+
+### 子代理如何取得本轮所需的资料
+
+旧版 `pkg/modules/tcyai/subagent.go` 从主对话复制已选 MCP 的 ID 和已知附件。3.0 保留并行调查，改为单轮额外授权。已有场景仍可启用子代理，未另选时仅可调查主对话允许读取的本地模块，以及按本轮搜索参数发起检索。旧记录缺少独立授权范围时，执行记录会说明这一点。恢复历史任务不会自动开放 MCP 或历史图片。
+
+在消息的场景面板打开并行调查，可以从本轮已选的连接中勾选只读 MCP，从草稿和本会话历次发出的图片中按名称选图。选择历史图片会把同一个附件引用加到本轮，最多合计 16 个文件。已移除、缺失、非图片文件均不供选择。全部子代理共用此范围和主模型。主模型仍能传递必要文字，外部工具的调用参数会发给该工具所在服务。发送前可清空选择，发送后会重置，历史回合按当时的服务端名称和 ID 显示授权回执。
+
+- 仅持久会话发消息接口接受 `subagent_access` 扩展，包含 `mcp_server_ids` 和 `image_ids` 两个数组。两者分别取自主会话明确选择的连接和本轮附件。若有任一选择，必须提供设置版本，涉及 MCP 还须提供匹配的连接修订。独立运行和自动化不能设置这份授权，模型发出的 `delegate_tasks` 参数也不能授予额外访问。
+- 新增范围参与请求指纹，同一请求号更改授权会冲突。检查点加密保存范围，回执只保留授权列表和服务名，不包含接口地址、密钥或图片字节。子代理从当前账户、本会话、本轮的附件关系重新读取指定图片，不继承父级的工具票据或完整消息。
+- 写操作、继续委派、访问未选连接、列出其他历史附件均受执行器限制。MCP 的只读资格取自用户配置或预设策略。远端的 `readOnlyHint` 不能把写工具变成可读。子代理单独发现契约，调用前重查用户、共享连接与 MCP 修订。远端服务实际行为取决于运营者，仍须只把可信接口标为只读。
+
+进入 `server`，沿用上文隔离 PostgreSQL、合成 Go 夹具和浏览器环境。所有 MCP 和模型均由测试进程模拟，禁止向真实服务发送测试数据。
+
+```sh
+set -eo pipefail
+ASTERING_AGENT_WITNESS=1 nice -n15 cargo test --offline --locked -j1 -p astering-conversations --all-features --lib -- private_profiles resume_v81 child_grants --ignored --nocapture --test-threads=1 2>&1 | tee target/conversations-contract3.log
+python3 -B crates/conversations/tests/legacy/compare_agent.py target/conversations-go-imgagent1.log target/conversations-contract3.log
+nice -n15 cargo test --offline --locked -j1 -p astering-agent-runtime --lib
+export ASTERING_TEST_MODEL=local ASTERING_DELEGATE_ONLY=1
+ENGINE=chromium nice -n15 cargo test --offline --locked -j1 -p astering-conversations --all-features --lib -- browser_journey --ignored --nocapture --test-threads=1
+```
+
+- 三组 Rust 集成用例通过。与固定旧版的 23 个运行时检查点继续匹配。新用例验证换号、未确认修订、无效范围、两图仅共享一图、父级无人值守写权限不传递、伪称只读的写工具、重发和工具发现后撤销。只有获准的模拟读取到达调用端一次，业务写入为零。
+- `pnpm exec vitest run --maxWorkers=1 src/conversations` 通过 97 项，`pnpm typecheck` 零错误零警告。新浏览器步骤按 POST 响应中的最新回合检查回执，不使用旧回合结果充当本轮成功。
+- Chromium 实测 1440 和 390 像素中文、320 和 430 像素英文，WebKit 实测 1440 像素中文和 320 像素英文。六组均通过多选、清空、历史图引用、发送后重置、连接撤选、回执检查和无横向溢出检查。详见隔离目录下的 `target/conversations-grant-chromium-3.log` 与 `target/conversations-grant-webkit-1.log`。

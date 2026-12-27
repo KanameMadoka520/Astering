@@ -175,6 +175,11 @@ pub(crate) struct SteeringInstruction {
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
 pub(crate) struct RunResult {
+    #[cfg(feature = "http")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subagent_access: Option<astering_agent_runtime::ChildAccess>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub subagent_servers: std::collections::BTreeMap<String, String>,
     #[serde(deserialize_with = "null_vec")]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub subagents: Vec<SubagentTask>,

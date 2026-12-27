@@ -11,6 +11,7 @@ use uuid::Uuid;
 mod context;
 mod conversation;
 mod delegate;
+pub use delegate::ChildAccess;
 mod discovery;
 mod external;
 mod receipts;
@@ -22,6 +23,8 @@ mod search;
 #[derive(Serialize, Deserialize)]
 pub struct State {
     pub input: Options,
+    #[serde(default, skip_serializing_if = "ChildAccess::empty")]
+    pub subagent_access: ChildAccess,
     #[serde(default)]
     pub mcp_revisions: std::collections::BTreeMap<String, String>,
     #[serde(default)]
@@ -204,6 +207,7 @@ impl State {
             "budget":{"round_limit":input.max_rounds,"operation_limit":input.max_operations,"timeout_seconds":input.timeout_seconds,"token_limit":input.token_budget,"rounds":0,"operations":0}});
         Self {
             input,
+            subagent_access: Default::default(),
             messages,
             history_start,
             anchor,

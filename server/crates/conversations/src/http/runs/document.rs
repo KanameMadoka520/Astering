@@ -322,6 +322,24 @@ impl Source<'_> {
             &input.page_context,
             Some(anchor(started, self.zone)),
         );
+        if engine.input.enable_subagents {
+            for id in &input.subagent_access.image_ids {
+                if !model.image
+                    || !attachments
+                        .iter()
+                        .any(|a| a.id == *id && a.mime.starts_with("image/"))
+                {
+                    return Err(Error::InvalidAttachment);
+                }
+            }
+            // The public receipt documents the scope only. Authorization
+            // lives in the encrypted checkpoint, never client-supplied state.
+            engine.result["subagent_access"] = serde_json::to_value(&input.subagent_access)?;
+            if !input.child_servers.is_empty() {
+                engine.result["subagent_servers"] = serde_json::to_value(input.child_servers)?;
+            }
+            engine.subagent_access = input.subagent_access;
+        }
         engine.interactive = true;
         engine.image_refs = image_refs;
         let turn = json!({"id":Uuid::new_v4(),"request_id":input.request_id,"started":go_time(&started.fixed_offset()),"status":"running","prompt":input.message,

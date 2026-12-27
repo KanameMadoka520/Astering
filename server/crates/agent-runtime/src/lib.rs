@@ -44,5 +44,6 @@ pub enum Failure {
 type Result<T> = std::result::Result<T, Failure>;
 mod engine;
 pub use engine::{
-    ContextPolicy, Execution, Review, State, Step, prompt, version_summary, visible_tools,
+    ChildAccess, ContextPolicy, Execution, Review, State, Step, prompt, version_summary,
+    visible_tools,
 };

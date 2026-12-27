@@ -113,8 +113,8 @@ async fn dispatch(
     mut command: Command,
     automation: Option<tokio::sync::oneshot::Sender<WorkerHandle>>,
 ) -> Response {
-    let bindings = if let Command::New(input, _) = &command {
-        match revisions(&api, &actor, &input.options.mcp_server_ids).await {
+    let bindings = if let Command::New(input, _) = &mut command {
+        match revisions(&api, &actor, input).await {
             Ok(grants) => grants,
             Err(_) => return api.failure(StatusCode::BAD_REQUEST, "mcp_connection_unavailable"),
         }
@@ -124,6 +124,16 @@ async fn dispatch(
     let mut profile = ProfileVersion::default();
     let key = match &mut command {
         Command::New(input, _) => {
+            // New child grants require direct user action in a durable chat.
+            // Neither old saved profiles nor unattended jobs may grant them.
+            if !input.subagent_access.empty()
+                && (actor.is_automation()
+                    || input.expected.profile.settings.is_none()
+                    || (!input.subagent_access.mcp_server_ids.is_empty()
+                        && input.expected.servers.is_none()))
+            {
+                return api.invalid();
+            }
             if let Some(selected) = input.expected.servers.take()
                 && selected != bindings
             {

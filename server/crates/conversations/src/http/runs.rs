@@ -109,6 +109,8 @@ impl Slot {
 struct Request {
     #[serde(skip)]
     expected: precondition::Scope,
+    #[serde(skip)]
+    child_servers: std::collections::BTreeMap<String, String>,
     message: String,
     request_id: String,
     #[serde(default)]
@@ -117,6 +119,8 @@ struct Request {
     history: Vec<Value>,
     #[serde(default, deserialize_with = "astering_agent_runtime::list")]
     attachment_ids: Vec<String>,
+    #[serde(default)]
+    subagent_access: astering_agent_runtime::ChildAccess,
     #[serde(flatten)]
     options: Options,
 }
@@ -129,6 +133,10 @@ impl Request {
             || input.message.chars().count() > 12000
             || input.page_context.chars().count() > 2000
             || input.attachment_ids.len() > 16
+            || (!input.subagent_access.empty()
+                && !input
+                    .subagent_access
+                    .permitted(&input.options, &input.attachment_ids))
             || input.history.len() > 12
         {
             return Err(Error::InvalidPage);
@@ -150,13 +158,16 @@ async fn owned_chat(api: &Api, owner: Owner, id: Uuid) -> Result<()> {
 async fn revisions(
     api: &Api,
     actor: &Principal,
-    ids: &[String],
+    input: &mut Request,
 ) -> Result<std::collections::BTreeMap<String, String>> {
-    Ok(super::mcp::selected(api, actor, ids)
-        .await?
-        .into_iter()
-        .map(|(id, c)| (id, c.revision))
-        .collect())
+    let list = super::mcp::selected(api, actor, &input.options.mcp_server_ids).await?;
+    // Immutable receipt labels come from the same authorized snapshot as the
+    // connection revisions. No key, endpoint, or user-supplied label map.
+    for id in &input.subagent_access.mcp_server_ids {
+        let c = list.get(id).ok_or(Error::Forbidden)?;
+        input.child_servers.insert(id.clone(), c.name.clone());
+    }
+    Ok(list.into_iter().map(|(id, c)| (id, c.revision)).collect())
 }
 pub(super) fn routes() -> Router<Api> {
     api::routes()

@@ -141,10 +141,13 @@ pub(super) async fn run(
     let Ok(mut input) = Request::parse(raw) else {
         return api.invalid();
     };
+    if !input.subagent_access.empty() {
+        return api.invalid();
+    }
     if !input.attachment_ids.is_empty() {
         return api.error(Error::InvalidAttachment);
     }
-    let Ok(bindings) = revisions(&api, &actor, &input.options.mcp_server_ids).await else {
+    let Ok(bindings) = revisions(&api, &actor, &mut input).await else {
         return api.failure(StatusCode::BAD_REQUEST, "mcp_connection_unavailable");
     };
     let mut history = Vec::new();
