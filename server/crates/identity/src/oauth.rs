@@ -4,8 +4,9 @@ use crate::{
     Api, AuthError, Identity, local, sessions,
     token::{self, Delivery},
 };
+use astering_partial::object::{NamedJson, Object};
 use axum::{
-    Extension, Json,
+    Extension,
     body::Bytes,
     extract::{ConnectInfo, State, rejection::JsonRejection},
     http::{HeaderMap, StatusCode, header::CONTENT_TYPE},
@@ -103,7 +104,7 @@ fn redirect(value: &str) -> bool {
 pub(super) async fn authorize(
     State(api): State<Api>,
     headers: HeaderMap,
-    input: Result<Json<Authorize>, JsonRejection>,
+    input: Result<NamedJson<Authorize>, JsonRejection>,
 ) -> Result<Response, AuthError> {
     if Identity::is_api_key(&headers) {
         api.api_key(&headers).await?;
@@ -221,7 +222,9 @@ fn parse(headers: &HeaderMap, body: &[u8]) -> Result<Exchange, AuthError> {
             "Expected a JSON or form body.",
         ));
     }
-    serde_json::from_slice(body).map_err(|_| AuthError::VALIDATION)
+    serde_json::from_slice::<Object<Exchange>>(body)
+        .map(|exchange| exchange.0)
+        .map_err(|_| AuthError::VALIDATION)
 }
 
 pub(super) async fn exchange(
@@ -291,6 +294,23 @@ mod tests {
             assert!(!redirect(value))
         }
     }
+    #[test]
+    fn exchange_requires_named_json_fields() {
+        let mut h = HeaderMap::new();
+        h.insert(CONTENT_TYPE, "application/json".parse().unwrap());
+        assert!(parse(&h, br#"["refresh_token","","","","","xyz"]"#).is_err());
+        assert!(parse(&h, br#"[]"#).is_err());
+        assert_eq!(
+            parse(
+                &h,
+                br#"{"grant_type":"refresh_token","refresh_token":"xyz"}"#
+            )
+            .unwrap()
+            .refresh_token,
+            "xyz"
+        );
+    }
+
     #[test]
     fn form_does_not_absorb_duplicate_or_invalid_fields() {
         let mut h = HeaderMap::new();

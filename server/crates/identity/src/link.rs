@@ -1,6 +1,7 @@
 //! .81 link credentials. Only explicit project handlers opt in. A link can
 //! never be converted into a human Principal or receive a refresh cookie.
 use crate::{Api, AuthError, Identity, local, token};
+use astering_partial::object::Object;
 use axum::{
     body::Bytes,
     extract::{Path, State},
@@ -210,7 +211,9 @@ pub(super) async fn exchange(
     let input = if body.is_empty() {
         Password::default()
     } else {
-        serde_json::from_slice(&body).map_err(|_| AuthError::VALIDATION)?
+        serde_json::from_slice::<Object<Password>>(&body)
+            .map_err(|_| AuthError::VALIDATION)?
+            .0
     };
     let prior = {
         let mut db = api.pool.acquire().await?;

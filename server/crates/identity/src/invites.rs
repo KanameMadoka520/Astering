@@ -2,8 +2,8 @@
 //! server-side license service may provide them. No HTTP, environment, database
 //! role or deployment-operator allowlist setting grants either feature.
 use crate::{Api, AuthError, token};
+use astering_partial::object::NamedJson;
 use axum::{
-    Json,
     extract::{Path, Query, State, rejection::JsonRejection},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
@@ -71,9 +71,9 @@ pub(super) struct Check {
 
 pub(super) async fn check(
     State(api): State<Api>,
-    input: Result<Json<Check>, JsonRejection>,
+    input: Result<NamedJson<Check>, JsonRejection>,
 ) -> Result<Response, AuthError> {
-    let Some(hash) = digest(&api, Some(&input?.token))? else {
+    let Some(hash) = digest(&api, Some(&input?.0.token))? else {
         return Err(INVALID);
     };
     let row:Option<(String,bool,Value)>=sqlx::query_as(
@@ -230,7 +230,7 @@ async fn insert(db: &mut PgConnection, uid: i64, form: Create) -> Result<(i64, S
 pub(super) async fn create(
     State(api): State<Api>,
     headers: HeaderMap,
-    input: Result<Json<Create>, JsonRejection>,
+    input: Result<NamedJson<Create>, JsonRejection>,
 ) -> Result<Response, AuthError> {
     let mut tx = admin(&api, &headers).await?;
     let uid = api.config.parse_access(&headers)?.user_id.get();

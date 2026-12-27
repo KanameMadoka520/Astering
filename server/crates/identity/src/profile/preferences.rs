@@ -2,6 +2,7 @@
 //! the read/merge step, so concurrent PATCH requests do not lose unrelated keys.
 use super::{Api, AuthError, Settings};
 use crate::Principal;
+use astering_partial::object::NamedJson;
 use axum::{
     Json,
     extract::{FromRequest, Request, State},
@@ -22,6 +23,8 @@ const BAD_ZONE: AuthError = AuthError::new(
     1025,
     "Invalid timezone. Please select a valid timezone from the list.",
 );
+const BAD_MODEL: AuthError =
+    AuthError::new(StatusCode::BAD_REQUEST, 2004, "Invalid model provided.");
 const BAD_TIME: AuthError = AuthError::new(
     StatusCode::UNPROCESSABLE_ENTITY,
     2002,
@@ -161,10 +164,17 @@ impl<S: Send + Sync> FromRequest<S> for Input {
                 .map(|p| p.0)
                 .map_err(|e| AuthError::new(e.0, 0, "Invalid partial update."))
         } else {
-            Json::<Value>::from_request(req, state)
+            let legacy = req.method() == Method::POST;
+            NamedJson::<Value>::from_request(req, state)
                 .await
                 .map(|p| p.0)
-                .map_err(AuthError::from)
+                .map_err(|error| {
+                    if legacy && error.status() == StatusCode::UNPROCESSABLE_ENTITY {
+                        BAD_MODEL
+                    } else {
+                        error.into()
+                    }
+                })
         };
         Ok(Self(data))
     }
@@ -201,6 +211,39 @@ fn apply(mut current: Value, patch: Value) -> Result<Value, AuthError> {
     }
 }
 
+fn settings_document(input: Input, method: &Method) -> Result<Value, AuthError> {
+    let mut request = body(input)?;
+    // The .81 provider supplies a map or null on reads. A client may echo
+    // either, but must never persist it or smuggle invalid data past validation.
+    if let Some(fields) = request.as_object_mut()
+        && let Some(links) = fields.remove("extra_settings_links")
+        && !links.is_null()
+        && !links.is_object()
+    {
+        return Err(if *method == Method::POST {
+            BAD_MODEL
+        } else {
+            AuthError::VALIDATION
+        });
+    }
+    Ok(request)
+}
+
+fn validate(next: &Settings) -> Result<(), AuthError> {
+    // .81 stores language in varchar(50). The limit counts characters.
+    if !(0..=6).contains(&next.week_start)
+        || next.language.chars().count() > 50
+        || next.name.contains('\0')
+        || next.language.contains('\0')
+    {
+        return Err(AuthError::VALIDATION);
+    }
+    if !reminder(&next.overdue_tasks_reminders_time) {
+        return Err(BAD_TIME);
+    }
+    Ok(())
+}
+
 pub(crate) async fn settings(
     State(api): State<Api>,
     method: Method,
@@ -209,12 +252,7 @@ pub(crate) async fn settings(
 ) -> Result<Response, AuthError> {
     let principal = api.authenticate(&headers).await?;
     let uid = principal.user_id.get();
-    let mut request = body(input)?;
-    // Server-owned provider links are accepted on a read-modify-write roundtrip
-    // but no client field is ever used to set them.
-    if let Some(fields) = request.as_object_mut() {
-        fields.remove("extra_settings_links");
-    }
+    let mut request = settings_document(input, &method)?;
     let zones = zones(&api).await?;
     let mut tx = lock(&api, &principal).await?;
     let original:Settings=sqlx::query_as(
@@ -256,30 +294,24 @@ pub(crate) async fn settings(
         }
         Some(value)
     };
-    if !(0..=6).contains(&next.week_start)
-        || next.language.chars().count() > 250
-        || next.name.contains('\0')
-        || next.language.contains('\0')
-    {
-        return Err(AuthError::VALIDATION);
-    }
-    if !reminder(&next.overdue_tasks_reminders_time) {
-        return Err(BAD_TIME);
-    }
+    validate(&next)?;
     if next.default_project_id != 0
         && next.default_project_id != old_default
         && !writable(&mut tx, uid, next.default_project_id).await?
     {
         return Err(UNWRITABLE);
     }
+    // The .81 column is JSON. SQLx binds a Value as JSONB by default,
+    // which rejects escaped NULs in otherwise valid JSON strings and keys.
+    let frontend = next.frontend_settings.as_ref().map(Value::to_string);
     sqlx::query("UPDATE users SET name=$2,email_reminders_enabled=$3,discoverable_by_name=$4,
         discoverable_by_email=$5,overdue_tasks_reminders_enabled=$6,overdue_tasks_reminders_time=$7,
-        default_project_id=$8,week_start=$9,language=$10,timezone=COALESCE($11,timezone),frontend_settings=$12,updated=$13
+        default_project_id=$8,week_start=$9,language=$10,timezone=COALESCE($11,timezone),frontend_settings=$12::text::json,updated=$13
         WHERE id=$1")
         .bind(uid).bind(next.name).bind(next.email_reminders_enabled).bind(next.discoverable_by_name)
         .bind(next.discoverable_by_email).bind(next.overdue_tasks_reminders_enabled)
         .bind(next.overdue_tasks_reminders_time).bind(next.default_project_id).bind(next.week_start)
-        .bind(next.language).bind(timezone).bind(next.frontend_settings).bind(Utc::now().naive_utc())
+        .bind(next.language).bind(timezone).bind(frontend).bind(Utc::now().naive_utc())
         .execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(api.response(
@@ -340,6 +372,83 @@ pub(crate) async fn avatar(
 #[cfg(test)]
 mod tests {
     use super::*;
+    async fn document(method: Method, value: Value) -> Result<Value, AuthError> {
+        let request = Request::builder()
+            .method(method.clone())
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(value.to_string()))
+            .unwrap();
+        let input = Input::from_request(request, &()).await.unwrap();
+        settings_document(input, &method)
+    }
+
+    #[tokio::test]
+    async fn replacement_requires_a_named_object_on_both_versions() {
+        for method in [Method::POST, Method::PUT] {
+            for bad in [
+                json!([]),
+                json!(false),
+                Value::Null,
+                json!(["changed", true, false, true, false, "10:00"]),
+                json!([
+                    "changed",
+                    true,
+                    false,
+                    true,
+                    false,
+                    "10:00",
+                    0,
+                    1,
+                    "en",
+                    "GMT",
+                    {},
+                    null
+                ]),
+            ] {
+                let err = document(method.clone(), bad).await.unwrap_err();
+                if method == Method::POST {
+                    assert_eq!(err, BAD_MODEL);
+                } else {
+                    assert_eq!(err.status, StatusCode::UNPROCESSABLE_ENTITY);
+                }
+            }
+        }
+        let operations = json!([{"op":"replace","path":"/name","value":"雪"}]);
+        assert_eq!(
+            document(Method::PATCH, operations.clone()).await.unwrap(),
+            operations
+        );
+    }
+
+    #[tokio::test]
+    async fn provider_links_are_shape_checked_and_never_accepted_as_edits() {
+        for method in [Method::POST, Method::PUT, Method::PATCH] {
+            for links in [json!(false), json!("invalid"), json!([]), json!(1)] {
+                let value = json!({"name":"changed","extra_settings_links":links});
+                assert!(document(method.clone(), value).await.is_err());
+            }
+            for links in [Value::Null, json!({"provider":"ignored"})] {
+                let value = json!({"frontend_settings":[1,2],"extra_settings_links":links});
+                assert_eq!(
+                    document(method.clone(), value).await.unwrap(),
+                    json!({"frontend_settings":[1,2]})
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn language_length_matches_the_legacy_column() {
+        let mut prefs = Settings {
+            language: "雪".repeat(50),
+            overdue_tasks_reminders_time: "09:00".into(),
+            ..Default::default()
+        };
+        assert!(validate(&prefs).is_ok());
+        prefs.language.push('a');
+        assert_eq!(validate(&prefs), Err(AuthError::VALIDATION));
+    }
+
     #[test]
     fn nested_patch_and_optional_key_removal() {
         let mut value = json!({"prefs":{"a":1,"b":2},"list":[1,2],"keep":true});

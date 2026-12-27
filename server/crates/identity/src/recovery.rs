@@ -7,8 +7,8 @@ use std::{
 };
 
 use crate::{Api, AuthError, IdentityConfig, token};
+use astering_partial::object::NamedJson;
 use axum::{
-    Json,
     extract::{State, rejection::JsonRejection},
     http::{HeaderMap, StatusCode},
     response::Response,
@@ -379,7 +379,7 @@ pub(super) struct Email {
 
 pub(super) async fn request(
     State(api): State<Api>,
-    input: Result<Json<Email>, JsonRejection>,
+    input: Result<NamedJson<Email>, JsonRejection>,
 ) -> Result<Response, AuthError> {
     let address = input?.0.email;
     if address.is_empty() {
@@ -419,7 +419,7 @@ pub(super) struct Confirmation {
 }
 pub(super) async fn confirm(
     State(api): State<Api>,
-    input: Result<Json<Confirmation>, JsonRejection>,
+    input: Result<NamedJson<Confirmation>, JsonRejection>,
 ) -> Result<Response, AuthError> {
     let token = api.lookup(&input?.0.token, Kind::Confirm).await?;
     let (mut tx, u) = api.lock_token(&token).await?;
@@ -463,7 +463,7 @@ pub(super) struct ChangeEmail {
 pub(super) async fn update(
     State(api): State<Api>,
     actor: crate::Principal,
-    input: Result<Json<ChangeEmail>, JsonRejection>,
+    input: Result<NamedJson<ChangeEmail>, JsonRejection>,
 ) -> Result<Response, AuthError> {
     let ChangeEmail {
         password,

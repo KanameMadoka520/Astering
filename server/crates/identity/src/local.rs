@@ -5,8 +5,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+use astering_partial::object::NamedJson;
 use axum::{
-    Extension, Json,
+    Extension,
     extract::{ConnectInfo, State, rejection::JsonRejection},
     http::{HeaderMap, header},
     response::Response,
@@ -127,7 +128,7 @@ pub(super) async fn login(
     State(api): State<Api>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
-    input: Result<Json<Login>, JsonRejection>,
+    input: Result<NamedJson<Login>, JsonRejection>,
 ) -> Result<Response, AuthError> {
     let Login {
         username,

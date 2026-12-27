@@ -5,8 +5,8 @@ use crate::{
     recovery::{self, Pending},
     token,
 };
+use astering_partial::object::NamedJson;
 use axum::{
-    Json,
     extract::{State, rejection::JsonRejection},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
@@ -61,9 +61,12 @@ async fn lock(api: &Api, principal: &Principal) -> Result<Tx, AuthError> {
 async fn proof(
     api: &Api,
     headers: &HeaderMap,
-    password: Result<Json<Password>, JsonRejection>,
+    password: Result<NamedJson<Password>, JsonRejection>,
 ) -> Result<(Tx, i64), AuthError> {
     let principal = api.authenticate(headers).await?;
+    // External identities need no local password, but a malformed body
+    // must not schedule or cancel a deletion.
+    let password = password?.0;
     let id = principal.user_id.get();
     // Only a positively identified external issuer may use the external
     // session in place of a local password. Recheck after acquiring the lock.
@@ -86,7 +89,7 @@ async fn proof(
         }
         tx
     } else {
-        let proof = api.verify(principal, password?.0.password).await?;
+        let proof = api.verify(principal, password.password).await?;
         api.lock_proof(&proof).await?
     };
     Ok((tx, id))
@@ -186,7 +189,7 @@ async fn revoke(db: &mut PgConnection, id: i64) -> Result<(), AuthError> {
 pub(super) async fn request(
     State(api): State<Api>,
     headers: HeaderMap,
-    password: Result<Json<Password>, JsonRejection>,
+    password: Result<NamedJson<Password>, JsonRejection>,
 ) -> Result<Response, AuthError> {
     let (mut tx, id) = proof(&api, &headers, password).await?;
     let mail = schedule_request(&api, &mut tx, id).await?;
@@ -202,7 +205,7 @@ pub(super) async fn request(
 pub(super) async fn confirm(
     State(api): State<Api>,
     headers: HeaderMap,
-    input: Result<Json<Confirmation>, JsonRejection>,
+    input: Result<NamedJson<Confirmation>, JsonRejection>,
 ) -> Result<StatusCode, AuthError> {
     let principal = api.authenticate(&headers).await?;
     let raw = Zeroizing::new(input?.0.token);
@@ -242,7 +245,7 @@ pub(super) async fn confirm(
 pub(super) async fn cancel(
     State(api): State<Api>,
     headers: HeaderMap,
-    password: Result<Json<Password>, JsonRejection>,
+    password: Result<NamedJson<Password>, JsonRejection>,
 ) -> Result<StatusCode, AuthError> {
     let (mut tx, id) = proof(&api, &headers, password).await?;
     revoke(&mut tx, id).await?;
@@ -271,7 +274,7 @@ impl crate::Identity {
         proof(
             &api,
             headers,
-            Ok(Json(Password {
+            Ok(NamedJson(Password {
                 password,
                 _schema: None,
             })),

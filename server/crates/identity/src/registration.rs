@@ -4,8 +4,8 @@ use crate::{
     Api, AuthError, invites,
     recovery::{self, Kind},
 };
+use astering_partial::object::NamedJson;
 use axum::{
-    Json,
     extract::{State, rejection::JsonRejection},
     http::StatusCode,
     response::Response,
@@ -70,12 +70,14 @@ pub(super) fn validate_name(name: &str) -> Result<(), AuthError> {
 
 pub(super) async fn register(
     State(api): State<Api>,
-    input: Result<Json<Register>, JsonRejection>,
+    input: Result<NamedJson<Register>, JsonRejection>,
 ) -> Result<Response, AuthError> {
     if !api.config.registration_enabled
         && (api.legacy
             || input.as_ref().is_err()
-            || input.as_ref().is_ok_and(|form| form.invite_token.is_none()))
+            || input
+                .as_ref()
+                .is_ok_and(|form| form.0.invite_token.is_none()))
     {
         return Err(NOT_FOUND);
     }

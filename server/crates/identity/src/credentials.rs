@@ -3,8 +3,8 @@
 //! the locked row before mutating anything, including sessions and pending tokens.
 use std::net::Ipv4Addr;
 
+use astering_partial::object::NamedJson;
 use axum::{
-    Json,
     extract::{FromRequestParts, State, rejection::JsonRejection},
     http::{StatusCode, request::Parts},
     response::Response,
@@ -215,7 +215,7 @@ pub(super) struct Change {
 pub(super) async fn change(
     State(api): State<Api>,
     actor: Principal,
-    input: Result<Json<Change>, JsonRejection>,
+    input: Result<NamedJson<Change>, JsonRejection>,
 ) -> Result<Response, AuthError> {
     let body = input?.0;
     if body.old_password.is_empty() {
@@ -246,7 +246,7 @@ pub(super) struct Reset {
 
 pub(super) async fn reset(
     State(api): State<Api>,
-    input: Result<Json<Reset>, JsonRejection>,
+    input: Result<NamedJson<Reset>, JsonRejection>,
 ) -> Result<Response, AuthError> {
     let body = input?.0;
     if body.new_password.is_empty() {

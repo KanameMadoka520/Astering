@@ -1,7 +1,7 @@
 //! Two-factor setup shares the login verifier and its replay window. Once
 //! activated neither the status response nor the QR route exposes the secret.
+use astering_partial::object::NamedJson;
 use axum::{
-    Json,
     extract::{State, rejection::JsonRejection},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
@@ -211,7 +211,7 @@ pub(super) struct Enrollment {
 pub(super) async fn enroll(
     State(api): State<Api>,
     actor: crate::Principal,
-    input: Result<Json<Enrollment>, JsonRejection>,
+    input: Result<NamedJson<Enrollment>, JsonRejection>,
 ) -> Result<Response, AuthError> {
     let proof = api.verify(actor, input?.0.password).await?;
     let uid = proof.actor.user_id.get();
@@ -267,7 +267,7 @@ pub(super) struct Disable {
 pub(super) async fn enable(
     State(api): State<Api>,
     actor: crate::Principal,
-    input: Result<Json<Enable>, JsonRejection>,
+    input: Result<NamedJson<Enable>, JsonRejection>,
 ) -> Result<Response, AuthError> {
     let input = input?.0;
     toggle(&api, actor, input.password, input.passcode, true).await
@@ -276,7 +276,7 @@ pub(super) async fn enable(
 pub(super) async fn disable(
     State(api): State<Api>,
     actor: crate::Principal,
-    input: Result<Json<Disable>, JsonRejection>,
+    input: Result<NamedJson<Disable>, JsonRejection>,
 ) -> Result<Response, AuthError> {
     let input = input?.0;
     toggle(&api, actor, input.password, input.totp_passcode, false).await

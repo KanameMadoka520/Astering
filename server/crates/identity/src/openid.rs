@@ -1,8 +1,9 @@
 //! OpenID Connect transport and callback. Keep identity binding and token
 //! validation in this crate, network and project administration in the host.
 use crate::{Api, AuthError, Identity, IdentityConfig};
+use astering_partial::object::NamedJson;
 use axum::{
-    Extension, Json,
+    Extension,
     extract::{ConnectInfo, Path, State, rejection::JsonRejection},
     http::{HeaderMap, StatusCode},
     response::Response,
@@ -329,7 +330,7 @@ pub(super) async fn callback(
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     Path(provider): Path<String>,
-    input: Result<Json<Callback>, JsonRejection>,
+    input: Result<NamedJson<Callback>, JsonRejection>,
 ) -> Outcome<Response> {
     let body = input?.0;
     let all = api.config.openid.as_ref().ok_or(REJECTED)?;

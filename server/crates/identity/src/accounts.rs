@@ -1,7 +1,7 @@
 use std::time::SystemTime;
 
+use astering_partial::object::NamedJson;
 use axum::{
-    Json,
     extract::{State, rejection::JsonRejection},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
@@ -284,7 +284,7 @@ pub(super) async fn remember(
 pub(super) async fn switch(
     State(api): State<Api>,
     headers: HeaderMap,
-    input: Result<Json<Target>, JsonRejection>,
+    input: Result<NamedJson<Target>, JsonRejection>,
 ) -> Result<Response, AuthError> {
     let sid = input?.0.sid()?;
     let raw = api
@@ -320,7 +320,7 @@ pub(super) async fn switch(
 pub(super) async fn forget(
     State(api): State<Api>,
     headers: HeaderMap,
-    input: Result<Json<Target>, JsonRejection>,
+    input: Result<NamedJson<Target>, JsonRejection>,
 ) -> Result<Response, AuthError> {
     erase(api, headers, Some(input?.0.sid()?)).await
 }
