@@ -6,7 +6,18 @@ import type {
 	StoragePreviewItem,
 	StorageExecuteItem,
 } from '@sdk/types.gen'
-import { initial, inventory, isolate, eligible, bytes, review, receipt, link, selections } from './model'
+import {
+	reason,
+	initial,
+	inventory,
+	isolate,
+	eligible,
+	bytes,
+	review,
+	receipt,
+	link,
+	selections,
+} from './model'
 const file: StorageFileItem = {
 	kind: 'file',
 	id: '8',
@@ -141,4 +152,9 @@ describe('Personal storage', () => {
 		expect(() => receipt(row, [result, result])).toThrow()
 		expect(() => receipt(row, null)).toThrow()
 	})
+})
+
+it('explains why the last preview stays when the original cannot be verified', () => {
+	expect(reason('original_unverified', true)).toContain('已保留预览')
+	expect(reason('original_unverified', false)).toContain('Previews were kept')
 })

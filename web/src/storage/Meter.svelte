@@ -63,9 +63,15 @@
 
 <div class="meter">
 	<div class="instrument">
-		<small class="digits">A / STORAGE &nbsp;·&nbsp; {formatDate(summary.as_of, lang, zone, true)}</small>
+		<small class="digits">{formatDate(summary.as_of, lang, zone, true)} · {zone}</small>
 		<div class="disk">
-			<svg viewBox="-80 -80 160 160" aria-hidden="true">
+			<svg
+				viewBox="-80 -80 160 160"
+				role="img"
+				aria-label={zh
+					? `${summary.file_count} 个文件`
+					: `${summary.file_count} ${summary.file_count === 1 ? 'file' : 'files'}`}
+			>
 				<g transform="rotate(-90)">
 					<circle r="71" pathLength="120" stroke="currentColor" stroke-width="4" stroke-dasharray=".22 .78" />
 					<circle r="55" stroke="var(--line)" stroke-width="19" />
@@ -86,10 +92,15 @@
 					<path d="M70 -5L64 0L70 5Z" fill="currentColor" />
 				</g>
 				<g fill="currentColor" text-anchor="middle">
-					<text y="-1" font-size="16" font-family="monospace" font-weight="700">
-						{summary.file_count > 99999 ? '99k+' : summary.file_count}
+					<text
+						y="1"
+						font-size={summary.file_count > 999 ? 20 : 26}
+						font-family="monospace"
+						font-weight="700"
+					>
+						{summary.file_count > 99999 ? '100k' : summary.file_count}
 					</text>
-					<text y="14" font-size="10">{zh ? '个文件' : 'files'}</text>
+					<text y="21" font-size="16">{zh ? '个文件' : summary.file_count === 1 ? 'file' : 'files'}</text>
 				</g>
 			</svg>
 			<div>
@@ -142,6 +153,8 @@
 					: 'Drive originals count once, including trash. Disk thumbnails count separately. Locked categories are managed by the app. Database, backups and server files are excluded.'}
 			</p>
 			<dl>
+				<dt>{zh ? '已清点的原件' : 'Original files counted'}</dt>
+				<dd>{summary.file_count.toLocaleString(lang)}</dd>
 				{#each details as pair}<dt>{pair[0]}</dt>
 					<dd>{size(pair[1])}</dd>{/each}
 			</dl>

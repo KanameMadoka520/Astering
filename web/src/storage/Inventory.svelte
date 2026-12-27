@@ -367,12 +367,22 @@
 						</div>
 					{/if}
 					{#if listing.isError}<Issue {lang} error={listing.error} retry={reload} />{/if}
-					{#if listing.data && !listing.data.complete}<p role="status" class="warning">
-							{zh
-								? '部分数据无法完整清点。不可读的会话未计入清单。'
-								: 'Scan incomplete. Unreadable chats are excluded.'}
-							{listing.data.unreadable || ''}
-						</p>{/if}
+					{#if listing.data && !listing.data.complete}
+						<p role="status" class="warning">
+							{#if files}
+								{zh
+									? '未能清点全部文件。请缩小搜索范围，或稍后重新清点。'
+									: 'Some files could not be counted. Narrow the search or try again later.'}
+							{:else}
+								{zh
+									? '未能清点全部会话，无法读取的会话未列出。'
+									: 'Scan incomplete. Unreadable chats are excluded.'}
+								{#if listing.data.unreadable}
+									{zh ? `无法读取 ${listing.data.unreadable} 条。` : `${listing.data.unreadable} unreadable.`}
+								{/if}
+							{/if}
+						</p>
+					{/if}
 					<div class="summary">
 						<button class="action" disabled={stale || waiting || !selectable.length} onclick={selectPage}>
 							{all ? (zh ? '取消本页选择' : 'Clear page') : zh ? '选择本页' : 'Select page'}
@@ -403,6 +413,7 @@
 								</label>
 								<button
 									class="describe"
+									disabled={waiting}
 									aria-expanded={show === key(row)}
 									onclick={() => (show = show === key(row) ? '' : key(row))}
 								>

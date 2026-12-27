@@ -1,27 +1,34 @@
-import { chromium, expect as baseExpect } from '@playwright/test'
+import { chromium, firefox, webkit, expect as baseExpect } from '@playwright/test'
 import { mkdirSync, mkdtempSync } from 'node:fs'
 import assert from 'node:assert/strict'
-const { LAB_LOGIN, LAB_ORIGIN: backend } = process.env
+const { LAB_LOGIN, LAB_ORIGIN: backend, ENGINE: engine = 'chromium', BROWSER_PATH } = process.env
 assert.ok(
 	LAB_LOGIN &&
-		process.env.DATABASE_URL?.endsWith('/candidate') &&
+		(process.env.DATABASE_URL?.endsWith('/candidate') ||
+			/^postgres:\/\/\/rehearsal_[0-9a-f]{12}_b$/.test(process.env.DATABASE_URL)) &&
 		/^http:\/\/127\.0\.0\.1:\d+$/.test(backend),
 )
 const expect = baseExpect.configure({ timeout: 15000 })
 const base = backend
 const out = process.env.STORAGE_EVIDENCE ?? mkdtempSync('/tmp/astering-storage-')
 mkdirSync(out, { recursive: true })
-const browser = await chromium.launch({
-	args: [],
+const browser = await { chromium, firefox, webkit }[engine].launch({
+	executablePath: BROWSER_PATH,
 })
 const errors = []
-const context = () => browser.newContext({ locale: 'zh-CN', timezoneId: 'Asia/Shanghai' })
+const context = () =>
+	browser.newContext({
+		locale: 'zh-CN',
+		timezoneId: 'Asia/Shanghai',
+		serviceWorkers: 'block',
+	})
 const desktop = await context()
 const phone = await browser.newContext({
 	locale: 'zh-CN',
 	timezoneId: 'Asia/Shanghai',
+	serviceWorkers: 'block',
 	hasTouch: true,
-	isMobile: true,
+	isMobile: engine !== 'firefox',
 })
 let token
 const call = async (path, body, method) => {
@@ -56,7 +63,9 @@ async function upload(name, text) {
 async function seed() {
 	token = (await call('/login', { username: 'mapper', password: LAB_LOGIN })).token
 	const project = await call('/projects', { title: '隔离测试 ' + stamp })
-	const task = await call('/projects/' + project.id + '/tasks', { title: '资料清点 · ' + stamp })
+	const task = await call('/projects/' + project.id + '/tasks', {
+		title: '资料清点 · ' + stamp,
+	})
 	const held = await upload(stamp + '-正在使用的资料.txt', 'linked')
 	const orphan = await upload(stamp + '-可移除的复盘文档.txt', 'batch')
 	const conflict = await upload(stamp + '-其他窗口写入.txt', 'edited')
@@ -81,6 +90,7 @@ async function check(w, h, test) {
 	let posted = 0
 	let external = 0
 	let breakPreview = w === 1366
+	let partial = w === 1366
 	const actual = []
 	page.on('pageerror', (err) => errors.push(err.message))
 	page.on('response', async (r) => {
@@ -101,6 +111,12 @@ async function check(w, h, test) {
 			return r.abort()
 		}
 		const path = new URL(r.request().url()).pathname
+		if (path.endsWith('/user/storage/files') && partial) {
+			partial = false
+			const response = await r.fetch({ maxRedirects: 0 })
+			const json = await response.json()
+			return r.fulfill({ response, json: { ...json, complete: false } })
+		}
 		if (path.endsWith('/cleanup/preview')) {
 			// Reject any cleanup request for an item not created by this run.
 			const { items } = r.request().postDataJSON()
@@ -113,7 +129,7 @@ async function check(w, h, test) {
 		}
 		if (path.endsWith('/cleanup/preview') && breakPreview) {
 			breakPreview = false
-			const response = await r.fetch()
+			const response = await r.fetch({ maxRedirects: 0 })
 			const data = await response.json()
 			data.items[0].id = 'invalid-target'
 			return r.fulfill({ response, json: data })
@@ -123,7 +139,9 @@ async function check(w, h, test) {
 	async function capture(name) {
 		await page.evaluate(() => document.fonts.ready)
 		await page.waitForTimeout(170)
-		await page.screenshot({ path: out + '/storage-' + w + '-' + name + '.png' })
+		await page.screenshot({
+			path: out + '/storage-' + w + '-' + name + '.png',
+		})
 		const overflow = await page.evaluate(() =>
 			[
 				...document.querySelectorAll(
@@ -178,8 +196,17 @@ async function check(w, h, test) {
 		await go.click()
 		await root.locator('.disk').waitFor()
 		await expect(button('重新清点')).toBeEnabled()
+		if (w === 1366) {
+			await expect(root.getByRole('status').filter({ hasText: '未能清点全部文件' })).toBeVisible()
+			await expect(root).not.toContainText('无法读取的会话')
+		}
 		await capture('meter')
+		const searched = page.waitForResponse((response) => {
+			const url = new URL(response.url())
+			return url.pathname.endsWith('/user/storage/files') && url.searchParams.get('q') === stamp
+		})
 		await input('搜索文件名').fill(stamp)
+		assert.equal((await searched).status(), 200)
 		await item(held).locator('.describe').click()
 		await expect(item(held).locator('.more')).toContainText('使用位置')
 		await item(held).scrollIntoViewIfNeeded()
@@ -201,7 +228,10 @@ async function check(w, h, test) {
 			await button('取消').click()
 			assert.equal(posted, 0)
 		} else {
-			await call('/drive/files/' + conflict + '/attach', { revision: 1, task_id: task })
+			await call('/drive/files/' + conflict + '/attach', {
+				revision: 1,
+				task_id: task,
+			})
 			await match(/确认清理/).click()
 			await match(/^完成$/).waitFor()
 			await capture('mixed')

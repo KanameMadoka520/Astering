@@ -187,6 +187,10 @@ const why: Record<string, [string, string]> = {
 	must_trash_first: ['请先移入回收站', 'Move to trash first'],
 	missing_or_forbidden: ['不可访问或已移除', 'Removed or unavailable'],
 	protected_original: ['受保护的原件', 'Protected original'],
+	original_unverified: [
+		'无法核实原件或缩略图，已保留预览。请检查存储后重试。',
+		'Could not verify the original or thumbnails. Previews were kept. Check storage before retrying.',
+	],
 	references_unavailable: ['无法核实全部引用', 'Cannot verify all references'],
 	changed: ['内容或引用有变化，请重新预览', 'Changed. Review again'],
 	preview_expired: ['确认已失效，请重新预览', 'Confirmation expired. Review again'],
