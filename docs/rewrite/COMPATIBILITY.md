@@ -239,3 +239,9 @@ python3 -B tools/rewrite/witness_report.py witness70
 ## 账号注销及接任失败的处理
 
 witness82 使用有本地修改的 15632e84d 和 gate82 二进制（SHA-256 为 a01c5da57ecd7892e356bce26c6541afe93421d11423314ae6261cad42c70c3a）。121 组通过，329 项有正常响应，40 项尚未观测到常规成功。结合[注销记录](RETIREMENT-CHECKS.md)验证 316–318 的跨端回读、撤销、账号权限、无效证明、实际接任、私人和团队资源分离。共计 108 项已验证，261 项待验。使用 `python3 -B tools/rewrite/verify_records.py witness82 --extended --identity --records --access --profiles --lifecycle --retirement`，45 组内 1,471 条约束通过。此记录与发布验收分开。
+
+## 文档、文件与登录复核
+
+- 2026-12-27，witness89 固定 gate89 二进制，SHA-256 为 c2a796650838a3f1e2b69b1c74f1101692d6fecac54d08f3da4b372b12d524cd。工作树基于 e26c096f0eb4fe7f99c82d7ccbc654b6cbf358cf，有未提交修改。这次运行 128/129 组通过。身份、筛选器、星图、个人空间、网盘、订阅与推送相关的记录可按独立组复验。
+- `python3 -B tools/rewrite/verify_records.py witness89 --extended --identity --records --access --profiles --lifecycle --retirement --files --notifications --handshake --filters --compass` 对照独立快照和每组源码摘要，60 组内 1,981 个指定请求条件均满足。结合权限、两端回读和副作用检查，共确认 153 项。仍有 216 项未逐项验收。
+- 未计入本次确认的 SDK-098 和 099。public_contract 的 24 次健康请求均返回 200，SQL 计数断言未通过。独立复跑四组成功。另用临时 PostgreSQL 18.7 对同一个预编译查询重置统计再执行，复现统计展示从参数占位符变为字面量。原观测未保存出错时的查询文本，不能断定唯一原因。新脚本保留启动探测和已准备语句的统计，前后按当前测试数据库取调用差。public92probe 的差值为 1，停库后 24 次 500 且公开配置可读。完整验证另行记录。

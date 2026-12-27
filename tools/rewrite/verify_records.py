@@ -9,7 +9,8 @@ import json
 from observe import frozen_catalog, SUITES, catalog, check_run, digest
 
 
-def verify(folder, extended=False, identity=False, records=False, access=False, profiles=False, lifecycle=False, retirement=False, files=False, notifications=False, public=False):
+def verify(folder, extended=False, identity=False, records=False, access=False, profiles=False, lifecycle=False, retirement=False, files=False, notifications=False, public=False,
+           handshake=False, filters=False, compass=False):
     ledger=frozen_catalog(folder)
     registered = set(json.loads((folder/'run.json').read_text())['suites'])
     seen = set()
@@ -41,6 +42,12 @@ def verify(folder, extended=False, identity=False, records=False, access=False, 
         required.update(('push_settings','subscription_contract','bark_contract'))
     if public:
         required.add('public_contract')
+    if handshake:
+        required.add('handshake_contract')
+    if filters:
+        required.update(('filters','filters_contract'))
+    if compass:
+        required.update(('compass_contract','app_compass','media_lifecycle'))
     for suite in sorted(required):
         if suite not in registered or (folder/(suite+'.error')).exists():
             raise SystemExit('Missing or failed suite: '+suite)
@@ -364,6 +371,51 @@ def verify(folder, extended=False, identity=False, records=False, access=False, 
             require('push_settings',[326],code)
         local('push_settings',[325,326,327],401)
         local('push_settings',[327],409)
+    if handshake:
+        for i,codes in {63:[200,422],107:[200,400,403,412,422],108:[200,401],
+                        150:[200,403,422],151:[200,400,401,422],363:[200,400,401]}.items():
+            positive.add(i)
+            for code in codes:
+                require('handshake_contract',[i],code)
+        local('handshake_contract',[150],400)
+        local('handshake_contract',[107,108,151],500)
+        require('handshake_contract',[171],201)
+        require('handshake_contract',[172],204)
+    if filters:
+        positive.update(range(93,98))
+        for suite in ('filters','filters_contract'):
+            require(suite,[93],201)
+            require(suite,[94],204)
+            require(suite,[95,96,97])
+        for code in (401,403):
+            require('filters_contract',range(93,98),code)
+        for code in (404,412):
+            require('filters_contract',range(94,98),code)
+        require('filters_contract',[95,96],304)
+        require('filters_contract',[93,96],400)
+        require('filters_contract',[93,96,97],422)
+        local('filters_contract',[93,94,96,97],500)
+        local('filters_contract',[94,96,97],409)
+    if compass:
+        positive.update(range(69,85))
+        for i,codes in {
+            69:[204,400,403,409,422],70:[200,304,403,404],71:[200,304,400,422],
+            72:[200,403,409],73:[200,403],74:[200,403],75:[200,403,409,422],
+            77:[201,400,422],78:[200,304,403],79:[200,304,422],80:[200,403,409],
+            81:[200,403,422],82:[201,400,422],84:[200,403]
+        }.items():
+            for code in codes:
+                require('compass_contract',[i],code)
+        require('app_compass',[76])
+        require('media_lifecycle',[83])
+        require('media_lifecycle',[83],404)
+        require('anonymous_http',[69,71,72,75,77,79,80,82],401)
+        require('read_matrix',[70,73,74,76,78,81,83,84],401)
+        require('read_matrix',[70,73,74,78,81,83,84],404)
+        local('app_compass',[69,70,73,74,77,78,79,81,82,84],403)
+        local('app_compass',[69,71,75,79,82],409)
+        local('app_compass',[83],304)
+        local('app_compass',[83],404)
     for suite,engine,i,code in sorted(checks-seen):
         print(f'MISSING {suite} {engine} SDK-{i:03d} HTTP {code}')
     if checks-seen:
@@ -385,6 +437,9 @@ if __name__ == '__main__':
     args.add_argument('--files',action='store_true',help='Require file, media, cleanup and transfer checks.')
     args.add_argument('--notifications',action='store_true',help='Require subscription and Bark settings checks.')
     args.add_argument('--public',action='store_true',help='Require anonymous health and info including outages.')
+    args.add_argument('--handshake',action='store_true',help='Require login, OAuth and link renewal checks.')
+    args.add_argument('--filters',action='store_true',help='Require saved filter, virtual project and transaction checks.')
+    args.add_argument('--compass',action='store_true',help='Require private and team spaces, revisions and media.')
     flags=args.parse_args()
     verify(check_run(flags.run),flags.extended,flags.identity,flags.records,flags.access,flags.profiles,flags.lifecycle,flags.retirement,
-           flags.files,flags.notifications,flags.public)
+           flags.files,flags.notifications,flags.public,flags.handshake,flags.filters,flags.compass)
