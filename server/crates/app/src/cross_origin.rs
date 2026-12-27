@@ -208,6 +208,8 @@ fn requested_headers(headers: &HeaderMap) -> Result<Option<HeaderValue>, ()> {
                 | "x-astering-project-updated"
                 | "x-astering-task-updated"
                 | "x-astering-settings-version"
+                | "x-astering-profile-version"
+                | "x-astering-mcp-revisions"
                 | "x-astering-account-intent"
         ) {
             return Err(());
@@ -241,7 +243,10 @@ fn preflight(req: &Request, age: u32) -> Option<Response> {
 }
 
 pub(crate) async fn handle(State(app): State<Application>, req: Request, next: Next) -> Response {
-    let policy = &app.0.origins;
+    apply(&app.0.origins, req, next).await
+}
+
+async fn apply(policy: &Origins, req: Request, next: Next) -> Response {
     let path = req.uri().path();
     // In particular, leave CalDAV OPTIONS and feed readers untouched.
     if !policy.enabled
@@ -301,6 +306,83 @@ pub(crate) async fn handle(State(app): State<Application>, req: Request, next: N
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn composer_preconditions_do_not_grant_cors() {
+        use axum::{Router, body::Body, middleware, routing::post};
+        use std::sync::Arc;
+        use tower::ServiceExt;
+        const PATH: &str = "/api/v2/ai/conversations/8c72bc83-8332-4939-9b97-274bd0411933/messages";
+        const SITE: &str = "https://self.test";
+        const CLIENT: &str = "https://client.test";
+        const HEADERS: &str = "Authorization, content-type, X-Astering-Settings-Version, X-Astering-Profile-Version, x-astering-mcp-revisions";
+        async fn apply_test(
+            State(policy): State<Arc<Origins>>,
+            req: Request,
+            next: Next,
+        ) -> Response {
+            apply(&policy, req, next).await
+        }
+        let policy = Arc::new(Origins::new(SITE.into(), true, CLIENT, 60).unwrap());
+        // A successful preflight only permits the browser to send the
+        // request. This protected handler still rejects an absent login.
+        let router = Router::new()
+            .route(PATH, post(|| async { StatusCode::UNAUTHORIZED }))
+            .layer(middleware::from_fn_with_state(policy, apply_test));
+        for (origin, fields, accepted) in [
+            (SITE, HEADERS, true),
+            (CLIENT, HEADERS, true),
+            ("https://client.test.external.invalid", HEADERS, false),
+            ("https://client.test:444", HEADERS, false),
+            ("null", HEADERS, false),
+            (CLIENT, "X-Astering-Profile-Version,X-Unknown", false),
+        ] {
+            let req = Request::builder()
+                .method("OPTIONS")
+                .uri(PATH)
+                .header("origin", origin)
+                .header("access-control-request-method", "POST")
+                .header("access-control-request-headers", fields)
+                .body(Body::empty())
+                .unwrap();
+            let response = router.clone().oneshot(req).await.unwrap();
+            let h = response.headers();
+            assert_eq!(h[header::CACHE_CONTROL], "private, no-store");
+            if accepted {
+                assert_eq!(response.status(), StatusCode::NO_CONTENT);
+                assert_eq!(h[header::ACCESS_CONTROL_ALLOW_ORIGIN], origin);
+                assert_eq!(h[header::ACCESS_CONTROL_ALLOW_HEADERS], fields);
+                assert_eq!(h[header::ACCESS_CONTROL_ALLOW_CREDENTIALS], "true");
+            } else {
+                assert_eq!(response.status(), StatusCode::FORBIDDEN);
+                assert!(!h.contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN));
+                assert!(!h.contains_key(header::ACCESS_CONTROL_ALLOW_HEADERS));
+            }
+        }
+        for (origin, allowed) in [(CLIENT, true), ("https://other.invalid", false)] {
+            let req = Request::builder()
+                .method("POST")
+                .uri(PATH)
+                .header("origin", origin)
+                .header("x-astering-profile-version", "9")
+                .header("x-astering-mcp-revisions", "[]")
+                .body(Body::empty())
+                .unwrap();
+            let response = router.clone().oneshot(req).await.unwrap();
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+            let h = response.headers();
+            assert_eq!(h.contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN), allowed);
+            assert_eq!(
+                h.contains_key(header::ACCESS_CONTROL_EXPOSE_HEADERS),
+                allowed
+            );
+            if allowed {
+                let expose = h[header::ACCESS_CONTROL_EXPOSE_HEADERS].to_str().unwrap();
+                assert!(expose.contains("X-Astering-Settings-Version"));
+                assert!(!expose.contains("Profile-Version") && !expose.contains("MCP-Revisions"));
+            }
+        }
+    }
+
     #[test]
     fn exact_origin_or_validated_port_patterns_only() {
         let policy = Origins::new(
