@@ -27,14 +27,19 @@
 			enabled: term !== undefined,
 			retry: false,
 			queryFn: async ({ signal }) => {
-				const { data } = await backgroundsUnsplashSearch({
+				const { data, response } = await backgroundsUnsplashSearch({
 					client: session.client,
 					query: { q: term, page: index },
 					signal,
 				})
 				session.check()
 				const items = (data.items ?? []).filter((image) => imageId(image.id))
-				return { items, more: data.total_pages !== undefined ? index < data.total_pages : !!items.length }
+				const more = response.headers.get('x-astering-has-next')
+				return {
+					items,
+					more:
+						more === null ? (data.total_pages ?? 0) > index || (data.items?.length ?? 0) >= 25 : more === '1',
+				}
 			},
 		}
 	})

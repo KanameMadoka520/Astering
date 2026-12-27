@@ -30,3 +30,9 @@ ASTERING_LAB_DIR="$L" BACKDROPS_EVIDENCE="$L/board/backdrops" \
 [浏览器脚本](../../tools/rewrite/backdrops/test.mjs) 仅接受候选数据库、回环服务和合成账户。Unsplash 部分在浏览器侧模拟已启用站点、搜索、缩略图、预览和冲突响应，未调用真实外部服务。其他写入使用候选 API。
 
 2026-12-27 本机 Chromium `$L/board/backdrops-6-replay.log` 通过，`$L/board/backdrops6/` 含 42 张截图，覆盖 1366、320、390、768、900、2048 六种宽度。桌面和窄屏测试覆盖原图上传、WebP 转换、四类项目视图、亮度调节、截图脱敏及还原、网盘文件复用、移除背景、无关路由不加载与只读用户拒绝。另在桌面验证默认项目切换、If-Match 冲突与图源署名。手机看板从“显示设置”进入脱敏。未进行外部图床实测。
+
+## 翻页与应用的浏览器验证
+
+旧版图库把单页返回条数写入响应的统计字段。只用 `total_pages` 判断会把有下一页的搜索锁在第一页。Rust 保持原字段语义，另返回 `X-Astering-Has-Next`。搜索结果优先用来源给出的总页数，未提供时按来源满页 25 项判断。旧服务没有该头时网页兼容总页数或满页条件。没有总数时，最后一页正好满页可能多显示一次“下一页”。
+
+`tools/rewrite/lab run python3 -Bu tools/rewrite/photo_browser.py` 在一次性 PG 18.7 上用测试专用的 Rust 监听器运行应用，只有图源调用被替换。photo44、photo44-webkit、photo44-firefox 分别用 Chromium、WebKit、Firefox 走通 1366 中文、390 英文、320 中文的搜索、前后翻页、缩略图、预览与实际应用。隔离图片为全黑 48×24 JPEG。另经回环 HTTP 检查匿名 401、无项目权限 403、过期写入 412、两张图的条件请求 304 以及旧版响应体。浏览器未向图源发送请求，作者链接保留新标签页属性。没有使用外部服务密钥。不会把此组计入普通生产形态二进制的响应统计。

@@ -30,6 +30,7 @@ struct Item {
 #[derive(Deserialize)]
 struct Results {
     results: Vec<Item>,
+    total_pages: Option<i64>,
 }
 
 #[derive(Clone)]
@@ -80,12 +81,18 @@ pub(super) enum Kind {
     Background,
 }
 
+#[derive(Clone)]
+pub(super) struct SearchPage {
+    pub items: Vec<Photo>,
+    pub more: bool,
+}
+
 // Only public metadata and the wallpaper feed are shared across users.
 // Search terms, credentials and binary data are never added to this cache.
 #[derive(Default)]
 struct Cache {
     items: VecDeque<(Instant, Photo)>,
-    pages: VecDeque<(Instant, i64, Vec<Photo>)>,
+    pages: VecDeque<(Instant, i64, SearchPage)>,
 }
 impl Cache {
     fn remember(&mut self, photo: &Photo) {
@@ -131,7 +138,7 @@ impl Provider {
     pub(in crate::drive) fn viewed(&self, id: &str) {
         self.gateway.viewed(id)
     }
-    pub(super) async fn search(&self, term: &str, page: i64) -> Result<Vec<Photo>> {
+    pub(super) async fn search(&self, term: &str, page: i64) -> Result<SearchPage> {
         if page <= 0 || term.len() > 512 || term.chars().any(char::is_control) {
             return Err(Problem::invalid());
         }
@@ -158,12 +165,15 @@ impl Provider {
             .append_pair("page", &page.to_string())
             .append_pair("per_page", "25");
         let body = self.gateway.get(url, MIB).await?;
-        let results = if term.is_empty() {
-            serde_json::from_slice::<Vec<Item>>(body.as_ref()).map_err(|_| UPSTREAM)?
+        let (results, pages) = if term.is_empty() {
+            (
+                serde_json::from_slice::<Vec<Item>>(body.as_ref()).map_err(|_| UPSTREAM)?,
+                None,
+            )
         } else {
-            serde_json::from_slice::<Results>(body.as_ref())
-                .map_err(|_| UPSTREAM)?
-                .results
+            let response =
+                serde_json::from_slice::<Results>(body.as_ref()).map_err(|_| UPSTREAM)?;
+            (response.results, response.total_pages)
         };
         let count = results.len();
         let photos: Vec<_> = results
@@ -178,14 +188,20 @@ impl Provider {
         for p in &photos {
             cache.remember(p)
         }
+        // A wallpaper feed returns an array only. Full pages allow a further
+        // request, while a search response may supply its actual page count.
+        let result = SearchPage {
+            items: photos,
+            more: count > 0 && pages.map_or(count >= 25, |n| page < n),
+        };
         if term.is_empty() {
             cache.pages.retain(|(_, n, _)| *n != page);
             cache
                 .pages
-                .push_front((Instant::now(), page, photos.clone()));
+                .push_front((Instant::now(), page, result.clone()));
             cache.pages.truncate(4);
         }
-        Ok(photos)
+        Ok(result)
     }
     pub(super) async fn lookup(&self, id: &str, for_download: bool) -> Result<Photo> {
         if !source::id(id, 50) {

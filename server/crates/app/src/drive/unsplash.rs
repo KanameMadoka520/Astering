@@ -39,13 +39,19 @@ async fn search(
     State(app): State<Application>,
     actor: Actor,
     Query(query): Query<Search>,
-) -> Result<Json<Value>> {
+) -> Result<Response> {
     let page = query.page.unwrap_or(1);
     let list = provider(&app)?.search(&query.q, page).await?;
     recheck(&app, &actor).await?;
-    let count = list.len();
-    let items: Vec<_> = list.iter().map(Photo::response).collect();
-    Ok(app.envelope("PaginatedImage",json!({"items":items,"page":page,"per_page":count,"total":count,"total_pages":usize::from(count>0)})))
+    let count = list.items.len();
+    let items: Vec<_> = list.items.iter().map(Photo::response).collect();
+    // Legacy envelopes describe this page alone, including total_pages.
+    let mut res=app.envelope("PaginatedImage",json!({"items":items,"page":page,"per_page":count,"total":count,"total_pages":usize::from(count>0)})).into_response();
+    res.headers_mut().insert(
+        "x-astering-has-next",
+        HeaderValue::from_static(if list.more { "1" } else { "0" }),
+    );
+    Ok(res)
 }
 
 async fn image(

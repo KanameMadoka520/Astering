@@ -71,7 +71,7 @@ impl Source for Simulated {
         }
         let value = match (url.host_str().unwrap(), url.path()) {
             ("api.unsplash.com", "/topics/wallpapers/photos") => json!([record()]),
-            ("api.unsplash.com", "/search/photos") => json!({"results":[record()]}),
+            ("api.unsplash.com", "/search/photos") => json!({"results":[record()],"total_pages":2}),
             ("api.unsplash.com", "/photos/PX_1") => record(),
             ("api.unsplash.com", "/photos/missing") => return Err(source::NOT_FOUND),
             ("api.unsplash.com", "/photos/mismatch") => record(),
@@ -136,7 +136,9 @@ async fn metadata_and_proxy_budget() {
     assert!(provider.lookup("mismatch", false).await.is_err());
     let photo = provider.lookup(ITEM, true).await.unwrap();
     let result = provider.search("布景 & a", 1).await.unwrap();
-    assert_eq!(result[0].response()["url"], "photo-12345");
+    assert!(result.more);
+    assert!(!provider.search("other", 2).await.unwrap().more);
+    assert_eq!(result.items[0].response()["url"], "photo-12345");
     assert_eq!(mock.count("query=%E5%B8%83%E6%99%AF+%26+a"), 1);
     assert!(provider.jpeg(&photo, Kind::Image, 12).await.is_err());
     let thumb = provider.jpeg(&photo, Kind::Thumbnail, MIB).await.unwrap();
@@ -299,4 +301,68 @@ async fn flow(db: &PgPool, options: PgConnectOptions) {
 #[ignore = "requires the isolated .81 identity lab"]
 async fn routes_are_private_and_retain_version_media() {
     test_http::isolated(flow).await
+}
+
+// Used by tools/rewrite/photo_browser.py. The substituted gateway is only
+// available to a test executable. Browser requests use real sessions, HTTP,
+// the compiled web client, background files, and a disposable database.
+#[tokio::test]
+#[ignore = "requires an isolated browser, web bundle and transient .81 database"]
+async fn browser() {
+    test_http::isolated(serve_browser).await
+}
+
+async fn serve_browser(db: &PgPool, options: PgConnectOptions) {
+    let temp = tempfile::tempdir().unwrap();
+    let marker = std::env::var("A3_READY").unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let mut cfg = test_http::config(options, temp.path().into());
+    cfg.public_url = format!("http://{address}/");
+    cfg.auth = astering_identity::IdentityConfig::new(&cfg.secret, &cfg.public_url).unwrap();
+    cfg.auth.set_bcrypt_cost(4).unwrap();
+    cfg.web_root = Some(std::env::var_os("A3_WEB").unwrap().into());
+    let mock = Simulated::new(None);
+    let mut app = Application::assemble(cfg, db.clone()).unwrap();
+    Arc::get_mut(&mut app.0).unwrap().drive.unsplash = Some(mock.provider());
+    let guest = Session {
+        router: app.routes(),
+        token: String::new(),
+    };
+    let owner = guest.login(db, "survey5678").await;
+    guest.login(db, "other4321").await;
+    let project = owner
+        .json("POST", "/projects", json!({"title":"北站观测"}), 201)
+        .await;
+    let id = project["id"].as_i64().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            guest
+                .router
+                .into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .unwrap()
+    });
+    let mut ready = std::fs::File::create_new(&marker).unwrap();
+    std::io::Write::write_all(&mut ready, format!("http://{address} {id}\n").as_bytes()).unwrap();
+    drop(ready);
+    tokio::time::timeout(std::time::Duration::from_secs(156), async {
+        while std::path::Path::new(&marker).exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await
+        }
+    })
+    .await
+    .unwrap();
+    server.abort();
+    let _ = server.await;
+    assert!(mock.count("/photos/PX_1/download") >= 1);
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM projects WHERE id=$1 AND background_file_id>0")
+            .bind(id)
+            .fetch_one(db)
+            .await
+            .unwrap();
+    assert_eq!(count, 1);
 }
