@@ -4,8 +4,7 @@
 	import {
 		ArrowUpFromLine,
 		ArrowRight,
-		ChevronLeft,
-		ChevronRight,
+		ChevronDown,
 		LayoutGrid,
 		List,
 		FolderOpen,
@@ -30,6 +29,8 @@
 	import { list, invalidateDrive } from './service'
 	import {
 		criteria,
+		boundedText,
+		nativeCategories,
 		entry,
 		pathFor,
 		toQuery,
@@ -46,6 +47,8 @@
 		type Scope,
 		type Filter,
 	} from './model'
+	import Pager from './Pager.svelte'
+	import Categories from './Categories.svelte'
 	import Thumb from './Thumb.svelte'
 	import Inspector from './Inspector.svelte'
 	import Selection from './Selection.svelte'
@@ -87,6 +90,7 @@
 	let q = $state('')
 	let timer: ReturnType<typeof setTimeout>
 	let composing = false
+	let choosing = $state(false)
 	let body = $state<HTMLElement>()
 	let fileInput = $state<HTMLInputElement>()
 	let drag = $state(false)
@@ -139,6 +143,7 @@
 	$effect(() => {
 		if (scope !== prior) {
 			prior = scope
+			choosing = false
 			clearTimeout(timer)
 			selected = []
 			error = undefined
@@ -169,8 +174,8 @@
 	function search(text: string) {
 		clearTimeout(timer)
 		selected = []
-		q = text
-		if (!composing) timer = setTimeout(() => change({ search: text }), 240)
+		q = composing ? text : boundedText(text, 255)
+		if (!composing) timer = setTimeout(() => change({ search: q }), 240)
 	}
 	function style(value: 'grid' | 'list') {
 		layout = value
@@ -339,9 +344,12 @@
 						type="search"
 						placeholder={zh ? '搜索文件名' : 'Search files'}
 						value={q}
-						maxlength="255"
+						maxlength="510"
 						disabled={busy}
-						oninput={(e) => search(e.currentTarget.value)}
+						oninput={(e) => {
+							search(e.currentTarget.value)
+							if (!composing && q !== e.currentTarget.value) e.currentTarget.value = q
+						}}
 						oncompositionstart={() => (composing = true)}
 						oncompositionend={(e) => {
 							composing = false
@@ -349,18 +357,43 @@
 						}}
 					/>
 				</label>
-				<select
-					aria-label={zh ? '分类' : 'Category'}
-					value={filter.category}
-					disabled={busy}
-					onchange={(e) => change({ category: e.currentTarget.value })}
-				>
-					<option value="">{zh ? '全部分类' : 'Categories'}</option>
-					{#if filter.category && !categories.includes(filter.category)}<option value={filter.category}>
-							{filter.category}
-						</option>{/if}
-					{#each categories as c}<option value={c}>{c}</option>{/each}
-				</select>
+				{#if categories.length > nativeCategories || choosing}
+					<button
+						type="button"
+						class="action frame choose-category"
+						aria-label={zh ? '选择分类' : 'Choose category'}
+						aria-haspopup="dialog"
+						title={filter.category || (zh ? '全部分类' : 'All categories')}
+						disabled={busy}
+						onclick={() => (choosing = true)}
+					>
+						<bdi>{filter.category || (zh ? '全部分类' : 'Categories')}</bdi><ChevronDown size={15} />
+					</button>
+					{#if choosing}
+						<Categories
+							{lang}
+							values={categories}
+							current={filter.category}
+							pick={(category) => {
+								choosing = false
+								if (category !== filter.category) change({ category })
+							}}
+							close={() => (choosing = false)}
+						/>
+					{/if}
+				{:else}
+					<select
+						aria-label={zh ? '分类' : 'Category'}
+						value={filter.category}
+						disabled={busy}
+						onchange={(e) => change({ category: e.currentTarget.value })}
+					>
+						<option value="">{zh ? '全部分类' : 'Categories'}</option>
+						{#if filter.category && !categories.includes(filter.category)}<option value={filter.category}>
+								{filter.category}
+							</option>{/if}
+						{#each categories as c}<option value={c}>{c}</option>{/each}
+					</select>{/if}
 				{#if !images}<button
 						class="icon-key"
 						disabled={busy}
@@ -546,23 +579,7 @@
 				{busy ? (zh ? '正在附加…' : 'Attaching…') : zh ? '读取中…' : 'Loading…'}
 			</span>{/if}
 		{#if pages > 1}
-			<button
-				class="icon-key"
-				aria-label={zh ? '上一页' : 'Previous page'}
-				disabled={!idle || filter.page <= 1}
-				onclick={() => change({ page: filter.page - 1 })}
-			>
-				<ChevronLeft size={17} />
-			</button>
-			<span class="digits">{filter.page} / {pages}</span>
-			<button
-				class="icon-key"
-				aria-label={zh ? '下一页' : 'Next page'}
-				disabled={!idle || filter.page >= pages}
-				onclick={() => change({ page: filter.page + 1 })}
-			>
-				<ChevronRight size={17} />
-			</button>
+			<Pager {zh} page={filter.page} {pages} disabled={!idle} go={(page) => change({ page })} />
 		{:else if !picker && !trash}<span class="drop-msg">
 				{zh ? '拖放文件到此处上传' : 'Drop files here to upload'}
 			</span>{/if}
@@ -700,9 +717,22 @@
 		flex: 1;
 		padding-block: 4px;
 	}
+	.tools .choose-category,
 	.tools select {
 		width: min(27%, 164px);
 		min-width: 7rem;
+	}
+	.tools .choose-category {
+		justify-content: space-between;
+		font-size: 0.86rem;
+	}
+	.tools .choose-category bdi {
+		flex: 1;
+		min-width: 0;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		text-align: start;
 	}
 	.search {
 		position: relative;
@@ -900,6 +930,8 @@
 		text-align: right;
 	}
 	footer {
+		flex-wrap: wrap;
+		row-gap: 2px;
 		border-top: 1px solid var(--line);
 		gap: 10px;
 		color: var(--muted);
@@ -1055,6 +1087,7 @@
 		.mast .manage :global(svg) {
 			display: none;
 		}
+		.tools .choose-category,
 		.tools select {
 			min-width: 5.8rem;
 			padding: 4px;
@@ -1097,6 +1130,7 @@
 		.mast .action {
 			padding-inline: 6px;
 		}
+		.tools .choose-category,
 		.tools select {
 			min-width: 5rem;
 		}

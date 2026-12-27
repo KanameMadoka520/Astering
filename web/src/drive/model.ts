@@ -106,8 +106,8 @@ export function criteria(params: URLSearchParams, images = false): Filter {
 	const mode = params.get('show')
 	return {
 		page: positive(page) ? page : 1,
-		search: params.get('search')?.slice(0, 255) ?? '',
-		category: params.get('category')?.slice(0, 120) ?? '',
+		search: boundedText(params.get('search') ?? '', 255),
+		category: boundedText(params.get('category') ?? '', 120),
 		mode: mode === 'trash' || mode === 'pinned' ? mode : 'all',
 		images: images || params.get('images') === 'true',
 		file: positive(file) ? file : undefined,
@@ -238,4 +238,26 @@ export function receipt(result: import('@sdk/types.gen').AttachmentUploadResult,
 	)
 		return { error: 'unknown' as const }
 	return { attachment: item }
+}
+
+// Both APIs count Unicode code points. HTML maxlength counts UTF-16 units.
+export function boundedText(value: string, limit: number) {
+	return value.length <= limit ? value : Array.from(value).slice(0, limit).join('')
+}
+export function pageNumber(raw: string, total: number) {
+	const text = raw.trim()
+	const n = Number(text)
+	return /^[0-9]+$/.test(text) && positive(n) && n <= total ? n : undefined
+}
+export const nativeCategories = 96
+export function suggestions(categories: string[], text: string) {
+	if (categories.length <= nativeCategories) return categories
+	const search = text.trim().toLowerCase()
+	if (!search) return categories.slice(0, nativeCategories)
+	const found: string[] = []
+	for (const value of categories) {
+		if (value.toLowerCase().includes(search)) found.push(value)
+		if (found.length === nativeCategories) break
+	}
+	return found
 }

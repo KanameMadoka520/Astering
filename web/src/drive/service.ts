@@ -7,6 +7,7 @@ import type {
 	DriveListData,
 } from '@sdk/types.gen'
 import type { Session } from '../core/session'
+import { categoryIndex } from './categoryIndex'
 import { entry, safeName, trashed, type Entry } from './model'
 
 export function guard(session: Session, signal: AbortSignal) {
@@ -14,9 +15,19 @@ export function guard(session: Session, signal: AbortSignal) {
 	signal.throwIfAborted()
 }
 export async function list(session: Session, query: DriveListData['query'], signal: AbortSignal) {
-	const { data } = await driveList({ client: session.client, query, signal })
+	const index = categoryIndex(session)
+	const { data, response } = await driveList({
+		client: session.client,
+		query,
+		headers: index.headers,
+		signal,
+	})
 	guard(session, signal)
-	return { ...data, files: (data.files ?? []).map(entry) }
+	return {
+		...data,
+		categories: index.complete(response.headers, data.categories ?? []),
+		files: (data.files ?? []).map(entry),
+	}
 }
 export async function references(session: Session, file: number, signal: AbortSignal) {
 	guard(session, signal)

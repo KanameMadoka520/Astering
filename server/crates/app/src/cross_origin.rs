@@ -19,7 +19,7 @@ pub(crate) struct Origins {
 
 const INVALID: &str = "Use explicit HTTP(S) origins in cors.origins, optional :* for port, no paths or global wildcard";
 const METHODS: &str = "GET, HEAD, PUT, POST, PATCH, DELETE, OPTIONS";
-const EXPOSE: &str = "Retry-After, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, ETag, Content-Disposition, Content-Range, X-Max-Permission, X-Pagination-Total-Pages, X-Pagination-Result-Count, X-Astering-Background-ETag, X-Astering-Filter-Updated, X-Astering-Project-Updated, X-Astering-Task-Updated, X-Astering-Settings-Version, X-Astering-Gravatar, X-Astering-Unread";
+const EXPOSE: &str = "Retry-After, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, ETag, Content-Disposition, Content-Range, X-Max-Permission, X-Pagination-Total-Pages, X-Pagination-Result-Count, X-Astering-Background-ETag, X-Astering-Filter-Updated, X-Astering-Project-Updated, X-Astering-Task-Updated, X-Astering-Settings-Version, X-Astering-Gravatar, X-Astering-Unread, X-Astering-Drive-Index, X-Astering-Has-Next";
 fn origin(input: &str) -> Option<Url> {
     if input.len() > 2048
         || input.contains(['@', '\\', '?', '#'])
@@ -211,6 +211,7 @@ fn requested_headers(headers: &HeaderMap) -> Result<Option<HeaderValue>, ()> {
                 | "x-astering-profile-version"
                 | "x-astering-mcp-revisions"
                 | "x-astering-account-intent"
+                | "x-astering-drive-index"
         ) {
             return Err(());
         }
@@ -314,7 +315,7 @@ mod tests {
         const PATH: &str = "/api/v2/ai/conversations/8c72bc83-8332-4939-9b97-274bd0411933/messages";
         const SITE: &str = "https://self.test";
         const CLIENT: &str = "https://client.test";
-        const HEADERS: &str = "Authorization, content-type, X-Astering-Settings-Version, X-Astering-Profile-Version, x-astering-mcp-revisions";
+        const HEADERS: &str = "Authorization, content-type, X-Astering-Settings-Version, X-Astering-Profile-Version, x-astering-mcp-revisions, X-Astering-Drive-Index";
         async fn apply_test(
             State(policy): State<Arc<Origins>>,
             req: Request,
@@ -378,6 +379,8 @@ mod tests {
             if allowed {
                 let expose = h[header::ACCESS_CONTROL_EXPOSE_HEADERS].to_str().unwrap();
                 assert!(expose.contains("X-Astering-Settings-Version"));
+                assert!(expose.contains("X-Astering-Drive-Index"));
+                assert!(expose.contains("X-Astering-Has-Next"));
                 assert!(!expose.contains("Profile-Version") && !expose.contains("MCP-Revisions"));
             }
         }

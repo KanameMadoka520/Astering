@@ -2,6 +2,9 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { driveUpload } from '@sdk/sdk.gen'
 import {
 	batchBody,
+	pageNumber,
+	suggestions,
+	boundedText,
 	batchEntries,
 	criteria,
 	entry,
@@ -262,5 +265,26 @@ describe('Completed SDK request boundary', () => {
 		).rejects.toMatchObject({ name: 'AbortError' })
 		expect(network).toHaveBeenCalledTimes(1)
 		expect(replies).toEqual([{ step: 'sending' }])
+	})
+})
+
+describe('large libraries', () => {
+	it('accepts only whole decimal pages in the result range', () => {
+		for (const raw of ['', '0', '-1', '1.2', '2e1', '0xff', '102', '9007199254740993'])
+			expect(pageNumber(raw, 101)).toBeUndefined()
+		expect(pageNumber('0101', 101)).toBe(101)
+	})
+	it('counts Unicode code points in search and category URLs', () => {
+		const text = '🌐'.repeat(280)
+		const filter = criteria(new URLSearchParams({ search: text, category: text }))
+		expect(filter.search).toBe('🌐'.repeat(255))
+		expect(filter.category).toBe('🌐'.repeat(120))
+		expect(boundedText('a🌐x', 2)).toBe('a🌐')
+		expect(criteria(new URL(pathFor(filter), 'https://example.test').searchParams)).toEqual(filter)
+	})
+	it('caps native options and matches distant names before taking the limit', () => {
+		const values = Array.from({ length: 6000 }, (_, i) => 'North-' + i)
+		expect(suggestions(values, '').length).toBeLessThan(100)
+		expect(suggestions(values, 'north-5999')).toEqual(['North-5999'])
 	})
 })

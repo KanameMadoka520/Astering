@@ -35,13 +35,14 @@ use crate::{
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, Query, State},
-    http::{HeaderMap, StatusCode},
-    response::Response,
+    http::{HeaderMap, HeaderValue, StatusCode},
+    response::{IntoResponse, Response},
     routing::{get, patch, post},
 };
 use chrono::{NaiveDateTime, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use sqlx::PgConnection;
 use std::{path::PathBuf, sync::Arc};
 use tokio::sync::Semaphore;
@@ -351,11 +352,27 @@ struct Filters {
     images: bool,
 }
 
+const CATEGORY_INDEX: &str = "x-astering-drive-index";
+
+// Old clients always receive the full list. For a large private index, let
+// an opted-in client reuse a single, identical snapshot across pages. Include
+// the owner and lengths so neither ambiguous boundaries nor other owners match.
+fn index_version(owner: i64, names: &[String]) -> String {
+    let mut digest = Sha256::new();
+    digest.update(owner.to_be_bytes());
+    for name in names {
+        digest.update((name.len() as u64).to_be_bytes());
+        digest.update(name.as_bytes());
+    }
+    hex::encode(digest.finalize())
+}
+
 async fn list(
     State(app): State<Application>,
     actor: AccountActor,
     Query(filter): Query<Filters>,
-) -> Result<Json<Value>> {
+    headers: HeaderMap,
+) -> Result<Response> {
     if filter.search.chars().count() > 255
         || filter.category.chars().count() > 120
         || filter.file_id.is_some_and(|id| id < 1)
@@ -396,11 +413,30 @@ async fn list(
          COALESCE(SUM(size),0)::bigint FROM drive_files d JOIN files f ON f.id=d.file_id WHERE d.owner_id=$1")
         .bind(actor.id()).fetch_one(&mut *tx).await?;
     tx.commit().await?;
-    Ok(app.envelope(
-        "DriveListBodyBody",
-        json!({"files":items.iter().map(Personal::json).collect::<Vec<_>>(),
-        "total":keys.1,"bytes":bytes,"categories":categories}),
-    ))
+    let mut names = categories.as_slice();
+    let mut index = None;
+    if names.len() > 96
+        && let Some(known) = headers.get(CATEGORY_INDEX)
+    {
+        let version = index_version(actor.id(), names);
+        if known.as_bytes() == version.as_bytes() {
+            names = &[];
+            index = Some(HeaderValue::from_static("unchanged"));
+        } else {
+            index = HeaderValue::from_str(&version).ok();
+        }
+    }
+    let mut result = app
+        .envelope(
+            "DriveListBodyBody",
+            json!({"files":items.iter().map(Personal::json).collect::<Vec<_>>(),
+        "total":keys.1,"bytes":bytes,"categories":names}),
+        )
+        .into_response();
+    if let Some(version) = index {
+        result.headers_mut().insert(CATEGORY_INDEX, version);
+    }
+    Ok(result)
 }
 
 #[derive(Deserialize)]

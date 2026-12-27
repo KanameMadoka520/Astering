@@ -13,6 +13,7 @@
 		formatDate,
 		trashed,
 		titleValid,
+		suggestions,
 		usageLabels,
 		locationFor,
 		explain,
@@ -41,6 +42,13 @@
 	let owner = $derived(session.user.name || session.user.username || '#' + session.user.id)
 	let zone = $derived(zoneFor(session.user.settings?.timezone))
 	let trash = $derived(trashed(item))
+	let expandName = $state(false)
+	let shortened = $derived.by(() => {
+		const chars = Array.from(item.file.name)
+		if (chars.length <= 56) return
+		return chars.slice(0, 28).join('') + '…' + chars.slice(-16).join('')
+	})
+	const filenameId = $props.id()
 	let title = $derived(zh ? '详情与使用位置' : 'Details and references')
 	let name = $state(''),
 		pinned = $state(false),
@@ -106,7 +114,7 @@
 	)
 	async function commit(action: NonNullable<DriveChangeWritable['action']>) {
 		if (invalid || busy || downloading) return
-		if (action === 'edit' && (!dirty || trash || !titleValid(name))) return
+		if (action === 'edit' && (!dirty || trash || !validCategory || !titleValid(name))) return
 		if (action === 'restore' && (!trash || item.purging)) return
 		if ((action === 'trash' || action === 'purge') && (!ready || mode !== action)) return
 		busy = true
@@ -140,6 +148,7 @@
 			busy = false
 		}
 	}
+	let validCategory = $derived(Array.from(category.trim()).length <= 120)
 </script>
 
 <Modal
@@ -152,7 +161,20 @@
 	<div class="summary">
 		<div class="sample"><Thumb {session} {item} full /></div>
 		<div>
-			<h3 class="row-name" dir="auto">{item.file.name}</h3>
+			<h3 id={filenameId} class="row-name" dir="auto" title={item.file.name}>
+				{mode === 'detail' && shortened && !expandName ? shortened : item.file.name}
+			</h3>
+			{#if mode === 'detail' && shortened}
+				<button
+					type="button"
+					class="full-name"
+					aria-expanded={expandName}
+					aria-controls={filenameId}
+					onclick={() => (expandName = !expandName)}
+				>
+					{expandName ? (zh ? '收起文件名' : 'Collapse name') : zh ? '展开完整文件名' : 'Show full name'}
+				</button>
+			{/if}
 			<div class="hint">{size(item.file.size)} · {item.file.mime}</div>
 			<div class="hint">{zh ? '所有者' : 'Owner'} · {owner}</div>
 			<div class="hint">
@@ -178,7 +200,7 @@
 		<section class="edit">
 			<label class="field">
 				{zh ? '文件名' : 'Name'}<input
-					maxlength="255"
+					maxlength="510"
 					bind:value={name}
 					disabled={busy || invalid}
 					spellcheck="false"
@@ -191,8 +213,9 @@
 			<div class="group">
 				<label class="field">
 					{zh ? '分类' : 'Category'}<input
-						maxlength="120"
+						maxlength="240"
 						list="drive-categories"
+						aria-invalid={!validCategory}
 						placeholder={zh ? '输入新分类或留空清除' : 'Enter a category or clear it'}
 						bind:value={category}
 						disabled={busy || invalid}
@@ -204,8 +227,11 @@
 						: 'Pin'}
 				</label>
 			</div>
+			{#if !validCategory}<p class="issue">
+					{zh ? '分类最多 120 个字符。' : 'A category can have up to 120 characters.'}
+				</p>{/if}
 			<datalist id="drive-categories">
-				{#each categories as text}<option value={text}></option>{/each}
+				{#each suggestions(categories, category) as text}<option value={text}></option>{/each}
 			</datalist>
 		</section>
 	{/if}
@@ -303,7 +329,7 @@
 			{#if !trash}
 				<button
 					class="action solid"
-					disabled={busy || downloading || !dirty || !titleValid(name)}
+					disabled={busy || downloading || !dirty || !validCategory || !titleValid(name)}
 					onclick={() => commit('edit')}
 				>
 					{zh ? '保存修改' : 'Save changes'}
@@ -333,6 +359,13 @@
 </Modal>
 
 <style>
+	.full-name {
+		min-height: 40px;
+		color: var(--blue);
+		font-size: 0.84rem;
+		text-decoration: underline;
+		text-underline-offset: 3px;
+	}
 	h3 {
 		margin: 0 0 5px;
 		font-size: 1rem;

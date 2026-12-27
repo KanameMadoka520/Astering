@@ -3,7 +3,7 @@
 	import { ArrowUpRight, ShieldCheck, Check } from '@lucide/svelte'
 	import type { Session } from '../core/session'
 	import type { Lang } from '../board/types'
-	import { actions, batchEntries, explain, type Entry, type Action } from './model'
+	import { suggestions, actions, batchEntries, explain, type Entry, type Action } from './model'
 	import { inspect, perform, type Result } from './batch'
 	import { invalidateDrive } from './service'
 	import Modal from './Modal.svelte'
@@ -38,7 +38,10 @@
 	let successful = $derived(results.filter((r) => r.step === 'ok').length)
 	let protectedCount = $derived(results.filter((r) => r.step === 'protected').length)
 	let locked = $derived(stage === 'sending')
-	let canSubmit = $derived(stage === 'review' && ready.length > 0 && (action !== 'trash' || confirmed))
+	let validCategory = $derived(Array.from(category.trim()).length <= 120)
+	let canSubmit = $derived(
+		stage === 'review' && validCategory && ready.length > 0 && (action !== 'trash' || confirmed),
+	)
 	let names = $derived(
 		zh
 			? {
@@ -141,14 +144,18 @@
 		{#if action === 'category'}
 			<label class="field">
 				{zh ? '新分类' : 'New category'}<input
-					maxlength="120"
+					maxlength="240"
 					list="drive-categories"
+					aria-invalid={!validCategory}
 					placeholder={zh ? '留空会清除现有分类' : 'Leave blank to remove the category'}
 					bind:value={category}
 				/>
 			</label>
+			{#if !validCategory}<p class="issue">
+					{zh ? '分类最多 120 个字符。' : 'A category can have up to 120 characters.'}
+				</p>{/if}
 			<datalist id="drive-categories">
-				{#each categories as text}<option value={text}></option>{/each}
+				{#each suggestions(categories, category) as text}<option value={text}></option>{/each}
 			</datalist>
 			{#if !category.trim()}<p class="hint">
 					{zh ? '这将清除所选文件的分类。' : 'This will clear the category of all selected files.'}
