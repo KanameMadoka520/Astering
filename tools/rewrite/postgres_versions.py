@@ -1,5 +1,6 @@
 """Fresh databases with internal networking, tmpfs and no production environment."""
 from contextlib import contextmanager
+import json
 import os
 from pathlib import Path
 import socket
@@ -11,8 +12,10 @@ from uuid import uuid4
 
 from restore import ROOT, verify_lab, lab, out, write, check, compose
 
-IMAGES = {'9.5':'postgres:9.5.25-alpine','15':'postgres:15.20-alpine','18':'postgres:18.7-alpine'}
-BINARY = ROOT/'server/target/debug/astering'
+IMAGES = {major:'postgres:'+version+'-alpine' for major, version in (
+    ('9.5','9.5.25'), ('9.6','9.6.24'), ('10','10.23'), ('11','11.22'), ('12','12.22'),
+    ('15','15.20'), ('18','18.7'))}
+BINARY = ROOT/'server/target'/os.environ.get('ASTERING_TEST_PROFILE','debug')/'astering'
 
 
 @contextmanager
@@ -88,8 +91,13 @@ def run(version):
             result=sp.run([BINARY,*args],env=env,input=password,text=True,capture_output=True,timeout=40)
             assert (result.returncode!=0)==fail,(args[:2],result.returncode,
                 result.stdout[-280:] if not password else '')
+            return result.stdout
+        def audit():
+            data=json.loads(cli('migrate','audit'))
+            assert data['clean'] and data['sequences']==52 and len(data['rows'])==68
+            return {k:v for k,v in data.items() if k!='applied'}
         cli('migrate','status')
-        if version=='9.5':
+        if version in ('9.5','9.6','10'):
             cli('migrate','init',fail=True)
             assert sql("SELECT to_regclass('public.migration') IS NULL;")=='t'
             sql("CREATE SCHEMA astering_crypto; CREATE EXTENSION pgcrypto WITH SCHEMA astering_crypto;")
@@ -102,14 +110,18 @@ def run(version):
         rows=[]
         with baseline(ip,files) as base:
             rows.append(write(base,'北站'))
+        origin=audit()
         cli('migrate','up')
         cli('migrate','status')
+        assert origin==audit()
         with candidate(env) as base:
             check(base,rows)
             rows.append(write(base,'南站'))
             check(base,rows)
         assert sql('SELECT count(*) FROM migration;')=='169'
+        written=audit()
         cli('migrate','rollback-additions')
+        assert written==audit()
         with baseline(ip,files) as base:
             check(base,rows)
         print(version,'init, migrate, read/write, rollback, .81 reread passed',flush=True)
