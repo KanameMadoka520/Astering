@@ -1,0 +1,145 @@
+"""Produce a version-agnostic asset directory for draining old browser tabs.
+
+All .81 inputs come from the pinned, network-isolated synthetic image.
+The resulting directory contains no credentials, entry point or API data.
+"""
+from collections import Counter
+import csv
+from hashlib import sha256
+import os
+from pathlib import Path
+import re
+import tempfile
+from urllib.parse import urlparse
+
+import requests
+
+from restore import ROOT, verify_lab, lab, compose, out
+
+WORKER='fe50f46aed316720529eeb43106658207633a7407ebad6d8632ed71bf24ee207'
+PATTERN=re.compile(r'assets/[a-zA-Z0-9._-]+-[a-zA-Z0-9_-]{8}\.(js|css|svg|webp|png|woff2|avif|wasm|jpg|glb)')
+LEGACY={'js':{'text/javascript','application/javascript'},'css':{'text/css'}}
+AUXILIARY={'images/brand/avatar.webp','fonts/NotoSansSC.ttf'}
+MEDIA={'woff2':{'font/woff2'},'webp':{'image/webp'},'png':{'image/png'}}
+MAX_FILE=20*1024*1024
+MAX_BUNDLE=96*1024*1024
+
+
+def old_endpoint():
+    service=out(*compose,'ps','-q','baseline')
+    assert service and out('docker','inspect','-f','{{.Config.Image}}',service)=='astering:v2.7.1-aster.81'
+    target=os.environ['LAB_OLD']
+    assert target=='http://'+lab['address'](service)+':3456'
+    assert urlparse(target).hostname
+    return target
+
+
+def fetch(session,base,path,formats):
+    with session.get(base+'/'+path,timeout=12,allow_redirects=False,stream=True) as response:
+        assert response.status_code==200 and response.headers['Content-Type'].split(';')[0] in formats,path
+        assert 'Set-Cookie' not in response.headers and 'private' not in response.headers.get('Cache-Control','')
+        content=bytearray()
+        for chunk in response.iter_content(chunk_size=65536):
+            content.extend(chunk)
+            assert len(content)<=MAX_FILE,path
+        assert content,path
+        return bytes(content)
+
+
+def build(root,web,base):
+    dest=root/'assets'
+    dest.mkdir()
+    (root/'fonts').mkdir()
+    (root/'images/brand').mkdir(parents=True)
+    records={}
+    size=0
+
+    def save(target,data,source):
+        nonlocal size
+        assert (target in AUXILIARY or PATTERN.fullmatch(target)) and 0<len(data)<=MAX_FILE
+        sha=sha256(data).hexdigest()
+        if target in records:
+            assert records[target][1]==sha,'Conflicting immutable path '+target
+            return
+        size+=len(data)
+        assert size<=MAX_BUNDLE
+        file=root/target
+        with file.open('xb') as f:
+            f.write(data)
+        records[target]=(source,sha,len(data))
+
+    with requests.Session() as s:
+        s.trust_env=False
+        sw=fetch(s,base,'sw.js',LEGACY['js'])
+        assert sha256(sw).hexdigest()==WORKER
+        old=re.findall(r'"revision":null,"url":"(assets/[^"]+)"',sw.decode())
+        assert len(set(old))==len(old)==437
+        for path in sorted(old):
+            hit=PATTERN.fullmatch(path)
+            assert hit and hit[1] in LEGACY
+            save(path,fetch(s,base,path,LEGACY[hit[1]]),'81')
+        # The old install manifest lists scripts and styles only. Seven more
+        # immutable resources are loaded lazily by those files.
+        refs=set()
+        for path in old:
+            refs.update(re.findall(r'(?:^|[^a-zA-Z0-9._/-])/?(assets/[a-zA-Z0-9._-]+\.[a-z0-9]{2,6})',
+                                   (root/path).read_text()))
+        missing=refs-set(old)
+        assert len(missing)==7
+        for path in sorted(missing):
+            hit=PATTERN.fullmatch(path)
+            assert hit and hit[1] in MEDIA
+            save(path,fetch(s,base,path,MEDIA[hit[1]]),'81')
+    # .81 loaded the PDF typeface and its brand portrait on demand.
+    for path in sorted(AUXILIARY):
+        src=ROOT/'frontend/public'/path
+        assert not src.is_symlink() and src.stat().st_size<=MAX_FILE
+        save(path,src.read_bytes(),'81')
+    assert web.is_absolute() and web.is_dir()
+    assets=web/'assets'
+    assert assets.is_dir() and not assets.is_symlink()
+    for path in sorted(assets.iterdir()):
+        assert not path.is_symlink() and path.is_file() and path.stat().st_size<=MAX_FILE
+        save('assets/'+path.name,path.read_bytes(),'3')
+    assert any(value[0]=='3' for value in records.values())
+    with (root/'files.csv').open('x') as out:
+        writer=csv.writer(out,lineterminator='\n')
+        writer.writerow(['file','build','sha256','size'])
+        for path,fields in sorted(records.items()):
+            writer.writerow([path,*fields])
+    print('PASS immutable union',dict(Counter(v[0] for v in records.values())),size,'bytes',flush=True)
+    return records
+
+
+def verify(root):
+    assert not root.is_symlink()
+    listed=set()
+    with (root/'files.csv').open() as manifest:
+        for row in csv.DictReader(manifest):
+            name=row['file']
+            assert (name in AUXILIARY or PATTERN.fullmatch(name)) and name not in listed
+            file=root/name
+            assert file.resolve(strict=True)==file and file.is_file() and file.stat().st_size==int(row['size'])<=MAX_FILE
+            assert sha256(file.read_bytes()).hexdigest()==row['sha256']
+            listed.add(name)
+    assert not (root/'assets').is_symlink()
+    assert AUXILIARY.issubset(listed)
+    assert listed==AUXILIARY|{'assets/'+f.name for f in (root/'assets').iterdir()}
+    return listed
+
+
+def main():
+    os.umask(0o077)
+    verify_lab()
+    folder=Path(os.environ['ASTERING_LAB_DIR']).resolve()
+    web=Path(os.environ.get('A3_WEB',ROOT/'web/dist')).resolve(strict=True)
+    assert web==ROOT/'web/dist' or web.is_relative_to(folder)
+    assert (web/'.vite/manifest.json').is_file()
+    root=Path(tempfile.mkdtemp(prefix='bridge-',dir=folder))
+    records=build(root,web,old_endpoint())
+    assert verify(root)==set(records)
+    print(root.name,sha256((root/'files.csv').read_bytes()).hexdigest())
+
+
+if __name__=='__main__':
+    main()
