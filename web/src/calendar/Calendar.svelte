@@ -37,6 +37,7 @@
 	import Agenda from './Agenda.svelte'
 	import Dates from './Dates.svelte'
 	import Timeline from './Timeline.svelte'
+	import { TimelinePositions } from './timeline'
 	import Create from './Create.svelte'
 	import Modal from '../drive/Modal.svelte'
 	import Inspect from './Inspect.svelte'
@@ -54,7 +55,10 @@
 	let timed = $derived(opts.view === 'week' || opts.view === 'day')
 	let month = $derived(opts.view === 'month')
 	let width = $state(0)
-	let minimal = $derived(mobile || (width && width <= 748))
+	let viewportHeight = $state(window.innerHeight)
+	const positions = new TimelinePositions()
+	let landscape = $derived(viewportHeight <= 500 && width >= 540 && width <= 1060)
+	let minimal = $derived(landscape || mobile || (width && width <= 748))
 	let showOptions = $state(false),
 		advanced = $state(false),
 		expanded = $state(false)
@@ -70,8 +74,13 @@
 	let known = $derived(projects.filter((p) => p.id && p.id > 0 && !p.is_archived))
 	let unknown = $derived(opts.project && !known.some((p) => p.id === opts.project))
 	const request = createQuery(() => ({ ...windowQuery(session, opts, zone), enabled: !unknown }))
-	let records = $derived((request.data?.items ?? []).filter((t) => !opts.important || (t.priority ?? 0) >= 3))
-	let segments = $derived(calendarSegments(records, request.data?.days ?? []))
+	// The query observer can update as the selected heading changes. Keep
+	// events and slots stable for as long as it returns the same window.
+	let result = $derived(request.data)
+	let important = $derived(opts.important)
+	let items = $derived(result?.items ?? [])
+	let records = $derived(important ? items.filter((t) => (t.priority ?? 0) >= 3) : items)
+	let segments = $derived(calendarSegments(records, result?.days ?? []))
 	let count = $derived(
 		new Set([...segments.values()].flatMap((events) => events.map((event) => event.taskId))).size,
 	)
@@ -182,7 +191,12 @@
 	}
 </script>
 
-<svelte:window onkeydown={keyboard} />
+<svelte:window onkeydown={keyboard} bind:innerHeight={viewportHeight} />
+{#snippet daySummary()}
+	<button class="action summary" onclick={() => showDay(opts.selected)}>
+		<CalendarRange size={15} />{zh ? '当天安排' : 'Day agenda'} · {opts.selected}
+	</button>
+{/snippet}
 {#snippet newEvent()}
 	<button class="action new" onclick={() => display.create({ date: opts.selected })}>
 		<Plus size={17} />{zh ? '新建安排' : 'Schedule'}
@@ -214,12 +228,16 @@
 		/>{zh ? '高优先级' : 'High priority'}
 	</label>
 {/snippet}
-<section class="calendar-screen" aria-label={zh ? '日历' : 'Calendar'} bind:clientWidth={width}>
+<section
+	class={['calendar-screen', { landscape }]}
+	aria-label={zh ? '日历' : 'Calendar'}
+	bind:clientWidth={width}
+>
 	<header class="cal-controls">
 		<div class="top">
 			<div class="period">
 				<h1>{current}</h1>
-				<p>{zone} · {request.data ? count + ' ' + (zh ? '个任务' : 'tasks') : zh ? '日历' : 'Calendar'}</p>
+				<p>{zone} · {result ? count + ' ' + (zh ? '个任务' : 'tasks') : zh ? '日历' : 'Calendar'}</p>
 			</div>
 			{#if minimal}
 				<select
@@ -299,7 +317,7 @@
 				<Settings2 size={18} />
 			</button>
 		</div>
-		{#if advanced && minimal}<div class="filters collapsible">{@render filters()}</div>{/if}
+		{#if advanced && minimal && !landscape}<div class="filters collapsible">{@render filters()}</div>{/if}
 		{#if request.isFetching}<div
 				class="saving"
 				role="status"
@@ -316,27 +334,34 @@
 			</div>
 		{:else if request.isError}
 			<Issue error={request.error} {lang} retry={() => request.refetch()} />
-		{:else if !request.data}
+		{:else if !result}
 			<div class="stage">
 				<div class="tape"></div>
 				<p role="status">{zh ? '正在读取日程…' : 'Loading schedule…'}</p>
 			</div>
 		{:else if timed}
-			<Timeline {display} days={request.data.days} zoom={opts.zoom} {now} at={opts.at} show={showDay} />
-			<div class="caption">
-				<button class="action" onclick={() => showDay(opts.selected)}>
-					<CalendarRange size={15} />{zh ? '当天安排' : 'Day agenda'} · {opts.selected}
-				</button>
-				{#if !minimal}<span>
-						{zh
-							? '点击空白处新建，拖动选择时段。短安排适当放大，标注保留真实时间。'
-							: 'Click a free slot or drag a range. Short events keep their exact time labels.'}
-					</span>{/if}
-			</div>
+			<Timeline
+				{display}
+				{positions}
+				{landscape}
+				days={result.days}
+				zoom={opts.zoom}
+				{now}
+				at={opts.at}
+				show={showDay}
+			/>
+			{#if !landscape}<div class="caption">
+					{@render daySummary()}
+					{#if !minimal}<span>
+							{zh
+								? '点击空白处新建，拖动选择时段。短安排适当放大，标注保留真实时间。'
+								: 'Click a free slot or drag a range. Short events keep their exact time labels.'}
+						</span>{/if}
+				</div>{/if}
 		{:else if month}
 			<div class="overview">
 				<div class="chart">
-					<Dates {display} {week} month={opts.date} fold={opts.fold} compact={opts.compact} />
+					<Dates {display} {week} {landscape} month={opts.date} fold={opts.fold} compact={opts.compact} />
 					<button
 						class="action unfold"
 						aria-expanded={!opts.fold}
@@ -351,17 +376,18 @@
 			</div>
 		{:else}
 			<div class="date-strip">
-				<Dates {display} {week} month={opts.selected} fold={!expanded} mini />
+				<Dates {display} {week} {landscape} month={opts.selected} fold={!expanded} mini />
 				<button class="action unfold" aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
 					{#if expanded}<ChevronUp size={16} />{zh ? '折为一周' : 'Show week'}{:else}<ChevronDown
 							size={16}
 						/>{zh ? '展开选日' : 'Pick date'}{/if}
 				</button>
 			</div>
-			<Agenda {display} dates={opts.range.dates} />
+			<div class="agenda-list"><Agenda {display} dates={opts.range.dates} /></div>
 		{/if}
 	</div>
 	{#if minimal}<footer class="mobile">
+			{#if landscape && timed && result && !unknown}{@render daySummary()}{/if}
 			<button class="action" onclick={() => jump(today)}>{zh ? '今天' : 'Today'}</button>
 			<button
 				class="icon-key"
@@ -373,6 +399,14 @@
 			{@render newEvent()}
 		</footer>{/if}
 </section>
+{#if landscape && advanced}
+	<Modal {lang} title={zh ? '筛选' : 'Filters'} kicker="CAL / FILTER" close={() => (advanced = false)}>
+		<div class="landscape-filters">{@render filters()}</div>
+		{#snippet footer()}<button class="action solid" onclick={() => (advanced = false)}>
+				{zh ? '完成' : 'Done'}
+			</button>{/snippet}
+	</Modal>
+{/if}
 {#if showOptions}
 	<Modal
 		{lang}
@@ -507,6 +541,59 @@
 	}
 	.mobile .new {
 		min-width: 7rem;
+		margin-left: auto;
+	}
+	.landscape .mobile {
+		min-height: 46px;
+		padding-block: 1px max(1px, env(safe-area-inset-bottom));
+	}
+	.landscape .summary {
+		font-size: 0.8125rem;
+		margin-right: auto;
+	}
+	.landscape-filters {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 6px 12px;
+	}
+	.landscape-filters select {
+		grid-column: 1 / -1;
+		width: 100%;
+		min-width: 0;
+		min-height: 44px;
+	}
+	.landscape-filters label {
+		display: flex;
+		gap: 8px;
+		align-items: center;
+		min-height: 44px;
+	}
+	.landscape-filters input {
+		width: 18px;
+		height: 18px;
+	}
+	.landscape .calendar-content.month,
+	.landscape .calendar-content.agenda {
+		padding-block: 4px;
+	}
+	.landscape .overview,
+	.landscape .calendar-content.agenda:has(.date-strip) {
+		display: grid;
+		grid-template-columns: minmax(310px, 46%) minmax(0, 1fr);
+		grid-template-rows: minmax(0, 1fr);
+		gap: 8px;
+	}
+	.landscape .overview {
+		height: 100%;
+	}
+	.landscape .overview aside,
+	.landscape .chart,
+	.landscape .date-strip,
+	.landscape .agenda-list {
+		position: static;
+		max-height: none;
+		overflow: auto;
+		overscroll-behavior: contain;
 	}
 	.filter {
 		position: relative;

@@ -70,7 +70,8 @@
 							</time>
 							<span class="subject">
 								<strong dir="auto">{item.title}</strong><small>
-									{item.project_title}{#if (item.priority ?? 0) >= 3}
+									<span title={item.project_title}>{item.project_title}</span>
+									{#if (item.priority ?? 0) >= 3}
 										· P{item.priority}{/if}
 								</small>
 							</span>
@@ -191,6 +192,18 @@
 		border-inline-start: 3px solid var(--signal);
 		flex: 1;
 		min-width: 0;
+	}
+	.subject small {
+		display: flex;
+		min-width: 0;
+		gap: 4px;
+		white-space: nowrap;
+	}
+	.subject small span {
+		min-width: 0;
+		text-overflow: ellipsis;
+		overflow: hidden;
+		white-space: nowrap;
 	}
 	.event strong {
 		font-size: 0.92rem;

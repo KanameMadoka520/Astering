@@ -7,6 +7,7 @@
 		display,
 		week,
 		month,
+		landscape = false,
 		fold = false,
 		mini = false,
 		compact = false,
@@ -14,6 +15,7 @@
 		display: Display
 		week: number
 		month: string
+		landscape?: boolean
 		fold?: boolean
 		mini?: boolean
 		compact?: boolean
@@ -23,6 +25,10 @@
 		fold ? calendarRange('week', display.selected, week, 7).dates : calendarRange('month', month, week).dates,
 	)
 	let grid = $state<HTMLElement>()
+	$effect(() => {
+		if (!landscape || fold || !grid) return
+		grid.querySelector('[data-day="' + display.selected + '"]')?.scrollIntoView({ block: 'nearest' })
+	})
 	async function keydown(e: KeyboardEvent, date: string) {
 		const next =
 			monthKey(date, e.key, week) ??
@@ -39,7 +45,7 @@
 	}
 </script>
 
-<div class={['dates', { mini, fold, compact }]} bind:this={grid}>
+<div class={['dates', { mini, fold, compact, landscape }]} bind:this={grid}>
 	{#each dates.slice(0, 7) as day}
 		<span class="weekday">{calendarDateLabel(day, display.lang, { weekday: 'short' })}</span>
 	{/each}
@@ -105,6 +111,14 @@
 		padding: 6px 0;
 		color: var(--muted);
 		font-size: 0.78rem;
+	}
+	.landscape .weekday {
+		position: sticky;
+		top: 0;
+		box-shadow: 0 1px 0 var(--line);
+	}
+	.landscape .day {
+		scroll-margin-top: 30px;
 	}
 	.day {
 		display: flex;

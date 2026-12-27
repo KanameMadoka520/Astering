@@ -195,3 +195,49 @@
 		font-size: 0.98rem;
 	}
 }
+
+.calendar-screen.landscape .cal-controls {
+	display: flex;
+	gap: 8px;
+	padding: 5px 8px;
+}
+.calendar-screen.landscape .top,
+.calendar-screen.landscape .second {
+	flex-wrap: nowrap;
+	gap: 4px;
+	min-width: 0;
+}
+.calendar-screen.landscape .top {
+	flex: 1;
+}
+.calendar-screen.landscape .period {
+	display: grid;
+	gap: 2px;
+}
+.calendar-screen.landscape .period h1,
+.calendar-screen.landscape .period p {
+	font-size: 1rem;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.calendar-screen.landscape .period p {
+	font-size: 0.75rem;
+}
+.calendar-screen.landscape .top select {
+	width: 5.25rem;
+}
+.calendar-screen.landscape .steps {
+	flex: 0 1 auto;
+}
+.calendar-screen.landscape .steps input {
+	width: clamp(7.5rem, 19cqw, 10rem);
+	margin-inline: 0;
+	padding: 4px;
+	font-size: 0.8rem;
+}
+.calendar-screen.landscape .icon-key,
+.calendar-screen.landscape .steps input,
+.calendar-screen.landscape .top select {
+	min-height: 44px;
+}

@@ -1,24 +1,26 @@
 <script lang="ts">
 	import { untrack, tick } from 'svelte'
-	import { Plus } from '@lucide/svelte'
+	import { Plus, ChevronDown } from '@lucide/svelte'
 	import {
 		calendarDateLabel,
 		calendarTimeLabel,
 		calendarHourHeight,
 		layoutCalendarTimeline,
-		resolveCalendarWallTime,
 		type CalendarDay,
 		type CalendarSegment,
 	} from './calendar'
 	import { calendarLunarLabel } from './calendarDisplay'
 	import { eventTime, fullDay, theme, type Display } from './model'
 	import { zoned } from '../views/schedule'
+	import { dayMinutes as duration, hourTicks, focusMinute, type TimelinePositions } from './timeline'
 	let {
 		display,
 		days,
 		zoom,
 		now,
 		at,
+		positions,
+		landscape,
 		show,
 	}: {
 		display: Display
@@ -26,40 +28,48 @@
 		zoom: number
 		now: number
 		at: string
+		positions: TimelinePositions
+		landscape: boolean
 		show: (date: string, group?: CalendarSegment[]) => void
 	} = $props()
 	let zh = $derived(display.lang === 'zh-CN')
-	let clock = $derived(zoned(display.zone))
+	let zone = $derived(display.zone),
+		lang = $derived(display.lang),
+		compact = $derived(display.compact),
+		segments = $derived(display.segments)
+	let clock = $derived(zoned(zone))
 	let px = $derived(calendarHourHeight(zoom) / 60)
 	let scroller = $state<HTMLElement>()
 	let width = $state(0),
 		headHeight = $state(0)
 	const gutter = 62
-	let col = $derived(
-		Math.max(display.compact ? 110 : 136, Math.floor((width - gutter) / Math.max(1, days.length))),
-	)
+	let col = $derived(Math.max(compact ? 110 : 136, Math.floor((width - gutter) / Math.max(1, days.length))))
 	let columns = $derived(Math.max(1, Math.min(5, Math.floor(col / 108))))
-	const duration = (day: CalendarDay) => (Date.parse(day.end_at) - Date.parse(day.start_at)) / 60000
-	let length = $derived(Math.max(1440, ...days.map(duration)))
+	let length = $derived(days.length ? Math.max(...days.map(duration)) : 1440)
+	let ticks = $derived(days.map((day) => hourTicks(day, zone, lang)))
+	let lunar = $derived(display.lunar)
+	let singleShift = $derived(days.length === 1 && length !== 1440)
+	let positionKey = $derived([zone, days[0]?.date, days.length].join('/'))
 	let step = $derived(px < 0.35 ? 120 : 60)
 	let data = $derived(
-		days.map((day) => {
-			const list = display.segments.get(day.date) ?? []
+		days.map((day, index) => {
+			const list = segments.get(day.date) ?? []
 			const minutes = duration(day)
 			const holiday = list.filter((e) => e.kind === 'all_day')
-			const layout = layoutCalendarTimeline(list, (display.compact ? 46 : 50) / px, columns)
-			const slots = Array.from({ length: Math.ceil(minutes / 60) }, (_, n) => n * 60)
+			const layout = layoutCalendarTimeline(list, (compact ? 46 : 50) / px, columns)
+			const slots = ticks[index]
 			return { day, holiday, minutes, layout, slots }
 		}),
 	)
 	let haveAllDay = $derived(data.some((c) => c.holiday.length))
+	let expandAllDay = $state(false)
 	let nowAt = $derived(now)
 	let drag = $state.raw<{ day: CalendarDay; top: number; end: number; id: number }>()
 	let cursor = $state({ day: 0, hour: 8 })
 	let stamp = ''
 	let previousPx = 0
-	let restore = 0
-	let initialized = false
+	let activeWindow = ''
+	let generation = 0
 	const stampTime = (day: CalendarDay, t: number) => new Date(Date.parse(day.start_at) + t * 60000)
 	const label = (day: CalendarDay, t: number, offset = false) =>
 		calendarTimeLabel(stampTime(day, t), display.zone, display.lang, false, offset)
@@ -107,6 +117,10 @@
 		cursor = { day, hour }
 		scroller?.querySelector<HTMLButtonElement>('[data-cell="' + day + '-' + hour + '"]')?.focus()
 	}
+	function remember(viewport: HTMLElement) {
+		if (activeWindow === positionKey)
+			positions.save(activeWindow, viewport.scrollTop / px, viewport.scrollLeft / col)
+	}
 	// Keep time stable while zooming. A voice-control ?at= location is applied
 	// only once per explicit destination, never after ordinary task refreshes.
 	$effect.pre(() => {
@@ -115,7 +129,8 @@
 			range = days
 		const requested = at ? display.selected + 'T' + at : ''
 		if (!viewport || !range.length) return
-		const zone = display.zone
+		const timezone = zone,
+			key = positionKey
 		untrack(() => {
 			drag = undefined
 			const middle = Math.max(0, viewport.clientHeight - headHeight) / 2
@@ -124,25 +139,37 @@
 			previousPx = factor
 			const locate = requested && requested !== stamp
 			stamp = requested
-			const first = !initialized
-			initialized = true
-			const next = locate ? resolveCalendarWallTime(requested, zone) : null
+			const first = activeWindow !== key
+			const saved = positions.get(key)
 			const selected = range.find((d) => d.date === display.selected)
+			const next = locate && selected ? focusMinute(selected, requested, timezone) : undefined
 			const current = range.find((d) => d.date === display.today)
+			const version = ++generation
 			tick().then(() => {
-				if (!viewport.isConnected) return
-				if (next?.kind === 'valid' && selected) {
-					const n = (Date.parse(next.instant) - Date.parse(selected.start_at)) / 60000
-					viewport.scrollTop = Math.max(0, n * factor - middle * 0.6)
+				if (!viewport.isConnected || version !== generation) return
+				activeWindow = key
+				if (next !== undefined) {
+					const available =
+						viewport.clientHeight - (viewport.querySelector('.heads')?.clientHeight ?? headHeight)
+					// Prefer a complete hour row at the top if there is still
+					// room for the requested time and a short event below it.
+					const target = next * factor
+					const ideal = target - Math.max(0, available) * 0.3
+					const row = Math.round(ideal / (60 * factor)) * 60 * factor
+					viewport.scrollTop = Math.max(0, row <= target && target + 50 <= row + available ? row : ideal)
 				} else if (first) {
-					const minutes = current ? (now - Date.parse(current.start_at)) / 60000 - 60 : 8 * 60
+					const minutes =
+						saved?.minutes ?? (current ? (now - Date.parse(current.start_at)) / 60000 - 60 : 8 * 60)
 					viewport.scrollTop = Math.max(0, minutes * factor)
 				} else if (prev && prev !== factor) viewport.scrollTop = Math.max(0, center * factor - middle)
-				else if (!viewport.scrollTop && restore) viewport.scrollTop = restore * factor
-				if ((locate || first) && selected) {
+				if (first && !locate && saved) viewport.scrollLeft = saved.columns * col
+				else if ((locate || first) && selected) {
 					const left = range.indexOf(selected) * col
 					viewport.scrollLeft = Math.max(0, left - (viewport.clientWidth - gutter - col) / 2)
 				}
+				// A target near midnight can already be visible at scrollTop 0.
+				// In that case the browser will never dispatch a scroll event.
+				remember(viewport)
 			})
 		})
 	})
@@ -152,9 +179,7 @@
 	class="viewport"
 	bind:this={scroller}
 	bind:clientWidth={width}
-	onscroll={(e) => {
-		if (days.length && px > 0) restore = e.currentTarget.scrollTop / px
-	}}
+	onscroll={(e) => remember(e.currentTarget)}
 >
 	<div
 		class="grid"
@@ -165,52 +190,77 @@
 		style:--scale={px * 60 + 'px'}
 	>
 		<div class="heads" bind:offsetHeight={headHeight}>
-			<div class="corner"><span class="digits">{Math.round(zoom)}%</span></div>
-			{#each data as { day } (day.date)}
+			{#if landscape}
 				<button
-					class={['heading', { today: day.date === display.today, current: day.date === display.selected }]}
-					aria-label={fullDay(day.date, display.lang)}
+					class="corner toggle"
+					aria-expanded={expandAllDay}
+					onclick={() => (expandAllDay = !expandAllDay)}
+				>
+					{zh ? '全天' : 'All day'}<ChevronDown size={14} />
+				</button>
+			{:else}
+				<div class="corner"><span class="digits">{Math.round(zoom)}%</span></div>
+			{/if}
+			{#each data as { day, holiday } (day.date)}
+				<button
+					class={[
+						'heading',
+						{
+							today: day.date === display.today,
+							current: day.date === display.selected,
+							flagged: landscape && !expandAllDay && holiday.length > 0,
+						},
+					]}
+					aria-label={fullDay(day.date, lang) +
+						(landscape && !expandAllDay && holiday.length
+							? ' · ' + (zh ? '全天 ' : 'All day ') + holiday.length
+							: '')}
 					aria-pressed={day.date === display.selected}
 					onclick={() => display.choose(day.date)}
 					ondblclick={() => show(day.date)}
 				>
-					<span>{calendarDateLabel(day.date, display.lang, { weekday: 'short' })}</span>
+					<span>{calendarDateLabel(day.date, lang, { weekday: 'short' })}</span>
 					<b>{Number(day.date.slice(8))}</b>
-					{#if display.lunar && col > 145}<small>{calendarLunarLabel(day.date, display.lang)}</small>{/if}
+					{#if lunar && col > 145}<small>{calendarLunarLabel(day.date, lang)}</small>{/if}
 				</button>
 			{/each}
-			<div class="corner all">{zh ? '全天' : 'All day'}</div>
-			{#each data as { day, holiday } (day.date)}
-				<div class={['all-day', { filled: haveAllDay }]}>
-					{#if holiday.length}
-						{const first = $derived(holiday[0])}
+			{#if !landscape || expandAllDay}
+				<div class="corner all">{zh ? '全天' : 'All day'}</div>
+				{#each data as { day, holiday } (day.date)}
+					<div class={['all-day', { filled: haveAllDay }]}>
+						{#if holiday.length}
+							{const first = $derived(holiday[0])}
+							<button
+								class="pill"
+								style:--swatch={theme(first.item)}
+								onclick={() => display.inspect(first.taskId)}
+								title={first.item.title}
+							>
+								{first.item.title}
+							</button>
+							{#if holiday.length > 1}<button class="others" onclick={() => show(day.date)}>
+									+{holiday.length - 1}
+								</button>{/if}
+						{/if}
 						<button
-							class="pill"
-							style:--swatch={theme(first.item)}
-							onclick={() => display.inspect(first.taskId)}
-							title={first.item.title}
+							class="add"
+							aria-label={(zh ? '新建全天安排' : 'Add all-day event') + ' · ' + day.date}
+							onclick={() => display.create({ date: day.date, allDay: true })}
 						>
-							{first.item.title}
+							<Plus size={14} />
 						</button>
-						{#if holiday.length > 1}<button class="others" onclick={() => show(day.date)}>
-								+{holiday.length - 1}
-							</button>{/if}
-					{/if}
-					<button
-						class="add"
-						aria-label={(zh ? '新建全天安排' : 'Add all-day event') + ' · ' + day.date}
-						onclick={() => display.create({ date: day.date, allDay: true })}
-					>
-						<Plus size={14} />
-					</button>
-				</div>
-			{/each}
+					</div>
+				{/each}
+			{/if}
 		</div>
 		<div class="tracks" style:height={length * px + 'px'}>
 			<div class="hours" aria-hidden="true">
 				{#each Array.from({ length: Math.ceil(length / step) }, (_, i) => i * step) as minute}
 					<span class="digits" style:top={minute * px + 'px'}>
-						{String(Math.floor(minute / 60)).padStart(2, '0')}:00
+						{#if singleShift}
+							{const hour = $derived(ticks[0][minute / 60])}
+							{hour.time}{#if px >= 0.5}<small>{hour.offset}</small>{/if}
+						{:else}{String(Math.floor(minute / 60)).padStart(2, '0')}:00{/if}
 					</span>
 				{/each}
 			</div>
@@ -222,11 +272,11 @@
 					data-timeline-date={day.date}
 					style:height={minutes * px + 'px'}
 				>
-					{#each slots as minute, h}
+					{#each slots as { minute, spoken }, h}
 						<button
 							class="slot"
 							data-cell={d + '-' + h}
-							aria-label={(zh ? '新建安排' : 'Schedule') + ' · ' + day.date + ' ' + label(day, minute, shift)}
+							aria-label={(zh ? '新建安排' : 'Schedule') + ' · ' + day.date + ' ' + spoken}
 							style:top={minute * px + 'px'}
 							style:height={Math.min(60, minutes - minute) * px + 'px'}
 							tabindex={cursor.day === d && cursor.hour === h ? 0 : -1}
@@ -240,11 +290,11 @@
 								if (!e.detail) request(day, minute, minute + 30)
 							}}
 						>
-							{#if shift && minute % step === 0}<small>{label(day, minute, true)}</small>{/if}
+							{#if shift && !singleShift && minute % step === 0}<small>{spoken}</small>{/if}
 						</button>
 					{/each}
 					{#each layout.events as event (event.id)}
-						{const desc = $derived(eventTime(event, display.zone, display.lang))}
+						{const desc = $derived(eventTime(event, zone, lang))}
 						<button
 							class={[
 								'event',
@@ -348,6 +398,24 @@
 		place-items: center;
 		font-size: 0.75rem;
 	}
+	.toggle {
+		display: flex;
+		justify-content: center;
+		align-items: center;
+		color: var(--blue);
+		min-height: 44px;
+		font-size: 0.75rem;
+	}
+	.toggle[aria-expanded='true'] :global(svg) {
+		transform: rotate(180deg);
+	}
+	.flagged::after {
+		content: '';
+		width: 6px;
+		height: 6px;
+		background: var(--blue);
+		border-radius: 50%;
+	}
 	.heading {
 		display: flex;
 		align-items: center;
@@ -425,6 +493,13 @@
 		inset-inline-end: 8px;
 		margin-top: 3px;
 		font-size: 0.63rem;
+	}
+	.hours small {
+		display: block;
+		margin-top: 2px;
+		text-align: right;
+		font: 500 0.65rem var(--font);
+		color: var(--blue);
 	}
 	.axis {
 		position: relative;
