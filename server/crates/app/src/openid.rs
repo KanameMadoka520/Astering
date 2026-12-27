@@ -68,6 +68,7 @@ impl Host for Network {
                 }
             };
             let mut response = builder
+                .timeout(crate::config::outgoing(12))
                 .header("Accept", "application/json")
                 .send()
                 .await

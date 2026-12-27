@@ -316,7 +316,7 @@ pub(crate) async fn checked_client(url: &Url) -> Result<Client> {
         .map_err(|_| Failure::Transport)
 }
 
-fn builder() -> reqwest::ClientBuilder {
+pub(crate) fn builder() -> reqwest::ClientBuilder {
     Client::builder()
         .no_proxy()
         .retry(reqwest::retry::never())

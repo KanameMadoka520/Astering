@@ -80,12 +80,17 @@
 		} catch (e) {
 			if (handle.signal.aborted || handle !== session) return
 			if (e instanceof Failure && e.status === 409) void source.refetch()
-			error =
-				e instanceof Failure && e.status === 502
-					? zh
-						? '连接失败，请核对服务地址、协议及密钥。'
-						: 'Could not connect. Check URL, transport and key.'
-					: explain(e, zh)
+			if (e instanceof Failure && e.detail === 'mcp_connection_forbidden') {
+				error = zh
+					? '当前账号不能使用这个连接。请核对登录状态，或请管理员检查私网授权。'
+					: 'This account cannot use the connection. Check your session or ask your administrator to review access to the private service.'
+			} else
+				error =
+					e instanceof Failure && e.status === 502
+						? zh
+							? '连接失败，请核对服务地址、协议及密钥。'
+							: 'Could not connect. Check URL, transport and key.'
+						: explain(e, zh)
 		} finally {
 			if (session === handle) busy = ''
 		}
@@ -309,6 +314,19 @@
 						</p>
 					{/if}
 				</fieldset>
+				{#if prev && prev.id}
+					<details class="binding" data-mcp-binding>
+						<summary>{zh ? '私网授权信息' : 'Private network access'}</summary>
+						<p>
+							{zh
+								? '请让管理员按下方编号和已保存的 HTTPS 地址授权。仅支持 Streamable HTTP，无需提供服务密钥。'
+								: 'Ask your administrator to authorize these IDs and the saved HTTPS URL. Requires Streamable HTTP. Never send your token.'}
+						</p>
+						<p>{zh ? '账号编号' : 'Account ID'} <code>{session.user.id}</code></p>
+						<p>{zh ? '连接编号' : 'Connection ID'} <code>{prev.id}</code></p>
+						<p>{zh ? '已保存地址' : 'Saved URL'} <code>{prev.url}</code></p>
+					</details>
+				{/if}
 				{#if evidence}
 					<section class="ar-unit" data-mcp-evidence>
 						<h3>{evidence.server_name} · {evidence.server_version}</h3>
@@ -372,6 +390,13 @@
 {/if}
 
 <style>
+	.binding {
+		margin-block: 0.6rem;
+		overflow-wrap: anywhere;
+	}
+	.binding code {
+		user-select: all;
+	}
 	pre {
 		overflow: auto;
 		max-height: 12rem;

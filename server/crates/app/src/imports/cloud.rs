@@ -73,7 +73,7 @@ fn auth_header(provider: Provider, key: &str, token: &str) -> Result<HeaderValue
 
 async fn read_body(req: RequestBuilder, max: usize) -> Result<Vec<u8>> {
     let mut response = req
-        .timeout(Duration::from_secs(30))
+        .timeout(crate::config::outgoing(30))
         .send()
         .await
         .map_err(|_| UPSTREAM)?;

@@ -167,6 +167,8 @@ pub struct Directory(Arc<Inner>);
 
 struct Inner {
     #[cfg(feature = "http")]
+    private_mcp: Option<astering_agent_runtime::mcp::PrivateRoute>,
+    #[cfg(feature = "http")]
     live: http::runs::Live,
     #[cfg(feature = "http")]
     jobs: http::automations::Jobs,
@@ -230,6 +232,8 @@ impl Directory {
             return Err(Error::Config);
         }
         Ok(Self(Arc::new(Inner {
+            #[cfg(feature = "http")]
+            private_mcp: None,
             #[cfg(feature = "http")]
             live: Default::default(),
             #[cfg(feature = "http")]

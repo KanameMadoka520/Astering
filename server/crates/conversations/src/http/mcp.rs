@@ -100,6 +100,22 @@ impl astering_agent_runtime::mcp::Authorization for Guard {
             .any(|c| c.enabled && c.id == self.id && c.revision == self.revision)
     }
 }
+impl crate::Directory {
+    /// Called once by the application before sharing the directory. All
+    /// interactive and scheduled calls then use this immutable binding.
+    pub fn private_endpoint(
+        &mut self,
+        rule: astering_agent_runtime::mcp::PrivateRoute,
+    ) -> std::result::Result<(), &'static str> {
+        let inner = std::sync::Arc::get_mut(&mut self.0)
+            .ok_or("Bind private MCP before sharing the directory")?;
+        if inner.private_mcp.is_some() {
+            return Err("Only one private MCP endpoint may be configured");
+        }
+        inner.private_mcp = Some(rule);
+        Ok(())
+    }
+}
 impl Connection {
     fn reconcile(&mut self, old: &Settings) -> Result<()> {
         self._schema = None;
@@ -165,10 +181,13 @@ impl Connection {
             revision: self.revision.clone(),
             draft,
         };
-        api.gateway
-            .mcp(endpoint.guarded(guard))
-            .await
-            .map_err(|_| Error::Remote)
+        let mut endpoint = endpoint.guarded(guard);
+        if let Some(rule) = &api.directory.0.private_mcp {
+            endpoint = rule
+                .bind(endpoint, actor.user_id.get(), &self.id)
+                .map_err(|_| Error::Forbidden)?;
+        }
+        api.gateway.mcp(endpoint).await.map_err(|_| Error::Remote)
     }
 }
 impl Settings {
@@ -216,6 +235,7 @@ fn status(api: &Api, error: Error) -> Response {
         Error::Changed => api.failure(StatusCode::CONFLICT, "mcp_settings_changed"),
         Error::InvalidMetadata => api.failure(StatusCode::BAD_REQUEST, "mcp_credentials_required"),
         Error::Remote => api.failure(StatusCode::BAD_GATEWAY, "mcp_connection_unavailable"),
+        Error::Forbidden => api.failure(StatusCode::FORBIDDEN, "mcp_connection_forbidden"),
         other => api.error(other),
     }
 }

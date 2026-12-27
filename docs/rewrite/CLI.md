@@ -45,7 +45,7 @@
 
 ## 部署配置
 
-[185 项配置清单](CONFIG.csv)来自 [Go 声明](../../pkg/config/config.go)。[白名单](../../server/crates/app/src/config/keys.txt)中有 165 项设置。其中 47 项有读取路径，118 项依赖额外条件或语义有变化。其余 19 项待适配，1 项测试凭据不进入生产认证。这些是静态映射数字，不能替代逐项行为验证。生成清单时不会读取任何实际部署配置。
+[185 项配置清单](CONFIG.csv)来自 [Go 声明](../../pkg/config/config.go)。[白名单](../../server/crates/app/src/config/keys.txt)中 47 项有读取路径，119 项依赖额外条件或语义有变化，18 项只兼容停用状态或 PostgreSQL 下的无效参数。1 项测试凭据不进入生产认证。代理、Sentry、AutoTLS 和旧插件等启用状态仍未等效，详见[旧版出站配置与定向 MCP](EGRESS.md)。这些是静态映射数字，不能替代逐项行为验证。生成清单时不会读取任何实际部署配置。
 
 只从明确选择的配置文件启动。相同文件可用于各子命令。例如，先在隔离环境执行以下检查。
 
@@ -70,6 +70,8 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/config_http.py
 tools/rewrite/lab run python3 -Bu tools/rewrite/traffic_http.py
 tools/rewrite/lab run python3 -Bu tools/rewrite/access_http.py
 ASTERING_EDGE_BROWSER=1 tools/rewrite/lab run python3 -Bu tools/rewrite/access_http.py
+tools/rewrite/lab run python3 -Bu tools/rewrite/policy_http.py
+tools/rewrite/lab run python3 -Bu tools/rewrite/private_mcp.py
 tools/rewrite/lab run python3 -Bu tools/rewrite/mail_queue.py
 tools/rewrite/lab run python3 -Bu tools/rewrite/gravatar_http.py
 tools/rewrite/lab run python3 -Bu tools/rewrite/cli_http.py

@@ -1,10 +1,12 @@
 //! Remote MCP client. Trust, credentials, tool discovery and grants are
 //! account-owned in the host. A Peer is short-lived and scoped to one
 //! prepare, execute or test. Nothing reconnects or replays tools/call.
+mod private;
 mod schema;
 mod transport;
 use crate::{Failure, Result};
 use async_trait::async_trait;
+pub use private::PrivateRoute;
 use reqwest::Url;
 pub use schema::validate;
 use serde_json::{Value, json};
@@ -17,6 +19,7 @@ pub trait Authorization: Send + Sync {
     async fn current(&self) -> bool;
 }
 pub struct Endpoint {
+    private: Option<std::net::SocketAddr>,
     guard: Option<std::sync::Arc<dyn Authorization>>,
     url: Url,
     key: Zeroizing<String>,
@@ -43,6 +46,7 @@ impl Endpoint {
             key,
             legacy,
             guard: None,
+            private: None,
         })
     }
     pub fn guarded(mut self, permission: impl Authorization + 'static) -> Self {
@@ -71,7 +75,19 @@ pub trait Peer: Send {
 }
 
 pub(crate) async fn open(endpoint: Endpoint) -> Result<Box<dyn Peer>> {
-    let client = crate::transport::checked_client(&endpoint.url).await?;
+    let client = if let Some(address) = endpoint.private {
+        // There is no public resolver fallback for a bound endpoint. The URL
+        // still carries the original domain for TLS verification and SNI.
+        endpoint.validate().await?;
+        let domain = endpoint.url.domain().ok_or(Failure::Destination)?;
+        crate::transport::builder()
+            .https_only(true)
+            .resolve(domain, address)
+            .build()
+            .map_err(|_| Failure::Transport)?
+    } else {
+        crate::transport::checked_client(&endpoint.url).await?
+    };
     Ok(Box::new(transport::Session::new(endpoint, client).await?))
 }
 fn redact(value: &mut Value, key: &str) -> Result<()> {

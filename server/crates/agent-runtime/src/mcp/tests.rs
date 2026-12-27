@@ -102,6 +102,7 @@ async fn isolated_mcp_peers() {
         assert!(Endpoint::new(url.as_str(), "secret".into(), old).is_err());
         let fixture = Endpoint {
             guard: None,
+            private: None,
             url,
             key: Zeroizing::new("never-export".into()),
             legacy: old,

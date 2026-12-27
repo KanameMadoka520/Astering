@@ -1,6 +1,8 @@
 pub(crate) mod database;
 mod defaults;
 mod file;
+mod policy;
+pub(crate) use policy::{outgoing, private_mcp};
 use sqlx::postgres::PgConnectOptions;
 use std::{env, net::SocketAddr, path::PathBuf};
 
@@ -45,6 +47,7 @@ fn positive(key: &str, default: u32) -> Result<u32, &'static str> {
 
 impl Config {
     pub fn load() -> Result<Self, &'static str> {
+        policy::check()?;
         let secret = read("SERVICE_SECRET")
             .or_else(|| read("SERVICE_JWTSECRET"))
             .filter(|s| !s.is_empty())
@@ -141,7 +144,7 @@ pub(crate) async fn licensing(
     } else {
         None
     };
-    auth.configure_license(pool, key, audit).await
+    auth.configure_license(pool, key, audit, outgoing(10)).await
 }
 
 pub(crate) fn redis_client() -> Result<redis::Client, &'static str> {

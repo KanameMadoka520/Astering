@@ -52,7 +52,8 @@ pub(super) async fn verify(service: &Service) -> Option<Response> {
                 let jitter = getrandom::u32().unwrap_or_default() % 601;
                 time::sleep(Duration::from_millis(delay * (700 + u64::from(jitter)))).await;
             }
-            if let Ok(Some(outcome)) = time::timeout(DEADLINE, check(domain, &bytes)).await {
+            if let Ok(Some(outcome)) = time::timeout(service.deadline, check(domain, &bytes)).await
+            {
                 return Some(outcome);
             }
         }

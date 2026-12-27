@@ -190,8 +190,11 @@ impl Application {
         let drive = drive::Store::new(cfg.files.clone(), &cfg.public_url, &cfg.secret)?;
         let usage = collaboration::Usage::new(cfg.files.clone());
         let showcase = showcase::Store::new(cfg.files.clone());
-        let conversations = Directory::new(cfg.files, &cfg.secret, cfg.page_max as usize)
+        let mut conversations = Directory::new(cfg.files, &cfg.secret, cfg.page_max as usize)
             .map_err(|_| "Cannot initialize conversation directory")?;
+        if let Some(route) = config::private_mcp()? {
+            conversations.private_endpoint(route)?;
+        }
         let local_enabled = cfg.auth.local_enabled;
         let registration_enabled = cfg.auth.registration_enabled;
         let totp_enabled = cfg.auth.totp_enabled;

@@ -14,13 +14,33 @@ KEY=re.compile(r'^\s*([A-Za-z0-9_]+)\s+Key\s*=\s*[\x60"]([^\x60"]+)')
 ALLOWED=set((ROOT/APP/"config/keys.txt").read_text().splitlines())
 
 # Point at the actual consumer. A diagnostic check does not imply support.
-FILES=("config.rs", "config/database.rs", "config/defaults.rs", "features.rs", "openid.rs", "ldap.rs", "collaboration.rs",
+FILES=("config.rs", "config/policy.rs", "config/database.rs", "config/defaults.rs", "features.rs", "openid.rs", "ldap.rs", "collaboration.rs",
        "collaboration/grants.rs", "drive.rs", "drive/object.rs", "drive/unsplash/photos.rs", "traffic/settings.rs", "cross_origin.rs", "listener.rs",
        "notifications/mail.rs", "system/mail.rs", "system/mail/delivery/queue.rs", "drive/gravatar.rs", "webhooks.rs", "webhooks/dispatch.rs",
        "imports/cloud/auth.rs", "imports/limits.rs", "telemetry/output.rs", "telemetry/metrics.rs", "resources/branding.rs", "repair/previews.rs", "cli/diagnostics.rs")
 SRC={p:(ROOT/APP/p).read_text().splitlines() for p in FILES}
 
+LIMITED={
+    "database.path":"PG 不打开本地数据库文件。使用 sqlite 的实例仍需离线迁移数据。",
+    "database.tls":"只允许关闭。MySQL 专用，PostgreSQL 请改用 sslmode 和 sslrootcert。",
+    "sentry.enabled":"旧版后端外部错误上报未迁移。只允许关闭。",
+    "sentry.dsn":"后端上报关闭时可保留旧值，服务不使用此地址。",
+    "sentry.frontendenabled":"旧版浏览器外部错误上报未迁移。只允许关闭。",
+    "sentry.frontenddsn":"浏览器上报关闭时可保留旧值，不注入 HTML。",
+    "autotls.enabled":"暂由反向代理终止 TLS。只允许关闭自动证书服务。",
+    "autotls.email":"自动证书服务关闭时可保留旧值，不发送注册请求。",
+    "autotls.renewbefore":"自动证书服务关闭时可保留旧值，不创建续期任务。",
+    "plugins.enabled":"Go 插件未迁移。只允许关闭。",
+    "plugins.dir":"插件关闭时不访问旧目录。",
+    "plugins.loader":"保留 native 或 yaegi 值，不加载可执行代码。",
+}
+for prefix in ["outgoingrequests.","webhooks."]:
+    LIMITED[prefix+"proxyurl"]="部署代理未迁移。禁止带代理地址启动，避免绕开旧部署的出口限制。"
+    LIMITED[prefix+"proxypassword"]="旧代理未迁移。只允许空值。"
+    LIMITED[prefix+"allownonroutableips"]="全局私网例外不兼容，只允许关闭。"
+
 DIFFERENCES={
+    "outgoingrequests.timeoutseconds":"默认 30 秒，可缩短云端迁移、头像、背景、OpenID 与授权请求的时限。0 仍保留各自的最长时限。",
     "migration.claimtimeout":"默认 5m。0 停止过期回收。带 .81 上传文件的任务始终保留。",
     "migration.maxcsvrows":"CSV 识别、预览与导入最多 10 万行。",
     "migration.maxitems":"按来源归一化后最多 50 万项。备份解包时先行限制 10 万项。",
@@ -108,6 +128,8 @@ PENDING={
 
 def classify(name):
     key=name.upper().replace(".","_")
+    if name in LIMITED:
+        return "仅停用兼容",str(APP/"config/policy.rs"),LIMITED[name]
     if name in {"service.rootpath","database.schema"}:
         src=APP/"config/file.rs"
         return "条件映射",str(src),DIFFERENCES[name]
@@ -159,10 +181,10 @@ def generate():
         seen.add(field)
         status,reader,detail=classify(name)
         counts[status]+=1
-        accepted=status in {"已读取","条件映射","仅清理旧缓存"}
+        accepted=status in {"已读取","条件映射","仅清理旧缓存","仅停用兼容"}
         if accepted!=(name in ALLOWED):
             raise RuntimeError(f"review YAML policy for {name}")
-        yaml="仅清理旧缓存" if status=="仅清理旧缓存" else ("接入" if accepted else "拒绝")
+        yaml=status if status in {"仅清理旧缓存","仅停用兼容"} else ("接入" if accepted else "拒绝")
         writer.writerow([name,f"{BASE}:{i}","ASTERING_"+field,"VIKUNJA_"+field,status,yaml,reader,detail])
     if len(seen)!=185:
         raise RuntimeError("Review updated configuration declarations")

@@ -1,0 +1,59 @@
+# 旧版出站配置与内网 MCP
+
+## 切换前
+
+`astering --config /srv/isolated/site.yml doctor` 会先检查配置。默认不连接身份、模型和消息服务，也不会发送邮件。遇到下面的阻断项，请先确认相应服务已经迁移或确实可以停用。不能仅为了通过检查而删除安全边界。
+
+| .81 设置 | 新服务的行为 | 仍需处理 |
+|---|---|---|
+| `webhooks.proxyurl`、`webhooks.proxypassword` 及 `outgoingrequests` 下的同名键 | 只允许空值。不会自动改成直连 | 使用代理的部署仍需等效的出站策略。不能直接切换 |
+| 两处 `allownonroutableips` | 只允许关闭。内网 MCP 可按下一节单独绑定 | 其他私网集成仍需逐个设计和验证 |
+| `sentry.enabled`、`sentry.frontendenabled` | 只允许关闭。关闭时可保留原 DSN，浏览器不会收到 DSN | 尚未迁移后端和前端的 Sentry 上报。[本地观测](TELEMETRY.md)不含这项功能 |
+| `autotls.enabled` | 只允许关闭。旧的邮箱与续期时间不触发证书操作 | 需要由受信反向代理管理 HTTPS 和证书生命周期。尚无内置 ACME |
+| `plugins.enabled` | 只允许关闭。允许保留 `native` 和 `yaegi` 类型及目录名，不会加载目录 | Go 插件、脚本和相关 API 需单独迁移 |
+| `database.path` | 明确使用 PostgreSQL 时不打开该路径。服务不会自动创建空的文件库 | SQLite 数据需要离线转换并核对记录 |
+| `database.tls` | MySQL 专用。只接受空值或关闭 | PostgreSQL 按 [sslmode 与证书](ENROLLMENT.md) 配置 |
+| `service.testingtoken` | 拒绝通过 YAML 加载，不提供测试身份 | 不应进入生产配置 |
+
+[旧配置](../../pkg/config/config.go)会把弃用的 Webhook 代理与私网选项提升至整个共享 HTTP 客户端，且[共享客户端](../../pkg/utils/httpclient.go)还会读取系统代理环境。在候选服务中，模型、MCP 和受保护资源的 HTTP 传输使用显式客户端，不继承系统 `HTTP_PROXY`、`HTTPS_PROXY` 等。仅依赖环境代理的部署需在运维层另外核对出口，不能将 `doctor` 成功视为代理可用的证明。诊断不打印 URL、DSN、凭据或私网目标。
+
+## 请求时限
+
+`outgoingrequests.timeoutseconds` 为整数秒，默认 30。使用 1 至 3600 秒可以收紧单次远端请求的等待时间。0 不附加更低的全局上限。各业务始终保留自己的时限。
+
+- 云端导入和附件下载单次最多 30 秒，Planka 注销最多 8 秒。DNS 解析与下载内容读取各自有限制。重定向需单独检查。
+- Gravatar 获取和重编码最多 5 秒。Unsplash 资源最多 10 秒，浏览记录最多 4 秒。OpenID 发现与凭据请求最多 12 秒。官方许可证验证单次最多 10 秒。请求超时不会授予资格。
+- 保持 .81 的独立控制。Webhook 使用 `webhooks.timeoutseconds`，Bark 单次最多 10 秒。模型流、MCP、语音、对象存储与账号邮件按各自的协议和运行时限制执行，不以此值拉长或截断长连接。
+
+## 定向访问一个内网服务
+
+适用于服务拥有有效 HTTPS 证书、需要将一个账号的特定 MCP 连接直接指向内网地址的情况。默认无绑定。普通公网 HTTPS 服务沿用原有连接设置，不需要增加此选项。此功能限出站 MCP，不改变本站被外部访问的权限。
+
+1. 由使用者打开个人模型设置中的 MCP，输入目标 HTTPS 地址，选择 Streamable HTTP。可先停用连接并保存。再次打开“配置与测试”，展开“私网授权信息”。只将账号编号、连接编号及地址交给管理员。不传服务密钥。
+2. 管理员核对授权关系、服务端点、IP、端口与证书。使用独立服务域名。内网地址必须是单个 RFC 1918 IPv4，目标域名仍用于 TLS 验证。不能用 IP 作为 URL 主机名，不能使用通配、地址段、查询参数、凭据、片段、重复斜线、编码路径或目录跳转。请使用规范化地址，默认 HTTPS 端口省略 `:443`。
+3. 在受信部署环境中设置变量 `ASTERING_MCP_PRIVATE_UPSTREAM`，值为一份 JSON 对象。该变量不进入项目、用户备份、旧 YAML 或客户端。以下仅为虚构示例。
+
+```json
+{
+  "user_id": 42,
+  "connection_id": "623b30fc-60d3-44cd-8692-a293513450a7",
+  "url": "https://billing.example.test:8443/api/agent/mcp.php",
+  "address": "10.12.34.56"
+}
+```
+
+4. 在隔离环境运行 `doctor`，重新启动所有实例，再由本人填好密钥并测试工具目录。模型共享不共享此连接。实例配置不会自动打开个人 MCP、会话选择、工具读写或无人审核权限。Wallos 预设仍然核对已知网址和工具名，不能仅凭选择预设信任另一台服务器。
+5. 紧急停用时由账号持有者关闭连接，等待运行中的请求结束。管理员撤销时先停用旧连接，再移除环境值并重启所有进程。移除绑定后正常的公网 DNS 解析会恢复，应先核对地址，防止把内网专用凭据发送给同名公网服务。迁移、恢复或切换数据库后应重新核对账号和连接编号。
+
+[绑定规则](../../server/crates/agent-runtime/src/mcp/private.rs)将目标主机在 MCP 通道内保留给唯一的账号、连接、完整地址和 Streamable HTTP。其他账号、不同路径或端口、旧 SSE 动态端点均拒绝，不能退回公网上的同名服务。绑定后的请求保留原始 HTTPS 名称，固定 IP，不跟随重定向，不使用系统代理，不自动重放工具调用。[调用守卫](../../server/crates/conversations/src/http/mcp.rs)在每次调用前复核会话和连接修订。该绑定不为其他模型、下载器或 Webhook 建立私网权限。
+
+## 隔离验证
+
+在内部合成环境执行下列命令。HTTP 测试只检查命令行解析与负面授权，使用临时数据库，不调用真实 MCP、第三方模型或代理。运行时单测对照固定地址与鉴权、同主机路径与端口、协议、失效守卫和公网分支。附加浏览器实测可在 `private_mcp.py` 后指定实验室前端构建名。真实部署切换前还需核验内网路由、受信 TLS 证书及对端的实际授权。
+
+```sh
+tools/rewrite/lab run python3 -Bu tools/rewrite/policy_http.py
+tools/rewrite/lab run python3 -Bu tools/rewrite/private_mcp.py
+cd server
+cargo test --locked -p astering-agent-runtime --lib mcp::
+```

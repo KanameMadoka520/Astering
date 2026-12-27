@@ -32,6 +32,7 @@ pub(crate) struct Service {
     key: Zeroizing<String>,
     instance: String,
     audit: Option<audit::Writer>,
+    deadline: Duration,
     state: RwLock<Option<State>>,
 }
 
@@ -58,6 +59,7 @@ impl IdentityConfig {
         pool: &PgPool,
         key: String,
         audit: Option<AuditOptions>,
+        deadline: Duration,
     ) -> Result<(), &'static str> {
         let key = Zeroizing::new(key);
         if key.is_empty() {
@@ -73,6 +75,7 @@ impl IdentityConfig {
             instance: instance(pool).await?,
             audit: audit.map(audit::Writer::new).transpose()?,
             state: RwLock::new(None),
+            deadline: deadline.clamp(Duration::from_secs(1), Duration::from_secs(10)),
         });
         service.refresh().await;
         let weak = Arc::downgrade(&service);

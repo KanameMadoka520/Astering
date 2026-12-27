@@ -55,7 +55,7 @@ struct Owned {
     auth: HeaderValue,
 }
 async fn close(session: Owned) {
-    let _ = tokio::time::timeout(Duration::from_secs(8), async {
+    let _ = tokio::time::timeout(crate::config::outgoing(8), async {
         if let Ok(request) = checked_planka_logout(session.endpoint).await {
             let _ = request.header("authorization", session.auth).send().await;
         }
@@ -206,7 +206,7 @@ impl Client {
             };
             let mut response = request
                 .headers(headers)
-                .timeout(Duration::from_secs(30))
+                .timeout(crate::config::outgoing(30))
                 .send()
                 .await
                 .map_err(|_| NO_API)?;

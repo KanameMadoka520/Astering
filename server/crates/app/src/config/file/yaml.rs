@@ -54,6 +54,8 @@ fn flatten(value: Value, root: &str, out: &mut Fields) -> Result<()> {
                 return Err(VALUE);
             }
             if (key.ends_with("password")
+                || key.ends_with("dsn")
+                || key.ends_with("proxyurl")
                 || key.starts_with("database.ssl")
                 || key == "files.s3.accesskey"
                 || key == "files.s3.secretkey"

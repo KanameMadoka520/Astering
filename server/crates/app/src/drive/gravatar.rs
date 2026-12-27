@@ -215,10 +215,13 @@ impl Provider {
         let png = timeout(
             Duration::from_secs(6),
             cell.get_or_init(|| async {
-                let png = timeout(Duration::from_secs(5), self.load(store, &address, width))
-                    .await
-                    .ok()
-                    .flatten();
+                let png = timeout(
+                    crate::config::outgoing(5),
+                    self.load(store, &address, width),
+                )
+                .await
+                .ok()
+                .flatten();
                 let ttl = if png.is_some() {
                     self.lifetime
                 } else {

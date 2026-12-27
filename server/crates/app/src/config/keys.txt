@@ -23,6 +23,9 @@ auth.ldap.verifytls
 auth.local.enabled
 auth.openid.enabled
 auth.openid.providers
+autotls.email
+autotls.enabled
+autotls.renewbefore
 avatar.gravatarbaseurl
 avatar.gravatarexpiration
 backgrounds.enabled
@@ -39,11 +42,13 @@ database.maxconnectionlifetime
 database.maxidleconnections
 database.maxopenconnections
 database.password
+database.path
 database.schema
 database.sslcert
 database.sslkey
 database.sslmode
 database.sslrootcert
+database.tls
 database.type
 database.user
 defaultsettings.avatar_file_id
@@ -117,6 +122,13 @@ migration.trello.redirecturl
 migration.vikunjafile.maxfiles
 migration.vikunjafile.maxsize
 migration.vikunjafile.maxuserstorage
+outgoingrequests.allownonroutableips
+outgoingrequests.proxypassword
+outgoingrequests.proxyurl
+outgoingrequests.timeoutseconds
+plugins.dir
+plugins.enabled
+plugins.loader
 ratelimit.basicauthlimit
 ratelimit.enabled
 ratelimit.kind
@@ -129,6 +141,10 @@ redis.db
 redis.enabled
 redis.host
 redis.password
+sentry.dsn
+sentry.enabled
+sentry.frontenddsn
+sentry.frontendenabled
 service.allowiconchanges
 service.apiurl
 service.bcryptrounds
@@ -161,5 +177,8 @@ service.timezone
 service.trustedproxies
 service.unixsocket
 service.unixsocketmode
+webhooks.allownonroutableips
 webhooks.enabled
+webhooks.proxypassword
+webhooks.proxyurl
 webhooks.timeoutseconds

@@ -174,7 +174,7 @@ impl Gateway {
             .map_err(|_| BUSY)?
             .map_err(|_| BUSY)?;
         drop(wait);
-        let data = timeout(Duration::from_secs(10), self.source.get(req))
+        let data = timeout(crate::config::outgoing(10), self.source.get(req))
             .await
             .map_err(|_| UPSTREAM)??;
         if data.len() > limit {
@@ -206,7 +206,7 @@ impl Gateway {
         tokio::spawn(async move {
             let _slot = permit;
             if !matches!(
-                timeout(Duration::from_secs(4), source.get(req)).await,
+                timeout(crate::config::outgoing(4), source.get(req)).await,
                 Ok(Ok(_))
             ) {
                 tracing::debug!("Unsplash view notification failed");

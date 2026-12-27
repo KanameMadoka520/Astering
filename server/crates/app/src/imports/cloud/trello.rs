@@ -216,7 +216,7 @@ async fn attachment(client: &mut Client, card: &str, file: &Media) -> Result<Att
         .map_err(|_| UPSTREAM)?
         .header(reqwest::header::AUTHORIZATION, client.bearer.clone());
     let mut res = request
-        .timeout(std::time::Duration::from_secs(30))
+        .timeout(crate::config::outgoing(30))
         .send()
         .await
         .map_err(|_| UPSTREAM)?;
