@@ -37,6 +37,7 @@ const CHANGES: &[Change] = &[
     change!("0005_notification_mail", "astering_notification_outbox"),
     change!("0006_account_warnings", "astering_account_warnings"),
     change!("0007_totp_replay", "aster_totp_replay"),
+    change!("0008_cleanup_receipts", "astering_cleanup_receipts"),
 ];
 
 type Check<T> = Result<T, &'static str>;
@@ -200,9 +201,10 @@ async fn revert(db: &mut PgConnection, from: usize) -> Check<()> {
         .map_err(|_| READ)?;
         let dialect = Dialect::installed(c, &digest)?;
         let down = dialect.down(c);
-        // The TOTP ledger has its own locked expiry check. Old entries do
+        // The ledgers have their own locked expiry checks. Old entries do
         // not block a rollback once every usable step has expired.
-        if c.table.ends_with("()") || c.key == "0007_totp_replay" {
+        if c.table.ends_with("()") || matches!(c.key, "0007_totp_replay" | "0008_cleanup_receipts")
+        {
             execute(db, &down).await?;
             continue;
         }

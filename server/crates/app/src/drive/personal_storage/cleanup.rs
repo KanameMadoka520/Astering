@@ -1,3 +1,4 @@
+use super::receipts::Claim;
 use super::*;
 use crate::object::NamedJson;
 use astering_conversations::Error as ChatError;
@@ -407,11 +408,33 @@ async fn one(app: &Application, actor: &Actor, token: &str) -> Outcome {
         Ok(None) => return out.repeated(),
         Err(_) => return out.reject(FAILED),
     };
-    let result = if value.choice.kind == "file" {
+    let pool = &app.0.pool;
+    let shared = match receipt.claim(pool, actor.id(), value.expires).await {
+        Ok(Claim::Local) => false,
+        Ok(Claim::Acquired) => true,
+        Ok(Claim::Completed) => {
+            receipt.done = true;
+            return out.repeated();
+        }
+        Err(_) => return out.reject(FAILED),
+    };
+    let result = if Utc::now().timestamp() >= value.expires {
+        Err(INVALID_ITEM)
+    } else if value.choice.kind == "file" {
         apply_file(app, actor, &value).await
     } else {
         apply_chat(app, actor, &value).await
     };
+    if shared
+        && receipt
+            .settle(pool, actor.id(), result.is_ok())
+            .await
+            .is_err()
+    {
+        // Retain a pending claim on uncertain publication. Never turn a
+        // successful physical operation into permission to repeat it.
+        tracing::warn!("Could not finalize a storage cleanup receipt");
+    }
     match result {
         Err(e) => out.reject(e),
         Ok(None) => {

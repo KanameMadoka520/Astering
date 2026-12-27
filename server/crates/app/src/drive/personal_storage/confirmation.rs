@@ -50,6 +50,7 @@ pub(super) struct Confirmation {
 
 pub(in crate::drive) struct Storage {
     signer: Tagger,
+    pub(super) shared: tokio::sync::OnceCell<bool>,
     locks: Mutex<HashMap<Target, Weak<Lock>>>,
     receipts: Mutex<HashMap<[u8; 32], i64>>,
     pub(super) scans: Arc<Semaphore>,
@@ -65,6 +66,7 @@ impl Storage {
         signer.update(b"astering-personal-storage-v1:");
         Ok(Self {
             signer,
+            shared: tokio::sync::OnceCell::new(),
             receipts: Mutex::default(),
             locks: Mutex::default(),
             scans: Arc::new(Semaphore::new(3)),
@@ -153,8 +155,8 @@ impl Storage {
 }
 
 pub(super) struct Receipt<'a> {
-    storage: &'a Storage,
-    key: [u8; 32],
+    pub(super) storage: &'a Storage,
+    pub(super) key: [u8; 32],
     pub done: bool,
 }
 impl Drop for Receipt<'_> {

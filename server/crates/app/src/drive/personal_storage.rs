@@ -9,6 +9,7 @@ mod cleanup;
 mod confirmation;
 mod disk;
 mod inventory;
+mod receipts;
 pub(super) use confirmation::Storage;
 const UNAVAILABLE: Problem =
     Problem::Request(StatusCode::SERVICE_UNAVAILABLE, 0, "storage_unavailable");
