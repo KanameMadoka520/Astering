@@ -6,6 +6,7 @@ publish = false
 license = "AGPL-3.0-or-later"
 
 [dependencies]
+astering-partial = { path = "../partial" }
 tempfile = "3"
 astering-records = { path = "../records" }
 csv = "1.4"

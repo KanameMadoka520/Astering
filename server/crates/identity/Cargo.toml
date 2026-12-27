@@ -6,6 +6,7 @@ publish = false
 license = "AGPL-3.0-or-later"
 
 [dependencies]
+astering-partial = { path = "../partial" }
 astering-project-core = {path="../project-core"}
 axum = "0.8"
 base64 = "0.22"

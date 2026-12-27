@@ -251,30 +251,24 @@ async fn replace(State(api): State<Api>, actor: Actor, body: Body<Settings>) -> 
     };
     save(api, actor, settings).await
 }
-async fn patch(State(api): State<Api>, actor: Actor, body: Body<Value>) -> Response {
-    let Ok(Json(patch)) = body else {
-        return api.invalid();
-    };
+async fn patch(
+    State(api): State<Api>,
+    actor: Actor,
+    astering_partial::Document(patch): astering_partial::Document<128>,
+) -> Response {
     let old = match load(&api, actor.0.0).await {
         Ok(v) => v.redacted(),
         Err(e) => return status(&api, e),
     };
     let mut redacted = json!(old);
     if patch.is_array() {
-        let Ok(ops) = serde_json::from_value::<json_patch::Patch>(patch) else {
-            return api.invalid();
+        let allow = |path: &str| {
+            path == "/connections" || path.starts_with("/connections/") || path == "/revision"
         };
-        if ops.0.len() > 128 {
-            return api.invalid();
-        }
-        for op in ops.0 {
-            if json_patch::patch(&mut redacted, &[op]).is_err() {
-                return status(&api, Error::Changed);
-            }
-            if redacted.to_string().len() > 512 * 1024 {
-                return api.invalid();
-            }
-        }
+        redacted = match astering_partial::apply_settings(redacted, patch, 512 * 1024, allow) {
+            Ok(settings) => settings,
+            Err(_) => return status(&api, Error::Changed),
+        };
     } else if patch.is_object() {
         json_patch::merge(&mut redacted, &patch);
     } else {

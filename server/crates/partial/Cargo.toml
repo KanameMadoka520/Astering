@@ -1,0 +1,11 @@
+[package]
+name = "astering-partial"
+version = "3.0.0-dev"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-or-later"
+
+[dependencies]
+axum = "0.8"
+serde_json = "1"
+json-patch = { version = "6.0.0", default-features = false }

@@ -1,141 +1,17 @@
-//! .81 AutoPatch wire formats. Each handler applies the document to its own
-//! editable projection *after* loading and authorizing the row in a transaction.
-//! Never forward the original headers or make a second HTTP request.
+//! Keep field selection in the domain, never mutate an unfiltered record.
 use crate::{Problem, Result, mutations::Op};
-use axum::{
-    body::Bytes,
-    extract::{FromRequest, Request},
-    http::{StatusCode, header},
-};
-use serde_json::{Map, Value};
-
-pub(crate) struct Document(pub Value);
+pub(crate) use astering_partial::Document;
+use astering_partial::MAX_EDITS;
+use axum::extract::{FromRequest, Request};
+use serde_json::Value;
 pub(crate) struct Edits(pub Vec<Op>);
-const MAX_EDITS: usize = 64;
-
-impl<S: Send + Sync> FromRequest<S> for Document {
-    type Rejection = Problem;
-    async fn from_request(req: Request, state: &S) -> Result<Self> {
-        let media = req
-            .headers()
-            .get(header::CONTENT_TYPE)
-            .map(|s| s.to_str().map_err(|_| Problem::invalid()))
-            .transpose()?
-            .unwrap_or("")
-            .split(';')
-            .next()
-            .unwrap_or("")
-            .trim()
-            .to_ascii_lowercase();
-        let data = Bytes::from_request(req, state)
-            .await
-            .map_err(|err| Problem::Request(err.status(), 0, "Cannot read patch data"))?;
-        parse(&media, &data).map(Self)
-    }
-}
-
-fn parse(media: &str, data: &[u8]) -> Result<Value> {
-    let doc: Value = match media {
-        "application/merge-patch+shorthand" => {
-            shorthand(std::str::from_utf8(data).map_err(|_| Problem::invalid())?)?
-        }
-        ""
-        | "application/json"
-        | "application/json-patch+json"
-        | "application/merge-patch+json" => {
-            serde_json::from_slice(data).map_err(|_| Problem::invalid())?
-        }
-        _ => {
-            return Err(Problem::Request(
-                StatusCode::UNSUPPORTED_MEDIA_TYPE,
-                0,
-                "Unsupported patch format",
-            ));
-        }
-    };
-    match &doc {
-        // Keep accepting arrays sent as application/json by existing clients.
-        Value::Array(a) if media != "application/merge-patch+json" && a.len() <= MAX_EDITS => {
-            for item in a {
-                if !item["path"].is_string() {
-                    return Err(Problem::invalid());
-                }
-                match item["op"].as_str() {
-                    Some("add" | "test" | "replace") if item.get("value").is_some() => {}
-                    Some("copy" | "move") if item["from"].is_string() => {}
-                    Some("remove") => {}
-                    _ => return Err(Problem::invalid()),
-                }
-            }
-        }
-        Value::Object(o) if media != "application/json-patch+json" && o.len() <= MAX_EDITS => {}
-        _ => return Err(Problem::invalid()),
-    }
-    Ok(doc)
-}
-
-// Flat shorthand: bare UTF-8 words, JSON-quoted strings (including commas,
-// escapes or numeric strings), numbers and booleans. Never interpret keys
-// as paths here. Refuse ambiguous syntax rather than writing a partial edit.
-fn shorthand(raw: &str) -> Result<Value> {
-    if let Ok(doc @ Value::Object(_)) = serde_json::from_str(raw) {
-        return Ok(doc);
-    }
-    let input = raw
-        .trim()
-        .strip_prefix('{')
-        .and_then(|s| s.strip_suffix('}'))
-        .ok_or_else(Problem::invalid)?;
-    let mut result = Map::new();
-    let mut rest = input.trim_start();
-    while !rest.is_empty() {
-        let (key, tail) = rest.split_once(':').ok_or_else(Problem::invalid)?;
-        let key = key.trim();
-        if key.is_empty()
-            || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            || result.len() >= MAX_EDITS
-        {
-            return Err(Problem::invalid());
-        }
-        let tail = tail.trim_start();
-        let value = if tail.starts_with('"') {
-            let mut stream = serde_json::Deserializer::from_str(tail).into_iter::<String>();
-            let s = stream
-                .next()
-                .and_then(|i| i.ok())
-                .ok_or_else(Problem::invalid)?;
-            rest = tail[stream.byte_offset()..].trim_start();
-            Value::String(s)
-        } else {
-            let end = tail.find(',').unwrap_or(tail.len());
-            let token = tail[..end].trim();
-            if token.is_empty() || token.contains(['[', ']', '{', '}', '"', '\\']) {
-                return Err(Problem::invalid());
-            }
-            rest = &tail[end..];
-            serde_json::from_str(token).unwrap_or_else(|_| Value::String(token.to_owned()))
-        };
-        if result.insert(key.to_string(), value).is_some() {
-            return Err(Problem::invalid());
-        }
-        if rest.is_empty() {
-            break;
-        }
-        rest = rest
-            .strip_prefix(',')
-            .ok_or_else(Problem::invalid)?
-            .trim_start();
-        if rest.is_empty() {
-            return Err(Problem::invalid());
-        }
-    }
-    Ok(Value::Object(result))
-}
 
 impl<S: Send + Sync> FromRequest<S> for Edits {
     type Rejection = Problem;
     async fn from_request(req: Request, state: &S) -> Result<Self> {
-        let Document(value) = Document::from_request(req, state).await?;
+        let Document(value) = Document::<64>::from_request(req, state)
+            .await
+            .map_err(|e| Problem::Request(e.0, 0, "Invalid partial update."))?;
         match value {
             Value::Object(o) => o
                 .into_iter()
@@ -225,37 +101,8 @@ pub(crate) fn scalar(fields: Value, doc: Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::http::StatusCode;
     use serde_json::json;
-    #[test]
-    fn typed_shorthand_and_validation() {
-        let media = "application/merge-patch+shorthand";
-        assert_eq!(
-            parse(
-                media,
-                r#"{title: "北海, 岛屿", revision: 3, enabled: true, description: 本期计划}"#
-                    .as_bytes()
-            )
-            .unwrap(),
-            json!({"title":"北海, 岛屿","revision":3,"enabled":true,"description":"本期计划"})
-        );
-        for bad in [
-            "title:no braces",
-            "{a:1,a:2}",
-            "{a:1,}",
-            "{t: \"x\"extra}",
-            "{items[]: 1}",
-            "{task.title: x}",
-        ] {
-            assert!(parse(media, bad.as_bytes()).is_err())
-        }
-        assert!(parse("application/json-patch+json", br#"{"title":"x"}"#).is_err());
-        assert!(parse("application/merge-patch+json", b"[]").is_err());
-        assert!(parse("application/json", br#"[{"op":"replace","path":"/name"}]"#).is_err());
-        assert!(parse("text/plain", b"{}").is_err());
-        let long = vec![json!({"op":"remove","path":"/x"}); 65];
-        assert!(parse("application/json", &serde_json::to_vec(&long).unwrap()).is_err())
-    }
-
     #[test]
     fn source_and_destination_stay_in_projection() {
         let input = json!({"title":"a","description":"b","enabled":false});

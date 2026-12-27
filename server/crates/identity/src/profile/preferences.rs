@@ -4,7 +4,7 @@ use super::{Api, AuthError, Settings};
 use crate::Principal;
 use axum::{
     Json,
-    extract::{State, rejection::JsonRejection},
+    extract::{FromRequest, Request, State},
     http::{HeaderMap, Method, StatusCode},
     response::{IntoResponse, Response},
 };
@@ -148,18 +148,64 @@ pub(crate) fn reminder(value: &str) -> bool {
         && minutes.parse::<u8>().is_ok_and(|v| v < 60)
 }
 
-fn body(input: Result<Json<Value>, JsonRejection>) -> Result<Value, AuthError> {
-    let mut body = input?.0;
-    let fields = body.as_object_mut().ok_or(AuthError::VALIDATION)?;
-    fields.remove("$schema");
+// Keep PUT and the legacy POST strict JSON. Return extraction failures
+// only after checking the caller so unauthenticated requests remain 401.
+pub(crate) struct Input(Result<Value, AuthError>);
+
+impl<S: Send + Sync> FromRequest<S> for Input {
+    type Rejection = std::convert::Infallible;
+    async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
+        let data = if req.method() == Method::PATCH {
+            astering_partial::Document::<64>::from_request(req, state)
+                .await
+                .map(|p| p.0)
+                .map_err(|e| AuthError::new(e.0, 0, "Invalid partial update."))
+        } else {
+            Json::<Value>::from_request(req, state)
+                .await
+                .map(|p| p.0)
+                .map_err(AuthError::from)
+        };
+        Ok(Self(data))
+    }
+}
+fn body(input: Input) -> Result<Value, AuthError> {
+    let mut body = input.0?;
+    if let Some(fields) = body.as_object_mut() {
+        fields.remove("$schema");
+    }
     Ok(body)
+}
+
+fn apply(mut current: Value, patch: Value) -> Result<Value, AuthError> {
+    if patch.is_array() {
+        let keys = current
+            .as_object()
+            .ok_or(AuthError::VALIDATION)?
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
+        let allow = |path: &str| {
+            // Only frontend_settings contains user-defined subkeys. Never
+            // copy an issuer-managed link into a caller-controlled field.
+            path.starts_with("/frontend_settings/")
+                || keys.iter().any(|k| {
+                    k != "extra_settings_links" && path.strip_prefix('/') == Some(k.as_str())
+                })
+        };
+        astering_partial::apply_settings(current, patch, 1024 * 1024, allow)
+            .map_err(|_| AuthError::VALIDATION)
+    } else {
+        merge(&mut current, patch);
+        Ok(current)
+    }
 }
 
 pub(crate) async fn settings(
     State(api): State<Api>,
     method: Method,
     headers: HeaderMap,
-    input: Result<Json<Value>, JsonRejection>,
+    input: Input,
 ) -> Result<Response, AuthError> {
     let principal = api.authenticate(&headers).await?;
     let uid = principal.user_id.get();
@@ -183,9 +229,11 @@ pub(crate) async fn settings(
         .bind(uid).bind(&api.config.timezone).fetch_one(&mut *tx).await?;
     let old_default = original.default_project_id;
     if method == Method::PATCH {
-        let mut current = json!(original);
-        merge(&mut current, request);
-        request = current;
+        let original = json!(original);
+        request = apply(original.clone(), request)?;
+        if request == original {
+            return Ok(StatusCode::NOT_MODIFIED.into_response());
+        }
     }
     let mut next: Settings = serde_json::from_value(request).map_err(|_| AuthError::VALIDATION)?;
     if next.timezone.is_empty() {
@@ -230,18 +278,28 @@ pub(crate) async fn avatar(
     State(api): State<Api>,
     method: Method,
     headers: HeaderMap,
-    input: Result<Json<Value>, JsonRejection>,
+    input: Input,
 ) -> Result<Response, AuthError> {
     let principal = api.authenticate(&headers).await?;
-    let request = body(input)?;
+    let mut request = body(input)?;
+    let mut tx = lock(&api, &principal).await?;
+    if method == Method::PATCH {
+        let old: String =
+            sqlx::query_scalar("SELECT coalesce(avatar_provider,'') FROM users WHERE id=$1")
+                .bind(principal.user_id.get())
+                .fetch_one(&mut *tx)
+                .await?;
+        let original = json!({"avatar_provider":old});
+        request = apply(original.clone(), request)?;
+        if request == original {
+            return Ok(StatusCode::NOT_MODIFIED.into_response());
+        }
+    }
     if request
         .as_object()
         .is_none_or(|o| o.keys().any(|k| k != "avatar_provider"))
     {
         return Err(AuthError::VALIDATION);
-    }
-    if method == Method::PATCH && request.get("avatar_provider").is_none() {
-        return super::avatar_provider(State(api), headers).await;
     }
     let provider = request["avatar_provider"]
         .as_str()
@@ -249,7 +307,6 @@ pub(crate) async fn avatar(
     if !avatar_provider(provider) {
         return Err(BAD_AVATAR);
     }
-    let mut tx = lock(&api, &principal).await?;
     sqlx::query("UPDATE users SET avatar_provider=$2,updated=$3 WHERE id=$1")
         .bind(principal.user_id.get())
         .bind(provider)
