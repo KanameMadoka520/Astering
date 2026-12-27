@@ -1,0 +1,198 @@
+[
+	{
+		"title": "笔记与转录",
+		"intro": "写笔记和听写共用一个目录，按实际可用宽度切换布局。这里的设备插画不会自行启动录音。",
+		"rows": [
+			[
+				{
+					"file": "board/session112-notes/note-1366-library.png",
+					"sha256": "83aab024859ea8121ca0ca7a639a416ae937eaa6b87a2a19dee28fe6ed20084a",
+					"title": "纸带记录仪与最近编辑",
+					"caption": "桌面右侧保留写作与听写两个入口。通过下方最近编辑的笔记可以继续写正文、阅读或查看转录。"
+				}
+			],
+			[
+				{
+					"file": "board/session112-notes/note-320-library.png",
+					"sha256": "c30c234c8bf3251975dae4c2756abcccc32dc935abe1900e4e4c8a3ea8845f5d",
+					"title": "窄屏目录",
+					"caption": "机身插画使用 10,266 字节的独立小图。搜索、置顶、新建与录音入口都在第一屏。"
+				},
+				{
+					"file": "board/session112-notes/note-390-voice.png",
+					"sha256": "8e0cbfc1f151991740f95ba67c7cb7ed704ee5dcefe7bed6c866c57918710b9e",
+					"title": "新建录音笔记",
+					"caption": "用户可以取消预选项。只有确认创建后再点开始录音，网页才会使用麦克风。"
+				},
+				{
+					"file": "board/session112-notes/note-320-tape.png",
+					"sha256": "fc23e29b34852c8006bb9cd62f7d60d5f08ac8f94bd2506d1703511af3619e9c",
+					"title": "按时间回到原话",
+					"caption": "窄屏下展开记录仪，按时间查找原始分段。这次测试使用离线样本，账号未配置真实语音服务。"
+				}
+			]
+		]
+	},
+	{
+		"title": "星图与书库",
+		"intro": "从封面的指引走向具体条目。原则、理想、行动纲领、记忆、札记各有一种版画。",
+		"rows": [
+			[
+				{
+					"file": "board/shelf114-compass/cs-1366-library.png",
+					"sha256": "eb5898596429e9628526fc9a26d80e96ac0d82df99b5b02d44feee2bfeeb8200",
+					"title": "夜航手册",
+					"caption": "首页展示题记和置顶条目，点击右上方按钮可以展开星图仪。"
+				}
+			],
+			[
+				{
+					"file": "board/shelf114-compass/cs-1366-plates.png",
+					"sha256": "ccf166ce216658d18b0df6e9f6edb453476848cf1c917c02440b51f32449c4c9",
+					"title": "图册排版",
+					"caption": "罗盘、日出、航线、月相、钢笔分别标记条目类型。一个书库只挂载一套图案。"
+				}
+			],
+			[
+				{
+					"file": "board/shelf114-compass/cs-1366-lines.png",
+					"sha256": "2de67f75408193f3ed21e32c79fadb0296e093fe8ee4e707a65333983b4c1aeb",
+					"title": "列表排版",
+					"caption": "同一批条目切成整行，保留标签、更新时间、图片数和修订编号。切换时不重新请求条目。"
+				}
+			],
+			[
+				{
+					"file": "board/shelf114-compass/cs-320-plates.png",
+					"sha256": "3bb3654da5f99fa0f3488b531a720519a3ec8818969ae71883488f78cb1ec559",
+					"title": "图册 · 窄屏",
+					"caption": "小图在左，阅读信息在右。标题下方仍可查看摘要和标签。"
+				},
+				{
+					"file": "board/shelf114-compass/cs-390-lines.png",
+					"sha256": "53781a534221bdfec7cd39fd2f8cc118f6340210f38a816d6a149dec78284f1a",
+					"title": "列表 · 窄屏",
+					"caption": "切换列表后，较长文字和标签可以使用整行。布局选择仅保存在当前设备。"
+				},
+				{
+					"file": "board/shelf114-compass/cs-390-read.png",
+					"sha256": "56f2e2da09114633b28ce1318fac1c53c65ff78737bc4c3b0ab2b001366d4be2",
+					"title": "阅读与修订",
+					"caption": "条目页展示修订号和标签，以引文、标题和清单区分正文层次。"
+				}
+			],
+			[
+				{
+					"file": "board/shelf114-compass/cs-1366-exploded.png",
+					"sha256": "df732f9c975f2d4416c47f1b8e0a7d08a117d7986687a80f8f0033424cc54ab6",
+					"title": "星图仪拆解",
+					"caption": "桌面按需载入三维组件，旋转、缩放、拆解或合拢各条轨道。画册记录拆解时的静止画面。"
+				},
+				{
+					"file": "board/shelf114-compass/cs-390-atlas.png",
+					"sha256": "1f25bdcd9326761c658bb39274c15d859f8fdad5f8223cde2beaaf2f8b686b61",
+					"title": "减少动态效果",
+					"caption": "浏览器要求减少动态效果时使用平面图案，仍可点击类别筛选条目。"
+				}
+			]
+		]
+	},
+	{
+		"title": "公开日程",
+		"intro": "只有主动公开的项目及时间会出现在访客视图。访客看到的是公开别名，隐藏的内容不会进入图表。",
+		"rows": [
+			[
+				{
+					"file": "board/cal113-showcase/public-1366-preview.png",
+					"sha256": "badb041a156a710ba80513eea472a72a2d18c0b6357fa03fdb28612975282661",
+					"title": "发布前核对",
+					"caption": "左侧是个人设置，右侧预览只显示公开别名。匿名访客不能读取左侧内容。"
+				}
+			],
+			[
+				{
+					"file": "board/cal113-showcase/public-1366-public.png",
+					"sha256": "3599bbdc11b73cead56860f28d770960b3966887b7d192ecb2ae0f4f8d53ecc7",
+					"title": "个人公开页",
+					"caption": "用户自定义正文在受限区域独立显示。此处用合成图片地址演示外链图片的授权，默认不请求。"
+				},
+				{
+					"file": "board/cal113-showcase/public-1366-tomorrow.png",
+					"sha256": "b5b40fb5f2f159d737e9a4187c30dc3712142c2e13fada6e3867baa18f20431b",
+					"title": "一天的安排",
+					"caption": "选中次日，更新下方两张列表。时间精度以列表为准，色条只显示分布。"
+				}
+			],
+			[
+				{
+					"file": "board/cal113-showcase/public-320-tomorrow.png",
+					"sha256": "45edcc0019c3f9e38edadf1708be911d4a6f24c122cfca4fc070d6d5bcf08311",
+					"title": "手机选日",
+					"caption": "七个日期和全部入口分成两行。选中某一天后可在日程与可联系时段之间切换。"
+				},
+				{
+					"file": "board/cal113-showcase/public-390-available.png",
+					"sha256": "1dbcfd8f35a8a4aa16fc1bd9da68debe20a085f6befb0233a00775ea9857c6a0",
+					"title": "可以联系的时间",
+					"caption": "绿色时段来自服务端公开信息。未公开时间不能推断为空闲，联系前仍需与本人确认。"
+				},
+				{
+					"file": "board/cal113-showcase/public-320-withdrawn.png",
+					"sha256": "3e7e6c7a9d3c23265c47c9641bb64979cd0dbd60f62e09644f5d2737dcef41ce",
+					"title": "撤下公开页面",
+					"caption": "撤下后，访客重新访问时不保留上次的日程和介绍。"
+				}
+			]
+		]
+	},
+	{
+		"title": "星辰与放大文字",
+		"intro": "英文笔记和星图使用星辰主题，页面字号放大到 150%。访客日程保持独立的浅色版面。",
+		"rows": [
+			[
+				{
+					"file": "board/en115-knowledge/chromium-cover-1366.png",
+					"sha256": "3ec6882600de034aee6147189a7bd99039321874aa28042dbb7985605ddb8408",
+					"title": "节省流量时的笔记首页",
+					"caption": "模拟用户开启省流量模式。即使在桌面上，首页也会选用小图，并限制放大尺寸。写作和听写两个按钮并排显示。"
+				}
+			],
+			[
+				{
+					"file": "board/en115-knowledge/chromium-shelf-1366.png",
+					"sha256": "40856fbdd068e99654452d204d9cba98f55c2081237c70fe9645804c67d305c0",
+					"title": "沿海考察手记",
+					"caption": "切换星辰主题后，印刷图案保留独立的配色。图案下方依次是分类、标题、摘要和标签。"
+				}
+			],
+			[
+				{
+					"file": "board/en115-knowledge/chromium-cover-320.png",
+					"sha256": "9ea620de1fa0ad37cc7b8f5021486f276a22034897b7d723679c83481eb07dc1",
+					"title": "大字号目录",
+					"caption": "左上方显示笔记数量。录音笔记入口保留图案，打开后仍需手动开始。"
+				},
+				{
+					"file": "board/en115-knowledge/chromium-edit-320.png",
+					"sha256": "78cb6799791b279886ce2f1b173afbd4fc1379e887220490e2a56189ab88dbe7",
+					"title": "大字号编辑",
+					"caption": "“整理”和“保存”按键用图标显示，保留读屏名称和操作热区。点右上角的更多操作可以查看长标题。"
+				},
+				{
+					"file": "board/en115-knowledge/chromium-shelf-320.png",
+					"sha256": "9887195764cfcba472ff43e2769e6fdbb187a3e029220377f1b4b0e52b6ed899",
+					"title": "大字号书库",
+					"caption": "类别按钮分两行。条目左边使用窄版图案，日期与修订号各占一端。"
+				}
+			],
+			[
+				{
+					"file": "board/en115-knowledge/chromium-schedule-940.png",
+					"sha256": "f66f27ad7da3a4870bd1947ee09ea37e998f33038a2ea3bce41e3a55c74e0e60",
+					"title": "跨午夜的公开日程",
+					"caption": "访客浏览器位于纽约时区，日程仍按上海时间显示。23:59 至次日 00:12 的记录在两天都能找到，匿名访客只看到忙碌状态和公开别名。"
+				}
+			]
+		]
+	}
+]

@@ -51,7 +51,7 @@
 		<div class="story">
 			<div class="edition">
 				<div class="stamp" aria-hidden="true">02 <span>/</span> LOG</div>
-				<h2>{zh ? '记下此刻' : 'Capture'}<br /><em>{zh ? '的想法' : 'a thought'}</em></h2>
+				<h2>{zh ? '记下此刻' : 'Capture'}<br /><em>{zh ? '的想法' : 'ideas'}</em></h2>
 				<p>
 					{zh
 						? '写下灵感，或边说边记。整理正文后，仍可按时间查找原始转录。'
@@ -254,10 +254,11 @@
 		filter: drop-shadow(0 18px 12px #17212829);
 	}
 	@container notes (min-width:861px) {
-		.machine {
+		.cover:not(.economy) .machine {
 			background-image: url('./field-recorder.webp');
 		}
 		.economy .machine {
+			max-width: 276px;
 			background-image: url('./field-recorder-sm.webp');
 		}
 	}
@@ -311,7 +312,7 @@
 		line-clamp: 2;
 		-webkit-box-orient: vertical;
 	}
-	@container cover (max-width:680px) {
+	@container cover (max-width:680px) or (max-width:40rem) {
 		.story {
 			grid-template-columns: 46% 54%;
 		}

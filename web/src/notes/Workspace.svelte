@@ -334,11 +334,22 @@
 		<div role="status" class={['status', { warning: dirty || conflict }]}>
 			{#if conflict}<TriangleAlert size={14} />{:else if !dirty}<Check size={14} />{/if}{status}
 		</div>
-		<button class="action arona" onclick={() => (organizing = true)}>
-			<Sparkles size={16} />{zh ? '整理' : 'Organize'}
+		<button
+			class="action arona"
+			aria-label={zh ? '整理' : 'Organize'}
+			title={zh ? '整理' : 'Organize'}
+			onclick={() => (organizing = true)}
+		>
+			<Sparkles size={16} /><span>{zh ? '整理' : 'Organize'}</span>
 		</button>
-		<button class="action solid" disabled={lock || !dirty || conflict} onclick={write}>
-			<Save size={16} />{zh ? '保存' : 'Save'}
+		<button
+			class="action solid"
+			aria-label={zh ? '保存' : 'Save'}
+			title={zh ? '保存' : 'Save'}
+			disabled={lock || !dirty || conflict}
+			onclick={write}
+		>
+			<Save size={16} /><span>{zh ? '保存' : 'Save'}</span>
 		</button>
 		<button class="icon-key" aria-label={zh ? '更多操作' : 'More actions'} onclick={() => (more = true)}>
 			<Ellipsis size={18} />
@@ -363,6 +374,7 @@
 	<div class="sheet">
 		<input
 			class="title"
+			title={form.title}
 			aria-label={zh ? '笔记标题' : 'Note title'}
 			disabled={applying || deleting}
 			placeholder={zh ? '标题' : 'Title'}
@@ -652,6 +664,9 @@
 		padding: 16px max(clamp(14px, 2cqw, 35px), (100% - 51rem) / 2) 9px;
 		width: 100%;
 	}
+	.title:not(:focus) {
+		text-overflow: ellipsis;
+	}
 	.tabs {
 		padding: 0 max(clamp(12px, 1.6cqw, 26px), (100% - 52rem) / 2);
 		gap: 2px;
@@ -781,11 +796,35 @@
 			padding-top: 12px;
 		}
 	}
-	@container notes (max-width:376px) {
+	@container notes (max-width:376px) or (max-width:26rem) {
 		.toolbar .action :global(svg),
 		.status :global(svg),
 		.tabs :global(svg) {
 			display: none;
+		}
+	}
+
+	@container notes (max-width:19rem) {
+		.toolbar .action {
+			flex: 0 0 44px;
+			min-height: 44px;
+		}
+		.toolbar .action :global(svg) {
+			display: inline;
+		}
+		.toolbar .action span {
+			display: none;
+		}
+		.toolbar .status {
+			overflow-wrap: anywhere;
+		}
+		.tabs .action {
+			padding-inline: 5px;
+			min-width: 0;
+			overflow-wrap: anywhere;
+		}
+		.tabs .digits {
+			font-size: 0.72rem;
 		}
 	}
 </style>
