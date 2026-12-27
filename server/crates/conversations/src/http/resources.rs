@@ -478,7 +478,9 @@ async fn remove(
                     return Err(Error::Changed);
                 }
                 cancel.check()?;
-                if let Err(e) = files.remove_record(id) {
+                let removed = files.remove_record(id);
+                account.inventory.discard(owner, Some(id));
+                if let Err(e) = removed {
                     if e == Error::Unknown {
                         *account.index.lock() = None;
                     }

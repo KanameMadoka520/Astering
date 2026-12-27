@@ -127,6 +127,8 @@ pub(crate) struct Account {
     pub membership: Mutex<()>,
     #[cfg(feature = "http")]
     pub settings: Mutex<()>,
+    #[cfg(feature = "http")]
+    pub inventory: crate::storage::inventory::Inventory,
 }
 
 impl Account {

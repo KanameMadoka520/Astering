@@ -22,7 +22,9 @@ impl Directory {
             let _lease = account.lifecycle.try_write().ok_or(Error::Busy)?;
             let _settings = account.settings.try_lock().ok_or(Error::Busy)?;
             *account.index.lock() = None;
-            storage::purge::account(&inner.base, owner, cancel)
+            let result = storage::purge::account(&inner.base, owner, cancel);
+            account.inventory.discard(owner, None);
+            result
         })
         .await
     }
