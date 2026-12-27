@@ -26,6 +26,14 @@ async fn go(db: PgPool, schema: String) {
         assert!(table.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_'));
         sqlx::query(&format!("CREATE TABLE \"{table}\" (LIKE public.\"{table}\" INCLUDING ALL)")).execute(&db).await.unwrap();
     }
+    let account_test = env::var("ASTERING_ACCOUNT_ONLY").as_deref() == Ok("1");
+    let site = if account_test {
+        "https://127.0.0.1:13786/"
+    } else {
+        "http://127.0.0.1:13786/"
+    };
+    let barrier = tempfile::tempdir().unwrap();
+    let second_pw = Uuid::new_v4().simple().to_string();
     let password = Uuid::new_v4().simple().to_string();
     sqlx::query("INSERT INTO users (id,username,email,issuer,password,is_admin,created,updated)
                   VALUES ($1,'synthetic-reader','reader@example.test','local',$2,false,now(),now())")
@@ -33,7 +41,7 @@ async fn go(db: PgPool, schema: String) {
 
     sqlx::query("INSERT INTO users (id,username,email,issuer,password,is_admin,created,updated)
                   VALUES ($1,'synthetic-member','member@example.test','local',$2,false,now(),now())")
-        .bind(B.0).bind(bcrypt::hash(Uuid::new_v4().simple().to_string(),4).unwrap()).execute(&db).await.unwrap();
+        .bind(B.0).bind(bcrypt::hash(&second_pw,4).unwrap()).execute(&db).await.unwrap();
     let lab = Lab::new();
     let replay = Lab::new();
     seed(&lab, 70, "1");
@@ -89,7 +97,15 @@ async fn go(db: PgPool, schema: String) {
         .local_addr()
         .unwrap();
     let simulated = if env::var("ASTERING_TEST_MODEL").as_deref() == Ok("local") {
-        Some(simulation::serve(db.clone(), &lab).await)
+        Some(
+            simulation::serve(
+                db.clone(),
+                &lab,
+                site,
+                account_test.then(|| barrier.path().to_owned()),
+            )
+            .await,
+        )
     } else {
         None
     };
@@ -99,7 +115,7 @@ async fn go(db: PgPool, schema: String) {
         .env("DATABASE_URL", url)
         .env("ASTERING_SERVICE_SECRET", SECRET)
         .env("ASTERING_SERVICE_INTERFACE", addr.to_string())
-        .env("ASTERING_SERVICE_PUBLICURL", "http://127.0.0.1:13786/")
+        .env("ASTERING_SERVICE_PUBLICURL", site)
         .env("ASTERING_RATELIMIT_NOAUTHLIMIT", "200")
         .env(
             "ASTERING_FILES_BASEPATH",
@@ -120,6 +136,12 @@ async fn go(db: PgPool, schema: String) {
         .env("ASTERING_FIXTURE_LONG", long.to_string())
         .env("ASTERING_FIXTURE_SHORT", id.to_string())
         .env_remove("ASTERING_FIXTURE_MODEL");
+    if account_test {
+        assert!(simulated.is_some());
+        browser
+            .env("ASTERING_TEST_GATE", barrier.path())
+            .env("ASTERING_SECOND_PASSWORD", second_pw);
+    }
     if let Some((base, _)) = &simulated {
         browser.env("ASTERING_FIXTURE_MODEL", base);
     }
@@ -139,7 +161,29 @@ mod simulation {
     use super::*;
     use astering_agent_runtime::{Answer, Failure, Function, Gateway, Message, Provider};
     use astering_identity::Principal;
-    struct Local;
+    #[derive(Clone)]
+    struct Local(Option<std::path::PathBuf>);
+    impl Local {
+        // File rendezvous only. No test route, HTTP control or token capture.
+        fn mark(&self, name: &str, body: &str) {
+            let root = self.0.as_ref().unwrap();
+            let path = root.join(name);
+            if std::fs::exists(&path).unwrap() {
+                std::fs::write(root.join("duplicate"), name).unwrap();
+                panic!("unexpected repeated side effect");
+            }
+            std::fs::write(path, body).unwrap()
+        }
+        async fn barrier(&self, name: &str, body: &str) {
+            self.mark(name, body);
+            let path = self.0.as_ref().unwrap().join(format!("{name}.continue"));
+            let limit = tokio::time::Instant::now() + std::time::Duration::from_secs(75);
+            while !std::fs::exists(&path).unwrap() {
+                assert!(tokio::time::Instant::now() < limit);
+                tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+            }
+        }
+    }
 
     #[async_trait]
     impl astering_agent_runtime::mcp::Peer for Local {
@@ -162,7 +206,7 @@ mod simulation {
             endpoint: astering_agent_runtime::mcp::Endpoint,
         ) -> std::result::Result<Box<dyn astering_agent_runtime::mcp::Peer>, Failure> {
             assert_eq!(endpoint.url(), "https://remote.invalid/mcp");
-            Ok(Box::new(Local))
+            Ok(Box::new(self.clone()))
         }
         async fn search(
             &self,
@@ -242,6 +286,37 @@ mod simulation {
                             .to_string(),
                     },
                 });
+            } else if self.0.is_some() && last.content == "gate-send" {
+                delta("A-private-in-progress");
+                self.barrier("send", "ready").await;
+                answer.content = "A-private-finished".into();
+            } else if self.0.is_some()
+                && matches!(
+                    last.content.as_str(),
+                    "gate-tool" | "gate-revoke" | "gate-mcp"
+                )
+            {
+                assert!(tools.iter().any(|d| d.name == "test_only"));
+                let value = match last.content.as_str() {
+                    "gate-revoke" => {
+                        assert!(provider.endpoint().starts_with("shared:"));
+                        self.barrier("revoke", "ready").await;
+                        19
+                    }
+                    "gate-mcp" => {
+                        self.barrier("mcp", "ready").await;
+                        21
+                    }
+                    _ => 17,
+                };
+                answer.tool_calls.push(Call {
+                    id: Uuid::new_v4().to_string(),
+                    kind: "function".into(),
+                    function: Function {
+                        name: "test_only".into(),
+                        arguments: json!({"value":value}).to_string(),
+                    },
+                });
             } else if last.content == "simulate_review" {
                 assert!(tools.iter().any(|t| t.name == "test_only"));
                 answer.tool_calls.push(Call {
@@ -278,7 +353,7 @@ mod simulation {
             actor: &Principal,
             _options: &Options,
         ) -> std::result::Result<Vec<Definition>, ToolError> {
-            assert_eq!(actor.user_id.get(), A.0);
+            assert!(actor.user_id.get() == A.0 || self.0.is_some() && actor.user_id.get() == B.0);
             Ok(vec![Definition {
                 module: Module::ProjectTasks,
                 effect: Effect::Write,
@@ -293,6 +368,10 @@ mod simulation {
             actor: &Principal,
             call: &Call,
         ) -> std::result::Result<Plan, ToolError> {
+            if self.0.is_some() && matches!(call.args()?["value"].as_i64(), Some(19 | 21)) {
+                self.mark("unexpected-plan", "stale grant");
+                return Err(ToolError::Denied);
+            }
             assert_eq!(actor.user_id.get(), A.0);
             Ok(Plan {
                 project_ids: vec![2],
@@ -309,25 +388,47 @@ mod simulation {
             plan: &Plan,
             _: Uuid,
         ) -> std::result::Result<Value, ToolError> {
+            if self.0.is_some() {
+                if plan.after["value"] != 17 || actor.user_id.get() != A.0 {
+                    self.mark("unexpected-write", "wrong owner");
+                    return Err(ToolError::Denied);
+                }
+                self.barrier("tool", &actor.user_id.get().to_string()).await;
+            }
             assert_eq!(actor.user_id.get(), A.0);
             Ok(json!({"simulated":plan.after}))
         }
     }
-    pub(super) async fn serve(db: PgPool, lab: &Lab) -> (String, tokio::task::JoinHandle<()>) {
-        let cfg = json!({"assistant":"only","connections":[{"id":"only","name":"离线样本","model":"local-simulator",
+    pub(super) async fn serve(
+        db: PgPool,
+        lab: &Lab,
+        site: &str,
+        barrier: Option<std::path::PathBuf>,
+    ) -> (String, tokio::task::JoinHandle<()>) {
+        let mut cfg = json!({"assistant":"only","connections":[{"id":"only","name":"离线样本","model":"local-simulator",
             "api_key":"never-export","web_search_protocol":"openai-responses","kind":"chat","base_url":"https://synthetic.example.test/v1"}]});
+        if barrier.is_some() {
+            let source = Uuid::new_v4().to_string();
+            let grant = Uuid::new_v4().to_string();
+            cfg["share_sources"] = json!({"only":source});
+            sqlx::query("INSERT INTO ai_connection_shares(id,owner_id,recipient_id,source_id,created,allow_automations) VALUES($1,$2,$3,$4,now(),false)")
+                .bind(&grant).bind(A.0).bind(B.0).bind(source).execute(&db).await.unwrap();
+            let guest = json!({"assistant":format!("shared-{grant}"),"connections":[]});
+            Files::settings(lab.0.path(), &lab.1.0.key, B, true)
+                .unwrap()
+                .save_settings(serde_json::to_vec(&guest).unwrap(), || Ok(()))
+                .unwrap();
+        }
         Files::settings(lab.0.path(), &lab.1.0.key, A, true)
             .unwrap()
             .save_settings(serde_json::to_vec(&cfg).unwrap(), || Ok(()))
             .unwrap();
-        let auth = Identity::new(
-            db,
-            IdentityConfig::new(SECRET, "http://127.0.0.1:13786/").unwrap(),
-        );
+        let auth = Identity::new(db, IdentityConfig::new(SECRET, site).unwrap());
         let registry = Directory::new(lab.0.path(), SECRET, 50).unwrap();
+        let local = Arc::new(Local(barrier));
         let app = Router::new().nest(
             "/api/v2",
-            registry.configured(auth, vec![A.0], Arc::new(Local), Arc::new(Local)),
+            registry.configured(auth, vec![A.0], local.clone(), local),
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());

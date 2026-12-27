@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { continuation } from './recovery'
+	import { chooseRemotes, precondition } from './precondition'
+	import { continuation, scopeFailure } from './recovery'
 	import ReportButton from './ReportButton.svelte'
 	import Control from '../speech/Control.svelte'
 	import { Tidier } from '../speech/tidy.svelte'
@@ -92,6 +93,23 @@
 			(chat.compactions?.at(-1)?.through ?? 0) < (chat.turns?.length ?? 0),
 	)
 	let resume = $derived(continuation(last, zh))
+	let boundary = $derived(
+		last?.status === 'failed' && scopeFailure(last.result?.error_code, zh)
+			? last.result?.error_code
+			: undefined,
+	)
+	// A tab can lose grants even without an active workspace socket. Refresh
+	// only the affected picker. Never retry a request with fresh credentials.
+	$effect(() => {
+		const code = boundary
+		if (!code) return
+		untrack(() => {
+			if (session.signal.aborted) return
+			if (code === 'MCP_CONNECTION_CHANGED')
+				void session.cache.invalidateQueries({ queryKey: ['arona', 'mcp'] })
+			else void services.refetch({ cancelRefetch: false })
+		})
+	})
 	let operation = $derived(
 		!resume.locked && last?.status === 'awaiting_approval' ? last.result?.pending : undefined,
 	)
@@ -189,6 +207,14 @@
 	})
 	function explain(error: unknown) {
 		if (error instanceof Failure) {
+			if (error.detail === 'mcp_selection_changed')
+				return zh
+					? '已选 MCP 配置有变。本次未发送，请重新勾选外接工具。'
+					: 'A selected MCP server changed. Nothing sent. Select the affected tools again.'
+			if (error.detail === 'ai_selection_changed')
+				return zh
+					? '模板或模型配置有变。本次未发送，请核对后发送。'
+					: 'The profile or model changed. Nothing sent. Review your selection before sending.'
 			if (error.status === 409)
 				return zh
 					? '会话已更新，请确认最近的回复再操作。'
@@ -234,7 +260,8 @@
 		box.style.height = box.scrollHeight + 2 + 'px'
 	}
 	async function perform(command: Parameters<typeof issue>[2]) {
-		if (lock) return
+		const owner = session
+		if (lock || owner.signal.aborted) return
 		let active = id
 		draft.pending = true
 		draft.failure = ''
@@ -242,11 +269,11 @@
 			if (!active) {
 				if (!('send' in command)) return
 				const created = await begin()
-				if (!created) return
+				if (!created || owner.signal.aborted || owner !== session) return
 				active = created
 			}
-			await issue(session, active, command)
-			if (session.signal.aborted) return
+			await issue(owner, active, command)
+			if (owner.signal.aborted || owner !== session) return
 			if ('steer' in command || 'send' in command) {
 				draft.text = ''
 				draft.attempt = undefined
@@ -261,14 +288,21 @@
 				if (box) box.style.height = 'auto'
 			}
 		} catch (e) {
-			if (session.signal.aborted) return
+			if (owner.signal.aborted || owner !== session) return
 			draft.failure =
 				!active && e instanceof Failure && e.status === 400
 					? zh
 						? '无法创建对话，请先检查会话数量是否已达上限。'
 						: 'Could not start a chat. Check your conversation limit.'
 					: explain(e)
-			if (alive && e instanceof Failure && [400, 403].includes(e.status)) void services.refetch()
+			// The landing composer may have been promoted to a new route. Its
+			// successor still needs the corrected catalog on a stale selection.
+			if (e instanceof Failure) {
+				if ([400, 403].includes(e.status) || e.detail === 'ai_selection_changed')
+					void owner.cache.invalidateQueries({ queryKey: settings(owner).queryKey })
+				if (e.detail === 'mcp_selection_changed' || e.detail === 'mcp_connection_unavailable')
+					void owner.cache.invalidateQueries({ queryKey: ['arona', 'mcp'] })
+			}
 			if (active) void refreshDraft(session, active)
 		} finally {
 			draft.pending = false
@@ -305,10 +339,13 @@
 					connection_id: model!.id,
 					attachment_ids: (chat.draft_attachments ?? []).map((a) => a.id!),
 				}
+		const headers = running ? undefined : precondition(services.data, draft.remoteStamps)
+		// Preconditions change when a picker refreshes. They are never a
+		// reason to run the same unconfirmed message under a new request ID.
 		const request = JSON.stringify(body)
 		if (draft.attempt?.request !== request) draft.attempt = { request, token: crypto.randomUUID() }
 		const payload = { ...body, request_id: draft.attempt.token }
-		void perform(running ? { steer: payload } : { send: payload })
+		void perform(running ? { steer: payload } : { send: payload, headers })
 	}
 	function decide(decision: ReviewInputWritable['decision']) {
 		const body: ReviewInputWritable = { turn_id: last?.id, decision }
@@ -386,7 +423,13 @@
 	{#if resume.message && !chat.compacting}
 		<div class="ar-resume" role="status">{resume.message}</div>
 	{/if}
-	{#if resume.retry && !chat.compacting}
+	{#if boundary && !chat.compacting && !list.length && !services.isFetching}
+		<div class="ar-row ar-waiting">
+			<button class="action" disabled={lock} onclick={() => nav.go('/user/settings/ai')}>
+				{zh ? '管理可用模型' : 'Manage available models'}
+			</button>
+		</div>
+	{:else if resume.retry && !chat.compacting}
 		<div class="ar-row ar-waiting">
 			<span>
 				{last?.status === 'stopped'
@@ -685,7 +728,11 @@
 		{session}
 		{zh}
 		selected={draft.remotes}
-		change={(ids) => (draft.remotes = ids)}
+		stamps={draft.remoteStamps}
+		change={(ids, source) => {
+			draft.remoteStamps = chooseRemotes(draft.remoteStamps, ids, source)
+			draft.remotes = ids
+		}}
 		settings={() => {
 			dialog?.close()
 			nav.go('/user/settings/ai?tab=mcp')
@@ -859,8 +906,8 @@
 				...profile,
 				options: { ...options, connection_id: draft.connection || options.connection_id || '' },
 			}}
-			onapply={(item) => {
-				draft.applied = item
+			onapply={(item, temporary) => {
+				draft.applied = temporary ? item : undefined
 				draft.nextGroup = undefined
 				draft.nextSearch = undefined
 				draft.preset = item.id!

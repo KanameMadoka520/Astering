@@ -1,3 +1,4 @@
+import { versioned } from './precondition'
 import * as sdk from '@sdk/sdk.gen'
 import type {
 	Connection,
@@ -96,7 +97,7 @@ function verified(s: Session, { data, response }: { data: Settings; response: Re
 	s.check()
 	const revision = response.headers.get('x-astering-settings-version')
 	if (!revision) throw new Failure(409)
-	s.cache.setQueryData(['arona', 'settings'], data)
+	s.cache.setQueryData(['arona', 'settings'], versioned(data, response))
 	return { data, revision }
 }
 

@@ -175,14 +175,14 @@
 		if (working) return
 		const order = ++serial
 		const ctrl = new AbortController()
+		const scope = AbortSignal.any([ctrl.signal, session.signal])
 		request = ctrl
 		working = true
 		failure = progress = ''
 		const here = routeKey
-		const valid = () =>
-			!session.signal.aborted && !ctrl.signal.aborted && here === routeKey && order === serial
+		const valid = () => !scope.aborted && here === routeKey && order === serial
 		try {
-			const next = await action(ctrl.signal, (v) => {
+			const next = await action(scope, (v) => {
 				if (valid()) progress = v
 			})
 			if (!valid()) return
@@ -241,11 +241,22 @@
 	async function begin() {
 		if (opening) return
 		const initiating = serial,
+			owner = session,
 			origin = routeKey
 		opening = true
 		try {
-			const key = await api.create(session, '')
-			if (serial !== initiating || id || origin !== routeKey || choosing || covered || working) return
+			const key = await api.create(owner, '')
+			if (
+				owner !== session ||
+				owner.signal.aborted ||
+				serial !== initiating ||
+				id ||
+				origin !== routeKey ||
+				choosing ||
+				covered ||
+				working
+			)
+				return
 			promote(session, key)
 			open(key, true)
 			return key
@@ -254,9 +265,10 @@
 		}
 	}
 	async function reviseFiles(action: (key: string) => Promise<void>, current: () => boolean) {
+		const owner = session
 		const before = id
-		const key = before || (await api.create(session, ''))
-		if (!current()) return
+		const key = before || (await api.create(owner, ''))
+		if (owner !== session || owner.signal.aborted || !current()) return
 		let problem = ''
 		try {
 			await action(key)
@@ -264,10 +276,10 @@
 			if (before) throw e
 			problem = explain(e)
 		} finally {
-			if (!session.signal.aborted)
-				await Promise.all([api.refreshDraft(session, key), invalidateDrive(session)])
+			if (!owner.signal.aborted && owner === session)
+				await Promise.all([api.refreshDraft(owner, key), invalidateDrive(owner)])
 		}
-		if (!before && current() && !session.signal.aborted) {
+		if (!before && current() && !owner.signal.aborted && owner === session) {
 			promote(session, key).failure = problem
 			open(key, true)
 		}

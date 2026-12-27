@@ -1,3 +1,5 @@
+import { accountCertificates, isolate } from './isolation-journey.mjs'
+import { boardReview } from './board-journey.mjs'
 import { recovery } from './recovery-journey.mjs'
 import { displays } from './display-journey.mjs'
 import { uploadJourney } from './transfer-journey.mjs'
@@ -20,6 +22,8 @@ const {
 } = process.env
 assert.ok(/^http:\/\/127\.0\.0\.1:\d+$/.test(api) && long && short && password)
 if (simulator) assert.match(simulator, /^http:\/\/127\.0\.0\.1:\d+$/)
+const accounts = process.env.ASTERING_ACCOUNT_ONLY === '1'
+if (accounts) assert.ok(simulator && process.env.ASTERING_TEST_GATE)
 const out = '../server/target/conversations-browser/' + ENGINE
 mkdirSync(out, { recursive: true })
 const testBuild = {
@@ -33,6 +37,7 @@ const server = await preview({
 	preview: {
 		host: '127.0.0.1',
 		port: 13786,
+		https: accounts ? accountCertificates() : undefined,
 		strictPort: true,
 		proxy: simulator
 			? { '/api/v2/ai/': simulator, '/api/v2/user/settings/tcy-ai/mcp': simulator, '/api/': api }
@@ -54,13 +59,18 @@ async function shot(page, name) {
 async function check(width, lang = 'zh-CN') {
 	const mobile = width <= 760
 	const name = width + '-' + lang
-	const p = await browser.newPage({
+	const options = {
+		ignoreHTTPSErrors: accounts,
+		// WebKit routes requests from active service workers outside Playwright
+		// interception. Only the read-substitution fixture needs this exception.
+		serviceWorkers: accounts || process.env.ASTERING_BOARD_REVIEW_ONLY === '1' ? 'block' : 'allow',
 		viewport: { width, height: mobile ? 800 : 885 },
 		hasTouch: mobile,
 		locale: lang,
 		timezoneId: 'Asia/Shanghai',
-	})
-	p.setDefaultTimeout(12000)
+	}
+	const p = accounts ? await (await browser.newContext(options)).newPage() : await browser.newPage(options)
+	p.setDefaultTimeout(accounts ? 20000 : 12000)
 	const voice = await voiceFixture(p)
 	const reads = []
 	await p.addInitScript(() => {
@@ -113,6 +123,14 @@ async function check(width, lang = 'zh-CN') {
 		await p.locator('#password').fill(password)
 		await p.locator('button[type=submit]').click()
 		await p.locator('.ar-viewport article[data-index="999"]').waitFor()
+		if (accounts) {
+			await isolate({ p, base, browser, options, shot, name, password, voice })
+			return
+		}
+		if (simulator && process.env.ASTERING_BOARD_REVIEW_ONLY === '1') {
+			await boardReview(p, base, shot, name, short)
+			return
+		}
 		if (simulator && process.env.ASTERING_RECOVERY_ONLY === '1') {
 			await recovery(p, base, shot, name, width === 320 ? 47 : 44)
 			return
@@ -342,10 +360,13 @@ async function interact(p, name, width, mobile) {
 	console.log('agent events, steer, stop, preview, edit, approve and compact OK', name)
 }
 try {
-	await check(1440)
-	if (!process.env.ASTERING_CONVERSATIONS_SMOKE) await check(390)
-	await check(320, 'en')
-	if (!process.env.ASTERING_CONVERSATIONS_SMOKE) await check(430, 'en')
+	if (accounts) await check(Number(process.env.ASTERING_ACCOUNT_WIDTH ?? 1440))
+	else {
+		await check(1440)
+		if (!process.env.ASTERING_CONVERSATIONS_SMOKE) await check(390)
+		await check(320, 'en')
+		if (!process.env.ASTERING_CONVERSATIONS_SMOKE) await check(430, 'en')
+	}
 	assert.deepEqual(errors, [])
 } finally {
 	await browser.close()

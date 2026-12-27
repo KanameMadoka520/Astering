@@ -1,12 +1,15 @@
 <script lang="ts">
 	import { createQuery } from '@tanstack/svelte-query'
+	import type { McpConnection } from '@sdk/types.gen'
 	import type { Session } from '../core/session'
 	import { mcpQuery } from './mcp'
+	import type { Revisions } from './precondition'
 	let {
 		session,
 		zh,
 		automation = false,
 		selected,
+		stamps,
 		change,
 		settings,
 	}: {
@@ -14,7 +17,8 @@
 		zh: boolean
 		automation?: boolean
 		selected: string[]
-		change: (ids: string[]) => void
+		stamps?: Revisions
+		change: (ids: string[], source: McpConnection[]) => void
 		settings: () => void
 	} = $props()
 	let expanded = $state(false)
@@ -46,13 +50,19 @@
 		{:else}
 			{#each source.data?.connections ?? [] as c (c.id)}
 				{const used = $derived(selected.includes(c.id!))}
+				{const changed = $derived(
+					used && stamps?.some(([id, revision]) => id === c.id && revision !== c.revision),
+				)}
 				<label class="ar-delegate">
 					<input
 						type="checkbox"
 						checked={used}
 						disabled={!used && (!c.enabled || !c.has_key)}
 						onchange={(e) =>
-							change(e.currentTarget.checked ? [...selected, c.id!] : selected.filter((s) => s !== c.id))}
+							change(
+								e.currentTarget.checked ? [...selected, c.id!] : selected.filter((s) => s !== c.id),
+								source.data?.connections ?? [],
+							)}
 					/>
 					<span>
 						{c.name} · {!c.enabled || !c.has_key
@@ -68,12 +78,19 @@
 									: 'Read only'}
 					</span>
 				</label>
+				{#if changed}
+					<small class="ar-warning" role="alert" data-changed-mcp>
+						{zh
+							? '连接已更改。请核对连接后取消勾选，再重新选择。'
+							: 'Server settings changed. Review the server, then deselect and select it again.'}
+					</small>
+				{/if}
 			{/each}
 			{#if missing.length}<small role="alert">
 					{zh ? '所选连接已失效。' : 'Selected servers unavailable.'}
 				</small>{/if}
 		{/if}
-		{#if selected.length}<button class="action" onclick={() => change([])}>
+		{#if selected.length}<button class="action" onclick={() => change([], [])}>
 				{zh ? '全部取消' : 'Clear selection'}
 			</button>{/if}
 		<button class="action" onclick={settings}>{zh ? '管理个人连接' : 'Manage servers'}</button>

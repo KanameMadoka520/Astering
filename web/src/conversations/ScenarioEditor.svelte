@@ -29,7 +29,7 @@
 		nav: Navigation
 		active?: AssistantProfile
 		automation?: boolean
-		onapply?: (profile: AssistantProfile) => void
+		onapply?: (profile: AssistantProfile, temporary: boolean) => void
 		onclose: () => void
 	} = $props()
 	const services = createQuery(() => settings(session))
@@ -177,11 +177,14 @@
 	}
 	function apply() {
 		if (!onapply || !valid || missingModel || busy || unsupported(valid, canSearch)) return
-		onapply({
-			id: selected,
-			name: changed ? (zh ? '本次设置' : 'Custom') : find(selected).name,
-			options: $state.snapshot(valid),
-		})
+		onapply(
+			{
+				id: selected,
+				name: changed ? (zh ? '本次设置' : 'Custom') : find(selected).name,
+				options: $state.snapshot(valid),
+			},
+			changed,
+		)
 		onclose()
 	}
 	function toggle(id: number, checked: boolean) {

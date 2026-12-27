@@ -1,4 +1,5 @@
 import type { AssistantOptions, AssistantProfile } from '@sdk/types.gen'
+import type { Revisions } from './precondition'
 import type { Session } from '../core/session'
 
 // Drafts are scoped to one live session. They are never written to browser
@@ -15,6 +16,7 @@ class Composition {
 	applied = $state.raw<AssistantProfile>()
 	nextGroup = $state<boolean>()
 	remotes = $state<string[]>([])
+	remoteStamps = $state.raw<Revisions>([])
 	nextSearch = $state<AssistantOptions['search_mode']>()
 	get empty() {
 		return (
@@ -35,6 +37,7 @@ class Composition {
 }
 const buffers = new WeakMap<Session, Map<string, Composition>>()
 export function composition(session: Session, id: string, initial = '') {
+	if (session.signal.aborted) return new Composition('')
 	let drafts = buffers.get(session)
 	if (!drafts) {
 		drafts = new Map()
@@ -64,7 +67,8 @@ export function clearComposition(session: Session, id: string) {
 // id. Keep the same object so failures and pending edits follow it across a remount.
 export function promote(session: Session, id: string) {
 	const pending = composition(session, '')
-	const drafts = buffers.get(session)!
+	const drafts = buffers.get(session)
+	if (!drafts) return pending
 	drafts.delete('')
 	drafts.set(id, pending)
 	return pending

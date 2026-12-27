@@ -1,3 +1,4 @@
+import { versioned } from './precondition'
 import { clearComposition } from './composition.svelte'
 import { markRead, status } from './companion'
 import { follow, forgetObserver, ledgerFor, type Receipts } from './observer'
@@ -261,16 +262,16 @@ export function settings(session: Session) {
 	return {
 		queryKey: ['arona', 'settings'],
 		queryFn: async ({ signal }: { signal: AbortSignal }) => {
-			const { data } = await sdk.tcyAiSettings({ client: session.client, signal })
+			const { data, response } = await sdk.tcyAiSettings({ client: session.client, signal })
 			session.check()
-			return data
+			return versioned(data, response)
 		},
 		gcTime: 30000,
 		staleTime: 20000,
 	}
 }
 type Command =
-	| { send: RunInputWritable }
+	| { send: RunInputWritable; headers?: Record<string, string> }
 	| { steer: SteeringInputWritable }
 	| { review: ReviewInputWritable }
 	| { stop: true }
@@ -292,7 +293,7 @@ export async function issue(session: Session, id: string, command: Command) {
 				? await sdk.tcyAiConversationsReview({ ...args, body: command.review })
 				: 'compact' in command
 					? await sdk.tcyAiConversationsCompact({ ...args, body: { connection_id: command.compact } })
-					: await sdk.tcyAiConversationsSend({ ...args, body: command.send })
+					: await sdk.tcyAiConversationsSend({ ...args, headers: command.headers, body: command.send })
 	session.check()
 	if (data.id !== id) throw new Error('conversation_mismatch')
 	await session.cache.cancelQueries({ queryKey: detail(id) })

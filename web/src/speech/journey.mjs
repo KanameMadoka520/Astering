@@ -175,6 +175,7 @@ export async function voiceFixture(p) {
 			tone.connect(gain).connect(sink)
 			tone.start()
 			const track = sink.stream.getAudioTracks()[0]
+			window.__syntheticTrack = track
 			const stop = track.stop.bind(track)
 			track.stop = () => {
 				stop()

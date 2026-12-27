@@ -78,5 +78,8 @@ describe('authenticated tab cursors', () => {
 		expect(composition(login().session, id).empty).toBe(true)
 		a.controller.abort()
 		expect(composition(a.session, id).empty).toBe(true)
+		// A late draft handoff to an expired login cannot re-create its buffer.
+		composition(a.session, id, 'stale').text = 'stale'
+		expect(composition(a.session, id).empty).toBe(true)
 	})
 })

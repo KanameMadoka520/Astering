@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatTurn } from '@sdk/types.gen'
-import { continuation } from './recovery'
+import { continuation, scopeFailure } from './recovery'
 
 describe('cross-version recovery controls', () => {
 	it.each(['failed', 'interrupted', 'stopped'])('requires an explicit server retry flag for %s', (status) => {
@@ -8,6 +8,17 @@ describe('cross-version recovery controls', () => {
 		expect(continuation(last, true).retry).toBe(false)
 		expect(continuation({ ...last, retryable: true }, false).retry).toBe(true)
 	})
+	it.each(['CONNECTION_UNAVAILABLE', 'CONNECTION_CHANGED', 'MCP_CONNECTION_CHANGED'])(
+		'keeps %s visible without a misleading retry',
+		(error_code) => {
+			const last = { status: 'failed', retryable: true, result: { error_code } } as ChatTurn
+			for (const zh of [true, false]) {
+				expect(scopeFailure(error_code, zh)).not.toBe('')
+				expect(continuation(last, zh).retry).toBe(false)
+			}
+			expect(scopeFailure(error_code, true)).not.toBe(scopeFailure(error_code, false))
+		},
+	)
 	it.each(['uncertain', 'external', 'incompatible', 'future_boundary'])('blocks %s', (resume_policy) => {
 		const last = { status: 'awaiting_approval', retryable: true, resume_policy } as ChatTurn
 		for (const zh of [true, false]) {

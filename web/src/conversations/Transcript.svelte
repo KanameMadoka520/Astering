@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { continuation } from './recovery'
+	import { continuation, scopeFailure } from './recovery'
 	import { Volume2, Square, ArrowDownToLine, ArrowUpToLine, Check, Copy, GitBranch } from '@lucide/svelte'
 	import {
 		elementScroll,
@@ -311,7 +311,7 @@
 							{#if run.reply}<Message text={run.reply} {nav} />{/if}
 							{#if run.question}<p>{run.question}</p>{/if}
 							{#if run.error || run.error_code}<div class="ar-warning">
-									{run.error || run.error_code}
+									{scopeFailure(run.error_code, zh) || run.error || run.error_code}
 								</div>{/if}
 							<VersionReceipts {nav} {run} {zh} />
 							<div class="ar-metrics">

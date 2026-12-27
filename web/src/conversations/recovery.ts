@@ -1,5 +1,27 @@
 import type { ChatTurn } from '@sdk/types.gen'
 
+// These failures happened between requests, after the previous configuration
+// became unusable. The old run stays visible. Never imply retry can move it to
+// a different provider or grant a different remote server access.
+export function scopeFailure(code: string | undefined, zh: boolean) {
+	switch (code) {
+		case 'CONNECTION_UNAVAILABLE':
+			return zh
+				? '模型已不可用，可能已停止共享。已完成的操作保留，请选择可用模型再发起新请求。'
+				: 'The model is unavailable or no longer shared. Completed actions are preserved. Choose an available model for a new request.'
+		case 'CONNECTION_CHANGED':
+			return zh
+				? '运行中模型连接发生变化，已停止后续调用。请核对操作记录和模型后发起新请求。'
+				: 'The model connection changed during this turn. Further calls stopped. Check prior actions and the selected model before making a new request.'
+		case 'MCP_CONNECTION_CHANGED':
+			return zh
+				? '选中的 MCP 连接已更改或停用。请核对操作记录并重新选择外接工具。'
+				: 'A selected MCP server changed or was disabled. Review prior actions and select your external tools again.'
+		default:
+			return ''
+	}
+}
+
 // v3-only extension. Never infer approval or a fresh execution from an old
 // pending operation. Outstanding writes must return through the server planner.
 export function continuation(last: ChatTurn | undefined, zh: boolean) {
@@ -8,7 +30,11 @@ export function continuation(last: ChatTurn | undefined, zh: boolean) {
 	const locked = !!code && !recheck
 	const status = last?.status || ''
 	const stop = locked && ['awaiting_approval', 'awaiting_input', 'paused'].includes(status)
-	const retry = !locked && last?.retryable === true && ['failed', 'interrupted', 'stopped'].includes(status)
+	const retry =
+		!locked &&
+		!scopeFailure(last?.result?.error_code, zh) &&
+		last?.retryable === true &&
+		['failed', 'interrupted', 'stopped'].includes(status)
 	const message = !code
 		? ''
 		: code === 'uncertain'
