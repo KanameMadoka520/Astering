@@ -96,10 +96,21 @@ pub(super) async fn save(
         .bind(label.user).bind(label.request).bind(s.tasks.len() as i64).bind(s.kinds("view").count() as i64)
         .bind(s.kinds("bucket").count() as i64).bind(s.kinds("attachment").count() as i64).bind(files.len() as i64)
         .bind(referenced).bind(s.bytes).fetch_optional(&mut *db).await?.ok_or_else(Problem::denied)?;
-    let refs: Vec<_> = s.entries.values().collect();
     let mut added = 0i64;
-    for batch in refs.chunks(512) {
-        added += append(db, p, version, batch).await?;
+    let mut batch = Vec::new();
+    let mut staged = 0;
+    for entry in s.entries.values() {
+        let n = entry.raw.len();
+        if flush_before(batch.len(), staged, n) {
+            added += append(db, p, version, &batch).await?;
+            batch.clear();
+            staged = 0;
+        }
+        staged += n;
+        batch.push(entry);
+    }
+    if !batch.is_empty() {
+        added += append(db, p, version, &batch).await?;
     }
     sqlx::query("UPDATE project_versions SET new_object_bytes=$1 WHERE id=$2")
         .bind(added)
@@ -113,48 +124,100 @@ pub(super) async fn save(
     metadata(db, p, version).await
 }
 
+// A wide board contains many small layout records. Amortize SQL statements
+// over these, without putting thousands of large descriptions into one query.
+fn flush_before(rows: usize, bytes: usize, next: usize) -> bool {
+    rows > 0 && (rows >= 4096 || bytes.saturating_add(next) > 2 * 1024 * 1024)
+}
+
+struct Objects {
+    known: BTreeMap<String, i64>,
+    hashes: Vec<String>,
+    sizes: Vec<i64>,
+    payloads: Vec<Vec<u8>>,
+}
+
+impl Objects {
+    fn prepare(
+        mut incoming: BTreeMap<String, Vec<u8>>,
+        existing: Vec<(i64, String, i64, Vec<u8>)>,
+    ) -> Result<Self> {
+        let mut known = BTreeMap::new();
+        for (id, hash, size, payload) in existing {
+            let original = incoming.remove(&hash).ok_or(CORRUPT)?;
+            if id <= 0
+                || size != original.len() as i64
+                || snapshot::expand(&payload, size)? != original
+            {
+                return Err(CORRUPT);
+            }
+            known.insert(hash, id);
+        }
+        let count = incoming.len();
+        let mut objects = Self {
+            known,
+            hashes: Vec::with_capacity(count),
+            sizes: Vec::with_capacity(count),
+            payloads: Vec::with_capacity(count),
+        };
+        for (hash, raw) in incoming {
+            objects.hashes.push(hash);
+            objects.sizes.push(raw.len() as i64);
+            objects.payloads.push(snapshot::compress(&raw)?);
+        }
+        Ok(objects)
+    }
+
+    async fn persist(&mut self, db: &mut PgConnection, project: i64) -> Result<i64> {
+        if self.hashes.is_empty() {
+            return Ok(0);
+        }
+        let rows: Vec<(i64,String,i32)> = sqlx::query_as(
+            "INSERT INTO project_version_objects(project_id,hash,encoding,content_bytes,payload)
+            SELECT $1,x.hash,'gzip',x.size,x.payload FROM unnest($2::text[],$3::bigint[],$4::bytea[]) AS x(hash,size,payload)
+            RETURNING id,hash,octet_length(payload)")
+            .bind(project).bind(&self.hashes).bind(&self.sizes).bind(&self.payloads)
+            .fetch_all(db).await?;
+        if rows.len() != self.hashes.len() {
+            return Err(CORRUPT);
+        }
+        let mut bytes = 0;
+        for (id, hash, n) in rows {
+            if id <= 0 || n <= 0 || self.known.insert(hash, id).is_some() {
+                return Err(CORRUPT);
+            }
+            bytes += i64::from(n);
+        }
+        Ok(bytes)
+    }
+}
+
 async fn append(db: &mut PgConnection, p: i64, v: i64, batch: &[&Entry]) -> Result<i64> {
     let hashes: Vec<_> = batch.iter().map(|e| e.hash.as_str()).collect();
-    let existing:Vec<(String,i64,Vec<u8>)>=sqlx::query_as(
-        "SELECT hash,content_bytes,payload FROM project_version_objects WHERE project_id=$1 AND hash=ANY($2) AND encoding='gzip'")
+    let existing = sqlx::query_as(
+        "SELECT id,hash,content_bytes,payload FROM project_version_objects WHERE project_id=$1 AND hash=ANY($2) AND encoding='gzip'")
         .bind(p).bind(&hashes).fetch_all(&mut *db).await?;
-    let mut batch_raw: BTreeMap<_, _> = batch
+    let raw = batch
         .iter()
         .map(|e| (e.hash.clone(), e.raw.clone()))
         .collect();
-    let (keys, lengths, payloads) = tokio::task::spawn_blocking(move || {
-        for (hash, size, payload) in existing {
-            let original = batch_raw.remove(&hash).ok_or(CORRUPT)?;
-            if size != original.len() as i64 || snapshot::expand(&payload, size)? != original {
-                return Err(CORRUPT);
-            }
-        }
-        let (mut keys, mut lengths, mut payloads) = (Vec::new(), Vec::new(), Vec::new());
-        for (hash, raw) in batch_raw {
-            keys.push(hash);
-            lengths.push(raw.len() as i64);
-            payloads.push(snapshot::compress(&raw)?);
-        }
-        Ok::<_, Problem>((keys, lengths, payloads))
-    })
-    .await
-    .map_err(|_| CORRUPT)??;
-    let mut bytes = 0;
-    if !keys.is_empty() {
-        bytes=sqlx::query_scalar("WITH added AS (
-            INSERT INTO project_version_objects(project_id,hash,encoding,content_bytes,payload)
-            SELECT $1,x.hash,'gzip',x.size,x.payload FROM unnest($2::text[],$3::bigint[],$4::bytea[]) AS x(hash,size,payload)
-            RETURNING octet_length(payload) AS bytes) SELECT coalesce(sum(bytes),0) FROM added")
-            .bind(p).bind(keys).bind(lengths).bind(payloads).fetch_one(&mut *db).await?;
-    }
+    let mut objects = tokio::task::spawn_blocking(move || Objects::prepare(raw, existing))
+        .await
+        .map_err(|_| CORRUPT)??;
+    let bytes = objects.persist(db, p).await?;
+    // Only IDs verified against this project's bytes in this transaction
+    // are eligible. Resolve by hash, never by the order of RETURNING rows.
+    let ids = hashes
+        .iter()
+        .map(|h| objects.known.get(*h).copied().ok_or(CORRUPT))
+        .collect::<Result<Vec<_>>>()?;
     let inserted = sqlx::query(
         "INSERT INTO project_version_entities(version_id,kind,entity_id,object_id,hash,title)
-        SELECT $1,x.kind,x.entity_id,o.id,x.hash,x.title FROM
-        unnest($3::text[],$4::text[],$5::text[],$6::text[]) AS x(hash,kind,entity_id,title)
-        JOIN project_version_objects o ON o.project_id=$2 AND o.hash=x.hash AND o.encoding='gzip'",
+        SELECT $1,x.kind,x.entity_id,x.object_id,x.hash,x.title FROM
+        unnest($2::bigint[],$3::text[],$4::text[],$5::text[],$6::text[]) AS x(object_id,hash,kind,entity_id,title)",
     )
     .bind(v)
-    .bind(p)
+    .bind(&ids)
     .bind(&hashes)
     .bind(batch.iter().map(|e| e.kind.as_str()).collect::<Vec<_>>())
     .bind(batch.iter().map(|e| e.id.as_str()).collect::<Vec<_>>())
@@ -206,4 +269,39 @@ pub(super) async fn remove(db: &mut PgConnection, p: i64, v: i64) -> Result<Vec<
     .execute(db)
     .await?;
     Ok(released)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn large_object_gets_a_dedicated_batch() {
+        assert!(!flush_before(0, 0, usize::MAX));
+        assert!(flush_before(1, 1, 2 * 1024 * 1024));
+        assert!(flush_before(1, usize::MAX, 1));
+        assert!(flush_before(4096, 4096, 1));
+        assert!(!flush_before(4095, 4095, 1));
+    }
+
+    #[test]
+    fn reuse_requires_matching_content_and_project_object_id() {
+        let entries =
+            BTreeMap::from([("a".into(), b"one".to_vec()), ("b".into(), b"two".to_vec())]);
+        let existing = (8, "b".to_string(), 3, snapshot::compress(b"two").unwrap());
+        let known = Objects::prepare(entries.clone(), vec![existing.clone()]).unwrap();
+        assert_eq!(known.known["b"], 8);
+        assert_eq!(known.hashes, ["a"]);
+        assert_eq!(known.sizes, [3]);
+        assert_eq!(snapshot::expand(&known.payloads[0], 3).unwrap(), b"one");
+        assert!(Objects::prepare(entries.clone(), vec![existing.clone(), existing]).is_err());
+        for (id, data) in [(0, b"two"), (1, b"one")] {
+            assert!(
+                Objects::prepare(
+                    entries.clone(),
+                    vec![(id, "b".into(), 3, snapshot::compress(data).unwrap())]
+                )
+                .is_err()
+            );
+        }
+    }
 }
