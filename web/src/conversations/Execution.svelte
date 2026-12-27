@@ -1,8 +1,11 @@
 <script lang="ts">
-	import type { RunResult } from '@sdk/types.gen'
+	import ReportButton from './ReportButton.svelte'
+	import { cache, created, measured } from './report'
+	import type { RunResult, ChatTurn } from '@sdk/types.gen'
 	import { safeLink, seconds } from './format'
-	let { run, zh }: { run: RunResult; zh: boolean } = $props()
+	let { run, zh, status }: { run: RunResult; zh: boolean; status?: ChatTurn['status'] } = $props()
 	let usage = $derived(run.usage)
+	const cached = $derived(measured(run.steps))
 	let budget = $derived(run.context_status)
 	let links = $derived(
 		run.actions
@@ -126,13 +129,43 @@
 			</div>
 			<div>
 				<dt>{zh ? '缓存命中' : 'Cached input'}</dt>
-				<dd>{usage?.cache_reported ? (usage.cached ?? '—') : '—'}</dd>
+				<dd>
+					{cached?.read ?? '—'}{#if cached?.rate !== undefined}
+						· {cached.rate}%{/if}
+				</dd>
+			</div>
+			<div>
+				<dt>{zh ? '模型缓存写入' : 'Model cache writes'}</dt>
+				<dd>{cached?.written ?? '—'}</dd>
+			</div>
+			<div>
+				<dt>{zh ? '未命中输入' : 'Uncached input'}</dt>
+				<dd>{cached?.uncached ?? '—'}</dd>
 			</div>
 			<div>
 				<dt>{zh ? '推理用量' : 'Reasoning'}</dt>
 				<dd>{usage?.reasoning_reported ? (usage.reasoning ?? '—') : '—'}</dd>
 			</div>
 		</dl>
+		{#if cached}<small>
+				{zh ? '仅计有缓存数据的主模型请求' : 'Main model requests with cache data only'} · {zh
+					? '读取'
+					: 'Reads'}
+				{cached.reads}/{cached.total} · {zh ? '写入' : 'Writes'}
+				{cached.writes}/{cached.total}
+			</small>{/if}
+		<ReportButton {zh} snapshot={{ run, status }} />
+		{#if run.system_prompt}
+			<details data-run-prompt>
+				<summary>{zh ? '本次请求的系统提示词' : 'System prompt for this run'}</summary>
+				<small>
+					{zh
+						? '仅供本人查阅，未包含在诊断报告中。'
+						: 'For your own review. Excluded from the diagnostic report.'}
+				</small>
+				<pre>{run.system_prompt}</pre>
+			</details>
+		{/if}
 		{#if budget}
 			<small>
 				{zh ? '当前上下文' : 'Current context'} · {budget.estimated ? '≈' : ''}{budget.tokens ?? '—'}
@@ -150,6 +183,26 @@
 			<details>
 				<summary>{step.round ?? i + 1} · {step.model || run.model} · {seconds(step.duration_ms)}</summary>
 				{#if step.text}<p>{step.text}</p>{/if}
+				{#if step.http_status}<small>HTTP {step.http_status}</small>{/if}
+				{#if step.usage?.reported}
+					{const hit = $derived(cache(step.usage))}
+					<small>
+						{zh ? '输入 / 输出' : 'Input / output'} · {step.usage.input ?? '—'} / {step.usage.output ?? '—'}
+						{#if created(step.usage) !== undefined}
+							· {zh ? '缓存写入' : 'Cache writes'} {created(step.usage)}{/if}
+						{#if hit}
+							· {zh ? '命中率' : 'Cache hit rate'}
+							{hit.percentage}% · {zh ? '未命中输入' : 'Uncached input'}
+							{hit.uncached}{/if}
+					</small>
+				{/if}
+				{#if step.tool_schema_bytes}
+					<small>
+						{zh ? '工具定义' : 'Tool schema'} · {step.tool_schema_bytes} B
+						{#if step.catalog_schema_bytes}
+							· {zh ? '全部可用定义' : 'Available schemas'} {step.catalog_schema_bytes} B{/if}
+					</small>
+				{/if}
 				{#if step.loaded_tools?.length}<small>
 						{zh ? '本轮可用工具' : 'Available tools'} · {step.loaded_tools.join(' / ')}
 					</small>{/if}

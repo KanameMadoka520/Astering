@@ -45,5 +45,35 @@ export async function displays(p, base, shot, name) {
 	await close()
 	await expect(publicStep).toHaveCount(1)
 	await expect(roundOne).not.toContainText('蓝岸试验')
-	console.log('verified .81 display settings and public phases', name)
+	const execution = p.locator('.ar-execution')
+	await execution.locator(':scope > summary').click()
+	await execution.locator('[data-run-prompt] summary').click()
+	await expect(execution.locator('[data-run-prompt] pre')).toContainText('synthetic-hidden-symbol')
+	await execution.locator('[data-report]').click()
+	const diagnostics = p.locator('dialog.ar-report[open]')
+	const content = await diagnostics.locator('textarea').inputValue()
+	assert.doesNotMatch(
+		content,
+		/synthetic-hidden-symbol|non-display-sentinel|蓝岸实验|蓝岸试验|核对近岸|潮位勘测|list_projects/,
+	)
+	const document = JSON.parse(content)
+	assert.equal(document.entry.metadata.status, 'completed')
+	assert.equal(document.entry.metadata.steps[0].usage.reasoning_tokens, 51)
+	assert.equal(document.entry.metadata.steps[0].usage.input, 412)
+	assert.equal(document.entry.metadata.actions[0].success, true)
+	assert.equal(document.includes_private_details, false)
+	assert.ok(await diagnostics.evaluate((node) => node.scrollWidth <= node.clientWidth))
+	await shot(p, name + '-report')
+	const [download] = await Promise.all([
+		p.waitForEvent('download'),
+		diagnostics.locator('[data-report-download]').click(),
+	])
+	assert.match(download.suggestedFilename(), /^astering-diagnostic-\d+\.json$/)
+	const bytes = []
+	for await (const chunk of await download.createReadStream()) bytes.push(chunk)
+	assert.equal(Buffer.concat(bytes).toString('utf8'), content)
+	await download.delete()
+	await p.keyboard.press('Escape')
+	await expect(diagnostics).toHaveCount(0)
+	console.log('verified .81 display settings, public phases and filtered diagnostic export', name)
 }

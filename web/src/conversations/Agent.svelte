@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ReportButton from './ReportButton.svelte'
 	import Control from '../speech/Control.svelte'
 	import { Tidier } from '../speech/tidy.svelte'
 	import TidyStatus from '../speech/TidyStatus.svelte'
@@ -683,6 +684,10 @@
 			{zh ? '上次压缩未完成，旧记录已保留。' : 'The last summary failed. Existing records are preserved.'}
 			{chat.compact_error}
 		</small>{/if}
+	{#if chat.compact_progress || chat.compact_error}<ReportButton
+			{zh}
+			snapshot={{ compact: chat.compact_progress, failed: !!chat.compact_error }}
+		/>{/if}
 	{#if canCompact}
 		<details>
 			<summary>{zh ? '压缩对话上下文' : 'Compact conversation'}</summary>

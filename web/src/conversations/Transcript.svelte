@@ -321,7 +321,7 @@
 									</span>{/if}
 							</div>
 							<footer>
-								<Execution {run} {zh} />
+								<Execution {run} {zh} status={turn.status} />
 								<div>
 									{#if run.reply}
 										{#if enabledVoice && turn.status === 'completed'}

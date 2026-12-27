@@ -511,3 +511,9 @@ cargo test --locked -p astering --lib -- assistant:: --skip lab_domain_actions -
 对照 .81 的 `useAronaDisplayPreferences.ts` 与 `TcyAISettingsForm.vue`，全屏和悬浮窗按登录用户复用设备内三项回复偏好，跨标签页同步。显示中间公开回复、工具执行情况、每轮用量和耗时。历史偏好 `expandReasoning` 只控制展开请求统计。没有展示原始推理字段。默认展示最近 6 个步骤，可展开更早的记录。遇到重复轮号时保留原始执行日志，不推断调用和轮次的对应关系。
 
 模型列表返回的输入类型与额度经校验后可按需填入当前草稿，选择模型本身不会覆盖既有参数。更换地址、协议或密钥后原有建议失效。验收时按上文重新编译 Go 合成夹具，设置 `ASTERING_DISPLAY_ONLY=1 ASTERING_CONVERSATIONS_SMOKE=1 ASTERING_TEST_MODEL=local` 运行 `browser_journey`。Chromium 与 WebKit 各通过 1440 中文、320 英文的初始偏好、修改、刷新保留、重置、模型手动应用、密钥修改失效、测试连接、共享和撤销等操作。使用隔离服务和模拟目录响应。证据为 `server/target/conversations-browser-{chromium-display1,webkit-display2}.log`、`server/target/conversations-speech-{tests,types}-display1.log`，570 项通过，类型检查零错误和警告。
+
+### 可复核诊断和缓存计量
+
+在“执行记录”中按需查看该回合由应用保存的系统提示词、每轮用量和工具定义大小。执行及压缩诊断在浏览器按字段白名单生成，可预览、复制、下载相同 JSON。仅含状态、阶段、协议类别、时间、计量、追踪 UUID 等，不包含提示词、录音、文本、地址、模型名、工具名、参数、结果或原始错误文本。每份报告最多保留最后 48 轮模型请求、64 条动作、64 条操作和 8 项自动压缩细节，其余保留总数，未上报的值显示为未知。总用量与主模型缓存样本分开，命中率按有读数的各轮缓存令牌总量除以这些轮的输入总量计算，另列写入总数和各自有样本的轮数。压缩、子代理或缺报轮次不会被错误当作缓存未命中。
+
+沿用 `ASTERING_DISPLAY_ONLY=1` 的隔离命令，Chromium 1440 中文及 320 英文通过提示词本地折叠查看、哨兵文本隔离、真实下载文件与预览逐字对比。证据为 `server/target/conversations-browser-chromium-report1.log`、`server/target/conversations-speech-{tests,types}-report1.log`，574 项通过，类型检查零错误和警告。
