@@ -12,7 +12,7 @@ use qrcodegen::{QrCode, QrCodeEcc};
 use serde::Deserialize;
 use serde_json::json;
 use sqlx::{Postgres, Transaction};
-use totp_rs::{Builder, Secret};
+use totp_rs::{Builder, Secret, Totp};
 use zeroize::Zeroizing;
 
 use crate::{
@@ -44,6 +44,41 @@ struct Setup {
     url: String,
 }
 
+/// At 300 px, a medium-correction QR through version 12 leaves at least
+/// four pixels per module, including the quiet zone. A legal 250-character
+/// username can exceed even the largest QR once UTF-8 is percent-encoded.
+/// Shorten only the display label, never the key or provisioning parameters.
+fn fit_label(uri: &mut String, uid: i64) {
+    // At most 250 * 4 * 3 bytes for a legacy escaped name. Never expand
+    // arbitrary archived text into a new authenticator on every status read.
+    if !(225..=4096).contains(&uri.len()) || !uri.starts_with("otpauth://totp/") {
+        return;
+    }
+    let Some(end) = uri.find('?') else { return };
+    let Ok(factor) = Totp::from_url(uri.as_str()) else {
+        return;
+    };
+    let name = factor.account_name();
+    let prefix = &name[..name.floor_char_boundary(27)];
+    if prefix.len() == name.len() {
+        return;
+    }
+    let encode = |s: &str| {
+        url::form_urlencoded::byte_serialize(s.as_bytes())
+            .collect::<String>()
+            .replace('+', "%20")
+    };
+    let mut label = String::from("otpauth://totp/");
+    if let Some(issuer) = factor.issuer() {
+        label.push_str(&encode(issuer));
+        label.push(':');
+    }
+    label.push_str(&format!("{}-uid-{uid}", encode(prefix)));
+    if label.len() < end {
+        uri.replace_range(..end, &label);
+    }
+}
+
 impl Api {
     async fn read_setup(&self, headers: &HeaderMap) -> Result<Setup, AuthError> {
         let actor = self.config.parse_access(headers)?;
@@ -57,7 +92,7 @@ impl Api {
         if !local {
             return Err(AuthError::EXTERNAL);
         }
-        let result = sqlx::query_as(
+        let mut result: Setup = sqlx::query_as(
             "SELECT id,COALESCE(enabled,false) AS enabled,
              CASE WHEN enabled THEN '' ELSE secret END AS secret,
              CASE WHEN enabled THEN '' ELSE COALESCE(url,'') END AS url
@@ -68,6 +103,9 @@ impl Api {
         .await?
         .ok_or(ABSENT)?;
         tx.commit().await?;
+        // Existing .81 drafts keep the original URI in PostgreSQL. Present
+        // the same scan-friendly projection on both status and QR reads.
+        fit_label(&mut result.url, uid);
         Ok(result)
     }
 
@@ -184,7 +222,8 @@ pub(super) async fn enroll(
         .with_account_name(name)
         .build()
         .map_err(|_| AuthError::VALIDATION)?;
-    let url = Zeroizing::new(factor.to_url().map_err(|_| AuthError::VALIDATION)?);
+    let mut url = Zeroizing::new(factor.to_url().map_err(|_| AuthError::VALIDATION)?);
+    fit_label(&mut url, uid);
     let secret = Zeroizing::new(factor.secret().to_base32());
     sqlx::query("INSERT INTO totp(user_id,secret,url,enabled) VALUES($1,$2,$3,false)")
         .bind(uid)
@@ -322,4 +361,68 @@ fn render(url: &str) -> Result<Vec<u8>, AuthError> {
         .encode(&pixels, SIDE as u16, SIDE as u16, ColorType::Luma)
         .map_err(|_| AuthError::INTERNAL)?;
     Ok(jpeg)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scan(uri: &str) {
+        let jpeg = render(uri).ok().unwrap();
+        let pixels = jpeg_decoder::Decoder::new(jpeg.as_slice())
+            .decode()
+            .unwrap();
+        let data = quircs::Quirc::default()
+            .identify(300, 300, &pixels)
+            .next()
+            .unwrap()
+            .unwrap()
+            .decode()
+            .unwrap();
+        assert!(data.payload == uri.as_bytes());
+    }
+
+    #[test]
+    fn otp_labels_fit_maximum_names_without_touching_provisioning() {
+        for (name, shorten) in [
+            ("星图助理+50%".to_string(), false),
+            ("x".repeat(250), true),
+            ("日".repeat(250), true),
+            ("🌐".repeat(250), true),
+            ("a%2B+汉🌟".repeat(35), true),
+        ] {
+            let factor = Builder::new()
+                .with_secret(Secret::new_stack([23u8; 20]))
+                .with_issuer(Some("Astering"))
+                .with_account_name(name.as_str())
+                .build()
+                .unwrap();
+            let value = factor.to_url().unwrap();
+            let secret = factor.secret().to_base32();
+            let old_label = value
+                .split_once('?')
+                .unwrap()
+                .0
+                .replace("Astering:", "Astering%3A");
+            let old = format!(
+                "{old_label}?algorithm=SHA1&digits=6&issuer=Astering&period=30&secret={secret}"
+            );
+            for mut uri in [value, old] {
+                let original = uri.clone();
+                fit_label(&mut uri, i64::MAX);
+                assert!(uri.len() <= 224);
+                assert!(uri.split_once('?').unwrap().1 == original.split_once('?').unwrap().1);
+                let decoded = Totp::from_url(&uri).unwrap();
+                assert!(decoded.secret().to_base32() == secret);
+                assert_eq!(decoded.issuer(), Some("Astering"));
+                if shorten {
+                    let prefix = &name[..name.floor_char_boundary(27)];
+                    assert_eq!(decoded.account_name(), format!("{prefix}-uid-{}", i64::MAX));
+                } else {
+                    assert!(uri == original);
+                }
+                scan(&uri);
+            }
+        }
+    }
 }
