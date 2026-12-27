@@ -1,5 +1,6 @@
-//! Independent, bounded sink for admin audit events. No request or response
-//! bodies, identifiers of credentials, or personal profile fields are logged.
+//! Independent, bounded sink for licensed audit events. No request or response
+//! bodies, credential material or profile fields are logged. Token IDs are
+//! numeric database row IDs, never bearer strings, hashes or device names.
 use super::{AuditOptions, Event};
 use chrono::Utc;
 use serde_json::{Value, json};
@@ -14,6 +15,16 @@ use std::{
 };
 use uuid::Uuid;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Boundary {
+    Login,
+    WrongPassword,
+    Logout,
+    Issued { token: i64, owner: i64 },
+    Revoked(i64),
+    Used(i64),
+}
+
 pub(super) struct Writer(SyncSender<Value>);
 impl Writer {
     pub fn new(options: AuditOptions) -> Result<Self, &'static str> {
@@ -22,7 +33,7 @@ impl Writer {
         }
         let (tx, rx) = mpsc::sync_channel::<Value>(1024);
         thread::Builder::new()
-            .name("admin-audit".to_owned())
+            .name("audit-writer".to_owned())
             .spawn(move || {
                 for event in rx {
                     let mut line = event.to_string();
@@ -32,20 +43,28 @@ impl Writer {
                             break;
                         }
                         if n == 2 {
-                            tracing::error!("Admin audit record could not be written")
+                            tracing::error!("Audit record could not be written")
                         } else {
                             thread::sleep(Duration::from_millis(100 << n));
                         }
                     }
                 }
             })
-            .map_err(|_| "Could not start admin audit writer")?;
+            .map_err(|_| "Could not start audit writer")?;
         Ok(Self(tx))
     }
 
-    pub fn record(&self, actor: i64, event: Event) {
-        if self.0.try_send(entry(actor, event)).is_err() {
-            tracing::error!("Admin audit queue unavailable");
+    pub(super) fn record_admin(&self, actor: i64, event: Event) {
+        self.enqueue(entry(actor, event))
+    }
+
+    pub(super) fn record_boundary(&self, actor: i64, event: Boundary) {
+        self.enqueue(boundary(actor, event))
+    }
+
+    fn enqueue(&self, value: Value) {
+        if self.0.try_send(value).is_err() {
+            tracing::error!("Audit queue unavailable");
         }
     }
 }
@@ -164,6 +183,36 @@ fn entry(actor: i64, event: Event) -> Value {
             json!({"old_owner_id":previous,"new_owner_id":next}),
         ),
     };
+    let reason = (event == Event::AccessDenied).then_some("not an instance admin");
+    envelope(actor, action, kind, id, attributes, reason)
+}
+
+fn boundary(actor: i64, event: Boundary) -> Value {
+    let (action, kind, id, attributes) = match event {
+        Boundary::Login => ("auth.login.succeeded", "user", actor, Value::Null),
+        Boundary::WrongPassword => ("auth.login.failed", "user", actor, Value::Null),
+        Boundary::Logout => ("auth.logout", "user", actor, Value::Null),
+        Boundary::Issued { token, owner } => (
+            "auth.api_token.issued",
+            "api_token",
+            token,
+            json!({"owner_id":owner}),
+        ),
+        Boundary::Revoked(id) => ("auth.api_token.revoked", "api_token", id, Value::Null),
+        Boundary::Used(id) => ("auth.api_token.used", "api_token", id, Value::Null),
+    };
+    let reason = (event == Boundary::WrongPassword).then_some("wrong password");
+    envelope(actor, action, kind, id, attributes, reason)
+}
+
+fn envelope(
+    actor: i64,
+    action: &'static str,
+    kind: &'static str,
+    id: i64,
+    attributes: Value,
+    failure: Option<&'static str>,
+) -> Value {
     let mut value = json!({"event_id":Uuid::now_v7().to_string(),"timestamp":Utc::now(),"actor":{"id":actor,"type":"user"},
           "source":{"type":"http"},"action":action,"outcome":"success"});
     if attributes != Value::Null {
@@ -172,9 +221,82 @@ fn entry(actor: i64, event: Event) -> Value {
     if id > 0 {
         value["target"] = json!({"type":kind,"id":id});
     }
-    if event == Event::AccessDenied {
+    if let Some(reason) = failure {
         value["outcome"] = "failure".into();
-        value["reason"] = "not an instance admin".into();
+        value["reason"] = reason.into();
     }
     value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Test the .81 event schema alone. No entitlement or disk writer here.
+    #[test]
+    fn auth_projection_has_no_open_text_fields() {
+        use Boundary::*;
+        let mut ids = std::collections::BTreeSet::new();
+        for (event, name, kind, id) in [
+            (Login, "auth.login.succeeded", "user", 4),
+            (WrongPassword, "auth.login.failed", "user", 4),
+            (Logout, "auth.logout", "user", 4),
+            (
+                Issued {
+                    token: 27,
+                    owner: 91,
+                },
+                "auth.api_token.issued",
+                "api_token",
+                27,
+            ),
+            (Revoked(27), "auth.api_token.revoked", "api_token", 27),
+            (Used(27), "auth.api_token.used", "api_token", 27),
+        ] {
+            let item = boundary(4, event);
+            let uid = item["event_id"].as_str().unwrap();
+            assert_eq!(Uuid::parse_str(uid).unwrap().get_version_num(), 7);
+            assert!(ids.insert(uid.to_owned()));
+            assert!(
+                item["timestamp"]
+                    .as_str()
+                    .unwrap()
+                    .parse::<chrono::DateTime<Utc>>()
+                    .is_ok()
+            );
+            let mut expected = json!({
+                "event_id":uid,"timestamp":item["timestamp"],
+                "source":{"type":"http"},"actor":{"type":"user","id":4},
+                "action":name,"outcome":"success","target":{"type":kind,"id":id}
+            });
+            match event {
+                WrongPassword => {
+                    expected["outcome"] = "failure".into();
+                    expected["reason"] = "wrong password".into();
+                }
+                Issued { .. } => expected["metadata"] = json!({"owner_id":91}),
+                _ => {}
+            }
+            assert_eq!(item, expected);
+        }
+    }
+
+    #[test]
+    fn denied_admin_and_wrong_password_are_distinct() {
+        let denied = entry(4, Event::AccessDenied);
+        assert!(denied.get("target").is_none());
+        assert_eq!(denied["reason"], "not an instance admin");
+        assert_eq!(denied["outcome"], "failure");
+        let status = entry(
+            4,
+            Event::Status {
+                user: 9,
+                previous: 2,
+                next: 0,
+            },
+        );
+        assert_eq!(status["metadata"], json!({"old_status":2,"new_status":0}));
+        assert_eq!(status["target"], json!({"type":"user","id":9}));
+        assert_eq!(status["outcome"], "success");
+    }
 }

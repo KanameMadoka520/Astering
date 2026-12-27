@@ -1,6 +1,6 @@
 //! .81 bearer credentials. These are never a browser Principal. The resource
 //! extractor separately checks route, method, expansion scopes and object ACL.
-use crate::{AuthError, Identity, token};
+use crate::{AuthError, Identity, Principal, licensing::Boundary, token};
 use axum::http::{HeaderMap, header};
 use ring::pbkdf2;
 use sqlx::{PgConnection, types::Json};
@@ -87,6 +87,22 @@ struct Legacy {
 }
 
 impl Identity {
+    /// Only call after committing an issuance, including device rotation.
+    pub fn record_token_issued(&self, actor: &Principal, token: i64, owner: i64) {
+        self.record_boundary(actor.user_id.get(), Boundary::Issued { token, owner });
+    }
+
+    /// Only call after a successful, committed deletion of this key.
+    pub fn record_token_revoked(&self, actor: &Principal, token: i64) {
+        self.record_boundary(actor.user_id.get(), Boundary::Revoked(token));
+    }
+
+    /// The caller checks the route grant. The .81 event certifies a
+    /// request's credential, not success of the requested operation.
+    pub fn record_token_use(&self, key: &ApiKey) {
+        self.record_boundary(key.owner_id, Boundary::Used(key.id));
+    }
+
     pub fn is_api_key(headers: &HeaderMap) -> bool {
         bearer(headers).is_some()
     }

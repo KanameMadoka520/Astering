@@ -148,9 +148,14 @@ pub(super) async fn logout(
         // .81 cleared the caller's local refresh cookie only. A scoped
         // credential has no session ID, and must never revoke a user's
         // browser session or select an identity-provider logout endpoint.
-        if api.legacy || !api.api_key(&headers).await?.allows("other", "logout") {
+        if api.legacy {
             return Err(AuthError::TOKEN);
         }
+        let key = api.api_key(&headers).await?;
+        if !key.allows("other", "logout") {
+            return Err(AuthError::TOKEN);
+        }
+        api.record_token_use(&key);
         let mut response = api.response(
             "LogoutBodyBody",
             json!({"message":"Successfully logged out."}),
@@ -193,6 +198,7 @@ pub(super) async fn logout(
         return Err(AuthError::TOKEN);
     }
     tx.commit().await?;
+    api.record_boundary(principal.user_id.get(), crate::licensing::Boundary::Logout);
     let mut payload = json!({"message":"Successfully logged out."});
     if let Some(url) = endpoint {
         payload["oidc_logout_url"] = url.into()

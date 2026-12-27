@@ -14,6 +14,7 @@ use std::{
 use uuid::Uuid;
 use zeroize::Zeroizing;
 mod audit;
+pub(crate) use audit::Boundary;
 mod network;
 
 const HOUR: Duration = Duration::from_secs(3600);
@@ -102,6 +103,16 @@ impl Identity {
             .and_then(|provider| provider.current(|info| info.features.clone()))
             .unwrap_or_default()
     }
+    pub(crate) fn record_boundary(&self, actor: i64, event: Boundary) {
+        if let Some(writer) = self
+            .config
+            .verified_features
+            .as_deref()
+            .and_then(Service::audit_writer)
+        {
+            writer.record_boundary(actor, event);
+        }
+    }
     pub fn time_tracking_enabled(&self) -> bool {
         self.config
             .verified_features
@@ -144,11 +155,13 @@ impl Service {
     pub(crate) fn license_info(&self) -> Option<LicenseInfo> {
         self.current(Clone::clone)
     }
+    fn audit_writer(&self) -> Option<&audit::Writer> {
+        self.audit.as_ref().filter(|_| self.has("audit_logs"))
+    }
+
     pub(crate) fn record_admin(&self, actor: i64, event: Event) {
-        if let Some(writer) = &self.audit
-            && self.has("audit_logs")
-        {
-            writer.record(actor, event);
+        if let Some(writer) = self.audit_writer() {
+            writer.record_admin(actor, event);
         }
     }
 

@@ -490,6 +490,9 @@ pub(crate) async fn authorize(app: &Application, parts: &Parts) -> Result<ApiKey
     {
         return Err(AuthError::TOKEN.into());
     }
+    if parts.extensions.get::<crate::inbound::Loopback>().is_none() {
+        app.0.auth.record_token_use(&key);
+    }
     Ok(key)
 }
 

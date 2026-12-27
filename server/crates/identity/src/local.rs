@@ -179,9 +179,13 @@ pub(super) async fn login(
     {
         if error == AuthError::PASSWORD
             && let Some(candidate) = initial
-            && candidate.user.status == 0
         {
-            warn_failed(&api, candidate).await;
+            // One audit event per actual credential failure. Never infer one
+            // from a denied login, timeout, TOTP challenge or email alert.
+            api.record_boundary(candidate.user.id, crate::licensing::Boundary::WrongPassword);
+            if candidate.user.status == 0 {
+                warn_failed(&api, candidate).await;
+            }
         }
         return Err(error);
     }
@@ -329,5 +333,6 @@ pub(super) async fn issue_session(
             .await?;
     }
     tx.commit().await?;
+    api.record_boundary(user.id, crate::licensing::Boundary::Login);
     Ok(response)
 }

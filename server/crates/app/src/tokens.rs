@@ -168,6 +168,9 @@ async fn create(
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
+    app.0
+        .auth
+        .record_token_issued(&actor.0, row.id, row.owner_id);
     let mut data = row.json();
     data["token"] = value.as_str().into();
     Ok((StatusCode::CREATED, Json(data)))
@@ -205,5 +208,6 @@ async fn remove(
         return Err(UNKNOWN);
     }
     tx.commit().await?;
+    app.0.auth.record_token_revoked(&actor.0, id);
     Ok(StatusCode::NO_CONTENT)
 }

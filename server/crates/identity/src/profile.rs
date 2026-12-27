@@ -72,6 +72,7 @@ impl Api {
         if !key.allows("other", "user") {
             return Err(AuthError::TOKEN);
         }
+        self.record_token_use(&key);
         let mut tx = self.pool.begin().await?;
         key.revalidate(&mut tx, true).await?;
         let profile = self.read_profile(&mut *tx, key.owner(), None).await?;

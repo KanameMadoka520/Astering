@@ -74,14 +74,14 @@ async fn issue(
     let permissions = json!({"client":["notifications_snapshot"]});
     const GRANTS: &str = " FROM api_tokens WHERE owner_id=$1 AND permissions::jsonb=$2::jsonb
         AND starts_with(title,'Astering Android notifications [')";
-    sqlx::query(&format!(
-        "DELETE{GRANTS} AND (expires_at<=$3 OR starts_with(title,$4))"
+    let retired: Vec<i64> = sqlx::query_scalar(&format!(
+        "DELETE{GRANTS} AND (expires_at<=$3 OR starts_with(title,$4)) RETURNING id"
     ))
     .bind(uid)
     .bind(&permissions)
     .bind(now.naive_utc())
     .bind(&prefix)
-    .execute(&mut *tx)
+    .fetch_all(&mut *tx)
     .await?;
     let count: i64 = sqlx::query_scalar(&format!("SELECT count(*){GRANTS}"))
         .bind(uid)
@@ -109,6 +109,10 @@ async fn issue(
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
+    app.0.auth.record_token_issued(&actor.0, id, uid);
+    for token in retired {
+        app.0.auth.record_token_revoked(&actor.0, token);
+    }
     Ok((StatusCode::CREATED,app.envelope("ClientNotificationGrantBody",json!({
         "token":secret.as_str(),"token_id":id,"user_id":uid,"scope":"client:notifications_snapshot",
         "server_time":now,"expires_at":expires

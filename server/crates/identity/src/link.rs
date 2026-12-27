@@ -139,6 +139,7 @@ impl Api {
                 if key.notification_only() {
                     return Err(AuthError::TOKEN);
                 }
+                self.record_token_use(&key);
                 Ok(())
             }
             Err(AuthError::TOKEN) => {

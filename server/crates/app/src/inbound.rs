@@ -79,15 +79,21 @@ async fn info(State(app): State<Application>, _: Actor) -> Json<Value> {
     }))
 }
 
+// Set in process only, after validating and mapping the tool. A header or
+// client argument cannot suppress audit or grant any route privileges.
+#[derive(Clone, Copy)]
+pub(crate) struct Loopback;
+
 struct Session<'a> {
     bridge: &'a Bridge,
+    key: &'a ApiKey,
     headers: &'a HeaderMap,
     visible: Vec<&'static Operation>,
     filter: bool,
     catalog: bool,
 }
 impl<'a> Session<'a> {
-    fn new(bridge: &'a Bridge, headers: &'a HeaderMap, key: &ApiKey) -> Self {
+    fn new(bridge: &'a Bridge, headers: &'a HeaderMap, key: &'a ApiKey) -> Self {
         let visible = usable(&bridge.app)
             .filter(|o| key.allows(&o.group, &o.grant))
             .collect::<Vec<_>>();
@@ -98,6 +104,7 @@ impl<'a> Session<'a> {
         let catalog = visible.iter().any(|o| !o.typed);
         Self {
             bridge,
+            key,
             headers,
             visible,
             filter,
@@ -174,7 +181,8 @@ impl<'a> Session<'a> {
             .iter()
             .find(|o| o.name == name && (o.typed || via_catalog))
             .ok_or("Tool not available for this token")?;
-        let (request, fields) = arguments::prepare(op, args, self.headers)?;
+        let (mut request, fields) = arguments::prepare(op, args, self.headers)?;
+        request.extensions_mut().insert(Loopback);
         let response = self
             .bridge
             .inner
@@ -183,6 +191,11 @@ impl<'a> Session<'a> {
             .await
             .expect("infallible router");
         let status = response.status();
+        // Internal requests pass through the full route and resource checks.
+        // Match .81 by recording exactly one use for a successful tool call.
+        if status.as_u16() < 400 {
+            self.bridge.app.0.auth.record_token_use(self.key);
+        }
         if status == StatusCode::NOT_MODIFIED {
             return Ok(content(json!({"ok":true,"unchanged":true})));
         }
@@ -269,7 +282,13 @@ async fn dispatch(State(bridge): State<Bridge>, req: Request) -> Result<Response
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let key = bridge.app.0.auth.api_key(&headers).await?;
-    if key.notification_only() || !key.allows("mcp", "access") {
+    if key.notification_only() {
+        return Err(Problem::denied());
+    }
+    // .81 authenticates the outer HTTP request before checking the
+    // separate MCP grant, origin and RPC messages.
+    bridge.app.0.auth.record_token_use(&key);
+    if !key.allows("mcp", "access") {
         return Err(Problem::denied());
     }
     if !bridge.app.0.origins.accepts_mcp(&headers) {
