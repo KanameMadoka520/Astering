@@ -510,3 +510,45 @@ flock "$L/heavy.lock" nice -n15 node --input-type=module < ../tools/rewrite/boar
 ```
 
 重新采样时沿用上一节独立候选的运行方式，使用 `board/response.mjs`。指定 `WIDTHS=390,1366 FOCUS=slow PASSES=2 BOARD_PHASES=1 BOARD_REENTER=1 STATION_TAPS=0 NEXT_TASKS=0 ROUND_TRIP=0`。为 `cache` 和 `wire` 组分别指定 `MEASURE_WITHOUT_SERVICE_WORKER=0` 和 `1`。每趟分别记录同名 `.log`、`.exit` 和从 `/proc/pressure/cpu` 每秒采集的 `.pressure`。新的采样放进独立目录，保留失败记录。
+
+## 弱网下重试、同一卡片重开和焦点恢复
+
+首次详情请求被打断后，页面仍指向所选任务，错误提示出现在看板上。这时点同一张卡片，以前由于 URL 没变，没有新的请求。即便点「重试」读到了任务，关闭后也可能找不到原卡片。首次复现记录在 `net134-reopen-attempt.log`，重试成功后的焦点检查失败。
+
+- 继续复用当前任务的 SDK 查询。仅当当前路由仍指向那一项、此前读取失败且没有详情数据时，点同一卡片可以直接重试。优先确认会话和目录仍允许请求。多次点击期间共用在途查询，不新增浏览历史，也不重放任何写入。
+- 没有经过卡片点击的详情重新打开时，按当前看板已加载的行恢复焦点锚点。关闭后复用原先的定位和虚拟列表逻辑。已不在看板中的任务不会成为可以点击的锚点。
+- `tools/rewrite/board/reopen.mjs` 使用 ATLAS 现有合成账户与回环候选的真实登录、读取，浏览器内注入网络错误、403 和取消后到达的标记响应。只允许账户续期及读取。未新建用户或更改项目、栏目、任务。这里的 403 是受控替身，服务端权限覆盖另见原有协作验收。
+
+| 检查 | 任务 GET 次数 | 验证内容 |
+|---|---:|---|
+| 关闭尚未读完的详情，再点开时模拟断网，恢复后点重试，随后立即重开 | 3 | 取消一次，迟到标记未进入页面。最后一次打开复用同一会话仍有效的缓存。每次关闭均回到原卡按钮 |
+| 拒绝任务和后续栏目读取，再允许读取 | 2 | 拒绝期间无详情和卡片。恢复栏目后点原卡片能再次读取，关闭后能回焦 |
+| 另一标签通知登录结束，已取消的 GET 仍返回标记正文 | 1 | 页面回到登录，原看板与详情均已移除，迟到标记未出现 |
+
+正式保留重试修复、沿用同步原生弹窗的 `account136`，日志为 `net136-verify-{chromium,firefox,webkit}.log`。三个引擎各通过三种场景，每次均无业务写入。WebKit 与 Firefox 初次缺少系统库，另一次 WebKit 没有设置图形环境，均在进入测试前失败。使用实验目录内已有的 `pw-env` 和 WebKit 启动器后重测。工作树的 `pnpm typecheck` 零错误零警告，`pnpm test` 为 97 文件、1,116 项通过，见 `net138-typecheck.log` 和 `net138-test.log`。正式构建检查和 gzip 预算见 `net136-build.log`、`net136-budget.log`。入口 120,222 B，含看板 188,595 B、9 个块，Three.js 异步分块仍有大体积提示。
+
+随后在含同期收藏夹改动的集成构建 `account139` 上把撤权后再次点击原卡片改为同一事件轮次内两次连续触发。三个引擎都只新增一次任务 GET，算上先前被拒绝的共两次。重试、关闭回焦、迟到响应与退出登录检查仍全部通过。连续触发这一步使用 DOM `click()`，其余点按使用浏览器触控模拟。记录在 `net139-verify-{chromium,firefox,webkit}.log`。该版 Vite 清单 SHA-256 为 `0ca4162fd34cb9965fd37002f035b206c359c85430533e026d0c318a42b6acc5`。生产构建入口 120,269 B，含看板 188,666 B，仍在 250 KiB gzip 以内，见 `net139-build.log` 和 `net139-budget.log`。Prettier 复查见 `net139-prettier.log`。
+
+### 调整详情渲染时机的取舍
+
+所有下述时间均使用前述弱网和手势口径，单位为 ms，每组每版两次。对照只有两次独立启动，保留原始读数，不推算高分位。
+
+1. 先试用 Svelte `tick()` 后再调用 `showModal()`。对照 `account133` 与 `account135`，后者含同期收藏夹改动。四种环境共八组 ABBA 串行成功。允许 Service Worker 的手机组，首次点开至发出任务请求 145.5 → 157.5，标题 202.3 → 208.7，正文和讨论区 595.7 → 622.3。阻止 Service Worker 后正文 1061.3 → 964.0，但任务请求仍由 131 → 140.5。没有稳定地提前读取，撤回该布局改法。CPU 压力 1.58% 至 3.44%。离线证据在 `$L/board/network.JdcmjveG/report.html`，实验清单和离线验收在 `net135-compare.log`，三档离线校验通过。
+2. 固定同一份源码，只将 `Drawer.svelte` 的详情弹窗推迟到下一帧，其他弹窗不变。对照 `account136` 与 `account137`，运行 `frame-137-{A,B}{136,137}.log`，手机 390 × 844、CPU 降速 4 倍、允许 Service Worker。首次任务请求从 144.5 提前至 90.5，但标题 200.7 → 229.8，正文 597.5 → 600.1。重载后标题 133.8 → 184.3，正文 390.4 → 392.1。撤回该方案。先行单轮诊断 `net137-quick.log` 独立保留。版本 136、137 的 Vite 清单 SHA-256 分别为 `152cd5ddd740d4941ea97e11f20e8c44ac1ad99338a33685e96e34e2a9c448f5`、`eb1fe3f0547d8979a6b12cc0480a9bbd84bb9cbfceaaffe7e8dad80d1917834c`。
+3. 同一冻结源码上保留同步标题、按钮和导航，只将封面、状态列表和正文组件推迟到下一帧，已有详情缓存时仍同步显示。用 `frame-138-{A,B}{136,138}.log` 对照。冷启动后首次打开标题 251.2 → 217.7，正文 673.9 → 602.4。同页第二次标题 125.7 → 142.2，正文 347.7 → 355.1。重载后标题 138.8 → 155.8，正文 416.4 → 423.3。当时 CPU 等待压力采样在 3.76% 至 9.32% 之间，首次基线遇到最高压力。两轮读数不能证明冷启动的差异完全来自这项变更，后续打开又有回退，不采用。版本 138 的清单 SHA-256 为 `cc2ec293f642920d35d5e3f5c18981a407f1e5ca7ea0df4db0843802a40e526c`。
+
+### 重放条件
+
+已有同一隔离候选的两个完整构建和数据库夹具时，以下命令从仓库根执行。脚本要求指定已冻结的后端构建，逐次取 `heavy.lock`，每轮独立启动临时回环服务及浏览器，输出放在新建的 `$L/board/network.*`。自动校验两端四种条件下的八份日志、生成离线文件并在三个宽度下验证。失败则停止，保留该轮记录。
+
+```bash
+export ASTERING_LAB_DIR="$L" ASTERING_TEST_PROFILE=observed42
+tools/rewrite/board/measure_network 130 133
+```
+
+单独核对任务中断与恢复时，从 `web` 目录启动，先设置同一实验目录、后端构建和对应引擎的本机运行库。引擎使用 `ENGINE=chromium`、`firefox` 或 `webkit`。必要时设置 `BROWSER_PATH`。
+
+```bash
+../tools/rewrite/lab run python3 -B ../tools/rewrite/preview.py --web-variant account136 \
+  node --input-type=module < ../tools/rewrite/board/reopen.mjs
+```

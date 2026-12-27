@@ -31,6 +31,15 @@
 	const source = untrack(() => boardSource(session, project, view))
 	const board = createQuery(() => source.getBoard)
 	const detail = createQuery(() => taskQuery(session, waiting ? null : nav.current.task))
+	function retry() {
+		if (!waiting && !session.signal.aborted) void detail.refetch({ cancelRefetch: false })
+	}
+	function select(id: number | null, replace = false) {
+		// A failed GET leaves the same URL active. Clicking that card again
+		// is an explicit retry, even though no history entry should change.
+		if (id && id === nav.current.task && detail.isError && !detail.data) retry()
+		else nav.select(id, replace)
+	}
 	let zh = $derived(lang === 'zh-CN')
 	// A failed or interrupted catalog must not leave the provisional
 	// response available for a later retry after permissions change.
@@ -63,7 +72,7 @@
 		{#if detail.isError && !detail.data && nav.current.task}
 			<div class="problem" role="alert">
 				<span>{zh ? '无法打开此任务，请确认权限和网络。' : 'Check your access and connection.'}</span>
-				<button class="action" onclick={() => detail.refetch()}>{zh ? '重试' : 'Retry'}</button>
+				<button class="action" onclick={retry}>{zh ? '重试' : 'Retry'}</button>
 				<button class="action" onclick={() => nav.select(null)}>{zh ? '返回看板' : 'Back to board'}</button>
 			</div>
 		{/if}
@@ -74,11 +83,11 @@
 			userId={session.user.id!}
 			timezone={session.user.settings?.timezone}
 			buckets={board.data}
-			retryDetail={detail.isError ? () => void detail.refetch() : undefined}
+			retryDetail={detail.isError ? retry : undefined}
 			selection={detail.isError && !detail.data ? null : nav.current.task}
 			anchorBucket={Number(nav.url.searchParams.get('bucket')) || undefined}
 			detail={detail.data}
-			onselect={nav.select}
+			onselect={select}
 			guard={nav.guard}
 			clean={nav.clean}
 			onproject={session.guest ? undefined : (id: number) => nav.go('/projects/' + id)}

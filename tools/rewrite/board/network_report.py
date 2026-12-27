@@ -208,6 +208,17 @@ td,th{padding:.2rem;border-bottom:1px solid var(--line);text-align:right}th:firs
         change = '缩短' if after < before else '增加'
         hero += (f'<article><b>{title}</b><strong>{after / 1000:.2f} 秒</strong>'
                  f'<p>此前 {before / 1000:.2f} 秒，{change} {delta:.1f} 毫秒</p></article>')
+    builds = [f'<b>{key} · account{revision}</b>' for key, revision in zip('AB', revisions)]
+    if revisions == [130, 133]:
+        introduction = f"""{builds[0]} 在项目目录全部返回后加载看板。{builds[1]} 提前发起已认证的目录读取。
+首批项目确认所属看板后，浏览器同时请求栏目及其余目录。目录全部返回才显示卡片。
+点选任务也会更早请求详情组件。"""
+    elif revisions == [133, 135]:
+        introduction = f"""{builds[0]} 和 {builds[1]} 均在目录首页确认目标看板后并行读取栏目。
+B 将详情对话框的布局移到当前更新结束时，给任务请求留出提前发出的机会。
+B 中还有同期开发的收藏夹改动。页面首卡和任务标题、正文分别计时。"""
+    else:
+        introduction = f"对照构建为 {builds[0]} 和 {builds[1]}。结果反映这两个完整版本的表现。"
     doc = [template, f"""<body><header id="top">
 <div class="id">ASTERING / 03　·　ATLAS</div>
 <h1>弱网下，第一张卡片要等多久？</h1>
@@ -216,9 +227,7 @@ td,th{padding:.2rem;border-bottom:1px solid var(--line);text-align:right}th:firs
 <div class="stats">{hero}</div>
 <nav aria-label="实验组"><a href="#cache0">手机</a><a href="#cache1">桌面</a>
 <a href="#wire0">手机对照</a><a href="#wire1">桌面对照</a><a href="#method">读图说明</a></nav>
-<p><b>A · account{revisions[0]}</b> 在项目目录全部返回后加载看板。<b>B · account{revisions[1]}</b> 提前发起已认证的目录读取。
-首批项目确认所属看板后，浏览器同时请求栏目及其余目录。目录全部返回才显示卡片。
-点选任务也会更早请求详情组件。</p>
+<p>{introduction}</p>
 <p>图中显示两次测量的中位数，条形图下方列出两次原值。前四项用时越短越好。
 第五项显示两类请求实际重叠的时长。第六项是松开到请求详情脚本的用时，越短越好。</p>
 </header><main>"""]

@@ -119,6 +119,8 @@
 		const selected = props.selection
 		untrack(() => {
 			if (selected === null && previous !== null) board.returnToCard()
+			// A retry reopens the existing route without another card click.
+			else if (selected !== null && previous === null && !board.lastCard) board.rememberCard(selected)
 			previous = selected
 		})
 	})

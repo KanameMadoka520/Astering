@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Run only against the existing isolated candidate. Start a new browser and
+# temporary loopback HTTP listener for each build. Keep all failed trials.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../../../web"
+state=${ASTERING_LAB_DIR:?Missing isolated lab}
+: "${ASTERING_TEST_PROFILE:?Select a frozen candidate binary}"
+before=${1:?Supply the before and after build numbers}
+after=${2:?Missing second build}
+[[ "$before" != "$after" && $before =~ ^[1-9][0-9]+$ && $after =~ ^[1-9][0-9]+$ ]]
+[[ -s $state/lab.env && -r /proc/pressure/cpu ]]
+for build in "$before" "$after"; do
+  sha256sum "$state/board/bundles/account$build/.vite/manifest.json"
+done
+out=$(mktemp -d "$state/board/network.XXXXXXXX")
+printf 'Records in %s\n' "$out"
+export WIDTHS=390,1366 FOCUS=slow PASSES=2 BOARD_PHASES=1 BOARD_REENTER=1
+export STATION_TAPS=0 NEXT_TASKS=0 ROUND_TRIP=0
+function measure_board_network() (
+  local version=$1 mode=$2 status=0
+  local record="$out/$mode$version"
+  export MEASURE_WITHOUT_SERVICE_WORKER=0
+  if [[ $mode == wire* ]]; then export MEASURE_WITHOUT_SERVICE_WORKER=1; fi
+  exec 9>"$state/heavy.lock"
+  flock 9
+  date +%T > "$record.time"
+  printf '%s %s\n' "$mode" "$version"
+  (while true; do head -1 /proc/pressure/cpu; sleep 1; done) 9>&- > "$record.pressure" &
+  sampler=$!
+  trap 'kill "$sampler" 2>/dev/null && wait "$sampler" || true' EXIT
+  nice -n15 ../tools/rewrite/lab run python3 -B ../tools/rewrite/preview.py \
+    --web-variant "account$version" node --input-type=module \
+    < ../tools/rewrite/board/response.mjs > "$record.log" 2>&1 || status=$?
+  printf '%s\n' "$status" > "$record.exit"
+  date +%T >> "$record.time"
+  return "$status"
+)
+for mode in cache wire; do
+  measure_board_network "$before" "${mode}A"
+  measure_board_network "$after" "${mode}A"
+done
+for mode in cache wire; do
+  measure_board_network "$after" "${mode}B"
+  measure_board_network "$before" "${mode}B"
+done
+python3 -B ../tools/rewrite/board/response.py "$out"/{cache,wire}{A,B}{"$before","$after"}.log > "$out/summary.log"
+export NETWORK_REPORT="$out/report.html"
+python3 -B ../tools/rewrite/board/network_report.py "$out" "$before" "$after" "$NETWORK_REPORT"
+flock "$state/heavy.lock" nice -n15 node --input-type=module < ../tools/rewrite/board/touch_report.test.mjs
+sha256sum "$NETWORK_REPORT"
