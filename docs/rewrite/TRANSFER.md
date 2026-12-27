@@ -28,3 +28,9 @@ export ASTERING_LAB_DIR="$L" TRANSFER_EVIDENCE="$L/board/transfer-check"
 flock "$L/heavy.lock" nice -n15 ../tools/rewrite/lab run python3 -B ../tools/rewrite/preview.py \
   node --input-type=module < ../tools/rewrite/transfer/test.mjs
 ```
+
+## 个人数据包就绪通知
+
+按 .81 的 data.export.ready 行为，完成导出后发一封邮件，通知中心不再增加一条站内记录。导出文件发布并提交后，服务按当前启用的账户、文件创建人、当前导出指针和七天有效期重查收件人。邮件只给站内 `user/export/download` 地址，未包含附件、文件编号、密码或授权参数。打开页面后仍要通过原有身份验证。已提交的压缩包不受邮件投递失败影响。邮件队列与账户通知共用，关机时尝试排空，进程崩溃时不保证再次投递。
+
+隔离运行 `tools/rewrite/lab run python3 -B tools/rewrite/mail_http.py` 和 `tools/rewrite/lab run python3 -B tools/rewrite/export_http.py`，mail35、export35 通过。回环 SMTP 用例核验收件人、邮件正文和登录下载字节数、另一账户不可见。并验证重设密码、注销链接的一次性与取消、修改待确认邮箱、三个可选云迁移状态和回调隔离。未向外部服务发送邮件或提交授权码。旧版写入和新版替换压缩包后，旧版可读取最后一份并核对附件、评论、笔记和任务位置。

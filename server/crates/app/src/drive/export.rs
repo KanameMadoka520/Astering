@@ -166,6 +166,10 @@ async fn generate(
         .await?;
     tx.commit().await?;
     pending.commit();
+    // A mail outage must not invalidate an archive already available to its owner.
+    if app.0.auth.notify_export_ready(uid, id).await.is_err() {
+        tracing::warn!("Private export published, but mail could not be queued");
+    }
     if prior > 0 {
         reap_attachments(app, &[prior]).await
     }

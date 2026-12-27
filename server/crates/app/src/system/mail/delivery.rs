@@ -71,6 +71,7 @@ impl Dispatch {
 
 fn letter(notice: Notice) -> (&'static str, Zeroizing<String>) {
     let (title,mut body)=match notice{
+ Notice::ExportReady{link}=>("个人数据包已生成 · Your data export is ready",format!("你的个人数据包已生成。请在 7 天内登录 Astering 并验证身份后下载。\nYour archive is ready. Sign in to Astering and verify your identity to download it within 7 days.\n\n{link}")),
  Notice::Deletion{link}=>("确认注销账号 · Confirm account deletion",format!("只有在你决定注销账号时才打开此链接。\nOpen this link only if you requested account deletion.\n\n{}",link.as_str())),
  Notice::Confirmation{link,registration}=>(
  if registration{"激活账号 · Activate your account"}else{"确认邮箱变更 · Confirm your email"},

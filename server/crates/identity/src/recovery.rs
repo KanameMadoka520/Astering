@@ -72,6 +72,9 @@ pub struct AccountMail {
 }
 
 pub enum Notice {
+    ExportReady {
+        link: String,
+    },
     Deletion {
         link: Zeroizing<String>,
     },
@@ -88,6 +91,36 @@ pub enum Notice {
     ChangeRequested {
         new_email: String,
     },
+}
+
+impl crate::Identity {
+    /// Called only after publishing the archive. Re-read the current owner and
+    /// export pointer. The link opens a form and grants no download authority.
+    pub async fn notify_export_ready(&self, user: i64, file: i64) -> Result<(), AuthError> {
+        let api = Api {
+            identity: self.clone(),
+            legacy: false,
+        };
+        if !api.mailer_enabled().await? {
+            return Ok(());
+        }
+        let address: Option<String> = sqlx::query_scalar(
+            "SELECT u.email FROM users u JOIN files f ON f.id=u.export_file_id
+             WHERE u.id=$1 AND f.id=$2 AND f.created_by_id=u.id AND f.mime='application/zip'
+             AND u.status=0 AND COALESCE(u.bot_owner_id,0)=0
+             AND f.created>now()-interval '7 days'",
+        )
+        .bind(user)
+        .bind(file)
+        .fetch_optional(&self.pool)
+        .await?;
+        if let Some(to) = address {
+            validate_email(&to)?;
+            let link = format!("{}user/export/download", self.config.public_url);
+            api.notice(&to, Notice::ExportReady { link }).await?.send();
+        }
+        Ok(())
+    }
 }
 
 impl IdentityConfig {

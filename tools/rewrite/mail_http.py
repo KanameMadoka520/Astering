@@ -59,6 +59,8 @@ def test(db, files):
                 assert len(req('/info')['available_migrators'])==8
                 for provider,host in [('trello','trello.com'),('microsoft-todo','login.microsoftonline.com'),('todoist','app.todoist.com')]:
                     path='/migration/'+provider
+                    state=req(path+'/status')
+                    assert state['id'] == 0 and not state['error_kind']
                     u=req(path+'/auth')['url']
                     q=parse_qs(urlparse(u).query)
                     assert 'fixture-not-in-url' not in u
@@ -71,6 +73,8 @@ def test(db, files):
                     # Never send a valid callback. No external API receives a code.
                     req(path+'/migrate', {'code':'synthetic','state':q['state'][0]},who=editor,status=400)
                     req(path+'/migrate', {'code':'synthetic','state':'not-issued'},status=400)
+                    for user in [owner, editor]:
+                        assert req(path+'/status',who=user)==state
                 print('Three conditional authorizations and account isolation passed.',flush=True)
                 def receive(recipient='guest@example.test'):
                     message=smtp.queue.get(timeout=12)
@@ -93,6 +97,39 @@ def test(db, files):
                 assert guest.get(base+'/v2/user',timeout=10).status_code in (401,403)
                 changed=receive()
                 assert token not in changed and 'password' in changed.lower()
+                # Login after password reset. The session used to request the
+                # reset must remain unusable while the newer one can cancel.
+                r=guest.post(base+'/v2/login',json={'username':'visitor','password':data['new_password']},timeout=12)
+                assert r.status_code==200
+                guest.headers['Authorization']='Bearer '+r.json()['token']
+                proof={'password':data['new_password']}
+                path='/user/deletion/'
+                req(path+'request',proof,who=guest,status=204)
+                message=receive()
+                assert '#accountDeletionConfirm=' in message
+                confirm={'token':message.split('#accountDeletionConfirm=')[1].split()[0]}
+                assert req(path+'confirm',confirm,who=reader,status=403)['code']==1029
+                req(path+'confirm',confirm,who=guest,status=204)
+                assert req(path+'confirm',confirm,who=guest,status=400)['code']==1028
+                pending="SELECT count(*) FROM users WHERE username='visitor' AND deletion_scheduled_at IS NOT NULL"
+                assert out(*psql,db,'-c',pending)=='1'
+                req(path+'cancel',proof,who=guest,status=204)
+                assert out(*psql,db,'-c',pending)=='0' and smtp.queue.empty()
+                export='/user/export'
+                assert req(export,who=guest) is None
+                req(export+'/request',proof,who=guest)
+                message=receive()
+                assert '/user/export/download' in message and '7 days' in message
+                assert '?' not in message and '#' not in message and data['new_password'] not in message
+                record=req(export,who=guest)
+                assert record['size']>0 and record['id']>0
+                assert req(export,who=reader) is None
+                req(export+'/download',dict(password=os.environ['LAB_LOGIN']),who=reader,status=404)
+                download=guest.post(base+'/v2'+export+'/download',json=proof,timeout=12)
+                assert download.status_code==200 and download.content.startswith(b'PK')
+                assert len(download.content)==record['size'] and smtp.queue.empty()
+                print('PASS export ready email, private status and authenticated download',flush=True)
+                print('PASS deletion email, owner check, replay and cancellation',flush=True)
                 print('Loopback SMTP delivery, single-use reset and session revocation passed.',flush=True)
             # Password recovery and pending email changes are independent
             # fixtures. Each runs with a real, unmodified public throttle.
