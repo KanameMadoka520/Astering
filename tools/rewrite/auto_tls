@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Test-only CA and API addresses are restricted to the IPv4 loopback adapter.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../../server"
+root="$PWD"
+pebble="${ASTERING_TEST_PEBBLE:?Path to a local Pebble v2.10.3 executable}"
+issuer="$(go env GOPATH)/pkg/mod/github.com/letsencrypt/pebble/v2@v2.10.3"
+test -f "$issuer/test/certs/pebble.minica.pem"
+go version -m "$pebble" | grep -q $'mod\tgithub.com/letsencrypt/pebble/v2\tv2.10.3'
+cargo test --locked --offline -p astering-certificates --lib -j1
+export ASTERING_TEST_ISSUER
+ASTERING_TEST_ISSUER="$(mktemp -d)"
+cd "$ASTERING_TEST_ISSUER"
+cleanup() {
+  if [[ -n ${pid-} ]];then
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" || true
+  fi
+  cd "$root"
+  rm -rf -- "$ASTERING_TEST_ISSUER"
+}
+trap cleanup EXIT
+cp "$issuer/test/certs/pebble.minica.pem" root.pem
+python3 - "$issuer" <<'PY'
+import json
+from pathlib import Path
+import sys
+root=Path(sys.argv[1])
+settings=json.loads((root/'test/config/pebble-config.json').read_text())
+cfg=settings['pebble']
+for k in ('certificate','privateKey'):
+    cfg[k]=str(root/cfg[k])
+cfg.update(listenAddress='127.0.0.1:24182',managementListenAddress='127.0.0.1:24185',httpPort=24184,tlsPort=24183)
+Path('service.json').write_text(json.dumps(settings))
+PY
+env -i PEBBLE_VA_NOSLEEP=1 PEBBLE_AUTHZREUSE=0 PEBBLE_WFE_NONCEREJECT=0 \
+    "$pebble" -config service.json >ca.log 2>&1 &
+pid=$!
+sleep 1
+kill -0 "$pid"
+curl --noproxy '*' --cacert root.pem -4 -fsS --max-time 5 https://localhost:24185/roots/0 >issuer.pem
+cd "$root"
+cargo test --locked --offline -p astering-certificates --lib -j1 tests::pebble -- --ignored --nocapture
+# Verify both orders actually performed domain validation, without exporting logs.
+grep -q 'Attempting to validate w/ HTTP:' "$ASTERING_TEST_ISSUER/ca.log"
+test "$(grep -c 'set VALID by completed challenge' "$ASTERING_TEST_ISSUER/ca.log")" = 2

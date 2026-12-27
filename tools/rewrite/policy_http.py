@@ -64,8 +64,16 @@ def check(db, work):
                       "https://"+marker+"@bad.local/4", "https://"+marker+"@log.example.test/x"]:
             doctor(False, key.lower().replace("_", "."), **{key:"true", dsn:value})
     print("PASS error DSNs checked without sending, invalid targets rejected without logging secrets")
-    for key in ["AUTOTLS_ENABLED", "PLUGINS_ENABLED"]:
-        doctor(False, key.lower().replace("_", "."), **{key: "true"})
+    doctor(False, "plugins.enabled", PLUGINS_ENABLED="true")
+    tls=dict(AUTOTLS_ENABLED="true",SERVICE_PUBLICURL="https://coast.example.test/")
+    doctor(True,"AutoTLS configured",**tls)
+    doctor(False,"AutoTLS",AUTOTLS_ENABLED="true")
+    doctor(False,"contact email",**tls,AUTOTLS_EMAIL="invalid")
+    doctor(False,"renewbefore",**tls,AUTOTLS_RENEWBEFORE="one hour")
+    doctor(False,"Unix socket",**tls,SERVICE_UNIXSOCKET=str(work/"unused.sock"))
+    doctor(False,"public web root",**tls,WEB_ROOT=str(work))
+    assert not (root/".certs").exists()
+    print("PASS HTTPS contact, duration, listener conflict, public path and offline doctor")
     doctor(False, "plugins.loader", PLUGINS_LOADER="no-such-loader")
     doctor(False, "sslmode", DATABASE_TLS="true")
     doctor(False, "timeoutseconds", OUTGOINGREQUESTS_TIMEOUTSECONDS="-1")

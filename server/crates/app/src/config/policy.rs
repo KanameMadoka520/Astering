@@ -69,10 +69,6 @@ pub(super) fn check() -> Result<()> {
     }
     crate::telemetry::reports::check()?;
     disabled(
-        "AUTOTLS_ENABLED",
-        "Automatic TLS is unavailable. Configure TLS at a trusted reverse proxy before disabling autotls.enabled.",
-    )?;
-    disabled(
         "PLUGINS_ENABLED",
         "Go plugins cannot be loaded by this runtime. Migrate required integrations before disabling plugins.enabled.",
     )?;

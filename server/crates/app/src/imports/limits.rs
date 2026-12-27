@@ -1,7 +1,7 @@
 //! Per-provider deployment limits can reduce the independent parser and
 //! worker safeguards. They cannot raise a decoder's memory ceiling.
 use super::{MIB, Problem, Result, StatusCode};
-use crate::config::setting;
+use crate::config::{duration, setting};
 use sqlx::{PgConnection, PgPool};
 use std::time::Duration;
 
@@ -46,46 +46,6 @@ fn size(s: &str) -> Option<usize> {
         _ => return None,
     };
     amount.checked_mul(1usize.checked_shl(shift)?)
-}
-
-// Go duration components as used by .81. A nonpositive duration disables
-// stale claim recovery and heartbeats, but never releases an old pending file.
-fn duration(text: &str) -> Option<Duration> {
-    let text = text.trim();
-    let mut input = text.strip_prefix(['-', '+']).unwrap_or(text);
-    if input == "0" {
-        return Some(Duration::ZERO);
-    }
-    if input.is_empty() || input.len() > 128 {
-        return None;
-    }
-    let mut total = Duration::ZERO;
-    while !input.is_empty() {
-        let pos = input.find(|c: char| !c.is_ascii_digit() && c != '.')?;
-        let amount = input[..pos].parse::<f64>().ok()?;
-        let (unit, factor) = [
-            ("ns", 1e-9),
-            ("us", 1e-6),
-            ("µs", 1e-6),
-            ("μs", 1e-6),
-            ("ms", 1e-3),
-            ("s", 1.),
-            ("m", 60.),
-            ("h", 3600.),
-        ]
-        .into_iter()
-        .find(|(unit, _)| input[pos..].starts_with(unit))?;
-        input = &input[pos + unit.len()..];
-        total = total.checked_add(Duration::try_from_secs_f64(amount * factor).ok()?)?;
-    }
-    if total.as_nanos() > i64::MAX as u128 {
-        return None;
-    }
-    Some(if text.starts_with('-') {
-        Duration::ZERO
-    } else {
-        total
-    })
 }
 
 impl Limits {

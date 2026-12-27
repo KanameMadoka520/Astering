@@ -23,9 +23,6 @@ SRC={p:(ROOT/APP/p).read_text().splitlines() for p in FILES}
 LIMITED={
     "database.path":"PG 不打开本地数据库文件。使用 sqlite 的实例仍需离线迁移数据。",
     "database.tls":"只允许关闭。MySQL 专用，PostgreSQL 请改用 sslmode 和 sslrootcert。",
-    "autotls.enabled":"暂由反向代理终止 TLS。只允许关闭自动证书服务。",
-    "autotls.email":"自动证书服务关闭时可保留旧值，不发送注册请求。",
-    "autotls.renewbefore":"自动证书服务关闭时可保留旧值，不创建续期任务。",
     "plugins.enabled":"Go 插件未迁移。只允许关闭。",
     "plugins.dir":"插件关闭时不访问旧目录。",
     "plugins.loader":"保留 native 或 yaegi 值，不加载可执行代码。",
@@ -36,6 +33,9 @@ for prefix in ["outgoingrequests.","webhooks."]:
     LIMITED[prefix+"allownonroutableips"]="全局私网例外不兼容，只允许关闭。"
 
 DIFFERENCES={
+    "autotls.enabled":"仅 TCP、HTTPS 和单个 DNS 域名。启用时使用私有本地目录及 ACME，禁止同时启用 Unix 套接字。",
+    "autotls.email":"仅自动签发时用于联系证书账户。诊断不触发注册或签发。",
+    "autotls.renewbefore":"沿用 Go 时长语法。非正值设为 30 天，提前量不超过证书寿命的一半。",
     "sentry.enabled":"显式开启时只发送 HTTP 5xx 状态、受控请求方法和路由模板。默认关闭。",
     "sentry.dsn":"必须为可公开解析的 HTTPS 项目 DSN。只使用公钥，禁止转发私网、重定向及代理。",
     "sentry.frontendenabled":"登录后仅报告固定错误类别。跳过账号、异常消息、请求内容及调用栈。",
@@ -122,7 +122,6 @@ PENDING={
     "defaultsettings":"需要映射到账户首次初始化。",
     "webhooks":"旧代理策略不能自动放宽出网限制。",
     "outgoingrequests":"不沿用旧出站代理或私网例外。",
-    "autotls":"证书暂由反向代理管理。",
     "plugins":"旧 Go 插件 ABI 无法直接载入。",
 }
 

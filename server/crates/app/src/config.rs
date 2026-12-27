@@ -5,7 +5,7 @@ mod file;
 mod policy;
 pub(crate) use policy::{outgoing, private_mcp};
 use sqlx::postgres::PgConnectOptions;
-use std::{env, net::SocketAddr, path::PathBuf};
+use std::{env, net::SocketAddr, path::PathBuf, time::Duration};
 
 pub struct Config {
     pub address: SocketAddr,
@@ -36,6 +36,45 @@ fn environment(key: &str) -> Option<String> {
 pub(crate) fn setting(key: &str, default: &str) -> String {
     read(key).unwrap_or_else(|| default.into())
 }
+// Go duration components as used by .81. Negative values select the disabled or default interval.
+pub(crate) fn duration(text: &str) -> Option<Duration> {
+    let text = text.trim();
+    let mut input = text.strip_prefix(['-', '+']).unwrap_or(text);
+    if input == "0" {
+        return Some(Duration::ZERO);
+    }
+    if input.is_empty() || input.len() > 128 {
+        return None;
+    }
+    let mut total = Duration::ZERO;
+    while !input.is_empty() {
+        let pos = input.find(|c: char| !c.is_ascii_digit() && c != '.')?;
+        let amount = input[..pos].parse::<f64>().ok()?;
+        let (unit, factor) = [
+            ("ns", 1e-9),
+            ("us", 1e-6),
+            ("µs", 1e-6),
+            ("μs", 1e-6),
+            ("ms", 1e-3),
+            ("s", 1.),
+            ("m", 60.),
+            ("h", 3600.),
+        ]
+        .into_iter()
+        .find(|(unit, _)| input[pos..].starts_with(unit))?;
+        input = &input[pos + unit.len()..];
+        total = total.checked_add(Duration::try_from_secs_f64(amount * factor).ok()?)?;
+    }
+    if total.as_nanos() > i64::MAX as u128 {
+        return None;
+    }
+    Some(if text.starts_with('-') {
+        Duration::ZERO
+    } else {
+        total
+    })
+}
+
 fn positive(key: &str, default: u32) -> Result<u32, &'static str> {
     match read(key) {
         None => Ok(default),
@@ -103,7 +142,7 @@ impl Config {
         auth.limits.credentials = positive("RATELIMIT_NOAUTHLIMIT", auth.limits.credentials)?;
         auth.limits.refresh = positive("RATELIMIT_TOKENREFRESHLIMIT", auth.limits.refresh)?;
         auth.max_items_per_page = positive("SERVICE_MAXITEMSPERPAGE", 50)?;
-        Ok(Self {
+        let config = Self {
             address,
             secret,
             public_url,
@@ -114,7 +153,9 @@ impl Config {
             openid_images,
             files,
             web_root: read("WEB_ROOT").map(Into::into),
-        })
+        };
+        config.https_policy()?;
+        Ok(config)
     }
 }
 

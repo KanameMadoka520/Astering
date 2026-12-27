@@ -25,6 +25,7 @@ type Result<T> = std::result::Result<T, &'static str>;
 pub struct Listener(Bound);
 enum Bound {
     Tcp(TcpListener),
+    Https(Box<astering_certificates::Https>),
     Unix(UnixListener, Publication),
 }
 
@@ -134,16 +135,55 @@ impl Options {
 }
 
 impl Config {
+    pub(crate) fn https_policy(&self) -> Result<Option<astering_certificates::Policy>> {
+        match setting("AUTOTLS_ENABLED", "false").as_str() {
+            "0" | "false" => return Ok(None),
+            "1" | "true" => {}
+            _ => return Err("Invalid autotls.enabled flag"),
+        }
+        if !setting("SERVICE_UNIXSOCKET", "").is_empty() {
+            return Err("Configure either a Unix socket or autotls.enabled, not both.");
+        }
+        if self.address.port() == 80 {
+            return Err("AutoTLS needs an HTTPS listener separate from port 80.");
+        }
+        let renew = crate::config::duration(&setting("AUTOTLS_RENEWBEFORE", "720h"))
+            .ok_or("Invalid autotls.renewbefore duration")?;
+        let root = &self.files;
+        if let Some(web) = self.web_root.as_ref() {
+            let public = fs::canonicalize(web).map_err(|_| "Invalid AutoTLS web root")?;
+            let storage = fs::canonicalize(root).map_err(|_| "Invalid AutoTLS storage root")?;
+            if storage.starts_with(&public) || public.starts_with(storage.join(".certs")) {
+                return Err("The AutoTLS cache must be outside the public web root.");
+            }
+        }
+        astering_certificates::Policy::new(
+            &self.public_url,
+            &setting("AUTOTLS_EMAIL", ""),
+            renew,
+            root.clone(),
+        )
+        .map(Some)
+    }
+
     pub(crate) fn diagnose_listener(&self) -> Result<&'static str> {
         if let Some(options) = Options::parse()? {
             options.parent()?;
             return Ok("Unix path available; no listener bound");
+        }
+        if self.https_policy()?.is_some() {
+            return Ok("AutoTLS configured; no listener bound or certificate requested");
         }
         Ok("TCP")
     }
     pub async fn listen(&self) -> Result<Listener> {
         if let Some(options) = Options::parse()? {
             return options.listen().map(Listener);
+        }
+        if let Some(policy) = self.https_policy()? {
+            return Ok(Listener(Bound::Https(Box::new(
+                policy.bind(self.address).await?,
+            ))));
         }
         TcpListener::bind(self.address)
             .await
@@ -159,6 +199,7 @@ impl Listener {
         shutdown: impl Future<Output = ()> + Send + 'static,
     ) -> Result<()> {
         match self.0 {
+            Bound::Https(listener) => (*listener).serve(router, shutdown).await,
             Bound::Tcp(listener) => {
                 axum::serve(
                     listener,

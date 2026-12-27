@@ -9,7 +9,7 @@
 | `webhooks.proxyurl`、`webhooks.proxypassword` 及 `outgoingrequests` 下的同名键 | 只允许空值。不会自动改成直连 | 使用代理的部署仍需等效的出站策略。不能直接切换 |
 | 两处 `allownonroutableips` | 只允许关闭。内网 MCP 和 OpenID 可以分别绑定一个上游 | 其他私网集成仍需逐个设计和验证 |
 | `sentry.enabled`、`sentry.frontendenabled` | 独立开关和 HTTPS DSN，缺省关闭。只允许固定的路由和错误分类，密钥仅后端持有 | [私有错误上报](TELEMETRY.md)不含原始异常栈、离线补发和未登录浏览器事件。依赖这些信息的部署需要复核 |
-| `autotls.enabled` | 只允许关闭。旧的邮箱与续期时间不触发证书操作 | 需要由受信反向代理管理 HTTPS 和证书生命周期。尚无内置 ACME |
+| `autotls.enabled` | 默认关闭。启用时仅为站点域名签发并续期 | 见 [独立 HTTPS](AUTOTLS.md)。已有代理管理 HTTPS 时应保持关闭 |
 | `plugins.enabled` | 只允许关闭。允许保留 `native` 和 `yaegi` 类型及目录名，不会加载目录 | Go 插件、脚本和相关 API 需单独迁移 |
 | `database.path` | 明确使用 PostgreSQL 时不打开该路径。服务不会自动创建空的文件库 | SQLite 数据需要离线转换并核对记录 |
 | `database.tls` | MySQL 专用。只接受空值或关闭 | PostgreSQL 按 [sslmode 与证书](ENROLLMENT.md) 配置 |
