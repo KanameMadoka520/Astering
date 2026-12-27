@@ -5,15 +5,8 @@ use sqlx::{Postgres, QueryBuilder};
 
 type Query = QueryBuilder<'static, Postgres>;
 
-fn search(q: &mut Query, s: &str) {
-    if !s.is_empty() {
-        q.push(" AND position(lower(")
-            .push_bind(s.to_owned())
-            .push(") in lower(t.title))>0");
-    }
-}
 pub(super) fn apply(q: &mut Query, source: &Value, v: ViewId, zone: &str) -> Result<()> {
-    search(q, source["s"].as_str().unwrap_or_default());
+    tasks::filter::search(q, source["s"].as_str().unwrap_or_default());
     tasks::filter::add(
         q,
         source["filter"].as_str().unwrap_or_default(),
@@ -183,7 +176,7 @@ async fn select(
     if let Some(preset) = preset {
         apply(&mut query, &preset, v, &zone)?;
     }
-    search(&mut query, page.get("q"));
+    tasks::filter::search(&mut query, page.get("q"));
     tasks::filter::add(
         &mut query,
         page.get("filter"),

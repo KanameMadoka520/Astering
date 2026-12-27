@@ -5,6 +5,8 @@ use chrono::{DateTime, NaiveDate, NaiveDateTime};
 use sqlx::{Postgres, QueryBuilder};
 
 mod relative;
+mod search;
+pub(crate) use search::search;
 mod time;
 
 type Sql = QueryBuilder<'static, Postgres>;
@@ -65,14 +67,17 @@ pub(crate) fn sort(page: &Page, view: bool) -> Result<String> {
     }
     let mut order = Vec::new();
     for (i, key) in keys.iter().enumerate() {
-        let field = match *key {
-            "position" if view => "pos.position",
-            _ => column(key)?.0,
-        };
         let direction = match dirs.get(i).copied().unwrap_or("asc") {
             "asc" => " ASC NULLS LAST",
             "desc" => " DESC NULLS LAST",
             _ => return Err(Problem::invalid()),
+        };
+        let field = match *key {
+            // .81 accepts this sort even on ordinary PostgreSQL. Only a
+            // scoring backend can apply it. Preserve all other sort indices.
+            "relevance" => continue,
+            "position" if view => "pos.position",
+            _ => column(key)?.0,
         };
         order.push(format!("{field}{direction}"));
     }
@@ -480,6 +485,25 @@ mod tests {
         }
         let deep = format!("{}done = true{}", "(".repeat(19), ")".repeat(19));
         assert!(add(&mut q, &deep, false, None, "UTC").is_err());
+    }
+    #[test]
+    fn ordinary_postgres_skips_score_without_shifting_sort_direction() {
+        let page = Page::parse(
+            Some(
+                "sort_by=done&sort_by=relevance&sort_by=id&order_by=asc&order_by=asc&order_by=desc",
+            ),
+            50,
+        )
+        .unwrap();
+        assert_eq!(
+            sort(&page, false).unwrap(),
+            "t.done ASC NULLS LAST,t.id DESC NULLS LAST"
+        );
+        let page = Page::parse(Some("sort_by=relevance"), 50).unwrap();
+        assert_eq!(sort(&page, false).unwrap(), "t.id");
+        let page = Page::parse(Some("sort_by=relevance&order_by=sideways"), 50).unwrap();
+        assert!(sort(&page, false).is_err());
+        assert!(column("relevance").is_err());
     }
     #[test]
     fn total_order() {

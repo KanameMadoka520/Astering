@@ -78,3 +78,9 @@ witness32 使用 SHA256 为 `1adc2a0ea9864c36cccada100e02743c4bacd7193ac9efc8e87
 运行 `tools/rewrite/lab run python3 -B tools/rewrite/checklist_http.py`。list34b 通过旧版写入、Rust 回读与写入、旧版复读，核对两个层级的清单、标题、步骤标识、勾选、评论、查看权和编辑权。新服务保留 TipTap 节点的清单字段，由编辑器生成交互控件。导入也共用这些字段的校验。每次保存都清除外来表单控件。
 
 list34 初次实验发现并发写入后的旧版 JSON Patch 条件失败返回 422，detail 为 Unable to apply patch，具体信息 testing value /description failed: test failed。新版返回 409，两者都没有覆写最新进度。用例按两套服务的实际响应分别断言，普通 422 格式错误应继续区分。
+
+## 关键词与旧版快捷操作
+
+隔离运行 `tools/rewrite/lab run python3 -B tools/rewrite/task_search_http.py`。qs34c 对照发现 Rust 未按 .81 搜索描述，且拒绝旧快捷操作的 done、relevance 排序。qs35 修正后通过 .81、Rust、.81 三次查询。测试包含首尾空白、正文中的中文、大小写、通配符、文字中的 #编号、按完成状态分组和第二页、看板与列表、不同用户命中同一词时的数据隔离。按普通 PostgreSQL 的规则，对不可计算分数的 relevance 保留参数位置并跳过计分。未验 ParadeDB 的模糊查询和相关性评分。
+
+已记录的一处差异是 .81 单独读取已保存筛选时忽略 s 字段。Rust 保留用户明确设置的关键词限制，范围只会收窄。对照用例要求同一项目旧版 4 条可读数据中，Rust 只显示正文匹配的 1 条。临时搜索仍需满足原先的项目权限。

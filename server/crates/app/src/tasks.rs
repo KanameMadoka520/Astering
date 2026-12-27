@@ -474,11 +474,13 @@ pub(crate) async fn listing(
         let mut q = sqlx::QueryBuilder::new(select);
         q.push(" FROM tasks t LEFT JOIN task_positions pos ON pos.task_id=t.id AND pos.project_view_id=")
         .push_bind(v).push(" WHERE t.deleted_at IS NULL AND t.project_id=ANY(").push_bind(ids.clone()).push(")");
-        if !page.get("q").is_empty() {
-            q.push(" AND position(lower(")
-                .push_bind(page.get("q").to_owned())
-                .push(") in lower(t.title))>0");
-        }
+        filter::search(
+            &mut q,
+            view_filter["s"]
+                .as_str()
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| page.get("q")),
+        );
         if let Some(rule) = &saved {
             rule.apply(&mut q, v, &zone)?;
         }

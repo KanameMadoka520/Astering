@@ -74,11 +74,7 @@ impl Rule {
         view: Option<ViewId>,
         zone: &str,
     ) -> Result<()> {
-        if !self.s.is_empty() {
-            q.push(" AND position(lower(")
-                .push_bind(self.s.clone())
-                .push(") in lower(t.title))>0");
-        }
+        filter::search(q, &self.s);
         filter::add(
             q,
             &self.filter,
