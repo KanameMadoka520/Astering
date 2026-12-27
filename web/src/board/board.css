@@ -385,6 +385,13 @@
 	text-decoration: underline dashed;
 	text-underline-offset: 0.2em;
 }
+/* A pressed station is distinct from the committed yellow destination.
+   Scrolling away cancels the press without changing the selected lane. */
+.ba-stop:not([aria-current]):is(:active, [data-held]) b {
+	color: var(--surface);
+	background-color: var(--ink);
+	box-shadow: 0 0 0 3px var(--ink);
+}
 .ba-stop[aria-current] {
 	color: var(--ink);
 	font-weight: 770;

@@ -16,6 +16,71 @@ const browser = await { chromium, webkit, firefox }[ENGINE].launch({
 })
 let state, target
 const errors = []
+// CDP delivers native Chromium touch packets, exercising compositor
+// scrolling and scroll-snap instead of assigning scrollLeft directly.
+async function swipe(page, entries) {
+	const client = await page.context().newCDPSession(page)
+	await page.evaluate(() => {
+		globalThis.swipes = 0
+		document.addEventListener(
+			'pointercancel',
+			(e) => {
+				if (e.isTrusted && e.pointerType === 'touch') globalThis.swipes++
+			},
+			true,
+		)
+	})
+	const track = page.locator('[data-track]')
+	const bounds = await track.boundingBox()
+	const y = Math.round(bounds.y + bounds.height * 0.4)
+	for (const to of [1, 0]) {
+		const send = (type, fraction) =>
+			client.send('Input.dispatchTouchEvent', {
+				type,
+				touchPoints: type === 'touchEnd' ? [] : [{ x: Math.round(bounds.x + bounds.width * fraction), y }],
+			})
+		const start = to ? 0.74 : 0.12
+		const delta = to ? -0.62 : 0.62
+		await send('touchStart', start)
+		for (let i = 1; i <= 12; i++) {
+			await send('touchMove', start + (delta * i) / 12)
+			await page.waitForTimeout(20)
+		}
+		// Lift after pausing so inertia cannot skip the adjacent station.
+		await page.waitForTimeout(125)
+		await send('touchEnd', 0)
+		await expect(entries.nth(to)).toHaveAttribute('aria-current', 'true')
+		await page.waitForFunction(() => {
+			const rail = document.querySelector('[data-track]')
+			const lane = rail.querySelector('.active[data-lane]')
+			const target = lane?.querySelector('[data-open]')
+			if (!target || Math.abs(rail.getBoundingClientRect().left - lane.getBoundingClientRect().left) > 1.5)
+				return false
+			const box = target.getBoundingClientRect()
+			return target.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+		})
+		await expect(page.locator('dialog[open]')).toHaveCount(0)
+	}
+	assert.equal(await page.evaluate(() => globalThis.swipes), 2)
+	// Distinguish press from selection. Holding a station should mark only
+	// its number. A cancelled gesture must not commit a switch.
+	const button = entries.nth(1)
+	await expect(button).toBeInViewport()
+	const pos = await button.boundingBox()
+	const point = { x: Math.round(pos.x + pos.width / 2), y: Math.round(pos.y + pos.height / 2) }
+	const color = () => button.locator('b').evaluate((node) => getComputedStyle(node).backgroundColor)
+	const normal = await color()
+	await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] })
+	await expect.poll(color, { timeout: 2000 }).not.toBe(normal)
+	await expect(entries.first()).toHaveAttribute('aria-current', 'true')
+	await page.screenshot({ path: evidence + '/touch-press.png' })
+	await client.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] })
+	await expect.poll(color).toBe(normal)
+	await expect(entries.first()).toHaveAttribute('aria-current', 'true')
+	await client.detach()
+	console.log('native touch scroll, snap, hit-test, press and cancellation')
+}
+
 async function inspect(width, height, zoom) {
 	const c = await browser.newContext({
 		locale: 'zh-CN',
@@ -46,6 +111,16 @@ async function inspect(width, height, zoom) {
 		},
 	)
 	p.on('pageerror', (e) => errors.push(e.name))
+	p.on('requestfailed', (r) => {
+		if (!['script', 'stylesheet'].includes(r.resourceType())) return
+		const failure = r.failure()?.errorText
+		console.warn(
+			'Static asset failed',
+			r.resourceType(),
+			/^net::ERR_[A-Z_]+$/.test(failure ?? '') ? failure : 'network',
+		)
+	})
+
 	await p.addInitScript((z) => {
 		globalThis.touchCount = 0
 		addEventListener(
@@ -105,6 +180,7 @@ async function inspect(width, height, zoom) {
 		await expect(entries).toHaveCount(30)
 		await p.locator('[data-open]').first().waitFor()
 		await photo('board')
+		if (width === 390 && ENGINE === 'chromium') await swipe(p, entries)
 		if (width === 390) {
 			// A hashed chunk disappears between the initial document and first
 			// detail. Keep the public heading and primary actions useful, with

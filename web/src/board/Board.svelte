@@ -200,6 +200,15 @@
 		})
 	}
 
+	// Mobile browsers may defer :active while deciding whether this is a
+	// swipe. Give a press cue, while leaving navigation to native click.
+	function pressStation(event: PointerEvent) {
+		if (!event.isPrimary || event.pointerType === 'mouse') return
+		rail?.querySelector('[data-held]')?.removeAttribute('data-held')
+		if (event.type === 'pointerdown' && event.target instanceof Element)
+			event.target.closest('[data-station]')?.setAttribute('data-held', '')
+	}
+
 	function go(index: number, focus = false) {
 		const lane = board.lanes[index]
 		if (!lane) return
@@ -468,7 +477,15 @@
 				>
 					<ChevronLeft size={17} />
 				</button>
-				<nav bind:this={rail} class="ba-rail" aria-label={t('chooseLane')}>
+				<nav
+					bind:this={rail}
+					class="ba-rail"
+					aria-label={t('chooseLane')}
+					onpointerdown={pressStation}
+					onpointercancel={pressStation}
+					onpointerup={pressStation}
+					onlostpointercapture={pressStation}
+				>
 					{#each board.lanes as lane, i (lane.id)}
 						<button
 							class={['ba-stop', { folded: board.folded.has(lane.id) }]}
