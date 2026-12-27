@@ -167,3 +167,22 @@ gate55 的 events-after 在临时 PostgreSQL 上用 `tools/rewrite/lab run pytho
 | 138–141 | 分段整理、控制、回读、确认、过期版本和跨账号 |
 
 真实供应商的可用性、准确率、计费和部署网络仍需另行验收。关闭应用测试时不编译 HTTP 观测层。
+
+## 共享数据、角色和跨进程复验
+
+2026-12-27。合成环境沿用上文的运行方式，增加真实换码工具与本机合成语音环境后运行观测。所有脚本通过后再核对实际返回值和副作用。
+
+```bash
+export ASTERING_TEST_PROFILE=gate56 ASTERING_LAB_DIR="$L"
+export PYTHONPATH="$L/totp-bin/usr/lib/python3/dist-packages"
+export ASTERING_SYNTHETIC_VOICE=/opt/astering/worklogs/navigation-v76
+tools/rewrite/lab run python3 -B tools/rewrite/observe.py --out witness56
+python3 -B tools/rewrite/verify_records.py witness56 --extended
+python3 -B tools/rewrite/witness_report.py witness56
+```
+
+- witness55 的 88 组通过，witness56 的 93 组通过。后者为开发中的 gate56，SHA-256 `2b4ca0964ebe09939de278b1e4f903b9d4611079d6c3588ed74cb041e86ca91b`。冻结时工作区有修改。329 个 SDK 方法有成功样本，40 个仅有其他响应。离线报告在 Chromium 1366、390、320 通过筛选、重置、详情展开和不超宽检查。不得用最近的工作树或后来的构建冒充这一轮。
+- [专项检查](../../tools/rewrite/verify_records.py)的 --extended 模式核验 15 套测试中的 400 项具体条件。包含 32 个方法，原有 webhook 范围和 22 个协作方法。新增受限分享、机器人、标签关联事件与更新时钟、补丁媒体类型、无变化、权限冲突与 Unicode 边界。SDK-257 对已注销分享的响应原版为 401，新版为 400，均不能读取。
+- [富文本输入与回读](../../tools/rewrite/record_formats.py)在 .81、Rust、.81 间核对公告、标签、评论、表格合并单元格、粗体、链接、首尾空白和 20 个 Unicode 字符的回应。原版保留标签描述和评论里的部分不安全标记。新写入清除这些标记，旧有内容读取时不批量重写。JSON Patch 对超长、无效或空字段的拒绝另验。此脚本覆盖 HTML。Markdown 请求、带格式头的 PATCH 和提及重建需要专门验收。
+- [双进程实验](../../tools/rewrite/record_contention.py)对 16 个任务分别安排标签挂接或批量替换与删除、评论回应与删除、同一用户两次添加同一种任务回应。48 组竞争后直接检查数据库行及死锁数，再用 .81 从不同用户读回并再次核验。未出现失去标签或评论的关联行、重复回应、死锁。SDK-367 至 369 另核对单用户只能撤销自己的回应，任务及评论目标、令牌、机器人、访客授权、撤权及超长字符串各自独立验证。
+- 账号接口双向检查见 [身份复验](IDENTITY-CHECKS.md)，脚本 167618b2d。普通集成中的成功响应不能证明多进程限额、异常恢复与不同登录状态适配全部完成。
