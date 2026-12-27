@@ -1,38 +1,42 @@
 <script lang="ts">
 	import { onMount } from 'svelte'
-	import { QrCode, ShieldCheck } from '@lucide/svelte'
-	import { enroll, changeFactor, factor, factorDetails, message, type TOTP } from './service'
+	import { KeyRound, QrCode, ShieldCheck } from '@lucide/svelte'
+	import { enroll, changeFactor, factor, factorKey, factorQR, message, type TOTP } from './service'
 	import type { Context } from './model'
 	let { nav, session, lang, exit }: Pick<Context, 'nav' | 'session' | 'lang' | 'exit'> = $props()
 	let zh = $derived(lang === 'zh-CN')
-	let setup = $state.raw<{ secret: string; qr: string }>()
+	let qr = $state('')
+	let secret = $state('')
+	// A tab can become visible again before an earlier reveal finishes.
+	let generation = 0
 	let current = $state<TOTP>(),
 		busy = $state(false),
 		pass = $state(''),
 		code = $state(''),
 		issue = $state(''),
-		shown = $state(false),
 		cancel = $state(false)
 	const life = new AbortController()
 	let ready = $derived(!busy && !!current && !!pass && (current === 'absent' || /^\d{6}$/.test(code)))
 	function hide() {
-		if (setup) URL.revokeObjectURL(setup.qr)
-		setup = undefined
-		shown = false
+		generation++
+		if (qr) URL.revokeObjectURL(qr)
+		qr = secret = ''
 	}
-	function forget() {
-		if (document.hidden) {
-			hide()
-			code = pass = ''
-		}
+	function forget(event: Event) {
+		if (event.type !== 'pagehide' && !document.hidden) return
+		hide()
+		code = pass = ''
 	}
-	async function action(kind: 'load' | 'show' | 'submit') {
+	async function action(kind: 'load' | 'show' | 'key' | 'submit') {
 		if (busy || (kind === 'submit' && !ready)) return
 		busy = true
 		issue = ''
+		hide()
+		const turn = generation
+		const visible = () => !life.signal.aborted && !document.hidden && turn === generation
 		try {
 			if (kind === 'load') {
-				hide()
+				cancel = false
 				current = await factor(session, life.signal)
 				return
 			}
@@ -40,7 +44,6 @@
 				const enable = current === 'pending' && !cancel
 				await changeFactor(session, life.signal, pass, code, enable)
 				if (life.signal.aborted) return
-				hide()
 				busy = false
 				if (enable) {
 					session.close()
@@ -55,20 +58,26 @@
 				await enroll(session, life.signal, pass)
 				current = 'pending'
 			}
-			hide()
-			const result = await factorDetails(session, life.signal)
-			if (life.signal.aborted || document.hidden) URL.revokeObjectURL(result.qr)
-			else setup = result
+			if (!visible()) return
+			if (kind === 'key') {
+				const value = await factorKey(session, life.signal)
+				if (visible()) secret = value
+			} else {
+				const image = await factorQR(session, life.signal)
+				if (visible()) qr = image
+				else URL.revokeObjectURL(image)
+			}
 		} catch (e) {
 			if (!life.signal.aborted) issue = message(e, zh)
 		} finally {
-			if (kind !== 'show') code = pass = ''
+			if (kind === 'submit' || kind === 'load') code = pass = ''
 			busy = false
 		}
 	}
 	onMount(() => {
 		const off = nav.guard(() => !busy)
 		document.addEventListener('visibilitychange', forget)
+		window.addEventListener('pagehide', forget)
 		void action('load')
 		return () => {
 			off()
@@ -76,6 +85,7 @@
 			hide()
 			pass = code = ''
 			document.removeEventListener('visibilitychange', forget)
+			window.removeEventListener('pagehide', forget)
 		}
 	})
 </script>
@@ -97,27 +107,32 @@
 		{:else if current === 'pending'}
 			<p>
 				{zh
-					? '已生成密钥，尚未启用。请扫码或输入密钥，将账号添加至验证器。切到后台会隐藏二维码。'
-					: 'Setup pending. Scan or enter the key into your authenticator. The QR code is hidden when you leave this tab.'}
+					? '尚未启用。在验证器中扫码，或手动输入密钥。离开此页面会隐藏二维码和密钥。'
+					: 'Setup pending. Scan the code or enter the key in your authenticator. Leaving this tab hides both.'}
 			</p>
-			{#if setup}
+			<div class="row">
+				<button class="action" disabled={busy} onclick={() => (qr ? hide() : action('show'))}>
+					<QrCode size={18} />
+					{qr ? (zh ? '收起二维码' : 'Hide QR') : zh ? '显示二维码' : 'Show QR code'}
+				</button>
+				<button class="action" disabled={busy} onclick={() => (secret ? hide() : action('key'))}>
+					<KeyRound size={18} />
+					{secret ? (zh ? '隐藏密钥' : 'Hide key') : zh ? '查看密钥' : 'Show key'}
+				</button>
+			</div>
+			{#if qr || secret}
 				<div class="qr">
-					<img src={setup.qr} alt={zh ? '验证器二维码' : 'Authenticator QR code'} />
+					{#if qr}
+						<img src={qr} alt={zh ? '验证器二维码' : 'Authenticator QR code'} />
+					{:else}
+						<code>{secret}</code>
+					{/if}
 					<div>
 						<p>
 							{zh ? '密钥和二维码只供本人使用，请勿转发或截图分享。' : 'Keep the key and QR code private.'}
 						</p>
-						<button class="action" onclick={() => (shown = !shown)}>
-							{shown ? (zh ? '隐藏密钥' : 'Hide key') : zh ? '查看密钥' : 'Show key'}
-						</button>
-						{#if shown}<code>{setup.secret}</code>{/if}
-						<button class="action" onclick={hide}>{zh ? '收起二维码' : 'Hide QR'}</button>
 					</div>
 				</div>
-			{:else}
-				<button class="action" disabled={busy} onclick={() => action('show')}>
-					<QrCode size={18} />{zh ? '显示二维码' : 'Show QR code'}
-				</button>
 			{/if}
 			<label class="check">
 				<input type="checkbox" bind:checked={cancel} />{zh
@@ -200,7 +215,7 @@
 		flex-wrap: wrap;
 	}
 	img {
-		width: min(100%, 264px);
+		width: min(100%, 300px);
 		height: auto;
 	}
 	.qr div {
@@ -209,6 +224,10 @@
 	}
 	code {
 		display: block;
+		min-width: 0;
+		max-width: 100%;
+		overflow-wrap: anywhere;
+		user-select: all;
 		font: 500 0.92rem/1.6 var(--mono);
 		background: var(--paper);
 		padding: 10px;

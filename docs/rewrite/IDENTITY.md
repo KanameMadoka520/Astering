@@ -119,6 +119,8 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/oidc_browser.py account85
 1. 在 `server/` 执行 `cargo test --locked -p astering-identity --lib otp_labels_fit_maximum_names`。使用独立 JPEG 和二维码读取器解码 10 幅合成图像，包含短名称、250 个拉丁字母、250 个汉字、250 个 Emoji 和混合转义字符，核对解码内容与展示地址逐字节相同。
 2. 在仓库根使用安装了 `pyotp` 的隔离环境执行 `tools/rewrite/lab run python3 -Bu tools/rewrite/qr_legacy.py`。gate47 上双向通过。.81 生成的超长草稿由 Rust 读取、生成二维码并确认启用，原地址保持不变。Rust 新生成的地址可由 .81 读取、生成二维码并确认启用。两种情况下都复核了会话行删除、旧刷新凭据失效和新端拒绝原登录。测试使用合成账户与程序解码，仍需真机相机验证。
 
+3. 网页登记后直接请求二维码。只有本人主动点选“查看密钥”才重新请求有效草稿以显示文字，图片失败时也可手动录入。切到后台、切换展现方式或离开页面会清除先前的展示，迟到的密钥或图片响应不会重新出现。准备 Playwright 和本地 Web 构建后，运行 `tools/rewrite/lab run python3 -Bu tools/rewrite/qr_browser.py`。可在脚本后指定实验室静态包目录名。Chromium、Firefox、WebKit 在 gate47 通过二维码 503 回退、延迟响应、前后台切换及 320、390、1366 像素的内容宽度核验。测试不记录密钥，也不截取该页面图像。
+
 **切换与回滚注意事项**　.81 的[会话检查](../../pkg/modules/auth/auth.go)会缓存通过认证的 SID，[有效期 30 秒](../../pkg/user/session_auth_cache.go)。并行联调时已观察到，Rust 刚撤销的会话在已缓存的旧进程仍可读取用户资料。Rust 每次重新验证，无此窗口。切换时必须停掉旧 HTTP 实例和后台工作进程。回滚前如旧进程曾使用共享缓存，应从最后一个旧实例完全停止起等满 30 秒，核对旧登录拒绝和刷新拒绝后再恢复旧端流量。不要清空其他应用的 Redis 数据。启用 0007 时，还需独立满足上文动态码回退条件。
 
 ## HTTPS 多账号回归

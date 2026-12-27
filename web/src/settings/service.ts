@@ -134,14 +134,17 @@ export async function factor(s: Session, signal: AbortSignal): Promise<TOTP> {
 		throw e
 	}
 }
-export async function factorDetails(s: Session, signal: AbortSignal) {
+export async function factorKey(s: Session, signal: AbortSignal) {
 	const { data } = await sdk.totpGet({ client: s.client, signal, cache: 'no-store' })
 	guard(s, signal)
 	if (data.enabled !== false || !data.secret) throw new Failure(409)
+	return data.secret
+}
+export async function factorQR(s: Session, signal: AbortSignal) {
 	const photo = await sdk.totpQrcode({ client: s.client, signal, cache: 'no-store', parseAs: 'blob' })
 	guard(s, signal)
 	if (!(photo.data instanceof Blob) || !/^image\/(?:png|jpeg)$/i.test(photo.data.type)) throw new Failure(500)
-	return { secret: data.secret, qr: URL.createObjectURL(photo.data) }
+	return URL.createObjectURL(photo.data)
 }
 export async function enroll(s: Session, signal: AbortSignal, password: string) {
 	const { data } = await sdk.totpEnroll({ client: s.client, signal, cache: 'no-store', body: { password } })
