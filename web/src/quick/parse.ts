@@ -1,3 +1,4 @@
+import { prefixed } from './prefixed'
 import type { TaskWritable, UserGeneralSettings, TaskReminder } from '@sdk/types.gen'
 import { zoneFor } from '../history/dates'
 import { frontend } from '../settings/preferred'
@@ -13,7 +14,6 @@ type Shape = {
 }
 export type Row = Shape & { source: string }
 export type Plan = { rows: Row[]; zone: string }
-const prefixed = /(^|\s)([!#@*+])(?:"([^"]+)"|'([^']+)'|([^'"\s][^\s]*))(?=\s|$)/g
 
 export function literal(source: string): Row {
 	return { source, task: { title: source }, labels: [], people: [] }

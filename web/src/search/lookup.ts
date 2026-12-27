@@ -1,3 +1,4 @@
+import { mixedQuery, projectID, labelIDs, type Limits } from './mixed'
 import type { Lang, Project, Task } from '../board/types'
 import { projectURL } from '../core/navigation.svelte'
 import type { Session } from '../core/session'
@@ -17,10 +18,16 @@ export type Hit = {
 }
 export type Scope = 'all' | 'tasks' | 'projects' | 'teams' | 'labels'
 export type Filter = { id: number; title: string }
-export function lookup(raw: string, scope: Scope, mode: unknown) {
+export function lookup(
+	raw: string,
+	scope: Scope,
+	mode: unknown,
+): { scope: Scope; text: string; limits?: Limits } {
 	const text = raw.trim()
 	if (scope !== 'all') return { scope, text }
 	const prefix = prefixes(mode)
+	const mixed = mixedQuery(text, prefix)
+	if (mixed) return mixed
 	const word = text
 		.slice(1)
 		.trim()
@@ -76,7 +83,7 @@ export function shortcuts(lang: Lang): Hit[] {
 		{ kind: 'help', key: 'help', title: zh ? '使用指南' : 'Guides' },
 	]
 }
-export type Results = { rows: Hit[]; more: boolean }
+export type Results = { rows: Hit[]; more: boolean; missing?: 'project' | 'label' }
 const pageSize = 14
 const directId = /^#([1-9]\d*)$/
 const ticketId = /^([A-Za-z0-9_]+)-([1-9]\d*)$/
@@ -149,9 +156,38 @@ export async function remote(
 		}
 	}
 	if (scope === 'projects') return { rows: [], more: false }
+	const limits = search.limits
+	let labels = label ? [label] : []
+	if (limits) {
+		if (limits.project) {
+			project = projectID(projects, limits)
+			if (!project) return { rows: [], more: false, missing: 'project' }
+		}
+		if (limits.labels.length) {
+			// At most two concurrent reads and one exact directory page per
+			// name. A partial set must not silently broaden the search.
+			if (limits.labels.length > 8) return { rows: [], more: false, missing: 'label' }
+			let i = 0
+			const list: import('@sdk/types.gen').Label[] = []
+			let truncated = false
+			const worker = async () => {
+				while (i < limits.labels.length) {
+					const q = limits.labels[i++]
+					const { data } = await labelsList({ client, signal, query: { q, page: 1, per_page: 50 } })
+					signal.throwIfAborted()
+					if ((data.total_pages ?? 1) > 1) truncated = true
+					list.push(...(data.items ?? []))
+				}
+			}
+			await Promise.all([worker(), worker()])
+			const ids = labelIDs([...new Map(list.map((t) => [t.id, t])).values()], limits)
+			if (!ids || truncated) return { rows: [], more: false, missing: 'label' }
+			labels = ids
+		}
+	}
 	const direct = directId.exec(text)
 	const ticket = ticketId.exec(text)
-	if (!project && !label && page === 1 && (ticket || direct)) {
+	if (!project && !labels.length && page === 1 && (ticket || direct)) {
 		try {
 			const number = Number(ticket?.[2] ?? direct?.[1])
 			if (!Number.isSafeInteger(number)) return { rows: [], more: false }
@@ -169,9 +205,8 @@ export async function remote(
 		signal,
 		query: {
 			...query,
-			sort_by: ['done'],
-			order_by: ['asc'],
-			filter: label ? 'labels in ' + label : undefined,
+			sort_by: text ? ['done', 'relevance'] : ['done'],
+			filter: labels.length ? 'labels in ' + labels.join(', ') : undefined,
 		},
 	}
 	const { data } = project

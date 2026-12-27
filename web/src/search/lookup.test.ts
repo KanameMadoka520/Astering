@@ -62,3 +62,43 @@ describe('search inventory and tour targets', () => {
 			}
 	})
 })
+
+describe('mixed project and label search', () => {
+	it('recognizes compound terms, exact names and quotes, keeps literal tabs and dates intact', () => {
+		expect(lookup('tomorrow + "title" +B *"Blue coast" *Tag *tag', 'all', 'vikunja')).toEqual({
+			scope: 'tasks',
+			text: 'tomorrow + "title"',
+			limits: { project: 'B', labels: ['Blue coast', 'Tag'] },
+		})
+		expect(lookup('排期 #测试 @产品', 'all', 'todoist')).toMatchObject({
+			text: '排期',
+			limits: { project: '测试', labels: ['产品'] },
+		})
+		expect(lookup('排期 #测试 @产品', 'tasks', 'todoist')).toEqual({
+			scope: 'tasks',
+			text: '排期 #测试 @产品',
+		})
+		expect(lookup('+Northern coast', 'all', 'vikunja')).toEqual({ scope: 'projects', text: 'Northern coast' })
+		expect(lookup('+"Northern coast" sample', 'all', 'vikunja')).toMatchObject({
+			text: 'sample',
+			limits: { project: 'Northern coast' },
+		})
+		expect(lookup('+A +B', 'all', 'vikunja')).toMatchObject({ limits: { ambiguous: true } })
+	})
+	it('never chooses the first ambiguous entity or discards an unresolved label', async () => {
+		const { labelIDs, projectID } = await import('./mixed')
+		const data = [
+			{ id: 2, title: 'Coast', identifier: 'EAST' },
+			{ id: 4, title: 'East', identifier: 'NORTH' },
+		]
+		expect(projectID(data, { labels: [], project: 'east' })).toBeUndefined()
+		expect(projectID(data, { labels: [], project: 'NORTH' })).toBe(4)
+		expect(projectID(data, { labels: [], project: 'Coast', ambiguous: true })).toBeUndefined()
+		const labels = [
+			{ id: 27, title: 'Field' },
+			{ id: 31, title: 'Night' },
+		]
+		expect(labelIDs(labels, { labels: ['field', 'Night'] })).toEqual([27, 31])
+		expect(labelIDs(labels, { labels: ['field', 'missing'] })).toBeUndefined()
+	})
+})

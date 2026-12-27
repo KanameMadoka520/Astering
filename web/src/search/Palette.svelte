@@ -150,7 +150,7 @@
 	function switchTo(next: Scope) {
 		label = undefined
 		current = undefined
-		query = parsed.text
+		if (!parsed.limits) query = parsed.text
 		scope = next
 		reset()
 		focus()
@@ -385,7 +385,15 @@
 					</button>
 				{/each}
 			</div>
-			{#if parsed.scope === 'tasks'}
+			{#if parsed.limits}
+				<div class="narrow">
+					{#if parsed.limits.project}<span>{prefix.project}{parsed.limits.project}</span>{/if}
+					{#each parsed.limits.labels as tag}<span>{prefix.label}{tag}</span>{/each}
+					<button class="action" onclick={() => switchTo('tasks')}>
+						{zh ? '按原文查找' : 'Literal search'}
+					</button>
+				</div>
+			{:else if parsed.scope === 'tasks'}
 				<div class="narrow">
 					{#if label}<button
 							class="action"
@@ -417,6 +425,12 @@
 					? '部分结果暂时无法读取。'
 					: 'Some results unavailable.'}
 				<button class="action" onclick={() => refresh++}>{zh ? '重试' : 'Retry'}</button>
+			{:else if result.missing === 'project'}{zh
+					? '未找到唯一项目，请使用完整名称或项目代号。'
+					: 'Use an exact, unique project name or identifier.'}
+			{:else if result.missing === 'label'}{zh
+					? '请使用最多 8 个明确的标签名。如有重名，请在标签页选择。'
+					: 'Use up to eight unambiguous label names or select one in Labels.'}
 			{:else if !rows.length}{zh ? '未找到匹配项。' : 'No matches.'}
 			{:else if !query && all}{zh ? '快捷操作与最近的项目' : 'Actions and recent projects'}
 			{:else}{zh ? '本页 ' + rows.length + ' 项' : 'Showing ' + rows.length}{/if}
@@ -706,5 +720,10 @@
 		dialog {
 			overflow: auto;
 		}
+	}
+	.narrow span {
+		overflow-wrap: anywhere;
+		max-width: 100%;
+		font-size: 0.875rem;
 	}
 </style>

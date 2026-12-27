@@ -31,7 +31,10 @@ const project = await api('/projects', {
 	identifier: 'N' + randomBytes(4).toString('hex').toUpperCase(),
 })
 const path = '/projects/' + project.id
-const spot = await api(path + '/tasks', { title: '特别记录 · 校准计算' })
+const spot = await api(path + '/tasks', {
+	title: '特别记录 · 校准计算',
+	description: '<p>合成脉冲星周期</p>',
+})
 for (let i = 1; i <= 16; i++) await api(path + '/tasks', { title: '观测样本 ' + i })
 await api('/teams', { name: '夜明组' })
 const label = await api('/labels', { title: '现场记录' })
@@ -117,6 +120,24 @@ async function run(width, height) {
 		await expect(query).toBeFocused()
 		if (width === 1366) {
 			await query.fill(project.identifier + '-1')
+			await expect(results).toContainText('特别记录')
+			const request = p.waitForRequest(
+				(r) =>
+					r.url().includes('/api/v2/projects/' + project.id + '/tasks?') &&
+					new URL(r.url()).searchParams.get('q') === '校准',
+			)
+			await query.fill('校准 +夜间观测 *现场记录')
+			const terms = new URL((await request).url()).searchParams
+			assert.deepEqual(terms.getAll('sort_by'), ['done', 'relevance'])
+			assert.equal(terms.get('filter'), 'labels in ' + label.id)
+			await expect(results).toContainText('特别记录')
+			await query.fill('观测样本 +不存在的项目 *现场记录')
+			await expect(modal).toContainText('未找到唯一项目')
+			await expect(entry).toHaveCount(0)
+			await query.fill('观测样本 +夜间观测 *不存在的标签')
+			await expect(modal).toContainText('个明确的标签名')
+			await expect(entry).toHaveCount(0)
+			await query.fill('合成脉冲星周期')
 			await expect(results).toContainText('特别记录')
 			await query.fill('观测样本')
 			await p.waitForResponse((response) => response.url().includes('/api/v2/tasks?'))
