@@ -10,6 +10,7 @@ pub(crate) use blob::{mime as detect_mime, original};
 pub(crate) mod chat_images;
 mod directory_avatar;
 mod export;
+mod gravatar;
 pub(crate) mod history;
 mod images;
 pub(crate) mod import;
@@ -100,6 +101,7 @@ pub(crate) struct Store {
     pub(crate) background_upload: bool,
     unsplash: Option<unsplash::Provider>,
     avatar_size: u32,
+    gravatar: Option<gravatar::Provider>,
     image_slots: Arc<Semaphore>,
     image_waiters: Semaphore,
     upload_slots: Arc<Semaphore>,
@@ -173,6 +175,7 @@ impl Store {
             background_upload,
             unsplash: unsplash::Provider::configured(backgrounds)?,
             avatar_size,
+            gravatar: gravatar::Provider::configured()?,
             roots,
             storage: personal_storage::Storage::new(secret)?,
             image_slots: Arc::new(Semaphore::new(2)),

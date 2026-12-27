@@ -23,6 +23,8 @@ auth.ldap.verifytls
 auth.local.enabled
 auth.openid.enabled
 auth.openid.providers
+avatar.gravatarbaseurl
+avatar.gravatarexpiration
 backgrounds.enabled
 backgrounds.providers.unsplash.accesstoken
 backgrounds.providers.unsplash.applicationid
@@ -90,6 +92,8 @@ mailer.fromemail
 mailer.host
 mailer.password
 mailer.port
+mailer.queuelength
+mailer.queuetimeout
 mailer.skiptlsverify
 mailer.username
 metrics.enabled

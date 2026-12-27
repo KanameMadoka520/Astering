@@ -89,7 +89,7 @@ impl Message {
 
 // Go's encrypted record uses exported field names. Never expose this type as
 // an HTTP response or derive Debug. Public output has an explicit allowlist.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub(super) struct Runtime {
     pub enabled: bool,
@@ -113,6 +113,7 @@ impl Drop for Runtime {
 impl Runtime {
     pub fn environment() -> std::result::Result<Self, &'static str> {
         use crate::config::setting;
+        delivery::validate()?;
         let flag = |name| {
             setting(name, "false")
                 .parse::<bool>()

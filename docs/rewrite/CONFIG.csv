@@ -82,8 +82,8 @@ mailer.password,pkg/config/config.go:130,ASTERING_MAILER_PASSWORD,VIKUNJA_MAILER
 mailer.authtype,pkg/config/config.go:131,ASTERING_MAILER_AUTHTYPE,VIKUNJA_MAILER_AUTHTYPE,条件映射,接入,server/crates/app/src/system/mail.rs,仅支持 plain、login、cram-md5 和 none。
 mailer.skiptlsverify,pkg/config/config.go:132,ASTERING_MAILER_SKIPTLSVERIFY,VIKUNJA_MAILER_SKIPTLSVERIFY,条件映射,接入,server/crates/app/src/system/mail.rs,旧值保留，doctor 标记为异常。
 mailer.fromemail,pkg/config/config.go:133,ASTERING_MAILER_FROMEMAIL,VIKUNJA_MAILER_FROMEMAIL,条件映射,接入,server/crates/app/src/system/mail.rs,加密的管理员运行时设置优先。
-mailer.queuelength,pkg/config/config.go:134,ASTERING_MAILER_QUEUELENGTH,VIKUNJA_MAILER_QUEUELENGTH,待适配,拒绝,—,队列和等待周期当前使用固定上限。
-mailer.queuetimeout,pkg/config/config.go:135,ASTERING_MAILER_QUEUETIMEOUT,VIKUNJA_MAILER_QUEUETIMEOUT,待适配,拒绝,—,队列和等待周期当前使用固定上限。
+mailer.queuelength,pkg/config/config.go:134,ASTERING_MAILER_QUEUELENGTH,VIKUNJA_MAILER_QUEUELENGTH,条件映射,接入,server/crates/app/src/system/mail/delivery/queue.rs,账户通知队列 2 至 4096，默认 100。0 或 1 保留两个邮箱变更凭据发送位置。
+mailer.queuetimeout,pkg/config/config.go:135,ASTERING_MAILER_QUEUETIMEOUT,VIKUNJA_MAILER_QUEUETIMEOUT,条件映射,接入,server/crates/app/src/system/mail/delivery/queue.rs,空闲 SMTP 连接复用时间，默认 30 秒，最多 3600 秒。0 每次关闭。
 mailer.forcessl,pkg/config/config.go:136,ASTERING_MAILER_FORCESSL,VIKUNJA_MAILER_FORCESSL,条件映射,接入,server/crates/app/src/system/mail.rs,加密的管理员运行时设置优先。
 redis.enabled,pkg/config/config.go:138,ASTERING_REDIS_ENABLED,VIKUNJA_REDIS_ENABLED,条件映射,接入,server/crates/app/src/config.rs,只用于共享限流窗口和 repair attachment-previews 清理旧缓存。
 redis.host,pkg/config/config.go:139,ASTERING_REDIS_HOST,VIKUNJA_REDIS_HOST,条件映射,接入,server/crates/app/src/config.rs,只用于共享限流窗口和 repair attachment-previews 清理旧缓存。
@@ -141,8 +141,8 @@ migration.vikunjafile.maxuserstorage,pkg/config/config.go:196,ASTERING_MIGRATION
 cors.enable,pkg/config/config.go:198,ASTERING_CORS_ENABLE,VIKUNJA_CORS_ENABLE,条件映射,接入,server/crates/app/src/cross_origin.rs,只用于 API、探针和显式授权的 MCP 来源，账户切换和语音仍要求同源。
 cors.origins,pkg/config/config.go:199,ASTERING_CORS_ORIGINS,VIKUNJA_CORS_ORIGINS,条件映射,接入,server/crates/app/src/cross_origin.rs,支持完整来源或端口通配，拒绝全局星号。默认只放行公开站点。
 cors.maxage,pkg/config/config.go:200,ASTERING_CORS_MAXAGE,VIKUNJA_CORS_MAXAGE,已读取,接入,server/crates/app/src/cross_origin.rs,仍需对照默认值、边界及组合。
-avatar.gravatarexpiration,pkg/config/config.go:202,ASTERING_AVATAR_GRAVATAREXPIRATION,VIKUNJA_AVATAR_GRAVATAREXPIRATION,待适配,拒绝,—,需要头像代理支持。
-avatar.gravatarbaseurl,pkg/config/config.go:203,ASTERING_AVATAR_GRAVATARBASEURL,VIKUNJA_AVATAR_GRAVATARBASEURL,待适配,拒绝,—,需要头像代理支持。
+avatar.gravatarexpiration,pkg/config/config.go:202,ASTERING_AVATAR_GRAVATAREXPIRATION,VIKUNJA_AVATAR_GRAVATAREXPIRATION,条件映射,接入,server/crates/app/src/drive/gravatar.rs,进程内头像缓存时长，默认 3600 秒。0 关闭缓存复用。
+avatar.gravatarbaseurl,pkg/config/config.go:203,ASTERING_AVATAR_GRAVATARBASEURL,VIKUNJA_AVATAR_GRAVATARBASEURL,条件映射,接入,server/crates/app/src/drive/gravatar.rs,公共 HTTPS 基础地址。另需显式开启 ASTERING_AVATAR_NETWORK。
 backgrounds.enabled,pkg/config/config.go:205,ASTERING_BACKGROUNDS_ENABLED,VIKUNJA_BACKGROUNDS_ENABLED,已读取,接入,server/crates/app/src/drive.rs,仍需对照默认值、边界及组合。
 backgrounds.providers.upload.enabled,pkg/config/config.go:206,ASTERING_BACKGROUNDS_PROVIDERS_UPLOAD_ENABLED,VIKUNJA_BACKGROUNDS_PROVIDERS_UPLOAD_ENABLED,已读取,接入,server/crates/app/src/drive.rs,仍需对照默认值、边界及组合。
 backgrounds.providers.unsplash.enabled,pkg/config/config.go:207,ASTERING_BACKGROUNDS_PROVIDERS_UNSPLASH_ENABLED,VIKUNJA_BACKGROUNDS_PROVIDERS_UNSPLASH_ENABLED,已读取,接入,server/crates/app/src/drive/unsplash/photos.rs,仍需对照默认值、边界及组合。
@@ -153,7 +153,7 @@ metrics.enabled,pkg/config/config.go:213,ASTERING_METRICS_ENABLED,VIKUNJA_METRIC
 metrics.username,pkg/config/config.go:214,ASTERING_METRICS_USERNAME,VIKUNJA_METRICS_USERNAME,条件映射,接入,server/crates/app/src/telemetry/metrics.rs,只用于指标 HTTP Basic 认证。与应用登录身份无关。
 metrics.password,pkg/config/config.go:215,ASTERING_METRICS_PASSWORD,VIKUNJA_METRICS_PASSWORD,条件映射,接入,server/crates/app/src/telemetry/metrics.rs,只用于指标 HTTP Basic 认证。推荐文件引用。
 metrics.pprof,pkg/config/config.go:216,ASTERING_METRICS_PPROF,VIKUNJA_METRICS_PPROF,条件映射,接入,server/crates/app/src/telemetry/metrics.rs,仅接受关闭。Rust 不提供 Go 调试接口。
-defaultsettings.avatar_provider,pkg/config/config.go:218,ASTERING_DEFAULTSETTINGS_AVATAR_PROVIDER,VIKUNJA_DEFAULTSETTINGS_AVATAR_PROVIDER,条件映射,接入,server/crates/app/src/config/defaults.rs,沿用旧头像标识。尚未接入 Gravatar 出站服务。
+defaultsettings.avatar_provider,pkg/config/config.go:218,ASTERING_DEFAULTSETTINGS_AVATAR_PROVIDER,VIKUNJA_DEFAULTSETTINGS_AVATAR_PROVIDER,条件映射,接入,server/crates/app/src/config/defaults.rs,沿用旧头像标识。Gravatar 另需开启 ASTERING_AVATAR_NETWORK。
 defaultsettings.avatar_file_id,pkg/config/config.go:219,ASTERING_DEFAULTSETTINGS_AVATAR_FILE_ID,VIKUNJA_DEFAULTSETTINGS_AVATAR_FILE_ID,条件映射,接入,server/crates/app/src/config/defaults.rs,只允许重新使用已公开给站内登录用户的有效头像。不会公开私人网盘原件。
 defaultsettings.email_reminders_enabled,pkg/config/config.go:220,ASTERING_DEFAULTSETTINGS_EMAIL_REMINDERS_ENABLED,VIKUNJA_DEFAULTSETTINGS_EMAIL_REMINDERS_ENABLED,条件映射,接入,server/crates/app/src/config/defaults.rs,仅账户首次初始化。机器人禁用邮件和可发现性。
 defaultsettings.discoverable_by_name,pkg/config/config.go:221,ASTERING_DEFAULTSETTINGS_DISCOVERABLE_BY_NAME,VIKUNJA_DEFAULTSETTINGS_DISCOVERABLE_BY_NAME,条件映射,接入,server/crates/app/src/config/defaults.rs,仅账户首次初始化。机器人禁用邮件和可发现性。

@@ -4,7 +4,7 @@ use axum::{body::Bytes, response::IntoResponse};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
 use std::{
     collections::VecDeque,
-    io::{BufReader, Cursor},
+    io::{BufReader, Cursor, Read, Seek},
     sync::Mutex,
 };
 
@@ -59,7 +59,7 @@ impl Cache {
     }
 }
 
-fn decode(source: std::fs::File) -> Result<DynamicImage> {
+fn decode(source: impl Read + Seek + 'static) -> Result<DynamicImage> {
     let mut image = ImageReader::new(BufReader::new(source))
         .with_guessed_format()
         .map_err(|_| NO_PREVIEW)?;
@@ -100,7 +100,7 @@ fn decode(source: std::fs::File) -> Result<DynamicImage> {
 
 async fn process<T: Send + 'static>(
     store: &Store,
-    source: std::fs::File,
+    source: impl Read + Seek + Send + 'static,
     operation: impl FnOnce(DynamicImage) -> Result<T> + Send + 'static,
 ) -> Result<T> {
     // Give bursts from the picker and the board a short FIFO wait. Do not
@@ -166,6 +166,24 @@ pub(super) async fn avatar(
     headers: HeaderMap,
 ) -> Result<Response> {
     render(store, item, width, headers, true).await
+}
+
+/// Remote responses are always decoded, bounded and re-encoded. Do not
+/// forward a service's content headers, trailing metadata, or untrusted SVG.
+pub(super) async fn external_avatar(store: &Store, data: Vec<u8>, width: u32) -> Result<Bytes> {
+    process(store, Cursor::new(data), move |raster| {
+        let mut out = Cursor::new(Vec::new());
+        let scaled = if raster.width() <= width && raster.height() <= width {
+            raster
+        } else {
+            raster.thumbnail(width, width)
+        };
+        scaled
+            .write_to(&mut out, ImageFormat::Png)
+            .map_err(|_| NO_PREVIEW)?;
+        Ok(Bytes::from(out.into_inner()))
+    })
+    .await
 }
 
 async fn render(

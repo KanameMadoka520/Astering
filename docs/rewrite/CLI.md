@@ -41,11 +41,11 @@
 
 诊断默认只连接配置的 PostgreSQL。文件目录检查用私有、排他打开的新文件，先解除目录项，再验证写入和读回，不写入已有文件。默认不访问外部身份服务或邮件中继。明确选择 `doctor --probe-services` 才会尝试 SMTP TCP、LDAP 服务连接、OpenID 发现和已配置的 Redis 限流与远端存储探针。SMTP TCP 成功不代表凭据可用。须通过 `testmail` 确认中继是否接受具体邮件。超时后应先核对中继记录，以免重复发送。
 
-测试邮件和账号邮件均优先使用受保护的管理员 SMTP 配置，密文读取失败时拒绝投递。测试邮件不会输出正文、地址、令牌或凭据。测试邮件不要求打开定时作业。账户重置和注销邮件另需 `ASTERING_JOBS_MAIL=1`。中继接收并不等于到达收件箱。
+测试邮件和账号邮件均优先使用受保护的管理员 SMTP 配置，密文读取失败时拒绝投递。测试邮件不会输出正文、地址、令牌或凭据。测试邮件不要求打开定时作业。账户重置和注销邮件另需 `ASTERING_JOBS_MAIL=1`。中继接收并不等于到达收件箱。关于事务预留和 SMTP 连接复用，见[账户邮件](../../server/crates/app/src/system/README.md)。
 
 ## 部署配置
 
-[185 项配置清单](CONFIG.csv)来自 [Go 声明](../../pkg/config/config.go)。[白名单](../../server/crates/app/src/config/keys.txt)中有 161 项设置。其中 47 项有读取路径，114 项依赖额外条件或语义有变化。其余 23 项待适配，1 项测试凭据不进入生产认证。这些是静态映射数字，不能替代逐项行为验证。生成清单时不会读取任何实际部署配置。
+[185 项配置清单](CONFIG.csv)来自 [Go 声明](../../pkg/config/config.go)。[白名单](../../server/crates/app/src/config/keys.txt)中有 165 项设置。其中 47 项有读取路径，118 项依赖额外条件或语义有变化。其余 19 项待适配，1 项测试凭据不进入生产认证。这些是静态映射数字，不能替代逐项行为验证。生成清单时不会读取任何实际部署配置。
 
 只从明确选择的配置文件启动。相同文件可用于各子命令。例如，先在隔离环境执行以下检查。
 
@@ -70,6 +70,8 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/config_http.py
 tools/rewrite/lab run python3 -Bu tools/rewrite/traffic_http.py
 tools/rewrite/lab run python3 -Bu tools/rewrite/access_http.py
 ASTERING_EDGE_BROWSER=1 tools/rewrite/lab run python3 -Bu tools/rewrite/access_http.py
+tools/rewrite/lab run python3 -Bu tools/rewrite/mail_queue.py
+tools/rewrite/lab run python3 -Bu tools/rewrite/gravatar_http.py
 tools/rewrite/lab run python3 -Bu tools/rewrite/cli_http.py
 tools/rewrite/lab run python3 -Bu tools/rewrite/schema_http.py
 ```

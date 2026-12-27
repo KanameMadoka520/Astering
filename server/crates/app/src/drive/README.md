@@ -27,7 +27,10 @@ SDK 路径都相对 `/api/v2`。以 `file_id` 标记网盘原件，以任务和�
 - `PUT /projects/{project}/backgrounds/upload` 用 multipart 的 background 字段。GET 或 DELETE `/projects/{project}/background` 查看或解除背景，删除关系后网盘原件仍保留。项目接口中 background_information 为空代表未设置。上传背景显示 Type 为 upload，旧 Unsplash 图片保留作者字段。新上传同步计算 4×3 BlurHash。
 - `PUT /user/settings/avatar` 用 multipart 的 avatar 字段。上传成功后头像来源切换为 upload。登录用户通过 `GET /avatar/{username}?size=64` 读取独立生成的头像，不能直接获取其他用户的原图和网盘文件名。尺寸按 16、32、48、64、128、256、512 和 1024 向上取整，受 ASTERING_SERVICE_MAXAVATARSIZE 限制。未上传或未知账户使用占位图。
 - 两条 PUT 可附 X-Vikunja-Image-Mode，original 和 webp 都验证解码并保留实际原件，后者需由客户端先转换。无此请求头时背景按最长边 3840 的 JPEG 保存，头像居中裁成最长边 1024 的 PNG。支持 PNG、JPEG、GIF、WebP、BMP 和 TIFF。拒绝将上传的 SVG 直接用作头像或背景。
-- 服务端会读取现有 LDAP 和 OpenID 存储的头像。本地生成首字、普通和机器人纹理，纹理图案与旧版存在视觉差异。未接入 Gravatar 出网请求、LDAP/OpenID 新头像同步，Gravatar 用户暂时显示占位图。
+- 服务端会读取现有 LDAP 和 OpenID 存储的头像。本地生成首字、普通和机器人纹理，纹理图案与旧版存在视觉差异。LDAP 与 OpenID 额外同步按相应配置执行。
+- Gravatar 只用于已选择该头像服务的活跃普通账户。默认禁止出站请求，设置 `ASTERING_AVATAR_NETWORK=1` 后才允许。开启前应确认站点用户知悉个人邮箱的小写 MD5 标识会发送给头像服务。哈希值仍属于可关联个人的标识。请求来自服务端，浏览器仅访问本站。会话与令牌鉴权后才开始读取，图片返回前还会复核访问者与头像来源。
+- `avatar.gravatarbaseurl` 默认 `https://www.gravatar.com`，只接受 HTTPS 域名，不接受凭据、查询参数或片段。解析 IP 后禁止回环和私网，禁重定向。内容上限 2 MiB，获取和解码限时 5 秒，使用有界的图片队列重新编码为静态 PNG。服务不可用时使用本地轮廓。浏览器按私有图片重新验证，ETag 不含邮箱或远端地址。响应头 `X-Astering-Gravatar` 显示此站点是否启用该服务。
+- `avatar.gravatarexpiration` 默认 3600 秒，接受 0 到 31536000。0 表示不复用已完成的请求。限额为每进程 128 项、8 MiB，按用户、当前邮箱摘要、尺寸区分，最多同时执行四次获取，失败缓存最多五秒。并发请求共用同一次获取。不会把头像写入个人网盘或公用缓存。用 `tools/rewrite/lab run python3 -Bu tools/rewrite/gravatar_http.py` 复查回落行为，`cargo test --locked -p astering --lib drive::gravatar` 在无外部请求的模拟提供商上检查成功路径。
 - [Unsplash](unsplash/README.md) 支持按部署开关检索、预览及设置背景。关闭时已有背景可在本地显示，不触发外部回执。
 
 ## 一致性和资源管理

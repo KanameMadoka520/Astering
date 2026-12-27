@@ -5,8 +5,6 @@ use super::Runtime;
 use crate::{Config, system::settings};
 use astering_identity::{AccountMail, Notice};
 use email_address::EmailAddress;
-use mail_send::{Credentials, SmtpClientBuilder, mail_builder::MessageBuilder};
-use smtp_proto::{AUTH_CRAM_MD5, AUTH_LOGIN, AUTH_PLAIN};
 use std::result::Result;
 use std::{sync::Arc, time::Duration};
 use tokio::{
@@ -15,7 +13,18 @@ use tokio::{
 };
 use zeroize::Zeroizing;
 
-type Job = (oneshot::Sender<()>, JoinHandle<()>);
+mod queue;
+mod session;
+
+pub(super) fn validate() -> Result<(), &'static str> {
+    queue::Limits::load().map(drop)
+}
+
+struct Job {
+    stop: oneshot::Sender<()>,
+    task: JoinHandle<()>,
+    timeout: Duration,
+}
 #[derive(Default)]
 pub(crate) struct Dispatch(Mutex<Option<Job>>);
 
@@ -29,40 +38,28 @@ impl Dispatch {
             Ok("1" | "true") => {}
             _ => return Err("Expected ASTERING_JOBS_MAIL=0 or 1"),
         }
-        let (start, mut rx) = mpsc::channel::<AccountMail>(64);
-        let (stop, mut shutdown) = oneshot::channel::<()>();
+        let limits = queue::Limits::load()?;
+        let (start, rx) = mpsc::channel(limits.capacity);
+        let (stop, shutdown) = oneshot::channel();
         cfg.auth.enable_account_mail(start);
-        let job = tokio::spawn(async move {
-            let mut draining = false;
-            loop {
-                tokio::select! {
-                _=&mut shutdown,if !draining=>{rx.close();draining=true;}
-                data=rx.recv()=>{
-                let Some(mail)=data else{break};
-                let source=store.clone();
-                let result=async{
-                let config=tokio::task::spawn_blocking(move||source.read()).await.map_err(|_|"settings")?.map_err(|_|"settings")?;
-                deliver(&config,mail).await
-                };
-                match tokio::time::timeout(Duration::from_secs(30),result).await{
-                Ok(Ok(()))=>tracing::info!("SMTP accepted account mail"),
-                Ok(Err(stage))=>tracing::warn!(stage,"Account mail was not confirmed"),
-                Err(_)=>tracing::warn!("Account mail timed out"),
-                }
-                }
-                }
-            }
-        });
-        Ok(Self(Mutex::new(Some((stop, job)))))
+        let task = tokio::spawn(queue::serve(store, rx, shutdown, limits.idle));
+        let timeout = limits.idle + Duration::from_secs(10);
+        Ok(Self(Mutex::new(Some(Job {
+            stop,
+            task,
+            timeout,
+        }))))
     }
     pub(crate) async fn drain(&self) {
-        if let Some((stop, mut job)) = self.0.lock().await.take() {
+        if let Some(Job {
+            stop,
+            mut task,
+            timeout,
+        }) = self.0.lock().await.take()
+        {
             let _ = stop.send(());
-            if tokio::time::timeout(Duration::from_secs(35), &mut job)
-                .await
-                .is_err()
-            {
-                job.abort();
+            if tokio::time::timeout(timeout, &mut task).await.is_err() {
+                task.abort();
                 tracing::warn!("SMTP shutdown deadline reached");
             }
         }
@@ -91,11 +88,6 @@ fn valid_address(address: &str) -> bool {
         .any(|c| c.is_control() || c.is_whitespace() || "<>".contains(c))
         && EmailAddress::is_valid(address)
 }
-async fn deliver(c: &Runtime, mail: AccountMail) -> Result<(), &'static str> {
-    let (subject, body) = letter(mail.notice);
-    send(c, &mail.recipient, subject, body.as_str()).await
-}
-
 // The business queue shares transport and TLS policy with account mail.
 // Content is always plain text and the subject is developer-controlled.
 pub(in crate::system) async fn send(
@@ -104,64 +96,9 @@ pub(in crate::system) async fn send(
     subject: &'static str,
     text: &str,
 ) -> Result<(), &'static str> {
-    if !c.enabled {
-        return Err("disabled");
-    }
-    if !valid_address(recipient)
-        || !valid_address(&c.from_email)
-        || c.host.is_empty()
-        || c.host.chars().any(char::is_control)
-    {
-        return Err("address");
-    }
-    let message = MessageBuilder::new()
-        .from(("Astering", c.from_email.as_str()))
-        .to(recipient)
-        .subject(format!("[Astering] {subject}"))
-        .text_body(text);
-    let implicit = c.tls_mode == "tls" || c.tls_mode == "auto" && c.port == 465;
-    let mut builder = SmtpClientBuilder::new(c.host.as_str(), c.port)
-        .map_err(|_| "configuration")?
-        .implicit_tls(implicit)
-        .say_ehlo(false)
-        .helo_host("astering.local")
-        .timeout(Duration::from_secs(12));
-    if c.skip_tls_verify {
-        builder = builder.allow_invalid_certs()
-    }
-    // Permit plaintext only for an explicitly local relay without credentials.
-    if c.tls_mode == "auto" && c.auth_type == "none" && !implicit && c.host == "127.0.0.1" {
-        let mut relay = builder.connect_plain().await.map_err(|_| "connect")?;
-        relay.ehlo("astering.local").await.map_err(|_| "ehlo")?;
-        relay.send(message).await.map_err(|_| "delivery")?;
-        let _ = relay.quit().await;
-        return Ok(());
-    }
-    let mut server = builder.connect().await.map_err(|_| "secure connection")?;
-    let mut caps = server.ehlo("astering.local").await.map_err(|_| "ehlo")?;
-    if c.auth_type != "none" {
-        let selected = match c.auth_type.as_str() {
-            "plain" => AUTH_PLAIN,
-            "login" => AUTH_LOGIN,
-            "cram-md5" => AUTH_CRAM_MD5,
-            _ => return Err("authentication mode"),
-        };
-        caps.auth_mechanisms &= selected;
-        if caps.auth_mechanisms == 0 || c.username.is_empty() || c.password.is_empty() {
-            return Err("authentication settings");
-        }
-        let creds = Credentials::Plain {
-            username: c.username.as_str(),
-            secret: c.password.as_str(),
-        };
-        server
-            .authenticate(&creds, &caps)
-            .await
-            .map_err(|_| "authentication")?;
-    }
-    server.send(message).await.map_err(|_| "delivery")?;
-    let _ = server.quit().await;
-    Ok(())
+    session::deliver(c.clone(), None, recipient, subject, text, Duration::ZERO)
+        .await
+        .map(drop)
 }
 
 #[cfg(test)]

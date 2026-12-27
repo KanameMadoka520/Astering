@@ -175,7 +175,11 @@ export async function avatar(s: Session, signal: AbortSignal) {
 	])
 	guard(s, signal)
 	if (!(photo.data instanceof Blob) || !photo.data.type.startsWith('image/')) throw new Failure(500)
-	return { provider: current.data.avatar_provider || 'default', url: URL.createObjectURL(photo.data) }
+	return {
+		provider: current.data.avatar_provider || 'default',
+		url: URL.createObjectURL(photo.data),
+		gravatar: photo.response.headers.get('x-astering-gravatar'),
+	}
 }
 export async function changeAvatar(s: Session, signal: AbortSignal, avatar_provider: string) {
 	const { data } = await sdk.userSetAvatarProvider({ client: s.client, signal, body: { avatar_provider } })

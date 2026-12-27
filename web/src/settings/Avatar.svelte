@@ -13,7 +13,7 @@
 			? ['默认', '首字', '抽象图案', '上传图片', 'Gravatar']
 			: ['Default', 'Initials', 'Marble', 'Upload', 'Gravatar'],
 	)
-	let now = $state.raw<{ provider: string; url: string }>(),
+	let now = $state.raw<Awaited<ReturnType<typeof avatar>>>(),
 		pick = $state('')
 	let selected = $state.raw<File>(),
 		local = $state(''),
@@ -252,9 +252,15 @@
 					{/if}
 				{:else if pick === 'gravatar'}
 					<p>
-						{zh
-							? '此服务器暂未接入 Gravatar，保存后会显示占位图。'
-							: 'This server uses a placeholder for Gravatar.'}
+						{#if now.gravatar === 'off'}
+							{zh
+								? '管理员未启用 Gravatar。保存后暂时显示默认头像，服务开启后自动使用。'
+								: 'Gravatar is disabled. Your choice takes effect when the site administrator enables it.'}
+						{:else}
+							{zh
+								? '查看头像时，本站会向头像服务发送你的邮箱哈希值。服务不可用时显示默认头像。'
+								: 'When your avatar is viewed, this site sends a hash of your email address to the avatar service. If unavailable, the default avatar is shown.'}
+						{/if}
 					</p>
 				{/if}
 				<button class="action solid" onclick={save} disabled={!valid}>

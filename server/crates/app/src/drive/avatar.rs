@@ -30,6 +30,7 @@ struct User {
     provider: String,
     bot: bool,
     avatar: i64,
+    address: Option<String>,
 }
 
 pub(super) async fn upload(
@@ -64,15 +65,51 @@ pub(super) async fn upload(
 
 pub(super) async fn get_avatar(
     State(app): State<Application>,
-    _actor: AccountActor,
+    actor: AccountActor,
     Path(username): Path<String>,
     Query(q): Query<Size>,
     headers: HeaderMap,
 ) -> Result<Response> {
     let edge = q.edge(app.0.drive.avatar_size)?;
+    let service = app.0.drive.gravatar.as_ref();
+    let mut res = serve(&app, &actor, &username, edge, headers).await?;
+    let capability = if service.is_some() { "enabled" } else { "off" };
+    res.headers_mut().insert(
+        "x-astering-gravatar",
+        axum::http::HeaderValue::from_static(capability),
+    );
+    Ok(res)
+}
+
+async fn serve(
+    app: &Application,
+    actor: &AccountActor,
+    username: &str,
+    edge: u32,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let service = app.0.drive.gravatar.as_ref();
     let user=sqlx::query_as::<_,User>("SELECT id,COALESCE(NULLIF(name,''),username) display,
-        COALESCE(avatar_provider,'') provider,COALESCE(bot_owner_id,0)>0 bot,COALESCE(avatar_file_id,0) avatar
-        FROM users WHERE username=$1").bind(&username).fetch_optional(&app.0.pool).await?;
+        COALESCE(avatar_provider,'') provider,COALESCE(bot_owner_id,0)>0 bot,COALESCE(avatar_file_id,0) avatar,
+        CASE WHEN $2 AND avatar_provider='gravatar' AND status=0 AND COALESCE(bot_owner_id,0)=0
+        THEN NULLIF(email,'') END address
+        FROM users WHERE username=$1").bind(username).bind(service.is_some()).fetch_optional(&app.0.pool).await?;
+    if let Some(u) = &user
+        && let Some(provider) = service
+        && let Some(addr) = u.address.as_deref()
+    {
+        // Do not keep a connection or a user lock while waiting for the
+        // remote service. Recheck both the caller and the selection after I/O.
+        let image = provider.picture(&app.0.drive, u.id, addr, edge).await;
+        let mut db = app.0.pool.acquire().await?;
+        actor.revalidate(&mut db).await?;
+        if let Some(image)=image && sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM users
+           WHERE id=$1 AND username=$2 AND email=$3 AND avatar_provider='gravatar' AND status=0 AND COALESCE(bot_owner_id,0)=0)")
+            .bind(u.id).bind(username).bind(addr).fetch_one(&mut *db).await?{
+            let tag=format!("user-v2-{:x}",Sha256::digest(&image));
+            return Ok(blob::image_response(&headers,&tag,"image/png",image.into_response()));
+        }
+    }
     if let Some(u) = &user
         && !u.bot
         && u.avatar > 0
@@ -153,6 +190,7 @@ mod tests {
             display: "<markup>".into(),
             provider: "initials".into(),
             avatar: 0,
+            address: None,
             bot: false,
         };
         let svg = illustration(Some(&u), 64);

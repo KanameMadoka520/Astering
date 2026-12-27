@@ -159,6 +159,7 @@ dependencies = [
  "json-patch",
  "lol_html",
  "mail-send",
+ "md-5",
  "percent-encoding",
  "pulldown-cmark",
  "redis",

@@ -16,7 +16,7 @@ ALLOWED=set((ROOT/APP/"config/keys.txt").read_text().splitlines())
 # Point at the actual consumer. A diagnostic check does not imply support.
 FILES=("config.rs", "config/database.rs", "config/defaults.rs", "features.rs", "openid.rs", "ldap.rs", "collaboration.rs",
        "collaboration/grants.rs", "drive.rs", "drive/object.rs", "drive/unsplash/photos.rs", "traffic/settings.rs", "cross_origin.rs", "listener.rs",
-       "notifications/mail.rs", "system/mail.rs", "webhooks.rs", "webhooks/dispatch.rs",
+       "notifications/mail.rs", "system/mail.rs", "system/mail/delivery/queue.rs", "drive/gravatar.rs", "webhooks.rs", "webhooks/dispatch.rs",
        "imports/cloud/auth.rs", "imports/limits.rs", "telemetry/output.rs", "telemetry/metrics.rs", "resources/branding.rs", "repair/previews.rs", "cli/diagnostics.rs")
 SRC={p:(ROOT/APP/p).read_text().splitlines() for p in FILES}
 
@@ -79,7 +79,11 @@ DIFFERENCES={
     "defaultsettings.timezone":"未知值或未设置时，使用 service.timezone。",
     "defaultsettings.default_project_id":"新用户完成授权后仍须对目标有写权限，否则保留个人 Inbox。",
     "defaultsettings.avatar_file_id":"只允许重新使用已公开给站内登录用户的有效头像。不会公开私人网盘原件。",
-    "defaultsettings.avatar_provider":"沿用旧头像标识。尚未接入 Gravatar 出站服务。",
+    "defaultsettings.avatar_provider":"沿用旧头像标识。Gravatar 另需开启 ASTERING_AVATAR_NETWORK。",
+    "avatar.gravatarexpiration":"进程内头像缓存时长，默认 3600 秒。0 关闭缓存复用。",
+    "avatar.gravatarbaseurl":"公共 HTTPS 基础地址。另需显式开启 ASTERING_AVATAR_NETWORK。",
+    "mailer.queuelength":"账户通知队列 2 至 4096，默认 100。0 或 1 保留两个邮箱变更凭据发送位置。",
+    "mailer.queuetimeout":"空闲 SMTP 连接复用时间，默认 30 秒，最多 3600 秒。0 每次关闭。",
     "license.key":"只接受真实有效授权。无授权时相关操作关闭。",
 }
 PENDING={
@@ -87,14 +91,12 @@ PENDING={
     "database.tls":"不作为 PostgreSQL 的 sslmode 别名。",
     "service":"需要独立的服务行为或前端实现。",
     "database":"连接池或连接凭据需要额外映射。",
-    "mailer":"队列和等待周期当前使用固定上限。",
     "sentry":"不自动启用外部错误上报。",
     "log":"tracing 固定输出，不沿用原日志路由。",
     "ratelimit":"需要核对速率策略、窗口和跨进程限制。",
     "files":"在线文件目录当前使用本地存储。",
     "migration":"另需核对导入上限及超时。",
     "cors":"目前需由反向代理配置跨域。",
-    "avatar":"需要头像代理支持。",
     "metrics":"非原版 metrics 或 pprof 接口。",
     "defaultsettings":"需要映射到账户首次初始化。",
     "webhooks":"旧代理策略不能自动放宽出网限制。",
