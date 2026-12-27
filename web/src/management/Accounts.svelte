@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { createQuery } from '@tanstack/svelte-query'
+	import { tick } from 'svelte'
+	import { Failure } from '../core/session'
 	import * as sdk from '@sdk/sdk.gen'
 	import type {
 		AccountManagementUser,
@@ -10,11 +12,31 @@
 	} from '@sdk/types.gen'
 	import { Boxes, Search, RotateCw, ScrollText, ChevronsUpDown } from '@lucide/svelte'
 	import { sensitive, check, type PanelProps } from './access'
-	import { stamp, bytes, roles, statusName, protectedText, actions, failure, type Operation } from './model'
+	import {
+		stamp,
+		bytes,
+		roles,
+		statusName,
+		protectedText,
+		actions,
+		units,
+		readFailure,
+		type Operation,
+	} from './model'
 	import Action from './Action.svelte'
 	import Events from './Events.svelte'
 	import Pager from './Pager.svelte'
-	let { session, lang, managed }: Pick<PanelProps, 'session' | 'lang'> & { managed: boolean } = $props()
+	let {
+		session,
+		lang,
+		managed,
+		checking,
+		denied,
+	}: Pick<PanelProps, 'session' | 'lang'> & {
+		managed: boolean
+		checking: boolean
+		denied: () => void
+	} = $props()
 	let zh = $derived(lang === 'zh-CN')
 	type Filters = Required<NonNullable<SystemUsageUsersData['query']>>
 	const defaults = (): Filters => ({
@@ -29,27 +51,42 @@
 	})
 	let form = $state(defaults()),
 		query = $state.raw(defaults())
-	let selected = $state.raw<{ row: AccountManagementUser; action: Operation }>()
+	let selected = $state.raw<{ row: AccountManagementUser; action: Operation; trigger: HTMLButtonElement }>()
+	let search = $state<HTMLInputElement>()
 	let log = $state.raw<{ id: number; username: string } | null>()
 	let result = $state.raw<AccountManagementResult>()
+	let receipt = $state<HTMLParagraphElement>()
 	let advanced = $state(false)
 	let top = $state<HTMLDivElement>()
 	const users = createQuery(() => {
-		const q = query,
+		const owner = session,
+			q = query,
 			admin = managed
 		return {
 			...sensitive,
-			enabled: !selected && log === undefined,
-			queryKey: ['management', 'users', admin, q],
+			enabled: log === undefined,
+			queryKey: ['management', 'users', owner.user.id, admin, q],
 			queryFn: async ({ signal }): Promise<AccountUsageSnapshot> => {
-				const opts = { client: session.client, signal, query: q }
+				const opts = { client: owner.client, signal, query: q }
 				const response = admin ? await sdk.systemAccountsList(opts) : await sdk.systemUsageUsers(opts)
-				check(session, signal)
+				check(owner, signal)
 				return response.data
 			},
 		}
 	})
+	$effect(() => {
+		if (users.isError && users.error instanceof Failure && users.error.status === 403) denied()
+	})
 	let stats = $derived(users.data?.overview)
+	async function close(refresh = false) {
+		const trigger = selected?.trigger
+		selected = undefined
+		if (refresh) void users.refetch()
+		await tick()
+		if (trigger?.isConnected && !trigger.disabled) trigger.focus()
+		else search?.focus()
+		if (result) receipt?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+	}
 	let sort = $derived<[Filters['sort_by'], string][]>([
 		['id', zh ? '账号 ID' : 'ID'],
 		['username', zh ? '用户名' : 'Username'],
@@ -93,7 +130,7 @@
 </script>
 
 {#if managed && log !== undefined}
-	<Events {session} {lang} target={log} back={() => (log = undefined)} />
+	<Events {session} {lang} {denied} target={log} back={() => (log = undefined)} />
 {:else}
 	<div class="mg-stack">
 		<div class="mg-line">
@@ -108,9 +145,14 @@
 			</div>
 		</div>
 		{#if users.isError}
-			<p class="mg-error" role="alert">{failure(users.error, zh)}</p>
+			<div class="mg-error mg-line">
+				<p role="alert">{readFailure(users.error, zh)}</p>
+				<button class="action" onclick={() => users.refetch()} disabled={users.isFetching}>
+					{zh ? '重试' : 'Retry'}
+				</button>
+			</div>
 		{:else if stats}
-			<dl class="mg-stats status-grid">
+			<dl class="mg-stats status-grid" aria-busy={users.isFetching}>
 				{#each [[zh ? '账号 / 正常' : 'Accounts / active', stats.users + ' / ' + stats.active_users], [zh ? '需关注' : 'Flagged', stats.flagged_users], [zh ? '项目 / 任务' : 'Projects / tasks', stats.projects_owned + ' / ' + stats.tasks_owned], [zh ? '文件' : 'Uploads', bytes(stats.file_bytes)], [zh ? '阿罗娜' : 'AI', bytes(stats.ai_bytes)], [zh ? '账号总用量' : 'Tracked storage', bytes(stats.total_storage_bytes)]] as record}
 					<div>
 						<dt>{record[0]}</dt>
@@ -121,7 +163,9 @@
 			{#if !stats.snapshot_complete}<p class="mg-caution">
 					{zh
 						? '扫描未完成，已统计 ' + stats.scanned_users + ' 个账号，数值仅为下限。'
-						: 'Scan incomplete. Values are lower bounds across ' + stats.scanned_users + ' accounts scanned.'}
+						: 'Scan incomplete. Values are lower bounds across ' +
+							units(stats.scanned_users, 'account') +
+							' scanned.'}
 				</p>{/if}
 			<details class="definitions">
 				<summary>{zh ? '统计范围与预警规则' : 'Counting rules & alerts'} · {stamp(stats.as_of, zh)}</summary>
@@ -152,6 +196,7 @@
 			<label>
 				{zh ? '查找账号' : 'Find account'}<input
 					type="search"
+					bind:this={search}
 					bind:value={form.q}
 					placeholder={zh ? '用户名或姓名' : 'Username or name'}
 					maxlength="250"
@@ -224,7 +269,7 @@
 				</div>
 			</div>
 		</form>
-		{#if result}<p class="mg-safe" role="status">
+		{#if result}<p class="mg-safe" role="status" bind:this={receipt}>
 				{zh
 					? '账号 #' +
 						result.user_id +
@@ -237,14 +282,14 @@
 					: 'Updated account #' +
 						result.user_id +
 						'. Revoked ' +
-						result.revoked_sessions +
-						' sessions and ' +
-						result.revoked_api_tokens +
-						' tokens. Log #' +
+						units(result.revoked_sessions, 'session') +
+						' and ' +
+						units(result.revoked_api_tokens, 'token') +
+						'. Log #' +
 						result.event_id}
 			</p>{/if}
 		<div bind:this={top} class="mg-stack results">
-			{#if users.data && !users.isError}
+			{#if users.data && !users.isError && !users.isFetching}
 				<Pager {zh} page={query.page} total={users.data.total} pages={users.data.total_pages} {go} />
 				<div class="mg-items">
 					{#each users.data.items ?? [] as row (row.id)}
@@ -309,17 +354,17 @@
 										</p>{/if}
 								</details>
 								{#if flags}
-									<div class="mg-actions">
+									<div class="mg-actions" role="group" aria-label={'@' + row.username}>
 										<button class="action" onclick={() => (log = { id: row.id, username: row.username })}>
 											{zh ? '查看记录' : 'History'}
 										</button>
 										{#each actions(flags, session.user.id) as action}
 											<button
 												class="action"
-												disabled={users.isFetching}
-												onclick={() => {
+												disabled={checking}
+												onclick={(e) => {
 													result = undefined
-													selected = { row: flags, action }
+													selected = { row: flags, action, trigger: e.currentTarget }
 												}}
 											>
 												{action === 'disable'
@@ -342,12 +387,11 @@
 								<p class="mg-muted">
 									{zh
 										? '会话 ' + flags.sessions + ' · 令牌 ' + flags.api_tokens + ' · 机器人 ' + flags.bots
-										: flags.sessions +
-											' sessions · ' +
-											flags.api_tokens +
-											' tokens · ' +
-											flags.bots +
-											' bots'}
+										: [
+												units(flags.sessions, 'session'),
+												units(flags.api_tokens, 'token'),
+												units(flags.bots, 'bot'),
+											].join(' · ')}
 									{protectedText(flags.protected_reason, zh)}
 								</p>
 							{/if}
@@ -363,7 +407,7 @@
 						pages={users.data.total_pages}
 						{go}
 					/>{/if}
-			{:else if users.isPending}<p role="status">
+			{:else if users.isPending || users.isFetching}<p role="status">
 					{zh ? '正在读取账号与用量…' : 'Loading accounts and storage…'}
 				</p>{/if}
 		</div>
@@ -375,10 +419,12 @@
 		{session}
 		row={selected.row}
 		action={selected.action}
-		close={() => (selected = undefined)}
+		checking={checking || users.isFetching}
+		{denied}
+		{close}
 		success={(data) => {
 			result = data
-			selected = undefined
+			void close(true)
 		}}
 	/>
 {/if}

@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterAll } from 'vitest'
 vi.hoisted(() => vi.stubGlobal('location', new URL('https://example.test/')))
 afterAll(() => vi.unstubAllGlobals())
 import type { AccountManagementUser, InstanceUserUsage } from '@sdk/types.gen'
-import { actions, mailDraft, validateMail, bytes, failure } from './model'
+import { actions, mailDraft, validateMail, bytes, failure, readFailure, units } from './model'
 import { scheduled, pageAt, destinations } from './access'
 import { Failure } from '../core/session'
 describe('deployment controls', () => {
@@ -58,6 +58,16 @@ describe('deployment controls', () => {
 		)
 		expect(validateMail(saved, { ...draft, clear_password: true }, true)).toContain('密码')
 		expect(validateMail(saved, { ...draft, host: 'smtp.example.org:587' }, false)).toContain('port')
+	})
+	it('distinguishes a retryable snapshot failure from an uncertain write receipt', () => {
+		for (const error of [new TypeError(), new Failure(503)]) {
+			expect(readFailure(error, true)).toContain('读取数据')
+			expect(readFailure(error, false)).not.toEqual(failure(error, false))
+		}
+		expect(readFailure(new Failure(403), false)).toContain('Access')
+		expect(units(1, 'session')).toBe('1 session')
+		expect(units(0, 'token')).toBe('0 tokens')
+		expect(units(undefined, 'token')).toBe('— tokens')
 	})
 	it('never counts a zero timestamp as a pending deletion', () => {
 		expect(scheduled('0001-01-01T00:00:00Z')).toBe(false)

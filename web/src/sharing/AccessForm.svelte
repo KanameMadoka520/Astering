@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Search, X, Check } from '@lucide/svelte'
-	import { untrack } from 'svelte'
+	import { tick, untrack } from 'svelte'
+	import { Failure } from '../core/session'
 	import Modal from '../drive/Modal.svelte'
 	import { describe, search } from './service'
 	import { label, type Context, type Candidate, type Grant } from './model'
@@ -37,6 +38,15 @@
 	let selected = $state.raw<Candidate | undefined>(untrack(() => editing)),
 		level = $state(untrack(() => editing?.item.permission ?? 0))
 	let options = $state.raw<Candidate[]>([])
+	let attempt = $state(0)
+	let input = $state<HTMLInputElement>()
+	let picked = $state<HTMLDivElement>()
+	$effect(() => {
+		if (!team) return
+		if (!selected) void tick().then(() => input?.focus())
+		else
+			void tick().then(() => picked?.parentElement?.querySelector<HTMLInputElement>('input:checked')?.focus())
+	})
 	let title = $derived(
 		team
 			? zh
@@ -56,6 +66,7 @@
 	)
 	$effect(() => nav.guard(() => !busy))
 	$effect(() => {
+		void attempt
 		const q = query.trim(),
 			n = page,
 			k = kind
@@ -76,7 +87,13 @@
 					options = result.rows
 					pages = result.pages
 				} catch (e) {
-					if (!controller.signal.aborted) problem = describe(e, zh)
+					if (!controller.signal.aborted)
+						problem =
+							team && (!(e instanceof Failure) || e.status >= 500)
+								? zh
+									? '成员查找失败，请检查网络后重试。'
+									: 'Could not search for members. Check your connection and retry.'
+								: describe(e, zh)
 				} finally {
 					if (!controller.signal.aborted) waiting = false
 				}
@@ -108,7 +125,7 @@
 
 <Modal {title} {lang} kicker={subject} {close} locked={busy}>
 	{#if selected}
-		<div class="picked">
+		<div class="picked" bind:this={picked}>
 			<Check size={18} /><strong class="row-name">{label(selected, zh)}</strong>
 			{#if !editing && !busy && !error}<button
 					class="icon-key"
@@ -138,7 +155,10 @@
 					: 'Find a team by name'}
 			<span>
 				<Search size={16} /><input
+					bind:this={input}
 					autocomplete="off"
+					autocapitalize="off"
+					spellcheck="false"
 					type="search"
 					bind:value={query}
 					oninput={() => (page = 1)}
@@ -148,6 +168,15 @@
 		<div class="results" aria-busy={waiting}>
 			{#if waiting}<p role="status">{zh ? '正在查找…' : 'Searching…'}</p>
 			{:else if problem}<p role="alert" class="critical">{problem}</p>
+				{#if team}<button
+						class="action frame"
+						onclick={() => {
+							attempt++
+							input?.focus()
+						}}
+					>
+						{zh ? '重试' : 'Retry'}
+					</button>{/if}
 			{:else if !query.trim() && kind === 'user'}<p>
 					{zh ? '只列出当前账号可以找到的用户。' : 'Only users visible to your account can appear here.'}
 				</p>

@@ -44,7 +44,10 @@
 				? '包含公开团队'
 				: 'Include public teams'}
 		</label>{/if}
-	<span class="digits">{teams.data?.total ?? '–'} {zh ? '个团队' : 'teams'}</span>
+	<span class="digits">
+		{teams.isError ? '–' : (teams.data?.total ?? '–')}
+		{zh ? '个团队' : !teams.isError && teams.data?.total === 1 ? 'team' : 'teams'}
+	</span>
 	<button
 		class="icon-key"
 		aria-label={zh ? '刷新团队' : 'Refresh teams'}
@@ -70,7 +73,7 @@
 				<h2 class="row-name">{team.name}</h2>
 				<div class="roster">
 					<UsersRound size={18} />{team.members?.length ?? 0}
-					{zh ? '人' : 'members'}
+					{zh ? '人' : team.members?.length === 1 ? 'member' : 'members'}
 					<div class="initials" aria-hidden="true">
 						{#each team.members?.slice(0, 5) ?? [] as member}<span>
 								{[...(member.name || member.username || '?')][0]}
@@ -89,9 +92,16 @@
 						</button>
 					{:else}
 						<details>
-							<summary>{zh ? '查看成员' : 'View members'}</summary>
-							{#each team.members ?? [] as member (member.id)}<p class="row-name">
-									{member.name} @{member.username}
+							<summary>{zh ? '如何加入 · 查看成员' : 'How to join · View members'}</summary>
+							<p class="instructions">
+								{zh ? '请联系团队管理员，提供你的用户名 ' : 'Ask a team admin to add your username '}
+								<bdi>{session.user.username}</bdi>{zh
+									? '。添加后刷新团队列表即可打开。'
+									: '. Then refresh this list to open the team.'}
+							</p>
+							{#each team.members ?? [] as member (member.id)}<p class="row-name person">
+									{#if member.admin}<span class="role admin">{zh ? '管理员' : 'Admin'}</span>{/if}
+									{member.name || ''} @{member.username}
 								</p>{/each}
 						</details>
 					{/if}
@@ -103,8 +113,8 @@
 						? '没有找到匹配的团队。'
 						: 'No teams matched.'
 					: zh
-						? '还没有团队。创建后可把整个团队添加到项目，集中管理成员。'
-						: 'No teams yet. Create one to manage project access for a group.'}
+						? '你还没有加入团队。请团队管理员添加你的用户名，或新建团队来共享项目。'
+						: 'No teams yet. Ask a team admin to add your username, or create a team to share projects.'}
 			</p>
 		{/each}
 	</div>
@@ -191,7 +201,25 @@
 	}
 	details[open] {
 		width: 100%;
-		max-height: 210px;
+		max-height: max(230px, 48dvh);
 		overflow: auto;
+	}
+	.instructions {
+		margin: 0;
+		padding: 10px 12px;
+		border-inline-start: 3px solid var(--accent);
+		background: var(--paper);
+		overflow-wrap: anywhere;
+		line-height: 1.65;
+	}
+	bdi {
+		user-select: all;
+		font: 650 0.88rem var(--mono);
+		color: var(--ink);
+	}
+	.person {
+		margin: 0;
+		padding-block: 10px;
+		border-bottom: 1px solid var(--line);
 	}
 </style>

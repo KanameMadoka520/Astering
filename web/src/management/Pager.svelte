@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { units } from './model'
 	import { ChevronLeft, ChevronRight } from '@lucide/svelte'
 	let {
 		page,
@@ -19,14 +20,14 @@
 </script>
 
 <nav class="mg-line" aria-label={zh ? '分页' : 'Pagination'}>
-	<span class="mg-muted">{zh ? '共 ' + (total ?? 0) + ' 条' : (total ?? 0) + ' results'}</span>
+	<span class="mg-muted">{zh ? '共 ' + (total ?? 0) + ' 条' : units(total ?? 0, 'result')}</span>
 	{#if page > 1 || count > 1}
 		<div class="mg-actions">
 			<button
 				type="button"
 				class="action"
-				disabled={busy || page < 2}
-				onclick={() => go(page - 1)}
+				aria-disabled={busy || page < 2}
+				onclick={() => !busy && page > 1 && go(page - 1)}
 				aria-label={zh ? '上一页' : 'Previous page'}
 			>
 				<ChevronLeft size={17} />
@@ -35,7 +36,7 @@
 				onsubmit={(e) => {
 					e.preventDefault()
 					const n = Number(new FormData(e.currentTarget).get('p'))
-					if (Number.isInteger(n) && n >= 1 && n <= count) go(n)
+					if (!busy && Number.isInteger(n) && n >= 1 && n <= count) go(n)
 				}}
 			>
 				<input
@@ -45,7 +46,7 @@
 					max={count}
 					type="number"
 					value={page}
-					disabled={busy}
+					readonly={busy}
 					style="width:5em"
 				/>
 				/ {count}
@@ -53,8 +54,8 @@
 			<button
 				type="button"
 				class="action"
-				disabled={busy || page >= count}
-				onclick={() => go(page + 1)}
+				aria-disabled={busy || page >= count}
+				onclick={() => !busy && page < count && go(page + 1)}
 				aria-label={zh ? '下一页' : 'Next page'}
 			>
 				<ChevronRight size={17} />

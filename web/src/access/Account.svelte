@@ -27,7 +27,7 @@
 	let busy = $state(false),
 		done = $state(false),
 		error = $state(''),
-		inviteError = $state(false)
+		inviteError = $state<'offline' | 'refused'>()
 	let invited = $state.raw<PublicInviteLink>()
 	const guard = new AbortController()
 	const opts = { client: anonymous, signal: guard.signal }
@@ -74,16 +74,16 @@
 	async function check() {
 		if (!invitation || busy) return
 		if (!credentials.ready()) {
-			inviteError = true
+			inviteError = 'offline'
 			return
 		}
 		busy = true
-		inviteError = false
 		try {
 			invited = (await inviteLinksCheck({ ...opts, body: { token: invitation } })).data
 		} catch (e) {
 			credentials.capture(e)
-			inviteError = true
+			inviteError =
+				e instanceof Failure && e.status >= 400 && e.status < 500 && e.status !== 429 ? 'refused' : 'offline'
 		} finally {
 			busy = false
 		}
@@ -179,13 +179,17 @@
 		</p>
 	{:else if !offered}
 		{#if invitation}
-			{#if inviteError}{#if !credentials.visible}<p class="issue" role="alert">
-						{zh
-							? '无法核验此邀请，请检查网络或联系邀请人。'
-							: 'Could not verify the invitation. Check your connection or contact the sender.'}
+			{#if inviteError}{#if !busy && !credentials.visible}<p class="issue" role="alert">
+						{inviteError === 'refused'
+							? zh
+								? '此邀请暂不可用，请联系邀请人核对链接。'
+								: 'This invitation is unavailable. Check the link with the sender.'
+							: zh
+								? '无法核验此邀请，请检查网络后重试。'
+								: 'Could not verify the invitation. Check your connection and retry.'}
 					</p>{/if}
-				<button type="button" class="action" disabled={busy || !!credentials.seconds} onclick={check}>
-					{zh ? '重新核验' : 'Retry'}
+				<button type="button" class="action" aria-disabled={busy || !!credentials.seconds} onclick={check}>
+					{busy ? (zh ? '正在核验邀请…' : 'Checking invitation…') : zh ? '重新核验' : 'Retry'}
 				</button>
 			{:else}<p role="status">{zh ? '正在核验邀请…' : 'Checking invitation…'}</p>{/if}
 		{:else}<p role="status">
@@ -325,7 +329,14 @@
 	.back {
 		margin-top: 14px;
 	}
+	.action[aria-disabled='true'] {
+		opacity: 0.6;
+		cursor: not-allowed;
+	}
 	@media (max-width: 760px) {
+		.action {
+			min-height: 44px;
+		}
 		.top {
 			display: none;
 		}

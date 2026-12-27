@@ -48,6 +48,15 @@ export function roles(row: InstanceUserUsage, zh: boolean) {
 	)
 }
 export type Operation = 'enable' | 'disable' | 'revoke'
+export function units(value: number | undefined, noun: 'account' | 'session' | 'token' | 'bot' | 'result') {
+	return (value ?? '—') + ' ' + noun + (value === 1 ? '' : 's')
+}
+export function readFailure(e: unknown, zh: boolean) {
+	if (e instanceof Failure && e.status >= 400 && e.status < 500) return failure(e, zh)
+	return zh
+		? '暂时无法读取数据，请检查网络后重试。'
+		: 'Could not load data. Check your connection and try again.'
+}
 export function actions(row: InstanceUserUsage, me: number | undefined): Operation[] {
 	if (!me || row.id === me || row.is_bot || row.deletion_scheduled || !('is_superadmin' in row)) return []
 	const managed = row as AccountManagementUser

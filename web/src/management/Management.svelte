@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { createQuery } from '@tanstack/svelte-query'
 	import { ArrowLeft, ShieldCheck, LockKeyhole } from '@lucide/svelte'
-	import { access, destinations, pageAt, type Props } from './access'
+	import { access, destinations, pageAt, type Page, type Props } from './access'
 	import { message } from '../settings/service'
 	import Accounts from './Accounts.svelte'
 	import Outgoing from './Outgoing.svelte'
@@ -10,12 +10,32 @@
 	let { session, lang, nav }: Props = $props()
 	let zh = $derived(lang === 'zh-CN'),
 		page = $derived(pageAt(nav.url))
-	const rights = createQuery(() => access(session))
-	let links = $derived(destinations(zh, rights.data))
+	const rights = createQuery(() => {
+		const check = access(session)
+		return { ...check, queryKey: [...check.queryKey, page] }
+	})
+	let blocked = $state<Page>()
+	let checking = $derived(!session.guest && !rights.isFetchedAfterMount)
+	let links = $derived(
+		destinations(zh, !checking && !rights.isError && blocked !== page ? rights.data : undefined),
+	)
 	let current = $derived(links.find((item) => item.key === page))
 	let permit = $derived(rights.data?.id === session.user.id && !rights.isError && !session.guest && !!current)
 	let confirmation = $state('')
 	let viewport = $state<HTMLDivElement>()
+	function denied() {
+		if (session.signal.aborted) return
+		blocked = page
+		session.cache.removeQueries({ queryKey: access(session, true).queryKey, type: 'inactive' })
+	}
+	async function retry() {
+		const requested = page
+		const owner = session
+		const result = await rights.refetch()
+		// Revocation can tear down the entire shell while this read is pending.
+		if (owner.signal.aborted || owner !== session || page !== requested) return
+		if (result.isSuccess && result.data.id === owner.user.id) blocked = undefined
+	}
 	$effect(() => {
 		if (page) viewport?.scrollTo({ top: 0, behavior: 'instant' })
 	})
@@ -58,7 +78,7 @@
 			</nav>
 		{/if}
 	</header>
-	{#if !session.guest && rights.isPending}<p role="status">{zh ? '正在核对站点权限…' : 'Checking access…'}</p>
+	{#if checking}<p role="status">{zh ? '正在核对站点权限…' : 'Checking access…'}</p>
 	{:else if !permit}
 		<div class="mg-block mg-stack">
 			<LockKeyhole size={26} />
@@ -73,11 +93,7 @@
 							? '此账号不能使用这个功能，或站点尚未启用。'
 							: 'This feature is unavailable for this account or site.'}
 			</p>
-			{#if !session.guest}<button
-					class="action"
-					onclick={() => rights.refetch()}
-					disabled={rights.isFetching}
-				>
+			{#if !session.guest}<button class="action" onclick={retry} disabled={rights.isFetching}>
 					{zh ? '重新检查' : 'Check again'}
 				</button>{/if}
 		</div>
@@ -89,6 +105,8 @@
 					{session}
 					{lang}
 					managed={page === 'accounts'}
+					checking={rights.isFetching}
+					{denied}
 				/>
 			{:else if page}
 				{#await import('./admin/Licensed.svelte')}

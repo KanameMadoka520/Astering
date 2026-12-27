@@ -220,7 +220,8 @@
 .mg-console .mg-stack > .action {
 	justify-self: start;
 }
-.mg-console button:disabled {
+.mg-console button:disabled,
+.mg-console button[aria-disabled='true'] {
 	cursor: not-allowed;
 	opacity: 0.5;
 }

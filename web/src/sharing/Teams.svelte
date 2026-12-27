@@ -12,7 +12,7 @@
 	let zh = $derived(lang === 'zh-CN')
 	let selected = $derived(route(nav.url.pathname))
 	const info = createQuery(() => capabilities(session))
-	let allowPublic = $derived(!!info.data?.publicTeams)
+	let allowPublic = $derived(!info.isError && !!info.data?.publicTeams)
 </script>
 
 {#key session}
@@ -45,6 +45,16 @@
 							<Plus size={16} />{zh ? '新建团队' : 'New team'}
 						</button>{/if}
 				</header>
+				{#if info.isError}
+					<div class="sharing-actions">
+						<p role="alert" class="notice">
+							{zh ? '无法确认本站是否开放公开名录。' : 'Could not check if this site has a public directory.'}
+						</p>
+						<button class="action frame" disabled={info.isFetching} onclick={() => info.refetch()}>
+							{zh ? '重新检查' : 'Check again'}
+						</button>
+					</div>
+				{/if}
 				{#if selected === 'directory'}<Directory {session} {lang} {nav} {allowPublic} />
 				{:else if selected === 'new'}<Profile {session} {lang} {nav} {allowPublic} />
 				{:else}<Team id={selected} {session} {lang} {nav} {allowPublic} />{/if}

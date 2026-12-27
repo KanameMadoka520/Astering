@@ -2,19 +2,24 @@
 	import * as sdk from '@sdk/sdk.gen'
 	import type { AccountManagementUser, AccountManagementResult } from '@sdk/types.gen'
 	import { onMount } from 'svelte'
+	import { Failure } from '../core/session'
 	import { check, type PanelProps } from './access'
-	import { failure, actions, statusName, type Operation } from './model'
+	import { failure, actions, statusName, units, type Operation } from './model'
 	let {
 		session,
 		lang,
 		row,
 		action,
+		checking,
+		denied,
 		close,
 		success,
 	}: Pick<PanelProps, 'session' | 'lang'> & {
 		row: AccountManagementUser
 		action: Operation
-		close: () => void
+		checking: boolean
+		denied: () => void
+		close: (refresh: boolean) => void
 		success: (data: AccountManagementResult) => void
 	} = $props()
 	let dialog: HTMLDialogElement
@@ -47,11 +52,19 @@
 	})
 	async function submit(e: SubmitEvent) {
 		e.preventDefault()
-		if (busy || failed || username !== row.username || !actions(row, session.user.id).includes(action)) return
+		if (
+			checking ||
+			busy ||
+			failed ||
+			username !== row.username ||
+			!actions(row, session.user.id).includes(action)
+		)
+			return
 		busy = true
 		error = ''
-		const signal = ctl.signal,
-			opts = { client: session.client, signal, path: { id: row.id } }
+		const owner = session,
+			signal = ctl.signal,
+			opts = { client: owner.client, signal, path: { id: row.id } }
 		const body = { confirm_username: username, reason: reason.trim() }
 		try {
 			const result =
@@ -61,10 +74,13 @@
 							...opts,
 							body: { ...body, expected_status: row.status, status: action === 'disable' ? 2 : 0 },
 						})
-			check(session, signal)
+			check(owner, signal)
 			success(result.data)
 		} catch (e) {
-			failed = true
+			if (signal.aborted || owner.signal.aborted) return
+			if (e instanceof Failure && e.status === 403) return denied()
+			// A lost receipt may hide a completed write. Require a fresh read before another attempt.
+			failed = !(e instanceof Failure && [400, 422, 429].includes(e.status))
 			error = failure(e, zh)
 		} finally {
 			busy = false
@@ -77,18 +93,18 @@
 	bind:this={dialog}
 	oncancel={(e) => {
 		e.preventDefault()
-		if (!busy) close()
+		if (!busy) close(failed)
 	}}
 	aria-labelledby="access-heading"
 >
 	<form class="mg-stack" onsubmit={submit} autocomplete="off">
 		<h2 id="access-heading">{label} · @{row.username}</h2>
-		<p>{row.name} · #{row.id} · {statusName(row.status, zh)}</p>
+		<p>{row.name ? row.name + ' · ' : ''}#{row.id} · {statusName(row.status, zh)}</p>
 		<div class="mg-caution">
 			<p>
 				{zh
-					? '将同时撤销此人及其名下机器人的会话、API 令牌和未兑换的授权码。'
-					: 'This revokes sessions, API tokens and pending authorization codes for this account and its bots.'}
+					? '同时撤销此人及其机器人的会话、API 令牌和未兑换的授权码，停止阿罗娜任务。已有项目共享和公开链接保留。'
+					: 'Revokes sessions, API tokens and pending codes for this account and its bots. Arona jobs stop. Project shares and public links remain.'}
 			</p>
 			<p>
 				{zh
@@ -99,7 +115,12 @@
 						' 个令牌和 ' +
 						row.bots +
 						' 个机器人。'
-					: row.sessions + ' sessions, ' + row.api_tokens + ' tokens and ' + row.bots + ' bots on record.'}
+					: units(row.sessions, 'session') +
+						', ' +
+						units(row.api_tokens, 'token') +
+						' and ' +
+						units(row.bots, 'bot') +
+						' on record.'}
 			</p>
 			{#if action === 'revoke'}<p>
 					{zh
@@ -120,23 +141,28 @@
 				rows="2"
 				maxlength="250"
 				bind:value={reason}
-				disabled={busy || failed}></textarea>
+				readonly={busy}></textarea>
 		</label>
 		<label>
 			{zh ? '输入用户名确认' : 'Enter username to confirm'} · {row.username}<input
 				bind:value={username}
 				required
-				disabled={busy || failed}
+				readonly={busy}
 				autocapitalize="off"
 				spellcheck="false"
 			/>
 		</label>
 		{#if error}<p class="mg-error" role="alert">{error}</p>{/if}
+		{#if checking}<p role="status">{zh ? '正在重新核对权限…' : 'Rechecking access…'}</p>{/if}
 		<div class="mg-actions">
-			<button class="action" type="button" disabled={busy} onclick={close}>
+			<button class="action" type="button" aria-disabled={busy} onclick={() => !busy && close(failed)}>
 				{failed ? (zh ? '返回核对' : 'Review list') : zh ? '取消' : 'Cancel'}
 			</button>
-			<button class="action mg-danger" disabled={username !== row.username || busy || failed}>
+			<button
+				class="action mg-danger"
+				disabled={username !== row.username}
+				aria-disabled={busy || failed || checking || username !== row.username}
+			>
 				{busy ? (zh ? '正在提交…' : 'Saving…') : label}
 			</button>
 		</div>

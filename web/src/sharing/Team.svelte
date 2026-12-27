@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { createQuery } from '@tanstack/svelte-query'
+	import { tick } from 'svelte'
+	import { Failure } from '../core/session'
 	import { UserPlus, Trash2, Search, Pencil, LogOut, RefreshCw, X, ShieldCheck } from '@lucide/svelte'
 	import type { TeamReadBody, TeamUser } from '@sdk/types.gen'
 	import { type Context, type Prompt, adminCounts, allowedMemberActions, display, label } from './model'
@@ -15,11 +17,13 @@
 	let editing = $state(false),
 		adding = $state(false),
 		prompt = $state.raw<Prompt>()
-	const stateQuery = createQuery(() => ({
-		...team(session, id),
-		...(editing || adding || prompt ? { refetchOnWindowFocus: false, refetchInterval: 0 } : {}),
-	}))
+	const stateQuery = createQuery(() => team(session, id))
 	let data = $derived(stateQuery.data)
+	let lost = $derived(
+		stateQuery.isError &&
+			stateQuery.error instanceof Failure &&
+			[401, 403, 404].includes(stateQuery.error.status),
+	)
 	let admin = $derived(data?.max_permission === 2),
 		me = $derived(session.user.id!)
 	let page = $state(1),
@@ -33,6 +37,27 @@
 		),
 	)
 	let counts = $derived(adminCounts(members))
+	let leaving = $state(false)
+	let search = $state<HTMLInputElement>()
+	let trigger: HTMLButtonElement | undefined
+	$effect(() => {
+		if (!admin || lost) {
+			if (data && !lost && (editing || adding || (prompt && !leaving))) {
+				message = zh ? '团队权限已变更，现为普通成员。' : 'Your role changed. You are now a member.'
+				void restoreFocus()
+			}
+			editing = false
+			adding = false
+			if (!leaving || lost) prompt = undefined
+		}
+	})
+	async function restoreFocus() {
+		const button = trigger
+		trigger = undefined
+		await tick()
+		if (button?.isConnected && !button.disabled) button.focus()
+		else search?.focus()
+	}
 	let admins = $derived(counts.total)
 	let rows = $derived(
 		list
@@ -53,6 +78,7 @@
 		if (page > 1 && !rows.length) page = 1
 	}
 	function remove(current: TeamReadBody) {
+		leaving = false
 		prompt = {
 			title: zh ? '永久删除团队' : 'Permanently delete team',
 			text: zh
@@ -70,6 +96,7 @@
 	let done = $state(false)
 	function modify(person: TeamUser, toggle: boolean) {
 		const me = person.id === session.user.id
+		leaving = me && !toggle
 		const name = label({ kind: 'user', item: person }, zh)
 		const title = toggle
 			? person.admin
@@ -114,7 +141,11 @@
 	}
 </script>
 
-{#if stateQuery.isError}<Issue {lang} error={stateQuery.error} retry={() => refresh()} />
+{#if stateQuery.isError && (!data || lost || !(editing || adding || prompt))}<Issue
+		{lang}
+		error={stateQuery.error}
+		retry={() => refresh()}
+	/>
 {:else if !data}<p role="status">{zh ? '正在读取团队资料…' : 'Loading team profile…'}</p>
 {:else if editing}
 	<Profile {nav} {session} {lang} {allowPublic} team={data} finish={(saved) => refresh(saved)} />
@@ -126,6 +157,7 @@
 				<span class="role">
 					{data.is_public && allowPublic ? (zh ? '公开' : 'Public') : zh ? '非公开' : 'Private'}
 				</span>
+				<span class={['role', { admin }]}>{admin ? (zh ? '管理员' : 'Admin') : zh ? '成员' : 'Member'}</span>
 			</span>
 			<h2 class="row-name">{data.name}</h2>
 			{#if data.description}<Document html={data.description} />{/if}
@@ -158,8 +190,10 @@
 					<path d="M55 16 70 3h22" stroke="var(--muted)" fill="none" />
 					<rect x="51" y="13" width="7" height="7" stroke="var(--ink)" fill="var(--accent)" />
 				</svg>
-				<div><strong>{members.length}</strong>{zh ? '团队成员' : 'Members'}</div>
-				<div><strong>{admins}</strong>{zh ? '管理员' : 'Admins'}</div>
+				<div>
+					<strong>{members.length}</strong>{zh ? '团队成员' : members.length === 1 ? 'Member' : 'Members'}
+				</div>
+				<div><strong>{admins}</strong>{zh ? '管理员' : admins === 1 ? 'Admin' : 'Admins'}</div>
 			</div>
 			{#if data.external_id}<p class="notice">
 					{zh
@@ -168,10 +202,17 @@
 				</p>{/if}
 			{#if admin}
 				<div class="sharing-actions">
-					<button class="action frame" onclick={() => (editing = true)}>
+					<button class="action frame" disabled={stateQuery.isFetching} onclick={() => (editing = true)}>
 						<Pencil size={15} />{zh ? '编辑资料' : 'Edit profile'}
 					</button>
-					<button class="action critical" onclick={() => remove(data!)}>
+					<button
+						class="action critical"
+						disabled={stateQuery.isFetching}
+						onclick={(e) => {
+							trigger = e.currentTarget
+							remove(data!)
+						}}
+					>
 						<Trash2 size={15} />{zh ? '删除团队' : 'Delete team'}
 					</button>
 				</div>
@@ -182,6 +223,7 @@
 				<label class="sharing-search">
 					<Search size={16} /><input
 						type="search"
+						bind:this={search}
 						placeholder={zh ? '搜索成员' : 'Find members'}
 						aria-label={zh ? '搜索成员' : 'Find members'}
 						bind:value={q}
@@ -199,7 +241,11 @@
 				{#if admin}<button
 						class="action solid add-member"
 						aria-label={zh ? '添加成员' : 'Add member'}
-						onclick={() => (adding = true)}
+						disabled={stateQuery.isFetching}
+						onclick={(e) => {
+							trigger = e.currentTarget
+							adding = true
+						}}
 					>
 						<UserPlus size={17} /><span>{zh ? '添加成员' : 'Add member'}</span>
 					</button>{/if}
@@ -217,11 +263,25 @@
 							<ShieldCheck size={14} />{zh ? '管理员' : 'Admin'}
 						</span>{/if}
 					{#if row.toggle || row.remove}
-						<div class="sharing-actions">
-							{#if row.toggle}<button class="action frame" onclick={() => modify(row.person, true)}>
+						<div class="sharing-actions" role="group" aria-label={'@' + row.person.username}>
+							{#if row.toggle}<button
+									class="action frame"
+									disabled={stateQuery.isFetching}
+									onclick={(e) => {
+										trigger = e.currentTarget
+										modify(row.person, true)
+									}}
+								>
 									{row.person.admin ? (zh ? '降为成员' : 'Make member') : zh ? '设为管理员' : 'Make admin'}
 								</button>{/if}
-							{#if row.remove}<button class="action critical" onclick={() => modify(row.person, false)}>
+							{#if row.remove}<button
+									class="action critical"
+									disabled={stateQuery.isFetching}
+									onclick={(e) => {
+										trigger = e.currentTarget
+										modify(row.person, false)
+									}}
+								>
 									{#if row.me}<LogOut size={15} />{zh ? '退出' : 'Leave'}{:else}<X size={15} />{zh
 											? '移除'
 											: 'Remove'}{/if}
@@ -249,7 +309,14 @@
 			submit={(person, level) => invite(session, id, person, level === 2)}
 			finish={(r) => {
 				if (r === 'cancel') adding = false
-				else void refresh(r === 'saved')
+				else {
+					if (r === 'saved') {
+						q = ''
+						page = 1
+					}
+					void refresh(r === 'saved')
+				}
+				void restoreFocus()
 			}}
 		/>
 	{/if}
@@ -260,6 +327,7 @@
 			close={(failed) => {
 				if (failed || exit || done) void refresh(done)
 				else prompt = undefined
+				if (!exit) void restoreFocus()
 				done = false
 			}}
 		/>{/if}
@@ -377,11 +445,11 @@
 		}
 	}
 	@container sharing (max-width:370px) {
-		.roster .add-member {
-			padding: 0;
+		.roster .sharing-search {
+			flex-basis: calc(100% - 52px);
 		}
-		.add-member span {
-			display: none;
+		.roster .add-member {
+			width: 100%;
 		}
 	}
 </style>
