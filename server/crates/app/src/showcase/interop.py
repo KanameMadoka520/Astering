@@ -18,13 +18,13 @@ zone = timezone(timedelta(hours=8))
 
 
 @contextmanager
-def old_store(go):
+def old_store(go, box):
     # The disposable .81 test process uses its own private tmpfs. Never mount
     # a real files directory. Pin the verified one-off container's directory.
-    ids = identity["output"]("docker","ps","-q","--filter","label=com.docker.compose.project=astering3-lab",
-                             "--filter","label=com.docker.compose.service=baseline",
-                             "--filter","label=com.docker.compose.oneoff=True").split()
-    box, = [cid for cid in ids if f"http://{identity['address'](cid)}:3456/api" == go]
+    # Use the exact ID returned by this context's compose run. Other
+    # suites can stop their unrelated temporary containers at any time.
+    assert re.fullmatch(r"[a-f0-9]{64}",box)
+    assert f"http://{identity['address'](box)}:3456/api" == go
     pid=int(identity["output"]("docker","inspect","-f","{{.State.Pid}}",box))
     assert pid>1
     fd=os.open(f"/proc/{pid}/root/tmp/files/.tcymc-public",os.O_DIRECTORY|os.O_NOFOLLOW)
@@ -38,8 +38,8 @@ def old_store(go):
         os.close(fd)
 
 
-def copy_snapshot(go,target,uid,back=False):
-    with old_store(go) as fd:
+def copy_snapshot(go,box,target,uid,back=False):
+    with old_store(go,box) as fd:
         with os.fdopen(os.open("pages.json",os.O_RDONLY|os.O_NOFOLLOW,dir_fd=fd),"rb") as f:
             stat=os.fstat(f.fileno())
             data=f.read(1024*1024)
@@ -73,7 +73,7 @@ def projection(r):
     return data
 
 
-def checks(go,base,root,accounts):
+def checks(go,box,base,root,accounts):
     (uid,login,token,_),(other_uid,_,second,_) = accounts
     owner,old,reader,anonymous = client(base,token),client(go,token),client(base,second),client(base,None)
     public = "/public/my-page"
@@ -111,7 +111,7 @@ def checks(go,base,root,accounts):
     assert len(b["sources"])==5 and len(b["page"]["events"])==4
     old(publish,body=draft)
     snapshot=root/".tcymc-public/pages.json"
-    copy_snapshot(go,snapshot,uid)
+    copy_snapshot(go,box,snapshot,uid)
     assert identity["normalized"](old(settings))==identity["normalized"](owner(settings))
     page=anonymous(public)
     assert "no-store" in page.headers["Cache-Control"]
@@ -136,7 +136,7 @@ def checks(go,base,root,accounts):
     assert reader(settings).json()["published"] is None
     reader(publish,body={**draft,"projects":[]},code=400)
     assert snapshot.stat().st_mode & 0o777==0o600
-    copy_snapshot(go,snapshot,uid,back=True)
+    copy_snapshot(go,box,snapshot,uid,back=True)
     assert identity["normalized"](old(settings))==identity["normalized"](owner(settings))
     assert projection(client(go,None)(public))==projection(anonymous(public))
     # Chrono can pad a fraction to nine digits. .81 reads time.Time and
@@ -147,7 +147,7 @@ def checks(go,base,root,accounts):
         fixed,n=re.subn(r'("published_at":\s*")[^"]+"',r'\g<1>'+when+'"',original)
         assert n==1
         snapshot.write_text(fixed)
-        copy_snapshot(go,snapshot,uid,back=True)
+        copy_snapshot(go,box,snapshot,uid,back=True)
         a,b=identity["normalized"](old(settings)),identity["normalized"](owner(settings))
         assert a==b and a["published_at"]==when.replace("780","78")
         assert projection(client(go,None)(public))==projection(anonymous(public))
@@ -191,7 +191,7 @@ def checks(go,base,root,accounts):
 
 
 if __name__=="__main__":
-    with identity["servers"]() as (go, server):
+    with identity["servers"](with_container=True) as (go, server, box):
         accounts=[drive["acl"]["register"](server) for _ in range(2)]
         with drive["local_server"](accounts[1][0]) as (rust,root):
-            checks(go,rust,root,accounts)
+            checks(go,box,rust,root,accounts)

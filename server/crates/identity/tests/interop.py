@@ -40,7 +40,7 @@ def wait_for_service(base):
 
 
 @contextmanager
-def servers():
+def servers(*, with_container=False):
     root = ROOT / "server/target"
     binary = root / os.environ.get("ASTERING_TEST_PROFILE", "debug") / "astering"
     if not binary.is_file():
@@ -79,7 +79,7 @@ def servers():
                 wait_for_service(rust)
                 if server.poll() is not None:
                     raise RuntimeError("temporary Rust process exited")
-                yield go, rust
+                yield (go, rust, container) if with_container else (go, rust)
             finally:
                 server.terminate()
                 server.wait(timeout=15)
