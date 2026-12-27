@@ -32,6 +32,7 @@ pub(super) struct Person {
     pub name: String,
     pub preferred_username: String,
     pub nickname: String,
+    pub picture: Option<String>,
     pub vikunja_groups: Vec<Group>,
     pub extra_settings_links: BTreeMap<String, Value>,
 }
@@ -140,6 +141,11 @@ impl Person {
         if self.preferred_username.is_empty() {
             self.preferred_username = other.nickname;
         }
+        if self.picture.as_deref().is_none_or(str::is_empty)
+            || force && other.picture.as_deref().is_some_and(|url| !url.is_empty())
+        {
+            self.picture = other.picture;
+        }
         if self.vikunja_groups.is_empty() || force && !other.vikunja_groups.is_empty() {
             self.vikunja_groups = other.vikunja_groups;
         }
@@ -154,6 +160,7 @@ impl Provider {
         let mut meta = self.refresh(all, false).await?;
         let response: Tokens = all
             .ask(
+                &self.key,
                 &meta.token,
                 Request::Exchange {
                     client: &self.client,
@@ -192,10 +199,13 @@ impl Provider {
             || person.email.is_empty()
             || person.name.is_empty()
             || person.preferred_username.is_empty()
+            // .81 also loads userinfo for a missing profile photo. An
+            // otherwise complete token may omit the user's team grants.
+            || person.picture.as_deref().is_none_or(str::is_empty)
         {
             if let Some(url) = meta.userinfo.as_ref() {
                 let info: Person = all
-                    .ask(url, Request::UserInfo(token.ok_or(REJECTED)?))
+                    .ask(&self.key, url, Request::UserInfo(token.ok_or(REJECTED)?))
                     .await?;
                 person.merge(info, force)?
             } else if force {

@@ -82,7 +82,7 @@ impl PrivateRoute {
         if let Some(pem) = rule.ca_pem {
             builder = builder
                 .tls_built_in_root_certs(false)
-                .add_root_certificate(private_ca(&pem)?);
+                .add_root_certificate(crate::transport::private_root_certificate(&pem)?);
         }
         let client = builder.build().map_err(|_| Failure::Invalid)?;
         Ok(Self {
@@ -121,28 +121,6 @@ fn explicit_ca<'de, D: serde::Deserializer<'de>>(
     de: D,
 ) -> std::result::Result<Option<String>, D::Error> {
     String::deserialize(de).map(Some)
-}
-
-fn private_ca(raw: &str) -> Result<reqwest::Certificate> {
-    let encoded = raw
-        .trim()
-        .strip_prefix("-----BEGIN CERTIFICATE-----")
-        .and_then(|v| v.strip_suffix("-----END CERTIFICATE-----"))
-        .ok_or(Failure::Invalid)?;
-    if raw.len() > 12288
-        || encoded.trim().is_empty()
-        || !encoded
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"+/=\n\r".contains(&b))
-    {
-        return Err(Failure::Invalid);
-    }
-    let [cert]: [reqwest::Certificate; 1] =
-        reqwest::Certificate::from_pem_bundle(raw.trim().as_bytes())
-            .map_err(|_| Failure::Invalid)?
-            .try_into()
-            .map_err(|_| Failure::Invalid)?;
-    Ok(cert)
 }
 
 #[cfg(test)]

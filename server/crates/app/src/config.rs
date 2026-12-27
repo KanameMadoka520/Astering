@@ -11,6 +11,7 @@ pub struct Config {
     pub(crate) secret: String,
     pub(crate) public_url: String,
     pub(crate) auth: astering_identity::IdentityConfig,
+    pub(crate) openid_images: Option<crate::openid::Pending>,
     pub(crate) database: PgConnectOptions,
     pub(crate) connections: u32,
     pub(crate) files: PathBuf,
@@ -69,7 +70,7 @@ impl Config {
         database::Limits::load()?;
         let mut auth = astering_identity::IdentityConfig::new(&secret, &public_url)
             .map_err(|_| "Invalid service configuration")?;
-        crate::openid::configure(&mut auth)?;
+        let openid_images = crate::openid::configure(&mut auth)?;
         auth.timezone = setting("SERVICE_TIMEZONE", "GMT");
         defaults::configure(&mut auth)?;
         auth.caldav_enabled = setting("SERVICE_ENABLECALDAV", "true")
@@ -111,6 +112,7 @@ impl Config {
             connections: positive("DATABASE_MAXOPENCONNECTIONS", 12)?,
             page_max: auth.max_items_per_page,
             auth,
+            openid_images,
             files,
             web_root: read("WEB_ROOT").map(Into::into),
         })

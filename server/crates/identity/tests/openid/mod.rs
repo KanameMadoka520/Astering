@@ -45,6 +45,7 @@ impl Provider {
         let now = chrono::Utc::now().timestamp();
         let mut claims = json!({"sub":"subject-01","iss":ISS,"aud":"public-client","exp":now+300,"iat":now,
            "preferred_username":"fresh","email":"fresh@example.test","email_verified":"true","name":"Real Provider",
+           "picture":format!("{ISS}/img"),
            "vikunja_groups":[{"oidcID":"group-id","name":"SCIENCE","description":"Example"}],
            "extra_settings_links":{"Profile":"https://login.example.test/users/me","Invalid":"javascript:invalid"}});
         match code {
@@ -56,6 +57,11 @@ impl Provider {
             "multi" => claims["aud"] = json!(["public-client", "other"]),
             "nonce" => claims["nonce"] = json!("other"),
             "mismatch" => claims["name"] = json!(""),
+            "supplement" => {
+                claims["picture"] = Value::Null;
+                claims["vikunja_groups"] = json!([]);
+                claims["extra_settings_links"] = json!({});
+            }
             "removed" => claims["vikunja_groups"] = json!([]),
             "unverified" | "linked" => {
                 claims["sub"] = json!(code);
@@ -79,8 +85,14 @@ impl Provider {
 }
 type Work<'a, T> = Pin<Box<dyn Future<Output = Result<T, AuthError>> + Send + 'a>>;
 impl Host for Provider {
-    fn fetch<'a>(&'a self, url: &'a Url, request: OidcRequest<'a>) -> Work<'a, Zeroizing<Vec<u8>>> {
+    fn fetch<'a>(
+        &'a self,
+        provider: &'a str,
+        url: &'a Url,
+        request: OidcRequest<'a>,
+    ) -> Work<'a, Zeroizing<Vec<u8>>> {
         Box::pin(async move {
+            assert_eq!(provider, "signin");
             assert_eq!(url.origin().ascii_serialization(), ISS);
             self.calls.fetch_add(1, Ordering::Relaxed);
             let result = match (url.path(), request) {
@@ -112,8 +124,13 @@ impl Host for Provider {
                     } else {
                         self.issue(code)
                     };
-                    json!({"id_token":token,"access_token":"synthetic"})
+                    json!({"id_token":token,"access_token":code})
                 }
+                ("/userinfo", OidcRequest::UserInfo("supplement")) => json!({
+                    "sub":"subject-01", "picture":format!("{ISS}/img"),
+                    "vikunja_groups":[{"oidcID":"group-id","name":"SCIENCE","description":"Example"}],
+                    "extra_settings_links":{"Profile":"https://login.example.test/account"}
+                }),
                 ("/userinfo", OidcRequest::UserInfo(_)) => {
                     json!({"sub":"wrong-subject","name":"Other"})
                 }
@@ -240,6 +257,15 @@ async fn validated_identity_memberships_totp_and_logout() {
             .fetch_one(&f.db)
     };
     assert_eq!(teams().await.unwrap(), 1);
+    callback(&router, "supplement").await.expect(200);
+    assert_eq!(teams().await.unwrap(), 1);
+    let links: Value =
+        sqlx::query_scalar("SELECT extra_settings_links::jsonb FROM users WHERE id=$1")
+            .bind(id)
+            .fetch_one(&f.db)
+            .await
+            .unwrap();
+    assert_eq!(links["Profile"], "https://login.example.test/account");
     sqlx::query("INSERT INTO totp(user_id,secret,enabled) VALUES($1,'synthetic',true)")
         .bind(id)
         .execute(&f.db)

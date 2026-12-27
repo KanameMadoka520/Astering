@@ -11,30 +11,79 @@ use std::{future::Future, pin::Pin, sync::Arc};
 use url::Url;
 use zeroize::Zeroizing;
 
-pub(crate) fn configure(auth: &mut IdentityConfig) -> Result<(), &'static str> {
+mod images;
+mod private;
+pub(crate) use images::Pending;
+
+pub(crate) fn configure(auth: &mut IdentityConfig) -> Result<Option<Pending>, &'static str> {
     if !setting("AUTH_OPENID_ENABLED", "false")
         .parse::<bool>()
         .map_err(|_| "Invalid auth.openid.enabled")?
     {
-        return Ok(());
+        return Ok(None);
     }
     let raw = Zeroizing::new(setting("AUTH_OPENID_PROVIDERS", ""));
-    auth.set_openid(&raw, Arc::new(Network))
-        .map_err(|_| "Invalid auth.openid.providers")
+    let pin = private::Pin::load(&raw)?.map(Arc::new);
+    let (photos, pending) = match setting("AUTH_OPENID_SYNC_AVATAR", "false").as_str() {
+        "0" | "false" => (None, None),
+        "1" | "true" => {
+            let (sender, queue) = images::channel(pin.clone());
+            (Some(sender), Some(queue))
+        }
+        _ => return Err("Expected ASTERING_AUTH_OPENID_SYNC_AVATAR=true or false"),
+    };
+    auth.set_openid(&raw, Arc::new(Network { pin, photos }))
+        .map_err(|_| "Invalid auth.openid.providers")?;
+    Ok(pending)
 }
 
-struct Network;
+struct Network {
+    pin: Option<Arc<private::Pin>>,
+    photos: Option<images::Sender>,
+}
 
 type Task<'a, T> = Pin<Box<dyn Future<Output = Result<T, AuthError>> + Send + 'a>>;
 impl Host for Network {
-    fn fetch<'a>(&'a self, url: &'a Url, request: Request<'a>) -> Task<'a, Zeroizing<Vec<u8>>> {
+    fn endpoints(
+        &self,
+        provider: &str,
+        token: &Url,
+        jwks: &Url,
+        userinfo: Option<&Url>,
+    ) -> Result<(), AuthError> {
+        if let Some(pin) = self.pin.as_ref() {
+            pin.validate(provider, token, jwks, userinfo)?;
+        }
+        Ok(())
+    }
+
+    fn picture(&self, picture: astering_identity::openid::Picture) {
+        if let Some(sender) = &self.photos
+            && sender.try_send(picture).is_err()
+        {
+            tracing::warn!("OpenID profile image queue busy");
+        }
+    }
+
+    fn fetch<'a>(
+        &'a self,
+        provider: &'a str,
+        url: &'a Url,
+        request: Request<'a>,
+    ) -> Task<'a, Zeroizing<Vec<u8>>> {
         Box::pin(async move {
+            let builder = if let Some(pin) = self.pin.as_ref()
+                && pin.owns(provider, url)?
+            {
+                pin.request(url, &request)?
+            } else if matches!(&request, Request::Exchange { .. }) {
+                checked_post(url.clone()).await.map_err(|_| UNAVAILABLE)?
+            } else {
+                checked_get(url.clone()).await.map_err(|_| UNAVAILABLE)?
+            };
             let builder = match request {
-                Request::Metadata => checked_get(url.clone()).await.map_err(|_| UNAVAILABLE)?,
-                Request::UserInfo(token) => checked_get(url.clone())
-                    .await
-                    .map_err(|_| UNAVAILABLE)?
-                    .bearer_auth(token),
+                Request::Metadata => builder,
+                Request::UserInfo(token) => builder.bearer_auth(token),
                 Request::Exchange {
                     client,
                     secret,
@@ -53,7 +102,7 @@ impl Host for Network {
                         }
                         form.finish()
                     };
-                    let mut request = checked_post(url.clone()).await.map_err(|_| UNAVAILABLE)?;
+                    let mut request = builder;
                     if !post {
                         // RFC 6749 §2.3.1 applies form encoding to both halves
                         // before constructing the HTTP Basic credentials.

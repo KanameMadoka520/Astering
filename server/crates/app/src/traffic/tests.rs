@@ -31,6 +31,7 @@ async fn stream_consumes_exactly_one_allowance() {
         page_max: 50,
         files: directory.path().to_path_buf(),
         web_root: None,
+        openid_images: None,
     };
     let mut app = Application::components(cfg, pool, false).unwrap();
     Arc::get_mut(&mut app.0).unwrap().traffic.enabled = true;

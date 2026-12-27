@@ -54,8 +54,35 @@ pub enum Request<'a> {
     },
     UserInfo(&'a str),
 }
+/// Only scheduled after sign-in commits. No bearer credentials or raw
+/// identity assertions are passed to an avatar downloader.
+pub struct Picture {
+    pub uid: i64,
+    pub first_login: bool,
+    pub provider: String,
+    pub subject: String,
+    pub issuer: String,
+    pub updated: chrono::NaiveDateTime,
+    pub url: Option<Url>,
+}
+
 pub trait Host: Send + Sync {
-    fn fetch<'a>(&'a self, url: &'a Url, request: Request<'a>) -> Work<'a, Zeroizing<Vec<u8>>>;
+    fn picture(&self, _picture: Picture) {}
+    fn endpoints(
+        &self,
+        _provider: &str,
+        _token: &Url,
+        _jwks: &Url,
+        _userinfo: Option<&Url>,
+    ) -> Outcome<()> {
+        Ok(())
+    }
+    fn fetch<'a>(
+        &'a self,
+        provider: &'a str,
+        url: &'a Url,
+        request: Request<'a>,
+    ) -> Work<'a, Zeroizing<Vec<u8>>>;
     fn cleanup<'a>(&'a self, db: &'a mut PgConnection, user: i64, teams: &'a [i64])
     -> Work<'a, ()>;
 }

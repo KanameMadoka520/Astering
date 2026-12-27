@@ -108,16 +108,41 @@ impl Provider {
         if let Some(totp) = secret {
             tx = api.verify_factor(tx, user.id, totp, passcode).await?;
         }
-        if managed {
-            sqlx::query("UPDATE users SET name=$2,email=$3,extra_settings_links=$4,updated=clock_timestamp()
-                WHERE id=$1 AND issuer=$5 AND subject=$6")
-                .bind(user.id).bind(&p.name).bind(&p.email).bind(json!(p.extra_settings_links)).bind(&self.settings.authurl).bind(&p.sub).execute(&mut *tx).await?;
-        }
+        let picture = if managed {
+            let updated:chrono::NaiveDateTime = sqlx::query_scalar(
+                "UPDATE users SET name=$2,email=$3,extra_settings_links=$4,updated=clock_timestamp()
+                WHERE id=$1 AND issuer=$5 AND subject=$6 RETURNING updated")
+                .bind(user.id).bind(&p.name).bind(&p.email).bind(json!(p.extra_settings_links))
+                .bind(&self.settings.authurl).bind(&p.sub).fetch_one(&mut *tx).await?;
+            // Some(None) means a provider stopped returning the photo.
+            // None means it sent an unusable or out-of-scope address. An
+            // invalid suggestion must not reset a previously valid picture.
+            let action = match p.picture.as_deref() {
+                None | Some("") => Some(None),
+                Some(raw) if raw.len() <= 2048 => self
+                    .endpoint(raw)
+                    .ok()
+                    .filter(|url| url.as_str() == raw)
+                    .map(Some),
+                _ => None,
+            };
+            action.map(|url| Picture {
+                uid: user.id,
+                first_login: created,
+                provider: self.key.clone(),
+                issuer: self.settings.authurl.clone(),
+                subject: p.sub.clone(),
+                updated,
+                url,
+            })
+        } else {
+            None
+        };
         self.sync(&mut tx, all, user.id, p).await?;
         if created {
             api.defaults().after_grants(&mut tx, user.id).await?;
         }
-        local::issue_session(
+        let reply = local::issue_session(
             api,
             &user,
             peer,
@@ -125,7 +150,11 @@ impl Provider {
             tx,
             local::LoginMode::OpenId(&self.key, &verified.hint),
         )
-        .await
+        .await?;
+        if let Some(picture) = picture {
+            all.host.picture(picture);
+        }
+        Ok(reply)
     }
     async fn sync(
         &self,

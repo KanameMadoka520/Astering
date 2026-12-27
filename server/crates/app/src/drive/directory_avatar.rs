@@ -5,6 +5,33 @@ use tokio::io::AsyncReadExt;
 
 impl Application {
     pub(crate) async fn directory_avatar(&self, uid: i64, subject: &str, raw: &[u8]) -> Result<()> {
+        self.external_avatar(uid, "ldap", subject, raw, None).await
+    }
+
+    pub(crate) async fn openid_avatar(
+        &self,
+        picture: &astering_identity::openid::Picture,
+        raw: &[u8],
+    ) -> Result<()> {
+        self.external_avatar(
+            picture.uid,
+            &picture.issuer,
+            &picture.subject,
+            raw,
+            Some(picture.updated),
+        )
+        .await
+    }
+
+    async fn external_avatar(
+        &self,
+        uid: i64,
+        issuer: &str,
+        subject: &str,
+        raw: &[u8],
+        version: Option<NaiveDateTime>,
+    ) -> Result<()> {
+        let source = if version.is_some() { "openid" } else { "ldap" };
         let store = &self.0.drive;
         if raw.is_empty() || raw.len() > store.limit {
             return Err(LARGE);
@@ -12,8 +39,9 @@ impl Application {
         let _slot = store.upload_slots.try_acquire().map_err(|_| BUSY)?;
         let current=sqlx::query_as::<_,(String,i64)>(
             "SELECT coalesce(avatar_provider,''),coalesce(avatar_file_id,0)
-             FROM users WHERE id=$1 AND issuer='ldap' AND subject=$2 AND status=0 AND coalesce(bot_owner_id,0)=0")
-            .bind(uid).bind(subject).fetch_optional(&self.0.pool).await?;
+             FROM users WHERE id=$1 AND issuer=$3 AND subject=$2 AND status=0 AND coalesce(bot_owner_id,0)=0
+               AND ($4::timestamp IS NULL OR (updated=$4 AND COALESCE(avatar_provider,'') IN ('','default','openid','initials')))")
+            .bind(uid).bind(subject).bind(issuer).bind(version).fetch_optional(&self.0.pool).await?;
         let Some((provider, original)) = current else {
             return Ok(());
         };
@@ -35,7 +63,7 @@ impl Application {
         if png.len() > store.limit {
             return Err(LARGE);
         }
-        if provider == "ldap"
+        if provider == source
             && original > 0
             && self.same_directory_avatar(uid, original, &png).await?
         {
@@ -46,10 +74,22 @@ impl Application {
         file.size = png.len() as i64;
         file.mime = "image/png".to_owned();
         let mut tx = self.0.pool.begin().await?;
-        let changed=sqlx::query("UPDATE users SET avatar_provider='ldap',avatar_file_id=$3,updated=timezone('UTC',now())
-                WHERE id=$1 AND issuer='ldap' AND subject=$2 AND status=0 AND coalesce(bot_owner_id,0)=0
-                AND coalesce(avatar_file_id,0)=$4 AND coalesce(avatar_provider,'')=$5")
-                .bind(uid).bind(subject).bind(id).bind(original).bind(provider).execute(&mut *tx).await?;
+        let changed = sqlx::query(
+            "UPDATE users SET avatar_provider=$6,avatar_file_id=$3,updated=timezone('UTC',now())
+                WHERE id=$1 AND issuer=$7 AND subject=$2 AND status=0 AND coalesce(bot_owner_id,0)=0
+                AND coalesce(avatar_file_id,0)=$4 AND coalesce(avatar_provider,'')=$5
+                AND ($8::timestamp IS NULL OR updated=$8)",
+        )
+        .bind(uid)
+        .bind(subject)
+        .bind(id)
+        .bind(original)
+        .bind(provider)
+        .bind(source)
+        .bind(issuer)
+        .bind(version)
+        .execute(&mut *tx)
+        .await?;
         if changed.rows_affected() == 1 {
             upload::store_metadata(&mut tx, uid, &file).await?;
             pending.commit();

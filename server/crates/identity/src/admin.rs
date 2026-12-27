@@ -156,6 +156,16 @@ impl Administrator {
     }
 }
 impl Operation {
+    /// Name only, from the operator's provider configuration. Do not fetch
+    /// discovery data or return configuration internals from a directory read.
+    pub fn openid_name(&self, issuer: &str) -> Option<String> {
+        if matches!(issuer, "" | "local" | "ldap") {
+            return None;
+        }
+        let name = self.admin.api.config.provider_name(issuer);
+        (!name.is_empty()).then_some(name)
+    }
+
     pub fn connection(&mut self) -> &mut PgConnection {
         &mut self.tx
     }

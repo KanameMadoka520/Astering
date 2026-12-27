@@ -32,13 +32,17 @@ pub(super) struct Metadata {
 impl Providers {
     pub(super) async fn ask<T: serde::de::DeserializeOwned>(
         &self,
+        provider: &str,
         url: &Url,
         request: Request<'_>,
     ) -> Outcome<T> {
         let _slot = self.slots.acquire().await.map_err(|_| UNAVAILABLE)?;
-        let bytes = tokio::time::timeout(Duration::from_secs(12), self.host.fetch(url, request))
-            .await
-            .map_err(|_| UNAVAILABLE)??;
+        let bytes = tokio::time::timeout(
+            Duration::from_secs(12),
+            self.host.fetch(provider, url, request),
+        )
+        .await
+        .map_err(|_| UNAVAILABLE)??;
         if bytes.len() > 1024 * 1024 {
             return Err(UNAVAILABLE);
         }
@@ -54,7 +58,7 @@ impl Provider {
             .filter(|m| m.fetched.elapsed() < Duration::from_secs(900))
             .cloned()
     }
-    fn endpoint(&self, raw: &str) -> Outcome<Url> {
+    pub(super) fn endpoint(&self, raw: &str) -> Outcome<Url> {
         let url = valid_url(raw).map_err(|_| UNAVAILABLE)?;
         if !self.origins.contains(&url.origin().ascii_serialization()) {
             return Err(UNAVAILABLE);
@@ -67,7 +71,7 @@ impl Provider {
             "{}/.well-known/openid-configuration",
             url.path().trim_end_matches('/')
         ));
-        let data: Discovery = all.ask(&url, Request::Metadata).await?;
+        let data: Discovery = all.ask(&self.key, &url, Request::Metadata).await?;
         if data.issuer != self.settings.authurl {
             return Err(UNAVAILABLE);
         }
@@ -97,7 +101,9 @@ impl Provider {
             return Err(UNAVAILABLE);
         }
         let jwks = self.endpoint(&data.jwks_uri)?;
-        let keys: Keys = all.ask(&jwks, Request::Metadata).await?;
+        all.host
+            .endpoints(&self.key, &token, &jwks, userinfo.as_ref())?;
+        let keys: Keys = all.ask(&self.key, &jwks, Request::Metadata).await?;
         if keys.keys.len() > 128 {
             return Err(UNAVAILABLE);
         }

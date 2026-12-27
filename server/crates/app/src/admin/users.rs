@@ -1,19 +1,28 @@
 use super::*;
 
 async fn projected(
-    db: &mut PgConnection,
+    op: &mut Operation,
     id: i64,
     q: &str,
     size: i64,
     offset: i64,
 ) -> Result<Vec<Value>> {
-    Ok(sqlx::query_scalar(include_str!("users.sql"))
+    let mut rows: Vec<Value> = sqlx::query_scalar(include_str!("users.sql"))
         .bind(id)
         .bind(q)
         .bind(size)
         .bind(offset)
-        .fetch_all(db)
-        .await?)
+        .fetch_all(op.connection())
+        .await?;
+    for row in &mut rows {
+        if let Some(name) = row["issuer"]
+            .as_str()
+            .and_then(|issuer| op.openid_name(issuer))
+        {
+            row["auth_provider"] = Value::String(name);
+        }
+    }
+    Ok(rows)
 }
 
 pub(super) async fn list(
@@ -27,7 +36,7 @@ pub(super) async fn list(
     let total:i64=sqlx::query_scalar(
       "SELECT count(*) FROM users WHERE $1='' OR username ILIKE '%'||$1||'%' OR email ILIKE '%'||$1||'%'")
       .bind(search).fetch_one(op.connection()).await?;
-    let items = projected(op.connection(), 0, search, page.size, page.offset).await?;
+    let items = projected(&mut op, 0, search, page.size, page.offset).await?;
     op.finish(Some(Event::UsersListed)).await?;
     Ok(page.response(&app, "PaginatedAdminUser", items, total))
 }
@@ -36,7 +45,7 @@ async fn respond(app: &Application, mut op: Operation, user: i64) -> Result<Json
     if user < 1 {
         return Err(Problem::invalid());
     }
-    let item = projected(op.connection(), user, "", 1, 0)
+    let item = projected(&mut op, user, "", 1, 0)
         .await?
         .pop()
         .ok_or_else(Problem::conflict)?;

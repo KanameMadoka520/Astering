@@ -32,6 +32,7 @@ async fn complete_router_starts_and_scopes_the_ui_fallback() {
             connections: 1,
             page_max: 50,
             web_root: ui.then(|| dist.clone()),
+            openid_images: None,
             files: files.clone(),
         };
         let app = Application::assemble(cfg, pool.clone()).unwrap().routes();

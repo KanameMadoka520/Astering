@@ -233,6 +233,9 @@ impl Application {
             },
             web_root: cfg.web_root,
         }));
+        if serve && let Some(pending) = cfg.openid_images {
+            pending.listen(Arc::downgrade(&app.0))
+        }
         if serve && let Some(pending) = directory {
             pending.listen(Arc::downgrade(&app.0))
         }

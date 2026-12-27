@@ -103,6 +103,7 @@ pub(crate) fn config(options: PgConnectOptions, files: PathBuf) -> Config {
         connections: 4,
         page_max: 50,
         web_root: None,
+        openid_images: None,
         files,
     }
 }

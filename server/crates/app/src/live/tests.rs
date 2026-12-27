@@ -62,6 +62,7 @@ pub(crate) async fn isolated<F: std::future::Future<Output = ()> + Send + 'stati
             files: dir.path().to_owned(),
             page_max: 50,
             web_root: None,
+            openid_images: None,
         })
         .await
         .unwrap();

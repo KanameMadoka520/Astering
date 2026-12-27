@@ -517,5 +517,28 @@ async fn wire(
     Ok(a)
 }
 
+/// Parse one operator-supplied root for one private HTTPS client only.
+pub fn private_root_certificate(raw: &str) -> Result<reqwest::Certificate> {
+    let encoded = raw
+        .trim()
+        .strip_prefix("-----BEGIN CERTIFICATE-----")
+        .and_then(|v| v.strip_suffix("-----END CERTIFICATE-----"))
+        .ok_or(Failure::Invalid)?;
+    if raw.len() > 12288
+        || encoded.trim().is_empty()
+        || !encoded
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"+/=\n\r".contains(&b))
+    {
+        return Err(Failure::Invalid);
+    }
+    let [cert]: [reqwest::Certificate; 1] =
+        reqwest::Certificate::from_pem_bundle(raw.trim().as_bytes())
+            .map_err(|_| Failure::Invalid)?
+            .try_into()
+            .map_err(|_| Failure::Invalid)?;
+    Ok(cert)
+}
+
 #[cfg(test)]
 mod tests;
