@@ -312,20 +312,14 @@ impl Legacy {
                 if result["pause"] == "review"
                     && result["pending"]["status"] == "prepared"
                     && result["pending"]["approved"] != true
-                    && !pending.is_empty() =>
-            {
-                ()
-            }
+                    && !pending.is_empty() => {}
             Some("awaiting_input") if result["pause"] == "question" && !pending.is_empty() => (),
             Some("paused") if result["pause"] == "budget" => (),
             Some("failed" | "running" | "interrupted" | "stopped")
                 if pending.is_empty()
                     && matches!(result["stage"].as_str(), Some("model" | "compacting"))
                     && result["pending"].is_null()
-                    && result["pause"].as_str().is_none_or(str::is_empty) =>
-            {
-                ()
-            }
+                    && result["pause"].as_str().is_none_or(str::is_empty) => {}
             _ => return Err(Boundary::Unsettled),
         }
         let page = state
