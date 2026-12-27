@@ -10,7 +10,7 @@ use axum::{
     extract::{FromRequest, Request},
     http::{StatusCode, header},
 };
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 type Result<T> = std::result::Result<T, Rejection>;
 
@@ -56,7 +56,7 @@ impl<S: Send + Sync, const LIMIT: usize> FromRequest<S> for Document<LIMIT> {
 fn decode(media: &str, data: &[u8], limit: usize) -> Result<Value> {
     let doc: Value = match media {
         "application/merge-patch+shorthand" => {
-            shorthand(std::str::from_utf8(data).map_err(|_| Rejection::invalid())?)?
+            shorthand::parse(std::str::from_utf8(data).map_err(|_| Rejection::invalid())?)?
         }
         ""
         | "application/json"
@@ -89,63 +89,7 @@ fn decode(media: &str, data: &[u8], limit: usize) -> Result<Value> {
     Ok(doc)
 }
 
-// Flat shorthand: bare UTF-8 words, JSON-quoted strings (including commas,
-// escapes or numeric strings), numbers and booleans. Never interpret keys
-// as paths here. Refuse ambiguous syntax rather than writing a partial edit.
-fn shorthand(raw: &str) -> Result<Value> {
-    if let Ok(doc @ Value::Object(_)) = serde_json::from_str(raw) {
-        return Ok(doc);
-    }
-    let input = raw
-        .trim()
-        .strip_prefix('{')
-        .and_then(|s| s.strip_suffix('}'))
-        .ok_or_else(Rejection::invalid)?;
-    let mut result = Map::new();
-    let mut rest = input.trim_start();
-    while !rest.is_empty() {
-        let (key, tail) = rest.split_once(':').ok_or_else(Rejection::invalid)?;
-        let key = key.trim();
-        if key.is_empty()
-            || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            || result.len() >= MAX_EDITS
-        {
-            return Err(Rejection::invalid());
-        }
-        let tail = tail.trim_start();
-        let value = if tail.starts_with('"') {
-            let mut stream = serde_json::Deserializer::from_str(tail).into_iter::<String>();
-            let s = stream
-                .next()
-                .and_then(|i| i.ok())
-                .ok_or_else(Rejection::invalid)?;
-            rest = tail[stream.byte_offset()..].trim_start();
-            Value::String(s)
-        } else {
-            let end = tail.find(',').unwrap_or(tail.len());
-            let token = tail[..end].trim();
-            if token.is_empty() || token.contains(['[', ']', '{', '}', '"', '\\']) {
-                return Err(Rejection::invalid());
-            }
-            rest = &tail[end..];
-            serde_json::from_str(token).unwrap_or_else(|_| Value::String(token.to_owned()))
-        };
-        if result.insert(key.to_string(), value).is_some() {
-            return Err(Rejection::invalid());
-        }
-        if rest.is_empty() {
-            break;
-        }
-        rest = rest
-            .strip_prefix(',')
-            .ok_or_else(Rejection::invalid)?
-            .trim_start();
-        if rest.is_empty() {
-            return Err(Rejection::invalid());
-        }
-    }
-    Ok(Value::Object(result))
-}
+mod shorthand;
 
 #[cfg(test)]
 mod tests {
@@ -169,8 +113,8 @@ mod tests {
             "{a:1,a:2}",
             "{a:1,}",
             "{t: \"x\"extra}",
-            "{items[]: 1}",
-            "{task.title: x}",
+            "{items[bad]: 1}",
+            "{task..title: x}",
         ] {
             assert!(parse(media, bad.as_bytes()).is_err())
         }
