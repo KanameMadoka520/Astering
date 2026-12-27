@@ -38,8 +38,9 @@ CROSS = 'assignee_contention automations_clock legacy_grants project_keys webhoo
 # Existing identity fixture. No destructive tests, external services or licence overrides.
 MODULES = '''admin client_notifications collaboration compass dav drive notes notifications
              realtime retirement shares showcase system time_entries tokens versions'''.split()
+PEERS = "oidc_tls oidc_legacy private_mcp_tls".split()
 SUITES = {name: HERE / (name + '_http.py') for name in SINGLE + PAIRED}
-SUITES.update({name: HERE / (name + '.py') for name in CROSS})
+SUITES.update({name: HERE / (name + '.py') for name in CROSS + PEERS})
 SUITES.update({'app_' + name: ROOT / 'server/crates/app/src' / name / 'interop.py' for name in MODULES})
 AUTH = ROOT / 'server/crates/identity/tests'
 CHAT = ROOT / 'server/crates/conversations/tests/legacy'
