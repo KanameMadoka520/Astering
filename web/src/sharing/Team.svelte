@@ -2,7 +2,7 @@
 	import { createQuery } from '@tanstack/svelte-query'
 	import { UserPlus, Trash2, Search, Pencil, LogOut, RefreshCw, X, ShieldCheck } from '@lucide/svelte'
 	import type { TeamReadBody, TeamUser } from '@sdk/types.gen'
-	import { type Context, type Prompt, allowedMemberActions, display, label } from './model'
+	import { type Context, type Prompt, adminCounts, allowedMemberActions, display, label } from './model'
 	import { team, removeTeam, invite, membership } from './service'
 	import Issue from '../shell/Issue.svelte'
 	import Document from '../editor/Document.svelte'
@@ -32,11 +32,12 @@
 			[m.name, m.username].some((t) => (t ?? '').toLowerCase().includes(q.trim().toLowerCase())),
 		),
 	)
-	let admins = $derived(members.filter((m) => m.admin).length)
+	let counts = $derived(adminCounts(members))
+	let admins = $derived(counts.total)
 	let rows = $derived(
 		list
 			.slice((page - 1) * 40, page * 40)
-			.map((person) => ({ person, ...allowedMemberActions(data!, person, me, admin, admins) })),
+			.map((person) => ({ person, ...allowedMemberActions(data!, person, me, admin, counts) })),
 	)
 	async function refresh(saved = false) {
 		adding = false
@@ -195,8 +196,12 @@
 				>
 					<RefreshCw size={16} />
 				</button>
-				{#if admin}<button class="action solid" onclick={() => (adding = true)}>
-						<UserPlus size={17} />{zh ? '添加成员' : 'Add member'}
+				{#if admin}<button
+						class="action solid add-member"
+						aria-label={zh ? '添加成员' : 'Add member'}
+						onclick={() => (adding = true)}
+					>
+						<UserPlus size={17} /><span>{zh ? '添加成员' : 'Add member'}</span>
 					</button>{/if}
 			</div>
 			{#if message}<p role="status" class="notice">{message}</p>{/if}
@@ -204,7 +209,9 @@
 				<div class="sharing-record">
 					<div class="sharing-person">
 						<strong class="row-name">{display(row.person)}{row.me ? (zh ? '（我）' : ' (you)') : ''}</strong>
-						<small class="row-name">@{row.person.username}</small>
+						<small class="row-name">
+							@{row.person.username}{row.person.bot_owner_id ? (zh ? ' · 机器人' : ' · Bot') : ''}
+						</small>
 					</div>
 					{#if row.person.admin}<span class="role admin">
 							<ShieldCheck size={14} />{zh ? '管理员' : 'Admin'}
@@ -221,7 +228,9 @@
 								</button>{/if}
 						</div>
 					{:else if row.lastAdmin && row.me}<small>
-							{zh ? '需先设立另一位管理员才能退出。' : 'Appoint another admin to leave.'}
+							{zh
+								? '退出前，请先将另一位团队成员设为管理员。'
+								: 'Appoint another person as admin before leaving.'}
 						</small>{/if}
 				</div>
 			{:else}<p>{zh ? '未找到匹配成员。' : 'No members matched.'}</p>{/each}
@@ -328,6 +337,51 @@
 		}
 		.summary .meter {
 			width: 48px;
+		}
+	}
+	@container sharing (max-width:580px) {
+		.intro h2 {
+			font-size: 1.15rem;
+			text-wrap: balance;
+		}
+		.intro :global(.prose) {
+			font-size: 0.9rem;
+			line-height: 1.6;
+		}
+		.intro :global(.prose > :first-child) {
+			margin-block-start: 0;
+		}
+		.intro :global(.prose > :last-child) {
+			margin-block-end: 0;
+		}
+		.summary {
+			gap: 10px;
+			margin-block: 8px;
+			padding-block: 6px;
+		}
+		.summary .meter {
+			width: 42px;
+		}
+		.intro .sharing-actions {
+			margin-top: 8px;
+		}
+		.roster .sharing-bar {
+			padding-bottom: 6px;
+		}
+		.roster .sharing-search {
+			min-width: min(100%, 125px);
+		}
+		.roster .sharing-bar > button {
+			min-width: 44px;
+			min-height: 44px;
+		}
+	}
+	@container sharing (max-width:370px) {
+		.roster .add-member {
+			padding: 0;
+		}
+		.add-member span {
+			display: none;
 		}
 	}
 </style>

@@ -19,7 +19,7 @@
 	<section class="sharing-ui drive-ui" aria-label={zh ? '团队' : 'Teams'}>
 		{#key selected}
 			<div class="sharing-sheet">
-				<header class="sharing-head">
+				<header class={['sharing-head', { inside: selected !== 'directory' }]}>
 					<div>
 						{#if selected !== 'directory'}<button class="action" onclick={() => nav.go('/teams')}>
 								<ArrowLeft size={16} />{zh ? '全部团队' : 'All teams'}

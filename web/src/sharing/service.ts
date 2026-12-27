@@ -274,10 +274,11 @@ export function describe(error: unknown, zh: boolean) {
 		return zh
 			? '对象已经在名单中，请刷新后直接修改。'
 			: 'Already on the list. Refresh to edit the existing entry.'
-	if (e?.code === 6011 || e?.code === 6006)
+	if (e?.code === 6006) return zh ? '团队至少需要保留一名成员。' : 'Keep at least one member on the team.'
+	if (e?.code === 6011)
 		return zh
-			? '需先指定另一名管理员才能离开或降级。'
-			: 'Appoint another administrator before leaving or stepping down.'
+			? '请先将另一位使用中且未申请注销的成员设为管理员。机器人无法接管团队。'
+			: 'Choose another person with an active account as admin. Bots and accounts pending deletion cannot take over.'
 	if (e?.code === 6010)
 		return zh ? '请在外部身份服务中移除该成员。' : 'Remove this member at your identity provider.'
 	if (e?.status === 412 || e?.status === 409)

@@ -53,20 +53,31 @@ export function route(path: string): number | 'new' | 'directory' {
 export function validTeamName(name: string) {
 	return !!name.trim() && [...name.trim()].length <= 250
 }
+export function adminCounts(members: TeamUser[] = []) {
+	let total = 0,
+		people = 0
+	for (const member of members) {
+		if (!member.admin) continue
+		total++
+		if (!member.bot_owner_id) people++
+	}
+	return { total, people }
+}
 export function allowedMemberActions(
 	team: Team,
 	person: TeamUser,
 	current: number,
 	admin: boolean,
-	adminCount = team.members?.filter((m) => m.admin).length,
+	counts = adminCounts(team.members ?? []),
 ) {
-	const lastAdmin = !!person.admin && (adminCount ?? 0) <= 1
+	const lastAdmin = !!person.admin && (counts.total <= 1 || (!person.bot_owner_id && counts.people <= 1))
+	const foreignBot = !!person.bot_owner_id && current !== person.bot_owner_id
 	const me = person.id === current
 	return {
 		me,
 		lastAdmin,
 		remove: (admin || me) && !lastAdmin && !team.external_id && (team.members?.length ?? 0) > 1,
-		toggle: admin && !lastAdmin,
+		toggle: admin && !lastAdmin && (!foreignBot || !!person.admin),
 	}
 }
 export function parents(current: Project, projects: Project[]) {

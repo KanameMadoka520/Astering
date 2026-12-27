@@ -161,6 +161,22 @@
 		gap: 6px;
 		margin-block-end: 10px;
 	}
+	.sharing-head.inside {
+		padding-bottom: 9px;
+	}
+	.sharing-head.inside > div:first-child {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 4px 12px;
+	}
+	.sharing-head.inside h1 {
+		font-size: 1.28rem;
+		margin: 0;
+	}
+	.sharing-head.inside .action {
+		min-height: 40px;
+	}
 	.sharing-ui .sharing-record {
 		gap: 8px;
 	}

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+	adminCounts,
 	allowedMemberActions,
 	label,
 	inherited,
@@ -47,6 +48,21 @@ describe('Team access and sharing', () => {
 			remove: true,
 			toggle: true,
 		})
+	})
+	it('keeps a human administrator and allows revocation of a bot owned by someone else', () => {
+		const bot = { id: 3, admin: true, bot_owner_id: 2 }
+		const team = { members: [owner, participant, bot] }
+		const counts = adminCounts(team.members)
+		expect(counts).toEqual({ total: 2, people: 1 })
+		expect(allowedMemberActions(team, owner, 1, true, counts)).toMatchObject({
+			lastAdmin: true,
+			remove: false,
+			toggle: false,
+		})
+		expect(allowedMemberActions(team, bot, 1, true)).toMatchObject({ remove: true, toggle: true })
+		const unprivileged = { ...bot, admin: false }
+		expect(allowedMemberActions(team, unprivileged, 1, true)).toMatchObject({ remove: true, toggle: false })
+		expect(allowedMemberActions(team, unprivileged, 2, true).toggle).toBe(true)
 	})
 	it('does not expose email in labels or invent the names of hidden teams', () => {
 		expect(label({ kind: 'team', item: { id: 3 } }, false)).toBe('Private team #3')
