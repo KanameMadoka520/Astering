@@ -678,9 +678,9 @@ nice -n 15 cargo test --locked -j1 --all-features -p astering-conversations --li
 
 `server/crates/conversations/tests/legacy/tool-cases.json` 给出合成用户、任务和授权操作。旧版在临时 SQLite 上运行 .81 的真实执行器。Rust 在隔离的 PostgreSQL 测试 schema 上通过应用的 `Tools::prepare` 与 `Tools::execute` 调用相同工具。两边独立解析项目、任务、附件、用户、顺序版本与恢复摘要，不复制生产数据。比对可见内容、错误分支及下一步使用结果所需的字段。生成时间、自动 ID、完整回执文本与模型看到的精简投影允许不同，不能仅凭字段数量判定一致。
 
-先进入 `server/crates/conversations` 运行 `python3 -Bu tests/legacy/archived.py --runtime`。此脚本从 `v2.7.1-aster.81` 对应的固定提交只解出旧源码和构建清单，使用临时测试覆盖文件与原版 `mage -v test:filter`。测试夹具注册 .81 原有评论校验器，创建真实测试会话，并像旧执行器一样给审批写操作分配独立请求编号。只允许本机缓存的 Go 依赖，禁止并行运行另一个 Mage。可省略 `--runtime` 只运行操作清单。测试启动器检查用例实际执行数，不会把“没有匹配测试”当作成功。
+先进入 `server/crates/conversations` 运行 `python3 -Bu tests/legacy/archived.py --runtime`。此脚本从 `v2.7.1-aster.81` 对应的固定提交只解出旧源码和构建清单，只在临时解出的源码中放入测试文件，运行原版 `mage -v test:filter`。测试夹具注册 .81 原有评论校验器，创建真实测试会话，并像旧执行器一样给审批写操作分配独立请求编号。只允许本机缓存的 Go 依赖，禁止并行运行另一个 Mage。可省略 `--runtime` 只运行操作清单。测试启动器检查用例实际执行数，不会把“没有匹配测试”当作成功。
 
-按本文件上文设置隔离的 `ASTERING_TEST_PG` 后进入 `server`，执行 `cargo test --locked --offline -p astering -j1 --lib assistant:: -- --skip lab_ --include-ignored --nocapture --test-threads=1`。这个选择明确跳过使用另一套独立环境的 lab 测试，不接触线上模型、凭据或用户数据。只查看操作名、阶段、返回键名以及合成断言结果。
+按本文件上文设置隔离的 `ASTERING_TEST_PG` 后进入 `server`，执行 `cargo test --locked --offline -p astering -j1 --lib assistant:: -- --skip lab_ --skip assistant_board_journey --include-ignored --nocapture --test-threads=1`。这个选择明确跳过需要独立环境的 lab 测试和单独运行的浏览器看板旅程，不接触线上模型、凭据或用户数据。只查看操作名、阶段、返回键名以及合成断言结果。
 
 ### 跨看板完成与重复任务
 
@@ -722,3 +722,12 @@ nice -n15 tools/rewrite/lab run python3 -Bu tools/rewrite/agent_lifecycle.py
 `stop_during_unconfirmed_write` 在隔离库中让模拟工具抵达写入边界，再尝试其他账户停止、本人停止、提交结果未知、重试、原请求重放。最终只记录一个执行编号，状态为 `unknown`，主错误为 `WRITE_UNCERTAIN`，重试返回 409，重放只取回同一回执。归档中的 `SAVE_FAILED` 和 `WRITE_UNCERTAIN` 也不会获得可重试标识。
 
 在上述隔离测试环境进入 `server`，运行 `cargo test --locked --offline -p astering-conversations --all-features -j1 --lib -- --include-ignored --test-threads=1 stop_during_unconfirmed_write private_profiles resume_v81 sharing_and_credential_boundaries http::runs::standalone::tests http::runs::precondition::tests http::runs::compact::tests`，7 项通过。进入 `web`，运行 `pnpm exec vitest run src/conversations/recovery.test.ts` 和 `pnpm run typecheck`，15 项通过，类型检查零错误和警告。证据为 `server/target/conversations-fence1-{test,ui,check}.log`。
+
+### 聊天图片与背景工具对照
+
+清单把已有的 118 步扩展至 140 步，覆盖 81 个应用工具。新增合成会话直接上传一张小图，先查找和附加到网盘，再审批设为项目背景、核对实体编号、清除，最后把同一张图插入任务描述的两段文字中间，移到首段之前、改替代文本、从正文移除。校验移除后的正文版本回到原值，任务附件仍在，网盘再次保存仍返回原编号。未授权账户读取任务布局和背景、使用过期布局再次插图和使用过期图片指纹移除均应拒绝。
+
+- 旧执行器在无外部模型的合成回合中发现和调用图片工具，设背景触发原版审批。首次测试夹具漏设执行器策略，收到审核请求后未按测试预期继续。现将执行器和输入置于相同策略下并显式批准。Rust 首次测试因重复绑定笔记和图片的修订编号失败。已分开命名，并在旧版启动前检查所有步骤中未定义和重复的绑定。
+- `server/target/conversations-go-img2.log` 记录 140 步和额外 27 项原有回归通过。测试只在临时目录内加入测试文件，避免每次不同的覆盖路径进入依赖编译参数。未改动原 Go 源码。
+- Gate47 首次把需要浏览器目录的 `assistant_board_journey` 一并选中，因缺少独立启动环境未通过，其余 26 项通过。单独筛选 `domain::legacy::v81_tool_journey --include-ignored --nocapture --test-threads=1` 复跑通过。按上文命令对比 `conversations-go-img2.log` 和 `conversations-rust-img3.log`，输出 `conversations-action-diff6.log`，确认 140 步的工具标识和成功或拒绝均符合预期，其中 21 步为预期拒绝。
+- 结果只表示上述动作与逐步断言通过。对比报告列出 62 个工具的顶层返回键差异。旧版写任务图片时附回完整任务对象，Rust 只给出摘要、附件和正文修订等回执，另有工具可读完整详情。这套清单不涵盖模型选工具准确率、其他参数组合、MCP 服务真实外连或整套网页流程。

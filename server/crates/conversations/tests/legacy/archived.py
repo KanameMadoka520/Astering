@@ -78,7 +78,36 @@ def pg_lock():
         archive(pg=ip)
 
 
+def check_bindings(path):
+    # Both interpreters resolve symbols from their own generated identifiers.
+    # Catch shadowing and forward references before either DB test starts.
+    available = {"$project", "$first", "$done", "$view", "$image", "$this_year",
+                 "$other", "$other_name", "$invite"}
+
+    def validate(value, index):
+        if isinstance(value, dict):
+            for item in value.values():
+                validate(item, index)
+        elif isinstance(value, list):
+            for item in value:
+                validate(item, index)
+        elif isinstance(value, str) and value.startswith("$") and value not in available:
+            raise ValueError(f"Unknown binding {value} at step {index}")
+
+    for i, row in enumerate(json.loads(path.read_text())):
+        validate(row["args"], i)
+        for key in row.get("bind", {}):
+            if key in available or not key.startswith("$"):
+                raise ValueError(f"Invalid or duplicate binding {key} at step {i}")
+            available.add(key)
+            if key == "$date":
+                available.update({"$year", "$month"})
+        validate(row.get("check", {}), i)
+
+
 def archive(runtime=False, pg=None):
+    if not pg:
+        check_bindings(HERE / "tool-cases.json")
     cache = SERVER / "target"
     cache.mkdir(exist_ok=True)
     env = {"PATH": os.environ["PATH"], "LC_ALL": "C"}
@@ -97,20 +126,19 @@ def archive(runtime=False, pg=None):
                         "pkg", "frontend/embed.go"], cwd=ROOT, env=env, check=True)
         subprocess.run(["tar", "-xf", bundle], cwd=src, env=env, check=True)
         dst = src / "pkg" / "routes" / "api" / "v2"
-        shutil.copyfile(HERE / "tool-cases.json", dst / "a3-cases.json")
-        overlay = temp / "extra.json"
-        fake = dst / "a3_archived_actions_test.go"
-        assert not fake.exists()
-        # routes imports apiv2; the internal fixture cannot import it back.
-        # Execute the pinned validator registrations, including dbtext, unchanged.
-        original = (src / "pkg" / "routes" / "validation.go").read_text()
-        assert original.count("package routes") == 1
-        validators = temp / "validation_test.go"
-        validators.write_text(original.replace("package routes", "package apiv2", 1))
-        replace = {
-            str(fake): str(HERE / "actions.go.in"),
-            str(dst / "a3_validators_test.go"): str(validators),
-        }
+        # Install test-only additions in the private extraction. A per-run
+        # -overlay path enters Go's trimpath flags even for dependencies,
+        # causing redundant compilation and large temporary caches.
+        if not pg:
+            shutil.copyfile(HERE / "tool-cases.json", dst / "a3-cases.json")
+            fixture = dst / "a3_archived_actions_test.go"
+            assert not fixture.exists()
+            shutil.copyfile(HERE / "actions.go.in", fixture)
+            # routes imports apiv2; the internal fixture cannot import it back.
+            original = (src / "pkg" / "routes" / "validation.go").read_text()
+            assert original.count("package routes") == 1
+            with (dst / "a3_validators_test.go").open("x") as validators:
+                validators.write(original.replace("package routes", "package apiv2", 1))
         if pg:
             local_config = temp / "a3-locked.yaml"
             local_config.write_text(json.dumps({
@@ -121,11 +149,12 @@ def archive(runtime=False, pg=None):
                 },
             }))
             env["A3_ISOLATED_DB_CONFIG"] = str(local_config)
-            replace = {str(dst / "a3_pg_lock_test.go"): str(HERE / "pg_lock.go.in")}
-        overlay.write_text(json.dumps({"Replace": replace}))
+            fixture = dst / "a3_pg_lock_test.go"
+            assert not fixture.exists()
+            shutil.copyfile(HERE / "pg_lock.go.in", fixture)
         env.update(HOME=str(temp), TMPDIR=str(temp), RELEASE_VERSION="v2.7.1-aster.81",
                    GOTELEMETRY="off", GOPROXY="off", GOWORK="off", GOTOOLCHAIN="local",
-                   GOMAXPROCS="1", GOFLAGS=f"-overlay={overlay} -mod=readonly -p=1 -buildvcs=false",
+                   GOMAXPROCS="1", GOFLAGS="-mod=readonly -p=1 -buildvcs=false",
                    A3_ISOLATED_TOOL_CASES="run")
         tests = [PG_LOCK] if pg else ["TestA3ArchivedToolActions"]
         if runtime:

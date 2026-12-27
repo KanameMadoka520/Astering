@@ -50,6 +50,7 @@ async fn check(app: Application) {
         owner,
         reader,
         visitor,
+        token,
         ..
     } = lab(app).await;
     let views = invoke(
@@ -91,21 +92,30 @@ async fn check(app: Application) {
         .collect::<std::collections::BTreeSet<_>>();
     let rejected = cases.iter().filter(|case| case.deny).count();
     // A reduced or malformed archive must not silently pass this journey.
-    assert_eq!((cases.len(), names.len(), rejected), (118, 74, 17));
+    assert_eq!((cases.len(), names.len(), rejected), (140, 81, 21));
+    let chat = Chat::new(&app, &token).await;
+    let image = chat.upload().await;
+    ids.insert("$image".into(), image["id"].clone());
     for (n, step) in cases.into_iter().enumerate() {
         let actor = match step.actor.as_str() {
-            "" => &owner,
+            "" | "chat" => &owner,
             "reader" => &reader,
             "other" | "hidden" => &visitor,
             _ => panic!("unknown fixture identity"),
         };
         let args = expand(json!(step.args), &ids);
-        let reply = invoke(&app, actor, &step.tool, args).await;
+        let reply = if step.actor == "chat" {
+            image_action(&chat, &step.tool, args, &image["id"]).await
+        } else {
+            invoke(&app, actor, &step.tool, args).await
+        };
         if step.deny {
             let Err(err) = reply else {
                 panic!("step {n} {} must fail closed", step.tool)
             };
-            let expected = if step.actor.is_empty() {
+            let expected = if step.actor == "chat" {
+                matches!(err, ToolError::Conflict)
+            } else if step.actor.is_empty() {
                 matches!(
                     err,
                     ToolError::Denied
@@ -154,4 +164,46 @@ async fn check(app: Application) {
             .unwrap_or_default();
         eprintln!("case {n:02} {} keys={keys}", step.tool);
     }
+}
+
+// Keep the image subject tied to an authenticated chat. The script supplies
+// only discovery and invocation JSON. The service reopens the attachment,
+// checks the current user, validates the preview and executes the real tool.
+async fn image_action(
+    chat: &Chat,
+    name: &str,
+    args: Value,
+    id: &Value,
+) -> std::result::Result<Value, ToolError> {
+    let settings = if name == "list_project_background_images" {
+        json!({"attachment_ids":[id]})
+    } else {
+        json!({})
+    };
+    let must_review = args["request_review"] == true;
+    let state = if must_review {
+        "awaiting_approval"
+    } else {
+        "completed"
+    };
+    let mut turn = chat.dispatch(name, args, settings, state).await;
+    if must_review {
+        let pending = &turn["result"]["pending"];
+        assert_eq!(pending["tool"], name);
+        let preview: Value = serde_json::from_str(pending["after"].as_str().unwrap()).unwrap();
+        assert!(
+            preview["preview_jpeg"]
+                .as_str()
+                .is_some_and(|s| s.len() > 40)
+        );
+        turn = chat.approve(&turn).await;
+    }
+    let final_action = action(&turn);
+    assert_eq!(final_action["tool"], name);
+    let response: Value = serde_json::from_str(final_action["result"].as_str().unwrap()).unwrap();
+    if final_action["success"] != true {
+        assert_eq!(response["error_code"], "RESOURCE_CONFLICT", "{name}");
+        return Err(ToolError::Conflict);
+    }
+    Ok(response)
 }

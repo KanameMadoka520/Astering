@@ -1,4 +1,4 @@
-// Test overlay. This file is compiled only against the pinned .81 archive.
+// Test fixture. This file is compiled only against the pinned .81 archive.
 package apiv2
 
 import (
@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/KanameMadoka520/Astering/pkg/config"
 	"github.com/KanameMadoka520/Astering/pkg/modules/tcyai"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -44,7 +45,66 @@ func archivedPath(value any, path string) any {
 	return value
 }
 
-func archivedToolCase(t *testing.T, e *aiExecution, row archivedCase, ids map[string]any) (string, error) {
+// Run the archived runtime's own scope checks and source catalog. Inject a
+// single tool round, as returned by the model, with the model-round budget
+// already consumed. The archived loop must stop before any provider request.
+func archivedImageCase(t *testing.T, e *aiExecution, row archivedCase, ctx context.Context, image tcyai.ChatAttachment) (tcyai.Operation, string, error) {
+	t.Helper()
+	in := e.input
+	in.Message = "image tool integration"
+	in.AttachmentOwner = e.auth.GetID()
+	in.AttachmentIDs = []string{image.ID}
+	in.ServerAttachments = []tcyai.ChatAttachment{image}
+	in.MaxRounds = 1
+	in.StopAtSegmentLimit = true
+	in.Approval = "unattended"
+	in.SearchMode = "off"
+	// The runtime and the domain executor must receive the same policy.
+	// Keep the ordinary request executor intact for subsequent steps.
+	executor := *e
+	executor.input = in
+	c := tcyai.Connection{}
+	state := tcyai.NewAgentState(ctx, c, in)
+	state.OwnerID = e.auth.GetID()
+	state.ConversationID = tcyai.ChatImagesFromContext(ctx).ConversationID
+	state.Result.Budget.Rounds = 1
+	call := func(name string, args map[string]any) tcyai.ToolCall {
+		value, err := json.Marshal(args)
+		require.NoError(t, err)
+		return tcyai.ToolCall{ID: uuid.NewString(), Type: "function", Function: tcyai.FunctionCall{Name: name, Arguments: string(value)}}
+	}
+	state.Pending = []tcyai.ToolCall{
+		call("find_tools", map[string]any{"query": row.Tool}),
+		call("invoke_tool", map[string]any{"name": row.Tool, "arguments": row.Args}),
+	}
+	run := func() tcyai.RunResult {
+		result, err := tcyai.RunAgent(ctx, c, state, executor.execute, executor.prepare, nil)
+		require.ErrorIs(t, err, tcyai.ErrAgentPaused)
+		return result
+	}
+	result := run()
+	if row.Args["request_review"] == true {
+		require.Equal(t, "review", result.Pause)
+		require.NotNil(t, result.Pending)
+		require.Equal(t, row.Tool, result.Pending.Tool)
+		require.True(t, strings.Contains(result.Pending.After, "preview_jpeg"))
+		require.NoError(t, tcyai.ReviewAgent(ctx, state, tcyai.ReviewInput{Decision: "approve", OperationID: result.Pending.ID}, executor.prepare))
+		result = run()
+	}
+	require.Equal(t, "budget", result.Pause)
+	require.Len(t, result.Actions, 2)
+	require.Len(t, result.Operations, 2)
+	require.True(t, result.Actions[0].Success)
+	require.Equal(t, row.Tool, result.Actions[1].Tool)
+	op := result.Operations[1]
+	if !result.Actions[1].Success {
+		require.Equal(t, "STATE_CONFLICT", op.ErrorCode)
+		return op, "", errors.New("stale image")
+	}
+	return op, result.Actions[1].Result, nil
+}
+
+func archivedToolCase(t *testing.T, e *aiExecution, row archivedCase, ids map[string]any, ctx context.Context, image tcyai.ChatAttachment) (string, error) {
 	t.Helper()
 	var expand func(any) any
 	expand = func(val any) any {
@@ -81,13 +141,19 @@ func archivedToolCase(t *testing.T, e *aiExecution, row archivedCase, ids map[st
 	}
 	raw, err := json.Marshal(row.Args)
 	require.NoError(t, err)
-	op, err := e.prepare(context.Background(), row.Tool, raw)
-	if err != nil {
-		return "preview", err
+	var op tcyai.Operation
+	var out string
+	if row.Actor == "chat" {
+		op, out, err = archivedImageCase(t, e, row, ctx, image)
+	} else {
+		op, err = e.prepare(context.Background(), row.Tool, raw)
+		if err != nil {
+			return "preview", err
+		}
+		op.ID = uuid.NewString()
+		op.Tool, op.Arguments, op.Approved = row.Tool, string(raw), true
+		out, err = e.execute(tcyai.WithOperation(context.Background(), &op), row.Tool, raw)
 	}
-	op.ID = uuid.NewString()
-	op.Tool, op.Arguments, op.Approved = row.Tool, string(raw), true
-	out, err := e.execute(tcyai.WithOperation(context.Background(), &op), row.Tool, raw)
 	if err != nil {
 		return "execute", err
 	}
@@ -133,7 +199,7 @@ func archivedToolCase(t *testing.T, e *aiExecution, row archivedCase, ids map[st
 		actual := archivedPath(result, pointer)
 		// v81 asserts verification on the persisted operation, only
 		// restore also echoes that field in the HTTP response.
-		if pointer == "/verified" && row.Tool == "save_project_version" && actual == nil {
+		if pointer == "/verified" && (row.Tool == "save_project_version" || row.Actor == "chat") && actual == nil {
 			actual = op.Verified
 		}
 		if actual != expand(want) {
@@ -152,6 +218,12 @@ func TestA3ArchivedToolActions(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &rows))
 	require.NotEmpty(t, rows)
 	makeExecutor := noteExecutorFixture(t)
+	_, imageContext, image := chatImageFixture(t)
+	for _, key := range []config.Key{config.BackgroundsEnabled, config.BackgroundsUploadEnabled} {
+		old := key.GetBool()
+		key.Set(true)
+		t.Cleanup(func() { key.Set(old) })
+	}
 	owner := makeExecutor(1)
 	other := makeExecutor(2)
 	api := owner.api
@@ -181,7 +253,7 @@ func TestA3ArchivedToolActions(t *testing.T) {
 	RegisterTaskAssigneeRoutes(api)
 	owner.input.ToolModules = tcyai.ToolModules{ProjectTasks: "write", Notes: "write", Compass: "write"}
 	other.input.ToolModules = owner.input.ToolModules
-	ids := map[string]any{"$project": float64(1), "$view": float64(4), "$first": float64(1), "$done": float64(3),
+	ids := map[string]any{"$image": image.ID, "$project": float64(1), "$view": float64(4), "$first": float64(1), "$done": float64(3),
 		"$other": float64(2), "$other_name": "user2", "$invite": "@user2", "$this_year": float64(time.Now().UTC().Year())}
 	for i, row := range rows {
 		t.Run(fmt.Sprintf("%02d_%s", i, row.Tool), func(t *testing.T) {
@@ -189,7 +261,7 @@ func TestA3ArchivedToolActions(t *testing.T) {
 			if row.Actor == "other" {
 				e = other
 			}
-			stage, err := archivedToolCase(t, e, row, ids)
+			stage, err := archivedToolCase(t, e, row, ids, imageContext, image)
 			if row.Deny {
 				require.Error(t, err)
 				require.Contains(t, []string{"preview", "execute"}, stage)
