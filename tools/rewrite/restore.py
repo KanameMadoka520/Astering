@@ -29,6 +29,14 @@ tag = uuid4().hex[:12]
 created = set()
 
 
+def candidate_binary():
+    """Keep the CLI and the server on the exact same lab build."""
+    profile = os.environ.get("ASTERING_TEST_PROFILE", "debug")
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", profile):
+        raise ValueError("Invalid ASTERING_TEST_PROFILE directory name")
+    return ROOT / "server/target" / profile / "astering"
+
+
 def verify_lab():
     container = out(*compose, "ps", "-q", "db")
     assert container and out("docker", "network", "inspect", "-f", "{{.Internal}}", lab["NETWORK"]) == "true"
@@ -192,7 +200,7 @@ def new(db,files,*,restricted=False,automation_clock=False,bark_queue=False,hook
             env["ASTERING_JOBS_WEBHOOKS"]="1"
     if bark_queue:
         env["ASTERING_JOBS_BARK"]="1"
-    binary=ROOT/"server/target"/os.environ.get("ASTERING_TEST_PROFILE","debug")/"astering"
+    binary=candidate_binary()
     app=sp.Popen([binary],env=env,stdout=sp.DEVNULL,cwd=files.parent if objects else None)
     try:
         base=f"http://{listen}/api"

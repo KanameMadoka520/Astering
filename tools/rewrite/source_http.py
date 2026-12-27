@@ -5,7 +5,7 @@ import subprocess as sp
 import sys
 import tempfile
 
-from restore import ROOT,verify_lab,database,old,new,check,write,manifest,psql,out
+from restore import ROOT,candidate_binary,verify_lab,database,old,new,check,write,manifest,psql,out
 from source_engines import exercise,IMAGES
 
 
@@ -59,7 +59,7 @@ def transfer(version,source,files,rows,sql):
                  'ASTERING_SERVICE_PUBLICURL':'http://127.0.0.1:13456/',
                  'ASTERING_FILES_BASEPATH':str(filecopy)}
         def migrate(action):
-            sp.run([ROOT/'server/target/debug/astering','migrate',action],env=cli_env,check=True,timeout=40)
+            sp.run([candidate_binary(),'migrate',action],env=cli_env,check=True,timeout=40)
         migrate('up')
         with new(db,filecopy) as base:
             check(base,rows)

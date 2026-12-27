@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import zipfile
 import subprocess as sp
-from restore import (ROOT,verify_lab,database,dump,old,restore,write,check,new,compose,
+from restore import (candidate_binary,verify_lab,database,dump,old,restore,write,check,new,compose,
                      manifest,psql,out,created)
 
 
@@ -14,7 +14,7 @@ def cli(db,files,*args,fail=False):
     env={"DATABASE_URL":f"postgres://lab:{os.environ['LAB_PASSWORD']}@{os.environ['LAB_PG']}:5432/{db}",
          "ASTERING_SERVICE_SECRET":os.environ["LAB_SECRET"],
          "ASTERING_SERVICE_PUBLICURL":"http://127.0.0.1:13456/","ASTERING_FILES_BASEPATH":str(files)}
-    r=sp.run([ROOT/'server/target/debug/astering',*args],env=env,capture_output=True,text=True,timeout=140)
+    r=sp.run([candidate_binary(),*args],env=env,capture_output=True,text=True,timeout=140)
     for s in [os.environ['LAB_PASSWORD'],os.environ['LAB_SECRET'],os.environ['LAB_LOGIN']]:
         assert s not in r.stdout+r.stderr
     assert (r.returncode!=0)==fail,(args[0],r.returncode,(r.stdout+r.stderr)[-230:])

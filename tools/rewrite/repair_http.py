@@ -5,8 +5,8 @@ import tempfile
 import time
 import secrets
 from pathlib import Path
-from restore import (verify_lab, database, restore, dump, created, psql, out, lab, compose,
-                     ROOT, manifest)
+from restore import (candidate_binary, verify_lab, database, restore, dump, created, psql, out, lab, compose,
+                     manifest)
 
 COMMANDS = ['projects','orphan-positions','task-positions','file-mime-types']
 
@@ -23,7 +23,7 @@ def run(db, folder, *args, old=False, fail=False, **extra):
              "ASTERING_SERVICE_SECRET":os.environ["LAB_SECRET"],
              "ASTERING_SERVICE_PUBLICURL":"http://127.0.0.1:13456/","ASTERING_FILES_BASEPATH":str(folder)}
         env.update({'ASTERING_'+k:v for k,v in extra.items()})
-        res=sp.run([ROOT/'server/target/debug/astering','repair',*args], env=env,capture_output=True,timeout=100)
+        res=sp.run([candidate_binary(),'repair',*args], env=env,capture_output=True,timeout=100)
     assert (res.returncode!=0)==fail,(args,old,res.returncode)
     if not old:
         for secret in ['LAB_LOGIN','LAB_SECRET','LAB_PASSWORD']:
