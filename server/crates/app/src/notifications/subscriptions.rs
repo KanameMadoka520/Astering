@@ -2,7 +2,7 @@
 //! existing task mute just because an assignee is added again.
 use super::*;
 use crate::access::{ProjectId, TaskId};
-use axum::routing::post;
+use axum::{body::to_bytes, extract::Request, http::header, routing::post};
 use std::collections::BTreeMap;
 
 pub(super) fn routes() -> Router<Application> {
@@ -104,12 +104,13 @@ pub(crate) async fn implicit(
 async fn create(
     State(app): State<Application>,
     actor: SharedActor,
-    Path(target): Path<(String, i64)>,
+    Path(target): Path<(String, String)>,
+    request: Request,
 ) -> Result<(StatusCode, Json<Value>)> {
     let data = write(
         &app,
         actor.human().ok_or_else(Problem::denied)?,
-        target,
+        target_from(target, request, true).await?,
         true,
     )
     .await?;
@@ -118,16 +119,64 @@ async fn create(
 async fn remove(
     State(app): State<Application>,
     actor: SharedActor,
-    Path(target): Path<(String, i64)>,
+    Path(target): Path<(String, String)>,
+    request: Request,
 ) -> Result<StatusCode> {
     write(
         &app,
         actor.human().ok_or_else(Problem::denied)?,
-        target,
+        target_from(target, request, false).await?,
         false,
     )
     .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn target_from(
+    (entity, raw): (String, String),
+    request: Request,
+    subscribe: bool,
+) -> Result<(String, i64)> {
+    let legacy = request
+        .extensions()
+        .get::<crate::legacy::SubscriptionWrite>()
+        .is_some();
+    let invalid = || {
+        if legacy {
+            Problem::Request(StatusCode::BAD_REQUEST, 2004, "Invalid model provided.")
+        } else {
+            Problem::invalid()
+        }
+    };
+    let id = raw.parse::<i64>().map_err(|_| invalid())?;
+    if legacy && !matches!(entity.as_str(), "task" | "project") {
+        return Err(Problem::Request(
+            StatusCode::PRECONDITION_FAILED,
+            12001,
+            "Unknown subscription entity type.",
+        ));
+    }
+    // Echo binds a JSON object for PUT. Its user and entity fields must
+    // never replace the authenticated account or the path's target.
+    if legacy
+        && subscribe
+        && request
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.split(';').next())
+            .is_some_and(|s| s.trim().eq_ignore_ascii_case("application/json"))
+    {
+        let body = to_bytes(request.into_body(), 2 * 1024 * 1024)
+            .await
+            .map_err(|_| invalid())?;
+        if !body.is_empty()
+            && !serde_json::from_slice::<Value>(&body).is_ok_and(|v| v.is_object() || v.is_null())
+        {
+            return Err(invalid());
+        }
+    }
+    Ok((entity, id))
 }
 
 const DUPLICATE: Problem = Problem::Request(
@@ -151,12 +200,10 @@ async fn write(
     let uid = actor.id();
     // Serialise parent/child decisions for this account without preventing
     // unrelated accounts from subscribing, reading or writing.
-    sqlx::query(
-        "SELECT pg_advisory_xact_lock(0,hashtext('astering.subscription:'||$1::bigint))",
-    )
-    .bind(uid)
-    .execute(&mut *tx)
-    .await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(0,hashtext('astering.subscription:'||$1::bigint))")
+        .bind(uid)
+        .execute(&mut *tx)
+        .await?;
     let project = if kind == 2 {
         Some(id)
     } else {
@@ -166,9 +213,26 @@ async fn write(
             .await?
     };
     let project = project.unwrap_or_default();
-    let access = Access::load(&mut tx, actor).await?;
-    let mut readable = access.permission(ProjectId(project)).is_ok();
-    if readable {
+    // Favorites and saved filters have personal .81 subscription rows.
+    // They never grant project access or propagate to the tasks they list.
+    let virtual_project = kind == 2 && project < 0;
+    let filter_owner = if virtual_project && project < -1 {
+        sqlx::query_scalar::<_, i64>("SELECT owner_id FROM saved_filters WHERE id=$1 FOR SHARE")
+            .bind(crate::filters::from_project(ProjectId(project))?)
+            .fetch_optional(&mut *tx)
+            .await?
+    } else {
+        None
+    };
+    let mut readable = if virtual_project {
+        project == -1 || filter_owner == Some(uid)
+    } else {
+        Access::load(&mut tx, actor)
+            .await?
+            .permission(ProjectId(project))
+            .is_ok()
+    };
+    if readable && !virtual_project {
         sqlx::query(
             "SELECT id FROM projects WHERE id IN (SELECT ancestor_id FROM project_ancestors
             WHERE project_id=$1) ORDER BY id FOR SHARE",
@@ -194,6 +258,16 @@ async fn write(
     }
     let own = direct(&mut tx, uid, kind, id, true).await?;
     if !readable && (subscribe || own.is_none()) {
+        if virtual_project {
+            if filter_owner.is_none() {
+                return Err(Problem::Request(
+                    StatusCode::NOT_FOUND,
+                    11001,
+                    "This saved filter does not exist.",
+                ));
+            }
+            return Err(Problem::denied());
+        }
         if kind == 3 && project == 0 {
             return Err(Problem::no_task());
         }
@@ -213,6 +287,7 @@ async fn write(
     }
     // Exclude the current project row when asking what deletion would reveal.
     let inherited = readable
+        && !virtual_project
         && sqlx::query_scalar::<_, bool>(
             "SELECT NOT s.muted FROM project_ancestors a
         JOIN subscriptions s ON s.entity_type=2 AND s.entity_id=a.ancestor_id AND s.user_id=$1

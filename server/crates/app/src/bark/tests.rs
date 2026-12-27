@@ -41,6 +41,34 @@ fn destination_and_redaction() {
     assert!(other.device_key.is_empty());
 }
 #[test]
+fn legacy_key_bearing_base_urls_remain_repairable_without_echo() {
+    let mut record = Record::default();
+    record.settings.device_key = "private-key".into();
+    record.settings.enabled = true;
+    for suffix in [
+        "private-key",
+        "route/%70rivate-key/b",
+        "route%2Fprivate-key",
+    ] {
+        record.settings.server_url = format!("https://example.test/{suffix}");
+        assert!(record.settings.endpoint().is_err());
+        let public = record.public();
+        assert_eq!(public["endpoint"], "");
+        assert_eq!(public["settings"]["server_url"], "");
+        assert_eq!(public["settings"]["has_key"], true);
+        assert!(!public.to_string().contains("private-key"));
+        let mut input = record.settings.clone();
+        input.device_key.clear();
+        input.enabled = false;
+        assert!(input.validate(&record.settings).is_err());
+    }
+    let mut fixed = record.settings.clone();
+    fixed.server_url = "https://example.test/route/private-key-prefix".into();
+    fixed.device_key = "fresh".into();
+    assert!(fixed.validate(&record.settings).unwrap());
+}
+
+#[test]
 fn scope_and_preview() {
     let mut settings = Settings::default();
     let test = message("https://my.test/", &settings, None);

@@ -78,13 +78,27 @@ impl Default for Settings {
     }
 }
 impl Settings {
+    // Bark device URLs sometimes get pasted into the base URL field.
+    // Match whole path segments only. A reverse proxy's ordinary prefix
+    // may contain some of the same characters as a short device key.
+    fn includes_key(&self, key: &str) -> bool {
+        !key.is_empty()
+            && self.server_url.split('/').skip(3).any(|part| {
+                part == key
+                    || percent_encoding::percent_decode_str(part)
+                        .decode_utf8()
+                        .is_ok_and(|s| s.split('/').any(|p| p == key))
+            })
+    }
+
     fn endpoint(&self) -> Result<Url> {
         let raw = &self.server_url;
         let u = Url::parse(raw).map_err(|_| invalid())?;
         let path = percent_encoding::percent_decode_str(raw)
             .decode_utf8()
             .map_err(|_| invalid())?;
-        if raw.len() > 500
+        if self.includes_key(&self.device_key)
+            || raw.len() > 500
             || raw.contains(['?', '#', '\\', '@'])
             || raw.chars().any(|c| c.is_control() || c.is_whitespace())
             || path.contains("..")
@@ -103,7 +117,13 @@ impl Settings {
         Url::parse(&format!("{raw}/push")).map_err(|_| invalid())
     }
     fn validate(&mut self, old: &Self) -> Result<bool> {
+        if old.revision != self.revision {
+            return Err(Problem::conflict());
+        }
         self.server_url = self.server_url.trim().trim_end_matches('/').to_owned();
+        if self.includes_key(&old.device_key) {
+            return Err(invalid());
+        }
         self.endpoint()?;
         if self.device_key.is_empty() && self.server_url == old.server_url {
             self.device_key = old.device_key.clone()
@@ -122,9 +142,6 @@ impl Settings {
             return Err(invalid());
         }
         self.has_key = false;
-        if old.revision != self.revision {
-            return Err(Problem::conflict());
-        }
         self.revision = old.revision.checked_add(1).ok_or_else(invalid)?;
         Ok(!self.enabled
             || !old.enabled
@@ -156,9 +173,17 @@ impl Record {
     fn public(&self) -> Value {
         let mut info = self.settings.clone();
         info.has_key = !info.device_key.is_empty();
+        // Do not echo a legacy key-bearing URL. Keep the saved revision
+        // and key indicator so the owner can explicitly repair the record.
+        let endpoint = if info.includes_key(&info.device_key) {
+            info.server_url.zeroize();
+            String::new()
+        } else {
+            format!("{}/push", info.server_url)
+        };
         info.device_key.zeroize();
         let recent: Vec<_> = self.deliveries.iter().rev().take(30).collect();
-        json!({"settings":info,"endpoint":format!("{}/push",info.server_url),"deliveries":recent})
+        json!({"settings":info,"endpoint":endpoint,"deliveries":recent})
     }
     fn push(&mut self, item: Delivery) {
         self.deliveries.push(item);
@@ -265,16 +290,33 @@ async fn save(
     }) {
         return Err(Problem::invalid());
     }
+    // .81 decoded an omitted or null request field as its Go zero value.
+    // Apply this only to HTTP input, never to the stored record. Explicit
+    // enum values are schema-checked before the revision check.
+    for (field, allowed) in [
+        ("level", &["active", "timeSensitive", "passive"][..]),
+        ("scope", &["reminders", "all"][..]),
+        ("language", &["zh-CN", "en"][..]),
+    ] {
+        if let Some(value) = map.get(field).and_then(Value::as_str)
+            && !allowed.contains(&value)
+        {
+            return Err(Problem::invalid());
+        }
+    }
+    map.retain(|_, value| !value.is_null());
+    map.entry("revision").or_insert(json!(0));
+    for key in ["enabled", "preview"] {
+        map.entry(key).or_insert(Value::Bool(false));
+    }
+    for key in ["server_url", "scope", "level", "language"] {
+        map.entry(key)
+            .or_insert_with(|| Value::String(String::new()));
+    }
     let settings: Settings = serde_json::from_value(input).map_err(|_| Problem::invalid())?;
     if settings.revision < 0
         || settings.device_key.chars().count() > 300
         || settings.server_url.chars().count() > 500
-        || !matches!(
-            settings.level.as_str(),
-            "active" | "timeSensitive" | "passive"
-        )
-        || !matches!(settings.language.as_str(), "zh-CN" | "en")
-        || !matches!(settings.scope.as_str(), "reminders" | "all")
     {
         return Err(Problem::invalid());
     }
@@ -289,7 +331,7 @@ async fn save(
 async fn test(State(app): State<Application>, actor: Actor) -> Result<Response> {
     let uid = actor.id();
     let settings = access(&app, uid, Some(actor.0.clone()), true, |r, _| {
-        if r.settings.device_key.is_empty() {
+        if r.settings.device_key.is_empty() || r.settings.includes_key(&r.settings.device_key) {
             return Err(invalid());
         }
         let now = Utc::now();

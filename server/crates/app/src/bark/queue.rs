@@ -75,7 +75,10 @@ impl Record {
         db: &mut PgConnection,
         base: &str,
     ) -> Result<Option<Ticket>> {
-        if !self.settings.enabled || self.settings.device_key.is_empty() {
+        if !self.settings.enabled
+            || self.settings.device_key.is_empty()
+            || self.settings.includes_key(&self.settings.device_key)
+        {
             return Ok(None);
         }
         let now = Utc::now();

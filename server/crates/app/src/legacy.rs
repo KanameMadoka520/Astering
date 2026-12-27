@@ -34,6 +34,10 @@ pub(crate) struct ReactionWrite;
 #[derive(Clone, Copy)]
 pub(crate) struct AvatarRead;
 
+/// v1 subscribes with PUT and uses Echo's binding errors.
+#[derive(Clone, Copy)]
+pub(crate) struct SubscriptionWrite;
+
 pub(super) fn routes(inner: Router, max: u32) -> Router {
     let api = Arc::new(Router::new().nest("/api/v2", inner));
     let mut router = Router::new();
@@ -95,6 +99,7 @@ fn path_for(pattern: &str, path: &str) -> Result<String> {
                         .all(|v| v.is_ascii_alphanumeric() || matches!(v, b'-' | b'_'))
             }
             ":username" | ":image" | ":relationKind" | ":entity" => true,
+            ":entityID" if pattern == "/subscriptions/:entity/:entityID" => true,
 
             ":user"
                 if pattern.starts_with("/teams/")
@@ -228,6 +233,8 @@ async fn dispatch(
         next.extensions_mut().insert(ProjectUsers);
     } else if pattern == "/avatar/:username" {
         next.extensions_mut().insert(AvatarRead);
+    } else if pattern == "/subscriptions/:entity/:entityID" {
+        next.extensions_mut().insert(SubscriptionWrite);
     } else if pattern == "/user/settings/avatar/upload" {
         // This endpoint always cropped and re-encoded the submitted image.
         next.headers_mut().remove("x-vikunja-image-mode");
