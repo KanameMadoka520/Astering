@@ -7,6 +7,7 @@ mod preview;
 mod restore;
 mod schedule;
 mod snapshot;
+pub(crate) use snapshot::audit as audit_versions;
 mod store;
 use crate::{
     Application, Problem, Result,

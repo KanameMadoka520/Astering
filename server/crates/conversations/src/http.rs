@@ -1,5 +1,5 @@
 pub(crate) mod automations;
-mod mcp;
+pub(crate) mod mcp;
 mod resources;
 pub(crate) mod runs;
 pub(crate) mod settings;

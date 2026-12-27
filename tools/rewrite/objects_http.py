@@ -1,6 +1,7 @@
 """Ephemeral S3 test. No production config, mounts, published ports or existing buckets."""
 from contextlib import contextmanager
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -62,6 +63,7 @@ def admin(root,db,options,*args,fail=False):
                    options['ASTERING_FILES_S3_SECRETKEY']]:
         assert secret not in r.stdout+r.stderr
     assert (r.returncode!=0)==fail,(args[0],r.returncode,(r.stdout+r.stderr)[-230:])
+    return r.stdout
 
 
 def archive(root,db,options,mc,records,binary):
@@ -78,6 +80,10 @@ def archive(root,db,options,mc,records,binary):
     admin(root,db,options,'repair','file-mime-types')
     assert out(*psql,db,'-c',unknown)=='0'
     print('PASS remote MIME sample, dry-run and transaction',flush=True)
+    admin(root,db,options,'migrate','audit',fail=True)
+    before=json.loads(admin(root,db,options,'migrate','audit-objects'))
+    assert before['clean'] and before['originals']['checked']==total
+    assert len(before['originals']['manifest_sha256'])==64
     cfg=['dump','--path',str(root),'-f','objects']
     local=root/'files'/str(records[0][5])
     local.write_bytes(b'conflicting')
@@ -106,6 +112,9 @@ def archive(root,db,options,mc,records,binary):
         assert not dest.exists() and not mc('ls','lab/'+key).stdout
         assert out(*psql,target,'-c',"SELECT to_regclass('public.files') IS NULL")=='t'
         admin(copy,target,staged,*cmd)
+        after=json.loads(admin(copy,target,staged,'migrate','audit-objects'))
+        assert before==after, sorted(k for k in before if before[k]!=after[k])
+        print('PASS explicit remote audit, same .81 records, sequences and streamed original hashes')
         assert not any(f.name.isnumeric() for f in dest.iterdir())
         assert (dest/private.name).read_bytes()==private.read_bytes()
         assert mc('cat','lab/'+key+'/files/'+str(file_id)).stdout==payload
@@ -189,6 +198,8 @@ def exercise():
             assert own(large,Range='bytes=10-20',**{'If-Range':'"different"'}).content==data
         archive(root,db,options,mc,[one,two],(item['file_id'],data))
         mc('rm',prefix+str(item['file_id']))
+        missing=json.loads(admin(root,db,options,'migrate','audit-objects',fail=True))
+        assert not missing['clean'] and missing['originals']['unreadable']==1
         with new(db,files,objects=unsigned) as base:
             session(base,'mapper')(large,code=404)
             print('PASS .81 unsigned payload mode retains credential, large ranges and explicit missing key')

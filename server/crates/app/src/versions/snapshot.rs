@@ -356,3 +356,29 @@ pub(super) fn compress(raw: &[u8]) -> Result<Vec<u8>> {
     encoder.write_all(raw).map_err(|_| CORRUPT)?;
     encoder.finish().map_err(|_| CORRUPT)
 }
+
+/// Replay the same full-graph validation as restore, one version at a time.
+/// The caller holds a repeatable, read-only snapshot. A failed SQL statement
+/// also invalidates the next query, so no database failure can count as clean.
+pub(crate) async fn audit(db: &mut PgConnection) -> std::result::Result<u64, sqlx::Error> {
+    let mut invalid = 0;
+    let mut cursor = None;
+    loop {
+        let versions = sqlx::query_as::<_, (i64, i64, i32, String)>(
+            "SELECT id,project_id,schema_version,content_hash FROM project_versions
+             WHERE ($1::bigint IS NULL OR id>$1) ORDER BY id LIMIT 128",
+        )
+        .bind(cursor)
+        .fetch_all(&mut *db)
+        .await?;
+        if versions.is_empty() {
+            return Ok(invalid);
+        }
+        for (id, p, schema, hash) in versions {
+            cursor = Some(id);
+            if id <= 0 || p <= 0 || schema != 1 || load(db, p, id, &hash, None).await.is_err() {
+                invalid += 1;
+            }
+        }
+    }
+}

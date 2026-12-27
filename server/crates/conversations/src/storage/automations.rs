@@ -1,7 +1,7 @@
 //! The account and process leases use the same paths and flock semantics as .81.
 use super::*;
 const LIMIT: usize = 16 * 1024 * 1024;
-const NAME: &str = ".automations.enc";
+pub(super) const NAME: &str = ".automations.enc";
 fn lock(at: &OwnedFd, name: &str, wait: bool) -> Result<OwnedFd> {
     let fd = fs::openat(
         at,

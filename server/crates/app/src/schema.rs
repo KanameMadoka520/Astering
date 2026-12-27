@@ -1,5 +1,6 @@
 //! Explicit and transactional PostgreSQL schema management. The normal HTTP
 //! entrypoint never runs DDL. Only an empty public schema can be initialized.
+mod audit;
 mod compat;
 use crate::Config;
 use compat::Dialect;
@@ -241,14 +242,24 @@ impl Config {
     pub async fn migrate(&self, action: &str) -> Check<()> {
         if !matches!(
             action,
-            "init" | "status" | "list" | "up" | "rollback-additions"
+            "init" | "status" | "list" | "audit" | "audit-objects" | "up" | "rollback-additions"
         ) {
-            return Err("Usage: astering migrate init|status|list|up|rollback-additions");
+            return Err(
+                "Usage: astering migrate init|status|list|audit|audit-objects|up|rollback-additions",
+            );
         }
         let mut db = PgConnection::connect_with(&self.database)
             .await
             .map_err(|_| "Cannot connect to PostgreSQL")?;
         let mut tx = db.begin().await.map_err(|_| READ)?;
+        let auditing = matches!(action, "audit" | "audit-objects");
+        if auditing {
+            execute(
+                &mut tx,
+                "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY",
+            )
+            .await?;
+        }
         execute(&mut tx,"SET LOCAL search_path=public,pg_temp; SET LOCAL lock_timeout='5s'; SET LOCAL statement_timeout='5min'; SET LOCAL TIME ZONE 'UTC';").await?;
         let locked: bool =
             sqlx::query_scalar("SELECT pg_catalog.pg_try_advisory_xact_lock(18311991,301)")
@@ -275,6 +286,11 @@ impl Config {
             return Err("Empty database. Use migrate init first");
         }
         let was = inspect(&mut tx).await?;
+        if auditing {
+            let result = audit::run(self, &mut tx, was, action == "audit-objects").await;
+            tx.rollback().await.map_err(|_| READ)?;
+            return result;
+        }
         if action == "list" {
             return list_migrations(&mut tx, was).await;
         }

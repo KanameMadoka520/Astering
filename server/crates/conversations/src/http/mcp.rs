@@ -378,3 +378,13 @@ pub(super) async fn selected(
     }
     Ok(list)
 }
+
+pub(crate) fn check_archive(raw: &[u8]) -> Result<()> {
+    // Serde also accepts an empty positional array for a defaulted struct.
+    // The .81 settings writer always emits an object.
+    if raw.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
+        return Err(Error::InvalidRecord);
+    }
+    serde_json::from_slice::<Settings>(raw)?;
+    Ok(())
+}

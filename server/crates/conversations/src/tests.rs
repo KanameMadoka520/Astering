@@ -527,3 +527,6 @@ async fn drive_sweep_private_context_and_missing_pin() {
     fs::write(lab.account(A).join(format!("{CHAT}.enc")), b"broken").unwrap();
     assert!(lab.1.drive_references(A, 53).await.is_err());
 }
+
+#[cfg(feature = "http")]
+mod migration_audit;

@@ -5,8 +5,8 @@ use crate::Directory;
 use astering_identity::{Identity, Principal};
 use sqlx::PgConnection;
 use tokio::runtime::Handle;
-const LIMIT: usize = 256 * 1024;
-const FOLDER: &str = ".tcymc-bark";
+pub(super) const LIMIT: usize = 256 * 1024;
+pub(super) const FOLDER: &str = ".tcymc-bark";
 
 impl Directory {
     pub async fn push_owners(&self) -> Result<Vec<i64>> {

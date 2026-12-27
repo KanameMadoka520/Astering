@@ -4,6 +4,8 @@
 #[cfg(feature = "http")]
 pub(crate) mod automations;
 #[cfg(feature = "http")]
+pub(crate) mod audit;
+#[cfg(feature = "http")]
 pub(crate) mod media;
 #[cfg(feature = "http")]
 pub(crate) mod purge;

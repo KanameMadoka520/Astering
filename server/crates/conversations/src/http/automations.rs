@@ -308,3 +308,15 @@ async fn run(
         Err(e) => e.reply(&api),
     }
 }
+
+pub(crate) fn check_archive(raw: &[u8]) -> crate::Result<(usize, usize)> {
+    let book: Book = serde_json::from_slice(raw)?;
+    book.check().map_err(|_| Error::InvalidRecord)?;
+    let running = book
+        .items
+        .iter()
+        .flat_map(|i| &i.runs)
+        .filter(|r| r.status == "running")
+        .count();
+    Ok((book.items.len(), running))
+}

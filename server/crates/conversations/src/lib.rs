@@ -41,6 +41,8 @@ use tokio::sync::Semaphore;
 
 #[cfg(feature = "http")]
 pub use detail::drive::DriveUsage;
+#[cfg(feature = "http")]
+pub use storage::audit::{ArchiveAudit, inspect_archive};
 pub use index::Metrics;
 pub use record::{Metadata, Receipt, Summary};
 pub use uuid::Uuid;

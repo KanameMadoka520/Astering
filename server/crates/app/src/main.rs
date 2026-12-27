@@ -18,7 +18,7 @@ const HELP: &str = "Usage: astering [--config FILE] COMMAND
   healthcheck                              Probe PostgreSQL for up to two seconds
   doctor [--probe-services]                Check config, storage and dependencies
   testmail EMAIL                           Send one test message
-  migrate [status|list|init|up|rollback-additions]
+  migrate [status|list|audit|audit-objects|init|up|rollback-additions]
   dump | restore                           Database and file archives
   repair COMMAND [--dry-run]               Inspect or fix inconsistent records
   user list [-e EMAIL]
