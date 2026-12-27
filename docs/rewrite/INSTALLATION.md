@@ -31,3 +31,9 @@ ENGINE=webkit tools/rewrite/lab run python3 -Bu tools/rewrite/installation_http.
 `tools/rewrite/lab run python3 -Bu tools/rewrite/browser_cutover.py` 绑定固定回环端口 13456，需独占。cut8 WebKit 与 cut9 Chromium 使用同一合成库、同一文件目录和两个先后打开的浏览器标签。等待数据读取结束，停止 .81 后启动 Rust，在旧看板添加任务再进入日历，7 个按需脚本请求成功。打开新版看板读回，停止 Rust，再启动 .81，在仍打开的 Svelte 看板新建另一张卡，再进入日历，3 个脚本请求成功。旧页面重新打开后两个标题均可见，SQL 核查每个标题和栏目各有一条。两次空窗都复核 GET 和 POST 返回预期 503、Retry-After 与 no-store，避免浏览器把 HTML 当成数据。每次只有一个写入服务。
 
 首次 WebKit 重现了停止整个代理时旧工作线程接收网络错误，随后改为保持边缘代理常驻。后续测试还发现仅等待 networkidle 有可能在登录或建卡后的延迟读取完成前提前导航，造成取消。调整为逐个等待请求完成并设置有界静默窗口。最终用例仍对任何断开的请求、资源非成功或页面未处理错误判失败。真实在途长连接、上传、外部 API 与后台调度仍需独立排空验收。
+
+## 同时打开旧版与新版
+
+- `web/src/core/accountChanges.ts` 仅在登录、换号或退出时发布随机标记，授权仍由后端负责。新网页不保存旧令牌，不广播用户 ID，也不写入可登录凭据。登录操作、刷新和设备列表变更与 .81 共用浏览器的登录锁。在排队期间换号会取消旧请求，回到被冻结的网页会核对标记和 .81 登录状态。跨标签退出先销毁旧会话与查询缓存，编辑器的离开确认不会阻止退出。用户在当前页主动退出仍先确认未保存内容。
+- cut12-chromium、cut12-webkit、cut13-chromium、cut13-webkit 使用 observed40 与 pwa7，分别从旧版和新版真实菜单退出。四次在退回 Go 服务后验证两个工作区均回到登录、旧任务与日历不可见、旧版登录令牌已移除、两次先前写入均能回读。复跑 browser_cutover.py 时设 `SIGN_OUT=legacy` 选择旧版菜单，未设置时选新版。
+- tabs14–16 在 Firefox 390、WebKit 320、Chromium 1366 主设备禁用 BroadcastChannel，HTTPS 两标签页使用存储事件同步。浏览器内忘记账号、再次切回、全退出后刷新及第二设备继续访问均通过。tabs10 与 tabs12 有第二设备最后看板等待 10.5 秒超时，tabs12 刷新和用户请求均返回 200。保留失败记录，未据此认定原因。增加去除参数、正文、凭据的诊断后，tabs17–20 同条件 Chromium 连续四次通过。scope7 对 core 55 个用例及 Svelte 类型检查通过。

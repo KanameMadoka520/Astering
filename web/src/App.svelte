@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte'
+	import { accountChanges } from './core/accountChanges'
 	import { forgetDevice } from './native/bridge'
 	import { QueryClientProvider } from '@tanstack/svelte-query'
 	import { Cooldown } from './core/cooldown.svelte'
@@ -31,7 +32,8 @@
 	let entry = $state.raw<Entry | undefined>(publicPath || invite ? undefined : takeEntry())
 	const nav = new Navigation()
 	let generation = 0
-	let channel: BroadcastChannel | undefined
+	let authenticating: AbortController | undefined
+	let channel: ReturnType<typeof accountChanges> | undefined
 
 	function displayFor(s?: Session) {
 		const account = s && !s.guest ? s.user : undefined
@@ -53,6 +55,8 @@
 	}
 	function reset() {
 		generation++
+		authenticating?.abort()
+		authenticating = undefined
 		session?.close()
 		session = undefined
 		displayFor()
@@ -68,13 +72,22 @@
 	function exit(reason?: 'partial') {
 		partialSignOut = reason === 'partial'
 		reset()
-		nav.go('/', true)
-		channel?.postMessage('ended')
+		nav.afterSignOut()
+		channel?.publish()
 	}
 	async function login(req: SignIn) {
 		const cycle = ++generation
-		const next = await signIn(req, () => {
-			if (generation === cycle) reset()
+		authenticating?.abort()
+		const current = new AbortController()
+		authenticating = current
+		const next = await signIn(
+			req,
+			() => {
+				if (generation === cycle) reset()
+			},
+			current.signal,
+		).finally(() => {
+			if (authenticating === current) authenticating = undefined
 		})
 		if (cycle !== generation) {
 			next.close()
@@ -90,7 +103,7 @@
 		next.connectDevice(nav.go)
 		offline = false
 		displayFor(next)
-		if (req.kind !== 'resume') channel?.postMessage('signed-in')
+		if (req.kind !== 'resume') channel?.publish()
 	}
 	function language() {
 		lang = lang === 'en' ? 'zh-CN' : 'en'
@@ -134,23 +147,27 @@
 		}
 		window.addEventListener('popstate', pop)
 		window.addEventListener('hashchange', receiveEntry)
-		if (!publicPath && !invite && typeof BroadcastChannel !== 'undefined') {
-			channel = new BroadcastChannel('astering.session')
-			channel.onmessage = () => {
-				partialSignOut = false
-				if (!session && entry && !['authorize', 'remove'].includes(entry.kind)) return
-				// Discard any old login form and remembered names. Other tabs
-				// should not all query the device list on each account change.
-				remoteChange++
-				entry = undefined
-				reset()
-				nav.go('/', true)
-			}
+		if (!publicPath && !invite) {
+			channel = accountChanges(
+				() => {
+					partialSignOut = false
+					if (!session && !authenticating && entry && !['authorize', 'remove', 'login'].includes(entry.kind))
+						return
+					// Discard any old login form and remembered names. Other tabs
+					// should not all query the device list on each account change.
+					remoteChange++
+					entry = undefined
+					reset()
+					nav.afterSignOut()
+				},
+				(value) => session?.matchesLegacy(value) ?? false,
+			)
 		}
 		if (entry && !['login', 'authorize', 'remove'].includes(entry.kind)) pending = false
 		else if (!publicPath && !invite)
 			void login({ kind: 'resume' })
 				.catch((error) => {
+					if (error instanceof DOMException && error.name === 'AbortError') return
 					renewal.capture(error)
 					offline = !(error instanceof Failure && [400, 401, 403].includes(error.status))
 					if (!offline && !session) forgetDevice()
@@ -230,7 +247,7 @@
 			{partialSignOut}
 			cleared={() => {
 				partialSignOut = false
-				channel?.postMessage('ended')
+				channel?.publish()
 			}}
 			{entry}
 			change={(next) => (entry = next)}

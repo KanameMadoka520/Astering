@@ -18,9 +18,23 @@ async function device() {
 		isMobile: mobile && ENGINE !== 'firefox',
 	})
 	context.setDefaultTimeout(10500)
-	context.on('weberror', (e) => errors.push(e.error().name))
+	context.on('weberror', (e) => {
+		const err = e.error()
+		const frames = err.stack?.match(/\/assets\/[A-Za-z0-9_-]+\.js:\d+:\d+/g)?.slice(0, 5)
+		const kind = err.message.match(
+			/Failed to fetch dynamically imported module|Importing a module script failed|undefined is not|Cannot read properties|Load failed|Failed to fetch/,
+		)?.[0]
+		errors.push([err.name, kind, frames])
+	})
+	context.on('requestfailed', (req) => {
+		const path = new URL(req.url()).pathname
+		if (/^\/assets\/[A-Za-z0-9_-]+\.js$/.test(path))
+			console.log('Asset unavailable', path, req.failure()?.errorText?.slice(0, 45))
+	})
 	context.on('response', (r) => {
 		const url = new URL(r.url())
+		if (url.origin === home && /\/(?:login|logout|token\/refresh|user)$/.test(url.pathname))
+			calls.push([url.pathname.split('/').pop(), r.status()])
 		if (url.origin === home && /\/user\/account-sessions/.test(url.pathname))
 			calls.push([url.pathname.split('/').pop(), r.status()])
 	})
@@ -43,7 +57,48 @@ async function remember(page) {
 }
 async function board(page) {
 	await page.goto(home + '/projects/9/64')
-	await page.locator('[data-card]').first().waitFor()
+	const replies = []
+	const note = (r) => {
+		const u = new URL(r.url())
+		if (u.origin !== home) return
+		if (u.pathname.startsWith('/api/v2/')) replies.push([u.pathname.split('/')[3], r.status()])
+		else if (!r.ok() && r.status() !== 304) replies.push(['asset', r.status()])
+	}
+	page.on('response', note)
+	try {
+		await page.locator('[data-card]').first().waitFor()
+	} catch (e) {
+		const view = await page.evaluate(() => ({
+			board: location.pathname === '/projects/9/64',
+			hidden: document.hidden,
+			nodes: document.querySelectorAll('*').length,
+			components: [
+				'.identity',
+				'#password',
+				'[data-lane]',
+				'[data-card]',
+				'[role=alert]',
+				'[role=status]',
+			].map((q) => document.querySelectorAll(q).length),
+			notices: [
+				'加载',
+				'错误',
+				'失败',
+				'权限',
+				'登录',
+				'不存在',
+				'无法',
+				'重试',
+				'过于频繁',
+				'已切换',
+				'等待',
+			].filter((m) => document.body.innerText.includes(m)),
+		}))
+		console.log('Unready workspace', view, replies)
+		throw e
+	} finally {
+		page.off('response', note)
+	}
 }
 const choose = (p, name) => p.locator('.remember .action').filter({ hasText: name })
 async function verifyCookies(context) {
@@ -59,6 +114,10 @@ async function verifyCookies(context) {
 }
 try {
 	const primary = await device()
+	if (process.env.NO_CHANNEL === '1') {
+		await primary.addInitScript(() => Object.defineProperty(window, 'BroadcastChannel', { value: undefined }))
+		console.log('Storage-only account notifications')
+	}
 	const second = await device()
 	const first = await primary.newPage(),
 		tab = await primary.newPage()

@@ -166,6 +166,13 @@ export class Navigation {
 		this.url = canonical(new URL(location.href))
 		if (this.url.href !== location.href) history.replaceState(history.state, '', this.url)
 	}
+	// A revoked session must leave the page immediately, even when a stale
+	// editor still has an unsaved-changes guard pending Svelte teardown.
+	afterSignOut() {
+		this.guards.clear()
+		window.removeEventListener('beforeunload', this.unloading)
+		this.go('/', true)
+	}
 	go = (target: string, replace = false) => {
 		const url = canonical(new URL(target, location.href))
 		if (url.origin !== location.origin || url.href === location.href || !this.mayLeave()) return

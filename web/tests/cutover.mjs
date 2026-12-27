@@ -137,6 +137,29 @@ try {
 			await see(first, true)
 			for (const name of ['A3 new tab on Go', 'A3 old tab on Rust'])
 				await first.getByText(name, { exact: true }).first().waitFor()
+			assert.ok(await first.evaluate(() => !!localStorage.getItem('token')))
+			const fromOld = process.env.SIGN_OUT === 'legacy'
+			if (fromOld) {
+				await first.locator('[data-tour=account-menu]:visible').first().click()
+				await first
+					.getByText(/^(注销|Logout)$/)
+					.first()
+					.click()
+			} else {
+				await next.locator('.identity').click()
+				await next.getByText(/^(退出登录|Sign out)$/).click()
+			}
+			await next.locator('#password').waitFor()
+			await first.locator('#username').waitFor()
+			assert.equal(await first.locator('[data-task-id]').count(), 0)
+			assert.equal(await first.evaluate(() => localStorage.getItem('token') !== null), false)
+			assert.ok(!(await first.locator('body').innerText()).includes('A3 old tab on Rust'))
+			assert.equal(await next.locator('.cal-controls').count(), 0)
+			console.error(
+				'PASS signing out on',
+				fromOld ? '.81' : '3.0',
+				'cleared both workspaces and the persisted token',
+			)
 		}
 		assert.deepEqual(problems, [])
 		console.log('ok')

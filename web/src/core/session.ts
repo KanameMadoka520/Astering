@@ -1,3 +1,4 @@
+import { exclusive } from './accountChanges'
 import { patchConflict } from './patchFailure'
 import { retryAt } from './retry'
 import { linkLifetime, watchGuest } from '../guest/lease'
@@ -132,10 +133,13 @@ async function sendUpload(req: Request, signal: AbortSignal, token: string, prog
 }
 
 export const anonymous = transport()
-export const accounts = async () =>
-	(await api.authAccountSessionsList({ client: anonymous, headers: manage })).data.accounts ?? []
-export async function forget(session_id: string) {
-	await api.authAccountSessionsForget({ client: anonymous, headers: manage, body: { session_id } })
+export const accounts = async (signal?: AbortSignal) =>
+	(await api.authAccountSessionsList({ client: anonymous, headers: manage, signal })).data.accounts ?? []
+export async function forget(session_id: string, signal: AbortSignal) {
+	await exclusive(
+		() => api.authAccountSessionsForget({ client: anonymous, headers: manage, body: { session_id }, signal }),
+		signal,
+	)
 }
 
 const clearBrowser = (signal: AbortSignal) =>
@@ -151,10 +155,6 @@ export function retryClearBrowser(signal: AbortSignal) {
 	})
 }
 
-// Serialize rotation of the shared HttpOnly refresh cookie across tabs.
-function exclusive<T>(op: () => Promise<T>): Promise<T> {
-	return navigator.locks ? navigator.locks.request('astering.session', op) : op()
-}
 function cancelled(): never {
 	throw new DOMException('Session ended', 'AbortError')
 }
@@ -176,25 +176,29 @@ export type SignIn =
 	| { kind: 'resume' }
 	| { kind: 'login'; body: LoginWritable }
 	| { kind: 'switch'; session_id: string }
-export async function signIn(request: SignIn, expired: () => void): Promise<Session> {
+export async function signIn(request: SignIn, expired: () => void, signal: AbortSignal): Promise<Session> {
 	return exclusive(async () => {
-		const client = anonymous
+		const options = { client: anonymous, signal }
 		const result =
 			request.kind === 'openid'
-				? await api.authOpenidCallback({ client, body: request.body, path: { provider: request.provider } })
+				? await api.authOpenidCallback({
+						...options,
+						body: request.body,
+						path: { provider: request.provider },
+					})
 				: request.kind === 'login'
-					? await api.authLogin({ client, body: request.body })
+					? await api.authLogin({ ...options, body: request.body })
 					: request.kind === 'switch'
 						? await api.authAccountSessionsSwitch({
-								client,
+								...options,
 								headers: manage,
 								body: { session_id: request.session_id },
 							})
-						: await api.authRefreshToken({ client })
+						: await api.authRefreshToken(options)
 		if (!result.data.token) throw new Failure(401)
 		const session = new Session(result.data.token, expired)
 		try {
-			const { data } = await api.userShow({ client: session.client })
+			const { data } = await api.userShow({ client: session.client, signal })
 			if (!data.id) throw new Failure(401)
 			session.user = data
 			return session
@@ -202,7 +206,7 @@ export async function signIn(request: SignIn, expired: () => void): Promise<Sess
 			session.close()
 			throw e
 		}
-	})
+	}, signal)
 }
 
 export async function visit(share: string, password: string, signal: AbortSignal, expired: () => void) {
@@ -236,6 +240,13 @@ export class Session {
 		this.check()
 		if (this.profile.current?.id !== undefined && this.profile.current.id !== value.id) throw new Failure(403)
 		this.profile.current = value
+	}
+	matchesLegacy(value: string) {
+		try {
+			return !this.guest && !this.signal.aborted && this.key === keyOf(value)
+		} catch {
+			return false
+		}
 	}
 	isCurrentSession(sid: string) {
 		return !this.guest && !this.signal.aborted && !!sid && this.key === String(this.user?.id) + '/' + sid
@@ -560,25 +571,33 @@ export class Session {
 			staleTime,
 		})
 	}
-	async remember() {
-		if (this.guest) throw new Failure(403)
-		await api.authAccountSessionsRemember({ client: this.client, headers: manage })
-	}
-	// The device account list can omit the current login. Sign this one out
-	// first, then revoke remembered sessions under the same cross-tab lock.
-	async logoutBrowser() {
+	// Refresh outside the lock. The normal client can itself acquire this lock
+	// on a 401, so changes to the shared cookie use a single explicit bearer.
+	private async deviceChange<T>(run: (headers: { Authorization: string }) => Promise<T>) {
 		this.check()
 		if (this.guest) throw new Failure(403)
 		const claims = JSON.parse(atob(this.token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))
 		if (!Number.isFinite(claims.exp) || claims.exp * 1000 <= Date.now() + 10000) await this.renew()
-		return exclusive(async () => {
+		return exclusive(() => {
 			this.check()
-			// No automatic refresh under this lock. The user must confirm again on failure.
-			await api.authLogout({
+			return run({ Authorization: 'Bearer ' + this.token })
+		})
+	}
+	async remember() {
+		await this.deviceChange(async (headers) => {
+			await api.authAccountSessionsRemember({
 				client: anonymous,
-				headers: { Authorization: 'Bearer ' + this.token },
+				headers: { ...headers, ...manage },
 				signal: this.signal,
 			})
+			this.check()
+		})
+	}
+	// The device account list can omit the current login. Sign this one out
+	// first, then revoke remembered sessions under the same cross-tab lock.
+	async logoutBrowser() {
+		return this.deviceChange(async (headers) => {
+			await api.authLogout({ client: anonymous, headers, signal: this.signal })
 			this.check()
 			try {
 				await clearBrowser(this.signal)
@@ -594,8 +613,11 @@ export class Session {
 	}
 	async logout() {
 		if (this.guest) return this.close()
-		await api.authLogout({ client: this.client })
-		this.close()
+		await this.deviceChange(async (headers) => {
+			await api.authLogout({ client: anonymous, headers, signal: this.signal })
+			this.check()
+			this.close()
+		})
 	}
 	close() {
 		this.controller.abort()

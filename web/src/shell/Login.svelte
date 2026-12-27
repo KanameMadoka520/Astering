@@ -61,7 +61,7 @@
 			return
 		}
 		try {
-			const list = await accounts()
+			const list = await accounts(scope.signal)
 			if (generation !== current || scope.signal.aborted) return
 			known = list
 			listMissing = false
@@ -361,7 +361,7 @@
 							aria-label={(zh ? '从此设备移除 ' : 'Forget ') + entry.username}
 							onclick={() =>
 								run(async () => {
-									await forget(entry.session_id!)
+									await forget(entry.session_id!, scope.signal)
 									await refresh()
 								})}
 						>
