@@ -76,6 +76,23 @@ class PathSpec:
         return cls(key, name, method, tuple(None if re.fullmatch(r'{[^/{}]+}', s) else s for s in parts))
 
 
+def frozen_catalog(folder):
+    # Sign-off notes may evolve after a run. Replaying a historical report
+    # requires the exact ledger bytes recorded by the suites and the current
+    # SDK contract (including the permalink), not today's sign-off notes.
+    path=folder/'catalog.csv'
+    if path.is_symlink():
+        raise SystemExit('Refusing linked catalogue')
+    if not path.exists():
+        return CATALOG
+    def contract(source):
+        with source.open(encoding='utf-8-sig',newline='') as stream:
+            return [row[:5] for row in csv.reader(stream)]
+    if contract(path)!=contract(CATALOG):
+        raise SystemExit('SDK contract changed')
+    return path
+
+
 def catalog():
     with CATALOG.open(encoding='utf-8-sig', newline='') as f:
         rows = list(csv.reader(f))[1:]
@@ -151,7 +168,7 @@ class Observer:
 
     def save(self, path, source):
         data = {'suite': source, 'fingerprint': digest(SUITES[source]),
-                'catalog': digest(CATALOG),
+                'catalog': digest(frozen_catalog(path.parent)),
                 'requests': [[key, server, sorted(codes)] for (key, server), codes in sorted(self.seen.items())]}
         with path.open('x') as out:
             json.dump(data, out, sort_keys=True)
@@ -250,6 +267,7 @@ def run(args, folder):
     if not set(names) <= set(SUITES) or len(set(names)) != len(names):
         raise SystemExit('Invalid suite list')
     folder.mkdir(mode=0o700, exist_ok=False)
+    (folder/'catalog.csv').write_bytes(CATALOG.read_bytes())
     binary = ROOT / 'server/target' / os.environ.get('ASTERING_TEST_PROFILE', 'debug') / 'astering'
     def fingerprint():
         state = binary.stat()
@@ -288,13 +306,15 @@ def report(folder):
     observed = defaultdict(set)
     sources = defaultdict(set)
     run = json.loads((folder/'run.json').read_text())
+    catalog_hash = digest(frozen_catalog(folder))
     complete = []
     for name in run['suites']:
         path = folder / (name + '.json')
         if not path.exists():
             continue
         data = json.loads(path.read_text())
-        assert data['suite'] == name and data['catalog'] == digest(CATALOG)
+        if data['suite'] != name or data['catalog'] != catalog_hash:
+            raise SystemExit('Suite or catalogue changed during observation: '+name)
         complete.append(name)
         for key, server, codes in data['requests']:
             observed[key, server].update(codes)

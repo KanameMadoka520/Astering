@@ -4,7 +4,7 @@ import csv
 import json
 from pathlib import Path
 import re
-from observe import CATALOG, SUITES, check_run, digest, report
+from observe import frozen_catalog, SUITES, check_run, digest, report
 
 HERE = Path(__file__).resolve().parent
 
@@ -15,6 +15,7 @@ def read(path):
 
 
 def build(folder):
+    ledger=frozen_catalog(folder)
     run = json.loads((folder/'run.json').read_text())
     if not re.fullmatch('[a-f0-9]{64}', run['binary_sha256']):
         raise SystemExit('Missing executable hash')
@@ -23,14 +24,14 @@ def build(folder):
         raise SystemExit('A full combined run is required')
     for name in expected:
         raw = json.loads((folder/(name+'.json')).read_text())
-        if raw['suite'] != name or raw['catalog'] != digest(CATALOG):
+        if raw['suite'] != name or raw['catalog'] != digest(ledger):
             raise SystemExit('Method list changed during this run')
         if raw['fingerprint'] != digest(SUITES[name]):
             raise SystemExit('Source changed since this run: '+name)
     report(folder)
     seen = read(folder/'index.csv')
     rows = []
-    for case, observations in zip(read(CATALOG), seen, strict=True):
+    for case, observations in zip(read(ledger), seen, strict=True):
         if case[:3] != observations[:3]:
             raise SystemExit('Mismatched API indexes')
         # The published fields come from the API contract, source locations
