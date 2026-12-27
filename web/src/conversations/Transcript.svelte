@@ -313,7 +313,7 @@
 						{#if run}
 							{#if run.steps?.length}<Phases {nav} {run} {zh} prefs={$prefs} />{/if}
 							<Evidence {nav} {run} {zh} />
-							{#if run.reply}<Message text={run.reply} {nav} />{/if}
+							{#if run.reply}<Message text={run.reply} {nav} streaming={turn.status === 'running'} />{/if}
 							{#if run.question}<p>{run.question}</p>{/if}
 							{const issue = $derived(executionIssue(turn, zh))}
 							{#if issue}<div class="ar-warning">{issue}</div>{/if}

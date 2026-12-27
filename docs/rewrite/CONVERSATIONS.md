@@ -731,3 +731,18 @@ nice -n15 tools/rewrite/lab run python3 -Bu tools/rewrite/agent_lifecycle.py
 - `server/target/conversations-go-img2.log` 记录 140 步和额外 27 项原有回归通过。测试只在临时目录内加入测试文件，避免每次不同的覆盖路径进入依赖编译参数。未改动原 Go 源码。
 - Gate47 首次把需要浏览器目录的 `assistant_board_journey` 一并选中，因缺少独立启动环境未通过，其余 26 项通过。单独筛选 `domain::legacy::v81_tool_journey --include-ignored --nocapture --test-threads=1` 复跑通过。按上文命令对比 `conversations-go-img2.log` 和 `conversations-rust-img3.log`，输出 `conversations-action-diff6.log`，确认 140 步的工具标识和成功或拒绝均符合预期，其中 21 步为预期拒绝。
 - 结果只表示上述动作与逐步断言通过。对比报告列出 62 个工具的顶层返回键差异。旧版写任务图片时附回完整任务对象，Rust 只给出摘要、附件和正文修订等回执，另有工具可读完整详情。这套清单不涵盖模型选工具准确率、其他参数组合、MCP 服务真实外连或整套网页流程。
+
+### 流式回复的阅读稳定性
+
+`web/src/conversations/tape.ts` 仅重新分析未定稿的尾段，长度不超过 8,192 个 UTF-16 单位。正在增长的常规表格按完整行追加，代码块追加文本节点。其余未闭合段落超过上限时暂作纯文本显示，不截断输出。回复结束后仍对全文执行一次 Markdown 解析和清洗，纠正跨段引用、嵌套和临时格式。已提交的节点按需更新，尽量保留阅读选区和横向滚动位置。清空、回复改写及 CRLF 跨帧均有处理。外部媒体和原始 HTML 仍被禁用，外链另开标签页，站内链接使用应用导航。
+
+在同机隔离 Rust 模型和真实 SSE 会话上传递 184 个片段，包含 28 段文字、60 行宽表、64 行代码、后置链接定义和被禁用的外部图片。Chromium 两个尺寸各观察到约 50 次显示更新。两版最终正文均有 1,077 个元素。下表的元素总数只统计监听开始后插入的元素及其子元素。活跃采样为 Chromium 主线程 CPU 采样中去掉 idle 和 program 后的次数，测量期间包括整个页面的其他工作。
+
+| 环境 | 累计插入元素，修改前 → 后 | 活跃采样 / 总采样，修改前 → 后 | 帧间隔 P95，修改前 → 后 |
+| --- | --- | --- | --- |
+| 1440px 中文 | 35,562 → 1,075 | 1,651 / 5,509 → 1,034 / 5,768 | 50 → 17 ms |
+| 320px 英文 | 34,864 → 1,075 | 1,380 / 5,381 → 755 / 5,400 | 33 → 17 ms |
+
+- 两个尺寸的 Chromium 基线均丢失已选择的标题、原表格行、代码节点和横滚位置。修改后 Chromium 与 WebKit 四组均保留。WebKit 最后一轮 P95 分别为 40 和 29 ms，繁忙同机环境仍有大于 50 ms 的间隔。该项为本机单轮浏览器结果，不能据此认定真机稳定达到 60 FPS 或全部瓶颈消失。
+- 按本文件的浏览器准备步骤使用 `ASTERING_TAPE_ONLY=1 ASTERING_CONVERSATIONS_SMOKE=1 ASTERING_TEST_MODEL=local`，分别运行 Chromium 和 WebKit。旧代码仅测量时加 `ASTERING_TAPE_BASELINE=1`，此开关只关闭新增的保留状态断言。对照日志位于 `server/target/conversations-tape-chromium-old.log` 和 `conversations-tape-{chromium,webkit}-new2.log`。不保存模型请求或凭据。
+- 在 `web` 运行 `pnpm exec vitest run src/conversations --maxWorkers=1` 和 `pnpm run typecheck`，当次的会话测试 93 项通过，类型检查零错误和警告。另可运行 `ENGINE=chromium node src/conversations/tape-check.mjs`，只对本地构建的渲染器比较增量与一次性绘制，覆盖 44 份分块、多语言、Unicode、超长段落、改写、不可执行内容与外部请求。

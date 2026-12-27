@@ -1,16 +1,10 @@
 <script lang="ts">
 	import type { Navigation } from '../core/navigation.svelte'
-	import { render } from './markdown'
-	let { text, nav }: { text: string; nav: Navigation } = $props()
-	function markdown(node: HTMLElement, value: string) {
-		const write = (source: string) => {
-			try {
-				node.replaceChildren(render(source))
-			} catch {
-				node.textContent = source
-			}
-		}
-		write(value)
+	import { MarkdownTape } from './tape'
+	let { text, nav, streaming = false }: { text: string; nav: Navigation; streaming?: boolean } = $props()
+	function markdown(node: HTMLElement) {
+		const tape = new MarkdownTape(node)
+		$effect(() => tape.update(text, streaming))
 		const open = (event: MouseEvent) => {
 			if (
 				event.defaultPrevented ||
@@ -31,4 +25,4 @@
 	}
 </script>
 
-<div class="ar-content" {@attach (node) => markdown(node, text)}></div>
+<div class="ar-content" {@attach markdown}></div>

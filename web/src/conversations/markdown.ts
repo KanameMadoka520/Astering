@@ -1,4 +1,4 @@
-import { Marked } from 'marked'
+import { Marked, type Token } from 'marked'
 import DOMPurify from 'dompurify'
 import { safeLink } from './format'
 
@@ -42,8 +42,12 @@ const tags = [
 	'br',
 	'hr',
 ]
-export function render(text: string) {
-	const fragment = DOMPurify.sanitize(md.parse(text, { async: false }), {
+export function blocks(text: string) {
+	return md.lexer(text)
+}
+export function render(text: string | Token[]) {
+	const html = typeof text === 'string' ? md.parse(text, { async: false }) : md.parser(text)
+	const fragment = DOMPurify.sanitize(html, {
 		ALLOWED_TAGS: tags,
 		ALLOWED_ATTR: ['href', 'title', 'start'],
 		ALLOW_DATA_ATTR: false,

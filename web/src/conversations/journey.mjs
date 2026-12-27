@@ -1,3 +1,4 @@
+import { tape } from './tape-journey.mjs'
 import { steering } from './steering-journey.mjs'
 import { legacyDraft } from './legacy-draft-journey.mjs'
 import { accountCertificates, isolate } from './isolation-journey.mjs'
@@ -140,6 +141,10 @@ async function check(width, lang = 'zh-CN') {
 		await p.locator('.ar-viewport article[data-index="999"]').waitFor()
 		if (accounts) {
 			await isolate({ p, base, browser, options, shot, name, password, voice })
+			return
+		}
+		if (simulator && process.env.ASTERING_TAPE_ONLY === '1') {
+			await tape(p, shot, name)
 			return
 		}
 		if (simulator && process.env.ASTERING_STEERING_ONLY === '1') {

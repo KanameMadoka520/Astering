@@ -245,6 +245,41 @@ mod simulation {
                 delta("合成");
                 tokio::time::sleep(Duration::from_millis(650)).await;
                 answer.content = "合成摘要".into();
+            } else if last.content == "simulate_tape" {
+                // Emit actual text deltas into the Rust SSE transport. The
+                // reference definition arrives after its first use.
+                let mut chunks = vec![
+                    "## Coastal record\n\nKeep this reading anchor. [Details][site]\n\n".to_owned(),
+                    "<img src=\"https://example.test/blocked.png\">\n\n![external](https://example.test/blocked.webp)\n\n".to_owned(),
+                ];
+                for index in 0..28 {
+                    chunks.push(format!(
+                        "### Station {index}\n\n{}",
+                        "近岸增量记录 **steady** ".repeat(9)
+                    ));
+                    chunks.push(" *field notes*\n\n".to_owned());
+                }
+                chunks.push("|A|B|C|D|E|F|G|H|I|J|\n|--|--|--|--|--|--|--|--|--|--|\n".to_owned());
+                for index in 0..60 {
+                    chunks.push(format!(
+                        "|{index}|first|second|**third**|north|south|west|east|sample|reading|\n"
+                    ));
+                }
+                chunks.push("\n```ts\n".to_owned());
+                for i in 0..64 {
+                    chunks.push(format!(
+                        "const row{i} = '<img src=x> {}';\n",
+                        "海面 ".repeat(32)
+                    ));
+                }
+                chunks.push(
+                    "```\n\n[site]: https://example.test/shore\n\nStream complete".to_owned(),
+                );
+                for chunk in chunks {
+                    delta(&chunk);
+                    answer.content.push_str(&chunk);
+                    tokio::time::sleep(Duration::from_millis(32)).await;
+                }
             } else if last.content == "simulate_group" {
                 assert!(tools.iter().any(|d| d.name == "delegate_tasks"));
                 answer.tool_calls.push(Call {
