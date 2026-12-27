@@ -9,7 +9,7 @@ import json
 from observe import frozen_catalog, SUITES, catalog, check_run, digest
 
 
-def verify(folder, extended=False, identity=False, records=False, access=False, profiles=False, lifecycle=False, retirement=False):
+def verify(folder, extended=False, identity=False, records=False, access=False, profiles=False, lifecycle=False, retirement=False, files=False, notifications=False, public=False):
     ledger=frozen_catalog(folder)
     registered = set(json.loads((folder/'run.json').read_text())['suites'])
     seen = set()
@@ -34,6 +34,13 @@ def verify(folder, extended=False, identity=False, records=False, access=False, 
         required.update(('bot_retention','bots_contract','recovery_contract','export_contract'))
     if retirement:
         required.update(('app_retirement','app_deletion','retirement_contract'))
+    if files:
+        required.update(('app_drive','app_storage','storage_access','storage_queries','storage_receipts',
+                         'app_key_profile','media_lifecycle','drive_transport','drive_inputs'))
+    if notifications:
+        required.update(('push_settings','subscription_contract','bark_contract'))
+    if public:
+        required.add('public_contract')
     for suite in sorted(required):
         if suite not in registered or (folder/(suite+'.error')).exists():
             raise SystemExit('Missing or failed suite: '+suite)
@@ -302,6 +309,61 @@ def verify(folder, extended=False, identity=False, records=False, access=False, 
         local('retirement_contract',[318],404)
         local('app_retirement',[318],409)
         local('app_deletion',[318],503)
+    if files:
+        positive.update((*range(85,93),*range(357,362)))
+        # Require a full lifecycle across engines. A blob's 200 response
+        # alone does not establish access to a task or permanent deletion.
+        require('media_lifecycle',[85,86,87,88,89,90,92,357])
+        require('media_lifecycle',[87],409)
+        require('media_lifecycle',[90,92],404)
+        require('drive_inputs',range(85,90))
+        require('drive_inputs',[85,87,88,89],422)
+        require('drive_inputs',[87,89],404)
+        require('drive_inputs',[88],403)
+        require('drive_inputs',[87,88,89],409)
+        require('anonymous_http',range(86,90),401)
+        require('read_matrix',[85,90,91,92],401)
+        local('app_key_profile',[85],401)
+        local('app_drive',range(85,93))
+        for i,codes in {86:[413],87:[404,409,500],88:[403,409],89:[403,409,412,422],
+                        90:[206,304,404,416],91:[304,404,422],92:[404]}.items():
+            for code in codes:
+                local('app_drive',[i],code)
+        for code in (200,401,404):
+            require('drive_transport',[90,91,92],code)
+        require('drive_transport',[90,91],304)
+        for code in (206,412,416):
+            require('drive_transport',[90],code)
+        require('app_storage',range(357,362))
+        for code in (200,401):
+            require('storage_queries',range(357,362),code)
+            local('storage_access',range(357,362),code)
+        require('storage_queries',range(358,362),422)
+        require('storage_queries',[358,359],400)
+        local('storage_receipts',[358,359])
+    if public:
+        positive.update((98,99))
+        require('public_contract',[98,99])
+        require('anonymous_http',[98,99])
+        local('public_contract',[98],500)
+    if notifications:
+        positive.update((227,228,325,326,327))
+        for code in (401,403,404,422):
+            require('subscription_contract',[227,228],code)
+        require('subscription_contract',[227],204)
+        require('subscription_contract',[228],201)
+        require('subscription_contract',[228],412)
+        require('read_matrix',[325],401)
+        require('anonymous_http',[227,228,326,327],401)
+        require('bark_contract',[325])
+        local('bark_contract',[326],201)
+        require('push_settings',[325])
+        for code in (201,400):
+            require('push_settings',[326,327],code)
+        for code in (409,422):
+            require('push_settings',[326],code)
+        local('push_settings',[325,326,327],401)
+        local('push_settings',[327],409)
     for suite,engine,i,code in sorted(checks-seen):
         print(f'MISSING {suite} {engine} SDK-{i:03d} HTTP {code}')
     if checks-seen:
@@ -320,5 +382,9 @@ if __name__ == '__main__':
     args.add_argument('--profiles',action='store_true',help='Require profile, directory, avatar, bot and notification checks.')
     args.add_argument('--lifecycle',action='store_true',help='Require bot succession, recovery and private data export checks.')
     args.add_argument('--retirement',action='store_true',help='Require cancellation, confirmation and account retirement.')
+    args.add_argument('--files',action='store_true',help='Require file, media, cleanup and transfer checks.')
+    args.add_argument('--notifications',action='store_true',help='Require subscription and Bark settings checks.')
+    args.add_argument('--public',action='store_true',help='Require anonymous health and info including outages.')
     flags=args.parse_args()
-    verify(check_run(flags.run),flags.extended,flags.identity,flags.records,flags.access,flags.profiles,flags.lifecycle,flags.retirement)
+    verify(check_run(flags.run),flags.extended,flags.identity,flags.records,flags.access,flags.profiles,flags.lifecycle,flags.retirement,
+           flags.files,flags.notifications,flags.public)
