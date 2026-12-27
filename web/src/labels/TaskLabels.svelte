@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { createQuery } from '@tanstack/svelte-query'
+	import OnDemand from '../tasks/OnDemand.svelte'
 	import { Plus, Tags, X, Check, ChevronRight, ChevronLeft } from '@lucide/svelte'
 	import { tick } from 'svelte'
 	import { safeColor } from '../board/cards'
@@ -18,14 +18,16 @@
 	let search = $state<HTMLInputElement>()
 	let ids = $derived(new Set((task.labels ?? []).map((l) => l.id)))
 	$effect(() => {
+		if (!open || !writable) return
 		const term = input.trim()
+		if (term === q) return
 		const timer = setTimeout(() => {
 			page = 1
 			q = term
 		}, 175)
 		return () => clearTimeout(timer)
 	})
-	const tags = createQuery(() => lookup(session, q, page, open && writable))
+
 	async function update(id?: number) {
 		if (busy || !writable) return
 		busy = true
@@ -93,53 +95,57 @@
 				aria-label={zh ? '搜索标签' : 'Find labels'}
 				placeholder={zh ? '搜索或输入新标签名' : 'Find or name a new label'}
 			/>
-			{#if tags.isError}<button class="action" onclick={() => tags.refetch()}>
-					{zh ? '读取失败，重试' : 'Could not load. Retry'}
-				</button>
-			{:else if tags.isPending || q !== input.trim()}<p role="status">
-					{zh ? '查找标签中…' : 'Finding labels…'}
-				</p>
-			{:else}
-				<div class="choices">
-					{#each tags.data.items ?? [] as tag (tag.id)}
-						<button
-							class="action"
-							style:--swatch={safeColor(tag.hex_color)}
-							aria-pressed={ids.has(tag.id)}
-							disabled={busy}
-							onclick={() => update(tag.id)}
-						>
-							{#if ids.has(tag.id)}<Check size={14} />{/if}{tag.title}
+			<OnDemand options={() => lookup(session, q, page)}>
+				{#snippet children(tags)}
+					{#if tags.isError}<button class="action" onclick={() => tags.refetch()}>
+							{zh ? '读取失败，重试' : 'Could not load. Retry'}
 						</button>
-					{/each}
-					{#if !tags.data.total}
-						{#if q}<button class="action solid" disabled={busy} onclick={() => update()}>
-								<Plus size={15} />{zh ? '创建并添加' : 'Create and add'} “{q}”
+					{:else if tags.isPending || q !== input.trim()}<p role="status">
+							{zh ? '查找标签中…' : 'Finding labels…'}
+						</p>
+					{:else}
+						<div class="choices">
+							{#each tags.data.items ?? [] as tag (tag.id)}
+								<button
+									class="action"
+									style:--swatch={safeColor(tag.hex_color)}
+									aria-pressed={ids.has(tag.id)}
+									disabled={busy}
+									onclick={() => update(tag.id)}
+								>
+									{#if ids.has(tag.id)}<Check size={14} />{/if}{tag.title}
+								</button>
+							{/each}
+							{#if !tags.data.total}
+								{#if q}<button class="action solid" disabled={busy} onclick={() => update()}>
+										<Plus size={15} />{zh ? '创建并添加' : 'Create and add'} “{q}”
+									</button>
+								{:else}<p>
+										{zh ? '输入名称就能创建第一个标签。' : 'Type a name to create your first label.'}
+									</p>{/if}
+							{/if}
+						</div>
+						{#if (tags.data.total_pages ?? 0) > 1 || page > 1}
+							<button
+								class="icon-key"
+								disabled={page === 1}
+								aria-label={zh ? '上一页' : 'Previous'}
+								onclick={() => page--}
+							>
+								<ChevronLeft size={16} />
+							</button>{page}
+							<button
+								class="icon-key"
+								disabled={page >= (tags.data.total_pages ?? 1)}
+								aria-label={zh ? '下一页' : 'Next'}
+								onclick={() => page++}
+							>
+								<ChevronRight size={16} />
 							</button>
-						{:else}<p>
-								{zh ? '输入名称就能创建第一个标签。' : 'Type a name to create your first label.'}
-							</p>{/if}
+						{/if}
 					{/if}
-				</div>
-				{#if (tags.data.total_pages ?? 0) > 1 || page > 1}
-					<button
-						class="icon-key"
-						disabled={page === 1}
-						aria-label={zh ? '上一页' : 'Previous'}
-						onclick={() => page--}
-					>
-						<ChevronLeft size={16} />
-					</button>{page}
-					<button
-						class="icon-key"
-						disabled={page >= (tags.data.total_pages ?? 1)}
-						aria-label={zh ? '下一页' : 'Next'}
-						onclick={() => page++}
-					>
-						<ChevronRight size={16} />
-					</button>
-				{/if}
-			{/if}
+				{/snippet}
+			</OnDemand>
 		</div>
 	{/if}
 	{#if error}<p class="issue" role="alert">{error}</p>{/if}

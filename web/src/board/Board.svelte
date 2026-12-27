@@ -101,9 +101,7 @@
 	$effect(() => {
 		const selected = props.selection
 		untrack(() => {
-			if (selected === null && previous !== null && board.lastCard?.task !== undefined) {
-				board.jumpTo(board.lastCard.task, board.lastCard.lane)
-			}
+			if (selected === null && previous !== null) board.returnToCard()
 			previous = selected
 		})
 	})
@@ -122,7 +120,14 @@
 			const box = track.getBoundingClientRect()
 			const lane = target.getBoundingClientRect()
 			if (lane.left < box.left || lane.right > box.right || box.width < 630) {
-				const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches && !jump.editor
+				// A long smooth scroll can mount dozens of intermediate columns. It
+				// also races keyboard focus when a virtual item is requested mid-pan.
+				const motion =
+					!jump.instant &&
+					!jump.focus &&
+					!jump.editor &&
+					Math.abs(lane.left - box.left) <= box.width * 1.5 &&
+					!matchMedia('(prefers-reduced-motion: reduce)').matches
 				pointerScroll = false
 				track.scrollBy({ left: lane.left - box.left, behavior: motion ? 'smooth' : 'instant' })
 			}
@@ -168,7 +173,7 @@
 	function go(index: number, focus = false) {
 		const lane = board.lanes[index]
 		if (!lane) return
-		board.jump = { lane: lane.id }
+		board.jump = { lane: lane.id, instant: focus }
 		if (focus) rail?.querySelector<HTMLElement>('[data-station="' + lane.id + '"]')?.focus()
 	}
 	let linkedBucket: number | undefined

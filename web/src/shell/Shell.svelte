@@ -94,6 +94,7 @@
 	$effect(() => {
 		if (masked) meter.close()
 	})
+	let dockHost = $state<HTMLDivElement>()
 	let menu = $state<HTMLDialogElement>(),
 		account = $state<HTMLDialogElement>()
 	let deviceSupported = $state(false),
@@ -502,6 +503,9 @@
 		</span>{/if}
 	{#if !session.guest && !masked}<Bell {nav} {lang} {session} {online} />{/if}
 	<Control {session} {lang} {nav} />
+	{#if !masked && !session.guest && (route.name === 'project' || (route.name === 'filters' && route.project))}
+		<div class="board-companion" bind:this={dockHost}></div>
+	{/if}
 	<button class="action identity" aria-label={labels.account} onclick={showAccount}>
 		<span class="avatar">{name.slice(0, 1).toUpperCase()}</span><span class="unique">{name}</span><ChevronDown
 			size={14}
@@ -780,7 +784,7 @@
 	</main>
 </div>
 {#if !session.guest && !masked}
-	{#key session}<Companion {session} {lang} {nav} />{/key}
+	{#key session}<Companion {session} {lang} {nav} {dockHost} />{/key}
 {/if}
 <dialog bind:this={menu} class="side" aria-label={zh ? '导航' : 'Navigation'}>
 	<div class="cap">
@@ -1243,13 +1247,36 @@
 			width: 26px;
 		}
 	}
-	@media (max-width: 360px) {
+	.board-companion {
+		display: contents;
+	}
+	@media (max-width: 425px) {
 		.mast.projectTools {
 			gap: 2px;
 			padding-inline: 2px;
 		}
+		.mast.projectTools:has(.offline) > a {
+			display: none;
+		}
+	}
+	@media (max-width: 375px) {
 		.mast.projectTools > a {
 			display: none;
+		}
+	}
+	@media (max-width: 355px) {
+		.mast.projectTools {
+			position: relative;
+			gap: 0;
+		}
+		.mast.projectTools .offline {
+			position: absolute;
+			top: 1px;
+			right: 1px;
+			width: 16px;
+			pointer-events: none;
+			background: var(--surface);
+			border-radius: 50%;
 		}
 	}
 	@media (max-width: 760px) {

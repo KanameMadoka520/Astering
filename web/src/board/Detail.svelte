@@ -58,7 +58,7 @@
 	let copyStatus = $state('')
 	function select(card?: Card) {
 		if (!card || !board.index.loaded.has(card.id)) return
-		board.lastCard = { task: card.id, lane: board.index.loaded.get(card.id)!.lanes[0] }
+		board.rememberCard(card.id, lane?.lane.id)
 		board.props.onselect(card.id, true)
 		copyStatus = ''
 		editing = null
@@ -182,7 +182,7 @@
 						title={t('locate')}
 						aria-label={t('locate')}
 						onclick={() => {
-							board.lastCard = { task: current.id, lane: lane?.lane.id ?? 0 }
+							board.rememberCard(current.id, lane?.lane.id)
 							board.closeDetail()
 						}}
 					>

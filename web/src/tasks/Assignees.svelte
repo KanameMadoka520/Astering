@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { possibleAssignees } from './reader'
-	import { createQuery } from '@tanstack/svelte-query'
+	import OnDemand from './OnDemand.svelte'
 	import { Check, UsersRound, UserPlus, X } from '@lucide/svelte'
 	import { tick } from 'svelte'
 	import type { Session } from '../core/session'
@@ -18,13 +18,12 @@
 		term = $state('')
 	let input = $state<HTMLInputElement>()
 	$effect(() => {
+		if (!open || !writable) return
 		const value = query.trim()
+		if (value === term) return
 		const timer = setTimeout(() => (term = value), 150)
 		return () => clearTimeout(timer)
 	})
-	const people = createQuery(() =>
-		possibleAssignees(session.client, task.project_id!, term, open && writable),
-	)
 	async function toggle(id: number) {
 		if (busy || !writable) return
 		busy = true
@@ -99,31 +98,35 @@
 					placeholder={zh ? '按姓名或用户名搜索' : 'Search by name or username'}
 					aria-label={zh ? '搜索项目成员' : 'Search project members'}
 				/>
-				{#if people.isError}
-					<button class="ba-control" onclick={() => people.refetch()}>
-						{zh ? '重试加载成员' : 'Retry loading members'}
-					</button>
-				{:else if people.isPending || query.trim() !== term}
-					<p role="status">{zh ? '正在查找成员…' : 'Finding members…'}</p>
-				{:else}
-					{#each (people.data ?? []).slice(0, 40) as user (user.id)}
-						<button
-							class="ba-control person"
-							disabled={busy}
-							aria-pressed={selected.has(user.id)}
-							onclick={() => toggle(user.id!)}
-						>
-							{#if selected.has(user.id)}<Check size={16} />{:else}<UserPlus size={16} />{/if}
-							<bdi>{user.name || user.username}</bdi>
-							{#if user.name}<small>@{user.username}</small>{/if}
-						</button>
-					{:else}
-						<p>{zh ? '没有找到有权访问项目的成员' : 'No matching project members'}</p>
-					{/each}
-					{#if (people.data?.length ?? 0) > 40}<p>
-							{zh ? '输入更多字缩小范围' : 'Type more to narrow the results'}
-						</p>{/if}
-				{/if}
+				<OnDemand options={() => possibleAssignees(session.client, task.project_id!, term, true)}>
+					{#snippet children(people)}
+						{#if people.isError}
+							<button class="ba-control" onclick={() => people.refetch()}>
+								{zh ? '重试加载成员' : 'Retry loading members'}
+							</button>
+						{:else if people.isPending || query.trim() !== term}
+							<p role="status">{zh ? '正在查找成员…' : 'Finding members…'}</p>
+						{:else}
+							{#each (people.data ?? []).slice(0, 40) as user (user.id)}
+								<button
+									class="ba-control person"
+									disabled={busy}
+									aria-pressed={selected.has(user.id)}
+									onclick={() => toggle(user.id!)}
+								>
+									{#if selected.has(user.id)}<Check size={16} />{:else}<UserPlus size={16} />{/if}
+									<bdi>{user.name || user.username}</bdi>
+									{#if user.name}<small>@{user.username}</small>{/if}
+								</button>
+							{:else}
+								<p>{zh ? '没有找到有权访问项目的成员' : 'No matching project members'}</p>
+							{/each}
+							{#if (people.data?.length ?? 0) > 40}<p>
+									{zh ? '输入更多字缩小范围' : 'Type more to narrow the results'}
+								</p>{/if}
+						{/if}
+					{/snippet}
+				</OnDemand>
 			</div>
 		{/if}
 		{#if error}<p class="ba-issue" role="alert">

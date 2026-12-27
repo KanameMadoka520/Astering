@@ -141,3 +141,54 @@ python3 -B ../tools/rewrite/appearance/latency.py "$L/board/timing-$variant.log"
 [采样](../../tools/rewrite/appearance/latency.mjs)和[汇总](../../tools/rewrite/appearance/latency.py)对应本机 `$L/board/run-{desk,phone}-{base,complete}.log`。按照相同候选预览方式运行 [撤销验证](../../tools/rewrite/appearance/cancel.mjs)，用模拟的等待状态检查离开项目、账户失效时的中止信号。该验证不会发送项目写入请求。
 
 `$L/board/alerts54-types.log` 0 个错误和警告，`alerts54-units.log` 879 项通过。新增的分页测试包括缺少或异常总页数、缩短总页数、追加项目、负数筛选 ID、重复页、并发上限、单页错误与中止。独立的 `preview_test.py` 三组路径限制测试通过。候选 `complete` 在 `check54-cancel.log` 确认离开视图取消 1 个请求、账号失效取消 1 个请求、目录失效取消 3 个请求。对应 `check54-gallery.log` 和 `check54-sync.log` 复查资源故障恢复、字号和跨标签冲突。`check55-guest.log`、`check55-filters.log` 为 Chromium 1440、390、320 三档访客与个人筛选实操，分别核对分享撤销、身份隔离及六组预设、四种视图、筛选修改与删除。
+
+## 万卡打开、返回与连续定位
+
+以下对照只使用候选库的 ATLAS 合成项目。每次最多取每栏前 25 张，再按用户操作翻页。30 栏的标题和计数仍在导航轨上，当前视口及邻近栏目才挂载常用控件。离开一栏保存滚动偏移，远距和键盘定位直接跳到目标，避免滚过中间每一列。成员、标签、移动目标的选择器首次打开才订阅，打开任务时仍可直接看到已有成员、标签和其他内容。
+
+从卡片打开抽屉，继续浏览下一任务后再关闭，焦点回到当前任务。任务消失时先找同栏相邻项，再找可见栏头。定位目标暂未挂载时由虚拟列表滚到对应行，再把键盘焦点交给实际按钮。项目顶栏和任务详情标题行各预留阿罗娜入口。折叠时默认不再挡住卡片、拖动把手和底部操作。
+
+[浏览器回归](../../tools/rewrite/appearance/focus.mjs)使用 Chromium、WebKit、Firefox。每个引擎都开 1366、390、320 三档，覆盖中英文、离线与在线顶栏、首末栏跳转、最后一栏第 25 张卡片、虚拟列表离开再返回、详情内唤起助手、标签与成员选择器、移动、连续删除以及删到空栏的焦点回退。写操作只在脚本自建的独立账户。三组共 36 张 PNG，均通过。另跑 33 组缩放、主题、故障恢复和访客链路。焦点自动化不能验收读屏软件的实际发音。实机、丢包和长稳仍待验。
+
+### 主线程、网络与采样调用栈
+
+基线为工作区前端提交 3c2265263 对应本地构建，优化后为本节屏外渲染、按需订阅、回焦与顶栏改造。两轮以同一台机器、同一合成数据和相同浏览器串行测量。预热三个循环，随后 12 次切栏、12 次展开、6 次下一项、12 次关闭。点击使用实际页面按钮的 click 方法。每次等到目标 DOM 与当前任务路由匹配再取下一帧，记录绘制机会，未使用实体触屏也没有测所有附件下载完成时间。主线程分类来自单独的 Chromium 时间线，主线程每帧耗时为相邻帧标记间 RunTask 并集。CPU 火焰图另跑同一操作，按非空闲采样宽度绘制。Chromium 153 为软件渲染。
+
+| 指标 | 桌面 1366 × 720，原速 | 窄屏 390 × 844，CPU 降速 4 倍 |
+|---|---:|---:|
+| 收尾时页面元素 | 2,976 → 2,292 | 2,188 → 1,559 |
+| 收尾时可见及预挂载卡片 | 37 → 37 | 14 → 14 |
+| 切栏 P95，ms | 34.6 → 46.9 | 110.1 → 114.7 |
+| 展开 P95，ms | 77.9 → 66.6 | 302.9 → 209.7 |
+| 下一项 P95，ms | 55.3 → 51.5 | 143.6 → 137.4 |
+| 关闭 P95，ms | 54.6 → 61.4 | 152.7 → 115.4 |
+| 展开样式计算均值，ms | 19.8 → 16.1 | 75.9 → 43.7 |
+| 主线程每帧 P95，ms | 47.50 → 44.27 | 183.66 → 116.85 |
+| 浏览器上报长任务数 | 3 → 3 | 41 → 28 |
+| 最长长任务，ms | 55 → 57 | 246 → 135 |
+
+窄屏展开明显改善，仍未达 100 ms。桌面切栏与关闭的 P95 有波动，主线程 10 ms/帧还未达标。每类只有 6 或 12 个样本，按最近秩求得的 P95 即本轮最大值。冷、热 HTTP 缓存各单独测一次 768 kbit/s、180 ms 的加载，CPU 原速。桌面首卡 5,546 → 5,406 ms 和 2,080 → 1,943 ms，窄屏首卡 5,258 → 5,162 ms 和 1,979 → 2,018 ms。该组主要用于看瀑布图，不能据此推断弱网提速。动态日志只保留按类别归纳的时长、字节和模块行列，不保存 URL、业务正文或调用参数。
+
+从 web 目录按上文构建 before 和 after 两个独立版本，分别置于隔离测试目录的 board/bundles 下。先启用本机 Playwright 依赖和专用实验库。请勿在性能采集期间并行编译或运行其他浏览器。
+
+```bash
+export ASTERING_LAB_DIR="$L" PROFILE_BOARD="$L/board/focus"
+for variant in before after; do
+    flock "$L/heavy.lock" nice -n15 ../tools/rewrite/lab run python3 -B ../tools/rewrite/preview.py \
+        --web-variant "$variant" env FOCUS=all PASSES=12 WIDTHS=1366,390 node --input-type=module \
+        < ../tools/rewrite/appearance/performance.mjs > "$L/board/$variant.log"
+done
+export PERFORMANCE_REVIEW="$L/board/board-performance.html" PERFORMANCE_EVIDENCE="$L/board"
+python3 -B ../tools/rewrite/appearance/performance.py --before "$L/board/before.log" \
+    --after "$L/board/after.log" --output "$PERFORMANCE_REVIEW"
+flock "$L/heavy.lock" nice -n15 node --input-type=module < ../tools/rewrite/appearance/performance.test.mjs
+for engine in chromium firefox webkit; do
+    export ENGINE="$engine"
+    unset BROWSER_PATH
+    if [ "$engine" = webkit ] && [ -x "$L/wk-browser" ]; then export BROWSER_PATH="$L/wk-browser"; fi
+    flock "$L/heavy.lock" nice -n15 ../tools/rewrite/lab run python3 -B ../tools/rewrite/preview.py \
+        --web-variant after node --input-type=module < ../tools/rewrite/appearance/focus.mjs
+done
+```
+
+本轮日志位于本机 `$L/board/perf{9,10}.log` 和 `{check,firefox,webkitagain}63-focus.log`，候选构建使用 account57 和 account63。离线图表用 1366、390、320 三档 Chromium 打开，核对 4 张数据表、16 张 SVG、10 个可展开区、3 处锚点跳转及零外部请求。

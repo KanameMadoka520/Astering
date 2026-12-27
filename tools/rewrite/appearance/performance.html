@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>Astering 3.0　大看板性能对照</title>
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;color:#182129;background:#eaedef;font:16px/1.65 system-ui,sans-serif}
+    header{background:#182129;color:#fff;padding:1rem 0 2rem;border-bottom:5px solid #ffc915}
+    main,.stage{max-width:1100px;margin:auto;padding-inline:clamp(.65rem,3vw,2rem)}
+    h1,h2,h3,h4,p{margin:0 0 .45rem}
+    h1{font-size:clamp(1.7rem,5vw,3.8rem);letter-spacing:-.04em;line-height:1.13}
+    h2{font-size:clamp(1.55rem,4vw,2.4rem);line-height:1.2}
+    h3{margin-top:1.65rem;font-size:1.24rem;border-top:1px solid #cad4d8;padding-top:.7rem}
+    .headline{color:#046999;font-weight:720;font-size:clamp(1rem,3vw,1.35rem)}
+    h4{margin-top:1.2rem;font-size:.95rem}
+    p:not(header p){color:#475763}
+    section,footer{margin-block:1.2rem;background:white;padding:clamp(.7rem,2.8vw,2rem);position:relative}
+    .stripe{position:absolute;top:0;left:0;right:60%;height:4px;background:repeating-linear-gradient(-55deg,#ffc915 0 6px,#182129 6px 12px)}
+    .stage>div,nav{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap}
+    .stage>div{justify-content:space-between;padding-bottom:1.8rem}
+    header p{color:#d7e5ea;margin-top:1rem}
+    a{color:inherit;text-underline-offset:.2em}
+    small,strong,svg,td{font-variant-numeric:tabular-nums}
+    strong,small{font-weight:770;letter-spacing:.07em}
+    header strong{color:#ffc915;font-size:1.25rem}
+    :focus-visible{outline:3px solid #0da6bb;outline-offset:3px}
+    small{color:#38525f}
+    .chart{overflow-x:auto;overscroll-behavior-x:contain;margin:.75rem 0}
+    svg{width:100%;min-width:775px;height:auto;display:block;font:normal 13px ui-monospace,monospace}
+    table{border-collapse:collapse;min-width:36rem;width:100%;line-height:1.5}
+    th,td{padding:.5rem .48rem;border-bottom:1px solid #d5dadf;text-align:right;font-size:.92rem}
+    th:first-child{text-align:left}
+    thead th{background:#22313a;color:white}
+    tr:nth-child(even){background:#f1f5f6}
+    .faster{color:#086642;font-weight:650}
+    .slower{color:#952e16;font-weight:650}
+    summary{background:#edf1f3;padding:.7rem .75rem;cursor:pointer;font-size:.96rem;font-weight:600;min-height:44px}
+    details{margin:.5rem auto}
+    details[open] summary{box-shadow:inset 4px 0 #ffc915}
+    @media print{body{background:white}header{color:#111;background:white}header strong,header p{color:#182129}nav{display:none}.chart{break-inside:avoid}svg{min-width:0}section{break-before:page}}
+    @media(max-width:600px){p{font-size:.92rem}header a{display:inline-flex;align-items:center;min-height:44px}}
+  </style>
+</head>
+<body>
+<header><div class="stage">
+  <div><strong>Astering ／ 3.0</strong><nav aria-label="报告章节"><a href="#w1366">桌面</a><a href="#w390">窄屏</a><a href="#method">测试说明</a></nav></div>
+  <h1>一万张卡片，<br>打开详情要等多久？</h1>
+  <p>隔离候选版 · ATLAS 合成项目 · Chromium @@VERSION@@ · @@GPU@@</p>
+</div></header>
+<main>
+<section>
+  <small>01 ／ 测试范围</small>
+  <p>看板只挂载当前要看的卡片。对照版本还收起了远处栏目的操作按钮，在打开选择器时才订阅成员、标签与移动目标。键盘定位或跨越很多列时，界面直接定位，避免逐列绘制。</p>
+  <p>表格时间均为毫秒。P95 表示至少 95% 的样本在该时间内完成。关注 P95 是否超过 100 ms，同时查看主线程、网络和可见帧。窄屏用浏览器模拟 4 倍 CPU 降速，不能代表实体手机。</p>
+  <p>窄屏表格和图形可左右滑动。点击传输摘要查看每项资源。浏览器可以断网阅读本报告。</p>
+</section>
+@@SECTIONS@@
+<footer id="method">
+  <h2>怎么读这些数据</h2>
+  <p>在同一台 Linux 测试机上顺序运行两个本机构建。预热三个循环后，自动化依次点前三个栏目标记、打开第一张任务卡，每隔一轮切换到下一项，再关闭详情。通过浏览器元素的 click 方法触发业务操作，等到页面目标和路由一致，再计入下一帧。这段时间覆盖客户端事件、状态更新与渲染机会，不代表每个附件或评论的下载耗时。</p>
+  <p>长任务由浏览器 Long Tasks API 统计，记录连续占用主线程约 50 ms 或更久的工作。渲染时间线与 CPU 采样分开运行。时间线帧间隔依据 requestAnimationFrame 回调时间戳，主线程按相邻帧标记内的 RunTask 时间并集计算。回调可推迟，两个时间量并非严格相减关系。采样与测试脚本也会占用部分时间。单批结果对共享机器负载敏感，样本少的项目要结合多次观察，尤其是“下一项”的 P95。</p>
+  <p>传输实验另开阶段，只给当前浏览器限速到 768 kbit/s、延迟 180 ms，不同时降低 CPU。冷缓存与热缓存各打开一次同一路径，分别记录首张卡片出现后的下一次绘制机会，以及浏览器资源时间线。热缓存保留 HTTP 缓存，页面内存数据重新读取。表中 KiB 含浏览器按 Resource Timing 口径计算的传输开销。</p>
+  <p>所有数据来自合成项目和单独的候选服务。报告不含请求地址、密钥、任务内容或用户数据。后台长稳、真机、丢包、真实 GPU 和正式迁移仍需单独验收。</p>
+  <a href="#">回到顶部</a>
+</footer></main>
+</body></html>

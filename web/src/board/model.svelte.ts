@@ -1,4 +1,5 @@
 import { tick } from 'svelte'
+import { nearby, type Place } from './returnFocus'
 import { defaultsFor, taskDates } from '../settings/preferred'
 import { doneClick } from '../settings/feedback'
 import { SvelteMap, SvelteSet } from 'svelte/reactivity'
@@ -25,7 +26,7 @@ type Tool =
 	| { kind: 'move'; lane: number; task: number }
 
 export type Layout = 'rail' | 'ledger'
-export type Jump = { lane: number; task?: number; editor?: boolean; focus?: boolean }
+export type Jump = { lane: number; task?: number; editor?: boolean; focus?: boolean; instant?: boolean }
 
 function issue(reason: unknown): Label {
 	if (reason instanceof TypeError) return 'uncertain'
@@ -54,7 +55,7 @@ export class BoardModel {
 	targetLane = $state<number | null>(null)
 	quick = $state<number | null>(null)
 	jump = $state.raw<Jump | null>(null)
-	lastCard = $state.raw<Jump | null>(null)
+	lastCard = $state.raw<Place | null>(null)
 	readonly quickDrafts = new SvelteMap<number, string>()
 	readonly drafts = new SvelteMap<number, { title: string; before: string }>()
 	readonly pending = new SvelteSet<string>()
@@ -168,8 +169,40 @@ export class BoardModel {
 
 	open(lane: Lane, task: Card) {
 		if (this.mask) return
-		this.lastCard = { lane: lane.id, task: task.id }
+		this.rememberCard(task.id, lane.id)
 		this.props.onselect(task.id)
+	}
+
+	rememberCard(id: number, preferred?: number) {
+		const lanes = this.index.loaded.get(id)?.lanes
+		if (!lanes?.length) return
+		const lane = preferred !== undefined && lanes.includes(preferred) ? preferred : lanes[0]
+		const rows = this.columns.find((col) => col.lane.id === lane)?.rows
+		this.lastCard = { lane, task: id, row: rows?.findIndex((row) => row.task.id === id && !row.context) }
+	}
+
+	forgetRemovedCard(id: number) {
+		if (this.lastCard?.task !== id) return
+		const anchor = this.lastCard
+		const col = this.columns.find((col) => col.lane.id === anchor.lane)
+		this.lastCard = { ...anchor, task: nearby(col?.rows ?? [], anchor, id) }
+	}
+
+	returnToCard() {
+		const anchor = this.lastCard
+		if (!anchor) return
+		this.lastCard = null
+		const column = this.columns.find((col) => col.lane.id === anchor.lane)
+		if (!column) {
+			if (this.active) this.jump = { lane: this.active.id, focus: true }
+			return
+		}
+		if (anchor.task !== undefined && column.cards.some((card) => card.id === anchor.task)) {
+			this.jumpTo(anchor.task, anchor.lane)
+			return
+		}
+		const task = anchor.task === undefined ? undefined : nearby(column.rows, anchor)
+		this.jump = { lane: anchor.lane, task, focus: true }
 	}
 
 	closeDetail() {

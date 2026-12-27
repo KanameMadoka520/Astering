@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { CopyPlus, FolderInput, Trash2 } from '@lucide/svelte'
 	import { patchTasksRead, tasksDelete, tasksDuplicate } from '@sdk/sdk.gen'
-	import { createQuery } from '@tanstack/svelte-query'
+	import OnDemand from './OnDemand.svelte'
 	import { Failure, type Session } from '../core/session'
 	import { projectIndex } from '../core/projects'
 	import type { Card } from '../board/hierarchy'
@@ -27,21 +27,9 @@
 	}>()
 	let duplicating = $derived(target?.action === 'duplicate')
 	let moving = $derived(target?.action === 'move')
-	const projects = createQuery(() => ({ ...projectIndex(session), enabled: moving && !session.guest }))
+
 	let chosen = $state(0),
 		search = $state('')
-	let destinations = $derived(
-		(projects.data ?? []).filter(
-			(p) => p.id && p.id > 0 && p.id !== target?.project && !p.is_archived && (p.max_permission ?? 0) >= 1,
-		),
-	)
-	let results = $derived.by(() => {
-		const term = search.trim().toLocaleLowerCase()
-		return destinations
-			.filter((p) => !term || [p.id, p.identifier, p.title].join(' ').toLocaleLowerCase().includes(term))
-			.slice(0, 40)
-	})
-	let destination = $derived(results.find((p) => p.id === chosen))
 	function prepare(action: 'move' | 'delete' | 'duplicate') {
 		message = ''
 		if (busy || !board.editable(task) || (action === 'move' && session.guest)) return
@@ -64,10 +52,10 @@
 		target = undefined
 		message = ''
 	}
-	async function submit() {
+	async function submit(next?: number) {
 		if (busy || !target || !board.editable(task) || target.id !== task.id) return
 		const { id, updated, project, action } = target
-		const next = destination?.id
+
 		if (action === 'move' && (!next || next === project || session.guest)) return
 		let duplicate: number | undefined
 		const linkedTasks = Object.values(task.related_tasks ?? {})
@@ -128,7 +116,10 @@
 			release?.()
 		}
 		target = undefined
-		if (!board.closed && board.props.selection === id) board.props.onselect(duplicate ?? null, true)
+		if (!board.closed && board.props.selection === id) {
+			if (!duplicate) board.forgetRemovedCard(id)
+			board.props.onselect(duplicate ?? null, true)
+		}
 		const { cache } = session
 		const keys = new Set(['task', 'task-image', 'task-reactions', 'comments', 'routine', 'routine-history'])
 		if (duplicate) void cache.invalidateQueries({ queryKey: ['task', id] })
@@ -163,110 +154,135 @@
 	{#if message && !target}<p role="alert">{message}</p>{/if}
 </div>
 {#if target}
-	<Modal
-		title={duplicating
-			? zh
-				? '创建任务副本？'
-				: 'Duplicate this task?'
-			: moving
-				? zh
-					? '移到其他项目'
-					: 'Move to project'
-				: zh
-					? '删除这项任务？'
-					: 'Delete this task?'}
-		kicker={'TASK / ' + target.id}
-		{lang}
-		close={cancel}
-		locked={busy}
-	>
-		<strong>{target.title}</strong>
-		{#if duplicating}
-			<p>
-				{zh
-					? '将在当前项目创建未完成的任务，保留标签、负责人、时间和提醒。评论和打卡记录留在原任务中。'
-					: 'Creates an open task in this project with its labels, assignees, dates and reminders. Comments and check-ins stay on the original.'}
-			</p>
-			{#if task.attachments?.length}
-				<p>
-					{session.guest
+	<OnDemand options={() => ({ ...projectIndex(session), enabled: moving && !session.guest })}>
+		{#snippet children(projects)}
+			{const destinations = $derived(
+				(projects.data ?? []).filter(
+					(p) =>
+						p.id && p.id > 0 && p.id !== target?.project && !p.is_archived && (p.max_permission ?? 0) >= 1,
+				),
+			)}
+			{const term = $derived(search.trim().toLocaleLowerCase())}
+			{const results = $derived(
+				destinations
+					.filter((p) => !term || [p.id, p.identifier, p.title].join(' ').toLocaleLowerCase().includes(term))
+					.slice(0, 40),
+			)}
+			{const destination = $derived(
+				!projects.isError && !projects.isPending ? results.find((p) => p.id === chosen) : undefined,
+			)}
+			<Modal
+				title={duplicating
+					? zh
+						? '创建任务副本？'
+						: 'Duplicate this task?'
+					: moving
 						? zh
-							? '附件将生成独立副本。'
-							: 'Attachments will be copied independently.'
+							? '移到其他项目'
+							: 'Move to project'
 						: zh
-							? '附件会复制到你的网盘，占用额外空间。'
-							: 'Attachments will use additional space in your Drive.'}
-				</p>
-			{/if}
-		{:else if moving}
-			<p>
-				{zh
-					? '任务、已有评论和附件会对目标项目的成员及有权查看的访客可见。子任务留在原项目。'
-					: 'Members and authorized guests of the destination will see the task, its comments and files. Subtasks stay in their projects.'}
-			</p>
-			{#if projects.isPending}
-				<p role="status">{zh ? '正在读取可写项目…' : 'Loading writable projects…'}</p>
-			{:else if projects.isError}
-				<button class="action" onclick={() => projects.refetch()}>
-					{zh ? '重试加载项目' : 'Reload projects'}
-				</button>
-			{:else if !destinations.length}
-				<p>{zh ? '暂无其他可写入的项目。' : 'No other writable projects.'}</p>
-			{:else}
-				<label>
-					{zh ? '查找目标项目' : 'Find destination'}
-					<input
-						type="search"
-						bind:value={search}
-						oninput={() => (chosen = 0)}
-						disabled={busy}
-						placeholder={zh ? '输入项目名或编号' : 'Name or ID'}
-					/>
-				</label>
-				<div class="choices">
-					{#each results as project (project.id)}
-						<label class={{ chosen: chosen === project.id }}>
-							<input type="radio" name="destination" bind:group={chosen} value={project.id} disabled={busy} />
-							<span>{project.title}</span><small>#{project.id}</small>
-						</label>
-					{:else}
-						<p>{zh ? '没有匹配的项目。' : 'No matches.'}</p>
-					{/each}
-				</div>
-				{#if results.length === 40}<small>
-						{zh
-							? '最多显示前 40 项，输入关键词可以缩小范围。'
-							: 'Showing the first 40 matches. Type to narrow the list.'}
-					</small>{/if}
-				{#if destination}<p role="status">
-						{zh ? '将移入' : 'Moving to'} <strong>{destination.title}</strong> · #{destination.id}
-					</p>{/if}
-			{/if}
-		{:else}
-			<p>
-				{zh
-					? '所有成员都将看不到这项任务。关联的其他任务和网盘原件会保留。'
-					: 'This task will disappear for all members. Linked tasks and original Drive files will remain.'}
-			</p>
-		{/if}
-		{#if message}<p role="alert">{message}</p>{/if}
-		{#snippet footer()}
-			<button class="action" onclick={cancel} disabled={busy}>{zh ? '取消' : 'Cancel'}</button>
-			<button
-				class={['action', { danger: target?.action === 'delete' }]}
-				disabled={busy || !!message || (moving && !destination)}
-				onclick={submit}
+							? '删除这项任务？'
+							: 'Delete this task?'}
+				kicker={'TASK / ' + target?.id}
+				{lang}
+				close={cancel}
+				locked={busy}
 			>
+				<strong>{target?.title}</strong>
 				{#if duplicating}
-					{busy ? (zh ? '正在复制…' : 'Copying…') : zh ? '确认复制' : 'Duplicate'}
+					<p>
+						{zh
+							? '将在当前项目创建未完成的任务，保留标签、负责人、时间和提醒。评论和打卡记录留在原任务中。'
+							: 'Creates an open task in this project with its labels, assignees, dates and reminders. Comments and check-ins stay on the original.'}
+					</p>
+					{#if task.attachments?.length}
+						<p>
+							{session.guest
+								? zh
+									? '附件将生成独立副本。'
+									: 'Attachments will be copied independently.'
+								: zh
+									? '附件会复制到你的网盘，占用额外空间。'
+									: 'Attachments will use additional space in your Drive.'}
+						</p>
+					{/if}
 				{:else if moving}
-					{busy ? (zh ? '正在移动…' : 'Moving…') : zh ? '确认移动' : 'Move task'}
+					<p>
+						{zh
+							? '任务、已有评论和附件会对目标项目的成员及有权查看的访客可见。子任务留在原项目。'
+							: 'Members and authorized guests of the destination will see the task, its comments and files. Subtasks stay in their projects.'}
+					</p>
+					{#if projects.isPending}
+						<p role="status">{zh ? '正在读取可写项目…' : 'Loading writable projects…'}</p>
+					{:else if projects.isError}
+						<button class="action" onclick={() => projects.refetch()}>
+							{zh ? '重试加载项目' : 'Reload projects'}
+						</button>
+					{:else if !destinations.length}
+						<p>{zh ? '暂无其他可写入的项目。' : 'No other writable projects.'}</p>
+					{:else}
+						<label>
+							{zh ? '查找目标项目' : 'Find destination'}
+							<input
+								type="search"
+								bind:value={search}
+								oninput={() => (chosen = 0)}
+								disabled={busy}
+								placeholder={zh ? '输入项目名或编号' : 'Name or ID'}
+							/>
+						</label>
+						<div class="choices">
+							{#each results as project (project.id)}
+								<label class={{ chosen: chosen === project.id }}>
+									<input
+										type="radio"
+										name="destination"
+										bind:group={chosen}
+										value={project.id}
+										disabled={busy}
+									/>
+									<span>{project.title}</span><small>#{project.id}</small>
+								</label>
+							{:else}
+								<p>{zh ? '没有匹配的项目。' : 'No matches.'}</p>
+							{/each}
+						</div>
+						{#if results.length === 40}<small>
+								{zh
+									? '最多显示前 40 项，输入关键词可以缩小范围。'
+									: 'Showing the first 40 matches. Type to narrow the list.'}
+							</small>{/if}
+						{#if destination}<p role="status">
+								{zh ? '将移入' : 'Moving to'} <strong>{destination.title}</strong> · #{destination.id}
+							</p>{/if}
+					{/if}
 				{:else}
-					{busy ? (zh ? '正在删除…' : 'Deleting…') : zh ? '确认删除' : 'Delete task'}
+					<p>
+						{zh
+							? '所有成员都将看不到这项任务。关联的其他任务和网盘原件会保留。'
+							: 'This task will disappear for all members. Linked tasks and original Drive files will remain.'}
+					</p>
 				{/if}
-			</button>
+				{#if message}<p role="alert">{message}</p>{/if}
+				{#snippet footer()}
+					<button class="action" onclick={cancel} disabled={busy}>{zh ? '取消' : 'Cancel'}</button>
+					<button
+						class={['action', { danger: target?.action === 'delete' }]}
+						disabled={busy || !!message || (moving && !destination)}
+						onclick={() => submit(destination?.id)}
+					>
+						{#if duplicating}
+							{busy ? (zh ? '正在复制…' : 'Copying…') : zh ? '确认复制' : 'Duplicate'}
+						{:else if moving}
+							{busy ? (zh ? '正在移动…' : 'Moving…') : zh ? '确认移动' : 'Move task'}
+						{:else}
+							{busy ? (zh ? '正在删除…' : 'Deleting…') : zh ? '确认删除' : 'Delete task'}
+						{/if}
+					</button>
+				{/snippet}
+			</Modal>
 		{/snippet}
-	</Modal>
+	</OnDemand>
 {/if}
 
 <style>

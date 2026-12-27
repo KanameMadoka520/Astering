@@ -7,7 +7,12 @@
 	import { movableLauncher } from './launcher'
 	import portrait from './arona.png'
 	import { monitor, type Activity } from './companion'
-	let { session, lang, nav }: { session: Session; lang: 'zh-CN' | 'en'; nav: Navigation } = $props()
+	let {
+		session,
+		lang,
+		nav,
+		dockHost,
+	}: { session: Session; lang: 'zh-CN' | 'en'; nav: Navigation; dockHost?: HTMLElement } = $props()
 	let full = $derived(nav.current.name === 'ai')
 	let open = $state(false)
 	let id = $state('')
@@ -81,13 +86,20 @@
 	$effect(() => {
 		const node = anchor
 		const home = node?.parentElement
-		if (!node || !home || !nav.current.task || full) return
-		return joinTaskLayer(node, home)
+		if (!node || !home || full) return
+		if (nav.current.task) return joinTaskLayer(node, home, !open)
+		// Keep the existing launcher and its accessible keyboard shortcuts, but
+		// reserve a place in the toolbar instead of obscuring card drag handles.
+		if (!dockHost || open) return
+		dockHost.append(node)
+		return () => {
+			if (node.parentElement !== home) home.append(node)
+		}
 	})
 </script>
 
 <div class="ar-holder">
-	<div bind:this={anchor}>
+	<div class="ar-anchor" bind:this={anchor}>
 		{#if !full}
 			{#if open && panel}
 				{#await panel}
@@ -138,10 +150,10 @@
 
 <style>
 	.ar-holder,
-	.ar-holder > div {
+	.ar-anchor {
 		display: contents;
 	}
-	:global(body:has([data-guide-overlay][open])) .ar-holder {
+	:global(body:has([data-guide-overlay][open])) .ar-anchor {
 		visibility: hidden;
 	}
 	.ar-open,
@@ -220,6 +232,37 @@
 			border: 1px solid var(--ink);
 			border-radius: 50%;
 		}
+	}
+	:global(.board-companion) .ar-open:not(.positioned),
+	:global(dialog.detail .inside > header) .ar-open:not(.positioned) {
+		position: relative;
+		inset: auto;
+		width: 44px;
+		height: 44px;
+		flex: none;
+		border: 0;
+		background: transparent;
+		box-shadow: none;
+		z-index: auto;
+	}
+	:global(.board-companion) .ar-open:not(.positioned) img,
+	:global(dialog.detail .inside > header) .ar-open:not(.positioned) img {
+		width: 34px;
+		height: 34px;
+		border: 1px solid var(--ink);
+		background: linear-gradient(125deg, var(--surface) 30%, var(--accent));
+	}
+	:global(.board-companion) .ar-status,
+	:global(dialog.detail .inside > header) .ar-status {
+		width: 10px;
+		height: 10px;
+		overflow: hidden;
+		padding: 0;
+		color: transparent !important;
+		right: 2px;
+		top: 3px;
+		border: 1px solid var(--ink);
+		border-radius: 50%;
 	}
 	@media (prefers-reduced-motion: no-preference) {
 		.ar-open {

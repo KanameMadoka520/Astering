@@ -14,7 +14,6 @@
 		FileText,
 		Flag,
 		GitBranch,
-		GripVertical,
 		MessageSquare,
 		OctagonPause,
 		Paperclip,
@@ -234,7 +233,15 @@
 							onpointerdown={(event) => drag.arm(event, lane, task)}
 							onclick={move}
 						>
-							{#if board.orderable}<GripVertical size={17} />{:else}<ArrowRightLeft size={16} />{/if}
+							{#if board.orderable}<svg width="17" height="17" viewBox="0 0 17 17" aria-hidden="true">
+									<path
+										d="M6 4h.1 M11 4h.1 M6 8.5h.1 M11 8.5h.1 M6 13h.1 M11 13h.1"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="2.6"
+										stroke-linecap="round"
+									/>
+								</svg>{:else}<ArrowRightLeft size={16} />{/if}
 						</button>
 					{/if}
 				</div>

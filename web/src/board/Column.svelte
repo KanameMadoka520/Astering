@@ -44,12 +44,23 @@
 	let review = $state.raw<{ parsed: Plan; draft: string }>()
 	let visible = $state(untrack(() => order < (window.innerWidth <= 560 ? 2 : 5) || board.layout === 'ledger'))
 	let pinned = $state(false)
+	// Keep controls that affect a column's scroll extent after vertical scrolling.
+	// Empty offscreen hit areas retain the lane's geometry and keyboard target.
+	let scrolled = $state(false)
 	let items = $state.raw<VirtualItem[]>([])
 	let focusGeneration = 0
 	let total = $state(0)
 	let rows = $derived(column.rows)
 	let shown = $derived(active || visible || pinned || board.jump?.lane === lane.id)
 	let quick = $derived(board.quick === lane.id && board.manual)
+	let controls = $derived(
+		shown ||
+			scrolled ||
+			quick ||
+			review !== undefined ||
+			drag.mark?.lane.id === lane.id ||
+			board.lanes.length <= 6,
+	)
 	let draft = $derived(board.quickDrafts.get(lane.id) ?? '')
 	let titles = $derived(board.props.oncreatebatch ? quickTitles(draft) : [draft])
 	let multiline = $derived(!!board.props.oncreatebatch && draft.includes('\n'))
@@ -99,7 +110,9 @@
 	onMount(() => {
 		const observer = new IntersectionObserver(
 			([entry]) => {
-				if (entry) visible = entry.isIntersecting
+				if (!entry) return
+				if (!entry.isIntersecting) scrolled = (viewport?.scrollTop ?? 0) > 0
+				visible = entry.isIntersecting
 			},
 			{ root: owner!.parentElement, rootMargin: '0px 180px' },
 		)
@@ -255,46 +268,46 @@
 		if (!owner?.contains(event.relatedTarget as Node | null)) pinned = false
 	}}
 >
-	<header>
-		<button
-			class="ba-control number"
-			aria-label={t('chooseLane') + ' ' + name}
-			aria-pressed={active}
-			onclick={() => (board.jump = { lane: lane.id })}
-		>
-			{String(order + 1).padStart(2, '0')}
-		</button>
-		<h2 tabindex="-1">{name}</h2>
-		{#if !board.mask}
-			{#if board.account.counts || lane.limit || board.filtered || board.focused}
-				<span class="count" title={t('total')}>
-					{#if board.filtered || board.focused}{column.cards.length}/{/if}{column.total}
-					{#if lane.limit}<span>/{lane.limit}</span>{/if}
-				</span>
+	{#if controls}<header>
+			<button
+				class="ba-control number"
+				aria-label={t('chooseLane') + ' ' + name}
+				aria-pressed={active}
+				onclick={() => (board.jump = { lane: lane.id })}
+			>
+				{String(order + 1).padStart(2, '0')}
+			</button>
+			<h2 tabindex="-1">{name}</h2>
+			{#if !board.mask}
+				{#if board.account.counts || lane.limit || board.filtered || board.focused}
+					<span class="count" title={t('total')}>
+						{#if board.filtered || board.focused}{column.cards.length}/{/if}{column.total}
+						{#if lane.limit}<span>/{lane.limit}</span>{/if}
+					</span>
+				{/if}
+				{#if board.addable(lane)}
+					<button
+						class={['ba-control', 'icon', { draft: Boolean(draft) }]}
+						data-add={lane.id}
+						aria-label={t('create') + ' · ' + name}
+						title={t('create')}
+						onclick={() => board.add(lane)}
+					>
+						<Plus size={19} />
+					</button>
+				{/if}
+				{#if board.manual && board.props.onupdatebucket}
+					<button
+						class="ba-control icon"
+						aria-label={t('editLane') + ' · ' + name}
+						title={t('editLane')}
+						onclick={() => (board.tool = { kind: 'lane', lane: lane.id })}
+					>
+						<Ellipsis size={18} />
+					</button>
+				{/if}
 			{/if}
-			{#if board.addable(lane)}
-				<button
-					class={['ba-control', 'icon', { draft: Boolean(draft) }]}
-					data-add={lane.id}
-					aria-label={t('create') + ' · ' + name}
-					title={t('create')}
-					onclick={() => board.add(lane)}
-				>
-					<Plus size={19} />
-				</button>
-			{/if}
-			{#if board.manual && board.props.onupdatebucket}
-				<button
-					class="ba-control icon"
-					aria-label={t('editLane') + ' · ' + name}
-					title={t('editLane')}
-					onclick={() => (board.tool = { kind: 'lane', lane: lane.id })}
-				>
-					<Ellipsis size={18} />
-				</button>
-			{/if}
-		{/if}
-	</header>
+		</header>{/if}
 
 	{#if quick}
 		<div class="composer">
@@ -392,21 +405,26 @@
 				{drag.moving ? t('drag') : column.loaded ? t('noMatches') : t('empty')}
 			</div>
 		{/if}
-		{#if column.more && !board.mask}
-			<div class="foot">
-				<span>{t('loaded')} {column.loaded}/{column.total}</span>
-				{#if board.props.onloadmore}
-					<button class="ba-control" aria-disabled={loading} onclick={load}>
-						{loading ? t('loading') : board.errors.has(loadKey) ? t('retry') : t('load')}
-					</button>
-				{/if}
-				{#if board.errors.has(loadKey)}<span class="ba-issue" role="alert">{t('loadFailed')}</span>{/if}
-			</div>
-		{/if}
-		{#if board.addable(lane) && !quick}
-			<button class="ba-control add" onclick={() => board.add(lane)}><Plus size={16} /> {t('create')}</button>
-		{:else if full && !board.mask}
-			<div class="scope">{t('full')}</div>
+		{#if controls}
+			{#if column.more && !board.mask}
+				<div class="foot">
+					<span>{t('loaded')} {column.loaded}/{column.total}</span>
+					{#if board.props.onloadmore}
+						<button class="ba-control" aria-disabled={loading} onclick={load}>
+							{loading ? t('loading') : board.errors.has(loadKey) ? t('retry') : t('load')}
+						</button>
+					{/if}
+					{#if board.errors.has(loadKey)}<span class="ba-issue" role="alert">{t('loadFailed')}</span>{/if}
+				</div>
+			{/if}
+			{#if board.addable(lane) && !quick}
+				<button class="ba-control add" onclick={() => board.add(lane)}>
+					<Plus size={16} />
+					{t('create')}
+				</button>
+			{:else if full && !board.mask}
+				<div class="scope">{t('full')}</div>
+			{/if}
 		{/if}
 	</div>
 </section>
