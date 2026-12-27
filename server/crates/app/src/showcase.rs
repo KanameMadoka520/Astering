@@ -1,6 +1,7 @@
 //! .81 personal showcase. Publication is an explicit, separate copy of the
 //! disclosure rules. Only a fresh projection, never the draft, goes public.
-use crate::object::NamedJson;
+mod input;
+use input::Form;
 mod schedule;
 mod store;
 
@@ -91,11 +92,11 @@ struct Draft {
     days: u8,
     start_hour: u8,
     end_hour: u8,
-    weekdays: Vec<u8>,
-    #[serde(deserialize_with = "crate::object::array")]
-    projects: Vec<ProjectRule>,
-    #[serde(deserialize_with = "crate::object::array")]
-    tasks: Vec<TaskRule>,
+    weekdays: Option<Vec<u8>>,
+    #[serde(default, deserialize_with = "crate::object::optional_array")]
+    projects: Option<Vec<ProjectRule>>,
+    #[serde(default, deserialize_with = "crate::object::optional_array")]
+    tasks: Option<Vec<TaskRule>>,
 }
 
 fn slug_valid(slug: &str) -> bool {
@@ -116,10 +117,10 @@ impl Draft {
             || self.title.chars().count() > 100
             || self.intro.chars().count() > 500
             || !matches!(self.format.as_str(), "markdown" | "html")
-            || self.weekdays.len() > 7
-            || self.weekdays.iter().any(|d| *d > 6)
-            || self.projects.len() > 20
-            || self.tasks.len() > 500
+            || self.weekdays.as_ref().is_some_and(|items| items.len() > 7)
+            || self.weekdays.iter().flatten().any(|d| *d > 6)
+            || self.projects.as_ref().is_some_and(|items| items.len() > 20)
+            || self.tasks.as_ref().is_some_and(|items| items.len() > 500)
         {
             return Err(INVALID);
         }
@@ -127,11 +128,13 @@ impl Draft {
         if self
             .projects
             .iter()
+            .flatten()
             .any(|p| p.id < 1 || !ids.insert(p.id) || p.alias.chars().count() > 100)
             || self
                 .tasks
                 .iter()
-                .any(|t| t.id < 1 || t.alias.chars().count() > 200)
+                .flatten()
+                .any(|t| t.id < 0 || t.alias.chars().count() > 200)
         {
             return Err(INVALID);
         }
@@ -167,9 +170,9 @@ impl Default for Document {
                 days: 7,
                 start_hour: 9,
                 end_hour: 21,
-                weekdays: vec![1, 2, 3, 4, 5],
-                projects: vec![],
-                tasks: vec![],
+                weekdays: Some(vec![1, 2, 3, 4, 5]),
+                projects: Some(vec![]),
+                tasks: Some(vec![]),
             },
             published: None,
             published_at: ZERO.into(),
@@ -197,7 +200,7 @@ async fn preview(
     State(app): State<Application>,
     actor: Actor,
     headers: HeaderMap,
-    NamedJson(draft): NamedJson<Draft>,
+    Form(draft): Form,
 ) -> Result<Json<Value>> {
     let result = schedule::project(&app, actor.id(), &draft, &headers, true).await?;
     envelope(&app, "Preview", result)
@@ -212,7 +215,7 @@ enum Change {
 async fn save(
     State(app): State<Application>,
     actor: Actor,
-    NamedJson(draft): NamedJson<Draft>,
+    Form(draft): Form,
 ) -> Result<Json<Value>> {
     draft.validate()?;
     change(app, actor, Change::Save(draft)).await
@@ -222,7 +225,7 @@ async fn publish(
     State(app): State<Application>,
     actor: Actor,
     headers: HeaderMap,
-    NamedJson(draft): NamedJson<Draft>,
+    Form(draft): Form,
 ) -> Result<Json<Value>> {
     // Match .81 by checking the live projection before publishing. Revoked
     // projects are never served, including when revoked after this check.
@@ -255,6 +258,9 @@ async fn public(
     Path(slug): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<Value>> {
+    if slug.chars().count() > 48 {
+        return Err(Problem::invalid());
+    }
     if !slug_valid(&slug) {
         return Err(MISSING);
     }

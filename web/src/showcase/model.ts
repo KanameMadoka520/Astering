@@ -28,7 +28,8 @@ export function normalize(d: DraftWritable = {}, empty = '') {
 		days: d.days ?? 7,
 		start_hour: d.start_hour ?? 9,
 		end_hour: d.end_hour ?? 21,
-		weekdays: [...(d.weekdays ?? [1, 2, 3, 4, 5])].sort(),
+		// .81 persists nil as "no available days". Only a new draft gets workdays.
+		weekdays: [...(d.weekdays === undefined ? [1, 2, 3, 4, 5] : (d.weekdays ?? []))].sort(),
 		projects: (d.projects ?? []).map((p) => ({
 			id: p.id ?? 0,
 			alias: p.alias ?? '',

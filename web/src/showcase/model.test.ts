@@ -44,6 +44,7 @@ describe('Public schedule', () => {
 			projects: [{ id: 1, mode: 'hidden' }],
 			weekdays: [],
 		})
+		expect(normalize({ weekdays: null }).weekdays).toEqual([])
 		expect(fingerprint({ weekdays: [6, 5, 4] })).toBe(fingerprint({ weekdays: [4, 5, 6] }))
 	})
 	it('restricts published URLs to the slug grammar and local routes', () => {

@@ -139,6 +139,8 @@ fn available(from: Time, now: Time, draft: &Draft, events: &[Event]) -> Vec<Inte
         let day = from + Duration::days(n.into());
         if !draft
             .weekdays
+            .as_deref()
+            .unwrap_or_default()
             .contains(&(day.weekday().num_days_from_sunday() as u8))
         {
             continue;
@@ -206,7 +208,7 @@ pub(super) async fn project(
     let mut titles = Vec::new();
     let mut rules = BTreeMap::new();
     let mut projects = Vec::new();
-    for p in &draft.projects {
+    for p in draft.projects.iter().flatten() {
         if p.mode == Mode::Hidden {
             continue;
         }
@@ -225,6 +227,7 @@ pub(super) async fn project(
     let overrides = draft
         .tasks
         .iter()
+        .flatten()
         .map(|t| (t.id, t))
         .collect::<BTreeMap<_, _>>();
     let mut events = Vec::new();
@@ -327,7 +330,7 @@ mod tests {
         let start = start();
         let mut d = Document::default().draft;
         d.days = 3;
-        d.weekdays = vec![0, 1, 2];
+        d.weekdays = Some(vec![0, 1, 2]);
         let at = |n| start + Duration::hours(n);
         let event = |a, b| Event {
             start: at(a),

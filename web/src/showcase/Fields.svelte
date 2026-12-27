@@ -129,10 +129,16 @@
 			</label>
 		{/each}
 	</div>
-	<p>
-		{zh
-			? '按北京时间（UTC+8）计算。只有标记为忙碌的时间段会占用可联系时间，单个截止点不占用时段。'
-			: 'Shanghai time (UTC+8). Busy intervals reduce availability. A single deadline does not block a time slot.'}
+	<p aria-live="polite">
+		{#if draft.weekdays.length === 0}
+			{zh
+				? '未选择可联系日，公开页不会显示空闲时段。已选项目仍按各自的公开规则展示。'
+				: 'No contact days selected. Free times stay hidden. Your project visibility rules still apply.'}
+		{:else}
+			{zh
+				? '按北京时间（UTC+8）计算。忙碌时段会占用可联系时间，单个截止点不占用时段。'
+				: 'Shanghai time (UTC+8). Busy intervals reduce availability. A single deadline does not block a time slot.'}
+		{/if}
 	</p>
 {:else if step === 'projects'}
 	<h2>
