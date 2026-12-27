@@ -98,3 +98,7 @@ pair35e、pair35f、pair35g 分别通过 1366 Chromium、390 触屏 Chromium、3
 2026-12-27，witness41 的 assignees 在重复指派处预期 400 得到 500。对应时刻独立 PostgreSQL 日志出现 .81 的任务与项目互锁，涉及旧服务的任务 `FOR UPDATE` 和更新项目时间。独立顺序压力样本 dup-assign41 在每版各重做 60 次均返回 400、4021，其中旧版的后台更新另发生两次死锁。保留首次异常及数据库记录，未修改旧源代码或授权判定，不自动重试写入。
 
 在 Rust 中按项目、任务的顺序取得写锁。用 `tools/rewrite/lab run python3 -Bu tools/rewrite/assignee_contention.py` 在新数据库上验证。contention1 的 12 项任务分别由两个账号同时进行共 8 次相同指派。共 12 个 201，另外 84 个请求均返回 400、4021。数据库每项任务各有一条指派、一条对应订阅和一条属于本人的通知。停止 Rust，.81 逐项回读确认，三项数量不变。
+
+### HTTP/1 提前返回
+
+在隔离环境使用 `tools/rewrite/lab run python3 -Bu tools/rewrite/persistence_http.py`。原有候选服务在拒绝访问时可能未读完当前请求的正文，客户端收到缺少关闭标记的响应后继续发送，下一条请求偶发断开。在头与正文之间留出时间可稳定重现。现在 HTTP/1.0、1.1 对仍未读完的请求显式返回 Connection: close，不主动等待或缓存上传，不自动重放写入。WebSocket 升级与 HTTP/2 保持原状。fragment2 用四条路由分别验证定长与分块传输的八次提前返回和 EOF，并在单连接依次完成登录、读取用户、匿名拒绝与公开信息查询。

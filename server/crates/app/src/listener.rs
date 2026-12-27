@@ -1,6 +1,9 @@
 //! Publish a Unix socket without an initially permissive mode or any
 //! unconditional unlink. Non-Linux deployments require a no-replace
 //! publication primitive before enabling this listener.
+mod persistence;
+pub(crate) use persistence::dispatch;
+
 use crate::{
     Config,
     config::{read, setting},

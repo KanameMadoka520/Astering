@@ -104,11 +104,12 @@ pub(crate) async fn handle(State(app): State<Application>, req: Request, next: N
         )
     });
     let response = if let Some(metrics) = app.0.metrics.as_ref() {
-        let (response, id) = astering_identity::observe_request(next.run(req)).await;
+        let (response, id) =
+            astering_identity::observe_request(crate::listener::dispatch(req, next)).await;
         metrics.record(response.status(), id);
         response
     } else {
-        next.run(req).await
+        crate::listener::dispatch(req, next).await
     };
     if let Some((at, method, route)) = start
         && Channel::Http.enabled(Line::http_level(response.status()))
