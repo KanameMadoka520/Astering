@@ -1,31 +1,29 @@
+<script lang="ts" module>
+	// Only the immutable component is shared. Each task gets a fresh keyed
+	// instance. A second visit should never flash a loading state or wait on
+	// another asynchronous import after a successful module load.
+	let loaded: typeof import('./DetailFields.svelte') | undefined
+	function fields() {
+		return loaded ?? import('./DetailFields.svelte').then((component) => (loaded = component))
+	}
+</script>
+
 <script lang="ts">
-	import TaskRead from '../tasks/TaskRead.svelte'
 	import Subscribe from '../notifications/Subscribe.svelte'
-	import { instance } from '../core/instance'
 	import { tracking } from '../time/gate'
 	import { Timer, Settings2 } from '@lucide/svelte'
-	import Description from '../tasks/Description.svelte'
-	import Document from '../editor/Document.svelte'
 	import {
 		Check,
 		ChevronLeft,
 		ChevronRight,
 		Copy,
 		GitBranch,
-		Paperclip,
 		Pencil,
 		RotateCcw,
 		Target,
 	} from '@lucide/svelte'
 	import { tick } from 'svelte'
 	import { completed, dueTime, safeColor } from './cards'
-	import Routine from '../tasks/Routine.svelte'
-	import Assignees from '../tasks/Assignees.svelte'
-	import TaskLabels from '../labels/TaskLabels.svelte'
-	import Files from '../tasks/Files.svelte'
-	import Discussion from '../tasks/Discussion.svelte'
-	import TaskActions from '../tasks/TaskActions.svelte'
-	import Links from './Links.svelte'
 	import { trail, type Card } from './hierarchy'
 	import type { BoardModel } from './model.svelte'
 	import Drawer from './Drawer.svelte'
@@ -37,7 +35,14 @@
 		pageOrder,
 	}: { board: BoardModel; pageOrder?: { cards: Card[]; display: Map<number, number> } } = $props()
 	const tracker = tracking()
-	const features = instance()
+	// Keep the interactive heading, status and primary actions in the board
+	// chunk. Only load the editor, documents and discussion on a task visit.
+	let online = $state(navigator.onLine)
+	let unsaved = $state(false)
+	function reload() {
+		unsaved = !board.props.clean?.()
+		if (!unsaved && navigator.onLine) location.reload()
+	}
 	let t = $derived(board.t)
 	let task = $derived(board.detail)
 	let done = $derived(task && completed(task))
@@ -84,14 +89,18 @@
 	}
 </script>
 
+<svelte:window bind:online />
+
 <Drawer title={t('details')} closeLabel={t('close')} dismiss={() => board.closeDetail()} detail>
 	{#if task}
 		{const current = $derived(task)}
 		<div class="ba-row navigation">
-			<span class="id" style:--mark={safeColor(task.hex_color)}>
-				{task.identifier || '#' + (task.index || task.id)}
+			<span class="address">
+				<span class="id" style:--mark={safeColor(task.hex_color)}>
+					{task.identifier || '#' + (task.index || task.id)}
+				</span>
+				<span class="where">{lane?.lane.title}</span>
 			</span>
-			<span class="where">{lane?.lane.title}</span>
 			{#if lane && ordered && pos >= 0}
 				<button
 					class="ba-control"
@@ -114,9 +123,6 @@
 			{/if}
 		</div>
 		{#key task.id}
-			{#if !board.mask && current.is_unread && board.props.selection === current.id && board.props.detail?.id === current.id && board.props.session && !board.props.session.guest}
-				<TaskRead session={board.props.session} id={current.id} zh={board.props.lang === 'zh-CN'} />
-			{/if}
 			{#if board.owned}
 				{const source = $derived(board.props.scope?.sources.get(current.project_id!))}
 				<p class="path">
@@ -234,61 +240,33 @@
 					<dd>{task.labels.map((tag) => tag.title).join(' · ')}</dd>
 				{/if}
 			</dl>
-			{#if board.props.session && !board.props.session.guest}
-				<Routine session={board.props.session} {board} task={current} writable={!!writable} />
-				<Assignees
-					session={board.props.session}
-					task={current}
-					lang={board.props.lang}
+			{#await fields()}
+				<p role="status">{t('loading')}</p>
+			{:then panel}
+				<panel.default
+					{board}
+					{current}
+					{select}
 					writable={!!writable}
+					editing={editing === current.id || editingFields === current.id}
 				/>
-				<TaskLabels
-					session={board.props.session}
-					lang={board.props.lang}
-					task={current}
-					writable={!!writable}
-				/>
-			{/if}
-			{#if board.props.session}
-				<Description {board} session={board.props.session} task={current} writable={!!writable} />
-			{:else if current.description}
-				<h4>{t('body')}</h4>
-				<Document html={current.description} />
-			{/if}
-			<Links {board} task={current} {select} />
-			{#if board.props.session}
-				{#if features?.data?.task_attachments_enabled !== false}<Files
-						session={board.props.session}
-						task={current}
-						{board}
-					/>{/if}
-				<!-- Known comments or unread activity load alongside the task.
-				     For a plain card, skip two speculative requests until its
-				     details arrive. Quickly switching cards cancels just one. -->
-				{#if board.props.detail?.id === current.id || current.is_unread || current.comment_count || current.comments?.length}
-					<Discussion
-						session={board.props.session}
-						task={current}
-						{board}
-						allowComments={features?.data?.task_comments_enabled !== false}
-					/>
-				{:else}
-					<p role="status">{t('loading')}</p>
+			{:catch}
+				<p role="alert">
+					{board.props.lang === 'zh-CN'
+						? '无法加载任务正文、附件和讨论。网络恢复后，请先保存修改，再刷新页面。'
+						: 'Could not load description, attachments or discussion. Save your changes and reload when online.'}
+				</p>
+				{#if board.props.clean}
+					<button class="ba-control" onclick={reload} disabled={!online}>
+						{board.props.lang === 'zh-CN' ? '刷新页面' : 'Reload page'}
+					</button>
+					{#if unsaved}<p role="status">
+							{board.props.lang === 'zh-CN'
+								? '请先保存修改或结束录音。'
+								: 'Save changes or finish recording first.'}
+						</p>{/if}
 				{/if}
-				{#if writable}
-					<TaskActions
-						session={board.props.session}
-						task={current}
-						{board}
-						editing={editing === current.id || editingFields === current.id}
-					/>
-				{/if}
-			{:else if task.attachments?.length}
-				<h4>{t('attachments')} · {task.attachments.length}</h4>
-				{#each task.attachments as attachment}
-					<p><Paperclip size={14} /> {attachment.file?.name}</p>
-				{/each}
-			{/if}
+			{/await}
 		{/key}
 	{:else}
 		<p class="ba-issue" role="alert">{t('gone')}</p>
@@ -299,13 +277,22 @@
 	.navigation {
 		margin-bottom: 12px;
 	}
+	.address {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		flex: 1;
+		min-width: 0;
+		gap: 4px 0.45rem;
+	}
 	.id {
+		max-width: 100%;
 		font: 700 0.9rem var(--ba-mono);
 		border-inline-start: 4px solid var(--mark, var(--accent));
 		padding-inline-start: 0.5rem;
 	}
 	.where {
-		flex: 1;
+		flex: 1 1 4em;
 		min-width: 0;
 		color: var(--muted);
 		font-size: 0.875rem;
@@ -315,11 +302,6 @@
 		line-height: 1.35;
 		margin: 0.75rem 0 1rem;
 		text-wrap: pretty;
-	}
-	h4 {
-		border-top: 1px solid var(--line);
-		padding-top: 1rem;
-		font-size: 0.9rem;
 	}
 	.path {
 		color: var(--muted);

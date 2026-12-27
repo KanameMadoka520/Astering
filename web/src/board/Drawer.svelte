@@ -17,8 +17,12 @@
 	} = $props()
 	let dialog: HTMLDialogElement
 	let pressedOutside = false
+	let shown = $state(false)
 	onMount(() => {
 		dialog.showModal()
+		// Native focus belongs to the close button. Mount the long task
+		// after showModal's forced layout, still before first paint.
+		shown = true
 		return () => dialog.close()
 	})
 </script>
@@ -45,7 +49,7 @@
 			<button class="ba-control" aria-label={closeLabel} onclick={dismiss}><X size={20} /></button>
 		</header>
 		<div class="content">
-			{@render children()}
+			{#if shown || !detail}{@render children()}{/if}
 		</div>
 	</div>
 </dialog>

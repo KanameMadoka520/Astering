@@ -156,7 +156,9 @@
 				</div>
 			{/if}
 			<div class="today">
-				<strong>{day}</strong><span>{date}</span>
+				<strong>{day}</strong><span>
+					{#each date.split(/(?<=年)/) as part, index}{#if index}<wbr />{/if}{part}{/each}
+				</span>
 			</div>
 			{#if focused}
 				<div class="summary" aria-live="polite">
@@ -445,6 +447,12 @@
 		min-height: 46px;
 		margin-bottom: 4px;
 	}
+	h2 .digits {
+		display: inline-block;
+		margin-inline-start: 0.55em;
+		padding: 0 0.36em;
+		border-inline-start: 1px solid var(--line);
+	}
 	.digits,
 	.next small {
 		color: var(--muted);
@@ -499,7 +507,8 @@
 		}
 		.today {
 			display: flex;
-			gap: 12px;
+			flex-wrap: wrap;
+			gap: 4px 12px;
 			align-items: center;
 			grid-area: 1/1;
 		}
@@ -507,6 +516,8 @@
 			font-size: 2.1rem;
 		}
 		.today span {
+			flex: 1 1 5em;
+			min-width: 0;
 			word-break: keep-all;
 			overflow-wrap: anywhere;
 			font-size: 0.81rem;

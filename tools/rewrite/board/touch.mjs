@@ -1,0 +1,189 @@
+/** Candidate-only touch and zoom checks. No external traffic or fixture mutation. */
+import assert from 'node:assert/strict'
+import { chromium, webkit, firefox, expect as baseExpect } from '@playwright/test'
+import { mkdirSync } from 'node:fs'
+const { LAB_ORIGIN: base, LAB_LOGIN, ENGINE = 'chromium', PROFILE_BOARD: evidence } = process.env
+assert.ok(
+	evidence &&
+		LAB_LOGIN &&
+		process.env.DATABASE_URL?.endsWith('/candidate') &&
+		/^http:\/\/127\.0\.0\.1:\d+$/.test(base),
+)
+mkdirSync(evidence, { recursive: true })
+const expect = baseExpect.configure({ timeout: 15000 })
+const browser = await { chromium, webkit, firefox }[ENGINE].launch({
+	executablePath: process.env.BROWSER_PATH,
+})
+let state, target
+const errors = []
+async function inspect(width, height, zoom) {
+	const c = await browser.newContext({
+		locale: 'zh-CN',
+		hasTouch: true,
+		isMobile: width < 600 && ENGINE !== 'firefox',
+		storageState: state,
+		viewport: { width, height },
+		reducedMotion: 'reduce',
+	})
+	const p = await c.newPage()
+	p.setDefaultTimeout(15000)
+	const name = ENGINE + '-' + width + '-' + zoom + '-'
+	await p.route(
+		(url) => url.origin !== base || url.pathname.startsWith('/api/'),
+		(r) => {
+			const method = r.request().method()
+			const url = new URL(r.request().url())
+			if (
+				url.origin === base &&
+				(method === 'GET' || (method === 'POST' && url.pathname === '/api/v2/user/token/refresh'))
+			)
+				return r.continue()
+			errors.push('unexpected request')
+			return r.abort()
+		},
+	)
+	p.on('pageerror', (e) => errors.push(e.name))
+	await p.addInitScript((z) => {
+		globalThis.touchCount = 0
+		addEventListener(
+			'pointerup',
+			(e) => {
+				if (e.isTrusted && e.pointerType === 'touch') globalThis.touchCount++
+			},
+			true,
+		)
+		addEventListener('DOMContentLoaded', () => (document.documentElement.style.fontSize = z + '%'))
+	}, zoom)
+	const photo = async (action) => {
+		await p.evaluate(() => document.fonts.ready)
+		await p.waitForTimeout(100)
+		await p.screenshot({ path: evidence + '/' + name + action + '.png' })
+		const missing = await p.evaluate(() => {
+			const failures = []
+			if (document.documentElement.scrollWidth > innerWidth + 1) failures.push('page')
+			for (const node of document.querySelectorAll(
+				'.desk,.desk .date,.desk .indexes,.desk .welcome,.desk .today,.desk .cap,.desk .next,.terrain,.terrain .directory,dialog[open],dialog[open] .content,dialog[open] .tools,.ba-header,.ba-tools,.mast',
+			)) {
+				if (node.clientWidth && node.scrollWidth > node.clientWidth + 2)
+					failures.push(node.tagName + '.' + node.classList[0] + ':' + (node.scrollWidth - node.clientWidth))
+			}
+			return failures
+		})
+		if (missing.length) errors.push(name + action + ' ' + missing.join(','))
+	}
+	const tap = async (sel) => {
+		await p.locator(sel).first().tap()
+	}
+	try {
+		await p.goto(base + '/')
+		await p.waitForSelector('[data-terrain=static]')
+		await tap('.date .cap button[aria-label="地图设置"]')
+		const options = p.locator('dialog[open] select')
+		await options.nth(1).selectOption('static')
+		await options.nth(0).selectOption({ 320: 'coast', 390: 'snow', 844: 'red', 1366: 'coast' }[width])
+		await photo('preferences')
+		await tap('dialog[open] button.solid')
+		await expect(p.locator('.terrain canvas')).toHaveCount(0)
+		await photo('workspace')
+		await tap('[data-station-index="1"]')
+		await expect(p.locator('[data-station-index="1"]')).toHaveAttribute('aria-pressed', 'true')
+		await expect(p.locator('.indexes > section:first-child > header .action')).toHaveCount(1)
+		await photo('project')
+		await tap('.terrain .tools button[aria-label="项目列表"]')
+		await photo('directory')
+		await tap('.terrain .row .select')
+		await tap('.terrain .directory header .key')
+		await expect(p.locator('[data-terrain=static]')).toHaveCount(1)
+		await tap('.indexes > section:first-child > header .action')
+		await expect(p.locator('.indexes > section:first-child > header .action')).toHaveCount(0)
+		const homeTouches = await p.evaluate(() => globalThis.touchCount)
+		await p.goto(target)
+		const entries = p.locator('[data-station]')
+		await expect(entries).toHaveCount(30)
+		await p.locator('[data-open]').first().waitFor()
+		await photo('board')
+		if (width === 390) {
+			// A hashed chunk disappears between the initial document and first
+			// detail. Keep the public heading and primary actions useful, with
+			// an explicit reload that cannot silently discard work in progress.
+			const js = '**/assets/DetailFields-*.js'
+			await p.route(js, (r) => r.abort('failed'))
+			await tap('[data-add]')
+			const draft = p.locator('.composer textarea').first()
+			await draft.fill('人工确认前保留的草稿')
+			p.once('dialog', (d) => d.accept())
+			await tap('[data-open]')
+			const panel = p.locator('dialog.detail[open]')
+			await expect(panel.locator('h3')).toBeVisible()
+			await expect(panel.locator('[role="alert"]')).toContainText('无法加载任务正文')
+			await expect(panel.locator('.tools button').first()).toBeVisible()
+			const reload = panel.getByRole('button', { name: '刷新页面', exact: true })
+			await reload.tap()
+			await expect(panel.getByText('请先保存修改或结束录音。', { exact: true })).toBeVisible()
+			await photo('offline')
+			p.once('dialog', (d) => d.accept())
+			await tap('dialog.detail[open] header button')
+			await expect(panel).toHaveCount(0)
+			await expect(draft).toHaveValue('人工确认前保留的草稿')
+			await draft.fill('')
+			await p.unroute(js)
+			await p.reload()
+			await expect(entries).toHaveCount(30)
+		}
+		await entries.last().tap()
+		await expect(entries.last()).toHaveAttribute('aria-current', 'true')
+		const open = p.locator('[data-lane]').last().locator('[data-open]').first()
+		await open.tap()
+		await expect(p.locator('dialog.detail[open] .discussion')).toHaveCount(1)
+		await photo('task')
+		await tap('dialog.detail[open] button[aria-label="下一项"]')
+		await expect(p.locator('dialog.detail[open] .discussion')).toHaveCount(1)
+		await tap('dialog.detail[open] header button')
+		await expect(p.locator('dialog.detail[open]')).toHaveCount(0)
+		await photo('return')
+		const touches = homeTouches + (await p.evaluate(() => globalThis.touchCount))
+		assert.ok(touches >= 10)
+		assert.equal(
+			await p.evaluate(
+				() =>
+					document
+						.getAnimations()
+						.filter((a) => a.playState === 'running' && a.effect?.getTiming().iterations === Infinity).length,
+			),
+			0,
+		)
+		console.log(name, touches, 'touch gestures')
+		state = await c.storageState()
+	} catch (e) {
+		await p.screenshot({ path: evidence + '/' + name + 'issue.png' })
+		throw e
+	} finally {
+		await c.close()
+	}
+}
+try {
+	const ctx = await browser.newContext()
+	const res = await ctx.request.post(base + '/api/v2/login', {
+		data: { username: 'mapper', password: LAB_LOGIN },
+	})
+	assert.ok(res.ok())
+	const { token } = await res.json()
+	const query = await ctx.request.get(base + '/api/v2/projects?per_page=50', {
+		headers: { authorization: 'Bearer ' + token },
+	})
+	const project = (await query.json()).items.find((p) => p.identifier === 'ATLAS')
+	const view = project.views.find((v) => v.view_kind === 'kanban')
+	target = base + '/projects/' + project.id + '/' + view.id
+	state = await ctx.storageState()
+	await ctx.close()
+	for (const size of [
+		[390, 844, 100],
+		[320, 640, 150],
+		[844, 390, 125],
+		[1366, 720, 150],
+	])
+		await inspect(...size)
+	assert.deepEqual(errors, [])
+} finally {
+	await browser.close()
+}

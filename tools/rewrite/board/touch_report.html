@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Astering · 万卡看板触摸与缩放对照</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#1d2529;--muted:#46555c;--line:#c3cbca;--green:#006756;--paper:#f0f3f1;--yellow:#ffe127;--red:#af3417}
+body{margin:0 auto;width:min(1140px,100%);background:var(--paper);color:var(--ink);font:16px/1.6 system-ui,sans-serif;padding:0 clamp(12px,3vw,34px);overflow-wrap:anywhere}
+header,footer{margin:1rem 0 2rem;border-top:6px solid;padding-block:16px}
+header{background:repeating-linear-gradient(130deg,transparent 0 5px,#20313914 5px 6px) right top/20% 5rem no-repeat}
+.id,output,.samples,b{font-family:ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.id{color:var(--green);font-weight:bold;letter-spacing:.03em}
+h1,h2,h3,h4,p{margin:0}
+h1{font-size:clamp(1.7rem,5vw,3.8rem);margin:.4rem 0 .7rem;max-width:18em;line-height:1.24;letter-spacing:-.03em}
+h2{display:flex;align-items:center;gap:12px;border-top:2px solid;padding-top:1rem;font-size:clamp(1.15rem,3vw,1.7rem)}
+h2 b{padding:.02rem .6rem;background:var(--yellow);flex:none}
+h3{font-size:1.35rem}
+p{margin-top:.45rem;color:var(--muted)}
+main>p{max-width:53em}
+a{display:inline-flex;align-items:center;padding:0 12px;color:inherit;text-underline-offset:.25rem;min-height:44px;font-weight:650}
+a:hover,a:focus-visible,summary:hover,summary:focus-visible{background:var(--yellow)}
+nav{display:flex;flex-wrap:wrap;margin:.8rem 0;border-block:1px solid var(--line);gap:4px}
+.stats,.captures,.comparison{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;margin:1.2rem 0 2rem}
+.stats article,.comparison>section,.captures>section{min-width:0;padding:clamp(12px,2vw,24px);background:white;border:1px solid var(--line)}
+.stats article strong{display:block;color:var(--green);font-size:1.8rem;line-height:1.2}
+.stats p,.comparison p,.captures p,.samples{font-size:.92rem}
+.comparison .id{margin:0}
+.chart{margin-top:1rem;border-top:1px solid var(--line);padding-top:.6rem}
+.row{display:grid;align-items:center;grid-template-columns:1rem minmax(0,1fr) 7.2rem;gap:6px;min-height:1.78rem}
+.row output{text-align:right;font-size:.92rem}
+.track{height:.82rem;background:repeating-linear-gradient(145deg,#eff1f1 0 4px,#dfe3e2 4px 5px);position:relative}
+.track i{position:absolute;height:140%;top:-20%;border-inline-start:2px solid var(--red)}
+.track div{height:100%}.A{background:#576770}.B{background:var(--green)}
+details{margin-top:1.25rem;border-top:1px solid var(--line)}
+summary{cursor:pointer;min-height:44px;display:list-item;padding:.6rem 0;font-weight:bold}
+.samples{font-size:.81rem;overflow-wrap:normal;word-spacing:-.09rem;margin-bottom:.6rem}
+.samples-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;justify-content:center}
+figure{margin:.75rem 0}figcaption{text-align:center;background:var(--ink);color:white;padding-block:4px;font-size:.875rem}
+img{display:block;max-width:100%;margin:auto;border:1px solid var(--line)}
+.recovery img{max-height:29rem;margin-top:1.2rem}
+@media(max-width:700px){.stats,.comparison,.captures{grid-template-columns:minmax(0,1fr);gap:.65rem}.samples-pair{gap:4px}.captures .pair{padding-inline:7px}.row{grid-template-columns:.9rem minmax(0,1fr) 6.7rem}}
+@media print{body{padding:0;font-size:11pt}nav{display:none}section,article,.chart{break-inside:avoid}.samples-pair{grid-template-columns:1fr 1fr}.stats,.captures,.comparison{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+<header id="top">
+<div class="id">ASTERING / 03　·　ATLAS</div>
+<h1>一万张卡片，点开任务要多久？</h1>
+<p>30 个栏目，10,000 张合成任务卡。使用真实浏览器和隔离服务，在同一台主机上比较两次构建。</p>
+<nav aria-label="对照内容"><a href="#response">触摸与鼠标</a><a href="#net0">弱网</a><a href="#zoom">手机放大</a><a href="#method">读数方法</a></nav>
+<p><b>A</b> 为原候选，<b>B</b> 为调整后候选。点击前先加载标题、状态和操作所需的代码，首次进入任务再下载正文、附件、关联和讨论区组件。这样能减少看板入口的下载量，首次查看完整任务可能需要多等一会。</p>
+<div class="stats">
+<article><strong>221.8 → 179.7 KiB</strong><p>看板入口 JavaScript 静态依赖。按构建清单去重后分文件 gzip 压缩，14 个分块减少至 8 个。此处未计入后续按需下载。</p></article>
+<article><strong>100 ms</strong><p>标题绘制目标。调整后标题绘制的 P95 在桌面和手机上都变慢了，均超过目标。正文和讨论区挂载的 P95 则有所缩短。P95 表示 95% 的操作在这个时间内完成。</p></article>
+</div>
+</header>
+<main>
+<h2 id="response"><b>01</b> 从松开手指或鼠标到任务出现</h2>
+<p>前两组用于看本地交互，后两组叠加限速。每对横条共用一把标尺，长度越短表示等待越少。手机尺寸使用浏览器触摸模拟。</p>
+<div class="comparison">@@PANELS@@</div>
+<h2 id="zoom"><b>02</b> 手机小屏与文字放大</h2>
+<p>将 320 × 640 视口的网页根字号放大到 150%。下图单独记录排版调整，使用点按进入任务的真实界面。所有账户、日期、项目和通知均来自隔离测试环境。</p>
+<div class="captures">
+@@SHOTS@@
+<section class="recovery"><h3>分块中断时保留工作</h3><p>390 × 844 下阻断正文模块。标题、日期和主操作仍可用。存在未保存的看板草稿时，点刷新会提示先处理草稿。返回看板后核对了原文。</p>@@FAILURE@@</section>
+</div>
+<h2 id="method"><b>03</b> 这些数字能说明什么？</h2>
+<p>Chromium @@BROWSER@@，在本机回环地址使用隔离 Rust 实例。手机用浏览器模拟触摸和 CPU 降速，桌面用鼠标。不能据此推断某一款真机的散热、续航或实际网络体验。</p>
+<p>在首批可见任务里轮流打开前三张卡片，并检查点击中心是否真的命中按钮。以可信 pointerup 事件为起点，在核对任务标题、操作按钮和目标编号后，记录 Chromium Element Timing 返回的标题呈现时间。正文指标取描述区和讨论入口均挂载后，下一次绘制回调之后的首个计时器。它没有等待所有图片和历史评论下载。关闭指标也使用相同的帧后计时器。</p>
+<p>本地测试按 A、B、B、A 交替执行，P95 使用排序后的第 38 个读数，保留冷启动记录。弱网每版本 @@COLD@@ 次独立启动并重载，样本太少，仅列中位数和分次读数。网络限制只作用于浏览器。测试期间仍有编译任务，主机 CPU 等待压力的 10 秒平均采样介于 @@LAB@@，读数会受共享主机负载影响。</p>
+<p>另做一组禁用 Service Worker 的弱网对照，排除静态资源预缓存。桌面首屏 JavaScript 网络下载从 234,265 字节降至 204,375 字节，首次打开任务另下载 33,359 字节。等待正文的时间从 323.2 增至 766.2 ms。手机从 752.2 增至 976.0 ms。这是每版各一次的冷启动读数，没有与上表混算。</p>
+<p>以上是集成构建的观测。既有火焰图使用脚本点击和逐帧跟踪，口径不同，请勿直接混算。页面仅包含本地图片和汇总数值，可断网打开。</p>
+</main>
+<footer><span class="id">ASTERING　/　INTERACTION STUDY</span> <a href="#top">回到顶部</a></footer>
+</body>
+</html>

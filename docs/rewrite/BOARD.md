@@ -211,3 +211,51 @@ export ENGINE=chromium PROFILE_BOARD="$L/board/filter-check"
 flock "$L/heavy.lock" nice -n15 ../tools/rewrite/lab run python3 -B ../tools/rewrite/preview.py \
     --web-variant after node --input-type=module < ../tools/rewrite/filters/saved.mjs
 ```
+
+## 万卡手势、首屏和文本缩放的第二轮复测
+
+本轮选用同一隔离后端 observed39 的 ATLAS 看板，30 列共 10,000 张卡片。用 Chromium 153.0.8010.12 的真实鼠标或模拟触屏输入，校验命中按钮、事件 isTrusted、任务编号与标题。计时起点是 pointerup 的 timeStamp。标题取浏览器的 Element Timing 呈现时间，正文取描述与讨论入口均挂载后、下一帧回调之后的首个计时器。关闭也用帧后计时器。正文指标不包括所有图片和历史评论下载。此前火焰图用脚本点击并启用追踪，不能和这里的数据合并。
+
+详情抽屉先显示原生模态与主操作，首次展开才加载描述、附件、关联和讨论等组件。复用已加载的组件代码，不在模块全局持有当前任务或账号。加载失败时保留标题和主操作，未保存看板草稿会阻止刷新。屏幕外无操作的空闲列不挂载虚拟滚动区。320 CSS px、根字号 150% 时，工作台今日日期单独成行，列操作和标题区允许换行，状态避免按字竖排。
+
+### 同机配对数据
+
+A 取 account79，B 取 account83。构建清单 SHA-256 分别为 802a0537baa40cc604f0edc69ef9b9244adcbd7183e110e9f28398b5ec5cfeeb、313eef3b4068bbdf93cd542e52f06779cadeb941af5deb2bca3041b6d323a574。两个集成构建也包含同期外壳与品牌图标调整。按清单逐文件 gzip 后去重统计，看板静态依赖 14→8 个分块，221.8→179.7 KiB，应用公共入口 121.5→122.1 KiB。每组仅占用一个浏览器和独立后端进程，持有测试锁，主机仍有约一至两个核心的编译负载，采样 CPU PSI some avg10 在 2.83% 至 5.24% 之间。
+
+| 输入与环境 | 标题中位数 A→B | 标题 P95 A→B | 正文挂载 P95 A→B | 关闭 P95 A→B |
+|---|---:|---:|---:|---:|
+| 1366×720 鼠标 | 69.7→70.0 ms | 98.1→106.4 ms | 150.2→105.7 ms | 61.8→49.7 ms |
+| 390×844 触摸、CPU 四倍降速 | 162.8→171.8 ms | 205.2→237.2 ms | 287.3→261.1 ms | 155.7→165.9 ms |
+
+同一尺寸、版本各 40 次，顺序 A、B、B、A，每批 20 次轮流打开前三张可见卡片，保留首轮，P95 取排序后的第 38 个值。标题绘制变慢，两组均未通过 100 ms 目标。正文挂载加快，低配关闭也存在回退。浏览器可以验证输入命中和流程，不能据此认定真机体验已验收。
+
+| 限速 768 Kbit/s、180 ms | 冷启动首卡 A→B | 重载首卡 A→B | 首次打开后正文挂载 A→B |
+|---|---:|---:|---:|
+| 桌面 | 5593→5302 ms | 2015→2030 ms | 312.7→303.3 ms |
+| 手机、CPU 四倍降速 | 4939.5→4665.5 ms | 2532→2511 ms | 653.4→607.1 ms |
+
+网络条件只作用于浏览器。每版本每尺寸两次独立启动再重载，顺序 B、A、A、B，仅列中位数。禁用 Service Worker 另测单轮对照，桌面首屏实际 JS 234,265→204,375 B、首开任务后额外 33,359 B，首次正文 323.2→766.2 ms；手机 233,959→204,355 B、额外 33,365 B，首次正文 752.2→976.0 ms。拆分对直接进入任务的用户有等待代价，不能只报告首屏收益。常规组有浏览器缓存与预缓存，不用 transferSize 为 0 的记录估算网络节省。初期试跑 perf23 有一次首卡等待超时，原因未证实，未混入后续完整配对组。
+
+### 复现及离线查看
+
+从 web 目录执行，测试环境沿用上文隔离配置。分别替换构建名和日志名，原始数据保存在隔离目录。日志只写数值，不含页面文本和访问令牌。浏览器检查脚本设置 ENGINE 和 PROFILE_BOARD，覆盖 390×844 100%、320×640 150%、844×390 125%、1366×720 150%，强制静态和减少动效。通过网络拦截让正文模块加载失败并校验看板原草稿。为避免两次误用同一构建，所有变体均使用独立输出目录。
+
+```bash
+export ASTERING_TEST_PROFILE=observed39 ASTERING_LAB_DIR="$L" ENGINE=chromium
+export PROFILE_BOARD="$L/board/touch-candidate"
+flock "$L/heavy.lock" nice -n15 ../tools/rewrite/lab run python3 -B ../tools/rewrite/preview.py \
+    --web-variant after node --input-type=module < ../tools/rewrite/board/touch.mjs
+export WIDTHS=1366,390 PASSES=20 FOCUS=all
+# 弱网组指定 PASSES=2 FOCUS=slow，单独关闭预缓存的对照另设 MEASURE_WITHOUT_SERVICE_WORKER=1
+flock "$L/heavy.lock" nice -n15 ../tools/rewrite/lab run python3 -B ../tools/rewrite/preview.py \
+    --web-variant after node --input-type=module < ../tools/rewrite/board/response.mjs > "$L/board/after.log"
+python3 -B ../tools/rewrite/board/response.py "$L/board/before.log" "$L/board/after.log"
+```
+
+汇总器拒绝非成对参数、不完整记录、负数、缺少标题呈现和浏览器/输入/限速条件不一致的结果。当前离线复核页由 touch_report.py 根据 perf25a 至 d 的日志、返回码和 CPU 压力记录、7 张人工复核过摘要的合成截图及 touch_report.html 生成。新截图须重新目视核验并更新摘要。触摸页仅含内嵌 PNG、文字、CSS 和页内链接，可断网打开。touch_report.test.mjs 在 320、390 与 1366 宽度检查资源请求、四处样本明细、16 组配对图与标题跳转。
+
+```bash
+export TOUCH_REPORT="$L/board/board-touch.html"
+python3 -B ../tools/rewrite/board/touch_report.py "$L/board" "$TOUCH_REPORT"
+flock "$L/heavy.lock" nice -n15 node --input-type=module < ../tools/rewrite/board/touch_report.test.mjs
+```

@@ -1,0 +1,266 @@
+/** Measure trusted pointer release to visible task content on the isolated
+ * 10,000-card board. Save only durations/counts, never response bodies,
+ * task/session IDs, coordinates, storage state, URLs or browser profiles. */
+import assert from 'node:assert/strict'
+import { chromium, expect } from '@playwright/test'
+const { LAB_ORIGIN: base, LAB_LOGIN, FOCUS = 'all', WIDTHS = '1366,390', PASSES = '20' } = process.env
+assert.ok(
+	LAB_LOGIN && process.env.DATABASE_URL?.endsWith('/candidate') && /^http:\/\/127\.0\.0\.1:\d+$/.test(base),
+)
+const passes = Number(PASSES)
+assert.ok(Number.isInteger(passes) && passes > 0 && passes <= 100)
+const browser = await chromium.launch()
+const errors = []
+let state, target
+function measure() {
+	const native = globalThis.fetch
+	globalThis.fetch = function (input, init) {
+		const url = new URL(input instanceof Request ? input.url : input, location.href)
+		const method = init?.method ?? (input instanceof Request ? input.method : 'GET')
+		if (
+			url.origin !== location.origin ||
+			(!(method === 'POST' && url.pathname === '/api/v2/user/token/refresh') &&
+				!['GET', 'HEAD'].includes(method))
+		) {
+			globalThis.blocked = true
+			return Promise.reject(Error('Unexpected write'))
+		}
+		return native.call(this, input, init)
+	}
+	performance.setResourceTimingBufferSize(1000)
+	let timing
+	const events = []
+	const milestones = new Map()
+	let visit = 0
+	if (PerformanceObserver.supportedEntryTypes.includes('element')) {
+		const text = new PerformanceObserver((entries) => {
+			for (const entry of entries.getEntries()) {
+				if (entry.identifier.startsWith('board-perf-') && !milestones.has(entry.identifier))
+					milestones.set(entry.identifier, entry.presentationTime || entry.renderTime)
+			}
+		})
+		text.observe({ type: 'element' })
+	}
+	const observer = new PerformanceObserver((entries) => {
+		for (const e of entries.getEntries())
+			if (e.name === 'pointerup' || e.name === 'click')
+				events.push({ start: e.startTime, duration: e.duration })
+	})
+	observer.observe({ type: 'event', durationThreshold: 16 })
+	const afterFrame = (fn) => requestAnimationFrame(() => setTimeout(fn, 0))
+	const card = '[data-board] [data-card] [data-open]'
+	const first = new MutationObserver(() => {
+		if (!document.querySelector(card)) return
+		first.disconnect()
+		afterFrame(() => (globalThis.loadMs = Math.round(performance.now())))
+	})
+	first.observe(document, { subtree: true, childList: true })
+	const exit = 'dialog.detail[open] header button'
+	const hit = (button) => {
+		const r = button.getBoundingClientRect()
+		const x = Math.round(r.left + r.width / 2),
+			y = Math.round(r.top + r.height / 2)
+		return button.contains(document.elementFromPoint(x, y)) ? { x, y } : null
+	}
+	globalThis.begin = ({ open, i }) => {
+		const options = [...document.querySelectorAll(open ? card : exit)].filter(hit)
+		if (!options.length) throw Error('No target is hit-testable')
+		const button = options[open ? i % Math.min(options.length, 3) : 0]
+		timing = {
+			marker: 'board-perf-' + visit++,
+			open,
+			id: button.dataset.open,
+			title: button.textContent.trim(),
+		}
+		return hit(button)
+	}
+	const ms = (x) => Math.round(x * 10) / 10
+	globalThis.finish = async () => {
+		await timing.ready
+		if (!timing.trusted || !timing.up) throw Error('Browser did not deliver the expected trusted pointer')
+		const input = events.filter((e) => e.start >= timing.up - 0.1 && e.start <= timing.received)
+		const text = milestones.get(timing.marker)
+		return {
+			text: text ? ms(text - timing.up) : null,
+			queue: ms(timing.received - timing.up),
+			primary: ms(timing.primary - timing.up),
+			full: ms(timing.full - timing.up),
+			event: input.length ? Math.max(...input.map((e) => e.duration)) : null,
+		}
+	}
+	window.addEventListener(
+		'pointerup',
+		(e) => {
+			if (timing && e.isTrusted) timing.up = e.timeStamp
+		},
+		true,
+	)
+	window.addEventListener(
+		'click',
+		(e) => {
+			if (!timing) return
+			const t = timing
+			t.received = performance.now()
+			t.trusted = e.isTrusted
+			t.ready = new Promise((resolve, reject) => {
+				const timeout = setTimeout(() => reject(Error('No matching action')), 20000)
+				let primary = false
+				const watch = new MutationObserver(() => {
+					const modal = document.querySelector('dialog.detail[open]')
+					if (
+						!t.open
+							? !!modal
+							: !modal?.querySelector('.tools button') ||
+								modal.querySelector('h3')?.textContent.trim() !== t.title ||
+								new URL(location.href).searchParams.get('task') !== t.id
+					)
+						return
+					if (!primary) {
+						primary = true
+						if (t.open) modal.querySelector('h3').setAttribute('elementtiming', t.marker)
+						afterFrame(() => {
+							t.primary = performance.now()
+						})
+					}
+					if (t.open && (!modal.querySelector('.discussion') || !modal.querySelector('.description'))) return
+					watch.disconnect()
+					afterFrame(() => {
+						t.full = performance.now()
+						clearTimeout(timeout)
+						// Allow paint and Event Timing records to arrive before the next gesture.
+						setTimeout(resolve, 240)
+					})
+				})
+				watch.observe(document, { subtree: true, childList: true, attributes: true, characterData: true })
+			})
+		},
+		true,
+	)
+}
+async function trial(width) {
+	const mobile = width <= 500
+	// A controlling service worker can return a cached or streamed response
+	// with transferSize=0. Run the exact same gestures separately without it
+	// when isolating compressed transfer cost. Never change server headers.
+	const noWorker = process.env.MEASURE_WITHOUT_SERVICE_WORKER === '1'
+	const context = await browser.newContext({
+		serviceWorkers: noWorker ? 'block' : 'allow',
+		locale: 'zh-CN',
+		hasTouch: mobile,
+		isMobile: mobile,
+		storageState: state,
+		viewport: { width, height: mobile ? 844 : 720 },
+	})
+	await context.addInitScript(measure)
+	const p = await context.newPage()
+	p.setDefaultTimeout(20000)
+	p.on('pageerror', (err) => errors.push(err.name))
+	p.on('request', (req) => {
+		const u = new URL(req.url())
+		if (u.origin !== base && !['blob:', 'data:'].includes(u.protocol)) errors.push('external')
+	})
+	const cdp = await context.newCDPSession(p)
+	const rate = mobile ? 4 : 1
+	await cdp.send('Emulation.setCPUThrottlingRate', { rate })
+	const tap = async (open, i) => {
+		const { x, y } = await p.evaluate((args) => globalThis.begin(args), { open, i })
+		if (mobile) await p.touchscreen.tap(x, y)
+		else await p.mouse.click(x, y)
+		return p.evaluate(() => globalThis.finish())
+	}
+	const open = [],
+		close = []
+	const slow = FOCUS === 'slow'
+	await cdp.send('Network.enable')
+	cdp.on('Network.loadingFailed', (e) => {
+		if (e.errorText === 'net::ERR_NETWORK_CHANGED') errors.push('network changed')
+	})
+	if (slow) {
+		await cdp.send('Network.emulateNetworkConditions', {
+			offline: false,
+			latency: 180,
+			downloadThroughput: 768000 / 8,
+			uploadThroughput: 768000 / 8,
+		})
+	}
+	await p.goto(target)
+	await p.waitForFunction(() => globalThis.loadMs > 0)
+	await expect(p.locator('[data-board] [data-station]')).toHaveCount(30)
+	// Model reading the first row before opening a task, with no synthetic warmup.
+	await p.waitForTimeout(360)
+	for (let i = 0; i < passes; i++) {
+		open.push(await tap(true, i))
+		close.push(await tap(false, i))
+	}
+	assert.ok(!(await p.evaluate(() => globalThis.blocked)))
+	const { load, initial, fields } = await p.evaluate(() => {
+		const initial = { js: 0, css: 0, images: 0, fonts: 0, api: 0 },
+			fields = { ...initial }
+		for (const r of performance.getEntriesByType('resource')) {
+			if (!r.transferSize || !r.name.startsWith(location.origin + '/')) continue
+			const ext = new URL(r.name).pathname
+			const key = ext.endsWith('.js')
+				? 'js'
+				: ext.endsWith('.css')
+					? 'css'
+					: ext.endsWith('.woff2')
+						? 'fonts'
+						: /\.(webp|svg|png|jpg|gif)$/.test(ext)
+							? 'images'
+							: ext.startsWith('/api/')
+								? 'api'
+								: null
+			if (key) (r.startTime <= globalThis.loadMs ? initial : fields)[key] += r.encodedBodySize
+		}
+		return { load: globalThis.loadMs, initial, fields }
+	})
+	let warm
+	if (slow) {
+		await p.reload({ waitUntil: 'domcontentloaded' })
+		await p.waitForFunction(() => globalThis.loadMs > 0)
+		warm = await p.evaluate(() => ({
+			ms: globalThis.loadMs,
+			js: performance.getEntriesByType('resource').filter((r) => r.transferSize && r.name.endsWith('.js'))
+				.length,
+		}))
+		assert.ok(!(await p.evaluate(() => globalThis.blocked)))
+	}
+	state = await context.storageState()
+	await context.close()
+	console.log(
+		JSON.stringify({
+			version: browser.version(),
+			width,
+			rate,
+			mobile,
+			slow,
+			noWorker: noWorker || undefined,
+			load,
+			warm,
+			initial,
+			fields,
+			open,
+			close,
+		}),
+	)
+}
+try {
+	const ctx = await browser.newContext()
+	const res = await ctx.request.post(base + '/api/v2/login', {
+		data: { username: 'mapper', password: LAB_LOGIN },
+	})
+	assert.ok(res.ok())
+	const { token } = await res.json()
+	const query = await ctx.request.get(base + '/api/v2/projects?per_page=50', {
+		headers: { authorization: 'Bearer ' + token },
+	})
+	const project = (await query.json()).items.find((p) => p.identifier === 'ATLAS')
+	const view = project.views.find((v) => v.view_kind === 'kanban')
+	target = base + '/projects/' + project.id + '/' + view.id
+	state = await ctx.storageState()
+	await ctx.close()
+	for (const width of WIDTHS.split(',').map(Number)) await trial(width)
+	assert.deepEqual(errors, [])
+} finally {
+	await browser.close()
+}

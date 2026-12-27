@@ -1,0 +1,72 @@
+"""Summarize paired Chromium runs without dropping a failed or incomplete pair."""
+import json
+import math
+import sys
+from collections import defaultdict
+from pathlib import Path
+from statistics import median
+
+
+def p95(items):
+    return sorted(items)[math.ceil(.95 * len(items)) - 1]
+
+
+def validate(path):
+    runs = []
+    for line in Path(path).read_text().splitlines():
+        # Aborted attempts (including a changed network) must never be treated
+        # as complete. Leave them available next to the measurement record.
+        try:
+            run = json.loads(line)
+        except ValueError as exc:
+            raise ValueError(f'Interrupted or invalid input in {path}') from exc
+        size = len(run['open'])
+        if size == 0 or len(run['close']) != size:
+            raise ValueError('Missing gestures')
+        for action in ['open', 'close']:
+            for sample in run[action]:
+                for key in ['queue', 'primary', 'full'] + (['text'] if action == 'open' else []):
+                    value = sample[key]
+                    if not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+                        raise ValueError(f'Missing {key} timing on {action}')
+        runs.append(run)
+    if not runs:
+        raise ValueError('Empty sample')
+    return runs
+
+
+def identity(run):
+    return (run['version'], run['width'], run['rate'], run['mobile'], run['slow'], len(run['open']), run.get('noWorker',False))
+
+
+def summary(paths):
+    if not paths or len(paths) % 2:
+        raise ValueError('Supply before, after file pairs')
+    pairs = defaultdict(lambda: [[], []])
+    for i in range(0, len(paths), 2):
+        before, after = map(validate, paths[i:i + 2])
+        if list(map(identity, before)) != list(map(identity, after)):
+            raise ValueError('Mismatched browser, profile or sample count')
+        for a, b in zip(before, after):
+            series = pairs[identity(a)]
+            series[0].append(a)
+            series[1].append(b)
+    for desc, pair in pairs.items():
+        print('Chromium, CSS px, CPU, touch, throttle, repeats, SW disabled', desc)
+        for label, series in zip(['before', 'after'], pair):
+            print(label, 'cold', [v['load'] for v in series],
+                  'initial JS (encoded B)', [v['initial']['js'] for v in series],
+                  'later JS (encoded B)', [v['fields']['js'] for v in series])
+            if desc[4]:
+                print('warm', [v['warm']['ms'] for v in series],
+                      'warm JS downloads', [v['warm']['js'] for v in series])
+            for action, metric in [('open', 'text'), ('open', 'primary'), ('open', 'full'), ('close', 'full')]:
+                first = [r[action][0][metric] for r in series]
+                values = [event[metric] for r in series for event in r[action]]
+                print(' ', action, metric, 'first', first, 'n', len(values),
+                      'median', round(median(values), 1),
+                      'p95', p95(values) if len(values) >= 20 else 'n/a')
+
+
+if __name__ == '__main__':
+    summary(sys.argv[1:])

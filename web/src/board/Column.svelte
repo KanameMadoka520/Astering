@@ -89,6 +89,7 @@
 	})
 
 	$effect.pre(() => {
+		if (!controls) return
 		const entries = rows
 		const estimate = board.grouped ? 73 : board.layout === 'ledger' ? 66 : 100
 		untrack(() => {
@@ -307,105 +308,104 @@
 					</button>
 				{/if}
 			{/if}
-		</header>{/if}
+		</header>
 
-	{#if quick}
-		<div class="composer">
-			<textarea
-				rows={multiline ? Math.min(5, draft.split('\n').length) : 1}
-				enterkeyhint={multiline ? 'enter' : 'done'}
-				bind:this={editor}
-				class="ba-field"
-				aria-label={t('title')}
-				placeholder={t('title')}
-				value={draft}
-				onkeydown={inputKey}
-				oncompositionstart={() => (composing = true)}
-				oncompositionend={() => (composing = false)}
-				onblur={() => (composing = false)}
-				oninput={(event) => {
-					board.quickDrafts.set(lane.id, event.currentTarget.value)
-					board.errors.delete(createKey)
-				}}></textarea>
-			{#if board.props.oncreatebatch}
-				<p class="paste-hint" aria-live="polite">
-					{#if multiline}<b>{titles.length} / 100</b> {t('batchHint')}{:else}{t('pasteHint')}{/if}
-				</p>
-			{/if}
-			{#if blocked}<p class="ba-issue" role="alert">{t(blocked)}</p>{:else if inputError}<p
-					class="ba-issue"
-					role="alert"
-				>
-					{t(inputError)}
-				</p>{/if}
-			<div class="ba-row">
-				<button
-					class="ba-control ba-solid"
-					aria-disabled={creating || full}
-					disabled={!!blocked}
-					onclick={submit}
-				>
-					<Plus size={16} />
-					{full ? t('full') : creating ? t('saving') : t('add')}
-					{#if titles.length > 1}<b>{titles.length}</b>{/if}
-				</button>
-				<button class="ba-control" aria-disabled={creating} onclick={cancel}>
-					<X size={15} />
-					{t('cancel')}
-				</button>
-			</div>
-		</div>
-	{/if}
-	{#if review && board.props.session && !board.mask}
-		<Preview
-			session={board.props.session}
-			lang={board.props.lang}
-			guard={board.props.guard}
-			source={board.props.project}
-			parsed={review.parsed}
-			options={{ bucket_id: lane.id }}
-			close={closeReview}
-			{finish}
-		/>
-	{/if}
-	{#if column.loaded > column.cards.length && !board.mask}
-		<div class="scope">{t('focusHidden')} {column.loaded - column.cards.length}</div>
-	{/if}
-	<div
-		class="viewport"
-		data-viewport={lane.id}
-		bind:this={viewport}
-		role="region"
-		aria-label={t('cards') + ' · ' + name}
-	>
-		{#if rows.length}
-			<div role="list" class="rows" style:height={total + 'px'}>
-				{#if shown}
-					{#each items as item (item.key)}
-						{const row = $derived(rows[item.index])}
-						{#if row}
-							<div
-								data-row={item.index}
-								data-index={item.index}
-								class="item"
-								role="listitem"
-								aria-posinset={item.index + 1}
-								aria-setsize={rows.length}
-								style:transform={'translateY(' + item.start + 'px)'}
-								{@attach measure}
-							>
-								<TaskCard {board} {row} {lane} {drag} {focusByKey} />
-							</div>
-						{/if}
-					{/each}
+		{#if quick}
+			<div class="composer">
+				<textarea
+					rows={multiline ? Math.min(5, draft.split('\n').length) : 1}
+					enterkeyhint={multiline ? 'enter' : 'done'}
+					bind:this={editor}
+					class="ba-field"
+					aria-label={t('title')}
+					placeholder={t('title')}
+					value={draft}
+					onkeydown={inputKey}
+					oncompositionstart={() => (composing = true)}
+					oncompositionend={() => (composing = false)}
+					onblur={() => (composing = false)}
+					oninput={(event) => {
+						board.quickDrafts.set(lane.id, event.currentTarget.value)
+						board.errors.delete(createKey)
+					}}></textarea>
+				{#if board.props.oncreatebatch}
+					<p class="paste-hint" aria-live="polite">
+						{#if multiline}<b>{titles.length} / 100</b> {t('batchHint')}{:else}{t('pasteHint')}{/if}
+					</p>
 				{/if}
-			</div>
-		{:else}
-			<div class="empty">
-				{drag.moving ? t('drag') : column.loaded ? t('noMatches') : t('empty')}
+				{#if blocked}<p class="ba-issue" role="alert">{t(blocked)}</p>{:else if inputError}<p
+						class="ba-issue"
+						role="alert"
+					>
+						{t(inputError)}
+					</p>{/if}
+				<div class="ba-row">
+					<button
+						class="ba-control ba-solid"
+						aria-disabled={creating || full}
+						disabled={!!blocked}
+						onclick={submit}
+					>
+						<Plus size={16} />
+						{full ? t('full') : creating ? t('saving') : t('add')}
+						{#if titles.length > 1}<b>{titles.length}</b>{/if}
+					</button>
+					<button class="ba-control" aria-disabled={creating} onclick={cancel}>
+						<X size={15} />
+						{t('cancel')}
+					</button>
+				</div>
 			</div>
 		{/if}
-		{#if controls}
+		{#if review && board.props.session && !board.mask}
+			<Preview
+				session={board.props.session}
+				lang={board.props.lang}
+				guard={board.props.guard}
+				source={board.props.project}
+				parsed={review.parsed}
+				options={{ bucket_id: lane.id }}
+				close={closeReview}
+				{finish}
+			/>
+		{/if}
+		{#if column.loaded > column.cards.length && !board.mask}
+			<div class="scope">{t('focusHidden')} {column.loaded - column.cards.length}</div>
+		{/if}
+		<div
+			class="viewport"
+			data-viewport={lane.id}
+			bind:this={viewport}
+			role="region"
+			aria-label={t('cards') + ' · ' + name}
+		>
+			{#if rows.length}
+				<div role="list" class="rows" style:height={total + 'px'}>
+					{#if shown}
+						{#each items as item (item.key)}
+							{const row = $derived(rows[item.index])}
+							{#if row}
+								<div
+									data-row={item.index}
+									data-index={item.index}
+									class="item"
+									role="listitem"
+									aria-posinset={item.index + 1}
+									aria-setsize={rows.length}
+									style:transform={'translateY(' + item.start + 'px)'}
+									{@attach measure}
+								>
+									<TaskCard {board} {row} {lane} {drag} {focusByKey} />
+								</div>
+							{/if}
+						{/each}
+					{/if}
+				</div>
+			{:else}
+				<div class="empty">
+					{drag.moving ? t('drag') : column.loaded ? t('noMatches') : t('empty')}
+				</div>
+			{/if}
 			{#if column.more && !board.mask}
 				<div class="foot">
 					<span>{t('loaded')} {column.loaded}/{column.total}</span>
@@ -425,8 +425,8 @@
 			{:else if full && !board.mask}
 				<div class="scope">{t('full')}</div>
 			{/if}
-		{/if}
-	</div>
+		</div>
+	{/if}
 </section>
 
 <style>
@@ -636,10 +636,15 @@
 		header {
 			flex-wrap: wrap;
 		}
+		header .number {
+			padding-inline: 3px;
+			margin-inline-end: 2px;
+		}
 		h2 {
-			flex-basis: 3.25rem;
+			flex-basis: 3rem;
 		}
 		.count {
+			padding-inline: 0.25rem;
 			margin-inline-start: auto;
 		}
 	}
