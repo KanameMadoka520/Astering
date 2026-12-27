@@ -392,26 +392,46 @@ async fn list(
     }
     // .81 clients pass LIKE patterns, including escaped '%' and '_' characters.
     // Always bind the pattern as data inside this owner's filtered result.
-    let keys=sqlx::query_as::<_,(Vec<i64>,i64)>(
-        "WITH candidates AS (
-           SELECT d.file_id,d.pinned FROM drive_files d JOIN files f ON f.id=d.file_id WHERE d.owner_id=$1
-           AND ($2::bigint IS NULL OR d.file_id=$2) AND CASE WHEN $3 THEN d.trashed_at>TIMESTAMP '1971-01-01' ELSE d.trashed_at IS NULL OR d.trashed_at<TIMESTAMP '1971-01-01' END
-           AND ($4='' OR lower(f.name) LIKE ('%' || $4 || '%'))
-           AND ($5='' OR d.category=$5) AND (NOT $6 OR d.pinned) AND (NOT $7 OR f.mime LIKE 'image/%'))
-         SELECT ARRAY(SELECT file_id FROM candidates ORDER BY pinned DESC,file_id DESC LIMIT 60 OFFSET $8),count(*) FROM candidates")
-        .bind(actor.id()).bind(filter.file_id).bind(filter.trash).bind(filter.search.to_lowercase()).bind(filter.category)
-        .bind(filter.pinned).bind(filter.images).bind(offset).fetch_one(&mut *tx).await?;
-    let items = sqlx::query_as::<_, Personal>(&format!(
-        "{FILES} AND f.id=ANY($2) ORDER BY d.pinned DESC,d.file_id DESC"
-    ))
+    // Every page needs the owner's full byte total and category directory.
+    // Compute visibility in that join. A second join with many optional filters
+    // invites a generic plan that probes files once per library entry.
+    let (keys, total, categories, bytes) = sqlx::query_as::<_, (Vec<i64>, i64, Vec<String>, i64)>(
+        "WITH inventory AS (
+            SELECT d.file_id,d.pinned,d.category,f.size,
+                ($2::bigint IS NULL OR d.file_id=$2)
+                AND CASE WHEN $3 THEN d.trashed_at>TIMESTAMP '1971-01-01'
+                         ELSE d.trashed_at IS NULL OR d.trashed_at<TIMESTAMP '1971-01-01' END
+                AND ($4='' OR lower(f.name) LIKE ('%' || $4 || '%'))
+                AND ($5='' OR d.category=$5) AND (NOT $6 OR d.pinned)
+                AND (NOT $7 OR f.mime LIKE 'image/%') AS visible
+            FROM drive_files d JOIN files f ON f.id=d.file_id WHERE d.owner_id=$1)
+         SELECT ARRAY(SELECT file_id FROM inventory WHERE visible
+                      ORDER BY pinned DESC,file_id DESC LIMIT 60 OFFSET $8),
+                count(*) FILTER (WHERE visible),
+                COALESCE(array_agg(DISTINCT category ORDER BY category) FILTER (WHERE category<>''),'{}'),
+                COALESCE(SUM(size),0)::bigint FROM inventory",
+    )
     .bind(actor.id())
-    .bind(keys.0)
-    .fetch_all(&mut *tx)
+    .bind(filter.file_id)
+    .bind(filter.trash)
+    .bind(filter.search.to_lowercase())
+    .bind(filter.category)
+    .bind(filter.pinned)
+    .bind(filter.images)
+    .bind(offset)
+    .fetch_one(&mut *tx)
     .await?;
-    let (categories,bytes):(Vec<String>,i64)=sqlx::query_as(
-        "SELECT COALESCE(array_agg(DISTINCT category ORDER BY category) FILTER (WHERE category<>''),'{}'),
-         COALESCE(SUM(size),0)::bigint FROM drive_files d JOIN files f ON f.id=d.file_id WHERE d.owner_id=$1")
-        .bind(actor.id()).fetch_one(&mut *tx).await?;
+    let items = if keys.is_empty() {
+        Vec::new()
+    } else {
+        sqlx::query_as::<_, Personal>(&format!(
+            "{FILES} AND f.id=ANY($2) ORDER BY d.pinned DESC,d.file_id DESC"
+        ))
+        .bind(actor.id())
+        .bind(keys)
+        .fetch_all(&mut *tx)
+        .await?
+    };
     tx.commit().await?;
     let mut names = categories.as_slice();
     let mut index = None;
@@ -430,7 +450,7 @@ async fn list(
         .envelope(
             "DriveListBodyBody",
             json!({"files":items.iter().map(Personal::json).collect::<Vec<_>>(),
-        "total":keys.1,"bytes":bytes,"categories":names}),
+        "total":total,"bytes":bytes,"categories":names}),
         )
         .into_response();
     if let Some(version) = index {

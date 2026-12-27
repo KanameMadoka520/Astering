@@ -19,7 +19,7 @@ BINARY = ROOT/'server/target'/os.environ.get('ASTERING_TEST_PROFILE','debug')/'a
 
 
 @contextmanager
-def database(version):
+def database(version, *, statistics=False):
     name='astering-pg-test-'+uuid4().hex[:12]
     env=dict(os.environ,POSTGRES_PASSWORD=os.environ['LAB_PASSWORD'])
     mount='/var/lib/postgresql' if version=='18' else '/var/lib/postgresql/data'
@@ -27,6 +27,9 @@ def database(version):
     args=['docker','run','--rm','--pull','never','-d','--name',name,'--network',lab['NETWORK'],
           '--memory','480m','--cpus','1.25','--tmpfs',mount+':size=280m',
           '-e','POSTGRES_PASSWORD','-e','POSTGRES_USER=lab','-e','POSTGRES_DB=synthetic',image]
+    if statistics:
+        assert version=='18'
+        args.extend(['-c','shared_preload_libraries=pg_stat_statements'])
     container=sp.check_output(args,env=env,text=True).strip()
     try:
         psql=['docker','exec','-i',container,'psql','-U','lab','-v','ON_ERROR_STOP=1','-XqAt','synthetic']
