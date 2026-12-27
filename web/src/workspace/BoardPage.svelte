@@ -15,6 +15,7 @@
 		view,
 		lang,
 		nav,
+		scope,
 		masked = $bindable(false),
 	}: {
 		session: Session
@@ -22,6 +23,7 @@
 		view: ProjectView
 		lang: Lang
 		nav: Navigation
+		scope?: import('../filters/access').FilterScope
 		masked?: boolean
 	} = $props()
 	const source = untrack(() => boardSource(session, project, view))
@@ -75,6 +77,7 @@
 			onprivacy={(value) => (masked = value)}
 			apiBaseUrl={location.origin + '/api/v2'}
 			{...source.actions}
+			{scope}
 		/>
 	{/if}
 {:catch}

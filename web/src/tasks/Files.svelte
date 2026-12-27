@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { refreshTaskLists } from '../filters/access'
 	import { onDestroy } from 'svelte'
 	import { HardDrive, Paperclip, Image, Download, Upload, Unlink, ImageOff } from '@lucide/svelte'
 	import * as api from '@sdk/sdk.gen'
@@ -38,15 +39,9 @@
 	}
 	async function refresh() {
 		if (session.signal.aborted) return
-		const keys = [
-			['board', task.project_id],
-			['views', task.project_id],
-			['task', task.id],
-			['upcoming'],
-			['calendar-tasks'],
-			['comments', task.id],
-		]
+		const keys = [['task', task.id], ['upcoming'], ['calendar-tasks'], ['comments', task.id]]
 		await Promise.all([
+			refreshTaskLists(session.cache, task.project_id),
 			...keys.map((queryKey) => session.cache.invalidateQueries({ queryKey })),
 			invalidateDrive(session),
 		])

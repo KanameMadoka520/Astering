@@ -21,6 +21,7 @@
 	import Editor from './Editor.svelte'
 	import { read } from './api'
 	import { listing } from './model'
+	import { scopeFor } from './access'
 	import './style.css'
 	let {
 		session,
@@ -48,6 +49,11 @@
 	const saved = read(
 		untrack(() => session),
 		() => route.project,
+	)
+	let scope = $derived(
+		!session.guest && target?.id && saved.isSuccess
+			? scopeFor(target.id, session.user.id!, projects, saved.data)
+			: undefined,
 	)
 	let view = $derived(
 		selected && {
@@ -95,7 +101,7 @@
 		<div class="stage" role="status">{zh ? '正在读取条件…' : 'Opening rule…'}</div>
 	{:else if project && view}
 		{#key project.id + ':' + view.id + ':' + project.updated}
-			<ProjectView {project} {view} {session} {lang} {nav} bind:masked />
+			<ProjectView {project} {scope} {view} {session} {lang} {nav} bind:masked />
 		{/key}
 	{:else}
 		<Issue {lang}>{zh ? '找不到这个筛选或视图。' : 'Filter or view not found.'}</Issue>

@@ -148,6 +148,15 @@
 	{#if !row.context && !board.mask && !compact && !ledger && task.cover_image_attachment_id && board.display.showCovers && board.props.getcover}
 		<Cover {board} {task} fetchCover={board.props.getcover} />
 	{/if}
+	{#if board.owned && !row.context}
+		{const source = $derived(board.props.scope?.sources.get(task.project_id!))}
+		<div class="parent source">
+			<span title={source?.title}>
+				{source?.title || (board.props.lang === 'zh-CN' ? '所属项目' : 'Source project')}
+			</span>
+			{#if !writable}<small>{t(source?.is_archived ? 'archived' : 'read')}</small>{/if}
+		</div>
+	{/if}
 	{#if parentPath}
 		<div class="parent">
 			<CornerDownRight size={14} />
@@ -414,6 +423,14 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 		font-weight: 550;
+	}
+	.parent.source {
+		grid-column: 1/-1;
+		color: var(--blue);
+	}
+	.source small {
+		color: var(--muted);
+		white-space: nowrap;
 	}
 	.parent button:hover {
 		text-decoration: underline;

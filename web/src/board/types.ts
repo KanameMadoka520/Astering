@@ -15,7 +15,7 @@ export interface BoardProps {
 	lang: Lang
 	userId: number
 	identityType?: number
-	canEditTask?: (task: Task) => boolean
+	scope?: import('../filters/access').FilterScope
 	detail?: Task | null
 	privateMode?: boolean
 	onprivacy?: (privateMode: boolean) => void

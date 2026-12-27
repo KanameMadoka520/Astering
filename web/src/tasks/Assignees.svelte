@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { refreshTaskLists } from '../filters/access'
 	import { possibleAssignees } from './reader'
 	import OnDemand from './OnDemand.svelte'
 	import { Check, UsersRound, UserPlus, X } from '@lucide/svelte'
@@ -39,14 +40,11 @@
 			error = true
 		} finally {
 			if (!session.signal.aborted) {
+				void refreshTaskLists(session.cache, task.project_id)
 				await Promise.all(
-					[
-						['task', task.id],
-						['board', task.project_id],
-						['views', task.project_id],
-						['calendar-tasks'],
-						['upcoming'],
-					].map((queryKey) => session.cache.invalidateQueries({ queryKey })),
+					[['task', task.id], ['calendar-tasks'], ['upcoming']].map((queryKey) =>
+						session.cache.invalidateQueries({ queryKey }),
+					),
 				)
 			}
 			busy = false

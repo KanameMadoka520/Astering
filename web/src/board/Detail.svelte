@@ -112,6 +112,14 @@
 			{#if !board.mask && current.is_unread && board.props.selection === current.id && board.props.detail?.id === current.id && board.props.session && !board.props.session.guest}
 				<TaskRead session={board.props.session} id={current.id} zh={board.props.lang === 'zh-CN'} />
 			{/if}
+			{#if board.owned}
+				{const source = $derived(board.props.scope?.sources.get(current.project_id!))}
+				<p class="path">
+					{board.props.lang === 'zh-CN' ? '所属项目' : 'Source project'} · {source?.title || '—'}
+					{#if !writable}
+						· {t(source?.is_archived ? 'archived' : 'read')}{/if}
+				</p>
+			{/if}
 			{#if path && parent !== undefined}
 				{#if board.index.loaded.has(parent)}
 					<button class="ba-control path" onclick={() => select(board.index.loaded.get(parent!)?.task)}>

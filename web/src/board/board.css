@@ -513,10 +513,10 @@
 		padding-inline: var(--ba-edge) 0;
 		background-color: transparent;
 	}
-	.ledger .ba-switcher .ba-control:not(:last-child) {
+	.ledger .ba-switcher .ba-control:not(.new-lane) {
 		display: none;
 	}
-	.ledger .ba-switcher .ba-control:last-child {
+	.ledger .ba-switcher .ba-control.new-lane {
 		width: 100%;
 	}
 	.ledger .ba-rail {

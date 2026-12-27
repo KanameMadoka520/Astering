@@ -227,7 +227,12 @@
 				<p>{t('owner')} · {board.props.project.owner.name || board.props.project.owner.username}</p>
 			{/if}
 			<p>{t('loaded')} · {board.index.loaded.size}</p>
-			<p>{t(board.write ? 'write' : board.props.project.is_archived ? 'archived' : 'read')}</p>
+			{#if board.owned}<p>
+					{zh
+						? '栏目仅自己可见。任务来自不同项目，完成、编辑或删除会同步回原项目。新增任务请进入对应项目。'
+						: 'Only you can see these columns. Completing, editing or deleting a task changes its source project. Add new tasks in that project.'}
+				</p>{:else}
+				<p>{t(board.write ? 'write' : board.props.project.is_archived ? 'archived' : 'read')}</p>{/if}
 			{#if board.lanes.length}
 				<div class="overview">
 					{#each board.columns as column, i (column.lane.id)}
@@ -338,6 +343,14 @@
 		{const card = $derived(task)}
 		<div class="stack">
 			<h3>{card.title}</h3>
+			{#if board.owned}<p>
+					{zh ? '所属项目' : 'Source project'} · {board.props.scope?.sources.get(card.project_id!)?.title}
+				</p>
+				<p>
+					{zh
+						? '移动只改变这个筛选中的位置。移入完成栏将同时完成原任务，任务可能不再符合筛选条件。'
+						: 'Moving a card changes its position in this filter. Moving it to Done also completes the original task and may remove it from this filter.'}
+				</p>{/if}
 			{#if board.orderable}
 				<div class="ba-row reorder">
 					<button

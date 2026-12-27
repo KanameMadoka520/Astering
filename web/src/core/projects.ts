@@ -1,9 +1,11 @@
+import { ownsFilter, sourceWritable } from '../filters/access'
 import { projectPages } from './projectPages'
 import { completed } from '../board/cards'
 import type { Relation } from '../board/types'
 import * as api from '@sdk/sdk.gen'
 import type {
 	JsonPatchOp,
+	SavedFilter,
 	Project,
 	Task,
 	Bucket,
@@ -133,7 +135,7 @@ export function boardSource(session: Session, project: Project, view: ProjectVie
 		},
 	}
 	const invalidate = (key: readonly unknown[]) => cache.invalidateQueries({ queryKey: key })
-	async function changed(task?: Task) {
+	async function changed(task?: Task, origin = task?.project_id) {
 		session.check()
 		await cache.cancelQueries({ queryKey: ['board', path.project] })
 		if (task?.id) {
@@ -150,32 +152,71 @@ export function boardSource(session: Session, project: Project, view: ProjectVie
 		void invalidate(['upcoming'])
 		void invalidate(['calendar-tasks'])
 		void invalidate(['history'])
+		if (origin && origin > 0 && origin !== path.project) {
+			void invalidate(['views', origin])
+			void invalidate(['board', origin])
+		}
 		void invalidate(['views', path.project])
 		await invalidate(['board', path.project])
 	}
+	const saved = path.project < -1
+	// Never infer column ownership from the signed id alone. Repeat the check at
+	// dispatch time; the directory may have changed since a drag or form began.
+	async function mutation<T>(request: () => Promise<T>, task?: Task) {
+		session.check()
+		if (!saved) return request()
+		try {
+			const record = cache.getQueryData<SavedFilter>(['saved-filter', path.project])
+			const list = cache.getQueryData<Project[]>(['projects'])
+			if (
+				session.guest ||
+				!ownsFilter(path.project, session.user.id!, record) ||
+				(task &&
+					!sourceWritable(
+						list?.find((p) => p.id === task.project_id),
+						task,
+					))
+			)
+				throw new Failure(403)
+			return await request()
+		} catch (error) {
+			if (
+				!session.signal.aborted &&
+				error instanceof Failure &&
+				[403, 404, 409, 412].includes(error.status)
+			) {
+				const keys: unknown[][] = [
+					['board', path.project],
+					['views', path.project],
+					['saved-filter', path.project],
+				]
+				if (task?.id) keys.push(['task', task.id])
+				if (error.status === 403 || error.status === 404) keys.push(['projects'])
+				if (task?.project_id) keys.push(['board', task.project_id], ['views', task.project_id])
+				await Promise.all(keys.map(invalidate))
+			}
+			throw error
+		}
+	}
 	const actions = {
 		session,
-		...(path.project < -1
-			? {
-					canEditTask: (task: Task) => {
-						const origin = cache.getQueryData<Project[]>(['projects'])?.find((p) => p.id === task.project_id)
-						return Boolean(origin && !origin.is_archived && (origin.max_permission ?? 0) > 0)
-					},
-				}
-			: {}),
 		async oncheckin(task: Task) {
 			const routine = task.routine
 			if (!task.id || !routine?.date || !routine.enabled || routine.paused) throw new Failure(409)
 			try {
-				const { data } = await api.taskRoutineCheckIn({
-					client,
-					path: { task: task.id },
-					body: {
-						date: routine.date,
-						revision: routine.revision,
-						completed: !completed(task),
-					},
-				})
+				const { data } = await mutation(
+					() =>
+						api.taskRoutineCheckIn({
+							client,
+							path: { task: task.id! },
+							body: {
+								date: routine.date!,
+								revision: routine.revision,
+								completed: !completed(task),
+							},
+						}),
+					task,
+				)
 				await changed(data)
 			} finally {
 				if (!session.signal.aborted) {
@@ -234,6 +275,7 @@ export function boardSource(session: Session, project: Project, view: ProjectVie
 			await Promise.all(keys.map(invalidate))
 		},
 		async oncreate(bucket_id: number, title: string) {
+			if (path.project <= 0) throw new Failure(403)
 			const { data } = await api.tasksCreate({
 				client,
 				path: { project: path.project },
@@ -243,6 +285,7 @@ export function boardSource(session: Session, project: Project, view: ProjectVie
 			return data
 		},
 		async oncreatebatch(bucket_id: number, titles: string[]) {
+			if (path.project <= 0) throw new Failure(403)
 			const { data } = await api.tasksBulkCreate({
 				client,
 				path: { project: path.project },
@@ -253,11 +296,15 @@ export function boardSource(session: Session, project: Project, view: ProjectVie
 			return data.tasks
 		},
 		async onupdate(task: Task, changes: Partial<Task>) {
-			const { data } = await api.patchTasksRead({
-				client,
-				path: { task: task.id! },
-				...patchBody(task, changes),
-			})
+			const { data } = await mutation(
+				() =>
+					api.patchTasksRead({
+						client,
+						path: { task: task.id! },
+						...patchBody(task, changes),
+					}),
+				task,
+			)
 			await changed(data)
 			return data
 		},
@@ -268,8 +315,11 @@ export function boardSource(session: Session, project: Project, view: ProjectVie
 				expected_done_at: task.repeat_after || task.repeat_mode === 1 ? task.done_at : undefined,
 				before_task_id,
 			}
-			const { data } = await api.taskBucketUpdate({ client, path: { ...path, bucket }, body })
-			await changed(data.task)
+			const { data } = await mutation(
+				() => api.taskBucketUpdate({ client, path: { ...path, bucket }, body }),
+				task,
+			)
+			await changed(data.task, task.project_id)
 		},
 		async onloadmore(id: number) {
 			const before = snapshot()
@@ -288,20 +338,22 @@ export function boardSource(session: Session, project: Project, view: ProjectVie
 			)
 		},
 		async oncreatebucket(title: string) {
-			const { data } = await api.bucketsCreate({ client, path, body: { title } })
+			const { data } = await mutation(() => api.bucketsCreate({ client, path, body: { title } }))
 			await changed()
 			return data
 		},
 		async ondeletebucket(bucket: number) {
-			await api.bucketsDelete({ client, path: { ...path, bucket } })
+			await mutation(() => api.bucketsDelete({ client, path: { ...path, bucket } }))
 			await Promise.all([invalidate(['projects']), changed()])
 		},
 		async onupdatebucket(b: Bucket, changes: Partial<Bucket>) {
-			const { data } = await api.bucketsUpdate({
-				client,
-				path: { ...path, bucket: b.id! },
-				body: { title: b.title, limit: b.limit, ...changes },
-			})
+			const { data } = await mutation(() =>
+				api.bucketsUpdate({
+					client,
+					path: { ...path, bucket: b.id! },
+					body: { title: b.title, limit: b.limit, ...changes },
+				}),
+			)
 			await changed()
 			return data
 		},
@@ -340,7 +392,9 @@ export function boardSource(session: Session, project: Project, view: ProjectVie
 					relate: undefined,
 					findrelated: undefined,
 				}
-			: actions,
+			: saved
+				? { ...actions, onfavorite: undefined }
+				: actions,
 	}
 }
 

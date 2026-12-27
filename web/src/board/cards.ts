@@ -1,3 +1,4 @@
+import { sourceWritable } from '../filters/access'
 import type { Card, Lane } from './hierarchy'
 import type { BoardProps, Lang, Task } from './types'
 import type { Label } from './i18n'
@@ -40,18 +41,34 @@ export function isFull(lane: Lane) {
 	return remainingSlots(lane) === 0
 }
 
+export function ownsColumns(props: BoardProps) {
+	const scope = props.scope
+	if (!scope || props.session?.guest || props.identityType === 2) return false
+	return (
+		scope.project < -1 &&
+		scope.project === props.project.id &&
+		scope.user === props.userId &&
+		scope.user > 0 &&
+		!props.project.is_archived
+	)
+}
+
 export function writable(props: BoardProps) {
-	return !props.project.is_archived && (props.project.max_permission ?? 0) >= 1
+	return (props.project.id ?? 0) > 0 && !props.project.is_archived && (props.project.max_permission ?? 0) >= 1
 }
 
 export function canUpdate(props: BoardProps, task: Task) {
 	if (props.project.is_archived) return false
-	if (props.canEditTask) return props.canEditTask(task)
+	if (ownsColumns(props)) return sourceWritable(props.scope?.sources.get(task.project_id!), task)
 	return writable(props) && props.project.id! > 0 && task.project_id === props.project.id
 }
 
 export function blockedMove(props: BoardProps, task: Task, from: number, to: Lane): Label | null {
-	if (!canUpdate(props, task) || !writable(props) || props.view.bucket_configuration_mode !== 'manual') {
+	if (
+		!canUpdate(props, task) ||
+		(!writable(props) && !ownsColumns(props)) ||
+		props.view.bucket_configuration_mode !== 'manual'
+	) {
 		return 'forbidden'
 	}
 	if (from === to.id) return null

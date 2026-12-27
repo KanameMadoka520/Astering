@@ -4,6 +4,7 @@
 		ChevronDown,
 		ChevronLeft,
 		ChevronRight,
+		Columns2PlusRight,
 		Crosshair,
 		Eye,
 		EyeOff,
@@ -273,7 +274,7 @@
 					<Star size={16} fill={props.project.is_favorite ? 'currentColor' : 'none'} />
 				</button>
 			{/if}
-			{#if !board.write && !mask}
+			{#if !board.write && !board.owned && !mask}
 				<span class="ba-access">{t(props.project.is_archived ? 'archived' : 'read')}</span>
 			{/if}
 		</div>
@@ -363,9 +364,10 @@
 					<button
 						class="ba-control ba-primary"
 						aria-label={t('newLane')}
+						title={t('newLane')}
 						onclick={() => (board.tool = { kind: 'lane' })}
 					>
-						<Plus size={18} /><span>{t('newLane')}</span>
+						<Columns2PlusRight size={18} /><span>{t('newLane')}</span>
 					</button>
 				{/if}
 			</div>
@@ -442,14 +444,14 @@
 				>
 					<ChevronRight size={17} />
 				</button>
-				{#if board.manual && props.oncreatebucket}
+				{#if addTo && board.manual && props.oncreatebucket}
 					<button
-						class="ba-control ba-icon"
+						class="ba-control ba-icon new-lane"
 						aria-label={t('newLane')}
 						title={t('newLane')}
 						onclick={() => (board.tool = { kind: 'lane' })}
 					>
-						<Plus size={17} />
+						<Columns2PlusRight size={17} />
 					</button>
 				{/if}
 			</div>

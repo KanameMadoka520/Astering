@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { refreshTaskLists } from '../filters/access'
 	import { commentPage, taskReactions } from './reader'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { onDestroy } from 'svelte'
@@ -98,7 +99,10 @@
 			await action()
 			if (!session.signal.aborted) {
 				await session.cache.invalidateQueries({ queryKey: [key, task.id] })
-				if (key === 'comments') void session.cache.invalidateQueries({ queryKey: ['task', task.id] })
+				if (key === 'comments') {
+					void session.cache.invalidateQueries({ queryKey: ['task', task.id] })
+					void refreshTaskLists(session.cache, task.project_id)
+				}
 			}
 		} catch (error) {
 			const status = (error as { status?: number })?.status

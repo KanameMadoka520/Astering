@@ -14,6 +14,7 @@ import {
 	quickTitles,
 	remainingSlots,
 	writable,
+	ownsColumns,
 } from './cards'
 import { focusScope, groupRows, hasId, hierarchy, plainRow, type Card, type Lane } from './hierarchy'
 import { translator, type Label } from './i18n'
@@ -78,7 +79,8 @@ export class BoardModel {
 	date = $derived(taskDates(this.props.lang, this.props.timezone, this.props.session?.user.settings))
 	mask = $derived(this.props.privateMode ?? this.localMask)
 	write = $derived(!this.mask && writable(this.props))
-	manual = $derived(this.write && this.props.view.bucket_configuration_mode === 'manual')
+	owned = $derived(!this.mask && ownsColumns(this.props))
+	manual = $derived((this.write || this.owned) && this.props.view.bucket_configuration_mode === 'manual')
 	grouped = $derived(this.display.mode === 'groups')
 	filtered = $derived(hasFilters(this.filters))
 	orderable = $derived(this.manual && !this.grouped && !this.filtered && this.focus === null)
@@ -158,7 +160,7 @@ export class BoardModel {
 	}
 
 	addable(lane: Lane) {
-		return this.manual && !isFull(lane)
+		return this.write && this.manual && !isFull(lane)
 	}
 
 	add(lane: Lane) {

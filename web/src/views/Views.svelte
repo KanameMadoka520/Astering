@@ -66,6 +66,7 @@
 		nav,
 		view,
 		project,
+		scope,
 		masked = $bindable(false),
 	}: {
 		session: Session
@@ -73,6 +74,7 @@
 		nav: Navigation
 		project: Project
 		view: ProjectView
+		scope?: import('../filters/access').FilterScope
 		masked?: boolean
 	} = $props()
 	const [kind, pid, vid] = untrack(() => [view.view_kind as Kind, project.id!, view.id!] as const)
@@ -129,6 +131,7 @@
 		// This is the ordered page shown in the task drawer. It never writes bucket relationships.
 		buckets: [{ id: vid, title: view.title, tasks: valid ? tasks : [] }],
 		...source.actions,
+		scope,
 	}))
 	let t = $derived(board.t)
 	let panel = $state<'columns' | 'schedule' | 'create' | 'filters'>()
@@ -384,7 +387,7 @@
 			>
 				<span>{masked ? t('project') : project.title}</span>
 			</button>
-			{#if !board.write && !masked}<span class="ba-access">
+			{#if !board.write && !scope && !masked}<span class="ba-access">
 					{t(project.is_archived ? 'archived' : 'read')}
 				</span>{/if}
 		</div>

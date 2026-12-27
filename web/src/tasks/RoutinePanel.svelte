@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { refreshTaskLists } from '../filters/access'
 	import { sameProgress } from './periods'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { ChevronLeft, ChevronRight, Check, Save } from '@lucide/svelte'
@@ -132,13 +133,13 @@
 	}
 	async function refresh() {
 		if (session.signal.aborted) return
+		void refreshTaskLists(session.cache, task.project_id)
 		await Promise.all(
 			[
 				['task', task.id],
 				['routine', task.id],
 				['routine-history', task.id],
-				['board', task.project_id],
-				['views', task.project_id],
+
 				['calendar-tasks'],
 				['upcoming'],
 			].map((queryKey) => session.cache.invalidateQueries({ queryKey })),

@@ -1,3 +1,4 @@
+import { refreshTaskLists } from '../filters/access'
 import * as api from '@sdk/sdk.gen'
 import type { Label, JsonPatchOp, Task } from '@sdk/types.gen'
 import type { Session } from '../core/session'
@@ -12,9 +13,10 @@ export function lookup(session: Session, q: string, page: number, enabled = true
 }
 function refresh(session: Session, task?: Task) {
 	session.check()
+	if (task) void refreshTaskLists(session.cache, task.project_id)
 	const keys = task
-		? [['labels'], ['task', task.id], ['views', task.project_id], ['board', task.project_id], ['upcoming']]
-		: [['labels'], ['task'], ['views'], ['board'], ['upcoming']]
+		? [['labels'], ['task', task.id], ['upcoming'], ['calendar-tasks']]
+		: [['labels'], ['task'], ['views'], ['board'], ['upcoming'], ['calendar-tasks']]
 	return Promise.all(keys.map((queryKey) => session.cache.invalidateQueries({ queryKey })))
 }
 export async function save(
