@@ -77,7 +77,10 @@ def check(db, work):
                    url="https://billing.example.test:8443/api/agent/mcp.php")
     doctor(True, "PostgreSQL", MCP_PRIVATE_UPSTREAM=json.dumps(private))
     for override in [dict(user_id=0), dict(address="127.0.0.1"), dict(url="http://billing.example.test/mcp"),
-                     dict(url="https://billing.example.test/mcp?q=" + marker), dict(api_key=marker)]:
+                     dict(url="https://billing.example.test/mcp?q=" + marker), dict(api_key=marker),
+                     dict(ca_pem=""), dict(ca_pem=None), dict(ca_pem=marker),
+                     dict(ca_pem=f"-----BEGIN PRIVATE KEY-----\n{marker}\n-----END PRIVATE KEY-----"),
+                     dict(ca_pem="-----BEGIN CERTIFICATE-----\nZmFrZQ==\n-----END CERTIFICATE-----")]:
         doctor(False, "MCP_PRIVATE_UPSTREAM", MCP_PRIVATE_UPSTREAM=json.dumps(private | override))
     print("PASS one optional private HTTPS pin and invalid scope, endpoint and credential rejection")
 

@@ -103,6 +103,7 @@ async fn isolated_mcp_peers() {
         let fixture = Endpoint {
             guard: None,
             private: None,
+            canonical: true,
             url,
             key: Zeroizing::new("never-export".into()),
             legacy: old,

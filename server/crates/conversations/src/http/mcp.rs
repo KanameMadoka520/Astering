@@ -321,14 +321,24 @@ async fn test(
     let run = async {
         let old = load(&api, owner).await?;
         c.reconcile(&old)?;
-        let mut peer = c.peer(&api, &actor, Some(old.revision)).await?;
-        let tools = c.catalog(peer.as_mut()).await?;
-        let (name, version) = peer.info();
-        let data = json!({"endpoint":c.url,"server_name":name,"server_version":version,"tools":tools,"matched":tools.len(),"more_available":false});
-        peer.close().await;
-        if old.revision != load(&api, owner).await?.revision {
-            return Err(Error::Changed);
+        // An authorization guard can stop a paged catalog while the user
+        // changes their settings in a second tab. Recheck on failure, too, so
+        // that callers can refresh stale settings instead of replacing a key.
+        let outcome = async {
+            let mut peer = c.peer(&api, &actor, Some(old.revision)).await?;
+            let tools = c.catalog(peer.as_mut()).await;
+            let (name, version) = peer.info();
+            let result = tools.map(|tools| {
+                json!({
+                    "endpoint": c.url, "server_name": name, "server_version": version,
+                    "tools": tools, "matched": tools.len(), "more_available": false,
+                })
+            });
+            peer.close().await;
+            result
         }
+        .await;
+        let revision = load(&api, owner).await?.revision;
         api.identity
             .begin_authorized(&actor)
             .await
@@ -336,7 +346,10 @@ async fn test(
             .commit()
             .await
             .map_err(|_| Error::Storage)?;
-        Ok(data)
+        if old.revision != revision {
+            return Err(Error::Changed);
+        }
+        outcome
     };
     match tokio::time::timeout(Duration::from_secs(20), run).await {
         Ok(Ok(v)) => api.success("MCPTestResult", v),

@@ -13,6 +13,8 @@ struct Rule {
     connection_id: String,
     url: String,
     address: Ipv4Addr,
+    #[serde(default, deserialize_with = "explicit_ca")]
+    ca_pem: Option<String>,
 }
 
 /// The host must create this from trusted, operator-only input. Never
@@ -21,12 +23,12 @@ pub struct PrivateRoute {
     user_id: i64,
     connection: String,
     url: Url,
-    destination: SocketAddr,
+    client: reqwest::Client,
 }
 
 impl PrivateRoute {
     pub fn parse(json: &str) -> Result<Self> {
-        if json.len() > 4096 {
+        if json.len() > 16 * 1024 {
             return Err(Failure::Invalid);
         }
         let rule: Rule = serde_json::from_str(json).map_err(|_| Failure::Invalid)?;
@@ -72,11 +74,22 @@ impl PrivateRoute {
             rule.address.into(),
             url.port_or_known_default().ok_or(Failure::Invalid)?,
         );
+        // A deployment-specific root is exclusive to this one client. Never
+        // change system roots or relax certificate and hostname validation.
+        let mut builder = crate::transport::builder()
+            .https_only(true)
+            .resolve(url.domain().ok_or(Failure::Invalid)?, destination);
+        if let Some(pem) = rule.ca_pem {
+            builder = builder
+                .tls_built_in_root_certs(false)
+                .add_root_certificate(private_ca(&pem)?);
+        }
+        let client = builder.build().map_err(|_| Failure::Invalid)?;
         Ok(Self {
             user_id: rule.user_id,
             connection: rule.connection_id,
             url,
-            destination,
+            client,
         })
     }
 
@@ -93,14 +106,43 @@ impl PrivateRoute {
         if self.user_id != user
             || self.connection != connection
             || self.url != endpoint.url
+            || !endpoint.canonical
             || endpoint.legacy
             || endpoint.guard.is_none()
         {
             return Err(Failure::Destination);
         }
-        endpoint.private = Some(self.destination);
+        endpoint.private = Some(self.client.clone());
         Ok(endpoint)
     }
+}
+
+fn explicit_ca<'de, D: serde::Deserializer<'de>>(
+    de: D,
+) -> std::result::Result<Option<String>, D::Error> {
+    String::deserialize(de).map(Some)
+}
+
+fn private_ca(raw: &str) -> Result<reqwest::Certificate> {
+    let encoded = raw
+        .trim()
+        .strip_prefix("-----BEGIN CERTIFICATE-----")
+        .and_then(|v| v.strip_suffix("-----END CERTIFICATE-----"))
+        .ok_or(Failure::Invalid)?;
+    if raw.len() > 12288
+        || encoded.trim().is_empty()
+        || !encoded
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"+/=\n\r".contains(&b))
+    {
+        return Err(Failure::Invalid);
+    }
+    let [cert]: [reqwest::Certificate; 1] =
+        reqwest::Certificate::from_pem_bundle(raw.trim().as_bytes())
+            .map_err(|_| Failure::Invalid)?
+            .try_into()
+            .map_err(|_| Failure::Invalid)?;
+    Ok(cert)
 }
 
 #[cfg(test)]
@@ -157,11 +199,28 @@ mod tests {
         rule["secret"] = json!("not a valid field");
         assert!(PrivateRoute::parse(&rule.to_string()).is_err());
     }
+    #[test]
+    fn rejects_empty_invalid_or_ambiguous_trust_material() {
+        let marker = "-----BEGIN CERTIFICATE-----\nZmFrZQ==\n-----END CERTIFICATE-----";
+        for value in [
+            serde_json::Value::Null,
+            json!(""),
+            json!("-----BEGIN PRIVATE KEY-----\nZmFrZQ==\n-----END PRIVATE KEY-----"),
+            json!(marker),
+            json!(format!("{marker}\n{marker}")),
+            json!("x".repeat(17 * 1024)),
+        ] {
+            let mut rule = raw();
+            rule["ca_pem"] = value;
+            assert!(PrivateRoute::parse(&rule.to_string()).is_err());
+        }
+    }
+
     #[tokio::test]
     async fn pin_requires_exact_account_authorization_and_path() {
         let rule = PrivateRoute::parse(&raw().to_string()).unwrap();
         let exact = rule.bind(endpoint(URL, false), 42, "personal").unwrap();
-        assert_eq!(exact.private, Some("10.12.34.56:8443".parse().unwrap()));
+        assert!(exact.private.is_some());
         assert!(matches!(exact.validate().await, Err(Failure::Unavailable)));
         for (user, id) in [(0, "personal"), (42, "other"), (43, "personal")] {
             assert!(rule.bind(endpoint(URL, false), user, id).is_err());
@@ -169,6 +228,7 @@ mod tests {
         for url in [
             "https://billing.example.test/api/agent/mcp.php",
             "https://billing.example.test:8443/api/admin",
+            "https://billing.example.test:8443/api/other/../agent/mcp.php",
             "https://billing.example.test.:8443/api/agent/mcp.php",
         ] {
             assert!(rule.bind(endpoint(url, false), 42, "personal").is_err());
@@ -189,6 +249,6 @@ mod tests {
                 "personal",
             )
             .unwrap();
-        assert_eq!(public.private, None);
+        assert!(public.private.is_none());
     }
 }

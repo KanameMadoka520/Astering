@@ -31,7 +31,7 @@ def check(db, work, web):
         # No successful calls in this test. Only query combinations that
         # must be rejected before constructing a transport or sending data.
         for change in (dict(id="other"), dict(transport="sse"), dict(url=BASE+"/extra"),
-                       dict(url=BASE.replace(":8443",":4443")), dict(url=BASE.replace(".invalid:",".invalid.:")), None):
+                       dict(url=BASE.replace("/api/","/other/../api/")), dict(url=BASE.replace(":8443",":4443")), dict(url=BASE.replace(".invalid:",".invalid.:")), None):
             who, payload = (other, permitted) if change is None else (owner, permitted | change)
             res = who.post(test, json=payload, timeout=5)
             assert res.status_code == 403

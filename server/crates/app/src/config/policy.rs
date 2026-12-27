@@ -31,7 +31,7 @@ const PROXY: &str = "Outgoing HTTP proxies are not supported. Do not start a dir
 const PRIVATE: &str = "Private network access cannot be enabled globally. Disable outgoingrequests.allownonroutableips and webhooks.allownonroutableips.";
 
 pub(crate) fn private_mcp() -> Result<Option<astering_agent_runtime::mcp::PrivateRoute>> {
-    const INVALID: &str = "Check ASTERING_MCP_PRIVATE_UPSTREAM. Provide one user_id, connection_id, exact HTTPS URL and RFC1918 IPv4 address.";
+    const INVALID: &str = "Check ASTERING_MCP_PRIVATE_UPSTREAM. Provide one user_id, connection_id, exact HTTPS URL and RFC1918 IPv4 address. Optional ca_pem must be one trusted PEM certificate.";
     match std::env::var("ASTERING_MCP_PRIVATE_UPSTREAM") {
         Err(std::env::VarError::NotPresent) => Ok(None),
         Ok(value) => astering_agent_runtime::mcp::PrivateRoute::parse(&value)

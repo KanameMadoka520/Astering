@@ -19,16 +19,17 @@ pub trait Authorization: Send + Sync {
     async fn current(&self) -> bool;
 }
 pub struct Endpoint {
-    private: Option<std::net::SocketAddr>,
+    private: Option<reqwest::Client>,
+    canonical: bool,
     guard: Option<std::sync::Arc<dyn Authorization>>,
     url: Url,
     key: Zeroizing<String>,
     legacy: bool,
 }
 impl Endpoint {
-    pub fn new(url: &str, key: String, legacy: bool) -> Result<Self> {
+    pub fn new(raw_url: &str, key: String, legacy: bool) -> Result<Self> {
         let key = Zeroizing::new(key);
-        let url = Url::parse(url).map_err(|_| Failure::Destination)?;
+        let url = Url::parse(raw_url).map_err(|_| Failure::Destination)?;
         if url.scheme() != "https"
             || url.host_str().is_none()
             || url.query().is_some()
@@ -42,6 +43,7 @@ impl Endpoint {
             return Err(Failure::Invalid);
         }
         Ok(Self {
+            canonical: url.as_str() == raw_url,
             url,
             key,
             legacy,
@@ -75,16 +77,11 @@ pub trait Peer: Send {
 }
 
 pub(crate) async fn open(endpoint: Endpoint) -> Result<Box<dyn Peer>> {
-    let client = if let Some(address) = endpoint.private {
+    let client = if let Some(bound) = endpoint.private.as_ref() {
         // There is no public resolver fallback for a bound endpoint. The URL
         // still carries the original domain for TLS verification and SNI.
         endpoint.validate().await?;
-        let domain = endpoint.url.domain().ok_or(Failure::Destination)?;
-        crate::transport::builder()
-            .https_only(true)
-            .resolve(domain, address)
-            .build()
-            .map_err(|_| Failure::Transport)?
+        bound.clone()
     } else {
         crate::transport::checked_client(&endpoint.url).await?
     };
