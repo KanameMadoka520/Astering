@@ -122,25 +122,55 @@ fn check_revision(app: &Application, headers: &HeaderMap, bot: &Bot) -> Result<(
 // GET echoes and .81 clients may include read-only fields. They can never
 // set id, owner, email, password, issuer or permissions through the payload.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Change {
     username: Option<String>,
     #[serde(default)]
     name: String,
     status: Option<i32>,
+    #[serde(rename = "id")]
+    _id: Option<i64>,
+    #[serde(rename = "bot_owner_id")]
+    _owner: Option<i64>,
+    #[serde(rename = "max_permission")]
+    _permission: Option<i32>,
+    #[serde(rename = "email")]
+    _email: Option<String>,
+    #[serde(rename = "created")]
+    _created: Option<String>,
+    #[serde(rename = "updated")]
+    _updated: Option<String>,
+    #[serde(rename = "$schema")]
+    _schema: Option<serde::de::IgnoredAny>,
+    // Old provisioning clients can send these on creation only. Never
+    // persist, use or return either value.
+    #[serde(rename = "password")]
+    _password: Option<serde::de::IgnoredAny>,
+    #[serde(rename = "is_admin")]
+    _admin: Option<serde::de::IgnoredAny>,
 }
 impl Change {
-    fn validate(&self) -> Result<()> {
+    fn validate(&self, current: Option<&str>) -> Result<()> {
         if self.name.contains('\0') || !matches!(self.status, None | Some(0 | 2)) {
             return Err(Problem::invalid());
         }
         let Some(username) = self.username.as_deref() else {
             return Ok(());
         };
-        if username.is_empty()
-            || username.chars().count() > 250
-            || username.contains(char::is_control)
-        {
+        // The .81 validator caps new usernames at 250 UTF-8 bytes.
+        // Do not block unrelated edits to an existing longer username.
+        if Some(username) == current {
+            return Ok(());
+        }
+        if username.is_empty() || username.contains(char::is_control) {
             return Err(Problem::invalid());
+        }
+        if username.len() > 250 {
+            return Err(Problem::Request(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                2002,
+                "Struct is invalid. Invalid Data",
+            ));
         }
         if username.contains(' ') {
             return Err(Problem::Request(
@@ -189,7 +219,7 @@ async fn create(
     actor: Actor,
     NamedJson(req): NamedJson<Change>,
 ) -> Result<(StatusCode, Json<Value>)> {
-    req.validate()?;
+    req.validate(None)?;
     let username = req.username.ok_or_else(Problem::invalid)?;
     let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
     available(&mut tx, &username).await?;
@@ -258,6 +288,27 @@ fn partial(bot: &Bot, body: Value) -> Result<Value> {
         _ => Err(Problem::invalid()),
     }
 }
+fn change(before: &Bot, body: Value, patch: bool) -> Result<Change> {
+    let body = if patch { partial(before, body)? } else { body };
+    if body.get("password").is_some() || body.get("is_admin").is_some() {
+        return Err(Problem::invalid());
+    }
+    let req: Change = serde_json::from_value(body).map_err(|_| Problem::invalid())?;
+    req.validate(Some(&before.username))?;
+    // PUT must never silently reactivate a suspended actor.
+    let status = req.status.ok_or_else(Problem::invalid)?;
+    if patch
+        && status == before.status
+        && req.name == before.name
+        && req
+            .username
+            .as_deref()
+            .is_none_or(|name| name == before.username)
+    {
+        return Err(Problem::unchanged());
+    }
+    Ok(req)
+}
 async fn save(
     app: Application,
     actor: Actor,
@@ -269,10 +320,7 @@ async fn save(
     let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
     let before = one(&mut tx, actor.id(), id, true).await?;
     check_revision(&app, &headers, &before)?;
-    let body = if patch { partial(&before, body)? } else { body };
-    let req: Change = serde_json::from_value(body).map_err(|_| Problem::invalid())?;
-    req.validate()?;
-    // PUT must never silently reactivate a suspended actor.
+    let req = change(&before, body, patch)?;
     let status = req.status.ok_or_else(Problem::invalid)?;
     let username = req.username.as_deref().unwrap_or(&before.username);
     if username != before.username {
@@ -292,10 +340,9 @@ async fn save(
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn disabled_status_and_read_only_fields() {
+    fn disabled() -> Bot {
         let now = Utc::now().naive_utc();
-        let bot = Bot {
+        Bot {
             id: 1,
             bot_owner_id: 2,
             status: 2,
@@ -303,7 +350,64 @@ mod tests {
             name: "Before".into(),
             created: now,
             updated: now,
-        };
+        }
+    }
+
+    #[test]
+    fn unchanged_patch_includes_merge_and_json_ops() {
+        let bot = disabled();
+        for patch in [
+            json!({}),
+            json!({"status":2}),
+            json!({"username":"bot-x", "name":"Before"}),
+            json!([{"op":"replace","path":"/status","value":2}]),
+        ] {
+            assert!(matches!(
+                change(&bot, patch, true),
+                Err(Problem::Request(StatusCode::NOT_MODIFIED, ..))
+            ));
+        }
+        assert!(change(&bot, json!({"status":2,"name":"Before"}), false).is_ok());
+        assert!(change(&bot, json!({"name":"Before"}), false).is_err());
+    }
+
+    #[test]
+    fn replacement_echo_and_unknown_fields() {
+        let bot = disabled();
+        let mut echo = bot.payload();
+        echo["max_permission"] = 0.into();
+        echo["$schema"] = "schema".into();
+        assert!(change(&bot, echo, false).is_ok());
+        for field in ["bogus", "issuer", "password", "is_admin"] {
+            let value = json!({field:true,"status":0});
+            assert!(change(&bot, value, false).is_err());
+        }
+        assert!(
+            serde_json::from_value::<Change>(json!({"username":"bot-x","bogus":true})).is_err()
+        );
+        assert!(
+            serde_json::from_value::<Change>(
+                json!({"username":"bot-x","password":"ignored","is_admin":true})
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn username_byte_limit_applies_to_new_names_only() {
+        let mut bot = disabled();
+        let limit = format!("bot-{}", "雪".repeat(82));
+        let longer = format!("{limit}x");
+        assert!(change(&bot, json!({"username":limit}), true).is_ok());
+        assert!(change(&bot, json!({"username":longer}), true).is_err());
+        bot.username = longer;
+        assert!(change(&bot, json!({"name":"rename"}), true).is_ok());
+        assert!(change(&bot, json!({"username":bot.username,"status":0}), false).is_ok());
+    }
+
+    #[test]
+    fn disabled_status_and_read_only_fields() {
+        let bot = disabled();
         assert_eq!(partial(&bot, json!({"name":"New"})).unwrap()["status"], 2);
         for key in [
             "id",
