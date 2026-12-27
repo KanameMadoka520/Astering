@@ -746,3 +746,30 @@ nice -n15 tools/rewrite/lab run python3 -Bu tools/rewrite/agent_lifecycle.py
 - 两个尺寸的 Chromium 基线均丢失已选择的标题、原表格行、代码节点和横滚位置。修改后 Chromium 与 WebKit 四组均保留。WebKit 最后一轮 P95 分别为 40 和 29 ms，繁忙同机环境仍有大于 50 ms 的间隔。该项为本机单轮浏览器结果，不能据此认定真机稳定达到 60 FPS 或全部瓶颈消失。
 - 按本文件的浏览器准备步骤使用 `ASTERING_TAPE_ONLY=1 ASTERING_CONVERSATIONS_SMOKE=1 ASTERING_TEST_MODEL=local`，分别运行 Chromium 和 WebKit。旧代码仅测量时加 `ASTERING_TAPE_BASELINE=1`，此开关只关闭新增的保留状态断言。对照日志位于 `server/target/conversations-tape-chromium-old.log` 和 `conversations-tape-{chromium,webkit}-new2.log`。不保存模型请求或凭据。
 - 在 `web` 运行 `pnpm exec vitest run src/conversations --maxWorkers=1` 和 `pnpm run typecheck`，当次的会话测试 93 项通过，类型检查零错误和警告。另可运行 `ENGINE=chromium node src/conversations/tape-check.mjs`，只对本地构建的渲染器比较增量与一次性绘制，覆盖 44 份分块、多语言、Unicode、超长段落、改写、不可执行内容与外部请求。
+
+### 应用工具的字段核验
+
+[逐工具差异表](../../server/crates/conversations/tests/legacy/projections.csv) 追踪最初发现的 62 种差异。每一行列出同一工具在各个成功步骤中单侧出现过的顶层键、处理理由和后续测试入口。不在某一条合成任务中出现的日期、表情或颜色，不能直接判定为协议遗漏。需要同时看非空数据和权限变化的独立用例。
+
+| 本轮状态 | 工具数 | 核验重点 |
+| --- | ---: | --- |
+| 两端观察到的顶层键相同 | 2 | 恢复视图和栏目提示，动态筛选栏在说明与实际写入两侧均限制手工修改 |
+| 只多出 Rust 字段 | 27 | 重点核对变更目标、操作编号、原件保留、完成与核验状态。复核通过后才允许使用本地成功标记 |
+| 旧版独有键只有 HTTP 的 `$schema` | 11 | 去掉响应结构地址，保留分页和详情入口，独立 HTTP API 的契约另行验证 |
+| 还有其他旧版独有键 | 22 | 逐项核验空值、精简回执、权限与查询路径。包括 12 种任务和协作工具以及 10 种项目、版本和星图工具 |
+
+- 新建项目从同一事务读回已生成的视图编号。项目详情有排序位置和背景类型。不把其他账户的网盘号、背景指纹和外部资源详情带给模型。公开作者不含邮箱、令牌、个人设置。
+- 任务详情只有一个可见手工栏目时可直接使用 `bucket_id`。涉及多个视图时按 `buckets[].project_view_id` 区分，顺序仍通过 `list_view_tasks` 获取。原来未指定视图时的零位置没有明确排序含义。单条任务写入确认提供真实项目内编号和创建时间。标签确认也提供实际创建和关联时间。
+- `restore_project_version` 的完整 ID 映射保留在具有恢复权限的 HTTP 接口。阿罗娜在执行记录里保留界面刷新所需的任务编号，在模型结果中只保留变动数量与版本信息。写入后仅通过操作凭据复核过的内置工具可产生已核验成功的标记。历史读取的当前授权结果若有变化，即使仅因版本更替导致投影差异，也要求重新查询。不能为读出旧数据而放宽授权。
+- 原执行器和新执行器的工具原始返回值与发送给模型的文本有不同用途。参考 .81 的 `pkg/modules/tcyai/prefix_cache.go` 与 `result_projection.go`。本地写入已核验成功时，超过 512 字符的正文、评论或公告用实际存储文本的字符数和 SHA-256 确认。模型提供的原参数、外部 MCP 回执和未确认的写入都不能触发该确认。不会将仅用于审核的长描述预览当成全文。对话中的长结果超过 16,000 字符后保留首段，以及允许的编号、分页、错误和不可信标记。工具发现、明确翻读回执、独立调用的读取结果维持各自原有边界。原始操作回执按其保留规则保存，受限的项目正文仍需重新授权读取。
+
+进入 `server/crates/conversations`，用上文的两份日志运行以下检查。额外字段、已登记差异消失和漏掉步骤均需复核，不自动覆盖差异表。
+
+```sh
+python3 -B tests/legacy/test_projection_guards.py
+python3 -B tests/legacy/compare_actions.py ../../target/conversations-go-img2.log ../../target/conversations-rust-img5.log --check-projections --fields
+```
+
+- Gate50 在隔离 PostgreSQL 通过助手和语音 26 项。包含 `real_project_actions` 的创建后视图确认、`real_image_actions` 的背景所有者隔离、`real_read_visibility` 的单列、非空日期色码与过滤栏拒写，以及 `real_secondary_board_impact` 的多视图和撤权。合成跨版本 140 步覆盖 81 个工具，21 个预期拒绝。差异表覆盖 62 个工具，其中仍有 60 个工具存在不同的键。对账脚本的四项拒绝与一致性测试通过。
+- 独立运行时用 `cargo test --locked --offline -p astering-agent-runtime -j1 --lib` 通过 39 项，Clippy 全目标零警告。增加的测试核对了可信本地结果与外部同名回执、Unicode 字符边界、分批结果、只读长文本的分页以及发现接口不被裁剪。日志为 `server/target/conversations-projection1-{runtime,clippy}.log`。
+- Gate51 在隔离 PostgreSQL 复跑以上 26 项全数通过。新增的 `real_batch_actions` 对非 ASCII 长正文实际更新后再次读取，核对已存入正文的摘要和字符数。以此轮产物执行 `--check-projections`，140 个步骤、81 种应用工具、21 个预期拒绝均符合，62 种核验对象中两种已对齐，60 种保留登记差异。另有 4 个 Python 检查器反例通过。

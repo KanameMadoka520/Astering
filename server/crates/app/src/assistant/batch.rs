@@ -216,10 +216,20 @@ pub(super) async fn execute(
         if item["id"] != id || item["project_id"] != target.0 {
             return Err(ToolError::Conflict);
         }
-        let mut row = read::card(&item);
+        let mut row = if name == "bulk_update_tasks" {
+            read::card(&item)
+        } else {
+            read::task_receipt(&item)
+        };
         for key in fields.keys() {
             if let Some(value) = item.get(key) {
-                row[key] = limited(value)
+                let mut field = limited(value);
+                if let Some(text) = value.as_str().filter(|_| field.is_object()) {
+                    field["stored"] = true.into();
+                    field["characters"] = text.chars().count().into();
+                    field["sha256"] = format!("{:x}", Sha256::digest(text.as_bytes())).into();
+                }
+                row[key] = field
             }
         }
         if let Some(buckets) = item.get("buckets") {

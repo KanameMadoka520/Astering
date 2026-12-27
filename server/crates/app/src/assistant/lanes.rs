@@ -80,9 +80,13 @@ pub(super) async fn inspect(
                 .transpose()?;
             let paging =
                 Page::parse(Some(&format!("page={page}&per_page=25")), 25).map_err(map_error)?;
-            let (view, rows) = board::inspect(app, &actor, p, v, paging, bucket)
+            let (mut view, rows) = board::inspect(app, &actor, p, v, paging, bucket)
                 .await
                 .map_err(map_error)?;
+            if view["bucket_configuration_mode"] == "filter" {
+                view["note"] =
+                    "Read-only filter buckets. To change grouping, edit the view criteria.".into();
+            }
             let mut summaries = Vec::new();
             for (order, lane) in rows.iter().enumerate() {
                 if bucket.is_some_and(|id| lane["id"] != id) {
@@ -119,7 +123,9 @@ pub(super) async fn inspect(
             if bucket.is_some() {
                 return Err(ToolError::Missing);
             }
-            Ok(json!({"project_id":p,"view":view,"buckets":summaries,"total":summaries.len()}))
+            Ok(
+                json!({"project_id":p,"view":view,"buckets":summaries,"total":summaries.len(),"note":"Left to right. Pass bucket_id and optionally page to list tasks in that lane."}),
+            )
         }
         "get_task_repeat_bucket" => {
             let (mut tx, acl) = app.snapshot(&actor).await.map_err(map_error)?;
@@ -181,7 +187,7 @@ async fn views(app: &Application, actor: &Actor, p: ProjectId) -> crate::Result<
         .map(|row| {
             let mut item = read::pick(row, &["id", "title", "view_kind"]);
             if let Some(filter) = row["filter"]["filter"].as_str().filter(|s| !s.is_empty()) {
-                item["filter"] = filter.into();
+                item["filter"] = filter.chars().take(300).collect::<String>().into();
             }
             if row["view_kind"] == "kanban" {
                 item["bucket_configuration_mode"] = row["bucket_configuration_mode"].clone();
@@ -203,7 +209,7 @@ async fn views(app: &Application, actor: &Actor, p: ProjectId) -> crate::Result<
             item
         })
         .collect::<Vec<_>>();
-    let mut result = json!({"project_id":p,"total":views.len(),"views":views});
+    let mut result = json!({"project_id":p,"total":views.len(),"views":views,"note":"Use a kanban view_id with list_buckets. Missing or zero default/done IDs are unset."});
     if let Some(filter) = saved {
         result["saved_filter"] = filter;
     }

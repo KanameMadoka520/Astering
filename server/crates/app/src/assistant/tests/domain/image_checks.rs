@@ -122,6 +122,12 @@ pub(super) async fn run(app: Application) {
             .unwrap()["drive_file_id"],
         id
     );
+    let details = invoke(&app, &reader, "get_project", json!({"id":project}))
+        .await
+        .unwrap();
+    assert_eq!(details["background_information"], json!({"Type":"upload"}));
+    assert!(details.get("background_blur_hash").is_none());
+    assert!(details.get("drive_file_id").is_none());
     let cleared = service
         .dispatch(
             "clear_project_background",
@@ -131,6 +137,10 @@ pub(super) async fn run(app: Application) {
         )
         .await;
     assert_eq!(reply(&cleared)["has_background"], false);
+    let details = invoke(&app, &reader, "get_project", json!({"id":project}))
+        .await
+        .unwrap();
+    assert!(details.get("background_information").is_none());
     let layout = || {
         invoke(
             &app,

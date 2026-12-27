@@ -89,6 +89,20 @@ pub(super) fn card(item: &Value) -> Value {
         ],
     )
 }
+// A receipt is not a second GET. Give the model the newly assigned project
+// index and timestamps without echoing unrelated assignees or file metadata.
+pub(super) fn task_receipt(item: &Value) -> Value {
+    let mut row = card(item);
+    for key in ["index", "created", "hex_color", "cover_image_attachment_id"] {
+        if let Some(value) = item
+            .get(key)
+            .filter(|v| !v.is_null() && *v != "" && *v != 0)
+        {
+            row[key] = value.clone();
+        }
+    }
+    row
+}
 // Keep compact list contracts distinct from write receipts. A detail is
 // projected from tasks::hydrate, whose SQL has already filtered every relation
 // and bucket by the current reader's access.
@@ -143,6 +157,14 @@ fn task_detail(item: &Value) -> Value {
         if !item[k].is_null() {
             answer[k] = item[k].clone()
         }
+    }
+    // A task can be in several project views. Never guess its main lane
+    // from the order of the links. A view-specific position requires
+    // list_view_tasks with that view's ID.
+    if let Some([one]) = item["buckets"].as_array().map(Vec::as_slice)
+        && one["id"].as_i64().is_some_and(|id| id > 0)
+    {
+        answer["bucket_id"] = one["id"].clone();
     }
     if item["created_by"].is_object() {
         answer["created_by"] = pick(&item["created_by"], &["id", "username", "name"]);
@@ -287,31 +309,23 @@ pub(super) async fn execute(
                 .map_err(map_error)?
                 .0;
             let mut answer = project_summary(&data);
-            for key in ["description", "created", "max_permission"] {
+            for key in ["description", "created", "max_permission", "position"] {
                 answer[key] = data[key].clone();
             }
             subscription(&mut answer, &data["subscription"], p.0, None);
             if data["owner"].is_object() {
                 answer["owner"] = pick(&data["owner"], &["id", "username", "name"]);
             }
-            answer["views"] = data["views"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|v| {
-                    pick(
-                        v,
-                        &[
-                            "id",
-                            "title",
-                            "view_kind",
-                            "bucket_configuration_mode",
-                            "done_bucket_id",
-                            "default_bucket_id",
-                        ],
-                    )
-                })
-                .collect();
+            // Members may see project artwork, but neither a file handle
+            // in the uploader's Drive nor raw image fingerprints belong in
+            // an LLM prompt. Project background reads handle ownership.
+            let background = &data["background_information"];
+            if background.is_object() {
+                answer["background_information"] = json!({"Type":if background["unsplash_id"].is_string() {"unsplash"} else {"upload"}});
+            }
+            answer["views"] = projects::agent::view_references(
+                data["views"].as_array().map_or(&[][..], Vec::as_slice),
+            );
             Ok(answer)
         }
         "list_tasks" => {

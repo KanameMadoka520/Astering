@@ -22,6 +22,8 @@ pub(super) async fn run(app: Application) {
     )
     .await
     .unwrap();
+    assert!(related["index"].as_i64().is_some_and(|id| id > 0));
+    assert!(related["created"].is_string());
     let other = related["id"].as_i64().unwrap();
     invoke(
         &app,
@@ -49,6 +51,8 @@ pub(super) async fn run(app: Application) {
     assert!(detail["created"].is_string());
     assert_eq!(detail["created_by"]["id"], 72);
     assert_eq!(detail["max_permission"], 0);
+    assert_eq!(detail["buckets"].as_array().unwrap().len(), 1);
+    assert_eq!(detail["bucket_id"], detail["buckets"][0]["id"]);
     assert!(detail["index"].is_i64());
     assert!(detail["created_by"].get("email").is_none());
     assert!(detail["created_by"].get("settings").is_none());
@@ -257,6 +261,9 @@ pub(super) async fn run(app: Application) {
     )
     .await
     .unwrap();
+    let scheduled = lookup().await.unwrap();
+    assert_eq!(scheduled["hex_color"], "ee9922");
+    assert_eq!(scheduled["due_date"], "2026-02-28T16:30:00Z");
     let calendar = invoke(&app, &reader, "list_calendar_events", window.clone())
         .await
         .unwrap();
@@ -274,6 +281,39 @@ pub(super) async fn run(app: Application) {
         0
     );
 
+    // A computed lane can explain how it is populated, but even its
+    // creator may not edit the generated columns with manual-board tools.
+    let derived = post(
+        &app,
+        &format!("/projects/{project}/views"),
+        &headers,
+        json!({"view_kind":"kanban","title":"动态视图","bucket_configuration_mode":"filter",
+            "bucket_configuration":[{"title":"待处理","filter":{"filter":"done = false"}}]}),
+    )
+    .await;
+    let key = json!({"project_id":project,"view_id":derived["id"]});
+    let filtered = invoke(&app, &reader, "list_buckets", key.clone())
+        .await
+        .unwrap();
+    assert_eq!(filtered["view"]["bucket_configuration_mode"], "filter");
+    assert!(
+        filtered["view"]["note"]
+            .as_str()
+            .unwrap()
+            .contains("Read-only")
+    );
+    assert!(
+        invoke(&app, &visitor, "list_buckets", key.clone())
+            .await
+            .is_err()
+    );
+    let mut invalid = key;
+    invalid["title"] = "denied".into();
+    assert!(
+        app.prepare(&owner, &request("create_bucket", invalid))
+            .await
+            .is_err()
+    );
     let data = json!({"project_id":project,"title":"分批测量"});
     for _ in 0..26 {
         invoke(&app, &owner, "create_task", data.clone())

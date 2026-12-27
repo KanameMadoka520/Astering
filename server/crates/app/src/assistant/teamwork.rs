@@ -256,7 +256,21 @@ async fn apply(
     let mut events = Vec::new();
     if matches!(edit, Edit::Label) {
         let row = labels::new_in(db, actor, &plan.after).await?;
-        return Ok((read::pick(&row, &["id", "title", "hex_color"]), events));
+        let mut label = read::pick(
+            &row,
+            &[
+                "id",
+                "title",
+                "hex_color",
+                "description",
+                "created",
+                "updated",
+            ],
+        );
+        if row["created_by"].is_object() {
+            label["created_by"] = read::pick(&row["created_by"], &["id", "name", "username"]);
+        }
+        return Ok((label, events));
     }
     let p = ProjectId(*plan.project_ids.first().ok_or_else(Problem::invalid)?);
     let mut result = plan.after.clone();
@@ -264,7 +278,8 @@ async fn apply(
     result["task_id"] = plan.after["id"].clone();
     match edit {
         Edit::Link(task, label, true) => {
-            labels::attach_in(db, actor, task, label).await?;
+            let at = labels::attach_in(db, actor, task, label).await?;
+            result["created"] = stamp(Some(at)).into();
             events.push(TaskEvent::Updated(task.0));
         }
         Edit::Link(task, label, false) => {

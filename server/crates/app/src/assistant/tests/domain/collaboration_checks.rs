@@ -17,6 +17,9 @@ pub(super) async fn run(app: Application) {
     let label = invoke(&app, &owner, "create_label", data.clone())
         .await
         .unwrap();
+    assert_eq!(label["created_by"]["id"], 72);
+    assert!(label["created_by"].get("email").is_none());
+    assert!(label["created"].is_string() && label["updated"].is_string());
     let hidden = invoke(&app, &visitor, "create_label", data).await.unwrap();
     let item = json!({"id":task,"label_id":label["id"]});
     let private = json!({"id":task,"label_id":hidden["id"]});
@@ -30,9 +33,14 @@ pub(super) async fn run(app: Application) {
             .await
             .is_err()
     );
-    invoke(&app, &owner, "add_task_label", item.clone())
+    let linked = invoke(&app, &owner, "add_task_label", item.clone())
         .await
         .unwrap();
+    assert!(
+        linked["created"]
+            .as_str()
+            .is_some_and(|s| !s.starts_with("0001"))
+    );
     let summary = invoke(&app, &reader, "list_tasks", json!({"project_id":project}))
         .await
         .unwrap();

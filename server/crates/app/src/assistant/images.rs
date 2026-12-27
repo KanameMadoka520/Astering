@@ -402,7 +402,7 @@ pub(super) async fn execute(
     {
         return Err(ToolError::Conflict);
     }
-    let mut answer = read::card(&item);
+    let mut answer = read::task_receipt(&item);
     answer["description_version"] = digest(body).into();
     answer["attachment_id"] = link.into();
     answer["verified"] = true.into();

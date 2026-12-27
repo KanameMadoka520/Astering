@@ -45,6 +45,16 @@ pub(super) async fn run(app: Application) {
     let known = invoke(&app, &owner, "get_project", json!({"id":id}))
         .await
         .unwrap();
+    assert!(known["position"].is_number());
+    assert_eq!(known["hex_color"], "334455");
+    assert_eq!(known["identifier"], "SEA");
+    assert_eq!(known["views"], reply(&result)["views"]);
+    assert!(known["views"].as_array().unwrap().iter().all(|v| {
+        v["id"].as_i64().is_some_and(|id| id > 0)
+            && v["position"].is_number()
+            && v.get("filter").is_none()
+            && v.get("bucket_configuration").is_none()
+    }));
     assert_eq!(known["description"], "<p>第一站</p>");
     assert!(
         app.prepare(
@@ -107,6 +117,14 @@ pub(super) async fn run(app: Application) {
         .await
         .unwrap();
     assert_eq!(done["is_completed"], true);
+    let completed = invoke(&app, &reader, "get_project", json!({"id":project}))
+        .await
+        .unwrap();
+    assert!(
+        completed["completed_at"]
+            .as_str()
+            .is_some_and(|s| !s.starts_with("0001"))
+    );
     let year = chrono::Utc::now().year();
     let events = invoke(
         &app,
@@ -126,4 +144,8 @@ pub(super) async fn run(app: Application) {
     .await
     .unwrap();
     assert_eq!(open["is_completed"], false);
+    let reopened = invoke(&app, &reader, "get_project", json!({"id":project}))
+        .await
+        .unwrap();
+    assert!(reopened.get("completed_at").is_none());
 }

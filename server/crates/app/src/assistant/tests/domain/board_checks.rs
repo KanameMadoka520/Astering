@@ -20,6 +20,7 @@ pub(super) async fn run(app: Application) {
     )
     .await
     .unwrap();
+    assert!(views["note"].as_str().unwrap().contains("kanban view_id"));
     let board = views["views"]
         .as_array()
         .unwrap()
@@ -35,6 +36,8 @@ pub(super) async fn run(app: Application) {
     let first = base["buckets"][0]["id"].as_i64().unwrap();
     let end = base["buckets"][2]["id"].as_i64().unwrap();
     assert_eq!(base["total"], 3);
+    assert!(base["note"].as_str().unwrap().contains("bucket_id"));
+    assert!(base["view"].get("note").is_none());
     assert!(
         invoke(&app, &visitor, "list_buckets", read.clone())
             .await
@@ -353,6 +356,8 @@ pub(super) async fn other_views(app: Application) {
         .await
         .unwrap();
     assert_eq!(state["done"], false);
+    assert!(state.get("bucket_id").is_none());
+    assert!(state["buckets"].as_array().unwrap().len() >= 2);
     sqlx::query("UPDATE users_projects SET permission=0 WHERE user_id=73 AND project_id=$1")
         .bind(project)
         .execute(&app.0.pool)

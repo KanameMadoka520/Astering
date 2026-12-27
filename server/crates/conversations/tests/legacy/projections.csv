@@ -1,0 +1,63 @@
+tool,only_v81,only_rust,reason,evidence
+add_comment,reactions,comment_id operation_id project_id success task_id verified,返回新评论、父任务和公开作者，不附加未发生的表情。,real_collaboration_actions
+add_task_label,,id operation_id project_id success task_id verified,绑定回执带真实关联时间、操作和目标编号。,real_collaboration_actions
+assign_task,created,id operation_id project_id success task_id verified,返回任务与成员编号。旧版写入另一条关联记录，返回对象的零值时间不能代表实际分派时间。,real_collaboration_actions
+bulk_update_tasks,,operation_id verified,附带服务器操作编号和核验结果。,legacy::v81_tool_journey
+check_in_task_routine,all_day_end all_day_start assignees attachments bucket_id cover_image_attachment_id created_by description done_at due_date end_date hex_color is_favorite labels position reactions related_tasks reminders start_date subscription,buckets operation_id verified,保留实际日期、打卡与阶段状态，省略无关的任务关系和个人订阅。,real_routine_actions
+clear_project_background,,operation_id preserved_original,写入后明确文件是否保留，个人网盘编号仅供所有者查询。,real_image_actions
+configure_task_routine,all_day_end all_day_start assignees attachments bucket_id cover_image_attachment_id created_by description done_at due_date end_date hex_color is_favorite labels position reactions related_tasks reminders start_date subscription,buckets operation_id verified,保留实际日期、打卡与阶段状态，省略无关的任务关系和个人订阅。,real_routine_actions
+create_bucket,,bucket_id operation_id order project_id view_id,增加栏目编号、顺序或联动摘要，不返回其他项目的正文。,real_board_actions + real_secondary_board_impact
+create_compass_entry,content created created_by_id excerpt quote subtitle tags updated updated_by_id,operation_id success verified,条目回执只确认身份和修订，正文与作者按空间权限再次读取。,real_compass_actions
+create_compass_space,background_file_id background_focus_x background_focus_y background_scrim created entry_count introduction motto owner_id pinned_count updated,operation_id success verified,空间回执不转发私有背景资源和统计，需重新读取空间。,real_compass_actions
+create_label,description,operation_id verified,返回标签实际创建时间和公开作者，未填写的描述省略。,real_collaboration_actions
+create_note,,operation_id verified,附带服务器操作编号和核验结果。,legacy::v81_tool_journey
+create_project,background_blur_hash background_information created description max_permission owner position,operation_id verified,在创建事务返回真实视图编号。未改的描述、作者、完整权限和背景指纹不随写回执发送，可再按当前权限读取详情。,real_project_actions
+create_task,all_day_end all_day_start assignees attachments bucket_id cover_image_attachment_id created_by description done_at due_date end_date hex_color is_favorite labels position positions reactions related_tasks reminders start_date,buckets operation_id verified,任务操作保留编号、时间与修改字段，附件、成员和完整详情通过 get_task 重新授权读取。,real_batch_actions + real_read_visibility
+delete_bucket,,bucket_id clears_default clears_done destination_bucket_id destination_title moved_task_count operation_id project_id tasks_preserved view_id,增加栏目编号、顺序或联动摘要，不返回其他项目的正文。,real_board_actions + real_secondary_board_impact
+delete_note,,operation_id verified,附带服务器操作编号和核验结果。,legacy::v81_tool_journey
+delete_task,,id operation_id project_id verified,按实际删除目标补充任务、项目和操作编号。,real_batch_actions
+get_project,$schema background_blur_hash background_information completed_at hex_color identifier,,补齐排序位置和背景类型，省略空颜色与未完成日期，隐藏图片指纹和个人网盘详情。,real_project_actions + real_image_actions
+get_project_announcement,$schema,,省略 HTTP schema 地址，保留实际结果。,legacy::v81_tool_journey
+get_project_version,$schema,,省略 HTTP schema 地址，保留实际结果。,legacy::v81_tool_journey
+get_project_version_entity,$schema,,省略 HTTP schema 地址，保留实际结果。,legacy::v81_tool_journey
+get_project_version_preview,$schema,,省略 HTTP schema 地址，保留实际结果。,legacy::v81_tool_journey
+get_task,$schema all_day_end all_day_start done_at due_date end_date hex_color position reactions reminders start_date,buckets details_omitted,仅有一个可见栏目时给出单个栏目编号，其余按视图区分。空日期、空提醒和表情省略，排序在指定视图读取。,real_read_visibility + real_secondary_board_impact
+get_task_description_layout,,untrusted,标记用户文本不可信，布局中的文字不提供指令。,real_image_actions
+get_task_repeat_bucket,,bucket_id,补齐当前栏目与对应视图，保存时确认回列规则。,real_board_actions
+insert_chat_image,all_day_end all_day_start assignees attachments bucket_id cover_image_attachment_id created_by description done_at due_date end_date hex_color is_favorite labels position reactions related_tasks reminders start_date,attachment_id description_version preserved_original verified,给出附件、正文版本和保留状态，不转发整篇内容及所有附件。,real_image_actions
+list_buckets,,,恢复视图选择、排序和翻页提示，动态栏明确只读。,real_board_actions + real_read_visibility
+list_calendar_events,$schema,,省略 HTTP schema 地址，保留实际结果。,legacy::v81_tool_journey
+list_labels,$schema,,省略 HTTP schema 地址，保留实际结果。,legacy::v81_tool_journey
+list_project_background_images,,untrusted,标记用户文本不可信，布局中的文字不提供指令。,real_image_actions
+list_project_version_entities,$schema,,省略 HTTP schema 地址，保留实际结果。,legacy::v81_tool_journey
+list_project_versions,$schema,,省略 HTTP schema 地址，保留实际结果。,legacy::v81_tool_journey
+list_project_views,,,恢复视图选择、排序和翻页提示，动态栏明确只读。,real_board_actions + real_read_visibility
+list_projects,$schema,detail_tool details_omitted,按旧版模型视图给出摘要、详情工具和分页，不回填整个详情。,real_read_visibility
+list_tasks,$schema,detail_tool details_omitted,按旧版模型视图给出摘要、详情工具和分页，不回填整个详情。,real_read_visibility
+move_task_to_bucket,,bucket_id operation_id other_board_count project_id requested_bucket_id task_id view_id,增加栏目编号、顺序或联动摘要，不返回其他项目的正文。,real_board_actions + real_secondary_board_impact
+relate_tasks,,id operation_id project_id relation_id success verified,保留变更双方可核对的编号与成功标志。,real_collaboration_actions
+remove_project_share,,operation_id success,增加授权操作编号和成功标志，实际权限仍由项目规则核验。,real_sharing_actions
+remove_task_description_image,all_day_end all_day_start assignees attachments bucket_id cover_image_attachment_id created_by description done_at due_date end_date hex_color is_favorite labels position reactions related_tasks reminders start_date,attachment_id description_version preserved_original verified,给出附件、正文版本和保留状态，不转发整篇内容及所有附件。,real_image_actions
+remove_task_label,,id label_id operation_id project_id task_id verified,保留变更双方可核对的编号与成功标志。,real_collaboration_actions
+reorder_view_tasks,,operation_id success,增加栏目编号、顺序或联动摘要，不返回其他项目的正文。,real_board_actions + real_secondary_board_impact
+restore_compass_revision,content created created_by_id excerpt quote subtitle tags updated updated_by_id,operation_id success verified,条目回执只确认身份和修订，正文与作者按空间权限再次读取。,real_compass_actions
+restore_project_version,$schema id_map,,完整映射留在恢复 API。助手只需授权回执与刷新编号，送模型时再缩为版本和变动数量。,lab_snapshot_actions + engine::receipts
+save_chat_image_to_drive,,operation_id preserved_original,写入后明确文件是否保留，个人网盘编号仅供所有者查询。,real_image_actions
+save_project_version,$schema,verified,核验成功后标记，省略 HTTP schema 地址。,lab_snapshot_actions
+set_project_background,,operation_id preserved_original,写入后明确文件是否保留，个人网盘编号仅供所有者查询。,real_image_actions
+set_project_completed,background_blur_hash background_information created description max_permission owner position views,operation_id verified,操作回执只确认修改字段与生命周期，不把全项目重复发送给模型。,real_project_actions
+set_task_repeat_bucket,,bucket_id operation_id project_id project_view_id repeat_return_bucket_id repeat_return_mode task_id view_id,补齐当前栏目与对应视图，保存时确认回列规则。,real_board_actions
+set_task_routine_progress,all_day_end all_day_start assignees attachments bucket_id cover_image_attachment_id created_by description done_at due_date end_date hex_color is_favorite labels position reactions related_tasks reminders start_date subscription,buckets operation_id verified,保留实际日期、打卡与阶段状态，省略无关的任务关系和个人订阅。,real_routine_actions
+set_view_buckets,,default_bucket_id default_title done_bucket_id done_title operation_id project_id view_id,增加栏目编号、顺序或联动摘要，不返回其他项目的正文。,real_board_actions + real_secondary_board_impact
+share_project,,operation_id success,增加授权操作编号和成功标志，实际权限仍由项目规则核验。,real_sharing_actions
+unassign_task,,id operation_id project_id task_id user_id verified,保留变更双方可核对的编号与成功标志。,real_collaboration_actions
+unrelate_tasks,,id operation_id other_task_id project_id relation_kind task_id verified,保留变更双方可核对的编号与成功标志。,real_collaboration_actions
+update_bucket,,bucket_id operation_id order project_id view_id,增加栏目编号、顺序或联动摘要，不返回其他项目的正文。,real_board_actions + real_secondary_board_impact
+update_compass_entry,content created created_by_id excerpt quote subtitle tags updated updated_by_id,operation_id success verified,条目回执只确认身份和修订，正文与作者按空间权限再次读取。,real_compass_actions
+update_compass_space,background_file_id background_focus_x background_focus_y background_scrim created entry_count introduction motto owner_id pinned_count updated,operation_id success verified,空间回执不转发私有背景资源和统计，需重新读取空间。,real_compass_actions
+update_note,,operation_id verified,附带服务器操作编号和核验结果。,legacy::v81_tool_journey
+update_project,background_blur_hash background_information created description max_permission owner position views,operation_id verified,操作回执只确认修改字段与生命周期，不把全项目重复发送给模型。,real_project_actions
+update_project_announcement,,operation_id verified,附带服务器操作编号和核验结果。,legacy::v81_tool_journey
+update_project_share,,operation_id success,增加授权操作编号和成功标志，实际权限仍由项目规则核验。,real_sharing_actions
+update_task,all_day_end all_day_start assignees attachments bucket_id cover_image_attachment_id created_by description done_at due_date end_date hex_color is_favorite labels position reactions related_tasks reminders start_date,buckets operation_id verified,任务操作保留编号、时间与修改字段，附件、成员和完整详情通过 get_task 重新授权读取。,real_batch_actions + real_read_visibility
+update_task_description_image,all_day_end all_day_start assignees attachments bucket_id cover_image_attachment_id created_by description done_at due_date end_date hex_color is_favorite labels position reactions related_tasks reminders start_date,attachment_id description_version preserved_original verified,给出附件、正文版本和保留状态，不转发整篇内容及所有附件。,real_image_actions

@@ -80,6 +80,37 @@ pub(super) async fn run(app: Application) {
             .await
             .is_err()
     );
+    // Only the stored and sanitized text can attest what was committed.
+    // The request and the first visible preview are deliberately different.
+    use sha2::{Digest, Sha256};
+    let text = format!("<p>{}</p><script>drop</script>", "核对 🌊 ".repeat(600));
+    let written = invoke(
+        &app,
+        &owner,
+        "update_task",
+        json!({"id":second,"description":text}),
+    )
+    .await
+    .unwrap();
+    let actual = invoke(&app, &owner, "get_task", json!({"id":second}))
+        .await
+        .unwrap();
+    let body = actual["description"].as_str().unwrap();
+    assert_ne!(body, text);
+    assert!(!body.contains("script"));
+    assert_eq!(written["description"]["stored"], true);
+    assert_eq!(
+        written["description"]["sha256"],
+        format!("{:x}", Sha256::digest(body.as_bytes()))
+    );
+    assert_eq!(written["description"]["characters"], body.chars().count());
+    assert_eq!(
+        written["description"]["preview"],
+        body.chars().take(500).collect::<String>()
+    );
+    assert_eq!(written["description"]["bytes"], body.len());
+    assert_eq!(written["index"], actual["index"]);
+    assert_eq!(written["created"], actual["created"]);
     let deletion = chat
         .dispatch(
             "delete_task",
