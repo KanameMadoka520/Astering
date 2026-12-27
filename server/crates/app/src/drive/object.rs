@@ -1,5 +1,6 @@
-//! The compatibility S3 store owns immutable numeric originals only. Private
+//! The compatibility S3 store owns numeric originals and .81 previews. Private
 //! account state, job logs and encryption keys never go to an object service.
+mod legacy_previews;
 pub(crate) mod maintenance;
 mod stream;
 mod transport;
@@ -28,6 +29,7 @@ pub(super) struct Bucket {
     region: String,
     base: Url,
     bucket_url: Url,
+    preview_root: String,
     unsigned: bool,
     staging: TempDir,
     transfers: Arc<tokio::sync::Semaphore>,
@@ -172,6 +174,7 @@ impl Bucket {
             region,
             base,
             bucket_url,
+            preview_root: legacy_previews::prefix(&prefix),
             unsigned: flag("FILES_S3_DISABLESIGNING")?,
             staging,
             transfers: Arc::new(tokio::sync::Semaphore::new(8)),
@@ -270,13 +273,22 @@ impl Bucket {
         })
     }
 
-    pub(super) async fn remove(&self, id: i64) -> Result<blob::Removal> {
-        let Some((bytes, tag)) = self.describe(id).await? else {
+    pub(super) async fn remove(&self, id: i64, expected: Option<i64>) -> Result<blob::Removal> {
+        let original = self.describe(id).await?;
+        if let Some((size, tag)) = &original
+            && (expected.is_some_and(|v| v != *size)
+                || !tag.to_str().is_ok_and(legacy_previews::strong))
+        {
+            return Err(PURGE_FAILED);
+        }
+        let previews = self.clear_previews(id).await?;
+        let Some((bytes, tag)) = original else {
             return Ok(blob::Removal {
-                bytes: 0,
+                bytes: previews,
                 complete: false,
             });
         };
+        let bytes = bytes.checked_add(previews).ok_or(PURGE_FAILED)?;
         self.delete(id, Some(tag)).await?;
         Ok(blob::Removal {
             bytes,

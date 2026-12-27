@@ -1,5 +1,5 @@
 //! Original lengths for display come from the DB. Estimates and confirmed
-//! receipts use only measured regular files beneath pinned directory handles.
+//! receipts use only measured private originals and canonical thumbnails.
 use super::*;
 use rustix::{
     fd::OwnedFd,
@@ -72,10 +72,19 @@ fn one(base: &OwnedFd, id: i64, with_original: bool) -> Sizes {
     }
     m
 }
-pub(super) async fn measure(store: &Store, ids: Vec<i64>) -> Result<Vec<Sizes>> {
+pub(super) async fn measure(
+    store: &Store,
+    ids: Vec<i64>,
+    ranked: Option<&Scan>,
+) -> Result<Vec<Sizes>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
     if let Some(remote) = &store.remote {
         use futures_util::{StreamExt, stream};
-        return Ok(stream::iter(ids)
+        // Only check original keys on this page. Listing the old thumbnail
+        // directory is a bounded operation shared by all rows on the page.
+        let originals = stream::iter(ids.iter().copied())
             .map(|id| async move {
                 match remote.stat(id).await {
                     Ok(Some(size)) => Sizes {
@@ -87,8 +96,28 @@ pub(super) async fn measure(store: &Store, ids: Vec<i64>) -> Result<Vec<Sizes>> 
                 }
             })
             .buffered(4)
-            .collect()
-            .await);
+            .collect::<Vec<_>>();
+        // Preview-sorted pages use the same inventory for ranking and display.
+        // Other pages issue one shared listing. Slow/denied object requests
+        // never turn into complete counts, nor a positive cleanup preview.
+        let fresh = async {
+            if ranked.is_none() {
+                scan(store, ids.clone(), None).await.ok()
+            } else {
+                None
+            }
+        };
+        let (measured, previews) = tokio::join!(tokio::time::timeout(BUDGET, originals), fresh);
+        let mut measured = measured.unwrap_or_else(|_| vec![Sizes::default(); ids.len()]);
+        let previews = ranked.or(previews.as_ref());
+        for (row, id) in measured.iter_mut().zip(ids) {
+            row.complete &= previews.is_some_and(|s| s.total.complete);
+            if let Some(item) = previews.and_then(|s| s.sizes.get(&id)) {
+                row.previews = item.previews;
+                row.count = item.count;
+            }
+        }
+        return Ok(measured);
     }
     let path = store.root.clone();
     tokio::task::spawn_blocking(move || {
@@ -151,10 +180,13 @@ pub(super) async fn scan(store: &Store, ids: Vec<i64>, owner: Option<i64>) -> Re
         .clone()
         .try_acquire_owned()
         .map_err(|_| UNAVAILABLE)?;
+    let until = Instant::now() + BUDGET;
+    let remote = match &store.remote {
+        Some(remote) => Some(remote.preview_usage(&ids).await),
+        None => None,
+    };
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        let until = Instant::now() + BUDGET;
-        let base = fs::open(&path, blob::DIR, Mode::empty()).map_err(|_| UNAVAILABLE)?;
         let mut out = Scan {
             total: Sizes {
                 complete: true,
@@ -163,11 +195,29 @@ pub(super) async fn scan(store: &Store, ids: Vec<i64>, owner: Option<i64>) -> Re
             sizes: HashMap::new(),
             ai: None,
         };
-        if ids.len() > 128 {
-            out.total.complete = out.large(&base, ids, until).is_ok();
+        if let Some(result) = remote {
+            out.total.complete = result.is_ok();
+            if let Ok(usage) = result {
+                out.sizes.extend(usage.into_iter().map(|(id, item)| {
+                    (
+                        id,
+                        Sizes {
+                            complete: true,
+                            previews: item.bytes,
+                            count: item.count(),
+                            ..Sizes::default()
+                        },
+                    )
+                }));
+            }
         } else {
-            for id in ids {
-                out.sizes.insert(id, one(&base, id, false));
+            let base = fs::open(&path, blob::DIR, Mode::empty()).map_err(|_| UNAVAILABLE)?;
+            if ids.len() > 128 {
+                out.total.complete = out.large(&base, ids, until).is_ok();
+            } else {
+                for id in ids {
+                    out.sizes.insert(id, one(&base, id, false));
+                }
             }
         }
         for item in out.sizes.values() {

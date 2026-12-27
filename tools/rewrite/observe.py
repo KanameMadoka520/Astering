@@ -34,7 +34,7 @@ SINGLE = 'board calendar cover deletion features labels project relations repeat
 # These own their disposable databases and launch the old and new processes.
 PAIRED = '''assignees automations bulk checklist discussion duplicate edits export filters import
             layouts legacy lifecycle mail mcp order ownership project_copy routine subtasks task_search webhooks bark'''.split()
-CROSS = 'assignee_contention automations_clock legacy_grants project_keys webhooks_queue read_matrix anonymous_http subtasks_scale media_lifecycle comment_contention agent_lifecycle shared_records bot_records'.split()
+CROSS = 'assignee_contention automations_clock legacy_grants project_keys webhooks_queue read_matrix anonymous_http subtasks_scale media_lifecycle comment_contention agent_lifecycle shared_records bot_records storage_access'.split()
 # Existing identity fixture. No destructive tests, external services or licence overrides.
 MODULES = '''admin client_notifications collaboration compass dav drive notes notifications
              realtime retirement shares showcase system time_entries tokens versions'''.split()
@@ -44,6 +44,7 @@ SUITES.update({name: HERE / (name + '.py') for name in CROSS + PEERS})
 if os.environ.get('ASTERING_SYNTHETIC_VOICE'):
     SUITES['voice_corpus'] = HERE / 'voice_corpus.py'
 SUITES.update({'app_' + name: ROOT / 'server/crates/app/src' / name / 'interop.py' for name in MODULES})
+SUITES['app_storage'] = ROOT / 'server/crates/app/src/drive/personal_storage/interop.py'
 AUTH = ROOT / 'server/crates/identity/tests'
 CHAT = ROOT / 'server/crates/conversations/tests/legacy'
 SUITES.update({name: CHAT / ('verify_' + name + '.py') for name in ('saved','catalog')})

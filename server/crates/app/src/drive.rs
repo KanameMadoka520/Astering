@@ -404,12 +404,23 @@ async fn list(
                 AND ($4='' OR lower(f.name) LIKE ('%' || $4 || '%'))
                 AND ($5='' OR d.category=$5) AND (NOT $6 OR d.pinned)
                 AND (NOT $7 OR f.mime LIKE 'image/%') AS visible
-            FROM drive_files d JOIN files f ON f.id=d.file_id WHERE d.owner_id=$1)
-         SELECT ARRAY(SELECT file_id FROM inventory WHERE visible
-                      ORDER BY pinned DESC,file_id DESC LIMIT 60 OFFSET $8),
-                count(*) FILTER (WHERE visible),
-                COALESCE(array_agg(DISTINCT category ORDER BY category) FILTER (WHERE category<>''),'{}'),
-                COALESCE(SUM(size),0)::bigint FROM inventory",
+            FROM drive_files d JOIN files f ON f.id=d.file_id WHERE d.owner_id=$1),
+         grouped AS (
+            SELECT category,count(*) FILTER (WHERE visible) AS hits,SUM(size) AS bytes
+              FROM inventory GROUP BY category),
+         totals AS (
+            SELECT COALESCE(SUM(hits),0)::bigint AS hits,
+                   COALESCE(array_agg(category ORDER BY category) FILTER (WHERE category<>''),'{}') AS names,
+                   COALESCE(SUM(bytes),0)::bigint AS bytes FROM grouped)
+         SELECT CASE WHEN hits <= $8 THEN '{}'::bigint[]
+                     WHEN hits - $8 < $8 THEN ARRAY(
+                         SELECT file_id FROM (
+                             SELECT file_id,pinned FROM inventory WHERE visible
+                             ORDER BY pinned,file_id LIMIT (hits - $8)
+                         ) AS tail ORDER BY pinned DESC,file_id DESC LIMIT 60)
+                     ELSE ARRAY(SELECT file_id FROM inventory WHERE visible
+                                ORDER BY pinned DESC,file_id DESC LIMIT 60 OFFSET $8)
+                END, hits, names, bytes FROM totals",
     )
     .bind(actor.id())
     .bind(filter.file_id)
@@ -588,23 +599,25 @@ async fn apply_change(
 // and only a confirmed retry may finish it, even when the file is already gone.
 async fn finish(app: &Application, actor: &Actor, id: i64) -> Result<blob::Removal> {
     let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
-    let tomb = sqlx::query_scalar::<_, bool>(
-        "SELECT purging FROM drive_files WHERE file_id=$1 AND owner_id=$2 FOR UPDATE",
+    let tomb = sqlx::query_as::<_, (bool, Option<i64>)>(
+        "SELECT d.purging,f.size FROM drive_files d LEFT JOIN files f ON f.id=d.file_id
+          WHERE d.file_id=$1 AND d.owner_id=$2 FOR UPDATE OF d",
     )
     .bind(id)
     .bind(actor.id())
     .fetch_optional(&mut *tx)
     .await?;
-    if tomb.is_none() {
+    let Some((purging, expected)) = tomb else {
         return Ok(blob::Removal {
             bytes: 0,
             complete: true,
         });
-    }
-    if tomb != Some(true) || references::used(&mut tx, id).await? {
+    };
+    if !purging || references::used(&mut tx, id).await? {
         return Err(IN_USE);
     }
-    let removed = blob::purge(&app.0.drive, id).await?;
+    let bytes = expected.filter(|v| *v >= 0).ok_or(PURGE_FAILED)?;
+    let removed = blob::purge_checked(&app.0.drive, id, Some(bytes)).await?;
     sqlx::query("DELETE FROM drive_files WHERE file_id=$1 AND purging")
         .bind(id)
         .execute(&mut *tx)

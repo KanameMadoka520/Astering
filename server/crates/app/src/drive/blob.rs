@@ -164,31 +164,62 @@ pub(super) struct Removal {
 }
 
 pub(super) async fn purge(store: &Store, id: i64) -> Result<Removal> {
+    // Maintenance has already committed removal of the metadata. These IDs
+    // are from a durable work list, not supplied by an HTTP client.
+    purge_checked(store, id, None).await
+}
+
+pub(super) async fn purge_checked(
+    store: &Store,
+    id: i64,
+    expected: Option<i64>,
+) -> Result<Removal> {
     if let Some(remote) = &store.remote {
-        let result = remote.remove(id).await?;
+        // Keep the ownership row locked across conditional deletion but
+        // bound the hold even if a storage endpoint stops responding.
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            remote.remove(id, expected),
+        )
+        .await
+        .map_err(|_| PURGE_FAILED)??;
         store.previews.evict(id);
         return Ok(result);
     }
-    unlink(store, id, true).await
+    unlink(store, id, true, expected).await
 }
 
 pub(super) async fn clear_previews(store: &Store, id: i64) -> Result<Removal> {
-    unlink(store, id, false).await
+    if let Some(remote) = &store.remote {
+        let bytes = remote.clear_previews(id).await?;
+        store.previews.evict(id);
+        return Ok(Removal {
+            bytes,
+            complete: true,
+        });
+    }
+    unlink(store, id, false, None).await
 }
 
-async fn unlink(store: &Store, id: i64, original: bool) -> Result<Removal> {
+async fn unlink(store: &Store, id: i64, original: bool, expected: Option<i64>) -> Result<Removal> {
     if id <= 0 {
         return Err(PURGE_FAILED);
     }
     let root = store.root.clone();
     let result = tokio::task::spawn_blocking(move || {
         // Count only canonical files successfully unlinked by this operation.
-        fn remove(dir: &OwnedFd, name: String, total: &mut i64) -> Result<bool> {
+        fn remove(
+            dir: &OwnedFd,
+            name: String,
+            total: &mut i64,
+            expected: Option<i64>,
+        ) -> Result<bool> {
             let bytes = match fs::statat(dir, &name, AtFlags::SYMLINK_NOFOLLOW) {
                 Ok(meta)
                     if FileType::from_raw_mode(meta.st_mode) == FileType::RegularFile
                         && meta.st_nlink == 1
-                        && meta.st_size >= 0 =>
+                        && meta.st_size >= 0
+                        && expected.is_none_or(|v| v == meta.st_size) =>
                 {
                     meta.st_size
                 }
@@ -205,14 +236,14 @@ async fn unlink(store: &Store, id: i64, original: bool) -> Result<Removal> {
         match fs::openat(&dir, "previews", DIR, Mode::empty()) {
             Ok(previews) => {
                 for size in SIZES {
-                    remove(&previews, format!("{id}_{size}"), &mut bytes)?;
+                    remove(&previews, format!("{id}_{size}"), &mut bytes, None)?;
                 }
                 fs::fsync(previews).map_err(|_| PURGE_FAILED)?;
             }
             Err(Errno::NOENT) => (),
             Err(_) => return Err(PURGE_FAILED),
         }
-        let complete = !original || remove(&dir, id.to_string(), &mut bytes)?;
+        let complete = !original || remove(&dir, id.to_string(), &mut bytes, expected)?;
         if original {
             fs::fsync(dir).map_err(|_| PURGE_FAILED)?;
         }

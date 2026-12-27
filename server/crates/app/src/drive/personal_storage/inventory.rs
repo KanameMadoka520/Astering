@@ -112,6 +112,7 @@ pub(super) async fn list(
     let mut complete = true;
     // Materialize only IDs and sizes for a cache search. Both filtering and
     // ordering are global, before paging. No DB connection is held during I/O.
+    let mut ranked = None;
     let extra = if sort == "preview_bytes" || category == "previews" {
         let mut ids = sqlx::query_scalar::<_, i64>(&format!(
             "{MINE}{FILTER} SELECT id FROM candidates ORDER BY id LIMIT 100001"
@@ -135,6 +136,9 @@ pub(super) async fn list(
                 (category != "previews" || bytes > 0).then_some((id, bytes))
             })
             .unzip();
+        if app.0.drive.remote.is_some() {
+            ranked = Some(scan);
+        }
         Some((keys, values))
     } else {
         None
@@ -167,7 +171,12 @@ pub(super) async fn list(
     .await?;
     tx.commit().await?;
     complete &= rows.len() == ids.len();
-    let measured = disk::measure(&app.0.drive, rows.iter().map(|r| r.file.id).collect()).await?;
+    let measured = disk::measure(
+        &app.0.drive,
+        rows.iter().map(|r| r.file.id).collect(),
+        ranked.as_ref(),
+    )
+    .await?;
     let items = rows
         .iter()
         .zip(measured)

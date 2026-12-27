@@ -26,12 +26,16 @@ def ephemeral():
     container=sp.check_output(['docker','run','--rm','--pull','never','-d','--read-only','--cap-drop=ALL',
         '--security-opt','no-new-privileges','--user','10001:10001','--network',lab['NETWORK'],'--memory','512m',
         '--tmpfs','/data:size=128m,uid=10001,gid=10001','--tmpfs','/tmp:size=48m,uid=10001,gid=10001',
+        # Both server and CLI run in one 512 MiB cgroup. Bound Go's heap and
+        # worker count there even on hosts reporting a large CPU count.
+        '-e','GOMAXPROCS=2','-e','GOMEMLIMIT=280MiB',
         '-e','MINIO_ROOT_USER','-e','MINIO_ROOT_PASSWORD','-e','MINIO_BROWSER=off','-e','HOME=/tmp',
         '--entrypoint','/usr/bin/minio',IMAGE,'server','/data'],env=env,text=True).strip()
     try:
         addr=lab['address'](container)+':9000'
         def mc(*args,body=None,fail=False):
-            result=sp.run(['docker','exec','-i','-e','MC_HOST_lab',container,'/usr/bin/mc',*args],
+            result=sp.run(['docker','exec','-i','-e','GOMEMLIMIT=96MiB','-e','MC_HOST_lab',
+                           container,'/usr/bin/mc',*args],
                           input=body,capture_output=True,timeout=12,
                           env={**os.environ,'MC_HOST_lab':f'http://{user}:{password}@{addr}'})
             if not fail:

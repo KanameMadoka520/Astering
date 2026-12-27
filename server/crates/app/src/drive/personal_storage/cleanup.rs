@@ -103,9 +103,17 @@ async fn check_file(
         }
     }
     if q.action != "trash" {
-        let m = disk::measure(&app.0.drive, vec![id])
+        let m = disk::measure(&app.0.drive, vec![id], None)
             .await
             .map_err(reason)?[0];
+        if app.0.drive.remote.is_some()
+            && !row.purging
+            && (!m.complete || m.original != row.file.size)
+        {
+            // A storage error is not proof of an empty directory or a missing
+            // original. Keep committed tombstones retryable after a partial purge.
+            return Err(FAILED);
+        }
         let original = if q.action == "purge" { m.original } else { 0 };
         out.expected_freed_bytes = original.checked_add(m.previews).ok_or(FAILED)?;
     }

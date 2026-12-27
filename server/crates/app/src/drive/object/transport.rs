@@ -76,7 +76,7 @@ impl Bucket {
         self.signed(request, SignableBody::Bytes(&[])).await
     }
 
-    async fn signed(
+    pub(super) async fn signed(
         &self,
         mut request: reqwest::Request,
         body: SignableBody<'_>,

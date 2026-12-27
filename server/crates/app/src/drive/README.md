@@ -1,6 +1,6 @@
 # 网盘和任务附件
 
-仅在隔离环境使用。当前目标是本机文件系统和 PostgreSQL .81 表结构，常规网页账户用登录 SID 访问。未验证生产迁移。
+仅在隔离环境使用。以 PostgreSQL .81 表结构、本机文件系统或显式配置的 S3 兼容桶测试。网页用登录 SID，API 密钥须具备对应操作授权。未验证生产迁移。
 
 ## 客户端对接
 
@@ -21,6 +21,14 @@ SDK 路径都相对 `/api/v2`。以 `file_id` 标记网盘原件，以任务和�
 
 并发冲突返回 409，查看 problem+json 的 detail。drive_changed 应重新拉取关联文件。drive_confirm 需要明确确认。drive_in_use 应查看使用位置。drive_trashed 禁止复用。drive_chat_unreadable 表示暂时无法可靠核对聊天引用，应稍后重试或请求管理员检查存储。500 drive_purge_retry 表示清理未完成，需要重新读取回收站和最新 revision，然后单独确认重试。避免后台自动重放改写请求。
 
+## SDK-085 目录与分页
+
+每次请求都按当前所有者重新鉴权，并在可重复读事务内读取总量、分类和本页元数据。先按分类聚合可见数和字节，再决定从序列首端还是尾端取数。取尾段时仍按置顶优先、编号倒序交付。请求超出末页仍返回正确总量和分类。
+
+.81 客户端默认收到完整分类。新客户端首次请求可带 `X-Astering-Drive-Index: accept`。超过 96 个分类时，响应头会包含按所有者和有序分类全名生成的版本。后续只在持有同一账户版本对应的完整目录时回传该版本。仅当响应头为 `unchanged` 时，才可用本地目录替代响应中的空分类数组。其余情况以返回的新数组为准。切换账户、站点或清空内存后必须重新取完整目录。此优化不缓存整页或跳过权限检查。
+
+隔离验收使用 `tools/rewrite/drive_scale.py` 核对 .81 和 Rust 的 6,137 条记录、12 组排序和筛选、4,016 个分类的续用、改名、撤销及隔离。在这一组合成数据中，末页复用后 JSON 解码体积从 60,984 字节降至 363 字节。另用 `tools/rewrite/storage_scale.py` 对照当前所有者恰好 100,000 及 100,001 条时的首尾、833、834、1,666、1,668 页、置顶、回收站、跨账户文件编号、分类目录和汇总。前两组测试只证明后端接口和条件复用正确，不代表不同浏览器的帧率或生产网络的延迟。其余清理路径与条件见 [个人存储](personal_storage/README.md)。
+
 ## 封面与头像
 
 - `GET /info` 返回 max_file_size、task_attachments_enabled 和 enabled_background_providers。上传上限来自 ASTERING_FILES_MAXSIZE。ASTERING_SERVICE_ENABLETASKATTACHMENTS、ASTERING_BACKGROUNDS_ENABLED 和 ASTERING_BACKGROUNDS_PROVIDERS_UPLOAD_ENABLED 默认为 true。
@@ -38,7 +46,7 @@ SDK 路径都相对 `/api/v2`。以 `file_id` 标记网盘原件，以任务和�
 - 文件名仅作元数据，物理文件用数据库正整数序列号。私有目录内用排他创建、无跟随链接和 0600 权限，读时核对类型、单硬链接和长度。先完成写入与同步，再提交元数据。上传中途失败会释放临时原件。提交结果不确定或进程崩溃可能留下孤儿文件，迁移时须通过离线清点比对，不能按文件名自动清除。
 - 下载先检查权限、资源所属关系和源文件，再处理 ETag。图片为 private, no-cache，Vary 包含 Authorization 和 Cookie。其他文件强制下载且 no-store。预览解码与网络上传分别限制为 2 和 8 个并发，预览缓存最多 24 MiB、256 条。所有锁在流式返回前释放。
 - 删除先在事务外核对本账户的加密会话，无法读取时拒绝。再锁原件和网盘记录，在同一事务内重新检查 revision 与引用，包含聊天固定引用、头像、导出、任务、项目封面、历史版本、星图正文和背景。提交 purging 后才允许移除文件，失败保留可重试标记。后续所有新增引用的代码也必须锁定 drive_files 并拒绝 purging。
-- 目前 `search` 中百分号和下划线按字面匹配。支持本地磁盘和显式启用的 S3 兼容存储。项目版本恢复并发、多实例、大文件高压和真实部署侧的 S3 兼容性仍需联测。图像上限为 5000 万像素、单边 65536、解码后 192 MiB 和原件 50 MiB。极端长图和高位深图可能比旧端更早拒绝。旧版无网盘归属的附件在删除最后引用后若磁盘清理失败会写告警，须纳入迁移前孤儿核对。
+- 与 .81 一样，`search` 中百分号和下划线沿用 PostgreSQL LIKE 模式。需要匹配字面字符时使用反斜线转义，再交给 URL 编码器处理。支持本地磁盘和显式启用的 S3 兼容存储。项目版本恢复并发、多实例、大文件高压和真实部署侧的 S3 兼容性仍需联测。图像上限为 5000 万像素、单边 65536、解码后 192 MiB 和原件 50 MiB。极端长图和高位深图可能比旧端更早拒绝。旧版无网盘归属的附件在删除最后引用后若磁盘清理失败会写告警，须纳入迁移前孤儿核对。
 
 ### 提交中止与原件保护
 
@@ -64,6 +72,8 @@ export CARGO_BUILD_JOBS=2
 (cd server && nice -n 10 cargo test --locked -p astering --lib drive)
 (cd server && nice -n 10 cargo clippy --locked -p astering --no-deps --all-targets -- -D warnings)
 tools/rewrite/lab run python3 -Bu server/crates/app/src/drive/interop.py
+tools/rewrite/lab run python3 -Bu tools/rewrite/drive_scale.py
+tools/rewrite/lab run python3 -Bu tools/rewrite/storage_scale.py
 ```
 
 可在已有隔离测试的 Python 会话复用合成图片。base 以 /api 结尾，token 仅来自该实验室的临时账户。
