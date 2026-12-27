@@ -1,0 +1,210 @@
+// Test overlay. This file is compiled only against the pinned .81 archive.
+package apiv2
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/KanameMadoka520/Astering/pkg/modules/tcyai"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+)
+
+type archivedCase struct {
+	Tool, Actor string
+	Args        map[string]any
+	Check       map[string]any
+	Bind        map[string]string
+	Deny        bool
+}
+
+func archivedPath(value any, path string) any {
+	for _, field := range strings.Split(strings.TrimPrefix(path, "/"), "/") {
+		switch v := value.(type) {
+		case []any:
+			i, err := strconv.Atoi(field)
+			if err != nil || i < 0 || i >= len(v) {
+				return nil
+			}
+			value = v[i]
+		case map[string]any:
+			value = v[field]
+		default:
+			return nil
+		}
+	}
+	return value
+}
+
+func archivedToolCase(t *testing.T, e *aiExecution, row archivedCase, ids map[string]any) (string, error) {
+	t.Helper()
+	var expand func(any) any
+	expand = func(val any) any {
+		switch data := val.(type) {
+		case []any:
+			for j, v := range data {
+				data[j] = expand(v)
+			}
+			return data
+		case map[string]any:
+			for k, v := range data {
+				data[k] = expand(v)
+			}
+			return data
+		}
+		key, ok := val.(string)
+		if ok && strings.HasPrefix(key, "$") {
+			if key == "$project" {
+				switch row.Actor {
+				case "reader":
+					return float64(9)
+				case "hidden":
+					return float64(20)
+				}
+			}
+			id, known := ids[key]
+			require.True(t, known, "unknown binding %s", key)
+			return id
+		}
+		return val
+	}
+	for k, v := range row.Args {
+		row.Args[k] = expand(v)
+	}
+	raw, err := json.Marshal(row.Args)
+	require.NoError(t, err)
+	op, err := e.prepare(context.Background(), row.Tool, raw)
+	if err != nil {
+		return "preview", err
+	}
+	op.ID = uuid.NewString()
+	op.Tool, op.Arguments, op.Approved = row.Tool, string(raw), true
+	out, err := e.execute(tcyai.WithOperation(context.Background(), &op), row.Tool, raw)
+	if err != nil {
+		return "execute", err
+	}
+	result := map[string]any{}
+	if row.Tool == "bulk_update_tasks" {
+		// The archived executor returns a bare array here. The candidate
+		// labels it "items" and reports the count. Assert the real number
+		// of returned rows; later get_task steps verify both committed IDs.
+		var items []any
+		if err = json.Unmarshal([]byte(out), &items); err != nil {
+			return "shape", err
+		}
+		result["items"], result["updated"] = items, float64(len(items))
+	} else if out != "" {
+		if err = json.Unmarshal([]byte(out), &result); err != nil {
+			return "shape", err
+		}
+	}
+	keys := []string{}
+	for k := range result {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for name, pointer := range row.Bind {
+		v := archivedPath(result, pointer)
+		_, ok := v.(float64)
+		if str, yes := v.(string); yes && str != "" && len(str) <= 128 {
+			ok = true
+		}
+		if !ok {
+			return "missing:" + pointer + "(" + strings.Join(keys, ",") + ")", errors.New("binding")
+		}
+		if name == "$date" {
+			d, err := time.Parse("2006-01-02", v.(string))
+			require.NoError(t, err)
+			ids["$year"], ids["$month"] = float64(d.Year()), float64(d.Month())
+		}
+		_, duplicate := ids[name]
+		require.False(t, duplicate)
+		ids[name] = v
+	}
+	for pointer, want := range row.Check {
+		actual := archivedPath(result, pointer)
+		// v81 asserts verification on the persisted operation, only
+		// restore also echoes that field in the HTTP response.
+		if pointer == "/verified" && row.Tool == "save_project_version" && actual == nil {
+			actual = op.Verified
+		}
+		if actual != expand(want) {
+			return "mismatch:" + pointer + "(" + strings.Join(keys, ",") + ")", errors.New("value")
+		}
+	}
+	return strings.Join(keys, ","), nil
+}
+
+func TestA3ArchivedToolActions(t *testing.T) {
+	require.Equal(t, "", os.Getenv("VIKUNJA_TESTS_USE_CONFIG"))
+	require.Equal(t, "run", os.Getenv("A3_ISOLATED_TOOL_CASES"))
+	raw, err := os.ReadFile("a3-cases.json")
+	require.NoError(t, err)
+	var rows []archivedCase
+	require.NoError(t, json.Unmarshal(raw, &rows))
+	require.NotEmpty(t, rows)
+	makeExecutor := noteExecutorFixture(t)
+	owner := makeExecutor(1)
+	other := makeExecutor(2)
+	api := owner.api
+	RegisterProjectRoutes(api)
+	RegisterTaskRoutes(api)
+	RegisterBulkTaskRoutes(api)
+	RegisterTaskBucketRoutes(api)
+	RegisterBackgroundRoutes(api)
+	RegisterProjectUserRoutes(api)
+	RegisterProjectViewRoutes(api)
+	RegisterUserSearchRoutes(api)
+	RegisterBucketRoutes(api)
+	RegisterTaskCollectionRoutes(api)
+	RegisterTaskCommentRoutes(api)
+	RegisterTaskRoutineRoutes(api)
+	RegisterCalendarTaskRoutes(api)
+	RegisterProjectAnnouncementRoutes(api)
+	RegisterProjectHistoryRoutes(api)
+	RegisterCompassRoutes(api)
+	RegisterProjectVersionRoutes(api)
+	RegisterProjectTimelineRoutes(api)
+	RegisterLabelRoutes(api)
+	RegisterLabelTaskRoutes(api)
+	RegisterTaskRelationRoutes(api)
+	RegisterTaskOrderRoutes(api)
+	RegisterTaskRepeatBucketRoutes(api)
+	RegisterTaskAssigneeRoutes(api)
+	owner.input.ToolModules = tcyai.ToolModules{ProjectTasks: "write", Notes: "write", Compass: "write"}
+	other.input.ToolModules = owner.input.ToolModules
+	ids := map[string]any{"$project": float64(1), "$view": float64(4), "$first": float64(1), "$done": float64(3),
+		"$other": float64(2), "$other_name": "user2", "$invite": "@user2", "$this_year": float64(time.Now().UTC().Year())}
+	for i, row := range rows {
+		t.Run(fmt.Sprintf("%02d_%s", i, row.Tool), func(t *testing.T) {
+			e := owner
+			if row.Actor == "other" {
+				e = other
+			}
+			stage, err := archivedToolCase(t, e, row, ids)
+			if row.Deny {
+				require.Error(t, err)
+				require.Contains(t, []string{"preview", "execute"}, stage)
+				return
+			}
+			if err != nil {
+				code := fmt.Sprintf("%T", err)
+				var failure *tcyai.ToolError
+				if errors.As(err, &failure) {
+					code = failure.Code
+
+				}
+				t.Fatalf("archived %s failed at %s (%s)", row.Tool, stage, code)
+			}
+			t.Logf("case %02d %s keys=%s", i, row.Tool, stage)
+		})
+	}
+}

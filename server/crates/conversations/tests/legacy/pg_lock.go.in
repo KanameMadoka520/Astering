@@ -1,0 +1,16 @@
+// Test overlay. Only the API package sees the disposable PostgreSQL config.
+// The fixture must not search for credentials on the host.
+package apiv2
+
+import (
+	"os"
+
+	"github.com/KanameMadoka520/Astering/pkg/config"
+)
+
+func init() {
+	config.SetConfigFile(os.Getenv("A3_ISOLATED_DB_CONFIG"))
+	if err := os.Setenv("VIKUNJA_TESTS_USE_CONFIG", "1"); err != nil {
+		panic(err)
+	}
+}

@@ -1,5 +1,51 @@
 use super::*;
 
+// Equivalent to TestTCYAIChatImageProjectViewLockPrecedesTaskLock. A queued
+// image edit must wait for the manual view before taking the task row. Probe
+// the actual conflict rather than treating an elapsed sleep as contention.
+async fn view_before_task(
+    app: &Application,
+    owner: &Principal,
+    project: i64,
+    task: i64,
+    args: &Value,
+) {
+    let mut blocker = app.0.pool.begin().await.unwrap();
+    let views =
+        sqlx::query("SELECT id FROM project_views WHERE project_id=$1 ORDER BY id FOR UPDATE")
+            .bind(project)
+            .fetch_all(&mut *blocker)
+            .await
+            .unwrap();
+    assert!(!views.is_empty());
+    const WAITING: &str =
+        "SELECT EXISTS(SELECT 1 FROM pg_locks WHERE NOT granted AND locktype='transactionid'
+         AND transactionid::text=(txid_current() % 4294967296)::text)";
+    let observe = async {
+        while !sqlx::query_scalar::<_, bool>(WAITING)
+            .fetch_one(&mut *blocker)
+            .await
+            .unwrap()
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let row: i64 = sqlx::query_scalar("SELECT id FROM tasks WHERE id=$1 FOR UPDATE NOWAIT")
+            .bind(task)
+            .fetch_one(&mut *blocker)
+            .await
+            .expect("blocked image editor must not hold the task");
+        assert_eq!(row, task);
+        blocker.rollback().await.unwrap();
+    };
+    let edit = request("update_task_description_image", args.clone());
+    let (_, prepared) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(observe, app.prepare_image(owner, &edit, None))
+    })
+    .await
+    .expect("image edit must wait on the held view lock");
+    assert_eq!(prepared.unwrap().project_ids, vec![project]);
+}
+
 pub(super) async fn run(app: Application) {
     let Lab {
         app,
@@ -77,7 +123,12 @@ pub(super) async fn run(app: Application) {
         id
     );
     let cleared = service
-        .dispatch("clear_project_background", params, json!({}), "completed")
+        .dispatch(
+            "clear_project_background",
+            params.clone(),
+            json!({}),
+            "completed",
+        )
         .await;
     assert_eq!(reply(&cleared)["has_background"], false);
     let layout = || {
@@ -117,6 +168,7 @@ pub(super) async fn run(app: Application) {
     assert_eq!(body["images"][0]["alt"], "海岸");
     let mut update = target(&body);
     update["alt"] = "群星".into();
+    view_before_task(&app, &owner, project, task, &update).await;
     let changed = service
         .dispatch(
             "update_task_description_image",
@@ -174,6 +226,27 @@ pub(super) async fn run(app: Application) {
         reply(&reused)["drive_file_id"]
     );
     assert_eq!(service.mock.downloads.load(Ordering::SeqCst), 1);
+    // A project and a task keep independent references to the original
+    // image. Remove the chat, then exercise actual file-serving routes as
+    // another person with just read access to that project.
+    let again = json!({"project_id":project,"source_id":image["id"],"request_review":true});
+    let proposed = service
+        .dispatch(
+            "set_project_background",
+            again,
+            json!({}),
+            "awaiting_approval",
+        )
+        .await;
+    assert_eq!(
+        reply(&service.approve(&proposed).await)["drive_file_id"],
+        id
+    );
+    let insert = json!({"id":task,"attachment_id":image["id"],"description_version":layout().await.unwrap()["description_version"],"position":"after","block_index":1,"alt":"海岸"});
+    let second = service
+        .dispatch("insert_chat_image", insert, json!({}), "completed")
+        .await;
+    assert_eq!(reply(&second)["attachment_id"], attachment);
     api(
         &service.service,
         &token,
@@ -193,4 +266,44 @@ pub(super) async fn run(app: Application) {
     .await
     .unwrap();
     assert_eq!(proof, 1);
+    assert_eq!(layout().await.unwrap()["images"][0]["alt"], "海岸");
+    assert_eq!(read().await.unwrap()["has_background"], true);
+    let (other, _, _) = account(&app, 75).await;
+    sqlx::query("INSERT INTO users_projects(user_id,project_id,permission,created,updated) VALUES(75,$1,0,now(),now())")
+        .bind(project).execute(&app.0.pool).await.unwrap();
+    let task_path = format!("/tasks/{task}/attachments/{attachment}");
+    let project_path = format!("/projects/{project}/background");
+    let drive_path = format!("/drive/files/{id}/download");
+    let routes = app.routes();
+    async fn download(routes: &Router, auth: &str, path: &str, permitted: bool) {
+        let request = Request::get(format!("/api/v2{path}"))
+            .header(header::AUTHORIZATION, auth)
+            .body(Body::empty())
+            .unwrap();
+        let response = routes.clone().oneshot(request).await.unwrap();
+        if permitted {
+            assert_eq!(response.status().as_u16(), 200, "{path}");
+            assert_eq!(
+                to_bytes(response.into_body(), 1024 * 1024)
+                    .await
+                    .unwrap()
+                    .as_ref(),
+                png(8)
+            );
+        } else {
+            assert!(matches!(response.status().as_u16(), 403 | 404), "{path}");
+        }
+    }
+    download(&routes, &other, &task_path, true).await;
+    download(&routes, &other, &project_path, true).await;
+    download(&routes, &other, &drive_path, false).await;
+    download(&routes, &token, &drive_path, true).await;
+    sqlx::query("DELETE FROM users_projects WHERE user_id=75 AND project_id=$1")
+        .bind(project)
+        .execute(&app.0.pool)
+        .await
+        .unwrap();
+    download(&routes, &other, &task_path, false).await;
+    download(&routes, &other, &project_path, false).await;
+    download(&routes, &token, &drive_path, true).await;
 }

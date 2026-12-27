@@ -627,3 +627,28 @@ nice -n 15 cargo test --locked -j1 --all-features -p astering-conversations --li
 
 - `pnpm exec vitest run --maxWorkers=1 src/conversations` 82 项通过，含 11 个针对超时、丢回执、权限撤销、停用与换号的测试。`pnpm typecheck` 0 错误 0 警告。日志位于 `server/target/conversations-steer4-{ui,type}.log`。
 - `ASTERING_STEERING_ONLY=1 ASTERING_CONVERSATIONS_SMOKE=1 ASTERING_TEST_MODEL=local` 的 Chromium 浏览器联测，1440px 中文与 320px 英文均通过。模拟断开一次尚未抵达服务器的请求，切换会话并主动重试同一编号，再断开一次服务器已收录的回执。验证两条指令的服务器记录顺序、原回合、无重复，以及停止、取回和重载后没有发出新请求或写入浏览器存储。证据为 `server/target/conversations-browser-chromium-steer3.log`。
+
+### 同一份操作清单验证两个执行器
+
+`server/crates/conversations/tests/legacy/tool-cases.json` 给出合成用户、任务和授权操作。旧版在临时 SQLite 上运行 .81 的真实执行器。Rust 在隔离的 PostgreSQL 测试 schema 上通过应用的 `Tools::prepare` 与 `Tools::execute` 调用相同工具。两边独立解析项目、任务、附件、用户、顺序版本与恢复摘要，不复制生产数据。比对可见内容、错误分支及下一步使用结果所需的字段。生成时间、自动 ID、完整回执文本与模型看到的精简投影允许不同，不能仅凭字段数量判定一致。
+
+先进入 `server/crates/conversations` 运行 `python3 -Bu tests/legacy/archived.py --runtime`。此脚本从 `v2.7.1-aster.81` 对应的固定提交只解出旧源码和构建清单，使用临时测试覆盖文件与原版 `mage -v test:filter`。测试夹具注册 .81 原有评论校验器，创建真实测试会话，并像旧执行器一样给审批写操作分配独立请求编号。只允许本机缓存的 Go 依赖，禁止并行运行另一个 Mage。可省略 `--runtime` 只运行操作清单。测试启动器检查用例实际执行数，不会把“没有匹配测试”当作成功。
+
+按本文件上文设置隔离的 `ASTERING_TEST_PG` 后进入 `server`，执行 `cargo test --locked --offline -p astering -j1 --lib assistant:: -- --skip lab_ --include-ignored --nocapture --test-threads=1`。这个选择明确跳过使用另一套独立环境的 lab 测试，不接触线上模型、凭据或用户数据。只查看操作名、阶段、返回键名以及合成断言结果。
+
+### 跨看板完成与重复任务
+
+移动到完成列时，预览以任务实际所在项目为界，使用正式写入路径的目标计算。它只统计会发生另一列移动的手工看板，排除来源、无目标和已经就位的看板。重复任务按每个视图自己的回列策略判断。界面只公开数量，审批版本同时绑定这些改变的视图、原列和目标列。目标列改动后即使数量相同，旧审批也不能提交。复核权限、容量和配置后才写入，提交前逐项核实落点。任务编辑器直接完成与重新打开的操作仍按各自语义执行。
+
+读取任务和项目时附上当前访问权限与精简作者信息，不含邮箱与个人设置。任务详情复用同一授权快照。日历保留精确的本地日期起止时刻，包括跨夏令时的 23 小时日期。看板变更回执保留 .81 的先前列、实际目标、受影响动作、重复规则、删除后任务去向和列序号。
+
+保存两边完整的标准输出和标准错误。两次进程都正常退出后，从 `server/crates/conversations` 运行 `python3 -B tests/legacy/compare_actions.py 旧版日志路径 Rust日志路径 --fields`。工具按步骤编号核对工具名、预期拒绝、通过数和回执，只有加上 `--fields` 才列出顶层键名差异。不会输出回执正文。业务字段的值由两个执行器各自按同一组断言核对。批量修改在 .81 返回数组，测试先按实际条数归一化，再逐个回读。项目版本保存使用 .81 实际的操作验证状态。评论写入返回的 `id` 对应评论本身，`task_id` 单列所属任务。运行 `python3 -B tests/legacy/tools.py` 可更新 `tools.csv` 中每个工具对应的步骤索引，从 000 开始。工具被单个用例覆盖并不代表全部参数组合已通过。
+
+SQLite 不支持项目视图与任务行锁竞争。该项单独运行 `python3 -Bu tests/legacy/archived.py --pg-lock`，复用隔离实验网络和本机已有的 PostgreSQL 18.7 镜像，临时容器不发布端口，密码每次随机生成。测试只给 .81 路由包提供测试配置，其他包没有数据库配置。命令结束后销毁容器和文件。Rust 的 `real_image_actions` 对同一顺序做真实竞争测试，持有视图行，确认图片编辑事务已在等待，再检查任务行仍能立即加锁并释放。随后校验图片修改、会话删除、附件、项目背景和私有网盘的可见范围。
+
+订阅信息仅由提问者自己的直接或继承记录决定。继承自其他项目时隐藏来源项目及订阅编号，直接静音优先于继承。任务详情和评论列表保留表情总数，用户只含公开编号和名称。单个任务最多列出 64 人次，单条评论最多 16 人次。超过时回执会标记已省略部分详情，列表不展开此类数据。
+
+- 看板审批回执单测与会话组件合计 83 项通过，类型检查零错误、零警告。按前文浏览器步骤设置 `ASTERING_BOARD_REVIEW_ONLY=1 ASTERING_CONVERSATIONS_SMOKE=1 ASTERING_TEST_MODEL=local`，Chromium 与 WebKit 各完成 1440px 中文和 320px 英文的排序预览、编辑后隐藏旧批准按钮与个人筛选重复回列预览。证据为 `server/target/conversations-moreboards1-{ui,type}.log` 和 `server/target/conversations-browser-{chromium,webkit}-boards5.log`。
+- 换号流程另用 Chromium 1440px 中文与 WebKit 320px 英文通过，分别见 `server/target/conversations-browser-chromium-switch11.log`、`server/target/conversations-browser-webkit-switch9.log`。此前浏览器重登期间的一次身份恢复失败仍单独追踪。
+- 旧执行器在内存 SQLite 通过 118 步和额外 27 项原有回归。最初合并运行的第 28 项因要求 PostgreSQL 被旧版跳过，启动器将该批标为不完整。把行锁测试拆到独立的 PostgreSQL 18.7 后，第一次因测试配置缺少公共地址被拒绝，补上回环地址后原用例通过。日志分别为 `server/target/conversations-go-actions5.log` 和 `server/target/conversations-go-lock2.log`。全部临时归档、测试数据库、密钥文件与该次 PostgreSQL 容器已清除。
+- Rust 复用本机构建的 gate44 应用测试二进制，参数为 `assistant:: live::tests:: --skip lab_ --include-ignored --nocapture --test-threads=1`，26 项通过。含实际权限变更、同数量换回列位置后旧审批失效、已插入图片在原会话删除后仍可下载、网盘不可越权、订阅和评论表情隔离、行锁顺序以及音频转写与导航的本地协议测试。日志为 `server/target/conversations-rust-actions5.log`。两个执行器均通过 74 种工具的 118 步清单，含 101 个正向步骤与 17 个预期拒绝。差异记录在 `server/target/conversations-action-diff5.log`。本清单不含 7 种图片写入或资源选择工具及 10 种运行时内部工具，它们通过独立测试验证，不计入双端逐步骤差分。没有向真实模型发出请求。
