@@ -30,6 +30,10 @@ pub(crate) struct ProjectUsers;
 #[derive(Clone, Copy)]
 pub(crate) struct ReactionWrite;
 
+/// Only the v1 avatar endpoint treats nonpositive sizes as its default.
+#[derive(Clone, Copy)]
+pub(crate) struct AvatarRead;
+
 pub(super) fn routes(inner: Router, max: u32) -> Router {
     let api = Arc::new(Router::new().nest("/api/v2", inner));
     let mut router = Router::new();
@@ -222,6 +226,11 @@ async fn dispatch(
         next.extensions_mut().insert(ViewCollection);
     } else if pattern == "/projects/:project/projectusers" {
         next.extensions_mut().insert(ProjectUsers);
+    } else if pattern == "/avatar/:username" {
+        next.extensions_mut().insert(AvatarRead);
+    } else if pattern == "/user/settings/avatar/upload" {
+        // This endpoint always cropped and re-encoded the submitted image.
+        next.headers_mut().remove("x-vikunja-image-mode");
     } else if matches!(
         (pattern, &parts.method),
         ("/:entitykind/:entityid/reactions", &Method::PUT)

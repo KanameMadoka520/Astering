@@ -4,23 +4,30 @@ use super::*;
 use axum::{extract::Multipart, http::header, response::IntoResponse};
 use sha2::{Digest, Sha256};
 
-#[derive(Deserialize)]
-pub(super) struct Size {
-    size: Option<u32>,
-}
-
-impl Size {
-    fn edge(&self, max: u32) -> Result<u32> {
-        let edge = self.size.unwrap_or(250);
-        if edge == 0 {
-            return Err(Problem::invalid());
-        }
-        Ok([16, 32, 48, 64, 128, 256, 512, 1024]
-            .into_iter()
-            .find(|&v| v >= edge)
-            .unwrap_or(max)
-            .min(max))
-    }
+fn edge(query: Option<&str>, max: u32, legacy: bool) -> Result<u32> {
+    let raw = url::form_urlencoded::parse(query.unwrap_or_default().as_bytes())
+        .find(|(key, _)| key == "size")
+        .map(|(_, value)| value);
+    let wanted = match raw.as_deref() {
+        None | Some("") => 250,
+        Some(value) => match value.parse::<i64>() {
+            Ok(n) if n > 0 => n,
+            Ok(_) if legacy => 250,
+            Err(_) if legacy => {
+                return Err(Problem::Request(
+                    StatusCode::BAD_REQUEST,
+                    2004,
+                    "Invalid size parameter",
+                ));
+            }
+            _ => return Err(Problem::invalid()),
+        },
+    };
+    Ok([16, 32, 48, 64, 128, 256, 512, 1024]
+        .into_iter()
+        .find(|&v| i64::from(v) >= wanted)
+        .unwrap_or(max)
+        .min(max))
 }
 
 #[derive(sqlx::FromRow)]
@@ -66,10 +73,11 @@ pub(super) async fn get_avatar(
     State(app): State<Application>,
     actor: AccountActor,
     Path(username): Path<String>,
-    Query(q): Query<Size>,
+    axum::extract::RawQuery(query): axum::extract::RawQuery,
+    legacy: Option<axum::Extension<crate::legacy::AvatarRead>>,
     headers: HeaderMap,
 ) -> Result<Response> {
-    let edge = q.edge(app.0.drive.avatar_size)?;
+    let edge = edge(query.as_deref(), app.0.drive.avatar_size, legacy.is_some())?;
     let service = app.0.drive.gravatar.as_ref();
     let mut res = serve(&app, &actor, &username, edge, headers).await?;
     let capability = if service.is_some() { "enabled" } else { "off" };
@@ -180,10 +188,16 @@ mod tests {
     use super::*;
     #[test]
     fn bounded_avatar_size_and_xml() {
-        assert_eq!(Size { size: Some(22) }.edge(64).unwrap(), 32);
-        assert_eq!(Size { size: None }.edge(1024).unwrap(), 256);
-        assert_eq!(Size { size: Some(7654) }.edge(512).unwrap(), 512);
-        assert!(Size { size: Some(0) }.edge(512).is_err());
+        assert_eq!(edge(Some("size=22"), 64, false).unwrap(), 32);
+        assert_eq!(edge(None, 1024, false).unwrap(), 256);
+        assert_eq!(edge(Some("size=4294967296"), 512, false).unwrap(), 512);
+        for value in ["size=0", "size=-1"] {
+            assert!(edge(Some(value), 512, false).is_err());
+            assert_eq!(edge(Some(value), 512, true).unwrap(), 256);
+        }
+        for legacy in [true, false] {
+            assert!(edge(Some("size=bad"), 512, legacy).is_err());
+        }
         let u = User {
             id: 1,
             display: "<markup>".into(),

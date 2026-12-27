@@ -320,6 +320,27 @@ pub(crate) async fn settings(
     ))
 }
 
+// The old provider is a string with an empty zero value. A replacement
+// without it, or a PATCH removing it, selects the local placeholder. The
+// uploaded file remains owned by the account and can be selected again.
+fn avatar_value(request: &Value, legacy: bool) -> Result<&str, AuthError> {
+    let invalid = if legacy {
+        BAD_MODEL
+    } else {
+        AuthError::VALIDATION
+    };
+    let fields = request.as_object().ok_or(invalid)?;
+    if !legacy && fields.keys().any(|k| k != "avatar_provider") {
+        return Err(AuthError::VALIDATION);
+    }
+    match fields.get("avatar_provider") {
+        None | Some(Value::Null) => Ok(""),
+        Some(Value::String(s)) if s.is_empty() || avatar_provider(s) => Ok(s),
+        Some(Value::String(_)) => Err(BAD_AVATAR),
+        _ => Err(invalid),
+    }
+}
+
 pub(crate) async fn avatar(
     State(api): State<Api>,
     method: Method,
@@ -330,6 +351,13 @@ pub(crate) async fn avatar(
     let mut request = body(input)?;
     let mut tx = lock(&api, &principal).await?;
     if method == Method::PATCH {
+        // Check the patch itself before merge removes any unknown null keys.
+        if request
+            .as_object()
+            .is_some_and(|o| o.keys().any(|k| k != "avatar_provider"))
+        {
+            return Err(AuthError::VALIDATION);
+        }
         let old: String =
             sqlx::query_scalar("SELECT coalesce(avatar_provider,'') FROM users WHERE id=$1")
                 .bind(principal.user_id.get())
@@ -341,18 +369,7 @@ pub(crate) async fn avatar(
             return Ok(StatusCode::NOT_MODIFIED.into_response());
         }
     }
-    if request
-        .as_object()
-        .is_none_or(|o| o.keys().any(|k| k != "avatar_provider"))
-    {
-        return Err(AuthError::VALIDATION);
-    }
-    let provider = request["avatar_provider"]
-        .as_str()
-        .ok_or(AuthError::VALIDATION)?;
-    if !avatar_provider(provider) {
-        return Err(BAD_AVATAR);
-    }
+    let provider = avatar_value(&request, api.legacy)?;
     sqlx::query("UPDATE users SET avatar_provider=$2,updated=$3 WHERE id=$1")
         .bind(principal.user_id.get())
         .bind(provider)
@@ -372,6 +389,40 @@ pub(crate) async fn avatar(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn avatar_resets_only_the_provider_and_checks_types() {
+        for legacy in [true, false] {
+            for body in [
+                json!({}),
+                json!({"avatar_provider":null}),
+                json!({"avatar_provider":""}),
+            ] {
+                assert_eq!(avatar_value(&body, legacy).unwrap(), "");
+            }
+            assert_eq!(
+                avatar_value(&json!({"avatar_provider":"unknown"}), legacy),
+                Err(BAD_AVATAR)
+            );
+            for body in [
+                json!(["upload"]),
+                json!({"avatar_provider":4}),
+                json!({"avatar_provider":false}),
+            ] {
+                assert_eq!(
+                    avatar_value(&body, legacy),
+                    Err(if legacy {
+                        BAD_MODEL
+                    } else {
+                        AuthError::VALIDATION
+                    })
+                );
+            }
+        }
+        let body = json!({"avatar_provider":"marble", "avatar_file_id":42});
+        assert_eq!(avatar_value(&body, true).unwrap(), "marble");
+        assert_eq!(avatar_value(&body, false), Err(AuthError::VALIDATION));
+    }
+
     async fn document(method: Method, value: Value) -> Result<Value, AuthError> {
         let request = Request::builder()
             .method(method.clone())
