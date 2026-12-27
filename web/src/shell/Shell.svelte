@@ -63,8 +63,6 @@
 	import Place from '../backdrops/Place.svelte'
 	import Control from '../speech/Control.svelte'
 	import Companion from '../conversations/Companion.svelte'
-	import Dashboard from '../workspace/Dashboard.svelte'
-	import Library from '../workspace/Library.svelte'
 	let {
 		credentials,
 		session,
@@ -663,19 +661,43 @@
 			{:catch}<ModuleIssue {zh} {nav} />{/await}
 		{:else if projects.isError}
 			<Issue {lang} error={projects.error} retry={() => projects.refetch()} />
+		{:else if home}
+			<!-- Import only the requested workspace. Start its static assets in
+			     parallel with the signed-in project list, never a private prefetch. -->
+			{#await import('../workspace/Dashboard.svelte')}
+				<div class="stage" role="status">{zh ? '正在打开工作台…' : 'Opening workspace…'}</div>
+			{:then page}
+				{#if projects.isPending}
+					<div class="stage" role="status">
+						{zh ? '正在读取项目与访问权限…' : 'Loading projects and access…'}
+					</div>
+				{:else}
+					<page.default
+						welcome={welcome && !masked}
+						guide={() => launch('guide')}
+						{hideWelcome}
+						{meter}
+						{session}
+						{lang}
+						{nav}
+						projects={active}
+					/>
+				{/if}
+			{:catch}<ModuleIssue {zh} {nav} />{/await}
+		{:else if route.name === 'projects'}
+			{#await import('../workspace/Library.svelte')}
+				<div class="stage" role="status">{zh ? '正在打开项目目录…' : 'Opening projects…'}</div>
+			{:then page}
+				{#if projects.isPending}
+					<div class="stage" role="status">
+						{zh ? '正在读取项目与访问权限…' : 'Loading projects and access…'}
+					</div>
+				{:else}
+					<page.default {session} {nav} {lang} projects={records} />
+				{/if}
+			{:catch}<ModuleIssue {zh} {nav} />{/await}
 		{:else if projects.isPending}
 			<div class="stage" role="status">{zh ? '正在读取项目与访问权限…' : 'Loading projects and access…'}</div>
-		{:else if home}
-			<Dashboard
-				welcome={welcome && !masked}
-				guide={() => launch('guide')}
-				{hideWelcome}
-				{meter}
-				{session}
-				{lang}
-				{nav}
-				projects={active}
-			/>
 		{:else if route.name === 'settings'}
 			{#await import('../settings/Settings.svelte')}
 				<div role="status" class="stage">{zh ? '正在读取账户设置…' : 'Loading account settings…'}</div>
@@ -753,8 +775,6 @@
 					/>
 				{:catch}<ModuleIssue {zh} {nav} />{/await}
 			{/key}
-		{:else if route.name === 'projects'}
-			<Library {session} {nav} {lang} projects={records} />
 		{:else if project && route.name === 'projectHooks' && !session.guest}
 			{#key project.id}
 				{#await import('../integrations/Webhooks.svelte')}

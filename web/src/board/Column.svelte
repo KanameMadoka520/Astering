@@ -42,7 +42,7 @@
 	let editor = $state<HTMLTextAreaElement>()
 	let composing = false
 	let review = $state.raw<{ parsed: Plan; draft: string }>()
-	let visible = $state(untrack(() => order < (window.innerWidth <= 560 ? 2 : 5) || board.layout === 'ledger'))
+	let visible = $state(untrack(() => order < (window.innerWidth <= 560 ? 1 : 5) || board.layout === 'ledger'))
 	let pinned = $state(false)
 	// Keep controls that affect a column's scroll extent after vertical scrolling.
 	// Empty offscreen hit areas retain the lane's geometry and keyboard target.
@@ -96,25 +96,35 @@
 		items = instance.getVirtualItems()
 	}
 
-	const list = new Virtualizer<HTMLDivElement, HTMLElement>({
-		count: 0,
-		getScrollElement: () => viewport ?? null,
-		getItemKey: (i) => i,
-		estimateSize: () => 96,
-		observeElementRect,
-		observeElementOffset,
-		scrollToFn: elementScroll,
-		overscan: 2,
-		// Keep row measurements outside the resize notification that triggered a relayout.
-		useAnimationFrameWithResizeObserver: true,
-		onChange: paint,
-	})
+	// Every Virtualizer creates its own memoized measurement and observer
+	// functions. Defer that work for inactive columns, and reuse the instance
+	// (including its scroll offsets) after the first visit.
+	let instance: Virtualizer<HTMLDivElement, HTMLElement> | undefined
+	function virtualizer() {
+		return (instance ??= new Virtualizer<HTMLDivElement, HTMLElement>({
+			count: 0,
+			// Give the first visible batch a conservative vertical estimate.
+			// Observer setup and exact measurements run in this same JS turn.
+			initialRect: { width: 0, height: Math.max(100, window.innerHeight - 200) },
+			getScrollElement: () => viewport ?? null,
+			getItemKey: (i) => i,
+			estimateSize: () => 96,
+			observeElementRect,
+			observeElementOffset,
+			scrollToFn: elementScroll,
+			overscan: 2,
+			// Keep row measurements outside the resize notification that triggered a relayout.
+			useAnimationFrameWithResizeObserver: true,
+			onChange: paint,
+		}))
+	}
 
 	$effect.pre(() => {
 		if (!controls || folded) return
 		const entries = rows
 		const estimate = board.grouped ? 73 : board.layout === 'ledger' ? 66 : 100
 		untrack(() => {
+			const list = virtualizer()
 			list.setOptions({
 				...list.options,
 				count: entries.length,
@@ -126,8 +136,17 @@
 	})
 
 	function measure(element: HTMLElement) {
-		list.measureElement(element)
-		return () => list.measureElement(null)
+		const list = virtualizer()
+		// Let every row attach first. Reading heights during each row's
+		// mount can otherwise flush styles before its siblings are ready.
+		let live = true
+		queueMicrotask(() => {
+			if (live && element.isConnected) list.measureElement(element)
+		})
+		return () => {
+			live = false
+			list.measureElement(null)
+		}
 	}
 
 	onMount(() => {
@@ -150,9 +169,16 @@
 	$effect(() => {
 		if (!shown || !viewport) return
 		return untrack(() => {
+			const list = virtualizer()
 			const end = list._didMount()
-			list._willUpdate()
-			return end
+			let live = true
+			queueMicrotask(() => {
+				if (live && viewport?.isConnected) list._willUpdate()
+			})
+			return () => {
+				live = false
+				end()
+			}
 		})
 	})
 
@@ -171,6 +197,7 @@
 		// Native modal close normally restores an already-visible card.
 		// Avoid synchronous scroll-range reads when nothing needs scrolling.
 		const cell = items.find((item) => item.index === index)
+		const list = virtualizer()
 		const top = list.scrollOffset ?? 0
 		if (cell && cell.start >= top && cell.end <= top + (list.scrollRect?.height ?? 0)) {
 			focus()

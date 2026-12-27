@@ -302,3 +302,33 @@ done
 | 手机模拟 | 5015.5 → 5193 | 2586.5 → 2716 | 691.1 → 715.8 | 177.1 → 175.5 | 364.8 → 358.5 |
 
 冷启动、刷新和首次打开各仅两次，不能据此宣称稳定提速。翻页每端每版 20 次，P95 取排序第 19 次。手机首次访问与桌面翻页正文仍有回退，CPU PSI avg10 在 5.20 到 6.94 之间，手机模拟未达到 100 ms。控制器接管后 PerformanceResourceTiming.transferSize 可能是零，脚本的 JS 计数不能作为实际下载量。字标和资源预热一并变化，不能把时间差全部归给其中一项。验收时应继续区分首次打开、后续连续阅读和标题先显示的时间。
+
+## 首屏布局的 CPU 采样
+
+在 390 × 844 触控模拟、CPU 放慢四倍、768 kbit/s、180 ms 的 Chromium 153.0.8010.12 中，打开合成项目 ATLAS 的 30 栏看板。该项目共 10,000 张卡，首次按原有每栏最多 25 张读取。浏览器只为视口附近的任务建卡。网络时间拆解可在已有 `response.mjs` 测试命令中增加 `BOARD_PHASES=1`。输出仅包含资源类别、时刻和传输大小，不记录动态路径、参数或响应正文。
+
+[启动采样脚本](../../web/tests/board-startup.mjs) 通过 DevTools CPU 采样和本地源码映射汇总耗时。热点最初看似来自虚拟列表库。进一步拆开堆栈后，浏览器在读取视口和滚动偏移时同步计算布局，改变挂载顺序就会将耗时转移到其他读取点。仅延迟创建虚拟列表实例并未显著缩短首帧。
+
+- 按需创建虚拟列表实例，复用同一栏已测行高和滚动偏移。先给初始视口估计高度，行和子组件挂载后在同一轮微任务内统一读取真实尺寸。滚动或任务内容变化后仍由 ResizeObserver 校正。
+- 初次打开首站时省略无效的站牌几何读取。小屏先挂载可以直接操作的栏目，邻栏依旧由相交观察器在进入预备范围时加载。键盘定位、选择任务、跳转到远端、草稿、带滚动偏移的栏目仍有原来的保留规则。
+- 调试采样日志 `$L/board/boot{101,103,104,105,106}.log`。从栏目响应结束到实际任务卡按钮首次挂载后的动画帧和后续定时器，五次分别为 1181、1147、1168、893 和 745 ms。最后一次长帧中仍有约 238 ms 的同步样式和布局时间。每个变体仅一次 CPU 采样，且存在并行编译干扰，只用于定位，不能据此推导 P95、稳定加速比或真机性能。
+- 源码映射仅供本机调试。放到服务目录外再启动 HTTP 服务，绝不随发布包分发。下例从 `web/` 执行，要求已配置隔离工作根目录 `L` 和浏览器。每次指定新的 `MAP_PROFILE`，脚本只输出模块或库的聚合耗时。原始调用栈和入口地址只在内存中使用。
+
+```bash
+export ASTERING_LAB_DIR="$L" MAP_PROFILE=account12345
+flock "$L/heavy.lock" nice -n15 bash -ec '
+  root="$ASTERING_LAB_DIR/board"
+  web="$root/bundles/$MAP_PROFILE"
+  maps="$root/maps/$MAP_PROFILE"
+  [[ "$MAP_PROFILE" =~ ^account[0-9]{2,5}$ ]]
+  test ! -e "$web"
+  mkdir -p "$root/maps" "$root/bundles"
+  mkdir "$maps"
+  pnpm exec vite build --sourcemap hidden --outDir "$web"
+  mv "$web"/assets/*.js.map "$maps"/
+  ../tools/rewrite/lab run python3 -B ../tools/rewrite/preview.py --web-variant "$MAP_PROFILE" \
+    env ENGINE=chromium node tests/board-startup.mjs
+'
+```
+
+项目目录切换的浏览器查找、焦点和加载测量见[目录复测](CATALOG.md)。

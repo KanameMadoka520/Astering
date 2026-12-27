@@ -1,14 +1,8 @@
 <script lang="ts">
-	import {
-		Archive,
-		Plus,
-		Pencil,
-		ArrowUpRight,
-		Search,
-		Star,
-		ChevronRight,
-		ChevronDown,
-	} from '@lucide/svelte'
+	import { onMount, untrack } from 'svelte'
+	import { catalogPlace, saveCatalog, catalogRows, sectionSize } from './catalog'
+
+	import { Archive, Plus, ArrowUpRight, Search, Star, ChevronRight } from '@lucide/svelte'
 	import { hasImage } from '../backdrops/model'
 	import { recentProjects } from '../settings/preferred'
 	import { projectURL, type Navigation } from '../core/navigation.svelte'
@@ -26,21 +20,21 @@
 		compact = false,
 		session,
 	}: { projects: Project[]; lang: Lang; nav: Navigation; compact?: boolean; session: Session } = $props()
-	let text = $state(''),
-		pinned = $state(false),
-		archived = $state(false),
+	const key = $props.id()
+	const restore = untrack(() => catalogPlace(session, projects, compact))
+	let text = $state(restore?.text ?? ''),
+		pinned = $state(restore?.pinned ?? false),
+		archived = $state(restore?.archived ?? false),
 		preview = $state<number | null>(null)
 	let zh = $derived(lang === 'zh-CN')
-	let shown = $derived(
-		projects.filter(
-			(p) =>
-				!!p.is_archived === archived &&
-				(!pinned || p.is_favorite) &&
-				[p.identifier, p.title].join(' ').toLowerCase().includes(text.trim().toLowerCase()),
-		),
-	)
+	let shown = $derived(catalogRows(projects, archived, pinned, text))
+	let root = $state<HTMLElement>()
+	let guide = $state<HTMLElement>()
+	let markers: NodeListOf<HTMLElement> | undefined
+	let page = $state(0),
+		frame = 0
 	let latest = $derived(compact && !session.guest ? recentProjects(session.user, projects) : [])
-	let recent = $state(false)
+	let recent = $state(restore?.recent ?? false)
 	let rows = $derived(
 		compact
 			? recent && latest.length
@@ -54,6 +48,83 @@
 						.slice(0, 6)
 			: shown,
 	)
+	let pages = $derived(!compact && rows.length > sectionSize * 2 ? Math.ceil(rows.length / sectionSize) : 0)
+	function scroll() {
+		if (!pages || frame) return
+		frame = requestAnimationFrame(() => {
+			frame = 0
+			if (!root || !guide) return
+			if (!markers?.length) return
+			// A native list keeps find-in-page and the tab sequence intact. Only
+			// test log2(n/18) section boundaries once per frame when scrolling.
+			const limit = guide.getBoundingClientRect().bottom + 14
+			let start = 0,
+				end = markers.length
+			while (start < end) {
+				const mid = (start + end) >>> 1
+				if (markers[mid].getBoundingClientRect().top <= limit) start = mid + 1
+				else end = mid
+			}
+			page =
+				root.scrollTop + root.clientHeight >= root.scrollHeight - 2
+					? markers.length - 1
+					: Math.max(0, start - 1)
+		})
+	}
+	let stop: AbortController | undefined
+	function jump(position: number, center = false) {
+		const link = root?.querySelector<HTMLAnchorElement>('[data-row="' + position + '"] a.record')
+		if (!root || !link) return
+		stop?.abort()
+		if (position === 0 && !center) root.scrollTo({ top: 0, behavior: 'instant' })
+		else link.closest('article')?.scrollIntoView({ block: center ? 'center' : 'start', behavior: 'instant' })
+		link.focus({ preventScroll: true })
+		scroll()
+		if (!position || compact) return
+		// Browsers can restore scroll after popstate and resolve the heights of
+		// previously skipped rows in a later frame. Re-align this exact target
+		// only until the next interaction, for at most two frames.
+		const token = (stop = new AbortController())
+		const abort = () => token.abort()
+		for (const event of ['pointerdown', 'keydown', 'wheel', 'touchstart'])
+			root.addEventListener(event, abort, { signal: token.signal, passive: true })
+		const settle = (again: boolean) => {
+			if (!token.signal.aborted && root && document.activeElement === link && link.isConnected) {
+				const bounds = link.getBoundingClientRect()
+				const edge = root.getBoundingClientRect()
+				const top = (guide?.getBoundingClientRect().bottom ?? edge.top) + 4
+				if (center) {
+					if (bounds.top < top || bounds.bottom > edge.bottom)
+						link.scrollIntoView({ block: 'center', behavior: 'instant' })
+				} else if (Math.abs(bounds.top - top) > 1)
+					root.scrollBy({ top: bounds.top - top, behavior: 'instant' })
+				scroll()
+				if (again) {
+					requestAnimationFrame(() => settle(false))
+					return
+				}
+			}
+			abort()
+		}
+		requestAnimationFrame(() => settle(true))
+	}
+	onMount(() => {
+		if (restore && document.activeElement === document.body) {
+			const position = rows.findIndex((row) => row.id === restore.id)
+			jump(position, position % sectionSize !== 0)
+		}
+		return () => {
+			stop?.abort()
+			cancelAnimationFrame(frame)
+		}
+	})
+	$effect(() => {
+		const current = preview
+		if (current && !rows.some((row) => row.id === current)) preview = null
+		void rows
+		markers = guide && root?.querySelectorAll<HTMLElement>('article[data-range]')
+		if (guide) scroll()
+	})
 	const tasks = createQuery(() => ({
 		queryKey: ['upcoming', 'project', preview],
 		enabled: !!preview,
@@ -67,14 +138,18 @@
 				})
 			).data,
 	}))
-	function link(e: MouseEvent, url: string) {
+	function link(e: MouseEvent, url: string, id?: number) {
 		if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return
 		e.preventDefault()
+		if (id) saveCatalog(session, { id, text, archived, pinned, compact, recent })
 		nav.go(url)
 	}
 </script>
 
-<section class={{ compact }}>
+<section bind:this={root} onscroll={scroll} class={{ compact, long: !!pages }}>
+	<svg class="glyphs" width="0" height="0" aria-hidden="true">
+		<symbol id={key + '-star'} viewBox="0 0 24 24"><Star size={24} fill="currentColor" /></symbol>
+	</svg>
 	{#if compact}
 		<header>
 			<h2>{recent && latest.length ? (zh ? '最近查看' : 'Recent') : zh ? '项目索引' : 'Project index'}</h2>
@@ -90,7 +165,10 @@
 		</header>
 	{:else}
 		<header>
-			<h1>{zh ? '项目' : 'Projects'} <span class="digits">{shown.length} / {projects.length}</span></h1>
+			<h1>
+				{zh ? '项目' : 'Projects'}
+				<span id={key + '-count'} class="digits">{shown.length} / {projects.length}</span>
+			</h1>
 			<div class="search">
 				<button class="action primary" onclick={() => (editing = 'create')}>
 					<Plus size={18} />{zh ? '新建项目' : 'New project'}
@@ -99,7 +177,7 @@
 					<Search size={16} /><input
 						type="search"
 						bind:value={text}
-						placeholder={zh ? '搜索项目名或编号' : 'Search name or ID'}
+						placeholder={zh ? '项目名、编号或 #ID' : 'Name, code or #ID'}
 						aria-label={zh ? '搜索项目' : 'Search projects'}
 					/>
 				</label>
@@ -134,28 +212,65 @@
 						: 'Create a project to plan your tasks.'}
 		</p>
 	{/if}
-	{#each rows as p (p.id)}
-		{const open = $derived(preview === p.id)}
-		<article>
+	{#if pages}
+		<nav bind:this={guide} aria-label={zh ? '按位置跳转' : 'Jump to projects'}>
 			<button
 				class="icon-key"
+				disabled={page <= 0}
+				aria-label={zh ? '上一组项目' : 'Previous projects'}
+				onclick={() => jump((page - 1) * sectionSize)}
+			>
+				<ChevronRight size={16} />
+			</button>
+			<select
+				class="digits"
+				value={page}
+				onchange={(event) => jump(Number(event.currentTarget.value) * sectionSize)}
+				aria-label={zh ? '项目序号范围' : 'Project range'}
+				aria-describedby={key + '-count'}
+			>
+				{#each Array(pages) as _, index}
+					<option value={index}>
+						{index * sectionSize + 1}–{Math.min((index + 1) * sectionSize, rows.length)}
+					</option>
+				{/each}
+			</select>
+			<span class={['digits', 'range-end', { large: rows.length > 999 }]} aria-hidden="true">
+				/{rows.length}
+			</span>
+			<button
+				class="icon-key"
+				disabled={page >= pages - 1}
+				aria-label={zh ? '下一组项目' : 'Next projects'}
+				onclick={() => jump((page + 1) * sectionSize)}
+			>
+				<ChevronRight size={16} />
+			</button>
+		</nav>
+	{/if}
+	{#each rows as p, index (p.id)}
+		{const open = $derived(preview === p.id)}
+		<article data-row={index} data-range={pages && index % sectionSize === 0 ? index : undefined}>
+			<button
+				class="icon-key expand"
+				title={zh ? '预览' : 'Preview'}
 				aria-label={(zh ? '预览 ' : 'Preview ') + p.title}
 				onclick={() => (preview = open ? null : p.id!)}
 				aria-expanded={open}
+				aria-describedby={key + '-id-' + p.id}
 			>
-				{#if open}<ChevronDown size={17} />{:else}<ChevronRight size={17} />{/if}
 			</button>
 			<a
 				class="record"
 				href={projectURL(p, session.user.settings)}
-				onclick={(e) => link(e, projectURL(p, session.user.settings))}
+				onclick={(e) => link(e, projectURL(p, session.user.settings), p.id)}
 			>
-				<span class="digits">{p.identifier || '#' + p.id}</span>
+				<span class="digits" id={key + '-id-' + p.id}>{p.identifier || '#' + p.id}</span>
 				<strong>
 					{p.title}{#if session.user.settings?.default_project_id === p.id}<small class="primary">
 							{zh ? '默认' : 'Default'}
 						</small>{/if}{#if p.is_favorite}
-						<Star size={13} fill="currentColor" />{/if}
+						<svg width="13" height="13" aria-hidden="true"><use href={'#' + key + '-star'} /></svg>{/if}
 				</strong>
 				<span class="role">
 					{#if p.is_completed}<span class="milestone">{zh ? '已完成' : 'Completed'}</span>{/if}
@@ -171,15 +286,15 @@
 								? '只读'
 								: 'Viewer'}
 				</span>
-				<ArrowUpRight size={17} />
 			</a>
 			{#if !compact && (p.max_permission ?? 0) >= (p.is_archived ? 2 : 1)}
 				<button
-					class="icon-key"
+					class="icon-key revise"
+					title={p.is_archived ? (zh ? '恢复' : 'Restore') : zh ? '编辑' : 'Edit'}
 					aria-label={(p.is_archived ? (zh ? '恢复 ' : 'Restore ') : zh ? '编辑 ' : 'Edit ') + p.title}
 					onclick={() => (editing = p)}
+					aria-describedby={key + '-id-' + p.id}
 				>
-					<Pencil size={16} />
 				</button>
 			{/if}
 		</article>
@@ -205,15 +320,16 @@
 			</div>
 		{/if}
 	{:else}
-		<div class="stage">
-			{projects.length
-				? zh
-					? '没有匹配的项目'
-					: 'No matching projects'
-				: zh
-					? '还没有可访问的项目'
-					: 'No projects available'}
-		</div>
+		{#if compact}
+			<div class="stage">
+				{projects.length
+					? zh
+						? '没有匹配的项目'
+						: 'No matching projects'
+					: zh
+						? '还没有可访问的项目'
+						: 'No projects available'}
+			</div>{/if}
 	{/each}
 </section>
 
@@ -232,6 +348,129 @@
 {/if}
 
 <style>
+	.glyphs {
+		position: absolute;
+		overflow: hidden;
+		pointer-events: none;
+	}
+	/* Pure geometric marks avoid cloning 3 SVG symbol trees per record.
+     * Each button still owns its native name, state, and focus outline. */
+	.expand::before,
+	.revise::before,
+	.record::after {
+		content: '';
+		display: block;
+		flex: none;
+		width: 16px;
+		height: 16px;
+		background: currentColor;
+	}
+	.expand::before {
+		clip-path: polygon(34% 22%, 41% 15%, 76% 50%, 41% 85%, 34% 78%, 62% 50%);
+	}
+	.expand[aria-expanded='true']::before {
+		transform: rotate(90deg);
+	}
+	.revise::before {
+		clip-path: polygon(
+			evenodd,
+			8% 92%,
+			13% 67%,
+			74% 6%,
+			81% 6%,
+			94% 19%,
+			94% 26%,
+			33% 87%,
+			8% 92%,
+			19% 81%,
+			28% 79%,
+			71% 36%,
+			64% 29%,
+			21% 72%,
+			19% 81%,
+			8% 92%,
+			70% 22%,
+			77% 15%,
+			85% 23%,
+			78% 30%,
+			70% 22%
+		);
+	}
+	.record::after {
+		clip-path: polygon(25% 15%, 84% 15%, 84% 74%, 74% 74%, 74% 32%, 22% 84%, 15% 77%, 67% 25%, 25% 25%);
+	}
+	@media (forced-colors: active) {
+		.expand::before,
+		.revise::before,
+		.record::after {
+			forced-color-adjust: none;
+			background: ButtonText;
+		}
+	}
+	.long article {
+		content-visibility: auto;
+		contain-intrinsic-block-size: auto 48px;
+	}
+	.long article:focus-within {
+		content-visibility: visible;
+	}
+	nav {
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 4px;
+		position: sticky;
+		inset-block-start: 0;
+		z-index: 2;
+		background: var(--paper);
+		border-bottom: 1px solid var(--line);
+		padding-block: 3px;
+	}
+	nav .range-end {
+		white-space: nowrap;
+		flex: none;
+		font-size: 0.8rem;
+	}
+	@container library (max-width:380px) {
+		.range-end.large {
+			display: none;
+		}
+	}
+	nav button:first-child {
+		transform: rotate(180deg);
+	}
+	nav button {
+		flex-shrink: 0;
+	}
+	select {
+		border: 1px solid var(--line);
+		background: var(--surface);
+		color: inherit;
+		padding-inline: 8px;
+		border-radius: 4px;
+		min-width: 0;
+		height: 40px;
+	}
+	nav select.digits {
+		max-width: 14rem;
+		color: var(--ink);
+	}
+	@container library (max-width:440px) {
+		.long article {
+			contain-intrinsic-block-size: auto 66px;
+		}
+		nav {
+			justify-content: center;
+		}
+		nav button,
+		nav select {
+			min-height: 44px;
+		}
+		nav button {
+			width: 44px;
+		}
+	}
+
 	.primary {
 		font-size: 0.72rem;
 		color: var(--blue);
@@ -258,6 +497,17 @@
 		padding: clamp(16px, 4vw, 70px);
 		overflow: auto;
 		flex: 1;
+	}
+	section.long:not(.compact) {
+		padding-block-start: 0;
+		scroll-padding-block-start: 56px;
+	}
+	.long header {
+		margin-block-start: clamp(16px, 4vw, 70px);
+	}
+	.long nav {
+		min-height: 52px;
+		box-sizing: border-box;
 	}
 	header,
 	article,

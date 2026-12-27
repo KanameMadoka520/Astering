@@ -146,6 +146,58 @@ function measure() {
 		true,
 	)
 }
+// A closed vocabulary lets a report separate API, processing and asset
+// stalls without ever exporting request paths, parameters or response text.
+function journey() {
+	const t = (value) => Math.round(value)
+	const rows = performance
+		.getEntriesByType('resource')
+		.filter((entry) => entry.startTime <= globalThis.loadMs && entry.name.startsWith(location.origin + '/'))
+		.map((entry) => {
+			const path = new URL(entry.name).pathname
+			const base = path.slice('/api/v2/'.length)
+			let kind = 'other'
+			if (path.startsWith('/api/v2/')) {
+				if (
+					[
+						'info',
+						'user/token/refresh',
+						'user',
+						'user/account-sessions',
+						'projects',
+						'notifications',
+						'system/status',
+						'user/settings/general',
+					].includes(base)
+				)
+					kind = base.replaceAll('/', '-')
+				else if (/^projects\/\d+\/views\/\d+\/buckets\/tasks$/.test(base)) kind = 'board'
+				else if (/^projects\/\d+\/background$/.test(base)) kind = 'background'
+				else kind = 'api'
+			} else if (path.startsWith('/assets/')) {
+				const key = path.split('/').pop().split('-')[0]
+				const ext = path.split('.').pop()
+				kind = ['js', 'css', 'woff2', 'png', 'webp'].includes(ext) ? ext : 'asset'
+				if (
+					[
+						'index',
+						'primary',
+						'martian',
+						'anybody',
+						'Board',
+						'Project',
+						'DetailFields',
+						'arona',
+						'Dashboard',
+					].includes(key)
+				)
+					kind = key + '-' + kind
+			}
+			return [kind, t(entry.startTime), t(entry.responseStart), t(entry.responseEnd), entry.encodedBodySize]
+		})
+	const nav = performance.getEntriesByType('navigation')[0]
+	return { document: [t(nav.responseStart), t(nav.responseEnd), t(nav.domContentLoadedEventEnd)], rows }
+}
 async function trial(width) {
 	const mobile = width <= 500
 	// A controlling service worker can return a cached or streamed response
@@ -230,10 +282,12 @@ async function trial(width) {
 		}
 		return { load: globalThis.loadMs, initial, fields }
 	})
+	const phases = process.env.BOARD_PHASES === '1' ? { cold: await p.evaluate(journey) } : undefined
 	let warm
 	if (slow) {
 		await p.reload({ waitUntil: 'domcontentloaded' })
 		await p.waitForFunction(() => globalThis.loadMs > 0)
+		if (phases) phases.warm = await p.evaluate(journey)
 		warm = await p.evaluate(() => ({
 			ms: globalThis.loadMs,
 			js: performance.getEntriesByType('resource').filter((r) => r.transferSize && r.name.endsWith('.js'))
@@ -258,6 +312,7 @@ async function trial(width) {
 			open,
 			close,
 			next: steps ? next : undefined,
+			phases,
 		}),
 	)
 }

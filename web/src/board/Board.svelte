@@ -152,11 +152,17 @@
 		})
 	})
 
+	let openedRail = false
 	$effect(() => {
 		const id = active?.id
 		if (!rail || id === undefined) return
 		const node = rail.querySelector<HTMLElement>('[data-station="' + id + '"]')
 		if (!node) return
+		// A freshly mounted rail already exposes its first station. Do not
+		// synchronously flush board layout before the cards have mounted.
+		const first = !openedRail
+		openedRail = true
+		if (first && node === rail.firstElementChild) return
 		const parent = rail.getBoundingClientRect()
 		const item = node.getBoundingClientRect()
 		if (item.left < parent.left || item.right > parent.right) {
