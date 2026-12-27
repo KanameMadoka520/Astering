@@ -179,6 +179,9 @@ impl Operation {
         // result, rollback and drop all reserved mail when that happens.
         self.admin.check()?;
         self.tx.commit().await?;
+        if let Some(Event::UserCreated(id)) = self.event {
+            self.admin.api.record_account_created(id);
+        }
         if let Some(event) = self.event.or(event) {
             self.admin.audit(event);
         }

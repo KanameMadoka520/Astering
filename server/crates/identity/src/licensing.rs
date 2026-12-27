@@ -113,6 +113,35 @@ impl Identity {
             writer.record_boundary(actor, event);
         }
     }
+    /// Mirror .81 CreatedEvent for a confirmed database insert, including
+    /// newly provisioned directory accounts and bots. A pending email
+    /// activation does not change the fact an account was created.
+    pub fn record_account_created(&self, id: i64) {
+        self.record_boundary(id, Boundary::Created { system: false });
+    }
+
+    pub fn record_bot_status(&self, actor: &crate::Principal, bot: i64, old: i32, new: i32) {
+        if old != new {
+            self.record_boundary(actor.user_id.get(), Boundary::BotStatus { bot, old, new });
+        }
+    }
+
+    pub fn record_export_requested(&self, actor: &crate::Principal) {
+        self.record_boundary(actor.user_id.get(), Boundary::ExportRequested);
+    }
+
+    /// Shutdown only. No new events are accepted by this method.
+    pub async fn drain_audit(&self) {
+        if let Some(writer) = self
+            .config
+            .verified_features
+            .as_deref()
+            .and_then(|s| s.audit.as_ref())
+        {
+            writer.drain().await;
+        }
+    }
+
     pub fn time_tracking_enabled(&self) -> bool {
         self.config
             .verified_features

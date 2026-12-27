@@ -354,6 +354,7 @@ impl Application {
     pub async fn close(&self) {
         self.0.system.delivery.drain().await;
         self.0.pool.close().await;
+        self.0.auth.drain_audit().await;
     }
     fn envelope(&self, name: &str, mut data: Value) -> Json<Value> {
         data["$schema"] = self.0.auth.schema(name).into();

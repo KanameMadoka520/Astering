@@ -107,6 +107,9 @@ async fn request(
             .bind(uid)
             .fetch_one(&mut *snapshot)
             .await?;
+    // Only accepted export requests count. A worker slot and the account
+    // snapshot are both reserved now. Archive publication is a later action.
+    app.0.auth.record_export_requested(&actor.0);
     let task = app.clone();
     tokio::spawn(async move {
         let _permit = permit;

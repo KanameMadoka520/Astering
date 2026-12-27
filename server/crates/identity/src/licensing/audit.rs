@@ -9,10 +9,10 @@ use std::{
     io::{self, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
-    sync::mpsc::{self, SyncSender},
     thread,
     time::Duration,
 };
+use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -23,19 +23,36 @@ pub(crate) enum Boundary {
     Issued { token: i64, owner: i64 },
     Revoked(i64),
     Used(i64),
+    Created { system: bool },
+    ExportRequested,
+    BotStatus { bot: i64, old: i32, new: i32 },
 }
 
-pub(super) struct Writer(SyncSender<Value>);
+// A barrier lets a short-lived operator command and a graceful service stop
+// wait for preceding writes. The request path itself never waits for disk.
+enum Message {
+    Write(Value),
+    Drain(oneshot::Sender<()>),
+}
+
+pub(super) struct Writer(mpsc::Sender<Message>);
 impl Writer {
     pub fn new(options: AuditOptions) -> Result<Self, &'static str> {
         if options.path.file_name().and_then(|s| s.to_str()).is_none() || options.max_mib == 0 {
             return Err("Invalid audit file or rotation policy");
         }
-        let (tx, rx) = mpsc::sync_channel::<Value>(1024);
+        let (tx, mut rx) = mpsc::channel::<Message>(1024);
         thread::Builder::new()
             .name("audit-writer".to_owned())
             .spawn(move || {
-                for event in rx {
+                while let Some(message) = rx.blocking_recv() {
+                    let event = match message {
+                        Message::Write(item) => item,
+                        Message::Drain(done) => {
+                            let _ = done.send(());
+                            continue;
+                        }
+                    };
                     let mut line = event.to_string();
                     line.push('\n');
                     for n in 0..=2 {
@@ -62,8 +79,22 @@ impl Writer {
         self.enqueue(boundary(actor, event))
     }
 
+    pub(super) async fn drain(&self) {
+        let barrier = async {
+            let (done, wait) = oneshot::channel();
+            self.0.send(Message::Drain(done)).await.map_err(|_| ())?;
+            wait.await.map_err(|_| ())
+        };
+        if !matches!(
+            tokio::time::timeout(Duration::from_secs(2), barrier).await,
+            Ok(Ok(()))
+        ) {
+            tracing::warn!("Audit shutdown wait exceeded or writer unavailable");
+        }
+    }
+
     fn enqueue(&self, value: Value) {
-        if self.0.try_send(value).is_err() {
+        if self.0.try_send(Message::Write(value)).is_err() {
             tracing::error!("Audit queue unavailable");
         }
     }
@@ -200,9 +231,21 @@ fn boundary(actor: i64, event: Boundary) -> Value {
         ),
         Boundary::Revoked(id) => ("auth.api_token.revoked", "api_token", id, Value::Null),
         Boundary::Used(id) => ("auth.api_token.used", "api_token", id, Value::Null),
+        Boundary::Created { .. } => ("user.created", "user", actor, Value::Null),
+        Boundary::ExportRequested => ("user.data_export.requested", "user", actor, Value::Null),
+        Boundary::BotStatus { bot, old, new } => (
+            "bot.status.changed",
+            "user",
+            bot,
+            json!({"old_status":old,"new_status":new}),
+        ),
     };
     let reason = (event == Boundary::WrongPassword).then_some("wrong password");
-    envelope(actor, action, kind, id, attributes, reason)
+    let mut value = envelope(actor, action, kind, id, attributes, reason);
+    if matches!(event, Boundary::Created { system: true }) {
+        value["source"]["type"] = "system".into();
+    }
+    value
 }
 
 fn envelope(
@@ -279,6 +322,30 @@ mod tests {
             }
             assert_eq!(item, expected);
         }
+    }
+
+    #[test]
+    fn accounts_keep_the_actor_and_source_separate() {
+        let human = boundary(11, Boundary::Created { system: false });
+        assert_eq!(human["actor"], human["target"]);
+        assert_eq!(human["action"], "user.created");
+        assert_eq!(human["source"]["type"], "http");
+        let operator = boundary(11, Boundary::Created { system: true });
+        assert_eq!(operator["source"]["type"], "system");
+        let export = boundary(11, Boundary::ExportRequested);
+        assert_eq!(export["action"], "user.data_export.requested");
+        assert!(export.get("metadata").is_none());
+        let bot = boundary(
+            4,
+            Boundary::BotStatus {
+                bot: 11,
+                old: 0,
+                new: 2,
+            },
+        );
+        assert_eq!(bot["actor"]["id"], 4);
+        assert_eq!(bot["target"], json!({"type":"user","id":11}));
+        assert_eq!(bot["metadata"], json!({"old_status":0,"new_status":2}));
     }
 
     #[test]

@@ -109,6 +109,7 @@ pub(super) async fn register(
         invites::digest(&api, invite_token.as_deref())?;
     }
     tx.commit().await?;
+    api.record_account_created(id);
     if let Some(notice) = notice {
         notice.send();
     }

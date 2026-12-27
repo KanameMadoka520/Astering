@@ -118,6 +118,7 @@ impl Identity {
                     .await?;
             }
             tx.commit().await?;
+            self.record_boundary(id, crate::licensing::Boundary::Created { system: true });
             return Ok(id);
         }
         let hash = if let AccountCommand::SetPassword(password) = &mut command {

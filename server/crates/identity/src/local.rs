@@ -280,6 +280,7 @@ pub(super) async fn issue(
         headers,
         tx,
         LoginMode::Ordinary(long, mode),
+        false,
     )
     .await
 }
@@ -295,6 +296,7 @@ pub(super) async fn issue_session(
     headers: &HeaderMap,
     mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
     login: LoginMode<'_>,
+    created: bool,
 ) -> Result<Response, AuthError> {
     let (long, mode) = match login {
         LoginMode::Ordinary(long, mode) => (long, mode),
@@ -333,6 +335,9 @@ pub(super) async fn issue_session(
             .await?;
     }
     tx.commit().await?;
+    if created {
+        api.record_account_created(user.id);
+    }
     api.record_boundary(user.id, crate::licensing::Boundary::Login);
     Ok(response)
 }

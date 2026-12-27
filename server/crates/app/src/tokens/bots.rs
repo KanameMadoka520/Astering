@@ -220,6 +220,7 @@ async fn create(
     .await
     .map_err(collision)?;
     tx.commit().await?;
+    app.0.auth.record_account_created(bot.id);
     Ok((StatusCode::CREATED, Json(bot.payload())))
 }
 
@@ -287,6 +288,9 @@ async fn save(
         .bind(id).bind(actor.id()).bind(username).bind(req.name).bind(status)
         .fetch_one(&mut *tx).await.map_err(collision)?;
     tx.commit().await?;
+    app.0
+        .auth
+        .record_bot_status(&actor.0, bot.id, before.status, bot.status);
     Ok(Json(bot.payload()))
 }
 

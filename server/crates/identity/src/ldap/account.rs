@@ -112,8 +112,16 @@ impl Directory {
                 api.defaults().after_grants(&mut tx, user.id).await?;
             }
         }
-        let response =
-            local::issue(api, &user, long, peer, headers, tx, token::Delivery::Cookie).await?;
+        let response = local::issue_session(
+            api,
+            &user,
+            peer,
+            headers,
+            tx,
+            local::LoginMode::Ordinary(long, token::Delivery::Cookie),
+            created,
+        )
+        .await?;
         if let Some(bytes) = person.avatar {
             self.host.avatar(user.id, person.subject, bytes)
         }

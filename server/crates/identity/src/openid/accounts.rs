@@ -149,6 +149,7 @@ impl Provider {
             headers,
             tx,
             local::LoginMode::OpenId(&self.key, &verified.hint),
+            created,
         )
         .await?;
         if let Some(picture) = picture {

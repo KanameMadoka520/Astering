@@ -10,6 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 import os
+import time
 
 from restore import created, database, dump, restore, verify_lab
 from traffic_http import candidate, login, request, sql
@@ -19,7 +20,8 @@ API = "/api/v2"
 
 @contextmanager
 def deny_commit(db, table, action):
-    assert db in created and table in {"sessions", "api_tokens"} and action in {"INSERT", "DELETE"}
+    assert db in created and table in {"sessions", "api_tokens", "users"}
+    assert action in {"INSERT", "UPDATE", "DELETE"}
     sql(db, f"""CREATE CONSTRAINT TRIGGER reject_transaction AFTER {action} ON {table}
                 DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE PROCEDURE reject_transaction()""")
     try:
@@ -39,7 +41,7 @@ def check(db, work):
     # traffic_http.candidate builds a minimal environment, never inheriting
     # the operator's secrets or service destinations. Use only loopback.
     with candidate(db, files, AUDIT_ENABLED="1", AUDIT_LOGFILE=str(target),
-                   RATELIMIT_NOAUTHLIMIT="50") as base:
+                   SERVICE_ENABLEREGISTRATION="true", RATELIMIT_NOAUTHLIMIT="50") as base:
         def call(path, code=200, **options):
             return request(base, API + path, code, **options)
         def size(table):
@@ -108,8 +110,55 @@ def check(db, work):
         call("/user", 401, token=sid)
         call("/logout", 401, data={}, token=sid)
         print("PASS notification rotation rollback and success, device-only access, SID invalidation")
+        accounts(db, call)
     assert not target.parent.exists()
     print("PASS audit.enabled alone produces no licensed events or audit output")
+
+
+def accounts(db, call):
+    assert db in created
+    name = "test" + uuid4().hex[:12]
+    password = uuid4().hex
+    signup = {"username": name, "password": password, "email": name + "@example.test"}
+    with deny_commit(db, "users", "INSERT"):
+        call("/register", 500, data=signup)
+    assert not sql(db, f"SELECT id FROM users WHERE username='{name}'")
+    uid = call("/register", 201, data=signup).json()["id"]
+    sid = call("/login", data={"username": name, "password": password}).json()["token"]
+    assert call("/user", token=sid).json()["id"] == uid
+    print("PASS signup rollback leaves no partially provisioned account")
+
+    bots = "/user/bots"
+    bot = {"username": "bot-" + uuid4().hex[:13], "status": 0}
+    with deny_commit(db, "users", "INSERT"):
+        call(bots, 500, data=bot, token=sid)
+    row = call(bots, 201, data=bot, token=sid).json()
+    path = bots + "/" + str(row["id"])
+    key = call("/tokens", 201, token=sid, data={
+        "title": "Synthetic bot", "owner_id": row["id"], "permissions": {"other": ["user"]},
+        "expires_at": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()}).json()["token"]
+    assert call("/user", token=key).json()["id"] == row["id"]
+    with deny_commit(db, "users", "UPDATE"):
+        call(path, 500, token=sid, data={"status": 2}, method="PATCH")
+    assert call(path, token=sid).json()["status"] == 0
+    call("/user", token=key)
+    call(path, token=sid, data={"status": 2}, method="PATCH")
+    call("/user", 401, token=key)
+    call(path, token=sid, data={"name": "Still inactive"}, method="PATCH")
+    call("/user", 401, token=key)
+    call(path, token=sid, data={"status": 0}, method="PATCH")
+    call("/user", token=key)
+    print("PASS bot provisioning, status rollback, rename while inactive and restoration")
+
+    path = "/user/export"
+    call(path + "/request", 403, token=sid, data={"password": uuid4().hex})
+    assert not call(path, token=sid).json()
+    call(path + "/request", token=sid, data={"password": password})
+    end = time.monotonic() + 18
+    while not call(path, token=sid).json():
+        assert time.monotonic() < end, "No export published"
+        time.sleep(0.25)
+    print("PASS rejected and accepted export requests with owner reauthentication")
 
 
 def main():
