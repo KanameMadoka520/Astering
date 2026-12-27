@@ -247,7 +247,16 @@ async fn go(db: PgPool, _: String) {
 }
 
 #[derive(Default)]
-struct TestTools(Mutex<Vec<Uuid>>);
+struct TestTools {
+    calls: Mutex<Vec<Uuid>>,
+    fence: Mutex<Option<Arc<WriteFence>>>,
+}
+
+#[derive(Default)]
+struct WriteFence {
+    entered: tokio::sync::Notify,
+    settle: tokio::sync::Notify,
+}
 #[async_trait]
 impl Tools for TestTools {
     async fn history_access(
@@ -342,8 +351,14 @@ impl Tools for TestTools {
         id: Uuid,
     ) -> std::result::Result<Value, ToolError> {
         assert_eq!(actor.user_id.get(), B.0);
-        assert!(!self.0.lock().contains(&id));
-        self.0.lock().push(id);
+        assert!(!self.calls.lock().contains(&id));
+        self.calls.lock().push(id);
+        let pending = self.fence.lock().take();
+        if let Some(fence) = pending {
+            fence.entered.notify_one();
+            fence.settle.notified().await;
+            return Err(ToolError::Unknown);
+        }
         Ok(json!({"applied":true}))
     }
 }
@@ -803,7 +818,7 @@ async fn exercise(app: &Router, b: &str, a: &str, c: &str, shared: &str, tools: 
     .await;
     api(app, b, "POST", &send, move_image, 201).await;
     let paused = wait_for(app, b, &path, "awaiting_approval").await;
-    assert!(tools.0.lock().is_empty());
+    assert!(tools.calls.lock().is_empty());
     assert_eq!(paused["attachments"].as_array().unwrap().len(), 2);
     assert!(!paused.to_string().contains("inline preview"));
     let mut approve = json!({"decision":"approve","turn_id":paused["id"],"operation_id":paused["result"]["pending"]["id"]});
@@ -811,10 +826,10 @@ async fn exercise(app: &Router, b: &str, a: &str, c: &str, shared: &str, tools: 
     api(app, b, "POST", &review, approve.clone(), 201).await;
     let done = wait_for(app, b, &path, "completed").await;
     assert_eq!(done["result"]["operations"][0]["status"], "succeeded");
-    assert_eq!(tools.0.lock().len(), 1);
+    assert_eq!(tools.calls.lock().len(), 1);
     approve["decision"] = "approve".into();
     api(app, b, "POST", &review, approve, 409).await;
-    assert_eq!(tools.0.lock().len(), 1);
+    assert_eq!(tools.calls.lock().len(), 1);
     let op_id = done["result"]["operations"][0]["id"].as_str().unwrap();
     api(
         app,
@@ -847,7 +862,7 @@ async fn exercise(app: &Router, b: &str, a: &str, c: &str, shared: &str, tools: 
             .unwrap()
             .contains("TOOL_PERMISSION_DENIED")
     );
-    assert_eq!(tools.0.lock().len(), 1);
+    assert_eq!(tools.calls.lock().len(), 1);
     let compact = format!("{path}/compact");
     let start = api(app, b, "POST", &compact, json!({}), 201).await;
     assert_eq!(start["compacting"], true);
@@ -898,7 +913,7 @@ async fn exercise(app: &Router, b: &str, a: &str, c: &str, shared: &str, tools: 
     let stopped = wait_for(app, b, &path, "stopped").await;
     assert!(stopped["result"]["pending"].is_null());
     api(app, b, "POST", &cancel, Value::Null, 201).await;
-    assert_eq!(tools.0.lock().len(), 1);
+    assert_eq!(tools.calls.lock().len(), 1);
 }
 
 async fn compact_result(app: &Router, auth: &str, path: &str) -> Value {
@@ -1037,24 +1052,24 @@ async fn run_cases(app: &Router, b: &str, c: &str, shared: &str, tools: &TestToo
     }
     let attachment = json!({"request_id":Uuid::new_v4(),"connection_id":shared,"message":"wait","attachment_ids":["x"]});
     api(app, b, "POST", endpoint, attachment, 422).await;
-    let before = tools.0.lock().len();
+    let before = tools.calls.lock().len();
     for mode in ["review", "unattended"] {
         let data = json!({"request_id":Uuid::new_v4(),"connection_id":shared,"message":"move","mode":"write","approval":mode,"write_project_ids":[4]});
         let ack = api(app, b, "POST", endpoint, data.clone(), 200).await;
         if mode == "review" {
             assert!(!ack["pending"].is_null());
-            assert_eq!(tools.0.lock().len(), before);
+            assert_eq!(tools.calls.lock().len(), before);
         } else {
             assert!(ack["pending"].is_null());
-            assert_eq!(tools.0.lock().len(), before + 1);
+            assert_eq!(tools.calls.lock().len(), before + 1);
             assert_eq!(api(app, b, "POST", endpoint, data, 200).await, ack);
-            assert_eq!(tools.0.lock().len(), before + 1);
+            assert_eq!(tools.calls.lock().len(), before + 1);
         }
     }
 }
 
 async fn child_cases(app: &Router, b: &str, shared: &str, tools: &TestTools) {
-    let before = tools.0.lock().len();
+    let before = tools.calls.lock().len();
     let chat = api(app, b, "POST", BASE, json!({"title":"group"}), 201).await;
     let path = format!("{BASE}/{}", chat["id"].as_str().unwrap());
     for name in ["split-off", "split-on", "split-stop"] {
@@ -1089,6 +1104,62 @@ async fn child_cases(app: &Router, b: &str, shared: &str, tools: &TestTools) {
             assert_eq!(result["usage"]["output"], 14);
             assert_eq!(result["budget"]["operations"], 2);
         }
-        assert_eq!(tools.0.lock().len(), before);
+        assert_eq!(tools.calls.lock().len(), before);
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "uses the isolated .81 schema and a local model"]
+async fn stop_during_unconfirmed_write() {
+    isolated(check_write_fence).await
+}
+
+async fn check_write_fence(db: PgPool, _: String) {
+    let Harness {
+        lab: _lab,
+        app,
+        b,
+        c,
+        shared,
+        tools,
+        ..
+    } = harness(&db).await;
+    let fence = Arc::new(WriteFence::default());
+    *tools.fence.lock() = Some(fence.clone());
+    let chat = api(&app, &b, "POST", BASE, json!({"title":"outcome"}), 201).await;
+    let path = format!("{BASE}/{}", chat["id"].as_str().unwrap());
+    let send = format!("{path}/messages");
+    let stop = format!("{path}/stop");
+    let request = json!({"request_id":Uuid::new_v4(),"connection_id":shared,"message":"move","mode":"write","approval":"unattended","write_project_ids":[4]});
+    api(&app, &b, "POST", &send, request.clone(), 201).await;
+    tokio::time::timeout(Duration::from_secs(8), fence.entered.notified())
+        .await
+        .unwrap();
+    api(&app, &c, "POST", &stop, Value::Null, 404).await;
+    api(&app, &b, "POST", &stop, Value::Null, 201).await;
+    fence.settle.notify_one();
+    let turn = wait_for(&app, &b, &path, "failed").await;
+    assert_eq!(turn["result"]["error_code"], "WRITE_UNCERTAIN");
+    assert_eq!(turn["resume_policy"], "uncertain");
+    assert_ne!(turn["retryable"], true);
+    let writes = turn["result"]["operations"].as_array().unwrap();
+    let id = tools.calls.lock()[0].to_string();
+    assert!(
+        writes
+            .iter()
+            .any(|op| op["id"] == id && op["status"] == "unknown")
+    );
+    api(
+        &app,
+        &b,
+        "POST",
+        &format!("{path}/review"),
+        json!({"decision":"retry","turn_id":turn["id"]}),
+        409,
+    )
+    .await;
+    let replay = api(&app, &b, "POST", &send, request, 201).await;
+    assert_eq!(replay["turns"].as_array().unwrap().len(), 1);
+    assert_eq!(replay["turns"][0]["resume_policy"], "uncertain");
+    assert_eq!(tools.calls.lock().len(), 1);
 }

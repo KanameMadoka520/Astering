@@ -22,10 +22,33 @@ export function scopeFailure(code: string | undefined, zh: boolean) {
 	}
 }
 
+// A stop or a lost transport acknowledgement does not prove a write failed.
+// Older records may only carry the operation state and no top-level reason.
+function uncertain(turn: ChatTurn | undefined) {
+	const run = turn?.result
+	return (
+		run?.error_code === 'WRITE_UNCERTAIN' ||
+		run?.error_code === 'SAVE_FAILED' ||
+		run?.operations?.some((op) => op.status === 'unknown' || op.error_code === 'WRITE_UNCERTAIN')
+	)
+}
+
+export function executionIssue(turn: ChatTurn, zh: boolean) {
+	const run = turn.result
+	if (uncertain(turn)) {
+		return zh
+			? '未收到执行确认，部分更改可能已经生效。'
+			: 'No confirmation arrived. Some changes may already have taken effect.'
+	}
+	return scopeFailure(run?.error_code, zh) || run?.error || run?.error_code
+}
+
 // v3-only extension. Never infer approval or a fresh execution from an old
 // pending operation. Outstanding writes must return through the server planner.
 export function continuation(last: ChatTurn | undefined, zh: boolean) {
-	const code = (last as (ChatTurn & { resume_policy?: string }) | undefined)?.resume_policy
+	const code = uncertain(last)
+		? 'uncertain'
+		: (last as (ChatTurn & { resume_policy?: string }) | undefined)?.resume_policy
 	const recheck = code === 'recheck'
 	const locked = !!code && !recheck
 	const status = last?.status || ''
@@ -39,7 +62,7 @@ export function continuation(last: ChatTurn | undefined, zh: boolean) {
 		? ''
 		: code === 'uncertain'
 			? zh
-				? '无法确认旧回合的执行结果，已禁止重试。请先核对操作记录和目标内容。'
+				? '无法确认执行结果，已禁止重试。请先核对操作记录和目标内容。'
 				: 'The outcome of this turn is uncertain. Retry is disabled. Check the log and affected items first.'
 			: code === 'external'
 				? zh

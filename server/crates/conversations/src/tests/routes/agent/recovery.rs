@@ -220,13 +220,13 @@ async fn resume(db: PgPool, _: String) {
             api(&app, other, "POST", &url, body.clone(), 404).await;
         }
         api(&app, &b, "POST", &url, body.clone(), 201).await;
-        assert!(tools.0.lock().is_empty());
+        assert!(tools.calls.lock().is_empty());
         if kind == "approve" {
             let preview = wait_for(&app, &b, &path, "awaiting_approval").await;
             let op = &preview["result"]["pending"]["id"];
             assert_ne!(op, &body["operation_id"]);
             assert!(preview["resume_policy"].is_null());
-            assert!(tools.0.lock().is_empty());
+            assert!(tools.calls.lock().is_empty());
             api(&app, &b, "POST", &url, body, 409).await;
             let next = json!({"turn_id":TURN,"decision":"approve","operation_id":op});
             simultaneous_approvals(&app, &b, &url, &next).await;
@@ -268,7 +268,7 @@ async fn resume(db: PgPool, _: String) {
         }
         api(&app, &b, "POST", &url, retry.clone(), 409).await;
     }
-    assert_eq!(tools.0.lock().len(), 1);
+    assert_eq!(tools.calls.lock().len(), 1);
     let (path, _) = make("failed");
     sqlx::query("DELETE FROM ai_connection_shares")
         .execute(&db)
@@ -277,5 +277,5 @@ async fn resume(db: PgPool, _: String) {
     api(&app, &b, "POST", &format!("{path}/review"), retry, 400).await;
     let after = api(&app, &b, "GET", &path, Value::Null, 200).await;
     assert_eq!(after["turns"][0]["status"], "failed");
-    assert_eq!(tools.0.lock().len(), 1);
+    assert_eq!(tools.calls.lock().len(), 1);
 }

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { continuation, scopeFailure } from './recovery'
+	import { continuation, executionIssue } from './recovery'
 	import { Volume2, Square, ArrowDownToLine, ArrowUpToLine, Check, Copy, GitBranch } from '@lucide/svelte'
 	import {
 		elementScroll,
@@ -315,9 +315,8 @@
 							<Evidence {nav} {run} {zh} />
 							{#if run.reply}<Message text={run.reply} {nav} />{/if}
 							{#if run.question}<p>{run.question}</p>{/if}
-							{#if run.error || run.error_code}<div class="ar-warning">
-									{scopeFailure(run.error_code, zh) || run.error || run.error_code}
-								</div>{/if}
+							{const issue = $derived(executionIssue(turn, zh))}
+							{#if issue}<div class="ar-warning">{issue}</div>{/if}
 							<VersionReceipts {nav} {run} {zh} />
 							<div class="ar-metrics">
 								<time>{stamp(turn.finished)}</time>

@@ -56,7 +56,7 @@ impl ResultState {
         matches!(self.stage.as_str(), "model" | "compacting")
             && self.pending.is_none()
             && self.pause.is_empty()
-            && self.error_code != "SAVE_FAILED"
+            && !matches!(self.error_code.as_str(), "SAVE_FAILED" | "WRITE_UNCERTAIN")
             && self
                 .operations
                 .iter()
@@ -81,7 +81,7 @@ fn settled(run: &RunResult) -> bool {
     matches!(run.stage.as_str(), "model" | "compacting")
         && run.pending.is_none()
         && run.pause.is_empty()
-        && run.error_code != "SAVE_FAILED"
+        && !matches!(run.error_code.as_str(), "SAVE_FAILED" | "WRITE_UNCERTAIN")
         && run
             .operations
             .iter()

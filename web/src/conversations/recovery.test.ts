@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatTurn } from '@sdk/types.gen'
-import { continuation, scopeFailure } from './recovery'
+import { continuation, executionIssue, scopeFailure } from './recovery'
 
 describe('cross-version recovery controls', () => {
 	it.each(['failed', 'interrupted', 'stopped'])('requires an explicit server retry flag for %s', (status) => {
@@ -28,6 +28,17 @@ describe('cross-version recovery controls', () => {
 				stop: false,
 			})
 		}
+	})
+	it.each([
+		{ error_code: 'STOPPED', operations: [{ status: 'unknown' }] },
+		{ error_code: 'WRITE_UNCERTAIN' },
+		{ error_code: 'SAVE_FAILED' },
+		{ error_code: 'DEADLINE_EXCEEDED', operations: [{ status: 'failed', error_code: 'WRITE_UNCERTAIN' }] },
+	])('blocks replay when a write may already have taken effect', (result) => {
+		const last = { status: 'failed', retryable: true, result } as ChatTurn
+		expect(continuation(last, true)).toMatchObject({ retry: false, locked: true })
+		expect(executionIssue(last, true)).toContain('已经生效')
+		expect(executionIssue(last, false)).toContain('taken effect')
 	})
 	it('shows a second review for legacy changes', () => {
 		const last = { status: 'awaiting_approval', resume_policy: 'recheck' } as ChatTurn

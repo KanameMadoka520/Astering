@@ -121,6 +121,52 @@ done
 2. `prepare` 在业务域内核验权限，返回服务端取得的受影响项目、实际工作量、版本和变更前后数据。作用于多个项目的写入检查全部项目。批准的操作如果预览变化必须重新提交用户审核。
 3. `execute` 负责在短事务中重验主体、业务权限、项目与版本，按操作 ID 去重后应用确切的变更。模型、SSE 及客户端不得充当授权源。结果不确定时必须返回 `ToolError::Unknown`，不得自动重放。运行时在交付执行前将收据写盘，进程中断时将未完成收据展示为未知。
 
+### 一次会话请求的状态变化
+
+下图展示交互会话。圆括号内文字是页面可读状态，持久化时使用 `turn.status`、`result.stage`、`result.pause` 和每个操作的 `status`，详见 [执行器](../../server/crates/conversations/src/http/runs/worker.rs)、[模型循环](../../server/crates/agent-runtime/src/engine.rs) 与[恢复校验](../../server/crates/conversations/src/http/runs/recovery.rs)。
+
+```mermaid
+flowchart TD
+    Start(收到新指令) --> Admission{身份、配置和请求编号}
+    Admission -->|相同请求| Replay(返回已有回执)
+    Admission -->|过期、越权或同编号不同内容| Refused(拒绝)
+    Admission -->|新回合持久化完成| Queue(运行中)
+    Queue --> Boundary{停止、插话、预算与权限}
+    Boundary -->|尚有待处理工具| Check
+    Boundary -->|已收到补充指令| Plan(替换尚未执行的计划)
+    Plan --> Boundary
+    Boundary -->|需要压缩| Compact(保留原文与已完成回执)
+    Compact -->|摘要成功| Model
+    Boundary -->|可以请求| Model(请求模型)
+    Model -->|最终答复| Done(完成)
+    Model -->|发现、读取或变更| Check{校验工具、范围与参数}
+    Check -->|发现或只读结果| Queue
+    Check -->|需要追问| Question(等候答复)
+    Question -->|本人回答| Queue
+    Check -->|需要审批| Preview(等候审批)
+    Preview -->|修改参数或重新审核| Check
+    Preview -->|拒绝| Queue
+    Preview -->|批准| Revalidate{重验权限、版本与预览}
+    Revalidate -->|范围变化| Check
+    Revalidate -->|一致| Intent(保存待执行凭据)
+    Check -->|策略允许直接执行| Intent
+    Intent --> Commit(执行并核实结果)
+    Commit -->|明确结果| Queue
+    Commit -->|结果不明| Uncertain(只读核对，禁止重试)
+    Boundary -->|预算暂停| Paused(等候继续)
+    Paused -->|本人继续| Queue
+    Boundary -->|主动取消| Stop(停止)
+    Model -->|连接失败| Failed(失败)
+    Compact -->|摘要失败| Failed
+    Queue -. 服务重启 .-> Interrupted(中断)
+    Interrupted --> Resume{已有回执与模型状态完整}
+    Failed --> Resume
+    Resume -->|未确认写入| Uncertain
+    Resume -->|安全边界且本人点击重试| Queue
+```
+
+一次授权只适用于当前操作和已核验的内容。完成写入前提交的停止或补充请求，会在工作线程取得确定结果后再处理。如果停止请求或时限与未确认的写入同时发生，保留 `WRITE_UNCERTAIN`，禁止直接重试。旧记录只有操作标记 `unknown` 也按未确认展示。用户应先检查对应项目、附件或其他资源，再决定是否发起新请求。
+
 | 迁移编号 | 当前范围 |
 |---|---|
 | SDK-035 | 手动按批生成摘要、展示进度和停止，复用最近完成的摘要 |
@@ -670,3 +716,9 @@ nice -n15 tools/rewrite/lab run python3 -Bu tools/rewrite/agent_lifecycle.py
 ```
 
 `server/target/conversations-ordinary{1,2}.log` 两轮通过。通过临时注册 `observe.child` 另跑一轮，证据为 `server/target/conversations-wit1.{log,json}`。SDK-035 两端实测 201、400、404，SDK-039 为 201、400、404、409、422，SDK-042 为 201、404、409、422，SDK-043 为 201、404、409，SDK-056 为 200、409、422，新端多测了未知连接的 400。042 的 201 是失败后的主动重试。043 的旧端 201 是回滚后重放相同补充指令，首次创建由 Rust 收下，实测该回合仍只有一条指令。隔离 Rust 的账户绑定、共享模型、跨版本恢复、请求头、压缩和防重六项均通过，见 `server/target/conversations-lifecycle1-test.log`。
+
+### 停止与提交结果未知的竞态
+
+`stop_during_unconfirmed_write` 在隔离库中让模拟工具抵达写入边界，再尝试其他账户停止、本人停止、提交结果未知、重试、原请求重放。最终只记录一个执行编号，状态为 `unknown`，主错误为 `WRITE_UNCERTAIN`，重试返回 409，重放只取回同一回执。归档中的 `SAVE_FAILED` 和 `WRITE_UNCERTAIN` 也不会获得可重试标识。
+
+在上述隔离测试环境进入 `server`，运行 `cargo test --locked --offline -p astering-conversations --all-features -j1 --lib -- --include-ignored --test-threads=1 stop_during_unconfirmed_write private_profiles resume_v81 sharing_and_credential_boundaries http::runs::standalone::tests http::runs::precondition::tests http::runs::compact::tests`，7 项通过。进入 `web`，运行 `pnpm exec vitest run src/conversations/recovery.test.ts` 和 `pnpm run typecheck`，15 项通过，类型检查零错误和警告。证据为 `server/target/conversations-fence1-{test,ui,check}.log`。

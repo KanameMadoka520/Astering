@@ -87,12 +87,17 @@ impl Worker {
         let mut failure = None;
         loop {
             let mut queue = slot.queue.lock().await;
-            if slot.cancel.is_cancelled() {
-                outcome = "stopped";
-                failure = Some("STOPPED".to_owned())
-            } else if tokio::time::Instant::now() >= deadline {
-                outcome = "failed";
-                failure = Some("DEADLINE_EXCEEDED".to_owned())
+            // Cancellation cannot roll back a write already handed to a
+            // domain. An ambiguous commit takes precedence over a later
+            // stop request or deadline, including in the terminal receipt.
+            if failure.as_deref() != Some("WRITE_UNCERTAIN") {
+                if slot.cancel.is_cancelled() {
+                    outcome = "stopped";
+                    failure = Some("STOPPED".to_owned())
+                } else if tokio::time::Instant::now() >= deadline {
+                    outcome = "failed";
+                    failure = Some("DEADLINE_EXCEEDED".to_owned())
+                }
             }
             if (!queue.is_empty() || failure.is_some())
                 && let Some(skipped) = previous.take()
