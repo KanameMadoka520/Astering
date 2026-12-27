@@ -81,10 +81,16 @@ impl Period {
         v
     }
 }
+enum Projection {
+    Single,
+    Batch,
+}
+
 async fn load(
     db: &mut PgConnection,
     ids: &[i64],
     now: DateTime<Utc>,
+    projection: Projection,
 ) -> Result<BTreeMap<i64, Period>> {
     let mut periods = BTreeMap::new();
     if ids.is_empty() {
@@ -102,11 +108,26 @@ async fn load(
     let mut dates = Vec::with_capacity(rows.len());
     for row in rows {
         let id = row.task_id;
-        let current = row.period(now)?;
+        // Never reinterpret shared history using a viewer's local timezone.
+        // An invalid stored schedule must not roll back unrelated alarms.
+        // Single-task reads and check-ins fail explicitly instead of falling
+        // through to the disabled default for a missing configuration.
+        let current = match row.period(now) {
+            Ok(period) => period,
+            Err(Problem::Request(StatusCode::UNPROCESSABLE_ENTITY, ..))
+                if matches!(projection, Projection::Batch) =>
+            {
+                continue;
+            }
+            Err(err) => return Err(err),
+        };
         dates.push(current.window.date());
         keys.push(current.key.clone());
         targets.push(id);
         periods.insert(id, current);
+    }
+    if periods.is_empty() {
+        return Ok(periods);
     }
     let rows = sqlx::query(
         "SELECT x.task_id,l.timezone,l.completed_at AS old_at,l.completed_by_id AS old_by,
@@ -143,7 +164,7 @@ async fn load(
 }
 pub(super) async fn expand(db: &mut PgConnection, tasks: &mut BTreeMap<i64, Value>) -> Result<()> {
     let ids = tasks.keys().copied().collect::<Vec<_>>();
-    let periods = load(db, &ids, Utc::now()).await?;
+    let periods = load(db, &ids, Utc::now(), Projection::Batch).await?;
     for (id, task) in tasks {
         if let Some(p) = periods.get(id) {
             task["routine"] = p.json();
@@ -173,7 +194,10 @@ async fn current(
     id: TaskId,
     now: DateTime<Utc>,
 ) -> Result<Period> {
-    if let Some(p) = load(db, &[id.0], now).await?.remove(&id.0) {
+    if let Some(p) = load(db, &[id.0], now, Projection::Single)
+        .await?
+        .remove(&id.0)
+    {
         return Ok(p);
     }
     let settings = Settings {
@@ -242,7 +266,7 @@ pub(crate) async fn reminder_windows(
     ids: &[i64],
     now: DateTime<Utc>,
 ) -> Result<BTreeMap<i64, (NaiveDateTime, NaiveDateTime)>> {
-    Ok(load(db, ids, now)
+    Ok(load(db, ids, now, Projection::Batch)
         .await?
         .into_iter()
         .filter_map(|(id, p)| {

@@ -32,9 +32,7 @@ impl Worker {
         let Some(target) = Target::current(db, job.user_id).await? else {
             return Ok(None);
         };
-        let Some(tz) = target.zone(self.zone) else {
-            return Ok(None);
-        };
+        let tz = target.zone(self.zone);
         let url = &self.app.0.public_url;
         if let Some(id) = job.notification_id {
             let Some(mut item) = sqlx::query_as::<_, Notice>(

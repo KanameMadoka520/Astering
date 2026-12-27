@@ -27,12 +27,8 @@ impl Target {
         .fetch_optional(db)
         .await?)
     }
-    pub fn zone(&self, default: Tz) -> Option<Tz> {
-        if self.timezone.is_empty() {
-            Some(default)
-        } else {
-            self.timezone.parse().ok()
-        }
+    pub fn zone(&self, default: Tz) -> Tz {
+        crate::tasks::account_zone(&self.timezone, default)
     }
     pub fn zh(&self) -> bool {
         self.language.to_ascii_lowercase().starts_with("zh")

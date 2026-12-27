@@ -66,13 +66,26 @@ async fn save_in(target: Target<'_>, update: Update) -> Result<()> {
         p,
     } = target;
     let now = Utc::now();
-    let old = current(app, db, actor, id, now).await?;
+    // Load the saved fields and revision without evaluating an old window.
+    // This permits an explicit repair of an invalid imported schedule. Only
+    // the proposed settings are used to compute periods and validate offsets.
+    let mut old =
+        match sqlx::query_as::<_, Settings>("SELECT * FROM task_routines WHERE task_id=$1")
+            .bind(id)
+            .fetch_optional(&mut *db)
+            .await?
+        {
+            Some(settings) => settings,
+            None => Settings {
+                timezone: timezone(db, app, actor, "").await?,
+                ..Default::default()
+            },
+        };
+    old.fill_defaults();
     let mut cfg = match update {
         Update::Put(cfg) => cfg,
-        Update::Patch(ops) => {
-            serde_json::from_value(crate::partial::scalar(json!(old.row.settings), ops)?)
-                .map_err(|_| Problem::invalid())?
-        }
+        Update::Patch(ops) => serde_json::from_value(crate::partial::scalar(json!(old), ops)?)
+            .map_err(|_| Problem::invalid())?,
     };
     if cfg.timezone.is_empty() {
         cfg.timezone = timezone(db, app, actor, "").await?
@@ -82,7 +95,7 @@ async fn save_in(target: Target<'_>, update: Update) -> Result<()> {
     .bind(id).fetch_one(&mut *db).await?{
     return Err(Problem::Request(StatusCode::BAD_REQUEST,20003,"Reopen the task and remove ordinary repeat settings before enabling periodic check-ins."))
  }
-    if old.row.settings.revision != cfg.revision {
+    if old.revision != cfg.revision {
         return Err(stale());
     }
     let offsets=sqlx::query_scalar::<_,i64>("SELECT relative_period FROM task_reminders WHERE task_id=$1 AND relative_to='routine_period_end'")

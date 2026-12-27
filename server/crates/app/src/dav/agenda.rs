@@ -165,17 +165,17 @@ impl Selection<'_> {
             if p.id == -1 {
                 sql.push(" AND EXISTS (SELECT FROM favorites f WHERE f.entity_id=t.id AND f.kind=1 AND f.user_id=").push_bind(self.user.id()).push(")");
             } else {
-                let zone: String = sqlx::query_scalar(
-                    "SELECT coalesce(nullif(timezone,''),$2) FROM users WHERE id=$1",
-                )
-                .bind(self.user.id())
-                .bind(self.zone)
-                .fetch_one(&mut *db)
-                .await?;
+                let stored: String =
+                    sqlx::query_scalar("SELECT coalesce(timezone,'') FROM users WHERE id=$1")
+                        .bind(self.user.id())
+                        .fetch_one(&mut *db)
+                        .await?;
+                let site = self.zone.parse().map_err(|_| invalid())?;
+                let zone = crate::tasks::account_zone(&stored, site);
                 p.rule
                     .as_ref()
                     .ok_or_else(missing)?
-                    .apply(&mut sql, None, &zone)?;
+                    .apply(&mut sql, None, zone.name())?;
             }
         }
         if let Some(keys) = uids {

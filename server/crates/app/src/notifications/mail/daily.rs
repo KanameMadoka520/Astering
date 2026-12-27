@@ -36,9 +36,7 @@ impl Worker {
     }
 
     pub(super) fn daily_matches(&self, target: &Target, at: NaiveDateTime) -> bool {
-        let Some(tz) = target.zone(self.zone) else {
-            return false;
-        };
+        let tz = target.zone(self.zone);
         let Some(time) = self.clock(&target.daily) else {
             return false;
         };
@@ -120,13 +118,9 @@ impl Worker {
             let Some(time) = self.clock(&daily) else {
                 continue;
             };
-            let zone = if timezone.is_empty() {
-                self.zone
-            } else if let Ok(z) = timezone.parse() {
-                z
-            } else {
-                continue;
-            };
+            // Match the original stored value in the SQL join below, even
+            // when the calendar calculation needs the service timezone.
+            let zone = crate::tasks::account_zone(&timezone, self.zone);
             let from = cursor.and_utc().with_timezone(&zone).date_naive();
             let to = now.and_utc().with_timezone(&zone).date_naive();
             for date in [Some(from), (from != to).then_some(to)]

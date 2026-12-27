@@ -541,6 +541,19 @@ pub(crate) async fn listing(
     Ok(page.response(app, "PaginatedTask", rows, total))
 }
 
+/// A stored .81 preference can be empty, Go's machine-specific "Local", or
+/// an unrecognized import. Inherit the configured site zone for calculations
+/// only. Explicit query parameters and shared routine settings remain strict.
+pub(crate) fn account_zone(stored: &str, site: chrono_tz::Tz) -> chrono_tz::Tz {
+    // Factory is the single zero-offset placeholder advertised in the
+    // PostgreSQL 18.7 catalogue which is absent from chrono-tz 0.10.4.
+    if stored == "Factory" {
+        chrono_tz::UTC
+    } else {
+        stored.parse().unwrap_or(site)
+    }
+}
+
 pub(crate) async fn timezone(
     db: &mut PgConnection,
     app: &Application,
@@ -548,16 +561,20 @@ pub(crate) async fn timezone(
     requested: &str,
 ) -> Result<String> {
     if !requested.is_empty() {
-        return Ok(requested.to_string());
+        return Ok(if requested == "Factory" {
+            "UTC"
+        } else {
+            requested
+        }
+        .to_string());
     }
     if matches!(actor.subject(), crate::access::SubjectRef::Link(_)) {
         return Ok(app.0.timezone.clone());
     }
-    Ok(
-        sqlx::query_scalar("SELECT coalesce(nullif(timezone,''),$2) FROM users WHERE id=$1")
-            .bind(actor.id())
-            .bind(&app.0.timezone)
-            .fetch_one(db)
-            .await?,
-    )
+    let stored: String = sqlx::query_scalar("SELECT coalesce(timezone,'') FROM users WHERE id=$1")
+        .bind(actor.id())
+        .fetch_one(db)
+        .await?;
+    let site = app.0.timezone.parse().map_err(|_| Problem::invalid())?;
+    Ok(account_zone(&stored, site).name().to_owned())
 }

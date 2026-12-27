@@ -78,7 +78,7 @@ fn quote(s: &str) -> String {
 }
 
 impl Settings {
-    pub fn normalize(&mut self) -> Result<Tz> {
+    pub(super) fn fill_defaults(&mut self) {
         if self.period.is_empty() {
             self.period = "daily".into()
         }
@@ -88,6 +88,10 @@ impl Settings {
         if self.target == 0 {
             self.target = 1
         }
+    }
+
+    pub fn normalize(&mut self) -> Result<Tz> {
+        self.fill_defaults();
         if !matches!(self.period.as_str(), "daily" | "weekly" | "monthly")
             || !(0..24).contains(&self.reset_hour)
             || !(0..60).contains(&self.reset_minute)
@@ -222,6 +226,23 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn legacy_defaults_do_not_repair_or_evaluate_invalid_shared_zones() {
+        for zone in ["Local", "Europe/Uzhhorod", "Europe/Zaporizhzhia", ""] {
+            let mut cfg = Settings {
+                timezone: zone.into(),
+                revision: 3,
+                ..Default::default()
+            };
+            cfg.fill_defaults();
+            assert_eq!(cfg.period, "daily");
+            assert_eq!((cfg.target, cfg.month_day), (1, 1));
+            assert!(cfg.normalize().is_err());
+            assert_eq!(cfg.timezone, zone);
+            assert_eq!(cfg.revision, 3);
+        }
+    }
+
     #[test]
     fn legacy_identity_and_local_midnight() {
         let mut cfg = Settings {

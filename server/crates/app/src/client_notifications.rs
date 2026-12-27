@@ -139,15 +139,16 @@ async fn read(app: Application, actor: SharedActor) -> Result<Json<Value>> {
         SharedActor::Human(_) => None,
     };
     let (mut tx, acl) = app.snapshot(&actor).await?;
-    let timezone: String = sqlx::query_scalar(
-        "SELECT coalesce(nullif(timezone,''),$2)
+    let stored: String = sqlx::query_scalar(
+        "SELECT coalesce(timezone,'')
         FROM users WHERE id=$1 AND status=0 AND COALESCE(bot_owner_id,0)=0",
     )
     .bind(uid)
-    .bind(&app.0.timezone)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(Problem::denied)?;
+    let site = app.0.timezone.parse().map_err(|_| Problem::invalid())?;
+    let timezone = crate::tasks::account_zone(&stored, site);
     let now = Utc::now();
     let end = now + Duration::days(7);
     let limit = now + Duration::hours(24);
@@ -159,9 +160,7 @@ async fn read(app: Application, actor: SharedActor) -> Result<Json<Value>> {
         now,
         end,
     };
-    let (tasks, tasks_complete, mut counts) = window
-        .tasks(&mut tx, timezone.parse().map_err(|_| Problem::invalid())?)
-        .await?;
+    let (tasks, tasks_complete, mut counts) = window.tasks(&mut tx, timezone).await?;
     let (reminders, reminders_complete) = window.reminders(&mut tx).await?;
     let events = unread::read(&mut tx, uid, &ids).await?;
     tx.commit().await?;
@@ -169,7 +168,7 @@ async fn read(app: Application, actor: SharedActor) -> Result<Json<Value>> {
     Ok(app.envelope(
         "ClientNotificationSnapshot",
         json!({
-            "schema_version":1,"user_id":uid,"generated_at":now,"timezone":timezone,
+            "schema_version":1,"user_id":uid,"generated_at":now,"timezone":timezone.name(),
             "horizon_end":end,"valid_until":valid_until,"counts":counts,
             "tasks":tasks,"tasks_complete":tasks_complete,
             "reminders":reminders,"reminders_complete":reminders_complete,
