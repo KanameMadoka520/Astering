@@ -117,6 +117,14 @@ fn diff(
     Ok((changes, summary))
 }
 
+// Drive the lookup from matching comments. Immediately after a bulk import
+// PostgreSQL may still estimate a single task here and otherwise restart an
+// array index scan over the entire target for each task in the project.
+// Check current project membership by primary key, including archived tasks.
+const IMAGE_COMMENTS: &str = "SELECT c.task_id,c.comment FROM task_comments c
+    WHERE c.task_id=ANY($2) AND c.comment ILIKE '%<img%'
+    AND (SELECT project_id FROM tasks t WHERE t.id=c.task_id)=$1";
+
 async fn retained(
     app: &Application,
     db: &mut PgConnection,
@@ -124,13 +132,10 @@ async fn retained(
 ) -> Result<BTreeSet<i64>> {
     let ids: Vec<i64> = target.tasks.iter().copied().collect();
     let mut refs = BTreeSet::new();
-    let mut rows = sqlx::query_as::<_, (i64, String)>(
-        "SELECT c.task_id,c.comment FROM task_comments c JOIN tasks t ON t.id=c.task_id
-        WHERE t.project_id=$1 AND c.task_id=ANY($2) AND c.comment ILIKE '%<img%'",
-    )
-    .bind(target.project)
-    .bind(&ids)
-    .fetch(&mut *db);
+    let mut rows = sqlx::query_as::<_, (i64, String)>(IMAGE_COMMENTS)
+        .bind(target.project)
+        .bind(&ids)
+        .fetch(&mut *db);
     while let Some((id, body)) = rows.try_next().await? {
         history::rewrite(&app.0.drive, &body, |task, attachment| {
             if id == task {
