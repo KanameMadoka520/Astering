@@ -8,10 +8,12 @@ assert.ok(
 	LAB_LOGIN && process.env.DATABASE_URL?.endsWith('/candidate') && /^http:\/\/127\.0\.0\.1:\d+$/.test(base),
 )
 const passes = Number(PASSES)
+const steps = Number(process.env.NEXT_TASKS ?? 0)
+assert.ok(Number.isInteger(steps) && steps >= 0 && steps <= 24)
 assert.ok(Number.isInteger(passes) && passes > 0 && passes <= 100)
 const browser = await chromium.launch()
 const errors = []
-let state, target
+let state, target, series
 function measure() {
 	const native = globalThis.fetch
 	globalThis.fetch = function (input, init) {
@@ -62,7 +64,14 @@ function measure() {
 			y = Math.round(r.top + r.height / 2)
 		return button.contains(document.elementFromPoint(x, y)) ? { x, y } : null
 	}
-	globalThis.begin = ({ open, i }) => {
+	globalThis.begin = ({ open, i, next }) => {
+		if (next) {
+			const button = document.querySelector('dialog.detail[open] .navigation button[aria-label="下一项"]')
+			if (!button || button.getAttribute('aria-disabled') === 'true' || !hit(button))
+				throw Error('Next task control is not hit-testable')
+			timing = { marker: 'board-perf-' + visit++, open: true, id: String(next.id), title: next.title.trim() }
+			return hit(button)
+		}
 		const options = [...document.querySelectorAll(open ? card : exit)].filter(hit)
 		if (!options.length) throw Error('No target is hit-testable')
 		const button = options[open ? i % Math.min(options.length, 3) : 0]
@@ -162,18 +171,19 @@ async function trial(width) {
 	const cdp = await context.newCDPSession(p)
 	const rate = mobile ? 4 : 1
 	await cdp.send('Emulation.setCPUThrottlingRate', { rate })
-	const tap = async (open, i) => {
-		const { x, y } = await p.evaluate((args) => globalThis.begin(args), { open, i })
+	const tap = async (open, i, next) => {
+		const { x, y } = await p.evaluate((args) => globalThis.begin(args), { open, i, next })
 		if (mobile) await p.touchscreen.tap(x, y)
 		else await p.mouse.click(x, y)
 		return p.evaluate(() => globalThis.finish())
 	}
 	const open = [],
-		close = []
+		close = [],
+		next = []
 	const slow = FOCUS === 'slow'
 	await cdp.send('Network.enable')
 	cdp.on('Network.loadingFailed', (e) => {
-		if (e.errorText === 'net::ERR_NETWORK_CHANGED') errors.push('network changed')
+		if (e.errorText === 'net::ERR_NETWORK_CHANGED') errors.push('network changed: ' + e.type)
 	})
 	if (slow) {
 		await cdp.send('Network.emulateNetworkConditions', {
@@ -190,6 +200,12 @@ async function trial(width) {
 	await p.waitForTimeout(360)
 	for (let i = 0; i < passes; i++) {
 		open.push(await tap(true, i))
+		if (i === 0 && steps) {
+			const active = Number(new URL(p.url()).searchParams.get('task'))
+			const start = series.findIndex((item) => item.id === active)
+			if (start < 0 || start + steps >= series.length) throw Error('Check the initial column and loaded page')
+			for (let step = 1; step <= steps; step++) next.push(await tap(true, 0, series[start + step]))
+		}
 		close.push(await tap(false, i))
 	}
 	assert.ok(!(await p.evaluate(() => globalThis.blocked)))
@@ -241,6 +257,7 @@ async function trial(width) {
 			fields,
 			open,
 			close,
+			next: steps ? next : undefined,
 		}),
 	)
 }
@@ -257,6 +274,19 @@ try {
 	const project = (await query.json()).items.find((p) => p.identifier === 'ATLAS')
 	const view = project.views.find((v) => v.view_kind === 'kanban')
 	target = base + '/projects/' + project.id + '/' + view.id
+	if (steps) {
+		const records = await ctx.request.get(
+			base +
+				'/api/v2/projects/' +
+				project.id +
+				'/views/' +
+				view.id +
+				'/buckets/tasks?per_page=25&sort_by=position&order_by=asc&expand=comment_count&expand=is_unread',
+			{ headers: { authorization: 'Bearer ' + token } },
+		)
+		assert.ok(records.ok())
+		series = (await records.json()).items[0].tasks.map(({ id, title }) => ({ id, title }))
+	}
 	state = await ctx.storageState()
 	await ctx.close()
 	for (const width of WIDTHS.split(',').map(Number)) await trial(width)

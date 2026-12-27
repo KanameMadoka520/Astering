@@ -23,9 +23,9 @@ def validate(path):
         size = len(run['open'])
         if size == 0 or len(run['close']) != size:
             raise ValueError('Missing gestures')
-        for action in ['open', 'close']:
+        for action in ['open', 'close'] + (['next'] if 'next' in run else []):
             for sample in run[action]:
-                for key in ['queue', 'primary', 'full'] + (['text'] if action == 'open' else []):
+                for key in ['queue', 'primary', 'full'] + (['text'] if action != 'close' else []):
                     value = sample[key]
                     if not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
                         raise ValueError(f'Missing {key} timing on {action}')
@@ -36,7 +36,7 @@ def validate(path):
 
 
 def identity(run):
-    return (run['version'], run['width'], run['rate'], run['mobile'], run['slow'], len(run['open']), run.get('noWorker',False))
+    return (run['version'], run['width'], run['rate'], run['mobile'], run['slow'], len(run['open']), run.get('noWorker', False), len(run.get('next', [])))
 
 
 def summary(paths):
@@ -52,7 +52,7 @@ def summary(paths):
             series[0].append(a)
             series[1].append(b)
     for desc, pair in pairs.items():
-        print('Chromium, CSS px, CPU, touch, throttle, repeats, SW disabled', desc)
+        print('Chromium, CSS px, CPU, touch, throttle, repeats, SW disabled, next tasks', desc)
         for label, series in zip(['before', 'after'], pair):
             print(label, 'cold', [v['load'] for v in series],
                   'initial JS (encoded B)', [v['initial']['js'] for v in series],
@@ -60,7 +60,10 @@ def summary(paths):
             if desc[4]:
                 print('warm', [v['warm']['ms'] for v in series],
                       'warm JS downloads', [v['warm']['js'] for v in series])
-            for action, metric in [('open', 'text'), ('open', 'primary'), ('open', 'full'), ('close', 'full')]:
+            metrics = [('open', 'text'), ('open', 'primary'), ('open', 'full'), ('close', 'full')]
+            if desc[-1]:
+                metrics += [('next', 'text'), ('next', 'full')]
+            for action, metric in metrics:
                 first = [r[action][0][metric] for r in series]
                 values = [event[metric] for r in series for event in r[action]]
                 print(' ', action, metric, 'first', first, 'n', len(values),

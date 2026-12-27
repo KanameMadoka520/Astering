@@ -15,7 +15,7 @@ const assets = readdirSync(join(dir, 'assets'))
 	.filter((n) => n.endsWith('.js'))
 	.sort()
 	.map((n) => '/assets/' + n)
-assert.ok(assets.length >= 12)
+assert.ok(assets.length >= 17)
 const requests = []
 let upgraded = false
 const server = createServer((req, res) => {
@@ -25,6 +25,14 @@ const server = createServer((req, res) => {
 	if (path === '/sw.js') {
 		res.setHeader('content-type', 'text/javascript')
 		return res.end(upgraded ? current : legacy)
+	}
+	if (path === '/other') {
+		res.setHeader('content-type', 'text/html')
+		return res.end('<!doctype html><textarea></textarea>')
+	}
+	if (path === '/assets/Board-OLD00001.js') {
+		res.setHeader('content-type', 'application/javascript')
+		return res.end('export const loaded="prior"')
 	}
 	if (path === '/') {
 		res.setHeader('content-type', 'text/html')
@@ -59,6 +67,15 @@ const server = createServer((req, res) => {
 	}
 	if (i === 10) res.setHeader('cache-control', 'max-age=300')
 	if (i === 11) res.setHeader('vary', 'Authorization')
+	if (i === 12) res.setHeader('cache-control', 'public, immutable, max-age=0')
+	if (i === 13) res.setHeader('age', '31536001')
+	if (i === 14) res.setHeader('cache-control', 'public, immutable, max-age=0, max-age=200')
+	if (i === 15) res.setHeader('date', new Date(Date.now() - 32000000000).toUTCString())
+	if (i === 16)
+		res.setHeader(
+			'cache-control',
+			requests.filter((r) => r === path).length === 1 ? 'public, immutable, max-age=2' : 'no-store',
+		)
 	return res.end(readFileSync(join(dir, assets[i])))
 })
 server.listen(0, '127.0.0.1')
@@ -69,6 +86,8 @@ try {
 	const context = await browser.newContext()
 	const page = await context.newPage()
 	await page.goto(host)
+	const second = await context.newPage()
+	await second.goto(host + '/other')
 	await page.evaluate(async () => {
 		const sw = navigator.serviceWorker
 		const reg = await sw.register('/sw.js', { updateViaCache: 'none' })
@@ -88,6 +107,8 @@ try {
 	})
 	await page.waitForFunction(() => window.probe.sw.controller !== null)
 	const active = () => page.evaluate(() => window.probe.ask(window.probe.sw.controller))
+	await second.waitForFunction(() => navigator.serviceWorker.controller)
+	await second.locator('textarea').fill('retain across handoff')
 	const old = await active()
 	assert.equal(old, 'v2.7.1-aster.81')
 	const prefix = 'astering-static:' + encodeURIComponent(host + '/') + ':'
@@ -108,6 +129,9 @@ try {
 		[...keep, ...stale],
 	)
 	async function upgrade(from, to) {
+		await second.evaluate(() => {
+			window.active = navigator.serviceWorker.controller
+		})
 		await page.evaluate(async () => {
 			await window.probe.reg.update()
 		})
@@ -124,6 +148,13 @@ try {
 				window.previous !== window.probe.sw.controller && window.probe.sw.controller?.state === 'activated',
 		)
 		assert.equal(await active(), to)
+		await second.waitForFunction(
+			() =>
+				window.active !== navigator.serviceWorker.controller &&
+				navigator.serviceWorker.controller?.state === 'activated',
+		)
+		assert.equal(await second.locator('textarea').inputValue(), 'retain across handoff')
+		assert.equal(requests.filter((path) => path === '/other').length, 1)
 		assert.equal(requests.filter((p) => p === '/').length, 1)
 	}
 	upgraded = true
@@ -131,6 +162,17 @@ try {
 	assert.deepEqual(await page.evaluate(async () => (await caches.keys()).sort()), [...keep].sort())
 	assert.equal(requests.filter((p) => p.startsWith('/assets/')).length, 0)
 	console.log('PASS explicit update, controller compatibility, scoped eviction, no prefetch or reload')
+	await second.evaluate(() => {
+		navigator.serviceWorker.controller.postMessage('astering:board:OLD00001')
+		navigator.serviceWorker.controller.postMessage({ url: '/api/v2/user' })
+	})
+	assert.equal(await second.evaluate(async () => (await import('/assets/Board-OLD00001.js')).loaded), 'prior')
+	await second.waitForTimeout(100)
+	assert.deepEqual(
+		requests.filter((p) => p.startsWith('/assets/') || p.startsWith('/api/')),
+		['/assets/Board-OLD00001.js'],
+	)
+	console.log('PASS second tab kept draft, prior lazy module and build-scoped preparation', ENGINE)
 	const get = (url, headers = {}) =>
 		page.evaluate(
 			async ([url, headers]) => {
@@ -149,7 +191,7 @@ try {
 	const live = await get(assets[0])
 	assert.equal(live[0], 200)
 	assert.equal(live[1], readFileSync(join(dir, assets[0]), 'utf8').length)
-	for (const id of [1, 2, 3, 4, 5, 7, 10, 11]) assert.ok(await get(assets[id]))
+	for (const id of [1, 2, 3, 4, 5, 7, 10, 11, 12, 13, 14, 15]) assert.ok(await get(assets[id]))
 	assert.ok(await get(assets[8], { Authorization: 'Bearer fixture-a' }))
 	assert.ok(await get(assets[9], { Range: 'bytes=0-5' }))
 	assert.ok(await get(assets[9] + '?key=x'))
@@ -163,6 +205,13 @@ try {
 		}, prefix)
 	assert.deepEqual(await entries(), [host + assets[0]])
 	assert.equal((await get(url, { Authorization: 'Bearer fixture-b' }))[0], 403)
+	assert.ok(await get(assets[16]))
+	await page.waitForFunction(async (path) => !!(await caches.match(path)), assets[16])
+	await page.waitForTimeout(2200)
+	assert.ok(await get(assets[16]))
+	assert.equal(requests.filter((path) => path === assets[16]).length, 2)
+	assert.deepEqual(await entries(), [host + assets[0]])
+	console.log('PASS stale entry eviction, age, lifetime, re-fetch and no-store', ENGINE)
 	// Clear the browser HTTP cache only. A CacheStorage hit must work on its own.
 	if (ENGINE === 'chromium') {
 		const cdp = await context.newCDPSession(page)

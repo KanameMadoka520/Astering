@@ -24,6 +24,24 @@ for (const path of build.files) {
 	if (match && Object.hasOwn(types, match[1])) allowed.set(new URL(path, scope).href, types[match[1]])
 }
 
+// CacheStorage does not expire HTTP responses by itself. Only reuse
+// explicitly fresh immutable files, even if an old cache still has a key.
+function fresh(response: Response, directives: string[]) {
+	const max = directives.filter((d) => /^max-age(?:\s*=|$)/.test(d))
+	if (max.length !== 1) return false
+	const seconds = Number(/^max-age\s*=\s*(\d{1,10})$/.exec(max[0])?.[1])
+	const issued = Date.parse(response.headers.get('date') ?? '')
+	const age = response.headers.get('age') ?? '0'
+	return (
+		seconds > 0 &&
+		seconds <= 31536000 &&
+		Number.isFinite(issued) &&
+		/^\d+$/.test(age) &&
+		Number(age) < seconds &&
+		Date.now() < issued + seconds * 1000
+	)
+}
+
 function valid(response: Response, request: Request, formats: string[]) {
 	if (
 		response.status !== 200 ||
@@ -45,20 +63,94 @@ function valid(response: Response, request: Request, formats: string[]) {
 		formats.includes(mime) &&
 		directives.includes('public') &&
 		directives.includes('immutable') &&
+		fresh(response, directives) &&
 		!directives.some((d) => /^(?:private|no-store|no-cache)(?:\s*=|$)/.test(d)) &&
 		vary.every((name) => !name || name === 'accept-encoding') &&
 		!response.headers.has('content-range')
 	)
 }
 
+// The page can identify a matching board build but cannot supply URLs.
+// Speculation is limited to two public files once per worker lifetime.
+const board = build.files.find((path) => /^assets\/Board-[a-zA-Z0-9_-]{8}\.js$/.test(path))
+const preparation = board ? 'astering:board:' + board.slice(-11, -3) : undefined
+const details = new Set(
+	build.files
+		.filter((path) => /^assets\/DetailFields-[a-zA-Z0-9_-]{8}\.(?:js|css)$/.test(path))
+		.map((path) => new URL(path, scope).href),
+)
+const warming = new Map<string, Promise<Response | undefined>>()
+async function warm(url: string, formats: string[]) {
+	const controller = new AbortController()
+	const timer = setTimeout(() => controller.abort(), 2300)
+	try {
+		const cache = await caches.open(current)
+		const request = new Request(url, {
+			credentials: 'omit',
+			redirect: 'error',
+			referrerPolicy: 'no-referrer',
+			mode: 'same-origin',
+			priority: 'low',
+			signal: controller.signal,
+		})
+		const found = await cache.match(request)
+		if (found && valid(found, request, formats)) return found
+		const response = await fetch(request)
+		if (!valid(response, request, formats) || !response.body) {
+			controller.abort()
+			return
+		}
+		// Avoid caching an unexpectedly large or incomplete asset.
+		const reader = response.clone().body!.getReader()
+		let bytes = 0
+		while (true) {
+			const { done, value } = await reader.read()
+			if (done) break
+			bytes += value.byteLength
+			if (bytes > 384 * 1024) {
+				controller.abort()
+				return
+			}
+		}
+		if (!bytes) return
+		await cache.put(request, response.clone()).catch(() => undefined)
+		return response
+	} catch {
+		// Timeouts, eviction, and partial deployments retain normal loading.
+	} finally {
+		clearTimeout(timer)
+	}
+}
+function prepare(event: ExtendableMessageEvent) {
+	const source = event.source
+	if (!source || !('visibilityState' in source) || source.visibilityState !== 'visible' || details.size > 2)
+		return
+	for (const url of details) {
+		details.delete(url)
+		const formats = allowed.get(url)
+		if (!formats) continue
+		const pending = warm(url, formats)
+		warming.set(url, pending)
+		event.waitUntil(pending.finally(() => warming.delete(url)))
+	}
+}
 async function serve(event: FetchEvent, formats: string[]) {
 	const request = event.request
 	// A browser may disable Cache Storage, evict files or run out of space.
 	// An optimization must never turn a valid network response into an error.
+	// User demand wins if it starts first. Otherwise reuse an in-flight
+	// preload, so even a fast tap cannot cause two successful downloads.
+	details.delete(request.url)
+	const pending = warming.get(request.url)
+	if (pending) {
+		const response = await pending
+		if (response) return response.clone()
+	}
 	const cache = await caches.open(current).catch(() => undefined)
 	if (cache) {
 		const hit = await cache.match(request).catch(() => undefined)
 		if (hit && valid(hit, request, formats)) return hit
+		if (hit) await cache.delete(request).catch(() => undefined)
 	}
 	const response = await fetch(request)
 	if (cache && valid(response, request, formats)) {
@@ -101,6 +193,7 @@ worker.addEventListener('activate', (event) => {
 })
 worker.addEventListener('message', (event) => {
 	if (event.origin !== worker.location.origin) return
+	if (preparation && event.data === preparation) prepare(event)
 	if (event.data === 'getVersion') event.ports[0]?.postMessage({ version: build.version })
 	if (event.data === 'skipWaiting') event.waitUntil(worker.skipWaiting())
 })

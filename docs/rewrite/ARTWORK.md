@@ -21,3 +21,11 @@ d0be3a78a854bcea53a9dc26b6620ba322eaa515ccbd92bb4b6ec20a3c91b291  src/art/martia
 2a436638553204967b193dd827cca7b2e41db71cd7ba20e19c9ad0f8729b2e3d  src/art/scene-01.webp
 d984bc9124e174ebc5440cc311db9797408ff2ba2edec5c15a9bcf9834f003cb  src/terrain/miniature.js
 ```
+
+### 页首字标
+
+`web/src/shell/Brand.svelte` 的 Astering 字样使用原字体 Anybody 的八个字形轮廓。Copyright 2020 The Anybody Project Authors，详见 [SIL OFL 1.1](../../web/public/credits/anybody-LICENSE.txt)。字重 820、字宽 100、字距 −0.055 em，颜色跟随主题，尺寸随字号缩放。保留真实文字供读屏，图形设置为装饰。可配置的管理员图标与内置 fallback 沿用原逻辑。
+
+日期和大标题仍按需使用原有 WOFF2。单打开看板时，页头无需为这八个字母下载 56,888 B 的完整字体。在 `web/` 按 [生成器](../../tools/rewrite/appearance/wordmark.c) 顶部命令可离线检查轮廓。FreeType 生成的路径连同结尾换行共 2,452 B，SHA-256 为 `a32d4d8160b67f39ab9ccb1d5411d818cb75c37d5c2041819e325262a27f56aa`。不编译或分发改版字体，生产构建无需安装 FreeType。
+
+`web/tests/board-wordmark.mjs` 先测 1366、390、320 视口和 150% 文字缩放，断言冷启动请求数为 0、图标尺寸和名称可用、页头不溢出。再主动载入原字体，在同一页以 160 px 字号上下排列两种字标，逐像素累加墨色交并比，要求超过 90%，字宽相差小于 2 px。

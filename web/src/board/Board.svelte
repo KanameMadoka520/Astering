@@ -23,6 +23,7 @@
 	import { defaults } from './cards'
 	import Column from './Column.svelte'
 	import Detail from './Detail.svelte'
+	import { prepareBoard } from './prepare'
 	import Tool from './Tool.svelte'
 	import ViewSelect from './ViewSelect.svelte'
 	import Survey from './Survey.svelte'
@@ -68,6 +69,21 @@
 		}, 60000)
 		const controller = new AbortController()
 		const { signal } = controller
+		prepareBoard(
+			import.meta.url,
+			() =>
+				!!props.session &&
+				!props.session.guest &&
+				!props.session.signal.aborted &&
+				!board.closed &&
+				!mask &&
+				!props.selection &&
+				!board.tool &&
+				!board.quick &&
+				!board.pending.size &&
+				board.lanes.some((lane) => lane.tasks?.length),
+			signal,
+		)
 		window.addEventListener('keydown', hotkeys, { signal })
 		window.addEventListener(
 			'storage',
