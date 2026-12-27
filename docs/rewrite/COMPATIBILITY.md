@@ -235,3 +235,7 @@ python3 -B tools/rewrite/witness_report.py witness70
 - 2026-12-27，witness79 使用有本地修改的 f4f5c5a3d 与 gate79 二进制（SHA-256 为 b06712f33ebd93e4b3c25e58f1987bc5fc4d611348047442a7e0f13069837af3）。119 组全部通过，329 项有正常响应，40 项尚未观测到常规成功。离线报告在 1366、390、320 宽复测通过。
 - `python3 -B tools/rewrite/verify_records.py witness79 --extended --identity --records --access --profiles --lifecycle` 检查 42 个专项的 1,440 条约束，覆盖 105 个方法。结合[机器人交接](BOTS-CHECKS.md)、[找回邮件](RECOVERY-CHECKS.md)和[导出文件](EXPORT-CHECKS.md)的数据库、权限、邮件、重启与原件证据，新增签收 310、315、319–321、323、324、335、336。重发确认邮件的旧版成功路径未在这轮复现，已区分旧端冷却与 Rust 的并发观察。
 - 共计 105 项已验证，264 项仍在实现或逐项核对。以上状态不等于新版本已可发布，账号注销、空间清理回执的最新修改在独立后续构建上另测。
+
+## 账号注销及接任失败的处理
+
+witness82 使用有本地修改的 15632e84d 和 gate82 二进制（SHA-256 为 a01c5da57ecd7892e356bce26c6541afe93421d11423314ae6261cad42c70c3a）。121 组通过，329 项有正常响应，40 项尚未观测到常规成功。结合[注销记录](RETIREMENT-CHECKS.md)验证 316–318 的跨端回读、撤销、账号权限、无效证明、实际接任、私人和团队资源分离。共计 108 项已验证，261 项待验。使用 `python3 -B tools/rewrite/verify_records.py witness82 --extended --identity --records --access --profiles --lifecycle --retirement`，45 组内 1,471 条约束通过。此记录与发布验收分开。

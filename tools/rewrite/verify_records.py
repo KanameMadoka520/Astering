@@ -9,7 +9,7 @@ import json
 from observe import frozen_catalog, SUITES, catalog, check_run, digest
 
 
-def verify(folder, extended=False, identity=False, records=False, access=False, profiles=False, lifecycle=False):
+def verify(folder, extended=False, identity=False, records=False, access=False, profiles=False, lifecycle=False, retirement=False):
     ledger=frozen_catalog(folder)
     registered = set(json.loads((folder/'run.json').read_text())['suites'])
     seen = set()
@@ -32,6 +32,8 @@ def verify(folder, extended=False, identity=False, records=False, access=False, 
                          'app_drive','app_client_notifications','app_notifications','app_key_profile','app_key_team'))
     if lifecycle:
         required.update(('bot_retention','bots_contract','recovery_contract','export_contract'))
+    if retirement:
+        required.update(('app_retirement','app_deletion','retirement_contract'))
     for suite in sorted(required):
         if suite not in registered or (folder/(suite+'.error')).exists():
             raise SystemExit('Missing or failed suite: '+suite)
@@ -291,6 +293,15 @@ def verify(folder, extended=False, identity=False, records=False, access=False, 
         for code in (429,500,503):
             local('recovery_contract',[335],code)
         local('export_contract',[321],409)
+    if retirement:
+        positive.update((316,317,318))
+        for code in (204,401,403,422):
+            require('retirement_contract',[316,317,318],code)
+        require('retirement_contract',[317],400)
+        local('retirement_contract',[317,318],409)
+        local('retirement_contract',[318],404)
+        local('app_retirement',[318],409)
+        local('app_deletion',[318],503)
     for suite,engine,i,code in sorted(checks-seen):
         print(f'MISSING {suite} {engine} SDK-{i:03d} HTTP {code}')
     if checks-seen:
@@ -308,5 +319,6 @@ if __name__ == '__main__':
     args.add_argument('--access',action='store_true',help='Require teams, project grants, profile and token checks.')
     args.add_argument('--profiles',action='store_true',help='Require profile, directory, avatar, bot and notification checks.')
     args.add_argument('--lifecycle',action='store_true',help='Require bot succession, recovery and private data export checks.')
+    args.add_argument('--retirement',action='store_true',help='Require cancellation, confirmation and account retirement.')
     flags=args.parse_args()
-    verify(check_run(flags.run),flags.extended,flags.identity,flags.records,flags.access,flags.profiles,flags.lifecycle)
+    verify(check_run(flags.run),flags.extended,flags.identity,flags.records,flags.access,flags.profiles,flags.lifecycle,flags.retirement)

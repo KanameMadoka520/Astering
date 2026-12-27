@@ -50,3 +50,7 @@ astering --config "$COPY_B" migrate audit >after.json
 - 附加表、队列收据、数据库自定义对象、索引、触发器、文件属主和实例配置仍需分别核验。正式操作前必须另行完成受保护的全量备份、恢复与切回。
 
 2026-12-27，gate38 构建运行 `tools/rewrite/lab run python3 -B tools/rewrite/audit_http.py`。audit3 通过 .81 加密会话、合成附件及历史、错误密钥、同行数不同数据、仅序列变化、同长度原件替换、缺件、短件、软硬链接、未完成作业和两个版本共用对象损坏测试。数据未损坏时升级前后基线一致，失败时全表与文件清单未变。au2 另测无主记录、未知格式、悬挂会话、输出脱敏和目录无新增文件。audit-objects2 使用 `tools/rewrite/objects_http.py` 和独立临时 MinIO，确认普通预检拒绝远端读取，显式预检在跨桶恢复前后得到相同报告，删除合成对象后检出缺件。第一轮审计脚本曾在测试夹具中重复调用恢复检查，引发未定义变量，纠正后从新桶重跑。
+
+## 0008 合成库回归
+
+gate82 的 postgres8、schema8、cli8 退出均为 0。postgres_versions.py 在 9.5、9.6、10、11、12、13、14、15、16、17 和 18 的本机隔离容器建库，核对升级后读写、扩展回退及旧版回读。schema_http.py 对比空库、原始 .81 DDL 和初始化步骤，cli_http.py 检查清单至 0008。storage_receipts.py 单独验证活跃记录阻止回退，过期后允许移除扩展。上述测试未使用生产副本。
