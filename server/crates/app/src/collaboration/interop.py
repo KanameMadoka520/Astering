@@ -168,7 +168,7 @@ def admin(go, base, accounts):
             call(site, path+f"/{who}/status", token=operator, data=data, code=403)
         call(site, change, token=operator, data={**data, "confirm_username": admin_login["username"]}, code=409)
         call(site, change, token=operator, data={**data, "expected_status": 2}, code=409)
-        call(site, change, token=operator, data={**data, "status": 1}, code=400)
+        call(site, change, token=operator, data={**data, "status": 1}, code=422)
         for value in ["is_admin=true", "status=1", "status=3", "deletion_scheduled_at=now()"]:
             sql(f"UPDATE users SET is_admin=false,status=0,deletion_scheduled_at=NULL WHERE id={uid};"
                 f"UPDATE users SET {value} WHERE id={uid}")
