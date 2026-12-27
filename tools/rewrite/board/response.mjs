@@ -7,6 +7,8 @@ const { LAB_ORIGIN: base, LAB_LOGIN, FOCUS = 'all', WIDTHS = '1366,390', PASSES 
 assert.ok(
 	LAB_LOGIN && process.env.DATABASE_URL?.endsWith('/candidate') && /^http:\/\/127\.0\.0\.1:\d+$/.test(base),
 )
+const reenter = process.env.BOARD_REENTER === '1'
+if (reenter) assert.ok(FOCUS === 'slow' && process.env.BOARD_PHASES === '1')
 const passes = Number(PASSES)
 const roundTrip = process.env.ROUND_TRIP === '1'
 const stationTaps = Number(process.env.STATION_TAPS ?? 0)
@@ -146,6 +148,7 @@ function measure() {
 					watch.disconnect()
 					afterFrame(() => {
 						t.full = performance.now()
+						if (t.open && !globalThis.firstDetail) globalThis.firstDetail = { up: t.up, full: t.full }
 						clearTimeout(timeout)
 						// Allow paint and Event Timing records to arrive before the next gesture.
 						setTimeout(resolve, 240)
@@ -159,11 +162,19 @@ function measure() {
 }
 // A closed vocabulary lets a report separate API, processing and asset
 // stalls without ever exporting request paths, parameters or response text.
-function journey() {
+function journey(phase) {
+	const detail = phase === 'detail' ? globalThis.firstDetail : undefined
+	const fail = phase === 'timeout'
 	const t = (value) => Math.round(value)
 	const rows = performance
 		.getEntriesByType('resource')
-		.filter((entry) => entry.startTime <= globalThis.loadMs && entry.name.startsWith(location.origin + '/'))
+		.filter(
+			(entry) =>
+				(detail
+					? entry.startTime > globalThis.loadMs && entry.startTime <= detail.full
+					: entry.startTime <= (fail ? performance.now() : globalThis.loadMs)) &&
+				entry.name.startsWith(location.origin + '/'),
+		)
 		.map((entry) => {
 			const path = new URL(entry.name).pathname
 			const base = path.slice('/api/v2/'.length)
@@ -184,6 +195,8 @@ function journey() {
 					kind = base.replaceAll('/', '-')
 				else if (/^projects\/\d+\/views\/\d+\/buckets\/tasks$/.test(base)) kind = 'board'
 				else if (/^projects\/\d+\/background$/.test(base)) kind = 'background'
+				else if (/^tasks\/\d+$/.test(base)) kind = 'task'
+				else if (/^tasks\/\d+\/comments$/.test(base)) kind = 'comments'
 				else kind = 'api'
 			} else if (path.startsWith('/assets/')) {
 				const key = path.split('/').pop().split('-')[0]
@@ -198,6 +211,7 @@ function journey() {
 						'Board',
 						'Project',
 						'DetailFields',
+						'purify.es',
 						'arona',
 						'Dashboard',
 					].includes(key)
@@ -206,6 +220,13 @@ function journey() {
 			}
 			return [kind, t(entry.startTime), t(entry.responseStart), t(entry.responseEnd), entry.encodedBodySize]
 		})
+	if (detail) return { up: t(detail.up), full: t(detail.full), rows }
+	if (fail) {
+		const surfaces = ['.mast', '#password', '[data-board]', '[data-open]', 'main .stage', '[role=alert]'].map(
+			(selector) => document.querySelectorAll(selector).length,
+		)
+		return { rows, surfaces }
+	}
 	const nav = performance.getEntriesByType('navigation')[0]
 	return { document: [t(nav.responseStart), t(nav.responseEnd), t(nav.domContentLoadedEventEnd)], rows }
 }
@@ -315,7 +336,19 @@ async function trial(width) {
 		previous = []
 	const slow = FOCUS === 'slow'
 	await cdp.send('Network.enable')
+	const failures = {}
 	cdp.on('Network.loadingFailed', (e) => {
+		const category = [
+			'net::ERR_ABORTED',
+			'net::ERR_NETWORK_CHANGED',
+			'net::ERR_INTERNET_DISCONNECTED',
+			'net::ERR_TIMED_OUT',
+			'net::ERR_CONNECTION_RESET',
+			'net::ERR_FAILED',
+		].includes(e.errorText)
+			? e.errorText
+			: 'other'
+		failures[category] = (failures[category] ?? 0) + 1
 		if (e.errorText === 'net::ERR_NETWORK_CHANGED') errors.push('network changed: ' + e.type)
 	})
 	if (slow) {
@@ -326,8 +359,17 @@ async function trial(width) {
 			uploadThroughput: 768000 / 8,
 		})
 	}
+	const waitForCard = async (phase) => {
+		try {
+			await p.waitForFunction(() => globalThis.loadMs > 0)
+		} catch (error) {
+			const sample = await p.evaluate(journey, 'timeout')
+			console.error('First-card timeout', phase, JSON.stringify({ ...sample, failures }))
+			throw error
+		}
+	}
 	await p.goto(target)
-	await p.waitForFunction(() => globalThis.loadMs > 0)
+	await waitForCard('cold')
 	await expect(p.locator('[data-board] [data-station]')).toHaveCount(30)
 	// Model reading the first row before opening a task, with no synthetic warmup.
 	await p.waitForTimeout(360)
@@ -377,16 +419,28 @@ async function trial(width) {
 		return { load: globalThis.loadMs, initial, fields }
 	})
 	const phases = process.env.BOARD_PHASES === '1' ? { cold: await p.evaluate(journey) } : undefined
+	if (reenter) phases.firstDetail = await p.evaluate(journey, 'detail')
 	let warm
 	if (slow) {
 		await p.reload({ waitUntil: 'domcontentloaded' })
-		await p.waitForFunction(() => globalThis.loadMs > 0)
+		await waitForCard('warm')
 		if (phases) phases.warm = await p.evaluate(journey)
 		warm = await p.evaluate(() => ({
 			ms: globalThis.loadMs,
 			js: performance.getEntriesByType('resource').filter((r) => r.transferSize && r.name.endsWith('.js'))
 				.length,
 		}))
+		if (reenter) {
+			await expect(p.locator('[data-board] [data-station]')).toHaveCount(30)
+			await p.waitForTimeout(360)
+			warm.open = await tap(true, 0)
+			warm.close = await tap(false, 0)
+			phases.nextDetail = await p.evaluate(journey, 'detail')
+			for (const at of [phases.cold, phases.warm])
+				assert.equal(at.rows.filter(([kind]) => kind === 'board').length, 1)
+			for (const at of [phases.firstDetail, phases.nextDetail])
+				assert.equal(at.rows.filter(([kind]) => kind === 'task').length, 1)
+		}
 		assert.ok(!(await p.evaluate(() => globalThis.blocked)))
 	}
 	const stations = stationTaps && mobile ? await switchStations(p) : undefined

@@ -11,6 +11,13 @@ def p95(items):
     return sorted(items)[math.ceil(.95 * len(items)) - 1]
 
 
+def gesture(sample, title):
+    for key in ['queue', 'primary', 'full'] + (['text'] if title else []):
+        value = sample[key]
+        if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+            raise ValueError(f'Missing {key} timing')
+
+
 def validate(path):
     runs = []
     for line in Path(path).read_text().splitlines():
@@ -27,10 +34,18 @@ def validate(path):
             raise ValueError('Missing return-trip gestures')
         for action in ['open', 'close'] + [name for name in ['next', 'previous'] if name in run]:
             for sample in run[action]:
-                for key in ['queue', 'primary', 'full'] + (['text'] if action != 'close' else []):
-                    value = sample[key]
-                    if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
-                        raise ValueError(f'Missing {key} timing on {action}')
+                gesture(sample, action != 'close')
+        warm = run.get('warm', {})
+        if {'open', 'close'}.intersection(warm):
+            if not run['slow'] or not {'open', 'close'}.issubset(warm):
+                raise ValueError('Incomplete second visit')
+            gesture(warm['open'], True)
+            gesture(warm['close'], False)
+            for phase in ('cold', 'warm', 'firstDetail', 'nextDetail'):
+                name = 'board' if phase in ('cold', 'warm') else 'task'
+                rows = run.get('phases', {}).get(phase, {}).get('rows', [])
+                if sum(1 for row in rows if row[0] == name) != 1:
+                    raise ValueError(f'Expected one {name} transfer during {phase}')
         if 'stations' in run:
             if not run['mobile'] or not 1 <= len(run['stations']) <= 100:
                 raise ValueError('Station gestures require a mobile viewport and 1–100 samples')
@@ -51,6 +66,22 @@ def identity(run):
             len(run.get('stations', [])), len(run.get('next', [])))
 
 
+def board_timing(run, phase):
+    resources = run['phases'][phase]['rows']
+    board, = [r for r in resources if r[0] == 'board']
+    pages = sorted((r[1], r[3]) for r in resources if r[0] == 'projects')
+    # Measure the union of concurrent requests. Do not count three parallel
+    # pages three times or include idle time between pages.
+    cursor = board[1]
+    overlap = 0
+    for start, end in pages:
+        overlap += max(0, min(board[3], end) - max(cursor, start))
+        cursor = max(cursor, end)
+    active = max(board[3], max(end for _, end in pages))
+    event = run['load'] if phase == 'cold' else run['warm']['ms']
+    return board[1], overlap, event - active
+
+
 def summary(paths):
     if not paths or len(paths) % 2:
         raise ValueError('Supply before, after file pairs')
@@ -60,11 +91,14 @@ def summary(paths):
         if list(map(identity, before)) != list(map(identity, after)):
             raise ValueError('Mismatched browser, profile or sample count')
         for a, b in zip(before, after):
-            series = pairs[identity(a)]
+            visit = 'open' in a.get('warm', {})
+            if ('open' in b.get('warm', {})) != visit:
+                raise ValueError('Mismatched repeat visit')
+            series = pairs[identity(a), visit]
             series[0].append(a)
             series[1].append(b)
-    for desc, pair in pairs.items():
-        print('Chromium, CSS px, CPU, touch, throttle, repeats, SW disabled, previous tasks, stations, next tasks', desc)
+    for (desc, visit), pair in pairs.items():
+        print('Chromium, CSS px, CPU, touch, throttle, repeats, SW disabled, previous tasks, stations, next tasks, repeat visit', (*desc, visit))
         for label, series in zip(['before', 'after'], pair):
             print(label, 'cold', [v['load'] for v in series],
                   'initial JS (encoded B)', [v['initial']['js'] for v in series],
@@ -72,6 +106,18 @@ def summary(paths):
             if desc[4]:
                 print('warm', [v['warm']['ms'] for v in series],
                       'warm JS downloads', [v['warm']['js'] for v in series])
+            if 'open' in series[0].get('warm', {}):
+                for key in ('text', 'full'):
+                    print('  after reload', key, [r['warm']['open'][key] for r in series])
+                for name in ('cold', 'warm'):
+                    print(' ', name, 'board request, overlap with directory, to first card after both',
+                          [board_timing(r, name) for r in series])
+                for name in ('firstDetail', 'nextDetail'):
+                    def delay(run):
+                        group = run['phases'][name]
+                        task = next(row for row in group['rows'] if row[0] == 'task')
+                        return task[1] - group['up'], task[3] - task[1]
+                    print(' ', name, 'release-to-request, task transfer', [delay(r) for r in series])
             metrics = [('open', 'text'), ('open', 'primary'), ('open', 'full'), ('close', 'full')]
             if desc[-1]:
                 metrics += [('next', 'text'), ('next', 'full')]
