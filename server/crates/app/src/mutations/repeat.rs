@@ -153,7 +153,9 @@ async fn first(
     .await?
     .ok_or_else(Problem::no_bucket)
 }
-pub(super) async fn saved_destination(
+/// Compute the current board's recurring completion target. Used by the
+/// saved-board writer and by the assistant's read-only movement preview.
+pub(crate) async fn saved_destination(
     db: &mut PgConnection,
     id: TaskId,
     lane: &LaneView,

@@ -4,6 +4,7 @@
 mod background;
 mod batch;
 mod catalog;
+mod history;
 mod images;
 mod lanes;
 mod read;
@@ -256,49 +257,65 @@ impl Tools for Application {
         if write::mutating(call) {
             return write::execute(self, &Actor(actor.clone()), call, args, plan, op).await;
         }
-        active(self, actor).await?;
-        let answer = if projects::agent::reads(&call.function.name) {
-            projects::agent::inspect(self, &Actor(actor.clone()), &call.function.name, &args)
-                .await
-                .map_err(map_error)?
-        } else if grants::reads(&call.function.name) {
-            grants::inspect(
-                self,
-                &Actor(actor.clone()),
-                &call.function.name,
-                &args,
-                read::parameters(&args, true),
-            )
-            .await
-            .map_err(map_error)?
-        } else if compass::agent::reads(&call.function.name) {
-            compass::agent::inspect(
-                self,
-                &Actor(actor.clone()),
-                &call.function.name,
-                &args,
-                read::parameters(&args, false),
-            )
-            .await
-            .map_err(map_error)?
-        } else if notes::agent::reads(&call.function.name) {
-            notes::agent::inspect(self, &Actor(actor.clone()), &call.function.name, &args)
-                .await
-                .map_err(map_error)?
-        } else if lanes::reads(&call.function.name) {
-            lanes::inspect(self, actor, &call.function.name, &args).await?
-        } else if call.function.name == "get_project_background" {
-            background::inspect(self, actor, &args).await?
-        } else if call.function.name == "get_task_description_layout" {
-            images::inspect(self, actor, &args).await?
-        } else if checkpoints::reads(&call.function.name) {
-            checkpoints::inspect(self, actor, &call.function.name, &args)
-                .await
-                .map_err(map_error)?
-        } else {
-            read::execute(self, Actor(actor.clone()), &call.function.name, &args).await?
-        };
-        active(self, actor).await?;
-        Ok(answer)
+        read_authorized(self, actor, &call.function.name, args).await
     }
+    async fn history_access(
+        &self,
+        actor: &Principal,
+        options: &Options,
+        rows: &[astering_conversations::HistoricalResult<'_>],
+    ) -> ToolResult<Vec<bool>> {
+        history::visible(self, actor, options, rows).await
+    }
+}
+async fn read_authorized(
+    app: &Application,
+    actor: &Principal,
+    name: &str,
+    args: Value,
+) -> ToolResult<Value> {
+    active(app, actor).await?;
+    let answer = if projects::agent::reads(name) {
+        projects::agent::inspect(app, &Actor(actor.clone()), name, &args)
+            .await
+            .map_err(map_error)?
+    } else if grants::reads(name) {
+        grants::inspect(
+            app,
+            &Actor(actor.clone()),
+            name,
+            &args,
+            read::parameters(&args, true),
+        )
+        .await
+        .map_err(map_error)?
+    } else if compass::agent::reads(name) {
+        compass::agent::inspect(
+            app,
+            &Actor(actor.clone()),
+            name,
+            &args,
+            read::parameters(&args, false),
+        )
+        .await
+        .map_err(map_error)?
+    } else if notes::agent::reads(name) {
+        notes::agent::inspect(app, &Actor(actor.clone()), name, &args)
+            .await
+            .map_err(map_error)?
+    } else if lanes::reads(name) {
+        lanes::inspect(app, actor, name, &args).await?
+    } else if name == "get_project_background" {
+        background::inspect(app, actor, &args).await?
+    } else if name == "get_task_description_layout" {
+        images::inspect(app, actor, &args).await?
+    } else if checkpoints::reads(name) {
+        checkpoints::inspect(app, actor, name, &args)
+            .await
+            .map_err(map_error)?
+    } else {
+        read::execute(app, Actor(actor.clone()), name, &args).await?
+    };
+    active(app, actor).await?;
+    Ok(answer)
 }

@@ -249,7 +249,26 @@ pub(crate) async fn proposed(
     let req: Change = serde_json::from_value(args.clone()).map_err(|_| Problem::invalid())?;
     let snapshot = Snapshot::load(db, p, v, req.bucket_id).await?;
     let plan = placement::plan(&snapshot, &req)?;
-    let items = snapshot.items(db, &req.task_ids).await?;
+    // Build the preview from the same authorized snapshot and placement
+    // calculation as commit. req.task_ids is the proposed sequence; using
+    // it for the old sequence makes a reversal look like a no-op.
+    let selected: HashSet<_> = req.task_ids.iter().copied().collect();
+    let ranks = |sequence: &[i64]| {
+        sequence
+            .iter()
+            .enumerate()
+            .filter_map(|(index, id)| selected.contains(id).then_some((*id, index + 1)))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let previous = ranks(&snapshot.visible);
+    let next = ranks(&plan.expected);
+    let mut ids = req.task_ids.clone();
+    ids.sort_unstable_by_key(|id| previous[id]);
+    let mut items = snapshot.items(db, &ids).await?;
+    for (row, id) in items.iter_mut().zip(ids) {
+        row["rank"] = previous[&id].into();
+        row["next_rank"] = next[&id].into();
+    }
     Ok(
         json!({"project_id":p,"view_id":v,"bucket_id":req.bucket_id,"items":items,"order_version":snapshot.version,"position_recalculated":plan.repair,"positions_to_change":plan.changes.len()}),
     )

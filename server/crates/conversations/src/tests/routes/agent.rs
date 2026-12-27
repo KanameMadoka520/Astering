@@ -250,6 +250,24 @@ async fn go(db: PgPool, _: String) {
 struct TestTools(Mutex<Vec<Uuid>>);
 #[async_trait]
 impl Tools for TestTools {
+    async fn history_access(
+        &self,
+        actor: &Principal,
+        options: &Options,
+        rows: &[crate::HistoricalResult<'_>],
+    ) -> std::result::Result<Vec<bool>, ToolError> {
+        let defs = self.catalog(actor, options).await?;
+        Ok(rows
+            .iter()
+            .map(|row| {
+                row.has_operation
+                    && row.project_ids == [4]
+                    && (options.write_project_ids.is_empty()
+                        || options.write_project_ids.contains(&4))
+                    && defs.iter().any(|d| d.name == row.tool && options.allows(d))
+            })
+            .collect())
+    }
     async fn catalog(
         &self,
         actor: &Principal,
@@ -489,7 +507,15 @@ impl Gateway for Fixture {
                 arguments: arguments.to_string(),
             },
         };
-        if last.content.starts_with("fixture-image:") {
+        if let Some(key) = last.content.strip_prefix("ledger-check:") {
+            let ledger = messages
+                .iter()
+                .find(|m| m.content.starts_with("Historical execution only"))
+                .expect("prior operation summary");
+            assert!(ledger.content.contains(key) && ledger.content.contains("move_task"));
+            assert!(!ledger.content.contains("applied"));
+            msg.content = "ledger received".into();
+        } else if last.content.starts_with("fixture-image:") {
             msg.tool_calls
                 .push(call("find_tools", json!({"query":"insert_chat_image"})));
         } else if last.content.contains("insert_chat_image") && last.content.contains("\"tools\"") {
@@ -789,6 +815,27 @@ async fn exercise(app: &Router, b: &str, a: &str, c: &str, shared: &str, tools: 
     approve["decision"] = "approve".into();
     api(app, b, "POST", &review, approve, 409).await;
     assert_eq!(tools.0.lock().len(), 1);
+    let op_id = done["result"]["operations"][0]["id"].as_str().unwrap();
+    api(
+        app,
+        b,
+        "POST",
+        &send,
+        payload(&format!("ledger-check:{op_id}")),
+        201,
+    )
+    .await;
+    assert_eq!(
+        wait_for(app, b, &path, "completed").await["result"]["reply"],
+        "ledger received"
+    );
+    let mut hidden = payload(&format!("get-result-fixture:{op_id}"));
+    hidden["write_project_ids"] = json!([8]);
+    api(app, b, "POST", &send, hidden, 201).await;
+    let denied = wait_for(app, b, &path, "completed").await;
+    let blocked = &denied["result"]["actions"][0];
+    assert_eq!(blocked["success"], false);
+    assert!(!blocked["result"].as_str().unwrap().contains("applied"));
     let mut limited = payload("move");
     limited["write_project_ids"] = json!([8]);
     limited["approval"] = "unattended".into();
@@ -818,7 +865,7 @@ async fn exercise(app: &Router, b: &str, a: &str, c: &str, shared: &str, tools: 
     wait_for(app, b, &other, "completed").await;
     let summary = compact_result(app, b, &path).await;
     assert_eq!(summary["compactions"][0]["summary"], "简报");
-    assert_eq!(summary["compactions"][0]["through"], 3);
+    assert_eq!(summary["compactions"][0]["through"], 5);
     assert_eq!(summary["turns"], start["turns"]);
     assert_eq!(summary["latest_reply_id"], start["latest_reply_id"]);
     assert_eq!(summary["compact_progress"]["steps"][0]["text"], "");

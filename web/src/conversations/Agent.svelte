@@ -10,6 +10,8 @@
 	import { deletionPlan } from './evidence'
 	import ImageReview from './ImageReview.svelte'
 	import ChangeReview from './ChangeReview.svelte'
+	import BoardReview from './BoardReview.svelte'
+	import { boardProposal } from './boardProposal'
 	import VersionReview from './VersionReview.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import {
@@ -93,7 +95,25 @@
 	let operation = $derived(
 		!resume.locked && last?.status === 'awaiting_approval' ? last.result?.pending : undefined,
 	)
+	const boardLabels = {
+		order: ['调整任务顺序', 'Reorder tasks'],
+		create: ['新建栏目', 'New column'],
+		update: ['修改栏目', 'Edit column'],
+		links: ['调整看板规则', 'Board rules'],
+		repeat: ['重复任务返回位置', 'Return column'],
+		move: ['移动任务', 'Move task'],
+	}
 	let deletion = $derived(operation && deletionPlan(operation))
+	let board = $derived(operation && boardProposal(operation))
+	let reviewTitle = $derived(
+		board
+			? boardLabels[board.change.kind][zh ? 0 : 1]
+			: deletion
+				? zh
+					? '删除栏目'
+					: 'Remove column'
+				: operation?.tool,
+	)
 	let paused = $derived(last?.status === 'paused')
 	let full = $derived(!running && (chat.turns?.length ?? 0) >= 200)
 	let incompatible = $derived(
@@ -108,6 +128,7 @@
 		review = $state<HTMLDialogElement>(),
 		box = $state<HTMLTextAreaElement>()
 	let edited = $state('')
+	let openedProposal = $state<string>()
 	let lock = $derived(pending || busy)
 	let allow = $derived(
 		!lock &&
@@ -291,7 +312,10 @@
 	}
 	function decide(decision: ReviewInputWritable['decision']) {
 		const body: ReviewInputWritable = { turn_id: last?.id, decision }
-		if (operation) body.operation_id = operation.id
+		if (operation) {
+			if (!openedProposal || openedProposal !== operation.id) return
+			body.operation_id = openedProposal
+		}
 		if (decision === 'edit') body.arguments = edited
 		void perform({ review: body })
 	}
@@ -323,7 +347,7 @@
 		return untrack(() => observe(account, key, turn, compact, (value) => (lost = value)))
 	})
 	$effect(() => {
-		if (!operation) review?.close()
+		if (!operation || operation.id !== openedProposal) review?.close()
 	})
 </script>
 
@@ -411,13 +435,14 @@
 		{/key}
 	{:else if operation}
 		<div class="ar-row ar-waiting">
-			<strong>{zh ? '等待你审核' : 'Needs review'} · {operation.tool}</strong>
+			<strong>{zh ? '等待你审核' : 'Needs review'} · {reviewTitle}</strong>
 			{#if resume.recheck}<button class="action" disabled={lock} onclick={() => perform({ stop: true })}>
 					{zh ? '停止' : 'Stop'}
 				</button>{/if}
 			<button
 				class="action solid"
 				onclick={() => {
+					openedProposal = operation?.id
 					edited = operation?.arguments ?? ''
 					review?.showModal()
 				}}
@@ -745,10 +770,14 @@
 		</button>
 	</div>
 </dialog>
-<dialog class="ar-modal ar-config" bind:this={review} aria-label={zh ? '审核变更' : 'Review changes'}>
+<dialog
+	class="ar-modal ar-config ar-operation"
+	bind:this={review}
+	aria-label={zh ? '审核变更' : 'Review changes'}
+>
 	{#if operation}
 		<header class="ar-line">
-			<strong>{operation.tool}</strong>
+			<strong>{reviewTitle}</strong>
 			<button class="icon-key" onclick={() => review?.close()} aria-label={zh ? '关闭' : 'Close'}>
 				<X size={19} />
 			</button>
@@ -771,14 +800,37 @@
 		{/if}
 		<ChangeReview {operation} {zh} dirty={edited !== operation.arguments} />
 		<ImageReview {operation} {zh} dirty={edited !== operation.arguments} />
-		<strong>{zh ? '修改前' : 'Before'}</strong>
-		<pre>{pretty(operation.before)}</pre>
-		<strong>{zh ? '修改后' : 'After'}</strong>
-		<pre>{pretty(operation.after)}</pre>
-		<label>
-			{zh ? '工具参数' : 'Arguments'}<textarea rows="4" bind:value={edited} readonly={lock}></textarea>
-		</label>
-		<div class="ar-line">
+		{#if board}
+			{#if edited !== operation.arguments}
+				<p role="status">
+					{zh
+						? '参数已修改，请更新预览后核对影响范围。'
+						: 'Update the preview to verify the changes to the board.'}
+				</p>
+			{:else}
+				<BoardReview plan={board} {zh} />
+			{/if}
+		{/if}
+		{#snippet snapshots()}
+			<strong>{zh ? '修改前' : 'Before'}</strong>
+			<pre>{pretty(operation.before)}</pre>
+			<strong>{zh ? '修改后' : 'After'}</strong>
+			<pre>{pretty(operation.after)}</pre>
+			<label>
+				{zh ? '工具参数' : 'Arguments'}<textarea rows="4" bind:value={edited} readonly={lock}></textarea>
+			</label>
+		{/snippet}
+		{#if board}
+			<details>
+				<summary>{zh ? '查看原始内容或编辑参数' : 'Review raw changes or edit arguments'}</summary>
+				<p><code>{operation.tool}</code></p>
+				{@render snapshots()}
+			</details>
+		{:else}
+			{#if deletion}<code>{operation.tool}</code>{/if}
+			{@render snapshots()}
+		{/if}
+		<div class="ar-line ar-review-actions">
 			<button class="action" disabled={lock} onclick={() => decide('reject')}>
 				{zh ? '拒绝' : 'Reject'}
 			</button>

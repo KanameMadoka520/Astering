@@ -30,6 +30,11 @@ impl Layout {
             .find(|r| r["id"] == id)
             .ok_or(ToolError::Missing)
     }
+    fn title(&self, id: i64) -> Value {
+        self.lane(id)
+            .map(|row| row["title"].clone())
+            .unwrap_or_default()
+    }
     fn fallback(&self) -> i64 {
         if self.default > 0 && self.lane(self.default).is_ok() {
             return self.default;
@@ -161,6 +166,9 @@ async fn locked(
             .map_err(map_error)?;
         let item = tasks::one(&mut tx, actor, task).await.map_err(map_error)?;
         before["task"] = read::card(&item);
+        if item["routine"]["enabled"] == true {
+            before["task"]["active_routine"] = true.into();
+        }
         before["policy"] = mutations::inspect_policy(&mut tx, task, v)
             .await
             .map_err(map_error)?;
@@ -173,6 +181,13 @@ async fn locked(
         "update_bucket" => {
             let b = id()?;
             before["bucket"] = summary(layout.lane(b.0)?);
+            before["bucket"]["order"] = (layout
+                .rows
+                .iter()
+                .position(|row| row["id"] == b.0)
+                .ok_or(ToolError::Missing)?
+                + 1)
+            .into();
             layout.change(args, Some(b), &mut after)?
         }
         "delete_bucket" => {
@@ -234,6 +249,10 @@ async fn locked(
             }
             after["default_bucket_id"] = default.into();
             after["done_bucket_id"] = done.into();
+            before["default_title"] = layout.title(layout.default);
+            before["done_title"] = layout.title(layout.done);
+            after["default_title"] = layout.title(default);
+            after["done_title"] = layout.title(done);
             Change::Links(default, done)
         }
         "move_task_to_bucket" => {
@@ -243,15 +262,48 @@ async fn locked(
             before["bucket_id"] = before["policy"]["bucket_id"].clone();
             after["bucket_title"] = row["title"].clone();
             after["enters_done"] = (layout.done == b.0).into();
-            if before["bucket_id"] != b.0 {
+            let from = BucketId(before["bucket_id"].as_i64().ok_or(ToolError::Missing)?);
+            let done = before["task"]["done"].as_bool().ok_or(ToolError::Missing)?;
+            before["bucket_title"] = layout.title(from.0);
+            let mut target = b;
+            let (effect, completed) = if from == b {
+                ("unchanged", done)
+            } else if b.0 == layout.done && !done {
+                match mutations::repeat_destination(&mut tx, t, &lane, from)
+                    .await
+                    .map_err(map_error)?
+                {
+                    Some(returned) => {
+                        target = returned;
+                        ("advance", false)
+                    }
+                    None => ("complete", true),
+                }
+            } else if from.0 == layout.done && done {
+                ("reopen", false)
+            } else {
+                ("move", done)
+            };
+            if before["task"]["active_routine"] == true && completed != done {
+                return Err(ToolError::Conflict);
+            }
+            after["effect"] = effect.into();
+            after["target_bucket_id"] = target.0.into();
+            after["target_title"] = layout.title(target.0);
+            after["done"] = completed.into();
+            if from != target {
                 if let Some(saved) = saved.as_ref() {
+                    let target_row = layout.lane(target.0)?;
                     mutations::require_capacity(
-                        (row["limit"].as_i64().unwrap_or_default(), saved.count(b)),
+                        (
+                            target_row["limit"].as_i64().unwrap_or_default(),
+                            saved.count(target),
+                        ),
                         1,
                     )
                     .map_err(map_error)?;
                 } else {
-                    mutations::check_capacity(&mut tx, v, b, p, t)
+                    mutations::check_capacity(&mut tx, v, target, p, t)
                         .await
                         .map_err(map_error)?;
                 }
@@ -402,10 +454,14 @@ pub(in crate::assistant) async fn execute(
             let saved = mutations::inspect_policy(&mut tx, task, v)
                 .await
                 .map_err(map_error)?;
-            if saved["bucket_id"] != moved["bucket_id"] {
+            let item = tasks::one(&mut tx, &actor, task).await.map_err(map_error)?;
+            if saved["bucket_id"] != moved["bucket_id"]
+                || moved["bucket_id"] != plan.after["target_bucket_id"]
+                || item["done"] != plan.after["done"]
+            {
                 return Err(ToolError::Conflict);
             }
-            json!({"task_id":task,"bucket_id":moved["bucket_id"],"requested_bucket_id":b,"task":read::card(&tasks::one(&mut tx,&actor,task).await.map_err(map_error)?)})
+            json!({"task_id":task,"bucket_id":moved["bucket_id"],"requested_bucket_id":b,"task":read::card(&item)})
         }
         Change::Policy(task) => {
             let changed = mutations::apply_policy(&mut tx, p, task, v, args)

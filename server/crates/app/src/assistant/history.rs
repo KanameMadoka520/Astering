@@ -1,0 +1,151 @@
+//! A document may outlive project membership or a model profile. Neither
+//! an encrypted result nor an older operation grants access to the agent.
+use super::*;
+use astering_conversations::HistoricalResult;
+
+/// At most twelve recent writes are inspected together. Only an explicit
+/// single read_tool_result can ask for content, and never invokes execute.
+pub(super) async fn visible(
+    app: &Application,
+    actor: &Principal,
+    options: &Options,
+    rows: &[HistoricalResult<'_>],
+) -> ToolResult<Vec<bool>> {
+    if rows.len() > 12 || (rows.len() != 1 && rows.iter().any(|r| r.request_content)) {
+        return Err(ToolError::Denied);
+    }
+    active(app, actor).await?;
+    let mut allowed = vec![false; rows.len()];
+    let mut snapshot = None;
+    let user = Actor(actor.clone());
+    for (i, row) in rows.iter().enumerate() {
+        let Some(tool) = catalog::TOOLS
+            .iter()
+            .find(|t| t.name == row.tool && enabled(&t.name) && options.allows(t))
+        else {
+            continue;
+        };
+        if row.result.len() > 8 * 1024 * 1024
+            || row.arguments.len() > 256 * 1024
+            || row.project_ids.len() > 100
+        {
+            continue;
+        }
+        if tool.effect == Effect::Read {
+            if row.request_content {
+                allowed[i] = same_read(app, actor, row).await;
+            }
+            continue;
+        }
+        if !row.has_operation {
+            continue;
+        }
+        if tool.module == Module::Notes {
+            // Personal notes have no team grants and the thread is bound
+            // to its owner before any historical references are considered.
+            allowed[i] = true;
+            continue;
+        }
+        if snapshot.is_none() {
+            snapshot = Some(app.snapshot(&user).await.map_err(map_error)?);
+        }
+        let Some((tx, acl)) = snapshot.as_mut() else {
+            continue;
+        };
+        let Ok(payload) = serde_json::from_str::<Value>(row.result) else {
+            continue;
+        };
+        if !payload.is_object() {
+            continue;
+        }
+        allowed[i] = match tool.module {
+            Module::ProjectTasks => projects_visible(acl, options, row, &payload),
+            Module::Compass => {
+                let key = if row.tool.ends_with("_space") {
+                    "id"
+                } else {
+                    "space_id"
+                };
+                let Some(space) = payload[key].as_i64().filter(|id| *id > 0) else {
+                    continue;
+                };
+                let need = if key == "id" { 2 } else { 1 };
+                compass::access(tx, user.id(), space, false)
+                    .await
+                    .is_ok_and(|r| r >= need)
+            }
+            Module::Notes => false,
+        };
+    }
+    drop(snapshot);
+    active(app, actor).await?;
+    Ok(allowed)
+}
+
+/// A former list may include objects a caller can no longer see, including
+/// children formerly shared from other projects. Check the original read
+/// through the same scoped projection. Changed results require a fresh read.
+async fn same_read(app: &Application, actor: &Principal, row: &HistoricalResult<'_>) -> bool {
+    let Ok(data) = serde_json::from_str::<Value>(row.result) else {
+        return false;
+    };
+    let Ok(call) = serde_json::from_value::<Call>(json!({"id":"historical-read","type":"function",
+        "function":{"name":row.tool,"arguments":row.arguments}}))
+    else {
+        return false;
+    };
+    let Ok(args) = catalog::arguments(&call) else {
+        return false;
+    };
+    read_authorized(app, actor, row.tool, args)
+        .await
+        .is_ok_and(|now| now == data)
+}
+
+fn projects_visible(
+    acl: &crate::access::Access,
+    options: &Options,
+    row: &HistoricalResult<'_>,
+    payload: &Value,
+) -> bool {
+    let ids = row.project_ids;
+    if !options.write_project_ids.is_empty()
+        && (ids.is_empty() || ids.iter().any(|id| !options.write_project_ids.contains(id)))
+    {
+        return false;
+    }
+    if ids.is_empty() {
+        return match row.tool {
+            "create_label" | "save_chat_image_to_drive" => true,
+            "create_project" => payload["id"]
+                .as_i64()
+                .is_some_and(|id| acl.permission(ProjectId(id)).is_ok_and(|level| level >= 2)),
+            // Saved filters can include tasks from several projects. Do not
+            // infer access from the filter owner or a negative project ID.
+            _ => false,
+        };
+    }
+    let level = if grants::writes(row.tool)
+        || checkpoints::writes(row.tool)
+        || row.tool == "set_view_buckets"
+    {
+        2
+    } else {
+        1
+    };
+    ids.iter()
+        .all(|id| *id > 0 && acl.permission(ProjectId(*id)).is_ok_and(|n| n >= level))
+        && scoped_projects(payload, ids)
+}
+fn scoped_projects(value: &Value, ids: &[i64]) -> bool {
+    match value {
+        Value::Array(items) => items.iter().all(|v| scoped_projects(v, ids)),
+        Value::Object(map) => map.iter().all(|(k, v)| {
+            if k == "project_id" {
+                return v.as_i64().is_some_and(|id| ids.contains(&id));
+            }
+            scoped_projects(v, ids)
+        }),
+        _ => true,
+    }
+}

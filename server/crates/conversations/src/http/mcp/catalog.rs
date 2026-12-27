@@ -57,14 +57,34 @@ impl Connection {
         tool: &Tool,
         input: &Options,
     ) -> std::result::Result<(), ToolError> {
+        self.permits(tool.read_only, tool.destructive, input)
+    }
+    pub(in crate::http) fn permits_history(
+        &self,
+        remote: &crate::detail::wire::MCPPreparedOperation,
+        input: &Options,
+    ) -> bool {
+        let policy = self.policy(&remote.tool);
+        self.id == remote.server_id
+            && self.revision == remote.connection_revision
+            && !self.revision.is_empty()
+            && policy == (remote.read_only, remote.destructive)
+            && self.permits(policy.0, policy.1, input).is_ok()
+    }
+    fn permits(
+        &self,
+        read_only: bool,
+        destructive: bool,
+        input: &Options,
+    ) -> std::result::Result<(), ToolError> {
         if !self.enabled || !input.mcp_server_ids.contains(&self.id) {
             return Err(ToolError::Denied);
         }
-        if !tool.read_only
+        if !read_only
             && (input.mode != Mode::Write
                 || !input.write_project_ids.is_empty()
                 || !self.allow_write
-                || tool.destructive && !self.allow_delete)
+                || destructive && !self.allow_delete)
         {
             return Err(ToolError::Denied);
         }
@@ -74,6 +94,39 @@ impl Connection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn historical_mcp_needs_the_current_selection_revision_and_write_scope() {
+        let mut c = Connection {
+            id: "one".into(),
+            revision: "r2".into(),
+            enabled: true,
+            allow_write: true,
+            allow_delete: true,
+            ..Default::default()
+        };
+        let mut row = crate::detail::wire::MCPPreparedOperation {
+            server_id: c.id.clone(),
+            connection_revision: c.revision.clone(),
+            tool: "change_task".into(),
+            destructive: true,
+            ..Default::default()
+        };
+        let mut input = Options {
+            mcp_server_ids: vec![c.id.clone()],
+            ..Default::default()
+        };
+        assert!(!c.permits_history(&row, &input));
+        input.mode = Mode::Write;
+        assert!(c.permits_history(&row, &input));
+        input.write_project_ids.push(42);
+        assert!(!c.permits_history(&row, &input));
+        input.write_project_ids.clear();
+        c.revision = "r3".into();
+        assert!(!c.permits_history(&row, &input));
+        row.connection_revision = c.revision.clone();
+        c.enabled = false;
+        assert!(!c.permits_history(&row, &input));
+    }
     #[test]
     fn wallos_policy_requires_exact_name_and_origin() {
         let mut c = Connection {

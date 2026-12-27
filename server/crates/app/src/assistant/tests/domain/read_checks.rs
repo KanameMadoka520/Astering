@@ -51,6 +51,38 @@ pub(super) async fn run(app: Application) {
         .await
         .unwrap();
     assert_eq!(up["related_tasks"]["parenttask"][0]["id"], task);
+    // Reading a previous result must also recheck grants on related
+    // projects, not just the root task or the old actor's module selection.
+    let key = json!({"id":task}).to_string();
+    let raw = detail.to_string();
+    let item = astering_conversations::HistoricalResult {
+        tool: "get_task",
+        arguments: &key,
+        result: &raw,
+        request_content: true,
+        project_ids: &[],
+        has_operation: false,
+    };
+    let defaults = Options::default();
+    assert_eq!(
+        app.history_access(&reader, &defaults, &[item])
+            .await
+            .unwrap(),
+        [true]
+    );
+    assert_eq!(
+        app.history_access(&visitor, &defaults, &[item])
+            .await
+            .unwrap(),
+        [false]
+    );
+    let none: Options =
+        serde_json::from_value(json!({"mode":"read","tool_modules":{"project_tasks":"off"}}))
+            .unwrap();
+    assert_eq!(
+        app.history_access(&reader, &none, &[item]).await.unwrap(),
+        [false]
+    );
     sqlx::query("DELETE FROM users_projects WHERE user_id=73 AND project_id=$1")
         .bind(private)
         .execute(&app.0.pool)
@@ -63,6 +95,89 @@ pub(super) async fn run(app: Application) {
             .is_err()
     );
 
+    assert_eq!(
+        app.history_access(&reader, &defaults, &[item])
+            .await
+            .unwrap(),
+        [false]
+    );
+    let writes: Options = serde_json::from_value(json!({"mode":"write"})).unwrap();
+    let limited: Options =
+        serde_json::from_value(json!({"mode":"write","write_project_ids":[project]})).unwrap();
+    let receipt = astering_conversations::HistoricalResult {
+        tool: "relate_tasks",
+        arguments: "{}",
+        result: "{}",
+        project_ids: &[project, private],
+        has_operation: true,
+        request_content: false,
+    };
+    assert_eq!(
+        app.history_access(&owner, &writes, &[receipt])
+            .await
+            .unwrap(),
+        [true]
+    );
+    assert_eq!(
+        app.history_access(&owner, &defaults, &[receipt])
+            .await
+            .unwrap(),
+        [false]
+    );
+    assert_eq!(
+        app.history_access(&owner, &limited, &[receipt])
+            .await
+            .unwrap(),
+        [false]
+    );
+    assert_eq!(
+        app.history_access(&reader, &writes, &[receipt])
+            .await
+            .unwrap(),
+        [false]
+    );
+    sqlx::query("UPDATE users_projects SET permission=1 WHERE user_id=73 AND project_id=$1")
+        .bind(project)
+        .execute(&app.0.pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO users_projects(user_id,project_id,permission,created,updated) VALUES(73,$1,1,now(),now())").bind(private).execute(&app.0.pool).await.unwrap();
+    assert_eq!(
+        app.history_access(&reader, &writes, &[receipt])
+            .await
+            .unwrap(),
+        [true]
+    );
+    sqlx::query("DELETE FROM users_projects WHERE user_id=73 AND project_id=$1")
+        .bind(private)
+        .execute(&app.0.pool)
+        .await
+        .unwrap();
+    let body = astering_conversations::HistoricalResult {
+        request_content: true,
+        ..receipt
+    };
+    assert_eq!(
+        app.history_access(&reader, &writes, &[body]).await.unwrap(),
+        [false]
+    );
+    let hidden = json!({"items":[{"project_id":private}]}).to_string();
+    let ambiguous = astering_conversations::HistoricalResult {
+        result: &hidden,
+        project_ids: &[project],
+        ..receipt
+    };
+    assert_eq!(
+        app.history_access(&reader, &writes, &[ambiguous])
+            .await
+            .unwrap(),
+        [false]
+    );
+    sqlx::query("UPDATE users_projects SET permission=0 WHERE user_id=73 AND project_id=$1")
+        .bind(project)
+        .execute(&app.0.pool)
+        .await
+        .unwrap();
     let list = invoke(
         &app,
         &reader,

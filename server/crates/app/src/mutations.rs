@@ -26,7 +26,7 @@ pub(crate) mod schedule;
 pub use ordering::position;
 pub(crate) use repeat::{
     apply_policy, inspect_policy, patch as patch_policy, read as read_policy,
-    update as update_policy,
+    saved_destination as repeat_destination, update as update_policy,
 };
 
 #[derive(Clone, Deserialize)]

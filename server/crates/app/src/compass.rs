@@ -105,7 +105,7 @@ async fn team(db: &mut PgConnection, uid: i64, tid: i64, lock: bool) -> Result<i
 
 /// Lock order matches membership management. The immutable parent ID is
 /// resolved first, then the team, then the space, then entries and images.
-async fn access(db: &mut PgConnection, uid: i64, sid: i64, write: bool) -> Result<i32> {
+pub(crate) async fn access(db: &mut PgConnection, uid: i64, sid: i64, write: bool) -> Result<i32> {
     let (owner, tid) =
         sqlx::query_as::<_, (i64, i64)>("SELECT owner_id,team_id FROM compass_spaces WHERE id=$1")
             .bind(sid)

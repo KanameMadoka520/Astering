@@ -1,7 +1,10 @@
+import { boardScope, columns } from './boardProposal'
+import { projectID } from '../filters/model'
 import type { RunResult } from '@sdk/types.gen'
 import type { Session } from '../core/session'
 import {
 	receipts,
+	fields as snapshot,
 	positive,
 	hash,
 	imageTools as changes,
@@ -101,6 +104,23 @@ export function affectedResources(run: RunResult) {
 		}
 		if (op.tool === 'create_label' || op.tool.endsWith('_task_label')) labels = true
 		if (compassWrites.has(op.tool)) compass = true
+		if (columns.has(op.tool) && op.project_ids?.length === 0) {
+			const before = snapshot(op.before),
+				after = snapshot(op.after)
+			if (!before || !after) continue
+			const scope = boardScope(op, before, after)
+			if (!scope || scope.project >= -1) continue
+			projects.add(scope.project)
+			if (op.tool === 'set_view_buckets' || op.tool === 'delete_bucket') metadata = true
+			if (op.tool === 'move_task_to_bucket' || op.tool === 'set_task_repeat_bucket') {
+				const task = before.task as { id?: unknown; project_id?: unknown } | undefined
+				if (task && positive(task.id) && task.id === after.task_id && positive(task.project_id)) {
+					tasks.add(task.id)
+					projects.add(task.project_id)
+				}
+			}
+			continue
+		}
 		if (!boardWrites.has(op.tool) || !op.project_ids?.length || !op.project_ids.every(positive)) continue
 		for (const project of op.project_ids) projects.add(project)
 		if (op.tool === 'set_view_buckets' || op.tool === 'delete_bucket') metadata = true
@@ -144,6 +164,7 @@ export function affectedResources(run: RunResult) {
 		(notes && key === 'notes' && id !== 'preferences') ||
 		(compass && key === 'compass' && id !== 'teams') ||
 		(projects.size > 0 && (key === 'upcoming' || key === 'calendar-tasks')) ||
+		(key === 'saved-filter' && typeof id === 'number' && positive(id) && projects.has(projectID(id))) ||
 		(regional.has(String(key)) && projects.has(Number(id))) ||
 		(projects.size > 0 && (key === 'board' || key === 'views') && typeof id === 'number' && id < 0) ||
 		(taskDetails.has(String(key)) && tasks.has(Number(id)))
@@ -156,14 +177,12 @@ export async function syncActions(session: Session, run: RunResult) {
 }
 
 export function deletionPlan(op: import('@sdk/types.gen').Operation) {
-	if (op.external || op.tool !== 'delete_bucket' || op.project_ids?.length !== 1) return
+	if (op.external || op.tool !== 'delete_bucket') return
 	try {
 		const before = JSON.parse(op.before ?? ''),
 			after = JSON.parse(op.after ?? '')
 		if (
-			before.project_id !== op.project_ids[0] ||
-			before.project_id !== after.project_id ||
-			before.view_id !== after.view_id ||
+			!boardScope(op, before, after) ||
 			before.bucket?.id !== after.bucket_id ||
 			!positive(after.bucket_id) ||
 			!positive(after.destination_bucket_id) ||

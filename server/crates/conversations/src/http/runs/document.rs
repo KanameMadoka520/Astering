@@ -188,6 +188,7 @@ impl Source<'_> {
         doc: &mut Document,
         mut input: Request,
         fp: String,
+        lease: &worker::Lease,
     ) -> Result<(Value, Engine)> {
         let model = self.selection;
         let record = Record::from_bytes(self.raw, self.id)?;
@@ -244,31 +245,25 @@ impl Source<'_> {
             let mut m = Message::new("user", &t.prompt);
             for s in &t.steering {
                 m.content.push('\n');
+                if s.status != "applied" {
+                    m.content.push_str("[Previous steering was pending when that turn ended. Do not execute automatically.] ");
+                }
                 m.content.push_str(&s.message)
             }
             if !t.attachments.is_empty() {
                 earlier.push((history.len(), turn));
             }
             history.push(m);
-            for action in t
-                .result
-                .actions
-                .iter()
-                .filter(|a| a.success && a.tool == "ask_user")
-            {
-                if let (Ok(raw), Ok(reply)) = (
-                    serde_json::from_str::<Value>(&action.arguments),
-                    serde_json::from_str::<Value>(&action.result),
-                ) && let (Some(q), Some(answer)) =
-                    (raw["question"].as_str(), reply["answer"].as_str())
-                {
-                    history.push(Message::new("assistant", q));
-                    history.push(Message::new("user", answer));
-                }
+            for (question, answer) in history::clarifications(t) {
+                history.push(Message::new("assistant", question));
+                history.push(Message::new("user", answer));
             }
             if !t.result.reply.is_empty() {
                 history.push(Message::new("assistant", &t.result.reply))
             }
+        }
+        if let Some(summary) = history::summary(lease, &input.options, &view.turns, through) {
+            history.push(summary);
         }
         let mut msg = Message::new("user", &input.message);
         let mut attachments = Vec::new();

@@ -154,11 +154,40 @@ pub(super) async fn run(app: Application) {
         json!({"id":entry,"revision":3,"title":"Later"}),
     );
     let stale = app.prepare(&reader, &edit).await.unwrap();
+    let grants: Options =
+        serde_json::from_value(json!({"mode":"write","tool_modules":{"compass":"write"}})).unwrap();
+    let raw = created.to_string();
+    let receipt = astering_conversations::HistoricalResult {
+        tool: "create_compass_entry",
+        arguments: "{}",
+        result: &raw,
+        request_content: true,
+        project_ids: &[],
+        has_operation: true,
+    };
+    assert_eq!(
+        app.history_access(&reader, &grants, &[receipt])
+            .await
+            .unwrap(),
+        [true]
+    );
+    assert_eq!(
+        app.history_access(&reader, &limited, &[receipt])
+            .await
+            .unwrap(),
+        [false]
+    );
     sqlx::query("DELETE FROM team_members WHERE user_id=73 AND team_id=$1")
         .bind(group)
         .execute(&app.0.pool)
         .await
         .unwrap();
+    assert_eq!(
+        app.history_access(&reader, &grants, &[receipt])
+            .await
+            .unwrap(),
+        [false]
+    );
     assert!(
         app.execute(&reader, &edit, &stale, Uuid::new_v4())
             .await

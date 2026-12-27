@@ -1,7 +1,7 @@
 //! Sent files and results belong to a single authenticated conversation.
 //! Never take a drive ID, owner or conversation ID from model arguments.
 use super::*;
-use crate::detail::wire::{Action, ChatAttachment};
+use crate::detail::wire::{Action, ChatAttachment, Operation};
 use astering_agent_runtime::Definition;
 
 type Outcome<T> = std::result::Result<T, ToolError>;
@@ -182,22 +182,11 @@ impl Worker {
                     return Err(ToolError::Invalid);
                 }
                 let key = read.result_ref.clone();
-                let action =
-                    self.lease
-                        .read_chat(move |_, _, _, chat| {
-                            chat.turns
-                                .into_iter()
-                                .rev()
-                                .flat_map(|t| {
-                                    t.result.actions.into_iter().chain(
-                                        t.result.subagents.into_iter().flat_map(|c| c.actions),
-                                    )
-                                })
-                                .find(|a| a.result_ref == key)
-                                .ok_or(Error::Missing)
-                        })
-                        .await?;
-                if !self.readable(&action, domain) {
+                let (action, operation) = self
+                    .lease
+                    .read_chat(move |_, _, _, chat| history::lookup(chat, &key))
+                    .await?;
+                if !self.readable(&action, operation.as_ref(), domain).await {
                     return Err(ToolError::Denied);
                 }
                 read.page(&action)
@@ -205,22 +194,57 @@ impl Worker {
             _ => Err(ToolError::Denied),
         }
     }
-    fn readable(&self, action: &Action, domain: &[Definition]) -> bool {
+    async fn readable(
+        &self,
+        action: &Action,
+        operation: Option<&Operation>,
+        domain: &[Definition],
+    ) -> bool {
         match action.tool.as_str() {
             "read_tool_result" | "find_tools" | "find_mcp_tools" | "delegate_tasks" => false,
             "web_search" => self.engine.input.search_mode != astering_agent_runtime::Search::Off,
             "ask_user" | "list_chat_attachments" | "view_attachment" => true,
             "call_mcp_tool" => {
+                let Some(op) = operation.filter(|op| {
+                    op.status == "succeeded"
+                        && op.tool == action.tool
+                        && op.arguments == action.arguments
+                        && action.success
+                }) else {
+                    return false;
+                };
+                let Some(remote) = op.external.as_ref() else {
+                    return false;
+                };
                 let Ok(input) = serde_json::from_str::<Value>(&action.arguments) else {
                     return false;
                 };
-                input["server_id"]
-                    .as_str()
-                    .is_some_and(|id| self.engine.mcp_revisions.contains_key(id))
+                remote.server_id == input["server_id"].as_str().unwrap_or_default()
+                    && remote.tool == input["tool_name"].as_str().unwrap_or_default()
+                    && self.selected_mcp().await.is_ok_and(|peers| {
+                        peers
+                            .get(&remote.server_id)
+                            .is_some_and(|peer| peer.permits_history(remote, &self.engine.input))
+                    })
             }
-            name => domain
-                .iter()
-                .any(|d| d.name == name && self.engine.input.allows(d)),
+            name => {
+                if !domain
+                    .iter()
+                    .any(|d| d.name == name && self.engine.input.allows(d))
+                {
+                    return false;
+                }
+                let Some(mut item) = history::evidence(action, operation) else {
+                    return false;
+                };
+                item.request_content = true;
+                self.lease
+                    .api
+                    .tools
+                    .history_access(&self.lease.actor, &self.engine.input, &[item])
+                    .await
+                    .is_ok_and(|flags| flags == [true])
+            }
         }
     }
 

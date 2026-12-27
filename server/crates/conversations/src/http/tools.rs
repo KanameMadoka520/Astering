@@ -69,6 +69,20 @@ impl ChatImage {
         self.actor == actor.user_id.get() && self.hash == hash
     }
 }
+/// A prior, successful action from this principal's authenticated thread.
+/// Its arguments, payload and scope are evidence only, never authorization.
+/// The callee must use current grants. This local bridge must not perform
+/// writes, contact providers or call back into conversation storage.
+#[derive(Clone, Copy)]
+pub struct HistoricalResult<'a> {
+    /// Only an explicit read_tool_result may require fresh read-model checks.
+    pub request_content: bool,
+    pub tool: &'a str,
+    pub arguments: &'a str,
+    pub result: &'a str,
+    pub project_ids: &'a [i64],
+    pub has_operation: bool,
+}
 /// Catalog entries are potential capabilities, never grants. The principal is
 /// extracted by Identity. Implementations must scope each lookup to that actor
 /// and re-check versions, permission and target projects in the same SQL
@@ -81,6 +95,16 @@ pub trait Tools: Send + Sync {
         _options: &Options,
     ) -> Result<Vec<Definition>, ToolError> {
         Ok(vec![])
+    }
+    /// Return one bit per item. A missing implementation or partial answer
+    /// withholds every reference. Domain permits are never cached on disk.
+    async fn history_access(
+        &self,
+        _actor: &Principal,
+        _options: &Options,
+        _rows: &[HistoricalResult<'_>],
+    ) -> Result<Vec<bool>, ToolError> {
+        Err(ToolError::Denied)
     }
     async fn prepare(&self, _actor: &Principal, _call: &Call) -> Result<Plan, ToolError> {
         Err(ToolError::Denied)

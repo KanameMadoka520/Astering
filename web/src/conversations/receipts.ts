@@ -18,7 +18,7 @@ const level = (v: unknown): v is Level => levels.some((x) => x === v)
 type Fields = Record<string, unknown>
 export const positive = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0
 export const hash = (h: unknown): h is string => typeof h === 'string' && /^[a-f0-9]{64}$/.test(h)
-function fields(raw?: string): Fields | undefined {
+export function fields(raw?: string): Fields | undefined {
 	if (!raw) return
 	try {
 		const value: unknown = JSON.parse(raw)

@@ -172,7 +172,7 @@ async fn dispatch(
                 raw: &raw,
             };
             let (turn, mut engine) = match command {
-                Command::New(input, fp) => source.start(&mut doc, *input, fp)?,
+                Command::New(input, fp) => source.start(&mut doc, *input, fp, &lease)?,
                 Command::Review(input) => {
                     let mut turn = doc.last()?;
                     let state = recovery::review(&source, owner, &doc, &mut turn, &input)?;

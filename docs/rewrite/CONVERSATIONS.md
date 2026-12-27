@@ -571,3 +571,12 @@ nice -n 15 cargo test --locked -j1 -p astering-agent-runtime --lib
 nice -n 15 cargo test --locked -j1 --all-features -p astering-conversations --lib
 nice -n 15 cargo test --locked -j1 --all-features -p astering-conversations --lib -- --include-ignored --test-threads=1 resume_v81 private_profiles time_tests
 ```
+
+### 看板变更在审核时显示实际落点
+
+阿罗娜在人工审核中显示变更前后的栏目、真实任务名、手动排序前后位次、任务完成状态，以及周期任务推进后的实际归位栏目。保留原始参数和编辑入口，修改参数立即撤下旧预览及批准按钮。保存筛选视图单独显示筛选编号和来源项目。回执只刷新已落盘的相关项目、栏目和筛选缓存。
+
+服务端用同一重复归位函数预测和执行移动。移动进已满的完成栏时，若重复任务实际回原栏目，使用实际落点检查容量。审批期间若任务、归位规则、栏目或排序版本变化，原提案失效。事务提交前检查保存的栏目和完成状态，发生差异时回滚。排序预览按旧位置列出所选任务，用只读投影计算每一项的新位次。
+
+- 前端在 `web` 执行 `pnpm exec vitest run src/conversations` 和 `pnpm typecheck`。本机 `server/target/conversations-{board1,boardtype3}.log` 为 61 项通过和零错误零警告。
+- 按本页浏览器夹具运行 `browser_journey`，额外设置 `ASTERING_BOARD_REVIEW_ONLY=1 ASTERING_CONVERSATIONS_SMOKE=1 ASTERING_TEST_MODEL=local`。此组替换一条已鉴权的会话读取响应，以固定名次和归位规则。WebKit 的服务工作线程会绕过 Playwright 拦截，所以只在此组关闭它。Chromium 与 WebKit 均在 1440 中文和 320 英文通过，见 `server/target/conversations-browser-{chromium-board2,webkit-board3}.log`。数据库执行另测。

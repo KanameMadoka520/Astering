@@ -764,6 +764,26 @@
 .ar-app dialog::backdrop {
 	background: #0b141c70;
 }
+.ar-app dialog.ar-operation {
+	width: min(36rem, calc(100vw - 24px));
+}
+.ar-operation details {
+	flex-shrink: 0;
+}
+.ar-operation summary {
+	padding-block: 10px;
+}
+.ar-operation .ar-line.ar-review-actions {
+	position: sticky;
+	bottom: -14px;
+	z-index: 1;
+	flex-shrink: 0;
+	background: var(--surface);
+	margin-bottom: 0;
+	padding-block: 8px;
+	border-top: 1px solid var(--line);
+	border-bottom: 0;
+}
 .ar-modal[open] {
 	display: flex;
 	flex-direction: column;

@@ -76,6 +76,7 @@ mod api;
 pub(super) use api::automated;
 mod compact;
 mod document;
+mod history;
 mod events;
 mod purge;
 pub(super) mod recovery;
