@@ -116,13 +116,24 @@ impl Application {
         let capture_hooks = webhooks::capture()?;
         let mail = notifications::mail::Options::load()?;
         let (options, returns) = config::database::Limits::load()?.options(cfg.connections);
+        let explicit_namespace = config::database::explicit_namespace(&cfg.database);
         let pool=options
             .acquire_timeout(Duration::from_secs(5))
             .after_connect(move |db,_|Box::pin(async move {
-                sqlx::query("SELECT set_config('TimeZone','UTC',false), set_config('statement_timeout','15s',false), set_config('lock_timeout','4s',false),set_config('astering.capture_hooks',$1,false),set_config('astering.capture_mail',$2,false),set_config('astering.mail_reminders',$3,false)")
+                // An explicit startup namespace selects an existing data set.
+                // Otherwise ignore role defaults and use the installed schema.
+                sqlx::query("SELECT pg_catalog.set_config('search_path',CASE WHEN $4::boolean
+                         THEN pg_catalog.current_setting('search_path') ELSE 'public,pg_temp' END,false),
+                    pg_catalog.set_config('TimeZone','UTC',false),
+                    pg_catalog.set_config('statement_timeout','15s',false),
+                    pg_catalog.set_config('lock_timeout','4s',false),
+                    pg_catalog.set_config('astering.capture_hooks',$1,false),
+                    pg_catalog.set_config('astering.capture_mail',$2,false),
+                    pg_catalog.set_config('astering.mail_reminders',$3,false)")
                     .bind(if capture_hooks{"on"}else{"off"})
                     .bind(if mail.capture{"on"}else{"off"})
-                    .bind(if mail.reminders{"on"}else{"off"}).execute(db).await?;
+                    .bind(if mail.reminders{"on"}else{"off"})
+                    .bind(explicit_namespace).execute(db).await?;
                 Ok(())
             })).connect_with(cfg.database.clone()).await.map_err(|_|"Cannot connect to PostgreSQL")?;
         Self::configure_factors(&mut cfg, &pool).await?;

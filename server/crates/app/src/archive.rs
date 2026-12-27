@@ -171,6 +171,7 @@ impl Config {
         let Some((cmd, opts)) = args.split_first() else {
             return Err(USAGE);
         };
+        crate::config::database::require_public(&self.database)?;
         match cmd.as_str() {
             "dump" => dump::run(self, opts).await,
             "restore" => restore::run(self, opts).await,

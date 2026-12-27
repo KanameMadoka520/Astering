@@ -8,6 +8,42 @@ use tokio::sync::mpsc;
 
 type Check<T> = Result<T, &'static str>;
 
+/// PostgreSQL startup options use either `-cname=value`, `-c name=value`
+/// or `--name=value`. SQLx `options[search_path]` uses the second form.
+fn namespaces(connection: &PgConnectOptions) -> impl Iterator<Item = &str> {
+    connection
+        .get_options()
+        .unwrap_or_default()
+        .split_ascii_whitespace()
+        .filter_map(|arg| {
+            let setting = arg
+                .strip_prefix("-c")
+                .or_else(|| arg.strip_prefix("--"))
+                .unwrap_or(arg);
+            let (key, value) = setting.split_once('=')?;
+            (key.eq_ignore_ascii_case("search_path") || key.eq_ignore_ascii_case("search-path"))
+                .then_some(value)
+        })
+}
+
+/// Do not redirect a startup-selected data set to another tenant.
+pub(crate) fn explicit_namespace(connection: &PgConnectOptions) -> bool {
+    namespaces(connection).next().is_some()
+}
+
+/// The migration manifest, trigger bodies and backup formats name public
+/// directly. Never silently inspect or edit public for a different namespace.
+pub(crate) fn require_public(connection: &PgConnectOptions) -> Check<()> {
+    if namespaces(connection).any(|value| {
+        !value.eq_ignore_ascii_case("public") && !value.eq_ignore_ascii_case("public,pg_temp")
+    }) {
+        return Err(
+            "This command requires the public schema. Check the PostgreSQL search_path and target database.",
+        );
+    }
+    Ok(())
+}
+
 fn endpoint(raw: &str) -> Check<(&str, u16)> {
     const INVALID: &str = "Expected a PostgreSQL host, [IPv6]:port or absolute socket directory";
     if raw.is_empty() || raw.trim() != raw {
@@ -218,6 +254,23 @@ impl Returns {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn maintenance_never_selects_a_different_schema() {
+        for (query, explicit, allowed) in [
+            ("options=-cstatement_timeout%3D5000", false, true),
+            ("options=-csearch_path%3Dpublic", true, true),
+            ("options[search_path]=public,pg_temp", true, true),
+            ("options[search_path]=tenant", true, false),
+            ("options=-csearch_path%3Dtenant", true, false),
+            ("options=--search-path%3Dtenant,public", true, false),
+        ] {
+            let options = format!("postgres://localhost/sample?{query}")
+                .parse()
+                .unwrap();
+            assert_eq!(explicit_namespace(&options), explicit);
+            assert_eq!(require_public(&options).is_ok(), allowed);
+        }
+    }
     #[test]
     fn hosts_and_ports_preserve_socket_and_v6() {
         for (raw, want) in [

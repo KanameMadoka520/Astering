@@ -171,6 +171,7 @@ impl Config {
         if name == "attachment-previews" {
             return previews::run(dry).await;
         }
+        crate::config::database::require_public(&self.database)?;
         let report = run(self, name, dry).await.map_err(|e| e.0)?;
         println!("{name} dry_run={dry} {report}");
         Ok(())

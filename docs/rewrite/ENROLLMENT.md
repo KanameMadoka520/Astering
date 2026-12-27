@@ -49,6 +49,14 @@ database:
 - `maxidleconnections` 缺省 50，上限为业务连接数。0 表示归还即关闭。较小正数约在并发请求结束后 100 毫秒合并回收，慢速连接可在后续检查中收敛。只关闭已经空闲的连接。
 - `maxconnectionlifetime` 以毫秒计。0 表示不按年龄轮换，默认 30 分钟。已借出的连接可完成事务再回收。
 
+### 业务表的查找路径
+
+默认使用 PostgreSQL 的 `public`。HTTP 服务和账号命令在建立每个新连接时设置 `search_path=public,pg_temp`，避免角色名或数据库的默认配置把查询带入其他同名表。升级前请确认应用的业务表在 `public`，并检查这个 schema 的建表权限。
+
+通过受信的数据库连接参数显式指定 `search_path` 时，业务连接池保留该路径。用于读取或操作已经独立安装的数据前，先核实目标数据库、schema 和权限。不要把多个不同租户的命名空间列在同一个搜索路径中。
+
+`database.schema` 仍只支持 `public`。初始化、迁移、数据库检查和修复、整库备份与恢复包含限定名称的表和函数。连接参数显式指向其他 schema 时，相关命令会停止并说明限制。请先在隔离环境把整套数据转到独立数据库的 `public` 并复核，不能只删掉搜索路径选项后继续运行命令。仅测试连通性的 `healthcheck` 不能替代这项核对。
+
 ## 隔离复验
 
 ```sh
@@ -57,3 +65,5 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/database_http.py
 ```
 
 [账户脚本](../../tools/rewrite/defaults_http.py)使用内部测试网络及独立临时库，对照 .81 和 Rust 的真实账户、机器人、个人头像和原件边界，检查已有资料保持不变。[数据库脚本](../../tools/rewrite/database_http.py)只在新建、无外网、无对外端口的临时 PostgreSQL 容器使用生成的一次性证书和虚构账户，检查旧端与新端均可用、证书拒绝行为、Unix 连接、并发上限、回收和重新获取。
+
+数据库脚本还在同一个临时实例上执行两组验证。先让数据库默认指向空的 `other`，确认每次新建业务连接、`user list` 和 `doctor` 仍读取 `public`。再把合成数据整体移到 `selected`，分别用 `options=-csearch_path%3Dselected` 和 `options[search_path]=selected` 验证 HTTP 与账号命令读取同一用户，同时要求检查、迁移、备份、恢复和修复命令在读取或写入空的 `public` 前停止。这两组检查已在 gate46 的 PostgreSQL 15 隔离实例上通过。

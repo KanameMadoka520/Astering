@@ -3,6 +3,7 @@ Exercise mTLS with real certificates, expiry and idle slots over live HTTP.
 """
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+import json
 import os
 from pathlib import Path
 import secrets
@@ -125,8 +126,8 @@ files:
         raise RuntimeError("Legacy server could not use private certificates")
     assert sql("select to_regclass('users')")=="users"
     print("PASS isolated .81 mTLS client, certificate-only network rule, PostgreSQL initialized")
-    def cli(valid=True,**values):
-        proc=sp.run([BIN,"healthcheck","--config",str(profile)],
+    def cli(valid=True,command="healthcheck",**values):
+        proc=sp.run([BIN,command,"--config",str(profile)],
              env={"ASTERING_DATABASE_"+name:val for name,val in values.items()},
              timeout=10,text=True,capture_output=True)
         assert not any(part in proc.stderr+proc.stdout for part in (credentials,"PRIVATE KEY"))
@@ -144,11 +145,13 @@ files:
     print("PASS verified server and client chain, unknown CA and incomplete pairs refused, Unix PG socket")
 
     @contextmanager
-    def rust(**values):
+    def rust(*,url=None,**values):
         with socket.socket() as test:
             test.bind(("127.0.0.1",0))
             listen="127.0.0.1:"+str(test.getsockname()[1])
         extra={"ASTERING_DATABASE_"+key:value for key,value in values.items()}
+        if url:
+            extra["DATABASE_URL"]=url
         proc=sp.Popen([BIN,"web","--config",str(profile)],
                 env={**extra,"ASTERING_SERVICE_INTERFACE":listen},stdout=sp.DEVNULL,stderr=sp.DEVNULL)
         try:
@@ -187,6 +190,49 @@ files:
         eventually(lambda: count()==0)
         lab["call"](base,"/v2/user",token=token)
     print("PASS zero idle retention, lifetime in milliseconds, active account reusable after disconnect")
+
+    # This disposable PostgreSQL instance belongs only to this test. Simulate
+    # a migrated role whose default namespace has no application tables.
+    sql("CREATE SCHEMA other")
+    sql("ALTER DATABASE lab SET search_path = other")
+    assert sql("select current_schema()")=="other"
+    assert sql("select to_regclass('users') IS NULL")=="t"
+    try:
+        cli()
+        cli(command="doctor")
+        cli(False,SCHEMA="other")
+        with rust(MAXIDLECONNECTIONS="0") as base:
+            profile_data=lab["call"](base,"/v2/user",token=token).json()
+            assert profile_data["id"]==uid
+            eventually(lambda: count()==0)
+            lab["call"](base,"/v2/user",token=token)
+        result=sp.run([BIN,"user","list","--email=database@example.test","--config",str(profile)],
+            env={},timeout=10,capture_output=True)
+        assert result.returncode==0
+        assert int(json.loads(result.stdout)["id"])==uid
+        assert sql("SELECT count(*) FROM information_schema.tables WHERE table_schema='other'")=="0"
+    finally:
+        sql("ALTER DATABASE lab RESET search_path")
+    print("PASS web pool, fresh sockets, user CLI and doctor agree on public despite a different role default")
+
+    # Move only this throwaway instance's schema and leave public empty. Verify
+    # a startup-selected namespace can never silently land in another dataset.
+    sql("ALTER SCHEMA public RENAME TO selected")
+    sql("CREATE SCHEMA public")
+    for option in ("options=-csearch_path%3Dselected", "options[search_path]=selected"):
+        url=f"postgres://lab@{db}/lab?sslmode=verify-full&{option}"
+        with rust(url=url) as base:
+            assert lab["call"](base,"/v2/user",token=token).json()["id"]==uid
+        result=sp.run([BIN,"user","list","--email=database@example.test","--config",str(profile)],
+            env={"DATABASE_URL":url},timeout=10,capture_output=True)
+        assert result.returncode==0
+        assert int(json.loads(result.stdout)["id"])==uid
+        for args in (["doctor"], ["migrate","status"], ["dump"], ["restore"], ["repair","file-mime-types","--dry-run"]):
+            result=sp.run([BIN,*args,"--config",str(profile)],env={"DATABASE_URL":url},
+                          timeout=10,capture_output=True,cwd=folder)
+            assert result.returncode and b"requires the public schema" in result.stderr+result.stdout, args[0]
+    assert sql("SELECT count(*) FROM information_schema.tables WHERE table_schema='public'")=="0"
+    print("PASS both explicit client namespaces serve selected data, public-only maintenance commands refused")
 
 
 if __name__=="__main__":

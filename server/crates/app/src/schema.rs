@@ -248,6 +248,7 @@ impl Config {
                 "Usage: astering migrate init|status|list|audit|audit-objects|up|rollback-additions",
             );
         }
+        crate::config::database::require_public(&self.database)?;
         let mut db = PgConnection::connect_with(&self.database)
             .await
             .map_err(|_| "Cannot connect to PostgreSQL")?;

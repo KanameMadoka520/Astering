@@ -47,6 +47,7 @@ impl Config {
             env::consts::OS,
             env::consts::ARCH
         );
+        crate::config::database::require_public(&self.database)?;
         let mut report = Report::default();
         report.check(
             "Working directory",
