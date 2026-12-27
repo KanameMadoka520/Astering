@@ -2,6 +2,7 @@
 //! and notification hooks as native task edits. Never look up a foreign UID
 //! without first restricting the query to the viewer's project scope.
 use super::{parse::Edit, *};
+use crate::access::TaskEvent;
 use crate::{
     mutations::{self, Op},
     tasks::{labels, lifecycle, relations},
@@ -44,6 +45,7 @@ pub(super) async fn store(
         let (id, _) = current.first().ok_or_else(missing)?;
         lifecycle::remove_in(&mut tx, actor, p, *id).await?;
         tx.commit().await?;
+        app.audit(actor, TaskEvent::Deleted(id.0));
         return Ok(StatusCode::NO_CONTENT.into_response());
     };
     let id = if let Some((id, _)) = current.first() {
@@ -74,7 +76,7 @@ pub(super) async fn store(
     if let Some(selected) = edit.labels {
         apply_labels(&mut tx, actor, id, selected).await?;
     }
-    apply_edges(&mut tx, actor, p, id, edit.edges).await?;
+    let events = apply_edges(&mut tx, actor, p, id, edit.edges).await?;
     let updated: NaiveDateTime = sqlx::query_scalar(
         "UPDATE tasks SET updated=clock_timestamp()
         WHERE id=$1 AND project_id=$2 AND deleted_at IS NULL RETURNING updated",
@@ -89,6 +91,17 @@ pub(super) async fn store(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    app.audit(
+        actor,
+        if current.is_empty() {
+            TaskEvent::Created(id.0)
+        } else {
+            TaskEvent::Updated(id.0)
+        },
+    );
+    for event in events {
+        app.audit(actor, event);
+    }
     Ok((
         StatusCode::CREATED,
         [(header::ETAG, agenda::tag(id.0, updated))],
@@ -201,7 +214,8 @@ async fn apply_edges(
     p: ProjectId,
     id: TaskId,
     requested: BTreeSet<(&'static str, String)>,
-) -> Result<()> {
+) -> Result<Vec<TaskEvent>> {
+    let mut events = Vec::new();
     let acl = Access::load(db, actor).await?;
     let candidates = requested.iter().map(|(_, key)| key).collect::<Vec<_>>();
     for uid in &candidates {
@@ -242,6 +256,7 @@ async fn apply_edges(
                 retained.insert((kind, uid));
             } else if kind == "parenttask" || explicit_children {
                 relations::remove_in(db, id, other, &kind).await?;
+                events.push(relations::change(id, other, &kind, false)?);
             }
         }
     }
@@ -267,10 +282,12 @@ async fn apply_edges(
                 json!({"title":format!("DUMMY-UID-{uid}")}),
             )
             .await?;
+            events.push(TaskEvent::Created(other.0));
             targets.insert(uid, other);
             other
         };
         relations::create_in(db, actor, id, other, kind).await?;
+        events.push(relations::change(id, other, kind, true)?);
     }
-    Ok(())
+    Ok(events)
 }
