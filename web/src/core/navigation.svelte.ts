@@ -179,6 +179,7 @@ export class Navigation {
 			return
 		}
 		const url = new URL(location.href)
+		if (id !== this.current.task && /^#comment-[1-9]\d*$/.test(url.hash)) url.hash = ''
 		if (id) url.searchParams.set('task', String(id))
 		else url.searchParams.delete('task')
 		if (url.href === this.url.href || !this.mayLeave()) return

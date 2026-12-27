@@ -3,9 +3,23 @@
 	import type { Card } from '../board/hierarchy'
 	import type { Lang } from '../board/types'
 	import { mountBody } from './media'
-	let { html, task, lang, session }: { html: string; task: Card; lang: Lang; session: Session } = $props()
+	let {
+		html,
+		task,
+		lang,
+		session,
+		change,
+		original,
+	}: {
+		html: string
+		task: Card
+		lang: Lang
+		session: Session
+		change?: (index: number, checked: boolean) => void
+		original?: (id: number) => void
+	} = $props()
 	function content(node: HTMLElement) {
-		return mountBody(node, html, session, task, lang)
+		return mountBody(node, html, session, task, lang, change, original)
 	}
 </script>
 
@@ -41,5 +55,45 @@
 		white-space: pre-wrap;
 		background: var(--dim);
 		padding: 12px;
+	}
+
+	.task-body :global(ul[data-type='taskList']) {
+		list-style: none;
+		padding-inline-start: 0;
+		margin: 0.4em 0;
+	}
+	.task-body :global(li[data-type='taskItem']) {
+		position: relative;
+		padding-inline-start: 2.1rem;
+		min-height: 2.1rem;
+	}
+	.task-body :global(li[data-type='taskItem'] > p) {
+		margin: 0;
+	}
+	.task-body :global(li[data-type='taskItem'] > input) {
+		appearance: auto;
+		position: absolute;
+		inset-inline-start: 0;
+		top: 0.18em;
+		width: 1.32rem;
+		height: 1.32rem;
+		margin: 0;
+		accent-color: var(--blue);
+	}
+	.task-body :global(li[data-type='taskItem'] > input:enabled) {
+		cursor: pointer;
+	}
+	.task-body :global(li[data-checked='true'] > p) {
+		color: var(--muted);
+		text-decoration: line-through;
+	}
+	@media (pointer: coarse) {
+		.task-body :global(li[data-type='taskItem']) {
+			min-height: 44px;
+		}
+	}
+	.task-body :global([data-member]) {
+		font-weight: 600;
+		color: var(--blue);
 	}
 </style>

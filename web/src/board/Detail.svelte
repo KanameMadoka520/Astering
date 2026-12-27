@@ -4,7 +4,7 @@
 	import { instance } from '../core/instance'
 	import { tracking } from '../time/gate'
 	import { Timer, Settings2 } from '@lucide/svelte'
-	import TaskBody from '../tasks/TaskBody.svelte'
+	import Description from '../tasks/Description.svelte'
 	import Document from '../editor/Document.svelte'
 	import {
 		Check,
@@ -238,18 +238,11 @@
 					writable={!!writable}
 				/>
 			{/if}
-			{#if current.description}
+			{#if board.props.session}
+				<Description {board} session={board.props.session} task={current} writable={!!writable} />
+			{:else if current.description}
 				<h4>{t('body')}</h4>
-				{#if board.props.session}
-					<TaskBody
-						task={current}
-						html={current.description}
-						lang={board.props.lang}
-						session={board.props.session}
-					/>
-				{:else}
-					<Document html={current.description} />
-				{/if}
+				<Document html={current.description} />
 			{/if}
 			<Links {board} task={current} {select} />
 			{#if board.props.session}

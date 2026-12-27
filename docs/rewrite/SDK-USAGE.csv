@@ -258,7 +258,7 @@
 "SDK-257","taskCommentsList","GET","两端","client/queries/comments.ts","tasks/reader.ts"
 "SDK-258","taskCommentsCreate","POST","两端","client/queries/comments.ts","tasks/Discussion.svelte"
 "SDK-259","taskCommentsDelete","DELETE","两端","client/queries/comments.ts","tasks/Discussion.svelte"
-"SDK-260","taskCommentsRead","GET","无直接引用","",""
+"SDK-260","taskCommentsRead","GET","仅新版","","tasks/Reference.svelte"
 "SDK-261","patchTaskCommentsRead","PATCH","仅新版","","tasks/Discussion.svelte"
 "SDK-262","taskCommentsUpdate","PUT","仅旧版","client/queries/comments.ts",""
 "SDK-263","tasksDuplicate","POST","两端","client/queries/taskMutations.ts","tasks/TaskActions.svelte"

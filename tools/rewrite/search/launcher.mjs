@@ -45,6 +45,7 @@ async function run(width, height) {
 		}
 		await expect(form).toBeVisible()
 		await expect(button).toBeVisible()
+		await expect(p.locator('.mast .ar-open')).toHaveCount(1)
 		await expect
 			.poll(() => p.evaluate(() => document.documentElement.style.getPropertyValue('--ar-footer')))
 			.not.toBe('')
@@ -59,21 +60,21 @@ async function run(width, height) {
 			const dispatch = (type, y) =>
 				client.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] })
 			await dispatch('touchStart', y)
-			await dispatch('touchMove', y - 108)
-			await dispatch('touchEnd', y - 108)
+			await dispatch('touchMove', y + 108)
+			await dispatch('touchEnd', y + 108)
 			await client.detach()
 		} else {
 			await p.mouse.move(x, y)
 			await p.mouse.down()
-			await p.mouse.move(x, y - 108, { steps: 4 })
+			await p.mouse.move(x, y + 108, { steps: 4 })
 			await p.mouse.up()
 		}
 		const top = async () => (await button.boundingBox())?.y
-		await expect.poll(top).toBeLessThan(start.y - 95)
+		await expect.poll(top).toBeGreaterThan(start.y + 95)
 		await expect(p.locator('.ar-dock')).toHaveCount(0)
 		await capture('moved')
-		await button.press('Shift+ArrowUp')
-		await expect.poll(top).toBeLessThan(start.y - 154)
+		await button.press('Shift+ArrowDown')
+		await expect.poll(top).toBeGreaterThan(start.y + 154)
 		await button.press('Home')
 		await expect.poll(top).toBeCloseTo(start.y, 0)
 		if (isMobile) await button.tap()

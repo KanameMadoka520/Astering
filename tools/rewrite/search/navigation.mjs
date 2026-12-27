@@ -107,6 +107,50 @@ async function test() {
 		await find.press('Enter')
 		await hidden()
 		assert.equal(new URL(p.url()).pathname.split('/')[2], String(atlas.id))
+		await p.setViewportSize({ width: 1366, height: 820 })
+		for (const [path, name] of [
+			['/', 'workspace'],
+			['/drive', 'drive'],
+			['/calendar', 'calendar'],
+			['/compass', 'compass'],
+			['/notes', 'notes'],
+		]) {
+			await p.goto(base + path)
+			const launcher = p.locator('.mast .ar-open')
+			await expect(launcher).toBeVisible()
+			if (path === '/') {
+				const records = p.locator('.indexes .record')
+				await expect(records.first()).toBeVisible()
+				await expect
+					.poll(() =>
+						records.evaluateAll(
+							(items) =>
+								items.filter((node) => {
+									const rect = node.getBoundingClientRect()
+									const y = rect.top + rect.height / 2
+									return y < innerHeight && !node.contains(document.elementFromPoint(rect.right - 10, y))
+								}).length,
+						),
+					)
+					.toBe(0)
+			}
+			await shot(name)
+			await p.setViewportSize({ width: 320, height: 640 })
+			await expect(launcher).toBeVisible()
+			await expect
+				.poll(() =>
+					launcher.evaluate((node) => {
+						const rect = node.getBoundingClientRect()
+						return (
+							rect.right <= innerWidth &&
+							rect.left >= 0 &&
+							node.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))
+						)
+					}),
+				)
+				.toBe(true)
+			await p.setViewportSize({ width: 1366, height: 820 })
+		}
 		assert.deepEqual(errors, [])
 		console.log(
 			ENGINE,

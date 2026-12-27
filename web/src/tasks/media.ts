@@ -1,3 +1,4 @@
+import { normalizeLists, drawBoxes } from './checklist'
 import { taskAttachmentsPreview } from '@sdk/sdk.gen'
 import type { TaskAttachment } from '@sdk/types.gen'
 import { fragment, taskMarkup } from '../editor/clean'
@@ -29,11 +30,28 @@ export function prepareBody(html: string, task: Card) {
 	const template = document.createElement('template')
 	template.innerHTML = html
 	const source = template.content
-	let protectedBody = !!source.querySelector(
-		'video,audio,iframe,figure,input,label,svg,details,summary,object,picture,mention-user,[data-checked],[data-type],[data-id],[style]',
-	)
+	let protectedBody =
+		normalizeLists(source) ||
+		!!source.querySelector(
+			'video,audio,iframe,figure,input,label,svg,details,summary,object,picture,[data-id]:not(mention-user),[style]',
+		)
 	const files = new Map(task.attachments?.map((f) => [f.id, f]))
 	for (const node of source.querySelectorAll('[data-attachment]')) node.removeAttribute('data-attachment')
+	for (const node of source.querySelectorAll('[data-member]')) node.removeAttribute('data-member')
+	for (const ref of source.querySelectorAll<HTMLElement>('mention-user')) {
+		const id = ref.dataset.id
+		const span = source.ownerDocument.createElement('span')
+		if (!id || /[\s\x00-\x1f]/.test(id) || id.length > 255) {
+			span.textContent = ref.textContent || ref.dataset.label || '@?'
+			protectedBody = true
+		} else {
+			span.dataset.member = id
+			if (ref.dataset.label) span.dataset.label = ref.dataset.label
+			span.textContent = '@' + id
+			span.title = ref.dataset.label ?? id
+		}
+		ref.replaceWith(span)
+	}
 	for (const img of source.querySelectorAll('img')) {
 		const path = img.getAttribute('data-src') || img.getAttribute('src') || ''
 		const id = localImage(path, task.id, location.origin)
@@ -123,12 +141,34 @@ export function attachPhoto(node: HTMLElement, session: Session, task: number, s
 	}
 }
 
-export function mountBody(element: HTMLElement, html: string, session: Session, task: Card, lang: Lang) {
-	if (!/<img\b/i.test(html)) {
+export function mountBody(
+	element: HTMLElement,
+	html: string,
+	session: Session,
+	task: Card,
+	lang: Lang,
+	change?: (index: number, value: boolean) => void,
+	original?: (id: number) => void,
+) {
+	if (!/<img\b|data-checked|data-type|mention-user|data-comment-id/i.test(html)) {
 		element.replaceChildren(fragment(html))
 		return
 	}
-	const root = fragment(prepareBody(html, task).html, true)
+	const body = prepareBody(html, task)
+	const root = fragment(body.html, true)
+	drawBoxes(root, lang === 'zh-CN', body.protectedBody ? undefined : change)
+	if (original)
+		for (const block of root.querySelectorAll<HTMLElement>('blockquote[data-comment-id]')) {
+			const value = block.dataset.commentId ?? ''
+			const id = Number(value)
+			if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(id)) continue
+			const btn = document.createElement('button')
+			btn.type = 'button'
+			btn.className = 'ba-control'
+			btn.textContent = (lang === 'zh-CN' ? '查看原评论' : 'Original comment') + ' #' + id
+			btn.onclick = () => original(id)
+			block.prepend(btn)
+		}
 	const files = new Map(task.attachments?.map((f) => [f.id, f]))
 	const cleanups: Array<() => void> = []
 	for (const node of root.querySelectorAll<HTMLElement>('span[data-attachment]')) {

@@ -47,6 +47,7 @@
 	import { defaultView, rememberProject } from '../settings/preferred'
 	import { projectURL, type Navigation } from '../core/navigation.svelte'
 	import { readPreference, writePreference, type Theme } from './prefs'
+	import { localTaskDrafts, clearTaskDrafts } from '../tasks/drafts'
 	import { countDeviceDrafts, clearDeviceDrafts } from '../compass/storage'
 	import Issue from './Issue.svelte'
 	import ModuleIssue from './ModuleIssue.svelte'
@@ -130,10 +131,14 @@
 			deviceFailed = true
 		}
 	}
+	let clearTask = $state(false),
+		taskCount = $state(0)
 	let draftCount = $state(0),
 		clearDrafts = $state(false)
 	function showAccount() {
 		draftCount = countDeviceDrafts(session.user.id!)
+		taskCount = localTaskDrafts(session.user.id)
+		clearTask = false
 		clearDrafts = false
 		flushSync(() => (showOptions = true))
 		account?.showModal()
@@ -173,7 +178,10 @@
 	$effect(() => {
 		if (route.name === 'task' && direct.data && projects.data) {
 			const p = records.find((p) => p.id === direct.data?.project_id)
-			if (p) nav.go(projectURL(p, session.user.settings) + '?task=' + route.task, true)
+			if (p) {
+				const target = /^#comment-[1-9]\d*$/.test(nav.url.hash) ? nav.url.hash : ''
+				nav.go(projectURL(p, session.user.settings) + '?task=' + route.task + target, true)
+			}
 		}
 	})
 	$effect(() => {
@@ -254,6 +262,12 @@
 					if (partial) credentials.capture(result.error)
 				} else await session.logout()
 				if (clearDrafts) clearDeviceDrafts(session.user.id!)
+				if (clearTask && !clearTaskDrafts(session.user.id))
+					window.alert(
+						zh
+							? '浏览器未允许清理本机任务草稿，请检查站点存储。'
+							: 'The browser could not clear task drafts. Check site storage.',
+					)
 			}
 			exit(partial ? 'partial' : undefined)
 		} catch (e) {
@@ -512,7 +526,7 @@
 		</span>{/if}
 	{#if !session.guest && !masked}<Bell {nav} {lang} {session} {online} />{/if}
 	<Control {session} {lang} {nav} />
-	{#if !masked && !session.guest && (route.name === 'project' || (route.name === 'filters' && route.project))}
+	{#if !masked && !session.guest && route.name !== 'ai'}
 		<div class="board-companion" bind:this={dockHost}></div>
 	{/if}
 	<button class="action identity" aria-label={labels.account} onclick={showAccount}>
@@ -905,6 +919,11 @@
 						? '仅在私人设备上使用。下次可直接切换，无需输入密码。'
 						: 'Use only on a private device. Next time you can switch without entering a password.'}
 				</small>
+				{#if taskCount > 0}<label>
+						<input type="checkbox" disabled={busy} bind:checked={clearTask} />{zh
+							? '退出时清除本账号在本机的任务描述与评论草稿（' + taskCount + '）'
+							: 'Clear this account’s local task and comment drafts on sign out (' + taskCount + ')'}
+					</label>{/if}
 				{#if draftCount > 0}
 					<label>
 						<input type="checkbox" disabled={busy} bind:checked={clearDrafts} />

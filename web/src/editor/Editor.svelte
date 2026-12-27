@@ -7,6 +7,8 @@
 	import { Subscript } from '@tiptap/extension-subscript'
 	import { Superscript } from '@tiptap/extension-superscript'
 	import {
+		Ellipsis,
+		ChevronUp,
 		Bold,
 		Italic,
 		Underline,
@@ -14,6 +16,7 @@
 		Quote,
 		List,
 		ListOrdered,
+		ListChecks,
 		Highlighter,
 		Redo2,
 		Table2,
@@ -97,6 +100,13 @@
 		['redo', '重做', 'Redo', Redo2, (e: Editor) => e.chain().focus().redo().run()],
 	] as const
 	const more = [
+		[
+			'taskList',
+			'勾选清单',
+			'Checklist',
+			ListChecks,
+			(e: Editor) => e.chain().focus().toggleTaskList().run(),
+		],
 		['code', '行内代码', 'Inline code', Code, (e: Editor) => e.chain().focus().toggleCode().run()],
 		['codeBlock', '代码块', 'Code block', CodeXml, (e: Editor) => e.chain().focus().toggleCodeBlock().run()],
 		['strike', '删除线', 'Strike', Strikethrough, (e: Editor) => e.chain().focus().toggleStrike().run()],
@@ -122,6 +132,8 @@
 			(e: Editor) => e.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
 		],
 	] as const
+	let expanded = $state(false)
+	const prominent = new Set(['bold', 'heading', 'link', 'taskList', 'undo'])
 	const visible = $derived(extension ? [...buttons, ...more] : buttons)
 	onMount(() => {
 		const clean = extension?.clean ?? safeMarkup
@@ -172,11 +184,15 @@
 </script>
 
 <div class="editor">
-	<div class="tools" role="group" aria-label={zh ? '文字格式' : 'Formatting'}>
+	<div
+		class={{ tools: true, compact: !!extension && !expanded }}
+		role="group"
+		aria-label={zh ? '文字格式' : 'Formatting'}
+	>
 		{#each visible as [key, cn, en, Icon, command]}
 			<button
 				type="button"
-				class="icon-key"
+				class={{ 'icon-key': true, advanced: !prominent.has(key) }}
 				disabled={disabled || !instance || (key === 'table' && active.includes('table'))}
 				aria-label={zh ? cn : en}
 				title={zh ? cn : en}
@@ -191,6 +207,22 @@
 				<Icon size={16} />
 			</button>
 		{/each}
+		{#if extension}<button
+				type="button"
+				class="icon-key reveal"
+				aria-expanded={expanded}
+				aria-label={expanded
+					? zh
+						? '收起格式工具'
+						: 'Fewer formatting tools'
+					: zh
+						? '更多格式工具'
+						: 'More formatting tools'}
+				onmousedown={(e) => e.preventDefault()}
+				onclick={() => (expanded = !expanded)}
+			>
+				{#if expanded}<ChevronUp size={16} />{:else}<Ellipsis size={16} />{/if}
+			</button>{/if}
 	</div>
 	{#if extension && active.includes('table')}
 		<div class="tools">
@@ -339,6 +371,49 @@
 		.icon-key {
 			min-height: 44px;
 			width: min(44px, 100%);
+		}
+	}
+
+	.surface :global(.tiptap ul[data-type='taskList']) {
+		list-style: none;
+		padding: 0;
+	}
+	.surface :global(.tiptap li[data-checked]) {
+		display: flex;
+		align-items: flex-start;
+		gap: 0.45rem;
+	}
+	.surface :global(.tiptap li[data-checked] > label) {
+		display: grid;
+		place-items: center;
+		min-height: 2rem;
+		width: 1.8rem;
+		flex: none;
+		cursor: pointer;
+	}
+	.surface :global(.tiptap li[data-checked] > label input) {
+		width: 1.2rem;
+		height: 1.2rem;
+		margin: 0;
+		accent-color: var(--blue);
+	}
+	.surface :global(.tiptap li[data-checked] > div) {
+		flex: 1;
+		min-width: 0;
+	}
+	.surface :global(.tiptap li[data-checked='true'] > div > p) {
+		color: var(--muted);
+		text-decoration: line-through;
+	}
+	.reveal {
+		display: none;
+	}
+	@media (max-width: 560px) {
+		.compact .advanced {
+			display: none;
+		}
+		.tools .reveal {
+			display: inline-flex;
 		}
 	}
 </style>

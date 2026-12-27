@@ -1,3 +1,4 @@
+import { patchConflict } from './patchFailure'
 import { retryAt } from './retry'
 import { linkLifetime, watchGuest } from '../guest/lease'
 import { shareWorkspace, workspaceChannel } from './workspaceChanges'
@@ -14,6 +15,7 @@ export class Failure extends Error {
 		readonly code?: number,
 		readonly detail?: string,
 		readonly retryAt?: number,
+		readonly patchConflict?: boolean,
 	) {
 		super('HTTP ' + status)
 	}
@@ -37,6 +39,7 @@ const transport = () => {
 			body?.code,
 			typeof body?.detail === 'string' ? body.detail : undefined,
 			res.status === 429 ? retryAt(res.headers) : undefined,
+			patchConflict(res.status, body),
 		)
 	})
 	return client

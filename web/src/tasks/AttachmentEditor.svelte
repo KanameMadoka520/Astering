@@ -1,4 +1,7 @@
 <script lang="ts">
+	import Mention from './Mention.svelte'
+	import { member, quoted } from './references'
+	import { checklist } from './taskItem'
 	import { untrack } from 'svelte'
 	import { Node, type Editor } from '@tiptap/core'
 	import { ImagePlus, ImageOff } from '@lucide/svelte'
@@ -32,7 +35,8 @@
 	let editor = $state.raw<Editor>()
 	let selection = $state(0)
 	let selected = $state(false)
-	let removed = $state(false)
+	let removed = $state(false),
+		members = $state(false)
 	const image = Node.create({
 		name: 'attachmentPicture',
 		group: 'inline',
@@ -79,7 +83,7 @@
 		},
 	})
 	const extension = {
-		extensions: [image],
+		extensions: [image, ...checklist(untrack(() => zh)), member, quoted],
 		clean: () => source.html,
 		ready: (e: Editor) => {
 			editor = e
@@ -106,6 +110,25 @@
 		if (!editor || disabled || !editor.isActive('attachmentPicture')) return
 		removed = editor.chain().focus().deleteSelection().run()
 	}
+
+	function insertStages() {
+		if (!editor || disabled) return
+		const stage = (head: string) => [
+			{ type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: head }] },
+			{
+				type: 'taskList',
+				content: [1, 2].map((n) => ({
+					type: 'taskItem',
+					content: [{ type: 'paragraph', content: [{ type: 'text', text: (zh ? '清单项 ' : 'Step ') + n }] }],
+				})),
+			},
+		]
+		editor
+			.chain()
+			.focus()
+			.insertContent([...stage(zh ? '阶段一' : 'Phase 1'), ...stage(zh ? '阶段二' : 'Phase 2')])
+			.run()
+	}
 </script>
 
 {#if source.protectedBody}
@@ -123,6 +146,43 @@
 		change={(html) => change(html.replaceAll('<img data-task-source="', '<img src="'))}
 		{extension}
 	/>
+	<div class="picker">
+		<button type="button" class="action" disabled={disabled || !editor} onclick={insertStages}>
+			{zh ? '插入阶段模板' : 'Insert phases'}
+		</button>
+		{#if session && !session.guest && task.project_id}
+			<button
+				class="action"
+				type="button"
+				aria-expanded={members}
+				disabled={disabled || !editor}
+				onclick={() => (members = !members)}
+			>
+				@ {zh ? '提及成员' : 'Mention'}
+			</button>
+		{/if}
+		<small>{zh ? '用标题分组，在清单里勾选进度。' : 'Group checklist items with headings.'}</small>
+	</div>
+	{#if session && members && task.project_id}
+		<Mention
+			{session}
+			{zh}
+			{disabled}
+			project={task.project_id}
+			choose={(user) => {
+				if (!editor || disabled) return
+				editor
+					.chain()
+					.focus()
+					.insertContent([
+						{ type: 'projectMember', attrs: { id: user.username, label: user.name || user.username } },
+						{ type: 'text', text: ' ' },
+					])
+					.run()
+				members = false
+			}}
+		/>
+	{/if}
 	{#if session && photos.length}
 		<div class="picker">
 			<select
@@ -181,5 +241,11 @@
 			min-height: 44px;
 			font-size: 1rem;
 		}
+	}
+	:global(.tiptap .member) {
+		background: var(--paper);
+		color: var(--blue);
+		font-weight: 600;
+		padding: 0 0.2rem;
 	}
 </style>

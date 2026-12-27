@@ -14,7 +14,17 @@ export const safeMarkup = (html: string) => DOMPurify.sanitize(html, basic)
 const withAttachments = {
 	...basic,
 	ALLOWED_TAGS: [...basic.ALLOWED_TAGS, 'span'],
-	ALLOWED_ATTR: [...basic.ALLOWED_ATTR, 'data-attachment', 'data-alt'],
+	ALLOWED_ATTR: [
+		...basic.ALLOWED_ATTR,
+		'data-attachment',
+		'data-alt',
+		'data-type',
+		'data-task-id',
+		'data-checked',
+		'data-member',
+		'data-label',
+		'data-comment-id',
+	],
 }
 export const taskMarkup = (html: string) => DOMPurify.sanitize(html, withAttachments)
 export function fragment(html: string, attachments = false) {
