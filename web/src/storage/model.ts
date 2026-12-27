@@ -158,8 +158,8 @@ export const labels: Record<Action, [string, string, string, string]> = {
 	trash: [
 		'移入回收站',
 		'Move to trash',
-		'只移动未引用的网盘原件。移入回收站后仍然占用空间。',
-		'Moves unused Drive originals to trash. This frees no space.',
+		'仅移动未引用的网盘原件，不释放空间。',
+		'Only unused Drive originals move to trash. No space is freed.',
 	],
 	purge: [
 		'永久删除',

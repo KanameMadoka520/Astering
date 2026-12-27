@@ -55,7 +55,8 @@
 	padding-block: 6px;
 	border-bottom: 1px solid var(--ink);
 }
-.storage-ui .action[aria-pressed='true'] {
+.storage-ui .action[aria-pressed='true'],
+.storage-ui .tabs [aria-expanded='true'] {
 	background: var(--ink);
 	color: var(--surface);
 }
@@ -137,6 +138,10 @@
 .storage-ui .summary button {
 	color: var(--blue);
 }
+.storage-ui .summary .digits {
+	margin-inline-start: 10px;
+	font-size: inherit;
+}
 .storage-ui .record {
 	gap: 0;
 	min-height: 63px;
@@ -173,7 +178,7 @@
 	overflow-wrap: anywhere;
 	color: inherit;
 }
-.storage-ui .describe[aria-expanded='true'] svg:last-child {
+.storage-ui .describe[aria-expanded='true'] > svg {
 	transform: rotate(180deg);
 }
 .storage-ui .describe:hover bdi {
@@ -226,34 +231,56 @@
 	font-size: 0.8rem;
 	color: var(--muted);
 }
+.storage-ui .selected b span {
+	display: inline-block;
+}
 .storage-ui .pager {
 	gap: 16px;
 	justify-content: center;
 	padding: 12px 0;
 }
+.storage-ui button[aria-disabled='true'],
 .storage-ui button:disabled,
 .storage-ui input:disabled {
 	cursor: not-allowed;
 }
+.storage-ui button[aria-disabled='true'],
 .storage-ui button:disabled {
 	opacity: 0.55;
 }
 @container storage (max-width:680px) {
+	.storage-ui header {
+		margin-bottom: 10px;
+	}
+	.storage-ui .inventory {
+		padding-top: 6px;
+	}
+	.storage-ui :is(.tabs, .summary) {
+		padding-block: 4px;
+	}
 	.storage-ui :is(select, .find, .action, .icon-key) {
 		min-height: 44px;
+	}
+	.storage-ui .icon-key {
+		min-width: 44px;
 	}
 	.storage-ui :is(select, .find) {
 		font-size: 1rem;
 	}
 	.storage-ui .method {
 		display: grid;
-		gap: 8px;
+		grid-template-columns: minmax(0, 1fr);
+		padding-block: 7px;
+		gap: 6px;
 	}
 	.storage-ui .method select {
 		width: 100%;
 	}
 	.storage-ui .find {
 		flex: 1 0 100%;
+	}
+	.storage-ui .compact:not(:has(select:focus)) select {
+		display: none;
 	}
 	.storage-ui .filters select {
 		flex: 1;
@@ -283,7 +310,7 @@
 		text-align: left;
 	}
 	.storage-ui .record label {
-		min-width: 42px;
+		min-width: 44px;
 	}
 	.storage-ui .tabs .action {
 		padding: 6px;
@@ -298,10 +325,46 @@
 		gap: 3px;
 	}
 	.storage-ui .selected div {
-		flex: 1;
+		flex: 1 1 8rem;
 	}
 	.storage-ui .selected .space {
 		flex: 0;
+	}
+}
+@container storage (width < 24rem) {
+	.storage-ui:lang(en) .extended select {
+		flex: 1 0 100%;
+	}
+	.storage-ui:lang(en) .extended .action {
+		flex: auto;
+	}
+}
+@container storage (width < 19rem) {
+	.storage-ui :is(header, .tabs, .summary) {
+		flex-wrap: wrap;
+	}
+	.storage-ui .filters select {
+		flex: 1 0 100%;
+	}
+	.storage-ui :is(.tabs, header, .summary, .selected) .action {
+		flex: auto;
+		max-width: 100%;
+	}
+	.storage-ui .record .describe {
+		grid-template-columns: minmax(0, 1fr) 16px;
+	}
+	.storage-ui .describe > svg {
+		grid-column: 2;
+		grid-row: 1/4;
+	}
+	.storage-ui .describe :is(.weight, .stamp, .name) {
+		grid-column: 1;
+		grid-row: auto;
+		text-align: left;
+	}
+	.storage-ui .selected {
+		max-height: 42dvh;
+		overflow: auto;
 	}
 }
 @container storage (max-width:390px) {

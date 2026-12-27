@@ -46,12 +46,13 @@
 		typed = $state(''),
 		expired = $state(false),
 		paused = $state(false),
-		resume = $state(false)
+		planned = $state(0)
 	let receipts = $state.raw<Outcome[]>([])
 	let completed = $derived(receipts.filter(good).length)
 	let reclaimed = $derived(receipts.reduce((n, r) => n + r.freed_bytes, 0))
 	let first = $state<HTMLInputElement>(),
-		main = $state<HTMLElement>()
+		main = $state<HTMLElement>(),
+		done = $state<HTMLButtonElement>()
 	let controller = new AbortController()
 	function reset() {
 		typed = ''
@@ -59,8 +60,9 @@
 	}
 	function top() {
 		tick().then(() => {
+			const target = first ?? done
 			main?.scrollIntoView({ block: 'start' })
-			first?.focus({ preventScroll: true })
+			target?.focus({ preventScroll: true })
 		})
 	}
 	async function load() {
@@ -74,7 +76,7 @@
 		stage = 'loading'
 		expired = false
 		paused = false
-		resume = false
+		planned = 0
 		try {
 			const result = await inspect(session, selection, signal)
 			if (signal.aborted) return
@@ -116,6 +118,7 @@
 		}
 		const { signal } = controller
 		const accepted = ok
+		planned = accepted.length
 		stage = 'processing'
 		reset()
 		top()
@@ -133,7 +136,6 @@
 			if (signal.aborted || session.signal.aborted) return
 		} finally {
 			if (!signal.aborted && !session.signal.aborted) {
-				resume = receipts.length < accepted.length
 				stage = 'done'
 				reviewed = undefined
 				changed()
@@ -159,11 +161,14 @@
 				<strong>{size(reclaimed)}</strong>
 				<span>
 					{zh ? '已确认释放' : 'Verified freed'} · {zh ? '已完成' : 'Done'}
-					{completed} / {locked ? ok.length : receipts.length}
+					{completed} / {planned}
+					{#if selection.length > planned}
+						· {zh ? '预览时保留' : 'Excluded at review'} {selection.length - planned}
+					{/if}
 				</span>
 			</div>
 			{#if locked}
-				<progress max={ok.length} value={receipts.length}></progress>
+				<progress aria-label={title} max={planned} value={receipts.length}></progress>
 				<p>
 					{paused
 						? zh
@@ -174,10 +179,10 @@
 							: 'Checking each item. Keep this page open.'}
 				</p>
 			{/if}
-			{#if resume}<p role="alert">
+			{#if !locked && receipts.length < planned}<p role="alert">
 					{zh
-						? '操作提前停止。请刷新清单，核对结果后重新选择尚未处理的项目。'
-						: 'Stopped early. Refresh and verify results before making a new selection.'}
+						? `操作提前停止，还有 ${planned - receipts.length} 项未处理。请刷新清单，核对结果后重新选择。`
+						: `Stopped early with ${planned - receipts.length} left. Refresh and verify results before selecting again.`}
 				</p>{/if}
 			{#each receipts as receipt (key(receipt))}
 				<article>
@@ -266,7 +271,7 @@
 				{zh ? '停止后续操作' : 'Stop after this item'}
 			</button>
 		{:else if stage === 'done'}
-			<button class="action solid" onclick={close}>{zh ? '完成' : 'Done'}</button>
+			<button class="action solid" bind:this={done} onclick={close}>{zh ? '完成' : 'Done'}</button>
 		{:else}
 			{#if stage === 'confirm' && !expired}
 				<button

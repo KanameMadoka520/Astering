@@ -49,7 +49,8 @@
 		hint = $state(''),
 		advanced = $state(false)
 	let listTop = $state<HTMLElement>(),
-		viewport = $state<HTMLElement>()
+		viewport = $state<HTMLElement>(),
+		reviewButton = $state<HTMLButtonElement>()
 	let picked = $state.raw<Item[]>([]),
 		show = $state(''),
 		request = $state.raw<Selection[]>()
@@ -60,6 +61,11 @@
 	let pages = $derived(listing.data?.pages || 1)
 	let action = $derived(tabAction(filter))
 	let files = $derived(filter.tab === 'files')
+	let scoped = $derived(
+		files
+			? filter.category !== 'all' || filter.files !== 'all'
+			: filter.chats !== 'all' || filter.running !== 'all',
+	)
 	let chosen = $derived(new Set(picked.map(key)))
 	let selectable = $derived(list.filter((item) => eligible(item, action)))
 	let all = $derived(!!selectable.length && selectable.every((item) => chosen.has(key(item))))
@@ -77,25 +83,40 @@
 		show = ''
 		hint = ''
 	}
-	function top() {
-		tick().then(() => {
-			if (viewport?.isConnected && listTop?.isConnected)
-				viewport.scrollTop += listTop.getBoundingClientRect().top - viewport.getBoundingClientRect().top
-		})
+	function focusTab() {
+		listTop?.querySelector<HTMLButtonElement>('.tabs [aria-pressed=true]')?.focus()
 	}
-	function set(next: Partial<Filter>, scroll = false) {
+	async function top() {
+		await tick()
+		if (!viewport?.isConnected || !listTop?.isConnected) return
+		focusTab()
+		viewport.scrollTop += listTop.getBoundingClientRect().top - viewport.getBoundingClientRect().top
+	}
+	function set(next: Partial<Filter>) {
 		if (request) return
-		const updated = { ...filter, ...next, page: next.page ?? 1 }
-		if (next.page === undefined) reset()
+		reset()
+		filter = { ...filter, ...next, page: 1 }
+	}
+	// Only pagination keeps a batch. A preset also includes a page number.
+	function goToPage(page: number, scroll = true) {
+		if (request || waiting) return
 		show = ''
-		filter = updated
-		if (scroll) top()
+		filter = { ...filter, page }
+		if (scroll) void top()
 	}
 	function choose(next: Filter) {
 		clearTimeout(searchTimer)
 		query = ''
 		advanced = false
-		set(next, true)
+		set(next)
+		void top()
+	}
+	async function closeReview() {
+		request = undefined
+		await tick()
+		if (!listTop?.isConnected) return
+		if (reviewButton?.isConnected && !reviewButton.disabled) reviewButton.focus()
+		else focusTab()
 	}
 	function reload() {
 		if (request || refresh) return
@@ -113,9 +134,9 @@
 	onMount(() => () => clearTimeout(searchTimer))
 	$effect(() => {
 		if (!listing.data || request) return
-		if (filter.page > pages) set({ page: pages })
+		if (filter.page > pages) goToPage(pages, false)
 	})
-	function one(item: Item) {
+	async function one(item: Item, checkbox: HTMLInputElement) {
 		if (stale || request || waiting || !eligible(item, action)) return
 		const id = key(item)
 		if (chosen.has(id)) {
@@ -125,6 +146,10 @@
 		}
 		if (picked.length >= cap) return
 		picked = [...picked, item]
+		// The batch bar can shrink the viewport under the newly selected row.
+		await tick()
+		if (checkbox.isConnected && checkbox.checked)
+			checkbox.closest('.record')?.scrollIntoView({ block: 'nearest' })
 	}
 	function selectPage() {
 		if (stale || request || waiting) return
@@ -203,7 +228,7 @@
 					<small class="digits">ASTERING / PERSONAL</small>
 					<h1>{zh ? '存储空间' : 'Storage'}</h1>
 				</div>
-				<button class="action frame" disabled={refresh} onclick={reload}>
+				<button class="action frame" aria-disabled={refresh} onclick={reload}>
 					<RefreshCw size={15} />{refresh ? (zh ? '正在清点' : 'Scanning') : zh ? '重新清点' : 'Rescan'}
 				</button>
 			</header>
@@ -244,7 +269,7 @@
 						{:else}<b>{labels.delete[zh ? 0 : 1]}</b>{/if}
 						<span><Info size={15} />{labels[action][zh ? 2 : 3]}</span>
 					</div>
-					<div class="filters">
+					<div class={['filters', { compact: !advanced && !scoped }]}>
 						<label class="find">
 							<Search size={16} /><input
 								aria-label={files
@@ -388,10 +413,17 @@
 							{all ? (zh ? '取消本页选择' : 'Clear page') : zh ? '选择本页' : 'Select page'}
 						</button>
 						<span class="space"></span>
-						<span aria-live="polite">
-							{waiting ? (zh ? '正在读取…' : 'Loading…') : count + (zh ? ' 项' : ' items')}
+						<span role="status">
+							{#if waiting}
+								{zh ? '正在读取…' : 'Loading…'}
+							{:else if listing.isError}
+								{zh ? '清单不可用' : 'List unavailable'}
+							{:else if listing.data}
+								{listing.data.complete ? '' : '≥ '}{count.toLocaleString(lang)}
+								{zh ? '项' : count === 1 ? 'item' : 'items'}
+								{#if pages > 1}<span class="digits">{filter.page} / {pages}</span>{/if}
+							{/if}
 						</span>
-						<span class="digits">{filter.page} / {pages}</span>
 					</div>
 					{#if !list.length && !waiting && !listing.isError}
 						<p class="loading">{zh ? '没有符合条件的内容。' : 'No matches.'}</p>
@@ -402,13 +434,13 @@
 								<label>
 									<input
 										type="checkbox"
-										aria-label={label(row)}
+										aria-label={label(row) || '#' + row.id}
 										checked={chosen.has(key(row))}
 										disabled={stale ||
 											waiting ||
 											!eligible(row, action) ||
 											(!chosen.has(key(row)) && picked.length >= cap)}
-										onchange={() => one(row)}
+										onchange={(e) => one(row, e.currentTarget)}
 									/>
 								</label>
 								<button
@@ -427,6 +459,9 @@
 												: row.attachment_count + (zh ? ' 个附件' : ' attachments')}
 											{#if notice(row)}
 												· {notice(row)}{/if}
+											{#if row.kind === 'file' && !row.storage_complete}
+												· <span class="warning">{zh ? '占用未核实' : 'Size unverified'}</span>
+											{/if}
 										</span>
 									</span>
 									<span class="stamp">
@@ -449,7 +484,7 @@
 								class="icon-key"
 								aria-label={zh ? '上一页' : 'Previous page'}
 								disabled={waiting || filter.page === 1}
-								onclick={() => set({ page: filter.page - 1 }, true)}
+								onclick={() => goToPage(filter.page - 1)}
 							>
 								<ChevronLeft size={17} />
 							</button>
@@ -458,7 +493,7 @@
 								class="icon-key"
 								aria-label={zh ? '下一页' : 'Next page'}
 								disabled={waiting || filter.page >= pages}
-								onclick={() => set({ page: filter.page + 1 }, true)}
+								onclick={() => goToPage(filter.page + 1)}
 							>
 								<ChevronRight size={17} />
 							</button>
@@ -469,18 +504,26 @@
 	</div>
 	{#if picked.length && !invalid}
 		<div class="selected">
-			<div>
-				<b>{zh ? '已选' : 'Selected'} {picked.length} / {cap} · {size(total)}</b>
+			<div role="status">
+				<b>{zh ? '已选' : 'Selected'} {picked.length} / {cap} · <span>{size(total)}</span></b>
 				<small>{hint || labels[action][zh ? 0 : 1]}</small>
 			</div>
 			<span class="space"></span>
-			<button class="action" onclick={reset}>{zh ? '取消' : 'Cancel'}</button>
-			<button class="action solid" disabled={stale || waiting} onclick={submit}>
+			<button
+				class="action"
+				onclick={() => {
+					reset()
+					focusTab()
+				}}
+			>
+				{zh ? '取消' : 'Cancel'}
+			</button>
+			<button class="action solid" bind:this={reviewButton} disabled={stale || waiting} onclick={submit}>
 				{zh ? '预览清理' : 'Review'}<ArrowRight size={15} />
 			</button>
 		</div>
 	{/if}
 	{#if request && !invalid}
-		<Review {lang} {nav} {session} selection={request} changed={reset} close={() => (request = undefined)} />
+		<Review {lang} {nav} {session} selection={request} changed={reset} close={closeReview} />
 	{/if}
 </section>

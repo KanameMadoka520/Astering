@@ -45,6 +45,11 @@
 		color: var(--blue);
 		font-size: inherit;
 	}
+	@media (pointer: coarse), (max-width: 680px) {
+		button {
+			min-height: 44px;
+		}
+	}
 	button:hover {
 		text-decoration: underline;
 	}
