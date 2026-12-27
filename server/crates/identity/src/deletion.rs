@@ -32,19 +32,24 @@ pub(super) const LAST: AuthError = AuthError::new(
 );
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct Password {
-    #[serde(default)]
-    password: String,
-    #[serde(rename = "$schema")]
-    _schema: Option<String>,
+    #[serde(default = "omitted_password")]
+    password: Option<String>,
+    #[serde(flatten)]
+    extra: recovery::ExtraFields,
 }
+
+// An external login may omit the password. An explicit null must not be
+// treated as a valid external confirmation.
+fn omitted_password() -> Option<String> {
+    Some(String::new())
+}
+
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct Confirmation {
-    token: String,
-    #[serde(rename = "$schema")]
-    _schema: Option<String>,
+    token: Option<String>,
+    #[serde(flatten)]
+    extra: recovery::ExtraFields,
 }
 type Tx = Transaction<'static, Postgres>;
 
@@ -66,7 +71,8 @@ async fn proof(
     let principal = api.authenticate(headers).await?;
     // External identities need no local password, but a malformed body
     // must not schedule or cancel a deletion.
-    let password = password?.0;
+    let password = recovery::document(password, api.legacy)?;
+    password.extra.validate(api.legacy)?;
     let id = principal.user_id.get();
     // Only a positively identified external issuer may use the external
     // session in place of a local password. Recheck after acquiring the lock.
@@ -77,6 +83,10 @@ async fn proof(
     .fetch_one(&api.pool)
     .await?;
     let tx = if external {
+        password.extra.validate(false)?;
+        if password.password.is_none() {
+            return Err(AuthError::VALIDATION);
+        }
         let mut tx = lock(api, &principal).await?;
         if !sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS(SELECT FROM users WHERE id=$1 AND issuer NOT IN ('','local'))",
@@ -89,7 +99,11 @@ async fn proof(
         }
         tx
     } else {
-        let proof = api.verify(principal, password.password).await?;
+        let password = password.password.unwrap_or_default();
+        if api.legacy && password.is_empty() {
+            return Err(recovery::invalid_fields(true));
+        }
+        let proof = api.verify(principal, password).await?;
         api.lock_proof(&proof).await?
     };
     Ok((tx, id))
@@ -208,9 +222,15 @@ pub(super) async fn confirm(
     input: Result<NamedJson<Confirmation>, JsonRejection>,
 ) -> Result<StatusCode, AuthError> {
     let principal = api.authenticate(&headers).await?;
-    let raw = Zeroizing::new(input?.0.token);
+    let body = recovery::document(input, api.legacy)?;
+    body.extra.validate(api.legacy)?;
+    let raw = Zeroizing::new(body.token.unwrap_or_default());
     if raw.is_empty() {
-        return Err(AuthError::VALIDATION);
+        return Err(if api.legacy {
+            recovery::invalid_fields(true)
+        } else {
+            AuthError::VALIDATION
+        });
     }
     let id = principal.user_id.get();
     let mut tx = lock(&api, &principal).await?;
@@ -275,8 +295,8 @@ impl crate::Identity {
             &api,
             headers,
             Ok(NamedJson(Password {
-                password,
-                _schema: None,
+                password: Some(password),
+                extra: recovery::ExtraFields::default(),
             })),
         )
         .await

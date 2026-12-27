@@ -9,6 +9,14 @@ lanes AS (DELETE FROM task_buckets WHERE project_view_id IN (SELECT id FROM filt
 positions AS (DELETE FROM task_positions WHERE project_view_id IN (SELECT id FROM filter_views)),
 views AS (DELETE FROM project_views WHERE id IN (SELECT id FROM filter_views)),
 filters AS (DELETE FROM saved_filters WHERE owner_id=ANY($1)),
+-- Private project tasks are gone. Keep labels used by other tasks (even
+-- soft-deleted ones) or by a surviving .81 snapshot's task:label pair.
+private_labels AS (
+    DELETE FROM labels l WHERE l.created_by_id=ANY($1)
+      AND NOT EXISTS (SELECT FROM label_tasks a WHERE a.label_id=l.id)
+      AND NOT EXISTS (SELECT FROM project_version_entities v
+                      WHERE v.kind='label' AND split_part(v.entity_id,':',2)=l.id::text)
+),
 tasks AS (DELETE FROM task_assignees WHERE user_id=ANY($1)),
 removed_subscriptions AS (DELETE FROM subscriptions WHERE user_id=ANY($1)),
 members AS (DELETE FROM team_members WHERE user_id=ANY($1)),

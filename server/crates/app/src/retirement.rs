@@ -184,6 +184,12 @@ pub(crate) async fn retire(
     } else {
         Application::erase_locked_projects(db, &projects, None).await?
     };
+    // Attachment and restore take a shared lock on each label. Re-read
+    // their surviving task and version references in the next statement.
+    sqlx::query("SELECT id FROM labels WHERE created_by_id=ANY($1) ORDER BY id FOR UPDATE NOWAIT")
+        .bind(&accounts)
+        .execute(&mut *db)
+        .await?;
     let (removed, private): (Vec<i64>, Vec<i64>) =
         sqlx::query_as(include_str!("retirement/account.sql"))
             .bind(&accounts)
