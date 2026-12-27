@@ -580,3 +580,50 @@ nice -n 15 cargo test --locked -j1 --all-features -p astering-conversations --li
 
 - 前端在 `web` 执行 `pnpm exec vitest run src/conversations` 和 `pnpm typecheck`。本机 `server/target/conversations-{board1,boardtype3}.log` 为 61 项通过和零错误零警告。
 - 按本页浏览器夹具运行 `browser_journey`，额外设置 `ASTERING_BOARD_REVIEW_ONLY=1 ASTERING_CONVERSATIONS_SMOKE=1 ASTERING_TEST_MODEL=local`。此组替换一条已鉴权的会话读取响应，以固定名次和归位规则。WebKit 的服务工作线程会绕过 Playwright 拦截，所以只在此组关闭它。Chromium 与 WebKit 均在 1440 中文和 320 英文通过，见 `server/target/conversations-browser-{chromium-board2,webkit-board3}.log`。数据库执行另测。
+- 数据库联测使用与此提交相同的 `gate35-test` 测试产物及专属 `conversations` 测试库，执行 `assistant:: --include-ignored --skip lab_domain_actions --skip lab_snapshot_actions --test-threads=1`。共 19 项通过，覆盖满栏和重复任务归位、成员撤权、筛选看板、预览失效、写入回执。详见 `server/target/conversations-ledger-projection3.log`。
+
+### 过往操作可见范围
+
+新一轮提供压缩点以后的操作状态和经核验的索引，模型能知道已有执行记录，不能把这些记录解释为下一次操作的授权。每次最多取最近 12 个合规结果引用，候选参数和结果合计最多 512 KiB。权限查询超时两秒或失败时只给状态计数。自动和手动压缩都省去原工具参数与输出，仅保留必要的执行状态和引用。用户界面仍有完整回执，历史中已出现的用户文字和助手回复仍是本人的会话内容。
+
+`read_tool_result` 只能取当前会话内唯一且已成功的操作引用。它会重新核对当前工具模块、项目白名单和读写许可。投影读取还需按当前身份重新读取并与原结果一致。项目成员变更、任务移动、笔记和星图权限变化、私有筛选无法确认来源时均不推测权限。外接服务器需与本次选择、连接修订、操作类别相符。阿罗娜只知道必要的执行状态，无法从已有回执绕开刚刚撤销的权限。
+
+本机在 `server` 执行 `cargo test --locked --all-features -p astering-conversations --lib -- --include-ignored --test-threads=1 resume_v81 private_profiles http::runs::history::tests http::runs::compact::tests http::mcp::catalog::tests` 复查合成旧记录和权限交集，7 项通过。设置前文所述的 `ASTERING_TEST_ORACLE` 和 `ASTERING_TEST_PG`，不得指向服务数据。见 `server/target/conversations-ledger2.log` 和上述数据库联测。
+
+### 对话开始前和执行中的授权
+
+新编辑器通过三个可选请求头向 `POST /api/v2/ai/conversations/{id}/messages` 传递用户刚刚看到的配置版本。
+
+| 请求头 | 校验内容 |
+| --- | --- |
+| `X-Astering-Settings-Version` | 私人设置返回的 64 位十六进制修订标识，包括连接变更时更新的不透明版本，不包含密钥。 |
+| `X-Astering-Profile-Version` | 当前用户模板库的非负十进制修订号。 |
+| `X-Astering-MCP-Revisions` | 本对话明确勾选的外接连接及各自的修订号，采用 JSON 二元组数组。新勾选一个服务不会自动更新先前选择。 |
+
+校验失败返回 HTTP 409 和 `ai_selection_changed` 或 `mcp_selection_changed`。连接撤销时按原协议返回不可用错误。两类失败都不启动模型、不追加回合，输入保留在当前登录的编辑器中。刷新配置和重新勾选服务不改变同一条未确认消息的幂等键。客户端不能用这些修订标识取得新的权限，省略新头的旧版调用仍走实时鉴权。只有设置修订号可由已允许的跨域来源读取，新增的两个头只允许请求使用。
+
+模型运行期间重新检查发起登录、共享授权、模型标识和所选 MCP 连接。模型不可用或 MCP 发生变化时，保留已完成的回执，显示对应原因并要求重新选择。不会改用另一连接重试。已被外部服务接收的请求无法撤回，已完成的操作也不会被自动回滚。切换账号后停止原标签页的麦克风和本地请求，服务端仅能在原发起登录仍有效时继续后台处理。
+
+为避免跳转到意料之外的模型，明确选过的模板被删除时，编辑器保留文字并暂停发送，待用户重新选定。没有主动选择过模板的对话继续使用当前账户的默认项。迁移自 .81 接口的旧模板可能包含历史 MCP 列表，切换模板时提示忽略这项，只使用当前对话手动选择的连接。自动化使用自己的显式授权。
+
+- 在已配置独立 `conversations` 数据库和 Go 互通夹具的本地测试环境运行 `cargo test --locked --all-features -p astering-conversations --lib -- --include-ignored --test-threads=1 resume_v81 private_profiles sharing_and_credential_boundaries http::runs::precondition::tests http::runs::history::tests http::runs::compact::tests http::mcp::catalog::tests`，9 项通过。含密钥重绑定、共享者更换同 ID 的上游、撤销、旧版核权和入站请求头歧义。另由 `cargo test --locked -p astering --lib composer_preconditions_do_not_grant_cors` 校验获准与未授权来源、预检和响应头可见范围。证据为 `server/target/conversations-isolation1.log` 及隔离环境 `gate37-test.log`。
+- 按本页浏览器用例启用 `ASTERING_ACCOUNT_ONLY=1 ASTERING_ACCOUNT_WIDTH=320 ASTERING_CONVERSATIONS_SMOKE=1 ASTERING_TEST_MODEL=local`。通过临时 HTTPS、本地模拟模型和 WebAudio 合成音频，在多标签页同时发送、上传、录音和提交一次工具动作。切换账户后核对麦克风释放、先前响应隔离、上传归属、工具执行次数、跨账户读取拒绝。第二个独立浏览器上下文在推理期间撤销共享、改名并移除 MCP，核验无替代调用、重复工具或跨账号写入。WebKit 320px 通过，证据 `server/target/conversations-browser-webkit-switch9.log`。Playwright 重放 WebKit 文件请求会丢失 multipart 内容，测试现放行原始 XHR，只延后转交回执。Linux 无声设备测试需让浏览器进程能访问 GIO 的 TLS 模块以及 GStreamer 的 autodetect、interleave 和基础组件，使用临时插件目录和空音频输出。未使用真实录音、真实模型或生产数据。该测试不替代 Android 实机验收。
+
+### 旧草稿的手动恢复
+
+仅在同一浏览器标签页、同源 API 路径、本人普通用户 ID 和会话 UUID 完全匹配时，提示有一份旧文字草稿。只检查 .81 的两个确切键（相对路径和同源绝对地址），两份不一致时不提供恢复。原格式没有用户额外的身份提供商信息，因此不做跨站、跨服务地址、分享链接或无会话 ID 的猜测恢复。未向服务端上传本地草稿。
+
+用户点击后，前端重新读取会话确认访问权限和空闲状态，复核草稿没有变化且当前输入和附件均为空，再填入编辑器。不会恢复旧模板、模型、审批或 MCP 权限，也不会自动发送或删除原文字。换号、并发编辑、撤权和仍在执行时中止填入。没有可核验归属的旧起始页空白会话不做自动迁移。
+
+`pnpm exec vitest run --maxWorkers=1 src/conversations` 71 项通过，`pnpm typecheck` 0 错误 0 警告。开启 `ASTERING_LEGACY_DRAFT_ONLY=1 ASTERING_CONVERSATIONS_SMOKE=1 ASTERING_TEST_MODEL=local` 的 Chromium 浏览器测试在 1440px 中文和 320px 英文下验证同源和异源键、旧权限诱饵、空输入条件、主动取回后的权限读取、不自动发送、模板删除后禁止发送及主动重选保留输入。证据位于 `server/target/conversations-{legacy-draft2-ui,legacy-draft2-type,browser-chromium-legacy1}.log`。
+
+### 阿罗娜运行中的补充指令
+
+运行中的输入框现在可连续发送，当前登录的每个会话可暂存 16 条未确认补充。每条绑定原对话、原回合和独立 `request_id`。按顺序发送，后发内容不能在前一条结果不确定时越过它。HTTP 与 SSE 谁先显示正确回执都算送达，不会以较早的响应覆盖后来的工具状态和答复。会话上区分“已送达，待纳入”和“已纳入上下文”，均不承诺已完成指令。
+
+上传至服务器后如果回复丢失，先从已接收记录及一次仅限原账号的重新读取核实。仍不确定时可手动重试，沿用原请求编号和原文字。停止原任务或撤销访问不会把失败内容变成新对话的命令。原任务结束后可在空输入框主动取回，取回前再次核对当前会话的送达记录。无需切回原会话等待发送完成，可通过会话列表取回尚未确认的状态。
+
+仅保存在当前登录的内存，离开页面前若有待确认项则向浏览器请求离开提醒，浏览器可能忽略提醒。退出账户、删除会话、关闭标签或整页重载后不会恢复或重发未确认内容。已送达的补充仍随原会话保留。验证使用合成会话和本地模型模拟器。
+
+- `pnpm exec vitest run --maxWorkers=1 src/conversations` 82 项通过，含 11 个针对超时、丢回执、权限撤销、停用与换号的测试。`pnpm typecheck` 0 错误 0 警告。日志位于 `server/target/conversations-steer4-{ui,type}.log`。
+- `ASTERING_STEERING_ONLY=1 ASTERING_CONVERSATIONS_SMOKE=1 ASTERING_TEST_MODEL=local` 的 Chromium 浏览器联测，1440px 中文与 320px 英文均通过。模拟断开一次尚未抵达服务器的请求，切换会话并主动重试同一编号，再断开一次服务器已收录的回执。验证两条指令的服务器记录顺序、原回合、无重复，以及停止、取回和重载后没有发出新请求或写入浏览器存储。证据为 `server/target/conversations-browser-chromium-steer3.log`。

@@ -1,3 +1,4 @@
+import { withSteering } from './steering.svelte'
 import { versioned } from './precondition'
 import { clearComposition } from './composition.svelte'
 import { markRead, status } from './companion'
@@ -11,7 +12,6 @@ import type {
 	RunInputWritable,
 	RunResult,
 	ReviewInputWritable,
-	SteeringInputWritable,
 	Conversation,
 	ConversationSummary,
 	ConversationMetadata,
@@ -272,7 +272,6 @@ export function settings(session: Session) {
 }
 type Command =
 	| { send: RunInputWritable; headers?: Record<string, string> }
-	| { steer: SteeringInputWritable }
 	| { review: ReviewInputWritable }
 	| { stop: true }
 	| { compact: string }
@@ -287,28 +286,21 @@ export async function issue(session: Session, id: string, command: Command) {
 	}
 	const prior = session.cache.getQueryData<Conversation>(detail(id))?.turns?.at(-1)
 	const { data } =
-		'steer' in command
-			? await sdk.tcyAiConversationsSteer({ ...args, body: command.steer })
-			: 'review' in command
-				? await sdk.tcyAiConversationsReview({ ...args, body: command.review })
-				: 'compact' in command
-					? await sdk.tcyAiConversationsCompact({ ...args, body: { connection_id: command.compact } })
-					: await sdk.tcyAiConversationsSend({ ...args, headers: command.headers, body: command.send })
+		'review' in command
+			? await sdk.tcyAiConversationsReview({ ...args, body: command.review })
+			: 'compact' in command
+				? await sdk.tcyAiConversationsCompact({ ...args, body: { connection_id: command.compact } })
+				: await sdk.tcyAiConversationsSend({ ...args, headers: command.headers, body: command.send })
 	session.check()
 	if (data.id !== id) throw new Error('conversation_mismatch')
 	await session.cache.cancelQueries({ queryKey: detail(id) })
 	session.check()
 	let superseded = false
-	// The stream can settle before the steering response reaches this tab.
+	// The stream can settle before the response reaches this tab.
 	// Keep the final receipt when a stale request resolves out of order.
 	session.cache.setQueryData<Conversation>(detail(id), (prev) => {
 		if (!prev) return
-		const active = data.turns?.at(-1),
-			last = prev.turns?.at(-1)
-		if (
-			('steer' in command && (last?.id !== active?.id || last?.status !== 'running')) ||
-			(prev.turns?.length ?? 0) > (data.turns?.length ?? 0)
-		) {
+		if ((prev.turns?.length ?? 0) > (data.turns?.length ?? 0)) {
 			superseded = true
 			return prev
 		}
@@ -438,7 +430,7 @@ async function receive(session: Session, id: string, turn: string, signal: Abort
 			}
 			return {
 				...prev,
-				turns: [...prev.turns.slice(0, -1), event.turn],
+				turns: [...prev.turns.slice(0, -1), withSteering(event.turn, old)],
 				unread: event.unread ?? prev.unread,
 				latest_reply_id: event.latest_reply_id ?? prev.latest_reply_id,
 			}

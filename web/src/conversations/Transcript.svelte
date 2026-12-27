@@ -286,7 +286,12 @@
 						{#each turn.steering ?? [] as item}
 							<div class="ar-steer">
 								<small>
-									{zh ? '补充指令' : 'Additional instruction'}{#if stamp(item.created)}
+									{zh ? '补充指令' : 'Additional instruction'}
+									{#if item.status === 'applied'}
+										· {zh ? '已纳入上下文' : 'In context'}
+									{:else if item.status === 'pending'}
+										· {zh ? '已送达，待纳入' : 'Received, not yet in context'}{/if}
+									{#if stamp(item.created)}
 										· {stamp(item.created)}{/if}
 								</small>{item.message}
 							</div>

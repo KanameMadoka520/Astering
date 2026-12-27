@@ -154,6 +154,11 @@ export async function isolate({ p, base, browser, options, shot, name, password,
 	const pages = [p, sendView, toolView, upload]
 	const all = [...pages, identity]
 	const posts = []
+	identity.on('requestfailed', (request) => {
+		const path = new URL(request.url()).pathname
+		if (['/api/v2/user', '/api/v2/login', '/api/v2/user/token/refresh'].includes(path))
+			console.log('identity transport failure', path, request.failure()?.errorText?.slice(0, 72))
+	})
 	for (const page of all)
 		page.on('request', (r) => {
 			if (r.method() === 'POST' && r.url().endsWith('/messages')) posts.push(r.postDataJSON().message)
@@ -179,15 +184,27 @@ export async function isolate({ p, base, browser, options, shot, name, password,
 		await editor(upload).fill('A-private-transfer')
 		let stored = '',
 			accepted = 0
-		await upload.route('**/api/v2/ai/conversations/*/attachments', async (route) => {
-			if (route.request().method() !== 'POST') return route.continue()
-			const r = await route.fetch()
-			assert.equal(r.status(), 201)
-			stored = new URL(route.request().url()).pathname.split('/').at(-2)
+		// WebKit drops multipart bytes when replaying route.fetch(). Keep the
+		// browser's original POST intact and hold only delivery to the composer.
+		await upload.exposeFunction('holdAttachmentReceipt', async (id, status) => {
+			assert.equal(status, 201)
+			stored = id
 			accepted++
 			await pending
-			// An aborted transport is expected to discard this response.
-			await route.fulfill({ response: r }).catch(() => {})
+		})
+		await upload.evaluate(() => {
+			const send = XMLHttpRequest.prototype.send
+			XMLHttpRequest.prototype.send = function (...args) {
+				const done = this.onload
+				if (done)
+					this.onload = async (e) => {
+						const path = new URL(this.responseURL).pathname
+						const match = path.match(/\/ai\/conversations\/([^/]+)\/attachments$/)
+						if (match) await window.holdAttachmentReceipt(match[1], this.status)
+						done.call(this, e)
+					}
+				return send.apply(this, args)
+			}
 		})
 		await upload.locator('.ar-draft input[type=file]').setInputFiles({
 			name: 'A-private-file.txt',
@@ -199,8 +216,26 @@ export async function isolate({ p, base, browser, options, shot, name, password,
 		await p.bringToFront()
 		await p.locator('.ar-composer button:has(.lucide-mic)').click()
 		await p.locator('.voice-unit .v-mode button').nth(1).click()
+		assert.ok(
+			await p.evaluate(
+				() => !!window.__testMicrophone && navigator.mediaDevices.getUserMedia === window.__testMicrophone,
+			),
+		)
 		await p.locator('.voice-unit .v-start').click()
-		await expect(p.locator('.v-heard')).toContainText('合成')
+		try {
+			await expect(p.locator('.v-heard')).toContainText('合成', { timeout: 9500 })
+		} catch (error) {
+			console.log(
+				'test recorder state',
+				await p.evaluate(() => ({
+					secure: window.isSecureContext,
+					visible: document.visibilityState,
+					track: window.__syntheticTrack?.readyState ?? 'absent',
+				})),
+				voice.started(),
+			)
+			throw error
+		}
 		assert.equal(voice.started(), 1)
 		assert.equal(await p.evaluate(() => window.__syntheticTrack?.readyState), 'live')
 		console.log('active ASR, pending response, held upload and committed tool before switch', name)

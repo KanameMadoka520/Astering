@@ -160,8 +160,11 @@ export async function voiceFixture(p) {
 		})
 	})
 	await p.addInitScript(() => {
-		if (!navigator.mediaDevices) return
-		navigator.mediaDevices.getUserMedia = async () => {
+		// The WebKit wrapper for MediaDevices may be GC'ed between context
+		// creation and a later click. Pin the synthetic device to this page.
+		const devices = navigator.mediaDevices ?? {}
+		Object.defineProperty(navigator, 'mediaDevices', { value: devices, configurable: true })
+		devices.getUserMedia = async () => {
 			const ctx = new AudioContext()
 			await ctx.resume()
 			const tone = ctx.createOscillator(),
@@ -183,6 +186,7 @@ export async function voiceFixture(p) {
 			}
 			return sink.stream
 		}
+		window.__testMicrophone = devices.getUserMedia
 	})
 	return {
 		decisions,

@@ -1,3 +1,4 @@
+import { steering } from './steering-journey.mjs'
 import { legacyDraft } from './legacy-draft-journey.mjs'
 import { accountCertificates, isolate } from './isolation-journey.mjs'
 import { boardReview } from './board-journey.mjs'
@@ -108,6 +109,11 @@ async function check(width, lang = 'zh-CN') {
 	p.on('request', (req) => {
 		if (new URL(req.url()).hostname === 'example.test') errors.push('external media requested')
 	})
+	p.on('requestfailed', (req) => {
+		const route = new URL(req.url()).pathname
+		if (/^\/assets\/[a-zA-Z0-9._-]+$/.test(route) || ['/api/v2/user','/api/v2/user/token/refresh'].includes(route))
+			console.log('transport',route,req.failure()?.errorText?.slice(0,72))
+	})
 	p.on('response', (res) => {
 		if (res.status() >= 400 && !res.url().includes('token/refresh'))
 			console.log(
@@ -126,6 +132,10 @@ async function check(width, lang = 'zh-CN') {
 		await p.locator('.ar-viewport article[data-index="999"]').waitFor()
 		if (accounts) {
 			await isolate({ p, base, browser, options, shot, name, password, voice })
+			return
+		}
+		if (simulator && process.env.ASTERING_STEERING_ONLY === '1') {
+			await steering(p, shot, name)
 			return
 		}
 		if (simulator && process.env.ASTERING_LEGACY_DRAFT_ONLY === '1') {

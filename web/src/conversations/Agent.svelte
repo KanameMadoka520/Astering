@@ -37,6 +37,9 @@
 	import { issue, refreshDraft, settings, observe, record } from './api'
 	import { pageHints } from './companion'
 	import { composition } from './composition.svelte'
+	import Steering from './Steering.svelte'
+	import type { Item as Unconfirmed } from './steering.svelte'
+	import { deliver } from './steering-delivery'
 	let {
 		nav,
 		begin,
@@ -152,7 +155,7 @@
 	let allow = $derived(
 		!lock &&
 			(draft.text.trim().length > 0 || (!running && !!chat.draft_attachments?.length)) &&
-			(!!running || (!!model && !full && !unsupportedProfile && !incompatible)),
+			(running ? !draft.queue.full : !!model && !full && !unsupportedProfile && !incompatible),
 	)
 	let alive = true
 	let recovering = $state(false)
@@ -331,19 +334,18 @@
 				if (!created || owner.signal.aborted || owner !== session) return
 				active = created
 			}
+			if ('stop' in command && running) draft.queue.stop(running)
 			await issue(owner, active, command)
 			if (owner.signal.aborted || owner !== session) return
-			if ('steer' in command || 'send' in command) {
+			if ('send' in command) {
 				draft.text = ''
 				draft.attempt = undefined
-			}
-			if ('send' in command) {
 				draft.nextSearch = undefined
 				draft.nextGroup = undefined
 			}
 			if (!alive) return
 			review?.close()
-			if ('steer' in command || 'send' in command) {
+			if ('send' in command) {
 				if (box) box.style.height = 'auto'
 			}
 		} catch (e) {
@@ -386,24 +388,63 @@
 		if (!allow) return
 		tidy.reset()
 		const message = outgoing(draft.text, running ? 0 : (chat.draft_attachments?.length ?? 0), zh)
-		const body = running
-			? { turn_id: running, message }
-			: {
-					...options,
-					...context,
-					search_mode: policy,
-					enable_subagents: group,
-					message,
-					connection_id: model!.id,
-					attachment_ids: (chat.draft_attachments ?? []).map((a) => a.id!),
-				}
-		const headers = running ? undefined : precondition(services.data, draft.remoteStamps)
+		if (running) {
+			if (draft.queue.enqueue(id, running, message, deliver(session, id))) {
+				draft.text = ''
+				if (box) box.style.height = 'auto'
+			}
+			return
+		}
+		const body = {
+			...options,
+			...context,
+			search_mode: policy,
+			enable_subagents: group,
+			message,
+			connection_id: model!.id,
+			attachment_ids: (chat.draft_attachments ?? []).map((a) => a.id!),
+		}
+		const headers = precondition(services.data, draft.remoteStamps)
 		// Preconditions change when a picker refreshes. They are never a
 		// reason to run the same unconfirmed message under a new request ID.
 		const request = JSON.stringify(body)
 		if (draft.attempt?.request !== request) draft.attempt = { request, token: crypto.randomUUID() }
 		const payload = { ...body, request_id: draft.attempt.token }
-		void perform(running ? { steer: payload } : { send: payload, headers })
+		void perform({ send: payload, headers })
+	}
+	async function takeBack(item: Unconfirmed) {
+		const actor = session,
+			original = id
+		const active = () => alive && actor === session && !actor.signal.aborted && original === id
+		if (!active() || draft.text || lock || recovering || !idle) return
+		recovering = true
+		verification = new AbortController()
+		const signal = AbortSignal.any([actor.signal, verification.signal, AbortSignal.timeout(12000)])
+		try {
+			const state = await record(actor, original).queryFn({ signal })
+			if (!active()) return
+			draft.queue.observe(state)
+			if (!idle || !draft.queue.entries.includes(item)) {
+				void refreshDraft(actor, original)
+				return
+			}
+			tidy.reset()
+			draft.text = item.message
+			draft.queue.remove(item.request_id)
+			await tick()
+			if (active()) {
+				fit()
+				box?.focus()
+			}
+		} catch {
+			if (active())
+				draft.failure = zh
+					? '未能核对送达记录。补充指令仍在队列里。'
+					: 'Could not verify delivery. The instruction is still in the queue.'
+		} finally {
+			recovering = false
+			verification = undefined
+		}
 	}
 	function decide(decision: ReviewInputWritable['decision']) {
 		const body: ReviewInputWritable = { turn_id: last?.id, decision }
@@ -442,6 +483,10 @@
 		return untrack(() => observe(account, key, turn, compact, (value) => (lost = value)))
 	})
 	$effect(() => {
+		const current = chat
+		untrack(() => draft.queue.observe(current))
+	})
+	$effect(() => {
 		if (!operation || operation.id !== openedProposal) review?.close()
 	})
 </script>
@@ -462,6 +507,13 @@
 {/if}
 <div class="ar-draft">
 	{@render attachments()}
+	<Steering
+		{zh}
+		{running}
+		queue={draft.queue}
+		disabled={lock || recovering}
+		restore={idle ? takeBack : undefined}
+	/>
 	{#if savedCount && idle}
 		<div class="ar-row ar-waiting" data-legacy-draft>
 			<span>

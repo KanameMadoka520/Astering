@@ -55,7 +55,7 @@ export async function legacyDraft(p, base, name, id) {
 	await p.locator('.ar-profile').click()
 	await expect(p.locator('.ar-config[open] select').first()).toHaveValue('ask')
 	await expect(p.locator('.ar-config[open] [data-mcp-pick]')).not.toContainText('· 1')
-		await p.locator('.ar-config[open] button.solid').click()
+	await p.locator('.ar-config[open] button.solid').click()
 	assert.equal(await p.evaluate((k) => sessionStorage.getItem(k), key(71)), text)
 	assert.equal(post.length, 0)
 	console.log('legacy draft · exact account, origin, role and chat · active read, opt-in text only', name)

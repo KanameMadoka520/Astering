@@ -1,3 +1,4 @@
+import { Steering } from './steering.svelte'
 import type { AssistantOptions, AssistantProfile } from '@sdk/types.gen'
 import type { Revisions } from './precondition'
 import type { Session } from '../core/session'
@@ -5,6 +6,7 @@ import type { Session } from '../core/session'
 // Drafts are scoped to one live session. They are never written to browser
 // storage. An idempotency key belongs to the exact input, including its scope.
 class Composition {
+	readonly queue = new Steering()
 	text = $state('')
 	failure = $state('')
 	attempt?: { request: string; token: string }
@@ -22,6 +24,7 @@ class Composition {
 		return (
 			!this.text &&
 			!this.pending &&
+			!this.queue.entries.length &&
 			!this.failure &&
 			!this.preset &&
 			!this.connection &&
@@ -46,6 +49,7 @@ export function composition(session: Session, id: string, initial = '') {
 			'abort',
 			() => {
 				buffers.delete(session)
+				drafts?.forEach((value) => value.queue.dispose())
 				drafts?.clear()
 			},
 			{ once: true },
@@ -60,7 +64,9 @@ export function composition(session: Session, id: string, initial = '') {
 	return created
 }
 export function clearComposition(session: Session, id: string) {
-	buffers.get(session)?.delete(id)
+	const drafts = buffers.get(session)
+	drafts?.get(id)?.queue.dispose()
+	drafts?.delete(id)
 }
 
 // Promote the in-memory landing draft only after the server confirms the new
