@@ -50,7 +50,17 @@ pub(super) fn message(base: &str, settings: &Settings, event: Option<(&str, &Val
             }
         }
         Some((kind, data)) => {
-            if let Some(id) = data["task"]["id"].as_i64().filter(|n| *n > 0) {
+            if kind == "task.deleted" {
+                // A legitimate deletion can retain the title. The original task
+                // no longer has a readable detail page.
+                if let Some(pid) = data["project"]["id"]
+                    .as_i64()
+                    .or_else(|| data["task"]["project_id"].as_i64())
+                    .filter(|id| *id > 0)
+                {
+                    link = format!("{root}/projects/{pid}");
+                }
+            } else if let Some(id) = data["task"]["id"].as_i64().filter(|n| *n > 0) {
                 link = format!("{root}/tasks/{id}")
             }
             if settings.preview {

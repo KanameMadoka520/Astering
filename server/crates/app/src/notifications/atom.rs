@@ -120,6 +120,10 @@ fn name(value: &Value) -> &str {
 }
 pub(super) fn title_for(row: &Event, zh: bool, uid: i64) -> Option<String> {
     let e = &row.notification;
+    // A removed task or team has no safe heading left in this projection.
+    if e.as_object().is_none_or(|fields| fields.is_empty()) {
+        return None;
+    }
     let task = &e["task"];
     let t = task["title"].as_str().unwrap_or_default();
     let identifier = match task["identifier"].as_str() {
@@ -198,6 +202,7 @@ mod tests {
             "zh-CN",
             1,
             &[Event {
+                project_id: 1,
                 id: 9,
                 name: "task.created".into(),
                 notification: json!({"task":{"title":"<title>\u{1}","identifier":"-2","description":"Private"}}),

@@ -4,6 +4,7 @@ use crate::object::NamedJson;
 mod atom;
 pub(super) use atom::feed;
 mod collaboration;
+mod display;
 pub(crate) mod events;
 pub(crate) use collaboration::{joined, project};
 mod jobs;
@@ -26,7 +27,6 @@ use chrono::{NaiveDateTime, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
-use std::collections::BTreeMap;
 
 pub(crate) fn routes() -> Router<Application> {
     Router::new()
@@ -37,39 +37,27 @@ pub(crate) fn routes() -> Router<Application> {
         .layer(DefaultBodyLimit::max(64 * 1024))
 }
 
-const FIELDS: &str = "id,name,notification,read_at,created";
+const FIELDS: &str = "id,project_id,name,notification,read_at,created";
 const VISIBLE: &str =
     " FROM notifications WHERE notifiable_id=$1 AND (project_id=0 OR project_id=ANY($2))";
 #[derive(sqlx::FromRow)]
 struct Event {
     id: i64,
+    project_id: i64,
     name: String,
     notification: Value,
     read_at: Option<NaiveDateTime>,
     created: NaiveDateTime,
 }
 impl Event {
-    fn payload(mut self) -> Value {
-        // A stored expiry reminder identifies a token, never its secret.
-        if let Some(api) = self
-            .notification
-            .get_mut("api_token")
-            .and_then(Value::as_object_mut)
-        {
-            api.retain(|field, _| {
-                matches!(
-                    field.as_str(),
-                    "id" | "owner_id" | "title" | "permissions" | "created" | "expires_at"
-                )
-            });
-        }
+    fn payload(self) -> Value {
         json!({"id":self.id,"name":self.name,"notification":self.notification,
             "read_at":stamp(self.read_at),"created":stamp(Some(self.created))})
     }
 }
 /// Read the specific recipient and the current inherited project permission
 /// in one statement. The NOTIFY channel has no authority over either.
-pub(crate) async fn for_socket(db: &mut PgConnection, uid: i64, id: i64) -> Result<Option<Value>> {
+async fn delivery(db: &mut PgConnection, uid: i64, id: i64) -> Result<Option<Event>> {
     let grants = astering_project_core::GRANTS;
     let mut row = sqlx::query_as::<_, Event>(&format!(
         "SELECT {FIELDS} FROM notifications n
@@ -81,8 +69,29 @@ pub(crate) async fn for_socket(db: &mut PgConnection, uid: i64, id: i64) -> Resu
     .bind(id)
     .fetch_optional(&mut *db)
     .await?;
-    refresh_users(db, row.as_mut_slice()).await?;
-    Ok(row.map(Event::payload))
+    display::prepare(db, uid, row.as_mut_slice()).await?;
+    Ok(row)
+}
+
+pub(crate) async fn for_socket(db: &mut PgConnection, uid: i64, id: i64) -> Result<Option<Value>> {
+    Ok(delivery(db, uid, id).await?.map(Event::payload))
+}
+
+/// The inbox can keep an empty historical entry. A remote notification
+/// requires a displayable event on every attempt, including a retry.
+pub(super) async fn for_push(
+    db: &mut PgConnection,
+    uid: i64,
+    id: i64,
+) -> Result<Option<(String, Value)>> {
+    Ok(delivery(db, uid, id)
+        .await?
+        .filter(|e| {
+            e.notification
+                .as_object()
+                .is_some_and(|fields| !fields.is_empty())
+        })
+        .map(|e| (e.name, e.notification)))
 }
 
 async fn events(
@@ -92,15 +101,17 @@ async fn events(
     limit: i64,
     offset: i64,
 ) -> Result<Vec<Event>> {
-    Ok(sqlx::query_as(&format!(
+    let mut batch = sqlx::query_as::<_, Event>(&format!(
         "SELECT {FIELDS}{VISIBLE} ORDER BY id DESC LIMIT $3 OFFSET $4"
     ))
     .bind(uid)
     .bind(ids)
     .bind(limit)
     .bind(offset)
-    .fetch_all(db)
-    .await?)
+    .fetch_all(&mut *db)
+    .await?;
+    display::prepare(db, uid, &mut batch).await?;
+    Ok(batch)
 }
 async fn list(
     State(app): State<Application>,
@@ -121,8 +132,7 @@ async fn list(
     .bind(&ids)
     .fetch_one(&mut *tx)
     .await?;
-    let mut batch = events(&mut tx, actor.id(), &ids, page.size, page.offset).await?;
-    refresh_users(&mut tx, &mut batch).await?;
+    let batch = events(&mut tx, actor.id(), &ids, page.size, page.offset).await?;
     tx.commit().await?;
     let mut response = page
         .response(
@@ -142,59 +152,6 @@ async fn list(
     Ok(response)
 }
 
-fn actors(name: &str) -> &'static [&'static str] {
-    match name {
-        "task.assigned" => &["doer", "assignee"],
-        "team.member.added" => &["doer", "member"],
-        "task.comment" | "task.deleted" | "task.created" | "task.mentioned" | "project.created" => {
-            &["doer"]
-        }
-        _ => &[],
-    }
-}
-async fn refresh_users(db: &mut PgConnection, batch: &mut [Event]) -> Result<()> {
-    let mut ids = Vec::new();
-    for row in batch.iter() {
-        for &field in actors(&row.name) {
-            if let Some(id) = row.notification[field]["id"].as_i64().filter(|id| *id > 0) {
-                ids.push(id)
-            }
-        }
-    }
-    if ids.is_empty() {
-        return Ok(());
-    }
-    ids.sort_unstable();
-    ids.dedup();
-    let rows = sqlx::query_as::<_, (i64, String, String, NaiveDateTime, NaiveDateTime, i64)>(
-        "SELECT id,username,coalesce(name,''),created,updated,coalesce(bot_owner_id,0)
-        FROM users WHERE id=ANY($1)",
-    )
-    .bind(&ids)
-    .fetch_all(db)
-    .await?;
-    let mut users = BTreeMap::new();
-    for (id, username, name, created, updated, owner) in rows {
-        let mut data = json!({"id":id,"username":username,"name":name,
-            "created":stamp(Some(created)),"updated":stamp(Some(updated))});
-        if owner > 0 {
-            data["bot_owner_id"] = owner.into()
-        }
-        users.insert(id, data);
-    }
-    for row in batch {
-        for &field in actors(&row.name) {
-            if let Some(fresh) = row.notification[field]["id"]
-                .as_i64()
-                .and_then(|id| users.get(&id))
-            {
-                row.notification[field] = fresh.clone();
-            }
-        }
-    }
-    Ok(())
-}
-
 async fn begin(app: &Application, actor: &SharedActor) -> Result<Tx> {
     match actor {
         SharedActor::Human(user) => Ok(app.0.auth.begin_authorized(&user.0).await?),
@@ -208,9 +165,23 @@ async fn begin(app: &Application, actor: &SharedActor) -> Result<Tx> {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Change {
-    #[serde(default)]
-    read: bool,
+    read: Option<bool>,
+    // .81 clients may submit a whole inbox entry. Only the URL chooses
+    // the row and only the read flag may change it.
+    #[serde(rename = "id")]
+    _id: Option<i64>,
+    #[serde(rename = "name")]
+    _name: Option<String>,
+    #[serde(rename = "notification")]
+    _notification: Option<serde::de::IgnoredAny>,
+    #[serde(rename = "created")]
+    _created: Option<chrono::DateTime<Utc>>,
+    #[serde(rename = "read_at")]
+    _read_at: Option<chrono::DateTime<Utc>>,
+    #[serde(rename = "$schema")]
+    _schema: Option<serde::de::IgnoredAny>,
 }
 
 async fn mark(
@@ -237,20 +208,22 @@ async fn mark(
             ORDER BY id FOR SHARE").bind(p).execute(&mut *tx).await?;
         Access::load(&mut tx, &actor).await?.permission(p)?;
     }
-    let item = sqlx::query_as::<_, Event>(&format!(
+    let read = req.read.unwrap_or_default();
+    let mut item = sqlx::query_as::<_, Event>(&format!(
         "UPDATE notifications SET read_at=$4
         WHERE id=$1 AND notifiable_id=$2 AND project_id=$3 RETURNING {FIELDS}"
     ))
     .bind(id)
     .bind(uid)
     .bind(project)
-    .bind(req.read.then(|| Utc::now().naive_utc()))
+    .bind(read.then(|| Utc::now().naive_utc()))
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(Problem::denied)?;
+    display::prepare(&mut tx, uid, std::slice::from_mut(&mut item)).await?;
     tx.commit().await?;
     let mut result = item.payload();
-    result["read"] = req.read.into();
+    result["read"] = read.into();
     Ok(Json(result))
 }
 

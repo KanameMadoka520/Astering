@@ -90,3 +90,27 @@ async fn nonpublic_destinations_never_receive_an_http_call() {
         Report::Failure("NETWORK_ERROR".into(), true)
     );
 }
+
+#[test]
+fn deletion_preview_links_to_the_current_project_only() {
+    let mut settings = Settings::default();
+    let data = json!({
+        "task":{"id":12,"title":"Deleted title","project_id":7,"description":"private"},
+        "comment":{"comment":"private"},"doer":{"email":"private"}
+    });
+    for preview in [true, false] {
+        settings.preview = preview;
+        let body = message("https://my.test/", &settings, Some(("task.deleted", &data)));
+        assert_eq!(body["url"], "https://my.test/projects/7");
+        assert_eq!(
+            body["body"].as_str().unwrap().contains("Deleted title"),
+            preview
+        );
+        assert!(!body.to_string().contains("private"));
+    }
+    let old = json!({"task":{"id":12,"title":"Removed"}});
+    assert_eq!(
+        message("https://my.test/", &settings, Some(("task.deleted", &old)))["url"],
+        "https://my.test/"
+    );
+}

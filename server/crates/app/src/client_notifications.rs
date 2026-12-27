@@ -29,29 +29,43 @@ pub(crate) fn routes() -> Router<Application> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Install {
-    installation_id: String,
-    device_name: String,
+    #[serde(rename = "$schema")]
+    _schema: Option<serde::de::IgnoredAny>,
+    installation_id: Option<String>,
+    device_name: Option<String>,
 }
 impl Install {
-    fn prefix(&self) -> Result<String> {
-        if !self
+    fn validate(&self) -> Result<(String, &str)> {
+        const INVALID_DEVICE: Problem = Problem::Request(
+            StatusCode::BAD_REQUEST,
+            20005,
+            "Use a canonical installation UUID and a device name of 1–80 characters without control characters.",
+        );
+        // The v2 schema checks present values before the endpoint checks required fields.
+        let id = self
             .installation_id
-            .parse::<Uuid>()
-            .is_ok_and(|id| !id.is_nil() && id.to_string() == self.installation_id)
-            || !(1..=80).contains(&self.device_name.chars().count())
-            || self.device_name.trim() != self.device_name
-            || self.device_name.contains(char::is_control)
+            .as_deref()
+            .map(Uuid::try_parse)
+            .transpose()
+            .map_err(|_| Problem::invalid())?;
+        if self
+            .device_name
+            .as_ref()
+            .is_some_and(|s| !(1..=80).contains(&s.chars().count()))
         {
-            return Err(Problem::Request(
-                StatusCode::BAD_REQUEST,
-                20005,
-                "Use a canonical installation UUID and a device name of 1–80 characters without control characters.",
-            ));
+            return Err(Problem::invalid());
         }
-        Ok(format!(
-            "Astering Android notifications [{}] ",
-            self.installation_id
-        ))
+        let (Some(id), Some(name)) = (id, self.device_name.as_deref()) else {
+            return Err(INVALID_DEVICE);
+        };
+        if id.is_nil()
+            || self.installation_id.as_deref() != Some(&id.to_string())
+            || name.trim() != name
+            || name.contains(char::is_control)
+        {
+            return Err(INVALID_DEVICE);
+        }
+        Ok((format!("Astering Android notifications [{id}] "), name))
     }
 }
 
@@ -60,7 +74,7 @@ async fn issue(
     actor: Actor,
     NamedJson(req): NamedJson<Install>,
 ) -> Result<(StatusCode, Json<Value>)> {
-    let prefix = req.prefix()?;
+    let (prefix, device_name) = req.validate()?;
     let uid = actor.id();
     let mut tx = app.0.pool.begin().await?;
     // Serialize replacements and the ten-installation cap before taking
@@ -102,7 +116,7 @@ async fn issue(
         VALUES($1,$2,$3,$4,$5,$6) RETURNING id",
     )
     .bind(uid)
-    .bind(prefix + &req.device_name)
+    .bind(prefix + device_name)
     .bind(permissions)
     .bind(now.naive_utc())
     .bind(expires.naive_utc())
@@ -183,20 +197,39 @@ async fn read(app: Application, actor: SharedActor) -> Result<Json<Value>> {
 mod tests {
     use super::*;
     #[test]
-    fn canonical_identifiers_and_device_labels() {
-        let mut i = Install {
-            installation_id: "17c42506-c9cc-43cd-9a30-91a42ae80a92".into(),
-            device_name: "语".repeat(80),
-        };
-        assert!(i.prefix().is_ok());
-        for s in [" abc", "a\n1", "abc ", "", "\u{7f}"] {
-            i.device_name = s.to_string();
-            assert!(i.prefix().is_err());
+    fn installation_schema_and_validation_are_separate_from_device_policy() {
+        let id = "17c42506-c9cc-43cd-9a30-91a42ae80a92";
+        let parse = |value| serde_json::from_value::<Install>(value).unwrap();
+        let req = parse(json!({"$schema":123,"installation_id":id,"device_name":"语".repeat(80)}));
+        let (prefix, name) = req.validate().unwrap();
+        assert_eq!(prefix, format!("Astering Android notifications [{id}] "));
+        assert_eq!(name, "语".repeat(80));
+        for v in [
+            json!({"installation_id":"broken","device_name":"Test"}),
+            json!({"installation_id":id,"device_name":""}),
+            json!({"installation_id":id,"device_name":"语".repeat(81)}),
+        ] {
+            assert!(matches!(
+                parse(v).validate(),
+                Err(Problem::Request(StatusCode::UNPROCESSABLE_ENTITY, _, _))
+            ));
         }
-        i.device_name = "Phone".into();
-        i.installation_id = i.installation_id.to_uppercase();
-        assert!(i.prefix().is_err());
-        i.installation_id = Uuid::nil().to_string();
-        assert!(i.prefix().is_err());
+        for v in [
+            json!({}),
+            json!({"installation_id":id,"device_name":null}),
+            json!({"installation_id":null,"device_name":"Phone"}),
+            json!({"installation_id":Uuid::nil(),"device_name":"Phone"}),
+            json!({"installation_id":id.to_uppercase(),"device_name":"Phone"}),
+        ]
+        .into_iter()
+        .chain(
+            [" abc", "abc ", "a\n1", "\u{7f}"]
+                .map(|name| json!({"installation_id":id,"device_name":name})),
+        ) {
+            assert!(matches!(
+                parse(v).validate(),
+                Err(Problem::Request(StatusCode::BAD_REQUEST, 20005, _))
+            ));
+        }
     }
 }

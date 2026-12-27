@@ -11,13 +11,6 @@ struct Job {
     valid: bool,
 }
 
-#[derive(sqlx::FromRow)]
-struct Notice {
-    project_id: i64,
-    #[sqlx(flatten)]
-    event: Event,
-}
-
 pub(super) enum Outcome {
     Done,
     Retry(f64),
@@ -35,7 +28,7 @@ impl Worker {
         let tz = target.zone(self.zone);
         let url = &self.app.0.public_url;
         if let Some(id) = job.notification_id {
-            let Some(mut item) = sqlx::query_as::<_, Notice>(
+            let Some(mut item) = sqlx::query_as::<_, Event>(
                 "SELECT id,project_id,name,notification,read_at,created FROM notifications
                     WHERE id=$1 AND notifiable_id=$2 AND created=$3",
             )
@@ -47,13 +40,13 @@ impl Worker {
             else {
                 return Ok(None);
             };
-            if (item.event.name == "task.reminder" && !self.options.reminders)
-                || !rules::allowed(db, &target, item.project_id, &item.event).await?
+            if (item.name == "task.reminder" && !self.options.reminders)
+                || !rules::allowed(db, &target, item.project_id, &item).await?
             {
                 return Ok(None);
             }
-            refresh_users(db, std::slice::from_mut(&mut item.event)).await?;
-            return Ok(Letter::event(url, &target, &item.event, tz));
+            display::prepare(db, target.id, std::slice::from_mut(&mut item)).await?;
+            return Ok(Letter::event(url, &target, &item, tz));
         }
         let Some(ids) = job.task_ids.as_deref() else {
             return Ok(None);

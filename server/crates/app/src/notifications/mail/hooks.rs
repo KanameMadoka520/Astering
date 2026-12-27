@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeMap;
 
 pub(super) async fn capture(
     db: &mut PgConnection,
@@ -48,6 +49,7 @@ pub(crate) async fn permitted(
             ..target
         };
         let event = Event {
+            project_id: pid,
             id: 0,
             name: "task.reminder".to_owned(),
             created: Utc::now().naive_utc(),

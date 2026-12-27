@@ -1,5 +1,5 @@
 use super::*;
-use crate::access::Access;
+use crate::notifications::for_push;
 use remote::Report;
 use std::time::Duration;
 
@@ -84,7 +84,6 @@ impl Record {
              ELSE '{}'::jsonb END FROM notifications WHERE notifiable_id=$1 AND id>$2 ORDER BY id LIMIT 30"
         ).bind(uid).bind(self.cursor).fetch_all(&mut *db).await?;
         self.add(events, now);
-        let mut projects = None;
         for d in self
             .deliveries
             .iter_mut()
@@ -94,19 +93,9 @@ impl Record {
                 d.settle(Report::Failure("NETWORK_ERROR".into(), false), false);
                 continue;
             }
-            if projects.is_none() {
-                projects = Some(Access::for_user(db, uid).await?.ids());
-            }
-            let event = sqlx::query_as::<_, (String, Value)>(
-                "SELECT name,notification FROM notifications WHERE notifiable_id=$1 AND id=$2
-                  AND (project_id=0 OR project_id=ANY($3))",
-            )
-            .bind(uid)
-            .bind(d.notification_id)
-            .bind(&projects)
-            .fetch_optional(&mut *db)
-            .await?;
-            if let Some((kind, body)) = event
+            // Resolve the original recipient and the current resource before
+            // claiming the ticket. A persisted pending ID carries no access.
+            if let Some((kind, body)) = for_push(db, uid, d.notification_id).await?
                 && (self.settings.scope == "all" || remote::reminder(&kind, &body))
             {
                 d.reserve(now);
@@ -117,6 +106,7 @@ impl Record {
                 }));
             }
             d.status = "skipped".into();
+            d.error.clear();
             d.updated = now;
             d.next = zero();
         }
