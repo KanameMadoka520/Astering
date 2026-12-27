@@ -373,14 +373,16 @@ async fn list(
     if let AccountActor::Key(key) = &actor {
         key.revalidate(&mut tx, false).await?;
     }
+    // .81 clients pass LIKE patterns, including escaped '%' and '_' characters.
+    // Always bind the pattern as data inside this owner's filtered result.
     let keys=sqlx::query_as::<_,(Vec<i64>,i64)>(
         "WITH candidates AS (
            SELECT d.file_id,d.pinned FROM drive_files d JOIN files f ON f.id=d.file_id WHERE d.owner_id=$1
-           AND ($2::bigint IS NULL OR d.file_id=$2) AND COALESCE(d.trashed_at>TIMESTAMP '1971-01-01',false)=$3
-           AND ($4='' OR position(lower($4) IN lower(f.name))>0)
+           AND ($2::bigint IS NULL OR d.file_id=$2) AND CASE WHEN $3 THEN d.trashed_at>TIMESTAMP '1971-01-01' ELSE d.trashed_at IS NULL OR d.trashed_at<TIMESTAMP '1971-01-01' END
+           AND ($4='' OR lower(f.name) LIKE ('%' || $4 || '%'))
            AND ($5='' OR d.category=$5) AND (NOT $6 OR d.pinned) AND (NOT $7 OR f.mime LIKE 'image/%'))
          SELECT ARRAY(SELECT file_id FROM candidates ORDER BY pinned DESC,file_id DESC LIMIT 60 OFFSET $8),count(*) FROM candidates")
-        .bind(actor.id()).bind(filter.file_id).bind(filter.trash).bind(filter.search).bind(filter.category)
+        .bind(actor.id()).bind(filter.file_id).bind(filter.trash).bind(filter.search.to_lowercase()).bind(filter.category)
         .bind(filter.pinned).bind(filter.images).bind(offset).fetch_one(&mut *tx).await?;
     let items = sqlx::query_as::<_, Personal>(&format!(
         "{FILES} AND f.id=ANY($2) ORDER BY d.pinned DESC,d.file_id DESC"
