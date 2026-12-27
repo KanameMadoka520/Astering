@@ -41,6 +41,8 @@ fn chat_id(value: &str) -> Option<Uuid> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Review {
+    #[serde(rename = "$schema")]
+    _schema: Option<serde::de::IgnoredAny>,
     #[serde(deserialize_with = "crate::object::array")]
     items: Vec<Selection>,
 }
@@ -217,6 +219,8 @@ pub(super) async fn preview(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Approved {
+    #[serde(rename = "$schema")]
+    _schema: Option<serde::de::IgnoredAny>,
     tokens: Vec<String>,
     confirm: bool,
 }

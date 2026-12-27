@@ -10,12 +10,18 @@ use serde::Serialize;
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(super) struct Params {
+    #[serde(deserialize_with = "astering_partial::query::optional")]
     page: Option<usize>,
+    #[serde(deserialize_with = "astering_partial::query::optional")]
     per_page: Option<usize>,
     q: String,
+    #[serde(deserialize_with = "astering_partial::query::optional")]
     scope: Option<String>,
+    #[serde(deserialize_with = "astering_partial::query::optional")]
     running: Option<String>,
+    #[serde(deserialize_with = "astering_partial::query::optional")]
     sort_by: Option<String>,
+    #[serde(deserialize_with = "astering_partial::query::optional")]
     order_by: Option<String>,
 }
 
@@ -70,8 +76,11 @@ impl Directory {
 pub(super) async fn list(
     State(api): State<Api>,
     Extension((owner, _)): Actor,
-    Query(q): Query<Params>,
+    query: std::result::Result<Query<Params>, axum::extract::rejection::QueryRejection>,
 ) -> Response {
+    let Ok(Query(q)) = query else {
+        return api.invalid();
+    };
     let (page, requested) = (q.page.unwrap_or(1), q.per_page.unwrap_or(25));
     let scope = q.scope.unwrap_or_else(|| "all".into());
     let running = q.running.unwrap_or_else(|| "all".into());

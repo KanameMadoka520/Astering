@@ -57,20 +57,27 @@ pub(super) async fn current(conn: &mut PgConnection, uid: i64, id: i64) -> Resul
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(super) struct Filters {
+    #[serde(deserialize_with = "astering_partial::query::optional")]
     page: Option<i64>,
+    #[serde(deserialize_with = "astering_partial::query::optional")]
     per_page: Option<i64>,
+    #[serde(deserialize_with = "astering_partial::query::optional")]
     category: Option<String>,
+    #[serde(deserialize_with = "astering_partial::query::optional")]
     scope: Option<String>,
     q: String,
+    #[serde(deserialize_with = "astering_partial::query::optional")]
     sort_by: Option<String>,
+    #[serde(deserialize_with = "astering_partial::query::optional")]
     order_by: Option<String>,
 }
 
 pub(super) async fn list(
     State(app): State<Application>,
     actor: Actor,
-    Query(q): Query<Filters>,
+    query: std::result::Result<Query<Filters>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Json<Value>> {
+    let Query(q) = query.map_err(|_| Problem::invalid())?;
     let (page, requested) = (q.page.unwrap_or(1), q.per_page.unwrap_or(25));
     if !(1..=1_000_000).contains(&page)
         || !(1..=100).contains(&requested)

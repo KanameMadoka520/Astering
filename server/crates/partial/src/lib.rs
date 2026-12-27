@@ -2,6 +2,7 @@
 //! editable projection *after* loading and authorizing the row in a transaction.
 //! Never forward the original headers or make a second HTTP request.
 pub mod object;
+pub mod query;
 use axum::{
     Json,
     response::{IntoResponse, Response},
