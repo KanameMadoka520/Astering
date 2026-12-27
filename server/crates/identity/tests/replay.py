@@ -46,6 +46,44 @@ def enroll(base):
     return uid, login, verifier, code
 
 
+def next_step(accounts):
+    deadline=time.monotonic()+70
+    while any(verifier.now()==prev for _,_,_,verifier,prev in accounts):
+        if time.monotonic()>deadline:
+            raise TimeoutError("no new authenticator passcode")
+        time.sleep(.2)
+
+
+def compatibility(files):
+    # Independent users in the .81 lab and 0007 schema. No stored secrets or
+    # alternate clock inputs. The app must accept the same SID after disable.
+    with identity["servers"]() as (go,_), deployment(files) as rust:
+        targets=[(go,drive["sql"]), (rust,sql)]
+        accounts=[(host,*enroll(host)) for host,_ in targets]
+        for (_,query),(_,uid,_,_,_) in zip(targets,accounts,strict=True):
+            assert query(f"SELECT count(*) FROM sessions WHERE user_id={uid}")=="0"
+        print("PASS .81 and Rust revoke existing sessions on enable")
+        next_step(accounts)
+        sessions=[]
+        for i,(host,uid,login,verifier,_) in enumerate(accounts):
+            code=verifier.now()
+            sid,cookie=pair(call(host,"/v2/login",data={**login,"totp_passcode":code}))
+            sessions.append((sid,cookie))
+            accounts[i]=(host,uid,login,verifier,code)
+        next_step(accounts)
+        for (_,query),(host,uid,login,verifier,_),(sid,cookie) in zip(targets,accounts,sessions,strict=True):
+            response=call(host,ROOT+"/disable",token=sid,
+                          data={"password":login["password"],"totp_passcode":verifier.now()})
+            assert response.json()["message"]=="TOTP was disabled successfully."
+            assert query(f"SELECT count(*) FROM totp WHERE user_id={uid}")=="0"
+            assert query(f"SELECT count(*) FROM sessions WHERE user_id={uid}")=="1"
+            assert call(host,"/v2/user",token=sid).json()["id"]==uid
+            assert call(host,ROOT,token=sid,code=412).json()["code"]==1016
+            assert pair(call(host,"/v2/user/token/refresh",cookie=cookie,method="POST"))[0]
+            assert pair(call(host,"/v2/login",data=login))[0]
+        print("PASS .81 and Rust disable with fresh account proof, retain SID and refresh, permit password login")
+
+
 def check(files):
     with deployment(files,fail=True):
         pass
@@ -108,6 +146,7 @@ def check(files):
         print("PASS process restart preserves receipt, invalid-attempt budget and session lockout shared")
     migrate("down",forbidden=True)
     print("PASS downgrade refused during replay window")
+    compatibility(files)
     deadline=time.monotonic()+110
     while sql("""SELECT EXISTS (SELECT FROM aster_totp_replay
         WHERE floor(extract(epoch FROM clock_timestamp())/30)::bigint-1<=ANY(used_steps))""")=="t":
