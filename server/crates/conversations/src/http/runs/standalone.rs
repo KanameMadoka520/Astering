@@ -113,6 +113,11 @@ impl Ticket {
         });
     }
 }
+fn encode(value: RunResult, schema: String) -> Result<Bytes> {
+    let mut data = serde_json::to_value(value)?;
+    data["$schema"] = schema.into();
+    Ok(Bytes::from(serde_json::to_vec(&data)?))
+}
 fn response(bytes: Bytes) -> Response {
     ([(header::CONTENT_TYPE, "application/json")], bytes).into_response()
 }
@@ -126,6 +131,7 @@ struct Turn {
 pub(super) async fn run(
     State(api): State<Api>,
     Extension((owner, actor)): Extension<(Owner, Principal)>,
+    headers: HeaderMap,
     input: std::result::Result<Json<Value>, JsonRejection>,
 ) -> Response {
     let Ok(Json(raw)) = input else {
@@ -153,7 +159,7 @@ pub(super) async fn run(
         }
         history.push(Message::new(&item.role, item.content));
     }
-    let (selection, zone) = match api
+    let model = match api
         .select_for_run(
             actor.clone(),
             input.options.connection_id.clone(),
@@ -161,11 +167,14 @@ pub(super) async fn run(
         )
         .await
     {
-        Ok(s) => s,
+        Ok(s) => Some(s),
+        Err(Error::NoAssistant) if input.options.connection_id.is_empty() => None,
         Err(_) => return api.failure(StatusCode::BAD_REQUEST, "connection_unavailable"),
     };
     if input.options.search_mode == astering_agent_runtime::Search::Required
-        && selection.search.is_none()
+        && model
+            .as_ref()
+            .is_some_and(|(selection, _)| selection.search.is_none())
     {
         return api.failure(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -179,10 +188,14 @@ pub(super) async fn run(
             fp,
             actor.session_id(),
             &bindings,
-            &selection.id,
-            selection.provider.endpoint(),
-            selection.provider.protocol(),
-            selection.provider.model(),
+            model.as_ref().map(|(selection, _)| {
+                (
+                    &selection.id,
+                    selection.provider.endpoint(),
+                    selection.provider.protocol(),
+                    selection.provider.model(),
+                )
+            }),
         ))
         .expect("strings"),
     );
@@ -190,6 +203,34 @@ pub(super) async fn run(
         Ok(Reservation::Replay(data)) => return response(data),
         Ok(Reservation::Start(t)) => t,
         Err(e) => return api.error(e),
+    };
+    let schema = api.identity.schema("RunResult");
+    let Some((selection, zone)) = model else {
+        // .81 returns a RunResult for an unconfigured account. Keep that
+        // response idempotent and visibly unsuccessful. A later selection
+        // changes the fingerprint, so an old retry cannot run tools.
+        let zh = headers
+            .get(header::ACCEPT_LANGUAGE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|v| v.split([',', ';', '-']).next())
+            .is_some_and(|lang| lang.trim().eq_ignore_ascii_case("zh"));
+        let prompt = if zh {
+            "请先在 AI 与语音设置中选择对应模型"
+        } else {
+            "Choose a model for this feature in AI and voice settings first."
+        };
+        let result = RunResult {
+            reply: prompt.into(),
+            error: prompt.into(),
+            error_code: "CONNECTION_UNAVAILABLE".into(),
+            stage: "configuration".into(),
+            ..Default::default()
+        };
+        let Ok(wire) = encode(result, schema) else {
+            return api.error(Error::Unknown);
+        };
+        ticket.finish(Some(wire.clone()));
+        return response(wire);
     };
     let lease = match Lease::claim(api.clone(), owner, Uuid::new_v4(), actor) {
         Ok(l) => l,
@@ -211,13 +252,10 @@ pub(super) async fn run(
         engine,
         turn: json!({}),
     };
-    let schema = api.identity.schema("RunResult");
     let handle = tokio::spawn(async move {
         ticket.started = true;
         let raw = worker.transient().await?;
-        let mut data = serde_json::to_value(serde_json::from_value::<RunResult>(raw)?)?;
-        data["$schema"] = schema.into();
-        let wire = Bytes::from(serde_json::to_vec(&data)?);
+        let wire = encode(serde_json::from_value(raw)?, schema)?;
         ticket.finish(Some(wire.clone()));
         Ok::<_, Error>(wire)
     });

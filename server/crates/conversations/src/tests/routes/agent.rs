@@ -869,7 +869,7 @@ async fn exercise(app: &Router, b: &str, a: &str, c: &str, shared: &str, tools: 
     assert_eq!(summary["turns"], start["turns"]);
     assert_eq!(summary["latest_reply_id"], start["latest_reply_id"]);
     assert_eq!(summary["compact_progress"]["steps"][0]["text"], "");
-    api(app, b, "POST", &compact, json!({}), 409).await;
+    api(app, b, "POST", &compact, json!({}), 400).await;
     api(
         app,
         b,

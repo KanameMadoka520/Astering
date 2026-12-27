@@ -64,6 +64,7 @@ pub(super) async fn start(
         .await;
     match result {
         Ok(out) => api.created("Conversation", out),
+        Err(Error::NoNewTurns) => api.failure(StatusCode::BAD_REQUEST, "conversation_too_short"),
         Err(e) => api.error(e),
     }
 }
@@ -123,7 +124,7 @@ fn bounded(text: &str, limit: usize) -> &str {
 impl Job {
     fn new(lease: Lease, chat: &Conversation, selection: Selection) -> Result<Self> {
         let through = chat.turns.len();
-        if chat.turns.last().is_none_or(|t| {
+        if chat.turns.last().is_some_and(|t| {
             matches!(
                 t.status.as_str(),
                 "paused" | "awaiting_input" | "awaiting_approval" | "running"
@@ -135,7 +136,7 @@ impl Job {
         let start = usize::try_from(checkpoint.map_or(0, |v| v.through))
             .map_err(|_| Error::InvalidRecord)?;
         if start >= through {
-            return Err(Error::Changed);
+            return Err(Error::NoNewTurns);
         }
         let summary = checkpoint.map(|v| v.summary.clone()).unwrap_or_default();
         let mut history = String::new();

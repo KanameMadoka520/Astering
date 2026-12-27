@@ -41,10 +41,10 @@ use tokio::sync::Semaphore;
 
 #[cfg(feature = "http")]
 pub use detail::drive::DriveUsage;
-#[cfg(feature = "http")]
-pub use storage::audit::{ArchiveAudit, inspect_archive};
 pub use index::Metrics;
 pub use record::{Metadata, Receipt, Summary};
+#[cfg(feature = "http")]
+pub use storage::audit::{ArchiveAudit, inspect_archive};
 pub use uuid::Uuid;
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -57,6 +57,10 @@ pub enum Error {
     Config,
     #[error("invalid conversation owner")]
     Forbidden,
+    #[error("no default text model has been selected")]
+    NoAssistant,
+    #[error("no new turns are available to summarize")]
+    NoNewTurns,
     #[error("model not shared for scheduled use")]
     AutomationDenied,
     #[error("invalid pagination")]

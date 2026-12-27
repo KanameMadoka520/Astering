@@ -652,3 +652,21 @@ SQLite 不支持项目视图与任务行锁竞争。该项单独运行 `python3 
 - 换号流程另用 Chromium 1440px 中文与 WebKit 320px 英文通过，分别见 `server/target/conversations-browser-chromium-switch11.log`、`server/target/conversations-browser-webkit-switch9.log`。此前浏览器重登期间的一次身份恢复失败仍单独追踪。
 - 旧执行器在内存 SQLite 通过 118 步和额外 27 项原有回归。最初合并运行的第 28 项因要求 PostgreSQL 被旧版跳过，启动器将该批标为不完整。把行锁测试拆到独立的 PostgreSQL 18.7 后，第一次因测试配置缺少公共地址被拒绝，补上回环地址后原用例通过。日志分别为 `server/target/conversations-go-actions5.log` 和 `server/target/conversations-go-lock2.log`。全部临时归档、测试数据库、密钥文件与该次 PostgreSQL 容器已清除。
 - Rust 复用本机构建的 gate44 应用测试二进制，参数为 `assistant:: live::tests:: --skip lab_ --include-ignored --nocapture --test-threads=1`，26 项通过。含实际权限变更、同数量换回列位置后旧审批失效、已插入图片在原会话删除后仍可下载、网盘不可越权、订阅和评论表情隔离、行锁顺序以及音频转写与导航的本地协议测试。日志为 `server/target/conversations-rust-actions5.log`。两个执行器均通过 74 种工具的 118 步清单，含 101 个正向步骤与 17 个预期拒绝。差异记录在 `server/target/conversations-action-diff5.log`。本清单不含 7 种图片写入或资源选择工具及 10 种运行时内部工具，它们通过独立测试验证，不计入双端逐步骤差分。没有向真实模型发出请求。
+
+### SDK-035、039、042、043、056 普通二进制断网演练
+
+`tools/rewrite/agent_lifecycle.py` 在一次性 PostgreSQL 副本和空文件目录中按 .81 → Rust → Rust 重启 → .81 回读运行。四个合成用户分别通过正常登录建立会话。启动前绑定一个不监听的回环端口，按普通用户操作从设置写入指向该端口的虚构 HTTPS 连接，保留两端的默认网络准入规则。没有提供商、模拟传输、代签身份或手改的会话。脚本比对任务、评论和项目计数，逐份检查合成密钥没有明文出现在 HTTP 响应与私有归档。
+
+- 未配置默认助手且未明确选连接时，单次命令按 .81 返回 HTTP 200 的设置提示和空操作列表。Rust 另有 `CONNECTION_UNAVAILABLE` 和 `configuration` 两个字段，便于客户端显示失败。按账户保存回执，改请求内容会冲突。旧端添加连接后重放仍返回旧提示，新端在同一进程的十分钟回执期内拒绝复用旧编号。两种情况下都没有自动发起模型调用。指定不存在的连接始终由新端拒绝，避免静默使用其他账户或其他模型。
+- 空会话和没有新回合的会话请求压缩返回 400。正在压缩的请求仍按并发冲突处理。已有失败回合可以提交压缩，等待结果后核实错误标志、没有新增检查点、原文仍在。
+- 审批校验覆盖决策枚举、修改参数和答复长度。无待办的批准、驳回和继续要求冲突，重试只作用于原回合。四档单次权限策略都验证了连接失败时没有工具操作、没有待审批操作。有效写入的批准与撤权另由隔离模型和实际数据库用例覆盖。
+- 交叉账户读取、发送、审核、插话、压缩、停止均应为 404。取消与连接失败存在正常时序竞争，分别核实停止或失败的终态。若插话先被收下，检查同请求重试只保留一条、改文冲突、重启与回滚可读。若连接先失败，核实插话返回冲突且未修改记录。
+
+从仓库根执行，沿用隔离实验的环境变量和只含合成数据的 `reference` 库。
+
+```sh
+(cd server && nice -n15 cargo build --locked --offline -p astering -j1)
+nice -n15 tools/rewrite/lab run python3 -Bu tools/rewrite/agent_lifecycle.py
+```
+
+`server/target/conversations-ordinary{1,2}.log` 两轮通过。通过临时注册 `observe.child` 另跑一轮，证据为 `server/target/conversations-wit1.{log,json}`。SDK-035 两端实测 201、400、404，SDK-039 为 201、400、404、409、422，SDK-042 为 201、404、409、422，SDK-043 为 201、404、409，SDK-056 为 200、409、422，新端多测了未知连接的 400。042 的 201 是失败后的主动重试。043 的旧端 201 是回滚后重放相同补充指令，首次创建由 Rust 收下，实测该回合仍只有一条指令。隔离 Rust 的账户绑定、共享模型、跨版本恢复、请求头、压缩和防重六项均通过，见 `server/target/conversations-lifecycle1-test.log`。

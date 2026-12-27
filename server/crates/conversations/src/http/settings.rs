@@ -544,6 +544,12 @@ impl Api {
                 {
                     return Err(Error::Changed);
                 }
+                // Only an authenticated caller with no explicit choice and
+                // no default may receive the legacy setup prompt. Never turn
+                // revoked grants, invalid profiles or I/O errors into a run.
+                if key.is_empty() && text(&catalog.private, "assistant").is_empty() {
+                    return Err(Error::NoAssistant);
+                }
                 Ok((catalog.find(&key)?, extra))
             })
             .await

@@ -47,6 +47,14 @@ async fn review(
     let (Some(id), Ok(Json(input))) = (resources::id_of(path), body) else {
         return api.invalid();
     };
+    if !matches!(
+        input.decision.as_str(),
+        "approve" | "reject" | "edit" | "answer" | "continue" | "retry"
+    ) || input.arguments.chars().count() > 64_000
+        || input.answer.chars().count() > 12_000
+    {
+        return api.invalid();
+    }
     start(api, actor, id, Command::Review(input)).await
 }
 enum Command {
