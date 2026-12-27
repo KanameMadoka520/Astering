@@ -3,6 +3,7 @@
 mod metrics;
 mod output;
 mod record;
+pub(crate) mod reports;
 
 use crate::{Application, Config, config::setting};
 use axum::{
@@ -96,14 +97,19 @@ impl<S: Subscriber> Layer<S> for SafeEvents {
 }
 
 pub(crate) async fn handle(State(app): State<Application>, req: Request, next: Next) -> Response {
-    let start = Channel::Http.enabled(tracing::Level::ERROR).then(|| {
-        (
-            Instant::now(),
-            req.method().clone(),
-            req.extensions().get::<MatchedPath>().cloned(),
-        )
-    });
-    let response = if let Some(metrics) = app.0.metrics.as_ref() {
+    let reports = &app.0.reports;
+    let announce = reports.browser_enabled()
+        && req.method() == axum::http::Method::GET
+        && req.uri().path() == "/api/v2/user";
+    let start =
+        (reports.server_enabled() || Channel::Http.enabled(tracing::Level::ERROR)).then(|| {
+            (
+                Instant::now(),
+                req.method().clone(),
+                req.extensions().get::<MatchedPath>().cloned(),
+            )
+        });
+    let mut response = if let Some(metrics) = app.0.metrics.as_ref() {
         let (response, id) =
             astering_identity::observe_request(crate::listener::dispatch(req, next)).await;
         metrics.record(response.status(), id);
@@ -111,10 +117,17 @@ pub(crate) async fn handle(State(app): State<Application>, req: Request, next: N
     } else {
         crate::listener::dispatch(req, next).await
     };
-    if let Some((at, method, route)) = start
-        && Channel::Http.enabled(Line::http_level(response.status()))
-    {
-        Channel::Http.send(Line::http(&method, route, response.status(), at.elapsed()));
+    if announce && response.status().is_success() {
+        response.headers_mut().insert(
+            "x-astering-report-errors",
+            axum::http::HeaderValue::from_static("1"),
+        );
+    }
+    if let Some((at, method, route)) = start {
+        reports.server(&method, route.clone(), response.status());
+        if Channel::Http.enabled(Line::http_level(response.status())) {
+            Channel::Http.send(Line::http(&method, route, response.status(), at.elapsed()));
+        }
     }
     response
 }

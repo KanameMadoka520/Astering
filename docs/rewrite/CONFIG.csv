@@ -32,10 +32,10 @@ service.bcryptrounds,pkg/config/config.go:73,ASTERING_SERVICE_BCRYPTROUNDS,VIKUN
 service.enableopenidteamusersearch,pkg/config/config.go:74,ASTERING_SERVICE_ENABLEOPENIDTEAMUSERSEARCH,VIKUNJA_SERVICE_ENABLEOPENIDTEAMUSERSEARCH,已读取,接入,server/crates/app/src/collaboration/grants.rs,仍需对照默认值、边界及组合。
 service.ipextractionmethod,pkg/config/config.go:75,ASTERING_SERVICE_IPEXTRACTIONMETHOD,VIKUNJA_SERVICE_IPEXTRACTIONMETHOD,条件映射,接入,server/crates/app/src/traffic/settings.rs,默认 direct，xff 或 realip 时须显式列出受信代理。
 service.trustedproxies,pkg/config/config.go:76,ASTERING_SERVICE_TRUSTEDPROXIES,VIKUNJA_SERVICE_TRUSTEDPROXIES,条件映射,接入,server/crates/app/src/traffic/settings.rs,仅信任指定 CIDR，无隐式本地、私网信任。
-sentry.enabled,pkg/config/config.go:78,ASTERING_SENTRY_ENABLED,VIKUNJA_SENTRY_ENABLED,仅停用兼容,仅停用兼容,server/crates/app/src/config/policy.rs,旧版后端外部错误上报未迁移。只允许关闭。
-sentry.dsn,pkg/config/config.go:79,ASTERING_SENTRY_DSN,VIKUNJA_SENTRY_DSN,仅停用兼容,仅停用兼容,server/crates/app/src/config/policy.rs,后端上报关闭时可保留旧值，服务不使用此地址。
-sentry.frontendenabled,pkg/config/config.go:80,ASTERING_SENTRY_FRONTENDENABLED,VIKUNJA_SENTRY_FRONTENDENABLED,仅停用兼容,仅停用兼容,server/crates/app/src/config/policy.rs,旧版浏览器外部错误上报未迁移。只允许关闭。
-sentry.frontenddsn,pkg/config/config.go:81,ASTERING_SENTRY_FRONTENDDSN,VIKUNJA_SENTRY_FRONTENDDSN,仅停用兼容,仅停用兼容,server/crates/app/src/config/policy.rs,浏览器上报关闭时可保留旧值，不注入 HTML。
+sentry.enabled,pkg/config/config.go:78,ASTERING_SENTRY_ENABLED,VIKUNJA_SENTRY_ENABLED,条件映射,接入,server/crates/app/src/telemetry/reports.rs,显式开启时只发送 HTTP 5xx 状态、受控请求方法和路由模板。默认关闭。
+sentry.dsn,pkg/config/config.go:79,ASTERING_SENTRY_DSN,VIKUNJA_SENTRY_DSN,条件映射,接入,server/crates/app/src/telemetry/reports.rs,必须为可公开解析的 HTTPS 项目 DSN。只使用公钥，禁止转发私网、重定向及代理。
+sentry.frontendenabled,pkg/config/config.go:80,ASTERING_SENTRY_FRONTENDENABLED,VIKUNJA_SENTRY_FRONTENDENABLED,条件映射,接入,server/crates/app/src/telemetry/reports.rs,登录后仅报告固定错误类别。跳过账号、异常消息、请求内容及调用栈。
+sentry.frontenddsn,pkg/config/config.go:81,ASTERING_SENTRY_FRONTENDDSN,VIKUNJA_SENTRY_FRONTENDDSN,条件映射,接入,server/crates/app/src/telemetry/reports.rs,经本站独立队列转发，地址不下发浏览器，同样限制 HTTPS 出站。
 auth.local.enabled,pkg/config/config.go:83,ASTERING_AUTH_LOCAL_ENABLED,VIKUNJA_AUTH_LOCAL_ENABLED,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。
 auth.openid.enabled,pkg/config/config.go:84,ASTERING_AUTH_OPENID_ENABLED,VIKUNJA_AUTH_OPENID_ENABLED,已读取,接入,server/crates/app/src/openid.rs,仍需对照默认值、边界及组合。
 auth.openid.providers,pkg/config/config.go:85,ASTERING_AUTH_OPENID_PROVIDERS,VIKUNJA_AUTH_OPENID_PROVIDERS,条件映射,接入,server/crates/app/src/openid.rs,接受按名称分组的 YAML 对象和完整 JSON。显式验证提供商设置。

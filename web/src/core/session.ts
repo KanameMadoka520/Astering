@@ -1,3 +1,4 @@
+import { observeErrors } from './diagnostics'
 import { Transfers, resource } from './transfers'
 import { firstProfile } from './firstProfile'
 import { exclusive, loginNotice, watchLogin, type LoginGuard, type LoginNotice } from './accountChanges'
@@ -345,6 +346,33 @@ export class Session {
 	private readonly key: string
 	readonly signal = this.controller.signal
 
+	private reporting?: AbortController
+	private diagnostics(enabled: boolean) {
+		if (!enabled) {
+			this.reporting?.abort()
+			this.reporting = undefined
+			return
+		}
+		if (this.reporting || this.guest || this.signal.aborted) return
+		this.reporting = new AbortController()
+		const signal = AbortSignal.any([this.reporting.signal, this.signal])
+		observeErrors(signal, async (kind) => {
+			if (!this.user || signal.aborted) return
+			// Never renew a credential or retry a mutation to send diagnostics.
+			await fetch(baseUrl + '/diagnostics/browser', {
+				method: 'POST',
+				credentials: 'omit',
+				mode: 'same-origin',
+				referrerPolicy: 'no-referrer',
+				redirect: 'error',
+				cache: 'no-store',
+				signal: AbortSignal.any([signal, AbortSignal.timeout(3500)]),
+				headers: { Authorization: 'Bearer ' + this.token, 'Content-Type': 'application/json' },
+				body: JSON.stringify({ kind }),
+			})
+		})
+	}
+
 	constructor(
 		token: string,
 		private expired: (guard?: LoginGuard, notice?: LoginNotice) => void,
@@ -398,6 +426,8 @@ export class Session {
 								? await this.transfers.track(label, signal, read)
 								: await read()
 					this.check()
+					if (!this.guest && req.method === 'GET' && req.url === baseUrl + '/user' && res.ok)
+						this.diagnostics(res.headers.get('x-astering-report-errors') === '1')
 					return res
 				}
 				const result = await send()

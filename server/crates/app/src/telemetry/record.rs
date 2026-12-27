@@ -59,7 +59,7 @@ impl Visit for Numbers {
     }
 }
 
-fn method_name(m: &Method) -> &'static str {
+pub(super) fn method_name(m: &Method) -> &'static str {
     const KNOWN: &[&str] = &[
         "GET",
         "POST",

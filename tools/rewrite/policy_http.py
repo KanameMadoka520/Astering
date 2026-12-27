@@ -58,7 +58,13 @@ def check(db, work):
     assert not (work / "retired-do-not-open.sqlite").exists() and not (work / "never-import").exists()
     print("PASS inactive legacy settings load without SQLite files, plugins, external reports or ACME")
 
-    for key in ["SENTRY_ENABLED", "SENTRY_FRONTENDENABLED", "AUTOTLS_ENABLED", "PLUGINS_ENABLED"]:
+    for key, dsn in [("SENTRY_ENABLED","SENTRY_DSN"),("SENTRY_FRONTENDENABLED","SENTRY_FRONTENDDSN")]:
+        doctor(True, "PostgreSQL", **{key:"true"})
+        for value in ["", "http://"+marker+"@example.test/1", "https://"+marker+"@127.0.0.1/2",
+                      "https://"+marker+"@bad.local/4", "https://"+marker+"@log.example.test/x"]:
+            doctor(False, key.lower().replace("_", "."), **{key:"true", dsn:value})
+    print("PASS error DSNs checked without sending, invalid targets rejected without logging secrets")
+    for key in ["AUTOTLS_ENABLED", "PLUGINS_ENABLED"]:
         doctor(False, key.lower().replace("_", "."), **{key: "true"})
     doctor(False, "plugins.loader", PLUGINS_LOADER="no-such-loader")
     doctor(False, "sslmode", DATABASE_TLS="true")

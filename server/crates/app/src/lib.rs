@@ -78,6 +78,7 @@ struct Shared {
     auth: Identity,
     traffic: traffic::Policy,
     metrics: Option<telemetry::Metrics>,
+    reports: telemetry::reports::Reports,
     origins: cross_origin::Origins,
     conversations: Directory,
     usage: collaboration::Usage,
@@ -222,6 +223,7 @@ impl Application {
             auth,
             traffic: settings.policy,
             metrics: telemetry::Metrics::load(&cfg.secret)?,
+            reports: telemetry::reports::Reports::load(serve)?,
             origins: cross_origin::Origins::load(&cfg.public_url)?,
             conversations,
             usage,
@@ -256,6 +258,7 @@ impl Application {
         let v2 = Router::new()
             .route("/health", get(health::check))
             .route("/info", get(info))
+            .merge(telemetry::reports::routes(self))
             .merge(admin::routes())
             .merge(imports::routes(
                 self.0.drive.upload_bytes(),
@@ -366,6 +369,7 @@ impl Application {
         self.0.system.delivery.drain().await;
         self.0.pool.close().await;
         self.0.auth.drain_audit().await;
+        self.0.reports.drain().await;
     }
     fn envelope(&self, name: &str, mut data: Value) -> Json<Value> {
         data["$schema"] = self.0.auth.schema(name).into();

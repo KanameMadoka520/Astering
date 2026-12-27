@@ -1,6 +1,6 @@
-# 运行日志与 Prometheus
+# 运行日志、Prometheus 与可选错误上报
 
-这两类输出按站点生效。系统用量面板和管理员审计沿用各自的授权与保存策略。开启指标不会授予任何管理权限，也不会读取个人文件或对话内容。
+这些输出按站点生效。系统用量面板和管理员审计沿用各自的授权与保存策略。开启指标不会授予任何管理权限，也不会读取个人文件或对话内容。
 
 ## 日志
 
@@ -45,3 +45,24 @@ metrics:
 ```bash
 tools/rewrite/lab run python3 -Bu tools/rewrite/telemetry_http.py
 ```
+
+## 按需上报异常
+
+管理员可以分别开启后端和网页错误摘要。两项均默认关闭。启用方须向用户说明集成方、处理目的和保留期限，并选择可信的接收端。以下配置中的两个私有文件应分别保存各自项目的 HTTPS DSN，限制为服务账号可读。检查配置时不会投递。
+
+```yaml
+sentry:
+  enabled: true
+  dsn:
+    file: private/backend-dsn
+  frontendenabled: true
+  frontenddsn:
+    file: private/browser-dsn
+```
+
+- 接收端须使用公网域名和数字项目 ID。旧 DSN 中的私钥部分不用于认证。发送时逐次检查地址、固定解析结果，不跟随重定向或系统代理。格式参照 [Sentry 信封](https://develop.sentry.dev/sdk/data-model/envelopes/) 和[事件协议](https://develop.sentry.dev/sdk/data-model/event-payloads/)。版本和发生时间会发往接收端，接收端也能看到服务器的出口地址。
+- 后端只报告 HTTP 5xx 的方法、路由模板和状态码。网页在认证后按用户信息响应头启用监听。浏览器只向同源 `POST /api/v2/diagnostics/browser` 发送六种固定分类之一，使用当前会话验证，不发送 Cookie 或来源页，不触发续期或重试。接收端 DSN 不下发浏览器。
+- 不采集原始异常文本、堆栈、设备及用户信息、附件、会话内容或页面地址。相较 .81，未登录页面、浏览器离线队列、客户端栈定位和 SDK 跟踪等能力未覆盖。分类只能指示错误类型。已登录的客户端也能主动提交分类，不能据此认定发生了某次具体操作。
+- 浏览器每类每分钟最多一条。服务器每个出口单独使用 24 项内存队列，两次投递至少相隔半秒，连续同类摘要在 15 秒内抑制。满队列、冷却中和失败的事件不重放。单次最长 4 秒，退出时最多等 2 秒。接收端可通过 [Sentry 限速头](https://develop.sentry.dev/sdk/expected-features/rate-limiting/) 延长冷却。无有效等待时间的 429 暂停 60 秒，其他发送失败暂停 30 秒。
+
+隔离验证由 `policy_http.py` 检查配置和日志，`provider_http.py` 用受控接收端验证 HTTP 鉴权与字段边界，`diagnostics_browser.py` 核对编译后网页的开关、请求体和失败行为。测试配置不指向真实错误采集服务，正式启用前仍需与目标服务联调。

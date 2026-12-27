@@ -9,6 +9,7 @@ from postgres_versions import database, baseline
 from restore import ROOT, verify_lab
 
 TESTS = [
+    'telemetry::reports::tests::private_browser_signal',
     'drive::unsplash::tests::routes_are_private_and_retain_version_media',
     'imports::cloud::auth::wire::three_grants_import_tasks_via_the_http_routes',
     'imports::sources::planka::tests::route_imports_board_archive_and_discussion',

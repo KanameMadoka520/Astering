@@ -17,16 +17,12 @@ ALLOWED=set((ROOT/APP/"config/keys.txt").read_text().splitlines())
 FILES=("config.rs", "config/database.rs", "config/defaults.rs", "features.rs", "openid.rs", "ldap.rs", "collaboration.rs",
        "collaboration/grants.rs", "config/policy.rs", "drive.rs", "drive/object.rs", "drive/unsplash/photos.rs", "traffic/settings.rs", "cross_origin.rs", "listener.rs",
        "notifications/mail.rs", "system/mail.rs", "system/mail/delivery/queue.rs", "drive/gravatar.rs", "webhooks.rs", "webhooks/dispatch.rs",
-       "imports/cloud/auth.rs", "imports/limits.rs", "telemetry/output.rs", "telemetry/metrics.rs", "resources/branding.rs", "repair/previews.rs", "cli/diagnostics.rs")
+       "imports/cloud/auth.rs", "imports/limits.rs", "telemetry/reports.rs","telemetry/output.rs", "telemetry/metrics.rs", "resources/branding.rs", "repair/previews.rs", "cli/diagnostics.rs")
 SRC={p:(ROOT/APP/p).read_text().splitlines() for p in FILES}
 
 LIMITED={
     "database.path":"PG 不打开本地数据库文件。使用 sqlite 的实例仍需离线迁移数据。",
     "database.tls":"只允许关闭。MySQL 专用，PostgreSQL 请改用 sslmode 和 sslrootcert。",
-    "sentry.enabled":"旧版后端外部错误上报未迁移。只允许关闭。",
-    "sentry.dsn":"后端上报关闭时可保留旧值，服务不使用此地址。",
-    "sentry.frontendenabled":"旧版浏览器外部错误上报未迁移。只允许关闭。",
-    "sentry.frontenddsn":"浏览器上报关闭时可保留旧值，不注入 HTML。",
     "autotls.enabled":"暂由反向代理终止 TLS。只允许关闭自动证书服务。",
     "autotls.email":"自动证书服务关闭时可保留旧值，不发送注册请求。",
     "autotls.renewbefore":"自动证书服务关闭时可保留旧值，不创建续期任务。",
@@ -40,6 +36,11 @@ for prefix in ["outgoingrequests.","webhooks."]:
     LIMITED[prefix+"allownonroutableips"]="全局私网例外不兼容，只允许关闭。"
 
 DIFFERENCES={
+    "sentry.enabled":"显式开启时只发送 HTTP 5xx 状态、受控请求方法和路由模板。默认关闭。",
+    "sentry.dsn":"必须为可公开解析的 HTTPS 项目 DSN。只使用公钥，禁止转发私网、重定向及代理。",
+    "sentry.frontendenabled":"登录后仅报告固定错误类别。跳过账号、异常消息、请求内容及调用栈。",
+    "sentry.frontenddsn":"经本站独立队列转发，地址不下发浏览器，同样限制 HTTPS 出站。",
+
     "outgoingrequests.timeoutseconds":"默认 30 秒，可缩短云端迁移、头像、背景、OpenID 与授权请求的时限。0 仍保留各自的最长时限。",
     "migration.claimtimeout":"默认 5m。0 停止过期回收。带 .81 上传文件的任务始终保留。",
     "migration.maxcsvrows":"CSV 识别、预览与导入最多 10 万行。",

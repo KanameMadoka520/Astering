@@ -67,14 +67,7 @@ pub(super) fn check() -> Result<()> {
     ] {
         empty(key, PROXY)?;
     }
-    disabled(
-        "SENTRY_ENABLED",
-        "External backend error reporting is unavailable. Disable sentry.enabled.",
-    )?;
-    disabled(
-        "SENTRY_FRONTENDENABLED",
-        "External browser error reporting is unavailable. Disable sentry.frontendenabled.",
-    )?;
+    crate::telemetry::reports::check()?;
     disabled(
         "AUTOTLS_ENABLED",
         "Automatic TLS is unavailable. Configure TLS at a trusted reverse proxy before disabling autotls.enabled.",
