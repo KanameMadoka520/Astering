@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shortcut } from '../board/shortcut'
 	import { refreshTaskLists } from '../filters/access'
 	import { onDestroy } from 'svelte'
 	import { HardDrive, Paperclip, Image, Download, Upload, Unlink, ImageOff } from '@lucide/svelte'
@@ -197,7 +198,7 @@
 						note = ''
 					}}
 				/>
-				<button class="ba-control" {disabled} onclick={() => input?.click()}>
+				<button class="ba-control" {disabled} {@attach shortcut('attach')} onclick={() => input?.click()}>
 					<Upload size={15} />{zh ? '上传附件' : 'Upload'}
 				</button>
 				{#if !session.guest}<button class="ba-control" {disabled} onclick={() => (picker = true)}>

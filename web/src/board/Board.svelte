@@ -111,6 +111,7 @@
 		const jump = board.jump
 		if (!jump) return
 		board.targetLane = jump.lane
+		untrack(() => board.setFold(jump.lane, false))
 		tick().then(() => {
 			if (!track || board.closed || ledger) return
 			const target = track.querySelector<HTMLElement>('[data-lane="' + jump.lane + '"]')
@@ -207,7 +208,15 @@
 		if (id !== null) board.jumpTo(id, active?.id)
 	}
 	function hotkeys(event: KeyboardEvent) {
-		if (event.defaultPrevented || event.isComposing || drag.moving || mask) return
+		if (
+			event.defaultPrevented ||
+			event.isComposing ||
+			event.keyCode === 229 ||
+			event.repeat ||
+			drag.moving ||
+			mask
+		)
+			return
 		const target = event.target as HTMLElement
 		if (
 			target.closest('dialog,input,textarea,select,[contenteditable]') ||
@@ -218,7 +227,15 @@
 			event.preventDefault()
 			unfocus()
 		}
-		if (event.altKey && !event.metaKey && !event.ctrlKey && event.key.toLowerCase() === 'n' && addTo) {
+		if (
+			event.altKey &&
+			!event.metaKey &&
+			!event.ctrlKey &&
+			!event.shiftKey &&
+			event.key.toLowerCase() === 'n' &&
+			addTo &&
+			(target === document.body || root?.contains(target))
+		) {
 			event.preventDefault()
 			board.add(addTo)
 		}
@@ -423,8 +440,11 @@
 				<nav bind:this={rail} class="ba-rail" aria-label={t('chooseLane')}>
 					{#each board.lanes as lane, i (lane.id)}
 						<button
-							class="ba-stop"
+							class={['ba-stop', { folded: board.folded.has(lane.id) }]}
 							data-station={lane.id}
+							aria-label={board.folded.has(lane.id)
+								? t('unfoldLane') + ' ' + (i + 1) + ' · ' + lane.title
+								: undefined}
 							aria-current={position === i ? 'true' : undefined}
 							onkeydown={(e) => stationKey(e, i)}
 							onclick={() => go(i)}
@@ -505,7 +525,7 @@
 	{/if}
 	<div class="ba-status" role="status">{board.notice && !mask ? t(board.notice) : ''}</div>
 	{#if props.selection !== null && !mask}
-		<Detail {board} />
+		<Detail {board} shortcuts />
 	{:else if board.tool && !mask}
 		{#key board.tool}
 			<Tool {board} />

@@ -1,3 +1,5 @@
+import { viewIdentity } from '../core/viewIdentity'
+import { mayChangeRole, viewChanged, roleTarget } from './laneRole'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
 	quickTitles,
@@ -159,6 +161,33 @@ describe('local view preferences', () => {
 		expect(Object.keys(JSON.parse(storage.get(key)!).views)).toHaveLength(40)
 		expect(view.load().showParents).toBe(true)
 	})
+	it('isolates collapsed columns by server, account, identity type and view, including duplicate titles', () => {
+		const storage = new Map<string, string>([['collapsedBuckets', '{"7":{"32":true}}']])
+		vi.stubGlobal('localStorage', {
+			getItem: (key: string) => storage.get(key),
+			setItem: (key: string, value: string) => storage.set(key, value),
+		})
+		const self = storageKey({ userId: 1 })
+		const column = preferences(self, '7:3')
+		expect(column.load().collapsedLanes).toEqual([])
+		column.save({
+			collapsedLanes: [55, 0, 55, -1, 1.2, Infinity, Number.MAX_SAFE_INTEGER + 1, 19],
+			collapsed: ['9:3'],
+		})
+		expect(column.load()).toMatchObject({ collapsedLanes: [55, 19], collapsed: ['9:3'] })
+		for (const who of [
+			{ userId: 2 },
+			{ userId: 1, identityType: 2 },
+			{ userId: 1, apiBaseUrl: '/sibling' },
+		]) {
+			expect(preferences(storageKey(who), '7:3').load().collapsedLanes).toEqual([])
+		}
+		expect(preferences(self, '7:30').load().collapsedLanes).toEqual([])
+		expect(preferences(self, '-7:3').load().collapsedLanes).toEqual([])
+		expect(storage.get('collapsedBuckets')).toEqual('{"7":{"32":true}}')
+		column.save({ collapsedLanes: Array.from({ length: 500 }, (_, i) => i + 1) })
+		expect(column.load().collapsedLanes).toHaveLength(400)
+	})
 	it('keeps an ephemeral fallback when browser storage is unavailable and releases it on logout', () => {
 		vi.stubGlobal('localStorage', null)
 		const view = preferences(storageKey({ userId: 8 }), '1:2')
@@ -178,5 +207,64 @@ describe('batch input', () => {
 		expect(remainingSlots({ id: 1, limit: 10, count: 9, tasks: [] })).toBe(1)
 		expect(remainingSlots({ id: 1, limit: 10, count: 12 })).toBe(0)
 		expect(remainingSlots({ id: 1, limit: 0, count: 12 })).toBe(Infinity)
+	})
+})
+
+describe('column roles', () => {
+	it('requires a normal, active administrator view with manual buckets', () => {
+		const props = {
+			project: { id: 3, max_permission: 2 },
+			view: { id: 2, view_kind: 'kanban', bucket_configuration_mode: 'manual' },
+			session: {},
+		} as BoardProps
+		expect(mayChangeRole(props)).toBe(true)
+		for (const patch of [{ max_permission: 0 }, { max_permission: 1 }, { id: -3 }, { is_archived: true }])
+			expect(mayChangeRole({ ...props, project: { ...props.project, ...patch } })).toBe(false)
+		expect(mayChangeRole({ ...props, privateMode: true })).toBe(false)
+		expect(mayChangeRole({ ...props, session: { guest: 7 } as BoardProps['session'] })).toBe(false)
+		expect(mayChangeRole({ ...props, view: { ...props.view, bucket_configuration_mode: 'filter' } })).toBe(
+			false,
+		)
+	})
+	it('uses the exact bucket ID for duplicate names and clears a role with zero', () => {
+		const before = { id: 1, default_bucket_id: 20, done_bucket_id: 10 }
+		expect(roleTarget(before, 'default_bucket_id', 20)).toBe(0)
+		expect(roleTarget(before, 'done_bucket_id', 20)).toBe(20)
+		expect(viewChanged({ ...before }, before)).toBe(false)
+		expect(viewChanged({ ...before, done_bucket_id: 21 }, before)).toBe(true)
+		expect(viewChanged({ ...before, updated: '2026-02-01' }, before)).toBe(true)
+	})
+})
+
+describe('board instance identity', () => {
+	const initial = {
+		id: 3,
+		view_kind: 'kanban',
+		bucket_configuration_mode: 'manual',
+		updated: '2026-03-01',
+	} as const
+	it('keeps unsaved manual board drafts through role and title changes', () => {
+		expect(viewIdentity(7, initial)).toBe(
+			viewIdentity(7, {
+				...initial,
+				updated: '2026-03-10',
+				default_bucket_id: 7,
+				done_bucket_id: 2,
+				title: 'Updated',
+			}),
+		)
+	})
+	it('remounts for a different scope, view or task set', () => {
+		expect(viewIdentity(7, initial)).not.toBe(viewIdentity(8, initial))
+		expect(viewIdentity(7, initial)).not.toBe(viewIdentity(7, { ...initial, id: 5 }))
+		expect(viewIdentity(7, initial)).not.toBe(
+			viewIdentity(7, { ...initial, filter: { filter: 'done = false' } }),
+		)
+		expect(viewIdentity(7, initial)).not.toBe(
+			viewIdentity(7, { ...initial, bucket_configuration_mode: 'filter' }),
+		)
+		expect(viewIdentity(7, { ...initial, view_kind: 'list' })).not.toBe(
+			viewIdentity(7, { ...initial, view_kind: 'list', updated: '2026-03-09' }),
+		)
 	})
 })

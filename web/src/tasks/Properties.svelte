@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { untrack } from 'svelte'
+	import type { Property } from '../board/shortcut'
+	import { onMount, tick, untrack } from 'svelte'
 	import { BellPlus, Trash2, Star, CalendarDays, Repeat, FileText, SlidersHorizontal } from '@lucide/svelte'
 	import type { Card } from '../board/hierarchy'
 	import type { BoardModel } from '../board/model.svelte'
@@ -8,7 +9,28 @@
 	import Modal from '../drive/Modal.svelte'
 	import Palette from '../editor/Palette.svelte'
 	import { changes, initialize, reminder, switchDay, units, type Issue } from './properties'
-	let { board, task, close }: { board: BoardModel; task: Card; close: () => void } = $props()
+	let {
+		board,
+		task,
+		close,
+		startAt,
+	}: { startAt?: Property; board: BoardModel; task: Card; close: () => void } = $props()
+	let panel: HTMLFieldSetElement
+	onMount(() => {
+		if (!startAt) return
+		const selector = {
+			due: '.dates [data-due]',
+			color: 'button.swatch[aria-pressed=true], button.swatch',
+			priority: 'select',
+			reminder: '.add',
+		}[startAt]
+		void tick().then(() => {
+			if (!panel?.isConnected || !panel.closest('dialog[open]')) return
+			const field = panel.querySelector<HTMLElement>(selector)
+			field?.focus({ preventScroll: true })
+			field?.scrollIntoView({ block: 'center', behavior: 'instant' })
+		})
+	})
 	const original = untrack(() => task)
 	const clock = zoned(untrack(() => board.props.timezone) || 'UTC')
 	const initial = initialize(original, clock)
@@ -86,7 +108,7 @@
 						: 'Favorite'}
 			</button>{/if}
 	</div>
-	<fieldset disabled={busy} class="layout">
+	<fieldset bind:this={panel} disabled={busy} class="layout">
 		<section>
 			<h3><SlidersHorizontal size={17} />{zh ? '任务属性' : 'Properties'}</h3>
 			<div class="pair">
@@ -154,6 +176,7 @@
 						{:else}
 							<input
 								type="datetime-local"
+								data-due={k === 'due_date' ? '' : undefined}
 								step="1"
 								min="1970-01-01T00:00:00"
 								max="9998-12-31T23:59:59"

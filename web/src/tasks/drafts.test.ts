@@ -75,7 +75,7 @@ describe('checked task-item and API identities', () => {
 		expect(new Set(ids).size).toBe(500)
 		expect(ids.every(validTaskId)).toBe(true)
 	})
-	it.each(['comment', 'description'])(
+	it.each(['comment', 'description', 'updated', 'default_bucket_id', 'done_bucket_id'])(
 		'only treats matching .81 JSON Patch tests on %s and modern 409 as a conflict',
 		(field) => {
 			const data = {

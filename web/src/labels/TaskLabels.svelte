@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shortcut } from '../board/shortcut'
 	import OnDemand from '../tasks/OnDemand.svelte'
 	import { Plus, Tags, X, Check, ChevronRight, ChevronLeft } from '@lucide/svelte'
 	import { tick } from 'svelte'
@@ -71,6 +72,7 @@
 		{/each}
 		{#if writable}<button
 				class="action"
+				{@attach shortcut('labels')}
 				aria-expanded={open}
 				onclick={async () => {
 					open = !open

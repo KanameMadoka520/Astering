@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shortcut } from '../board/shortcut'
 	import { refreshTaskLists } from '../filters/access'
 	import { possibleAssignees } from './reader'
 	import OnDemand from './OnDemand.svelte'
@@ -72,6 +73,7 @@
 			{#if writable}
 				<button
 					class="ba-control"
+					{@attach shortcut('people')}
 					aria-expanded={open}
 					onclick={async () => {
 						open = !open

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { viewIdentity } from '../core/viewIdentity'
 	import ProjectView from '../workspace/Project.svelte'
 	import SignOutAll from './SignOutAll.svelte'
 	import { loadProgress, progressKey, saveProgress } from '../search/progress'
@@ -783,7 +784,7 @@
 				{:catch}<ModuleIssue {zh} {nav} />{/await}
 			{/key}
 		{:else if route.name === 'project' && project && view}
-			{#key project.id + ':' + view.id + ':' + view.updated}
+			{#key viewIdentity(project.id!, view)}
 				<Place {session} {project} {masked}>
 					<ProjectView {project} {view} {session} {lang} {nav} bind:masked />
 				</Place>

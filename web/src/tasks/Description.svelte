@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shortcut } from '../board/shortcut'
 	import { tick, untrack, onDestroy } from 'svelte'
 	import { Pencil, Check, Save, ListChecks, FileText, ChevronDown, ChevronRight } from '@lucide/svelte'
 	import TaskBody from './TaskBody.svelte'
@@ -73,6 +74,7 @@
 		issue = 'conflict'
 		clearTimeout(timer)
 	})
+	let autoFocus = $state(false)
 	function open(draft?: string, review = false) {
 		if (!ready || pending || protectedText) return
 		base = remote
@@ -106,6 +108,10 @@
 				e.altKey ||
 				e.shiftKey ||
 				e.isComposing ||
+				composing ||
+				e.defaultPrevented ||
+				e.repeat ||
+				e.keyCode === 229 ||
 				e.key.toLowerCase() !== 's'
 			)
 				return
@@ -263,7 +269,15 @@
 				</button>
 			{/if}
 			{#if !active && ready && !protectedText && recover === null}
-				<button class="ba-control" disabled={pending} onclick={() => open()}>
+				<button
+					class="ba-control"
+					disabled={pending}
+					{@attach shortcut('describe')}
+					onclick={(e) => {
+						autoFocus = e.detail === 0
+						open()
+					}}
+				>
 					<Pencil size={14} />{zh ? '编辑描述' : 'Edit description'}
 				</button>
 			{/if}
@@ -301,6 +315,7 @@
 				{:then editor}
 					<div {@attach composition}>
 						<editor.default
+							{autoFocus}
 							{task}
 							{session}
 							{lang}

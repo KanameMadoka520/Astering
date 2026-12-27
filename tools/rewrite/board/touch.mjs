@@ -20,6 +20,9 @@ async function inspect(width, height, zoom) {
 	const c = await browser.newContext({
 		locale: 'zh-CN',
 		hasTouch: true,
+		// A service worker cache hit may bypass page.route in some engines.
+		// Control delivery only in the deliberate 404 test.
+		serviceWorkers: width === 390 ? 'block' : 'allow',
 		isMobile: width < 600 && ENGINE !== 'firefox',
 		storageState: state,
 		viewport: { width, height },
@@ -107,7 +110,15 @@ async function inspect(width, height, zoom) {
 			// detail. Keep the public heading and primary actions useful, with
 			// an explicit reload that cannot silently discard work in progress.
 			const js = '**/assets/DetailFields-*.js'
-			await p.route(js, (r) => r.abort('failed'))
+			let retries = 0
+			await p.route(js, (r) =>
+				r.fulfill({
+					status: 404,
+					headers: { 'Cache-Control': 'no-store' },
+					contentType: 'text/plain',
+					body: 'missing',
+				}),
+			)
 			await tap('[data-add]')
 			const draft = p.locator('.composer textarea').first()
 			await draft.fill('人工确认前保留的草稿')
@@ -126,8 +137,33 @@ async function inspect(width, height, zoom) {
 			await expect(panel).toHaveCount(0)
 			await expect(draft).toHaveValue('人工确认前保留的草稿')
 			await draft.fill('')
+			await tap('[data-open]')
+			await expect(panel.locator('[role="alert"]')).toContainText('无法加载任务正文')
 			await p.unroute(js)
-			await p.reload()
+			await p.route(js, async (r) => {
+				if (r.request().resourceType() === 'fetch') {
+					const headers = await r.request().allHeaders()
+					assert.equal(headers.authorization, undefined)
+					assert.equal(headers.cookie, undefined)
+					assert.equal(headers.referer, undefined)
+					retries++
+					if (retries === 1) return r.fulfill({ status: 404, contentType: 'text/html', body: 'missing' })
+					if (retries === 2) return r.fulfill({ status: 401, contentType: 'text/html', body: 'expired' })
+					if (retries === 3)
+						return r.fulfill({ status: 200, contentType: 'text/html', body: '<p>unavailable</p>' })
+					if (retries === 4) return r.abort()
+				}
+				return r.continue()
+			})
+			for (const text of ['此版本的资源已移除', '登录已失效', '服务器返回了网页', '连接中断']) {
+				await reload.tap()
+				await expect(panel).toContainText(text)
+			}
+			await Promise.all([p.waitForEvent('load'), reload.tap()])
+			assert.equal(retries, 5)
+			await expect(panel.locator('.discussion')).toHaveCount(1)
+			await tap('dialog.detail[open] header button')
+			await expect(panel).toHaveCount(0)
 			await expect(entries).toHaveCount(30)
 		}
 		await entries.last().tap()

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shortcut } from '../board/shortcut'
 	import { CopyPlus, FolderInput, Trash2 } from '@lucide/svelte'
 	import { patchTasksRead, tasksDelete, tasksDuplicate } from '@sdk/sdk.gen'
 	import OnDemand from './OnDemand.svelte'
@@ -144,11 +145,16 @@
 		<CopyPlus size={16} />{zh ? '复制任务' : 'Duplicate task'}
 	</button>
 	{#if !session.guest}
-		<button class="ba-control" onclick={() => prepare('move')} disabled={busy}>
+		<button class="ba-control" {@attach shortcut('move')} onclick={() => prepare('move')} disabled={busy}>
 			<FolderInput size={16} />{zh ? '移到其他项目' : 'Move to project'}
 		</button>
 	{/if}
-	<button class="ba-control red" onclick={() => prepare('delete')} disabled={busy}>
+	<button
+		class="ba-control red"
+		{@attach shortcut('delete')}
+		onclick={() => prepare('delete')}
+		disabled={busy}
+	>
 		<Trash2 size={15} />{zh ? '删除任务' : 'Delete task'}
 	</button>
 	{#if message && !target}<p role="alert">{message}</p>{/if}

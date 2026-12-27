@@ -33,7 +33,13 @@ function issue(reason: unknown): Label {
 	if (reason instanceof TypeError) return 'uncertain'
 	const status = (reason as { status?: number } | null)?.status
 	if (status === 403 || status === 401) return 'forbidden'
-	if (status === 404 || status === 409 || status === 412) return 'stale'
+	if (
+		status === 404 ||
+		status === 409 ||
+		status === 412 ||
+		(status === 422 && (reason as { patchConflict?: boolean })?.patchConflict)
+	)
+		return 'stale'
 	return 'failed'
 }
 
@@ -89,7 +95,13 @@ export class BoardModel {
 	index = $derived(hierarchy(this.lanes))
 	scope = $derived(focusScope(this.index, this.focus))
 	focused = $derived(this.focus === null ? undefined : this.index.known.get(this.focus))
-	collapsed = $derived(this.filtered || this.focused ? this.transient : new Set(this.display.collapsed))
+	canFold = $derived(this.layout === 'rail' && !this.mask && !this.filtered && !this.focused)
+	folded = $derived(new Set(this.canFold ? this.display.collapsedLanes : []))
+	// Do not regroup every loaded task for a width or column preference change.
+	private groupKeys = $derived(this.display.collapsed.join('|'))
+	collapsed = $derived(
+		this.filtered || this.focused ? this.transient : new Set(this.groupKeys ? this.groupKeys.split('|') : []),
+	)
 	columns = $derived.by(() => {
 		const now = this.filters.status === 'overdue' ? this.now : 0
 		return this.lanes.map((lane) => {
@@ -129,6 +141,15 @@ export class BoardModel {
 	change(patch: Partial<Display>) {
 		if (patch.mode === 'cards') this.focus = null
 		this.display = this.preferences.save(patch)
+	}
+
+	setFold(id: number, value: boolean) {
+		if (!this.canFold || this.closed || !this.lanes.some((l) => l.id === id) || this.folded.has(id) === value)
+			return
+		const current = new Set(this.lanes.map((l) => l.id))
+		const next = this.display.collapsedLanes.filter((old) => current.has(old) && old !== id)
+		if (value) next.push(id)
+		this.change({ collapsedLanes: next })
 	}
 
 	toggleGroups(keys: string[], collapse: boolean) {

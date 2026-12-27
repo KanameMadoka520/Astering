@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Ellipsis, Plus, X } from '@lucide/svelte'
+	import { Check, Inbox, ChevronLeft, ChevronRight, Ellipsis, Plus, X } from '@lucide/svelte'
 	import {
 		elementScroll,
 		observeElementOffset,
@@ -53,6 +53,28 @@
 	let rows = $derived(column.rows)
 	let shown = $derived(active || visible || pinned || board.jump?.lane === lane.id)
 	let quick = $derived(board.quick === lane.id && board.manual)
+	let canFold = $derived(board.canFold && !quick && !review && !creating)
+	let folded = $derived(canFold && board.folded.has(lane.id))
+	let isMain = $derived(!board.mask && board.props.view.default_bucket_id === lane.id)
+	let isDone = $derived(!board.mask && board.props.view.done_bucket_id === lane.id)
+	let caption = $derived(
+		[isMain ? t('primaryLane') : '', isDone ? t('doneLane') : ''].filter(Boolean).join(' · '),
+	)
+	let label = $derived(order + 1 + ' · ' + name + (caption ? ' · ' + caption : ''))
+	let foldTitle = $derived(t(folded ? 'unfoldLane' : 'foldLane') + ' ' + label)
+	async function fold() {
+		if (!canFold || drag.moving) return
+		const expand = folded
+		board.setFold(lane.id, !expand)
+		if (expand) board.jump = { lane: lane.id, instant: true }
+		await tick()
+		if (!board.closed && owner?.isConnected) {
+			const target = owner.querySelector<HTMLButtonElement>('[data-fold]')
+			target?.focus({ preventScroll: true })
+			target?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+		}
+	}
+
 	let controls = $derived(
 		shown ||
 			scrolled ||
@@ -89,7 +111,7 @@
 	})
 
 	$effect.pre(() => {
-		if (!controls) return
+		if (!controls || folded) return
 		const entries = rows
 		const estimate = board.grouped ? 73 : board.layout === 'ledger' ? 66 : 100
 		untrack(() => {
@@ -254,12 +276,15 @@
 		{
 			active,
 			full,
+			folded,
 			target: drag.mark?.lane.id === lane.id,
 			compact: board.display.density === 'compact',
 		},
 	]}
 	aria-label={name}
 	data-lane={lane.id}
+	style:flex-basis={folded ? 'max(46px, 2rem)' : undefined}
+	style:min-width={folded ? 'max(46px, 2rem)' : undefined}
 	bind:this={owner}
 	onfocusin={() => {
 		pinned = true
@@ -269,7 +294,21 @@
 		if (!owner?.contains(event.relatedTarget as Node | null)) pinned = false
 	}}
 >
-	{#if controls}<header>
+	{#if folded}
+		<button
+			data-fold={lane.id}
+			class="restore"
+			aria-label={foldTitle}
+			title={foldTitle}
+			aria-expanded="false"
+			onclick={fold}
+		>
+			<b>{String(order + 1).padStart(2, '0')}</b>
+			<ChevronRight size={18} />
+			<span>{name}</span>
+			{#if board.account.counts || lane.limit}<small>{column.total}</small>{/if}
+		</button>
+	{:else if controls}<header>
 			<button
 				class="ba-control number"
 				aria-label={t('chooseLane') + ' ' + name}
@@ -278,7 +317,23 @@
 			>
 				{String(order + 1).padStart(2, '0')}
 			</button>
-			<h2 tabindex="-1">{name}</h2>
+			<h2 tabindex="-1">
+				{#if canFold}
+					<button
+						class="fold"
+						data-fold={lane.id}
+						title={foldTitle}
+						aria-label={foldTitle}
+						aria-expanded="true"
+						onclick={fold}
+					>
+						<span>{name}</span>
+						{#if isMain}<Inbox size={13} aria-hidden="true" />{/if}
+						{#if isDone}<Check size={14} aria-hidden="true" />{/if}
+						{#if !caption}<ChevronLeft size={14} />{/if}
+					</button>
+				{:else}{name}{/if}
+			</h2>
 			{#if !board.mask}
 				{#if board.account.counts || lane.limit || board.filtered || board.focused}
 					<span class="count" title={t('total')}>
@@ -300,7 +355,7 @@
 				{#if board.manual && board.props.onupdatebucket}
 					<button
 						class="ba-control icon"
-						aria-label={t('editLane') + ' · ' + name}
+						aria-label={t('editLane') + ' · ' + label}
 						title={t('editLane')}
 						onclick={() => (board.tool = { kind: 'lane', lane: lane.id })}
 					>
@@ -430,6 +485,87 @@
 </section>
 
 <style>
+	.restore,
+	.fold {
+		background: none;
+		border: 0;
+		color: inherit;
+		font: inherit;
+		cursor: pointer;
+		display: flex;
+		align-items: center;
+		padding: 0;
+		width: 100%;
+		text-align: start;
+	}
+	.restore {
+		gap: 10px;
+		min-height: 0;
+		flex-direction: column;
+		height: 100%;
+		background: var(--surface);
+		border-block-end: 3px solid currentColor;
+		padding-block-end: 0.5rem;
+		overflow: hidden;
+	}
+	.restore b {
+		display: grid;
+		place-items: center;
+		width: 100%;
+		min-height: 44px;
+		font: 800 1rem var(--ba-mono);
+		color: white;
+		background: #1b2024;
+	}
+	.restore:is(:hover, :focus-visible) b,
+	.active .restore b {
+		color: #14171b;
+		background: var(--accent);
+	}
+	.restore span {
+		writing-mode: vertical-rl;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+		font-weight: 740;
+		line-height: 1.35;
+		min-height: 0;
+	}
+	.restore small {
+		margin-top: auto;
+		font: 650 0.76rem var(--ba-mono);
+		overflow-wrap: anywhere;
+		max-width: 100%;
+		text-align: center;
+	}
+	.restore :global(svg),
+	.fold :global(svg) {
+		flex: none;
+	}
+	.fold :global(svg) {
+		opacity: 0.6;
+	}
+	.fold:is(:hover, :focus-visible) :global(svg) {
+		opacity: 1;
+	}
+	.fold {
+		min-height: 39px;
+		padding-block: 6px;
+		gap: 3px;
+	}
+	.fold span {
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+	header h2:has(.fold) {
+		padding: 0;
+	}
+	header .fold:focus-visible {
+		outline-offset: -2px;
+	}
+	.active .fold:focus-visible {
+		outline-color: var(--accent);
+	}
 	.lane {
 		display: flex;
 		flex-direction: column;
@@ -618,6 +754,7 @@
 	}
 	@media (pointer: coarse), (max-width: 640px) {
 		header .number,
+		header .fold,
 		header .icon {
 			min-height: 44px;
 			min-width: 44px;

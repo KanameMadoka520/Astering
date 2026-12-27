@@ -50,6 +50,13 @@ export async function persist(session: Session, pid: number, before: ProjectView
 	const old = serialize(initialize(before), before)
 	for (const [key, value] of Object.entries(fields)) {
 		if (JSON.stringify(Reflect.get(old, key)) !== JSON.stringify(value)) {
+			// Older timestamps can have one-second precision. Guard an explicit
+			// role by ID as well when the service returned one.
+			if (key === 'default_bucket_id' || key === 'done_bucket_id') {
+				const previous = before[key]
+				if (previous !== undefined && previous !== null)
+					body.push({ op: 'test', path: '/' + key, value: previous })
+			}
 			body.push({ op: 'replace', path: '/' + key, value })
 		}
 	}

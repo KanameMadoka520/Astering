@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shortcut } from '../board/shortcut'
 	import { ArrowUpRight, Check, Link2, Unlink, Plus, Search, X } from '@lucide/svelte'
 	import { tick } from 'svelte'
 	import type { BoardModel } from './model.svelte'
@@ -112,6 +113,7 @@
 			{#if edit && !prompt && board.props.findrelated}
 				<button
 					class="ba-control"
+					{@attach shortcut('link')}
 					aria-expanded={open}
 					onclick={async () => {
 						open = !open

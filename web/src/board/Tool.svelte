@@ -16,6 +16,7 @@
 	import { tick, untrack } from 'svelte'
 	import Drawer from './Drawer.svelte'
 	import { blockedMove, defaults, dropAnchor } from './cards'
+	import { mayChangeRole, viewChanged, changeRole, roleTarget, type LaneRole } from './laneRole'
 	import type { BoardModel, Layout } from './model.svelte'
 	import type { Display } from './preferences'
 	import type { Card, Lane } from './hierarchy'
@@ -31,6 +32,50 @@
 	let pending = $derived(board.pending.has(key))
 	let error = $derived(board.errors.get(key))
 	const initial = untrack(() => lane)
+	const before = untrack(() => board.props.view)
+	const roles = ['default_bucket_id', 'done_bucket_id'] as const
+	let choose = $state<LaneRole>()
+	let allowed = $derived(mayChangeRole(board.props))
+	let changed = $derived(viewChanged(board.props.view, before))
+	function numbered(target?: number) {
+		const index = board.lanes.findIndex((lane) => lane.id === target)
+		if (index < 0) return '—'
+		return String(index + 1).padStart(2, '0') + ' · ' + board.lanes[index].title
+	}
+	function roleLabel(role: LaneRole) {
+		const clear = before[role] === id
+		if (role === 'default_bucket_id')
+			return zh
+				? clear
+					? '取消默认栏目'
+					: '设为默认栏目'
+				: clear
+					? 'Clear default column'
+					: 'Set as default column'
+		return zh ? (clear ? '取消完成栏目' : '设为完成栏目') : clear ? 'Clear done column' : 'Set as done column'
+	}
+	function labelFor(role: LaneRole, target?: number) {
+		if (target) return numbered(target)
+		if (role === 'default_bucket_id') return zh ? '最左侧栏目' : 'Leftmost column'
+		return zh ? '不联动完成状态' : 'No completion sync'
+	}
+	async function applyRole() {
+		const role = choose
+		if (!role || !allowed || roleBlocked || !lane || !id || board.mask) return
+		const saved = await board.run(
+			key,
+			() =>
+				changeRole(
+					() =>
+						!board.closed && board.tool === tool && role === choose && !board.mask ? board.props : undefined,
+					before,
+					role,
+					id,
+				),
+			'saved',
+		)
+		if (saved) dismiss()
+	}
 	let confirmRemoval = $state(false)
 	let zh = $derived(board.props.lang === 'zh-CN')
 	let remaining = $derived(board.lanes.filter((l) => l.id !== id))
@@ -54,6 +99,9 @@
 		id !== undefined &&
 			tool.kind === 'lane' &&
 			(initial?.title !== lane?.title || initial?.limit !== lane?.limit || !lane),
+	)
+	let roleBlocked = $derived(
+		stale || pending || changed || name !== (initial?.title ?? '') || limit !== (initial?.limit ?? 0),
 	)
 	let task = $derived(tool.kind === 'move' ? column?.cards.find((item) => item.id === tool.task) : undefined)
 	let index = $derived(column?.cards.findIndex((item) => item.id === task?.id) ?? -1)
@@ -84,7 +132,7 @@
 	}
 
 	async function saveLane() {
-		if (pending || stale || confirmRemoval || !board.manual) return
+		if (pending || stale || confirmRemoval || choose || !board.manual) return
 		if (!name.trim()) {
 			board.errors.set(key, 'required')
 			return
@@ -164,6 +212,12 @@
 				/>{t('compact')}
 			</label>
 			{#if board.layout === 'rail'}
+				{#if board.canFold && board.lanes.some((lane) => board.folded.has(lane.id))}
+					<button class="ba-control" onclick={() => board.change({ collapsedLanes: [] })}>
+						<Columns3 size={16} />
+						{t('unfoldAll')}
+					</button>
+				{/if}
 				<label class="width">
 					{t('width')}
 					<input
@@ -279,7 +333,44 @@
 			{/if}
 		</div>
 	{:else if tool.kind === 'lane' && board.manual}
-		{#if confirmRemoval && destination}
+		{#if choose && id}
+			<section class="stack roles" data-confirm-role={choose}>
+				<h3>{roleLabel(choose)}</h3>
+				<p>{board.props.view.title}</p>
+				<div><small>{zh ? '当前' : 'Current'}</small><strong>{labelFor(choose, before[choose])}</strong></div>
+				<div>
+					<small>{zh ? '改为' : 'New setting'}</small><strong>
+						{labelFor(choose, roleTarget(before, choose, id))}
+					</strong>
+				</div>
+				{#if choose === 'default_bucket_id'}
+					<p>
+						{zh
+							? '新任务没有指定栏目时，会分配到此处。已有任务不会移动。'
+							: 'New tasks without a specified column will go here. Existing tasks will stay in place.'}
+					</p>
+				{:else}
+					<p>
+						{zh
+							? '移入完成栏的任务会标记完成。取消后不再联动。已有任务的状态不会立即改变。'
+							: 'Moving a task into the done column marks it complete. Clearing the role stops this. Existing tasks keep their status.'}
+					</p>
+				{/if}
+				<p>{zh ? '本视图的所有成员将共用这项设置。' : 'This applies to everyone using this view.'}</p>
+				{#if !allowed}<p class="ba-issue" role="alert">{t('forbidden')}</p>
+				{:else if (stale || changed) && !pending && !error}<p class="ba-issue" role="alert">
+						{t('stale')}
+					</p>{/if}
+				<div class="ba-row">
+					<button class="ba-control" disabled={pending} onclick={() => (choose = undefined)}>
+						{t('cancel')}
+					</button>
+					<button class="ba-control ba-solid" disabled={roleBlocked || !allowed} onclick={applyRole}>
+						{pending ? t('saving') : zh ? '确认更改' : 'Confirm change'}
+					</button>
+				</div>
+			</section>
+		{:else if confirmRemoval && destination}
 			<div class="stack">
 				<h3>{zh ? '删除栏目' : 'Delete column'} · {lane?.title}</h3>
 				<p>
@@ -333,6 +424,25 @@
 					<button class="ba-control" type="button" onclick={dismiss}><X size={16} />{t('cancel')}</button>
 				</div>
 			</form>
+			{#if lane && allowed}
+				<section class="stack roles">
+					<h3>{zh ? '栏目用途' : 'Column roles'}</h3>
+					{#each roles as role}
+						<button
+							data-role={role}
+							class="ba-control"
+							disabled={roleBlocked}
+							onclick={() => (choose = role)}
+						>
+							{roleLabel(role)}
+						</button>
+					{/each}
+					{#if changed}<p class="ba-issue" role="alert">{t('stale')}</p>
+					{:else if roleBlocked && !pending && !stale}<p>
+							{zh ? '请先保存名称或容量修改。' : 'Save your name or capacity changes first.'}
+						</p>{/if}
+				</section>
+			{/if}
 			{#if board.props.ondeletebucket && lane && destination}
 				<button class="ba-control remove" disabled={pending || stale} onclick={() => (confirmRemoval = true)}>
 					<Trash2 size={16} />{zh ? '删除栏目' : 'Delete column'}
@@ -424,6 +534,26 @@
 </Drawer>
 
 <style>
+	.roles {
+		border-top: 1px solid var(--line);
+		margin-block-start: 12px;
+		padding-top: 12px;
+		overflow-wrap: anywhere;
+	}
+	.roles h3,
+	.roles p {
+		margin: 0;
+	}
+	.roles h3 {
+		font-size: 1rem;
+	}
+	.roles small {
+		display: block;
+		color: var(--muted);
+	}
+	.roles button {
+		white-space: normal;
+	}
 	.remove {
 		margin-top: 8px;
 		color: var(--error);

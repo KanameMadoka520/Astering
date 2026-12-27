@@ -1,17 +1,26 @@
 <script lang="ts" module>
+	import { detailAsset, inspectChunk, type ChunkIssue } from './chunkRecovery'
 	// Only the immutable component is shared. Each task gets a fresh keyed
 	// instance. A second visit should never flash a loading state or wait on
 	// another asynchronous import after a successful module load.
 	let loaded: typeof import('./DetailFields.svelte') | undefined
+	let asset: string | undefined
 	function fields() {
-		return loaded ?? import('./DetailFields.svelte').then((component) => (loaded = component))
+		if (loaded) return loaded
+		const links = document.head.getElementsByTagName('link')
+		const start = links.length
+		const pending = import('./DetailFields.svelte').then((component) => (loaded = component))
+		asset ??= detailAsset(links, start)
+		return pending
 	}
 </script>
 
 <script lang="ts">
 	import Subscribe from '../notifications/Subscribe.svelte'
 	import { tracking } from '../time/gate'
-	import { Timer, Settings2 } from '@lucide/svelte'
+	import { shortcut, type Property } from './shortcut'
+	import ShortcutMenu from './ShortcutMenu.svelte'
+	import { Star, Timer, Settings2 } from '@lucide/svelte'
 	import {
 		Check,
 		ChevronLeft,
@@ -22,7 +31,7 @@
 		RotateCcw,
 		Target,
 	} from '@lucide/svelte'
-	import { tick } from 'svelte'
+	import { tick, onDestroy } from 'svelte'
 	import { completed, dueTime, safeColor } from './cards'
 	import { trail, type Card } from './hierarchy'
 	import type { BoardModel } from './model.svelte'
@@ -33,21 +42,110 @@
 	let {
 		board,
 		pageOrder,
-	}: { board: BoardModel; pageOrder?: { cards: Card[]; display: Map<number, number> } } = $props()
+		shortcuts = false,
+	}: {
+		shortcuts?: boolean
+		board: BoardModel
+		pageOrder?: { cards: Card[]; display: Map<number, number> }
+	} = $props()
 	const tracker = tracking()
 	// Keep the interactive heading, status and primary actions in the board
 	// chunk. Only load the editor, documents and discussion on a task visit.
 	let online = $state(navigator.onLine)
 	let unsaved = $state(false)
-	function reload() {
-		unsaved = !board.props.clean?.()
-		if (!unsaved && navigator.onLine) location.reload()
+	const lifetime = new AbortController()
+	onDestroy(() => lifetime.abort())
+	let recovering = $state(false)
+	let issue = $state<ChunkIssue>()
+	let zh = $derived(board.props.lang === 'zh-CN')
+	let failure = $derived(
+		!online || issue === 'offline'
+			? zh
+				? '连接中断，请在网络恢复后重试。'
+				: 'Connection interrupted. Retry when online.'
+			: issue === 'expired'
+				? zh
+					? '登录已失效或资源不可访问，请保存修改后重新登录。'
+					: 'The session expired or access was denied. Save your changes and sign in again.'
+				: issue === 'missing'
+					? zh
+						? '此版本的资源已移除。保存好修改后，可以刷新获取新版。'
+						: 'This resource is missing. Save changes and reload to get the new build.'
+					: issue === 'invalid'
+						? zh
+							? '服务器返回了网页或其他格式，无法加载任务组件。'
+							: 'The server sent a web page or another unsupported response.'
+						: '',
+	)
+	// WebKit can retain a failed module response after a normal page reload.
+	// Revalidate the exact hashed, same-origin preload without private cookies
+	// only after explicit user action. A newer deployment may remove the
+	// previous hash, so always allow the subsequent guarded document reload.
+	async function reload(force = false) {
+		const { session, clean, selection } = board.props
+		if (recovering || !navigator.onLine || !clean || session?.signal.aborted) return
+		unsaved = !clean()
+		if (unsaved) return
+		const url = location.href
+		if (force) {
+			location.reload()
+			return
+		}
+		let result: ChunkIssue
+		const controller = new AbortController()
+		const abort = () => controller.abort()
+		lifetime.signal.addEventListener('abort', abort)
+		session?.signal.addEventListener('abort', abort)
+		const timer = setTimeout(abort, 2400)
+		recovering = true
+		try {
+			if (asset) {
+				const response = await fetch(asset, {
+					cache: 'reload',
+					credentials: 'omit',
+					referrerPolicy: 'no-referrer',
+					redirect: 'error',
+					signal: controller.signal,
+				})
+				result = await inspectChunk(response)
+			}
+		} catch {
+			result = 'offline'
+		} finally {
+			clearTimeout(timer)
+			lifetime.signal.removeEventListener('abort', abort)
+			session?.signal.removeEventListener('abort', abort)
+			recovering = false
+		}
+		if (
+			lifetime.signal.aborted ||
+			session?.signal.aborted ||
+			board.closed ||
+			board.props.session !== session ||
+			board.props.selection !== selection ||
+			location.href !== url ||
+			!navigator.onLine
+		)
+			return
+		unsaved = !clean()
+		issue = result
+		if (!result && !unsaved) location.reload()
 	}
 	let t = $derived(board.t)
 	let task = $derived(board.detail)
 	let done = $derived(task && completed(task))
 	let due = $derived(task && dueTime(task))
 	let editingFields = $state<number>()
+	let startAt = $state<Property>()
+	function openProperty(field?: Property) {
+		if (!task || !writable || pending) return
+		startAt = field
+		editingFields = task.id
+	}
+	function favorite(current: Card) {
+		if (!board.editable(current) || current.id !== task?.id || board.props.session?.guest || pending) return
+		void board.run(key, () => board.props.onupdate(current, { is_favorite: !current.is_favorite }), 'saved')
+	}
 	let editing = $state<number | null>(null)
 	let writable = $derived(task && board.editable(task))
 	let key = $derived('task:' + task?.id)
@@ -155,20 +253,25 @@
 			<div class="ba-row tools">
 				{#if writable}
 					{#if !task.routine?.enabled || (board.props.oncheckin && !task.routine.paused)}
-						<button class="ba-control ba-solid" aria-disabled={pending} onclick={() => board.toggle(current)}>
+						<button
+							{@attach shortcut('toggle')}
+							class="ba-control ba-solid"
+							aria-disabled={pending}
+							onclick={() => board.toggle(current)}
+						>
 							{#if done}<RotateCcw size={15} />{:else}<Check size={15} />{/if}
 							{task.routine?.enabled ? t(done ? 'uncheck' : 'checkin') : t(done ? 'reopen' : 'done')}
 						</button>
 					{/if}
 					{#if board.props.session}
-						<button class="ba-control" disabled={pending} onclick={() => (editingFields = current.id)}>
+						<button class="ba-control" disabled={pending} onclick={() => openProperty()}>
 							<Settings2 size={15} />{board.props.lang === 'zh-CN' ? '编辑任务' : 'Edit task'}
 						</button>
 						{#if editingFields === current.id}
 							{#await import('../tasks/Properties.svelte')}
 								<span role="status">{t('loading')}</span>
 							{:then panel}
-								<panel.default {board} task={current} close={() => (editingFields = undefined)} />
+								<panel.default {board} {startAt} task={current} close={() => (editingFields = undefined)} />
 							{:catch}
 								<button class="ba-control" onclick={() => (editingFields = undefined)}>{t('close')}</button>
 							{/await}
@@ -196,6 +299,28 @@
 						session={board.props.session}
 						lang={board.props.lang}
 						subscription={current.subscription}
+					/>
+				{/if}
+				{#if shortcuts && board.props.session && !board.props.session.guest && !board.mask}
+					{#if writable}
+						<button
+							class="ba-control"
+							{@attach shortcut('favorite')}
+							aria-pressed={!!current.is_favorite}
+							aria-label={zh ? '收藏任务' : 'Favorite task'}
+							title={zh ? '收藏任务' : 'Favorite task'}
+							disabled={pending}
+							onclick={() => favorite(current)}
+						>
+							<Star size={15} fill={current.is_favorite ? 'currentColor' : 'none'} />
+						</button>
+					{/if}
+					<ShortcutMenu
+						{board}
+						task={current}
+						writable={!!writable}
+						editing={editing === current.id || editingFields === current.id || board.drafts.has(current.id)}
+						{openProperty}
 					/>
 				{/if}
 				<button class="ba-control" title={t('copy')} aria-label={t('copy')} onclick={() => copy(current)}>
@@ -257,9 +382,17 @@
 						: 'Could not load description, attachments or discussion. Save your changes and reload when online.'}
 				</p>
 				{#if board.props.clean}
-					<button class="ba-control" onclick={reload} disabled={!online}>
-						{board.props.lang === 'zh-CN' ? '刷新页面' : 'Reload page'}
+					<button class="ba-control" onclick={() => reload()} disabled={!online || recovering}>
+						{recovering ? t('loading') : board.props.lang === 'zh-CN' ? '刷新页面' : 'Reload page'}
 					</button>
+					{#if failure}
+						<p role="status">{failure}</p>
+						{#if online && issue === 'missing'}
+							<button class="ba-control" onclick={() => reload(true)} disabled={recovering}>
+								{zh ? '获取新版页面' : 'Reload latest version'}
+							</button>
+						{/if}
+					{/if}
 					{#if unsaved}<p role="status">
 							{board.props.lang === 'zh-CN'
 								? '请先保存修改或结束录音。'

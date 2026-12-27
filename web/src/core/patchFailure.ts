@@ -10,7 +10,9 @@ export function patchConflict(status: number, problem: unknown): boolean {
 		value.errors.some(
 			(row) =>
 				typeof row?.message === 'string' &&
-				/^testing value \/(?:description|comment) failed: test failed$/.test(row.message),
+				/^testing value \/(?:description|comment|updated|default_bucket_id|done_bucket_id) failed: test failed$/.test(
+					row.message,
+				),
 		)
 	)
 }

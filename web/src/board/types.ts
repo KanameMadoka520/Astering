@@ -9,6 +9,7 @@ export interface BoardProps {
 	clean?: () => boolean
 	guard?: import('../core/navigation.svelte').Navigation['guard']
 	session?: import('../core/session').Session
+	onproject?: (id: number) => void
 	onlinked?: (id: number) => void
 	findrelated?: (query: string, signal: AbortSignal) => Promise<Task[]>
 	relate?: (from: Task, to: Task, kind: Relation, remove: boolean) => Promise<void>

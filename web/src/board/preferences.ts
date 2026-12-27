@@ -9,6 +9,8 @@ export type Display = {
 	showPeople: boolean
 	showLabels: boolean
 	collapsed: string[]
+	collapsedLanes: number[]
+	shortcuts: boolean
 }
 
 type Registry = {
@@ -31,6 +33,7 @@ export function storageKey(props: Pick<BoardProps, 'apiBaseUrl' | 'userId' | 'id
 function normalize(v?: Partial<Display>): Display {
 	const width = v?.width
 	return {
+		shortcuts: v?.shortcuts === true,
 		mode: v?.mode === 'groups' ? 'groups' : 'cards',
 		density: v?.density === 'compact' ? 'compact' : 'normal',
 		width: width && width >= 280 && width <= 416 ? Math.round(width) : 316,
@@ -38,6 +41,11 @@ function normalize(v?: Partial<Display>): Display {
 		showCovers: v?.showCovers !== false,
 		showPeople: v?.showPeople !== false,
 		showLabels: v?.showLabels !== false,
+		// The old collapsedBuckets object was keyed by project only. Never read or
+		// change it across identities. Lane numbers below are local to this view.
+		collapsedLanes: Array.isArray(v?.collapsedLanes)
+			? [...new Set(v.collapsedLanes.filter((id) => Number.isSafeInteger(id) && id > 0))].slice(-400)
+			: [],
 		collapsed: Array.isArray(v?.collapsed)
 			? [...new Set(v.collapsed.slice(-400).filter((id) => typeof id === 'string' && /^-?\d+:\d+$/.test(id)))]
 			: [],
