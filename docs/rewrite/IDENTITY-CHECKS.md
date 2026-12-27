@@ -46,6 +46,74 @@
 - 设备和因素脚本仅为同一轮集中创建合成登录而调高临时匿名与刷新速率上限。限速单独由[请求预算测试](../../tools/rewrite/traffic_http.py)验证。真实跨节点部署还需检查代理信任边界与二次认证预算，双因素集群需按 [跨进程复验](../../server/crates/identity/tests/replay.py)验证共享状态与降级保护。
 - Android WebView、分区 Cookie、系统验证器扫码、正式代理、真实提供商、多人邮件收件与长稳运行仍须按部署条件单独验证。合成环境不会向真实收件人发信。
 
+## 密码复核与账号锁定
+
+沿用 [.81 的本人复核上限](../../pkg/user/reauth.go)。已登录的本地账号改密、换邮箱、登记或变更 TOTP、申请或取消注销、申请或下载个人导出时，按账号共用 15 分钟 10 次额度。v1 和 v2、不同会话、不同 IP 均不能另领额度。达到上限后返回 HTTP 429、业务码 1041 和 `Retry-After`，账号仍可登录。登录入口用独立的来源限额。
+
+[复核流程](../../server/crates/identity/src/credentials.rs)在 bcrypt 前预占一次，密码和动态码合并校验只占一次。错误密码 1011、无效动态码 1017 保留该次计数。成功、已使用的动态码 1039、数据库错误等归还本次预占，不重置此前累计的失败。请求在校验中中断可能留下预占，最迟随该窗口过期。变更前再次核对已加锁的密码摘要和会话。
+
+- 复核使用[请求限流配置](../../server/crates/app/src/traffic/README.md)。内存模式限单进程，重启清空。多进程应使用相同部署密钥、Redis 实例和逻辑库。键前缀为 `astering:limits:v1:reauth:`，后缀为 HMAC 标签，值只含次数和到期时间。预占失败返回 503，不回退到本地计数。提交后归还失败时保留已提交的结果，不自动重试。
+- [动态码验证](../../server/crates/identity/src/mfa.rs)按数据库锁定行的启用状态决定是否累计账号锁定次数。未启用的草稿验证失败时，.81 的启用流程只复核密码，Rust 另计短期复核额度。两端都应保留草稿和会话。已启用因素的连续十次非空错误码仍触发锁定与会话撤销。多进程需另行[执行迁移 0007](../../server/migrations/README.md#0007-跨进程-totp-验证)并启用 `ASTERING_AUTH_TOTP_REQUIRE_SHARED=true`。
+- 新旧端使用独立计数。切换、回退或更换计数存储时，应停止原入口并预留至少一个完整复核窗口，另行满足动态码回退条件。不要同时开放新旧入口。
+
+隔离基线 `gate57-identity-draft-before.log` 复现了误锁。同一固定无效值提交十次后，.81 的账号状态为 0、保留 1 条会话，修复前的 Rust 状态为 3、剩余 0 条会话。
+
+[密码复核脚本](../../tools/rewrite/identity_budget.py)在 `gate58` 完成 10 组检查，二进制 SHA-256 为 `94de150ca42b2350c2b23a949c470f93a24ea80bacf76ea3c5ea0f21f14304f9`。首轮 `gate58-identity-budget.log` 在第九组因集中注册和登录触发来源 IP 限额。改用独立的模拟新设备 IP，保留 Redis 组的默认匿名限额，复验见 `gate58-identity-budget-2.log`。
+
+| 场景 | 实测结果 |
+| --- | --- |
+| .81 与 Rust 单进程内存 | 10 次草稿错误后账号和会话保留，无重置令牌。继续登记时 .81 返回 1015，Rust 短期拒绝并返回 1041。两端各用两条会话同时争用最后一次额度，各出现一次 403 和一次 429。 |
+| Rust 内存与双进程 Redis | 交替使用 v1 和 v2、两个会话和两个可信来源 IP。改密、换邮箱、登记 TOTP、取消注销与下载导出均返回 1041，同一重置时间和零剩余额度，无敏感信息或新 Cookie。内存组启用全局限额时仍保留复核响应头。 |
+| Redis 与 PostgreSQL 0007 | 清除临时 Redis 脚本缓存后，最后一次仍只有一个请求进入校验。新进程继续拒绝，另一个用户正常登记。检查专用库的键与字段，默认逻辑库保持空。无效草稿码不累计登录失败。 |
+| 事务异常与撤销 | 人为拒绝临时库的启用写入后，动态码消费回滚、额度归还、两份会话保留。解除约束后用同一动态码重试，仅禁止临时 Redis 的归还命令，启用仍返回成功，两份旧会话、刷新凭据和记住的登录均失效。 |
+| 有效因素与服务中断 | 等待下一枚真实时间动态码登录。关闭时重放返回 1039 且归还复核额度。一次登录错误加九次跨进程关闭错误后，已启用因素累计十次，状态变为 3，原登录失效。停止临时 Redis 后，独立用户的改密请求返回 503，本人资料、草稿和会话保留。 |
+
+复核脚本已改用 Python 标准库计算临时登记的动态码。清除 `PYTHONPATH` 后，`gate58-identity-budget-3.log` 和 `gate60-identity-budget.log` 各通过 10 组。需本机已有 `redis:7.4.12-alpine` 镜像。脚本自行建立两份独立临时库，仅在第二份启动进程前执行 0007。所有故障注入只针对临时库和脚本创建的 Redis，结束时销毁。未测试正式节点、Redis 故障转移或完整 15 分钟实时时钟等待。内存窗口起止由合成时间单测核对，Redis 核对过期时间和固定截止值。
+
+## 时区差异与保留规则
+
+[旧版时区接口](../../pkg/routes/api/v2/user_settings.go)使用独立目录，[保存设置](../../pkg/user/user.go)则调用 Go 的 `time.LoadLocation`。旧端展示和允许写入的名称有差异。Rust 在 v1、v2 共用 [PostgreSQL 目录](../../server/crates/identity/src/profile/preferences.rs)，排除 `posix/`、`right/`、`localtime`、`posixrules`。目录在首次读取时加载，每个进程复用，更新数据库时区数据后应重启候选进程复验。
+
+[时区测试](../../tools/rewrite/identity_timezones.py)使用内部 .81 镜像、隔离 PostgreSQL 和 `gate60`。本轮旧端列出 597 个名称，Rust 列出 598 个，交集 595 个。PostgreSQL 对 Rust 返回的每个名称都能转换 2026 年 1 月和 7 月两个时间点。此项检查覆盖数据库转换能力，未逐项验证端侧运行库和所有历史时段的偏移量。
+
+| 名称 | 两端实际行为 |
+| --- | --- |
+| `Europe/Uzhhorod`、`Europe/Zaporizhzhia` | 仅 .81 列出。两端新写均返回 400 / 1025。数据库无此名称，Rust 不列出。 |
+| `America/Ciudad_Juarez`、`America/Coyhaique`、`Pacific/Kanton` | 仅 Rust 列出。任一端保存都成功，另一端读取原名。 |
+| `Europe/Uzhgorod`、`Europe/Zaporozhye`、`Europe/Kiev`、`Europe/Kyiv` | 两端均列出，保存后原样回读，未合并或改写。 |
+| `Local` | 两端目录均无。旧端可以保存，依赖运行进程的本地时区。Rust 不接受新写，已有值仍原样返回。 |
+
+旧账户已有 `Local` 或移入的数据库带有当前目录以外的名称时，读取本人资料及常规设置都返回原值。PATCH 其他字段、原值回写、PUT 或 v1 POST 省略不受支持的名称时，保留该账号锁定行的原值。对受支持的名称仍沿用完整替换语义。PATCH 显式提交空串、null 或 JSON Patch 删除字段会恢复站点默认值。数据库原有 NULL 和空串按站点默认值展示，修改其他字段不会把继承状态固化为本轮默认值。用户改选有效时区后，旧表单或另一账号不能再次写入不支持的名称。
+
+保留原值只保护资料。需要按用户时区计算的日程、提醒及日历仍有可能拒绝不支持的旧值或使用各自的回退逻辑。切换前应核对目标数据库目录，提示受影响的用户确认并自行选取有效名称。不要按服务器所在地或相似拼法推定旧值含义。
+
+`gate58-identity-zones-before.log` 记录五项差异和额外的 `Local` 行为。`gate58-identity-timezones-1.log` 复现在旧端设置 `Local` 后，原 Rust 只更新每周起始日也会返回 400。修复后 `gate60-identity-timezones.log` 的 5 组通过。补充两端 PUT 后，`gate60-identity-timezones-2.log` 的 6 组全部通过，含令牌撤销、失效表单和其他账户的拒绝。
+
+## 接口验收建议与证据索引
+
+以下为对[迁移清单](PARITY.csv)的复核建议，适用于本地合成数据与测试配置。保留各轮独立结果。原始状态码可在本机 `/opt/astering/worklogs/a3/observe-witness56/index.csv` 按 SDK 编号检索，关联套件见同目录的 `identity_contract.json`、`identity_factors.json`、`identity_links.json`、`profile_patch.json`。状态码用于定位请求，实际判断另查[逐项核对](#逐项核对)中的断言与数据库结果。
+
+最新专项使用 `gate60`，SHA-256 为 `cee88710221f7d3a49d84d1df8814ce225742edd35e6364ab3b18a4bd39ca136`。`gate60-identity-tests.log` 的 23 项库测试和 22 项集成测试全部通过，含需隔离 PostgreSQL 的项目，`gate60-identity-clippy.log` 全目标检查通过。下表的建议不改变台账状态。
+
+| SDK | 建议与证据 |
+| --- | --- |
+| 303 至 307、328、329、364 | 建议按设备与会话接口复核通过。核对 `gate55-identity-identity_contract.log`、五份 `secure-parity-*.log` 和 [Rust 集成测试](../../server/crates/identity/tests/identity.rs)的 `remember_switch_forget_and_revoke`、`browser_session_rotation_and_credential_rechecks`。独立设备访问看板的偶发超时、真机 Cookie 和正式代理继续列为部署条件。 |
+| 322、334、347 至 351 | 建议按本地身份 HTTP 行为复核通过。核对 `gate55-identity-identity_factors.log`、`gate55-identity-identity_links.log`、`gate60-identity-budget.log` 及 Rust 的改密、确认与取消、启用和关闭测试。保留改密撤销旧重设令牌、草稿短期计数差异，另验真实邮件和手机扫码。 |
+| 331、337 | 建议按本人读取接口复核通过。前述设置及提供商两组覆盖另一主体、无权访问、伪造链接和回滚读取。真实头像分发与外部身份登录另验。 |
+| 338、339、362 | 建议将时区目录与设置写入提交专项评审。核对 `gate60-identity-timezones-2.log`、`preferences_lock_merge_and_default_acl` 以及[简写和 JSON Patch 复验](../../tools/rewrite/profile_patch.py)。新增的 PUT 双向正常响应和旧值保留不在 witness56 中。362 可按已列差异评审，338、339 仍需覆盖完整客户端字段编辑、默认项目撤权与移动端交互。 |
+| 302、316、320、335 | 本轮只补充本人资料时区回读或耗尽复核额度后的拒绝。保留各自的独立验收项，尤其是非本人身份、导出文件访问和邮件投递。 |
+
+复跑下列两组需准备专用实验室和 Python requests。原有 `identity_factors.py` 继续使用独立 PyOTP 做交叉验证。
+
+```bash
+export L=/opt/astering/worklogs/a3
+export ASTERING_TEST_PROFILE=gate60 ASTERING_LAB_DIR="$L"
+for suite in identity_budget identity_timezones
+do
+  tools/rewrite/lab run flock "$L/heavy.lock" nice -n15 python3 -Bu "tools/rewrite/$suite.py" || exit 1
+done
+```
+
 ## 本机复跑
 
 先按 [身份验证环境说明](IDENTITY.md) 准备专用隔离网络、`.81` 镜像、合成基线、Python 依赖及构建。以下示例使用本次冻结版本。若已清理快照，改用本轮受测的构建目录名和前端路径，记录各自摘要。不要在 Python 优化模式下运行。

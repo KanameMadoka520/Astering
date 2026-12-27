@@ -41,6 +41,7 @@ impl Default for RateLimits {
 #[derive(Clone, Copy, Hash, Ord, PartialOrd, PartialEq, Eq)]
 pub enum Kind {
     Credentials,
+    Reauthentication(i64),
     AccountList,
     Refresh,
     Basic,
@@ -58,9 +59,10 @@ impl Bucket {
     fn new(kind: Kind, source: IpAddr) -> Self {
         // A single account gets one budget across all devices and addresses.
         let ip = match kind {
-            Kind::ActiveSocket(_) | Kind::ActiveSpeech(_) | Kind::GlobalUser(_) => {
-                IpAddr::V4(Ipv4Addr::UNSPECIFIED)
-            }
+            Kind::Reauthentication(_)
+            | Kind::ActiveSocket(_)
+            | Kind::ActiveSpeech(_)
+            | Kind::GlobalUser(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
             _ => source.to_canonical(),
         };
         Self(kind, ip)
@@ -84,6 +86,7 @@ impl RateLimits {
             Kind::Credentials | Kind::AccountList | Kind::PendingSocket | Kind::PendingSpeech => {
                 (self.credentials, 60)
             }
+            Kind::Reauthentication(_) => (10, 15 * 60),
             Kind::Refresh => (self.refresh, 60),
             Kind::ActiveSocket(_) | Kind::ActiveSpeech(_) => (60, 60),
             Kind::Basic => (self.basic, 60),
@@ -121,7 +124,7 @@ pub struct Receipt {
     until: u64,
     status: Status,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Status {
     limit: u32,
     remaining: u32,
@@ -129,6 +132,12 @@ pub struct Status {
     retry: u64,
 }
 impl Status {
+    pub(crate) fn annotate_denial(self, response: &mut Response) {
+        response
+            .headers_mut()
+            .insert(header::RETRY_AFTER, self.retry.into());
+        self.annotate(response);
+    }
     pub fn annotate(self, response: &mut Response) {
         let headers = response.headers_mut();
         headers.insert("x-ratelimit-limit", self.limit.into());
@@ -151,9 +160,7 @@ impl IntoResponse for Denial {
                     Json(json!({"message":"Too Many Requests"})),
                 )
                     .into_response();
-                out.headers_mut()
-                    .insert(header::RETRY_AFTER, s.retry.into());
-                s.annotate(&mut out);
+                s.annotate_denial(&mut out);
                 out
             }
             Self::Unavailable => (

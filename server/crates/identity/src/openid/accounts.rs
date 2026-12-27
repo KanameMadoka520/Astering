@@ -1,7 +1,7 @@
 //! Resolve existing identities under the same row lock as password login.
 //! Failure to satisfy TOTP occurs before profile changes and group grants.
 use super::{claims::Person, *};
-use crate::{external, local, token};
+use crate::{external, local, mfa::Factor, token};
 use sqlx::{Postgres, Transaction};
 
 struct Account {
@@ -106,7 +106,9 @@ impl Provider {
         .fetch_optional(&mut *tx)
         .await?;
         if let Some(totp) = secret {
-            tx = api.verify_factor(tx, user.id, totp, passcode).await?;
+            tx = api
+                .verify_factor(tx, user.id, Factor::Active(totp), passcode)
+                .await?;
         }
         let picture = if managed {
             let updated:chrono::NaiveDateTime = sqlx::query_scalar(

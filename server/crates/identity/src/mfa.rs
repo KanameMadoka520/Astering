@@ -44,6 +44,11 @@ struct Setup {
     url: String,
 }
 
+pub(super) enum Factor {
+    Active(String),
+    Draft(String),
+}
+
 /// At 300 px, a medium-correction QR through version 12 leaves at least
 /// four pixels per module, including the quiet zone. A legal 250-character
 /// username can exceed even the largest QR once UTF-8 is percent-encoded.
@@ -119,9 +124,13 @@ impl Api {
         &self,
         mut tx: Transaction<'static, Postgres>,
         uid: i64,
-        secret: String,
+        factor: Factor,
         code: String,
     ) -> Result<Transaction<'static, Postgres>, AuthError> {
+        let (secret, active) = match factor {
+            Factor::Active(secret) => (secret, true),
+            Factor::Draft(secret) => (secret, false),
+        };
         let secret = Zeroizing::new(secret);
         let code = Zeroizing::new(code);
         if code.trim().is_empty() {
@@ -132,7 +141,7 @@ impl Api {
             .build()
             .map_err(|_| AuthError::INTERNAL)?;
         let attempts = self
-            .consume_factor(&mut tx, uid, &verifier, code.trim())
+            .consume_factor(&mut tx, uid, &verifier, code.trim(), active)
             .await?;
         if attempts == 0 {
             return Ok(tx);
@@ -280,16 +289,36 @@ async fn toggle(
     passcode: String,
     enable: bool,
 ) -> Result<Response, AuthError> {
-    let proof = api.verify(actor, password).await?;
+    api.verify_then(actor, password, |proof| {
+        apply_factor(api, proof, passcode, enable)
+    })
+    .await
+}
+
+async fn apply_factor(
+    api: &Api,
+    proof: credentials::Proof,
+    passcode: String,
+    enable: bool,
+) -> Result<Response, AuthError> {
     let uid = proof.actor.user_id.get();
     let mut tx = api.lock_proof(&proof).await?;
-    let (id,secret):(i64,String)=sqlx::query_as(
-        "SELECT id,secret FROM totp WHERE user_id=$1 ORDER BY enabled DESC NULLS LAST,id LIMIT 1 FOR UPDATE")
-        .bind(uid).fetch_optional(&mut *tx).await?.ok_or(ABSENT)?;
-    let mut tx = api
-        .reauth
-        .check(uid, api.verify_factor(tx, uid, secret, passcode))
-        .await?;
+    let (id, secret, active): (i64, String, bool) = sqlx::query_as(
+        "SELECT id,secret,COALESCE(enabled,false) FROM totp WHERE user_id=$1
+         ORDER BY enabled DESC NULLS LAST,id LIMIT 1 FOR UPDATE",
+    )
+    .bind(uid)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(ABSENT)?;
+    // Both endpoints can receive an already active factor. Only the locked
+    // database row determines whether a failure counts towards account lockout.
+    let factor = if active {
+        Factor::Active(secret)
+    } else {
+        Factor::Draft(secret)
+    };
+    let mut tx = api.verify_factor(tx, uid, factor, passcode).await?;
     let message = if enable {
         sqlx::query("UPDATE totp SET enabled=true WHERE id=$1 AND user_id=$2")
             .bind(id)

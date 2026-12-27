@@ -7,13 +7,14 @@ use axum::{
 use serde_json::json;
 use std::fmt;
 
-use crate::{Api, no_store};
+use crate::{Api, no_store, throttle};
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub struct AuthError {
     pub status: StatusCode,
     pub code: u32,
     pub message: &'static str,
+    limit: Option<throttle::Status>,
 }
 
 impl AuthError {
@@ -23,7 +24,13 @@ impl AuthError {
             status,
             code,
             message,
+            limit: None,
         }
+    }
+
+    pub(crate) fn with_limit(mut self, status: throttle::Status) -> Self {
+        self.limit = Some(status);
+        self
     }
 
     pub const TOKEN: Self = Self::new(
@@ -174,6 +181,9 @@ impl From<JsonRejection> for AuthError {
 impl IntoResponse for AuthError {
     fn into_response(self) -> Response {
         let mut out = self.body(None);
+        if let Some(limit) = self.limit {
+            limit.annotate_denial(&mut out);
+        }
         out.extensions_mut().insert(self);
         out
     }

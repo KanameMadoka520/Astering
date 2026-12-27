@@ -39,7 +39,7 @@ async fn zones(api: &Api) -> Result<&Vec<String>, AuthError> {
         .zones
         .get_or_try_init(|| async {
             sqlx::query_scalar(
-                "SELECT name FROM pg_timezone_names
+                "SELECT name FROM pg_catalog.pg_timezone_names
             WHERE name NOT LIKE 'posix/%' AND name NOT LIKE 'right/%'
               AND name NOT IN ('localtime','posixrules') ORDER BY name COLLATE \"C\"",
             )
@@ -235,13 +235,27 @@ pub(crate) async fn settings(
             return Ok(StatusCode::NOT_MODIFIED.into_response());
         }
     }
-    let mut next: Settings = serde_json::from_value(request).map_err(|_| AuthError::VALIDATION)?;
-    if next.timezone.is_empty() {
-        next.timezone = api.config.timezone.clone()
-    }
-    if zones.binary_search(&next.timezone).is_err() {
-        return Err(BAD_ZONE);
-    }
+    // A replacement may omit a legacy name absent from the selector. In a
+    // merged PATCH, absence instead means the caller explicitly removed it.
+    let omitted = method != Method::PATCH && request.get("timezone").is_none();
+    let next: Settings = serde_json::from_value(request).map_err(|_| AuthError::VALIDATION)?;
+    let timezone = if next.timezone == original.timezone
+        || (omitted && zones.binary_search(&original.timezone).is_err())
+    {
+        // Preserve the locked row verbatim, including an inherited NULL/empty
+        // value or a Go-only name such as Local. Never grant it to another row.
+        None
+    } else {
+        let value = if next.timezone.is_empty() {
+            &api.config.timezone
+        } else {
+            &next.timezone
+        };
+        if zones.binary_search(value).is_err() {
+            return Err(BAD_ZONE);
+        }
+        Some(value)
+    };
     if !(0..=6).contains(&next.week_start)
         || next.language.chars().count() > 250
         || next.name.contains('\0')
@@ -260,12 +274,12 @@ pub(crate) async fn settings(
     }
     sqlx::query("UPDATE users SET name=$2,email_reminders_enabled=$3,discoverable_by_name=$4,
         discoverable_by_email=$5,overdue_tasks_reminders_enabled=$6,overdue_tasks_reminders_time=$7,
-        default_project_id=$8,week_start=$9,language=$10,timezone=$11,frontend_settings=$12,updated=$13
+        default_project_id=$8,week_start=$9,language=$10,timezone=COALESCE($11,timezone),frontend_settings=$12,updated=$13
         WHERE id=$1")
         .bind(uid).bind(next.name).bind(next.email_reminders_enabled).bind(next.discoverable_by_name)
         .bind(next.discoverable_by_email).bind(next.overdue_tasks_reminders_enabled)
         .bind(next.overdue_tasks_reminders_time).bind(next.default_project_id).bind(next.week_start)
-        .bind(next.language).bind(next.timezone).bind(next.frontend_settings).bind(Utc::now().naive_utc())
+        .bind(next.language).bind(timezone).bind(next.frontend_settings).bind(Utc::now().naive_utc())
         .execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(api.response(

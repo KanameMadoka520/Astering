@@ -1,11 +1,7 @@
 //! Changes to credentials require a second proof even on an authenticated session.
 //! The expensive checks run before opening a transaction. Compare the proof against
 //! the locked row before mutating anything, including sessions and pending tokens.
-use std::{
-    collections::HashMap,
-    sync::Mutex,
-    time::{Duration, Instant},
-};
+use std::net::Ipv4Addr;
 
 use axum::{
     Json,
@@ -22,6 +18,7 @@ use zeroize::Zeroizing;
 use crate::{
     Api, AuthError, Principal, local,
     recovery::{self, Kind, Notice},
+    throttle::{self, Denial},
 };
 
 const PASSWORD_UPDATED: &str = "The password was updated successfully.";
@@ -30,63 +27,11 @@ const TOO_MANY: AuthError = AuthError::new(
     1041,
     "Too many failed attempts. Please wait a few minutes and try again.",
 );
-const WINDOW: Duration = Duration::from_secs(900);
-const MAX_ENTRIES: usize = 65_536;
-
-#[derive(Default)]
-pub(super) struct Attempts(Mutex<HashMap<i64, Bucket>>);
-
-struct Bucket {
-    expires: Instant,
-    attempts: u8,
-}
-
-impl Attempts {
-    /// Count in-flight checks as attempts. Never roll back an earlier window
-    /// into a later one, and do not give up a slot on HTTP cancellation.
-    pub(super) async fn check<T>(
-        &self,
-        id: i64,
-        check: impl Future<Output = Result<T, AuthError>>,
-    ) -> Result<T, AuthError> {
-        let until = {
-            let mut buckets = self.0.lock().map_err(|_| AuthError::INTERNAL)?;
-            let now = Instant::now();
-            if buckets.len() >= MAX_ENTRIES && !buckets.contains_key(&id) {
-                buckets.retain(|_, b| b.expires > now);
-                if buckets.len() >= MAX_ENTRIES {
-                    return Err(AuthError::RATE);
-                }
-            }
-            let bucket = buckets.entry(id).or_insert(Bucket {
-                expires: now + WINDOW,
-                attempts: 0,
-            });
-            if now >= bucket.expires {
-                bucket.attempts = 0;
-                bucket.expires = now + WINDOW;
-            }
-            if bucket.attempts >= 10 {
-                return Err(TOO_MANY);
-            }
-            bucket.attempts += 1;
-            bucket.expires
-        };
-        let result = check.await;
-        if !matches!(result, Err(AuthError::PASSWORD | AuthError::TOTP)) {
-            let mut buckets = self.0.lock().map_err(|_| AuthError::INTERNAL)?;
-            if let Some(bucket) = buckets.get_mut(&id)
-                && bucket.expires == until
-            {
-                bucket.attempts -= 1;
-                if bucket.attempts == 0 {
-                    buckets.remove(&id);
-                }
-            }
-        }
-        result
-    }
-}
+const UNAVAILABLE: AuthError = AuthError::new(
+    StatusCode::SERVICE_UNAVAILABLE,
+    0,
+    "Request accounting is temporarily unavailable.",
+);
 
 // Only the interactive credential router can request this extractor.
 // Axum validates it before accepting a sensitive JSON body. The transaction
@@ -112,20 +57,58 @@ impl Api {
         actor: Principal,
         password: String,
     ) -> Result<Proof, AuthError> {
+        self.verify_then(actor, password, |proof| std::future::ready(Ok(proof)))
+            .await
+    }
+
+    /// One reservation covers the current password and, for TOTP changes,
+    /// the second proof. Reserve before bcrypt. Finish any database mutation
+    /// inside `check` so neither Redis operation holds a row lock.
+    pub(super) async fn verify_then<T, F>(
+        &self,
+        actor: Principal,
+        password: String,
+        check: impl FnOnce(Proof) -> F,
+    ) -> Result<T, AuthError>
+    where
+        F: Future<Output = Result<T, AuthError>>,
+    {
         let id = actor.user_id.get();
-        let password_hash=sqlx::query_scalar::<_,String>(
-            "SELECT password FROM users WHERE id=$1 AND issuer='local' AND password IS NOT NULL AND password<>''"
-        ).bind(id).fetch_optional(&self.pool).await?.ok_or(AuthError::EXTERNAL)?;
-        self.reauth
-            .check(
-                id,
-                local::check_password(self, password, Some(password_hash.clone())),
-            )
-            .await?;
-        Ok(Proof {
+        let password_hash = sqlx::query_scalar::<_, String>(
+            "SELECT password FROM users WHERE id=$1 AND issuer='local'
+             AND password IS NOT NULL AND password<>''",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(AuthError::EXTERNAL)?;
+        let proof = Proof {
             actor,
             password: Zeroizing::new(password_hash),
-        })
+        };
+        let receipt = self
+            .admit(
+                throttle::Kind::Reauthentication(id),
+                Ipv4Addr::UNSPECIFIED.into(),
+            )
+            .await
+            .map_err(|reason| match reason {
+                Denial::Exhausted(status) => TOO_MANY.with_limit(status),
+                Denial::Unavailable => UNAVAILABLE,
+            })?;
+        let result =
+            match local::check_password(self, password, Some(proof.password.to_string())).await {
+                Ok(()) => check(proof).await,
+                Err(error) => Err(error),
+            };
+        // A dropped request keeps its reservation. An uncertain refund must
+        // never hide a successful commit or lead to another password check.
+        if !matches!(result, Err(AuthError::PASSWORD | AuthError::TOTP))
+            && receipt.refund().await.is_err()
+        {
+            tracing::warn!("Reauthentication reservation could not be refunded");
+        }
+        result
     }
 
     pub(super) async fn lock_proof(

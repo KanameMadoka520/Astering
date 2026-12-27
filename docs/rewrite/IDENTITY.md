@@ -11,7 +11,7 @@
 | 107、108、297、298、364 | [本地登录](../../server/crates/identity/src/local.rs)、[令牌](../../server/crates/identity/src/token.rs)、[刷新与退出](../../server/crates/identity/src/sessions.rs) | 旧 bcrypt、HS256、有效真人 SID 与两条刷新 Cookie 双向验证。v1 保留 `/user/logout` 和 POST `/token/test` 的 418。另有 LDAP、OIDC 登录和退出、普通 API 令牌及链接凭据校验。仅限通知的安装令牌不允许身份探测 |
 | 302、331、337 | [账户和设置](../../server/crates/identity/src/profile.rs) | v2 返回当前用户自己的邮箱，v1 继续隐藏。与 .81 比对用户、常规设置和头像来源。支持外部提供商显示名和独立的 `other.user` 授权，细节见下文 |
 | 303 至 307、328、329 | [设备账户](../../server/crates/identity/src/accounts.rs)、会话管理 | 记住、切换、替换、移除和清空，设备上限 5 个；跨账户删除、禁用、旧 SID、同源与凭据轮换测试。按小时分批清理已过期会话和失效设备关联，已联动[WebSocket 撤权](../../server/crates/app/src/realtime/README.md)，长时重连待验 |
-| 332、333、338、339、362 | [个人偏好](../../server/crates/identity/src/profile/preferences.rs) | v2 常规设置和头像来源支持替换与部分更新，v1 保留 POST。按用户加锁合并嵌套 JSON，数组替换，null 移除键。允许覆盖过期默认项目，切换默认项目时重新校验可写和归档状态。时区采用 PostgreSQL 时区目录，完整名称差异和头像缓存联动待验 |
+| 332、333、338、339、362 | [个人偏好](../../server/crates/identity/src/profile/preferences.rs) | v2 常规设置和头像来源支持替换与部分更新，v1 保留 POST。按用户加锁合并嵌套 JSON，数组替换，null 移除键。允许覆盖过期默认项目，切换默认项目时重新校验可写和归档状态。新选时区来自 PostgreSQL 目录，保留本人已有的旧名称与继承状态。见[时区差异与保留规则](IDENTITY-CHECKS.md#时区差异与保留规则)。头像缓存联动待验 |
 | 001 至 003、007、100 | [邀请链接](../../server/crates/identity/src/invites.rs) | 仅验证 .81 未授权基线与独立存储事务，已接入[官方许可协议](../../server/crates/app/src/time_entries/README.md)，没有真实授权测试结果 |
 | 219 | [注册与初始项目](../../server/crates/identity/src/registration.rs) | 默认关闭。显式启用后在同一事务生成本地普通账户、Inbox、项目祖先与计数器、个人筛选、8 个视图和 6 个桶。旧端能使用新密码登录、读取项目。未启用授权邀请分支，携带邀请令牌时返回 2005。仍需对照非默认注册模板、用户名验证、用户数限制及事件 |
 | 315、322 至 324、334 至 336 | [改密与撤销](../../server/crates/identity/src/credentials.rs)、[确认与恢复](../../server/crates/identity/src/recovery.rs) | 旧账户可改密和更新邮箱。并发单次消费、禁用状态、原邮箱令牌失效、全设备撤销、二次认证限流和发信冷却。确认和重置使用独立内存收件队列验证，另有[受控 SMTP 传输](../../server/crates/app/src/system/README.md)，只使用回环测试 |
@@ -19,13 +19,13 @@
 
 ## 安全与配置
 
-- `SERVICE_ENABLETOTP` 默认开启。关闭时隐藏设置入口，保留已经启用的二步验证登录保护。连续 10 次错误动态码会锁定账户并撤销有效会话。发信失败不能绕过锁定。
+- `SERVICE_ENABLETOTP` 默认开启。关闭时隐藏设置入口，保留已经启用的二步验证登录保护。已启用因素连续 10 次错误动态码会锁定账户并撤销有效会话。发信失败不能绕过锁定。未启用草稿上的错误动态码只消耗短期复核额度，避免误锁账户。
 - [清理任务](../../server/crates/identity/src/cleanup.rs) 在应用启动一小时后首次运行，按表每批至多 1,000 行，每小时至多 10 批，跳过锁定记录。只清理短期或长期失效会话、过期设备、无效关联，以及超过 24 小时的找回凭据、删除确认和待改邮箱令牌。保留注册确认及 CalDAV 凭据。连接池关闭时自动停止。
 - `Identity::authenticate` 校验令牌类型、签名、时间和数据库中的账户与会话关系，不以 JWT 中的管理员字段作授权。调用方写入前使用 `begin_authorized`，或在自己的事务内先调用 `Principal::revalidate`，再检查资源权限。不跨外部模型、文件传输或网络请求持有事务。
 - 有设备时先锁设备，随后按账户、会话顺序获得锁。bcrypt 在数据库事务外执行，最多两个并行计算。改密重新验证当前密码摘要与会话后才写入。注销与改密会删除对应会话。失效的设备关联无法再登录。
 - `app/src/config.rs` 读取 `ASTERING_` 前缀，兼容 `VIKUNJA_`。旧环境应保留相同的服务密钥、公开地址、时区和期限。对应项为 `SERVICE_JWTTTLSHORT`、`SERVICE_JWTTTL`、`SERVICE_JWTTTLLONG`、`SERVICE_BCRYPTROUNDS`、`RATELIMIT_NOAUTHLIMIT`、`RATELIMIT_TOKENREFRESHLIMIT`、`AUTH_LOCAL_ENABLED`、`SERVICE_ENABLEREGISTRATION`。公开注册缺省关闭。v2 的 schema 地址取自配置的公开地址，忽略外部 Host。
 - 设置 `MAILER_ENABLED` 或发现原有的加密 SMTP 设置文件时，需通过 `IdentityConfig::enable_account_mail` 接入可信队列。无接收方或队列满时，需要投递的变更返回 503 并回滚。邮件接口预留容量，在数据库提交后释放通知。测试未发外部邮件。运行时加密配置已接入。账户邮件使用进程内队列，协作通知另有[数据库队列](../../server/crates/app/src/notifications/mail/README.md)。明确关闭邮件时，重置请求沿用旧端的响应和摘要写入行为，不产生外发邮件。
-- 与 .81 的有意差异包括校验错误不回显请求体内密码，拒绝重复敏感 Cookie 和重复 Authorization，在消费时核对重置令牌 24 小时期限，改密及邮箱变更作废旧重置链接。[登录与请求限流](../../server/crates/app/src/traffic/README.md)可选共享 Redis。按账户二次认证限流与邮箱冷却暂为进程内状态。TOTP 的步号与失败次数可通过 0007 共享。仍需验证实际代理网络、长连接和定时器长稳、许可管理操作和 Android 真机。
+- 与 .81 的有意差异包括校验错误不回显请求体内密码，拒绝重复敏感 Cookie 和重复 Authorization，在消费时核对重置令牌 24 小时期限，改密及邮箱变更作废旧重置链接。[登录与请求限流](../../server/crates/app/src/traffic/README.md)可选共享 Redis。[账户密码复核](IDENTITY-CHECKS.md#密码复核与账号锁定)使用同一存储配置，按账户独立计量，15 分钟内最多 10 次。邮箱冷却仍在进程内。TOTP 的步号与失败次数须另行通过 0007 共享。仍需验证实际代理网络、长连接和定时器长稳、许可管理操作和 Android 真机。
 
 ## 邀请权限边界
 

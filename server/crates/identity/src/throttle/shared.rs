@@ -47,6 +47,7 @@ impl Store {
         let (prefix, owner) = match kind {
             Kind::AccountList => ("directory", ip.to_string()),
             Kind::Credentials => ("credentials", ip.to_string()),
+            Kind::Reauthentication(id) => ("reauth", id.to_string()),
             Kind::Refresh => ("refresh", ip.to_string()),
             Kind::Basic => ("basic", ip.to_string()),
             Kind::PendingSocket => ("handshake", ip.to_string()),

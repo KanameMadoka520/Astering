@@ -142,6 +142,29 @@ mod tests {
     }
 
     #[test]
+    fn reauthentication_is_per_account_and_uses_its_own_fixed_deadline() {
+        let mut index = Index::default();
+        let mut take = |user, ip: &str, now| {
+            let kind = Kind::Reauthentication(user);
+            index
+                .take(
+                    Bucket::new(kind, ip.parse().unwrap()),
+                    RateLimits::default().rule(kind),
+                    now,
+                )
+                .unwrap()
+        };
+        for n in 0..10 {
+            let hit = take(17, if n % 2 == 0 { "::1" } else { "192.0.2.7" }, 327 + n);
+            assert!(hit.admitted);
+            assert_eq!(hit.until, 900_327);
+        }
+        assert!(!take(17, "192.0.2.8", 900_326).admitted);
+        assert!(take(18, "::1", 900_326).admitted);
+        assert!(take(17, "::1", 900_327).admitted);
+    }
+
+    #[test]
     fn aligned_refund_cannot_decrement_a_later_budget() {
         let windows = Windows::default();
         let key = Bucket::new(Kind::Basic, "::1".parse().unwrap());

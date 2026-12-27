@@ -1,5 +1,5 @@
 use super::{fields::Person, *};
-use crate::{external, local, token};
+use crate::{external, local, mfa::Factor, token};
 use std::collections::BTreeMap;
 
 const ISSUER: &str = "ldap";
@@ -98,7 +98,9 @@ impl Directory {
         .fetch_optional(&mut *tx)
         .await?;
         if let Some(secret) = secret {
-            tx = api.verify_factor(tx, user.id, secret, passcode).await?;
+            tx = api
+                .verify_factor(tx, user.id, Factor::Active(secret), passcode)
+                .await?;
         }
         sqlx::query("UPDATE users SET subject=$2,email=coalesce(nullif($3,''),email),
               name=coalesce(nullif($4,''),name),updated=timezone('UTC',clock_timestamp())

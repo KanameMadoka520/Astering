@@ -58,9 +58,21 @@ impl Api {
         uid: i64,
         verifier: &Totp,
         code: &str,
+        active: bool,
     ) -> Result<u8, AuthError> {
+        // A bad draft code consumes the short reauthentication allowance
+        // without mutating the login failure ledger. Still consume valid steps.
+        let checked = |step: Option<u64>| {
+            if !active && step.is_none() {
+                Err(AuthError::TOTP)
+            } else {
+                Ok(step)
+            }
+        };
         if !self.config.shared_totp {
-            return self.totp.consume(uid, verifier.check_current(code));
+            return self
+                .totp
+                .consume(uid, checked(verifier.check_current(code))?);
         }
         // Keep the quarantine and downgrade guard in sync with totp-rs.
         if verifier.step() != 30 || verifier.skew() != 1 {
@@ -75,7 +87,7 @@ impl Api {
             return Err(AuthError::INTERNAL);
         }
         used.retain(|step| *step >= now - 1);
-        let attempts = if let Some(step) = verifier.check(code, (now as u64) * 30) {
+        let attempts = if let Some(step) = checked(verifier.check(code, (now as u64) * 30))? {
             let step = step as i64;
             if used.contains(&step) {
                 return Err(AuthError::TOTP_USED);

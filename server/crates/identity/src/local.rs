@@ -18,6 +18,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     Api, AuthError,
+    mfa::Factor,
     token::{self, User},
 };
 
@@ -218,7 +219,7 @@ pub(super) async fn login(
     .await?;
     if let Some(secret) = secret {
         tx = api
-            .verify_factor(tx, user.id, secret, totp_passcode)
+            .verify_factor(tx, user.id, Factor::Active(secret), totp_passcode)
             .await?;
     }
     let response = issue(

@@ -173,7 +173,6 @@ pub struct Identity {
     qr_slots: Arc<Semaphore>,
     throttle: Arc<Throttle>,
     totp: Arc<local::TotpState>,
-    reauth: Arc<credentials::Attempts>,
     cooldown: Arc<recovery::Cooldown>,
 }
 
@@ -256,7 +255,6 @@ impl Identity {
             pool,
             zones: Arc::default(),
             totp: Arc::default(),
-            reauth: Arc::default(),
             cooldown: Arc::default(),
             throttle: Arc::new(Throttle::new(config.limits)),
             config: Arc::new(config),
