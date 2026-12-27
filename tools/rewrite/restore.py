@@ -133,7 +133,7 @@ def old(db,files,*,operator=0):
 
 
 @contextmanager
-def new(db,files,*,automation_clock=False,bark_queue=False,hook_mode=None,local_smtp=None,cloud_probe=False,account_preview=False,operator=0,enable_registration=False):
+def new(db,files,*,automation_clock=False,bark_queue=False,hook_mode=None,local_smtp=None,cloud_probe=False,account_preview=False,operator=0,enable_registration=False,web_root=None):
     assert db in created
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0))
@@ -141,6 +141,11 @@ def new(db,files,*,automation_clock=False,bark_queue=False,hook_mode=None,local_
     env={"DATABASE_URL":f"postgres://lab:{os.environ['LAB_PASSWORD']}@{os.environ['LAB_PG']}:5432/{db}",
          "ASTERING_SERVICE_SECRET":os.environ["LAB_SECRET"],"ASTERING_SERVICE_INTERFACE":listen,
          "ASTERING_SERVICE_PUBLICURL":lab["ORIGIN"]+"/","ASTERING_FILES_BASEPATH":str(files)}
+    if web_root is not None:
+        web_root=web_root.resolve(strict=True)
+        assert web_root == ROOT/'web/dist' or web_root.is_relative_to(Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True))
+        assert (web_root/'.vite/manifest.json').is_file()
+        env["ASTERING_WEB_ROOT"]=str(web_root)
     env.update(mapper_operator(db,operator))
     if local_smtp is not None:
         assert isinstance(local_smtp,int) and 1024 < local_smtp < 65536

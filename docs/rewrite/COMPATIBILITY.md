@@ -35,3 +35,24 @@ read-matrix1 发现 29 个接口有差异。修正单条读取的拒绝响应、
 - `tools/rewrite/legacy_grants.py` 在 `lg02.log` 中以 .81 和候选签发四种最小授权，先后在 .81、Rust、.81 进行实际请求。两个版本的头像请求共用权限。成员搜索端点保持两个独立权限。API 令牌注销只清当前客户端 Cookie，不会注销其他浏览器会话。覆盖撤销、无权用户和跨接口拒绝。
 - `tools/rewrite/project_keys.py` 在 `project_keys-16.log` 中读回了同一列的手动排序、公告、完成状态、Webhook，独立检查 CSV 导入状态和用户拒绝。专用的排序、Webhook 和五类文件导入脚本同轮通过。`check-contract5.log` 的 525 对已配置路由只验证方法和模板。
 - `tools/rewrite/anonymous_http.py` 以 5 批共 220 次不带凭据的空表单、空补丁或删除请求分别访问两版，避免连续凭据请求触及限流。每批核对数据库记录、序列和文件字节。`anon2.log` 首次完整对照有 10 处状态差异，其中一处来自隔离配置不一致。对齐注册策略、修复鉴权与校验先后次序后，`anon-auth4.log` 零状态差异、零数据变更。另以关闭注册为默认条件核验拒绝路径。空请求不能代替有数据的业务写入、跨账户访问、并发与副作用测试。
+
+## 旧 Web 和新 Web 交叉使用
+
+在已装好 Chromium、WebKit 及相应系统库、编译了 web/dist 和 server/target/debug/astering 的实验环境中执行以下命令。使用回环端口 13456，分次运行。缺少系统 WebKit 库时可在实验目录单独提供 Playwright 兼容的 MiniBrowser，并通过 BROWSER_PATH 指定启动器。
+
+```bash
+export CROSS_EVIDENCE="$ASTERING_LAB_DIR/compat/desktop"
+tools/rewrite/lab run python3 -B tools/rewrite/cross_browser.py
+CROSS_EVIDENCE="$ASTERING_LAB_DIR/compat/phone" A3_PAIR_WIDTH=390 tools/rewrite/lab run python3 -B tools/rewrite/cross_browser.py
+CROSS_EVIDENCE="$ASTERING_LAB_DIR/compat/narrow" A3_PAIR_ENGINE=webkit A3_PAIR_WIDTH=320 tools/rewrite/lab run python3 -B tools/rewrite/cross_browser.py
+```
+
+[后端切换](../../tools/rewrite/cross_browser.py)与[浏览器步骤](../../tools/rewrite/routes/pairing.mjs)使用两个合成数据库、两份独立文件和旧镜像内嵌页面。通过本机反向代理交叉组合页面和实际服务，保留同源 Cookie 和 WebSocket，不模拟登录与项目接口。每次启动全新浏览上下文，关闭 Service Worker，避免一版静态缓存进入另一版。仅收集阶段、接口分组和 HTTP 状态等信息。旧登录页冷启动曾发生提交超时，WebKit 快速离开页面也曾报告尚未完成的请求被中断。基础互通测试以页面空闲后再操作为准，未将中断或超时算作通过，快速切换与弱网取消另测。
+
+| 画面与浏览器 | Vue + Go | Vue + Rust | Svelte + Go | Svelte + Rust |
+| --- | --- | --- | --- | --- |
+| 1366 × 900 Chromium | 通过 | 通过 | 通过 | 通过 |
+| 390 × 844 Chromium 触屏 | 通过 | 通过 | 通过 | 通过 |
+| 320 × 640 WebKit 触屏 | 通过 | 通过 | 通过 | 通过 |
+
+三次实验分别记录在 pair7、pair8、pair6。每格均覆盖登录、进入已有看板、读已有卡片、从栏目新建一张卡片、仅发出一次创建请求、刷新后回读、核对表内项目与栏目标识、无权账户无法读取。最后停止两个服务，互换各自数据库和文件，再由另一套服务读取前一版写入的每张卡片。此结果只覆盖该流程，未替代 Android 实机、跨版本 Service Worker 和长时间离线恢复测试。
