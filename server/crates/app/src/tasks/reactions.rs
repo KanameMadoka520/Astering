@@ -1,7 +1,7 @@
 //! Reaction targets are typed by the registered route. For comments, always
 //! resolve the owning task on the server and check it again after row locks.
 use super::*;
-use crate::access::AccountActor;
+
 use axum::{Extension, http::StatusCode, routing::post};
 use serde::Deserialize;
 
@@ -87,12 +87,13 @@ struct Reaction {
 }
 async fn change(
     app: Application,
-    actor: AccountActor,
+    actor: SharedActor,
     kind: Kind,
     id: i64,
     value: &str,
     add: bool,
 ) -> Result<Option<chrono::NaiveDateTime>> {
+    let actor = actor.require_account()?;
     if value.is_empty() || value.contains('\0') || value.chars().count() > 20 {
         return Err(Problem::invalid());
     }
@@ -117,7 +118,7 @@ async fn change(
 }
 async fn create(
     State(app): State<Application>,
-    actor: AccountActor,
+    actor: SharedActor,
     Extension(kind): Extension<Kind>,
     Path(id): Path<i64>,
     Json(input): Json<Reaction>,
@@ -130,7 +131,7 @@ async fn create(
 }
 async fn remove(
     State(app): State<Application>,
-    actor: AccountActor,
+    actor: SharedActor,
     Extension(kind): Extension<Kind>,
     Path(id): Path<i64>,
     Json(input): Json<Reaction>,

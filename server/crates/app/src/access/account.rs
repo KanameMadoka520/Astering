@@ -7,6 +7,18 @@ pub(crate) enum AccountActor {
     Human(Actor),
     Key(ApiKey),
 }
+impl SharedActor {
+    /// Project links are authenticated visitors, never personal creators.
+    /// Use only for project-adjacent actions returning .81's permission denial.
+    pub(crate) fn require_account(self) -> Result<AccountActor> {
+        match self {
+            Self::Human(actor) => Ok(AccountActor::Human(actor)),
+            Self::Key(key) => Ok(AccountActor::Key(key)),
+            Self::Link(_) => Err(Problem::denied()),
+        }
+    }
+}
+
 impl From<&Actor> for AccountActor {
     fn from(actor: &Actor) -> Self {
         Self::Human(Actor(actor.0.clone()))

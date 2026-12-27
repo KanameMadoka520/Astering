@@ -39,7 +39,7 @@ pub(super) async fn get(db: &mut PgConnection, id: ProjectId) -> Result<Value> {
 
 pub(super) async fn read(
     State(app): State<Application>,
-    actor: AccountActor,
+    actor: SharedActor,
     Path(id): Path<ProjectId>,
     headers: HeaderMap,
 ) -> Result<Response> {
@@ -71,7 +71,7 @@ fn sanitize(body: String) -> String {
 
 pub(super) async fn put(
     State(app): State<Application>,
-    actor: AccountActor,
+    actor: SharedActor,
     Path(id): Path<ProjectId>,
     Json(note): Json<Notice>,
 ) -> Result<Json<Value>> {
@@ -79,7 +79,7 @@ pub(super) async fn put(
 }
 pub(super) async fn patch(
     State(app): State<Application>,
-    actor: AccountActor,
+    actor: SharedActor,
     Path(id): Path<ProjectId>,
     crate::partial::Document(ops): crate::partial::Document,
 ) -> Result<Json<Value>> {
@@ -88,7 +88,7 @@ pub(super) async fn patch(
 
 async fn update(
     app: Application,
-    actor: AccountActor,
+    actor: SharedActor,
     id: ProjectId,
     payload: Write,
 ) -> Result<Json<Value>> {

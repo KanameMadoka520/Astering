@@ -399,14 +399,10 @@ pub(super) async fn execute(
             },
         )),
         "list_labels" => Ok(page(
-            tasks::list_labels(
-                state,
-                crate::access::AccountActor::Human(actor),
-                RawQuery(q),
-            )
-            .await
-            .map_err(map_error)?
-            .0,
+            tasks::list_labels(state, crate::access::SharedActor::Human(actor), RawQuery(q))
+                .await
+                .map_err(map_error)?
+                .0,
             None,
             |item| pick(item, &["id", "title", "hex_color"]),
         )),

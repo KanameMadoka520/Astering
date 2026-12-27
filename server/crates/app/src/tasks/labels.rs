@@ -87,7 +87,7 @@ async fn one(db: &mut PgConnection, actor: &dyn Subject, id: i64, write: bool) -
 }
 async fn read_label(
     State(app): State<Application>,
-    actor: AccountActor,
+    actor: SharedActor,
     Path(id): Path<i64>,
     headers: HeaderMap,
 ) -> Result<Response> {
@@ -106,14 +106,14 @@ async fn read_label(
 }
 pub(crate) async fn list(
     State(app): State<Application>,
-    actor: AccountActor,
+    actor: SharedActor,
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
     listing_labels(app, actor, q, None).await
 }
 async fn task_list(
     State(app): State<Application>,
-    actor: AccountActor,
+    actor: SharedActor,
     Path(id): Path<TaskId>,
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
@@ -121,7 +121,7 @@ async fn task_list(
 }
 async fn listing_labels(
     app: Application,
-    actor: AccountActor,
+    actor: SharedActor,
     q: Option<String>,
     id: Option<TaskId>,
 ) -> Result<Json<Value>> {
@@ -196,9 +196,10 @@ impl Fields {
 }
 async fn create(
     State(app): State<Application>,
-    actor: AccountActor,
+    actor: SharedActor,
     Json(mut f): Json<Fields>,
 ) -> Result<(StatusCode, Json<Value>)> {
+    let actor = actor.require_account()?;
     f.validate().await?;
     let mut tx = actor.begin(&app).await?;
     let item = insert(&mut tx, &actor, f).await?;
@@ -232,19 +233,19 @@ pub(crate) async fn new_in(
 }
 async fn patch(
     State(app): State<Application>,
-    actor: AccountActor,
+    actor: SharedActor,
     Path(id): Path<i64>,
     crate::partial::Document(ops): crate::partial::Document,
 ) -> Result<Json<Value>> {
-    save(app, actor, id, None, ops).await
+    save(app, actor.require_account()?, id, None, ops).await
 }
 async fn update(
     State(app): State<Application>,
-    actor: AccountActor,
+    actor: SharedActor,
     Path(id): Path<i64>,
     Json(f): Json<Fields>,
 ) -> Result<Json<Value>> {
-    save(app, actor, id, Some(f), Value::Null).await
+    save(app, actor.require_account()?, id, Some(f), Value::Null).await
 }
 async fn save(
     app: Application,
@@ -273,9 +274,10 @@ async fn save(
 }
 async fn remove(
     State(app): State<Application>,
-    actor: AccountActor,
+    actor: SharedActor,
     Path(id): Path<i64>,
 ) -> Result<StatusCode> {
+    let actor = actor.require_account()?;
     let mut tx = actor.begin(&app).await?;
     one(&mut tx, &actor, id, true).await?;
     sqlx::query(
@@ -329,7 +331,7 @@ struct Connect {
 }
 async fn attach(
     State(app): State<Application>,
-    actor: AccountActor,
+    actor: SharedActor,
     Path(task): Path<TaskId>,
     Json(req): Json<Connect>,
 ) -> Result<(StatusCode, Json<Value>)> {
@@ -361,7 +363,7 @@ pub(crate) async fn attach_in(
 }
 async fn detach(
     State(app): State<Application>,
-    actor: AccountActor,
+    actor: SharedActor,
     Path((task, id)): Path<(TaskId, i64)>,
 ) -> Result<StatusCode> {
     let (mut tx, _) = begin_task(&app, &actor, task, None).await?;
@@ -391,7 +393,7 @@ struct Set {
 }
 async fn replace(
     State(app): State<Application>,
-    actor: AccountActor,
+    actor: SharedActor,
     Path(task): Path<TaskId>,
     Json(req): Json<Set>,
 ) -> Result<Json<Value>> {
