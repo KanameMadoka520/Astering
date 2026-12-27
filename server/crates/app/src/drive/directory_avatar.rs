@@ -45,6 +45,15 @@ impl Application {
         let Some((provider, original)) = current else {
             return Ok(());
         };
+        let previous = if original > 0 {
+            let item = owned(&mut *self.0.pool.acquire().await?, uid, original, false).await?;
+            // A missing or discarded original must not be silently replaced
+            // by another copy on next sign-in.
+            item.available()?;
+            Some(item)
+        } else {
+            None
+        };
         let id: i64 = sqlx::query_scalar("SELECT nextval(pg_get_serial_sequence('files','id'))")
             .fetch_one(&self.0.pool)
             .await?;
@@ -63,16 +72,22 @@ impl Application {
         if png.len() > store.limit {
             return Err(LARGE);
         }
-        if provider == source
-            && original > 0
-            && self.same_directory_avatar(uid, original, &png).await?
-        {
-            return Ok(());
-        }
-        pending.replace(&png).await?;
-        pending.publish(store).await?;
-        file.size = png.len() as i64;
-        file.mime = "image/png".to_owned();
+        let reuse = match &previous {
+            Some(item) => self.same_directory_avatar(&item.file, &png).await?,
+            None => false,
+        };
+        let target = if reuse {
+            if provider == source {
+                return Ok(());
+            }
+            original
+        } else {
+            pending.replace(&png).await?;
+            pending.publish(store).await?;
+            file.size = png.len() as i64;
+            file.mime = "image/png".to_owned();
+            id
+        };
         let mut tx = self.0.pool.begin().await?;
         let changed = sqlx::query(
             "UPDATE users SET avatar_provider=$6,avatar_file_id=$3,updated=timezone('UTC',now())
@@ -82,7 +97,7 @@ impl Application {
         )
         .bind(uid)
         .bind(subject)
-        .bind(id)
+        .bind(target)
         .bind(original)
         .bind(provider)
         .bind(source)
@@ -90,24 +105,31 @@ impl Application {
         .bind(version)
         .execute(&mut *tx)
         .await?;
-        if changed.rows_affected() == 1 {
+        if changed.rows_affected() != 1 {
+            return Ok(());
+        }
+        // Keep the usual users-then-Drive lock order. Recheck after the
+        // network and image work, before committing either kind of change.
+        if let Some(item) = previous {
+            let latest = owned(&mut tx, uid, original, true).await?;
+            latest.available()?;
+            if latest.revision != item.revision {
+                return Err(CHANGED);
+            }
+        }
+        if !reuse {
             upload::store_metadata(&mut tx, uid, &file).await?;
             pending.commit();
-            tx.commit().await?;
         }
+        tx.commit().await?;
         Ok(())
     }
 
-    async fn same_directory_avatar(&self, uid: i64, id: i64, png: &[u8]) -> Result<bool> {
-        let file=sqlx::query_as::<_,File>("SELECT f.id,f.name,f.mime,f.size,f.created
-            FROM files f JOIN drive_files d ON d.file_id=f.id
-            WHERE f.id=$1 AND d.owner_id=$2 AND f.size=$3 AND f.mime='image/png'
-            AND NOT coalesce(d.purging,false) AND NOT coalesce(d.trashed_at>TIMESTAMP '1971-01-01',false)")
-            .bind(id).bind(uid).bind(png.len() as i64).fetch_optional(&self.0.pool).await?;
-        let Some(file) = file else { return Ok(false) };
-        let Ok(opened) = blob::open(&self.0.drive, &file).await else {
+    async fn same_directory_avatar(&self, file: &File, png: &[u8]) -> Result<bool> {
+        if file.size != png.len() as i64 || file.mime != "image/png" {
             return Ok(false);
-        };
+        }
+        let opened = blob::open(&self.0.drive, file).await?;
         let mut previous = Vec::with_capacity(png.len());
         tokio::fs::File::from_std(opened.file)
             .take(png.len() as u64 + 1)
