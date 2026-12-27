@@ -59,18 +59,23 @@ impl IdentityConfig {
             return Err(AuthError::DEVICE);
         }
         let origin = one(headers, "origin")?;
-        if let Some(value) = origin.or(one(headers, "referer")?) {
+        let reference = one(headers, "referer")?;
+        let site = one(headers, "sec-fetch-site")?;
+        if site.is_some_and(|s| s != "same-origin" && s != "none")
+            || origin.is_some_and(|v| v != self.public_url.origin().ascii_serialization())
+        {
+            return Err(AuthError::DEVICE);
+        }
+        if let Some(value) = reference {
             let url = Url::parse(value).map_err(|_| AuthError::DEVICE)?;
             if !url.username().is_empty()
                 || url.password().is_some()
                 || !matches!(url.scheme(), "http" | "https")
                 || url.origin() != self.public_url.origin()
-                || (origin.is_some()
-                    && (url.path() != "/" || url.query().is_some() || url.fragment().is_some()))
             {
                 return Err(AuthError::DEVICE);
             }
-        } else if one(headers, "sec-fetch-site")? != Some("same-origin") {
+        } else if origin.is_none() && site != Some("same-origin") {
             return Err(AuthError::DEVICE);
         }
         Ok(token::cookie(headers, self.device_cookie_name())?

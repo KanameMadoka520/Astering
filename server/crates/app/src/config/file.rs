@@ -112,6 +112,21 @@ fn load(path: Option<&Path>, repair: bool) -> Result<Overlay> {
             indirect(&root, raw)?
         } else if let Some(raw) = environment(&name) {
             raw
+        } else if key == "cors.origins"
+            && let Some(Value::Array(entries)) = &value
+        {
+            let mut list = Vec::new();
+            for entry in entries {
+                let name = entry.as_str().ok_or(VALUE)?;
+                if name.is_empty()
+                    || name.contains(',')
+                    || name.chars().any(|c| c.is_ascii_whitespace())
+                {
+                    return Err(VALUE);
+                }
+                list.push(name);
+            }
+            list.join(",")
         } else if key == "auth.openid.providers" {
             let Some(providers) = providers::render(&root, value)? else {
                 continue;
@@ -135,7 +150,8 @@ fn load(path: Option<&Path>, repair: bool) -> Result<Overlay> {
             overlay.insert("S3_RAW_PREFIX".into(), Zeroizing::new(value.clone()));
         }
         let value = match key {
-            "files.basepath" | "files.s3.tempdir" | "log.path" | "audit.logfile"
+            "files.basepath" | "files.s3.tempdir" | "service.unixsocket" | "log.path"
+            | "audit.logfile"
                 if !value.is_empty() =>
             {
                 root.join(value)

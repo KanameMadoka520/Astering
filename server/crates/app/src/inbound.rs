@@ -272,14 +272,7 @@ async fn dispatch(State(bridge): State<Bridge>, req: Request) -> Result<Response
     if key.notification_only() || !key.allows("mcp", "access") {
         return Err(Problem::denied());
     }
-    if headers
-        .get("sec-fetch-site")
-        .is_some_and(|v| v == "cross-site")
-        || headers.get_all(header::ORIGIN).iter().any(|origin| {
-            !url::Url::parse(&bridge.app.0.public_url)
-                .is_ok_and(|base| origin == base.origin().ascii_serialization().as_str())
-        })
-    {
+    if !bridge.app.0.origins.accepts_mcp(&headers) {
         return Err(Problem::denied());
     }
     if !headers

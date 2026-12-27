@@ -1,7 +1,6 @@
 #![forbid(unsafe_code)]
 use astering::{Application, Config};
-use std::net::SocketAddr;
-use tokio::{net::TcpListener, signal};
+use tokio::signal;
 
 #[tokio::main]
 async fn main() {
@@ -72,9 +71,7 @@ async fn serve() -> Result<(), &'static str> {
         _ => return Err(HELP),
     }
     let config = Config::load()?;
-    let listener = TcpListener::bind(config.address)
-        .await
-        .map_err(|_| "Cannot bind service listener")?;
+    let listener = config.listen().await?;
     let app = Application::connect(config).await?;
     let reminders = app.start_reminders().await?;
     let versions = app.start_daily_history().await?;
@@ -87,13 +84,7 @@ async fn serve() -> Result<(), &'static str> {
     let bark = app.start_bark().await?;
     let router = app.routes();
     tracing::info!("Astering API ready");
-    axum::serve(
-        listener,
-        router.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .with_graceful_shutdown(shutdown())
-    .await
-    .map_err(|_| "Service failure")?;
+    listener.serve(router, shutdown()).await?;
     for worker in [
         hooks,
         notification_mail,

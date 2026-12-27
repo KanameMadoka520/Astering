@@ -301,10 +301,24 @@ async fn device(
 async fn validation_origin_and_rate_limits_before_db() {
     let pool = PgPoolOptions::new().connect_lazy_with(PgConnectOptions::new());
     let mut limits = config();
-    limits.limits.credentials = 6;
+    limits.limits.credentials = 9;
     let app = app(&Identity::new(pool, limits));
     let path = "/api/v2/user/account-sessions";
     for headers in [
+        vec![
+            (INTENT, "manage"),
+            ("origin", ORIGIN),
+            ("sec-fetch-site", "cross-site"),
+        ],
+        vec![
+            (INTENT, "manage"),
+            ("origin", ORIGIN),
+            ("referer", "https://sibling.example.test/"),
+        ],
+        vec![
+            (INTENT, "manage"),
+            ("origin", "https://accounts.example.test/old/.."),
+        ],
         vec![(INTENT, "manage")],
         vec![(INTENT, "manage"), ("sec-fetch-site", "same-site")],
         vec![

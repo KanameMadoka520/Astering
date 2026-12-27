@@ -48,11 +48,16 @@ impl Config {
             .filter(|s| !s.is_empty())
             .ok_or("Missing service secret")?;
         let public_url = setting("SERVICE_PUBLICURL", "http://127.0.0.1:13457/");
-        let mut address = setting("SERVICE_INTERFACE", "127.0.0.1:13457");
-        if address.starts_with(':') {
-            address.insert_str(0, "0.0.0.0");
-        }
-        let address = address.parse().map_err(|_| "Invalid service address")?;
+        let address = if setting("SERVICE_UNIXSOCKET", "").is_empty() {
+            let mut address = setting("SERVICE_INTERFACE", "127.0.0.1:13457");
+            if address.starts_with(':') {
+                address.insert_str(0, "0.0.0.0");
+            }
+            address.parse().map_err(|_| "Invalid service address")?
+        } else {
+            // The Unix listener overrides and never opens a TCP interface.
+            SocketAddr::from(([127, 0, 0, 1], 0))
+        };
         if setting("DATABASE_TYPE", "postgres") != "postgres" {
             return Err("Expected PostgreSQL");
         }

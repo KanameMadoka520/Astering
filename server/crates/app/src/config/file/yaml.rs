@@ -47,6 +47,7 @@ fn flatten(value: Value, root: &str, out: &mut Fields) -> Result<()> {
                 return Err(VALUE);
             }
             if key != "auth.openid.providers"
+                && !(key == "cors.origins" && value.is_array())
                 && !from_file
                 && (value.is_array() || value.is_object() || value.is_null())
             {

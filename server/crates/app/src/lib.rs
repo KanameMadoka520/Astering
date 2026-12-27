@@ -10,6 +10,7 @@ mod client_notifications;
 mod collaboration;
 mod compass;
 mod config;
+mod cross_origin;
 mod dav;
 mod drive;
 mod error;
@@ -20,7 +21,9 @@ mod imports;
 mod inbound;
 mod ldap;
 mod legacy;
+mod listener;
 mod live;
+pub use listener::Listener;
 mod mutations;
 mod notes;
 mod notifications;
@@ -70,6 +73,7 @@ struct Shared {
     pool: PgPool,
     auth: Identity,
     traffic: traffic::Policy,
+    origins: cross_origin::Origins,
     conversations: Directory,
     usage: collaboration::Usage,
     showcase: showcase::Store,
@@ -192,6 +196,7 @@ impl Application {
             pool,
             auth,
             traffic: settings.policy,
+            origins: cross_origin::Origins::load(&cfg.public_url)?,
             conversations,
             usage,
             showcase,
@@ -292,6 +297,10 @@ impl Application {
         root.layer(axum::middleware::from_fn_with_state(
             self.clone(),
             traffic::handle,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            self.clone(),
+            cross_origin::handle,
         ))
         .layer(SetResponseHeaderLayer::overriding(
             header::X_CONTENT_TYPE_OPTIONS,

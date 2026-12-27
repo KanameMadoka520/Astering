@@ -75,11 +75,11 @@ impl Config {
                 .map(|settings| settings.describe())
                 .map_err(|msg| *msg),
         );
-        if setting("CORS_ENABLE", "false") != "false" {
-            println!(
-                "[WARN] Legacy CORS settings are not applied by this server. Check your reverse proxy."
-            );
-        }
+        report.check("Listener", self.diagnose_listener());
+        report.check(
+            "CORS",
+            crate::cross_origin::Origins::load(&self.public_url).map(|p| p.describe()),
+        );
         let root = self.files.clone();
         let storage = tokio::task::spawn_blocking(move || check_root(&root)).await;
         report.check(

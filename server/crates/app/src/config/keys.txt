@@ -28,6 +28,9 @@ backgrounds.providers.unsplash.accesstoken
 backgrounds.providers.unsplash.applicationid
 backgrounds.providers.unsplash.enabled
 backgrounds.providers.upload.enabled
+cors.enable
+cors.maxage
+cors.origins
 database.database
 database.host
 database.maxopenconnections
@@ -113,5 +116,7 @@ service.rootpath
 service.secret
 service.timezone
 service.trustedproxies
+service.unixsocket
+service.unixsocketmode
 webhooks.enabled
 webhooks.timeoutseconds

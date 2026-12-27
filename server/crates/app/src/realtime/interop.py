@@ -213,8 +213,11 @@ if __name__=="__main__":
         accounts=[drive["acl"]["register"](base) for _ in range(2)]
         with installed() as added:
             if added:assert http_upgrade(base,"/v2/ws",identity["ORIGIN"])==503
+            # .81 shares the 10/minute source budget between login and WS.
+            # Exercise invalid handshakes separately from the healthy replicas.
+            with drive["local_server"](0) as (edge,_):
+                auth_checks(go,edge,accounts)
             with drive["local_server"](accounts[0][0]) as (first,_), drive["local_server"](0) as (second,_):
-                auth_checks(go,first,accounts)
                 delivery(first,second,accounts)
                 revoke(first,accounts)
         print("ok • realtime migration round-trip complete")

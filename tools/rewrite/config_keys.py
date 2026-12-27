@@ -15,7 +15,7 @@ ALLOWED=set((ROOT/APP/"config/keys.txt").read_text().splitlines())
 
 # Point at the actual consumer. A diagnostic check does not imply support.
 FILES=("config.rs", "features.rs", "openid.rs", "ldap.rs", "collaboration.rs",
-       "collaboration/grants.rs", "drive.rs", "drive/object.rs", "drive/unsplash/photos.rs", "traffic/settings.rs",
+       "collaboration/grants.rs", "drive.rs", "drive/object.rs", "drive/unsplash/photos.rs", "traffic/settings.rs", "cross_origin.rs", "listener.rs",
        "notifications/mail.rs", "system/mail.rs", "webhooks.rs", "webhooks/dispatch.rs",
        "imports/cloud/auth.rs", "repair/previews.rs", "cli/diagnostics.rs")
 SRC={p:(ROOT/APP/p).read_text().splitlines() for p in FILES}
@@ -23,7 +23,12 @@ SRC={p:(ROOT/APP/p).read_text().splitlines() for p in FILES}
 DIFFERENCES={
     "service.secret":"必须稳定配置，新服务不自动生成。",
     "service.jwtsecret":"兼容别名，优先使用 service.secret。",
-    "service.interface":"仅 TCP 的 IP 与端口，默认监听回环。",
+    "service.interface":"默认监听回环，显式 Unix socket 优先。",
+    "service.unixsocket":"应用服务器使用单个 Unix 路径，启动时不删除已存在的文件。",
+    "service.unixsocketmode":"默认 0o660，拒绝无属主写权限或所有人可写的模式。",
+    "cors.origins":"支持完整来源或端口通配，拒绝全局星号。默认只放行公开站点。",
+    "cors.enable":"只用于 API、探针和显式授权的 MCP 来源，账户切换和语音仍要求同源。",
+
     "service.apiurl":"用于识别已有富文本中本站图片的地址。",
     "service.enableregistration":"默认关闭，本地认证关闭时保持不可注册。",
     "service.enableemailreminders":"另需显式开启相应的捕获、调度与投递作业。",
@@ -54,8 +59,6 @@ DIFFERENCES={
     "license.key":"只接受真实有效授权。无授权时相关操作关闭。",
 }
 PENDING={
-    "service.unixsocket":"目前只支持 TCP 监听。",
-    "service.unixsocketmode":"依赖 Unix socket 支持。",
     "database.path":"文件数据库走独立离线转换。",
     "database.tls":"不作为 PostgreSQL 的 sslmode 别名。",
     "service":"需要独立的服务行为或前端实现。",

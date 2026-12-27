@@ -11,7 +11,7 @@
 | `help`、`--help` | 支持全局帮助 | 无需数据库、服务密钥或文件目录。命令提示统一显示常用入口。 |
 | 全局 `--config PATH` | 兼容白名单内的 YAML 配置 | 只读显式指定文件，不自动扫描目录。服务密钥必须固定，支持文件间接取值。 |
 | `healthcheck` | 保留 | 复用 API 的 PostgreSQL 可用性探针，两秒内查询一次。依赖异常退出非零，不启动 HTTP、迁移或任何后台作业。不能据此推断反向代理、证书、文件或外部服务健康。 |
-| `doctor` | 保留，增加 `--probe-services` | 见[诊断模块](../../server/crates/app/src/cli/diagnostics.rs)。检查版本、系统架构、工作目录、配置、时区、密钥、文件目录、数据库结构与摘要、二步验证、邮件、LDAP、OpenID。检查代理来源、限流、Redis 与文件后端配置。失败返回非零。 |
+| `doctor` | 保留，增加 `--probe-services` | 见[诊断模块](../../server/crates/app/src/cli/diagnostics.rs)。检查版本、系统架构、工作目录、配置、时区、密钥、文件目录、数据库结构与摘要、二步验证、邮件、LDAP、OpenID。检查监听方式、跨域、代理来源、限流、Redis 与文件后端配置。失败返回非零。 |
 | `testmail ADDRESS` | 保留 | 一个收件人，一次显式投递，失败返回非零。不启动其他邮件作业。 |
 | `user list [-e EMAIL]` | 保留 | 每行一个 JSON 对象，按 ID 每页 256 条。包含账号邮箱，输出须作为私人资料管理。 |
 | `user create -u NAME -e EMAIL [-a AVATAR]` | 保留，另有 `--language TAG` | 创建本地用户与默认项目，遵守容量和名称校验。无需打开公开注册。 |
@@ -45,7 +45,7 @@
 
 ## 部署配置
 
-[185 项配置清单](CONFIG.csv)来自 [Go 声明](../../pkg/config/config.go)。[白名单](../../server/crates/app/src/config/keys.txt)中有 117 项设置。其中 47 项有读取路径，70 项依赖额外条件或语义有变化。其余 66 项待适配，1 项仅诊断，1 项测试凭据不进入生产认证。这些是静态映射数字，不能替代逐项行为验证。生成清单时不会读取任何实际部署配置。
+[185 项配置清单](CONFIG.csv)来自 [Go 声明](../../pkg/config/config.go)。[白名单](../../server/crates/app/src/config/keys.txt)中有 122 项设置。其中 48 项有读取路径，74 项依赖额外条件或语义有变化。其余 62 项待适配，1 项测试凭据不进入生产认证。这些是静态映射数字，不能替代逐项行为验证。生成清单时不会读取任何实际部署配置。
 
 只从明确选择的配置文件启动。相同文件可用于各子命令。例如，先在隔离环境执行以下检查。
 
@@ -60,7 +60,7 @@ astering migrate list --config /srv/isolated/site.yml
 - 单份 YAML 上限 512 KiB，引用文件上限 64 KiB，要求 UTF-8 普通文件，拒绝末级符号链接。含数字的凭据应加引号。引用内容去除首尾换行，空文件报错。另请用系统权限控制配置文件、密钥和各级目录。错误信息不打印解析原文。
 - [解析限制](../../server/crates/app/src/config/file/yaml.rs)采用 [serde-saphyr 的解析选项](https://docs.rs/serde-saphyr/3.2.0/serde_saphyr/options/struct.Options.html)，只启用反序列化，限定单文档、嵌套深度、节点和文本大小，拒绝别名、重复键及合并键。白名单只接受旧版配置键，不会把任意 YAML 键转换成系统环境变量。未知键和未接入的设置会阻止启动。管理员 ID、启用投递或清理作业等新选项仍由部署环境独立配置。
 - [OpenID 提供商](../../server/crates/app/src/config/file/providers.rs)使用按名称分组的映射，保留名称中的下划线。已知字段可以通过嵌套环境键和单独的密钥文件指定。最终仍走服务原有的地址、授权和发行者检查。
-- 目前使用 PostgreSQL 的 `public` 业务 schema 和本地文件根。选择 S3 后仍需本地目录，并单独验证存量迁移。请复核证书、文件后端、出站请求、[受信代理与限流](../../server/crates/app/src/traffic/README.md)、跨域、邮件队列、初始隐私偏好、插件与正式授权。旧私网例外、测试认证、监控或对外日志配置不会自动放开。
+- 目前使用 PostgreSQL 的 `public` 业务 schema 和本地文件根。选择 S3 后仍需本地目录，并单独验证存量迁移。请复核证书、文件后端、出站请求、[受信代理与限流](../../server/crates/app/src/traffic/README.md)、[跨域与本地套接字](ACCESS.md)、邮件队列、初始隐私偏好、插件与正式授权。旧私网例外、测试认证、监控或对外日志配置不会自动放开。
 
 ## 合成环境复跑
 
@@ -68,6 +68,8 @@ astering migrate list --config /srv/isolated/site.yml
 python3 tools/rewrite/config_keys.py
 tools/rewrite/lab run python3 -Bu tools/rewrite/config_http.py
 tools/rewrite/lab run python3 -Bu tools/rewrite/traffic_http.py
+tools/rewrite/lab run python3 -Bu tools/rewrite/access_http.py
+ASTERING_EDGE_BROWSER=1 tools/rewrite/lab run python3 -Bu tools/rewrite/access_http.py
 tools/rewrite/lab run python3 -Bu tools/rewrite/cli_http.py
 tools/rewrite/lab run python3 -Bu tools/rewrite/schema_http.py
 ```
