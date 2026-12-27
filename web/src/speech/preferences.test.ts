@@ -123,3 +123,42 @@ describe('spoken requests', () => {
 		})
 	})
 })
+
+describe('ambiguous and negative instructions before routing', () => {
+	it.each([
+		'Please do not go to projects',
+		"You'll not open my notes",
+		'Without switching to my drive',
+		'Do not show my calendar',
+	])('will not navigate for %s', (t) => {
+		expect(parseCommand(t, today)).toEqual({ kind: 'blocked' })
+	})
+	it.each(['这是我昨天写的文章', '那篇是我自己的笔记', 'This is my calendar'])(
+		'does not navigate on a statement like %s',
+		(t) => {
+			expect(parseCommand(t, today)).toEqual({ kind: 'restate' })
+		},
+	)
+	it.each(['You now to open my notes', '那中医上午十点的日历', '我天上午九点有安排吗'])(
+		'asks for confirmation for %s',
+		(t) => {
+			expect(unclearOpening(t)).toBe(true)
+		},
+	)
+	it.each(['今天下午三点', '带我去昨天下午四点的安排', '帮我看上午九点', '周三下午五点'])(
+		'keeps clear date %s',
+		(t) => {
+			expect(unclearOpening(t)).toBe(false)
+		},
+	)
+	it('respects titles and task scopes', () => {
+		expect(parseCommand('打开笔记《这是我昨天写的文章》', today)).toMatchObject({
+			kind: 'open',
+			target: { subject: '这是我昨天写的文章' },
+		})
+		expect(parseCommand('Show my tasks today', today)).toMatchObject({
+			kind: 'open',
+			target: { page: 'today' },
+		})
+	})
+})

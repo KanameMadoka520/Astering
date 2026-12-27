@@ -143,7 +143,7 @@ const shortcuts: Alias[] = [
 	['overdue', pastDue],
 	[
 		'today',
-		/(?:今日|今天).{0,8}(?:待办|任务|要做|到期)|(?:待办|任务).{0,4}(?:今日|今天)|\btoday(?:'s)? (?:tasks?|to.?dos?)\b/u,
+		/(?:今日|今天).{0,8}(?:待办|任务|要做|到期)|(?:待办|任务).{0,4}(?:今日|今天)|\btoday(?:'s)? (?:tasks?|to.?dos?)\b|\b(?:tasks?|to.?dos?) (?:for )?today\b/u,
 	],
 	['upcoming', upcoming],
 	['open', unfinished],
@@ -182,6 +182,21 @@ export function unclearOpening(input: string) {
 	// A demonstrative followed by a dangling adverb is not a reliable
 	// document name. Do not silently search the user's notes for "这".
 	if (/^(?:这|那)一下(?:笔记|文章|任务|项目)[。！？!?.,，]*$/u.test(text)) return true
+	// An uncertain English preamble can be a dropped negation. Limit
+	// this to speech: typed names still go through their normal resolver.
+	if (/^(?:you|they|he|she|we)\b.{0,30}\b(?:open|show|go to|switch to)\b/iu.test(text)) return true
+	// Unknown words before an unqualified time must not silently place
+	// the command on today's calendar. Leave normal time-only requests alone.
+	const partDay =
+		/^([\p{Script=Han}]{1,6})(?:上午|下午|早上|晚上|中午|凌晨)(?=[零〇一二两三四五六七八九十\d])/u.exec(
+			text,
+		)?.[1]
+	if (
+		partDay &&
+		!/(?:[昨今明后前]天|周[一二三四五六日天]|[日号]|星期[一二三四五六日天])$/u.test(partDay) &&
+		stripOpening(partDay)
+	)
+		return true
 	if (text.startsWith('返回到')) return false
 	const first = /^(\p{Script=Han})[,\s]*(?:打开|进入|切到|跳转到|切换到|翻到|回到)/u.exec(text)?.[1]
 	return !!first && !'啊哎嗯好请我你先再去想要来能帮快就那别不没'.includes(first) && !blockedCommand(text)
@@ -372,7 +387,7 @@ export function blockedCommand(text: string) {
 		/(?:不需要|没让你|不想|不准|不要|别|禁止)(?:去|帮我|给我)?(?:打开|开|进|跳|点|翻|看)|共享给|分享给|撤销共享|关闭共享|(?:替换|更换|换个|换一?张|设为|设置为|换成).{0,6}(?:背景|封面)|发出去|提交表单|邀请.{1,24}(?:加入|协作|项目)|\b(?:share (?:my|this|the|that)|turn (?:on|off) sharing|replace|pin|unpin|invite|revoke)\b/iu.test(
 			text,
 		) ||
-		/(?:不|别|没(?:有)?|禁止)(?:要|允许|用|给我|帮我|再)?(?:打开|跳转|进入|回到|切到|查看|翻到|去)|\b(?:not|without) (?:opening?|going|showing)\b/iu.test(
+		/(?:不|别|没(?:有)?|禁止)(?:要|允许|用|给我|帮我|再)?(?:打开|跳转|进入|回到|切到|查看|翻到|去)|\b(?:not|without) (?:open(?:ing)?|go(?:ing)?|show(?:ing)?|switch(?:ing)?|navigat(?:e|ing))\b/iu.test(
 			text,
 		) ||
 		/(?:以及|还有|并|和|再|同时|、|[,，])\s*(?:打开|跳转|切到|翻到|去看)|(?:日历|网盘|笔记|工作台|首页|设置|星图|看板|项目|阿罗[娜纳])(?:和|以及|还有|、|或)(?:我的)?(?:日历|网盘|笔记|工作台|首页|设置|星图|看板|项目|阿罗[娜纳])|\b(?:and|or) (?:open|go to|show|calendar|drive|notes|projects|settings|compass|dashboard)\b/iu.test(
@@ -557,6 +572,12 @@ export function parseCommand(
 		!((page === 'calendar' || page === 'notes') && /^(?:上一页|翻到上一页|previous page)$/iu.test(phrase))
 	)
 		return special
+	// A statement about what the speaker wrote is not a request to
+	// locate it. Prevent any shortcut, fallback search or template call.
+	if (
+		/^(?:这|那)(?:个|篇|份)?是(?:我|你|他|她|咱)|^(?:this|that) (?:is|was) (?:my|your|our)\b/iu.test(phrase)
+	)
+		return { kind: 'restate' }
 	const raw = repairParticles(stripOpening(phrase))
 		.replace(/(?:在哪里|在哪儿?|怎么去|怎么打开|调出来|显示出来|呢|啊|呀|\s+please)$/iu, '')
 		.trim()
