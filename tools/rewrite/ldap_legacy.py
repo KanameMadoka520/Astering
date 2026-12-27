@@ -39,7 +39,7 @@ def legacy(db,stage,flags):
 @contextmanager
 def fresh(db,stage,flags):
     env=config(db,stage/"files",**flags)
-    env["SSL_CERT_FILE"]=str(stage/"ca.crt")
+    env["ASTERING_AUTH_LDAP_CA_PEM_FILE"]=str(stage/"ca.crt")
     proc=sp.Popen([BIN],env=env,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
     try:
         base="http://"+env["ASTERING_SERVICE_INTERFACE"]+"/api"

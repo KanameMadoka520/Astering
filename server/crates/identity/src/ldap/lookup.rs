@@ -27,7 +27,10 @@ impl Directory {
         Ok(())
     }
     async fn connect(&self) -> Outcome<Connection> {
-        let options = LdapConnSettings::new().set_conn_timeout(Duration::from_secs(4));
+        let mut options = LdapConnSettings::new().set_conn_timeout(Duration::from_secs(4));
+        if let Some(tls) = &self.tls {
+            options = options.set_config(tls.current()?);
+        }
         let (driver, client) = LdapConnAsync::with_settings(options, &self.url)
             .await
             .map_err(|_| UNAVAILABLE)?;

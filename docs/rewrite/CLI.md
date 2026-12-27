@@ -41,6 +41,8 @@
 
 诊断默认只连接配置的 PostgreSQL。文件目录检查用私有、排他打开的新文件，先解除目录项，再验证写入和读回，不写入已有文件。默认不访问外部身份服务或邮件中继。明确选择 `doctor --probe-services` 才会尝试 SMTP TCP、LDAP 服务连接、OpenID 发现和已配置的 Redis 限流与远端存储探针。SMTP TCP 成功不代表凭据可用。须通过 `testmail` 确认中继是否接受具体邮件。超时后应先核对中继记录，以免重复发送。
 
+[身份接入预检](../../server/crates/app/src/cli/diagnostics/sources.rs)与数据库结构检查共用一个只读事务。它只输出活跃真人数、缺少或未配置的发行方、空白外部主体、重复外部绑定影响的账号数和团队标识冲突数。OpenID 地址按完整字符串核对，单个尾斜杠也会影响匹配。被停用的账号同样会占用外部主体，重名时只计受影响的活跃真人。这些统计可能重叠。管理员有时会停用本地登录或特定发行方，因此这些项目作为警告，原有错误仍会使检查失败。诊断不验证个人口令、不预先绑定账号，也不替用户尝试登录。
+
 测试邮件和账号邮件均优先使用受保护的管理员 SMTP 配置，密文读取失败时拒绝投递。测试邮件不会输出正文、地址、令牌或凭据。测试邮件不要求打开定时作业。账户重置和注销邮件另需 `ASTERING_JOBS_MAIL=1`。中继接收并不等于到达收件箱。关于事务预留和 SMTP 连接复用，见[账户邮件](../../server/crates/app/src/system/README.md)。
 
 ## 部署配置
@@ -58,7 +60,8 @@ astering migrate list --config /srv/isolated/site.yml
 - 相对的 `service.rootpath` 以所选文件的父目录为基准，未指定时采用该目录。文件存储相对路径、审计文件和引用的密钥路径再基于根目录解析。`.81` 镜像内置的 `VIKUNJA_SERVICE_ROOTPATH` 也可能覆盖 YAML。更换启动方式时请检查最终挂载。目录不存在时诊断不会自行创建。
 - 普通值由 `ASTERING_` 环境优先，其次为 `VIKUNJA_`，最后为 YAML。对同一键，显式文件引用先于普通值，优先使用环境的 `_FILE`，其次为 YAML 的 `.file`。例如 `database.password.file: keys/database`。路径支持 `$NAME` 和 `${NAME}`，不会对读取的密钥内容进行替换。禁止用文件间接定义配置根。使用 `DATABASE_URL` 会覆盖单独的 PostgreSQL 连接选项。服务密钥在首次部署和切换时都要显式提供，不能重新生成。
 - 单份 YAML 上限 512 KiB，引用文件上限 64 KiB，要求 UTF-8 普通文件，拒绝末级符号链接。含数字的凭据应加引号。引用内容去除首尾换行，空文件报错。另请用系统权限控制配置文件、密钥和各级目录。错误信息不打印解析原文。
-- [解析限制](../../server/crates/app/src/config/file/yaml.rs)采用 [serde-saphyr 的解析选项](https://docs.rs/serde-saphyr/3.2.0/serde_saphyr/options/struct.Options.html)，只启用反序列化，限定单文档、嵌套深度、节点和文本大小，拒绝别名、重复键及合并键。白名单只接受旧版配置键，不会把任意 YAML 键转换成系统环境变量。未知键和未接入的设置会阻止启动。管理员 ID、启用投递或清理作业等新选项仍由部署环境独立配置。
+- [解析限制](../../server/crates/app/src/config/file/yaml.rs)采用 [serde-saphyr 的解析选项](https://docs.rs/serde-saphyr/3.2.0/serde_saphyr/options/struct.Options.html)，只启用反序列化，限定单文档、嵌套深度、节点和文本大小，拒绝别名、重复键及合并键。白名单接受已适配的旧版配置键和 3.0 专用的 `auth.ldap.ca_pem`，不会把任意 YAML 键转换成系统环境变量。未知键和未接入的设置会阻止启动。管理员 ID、启用投递或清理作业等新选项仍由部署环境独立配置。
+- [LDAP 私有证书](../../server/crates/identity/tests/ldap/README.md)可以通过 `auth.ldap.ca_pem.file: trust/directory.crt` 按目录单独配置，保留主机名校验。该新增项不计入旧版 185 项。
 - [OpenID 提供商](../../server/crates/app/src/config/file/providers.rs)使用按名称分组的映射，保留名称中的下划线。已知字段可以通过嵌套环境键和单独的密钥文件指定。最终仍走服务原有的地址、授权和发行者检查。
 - 目前使用 PostgreSQL 的 `public` 业务 schema 和本地文件根。选择 S3 后仍需本地目录，并单独验证存量迁移。请复核[数据库连接、证书与新账户默认设置](ENROLLMENT.md)、文件后端、出站请求、[受信代理与限流](../../server/crates/app/src/traffic/README.md)、[跨域与本地套接字](ACCESS.md)、邮件队列、插件与正式授权。旧私网例外、测试认证、监控或对外日志配置不会自动放开。
 

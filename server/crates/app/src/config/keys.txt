@@ -11,6 +11,7 @@ auth.ldap.avatarsyncattribute
 auth.ldap.basedn
 auth.ldap.binddn
 auth.ldap.bindpassword
+auth.ldap.ca_pem
 auth.ldap.enabled
 auth.ldap.groupsyncenabled
 auth.ldap.groupsyncfilter

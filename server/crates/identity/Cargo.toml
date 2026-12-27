@@ -25,6 +25,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustix = { version = "1", features = ["fs"] }
 sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "chrono", "json", "derive"] }
 subtle = "2"
@@ -33,6 +34,7 @@ totp-rs = { version = "6", default-features = false, features = ["std", "zeroize
 tracing = "0.1"
 url = "2"
 uuid = { version = "1", features = ["v4","v7"] }
+x509-parser = { version = "0.18", default-features = false }
 zeroize = "1"
 
 [dev-dependencies]

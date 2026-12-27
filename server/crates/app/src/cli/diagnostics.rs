@@ -14,6 +14,8 @@ use std::{
 };
 use tokio::time::timeout;
 
+mod sources;
+
 impl Config {
     fn probe_pool(&self) -> PgPool {
         PgPoolOptions::new()
@@ -96,12 +98,19 @@ impl Config {
             );
         }
         report.check("SMTP", System::diagnose_mail(&self, probe).await);
+        let ldap = ldap::configure(&mut self.auth);
         let pool = self.probe_pool();
-        let inspected = timeout(Duration::from_secs(10), database(&pool))
-            .await
-            .unwrap_or(Err("Schema check timed out"));
+        let inspected = timeout(
+            Duration::from_secs(10),
+            database(&pool, &self.auth, matches!(ldap, Ok(Some(_)))),
+        )
+        .await
+        .unwrap_or(Err("Schema check timed out"));
         let available = inspected.is_ok();
-        report.check("PostgreSQL", inspected);
+        if let Ok((_, sources)) = &inspected {
+            sources.report();
+        }
+        report.check("PostgreSQL", inspected.map(|(version, _)| version));
         if available {
             report.check(
                 "TOTP",
@@ -116,7 +125,6 @@ impl Config {
                     }),
             );
         }
-        let ldap = ldap::configure(&mut self.auth);
         let identity = Identity::new(pool.clone(), self.auth);
         if let Ok(settings) = limits {
             report.check(
@@ -160,7 +168,11 @@ impl Config {
     }
 }
 
-async fn database(pool: &PgPool) -> Outcome<String> {
+async fn database(
+    pool: &PgPool,
+    auth: &astering_identity::IdentityConfig,
+    directory: bool,
+) -> Outcome<(String, sources::Counts)> {
     let mut tx = pool.begin().await.map_err(|_| "Connection failed")?;
     sqlx::raw_sql("SET TRANSACTION READ ONLY; SET LOCAL search_path=public,pg_temp; SET LOCAL lock_timeout='3s'; SET LOCAL statement_timeout='5s'")
         .execute(&mut *tx).await.map_err(|_|"Cannot start read-only transaction")?;
@@ -169,11 +181,13 @@ async fn database(pool: &PgPool) -> Outcome<String> {
         .await
         .map_err(|_| "Cannot read server version")?;
     let additions = schema::inspect(&mut tx).await?;
+    let sources = sources::inspect(&mut tx, auth, directory).await?;
     tx.rollback()
         .await
         .map_err(|_| "Read-only verification did not finish")?;
-    Ok(format!(
-        "server_version_num={version} base=.81 additions={additions}"
+    Ok((
+        format!("server_version_num={version} base=.81 additions={additions}"),
+        sources,
     ))
 }
 

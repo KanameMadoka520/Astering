@@ -57,6 +57,7 @@ fn flatten(value: Value, root: &str, out: &mut Fields) -> Result<()> {
                 || key.ends_with("dsn")
                 || key.ends_with("proxyurl")
                 || key.starts_with("database.ssl")
+                || key == "auth.ldap.ca_pem"
                 || key == "files.s3.accesskey"
                 || key == "files.s3.secretkey"
                 || key.ends_with("secret")

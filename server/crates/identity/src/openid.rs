@@ -149,6 +149,15 @@ fn short(raw: &str, n: usize) -> bool {
 }
 
 impl IdentityConfig {
+    /// Exact database issuer keys. Do not normalize these URLs for diagnostics,
+    /// as the legacy key may differ by e.g. one trailing slash.
+    pub fn openid_issuers(&self) -> impl Iterator<Item = &str> {
+        self.openid
+            .iter()
+            .flat_map(|all| all.entries.values())
+            .map(|provider| provider.settings.authurl.as_str())
+    }
+
     pub fn set_openid(&mut self, raw: &str, host: Arc<dyn Host>) -> Outcome<()> {
         let settings: BTreeMap<String, Settings> =
             serde_json::from_str(raw).map_err(|_| AuthError::CONFIG)?;

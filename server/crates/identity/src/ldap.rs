@@ -12,6 +12,7 @@ use zeroize::Zeroizing;
 mod account;
 mod fields;
 mod lookup;
+mod transport;
 
 type Outcome<T> = Result<T, AuthError>;
 pub trait Host: Send + Sync {
@@ -29,6 +30,7 @@ pub struct Settings {
     pub port: u16,
     pub tls: bool,
     pub verify: bool,
+    pub ca_pem: Option<Zeroizing<String>>,
     pub bind: String,
     pub password: Zeroizing<String>,
     pub base: String,
@@ -84,7 +86,7 @@ impl Settings {
             url::Host::Ipv6(ip) => ip.is_loopback(),
             _ => false,
         };
-        if !self.verify || !self.tls && !local {
+        if !self.verify || !self.tls && (!local || self.ca_pem.is_some()) {
             return Err(AuthError::CONFIG);
         }
         let protocol = if self.tls { "ldaps" } else { "ldap" };
@@ -124,15 +126,21 @@ impl Settings {
 
 pub(super) struct Directory {
     settings: Settings,
+    tls: Option<transport::Trust>,
     url: String,
     slots: Semaphore,
     host: Arc<dyn Host>,
 }
 impl IdentityConfig {
-    pub fn set_ldap(&mut self, settings: Settings, host: Arc<dyn Host>) -> Outcome<()> {
+    pub fn set_ldap(&mut self, mut settings: Settings, host: Arc<dyn Host>) -> Outcome<()> {
         let url = settings.validate()?;
         self.ldap = Some(Arc::new(Directory {
             url,
+            tls: settings
+                .ca_pem
+                .take()
+                .map(|pem| transport::client(&pem))
+                .transpose()?,
             settings,
             host,
             slots: Semaphore::new(8),
@@ -190,6 +198,7 @@ mod tests {
             port: 636,
             tls: true,
             verify: true,
+            ca_pem: None,
             bind: String::new(),
             password: Zeroizing::new(String::new()),
             base: "dc=example,dc=test".into(),
@@ -214,6 +223,9 @@ mod tests {
         assert!(s.validate().is_err());
         s.host = "127.0.0.1".into();
         assert_eq!(s.validate().unwrap(), "ldap://127.0.0.1:636");
+        s.ca_pem = Some(String::new().into());
+        assert!(s.validate().is_err());
+        s.ca_pem = None;
         s.verify = false;
         assert!(s.validate().is_err());
         s.tls = true;

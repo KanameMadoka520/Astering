@@ -72,6 +72,7 @@ pub(super) fn configure(auth: &mut IdentityConfig) -> Result<Option<Pending>, &'
             .map_err(|_| "Invalid auth.ldap.port")?,
         tls: flag("AUTH_LDAP_USETLS", "true")?,
         verify: flag("AUTH_LDAP_VERIFYTLS", "true")?,
+        ca_pem: crate::config::read("AUTH_LDAP_CA_PEM").map(Into::into),
         bind: setting("AUTH_LDAP_BINDDN", ""),
         password: setting("AUTH_LDAP_BINDPASSWORD", "").into(),
         base: setting("AUTH_LDAP_BASEDN", ""),
@@ -90,6 +91,6 @@ pub(super) fn configure(auth: &mut IdentityConfig) -> Result<Option<Pending>, &'
         service_groups: flag("AUTH_LDAP_GROUPSYNCUSESERVICEACCOUNT", "false")?,
     };
     let (sender, receiver) = mpsc::channel(8);
-    auth.set_ldap(settings,Arc::new(Directory(sender))).map_err(|_|"Invalid LDAP configuration. Check bind, search filters, and secure transport settings.")?;
+    auth.set_ldap(settings,Arc::new(Directory(sender))).map_err(|_|"Invalid LDAP configuration. Check bind, search filters, secure transport and auth.ldap.ca_pem.")?;
     Ok(Some(Pending(receiver)))
 }

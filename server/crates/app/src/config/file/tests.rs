@@ -34,6 +34,7 @@ fn duplicate_mappings_budgets_and_includes_fail_closed() {
         "service: {timezone: UTC, TIMEZONE: GMT}",
         "service.timezone: GMT\nservice:\n  timezone: UTC",
         "database.password.file: a\ndatabase: {password: b}",
+        "auth: {ldap: {ca_pem: 100}}",
         "files: {s3: {accesskey: 100}}",
         "files: {s3: {secretkey: 100}}",
         "files: {s3: {accesskey: {file: 100}}}",
