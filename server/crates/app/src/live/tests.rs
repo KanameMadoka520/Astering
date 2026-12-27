@@ -435,6 +435,7 @@ pub(super) async fn microphone(
     Err("disconnected")
 }
 mod audio;
+pub(crate) mod browser;
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "uses the isolated .81 conversations database and an offline model fixture"]
 async fn navigation_contract() {

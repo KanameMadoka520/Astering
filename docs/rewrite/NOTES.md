@@ -62,3 +62,22 @@ MOBILE=1 OUTPUT="$L/board/field-recorder-sm.webp" flock "$L/heavy.lock" nice -n 
 | --- | ---: | --- |
 | [field-recorder.webp](../../web/src/notes/field-recorder.webp) | 132700 | `524f624200c5afbf8531476835fdde63160e20906cba48968da3ad1ccdc56a2d` |
 | [field-recorder-sm.webp](../../web/src/notes/field-recorder-sm.webp) | 10266 | `2b8de83cfe7a180e918010bd86583ded374532d4cabf92fe77d9c39f0816048e` |
+
+## 真实浏览器到候选后端的录音、整理与确认
+
+2026-12-27 隔离运行 notes-browser1。在 Chromium 使用模拟麦克风和真实 AudioWorklet，浏览器连接本机回环上的测试进程，实际传送 PCM 到 Rust 的 WebSocket。ASR 与整理模型使用测试进程内的固定回答，未访问厂商。登录后直达转录页，展开仪表，停止，查看分段，整理后在二次确认前不写正文。确认后仅发出一次 apply，正文保留最初的交接清单。逐个宽度重新用认证接口读取合成 PostgreSQL 中的正文和分段，只有一份整理结果和一段文字。每个流程只加载一次主文档。
+
+| 视口 | 发送音频字节 | 录像秒数 | 播放帧数 |
+| --- | ---: | ---: | ---: |
+| 1366×820 | 70404 | 9.92 | 248 |
+| 390×844 | 68732 | 9.44 | 236 |
+| 320×640 | 69104 | 9.48 | 237 |
+
+在 [隔离实验室](../../tools/rewrite/lab) 的 run 子命令内，指定 A3_WEB 为构建目录，WALK_OUTPUT 为空的私有目录，ASTERING_TEST_PG 指向合成 conversations 库。在 server 下执行下列命令，测试仅监听回环 13789。两个流程共用监听器生命周期和有界的 Chromium 子进程。ast-board4 同批复测通过。
+
+```sh
+cargo test --locked --offline -p astering --lib notes_browser_journey -- --ignored --nocapture
+cargo test --locked --offline -p astering --lib assistant_board_journey -- --ignored --nocapture
+```
+
+这次录音属于短流程。真人识别准确率、持续录音恢复、设备切换、长时间弱网与安卓原生链路仍需专门验收。

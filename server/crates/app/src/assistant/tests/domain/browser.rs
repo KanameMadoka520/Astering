@@ -1,7 +1,7 @@
 //! Exercise the real application and UI, substituting only the remote LLM.
 //! This test uses the synthetic schema and the fixture site from live::tests.
 use super::*;
-use std::path::PathBuf;
+use crate::live::tests::browser::run_page;
 use tokio::time::sleep;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -91,14 +91,6 @@ async fn check(app: Application) {
         .await
         .unwrap();
     let _settings = Chat::new(app, &lab.token).await;
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
-        .canonicalize()
-        .unwrap();
-    let web = PathBuf::from(std::env::var_os("A3_WEB").unwrap())
-        .canonicalize()
-        .unwrap();
-    assert!(web.join("index.html").is_file());
     let mut before = "测绘";
     for (width, title) in [(1366, "核对海岸剖面基准点"), (390, "复核潮位观测记录")]
     {
@@ -112,50 +104,20 @@ async fn check(app: Application) {
             Arc::new(app.clone()),
             calls.clone(),
         );
-        let router = crate::resources::attach(app.routes_with_assistant(ai), &web, None);
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:13789")
-            .await
-            .unwrap();
-        let server = tokio::spawn(async move {
-            axum::serve(
-                listener,
-                router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-            )
-            .await
-            .unwrap();
-        });
-        let mut cmd = std::process::Command::new("timeout");
-        cmd.current_dir(root.join("web")).args([
-            "-k",
-            "5",
-            "90",
-            "node",
+        run_page(
+            app.routes_with_assistant(ai),
             "tests/assistant-board.mjs",
-        ]);
-        cmd.env_clear();
-        for name in [
-            "HOME",
-            "PATH",
-            "BROWSER_PATH",
-            "WALK_OUTPUT",
-            "LANG",
-            "PLAYWRIGHT_BROWSERS_PATH",
-        ] {
-            if let Some(value) = std::env::var_os(name) {
-                cmd.env(name, value);
-            }
-        }
-        cmd.env("PROFILE_WIDTH", width.to_string())
-            .env("PROJECT", lab.project.to_string())
-            .env("VIEW", view.to_string())
-            .env("TARGET", lab.task.to_string())
-            .env("TITLE", title)
-            .env("BEFORE", before)
-            .env("PASS", &pass);
-        let result = tokio::task::spawn_blocking(move || cmd.status()).await;
-        server.abort();
-        let _ = server.await;
-        assert!(result.unwrap().unwrap().success());
+            width,
+            &pass,
+            &[
+                ("PROJECT", lab.project.to_string()),
+                ("VIEW", view.to_string()),
+                ("TARGET", lab.task.to_string()),
+                ("TITLE", title.to_owned()),
+                ("BEFORE", before.to_owned()),
+            ],
+        )
+        .await;
         assert_eq!(calls.step.load(Ordering::SeqCst), 4);
         let persisted = sqlx::query_scalar::<_, String>(
             "SELECT title FROM tasks WHERE id=$1 AND project_id=$2",
