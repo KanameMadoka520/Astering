@@ -255,6 +255,14 @@ impl Application {
         Ok(app)
     }
     pub fn routes(&self) -> Router {
+        self.routes_with_assistant(
+            self.0
+                .conversations
+                .router_with_tools(self.0.auth.clone(), Arc::new(self.clone())),
+        )
+    }
+
+    fn routes_with_assistant(&self, assistant: Router) -> Router {
         let v2 = Router::new()
             .route("/health", get(health::check))
             .route("/info", get(info))
@@ -286,11 +294,7 @@ impl Application {
             .merge(tasks::routes())
             .with_state(self.clone())
             .merge(self.0.auth.router())
-            .merge(
-                self.0
-                    .conversations
-                    .router_with_tools(self.0.auth.clone(), Arc::new(self.clone())),
-            );
+            .merge(assistant);
         let compatibility = legacy::routes(v2.clone());
         let password_url = format!("{}user/settings/password-update", self.0.public_url);
         let api = Router::new()

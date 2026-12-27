@@ -11,6 +11,8 @@
 	import { deletionPlan } from './evidence'
 	import ImageReview from './ImageReview.svelte'
 	import ChangeReview from './ChangeReview.svelte'
+	import RenameReview from './RenameReview.svelte'
+	import { renameReview } from './renameReview'
 	import BoardReview from './BoardReview.svelte'
 	import { boardProposal } from './boardProposal'
 	import VersionReview from './VersionReview.svelte'
@@ -125,16 +127,23 @@
 		repeat: ['重复任务返回位置', 'Return column'],
 		move: ['移动任务', 'Move task'],
 	}
+	let edited = $state('')
+	let openedProposal = $state<string>()
 	let deletion = $derived(operation && deletionPlan(operation))
 	let board = $derived(operation && boardProposal(operation))
+	let rename = $derived(operation && renameReview(operation))
 	let reviewTitle = $derived(
-		board
-			? boardLabels[board.change.kind][zh ? 0 : 1]
-			: deletion
-				? zh
-					? '删除栏目'
-					: 'Remove column'
-				: operation?.tool,
+		rename && (operation?.id !== openedProposal || edited === operation?.arguments)
+			? zh
+				? '修改任务标题'
+				: 'Rename task'
+			: board
+				? boardLabels[board.change.kind][zh ? 0 : 1]
+				: deletion
+					? zh
+						? '删除栏目'
+						: 'Remove column'
+					: operation?.tool,
 	)
 	let paused = $derived(last?.status === 'paused')
 	let full = $derived(!running && (chat.turns?.length ?? 0) >= 200)
@@ -149,8 +158,6 @@
 	let dialog = $state<HTMLDialogElement>(),
 		review = $state<HTMLDialogElement>(),
 		box = $state<HTMLTextAreaElement>()
-	let edited = $state('')
-	let openedProposal = $state<string>()
 	let lock = $derived(pending || busy)
 	let allow = $derived(
 		!lock &&
@@ -989,7 +996,11 @@
 						: 'This also clears its default or Done status.'}{/if}
 			</p>
 		{/if}
-		<ChangeReview {operation} {zh} dirty={edited !== operation.arguments} />
+		{#if rename && edited === operation.arguments}
+			<RenameReview plan={rename} {zh} />
+		{:else}
+			<ChangeReview {operation} {zh} dirty={edited !== operation.arguments} />
+		{/if}
 		<ImageReview {operation} {zh} dirty={edited !== operation.arguments} />
 		{#if board}
 			{#if edited !== operation.arguments}
@@ -1011,7 +1022,7 @@
 				{zh ? '工具参数' : 'Arguments'}<textarea rows="4" bind:value={edited} readonly={lock}></textarea>
 			</label>
 		{/snippet}
-		{#if board}
+		{#if board || rename}
 			<details>
 				<summary>{zh ? '查看原始内容或编辑参数' : 'Review raw changes or edit arguments'}</summary>
 				<p><code>{operation.tool}</code></p>

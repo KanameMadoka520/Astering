@@ -2,6 +2,7 @@
 //! a deterministic dependency injected in place of every model/network call.
 use super::*;
 mod board_checks;
+mod browser;
 mod collaboration_checks;
 mod compass_checks;
 mod image_checks;
