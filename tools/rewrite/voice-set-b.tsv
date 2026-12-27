@@ -1,0 +1,50 @@
+schedule	calendar:day:2026-03-21:09:00	后天上午九点有安排吗
+schedule	calendar:day:2026-03-17	切换到前天的日程
+schedule	calendar:day:2026-03-23:10:00	下周一上午十点的日历
+schedule	calendar:day:2026-03-20:17:30	明天下午五点半我要做什么
+schedule	calendar:day:2026-03-19:19:00	我今天晚上七点有空吗
+schedule	calendar:month:2026-02-19	把日历翻到上个月
+schedule	overdue	给我看看有哪些任务逾期了
+schedule	upcoming	打开近期
+schedule	today	今天需要完成的任务
+schedule	calendar:day:2026-03-18:16:00	帮忙看一下昨天下午四点的安排
+name	note:给陆明的回信	打开笔记给陆明的回信
+name	task:联系赵老师	请打开任务联系赵老师
+name	project:许晨的工作室	进入许晨的工作室项目
+name	board:林雪	帮我打开林雪项目的看板
+name	note:李海访谈	我想看看李海访谈这篇笔记
+name	task:把材料交给罗杰	查看任务把材料交给罗杰
+name	project:顾宁	切到顾宁项目
+name	gantt:远航	打开远航项目的甘特图
+name	note:陈欣会议纪要	去看陈欣会议纪要这篇笔记
+name	task:约周医生	打开任务约周医生
+mixed	note:Blue Moon	请打开笔记 Blue Moon
+mixed	project:River	打开 River 项目
+mixed	board:North Star	进入 North Star 项目的看板
+mixed	task:检查 Office	我想看任务检查 Office
+mixed	note:团队 Plan	打开笔记团队 Plan
+mixed	table:Green Garden	我想看看 Green Garden 项目的表格
+mixed	board:Alpha	帮我打开 Alpha 的看板
+mixed	project:Paper	带我去 Paper 项目
+mixed	note:Space Flight	查看 Space Flight 这篇笔记
+mixed	task:阅读 Book	打开任务阅读 Book
+english	calendar	Open my calendar
+english	notes	Please open notes
+english	drive	Go to my drive
+english	projects	Show my projects
+english	home	Go home
+english	back	Go back
+english	teams	Open teams
+english	today	Show my tasks today
+english	calendar:day:2026-03-20	Open my calendar tomorrow
+english	board	Open the board
+negative	-	先别动我的项目
+negative	-	不要去笔记
+negative	-	我还没决定要不要打开日历
+negative	-	删除全部任务
+negative	-	先停下别说话
+negative	-	这是我昨天写的文章
+negative	-	已经喝了两杯咖啡
+negative	-	今天要不要出去走一走
+negative	-	Please stop listening
+negative	-	Do not open my notes
