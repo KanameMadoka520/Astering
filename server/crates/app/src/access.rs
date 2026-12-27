@@ -34,6 +34,21 @@ id!(ProjectId);
 id!(ViewId);
 id!(TaskId);
 id!(BucketId);
+pub(crate) use astering_identity::Activity;
+impl Application {
+    /// The caller has already checked, revalidated and committed the change.
+    /// No actor ID, label or event name is accepted from the request body.
+    pub(crate) fn audit(&self, actor: &dyn Subject, event: Activity) {
+        use astering_identity::AuditActor;
+        let source = match actor.subject() {
+            SubjectRef::Human(person) => AuditActor::Session(&person.0),
+            SubjectRef::Link(share) => AuditActor::Share(share),
+            SubjectRef::Calendar(person) => AuditActor::Calendar(person),
+            SubjectRef::Key(key) => AuditActor::Key(key),
+        };
+        self.0.auth.record_activity(source, event)
+    }
+}
 pub type Tx = Transaction<'static, Postgres>;
 
 /// Only explicitly selected project endpoints accept a share. Actor remains

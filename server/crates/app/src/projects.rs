@@ -1,6 +1,6 @@
 use crate::{
     Actor, Application, Problem, Result,
-    access::{AccountActor, ProjectId, SharedActor, Subject, ViewId},
+    access::{AccountActor, Activity, ProjectId, SharedActor, Subject, ViewId},
     query::{Page, stamp},
 };
 use axum::{

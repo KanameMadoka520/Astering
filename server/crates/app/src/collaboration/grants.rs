@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     Application, Problem, Result,
-    access::{AccountActor, ProjectId, Subject},
+    access::{AccountActor, Activity, ProjectId, Subject},
     query::{Page, stamp},
 };
 use axum::{
@@ -266,9 +266,12 @@ async fn change(
     change: Change,
 ) -> Result<Response> {
     let mut tx = project_tx(app, actor, p).await?;
-    let result = change_in(&mut tx, actor, p, recipient, change).await?;
+    let (result, event) = change_in(&mut tx, actor, p, recipient, change).await?;
     actor.revalidate(&mut tx).await?;
     tx.commit().await?;
+    if let Some(event) = event {
+        app.audit(actor, event);
+    }
     Ok(result)
 }
 async fn change_in(
@@ -277,7 +280,7 @@ async fn change_in(
     p: ProjectId,
     recipient: Recipient,
     change: Change,
-) -> Result<Response> {
+) -> Result<(Response, Option<Activity>)> {
     let permission = match change {
         Change::Grant(level) | Change::Update(level) if !(0..=2).contains(&level) => {
             return Err(Problem::Request(
@@ -322,6 +325,16 @@ async fn change_in(
             )
         }
     };
+    let event = create.then_some(match &recipient {
+        Recipient::User(_) => Activity::SharedWithUser {
+            project: p.0,
+            user: id,
+        },
+        Recipient::Team(_) => Activity::SharedWithTeam {
+            project: p.0,
+            team: id,
+        },
+    });
     // Only the two table/key constants above can reach the statement text.
     let condition = format!("project_id=$1 AND {key}=$2");
     let now = Utc::now().naive_utc();
@@ -375,5 +388,5 @@ async fn change_in(
         .bind(now)
         .execute(&mut *db)
         .await?;
-    Ok(result)
+    Ok((result, event))
 }

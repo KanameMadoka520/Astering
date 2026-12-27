@@ -102,14 +102,20 @@ pub(super) async fn register(
     let (id, created, notice) = local
         .insert(&api, &mut tx, claim.as_ref().is_some_and(|c| c.skip))
         .await?;
-    if let Some(claim) = claim {
-        claim.assign(&mut tx, id, created).await?;
+    let memberships = if let Some(claim) = claim {
+        let teams = claim.assign(&mut tx, id, created).await?;
         api.defaults().after_grants(&mut tx, id).await?;
         // Never complete an invited signup after local entitlement revocation.
         invites::digest(&api, invite_token.as_deref())?;
-    }
+        teams
+    } else {
+        Vec::new()
+    };
     tx.commit().await?;
     api.record_account_created(id);
+    for team in memberships {
+        api.record_invitation_membership(id, team);
+    }
     if let Some(notice) = notice {
         notice.send();
     }

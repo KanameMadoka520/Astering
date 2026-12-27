@@ -1,7 +1,9 @@
 //! Independent, bounded sink for licensed audit events. No request or response
 //! bodies, credential material or profile fields are logged. Token IDs are
 //! numeric database row IDs, never bearer strings, hashes or device names.
+mod activity;
 use super::{AuditOptions, Event};
+pub use activity::{Activity, AuditActor};
 use chrono::Utc;
 use serde_json::{Value, json};
 use std::{
@@ -274,6 +276,38 @@ fn envelope(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn shutdown_waits_for_preceding_messages_and_the_writers_ack() {
+        // Queue contract only. This consumer never opens a file and no
+        // operational event can be submitted without the permission checks.
+        let (sender, mut receiver) = mpsc::channel(1);
+        assert!(sender.try_send(Message::Write(Value::Null)).is_ok());
+        let writer = Writer(sender);
+        let stop = writer.drain();
+        tokio::pin!(stop);
+        tokio::select! {biased;
+            _ = &mut stop => panic!("a full queue cannot already be drained"),
+            _ = tokio::task::yield_now()=>{}
+        }
+        assert!(matches!(
+            receiver.recv().await,
+            Some(Message::Write(Value::Null))
+        ));
+        let marker = tokio::select! {biased;
+            _ = &mut stop => panic!("not acknowledged"),
+            message=receiver.recv()=>message
+        };
+        let Some(Message::Drain(acknowledge)) = marker else {
+            panic!("missing barrier")
+        };
+        tokio::select! {biased;
+            _ = &mut stop => panic!("acknowledgement required"),
+            _ = tokio::task::yield_now()=>{}
+        }
+        acknowledge.send(()).unwrap();
+        stop.await;
+    }
 
     // Test the .81 event schema alone. No entitlement or disk writer here.
     #[test]

@@ -67,13 +67,16 @@ async fn share(
     src: ProjectId,
     dest: ProjectId,
 ) -> Result<()> {
+    // Never duplicate the explicit bot grant created above. It must remain
+    // a single revocable admin share even if the source held a lower grant.
     // Do not turn inherited access into permanent grants or copy a public URL.
     sqlx::query("WITH direct AS (
         INSERT INTO users_projects(project_id,user_id,permission,created,updated)
-        SELECT $2,user_id,permission,now(),now() FROM users_projects WHERE project_id=$1 AND permission BETWEEN 0 AND 2)
+        SELECT $2,user_id,permission,now(),now() FROM users_projects WHERE project_id=$1 AND permission BETWEEN 0 AND 2
+            AND user_id IS DISTINCT FROM $3::bigint)
         INSERT INTO team_projects(project_id,team_id,permission,created,updated)
         SELECT $2,team_id,permission,now(),now() FROM team_projects WHERE project_id=$1 AND permission BETWEEN 0 AND 2")
-        .bind(src).bind(dest).execute(&mut *db).await?;
+        .bind(src).bind(dest).bind(edit::Creator::from_actor(actor).bot).execute(&mut *db).await?;
     let ids=sqlx::query_scalar::<_,i64>("SELECT id FROM link_shares WHERE project_id=$1 AND permission BETWEEN 0 AND 2 ORDER BY id FOR SHARE")
         .bind(src).fetch_all(&mut *db).await?;
     if !ids.is_empty() {
@@ -116,12 +119,15 @@ pub(super) async fn copy(
         }
     }
     let files = batch.persist(&mut tx, &actor).await?;
+    let has_copies = !files.copies.is_empty();
+    let creator = edit::Creator::from_actor(&actor);
     let dest=sqlx::query_scalar::<_,ProjectId>(
         "INSERT INTO projects(title,owner_id,description,identifier,hex_color,
          background_file_id,background_blur_hash,position,parent_project_id,is_archived,is_completed,completed_at,created,updated)
          SELECT left(title,238)||' - duplicate',$2,description,'',hex_color,$3,background_blur_hash,0,$4,is_archived,is_completed,completed_at,now(),now()
          FROM projects WHERE id=$1 RETURNING id")
-         .bind(src).bind(actor.id()).bind(files.background).bind(parent).fetch_one(&mut *tx).await?;
+         .bind(src).bind(creator.owner).bind(files.background).bind(parent).fetch_one(&mut *tx).await?;
+    creator.grant(&mut tx, dest).await?;
     edit::init_tree(&mut tx, dest, parent.map(|p| p.0)).await?;
     if input.duplicate_shares {
         share(&mut tx, &app, &actor, src, dest).await?
@@ -143,8 +149,18 @@ pub(super) async fn copy(
             .collect(),
     )
     .await?;
+    actor.revalidate(&mut tx).await?;
+    // Check deferred grant and graph constraints while staged replicas still
+    // have rollback guards. A lost COMMIT reply is indeterminate: never remove
+    // a file which a successful commit may have made visible.
+    if has_copies {
+        sqlx::query("SET CONSTRAINTS ALL IMMEDIATE")
+            .execute(&mut *tx)
+            .await?;
+    }
     batch.keep();
     tx.commit().await?;
+    edit::audit_created(&app, &actor, dest);
     let Json(mut data) = edit::response(&app, &actor, dest).await?;
     data.as_object_mut().unwrap().remove("$schema");
     let mut body = json!({"duplicated_project":data});

@@ -162,6 +162,7 @@ pub(super) async fn remove(
         Application::erase_locked_projects(&mut tx, &projects, Some((actor.id(), root, &headers)))
             .await?;
     tx.commit().await?;
+    app.audit(&actor, Activity::ProjectDeleted(root.0));
     drive::reap_attachments(&app, &files).await;
     Ok(StatusCode::NO_CONTENT)
 }

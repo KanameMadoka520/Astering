@@ -158,7 +158,7 @@ pub(crate) async fn execute(
     if op.is_nil() || *approved != plan {
         return Err(ToolError::Conflict);
     }
-    let mut result = apply(&mut tx, actor, name, &plan)
+    let (project, mut result) = apply(&mut tx, actor, name, &plan)
         .await
         .map_err(map_error)?;
     actor
@@ -167,11 +167,23 @@ pub(crate) async fn execute(
         .await
         .map_err(|_| ToolError::Denied)?;
     tx.commit().await.map_err(|_| ToolError::Unknown)?;
+    match name {
+        "create_project" => edit::audit_created(app, actor, project),
+        "update_project" | "update_project_announcement" => {
+            app.audit(actor, Activity::ProjectUpdated(project.0))
+        }
+        _ => {}
+    }
     result["verified"] = true.into();
     result["operation_id"] = json!(op);
     Ok(result)
 }
-async fn apply(db: &mut PgConnection, actor: &Actor, name: &str, plan: &Plan) -> Result<Value> {
+async fn apply(
+    db: &mut PgConnection,
+    actor: &Actor,
+    name: &str,
+    plan: &Plan,
+) -> Result<(ProjectId, Value)> {
     let args = &plan.after;
     let p = match name {
         "create_project" => {
@@ -196,14 +208,11 @@ async fn apply(db: &mut PgConnection, actor: &Actor, name: &str, plan: &Plan) ->
         }
         "update_project_announcement" => {
             let notice = serde_json::from_value(args.clone()).map_err(|_| Problem::invalid())?;
-            return announcement::replace_in(
-                db,
-                actor,
-                id(args)?,
-                &plan.before["announcement"],
-                notice,
-            )
-            .await;
+            let project = id(args)?;
+            let result =
+                announcement::replace_in(db, actor, project, &plan.before["announcement"], notice)
+                    .await?;
+            return Ok((project, result));
         }
         _ => return Err(Problem::denied()),
     };
@@ -213,5 +222,5 @@ async fn apply(db: &mut PgConnection, actor: &Actor, name: &str, plan: &Plan) ->
     {
         map.remove("description");
     }
-    Ok(result)
+    Ok((p, result))
 }

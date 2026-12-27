@@ -136,7 +136,7 @@ impl Claim {
         db: &mut PgConnection,
         uid: i64,
         now: NaiveDateTime,
-    ) -> Result<(), AuthError> {
+    ) -> Result<Vec<i64>, AuthError> {
         let teams: Vec<(i64, bool)> = sqlx::query_as(
             "SELECT t.id,COALESCE(t.external_id,'')<>''
             FROM teams t JOIN user_invite_link_teams it ON it.team_id=t.id
@@ -155,10 +155,10 @@ impl Claim {
         )
         .bind(uid)
         .bind(now)
-        .bind(ids)
+        .bind(&ids)
         .execute(db)
         .await?;
-        Ok(())
+        Ok(ids)
     }
 }
 

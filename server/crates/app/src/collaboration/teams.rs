@@ -3,7 +3,7 @@ use super::{
 };
 use crate::{
     Application, Problem, Result,
-    access::{AccountActor, ProjectId, Subject, Tx},
+    access::{AccountActor, Activity, ProjectId, Subject, Tx},
     query::{Page, stamp},
 };
 use axum::{
@@ -299,6 +299,7 @@ pub(super) async fn create(
     let result = one(&mut tx, id).await?;
     actor.revalidate(&mut tx).await?;
     tx.commit().await?;
+    app.audit(&actor, Activity::TeamCreated(id));
     Ok((StatusCode::CREATED, Json(result)).into_response())
 }
 pub(super) async fn replace(
@@ -393,6 +394,7 @@ pub(super) async fn remove(
     cleanup(&mut tx, &members, &roots).await?;
     actor.revalidate(&mut tx).await?;
     tx.commit().await?;
+    app.audit(&actor, Activity::TeamDeleted(id));
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -420,6 +422,13 @@ pub(super) async fn add(
     crate::notifications::joined(&mut tx, &actor, id, uid).await?;
     actor.revalidate(&mut tx).await?;
     tx.commit().await?;
+    app.audit(
+        &actor,
+        Activity::MemberAdded {
+            team: id,
+            user: uid,
+        },
+    );
     Ok((StatusCode::CREATED,Json(json!({"id":key,"username":member.username,"admin":member.admin,"created":stamp(Some(now))}))).into_response())
 }
 
@@ -521,5 +530,14 @@ async fn membership(
     };
     actor.revalidate(&mut tx).await?;
     tx.commit().await?;
+    if !toggle {
+        app.audit(
+            actor,
+            Activity::MemberRemoved {
+                team: id,
+                user: uid,
+            },
+        );
+    }
     Ok(result)
 }

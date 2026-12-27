@@ -248,7 +248,7 @@ pub(crate) async fn execute(
     if op.is_nil() || *approved != plan {
         return Err(ToolError::Conflict);
     }
-    let _ = change_in(&mut tx, actor, p, Recipient::User(target.clone()), change)
+    let (_, event) = change_in(&mut tx, actor, p, Recipient::User(target.clone()), change)
         .await
         .map_err(map_error)?;
     let (_, actual, effective) = grant(&mut tx, p, uid).await.map_err(map_error)?;
@@ -261,6 +261,9 @@ pub(crate) async fn execute(
         .await
         .map_err(|_| ToolError::Denied)?;
     tx.commit().await.map_err(|_| ToolError::Unknown)?;
+    if let Some(event) = event {
+        app.audit(actor, event);
+    }
     Ok(
         json!({"project_id":p,"user_id":uid,"username":target,"permission":permission(level),"effective_permission":permission(effective),
         "descendant_count":plan.project_ids.len()-1,"operation_id":op,"verified":true,"success":true}),

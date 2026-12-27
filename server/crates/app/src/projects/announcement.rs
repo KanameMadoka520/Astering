@@ -114,6 +114,7 @@ async fn update(
     };
     let output = replace_in(&mut tx, &actor, id, &old, notice).await?;
     tx.commit().await?;
+    app.audit(&actor, Activity::ProjectUpdated(id.0));
     Ok(app.envelope("ProjectAnnouncement", output))
 }
 pub(super) async fn replace_in(

@@ -125,7 +125,9 @@ pub(super) async fn create(
         None => actor.begin(&app).await?,
     };
     let id = insert(&mut tx, &actor, f, parent).await?;
+    actor.revalidate(&mut tx).await?;
     tx.commit().await?;
+    audit_created(&app, &actor, id);
     Ok((StatusCode::CREATED, response(&app, &actor, id).await?))
 }
 
@@ -151,6 +153,58 @@ pub(crate) async fn imported(
     insert(db, actor, fields, parent).await
 }
 
+/// A bot may create projects for its human owner. It does not own the result,
+/// and acquires access only through this explicit, revocable project grant.
+/// Both users and the key were locked and checked in this transaction.
+#[derive(Clone, Copy)]
+pub(super) struct Creator {
+    pub owner: i64,
+    pub bot: Option<i64>,
+}
+impl Creator {
+    pub(super) fn from_actor(actor: &dyn Subject) -> Self {
+        if let crate::access::SubjectRef::Key(key) = actor.subject()
+            && let Some(owner) = key.bot_owner_id()
+        {
+            return Self {
+                owner,
+                bot: Some(key.owner()),
+            };
+        }
+        Self {
+            owner: actor.id(),
+            bot: None,
+        }
+    }
+
+    pub(super) async fn grant(self, db: &mut PgConnection, project: ProjectId) -> Result<()> {
+        if let Some(bot) = self.bot {
+            sqlx::query(
+                "INSERT INTO users_projects(project_id,user_id,permission,created,updated)
+                  VALUES($1,$2,2,now(),now())",
+            )
+            .bind(project)
+            .bind(bot)
+            .execute(db)
+            .await?;
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn audit_created(app: &Application, actor: &dyn Subject, id: ProjectId) {
+    if let Some(user) = Creator::from_actor(actor).bot {
+        app.audit(
+            actor,
+            Activity::SharedWithUser {
+                project: id.0,
+                user,
+            },
+        );
+    }
+    app.audit(actor, Activity::ProjectCreated(id.0));
+}
+
 pub(super) async fn insert(
     db: &mut PgConnection,
     actor: &dyn Subject,
@@ -158,11 +212,13 @@ pub(super) async fn insert(
     parent: Option<i64>,
 ) -> Result<ProjectId> {
     identifier(db, &f.identifier, 0).await?;
+    let creator = Creator::from_actor(actor);
     let (id,at)=sqlx::query_as::<_,(ProjectId,chrono::NaiveDateTime)>("INSERT INTO projects(title,owner_id,description,identifier,hex_color,
          background_file_id,background_blur_hash,position,parent_project_id,is_archived,created,updated)
          VALUES ($1,$2,$3,$4,$5,0,'',$6,$7,$8,now(),now()) RETURNING id,created")
-         .bind(f.title).bind(actor.id()).bind(f.description).bind(f.identifier).bind(f.hex_color)
+         .bind(f.title).bind(creator.owner).bind(f.description).bind(f.identifier).bind(f.hex_color)
          .bind(f.position).bind(parent).bind(f.is_archived).fetch_one(&mut *db).await?;
+    creator.grant(db, id).await?;
     init_tree(db, id, parent).await?;
     if parent.is_some() {
         crate::notifications::project(db, actor, id).await?;
@@ -303,6 +359,7 @@ async fn update(
     };
     update_in(&mut tx, actor, id, fields, ops, changes_tree).await?;
     tx.commit().await?;
+    app.audit(actor, Activity::ProjectUpdated(id.0));
     response(app, actor, id).await
 }
 pub(super) async fn patch_in(

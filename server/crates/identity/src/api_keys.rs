@@ -13,6 +13,7 @@ pub type Permissions = BTreeMap<String, Vec<String>>;
 pub struct ApiKey {
     id: i64,
     owner_id: i64,
+    bot_owner_id: i64,
     title: String,
     digest: String,
     expires_at: chrono::NaiveDateTime,
@@ -28,6 +29,12 @@ const ACTIVE:&str=" FROM api_tokens t JOIN users u ON u.id=t.owner_id
 impl ApiKey {
     pub fn owner(&self) -> i64 {
         self.owner_id
+    }
+
+    /// Only for the .81 ownership rule when creating a brand-new project.
+    /// This ID never grants access to the owner's other resources.
+    pub fn bot_owner_id(&self) -> Option<i64> {
+        (self.bot_owner_id > 0).then_some(self.bot_owner_id)
     }
 
     pub fn expires_at(&self) -> chrono::DateTime<chrono::Utc> {
@@ -58,9 +65,9 @@ impl ApiKey {
         }
         let lock = if write { " FOR SHARE OF t" } else { "" };
         let now=sqlx::query_scalar::<_,i64>(&format!(
-            "SELECT t.id{ACTIVE} AND t.id=$2 AND t.owner_id=$3 AND t.title=$4 AND t.permissions::jsonb=$5::jsonb AND t.expires_at=$6{lock}"))
+            "SELECT t.id{ACTIVE} AND t.id=$2 AND t.owner_id=$3 AND t.title=$4 AND t.permissions::jsonb=$5::jsonb AND t.expires_at=$6 AND COALESCE(u.bot_owner_id,0)=$7{lock}"))
             .bind(&self.digest).bind(self.id).bind(self.owner_id).bind(&self.title)
-            .bind(&self.permissions).bind(self.expires_at).fetch_optional(db).await?;
+            .bind(&self.permissions).bind(self.expires_at).bind(self.bot_owner_id).fetch_optional(db).await?;
         if now.is_some() {
             Ok(())
         } else {
@@ -140,7 +147,7 @@ impl Identity {
         let value = bearer(headers).ok_or(AuthError::TOKEN)?;
         let digest = token::digest(value);
         let statement = format!(
-            "SELECT t.id,t.owner_id,t.title,t.expires_at,t.token_sha256 AS digest,t.permissions{ACTIVE}"
+            "SELECT t.id,t.owner_id,COALESCE(u.bot_owner_id,0) AS bot_owner_id,t.title,t.expires_at,t.token_sha256 AS digest,t.permissions{ACTIVE}"
         );
         if let Some(key) = sqlx::query_as::<_, ApiKey>(&statement)
             .bind(&digest)

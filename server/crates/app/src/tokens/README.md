@@ -53,3 +53,11 @@ tools/rewrite/lab run python3 -Bu server/crates/app/src/tokens/task_interop.py
 同一环境运行 `tools/rewrite/lab run python3 -Bu server/crates/app/src/tokens/profile_interop.py`。四组检查覆盖 .81 与 Rust 互签的 `other.user`、v1 和 v2 的 `GET /user`、作用范围与方法限制、机器人和上级停用、撤销。令牌在请求内反查持有人及状态，返回当前持有人本人的设置和基础资料。机器人只返回机器人的资料，不继承创建者的个人权限。不会创建可用于其他路由的身份会话。
 
 签发此项前请注意它会返回个人界面偏好。邮箱字段不输出。测试中 .81 仍返回尚未确认的邮箱，Rust 刻意移除此字段。该授权不能读取 `/users`、`/user/settings/general` 或 `/user/sessions`，反之 `other.users` 也不包含 `other.user`。
+
+## 机器人新建和复制项目
+
+沿用 [.81 项目创建逻辑](../../../../../pkg/models/project.go)。机器人绑定的真人是新项目所有者，机器人在同一个事务内获得新项目的显式管理员权限。复制时即使选择一并复制共享，对发起操作的机器人也只保留一条授权。持有人可以单独撤销授权。若还有团队或上级项目授权，实际权限仍根据现有继承规则计算。
+
+请求仍用机器人身份检查令牌范围、父项目、源项目和目标项目权限。不能借持有人身份访问其其他项目。请求开始、等待资源锁和提交前都复核身份。新建过程失败时项目与共享一起回滚。该逻辑不重写历史数据，不会改变此前无主资源的归属。
+
+`tools/rewrite/lab run python3 -Bu tools/rewrite/bot_projects.py` 在一次性合成数据库中验证新旧系统往返、私有项目拒绝、显式授权撤销、复制文件内容、提交失败回滚以及移除机器人后项目归属。

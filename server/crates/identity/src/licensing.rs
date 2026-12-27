@@ -15,6 +15,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 mod audit;
 pub(crate) use audit::Boundary;
+pub use audit::{Activity, AuditActor};
 mod network;
 
 const HOUR: Duration = Duration::from_secs(3600);
