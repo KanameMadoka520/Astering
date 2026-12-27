@@ -32,9 +32,9 @@ CATALOG = ROOT / 'docs/rewrite/PARITY.csv'
 # These checks call http_lab. Give each a fresh clone and fresh file space.
 SINGLE = 'board calendar cover deletion features labels project relations repeat schedule team_version tree'.split()
 # These own their disposable databases and launch the old and new processes.
-PAIRED = '''assignees automations bulk discussion duplicate edits export filters import
-            layouts legacy lifecycle mail mcp order ownership project_copy routine webhooks bark'''.split()
-CROSS = 'automations_clock legacy_grants project_keys webhooks_queue read_matrix anonymous_http'.split()
+PAIRED = '''assignees automations bulk checklist discussion duplicate edits export filters import
+            layouts legacy lifecycle mail mcp order ownership project_copy routine subtasks task_search webhooks bark'''.split()
+CROSS = 'automations_clock legacy_grants project_keys webhooks_queue read_matrix anonymous_http subtasks_scale'.split()
 # Existing identity fixture. No destructive tests, external services or licence overrides.
 MODULES = '''admin client_notifications collaboration compass dav drive notes notifications
              realtime retirement shares showcase system time_entries tokens versions'''.split()

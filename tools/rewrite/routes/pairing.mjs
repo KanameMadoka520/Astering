@@ -159,6 +159,7 @@ async function exercise(ui, backend) {
 		await lane.waitFor()
 		const card = lane.locator(vue ? '[data-task-id]' : '[data-open]').first()
 		await card.waitFor()
+		await page.waitForLoadState('networkidle')
 		await page.screenshot({ path: folder + '/' + name + '.png' })
 		phase = 'create'
 		await lane
@@ -177,11 +178,45 @@ async function exercise(ui, backend) {
 		phase = 'readback'
 		await page.reload({ waitUntil: 'domcontentloaded' })
 		await lane.getByText(title, { exact: true }).first().waitFor()
+		phase = 'search'
+		await page.waitForLoadState('networkidle')
+		if (width >= 500) await page.keyboard.press('Control+k')
+		else if (vue) await page.locator('.quick-actions-trigger:visible').first().tap()
+		else {
+			const menu = page.getByRole('button', { name: /打开导航|Open navigation/ })
+			if (await menu.isVisible()) await menu.tap()
+			await page.locator('[data-global-search]:visible').first().tap()
+		}
+		const lookup = page.locator(
+			vue ? '.quick-actions .action-input input' : 'dialog[open] input[role="combobox"]',
+		)
+		await lookup.waitFor()
+		const taskResponse = page.waitForResponse((response) => {
+			const url = new URL(response.url())
+			return url.pathname === '/api/v2/tasks' && url.searchParams.get('q') === 'SonarReference'
+		})
+		await lookup.pressSequentially('SonarReference')
+		const search = await taskResponse
+		assert.equal(search.status(), 200)
+		const params = new URL(search.url()).searchParams
+		assert.deepEqual(params.getAll('sort_by'), ['done', 'relevance'])
+		assert.deepEqual(params.getAll('order_by'), [])
+		const results = page.locator(vue ? '.quick-actions .result-item-button' : 'dialog [role="option"]')
+		await results.filter({ hasText: 'Coastal reference' }).first().waitFor()
+		await page.screenshot({ path: folder + '/' + name + '-lookup.png' })
+		phase = 'dismiss'
+		await page.keyboard.press('Escape')
+		// Native search fields in Chromium clear a populated input before
+		// dispatching cancel on the dialog. Do not mask a stuck overlay.
+		if (!vue && await lookup.isVisible() && (await lookup.inputValue()) === '') {
+			await page.keyboard.press('Escape')
+		}
+		await lookup.waitFor({ state: 'hidden' })
 		assert.deepEqual(errors, [])
 		console.log(
 			'PASS',
 			name,
-			'login, board, one write and reload',
+			'login, board, one write, reload and ranked description search',
 			errors.slice(-6),
 		)
 	} catch (e) {

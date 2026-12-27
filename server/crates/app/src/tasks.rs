@@ -26,6 +26,7 @@ pub(crate) mod labels;
 mod reactions;
 pub(crate) mod relations;
 pub(crate) mod routine;
+mod subtasks;
 use axum::response::{IntoResponse, Redirect, Response};
 
 pub fn routes() -> Router<Application> {
@@ -499,29 +500,43 @@ pub(crate) async fn listing(
         filter::add(&mut q, request, include_nulls, v.map(|id| id.0), &zone)?;
         Ok(q)
     };
-    let total = build("SELECT count(*)")?
-        .build_query_scalar::<i64>()
-        .fetch_one(&mut *tx)
-        .await?;
-    let keys = build("SELECT t.id")?
-        .push(" ORDER BY ")
-        .push(order)
-        .push(" LIMIT ")
-        .push_bind(page.size)
-        .push(" OFFSET ")
-        .push_bind(page.offset)
-        .build_query_scalar::<i64>()
-        .fetch_all(&mut *tx)
-        .await?;
-    let mut items = hydrate(&mut tx, &scope, actor, &keys, v, &page).await?;
-    crate::time_entries::expand(app, &mut tx, actor, &page, &mut items).await?;
+    let (total, keys) = if page.has("expand", "subtasks") {
+        subtasks::collect(
+            &mut tx,
+            build("WITH matching AS (SELECT t.id")?,
+            &scope,
+            v,
+            &page,
+            order,
+        )
+        .await?
+    } else {
+        let total = build("SELECT count(*)")?
+            .build_query_scalar::<i64>()
+            .fetch_one(&mut *tx)
+            .await?;
+        let keys = build("SELECT t.id")?
+            .push(" ORDER BY ")
+            .push(order)
+            .push(" LIMIT ")
+            .push_bind(page.size)
+            .push(" OFFSET ")
+            .push_bind(page.offset)
+            .build_query_scalar::<i64>()
+            .fetch_all(&mut *tx)
+            .await?;
+        (total, keys)
+    };
+    let mut rows = Vec::with_capacity(keys.len());
+    // An expanded root may have far more descendants than the page size.
+    // Keep hydration batches bounded without truncating the response.
+    for batch in keys.chunks(512) {
+        let mut items = hydrate(&mut tx, &scope, actor, batch, v, &page).await?;
+        crate::time_entries::expand(app, &mut tx, actor, &page, &mut items).await?;
+        rows.extend(batch.iter().filter_map(|id| items.remove(id)));
+    }
     tx.commit().await?;
-    Ok(page.response(
-        app,
-        "PaginatedTask",
-        keys.iter().filter_map(|id| items.remove(id)).collect(),
-        total,
-    ))
+    Ok(page.response(app, "PaginatedTask", rows, total))
 }
 
 pub(crate) async fn timezone(
