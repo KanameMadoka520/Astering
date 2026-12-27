@@ -14,6 +14,7 @@ mod delegate;
 mod discovery;
 mod external;
 mod receipts;
+mod recovery;
 pub use context::ContextPolicy;
 pub use receipts::version_summary;
 mod search;
@@ -436,13 +437,8 @@ impl State {
                 self.result["choices"] = json!([]);
                 self.result["stage"] = "model".into();
             }
-            "retry"
-                if self.pending.is_empty()
-                    && self.result["stage"] == "model"
-                    && self.result["error_code"]
-                        .as_str()
-                        .is_some_and(|s| s.starts_with("PROVIDER_")) =>
-            {
+            "retry" if self.model_boundary() => {
+                self.result["stage"] = "model".into();
                 let b = &mut self.result["budget"];
                 if number(&b["rounds"]) >= number(&b["round_limit"]) {
                     inc(&mut b["round_limit"], 1)
@@ -454,7 +450,9 @@ impl State {
                     && self.result["pending"]["id"] == r.operation_id =>
             {
                 match r.decision.as_str() {
-                    "approve" => self.approved = true,
+                    // Importing an old preview has not produced a local plan yet.
+                    // Even the transient checkpoint must remain unapproved.
+                    "approve" => self.approved = self.preview.is_some(),
                     "edit" => {
                         let next = self.pending.front_mut().ok_or(ToolError::Invalid)?;
                         let mut updated = next.clone();

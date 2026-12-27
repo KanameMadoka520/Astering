@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { continuation } from './recovery'
 	import ReportButton from './ReportButton.svelte'
 	import Control from '../speech/Control.svelte'
 	import { Tidier } from '../speech/tidy.svelte'
@@ -88,12 +89,12 @@
 			!['awaiting_input', 'awaiting_approval', 'paused'].includes(last.status ?? '') &&
 			(chat.compactions?.at(-1)?.through ?? 0) < (chat.turns?.length ?? 0),
 	)
-	let operation = $derived(last?.status === 'awaiting_approval' ? last.result?.pending : undefined)
+	let resume = $derived(continuation(last, zh))
+	let operation = $derived(
+		!resume.locked && last?.status === 'awaiting_approval' ? last.result?.pending : undefined,
+	)
 	let deletion = $derived(operation && deletionPlan(operation))
 	let paused = $derived(last?.status === 'paused')
-	let retry = $derived(
-		last?.status === 'failed' && last.retryable && last.result?.error_code?.startsWith('PROVIDER_'),
-	)
 	let full = $derived(!running && (chat.turns?.length ?? 0) >= 200)
 	let incompatible = $derived(
 		!running && model && !model.images && chat.draft_attachments?.some((a) => a.mime?.startsWith('image/')),
@@ -358,6 +359,29 @@
 			{zh ? '正在重新连接，后台任务继续执行。' : 'Reconnecting. The run continues in the background.'}
 		</div>
 	{/if}
+	{#if resume.message && !chat.compacting}
+		<div class="ar-resume" role="status">{resume.message}</div>
+	{/if}
+	{#if resume.retry && !chat.compacting}
+		<div class="ar-row ar-waiting">
+			<span>
+				{last?.status === 'stopped'
+					? zh
+						? '还有插话未处理。'
+						: 'Follow-up instructions are pending.'
+					: resume.recheck
+						? zh
+							? '原模型可用时可继续。'
+							: 'Resume with the original model.'
+						: zh
+							? '模型响应中断，已完成的操作保留。'
+							: 'The model response stopped. Completed changes remain.'}
+			</span>
+			<button class="action" disabled={lock} onclick={() => decide('retry')}>
+				<RotateCw size={15} />{zh ? '重试' : 'Retry'}
+			</button>
+		</div>
+	{/if}
 	{#if chat.compacting}
 		<div class="ar-row ar-waiting">
 			<span role="status">
@@ -369,6 +393,12 @@
 			</button>
 		</div>
 		{#if chat.compact_text}<small class="ar-compact-text">{chat.compact_text.slice(-200)}</small>{/if}
+	{:else if resume.stop}
+		<div class="ar-row ar-waiting">
+			<button class="action" disabled={lock} onclick={() => perform({ stop: true })}>
+				<Square size={13} fill="currentColor" />{zh ? '结束本回合并保留记录' : 'End turn and keep record'}
+			</button>
+		</div>
 	{:else if last?.status === 'awaiting_input'}
 		{#key last.id}
 			<Clarify
@@ -382,6 +412,9 @@
 	{:else if operation}
 		<div class="ar-row ar-waiting">
 			<strong>{zh ? '等待你审核' : 'Needs review'} · {operation.tool}</strong>
+			{#if resume.recheck}<button class="action" disabled={lock} onclick={() => perform({ stop: true })}>
+					{zh ? '停止' : 'Stop'}
+				</button>{/if}
 			<button
 				class="action solid"
 				onclick={() => {
@@ -395,6 +428,9 @@
 	{:else if paused}
 		<div class="ar-row ar-waiting">
 			<span><Pause size={15} />{zh ? '已达到本段预算上限' : 'Segment limit reached'}</span>
+			{#if resume.recheck}<button class="action" disabled={lock} onclick={() => perform({ stop: true })}>
+					{zh ? '停止' : 'Stop'}
+				</button>{/if}
 			<button class="action" disabled={lock} onclick={() => decide('continue')}>
 				{zh ? '继续执行' : 'Continue'}
 			</button>
@@ -405,16 +441,6 @@
 			<button class="action" onclick={create}>{zh ? '新建对话' : 'New chat'}</button>
 		</div>
 	{:else}
-		{#if retry}
-			<div class="ar-row ar-waiting">
-				<span>
-					{zh ? '模型响应中断，已完成的操作保留。' : 'The model response stopped. Completed changes remain.'}
-				</span>
-				<button class="action" disabled={lock} onclick={() => decide('retry')}>
-					<RotateCw size={15} />{zh ? '重试' : 'Retry'}
-				</button>
-			</div>
-		{/if}
 		{#if incompatible || unsupportedProfile}
 			<p class="ar-warning">
 				{policy === 'required' && !model?.search
@@ -728,6 +754,7 @@
 			</button>
 		</header>
 		{#if draft.failure}<div class="ar-warning" role="alert">{draft.failure}</div>{/if}
+		{#if resume.recheck}<div class="ar-resume">{resume.message}</div>{/if}
 		{#if !operation.external && (operation.tool === 'save_project_version' || operation.tool === 'restore_project_version')}
 			<VersionReview {operation} {zh} dirty={edited !== operation.arguments} />
 		{/if}
@@ -761,7 +788,7 @@
 				</button>
 			{:else}
 				<button class="action solid" disabled={lock} onclick={() => decide('approve')}>
-					{zh ? '批准执行' : 'Approve'}
+					{resume.recheck ? (zh ? '重新生成预览' : 'Refresh preview') : zh ? '批准执行' : 'Approve'}
 				</button>
 			{/if}
 		</div>

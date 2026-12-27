@@ -106,12 +106,13 @@ async fn dispatch(
     };
     let key = match &command {
         Command::New(input, _) => input.options.connection_id.clone(),
-        Command::Review(_) => {
+        Command::Review(input) => {
+            let turn_id = input.turn_id;
             let key = api
                 .directory
                 .job(&api.directory.0.readers, move |inner, _| {
                     let raw = inner.files(owner)?.load_record(id)?.1;
-                    Ok(Document::parse(&raw)?.resume()?.input.connection_id)
+                    recovery::model_key(&Document::parse(&raw)?, turn_id)
                 })
                 .await;
             match key {
@@ -152,6 +153,8 @@ async fn dispatch(
                     Conversation::from_record(&Record::parse(&raw, id, active.is_some())?, &raw)?;
                 if let Some(slot) = active {
                     slot.overlay(&mut out)
+                } else {
+                    recovery::describe(owner, id, &raw, &mut out);
                 }
                 out.decorate(&files, stamp.size(), &access.drive(out.drive_ids())?)?;
                 return Ok(out);
@@ -171,20 +174,7 @@ async fn dispatch(
                 Command::New(input, fp) => source.start(&mut doc, *input, fp)?,
                 Command::Review(input) => {
                     let mut turn = doc.last()?;
-                    if turn["id"] != input.turn_id.to_string()
-                        || !matches!(
-                            turn["status"].as_str(),
-                            Some("awaiting_approval" | "awaiting_input" | "paused" | "failed")
-                        )
-                    {
-                        return Err(Error::Changed);
-                    }
-                    let mut state = doc.resume()?;
-                    if !state.matches(&selection.provider) {
-                        return Err(Error::Changed);
-                    }
-                    state.review(&input).map_err(|_| Error::Changed)?;
-                    source.restore_evidence(&mut state)?;
+                    let state = recovery::review(&source, owner, &doc, &mut turn, &input)?;
                     turn["status"] = "running".into();
                     turn["finished"] = Value::Null;
                     turn["result"] = state.result.clone();
@@ -395,6 +385,8 @@ async fn snapshot(api: &Api, owner: Owner, id: Uuid) -> Result<Value> {
             let mut chat = Conversation::from_record(&record, &raw)?;
             if let Some(slot) = slot {
                 slot.overlay(&mut chat)
+            } else {
+                recovery::describe(owner, id, &raw, &mut chat);
             }
             cancel.check()?;
             if stamp != inner.files(owner)?.stamp(id)? {

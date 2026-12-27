@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { continuation } from './recovery'
 	import { Volume2, Square, ArrowDownToLine, ArrowUpToLine, Check, Copy, GitBranch } from '@lucide/svelte'
 	import {
 		elementScroll,
@@ -294,7 +295,15 @@
 							<span class="ar-star" aria-hidden="true">✦</span>
 							<strong>{zh ? '阿罗娜' : 'Arona'}</strong>
 							{#if run?.model}<span>{run.model}</span>{/if}
-							{#if turn.status !== 'completed'}<b>{activity(turn.status, zh)}</b>{/if}
+							{#if turn.status !== 'completed'}
+								<b>
+									{continuation(turn, zh).locked
+										? zh
+											? '仅供查阅'
+											: 'Read only'
+										: activity(turn.status, zh)}
+								</b>
+							{/if}
 						</div>
 						{#if run}
 							{#if run.steps?.length}<Phases {nav} {run} {zh} prefs={$prefs} />{/if}

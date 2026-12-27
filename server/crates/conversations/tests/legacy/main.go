@@ -5,6 +5,7 @@
 package main
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -93,6 +94,9 @@ func seed(dir string, count, turns, owner int, secret string) {
 				Result: result,
 			}},
 		}
+		if count == 70 && turns == 1 && i >= 44 && i <= 49 {
+			recoveryFixture(record, i, owner)
+		}
 		if turns > 1 {
 			first := record["turns"].([]tcyai.ChatTurn)[0]
 			transcript := make([]tcyai.ChatTurn, turns)
@@ -170,6 +174,24 @@ func policyMatrix() {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "resume" {
+		// Marshal the original .81 types. Never connect to a provider. The
+		// Rust lab gives this account an ephemeral shared model reference.
+		state := tcyai.NewAgentState(context.Background(), tcyai.Connection{
+			ID: "mock", Kind: "chat", Model: "lab", BaseURL: "https://synthetic.example.test/v1", Protocol: "openai-chat",
+		}, tcyai.RunInput{Mode: "write", Approval: "review", Message: "compatibility continuation", RequestID: "astering-compatibility-resume", WriteProjectIDs: []int64{4}})
+		state.OwnerID = 72
+		state.Result.Stage = "model"
+		state.Result.ErrorCode = "PROVIDER_STREAM_INTERRUPTED"
+		state.Result.Budget.Rounds = 2
+		state.Result.Budget.Operations = 1
+		state.Result.Usage = tcyai.Usage{Input: 70, Output: 9, Reported: true}
+		before := "375fe7f7-9126-44ec-88ca-d164e7e99e33"
+		state.Result.Actions = []tcyai.Action{{ResultRef: before, Tool: "update_task", Round: 1, Arguments: "{}", Result: `{"saved":true}`, Success: true}}
+		state.Result.Operations = []tcyai.Operation{{ID: before, Tool: "update_task", Arguments: "{}", ProjectIDs: []int64{4}, Status: "succeeded", Verified: true, Approved: true, Units: 1}}
+		check(json.NewEncoder(os.Stdout).Encode(state))
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "matrix" {
 		policyMatrix()
 		return
@@ -276,4 +298,44 @@ func receiptFixture(result *tcyai.RunResult) {
 	claim := result.Actions[0]
 	claim.ResultRef = "not-committed"
 	result.Actions = append(result.Actions, claim)
+}
+
+// Browser fixtures run through the same encrypted reader and approval worker
+// as application traffic. The provider and tool names exist only in the lab.
+func recoveryFixture(record map[string]any, i, owner int) {
+	turn := &record["turns"].([]tcyai.ChatTurn)[0]
+	turn.Prompt = "把本周的近岸勘测目标调整为七组。"
+	turn.Status, turn.Steering, turn.RequestID = "failed", nil, fmt.Sprintf("astering-resume-request-%d", i)
+	state := tcyai.NewAgentState(context.Background(), tcyai.Connection{
+		ID: "only", Kind: "chat", Model: "local-simulator", BaseURL: "https://synthetic.example.test/v1", Protocol: "openai-chat",
+	}, tcyai.RunInput{Mode: "write", Approval: "auto", Message: turn.Prompt, RequestID: turn.RequestID,
+		ConnectionID: "only", WriteProjectIDs: []int64{2}})
+	state.OwnerID, state.ConversationID = int64(owner), record["id"].(string)
+	state.Result.Stage, state.Result.ErrorCode = "model", "MODEL_HTTP_502"
+	state.Result.Budget.Rounds = 1
+	if i != 44 && i != 47 {
+		turn.Status, turn.Finished = "awaiting_approval", nil
+		state.Result.Stage, state.Result.ErrorCode, state.Result.Pause = "review", "", "review"
+		call := tcyai.ToolCall{ID: "pending-1", Type: "function", Function: tcyai.FunctionCall{Name: "test_only", Arguments: `{"value":7}`}}
+		state.Pending = []tcyai.ToolCall{call}
+		state.Available = append(state.Available, "test_only")
+		history, err := json.Marshal(state.Messages)
+		check(err)
+		var transcript []tcyai.Message
+		check(json.Unmarshal(history, &transcript))
+		transcript = append(transcript, tcyai.Message{Role: "assistant", ToolCalls: state.Pending})
+		history, err = json.Marshal(transcript)
+		check(err)
+		check(json.Unmarshal(history, &state.Messages))
+		state.Result.Pending = &tcyai.Operation{ID: "375fe7f7-9126-44ec-88ca-d164e7e99e33",
+			Tool: call.Function.Name, Arguments: call.Function.Arguments, Status: "prepared",
+			Before: `{"value":4}`, After: call.Function.Arguments, ProjectIDs: []int64{2}, Version: "earlier", Units: 1}
+		if i == 46 || i == 49 {
+			state.Result.Operations = []tcyai.Operation{{ID: "375fe7f7-9126-44ec-88ca-d164e7e99e34",
+				Tool: call.Function.Name, Arguments: call.Function.Arguments, Status: "unknown", Units: 1}}
+		}
+	}
+	turn.Result = state.Result
+	record["states"] = []*tcyai.AgentState{state}
+	record["contexts"] = []any{nil}
 }

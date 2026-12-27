@@ -1,3 +1,4 @@
+import { recovery } from './recovery-journey.mjs'
 import { displays } from './display-journey.mjs'
 import { uploadJourney } from './transfer-journey.mjs'
 import { tidyJourney } from '../speech/tidy-journey.mjs'
@@ -112,6 +113,10 @@ async function check(width, lang = 'zh-CN') {
 		await p.locator('#password').fill(password)
 		await p.locator('button[type=submit]').click()
 		await p.locator('.ar-viewport article[data-index="999"]').waitFor()
+		if (simulator && process.env.ASTERING_RECOVERY_ONLY === '1') {
+			await recovery(p, base, shot, name, width === 320 ? 47 : 44)
+			return
+		}
 		if (simulator && process.env.ASTERING_DISPLAY_ONLY === '1') {
 			await displays(p, base, shot, name)
 			await configure(p, name)

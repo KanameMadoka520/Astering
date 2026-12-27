@@ -1,7 +1,7 @@
 tool,legacy,rust,stage,evidence,pending
 add_comment,tools.go,server/crates/app/src/assistant/teamwork.rs,领域合成验证,assistant::tests::domain::real_collaboration_actions,旧版参数及副作用全量差分 / 浏览器回归
 add_task_label,tools.go,server/crates/app/src/assistant/teamwork.rs,领域合成验证,assistant::tests::domain::real_collaboration_actions,旧版参数及副作用全量差分 / 浏览器回归
-ask_user,tools.go,server/crates/agent-runtime/src/engine/conversation.rs,会话合成验证,tests::routes::agent::private_profiles / conversation_cases,跨版本恢复和真实模型联调
+ask_user,tools.go,server/crates/agent-runtime/src/engine/conversation.rs,会话合成验证,tests::routes::agent::private_profiles / conversation_cases / resume_v81,真实模型联调
 assign_task,tools.go,server/crates/app/src/assistant/teamwork.rs,领域合成验证,assistant::tests::domain::real_collaboration_actions,旧版参数及副作用全量差分 / 浏览器回归
 bulk_update_tasks,tools.go,server/crates/app/src/assistant/batch.rs,领域合成验证,assistant::tests::domain::real_batch_actions,旧版参数及副作用全量差分 / 浏览器回归
 call_mcp_tool,mcp_agent.go,server/crates/agent-runtime/src/engine/external.rs,会话合成验证,tests::routes::agent::private_profiles,真实提供商联调
@@ -40,7 +40,7 @@ insert_chat_image,tools_chat_images.go,server/crates/app/src/assistant/images.rs
 invoke_tool,prefix_cache.go,server/crates/agent-runtime/src/engine/discovery.rs,运行时合成验证,engine::discovery::tests,真实付费渠道和多浏览器测试
 list_buckets,bucket_tools.go,server/crates/app/src/assistant/lanes.rs,领域合成验证,assistant::tests::domain::real_board_actions,负 ID 保存筛选器联调
 list_calendar_events,tools_calendar.go,server/crates/app/src/assistant/read.rs,领域合成验证,assistant::tests::lab_domain_actions,完整过滤与分页兼容
-list_chat_attachments,tools.go,server/crates/agent-runtime/src/engine/conversation.rs,会话合成验证,tests::routes::agent::private_profiles / conversation_cases,跨版本恢复和真实模型联调
+list_chat_attachments,tools.go,server/crates/agent-runtime/src/engine/conversation.rs,会话合成验证,tests::routes::agent::private_profiles / conversation_cases / resume_v81,真实模型联调
 list_comments,tools.go,server/crates/app/src/assistant/teamwork.rs,领域合成验证,assistant::tests::domain::real_collaboration_actions,旧版参数及副作用全量差分 / 浏览器回归
 list_compass_entries,compass_tools.go,server/crates/app/src/compass/agent.rs,领域合成验证,assistant::tests::domain::real_compass_actions,旧版参数及副作用全量差分 / 浏览器回归
 list_compass_revisions,compass_tools.go,server/crates/app/src/compass/agent.rs,领域合成验证,assistant::tests::domain::real_compass_actions,旧版参数及副作用全量差分 / 浏览器回归
@@ -61,7 +61,7 @@ list_projects,agent.go,server/crates/app/src/assistant/read.rs,领域合成验�
 list_tasks,agent.go,server/crates/app/src/assistant/read.rs,领域合成验证,assistant::tests::lab_domain_actions,完整过滤与分页兼容
 list_view_tasks,tools_task_order.go,server/crates/app/src/assistant/lanes.rs,领域合成验证,assistant::tests::domain::real_board_actions,负 ID 保存筛选器联调
 move_task_to_bucket,bucket_tools.go,server/crates/app/src/assistant/lanes/edits.rs,领域合成验证,assistant::tests::domain::real_board_actions,负 ID 保存筛选器与浏览器联调
-read_tool_result,tools.go,server/crates/agent-runtime/src/engine/conversation.rs,会话合成验证,tests::routes::agent::private_profiles / conversation_cases,跨版本恢复和真实模型联调
+read_tool_result,tools.go,server/crates/agent-runtime/src/engine/conversation.rs,会话合成验证,tests::routes::agent::private_profiles / conversation_cases / resume_v81,真实模型联调
 relate_tasks,tools.go,server/crates/app/src/assistant/teamwork.rs,领域合成验证,assistant::tests::domain::real_collaboration_actions,旧版参数及副作用全量差分 / 浏览器回归
 remove_project_share,project_collaboration_tools.go,server/crates/app/src/collaboration/grants/agent.rs,领域合成验证,assistant::tests::domain::real_sharing_actions,旧版参数及副作用全量差分 / 浏览器回归
 remove_task_description_image,tools_chat_images.go,server/crates/app/src/assistant/images.rs,会话及领域合成验证,assistant::tests::domain::real_image_actions,旧版审核和正文边界兼容
@@ -88,5 +88,5 @@ update_project_announcement,tools.go,server/crates/app/src/projects/agent.rs,领
 update_project_share,project_collaboration_tools.go,server/crates/app/src/collaboration/grants/agent.rs,领域合成验证,assistant::tests::domain::real_sharing_actions,旧版参数及副作用全量差分 / 浏览器回归
 update_task,agent.go,server/crates/app/src/assistant/batch.rs,领域合成验证,assistant::tests::domain::real_batch_actions,旧版参数及副作用全量差分 / 浏览器回归
 update_task_description_image,tools_chat_images.go,server/crates/app/src/assistant/images.rs,会话及领域合成验证,assistant::tests::domain::real_image_actions,旧版审核和正文边界兼容
-view_attachment,tools.go,server/crates/agent-runtime/src/engine/conversation.rs,会话合成验证,tests::routes::agent::private_profiles / conversation_cases,跨版本恢复和真实模型联调
+view_attachment,tools.go,server/crates/agent-runtime/src/engine/conversation.rs,会话合成验证,tests::routes::agent::private_profiles / conversation_cases / resume_v81,真实模型联调
 web_search,tools.go,server/crates/agent-runtime/src/engine/search.rs,会话合成验证,tests::routes::agent::private_profiles,真实提供商联调

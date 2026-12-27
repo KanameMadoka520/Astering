@@ -87,6 +87,8 @@ pub(crate) struct ChatTurn {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub steering: Vec<SteeringInstruction>,
     pub retryable: bool,
+    #[serde(skip_deserializing, skip_serializing_if = "String::is_empty")]
+    pub resume_policy: String,
     #[serde(deserialize_with = "null_vec")]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<ChatAttachment>,

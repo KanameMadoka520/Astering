@@ -1139,3 +1139,11 @@
 	color: var(--ink);
 	font-weight: 750;
 }
+.ar-resume {
+	margin: 4px 8px;
+	border-inline-start: 3px solid var(--blue);
+	padding: 6px 9px;
+	font-size: 0.83rem;
+	overflow-wrap: anywhere;
+	background: color-mix(in srgb, var(--blue) 6%, var(--paper));
+}

@@ -1,4 +1,5 @@
 mod automation;
+mod recovery;
 use super::*;
 use astering_agent_runtime::{Answer, Failure, Function, Gateway, Message, Provider};
 use astering_identity::Principal;
@@ -14,12 +15,23 @@ fn settings(lab: &Lab, user: Owner) -> Files<'_> {
     Files::settings(lab.0.path(), &lab.1.0.key, user, true).unwrap()
 }
 
-async fn go(db: PgPool, _: String) {
-    prep(&db).await;
+struct Harness {
+    lab: Lab,
+    app: Router,
+    a: String,
+    b: String,
+    c: String,
+    shared: String,
+    cfg: Value,
+    tools: Arc<TestTools>,
+    grant: Uuid,
+}
+async fn harness(db: &PgPool) -> Harness {
+    prep(db).await;
     sqlx::query(
         "CREATE TABLE ai_connection_shares (LIKE public.ai_connection_shares INCLUDING ALL)",
     )
-    .execute(&db)
+    .execute(db)
     .await
     .unwrap();
     let lab = Lab::new();
@@ -35,15 +47,15 @@ async fn go(db: PgPool, _: String) {
     let app = Router::new().nest(
         "/api/v2",
         identity.router().merge(lab.1.configured(
-            identity.clone(),
+            identity,
             vec![A.0],
             tools.clone(),
             Arc::new(Fixture),
         )),
     );
-    let a = user(&db, &app, A, true).await;
-    let b = user(&db, &app, B, false).await;
-    let c = user(&db, &app, Owner(73), true).await;
+    let a = user(db, &app, A, true).await;
+    let b = user(db, &app, B, false).await;
+    let c = user(db, &app, Owner(73), true).await;
     let source = Uuid::new_v4();
     let grant = Uuid::new_v4();
     let shared = format!("shared-{grant}");
@@ -55,7 +67,32 @@ async fn go(db: PgPool, _: String) {
         .save_settings(serde_json::to_vec(&cfg).unwrap(), || Ok(()))
         .unwrap();
     sqlx::query("INSERT INTO ai_connection_shares(id,owner_id,recipient_id,source_id,created,allow_automations) VALUES($1,$2,$3,$4,now(),false)")
-        .bind(grant.to_string()).bind(A.0).bind(B.0).bind(source.to_string()).execute(&db).await.unwrap();
+        .bind(grant.to_string()).bind(A.0).bind(B.0).bind(source.to_string()).execute(db).await.unwrap();
+
+    Harness {
+        lab,
+        app,
+        a,
+        b,
+        c,
+        shared,
+        cfg,
+        tools,
+        grant,
+    }
+}
+async fn go(db: PgPool, _: String) {
+    let Harness {
+        lab,
+        app,
+        a,
+        b,
+        c,
+        shared,
+        cfg,
+        tools,
+        ..
+    } = harness(&db).await;
     let own = api(&app, &a, "GET", SETTINGS, Value::Null, 200).await;
     assert_eq!(own["connections"][0]["has_key"], true);
     let used = api(&app, &b, "GET", SETTINGS, Value::Null, 200).await;

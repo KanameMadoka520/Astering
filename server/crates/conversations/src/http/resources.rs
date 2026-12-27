@@ -182,6 +182,8 @@ pub(super) async fn detail(
                 let mut detail = Conversation::from_record(&record, &bytes)?;
                 if let Some(live) = live {
                     live.overlay(&mut detail)
+                } else {
+                    super::runs::recovery::describe(owner, id, &bytes, &mut detail);
                 }
                 drop(record);
                 drop(bytes);
@@ -237,6 +239,8 @@ async fn update(
                 let mut out = Conversation::from_record(record, raw)?;
                 if let Some(live) = response.directory.0.live.get(owner, id) {
                     live.overlay(&mut out)
+                } else {
+                    super::runs::recovery::describe(owner, id, raw, &mut out);
                 }
                 Ok(response.created("Conversation", out))
             },

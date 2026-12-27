@@ -77,6 +77,42 @@ pub struct Message {
     gemini_signatures: std::collections::BTreeMap<String, String>,
 }
 impl Message {
+    /// The Go checkpoint kept provider-native arrays. Retain only the
+    /// signature of each matching Gemini function, never arbitrary content.
+    pub fn from_v81(mut raw: Value, protocol: &str) -> Result<Self> {
+        let native = raw.get_mut("native").map(Value::take);
+        let mut message: Self = serde_json::from_value(raw).map_err(|_| Failure::Invalid)?;
+        if protocol != "gemini" || message.role != "assistant" || message.tool_calls.is_empty() {
+            return Ok(message);
+        }
+        let Some(parts) = native.as_ref().and_then(Value::as_array) else {
+            return Ok(message);
+        };
+        let mut calls = message.tool_calls.iter();
+        for (index, part) in parts.iter().enumerate() {
+            let Some(call) = part.get("functionCall") else {
+                continue;
+            };
+            let Some(expected) = calls.next() else {
+                return Err(Failure::Invalid);
+            };
+            let id = call["id"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("gemini-call-{index}"));
+            if expected.id != id || call["name"] != expected.function.name {
+                return Err(Failure::Invalid);
+            }
+            if let Some(signature) = part["thoughtSignature"].as_str().filter(|s| !s.is_empty()) {
+                if signature.len() > 128 * 1024 {
+                    return Err(Failure::Oversize);
+                }
+                message.gemini_signatures.insert(id, signature.into());
+            }
+        }
+        Ok(message)
+    }
     pub fn new(role: &str, content: impl Into<String>) -> Self {
         Self {
             role: role.to_owned(),
@@ -695,6 +731,24 @@ pub(crate) mod checkpoint {
 mod gemini_tests {
     use super::*;
     use crate::{Options, State};
+    #[test]
+    fn v81_only_restores_signatures_of_matching_gemini_calls() {
+        let raw = json!({"role":"assistant","content":"","tool_calls":[{"id":"gemini-call-1","type":"function","function":{"name":"ask_user","arguments":"{}"}}],
+            "native":[{"thought":true,"text":"not-for-history"},{"functionCall":{"name":"ask_user","args":{}},"thoughtSignature":"opaque-signature"}]});
+        let m = Message::from_v81(raw.clone(), "gemini").unwrap();
+        assert_eq!(m.gemini_signatures["gemini-call-1"], "opaque-signature");
+        let text = serde_json::to_string(&m).unwrap();
+        assert!(!text.contains("opaque-signature") && !text.contains("not-for-history"));
+        assert!(
+            Message::from_v81(raw.clone(), "openai-chat")
+                .unwrap()
+                .gemini_signatures
+                .is_empty()
+        );
+        let mut wrong = raw;
+        wrong["native"][1]["functionCall"]["name"] = "other".into();
+        assert!(Message::from_v81(wrong, "gemini").is_err());
+    }
     #[test]
     fn wire_contract_and_private_signature_survive_an_approval_checkpoint() {
         let p = Provider::new(

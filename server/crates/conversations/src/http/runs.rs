@@ -78,6 +78,7 @@ mod compact;
 mod document;
 mod events;
 mod purge;
+pub(super) mod recovery;
 mod standalone;
 mod worker;
 use document::Document;

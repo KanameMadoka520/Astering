@@ -35,7 +35,7 @@
 
 旧加密格式由 ring 按原有派生、随机数、标签和账户绑定读取。源文件仍为 `.tcymc-ai/conversations/<uid>/<id>.enc`，上限 256 MiB。写入先在同一目录生成 0600 加密临时文件，刷盘后复核身份与原件版本，原子替换并同步目录。拒绝跟随符号链接和多链接文件。落盘结果不明确时报告未知状态并使缓存失效，不能自动重放。磁盘损坏、授权失效或无法核对剩余引用时优先保留文件。分支先在 PostgreSQL 固定网盘引用再发布密文。删除先同步密文所在目录再释放固定引用。跨存储故障可能留下冗余引用，需要迁移和清理程序重新核对。
 
-详情只输出基线公开字段，保留可见的模型执行步骤和应用配置。输入、检查点、隐藏消息、服务商原生数据及新增未审核字段不公开。公开投影由 [project.py](../../server/crates/conversations/tests/legacy/project.py) 提取旧源码并与 OpenAPI 核对，Rust 编译和服务运行均不需要 Go。管理操作保留未识别的私有上下文与精确数值。读取不隐式标记已读。
+详情输出基线公开字段和已核对的可选扩展，保留可见的模型执行步骤和应用配置。输入、检查点、隐藏消息、服务商原生数据及新增未审核字段不公开。公开投影由 [project.py](../../server/crates/conversations/tests/legacy/project.py) 提取旧源码并与 OpenAPI 核对，Rust 编译和服务运行均不需要 Go。管理操作保留未识别的私有上下文与精确数值。读取不隐式标记已读。
 
 ## 目录和搜索
 
@@ -519,3 +519,31 @@ cargo test --locked -p astering --lib -- assistant:: --skip lab_domain_actions -
 沿用 `ASTERING_DISPLAY_ONLY=1` 的隔离命令，Chromium 1440 中文及 320 英文通过提示词本地折叠查看、哨兵文本隔离、真实下载文件与预览逐字对比。证据为 `server/target/conversations-browser-chromium-report1.log`、`server/target/conversations-speech-{tests,types}-report1.log`，574 项通过，类型检查零错误和警告。
 
 Rust 将服务商明确给出的创建缓存令牌数放在可选 `usage.cache_created`，缺报省略，显式零保持为零。按 [Anthropic 缓存计量](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) 和[流式累计值](https://platform.claude.com/docs/en/build-with-claude/streaming) 分别计普通输入、读取和创建，多个消息帧覆盖已知累计值。按 [OpenAI Responses 缓存计量](https://developers.openai.com/api/docs/guides/prompt-caching) 读取 `input_tokens_details.cache_write_tokens`，不把读写量再次加进输入，也不重复相加各存活期细项。旧记录缺字段的往返测试、累计帧和混合缺报测试在 `server/target/conversations-measurement1.log`，运行时 31 项、会话 24 项、隔离 PostgreSQL `private_profiles`、两包 clippy 均通过。本次未向外部服务发送模型请求。
+
+### 从 .81 继续未完成的回合
+
+对应 SDK-030、036、042、043、044。切换前仍需停止入口并排空原服务，同一个文件目录不能让新旧服务并发写入。读取不会恢复执行，也不会改写旧记录。仅在会话所有者明确选择继续后，Rust 才重新核验授权并保存本地状态。旧提示中的权限由当前执行上下文替换，旧回合后续每项写操作都须确认。
+
+| .81 最后一轮 | 可以进行的操作 |
+|---|---|
+| 服务商响应中断、模型阶段中断、主动停止后仍有待处理的插话 | 确认所有已执行操作均有匹配回执后，继续原请求与最后未处理的插话。仅有已保存上下文的早期记录须有完整配置、请求与工具结果。 |
+| 等待用户回答、达到分段上限 | 允许回答、继续或停止。服务端先检查身份、授权、模型和工具调用序列。 |
+| 待审核且状态一致 | 先重新检查并生成新预览。原批准请求只触发复核，新预览带有不同操作编号。再次确认新预览后才可写入。 |
+| 有未确认的写入结果、保存失败、状态相互矛盾、残留已批准的提案、调用链不完整 | 显示只读原因，服务端拒绝重放。仍处于暂停状态的回合可显式结束并保留已有记录。 |
+| 旧 MCP 票据、选用了旧外部连接，或无法核验原审批边界 | 仅保留记录。请核对实际执行情况，按需重新授权后再开新回合。 |
+| 换号、共享撤销或模型变化 | 其他用户读取与执行均不可用。原用户仍可读取，原共享丢失或模型、协议、端点不一致时禁止继续。 |
+
+可选字段 `resume_policy` 仅返回复核或只读原因，服务端从本地密文重建，任何客户端回传的同名字段都不会成为授权依据。只保留与 Gemini 函数名和调用编号同时匹配的必要签名，不导入任意服务商私有内容。真实服务商恢复、并发切换与实机验证仍需在受控发布演练中分别核验。
+
+沿用上文独立数据库与本地浏览器环境，在 `server/crates/conversations` 复跑。
+
+```bash
+export CARGO_BUILD_JOBS=1
+nice -n 15 go build -p 1 -o ../../target/conversations-oracle tests/legacy/main.go
+export ASTERING_TEST_ORACLE="$PWD/../../target/conversations-oracle"
+nice -n 15 cargo test --locked --all-features -p astering-conversations --lib -- --ignored --test-threads=1 resume_v81 private_profiles
+export ASTERING_RECOVERY_ONLY=1 ASTERING_CONVERSATIONS_SMOKE=1 ASTERING_TEST_MODEL=local
+ENGINE=chromium nice -n 15 cargo test --locked --all-features -p astering-conversations --lib browser_journey -- --ignored --nocapture
+```
+
+本机证据位于 `server/target`。运行时 32 项、会话 24 项单测通过。首次扩展联测尝试读取当前授权目录外的旧工具回执，服务拒绝读取。加入获授权和无授权两组断言后，`conversations-recovery3.log` 记录 PostgreSQL 两项联测通过，含 .81 部分已执行、重复并发审批只写一次、重用原图、回执与权限匹配、异号及共享撤销。单测日志为 `conversations-recovery2.log`。Chromium 与 WebKit 分别在 1440 中文和 320 英文完成旧回合续作、旧预览重建、再次确认与不明结果禁用，见 `conversations-browser-{chromium-recover2,webkit-recover4}.log`。WebKit 全页跳转前需等最新详情复查完成，否则会取消进行中的请求。浏览器测试都使用模拟模型。

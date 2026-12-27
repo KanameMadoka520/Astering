@@ -1,6 +1,7 @@
 """Generate a strictly allow-listed public response from the pinned Go model.
 
 No dependency on Go sources or an SDK is required to build the Rust service.
+The output covers the public structs only. Keep the tests below them.
 Regeneration is a review operation, never part of a production build.
 """
 import json
@@ -42,7 +43,8 @@ def generate(go, schemas):
 use super::null_vec;
 use serde::{Deserialize, Serialize};"""
     for name in NAMES:
-        yield "\n#[derive(Default, Deserialize, Serialize)]\n#[serde(default)]"
+        extra = "Clone, " if name == "ChatAttachment" else ""
+        yield f"\n#[derive({extra}Default, Deserialize, Serialize)]\n#[serde(default)]"
         yield f"pub(crate) struct {name} {{"
         exported = set()
         for line in go[name].splitlines():
@@ -72,6 +74,13 @@ use serde::{Deserialize, Serialize};"""
             if key == "type":
                 key = "r#type"
             yield f"    pub {key}: {rust},"
+            # Explicit, backwards-compatible additions to the old wire types.
+            if (name, key) == ("ChatTurn", "retryable"):
+                yield '    #[serde(skip_deserializing, skip_serializing_if = "String::is_empty")]'
+                yield '    pub resume_policy: String,'
+            if (name, key) == ("Usage", "cached"):
+                yield '    #[serde(skip_serializing_if = "Option::is_none")]'
+                yield '    pub cache_created: Option<i64>,'
         yield "}"
         assert exported == set(schemas[name]["properties"]) - {"$schema"}, name
 
