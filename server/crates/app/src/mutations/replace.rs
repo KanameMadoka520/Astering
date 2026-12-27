@@ -199,8 +199,17 @@ async fn apply(
         for &key in ids {
             let project = edits.destination.unwrap_or(projects[&key]);
             if let Some(list) = &edits.assignees {
-                assignments
-                    .extend(tasks::assign(&mut tx, project, TaskId(key), actor, list, true).await?);
+                assignments.extend(
+                    tasks::assignees::assign_during_edit(
+                        &mut tx,
+                        project,
+                        TaskId(key),
+                        actor,
+                        list,
+                        true,
+                    )
+                    .await?,
+                );
             }
             if !edits.ops.is_empty() {
                 apply_patch(app, &mut tx, actor, TaskId(key), project, edits.ops.clone()).await?;

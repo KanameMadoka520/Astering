@@ -145,3 +145,9 @@ witness48 在 gate48（二进制 SHA-256 `b0002a184e2da191a4343e104befe4678f4fc8
 执行 `tools/rewrite/lab run python3 -Bu tools/rewrite/nested_patch.py`。nested1 在候选上暴露数组写入缺失。nested2 验证八种语法。额外验证删除对象成员时，nested3 和 nested4 实测旧端会把嵌套标记之外的整个 frontend_settings 也清空。nested5 候选把嵌套 undefined 存成了字面量。修正后，gate55 的 nested6 依次旧写、新写、旧读均通过。新版只移除指定成员，保留其余偏好以及带引号的字面量。脚本在旧端复现后重建那两个合成偏好用于跨版复读。
 
 简写限制为 64 个键或数组项、32 层。文件导入、通配、交换、负下标和同一父键下混合赋值与下标操作不在本实现中。仍需对照其余非典型调用，不能按全部第三方简写语法签收。
+
+### 关联变更与增量同步
+
+gate53 的 events-before 证实添加标签后任务及项目更新时间均未推进。单独变更任务标签和负责人现会在已有写锁内更新任务，以及 CalDAV 使用的项目时间。任务更新由现有触发器在事务内派发。仅更新时间时暂时抑制单独的项目编辑事件并恢复本事务的捕获设置。完整任务更新自带任务事件，不再重复调用该路径。
+
+gate55 的 events-after 在临时 PostgreSQL 上用 `tools/rewrite/lab run python3 -Bu tools/rewrite/related_events.py` 通过。逐次断言两处时钟、队列长度、事件名称和顺序、发起人和目标任务。覆盖标签增删及批量替换、负责人加减及重复移除、公告与过期修订、评论增改删。重复、被拒及冲突请求不产生额外事件。未启用投递器。link55 的九组 HTTP 复查同时通过，第三方最终投递仍需单独验证。

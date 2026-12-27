@@ -359,6 +359,7 @@ pub(crate) async fn attach_in(
         SELECT $1,$2,now() WHERE NOT EXISTS(SELECT FROM label_tasks WHERE task_id=$1 AND label_id=$2) RETURNING created")
         .bind(task).bind(id).fetch_optional(&mut *db).await?
         .ok_or(Problem::Request(StatusCode::BAD_REQUEST,8001,"This label already exists on the task."))?;
+    mutations::sync_task_links(db, task).await?;
     Ok(time)
 }
 async fn detach(
@@ -381,7 +382,7 @@ pub(crate) async fn detach_in(db: &mut PgConnection, task: TaskId, id: i64) -> R
     if result.rows_affected() == 0 {
         return Err(Problem::denied());
     }
-    Ok(())
+    mutations::sync_task_links(db, task).await
 }
 #[derive(Deserialize)]
 struct LabelId {
@@ -417,6 +418,7 @@ async fn replace(
     .bind(ids)
     .execute(&mut *tx)
     .await?;
+    mutations::sync_task_links(&mut tx, task).await?;
     tx.commit().await?;
     app.audit(&actor, TaskEvent::Updated(task.0));
     Ok(app.envelope("LabelTaskBulk", json!({"labels":labels})))

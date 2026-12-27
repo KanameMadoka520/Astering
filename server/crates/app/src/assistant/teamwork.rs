@@ -290,7 +290,7 @@ async fn apply(
             events = if add {
                 tasks::assign(db, p, task, actor, &[uid], false).await?
             } else {
-                assignees::remove_in(db, p, task, uid).await?
+                assignees::remove_in(db, task, uid).await?
             };
             if !events.is_empty() {
                 events.push(TaskEvent::Updated(task.0));

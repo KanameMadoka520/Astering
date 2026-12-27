@@ -140,6 +140,22 @@ pub(crate) async fn assign(
     requested: &[i64],
     replace: bool,
 ) -> Result<Vec<TaskEvent>> {
+    let changes = assign_during_edit(db, p, id, actor, requested, replace).await?;
+    if !changes.is_empty() {
+        mutations::sync_task_links(db, id).await?;
+    }
+    Ok(changes)
+}
+
+/// A full task update already changes both timestamps and emits its own event.
+pub(crate) async fn assign_during_edit(
+    db: &mut PgConnection,
+    p: ProjectId,
+    id: TaskId,
+    actor: &dyn Subject,
+    requested: &[i64],
+    replace: bool,
+) -> Result<Vec<TaskEvent>> {
     let old = sqlx::query_scalar::<_, i64>("SELECT user_id FROM task_assignees WHERE task_id=$1")
         .bind(id)
         .fetch_all(&mut *db)
@@ -183,20 +199,12 @@ pub(crate) async fn assign(
         crate::notifications::subscriptions::implicit(db, id, p, &adding).await?;
         crate::notifications::events::assigned(db, actor, p, id, &adding).await?;
     }
-    touch(db, p).await?;
     changes.extend(
         adding
             .into_iter()
             .map(|user| TaskEvent::Assigned { task: id.0, user }),
     );
     Ok(changes)
-}
-async fn touch(db: &mut PgConnection, p: ProjectId) -> Result<()> {
-    sqlx::query("UPDATE projects SET updated=clock_timestamp() WHERE id=$1")
-        .bind(p)
-        .execute(db)
-        .await?;
-    Ok(())
 }
 async fn add(
     State(app): State<Application>,
@@ -235,8 +243,8 @@ async fn remove(
     if uid <= 0 {
         return Err(Problem::invalid());
     }
-    let (mut tx, p) = mutations::begin_task(&app, &actor, id, None).await?;
-    let changes = remove_in(&mut tx, p, id, uid).await?;
+    let (mut tx, _) = mutations::begin_task(&app, &actor, id, None).await?;
+    let changes = remove_in(&mut tx, id, uid).await?;
     tx.commit().await?;
     audit(&app, &actor, id, changes);
     Ok(StatusCode::NO_CONTENT)
@@ -244,7 +252,6 @@ async fn remove(
 
 pub(crate) async fn remove_in(
     db: &mut PgConnection,
-    p: ProjectId,
     id: TaskId,
     uid: i64,
 ) -> Result<Vec<TaskEvent>> {
@@ -253,10 +260,10 @@ pub(crate) async fn remove_in(
         .bind(uid)
         .execute(&mut *db)
         .await?;
-    touch(db, p).await?;
     Ok(if removed.rows_affected() == 0 {
         Vec::new()
     } else {
+        mutations::sync_task_links(db, id).await?;
         vec![TaskEvent::Unassigned {
             task: id.0,
             user: uid,
