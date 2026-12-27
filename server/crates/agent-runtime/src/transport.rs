@@ -129,6 +129,15 @@ impl Provider {
 
 #[async_trait]
 pub trait Gateway: Send + Sync {
+    /// An isolated gateway must never start model discovery on the network.
+    async fn models(
+        &self,
+        _base: &str,
+        _protocol: &str,
+        _key: String,
+    ) -> Result<serde_json::Value> {
+        Err(Failure::Unavailable)
+    }
     /// Download only after a domain has established provenance and permission.
     /// No implicit network traffic in isolated or mock gateways.
     async fn public_picture(&self, _url: Url) -> Result<Vec<u8>> {
@@ -154,6 +163,9 @@ pub trait Gateway: Send + Sync {
 pub struct Network;
 #[async_trait]
 impl Gateway for Network {
+    async fn models(&self, base: &str, protocol: &str, key: String) -> Result<serde_json::Value> {
+        crate::list_models(base, protocol, key).await
+    }
     async fn public_picture(&self, url: Url) -> Result<Vec<u8>> {
         if url.scheme() != "https"
             || url.domain().is_none()

@@ -147,3 +147,28 @@ pub(crate) async fn isolated(flow: impl AsyncFnOnce(&PgPool, PgConnectOptions)) 
         std::panic::resume_unwind(e)
     }
 }
+
+/// Optional evidence for isolated protocol tests. The registered template is
+/// safe to record, the actual URL and request/response data are not.
+pub(crate) fn observe(router: Router) -> Router {
+    if std::env::var("ASTERING_TEST_WITNESS").as_deref() != Ok("1") {
+        return router;
+    }
+    use axum::{
+        extract::MatchedPath,
+        http::Method,
+        middleware::{Next, from_fn},
+    };
+    router.route_layer(from_fn(
+        |method: Method, path: MatchedPath, req: Request<Body>, next: Next| async move {
+            let response = next.run(req).await;
+            println!(
+                "A3_HTTP {} {} {}",
+                method,
+                path.as_str(),
+                response.status().as_u16()
+            );
+            response
+        },
+    ))
+}

@@ -76,7 +76,7 @@ pub(super) async fn models(
     };
     match timeout(
         Duration::from_secs(30),
-        astering_agent_runtime::list_models(&url, &protocol, key),
+        api.gateway.models(&url, &protocol, key),
     )
     .await
     {
@@ -201,32 +201,30 @@ async fn test_chat(api: &Api, provider: &Provider) -> std::result::Result<Value,
         .await?;
     let mut warning = "tool_test_unverified";
     if !reply.message.tool_calls.is_empty() {
-        if reply.message.tool_calls.len() > 16
-            || reply
-                .message
-                .tool_calls
-                .iter()
-                .any(|c| c.function.name != "list_projects")
+        let [call] = reply.message.tool_calls.as_slice() else {
+            return Err(Failure::Malformed);
+        };
+        if call.function.name != "list_projects"
+            || call.id.trim().is_empty()
+            || !matches!(call.args(), Ok(Value::Object(args)) if args.is_empty())
         {
             return Err(Failure::Malformed);
         }
-        let results: Vec<_> = reply
-            .message
-            .tool_calls
-            .iter()
-            .map(|call| {
-                Message::tool(
-                    &call.id,
-                    r#"{"items":[],"total":0,"synthetic_connection_test":true}"#,
-                )
-            })
-            .collect();
+        let result = Message::tool(
+            &call.id,
+            r#"{"items":[],"total":0,"synthetic_connection_test":true}"#,
+        );
         messages.push(reply.message);
-        messages.extend(results);
+        messages.push(result);
         reply = api
             .gateway
             .request(provider, &messages, &tools, &mut discard)
             .await?;
+        // The probe is complete only after a final reply. A provider returning
+        // text together with another tool request is still in the tool loop.
+        if !reply.message.tool_calls.is_empty() {
+            return Err(Failure::Malformed);
+        }
         warning = "";
     }
     let text = reply.message.content;

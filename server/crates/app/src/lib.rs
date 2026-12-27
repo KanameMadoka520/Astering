@@ -296,6 +296,8 @@ impl Application {
             .with_state(self.clone())
             .merge(self.0.auth.router())
             .merge(assistant);
+        #[cfg(test)]
+        let v2 = test_http::observe(v2);
         let compatibility = legacy::routes(v2.clone());
         let password_url = format!("{}user/settings/password-update", self.0.public_url);
         let api = Router::new()
