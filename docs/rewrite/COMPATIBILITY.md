@@ -56,3 +56,19 @@ CROSS_EVIDENCE="$ASTERING_LAB_DIR/compat/narrow" A3_PAIR_ENGINE=webkit A3_PAIR_W
 | 320 × 640 WebKit 触屏 | 通过 | 通过 | 通过 | 通过 |
 
 三次实验分别记录在 pair7、pair8、pair6。每格均覆盖登录、进入已有看板、读已有卡片、从栏目新建一张卡片、仅发出一次创建请求、刷新后回读、核对表内项目与栏目标识、无权账户无法读取。最后停止两个服务，互换各自数据库和文件，再由另一套服务读取前一版写入的每张卡片。此结果只覆盖该流程，未替代 Android 实机、跨版本 Service Worker 和长时间离线恢复测试。
+
+## 逐接口观测与看板录像
+
+使用隔离目录指定 ASTERING_LAB_DIR，设置 ASTERING_TEST_PROFILE 为已冻结的 Rust 构建目录名。按[会话测试](CONVERSATIONS.md)准备合成数据助手并让本机 Python 能导入 pyotp。保持实验目录私有，勿将截图、录像和观测目录加入仓库。
+
+```sh
+tools/rewrite/lab run python3 -B tools/rewrite/observe.py --out witness32
+python3 -B tools/rewrite/witness_report.py witness32
+tools/rewrite/lab run python3 -B tools/rewrite/walkthrough.py
+```
+
+[观测器](../../tools/rewrite/observe.py)跟踪测试进程的 HTTP 交互，限定目标主机和 API 方法。只收集各版响应状态和对应测试名。离线报告从通过的脚本及方法清单重建。生成器要求全部套件存在且脚本、目录指纹符合本轮记录。报告中没有请求实参、实际账户、请求头、响应正文或服务地址。经浏览器断网复核 1366、390、320 像素宽度的搜索、筛选、重置和详情，wi-ui1 通过。
+
+witness32 使用 SHA256 为 `1adc2a0ea9864c36cccada100e02743c4bacd7193ac9efc8e874ba065b7fac6e` 的固定候选，66 组通过。369 项方法中，315 项观察到 Rust 2xx，46 项仅有其他响应，8 项未捕获。间接调用、浏览器和独立测试程序的响应不一定进入此索引。观察到成功不能证明数据、权限和错误分支正确。新实现的验收结论只能在 PARITY.csv 中逐行给出。
+
+[操作录像](../../tools/rewrite/routes/walkthrough.mjs)使用两个真实浏览器上下文和合成项目 SEA。walk2 在 1366×820 和 390×844 触屏模拟下通过工作台进入项目，创建任务、打开详情、返回、移动到第二栏、完成并转至完成栏核对。初次脚本错误假设完成后仍留在第二栏，修正为按项目已配置的完成栏核对。两端都检查了可见的完成状态，最后通过 SQL 联查任务、栏目和视图核实落盘。录像开始于登录完成后，未包含输入凭据。

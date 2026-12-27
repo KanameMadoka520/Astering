@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Astering 3.0 · 接口实测索引</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f3f0;color:#171c20;font:15px/1.58 system-ui,sans-serif}
+main{width:min(1160px,94%);margin:auto}header{background:#161b20;color:white;overflow:hidden}header main{position:relative;padding:23px 0 29px;isolation:isolate}svg{position:absolute;z-index:-1;right:0;top:-47px;width:460px;opacity:.62}
+code,.mono,b,mark{font-family:ui-monospace,monospace;font-variant-numeric:tabular-nums}strong{font-size:21px;letter-spacing:-.7px}mark{font-size:13px;font-weight:700;background:#ffea00;padding:5px 8px;margin-left:10px}h1{font-size:clamp(28px,5vw,47px);letter-spacing:-1.6px;line-height:1.15;margin:25px 0 14px}p{margin:6px 0;max-width:740px}header p{color:#d7dde0}
+#metrics{display:grid;grid-template-columns:repeat(4,1fr);margin:18px 0 12px;gap:7px}
+button,input,select{font:inherit;background:white;color:inherit;border:1px solid #bec5c8;padding:8px 11px;min-width:0;border-radius:0}button,select{cursor:pointer}button{text-align:left}button:hover,summary:hover{background:#fffad9}:focus-visible{outline:3px solid #0064ac;outline-offset:1px}
+button b{font-size:32px;line-height:1.2;display:block}button span{font-size:13px}button[aria-pressed=true]{background:#ffea00;border-color:#171c20;box-shadow:inset 0 3px #171c20}
+#grid{display:grid;grid-template-columns:repeat(62,1fr);gap:3px;background:#fff;padding:12px;border:1px solid #c9cdd0}
+i{display:block;aspect-ratio:1;background:#d6dbdd}i.ok{background:#24765d}i.only{background:#cc651d}i.hide{opacity:.12}
+legend{padding:0;font-size:13px;color:#445059;display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:8px}legend i,summary i{display:inline-block;width:11px;flex-shrink:0}
+nav{display:flex;align-items:center;gap:7px;padding:13px 0;background:#f2f3f0;position:sticky;z-index:2;top:0}input{flex:1}output{font-size:14px;min-width:5.5em;text-align:right}
+details{border-top:1px solid #c8ced0;background:#fff}details[open]{border-top:3px solid #13181d}details[open] summary{background:#fffad9}
+summary{display:grid;grid-template-columns:74px 64px 1.15fr 1fr 102px 17px;align-items:center;gap:10px;cursor:pointer;list-style:none;padding:13px 14px;font-size:14px}
+summary::-webkit-details-marker{display:none}summary::after{content:"＋";font-weight:700}details[open] summary::after{content:"−"}
+code,dd,footer{overflow-wrap:anywhere}code{font-size:13px}summary span{font-size:12px;display:flex;align-items:center;gap:5px}summary b{font-size:12px;text-align:center;padding:3px;background:#edf0f2}
+dl{margin:0;padding:12px 18px 22px;display:grid;grid-template-columns:150px 1fr;gap:6px;font-size:14px}dt{font-weight:bold}dd{margin:0}footer{padding:25px 0 44px;color:#4c5860;font-size:13px}
+@media(max-width:730px){svg{opacity:.18}#metrics{grid-template-columns:1fr 1fr}#grid{grid-template-columns:repeat(31,1fr);padding:7px;gap:2px}summary{grid-template-columns:66px 59px 1fr 16px;gap:7px;padding:11px}summary code:nth-of-type(2),summary code:nth-of-type(3){grid-column:1/-1}summary span{grid-row:1;grid-column:3}summary::after{grid-column:4;grid-row:1}nav{display:grid;grid-template-columns:1fr auto auto}input{grid-column:1/-1}button b{font-size:26px}button span{font-size:12px}dt{padding-top:7px}dl{display:block;padding:6px 13px 16px}output{min-width:auto}legend{font-size:12px;gap:6px}}
+@media print{svg,nav,#grid{display:none}header{background:white;color:black}header p{color:black}details{break-inside:avoid}}
+</style>
+<header><main><svg viewBox="0 0 420 340" fill="none" stroke="#a3aeb4" aria-hidden="true">
+<defs><pattern id="g" width="17" height="17" patternUnits="userSpaceOnUse"><path d="M17 0H0V17" stroke-width=".55"/></pattern></defs>
+<path d="M0 0H420V340H0z" fill="url(#g)" stroke="none"/>
+<g transform="translate(255 172) rotate(-30)"><ellipse rx="187" ry="81"/><ellipse rx="216" ry="95"/><ellipse rx="244" ry="111"/><circle r="131" stroke-dasharray="1 6" stroke-width="8"/><path d="M-237 0H237M0 -191V191"/><path d="M-135 0H0V-83" stroke="#ffea00" stroke-width="3"/><circle cx="-135" r="7" stroke="#ffea00" fill="#ffea00"/><path d="M0 -28L6 -6L28 0L6 6L0 28L-6 6L-28 0L-6 -6Z" fill="#ffea00" stroke="none"/></g></svg>
+<strong>Astering</strong><mark>3.0 / LAB</mark>
+<h1>接口实测索引</h1><p id="intro"></p><p>每个方格对应一项旧版 SDK 方法。点击分类筛选，展开条目可查看返回状态、操作影响和待核对项。</p></main></header>
+<main><div id="metrics"></div><div id="grid" aria-hidden="true"></div>
+<legend><i class="ok"></i>观察到 2xx <i class="only"></i>仅其他响应 <i></i>本轮未记录</legend>
+<nav>
+<input type="search" aria-label="搜索接口和业务" placeholder="查编号、路径、任务、附件或授权…">
+<select aria-label="请求方法"><option value="">全部方法</option><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option></select>
+<button id="reset">清除筛选</button><output aria-live="polite"></output></nav>
+<section id="results"></section>
+<footer>本地隔离实验 · 仅统计通过断言的脚本发出的 HTTP 请求。状态码用于定位覆盖空白，逐项验收还要核对数据、权限、错误和副作用。<br>实验程序 SHA-256　<code id="digest"></code></footer></main>
+<script type="application/json" id="data">/*EVIDENCE*/</script>
+<script>
+const node = (name, value, css) => {
+ const el = document.createElement(name)
+ if (value) el.textContent = value
+ if (css) el.className = css
+ return el
+}
+const {rows,sha,count}=JSON.parse(document.getElementById('data').textContent)
+document.getElementById('digest').textContent=sha
+document.getElementById('intro').textContent='合成数据 · '+count+' 组测试 · v2.7.1-aster.81 与 Rust 开发构建。2xx 表示请求成功，仍须逐项验收业务效果。'
+const metrics=document.getElementById('metrics'), grid=document.getElementById('grid'), results=document.getElementById('results')
+const query=document.querySelector('input'), method=document.querySelector('select'), statusLine=document.querySelector('output')
+let filter=''
+const labels={ok:'观察到 2xx',only:'仅其他响应',none:'本轮未记录'}
+const cards=rows.map(row=>{
+ const cell=node('i','',row.group)
+ cell.title=row.key+' · '+row.name
+ grid.append(cell)
+ const item=node('details'),head=node('summary')
+ const label=node('span')
+ label.append(node('i','',row.group),labels[row.group])
+ head.append(node('code',row.key),node('b',row.verb),node('code',row.path),node('code',row.name),label)
+ item.append(head)
+ item.addEventListener('toggle',()=>{
+  if (!item.open || item.children.length>1) return
+  const lines=node('dl')
+  for(const [name,value] of [
+   ['验收状态',row.state],['旧版响应',row.old],['新版响应',row.new],['成功请求所在测试',row.positive],['其他响应所在测试',row.other],['预期结果与副作用',row.effect],['授权核对',row.access],['异常和兼容',row.limits],['待核对项',row.remaining],['实现位置',row.code]
+  ]) lines.append(node('dt',name),node('dd',value||'本轮未记录'))
+  item.append(lines)
+ })
+ return {row,item,cell,text:Object.values(row).join(' ').toLowerCase()}
+})
+for(const [key,text] of [['','旧版 SDK 总数'],...Object.entries(labels)]){
+ const button=node('button')
+ button.dataset.key=key
+ button.append(node('b',String(rows.filter(r=>!key||r.group===key).length)),node('span',text))
+ button.onclick=()=>{filter=key;render()}
+ metrics.append(button)
+}
+function render(){
+ for (const button of metrics.children) button.setAttribute('aria-pressed',String(filter===button.dataset.key))
+ const selected=[]
+ const search=query.value.toLowerCase().trim()
+ for(const {row,item,cell,text} of cards){
+  const show=(!filter||row.group===filter)&&(!method.value||row.verb===method.value)&&text.includes(search)
+  cell.classList.toggle('hide',!show)
+  if(show)selected.push(item)
+ }
+ results.replaceChildren(...(selected.length?selected:[node('p','没有匹配项，请调整筛选条件。')]))
+ statusLine.textContent=selected.length+' / '+rows.length
+}
+document.getElementById('reset').onclick=()=>{query.value='';method.value='';filter='';render();query.focus()}
+query.oninput=method.onchange=render
+render()
+</script>
+</html>
