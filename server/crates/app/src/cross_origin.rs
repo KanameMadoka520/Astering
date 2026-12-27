@@ -203,6 +203,7 @@ fn requested_headers(headers: &HeaderMap) -> Result<Option<HeaderValue>, ()> {
                 | "mcp-protocol-version"
                 | "mcp-session-id"
                 | "x-requested-with"
+                | "x-vikunja-format"
                 | "x-vikunja-image-mode"
                 | "x-astering-filter-updated"
                 | "x-astering-project-updated"

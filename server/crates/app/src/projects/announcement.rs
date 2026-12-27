@@ -73,7 +73,7 @@ pub(super) async fn put(
     State(app): State<Application>,
     actor: SharedActor,
     Path(id): Path<ProjectId>,
-    Json(note): Json<Notice>,
+    crate::markup::Payload(note): crate::markup::Payload<Notice>,
 ) -> Result<Json<Value>> {
     update(app, actor, id, Write::Replace(note)).await
 }
@@ -81,7 +81,7 @@ pub(super) async fn patch(
     State(app): State<Application>,
     actor: SharedActor,
     Path(id): Path<ProjectId>,
-    crate::partial::Document(ops): crate::partial::Document,
+    crate::markup::Patch(ops): crate::markup::Patch,
 ) -> Result<Json<Value>> {
     update(app, actor, id, Write::Patch(ops)).await
 }

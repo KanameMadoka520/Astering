@@ -111,13 +111,14 @@ async fn read(
     State(app): State<Application>,
     actor: SharedActor,
     Path((id, cid)): Path<(TaskId, i64)>,
-) -> Result<Json<Value>> {
+    headers: axum::http::HeaderMap,
+) -> Result<Response> {
     let (mut tx, scope) = app.snapshot(&actor).await?;
     let permission = scope.read_one(project_id(&mut tx, id).await?)?;
     let mut item = one(&mut tx, id, cid).await?;
     item["max_permission"] = permission.into();
     tx.commit().await?;
-    Ok(app.envelope("TaskCommentReadBody", item))
+    crate::query::conditional(&headers, app.envelope("TaskCommentReadBody", item))
 }
 pub(crate) async fn list(
     State(app): State<Application>,
@@ -178,7 +179,7 @@ async fn create(
     State(app): State<Application>,
     actor: SharedActor,
     Path(id): Path<TaskId>,
-    Json(input): Json<Edit>,
+    crate::markup::Payload(input): crate::markup::Payload<Edit>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let text = body(input.comment).await?;
     let (mut tx, p) = begin_task(&app, &actor, id, None).await?;
@@ -276,7 +277,7 @@ async fn update(
     State(app): State<Application>,
     actor: SharedActor,
     Path(keys): Path<(TaskId, i64)>,
-    Json(input): Json<Edit>,
+    crate::markup::Payload(input): crate::markup::Payload<Edit>,
 ) -> Result<Json<Value>> {
     save(app, actor, keys, Change::Replace(input)).await
 }
@@ -284,7 +285,7 @@ async fn patch(
     State(app): State<Application>,
     actor: SharedActor,
     Path(keys): Path<(TaskId, i64)>,
-    crate::partial::Document(ops): crate::partial::Document,
+    crate::markup::Patch(ops): crate::markup::Patch,
 ) -> Result<Json<Value>> {
     save(app, actor, keys, Change::Patch(ops)).await
 }

@@ -87,7 +87,7 @@ pub(super) async fn project_search(
     directory(&app, &actor, Some(p), q).await
 }
 
-fn restrict_directory() -> bool {
+pub(crate) fn restrict_directory() -> bool {
     crate::config::read("SERVICE_ENABLEOPENIDTEAMUSERSEARCH")
         .is_some_and(|v| v.eq_ignore_ascii_case("true"))
 }

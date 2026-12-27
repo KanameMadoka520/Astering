@@ -247,7 +247,7 @@ pub(crate) async fn replace(
     State(app): State<Application>,
     actor: SharedActor,
     Path(id): Path<TaskId>,
-    Json(values): Json<Value>,
+    crate::markup::Payload(values): crate::markup::Payload<Value>,
 ) -> Result<Json<Value>> {
     if !values["title"].is_string() {
         return Err(Problem::invalid());
@@ -270,7 +270,7 @@ pub(crate) async fn replace(
 pub(crate) async fn update_batch(
     State(app): State<Application>,
     actor: SharedActor,
-    Json(body): Json<Batch>,
+    crate::markup::Payload(body): crate::markup::Payload<Batch>,
 ) -> Result<Json<Value>> {
     if body.fields.is_empty() {
         return Err(Problem::Request(

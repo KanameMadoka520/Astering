@@ -115,7 +115,10 @@ impl FromRequestParts<Application> for SharedActor {
             return Ok(Self::Key(crate::tokens::authorize(app, parts).await?));
         }
         match app.0.auth.authenticate(&parts.headers).await {
-            Ok(user) => Ok(Self::Human(Actor(user))),
+            Ok(user) => {
+                crate::markup::human(parts, user.user_id.get());
+                Ok(Self::Human(Actor(user)))
+            }
             Err(AuthError::TOKEN) => {
                 let link = app.0.auth.parse_link(&parts.headers)?;
                 let mut db = app.0.pool.acquire().await?;

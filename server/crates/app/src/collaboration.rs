@@ -7,6 +7,7 @@ mod accounts;
 pub(crate) use accounts::usage::{AiUsage, Usage};
 mod grants;
 pub(crate) use grants::agent;
+pub(crate) use grants::restrict_directory;
 mod teams;
 
 use crate::{

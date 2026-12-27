@@ -5,11 +5,32 @@ use std::borrow::Cow;
 pub(crate) fn checklists() -> ammonia::Builder<'static> {
     let mut rules = ammonia::Builder::default();
     rules
+        .add_tag_attributes("th", ["style"])
+        .add_tag_attributes("td", ["style"])
+        .add_tag_attributes("code", ["class"])
         .add_tag_attributes("ul", ["data-type"])
         .add_tag_attributes("ol", ["data-type"])
         .add_tag_attributes("li", ["data-type", "data-checked", "data-task-id"])
         .attribute_filter(|tag, name, value| {
+            if matches!(tag, "th" | "td") && name == "style" {
+                // Markdown tables generate a single alignment. Reconstruct
+                // one constant, never retain an inline user style sheet.
+                let safe = match value.trim().trim_end_matches(';').trim() {
+                    "text-align:left" | "text-align: left" => "text-align:left",
+                    "text-align:center" | "text-align: center" => "text-align:center",
+                    "text-align:right" | "text-align: right" => "text-align:right",
+                    _ => return None,
+                };
+                return Some(Cow::Borrowed(safe));
+            }
             let valid = match (tag, name) {
+                ("code", "class") => value.strip_prefix("language-").is_some_and(|lang| {
+                    (1..=64).contains(&lang.len())
+                        && lang.bytes().all(|c| {
+                            c.is_ascii_alphanumeric()
+                                || matches!(c, b'-' | b'_' | b'.' | b'+' | b'#')
+                        })
+                }),
                 ("ul" | "ol", "data-type") => value == "taskList",
                 ("li", "data-type") => value == "taskItem",
                 ("li", "data-checked") => matches!(value, "true" | "false"),
@@ -30,6 +51,25 @@ pub(crate) fn checklists() -> ammonia::Builder<'static> {
 #[cfg(test)]
 mod tests {
     use super::super::clean;
+
+    #[tokio::test]
+    async fn table_alignment_is_not_an_arbitrary_style() {
+        let text=clean(r#"<table><tr><th style="text-align: left;">A</th><td style="text-align:center">B</td><td style="text-align:right;background:url(http://invalid)">C</td></tr></table>"#.to_string()).await.unwrap();
+        assert_eq!(text.matches("style=").count(), 2);
+        assert!(
+            text.contains("text-align:left")
+                && text.contains("text-align:center")
+                && !text.contains("url(")
+        );
+    }
+    #[tokio::test]
+    async fn fenced_language_class_is_a_single_bounded_token() {
+        let code=clean(r#"<pre><code class="language-rs">let a</code></pre><code class="language-c++">c</code><code class="language-a extra">x</code><p class="language-js">a</p>"#.to_string()).await.unwrap();
+        assert_eq!(
+            code,
+            r#"<pre><code class="language-rs">let a</code></pre><code class="language-c++">c</code><code>x</code><p>a</p>"#
+        );
+    }
 
     #[tokio::test]
     async fn tiptap_round_trip_keeps_nested_states_ids_and_text_formatting() {

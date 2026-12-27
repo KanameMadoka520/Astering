@@ -122,9 +122,14 @@ async fn read(
     State(app): State<Application>,
     actor: SharedActor,
     Path(pid): Path<ProjectId>,
+    headers: axum::http::HeaderMap,
 ) -> Result<Response> {
     let (body, tag) = projection(&app, &actor, Some(pid), Page::parse(None, 1)?, true).await?;
-    project_response(&app, body, tag)
+    let mut res = crate::query::conditional(&headers, body)?;
+    if let Some(tag) = tag {
+        app.0.drive.expose_background_tag(res.headers_mut(), tag)?;
+    }
+    Ok(res)
 }
 
 pub(crate) async fn background_response(

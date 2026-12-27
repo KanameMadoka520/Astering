@@ -290,11 +290,12 @@ async fn read(
     actor: SharedActor,
     Path(id): Path<TaskId>,
     RawQuery(q): RawQuery,
-) -> Result<Json<Value>> {
+    headers: axum::http::HeaderMap,
+) -> Result<Response> {
     let (mut tx, scope) = app.snapshot(&actor).await?;
     let item = details(&app, &actor, &mut tx, &scope, id, q).await?;
     tx.commit().await?;
-    Ok(item)
+    crate::query::conditional(&headers, item)
 }
 
 async fn by_index(
@@ -302,6 +303,7 @@ async fn by_index(
     actor: SharedActor,
     Path((key, index)): Path<(String, i64)>,
     RawQuery(q): RawQuery,
+    headers: axum::http::HeaderMap,
 ) -> Result<Response> {
     let (mut tx, scope) = app.snapshot(&actor).await?;
     let p = match key.parse::<i64>() {
@@ -328,9 +330,8 @@ async fn by_index(
     .await?;
     let response =
         if let Some(id) = current {
-            details(&app, &actor, &mut tx, &scope, id, q)
-                .await?
-                .into_response()
+            let item = details(&app, &actor, &mut tx, &scope, id, q).await?;
+            crate::query::conditional(&headers, item)?
         } else {
             let (target,number)=sqlx::query_as::<_,(ProjectId,i64)>(
             "SELECT t.project_id,t.index FROM task_index_aliases a JOIN tasks t ON t.id=a.task_id

@@ -116,7 +116,7 @@ pub(super) async fn init_tree(
 pub(super) async fn create(
     State(app): State<Application>,
     actor: AccountActor,
-    Json(mut f): Json<Fields>,
+    crate::markup::Payload(mut f): crate::markup::Payload<Fields>,
 ) -> Result<(StatusCode, Json<Value>)> {
     f.validate().await?;
     let parent = f.parent_project_id.filter(|id| *id > 0);
@@ -327,7 +327,7 @@ pub(super) async fn replace(
     State(app): State<Application>,
     actor: AccountActor,
     Path(id): Path<ProjectId>,
-    Json(fields): Json<Fields>,
+    crate::markup::Payload(fields): crate::markup::Payload<Fields>,
 ) -> Result<Json<Value>> {
     update(&app, &actor, id, Some(fields), Vec::new()).await
 }
@@ -357,6 +357,17 @@ async fn update(
     } else {
         app.write(actor, id).await?
     };
+    if let Some(text) = crate::mutations::description_edit(&ops)
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT coalesce(description,'')=$2 FROM projects WHERE id=$1",
+        )
+        .bind(id)
+        .bind(text)
+        .fetch_one(&mut *tx)
+        .await?
+    {
+        return Err(Problem::unchanged());
+    }
     update_in(&mut tx, actor, id, fields, ops, changes_tree).await?;
     tx.commit().await?;
     app.audit(actor, Activity::ProjectUpdated(id.0));

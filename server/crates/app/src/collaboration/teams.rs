@@ -280,10 +280,10 @@ fn validate(team: &Team) -> Result<()> {
 pub(super) async fn create(
     State(app): State<Application>,
     actor: AccountActor,
-    Json(body): Json<Team>,
+    crate::markup::Payload(body): crate::markup::Payload<Team>,
 ) -> Result<Response> {
     validate(&body)?;
-    let description = ammonia::clean(&body.description.unwrap_or_default());
+    let description = crate::mutations::clean(body.description.unwrap_or_default()).await?;
     let mut tx = actor.begin(&app).await?;
     let now = Utc::now().naive_utc();
     let id:i64=sqlx::query_scalar("INSERT INTO teams(name,description,is_public,created_by_id,created,updated,external_id,issuer)
@@ -307,7 +307,7 @@ pub(super) async fn replace(
     actor: AccountActor,
     Path(id): Path<i64>,
     headers: HeaderMap,
-    Json(body): Json<Team>,
+    crate::markup::Payload(body): crate::markup::Payload<Team>,
 ) -> Result<Json<Value>> {
     update(&app, &actor, id, &headers, TeamEdit::Put(body)).await
 }
@@ -316,7 +316,7 @@ pub(super) async fn patch(
     actor: AccountActor,
     Path(id): Path<i64>,
     headers: HeaderMap,
-    crate::partial::Document(body): crate::partial::Document,
+    crate::markup::Patch(body): crate::markup::Patch,
 ) -> Result<Json<Value>> {
     update(&app, &actor, id, &headers, TeamEdit::Patch(body)).await
 }
@@ -350,7 +350,10 @@ async fn update(
         }
     };
     validate(&team)?;
-    let description = team.description.map(|s| ammonia::clean(&s));
+    let description = match team.description {
+        Some(text) => Some(crate::mutations::clean(text).await?),
+        None => None,
+    };
     sqlx::query(
         "UPDATE teams SET name=COALESCE($2,name),description=COALESCE($3,description),
         is_public=COALESCE($4,is_public),updated=$5 WHERE id=$1",

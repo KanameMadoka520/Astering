@@ -45,7 +45,7 @@ pub(crate) async fn create_batch(
     State(app): State<Application>,
     actor: SharedActor,
     Path(p): Path<ProjectId>,
-    Json(input): Json<Batch>,
+    crate::markup::Payload(input): crate::markup::Payload<Batch>,
 ) -> std::result::Result<(StatusCode, Json<Value>), Issue> {
     if !(1..=100).contains(&input.tasks.len()) {
         return Err(Problem::invalid().into());

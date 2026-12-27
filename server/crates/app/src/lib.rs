@@ -23,6 +23,7 @@ mod ldap;
 mod legacy;
 mod listener;
 mod live;
+mod markup;
 pub use listener::Listener;
 mod mutations;
 mod notes;
@@ -100,7 +101,9 @@ struct Actor(Principal);
 impl FromRequestParts<Application> for Actor {
     type Rejection = Problem;
     async fn from_request_parts(parts: &mut Parts, app: &Application) -> Result<Self> {
-        Ok(Self(app.0.auth.authenticate(&parts.headers).await?))
+        let actor = Self(app.0.auth.authenticate(&parts.headers).await?);
+        markup::human(parts, actor.id());
+        Ok(actor)
     }
 }
 impl Actor {
@@ -299,6 +302,7 @@ impl Application {
         #[cfg(test)]
         let v2 = test_http::observe(v2);
         let compatibility = legacy::routes(v2.clone(), self.0.page_max);
+        let v2 = v2.route_layer(axum::middleware::from_fn(markup::wire));
         let password_url = format!("{}user/settings/password-update", self.0.public_url);
         let api = Router::new()
             .merge(specification::routes(self))

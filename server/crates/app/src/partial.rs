@@ -6,12 +6,10 @@ use axum::extract::{FromRequest, Request};
 use serde_json::Value;
 pub(crate) struct Edits(pub Vec<Op>);
 
-impl<S: Send + Sync> FromRequest<S> for Edits {
+impl FromRequest<crate::Application> for Edits {
     type Rejection = Problem;
-    async fn from_request(req: Request, state: &S) -> Result<Self> {
-        let Document(value) = Document::<64>::from_request(req, state)
-            .await
-            .map_err(|e| Problem::Request(e.0, 0, "Invalid partial update."))?;
+    async fn from_request(req: Request, state: &crate::Application) -> Result<Self> {
+        let crate::markup::Patch(value) = crate::markup::Patch::from_request(req, state).await?;
         match value {
             Value::Object(o) => o
                 .into_iter()

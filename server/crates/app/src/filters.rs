@@ -217,7 +217,7 @@ async fn read(
 async fn create(
     State(app): State<Application>,
     actor: AccountActor,
-    Json(body): Json<Value>,
+    crate::markup::Payload(body): crate::markup::Payload<Value>,
 ) -> Result<(StatusCode, Json<Value>)> {
     Ok((StatusCode::CREATED, save(app, actor, None, body).await?))
 }
@@ -225,7 +225,7 @@ async fn put(
     State(app): State<Application>,
     actor: AccountActor,
     Path(id): Path<i64>,
-    Json(body): Json<Value>,
+    crate::markup::Payload(body): crate::markup::Payload<Value>,
 ) -> Result<Json<Value>> {
     save(app, actor, Some((id, false)), body).await
 }
@@ -233,7 +233,7 @@ async fn patch(
     State(app): State<Application>,
     actor: AccountActor,
     Path(id): Path<i64>,
-    crate::partial::Document(body): crate::partial::Document,
+    crate::markup::Patch(body): crate::markup::Patch,
 ) -> Result<Json<Value>> {
     save(app, actor, Some((id, true)), body).await
 }

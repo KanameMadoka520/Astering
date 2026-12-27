@@ -197,7 +197,7 @@ impl Fields {
 async fn create(
     State(app): State<Application>,
     actor: SharedActor,
-    Json(mut f): Json<Fields>,
+    crate::markup::Payload(mut f): crate::markup::Payload<Fields>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let actor = actor.require_account()?;
     f.validate().await?;
@@ -235,7 +235,7 @@ async fn patch(
     State(app): State<Application>,
     actor: SharedActor,
     Path(id): Path<i64>,
-    crate::partial::Document(ops): crate::partial::Document,
+    crate::markup::Patch(ops): crate::markup::Patch,
 ) -> Result<Json<Value>> {
     save(app, actor.require_account()?, id, None, ops).await
 }
@@ -243,7 +243,7 @@ async fn update(
     State(app): State<Application>,
     actor: SharedActor,
     Path(id): Path<i64>,
-    Json(f): Json<Fields>,
+    crate::markup::Payload(f): crate::markup::Payload<Fields>,
 ) -> Result<Json<Value>> {
     save(app, actor.require_account()?, id, Some(f), Value::Null).await
 }

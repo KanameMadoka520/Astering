@@ -38,6 +38,18 @@ pub struct Op {
     #[serde(default)]
     pub(crate) value: Value,
 }
+// Only single-field HTTP edits use the .81 no-op status. Never abort a
+// bulk edit, an agent transaction or a precondition test because one field
+// was already current. Callers must acquire the resource write lock first.
+pub(crate) fn description_edit(ops: &[Op]) -> Option<&str> {
+    if let [op] = ops
+        && matches!(op.op.as_str(), "add" | "replace")
+        && op.path == "/description"
+    {
+        return op.value.as_str();
+    }
+    None
+}
 async fn occupancy(
     conn: &mut PgConnection,
     v: ViewId,
@@ -206,7 +218,7 @@ pub async fn create(
     State(app): State<Application>,
     actor: SharedActor,
     Path(p): Path<ProjectId>,
-    Json(task): Json<NewTask>,
+    crate::markup::Payload(task): crate::markup::Payload<NewTask>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let mut tx = app.write(&actor, p).await?;
     let item = create_in(&mut tx, &actor, p, task, uuid::Uuid::new_v4()).await?;
@@ -447,6 +459,17 @@ pub async fn patch(
         return Ok(app.envelope("Task", transfer::patch(&app, &actor, id, ops).await?));
     }
     let (mut tx, p) = begin_task(&app, &actor, id, None).await?;
+    if let Some(text) = description_edit(&ops)
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT coalesce(description,'')=$2 FROM tasks WHERE id=$1",
+        )
+        .bind(id)
+        .bind(text)
+        .fetch_one(&mut *tx)
+        .await?
+    {
+        return Err(Problem::unchanged());
+    }
     let updated = ops.iter().any(|op| op.op != "test");
     let item = apply_patch(&app, &mut tx, &actor, id, p, ops).await?;
     tx.commit().await?;
