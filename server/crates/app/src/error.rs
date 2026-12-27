@@ -40,6 +40,9 @@ impl Problem {
     pub fn no_bucket() -> Self {
         Self::Request(StatusCode::NOT_FOUND, 10001, "This bucket does not exist.")
     }
+    pub fn unchanged() -> Self {
+        Self::Request(StatusCode::NOT_MODIFIED, 0, "Not modified")
+    }
     pub fn invalid() -> Self {
         Self::Request(StatusCode::UNPROCESSABLE_ENTITY, 0, "validation failed")
     }
@@ -85,6 +88,7 @@ impl IntoResponse for Problem {
     fn into_response(self) -> Response {
         match self {
             Self::Auth(err) => err.into_response(),
+            Self::Request(StatusCode::NOT_MODIFIED, ..) => StatusCode::NOT_MODIFIED.into_response(),
             Self::Request(status, code, message) => {
                 let mut problem = json!({"status":status.as_u16(),"title":status.canonical_reason().unwrap_or("Error"),"detail":message});
                 if code != 0 {

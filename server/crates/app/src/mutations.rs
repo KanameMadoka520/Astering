@@ -409,7 +409,7 @@ pub async fn patch(
     State(app): State<Application>,
     actor: SharedActor,
     Path(id): Path<TaskId>,
-    Json(ops): Json<Vec<Op>>,
+    crate::partial::Edits(ops): crate::partial::Edits,
 ) -> Result<Json<Value>> {
     if ops.len() > 64 {
         return Err(Problem::invalid());
@@ -536,23 +536,4 @@ pub(crate) async fn apply_patch(
         mark(app, actor, tx, id, p, done, None).await?;
     }
     tasks::one(tx, actor, id).await
-}
-
-/// Top-level scalar JSON Patch for resources with no editable nested fields.
-/// Read-only fields and unknown operations are rejected before applying edits.
-pub(crate) fn scalar_patch(mut fields: Value, ops: Vec<Op>) -> Result<Value> {
-    if ops.is_empty() || ops.len() > 64 {
-        return Err(Problem::invalid());
-    }
-    for op in ops {
-        let name = op.path.strip_prefix('/').ok_or_else(Problem::invalid)?;
-        let slot = fields.get_mut(name).ok_or_else(Problem::invalid)?;
-        match op.op.as_str() {
-            "test" if *slot != op.value => return Err(Problem::conflict()),
-            "test" => {}
-            "add" | "replace" if !op.value.is_array() && !op.value.is_object() => *slot = op.value,
-            _ => return Err(Problem::invalid()),
-        }
-    }
-    Ok(fields)
 }

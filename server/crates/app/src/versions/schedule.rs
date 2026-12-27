@@ -1,7 +1,7 @@
 //! .81 daily saves use the server's IANA zone at 03:00. Polling is opt-in in
 //! migration labs. Schedule rows are also the multi-process execution lease.
 use super::*;
-use crate::mutations::{Op, scalar_patch};
+
 use chrono::{DateTime, Duration, TimeZone};
 use chrono_tz::Tz;
 use std::time::Duration as Sleep;
@@ -65,13 +65,13 @@ pub(super) async fn put(
     Path(p): Path<i64>,
     Json(setting): Json<Setting>,
 ) -> Result<Json<Value>> {
-    change(app, actor, p, Some(setting.enabled), vec![]).await
+    change(app, actor, p, Some(setting.enabled), Value::Null).await
 }
 pub(super) async fn patch(
     State(app): State<Application>,
     actor: SharedActor,
     Path(p): Path<i64>,
-    Json(ops): Json<Vec<Op>>,
+    crate::partial::Document(ops): crate::partial::Document,
 ) -> Result<Json<Value>> {
     change(app, actor, p, None, ops).await
 }
@@ -80,13 +80,13 @@ async fn change(
     actor: SharedActor,
     p: i64,
     set: Option<bool>,
-    ops: Vec<Op>,
+    ops: Value,
 ) -> Result<Json<Value>> {
     let (mut tx, archived, _) = begin(&app, &actor, p, 2).await?;
     let old = find(&mut tx, p).await?;
     let enabled = match set {
         Some(flag) => flag,
-        None => scalar_patch(json!({"enabled":old.is_some()}), ops)?["enabled"]
+        None => crate::partial::scalar(json!({"enabled":old.is_some()}), ops)?["enabled"]
             .as_bool()
             .ok_or(INVALID)?,
     };

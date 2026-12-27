@@ -5,7 +5,7 @@ use super::*;
 use crate::access::AccountActor;
 use crate::access::TaskEvent;
 use crate::{
-    mutations::{Op, begin_task, clean, color_valid, scalar_patch},
+    mutations::{begin_task, clean, color_valid},
     query::conditional,
 };
 use axum::{
@@ -234,7 +234,7 @@ async fn patch(
     State(app): State<Application>,
     actor: AccountActor,
     Path(id): Path<i64>,
-    Json(ops): Json<Vec<Op>>,
+    crate::partial::Document(ops): crate::partial::Document,
 ) -> Result<Json<Value>> {
     save(app, actor, id, None, ops).await
 }
@@ -244,14 +244,14 @@ async fn update(
     Path(id): Path<i64>,
     Json(f): Json<Fields>,
 ) -> Result<Json<Value>> {
-    save(app, actor, id, Some(f), vec![]).await
+    save(app, actor, id, Some(f), Value::Null).await
 }
 async fn save(
     app: Application,
     actor: AccountActor,
     id: i64,
     fields: Option<Fields>,
-    ops: Vec<Op>,
+    ops: Value,
 ) -> Result<Json<Value>> {
     let mut tx = actor.begin(&app).await?;
     let old = one(&mut tx, &actor, id, true).await?;
@@ -259,7 +259,8 @@ async fn save(
         Some(f) => f,
         None => {
             let input = json!({"title":old["title"],"description":old["description"],"hex_color":old["hex_color"]});
-            serde_json::from_value(scalar_patch(input, ops)?).map_err(|_| Problem::invalid())?
+            serde_json::from_value(crate::partial::scalar(input, ops)?)
+                .map_err(|_| Problem::invalid())?
         }
     };
     f.validate().await?;

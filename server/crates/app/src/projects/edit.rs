@@ -297,7 +297,7 @@ pub(super) async fn patch(
     State(app): State<Application>,
     actor: AccountActor,
     Path(id): Path<ProjectId>,
-    Json(ops): Json<Vec<Op>>,
+    crate::partial::Edits(ops): crate::partial::Edits,
 ) -> Result<Json<Value>> {
     if ops.is_empty() || ops.len() > 32 {
         return Err(Problem::invalid());

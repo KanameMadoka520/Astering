@@ -61,13 +61,13 @@ pub(crate) async fn patch(
     State(app): State<Application>,
     actor: SharedActor,
     Path((id, v)): Path<(TaskId, ViewId)>,
-    Json(ops): Json<Vec<Op>>,
+    crate::partial::Document(ops): crate::partial::Document,
 ) -> Result<Json<Value>> {
     change(app, actor, id, v, Change::Patch(ops)).await
 }
 enum Change {
     Set(Policy),
-    Patch(Vec<Op>),
+    Patch(Value),
 }
 async fn change(
     app: Application,
@@ -107,7 +107,8 @@ async fn apply(
         Change::Set(full) => full,
         Change::Patch(ops) => {
             let fields = json!({"repeat_return_mode":original.repeat_return_mode,"repeat_return_bucket_id":original.repeat_return_bucket_id});
-            serde_json::from_value(scalar_patch(fields, ops)?).map_err(|_| Problem::invalid())?
+            serde_json::from_value(crate::partial::scalar(fields, ops)?)
+                .map_err(|_| Problem::invalid())?
         }
     };
     let target = BucketId(policy.repeat_return_bucket_id);

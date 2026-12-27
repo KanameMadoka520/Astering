@@ -97,12 +97,10 @@ async fn begin(app: &Application, actor: &AccountActor) -> Result<Tx> {
     let mut tx = actor.begin(app).await?;
     // .81 has no partial unique index. Serialize even when a user has no
     // running row yet; the second start observes the committed first one.
-    sqlx::query(
-        "SELECT pg_advisory_xact_lock(0,hashtext('astering-time:'||$1::bigint::text))",
-    )
-    .bind(actor.id())
-    .execute(&mut *tx)
-    .await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(0,hashtext('astering-time:'||$1::bigint::text))")
+        .bind(actor.id())
+        .execute(&mut *tx)
+        .await?;
     actor.revalidate(&mut tx).await?;
     enabled(app)?;
     Ok(tx)
@@ -210,7 +208,7 @@ pub(super) async fn patch(
     State(app): State<Application>,
     tracking: Tracking,
     Path(id): Path<i64>,
-    Json(body): Json<Value>,
+    crate::partial::Document(body): crate::partial::Document,
 ) -> Result<Json<Value>> {
     save(app, tracking.account()?, id, body, true).await
 }

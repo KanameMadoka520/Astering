@@ -233,11 +233,27 @@ async fn patch(
     State(app): State<Application>,
     actor: AccountActor,
     Path(id): Path<i64>,
-    Json(body): Json<Value>,
+    crate::partial::Document(body): crate::partial::Document,
 ) -> Result<Json<Value>> {
     save(app, actor, Some((id, true)), body).await
 }
 fn patched(mut doc: Value, body: Value) -> Result<Value> {
+    if let Some(changes) = body.as_object() {
+        if !changes.keys().all(|k| {
+            matches!(
+                k.as_str(),
+                "title" | "description" | "is_favorite" | "filters"
+            )
+        }) {
+            return Err(Problem::invalid());
+        }
+        let old = doc.clone();
+        json_patch::merge(&mut doc, &body);
+        if old == doc {
+            return Err(Problem::unchanged());
+        }
+        return Ok(doc);
+    }
     let ops = body
         .as_array()
         .filter(|v| !v.is_empty() && v.len() <= 64)

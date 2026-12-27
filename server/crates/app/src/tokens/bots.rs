@@ -2,10 +2,7 @@
 //! owner's project grants, password, administrative role or browser session.
 mod remove;
 use super::*;
-use crate::{
-    mutations::{Op, scalar_patch},
-    query::conditional,
-};
+use crate::query::conditional;
 use axum::{http::HeaderMap, response::Response};
 
 pub(super) fn routes() -> Router<Application> {
@@ -238,17 +235,14 @@ async fn patch(
     actor: Actor,
     Path(id): Path<i64>,
     headers: HeaderMap,
-    Json(body): Json<Value>,
+    crate::partial::Document(body): crate::partial::Document,
 ) -> Result<Json<Value>> {
     save(app, actor, id, headers, body, true).await
 }
 fn partial(bot: &Bot, body: Value) -> Result<Value> {
     let mut editable = json!({"name":bot.name,"username":bot.username,"status":bot.status});
     match body {
-        Value::Array(_) => {
-            let ops: Vec<Op> = serde_json::from_value(body).map_err(|_| Problem::invalid())?;
-            scalar_patch(editable, ops)
-        }
+        Value::Array(_) => crate::partial::scalar(editable, body),
         Value::Object(map) => {
             for (key, value) in map {
                 let field = editable.get_mut(&key).ok_or_else(Problem::invalid)?;

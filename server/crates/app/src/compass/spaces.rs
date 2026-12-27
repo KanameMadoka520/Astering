@@ -223,7 +223,7 @@ pub(super) async fn patch(
     State(app): State<Application>,
     actor: AccountActor,
     Path(sid): Path<i64>,
-    Json(fields): Json<Value>,
+    crate::partial::Document(fields): crate::partial::Document,
 ) -> Result<Json<Value>> {
     save(&app, &actor, sid, Edit::Patch(fields)).await
 }

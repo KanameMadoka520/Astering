@@ -266,8 +266,8 @@ pub(super) struct Team {
     description: Option<String>,
     is_public: Option<bool>,
 }
-fn validate(team: &Team, partial: bool) -> Result<()> {
-    if (!partial && team.name.is_none())
+fn validate(team: &Team) -> Result<()> {
+    if team.name.is_none()
         || team
             .name
             .as_ref()
@@ -282,7 +282,7 @@ pub(super) async fn create(
     actor: AccountActor,
     Json(body): Json<Team>,
 ) -> Result<Response> {
-    validate(&body, false)?;
+    validate(&body)?;
     let description = ammonia::clean(&body.description.unwrap_or_default());
     let mut tx = actor.begin(&app).await?;
     let now = Utc::now().naive_utc();
@@ -309,29 +309,48 @@ pub(super) async fn replace(
     headers: HeaderMap,
     Json(body): Json<Team>,
 ) -> Result<Json<Value>> {
-    update(&app, &actor, id, &headers, body, false).await
+    update(&app, &actor, id, &headers, TeamEdit::Put(body)).await
 }
 pub(super) async fn patch(
     State(app): State<Application>,
     actor: AccountActor,
     Path(id): Path<i64>,
     headers: HeaderMap,
-    Json(body): Json<Team>,
+    crate::partial::Document(body): crate::partial::Document,
 ) -> Result<Json<Value>> {
-    update(&app, &actor, id, &headers, body, true).await
+    update(&app, &actor, id, &headers, TeamEdit::Patch(body)).await
+}
+enum TeamEdit {
+    Put(Team),
+    Patch(Value),
 }
 async fn update(
     app: &Application,
     actor: &AccountActor,
     id: i64,
     headers: &HeaderMap,
-    team: Team,
-    partial: bool,
+    edit_request: TeamEdit,
 ) -> Result<Json<Value>> {
-    validate(&team, partial)?;
-    let description = team.description.map(|s| ammonia::clean(&s));
     let Edit { mut tx, .. } = edit(app, actor, id, false).await?;
     require_current(app, &mut tx, id, true, headers).await?;
+    let team = match edit_request {
+        TeamEdit::Put(team) => team,
+        TeamEdit::Patch(doc) => {
+            let (name, description, is_public): (String, String, bool) = sqlx::query_as(
+                "SELECT name,coalesce(description,''),is_public FROM teams WHERE id=$1",
+            )
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+            let projection = json!({"name":name,"description":description,"is_public":is_public});
+            let fields = crate::partial::scalar(projection, doc)?;
+            let mut team: Team = serde_json::from_value(fields).map_err(|_| Problem::invalid())?;
+            team.description.get_or_insert_with(String::new);
+            team
+        }
+    };
+    validate(&team)?;
+    let description = team.description.map(|s| ammonia::clean(&s));
     sqlx::query(
         "UPDATE teams SET name=COALESCE($2,name),description=COALESCE($3,description),
         is_public=COALESCE($4,is_public),updated=$5 WHERE id=$1",
@@ -339,11 +358,7 @@ async fn update(
     .bind(id)
     .bind(team.name)
     .bind(description)
-    .bind(if partial {
-        team.is_public
-    } else {
-        Some(team.is_public.unwrap_or(false))
-    })
+    .bind(team.is_public.unwrap_or(false))
     .bind(Utc::now().naive_utc())
     .execute(&mut *tx)
     .await?;

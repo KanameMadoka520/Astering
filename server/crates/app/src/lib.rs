@@ -28,6 +28,7 @@ mod mutations;
 mod notes;
 mod notifications;
 mod openid;
+mod partial;
 mod projects;
 mod query;
 mod realtime;

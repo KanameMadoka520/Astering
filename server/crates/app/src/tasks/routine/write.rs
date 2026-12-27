@@ -1,6 +1,6 @@
 use super::*;
 use crate::access::TaskEvent;
-use mutations::{Op, begin_task, scalar_patch};
+use mutations::begin_task;
 
 fn stale() -> Problem {
     Problem::Request(
@@ -11,7 +11,7 @@ fn stale() -> Problem {
 }
 enum Update {
     Put(Settings),
-    Patch(Vec<Op>),
+    Patch(Value),
 }
 pub(super) async fn replace(
     State(app): State<Application>,
@@ -25,7 +25,7 @@ pub(super) async fn patch(
     State(app): State<Application>,
     actor: AccountActor,
     Path(id): Path<TaskId>,
-    Json(ops): Json<Vec<Op>>,
+    crate::partial::Document(ops): crate::partial::Document,
 ) -> Result<Json<Value>> {
     save(app, actor, id, Update::Patch(ops)).await
 }
@@ -69,8 +69,10 @@ async fn save_in(target: Target<'_>, update: Update) -> Result<()> {
     let old = current(app, db, actor, id, now).await?;
     let mut cfg = match update {
         Update::Put(cfg) => cfg,
-        Update::Patch(ops) => serde_json::from_value(scalar_patch(json!(old.row.settings), ops)?)
-            .map_err(|_| Problem::invalid())?,
+        Update::Patch(ops) => {
+            serde_json::from_value(crate::partial::scalar(json!(old.row.settings), ops)?)
+                .map_err(|_| Problem::invalid())?
+        }
     };
     if cfg.timezone.is_empty() {
         cfg.timezone = timezone(db, app, actor, "").await?

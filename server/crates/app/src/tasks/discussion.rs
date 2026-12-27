@@ -2,7 +2,7 @@ use super::*;
 use crate::access::TaskEvent;
 use crate::access::{SharedActor, Subject};
 use axum::http::StatusCode;
-use mutations::{Op, begin_task, clean, scalar_patch};
+use mutations::{begin_task, clean};
 use serde::Deserialize;
 
 pub(super) fn routes() -> Router<Application> {
@@ -231,7 +231,7 @@ async fn own(db: &mut PgConnection, actor: &SharedActor, id: TaskId, cid: i64) -
 }
 enum Change {
     Replace(Edit),
-    Patch(Vec<Op>),
+    Patch(Value),
 }
 async fn save(
     app: Application,
@@ -243,8 +243,10 @@ async fn save(
     let old = own(&mut tx, &actor, id, cid).await?;
     let edit = match input {
         Change::Replace(value) => value,
-        Change::Patch(ops) => serde_json::from_value(scalar_patch(json!({"comment":old}), ops)?)
-            .map_err(|_| Problem::invalid())?,
+        Change::Patch(ops) => {
+            serde_json::from_value(crate::partial::scalar(json!({"comment":old}), ops)?)
+                .map_err(|_| Problem::invalid())?
+        }
     };
     let text = body(edit.comment).await?;
     let updated = sqlx::query_scalar::<_, chrono::NaiveDateTime>(
@@ -282,7 +284,7 @@ async fn patch(
     State(app): State<Application>,
     actor: SharedActor,
     Path(keys): Path<(TaskId, i64)>,
-    Json(ops): Json<Vec<Op>>,
+    crate::partial::Document(ops): crate::partial::Document,
 ) -> Result<Json<Value>> {
     save(app, actor, keys, Change::Patch(ops)).await
 }

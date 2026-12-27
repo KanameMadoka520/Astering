@@ -324,7 +324,7 @@ pub(super) async fn patch(
     State(app): State<Application>,
     actor: SharedActor,
     Path(ids): Path<(ProjectId, ViewId)>,
-    Json(ops): Json<Vec<Op>>,
+    crate::partial::Edits(ops): crate::partial::Edits,
 ) -> Result<Json<Value>> {
     update(app, actor, ids, Edit::Patch(ops)).await
 }

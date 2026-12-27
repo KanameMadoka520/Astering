@@ -390,7 +390,7 @@ pub(super) async fn patch(
     State(app): State<Application>,
     actor: AccountActor,
     Path(id): Path<i64>,
-    Json(patch): Json<Value>,
+    crate::partial::Document(patch): crate::partial::Document,
 ) -> Result<Json<Value>> {
     Write::Patch(id, patch).save(&app, &actor).await
 }

@@ -197,7 +197,7 @@ pub(crate) async fn execute(
                 State(app.clone()),
                 AccountActor::from(actor),
                 Path(id(args, "id")?),
-                Json(data),
+                crate::partial::Document(data),
             )
             .await?
             .0

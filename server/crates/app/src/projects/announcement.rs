@@ -1,8 +1,5 @@
 use super::*;
-use crate::{
-    mutations::{Op, scalar_patch},
-    query::conditional,
-};
+use crate::query::conditional;
 use axum::{
     http::{HeaderMap, StatusCode},
     response::Response,
@@ -19,7 +16,7 @@ pub(super) struct Notice {
 
 enum Write {
     Replace(Notice),
-    Patch(Vec<Op>),
+    Patch(Value),
 }
 
 fn conflict() -> Problem {
@@ -84,7 +81,7 @@ pub(super) async fn patch(
     State(app): State<Application>,
     actor: AccountActor,
     Path(id): Path<ProjectId>,
-    Json(ops): Json<Vec<Op>>,
+    crate::partial::Document(ops): crate::partial::Document,
 ) -> Result<Json<Value>> {
     update(app, actor, id, Write::Patch(ops)).await
 }
@@ -102,7 +99,7 @@ async fn update(
         Write::Patch(ops) => {
             let fields =
                 json!({"revision":old["revision"],"title":old["title"],"content":old["content"]});
-            let value = scalar_patch(fields, ops).map_err(|e| {
+            let value = crate::partial::scalar(fields, ops).map_err(|e| {
                 if matches!(e, Problem::Request(StatusCode::CONFLICT, _, _)) {
                     conflict()
                 } else {
