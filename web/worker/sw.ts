@@ -72,6 +72,8 @@ function valid(response: Response, request: Request, formats: string[]) {
 
 // The page can identify a matching board build but cannot supply URLs.
 // Speculation is limited to two public files once per worker lifetime.
+const entry = build.files.find((path) => /^assets\/index-[a-zA-Z0-9_-]{8}\.js$/.test(path))
+const resume = entry ? 'astering:resume:' + entry.slice(-11, -3) : undefined
 const board = build.files.find((path) => /^assets\/Board-[a-zA-Z0-9_-]{8}\.js$/.test(path))
 const preparation = board ? 'astering:board:' + board.slice(-11, -3) : undefined
 const details = new Set(
@@ -134,6 +136,60 @@ function prepare(event: ExtendableMessageEvent) {
 		event.waitUntil(pending.finally(() => warming.delete(url)))
 	}
 }
+// A failed module load can stay rejected for the life of a document.
+// Recover before it reaches the module map, only for this build's public
+// scripts and styles. Bound retries across tabs when an origin is down.
+const retries: number[] = []
+function retryable(request: Request) {
+	return (
+		(request.destination === 'script' || request.destination === 'style') &&
+		!request.signal.aborted &&
+		worker.navigator.onLine !== false
+	)
+}
+function reserveRetry() {
+	const now = performance.now()
+	while (retries.length && now - retries[0] > 10000) retries.shift()
+	if (retries.length >= 3) return false
+	retries.push(now)
+	return true
+}
+// A fingerprint identifies an exact build file. Redirects (including
+// sign-in pages) must never be treated as that file or be retried.
+async function directAsset(request: Request) {
+	const response = await fetch(request, { redirect: 'manual' })
+	return response.type === 'opaqueredirect' && request.redirect !== 'manual' ? Response.error() : response
+}
+async function loadAsset(request: Request) {
+	if (!retryable(request)) return directAsset(request)
+	let response: Response | undefined
+	try {
+		response = await directAsset(request)
+		if (
+			![502, 503, 504].includes(response.status) ||
+			response.redirected ||
+			response.headers.has('retry-after') ||
+			!retryable(request) ||
+			!reserveRetry()
+		)
+			return response
+	} catch (error) {
+		if (!(error instanceof TypeError) || !retryable(request) || !reserveRetry()) throw error
+	}
+	await new Promise((resolve) => setTimeout(resolve, 140))
+	if (!retryable(request)) {
+		if (response) return response
+		throw new TypeError('Asset request interrupted')
+	}
+	// Keep an explicit server response if the second connection fails.
+	try {
+		return await directAsset(request)
+	} catch (error) {
+		if (response) return response
+		throw error
+	}
+}
+
 async function serve(event: FetchEvent, formats: string[]) {
 	const request = event.request
 	// A browser may disable Cache Storage, evict files or run out of space.
@@ -152,7 +208,7 @@ async function serve(event: FetchEvent, formats: string[]) {
 		if (hit && valid(hit, request, formats)) return hit
 		if (hit) await cache.delete(request).catch(() => undefined)
 	}
-	const response = await fetch(request)
+	const response = await loadAsset(request)
 	if (cache && valid(response, request, formats)) {
 		event.waitUntil(cache.put(request, response.clone()).catch(() => undefined))
 	}
@@ -193,6 +249,14 @@ worker.addEventListener('activate', (event) => {
 })
 worker.addEventListener('message', (event) => {
 	if (event.origin !== worker.location.origin) return
+	if (
+		resume &&
+		event.data === resume &&
+		event.source &&
+		'type' in event.source &&
+		event.source.type === 'window'
+	)
+		event.waitUntil(worker.clients.claim())
 	if (preparation && event.data === preparation) prepare(event)
 	if (event.data === 'getVersion') event.ports[0]?.postMessage({ version: build.version })
 	if (event.data === 'skipWaiting') event.waitUntil(worker.skipWaiting())

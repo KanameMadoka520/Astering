@@ -1,10 +1,14 @@
 /** File delivery and installed shortcuts against the real Rust router. */
-import { chromium, webkit } from '@playwright/test'
+import { workerVersion } from './worker-version.mjs'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { chromium, firefox, webkit } from '@playwright/test'
 import assert from 'node:assert/strict'
 const { LAB_ORIGIN: home, LAB_LOGIN, ENGINE = 'chromium', BROWSER_PATH } = process.env
 assert.ok(/^http:\/\/127\.0\.0\.1:\d+$/.test(home))
 assert.ok(LAB_LOGIN)
-const browser = await { chromium, webkit }[ENGINE].launch({ executablePath: BROWSER_PATH })
+const build = JSON.parse(readFileSync(join(process.env.A3_WEB, 'web-version.json'))).version
+const browser = await { chromium, firefox, webkit }[ENGINE].launch({ executablePath: BROWSER_PATH })
 try {
 	for (const width of ENGINE === 'chromium' ? [1366, 390] : [320]) {
 		const mobile = width < 600
@@ -29,7 +33,13 @@ try {
 				['month', 30],
 			]) {
 				const tasks = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/v2/tasks' && r.ok())
-				await page.goto(home + '/tasks/by/' + shortcut)
+				if (shortcut === 'week') await page.goto(home + '/tasks/by/' + shortcut)
+				else {
+					await Promise.all([
+						page.waitForNavigation({ waitUntil: 'load' }),
+						page.evaluate((path) => location.assign(path), '/tasks/by/' + shortcut),
+					])
+				}
 				await page.locator('.calendar-screen .cal-controls select').first().waitFor()
 				assert.equal(
 					await page.locator('.calendar-screen .cal-controls select').first().inputValue(),
@@ -40,7 +50,8 @@ try {
 				assert.equal(url.pathname, '/tasks/by/upcoming')
 				assert.equal(url.searchParams.get('to'), 'now+' + days + 'd')
 				assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
-				await page.waitForFunction(() => navigator.serviceWorker?.controller?.state === 'activated')
+				await page.waitForFunction(() => !!navigator.serviceWorker?.controller, undefined, { polling: 100 })
+				assert.equal(await page.evaluate(workerVersion), build)
 				assert.equal(await page.locator('link[rel="manifest"]').getAttribute('href'), '/manifest.webmanifest')
 			}
 			await page.goto(home + '/projects/9/64')

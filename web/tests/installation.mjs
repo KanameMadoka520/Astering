@@ -1,5 +1,6 @@
 /** Upgrade the real .81 service worker. Never intercept browser requests. */
-import { chromium, webkit } from '@playwright/test'
+import { workerVersion } from './worker-version.mjs'
+import { chromium, firefox, webkit } from '@playwright/test'
 import { readFileSync, readdirSync } from 'node:fs'
 import { createServer } from 'node:http'
 import assert from 'node:assert/strict'
@@ -15,12 +16,14 @@ const assets = readdirSync(join(dir, 'assets'))
 	.filter((n) => n.endsWith('.js'))
 	.sort()
 	.map((n) => '/assets/' + n)
-assert.ok(assets.length >= 17)
+assert.ok(assets.length >= 25)
+const style = '/assets/' + readdirSync(join(dir, 'assets')).find((n) => n.endsWith('.css'))
 const requests = []
 let upgraded = false
 const server = createServer((req, res) => {
 	const path = req.url
 	requests.push(path)
+
 	res.setHeader('cache-control', 'no-store')
 	if (path === '/sw.js') {
 		res.setHeader('content-type', 'text/javascript')
@@ -44,10 +47,28 @@ const server = createServer((req, res) => {
 		res.setHeader('content-type', 'application/json')
 		return res.end(JSON.stringify({ name: owner ? 'private-a' : null }))
 	}
+	if (path === style) {
+		if (requests.filter((p) => p === style).length === 1) {
+			res.statusCode = 504
+			return res.end()
+		}
+		res.setHeader('content-type', 'text/css')
+		return res.end(':root{--asset-probe:loaded}')
+	}
 	const i = assets.indexOf(path.split('?')[0])
 	if (i < 0) {
 		res.statusCode = 404
 		return res.end()
+	}
+	if (i >= 17 && i <= 24) {
+		const first = requests.filter((p) => p === path).length === 1
+		if (first || i === 18) {
+			res.statusCode = { 17: 503, 18: 502, 19: 429, 20: 403, 21: 404, 22: 503, 23: 504, 24: 502 }[i]
+			if (i === 22) res.setHeader('Retry-After', '5')
+			return res.end()
+		}
+		res.setHeader('content-type', 'application/javascript')
+		return res.end('export const loaded="asset"')
 	}
 	res.setHeader('content-type', 'application/javascript; charset=utf-8')
 	res.setHeader('cache-control', 'public, max-age=31536000, immutable')
@@ -58,8 +79,10 @@ const server = createServer((req, res) => {
 	if (i === 5) {
 		res.statusCode = 302
 		res.setHeader('location', assets[6])
+		res.setHeader('cache-control', 'no-store')
 		return res.end()
 	}
+	if (i === 6) return res.end('export const redirected = true')
 	if (i === 7) {
 		res.statusCode = 206
 		res.setHeader('content-range', 'bytes 0-2/9')
@@ -81,10 +104,11 @@ const server = createServer((req, res) => {
 server.listen(0, '127.0.0.1')
 await once(server, 'listening')
 const host = 'http://127.0.0.1:' + server.address().port
-const browser = await { chromium, webkit }[ENGINE].launch({ executablePath: BROWSER_PATH })
+const browser = await { chromium, firefox, webkit }[ENGINE].launch({ executablePath: BROWSER_PATH })
 try {
 	const context = await browser.newContext()
 	const page = await context.newPage()
+
 	await page.goto(host)
 	const second = await context.newPage()
 	await second.goto(host + '/other')
@@ -92,21 +116,11 @@ try {
 		const sw = navigator.serviceWorker
 		const reg = await sw.register('/sw.js', { updateViaCache: 'none' })
 		await sw.ready
-		const ask = async (worker) =>
-			new Promise((resolve, reject) => {
-				const channel = new MessageChannel()
-				const timeout = setTimeout(() => reject(new Error('no worker version')), 5000)
-				channel.port1.onmessage = (event) => {
-					clearTimeout(timeout)
-					resolve(event.data.version)
-					channel.port1.close()
-				}
-				worker.postMessage('getVersion', [channel.port2])
-			})
-		window.probe = { sw, reg, ask }
+
+		window.probe = { sw, reg }
 	})
 	await page.waitForFunction(() => window.probe.sw.controller !== null)
-	const active = () => page.evaluate(() => window.probe.ask(window.probe.sw.controller))
+	const active = () => page.evaluate(workerVersion)
 	await second.waitForFunction(() => navigator.serviceWorker.controller)
 	await second.locator('textarea').fill('retain across handoff')
 	const old = await active()
@@ -137,7 +151,7 @@ try {
 		})
 		await page.waitForFunction(() => window.probe.reg.waiting?.state === 'installed')
 		assert.equal(await active(), from)
-		assert.equal(await page.evaluate(() => window.probe.ask(window.probe.reg.waiting)), to)
+		assert.equal(await page.evaluate(workerVersion, 'waiting'), to)
 		await page.evaluate(() => {
 			const { sw, reg } = window.probe
 			window.previous = sw.controller
@@ -148,11 +162,14 @@ try {
 				window.previous !== window.probe.sw.controller && window.probe.sw.controller?.state === 'activated',
 		)
 		assert.equal(await active(), to)
+		// A second tab in Firefox can keep the worker wrapper at "activating"
+		// after activation. Require the replacement to answer with the new build.
 		await second.waitForFunction(
-			() =>
-				window.active !== navigator.serviceWorker.controller &&
-				navigator.serviceWorker.controller?.state === 'activated',
+			() => navigator.serviceWorker.controller && window.active !== navigator.serviceWorker.controller,
+			undefined,
+			{ polling: 100 },
 		)
+		assert.equal(await second.evaluate(workerVersion), to)
 		assert.equal(await second.locator('textarea').inputValue(), 'retain across handoff')
 		assert.equal(requests.filter((path) => path === '/other').length, 1)
 		assert.equal(requests.filter((p) => p === '/').length, 1)
@@ -177,10 +194,11 @@ try {
 		page.evaluate(
 			async ([url, headers]) => {
 				try {
-					const res = await fetch(url, { headers })
+					const res = await fetch(url, { headers, signal: AbortSignal.timeout(6000) })
 					const data = await res.text()
 					return [res.status, data.length, url.startsWith('/api/') ? data : null]
-				} catch {
+				} catch (error) {
+					if (error.name === 'TimeoutError') throw error
 					return null
 				}
 			},
@@ -188,10 +206,13 @@ try {
 		)
 	const url = '/api/v2/user'
 	assert.deepEqual((await get(url, { Authorization: 'Bearer fixture-a' })).slice(2), ['{"name":"private-a"}'])
+	// The hashed entry is never resolved to an alternative file.
+	assert.equal(await get(assets[5]), null)
+	assert.equal(requests.filter((path) => path === assets[6]).length, 0)
 	const live = await get(assets[0])
 	assert.equal(live[0], 200)
 	assert.equal(live[1], readFileSync(join(dir, assets[0]), 'utf8').length)
-	for (const id of [1, 2, 3, 4, 5, 7, 10, 11, 12, 13, 14, 15]) assert.ok(await get(assets[id]))
+	for (const id of [1, 2, 3, 4, 7, 10, 11, 12, 13, 14, 15]) assert.ok(await get(assets[id]), 'asset ' + id)
 	assert.ok(await get(assets[8], { Authorization: 'Bearer fixture-a' }))
 	assert.ok(await get(assets[9], { Range: 'bytes=0-5' }))
 	assert.ok(await get(assets[9] + '?key=x'))
@@ -228,6 +249,45 @@ try {
 		'PASS public allowlist, private responses, redirects, MIME, query, credentials, range, user change',
 		ENGINE,
 	)
+	// Use a real same-origin stylesheet request, which can run in no-cors mode.
+	const styled = await page.evaluate(
+		(href) =>
+			new Promise((resolve) => {
+				const link = document.createElement('link')
+				link.href = href
+				link.rel = 'stylesheet'
+				link.onload = () =>
+					resolve(getComputedStyle(document.documentElement).getPropertyValue('--asset-probe'))
+				link.onerror = () => resolve('error')
+				document.head.append(link)
+			}),
+		style,
+	)
+	assert.equal(styled, 'loaded')
+	assert.equal(requests.filter((path) => path === style).length, 2)
+	for (const [index, count, ok] of [
+		[17, 2, true],
+		[18, 2, false],
+		[19, 1, false],
+		[20, 1, false],
+		[21, 1, false],
+		[22, 1, false],
+		[23, 1, false],
+		[24, 1, false],
+	]) {
+		const path = assets[index]
+		const loaded = await page.evaluate(async (url) => {
+			try {
+				return (await import(url)).loaded === 'asset'
+			} catch {
+				return false
+			}
+		}, path)
+		assert.equal(loaded, ok, 'loaded ' + index)
+		assert.equal(requests.filter((p) => p === path).length, count, 'count ' + index)
+	}
+	assert.deepEqual(await entries(), [host + assets[0]])
+	console.log('PASS bounded asset retry, no retry after refusal, throttling or Retry-After', ENGINE)
 	upgraded = false
 	await upgrade(version, old)
 	assert.deepEqual(await entries(), [])

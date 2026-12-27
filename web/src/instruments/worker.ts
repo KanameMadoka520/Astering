@@ -2,10 +2,25 @@
 // tabs, evict private query data or force a waiting worker to activate.
 export function installWorker() {
 	if (!import.meta.env.PROD || !window.isSecureContext || !('serviceWorker' in navigator)) return
-	const register = () => {
-		void navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' }).catch(() => {
-			// The site and Android WebView work with HTTP caching alone.
-		})
+	const register = async () => {
+		const sw = navigator.serviceWorker
+		try {
+			const registration = await sw.register('/sw.js', { scope: '/', updateViaCache: 'none' })
+			// An installed worker can have a matching scope without controlling this
+			// navigation. Only an already active copy of this bundle can reclaim it.
+			const active = registration.active
+			if (
+				!sw.controller &&
+				active?.state === 'activated' &&
+				!registration.waiting &&
+				!registration.installing
+			) {
+				const entry = /\/assets\/index-([a-zA-Z0-9_-]{8})\.js$/.exec(import.meta.url)
+				if (entry) active.postMessage('astering:resume:' + entry[1])
+			}
+		} catch {
+			// HTTP caching still works if browser storage is unavailable.
+		}
 	}
 	if (document.readyState === 'complete') register()
 	else window.addEventListener('load', register, { once: true })
