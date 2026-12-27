@@ -1,4 +1,4 @@
-# 旧版出站配置与内网 MCP
+# 旧版出站配置、内网 MCP 和身份提供商
 
 ## 切换前
 
@@ -7,7 +7,7 @@
 | .81 设置 | 新服务的行为 | 仍需处理 |
 |---|---|---|
 | `webhooks.proxyurl`、`webhooks.proxypassword` 及 `outgoingrequests` 下的同名键 | 只允许空值。不会自动改成直连 | 使用代理的部署仍需等效的出站策略。不能直接切换 |
-| 两处 `allownonroutableips` | 只允许关闭。内网 MCP 可按下一节单独绑定 | 其他私网集成仍需逐个设计和验证 |
+| 两处 `allownonroutableips` | 只允许关闭。内网 MCP 和 OpenID 可以分别绑定一个上游 | 其他私网集成仍需逐个设计和验证 |
 | `sentry.enabled`、`sentry.frontendenabled` | 只允许关闭。关闭时可保留原 DSN，浏览器不会收到 DSN | 尚未迁移后端和前端的 Sentry 上报。[本地观测](TELEMETRY.md)不含这项功能 |
 | `autotls.enabled` | 只允许关闭。旧的邮箱与续期时间不触发证书操作 | 需要由受信反向代理管理 HTTPS 和证书生命周期。尚无内置 ACME |
 | `plugins.enabled` | 只允许关闭。允许保留 `native` 和 `yaegi` 类型及目录名，不会加载目录 | Go 插件、脚本和相关 API 需单独迁移 |
@@ -51,6 +51,29 @@
 
 [绑定规则](../../server/crates/agent-runtime/src/mcp/private.rs)将目标主机在 MCP 通道内保留给唯一的账号、连接、完整地址和 Streamable HTTP。其他账号、不同路径或端口、旧 SSE 动态端点均拒绝，不能退回公网上的同名服务。绑定后的请求保留原始 HTTPS 名称，固定 IP，不跟随重定向，不使用系统代理，不自动重放工具调用。[调用守卫](../../server/crates/conversations/src/http/mcp.rs)在每次调用前复核会话和连接修订。该绑定不为其他模型、下载器或 Webhook 建立私网权限。
 
+## 内网 OpenID
+
+只有身份提供商位于内网时才需要以下绑定。先完成[提供商声明](IDENTITY.md#openid-connect)，核对公开的回调地址、提供商代号和完整发行方标识。所有实例同时部署 `ASTERING_AUTH_OPENID_PRIVATE_UPSTREAM`，该环境变量接受以下结构的 JSON 对象，示例中根证书需要另行提供。认证源未启用时不会连接。生产环境应显式设置该提供商的 `requireavailability`，并确认浏览器本身能解析和访问授权、退出登录页面。
+
+```json
+{
+  "provider": "directory",
+  "issuer": "https://signin.example.invalid/tenant",
+  "address": "10.5.0.24",
+  "ca_pem": "<独立核对的单份 PEM 根证书>",
+  "jwks_path": "/tenant/jwks",
+  "token_path": "/tenant/token",
+  "userinfo_path": "/tenant/userinfo",
+  "avatar_prefix": "/tenant/avatars/"
+}
+```
+
+[授权边界](../../server/crates/app/src/openid/private.rs)包括一个提供商代号、准确的发行方标识、端口、单个 RFC 1918 IPv4 和上述服务端路径。网络连接验证原始域名与单独配置的根证书，不依赖外部 DNS，不使用代理或重定向。发现文档只能位于发行方地址后追加的 `/.well-known/openid-configuration`。密钥集和令牌交换路径必须一致，UserInfo 路径按对端实际声明提供或省略。服务端请求不得携带 URL 查询参数、认证信息或转义路径。发现文档中的额外源不能扩大私网权限。其他提供商不能复用该域名。整个对象最多 24 KiB，其中证书最多 12 KiB。
+
+头像同步默认关闭。如果明确启用 `ASTERING_AUTH_OPENID_SYNC_AVATAR=true`，内网绑定还需单独指定 `avatar_prefix` 才能读取头像。它限定一个专用目录，以斜线结尾，不得覆盖前述端点，只允许下一级的单个文件。不会携带访问令牌和登录 Cookie。不同账号有权上传图片时，不得把内部资料库用作该目录。公网上的额外头像源需事先由部署者核实并在提供商声明中逐个允许。
+
+应先在隔离环境运行服务并核对健康状态，再用无特权的合成用户完成登录、退出、团队移除和再次登录。证书或固定地址轮换需在所有实例同步进行。撤回授权时应先停用该提供商，停止进程，再移除私网绑定，避免同名域名被当作普通公网服务。
+
 ## 隔离验证
 
 在内部合成环境执行下列命令。使用临时数据库、独立的内部 Docker 网络和临时签发的测试证书，不调用真实 MCP、第三方模型或代理。私有 TLS 测试需本地已有 `python:3.12.16-slim-bookworm`。它核对同主机授权、私有根与域名校验、禁止重定向、原始 SNI 与 Host、分页工具目录、撤权和密钥脱敏。运行时单测另覆盖地址与端口、协议、失效守卫和公网分支。附加浏览器实测可在 `private_mcp.py` 后指定实验室前端构建名。真实部署切换前还需核验内网路由、受信 TLS 证书及对端的实际授权。
@@ -59,6 +82,8 @@
 tools/rewrite/lab run python3 -Bu tools/rewrite/policy_http.py
 tools/rewrite/lab run python3 -Bu tools/rewrite/private_mcp.py
 tools/rewrite/lab run python3 -Bu tools/rewrite/private_mcp_tls.py
+tools/rewrite/lab run python3 -Bu tools/rewrite/oidc_tls.py
+tools/rewrite/lab run python3 -Bu tools/rewrite/oidc_legacy.py
 cd server
 cargo test --locked -p astering-agent-runtime --lib mcp::
 ```
