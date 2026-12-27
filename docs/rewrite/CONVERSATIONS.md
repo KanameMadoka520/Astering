@@ -500,3 +500,8 @@ cargo test --locked -p astering --lib -- assistant:: --skip lab_domain_actions -
 ```
 
 对应本机证据位于 `server/target/conversations-{legacy-runtime-2,legacy-contract1,contract-4,filter-profile-5}.log`。运行时 29 项、会话 23 项及私有模型与共享连接联测通过。应用域含临时 PostgreSQL 的 18 项通过。负项目的令牌支持随后使用相同测试库的完整 .81 与 Rust HTTP 进程交叉验证。
+
+### 草稿批量上传与失败恢复
+
+- 在阿罗娜输入区域粘贴、拖放或选择本机文件，按会话剩余名额预检 16 项上限，每项最多 32 MiB。一批只选一次原件或 WebP。逐个提交带登录验证的同源 SDK 请求，显示表单实传字节、速度与进度。取消仅中止未完成传输，成功项保留，可单独重试失败项。首次明确确认后才创建空会话，重试不新增会话，不自动发送消息。重载页面不会恢复本机 File 对象。
+- 复跑本页 `browser_journey` 时额外设置 `ASTERING_TRANSFER_ONLY=1 ASTERING_CONVERSATIONS_SMOKE=1 ASTERING_TEST_MODEL=local`。Chromium、WebKit、Firefox 均通过 1440 中文与 320 英文，包括粘贴超额、取消、拖入两张图片、模拟第二个请求返回 503、单项补传、追加文本附件及不发送。Chromium 与 Firefox 可额外核对重传文件名。WebKit 拦截器未提供 multipart 原始包，按真实服务返回的草稿数量与文件名断言。手工复查 320px 时发现第 3 张附件曾横向折行至视区外，已改为单列纵向滚动，增加横向溢出检查。隔离日志为 `server/target/conversations-browser-{chromium,webkit}-upload3.log`、`server/target/conversations-browser-firefox-upload4.log`，`conversations-speech-tests-transfer1.log` 566 项通过，`alerts65-types.log` 0 错误 0 警告。

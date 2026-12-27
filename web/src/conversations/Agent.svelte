@@ -676,8 +676,8 @@
 	{/if}
 	<p>
 		{zh
-			? '非图片附件只会发送文件名、大小和编号。'
-			: 'Only names, sizes and IDs are sent for non-image files.'}
+			? '发送后，支持图片的模型可查看图片。UTF-8 文本和 JSON 最多提供前 64,000 字节，其他文件只提供文件信息。'
+			: 'Vision models can see sent images. UTF-8 text and JSON may include up to 64,000 bytes. Other files provide metadata only.'}
 	</p>
 	{#if chat.compact_error}<small>
 			{zh ? '上次压缩未完成，旧记录已保留。' : 'The last summary failed. Existing records are preserved.'}

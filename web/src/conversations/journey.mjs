@@ -1,3 +1,4 @@
+import { uploadJourney } from './transfer-journey.mjs'
 import { tidyJourney } from '../speech/tidy-journey.mjs'
 import assert from 'node:assert/strict'
 import { welcome, savedReceipts } from './welcome-journey.mjs'
@@ -110,6 +111,10 @@ async function check(width, lang = 'zh-CN') {
 		await p.locator('#password').fill(password)
 		await p.locator('button[type=submit]').click()
 		await p.locator('.ar-viewport article[data-index="999"]').waitFor()
+		if (simulator && process.env.ASTERING_TRANSFER_ONLY === '1') {
+			await uploadJourney(p, base, shot, name)
+			return
+		}
 		if (simulator && process.env.ASTERING_TIDY_ONLY === '1') {
 			await tidyJourney(p, voice, base, shot, name)
 			return

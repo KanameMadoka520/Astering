@@ -25,7 +25,9 @@
 	import Issue from '../shell/Issue.svelte'
 	import Attachment from './Attachment.svelte'
 	import * as api from './api'
-	import { asWebp, size, stamp } from './format'
+	import { size, stamp } from './format'
+	import Transfers from './Transfers.svelte'
+	import { listen, limit } from './transfers'
 	import History from './History.svelte'
 	import { chatLink, type Dock } from './companion'
 	import arona from './arona.png'
@@ -91,7 +93,8 @@
 	let chat = $derived(current.data?.id === id && !denied(current.error) ? current.data : undefined)
 	let unnamed = $derived(zh ? '未命名对话' : 'Untitled chat')
 	let chatTitle = $derived(chat?.title || unnamed)
-	let avatars = $derived(files.some((f) => /^image\/(jpeg|png|bmp)$/i.test(f.type)))
+	let transfers = $state<ReturnType<typeof Transfers>>()
+	let dragging = $state(false)
 
 	function denied(error: unknown) {
 		return error instanceof Failure && [401, 403, 404].includes(error.status)
@@ -316,24 +319,50 @@
 	function attach() {
 		const selected = Array.from(input?.files ?? [])
 		if (input) input.value = ''
-		if (!selected.length) return
+		addFiles(selected)
+	}
+	function addFiles(selected: File[]) {
+		if (
+			!selected.length ||
+			working ||
+			opening ||
+			choosing ||
+			covered ||
+			inHistory ||
+			manager ||
+			(id && !chat)
+		)
+			return
+		if (
+			chat?.compacting ||
+			['running', 'paused', 'awaiting_input', 'awaiting_approval'].includes(chat?.turns?.at(-1)?.status ?? '')
+		) {
+			failure = zh ? '请先结束当前操作，再添加附件。' : 'Finish the current operation before attaching files.'
+			return
+		}
+		const remaining = limit - (chat?.draft_attachments?.length ?? 0)
+		if (selected.length > remaining) {
+			failure = zh
+				? '每条消息最多 16 个附件。还可添加 ' + remaining + ' 个。'
+				: 'Up to 16 files per message. Remaining slots · ' + remaining
+			return
+		}
 		files = selected
 		show('upload')
 	}
-	function upload(compress: boolean) {
-		const batch = files
-		void updateDraft(async (key, signal, report) => {
-			for (let i = 0; i < batch.length; i++) {
-				signal.throwIfAborted()
-				const item = batch[i]
-				const prefix = i + 1 + ' / ' + batch.length + '  ·  '
-				report(prefix + item.name)
-				const file = compress && /^image\/(jpeg|png|bmp)$/i.test(item.type) ? await asWebp(item) : item
-				signal.throwIfAborted()
-				session.check()
-				report(prefix + item.name + '  ·  ' + size(file.size))
-				await api.editDraft(session, key, file)
-			}
+	function finishUpload(key: string) {
+		if (!id && key) {
+			promote(session, key)
+			open(key, true)
+		} else close()
+	}
+	function dismiss() {
+		if (command === 'upload' && transfers) transfers.dismiss()
+		else close()
+	}
+	function fileTarget(node: HTMLElement) {
+		return listen(node, addFiles, (flag) => {
+			dragging = flag
 		})
 	}
 	function output(format: api.Format | 'pdf') {
@@ -466,7 +495,12 @@
 	{#if !narrow && !hidden}
 		{@render directory(false)}
 	{/if}
-	<section class="ar-desk">
+	<section class="ar-desk" {@attach fileTarget}>
+		{#if dragging}
+			<div class="ar-drop" role="status">
+				<Files size={24} />{zh ? '松开以添加附件' : 'Drop files to attach'}
+			</div>
+		{/if}
 		<header class="ar-bar">
 			<button
 				class="icon-key"
@@ -610,7 +644,7 @@
 		bind:this={modal}
 		oncancel={(e) => {
 			e.preventDefault()
-			close()
+			dismiss()
 		}}
 		aria-labelledby="ar-modal-title"
 	>
@@ -630,9 +664,9 @@
 								: 'Add to draft'
 							: target.title || unnamed}
 			</strong>
-			<button class="icon-key" aria-label={zh ? '关闭' : 'Close'} onclick={close}><X size={20} /></button>
+			<button class="icon-key" aria-label={zh ? '关闭' : 'Close'} onclick={dismiss}><X size={20} /></button>
 		</header>
-		{@render fault()}
+		{#if covered}{@render fault()}{/if}
 		{#if command === 'manage'}
 			{#if target.id === chat?.id}
 				<button class="action" onclick={() => show('details')}>
@@ -722,19 +756,8 @@
 			<button class="action" disabled={working} onclick={() => output('pdf')}>
 				<Printer size={17} />{zh ? '打印或保存为 PDF' : 'Print or save as PDF'}
 			</button>
-		{:else if command === 'upload'}
-			<p>{files.length} {zh ? '个文件' : 'files'} · {size(files.reduce((sum, f) => sum + f.size, 0))}</p>
-			<p>
-				{zh
-					? '原件保存在个人网盘。移除聊天附件不会删除网盘原件。'
-					: 'Files are saved in your drive. Removing an attachment leaves the original in place.'}
-			</p>
-			<button class="action solid" disabled={working} onclick={() => upload(false)}>
-				{zh ? '上传原件' : 'Upload originals'}
-			</button>
-			{#if avatars}<button class="action" disabled={working} onclick={() => upload(true)}>
-					{zh ? '将 PNG、JPEG 和 BMP 转为 WebP 后上传' : 'Convert PNG, JPEG and BMP to WebP'}
-				</button>{/if}
+		{:else if command === 'upload' && files.length}
+			<Transfers {session} {id} {files} {zh} {explain} finish={finishUpload} bind:this={transfers} />
 		{:else if command === 'details' && chat}
 			<p>{stamp(chat.created)}</p>
 			<p>

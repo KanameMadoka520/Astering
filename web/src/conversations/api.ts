@@ -163,11 +163,21 @@ export async function erase(session: Session, id: string) {
 	void invalidate(session)
 }
 
-export async function editDraft(session: Session, id: string, file: number | File | string) {
+export async function editDraft(
+	session: Session,
+	id: string,
+	file: number | File | string,
+	transfer?: { signal: AbortSignal; progress: (loaded: number, total?: number) => void },
+) {
 	const args = { ...account(session), path: { id } }
 	if (typeof file === 'number') await sdk.tcyAiAttachmentsFromDrive({ ...args, body: { file_id: file } })
 	else if (typeof file === 'string') await sdk.tcyAiAttachmentsRemove({ ...args, path: { id, file } })
-	else await sdk.tcyAiAttachmentsUpload({ ...args, body: { file } })
+	else
+		await sdk.tcyAiAttachmentsUpload({
+			...args,
+			body: { file },
+			...(transfer ? { fetch: session.upload(transfer.progress), signal: transfer.signal } : {}),
+		})
 	session.check()
 }
 export const refreshDraft = (session: Session, id: string) => invalidate(session, id)

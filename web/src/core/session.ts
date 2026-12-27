@@ -46,6 +46,15 @@ function taskUpload(req: Request) {
 		/^\/tasks\/[1-9]\d*\/attachments$/.test(req.url.slice(baseUrl.length))
 	)
 }
+function conversationUpload(req: Request) {
+	return (
+		req.method === 'POST' &&
+		req.url.startsWith(baseUrl + '/ai/conversations/') &&
+		/^\/ai\/conversations\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/attachments$/.test(
+			req.url.slice(baseUrl.length),
+		)
+	)
+}
 function validImageTag(req: Request) {
 	const tag = req.headers.get('If-Match')
 	return tag === null || (req.url.startsWith(baseUrl + '/projects/') && /^"[0-9a-f]{64}"$/i.test(tag))
@@ -62,7 +71,10 @@ function imageUpload(req: Request) {
 export function isUploadRequest(req: Request) {
 	return (
 		req.headers.get('content-type')?.startsWith('multipart/form-data; boundary=') === true &&
-		(taskUpload(req) || (req.method === 'POST' && req.url === baseUrl + '/drive/files') || imageUpload(req))
+		(taskUpload(req) ||
+			conversationUpload(req) ||
+			(req.method === 'POST' && req.url === baseUrl + '/drive/files') ||
+			imageUpload(req))
 	)
 }
 async function sendUpload(req: Request, signal: AbortSignal, token: string, progress: UploadProgress) {
