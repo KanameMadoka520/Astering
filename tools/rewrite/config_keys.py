@@ -10,13 +10,14 @@ ROOT=Path(__file__).resolve().parents[2]
 BASE=Path("pkg/config/config.go")
 APP=Path("server/crates/app/src")
 DEST=ROOT/"docs/rewrite/CONFIG.csv"
-KEY=re.compile(r'^\s*([A-Za-z0-9_]+)\s+Key\s*=\s*[' + chr(96) + r'"]([^' + chr(96) + r'"]+)')
+KEY=re.compile(r'^\s*([A-Za-z0-9_]+)\s+Key\s*=\s*[\x60"]([^\x60"]+)')
+ALLOWED=set((ROOT/APP/"config/keys.txt").read_text().splitlines())
 
 # Point at the actual consumer. A diagnostic check does not imply support.
 FILES=("config.rs", "features.rs", "openid.rs", "ldap.rs", "collaboration.rs",
        "collaboration/grants.rs", "drive.rs", "drive/unsplash/photos.rs",
        "notifications/mail.rs", "system/mail.rs", "webhooks.rs", "webhooks/dispatch.rs",
-       "imports/cloud/auth.rs", "cli/diagnostics.rs")
+       "imports/cloud/auth.rs", "repair/previews.rs", "cli/diagnostics.rs")
 SRC={p:(ROOT/APP/p).read_text().splitlines() for p in FILES}
 
 DIFFERENCES={
@@ -26,7 +27,10 @@ DIFFERENCES={
     "service.apiurl":"用于识别已有富文本中本站图片的地址。",
     "service.enableregistration":"默认关闭，本地认证关闭时保持不可注册。",
     "service.enableemailreminders":"另需显式开启相应的捕获、调度与投递作业。",
-    "auth.openid.providers":"读取完整 JSON 对象，尚未验证嵌套环境覆盖及配置文件转码。",
+    "auth.openid.providers":"接受按名称分组的 YAML 对象和完整 JSON。显式验证提供商设置。",
+    "service.rootpath":"相对根目录以显式配置文件所在目录为基准。",
+    "files.type":"当前只接受 local。",
+    "database.schema":"当前只接受 public。",
     "database.type":"生产服务仅 PostgreSQL，其他引擎另走离线转换。",
     "database.host":"单个主机与可选端口。DATABASE_URL 优先。",
     "database.sslmode":"由 SQLx 解析，旧证书三项和代理链仍待实测。",
@@ -44,16 +48,13 @@ DIFFERENCES={
 PENDING={
     "service.unixsocket":"目前只支持 TCP 监听。",
     "service.unixsocketmode":"依赖 Unix socket 支持。",
-    "service.rootpath":"需要先确定配置文件和相对路径基准。",
     "service.ipextractionmethod":"尚未启用转发头信任。",
     "service.trustedproxies":"尚未启用转发头信任。",
     "database.path":"文件数据库走独立离线转换。",
-    "database.schema":"迁移工具当前仅管理 public。",
     "database.tls":"不作为 PostgreSQL 的 sslmode 别名。",
     "service":"需要独立的服务行为或前端实现。",
     "database":"连接池或连接凭据需要额外映射。",
     "mailer":"队列和等待周期当前使用固定上限。",
-    "redis":"当前没有 Redis 后端。",
     "sentry":"不自动启用外部错误上报。",
     "log":"tracing 固定输出，不沿用原日志路由。",
     "ratelimit":"需要核对速率策略、窗口和跨进程限制。",
@@ -61,7 +62,6 @@ PENDING={
     "migration":"另需核对导入上限及超时。",
     "cors":"目前需由反向代理配置跨域。",
     "avatar":"需要头像代理支持。",
-    "keyvalue":"不沿用旧缓存后端。",
     "metrics":"非原版 metrics 或 pprof 接口。",
     "defaultsettings":"需要映射到账户首次初始化。",
     "webhooks":"旧代理策略不能自动放宽出网限制。",
@@ -73,11 +73,17 @@ PENDING={
 
 def classify(name):
     key=name.upper().replace(".","_")
+    if name in {"service.rootpath","files.type","database.schema"}:
+        src=APP/"config/file.rs"
+        line=next(i for i,s in enumerate((ROOT/src).read_text().splitlines(),1) if f'"{name}"' in s)
+        return "条件映射",f"{src}:{line}",DIFFERENCES[name]
     for p,lines in SRC.items():
         cloud=p=="imports/cloud/auth.rs" and name.startswith(("migration.trello.","migration.todoist.","migration.microsofttodo."))
         for index,line in enumerate(lines,1):
             if (cloud and '"MIGRATION_{}_{}"' in line) or f'"{key}"' in line or f'"ASTERING_{key}"' in line:
                 origin=f"{APP/p}:{index}"
+                if p=="repair/previews.rs":
+                    return "仅清理旧缓存",origin,"只用于 repair attachment-previews，不能启动在线 Redis。"
                 if p=="cli/diagnostics.rs":
                     return "仅诊断",origin,PENDING[name.split(".")[0]]
                 if name in DIFFERENCES:
@@ -97,7 +103,7 @@ def classify(name):
 def generate():
     data=StringIO()
     writer=csv.writer(data,lineterminator="\n")
-    writer.writerow([".81 YAML 路径","Go 声明","Astering 环境键","旧环境键","读取状态","Rust 读取位置","说明"])
+    writer.writerow([".81 YAML 路径","Go 声明","Astering 环境键","旧环境键","读取状态","显式 YAML","Rust 读取位置","说明"])
     seen=set()
     counts=Counter()
     for i,line in enumerate((ROOT/BASE).read_text().splitlines(),1):
@@ -111,7 +117,11 @@ def generate():
         seen.add(field)
         status,reader,detail=classify(name)
         counts[status]+=1
-        writer.writerow([name,f"{BASE}:{i}","ASTERING_"+field,"VIKUNJA_"+field,status,reader,detail])
+        accepted=status in {"已读取","条件映射","仅清理旧缓存"}
+        if accepted!=(name in ALLOWED):
+            raise RuntimeError(f"review YAML policy for {name}")
+        yaml="仅清理旧缓存" if status=="仅清理旧缓存" else ("接入" if accepted else "拒绝")
+        writer.writerow([name,f"{BASE}:{i}","ASTERING_"+field,"VIKUNJA_"+field,status,yaml,reader,detail])
     if len(seen)!=185:
         raise RuntimeError("Review updated configuration declarations")
     print(len(seen),dict(counts))

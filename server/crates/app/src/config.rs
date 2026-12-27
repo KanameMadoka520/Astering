@@ -1,3 +1,4 @@
+mod file;
 use sqlx::postgres::{PgConnectOptions, PgSslMode};
 use std::{env, net::SocketAddr, path::PathBuf};
 
@@ -13,7 +14,10 @@ pub struct Config {
     pub(crate) web_root: Option<PathBuf>,
 }
 
-fn read(key: &str) -> Option<String> {
+pub(crate) fn read(key: &str) -> Option<String> {
+    file::configured(key).or_else(|| environment(key))
+}
+fn environment(key: &str) -> Option<String> {
     env::var(format!("ASTERING_{key}"))
         .ok()
         .or_else(|| env::var(format!("VIKUNJA_{key}")).ok())

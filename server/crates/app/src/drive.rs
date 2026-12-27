@@ -87,11 +87,7 @@ pub(crate) struct Store {
     storage: personal_storage::Storage,
 }
 
-fn setting(name: &str) -> Option<String> {
-    std::env::var(format!("ASTERING_{name}"))
-        .or_else(|_| std::env::var(format!("VIKUNJA_{name}")))
-        .ok()
-}
+use crate::config::read as setting;
 
 fn upload_limit(value: &str) -> Option<usize> {
     let s = value.trim().to_ascii_uppercase();

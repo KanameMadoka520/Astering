@@ -78,9 +78,8 @@ const READ_ACCESS: Problem = Problem::Request(
 );
 
 pub(crate) fn public_teams() -> bool {
-    std::env::var("ASTERING_SERVICE_ENABLEPUBLICTEAMS")
-        .or_else(|_| std::env::var("VIKUNJA_SERVICE_ENABLEPUBLICTEAMS"))
-        .is_ok_and(|value| value.eq_ignore_ascii_case("true"))
+    crate::config::read("SERVICE_ENABLEPUBLICTEAMS")
+        .is_some_and(|value| value.eq_ignore_ascii_case("true"))
 }
 
 async fn user(db: &mut PgConnection, username: &str, active: bool) -> Result<i64> {

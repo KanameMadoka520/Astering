@@ -88,9 +88,8 @@ pub(super) async fn project_search(
 }
 
 fn restrict_directory() -> bool {
-    std::env::var("ASTERING_SERVICE_ENABLEOPENIDTEAMUSERSEARCH")
-        .or_else(|_| std::env::var("VIKUNJA_SERVICE_ENABLEOPENIDTEAMUSERSEARCH"))
-        .is_ok_and(|v| v.eq_ignore_ascii_case("true"))
+    crate::config::read("SERVICE_ENABLEOPENIDTEAMUSERSEARCH")
+        .is_some_and(|v| v.eq_ignore_ascii_case("true"))
 }
 async fn directory(
     app: &Application,

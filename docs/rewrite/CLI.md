@@ -9,7 +9,7 @@
 | 不带子命令、`web` | 保留，另有 `serve` | HTTP 启动不会自动建库或升级。按部署环境单独启用作业。 |
 | `version` | 保留，另有 `-V`、`--version` | 输出 Astering 和应用版本。旧脚本不得依赖 Go runtime 行。 |
 | `help`、`--help` | 支持全局帮助 | 无需数据库、服务密钥或文件目录。命令提示统一显示常用入口。 |
-| 全局 `--config PATH` | 待迁移 | 见下文环境键清点。目前只读取环境，未提供的密钥不自动生成。 |
+| 全局 `--config PATH` | 兼容白名单内的 YAML 配置 | 只读显式指定文件，不自动扫描目录。服务密钥必须固定，支持文件间接取值。 |
 | `healthcheck` | 保留 | 复用 API 的 PostgreSQL 可用性探针，两秒内查询一次。依赖异常退出非零，不启动 HTTP、迁移或任何后台作业。不能据此推断反向代理、证书、文件或外部服务健康。 |
 | `doctor` | 保留，增加 `--probe-services` | 见[诊断模块](../../server/crates/app/src/cli/diagnostics.rs)。检查版本、系统架构、工作目录、配置、时区、密钥、文件目录、数据库结构与摘要、二步验证、邮件、LDAP、OpenID。识别未接入的 Redis 和非本地文件服务。失败返回非零。 |
 | `testmail ADDRESS` | 保留 | 一个收件人，一次显式投递，失败返回非零。不启动其他邮件作业。 |
@@ -27,11 +27,11 @@
 | `migrate rollback -n ID` | 只提供 `migrate rollback-additions` | 仅回退候选扩展。未清空的队列或可重用的动态码会阻止回退。不能回退至任意 .81 之前的版本。见[迁移规则](../../server/migrations/README.md)。 |
 | `dump [-p PATH] [-f NAME]` | 独立归档入口 | 由[归档模块](../../server/crates/app/src/archive.rs)核对文件与数据库。部署配置和密钥须独立保全。 |
 | `restore FILE [--preserve-config]` | 要求 `--preserve-config`，增加 `--dry-run` | 仅用于隔离的空库和指定文件目录，禁止覆盖运行站点的配置。恢复演练另行验收。 |
-| `repair attachment-previews` | 待接入 | 旧缓存中的附件预览清理，必须与真实文件删除分开。 |
-| `repair file-mime-types [--dry-run]` | 待接入 | 只填补缺失的文件 MIME。 |
-| `repair orphan-positions [--dry-run]` | 待接入 | 清点引用已消失任务或视图的位置行。 |
-| `repair projects [--dry-run]` | 待接入 | 孤儿项目重挂与祖先闭包重建，不得放宽继承权限。 |
-| `repair task-positions [--dry-run]` | 待接入 | 重复位置需保留各视图中原有任务次序。 |
+| `repair attachment-previews [--dry-run]` | 已实测 | 旧缓存中的附件预览清理，必须与真实文件删除分开。 |
+| `repair file-mime-types [--dry-run]` | 已实测 | 只填补缺失的文件 MIME。 |
+| `repair orphan-positions [--dry-run]` | 已实测 | 清点引用已消失任务或视图的位置行。 |
+| `repair projects [--dry-run]` | 已实测 | 孤儿项目重挂与祖先闭包重建，不得放宽继承权限。 |
+| `repair task-positions [--dry-run]` | 已实测 | 重复位置需保留各视图中原有任务次序。 |
 
 ## 使用边界
 
@@ -43,19 +43,30 @@
 
 测试邮件和账号邮件均优先使用受保护的管理员 SMTP 配置，密文读取失败时拒绝投递。测试邮件不会输出正文、地址、令牌或凭据。测试邮件不要求打开定时作业。账户重置和注销邮件另需 `ASTERING_JOBS_MAIL=1`。中继接收并不等于到达收件箱。
 
-## 配置映射前置评估
+## 部署配置
 
-[185 项配置清单](CONFIG.csv)从 [Go 声明](../../pkg/config/config.go)取出键名，指向当前 Rust 消费者。45 项有读取路径，48 项依赖额外条件或语义有变化，3 项仅用于诊断，88 项仍需独立适配，1 项测试凭据不进入生产认证。这个计数表示静态映射，不能代替配置迁移或行为验证。清单不读取任何机器环境、密码或实际配置值。
+[185 项配置清单](CONFIG.csv)来自 [Go 声明](../../pkg/config/config.go)。[白名单](../../server/crates/app/src/config/keys.txt)中有 96 项常规设置和 5 项只供 `repair attachment-previews` 使用的旧键。常规设置中 45 项有读取路径，51 项依赖额外条件或语义有变化。其余 82 项待适配，1 项仅诊断，1 项测试凭据不进入生产认证。这些是静态映射数字，不能替代逐项行为验证。生成清单时不会读取任何实际部署配置。
 
-- .81 的显式文件优先于自动搜索路径。相对的根目录基于所选文件所在目录。服务密钥、文件目录及其他相对路径要保持指向同一资源。候选目前要求设置稳定的 `ASTERING_SERVICE_SECRET`。使用 `DATABASE_URL` 时会覆盖独立 PostgreSQL 选项。
-- 常规键由 `ASTERING_` 优先，再读 `VIKUNJA_`，最后才能考虑文件。原有 `.file` 和 `_FILE` 为独立的秘密文件间接取值，需要专门的根路径、权限、大小和冲突测试。多提供商 OpenID 的结构化对象不能逐项拼接到字符串。默认设置中已有下划线的键不能简单地把每个下划线当成新层级。
-- 配置加载必须在首次创建数据库、密码验证器、静态开关和后台作业之前完成。解析错误、重复键、未知键、未支持的非默认服务或不可读的显式文件均要清楚指出，不应回退到其他站点的配置。配置诊断只输出键名和错误类别。
-- 部署前须独立核查数据库驱动及证书、文件后端、出站请求和受信代理、速率限制、跨域、邮件队列、初始隐私偏好、插件与正式授权。旧私网例外、测试认证、监控或对外日志配置不应在新环境自动放开。
+只从明确选择的配置文件启动。相同文件可用于各子命令。例如，先在隔离环境执行以下检查。
+
+```sh
+astering --config /srv/isolated/site.yml doctor
+astering migrate list --config /srv/isolated/site.yml
+```
+
+- [参数和路径解析](../../server/crates/app/src/config/file.rs)发生在连接数据库和初始化后台作业之前。可用 `--config=PATH` 或 `--config PATH`，一次只能指定一份。没有显式文件时继续从环境读取，不自动扫描工作目录、用户主目录或系统目录。提供无法读取的文件会立即报错。
+- 相对的 `service.rootpath` 以所选文件的父目录为基准，未指定时采用该目录。文件存储相对路径、审计文件和引用的密钥路径再基于根目录解析。`.81` 镜像内置的 `VIKUNJA_SERVICE_ROOTPATH` 也可能覆盖 YAML。更换启动方式时请检查最终挂载。目录不存在时诊断不会自行创建。
+- 普通值由 `ASTERING_` 环境优先，其次为 `VIKUNJA_`，最后为 YAML。对同一键，显式文件引用先于普通值，优先使用环境的 `_FILE`，其次为 YAML 的 `.file`。例如 `database.password.file: keys/database`。路径支持 `$NAME` 和 `${NAME}`，不会对读取的密钥内容进行替换。禁止用文件间接定义配置根。使用 `DATABASE_URL` 会覆盖单独的 PostgreSQL 连接选项。服务密钥在首次部署和切换时都要显式提供，不能重新生成。
+- 单份 YAML 上限 512 KiB，引用文件上限 64 KiB，要求 UTF-8 普通文件，拒绝末级符号链接。含数字的凭据应加引号。引用内容去除首尾换行，空文件报错。另请用系统权限控制配置文件、密钥和各级目录。错误信息不打印解析原文。
+- [解析限制](../../server/crates/app/src/config/file/yaml.rs)采用 [serde-saphyr 的解析选项](https://docs.rs/serde-saphyr/3.2.0/serde_saphyr/options/struct.Options.html)，只启用反序列化，限定单文档、嵌套深度、节点和文本大小，拒绝别名、重复键及合并键。白名单只接受旧版配置键，不会把任意 YAML 键转换成系统环境变量。未知键和未接入的设置会阻止启动。管理员 ID、启用投递或清理作业等新选项仍由部署环境独立配置。
+- [OpenID 提供商](../../server/crates/app/src/config/file/providers.rs)使用按名称分组的映射，保留名称中的下划线。已知字段可以通过嵌套环境键和单独的密钥文件指定。最终仍走服务原有的地址、授权和发行者检查。
+- 目前只支持 PostgreSQL 的 `public` 业务 schema 和本地文件根。单独复核证书、文件后端、出站请求和受信代理、速率限制、跨域、邮件队列、初始隐私偏好、插件与正式授权。旧私网例外、测试认证、监控或对外日志配置不会自动放开。
 
 ## 合成环境复跑
 
 ```sh
 python3 tools/rewrite/config_keys.py
+tools/rewrite/lab run python3 -Bu tools/rewrite/config_http.py
 tools/rewrite/lab run python3 -Bu tools/rewrite/cli_http.py
 tools/rewrite/lab run python3 -Bu tools/rewrite/schema_http.py
 ```
@@ -73,3 +84,10 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/schema_http.py
 - 用配置指向另一个空库和全新的绝对文件路径。先用 `astering restore /private/backup/site.zip --preserve-config --dry-run`。数据库执行后回滚，临时文件夹自动清理。正式恢复去掉 `--dry-run`。只允许在可信的已存在父目录下新建文件根目录。正式恢复先原子发布新目录，再提交新库。若断电或提交状态未知，保留该副本，先核查新库，再选择新的空目标重试。
 - .81 的 ZIP 使用 JSON 数组，旧包可能含密钥，程序跳过内含配置，不会覆盖本机配置。旧版包缺少独立序列状态，按现有 ID 最大值恢复。需要保留已删除记录的序列高位时使用 PostgreSQL 原生备份。此 CLI 只接受 .81 或相同版本的原生包，当前上限为一百万项、展开总量 1 TiB、清单 64 MiB 以内、旧格式单行 64 MiB 以内。
 - 当前结果适用于隔离的本地文件后端。外部对象存储、生产规模的停写窗口和线上还原均需单独验收。正式切换条件见 [迁移](MIGRATION.md) 和 [回滚](ROLLBACK.md)。
+
+## 数据修复
+
+在独立副本中执行 `tools/rewrite/lab run python3 -B tools/rewrite/repair_http.py`。准备两套相同数据库、PNG、重复与极窄排序间距、丢失的父项目、错误的继承记录、空 MIME 和失效位置行。一套用 .81 镜像，另一套用 Rust 命令。四个数据库命令的预览均使用只读事务，执行前后全表、序列和文件摘要一致。正式执行时先取得维护锁和相关表写锁。锁冲突不继续，运行期间应先停写。
+
+- 修复后一致性检查通过。仅允许重挂项目的修改时间存在两次运行间的时间差，分别检查两个时间落在执行窗口内。重新执行不产生变化。发现循环继承时停止，拒绝链接文件、缺失原件或错误大小，避免写入部分结果。这两处比 .81 的跳过策略更严格。MIME 检测和上传共用识别器，未声称所有小众格式的猜测都相同。
+- 旧预览单独使用 Redis 1.8.5 Rust 客户端，按指定逻辑库分页扫描和解除固定前缀的键。只有 `keyvalue.type=redis` 且明确启用 Redis 时会连接。内存缓存随旧进程退出释放。请先运行 `repair attachment-previews --dry-run`。测试在独立内部网络的 Redis 7.4.12 实例验证了错误口令拒绝、预览零删除、351 个旧键跨页清理、相似前缀和其他逻辑库保留、重复执行零删除。原件目录不参与此操作。扫描期间可能有重复命中，实际删除数单列。此命令用于提前停止旧写入后的遗留清理，连接中断后可重试。

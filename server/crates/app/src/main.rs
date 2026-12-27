@@ -16,7 +16,7 @@ async fn main() {
     }
 }
 
-const HELP: &str = "Usage: astering COMMAND
+const HELP: &str = "Usage: astering [--config FILE] COMMAND
   web | serve                              Start HTTP (default)
   version                                  Show version
   healthcheck                              Probe PostgreSQL for up to two seconds
@@ -33,7 +33,8 @@ const HELP: &str = "Usage: astering COMMAND
   user set-admin USER (--admin | --no-admin)
   user delete ID --confirm [--now]";
 async fn serve() -> Result<(), &'static str> {
-    let args: Vec<_> = std::env::args().skip(1).collect();
+    let mut args: Vec<_> = std::env::args().skip(1).collect();
+    Config::configure_args(&mut args)?;
     if args.iter().any(|a| matches!(a.as_str(), "-h" | "--help"))
         || args.first().is_some_and(|s| s == "help")
     {
