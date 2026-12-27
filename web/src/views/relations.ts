@@ -12,7 +12,7 @@ export function connections(
 	width: number,
 	height: number,
 ) {
-	const anchors = new Map<number, { start: number; end: number; y: number }>()
+	const anchors = new Map<number, { start: number; end: number; y: number; row: number }>()
 	for (const [i, row] of lines.entries()) {
 		const start = row.bar?.left ?? row.begin ?? row.finish ?? row.deadline
 		const end = row.bar ? row.bar.left + row.bar.width : (row.finish ?? row.deadline ?? row.begin)
@@ -21,15 +21,30 @@ export function connections(
 				start: (width * start) / 100,
 				end: (width * end) / 100,
 				y: (i + 0.5) * height,
+				row: i,
 			})
 	}
 	const visible = new Set(lines.map((row) => row.task.id))
 	const loaded = new Set(tasks.map((task) => task.id))
+	const ancestor = new Map<number, number>()
 	const parent = (id: number) => {
-		while (!visible.has(id) && loaded.has(id) && index.display.has(id)) id = index.display.get(id)!
+		// Collapsed deep imports can have many links to the same hidden branch.
+		// Reuse the visible endpoint instead of walking the entire chain per edge.
+		if (visible.has(id)) return id
+		const seen: number[] = []
+		while (!visible.has(id) && loaded.has(id) && index.display.has(id)) {
+			const known = ancestor.get(id)
+			if (known !== undefined) {
+				id = known
+				break
+			}
+			seen.push(id)
+			id = index.display.get(id)!
+		}
+		for (const child of seen) ancestor.set(child, id)
 		return id
 	}
-	const edges = new Map<string, { key: string; path: string; kind: string }>()
+	const edges = new Map<string, { key: string; path: string; kind: string; low: number; high: number }>()
 	for (const task of tasks) {
 		const from = parent(task.id)
 		const a = anchors.get(from)
@@ -44,7 +59,7 @@ export function connections(
 				const pivot = a.y + (a.y < b.y ? 1 : -1) * height * 0.37
 				const path =
 					'M' + a.end + ',' + a.y + 'h8V' + pivot + 'H' + (b.start - 12) + 'V' + b.y + 'h10m-5,-4l5,4l-5,4'
-				edges.set(key, { key, path, kind })
+				edges.set(key, { key, path, kind, low: Math.min(a.row, b.row), high: Math.max(a.row, b.row) })
 			}
 		}
 	}

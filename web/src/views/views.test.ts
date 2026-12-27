@@ -4,6 +4,7 @@ import { headerSort, initial, parse, taskParams, viewPath, preferences } from '.
 import { between } from './order'
 import { hierarchy, groupRows } from '../board/hierarchy'
 import { connections, plot } from './relations'
+import { localParents, pageTasks, parentInfo, projectLabel } from './tree'
 
 describe('Project views', () => {
 	it('serializes independent Gantt windows and includes the entire final day', () => {
@@ -25,6 +26,52 @@ describe('Project views', () => {
 		expect(viewPath(7, 9, 'gantt', values)).toBe(
 			'/projects/7/9?page=3&dateFrom=2026-03-01&dateTo=2026-03-31&showTasksWithoutDates=true',
 		)
+	})
+	it('expands only grouped lists and Gantt and remembers choices per account and view', () => {
+		const values = initial('list', '2026-03-16', {}, { field: 'index', order: 'desc' })
+		expect(taskParams('list', values, 'GMT', true).expand).toContain('subtasks')
+		expect(taskParams('list', values, 'GMT').expand).not.toContain('subtasks')
+		expect(taskParams('table', values, 'GMT', true).expand).not.toContain('subtasks')
+		expect(taskParams('gantt', values, 'GMT').expand).toContain('subtasks')
+		const map = new Map<string, string>()
+		const store = () => ({
+			getItem: (k: string) => map.get(k) ?? null,
+			setItem: (k: string, v: string) => map.set(k, v),
+		})
+		const pref = preferences(store, 1, 7)
+		expect(pref.grouped).toBe(true)
+		pref.saveGrouping(false)
+		expect(preferences(store, 1, 7).grouped).toBe(false)
+		expect(preferences(store, 2, 7).grouped).toBe(true)
+		expect(preferences(store, 1, 8).grouped).toBe(true)
+	})
+	it('keeps one occurrence per page with the local branch and every visible parent', () => {
+		const first = { id: 1, title: 'Root A' },
+			second = { id: 2, title: 'Root B' }
+		const child = { id: 3, related_tasks: { parenttask: [first, second] } }
+		const rows = pageTasks([first, second, child, child, { id: 0 }, {}])
+		expect(rows.map((t) => t.id)).toEqual([1, 2, 3])
+		const tree = hierarchy([{ id: 4, tasks: rows }])
+		expect(localParents(rows, tree).get(3)).toBe(1)
+		expect(parentInfo(tree, 3, false)).toEqual({ count: 2, label: 'Parents · Root A / Root B' })
+		const later = pageTasks([second, child, child])
+		expect(localParents(later, tree).get(3)).toBe(2)
+		expect(
+			groupRows(later, tree, localParents(later, tree), new Set(), 4).rows.map((r) => [r.task.id, r.depth]),
+		).toEqual([
+			[2, 0],
+			[3, 1],
+		])
+	})
+	it('uses the actual project instead of naming a filter as the source', () => {
+		const item = { project_id: 7 },
+			project = { id: 7, title: 'Source' },
+			filter = { id: -4, title: 'Personal filter' }
+		expect(projectLabel(item, project)).toBe('Source')
+		expect(projectLabel(item, filter, new Map([[7, project]]))).toBe('Source')
+		expect(projectLabel(item, filter)).toBe('#7')
+		expect(projectLabel(item, filter, new Map([[7, { id: 8, title: 'Unknown' }]]))).toBe('#7')
+		expect(projectLabel({}, filter)).toBe('—')
 	})
 	it('preserves ordered table fields and can remove a secondary sort', () => {
 		const base = initial('table', '2026-03-16', {}, { field: 'index', order: 'desc' })

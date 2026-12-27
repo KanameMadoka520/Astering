@@ -87,6 +87,7 @@ export function forcedStatus(view: ProjectView) {
 }
 export function preferences(storage: () => Pick<Storage, 'getItem' | 'setItem'>, user: number, view: number) {
 	const key = 'astering-table:v1:' + user + ':' + view
+	const list = 'astering-list:v1:' + user + ':' + view
 	const read = (name: string) => {
 		try {
 			return JSON.parse(storage().getItem(name) ?? 'null')
@@ -122,6 +123,14 @@ export function preferences(storage: () => Pick<Storage, 'getItem' | 'setItem'>,
 	)
 	return {
 		columns: visible.length ? visible : defaultColumns,
+		grouped: read(list) !== false,
+		saveGrouping(enabled: boolean) {
+			try {
+				storage().setItem(list, JSON.stringify(enabled))
+			} catch {
+				/* The page still keeps this display mode. */
+			}
+		},
 		field: main?.field ?? 'index',
 		order: main?.order ?? 'desc',
 		more,
@@ -237,6 +246,7 @@ export function taskParams(
 	kind: Kind,
 	params: Params,
 	zone: string,
+	grouped = false,
 ): NonNullable<ProjectViewTasksListData['query']> {
 	const { q, status, field, order, page, dateFrom: a, dateTo: b, showTasksWithoutDates } = params
 	const base = { page, per_page: 50, q: q || undefined, filter_timezone: zone }
@@ -268,7 +278,10 @@ export function taskParams(
 		...base,
 		sort_by: kind === 'table' || params.more?.length ? ordered(params).map((p) => p.field) : [field],
 		order_by: kind === 'table' || params.more?.length ? ordered(params).map((p) => p.order) : [order],
-		expand: ['comment_count', 'is_unread'],
+		expand:
+			kind === 'list' && grouped
+				? ['subtasks', 'comment_count', 'is_unread']
+				: ['comment_count', 'is_unread'],
 		filter: status === 'all' ? undefined : 'done = ' + String(status === 'done'),
 	}
 }

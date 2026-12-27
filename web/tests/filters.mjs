@@ -32,6 +32,7 @@ async function verify(width, token) {
 	}
 	const listed = async () => await request('/projects/9/tasks?per_page=50', null, token)
 	const prior = (await listed()).items.map((t) => t.id).sort()
+	const origin = (await request('/projects/9', null, token)).title
 	const wait = () =>
 		p.waitForResponse((r) => r.request().method() === 'GET' && new URL(r.url()).pathname === '/api/v2/tasks')
 	try {
@@ -76,6 +77,14 @@ async function verify(width, token) {
 			// A previously visited view may be served by its query cache.
 			await expect.poll(() => loaded.has('/api/v2' + endpoint), { timeout: 12000 }).toBe(true)
 			await expect(p.locator(i === 3 ? '[data-lane]' : '[data-open]').first()).toBeVisible()
+			if (v.view_kind === 'table') {
+				await p.getByRole('button', { name: '显示列', exact: true }).click()
+				const dialog = p.locator('dialog[open]').last()
+				await dialog.getByLabel('项目', { exact: true }).check()
+				await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+				await expect(p.locator('table tbody')).toContainText(origin)
+				await expect(p.locator('table tbody')).not.toContainText(name)
+			} else if (v.view_kind === 'list') await expect(p.locator('.list .origin').first()).toHaveText(origin)
 			await capture(v.view_kind)
 		}
 		await p.getByRole('button', { name: '编辑条件' }).click()

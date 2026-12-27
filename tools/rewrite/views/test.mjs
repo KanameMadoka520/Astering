@@ -1,4 +1,3 @@
-import { createServer } from 'vite'
 import { chromium, expect } from '@playwright/test'
 import { mkdirSync, mkdtempSync } from 'node:fs'
 import assert from 'node:assert/strict'
@@ -7,13 +6,9 @@ assert.ok(LAB_LOGIN && process.env.DATABASE_URL?.endsWith('/candidate'))
 const out = process.env.VIEWS_EVIDENCE ?? mkdtempSync('/tmp/astering-views-')
 mkdirSync(out, { recursive: true })
 console.log('Saving views in', out)
-const server = await createServer({
-	logLevel: 'error',
-	server: { port: 13984, host: '127.0.0.1', strictPort: true, hmr: false },
-})
-await server.listen()
+const base = process.env.LAB_ORIGIN
+assert.ok(/^http:\/\/127\.0\.0\.1:\d+$/.test(base))
 const browser = await chromium.launch()
-const base = 'http://127.0.0.1:13457'
 async function fixture() {
 	let session
 	const call = async (path, body) => {
@@ -30,7 +25,7 @@ async function fixture() {
 		return response.json()
 	}
 	session = (await call('/login', { username: 'mapper', password: LAB_LOGIN })).token
-	const projects = (await call('/projects')).items
+	const projects = (await call('/projects?per_page=50')).items
 	const atlas = projects.find((p) => p.identifier === 'ATLAS')
 	const common = projects.find((p) => p.identifier === 'SEA')
 	assert.ok(atlas && common)
@@ -87,24 +82,20 @@ const { atlas, project, ids } = await fixture()
 const viewId = (p, kind) => p.views.find((v) => v.view_kind === kind).id
 const link = (p, kind) => '/projects/' + p.id + '/' + viewId(p, kind)
 const errors = []
+let readerSession
 async function check(width, height) {
 	const page = await browser.newPage({
 		locale: 'zh-CN',
+		storageState: readerSession,
 		timezoneId: 'Asia/Shanghai',
 		viewport: { width, height },
 		hasTouch: width < 580,
 		isMobile: width < 580,
 	})
 	page.setDefaultTimeout(8500)
-	// Serve the current Svelte source from a separate Vite port. Calls to the
-	// isolated API keep their same-origin headers and exercise real CSRF checks.
-	await page.route('**/*', async (route) => {
-		const url = new URL(route.request().url())
-		if (url.origin !== base) return route.abort()
-		if (url.pathname.startsWith('/api/')) return route.continue()
-		const response = await route.fetch({ url: 'http://127.0.0.1:13984' + url.pathname + url.search })
-		return route.fulfill({ response })
-	})
+	await page.route('**/*', (route) =>
+		new URL(route.request().url()).origin === base ? route.continue() : route.abort(),
+	)
 	page.on('pageerror', (err) => errors.push(err.message))
 	page.on('response', (response) => {
 		if (response.status() >= 400 && !response.url().endsWith('/token/refresh'))
@@ -127,8 +118,10 @@ async function check(width, height) {
 	}
 	try {
 		await page.goto(base + link(atlas, 'list'))
-		await page.locator('input[autocomplete=username]').fill(width === 1440 ? 'mapper' : 'reader')
-		await page.locator('#password').fill(LAB_LOGIN)
+		if (!readerSession) {
+			await page.locator('input[autocomplete=username]').fill(width === 1440 ? 'mapper' : 'reader')
+			await page.locator('#password').fill(LAB_LOGIN)
+		}
 
 		const mode = (kind) => page.locator('[data-view=' + kind + ']')
 		const button = (name) => page.getByRole('button', { name, exact: true })
@@ -139,7 +132,7 @@ async function check(width, height) {
 		const stable = async () => {
 			await page.locator('.body[inert]').waitFor({ state: 'detached' })
 		}
-		await page.locator('button[type=submit]').click()
+		if (!readerSession) await page.locator('button[type=submit]').click()
 		await mode('list').locator('[data-row]').first().waitFor()
 		await capture('index')
 		const first = await page.locator('[data-row]').first().getAttribute('data-row')
@@ -155,10 +148,11 @@ async function check(width, height) {
 		await page.goto(base + link(project, 'list'))
 		await mode('list').locator('[data-row]').first().waitFor()
 		await capture('list')
-		await button('按上级分组').click()
+		await expect(button('按上级分组')).toHaveAttribute('aria-pressed', 'true')
 		await button('收起').first().click()
 		await capture('grouped')
 		await button('按上级分组').click()
+		await stable()
 		const search = page.getByRole('searchbox', { name: '搜索任务' })
 		await search.fill('温度')
 		await expect(page.locator('[data-open]')).toHaveCount(1)
@@ -278,10 +272,13 @@ async function check(width, height) {
 		console.log('Page errors', errors)
 		throw error
 	} finally {
-		if (await page.locator('.identity').count()) {
+		if (width !== 1440 && width !== 768) {
+			readerSession = await page.context().storageState()
+			readerSession.origins = []
+		} else if (await page.locator('.identity').count()) {
 			await page.keyboard.press('Escape')
 			await page.locator('.identity').click()
-			await page.getByText('退出登录').click()
+			await page.getByRole('button', { name: '退出登录', exact: true }).click()
 			await page.locator('#password').waitFor()
 		}
 		await page.close()
@@ -298,5 +295,4 @@ try {
 	assert.deepEqual(errors, [])
 } finally {
 	await browser.close()
-	await server.close()
 }

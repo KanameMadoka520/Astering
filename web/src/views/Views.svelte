@@ -27,7 +27,7 @@
 	import { type Navigation } from '../core/navigation.svelte'
 	import { boardSource, taskQuery } from '../core/projects'
 	import { BoardModel } from '../board/model.svelte'
-	import { hasId } from '../board/hierarchy'
+	import { pageTasks } from './tree'
 	import { zoneFor, localDate } from '../history/dates'
 	import {
 		columnKeys,
@@ -86,9 +86,23 @@
 	const prefs = untrack(() => preferences(() => localStorage, session.user.id!, vid))
 	let visible = $state.raw(prefs.columns)
 	let defaults = $derived(initial(kind, today, view, prefs))
-	let params = $derived(parse(nav.url.searchParams, defaults))
+	// Opening the drawer changes ?task=. Keep the result set and scroll position stable.
+	let listing = $derived.by(() => {
+		const values = new URLSearchParams(nav.url.searchParams)
+		values.delete('task')
+		return values.toString()
+	})
+	let params = $derived(parse(new URLSearchParams(listing), defaults))
 	let fixed = $derived(forcedStatus(view))
-	let query = $derived(taskParams(kind, params, zone))
+	let grouped = $state(kind === 'list' && pid !== -1 && prefs.grouped)
+	let query = $derived(taskParams(kind, params, zone, grouped))
+	let expanded = $derived(kind === 'gantt' || grouped)
+	function toggleGroups() {
+		if (!nav.mayLeave()) return
+		grouped = !grouped
+		prefs.saveGrouping(grouped)
+		if (params.page !== 1) change({ page: 1 })
+	}
 	const itemQuery = createQuery(() => {
 		const pinned = query
 		return {
@@ -108,7 +122,7 @@
 	})
 	const inspect = createQuery(() => taskQuery(session, nav.current.task))
 	const source = untrack(() => boardSource(session, project, view))
-	let tasks = $derived((itemQuery.data?.items ?? []).filter(hasId))
+	let tasks = $derived(pageTasks(itemQuery.data?.items))
 	let pages = $derived(Math.max(1, itemQuery.data?.total_pages ?? 0))
 	let stale = $derived(itemQuery.isPlaceholderData)
 	let valid = $derived(!itemQuery.isError && !stale)
@@ -150,8 +164,12 @@
 		createTo = $state('')
 	let saving = $derived(board.pending.has('create'))
 	let windowError = $state(false)
-	let grouped = $state(false)
+
 	let body = $state<HTMLElement>()
+	let reader = $state<{
+		focusTask: (id: number) => Promise<void>
+		orderedTasks: () => { cards: import('../board/hierarchy').Card[]; display: Map<number, number> }
+	}>()
 	let previous = $state<number | null>(null)
 	let canWrite = $derived(board.write && pid > 0 && valid)
 	let search = $state<HTMLInputElement>()
@@ -297,7 +315,11 @@
 		const current = nav.current.task
 		if (!current && previous && body) {
 			const target = board.lastCard?.task ?? previous
-			tick().then(() => body?.querySelector<HTMLElement>('[data-open="' + target + '"]')?.focus())
+			tick().then(() => {
+				if (nav.current.task || !body?.isConnected) return
+				if (reader) return reader.focusTask(target)
+				body.querySelector<HTMLElement>('[data-open="' + target + '"]')?.focus()
+			})
 		}
 		previous = current
 	})
@@ -469,10 +491,14 @@
 				{#if kind === 'list'}
 					<button
 						class="ba-control ba-icon"
-						title={t('group')}
+						title={grouped
+							? zh
+								? '切换平铺，按位置排序时可调整顺序'
+								: 'Flat list allows reordering by position'
+							: t('group')}
 						aria-label={t('group')}
 						aria-pressed={grouped}
-						onclick={() => (grouped = !grouped)}
+						onclick={toggleGroups}
 					>
 						<GitBranch size={16} />
 					</button>
@@ -533,9 +559,9 @@
 			{:else if kind === 'table'}
 				<Table {board} {tasks} {visible} {params} onsort={sortTable} />
 			{:else if kind === 'gantt'}
-				<Gantt {board} {tasks} {params} {clock} {today} onwindow={change} />
+				<Gantt bind:this={reader} {board} {tasks} {params} {clock} {today} onwindow={change} />
 			{:else}
-				<List {board} {tasks} {params} {grouped} {session} {pages} />
+				<List bind:this={reader} {board} {tasks} {params} {grouped} {session} {pages} />
 			{/if}
 		</div>
 		<footer>
@@ -543,6 +569,11 @@
 				{#if masked}{t('masked')}
 				{:else if board.notice}{t(board.notice)}
 				{:else if itemQuery.isFetching}{t('loading')}
+				{:else if expanded}<span class="root-count">
+						{zh ? '根任务' : 'Roots'}
+						{itemQuery.data.total ?? 0} · {zh ? '本页含子任务' : 'Here incl. subtasks'}
+						{tasks.length} · {zone}
+					</span>
 				{:else}{t('total')} {itemQuery.data.total ?? 0} · {zone}{/if}
 			</span>
 			{#if pages > 1}
@@ -577,7 +608,7 @@
 
 	{#if !masked && valid}
 		{#if nav.current.task && !inspect.isError}
-			{#if board.detail}<Detail {board} />{:else}<Drawer
+			{#if board.detail}<Detail {board} pageOrder={reader?.orderedTasks()} />{:else}<Drawer
 					title={t('details')}
 					closeLabel={t('close')}
 					dismiss={() => nav.select(null)}

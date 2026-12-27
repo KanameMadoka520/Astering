@@ -32,7 +32,10 @@
 	import TitleEdit from './TitleEdit.svelte'
 	import Cover from './Cover.svelte'
 
-	let { board }: { board: BoardModel } = $props()
+	let {
+		board,
+		pageOrder,
+	}: { board: BoardModel; pageOrder?: { cards: Card[]; display: Map<number, number> } } = $props()
 	const tracker = tracking()
 	const features = instance()
 	let t = $derived(board.t)
@@ -44,14 +47,16 @@
 	let writable = $derived(task && board.editable(task))
 	let key = $derived('task:' + task?.id)
 	let pending = $derived(board.pending.has(key))
-	let parent = $derived(task && board.index.display.get(task.id))
-	let path = $derived(task ? trail(board.index, task.id) : '')
+	let display = $derived(task && pageOrder?.display.has(task.id) ? pageOrder.display : board.index.display)
+	let parent = $derived(task && display.get(task.id))
+	let path = $derived(task ? trail(board.index, task.id, display) : '')
 	let lane = $derived(
 		board.columns.find(
 			(col) => col.lane.id === board.lastCard?.lane && col.cards.some((card) => card.id === task?.id),
 		) ?? board.columns.find((col) => col.cards.some((card) => card.id === task?.id)),
 	)
-	let pos = $derived(lane?.cards.findIndex((card) => card.id === task?.id) ?? -1)
+	let ordered = $derived(pageOrder?.cards ?? lane?.cards)
+	let pos = $derived(ordered?.findIndex((card) => card.id === task?.id) ?? -1)
 
 	let editButton = $state<HTMLButtonElement>()
 	let error = $derived(board.errors.get(key))
@@ -87,22 +92,22 @@
 				{task.identifier || '#' + (task.index || task.id)}
 			</span>
 			<span class="where">{lane?.lane.title}</span>
-			{#if lane && pos >= 0}
+			{#if lane && ordered && pos >= 0}
 				<button
 					class="ba-control"
 					aria-disabled={pos === 0}
 					title={t('previousTask')}
 					aria-label={t('previousTask')}
-					onclick={() => select(lane?.cards[pos - 1])}
+					onclick={() => select(ordered?.[pos - 1])}
 				>
 					<ChevronLeft size={18} />
 				</button>
 				<button
 					class="ba-control"
-					aria-disabled={pos === lane.cards.length - 1}
+					aria-disabled={pos === ordered.length - 1}
 					title={t('nextTask')}
 					aria-label={t('nextTask')}
-					onclick={() => select(lane?.cards[pos + 1])}
+					onclick={() => select(ordered?.[pos + 1])}
 				>
 					<ChevronRight size={18} />
 				</button>
@@ -119,6 +124,12 @@
 					{#if !writable}
 						· {t(source?.is_archived ? 'archived' : 'read')}{/if}
 				</p>
+			{:else if !board.mask && (board.props.project.id ?? 0) > 0 && current.project_id && current.project_id !== board.props.project.id && board.props.session && !board.props.session.guest && board.props.onlinked}
+				<button class="ba-control path" onclick={() => board.props.onlinked?.(current.id)}>
+					<GitBranch size={16} />{board.props.lang === 'zh-CN'
+						? '前往所属项目中的任务'
+						: 'Open task in its project'} · #{current.project_id}
+				</button>
 			{/if}
 			{#if path && parent !== undefined}
 				{#if board.index.loaded.has(parent)}

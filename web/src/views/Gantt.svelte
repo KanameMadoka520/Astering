@@ -13,6 +13,8 @@
 	} from '@lucide/svelte'
 	import { completed, safeColor } from '../board/cards'
 	import type { BoardModel } from '../board/model.svelte'
+	import { visibleRange } from './window.svelte'
+	import { localParents, parentInfo, projectLabel } from './tree'
 	import { groupRows, type Card } from '../board/hierarchy'
 	import { axis, tick as dayNo, dateShift, geometry, isDay, type Clock, type DateKey } from './schedule'
 	import { connections, plot } from './relations'
@@ -36,12 +38,27 @@
 	let zh = $derived(board.props.lang === 'zh-CN')
 	let t = $derived(board.t)
 	let folded = $state.raw(new Set<string>())
-	let tree = $derived(groupRows(tasks, board.index, board.index.display, folded, board.props.view.id!))
+	let display = $derived(localParents(tasks, board.index))
+	let tree = $derived(groupRows(tasks, board.index, display, folded, board.props.view.id!))
 	let rows = $derived(plot(tree.rows, clock, params.dateFrom, params.dateTo))
 	let width = $state(0)
 	let area = $state<HTMLElement>()
 	let sidebar = $state(0)
 	let height = $state(0)
+	const range = visibleRange(
+		() => area,
+		() => rows,
+		() => height || 68,
+		38,
+	)
+	export function orderedTasks() {
+		return { cards: rows.map((row) => row.task), display }
+	}
+	export async function focusTask(id: number) {
+		const index = rows.findIndex((row) => row.task.id === id)
+		if (index >= 0) await range.focus(index)
+	}
+
 	let chart = $derived(axis(params.dateFrom, params.dateTo))
 	let zoom = $state(1)
 	const scales = [12, 24, 44, 76]
@@ -60,7 +77,15 @@
 	)
 	let todayAt = $derived((dayNo(today) - dayNo(params.dateFrom) + 0.5) / chart.length)
 	let arrows = $state(true)
-	let paths = $derived(arrows && !board.mask ? connections(rows, tasks, board.index, size, height) : [])
+	let paths = $derived(
+		arrows && !board.mask ? connections(rows, tasks, { ...board.index, display }, size, height) : [],
+	)
+	let drawn = $derived.by(() => {
+		if (!paths.length || range.items.length === rows.length) return paths
+		const low = range.first,
+			high = low + range.items.length
+		return paths.filter((edge) => edge.high >= low && edge.low < high)
+	})
 	let active = $state.raw<Card>()
 	let message = $state('')
 	let selected = $state<number>()
@@ -168,6 +193,33 @@
 	}
 	function keyboard(e: KeyboardEvent) {
 		if (e.key === 'Escape') cancel()
+		const node = e.target as HTMLElement
+		if (
+			!area ||
+			board.mask ||
+			e.isComposing ||
+			e.defaultPrevented ||
+			!area.contains(node) ||
+			!node.matches('[data-open]')
+		)
+			return
+		const row = node.closest<HTMLElement>('[data-index]')
+		if (!row) return
+		const i = Number(row.dataset.index)
+		const target =
+			e.key === 'Home'
+				? 0
+				: e.key === 'End'
+					? rows.length - 1
+					: e.key === 'ArrowDown'
+						? i + 1
+						: e.key === 'ArrowUp'
+							? i - 1
+							: undefined
+		if (target !== undefined) {
+			e.preventDefault()
+			void range.focus(target)
+		}
 	}
 	function compact(row: (typeof rows)[number]) {
 		if (board.mask || params.dateFrom.slice(0, 4) !== params.dateTo.slice(0, 4)) return description(row)
@@ -204,13 +256,24 @@
 	function select(id?: number) {
 		selected = id
 	}
+	// A past month opened on a phone can otherwise show a completely blank
+	// grid. Align the initial scale with the first plotted task instead.
+	let aligned = ''
 	$effect(() => {
-		const origin = params.dateFrom + ':' + params.dateTo
-		if (origin)
-			tick().then(() => {
-				if (area)
-					area.scrollLeft = todayAt >= 0 && todayAt <= 1 ? todayAt * size - (width - sidebar) * 0.35 : 0
-			})
+		const scope = params.dateFrom + ':' + params.dateTo + ':' + params.page + ':' + params.q
+		if (!area || !width || !sidebar || scope === aligned || !board.index.loaded.size) return
+		const present = todayAt >= 0 && todayAt <= 1
+		const first = present
+			? undefined
+			: rows.find(
+					(row) =>
+						!!row.bar || row.begin !== undefined || row.finish !== undefined || row.deadline !== undefined,
+				)
+		const anchor = present
+			? todayAt
+			: (first?.bar?.left ?? first?.begin ?? first?.finish ?? first?.deadline ?? 0) / 100
+		aligned = scope
+		area.scrollLeft = Math.max(0, anchor * size - (width - sidebar) * (present ? 0.35 : 0.14))
 	})
 	$effect(() => {
 		params.page
@@ -282,8 +345,8 @@
 			{/each}
 		</div>
 	</div>
-	<div class="axis">
-		<div class="grid" style:left={sidebar + 'px'}>
+	<div class="axis" role="list" aria-label={zh ? '任务排期' : 'Schedule'}>
+		<div class="grid" aria-hidden="true" style:left={sidebar + 'px'}>
 			{#each marks as mark}
 				<i
 					class={{ weekend: chart.stride === 1 && mark.weekday >= 5 }}
@@ -292,25 +355,38 @@
 				></i>
 			{/each}
 			{#if todayAt >= 0 && todayAt <= 1}<i class="today" style:left={todayAt * 100 + '%'}></i>{/if}
-			{#if paths.length && height}
+			{#if drawn.length && height}
 				<svg aria-hidden="true" width={size} height={height * rows.length} fill="none" stroke-width="1.5">
-					{#each paths as arrow (arrow.key)}<path
+					{#each drawn as arrow (arrow.key)}<path
 							d={arrow.path}
 							stroke={arrow.kind === 'blocking' ? 'var(--error)' : 'var(--muted)'}
 						/>{/each}
 				</svg>
 			{/if}
 		</div>
-		{#each rows as row, i (row.key)}
+		{#if range.before}<div aria-hidden="true" style:height={range.before + 'px'}></div>{/if}
+		{#each range.items as row, relative (row.key)}
+			{const i = $derived(range.first + relative)}
 			{const task = $derived(row.task)}
 			{const spot = $derived(preview(row))}
 			{const works = $derived(!board.mask && !row.context && board.editable(task))}
 			{const title = $derived(board.mask ? t('task') + ' ' + (i + 1) : task.title)}
 			{const tip = $derived(description(row))}
+			{const other = $derived(
+				!board.mask && task.project_id !== board.props.project.id
+					? projectLabel(task, board.props.project, board.props.scope?.sources)
+					: undefined,
+			)}
+			{const parents = $derived(!board.mask ? parentInfo(board.index, task.id, zh) : undefined)}
 			<div
 				class={['line', { selected: selected === task.id, context: row.context }]}
 				bind:offsetHeight={height}
 				data-row={task.id}
+				role="listitem"
+				aria-posinset={i + 1}
+				aria-setsize={rows.length}
+				data-index={i}
+				{@attach range.measure}
 			>
 				<div class="meta" style:--depth={Math.min(row.depth, 3)}>
 					{#if row.local}
@@ -328,11 +404,20 @@
 						class="name"
 						disabled={row.context || board.mask}
 						data-open={task.id}
-						title={title + ' · ' + tip}
+						title={title +
+							' · ' +
+							tip +
+							(parents ? ' · ' + parents.label : '') +
+							(other ? ' · ' + other : '')}
 						onfocus={() => select(task.id)}
 						onclick={() => open(task)}
 					>
-						<b>{title}</b><small>{row.context ? t('context') : compact(row)}</small>
+						<b>{title}</b><small>
+							{#if other && !board.owned}{zh ? '关联项目' : 'Other project'} {other} ·
+							{/if}{#if parents}{zh ? '上级' : 'Parents'} {parents.count} ·
+							{/if}{row.context ? t('context') : compact(row)}{#if other && board.owned}
+								· {other}{/if}
+						</small>
 					</button>
 					{#if works}
 						<button
@@ -432,6 +517,7 @@
 				</div>
 			</div>
 		{/each}
+		{#if range.after}<div aria-hidden="true" style:height={range.after + 'px'}></div>{/if}
 	</div>
 </div>
 {#if active && board.editable(active) && !board.mask}
@@ -658,7 +744,8 @@
 	}
 	@container board (max-width:680px) {
 		.chart {
-			--left: clamp(125px, 43cqi, 260px);
+			--left: clamp(140px, 46cqi, 260px);
+			--row: 5.125rem;
 		}
 		.meta {
 			padding-inline-start: calc(2px + var(--depth, 0) * 5px);
@@ -666,6 +753,7 @@
 		.meta button.ba-control.ba-icon {
 			min-width: 30px;
 		}
+		.meta .name b,
 		.meta .name small {
 			font-size: 0.72rem;
 			display: -webkit-box;

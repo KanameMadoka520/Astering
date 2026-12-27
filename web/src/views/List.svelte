@@ -16,6 +16,8 @@
 		Flag,
 	} from '@lucide/svelte'
 	import { projectViewTasksList, tasksPositionUpdate } from '@sdk/sdk.gen'
+	import { visibleRange } from './window.svelte'
+	import { localParents, parentInfo, projectLabel } from './tree'
 	import { groupRows, plainRow, hasId, trail, type Card } from '../board/hierarchy'
 	import { dueTime, completed, safeColor } from '../board/cards'
 	import type { BoardModel } from '../board/model.svelte'
@@ -39,10 +41,24 @@
 	let pid = $derived(board.props.project.id!)
 	let vid = $derived(board.props.view.id!)
 	let folded = $state.raw(new Set<string>())
+	let display = $derived(grouped ? localParents(tasks, board.index) : board.index.display)
 	let rows = $derived(
-		grouped ? groupRows(tasks, board.index, board.index.display, folded, vid).rows : tasks.map(plainRow),
+		grouped ? groupRows(tasks, board.index, display, folded, vid).rows : tasks.map(plainRow),
 	)
 	let scroll = $state<HTMLElement>()
+	const range = visibleRange(
+		() => scroll,
+		() => rows,
+		() => 82,
+	)
+	export function orderedTasks() {
+		return { cards: rows.map((row) => row.task), display }
+	}
+	export async function focusTask(id: number) {
+		const index = rows.findIndex((row) => row.task.id === id)
+		if (index >= 0) await range.focus(index)
+	}
+
 	let moving = $state<Card>()
 	let editing = $state<number>()
 	let orderable = $derived(board.write && !grouped && !params.q && params.field === 'position')
@@ -229,13 +245,29 @@
 		)
 			return
 		if ((e.target as HTMLElement)?.closest('select,input,textarea,[contenteditable]') || !scroll) return
-		if (e.code !== 'KeyJ' && e.code !== 'KeyK') return
-		const all = [...scroll.querySelectorAll<HTMLButtonElement>('[data-open]')]
-		const i = all.findIndex((el) => el === document.activeElement)
+		const slot = (document.activeElement as HTMLElement)?.closest<HTMLElement>('[data-index]')
+		const current = slot && scroll.contains(slot) ? Number(slot.dataset.index) : -1
+		const action =
+			e.code === 'KeyJ'
+				? 'ArrowDown'
+				: e.code === 'KeyK'
+					? 'ArrowUp'
+					: current >= 0 && (e.target as HTMLElement)?.matches('[data-open]')
+						? e.key
+						: ''
+		if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(action)) return
 		e.preventDefault()
-		all[
-			Math.max(0, Math.min(all.length - 1, e.code === 'KeyJ' ? i + 1 : i === -1 ? all.length - 1 : i - 1))
-		]?.focus()
+		const next =
+			action === 'Home'
+				? 0
+				: action === 'End'
+					? rows.length - 1
+					: action === 'ArrowDown'
+						? current + 1
+						: current === -1
+							? rows.length - 1
+							: current - 1
+		void range.focus(Math.max(0, Math.min(rows.length - 1, next)))
 	}
 	$effect(() => {
 		params.page
@@ -255,8 +287,9 @@
 
 {#if error && !moving && !board.mask}<div class="ba-issue" role="alert">{t(error)}</div>{/if}
 <div class="list" bind:this={scroll}>
-	<ol>
-		{#each rows as row, i (row.key)}
+	<ol style:padding-block-start={range.before + 'px'} style:padding-block-end={range.after + 'px'}>
+		{#each range.items as row, relative (row.key)}
+			{const i = $derived(range.first + relative)}
 			{const task = $derived(row.task)}
 			{const due = $derived(dueTime(task))}
 			{const key = $derived('task:' + task.id)}
@@ -266,6 +299,10 @@
 			<li
 				class={{ done: completed(task), context: row.context, lifted: grip?.index === i }}
 				data-row={task.id}
+				data-index={i}
+				aria-posinset={i + 1}
+				aria-setsize={rows.length}
+				{@attach range.measure}
 				style:--depth={Math.min(row.depth, 4)}
 				style:--mark={safeColor(task.hex_color)}
 			>
@@ -277,6 +314,24 @@
 							<span class="id">{task.identifier || '#' + task.index}</span>
 							{#if row.context}<small>{t('context')}</small>{/if}
 							{#if path && (!grouped || !row.depth)}<small><GitBranch size={13} /> {path}</small>{/if}
+							{const parents = $derived(parentInfo(board.index, task.id, zh))}
+							{#if parents}<small title={parents.label} aria-label={parents.label}>
+									{zh ? '上级' : 'Parents'}
+									{parents.count}
+								</small>{/if}
+							{#if pid < 0}<small class="origin">
+									{projectLabel(task, board.props.project, board.props.scope?.sources)}
+								</small>
+							{:else if pid > 0 && task.project_id && task.project_id !== pid}
+								{#if board.props.onlinked && !session.guest}<button
+										class="source"
+										onclick={() => board.props.onlinked?.(task.id)}
+										title={zh ? '前往所属项目中的任务' : 'Open task in its project'}
+									>
+										{zh ? '关联项目' : 'Other project'} #{task.project_id} ↗
+									</button>
+								{:else}<small>{zh ? '关联项目' : 'Other project'} #{task.project_id}</small>{/if}
+							{/if}
 							{#if task.is_unread}<i title={zh ? '未读' : 'Unread'}></i>{/if}
 						</div>
 						{#if !locked && (editing === task.id || board.drafts.has(task.id))}
@@ -457,6 +512,17 @@
 		line-height: 1.45;
 		font-weight: 650;
 		min-height: 31px;
+	}
+	.source {
+		color: var(--blue);
+		text-decoration: underline;
+		text-underline-offset: 3px;
+		min-height: 32px;
+	}
+	@media (pointer: coarse) {
+		.source {
+			min-height: 44px;
+		}
 	}
 	.name:hover {
 		color: var(--blue);

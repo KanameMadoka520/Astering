@@ -5,6 +5,7 @@
 	import { dueTime, completed, safeColor } from '../board/cards'
 	import { ordered, fieldFor, columns, columnKeys, type Params, type Column, type Field } from './filters'
 	import { epoch } from './schedule'
+	import { projectLabel } from './tree'
 	import State from './State.svelte'
 	let {
 		board,
@@ -140,7 +141,11 @@
 										{:else}{task.identifier || '#' + task.index}{/if}
 									</button>
 								{:else if column === 'done'}<State {board} {task} />
-								{:else if column === 'project'}{board.props.project.title}
+								{:else if column === 'project'}{projectLabel(
+										task,
+										board.props.project,
+										board.props.scope?.sources,
+									)}
 								{:else if column === 'assignees'}{task.assignees
 										?.map((u) => u.name || u.username)
 										.join(' · ') || '—'}
