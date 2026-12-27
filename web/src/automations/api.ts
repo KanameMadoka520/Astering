@@ -92,6 +92,20 @@ export function refresh(s: Session) {
 }
 export function error(e: unknown, zh: boolean) {
 	if (e instanceof Failure) {
+		if (e.status === 409 && e.detail === 'automation_run_receipt_expired')
+			return zh
+				? '原执行记录已过期。请先核对会话和已完成的改动，避免重复执行。'
+				: 'The original receipt expired. Check chats and completed changes before starting another run.'
+		if (e.status === 409 && e.detail === 'automation_limit')
+			return zh ? '已达到计划或手动执行记录的上限。' : 'Schedule or manual run limit reached.'
+		if (e.status === 409 && e.detail === 'automation_running_or_scheduler_busy')
+			return zh
+				? '计划正在执行或调度器暂忙，请稍后再试。'
+				: 'This schedule is running or the scheduler is busy. Try again later.'
+		if (e.status === 409 && e.detail === 'automation_changed')
+			return zh
+				? '计划已在别处更新。请核对最新版本再操作。'
+				: 'Schedule changed elsewhere. Check the latest version first.'
 		if (e.status === 409)
 			return zh
 				? '版本已更新或计划在执行中。请查看最新记录后再操作。'

@@ -24,7 +24,8 @@
 	import type { Lang } from '../board/types'
 	import Modal from '../drive/Modal.svelte'
 	import Editor from './Editor.svelte'
-	import { templates, describe, status, stamp, draft, spec } from './model'
+	import Scope from './Scope.svelte'
+	import { templates, describe, status, stamp, runFailure, toggleSpec } from './model'
 	import * as api from './api'
 	import './control.css'
 	let {
@@ -48,6 +49,8 @@
 		selected = $state('')
 	let retry = $state<Record<string, string>>({})
 	let hidden = $state(false)
+	let dispatch = $state<HTMLElement>()
+	let log = $state<HTMLElement>()
 	const directory = createQuery(() => api.list(session, page, term))
 	const detail = createQuery(() => api.read(session, id))
 	const history = createQuery(() => api.history(session, id, rpage))
@@ -76,10 +79,16 @@
 	})
 	$effect(() => {
 		void id
+		if (dispatch) dispatch.scrollTop = 0
+		if (log) log.scrollTop = 0
 		selected = ''
 		rpage = 1
 		editing = removing = undefined
 		err = message = ''
+	})
+	$effect(() => {
+		if (directory.data && page > 1) page = Math.min(page, directory.data.total_pages || 1)
+		if (history.data && rpage > 1) rpage = Math.min(rpage, history.data.total_pages || 1)
 	})
 	$effect(() => {
 		if (hidden || busy || editing || removing) return
@@ -103,7 +112,8 @@
 		await api.refresh(session)
 	}
 	async function act(a: Automation, kind: 'run' | 'toggle' | 'remove') {
-		if (!a.id || busy) return
+		if (!a.id || busy || a.id !== id || session.signal.aborted) return
+		if (kind === 'run' && isRunning && !retry[id]) return
 		const target = a.id
 		err = message = ''
 		busy = true
@@ -117,12 +127,9 @@
 				nav.go('/automations', true)
 				if (directory.data?.items?.length === 1 && page > 1) page--
 			} else if (kind === 'toggle') {
-				const d = draft(a)
-				d.enabled = !a.enabled
-				const body = spec(d, a)
-				if (!body) throw new Failure(400)
+				const body = toggleSpec(a)
 				await api.save(session, body, a)
-				message = d.enabled
+				message = body.enabled
 					? zh
 						? '定时执行已开启'
 						: 'Schedule resumed'
@@ -171,12 +178,17 @@
 			</button>
 		</div>{/if}
 {/snippet}
-<div class={['dispatch drive-ui', { opened: !!id }]}>
+<div class={['dispatch drive-ui', { opened: !!id }]} bind:this={dispatch}>
 	<div class="head">
-		<div>
+		<div class="caption">
 			<small class="digits">AT / 08　PROGRAM</small>
 			<h1>{zh ? '自动化' : 'Automations'}</h1>
 		</div>
+		{#if id}
+			<button class="action frame back" onclick={() => nav.go('/automations')}>
+				<ArrowLeft size={16} />{zh ? '所有计划' : 'Schedules'}
+			</button>
+		{/if}
 		<button
 			class="action highlight"
 			data-new
@@ -218,13 +230,13 @@
 								{#if a.kind === 'agent'}<Orbit size={19} />{:else}<Bell size={18} />{/if}
 							</span>
 							<span>
-								<b>{a.title}</b><small>{describe(a, zh)}</small>
+								<b>{a.title}</b><small>{describe(a, zh)} · {a.timezone}</small>
 								<small class={{ signal: a.last_status === 'running' }}>
 									{a.last_status === 'running'
 										? status(a.last_status, zh)
 										: a.enabled
 											? a.next_run
-												? stamp(a.next_run, a.timezone, zh)
+												? (zh ? '下次 ' : 'Next ') + stamp(a.next_run, a.timezone, zh)
 												: zh
 													? '已结束'
 													: 'Ended'
@@ -248,12 +260,7 @@
 							: 'No schedules yet. Start with a template.'}
 				</p>{/if}
 		</aside>
-		<section class="log">
-			{#if id}
-				<button class="action frame back" onclick={() => nav.go('/automations')}>
-					<ArrowLeft size={16} />{zh ? '所有计划' : 'Schedules'}
-				</button>
-			{/if}
+		<section class="log" bind:this={log}>
 			{#if err}<p role="alert" class="notice critical">{err}</p>{:else if message}<p
 					role="status"
 					class="notice"
@@ -263,7 +270,9 @@
 			{#if !id}
 				<div class="poster">
 					<div>
-						<small class="digits">01 / 03　•　UTC</small>
+						<small class="digits">
+							AT / {session.user.settings?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone}
+						</small>
 						<h2>{zh ? '把重复的事交给时间' : 'Set a rhythm'}</h2>
 						<p>
 							{zh
@@ -310,6 +319,16 @@
 						</button>
 					{/each}
 				</div>
+				<div class="delivery">
+					<p class="hint">
+						{zh
+							? '服务器启用调度后，关闭浏览器也能执行计划。站内通知已保存不代表手机已经收到。'
+							: 'With server scheduling enabled, runs continue when your browser is closed. A saved notification does not confirm phone delivery.'}
+					</p>
+					<button class="action frame" onclick={() => nav.go('/user/settings/push')}>
+						{zh ? '通知设置' : 'Notification settings'}<ArrowUpRight size={15} />
+					</button>
+				</div>
 			{:else if detail.isError}<p class="notice" role="alert">
 					{api.error(detail.error, zh)}
 					<button class="action" onclick={() => detail.refetch()}>{zh ? '重试' : 'Retry'}</button>
@@ -337,22 +356,47 @@
 					<div class="timing">
 						<CalendarClock size={23} />
 						<div>
-							<b>{describe(row, zh)}</b><small>
-								{row.timezone} · {zh ? '下次执行' : 'Next'}
-								{stamp(row.next_run, row.timezone, zh)}
-							</small>
+							<b>{describe(row, zh)}</b>
+							<small>{row.timezone}</small>
+						</div>
+						<div class="next">
+							{#if !row.enabled}
+								<b>{zh ? '定时执行已暂停' : 'Scheduled runs paused'}</b>
+								<small>
+									{zh ? '恢复时不会补跑暂停期间的任务。' : 'Missed runs will be skipped on resume.'}
+								</small>
+							{:else if row.next_run}
+								<small>{zh ? '下次执行' : 'Next run'}</small>
+								<time datetime={row.next_run}>{stamp(row.next_run, row.timezone, zh, true)}</time>
+							{:else}
+								<b>{zh ? '没有后续执行时间' : 'No further runs scheduled'}</b>
+							{/if}
 						</div>
 					</div>
-					<p class="prompt">{row.prompt}</p>
-					{#if row.kind === 'agent'}<p class="hint">
-							{row.options?.mode === 'write' ? (zh ? '可修改' : 'Can write') : zh ? '只读' : 'Read only'} · {row
-								.options?.mcp_server_ids?.length ?? 0} MCP · {row.max_runtime_seconds} s
-						</p>{/if}
+					{#if row.kind === 'agent'}
+						{#if row.options}<Scope options={row.options} {projects} {zh} />{/if}
+						{#key row.id}
+							<details>
+								<summary>{zh ? '查看指令与执行设置' : 'Instructions and run settings'}</summary>
+								<p class="prompt">{row.prompt}</p>
+								<p class="hint">
+									{zh ? '执行上限' : 'Runtime limit'}
+									{row.max_runtime_seconds} s ·
+									{zh ? '成功通知' : 'Success alerts'}
+									{row.notify_on_success ? (zh ? '开' : 'On') : zh ? '关' : 'Off'} ·
+									{zh ? '失败通知' : 'Failure alerts'}
+									{row.notify_on_failure ? (zh ? '开' : 'On') : zh ? '关' : 'Off'}
+								</p>
+							</details>
+						{/key}
+					{:else}
+						<p class="prompt">{row.prompt}</p>
+					{/if}
 					<div class="actions">
 						<button
 							class="action highlight"
 							data-run
-							disabled={busy || (!retry[id] && isRunning)}
+							aria-disabled={busy || (!retry[id] && isRunning)}
 							onclick={() => act(row!, 'run')}
 						>
 							<Play size={16} />{retry[id] && !busy
@@ -370,7 +414,7 @@
 						<button class="action frame" data-edit disabled={busy} onclick={() => (editing = row)}>
 							<Pencil size={15} />{zh ? '编辑' : 'Edit'}
 						</button>
-						<button class="action frame" data-toggle disabled={busy} onclick={() => act(row!, 'toggle')}>
+						<button class="action frame" data-toggle aria-disabled={busy} onclick={() => act(row!, 'toggle')}>
 							{#if row.enabled}<Pause size={15} />{zh ? '暂停' : 'Pause'}{:else}<Play size={15} />{zh
 									? '恢复'
 									: 'Resume'}{/if}
@@ -385,10 +429,20 @@
 							<Trash2 size={16} />
 						</button>
 					</div>
+					<p class="hint pause">
+						{zh
+							? '暂停只影响后续定时执行。手动运行不会改变排期。'
+							: 'Pausing affects future scheduled runs only. Manual runs leave the schedule unchanged.'}
+						{#if row.kind === 'agent' && isRunning}
+							{zh ? '要停止当前执行，请打开对应会话。' : 'Open the chat to stop the active run.'}
+						{/if}
+					</p>
 				</article>
 				<h3>
 					<History size={17} />{zh ? '执行历史' : 'Run history'}
-					<small>{history.data?.total ?? 0} / 50</small>
+					{#if history.data && !history.isError}
+						<small>{history.data.total ?? 0} / 50</small>
+					{/if}
 				</h3>
 				{#if history.isError}<p class="notice" role="alert">
 						{api.error(history.error, zh)}<button class="action" onclick={() => history.refetch()}>
@@ -398,8 +452,8 @@
 				{:else if history.isPending}<p class="hint">{zh ? '正在读取记录…' : 'Loading history…'}</p>
 				{:else if !history.data?.items?.length}<p class="notice">
 						{zh
-							? '尚未执行。立即运行一次不会改变下次执行时间。'
-							: 'No runs yet. Run now without changing the schedule.'}
+							? '尚未执行。这里保留最近 50 条执行摘要。'
+							: 'No runs yet. The last 50 summaries are kept here.'}
 					</p>
 				{:else}
 					{#each history.data.items as r (r.id)}
@@ -440,7 +494,14 @@
 										{stamp(v.scheduled_for, row.timezone, zh)} · {zh ? '结束' : 'Finished'}
 										{stamp(v.finished, row.timezone, zh)}
 									</small>
-									{#if v.error}<p role="alert" class="critical">{v.error_code} · {v.error}</p>{/if}
+									{#if v.error_code || v.error}
+										<p role="alert" class="critical">{runFailure(v.error_code, zh)}</p>
+									{/if}
+									{#if v.error_code === 'CONVERSATION_LIMIT'}
+										<button class="action frame" onclick={() => nav.go('/user/settings/storage')}>
+											{zh ? '存储空间' : 'Storage'}<ArrowUpRight size={15} />
+										</button>
+									{/if}
 									{#if v.conversation_id}<button
 											class="action frame"
 											onclick={() => nav.go('/ai?chat=' + v.conversation_id)}

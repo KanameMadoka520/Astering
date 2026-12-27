@@ -188,6 +188,16 @@
 	font-size: 1.08rem;
 	margin-top: 8px;
 }
+.dispatch .delivery {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 12px;
+	margin-top: 16px;
+}
+.dispatch .delivery p {
+	flex: 1 1 16rem;
+}
 .dispatch .choices button svg {
 	position: absolute;
 	top: 12px;
@@ -201,8 +211,36 @@
 	border-left: 4px solid var(--accent);
 }
 .dispatch .timing {
-	border-block: 1px dashed var(--line);
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
+	border-top: 2px solid var(--ink);
+	gap: 12px;
+	background: var(--paper);
+	padding: 12px;
+	margin-block: 14px;
+}
+.dispatch .timing .next {
+	border-left: 1px dashed var(--line);
+	padding-left: 16px;
+}
+.dispatch .timing time {
+	color: var(--blue);
+	font-size: 1rem;
+	font-weight: 720;
+	font-variant-numeric: tabular-nums;
+}
+.dispatch .actions [aria-disabled='true'] {
+	cursor: wait;
+	opacity: 0.6;
+}
+.dispatch .pause {
+	margin-block-start: 10px;
+}
+.dispatch summary {
 	padding-block: 12px;
+	color: var(--blue);
+	cursor: pointer;
+	font-weight: 650;
 }
 .dispatch .prompt {
 	white-space: pre-wrap;
@@ -234,6 +272,7 @@
 		flex: none;
 	}
 	.dispatch.opened aside,
+	.dispatch.opened .caption,
 	.dispatch:not(.opened) .head small {
 		display: none;
 	}
@@ -251,7 +290,15 @@
 	}
 	.dispatch .back {
 		display: inline-flex;
-		margin-bottom: 10px;
+	}
+	.dispatch .head .action {
+		min-height: 44px;
+		padding-inline: 8px;
+		font-size: 0.84rem;
+		gap: 5px;
+	}
+	.dispatch.opened .log {
+		margin-top: 0;
 	}
 	.dispatch .poster {
 		gap: 4px;
@@ -277,5 +324,27 @@
 	}
 	.dispatch .actions {
 		gap: 5px;
+	}
+}
+@container (width < 34rem) {
+	.dispatch .timing {
+		grid-template-columns: auto minmax(0, 1fr);
+		gap: 8px;
+	}
+	.dispatch .timing .next {
+		grid-column: 1/-1;
+		border-left: 0;
+		border-top: 1px dashed var(--line);
+		padding: 6px 0 0;
+	}
+	.dispatch .actions {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px;
+	}
+	.dispatch .actions [data-run] {
+		grid-column: 1/-1;
+	}
+	.dispatch .actions :is(.action, .icon-key) {
+		min-height: 44px;
 	}
 }

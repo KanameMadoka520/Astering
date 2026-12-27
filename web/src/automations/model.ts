@@ -1,5 +1,10 @@
 import type { Automation, AutomationSchedule, AutomationSpecWritable, Settings } from '@sdk/types.gen'
-import { calendarDateAt, calendarTimeLabel, resolveCalendarWallTime } from '../calendar/calendar'
+import {
+	calendarDateAt,
+	calendarDateLabel,
+	calendarTimeLabel,
+	resolveCalendarWallTime,
+} from '../calendar/calendar'
 import { zoneFor } from '../history/dates'
 import { edit, normalize } from '../conversations/preferences'
 import { models } from '../conversations/live'
@@ -43,10 +48,13 @@ export const templates = (zh: boolean): Automation[] => [
 export function local(iso: string, zone: string) {
 	return calendarDateAt(iso, zone) + 'T' + calendarTimeLabel(iso, zone, 'en-GB')
 }
+export function validZone(zone: string) {
+	return /^[A-Za-z][A-Za-z0-9._+/-]*$/.test(zone) && zoneFor(zone) === zone
+}
 export function draft(row: Automation, fallback?: string, now = Date.now()) {
-	const zone = zoneFor(row.timezone || fallback || Intl.DateTimeFormat().resolvedOptions().timeZone)
+	const zone = row.timezone || fallback || Intl.DateTimeFormat().resolvedOptions().timeZone
 	const { at, kind, time, weekdays, month, day, interval_minutes } = row.schedule ?? {}
-	const when = local(at || new Date(now + 3600000).toISOString(), zone)
+	const when = validZone(zone) ? local(at || new Date(now + 3600000).toISOString(), zone) : ''
 	const wall = resolveCalendarWallTime(when, zone)
 	const fold =
 		wall.kind === 'ambiguous' &&
@@ -76,9 +84,24 @@ export function draft(row: Automation, fallback?: string, now = Date.now()) {
 	}
 }
 export type Draft = ReturnType<typeof draft>
+// Pausing must not run an existing plan through the editor's defaults.
+export function toggleSpec(row: Automation): AutomationSpecWritable {
+	return {
+		title: row.title,
+		prompt: row.prompt,
+		kind: row.kind,
+		enabled: !row.enabled,
+		timezone: row.timezone,
+		schedule: row.schedule,
+		options: row.options,
+		notify_on_success: row.notify_on_success,
+		notify_on_failure: row.notify_on_failure,
+		max_runtime_seconds: row.max_runtime_seconds,
+	}
+}
 export function makeRule(d: Draft, previous?: Automation): AutomationSchedule | undefined {
 	const { schedule: kind, time, days, month, day, interval, when, fold } = d
-	if (!d.zone.trim() || zoneFor(d.zone) !== d.zone) return
+	if (!validZone(d.zone)) return
 	if (kind === 'interval')
 		return Number.isInteger(interval) && interval >= 1 && interval <= 525600
 			? { kind, interval_minutes: interval }
@@ -118,6 +141,27 @@ export function makeRule(d: Draft, previous?: Automation): AutomationSchedule | 
 	}
 	return { kind, time }
 }
+// An editor estimate only. Persisted plans always display the server's next_run.
+export function estimate(rule: AutomationSchedule, zone: string, now: number): string | undefined {
+	if (!validZone(zone)) return
+	if (rule.kind === 'once') return rule.at && Date.parse(rule.at) > now ? rule.at : undefined
+	if (rule.kind === 'interval')
+		return rule.interval_minutes ? new Date(now + rule.interval_minutes * 60000).toISOString() : undefined
+	if (!rule.time) return
+	// Advance civil dates, not 24-hour instants. Eight years cover 29 Feb across a skipped leap year.
+	const day = new Date(calendarDateAt(new Date(now), zone) + 'T00:00:00Z')
+	for (let i = 0; i < 366 * 8; i++, day.setUTCDate(day.getUTCDate() + 1)) {
+		const dow = day.getUTCDay()
+		if (rule.kind === 'weekdays' && (dow === 0 || dow === 6)) continue
+		if (rule.kind === 'weekly' && !rule.weekdays?.includes(dow)) continue
+		if (rule.kind === 'yearly' && day.getUTCMonth() + 1 !== rule.month) continue
+		if ((rule.kind === 'monthly' || rule.kind === 'yearly') && day.getUTCDate() !== rule.day) continue
+		const wall = resolveCalendarWallTime(day.toISOString().slice(0, 10) + 'T' + rule.time, zone)
+		if (wall.kind === 'invalid') continue
+		const first = wall.kind === 'ambiguous' ? wall.instants[0] : wall.instant
+		if (first && Date.parse(first) > now) return first
+	}
+}
 export function spec(d: Draft, previous?: Automation): AutomationSpecWritable | undefined {
 	const schedule = makeRule(d, previous)
 	const title = d.title.trim()
@@ -147,20 +191,18 @@ export function choices(data?: Settings) {
 		return { ...m, allowed: share ? share.allow_automations === true : !m.id.startsWith('shared-') }
 	})
 }
-export function stamp(iso: string | null | undefined, zone: string | undefined, zh: boolean) {
-	if (!iso || !Number.isFinite(Date.parse(iso))) return '—'
-	return new Intl.DateTimeFormat(zh ? 'zh-CN' : 'en-GB', {
-		timeZone: zoneFor(zone),
-		dateStyle: 'medium',
-		timeStyle: 'short',
-		hourCycle: 'h23',
-	}).format(new Date(iso))
+export function stamp(iso: string | null | undefined, zone: string | undefined, zh: boolean, offset = false) {
+	if (!zone || !iso) return '—'
+	const date = calendarDateAt(iso, zone)
+	if (!date) return '—'
+	const locale = zh ? 'zh-CN' : 'en-GB'
+	return calendarDateLabel(date, locale) + ' ' + calendarTimeLabel(iso, zone, locale, false, offset)
 }
 export function describe(row: Automation, zh: boolean) {
 	const rule = row.schedule ?? {}
 	const { kind, day: num, month, weekdays, interval_minutes, at, time } = rule
 	let s = frequency(kind, zh)
-	if (kind === 'once') return s + ' · ' + stamp(at, row.timezone, zh)
+	if (kind === 'once') return s + ' · ' + stamp(at, row.timezone, zh, true)
 	if (kind === 'interval') return (zh ? '每 ' : 'Every ') + interval_minutes + (zh ? ' 分钟' : ' min')
 	if (kind === 'weekly')
 		s +=
@@ -170,8 +212,48 @@ export function describe(row: Automation, zh: boolean) {
 				.map((n) => day(n, zh))
 				.join(zh ? '、' : ', ')
 	if (kind === 'monthly') s += ' ' + num + (zh ? ' 日' : '')
-	if (kind === 'yearly') s += ' ' + month + (zh ? ' 月 ' : '/') + num + (zh ? ' 日' : '')
+	if (kind === 'yearly' && month && num) {
+		const value = '2024-' + String(month).padStart(2, '0') + '-' + String(num).padStart(2, '0')
+		s += ' ' + calendarDateLabel(value, zh ? 'zh-CN' : 'en-GB', { month: 'short', day: 'numeric' })
+	}
 	return s + ' · ' + time
+}
+const failures: Record<string, [string, string]> = {
+	MODEL_AUTOMATION_DENIED: [
+		'共享者未授权这条连接用于自动化。',
+		'The owner has not granted automation access to this model.',
+	],
+	MODEL_NOT_CONFIGURED: [
+		'请选择可用于自动化的模型连接。',
+		'Choose a model connection available for automations.',
+	],
+	MCP_CONNECTION_UNAVAILABLE: [
+		'请检查本计划选择的 MCP 连接。',
+		'Check the MCP servers selected for this schedule.',
+	],
+	INVALID_OPTIONS: ['请编辑计划并核对执行选项。', 'Edit this schedule and check the execution settings.'],
+	CONVERSATION_LIMIT: [
+		'会话数量已达上限。请先检查存储空间。',
+		'Chat limit reached. Review your storage first.',
+	],
+	CONVERSATION_UNAVAILABLE: ['无法创建会话。', 'Could not open a private chat.'],
+	CREDENTIAL_FAILED: ['无法为本次执行建立授权会话。', 'Could not authorize this run.'],
+	NOTIFICATION_FAILED: ['未能保存站内通知。', 'Could not save the notification.'],
+	STOPPED: ['已停止，已执行的改动会保留。', 'Stopped. Completed changes remain.'],
+	NEEDS_ATTENTION: ['打开会话，审核操作或继续执行。', 'Open the chat to review actions or continue.'],
+	TIMEOUT: ['执行超时，重试前请先核对会话。', 'Run timed out. Check the chat before retrying.'],
+	AGENT_FAILED: ['模型或工具未能完成，请查看会话。', 'The model or tool did not finish. Check the chat.'],
+	INTERRUPTED: [
+		'执行中断，结果可能不完整。重试前请先核对会话。',
+		'Run interrupted. Check the chat for completed changes before retrying.',
+	],
+}
+export function runFailure(code: string | undefined, zh: boolean) {
+	return code && Object.hasOwn(failures, code)
+		? failures[code][zh ? 0 : 1]
+		: zh
+			? '执行遇到问题，请核对记录后再重试。'
+			: 'Check the run details before retrying.'
 }
 export function status(key: string | undefined, zh: boolean) {
 	const labels: Record<string, string[]> = {

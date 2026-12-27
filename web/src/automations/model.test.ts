@@ -1,6 +1,17 @@
 import { describe, it, expect } from 'vitest'
 import type { Automation, Settings } from '@sdk/types.gen'
-import { draft, spec, makeRule, choices, templates, describe as label } from './model'
+import {
+	draft,
+	spec,
+	makeRule,
+	choices,
+	templates,
+	describe as label,
+	estimate,
+	runFailure,
+	stamp,
+	toggleSpec,
+} from './model'
 import { route } from '../core/navigation.svelte'
 const source: Automation = {
 	kind: 'reminder',
@@ -10,6 +21,73 @@ const source: Automation = {
 	schedule: { kind: 'once', at: '2027-11-07T06:30:45.123456Z' },
 }
 describe('private scheduled work', () => {
+	it('keeps the original project restrictions and schedule when pausing', () => {
+		const row: Automation = {
+			...source,
+			id: 'item',
+			revision: 42,
+			enabled: true,
+			kind: 'agent',
+			options: {
+				write_project_ids: [8],
+				mcp_server_ids: ['lab'],
+				mode: 'write',
+				approval: 'review',
+				tool_modules: { notes: 'off', project_tasks: 'read' },
+			},
+		}
+		const paused = toggleSpec(row)
+		expect(paused.enabled).toBe(false)
+		expect(paused).not.toHaveProperty('id')
+		expect(paused).not.toHaveProperty('revision')
+		expect(paused.options).toStrictEqual(row.options)
+		expect(toggleSpec(paused).schedule).toStrictEqual(row.schedule)
+	})
+	it('uses the plan zone for weekdays and custom weeks, skipping spring gaps and the second folded slot', () => {
+		const slot = (zone: string, after: string, schedule: Automation['schedule']) =>
+			estimate(schedule!, zone, Date.parse(after))
+		expect(slot('Asia/Shanghai', '2026-12-25T01:10:00Z', { kind: 'weekdays', time: '09:10' })).toBe(
+			'2026-12-28T01:10:00.000Z',
+		)
+		expect(
+			slot('Asia/Shanghai', '2026-12-25T01:10:00Z', { kind: 'weekly', weekdays: [0, 3], time: '00:00' }),
+		).toBe('2026-12-26T16:00:00.000Z')
+		expect(slot('America/New_York', '2027-03-14T01:00:00Z', { kind: 'daily', time: '02:25' })).toBe(
+			'2027-03-15T06:25:00.000Z',
+		)
+		expect(slot('America/New_York', '2027-11-07T05:35:00Z', { kind: 'daily', time: '01:30' })).toBe(
+			'2027-11-08T06:30:00.000Z',
+		)
+		expect(slot('America/New_York', '2027-11-07T05:35:00Z', source.schedule)).toBe(source.schedule!.at)
+	})
+	it('skips missing dates and keeps intervals in elapsed minutes', () => {
+		expect(
+			estimate({ kind: 'monthly', day: 31, time: '10:00' }, 'UTC', Date.parse('2027-01-31T10:00:00Z')),
+		).toBe('2027-03-31T10:00:00.000Z')
+		expect(
+			estimate(
+				{ kind: 'yearly', month: 2, day: 29, time: '10:00' },
+				'UTC',
+				Date.parse('2096-02-29T10:00:00Z'),
+			),
+		).toBe('2104-02-29T10:00:00.000Z')
+		expect(
+			estimate(
+				{ kind: 'interval', interval_minutes: 90 },
+				'America/New_York',
+				Date.parse('2027-11-07T05:00:00Z'),
+			),
+		).toBe('2027-11-07T06:30:00.000Z')
+	})
+	it('does not silently replace an unsupported zone or translate raw server errors', () => {
+		const original = { ...source, timezone: 'Missing/Zone' }
+		expect(draft(original).zone).toBe(original.timezone)
+		expect(spec(draft(original))).toBeUndefined()
+		expect(stamp('2027-11-07T05:30:00Z', original.timezone, true)).toBe('—')
+		expect(runFailure('MODEL_AUTOMATION_DENIED', true)).toContain('未授权')
+		expect(runFailure('MODEL_NOT_CONFIGURED', false)).toContain('Choose a model')
+		expect(runFailure('untrusted', true)).not.toContain('untrusted')
+	})
 	it('round-trips an existing second occurrence, retaining seconds on pause', () => {
 		const d = draft(source)
 		expect(d.when).toEqual('2027-11-07T01:30')

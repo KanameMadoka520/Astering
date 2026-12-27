@@ -12,7 +12,21 @@
 	import McpPicker from '../conversations/McpPicker.svelte'
 	import Modal from '../drive/Modal.svelte'
 	import { resolveCalendarWallTime, calendarTimeLabel } from '../calendar/calendar'
-	import { choices, draft, spec, kinds, week, day, frequency } from './model'
+	import {
+		choices,
+		draft,
+		spec,
+		kinds,
+		week,
+		day,
+		frequency,
+		stamp,
+		estimate,
+		makeRule,
+		validZone,
+		describe,
+	} from './model'
+	import Scope from './Scope.svelte'
 	import * as api from './api'
 	let {
 		row,
@@ -42,6 +56,9 @@
 	let o = $derived(d.scenario.options)
 	let agent = $derived(d.kind === 'agent')
 	let body = $derived(spec(d, row))
+	let now = $state(Date.now())
+	let rule = $derived(makeRule(d, row))
+	let next = $derived(d.enabled && rule ? estimate(rule, d.zone, now) : undefined)
 	let resolved = $derived(d.schedule === 'once' ? resolveCalendarWallTime(d.when, d.zone) : undefined)
 	const config = createQuery(() => ({ ...settings(session), enabled: agent }))
 	const services = createQuery(() => mcpQuery(session, agent && !!o.mcp_server_ids.length))
@@ -54,9 +71,9 @@
 	)
 	let expired = $derived(
 		d.enabled &&
-			!!body?.schedule?.at &&
-			Date.parse(body.schedule.at) <= Date.now() &&
-			!(row.last_run_at && row.schedule?.at === body.schedule.at),
+			!!rule?.at &&
+			Date.parse(rule.at) <= now &&
+			!(row.last_run_at && row.schedule?.at === rule.at),
 	)
 	let context = $derived(projects.find((p) => p.id === o.project_id))
 	let blocked = $derived(
@@ -78,8 +95,16 @@
 				(!doc && window.confirm(zh ? '放弃尚未保存的计划改动？' : 'Discard unsaved schedule changes?')))
 		)
 	}
-	onMount(() => nav.guard(leave))
+	onMount(() => {
+		const release = nav.guard(leave)
+		const timer = setInterval(() => (now = Date.now()), 30000)
+		return () => {
+			release()
+			clearInterval(timer)
+		}
+	})
 	async function submit() {
+		now = Date.now()
 		if (!body || blocked || pending || expired) return
 		pending = true
 		message = ''
@@ -142,6 +167,8 @@
 					data-zone
 					list="plan-zones"
 					bind:value={d.zone}
+					aria-invalid={!validZone(d.zone)}
+					onblur={() => (d.zone = d.zone.trim())}
 					maxlength="80"
 				/>
 			</label>
@@ -165,9 +192,7 @@
 							</option>{/each}
 					</select>
 				</label>
-			{:else if resolved?.kind === 'invalid' || expired}<p class="hint critical">
-					{zh ? '请指定该时区内有效的未来时间。' : 'Choose a valid future time in this zone.'}
-				</p>{/if}
+			{/if}
 		{:else if d.schedule === 'interval'}
 			<label class="field">
 				{zh ? '间隔分钟数 · 1 至 525600' : 'Interval in minutes · 1–525600'}<input
@@ -204,6 +229,36 @@
 					{zh ? '当月不存在这个日期时跳过。' : 'Months without this day are skipped.'}
 				</small>{/if}
 		{/if}
+		{#if !validZone(d.zone)}
+			<p class="notice critical" role="alert">
+				{zh ? '请选择有效的时区，例如 Asia/Shanghai。' : 'Choose a valid time zone, such as Asia/Shanghai.'}
+			</p>
+		{:else if expired || resolved?.kind === 'invalid'}
+			<p class="notice critical" role="alert">
+				{zh ? '请指定该时区内有效的未来时间。' : 'Choose a valid future time in this zone.'}
+			</p>
+		{:else if d.schedule === 'weekly' && !d.days.length}
+			<p class="notice critical" role="alert">
+				{zh ? '请至少选择一周中的一天。' : 'Choose at least one day of the week.'}
+			</p>
+		{:else if rule}
+			<div class="preview" role="status">
+				<span>{describe({ schedule: rule, timezone: d.zone }, zh)} · {d.zone}</span>
+				{#if !d.enabled}
+					<strong>{zh ? '仅保存计划，暂停定时执行。' : 'Save paused without scheduling a run.'}</strong>
+				{:else if next}
+					<strong>
+						{zh ? '预计下次执行' : 'Estimated next run'}
+						<time datetime={next}>{stamp(next, d.zone, zh, true)}</time>
+					</strong>
+					<small>
+						{zh ? '以保存后服务器显示的时间为准。' : 'The server confirms the time after saving.'}
+					</small>
+				{:else}
+					<strong>{zh ? '本次计划已结束。' : 'This schedule has ended.'}</strong>
+				{/if}
+			</div>
+		{/if}
 		{#if agent}
 			<hr />
 			<label class="field">
@@ -226,6 +281,11 @@
 				</select>
 			</label>
 			{#if config.isPending}<p class="hint">{zh ? '加载模型连接…' : 'Loading connections…'}</p>
+			{:else if config.isError}
+				<p class="notice critical" role="alert">
+					{zh ? '模型连接读取失败。' : 'Could not load model connections.'}
+					<button class="action" onclick={() => config.refetch()}>{zh ? '重试' : 'Retry'}</button>
+				</p>
 			{:else if !model?.allowed}<p class="notice">
 					{zh
 						? '请先在模型设置中添加连接，或请共享者允许自动化。你也可以先暂停计划再保存。'
@@ -238,60 +298,9 @@
 				<button class="action frame" onclick={() => (profiles = true)}>
 					{zh ? '选择或调整场景模板' : 'Choose or edit a scenario'}
 				</button>
-				<span>
-					{o.mode === 'write' ? (zh ? '可修改' : 'Can write') : zh ? '只读' : 'Read only'} · {o.mode ===
-						'write' && o.approval === 'unattended'
-						? zh
-							? '无人值守'
-							: 'Unattended'
-						: zh
-							? '按权限执行'
-							: 'Account permissions apply'}
-				</span>
+				<b>{o.mode === 'write' ? (zh ? '可修改' : 'Can write') : zh ? '只读' : 'Read only'}</b>
 			</div>
-			<p class="hint">
-				{zh ? '项目 / 笔记 / 星图' : 'Projects / Notes / Compass'} · {[
-					o.tool_modules.project_tasks,
-					o.tool_modules.notes,
-					o.tool_modules.compass,
-				]
-					.map((m) =>
-						m === 'off'
-							? zh
-								? '关'
-								: 'Off'
-							: m === 'write' && o.mode === 'write'
-								? zh
-									? '读写'
-									: 'Write'
-								: zh
-									? '只读'
-									: 'Read',
-					)
-					.join(' / ')}
-			</p>
-			{#if o.mode === 'write'}
-				<p class="notice">
-					{o.approval === 'unattended'
-						? zh
-							? '无须逐次批准。'
-							: 'No per-action approval. '
-						: zh
-							? '执行可能暂停并等待审核。'
-							: 'May pause for review. '}{o.write_project_ids.length
-						? (zh ? '限定修改项目 ' : 'Writable projects ') +
-							o.write_project_ids
-								.map((id) => projects.find((p) => p.id === id)?.title ?? '#' + id)
-								.join(' · ')
-						: zh
-							? '按你的项目权限修改。'
-							: 'Changes follow your project permissions. '}{o.allow_delete
-						? zh
-							? '允许删除。'
-							: 'Deletion enabled.'
-						: ''}
-				</p>
-			{/if}
+			<Scope options={o} {projects} {zh} />
 			<label class="field">
 				{zh ? '上下文项目 · 仅作参考' : 'Context project · reference only'}<select bind:value={o.project_id}>
 					<option value={0}>
@@ -309,6 +318,20 @@
 				change={(ids) => (o.mcp_server_ids = ids)}
 				settings={() => nav.go('/user/settings/ai')}
 			/>
+			{#if missing && !services.isPending}
+				<p class="notice critical" role="alert">
+					{zh
+						? '所选 MCP 连接不可用，请检查外接工具或暂停计划。'
+						: 'Check unavailable MCP servers or save this schedule paused.'}
+				</p>
+			{/if}
+			{#if o.project_id && !context}
+				<p class="notice critical" role="alert">
+					{zh
+						? '上下文项目不可用，请重新选择或暂停计划。'
+						: 'Select an available context project or save paused.'}
+				</p>
+			{/if}
 			{#if o.search_mode === 'required' && !model?.search}<p class="hint critical">
 					{zh ? '模板要求联网，请选择支持搜索的模型。' : 'This scenario requires a model with web search.'}
 				</p>{/if}
@@ -407,6 +430,22 @@
 		gap: 8px;
 		flex-wrap: wrap;
 	}
+	.preview {
+		display: grid;
+		gap: 4px;
+		padding: 10px 12px;
+		background: var(--paper);
+		border-inline-start: 3px solid var(--blue);
+		line-height: 1.5;
+	}
+	.preview span,
+	.preview small {
+		color: var(--muted);
+		font-size: 0.81rem;
+	}
+	.preview time {
+		font-variant-numeric: tabular-nums;
+	}
 	.type,
 	.week {
 		display: grid;
@@ -432,6 +471,19 @@
 		border-top: 1px dashed var(--line);
 	}
 	@media (max-width: 540px) {
+		.type button,
+		.week button {
+			min-height: 44px;
+		}
+		.pair {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		@media (width < 24rem) {
+			.week {
+				grid-auto-flow: row;
+				grid-template-columns: repeat(4, minmax(0, 1fr));
+			}
+		}
 		textarea {
 			font-size: 1rem;
 		}
