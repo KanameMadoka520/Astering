@@ -148,6 +148,10 @@ async function check(width, lang = 'zh-CN') {
 			await grants(p, base, shot, name, short)
 			return
 		}
+		if (simulator && process.env.ASTERING_COMPACT_ONLY === '1') {
+			await interact(p, name, width, mobile)
+			return
+		}
 		if (simulator && process.env.ASTERING_TAPE_ONLY === '1') {
 			await tape(p, shot, name)
 			return
@@ -322,11 +326,11 @@ async function interact(p, name, width, mobile) {
 	await box.fill('simulate_wait')
 	await send.click()
 	await p.locator('.ar-stop').waitFor()
-	await expect(p.locator('.ar-content')).toContainText('模拟结果')
+	await expect(p.locator('.ar-content').last()).toContainText('模拟结果')
 	await box.fill('补充 ' + width)
 	await send.click()
 	await expect(p.locator('.ar-steer')).toContainText('补充 ' + width)
-	await expect(p.locator('.ar-content')).toContainText('模拟结果 · 补充 ' + width)
+	await expect(p.locator('article[data-index="0"] > .ar-content')).toContainText('模拟结果 · 补充 ' + width)
 	await shot(p, name + '-running')
 	await box.fill('simulate_stop')
 	await send.click()
@@ -389,8 +393,18 @@ async function interact(p, name, width, mobile) {
 	await expect(p.locator('.ar-waiting')).toContainText('1/1')
 	await p.locator('.ar-profile').waitFor()
 	await p.locator('.ar-title').click()
-	await expect(p.locator('.ar-modal[open] details')).toContainText('合成摘要')
-	await p.keyboard.press('Escape')
+	const summary = p.locator('.ar-modal[open] [data-compaction]').first()
+	await summary.locator('summary').click()
+	await expect(summary).toContainText('合成摘要')
+	const warning = summary.locator('[data-compaction-outcome]')
+	await expect(warning).toContainText(/(未完成回合|Incomplete turns)\s+1\b/)
+	await expect(warning).toContainText(/(操作成功|Succeeded)\s+1\b/)
+	await warning.scrollIntoViewIfNeeded()
+	assert.ok(await summary.evaluate((el) => el.scrollWidth - el.clientWidth <= 1))
+	await shot(p, name + '-compact-evidence')
+	await warning.locator('button').click()
+	await expect(p.locator('.ar-modal[open]')).toHaveCount(0)
+	await expect(p.locator('.ar-viewport article[data-index="1"] .ar-user')).toBeInViewport()
 	console.log('agent events, steer, stop, preview, edit, approve and compact OK', name)
 }
 try {

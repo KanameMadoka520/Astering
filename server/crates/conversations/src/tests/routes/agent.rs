@@ -488,6 +488,27 @@ impl Gateway for Fixture {
             );
         }
         let last = messages.last().unwrap();
+        if last.content == "simulate_summary_failure" {
+            let prefix: Vec<_> = messages
+                .iter()
+                .filter(|m| {
+                    m.content
+                        .starts_with("Application receipts for the summarized turns.")
+                })
+                .collect();
+            assert_eq!(prefix.len(), 1);
+            let content = &prefix[0].content;
+            let evidence: Value =
+                serde_json::from_str(content.split_once('\n').unwrap().1).unwrap();
+            assert_eq!(evidence["through"], 5);
+            assert_eq!(evidence["operations"]["succeeded"], 1);
+            assert!(!content.contains("result_ref") && !content.contains("move_task"));
+            assert!(
+                !messages
+                    .iter()
+                    .any(|m| m.content.contains("move with image") || !m.pictures.is_empty())
+            );
+        }
         if matches!(
             last.content.as_str(),
             "split-on" | "over-context" | "move with image" | "child-a" | "child-b"

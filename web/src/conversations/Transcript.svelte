@@ -167,7 +167,9 @@
 		virtual.measureElement(node)
 		return () => virtual.measureElement(null)
 	}
-	function move(index: number) {
+	export function move(index: number) {
+		if (!Number.isSafeInteger(index) || index < 0 || index >= turns.length) return
+		cancelAnimationFrame(followFrame)
 		const align = index === turns.length - 1 ? 'end' : 'start'
 		virtual.scrollToIndex(index, { align })
 		jump = false

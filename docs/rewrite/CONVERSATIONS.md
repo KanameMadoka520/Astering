@@ -824,3 +824,25 @@ ENGINE=chromium nice -n15 cargo test --offline --locked -j1 -p astering-conversa
 - 三组 Rust 集成用例通过。与固定旧版的 23 个运行时检查点继续匹配。新用例验证换号、未确认修订、无效范围、两图仅共享一图、父级无人值守写权限不传递、伪称只读的写工具、重发和工具发现后撤销。只有获准的模拟读取到达调用端一次，业务写入为零。
 - `pnpm exec vitest run --maxWorkers=1 src/conversations` 通过 97 项，`pnpm typecheck` 零错误零警告。新浏览器步骤按 POST 响应中的最新回合检查回执，不使用旧回合结果充当本轮成功。
 - Chromium 实测 1440 和 390 像素中文、320 和 430 像素英文，WebKit 实测 1440 像素中文和 320 像素英文。六组均通过多选、清空、历史图引用、发送后重置、连接撤选、回执检查和无横向溢出检查。详见隔离目录下的 `target/conversations-grant-chromium-3.log` 与 `target/conversations-grant-webkit-1.log`。
+
+### 压缩后的执行结果核对
+
+手动压缩会把历史操作和本轮错误分类为权限不足、配置变更、连接中断、超时、写入结果不明等固定类别。.81 可能把任意外部错误的前缀保存在 `error_code`。未识别的错误统一归入 `other`，不给模型传输原始报错。明确写入结果不明的操作按未决记录，不会依据一次外层调用失败就认定可以安全重做。模型仍可产生不准确的摘要。
+
+后续请求在摘要旁附上原始记录中的成功、失败、拒绝及未决计数，另列未完成回合、补充指令、工具调用及调查情况。程序只遍历已经解密的前缀，不再打开历史文件。最多附六个异常回合的序号和固定分类，不附项目、任务、工具名称、参数、结果引用或图片。原记录没有操作或异常时不增加消息。同一段历史产生完全相同的前缀，保持缓存复用。
+
+点击会话标题即可展开最近生成的摘要。模型文本和本地核对结果分区显示，用户能直接跳回需要核对的原回合。仅在展开时统计所选区间，历史范围缺失时不给出虚构的零值。
+
+```sh
+# server 下继续用隔离夹具。
+set -eo pipefail
+ASTERING_AGENT_WITNESS=1 nice -n15 cargo test --offline --locked -j1 -p astering-conversations --all-features --lib -- private_profiles resume_v81 child_grants runs::history runs::compact --include-ignored --nocapture --test-threads=1 2>&1 | tee target/conversations-cmp1.log
+python3 -B crates/conversations/tests/legacy/compare_agent.py target/conversations-go-imgagent1.log target/conversations-cmp1.log
+unset ASTERING_DELEGATE_ONLY
+export ASTERING_TEST_MODEL=local ASTERING_COMPACT_ONLY=1 ASTERING_CONVERSATIONS_SMOKE=1
+ENGINE=chromium nice -n15 cargo test --offline --locked -j1 -p astering-conversations --all-features --lib -- browser_journey --ignored --nocapture --test-threads=1
+```
+
+- Rust 通过 7 项，原版 23 项运行时检查点全部匹配。测试包含跨账号、已完成操作不重做、旧附件未经选择不重发、错误分类和 200 回合稳定性。合成混合回执的额外状态消息小于 1,024 字节。
+- 前端会话用例 100 项通过，类型检查零错误零警告。浏览器测试先输入插话，再停止另一回合，接着完成问题补充、编辑审批、搜索和并行调查。压缩六回合后，检查真实操作成功一次、仍有一回合未完成，并从摘要返回第二回合。
+- Chromium 与 WebKit 各在 1440 中文和 320 英文通过，分别见 `target/conversations-cmp-chromium-4.log` 和 `target/conversations-cmp-webkit-1.log`。首次发现中间回复导致浏览器脚本匹配两段文字，现精确检查当前回合最终正文。另有一次 Chromium 在首屏出现 `ERR_NETWORK_CHANGED`，当时有手动恢复入口，完整测试重新运行后通过。

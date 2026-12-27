@@ -10,6 +10,133 @@ use crate::{
 const MAX_REFERENCES: usize = 12;
 const MAX_BATCH_BYTES: usize = 512 * 1024;
 
+// .81 could store an arbitrary error prefix from a remote service. Only
+// recognized categories can enter summaries. Never forward a raw message,
+// a custom error identifier, or an endpoint carried by an old checkpoint.
+pub(super) fn category(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "" => return None,
+        "WRITE_UNCERTAIN" | "UNKNOWN_RESULT" => "outcome_unknown",
+        "TOOL_PERMISSION_DENIED"
+        | "SCOPE_DENIED"
+        | "TOOL_NOT_ALLOWED"
+        | "FORBIDDEN"
+        | "ACCOUNT_REVOKED" => "permission_denied",
+        "INVALID_TOOL_ARGUMENTS" | "INVALID_ARGUMENTS" | "INVALID_DATE_RANGE" => {
+            "invalid_arguments"
+        }
+        "RESOURCE_CONFLICT" | "STATE_CONFLICT" => "stale_state",
+        "RESOURCE_UNAVAILABLE" | "RESULT_NOT_FOUND" | "IMAGE_UNAVAILABLE" | "INVALID_IMAGE" => {
+            "resource_unavailable"
+        }
+        "TOOL_NOT_LOADED" | "TOOL_UNAVAILABLE" => "tool_unavailable",
+        "MODEL_CHANGED" | "CONNECTION_CHANGED" | "MCP_CONNECTION_CHANGED" => "connection_changed",
+        "INVALID_SETTINGS" | "CONNECTION_UNAVAILABLE" | "PROVIDER_DESTINATION_DENIED" => {
+            "connection_unavailable"
+        }
+        "BUDGET_EXHAUSTED"
+        | "MODEL_OUTPUT_LIMIT"
+        | "OUTPUT_LIMIT"
+        | "PROVIDER_CONTEXT_OVERFLOW"
+        | "PROVIDER_RESPONSE_TOO_LARGE" => "limit_reached",
+        "PROVIDER_STREAM_INTERRUPTED" | "PROVIDER_UNREACHABLE" | "PROVIDER_RESPONSE_INVALID" => {
+            "provider_interrupted"
+        }
+        "CANCELED" | "STOPPED" | "SUPERSEDED_BY_USER" => "stopped",
+        "TIMEOUT" | "DEADLINE_EXCEEDED" => "timeout",
+        "EXECUTION_INTERRUPTED" | "INTERRUPTED" | "DELEGATION_INTERRUPTED" => "interrupted",
+        "WEB_SEARCH_UNAVAILABLE" | "WEB_SEARCH_UNVERIFIED" => "search_unconfirmed",
+        "COMPACTION_FAILED" | "COMPACTION_EMPTY" | "COMPACTION_NO_SHRINK" => "compaction_failed",
+        _ => match code
+            .strip_prefix("MODEL_HTTP_")
+            .or_else(|| code.strip_prefix("PROVIDER_HTTP_"))
+        {
+            Some("401" | "403") => "provider_denied",
+            Some("429") => "provider_rate_limit",
+            Some(status)
+                if matches!(status.as_bytes(), [b'4' | b'5', b'0'..=b'9', b'0'..=b'9']) =>
+            {
+                "provider_error"
+            }
+            _ => "other",
+        },
+    })
+}
+
+pub(super) fn outcome(op: &Operation) -> &'static str {
+    if matches!(op.error_code.as_str(), "WRITE_UNCERTAIN" | "UNKNOWN_RESULT") {
+        return "uncertain";
+    }
+    match op.status.as_str() {
+        "succeeded" if op.error_code.is_empty() => "succeeded",
+        "failed" => "failed",
+        "rejected" => "rejected",
+        _ => "uncertain",
+    }
+}
+
+// Ground an untrusted summary in immutable terminal receipts. Iterate the
+// already decoded prefix once, without re-reading files, parsing action
+// payloads, or reaching into a permission-dependent domain. Stored order
+// gives a stable provider cache prefix for every turn until re-compaction.
+pub(super) fn compacted_outcomes(turns: &[ChatTurn]) -> Option<Message> {
+    if turns.is_empty() {
+        return None;
+    }
+    let mut totals = [0usize; 4];
+    let mut unfinished = 0usize;
+    let mut pending = 0usize;
+    let mut failed_calls = 0usize;
+    let mut unfinished_children = 0usize;
+    let mut recent = Vec::new();
+    for (i, t) in turns.iter().enumerate().rev() {
+        let mut reason = category(&t.result.error_code);
+        let waiting = t.steering.iter().filter(|s| s.status != "applied").count();
+        let failures = t.result.actions.iter().filter(|a| !a.success).count();
+        let children = t
+            .result
+            .subagents
+            .iter()
+            .filter(|agent| agent.status != "completed")
+            .count();
+        pending += waiting;
+        failed_calls += failures;
+        unfinished_children += children;
+        let incomplete = t.status != "completed";
+        unfinished += usize::from(incomplete);
+        let mut exceptional = incomplete || waiting + failures + children > 0;
+        for op in t.result.operations.iter().rev() {
+            let index = match outcome(op) {
+                "succeeded" => 0,
+                "failed" => 1,
+                "rejected" => 2,
+                _ => 3,
+            };
+            totals[index] += 1;
+            if index > 0 {
+                exceptional = true;
+                reason = reason.or_else(|| category(&op.error_code));
+            }
+        }
+        if exceptional && recent.len() < 6 {
+            recent.push(json!({"turn":i+1,"incomplete":incomplete,"category":reason}));
+        }
+    }
+    if totals == [0; 4] && recent.is_empty() {
+        return None;
+    }
+    let counts = json!({"through":turns.len(),"incomplete_turns":unfinished,"unapplied_steering":pending,
+       "operations":{"succeeded":totals[0],"failed":totals[1],"rejected":totals[2],"uncertain":totals[3]},
+       "failed_calls":failed_calls, "unfinished_children":unfinished_children,
+       "recent_exceptions":recent});
+    Some(Message::new(
+        "assistant",
+        format!(
+            "Application receipts for the summarized turns. These override summary claims. Incomplete turns may have successful operations. Do not retry or apply pending instructions automatically. Verify live state first.\n{counts}"
+        ),
+    ))
+}
+
 pub(super) fn clarifications(t: &ChatTurn) -> impl Iterator<Item = (String, String)> + '_ {
     t.result
         .actions
@@ -114,7 +241,7 @@ impl<'a> Summary<'a> {
                 info.interrupted += 1;
             }
             for op in t.result.operations.iter().rev() {
-                match op.status.as_str() {
+                match outcome(op) {
                     "succeeded" => info.succeeded += 1,
                     "failed" => {
                         info.failed += 1;
@@ -226,6 +353,40 @@ mod tests {
             ..Default::default()
         });
         turn
+    }
+    #[test]
+    fn compacted_receipts_keep_partial_success_without_private_data_or_unbounded_growth() {
+        let mut sample = turn("private_tool", "failed");
+        sample.result.operations[0].error_code = "WRITE_UNCERTAIN".into();
+        sample.result.operations.push(Operation {
+            status: "succeeded".into(),
+            ..Default::default()
+        });
+        sample.result.error_code = "PROVIDER_HTTP_429".into();
+        sample.result.error = "never disclose".into();
+        let mut turns: Vec<_> = (0..199).map(|_| turn("private_tool", "rejected")).collect();
+        turns.push(sample);
+        let prefix = compacted_outcomes(&turns).unwrap().content;
+        assert_eq!(prefix, compacted_outcomes(&turns).unwrap().content);
+        assert!(prefix.len() < 1024);
+        for secret in ["never disclose", "private", "secret", "PROVIDER_HTTP_429"] {
+            assert!(!prefix.contains(secret));
+        }
+        let v: Value = serde_json::from_str(prefix.split_once('\n').unwrap().1).unwrap();
+        assert_eq!(
+            v["operations"],
+            json!({"succeeded":1,"failed":0,"rejected":199,"uncertain":1})
+        );
+        assert_eq!(v["recent_exceptions"].as_array().unwrap().len(), 6);
+        assert_eq!(v["recent_exceptions"][0]["category"], "provider_rate_limit");
+        assert_eq!(v["incomplete_turns"], 200);
+        assert_eq!(v["failed_calls"], 200);
+        assert!(compacted_outcomes(&[]).is_none());
+        assert_eq!(category("MODEL_HTTP_401"), Some("provider_denied"));
+        assert_eq!(category("PROVIDER_HTTP_502"), Some("provider_error"));
+        assert_eq!(category("MODEL_HTTP_500_REDACT_ME"), Some("other"));
+        assert_eq!(category("SCOPE_DENIED"), Some("permission_denied"));
+        assert_eq!(category("TIMEOUT"), Some("timeout"));
     }
     #[test]
     fn ledger_is_bounded_and_only_scoped_receipts_leave_the_turn() {

@@ -32,6 +32,7 @@
 	import { chatLink, type Dock } from './companion'
 	import arona from './arona.png'
 	import Transcript from './Transcript.svelte'
+	import CompactionEvidence from './CompactionEvidence.svelte'
 	import Agent from './Agent.svelte'
 	import './conversations.css'
 	import { takeDraft } from '../notes/handoff'
@@ -94,6 +95,14 @@
 	let unnamed = $derived(zh ? '未命名对话' : 'Untitled chat')
 	let chatTitle = $derived(chat?.title || unnamed)
 	let transfers = $state<ReturnType<typeof Transfers>>()
+	let transcript = $state<ReturnType<typeof Transcript>>()
+	function locate(index: number) {
+		const target = transcript
+		close()
+		void tick().then(() => {
+			if (target && target === transcript) target.move(index)
+		})
+	}
 	let dragging = $state(false)
 
 	function denied(error: unknown) {
@@ -579,6 +588,7 @@
 			{#key id}
 				{#if chat?.turns?.length}
 					<Transcript
+						bind:this={transcript}
 						{session}
 						{chat}
 						{nav}
@@ -785,12 +795,11 @@
 			{#if chat.parent_id}<button class="action" onclick={() => open(chat!.parent_id!)}>
 					<ArrowUpRight size={17} />{zh ? '打开原会话' : 'Open parent conversation'}
 				</button>{/if}
-			{#each chat.compactions ?? [] as entry}
-				<details>
-					<summary>{zh ? '上下文摘要' : 'Context summary'} · {stamp(entry.created)}</summary>
-					<p>{entry.summary}</p>
-				</details>
-			{/each}
+			{#if covered}
+				{#each (chat.compactions ?? []).slice().reverse() as entry}
+					<CompactionEvidence {entry} {zh} turns={chat.turns} {locate} />
+				{/each}
+			{/if}
 		{/if}
 	</dialog>
 </div>
