@@ -15,9 +15,9 @@ pub(super) async fn start(
     State(api): State<Api>,
     Extension((owner, actor)): Extension<(Owner, Principal)>,
     path: std::result::Result<Path<String>, PathRejection>,
-    body: std::result::Result<Json<Input>, JsonRejection>,
+    body: Body<Input>,
 ) -> Response {
-    let (Some(id), Ok(Json(input))) = (resources::id_of(path), body) else {
+    let (Some(id), Ok(NamedJson(input))) = (resources::id_of(path), body) else {
         return api.invalid();
     };
     if input.connection_id.len() > 80 {

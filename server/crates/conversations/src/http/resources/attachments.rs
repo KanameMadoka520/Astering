@@ -4,7 +4,7 @@ mod export;
 pub(in crate::http) use evidence::{Budget as EvidenceBudget, Evidence};
 mod media;
 
-use super::{Access, Actor, Api, Body, ChatPath, id_of};
+use super::{Access, Actor, Api, Body, ChatPath, NamedJson, id_of};
 use crate::{
     Error, Owner, Result, Uuid,
     detail::{references::References, wire::ChatAttachment},
@@ -15,7 +15,7 @@ use crate::{
     },
 };
 use axum::{
-    Extension, Json, Router,
+    Extension, Router,
     body::Bytes,
     extract::{
         DefaultBodyLimit, Multipart, Path, State, multipart::MultipartRejection,
@@ -286,7 +286,7 @@ async fn from_drive(
     path: ChatPath,
     body: Body<DriveInput>,
 ) -> Response {
-    let (Some(id), Ok(Json(input))) = (id_of(path), body) else {
+    let (Some(id), Ok(NamedJson(input))) = (id_of(path), body) else {
         return api.invalid();
     };
     if input.file_id < 1 {

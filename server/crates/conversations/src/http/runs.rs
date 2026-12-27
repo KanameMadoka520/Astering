@@ -1,5 +1,5 @@
 use super::{
-    Api,
+    Api, Body, NamedJson,
     resources::{self, Access},
     settings::{ProfileVersion, Selection},
 };
@@ -11,11 +11,8 @@ use crate::{
 use astering_agent_runtime::{Message, Options, Review, State as Engine, Step, ToolError};
 use astering_identity::Principal;
 use axum::{
-    Extension, Json, Router,
-    extract::{
-        DefaultBodyLimit, Path, State,
-        rejection::{JsonRejection, PathRejection},
-    },
+    Extension, Router,
+    extract::{DefaultBodyLimit, Path, State, rejection::PathRejection},
     http::{HeaderMap, StatusCode},
     response::{
         IntoResponse, Response,
@@ -120,7 +117,7 @@ struct Request {
     request_id: String,
     #[serde(default)]
     page_context: String,
-    #[serde(default, deserialize_with = "astering_agent_runtime::list")]
+    #[serde(default, deserialize_with = "crate::http::records")]
     history: Vec<Value>,
     #[serde(default, deserialize_with = "astering_agent_runtime::list")]
     attachment_ids: Vec<String>,
@@ -131,6 +128,13 @@ struct Request {
 }
 impl Request {
     fn parse(raw: Value) -> Result<Self> {
+        if !super::named_options(&raw)
+            || raw
+                .get("subagent_access")
+                .is_some_and(|access| !access.is_object())
+        {
+            return Err(Error::InvalidPage);
+        }
         let mut input = serde_json::from_value::<Self>(raw)?;
         input.options = input.options.normalized().map_err(|_| Error::InvalidPage)?;
         if !(8..=80).contains(&input.request_id.chars().count())
@@ -197,5 +201,30 @@ mod time_tests {
             local("2026-02-28T18:15:00Z", chrono_tz::Asia::Kathmandu),
             ("2026-03-01T00:00:00+05:45".into(), "Asia/Kathmandu".into())
         );
+    }
+}
+
+#[cfg(test)]
+mod shape_tests {
+    use super::*;
+
+    #[test]
+    fn reject_positional_history_and_child_access_before_admission() {
+        let mut value = serde_json::json!({
+            "request_id":"request-id", "message":"hello", "mode":"read",
+            "history":[{"role":"user","content":"one"}],
+            "subagent_access":{"image_ids":[],"mcp_server_ids":[]}
+        });
+        assert!(Request::parse(value.clone()).is_ok());
+        value["history"] = serde_json::json!([["user", "one"]]);
+        assert!(Request::parse(value.clone()).is_err());
+        value["history"] = Value::Null;
+        assert!(Request::parse(value.clone()).is_ok());
+        value["tool_modules"] = serde_json::json!(["read", "off", "off"]);
+        assert!(Request::parse(value.clone()).is_err());
+        value["tool_modules"] = serde_json::json!({"project_tasks":"read"});
+        assert!(Request::parse(value.clone()).is_ok());
+        value["subagent_access"] = serde_json::json!([[], []]);
+        assert!(Request::parse(value).is_err());
     }
 }

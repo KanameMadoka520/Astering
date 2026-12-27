@@ -1,6 +1,6 @@
 pub(super) mod attachments;
 mod personal_storage;
-use super::Api;
+use super::{Api, Body, NamedJson};
 use crate::{
     Error, Metadata, Owner, Result, Uuid,
     detail::{references::References, wire::Conversation},
@@ -9,11 +9,8 @@ use crate::{
 };
 use astering_identity::{Identity, Principal};
 use axum::{
-    Extension, Json, Router,
-    extract::{
-        DefaultBodyLimit, Path, State,
-        rejection::{JsonRejection, PathRejection},
-    },
+    Extension, Router,
+    extract::{DefaultBodyLimit, Path, State, rejection::PathRejection},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -25,7 +22,6 @@ use std::collections::{BTreeSet, HashMap};
 
 type Actor = Extension<(Owner, Principal)>;
 type ChatPath = std::result::Result<Path<String>, PathRejection>;
-type Body<T> = std::result::Result<Json<T>, JsonRejection>;
 
 pub(super) fn routes() -> Router<Api> {
     Router::new()
@@ -255,7 +251,7 @@ async fn organize(
     path: ChatPath,
     body: Body<Metadata>,
 ) -> Response {
-    let Ok(Json(change)) = body else {
+    let Ok(NamedJson(change)) = body else {
         return api.invalid();
     };
     update(api, actor, path, change).await
@@ -273,7 +269,7 @@ async fn rename(
     path: ChatPath,
     body: Body<Title>,
 ) -> Response {
-    let Ok(Json(change)) = body else {
+    let Ok(NamedJson(change)) = body else {
         return api.invalid();
     };
     update(
@@ -295,7 +291,7 @@ struct Create {
 }
 
 async fn create(State(api): State<Api>, actor: Actor, body: Body<Create>) -> Response {
-    let Ok(Json(change)) = body else {
+    let Ok(NamedJson(change)) = body else {
         return api.invalid();
     };
     if change.title.chars().count() > 150 {
@@ -316,7 +312,7 @@ async fn fork(
     path: ChatPath,
     body: Body<Branch>,
 ) -> Response {
-    let (Some(source), Ok(Json(change))) = (id_of(path), body) else {
+    let (Some(source), Ok(NamedJson(change))) = (id_of(path), body) else {
         return api.invalid();
     };
     insert(api, actor, Origin::Branch(source, change.turn_id)).await

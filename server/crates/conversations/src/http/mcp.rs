@@ -1,9 +1,7 @@
 //! Private per-user remote MCP servers. Never return the decrypted record,
 //! and never apply JSON Patch against the record containing credentials.
-use super::Api;
-use axum::extract::rejection::JsonRejection;
+use super::{Api, Body, NamedJson};
 type Actor = Extension<(Owner, Principal)>;
-type Body<T> = std::result::Result<Json<T>, JsonRejection>;
 use crate::{Error, Files, Inner, Owner, Result, Uuid};
 use astering_agent_runtime::{
     list,
@@ -11,7 +9,7 @@ use astering_agent_runtime::{
 };
 use astering_identity::Principal;
 use axum::{
-    Extension, Json, Router,
+    Extension, Router,
     extract::{DefaultBodyLimit, State},
     http::StatusCode,
     response::Response,
@@ -245,8 +243,20 @@ async fn show(State(api): State<Api>, Extension((owner, _)): Actor) -> Response 
         Err(e) => status(&api, e),
     }
 }
-async fn replace(State(api): State<Api>, actor: Actor, body: Body<Settings>) -> Response {
-    let Ok(Json(settings)) = body else {
+// Only enforce the named wire shape when accepting PUT or the result of
+// a patch. The on-disk Settings decoder stays independent of input validation.
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Input {
+    #[serde(rename = "$schema")]
+    _schema: Option<String>,
+    revision: u64,
+    #[serde(deserialize_with = "crate::http::records")]
+    connections: Vec<Connection>,
+}
+
+async fn replace(State(api): State<Api>, actor: Actor, body: Body<Input>) -> Response {
+    let Ok(NamedJson(settings)) = body else {
         return api.invalid();
     };
     save(api, actor, settings).await
@@ -282,7 +292,12 @@ async fn patch(
     };
     save(api, actor, data).await
 }
-async fn save(api: Api, Extension((owner, principal)): Actor, settings: Settings) -> Response {
+async fn save(api: Api, Extension((owner, principal)): Actor, input: Input) -> Response {
+    let settings = Settings {
+        _schema: None,
+        revision: input.revision,
+        connections: input.connections,
+    };
     let access = api.access(principal);
     let response = api
         .directory
@@ -309,7 +324,7 @@ async fn test(
     Extension((owner, actor)): Actor,
     body: Body<Connection>,
 ) -> Response {
-    let Ok(Json(mut c)) = body else {
+    let Ok(NamedJson(mut c)) = body else {
         return api.invalid();
     };
     let run = async {
@@ -381,4 +396,28 @@ pub(crate) fn check_archive(raw: &[u8]) -> Result<()> {
     }
     serde_json::from_slice::<Settings>(raw)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod shape_tests {
+    use super::*;
+
+    #[test]
+    fn connections_are_named_after_replacement_or_patch() {
+        for connections in [json!([[]]), json!([[null, "id", "name"]])] {
+            let request = json!({"revision": 0, "connections": connections});
+            assert!(serde_json::from_value::<Input>(request).is_err());
+        }
+        let settings = serde_json::from_value::<Input>(
+            json!({"connections":[{"id":"local","read_tools":["list"]}]}),
+        )
+        .unwrap();
+        assert_eq!(settings.connections[0].read_tools, ["list"]);
+        assert!(
+            serde_json::from_str::<Input>(r#"{"connections":null}"#)
+                .unwrap()
+                .connections
+                .is_empty()
+        );
+    }
 }

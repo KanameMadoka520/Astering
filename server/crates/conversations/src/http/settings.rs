@@ -3,13 +3,13 @@ mod prompt;
 pub(crate) mod service;
 mod share;
 mod writer;
-use super::{Api, resources::Access};
+use super::{Api, Body, NamedJson, resources::Access};
 use crate::{Error, Files, Inner, Owner, Result, Uuid};
 use astering_agent_runtime::{Options, Provider, SearchProvider, list};
 use astering_identity::Principal;
 use axum::{
-    Extension, Json, Router,
-    extract::{DefaultBodyLimit, State, rejection::JsonRejection},
+    Extension, Router,
+    extract::{DefaultBodyLimit, State},
     response::Response,
     routing::{get, post},
 };
@@ -27,7 +27,6 @@ const RECIPIENT_GRANTS: &str = "SELECT g.id,g.owner_id,o.username,g.source_id,to
 const DETACH: &str = "DELETE FROM ai_connection_shares WHERE owner_id=$1 AND source_id=ANY($2)";
 
 type Actor = Extension<(Owner, Principal)>;
-type Body<T> = std::result::Result<Json<T>, JsonRejection>;
 pub(super) fn routes() -> Router<Api> {
     Router::new()
         .route("/ai/preferences", get(preferences).post(save_preferences))
@@ -575,7 +574,7 @@ async fn settings(State(api): State<Api>, actor: Actor) -> Response {
     catalog(api, actor, Edit::Read).await
 }
 async fn choose(State(api): State<Api>, actor: Actor, input: Body<Choice>) -> Response {
-    let Ok(Json(body)) = input else {
+    let Ok(NamedJson(body)) = input else {
         return api.invalid();
     };
     if body.expected_id.chars().count() > 80 || body.connection_id.chars().count() > 80 {
@@ -721,9 +720,16 @@ async fn save_preferences(
     Extension((owner, principal)): Actor,
     input: Body<Value>,
 ) -> Response {
-    let Ok(Json(submitted)) = input else {
+    let Ok(NamedJson(submitted)) = input else {
         return api.invalid();
     };
+    if submitted["profiles"].as_array().is_some_and(|profiles| {
+        profiles
+            .iter()
+            .any(|p| !p.is_object() || !super::named_options(&p["options"]))
+    }) {
+        return api.invalid();
+    }
     // Ad-hoc runs have safe defaults. A saved scenario must instead carry
     // both choices explicitly, just as .81 validates validAssistantOptions.
     // Keep this check at the HTTP boundary so legacy records stay readable.

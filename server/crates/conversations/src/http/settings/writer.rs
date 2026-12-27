@@ -1,6 +1,7 @@
 //! Write DTOs double as the ordered .81 share version projection. Do not add
 //! private fields to the API projection or accept share bindings from clients.
 use super::*;
+use astering_partial::object::Object;
 use axum::http::{HeaderMap, StatusCode};
 use ring::digest::{SHA256, digest};
 use url::Url;
@@ -10,7 +11,7 @@ use url::Url;
 pub(super) struct Settings {
     #[serde(rename = "$schema")]
     _schema: Option<String>,
-    #[serde(deserialize_with = "list")]
+    #[serde(deserialize_with = "crate::http::records")]
     connections: Vec<Connection>,
     persona: String,
     assistant: String,
@@ -72,12 +73,16 @@ impl Speech {
     }
 }
 
+fn speech<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<Speech>, D::Error> {
+    Ok(Option::<Object<Speech>>::deserialize(d)?.map(|Object(value)| value))
+}
+
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 struct Connection {
     #[serde(skip_serializing)]
     copy_key_from: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "speech")]
     speech: Option<Speech>,
     #[serde(skip_serializing_if = "empty")]
     auto_compact_tokens: u64,
@@ -376,7 +381,7 @@ pub(super) async fn save(
     headers: HeaderMap,
     input: Body<Settings>,
 ) -> Response {
-    let Ok(Json(body)) = input else {
+    let Ok(NamedJson(body)) = input else {
         return api.invalid();
     };
     let expected = match headers.get("x-astering-settings-version") {
@@ -409,7 +414,8 @@ pub(super) fn present(api: &Api, reply: Result<(Value, String)>) -> Response {
 }
 
 pub(super) fn search_draft(old: &Value, raw: Value) -> Result<Value> {
-    let mut draft: Connection = serde_json::from_value(raw).map_err(|_| Error::InvalidPage)?;
+    let Object(mut draft) =
+        serde_json::from_value::<Object<Connection>>(raw).map_err(|_| Error::InvalidPage)?;
     if draft.kind != "chat" || draft.web_search_protocol.is_empty() {
         return Err(Error::InvalidPage);
     }
@@ -446,6 +452,22 @@ pub(super) fn model_source(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn settings_require_named_connections_and_speech_but_keep_scalar_lists() {
+        for invalid in [
+            json!({"connections":[[]]}),
+            json!({"connections":[{"speech":[]}]}),
+        ] {
+            assert!(serde_json::from_value::<Settings>(invalid).is_err());
+        }
+        let valid = json!({"connections":[{"speech":{"hotwords":["sample"]}}]});
+        let decoded: Settings = serde_json::from_value(valid).unwrap();
+        assert_eq!(
+            decoded.connections[0].speech.as_ref().unwrap().hotwords,
+            ["sample"]
+        );
+    }
+
     #[test]
     fn v81_share_version_ignores_saved_key_and_uses_go_order() {
         let c = json!({"name":"A&B","id":"x","base_url":"https://synthetic.example/v1","kind":"chat","model":"small","api_key":"never-export","has_key":true,"input_types":["text","image"],"context_window":9000,"non_streaming":true});

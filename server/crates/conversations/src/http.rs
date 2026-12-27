@@ -7,6 +7,7 @@ pub(crate) mod tools;
 use crate::{Directory, Error, ListQuery, Owner};
 use astering_agent_runtime::{Gateway, Network};
 use astering_identity::{Identity, Principal};
+use astering_partial::object::NamedJson;
 use axum::{
     Extension, Json, Router,
     extract::{
@@ -22,6 +23,23 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::Arc;
 use tools::Tools;
+
+type Body<T> = Result<NamedJson<T>, JsonRejection>;
+
+// .81 sends null for some empty lists. Require named objects for actual entries.
+fn records<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<T>, D::Error> {
+    Ok(astering_partial::object::optional_array(d)?.unwrap_or_default())
+}
+
+// Runs flatten Options into the request while saved scenarios nest it.
+fn named_options(value: &serde_json::Value) -> bool {
+    value.is_object()
+        && value
+            .get("tool_modules")
+            .is_none_or(serde_json::Value::is_object)
+}
 
 #[derive(Clone)]
 struct Api {
@@ -200,14 +218,14 @@ async fn mark_read(
     State(api): State<Api>,
     Extension((owner, principal)): Extension<(Owner, Principal)>,
     path: Result<Path<String>, PathRejection>,
-    body: Result<Json<Read>, JsonRejection>,
+    body: Body<Read>,
 ) -> Response {
     let id = resources::id_of(path);
     let Some(id) = id else {
         return api.failure(StatusCode::UNPROCESSABLE_ENTITY, "invalid conversation ID");
     };
     let through = match body {
-        Ok(Json(value)) if (1..=128).contains(&value.through_reply_id.chars().count()) => {
+        Ok(NamedJson(value)) if (1..=128).contains(&value.through_reply_id.chars().count()) => {
             value.through_reply_id
         }
         Err(e) if e.status() == StatusCode::PAYLOAD_TOO_LARGE => {

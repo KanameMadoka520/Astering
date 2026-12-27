@@ -51,7 +51,7 @@ pub(super) async fn models(
     Extension((owner, principal)): Actor,
     input: Body<Discovery>,
 ) -> Response {
-    let Ok(Json(body)) = input else {
+    let Ok(NamedJson(body)) = input else {
         return api.invalid();
     };
     let access = api.access(principal);
@@ -91,10 +91,11 @@ pub(super) async fn check(
     Extension((owner, principal)): Actor,
     input: Body<Test>,
 ) -> Response {
-    let Ok(Json(body)) = input else {
+    let Ok(NamedJson(body)) = input else {
         return api.invalid();
     };
-    if (body.connection.is_some() && !body.web_search)
+    if body.connection.as_ref().is_some_and(|c| !c.is_object())
+        || (body.connection.is_some() && !body.web_search)
         || (body.connection.is_none() && body.connection_id.is_empty())
         || body.connection_id.len() > 80
     {

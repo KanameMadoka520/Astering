@@ -1,8 +1,8 @@
 //! Durable private schedules. Admission, execution and notification are
 //! distinct steps; no database lock spans a call to a provider.
 use super::{
-    Api, Directory, Extension, Json, ListQuery, Owner, Path, Principal, Query, Response, Router,
-    State, StatusCode,
+    Api, Directory, Extension, ListQuery, NamedJson, Owner, Path, Principal, Query, Response,
+    Router, State, StatusCode,
 };
 use crate::{Error, Files};
 use axum::{
@@ -120,6 +120,13 @@ fn parse_body(mut value: Value, update: bool) -> Result<(Spec, Option<i64>)> {
     }) {
         return Err(Fault::Invalid);
     }
+    if !obj.get("schedule").is_some_and(Value::is_object)
+        || obj
+            .get("options")
+            .is_some_and(|value| !value.is_null() && !super::named_options(value))
+    {
+        return Err(Fault::Invalid);
+    }
     if let Some(fields) = obj.get("options").and_then(Value::as_object)
         && [
             "mode",
@@ -144,14 +151,18 @@ fn parse_body(mut value: Value, update: bool) -> Result<(Spec, Option<i64>)> {
         rev,
     ))
 }
-async fn create(State(api): State<Api>, actor: Actor, Json(raw): Json<Value>) -> Response {
+async fn create(
+    State(api): State<Api>,
+    actor: Actor,
+    NamedJson(raw): NamedJson<Value>,
+) -> Response {
     save(api, actor, None, raw).await
 }
 async fn update(
     State(api): State<Api>,
     actor: Actor,
     AutomationPath(id): AutomationPath<Uuid>,
-    Json(raw): Json<Value>,
+    NamedJson(raw): NamedJson<Value>,
 ) -> Response {
     save(api, actor, Some(id), raw).await
 }
@@ -182,7 +193,7 @@ async fn remove(
     State(api): State<Api>,
     Extension((owner, principal)): Actor,
     AutomationPath(id): AutomationPath<Uuid>,
-    Json(input): Json<Revision>,
+    NamedJson(input): NamedJson<Revision>,
 ) -> Response {
     if input.expected_revision < 1 {
         return api.invalid();
@@ -291,7 +302,7 @@ async fn run(
     State(api): State<Api>,
     Extension((owner, principal)): Actor,
     AutomationPath(id): AutomationPath<Uuid>,
-    Json(input): Json<Request>,
+    NamedJson(input): NamedJson<Request>,
 ) -> Response {
     if !(8..=80).contains(&input.request_id.len()) {
         return api.invalid();
@@ -319,4 +330,27 @@ pub(crate) fn check_archive(raw: &[u8]) -> crate::Result<(usize, usize)> {
         .filter(|r| r.status == "running")
         .count();
     Ok((book.items.len(), running))
+}
+
+#[cfg(test)]
+mod shape_tests {
+    use super::*;
+    use astering_partial::object::Object;
+
+    #[test]
+    fn automation_commands_and_nested_records_require_names() {
+        let mut plan = json!({
+            "title": "Sample", "prompt": "Local", "kind": "reminder", "enabled": false,
+            "timezone": "UTC", "schedule": {"kind":"weekly","time":"05:15","weekdays":[1,4]},
+            "notify_on_success": true, "notify_on_failure": true
+        });
+        assert!(parse_body(plan.clone(), false).is_ok());
+        plan["options"] = json!([]);
+        assert!(parse_body(plan.clone(), false).is_err());
+        plan["options"] = Value::Null;
+        plan["schedule"] = json!(["weekly", "", "05:15", [1, 4]]);
+        assert!(parse_body(plan, false).is_err());
+        assert!(serde_json::from_str::<Object<Revision>>("[1]").is_err());
+        assert!(serde_json::from_str::<Object<Request>>(r#"["request-id"]"#).is_err());
+    }
 }

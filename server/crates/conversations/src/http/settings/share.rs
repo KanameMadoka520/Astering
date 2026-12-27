@@ -62,6 +62,7 @@ struct Request {
     _schema: Option<String>,
     connection_id: String,
     version: String,
+    #[serde(deserialize_with = "astering_partial::object::array")]
     recipients: Vec<Recipient>,
     days: i32,
     allow_automations: bool,
@@ -312,7 +313,7 @@ async fn grant(
     Extension((owner, principal)): Actor,
     input: Body<Request>,
 ) -> Response {
-    let Ok(Json(body)) = input else {
+    let Ok(NamedJson(body)) = input else {
         return api.invalid();
     };
     let access = api.access(principal);
@@ -402,5 +403,21 @@ async fn revoke(
     match result {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => error(&api, e),
+    }
+}
+
+#[cfg(test)]
+mod shape_tests {
+    use super::*;
+
+    #[test]
+    fn recipients_must_be_named_in_the_wire_request() {
+        let mut body = json!({
+            "connection_id": "chat","days": 0, "allow_automations": false,
+            "version": "a".repeat(64), "recipients": [[7,"reader"]]
+        });
+        assert!(serde_json::from_value::<Request>(body.clone()).is_err());
+        body["recipients"] = json!([{"id":7,"username":"reader"}]);
+        assert!(serde_json::from_value::<Request>(body).is_ok());
     }
 }

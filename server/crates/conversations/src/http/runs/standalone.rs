@@ -116,9 +116,9 @@ pub(super) async fn run(
     State(api): State<Api>,
     Extension((owner, actor)): Extension<(Owner, Principal)>,
     headers: HeaderMap,
-    input: std::result::Result<Json<Value>, JsonRejection>,
+    input: Body<Value>,
 ) -> Response {
-    let Ok(Json(raw)) = input else {
+    let Ok(NamedJson(raw)) = input else {
         return api.invalid();
     };
     let fp = resources::attachments::fingerprint(raw.to_string().as_bytes());

@@ -1,7 +1,6 @@
 use super::*;
 type Actor = Extension<(Owner, Principal)>;
 type ChatPath = std::result::Result<Path<String>, PathRejection>;
-type Body<T> = std::result::Result<Json<T>, JsonRejection>;
 
 pub(super) fn routes() -> Router<Api> {
     Router::new()
@@ -22,7 +21,7 @@ async fn send(
     headers: HeaderMap,
     body: Body<Value>,
 ) -> Response {
-    let (Some(id), Ok(Json(raw))) = (resources::id_of(path), body) else {
+    let (Some(id), Ok(NamedJson(raw))) = (resources::id_of(path), body) else {
         return api.invalid();
     };
     let fp = resources::attachments::fingerprint(raw.to_string().as_bytes());
@@ -44,7 +43,7 @@ async fn review(
     path: ChatPath,
     body: Body<Review>,
 ) -> Response {
-    let (Some(id), Ok(Json(input))) = (resources::id_of(path), body) else {
+    let (Some(id), Ok(NamedJson(input))) = (resources::id_of(path), body) else {
         return api.invalid();
     };
     if !matches!(
@@ -312,7 +311,7 @@ async fn steer(
     path: ChatPath,
     body: Body<Steering>,
 ) -> Response {
-    let (Some(id), Ok(Json(input))) = (resources::id_of(path), body) else {
+    let (Some(id), Ok(NamedJson(input))) = (resources::id_of(path), body) else {
         return api.invalid();
     };
     if input.message.trim().is_empty() || input.message.chars().count() > 64_000 {
