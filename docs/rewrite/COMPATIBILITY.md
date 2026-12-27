@@ -110,3 +110,5 @@ witness42 固定二进制 `d25959b4b9de811a364b715d2b550c5def72b20fb7476c16eab14
 peers2 在另一份固定构建上独立观察了 OIDC 跨版本、临时 TLS 发行方和企业 MCP 三组。SDK-063 在 .81 为 200，在新端记录 200、400 和 412。SDK-343 记录 200、403、409 和 502。复现命令为 `tools/rewrite/lab run python3 -B tools/rewrite/observe.py --out peers2 oidc_tls oidc_legacy private_mcp_tls`。依赖本机临时证书工具及预置的实验容器，禁止在外网重放测试。
 
 `tools/rewrite/lab run python3 -Bu tools/rewrite/provider_http.py` 的 prov40 在独立 PostgreSQL 18.7 上通过八项应用路由测试。含四种来源授权和导入、图片来源、上传、语音控制、连接分享、笔记整理。Planka 首轮使用纯文本冒充 PNG，被图像校验正确拒绝。改用合法合成图片后，检查了原始数据里的自定义字段、封面、分页评论、归档卡和其他用户不可见。语音控制按 WAV 头与采样率检查，验证真实鉴权边界，语音服务使用离线应答。此类测试没有外部服务商实测，不累计到普通 HTTP 观测总数。
+
+witness43 使用 gate39，二进制 `2c5f24a19a43fafdbf02d25efdb32e3a7f16545cfdf4b7d3026f7034de2535e9`。74 组脚本全部通过，322 个 SDK 方法观察到 2xx，43 个仅有其他响应。新增真实回环 TLS、旧身份映射和受限 MCP 的三组测试，成功调用新增 SDK-063、SDK-343。剩余 4 项 SDK-065、066、067、167 属于 Unsplash。在独立的进程内模拟服务测试有正向结果，未计入 HTTP 数字。wi-ui43 在离线 Chromium 1366、390、320 验证报告总计、仅看无记录、搜索、展开和页面宽度。一次 2xx 不足以签收一个方法。
