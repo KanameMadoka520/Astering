@@ -1,12 +1,12 @@
 import { chromium, expect as baseExpect } from '@playwright/test'
 import { mkdirSync, mkdtempSync } from 'node:fs'
 import assert from 'node:assert/strict'
-const { LAB_LOGIN, LAB_ORIGIN: backend } = process.env
-assert.ok(
-	LAB_LOGIN &&
-		process.env.DATABASE_URL?.endsWith('/candidate') &&
-		/^http:\/\/127\.0\.0\.1:\d+$/.test(backend),
-)
+import { execFileSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+const { LAB_ORIGIN: backend } = process.env
+const who = 'studio' + randomBytes(5).toString('hex')
+const login = { username: who, password: randomBytes(20).toString('hex') }
+assert.ok(process.env.DATABASE_URL?.endsWith('/candidate') && /^http:\/\/127\.0\.0\.1:\d+$/.test(backend))
 const expect = baseExpect.configure({ timeout: 15000 })
 const base = backend
 const out = process.env.NOTES_EVIDENCE ?? mkdtempSync('/tmp/astering-notes-')
@@ -40,8 +40,17 @@ const initial =
 	'## 观测安排\n\n出发前请复查北坡传感器，确认采样精度。\n\n- 整理本周数据\n- 与团队复核边界\n\n[项目](/projects) / [资料](https://example.org)\n\n<img src="https://invalid.invalid/track">\n\n[测试](javascript:alert(0))'
 const stamp = String(Date.now()).slice(-8)
 async function fixtures() {
-	token = (await call('/login', { username: 'mapper', password: LAB_LOGIN })).token
-	const note = await call('/notes', { title: title + ' ' + stamp, content: initial, pinned: true })
+	execFileSync('python3', ['-B', '../tools/rewrite/settings/fixture.py'], { input: JSON.stringify(login) })
+	token = (await call('/login', login)).token
+	for (const [title, content] of [
+		['野外日志 · 光照与风向', '早上的风从山谷向北吹，林线附近的积雪刚开始消退。'],
+		['值守交接', '换班前要检查备用电源和机柜，返程前记得把标定用的卡尺留给晚班。'],
+		['下周读书会', '以海上灯塔的脉冲规律为例，讨论怎样标记一段时间。'],
+		['冬日航线 · 草图', '太阳落山前沿南岸再走一遍，找出两座测站都能看见的地方。'],
+	])
+		await call('/notes', { title, content })
+
+	const note = await call('/notes', { title, content: initial, pinned: true })
 	const key = '/notes/' + note.id
 	const other = await call('/notes', {
 		title: '回声峡谷研究站 · 研究计划与摘要',
@@ -100,8 +109,11 @@ async function check(width, height, seed) {
 	const field = (name) => page.getByLabel(name, { exact: true })
 	const article = field('笔记正文')
 	let external = 0
+	const art = new Set()
 	page.on('pageerror', (err) => errors.push(err.message))
 	page.on('response', (response) => {
+		if (new URL(response.url()).pathname.includes('/field-recorder-') && response.status() === 200)
+			art.add(response.url().includes('field-recorder-sm-') ? 'compact' : 'desktop')
 		if (new URL(response.url()).pathname.endsWith('/notes/live-connections') && response.status() === 200)
 			readConnections++
 		if (response.status() >= 400 && !response.url().endsWith('/token/refresh'))
@@ -140,7 +152,7 @@ async function check(width, height, seed) {
 		const score = await page.evaluate(() => {
 			const roots = [
 				...document.querySelectorAll(
-					'body,.notebook,.library,.workspace,.toolbar,.sheet,.tabs,.panels,.transcript,.article,.tools,.recorder,.deck,.actions,.directory,.row,.rows,dialog[open],dialog[open] .inner,dialog[open] footer',
+					'body,.notebook,.library,.cover,.press,.voice,.resume,.workspace,.toolbar,.sheet,.tabs,.panels,.transcript,.article,.tools,.recorder,.deck,.actions,.directory,.row,.rows,dialog[open],dialog[open] .inner,dialog[open] footer',
 				),
 			].filter((e) => e.clientHeight)
 			return {
@@ -198,16 +210,40 @@ async function check(width, height, seed) {
 		await page.goto(base + '/notes')
 		await page.locator('input[autocomplete=username],.notebook').first().waitFor()
 		if (await page.locator('input[autocomplete=username]').count()) {
-			await page.locator('input[autocomplete=username]').fill('mapper')
-			await page.locator('#password').fill(LAB_LOGIN)
+			await page.locator('input[autocomplete=username]').fill(who)
+			await page.locator('#password').fill(login.password)
 			await page.locator('button[type=submit]').click()
 		}
 		const link = page.locator('[data-note="' + id + '"]')
 		await link.waitFor()
 		await capture('library')
+		const wide = await root.locator('.cover').isVisible()
+		assert.deepEqual([...art], [wide ? 'desktop' : 'compact'])
+		if (wide) {
+			const read = root.locator('.resume a[href*="section=preview"]')
+			const recent = new URL(await read.getAttribute('href'), base)
+			await read.click()
+			await expect(page.locator('.read')).toBeVisible()
+			assert.equal(new URL(page.url()).pathname, recent.pathname)
+			await page.goBack()
+			await expect(read).toBeVisible()
+		}
+		await (wide ? button('录音笔记') : root.locator('button.voice')).click()
+		await expect(dialog.locator('input[type=checkbox]')).toBeChecked()
+		await capture('voice')
+		await command('取消').click()
+		assert.equal(started, 0)
 		await link.click()
 		await article.waitFor()
 		await capture('article')
+		if (wide) {
+			await button('收起笔记目录').click()
+			await expect(root.locator('.library')).toBeHidden()
+			await expect(article).toHaveValue((await call(key)).content)
+			await capture('focus')
+			await button('显示笔记目录').click()
+			await expect(root.locator('.library')).toBeVisible()
+		}
 		await button('整理').click()
 		await command('开始整理').waitFor()
 		await capture('organize')
@@ -337,9 +373,16 @@ async function check(width, height, seed) {
 			await command('导出 MD').click()
 			assert.ok((await download).suggestedFilename().endsWith('.md'))
 			await page.goto(base + '/notes')
-			await root.locator('.library').getByRole('button', { name: '新建笔记' }).click()
+			if (width === 320) await root.locator('button.voice').click()
+			else await root.locator('.library').getByRole('button', { name: '新建笔记' }).click()
 			await field('标题').fill('删除验收 ' + stamp)
 			await command('创建').click()
+			if (width === 320) {
+				await expect(button('手动添加分段')).toBeVisible()
+				assert.equal(new URL(page.url()).searchParams.get('section'), 'transcript')
+				assert.equal(started, 0)
+				await button('正文').click()
+			}
 			await article.waitFor()
 			const fresh = new URL(page.url()).pathname
 			assert.ok(![key, '/notes', '/notes/' + other].includes(fresh))

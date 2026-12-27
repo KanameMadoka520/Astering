@@ -10,8 +10,7 @@
 		Search,
 		SlidersHorizontal,
 		AudioLines,
-		NotebookPen,
-		LockKeyhole,
+		ArrowUpRight,
 		X,
 		FileText,
 	} from '@lucide/svelte'
@@ -22,6 +21,7 @@
 	import { add, library, noteQuery } from './api'
 	import { dateTime, target, pageParam, isId, searchBody, type Lookup, type Context } from './model'
 	import Workspace from './Workspace.svelte'
+	import Cover from './Cover.svelte'
 	import './notes.css'
 	let { session, lang, nav }: Context = $props()
 	let zh = $derived(lang === 'zh-CN')
@@ -36,7 +36,12 @@
 		creating = $state(false),
 		failed = $state(false),
 		adding = $state(false)
-	let title = $state('')
+	let title = $state(''),
+		voice = $state(false),
+		focused = $state(false)
+	$effect(() => {
+		if (!id) focused = false
+	})
 	let lookup = $state<Lookup>()
 	let form = $state<Lookup>({ first: '', last: '', time_field: 'recorded', phrase: '', part: '' })
 	let needle = $derived(q.trim())
@@ -108,7 +113,7 @@
 			const fresh = await add(session, title.trim(), life.signal)
 			if (!life.signal.aborted && origin === nav.url.href) {
 				creating = false
-				nav.go(target(fresh.id, 1))
+				nav.go(target(fresh.id, 1, undefined, voice ? 'transcript' : undefined))
 			}
 		} catch {
 			if (!life.signal.aborted) failed = true
@@ -117,18 +122,36 @@
 		}
 	}
 	function make() {
+		voice = false
 		title = zh ? '未命名笔记' : 'Untitled note'
 		failed = false
 		creating = true
 	}
+	function dictate() {
+		make()
+		voice = true
+		title = zh ? '录音笔记' : 'Voice note'
+	}
 </script>
 
-<section class={['notebook', { 'has-note': !!id }]} aria-label={zh ? '个人笔记' : 'Personal notes'}>
+<section
+	class={['notebook', { 'has-note': !!id, focused: !!id && focused }]}
+	aria-label={zh ? '个人笔记' : 'Personal notes'}
+>
 	<aside class="library">
 		<header>
 			<h1>{zh ? '笔记' : 'Notes'} <span class="digits">{invalid ? '—' : total}</span></h1>
 			<button class="action yellow" onclick={make}><Plus size={16} />{zh ? '新建笔记' : 'New note'}</button>
 		</header>
+		{#if !id}
+			<button class="voice" onclick={dictate}>
+				<span class="icon" aria-hidden="true"></span>
+				<span>
+					<strong>{zh ? '录音笔记' : 'Voice note'}</strong>
+					<small>{zh ? '新建后，再点开始录音' : 'Start recording when ready'}</small>
+				</span><ArrowUpRight size={17} />
+			</button>
+		{/if}
 		<div class="toolbar">
 			<label class="search">
 				<Search size={16} /><input
@@ -197,6 +220,7 @@
 					<a
 						{href}
 						data-note={row.id}
+						class={{ pinned: row.pinned }}
 						aria-current={row.id === id ? 'page' : undefined}
 						onclick={(e) => {
 							if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
@@ -247,27 +271,7 @@
 	</aside>
 	<div class="desk">
 		{#if !id}
-			<section class="intro">
-				<div class="print" aria-hidden="true">
-					{#each Array.from({ length: 54 }, (_, i) => i) as i}<i
-							style:--n={i}
-							style:height={14 + Math.abs(Math.sin(i * 0.27) * Math.cos(i * 0.05)) * 111 + 'px'}
-						></i>{/each}
-				</div>
-				<span class="digits">ASTERING / FIELD NOTES</span>
-				<h2>{zh ? '记下此刻的想法' : 'Capture a thought'}</h2>
-				<p>
-					{zh
-						? '写一篇文章，或开始听写。正文可以反复编辑，每段原始转录都能单独查找。'
-						: 'Write or dictate. Edit the article while keeping the original transcript searchable.'}
-				</p>
-				<button class="action solid" onclick={make}>
-					<NotebookPen size={17} />{zh ? '新建笔记' : 'New note'}
-				</button>
-				<small>
-					<LockKeyhole size={13} />{zh ? '个人笔记仅本人可见。' : 'Your personal notes are private.'}
-				</small>
-			</section>
+			<Cover {lang} {nav} {zone} {make} {dictate} {rows} {page} />
 		{:else if !isId(id) || denied || (record.isError && !record.data)}
 			<div class="stage">
 				<p role="alert">
@@ -288,6 +292,7 @@
 			</div>
 		{:else if record.data?.id === id}
 			{#key id}<Workspace
+					bind:focused
 					{session}
 					{lang}
 					{nav}
@@ -333,6 +338,13 @@
 						node.select()
 					}}
 				/>
+			</label>
+			<label class="start">
+				<input type="checkbox" bind:checked={voice} disabled={adding} /><span>
+					{zh ? '创建后打开转录页' : 'Open transcript after creation'}<small>
+						{zh ? '点击开始后才会使用麦克风。' : 'The microphone stays off until you start recording.'}
+					</small>
+				</span>
 			</label>
 			{#if [...title.trim()].length > 250}<p class="issue">
 					{zh ? '标题最多 250 个字。' : 'Use a title up to 250 characters.'}
@@ -449,7 +461,7 @@
 	}
 	.library {
 		background: var(--surface);
-		width: clamp(16rem, 24cqw, 22rem);
+		width: min(41cqw, clamp(16rem, 24cqw, 22rem));
 		border-right: 1px solid var(--line);
 	}
 	header,
@@ -462,6 +474,7 @@
 	}
 	header,
 	footer {
+		flex-wrap: wrap;
 		justify-content: space-between;
 		padding: 11px 12px;
 	}
@@ -564,42 +577,44 @@
 		flex: 1;
 		background: radial-gradient(var(--line) 0.65px, transparent 0.7px) 0 0/14px 14px;
 	}
-	.intro {
-		width: min(28rem, 90%);
+	.start {
 		display: flex;
-		flex-direction: column;
-		gap: 14px;
 		align-items: flex-start;
-		margin: auto;
-		padding-block: 20px;
-		overflow: auto;
+		gap: 8px;
+		margin-top: 1rem;
 	}
-	.intro h2 {
-		margin: 0;
-		font: 790 clamp(1.6rem, 3.8cqw, 2.7rem)/1.16 var(--display);
+	.start input {
+		flex-shrink: 0;
+		margin: 2px 0;
 	}
-	.intro p {
-		line-height: 1.68;
-		margin: 0 0 5px;
+	.start small,
+	.voice small {
+		display: block;
+		color: var(--muted);
+		font-size: 0.79rem;
+		line-height: 1.55;
 	}
-	.print {
-		width: 100%;
-		min-height: 132px;
-		background: var(--ink);
-		display: flex;
-		gap: 3px;
-		align-items: center;
-		padding: 10px 16px;
-		justify-content: center;
+	.voice {
+		display: none;
 	}
-	.print i {
-		flex: 1;
-		background: var(--accent);
-		max-width: 5px;
+	.directory > a.pinned {
+		background: linear-gradient(120deg, color-mix(in srgb, var(--accent) 11%, var(--surface)), transparent);
 	}
-	.print i:nth-child(4n) {
-		background: var(--surface);
+	.directory > a.pinned:hover {
+		background: var(--dim);
 	}
+	.directory > a.pinned[aria-current='page'] {
+		background: var(--paper);
+	}
+	.directory strong :global(svg) {
+		margin-right: 5px;
+	}
+	@container notes (min-width:861px) {
+		.notebook.focused .library {
+			display: none;
+		}
+	}
+
 	.criteria {
 		display: grid;
 		gap: 12px;
@@ -615,6 +630,36 @@
 		}
 		.search input {
 			height: 42px;
+		}
+		.voice {
+			display: flex;
+			align-items: center;
+			text-align: left;
+			gap: 8px;
+			margin: 0 10px 10px;
+			padding: 4px 12px 4px 5px;
+			background: linear-gradient(115deg, var(--dim), var(--paper));
+			border: 1px solid var(--line);
+			border-left: 4px solid var(--accent);
+		}
+		.voice:hover {
+			border-color: var(--ink);
+		}
+		.voice :global(svg) {
+			margin-left: auto;
+			flex: none;
+		}
+		.icon {
+			display: block;
+			width: 4.7rem;
+			height: 3.85rem;
+			flex: none;
+			background: url('./field-recorder-sm.webp') center / contain no-repeat;
+		}
+		@media (max-height: 520px) {
+			.voice {
+				display: none;
+			}
 		}
 	}
 </style>

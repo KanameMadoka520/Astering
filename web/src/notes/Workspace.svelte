@@ -2,6 +2,8 @@
 	import { onDestroy, onMount, tick, untrack } from 'svelte'
 	import {
 		ArrowLeft,
+		PanelLeftClose,
+		PanelLeftOpen,
 		Pin,
 		PinOff,
 		Save,
@@ -24,13 +26,20 @@
 		session,
 		lang,
 		nav,
+		focused = $bindable(false),
 		note,
 		stale,
 		page,
 		reload,
 		zone,
-	}: Context & { note: Article; page: number; stale: boolean; reload: () => Promise<Article>; zone: string } =
-		$props()
+	}: Context & {
+		focused: boolean
+		note: Article
+		page: number
+		stale: boolean
+		reload: () => Promise<Article>
+		zone: string
+	} = $props()
 	let zh = $derived(lang === 'zh-CN')
 	const life = new AbortController()
 	let base = $state.raw(untrack(() => note))
@@ -298,6 +307,14 @@
 {/snippet}
 <div class="workspace">
 	<header class="toolbar">
+		<button
+			class="icon-key fold"
+			aria-label={focused ? (zh ? '显示笔记目录' : 'Show note list') : zh ? '收起笔记目录' : 'Hide note list'}
+			aria-expanded={!focused}
+			onclick={() => (focused = !focused)}
+		>
+			{#if focused}<PanelLeftOpen size={17} />{:else}<PanelLeftClose size={17} />{/if}
+		</button>
 		<button
 			class="icon-key back"
 			aria-label={zh ? '返回目录' : 'Back to notes'}
@@ -582,8 +599,14 @@
 		margin-inline: auto;
 		background: var(--surface);
 		border: 1px solid var(--line);
-		border-top: 3px solid var(--ink);
+		border-top: 0;
 		box-shadow: 0 6px 12px #00000006;
+	}
+	.sheet::before {
+		content: '';
+		flex: none;
+		height: 5px;
+		background: linear-gradient(90deg, var(--accent) 0 42px, var(--ink) 42px);
 	}
 	.toolbar,
 	.tabs,
@@ -626,11 +649,11 @@
 		color: var(--ink);
 		background: var(--surface);
 		border: 0;
-		padding: 16px clamp(14px, 2cqw, 35px) 9px;
+		padding: 16px max(clamp(14px, 2cqw, 35px), (100% - 51rem) / 2) 9px;
 		width: 100%;
 	}
 	.tabs {
-		padding: 0 clamp(12px, 1.6cqw, 26px);
+		padding: 0 max(clamp(12px, 1.6cqw, 26px), (100% - 52rem) / 2);
 		gap: 2px;
 		border-bottom: 1px solid var(--line);
 	}
@@ -664,12 +687,18 @@
 		flex: 1;
 		min-height: 0;
 		resize: none;
-		padding: 17px clamp(14px, 2cqw, 35px);
+		padding: 17px max(clamp(14px, 2cqw, 35px), (100% - 51rem) / 2);
+
 		border: 0;
-		font: 400 1rem/1.76 var(--font);
+		font: 400 1rem/1.82 var(--font);
 		color: var(--ink);
-		background: var(--surface);
+		background: repeating-linear-gradient(
+				transparent 0 calc(1.82em - 1px),
+				color-mix(in srgb, var(--line) 33%, transparent) calc(1.82em - 1px) 1.82em
+			)
+			local 0 17px var(--surface);
 		tab-size: 4;
+		overflow-wrap: anywhere;
 	}
 	textarea:focus-visible,
 	.title:focus-visible {
@@ -711,6 +740,9 @@
 	@container notes (max-width:860px) {
 		.workspace {
 			padding: 0;
+		}
+		.fold {
+			display: none;
 		}
 		.back {
 			display: inline-flex;
