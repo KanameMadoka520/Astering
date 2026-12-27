@@ -4,6 +4,7 @@
 
 pub(super) mod usage;
 
+use crate::object::NamedJson;
 use crate::{
     Actor, Application, Problem, Result,
     access::Tx,
@@ -138,7 +139,7 @@ pub(super) async fn status(
     State(app): State<Application>,
     actor: Actor,
     Path(id): Path<i64>,
-    Json(body): Json<Status>,
+    NamedJson(body): NamedJson<Status>,
 ) -> Result<Json<Value>> {
     apply(
         &app,
@@ -155,7 +156,7 @@ pub(super) async fn revoke(
     State(app): State<Application>,
     actor: Actor,
     Path(id): Path<i64>,
-    Json(body): Json<Revoke>,
+    NamedJson(body): NamedJson<Revoke>,
 ) -> Result<Json<Value>> {
     apply(&app, &actor, id, &body.confirm_username, &body.reason, None).await
 }

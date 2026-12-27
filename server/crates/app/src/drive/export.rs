@@ -1,5 +1,6 @@
 //! .81 private ZIP export. Unpublished numeric blobs have no public entry.
 //! Never accept the file ID, project scope, or owner from the caller.
+use crate::object::NamedJson;
 mod archive;
 mod content;
 use super::*;
@@ -46,7 +47,7 @@ async fn status(State(app): State<Application>, actor: Actor) -> Result<Json<Val
 async fn download(
     State(app): State<Application>,
     headers: HeaderMap,
-    Json(input): Json<Confirmation>,
+    NamedJson(input): NamedJson<Confirmation>,
 ) -> Result<Response> {
     let (mut tx, uid) = app.0.auth.verify_export(&headers, input.password).await?;
     let mut file = current(&mut tx, uid).await?.ok_or(MISSING)?;
@@ -69,7 +70,7 @@ async fn request(
     State(app): State<Application>,
     actor: Actor,
     headers: HeaderMap,
-    Json(input): Json<Confirmation>,
+    NamedJson(input): NamedJson<Confirmation>,
 ) -> Result<Json<Value>> {
     let (mut tx, uid) = app.0.auth.verify_export(&headers, input.password).await?;
     if uid != actor.id() {

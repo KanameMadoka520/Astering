@@ -1,5 +1,6 @@
 //! .81 API token management is available to active, human SID holders only.
 //! Cleartext keys appear solely in a successful issuance response.
+use crate::object::NamedJson;
 mod bots;
 pub(crate) mod personal_scopes;
 mod project_scopes;
@@ -139,7 +140,7 @@ struct NewKey {
 async fn create(
     State(app): State<Application>,
     actor: Actor,
-    Json(req): Json<NewKey>,
+    NamedJson(req): NamedJson<NewKey>,
 ) -> Result<(StatusCode, Json<Value>)> {
     if req.title.trim().is_empty()
         || req.title.chars().count() > 255

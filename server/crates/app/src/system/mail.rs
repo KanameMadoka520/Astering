@@ -271,7 +271,7 @@ pub(super) async fn update(
     State(app): State<Application>,
     actor: Actor,
     headers: HeaderMap,
-    input: std::result::Result<Json<Update>, JsonRejection>,
+    input: std::result::Result<crate::object::NamedJson<Update>, JsonRejection>,
 ) -> Result<(StatusCode, Json<Value>)> {
     if !allowed(actor.id()) {
         return Err(Message::Forbidden.error(&headers));

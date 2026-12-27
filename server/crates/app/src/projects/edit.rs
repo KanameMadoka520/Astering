@@ -1,5 +1,6 @@
 use super::*;
 use crate::mutations::{Op, clean, color_valid};
+use crate::object::NamedJson;
 use axum::http::StatusCode;
 use serde::Deserialize;
 
@@ -244,7 +245,7 @@ pub(super) async fn complete(
     State(app): State<Application>,
     actor: AccountActor,
     Path(id): Path<ProjectId>,
-    Json(req): Json<Completion>,
+    NamedJson(req): NamedJson<Completion>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let mut tx = completion_lock(&app, &actor, id).await?;
     complete_in(&mut tx, id, req.completed).await?;

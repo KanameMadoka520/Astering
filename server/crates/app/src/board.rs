@@ -1,3 +1,4 @@
+use crate::object::NamedJson;
 use crate::{
     Application, Problem, Result,
     access::{BucketId, ProjectId, SharedActor, Subject, ViewId},
@@ -144,7 +145,7 @@ async fn create(
     State(app): State<Application>,
     actor: SharedActor,
     Path((p, v)): Path<(ProjectId, ViewId)>,
-    Json(req): Json<Change>,
+    NamedJson(req): NamedJson<Change>,
 ) -> Result<(StatusCode, Json<Value>)> {
     req.validate()?;
     let mut tx = saved::write(&app, &actor, p).await?;
@@ -194,7 +195,7 @@ async fn update(
     State(app): State<Application>,
     actor: SharedActor,
     Path((p, v, b)): Path<(ProjectId, ViewId, BucketId)>,
-    Json(req): Json<Change>,
+    NamedJson(req): NamedJson<Change>,
 ) -> Result<Json<Value>> {
     req.validate()?;
     let mut tx = saved::write(&app, &actor, p).await?;

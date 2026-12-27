@@ -3,6 +3,7 @@
 //! very same segment, including in latest-recording mode.
 use super::capture::known_zone;
 use super::*;
+use crate::object::NamedJson;
 use axum::extract::RawQuery;
 use chrono::{Datelike, NaiveDate};
 use sqlx::PgConnection;
@@ -176,7 +177,7 @@ struct Hit {
 pub(super) async fn lookup(
     State(app): State<Application>,
     actor: Actor,
-    Json(q): Json<Lookup>,
+    NamedJson(q): NamedJson<Lookup>,
 ) -> Result<Json<Value>> {
     q.validate()?;
     let mut tx = app.0.auth.begin_authorized(&actor.0).await?;

@@ -3,6 +3,7 @@
 use super::*;
 use crate::access::SharedActor;
 use crate::access::TaskEvent;
+use crate::object::NamedJson;
 use crate::{mutations::begin_task, tasks};
 use axum::extract::RawQuery;
 use sqlx::Row;
@@ -93,7 +94,7 @@ pub(super) async fn attach(
     State(app): State<Application>,
     actor: AccountActor,
     Path(id): Path<i64>,
-    Json(body): Json<Attach>,
+    NamedJson(body): NamedJson<Attach>,
 ) -> Result<Json<Value>> {
     let (mut tx, _) = begin_task(&app, &actor, body.task_id, None).await?;
     let item = bump(&mut tx, actor.id(), id, body.revision).await?;

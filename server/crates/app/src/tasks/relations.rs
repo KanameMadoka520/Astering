@@ -2,6 +2,7 @@ use super::*;
 use crate::access::AccountActor;
 use crate::access::TaskEvent;
 use crate::access::Tx;
+use crate::object::NamedJson;
 use axum::{
     http::StatusCode,
     routing::{delete, post},
@@ -132,7 +133,7 @@ async fn create(
     State(app): State<Application>,
     actor: AccountActor,
     Path(a): Path<TaskId>,
-    Json(edge): Json<Edge>,
+    NamedJson(edge): NamedJson<Edge>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let b = edge.other_task_id;
     let kind = edge.relation_kind;

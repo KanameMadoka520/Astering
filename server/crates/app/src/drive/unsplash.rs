@@ -1,5 +1,6 @@
 //! Unsplash search, first-party image proxy and project background assignment.
 use super::*;
+use crate::object::NamedJson;
 use axum::{body::Bytes, response::IntoResponse, routing::put};
 use sha2::{Digest, Sha256};
 mod photos;
@@ -107,7 +108,7 @@ async fn choose(
     actor: Actor,
     Path(project): Path<ProjectId>,
     headers: HeaderMap,
-    Json(input): Json<Selection>,
+    NamedJson(input): NamedJson<Selection>,
 ) -> Result<Response> {
     let store = &app.0.drive;
     let service = provider(&app)?;

@@ -1,4 +1,5 @@
 use super::*;
+use crate::object::NamedJson;
 use astering_conversations::TextModel;
 use sqlx::{PgConnection, Postgres, Transaction};
 use std::{
@@ -244,7 +245,7 @@ pub(super) async fn start(
     actor: Actor,
     Extension(jobs): Extension<Jobs>,
     Path(id): Path<i64>,
-    Json(input): Json<Start>,
+    NamedJson(input): NamedJson<Start>,
 ) -> Result<Response> {
     let source = input.source.as_deref().unwrap_or("transcript");
     if !matches!(source, "article" | "transcript") || input.connection_id.chars().count() > 80 {
@@ -325,7 +326,7 @@ pub(super) async fn control(
     actor: Actor,
     Extension(jobs): Extension<Jobs>,
     Path((id, key)): Path<(i64, i64)>,
-    Json(input): Json<Control>,
+    NamedJson(input): NamedJson<Control>,
 ) -> Result<Response> {
     if key <= 0 {
         return Err(Problem::invalid());
@@ -428,7 +429,7 @@ pub(super) async fn apply(
     State(app): State<Application>,
     actor: Actor,
     Path((id, key)): Path<(i64, i64)>,
-    Json(input): Json<Apply>,
+    NamedJson(input): NamedJson<Apply>,
 ) -> Result<Response> {
     if key <= 0 || input.expected_revision <= 0 {
         return Err(Problem::invalid());

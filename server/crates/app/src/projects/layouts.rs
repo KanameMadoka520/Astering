@@ -1,6 +1,7 @@
 //! View edits share the project write lock with task insertion, moves,
 //! role changes and bucket deletion. No client-supplied parent is trusted.
 use super::*;
+use crate::object::NamedJson;
 use crate::{
     access::{Access, Tx},
     mutations::Op,
@@ -34,6 +35,7 @@ impl Collection {
 struct Column {
     #[serde(default)]
     title: String,
+    #[serde(default, deserialize_with = "crate::object::optional")]
     filter: Option<Collection>,
 }
 #[derive(Default, Deserialize)]
@@ -44,7 +46,9 @@ pub(super) struct Fields {
     bucket_configuration_mode: Option<String>,
     default_bucket_id: i64,
     done_bucket_id: i64,
+    #[serde(default, deserialize_with = "crate::object::optional")]
     filter: Option<Collection>,
+    #[serde(default, deserialize_with = "crate::object::optional_array")]
     bucket_configuration: Option<Vec<Column>>,
     position: f64,
 }
@@ -117,7 +121,7 @@ pub(super) async fn create(
     State(app): State<Application>,
     actor: SharedActor,
     Path(p): Path<ProjectId>,
-    Json(mut f): Json<Fields>,
+    NamedJson(mut f): NamedJson<Fields>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let (kind, mode) = f.normalize(&Value::Null)?;
     let mut tx = admin(&app, &actor, p).await?;
@@ -316,7 +320,7 @@ pub(super) async fn put(
     State(app): State<Application>,
     actor: SharedActor,
     Path(ids): Path<(ProjectId, ViewId)>,
-    Json(fields): Json<Fields>,
+    NamedJson(fields): NamedJson<Fields>,
 ) -> Result<Json<Value>> {
     update(app, actor, ids, Edit::Put(fields)).await
 }

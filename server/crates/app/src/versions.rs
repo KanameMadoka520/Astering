@@ -1,5 +1,6 @@
 //! .81 project history. Scope is the project today, never a saved grant.
 //! References pin originals; private data, comments and user activity stay live.
+use crate::object::NamedJson;
 pub(crate) mod agent;
 mod apply;
 mod codec;
@@ -233,7 +234,7 @@ async fn create(
     State(app): State<Application>,
     actor: SharedActor,
     Path(p): Path<i64>,
-    Json(input): Json<Create>,
+    NamedJson(input): NamedJson<Create>,
 ) -> Result<Json<Value>> {
     save_checkpoint(app, actor, p, input, None).await
 }
@@ -292,7 +293,7 @@ async fn remove(
     State(app): State<Application>,
     actor: SharedActor,
     Path((p, v)): Path<(i64, i64)>,
-    Json(input): Json<Delete>,
+    NamedJson(input): NamedJson<Delete>,
 ) -> Result<StatusCode> {
     let (mut tx, _, _) = begin(&app, &actor, p, 2).await?;
     let row = store::metadata(&mut tx, p, v).await?;

@@ -1,5 +1,6 @@
 use super::*;
 use crate::collaboration;
+use crate::object::NamedJson;
 
 const MISSING: Problem =
     Problem::Request(StatusCode::NOT_FOUND, 3001, "This project does not exist.");
@@ -102,7 +103,7 @@ pub(super) async fn transfer(
     Panel(actor): Panel,
     State(app): State<Application>,
     Path(id): Path<i64>,
-    Json(input): Json<Owner>,
+    NamedJson(input): NamedJson<Owner>,
 ) -> Result<Json<Value>> {
     if id <= 0 {
         return Err(MISSING);

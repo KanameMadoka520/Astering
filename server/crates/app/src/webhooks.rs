@@ -1,6 +1,7 @@
 //! .81 webhook management. Only the authenticated route chooses the owner.
 //! Full target URLs may themselves be secrets. Never return them to a reader,
 //! link guest or an unrelated user, and never fetch credentials in list queries.
+use crate::object::NamedJson;
 use crate::{
     Actor, Application, Problem, Result,
     access::{AccountActor, ProjectId, Subject, Tx},
@@ -250,7 +251,7 @@ async fn create(
     State(app): State<Application>,
     actor: AccountActor,
     Path(route): Path<Route>,
-    Json(target): Json<Target>,
+    NamedJson(target): NamedJson<Target>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let (mut tx, scope) = route.scope(&app, &actor, true).await?;
     target.validate(scope.user > 0)?;
@@ -267,7 +268,7 @@ async fn update(
     State(app): State<Application>,
     actor: AccountActor,
     Path(route): Path<Route>,
-    Json(changes): Json<Target>,
+    NamedJson(changes): NamedJson<Target>,
 ) -> Result<Json<Value>> {
     // .81 requires a complete target on PUT, but only the event selection
     // is mutable. Never move an existing secret to a caller-supplied URL.

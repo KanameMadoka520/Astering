@@ -1,5 +1,6 @@
 use super::*;
 use crate::access::TaskEvent;
+use crate::object::NamedJson;
 use mutations::begin_task;
 
 fn stale() -> Problem {
@@ -17,7 +18,7 @@ pub(super) async fn replace(
     State(app): State<Application>,
     actor: AccountActor,
     Path(id): Path<TaskId>,
-    Json(cfg): Json<Settings>,
+    NamedJson(cfg): NamedJson<Settings>,
 ) -> Result<Json<Value>> {
     save(app, actor, id, Update::Put(cfg)).await
 }
@@ -167,7 +168,7 @@ pub(super) async fn check(
     State(app): State<Application>,
     actor: AccountActor,
     Path(id): Path<TaskId>,
-    Json(body): Json<Check>,
+    NamedJson(body): NamedJson<Check>,
 ) -> Result<Json<Value>> {
     apply(
         app,
@@ -183,7 +184,7 @@ pub(super) async fn progress(
     State(app): State<Application>,
     actor: AccountActor,
     Path(id): Path<TaskId>,
-    Json(body): Json<Progress>,
+    NamedJson(body): NamedJson<Progress>,
 ) -> Result<Json<Value>> {
     apply(
         app,

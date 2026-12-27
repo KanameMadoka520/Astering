@@ -1,4 +1,5 @@
 use super::*;
+use crate::object::NamedJson;
 
 #[derive(Deserialize, Serialize)]
 pub(super) struct Input {
@@ -56,7 +57,7 @@ pub(super) async fn restore(
     State(app): State<Application>,
     actor: SharedActor,
     Path((p, v)): Path<(i64, i64)>,
-    Json(input): Json<Input>,
+    NamedJson(input): NamedJson<Input>,
 ) -> Result<Json<Value>> {
     apply_approved(app, actor, p, v, input, None).await
 }

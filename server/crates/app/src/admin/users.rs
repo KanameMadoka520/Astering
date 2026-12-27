@@ -1,4 +1,5 @@
 use super::*;
+use crate::object::NamedJson;
 
 async fn projected(
     op: &mut Operation,
@@ -56,7 +57,7 @@ async fn respond(app: &Application, mut op: Operation, user: i64) -> Result<Json
 pub(super) async fn create(
     Panel(actor): Panel,
     State(app): State<Application>,
-    Json(form): Json<Create>,
+    NamedJson(form): NamedJson<Create>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let (op, id) = actor.create(form).await?;
     Ok((StatusCode::CREATED, respond(&app, op, id).await?))
@@ -88,7 +89,7 @@ pub(super) async fn admin(
     Panel(actor): Panel,
     State(app): State<Application>,
     Path(id): Path<i64>,
-    Json(form): Json<Role>,
+    NamedJson(form): NamedJson<Role>,
 ) -> Result<Json<Value>> {
     let op = actor
         .change(id, UserChange::Administrator(form.is_admin))
@@ -99,7 +100,7 @@ pub(super) async fn status(
     Panel(actor): Panel,
     State(app): State<Application>,
     Path(id): Path<i64>,
-    Json(form): Json<Status>,
+    NamedJson(form): NamedJson<Status>,
 ) -> Result<Json<Value>> {
     let op = actor.change(id, UserChange::Status(form.status)).await?;
     respond(&app, op, id).await
@@ -108,7 +109,7 @@ pub(super) async fn password(
     Panel(actor): Panel,
     State(app): State<Application>,
     Path(id): Path<i64>,
-    Json(form): Json<Password>,
+    NamedJson(form): NamedJson<Password>,
 ) -> Result<Json<Value>> {
     let op = actor
         .change(id, UserChange::Password(form.new_password))

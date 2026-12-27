@@ -186,7 +186,11 @@ pub(crate) async fn execute(
             spaces::create(
                 State(app.clone()),
                 AccountActor::from(actor),
-                Json(serde_json::from_value(data).map_err(|_| Problem::invalid())?),
+                crate::object::NamedJson(
+                    serde_json::from_value::<crate::object::Object<_>>(data)
+                        .map_err(|_| Problem::invalid())?
+                        .0,
+                ),
             )
             .await?
             .1

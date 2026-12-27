@@ -1,5 +1,6 @@
 //! Read-only Android scheduling grants. An installation ID is a rotation
 //! key within one account, never an identity proof or a device credential.
+use crate::object::NamedJson;
 pub(crate) mod schedule;
 mod unread;
 
@@ -57,7 +58,7 @@ impl Install {
 async fn issue(
     State(app): State<Application>,
     actor: Actor,
-    Json(req): Json<Install>,
+    NamedJson(req): NamedJson<Install>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let prefix = req.prefix()?;
     let uid = actor.id();

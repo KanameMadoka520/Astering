@@ -1,4 +1,5 @@
 use super::*;
+use crate::object::NamedJson;
 
 #[derive(Default, Serialize, Deserialize, PartialEq, sqlx::FromRow)]
 #[serde(default = "Fields::defaults")]
@@ -369,7 +370,7 @@ pub(super) async fn create(
     State(app): State<Application>,
     actor: AccountActor,
     Path(sid): Path<i64>,
-    Json(fields): Json<Fields>,
+    NamedJson(fields): NamedJson<Fields>,
 ) -> Result<(StatusCode, Json<Value>)> {
     Ok((
         StatusCode::CREATED,
@@ -381,7 +382,7 @@ pub(super) async fn replace(
     State(app): State<Application>,
     actor: AccountActor,
     Path(id): Path<i64>,
-    Json(fields): Json<Fields>,
+    NamedJson(fields): NamedJson<Fields>,
 ) -> Result<Json<Value>> {
     Write::Replace(id, fields).save(&app, &actor).await
 }
@@ -404,7 +405,7 @@ pub(super) async fn restore(
     State(app): State<Application>,
     actor: AccountActor,
     Path((id, n)): Path<(i64, i64)>,
-    Json(body): Json<Restore>,
+    NamedJson(body): NamedJson<Restore>,
 ) -> Result<Json<Value>> {
     if body.expected_revision <= 0 || n <= 0 {
         return Err(Problem::invalid());

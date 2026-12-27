@@ -204,6 +204,7 @@ pub(super) struct Command {
     #[serde(default)]
     connection_id: String,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::object::array")]
     recent: Vec<Turn>,
 }
 impl Command {

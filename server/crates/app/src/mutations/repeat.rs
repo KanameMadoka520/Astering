@@ -1,6 +1,7 @@
 // Recurrence is an atomic transition on an existing task. The source lane
 // must remain visible to the policy until after its destination is resolved.
 use super::*;
+use crate::object::NamedJson;
 use chrono::Utc;
 use lol_html::{Settings, element, rewrite_str};
 
@@ -53,7 +54,7 @@ pub(crate) async fn update(
     State(app): State<Application>,
     actor: SharedActor,
     Path((id, v)): Path<(TaskId, ViewId)>,
-    Json(policy): Json<Policy>,
+    NamedJson(policy): NamedJson<Policy>,
 ) -> Result<Json<Value>> {
     change(app, actor, id, v, Change::Set(policy)).await
 }

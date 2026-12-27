@@ -2,12 +2,13 @@
 //! exception must never be treated as an event field. Browser DSNs stay here.
 #[cfg(test)]
 mod tests;
+use crate::object::NamedJson;
 mod transport;
 
 use super::{ConfigResult, record::method_name};
 use crate::{Actor, Application, config::setting};
 use axum::{
-    Json, Router,
+    Router,
     extract::{DefaultBodyLimit, MatchedPath, State},
     http::{Method, StatusCode},
     routing::post,
@@ -159,7 +160,11 @@ pub(crate) fn routes(app: &Application) -> Router<Application> {
     )
 }
 
-async fn browser(State(app): State<Application>, _: Actor, Json(body): Json<Report>) -> StatusCode {
+async fn browser(
+    State(app): State<Application>,
+    _: Actor,
+    NamedJson(body): NamedJson<Report>,
+) -> StatusCode {
     if let Some(tx) = &app.0.reports.browser {
         enqueue(tx, Origin::Browser(body.kind));
     }

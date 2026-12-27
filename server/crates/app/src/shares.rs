@@ -1,5 +1,6 @@
 //! .81 project link management. Every operation requires a project
 //! administrator and a session or matching API scope. A link can never issue, enumerate or revoke other links.
+use crate::object::NamedJson;
 use crate::{
     Application, Problem, Result,
     access::{AccountActor, ProjectId, Subject},
@@ -151,7 +152,7 @@ async fn create(
     State(app): State<Application>,
     actor: AccountActor,
     Path(p): Path<ProjectId>,
-    Json(input): Json<Create>,
+    NamedJson(input): NamedJson<Create>,
 ) -> Result<Response> {
     if !(0..=2).contains(&input.permission) || input.name.contains('\0') {
         return Err(Problem::invalid());

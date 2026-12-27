@@ -90,6 +90,7 @@ struct Fields {
     title: String,
     #[serde(default)]
     description: String,
+    #[serde(deserialize_with = "crate::object::named")]
     filters: Rule,
     #[serde(default)]
     is_favorite: bool,

@@ -1,6 +1,7 @@
 //! .81 daily saves use the server's IANA zone at 03:00. Polling is opt-in in
 //! migration labs. Schedule rows are also the multi-process execution lease.
 use super::*;
+use crate::object::NamedJson;
 
 use chrono::{DateTime, Duration, TimeZone};
 use chrono_tz::Tz;
@@ -63,7 +64,7 @@ pub(super) async fn put(
     State(app): State<Application>,
     actor: SharedActor,
     Path(p): Path<i64>,
-    Json(setting): Json<Setting>,
+    NamedJson(setting): NamedJson<Setting>,
 ) -> Result<Json<Value>> {
     change(app, actor, p, Some(setting.enabled), Value::Null).await
 }

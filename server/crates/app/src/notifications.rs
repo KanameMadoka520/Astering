@@ -1,5 +1,6 @@
 //! The web inbox and the Android snapshot use separate permissions and
 //! payloads. Scope and page in SQL before loading any event content.
+use crate::object::NamedJson;
 mod atom;
 pub(super) use atom::feed;
 mod collaboration;
@@ -216,7 +217,7 @@ async fn mark(
     State(app): State<Application>,
     actor: SharedActor,
     Path(id): Path<i64>,
-    Json(req): Json<Change>,
+    NamedJson(req): NamedJson<Change>,
 ) -> Result<Json<Value>> {
     let mut tx = begin(&app, &actor).await?;
     let uid = actor.id();

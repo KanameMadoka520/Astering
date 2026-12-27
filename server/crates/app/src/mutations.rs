@@ -1,4 +1,5 @@
 use crate::access::TaskEvent;
+use crate::object::NamedJson;
 use crate::{
     Application, Problem, Result,
     access::{BucketId, ProjectId, SharedActor, Subject, TaskId, Tx, ViewId},
@@ -326,7 +327,7 @@ pub async fn move_card(
     State(app): State<Application>,
     actor: SharedActor,
     Path((p, v, b)): Path<(ProjectId, ViewId, BucketId)>,
-    Json(req): Json<Move>,
+    NamedJson(req): NamedJson<Move>,
 ) -> Result<Json<Value>> {
     let id = req.task_id;
     let mut tx = begin_move(&app, &actor, id, p).await?;

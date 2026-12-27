@@ -1,5 +1,6 @@
 //! Personal originals and project attachments have independent lifetimes.
 //! Database locks cover authorization and references, never network streaming.
+use crate::object::NamedJson;
 mod attachments;
 pub(crate) use attachments::validate_cover;
 mod avatar;
@@ -502,7 +503,7 @@ async fn change(
     State(app): State<Application>,
     actor: Actor,
     Path(id): Path<i64>,
-    Json(form): Json<Change>,
+    NamedJson(form): NamedJson<Change>,
 ) -> Result<Json<Value>> {
     let (item, _) = apply_change(&app, &actor, id, form, false).await?;
     Ok(app.envelope("DriveFile", item.json()))
@@ -647,7 +648,7 @@ async fn cover(
     actor: AccountActor,
     Path(id): Path<i64>,
     headers: HeaderMap,
-    Json(body): Json<Cover>,
+    NamedJson(body): NamedJson<Cover>,
 ) -> Result<Response> {
     let p = body.project_id;
     let item = lookup(&app, &actor, id).await?;

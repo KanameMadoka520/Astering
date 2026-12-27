@@ -1,5 +1,6 @@
 //! .81 bot users are owned, non-interactive actors. They never inherit their
 //! owner's project grants, password, administrative role or browser session.
+use crate::object::NamedJson;
 mod remove;
 use super::*;
 use crate::query::conditional;
@@ -186,7 +187,7 @@ async fn available(db: &mut PgConnection, username: &str) -> Result<()> {
 async fn create(
     State(app): State<Application>,
     actor: Actor,
-    Json(req): Json<Change>,
+    NamedJson(req): NamedJson<Change>,
 ) -> Result<(StatusCode, Json<Value>)> {
     req.validate()?;
     let username = req.username.ok_or_else(Problem::invalid)?;
@@ -226,7 +227,7 @@ async fn put(
     actor: Actor,
     Path(id): Path<i64>,
     headers: HeaderMap,
-    Json(body): Json<Value>,
+    NamedJson(body): NamedJson<Value>,
 ) -> Result<Json<Value>> {
     save(app, actor, id, headers, body, false).await
 }

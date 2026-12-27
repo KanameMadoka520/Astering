@@ -1,4 +1,5 @@
 use super::*;
+use crate::object::NamedJson;
 use astering_conversations::{ModelSession, SpeechModel, TextModel, Transcript};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
@@ -93,7 +94,7 @@ pub(super) async fn polish(model: &TextModel, source: &str) -> Result<String> {
 pub(super) async fn transcribe(
     State(app): State<Application>,
     actor: Actor,
-    Json(q): Json<Transcribe>,
+    NamedJson(q): NamedJson<Transcribe>,
 ) -> Result<TextResponse> {
     if q.connection_id.len() > 80 || q.filename.len() > 512 {
         return Err(Problem::invalid());
@@ -143,7 +144,7 @@ pub(super) async fn clean(s: &ModelSession, expected: &str, source: &str) -> Res
 pub(super) async fn cleanup(
     State(app): State<Application>,
     actor: Actor,
-    Json(q): Json<Cleanup>,
+    NamedJson(q): NamedJson<Cleanup>,
 ) -> Result<TextResponse> {
     if q.expected_id.len() > 80 || !(1..=12000).contains(&q.text.chars().count()) {
         return Err(Problem::invalid());

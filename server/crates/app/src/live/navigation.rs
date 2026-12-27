@@ -1,6 +1,7 @@
 //! Navigation is a read-only classifier. No tool registry, memory, project
 //! content, or resource capabilities cross this boundary.
 use super::*;
+use crate::object::NamedJson;
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -149,6 +150,7 @@ struct Book {
     #[serde(rename = "$schema", skip_serializing)]
     _schema: Option<String>,
     revision: i64,
+    #[serde(deserialize_with = "crate::object::array")]
     aliases: Vec<Alias>,
 }
 #[derive(Serialize, Deserialize)]
@@ -198,7 +200,7 @@ async fn aliases(State(app): State<Application>, actor: Actor) -> Result<Json<Va
 async fn save(
     State(app): State<Application>,
     actor: Actor,
-    Json(q): Json<Book>,
+    NamedJson(q): NamedJson<Book>,
 ) -> Result<Json<Value>> {
     let result = audio::session(&app, &actor)
         .voice_aliases(Some(q.validate()?))
@@ -213,7 +215,7 @@ async fn interpret(
     State(app): State<Application>,
     actor: Actor,
     Extension(limits): Extension<Capacity>,
-    Json(q): Json<intent::Command>,
+    NamedJson(q): NamedJson<intent::Command>,
 ) -> Result<Json<Value>> {
     let _slot = limits.acquire(actor.id(), q.method == "local", false)?;
     let result = timeout(Duration::from_secs(25), q.run(&app, &actor))
@@ -311,7 +313,7 @@ async fn transcribe(
     State(app): State<Application>,
     actor: Actor,
     Extension(limits): Extension<Capacity>,
-    Json(q): Json<Audio>,
+    NamedJson(q): NamedJson<Audio>,
 ) -> Result<Json<Value>> {
     let _slot = limits.acquire(actor.id(), q.source == "local", false)?;
     let words = timeout(Duration::from_secs(25), q.run(&app, &actor))

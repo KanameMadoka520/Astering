@@ -2,6 +2,7 @@
 //! project and task locks as writes and permission revocation.
 use super::*;
 use crate::access::TaskEvent;
+use crate::object::NamedJson;
 use axum::{http::StatusCode, routing::delete};
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -60,6 +61,7 @@ struct Member {
 }
 #[derive(Deserialize)]
 struct Group {
+    #[serde(deserialize_with = "crate::object::array")]
     assignees: Vec<Member>,
 }
 
@@ -210,7 +212,7 @@ async fn add(
     State(app): State<Application>,
     actor: SharedActor,
     Path(id): Path<TaskId>,
-    Json(data): Json<Addition>,
+    NamedJson(data): NamedJson<Addition>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let (mut tx, p) = mutations::begin_task(&app, &actor, id, None).await?;
     let changes = assign(&mut tx, p, id, &actor, &[data.user_id], false).await?;
@@ -225,7 +227,7 @@ async fn replace(
     State(app): State<Application>,
     actor: SharedActor,
     Path(id): Path<TaskId>,
-    Json(data): Json<Group>,
+    NamedJson(data): NamedJson<Group>,
 ) -> Result<Json<Value>> {
     let people = data.assignees.into_iter().map(|u| u.id).collect::<Vec<_>>();
     let (mut tx, p) = mutations::begin_task(&app, &actor, id, None).await?;

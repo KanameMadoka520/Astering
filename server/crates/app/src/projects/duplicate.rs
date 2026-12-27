@@ -1,6 +1,7 @@
 //! Duplicate a single project's active graph. Staging and committing are
 //! distinct so large file copies do not block writers on the source project.
 use super::*;
+use crate::object::NamedJson;
 use crate::{
     access::Access,
     drive::project_copy::{self, ProjectCopies},
@@ -97,7 +98,7 @@ pub(super) async fn copy(
     actor: AccountActor,
     Path(src): Path<ProjectId>,
     headers: HeaderMap,
-    Json(input): Json<Target>,
+    NamedJson(input): NamedJson<Target>,
 ) -> Result<(StatusCode, Json<Value>)> {
     if src.0 <= 0 || input.parent_project_id < 0 {
         return Err(Problem::invalid());

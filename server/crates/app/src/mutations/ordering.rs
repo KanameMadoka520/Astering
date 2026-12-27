@@ -1,4 +1,5 @@
 use super::*;
+use crate::object::NamedJson;
 
 async fn renumber(conn: &mut PgConnection, v: ViewId) -> Result<()> {
     sqlx::query(
@@ -67,7 +68,7 @@ pub async fn position(
     State(app): State<Application>,
     actor: SharedActor,
     Path(id): Path<TaskId>,
-    Json(req): Json<Position>,
+    NamedJson(req): NamedJson<Position>,
 ) -> Result<Json<Value>> {
     let (mut tx, p) = begin_task(&app, &actor, id, None).await?;
     let v = req.project_view_id;

@@ -1,4 +1,5 @@
 use super::*;
+use crate::object::NamedJson;
 
 #[derive(Default, Serialize, Deserialize, PartialEq, sqlx::FromRow)]
 #[serde(default = "Fields::defaults")]
@@ -177,7 +178,7 @@ pub(super) async fn read_payload(
 pub(super) async fn create(
     State(app): State<Application>,
     actor: AccountActor,
-    Json(mut f): Json<Fields>,
+    NamedJson(mut f): NamedJson<Fields>,
 ) -> Result<(StatusCode, Json<Value>)> {
     f.normalize().await?;
     let images = f.images();
@@ -214,7 +215,7 @@ pub(super) async fn replace(
     State(app): State<Application>,
     actor: AccountActor,
     Path(sid): Path<i64>,
-    Json(fields): Json<Fields>,
+    NamedJson(fields): NamedJson<Fields>,
 ) -> Result<Json<Value>> {
     save(&app, &actor, sid, Edit::Replace(fields)).await
 }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::object::NamedJson;
 use astering_conversations::Error as ChatError;
 use confirmation::{Confirmation, Selection, fingerprint};
 use std::collections::HashSet;
@@ -39,6 +40,7 @@ fn chat_id(value: &str) -> Option<Uuid> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Review {
+    #[serde(deserialize_with = "crate::object::array")]
     items: Vec<Selection>,
 }
 
@@ -159,7 +161,7 @@ struct Reviewed {
 pub(super) async fn preview(
     State(app): State<Application>,
     actor: Actor,
-    Json(body): Json<Review>,
+    NamedJson(body): NamedJson<Review>,
 ) -> Result<Json<Value>> {
     if !(1..=50).contains(&body.items.len()) || body.items.iter().any(|q| !q.valid()) {
         return Err(Problem::invalid());
@@ -428,7 +430,7 @@ async fn one(app: &Application, actor: &Actor, token: &str) -> Outcome {
 pub(super) async fn execute(
     State(app): State<Application>,
     actor: Actor,
-    Json(body): Json<Approved>,
+    NamedJson(body): NamedJson<Approved>,
 ) -> Result<Json<Value>> {
     if !body.confirm {
         return Err(INVALID);

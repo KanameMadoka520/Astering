@@ -1,5 +1,6 @@
 //! Account-scoped imports. Untrusted file IDs never become local IDs. Claim
 //! completion is committed in the same transaction as the resulting projects.
+use crate::object::NamedJson;
 mod backup;
 mod cloud;
 mod csv_source;
@@ -75,7 +76,7 @@ pub(super) fn routes(limit: usize, registry: &Registry) -> Router<Application> {
                 post(
                     move |State(app): State<Application>,
                           actor: Actor,
-                          Json(receipt): Json<Receipt>| async move {
+                          NamedJson(receipt): NamedJson<Receipt>| async move {
                         let slot = permit()?;
                         let client = app
                             .0
@@ -377,7 +378,7 @@ async fn upload(
 async fn planka(
     State(app): State<Application>,
     actor: AccountActor,
-    Json(config): Json<Planka>,
+    NamedJson(config): NamedJson<Planka>,
 ) -> Reply {
     let slot = permit()?;
     sources::check_planka(&config).await?;

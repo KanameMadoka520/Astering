@@ -1,5 +1,6 @@
 //! Personal Markdown and immutable final speech. Only an authenticated human
 //! session enters these routes. The .81 tables remain readable in both directions.
+use crate::object::NamedJson;
 pub(crate) mod agent;
 pub(crate) mod capture;
 mod search;
@@ -167,7 +168,7 @@ pub(crate) async fn read(
 async fn create(
     State(app): State<Application>,
     actor: Actor,
-    Json(edit): Json<Edit>,
+    NamedJson(edit): NamedJson<Edit>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
     let item = create_in(&mut tx, actor.id(), edit).await?;
@@ -206,7 +207,7 @@ async fn update(
     State(app): State<Application>,
     actor: Actor,
     Path(id): Path<i64>,
-    Json(edit): Json<Edit>,
+    NamedJson(edit): NamedJson<Edit>,
 ) -> Result<Json<Value>> {
     let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
     let data = write_article(&mut tx, actor.id(), id, edit).await?;

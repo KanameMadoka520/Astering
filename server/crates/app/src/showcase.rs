@@ -1,5 +1,6 @@
 //! .81 personal showcase. Publication is an explicit, separate copy of the
 //! disclosure rules. Only a fresh projection, never the draft, goes public.
+use crate::object::NamedJson;
 mod schedule;
 mod store;
 
@@ -91,7 +92,9 @@ struct Draft {
     start_hour: u8,
     end_hour: u8,
     weekdays: Vec<u8>,
+    #[serde(deserialize_with = "crate::object::array")]
     projects: Vec<ProjectRule>,
+    #[serde(deserialize_with = "crate::object::array")]
     tasks: Vec<TaskRule>,
 }
 
@@ -194,7 +197,7 @@ async fn preview(
     State(app): State<Application>,
     actor: Actor,
     headers: HeaderMap,
-    Json(draft): Json<Draft>,
+    NamedJson(draft): NamedJson<Draft>,
 ) -> Result<Json<Value>> {
     let result = schedule::project(&app, actor.id(), &draft, &headers, true).await?;
     envelope(&app, "Preview", result)
@@ -209,7 +212,7 @@ enum Change {
 async fn save(
     State(app): State<Application>,
     actor: Actor,
-    Json(draft): Json<Draft>,
+    NamedJson(draft): NamedJson<Draft>,
 ) -> Result<Json<Value>> {
     draft.validate()?;
     change(app, actor, Change::Save(draft)).await
@@ -219,7 +222,7 @@ async fn publish(
     State(app): State<Application>,
     actor: Actor,
     headers: HeaderMap,
-    Json(draft): Json<Draft>,
+    NamedJson(draft): NamedJson<Draft>,
 ) -> Result<Json<Value>> {
     // Match .81 by checking the live projection before publishing. Revoked
     // projects are never served, including when revoked after this check.

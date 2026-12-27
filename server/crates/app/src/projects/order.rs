@@ -2,6 +2,7 @@
 //! or only one manual column is shown. Never accept guessed float positions.
 use super::*;
 use crate::access::TaskEvent;
+use crate::object::NamedJson;
 use axum::http::{StatusCode, header};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashSet};
@@ -213,7 +214,7 @@ async fn update(
     State(app): State<Application>,
     actor: SharedActor,
     Path((p, v)): Path<(ProjectId, ViewId)>,
-    Json(req): Json<Change>,
+    NamedJson(req): NamedJson<Change>,
 ) -> Result<Json<Value>> {
     if !(1..=100).contains(&req.task_ids.len())
         || req.order_version.len() != 64

@@ -1,5 +1,6 @@
 use super::capture::{Capture, Sentence};
 use super::*;
+use crate::object::NamedJson;
 
 #[derive(sqlx::FromRow)]
 struct Segment {
@@ -208,7 +209,7 @@ pub(super) async fn append(
     State(app): State<Application>,
     actor: Actor,
     Path(id): Path<i64>,
-    Json(input): Json<Sentence>,
+    NamedJson(input): NamedJson<Sentence>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let (row, _) = persist(&app, &actor, id, input, false).await?;
     Ok((StatusCode::CREATED, Json(row.json())))
@@ -218,7 +219,7 @@ pub(super) async fn import(
     State(app): State<Application>,
     actor: Actor,
     Path(id): Path<i64>,
-    Json(input): Json<Sentence>,
+    NamedJson(input): NamedJson<Sentence>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let (row, stats) = persist(&app, &actor, id, input, true).await?;
     let mut receipt = json!({"stats":stats.json()});

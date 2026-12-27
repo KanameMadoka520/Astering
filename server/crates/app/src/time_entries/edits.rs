@@ -1,4 +1,5 @@
 use super::*;
+use crate::object::NamedJson;
 
 const CONTAINER: Problem = Problem::Request(
     StatusCode::BAD_REQUEST,
@@ -171,7 +172,7 @@ async fn running(db: &mut PgConnection, user: i64) -> Result<Option<Entry>> {
 pub(super) async fn create(
     State(app): State<Application>,
     tracking: Tracking,
-    Json(mut input): Json<Input>,
+    NamedJson(mut input): NamedJson<Input>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let actor = tracking.account()?;
     let mut tx = begin(&app, &actor).await?;
@@ -200,7 +201,7 @@ pub(super) async fn update(
     State(app): State<Application>,
     tracking: Tracking,
     Path(id): Path<i64>,
-    Json(body): Json<Value>,
+    NamedJson(body): NamedJson<Value>,
 ) -> Result<Json<Value>> {
     save(app, tracking.account()?, id, body, false).await
 }
