@@ -1,0 +1,190 @@
+/** Upgrade the real .81 service worker. Never intercept browser requests. */
+import { chromium, webkit } from '@playwright/test'
+import { readFileSync, readdirSync } from 'node:fs'
+import { createServer } from 'node:http'
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { join } from 'node:path'
+
+const { ASTERING_LAB_DIR: lab, A3_WEB: dir, A3_SW_OLD, BROWSER_PATH, ENGINE = 'chromium' } = process.env
+assert.ok(lab && dir && A3_SW_OLD?.startsWith(lab + '/'))
+const legacy = readFileSync(A3_SW_OLD)
+const current = readFileSync(join(dir, 'sw.js'))
+const version = JSON.parse(readFileSync(join(dir, 'web-version.json'))).version
+const assets = readdirSync(join(dir, 'assets'))
+	.filter((n) => n.endsWith('.js'))
+	.sort()
+	.map((n) => '/assets/' + n)
+assert.ok(assets.length >= 12)
+const requests = []
+let upgraded = false
+const server = createServer((req, res) => {
+	const path = req.url
+	requests.push(path)
+	res.setHeader('cache-control', 'no-store')
+	if (path === '/sw.js') {
+		res.setHeader('content-type', 'text/javascript')
+		return res.end(upgraded ? current : legacy)
+	}
+	if (path === '/') {
+		res.setHeader('content-type', 'text/html')
+		return res.end('<!doctype html><title>Installation test</title>')
+	}
+	if (path === '/api/v2/user') {
+		const owner = req.headers.authorization === 'Bearer fixture-a'
+		res.statusCode = owner ? 200 : 403
+		res.setHeader('content-type', 'application/json')
+		return res.end(JSON.stringify({ name: owner ? 'private-a' : null }))
+	}
+	const i = assets.indexOf(path.split('?')[0])
+	if (i < 0) {
+		res.statusCode = 404
+		return res.end()
+	}
+	res.setHeader('content-type', 'application/javascript; charset=utf-8')
+	res.setHeader('cache-control', 'public, max-age=31536000, immutable')
+	if (i === 1) res.setHeader('cache-control', 'private,immutable')
+	if (i === 2) res.setHeader('content-type', 'text/html')
+	if (i === 3) res.setHeader('vary', 'Cookie')
+	if (i === 4) res.setHeader('cache-control', 'public, no-store, immutable')
+	if (i === 5) {
+		res.statusCode = 302
+		res.setHeader('location', assets[6])
+		return res.end()
+	}
+	if (i === 7) {
+		res.statusCode = 206
+		res.setHeader('content-range', 'bytes 0-2/9')
+		return res.end('aaa')
+	}
+	if (i === 10) res.setHeader('cache-control', 'max-age=300')
+	if (i === 11) res.setHeader('vary', 'Authorization')
+	return res.end(readFileSync(join(dir, assets[i])))
+})
+server.listen(0, '127.0.0.1')
+await once(server, 'listening')
+const host = 'http://127.0.0.1:' + server.address().port
+const browser = await { chromium, webkit }[ENGINE].launch({ executablePath: BROWSER_PATH })
+try {
+	const context = await browser.newContext()
+	const page = await context.newPage()
+	await page.goto(host)
+	await page.evaluate(async () => {
+		const sw = navigator.serviceWorker
+		const reg = await sw.register('/sw.js', { updateViaCache: 'none' })
+		await sw.ready
+		const ask = async (worker) =>
+			new Promise((resolve, reject) => {
+				const channel = new MessageChannel()
+				const timeout = setTimeout(() => reject(new Error('no worker version')), 5000)
+				channel.port1.onmessage = (event) => {
+					clearTimeout(timeout)
+					resolve(event.data.version)
+					channel.port1.close()
+				}
+				worker.postMessage('getVersion', [channel.port2])
+			})
+		window.probe = { sw, reg, ask }
+	})
+	await page.waitForFunction(() => window.probe.sw.controller !== null)
+	const active = () => page.evaluate(() => window.probe.ask(window.probe.sw.controller))
+	const old = await active()
+	assert.equal(old, 'v2.7.1-aster.81')
+	const prefix = 'astering-static:' + encodeURIComponent(host + '/') + ':'
+	const keep = ['private-fixture', 'astering-static:' + encodeURIComponent(host + '/elsewhere/') + ':k']
+	const stale = [
+		prefix + 'old',
+		'vikunja-x-static:' + encodeURIComponent(host + '/') + ':old',
+		'workbox-precache-v2-' + host + '/',
+		'workbox-runtime-' + host + '/',
+	]
+	await page.evaluate(
+		(names) =>
+			Promise.all(
+				names.map(async (n) => {
+					await caches.open(n)
+				}),
+			),
+		[...keep, ...stale],
+	)
+	async function upgrade(from, to) {
+		await page.evaluate(async () => {
+			await window.probe.reg.update()
+		})
+		await page.waitForFunction(() => window.probe.reg.waiting?.state === 'installed')
+		assert.equal(await active(), from)
+		assert.equal(await page.evaluate(() => window.probe.ask(window.probe.reg.waiting)), to)
+		await page.evaluate(() => {
+			const { sw, reg } = window.probe
+			window.previous = sw.controller
+			reg.waiting.postMessage('skipWaiting')
+		})
+		await page.waitForFunction(
+			() =>
+				window.previous !== window.probe.sw.controller && window.probe.sw.controller?.state === 'activated',
+		)
+		assert.equal(await active(), to)
+		assert.equal(requests.filter((p) => p === '/').length, 1)
+	}
+	upgraded = true
+	await upgrade(old, version)
+	assert.deepEqual(await page.evaluate(async () => (await caches.keys()).sort()), [...keep].sort())
+	assert.equal(requests.filter((p) => p.startsWith('/assets/')).length, 0)
+	console.log('PASS explicit update, controller compatibility, scoped eviction, no prefetch or reload')
+	const get = (url, headers = {}) =>
+		page.evaluate(
+			async ([url, headers]) => {
+				try {
+					const res = await fetch(url, { headers })
+					const data = await res.text()
+					return [res.status, data.length, url.startsWith('/api/') ? data : null]
+				} catch {
+					return null
+				}
+			},
+			[url, headers],
+		)
+	const url = '/api/v2/user'
+	assert.deepEqual((await get(url, { Authorization: 'Bearer fixture-a' })).slice(2), ['{"name":"private-a"}'])
+	const live = await get(assets[0])
+	assert.equal(live[0], 200)
+	assert.equal(live[1], readFileSync(join(dir, assets[0]), 'utf8').length)
+	for (const id of [1, 2, 3, 4, 5, 7, 10, 11]) assert.ok(await get(assets[id]))
+	assert.ok(await get(assets[8], { Authorization: 'Bearer fixture-a' }))
+	assert.ok(await get(assets[9], { Range: 'bytes=0-5' }))
+	assert.ok(await get(assets[9] + '?key=x'))
+	await page.waitForFunction(async (path) => !!(await caches.match(path)), assets[0])
+	const entries = () =>
+		page.evaluate(async (prefix) => {
+			const result = []
+			for (const n of await caches.keys())
+				if (n.startsWith(prefix)) for (const r of await (await caches.open(n)).keys()) result.push(r.url)
+			return result
+		}, prefix)
+	assert.deepEqual(await entries(), [host + assets[0]])
+	assert.equal((await get(url, { Authorization: 'Bearer fixture-b' }))[0], 403)
+	// Clear the browser HTTP cache only. A CacheStorage hit must work on its own.
+	if (ENGINE === 'chromium') {
+		const cdp = await context.newCDPSession(page)
+		await cdp.send('Network.clearBrowserCache')
+		await cdp.detach()
+		await context.setOffline(true)
+		assert.deepEqual(await get(assets[0]), live)
+		assert.equal(await get(url, { Authorization: 'Bearer fixture-b' }), null)
+		await context.setOffline(false)
+	}
+	assert.equal((await get(url, {}))[0], 403)
+	assert.deepEqual(await entries(), [host + assets[0]])
+	console.log(
+		'PASS public allowlist, private responses, redirects, MIME, query, credentials, range, user change',
+		ENGINE,
+	)
+	upgraded = false
+	await upgrade(version, old)
+	assert.deepEqual(await entries(), [])
+	console.log('PASS rollback to .81 without reload')
+} finally {
+	await browser.close()
+	server.close()
+	server.closeAllConnections()
+}

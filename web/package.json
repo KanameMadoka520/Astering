@@ -6,7 +6,7 @@
   "license": "AGPL-3.0-or-later",
   "scripts": {
     "dev": "vite",
-    "typecheck": "svelte-check --tsconfig ./tsconfig.json",
+    "typecheck": "tsc -p worker && svelte-check --tsconfig ./tsconfig.json",
     "build": "vite build",
     "test": "vitest run src"
   },

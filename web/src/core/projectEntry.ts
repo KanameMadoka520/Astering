@@ -30,6 +30,15 @@ export function allowed(
 }
 
 export function canonical(address: URL) {
+	// Installed .81 launchers may retain old shortcuts after the update.
+	const period = /^\/tasks\/by\/(week|month)\/?$/.exec(address.pathname)
+	if (period) {
+		const copy = new URL(address.href)
+		copy.pathname = '/tasks/by/upcoming'
+		copy.searchParams.set('from', 'now')
+		copy.searchParams.set('to', period[1] === 'week' ? 'now+7d' : 'now+30d')
+		return copy
+	}
 	if (!/^\/lists(?:\/|$)/.test(address.pathname)) return address
 	const copy = new URL(address.href)
 	copy.pathname = copy.pathname.replace(/^\/lists/, '/projects')

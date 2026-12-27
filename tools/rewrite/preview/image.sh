@@ -13,7 +13,7 @@ trap 'rm -rf -- "$tmp"' EXIT
 cp tools/rewrite/preview/Dockerfile "$tmp"
 strip -s -o "$tmp/astering" "server/target/$profile/astering"
 mkdir "$tmp/site"
-cp -R web/dist/{assets,credits,index.html} "$tmp/site/"
+cp -R web/dist/{assets,credits,images,index.html,favicon.ico,manifest.webmanifest,sw.js} "$tmp/site/"
 if [[ -f web/dist/web-version.json ]];then cp web/dist/web-version.json "$tmp/site/";fi
 if [[ -n $(find "$tmp/site" \( -type l -o -name '*.map' -o -name '.env*' \) -print -quit) ]]; then exit 2;fi
 chmod -R u=rwX,go=rX "$tmp/site"

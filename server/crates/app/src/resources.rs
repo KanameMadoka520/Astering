@@ -12,7 +12,13 @@ use tower_http::services::{ServeDir, ServeFile};
 
 /// Accept Vite output only. URLs without a build fingerprint must revalidate.
 fn hashed(path: &str) -> bool {
-    let Some((stem, ext)) = path.rsplit_once('.') else {
+    let Some(name) = path.strip_prefix("/assets/") else {
+        return false;
+    };
+    if name.contains('/') {
+        return false;
+    }
+    let Some((stem, ext)) = name.rsplit_once('.') else {
         return false;
     };
     if !matches!(
@@ -31,8 +37,12 @@ fn hashed(path: &str) -> bool {
 }
 
 async fn cache(request: Request<Body>, next: Next) -> Response {
-    let version = request.uri().path() == "/web-version.json";
-    let fingerprinted = hashed(request.uri().path());
+    let path = request
+        .extensions()
+        .get::<axum::extract::OriginalUri>()
+        .map_or_else(|| request.uri().path(), |raw| raw.0.path());
+    let version = path == "/web-version.json";
+    let fingerprinted = hashed(path);
     let mut result = next.run(request).await;
     let policy = if version
         || !(result.status().is_success() || result.status() == StatusCode::NOT_MODIFIED)
@@ -87,6 +97,20 @@ pub fn attach(root: Router, dir: &Path, brand: Option<branding::Page>) -> Router
             "/web-version.json",
             ServeFile::new(dir.join("web-version.json")),
         )
+        .route_service("/favicon.ico", ServeFile::new(dir.join("favicon.ico")))
+        .route_service(
+            "/images/brand/logo-mono.svg",
+            ServeFile::new(dir.join("images/brand/logo-mono.svg")),
+        )
+        .route_service("/sw.js", ServeFile::new(dir.join("sw.js")))
+        .route_service(
+            "/manifest.webmanifest",
+            ServeFile::new(dir.join("manifest.webmanifest")),
+        )
+        .nest_service(
+            "/images/icons",
+            ServeDir::new(dir.join("images/icons")).append_index_html_on_directories(false),
+        )
         .nest_service("/assets", assets)
         .nest_service("/credits", credits)
         .fallback(fallback)
@@ -100,6 +124,8 @@ mod tests {
         for file in [
             "main.js",
             "/manifest.json",
+            "/images/icons/icon-maskable.png",
+            "/assets/nested/index-Abcd1234.js",
             "/assets/index-A3x.css",
             "/api/v2/tasks",
             "/assets/index-Abcd/123.css",

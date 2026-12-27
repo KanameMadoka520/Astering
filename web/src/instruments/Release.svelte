@@ -2,6 +2,7 @@
 	import { RefreshCw, X } from '@lucide/svelte'
 	import { version } from '../../package.json'
 	import type { Navigation } from '../core/navigation.svelte'
+	import { waitingWorker } from './worker'
 	import { published } from './release'
 	let { zh, nav, enabled }: { zh: boolean; nav: Navigation; enabled: boolean } = $props()
 	let available = $state<string>(),
@@ -36,9 +37,15 @@
 			clearTimeout(timer)
 		}
 	})
-	function refresh() {
+	async function refresh() {
 		dirty = !nav.clean()
-		if (!dirty) location.reload()
+		if (dirty) return
+		const address = location.href
+		const worker = await waitingWorker()
+		dirty = !nav.clean()
+		if (dirty || location.href !== address) return
+		if (worker?.state === 'installed') worker.postMessage('skipWaiting')
+		location.reload()
 	}
 </script>
 

@@ -76,6 +76,21 @@ describe('Legacy navigation inventory', () => {
 		expect(route(url('/automations'))).toMatchObject({ name: 'automations' })
 		expect(route(url('/projects/-2/settings/edit'))).toMatchObject({ name: 'filters', project: -2 })
 	})
+	it('opens installed legacy shortcuts with the intended date ranges', () => {
+		for (const [period, end] of [
+			['week', 'now+7d'],
+			['month', 'now+30d'],
+		]) {
+			const raw = url('/tasks/by/' + period + '/?task=4#row')
+			const next = canonical(raw)
+			expect(route(raw)).toMatchObject({ name: 'upcoming', task: 4 })
+			expect(next.pathname).toBe('/tasks/by/upcoming')
+			expect(next.hash).toBe('#row')
+			expect(next.searchParams.get('from')).toBe('now')
+			expect(next.searchParams.get('to')).toBe(end)
+			expect(canonical(next)).toBe(next)
+		}
+	})
 	it('validates project action targets before opening a form', () => {
 		for (const target of [
 			'/projects/0/info',

@@ -1,3 +1,4 @@
+import { application } from './worker/build.ts'
 import { defineConfig, searchForWorkspaceRoot } from 'vite'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 import { fileURLToPath } from 'node:url'
@@ -8,6 +9,7 @@ const api = 'http://127.0.0.1:13457'
 export default defineConfig({
 	plugins: [
 		svelte(),
+		application(metadata.version),
 		{
 			name: 'astering-web-version',
 			generateBundle() {
