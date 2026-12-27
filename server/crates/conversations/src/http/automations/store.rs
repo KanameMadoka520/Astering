@@ -1,6 +1,13 @@
 use super::*;
 use tokio::runtime::Handle;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mode {
+    Read,
+    Write,
+    Claim,
+}
+
 /// Serialize with .81's file lock, independent of chat and model settings.
 /// Account lifetime is checked before creating directories and rechecked
 /// at the atomic rename. Background work has no browser session to borrow.
@@ -8,7 +15,7 @@ pub(super) async fn access<T: Send + 'static>(
     api: &Api,
     user: Owner,
     principal: Option<Principal>,
-    write: bool,
+    mode: Mode,
     action: impl FnOnce(&mut Book) -> Result<T> + Send + 'static,
 ) -> Result<T> {
     if principal
@@ -20,6 +27,7 @@ pub(super) async fn access<T: Send + 'static>(
     let identity = api.identity.clone();
     let access = principal.map(|p| api.access(p));
     let dir = &api.directory;
+    let write = mode != Mode::Read;
     let permits = if write {
         &dir.0.writers
     } else {
@@ -35,13 +43,23 @@ pub(super) async fn access<T: Send + 'static>(
         let _lifetime = account.lifecycle.read();
         let guard = || {
             cancel.check()?;
-            if let Some(access) = &access {
-                access.guard()
-            } else {
-                Handle::current()
-                    .block_on(identity.automation_account(user.0))
-                    .map_err(|_| Error::Forbidden)
+            if let Some(access) = &access
+                && mode != Mode::Claim
+            {
+                return access.guard();
             }
+            // A user awaiting deletion may still pause or remove a schedule.
+            // A new manual claim needs BOTH an eligible background account
+            // and the live initiating SID, under the same publication lock.
+            Handle::current()
+                .block_on(async {
+                    let mut tx = identity.automation_account(user.0).await?;
+                    if let Some(access) = &access {
+                        access.principal.revalidate(&mut tx).await?;
+                    }
+                    Ok::<_, astering_identity::AuthError>(tx)
+                })
+                .map_err(|_| Error::Forbidden)
         };
         let initial = guard()?;
         let files = match Files::at(&inner.base, &inner.key, user, write) {

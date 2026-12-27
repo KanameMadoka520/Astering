@@ -83,13 +83,36 @@ pub(super) async fn launch(
     // Duplicate request IDs still return the original receipt when all slots
     // are busy. The marker survives trimming of the 50 visible summaries.
     if let Some((actor, request)) = &input {
-        let request = request.clone();
-        if let Some(prior) = store::access(&api, owner, Some(actor.clone()), false, move |book| {
-            book.entry(id)?.find(&request)
-        })
+        let lookup = request.clone();
+        if let Some(prior) = store::access(
+            &api,
+            owner,
+            Some(actor.clone()),
+            store::Mode::Read,
+            move |book| book.entry(id)?.find(&lookup),
+        )
         .await?
         {
-            return Ok(prior);
+            if prior.status != "running" || jobs.active.lock().contains(&key) {
+                return Ok(prior);
+            }
+            // With the scheduler lease and admission lock held, a running
+            // receipt without a local ticket is orphaned. Manual-only hosts
+            // have no clock tick to reconcile it. Re-read under the book lock
+            // in case completion raced the first lookup. Never replay work.
+            let request = request.clone();
+            return store::access(
+                &api,
+                owner,
+                Some(actor.clone()),
+                store::Mode::Write,
+                move |book| {
+                    let entry = book.entry(id)?;
+                    entry.reconcile(Utc::now());
+                    entry.find(&request)?.ok_or(Fault::Missing)
+                },
+            )
+            .await;
         }
     }
     {
@@ -99,7 +122,7 @@ pub(super) async fn launch(
         }
     }
     let (principal, request) = input.unzip();
-    let (plan, receipt) = store::access(&api, owner, principal, true, move |book| {
+    let (plan, receipt) = store::access(&api, owner, principal, store::Mode::Claim, move |book| {
         let entry = book.entry(id)?;
         let now = Utc::now();
         entry.reconcile(now);
@@ -170,7 +193,7 @@ async fn inspect(api: &Api, owner: Owner) -> Result<(Option<DateTime<Utc>>, Vec<
     let jobs = &api.directory.0.jobs;
     let _admission = jobs.admission.lock().await;
     let active = jobs.active.lock().clone();
-    let result = store::access(api, owner, None, false, move |book| {
+    let result = store::access(api, owner, None, store::Mode::Read, move |book| {
         let mut next = None;
         let mut due = vec![];
         let mut orphan = false;
@@ -197,7 +220,7 @@ async fn inspect(api: &Api, owner: Owner) -> Result<(Option<DateTime<Utc>>, Vec<
     .await?;
     if result.2 {
         let active = jobs.active.lock().clone();
-        store::access(api, owner, None, true, move |book| {
+        store::access(api, owner, None, store::Mode::Write, move |book| {
             for item in &mut book.items {
                 if !active.contains(&(owner.0, item.plan.id)) {
                     item.reconcile(Utc::now());
@@ -216,7 +239,7 @@ async fn amend(
     run: Uuid,
     change: impl FnOnce(&mut Receipt) + Send + 'static,
 ) -> Result<()> {
-    store::access(api, owner, None, true, move |book| {
+    store::access(api, owner, None, store::Mode::Write, move |book| {
         let item = book.entry(id)?;
         let row = item
             .runs

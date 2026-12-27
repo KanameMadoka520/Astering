@@ -42,12 +42,33 @@ fn zero(n: &u32) -> bool {
 }
 
 impl Schedule {
+    pub(super) fn valid_shape(&self, explicit_time: bool) -> bool {
+        (!explicit_time
+            || matches!(
+                self.time.as_bytes(),
+                [b'0'..=b'2', b'0'..=b'9', b':', b'0'..=b'5', b'0'..=b'9']
+            ))
+            && self.day <= 31
+            && self.month <= 12
+            && self.interval_minutes <= 525600
+            && self.weekdays.len() <= 7
+            && self
+                .weekdays
+                .iter()
+                .enumerate()
+                .all(|(i, n)| !self.weekdays[..i].contains(n))
+    }
+
     /// Outer None is an invalid rule; inner None is a valid, elapsed one-shot.
     pub fn next(&self, zone: &str, after: DateTime<Utc>) -> Option<Option<DateTime<Utc>>> {
         use Kind::*;
         let zone = zone.parse::<Tz>().ok()?;
         let ordinary = self.day == 0 && self.month == 0 && self.weekdays.is_empty();
         if self.kind == Once {
+            // Go's RFC3339 parser rejects chrono's lowercase and space aliases.
+            if self.at.as_bytes().get(10) != Some(&b'T') || self.at.ends_with('z') {
+                return None;
+            }
             let at = self
                 .at
                 .parse::<DateTime<chrono::FixedOffset>>()

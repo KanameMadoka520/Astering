@@ -1,8 +1,8 @@
 //! Durable private schedules. Admission, execution and notification are
 //! distinct steps; no database lock spans a call to a provider.
 use super::{
-    Api, Directory, Extension, ListQuery, NamedJson, Owner, Path, Principal, Query, Response,
-    Router, State, StatusCode,
+    Api, Directory, Extension, ListQuery, NamedJson, Owner, Path, Principal, Response, Router,
+    State, StatusCode,
 };
 use crate::{Error, Files};
 use axum::{
@@ -12,10 +12,12 @@ use axum::{
     routing::{get, post},
 };
 use chrono::Utc;
+use input::{AutomationPath, Input, PageQuery, Request, Revision, parse_body};
 use model::{Book, Plan, Spec};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
+mod input;
 mod model;
 mod schedule;
 mod scheduler;
@@ -64,23 +66,6 @@ impl Fault {
     }
 }
 
-// The .81 UUID formats are input constraints. Preserve the authenticated
-// validation response on malformed IDs, including nested receipt IDs. Never
-// return Axum's plain-text extractor errors or echo the path.
-struct AutomationPath<T>(T);
-impl<T: serde::de::DeserializeOwned + Send> FromRequestParts<Api> for AutomationPath<T> {
-    type Rejection = Response;
-    async fn from_request_parts(
-        parts: &mut Parts,
-        api: &Api,
-    ) -> std::result::Result<Self, Self::Rejection> {
-        Path::<T>::from_request_parts(parts, api)
-            .await
-            .map(|Path(path)| Self(path))
-            .map_err(|_| api.invalid())
-    }
-}
-
 pub(super) fn routes() -> Router<Api> {
     Router::new()
         .route("/ai/automations", get(list).post(create))
@@ -90,79 +75,14 @@ pub(super) fn routes() -> Router<Api> {
         .route("/ai/automations/{id}/runs/{run}", get(receipt))
         .layer(DefaultBodyLimit::max(128 * 1024))
 }
-fn parse_body(mut value: Value, update: bool) -> Result<(Spec, Option<i64>)> {
-    let obj = value.as_object_mut().ok_or(Fault::Invalid)?;
-    obj.remove("$schema");
-    let rev = if update {
-        Some(
-            obj.remove("expected_revision")
-                .and_then(|v| v.as_i64())
-                .filter(|n| *n > 0)
-                .ok_or(Fault::Invalid)?,
-        )
-    } else {
-        None
-    };
-    if obj.keys().any(|k| {
-        !matches!(
-            k.as_str(),
-            "title"
-                | "prompt"
-                | "kind"
-                | "enabled"
-                | "timezone"
-                | "schedule"
-                | "options"
-                | "max_runtime_seconds"
-                | "notify_on_success"
-                | "notify_on_failure"
-        )
-    }) {
-        return Err(Fault::Invalid);
-    }
-    if !obj.get("schedule").is_some_and(Value::is_object)
-        || obj
-            .get("options")
-            .is_some_and(|value| !value.is_null() && !super::named_options(value))
-    {
-        return Err(Fault::Invalid);
-    }
-    if let Some(fields) = obj.get("options").and_then(Value::as_object)
-        && [
-            "mode",
-            "approval",
-            "allow_delete",
-            "project_id",
-            "connection_id",
-            "max_rounds",
-            "max_operations",
-            "timeout_seconds",
-            "token_budget",
-            "mcp_server_ids",
-            "write_project_ids",
-        ]
-        .iter()
-        .any(|k| !fields.contains_key(*k))
-    {
-        return Err(Fault::Invalid);
-    }
-    Ok((
-        serde_json::from_value(value).map_err(|_| Fault::Invalid)?,
-        rev,
-    ))
-}
-async fn create(
-    State(api): State<Api>,
-    actor: Actor,
-    NamedJson(raw): NamedJson<Value>,
-) -> Response {
+async fn create(State(api): State<Api>, actor: Actor, Input(raw): Input<Value>) -> Response {
     save(api, actor, None, raw).await
 }
 async fn update(
     State(api): State<Api>,
     actor: Actor,
-    AutomationPath(id): AutomationPath<Uuid>,
-    NamedJson(raw): NamedJson<Value>,
+    AutomationPath([id]): AutomationPath<1>,
+    Input(raw): Input<Value>,
 ) -> Response {
     save(api, actor, Some(id), raw).await
 }
@@ -175,9 +95,13 @@ async fn save(
     let Ok((spec, revision)) = parse_body(raw, id.is_some()) else {
         return api.invalid();
     };
-    let result = store::access(&api, owner, Some(principal), true, move |book| {
-        book.save(spec, id.zip(revision), Utc::now())
-    })
+    let result = store::access(
+        &api,
+        owner,
+        Some(principal),
+        store::Mode::Write,
+        move |book| book.save(spec, id.zip(revision), Utc::now()),
+    )
     .await;
     match result {
         Ok(v) if id.is_none() => api.created("Automation", v),
@@ -185,22 +109,22 @@ async fn save(
         Err(e) => e.reply(&api),
     }
 }
-#[derive(Deserialize)]
-struct Revision {
-    expected_revision: i64,
-}
 async fn remove(
     State(api): State<Api>,
     Extension((owner, principal)): Actor,
-    AutomationPath(id): AutomationPath<Uuid>,
-    NamedJson(input): NamedJson<Revision>,
+    AutomationPath([id]): AutomationPath<1>,
+    Input(input): Input<Revision>,
 ) -> Response {
     if input.expected_revision < 1 {
         return api.invalid();
     }
-    match store::access(&api, owner, Some(principal), true, move |book| {
-        book.remove(id, input.expected_revision)
-    })
+    match store::access(
+        &api,
+        owner,
+        Some(principal),
+        store::Mode::Write,
+        move |book| book.remove(id, input.expected_revision),
+    )
     .await
     {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
@@ -208,19 +132,7 @@ async fn remove(
     }
 }
 
-fn paginated<T: Serialize>(
-    api: &Api,
-    kind: &str,
-    input: Result<Vec<T>>,
-    mut q: ListQuery,
-) -> Response {
-    let max = api.directory.0.max_page;
-    if q.per_page == 0 {
-        q.per_page = max
-    }
-    if q.page == 0 || q.per_page > max {
-        return api.invalid();
-    }
+fn paginated<T: Serialize>(api: &Api, kind: &str, input: Result<Vec<T>>, q: ListQuery) -> Response {
     let rows = match input {
         Ok(rows) => rows,
         Err(e) => return e.reply(api),
@@ -233,30 +145,42 @@ fn paginated<T: Serialize>(
 async fn list(
     State(api): State<Api>,
     Extension((owner, principal)): Actor,
-    Query(q): Query<ListQuery>,
+    PageQuery(q): PageQuery,
 ) -> Response {
     let term = q.q.to_lowercase();
-    let result = store::access(&api, owner, Some(principal), false, move |book| {
-        let mut plans: Vec<Plan> = book
-            .items
-            .iter()
-            .filter(|entry| term.is_empty() || entry.plan.spec.title.to_lowercase().contains(&term))
-            .map(|entry| entry.plan.clone())
-            .collect();
-        plans.sort_by_key(|p| (std::cmp::Reverse(p.created), p.id));
-        Ok(plans)
-    })
+    let result = store::access(
+        &api,
+        owner,
+        Some(principal),
+        store::Mode::Read,
+        move |book| {
+            let mut plans: Vec<Plan> = book
+                .items
+                .iter()
+                .filter(|entry| {
+                    term.is_empty() || entry.plan.spec.title.to_lowercase().contains(&term)
+                })
+                .map(|entry| entry.plan.clone())
+                .collect();
+            plans.sort_by_key(|p| (std::cmp::Reverse(p.created), p.id));
+            Ok(plans)
+        },
+    )
     .await;
     paginated(&api, "PaginatedAutomation", result, q)
 }
 async fn read(
     State(api): State<Api>,
     Extension((owner, principal)): Actor,
-    AutomationPath(id): AutomationPath<Uuid>,
+    AutomationPath([id]): AutomationPath<1>,
 ) -> Response {
-    match store::access(&api, owner, Some(principal), false, move |book| {
-        Ok(book.entry(id)?.plan.clone())
-    })
+    match store::access(
+        &api,
+        owner,
+        Some(principal),
+        store::Mode::Read,
+        move |book| Ok(book.entry(id)?.plan.clone()),
+    )
     .await
     {
         Ok(plan) => api.success("Automation", plan),
@@ -266,45 +190,51 @@ async fn read(
 async fn history(
     State(api): State<Api>,
     Extension((owner, principal)): Actor,
-    AutomationPath(id): AutomationPath<Uuid>,
-    Query(q): Query<ListQuery>,
+    AutomationPath([id]): AutomationPath<1>,
+    PageQuery(q): PageQuery,
 ) -> Response {
-    let result = store::access(&api, owner, Some(principal), false, move |book| {
-        Ok(book.entry(id)?.runs.iter().rev().cloned().collect())
-    })
+    let result = store::access(
+        &api,
+        owner,
+        Some(principal),
+        store::Mode::Read,
+        move |book| Ok(book.entry(id)?.runs.iter().rev().cloned().collect()),
+    )
     .await;
     paginated(&api, "PaginatedAutomationRun", result, q)
 }
 async fn receipt(
     State(api): State<Api>,
     Extension((owner, principal)): Actor,
-    AutomationPath((id, key)): AutomationPath<(Uuid, Uuid)>,
+    AutomationPath([id, key]): AutomationPath<2>,
 ) -> Response {
-    match store::access(&api, owner, Some(principal), false, move |book| {
-        book.entry(id)?
-            .runs
-            .iter()
-            .find(|row| row.id == key)
-            .cloned()
-            .ok_or(Fault::Missing)
-    })
+    match store::access(
+        &api,
+        owner,
+        Some(principal),
+        store::Mode::Read,
+        move |book| {
+            book.entry(id)?
+                .runs
+                .iter()
+                .find(|row| row.id == key)
+                .cloned()
+                .ok_or(Fault::Missing)
+        },
+    )
     .await
     {
         Ok(v) => api.success("AutomationRun", v),
         Err(e) => e.reply(&api),
     }
 }
-#[derive(Deserialize)]
-struct Request {
-    request_id: String,
-}
 async fn run(
     State(api): State<Api>,
     Extension((owner, principal)): Actor,
-    AutomationPath(id): AutomationPath<Uuid>,
-    NamedJson(input): NamedJson<Request>,
+    AutomationPath([id]): AutomationPath<1>,
+    Input(input): Input<Request>,
 ) -> Response {
-    if !(8..=80).contains(&input.request_id.len()) {
+    if !(8..=80).contains(&input.request_id.chars().count()) {
         return api.invalid();
     }
     // Keep an admitted job alive even when its caller goes away.
