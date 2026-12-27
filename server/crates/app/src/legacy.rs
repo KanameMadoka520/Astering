@@ -26,7 +26,7 @@ pub(crate) struct ViewCollection;
 #[derive(Clone, Copy)]
 pub(crate) struct ProjectUsers;
 
-pub(super) fn routes(inner: Router) -> Router {
+pub(super) fn routes(inner: Router, max: u32) -> Router {
     let api = Arc::new(Router::new().nest("/api/v2", inner));
     let mut router = Router::new();
     for (method, pattern, verb) in catalog::ROUTES {
@@ -52,7 +52,7 @@ pub(super) fn routes(inner: Router) -> Router {
             on(mask, move |request: Request| {
                 let inner = ready.clone();
                 async move {
-                    match dispatch(&inner, pattern, verb.clone(), request).await {
+                    match dispatch(&inner, pattern, verb.clone(), request, max).await {
                         Ok(response) => response,
                         Err(status) => output::failure(status),
                     }
@@ -130,16 +130,28 @@ async fn dispatch(
     pattern: &str,
     method: Method,
     request: Request,
+    max: u32,
 ) -> Result<Response> {
     let (parts, mut body) = request.into_parts();
     let path = path_for(pattern, parts.uri.path())?;
     let query = query(parts.uri.query().unwrap_or(""))?;
+    let reaction_page =
+        if pattern == "/:entitykind/:entityid/reactions" && parts.method == Method::GET {
+            Some(
+                crate::query::Page::parse(Some(&query), max)
+                    .map_err(|_| BAD)?
+                    .size,
+            )
+        } else {
+            None
+        };
     let mut target = format!("/api/v2{path}");
     if !query.is_empty() {
         target.push('?');
         target.push_str(&query)
     }
     let mut headers = parts.headers;
+    headers.remove("x-astering-catalog");
     if matches!(pattern, "/projects" | "/projects/:project")
         && matches!(method, Method::POST | Method::PUT)
         && headers
@@ -181,7 +193,10 @@ async fn dispatch(
         .body(body)
         .map_err(|_| BAD)?;
     *next.headers_mut() = headers;
-    if pattern == "/projects/:project/views/:view/tasks" {
+    if matches!(
+        pattern,
+        "/projects/:project/views/:view/tasks" | "/projects/:project/views"
+    ) {
         next.extensions_mut().insert(ViewCollection);
     } else if pattern == "/projects/:project/projectusers" {
         next.extensions_mut().insert(ProjectUsers);
@@ -190,7 +205,7 @@ async fn dispatch(
         next.extensions_mut().insert(*peer);
     }
     let response = api.clone().oneshot(next).await.expect("infallible router");
-    output::adapt(pattern, &parts.method, response).await
+    output::adapt(pattern, &parts.method, response, reaction_page).await
 }
 
 #[cfg(test)]

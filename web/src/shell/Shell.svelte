@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Activity from '../instruments/Activity.svelte'
+	import { projectsRead } from '@sdk/sdk.gen'
 	import { scheduled } from '../management/access'
 	import type { CatalogBoard } from '../core/projectPages'
 	import { viewIdentity } from '../core/viewIdentity'
@@ -34,6 +35,7 @@
 		ChevronDown,
 		FolderKanban,
 		ListFilter,
+		Star,
 		LayoutDashboard,
 		Languages,
 		LogOut,
@@ -91,7 +93,43 @@
 	let route = $derived(nav.current)
 	let records = $derived((projects.data ?? []).filter((p) => (p.id ?? 0) > 0))
 	let active = $derived(records.filter((p) => !p.is_archived))
-	let project = $derived(records.find((p) => p.id === route.project))
+	let favorites = $derived(route.name === 'project' && route.project === -1 && !session.guest)
+	let catalogFavorite = $derived(projects.data?.find((p) => p.id === -1))
+	// An empty collection is absent from the legacy project index. Its
+	// direct URL must still work when the last favorite is removed.
+	const fallback = createQuery(() => ({
+		queryKey: ['favorite-project'],
+		enabled: favorites && !projects.isPending && !projects.isError && !catalogFavorite,
+		queryFn: async ({ signal }) => {
+			const { data } = await projectsRead({ client: session.client, path: { id: -1 }, signal })
+			session.check()
+			return data
+		},
+	}))
+	let favorite = $derived(catalogFavorite ?? fallback.data)
+	let project = $derived(
+		favorites && favorite?.id === -1
+			? {
+					...favorite,
+					views: favorite.views?.map((row) => ({
+						...row,
+						title:
+							lang === 'zh-CN' ? (row.id === -1 ? '列表' : row.id === -2 ? '甘特图' : '表格') : row.title,
+					})),
+					title: lang === 'zh-CN' ? '收藏任务' : 'Favorite tasks',
+					description:
+						lang === 'zh-CN'
+							? '这里汇集了你在各个项目中收藏的任务。'
+							: 'Tasks you starred across your projects.',
+					max_permission: 0 as const,
+				}
+			: records.find((p) => p.id === route.project),
+	)
+	let favoriteScope = $derived(
+		favorites && session.user.id && !projects.isPending && !projects.isError
+			? { project: -1, user: session.user.id, sources: new Map(records.map((p) => [p.id!, p])) }
+			: undefined,
+	)
 	let view = $derived(
 		route.view
 			? project?.views?.find((v) => v.id === route.view)
@@ -383,16 +421,18 @@
 	</a>
 	<a
 		class={{
-			current: [
-				'projects',
-				'project',
-				'task',
-				'versions',
-				'share',
-				'layouts',
-				'background',
-				'projectHooks',
-			].includes(route.name),
+			current:
+				!favorites &&
+				[
+					'projects',
+					'project',
+					'task',
+					'versions',
+					'share',
+					'layouts',
+					'background',
+					'projectHooks',
+				].includes(route.name),
 		}}
 		aria-current={route.name === 'projects' ? 'page' : undefined}
 		href="/projects"
@@ -401,6 +441,17 @@
 	>
 		<FolderKanban size={20} />{labels.library}
 	</a>
+	{#if !session.guest}
+		<a
+			class={{ current: favorites }}
+			aria-current={favorites ? 'page' : undefined}
+			href="/projects/-1"
+			onclick={(e) => go(e, '/projects/-1')}
+			title={zh ? '收藏任务' : 'Favorite tasks'}
+		>
+			<Star size={20} fill={favorites ? 'currentColor' : 'none'} />{zh ? '收藏任务' : 'Starred'}
+		</a>
+	{/if}
 	<a
 		class={{ current: route.name === 'filters' }}
 		aria-current={route.name === 'filters' ? 'page' : undefined}
@@ -717,12 +768,17 @@
 					<page.default {session} {nav} {lang} projects={records} />
 				{/if}
 			{:catch}<ModuleIssue {zh} {nav} />{/await}
+		{:else if favorites && !catalogFavorite && fallback.isError}
+			<Issue {lang} error={fallback.error} retry={() => fallback.refetch()} />
+		{:else if favorites && !catalogFavorite && fallback.isPending}
+			<div class="stage" role="status">{zh ? '正在读取收藏任务…' : 'Opening favorite tasks…'}</div>
 		{:else if target}
 			{#key viewIdentity(target.project.id!, target.view)}
 				<Place {session} project={target.project} masked={masked || projects.isPending}>
 					<ProjectView
 						project={target.project}
 						view={target.view}
+						scope={favoriteScope}
 						{session}
 						{lang}
 						{nav}

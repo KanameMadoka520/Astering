@@ -40,6 +40,6 @@ export function sourceWritable(source: Project | undefined, task: Task) {
 export function refreshTaskLists(cache: import('@tanstack/svelte-query').QueryClient, source?: number) {
 	return cache.invalidateQueries({
 		predicate: ({ queryKey: [kind, id] }) =>
-			(kind === 'views' || kind === 'board') && typeof id === 'number' && (id === source || id < -1),
+			(kind === 'views' || kind === 'board') && typeof id === 'number' && (id === source || id < 0),
 	})
 }

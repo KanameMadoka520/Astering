@@ -73,3 +73,15 @@ describe('saved board authority', () => {
 		cache.clear()
 	})
 })
+
+it('favorites cannot own columns, and individual edits require fresh source access', () => {
+	const scope = { project: -1, user: 99, sources: new Map(projects.map((p) => [p.id!, p])) }
+	const panel = { ...props, project: { id: -1, max_permission: 0 as const }, scope }
+	expect(writable(panel)).toBe(false)
+	expect(ownsColumns(panel)).toBe(false)
+	expect(canUpdate(panel, { project_id: 4 })).toBe(true)
+	for (const id of [6, 7, 8, -13]) expect(canUpdate(panel, { project_id: id })).toBe(false)
+	expect(canUpdate({ ...panel, userId: 2 }, { project_id: 4 })).toBe(false)
+	expect(canUpdate({ ...panel, scope: undefined }, { project_id: 4 })).toBe(false)
+	expect(blockedMove(panel, { project_id: 4 }, 31, { id: 32 })).toBe('forbidden')
+})

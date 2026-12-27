@@ -548,7 +548,29 @@
 		<div class="body" inert={stale} bind:this={body}>
 			{#if !tasks.length}
 				<div class="stage">
-					<h2>{t('empty')}</h2>
+					{#if pid === -1 && kind !== 'gantt' && !active && !masked}
+						<h2>
+							{kind === 'list'
+								? zh
+									? '没有未完成的收藏任务'
+									: 'No open favorites'
+								: zh
+									? '还没有收藏任务'
+									: 'No favorites yet'}
+						</h2>
+						<p class="favorite-hint">
+							{zh
+								? '打开任务详情，点亮星标，就能在这里找到它。'
+								: 'Select the star in task details to keep a task here.'}
+						</p>
+						{#if kind === 'list'}
+							<button class="ba-control" onclick={() => nav.go(lastView(session, pid, -3))}>
+								{zh ? '查看表格，包含已完成任务' : 'Show table including completed tasks'}
+							</button>
+						{/if}
+					{:else}
+						<h2>{t('empty')}</h2>
+					{/if}
 					{#if kind === 'gantt'}
 						<p>{params.dateFrom} – {params.dateTo} · {zone}</p>
 						<button class="ba-control ba-solid" onclick={() => show('schedule')}>
@@ -790,6 +812,12 @@
 	.stage {
 		flex: 1;
 		overflow: auto;
+	}
+	.favorite-hint {
+		max-width: min(32rem, 90%);
+		line-height: 1.6;
+		text-align: center;
+		text-wrap: balance;
 	}
 	.stage p {
 		margin: 0;

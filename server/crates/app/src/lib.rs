@@ -298,7 +298,7 @@ impl Application {
             .merge(assistant);
         #[cfg(test)]
         let v2 = test_http::observe(v2);
-        let compatibility = legacy::routes(v2.clone());
+        let compatibility = legacy::routes(v2.clone(), self.0.page_max);
         let password_url = format!("{}user/settings/password-update", self.0.public_url);
         let api = Router::new()
             .merge(specification::routes(self))
@@ -321,7 +321,7 @@ impl Application {
                 "/api/v1",
                 self.0.auth.v1_router().merge(compatibility).merge(
                     Router::new()
-                        .route("/info", get(info))
+                        .route("/info", get(legacy_info))
                         .merge(realtime::routes())
                         .merge(telemetry::routes(self))
                         .with_state(self.clone()),
@@ -382,6 +382,13 @@ impl Application {
         data["$schema"] = self.0.auth.schema(name).into();
         Json(data)
     }
+}
+async fn legacy_info(state: State<Application>) -> Json<Value> {
+    let Json(mut body) = info(state).await;
+    if let Some(record) = body.as_object_mut() {
+        record.remove("$schema");
+    }
+    Json(body)
 }
 async fn info(State(app): State<Application>) -> Json<Value> {
     let features = app.0.features;

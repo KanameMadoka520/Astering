@@ -309,7 +309,7 @@
 						subscription={current.subscription}
 					/>
 				{/if}
-				{#if shortcuts && board.props.session && !board.props.session.guest && !board.mask}
+				{#if board.props.session && !board.props.session.guest && !board.mask}
 					{#if writable}
 						<button
 							class="ba-control"
@@ -323,13 +323,15 @@
 							<Star size={15} fill={current.is_favorite ? 'currentColor' : 'none'} />
 						</button>
 					{/if}
-					<ShortcutMenu
-						{board}
-						task={current}
-						writable={!!writable}
-						editing={editing === current.id || editingFields === current.id || board.drafts.has(current.id)}
-						{openProperty}
-					/>
+					{#if shortcuts}
+						<ShortcutMenu
+							{board}
+							task={current}
+							writable={!!writable}
+							editing={editing === current.id || editingFields === current.id || board.drafts.has(current.id)}
+							{openProperty}
+						/>
+					{/if}
 				{/if}
 				<button class="ba-control" title={t('copy')} aria-label={t('copy')} onclick={() => copy(current)}>
 					<Copy size={15} />

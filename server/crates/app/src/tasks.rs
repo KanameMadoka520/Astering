@@ -391,7 +391,7 @@ async fn view(
     Path((p, v)): Path<(ProjectId, ViewId)>,
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
-    if legacy.is_some() {
+    if legacy.is_some() && p.0 != -1 {
         let page = Page::parse(q.as_deref(), app.0.page_max)?;
         if !page.get("filter").contains("bucket_id") {
             match crate::board::legacy_groups(&app, &actor, p, v, page).await {
@@ -421,7 +421,7 @@ pub(crate) async fn listing(
             saved = Some(rule);
             scope.ids()
         }
-        Some(ProjectId(-1)) if v.is_none() => {
+        Some(ProjectId(-1)) => {
             favorite = Some(actor.human().ok_or_else(Problem::denied)?.id());
             scope.ids()
         }
@@ -431,7 +431,9 @@ pub(crate) async fn listing(
         }
         None => scope.ids(),
     };
-    let view_filter = if let Some(v) = v {
+    let view_filter = if let (Some(_), Some(v)) = (favorite, v) {
+        crate::projects::favorites::view(v)?["filter"].take()
+    } else if let Some(v) = v {
         sqlx::query_scalar::<_, Option<Value>>(
             "SELECT filter FROM project_views WHERE id=$1 AND project_id=$2",
         )

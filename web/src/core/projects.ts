@@ -22,6 +22,7 @@ export const projectIndex = (session: Session, first?: (items: readonly Project[
 			async (page, active) => {
 				const { data } = await api.projectsList({
 					client: session.client,
+					headers: { 'X-Astering-Catalog': 'paged' },
 					query: { expand: 'permissions', is_archived: true, page, per_page: 50 },
 					signal: active,
 				})
@@ -58,6 +59,7 @@ export function taskQuery(session: Session, id: number | null) {
 					query: { expand: ['buckets', 'comment_count', 'is_unread'] },
 					signal,
 				})
+				signal.throwIfAborted()
 				session.check()
 				checkTaskScope(session, data)
 				return data
@@ -167,7 +169,7 @@ export function boardSource(session: Session, project: Project, view: ProjectVie
 		}
 		void cache.invalidateQueries({
 			predicate: ({ queryKey: [kind, id] }) =>
-				(kind === 'board' || kind === 'views') && typeof id === 'number' && id < -1 && id !== path.project,
+				(kind === 'board' || kind === 'views') && typeof id === 'number' && id < 0 && id !== path.project,
 		})
 		void invalidate(['upcoming'])
 		void invalidate(['calendar-tasks'])
@@ -185,6 +187,19 @@ export function boardSource(session: Session, project: Project, view: ProjectVie
 	async function mutation<T>(request: () => Promise<T>, task?: Task) {
 		session.check()
 		try {
+			if (path.project === -1) {
+				const sources = cache.getQueryData<Project[]>(['projects'])
+				if (
+					session.guest ||
+					!task ||
+					!sourceWritable(
+						sources?.find((p) => p.id === task.project_id),
+						task,
+					)
+				)
+					throw new Failure(403)
+				return await request()
+			}
 			if (!saved) return await request()
 			const record = cache.getQueryData<SavedFilter>(['saved-filter', path.project])
 			const list = cache.getQueryData<Project[]>(['projects'])

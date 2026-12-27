@@ -17,6 +17,7 @@ mod announcement;
 mod duplicate;
 pub(crate) mod edit;
 mod eraser;
+pub(crate) mod favorites;
 mod history;
 mod layouts;
 pub(crate) mod order;
@@ -104,19 +105,25 @@ pub(crate) async fn fetch_views(db: &mut PgConnection, ids: &[i64]) -> Result<Ve
 }
 
 async fn list(
+    headers: axum::http::HeaderMap,
     State(app): State<Application>,
     actor: SharedActor,
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
     let page = Page::parse(q.as_deref(), app.0.page_max)?;
-    projects(&app, &actor, None, page).await
+    // .81 attaches all virtual projects to every page. New clients can
+    // request a bounded stream, as internal tool consumers already do.
+    let bounded = headers
+        .get("x-astering-catalog")
+        .is_some_and(|v| v == "paged");
+    Ok(projection(&app, &actor, None, page, bounded).await?.0)
 }
 async fn read(
     State(app): State<Application>,
     actor: SharedActor,
     Path(pid): Path<ProjectId>,
 ) -> Result<Response> {
-    let (body, tag) = projection(&app, &actor, Some(pid), Page::parse(None, 1)?).await?;
+    let (body, tag) = projection(&app, &actor, Some(pid), Page::parse(None, 1)?, true).await?;
     project_response(&app, body, tag)
 }
 
@@ -125,7 +132,7 @@ pub(crate) async fn background_response(
     actor: &dyn Subject,
     id: ProjectId,
 ) -> Result<Response> {
-    let (body, tag) = projection(app, actor, Some(id), Page::parse(None, 1)?).await?;
+    let (body, tag) = projection(app, actor, Some(id), Page::parse(None, 1)?, true).await?;
     project_response(app, app.envelope("Project", body.0), tag)
 }
 
@@ -145,7 +152,7 @@ pub async fn projects(
     target: Option<ProjectId>,
     page: Page,
 ) -> Result<Json<Value>> {
-    Ok(projection(app, actor, target, page).await?.0)
+    Ok(projection(app, actor, target, page, true).await?.0)
 }
 
 async fn projection(
@@ -153,6 +160,7 @@ async fn projection(
     actor: &dyn Subject,
     target: Option<ProjectId>,
     page: Page,
+    bounded: bool,
 ) -> Result<(Json<Value>, Option<String>)> {
     if let Some(id) = target
         && id.0 < -1
@@ -160,6 +168,13 @@ async fn projection(
         return Ok((crate::filters::project(app, actor, id).await?, None));
     }
     let (mut tx, scope) = app.snapshot(actor).await?;
+    if target == Some(ProjectId(-1)) {
+        let project = favorites::project(&mut tx, actor, true, true)
+            .await?
+            .ok_or_else(Problem::denied)?;
+        tx.commit().await?;
+        return Ok((app.envelope("ProjectReadBody", project), None));
+    }
     let ids = match target {
         Some(id) => {
             scope.read_one(id)?;
@@ -213,19 +228,30 @@ async fn projection(
             "created":stamp(r.try_get("created")?), "updated":stamp(r.try_get("updated")?)
         }));
     }
+    let mut favorite = None;
     if target.is_none() && actor.human().is_some() {
+        if !bounded || page.number == 1 {
+            favorite = favorites::project(&mut tx, actor, false, page.has("expand", "permissions"))
+                .await?;
+        }
         // Filter projections follow real projects in the same page stream.
         // Count them even when a page happens to be full of real projects.
-        let skip = (page.offset - total).max(0);
-        let room = page.size - projects.len() as i64;
-        total += sqlx::query_scalar::<_, i64>(
-            "SELECT count(*) FROM saved_filters WHERE owner_id=$1
+        let skip = if bounded {
+            (page.offset - total).max(0)
+        } else {
+            0
+        };
+        let room = bounded.then_some(page.size - projects.len() as i64);
+        if bounded {
+            total += sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM saved_filters WHERE owner_id=$1
             AND ($2='' OR position(lower($2) in lower(title))>0)",
-        )
-        .bind(actor.id())
-        .bind(search)
-        .fetch_one(&mut *tx)
-        .await?;
+            )
+            .bind(actor.id())
+            .bind(search)
+            .fetch_one(&mut *tx)
+            .await?;
+        }
         let filters=sqlx::query("SELECT -f.id-1 AS id, f.title, f.created, f.updated,coalesce(f.description,'') description,f.is_favorite,u.username,coalesce(u.name,'') name
            FROM saved_filters f JOIN users u ON f.owner_id=u.id WHERE f.owner_id=$1
            AND ($2='' OR position(lower($2) in lower(f.title))>0) ORDER BY f.id LIMIT $3 OFFSET $4")
@@ -274,6 +300,13 @@ async fn projection(
             tag,
         ));
     }
+    if let Some(item) = favorite {
+        let index = projects
+            .iter()
+            .position(|row| row["id"].as_i64().is_some_and(|id| id < 0))
+            .unwrap_or(projects.len());
+        projects.insert(index, item);
+    }
     Ok((
         page.response(app, "PaginatedProject", projects, total),
         None,
@@ -281,6 +314,7 @@ async fn projection(
 }
 
 async fn views(
+    legacy: Option<axum::Extension<crate::legacy::ViewCollection>>,
     State(app): State<Application>,
     actor: SharedActor,
     Path(p): Path<ProjectId>,
@@ -288,6 +322,12 @@ async fn views(
 ) -> Result<Json<Value>> {
     let page = Page::parse(q.as_deref(), app.0.page_max)?;
     let (mut tx, scope) = app.snapshot(&actor).await?;
+    if p.0 == -1 && actor.human().is_some() {
+        // The three built-in views are part of the virtual project. The
+        // persisted view collection is empty, as it is in .81.
+        tx.commit().await?;
+        return Ok(page.response(&app, "PaginatedProjectView", vec![], 0));
+    }
     if p.0 < -1 {
         crate::filters::rule(&mut tx, &actor, p).await?;
     } else {
@@ -296,6 +336,9 @@ async fn views(
     let items = fetch_views(&mut tx, &[p.0]).await?;
     tx.commit().await?;
     let total = items.len() as i64;
+    if legacy.is_some() {
+        return Ok(page.response(&app, "PaginatedProjectView", items, total));
+    }
     let items = items
         .into_iter()
         .skip(page.offset as usize)
@@ -310,6 +353,12 @@ async fn view(
     Path((p, v)): Path<(ProjectId, ViewId)>,
 ) -> Result<Json<Value>> {
     let (mut tx, scope) = app.snapshot(&actor).await?;
+    if p.0 == -1 && actor.human().is_some() {
+        let mut item = favorites::view(v)?;
+        item["max_permission"] = 0.into();
+        tx.commit().await?;
+        return Ok(app.envelope("ProjectViewReadBody", item));
+    }
     let role = if p.0 < -1 {
         crate::filters::rule(&mut tx, &actor, p).await?;
         2

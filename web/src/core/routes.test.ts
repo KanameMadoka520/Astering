@@ -120,3 +120,25 @@ describe('Legacy navigation inventory', () => {
 		}
 	})
 })
+
+describe('personal favorites', () => {
+	it('supports exactly the three built-in views, independently of saved filters', () => {
+		for (const n of [-1, -2, -3]) {
+			expect(route(url('/projects/-1/' + n + '?task=72'))).toMatchObject({
+				name: 'project',
+				project: -1,
+				view: n,
+				task: 72,
+			})
+		}
+		expect(route(url('/lists/-1'))).toMatchObject({ name: 'project', project: -1 })
+		for (const path of [
+			'/projects/-1/2',
+			'/projects/-1/-4',
+			'/projects/-1/settings/edit',
+			'/projects/-2/-1',
+		]) {
+			expect(route(url(path)).name).toBe('missing')
+		}
+	})
+})

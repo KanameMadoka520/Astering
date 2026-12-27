@@ -46,9 +46,38 @@ fn list_routes(value: &mut Value) {
     }
 }
 
-fn shape(pattern: &str, method: &Method, data: &mut Value, headers: &mut HeaderMap) -> Result<()> {
+fn pagination(headers: &mut HeaderMap, count: usize, pages: i64) {
+    headers.insert("x-pagination-total-pages", pages.into());
+    headers.insert("x-pagination-result-count", count.into());
+    headers.insert(
+        header::ACCESS_CONTROL_EXPOSE_HEADERS,
+        header::HeaderValue::from_static("x-pagination-total-pages, x-pagination-result-count"),
+    );
+}
+
+fn shape(
+    pattern: &str,
+    method: &Method,
+    data: &mut Value,
+    headers: &mut HeaderMap,
+    reaction_page: Option<i64>,
+) -> Result<()> {
     if pattern == "/routes" {
         list_routes(data);
+        return Ok(());
+    }
+    if pattern == "/user/export" && data.is_null() {
+        *data = json!({});
+        return Ok(());
+    }
+    // A reaction map has arbitrary text keys, including "items" and
+    // "max_permission". Never interpret it as a v2 resource envelope.
+    if let Some(size) = reaction_page {
+        let n = data.as_object().ok_or(INTERNAL)?.len();
+        pagination(headers, n, n.div_ceil(size as usize) as i64);
+        if n == 0 {
+            *data = Value::Null;
+        }
         return Ok(());
     }
     let Some(obj) = data.as_object_mut() else {
@@ -65,23 +94,22 @@ fn shape(pattern: &str, method: &Method, data: &mut Value, headers: &mut HeaderM
             pattern,
             "/users" | "/projects/:project/projectusers" | "/user/settings/webhooks"
         ) {
-            let mut count = entries.len();
-            if pattern == "/projects" && entries.iter().any(|e| e["id"].as_i64() == Some(-1)) {
-                count = count.saturating_sub(1)
-            }
+            // .81 appends filter pseudo-projects after recording the result
+            // count. A Favorites entry (-1) is included in that count.
+            let count = if pattern == "/projects" {
+                entries
+                    .iter()
+                    .filter(|e| e["id"].as_i64().is_some_and(|id| id >= -1))
+                    .count()
+            } else {
+                entries.len()
+            };
             let pages = if count == 0 {
                 0
             } else {
                 obj["total_pages"].as_i64().ok_or(INTERNAL)?
             };
-            headers.insert("x-pagination-total-pages", pages.into());
-            headers.insert("x-pagination-result-count", count.into());
-            headers.insert(
-                header::ACCESS_CONTROL_EXPOSE_HEADERS,
-                "x-pagination-total-pages, x-pagination-result-count"
-                    .parse()
-                    .map_err(|_| INTERNAL)?,
-            );
+            pagination(headers, count, pages);
         }
         if pattern == "/users" && entries.is_empty() {
             items = Value::Null
@@ -90,6 +118,9 @@ fn shape(pattern: &str, method: &Method, data: &mut Value, headers: &mut HeaderM
     } else if *method == Method::GET
         && let Some(n) = obj.get("max_permission").and_then(Value::as_i64)
     {
+        if pattern != "/projects/:project" {
+            obj.remove("max_permission");
+        }
         headers.insert("x-max-permission", n.into());
         headers.insert(
             header::ACCESS_CONTROL_EXPOSE_HEADERS,
@@ -99,7 +130,12 @@ fn shape(pattern: &str, method: &Method, data: &mut Value, headers: &mut HeaderM
     Ok(())
 }
 
-pub(super) async fn adapt(pattern: &str, method: &Method, response: Response) -> Result<Response> {
+pub(super) async fn adapt(
+    pattern: &str,
+    method: &Method,
+    response: Response,
+    reaction_page: Option<i64>,
+) -> Result<Response> {
     let status = response.status();
     if status == StatusCode::NO_CONTENT && *method == Method::DELETE {
         return Ok(Json(json!({"message":"Successfully deleted."})).into_response());
@@ -127,14 +163,30 @@ pub(super) async fn adapt(pattern: &str, method: &Method, response: Response) ->
     let mut value: Value = serde_json::from_slice(&bytes).map_err(|_| INTERNAL)?;
     drop(bytes);
     if status.is_success() {
-        shape(pattern, method, &mut value, &mut parts.headers)?;
+        shape(
+            pattern,
+            method,
+            &mut value,
+            &mut parts.headers,
+            reaction_page,
+        )?;
     } else {
         let message = value["detail"]
             .as_str()
             .or_else(|| value["message"].as_str())
             .or_else(|| status.canonical_reason())
             .unwrap_or("Error");
-        value = json!({"code":value["code"].as_i64().unwrap_or_default(),"message":message})
+        value = if *method == Method::GET
+            && (matches!(
+                pattern,
+                "/projects/:project/background" | "/projects/:project/projectusers"
+            ) && matches!(status, StatusCode::NOT_FOUND | StatusCode::FORBIDDEN)
+                || pattern.starts_with("/admin/") && status == StatusCode::NOT_FOUND)
+        {
+            json!({"message":message})
+        } else {
+            json!({"code":value["code"].as_i64().unwrap_or_default(),"message":message})
+        }
     }
     for key in [
         header::CONTENT_LENGTH,

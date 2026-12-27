@@ -74,6 +74,16 @@ export function route(raw: URL) {
 		return { name: 'automations', project: null, view: null, task: null } as const
 	if (/^\/filters(?:\/new)?\/?$/.test(url.pathname))
 		return { name: 'filters', project: null, view: null, task: null } as const
+	// Favorites is a built-in read-only collection. Other negative project
+	// identifiers encode saved filters and never accept virtual view ids.
+	const favorites = /^\/projects\/-1(?:\/(-[123]))?\/?$/.exec(url.pathname)
+	if (favorites)
+		return {
+			name: 'project',
+			project: -1,
+			view: Number(favorites[1]) || null,
+			task: Number(url.searchParams.get('task')) || null,
+		} as const
 	const filter = /^\/projects\/(-(?:[2-9]|[1-9]\d+))(?:\/(?:([1-9]\d*)|settings\/(edit|delete)))?\/?$/.exec(
 		url.pathname,
 	)
