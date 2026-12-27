@@ -41,6 +41,8 @@ mod specification;
 mod system;
 mod tasks;
 mod telemetry;
+#[cfg(test)]
+mod test_http;
 pub use telemetry::Logs;
 mod time_entries;
 mod tokens;

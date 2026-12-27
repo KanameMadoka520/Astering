@@ -1,26 +1,18 @@
 use super::*;
-use crate::{Application, Config};
+use crate::{
+    Application,
+    test_http::{self, Session},
+};
 use astering_agent_runtime::async_trait;
-use astering_identity::IdentityConfig;
-use axum::{
-    body::{Body, to_bytes},
-    http::Request,
-};
-use futures_util::FutureExt;
 use source::{Gateway, Source};
-use sqlx::{
-    PgPool,
-    postgres::{PgConnectOptions, PgPoolOptions},
-};
+use sqlx::{PgPool, postgres::PgConnectOptions};
 use std::{
     io::Cursor,
-    panic::AssertUnwindSafe,
     sync::{
         Mutex,
         atomic::{AtomicU8, Ordering},
     },
 };
-use tower::ServiceExt;
 use uuid::Uuid;
 
 const ETAG: &str = "x-astering-background-etag";
@@ -157,96 +149,10 @@ async fn metadata_and_proxy_budget() {
     assert_eq!(mock.count("/topics/wallpapers"), 6);
 }
 
-struct Session {
-    router: Router,
-    token: String,
-}
-impl Session {
-    async fn send(
-        &self,
-        method: &str,
-        path: &str,
-        data: Value,
-        tag: Option<&str>,
-        code: u16,
-    ) -> (HeaderMap, Bytes) {
-        let mut req = Request::builder()
-            .method(method)
-            .uri(format!("/api/v2{path}"))
-            .header("Content-Type", "application/json");
-        if !self.token.is_empty() {
-            req = req.header("Authorization", format!("Bearer {}", self.token))
-        }
-        if let Some(tag) = tag {
-            req = req.header(
-                if method == "GET" {
-                    "If-None-Match"
-                } else {
-                    "If-Match"
-                },
-                tag,
-            )
-        }
-        let req = req.body(Body::from(data.to_string())).unwrap();
-        let reply = self.router.clone().oneshot(req).await.unwrap();
-        let status = reply.status();
-        let (parts, body) = reply.into_parts();
-        let bytes = to_bytes(body, 2 * MIB).await.unwrap();
-        assert_eq!(
-            status.as_u16(),
-            code,
-            "{method} {path}, response length {}",
-            bytes.len()
-        );
-        (parts.headers, bytes)
-    }
-    async fn json(&self, method: &str, path: &str, data: Value, status: u16) -> Value {
-        let (_, body) = self.send(method, path, data, None, status).await;
-        serde_json::from_slice(&body).unwrap()
-    }
-    async fn login(&self, db: &PgPool, name: &str) -> Self {
-        sqlx::query(
-            "INSERT INTO users (username,email,issuer,password,created,updated)
-          VALUES ($1,$2,'local',$3,now(),now())",
-        )
-        .bind(name)
-        .bind(format!("{name}@example.test"))
-        .bind(bcrypt::hash(name, 4).unwrap())
-        .execute(db)
-        .await
-        .unwrap();
-        let value = self
-            .json(
-                "POST",
-                "/login",
-                json!({"username":name,"password":name}),
-                200,
-            )
-            .await;
-        Self {
-            router: self.router.clone(),
-            token: value["token"].as_str().unwrap().into(),
-        }
-    }
-}
 async fn flow(db: &PgPool, options: PgConnectOptions) {
     let temp = tempfile::tempdir().unwrap();
     let files = temp.path().to_path_buf();
-    let secret = Uuid::new_v4().simple().to_string();
-    let public_url = "http://127.0.0.1:13457/".to_owned();
-    let mut auth = IdentityConfig::new(&secret, &public_url).unwrap();
-    auth.set_bcrypt_cost(4).unwrap();
-    let cfg = Config {
-        address: "127.0.0.1:0".parse().unwrap(),
-        auth,
-        secret,
-        public_url,
-        database: options,
-        connections: 4,
-        page_max: 50,
-        web_root: None,
-        files: files.clone(),
-    };
+    let cfg = test_http::config(options, files.clone());
     let mock = Simulated::new(Some(db.clone()));
     let mut app = Application::assemble(cfg, db.clone()).unwrap();
     let shared = Arc::get_mut(&mut app.0).unwrap();
@@ -392,42 +298,5 @@ async fn flow(db: &PgPool, options: PgConnectOptions) {
 #[tokio::test]
 #[ignore = "requires the isolated .81 identity lab"]
 async fn routes_are_private_and_retain_version_media() {
-    let options: PgConnectOptions = std::env::var("DATABASE_URL").unwrap().parse().unwrap();
-    assert_eq!(options.get_database(), Some("identity"));
-    assert_eq!(options.get_username(), "lab");
-    let schema = format!("unsplash_{}", Uuid::new_v4().simple());
-    let options = options.options([("search_path", schema.clone())]);
-    let db = PgPoolOptions::new()
-        .max_connections(4)
-        .connect_with(options.clone())
-        .await
-        .unwrap();
-    sqlx::query(&format!("CREATE SCHEMA {schema}"))
-        .execute(&db)
-        .await
-        .unwrap();
-    let result=AssertUnwindSafe(async{
-        sqlx::query("DO $$
-            DECLARE t text; seq text;
-            BEGIN
-              FOR t IN SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename NOT LIKE 'astering_%' LOOP
-                EXECUTE format('CREATE TABLE %I (LIKE public.%I INCLUDING ALL)',t,t);
-                IF EXISTS (SELECT FROM information_schema.columns WHERE table_schema='public' AND table_name=t
-                    AND column_name='id' AND column_default LIKE 'nextval%') THEN
-                   seq:=t||'_test_seq';
-                   EXECUTE format('CREATE SEQUENCE %I OWNED BY %I.id',seq,t);
-                   EXECUTE format('ALTER TABLE %I ALTER COLUMN id SET DEFAULT nextval(%L)',t,seq);
-                END IF;
-              END LOOP;
-            END $$;").execute(&db).await.unwrap();
-        flow(&db,options).await
-    }).catch_unwind().await;
-    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
-        .execute(&db)
-        .await
-        .unwrap();
-    db.close().await;
-    if let Err(e) = result {
-        std::panic::resume_unwind(e)
-    }
+    test_http::isolated(flow).await
 }
