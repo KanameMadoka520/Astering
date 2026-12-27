@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { chromium, expect } from '@playwright/test'
-const file = process.env.TOUCH_REPORT
+const mobile = Boolean(process.env.MOBILE_REPORT)
+const file = process.env.MOBILE_REPORT || process.env.TOUCH_REPORT
 const target = pathToFileURL(file).href
 const html = readFileSync(file, 'utf8')
 assert.doesNotMatch(
@@ -24,11 +25,13 @@ try {
 			if (r.url() !== target) errors.push('external')
 		})
 		await page.goto(target)
-		await expect(page.locator('.chart')).toHaveCount(16)
-		await expect(page.locator('details')).toHaveCount(4)
-		await expect(page.locator('img')).toHaveCount(7)
+		await expect(page.locator('.chart')).toHaveCount(mobile ? 38 : 16)
+		await expect(page.locator('details')).toHaveCount(mobile ? 0 : 4)
+		await expect(page.locator('img')).toHaveCount(mobile ? 0 : 7)
 		for (const node of await page.locator('summary').all()) await node.click()
-		for (const hash of ['response', 'net0', 'zoom', 'method']) {
+		for (const hash of mobile
+			? ['open', 'stations', 'page', 'slow', 'trace']
+			: ['response', 'net0', 'zoom', 'method']) {
 			await page.locator('nav a[href="#' + hash + '"]').click()
 			assert.equal(new URL(page.url()).hash, '#' + hash)
 		}
@@ -45,10 +48,15 @@ try {
 			scrollTo(0, 0)
 		})
 		if (process.env.PROFILE_BOARD)
-			await page.screenshot({ path: process.env.PROFILE_BOARD + '/offline-review-' + width + '.png' })
+			await page.screenshot({
+				path: process.env.PROFILE_BOARD + (mobile ? '/mobile-review-' : '/offline-review-') + width + '.png',
+			})
 		assert.deepEqual(errors, [])
 		console.log(
-			width + 'px: 16 paired charts, four disclosures, seven synthetic screenshots, no external traffic',
+			width +
+				(mobile
+					? 'px: 38 paired mobile charts, five chapters, no external traffic'
+					: 'px: 16 paired charts, four disclosures, seven synthetic screenshots, no external traffic'),
 		)
 		await page.close()
 	}

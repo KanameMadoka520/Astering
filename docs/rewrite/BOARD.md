@@ -332,3 +332,114 @@ flock "$L/heavy.lock" nice -n15 bash -ec '
 ```
 
 项目目录切换的浏览器查找、焦点和加载测量见[目录复测](CATALOG.md)。
+
+## 手机看板的任务翻页与实际触控
+
+这轮保留原生模态对话框的焦点隔离、读屏语义、关闭确认和回到原卡片的行为。点击栏目时先读当前轨道位置，再切换活动栏目。在窄屏上直接对齐目标，站点标记继续过渡，手指横划继续使用系统的惯性滚动和吸附。宽屏保留相邻栏的平滑移动。需要展开折叠栏、定位卡片或进入编辑时，仍等新布局就绪再定位。
+
+- 窄屏开始时，下一栏露出的一条窄边不再启动整个虚拟列表。列仍保留几何尺寸、键盘入口和滚动位置。已滚动、获得焦点或有草稿的栏目继续保留相应状态。
+- 手机上，详情进入动画只作用于内容层，遮罩保持不透明。紧凑卡片没有内容可预览时，避免先装配整组空白编辑器。已有描述、打卡、未读状态、评论、附件、标签或关联时仍即时预览。只有授权读取成功后才允许编辑。没有预取个人任务信息。
+- 调整拖动按钮的标记层次，保留无障碍名称、触控热区、Alt+M 与任务卡片的原有视觉位置。
+
+### 测量方法
+
+隔离候选库中的 ATLAS 包含一万项合成任务和 30 栏，每栏首批 25 项。服务使用同一个已冻结的 Rust 观察构建。Chromium 153.0.8010.12，软件渲染，390 × 844 CSS 像素，CDP CPU 降速 4 倍。各组使用同一台主机，互斥锁覆盖每一趟测试。实际手机的电量、网络、GPU 与输入延迟可能不同。两份集成构建也包含同时段其他模块的改动，结果不宜全部归因给单个组件。
+
+- `tools/rewrite/board/response.mjs` 从浏览器送达的受信任触摸松开事件计时。每次先核对任务编号、可见标题和按钮。标题用 Chromium Element Timing 的呈现时刻。正文与讨论区用内容区域挂载后的帧回调，不等待所有图片、附件和评论下载。
+- 原流程保持默认。`ROUND_TRIP=1 NEXT_TASKS=6` 增加连续前进六次和返回六次，核对每次任务编号和标题，首次用「定位任务」回到看板，其他轮次用关闭按钮。另行核对关闭后焦点所在卡片的中心能接收触摸。
+- `STATION_TAPS=21` 在前三栏循环。分别测量目标栏选中和真正可操作的延迟。后者额外要求连续两帧滚动位置不变、列边缘与轨道对齐，且触摸第一张卡片的中心能够命中。测量中不触发任务写请求。
+- `tools/rewrite/appearance/performance.mjs` 另用脚本点击并跟踪主线程，点击后至弹窗导航、选中栏等出现后的下一帧。两组各 24 轮与触摸基准的数值分开。
+- 原始日志位于隔离工作区 `$L/board`。A 为 `account116`，清单 SHA-256 为 `41236bfdbd12aa8cca45b2fa6be2329e87c7b8def9374be6acda4cb417a94e95`。B 为 `account128`，清单 SHA-256 为 `0ddc44ac5c279632d2e903f1f7153df18f38f7e4c21f530f0b4eb610e02913bb`。用 `budget.mjs` 对入口静态依赖去重、逐文件 gzip 6 后，应用入口为 119,042 → 119,053 B，含看板为 187,306 → 187,352 B，均为 9 个看板依赖块。变化小于 0.03%，两者均在 250 KiB 目标内。
+
+### 方案取舍
+
+`meter*.log` 和 `gesture*.log` 是筛查思路的短测，每个候选只跑一轮，不能拿最快样本作为交付基准。
+
+- 尝试隐藏整个模态层下的看板后，打开较快，关闭中位数却由 116.3 ms 增到 169.6 ms，最慢达到 286.3 ms，已撤回该改法。
+- 延后挂载详情下半部时，标题中位数由 172.4 ms 缩短到 146.4 ms，但内容区域出现的中位数由 165.3 ms 增至 204.2 ms，已撤回。记录见 `trusted116.log` 和 `trusted121.log`。
+- 保留最近访问的两栏可略微加快来回选中，但页面元素从 618 增至 1,022，短测中详情打开最慢一轮从 200.2 ms 增至 266.4 ms。最终不保留最近栏目下的卡片节点。记录见 `meter125.log` 和 `meter126.log`。
+
+### 触屏实测
+
+依次运行 A、B、B、A。每次新建浏览器，看见首批卡片后等 360 ms，轮换点击前三张可见卡片，共 20 次。前进和返回各六次。每次另点按栏目 21 次。四组 `cycle{A,B}{116,128}.log` 均已通过完整性检查。同期 CPU 压力 `some avg10` 读数介于 5.58 和 20.15，单个样本会有抖动。
+
+| 指标 | 每版次数 | 中位数 A→B，ms | P95 A→B，ms |
+|---|---:|---:|---:|
+| 标题实际呈现 | 40 | 187.3 → 163.9 | 294.7 → 222.8 |
+| 标题实际呈现，不计每组首次 | 38 | 181.9 → 163.6 | 277.4 → 221.7 |
+| 标题和主要操作 | 40 | 179.6 → 165.9 | 324.8 → 246.3 |
+| 正文和讨论区 | 40 | 179.6 → 165.9 | 334.3 → 257.1 |
+| 正文和讨论区，不计每组首次 | 38 | 176.8 → 164.3 | 271.5 → 246.4 |
+| 关闭或定位到看板 | 40 | 140.1 → 115.8 | 188.5 → 179.5 |
+| 下一项标题 | 12 | 96.8 → 92.2 | 样本少 |
+| 上一项标题 | 12 | 131.8 → 127.1 | 样本少 |
+| 栏目选中 | 42 | 58.0 → 99.7 | 133.8 → 141.4 |
+| 目标栏已停稳且第一张卡可点击 | 42 | 372.4 → 145.4 | 395.8 → 209.5 |
+
+两次首次标题耗时分别为 351.8 和 294.7 ms，改后为 292.8 和 222.8 ms。正文与讨论区首次出现分别为 832.0 和 750.4 ms，改后为 761.7 和 624.7 ms。两次首次访问只作观测。其他入口数据也有反向变化。原先选中标记能在平滑滚动刚开始时出现，直接落位使选中标记出现较晚。仅计算关闭的 38 个重复样本时，P95 从 191.1 升到 194.1 ms。整体触控指标尚未达到 100 ms 的目标。
+
+### 主线程跟踪和弱网
+
+`frame{A,B}{116,128}.log` 使用原有 `performance.mjs`。A、B、B、A 各跑 24 轮。第一次 B 部分时间与同一主机上的双进程 Web 单测重叠。为核对波动，又按相反顺序复验。汇总保留四次跟踪，没有丢弃较慢的一趟。
+
+| 脚本点击目标 | 每版次数 | 中位数 A→B，ms | P95 A→B，ms |
+|---|---:|---:|---:|
+| 详情导航出现 | 48 | 185.7 → 166.6 | 258.2 → 247.0 |
+| 栏目选中和首个任务按钮出现 | 48 | 50.7 → 97.9 | 146.8 → 136.8 |
+| 关闭详情 | 48 | 93.5 → 78.9 | 127.7 → 121.1 |
+| 下一项 | 24 | 100.8 → 103.2 | 147.9 → 156.8 |
+
+结束时挂载的卡片数从 14 减至 6，页面元素总数从 892 减至 612。打开动作中主线程耗时中位数从 183.0 降至 159.4 ms，样式计算从 44.8 降至 34.0 ms，绘制从 21.9 降至 16.8 ms。脚本执行可包含同步布局，不能与样式和绘制时长直接相加。脚本点击下一项稍慢，触摸翻页样本未见同幅度变化，保留这处差异。
+
+`slowA{116,128}.log` 另用双向 768 Kbit/s、180 ms 延迟，每版冷启动与刷新各一次，禁用 Service Worker 来隔离传输量。第一张可操作卡片从 5,570 变为 5,510 ms，刷新从 2,562 变为 2,290 ms。初始 JavaScript 的压缩响应体大小为 207,658 → 207,722 B，刷新都未重新下载脚本。首次详情的标题为 219.2 → 209.7 ms，内容区为 1,068.1 → 1,129.0 ms，第二次内容区为 441.8 → 364.3 ms。此项首次完整打开略慢，仅凭一次观测不能声称弱网稳定提速。
+
+`workerA{116,128}.log` 使用相同限速，允许 Service Worker 和浏览器缓存工作。每版也只测一次。首次进入 4,712 → 4,849 ms，刷新 2,236 → 2,391 ms，首次详情标题 318.5 → 256.8 ms，正文与讨论区 748.4 → 701.7 ms。开启缓存时部分资源会以 `transferSize=0` 返回，不能据此比较传输字节。打开任务和栏目跳转已改善，弱网进站仍然需要数秒。
+
+### 回归和按下反馈
+
+- `stable128-appearance.log`、`wk128-focus.log` 和 `ff128-focus.log` 在 Chromium、WebKit、Firefox 中覆盖 1366、390、320 三种宽度。用键盘跳到第 30 栏和最后一张已加载的虚拟卡，打开、关闭并检查焦点和滚动位置。再检查指派人和标签选择、移动、删除后的相邻卡定位和空栏定位。
+- `stable128-board-shortcuts.log`、`stable128-board-access.log`、`stable128-stages.log` 以 Chromium 覆盖同三种宽度的快捷键、输入法组合、权限回收、改为只读、未提交草稿、恢复授权和 100 项检查清单并发冲突。
+- `stable128-board.log` 和 `wk128-touch.log` 分别完成 Chromium、WebKit 的 45 次触摸。390 × 844、320 × 640、844 × 390、1366 × 720 分别使用 100%、150%、125%、150% 字号和减少动效。首次单独加测原生滑动时，在进入看板之前工作台资源加载中断，`swipe128-board.log` 保留失败。不能据此确定网络或服务原因。同一份构建复测见 `swipe2128-board.log`，双向横划后均正确吸附并可命中首卡。脚本特意拦截详情块以测试 404 与恢复，动态模块加载被取消时会打印静态资源事件。
+- 单用 CSS `:active` 做手指按下提示未通过 Chromium 持续按住的检查，见 `swipe129-board.log`。随后补充按下和取消处理，复验见 `swipe130-board.log`。真实浏览器收到 CDP 触摸事件后，当前栏继续保持黄色，手指按住另一栏时只反转该编号的底色，取消后还原且不触发切换。确认动作继续使用原生点击。这个独立补丁未计入上述从松开算起的 ABBA 数据。看板入口依赖为 187,521 B，9 块。过程截图为 `swipe130-board/touch-press.png`。此构建 `svelte-check` 零错误零警告，全站单测 1,088 项通过。
+
+### 重放触摸和逐帧对照
+
+从 `web` 目录启动，使用隔离工作区已有的 `$L` 和浏览器环境。两份构建须位于单独的 `$L/board/bundles/account编号`。脚本每趟重新取得重负载锁，允许同一隔离主机上的其他测试在两趟之间执行。
+
+```bash
+export ASTERING_TEST_PROFILE=observed42 ASTERING_LAB_DIR="$L" WIDTHS=390
+BOARD_RUN=$(mktemp -d "$L/board/mobile.XXXXXXXX")
+A=116 B=128
+measure_board() {
+  local revision=$1 series=$2 case_file=board/response
+  local record="$BOARD_RUN/$series$revision"
+  export PASSES=20 FOCUS=fast NEXT_TASKS=6 STATION_TAPS=21 ROUND_TRIP=1
+  export MEASURE_WITHOUT_SERVICE_WORKER=0 BOARD_PHASES=0
+  case "$series" in
+    frameA|frameB) case_file=appearance/performance
+            export FOCUS=frames PASSES=24 STATION_TAPS=0 NEXT_TASKS=0 ROUND_TRIP=0 ;;
+    workerA) export FOCUS=slow PASSES=2 STATION_TAPS=0 NEXT_TASKS=0 ROUND_TRIP=0 BOARD_PHASES=1 ;;
+    slowA) export FOCUS=slow PASSES=2 STATION_TAPS=0 NEXT_TASKS=0 ROUND_TRIP=0
+           export BOARD_PHASES=1 MEASURE_WITHOUT_SERVICE_WORKER=1 ;;
+  esac
+  local status=0
+  flock "$L/heavy.lock" nice -n15 ../tools/rewrite/lab run python3 -B ../tools/rewrite/preview.py \
+    --web-variant "account$revision" node --input-type=module \
+    < "../tools/rewrite/$case_file.mjs" > "$record.log" 2>&1 || status=$?
+  printf '%s\n' "$status" > "$record.exit"
+  return "$status"
+}
+measure_board "$A" cycleA && measure_board "$B" cycleA &&
+measure_board "$B" cycleB && measure_board "$A" cycleB &&
+measure_board "$A" frameA && measure_board "$B" frameA &&
+measure_board "$B" frameB && measure_board "$A" frameB &&
+measure_board "$B" slowA && measure_board "$A" slowA &&
+measure_board "$A" workerA && measure_board "$B" workerA
+python3 -B ../tools/rewrite/board/response_test.py
+python3 -B ../tools/rewrite/board/response.py "$BOARD_RUN"/cycle{A,B}{"$A","$B"}.log
+export MOBILE_REPORT="$BOARD_RUN/mobile.html"
+python3 -B ../tools/rewrite/board/mobile_report.py "$BOARD_RUN" "$A" "$B" "$MOBILE_REPORT"
+flock "$L/heavy.lock" nice -n15 node --input-type=module < ../tools/rewrite/board/touch_report.test.mjs
+```
+
+汇总器会分别列出首次、后续和整体样本。只有每版至少 20 个样本时才显示 P95，不足时给出中位数。离线图表仅输出数值和固定说明。脚本读取两组完整触控、两组跟踪与两组弱网样本，校验运行成功、设备与浏览器一致、触控动作齐全。

@@ -8,7 +8,11 @@ assert.ok(
 	LAB_LOGIN && process.env.DATABASE_URL?.endsWith('/candidate') && /^http:\/\/127\.0\.0\.1:\d+$/.test(base),
 )
 const passes = Number(PASSES)
+const roundTrip = process.env.ROUND_TRIP === '1'
+const stationTaps = Number(process.env.STATION_TAPS ?? 0)
+assert.ok(Number.isInteger(stationTaps) && stationTaps >= 0 && stationTaps <= 100)
 const steps = Number(process.env.NEXT_TASKS ?? 0)
+assert.ok(!roundTrip || steps > 0)
 assert.ok(Number.isInteger(steps) && steps >= 0 && steps <= 24)
 assert.ok(Number.isInteger(passes) && passes > 0 && passes <= 100)
 const browser = await chromium.launch()
@@ -64,15 +68,22 @@ function measure() {
 			y = Math.round(r.top + r.height / 2)
 		return button.contains(document.elementFromPoint(x, y)) ? { x, y } : null
 	}
-	globalThis.begin = ({ open, i, next }) => {
+	globalThis.begin = ({ open, i, next, back }) => {
 		if (next) {
-			const button = document.querySelector('dialog.detail[open] .navigation button[aria-label="下一项"]')
+			const label = back ? '上一项' : '下一项'
+			const button = document.querySelector(
+				'dialog.detail[open] .navigation button[aria-label="' + label + '"]',
+			)
 			if (!button || button.getAttribute('aria-disabled') === 'true' || !hit(button))
-				throw Error('Next task control is not hit-testable')
+				throw Error('Task navigation is not hit-testable')
 			timing = { marker: 'board-perf-' + visit++, open: true, id: String(next.id), title: next.title.trim() }
 			return hit(button)
 		}
-		const options = [...document.querySelectorAll(open ? card : exit)].filter(hit)
+		const options = [
+			...document.querySelectorAll(
+				open ? card : back ? 'dialog.detail[open] .tools button[aria-label="定位任务"]' : exit,
+			),
+		].filter(hit)
 		if (!options.length) throw Error('No target is hit-testable')
 		const button = options[open ? i % Math.min(options.length, 3) : 0]
 		timing = {
@@ -198,6 +209,75 @@ function journey() {
 	const nav = performance.getEntriesByType('navigation')[0]
 	return { document: [t(nav.responseStart), t(nav.responseEnd), t(nav.domContentLoadedEventEnd)], rows }
 }
+// A selected station can be active while the user's screen is still
+// scrolling. Observe both its acknowledgement and the real, hit-testable
+// task button after the track has come to rest.
+async function switchStations(p) {
+	const results = []
+	for (let i = 0; i < stationTaps; i++) {
+		const point = await p.evaluate(
+			async (index) => {
+				const raf = () => new Promise(requestAnimationFrame)
+				const selector = '[data-station]'
+				const next = document.querySelectorAll(selector)[index]
+				if (!next) throw Error('Missing station')
+				next.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+				await raf()
+				const bounds = next.getBoundingClientRect()
+				const x = Math.round(bounds.left + bounds.width / 2),
+					y = Math.round(bounds.top + bounds.height / 2)
+				if (!next.contains(document.elementFromPoint(x, y))) throw Error('Covered station')
+				if (next.getAttribute('aria-current') === 'true') throw Error('Already selected')
+				globalThis.stationFeedback = new Promise((resolve, reject) => {
+					next.addEventListener(
+						'pointerup',
+						async (e) => {
+							if (!e.isTrusted || e.pointerType !== 'touch') {
+								reject(Error('Untrusted input'))
+								return
+							}
+							const start = e.timeStamp
+							const elapsed = () => Math.round((performance.now() - start) * 10) / 10
+							let active, prev
+							while (elapsed() < 5000) {
+								await raf()
+								const track = document.querySelector('[data-track]')
+								const lane = document.querySelector('[data-lane="' + next.dataset.station + '"]')
+								if (!track || !lane?.classList.contains('active')) continue
+								active ??= elapsed()
+								const button = lane.querySelector('[data-open]')
+								if (!button) continue
+								const rect = button.getBoundingClientRect()
+								const left = track.getBoundingClientRect().left
+								const ready =
+									Math.abs(lane.getBoundingClientRect().left - left) < 1.5 &&
+									button.contains(
+										document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2),
+									)
+								if (ready && prev === track.scrollLeft) {
+									await new Promise((r) => setTimeout(r, 0))
+									resolve({ active, settled: elapsed() })
+									return
+								}
+								prev = ready ? track.scrollLeft : null
+							}
+							reject(Error('Station did not settle'))
+						},
+						{ once: true },
+					)
+					setTimeout(() => reject(Error('Missing station release')), 6000)
+				})
+				return { x, y }
+			},
+			(i + 1) % 3,
+		)
+		await p.touchscreen.tap(point.x, point.y)
+		results.push(await p.evaluate(() => globalThis.stationFeedback))
+	}
+	assert.ok(!(await p.evaluate(() => globalThis.blocked)))
+	return results
+}
+
 async function trial(width) {
 	const mobile = width <= 500
 	// A controlling service worker can return a cached or streamed response
@@ -223,15 +303,16 @@ async function trial(width) {
 	const cdp = await context.newCDPSession(p)
 	const rate = mobile ? 4 : 1
 	await cdp.send('Emulation.setCPUThrottlingRate', { rate })
-	const tap = async (open, i, next) => {
-		const { x, y } = await p.evaluate((args) => globalThis.begin(args), { open, i, next })
+	const tap = async (open, i, next, back = false) => {
+		const { x, y } = await p.evaluate((args) => globalThis.begin(args), { open, i, next, back })
 		if (mobile) await p.touchscreen.tap(x, y)
 		else await p.mouse.click(x, y)
 		return p.evaluate(() => globalThis.finish())
 	}
 	const open = [],
 		close = [],
-		next = []
+		next = [],
+		previous = []
 	const slow = FOCUS === 'slow'
 	await cdp.send('Network.enable')
 	cdp.on('Network.loadingFailed', (e) => {
@@ -257,8 +338,21 @@ async function trial(width) {
 			const start = series.findIndex((item) => item.id === active)
 			if (start < 0 || start + steps >= series.length) throw Error('Check the initial column and loaded page')
 			for (let step = 1; step <= steps; step++) next.push(await tap(true, 0, series[start + step]))
+			if (roundTrip) {
+				for (let step = steps - 1; step >= 0; step--)
+					previous.push(await tap(true, 0, series[start + step], true))
+			}
 		}
-		close.push(await tap(false, i))
+		const targetId = new URL(p.url()).searchParams.get('task')
+		close.push(await tap(false, i, undefined, roundTrip && i === 0))
+		if (roundTrip) {
+			await p.waitForFunction((id) => {
+				const button = document.activeElement
+				if (!id || button?.getAttribute('data-open') !== id) return false
+				const rect = button.getBoundingClientRect()
+				return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
+			}, targetId)
+		}
 	}
 	assert.ok(!(await p.evaluate(() => globalThis.blocked)))
 	const { load, initial, fields } = await p.evaluate(() => {
@@ -295,6 +389,7 @@ async function trial(width) {
 		}))
 		assert.ok(!(await p.evaluate(() => globalThis.blocked)))
 	}
+	const stations = stationTaps && mobile ? await switchStations(p) : undefined
 	state = await context.storageState()
 	await context.close()
 	console.log(
@@ -312,7 +407,9 @@ async function trial(width) {
 			open,
 			close,
 			next: steps ? next : undefined,
+			previous: roundTrip ? previous : undefined,
 			phases,
+			stations,
 		}),
 	)
 }
