@@ -9,7 +9,7 @@ import json
 from observe import frozen_catalog, SUITES, catalog, check_run, digest
 
 
-def verify(folder, extended=False, identity=False, records=False, access=False):
+def verify(folder, extended=False, identity=False, records=False, access=False, profiles=False):
     ledger=frozen_catalog(folder)
     registered = set(json.loads((folder/'run.json').read_text())['suites'])
     seen = set()
@@ -27,6 +27,9 @@ def verify(folder, extended=False, identity=False, records=False, access=False):
     if access:
         required.update(('teams_contract','settings_contract','credential_audit','credential_pairs',
                          'app_key_team','app_oauth','profile_patch','identity_timezones'))
+    if profiles:
+        required.update(('directory_contract','avatar_contract','bots_contract','notification_contract',
+                         'app_drive','app_client_notifications','app_notifications','app_key_profile','app_key_team'))
     for suite in sorted(required):
         if suite not in registered or (folder/(suite+'.error')).exists():
             raise SystemExit('Missing or failed suite: '+suite)
@@ -158,7 +161,7 @@ def verify(folder, extended=False, identity=False, records=False, access=False):
     if identity:
         # One successful login never substitutes for a device boundary or
         # rejected second factor. Require these in the named cross-version suites.
-        profiles = {
+        factors = {
             'identity_contract': {
                 303:[200,403],304:[204,403],305:[204,403],
                 306:[200,401,403,409],307:[200,401,403,412],
@@ -170,7 +173,7 @@ def verify(folder, extended=False, identity=False, records=False, access=False):
                 350:[200,403,412],351:[200,401,403,412],
             },
         }
-        for suite, cases in profiles.items():
+        for suite, cases in factors.items():
             for i, codes in cases.items():
                 positive.add(i)
                 for code in codes:
@@ -226,6 +229,39 @@ def verify(folder, extended=False, identity=False, records=False, access=False):
         require('app_oauth',[345],201)
         require('app_oauth',[346],204)
         local('app_oauth',[344],401)
+    if profiles:
+        # Some transport failures are injected at COMMIT, after the write
+        # statements. Require both the failure and the successful retry.
+        for suite,methods in {
+            'directory_contract':{302:[200,401],365:[200,401]},
+            'avatar_contract':{
+                64:[200,304,401,422],330:[200,400,401,422,500],331:[200,401],
+                332:[200,304,401,412,422],333:[200,401,412,422],
+            },
+            'bots_contract':{
+                308:[200,401,422],309:[201,400,401,412,422],310:[204,401,404],
+                311:[200,304,401,404],312:[200,304,401,404,422],313:[200,401,404,422],
+            },
+            'notification_contract':{
+                68:[200,401,403],145:[204,401,403,500],146:[200,401,403],
+                147:[200,401,403,500],148:[200,401],149:[200,401,403,422,500],
+                314:[201,400,401,422,500],
+            },
+        }.items():
+            for i,codes in methods.items():
+                positive.add(i)
+                for code in codes:
+                    require(suite,[i],code)
+        local('bots_contract',[310,311,312,313],412)
+        local('bots_contract',[312],409)
+        local('app_drive',[64],304)
+        local('app_notifications',range(145,150),401)
+        local('app_client_notifications',[314],409)
+        local('app_client_notifications',[68],403)
+        local('app_key_profile',[302,331,365],401)
+        local('app_key_team',[365],200)
+        local('app_key_team',[308,365],401)
+        require('anonymous_http',[145,147,149,309,310,312,313,314,330,332,333],401)
     for suite,engine,i,code in sorted(checks-seen):
         print(f'MISSING {suite} {engine} SDK-{i:03d} HTTP {code}')
     if checks-seen:
@@ -241,5 +277,6 @@ if __name__ == '__main__':
     args.add_argument('--identity',action='store_true',help='Also require device, settings and factor checks in both services.')
     args.add_argument('--records',action='store_true',help='Require feature switches, representation and concurrency checks.')
     args.add_argument('--access',action='store_true',help='Require teams, project grants, profile and token checks.')
+    args.add_argument('--profiles',action='store_true',help='Require profile, directory, avatar, bot and notification checks.')
     flags=args.parse_args()
-    verify(check_run(flags.run),flags.extended,flags.identity,flags.records,flags.access)
+    verify(check_run(flags.run),flags.extended,flags.identity,flags.records,flags.access,flags.profiles)
