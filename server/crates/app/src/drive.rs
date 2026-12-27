@@ -6,7 +6,7 @@ mod avatar;
 mod background;
 mod background_revision;
 mod blob;
-pub(crate) use blob::{mime as detect_mime, original};
+pub(crate) use blob::{check_files, mime as detect_mime, original};
 pub(crate) mod chat_images;
 mod directory_avatar;
 mod export;

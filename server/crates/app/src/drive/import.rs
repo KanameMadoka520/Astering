@@ -158,11 +158,18 @@ impl Batch {
         }
         Ok(links)
     }
-    pub(crate) fn keep(mut self) {
-        for guard in &mut self.uploads {
-            guard.keep();
+    pub(crate) async fn commit(mut self, tx: crate::access::Tx) -> Result<()> {
+        if self.files.is_empty() {
+            tx.commit().await?;
+            return Ok(());
         }
-        self.dir.take();
+        blob::commit_files(tx, || {
+            for guard in &mut self.uploads {
+                guard.keep();
+            }
+            self.dir.take();
+        })
+        .await
     }
 }
 #[derive(Default)]

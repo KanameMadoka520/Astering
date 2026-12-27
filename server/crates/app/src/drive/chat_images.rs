@@ -28,22 +28,23 @@ pub(crate) async fn attach(
     task: TaskId,
     source: &ChatImage,
     revision: i64,
-) -> Result<i64> {
+) -> Result<(i64, bool)> {
     let item = bump(db, actor.id(), source.file_id(), revision).await?;
     item.available()?;
-    let link = attachments::insert(db, actor.id(), task, source.file_id()).await?;
-    link["id"]
+    let (link, inserted) = attachments::link(db, actor.id(), task, source.file_id()).await?;
+    let id = link["id"]
         .as_i64()
         .filter(|n| *n > 0)
-        .ok_or_else(Problem::conflict)
+        .ok_or_else(Problem::conflict)?;
+    Ok((id, inserted))
 }
 
 /// A newly imported blob is removed on rollback. Mark it durable immediately
 /// before COMMIT so a lost database response cannot delete a committed file.
 pub(crate) struct Import(upload::Staged);
 impl Import {
-    pub(crate) fn keep(&mut self) {
-        self.0.pending.commit()
+    pub(crate) async fn commit(mut self, tx: crate::access::Tx) -> Result<()> {
+        blob::commit_files(tx, || self.0.pending.commit()).await
     }
 }
 pub(crate) async fn stage(app: &Application, source: &ChatImage, name: &str) -> Result<Import> {

@@ -301,6 +301,7 @@ pub(super) async fn run(cfg: &Config, opts: &[String]) -> Outcome<()> {
         }
     }
     drop(rows);
+    crate::drive::check_files(&mut tx).await?;
     if let Some(ref store) = remote {
         store
             .require_empty()

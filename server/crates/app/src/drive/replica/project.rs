@@ -121,8 +121,8 @@ impl ProjectCopies {
             background,
         })
     }
-    pub(crate) fn keep(self) {
-        self.batch.keep()
+    pub(crate) async fn commit(self, tx: crate::access::Tx) -> Result<()> {
+        self.batch.commit(tx).await
     }
 }
 

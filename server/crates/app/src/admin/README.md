@@ -33,4 +33,4 @@ tools/rewrite/lab run python3 -Bu server/crates/app/src/admin/interop.py
 
 [管理事件记录器](../../../identity/src/licensing/audit.rs) 仅在受信许可服务确认 `audit_logs` 有效且已显式设置 `ASTERING_AUDIT_ENABLED=true` 时写入。默认路径为日志目录的 `audit.log`，可用 `ASTERING_AUDIT_LOGFILE` 指定。使用管理员独占目录和 0600 的常规文件，不跟随末端符号链接，不接受硬链接。每 100 MiB 轮转，轮转时清理由本记录器产生且已保留 30 天的旧文件。可通过 `ASTERING_AUDIT_ROTATION_MAXSIZEMB` 和 `ASTERING_AUDIT_ROTATION_MAXAGE` 修改。多实例不可共用同一输出文件。
 
-目前覆盖管理员操作、拒绝、邀请增删及[登录和凭据事件](../../../../../docs/rewrite/IDENTITY.md#登录和凭据审计)。队列容量 1024，写入失败另重试两次。队列已满、进程退出或落盘失败时仍可能遗失记录，尚无持久重放和全站事件保证。授权后的正式审计验证、其余业务事件覆盖、请求来源与访问日志关联需单独验收。
+目前覆盖管理员操作、拒绝、邀请增删、[登录和凭据](../../../../../docs/rewrite/IDENTITY.md#登录和凭据审计)、[项目与团队](../../../../../docs/rewrite/IDENTITY.md#项目与团队操作)和[任务事件](../../../../../docs/rewrite/IDENTITY.md#任务审计)。队列容量 1024，写入失败另重试两次。队列已满、进程退出或落盘失败时仍可能遗失记录，尚无持久重放和全站事件保证。授权后的正式审计验证、其余业务事件覆盖、请求来源与访问日志关联需单独验收。

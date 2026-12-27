@@ -53,6 +53,9 @@ pub(crate) async fn create_batch(
     let mut tx = app.write(&actor, p).await?;
     let tasks = insert(&mut tx, &actor, p, input.tasks, None).await?;
     tx.commit().await?;
+    for id in tasks.iter().filter_map(|task| task["id"].as_i64()) {
+        app.audit(&actor, TaskEvent::Created(id));
+    }
     Ok((StatusCode::CREATED, Json(json!({"tasks":tasks}))))
 }
 

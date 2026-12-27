@@ -99,6 +99,7 @@ pub async fn position(
         .await?;
     }
     tx.commit().await?;
+    app.audit(&actor, TaskEvent::Updated(id.0));
     Ok(app.envelope(
         "TaskPosition",
         json!({"position":pos,"task_id":id,"project_view_id":v}),

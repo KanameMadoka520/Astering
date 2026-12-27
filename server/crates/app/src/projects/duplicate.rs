@@ -119,7 +119,6 @@ pub(super) async fn copy(
         }
     }
     let files = batch.persist(&mut tx, &actor).await?;
-    let has_copies = !files.copies.is_empty();
     let creator = edit::Creator::from_actor(&actor);
     let dest=sqlx::query_scalar::<_,ProjectId>(
         "INSERT INTO projects(title,owner_id,description,identifier,hex_color,
@@ -150,16 +149,7 @@ pub(super) async fn copy(
     )
     .await?;
     actor.revalidate(&mut tx).await?;
-    // Check deferred grant and graph constraints while staged replicas still
-    // have rollback guards. A lost COMMIT reply is indeterminate: never remove
-    // a file which a successful commit may have made visible.
-    if has_copies {
-        sqlx::query("SET CONSTRAINTS ALL IMMEDIATE")
-            .execute(&mut *tx)
-            .await?;
-    }
-    batch.keep();
-    tx.commit().await?;
+    batch.commit(tx).await?;
     edit::audit_created(&app, &actor, dest);
     let Json(mut data) = edit::response(&app, &actor, dest).await?;
     data.as_object_mut().unwrap().remove("$schema");

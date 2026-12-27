@@ -1,4 +1,5 @@
 use super::*;
+use crate::access::TaskEvent;
 use crate::{access::Tx, mutations::NewTask, query::stamp};
 fn periodic(name: &str) -> bool {
     matches!(
@@ -146,5 +147,15 @@ pub(super) async fn execute(
         .await
         .map_err(|_| ToolError::Denied)?;
     tx.commit().await.map_err(|_| ToolError::Unknown)?;
+    if let Some(id) = item["id"].as_i64() {
+        app.audit(
+            actor,
+            if call.function.name == "create_task" {
+                TaskEvent::Created(id)
+            } else {
+                TaskEvent::Updated(id)
+            },
+        );
+    }
     Ok(answer)
 }

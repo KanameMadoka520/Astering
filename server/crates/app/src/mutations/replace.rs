@@ -172,6 +172,7 @@ async fn apply(
     ids: &[i64],
     edits: Changes,
 ) -> Result<Vec<Value>> {
+    let mut assignments = Vec::new();
     let (mut tx, projects) = lock(app, actor, ids, edits.destination).await?;
     if let Some(target) = edits.destination {
         let moving: Vec<i64> = ids
@@ -198,7 +199,8 @@ async fn apply(
         for &key in ids {
             let project = edits.destination.unwrap_or(projects[&key]);
             if let Some(list) = &edits.assignees {
-                tasks::assign(&mut tx, project, TaskId(key), actor, list, true).await?;
+                assignments
+                    .extend(tasks::assign(&mut tx, project, TaskId(key), actor, list, true).await?);
             }
             if !edits.ops.is_empty() {
                 apply_patch(app, &mut tx, actor, TaskId(key), project, edits.ops.clone()).await?;
@@ -223,6 +225,12 @@ async fn apply(
         .map(|id| expanded.remove(id).ok_or_else(Problem::no_task))
         .collect::<Result<Vec<_>>>()?;
     tx.commit().await?;
+    for event in assignments {
+        app.audit(actor, event);
+    }
+    for &id in ids {
+        app.audit(actor, TaskEvent::Updated(id));
+    }
     Ok(result)
 }
 

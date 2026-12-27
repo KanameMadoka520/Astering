@@ -55,8 +55,7 @@ pub(super) async fn upload(
     .bind(Utc::now().naive_utc())
     .execute(&mut *tx)
     .await?;
-    stage.pending.commit();
-    tx.commit().await?;
+    blob::commit_files(tx, || stage.pending.commit()).await?;
     Ok(app.envelope(
         "Message",
         json!({"message":"Avatar was uploaded successfully."}),

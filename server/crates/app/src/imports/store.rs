@@ -121,10 +121,7 @@ pub(super) async fn write(
     }
     actor.revalidate(&mut tx).await?;
     super::complete(&mut tx, actor.id(), run).await?;
-    // Only the outcome of COMMIT can be ambiguous. Do not lose data on
-    // connection interruption after PostgreSQL has already persisted it.
-    batch.keep();
-    tx.commit().await?;
+    batch.commit(tx).await?;
     Ok(())
 }
 

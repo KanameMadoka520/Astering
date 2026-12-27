@@ -131,6 +131,24 @@ impl Pending {
     }
 }
 
+/// Run before publishing a directory or dropping any rollback guard. PostgreSQL
+/// can still reject a whole batch here, with every original still recoverable.
+pub(crate) async fn check_files(db: &mut PgConnection) -> sqlx::Result<()> {
+    sqlx::query("SET CONSTRAINTS ALL IMMEDIATE")
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Hold all rollback guards through constraint checking. Once COMMIT starts,
+/// even cancellation or a lost response may follow durable metadata. Disarm
+/// synchronously with no intervening await, and never retry the write here.
+pub(super) async fn commit_files(mut tx: crate::access::Tx, keep: impl FnOnce()) -> Result<()> {
+    check_files(&mut tx).await?;
+    keep();
+    tx.commit().await?;
+    Ok(())
+}
 impl Drop for Pending {
     fn drop(&mut self) {
         if self.staging || !self.keep {

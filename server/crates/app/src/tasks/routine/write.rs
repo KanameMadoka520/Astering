@@ -1,4 +1,5 @@
 use super::*;
+use crate::access::TaskEvent;
 use mutations::{Op, begin_task, scalar_patch};
 
 fn stale() -> Problem {
@@ -127,6 +128,7 @@ async fn receipt(
         fields.remove("max_permission");
     }
     tx.commit().await?;
+    app.audit(actor, TaskEvent::Updated(id.0));
     Ok(app.envelope("Task", task.0))
 }
 

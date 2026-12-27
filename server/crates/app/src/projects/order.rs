@@ -1,6 +1,7 @@
 //! A version covers the whole view, even when the member list is paged
 //! or only one manual column is shown. Never accept guessed float positions.
 use super::*;
+use crate::access::TaskEvent;
 use axum::http::{StatusCode, header};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashSet};
@@ -226,7 +227,17 @@ async fn update(
 
     let result = apply(&mut tx, p, v, req).await?;
     tx.commit().await?;
+    audit(&app, &actor, &result);
     Ok(app.envelope("TaskOrderResult", result))
+}
+/// Only positions selected by the locked order planner count. A stale
+/// version or an unchanged sequence must not claim any task updates.
+pub(crate) fn audit(app: &Application, actor: &dyn crate::access::Subject, result: &Value) {
+    for change in result["changed_positions"].as_array().into_iter().flatten() {
+        if let Some(id) = change["task_id"].as_i64() {
+            app.audit(actor, TaskEvent::Updated(id));
+        }
+    }
 }
 pub(crate) async fn inspect(
     db: &mut PgConnection,

@@ -167,8 +167,7 @@ async fn generate(
         .bind(uid)
         .execute(&mut *tx)
         .await?;
-    tx.commit().await?;
-    pending.commit();
+    blob::commit_files(tx, || pending.commit()).await?;
     // A mail outage must not invalidate an archive already available to its owner.
     if app.0.auth.notify_export_ready(uid, id).await.is_err() {
         tracing::warn!("Private export published, but mail could not be queued");

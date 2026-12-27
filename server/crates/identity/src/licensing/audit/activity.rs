@@ -1,8 +1,10 @@
 //! .81 collaboration events. Project and task contents are not in the type.
 //! A committed action accepts a verified subject, never a request-supplied ID.
+mod tasks;
 use super::{Writer, envelope};
 use crate::{ApiKey, CalendarUser, Identity, Link, Principal};
 use serde_json::{Value, json};
+pub use tasks::TaskEvent;
 
 pub enum AuditActor<'a> {
     Session(&'a Principal),
@@ -13,6 +15,7 @@ pub enum AuditActor<'a> {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Activity {
+    Task(TaskEvent),
     ProjectCreated(i64),
     ProjectUpdated(i64),
     ProjectDeleted(i64),
@@ -62,6 +65,7 @@ impl Activity {
     fn entry(self, actor: i64, system: bool) -> Value {
         use Activity::*;
         let (action, kind, id, attributes) = match self {
+            Task(change) => change.project(),
             ProjectCreated(id) => ("project.created", "project", id, Value::Null),
             ProjectUpdated(id) => ("project.updated", "project", id, Value::Null),
             ProjectDeleted(id) => ("project.deleted", "project", id, Value::Null),

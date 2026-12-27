@@ -3,6 +3,7 @@
 //! operation is rebuilt in a fresh transaction. No stale membership grant
 //! or guessed user, task or label ID can make an otherwise private link.
 use super::*;
+use crate::access::TaskEvent;
 use crate::{
     Result,
     access::{AccountActor, SharedActor, Tx},
@@ -230,7 +231,7 @@ pub(super) async fn execute(
     if plan != *approved || op.is_nil() {
         return Err(ToolError::Conflict);
     }
-    let mut result = apply(&mut tx, actor, &plan, edit)
+    let (mut result, events) = apply(&mut tx, actor, &plan, edit)
         .await
         .map_err(map_error)?;
     actor
@@ -239,14 +240,23 @@ pub(super) async fn execute(
         .await
         .map_err(|_| ToolError::Denied)?;
     tx.commit().await.map_err(|_| ToolError::Unknown)?;
+    for event in events {
+        app.audit(actor, event);
+    }
     result["verified"] = true.into();
     result["operation_id"] = json!(op);
     Ok(result)
 }
-async fn apply(db: &mut PgConnection, actor: &Actor, plan: &Plan, edit: Edit) -> Result<Value> {
+async fn apply(
+    db: &mut PgConnection,
+    actor: &Actor,
+    plan: &Plan,
+    edit: Edit,
+) -> Result<(Value, Vec<TaskEvent>)> {
+    let mut events = Vec::new();
     if matches!(edit, Edit::Label) {
         let row = labels::new_in(db, actor, &plan.after).await?;
-        return Ok(read::pick(&row, &["id", "title", "hex_color"]));
+        return Ok((read::pick(&row, &["id", "title", "hex_color"]), events));
     }
     let p = ProjectId(*plan.project_ids.first().ok_or_else(Problem::invalid)?);
     let mut result = plan.after.clone();
@@ -255,14 +265,32 @@ async fn apply(db: &mut PgConnection, actor: &Actor, plan: &Plan, edit: Edit) ->
     match edit {
         Edit::Link(task, label, true) => {
             labels::attach_in(db, actor, task, label).await?;
+            events.push(TaskEvent::Updated(task.0));
         }
-        Edit::Link(task, label, false) => labels::detach_in(db, task, label).await?,
-        Edit::Assign(task, uid, true) => tasks::assign(db, p, task, actor, &[uid], false).await?,
-        Edit::Assign(task, uid, false) => assignees::remove_in(db, p, task, uid).await?,
+        Edit::Link(task, label, false) => {
+            labels::detach_in(db, task, label).await?;
+            events.push(TaskEvent::Updated(task.0));
+        }
+        Edit::Assign(task, uid, add) => {
+            events = if add {
+                tasks::assign(db, p, task, actor, &[uid], false).await?
+            } else {
+                assignees::remove_in(db, p, task, uid).await?
+            };
+            if !events.is_empty() {
+                events.push(TaskEvent::Updated(task.0));
+            }
+        }
         Edit::Post(task, body) => {
             let row = discussion::create_in(db, actor, p, task, &body).await?;
             // The .81 API uses id for the persisted comment, not its parent.
             // Keep both explicit IDs for agents following up a prior response.
+            if let Some(comment) = row["id"].as_i64() {
+                events.push(TaskEvent::CommentCreated {
+                    task: task.0,
+                    comment,
+                });
+            }
             result["comment_id"] = row["id"].clone();
             for key in ["id", "comment", "created", "updated"] {
                 result[key] = row[key].clone();
@@ -271,14 +299,18 @@ async fn apply(db: &mut PgConnection, actor: &Actor, plan: &Plan, edit: Edit) ->
         }
         Edit::Relate(a, b, kind, true) => {
             let row = relations::create_in(db, actor, a, b, &kind).await?;
+            events.push(relations::change(a, b, &kind, true)?);
             result["relation_id"] = row["id"].clone();
             result["task_id"] = row["task_id"].clone();
             result["created"] = row["created"].clone();
             result["created_by"] = read::pick(&row["created_by"], &["id", "name", "username"]);
         }
-        Edit::Relate(a, b, kind, false) => relations::remove_in(db, a, b, &kind).await?,
+        Edit::Relate(a, b, kind, false) => {
+            relations::remove_in(db, a, b, &kind).await?;
+            events.push(relations::change(a, b, &kind, false)?);
+        }
         Edit::Label => return Err(Problem::invalid()),
     }
     result["success"] = true.into();
-    Ok(result)
+    Ok((result, events))
 }

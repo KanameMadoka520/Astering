@@ -22,7 +22,7 @@ mod deletion;
 pub use deletion::check_account_removal;
 mod invites;
 mod licensing;
-pub use licensing::{Activity, AuditActor, AuditOptions};
+pub use licensing::{Activity, AuditActor, AuditOptions, TaskEvent};
 mod recovery;
 mod registration;
 mod replay;

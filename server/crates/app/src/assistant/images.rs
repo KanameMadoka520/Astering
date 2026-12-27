@@ -2,6 +2,7 @@
 //! a server-authorized chat image can supply a replacement source. There
 //! is no URL, HTML fragment, account or file ID parameter on these tools.
 use super::*;
+use crate::access::TaskEvent;
 use crate::{access::Tx, drive::chat_images, mutations::Op};
 use astering_conversations::ChatImage;
 use lol_html::{Settings, doc_text, element, end_tag, rewrite_str};
@@ -362,7 +363,7 @@ pub(super) async fn execute(
     if &plan != expected {
         return Err(ToolError::Conflict);
     }
-    let link = match (source, revision) {
+    let attached = match (source, revision) {
         (Some(image), Some(rev)) => Some(
             chat_images::attach(&mut tx, &actor, task, image, rev)
                 .await
@@ -371,6 +372,7 @@ pub(super) async fn execute(
         (None, None) => None,
         _ => return Err(ToolError::Conflict),
     };
+    let link = attached.map(|(id, _)| id);
     let name = call.function.name.clone();
     let next = tokio::task::spawn_blocking(move || {
         Layout::parse(&body)?.edit(&body, &name, &plan.after, link)
@@ -410,6 +412,16 @@ pub(super) async fn execute(
         .await
         .map_err(|_| ToolError::Denied)?;
     tx.commit().await.map_err(|_| ToolError::Unknown)?;
+    if let Some((attachment, true)) = attached {
+        app.audit(
+            &actor,
+            TaskEvent::Attached {
+                task: task.0,
+                attachment,
+            },
+        );
+    }
+    app.audit(&actor, TaskEvent::Updated(task.0));
     Ok(answer)
 }
 #[cfg(test)]

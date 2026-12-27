@@ -1,6 +1,7 @@
 //! The preview and commit paths use the same ACL, project locks and
 //! snapshot. Do not retain transactions while waiting for user approval.
 use super::*;
+use crate::access::TaskEvent;
 use crate::mutations::targets;
 use placement::Position;
 
@@ -411,6 +412,8 @@ pub(in crate::assistant) async fn execute(
     if op.is_nil() || &actual != plan {
         return Err(ToolError::Conflict);
     }
+    let ordered = matches!(change, Change::Order);
+    let mut updated = None;
     let mut receipt = match change {
         Change::Order => order::commit(&mut tx, p, v, args)
             .await
@@ -526,6 +529,9 @@ pub(in crate::assistant) async fn execute(
             {
                 return Err(ToolError::Conflict);
             }
+            if moved["task"].is_object() {
+                updated = Some(task);
+            }
             targets::verify(&mut tx, task, &others)
                 .await
                 .map_err(map_error)?;
@@ -534,6 +540,7 @@ pub(in crate::assistant) async fn execute(
                 "effects":effects(plan),"other_board_count":others.len()})
         }
         Change::Policy(task) => {
+            updated = Some(task);
             let changed = mutations::apply_policy(&mut tx, p, task, v, args)
                 .await
                 .map_err(map_error)?;
@@ -561,6 +568,12 @@ pub(in crate::assistant) async fn execute(
         .await
         .map_err(|_| ToolError::Denied)?;
     tx.commit().await.map_err(|_| ToolError::Unknown)?;
+    if ordered {
+        order::audit(app, &actor, &receipt);
+    }
+    if let Some(task) = updated {
+        app.audit(&actor, TaskEvent::Updated(task.0));
+    }
     Ok(receipt)
 }
 

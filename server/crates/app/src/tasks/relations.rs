@@ -1,5 +1,6 @@
 use super::*;
 use crate::access::AccountActor;
+use crate::access::TaskEvent;
 use crate::access::Tx;
 use axum::{
     http::StatusCode,
@@ -28,6 +29,25 @@ fn inverse(kind: &str) -> Result<&'static str> {
         "copiedfrom" => "copiedto",
         "copiedto" => "copiedfrom",
         _ => return Err(Problem::invalid()),
+    })
+}
+
+/// Round-trip through the inverse table to use the exact validated static
+/// label, never a body or URL captured from the caller.
+pub(crate) fn change(a: TaskId, b: TaskId, kind: &str, added: bool) -> Result<TaskEvent> {
+    let kind = inverse(inverse(kind)?)?;
+    Ok(if added {
+        TaskEvent::Related {
+            task: a.0,
+            other: b.0,
+            kind,
+        }
+    } else {
+        TaskEvent::Unrelated {
+            task: a.0,
+            other: b.0,
+            kind,
+        }
     })
 }
 
@@ -117,8 +137,10 @@ async fn create(
     let b = edge.other_task_id;
     let kind = edge.relation_kind;
     let mut tx = gate(&app, &actor, a, b).await?;
+    let event = change(a, b, &kind, true)?;
     let data = create_in(&mut tx, &actor, a, b, &kind).await?;
     tx.commit().await?;
+    app.audit(&actor, event);
     Ok((StatusCode::CREATED, app.envelope("TaskRelation", data)))
 }
 
@@ -185,8 +207,10 @@ async fn remove(
     Path((a, kind, b)): Path<(TaskId, String, TaskId)>,
 ) -> Result<StatusCode> {
     let mut tx = gate(&app, &actor, a, b).await?;
+    let event = change(a, b, &kind, false)?;
     remove_in(&mut tx, a, b, &kind).await?;
     tx.commit().await?;
+    app.audit(&actor, event);
     Ok(StatusCode::NO_CONTENT)
 }
 

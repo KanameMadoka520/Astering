@@ -1,6 +1,7 @@
 //! Duplicate a task, preserving the original's lineage but none of its
 //! completion events, private favorites, comments or check-in history.
 use super::*;
+use crate::access::TaskEvent;
 use axum::http::{HeaderMap, StatusCode};
 use uuid::Uuid;
 
@@ -52,9 +53,11 @@ pub(super) async fn copy(
         .flatten()
         .filter_map(|member| member["id"].as_i64())
         .collect::<Vec<_>>();
-    if !members.is_empty() {
-        assign(&mut tx, project, id, &actor, &members, false).await?;
-    }
+    let assignments = if !members.is_empty() {
+        assign(&mut tx, project, id, &actor, &members, false).await?
+    } else {
+        Vec::new()
+    };
     sqlx::query(
         "INSERT INTO task_routines(task_id,enabled,paused,timezone,period,reset_hour,reset_minute,
         week_start,month_day,target,unit,revision,created,updated)
@@ -92,8 +95,33 @@ pub(super) async fn copy(
     .await?;
     let mut item = one(&mut tx, &actor, id).await?;
     item["positions"] = created["positions"].clone();
-    files.keep();
-    tx.commit().await?;
+    files.commit(tx).await?;
+    app.audit(&actor, TaskEvent::Created(id.0));
+    for event in assignments {
+        app.audit(&actor, event);
+    }
+    for attachment in item["attachments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row["id"].as_i64())
+    {
+        app.audit(
+            &actor,
+            TaskEvent::Attached {
+                task: id.0,
+                attachment,
+            },
+        );
+    }
+    app.audit(
+        &actor,
+        TaskEvent::Related {
+            task: id.0,
+            other: source.0,
+            kind: "copiedfrom",
+        },
+    );
     Ok((
         StatusCode::CREATED,
         app.envelope("TaskDuplicate", json!({"duplicated_task":item})),

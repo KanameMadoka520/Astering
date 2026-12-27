@@ -1,3 +1,4 @@
+use crate::access::TaskEvent;
 use crate::{
     Application, Problem, Result,
     access::{BucketId, ProjectId, SharedActor, Subject, TaskId, Tx, ViewId},
@@ -184,6 +185,9 @@ pub async fn create(
     let mut tx = app.write(&actor, p).await?;
     let item = create_in(&mut tx, &actor, p, task, uuid::Uuid::new_v4()).await?;
     tx.commit().await?;
+    if let Some(id) = item["id"].as_i64() {
+        app.audit(&actor, TaskEvent::Created(id));
+    }
     Ok((StatusCode::CREATED, app.envelope("Task", item)))
 }
 
@@ -291,6 +295,9 @@ pub async fn move_card(
 
     let result = move_in(&app, &actor, &mut tx, (p, v, b), req).await?;
     tx.commit().await?;
+    if result["task"].is_object() {
+        app.audit(&actor, TaskEvent::Updated(id.0));
+    }
     Ok(app.envelope("TaskBucket", result))
 }
 /// Never use a saved filter's ownership to authorize a task write.
@@ -414,8 +421,12 @@ pub async fn patch(
         return Ok(app.envelope("Task", transfer::patch(&app, &actor, id, ops).await?));
     }
     let (mut tx, p) = begin_task(&app, &actor, id, None).await?;
+    let updated = ops.iter().any(|op| op.op != "test");
     let item = apply_patch(&app, &mut tx, &actor, id, p, ops).await?;
     tx.commit().await?;
+    if updated {
+        app.audit(&actor, TaskEvent::Updated(id.0));
+    }
     Ok(app.envelope("Task", item))
 }
 

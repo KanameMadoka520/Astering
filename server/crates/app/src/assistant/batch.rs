@@ -2,6 +2,7 @@
 //! Lock the union of source and destination projects once, then task rows
 //! in numeric order. A stale approval or one failed item rolls back the lot.
 use super::*;
+use crate::access::TaskEvent;
 use crate::{
     access::{Access, Tx},
     mutations::Op,
@@ -235,6 +236,16 @@ pub(super) async fn execute(
         .await
         .map_err(|_| ToolError::Denied)?;
     tx.commit().await.map_err(|_| ToolError::Unknown)?;
+    for id in rows.iter().filter_map(|row| row["id"].as_i64()) {
+        app.audit(
+            actor,
+            if name == "delete_task" {
+                TaskEvent::Deleted(id)
+            } else {
+                TaskEvent::Updated(id)
+            },
+        );
+    }
     let mut answer = if name == "bulk_update_tasks" {
         json!({"updated":rows.len(),"items":rows})
     } else {

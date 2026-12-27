@@ -1,4 +1,5 @@
 use super::*;
+use crate::access::TaskEvent;
 use crate::access::{SharedActor, Subject};
 use axum::http::StatusCode;
 use mutations::{Op, begin_task, clean, scalar_patch};
@@ -183,6 +184,15 @@ async fn create(
     let (mut tx, p) = begin_task(&app, &actor, id, None).await?;
     let row = create_in(&mut tx, &actor, p, id, &text).await?;
     tx.commit().await?;
+    if let Some(comment) = row["id"].as_i64() {
+        app.audit(
+            &actor,
+            TaskEvent::CommentCreated {
+                task: id.0,
+                comment,
+            },
+        );
+    }
     Ok((StatusCode::CREATED, Json(row)))
 }
 
@@ -249,6 +259,13 @@ async fn save(
     .await?;
     crate::notifications::events::comment(&mut tx, &actor, p, id, cid, &text, true).await?;
     tx.commit().await?;
+    app.audit(
+        &actor,
+        TaskEvent::CommentUpdated {
+            task: id.0,
+            comment: cid,
+        },
+    );
     Ok(Json(
         json!({"id":cid,"comment":text,"author":null,"reactions":null,"created":stamp(None),"updated":stamp(Some(updated))}),
     ))
@@ -287,5 +304,12 @@ async fn remove(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    app.audit(
+        &actor,
+        TaskEvent::CommentDeleted {
+            task: id.0,
+            comment: cid,
+        },
+    );
     Ok(StatusCode::NO_CONTENT)
 }

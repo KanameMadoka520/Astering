@@ -129,5 +129,6 @@ pub(super) async fn patch(
         apply_patch(app, &mut tx, actor, id, current, ops).await?
     };
     tx.commit().await?;
+    app.audit(actor, TaskEvent::Updated(id.0));
     Ok(value)
 }

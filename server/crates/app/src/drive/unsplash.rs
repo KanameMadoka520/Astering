@@ -165,8 +165,7 @@ async fn choose(
     .execute(&mut *tx)
     .await?;
     let released = background::set(&mut tx, project, id, &photo.blur).await?;
-    pending.commit();
-    tx.commit().await?;
+    blob::commit_files(tx, || pending.commit()).await?;
     reap_attachments(&app, &released).await;
     crate::projects::background_response(&app, &actor, project).await
 }

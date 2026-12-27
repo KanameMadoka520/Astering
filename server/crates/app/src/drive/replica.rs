@@ -169,11 +169,18 @@ impl Replicas {
 
     /// Disarm immediately before COMMIT. An ambiguous database commit must
     /// retain originals, even if an orphan check will be needed after a crash.
-    pub(crate) fn keep(mut self) {
-        for guard in &mut self.uploads {
-            guard.keep();
+    pub(crate) async fn commit(mut self, tx: crate::access::Tx) -> Result<()> {
+        if self.files.is_empty() {
+            tx.commit().await?;
+            return Ok(());
         }
-        self.dir.take();
+        blob::commit_files(tx, || {
+            for guard in &mut self.uploads {
+                guard.keep();
+            }
+            self.dir.take();
+        })
+        .await
     }
 }
 

@@ -1,6 +1,7 @@
 //! The v2 delete operation is a soft delete. In particular it must never
 //! reap the underlying file, history, comments or factual check-ins.
 use super::*;
+use crate::access::TaskEvent;
 use axum::http::{HeaderMap, StatusCode};
 
 pub(super) async fn remove(
@@ -23,6 +24,7 @@ pub(super) async fn remove(
     }
     remove_in(&mut tx, &actor, project, id).await?;
     tx.commit().await?;
+    app.audit(&actor, TaskEvent::Deleted(id.0));
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -2,6 +2,7 @@
 //! paths point to the same numeric original.
 use super::*;
 use crate::access::SharedActor;
+use crate::access::TaskEvent;
 use crate::{mutations::begin_task, tasks};
 use axum::extract::RawQuery;
 use sqlx::Row;
@@ -51,11 +52,25 @@ pub(super) async fn insert(
     task: TaskId,
     id: i64,
 ) -> Result<Value> {
+    let (row, inserted) = link(db, uid, task, id).await?;
+    // Uploads and replicas reserve new file IDs, never a pre-existing link.
+    if !inserted {
+        return Err(Problem::conflict());
+    }
+    Ok(row)
+}
+
+pub(super) async fn link(
+    db: &mut PgConnection,
+    uid: i64,
+    task: TaskId,
+    id: i64,
+) -> Result<(Value, bool)> {
     // Callers hold the task row lock. Reattaching an original is idempotent.
-    sqlx::query("INSERT INTO task_attachments(task_id,file_id,created_by_id,created)
+    let inserted=sqlx::query("INSERT INTO task_attachments(task_id,file_id,created_by_id,created)
         SELECT $1,$2,$3,$4 WHERE NOT EXISTS(SELECT FROM task_attachments WHERE task_id=$1 AND file_id=$2)")
         .bind(task).bind(id).bind(uid).bind(Utc::now().naive_utc()).execute(&mut *db).await?;
-    Ok(
+    Ok((
         sqlx::query_as::<_, Attachment>(&format!(
             "{SELECT} AND a.file_id=$2 ORDER BY a.id LIMIT 1"
         ))
@@ -64,7 +79,8 @@ pub(super) async fn insert(
         .fetch_one(db)
         .await?
         .json(),
-    )
+        inserted.rows_affected() == 1,
+    ))
 }
 
 #[derive(Deserialize)]
@@ -83,9 +99,18 @@ pub(super) async fn attach(
     let item = bump(&mut tx, actor.id(), id, body.revision).await?;
     item.available()?;
     item.file.check(&app)?;
-    let value = insert(&mut tx, actor.id(), body.task_id, id).await?;
+    let (value, inserted) = link(&mut tx, actor.id(), body.task_id, id).await?;
     actor.revalidate(&mut tx).await?;
     tx.commit().await?;
+    if inserted && let Some(attachment) = value["id"].as_i64() {
+        app.audit(
+            &actor,
+            TaskEvent::Attached {
+                task: body.task_id.0,
+                attachment,
+            },
+        );
+    }
     Ok(app.envelope("TaskAttachment", value))
 }
 
@@ -234,6 +259,13 @@ pub(super) async fn remove(
         }
     }
     tx.commit().await?;
+    app.audit(
+        &actor,
+        TaskEvent::Detached {
+            task: task.0,
+            attachment: id,
+        },
+    );
     reap_attachments(&app, &[file]).await;
     Ok(StatusCode::NO_CONTENT)
 }

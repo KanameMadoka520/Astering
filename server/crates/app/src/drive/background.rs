@@ -56,8 +56,7 @@ pub(super) async fn upload(
     stage.save(&mut tx, actor.id()).await?;
     let released = set(&mut tx, id, stage.file.id, &hash).await?;
     actor.revalidate(&mut tx).await?;
-    stage.pending.commit();
-    tx.commit().await?;
+    blob::commit_files(tx, || stage.pending.commit()).await?;
     reap_attachments(&app, &released).await;
     crate::projects::background_response(&app, &actor, id).await
 }

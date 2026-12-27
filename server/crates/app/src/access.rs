@@ -34,11 +34,11 @@ id!(ProjectId);
 id!(ViewId);
 id!(TaskId);
 id!(BucketId);
-pub(crate) use astering_identity::Activity;
+pub(crate) use astering_identity::{Activity, TaskEvent};
 impl Application {
     /// The caller has already checked, revalidated and committed the change.
     /// No actor ID, label or event name is accepted from the request body.
-    pub(crate) fn audit(&self, actor: &dyn Subject, event: Activity) {
+    pub(crate) fn audit(&self, actor: &dyn Subject, event: impl Into<Activity>) {
         use astering_identity::AuditActor;
         let source = match actor.subject() {
             SubjectRef::Human(person) => AuditActor::Session(&person.0),
@@ -46,7 +46,7 @@ impl Application {
             SubjectRef::Calendar(person) => AuditActor::Calendar(person),
             SubjectRef::Key(key) => AuditActor::Key(key),
         };
-        self.0.auth.record_activity(source, event)
+        self.0.auth.record_activity(source, event.into())
     }
 }
 pub type Tx = Transaction<'static, Postgres>;

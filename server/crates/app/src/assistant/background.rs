@@ -180,7 +180,7 @@ pub(super) async fn execute(
     let actor = Actor(principal.clone());
     // File creation and fsync precede SQL locks. A prepared import rolls back
     // on all early returns, including changed permissions and stale reviews.
-    let mut import = if let Some(source) = source.filter(|s| s.file_id() == 0) {
+    let import = if let Some(source) = source.filter(|s| s.file_id() == 0) {
         let args = catalog::arguments(call)?;
         let (_, _, name) = source
             .provenance(
@@ -232,9 +232,10 @@ pub(super) async fn execute(
         result["project_id"] = json!(project);
         result["has_background"] = (id > 0).into();
     }
-    if let Some(stage) = import.as_mut() {
-        stage.keep()
+    if let Some(stage) = import {
+        stage.commit(tx).await.map_err(|_| ToolError::Unknown)?;
+    } else {
+        tx.commit().await.map_err(|_| ToolError::Unknown)?;
     }
-    tx.commit().await.map_err(|_| ToolError::Unknown)?;
     Ok(result)
 }

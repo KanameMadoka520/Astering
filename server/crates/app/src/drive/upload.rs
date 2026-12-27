@@ -1,6 +1,7 @@
 //! Stream the form once. Only complete, durable originals enter the transaction.
 //! No DB connection or project lock is held while a client sends multipart data.
 use super::*;
+use crate::access::TaskEvent;
 use crate::access::{SharedActor, Subject};
 use crate::mutations::begin_task;
 use axum::extract::{
@@ -101,9 +102,7 @@ pub(super) async fn personal(
     item.save(&mut tx, actor.id()).await?;
     let result = owned(&mut tx, actor.id(), item.file.id, false).await?;
     actor.revalidate(&mut tx).await?;
-    // Commit can fail with an uncertain outcome. Preserve the bytes then.
-    item.pending.commit();
-    tx.commit().await?;
+    blob::commit_files(tx, || item.pending.commit()).await?;
     Ok(app.envelope("DriveFile", result.json()))
 }
 
@@ -143,10 +142,25 @@ pub(super) async fn task(
         item.save(&mut tx, actor.id()).await?;
         results.push(attachments::insert(&mut tx, actor.id(), id, item.file.id).await?);
     }
-    for item in &mut staged {
-        item.pending.commit()
+    if staged.is_empty() {
+        tx.commit().await?;
+    } else {
+        blob::commit_files(tx, || {
+            for item in &mut staged {
+                item.pending.commit();
+            }
+        })
+        .await?;
     }
-    tx.commit().await?;
+    for attachment in results.iter().filter_map(|item| item["id"].as_i64()) {
+        app.audit(
+            &actor,
+            TaskEvent::Attached {
+                task: id.0,
+                attachment,
+            },
+        );
+    }
     let errors = (!errors.is_empty()).then_some(errors);
     Ok((
         StatusCode::CREATED,

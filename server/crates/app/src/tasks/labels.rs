@@ -2,6 +2,7 @@
 //! can see it while it is used on at least one of their readable live tasks.
 use super::*;
 use crate::access::AccountActor;
+use crate::access::TaskEvent;
 use crate::{
     mutations::{Op, begin_task, clean, color_valid, scalar_patch},
     query::conditional,
@@ -319,6 +320,7 @@ async fn attach(
     let (mut tx, _) = begin_task(&app, &actor, task, None).await?;
     let time = attach_in(&mut tx, &actor, task, req.label_id).await?;
     tx.commit().await?;
+    app.audit(&actor, TaskEvent::Updated(task.0));
     Ok((
         StatusCode::CREATED,
         app.envelope(
@@ -349,6 +351,7 @@ async fn detach(
     let (mut tx, _) = begin_task(&app, &actor, task, None).await?;
     detach_in(&mut tx, task, id).await?;
     tx.commit().await?;
+    app.audit(&actor, TaskEvent::Updated(task.0));
     Ok(StatusCode::NO_CONTENT)
 }
 pub(crate) async fn detach_in(db: &mut PgConnection, task: TaskId, id: i64) -> Result<()> {
@@ -397,5 +400,6 @@ async fn replace(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+    app.audit(&actor, TaskEvent::Updated(task.0));
     Ok(app.envelope("LabelTaskBulk", json!({"labels":labels})))
 }

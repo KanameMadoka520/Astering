@@ -81,6 +81,7 @@ async fn change(
     let p = board::saved::task_view(&app, &actor, &mut tx, id, p, v, true).await?;
     let item = apply(&mut tx, p, id, v, input).await?;
     tx.commit().await?;
+    app.audit(&actor, TaskEvent::Updated(id.0));
     Ok(app.envelope("TaskRepeatBucketPolicy", item))
 }
 pub(crate) async fn apply_policy(

@@ -3,7 +3,7 @@
 //! numeric database row IDs, never bearer strings, hashes or device names.
 mod activity;
 use super::{AuditOptions, Event};
-pub use activity::{Activity, AuditActor};
+pub use activity::{Activity, AuditActor, TaskEvent};
 use chrono::Utc;
 use serde_json::{Value, json};
 use std::{

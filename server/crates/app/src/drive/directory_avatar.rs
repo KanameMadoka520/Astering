@@ -117,11 +117,12 @@ impl Application {
                 return Err(CHANGED);
             }
         }
-        if !reuse {
+        if reuse {
+            tx.commit().await?;
+        } else {
             upload::store_metadata(&mut tx, uid, &file).await?;
-            pending.commit();
+            blob::commit_files(tx, || pending.commit()).await?;
         }
-        tx.commit().await?;
         Ok(())
     }
 

@@ -1,6 +1,7 @@
 //! Assignment does not grant access. Check recipients under the same ordered
 //! project and task locks as writes and permission revocation.
 use super::*;
+use crate::access::TaskEvent;
 use axum::{http::StatusCode, routing::delete};
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -138,7 +139,7 @@ pub(crate) async fn assign(
     actor: &dyn Subject,
     requested: &[i64],
     replace: bool,
-) -> Result<()> {
+) -> Result<Vec<TaskEvent>> {
     let old = sqlx::query_scalar::<_, i64>("SELECT user_id FROM task_assignees WHERE task_id=$1")
         .bind(id)
         .fetch_all(&mut *db)
@@ -157,12 +158,18 @@ pub(crate) async fn assign(
         adding.push(uid);
     }
     validate(db, p, &adding).await?;
+    let mut changes = Vec::new();
     if replace {
-        sqlx::query("DELETE FROM task_assignees WHERE task_id=$1 AND NOT(user_id=ANY($2))")
+        let removed=sqlx::query_scalar::<_,i64>("DELETE FROM task_assignees WHERE task_id=$1 AND NOT(user_id=ANY($2)) RETURNING user_id")
             .bind(id)
             .bind(requested)
-            .execute(&mut *db)
+            .fetch_all(&mut *db)
             .await?;
+        changes.extend(
+            removed
+                .into_iter()
+                .map(|user| TaskEvent::Unassigned { task: id.0, user }),
+        );
     }
     if !adding.is_empty() {
         sqlx::query(
@@ -176,7 +183,13 @@ pub(crate) async fn assign(
         crate::notifications::subscriptions::implicit(db, id, p, &adding).await?;
         crate::notifications::events::assigned(db, actor, p, id, &adding).await?;
     }
-    touch(db, p).await
+    touch(db, p).await?;
+    changes.extend(
+        adding
+            .into_iter()
+            .map(|user| TaskEvent::Assigned { task: id.0, user }),
+    );
+    Ok(changes)
 }
 async fn touch(db: &mut PgConnection, p: ProjectId) -> Result<()> {
     sqlx::query("UPDATE projects SET updated=clock_timestamp() WHERE id=$1")
@@ -192,8 +205,9 @@ async fn add(
     Json(data): Json<Addition>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let (mut tx, p) = mutations::begin_task(&app, &actor, id, None).await?;
-    assign(&mut tx, p, id, &actor, &[data.user_id], false).await?;
+    let changes = assign(&mut tx, p, id, &actor, &[data.user_id], false).await?;
     tx.commit().await?;
+    audit(&app, &actor, id, changes);
     Ok((
         StatusCode::CREATED,
         Json(json!({"user_id":data.user_id,"created":stamp(None)})),
@@ -207,8 +221,9 @@ async fn replace(
 ) -> Result<Json<Value>> {
     let people = data.assignees.into_iter().map(|u| u.id).collect::<Vec<_>>();
     let (mut tx, p) = mutations::begin_task(&app, &actor, id, None).await?;
-    assign(&mut tx, p, id, &actor, &people, true).await?;
+    let changes = assign(&mut tx, p, id, &actor, &people, true).await?;
     tx.commit().await?;
+    audit(&app, &actor, id, changes);
     let rows=people.into_iter().map(|uid|json!({"id":uid,"name":"","username":"","created":stamp(None),"updated":stamp(None)})).collect::<Vec<_>>();
     Ok(Json(json!({"assignees":rows})))
 }
@@ -221,8 +236,9 @@ async fn remove(
         return Err(Problem::invalid());
     }
     let (mut tx, p) = mutations::begin_task(&app, &actor, id, None).await?;
-    remove_in(&mut tx, p, id, uid).await?;
+    let changes = remove_in(&mut tx, p, id, uid).await?;
     tx.commit().await?;
+    audit(&app, &actor, id, changes);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -231,11 +247,28 @@ pub(crate) async fn remove_in(
     p: ProjectId,
     id: TaskId,
     uid: i64,
-) -> Result<()> {
-    sqlx::query("DELETE FROM task_assignees WHERE task_id=$1 AND user_id=$2")
+) -> Result<Vec<TaskEvent>> {
+    let removed = sqlx::query("DELETE FROM task_assignees WHERE task_id=$1 AND user_id=$2")
         .bind(id)
         .bind(uid)
         .execute(&mut *db)
         .await?;
-    touch(db, p).await
+    touch(db, p).await?;
+    Ok(if removed.rows_affected() == 0 {
+        Vec::new()
+    } else {
+        vec![TaskEvent::Unassigned {
+            task: id.0,
+            user: uid,
+        }]
+    })
+}
+
+fn audit(app: &Application, actor: &dyn Subject, id: TaskId, changes: Vec<TaskEvent>) {
+    if !changes.is_empty() {
+        for change in changes {
+            app.audit(actor, change);
+        }
+        app.audit(actor, TaskEvent::Updated(id.0));
+    }
 }
