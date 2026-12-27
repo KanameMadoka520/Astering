@@ -206,3 +206,19 @@ python3 -B tools/rewrite/witness_report.py witness66
 - SDK-162～164 与 257～262 覆盖公告及评论的创建、编辑、补丁、读取与可用的删除入口。已核对修订冲突、链接作者边界、账户与机器人、搜索、历史读回、禁用后不可用。[格式对照](MARKDOWN.md)补充了此前未验的 Markdown 请求、提及、格式头与有损转换案例。新写入清除危险标记，标题补丁保留未编辑正文。[附件竞争](EXPORT-CHECK.md)另测同项目并发。
 - SDK-367～369 包括任务及评论回应。区分角色、实体类型、变更作者、既有重复记录清理，验证 WebSocket 正向对照、无多余通知和业务更新、两个版本的旧客户端响应。[回应对照](RECORD-EFFECTS.md)记录重复请求结果。
 - [开关和异常](RECORD-OPTIONS.md)逐一记录错误媒体类型、空字段、非数字编号、未注册实体及 HEAD、OPTIONS 状态差异。关闭评论后连同已有评论的回应一并停用。分享关闭时各类旧令牌都失效。以上差异保留在兼容说明中。
+
+## 2026-12-27　项目权限、偏好与凭据
+
+在隔离环境设置合成语音样本目录 ASTERING_SYNTHETIC_VOICE，并使用前述实验室环境运行下列命令。witness70 冻结了提交 6594e13a9 上仍有未提交修改的实验目录，实际二进制 SHA-256 为 `ec2f61b523356e31c7c9735b171dbc85a65b73e456e1a9acefa4acf86346965e`。109 组通过，329 项曾返回成功状态，40 项尚无常规二进制成功响应。报告按当时的冻结目录生成，包含运行前的验收状态。状态更新写在独立的 [清单](PARITY.csv) 中。
+
+```bash
+tools/rewrite/lab run python3 -B tools/rewrite/observe.py --out witness70
+python3 -B tools/rewrite/verify_records.py witness70 --extended --identity --records --access
+python3 -B tools/rewrite/witness_report.py witness70
+```
+
+[证据检查](../../tools/rewrite/verify_records.py)核对 31 套指定脚本、双方服务与方法状态共 1171 项组合。经核对数据变化和已知差异，本轮新增 29 项，累计 78 项 SDK 通过该层验收。后续脚本集合扩大时，生成整份离线报告需用新目录重跑全套。
+
+- [团队与项目共享](TEAMS-CHECKS.md)覆盖 178–186、281–289。删除故障在数据库触发器中注入，验证九表回滚并重读权限和文件。授权变化交叉核对下级项目、一个人可多路访问时的保留条件及最后授权清理。
+- [账号偏好](SETTINGS-CHECKS.md)覆盖 338、339、362。部分修改、完整替换、两进程并发合并、旧时区拼写及数据库转换能力分别实测。时区目录差异按名称记录。
+- [个人凭据](TOKENS.md)覆盖 297–301 和 344–346。两端互换签发与撤销方，区分会话、分享令牌、个人密钥、设备密钥、日历密码。审计记录在成功提交后发出。提交失败时，原授权保持有效且没有成功事件。

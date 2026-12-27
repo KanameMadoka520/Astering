@@ -1,4 +1,4 @@
-"""Audit the trace of the shared-record tests. Never writes the acceptance ledger.
+"""Audit endpoint and permission tests in a frozen run. Never writes the acceptance ledger.
 
 Checks are intentionally per suite. An unrelated 2xx or a hidden 404 in a
 broad endpoint scan cannot replace an expected write/read or ACL denial.
@@ -9,7 +9,7 @@ import json
 from observe import frozen_catalog, SUITES, catalog, check_run, digest
 
 
-def verify(folder, extended=False, identity=False, records=False):
+def verify(folder, extended=False, identity=False, records=False, access=False):
     ledger=frozen_catalog(folder)
     registered = set(json.loads((folder/'run.json').read_text())['suites'])
     seen = set()
@@ -24,6 +24,9 @@ def verify(folder, extended=False, identity=False, records=False):
         required.update(('link_records','bot_records','related_events','patch_formats','record_formats'))
     if identity:
         required.update(('identity_contract','identity_links','identity_factors'))
+    if access:
+        required.update(('teams_contract','settings_contract','credential_audit','credential_pairs',
+                         'app_key_team','app_oauth','profile_patch','identity_timezones'))
     for suite in sorted(required):
         if suite not in registered or (folder/(suite+'.error')).exists():
             raise SystemExit('Missing or failed suite: '+suite)
@@ -180,6 +183,49 @@ def verify(folder, extended=False, identity=False, records=False):
         require('anonymous_http',[304],403)
         require('anonymous_http',[305,307],422)
         require('anonymous_http',[306,322,329,334,348,349,350,364],401)
+    if access:
+        # Project inheritance, team visibility, revocation and role changes.
+        # app_key_team repeats each operation under a scoped key and a denied key.
+        teams={
+            178:[200,403],179:[201,400,403,409,422],180:[204,403],181:[200,403,422],
+            182:[200,403],183:[201,400,403,409,422],184:[200,403],185:[204,403],186:[200,403,422],
+            281:[200,401],282:[201,401,422],283:[204,401,403,500],284:[200,304,403],
+            285:[200,401,403],286:[200,401,403,422],287:[201,401,403,404,409,422],
+            288:[204,400,401,403,412],289:[200,400,401,403],
+        }
+        for i,codes in teams.items():
+            positive.add(i)
+            for code in codes:
+                require('teams_contract',[i],code)
+            local('app_key_team',[i],codes[0])
+            local('app_key_team',[i],401)
+        local('teams_contract',[289],422)
+        require('teams_contract',[283],404,engines=('old',))
+        for code in (200,400,401,413,415,422):
+            require('settings_contract',[338,339],code)
+        require('settings_contract',[338],304)
+        for code in (200,304,422):
+            require('profile_patch',[338],code)
+        for code in (200,401):
+            require('settings_contract',[362],code)
+            require('identity_timezones',[339,362],code)
+        require('identity_timezones',[338,339],400)
+        positive.update((338,339,362))
+        for code,indices in ((200,[297,298,299,344]),(201,[300,345]),(204,[301,346])):
+            positive.update(indices)
+            require('credential_pairs',indices,code)
+            require('credential_pairs',indices,401)
+        require('credential_pairs',[301],403)
+        local('credential_pairs',[297,298],400)
+        local('credential_audit',[300,301],500)
+        local('credential_audit',[300],201)
+        local('credential_audit',[301],204)
+        local('app_tokens',[300],422)
+        local('app_tokens',[301],403)
+        require('app_oauth',[344])
+        require('app_oauth',[345],201)
+        require('app_oauth',[346],204)
+        local('app_oauth',[344],401)
     for suite,engine,i,code in sorted(checks-seen):
         print(f'MISSING {suite} {engine} SDK-{i:03d} HTTP {code}')
     if checks-seen:
@@ -194,5 +240,6 @@ if __name__ == '__main__':
     args.add_argument('--extended',action='store_true',help='Require link, bot, outbox, PATCH and Unicode suites too.')
     args.add_argument('--identity',action='store_true',help='Also require device, settings and factor checks in both services.')
     args.add_argument('--records',action='store_true',help='Require feature switches, representation and concurrency checks.')
+    args.add_argument('--access',action='store_true',help='Require teams, project grants, profile and token checks.')
     flags=args.parse_args()
-    verify(check_run(flags.run),flags.extended,flags.identity,flags.records)
+    verify(check_run(flags.run),flags.extended,flags.identity,flags.records,flags.access)
