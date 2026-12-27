@@ -1,7 +1,6 @@
 //! Microsoft Graph /me/todo: delegated read access. Pagination URLs from
 //! Graph are accepted only for the original resource and the original host.
 use super::{Client, LIMIT, Problem, Result, UPSTREAM, sources::*};
-use astering_agent_runtime::checked_get;
 use axum::http::StatusCode;
 use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
 use chrono_tz::Tz;
@@ -131,9 +130,10 @@ async fn each(
         if !visited.insert(url.clone()) || visited.len() > 2000 {
             return Err(LIMIT);
         }
-        let req = checked_get(url)
-            .await
-            .map_err(|_| UPSTREAM)?
+        let req = client
+            .transport
+            .get(url)
+            .await?
             .header("Prefer", "outlook.timezone=\"UTC\"");
         let page: Page = client.json(req).await?;
         *remaining = remaining.checked_sub(page.value.len()).ok_or(LIMIT)?;

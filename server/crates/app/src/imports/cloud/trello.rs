@@ -1,7 +1,6 @@
 //! One organization per parent project. Lists become lanes, not projects.
 //! Never forward the OAuth header to attachment URLs returned by the API.
 use super::{Client, LIMIT, Result, UPSTREAM, sources::*};
-use astering_agent_runtime::checked_get;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
@@ -211,9 +210,10 @@ async fn attachment(client: &mut Client, card: &str, file: &Media) -> Result<Att
     url.path_segments_mut()
         .map_err(|_| UPSTREAM)?
         .push(filename);
-    let request = checked_get(url)
-        .await
-        .map_err(|_| UPSTREAM)?
+    let request = client
+        .transport
+        .get(url)
+        .await?
         .header(reqwest::header::AUTHORIZATION, client.bearer.clone());
     let mut res = request
         .timeout(crate::config::outgoing(30))

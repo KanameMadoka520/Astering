@@ -4,10 +4,10 @@
 mod auth;
 mod microsoft;
 mod todoist;
+mod transport;
 mod trello;
 use super::sources;
 use crate::{Problem, Result};
-use astering_agent_runtime::{checked_get, checked_post};
 pub(crate) use auth::Registry;
 use axum::http::{
     StatusCode,
@@ -16,6 +16,7 @@ use axum::http::{
 use reqwest::RequestBuilder;
 use serde::de::DeserializeOwned;
 use std::time::Duration;
+use transport::Transport;
 use url::Url;
 use zeroize::Zeroizing;
 
@@ -108,14 +109,16 @@ async fn read_body(req: RequestBuilder, max: usize) -> Result<Vec<u8>> {
 pub(super) struct Client {
     provider: Provider,
     bearer: HeaderValue,
+    transport: Transport,
     remaining: usize,
     calls: usize,
 }
 impl Client {
-    fn new(provider: Provider, bearer: HeaderValue) -> Self {
+    fn new(provider: Provider, bearer: HeaderValue, transport: Transport) -> Self {
         Self {
             provider,
             bearer,
+            transport,
             remaining: 128 * MIB,
             calls: 0,
         }
@@ -167,8 +170,7 @@ impl Client {
     }
     async fn get<T: DeserializeOwned>(&mut self, path: &str, query: &[(&str, &str)]) -> Result<T> {
         let url = self.endpoint(path)?;
-        self.json(checked_get(url).await.map_err(|_| UPSTREAM)?.query(query))
-            .await
+        self.json(self.transport.get(url).await?.query(query)).await
     }
     async fn post_form<T: DeserializeOwned>(
         &mut self,
@@ -176,8 +178,7 @@ impl Client {
         form: &[(&str, &str)],
     ) -> Result<T> {
         let url = self.endpoint(path)?;
-        self.json(checked_post(url).await.map_err(|_| UPSTREAM)?.form(form))
-            .await
+        self.json(self.transport.post(url).await?.form(form)).await
     }
     async fn public_attachment(&mut self, address: &str) -> Result<Vec<u8>> {
         let u = Url::parse(address).map_err(|_| UPSTREAM)?;
@@ -188,8 +189,7 @@ impl Client {
         {
             return Err(UPSTREAM);
         }
-        self.request(checked_get(u).await.map_err(|_| UPSTREAM)?, 32 * MIB)
-            .await
+        self.request(self.transport.get(u).await?, 32 * MIB).await
     }
 }
 
@@ -201,7 +201,7 @@ mod tests {
         let token = auth_header(Provider::Trello, "app", "sample").unwrap();
         assert!(token.is_sensitive());
         assert!(auth_header(Provider::Trello, "app", "bad\"x").is_err());
-        let c = Client::new(Provider::Trello, token);
+        let c = Client::new(Provider::Trello, token, Transport::default());
         assert_eq!(
             c.endpoint("boards/12/lists").unwrap().as_str(),
             "https://api.trello.com/1/boards/12/lists"

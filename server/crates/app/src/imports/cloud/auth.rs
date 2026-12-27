@@ -1,8 +1,8 @@
 //! Single-use, user-bound authorization. No code, state, access token or
 //! provider response body is persisted in migration_status or tracing fields.
+use super::Transport;
 use super::{Client, Problem, Provider, Result, UPSTREAM, auth_header, read_body};
 use crate::config::setting;
-use astering_agent_runtime::checked_post;
 use axum::http::StatusCode;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::Deserialize;
@@ -35,6 +35,7 @@ struct Config {
 }
 #[derive(Default)]
 pub(crate) struct Registry {
+    transport: Transport,
     pub(in crate::imports) limits: crate::imports::limits::Limits,
     providers: Vec<Config>,
     pending: Mutex<HashMap<String, Grant>>,
@@ -176,9 +177,9 @@ impl Registry {
             return Err(STATE);
         }
         let grant = self.consume(name, uid, state)?;
-        let token = cfg.token(&code, &grant.verifier).await?;
+        let token = cfg.token(&code, &grant.verifier, self.transport).await?;
         let header = auth_header(cfg.provider, &cfg.client, &token)?;
-        Ok(Client::new(cfg.provider, header))
+        Ok(Client::new(cfg.provider, header, self.transport))
     }
 }
 impl Config {
@@ -220,7 +221,12 @@ impl Config {
         }
         Ok(auth)
     }
-    async fn token(&self, code: &str, verifier: &str) -> Result<Zeroizing<String>> {
+    async fn token(
+        &self,
+        code: &str,
+        verifier: &str,
+        transport: Transport,
+    ) -> Result<Zeroizing<String>> {
         let target = match self.provider {
             Provider::Trello => return Ok(Zeroizing::new(code.to_owned())),
             Provider::Microsoft => "https://login.microsoftonline.com/common/oauth2/v2.0/token",
@@ -237,9 +243,9 @@ impl Config {
         if self.provider == Provider::Microsoft {
             form.push(("scope", "Tasks.Read Tasks.Read.Shared"))
         }
-        let request = checked_post(Url::parse(target).map_err(|_| UPSTREAM)?)
-            .await
-            .map_err(|_| UPSTREAM)?
+        let request = transport
+            .post(Url::parse(target).map_err(|_| UPSTREAM)?)
+            .await?
             .form(&form);
         #[derive(Deserialize)]
         struct Token {
@@ -307,3 +313,6 @@ mod tests {
         assert!(r.consume("trello", 1, &key).is_err());
     }
 }
+
+#[cfg(test)]
+mod wire;
