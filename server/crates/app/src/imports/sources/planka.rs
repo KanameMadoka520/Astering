@@ -38,6 +38,10 @@ pub(crate) async fn planka(config: &Planka) -> Result<Vec<Project>> {
 }
 async fn execute(config: &Planka, probe: bool) -> Result<Vec<Project>> {
     let mut client = Client::new(&config.url)?;
+    #[cfg(test)]
+    if config.url == "https://fixture.invalid/root/api" {
+        client.fixture = Some(tests::Server::default());
+    }
     let result = tokio::time::timeout(
         std::time::Duration::from_secs(if probe { 15 } else { 3600 }),
         async {

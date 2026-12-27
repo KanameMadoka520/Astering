@@ -60,6 +60,22 @@ async fn audio(client: &mut Client) {
 async fn audio_contract() {
     isolated(contract).await
 }
+fn command(rate: u32) -> Value {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let size = rate / 5;
+    let mut wav = Vec::new();
+    wav.extend(b"RIFF");
+    wav.extend((36 + size).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend([16, 0, 0, 0, 1, 0, 1, 0]);
+    wav.extend(rate.to_le_bytes());
+    wav.extend((rate * 2).to_le_bytes());
+    wav.extend([2, 0, 16, 0]);
+    wav.extend(b"data");
+    wav.extend(size.to_le_bytes());
+    wav.resize((44 + size) as usize, 0);
+    json!({"audio":STANDARD.encode(wav),"source":"personal","connection_id":"live"})
+}
 async fn contract(app: Application) {
     let db = &app.0.pool;
     let service = app.routes();
@@ -97,6 +113,12 @@ async fn contract(app: Application) {
         .await,
         json!([])
     );
+    let path = "/ai/navigation/transcribe";
+    let words = api(&service, &a, "POST", path, command(16000), 200).await;
+    assert_eq!(words["text"], "你好");
+    assert!(!words.to_string().contains("synthetic"));
+    api(&service, &a, "POST", path, command(24000), 400).await;
+    api(&service, &b, "POST", path, command(16000), 503).await;
     let input = json!({"audio":"Zml4dHVyZQ==","filename":"sample.wav","cleanup":true});
     let result = api(&service, &a, "POST", "/ai/transcribe", input.clone(), 200).await;
     assert_eq!(result["original"], "你好");

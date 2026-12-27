@@ -64,7 +64,13 @@ impl Server {
                 assert_eq!(url.query(), Some("beforeId=6000"));
                 br#"{"items":[]}"#
             }
-            "/attachments/3000/download/cover.png" => b"test",
+            "/attachments/3000/download/cover.png" => {
+                let mut bytes = std::io::Cursor::new(Vec::new());
+                image::DynamicImage::new_rgba8(8, 8)
+                    .write_to(&mut bytes, image::ImageFormat::Png)
+                    .unwrap();
+                return Ok((StatusCode::OK, bytes.into_inner()));
+            }
             "/attachments/3001/download/broken.txt" => {
                 return Ok((StatusCode::NOT_FOUND, Vec::new()));
             }
@@ -137,4 +143,84 @@ fn no_credentials_on_cross_origin_downloads() {
     );
     assert!(client::redirect(&root, &other, "http://a.example.test", true, true).is_err());
     assert!(Client::new("https://someone@a.example.test").is_err());
+}
+
+#[tokio::test]
+#[ignore = "isolated .81 identity database and a synthetic Planka instance"]
+async fn route_imports_board_archive_and_discussion() {
+    use crate::{
+        Application,
+        test_http::{self, Session},
+    };
+    use serde_json::{Value, json};
+    test_http::isolated(async |db, options| {
+        let temp = tempfile::tempdir().unwrap();
+        let cfg = test_http::config(options, temp.path().into());
+        let app = Application::assemble(cfg, db.clone()).unwrap();
+        let guest = Session {
+            router: app.routes(),
+            token: String::new(),
+        };
+        let owner = guest.login(db, "plankaowner").await;
+        let peer = guest.login(db, "plankapeer").await;
+        let start = "/migration/planka/migrate";
+        let status = "/migration/planka/status";
+        let url = "https://fixture.invalid/root/api";
+        owner.json("POST", start, json!({"url":url}), 400).await;
+        assert_eq!(owner.json("GET", status, Value::Null, 200).await["id"], 0);
+        owner
+            .json("POST", start, json!({"url":url,"token":"x"}), 200)
+            .await;
+        tokio::time::timeout(std::time::Duration::from_secs(8), async {
+            loop {
+                let state = owner.json("GET", status, Value::Null, 200).await;
+                assert!(state["id"].as_i64().unwrap() > 0);
+                assert!(!state.to_string().contains("fixture.invalid"));
+                if state["finished_at"] != crate::imports::ZERO {
+                    assert_eq!(state["error_kind"], "", "{}", state["error_message"]);
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(peer.json("GET", status, Value::Null, 200).await["id"], 0);
+        let id: i64 = sqlx::query_scalar(
+            "SELECT t.id FROM tasks t JOIN projects p ON t.project_id=p.id
+            JOIN task_attachments a ON a.task_id=t.id AND a.id=t.cover_image_attachment_id
+            WHERE p.title='Board A' AND t.description LIKE '%Estimate%'",
+        )
+        .fetch_one(db)
+        .await
+        .unwrap();
+        let route = format!("/tasks/{id}");
+        let task = owner.json("GET", &route, Value::Null, 200).await;
+        assert!(task["description"].as_str().unwrap().contains("Base Group"));
+        peer.json("GET", &route, Value::Null, 403).await;
+        let comments: Vec<String> =
+            sqlx::query_scalar("SELECT comment FROM task_comments WHERE task_id=$1 ORDER BY id")
+                .bind(id)
+                .fetch_all(db)
+                .await
+                .unwrap();
+        assert_eq!(comments.len(), 2);
+        assert!(comments[0].contains("Other Person") && comments[1].contains("Reply from me"));
+        let archived: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM tasks t JOIN task_buckets tb ON tb.task_id=t.id
+            JOIN buckets b ON b.id=tb.bucket_id WHERE t.done AND b.title='Archive'",
+        )
+        .fetch_one(db)
+        .await
+        .unwrap();
+        assert!(archived > 0);
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM projects")
+                .fetch_one(db)
+                .await
+                .unwrap(),
+            5
+        );
+    })
+    .await;
 }

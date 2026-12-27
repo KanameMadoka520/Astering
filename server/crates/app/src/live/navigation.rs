@@ -293,8 +293,7 @@ impl Audio {
                 if (rate == 24000) != (model.protocol() == "openai-realtime") {
                     return Err(INVALID);
                 }
-                model
-                    .transcribe("command.wav", data)
+                audio::invoke(&model, "command.wav", data)
                     .await
                     .map_err(|_| PROVIDER)?
                     .text

@@ -11,6 +11,7 @@ from restore import ROOT, verify_lab
 TESTS = [
     'drive::unsplash::tests::routes_are_private_and_retain_version_media',
     'imports::cloud::auth::wire::three_grants_import_tasks_via_the_http_routes',
+    'imports::sources::planka::tests::route_imports_board_archive_and_discussion',
     'imports::store::tests::atomic_import',
     'live::tests::audio::audio_contract',
     'live::tests::audio::audio_sharing',

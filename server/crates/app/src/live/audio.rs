@@ -42,12 +42,21 @@ fn decode(s: &str) -> Result<Vec<u8>> {
     }
     Ok(audio)
 }
-async fn recognize(c: &SpeechModel, filename: &str, audio: Vec<u8>) -> Result<Transcript> {
+pub(super) async fn invoke(
+    c: &SpeechModel,
+    filename: &str,
+    audio: Vec<u8>,
+) -> astering_conversations::Result<Transcript> {
     #[cfg(test)]
     if c.model() == "synthetic-asr" {
-        assert_eq!(filename, "sample.wav");
-        assert_eq!(audio, b"fixture");
-        c.authorize().await.map_err(|_| CHANGED)?;
+        if filename == "command.wav" {
+            assert_eq!(audio.len(), 3244);
+            assert_eq!(audio[24..28], 16000u32.to_le_bytes());
+        } else {
+            assert_eq!(filename, "sample.wav");
+            assert_eq!(audio, b"fixture");
+        }
+        c.authorize().await?;
         return Ok(Transcript {
             text: "你好".into(),
             endpoint: c.endpoint().into(),
@@ -56,7 +65,10 @@ async fn recognize(c: &SpeechModel, filename: &str, audio: Vec<u8>) -> Result<Tr
             audio_duration_ms: Some(100),
         });
     }
-    c.transcribe(filename, audio).await.map_err(|e| match e {
+    c.transcribe(filename, audio).await
+}
+async fn recognize(c: &SpeechModel, filename: &str, audio: Vec<u8>) -> Result<Transcript> {
+    invoke(c, filename, audio).await.map_err(|e| match e {
         astering_conversations::Error::Forbidden | astering_conversations::Error::Changed => {
             CHANGED
         }
