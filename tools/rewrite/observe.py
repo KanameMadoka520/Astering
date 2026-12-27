@@ -34,11 +34,11 @@ SINGLE = 'board calendar cover deletion features labels project relations repeat
 # These own their disposable databases and launch the old and new processes.
 PAIRED = '''assignees automations bulk checklist discussion duplicate edits export filters import
             layouts legacy lifecycle mail mcp order ownership project_copy routine subtasks task_search webhooks bark'''.split()
-CROSS = 'assignee_contention automations_clock legacy_grants project_keys webhooks_queue read_matrix anonymous_http subtasks_scale media_lifecycle comment_contention agent_lifecycle shared_records bot_records storage_access background_access patch_formats profile_patch link_records nested_patch related_events'.split()
+CROSS = 'assignee_contention automations_clock legacy_grants project_keys webhooks_queue read_matrix anonymous_http subtasks_scale media_lifecycle comment_contention agent_lifecycle shared_records bot_records storage_access background_access patch_formats profile_patch link_records nested_patch related_events record_formats record_contention identity_contract identity_factors'.split()
 # Existing identity fixture. No destructive tests, external services or licence overrides.
 MODULES = '''admin client_notifications collaboration compass dav drive notes notifications
              realtime retirement shares showcase system time_entries tokens versions'''.split()
-PEERS = "oidc_tls oidc_legacy private_mcp_tls".split()
+PEERS = "oidc_tls oidc_legacy private_mcp_tls identity_links".split()
 SUITES = {name: HERE / (name + '_http.py') for name in SINGLE + PAIRED}
 SUITES.update({name: HERE / (name + '.py') for name in CROSS + PEERS})
 if os.environ.get('ASTERING_SYNTHETIC_VOICE'):

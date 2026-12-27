@@ -9,12 +9,14 @@ import json
 from observe import frozen_catalog, SUITES, catalog, check_run, digest
 
 
-def verify(folder):
+def verify(folder, extended=False):
     ledger=frozen_catalog(folder)
     registered = set(json.loads((folder/'run.json').read_text())['suites'])
     seen = set()
     required = {'anonymous_http','read_matrix','labels','discussion','webhooks',
                 'webhooks_queue','app_tokens','app_key_task','project_keys','shared_records'}
+    if extended:
+        required.update(('link_records','bot_records','related_events','patch_formats','record_formats'))
     for suite in sorted(required):
         if suite not in registered or (folder/(suite+'.error')).exists():
             raise SystemExit('Missing or failed suite: '+suite)
@@ -76,6 +78,35 @@ def verify(folder):
     local('app_key_task',[101,104,105,106,264,266])
     local('app_key_task',[102,265,368],201)
     local('app_key_task',[103,267],204)
+    if extended:
+        # Additional business checks, including old -> new -> old rereads.
+        require('link_records',[101,104,162,164,257,260,262,264,266,367])
+        require('link_records',[102,104,164,257,258,262,264,267,367,368,369],403)
+        require('link_records',[102,258,265,368],201)
+        require('link_records',[267],204)
+        local('link_records',[265,266],403)
+        require('link_records',[257],401,engines=('old',))
+        local('link_records',[257],400)
+        require('bot_records',[101,104,106,162,164,260,262,264,266,367,369])
+        require('bot_records',[102,258,265,368],201)
+        require('bot_records',[103,104,106,162,164,257,258,260,262,264,367,368],403)
+        require('bot_records',[104,162,264],401)
+        require('bot_records',[267],204)
+        local('related_events',[162,164,262,266])
+        local('related_events',[102,258,265],201)
+        local('related_events',[259,267],204)
+        local('related_events',[164],409)
+        local('related_events',[265],400)
+        local('related_events',[265],403)
+        for code in (200,304,403,415,422):
+            require('patch_formats',[105],code)
+        local('patch_formats',[105],409)
+        for code in (200,403):
+            require('patch_formats',[163,261],code)
+        require('record_formats',[104,105,162,163,164,260,261,367,369])
+        require('record_formats',[102,258,368],201)
+        require('record_formats',[164],409)
+        local('record_formats',[105,163,258,261,368,369],422)
     for suite,engine,i,code in sorted(checks-seen):
         print(f'MISSING {suite} {engine} SDK-{i:03d} HTTP {code}')
     if checks-seen:
@@ -87,4 +118,6 @@ def verify(folder):
 if __name__ == '__main__':
     args=argparse.ArgumentParser(description=__doc__)
     args.add_argument('run')
-    verify(check_run(args.parse_args().run))
+    args.add_argument('--extended',action='store_true',help='Require link, bot, outbox, PATCH and Unicode suites too.')
+    flags=args.parse_args()
+    verify(check_run(flags.run),flags.extended)
