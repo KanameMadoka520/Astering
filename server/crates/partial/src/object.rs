@@ -8,7 +8,7 @@ use serde::{
 use std::{fmt, marker::PhantomData};
 
 #[derive(Debug)]
-pub(crate) struct Object<T>(pub T);
+pub struct Object<T>(pub T);
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         struct Named<T>(PhantomData<T>);
@@ -25,16 +25,40 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
     }
 }
 
-pub(crate) fn array<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+pub fn named<'de, T: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> Result<T, D::Error> {
+    Object::<T>::deserialize(d).map(|Object(t)| t)
+}
+pub fn optional<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
     d: D,
-) -> Result<Vec<T>, D::Error> {
+) -> Result<Option<T>, D::Error> {
+    Option::<Object<T>>::deserialize(d).map(|opt| opt.map(|Object(t)| t))
+}
+
+pub fn array<'de, T: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> Result<Vec<T>, D::Error> {
     Vec::<Object<T>>::deserialize(d).map(|items| items.into_iter().map(|Object(t)| t).collect())
 }
-pub(crate) fn optional_array<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+pub fn optional_array<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
     d: D,
 ) -> Result<Option<Vec<T>>, D::Error> {
     let value = Option::<Vec<Object<T>>>::deserialize(d)?;
     Ok(value.map(|items| items.into_iter().map(|Object(t)| t).collect()))
+}
+
+/// Axum extractor for a named request body. Keep Axum's normal rejection
+/// paths for missing content type, size limits and invalid JSON.
+#[derive(Debug)]
+pub struct NamedJson<T>(pub T);
+impl<S, T> axum::extract::FromRequest<S> for NamedJson<T>
+where
+    S: Send + Sync,
+    T: serde::de::DeserializeOwned + Send,
+{
+    type Rejection = axum::extract::rejection::JsonRejection;
+
+    async fn from_request(req: axum::extract::Request, state: &S) -> Result<Self, Self::Rejection> {
+        let axum::Json(Object(value)) = axum::Json::<Object<T>>::from_request(req, state).await?;
+        Ok(Self(value))
+    }
 }
 
 #[cfg(test)]

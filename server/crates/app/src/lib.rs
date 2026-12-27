@@ -28,7 +28,7 @@ pub use listener::Listener;
 mod mutations;
 mod notes;
 mod notifications;
-mod object;
+use astering_partial::object;
 mod openid;
 mod partial;
 mod projects;

@@ -1,6 +1,7 @@
 //! .81 AutoPatch wire formats. Each handler applies the document to its own
 //! editable projection *after* loading and authorizing the row in a transaction.
 //! Never forward the original headers or make a second HTTP request.
+pub mod object;
 use axum::{
     Json,
     response::{IntoResponse, Response},
