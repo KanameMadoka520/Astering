@@ -321,7 +321,10 @@ async fn apply_file(app: &Application, actor: &Actor, value: &Confirmation) -> A
     if purge && row.purging {
         // A previous attempt already committed the tombstone. Only the same
         // owner's signed purge may finish; finish rechecks all current pins.
-        return finish(app, actor, id, true)
+        return Purge::check(app, actor, id)
+            .await
+            .map_err(reason)?
+            .finish(true)
             .await
             .map(Some)
             .map_err(|_| "purge_retry");

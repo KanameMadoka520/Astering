@@ -20,6 +20,8 @@ pub(crate) use object::maintenance;
 mod orphan;
 pub(crate) use orphan::{reap_attachments, reap_bot};
 mod personal_storage;
+mod purge;
+use purge::Purge;
 mod references;
 mod replica;
 mod richtext;
@@ -515,7 +517,7 @@ async fn apply_change(
     form: Change,
     cleanup: bool,
 ) -> Result<(Personal, Option<blob::Removal>)> {
-    if matches!(form.action, Action::Purge) {
+    let purge = if matches!(form.action, Action::Purge) {
         let item = lookup(app, &AccountActor::from(actor), id).await?;
         if item.revision != form.revision {
             return Err(CHANGED);
@@ -523,11 +525,10 @@ async fn apply_change(
         if !form.confirm || item.trashed_at.is_none() || item.file.name != form.confirm_name {
             return Err(CONFIRM);
         }
-        // This touches encrypted conversations. Never wait for it with a DB lock.
-        if !item.purging && !references::chats(app, actor, id).await?.is_empty() {
-            return Err(IN_USE);
-        }
-    }
+        Some(Purge::check(app, actor, id).await?)
+    } else {
+        None
+    };
     let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
     let mut item = bump(&mut tx, actor.id(), id, form.revision).await?;
     let retry = item.purging;
@@ -588,56 +589,12 @@ async fn apply_change(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    let freed = if item.purging {
-        Some(
-            finish(app, actor, id, retry)
-                .await
-                .map_err(|_| PURGE_FAILED)?,
-        )
+    let freed = if let Some(purge) = purge {
+        Some(purge.finish(retry).await.map_err(|_| PURGE_FAILED)?)
     } else {
         None
     };
     Ok((item, freed))
-}
-
-// The committed tombstone prevents any new references. On failure it persists
-// and only a confirmed retry may finish it, even when the file is already gone.
-async fn finish(app: &Application, actor: &Actor, id: i64, retry: bool) -> Result<blob::Removal> {
-    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
-    let tomb = sqlx::query_as::<_, (bool, Option<i64>)>(
-        "SELECT d.purging,f.size FROM drive_files d LEFT JOIN files f ON f.id=d.file_id
-          WHERE d.file_id=$1 AND d.owner_id=$2 FOR UPDATE OF d",
-    )
-    .bind(id)
-    .bind(actor.id())
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some((purging, expected)) = tomb else {
-        return Ok(blob::Removal {
-            bytes: 0,
-            complete: true,
-        });
-    };
-    if !purging || references::used(&mut tx, id).await? {
-        return Err(IN_USE);
-    }
-    let bytes = expected.filter(|v| *v >= 0).ok_or(PURGE_FAILED)?;
-    let removed = blob::remove(
-        &app.0.drive,
-        id,
-        blob::RemovalPlan::Owned { size: bytes, retry },
-    )
-    .await?;
-    sqlx::query("DELETE FROM drive_files WHERE file_id=$1 AND purging")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("DELETE FROM files WHERE id=$1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
-    Ok(removed)
 }
 
 async fn download(

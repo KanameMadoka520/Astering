@@ -32,6 +32,8 @@
 
 当原操作可能已删除原件但回执丢失时，只有已经提交过 `purging`，且本次同时确认原件和所有正规缩略图都不存在，重试才会结束清理。该情况只报告 0 字节并设置 `bytes_complete=false`。如果仍有任何一个旧预览，必须先找回原件。这个保守行为与旧版容许删除最后一份缩略图的路径不同。
 
+重新尝试永久删除时，即便已经有 `purging` 标记，仍要检查当前账户的密文。旧版备份可能在两次操作之间补回一个引用了原件的上下文，但没有对应的 `drive_chat_refs` 行。网盘直接重试和个人空间凭据重试使用同一份检查逻辑。检查只供当前命令消费一次。发现仍有引用或任何会话无法读取时保留原件和标记。通过后，再在事务内重新检查会话权限、网盘归属和全部数据库引用。清理过程中不要向正在提供服务的目录回灌备份。
+
 1. 前端提交个人清单中显示的资源类型、ID、原样的 revision 和动作。不得自行拼接路径。批次拒绝重复目标。文件支持 trash、purge、clear_previews，会话支持 delete。
 2. 预览只对允许的项目签发 .81 兼容凭证，绑定账户、当前 SID、动作、ID、版本、名称及引用快照，十分钟后过期。禁止记录凭证、原始请求或用户文件名。仅已有的空引用快照允许签发原件回收和删除确认。缩略图清理不会解除引用。
 3. 用户确认后提交 tokens 和 confirm=true。执行时按目标串行化，重新校验资格、版本、归属和引用。移入回收站释放零字节。有引用的原件不自动解除关联。永久删除必须已经在回收站，并通过网盘行锁、密文引用扫描及提交后的 purging 标记。磁盘异常保留可重试标记。只计成功解除的常规文件或对象长度。
@@ -52,6 +54,9 @@ tools/rewrite/lab run python3 -Bu server/crates/app/src/drive/interop.py
 tools/rewrite/lab run python3 -Bu server/crates/app/src/collaboration/interop.py
 tools/rewrite/lab run python3 -Bu tools/rewrite/storage_scale.py
 tools/rewrite/lab run python3 -Bu tools/rewrite/storage_access.py
+# 这两项在临时目录使用 Python cryptography 生成合成密文
+tools/rewrite/lab run python3 -Bu tools/rewrite/storage_conversations.py
+tools/rewrite/lab run python3 -Bu tools/rewrite/storage_legacy_refs.py
 # 预先准备隔离测试使用的本机 MinIO 镜像并设置 LAB_MINIO_IMAGE
 tools/rewrite/lab run python3 -Bu tools/rewrite/storage_objects.py
 tools/rewrite/lab run python3 -Bu tools/rewrite/storage_protection.py
@@ -66,11 +71,13 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/storage_protection.py
 | SDK | 隔离证据 | 仍需验证的条件 |
 | --- | --- | --- |
 | 357 摘要 | 互通脚本对照 .81 的本人文件、受保护设置、旧会话、笔记分列。storage_scale 校验本人 10 万条及再多一条的完整性。storage_objects 以同一组旧缩略图交替启动 .81 与 Rust | 摘要按登记长度统计，生产原件完整性仍需离线审计 |
-| 358 执行 | 互通脚本双端签发后跨版本执行、四个并行确认仅回收一次、混合成功和过期、软链失败可重试。storage_objects 确认桶中只清理授权文件和正规缩略图。storage_protection 验证凭证签发后原件丢失、长度变化、硬链接、仅存预览及失败后重试 | 单进程确认收据不跨副本持久化，切换后须刷新清单重新确认 |
+| 358 执行 | 互通脚本双端签发后跨版本执行、四个并行确认仅回收一次、混合成功和过期、软链失败可重试。storage_objects 确认桶中只清理授权文件和正规缩略图。storage_protection 验证凭证签发后原件丢失、长度变化、硬链接、仅存预览及失败后重试。storage_legacy_refs 检查恢复旧密文后的两种重试入口 | 单进程确认收据不跨副本持久化，切换后须刷新清单重新确认 |
 | 359 预览 | 互通脚本验证会话、所有者、版本、已有引用、受保护原件和批次边界。storage_access 检查管理员、管理员级项目链接、实际 Drive 及 MCP 凭据、注销后的 SID。storage_objects 检查对象存储不可达。storage_protection 验证本地和对象存储中缺原件时不能获取清理凭证 | 尚未覆盖所有跨进程竞争和存储服务故障 |
-| 360 会话目录 | 互通脚本校验 .81 合成密文、归档、修改后的草稿、附件计量和不可解密条目。storage_access 检查其他凭据不能读取 | 仍需大规模长会话、活跃流式任务、同时压缩和删除交错的长期回放 |
+| 360 会话目录 | 互通脚本校验 .81 合成密文、归档、修改后的草稿、附件计量和不可解密条目。storage_access 检查其他凭据不能读取。storage_conversations 在一万份密文上核对分页、排序、账户隔离、密文更新及缺失 | 仍需超长单会话、活跃流式任务、同时压缩和删除交错的长期回放 |
 | 361 文件目录 | 互通脚本校验筛选、排序、所有权转移、未入网盘文件和分类。storage_scale 检查普通检索到第 4,001 页及先筛选再扫描。storage_objects 验证全局缩略图排序和实际对象状态 | 10 万条规模使用真实数据库元数据和少量真实原件，不是 10 万个原件的对象吞吐测试 |
 
 旧开发快照 `gate51` 在 `storage_protection.py` 第一项检查中错误地签发了清除最后预览的确认凭据。同一用例在 `gate53` 通过，且分别在本地和独立 MinIO 中验证重试与字节计算。
+
+另在 `gate53` 对失败后重试的跨版本场景复现了一个问题。补回未登记数据库引用的旧密文后，个人空间仍能继续删除原件。修复后的 `gate55` 在 `storage_legacy_refs.py` 中分别验证网盘和个人空间两条路径，引用仍在或会话不可读均会阻止重试。解除引用后才成功。普通网盘、个人空间和注销后的归属回归记录见 `gate55-identity-{drive,personal_storage,retirement}.log`。
 
 以上仅覆盖隔离后端。个人空间浏览器验证另见[操作与界面验收](../../../../../../docs/rewrite/STORAGE.md)。操作应使用单个写入实例及专用卷或桶。手机端实际操作、生产 S3 实现的条件删除、长期运行及多副本故障接管仍需单独验收。文件长度与分区最终可用块的变化可能因未关闭的描述符、备份及文件系统快照而不同。
