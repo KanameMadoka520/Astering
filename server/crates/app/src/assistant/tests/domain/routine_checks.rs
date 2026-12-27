@@ -48,6 +48,19 @@ pub(super) async fn run(app: Application) {
     let view = invoke(&app, &reader, "get_task_routine", key.clone())
         .await
         .unwrap();
+    let task_details = invoke(&app, &reader, "get_task", key.clone())
+        .await
+        .unwrap();
+    assert_eq!(task_details["routine"]["target"], 12);
+    let list = invoke(
+        &app,
+        &reader,
+        "list_tasks",
+        json!({"project_id":project,"query":"测绘"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(list["items"][0]["routine"]["date"], view["date"]);
     let date = view["date"].as_str().unwrap();
     let rev = view["revision"].as_i64().unwrap();
     let partial = json!({"id":task,"revision":rev,"date":date,"amount":3});

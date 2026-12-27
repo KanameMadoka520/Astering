@@ -94,6 +94,20 @@ pub(super) async fn run(app: Application) {
         .dispatch("insert_chat_image", insert.clone(), json!({}), "completed")
         .await;
     let attachment = reply(&inserted)["attachment_id"].as_i64().unwrap();
+    let details = invoke(&app, &reader, "get_task", json!({"id":task}))
+        .await
+        .unwrap();
+    let card = details["attachments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["id"] == attachment)
+        .unwrap();
+    assert_eq!(card["task_id"], task);
+    assert_eq!(card["file"]["mime"], "image/png");
+    assert_eq!(card["file"]["name"], card["name"]);
+    assert!(card["file"]["size"].as_u64().unwrap() > 0);
+    assert!(card.get("drive_file_id").is_none());
     let stale = service
         .dispatch("insert_chat_image", insert, json!({}), "completed")
         .await;

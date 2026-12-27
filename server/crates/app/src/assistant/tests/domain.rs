@@ -293,3 +293,11 @@ mod saved_checks;
 async fn real_saved_board_actions() {
     isolated(saved_checks::run).await;
 }
+
+mod read_checks;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "ASTERING_TEST_PG must point at isolated conversations"]
+async fn real_read_visibility() {
+    isolated(read_checks::run).await;
+}

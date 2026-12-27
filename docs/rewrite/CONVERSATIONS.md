@@ -547,3 +547,13 @@ ENGINE=chromium nice -n 15 cargo test --locked --all-features -p astering-conver
 ```
 
 本机证据位于 `server/target`。运行时 32 项、会话 24 项单测通过。首次扩展联测尝试读取当前授权目录外的旧工具回执，服务拒绝读取。加入获授权和无授权两组断言后，`conversations-recovery3.log` 记录 PostgreSQL 两项联测通过，含 .81 部分已执行、重复并发审批只写一次、重用原图、回执与权限匹配、异号及共享撤销。单测日志为 `conversations-recovery2.log`。Chromium 与 WebKit 分别在 1440 中文和 320 英文完成旧回合续作、旧预览重建、再次确认与不明结果禁用，见 `conversations-browser-{chromium-recover2,webkit-recover4}.log`。WebKit 全页跳转前需等最新详情复查完成，否则会取消进行中的请求。浏览器测试都使用模拟模型。
+
+### 任务、项目和日程的模型可见信息
+
+对照 .81 的 `pkg/modules/tcyai/prefix_cache.go`。列表只传概要和详情工具名，项目保留完成时间、收藏和色码，任务保留标签、负责人摘要与打卡状态。调用 `get_task` 可见当前账号有权读取的关联项、提醒、正文和任务附件资料，相关任务只返回定位和进度字段，禁止携带其他任务的正文、附件或网盘来源。日程补充所属项目名称、更新时间和色码。权限仍由项目及任务查询在事务中逐项约束。
+
+`server/target/conversations-projection1.log` 记录 19 项通过。复用了同工作区的 `gate29-test.log` 测试二进制，使用隔离 conversations 库的独立合成 schema。新增 `real_read_visibility` 覆盖跨项目父子关系的未授权、授权与撤权，26 项过滤结果的两页无重复，上海时区跨零点日期及访客隔离。另三项在真实读写后检查附件、标签、负责人和打卡摘要。复跑前将 `ASTERING_TEST_PG` 指向隔离 conversations 库，再从 server 执行以下命令。
+
+```bash
+ASTERING_SUPERADMIN_IDS=72 CARGO_BUILD_JOBS=1 nice -n 15 cargo test --locked -p astering --lib -- assistant:: --skip lab_domain_actions --skip lab_snapshot_actions --include-ignored --test-threads=1
+```

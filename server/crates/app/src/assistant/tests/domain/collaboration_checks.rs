@@ -32,6 +32,13 @@ pub(super) async fn run(app: Application) {
     invoke(&app, &owner, "add_task_label", item.clone())
         .await
         .unwrap();
+    let summary = invoke(&app, &reader, "list_tasks", json!({"project_id":project}))
+        .await
+        .unwrap();
+    let visible = &summary["items"][0]["labels"][0];
+    assert_eq!(visible["id"], label["id"]);
+    assert_eq!(visible["hex_color"], "ee9922");
+    assert!(visible.get("description").is_none());
     let visible = invoke(&app, &reader, "list_labels", json!({"query":"速记"}))
         .await
         .unwrap();
@@ -64,6 +71,12 @@ pub(super) async fn run(app: Application) {
         .await
         .unwrap();
     assert_eq!(before["assignees"][0]["id"], 73);
+    let summary = invoke(&app, &owner, "list_tasks", json!({"project_id":project}))
+        .await
+        .unwrap();
+    let who = &summary["items"][0]["assignees"][0];
+    assert_eq!(who["id"], 73);
+    assert!(who.get("email").is_none());
     invoke(&app, &owner, "unassign_task", assign).await.unwrap();
     let after = invoke(&app, &reader, "get_task", lookup.clone())
         .await

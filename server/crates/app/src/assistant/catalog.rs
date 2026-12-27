@@ -479,7 +479,7 @@ pub(super) static TOOLS: LazyLock<Vec<Definition>> = LazyLock::new(|| {
         ),
         entry(
             "get_task",
-            "任务详情 · Read dates, description, labels, reminders and bucket IDs.",
+            "任务详情 · Read dates, description, attachments, routine, labels, reminders, bucket IDs and visible parent/child relations.",
             &["id"],
             &["id"],
             false,
