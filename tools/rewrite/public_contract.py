@@ -85,10 +85,19 @@ def main():
                 with ThreadPoolExecutor(max_workers=12) as pool:
                     statuses=list(pool.map(health,range(24)))
                 assert set(statuses)=={code},sorted(set(statuses))
-            sql('SELECT pg_stat_statements_reset()')
+            # The server startup already made a health request. A reset
+            # between PREPARE and EXECUTE can turn SELECT $1 into SELECT 1
+            # in pg_stat_statements, despite the identical query identifier.
+            # Measure the delta, keeping the prepared statement's entry alive.
+            def calls():
+                return int(sql("SELECT coalesce(sum(calls),0) FROM pg_stat_statements "
+                               "WHERE query IN ('SELECT $1','SELECT 1') AND dbid="
+                               "(SELECT oid FROM pg_database WHERE datname=current_database())"))
             time.sleep(1.05)
+            before=calls()
+            assert before>=1,before
             burst(200)
-            probes=int(sql("SELECT coalesce(sum(calls),0) FROM pg_stat_statements WHERE query='SELECT $1'"))
+            probes=calls()-before
             assert probes==1,probes
             print('PASS 24 concurrent health reads, one SQL readiness query',flush=True)
         time.sleep(1.05)
