@@ -18,7 +18,7 @@
 cd web
 nice -n 15 pnpm exec vitest run src/compass --maxWorkers=1
 ASTERING_LAB_DIR="$L" COMPASS_EVIDENCE="$L/board/compass" CS_STRESS=1 \
-  nice -n 15 ../tools/rewrite/lab run python3 -B ../tools/rewrite/preview.py \
+  flock "$L/heavy.lock" nice -n 15 ../tools/rewrite/lab run python3 -B ../tools/rewrite/preview.py \
   node --input-type=module < ../tools/rewrite/compass/test.mjs
 ```
 
@@ -26,3 +26,11 @@ ASTERING_LAB_DIR="$L" COMPASS_EVIDENCE="$L/board/compass" CS_STRESS=1 \
 - `board/cmp9/` 的第二版构图改进了拆解视角上方留白、引线和移动阅读按钮。SwiftShader 初始画面静止 600 毫秒时未新增清屏。另将画布调到 460×220，连续进入并退出 100 次，逐次核对 WebGL 上下文已释放。第一轮执行后，测试将超过 15 秒的旧页误当成缓存热页，改为单独验证紧接的第二次切回，保留正常的超时刷新。修订后在 `board/cmp10/` 完整复跑了六种尺寸的 63 张截图和全部 100 次释放，静止帧、再次热切换与容器宽度检查均通过。
 - 使用同一版 `web/src/editor/Editor.svelte` 默认接口，在 Chromium 1440、390、320 复跑 `tests/properties.mjs`、`tests/discussion.mjs`，通过正文、评论、反应、只读协作、离开守卫等交互。证据在 `board/editor/journey/chromium/`。
 - 后续需补真实移动 GPU、跨浏览器键盘与读屏、超长空间导出压力、打印分页、弱网切换和团队实时撤权专测。100 次释放测试只核对回环浏览器的上下文生命周期，未测实体显卡驱动的内存回收。上述结果不代表全站可切换。
+
+## 书库的两种排版
+
+默认使用图册。原则、理想、行动纲领、记忆、札记分别对应罗盘、日出、航线、月相和钢笔五种图案。静态图形采用 [Plates.svelte](../../web/src/compass/Plates.svelte) 的原创 SVG，跟随原有空间和条目配色。图册保留类别、序号、置顶状态、标题、摘录、标签、时间、图片数和修订信息。手机将图案收窄至条目左侧，优先保留文字宽度。图形仅为装饰，没有私人图片、隐含进度或虚构统计数据。一个书库只挂载一组图案定义，当前页每个条目用本地引用展示，切换到列表时整组卸载。不会请求网盘或原图，也不启动星图仪。
+
+列表可容纳更多文字。按钮可通过键盘切换，读屏能获取当前模式。选项按当前 API、账号和空间隔离，只在本机保存两种模式之一。切换时不改页面地址、筛选词或项目权限，复用同一页条目。禁用浏览器存储时仍然可以在当前页面切换。
+
+2026-12-27 的 [运行脚本](../../tools/rewrite/compass/test.mjs) 使用临时合成账号，直接打开候选服务的独立 Web 构建，不再依赖 Vite 开发入口。需要指定变体时，在上方命令的 `preview.py` 后加 `--web-variant 构建名`。Chromium 六种视口共 75 张截图，见 `board/shelf114-compass/` 和 `board/shelf114-compass.log`。检查 11 篇合成条目、SVG 可见面积、键盘切换、关闭图册时移除图案、刷新后恢复布局、无额外条目请求、分组热切换、文章与图片、草稿、恢复和冲突处理。1366 像素桌面另验收星图仪与拆解，其他宽度开启减少动态效果。100 次显卡上下文释放沿用上一轮的单项验证记录。

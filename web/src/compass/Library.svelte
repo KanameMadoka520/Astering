@@ -3,6 +3,8 @@
 	import { tick, onDestroy, untrack } from 'svelte'
 	import {
 		Archive,
+		List,
+		LayoutGrid,
 		ChevronLeft,
 		ChevronRight,
 		Download,
@@ -36,6 +38,8 @@
 	import { dateTime } from '../notes/model'
 	import { zoneFor } from '../history/dates'
 	import Poster from './Poster.svelte'
+	import Plates from './Plates.svelte'
+	import { identity, compassStorageKey, readCompassStorage, writeCompassStorage } from './storage'
 	import Issue from '../shell/Issue.svelte'
 	import Modal from '../drive/Modal.svelte'
 	import Article from './Article.svelte'
@@ -44,6 +48,13 @@
 	let { session, lang, nav, space }: Context & { space: Space } = $props()
 	let zh = $derived(lang === 'zh-CN')
 	const sid = untrack(() => space.id)
+	const stamp = $props.id()
+	const displayKey = untrack(() => compassStorageKey('shelf', identity(session), sid))
+	let gallery = $state(readCompassStorage(displayKey) !== 'lines')
+	function layout(value: boolean) {
+		gallery = value
+		writeCompassStorage(displayKey, value ? 'gallery' : 'lines')
+	}
 	let access = $derived(can(space.max_permission))
 	let zone = $derived(zoneFor(session.user.settings?.timezone))
 	let uri = $derived(nav.url.pathname + nav.url.search + nav.url.hash)
@@ -234,6 +245,26 @@
 						<X size={15} />{zh ? '清除' : 'Reset'}
 					</button>{/if}
 				<div class="grow"></div>
+				<div class="layout" role="group" aria-label={zh ? '书库布局' : 'Library layout'}>
+					<button
+						class="action"
+						aria-label={zh ? '图册' : 'Gallery'}
+						title={zh ? '图册' : 'Gallery'}
+						aria-pressed={gallery}
+						onclick={() => layout(true)}
+					>
+						<LayoutGrid size={16} />
+					</button>
+					<button
+						class="action"
+						aria-label={zh ? '列表' : 'List'}
+						title={zh ? '列表' : 'List'}
+						aria-pressed={!gallery}
+						onclick={() => layout(false)}
+					>
+						<List size={17} />
+					</button>
+				</div>
 				{#if listing.isFetching}<small role="status">{zh ? '正在读取书库…' : 'Loading…'}</small>{/if}
 				{#if access.write && book.kind}<button class="action" onclick={() => nav.go(newURL(sid, book.kind))}>
 						<Plus size={14} />{zh ? '写' : 'Write'}{reading}
@@ -243,9 +274,22 @@
 			{#if listing.isPending}
 				<div class="stage"><div class="tape"></div></div>
 			{:else if rows.length}
-				<div class="archive">
+				{#if gallery}<Plates {stamp} />{/if}
+				<div class={['archive', { gallery }]}>
 					{#each rows as row, i (row.id)}
-						<button class="item" data-entry={row.id} onclick={() => open(row.id)}>
+						<button
+							class="item"
+							data-entry={row.id}
+							data-theme={row.theme === 'inherit' ? undefined : row.theme}
+							onclick={() => open(row.id)}
+						>
+							{#if gallery}
+								<span class="plate" data-print={row.kind} aria-hidden="true">
+									<svg viewBox="0 0 300 100" preserveAspectRatio="xMidYMid slice">
+										<use href={'#' + stamp + '-' + row.kind} />
+									</svg>
+								</span>
+							{/if}
 							<span class="key">
 								<b class="digits">{pad((book.page - 1) * 24 + i + 1)}</b><span>{kindName(row.kind, zh)}</span>
 								{#if row.pinned}<Pin size={15} />{:else if row.state === 'archived'}<Archive
@@ -253,7 +297,7 @@
 									/>{:else if row.state === 'trashed'}<Trash2 size={15} />{/if}
 							</span>
 							<span class="body">
-								<strong>{row.title}</strong>
+								<strong dir="auto">{row.title}</strong>
 								{#if row.subtitle || row.quote || row.excerpt}<span class="sub">
 										{row.subtitle || row.quote || row.excerpt}
 									</span>{/if}
@@ -591,6 +635,188 @@
 	.options {
 		display: grid;
 		gap: 15px;
+	}
+	.layout {
+		display: flex;
+		align-items: center;
+		gap: 2px;
+	}
+	.layout button {
+		min-width: 40px;
+		padding-inline: 7px;
+		min-height: 40px;
+	}
+	.archive.gallery {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 16.4rem), 1fr));
+		gap: clamp(10px, 1.3cqw, 20px);
+		background: none;
+		border: 0;
+	}
+	.gallery .item {
+		display: flex;
+		flex-direction: column;
+		align-items: stretch;
+		gap: 0;
+		justify-content: flex-start;
+		background: var(--surface);
+		padding: 0;
+		position: relative;
+		min-width: 0;
+		border: 1px solid var(--line);
+		transition: border-color 0.15s;
+	}
+	.gallery .item:hover {
+		border-color: var(--ink);
+	}
+	.plate {
+		display: block;
+		position: relative;
+		overflow: hidden;
+		aspect-ratio: 3/1;
+		background: var(--stock);
+		--stock: var(--cs-deep);
+		--spot: var(--cs-hot);
+		color: #ede9d9;
+	}
+	.plate[data-print='vision'] {
+		--stock: #efe5cc;
+		--spot: #f05235;
+		color: var(--cs-deep);
+	}
+	.plate[data-print='action'] {
+		--stock: var(--cs-hot);
+		--spot: #f85930;
+		color: var(--cs-deep);
+	}
+	.plate[data-print='memory'] {
+		--stock: #201d36;
+		--spot: #fc9781;
+		color: #e5e3fd;
+	}
+	.plate[data-print='note'] {
+		--stock: #d9e8e4;
+		color: var(--cs-deep);
+		--spot: #ee8857;
+	}
+	.plate svg {
+		display: block;
+		position: absolute;
+		inset: 0;
+		height: 100%;
+		width: 100%;
+		contain: paint;
+	}
+	.gallery .key {
+		padding: 10px 14px 6px;
+		min-height: 37px;
+		font-size: 0.81rem;
+	}
+	.gallery .key .digits {
+		font-size: 0.76rem;
+	}
+	.gallery .body {
+		display: flex;
+		flex-direction: column;
+		gap: 5px;
+		padding: 0 14px 13px;
+		flex: 1;
+	}
+	.gallery .body strong,
+	.gallery .sub {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		white-space: normal;
+		overflow: hidden;
+	}
+	.gallery .body strong {
+		font-size: clamp(1.05rem, 1.5cqw, 1.5rem);
+		text-wrap: pretty;
+		letter-spacing: -0.01em;
+	}
+	.gallery .sub {
+		font-family: var(--book);
+		font-size: 0.9rem;
+	}
+	.gallery .labels {
+		margin-top: auto;
+		padding-top: 5px;
+	}
+	.gallery .meta {
+		flex-direction: row;
+		align-items: center;
+		justify-content: space-between;
+		padding: 10px 0;
+		margin-inline: 14px;
+		min-height: 40px;
+		border-top: 1px dashed var(--line);
+		font-size: 0.76rem;
+		flex-wrap: wrap;
+	}
+	.gallery .item > :global(svg) {
+		display: none;
+	}
+	.gallery .meta .digits {
+		display: inline-flex;
+		font-size: 0.7rem;
+		align-items: center;
+	}
+	@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+		.plate svg {
+			transition: transform 0.32s var(--ease);
+		}
+		.gallery .item:hover .plate svg {
+			transform: scale(1.035);
+		}
+	}
+	@media (pointer: coarse) {
+		.layout button {
+			min-height: 44px;
+			min-width: 44px;
+		}
+	}
+	@container compass (max-width:550px) {
+		.gallery .item {
+			display: grid;
+			grid-template-columns: 31% minmax(0, 1fr);
+			grid-template-areas: 'print k' 'print b' 'm m';
+			gap: 0 12px;
+		}
+		.plate {
+			grid-area: print;
+			aspect-ratio: auto;
+		}
+		.plate[data-print='principle'] svg {
+			width: 375%;
+			left: -90%;
+		}
+		.plate[data-print='action'] svg {
+			width: 375%;
+			left: -199%;
+		}
+		.gallery .key {
+			padding: 9px 10px 5px 0;
+			min-height: auto;
+		}
+		.gallery .body {
+			padding: 0 10px 9px 0;
+		}
+		.gallery .meta {
+			grid-area: m;
+			gap: 5px;
+			padding: 7px 12px;
+			margin: 0;
+			border-top: 1px solid var(--dim);
+			min-height: 32px;
+		}
+		.gallery .sub {
+			font-size: 0.81rem;
+		}
+		.gallery .labels {
+			font-size: 0.76rem;
+		}
 	}
 	@container compass (max-width:900px) {
 		.find,

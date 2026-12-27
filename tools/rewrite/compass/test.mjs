@@ -1,44 +1,17 @@
-import { createServer } from 'vite'
+import { randomBytes } from 'node:crypto'
 import { chromium, expect as baseExpect } from '@playwright/test'
 import { mkdirSync, mkdtempSync } from 'node:fs'
 import assert from 'node:assert/strict'
-const { LAB_LOGIN, LAB_ORIGIN: backend } = process.env
-assert.ok(
-	LAB_LOGIN &&
-		process.env.DATABASE_URL?.endsWith('/candidate') &&
-		/^http:\/\/127\.0\.0\.1:\d+$/.test(backend),
-)
+const { LAB_ORIGIN: backend } = process.env
+const login = {
+	username: 'studio' + randomBytes(5).toString('hex'),
+	password: randomBytes(20).toString('hex'),
+}
+assert.ok(process.env.DATABASE_URL?.endsWith('/candidate') && /^http:\/\/127\.0\.0\.1:\d+$/.test(backend))
 const expect = baseExpect.configure({ timeout: 15000 })
-const base = 'http://127.0.0.1:13991'
+const base = backend
 const out = process.env.COMPASS_EVIDENCE ?? mkdtempSync('/tmp/astering-compass-')
 mkdirSync(out, { recursive: true })
-const server = await createServer({
-	logLevel: 'error',
-	cacheDir: 'node_modules/.vite-compass',
-	optimizeDeps: {
-		include: [
-			'three',
-			'dompurify',
-			'marked',
-			'@tiptap/core',
-			'@tiptap/extension-table',
-			'@tiptap/extension-highlight',
-			'@tiptap/extension-subscript',
-			'@tiptap/extension-superscript',
-			'@tiptap/starter-kit',
-			'@tiptap/pm/state',
-			'@tanstack/virtual-core',
-		],
-	},
-	server: {
-		port: 13991,
-		host: '127.0.0.1',
-		strictPort: true,
-		hmr: false,
-		proxy: { '/api/': { target: backend, changeOrigin: false, ws: true } },
-	},
-})
-await server.listen()
 const browser = await chromium.launch({
 	args: ['--enable-unsafe-swiftshader'],
 })
@@ -85,7 +58,8 @@ const intro = [
 const kinds = ['principle', 'vision', 'action', 'memory', 'note']
 const stamp = String(Date.now()).slice(-8)
 async function fixtures() {
-	token = (await call('/login', { username: 'mapper', password: LAB_LOGIN })).token
+	execFileSync('python3', ['-B', '../tools/rewrite/settings/fixture.py'], { input: JSON.stringify(login) })
+	token = (await call('/login', login)).token
 	const image = execFileSync('python3', [
 		'-B',
 		'-c',
@@ -101,7 +75,7 @@ async function fixtures() {
 	assert.equal(uploaded.status, 200)
 	const { file_id } = await uploaded.json()
 	const space = await call('/compass/spaces', {
-		title: '夜航手册 · ' + stamp,
+		title: '夜航手册',
 		theme: 'aurora',
 		motto: '记录行动，让一路走来的点滴渐成星群。',
 		introduction: '<p>写给现在和未来的自己。</p>',
@@ -114,7 +88,7 @@ async function fixtures() {
 			title: labels[j] + (i >= 5 ? ' · ' + (i + 1) : ''),
 			pinned: i === 0,
 			kind: kinds[j],
-			theme: 'inherit',
+			theme: i < 5 ? 'inherit' : ['aurora', 'solar', 'nebula', 'ink'][i % 4],
 			state: 'active',
 			category: '天文观察',
 			quote: intro[j],
@@ -181,8 +155,8 @@ async function check(width, height, seed) {
 		await page.goto(base + key)
 		await page.locator('input[autocomplete=username],.cs').first().waitFor()
 		if (await page.locator('input[autocomplete=username]').count()) {
-			await page.locator('input[autocomplete=username]').fill('mapper')
-			await page.locator('#password').fill(LAB_LOGIN)
+			await page.locator('input[autocomplete=username]').fill(login.username)
+			await page.locator('#password').fill(login.password)
 			await page.locator('button[type=submit]').click()
 			await root.waitFor()
 			if (new URL(page.url()).pathname !== key) await page.goto(base + key)
@@ -190,6 +164,40 @@ async function check(width, height, seed) {
 		const link = page.locator('[data-entry="' + first.id + '"]')
 		await link.waitFor()
 		await capture('library')
+		const snapshots = gets
+		const gallery = button('图册')
+		const lines = button('列表')
+		await gallery.click()
+		await expect(gallery).toHaveAttribute('aria-pressed', 'true')
+		await expect(root.locator('[data-print]')).toHaveCount(11)
+		assert.equal(
+			await root
+				.locator('.plate use')
+				.evaluateAll((nodes) => nodes.every((item) => item.getBBox().width > 0)),
+			true,
+		)
+		await root.locator('.results').evaluate((node) => {
+			const list = node.closest('.cs-page')
+			list.scrollTop +=
+				node.getBoundingClientRect().top -
+				list.getBoundingClientRect().top -
+				node.previousElementSibling.offsetHeight
+		})
+		await capture('plates')
+		await lines.click()
+		await expect(root.locator('[data-print]')).toHaveCount(0)
+		await expect(root.locator('[data-entry]')).toHaveCount(11)
+		assert.equal(gets, snapshots)
+		await capture('lines')
+		if (width === 1366 || width === 320) {
+			await page.reload()
+			await expect(lines).toHaveAttribute('aria-pressed', 'true')
+			await expect(root.locator('[data-print]')).toHaveCount(0)
+		}
+		await gallery.focus()
+		await page.keyboard.press('Enter')
+		await expect(root.locator('[data-print]')).toHaveCount(11)
+
 		await button('星图仪').click()
 		const scope = page.locator('.instrument')
 		await scope.waitFor()
@@ -346,5 +354,4 @@ try {
 	assert.deepEqual(errors, [])
 } finally {
 	await browser.close()
-	await server.close()
 }
