@@ -67,6 +67,19 @@
 		{#if item.effect === 'advance'}<p>
 				{zh ? '下期任务所在栏目' : 'Next occurrence in'} <strong><bdi>{item.target}</bdi></strong>
 			</p>{/if}
+		{#if item.otherBoards}
+			<p class="ar-warning">
+				{#if item.effect === 'advance'}
+					{zh
+						? `这个项目的另外 ${item.otherBoards} 个看板也会按各自的重复规则移动这张卡片。`
+						: `This task will also move according to its recurrence rules on ${item.otherBoards} other ${item.otherBoards === 1 ? 'board' : 'boards'} in this project.`}
+				{:else}
+					{zh
+						? `这张卡片也会移入这个项目另外 ${item.otherBoards} 个看板的完成列。`
+						: `This task will also move to Done on ${item.otherBoards} other ${item.otherBoards === 1 ? 'board' : 'boards'} in this project.`}
+				{/if}
+			</p>
+		{/if}
 	{:else if item.kind === 'links'}
 		<strong>{zh ? '调整看板规则' : 'Board rules'}</strong>
 		<p>

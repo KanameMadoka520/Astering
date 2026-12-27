@@ -159,3 +159,22 @@ it('reads pending create, rename, default column and recurrence rules', () => {
 		),
 	).toMatchObject({ kind: 'repeat', task: '#3 复核', mode: 'keep' })
 })
+
+it('shows only counts for secondary moves and refuses inconsistent cross-project approvals', () => {
+	const next = (other_board_count: unknown) => ({
+		...move,
+		after: JSON.stringify({ ...requested, other_board_count }),
+	})
+	expect(boardProposal(next(2))?.change).toMatchObject({ kind: 'move', otherBoards: 2 })
+	for (const n of [null, -1, 0.5, '1', Number.MAX_SAFE_INTEGER + 1])
+		expect(boardProposal(next(n))).toBeUndefined()
+	const changeProject = (part: string) => JSON.stringify({ ...JSON.parse(part), project_id: 10 })
+	const mismatch = {
+		...move,
+		project_ids: [10],
+		arguments: changeProject(move.arguments!),
+		before: changeProject(move.before!),
+		after: changeProject(move.after!),
+	}
+	expect(boardProposal(mismatch)).toBeUndefined()
+})

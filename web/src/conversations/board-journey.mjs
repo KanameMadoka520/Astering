@@ -93,6 +93,7 @@ export async function boardReview(p, base, shot, name, id) {
 			target_bucket_id: 3,
 			target_title: '待办',
 			effect: 'advance',
+			other_board_count: 2,
 			done: false,
 		}),
 	}
@@ -100,6 +101,7 @@ export async function boardReview(p, base, shot, name, id) {
 	await expect(range).toContainText(/重复任务|recurring task/)
 	await expect(range).toContainText(/个人筛选|Personal filter/)
 	await expect(range).toContainText('#31')
+	await expect(range).toContainText(/另外 2 个看板|2 other boards/)
 	await shot(p, name + '-weekly')
 	await p.keyboard.press('Escape')
 	await p.unroute(path)

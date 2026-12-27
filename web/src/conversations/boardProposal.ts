@@ -94,7 +94,9 @@ function move(b: Fields, a: Fields) {
 		!count(b.done_bucket_id)
 	)
 		return
-	const { effect } = a
+	const { effect, other_board_count: otherBoards = 0 } = a
+	if (!count(otherBoards) || (otherBoards > 0 && effect !== 'complete' && effect !== 'advance')) return
+	if (positive(b.project_id) && b.project_id !== task.project_id) return
 	if (
 		effect !== 'complete' &&
 		effect !== 'advance' &&
@@ -123,6 +125,7 @@ function move(b: Fields, a: Fields) {
 	return {
 		kind: 'move',
 		effect,
+		otherBoards,
 		task: label(task.id, task.title),
 		source: task.project_id,
 		from: label(b.bucket_id, b.bucket_title),
