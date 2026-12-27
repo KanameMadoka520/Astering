@@ -70,7 +70,7 @@ async fn lock(
     Ok(tx)
 }
 
-async fn writable(db: &mut PgConnection, uid: i64, id: i64) -> Result<bool, AuthError> {
+pub(crate) async fn writable(db: &mut PgConnection, uid: i64, id: i64) -> Result<bool, AuthError> {
     if id <= 0 {
         return Ok(false);
     }
@@ -127,7 +127,14 @@ fn merge(target: &mut Value, patch: Value) {
     }
 }
 
-fn reminder(value: &str) -> bool {
+pub(crate) fn avatar_provider(provider: &str) -> bool {
+    matches!(
+        provider,
+        "default" | "gravatar" | "initials" | "upload" | "marble" | "ldap" | "openid"
+    )
+}
+
+pub(crate) fn reminder(value: &str) -> bool {
     let Some((hours, minutes)) = value.split_once(':') else {
         return false;
     };
@@ -239,10 +246,7 @@ pub(crate) async fn avatar(
     let provider = request["avatar_provider"]
         .as_str()
         .ok_or(AuthError::VALIDATION)?;
-    if !matches!(
-        provider,
-        "default" | "gravatar" | "initials" | "upload" | "marble" | "ldap" | "openid"
-    ) {
+    if !avatar_provider(provider) {
         return Err(BAD_AVATAR);
     }
     let mut tx = lock(&api, &principal).await?;

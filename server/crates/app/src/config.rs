@@ -1,5 +1,7 @@
+pub(crate) mod database;
+mod defaults;
 mod file;
-use sqlx::postgres::{PgConnectOptions, PgSslMode};
+use sqlx::postgres::PgConnectOptions;
 use std::{env, net::SocketAddr, path::PathBuf};
 
 pub struct Config {
@@ -58,36 +60,13 @@ impl Config {
             // The Unix listener overrides and never opens a TCP interface.
             SocketAddr::from(([127, 0, 0, 1], 0))
         };
-        if setting("DATABASE_TYPE", "postgres") != "postgres" {
-            return Err("Expected PostgreSQL");
-        }
-        let database = if let Ok(url) = env::var("DATABASE_URL") {
-            url.parse()
-                .map_err(|_| "Invalid PostgreSQL connection string")?
-        } else {
-            let host = read("DATABASE_HOST").ok_or("Missing database host")?;
-            let (hostname, port) = match host.rsplit_once(':') {
-                Some((hostname, port)) => {
-                    (hostname, port.parse().map_err(|_| "Invalid database port")?)
-                }
-                None => (host.as_str(), 5432),
-            };
-            PgConnectOptions::new()
-                .host(hostname)
-                .port(port)
-                .username(&read("DATABASE_USER").ok_or("Missing database username")?)
-                .password(&setting("DATABASE_PASSWORD", ""))
-                .database(&read("DATABASE_DATABASE").ok_or("Missing database name")?)
-                .ssl_mode(
-                    setting("DATABASE_SSLMODE", "disable")
-                        .parse::<PgSslMode>()
-                        .map_err(|_| "Invalid database sslmode")?,
-                )
-        };
+        let database = database::connect_options()?;
+        database::Limits::load()?;
         let mut auth = astering_identity::IdentityConfig::new(&secret, &public_url)
             .map_err(|_| "Invalid service configuration")?;
         crate::openid::configure(&mut auth)?;
         auth.timezone = setting("SERVICE_TIMEZONE", "GMT");
+        defaults::configure(&mut auth)?;
         auth.caldav_enabled = setting("SERVICE_ENABLECALDAV", "true")
             .parse()
             .map_err(|_| "Invalid service.enablecaldav")?;

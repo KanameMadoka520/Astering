@@ -12,7 +12,7 @@ impl Application {
         let mut iter = args.into_iter();
         let action = iter.next().ok_or(USAGE)?;
         let (target, flags) = Flags::parse(&action, iter)?;
-        let (cfg, pool) = Self::prepare(cfg).await?;
+        let (cfg, pool, _) = Self::prepare(cfg).await?;
         // Never start HTTP jobs, account sweeps, directory sync or LISTEN.
         let app = Self::components(cfg, pool, false)?;
         let result = app.execute_user(action, target, flags).await;

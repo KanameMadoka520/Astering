@@ -195,15 +195,30 @@ async fn create(
     let username = req.username.ok_or_else(Problem::invalid)?;
     let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
     available(&mut tx, &username).await?;
-    let bot=sqlx::query_as::<_,Bot>(&format!("INSERT INTO users(
+    let defaults = app.0.auth.defaults();
+    let avatar = defaults.visible_avatar(&mut tx).await?;
+    let bot = sqlx::query_as::<_, Bot>(&format!(
+        "INSERT INTO users(
             bot_owner_id,username,name,status,password,email,is_admin,issuer,avatar_provider,
             avatar_file_id,email_reminders_enabled,discoverable_by_name,discoverable_by_email,
             overdue_tasks_reminders_enabled,overdue_tasks_reminders_time,default_project_id,
             week_start,timezone,language,created,updated)
-        VALUES($1,$2,$3,0,'','',false,'local','initials',0,false,false,false,false,'9:00',0,0,$4,'',$5,$5)
-        RETURNING {FIELDS}"))
-        .bind(actor.id()).bind(username).bind(req.name).bind(&app.0.timezone)
-        .bind(Utc::now().naive_utc()).fetch_one(&mut *tx).await.map_err(collision)?;
+        VALUES($1,$2,$3,0,'','',false,'local',$6,$7,false,false,false,false,$8,0,$9,$4,$10,$5,$5)
+        RETURNING {FIELDS}"
+    ))
+    .bind(actor.id())
+    .bind(username)
+    .bind(req.name)
+    .bind(app.0.auth.enrollment_zone())
+    .bind(Utc::now().naive_utc())
+    .bind(&defaults.avatar_provider)
+    .bind(avatar)
+    .bind(&defaults.overdue_tasks_reminders_time)
+    .bind(defaults.week_start)
+    .bind(&defaults.language)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(collision)?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(bot.payload())))
 }

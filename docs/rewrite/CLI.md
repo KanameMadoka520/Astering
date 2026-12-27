@@ -45,7 +45,7 @@
 
 ## 部署配置
 
-[185 项配置清单](CONFIG.csv)来自 [Go 声明](../../pkg/config/config.go)。[白名单](../../server/crates/app/src/config/keys.txt)中有 122 项设置。其中 48 项有读取路径，74 项依赖额外条件或语义有变化。其余 62 项待适配，1 项测试凭据不进入生产认证。这些是静态映射数字，不能替代逐项行为验证。生成清单时不会读取任何实际部署配置。
+[185 项配置清单](CONFIG.csv)来自 [Go 声明](../../pkg/config/config.go)。[白名单](../../server/crates/app/src/config/keys.txt)中有 137 项设置。其中 47 项有读取路径，90 项依赖额外条件或语义有变化。其余 47 项待适配，1 项测试凭据不进入生产认证。这些是静态映射数字，不能替代逐项行为验证。生成清单时不会读取任何实际部署配置。
 
 只从明确选择的配置文件启动。相同文件可用于各子命令。例如，先在隔离环境执行以下检查。
 
@@ -60,7 +60,7 @@ astering migrate list --config /srv/isolated/site.yml
 - 单份 YAML 上限 512 KiB，引用文件上限 64 KiB，要求 UTF-8 普通文件，拒绝末级符号链接。含数字的凭据应加引号。引用内容去除首尾换行，空文件报错。另请用系统权限控制配置文件、密钥和各级目录。错误信息不打印解析原文。
 - [解析限制](../../server/crates/app/src/config/file/yaml.rs)采用 [serde-saphyr 的解析选项](https://docs.rs/serde-saphyr/3.2.0/serde_saphyr/options/struct.Options.html)，只启用反序列化，限定单文档、嵌套深度、节点和文本大小，拒绝别名、重复键及合并键。白名单只接受旧版配置键，不会把任意 YAML 键转换成系统环境变量。未知键和未接入的设置会阻止启动。管理员 ID、启用投递或清理作业等新选项仍由部署环境独立配置。
 - [OpenID 提供商](../../server/crates/app/src/config/file/providers.rs)使用按名称分组的映射，保留名称中的下划线。已知字段可以通过嵌套环境键和单独的密钥文件指定。最终仍走服务原有的地址、授权和发行者检查。
-- 目前使用 PostgreSQL 的 `public` 业务 schema 和本地文件根。选择 S3 后仍需本地目录，并单独验证存量迁移。请复核证书、文件后端、出站请求、[受信代理与限流](../../server/crates/app/src/traffic/README.md)、[跨域与本地套接字](ACCESS.md)、邮件队列、初始隐私偏好、插件与正式授权。旧私网例外、测试认证、监控或对外日志配置不会自动放开。
+- 目前使用 PostgreSQL 的 `public` 业务 schema 和本地文件根。选择 S3 后仍需本地目录，并单独验证存量迁移。请复核[数据库连接、证书与新账户默认设置](ENROLLMENT.md)、文件后端、出站请求、[受信代理与限流](../../server/crates/app/src/traffic/README.md)、[跨域与本地套接字](ACCESS.md)、邮件队列、插件与正式授权。旧私网例外、测试认证、监控或对外日志配置不会自动放开。
 
 ## 合成环境复跑
 

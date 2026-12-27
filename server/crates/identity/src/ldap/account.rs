@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 const ISSUER: &str = "ldap";
 impl Person {
-    async fn resolve(&self, api: &Api, db: &mut PgConnection) -> Outcome<token::User> {
+    async fn resolve(&self, api: &Api, db: &mut PgConnection) -> Outcome<(token::User, bool)> {
         // Serialize the optional one-way migration from a .81 username subject
         // to an immutable directory ID. Never adopt a local or OpenID account.
         sqlx::query("SELECT pg_advisory_xact_lock(34718,hashtext($1))")
@@ -38,7 +38,7 @@ impl Person {
         };
         let user = api.lock_user(db, id).await?;
         user.active()?;
-        Ok(user)
+        Ok((user, rows.is_empty()))
     }
 }
 
@@ -90,7 +90,7 @@ impl Directory {
         headers: &HeaderMap,
     ) -> Outcome<Response> {
         let mut tx = api.pool.begin().await?;
-        let user = person.resolve(api, &mut tx).await?;
+        let (user, created) = person.resolve(api, &mut tx).await?;
         let secret: Option<String> = sqlx::query_scalar(
             "SELECT secret FROM totp WHERE user_id=$1 AND enabled ORDER BY id LIMIT 1 FOR SHARE",
         )
@@ -107,7 +107,10 @@ impl Directory {
             .bind(user.id).bind(&person.subject).bind(&person.email).bind(&person.name)
             .execute(&mut *tx).await?;
         if self.settings.group_sync {
-            self.sync(&mut tx, user.id, &person).await?
+            self.sync(&mut tx, user.id, &person).await?;
+            if created {
+                api.defaults().after_grants(&mut tx, user.id).await?;
+            }
         }
         let response =
             local::issue(api, &user, long, peer, headers, tx, token::Delivery::Cookie).await?;

@@ -14,7 +14,7 @@ KEY=re.compile(r'^\s*([A-Za-z0-9_]+)\s+Key\s*=\s*[\x60"]([^\x60"]+)')
 ALLOWED=set((ROOT/APP/"config/keys.txt").read_text().splitlines())
 
 # Point at the actual consumer. A diagnostic check does not imply support.
-FILES=("config.rs", "features.rs", "openid.rs", "ldap.rs", "collaboration.rs",
+FILES=("config.rs", "config/database.rs", "config/defaults.rs", "features.rs", "openid.rs", "ldap.rs", "collaboration.rs",
        "collaboration/grants.rs", "drive.rs", "drive/object.rs", "drive/unsplash/photos.rs", "traffic/settings.rs", "cross_origin.rs", "listener.rs",
        "notifications/mail.rs", "system/mail.rs", "webhooks.rs", "webhooks/dispatch.rs",
        "imports/cloud/auth.rs", "repair/previews.rs", "cli/diagnostics.rs")
@@ -37,8 +37,15 @@ DIFFERENCES={
     "files.type":"本地文件或显式 S3，账户数据与临时文件仍依赖私有本地目录。",
     "database.schema":"当前只接受 public。",
     "database.type":"生产服务仅 PostgreSQL，其他引擎另走离线转换。",
-    "database.host":"单个主机与可选端口。DATABASE_URL 优先。",
-    "database.sslmode":"由 SQLx 解析，旧证书三项和代理链仍待实测。",
+    "database.host":"支持单个主机、IPv6 或 Unix 目录以及可选端口。DATABASE_URL 优先。",
+    "database.sslmode":"verify-full 验链和服务端名称。指定 sslrootcert 时 require 提升为 verify-ca。URL 模式与显式配置不能冲突。",
+    "database.sslcert":"客户端 PEM，必须与 sslkey 成对。仅允许强制 TLS。",
+    "database.sslkey":"客户端 PEM 私钥路径。不会在诊断输出中显示。仅允许强制 TLS。",
+    "database.sslrootcert":"自有 CA 文件路径。需配合 verify-ca、verify-full 或 require。",
+    "database.maxopenconnections":"业务池正数硬上限，默认 12。启用实时订阅时另有单个 LISTEN。",
+    "database.maxidleconnections":"空闲连接保留上限，0 立即断开。正数在连接归还后合并清理。",
+    "database.maxconnectionlifetime":"按毫秒计算。0 不做年龄轮换，不影响空闲回收。",
+
     "mailer.skiptlsverify":"旧值保留，doctor 标记为异常。",
     "mailer.authtype":"仅支持 plain、login、cram-md5 和 none。",
     "mailer.enabled":"加密的运行时设置优先，账户邮件和通知投递另需打开作业。",
@@ -55,7 +62,12 @@ DIFFERENCES={
 
     "webhooks.enabled":"投递和捕获另有显式开关。",
     "webhooks.timeoutseconds":"仅用于 Webhook 投递。其他出站请求不继承。",
-    "defaultsettings.overdue_tasks_reminders_time":"用于逾期邮件汇总未填值时的回退时间。",
+    "defaultsettings.overdue_tasks_reminders_time":"账户首次初始化及逾期邮件的回退时间。小时 0–23，分钟两位。",
+    "defaultsettings.language":"新账户未提供语言时采用，支持 .81 语言代码。",
+    "defaultsettings.timezone":"未知值或未设置时，使用 service.timezone。",
+    "defaultsettings.default_project_id":"新用户完成授权后仍须对目标有写权限，否则保留个人 Inbox。",
+    "defaultsettings.avatar_file_id":"只允许重新使用已公开给站内登录用户的有效头像。不会公开私人网盘原件。",
+    "defaultsettings.avatar_provider":"沿用旧头像标识。尚未接入 Gravatar 出站服务。",
     "license.key":"只接受真实有效授权。无授权时相关操作关闭。",
 }
 PENDING={
@@ -100,6 +112,8 @@ def classify(name):
                     return "仅诊断",origin,PENDING[name.split(".")[0]]
                 if name in DIFFERENCES:
                     return "条件映射",origin,DIFFERENCES[name]
+                if name.startswith("defaultsettings."):
+                    return "条件映射",origin,"仅账户首次初始化。机器人禁用邮件和可发现性。"
                 if name.startswith("mailer."):
                     return "条件映射",origin,"加密的管理员运行时设置优先。"
                 if name.startswith("audit."):

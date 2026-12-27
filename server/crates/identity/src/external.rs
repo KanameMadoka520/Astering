@@ -28,14 +28,19 @@ impl Profile<'_> {
             username = format!("{}-{}", self.prefix, token::random::<12>()?);
         }
         let now = Utc::now().naive_utc();
-        let id=sqlx::query_scalar("INSERT INTO users (username,email,name,password,issuer,subject,status,is_admin,
-             pending_email,avatar_provider,avatar_file_id,email_reminders_enabled,discoverable_by_name,
-             discoverable_by_email,overdue_tasks_reminders_enabled,overdue_tasks_reminders_time,
-             bot_owner_id,week_start,language,timezone,export_file_id,created,updated)
-             VALUES ($1,$2,$3,'',$4,$5,0,false,'','initials',0,false,false,false,true,'9:00',
-              0,0,'',$6,0,$7,$7) RETURNING id")
-                .bind(&username).bind(self.email).bind(self.name).bind(self.issuer).bind(self.subject)
-                .bind(&api.config.timezone).bind(now).fetch_one(&mut *db).await?;
+        let id = crate::defaults::NewAccount {
+            username: &username,
+            email: self.email,
+            name: self.name,
+            password: "",
+            issuer: self.issuer,
+            subject: self.subject,
+            pending: false,
+            language: "",
+            created: now,
+        }
+        .create(api, db)
+        .await?;
         registration::provision(db, id, &username, now).await?;
 
         Ok(id)

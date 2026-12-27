@@ -13,6 +13,8 @@ mod caldav;
 pub use caldav::CalendarUser;
 mod cleanup;
 pub use cleanup::Expired;
+mod defaults;
+pub use defaults::Defaults;
 mod credentials;
 mod deletion;
 pub use deletion::check_account_removal;
@@ -62,6 +64,7 @@ pub use throttle::RateLimits;
 use throttle::Throttle;
 
 pub struct IdentityConfig {
+    defaults: Defaults,
     verified_features: Option<Arc<licensing::Service>>,
     calendar: caldav::Cache,
     openid: Option<Arc<openid::Providers>>,
@@ -112,6 +115,7 @@ impl IdentityConfig {
             verification: DecodingKey::from_secret(secret).map_err(|_| AuthError::CONFIG)?,
             public_url,
             timezone: "GMT".into(),
+            defaults: Defaults::default(),
             local_enabled: true,
             link_sharing_enabled: true,
             registration_enabled: false,

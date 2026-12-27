@@ -57,7 +57,7 @@ use axum::{
     routing::get,
 };
 use serde_json::{Value, json};
-use sqlx::{PgPool, postgres::PgPoolOptions};
+use sqlx::PgPool;
 use std::{sync::Arc, time::Duration};
 use tower_http::{compression::CompressionLayer, set_header::SetResponseHeaderLayer};
 
@@ -103,10 +103,14 @@ impl Actor {
 
 impl Application {
     // HTTP and operator commands share transactional policy, not lifecycle.
-    async fn prepare(mut cfg: Config) -> std::result::Result<(Config, PgPool), &'static str> {
+    async fn prepare(
+        mut cfg: Config,
+    ) -> std::result::Result<(Config, PgPool, Option<config::database::Returns>), &'static str>
+    {
         let capture_hooks = webhooks::capture()?;
         let mail = notifications::mail::Options::load()?;
-        let pool=PgPoolOptions::new().max_connections(cfg.connections)
+        let (options, returns) = config::database::Limits::load()?.options(cfg.connections);
+        let pool=options
             .acquire_timeout(Duration::from_secs(5))
             .after_connect(move |db,_|Box::pin(async move {
                 sqlx::query("SELECT set_config('TimeZone','UTC',false), set_config('statement_timeout','15s',false), set_config('lock_timeout','4s',false),set_config('astering.capture_hooks',$1,false),set_config('astering.capture_mail',$2,false),set_config('astering.mail_reminders',$3,false)")
@@ -117,7 +121,7 @@ impl Application {
             })).connect_with(cfg.database.clone()).await.map_err(|_|"Cannot connect to PostgreSQL")?;
         Self::configure_factors(&mut cfg, &pool).await?;
         config::licensing(&mut cfg.auth, &pool).await?;
-        Ok((cfg, pool))
+        Ok((cfg, pool, returns))
     }
     async fn configure_factors(
         cfg: &mut Config,
@@ -143,8 +147,11 @@ impl Application {
         Ok(shared)
     }
     pub async fn connect(cfg: Config) -> std::result::Result<Self, &'static str> {
-        let (cfg, pool) = Self::prepare(cfg).await?;
+        let (cfg, pool, returns) = Self::prepare(cfg).await?;
         let app = Self::assemble(cfg, pool)?;
+        if let Some(returns) = returns {
+            returns.start(&app);
+        }
         app.0
             .auth
             .probe_limits()

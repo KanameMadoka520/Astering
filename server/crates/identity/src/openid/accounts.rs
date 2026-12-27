@@ -7,6 +7,7 @@ use sqlx::{Postgres, Transaction};
 struct Account {
     user: token::User,
     managed: bool,
+    created: bool,
 }
 async fn unique(db: &mut PgConnection, issuer: &str, subject: &str) -> Outcome<Option<i64>> {
     let matches = sqlx::query_scalar(
@@ -54,10 +55,10 @@ impl Provider {
             .bind(format!("{issuer}\n{}", person.sub))
             .execute(&mut *db)
             .await?;
-        let (id, managed) = if let Some(id) = unique(db, issuer, &person.sub).await? {
-            (id, true)
+        let (id, managed, created) = if let Some(id) = unique(db, issuer, &person.sub).await? {
+            (id, true, false)
         } else if let Some(id) = self.fallback(db, person).await? {
-            (id, false)
+            (id, false, false)
         } else {
             // A configured IdP can provision a non-local account when local
             // self-registration is disabled. Neither password nor role comes
@@ -72,11 +73,15 @@ impl Provider {
             }
             .create(api, db)
             .await?;
-            (id, true)
+            (id, true, true)
         };
         let user = api.lock_user(db, id).await?;
         user.active()?;
-        Ok(Account { user, managed })
+        Ok(Account {
+            user,
+            managed,
+            created,
+        })
     }
     pub(super) async fn sign_in(
         &self,
@@ -89,7 +94,11 @@ impl Provider {
     ) -> Outcome<Response> {
         let mut tx = api.pool.begin().await?;
         let p = &verified.person;
-        let Account { user, managed } = self.resolve(api, &mut tx, p).await?;
+        let Account {
+            user,
+            managed,
+            created,
+        } = self.resolve(api, &mut tx, p).await?;
         let secret: Option<String> = sqlx::query_scalar(
             "SELECT secret FROM totp WHERE user_id=$1 AND enabled ORDER BY id LIMIT 1 FOR SHARE",
         )
@@ -105,6 +114,9 @@ impl Provider {
                 .bind(user.id).bind(&p.name).bind(&p.email).bind(json!(p.extra_settings_links)).bind(&self.settings.authurl).bind(&p.sub).execute(&mut *tx).await?;
         }
         self.sync(&mut tx, all, user.id, p).await?;
+        if created {
+            api.defaults().after_grants(&mut tx, user.id).await?;
+        }
         local::issue_session(
             api,
             &user,

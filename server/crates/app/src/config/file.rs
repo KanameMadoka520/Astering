@@ -150,8 +150,14 @@ fn load(path: Option<&Path>, repair: bool) -> Result<Overlay> {
             overlay.insert("S3_RAW_PREFIX".into(), Zeroizing::new(value.clone()));
         }
         let value = match key {
-            "files.basepath" | "files.s3.tempdir" | "service.unixsocket" | "log.path"
+            "files.basepath"
+            | "files.s3.tempdir"
+            | "service.unixsocket"
+            | "log.path"
             | "audit.logfile"
+            | "database.sslcert"
+            | "database.sslkey"
+            | "database.sslrootcert"
                 if !value.is_empty() =>
             {
                 root.join(value)

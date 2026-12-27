@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 
-const NAME_EXISTS: AuthError = AuthError::new(
+pub(super) const NAME_EXISTS: AuthError = AuthError::new(
     StatusCode::BAD_REQUEST,
     1001,
     "A user with this username already exists.",
@@ -23,7 +23,7 @@ const NAME_EXISTS: AuthError = AuthError::new(
 const NOT_FOUND: AuthError = AuthError::UNLISTED;
 
 // Language identifiers from pkg/i18n/lang in .81.
-const LANGUAGES: &[&str] = &[
+pub(super) const LANGUAGES: &[&str] = &[
     "", "ar-SA", "bg-BG", "ca-ES", "cs-CZ", "da-DK", "de-DE", "de-swiss", "el-GR", "en", "eo-UY",
     "es-ES", "fa-IR", "fi-FI", "fr-FR", "he-IL", "hr-HR", "hu-HU", "it-IT", "ja-JP", "ko-KR",
     "lt-LT", "nl-NL", "no-NO", "pl-PL", "pt-BR", "pt-PT", "ro-RO", "ru-RU", "sk-SK", "sl-SI",
@@ -104,6 +104,7 @@ pub(super) async fn register(
         .await?;
     if let Some(claim) = claim {
         claim.assign(&mut tx, id, created).await?;
+        api.defaults().after_grants(&mut tx, id).await?;
         // Never complete an invited signup after local entitlement revocation.
         invites::digest(&api, invite_token.as_deref())?;
     }
@@ -173,32 +174,19 @@ impl<'a> Local<'a> {
         recovery::reserve_email(db, email).await?;
         let created = Utc::now().naive_utc();
         let pending = api.mailer_enabled().await? && !skip;
-        let id: i64 = sqlx::query_scalar(
-            "INSERT INTO users (username,email,name,password,issuer,subject,status,is_admin,
-         pending_email,avatar_provider,avatar_file_id,email_reminders_enabled,discoverable_by_name,
-         discoverable_by_email,overdue_tasks_reminders_enabled,overdue_tasks_reminders_time,
-         bot_owner_id,week_start,language,timezone,export_file_id,created,updated)
-         VALUES ($1,$2,'',$3,'local','',$4,false,'','initials',0,false,false,false,true,'9:00',
-          0,0,$5,$6,0,$7,$7) RETURNING id",
-        )
-        .bind(username)
-        .bind(email)
-        .bind(hash.as_str())
-        .bind(i32::from(pending))
-        .bind(language)
-        .bind(&api.config.timezone)
-        .bind(created)
-        .fetch_one(&mut *db)
-        .await
-        .map_err(|e| {
-            if e.as_database_error()
-                .is_some_and(|e| e.is_unique_violation())
-            {
-                NAME_EXISTS
-            } else {
-                AuthError::INTERNAL
-            }
-        })?;
+        let id = crate::defaults::NewAccount {
+            username,
+            email,
+            name: "",
+            password: hash.as_str(),
+            issuer: "local",
+            subject: "",
+            pending,
+            language,
+            created,
+        }
+        .create(api, db)
+        .await?;
         let notice = if pending {
             Some(api.email_token(db, id, email, Kind::Confirm, true).await?)
         } else {

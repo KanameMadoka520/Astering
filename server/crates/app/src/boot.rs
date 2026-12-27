@@ -22,7 +22,7 @@ async fn complete_router_starts_and_scopes_the_ui_fallback() {
         let database = sqlx::postgres::PgConnectOptions::new()
             .host("127.0.0.1")
             .port(1);
-        let pool = PgPoolOptions::new().connect_lazy_with(database.clone());
+        let pool = sqlx::postgres::PgPoolOptions::new().connect_lazy_with(database.clone());
         let cfg = Config {
             address: "127.0.0.1:0".parse().unwrap(),
             auth: IdentityConfig::new(&secret, &public_url).unwrap(),

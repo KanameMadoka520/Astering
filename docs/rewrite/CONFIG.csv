@@ -59,19 +59,19 @@ auth.ldap.attribute.memberid,pkg/config/config.go:104,ASTERING_AUTH_LDAP_ATTRIBU
 auth.ldap.attribute.id,pkg/config/config.go:105,ASTERING_AUTH_LDAP_ATTRIBUTE_ID,VIKUNJA_AUTH_LDAP_ATTRIBUTE_ID,条件映射,接入,server/crates/app/src/ldap.rs,LDAP 要求受信 TLS，仅回环可显式明文。
 legal.imprinturl,pkg/config/config.go:107,ASTERING_LEGAL_IMPRINTURL,VIKUNJA_LEGAL_IMPRINTURL,已读取,接入,server/crates/app/src/features.rs,仍需对照默认值、边界及组合。
 legal.privacyurl,pkg/config/config.go:108,ASTERING_LEGAL_PRIVACYURL,VIKUNJA_LEGAL_PRIVACYURL,已读取,接入,server/crates/app/src/features.rs,仍需对照默认值、边界及组合。
-database.type,pkg/config/config.go:110,ASTERING_DATABASE_TYPE,VIKUNJA_DATABASE_TYPE,条件映射,接入,server/crates/app/src/config.rs,生产服务仅 PostgreSQL，其他引擎另走离线转换。
-database.host,pkg/config/config.go:111,ASTERING_DATABASE_HOST,VIKUNJA_DATABASE_HOST,条件映射,接入,server/crates/app/src/config.rs,单个主机与可选端口。DATABASE_URL 优先。
-database.user,pkg/config/config.go:112,ASTERING_DATABASE_USER,VIKUNJA_DATABASE_USER,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。
-database.password,pkg/config/config.go:113,ASTERING_DATABASE_PASSWORD,VIKUNJA_DATABASE_PASSWORD,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。
-database.database,pkg/config/config.go:114,ASTERING_DATABASE_DATABASE,VIKUNJA_DATABASE_DATABASE,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。
+database.type,pkg/config/config.go:110,ASTERING_DATABASE_TYPE,VIKUNJA_DATABASE_TYPE,条件映射,接入,server/crates/app/src/config/database.rs,生产服务仅 PostgreSQL，其他引擎另走离线转换。
+database.host,pkg/config/config.go:111,ASTERING_DATABASE_HOST,VIKUNJA_DATABASE_HOST,条件映射,接入,server/crates/app/src/config/database.rs,支持单个主机、IPv6 或 Unix 目录以及可选端口。DATABASE_URL 优先。
+database.user,pkg/config/config.go:112,ASTERING_DATABASE_USER,VIKUNJA_DATABASE_USER,已读取,接入,server/crates/app/src/config/database.rs,仍需对照默认值、边界及组合。
+database.password,pkg/config/config.go:113,ASTERING_DATABASE_PASSWORD,VIKUNJA_DATABASE_PASSWORD,已读取,接入,server/crates/app/src/config/database.rs,仍需对照默认值、边界及组合。
+database.database,pkg/config/config.go:114,ASTERING_DATABASE_DATABASE,VIKUNJA_DATABASE_DATABASE,已读取,接入,server/crates/app/src/config/database.rs,仍需对照默认值、边界及组合。
 database.path,pkg/config/config.go:115,ASTERING_DATABASE_PATH,VIKUNJA_DATABASE_PATH,待适配,拒绝,—,文件数据库走独立离线转换。
-database.maxopenconnections,pkg/config/config.go:116,ASTERING_DATABASE_MAXOPENCONNECTIONS,VIKUNJA_DATABASE_MAXOPENCONNECTIONS,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。
-database.maxidleconnections,pkg/config/config.go:117,ASTERING_DATABASE_MAXIDLECONNECTIONS,VIKUNJA_DATABASE_MAXIDLECONNECTIONS,待适配,拒绝,—,连接池或连接凭据需要额外映射。
-database.maxconnectionlifetime,pkg/config/config.go:118,ASTERING_DATABASE_MAXCONNECTIONLIFETIME,VIKUNJA_DATABASE_MAXCONNECTIONLIFETIME,待适配,拒绝,—,连接池或连接凭据需要额外映射。
-database.sslmode,pkg/config/config.go:119,ASTERING_DATABASE_SSLMODE,VIKUNJA_DATABASE_SSLMODE,条件映射,接入,server/crates/app/src/config.rs,由 SQLx 解析，旧证书三项和代理链仍待实测。
-database.sslcert,pkg/config/config.go:120,ASTERING_DATABASE_SSLCERT,VIKUNJA_DATABASE_SSLCERT,待适配,拒绝,—,连接池或连接凭据需要额外映射。
-database.sslkey,pkg/config/config.go:121,ASTERING_DATABASE_SSLKEY,VIKUNJA_DATABASE_SSLKEY,待适配,拒绝,—,连接池或连接凭据需要额外映射。
-database.sslrootcert,pkg/config/config.go:122,ASTERING_DATABASE_SSLROOTCERT,VIKUNJA_DATABASE_SSLROOTCERT,待适配,拒绝,—,连接池或连接凭据需要额外映射。
+database.maxopenconnections,pkg/config/config.go:116,ASTERING_DATABASE_MAXOPENCONNECTIONS,VIKUNJA_DATABASE_MAXOPENCONNECTIONS,条件映射,接入,server/crates/app/src/config.rs,业务池正数硬上限，默认 12。启用实时订阅时另有单个 LISTEN。
+database.maxidleconnections,pkg/config/config.go:117,ASTERING_DATABASE_MAXIDLECONNECTIONS,VIKUNJA_DATABASE_MAXIDLECONNECTIONS,条件映射,接入,server/crates/app/src/config/database.rs,空闲连接保留上限，0 立即断开。正数在连接归还后合并清理。
+database.maxconnectionlifetime,pkg/config/config.go:118,ASTERING_DATABASE_MAXCONNECTIONLIFETIME,VIKUNJA_DATABASE_MAXCONNECTIONLIFETIME,条件映射,接入,server/crates/app/src/config/database.rs,按毫秒计算。0 不做年龄轮换，不影响空闲回收。
+database.sslmode,pkg/config/config.go:119,ASTERING_DATABASE_SSLMODE,VIKUNJA_DATABASE_SSLMODE,条件映射,接入,server/crates/app/src/config/database.rs,verify-full 验链和服务端名称。指定 sslrootcert 时 require 提升为 verify-ca。URL 模式与显式配置不能冲突。
+database.sslcert,pkg/config/config.go:120,ASTERING_DATABASE_SSLCERT,VIKUNJA_DATABASE_SSLCERT,条件映射,接入,server/crates/app/src/config/database.rs,客户端 PEM，必须与 sslkey 成对。仅允许强制 TLS。
+database.sslkey,pkg/config/config.go:121,ASTERING_DATABASE_SSLKEY,VIKUNJA_DATABASE_SSLKEY,条件映射,接入,server/crates/app/src/config/database.rs,客户端 PEM 私钥路径。不会在诊断输出中显示。仅允许强制 TLS。
+database.sslrootcert,pkg/config/config.go:122,ASTERING_DATABASE_SSLROOTCERT,VIKUNJA_DATABASE_SSLROOTCERT,条件映射,接入,server/crates/app/src/config/database.rs,自有 CA 文件路径。需配合 verify-ca、verify-full 或 require。
 database.tls,pkg/config/config.go:123,ASTERING_DATABASE_TLS,VIKUNJA_DATABASE_TLS,待适配,拒绝,—,不作为 PostgreSQL 的 sslmode 别名。
 database.schema,pkg/config/config.go:124,ASTERING_DATABASE_SCHEMA,VIKUNJA_DATABASE_SCHEMA,条件映射,接入,server/crates/app/src/config/file.rs,当前只接受 public。
 mailer.enabled,pkg/config/config.go:126,ASTERING_MAILER_ENABLED,VIKUNJA_MAILER_ENABLED,条件映射,接入,server/crates/app/src/system/mail.rs,加密的运行时设置优先，账户邮件和通知投递另需打开作业。
@@ -153,17 +153,17 @@ metrics.enabled,pkg/config/config.go:213,ASTERING_METRICS_ENABLED,VIKUNJA_METRIC
 metrics.username,pkg/config/config.go:214,ASTERING_METRICS_USERNAME,VIKUNJA_METRICS_USERNAME,待适配,拒绝,—,非原版 metrics 或 pprof 接口。
 metrics.password,pkg/config/config.go:215,ASTERING_METRICS_PASSWORD,VIKUNJA_METRICS_PASSWORD,待适配,拒绝,—,非原版 metrics 或 pprof 接口。
 metrics.pprof,pkg/config/config.go:216,ASTERING_METRICS_PPROF,VIKUNJA_METRICS_PPROF,待适配,拒绝,—,非原版 metrics 或 pprof 接口。
-defaultsettings.avatar_provider,pkg/config/config.go:218,ASTERING_DEFAULTSETTINGS_AVATAR_PROVIDER,VIKUNJA_DEFAULTSETTINGS_AVATAR_PROVIDER,待适配,拒绝,—,需要映射到账户首次初始化。
-defaultsettings.avatar_file_id,pkg/config/config.go:219,ASTERING_DEFAULTSETTINGS_AVATAR_FILE_ID,VIKUNJA_DEFAULTSETTINGS_AVATAR_FILE_ID,待适配,拒绝,—,需要映射到账户首次初始化。
-defaultsettings.email_reminders_enabled,pkg/config/config.go:220,ASTERING_DEFAULTSETTINGS_EMAIL_REMINDERS_ENABLED,VIKUNJA_DEFAULTSETTINGS_EMAIL_REMINDERS_ENABLED,待适配,拒绝,—,需要映射到账户首次初始化。
-defaultsettings.discoverable_by_name,pkg/config/config.go:221,ASTERING_DEFAULTSETTINGS_DISCOVERABLE_BY_NAME,VIKUNJA_DEFAULTSETTINGS_DISCOVERABLE_BY_NAME,待适配,拒绝,—,需要映射到账户首次初始化。
-defaultsettings.discoverable_by_email,pkg/config/config.go:222,ASTERING_DEFAULTSETTINGS_DISCOVERABLE_BY_EMAIL,VIKUNJA_DEFAULTSETTINGS_DISCOVERABLE_BY_EMAIL,待适配,拒绝,—,需要映射到账户首次初始化。
-defaultsettings.overdue_tasks_reminders_enabled,pkg/config/config.go:223,ASTERING_DEFAULTSETTINGS_OVERDUE_TASKS_REMINDERS_ENABLED,VIKUNJA_DEFAULTSETTINGS_OVERDUE_TASKS_REMINDERS_ENABLED,待适配,拒绝,—,需要映射到账户首次初始化。
-defaultsettings.default_project_id,pkg/config/config.go:224,ASTERING_DEFAULTSETTINGS_DEFAULT_PROJECT_ID,VIKUNJA_DEFAULTSETTINGS_DEFAULT_PROJECT_ID,待适配,拒绝,—,需要映射到账户首次初始化。
-defaultsettings.week_start,pkg/config/config.go:225,ASTERING_DEFAULTSETTINGS_WEEK_START,VIKUNJA_DEFAULTSETTINGS_WEEK_START,待适配,拒绝,—,需要映射到账户首次初始化。
-defaultsettings.language,pkg/config/config.go:226,ASTERING_DEFAULTSETTINGS_LANGUAGE,VIKUNJA_DEFAULTSETTINGS_LANGUAGE,待适配,拒绝,—,需要映射到账户首次初始化。
-defaultsettings.timezone,pkg/config/config.go:227,ASTERING_DEFAULTSETTINGS_TIMEZONE,VIKUNJA_DEFAULTSETTINGS_TIMEZONE,待适配,拒绝,—,需要映射到账户首次初始化。
-defaultsettings.overdue_tasks_reminders_time,pkg/config/config.go:228,ASTERING_DEFAULTSETTINGS_OVERDUE_TASKS_REMINDERS_TIME,VIKUNJA_DEFAULTSETTINGS_OVERDUE_TASKS_REMINDERS_TIME,条件映射,接入,server/crates/app/src/notifications/mail.rs,用于逾期邮件汇总未填值时的回退时间。
+defaultsettings.avatar_provider,pkg/config/config.go:218,ASTERING_DEFAULTSETTINGS_AVATAR_PROVIDER,VIKUNJA_DEFAULTSETTINGS_AVATAR_PROVIDER,条件映射,接入,server/crates/app/src/config/defaults.rs,沿用旧头像标识。尚未接入 Gravatar 出站服务。
+defaultsettings.avatar_file_id,pkg/config/config.go:219,ASTERING_DEFAULTSETTINGS_AVATAR_FILE_ID,VIKUNJA_DEFAULTSETTINGS_AVATAR_FILE_ID,条件映射,接入,server/crates/app/src/config/defaults.rs,只允许重新使用已公开给站内登录用户的有效头像。不会公开私人网盘原件。
+defaultsettings.email_reminders_enabled,pkg/config/config.go:220,ASTERING_DEFAULTSETTINGS_EMAIL_REMINDERS_ENABLED,VIKUNJA_DEFAULTSETTINGS_EMAIL_REMINDERS_ENABLED,条件映射,接入,server/crates/app/src/config/defaults.rs,仅账户首次初始化。机器人禁用邮件和可发现性。
+defaultsettings.discoverable_by_name,pkg/config/config.go:221,ASTERING_DEFAULTSETTINGS_DISCOVERABLE_BY_NAME,VIKUNJA_DEFAULTSETTINGS_DISCOVERABLE_BY_NAME,条件映射,接入,server/crates/app/src/config/defaults.rs,仅账户首次初始化。机器人禁用邮件和可发现性。
+defaultsettings.discoverable_by_email,pkg/config/config.go:222,ASTERING_DEFAULTSETTINGS_DISCOVERABLE_BY_EMAIL,VIKUNJA_DEFAULTSETTINGS_DISCOVERABLE_BY_EMAIL,条件映射,接入,server/crates/app/src/config/defaults.rs,仅账户首次初始化。机器人禁用邮件和可发现性。
+defaultsettings.overdue_tasks_reminders_enabled,pkg/config/config.go:223,ASTERING_DEFAULTSETTINGS_OVERDUE_TASKS_REMINDERS_ENABLED,VIKUNJA_DEFAULTSETTINGS_OVERDUE_TASKS_REMINDERS_ENABLED,条件映射,接入,server/crates/app/src/config/defaults.rs,仅账户首次初始化。机器人禁用邮件和可发现性。
+defaultsettings.default_project_id,pkg/config/config.go:224,ASTERING_DEFAULTSETTINGS_DEFAULT_PROJECT_ID,VIKUNJA_DEFAULTSETTINGS_DEFAULT_PROJECT_ID,条件映射,接入,server/crates/app/src/config/defaults.rs,新用户完成授权后仍须对目标有写权限，否则保留个人 Inbox。
+defaultsettings.week_start,pkg/config/config.go:225,ASTERING_DEFAULTSETTINGS_WEEK_START,VIKUNJA_DEFAULTSETTINGS_WEEK_START,条件映射,接入,server/crates/app/src/config/defaults.rs,仅账户首次初始化。机器人禁用邮件和可发现性。
+defaultsettings.language,pkg/config/config.go:226,ASTERING_DEFAULTSETTINGS_LANGUAGE,VIKUNJA_DEFAULTSETTINGS_LANGUAGE,条件映射,接入,server/crates/app/src/config/defaults.rs,新账户未提供语言时采用，支持 .81 语言代码。
+defaultsettings.timezone,pkg/config/config.go:227,ASTERING_DEFAULTSETTINGS_TIMEZONE,VIKUNJA_DEFAULTSETTINGS_TIMEZONE,条件映射,接入,server/crates/app/src/config/defaults.rs,未知值或未设置时，使用 service.timezone。
+defaultsettings.overdue_tasks_reminders_time,pkg/config/config.go:228,ASTERING_DEFAULTSETTINGS_OVERDUE_TASKS_REMINDERS_TIME,VIKUNJA_DEFAULTSETTINGS_OVERDUE_TASKS_REMINDERS_TIME,条件映射,接入,server/crates/app/src/config/defaults.rs,账户首次初始化及逾期邮件的回退时间。小时 0–23，分钟两位。
 webhooks.enabled,pkg/config/config.go:230,ASTERING_WEBHOOKS_ENABLED,VIKUNJA_WEBHOOKS_ENABLED,条件映射,接入,server/crates/app/src/webhooks.rs,投递和捕获另有显式开关。
 webhooks.timeoutseconds,pkg/config/config.go:231,ASTERING_WEBHOOKS_TIMEOUTSECONDS,VIKUNJA_WEBHOOKS_TIMEOUTSECONDS,条件映射,接入,server/crates/app/src/webhooks/dispatch.rs,仅用于 Webhook 投递。其他出站请求不继承。
 webhooks.proxyurl,pkg/config/config.go:232,ASTERING_WEBHOOKS_PROXYURL,VIKUNJA_WEBHOOKS_PROXYURL,待适配,拒绝,—,旧代理策略不能自动放宽出网限制。
