@@ -209,6 +209,10 @@ def redis_fixture(folder):
 
 def ordinary_sockets(first,second,redis=None):
     avoid_boundary()
+    path="/api/v2/user/account-sessions"
+    for host,status in ((first,403),(second,403),(first,429),(second,429)):
+        request(host,path,status)
+    print("PASS device directory charged independently", "Redis" if redis else "memory")
     token=login(first)
     for service in (first,second,first,second):
         with Peer(service+"/api/v2/ws") as peer:

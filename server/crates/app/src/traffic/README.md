@@ -63,3 +63,7 @@ cargo test --locked -p astering --lib traffic
 cd ..
 tools/rewrite/lab run python3 -Bu tools/rewrite/traffic_http.py
 ```
+
+### 设备列表
+
+GET /api/v2/user/account-sessions 的每个来源按 `ratelimit.noauthlimit` 独立计数，60 秒内达到上限后返回 429 和 Retry-After。失败的同源校验同样扣减。其他设备操作（记住、切换、移除、全部退出）与登录仍使用原凭据计数。多进程部署启用共享 Redis 时两类计数均按可信来源合并，目录使用单独的键前缀。此分离避免多标签页面登录和刷新设备列表时提前耗尽登录次数。

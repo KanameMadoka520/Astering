@@ -128,6 +128,7 @@ mod tests {
         assert_eq!(take(Kind::GlobalUser(1), "127.0.0.1", 61004).remaining, 99);
         assert_eq!(take(Kind::GlobalUser(1), "127.0.0.2", 61005).remaining, 98);
         assert_eq!(take(Kind::GlobalUser(-1), "127.0.0.2", 61006).remaining, 99);
+        assert_eq!(take(Kind::AccountList, "127.0.0.1", 61005).remaining, 9);
         assert_eq!(take(Kind::PendingSocket, "127.0.0.1", 61005).remaining, 9);
         assert_eq!(take(Kind::PendingSpeech, "127.0.0.1", 61005).remaining, 9);
         for n in 0..60 {

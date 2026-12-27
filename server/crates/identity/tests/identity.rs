@@ -342,6 +342,21 @@ async fn validation_origin_and_rate_limits_before_db() {
     )
     .await
     .expect(200);
+    // The tenth directory request is denied. Even a rejected origin
+    // consumes a slot, but no directory lookup drains the login limit.
+    request(&app, "GET", path, None, &[]).await.expect(403);
+    request(&app, "GET", path, None, &[]).await.expect(429);
+    for _ in 0..8 {
+        request(
+            &app,
+            "POST",
+            "/api/v2/user/account-sessions/clear",
+            None,
+            &[],
+        )
+        .await
+        .expect(403);
+    }
     let sample = Uuid::new_v4().to_string();
     let invalid = request(
         &app,

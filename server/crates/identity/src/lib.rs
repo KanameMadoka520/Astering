@@ -339,7 +339,6 @@ impl Identity {
         }
         if !legacy {
             public = public
-                .route("/user/account-sessions", get(accounts::list))
                 .route("/user/account-sessions/remember", post(accounts::remember))
                 .route("/user/account-sessions/switch", post(accounts::switch))
                 .route("/user/account-sessions/forget", post(accounts::forget))
@@ -425,6 +424,15 @@ impl Identity {
         }
 
         let guard = |kind| middleware::from_fn_with_state((state.clone(), kind), throttle::guard);
+        // A login screen reads the remembered accounts on every visit.
+        // On devices behind the same NAT that must not consume password or
+        // revocation slots. The directory has the same independent IP limit.
+        if !legacy {
+            router = router.route(
+                "/user/account-sessions",
+                get(accounts::list).layer(guard(throttle::Kind::AccountList)),
+            );
+        }
         let exchange = Router::new()
             .route("/oauth/token", post(oauth::exchange))
             .route_layer(guard(throttle::Kind::Refresh))

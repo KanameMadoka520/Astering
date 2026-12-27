@@ -40,6 +40,7 @@ impl Default for RateLimits {
 #[derive(Clone, Copy, Hash, Ord, PartialOrd, PartialEq, Eq)]
 pub enum Kind {
     Credentials,
+    AccountList,
     Refresh,
     Basic,
     PendingSocket,
@@ -79,7 +80,9 @@ struct Rule {
 impl RateLimits {
     fn rule(self, kind: Kind) -> Rule {
         let (limit, seconds) = match kind {
-            Kind::Credentials | Kind::PendingSocket | Kind::PendingSpeech => (self.credentials, 60),
+            Kind::Credentials | Kind::AccountList | Kind::PendingSocket | Kind::PendingSpeech => {
+                (self.credentials, 60)
+            }
             Kind::Refresh => (self.refresh, 60),
             Kind::ActiveSocket(_) | Kind::ActiveSpeech(_) => (60, 60),
             Kind::Basic => (self.basic, 60),

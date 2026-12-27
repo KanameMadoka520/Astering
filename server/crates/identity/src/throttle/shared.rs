@@ -45,6 +45,7 @@ impl Store {
     fn key(&self, bucket: Bucket) -> String {
         let Bucket(kind, ip) = bucket;
         let (prefix, owner) = match kind {
+            Kind::AccountList => ("directory", ip.to_string()),
             Kind::Credentials => ("credentials", ip.to_string()),
             Kind::Refresh => ("refresh", ip.to_string()),
             Kind::Basic => ("basic", ip.to_string()),
