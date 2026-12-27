@@ -178,7 +178,14 @@ pub(super) async fn exercise(app: &Router, a: &str, b: &str, shared: &str) {
     assert_eq!(row["result"]["actions"][1]["tool"], "call_mcp_tool");
     assert_eq!(row["result"]["actions"][1]["success"], true);
     assert_eq!(CALLS.load(Ordering::Acquire), 3);
-    for revoked in [false, true] {
+    assert_eq!(row["result"]["actions"][0]["tool"], "find_mcp_tools");
+    yes(
+        "mcp-discovered",
+        row["result"]["actions"][0]["success"] == true,
+    );
+    for change in ["ordinary", "changed", "revoked"] {
+        let revoked = change == "revoked";
+        let before = CALLS.load(Ordering::Acquire);
         let chat = api(app, b, "POST", BASE, json!({"title":"external"}), 201).await;
         let base = format!("{BASE}/{}", chat["id"].as_str().unwrap());
         api(
@@ -192,6 +199,25 @@ pub(super) async fn exercise(app: &Router, a: &str, b: &str, shared: &str) {
         .await;
         let row = wait_for(app, b, &base, "awaiting_approval").await;
         let follow = json!({"turn_id":row["id"],"operation_id":row["result"]["pending"]["id"],"decision":"approve"});
+        if change == "ordinary" {
+            mark("mcp-review", CALLS.load(Ordering::Acquire) - before);
+            api(
+                app,
+                b,
+                "POST",
+                &format!("{base}/review"),
+                follow.clone(),
+                201,
+            )
+            .await;
+            let turn = wait_for(app, b, &base, "completed").await;
+            assert_eq!(turn["result"]["actions"][1]["success"], true);
+            api(app, b, "POST", &format!("{base}/review"), follow, 409).await;
+            let count = CALLS.load(Ordering::Acquire) - before;
+            assert_eq!(count, 1);
+            mark("mcp-approved", count);
+            continue;
+        }
         if revoked {
             api(
                 app,
@@ -208,6 +234,7 @@ pub(super) async fn exercise(app: &Router, a: &str, b: &str, shared: &str) {
         api(app, b, "POST", &format!("{base}/review"), follow, 201).await;
         let turn = wait_for(app, b, &base, if revoked { "failed" } else { "completed" }).await;
         if revoked {
+            mark("mcp-revoked", CALLS.load(Ordering::Acquire) - before);
             assert_eq!(turn["result"]["error_code"], "MCP_CONNECTION_CHANGED")
         } else {
             assert!(
@@ -217,7 +244,7 @@ pub(super) async fn exercise(app: &Router, a: &str, b: &str, shared: &str) {
                     .contains("CONFLICT")
             )
         }
-        assert_eq!(CALLS.load(Ordering::Acquire), 3);
+        assert_eq!(CALLS.load(Ordering::Acquire), before);
     }
     api(app, b, "POST", path, run("write"), 400).await;
 }

@@ -56,6 +56,12 @@ runtime = {
     "call_mcp_tool": "engine/external",
 }
 
+runtime_steps = {}
+for key, name, _, _ in json.loads(dst.with_name("agent-cases.json").read_text()):
+    runtime_steps.setdefault(name, []).append(key)
+if runtime_steps.keys() != runtime.keys():
+    raise ValueError("runtime-only tools and agent witness differ")
+
 with dst.open("w", newline="") as f:
     writer = csv.DictWriter(f, fieldnames=fields, lineterminator="\n")
     writer.writeheader()
@@ -71,6 +77,9 @@ with dst.open("w", newline="") as f:
             stage = "已声明"
         item = rows.get(name, {})
         evidence = item.get("evidence", "").split(" / v81_tool_journey [", 1)[0]
+        if name in runtime_steps:
+            evidence = evidence.split(" / v81_agent [", 1)[0]
+            evidence += f" / v81_agent [{','.join(runtime_steps[name])}]"
         if name in cases:
             evidence += f" / v81_tool_journey [{','.join(cases[name])}]"
         writer.writerow(dict(

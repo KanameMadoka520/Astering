@@ -1,4 +1,6 @@
 mod automation;
+mod contracts;
+use contracts::{mark, yes};
 mod recovery;
 use super::*;
 use astering_agent_runtime::{Answer, Failure, Function, Gateway, Message, Provider};
@@ -209,6 +211,7 @@ async fn go(db: PgPool, _: String) {
     search_cases(&app, &a, &b, &shared).await;
     run_cases(&app, &b, &c, &shared, &tools).await;
     child_cases(&app, &b, &shared, &tools).await;
+    contracts::probes(&app, &b, &shared, &tools).await;
     external::exercise(&app, &a, &b, &shared).await;
     conversation::conversation_cases(&app, &b, &a, &shared).await;
     let suspended = api(&app, &b, "POST", BASE, json!({"title":"revocation"}), 201).await;
@@ -291,6 +294,9 @@ impl Tools for TestTools {
             description: "move".into(),
             parameters: json!({"type":"object"}),
         }];
+        if _options.project_id == 621 {
+            contracts::scope_tools(&mut defs);
+        }
         if _options.write_project_ids == [77] {
             defs.push(Definition {
                 module: Module::ProjectTasks,
@@ -543,6 +549,19 @@ impl Gateway for Fixture {
                 "insert_chat_image",
                 json!({"id":8,"attachment_id":hash}),
             ));
+        } else if last.content == "unchecked-wrapper" {
+            msg.tool_calls.push(call(
+                "invoke_tool",
+                json!({"name":"move_task","arguments":{}}),
+            ));
+        } else if last.content == "delegate-modules" {
+            msg.tool_calls.push(call(
+                "delegate_tasks",
+                json!({"tasks":[{"goal":"probe-modules"}]}),
+            ));
+        } else if last.content == "probe-modules" {
+            contracts::check_inherited(messages, tools);
+            msg.tool_calls.push(call("get_task", json!({"id":1})));
         } else if last.content == "clarify-fixture" {
             assert!(tools.iter().any(|d| d.name == "ask_user"));
             msg.tool_calls.push(call(
@@ -654,7 +673,11 @@ impl Gateway for Fixture {
         } else if last.content.contains("all_joined") {
             let report: Value = serde_json::from_str(&last.content).unwrap();
             assert_eq!(report["all_joined"], true);
-            assert_eq!(report["children"][1]["reply"], "child answer");
+            if report["children"][0]["goal"] == "probe-modules" {
+                assert_eq!(report["children"].as_array().unwrap().len(), 1);
+            } else {
+                assert_eq!(report["children"][1]["reply"], "child answer");
+            }
             msg.content = "joined".into()
         } else if let Some(q) = last.content.strip_prefix("lookup-") {
             if q == "forbidden" {
@@ -668,7 +691,7 @@ impl Gateway for Fixture {
             assert!(!tools.iter().any(|d| d.name == "move_task"));
             msg.tool_calls
                 .push(call("find_tools", json!({"query":"move_task"})));
-        } else if last.content.contains("move_task") {
+        } else if last.content.contains("move_task") && last.content.contains("invoke_tool_v1") {
             assert!(!tools.iter().any(|d| d.name == "move_task"));
             assert!(tools.iter().any(|d| d.name == "invoke_tool"));
             let found: Value = serde_json::from_str(&last.content).unwrap();
@@ -819,6 +842,13 @@ async fn exercise(app: &Router, b: &str, a: &str, c: &str, shared: &str, tools: 
     api(app, b, "POST", &send, move_image, 201).await;
     let paused = wait_for(app, b, &path, "awaiting_approval").await;
     assert!(tools.calls.lock().is_empty());
+    let discovery = &paused["result"]["actions"][0];
+    assert_eq!(discovery["tool"], "find_tools");
+    yes(
+        "find-write",
+        discovery["success"] == true && discovery["result"].as_str().unwrap().contains("move_task"),
+    );
+    mark("invoke-paused", tools.calls.lock().len());
     assert_eq!(paused["attachments"].as_array().unwrap().len(), 2);
     assert!(!paused.to_string().contains("inline preview"));
     let mut approve = json!({"decision":"approve","turn_id":paused["id"],"operation_id":paused["result"]["pending"]["id"]});
@@ -830,6 +860,7 @@ async fn exercise(app: &Router, b: &str, a: &str, c: &str, shared: &str, tools: 
     approve["decision"] = "approve".into();
     api(app, b, "POST", &review, approve, 409).await;
     assert_eq!(tools.calls.lock().len(), 1);
+    mark("invoke-approved-once", tools.calls.lock().len());
     let op_id = done["result"]["operations"][0]["id"].as_str().unwrap();
     api(
         app,
@@ -971,6 +1002,9 @@ async fn search_cases(app: &Router, a: &str, b: &str, shared: &str) {
         let action = &result["actions"][0];
         match command {
             "lookup-library" => {
+                if mode == "required" {
+                    yes("search-verified", action["search"]["verified"] == true);
+                }
                 assert_eq!(action["search"]["verified"], true);
                 assert!(
                     action["search"]["endpoint"]
@@ -982,6 +1016,7 @@ async fn search_cases(app: &Router, a: &str, b: &str, shared: &str) {
                 assert_eq!(result["usage"]["input"], 19);
             }
             "lookup-forbidden" => {
+                yes("search-off", action["search"].is_object());
                 assert!(action["search"].is_null());
                 assert!(
                     action["result"]
@@ -1086,6 +1121,10 @@ async fn child_cases(app: &Router, b: &str, shared: &str, tools: &TestTools) {
             }
             api(app, b, "POST", &format!("{path}/stop"), Value::Null, 201).await;
             let turn = wait_for(app, b, &path, "stopped").await;
+            yes(
+                "child-cancelled",
+                turn["result"]["subagents"][0]["status"] == "stopped",
+            );
             assert_eq!(turn["result"]["subagents"][0]["status"], "stopped");
             break;
         }
@@ -1093,9 +1132,19 @@ async fn child_cases(app: &Router, b: &str, shared: &str, tools: &TestTools) {
         let result = &turn["result"];
         let children = &result["subagents"];
         if name == "split-off" {
+            yes("child-disabled", result["actions"][0]["success"] == true);
             assert!(children.is_null());
             assert_eq!(result["actions"][0]["success"], false);
         } else {
+            mark(
+                "child-joined",
+                children
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|row| row["status"] == "completed")
+                    .count(),
+            );
             assert_eq!(result["reply"], "joined");
             assert_eq!(children[0]["status"], "completed");
             assert_eq!(children[0]["actions"][0]["success"], false);

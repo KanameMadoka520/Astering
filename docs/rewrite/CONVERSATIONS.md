@@ -773,3 +773,29 @@ python3 -B tests/legacy/compare_actions.py ../../target/conversations-go-img2.lo
 - Gate50 在隔离 PostgreSQL 通过助手和语音 26 项。包含 `real_project_actions` 的创建后视图确认、`real_image_actions` 的背景所有者隔离、`real_read_visibility` 的单列、非空日期色码与过滤栏拒写，以及 `real_secondary_board_impact` 的多视图和撤权。合成跨版本 140 步覆盖 81 个工具，21 个预期拒绝。差异表覆盖 62 个工具，其中仍有 60 个工具存在不同的键。对账脚本的四项拒绝与一致性测试通过。
 - 独立运行时用 `cargo test --locked --offline -p astering-agent-runtime -j1 --lib` 通过 39 项，Clippy 全目标零警告。增加的测试核对了可信本地结果与外部同名回执、Unicode 字符边界、分批结果、只读长文本的分页以及发现接口不被裁剪。日志为 `server/target/conversations-projection1-{runtime,clippy}.log`。
 - Gate51 在隔离 PostgreSQL 复跑以上 26 项全数通过。新增的 `real_batch_actions` 对非 ASCII 长正文实际更新后再次读取，核对已存入正文的摘要和字符数。以此轮产物执行 `--check-projections`，140 个步骤、81 种应用工具、21 个预期拒绝均符合，62 种核验对象中两种已对齐，60 种保留登记差异。另有 4 个 Python 检查器反例通过。
+
+### 运行时的逐步核验
+
+[23 个检查点](../../server/crates/conversations/tests/legacy/agent-cases.json) 覆盖其余九个工具与调用包装器 `invoke_tool`，索引见 [工具清单](../../server/crates/conversations/tests/legacy/tools.csv)。每份日志只增加检查点编号和一个计数值或布尔值。原版由固定提交的临时归档运行，直接进入 Go 的暂停、复核、发现、搜索、证据与子代理路径。新版走隔离 PostgreSQL、独立账号、加密会话和 Axum 路由。仅连接测试程序内部的合成服务。要求同一批检查点各出现一次，并与预期值同时吻合。
+
+| 比较对象 | 检查方法 |
+| --- | --- |
+| 补充信息 | 返回两个选项，拒绝误点批准、空白与重复回答。Go 将状态序列化后恢复。Rust 通过鉴权接口提交，另测跨账号、旧检查点迁移 |
+| 查找与执行 | 读写模式都不能跳过发现，审核前零次写入，批准后只执行一次。旧端的 `update_task` 和新端注入的 `move_task` 充当需要审核的本地写操作。真实任务落盘另由 140 步核验 |
+| 聊天图片与结果 | 隐藏草稿，发送后列出和重新查看，结果引用不能跨会话。两边分别使用合成 PNG 和本地回执 |
+| MCP | 已选连接能返回契约，审核前没有外部调用，批准后只执行一次。Go 在批准后停用，Rust 在批准前停用并另改一次远端契约，均未发出写请求 |
+| 子代理 | 关闭时不运行，开启时两个调查均完成，关闭的项目模块不因派发被恢复，父级取消时子级一起停止 |
+| 搜索 | 本轮关闭时不访问搜索服务，开启并取得有效来源时标为已核实。Go 用本地 HTTP，Rust 用模拟网关，单项提供商协议另测 |
+
+进入 `server`，使用上文的临时数据库与 Go 夹具环境。单独运行 Mage，不与其他 Go 验证并行。
+
+```sh
+set -eo pipefail
+probe=crates/conversations/tests/legacy
+nice -n15 python3 -Bu "$probe/archived.py" --agent 2>&1 | tee target/conversations-go-imgagent1.log
+ASTERING_AGENT_WITNESS=1 nice -n15 cargo test --offline --locked -j1 -p astering-conversations --all-features --lib -- private_profiles resume_v81 --ignored --nocapture --test-threads=1 2>&1 | tee target/conversations-contract2.log
+python3 -B "$probe/compare_agent.py" target/conversations-go-imgagent1.log target/conversations-contract2.log
+python3 -B "$probe/test_agent_guards.py"
+```
+
+实测两端 23 项匹配，Rust 两组集成测试全过，检查器 4 例覆盖漏项、失败、重复、混杂、非预期成功。原版与新实现的默认子代理授权范围另有差异，尚需额外检查。上述工具调用的效力边界是已测的权限、状态和副作用，未覆盖全部真实模型、外部服务和 Android 宿主。

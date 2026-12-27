@@ -1,0 +1,282 @@
+// Test-only probe installed in an ephemeral copy of .81. No live credentials
+// or endpoints, no changes to the archived implementation.
+package tcyai
+
+import (
+	"context"
+	"encoding/json"
+	"github.com/KanameMadoka520/Astering/pkg/config"
+	"github.com/stretchr/testify/require"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+func a3Int(t *testing.T, step string, value int) {
+	t.Helper()
+	t.Logf("A3AGENT v81 %s %d", step, value)
+}
+func a3Bool(t *testing.T, step string, value bool) {
+	n := 0
+	if value {
+		n = 1
+	}
+	a3Int(t, step, n)
+}
+
+func a3Roundtrip(t *testing.T, old *AgentState) *AgentState {
+	data, err := json.Marshal(old)
+	require.NoError(t, err)
+	var state AgentState
+	require.NoError(t, json.Unmarshal(data, &state))
+	return &state
+}
+func a3Save() error { return nil }
+
+func TestA3AgentProtocol(t *testing.T) {
+	require.Equal(t, "run", os.Getenv("A3_ISOLATED_TOOL_CASES"))
+	t.Run("question", a3Question)
+	t.Run("write", a3Write)
+	t.Run("attachments", a3Attachments)
+	t.Run("mcp", a3Mcp)
+	t.Run("children", a3Children)
+	t.Run("search", a3Search)
+}
+
+func a3Question(t *testing.T) {
+	ctx := context.Background()
+	state := NewAgentState(ctx, Connection{}, RunInput{Mode: "read"})
+	state.Pending = []ToolCall{toolCall("ask", "ask_user", json.RawMessage(`{"question":"哪天？","choices":["今天","明天"]}`))}
+	require.ErrorIs(t, state.toolStep(ctx, Connection{}, nil, nil, a3Save), ErrAgentPaused)
+	require.Equal(t, "question", state.Result.Pause)
+	a3Int(t, "ask-choices", len(state.Result.Choices))
+	state = a3Roundtrip(t, state)
+	require.ErrorIs(t, ReviewAgent(ctx, state, ReviewInput{Decision: "approve"}, nil), ErrAgentReview)
+	require.ErrorIs(t, ReviewAgent(ctx, state, ReviewInput{Decision: "answer", Answer: "  "}, nil), ErrAgentReview)
+	answer := ReviewInput{Decision: "answer", Answer: "明天"}
+	require.NoError(t, ReviewAgent(ctx, state, answer, nil))
+	require.ErrorIs(t, ReviewAgent(ctx, state, answer, nil), ErrAgentReview)
+	count := 0
+	for _, m := range state.Messages {
+		if m.ToolCallID == "ask" && m.Role == "tool" && m.Content == "明天" {
+			count++
+		}
+	}
+	a3Int(t, "ask-consumed-once", count)
+	a3Int(t, "ask-pending", len(state.Pending))
+}
+
+func a3Write(t *testing.T) {
+	ctx := context.Background()
+	writes := 0
+	execute := func(_ context.Context, name string, raw json.RawMessage) (string, error) {
+		require.Equal(t, "update_task", name)
+		writes++
+		return `{"id":1,"title":"approved"}`, nil
+	}
+	prepare := func(_ context.Context, name string, raw json.RawMessage) (Operation, error) {
+		require.Equal(t, "update_task", name)
+		return Operation{Version: "unchanged", Units: 1, ProjectIDs: []int64{4}}, nil
+	}
+	call := toolCall("change", "invoke_tool", json.RawMessage(`{"name":"update_task","arguments":{"id":1,"title":"approved"}}`))
+	for _, mode := range []string{"read", "write"} {
+		st := NewAgentState(ctx, Connection{}, RunInput{Mode: mode})
+		st.Pending = []ToolCall{call}
+		require.NoError(t, st.toolStep(ctx, Connection{}, execute, prepare, a3Save))
+		require.False(t, st.Result.Actions[0].Success)
+		a3Int(t, "invoke-unloaded-"+mode, writes)
+	}
+	st := NewAgentState(ctx, Connection{}, RunInput{Mode: "write", Approval: "review"})
+	st.Pending = []ToolCall{toolCall("discover", "find_tools", json.RawMessage(`{"query":"update_task"}`)), call}
+	require.NoError(t, st.toolStep(ctx, Connection{}, execute, prepare, a3Save))
+	require.Equal(t, "find_tools", st.Result.Actions[0].Tool)
+	a3Bool(t, "find-write", st.Result.Actions[0].Success && strings.Contains(st.Result.Actions[0].Result, "update_task"))
+	require.ErrorIs(t, st.toolStep(ctx, Connection{}, execute, prepare, a3Save), ErrAgentPaused)
+	a3Int(t, "invoke-paused", writes)
+	st = a3Roundtrip(t, st)
+	req := ReviewInput{Decision: "approve", OperationID: st.Result.Pending.ID}
+	require.ErrorIs(t, ReviewAgent(ctx, st, ReviewInput{Decision: "approve", OperationID: "wrong"}, prepare), ErrAgentReview)
+	require.NoError(t, ReviewAgent(ctx, st, req, prepare))
+	require.NoError(t, st.toolStep(ctx, Connection{}, execute, prepare, a3Save))
+	require.True(t, st.Result.Actions[1].Success)
+	require.ErrorIs(t, ReviewAgent(ctx, st, req, prepare), ErrAgentReview)
+	a3Int(t, "invoke-approved-once", writes)
+}
+
+func a3Attachments(t *testing.T) {
+	conversation, image, _ := chatAttachmentFixture(t)
+	record, err := readConversation(1, conversation.ID)
+	require.NoError(t, err)
+	record.DraftAttachments = []ChatAttachment{image}
+	require.NoError(t, writeConversation(1, record))
+	c := Connection{InputTypes: []string{"text", "image"}}
+	st := NewAgentState(context.Background(), c, RunInput{})
+	st.OwnerID, st.ConversationID = 1, conversation.ID
+	count := func() int {
+		s, e := st.listChatAttachments(json.RawMessage(`{}`))
+		require.NoError(t, e)
+		require.NotContains(t, s, "drive_file_id")
+		var page struct {
+			Total int `json:"total"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(s), &page))
+		return page.Total
+	}
+	a3Int(t, "list-draft", count())
+	record.DraftAttachments = nil
+	record.Turns = []ChatTurn{{ID: "one", Status: "completed", Attachments: []ChatAttachment{image}, Result: RunResult{Actions: []Action{{Tool: "get_task", Success: true, ResultRef: "fixture-receipt", Arguments: `{"id":1}`, Result: `{"id":1,"title":"retained"}`}}}}}
+	require.NoError(t, writeConversation(1, record))
+	st.KnownAttachments = sentAttachments(record.Conversation)
+	a3Int(t, "list-sent", count())
+	_, err = st.viewAttachment(c, json.RawMessage(`{"attachment_id":"`+image.ID+`"}`))
+	require.NoError(t, err)
+	a3Int(t, "view-sent", len(st.QueuedAttachments))
+	receipt := json.RawMessage(`{"result_ref":"fixture-receipt"}`)
+	data, err := st.readToolResult(receipt)
+	require.NoError(t, err)
+	a3Bool(t, "read-own", strings.Contains(data, "retained"))
+	other, err := CreateConversation(1, "other")
+	require.NoError(t, err)
+	st.ConversationID = other.ID
+	_, err = st.readToolResult(receipt)
+	a3Bool(t, "read-unrelated", err == nil)
+}
+
+func a3Mcp(t *testing.T) {
+	peer := newMCPFixture(t, "streamable_http")
+	saved := saveMCPFixture(t, peer)
+	ctx := context.Background()
+	for i, revoked := range []bool{false, true} {
+		state := mcpHarnessState(t, RunInput{Mode: "write", Approval: "auto", AllowDelete: true})
+		_, err := state.discoverMCP(ctx, json.RawMessage(`{"server_id":"fixture","query":"write_fixture"}`))
+		require.NoError(t, err)
+		if i == 0 {
+			a3Bool(t, "mcp-discovered", len(state.MCPTickets) > 0)
+		}
+		mcpHarnessPending(t, state, "write_fixture")
+		before := peer.Calls.Load()
+		require.ErrorIs(t, state.toolStep(ctx, Connection{}, nil, nil, a3Save), ErrAgentPaused)
+		if i == 0 {
+			a3Int(t, "mcp-review", int(peer.Calls.Load()-before))
+		}
+		require.NoError(t, ReviewAgent(ctx, state, ReviewInput{OperationID: state.Result.Pending.ID, Decision: "approve"}, nil))
+		if revoked {
+			saved.Connections[0].Enabled = false
+			_, err = SaveMCP(94101, saved)
+			require.NoError(t, err)
+		}
+		require.NoError(t, state.toolStep(ctx, Connection{}, nil, nil, a3Save))
+		if revoked {
+			require.False(t, state.Result.Actions[0].Success)
+			a3Int(t, "mcp-revoked", int(peer.Calls.Load()-before))
+		} else {
+			require.True(t, state.Result.Actions[0].Success)
+			a3Int(t, "mcp-approved", int(peer.Calls.Load()-before))
+		}
+	}
+}
+
+func a3Peer(t *testing.T, handler http.HandlerFunc) Connection {
+	old := config.OutgoingRequestsAllowNonRoutableIPs.GetBool()
+	config.OutgoingRequestsAllowNonRoutableIPs.Set(true)
+	server := httptest.NewServer(handler)
+	t.Cleanup(func() {
+		server.Close()
+		config.OutgoingRequestsAllowNonRoutableIPs.Set(old)
+	})
+	return Connection{Kind: "chat", Protocol: "openai-chat", BaseURL: server.URL, Model: "fixture", NonStreaming: true}
+}
+
+func a3Children(t *testing.T) {
+	var requests, executions atomic.Int64
+	c := a3Peer(t, func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			Messages []Message        `json:"messages"`
+			Tools    []map[string]any `json:"tools"`
+		}
+		if json.NewDecoder(r.Body).Decode(&input) != nil {
+			t.Error("expected model request")
+			http.Error(w, "invalid", 400)
+			return
+		}
+		payload, _ := json.Marshal(input.Messages)
+		if !strings.Contains(string(payload), "effective_tool_modules") || strings.Contains(string(payload), "parent-only-data") {
+			t.Error("child received wrong context")
+		}
+		for _, entry := range input.Tools {
+			switch toolName(entry) {
+			case "get_task", "delegate_tasks", "update_task":
+				t.Error("forbidden child tool advertised")
+			}
+		}
+		msg := Message{Role: "assistant", Content: "done"}
+		if requests.Add(1) == 1 {
+			msg.ToolCalls = []ToolCall{toolCall("read", "get_task", json.RawMessage(`{"id":1}`))}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": msg, "finish_reason": "stop"}}})
+	})
+	ctx := context.Background()
+	args := json.RawMessage(`{"tasks":[{"goal":"child-a"},{"goal":"child-b"}]}`)
+	_, err := ValidateTool("delegate_tasks", args, RunInput{Mode: "write"})
+	a3Bool(t, "child-disabled", err == nil)
+	st := NewAgentState(ctx, c, RunInput{Mode: "write", Message: "parent-only-data", EnableSubagents: true, ToolModules: ToolModules{ProjectTasks: "off", Compass: "write", Notes: "off"}})
+	data, err := st.delegateTasks(ctx, c, args, func(context.Context, string, json.RawMessage) (string, error) { executions.Add(1); return "{}", nil }, a3Save)
+	require.NoError(t, err)
+	require.Contains(t, data, `"all_joined":true`)
+	failed, complete := 0, 0
+	for _, child := range st.Result.Subagents {
+		if child.Status == "completed" {
+			complete++
+		}
+		for _, action := range child.Actions {
+			if action.Tool == "get_task" && !action.Success {
+				failed++
+			}
+		}
+	}
+	require.Equal(t, 1, failed)
+	a3Int(t, "child-module-off", int(executions.Load()))
+	a3Int(t, "child-joined", complete)
+	// .81's own stop test waits for both HTTP requests before cancelling.
+	a3Bool(t, "child-cancelled", t.Run("stop", TestTCYAISubagentsStopWithParent))
+}
+
+func a3Search(t *testing.T) {
+	var lookups atomic.Int64
+	c := a3Peer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/tools/search" {
+			t.Error("unexpected route")
+			http.Error(w, "invalid", 400)
+			return
+		}
+		lookups.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"results":[{"title":"Library","url":"https://example.invalid","summary":"fact"}]}`))
+	})
+	c.WebSearchProtocol = "deepseek"
+	ctx := context.Background()
+	for _, mode := range []string{"off", "required"} {
+		st := NewAgentState(ctx, c, RunInput{Mode: "read", SearchMode: mode})
+		// Same initialization as RunAgent. Skip its model loop.
+		st.SearchEnabled = c.WebSearchProtocol != "" && st.Input.SearchMode != "off"
+		if st.SearchEnabled {
+			st.Available = append(st.Available, "web_search")
+		}
+		st.Pending = []ToolCall{toolCall("search", "web_search", json.RawMessage(`{"query":"library"}`))}
+		require.NoError(t, st.toolStep(ctx, c, nil, nil, a3Save))
+		action := st.Result.Actions[0]
+		if mode == "off" {
+			require.False(t, action.Success)
+			a3Int(t, "search-off", int(lookups.Load()))
+		} else {
+			require.EqualValues(t, 1, lookups.Load())
+			require.True(t, action.Success)
+			require.NotNil(t, action.Search)
+			a3Bool(t, "search-verified", action.Search.Verified)
+		}
+	}
+}

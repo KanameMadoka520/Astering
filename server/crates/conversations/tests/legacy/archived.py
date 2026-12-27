@@ -5,7 +5,7 @@ the known baseline is extracted, without deployment settings, a remote, any
 browser directory, or environment credentials. The legacy fixture runs against
 its default in-memory SQLite. The --pg-lock option instead runs a dedicated
 row-lock check on an empty, disposable PostgreSQL instance. Dependencies
-must already be cached.
+must already be cached. --agent selects only the step-level agent witness.
 """
 from pathlib import Path
 import argparse
@@ -105,8 +105,8 @@ def check_bindings(path):
         validate(row.get("check", {}), i)
 
 
-def archive(runtime=False, pg=None):
-    if not pg:
+def archive(runtime=False, pg=None, agent=False):
+    if not pg and not agent:
         check_bindings(HERE / "tool-cases.json")
     cache = SERVER / "target"
     cache.mkdir(exist_ok=True)
@@ -129,7 +129,12 @@ def archive(runtime=False, pg=None):
         # Install test-only additions in the private extraction. A per-run
         # -overlay path enters Go's trimpath flags even for dependencies,
         # causing redundant compilation and large temporary caches.
-        if not pg:
+        if agent:
+            dst = src / "pkg" / "modules" / "tcyai"
+            fixture = dst / "a3_agent_test.go"
+            assert not fixture.exists()
+            shutil.copyfile(HERE / "agent.go.in", fixture)
+        elif not pg:
             shutil.copyfile(HERE / "tool-cases.json", dst / "a3-cases.json")
             fixture = dst / "a3_archived_actions_test.go"
             assert not fixture.exists()
@@ -157,6 +162,8 @@ def archive(runtime=False, pg=None):
                    GOMAXPROCS="1", GOFLAGS="-mod=readonly -p=1 -buildvcs=false",
                    A3_ISOLATED_TOOL_CASES="run")
         tests = [PG_LOCK] if pg else ["TestA3ArchivedToolActions"]
+        if agent:
+            tests = ["TestA3AgentProtocol"]
         if runtime:
             tests.extend(SYNTHETIC)
         pattern = "^(" + "|".join(tests) + ")$"
@@ -175,6 +182,11 @@ def archive(runtime=False, pg=None):
                     passed.add(line.split()[2])
             if child.wait():
                 raise SystemExit(child.returncode)
+        if agent:
+            if passed != set(tests):
+                raise SystemExit("The archived agent witness was not run.")
+            print("v81 agent protocol executed; compare_agent.py must verify the individual steps.")
+            return
         cases = [] if pg else json.loads((dst / "a3-cases.json").read_text())
         if passed != set(tests) or observed != len(cases):
             missing = sorted(set(tests) - passed)
@@ -193,8 +205,9 @@ if __name__ == "__main__":
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--pg-lock", action="store_true", help="Run .81 row-lock ordering on temporary PostgreSQL 18")
     modes.add_argument("--runtime", action="store_true", help="Also run the isolated .81 test allowlist")
+    modes.add_argument("--agent", action="store_true", help="Run .81 runtime-only tool witness")
     args = parser.parse_args()
     if args.pg_lock:
         pg_lock()
     else:
-        archive(args.runtime)
+        archive(args.runtime, agent=args.agent)
