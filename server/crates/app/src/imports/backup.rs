@@ -135,6 +135,12 @@ impl Backup<'_> {
         for t in items(p, "tasks")? {
             self.charge(1)?;
             let tid = id(t, "id")?;
+            self.charge(items(t, "assignees")?.len())?;
+            if let Some(relations) = t["related_tasks"].as_object() {
+                for name in relations.keys() {
+                    self.charge(items(&t["related_tasks"], name)?.len())?
+                }
+            }
             let parent = items(&t["related_tasks"], "parenttask")?.first();
 
             let mut task = Task {
@@ -227,19 +233,26 @@ impl Backup<'_> {
         Ok(())
     }
 }
-pub(super) fn projects(bytes: &[u8]) -> Result<(Vec<Project>, Extras)> {
+pub(super) fn projects(
+    bytes: &[u8],
+    limits: super::limits::Limits,
+) -> Result<(Vec<Project>, Extras)> {
     let mut source = ZipArchive::new(Cursor::new(bytes))
         .map_err(|_| Problem::Request(StatusCode::BAD_REQUEST, 14011, "Not a ZIP file."))?;
-    if source.len() > 20_000 {
-        return Err(LARGE);
+    if source.len() > 20_000 || source.len() > limits.entries + 3 || bytes.len() > limits.bytes {
+        return Err(super::limits::FILES);
     }
-    let mut budget = 128u64 * 1024 * 1024;
+    let mut budget = limits.bytes as u64;
+    let mut remaining = limits.entries;
     let mut names = HashSet::new();
     let mut extra = vec![];
     for i in 0..source.len() {
         let f = source.by_index_raw(i).map_err(|_| INVALID)?;
-        budget = budget.checked_sub(f.size()).ok_or(LARGE)?;
+        budget = budget.checked_sub(f.size()).ok_or(super::limits::FILES)?;
         let n = f.name();
+        if n.starts_with("files/") {
+            remaining = remaining.checked_sub(1).ok_or(super::limits::FILES)?;
+        }
         if f.enclosed_name().is_none()
             || f.is_symlink()
             || f.encrypted()
@@ -269,17 +282,18 @@ pub(super) fn projects(bytes: &[u8]) -> Result<(Vec<Project>, Extras)> {
     }
     let mut archive = Backup {
         source,
-        bytes: 128 * MIB,
-        count: 100_000,
+        bytes: limits.bytes,
+        count: limits.items.min(100_000),
     };
     check_version(&archive.read("VERSION", 128)?)?;
     let mut extras = Extras::default();
     for name in extra {
         extras.add(&name, &archive.read(&name, 16 * MIB)?)?;
     }
+    extras.check_counts(limits.items)?;
     let data = archive.read("data.json", 16 * MIB)?;
     let records: Vec<Value> = serde_json::from_slice(&data).map_err(|_| INVALID)?;
-    if records.len() > 100_000 {
+    if records.len() > limits.items.min(100_000) {
         return Err(LARGE);
     }
     let mut all = vec![];
@@ -309,6 +323,9 @@ pub(super) fn projects(bytes: &[u8]) -> Result<(Vec<Project>, Extras)> {
 mod tests {
     use super::*;
     use std::io::Write;
+    fn projects(bytes: &[u8]) -> Result<(Vec<Project>, Extras)> {
+        super::projects(bytes, crate::imports::limits::Limits::load().unwrap())
+    }
     use zip::{ZipWriter, write::SimpleFileOptions};
     fn archive(data: &str, entry: &str) -> Vec<u8> {
         let mut out = ZipWriter::new(Cursor::new(vec![]));

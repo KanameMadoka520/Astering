@@ -16,7 +16,7 @@ fn valid_title(title: &str, n: usize) -> bool {
     !title.trim().is_empty() && !title.contains('\0') && title.chars().count() <= n
 }
 
-pub(super) fn prepare(mut projects: Vec<Project>) -> Result<Vec<Project>> {
+pub(super) fn prepare(mut projects: Vec<Project>, limit: usize) -> Result<Vec<Project>> {
     let mut sanitizer = crate::mutations::checklists();
     sanitizer.add_tag_attributes("img", ["data-src", "title"]);
     let clean = |body: &mut String| -> Result<()> {
@@ -47,7 +47,16 @@ pub(super) fn prepare(mut projects: Vec<Project>) -> Result<Vec<Project>> {
         }
         p.tasks.sort_by(|a, b| a.position.total_cmp(&b.position));
         for t in &mut p.tasks {
-            count += t.attachments.len() + t.comments.len() + t.labels.len();
+            count += t.attachments.len()
+                + t.comments.len()
+                + t.labels.len()
+                + t.reminders.len()
+                + usize::from(t.reminder_at.is_some())
+                + usize::from(t.reminder.is_some())
+                + usize::from(t.parent.is_some());
+            if count > limit {
+                return Err(crate::imports::limits::ITEMS);
+            }
             normalize(&mut t.hex_color)?;
             if t.reminders.len() > 1024
                 || !valid_title(&t.title, 65536)
@@ -75,6 +84,9 @@ pub(super) fn prepare(mut projects: Vec<Project>) -> Result<Vec<Project>> {
             if tasks.insert(key, parent).is_some() {
                 return Err(Problem::invalid());
             }
+        }
+        if count > limit {
+            return Err(crate::imports::limits::ITEMS);
         }
         if count > 500_000 || pending.insert(p.id, p).is_some() {
             return Err(Problem::invalid());

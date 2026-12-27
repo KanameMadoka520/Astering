@@ -76,14 +76,14 @@ fn extras() -> Extras {
 fn rejects_missing_parents_and_cycles() {
     let mut p = projects();
     p[1].parent = Some(172);
-    assert!(validate::prepare(p).is_err());
+    assert!(validate::prepare(p,100_000).is_err());
     let mut p = projects();
     p[1].tasks[0].parent = Some(520);
     p[1].tasks[0].parent_project = Some(172);
-    assert!(validate::prepare(p).is_err());
+    assert!(validate::prepare(p,100_000).is_err());
     let mut p = projects();
     p[0].tasks[0].parent = Some(1);
-    assert!(validate::prepare(p).is_err());
+    assert!(validate::prepare(p,100_000).is_err());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -97,11 +97,11 @@ async fn atomic_import() {
         let actor=AccountActor::Human(crate::Actor(app.0.auth.authenticate(&headers).await.unwrap()));
         let run=claim(&app,actor.id(),"vikunja-file").await.unwrap();
         // Last-step ownership mismatch must undo every row and staged file.
-        let result=write(&app,&actor,projects(),run+1,extras()).await;
+        let result=write(&app,&actor,projects(),run+1,extras(),true).await;
         assert!(matches!(result,Err(Problem::Request(axum::http::StatusCode::FORBIDDEN,..))),"{result:?}");
         let count:i64=sqlx::query_scalar("SELECT (SELECT count(*) FROM files)+(SELECT count(*) FROM projects)+(SELECT count(*) FROM aster_notes)+(SELECT count(*) FROM saved_filters)").fetch_one(&app.0.pool).await.unwrap();
         assert_eq!(count,0);
-        write(&app,&actor,projects(),run,extras()).await.unwrap();
+        write(&app,&actor,projects(),run,extras(),true).await.unwrap();
         let db=&app.0.pool;
         let (p,t,body,cover,owner,branch,label):(i64,i64,String,i64,i64,bool,i64)=sqlx::query_as(
             "SELECT p.id,t.id,t.description,t.cover_image_attachment_id,p.owner_id,p.parent_project_id IS NOT NULL AND p.background_file_id>0,l.label_id

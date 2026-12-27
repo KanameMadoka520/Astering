@@ -132,12 +132,12 @@ migration.microsofttodo.enable,pkg/config/config.go:187,ASTERING_MIGRATION_MICRO
 migration.microsofttodo.clientid,pkg/config/config.go:188,ASTERING_MIGRATION_MICROSOFTTODO_CLIENTID,VIKUNJA_MIGRATION_MICROSOFTTODO_CLIENTID,已读取,接入,server/crates/app/src/imports/cloud/auth.rs,仍需对照默认值、边界及组合。
 migration.microsofttodo.clientsecret,pkg/config/config.go:189,ASTERING_MIGRATION_MICROSOFTTODO_CLIENTSECRET,VIKUNJA_MIGRATION_MICROSOFTTODO_CLIENTSECRET,已读取,接入,server/crates/app/src/imports/cloud/auth.rs,仍需对照默认值、边界及组合。
 migration.microsofttodo.redirecturl,pkg/config/config.go:190,ASTERING_MIGRATION_MICROSOFTTODO_REDIRECTURL,VIKUNJA_MIGRATION_MICROSOFTTODO_REDIRECTURL,已读取,接入,server/crates/app/src/imports/cloud/auth.rs,仍需对照默认值、边界及组合。
-migration.claimtimeout,pkg/config/config.go:191,ASTERING_MIGRATION_CLAIMTIMEOUT,VIKUNJA_MIGRATION_CLAIMTIMEOUT,待适配,拒绝,—,另需核对导入上限及超时。
-migration.maxcsvrows,pkg/config/config.go:192,ASTERING_MIGRATION_MAXCSVROWS,VIKUNJA_MIGRATION_MAXCSVROWS,待适配,拒绝,—,另需核对导入上限及超时。
-migration.maxitems,pkg/config/config.go:193,ASTERING_MIGRATION_MAXITEMS,VIKUNJA_MIGRATION_MAXITEMS,待适配,拒绝,—,另需核对导入上限及超时。
-migration.vikunjafile.maxsize,pkg/config/config.go:194,ASTERING_MIGRATION_VIKUNJAFILE_MAXSIZE,VIKUNJA_MIGRATION_VIKUNJAFILE_MAXSIZE,待适配,拒绝,—,另需核对导入上限及超时。
-migration.vikunjafile.maxfiles,pkg/config/config.go:195,ASTERING_MIGRATION_VIKUNJAFILE_MAXFILES,VIKUNJA_MIGRATION_VIKUNJAFILE_MAXFILES,待适配,拒绝,—,另需核对导入上限及超时。
-migration.vikunjafile.maxuserstorage,pkg/config/config.go:196,ASTERING_MIGRATION_VIKUNJAFILE_MAXUSERSTORAGE,VIKUNJA_MIGRATION_VIKUNJAFILE_MAXUSERSTORAGE,待适配,拒绝,—,另需核对导入上限及超时。
+migration.claimtimeout,pkg/config/config.go:191,ASTERING_MIGRATION_CLAIMTIMEOUT,VIKUNJA_MIGRATION_CLAIMTIMEOUT,条件映射,接入,server/crates/app/src/imports/limits.rs,默认 5m。0 停止过期回收。带 .81 上传文件的任务始终保留。
+migration.maxcsvrows,pkg/config/config.go:192,ASTERING_MIGRATION_MAXCSVROWS,VIKUNJA_MIGRATION_MAXCSVROWS,条件映射,接入,server/crates/app/src/imports/limits.rs,CSV 识别、预览与导入最多 10 万行。
+migration.maxitems,pkg/config/config.go:193,ASTERING_MIGRATION_MAXITEMS,VIKUNJA_MIGRATION_MAXITEMS,条件映射,接入,server/crates/app/src/imports/limits.rs,按来源归一化后最多 50 万项。备份解包时先行限制 10 万项。
+migration.vikunjafile.maxsize,pkg/config/config.go:194,ASTERING_MIGRATION_VIKUNJAFILE_MAXSIZE,VIKUNJA_MIGRATION_VIKUNJAFILE_MAXSIZE,条件映射,接入,server/crates/app/src/imports/limits.rs,压缩包不超过 64 MiB 或上传限额，解包不超过 128 MiB。按配置进一步收紧。
+migration.vikunjafile.maxfiles,pkg/config/config.go:195,ASTERING_MIGRATION_VIKUNJAFILE_MAXFILES,VIKUNJA_MIGRATION_VIKUNJAFILE_MAXFILES,条件映射,接入,server/crates/app/src/imports/limits.rs,压缩包最多 2 万条，默认允许 1 万个上传文件。
+migration.vikunjafile.maxuserstorage,pkg/config/config.go:196,ASTERING_MIGRATION_VIKUNJAFILE_MAXUSERSTORAGE,VIKUNJA_MIGRATION_VIKUNJAFILE_MAXUSERSTORAGE,条件映射,接入,server/crates/app/src/imports/limits.rs,备份导入前与写入事务末分别检查用户已占和新增空间。
 cors.enable,pkg/config/config.go:198,ASTERING_CORS_ENABLE,VIKUNJA_CORS_ENABLE,条件映射,接入,server/crates/app/src/cross_origin.rs,只用于 API、探针和显式授权的 MCP 来源，账户切换和语音仍要求同源。
 cors.origins,pkg/config/config.go:199,ASTERING_CORS_ORIGINS,VIKUNJA_CORS_ORIGINS,条件映射,接入,server/crates/app/src/cross_origin.rs,支持完整来源或端口通配，拒绝全局星号。默认只放行公开站点。
 cors.maxage,pkg/config/config.go:200,ASTERING_CORS_MAXAGE,VIKUNJA_CORS_MAXAGE,已读取,接入,server/crates/app/src/cross_origin.rs,仍需对照默认值、边界及组合。

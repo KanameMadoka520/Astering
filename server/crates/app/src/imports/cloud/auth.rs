@@ -35,6 +35,7 @@ struct Config {
 }
 #[derive(Default)]
 pub(crate) struct Registry {
+    pub(in crate::imports) limits: crate::imports::limits::Limits,
     providers: Vec<Config>,
     pending: Mutex<HashMap<String, Grant>>,
 }
@@ -43,7 +44,10 @@ fn random() -> String {
 }
 impl Registry {
     pub(crate) fn load(public: &str) -> std::result::Result<Self, &'static str> {
-        let mut registry = Self::default();
+        let mut registry = Self {
+            limits: crate::imports::limits::Limits::load()?,
+            ..Default::default()
+        };
         let base = Url::parse(public).map_err(|_| "Invalid public URL")?;
         for provider in [Provider::Todoist, Provider::Trello, Provider::Microsoft] {
             let read = |field: &str| {

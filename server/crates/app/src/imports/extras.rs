@@ -140,6 +140,13 @@ impl Extras {
         }
         Ok(())
     }
+    pub(super) fn check_counts(&self, limit: usize) -> Result<()> {
+        if self.filters.as_ref().is_some_and(|f| f.len() > limit) {
+            return Err(super::limits::ITEMS);
+        }
+        Ok(())
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.notes.is_empty() && self.filters.as_ref().is_none_or(Vec::is_empty)
     }

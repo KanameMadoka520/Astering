@@ -80,6 +80,9 @@ mailer.password
 mailer.port
 mailer.skiptlsverify
 mailer.username
+migration.claimtimeout
+migration.maxcsvrows
+migration.maxitems
 migration.microsofttodo.clientid
 migration.microsofttodo.clientsecret
 migration.microsofttodo.enable
@@ -91,6 +94,9 @@ migration.todoist.redirecturl
 migration.trello.enable
 migration.trello.key
 migration.trello.redirecturl
+migration.vikunjafile.maxfiles
+migration.vikunjafile.maxsize
+migration.vikunjafile.maxuserstorage
 ratelimit.basicauthlimit
 ratelimit.enabled
 ratelimit.kind

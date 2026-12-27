@@ -20,15 +20,18 @@ pub(super) async fn write(
     projects: Vec<Project>,
     run: i64,
     extra: super::extras::Extras,
+    archive: bool,
 ) -> Result<()> {
     // Sanitize long documents and stage files before acquiring database
     // locks. A second session check below guards against lost authority.
     if projects.is_empty() && extra.is_empty() {
         return Err(Problem::invalid());
     }
-    let mut projects = tokio::task::spawn_blocking(move || validate::prepare(projects))
-        .await
-        .map_err(|_| Problem::invalid())??;
+    let limits = app.0.migrations.limits;
+    let mut projects =
+        tokio::task::spawn_blocking(move || validate::prepare(projects, limits.items))
+            .await
+            .map_err(|_| Problem::invalid())??;
     let batch = Batch::stage(app, &mut projects).await?;
     let mut tx = actor.begin(app).await?;
     let mut keys = super::extras::Keys::default();
@@ -113,6 +116,9 @@ pub(super) async fn write(
         .await?;
     }
     extra.save(&mut tx, app, actor, &keys).await?;
+    if archive {
+        limits.storage(&mut tx, actor.id(), 0).await?;
+    }
     actor.revalidate(&mut tx).await?;
     super::complete(&mut tx, actor.id(), run).await?;
     // Only the outcome of COMMIT can be ambiguous. Do not lose data on

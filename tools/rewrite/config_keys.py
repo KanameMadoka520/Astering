@@ -17,10 +17,16 @@ ALLOWED=set((ROOT/APP/"config/keys.txt").read_text().splitlines())
 FILES=("config.rs", "config/database.rs", "config/defaults.rs", "features.rs", "openid.rs", "ldap.rs", "collaboration.rs",
        "collaboration/grants.rs", "drive.rs", "drive/object.rs", "drive/unsplash/photos.rs", "traffic/settings.rs", "cross_origin.rs", "listener.rs",
        "notifications/mail.rs", "system/mail.rs", "webhooks.rs", "webhooks/dispatch.rs",
-       "imports/cloud/auth.rs", "repair/previews.rs", "cli/diagnostics.rs")
+       "imports/cloud/auth.rs", "imports/limits.rs", "repair/previews.rs", "cli/diagnostics.rs")
 SRC={p:(ROOT/APP/p).read_text().splitlines() for p in FILES}
 
 DIFFERENCES={
+    "migration.claimtimeout":"默认 5m。0 停止过期回收。带 .81 上传文件的任务始终保留。",
+    "migration.maxcsvrows":"CSV 识别、预览与导入最多 10 万行。",
+    "migration.maxitems":"按来源归一化后最多 50 万项。备份解包时先行限制 10 万项。",
+    "migration.vikunjafile.maxsize":"压缩包不超过 64 MiB 或上传限额，解包不超过 128 MiB。按配置进一步收紧。",
+    "migration.vikunjafile.maxfiles":"压缩包最多 2 万条，默认允许 1 万个上传文件。",
+    "migration.vikunjafile.maxuserstorage":"备份导入前与写入事务末分别检查用户已占和新增空间。",
     "service.secret":"必须稳定配置，新服务不自动生成。",
     "service.jwtsecret":"兼容别名，优先使用 service.secret。",
     "service.interface":"默认监听回环，显式 Unix socket 优先。",

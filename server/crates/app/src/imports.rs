@@ -3,6 +3,7 @@
 mod backup;
 mod cloud;
 mod csv_source;
+mod limits;
 pub(super) use cloud::Registry;
 mod extras;
 use extras::Extras;
@@ -23,7 +24,6 @@ use chrono_tz::Tz;
 use serde_json::{Value, json};
 use sources::{Planka, Project};
 use sqlx::PgConnection;
-use std::time::Duration;
 use tokio::sync::{Semaphore, SemaphorePermit};
 
 pub(super) const NAMES: &[&str] = &["vikunja-file", "ticktick", "wekan", "csv", "planka"];
@@ -127,12 +127,6 @@ pub(super) fn routes(limit: usize, registry: &Registry) -> Router<Application> {
             post(planka).layer(DefaultBodyLimit::max(32 * 1024)),
         )
 }
-async fn release(db: &mut PgConnection, uid: i64) -> Result<()> {
-    sqlx::query("UPDATE migration_status SET finished_at=clock_timestamp(),active_user_id=NULL,error_kind='interrupted',error_message=''
- WHERE active_user_id=$1 AND user_id=$1 AND upload_file_id IS NULL AND coalesce(heartbeat_at,started_at)<clock_timestamp()-interval '5 minutes'")
- .bind(uid).execute(db).await?;
-    Ok(())
-}
 async fn status(
     State(app): State<Application>,
     actor: AccountActor,
@@ -142,7 +136,7 @@ async fn status(
         return Err(MISSING);
     }
     let mut db = app.0.pool.acquire().await?;
-    release(&mut db, actor.id()).await?;
+    app.0.migrations.limits.release(&mut db, actor.id()).await?;
     let value:Option<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'migrator_name',migrator_name,
  'started_at',started_at AT TIME ZONE 'UTC','finished_at',coalesce(to_jsonb(finished_at AT TIME ZONE 'UTC'),to_jsonb($3::text)),
  'error_kind',coalesce(error_kind,''),'error_message',coalesce(error_message,''))
@@ -153,7 +147,7 @@ async fn status(
 
 async fn claim(app: &Application, uid: i64, name: &str) -> Result<i64> {
     let mut tx = app.0.pool.begin().await?;
-    release(&mut tx, uid).await?;
+    app.0.migrations.limits.release(&mut tx, uid).await?;
     let run=sqlx::query_scalar("INSERT INTO migration_status(user_id,migrator_name,started_at,active_user_id,heartbeat_at)
  VALUES($1,$2,clock_timestamp(),$1,clock_timestamp()) ON CONFLICT (active_user_id) DO NOTHING RETURNING id")
  .bind(uid).bind(name).fetch_optional(&mut *tx).await?.ok_or(BUSY)?;
@@ -183,15 +177,15 @@ enum Work {
     Remote(Planka),
 }
 impl Work {
-    async fn prepare(self) -> Result<(Vec<Project>, Extras)> {
+    async fn prepare(self, limits: limits::Limits) -> Result<(Vec<Project>, Extras)> {
         match self {
             Self::File(projects, extra) => Ok((projects, extra)),
-            Self::Csv(data, c, tz) => {
-                tokio::task::spawn_blocking(move || csv_source::projects(&data, &c, tz))
-                    .await
-                    .map_err(|_| FAILED)?
-                    .map(|p| (p, Extras::default()))
-            }
+            Self::Csv(data, c, tz) => tokio::task::spawn_blocking(move || {
+                csv_source::projects(&data, &c, tz, limits.rows)
+            })
+            .await
+            .map_err(|_| FAILED)?
+            .map(|p| (p, Extras::default())),
             Self::Cloud(client) => client.load().await.map(|p| (p, Extras::default())),
             Self::Remote(config) => sources::planka(&config)
                 .await
@@ -207,6 +201,8 @@ async fn start(
     permit: SemaphorePermit<'static>,
 ) -> Reply {
     let uid = actor.id();
+    let archive = provider == "vikunja-file";
+    let limits = app.0.migrations.limits;
     let run = claim(&app, uid, provider).await?;
     let response = app.envelope(
         "MigrationStartedBodyBody",
@@ -214,22 +210,15 @@ async fn start(
     );
     tokio::spawn(async move {
         let _permit = permit;
-        let mut ticks = tokio::time::interval(Duration::from_secs(30));
-        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        ticks.tick().await;
         let result = async {
-            let (projects, extra) = work.prepare().await?;
-            store::write(&app, &actor, projects, run, extra).await
+            let (projects, extra) = work.prepare(limits).await?;
+            store::write(&app, &actor, projects, run, extra, archive).await
         };
-        tokio::pin!(result);
-        let err = loop {
-            tokio::select! {
-            finished=&mut result=>match finished{Ok(())=>return,Err(e)=>break e},
-            _=ticks.tick()=>{
-            let count=sqlx::query("UPDATE migration_status SET heartbeat_at=clock_timestamp() WHERE id=$1 AND user_id=$2 AND active_user_id=$2").bind(run).bind(uid).execute(&app.0.pool).await;
-            if count.is_ok_and(|r|r.rows_affected()==0){return}
-            }
-            }
+        // Keep polling the actual work while a heartbeat waits for a slot
+        // in a small pool. A lost claim cancels the import and rolls back.
+        let err = tokio::select! {
+            finished=result=>match finished{Ok(())=>return,Err(e)=>e},
+            _=limits.heartbeat(&app.0.pool,uid,run)=>return,
         };
         let (kind, detail) = match err {
             Problem::Request(status, _, message)
@@ -313,20 +302,22 @@ impl Form {
     }
 }
 async fn detect(State(app): State<Application>, _: AccountActor, parts: Multipart) -> Reply {
+    let rows = app.0.migrations.limits.rows;
     let form = Form::read(parts, app.0.drive.upload_bytes().min(32 * MIB), false).await?;
     let result = tokio::task::spawn_blocking(move || {
         let _slot = form.slot;
-        csv_source::detect(&form.data)
+        csv_source::detect(&form.data, rows)
     })
     .await
     .map_err(|_| FAILED)??;
     Ok(app.envelope("DetectionResult", result))
 }
 async fn preview(State(app): State<Application>, _: AccountActor, parts: Multipart) -> Reply {
+    let rows = app.0.migrations.limits.rows;
     let form = Form::read(parts, app.0.drive.upload_bytes().min(32 * MIB), true).await?;
     let result = tokio::task::spawn_blocking(move || {
         let _slot = form.slot;
-        csv_source::preview(&form.data, &form.config.ok_or_else(Problem::invalid)?)
+        csv_source::preview(&form.data, &form.config.ok_or_else(Problem::invalid)?, rows)
     })
     .await
     .map_err(|_| FAILED)??;
@@ -359,9 +350,10 @@ async fn upload(
         )
     } else {
         let name = provider.to_string();
+        let limits = app.0.migrations.limits;
         tokio::task::spawn_blocking(move || {
             let (all, extra) = if name == "vikunja-file" {
-                backup::projects(&form.data)?
+                backup::projects(&form.data, limits)?
             } else {
                 (sources::file(&name, &form.data)?, Extras::default())
             };
@@ -370,6 +362,16 @@ async fn upload(
         .await
         .map_err(|_| FAILED)??
     };
+    if provider == "vikunja-file"
+        && let Work::File(projects, _) = &work
+    {
+        let mut db = app.0.pool.acquire().await?;
+        app.0
+            .migrations
+            .limits
+            .check_upload(&mut db, actor.id(), projects)
+            .await?;
+    }
     start(app, actor, provider, work, slot).await
 }
 async fn planka(

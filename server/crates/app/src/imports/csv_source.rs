@@ -180,6 +180,7 @@ fn date(value: &str, format: &str, tz: Tz) -> Option<DateTime<Utc>> {
 }
 
 fn read(
+    rows: usize,
     data: &str,
     delimiter: u8,
     quote: u8,
@@ -209,7 +210,7 @@ fn read(
     let mut record = StringRecord::new();
     let mut i = 0;
     while reader.read_record(&mut record).map_err(|_| BAD)? {
-        if i > 100_000 || record.len() > 512 || record.as_slice().len() > 256 * 1024 {
+        if i > rows || record.len() > 512 || record.as_slice().len() > 256 * 1024 {
             return Err(LIMIT);
         }
         row(&record, i)?;
@@ -217,7 +218,7 @@ fn read(
     }
     i.checked_sub(1).ok_or(EMPTY)
 }
-pub(super) fn detect(data: &[u8]) -> Result<Value> {
+pub(super) fn detect(data: &[u8], rows: usize) -> Result<Value> {
     let data = decode(data)?;
     let line = data.lines().find(|s| !s.trim().is_empty()).ok_or(EMPTY)?;
     let quote = if line.trim_start().starts_with('\'') && line.trim_end().ends_with('\'') {
@@ -239,7 +240,7 @@ pub(super) fn detect(data: &[u8]) -> Result<Value> {
     let mut mapping = vec![];
     let mut dates = Vec::new();
     let mut scores = [0usize; DATES.len()];
-    read(&data, delimiter, quote, |r, i| {
+    read(rows, &data, delimiter, quote, |r, i| {
         if i == 0 {
             let mut used = HashSet::new();
             for (j, k) in r.iter().enumerate() {
@@ -382,10 +383,11 @@ fn convert(r: &StringRecord, c: &Config, id: i64, tz: Option<Tz>) -> Result<(Str
     }
     Ok((project, task, preview))
 }
-pub(super) fn preview(data: &[u8], c: &Config) -> Result<Value> {
+pub(super) fn preview(data: &[u8], c: &Config, rows: usize) -> Result<Value> {
     let mut tasks = vec![];
     let data = decode(data)?;
     let total = read(
+        rows,
         &data,
         c.delimiter.as_bytes()[0],
         c.quote_char.as_bytes()[0],
@@ -398,11 +400,12 @@ pub(super) fn preview(data: &[u8], c: &Config) -> Result<Value> {
     )?;
     Ok(json!({"tasks":tasks,"total_rows":total.saturating_sub(c.skip_rows)}))
 }
-pub(super) fn projects(data: &[u8], c: &Config, tz: Tz) -> Result<Vec<Project>> {
+pub(super) fn projects(data: &[u8], c: &Config, tz: Tz, rows: usize) -> Result<Vec<Project>> {
     let data = decode(data)?;
     let mut groups = BTreeMap::<String, Vec<Task>>::new();
     let mut labels = 0;
     read(
+        rows,
         &data,
         c.delimiter.as_bytes()[0],
         c.quote_char.as_bytes()[0],
@@ -455,6 +458,15 @@ pub(super) fn projects(data: &[u8], c: &Config, tz: Tz) -> Result<Vec<Project>> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn detect(data: &[u8]) -> Result<Value> {
+        super::detect(data, 100_000)
+    }
+    fn preview(data: &[u8], c: &Config) -> Result<Value> {
+        super::preview(data, c, 100_000)
+    }
+    fn projects(data: &[u8], c: &Config, tz: Tz) -> Result<Vec<Project>> {
+        super::projects(data, c, tz, 100_000)
+    }
     fn mapping(data: &[u8]) -> Config {
         let mut v = detect(data).unwrap();
         v["mapping"] = v["suggested_mapping"].take();
