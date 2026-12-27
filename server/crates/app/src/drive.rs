@@ -343,8 +343,7 @@ async fn bump(db: &mut PgConnection, uid: i64, id: i64, revision: i64) -> Result
     Ok(item)
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
+#[derive(Default)]
 struct Filters {
     file_id: Option<i64>,
     page: Option<i64>,
@@ -353,6 +352,50 @@ struct Filters {
     trash: bool,
     pinned: bool,
     images: bool,
+}
+
+impl Filters {
+    fn parse(query: Option<&str>) -> Result<Self> {
+        fn number(v: &str) -> Result<Option<i64>> {
+            if v.is_empty() {
+                return Ok(None);
+            }
+            v.parse::<i64>()
+                .ok()
+                .filter(|n| *n > 0)
+                .map(Some)
+                .ok_or_else(Problem::invalid)
+        }
+        // The v2 query parser uses Go's ParseBool forms and ignores empty values.
+        fn toggle(v: &str) -> Result<bool> {
+            match v {
+                "true" | "1" | "TRUE" | "True" | "t" | "T" => Ok(true),
+                "false" | "0" | "FALSE" | "False" | "f" | "F" | "" => Ok(false),
+                _ => Err(Problem::invalid()),
+            }
+        }
+        let mut f = Self::default();
+        for (k, v) in url::form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
+            match k.as_ref() {
+                "page" => f.page = number(&v)?,
+                "file_id" => f.file_id = number(&v)?,
+                "pinned" => f.pinned = toggle(&v)?,
+                "trash" => f.trash = toggle(&v)?,
+                "images" => f.images = toggle(&v)?,
+                "search" => f.search = v.into_owned(),
+                "category" => f.category = v.into_owned(),
+                _ => {}
+            }
+        }
+        if f.search.chars().count() > 255
+            || f.category.chars().count() > 120
+            || f.search.contains('\0')
+            || f.category.contains('\0')
+        {
+            return Err(Problem::invalid());
+        }
+        Ok(f)
+    }
 }
 
 const CATEGORY_INDEX: &str = "x-astering-drive-index";
@@ -373,16 +416,10 @@ fn index_version(owner: i64, names: &[String]) -> String {
 async fn list(
     State(app): State<Application>,
     actor: AccountActor,
-    Query(filter): Query<Filters>,
+    axum::extract::RawQuery(query): axum::extract::RawQuery,
     headers: HeaderMap,
 ) -> Result<Response> {
-    if filter.search.chars().count() > 255
-        || filter.category.chars().count() > 120
-        || filter.file_id.is_some_and(|id| id < 1)
-        || filter.page.is_some_and(|p| p < 1)
-    {
-        return Err(Problem::invalid());
-    }
+    let filter = Filters::parse(query.as_deref())?;
     let offset = (filter.page.unwrap_or(1) - 1)
         .checked_mul(60)
         .ok_or_else(Problem::invalid)?;
@@ -482,20 +519,28 @@ enum Action {
     Purge,
 }
 
+fn empty_if_null<'de, T: Default + Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<T, D::Error> {
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Change {
+    #[serde(rename = "$schema")]
+    _schema: Option<serde::de::IgnoredAny>,
     revision: i64,
     action: Action,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "empty_if_null")]
     name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "empty_if_null")]
     category: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "empty_if_null")]
     pinned: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "empty_if_null")]
     confirm: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "empty_if_null")]
     confirm_name: String,
 }
 
@@ -505,6 +550,9 @@ async fn change(
     Path(id): Path<i64>,
     NamedJson(form): NamedJson<Change>,
 ) -> Result<Json<Value>> {
+    if form.revision < 1 || form.name.chars().count() > 255 || form.category.chars().count() > 120 {
+        return Err(Problem::invalid());
+    }
     let (item, _) = apply_change(&app, &actor, id, form, false).await?;
     Ok(app.envelope("DriveFile", item.json()))
 }
@@ -638,7 +686,10 @@ async fn preview(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Cover {
+    #[serde(rename = "$schema")]
+    _schema: Option<serde::de::IgnoredAny>,
     revision: i64,
     project_id: ProjectId,
 }
@@ -651,6 +702,9 @@ async fn cover(
     NamedJson(body): NamedJson<Cover>,
 ) -> Result<Response> {
     let p = body.project_id;
+    if body.revision < 1 || p.0 < 1 {
+        return Err(Problem::invalid());
+    }
     let item = lookup(&app, &actor, id).await?;
     if item.revision != body.revision {
         return Err(CHANGED);

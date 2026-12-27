@@ -85,7 +85,10 @@ pub(super) async fn link(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Attach {
+    #[serde(rename = "$schema")]
+    _schema: Option<serde::de::IgnoredAny>,
     revision: i64,
     task_id: TaskId,
 }
@@ -96,6 +99,9 @@ pub(super) async fn attach(
     Path(id): Path<i64>,
     NamedJson(body): NamedJson<Attach>,
 ) -> Result<Json<Value>> {
+    if body.revision < 1 || body.task_id.0 < 1 {
+        return Err(Problem::invalid());
+    }
     let (mut tx, _) = begin_task(&app, &actor, body.task_id, None).await?;
     let item = bump(&mut tx, actor.id(), id, body.revision).await?;
     item.available()?;

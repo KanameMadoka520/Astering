@@ -341,6 +341,7 @@ async fn apply_file(app: &Application, actor: &Actor, value: &Confirmation) -> A
         return Err(INVALID_ITEM);
     }
     let change = Change {
+        _schema: None,
         revision: row.revision,
         action: if purge { Action::Purge } else { Action::Trash },
         name: String::new(),
