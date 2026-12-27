@@ -37,3 +37,9 @@ ASTERING_LAB_DIR="$L" MCP_EVIDENCE="$L/board/mcp" \
   flock "$L/heavy.lock" nice -n15 ../tools/rewrite/lab run python3 -B ../tools/rewrite/preview.py \
   node --input-type=module < ../tools/rewrite/settings/mcp.mjs
 ```
+
+### 机器人的标签与项目授权
+
+以 .81 的 SameBotIdentityCond 为依据。查找标签时，正数账户可以看到自己创建的标签、直属机器人的标签。机器人还可看到所属用户和该用户的其他机器人创建的标签。用户能修改直属机器人的标签，反向修改和横向修改均拒绝。共同的零号所有者不能将两个普通用户关联。共享项目的参与者另按当前可读任务判断标签可见性。
+
+隔离库重放命令为 `tools/rewrite/lab run python3 -B tools/rewrite/bot_records.py`。首次把所有者的写权限判断错了，第二次发现新服务误拒机器人读取同一所有者的标签。修正后，gate50 的 bot-records3 在 .81 建立记录、新服务读写、.81 重启后回读均通过。分别核验两个机器人、普通账户、其他所有者，以及项目未授权、只读、可写、撤权和销毁密钥后的状态。评论作者和公告在重启后保留。附加测试 bot50 的标签、讨论、跨版共享记录 3 组全通过。该测试只操作一次性测试库。

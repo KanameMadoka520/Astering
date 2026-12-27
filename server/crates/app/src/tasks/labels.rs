@@ -1,5 +1,6 @@
-//! Only a label creator (or their bot's owner) may edit it. A second account
-//! can see it while it is used on at least one of their readable live tasks.
+//! Only a label creator (or their bot's owner) may edit it. Reading also
+//! follows .81's one-hop bot family or a visible live task using the label.
+//! This does not grant any access to a relative's projects or other data.
 use super::*;
 use crate::access::AccountActor;
 use crate::access::TaskEvent;
@@ -33,17 +34,31 @@ const FIELDS: &str =
     "l.id,l.title,coalesce(l.description,'') description,coalesce(l.hex_color,'') hex_color,
     l.created,l.updated,l.created_by_id,u.id author_id,u.username,u.name,u.created author_created,
     u.updated author_updated,coalesce(u.bot_owner_id,0) bot_owner_id";
+// Shared by single reads, counts, pages and attachment validation. Resolve
+// the authenticated account once in the same DB snapshot. Exclude zero
+// owners explicitly; zero is shared by independent human accounts.
 const VISIBLE: &str = " FROM labels l LEFT JOIN users u ON l.created_by_id=u.id WHERE
-    (l.created_by_id=$1 OR u.bot_owner_id=$1 OR EXISTS(
+    (($1::bigint>0 AND (l.created_by_id=$1 OR u.bot_owner_id=$1 OR l.created_by_id IN (
+        SELECT peer.id FROM users actor JOIN users peer ON
+          (peer.id=actor.bot_owner_id OR peer.bot_owner_id=actor.bot_owner_id)
+        WHERE actor.id=$1 AND actor.bot_owner_id>0
+    ))) OR EXISTS(
         SELECT 1 FROM label_tasks lt JOIN tasks t ON t.id=lt.task_id WHERE lt.label_id=l.id
         AND t.project_id=ANY($2) AND t.deleted_at IS NULL))";
 
 fn owned(r: &PgRow, uid: i64) -> Result<bool> {
-    Ok(r.try_get::<i64, _>("created_by_id")? == uid || r.try_get::<i64, _>("bot_owner_id")? == uid)
+    Ok(uid > 0
+        && (r.try_get::<i64, _>("created_by_id")? == uid
+            || r.try_get::<i64, _>("bot_owner_id")? == uid))
 }
 fn project(r: &PgRow) -> Result<Value> {
     let author = if r.try_get::<Option<i64>, _>("author_id")?.is_some() {
-        user(r)?
+        let mut creator = user(r)?;
+        let owner = r.try_get::<i64, _>("bot_owner_id")?;
+        if owner > 0 {
+            creator["bot_owner_id"] = owner.into();
+        }
+        creator
     } else {
         Value::Null
     };
