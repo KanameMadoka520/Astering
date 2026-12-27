@@ -21,3 +21,18 @@ ASTERING_TEST_LDAP_ROOT=/opt/astering/worklogs/a3/ldap-bin tools/rewrite/lab run
 ```
 
 九组实测覆盖本地回退、并发登录同一目录身份、旧版会话、组授权、头像、关闭本地、稳定 ID、TOTP、停用和组撤销、强制安全连接。这里使用真实临时 OpenLDAP。AD 的二进制 GUID 另有单元测试，未对接外部企业目录。自动化测试没有更改任何生产账号。
+
+## 两代服务往返与撤权
+
+```bash
+ASTERING_TEST_LDAP_ROOT=/opt/astering/worklogs/a3/ldap-bin tools/rewrite/lab run python3 -Bu tools/rewrite/ldap_legacy.py
+```
+
+这项检查另建临时库，从实验室 `reference` 还原合成数据。在内部 Docker 网络启动独立临时 OpenLDAP，使用本机已准备的 `python:3.12.16-slim-bookworm` 和 x86-64 的 Debian 运行库。只挂只读的临时目录及服务证书，不映射宿主端口，私有 CA 签名密钥不进入容器。两代应用轮流使用这一个目录、库和文件根，结束后删除临时资源。全程校验证书和目录地址。
+
+1. `.81` 使用用户名和组 DN 建立目录用户，将合成项目的写权限授予该组。
+2. Rust 接受原 SID，两个同时进行的登录将账号和组迁到 `entryUUID`。原收件箱、用户和团队 ID 不变，能新建任务并关注项目。
+3. 改用不再匹配该组的筛选条件。用行锁阻塞组同步，在 PostgreSQL 确认同步和旧会话的写操作都已进入等待后解除阻塞。组同步提交，排队中的任务创建返回 403，库中没有新增该任务，原关注已清理。新旧 SID 都能读取自己的资料，但都不能再读取此项目。
+4. 回切 `.81`，确认能继续使用新 SID。恢复原组匹配条件后重新登录，仍能通过同一团队读取之前成功保存的任务。回退时保留新设的 `ATTRIBUTE_ID`，避免再次更换登录标识。
+
+这项验证覆盖下次成功登录时的组同步和数据库并发。管理员刚在目录移出成员而该用户还未重新登录时，本站暂不会获知这一变化。

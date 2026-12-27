@@ -102,6 +102,7 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/oidc_browser.py account85
 ## LDAP 目录和个人令牌
 
 - 当站点只启用目录时，登录页使用组织账号与口令，未开放本地密码找回或注册。部署前请核对[绑定、证书、稳定主体迁移和完整组筛选](../../server/crates/identity/tests/ldap/README.md)。九组隔离联调使用临时 LDAPS、只读目录与合成数据库。没有连接生产目录，AD 专用二进制 ID 仅有单元测试。
+- [目录往返与撤权](../../tools/rewrite/ldap_legacy.py) 在内部网络启动临时 OpenLDAP。`.81` 首次登录的用户、团队、收件箱和授权在 Rust 并发迁到 `entryUUID` 后保留原编号。同步移除团队时，已排队的任务创建返回 403，原关注被清理。回到 `.81` 后仍能用新会话恢复同一团队。组同步发生在后续登录时，未启用主动轮询。
 - `other.user` 适用于 v1、v2 `GET /user`。只返回令牌主体资料，机器人不能借此读取创建者。与 .81 相比额外隐藏待确认邮箱。无权访问用户设置接口、会话、管理或受限的设备凭据。参见[合成令牌实测](../../server/crates/app/src/tokens/profile_interop.py)。
 
 ## 权限复查和会话竞态
