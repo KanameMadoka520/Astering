@@ -40,6 +40,10 @@ def run():
             COMMIT;
         """)
         path = f'/projects/{pid}/tasks'
+        # pg_restore doesn't populate fresh planner statistics. A large
+        # fixture racing auto-analyze makes this a test of vacuum scheduling
+        # instead of the two descendant implementations. Keep the 10s limit.
+        out(*psql, db, '-c', 'ANALYZE tasks; ANALYZE task_relations;')
         for process in [old, new]:
             with process(db,store) as base:
                 req, _, reader, _, stranger = clients(base)
