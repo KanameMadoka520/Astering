@@ -69,11 +69,12 @@ def summary(user, url, params):
         return item
 
 
-def collect(base, cases, ids):
-    _, *members=clients(base)
-    public = requests.Session()
-    public.trust_env=False
-    members.append(public)
+def collect(base, cases, ids, members):
+    # Reuse the exact .81 credentials. A fresh login changes the total number
+    # of /user/sessions pages when a prior page was full.
+    for session, username in zip(members[:4], ('mapper','reader','editor','visitor'),strict=True):
+        res=session.get(base+'/v2/user', timeout=10)
+        assert res.status_code==200 and res.json()['username']==username
     records={}
     for pattern in cases:
         endpoint=re.sub(':[a-zA-Z]+',lambda m:str(ids.get(m[0][1:],9999876)),pattern)
@@ -138,7 +139,10 @@ def main():
         files.mkdir()
         restore(db,root/'dump',dump('reference',root/'dump'))
         with old(db,files) as base:
-            req,*_=clients(base)
+            req,*members=clients(base)
+            public=requests.Session()
+            public.trust_env=False
+            members.append(public)
             row=req('/projects/9/tasks',dict(title='旧版客户端'),status=201)
             tid=row['id']
             label=req('/labels',dict(title='回读'),status=201)['id']
@@ -146,10 +150,10 @@ def main():
             comment=req(f'/tasks/{tid}/comments',dict(comment='注释'),status=201)['id']
             ids=dict(username='mapper',project=9,view=64,task=tid,projecttask=tid,
                      entitykind='tasks',entityid=tid,commentid=comment,index=row['index'],label=label)
-            before=collect(base,cases,ids)
+            before=collect(base,cases,ids,members)
             print('Legacy reader baseline',len(cases),'routes',flush=True)
         with new(db,files) as base:
-            after=collect(base,cases,ids)
+            after=collect(base,cases,ids,members)
     return compare(before,after)
 
 
