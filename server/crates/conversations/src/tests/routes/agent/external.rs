@@ -113,15 +113,67 @@ pub(super) async fn exercise(app: &Router, a: &str, b: &str, shared: &str) {
     )
     .await;
     let base = format!("{BASE}/{}", chat["id"].as_str().unwrap());
-    api(
-        app,
-        b,
-        "POST",
-        &format!("{base}/messages"),
-        run("read"),
-        201,
-    )
-    .await;
+    // A selected server has been renamed; silently rebinding a subsequent
+    // request to this new revision would be wrong even if its ID survived.
+    let send = run("read");
+    let prefs = api(app, b, "GET", PREFS, Value::Null, 200).await;
+    let settings = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(SETTINGS)
+                .header("authorization", b)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let version = settings.headers()["x-astering-settings-version"]
+        .to_str()
+        .unwrap();
+    let revision = prefs["revision"].as_i64().unwrap();
+    for (model, profile, remote, status) in [
+        (
+            "0".repeat(64),
+            revision,
+            &updated["connections"][0]["revision"],
+            409,
+        ),
+        (
+            version.to_string(),
+            revision + 1,
+            &updated["connections"][0]["revision"],
+            409,
+        ),
+        (version.to_string(), revision, &c["revision"], 409),
+        (
+            version.to_string(),
+            revision,
+            &updated["connections"][0]["revision"],
+            201,
+        ),
+    ] {
+        let request = Request::builder()
+            .uri(format!("{base}/messages"))
+            .method("POST")
+            .header("content-type", "application/json")
+            .header("authorization", b)
+            .header("x-astering-settings-version", model)
+            .header("x-astering-profile-version", profile.to_string())
+            .header(
+                "x-astering-mcp-revisions",
+                json!([["remote", remote]]).to_string(),
+            )
+            .body(Body::from(send.to_string()))
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status().as_u16(), status);
+        if status == 409 {
+            let document = api(app, b, "GET", &base, Value::Null, 200).await;
+            assert!(document["turns"].as_array().is_none_or(Vec::is_empty));
+            assert_eq!(CALLS.load(Ordering::Acquire), 2);
+        }
+    }
     let row = wait_for(app, b, &base, "completed").await;
     assert_eq!(row["result"]["actions"][1]["tool"], "call_mcp_tool");
     assert_eq!(row["result"]["actions"][1]["success"], true);

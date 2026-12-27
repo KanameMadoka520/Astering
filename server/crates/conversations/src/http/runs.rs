@@ -1,7 +1,7 @@
 use super::{
     Api,
     resources::{self, Access},
-    settings::Selection,
+    settings::{ProfileVersion, Selection},
 };
 use crate::{
     Error, Files, Owner, Result, Uuid,
@@ -76,8 +76,9 @@ mod api;
 pub(super) use api::automated;
 mod compact;
 mod document;
-mod history;
 mod events;
+mod history;
+mod precondition;
 mod purge;
 pub(super) mod recovery;
 mod standalone;
@@ -106,6 +107,8 @@ impl Slot {
 }
 #[derive(Deserialize)]
 struct Request {
+    #[serde(skip)]
+    expected: precondition::Scope,
     message: String,
     request_id: String,
     #[serde(default)]

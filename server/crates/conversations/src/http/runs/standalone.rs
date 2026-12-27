@@ -154,7 +154,11 @@ pub(super) async fn run(
         history.push(Message::new(&item.role, item.content));
     }
     let (selection, zone) = match api
-        .select_for_run(actor.clone(), input.options.connection_id.clone())
+        .select_for_run(
+            actor.clone(),
+            input.options.connection_id.clone(),
+            ProfileVersion::default(),
+        )
         .await
     {
         Ok(s) => s,

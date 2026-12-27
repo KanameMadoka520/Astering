@@ -323,8 +323,16 @@ async fn run(db: PgPool, _: String) {
         .to_str()
         .unwrap()
         .to_owned();
+    let recipient_cfg = api(&app, &c, "GET", SETTINGS, Value::Null, 200).await;
+    let borrowed = &recipient_cfg["shared_connections"][0];
+    assert_eq!(borrowed["name"], "Renamed");
+    assert!(!recipient_cfg.to_string().contains("never-export"));
+    let old_id = borrowed["id"].as_str().unwrap();
+    // Replacing an upstream under the same owner-visible connection ID
+    // requires an explicit new key and detaches all earlier recipients.
     let mut altered = body.clone();
-    altered["connections"][0]["model"] = "different".into();
+    altered["connections"][0]["base_url"] = "https://new-upstream.invalid/changed".into();
+    altered["connections"][0]["api_key"] = "different-never-export".into();
     altered["connections"][1]["speech"]["disabled"] = true.into();
     altered["transcription"] = "".into();
     let (a1, a2) = tokio::join!(
@@ -345,6 +353,38 @@ async fn run(db: PgPool, _: String) {
             .unwrap(),
         0
     );
+    let before = api(&app, &a, "GET", SETTINGS, Value::Null, 200).await;
+    assert_eq!(before["connections"][0]["id"], "chat");
+    assert_eq!(
+        before["connections"][0]["base_url"],
+        altered["connections"][0]["base_url"]
+    );
+    assert!(!before.to_string().contains("never-export"));
+    let saved: Value = serde_json::from_slice(&settings(&lab, A).load_settings().unwrap()).unwrap();
+    assert_eq!(saved["connections"][0]["api_key"], "different-never-export");
+    assert_eq!(saved["connections"][2]["api_key"], "never-export");
+    let chat = api(
+        &app,
+        &c,
+        "POST",
+        BASE,
+        json!({"title":"revoked-source"}),
+        201,
+    )
+    .await;
+    let path = format!("{BASE}/{}", chat["id"].as_str().unwrap());
+    api(
+        &app,
+        &c,
+        "POST",
+        &format!("{path}/messages"),
+        json!({"request_id":Uuid::new_v4(),"connection_id":old_id,"message":"must not send"}),
+        400,
+    )
+    .await;
+    let unchanged = api(&app, &c, "GET", &path, Value::Null, 200).await;
+    assert!(unchanged["turns"].as_array().is_none_or(Vec::is_empty));
+    body["connections"][0]["api_key"] = "never-export".into();
     api(&app, &a, "POST", SETTINGS, body, 200).await;
     assert!(
         api(&app, &c, "GET", SETTINGS, Value::Null, 200)

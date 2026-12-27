@@ -113,6 +113,11 @@ struct Catalog {
     private: Value,
     grants: Vec<(Grant, Value)>,
 }
+#[derive(Default)]
+pub(super) struct ProfileVersion {
+    pub settings: Option<String>,
+    pub preferences: Option<i64>,
+}
 pub(super) struct Selection {
     pub provider: Provider,
     pub search: Option<SearchProvider>,
@@ -480,7 +485,7 @@ fn load(
 
 impl Api {
     pub(super) async fn select(&self, principal: Principal, key: String) -> Result<Selection> {
-        self.resolve_selection(principal, key, |_, _| Ok(()))
+        self.resolve_selection(principal, key, ProfileVersion::default(), |_, _| Ok(()))
             .await
             .map(|(selection, ())| selection)
     }
@@ -491,8 +496,9 @@ impl Api {
         &self,
         principal: Principal,
         key: String,
+        expected: ProfileVersion,
     ) -> Result<(Selection, chrono_tz::Tz)> {
-        self.resolve_selection(principal, key, |access, tx| {
+        self.resolve_selection(principal, key, expected, |access, tx| {
             let zone = tokio::runtime::Handle::current()
                 .block_on(
                     sqlx::query_scalar::<_, Option<String>>(
@@ -514,6 +520,7 @@ impl Api {
         &self,
         principal: Principal,
         key: String,
+        expected: ProfileVersion,
         resolve: impl FnOnce(&Access, &mut sqlx::PgConnection) -> Result<T> + Send + 'static,
     ) -> Result<(Selection, T)> {
         let owner = Owner::new(principal.user_id.get())?;
@@ -526,8 +533,18 @@ impl Api {
                     let mut tx = access.guard()?;
                     resolve(&access, &mut tx)?
                 };
-                let s = load(inner, owner, &access, &trusted, Some(&key))?.find(&key)?;
-                Ok((s, extra))
+                let catalog = load(inner, owner, &access, &trusted, Some(&key))?;
+                if let Some(version) = expected.settings
+                    && writer::revision(&catalog.private)? != version
+                {
+                    return Err(Error::Changed);
+                }
+                if let Some(version) = expected.preferences
+                    && preferences_of(&catalog.private)?.revision != version
+                {
+                    return Err(Error::Changed);
+                }
+                Ok((catalog.find(&key)?, extra))
             })
             .await
     }

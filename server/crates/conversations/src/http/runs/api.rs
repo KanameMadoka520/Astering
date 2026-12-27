@@ -15,14 +15,23 @@ pub(super) fn routes() -> Router<Api> {
         .layer(DefaultBodyLimit::max(384 * 1024))
 }
 
-async fn send(State(api): State<Api>, actor: Actor, path: ChatPath, body: Body<Value>) -> Response {
+async fn send(
+    State(api): State<Api>,
+    actor: Actor,
+    path: ChatPath,
+    headers: HeaderMap,
+    body: Body<Value>,
+) -> Response {
     let (Some(id), Ok(Json(raw))) = (resources::id_of(path), body) else {
         return api.invalid();
     };
     let fp = resources::attachments::fingerprint(raw.to_string().as_bytes());
-    let Ok(input) = Request::parse(raw) else {
+    let (Ok(mut input), Some(expected)) =
+        (Request::parse(raw), precondition::Scope::read(&headers))
+    else {
         return api.invalid();
     };
+    input.expected = expected;
     let Extension((owner, _)) = &actor;
     if let Err(error) = owned_chat(&api, *owner, id).await {
         return api.error(error);
@@ -93,7 +102,7 @@ async fn dispatch(
     api: Api,
     Extension((owner, actor)): Actor,
     id: Uuid,
-    command: Command,
+    mut command: Command,
     automation: Option<tokio::sync::oneshot::Sender<WorkerHandle>>,
 ) -> Response {
     let bindings = if let Command::New(input, _) = &command {
@@ -104,8 +113,17 @@ async fn dispatch(
     } else {
         Default::default()
     };
-    let key = match &command {
-        Command::New(input, _) => input.options.connection_id.clone(),
+    let mut profile = ProfileVersion::default();
+    let key = match &mut command {
+        Command::New(input, _) => {
+            if let Some(selected) = input.expected.servers.take()
+                && selected != bindings
+            {
+                return api.failure(StatusCode::CONFLICT, "mcp_selection_changed");
+            }
+            profile = std::mem::take(&mut input.expected.profile);
+            input.options.connection_id.clone()
+        }
         Command::Review(input) => {
             let turn_id = input.turn_id;
             let key = api
@@ -121,8 +139,9 @@ async fn dispatch(
             }
         }
     };
-    let (selection, zone) = match api.select_for_run(actor.clone(), key).await {
+    let (selection, zone) = match api.select_for_run(actor.clone(), key, profile).await {
         Ok(s) => s,
+        Err(Error::Changed) => return api.failure(StatusCode::CONFLICT, "ai_selection_changed"),
         Err(_) => return api.failure(StatusCode::BAD_REQUEST, "connection_unavailable"),
     };
     if selection.search.is_none()
