@@ -1,3 +1,4 @@
+use crate::object::NamedJson;
 pub(crate) mod agent;
 use super::{
     MISSING_TEAM, READ_ACCESS, cleanup, member_ids, person, project_tx, public_teams, user,
@@ -146,14 +147,36 @@ async fn directory(
     ))
 }
 
+// Keep the two wire shapes distinct even for PUT, where the path is
+// authoritative. An accidental mix of team and user grants must fail closed.
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
-pub(super) struct Grant {
+pub(super) struct UserGrant {
     username: String,
+    permission: i64,
+    #[serde(rename = "$schema")]
+    _schema: Option<String>,
+    #[serde(rename = "id")]
+    _id: Option<i64>,
+    #[serde(rename = "created")]
+    _created: Option<chrono::DateTime<Utc>>,
+    #[serde(rename = "updated")]
+    _updated: Option<chrono::DateTime<Utc>>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub(super) struct TeamGrant {
     team_id: i64,
     permission: i64,
     #[serde(rename = "$schema")]
     _schema: Option<String>,
+    #[serde(rename = "id")]
+    _id: Option<i64>,
+    #[serde(rename = "created")]
+    _created: Option<chrono::DateTime<Utc>>,
+    #[serde(rename = "updated")]
+    _updated: Option<chrono::DateTime<Utc>>,
 }
 
 enum Recipient {
@@ -170,7 +193,7 @@ pub(super) async fn share_user(
     State(app): State<Application>,
     actor: AccountActor,
     Path(p): Path<ProjectId>,
-    Json(body): Json<Grant>,
+    NamedJson(body): NamedJson<UserGrant>,
 ) -> Result<Response> {
     change(
         &app,
@@ -185,7 +208,7 @@ pub(super) async fn share_team(
     State(app): State<Application>,
     actor: AccountActor,
     Path(p): Path<ProjectId>,
-    Json(body): Json<Grant>,
+    NamedJson(body): NamedJson<TeamGrant>,
 ) -> Result<Response> {
     change(
         &app,
@@ -196,11 +219,30 @@ pub(super) async fn share_team(
     )
     .await
 }
+// Axum resolves literal paths before checking the HTTP method. For PUT
+// and DELETE the last segment is a valid account name, even on this path.
+pub(super) async fn update_search_user(
+    app: State<Application>,
+    actor: AccountActor,
+    Path(p): Path<ProjectId>,
+    input: NamedJson<UserGrant>,
+) -> Result<Response> {
+    update_user(app, actor, Path((p, "search".into())), input).await
+}
+
+pub(super) async fn remove_search_user(
+    app: State<Application>,
+    actor: AccountActor,
+    Path(p): Path<ProjectId>,
+) -> Result<Response> {
+    remove_user(app, actor, Path((p, "search".into()))).await
+}
+
 pub(super) async fn update_user(
     State(app): State<Application>,
     actor: AccountActor,
     Path((p, name)): Path<(ProjectId, String)>,
-    Json(body): Json<Grant>,
+    NamedJson(body): NamedJson<UserGrant>,
 ) -> Result<Response> {
     change(
         &app,
@@ -215,7 +257,7 @@ pub(super) async fn update_team(
     State(app): State<Application>,
     actor: AccountActor,
     Path((p, id)): Path<(ProjectId, i64)>,
-    Json(body): Json<Grant>,
+    NamedJson(body): NamedJson<TeamGrant>,
 ) -> Result<Response> {
     change(
         &app,

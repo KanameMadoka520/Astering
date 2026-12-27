@@ -458,7 +458,13 @@ fn expansion_allowed(key: &ApiKey, query: &str) -> bool {
 }
 
 fn matched(method: &str, path: &str) -> Option<&'static Scope> {
-    let route = path.strip_prefix("/api/v2")?;
+    let route = match (method, path.strip_prefix("/api/v2")?) {
+        // GET is directory search. Writes target the literal account "search".
+        ("PUT" | "DELETE", "/projects/{project}/users/search") => {
+            "/projects/{project}/users/{username}"
+        }
+        (_, route) => route,
+    };
     all().find(|scope| scope.3 == route && accepts(scope, method))
 }
 
@@ -499,6 +505,20 @@ pub(crate) async fn authorize(app: &Application, parts: &Parts) -> Result<ApiKey
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn search_is_a_username_only_on_write() {
+        let path = "/api/v2/projects/{project}/users/search";
+        assert_eq!(matched("GET", path).unwrap().1, "users_search");
+        for verb in ["PUT", "DELETE"] {
+            let s = matched(verb, path).unwrap();
+            assert_eq!(s.0, "projects_users");
+            assert_eq!(
+                s,
+                matched(verb, "/api/v2/projects/{project}/users/{username}").unwrap()
+            );
+        }
+        assert!(matched("POST", path).is_none());
+    }
     #[test]
     fn exact_path_and_method_only() {
         let mut seen = std::collections::BTreeSet::new();

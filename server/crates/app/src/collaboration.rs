@@ -48,7 +48,9 @@ pub fn routes() -> Router<Application> {
         .route("/users", get(grants::search))
         .route(
             "/projects/{project}/users/search",
-            get(grants::project_search),
+            get(grants::project_search)
+                .put(grants::update_search_user)
+                .delete(grants::remove_search_user),
         )
         .route(
             "/projects/{project}/users",

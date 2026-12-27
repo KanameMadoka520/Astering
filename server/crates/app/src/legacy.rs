@@ -91,7 +91,13 @@ fn path_for(pattern: &str, path: &str) -> Result<String> {
                         .all(|v| v.is_ascii_alphanumeric() || matches!(v, b'-' | b'_'))
             }
             ":username" | ":image" | ":relationKind" | ":entity" => true,
-            ":user" if pattern.starts_with("/teams/") => true,
+
+            ":user"
+                if pattern.starts_with("/teams/")
+                    || pattern == "/projects/:project/users/:user" =>
+            {
+                true
+            }
             _ => raw.parse::<i64>().is_ok(),
         };
         if !valid {
@@ -129,6 +135,30 @@ fn query(raw: &str) -> Result<String> {
     Ok(params.finish())
 }
 
+// v1 Echo accepts extra fields. Only writable fields cross into a strict
+// v2 handler, so a client cannot set a creator, issuer, member list or key.
+fn writable(pattern: &str) -> Option<&'static [&'static str]> {
+    Some(match pattern {
+        "/projects" | "/projects/:project" => &[
+            "title",
+            "identifier",
+            "description",
+            "hex_color",
+            "is_favorite",
+            "is_archived",
+            "parent_project_id",
+            "position",
+        ],
+        "/teams" | "/teams/:team" => &["name", "description", "is_public"],
+        "/teams/:team/members" => &["username", "admin"],
+        "/projects/:project/users" | "/projects/:project/users/:user" => {
+            &["username", "permission"]
+        }
+        "/projects/:project/teams" | "/projects/:project/teams/:team" => &["team_id", "permission"],
+        _ => return None,
+    })
+}
+
 async fn dispatch(
     api: &Router,
     pattern: &str,
@@ -156,7 +186,7 @@ async fn dispatch(
     }
     let mut headers = parts.headers;
     headers.remove("x-astering-catalog");
-    if matches!(pattern, "/projects" | "/projects/:project")
+    if let Some(writable) = writable(pattern)
         && matches!(method, Method::POST | Method::PUT)
         && headers
             .get(header::CONTENT_TYPE)
@@ -167,25 +197,13 @@ async fn dispatch(
                     .is_some_and(|s| s.trim().eq_ignore_ascii_case("application/json"))
             })
     {
-        // The old client posts its entire project, including computed fields.
+        // The old client posts the entire record, including computed fields.
         let data = to_bytes(body, 2 * 1024 * 1024)
             .await
             .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
         let mut fields: Value = serde_json::from_slice(&data).map_err(|_| BAD)?;
         let object = fields.as_object_mut().ok_or(BAD)?;
-        object.retain(|k, _| {
-            matches!(
-                k.as_str(),
-                "title"
-                    | "identifier"
-                    | "description"
-                    | "hex_color"
-                    | "is_favorite"
-                    | "is_archived"
-                    | "parent_project_id"
-                    | "position"
-            )
-        });
+        object.retain(|k, _| writable.contains(&k.as_str()));
         body = Body::from(serde_json::to_vec(&fields).map_err(|_| BAD)?);
         headers.remove(header::CONTENT_LENGTH);
     }
@@ -230,6 +248,20 @@ mod tests {
             )
             .unwrap(),
             "/projects/12/users/search"
+        );
+        for name in ["editor", "search", "%E6%9E%97"] {
+            let path = format!("/projects/42/users/{name}");
+            assert_eq!(
+                path_for("/projects/:project/users/:user", &path).unwrap(),
+                path
+            );
+        }
+        assert!(
+            path_for(
+                "/tasks/:projecttask/assignees/:user",
+                "/tasks/1/assignees/not-a-number"
+            )
+            .is_err()
         );
         assert!(path_for("/tasks/:projecttask", "/tasks/calendar").is_err());
         assert!(path_for("/:entitykind/:entityid/reactions", "/notes/2/reactions").is_err());

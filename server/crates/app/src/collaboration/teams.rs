@@ -1,6 +1,7 @@
 use super::{
     MISSING_TEAM, READ_ACCESS, cleanup, lock_scope, member_ids, person, public_teams, user,
 };
+use crate::object::NamedJson;
 use crate::{
     Application, Problem, Result,
     access::{AccountActor, Activity, ProjectId, Subject, Tx},
@@ -261,7 +262,24 @@ async fn require_current(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Team {
+    // Clients may PUT the full result of GET. These fields never reach SQL.
+    #[serde(rename = "$schema")]
+    _schema: Option<String>,
+    #[serde(rename = "id")]
+    _id: Option<i64>,
+    #[serde(rename = "external_id")]
+    _external_id: Option<String>,
+    #[serde(rename = "created_by")]
+    _creator: Option<serde_json::Map<String, Value>>,
+    #[serde(rename = "members")]
+    _members: Option<Vec<serde_json::Map<String, Value>>>,
+    #[serde(rename = "created")]
+    _created: Option<chrono::DateTime<Utc>>,
+    #[serde(rename = "updated")]
+    _updated: Option<chrono::DateTime<Utc>>,
+    max_permission: Option<i64>,
     name: Option<String>,
     description: Option<String>,
     is_public: Option<bool>,
@@ -282,6 +300,9 @@ pub(super) async fn create(
     actor: AccountActor,
     crate::markup::Payload(body): crate::markup::Payload<Team>,
 ) -> Result<Response> {
+    if body.max_permission.is_some() {
+        return Err(Problem::invalid());
+    }
     validate(&body)?;
     let description = crate::mutations::clean(body.description.unwrap_or_default()).await?;
     let mut tx = actor.begin(&app).await?;
@@ -417,7 +438,14 @@ pub(super) async fn remove(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct NewMember {
+    #[serde(rename = "$schema")]
+    _schema: Option<String>,
+    #[serde(rename = "id")]
+    _id: Option<i64>,
+    #[serde(rename = "created")]
+    _created: Option<chrono::DateTime<Utc>>,
     username: String,
     #[serde(default)]
     admin: bool,
@@ -427,10 +455,13 @@ pub(super) async fn add(
     actor: AccountActor,
     Path(id): Path<i64>,
     headers: HeaderMap,
-    Json(member): Json<NewMember>,
+    NamedJson(member): NamedJson<NewMember>,
 ) -> Result<Response> {
     let Edit { mut tx, .. } = edit(&app, &actor, id, false).await?;
     require_current(&app, &mut tx, id, true, &headers).await?;
+    if member.username.trim().is_empty() {
+        return Err(Problem::invalid());
+    }
     let uid = user(&mut tx, &member.username, true).await?;
     let now = Utc::now().naive_utc();
     let key:i64=sqlx::query_scalar("INSERT INTO team_members(team_id,user_id,admin,created)
