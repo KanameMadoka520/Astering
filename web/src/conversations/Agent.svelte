@@ -6,6 +6,8 @@
 	import { Tidier } from '../speech/tidy.svelte'
 	import TidyStatus from '../speech/TidyStatus.svelte'
 	import { tcyAiCleanup } from '@sdk/sdk.gen'
+	import DelegateAccess from './DelegateAccess.svelte'
+	import { conflict, sourceImages, sentIds, type SourceImage } from './delegation'
 	import McpPicker from './McpPicker.svelte'
 	import Clarify from './Clarify.svelte'
 	import { deletionPlan } from './evidence'
@@ -89,9 +91,23 @@
 		selected &&
 			list.find((m) => m.id === (draft.connection || options.connection_id || services.data?.assistant)),
 	)
+	let stamps = $derived(precondition(services.data, draft.remoteStamps))
 	let last = $derived(chat.turns?.at(-1))
 	let running = $derived(last?.status === 'running' ? last.id : undefined)
 	let watching = $derived(chat.compacting ? last?.id : running)
+	let childStamp = $derived(JSON.stringify([profile.id, model?.id, policy, options, stamps]))
+	let childImages = $derived(
+		group && !draft.pending && (!watching || draft.grant)
+			? sourceImages(chat)
+			: new Map<string, SourceImage>(),
+	)
+	let childStale = $derived(
+		!!draft.grant &&
+			(!group ||
+				conflict(draft.grant, childStamp, childImages, draft.remoteStamps, !!model?.images, draft.remotes)),
+	)
+	let grants = $derived(draft.grant?.scope)
+	let fileIds = $derived(sentIds(chat, grants))
 	let canCompact = $derived(
 		!watching &&
 			!!last &&
@@ -161,8 +177,10 @@
 	let lock = $derived(pending || busy)
 	let allow = $derived(
 		!lock &&
-			(draft.text.trim().length > 0 || (!running && !!chat.draft_attachments?.length)) &&
-			(running ? !draft.queue.full : !!model && !full && !unsupportedProfile && !incompatible),
+			(draft.text.trim().length > 0 || (!running && fileIds.length > 0)) &&
+			(running
+				? !draft.queue.full
+				: !!model && !full && !unsupportedProfile && !incompatible && !childStale && fileIds.length <= 16),
 	)
 	let alive = true
 	let recovering = $state(false)
@@ -349,6 +367,7 @@
 				draft.attempt = undefined
 				draft.nextSearch = undefined
 				draft.nextGroup = undefined
+				draft.grant = undefined
 			}
 			if (!alive) return
 			review?.close()
@@ -394,7 +413,7 @@
 	function submit() {
 		if (!allow) return
 		tidy.reset()
-		const message = outgoing(draft.text, running ? 0 : (chat.draft_attachments?.length ?? 0), zh)
+		const message = outgoing(draft.text, running ? 0 : fileIds.length, zh)
 		if (running) {
 			if (draft.queue.enqueue(id, running, message, deliver(session, id))) {
 				draft.text = ''
@@ -409,9 +428,10 @@
 			enable_subagents: group,
 			message,
 			connection_id: model!.id,
-			attachment_ids: (chat.draft_attachments ?? []).map((a) => a.id!),
+			attachment_ids: fileIds,
+			...(group && grants ? { subagent_access: grants } : {}),
 		}
-		const headers = precondition(services.data, draft.remoteStamps)
+		const headers = stamps
 		// Preconditions change when a picker refreshes. They are never a
 		// reason to run the same unconfirmed message under a new request ID.
 		const request = JSON.stringify(body)
@@ -652,6 +672,12 @@
 					? '原模板已不可用。草稿已保留，请重新选择模板后再发送。'
 					: 'That profile is unavailable. Your draft is intact. Choose a profile before sending.'}
 			</p>
+		{:else if !running && !pending && (childStale || fileIds.length > 16)}
+			<p class="ar-warning" role="status">
+				{zh
+					? '请打开模板，检查本轮子代理授权和附件数量。'
+					: 'Open the profile to review child access and attachment count.'}
+			</p>
 		{:else if incompatible || unsupportedProfile}
 			<p class="ar-warning">
 				{policy === 'required' && !model?.search
@@ -667,8 +693,12 @@
 							: 'This profile requires unavailable tools. Choose another profile.'}
 			</p>
 		{/if}
-		{#if !running && (context.project_id || (options.approval === 'unattended' && options.mode === 'write'))}
+		{#if !running && (grants || context.project_id || (options.approval === 'unattended' && options.mode === 'write'))}
 			<button class="ar-scope" disabled={lock || !list.length} onclick={() => dialog?.showModal()}>
+				{#if grants}<strong data-child-indicator>
+						{zh ? '子代理' : 'Subagents'} · MCP × {grants.mcp_server_ids.length} · {zh ? '图片' : 'Images'} × {grants
+							.image_ids.length}
+					</strong>{/if}
 				{#if context.project_id}<span>{zh ? '当前项目' : 'Project'} #{context.project_id}</span>{/if}
 				{#if options.approval === 'unattended' && options.mode === 'write'}
 					<strong>{zh ? '无需逐项审核' : 'Unattended writes'}</strong>
@@ -802,6 +832,7 @@
 				draft.preset = e.currentTarget.value
 				draft.applied = undefined
 				draft.nextGroup = undefined
+				draft.grant = undefined
 				draft.nextSearch = undefined
 				draft.connection = ''
 			}}
@@ -853,7 +884,13 @@
 	{/if}
 	<label>
 		{zh ? '模型连接' : 'Model'}
-		<select value={model?.id ?? ''} onchange={(e) => (draft.connection = e.currentTarget.value)}>
+		<select
+			value={model?.id ?? ''}
+			onchange={(e) => {
+				draft.connection = e.currentTarget.value
+				draft.grant = undefined
+			}}
+		>
 			<option disabled value="">{zh ? '请选择模型' : 'Choose a model'}</option>
 			{#each list as item (item.id)}
 				<option value={item.id}>
@@ -894,15 +931,28 @@
 			type="checkbox"
 			data-delegate
 			checked={group}
-			onchange={(e) => (draft.nextGroup = e.currentTarget.checked)}
+			onchange={(e) => {
+				draft.nextGroup = e.currentTarget.checked
+				draft.grant = undefined
+			}}
 		/>
 		{zh ? '本轮允许并行子代理（实验）' : 'Allow subagents this turn (experimental)'}
 	</label>
-	{#if group}<small>
-			{zh
-				? '最多 4 项只读调查，可能增加用量。本轮发送后恢复模板设置。'
-				: 'Up to four read-only investigations may increase usage. Resets after sending.'}
-		</small>{/if}
+	{#if group || draft.grant}
+		<DelegateAccess
+			{session}
+			{zh}
+			vision={!!model?.images}
+			images={childImages}
+			stamps={draft.remoteStamps}
+			stamp={childStamp}
+			grant={draft.grant}
+			disabled={lock}
+			stale={childStale}
+			drafts={sentIds(chat)}
+			change={(value) => (draft.grant = value)}
+		/>
+	{/if}
 	{#if model?.search || policy === 'required'}
 		<label>
 			{zh ? '本轮联网搜索' : 'Web search this turn'}
@@ -1064,6 +1114,7 @@
 			onapply={(item, temporary) => {
 				draft.applied = temporary ? item : undefined
 				draft.nextGroup = undefined
+				draft.grant = undefined
 				draft.nextSearch = undefined
 				draft.preset = item.id!
 				draft.connection = ''

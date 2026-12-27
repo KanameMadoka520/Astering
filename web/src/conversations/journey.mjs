@@ -1,3 +1,4 @@
+import { grants } from './delegate-journey.mjs'
 import { tape } from './tape-journey.mjs'
 import { steering } from './steering-journey.mjs'
 import { legacyDraft } from './legacy-draft-journey.mjs'
@@ -141,6 +142,10 @@ async function check(width, lang = 'zh-CN') {
 		await p.locator('.ar-viewport article[data-index="999"]').waitFor()
 		if (accounts) {
 			await isolate({ p, base, browser, options, shot, name, password, voice })
+			return
+		}
+		if (simulator && process.env.ASTERING_DELEGATE_ONLY === '1') {
+			await grants(p, base, shot, name, short)
 			return
 		}
 		if (simulator && process.env.ASTERING_TAPE_ONLY === '1') {

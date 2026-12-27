@@ -1,5 +1,6 @@
 import { Steering } from './steering.svelte'
 import type { AssistantOptions, AssistantProfile } from '@sdk/types.gen'
+import type { ChildGrant } from './delegation'
 import type { Revisions } from './precondition'
 import type { Session } from '../core/session'
 
@@ -17,6 +18,7 @@ class Composition {
 	connection = $state('')
 	applied = $state.raw<AssistantProfile>()
 	nextGroup = $state<boolean>()
+	grant = $state.raw<ChildGrant>()
 	remotes = $state<string[]>([])
 	remoteStamps = $state.raw<Revisions>([])
 	nextSearch = $state<AssistantOptions['search_mode']>()
@@ -30,6 +32,7 @@ class Composition {
 			!this.connection &&
 			!this.applied &&
 			!this.remotes.length &&
+			!this.grant &&
 			this.nextGroup === undefined &&
 			this.nextSearch === undefined
 		)

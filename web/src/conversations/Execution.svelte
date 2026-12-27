@@ -1,9 +1,16 @@
 <script lang="ts">
+	import { grantRecord } from './delegation'
 	import ReportButton from './ReportButton.svelte'
 	import { cache, created, measured } from './report'
 	import type { RunResult, ChatTurn } from '@sdk/types.gen'
 	import { safeLink, seconds } from './format'
-	let { run, zh, status }: { run: RunResult; zh: boolean; status?: ChatTurn['status'] } = $props()
+	let {
+		run,
+		zh,
+		status,
+		attachments,
+	}: { run: RunResult; zh: boolean; attachments?: ChatTurn['attachments']; status?: ChatTurn['status'] } =
+		$props()
 	let usage = $derived(run.usage)
 	const cached = $derived(measured(run.steps))
 	let budget = $derived(run.context_status)
@@ -43,6 +50,30 @@
 			{zh ? '并行调查' : 'Parallel investigations'} · {run.subagents.filter((s) => s.status === 'completed')
 				.length} / {run.subagents.length}
 		</summary>
+		{const grant = $derived(grantRecord(run))}
+		<p data-child-receipt>
+			{#if grant}
+				{zh ? '本轮子代理只读授权' : 'Read-only access this turn'} · MCP × {grant.mcp_server_ids.length} · {zh
+					? '图片'
+					: 'Images'} × {grant.image_ids.length}
+				{#if grant.mcp_server_ids.length}
+					<small>MCP · {grant.labels.join(', ')}</small>
+				{/if}
+				{#if grant.image_ids.length}
+					<small>
+						{zh ? '图片' : 'Images'} · {grant.image_ids
+							.map((id) =>
+								[attachments?.find((a) => a.id === id)?.name, id.slice(0, 8)].filter(Boolean).join(' · '),
+							)
+							.join(', ')}
+					</small>
+				{/if}
+			{:else}
+				{zh
+					? '旧记录未单独列出子代理权限。继续旧任务时不自动授权外接工具或图片。'
+					: 'No separate child grants recorded for this turn. Resuming old work does not grant MCP or image access.'}
+			{/if}
+		</p>
 		{#each run.subagents as item}
 			<details>
 				<summary>{progress(item.status)} · {item.goal}</summary>
@@ -225,3 +256,10 @@
 		{#if run.trace_id}<small>{zh ? '追踪编号' : 'Trace'} · {run.trace_id}</small>{/if}
 	{/if}
 </details>
+
+<style>
+	[data-child-receipt] {
+		overflow-wrap: anywhere;
+		white-space: normal;
+	}
+</style>
