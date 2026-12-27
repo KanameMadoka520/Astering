@@ -20,6 +20,7 @@ impl Page {
         }
         let int = |key: &str, default: i64| match params.get(key) {
             None => Ok(default),
+            Some(values) if matches!(values.as_slice(), [value] if value.is_empty()) => Ok(default),
             Some(values) if values.len() == 1 => values[0]
                 .parse::<i64>()
                 .ok()
@@ -148,7 +149,11 @@ mod tests {
         .unwrap();
         assert_eq!((p.size, p.offset), (50, 50));
         assert!(p.has("expand", "is_unread"));
+        let empty = Page::parse(Some("page=&per_page="), 50).unwrap();
+        assert_eq!((empty.number, empty.size, empty.offset), (1, 50, 0));
         for q in [
+            "page=&page=1",
+            "per_page=&per_page=",
             "page=0",
             "page=999999999999999999",
             "page=3&page=2",

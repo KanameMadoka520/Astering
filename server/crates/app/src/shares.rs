@@ -143,9 +143,31 @@ async fn read(
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 struct Create {
-    name: String,
-    password: String,
+    name: Option<String>,
+    password: Option<String>,
+    #[serde(deserialize_with = "permission")]
     permission: i64,
+    // These server fields may be echoed by a .81 client. They never
+    // determine the generated link, author, protection or timestamps.
+    #[serde(rename = "$schema")]
+    _schema: Option<serde::de::IgnoredAny>,
+    #[serde(rename = "id")]
+    _id: Option<i64>,
+    #[serde(rename = "hash")]
+    _hash: Option<String>,
+    #[serde(rename = "sharing_type")]
+    _kind: Option<i64>,
+    #[serde(rename = "shared_by")]
+    _author: Option<serde_json::Map<String, Value>>,
+    #[serde(rename = "created")]
+    _created: Option<chrono::DateTime<chrono::FixedOffset>>,
+    #[serde(rename = "updated")]
+    _updated: Option<chrono::DateTime<chrono::FixedOffset>>,
+}
+
+// Missing permission defaults to read. A deliberate null is not a grant.
+fn permission<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<i64, D::Error> {
+    Ok(Option::<i64>::deserialize(d)?.unwrap_or(-1))
 }
 
 async fn create(
@@ -154,19 +176,31 @@ async fn create(
     Path(p): Path<ProjectId>,
     NamedJson(input): NamedJson<Create>,
 ) -> Result<Response> {
-    if !(0..=2).contains(&input.permission) || input.name.contains('\0') {
+    let name = input.name.unwrap_or_default();
+    if input.permission < 0 {
+        return Err(Problem::Request(
+            StatusCode::BAD_REQUEST,
+            9001,
+            "The permission is invalid.",
+        ));
+    }
+    if input.permission > 2 || name.contains('\0') {
         return Err(Problem::invalid());
     }
     // Avoid bcrypt work for unauthorized requests. Never hold a connection
     // across bcrypt. Recheck administration in the ordered project transaction.
     admin(&app, &actor, p).await?.commit().await?;
-    let (hash, password) = app.0.auth.prepare_link(input.password).await?;
+    let (hash, password) = app
+        .0
+        .auth
+        .prepare_link(input.password.unwrap_or_default())
+        .await?;
     let kind = if password.is_empty() { 1_i64 } else { 2 };
     let mut tx = project_tx(&app, &actor, p).await?;
     let id=sqlx::query_scalar::<_,i64>(
         "INSERT INTO link_shares(project_id,hash,name,permission,sharing_type,password,shared_by_id,created,updated)
           VALUES ($1,$2,$3,$4,$5,$6,$7,now(),now()) RETURNING id")
-        .bind(p).bind(hash).bind(input.name).bind(input.permission).bind(kind).bind(password.as_str()).bind(actor.id())
+        .bind(p).bind(hash).bind(name).bind(input.permission).bind(kind).bind(password.as_str()).bind(actor.id())
         .fetch_one(&mut *tx).await?;
     let value = one(&mut tx, p, id).await?.json(true);
     actor.revalidate(&mut tx).await?;
