@@ -462,7 +462,9 @@ pub(super) async fn add(
     if member.username.trim().is_empty() {
         return Err(Problem::invalid());
     }
-    let uid = user(&mut tx, &member.username, true).await?;
+    let account = user(&mut tx, &member.username).await?;
+    account.eligible(actor.id())?;
+    let uid = account.id;
     let now = Utc::now().naive_utc();
     let key:i64=sqlx::query_scalar("INSERT INTO team_members(team_id,user_id,admin,created)
         SELECT $1,$2,$3,$4 WHERE NOT EXISTS(SELECT FROM team_members WHERE team_id=$1 AND user_id=$2) RETURNING id")
@@ -523,7 +525,8 @@ async fn membership(
     {
         return Err(Problem::denied());
     }
-    let uid = user(&mut tx, &name, false).await?;
+    let account = user(&mut tx, &name).await?;
+    let uid = account.id;
     if !admin && uid != actor.id() {
         return Err(Problem::denied());
     }
@@ -550,6 +553,9 @@ async fn membership(
     };
     let grant: i64 = row.try_get("id")?;
     let current: bool = row.try_get("admin")?;
+    if toggle && !current {
+        account.eligible(actor.id())?;
+    }
     let (members, admins): (i64, i64) = sqlx::query_as(
         "SELECT count(*),count(*) FILTER(WHERE admin) FROM team_members WHERE team_id=$1",
     )
@@ -561,6 +567,24 @@ async fn membership(
     }
     if current && admins <= 1 {
         return Err(ONLY_ADMIN);
+    }
+    // A disabled account or a bot cannot take over a human administrator's
+    // duties. Lock one eligible successor until the role change commits.
+    if current && account.active && account.bot_owner == 0 {
+        let successor = sqlx::query_scalar::<_, i64>(
+            "SELECT u.id FROM team_members m JOIN users u ON u.id=m.user_id
+             WHERE m.team_id=$1 AND m.admin AND m.user_id<>$2
+               AND u.status=0 AND COALESCE(u.bot_owner_id,0)=0
+               AND NULLIF(u.deletion_scheduled_at,TIMESTAMP '0001-01-01') IS NULL
+             ORDER BY u.id LIMIT 1 FOR SHARE OF u",
+        )
+        .bind(id)
+        .bind(uid)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if successor.is_none() {
+            return Err(ONLY_ADMIN);
+        }
     }
     let result = if toggle {
         sqlx::query("UPDATE team_members SET admin=$2 WHERE id=$1")

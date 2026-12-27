@@ -126,7 +126,8 @@ async fn directory(
          )
          SELECT u.id,COALESCE(u.name,'') name,u.username,u.created,u.updated,u.bot_owner_id
          FROM users u LEFT JOIN memberships m ON m.user_id=u.id
-         WHERE (COALESCE(u.bot_owner_id,0)=0 OR u.bot_owner_id=$1)
+         WHERE u.status=0 AND NULLIF(u.deletion_scheduled_at,TIMESTAMP '0001-01-01') IS NULL
+           AND (COALESCE(u.bot_owner_id,0)=0 OR u.bot_owner_id=$1)
            AND (NOT $6 OR m.user_id IS NOT NULL OR u.bot_owner_id=$1)
            AND ($2 IS NULL OR u.id IN(SELECT uid FROM participants))
            AND (($2 IS NOT NULL AND cardinality($3::text[])=0)
@@ -338,7 +339,29 @@ async fn change_in(
 
     let (table, key, id, duplicate, missing, mut body) = match &recipient {
         Recipient::User(name) => {
-            let uid = user(db, name, create).await?;
+            let account = user(db, name).await?;
+            let uid = account.id;
+            if !matches!(change, Change::Revoke)
+                && let Err(unavailable) = account.eligible(actor.id())
+            {
+                // A former collaborator may retain an old grant. A downgrade
+                // remains possible but cannot confer any additional access,
+                // even if the historical schema contains duplicate grants.
+                if create {
+                    return Err(unavailable);
+                }
+                let levels: Vec<i64> = sqlx::query_scalar(
+                    "SELECT permission::bigint FROM users_projects
+                     WHERE project_id=$1 AND user_id=$2 ORDER BY id FOR UPDATE",
+                )
+                .bind(p)
+                .bind(uid)
+                .fetch_all(&mut *db)
+                .await?;
+                if levels.is_empty() || levels.iter().any(|&old| permission >= old) {
+                    return Err(unavailable);
+                }
+            }
             let owner: i64 = sqlx::query_scalar("SELECT owner_id FROM projects WHERE id=$1")
                 .bind(p)
                 .fetch_one(&mut *db)

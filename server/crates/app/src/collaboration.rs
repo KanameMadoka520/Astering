@@ -85,17 +85,36 @@ pub(crate) fn public_teams() -> bool {
         .is_some_and(|value| value.eq_ignore_ascii_case("true"))
 }
 
-async fn user(db: &mut PgConnection, username: &str, active: bool) -> Result<i64> {
-    let (id, status): (i64, i32) =
-        sqlx::query_as("SELECT id,status FROM users WHERE username=$1 FOR SHARE")
-            .bind(username)
-            .fetch_optional(db)
-            .await?
-            .ok_or(MISSING_USER)?;
-    if active && status != 0 {
-        return Err(Problem::denied());
+// Keep former collaborators addressable for revocation. Eligibility for
+// new access is checked separately, while holding the same account lock.
+#[derive(sqlx::FromRow)]
+struct RecipientAccount {
+    id: i64,
+    active: bool,
+    bot_owner: i64,
+}
+impl RecipientAccount {
+    fn eligible(&self, actor: i64) -> Result<()> {
+        if self.bot_owner != 0 && self.bot_owner != actor {
+            return Err(MISSING_USER);
+        }
+        if !self.active {
+            return Err(Problem::denied());
+        }
+        Ok(())
     }
-    Ok(id)
+}
+
+async fn user(db: &mut PgConnection, username: &str) -> Result<RecipientAccount> {
+    sqlx::query_as(
+        "SELECT id,COALESCE(bot_owner_id,0) bot_owner,
+            status=0 AND NULLIF(deletion_scheduled_at,TIMESTAMP '0001-01-01') IS NULL active
+         FROM users WHERE username=$1 FOR SHARE",
+    )
+    .bind(username)
+    .fetch_optional(db)
+    .await?
+    .ok_or(MISSING_USER)
 }
 
 async fn member_ids(db: &mut PgConnection, team: i64) -> Result<Vec<i64>> {
