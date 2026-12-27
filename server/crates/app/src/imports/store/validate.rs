@@ -17,11 +17,8 @@ fn valid_title(title: &str, n: usize) -> bool {
 }
 
 pub(super) fn prepare(mut projects: Vec<Project>) -> Result<Vec<Project>> {
-    let mut sanitizer = ammonia::Builder::new();
-    sanitizer
-        .add_tag_attributes("ul", ["data-type"])
-        .add_tag_attributes("li", ["data-type", "data-checked"])
-        .add_tag_attributes("img", ["data-src", "title"]);
+    let mut sanitizer = crate::mutations::checklists();
+    sanitizer.add_tag_attributes("img", ["data-src", "title"]);
     let clean = |body: &mut String| -> Result<()> {
         if body.is_empty() {
             return Ok(());

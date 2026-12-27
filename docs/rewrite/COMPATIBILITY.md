@@ -72,3 +72,9 @@ tools/rewrite/lab run python3 -B tools/rewrite/walkthrough.py
 witness32 使用 SHA256 为 `1adc2a0ea9864c36cccada100e02743c4bacd7193ac9efc8e874ba065b7fac6e` 的固定候选，66 组通过。369 项方法中，315 项观察到 Rust 2xx，46 项仅有其他响应，8 项未捕获。间接调用、浏览器和独立测试程序的响应不一定进入此索引。观察到成功不能证明数据、权限和错误分支正确。新实现的验收结论只能在 PARITY.csv 中逐行给出。
 
 [操作录像](../../tools/rewrite/routes/walkthrough.mjs)使用两个真实浏览器上下文和合成项目 SEA。walk2 在 1366×820 和 390×844 触屏模拟下通过工作台进入项目，创建任务、打开详情、返回、移动到第二栏、完成并转至完成栏核对。初次脚本错误假设完成后仍留在第二栏，修正为按项目已配置的完成栏核对。两端都检查了可见的完成状态，最后通过 SQL 联查任务、栏目和视图核实落盘。录像开始于登录完成后，未包含输入凭据。
+
+## 任务与评论清单
+
+运行 `tools/rewrite/lab run python3 -B tools/rewrite/checklist_http.py`。list34b 通过旧版写入、Rust 回读与写入、旧版复读，核对两个层级的清单、标题、步骤标识、勾选、评论、查看权和编辑权。新服务保留 TipTap 节点的清单字段，由编辑器生成交互控件。导入也共用这些字段的校验。每次保存都清除外来表单控件。
+
+list34 初次实验发现并发写入后的旧版 JSON Patch 条件失败返回 422，detail 为 Unable to apply patch，具体信息 testing value /description failed: test failed。新版返回 409，两者都没有覆写最新进度。用例按两套服务的实际响应分别断言，普通 422 格式错误应继续区分。

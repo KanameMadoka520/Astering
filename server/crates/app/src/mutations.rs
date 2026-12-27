@@ -12,6 +12,8 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
+mod rich_text;
+pub(crate) use rich_text::checklists;
 mod insertion;
 pub(crate) use insertion::create_batch;
 mod ordering;
@@ -205,11 +207,11 @@ pub(crate) async fn clean(body: String) -> Result<String> {
     if body.is_empty() {
         return Ok(body);
     }
-    if body.len() > 1_000_000 {
+    if body.len() > 1_000_000 || body.contains('\0') {
         return Err(Problem::invalid());
     }
     tokio::task::spawn_blocking(move || {
-        ammonia::Builder::new()
+        checklists()
             .add_tags(["mention-user"])
             .add_tag_attributes("mention-user", ["data-id", "data-label"])
             .add_tag_attributes("blockquote", ["data-comment-id"])
