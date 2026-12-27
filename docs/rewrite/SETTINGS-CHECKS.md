@@ -47,3 +47,7 @@ ASTERING_TEST_PROFILE=gate68 tools/rewrite/lab run python3 -Bu tools/rewrite/set
 The isolated .81 and gate68 instances read each other's settings. The test covered SDK 337–339 and 362, v1 replacements, malformed payloads, permissions, directory privacy, avatar changes and default project access. Two Rust processes preserved both updates in six simultaneous PATCH pairs. All 598 Rust timezone names passed winter and summer conversions in the lab database. The legacy list contains 597 names with five differences across the two sets.
 
 The fix rejects positional replacement arrays and malformed provider links before writing. It also checks the 50-character language limit and preserves escaped NULs in JSON preferences. PUT replaces omitted fields with defaults. Explicit nulls in typed fields, provider-only no-op patches and empty or null v1 requests retain the response differences documented above.
+
+## 旧版邮箱请求的复验
+
+[邮件确认与找回](RECOVERY-CHECKS.md)实测 v1 修改邮箱的数组输入由 .81 返回 400 / 2004。与 v1 头像同类，v2 仍需 422。新账号恢复实现同步了 v1，故将脚本的该项改成同时检查 HTTP 及业务码。newsettings79 的 21 个入口全部拒绝，快照一致。witness79 在该套测试实际运行前同步上述断言。旧报告保留原脚本 SHA-256 `a937ff39cb30d13a956601a461b545e01b49db2e7d955596915038a08ccb238a`。

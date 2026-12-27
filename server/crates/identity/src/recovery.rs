@@ -234,8 +234,23 @@ impl Api {
             if mail.0.is_none() {
                 return Err(MAIL_UNAVAILABLE);
             }
-            if !registration {
-                self.cooldown.reserve(id)?;
+            // Both the address-change and resend paths hold this user's
+            // row lock. A recent confirmation issued by another process
+            // (or before restart) must not be rotated and mailed again.
+            // Check the previous pending address. After activation by a
+            // password reset, .81 can leave an unused registration token.
+            if !registration
+                && sqlx::query_scalar::<_, bool>(
+                    "SELECT EXISTS(SELECT FROM user_tokens t JOIN users u ON u.id=t.user_id
+                     WHERE t.user_id=$1 AND t.kind=$2 AND u.pending_email<>''
+                     AND t.created > (clock_timestamp() AT TIME ZONE 'UTC') - interval '60 seconds')",
+                )
+                .bind(id)
+                .bind(kind as i32)
+                .fetch_one(&mut *db)
+                .await?
+            {
+                return Err(COOLDOWN);
             }
             remove(db, id, kind).await?;
         }
@@ -306,7 +321,22 @@ impl Api {
 #[derive(Default)]
 pub(super) struct Cooldown(Mutex<HashMap<i64, Instant>>);
 impl Cooldown {
-    fn reserve(&self, id: i64) -> Result<(), AuthError> {
+    // Keep the process-local guard across a successful change followed by
+    // cancellation. A rolled-back commit must leave the account retryable.
+    async fn commit(&self, id: i64, tx: Transaction<'_, Postgres>) -> Result<(), AuthError> {
+        let until = self.reserve(id)?;
+        if let Err(error) = tx.commit().await {
+            if let Ok(mut state) = self.0.lock()
+                && state.get(&id) == Some(&until)
+            {
+                state.remove(&id);
+            }
+            return Err(error.into());
+        }
+        Ok(())
+    }
+
+    fn reserve(&self, id: i64) -> Result<Instant, AuthError> {
         let now = Instant::now();
         let mut state = self.0.lock().map_err(|_| AuthError::INTERNAL)?;
         if state.get(&id).is_some_and(|until| *until > now) {
@@ -318,8 +348,9 @@ impl Cooldown {
                 return Err(AuthError::RATE);
             }
         }
-        state.insert(id, now + Duration::from_secs(60));
-        Ok(())
+        let until = now + Duration::from_secs(60);
+        state.insert(id, until);
+        Ok(until)
     }
 }
 
@@ -368,24 +399,65 @@ pub(super) async fn remove(db: &mut PgConnection, id: i64, kind: Kind) -> Result
     Ok(())
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Email {
-    #[serde(default)]
-    email: String,
+// Echo accepted additional properties in v1. Keep the known fields typed
+// and reject unrecognized ones on v2 before processing any proof.
+#[derive(Default, Deserialize)]
+pub(super) struct ExtraFields {
     #[serde(rename = "$schema")]
     _schema: Option<String>,
+    #[serde(flatten)]
+    other: HashMap<String, serde::de::IgnoredAny>,
+}
+
+impl ExtraFields {
+    pub(super) fn validate(&self, legacy: bool) -> Result<(), AuthError> {
+        if !legacy && !self.other.is_empty() {
+            return Err(AuthError::VALIDATION);
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn document<T>(
+    input: Result<NamedJson<T>, JsonRejection>,
+    legacy: bool,
+) -> Result<T, AuthError> {
+    input.map(|v| v.0).map_err(|error| {
+        if legacy && error.status() == StatusCode::UNPROCESSABLE_ENTITY {
+            AuthError::new(StatusCode::BAD_REQUEST, 2004, "Invalid model provided.")
+        } else {
+            error.into()
+        }
+    })
+}
+
+pub(super) fn invalid_fields(legacy: bool) -> AuthError {
+    let status = if legacy {
+        StatusCode::PRECONDITION_FAILED
+    } else {
+        StatusCode::UNPROCESSABLE_ENTITY
+    };
+    AuthError::new(status, 2002, "Struct is invalid. Invalid Data")
+}
+
+#[derive(Deserialize)]
+pub(super) struct Email {
+    email: Option<String>,
+    #[serde(flatten)]
+    extra: ExtraFields,
 }
 
 pub(super) async fn request(
     State(api): State<Api>,
     input: Result<NamedJson<Email>, JsonRejection>,
 ) -> Result<Response, AuthError> {
-    let address = input?.0.email;
+    let body = document(input, api.legacy)?;
+    body.extra.validate(api.legacy)?;
+    let address = body.email.unwrap_or_default();
     if address.is_empty() {
         return Err(AuthError::REQUIRED);
     }
-    validate_email(&address)?;
+    validate_email(&address).map_err(|_| invalid_fields(api.legacy))?;
     let mut tx = api.pool.begin().await?;
     let users:Vec<(i64,i32)>=sqlx::query_as(
         "SELECT id,status FROM users WHERE email=$1 AND issuer='local' AND COALESCE(bot_owner_id,0)=0
@@ -410,18 +482,20 @@ pub(super) async fn request(
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct Confirmation {
-    #[serde(default)]
-    token: String,
-    #[serde(rename = "$schema")]
-    _schema: Option<String>,
+    token: Option<String>,
+    #[serde(flatten)]
+    extra: ExtraFields,
 }
 pub(super) async fn confirm(
     State(api): State<Api>,
     input: Result<NamedJson<Confirmation>, JsonRejection>,
 ) -> Result<Response, AuthError> {
-    let token = api.lookup(&input?.0.token, Kind::Confirm).await?;
+    let body = document(input, api.legacy)?;
+    body.extra.validate(api.legacy)?;
+    let token = api
+        .lookup(&body.token.unwrap_or_default(), Kind::Confirm)
+        .await?;
     let (mut tx, u) = api.lock_token(&token).await?;
     if !u.pending.is_empty() {
         reserve_email(&mut tx, &u.pending).await?;
@@ -452,12 +526,11 @@ async fn apply_email(db: &mut PgConnection, uid: i64, email: &str) -> Result<(),
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct ChangeEmail {
-    password: String,
-    new_email: String,
-    #[serde(rename = "$schema")]
-    _schema: Option<String>,
+    password: Option<String>,
+    new_email: Option<String>,
+    #[serde(flatten)]
+    extra: ExtraFields,
 }
 
 pub(super) async fn update(
@@ -465,12 +538,14 @@ pub(super) async fn update(
     actor: crate::Principal,
     input: Result<NamedJson<ChangeEmail>, JsonRejection>,
 ) -> Result<Response, AuthError> {
-    let ChangeEmail {
-        password,
-        new_email,
-        ..
-    } = input?.0;
-    validate_email(&new_email)?;
+    let body = document(input, api.legacy)?;
+    body.extra.validate(api.legacy)?;
+    let new_email = body.new_email.unwrap_or_default();
+    validate_email(&new_email).map_err(|_| invalid_fields(api.legacy))?;
+    let password = body
+        .password
+        .filter(|p| !p.is_empty())
+        .ok_or(AuthError::REQUIRED)?;
     let proof = api.verify(actor, password).await?;
     let mut tx = api.lock_proof(&proof).await?;
     let uid = proof.actor.user_id.get();
@@ -480,6 +555,9 @@ pub(super) async fn update(
         tx.commit().await?;
         return Ok(api.action("Your email address was updated."));
     }
+    let confirmation = api
+        .email_token(&mut tx, uid, &new_email, Kind::Confirm, false)
+        .await?;
     let old: String = sqlx::query_scalar(
         "UPDATE users SET pending_email=$2,updated=$3 WHERE id=$1 RETURNING email",
     )
@@ -488,13 +566,16 @@ pub(super) async fn update(
     .bind(Utc::now().naive_utc())
     .fetch_one(&mut *tx)
     .await?;
-    let confirmation = api
-        .email_token(&mut tx, uid, &new_email, Kind::Confirm, false)
-        .await?;
     let notice = api
-        .notice(&old, Notice::ChangeRequested { new_email })
-        .await?;
-    tx.commit().await?;
+        .notice(
+            &old,
+            Notice::ChangeRequested {
+                new_email: new_email.clone(),
+            },
+        )
+        .await?
+        .required()?;
+    api.cooldown.commit(uid, tx).await?;
     confirmation.send();
     notice.send();
     Ok(api.action("We sent you an email with a link to confirm your new email address. Your current address stays active until you confirm."))
@@ -545,7 +626,7 @@ pub(super) async fn resend(
     let notice = api
         .email_token(&mut tx, uid, &email, Kind::Confirm, false)
         .await?;
-    tx.commit().await?;
+    api.cooldown.commit(uid, tx).await?;
     notice.send();
     Ok(api.action("We sent you email with a link to confirm your email address."))
 }

@@ -48,6 +48,10 @@ pub(super) struct Proof {
     password: Zeroizing<String>,
 }
 
+fn valid_password_length(password: &str) -> bool {
+    password.len() <= 72 && password.chars().count() >= 8
+}
+
 impl Api {
     pub(super) fn action(&self, message: &str) -> Response {
         self.response("UserActionMessageBody", json!({"message":message}))
@@ -136,7 +140,7 @@ impl Api {
         clear: String,
     ) -> Result<Zeroizing<String>, AuthError> {
         let clear = Zeroizing::new(clear);
-        if clear.chars().count() < 8 || clear.len() > 72 {
+        if !valid_password_length(&clear) {
             return Err(AuthError::VALIDATION);
         }
         self.bcrypt(clear).await
@@ -234,33 +238,41 @@ pub(super) async fn change(
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct Reset {
-    #[serde(default)]
-    token: String,
-    #[serde(default)]
-    new_password: String,
-    #[serde(rename = "$schema")]
-    _schema: Option<String>,
+    token: Option<String>,
+    new_password: Option<String>,
+    #[serde(flatten)]
+    extra: recovery::ExtraFields,
 }
 
 pub(super) async fn reset(
     State(api): State<Api>,
     input: Result<NamedJson<Reset>, JsonRejection>,
 ) -> Result<Response, AuthError> {
-    let body = input?.0;
-    if body.new_password.is_empty() {
+    let body = recovery::document(input, api.legacy)?;
+    body.extra.validate(api.legacy)?;
+    let password = body.new_password.ok_or(AuthError::REQUIRED)?;
+    if api.legacy && password.is_empty() {
         return Err(AuthError::REQUIRED);
     }
-    if body.token.is_empty() {
+    // Validate before token lookup, but keep the expensive hash after it.
+    if !valid_password_length(&password) {
+        return Err(if api.legacy {
+            recovery::invalid_fields(true)
+        } else {
+            AuthError::VALIDATION
+        });
+    }
+    let raw = body.token.unwrap_or_default();
+    if raw.is_empty() {
         return Err(AuthError::new(
             StatusCode::PRECONDITION_FAILED,
             1008,
             "No token to reset a user's password provided.",
         ));
     }
-    let token = api.lookup(&body.token, Kind::Reset).await?;
-    let hash = api.password_hash(body.new_password).await?;
+    let token = api.lookup(&raw, Kind::Reset).await?;
+    let hash = api.password_hash(password).await?;
     let (mut tx, user) = api.lock_token(&token).await?;
     let notification = api.notice(&user.email, Notice::PasswordChanged).await?;
     replace(&mut tx, user.id, hash.as_str()).await?;
