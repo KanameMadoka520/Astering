@@ -37,10 +37,13 @@ def checks(go, base, root, accounts):
     reader(path, code=403)
     reader(path, body={"permission": 0}, code=403)
     client(base, None)(path, code=401)
-    for malformed in ({"permission": 3}, {"permission": -1}, {"hash": "supplied"}, {"password": "x"*73}):
+    for malformed in ({"permission": 3}, {"hash": 1}, {"password": "x"*73}):
         owner(path, body=malformed, code=422)
+    for level in (-1, None):
+        assert owner(path, body={"permission": level}, code=400).json()["code"] == 9001
     password = secrets.token_hex(2)
-    first = owner(path, body={"name":"资料", "permission": 0}, code=201).json()
+    first = owner(path, body={"name":"资料", "permission": 0, "hash":"supplied"}, code=201).json()
+    assert first["hash"] and first["hash"] != "supplied"
     second = old(path, body={"name":"团队", "permission": 1, "password": password}, code=201).json()
     third = owner(path, body={"name":"经理", "permission": 2, "password": password}, code=201).json()
     assert first["sharing_type"] == 1 and third["sharing_type"] == 2
