@@ -273,15 +273,31 @@ impl Bucket {
         })
     }
 
-    pub(super) async fn remove(&self, id: i64, expected: Option<i64>) -> Result<blob::Removal> {
+    pub(super) async fn remove(&self, id: i64, plan: blob::RemovalPlan) -> Result<blob::Removal> {
         let original = self.describe(id).await?;
-        if let Some((size, tag)) = &original
-            && (expected.is_some_and(|v| v != *size)
-                || !tag.to_str().is_ok_and(legacy_previews::strong))
+        if !plan.check(original.as_ref().map(|(bytes, _)| *bytes))? {
+            // A confirmed retry may follow a lost reply. Missing original
+            // plus remaining previews is not proof of completed deletion.
+            if !self.preview_usage(&[id]).await?.is_empty() {
+                return Err(PURGE_FAILED);
+            }
+            return Ok(blob::Removal {
+                bytes: 0,
+                complete: false,
+            });
+        }
+        if let Some((_, tag)) = &original
+            && !tag.to_str().is_ok_and(legacy_previews::strong)
         {
             return Err(PURGE_FAILED);
         }
         let previews = self.clear_previews(id).await?;
+        if !plan.original() {
+            return Ok(blob::Removal {
+                bytes: previews,
+                complete: true,
+            });
+        }
         let Some((bytes, tag)) = original else {
             return Ok(blob::Removal {
                 bytes: previews,

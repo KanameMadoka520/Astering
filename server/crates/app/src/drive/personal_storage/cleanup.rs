@@ -106,15 +106,15 @@ async fn check_file(
         let m = disk::measure(&app.0.drive, vec![id], None)
             .await
             .map_err(reason)?[0];
-        if app.0.drive.remote.is_some()
-            && !row.purging
-            && (!m.complete || m.original != row.file.size)
-        {
-            // A storage error is not proof of an empty directory or a missing
-            // original. Keep committed tombstones retryable after a partial purge.
-            return Err(FAILED);
+        let emptied = row.purging && m.original.is_none() && m.count == 0;
+        if !m.complete || (!emptied && m.original != Some(row.file.size)) {
+            return Err("original_unverified");
         }
-        let original = if q.action == "purge" { m.original } else { 0 };
+        let original = if q.action == "purge" {
+            m.original.unwrap_or_default()
+        } else {
+            0
+        };
         out.expected_freed_bytes = original.checked_add(m.previews).ok_or(FAILED)?;
     }
     Ok(fingerprint())
@@ -285,9 +285,15 @@ async fn clear(app: &Application, actor: &Actor, id: i64, value: &Confirmation) 
     {
         return Err(CHANGED);
     }
-    let actual = blob::clear_previews(&app.0.drive, id)
-        .await
-        .map_err(|_| "preview_cleanup_retry")?;
+    let actual = blob::remove(
+        &app.0.drive,
+        id,
+        blob::RemovalPlan::Previews {
+            size: current.file.size,
+        },
+    )
+    .await
+    .map_err(|_| "preview_cleanup_retry")?;
     tx.commit().await.map_err(|_| "preview_cleanup_retry")?;
     Ok(Some(actual))
 }
@@ -315,7 +321,7 @@ async fn apply_file(app: &Application, actor: &Actor, value: &Confirmation) -> A
     if purge && row.purging {
         // A previous attempt already committed the tombstone. Only the same
         // owner's signed purge may finish; finish rechecks all current pins.
-        return finish(app, actor, id)
+        return finish(app, actor, id, true)
             .await
             .map(Some)
             .map_err(|_| "purge_retry");

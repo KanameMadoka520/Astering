@@ -1,34 +1,22 @@
 //! Original lengths for display come from the DB. Estimates and confirmed
 //! receipts use only measured private originals and canonical thumbnails.
 use super::*;
+use blob::stat;
 use rustix::{
     fd::OwnedFd,
-    fs::{self, AtFlags, Dir, FileType, Mode},
+    fs::{self, Dir, Mode},
     io::Errno,
 };
 use std::collections::{HashMap, HashSet};
 
 #[derive(Default, Clone, Copy)]
 pub(super) struct Sizes {
-    pub original: i64,
+    pub original: Option<i64>,
     pub previews: i64,
     pub count: i64,
     pub complete: bool,
 }
 
-fn stat(dir: &OwnedFd, name: &str) -> std::result::Result<Option<i64>, Errno> {
-    match fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
-        Ok(st)
-            if FileType::from_raw_mode(st.st_mode) == FileType::RegularFile
-                && st.st_nlink == 1
-                && st.st_size >= 0 =>
-        {
-            Ok(Some(st.st_size))
-        }
-        Err(Errno::NOENT) => Ok(None),
-        _ => Err(Errno::INVAL),
-    }
-}
 fn preview_dir(base: &OwnedFd) -> std::result::Result<Option<OwnedFd>, Errno> {
     match fs::openat(base, "previews", blob::DIR, Mode::empty()) {
         Ok(d) => Ok(Some(d)),
@@ -57,7 +45,7 @@ fn one(base: &OwnedFd, id: i64, with_original: bool) -> Sizes {
     };
     if with_original {
         match stat(base, &id.to_string()) {
-            Ok(Some(bytes)) => m.original = bytes,
+            Ok(size) => m.original = size,
             _ => m.complete = false,
         }
     }
@@ -87,7 +75,7 @@ pub(super) async fn measure(
         let originals = stream::iter(ids.iter().copied())
             .map(|id| async move {
                 match remote.stat(id).await {
-                    Ok(Some(size)) => Sizes {
+                    Ok(size) => Sizes {
                         original: size,
                         complete: true,
                         ..Sizes::default()

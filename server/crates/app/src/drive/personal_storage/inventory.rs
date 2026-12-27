@@ -38,7 +38,7 @@ impl Item {
     fn json(&self, m: disk::Sizes) -> Value {
         let f = &self.file;
         json!({"kind":"file","id":f.id.to_string(),"file_id":f.id,"name":f.name,"mime":f.mime,"size":f.size,
-               "preview_bytes":m.previews,"storage_complete":m.complete&&m.original==f.size,
+               "preview_bytes":m.previews,"storage_complete":m.complete&&m.original==Some(f.size),
                "created":stamp(f.created),"revision":self.revision.to_string(),"trash":self.trash,"pinned":self.pinned,"in_drive":self.in_drive,
                "usage_count":-1,"usages_complete":false,"can_trash":self.in_drive&&!self.trash&&!self.purging,"can_purge":self.in_drive&&self.trash,
                "url":if self.in_drive{"/drive"}else{""}})

@@ -163,96 +163,128 @@ pub(super) struct Removal {
     pub complete: bool,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum RemovalPlan {
+    // Cleanup of records whose metadata has already been retired. The IDs
+    // originate from an internal work list, not a caller-controlled request.
+    Orphan,
+    Previews { size: i64 },
+    Owned { size: i64, retry: bool },
+}
+
+impl RemovalPlan {
+    pub(super) fn original(self) -> bool {
+        !matches!(self, Self::Previews { .. })
+    }
+    fn expected(self) -> Option<i64> {
+        match self {
+            Self::Orphan => None,
+            Self::Previews { size } | Self::Owned { size, .. } => Some(size),
+        }
+    }
+
+    // Only a retry of an already committed purge may retire an absent
+    // original, and only if the caller also verifies that no preview remains.
+    pub(super) fn check(self, actual: Option<i64>) -> Result<bool> {
+        let Some(expected) = self.expected() else {
+            return Ok(true);
+        };
+        match actual {
+            Some(bytes) if bytes >= 0 && bytes == expected => Ok(true),
+            None if matches!(self, Self::Owned { retry: true, .. }) => Ok(false),
+            _ => Err(PURGE_FAILED),
+        }
+    }
+}
+
 pub(super) async fn purge(store: &Store, id: i64) -> Result<Removal> {
-    // Maintenance has already committed removal of the metadata. These IDs
-    // are from a durable work list, not supplied by an HTTP client.
-    purge_checked(store, id, None).await
+    remove(store, id, RemovalPlan::Orphan).await
 }
 
-pub(super) async fn purge_checked(
-    store: &Store,
-    id: i64,
-    expected: Option<i64>,
-) -> Result<Removal> {
-    if let Some(remote) = &store.remote {
-        // Keep the ownership row locked across conditional deletion but
-        // bound the hold even if a storage endpoint stops responding.
-        let result = tokio::time::timeout(
-            std::time::Duration::from_secs(10),
-            remote.remove(id, expected),
-        )
-        .await
-        .map_err(|_| PURGE_FAILED)??;
-        store.previews.evict(id);
-        return Ok(result);
-    }
-    unlink(store, id, true, expected).await
-}
-
-pub(super) async fn clear_previews(store: &Store, id: i64) -> Result<Removal> {
-    if let Some(remote) = &store.remote {
-        let bytes = remote.clear_previews(id).await?;
-        store.previews.evict(id);
-        return Ok(Removal {
-            bytes,
-            complete: true,
-        });
-    }
-    unlink(store, id, false, None).await
-}
-
-async fn unlink(store: &Store, id: i64, original: bool, expected: Option<i64>) -> Result<Removal> {
+pub(super) async fn remove(store: &Store, id: i64, plan: RemovalPlan) -> Result<Removal> {
     if id <= 0 {
         return Err(PURGE_FAILED);
     }
-    let root = store.root.clone();
-    let result = tokio::task::spawn_blocking(move || {
-        // Count only canonical files successfully unlinked by this operation.
-        fn remove(
-            dir: &OwnedFd,
-            name: String,
-            total: &mut i64,
-            expected: Option<i64>,
-        ) -> Result<bool> {
-            let bytes = match fs::statat(dir, &name, AtFlags::SYMLINK_NOFOLLOW) {
-                Ok(meta)
-                    if FileType::from_raw_mode(meta.st_mode) == FileType::RegularFile
-                        && meta.st_nlink == 1
-                        && meta.st_size >= 0
-                        && expected.is_none_or(|v| v == meta.st_size) =>
-                {
-                    meta.st_size
-                }
-                Err(Errno::NOENT) => return Ok(false),
-                _ => return Err(PURGE_FAILED),
-            };
-            let next = total.checked_add(bytes).ok_or(PURGE_FAILED)?;
-            fs::unlinkat(dir, name, AtFlags::empty()).map_err(|_| PURGE_FAILED)?;
-            *total = next;
-            Ok(true)
-        }
-        let mut bytes = 0;
-        let dir = fs::open(root, DIR, Mode::empty()).map_err(|_| PURGE_FAILED)?;
-        match fs::openat(&dir, "previews", DIR, Mode::empty()) {
-            Ok(previews) => {
-                for size in SIZES {
-                    remove(&previews, format!("{id}_{size}"), &mut bytes, None)?;
-                }
-                fs::fsync(previews).map_err(|_| PURGE_FAILED)?;
-            }
-            Err(Errno::NOENT) => (),
-            Err(_) => return Err(PURGE_FAILED),
-        }
-        let complete = !original || remove(&dir, id.to_string(), &mut bytes, expected)?;
-        if original {
-            fs::fsync(dir).map_err(|_| PURGE_FAILED)?;
-        }
-        Ok(Removal { bytes, complete })
-    })
-    .await
-    .map_err(|_| PURGE_FAILED)??;
+    let removed = if let Some(remote) = &store.remote {
+        // Keep the ownership row locked across conditional deletion but
+        // bound the hold even if a storage endpoint stops responding.
+        tokio::time::timeout(std::time::Duration::from_secs(10), remote.remove(id, plan))
+            .await
+            .map_err(|_| PURGE_FAILED)??
+    } else {
+        let root = store.root.clone();
+        tokio::task::spawn_blocking(move || {
+            let dir = fs::open(root, DIR, Mode::empty()).map_err(|_| PURGE_FAILED)?;
+            unlink(&dir, id, plan)
+        })
+        .await
+        .map_err(|_| PURGE_FAILED)??
+    };
     store.previews.evict(id);
-    Ok(result)
+    Ok(removed)
+}
+
+pub(super) fn stat(dir: &OwnedFd, name: &str) -> std::result::Result<Option<i64>, Errno> {
+    match fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(st)
+            if FileType::from_raw_mode(st.st_mode) == FileType::RegularFile
+                && st.st_nlink == 1
+                && st.st_size >= 0 =>
+        {
+            Ok(Some(st.st_size))
+        }
+        Err(Errno::NOENT) => Ok(None),
+        _ => Err(Errno::INVAL),
+    }
+}
+fn unlink(dir: &OwnedFd, id: i64, plan: RemovalPlan) -> Result<Removal> {
+    fn length(dir: &OwnedFd, name: &str) -> Result<Option<i64>> {
+        stat(dir, name).map_err(|_| PURGE_FAILED)
+    }
+    fn remove(dir: &OwnedFd, name: &str, size: i64, total: &mut i64) -> Result<()> {
+        let next = total.checked_add(size).ok_or(PURGE_FAILED)?;
+        fs::unlinkat(dir, name, AtFlags::empty()).map_err(|_| PURGE_FAILED)?;
+        *total = next;
+        Ok(())
+    }
+    let mut bytes = 0;
+    let key = id.to_string();
+    let original = length(dir, &key)?;
+    let allowed = plan.check(original)?;
+    match fs::openat(dir, "previews", DIR, Mode::empty()) {
+        Ok(previews) => {
+            let mut found = Vec::new();
+            for size in SIZES {
+                let name = format!("{id}_{size}");
+                if let Some(n) = length(&previews, &name)? {
+                    if !allowed {
+                        return Err(PURGE_FAILED);
+                    }
+                    found.push((name, n));
+                }
+            }
+            // Verify all four slots before removing the first one.
+            for (name, n) in found {
+                remove(&previews, &name, n, &mut bytes)?;
+            }
+            fs::fsync(previews).map_err(|_| PURGE_FAILED)?;
+        }
+        Err(Errno::NOENT) => (),
+        Err(_) => return Err(PURGE_FAILED),
+    }
+    if plan.original() {
+        if let Some(n) = original {
+            if length(dir, &key)? != Some(n) {
+                return Err(PURGE_FAILED);
+            }
+            remove(dir, &key, n, &mut bytes)?;
+        }
+        fs::fsync(dir).map_err(|_| PURGE_FAILED)?;
+    }
+    Ok(Removal {
+        bytes,
+        complete: original.is_some(),
+    })
 }
 
 pub(super) struct Opened {
@@ -444,6 +476,42 @@ pub(super) async fn download(store: &Store, item: File, headers: HeaderMap) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn missing_original_keeps_last_preview_until_repaired() {
+        let root = tempfile::tempdir().unwrap();
+        let previews = root.path().join("previews");
+        std::fs::create_dir(&previews).unwrap();
+        let dir = fs::open(root.path(), DIR, Mode::empty()).unwrap();
+        let original = root.path().join("8");
+        let preview = previews.join("8_sm");
+        let retry = RemovalPlan::Owned {
+            size: 4,
+            retry: true,
+        };
+        let first = RemovalPlan::Owned {
+            size: 4,
+            retry: false,
+        };
+        let clear = RemovalPlan::Previews { size: 4 };
+        std::fs::write(&preview, b"old").unwrap();
+        for plan in [first, retry, clear] {
+            assert!(unlink(&dir, 8, plan).is_err());
+            assert_eq!(std::fs::read(&preview).unwrap(), b"old");
+        }
+        std::fs::write(&original, b"data").unwrap();
+        let bad = previews.join("8_xl");
+        std::os::unix::fs::symlink(&original, &bad).unwrap();
+        assert!(unlink(&dir, 8, clear).is_err());
+        assert_eq!(std::fs::read(&preview).unwrap(), b"old");
+        std::fs::remove_file(bad).unwrap();
+        assert_eq!(unlink(&dir, 8, clear).unwrap().bytes, 3);
+        assert_eq!(std::fs::read(&original).unwrap(), b"data");
+        assert_eq!(unlink(&dir, 8, first).unwrap().bytes, 4);
+        assert!(unlink(&dir, 8, first).is_err());
+        let lost_reply = unlink(&dir, 8, retry).unwrap();
+        assert!(!lost_reply.complete);
+        assert_eq!(lost_reply.bytes, 0);
+    }
     #[test]
     fn bounded_ranges() {
         assert_eq!(range("bytes=2-8", 5), Some((2, 4)));

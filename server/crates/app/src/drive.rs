@@ -530,6 +530,7 @@ async fn apply_change(
     }
     let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
     let mut item = bump(&mut tx, actor.id(), id, form.revision).await?;
+    let retry = item.purging;
     if item.purging && !matches!(form.action, Action::Purge) {
         return Err(TRASHED);
     }
@@ -588,7 +589,11 @@ async fn apply_change(
     .await?;
     tx.commit().await?;
     let freed = if item.purging {
-        Some(finish(app, actor, id).await.map_err(|_| PURGE_FAILED)?)
+        Some(
+            finish(app, actor, id, retry)
+                .await
+                .map_err(|_| PURGE_FAILED)?,
+        )
     } else {
         None
     };
@@ -597,7 +602,7 @@ async fn apply_change(
 
 // The committed tombstone prevents any new references. On failure it persists
 // and only a confirmed retry may finish it, even when the file is already gone.
-async fn finish(app: &Application, actor: &Actor, id: i64) -> Result<blob::Removal> {
+async fn finish(app: &Application, actor: &Actor, id: i64, retry: bool) -> Result<blob::Removal> {
     let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
     let tomb = sqlx::query_as::<_, (bool, Option<i64>)>(
         "SELECT d.purging,f.size FROM drive_files d LEFT JOIN files f ON f.id=d.file_id
@@ -617,7 +622,12 @@ async fn finish(app: &Application, actor: &Actor, id: i64) -> Result<blob::Remov
         return Err(IN_USE);
     }
     let bytes = expected.filter(|v| *v >= 0).ok_or(PURGE_FAILED)?;
-    let removed = blob::purge_checked(&app.0.drive, id, Some(bytes)).await?;
+    let removed = blob::remove(
+        &app.0.drive,
+        id,
+        blob::RemovalPlan::Owned { size: bytes, retry },
+    )
+    .await?;
     sqlx::query("DELETE FROM drive_files WHERE file_id=$1 AND purging")
         .bind(id)
         .execute(&mut *tx)
