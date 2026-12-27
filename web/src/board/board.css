@@ -718,3 +718,21 @@
 		display: none;
 	}
 }
+
+/* A touch release on a card or close button is already followed by a
+   full-screen change. Give feedback on press without animating that button
+   underneath the incoming view. Keep native button and scrolling semantics. */
+@media (max-width: 600px) and (pointer: coarse) {
+	.ba-board dialog.detail > .inside > header > button.ba-control,
+	.ba-board .face .open-task {
+		-webkit-tap-highlight-color: transparent;
+		touch-action: manipulation;
+		transition: none;
+	}
+	.ba-board dialog.detail > .inside > header > button.ba-control:active,
+	.ba-board .face .open-task:active {
+		transform: none;
+		color: var(--hot);
+		background: var(--accent);
+	}
+}

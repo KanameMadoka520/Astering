@@ -148,8 +148,8 @@
 		}
 	}
 
-	/* A phone drawer is opaque edge-to-edge. Animate the contents rather
-       than alpha-compositing every card through the moving dialog. */
+	/* An opaque phone drawer covers the whole screen. Animate only the
+	   accent strip so the body and controls can paint at full opacity. */
 	@media (max-width: 600px) {
 		dialog.detail::backdrop {
 			background: var(--surface);
@@ -159,7 +159,7 @@
 		}
 	}
 	@media (max-width: 600px) and (prefers-reduced-motion: no-preference) {
-		dialog.detail[open] .inside {
+		dialog.detail[open] header::before {
 			animation: enter 0.16s cubic-bezier(0.16, 0.88, 0.26, 1);
 		}
 	}
