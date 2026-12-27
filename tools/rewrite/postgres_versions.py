@@ -14,7 +14,7 @@ from restore import ROOT, verify_lab, lab, out, write, check, compose
 
 IMAGES = {major:'postgres:'+version+'-alpine' for major, version in (
     ('9.5','9.5.25'), ('9.6','9.6.24'), ('10','10.23'), ('11','11.22'), ('12','12.22'),
-    ('15','15.20'), ('18','18.7'))}
+    ('13','13.23'), ('14','14.20'), ('15','15.20'), ('16','16.11'), ('17','17.7'), ('18','18.7'))}
 BINARY = ROOT/'server/target'/os.environ.get('ASTERING_TEST_PROFILE','debug')/'astering'
 
 
