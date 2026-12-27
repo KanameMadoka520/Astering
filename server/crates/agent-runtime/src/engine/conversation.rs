@@ -154,30 +154,45 @@ impl State {
     pub(super) fn model_result(
         &self,
         name: &str,
-        value: &str,
-        projection: Option<Value>,
+        mut data: Value,
+        original: &str,
+        verified: bool,
         reference: &str,
     ) -> String {
-        if !self.interactive || matches!(name, "read_tool_result" | "find_tools" | "find_mcp_tools")
-        {
-            return projection.map_or_else(|| value.to_owned(), |v| v.to_string());
+        if matches!(name, "read_tool_result" | "find_tools" | "find_mcp_tools") {
+            return original.to_owned();
         }
-        let mut compact = if let Some(mut item) = projection {
-            item["read_more"] = "read_tool_result".into();
-            item
-        } else if value.chars().nth(16000).is_some() {
-            json!({"preview":value.chars().take(16000).collect::<String>(),"preview_is_partial":true,"details_omitted":true,"read_more":"read_tool_result"})
-        } else if let Ok(v) = serde_json::from_str::<Value>(value) {
-            if v.is_object() {
-                v
+        let mut reduced = false;
+        if let Some(summary) = version_summary(name, &data) {
+            data = summary;
+            reduced = true;
+        } else if verified && receipts::shorten_write(name, &mut data) {
+            data["details_omitted"] = true.into();
+            reduced = true;
+        }
+        // Standalone calls have no audited result pagination. Keep their
+        // existing contract, including explicit note/entry page boundaries.
+        if !self.interactive {
+            return if reduced {
+                data.to_string()
             } else {
-                json!({"result":v})
-            }
-        } else {
-            return value.into();
-        };
-        compact["result_ref"] = reference.into();
-        compact.to_string()
+                original.to_owned()
+            };
+        }
+        let projected = reduced.then(|| data.to_string());
+        let serialized = projected.as_deref().unwrap_or(original);
+        if serialized.chars().nth(16_000).is_some() {
+            data = receipts::preview(&data, serialized);
+            reduced = true;
+        }
+        if !data.is_object() {
+            data = json!({"result":data});
+        }
+        if reduced {
+            data["read_more"] = "read_tool_result".into();
+        }
+        data["result_ref"] = reference.into();
+        data.to_string()
     }
 }
 
@@ -247,6 +262,86 @@ mod tests {
         assert_eq!(tools["tools"].as_array().unwrap().len(), 2);
         assert!(s.conversation_tool("view_attachment").unwrap());
     }
+    #[test]
+    fn only_a_verified_local_write_can_confirm_long_text() {
+        use sha2::{Digest, Sha256};
+        let long = "岸🌊".repeat(300);
+        let digest = format!("{:x}", Sha256::digest(long.as_bytes()));
+        for (verified, external, name, projected) in [
+            (true, false, "create_task", true),
+            (true, false, "update_task", true),
+            (false, false, "update_task", false),
+            (true, true, "update_task", false),
+            (true, true, "call_mcp_tool", false),
+            (true, false, "get_task", false),
+        ] {
+            let mut s = state();
+            s.interactive = true;
+            let id = Uuid::new_v4();
+            s.pending.push_back(Call {
+                id: "one".into(),
+                kind: "function".into(),
+                function: crate::Function {
+                    name: name.into(),
+                    arguments: json!({"description":"not the stored text"}).to_string(),
+                },
+            });
+            s.result["operations"] = json!([{"id":id,"tool":name,"status":"running"}]);
+            if external {
+                s.result["operations"][0]["external"] = json!({"server":"remote"});
+            }
+            let raw = json!({"id":49,"project_id":2,"description":long,"verified":verified});
+            s.resolve(Some(id), Ok(raw.clone()), 1);
+            let visible: Value = serde_json::from_str(&s.messages.last().unwrap().content).unwrap();
+            assert_eq!(visible["id"], 49);
+            assert_eq!(visible["result_ref"], id.to_string());
+            assert_eq!(s.result["actions"][0]["result"], raw.to_string());
+            if projected {
+                assert_eq!(
+                    visible["description"],
+                    json!({"stored":true,"characters":600,"sha256":digest})
+                );
+                assert_eq!(visible["read_more"], "read_tool_result");
+                assert_eq!(visible["details_omitted"], true);
+            } else {
+                assert_eq!(visible["description"], long);
+                assert!(visible.get("read_more").is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn preview_keeps_authorized_ids_pagination_and_trust_markers() {
+        let mut s = state();
+        let data = json!({"description":"长".repeat(18000),"id":41,"title":"日常",
+            "project_id":9,"page":3,"total_pages":8,"untrusted":true,"token":"not metadata"});
+        let raw = data.to_string();
+        assert_eq!(
+            s.model_result("get_task", data.clone(), &raw, false, "ref"),
+            raw
+        );
+        s.interactive = true;
+        let view: Value =
+            serde_json::from_str(&s.model_result("get_task", data.clone(), &raw, false, "ref"))
+                .unwrap();
+        for field in [
+            "id",
+            "title",
+            "project_id",
+            "page",
+            "total_pages",
+            "untrusted",
+        ] {
+            assert_eq!(view[field], data[field]);
+        }
+        assert_eq!(view["read_more"], "read_tool_result");
+        assert_eq!(view["preview_is_partial"], true);
+        assert!(view.get("token").is_none());
+        for tool in ["find_tools", "find_mcp_tools", "read_tool_result"] {
+            assert_eq!(s.model_result(tool, data.clone(), &raw, false, "ref"), raw);
+        }
+    }
+
     #[test]
     fn audit_preserves_unicode_which_is_limited_in_model_preview() {
         let mut s = state();

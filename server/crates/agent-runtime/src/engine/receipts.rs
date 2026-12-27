@@ -51,6 +51,85 @@ pub fn version_summary(name: &str, data: &Value) -> Option<Value> {
     }
     Some(summary)
 }
+/// A stored text receipt confirms the post-sanitization value. Never treat a
+/// model argument, external MCP reply, or unconfirmed write as a stored value.
+pub(super) fn shorten_write(name: &str, data: &mut Value) -> bool {
+    use sha2::{Digest, Sha256};
+    fn shorten(row: &mut Value) -> bool {
+        let Some(fields) = row.as_object_mut() else {
+            return false;
+        };
+        let mut changed = false;
+        for key in ["description", "comment", "content"] {
+            let Some(field) = fields.get_mut(key) else {
+                continue;
+            };
+            if let Some(text) = field.as_str().filter(|s| s.chars().nth(512).is_some()) {
+                *field = json!({"stored":true,"characters":text.chars().count(),
+                    "sha256":format!("{:x}", Sha256::digest(text.as_bytes()))});
+                changed = true;
+            } else if field["stored"] == true
+                && let Some(map) = field.as_object_mut()
+            {
+                // App-side batch receipts can already contain a digest +
+                // human preview. Keep that preview in the audit record only.
+                changed |= map.remove("preview").is_some();
+            }
+        }
+        changed
+    }
+    match name {
+        "create_task"
+        | "update_task"
+        | "create_project"
+        | "update_project"
+        | "add_comment"
+        | "update_project_announcement" => shorten(data),
+        "bulk_update_tasks" => {
+            let mut changed = false;
+            for row in data
+                .get_mut("items")
+                .and_then(Value::as_array_mut)
+                .into_iter()
+                .flatten()
+            {
+                changed |= shorten(row);
+            }
+            changed
+        }
+        _ => false,
+    }
+}
+
+/// Keep paging, identity and trust markers usable even if a large text field
+/// sorts before them in the serialized object.
+pub(super) fn preview(data: &Value, text: &str) -> Value {
+    let mut result = json!({"preview":text.chars().take(16_000).collect::<String>(),
+        "preview_is_partial":true,"details_omitted":true});
+    for key in [
+        "id",
+        "title",
+        "project_id",
+        "total",
+        "page",
+        "per_page",
+        "total_pages",
+        "success",
+        "code",
+        "error_code",
+        "retryable",
+        "source",
+        "untrusted",
+    ] {
+        if let Some(v) = data.get(key)
+            && (v.is_boolean() || v.is_number() || v.as_str().is_some_and(|s| s.len() <= 512))
+        {
+            result[key] = v.clone();
+        }
+    }
+    result
+}
+
 /// Trust a verified response only for a named, built-in mutation. Arbitrary
 /// JSON from model tools, MCP and untrusted imported data is never proof.
 pub(super) fn local_mutation(name: &str) -> bool {
@@ -106,6 +185,23 @@ pub(super) fn local_mutation(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn batch_shortens_each_mutation_and_preserves_receipt_ids() {
+        let mut data = json!({"updated":3,"items":[
+            {"id":41,"description":"日".repeat(512)},
+            {"id":49,"description":"月".repeat(513)},
+            {"id":57,"description":{"stored":true,"sha256":"digest","characters":8000,"preview":"snippet"}}
+        ]});
+        assert!(shorten_write("bulk_update_tasks", &mut data));
+        assert_eq!(data["items"][0]["description"], "日".repeat(512));
+        assert_eq!(data["items"][1]["description"]["characters"], 513);
+        assert_eq!(
+            data["items"][2]["description"],
+            json!({"stored":true,"sha256":"digest","characters":8000})
+        );
+        assert_eq!(data["items"][2]["id"], 57);
+    }
+
     #[test]
     fn only_confirmed_named_internal_mutations_are_verified() {
         for (name, verified, external, expected) in [
