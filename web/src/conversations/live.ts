@@ -112,6 +112,23 @@ export function profiles(settings: Settings | undefined, zh: boolean): Assistant
 		...(settings?.preferences?.profiles ?? []),
 	]
 }
+// An explicit preset belongs to this draft, even if a different device
+// removes it. Only a genuinely unselected draft follows the account default.
+export function selectedProfile(
+	choices: AssistantProfile[],
+	requested: string,
+	accountDefault?: string,
+	changes?: AssistantProfile,
+): AssistantProfile | undefined {
+	const id = requested || accountDefault || 'ask'
+	const selected = choices.find((item) => item.id === id)
+	return selected && changes?.id === id ? changes : selected
+}
+// .81's API allowed an MCP list in profiles. Like the previous web client,
+// treat the current composer's explicit picks as the only source of grants.
+export function chatOptions(options: AssistantOptions | undefined, remotes: readonly string[]) {
+	return { ...options, mcp_server_ids: [...remotes] }
+}
 export function unsupported(opts: AssistantOptions, hasSearch = false) {
-	return (opts.search_mode === 'required' && !hasSearch) || !!opts.mcp_server_ids?.length
+	return opts.search_mode === 'required' && !hasSearch
 }

@@ -445,7 +445,9 @@
 						: 'Can request one to four additional read-only investigations. Children inherit allowed modules, cannot delegate and may increase model usage.'}
 				</small>
 				{#if draft.options.mcp_server_ids.length}<small>
-						{zh ? '保存模板不会携带 MCP 连接。' : 'Saved profiles exclude MCP connections.'}
+						{zh
+							? '不使用旧模板中的 MCP 连接，保存时也不会带上它们。请在当前对话中勾选。'
+							: 'MCP selections from older profiles are ignored and omitted when saving. Select connections in the chat.'}
 					</small>{/if}
 				<Prompt {session} {zh} options={draft.options} />
 			</fieldset>

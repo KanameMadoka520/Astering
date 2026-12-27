@@ -1,5 +1,5 @@
 import { test, expect } from 'vitest'
-import { activities, models, profiles, unsupported } from './live'
+import { activities, chatOptions, models, profiles, selectedProfile, unsupported } from './live'
 
 async function collect(raw: string) {
 	const input = new ReadableStream<Uint8Array>({
@@ -34,7 +34,7 @@ test('profile defaults match .81 and required unsupported domains never silently
 	expect(unsupported(custom.options)).toBe(false)
 	expect(unsupported({ search_mode: 'required' })).toBe(true)
 	expect(unsupported({ search_mode: 'required' }, true)).toBe(false)
-	expect(unsupported({ mcp_server_ids: ['one'] })).toBe(true)
+	expect(unsupported({ mcp_server_ids: ['one'] })).toBe(false)
 	expect(unsupported({ mode: 'read' })).toBe(false)
 })
 test('voice-only and invalid connections are excluded', () => {
@@ -64,4 +64,27 @@ test('delta-v1 frames apply without mutating earlier snapshots, with revision an
 	await expect(collect(start + patch(9, 'reply'))).rejects.toThrow('stale_delta')
 	await expect(collect(patch(1, 'reply'))).rejects.toThrow('stale_delta')
 	await expect(collect(start + patch(1, '__proto__'))).rejects.toThrow('Invalid conversation event operation')
+})
+
+test('deleted explicit profiles cannot switch to a different provider, untouched drafts follow the default', () => {
+	const old = { id: 'custom-a', options: { connection_id: 'prior-model' } }
+	const selected = { id: 'custom-b', options: { connection_id: 'new-model' } }
+	const choices = profiles({ preferences: { profiles: [selected] } }, false)
+	expect(selectedProfile(choices, '', undefined)?.id).toBe('ask')
+	expect(selectedProfile(choices, '', selected.id)).toBe(selected)
+	expect(selectedProfile(choices, 'assist', selected.id)?.id).toBe('assist')
+	expect(selectedProfile(choices, old.id, selected.id)).toBeUndefined()
+	expect(selectedProfile(choices, old.id, selected.id, old)).toBeUndefined()
+	expect(selectedProfile(choices, '', old.id)).toBeUndefined()
+	const custom = { ...selected, name: 'Temporary' }
+	expect(selectedProfile(choices, selected.id, 'ask', custom)).toBe(custom)
+})
+test('chat MCP comes only from the picker even for migrated templates', () => {
+	const old = { connection_id: 'current-model', mcp_server_ids: ['old'] }
+	expect(chatOptions(old, [])).toEqual({ connection_id: 'current-model', mcp_server_ids: [] })
+	const picks = ['explicit']
+	const call = chatOptions(old, picks)
+	picks.push('late')
+	expect(call.mcp_server_ids).toEqual(['explicit'])
+	expect(old.mcp_server_ids).toEqual(['old'])
 })

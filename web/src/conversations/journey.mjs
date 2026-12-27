@@ -1,3 +1,4 @@
+import { legacyDraft } from './legacy-draft-journey.mjs'
 import { accountCertificates, isolate } from './isolation-journey.mjs'
 import { boardReview } from './board-journey.mjs'
 import { recovery } from './recovery-journey.mjs'
@@ -125,6 +126,11 @@ async function check(width, lang = 'zh-CN') {
 		await p.locator('.ar-viewport article[data-index="999"]').waitFor()
 		if (accounts) {
 			await isolate({ p, base, browser, options, shot, name, password, voice })
+			return
+		}
+		if (simulator && process.env.ASTERING_LEGACY_DRAFT_ONLY === '1') {
+			await legacyDraft(p, base, name, short)
+			await profile(p, name)
 			return
 		}
 		if (simulator && process.env.ASTERING_BOARD_REVIEW_ONLY === '1') {
@@ -542,7 +548,13 @@ async function profile(p, name) {
 	await modal.locator('[data-remove]').click()
 	await modal.locator('[data-confirm-remove]').click()
 	await expect(choose).toHaveValue('ask')
+	const before = await p.locator('.ar-composer textarea').inputValue()
+	await expect(p.locator('[data-profile-missing]')).toBeVisible()
+	await expect(p.locator('.ar-send')).toBeDisabled()
 	await modal.locator('[data-apply]').click()
+	await expect(p.locator('[data-profile-missing]')).toHaveCount(0)
+	await expect(p.locator('.ar-composer textarea')).toHaveValue(before)
+	if (before) await expect(p.locator('.ar-send')).toBeEnabled()
 	await expect(modal).toHaveCount(0)
 	console.log('scenario create, validate, default, update, inspect, apply and delete OK', name)
 }

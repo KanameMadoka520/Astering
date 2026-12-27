@@ -32,8 +32,9 @@
 	import type { Navigation } from '../core/navigation.svelte'
 	import type { AssistantOptions, Conversation, ReviewInputWritable } from '@sdk/types.gen'
 	import { Failure, type Session } from '../core/session'
-	import { models, profiles, unsupported } from './live'
-	import { issue, refreshDraft, settings, observe } from './api'
+	import { chatOptions, models, profiles, selectedProfile, unsupported } from './live'
+	import { legacyCount, dismissLegacy, recoverText } from './legacyDraft'
+	import { issue, refreshDraft, settings, observe, record } from './api'
 	import { pageHints } from './companion'
 	import { composition } from './composition.svelte'
 	let {
@@ -71,17 +72,17 @@
 	let choices = $derived(profiles(services.data, zh))
 	const draft = untrack(() => composition(session, id, initialDraft))
 	let manager = $state(false)
-	let profile = $derived(
-		draft.applied ??
-			choices.find((x) => x.id === (draft.preset || services.data?.preferences?.default_profile || 'ask')) ??
-			choices[0],
+	let selected = $derived(
+		selectedProfile(choices, draft.preset, services.data?.preferences?.default_profile, draft.applied),
 	)
-	let options = $derived(profile.options ?? {})
+	let profile = $derived(selected ?? { id: '', name: zh ? '重新选择模板' : 'Choose profile again' })
+	let options = $derived(chatOptions(selected?.options, draft.remotes))
 	let context = $derived(pageHints(nav, options.project_id, options.tool_modules))
 	let group = $derived(draft.nextGroup ?? options.enable_subagents ?? false)
 	let policy = $derived(draft.nextSearch ?? options.search_mode ?? 'auto')
 	let model = $derived(
-		list.find((m) => m.id === (draft.connection || options.connection_id || services.data?.assistant)),
+		selected &&
+			list.find((m) => m.id === (draft.connection || options.connection_id || services.data?.assistant)),
 	)
 	let last = $derived(chat.turns?.at(-1))
 	let running = $derived(last?.status === 'running' ? last.id : undefined)
@@ -154,6 +155,63 @@
 			(!!running || (!!model && !full && !unsupportedProfile && !incompatible)),
 	)
 	let alive = true
+	let recovering = $state(false)
+	let verification: AbortController | undefined
+	let savedCount = $state(untrack(() => legacyCount(session, id)))
+	let idle = $derived(
+		!lock &&
+			!watching &&
+			!draft.text &&
+			!chat.draft_attachments?.length &&
+			!paused &&
+			!operation &&
+			!resume.stop &&
+			last?.status !== 'awaiting_input' &&
+			!full,
+	)
+	async function recoverOldDraft() {
+		if (!savedCount || recovering || !idle) return
+		const actor = session
+		const prior = id
+		const stable = () => alive && actor === session && !actor.signal.aborted && prior === id && idle
+		recovering = true
+		verification = new AbortController()
+		const signal = AbortSignal.any([actor.signal, verification.signal, AbortSignal.timeout(30000)])
+		try {
+			const text = await recoverText(
+				actor,
+				prior,
+				savedCount,
+				() => record(actor, prior).queryFn({ signal }),
+				stable,
+			)
+			if (!stable()) return
+			if (!text) {
+				savedCount = legacyCount(actor, prior)
+				draft.failure = zh
+					? '内容或状态已变化。请先核对当前会话。'
+					: 'The draft or conversation changed. Check this conversation first.'
+				return
+			}
+			draft.text = text
+			dismissLegacy(actor, prior)
+			savedCount = 0
+			await tick()
+			if (alive) fit()
+		} catch {
+			if (stable())
+				draft.failure = zh
+					? '暂时无法核对会话权限，旧草稿已保留。'
+					: 'Could not verify access to this conversation. Your old draft is preserved.'
+		} finally {
+			recovering = false
+			verification = undefined
+		}
+	}
+	function ignoreOldDraft() {
+		dismissLegacy(session, id)
+		savedCount = 0
+	}
 	let connections = $derived([
 		...(services.data?.connections ?? []),
 		...(services.data?.shared_connections ?? []),
@@ -203,6 +261,7 @@
 	})
 	onDestroy(() => {
 		alive = false
+		verification?.abort()
 		tidy.reset()
 	})
 	function explain(error: unknown) {
@@ -334,7 +393,6 @@
 					...context,
 					search_mode: policy,
 					enable_subagents: group,
-					mcp_server_ids: [...draft.remotes],
 					message,
 					connection_id: model!.id,
 					attachment_ids: (chat.draft_attachments ?? []).map((a) => a.id!),
@@ -404,6 +462,26 @@
 {/if}
 <div class="ar-draft">
 	{@render attachments()}
+	{#if savedCount && idle}
+		<div class="ar-row ar-waiting" data-legacy-draft>
+			<span>
+				{zh
+					? '此标签页留有旧版草稿，' + savedCount + ' 字。只取回文字，仍需手动发送。'
+					: 'Old draft in this tab · ' + savedCount + ' characters. Text only. You choose when to send.'}
+			</span>
+			<button class="action" disabled={recovering} onclick={recoverOldDraft}>
+				{recovering ? (zh ? '正在核对…' : 'Checking…') : zh ? '取回草稿' : 'Restore text'}
+			</button>
+			<button
+				class="icon-key"
+				disabled={recovering}
+				onclick={ignoreOldDraft}
+				aria-label={zh ? '本次登录不再提示' : 'Dismiss for this login'}
+			>
+				<X size={15} />
+			</button>
+		</div>
+	{/if}
 	{#if draft.failure && !review?.open}
 		<div class="ar-warning" role="alert">
 			{draft.failure}<button
@@ -509,7 +587,13 @@
 			<button class="action" onclick={create}>{zh ? '新建对话' : 'New chat'}</button>
 		</div>
 	{:else}
-		{#if incompatible || unsupportedProfile}
+		{#if !running && services.data && !selected}
+			<p class="ar-warning" role="status" data-profile-missing>
+				{zh
+					? '原模板已不可用。草稿已保留，请重新选择模板后再发送。'
+					: 'That profile is unavailable. Your draft is intact. Choose a profile before sending.'}
+			</p>
+		{:else if incompatible || unsupportedProfile}
 			<p class="ar-warning">
 				{policy === 'required' && !model?.search
 					? zh
@@ -663,9 +747,17 @@
 				draft.connection = ''
 			}}
 		>
+			{#if !selected}<option value="" disabled>{profile.name}</option>{/if}
 			{#each choices as item (item.id)}<option value={item.id}>{item.name}</option>{/each}
 		</select>
 	</label>
+	{#if selected?.options?.mcp_server_ids?.length}
+		<p data-mcp-legacy>
+			{zh
+				? '已忽略旧模板中的 MCP 连接。仅使用你在当前对话勾选的连接。'
+				: 'Saved MCP selections are ignored. Only connections you select in this chat will be used.'}
+		</p>
+	{/if}
 	<button
 		class="action"
 		data-scenarios
