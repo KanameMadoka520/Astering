@@ -22,7 +22,9 @@ pub(super) async fn delete(
     .await?;
     // A legacy bot may have acquired a project or private workspace via an
     // older scope. Never silently transfer ownership or strand private data.
-    let blocked:bool=sqlx::query_scalar("SELECT
+    // As with team member removal, keep the successor eligible until commit.
+    // A user already scheduled for erasure cannot be the last administrator.
+    let blocked: bool=sqlx::query_scalar("SELECT
            EXISTS(SELECT FROM projects WHERE owner_id=$1)
         OR EXISTS(SELECT FROM users WHERE bot_owner_id=$1)
         OR EXISTS(SELECT FROM users WHERE id=$1 AND (is_admin OR avatar_file_id>0 OR export_file_id>0))
@@ -31,7 +33,9 @@ pub(super) async fn delete(
         OR EXISTS(SELECT FROM drive_chat_refs WHERE owner_id=$1)
         OR EXISTS(SELECT FROM team_members m WHERE m.user_id=$1 AND m.admin AND NOT EXISTS(
             SELECT FROM team_members k JOIN users u ON u.id=k.user_id
-            WHERE k.team_id=m.team_id AND k.admin AND k.user_id<>$1 AND u.status=0 AND coalesce(u.bot_owner_id,0)=0))")
+            WHERE k.team_id=m.team_id AND k.admin AND k.user_id<>$1 AND u.status=0 AND coalesce(u.bot_owner_id,0)=0
+             AND NULLIF(u.deletion_scheduled_at,TIMESTAMP '0001-01-01') IS NULL
+             ORDER BY u.id LIMIT 1 FOR SHARE OF u NOWAIT))")
         .bind(id).fetch_one(&mut *tx).await?;
     if blocked {
         return Err(Problem::Request(
