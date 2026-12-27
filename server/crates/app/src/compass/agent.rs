@@ -197,14 +197,9 @@ pub(crate) async fn execute(
             .0
         }
         "update_compass_space" => {
-            spaces::patch(
-                State(app.clone()),
-                AccountActor::from(actor),
-                Path(id(args, "id")?),
-                crate::partial::Document(data),
-            )
-            .await?
-            .0
+            spaces::patch_from_agent(app, &AccountActor::from(actor), id(args, "id")?, data)
+                .await?
+                .0
         }
         _ => {
             let write = match name {
@@ -212,7 +207,7 @@ pub(crate) async fn execute(
                     id(args, "space_id")?,
                     serde_json::from_value(data).map_err(|_| Problem::invalid())?,
                 ),
-                "update_compass_entry" => entries::Write::Patch(id(args, "id")?, data),
+                "update_compass_entry" => entries::Write::ToolPatch(id(args, "id")?, data),
                 "restore_compass_revision" => entries::Write::Restore(
                     id(args, "id")?,
                     id(args, "revision")?,

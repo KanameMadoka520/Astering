@@ -178,8 +178,9 @@ pub(super) async fn read_payload(
 pub(super) async fn create(
     State(app): State<Application>,
     actor: AccountActor,
-    NamedJson(mut f): NamedJson<Fields>,
+    NamedJson(raw): NamedJson<Value>,
 ) -> Result<(StatusCode, Json<Value>)> {
+    let mut f: Fields = Form::Space.decode(raw)?;
     f.normalize().await?;
     let images = f.images();
     let media = Prepared::load(&app, &actor, 0, &images).await?;
@@ -215,9 +216,15 @@ pub(super) async fn replace(
     State(app): State<Application>,
     actor: AccountActor,
     Path(sid): Path<i64>,
-    NamedJson(fields): NamedJson<Fields>,
+    NamedJson(fields): NamedJson<Value>,
 ) -> Result<Json<Value>> {
-    save(&app, &actor, sid, Edit::Replace(fields)).await
+    save(
+        &app,
+        &actor,
+        sid,
+        Edit::Replace(Form::Space.decode(fields)?),
+    )
+    .await
 }
 
 pub(super) async fn patch(
@@ -229,9 +236,19 @@ pub(super) async fn patch(
     save(&app, &actor, sid, Edit::Patch(fields)).await
 }
 
+pub(super) async fn patch_from_agent(
+    app: &Application,
+    actor: &AccountActor,
+    sid: i64,
+    fields: Value,
+) -> Result<Json<Value>> {
+    save(app, actor, sid, Edit::ToolPatch(fields)).await
+}
+
 enum Edit {
     Replace(Fields),
     Patch(Value),
+    ToolPatch(Value),
 }
 async fn save(
     app: &Application,
@@ -243,12 +260,14 @@ async fn save(
     if old.max_permission < 2 {
         return Err(Problem::denied());
     }
+    let (team_id, revision) = (old.fields.team_id, old.fields.revision);
     let mut f = match payload {
         Edit::Replace(fields) => fields,
-        Edit::Patch(patch) => merge(&old.fields, patch)?,
+        Edit::Patch(patch) => Form::Space.patch(old.json()?, patch, true)?,
+        Edit::ToolPatch(patch) => Form::Space.patch(old.json()?, patch, false)?,
     };
-    f.team_id = old.fields.team_id;
-    if f.revision != old.fields.revision {
+    f.team_id = team_id;
+    if f.revision != revision {
         return Err(STALE);
     }
     f.normalize().await?;

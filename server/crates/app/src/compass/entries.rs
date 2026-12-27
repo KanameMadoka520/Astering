@@ -100,15 +100,15 @@ pub(super) struct Entry {
 }
 
 impl Entry {
-    pub(super) fn json(self, role: i32) -> Result<Value> {
-        let mut data = serde_json::to_value(self.fields).map_err(|_| Problem::invalid())?;
+    pub(super) fn json(&self, role: i32) -> Result<Value> {
+        let mut data = serde_json::to_value(&self.fields).map_err(|_| Problem::invalid())?;
         data["id"] = self.id.into();
         data["space_id"] = self.space_id.into();
         data["created"] = stamp(Some(self.created)).into();
         data["updated"] = stamp(Some(self.updated)).into();
         data["created_by_id"] = self.created_by_id.into();
         data["updated_by_id"] = self.updated_by_id.into();
-        data["excerpt"] = self.excerpt.into();
+        data["excerpt"] = self.excerpt.clone().into();
         data["image_count"] = self.image_count.into();
         data["content_bytes"] = self.content_bytes.into();
         data["max_permission"] = role.into();
@@ -194,6 +194,7 @@ pub(super) enum Write {
     Create(i64, Fields),
     Replace(i64, Fields),
     Patch(i64, Value),
+    ToolPatch(i64, Value),
     Restore(i64, i64, i64),
 }
 
@@ -213,21 +214,18 @@ impl Write {
                 tx.commit().await?;
                 return Ok((sid, None, fields));
             }
-            Self::Replace(id, _) | Self::Patch(id, _) | Self::Restore(id, ..) => id,
+            Self::Replace(id, _)
+            | Self::Patch(id, _)
+            | Self::ToolPatch(id, _)
+            | Self::Restore(id, ..) => id,
         };
         let sid = parent(&mut tx, id).await?;
         let role = access(&mut tx, actor.id(), sid, false).await?;
         let old = load(&mut tx, sid, id).await?;
         let fields = match self {
             Self::Replace(_, fields) => fields,
-            Self::Patch(_, patch) => {
-                let mut value =
-                    serde_json::to_value(&old.fields).map_err(|_| Problem::invalid())?;
-                if value.get("content").is_none() {
-                    value["content"] = "".into()
-                }
-                serde_json::from_value(merge(&value, patch)?).map_err(|_| Problem::invalid())?
-            }
+            Self::Patch(_, patch) => Form::Entry.patch(old.json(role)?, patch, true)?,
+            Self::ToolPatch(_, patch) => Form::Entry.patch(old.json(role)?, patch, false)?,
             Self::Restore(_, n, expected) => {
                 if expected != old.fields.revision {
                     return Err(STALE);
@@ -370,11 +368,13 @@ pub(super) async fn create(
     State(app): State<Application>,
     actor: AccountActor,
     Path(sid): Path<i64>,
-    NamedJson(fields): NamedJson<Fields>,
+    NamedJson(fields): NamedJson<Value>,
 ) -> Result<(StatusCode, Json<Value>)> {
     Ok((
         StatusCode::CREATED,
-        Write::Create(sid, fields).save(&app, &actor).await?,
+        Write::Create(sid, Form::Entry.decode(fields)?)
+            .save(&app, &actor)
+            .await?,
     ))
 }
 
@@ -382,9 +382,11 @@ pub(super) async fn replace(
     State(app): State<Application>,
     actor: AccountActor,
     Path(id): Path<i64>,
-    NamedJson(fields): NamedJson<Fields>,
+    NamedJson(fields): NamedJson<Value>,
 ) -> Result<Json<Value>> {
-    Write::Replace(id, fields).save(&app, &actor).await
+    Write::Replace(id, Form::Entry.decode(fields)?)
+        .save(&app, &actor)
+        .await
 }
 
 pub(super) async fn patch(
@@ -397,7 +399,10 @@ pub(super) async fn patch(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Restore {
+    #[serde(rename = "$schema")]
+    _schema: Option<serde::de::IgnoredAny>,
     expected_revision: i64,
 }
 
@@ -424,8 +429,9 @@ pub(super) async fn remove(
     State(app): State<Application>,
     actor: AccountActor,
     Path(id): Path<i64>,
-    Query(guard): Query<Guard>,
+    guard: std::result::Result<Query<Guard>, axum::extract::rejection::QueryRejection>,
 ) -> Result<StatusCode> {
+    let Query(guard) = guard.map_err(|_| Problem::invalid())?;
     if guard.revision <= 0 {
         return Err(Problem::invalid());
     }

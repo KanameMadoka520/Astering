@@ -5,6 +5,8 @@ mod content;
 mod entries;
 mod library;
 mod spaces;
+mod wire;
+use wire::Form;
 
 use crate::{
     Actor, Application, Problem, Result,
@@ -173,73 +175,24 @@ fn theme(name: &str) -> bool {
     matches!(name, "aurora" | "solar" | "nebula" | "ink")
 }
 
-fn merge<T: Serialize + serde::de::DeserializeOwned>(current: &T, input: Value) -> Result<T> {
-    let mut base = serde_json::to_value(current).map_err(|_| Problem::invalid())?;
-    match input {
-        Value::Object(fields) => {
-            for (name, value) in fields {
-                let target = base.get_mut(&name).ok_or_else(Problem::invalid)?;
-                *target = value;
-            }
-        }
-        Value::Array(ops) if !ops.is_empty() && ops.len() <= 64 => {
-            for mut op in ops {
-                let value = op.get_mut("value").map(Value::take).unwrap_or_default();
-                let action = op["op"].as_str().ok_or_else(Problem::invalid)?;
-                let key = op["path"]
-                    .as_str()
-                    .and_then(|s| s.strip_prefix('/'))
-                    .ok_or_else(Problem::invalid)?;
-                if let Some(index) = key.strip_prefix("tags/") {
-                    let tags = base
-                        .get_mut("tags")
-                        .and_then(Value::as_array_mut)
-                        .ok_or_else(Problem::invalid)?;
-                    let i = if index == "-" {
-                        tags.len()
-                    } else {
-                        index.parse::<usize>().map_err(|_| Problem::invalid())?
-                    };
-                    match action {
-                        "add" if i <= tags.len() => tags.insert(i, value),
-                        "replace" if i < tags.len() => tags[i] = value,
-                        "test" if tags.get(i) != Some(&value) => return Err(STALE),
-                        "test" => {}
-                        "remove" if i < tags.len() => {
-                            tags.remove(i);
-                        }
-                        _ => return Err(Problem::invalid()),
-                    }
-                } else {
-                    let slot = base.get_mut(key).ok_or_else(Problem::invalid)?;
-                    match action {
-                        "test" if *slot != value => return Err(STALE),
-                        "test" => {}
-                        "add" | "replace" => *slot = value,
-                        _ => return Err(Problem::invalid()),
-                    }
-                }
-            }
-        }
-        _ => return Err(Problem::invalid()),
-    }
-    serde_json::from_value(base).map_err(|_| Problem::invalid())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn bounded_patches_cover_tags_and_revision_tests() {
         let value = json!({"revision":3,"tags":["one"]});
-        let out: Value = merge(
-            &value,
-            json!([{"op":"test","path":"/revision","value":3},
-            {"op":"add","path":"/tags/-","value":"two"}]),
-        )
+        let change = |doc| Form::Entry.patch::<Value>(value.clone(), doc, true);
+        let out = change(json!([{"op":"test","path":"/revision","value":3},
+            {"op":"add","path":"/tags/-","value":"two"}]))
         .unwrap();
         assert_eq!(out["tags"], json!(["one", "two"]));
-        assert!(merge(&value, json!([{"op":"test","path":"/revision","value":2}])).is_err());
-        assert!(merge(&value, json!({"owner_id":3})).is_err());
+        assert!(change(json!([{"op":"test","path":"/revision","value":2}])).is_err());
+        assert!(change(json!({"owner_id":3})).is_err());
+        assert!(change(json!([{"op":"copy","from":"/tags","path":"/tags/-"}])).is_err());
+        assert!(matches!(
+            change(json!([])),
+            Err(Problem::Request(StatusCode::NOT_MODIFIED, ..))
+        ));
+        assert!(Form::Entry.patch::<Value>(value, json!({}), false).is_ok());
     }
 }
