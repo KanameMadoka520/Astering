@@ -7,8 +7,35 @@ import os
 import tempfile
 import time
 import zipfile
-from restore import database, dump, restore, verify_lab, new, old, drive, psql, out
+from restore import created, database, dump, restore, verify_lab, new, old, drive, psql, out
 from roundtrip import clients
+
+
+def legacy_comment(db, req, visitor, project_id, task_id):
+    """Wait for .81's post-commit task and project update before uploading."""
+    assert db in created
+    assert all(type(key) is int and key > 0 for key in (project_id, task_id))
+
+    def versions():
+        # Both rows are updated by the same transaction. Their timestamps
+        # can be identical to those from creation at second precision.
+        sql = f"""SELECT t.xmin::text, p.xmin::text
+                  FROM tasks t JOIN projects p ON p.id=t.project_id
+                  WHERE t.id={task_id} AND p.id={project_id}"""
+        task, project = out(*psql, db, '-c', sql).split('|')
+        return int(task), int(project)
+
+    before = versions()
+    req(f'/tasks/{task_id}/comments', dict(comment='Attached'), who=visitor, status=201)
+    # The listener locks task then project. The next upload takes those
+    # locks in reverse order. Observe the commit without replaying either POST.
+    deadline = time.monotonic() + 10
+    while True:
+        task, project = versions()
+        if task == project and task not in before:
+            return
+        assert time.monotonic() < deadline, 'legacy comment timestamp listener did not commit'
+        time.sleep(.05)
 
 
 def exercise(db,files):
@@ -26,10 +53,10 @@ def exercise(db,files):
             req('/notes',dict(title='Private owner record',content='SECRET_ARTICLE'),status=201)
             project=req('/projects',dict(title='Export test'),who=visitor,status=201)
             task=req('/projects/'+str(project['id'])+'/tasks',dict(title='Exported task'),who=visitor,status=201)
-            req('/tasks/'+str(task['id'])+'/comments',dict(comment='Attached'),who=visitor,status=201)
+            legacy_comment(db, req, visitor, project['id'], task['id'])
             add=visitor.post(base+'/v2/tasks/'+str(task['id'])+'/attachments',
                 files={'files':('export.png',drive['png'](),'image/png')},timeout=10)
-            assert add.status_code==201
+            assert add.status_code==201, ('SDK-253', add.status_code)
         else:
             assert req(path,who=visitor)['id']==old_id
             assert visitor.post(uri+'/download',json=password,timeout=10).status_code==200
