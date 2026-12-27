@@ -1,11 +1,13 @@
 //! Local .81 storage: immutable numeric originals, no user-controlled paths.
 //! Numeric file descriptors allow authorization to finish before body I/O.
 use super::*;
+mod draft;
 use axum::{
     body::Body,
     http::{HeaderValue, header},
     response::IntoResponse,
 };
+pub(super) use draft::Draft;
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use rustix::{
     fd::OwnedFd,
@@ -86,15 +88,6 @@ impl Pending {
         .await
         .map_err(|_| STORAGE)?
     }
-    pub(super) async fn writer(&self) -> Result<std::fs::File> {
-        Ok(self
-            .file
-            .try_clone()
-            .await
-            .map_err(|_| STORAGE)?
-            .into_std()
-            .await)
-    }
     pub(super) async fn write(&mut self, chunk: &[u8]) -> Result<()> {
         self.file.write_all(chunk).await.map_err(|_| STORAGE)
     }
@@ -143,7 +136,10 @@ pub(crate) async fn check_files(db: &mut PgConnection) -> sqlx::Result<()> {
 /// Hold all rollback guards through constraint checking. Once COMMIT starts,
 /// even cancellation or a lost response may follow durable metadata. Disarm
 /// synchronously with no intervening await, and never retry the write here.
-pub(super) async fn commit_files(mut tx: crate::access::Tx, keep: impl FnOnce()) -> Result<()> {
+pub(super) async fn commit_files(
+    mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    keep: impl FnOnce(),
+) -> Result<()> {
     check_files(&mut tx).await?;
     keep();
     tx.commit().await?;

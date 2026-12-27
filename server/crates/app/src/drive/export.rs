@@ -6,12 +6,15 @@ mod content;
 use super::*;
 use crate::access::Access;
 use axum::http::{HeaderValue, header};
+use sqlx::{Connection, Postgres, pool::PoolConnection};
 use std::time::Duration;
 
-#[derive(Default, Deserialize)]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Confirmation {
-    #[serde(default)]
-    password: String,
+    password: Option<String>,
+    #[serde(rename = "$schema")]
+    _schema: Option<serde::de::IgnoredAny>,
 }
 
 pub(super) fn routes() -> Router<Application> {
@@ -49,7 +52,11 @@ async fn download(
     headers: HeaderMap,
     NamedJson(input): NamedJson<Confirmation>,
 ) -> Result<Response> {
-    let (mut tx, uid) = app.0.auth.verify_export(&headers, input.password).await?;
+    let (mut tx, uid) = app
+        .0
+        .auth
+        .verify_export(&headers, input.password.unwrap_or_default())
+        .await?;
     let mut file = current(&mut tx, uid).await?.ok_or(MISSING)?;
     tx.commit().await?;
     file.name = format!("Astering-{}.zip", file.id);
@@ -72,7 +79,11 @@ async fn request(
     headers: HeaderMap,
     NamedJson(input): NamedJson<Confirmation>,
 ) -> Result<Json<Value>> {
-    let (mut tx, uid) = app.0.auth.verify_export(&headers, input.password).await?;
+    let (tx, uid) = app
+        .0
+        .auth
+        .verify_export(&headers, input.password.unwrap_or_default())
+        .await?;
     if uid != actor.id() {
         return Err(Problem::denied());
     }
@@ -89,24 +100,28 @@ async fn request(
                 "Export workers are busy. Please retry later.",
             )
         })?;
-    let file_id: i64 = sqlx::query_scalar("SELECT nextval(pg_get_serial_sequence('files','id'))")
-        .fetch_one(&mut *tx)
-        .await?;
     tx.commit().await?;
-    let (mut snapshot, scope) = app.snapshot(&actor).await?;
-    if !sqlx::query_scalar::<_, bool>(
-        "SELECT pg_try_advisory_xact_lock(0,hashtext('export:'||$1::text))",
+    // The same lease covers the consistent read, object upload and final
+    // publication. Never return a session holding this lock to the pool,
+    // including on cancellation, SQL failure, or a lost COMMIT response.
+    let mut db = app.0.pool.acquire().await?;
+    db.close_on_drop();
+    let file_id = sqlx::query_scalar::<_, Option<i64>>(
+        "SELECT CASE WHEN pg_try_advisory_lock(0,hashtext('export:'||$1::text))
+            THEN nextval(pg_get_serial_sequence('files','id')) END",
     )
     .bind(uid.to_string())
-    .fetch_one(&mut *snapshot)
+    .fetch_one(&mut *db)
     .await?
-    {
-        return Err(Problem::conflict());
-    }
+    .ok_or_else(Problem::conflict)?;
+    sqlx::query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *db)
+        .await?;
+    let scope = Access::load(&mut db, &actor).await?;
     let prior =
         sqlx::query_scalar::<_, i64>("SELECT coalesce(export_file_id,0) FROM users WHERE id=$1")
             .bind(uid)
-            .fetch_one(&mut *snapshot)
+            .fetch_one(&mut *db)
             .await?;
     // Only accepted export requests count. A worker slot and the account
     // snapshot are both reserved now. Archive publication is a later action.
@@ -114,7 +129,7 @@ async fn request(
     let task = app.clone();
     tokio::spawn(async move {
         let _permit = permit;
-        if let Err(problem) = generate(&task, &actor, snapshot, scope, prior, file_id).await {
+        if let Err(problem) = generate(&task, &actor, db, scope, prior, file_id).await {
             let _ = problem;
             tracing::warn!("Private export not published; previous archive retained");
         }
@@ -127,28 +142,32 @@ async fn request(
 async fn generate(
     app: &Application,
     actor: &Actor,
-    mut tx: crate::access::Tx,
+    mut db: PoolConnection<Postgres>,
     scope: Access,
     prior: i64,
     id: i64,
 ) -> Result<()> {
     let uid = actor.id();
-    let mut pending = blob::Pending::create(&app.0.drive, id).await?;
-    let archive = archive::Archive::new(&pending).await?;
-    content::projects(&archive, app, &mut tx, &scope, actor).await?;
-    content::notes(&archive, &mut tx, uid).await?;
+    let archive = archive::Archive::new(&app.0.drive);
+    content::projects(&archive, app, &mut db, &scope, actor).await?;
+    content::notes(&archive, &mut db, uid).await?;
     archive.entry("VERSION").await?;
     archive.bytes(env!("CARGO_PKG_VERSION").as_bytes()).await?;
-    let size = archive.finish().await?;
-    pending.sync().await?;
-    tx.commit().await?;
+    let draft = archive.finish().await?;
+    sqlx::query("COMMIT").execute(&mut *db).await?;
+    let (mut pending, size) = draft.finish(&app.0.drive, id).await?;
     pending.publish(&app.0.drive).await?;
-    let mut tx = app.0.pool.begin().await?;
-    let previous: i64 =
-        sqlx::query_scalar("SELECT coalesce(export_file_id,0) FROM users WHERE id=$1 FOR UPDATE")
-            .bind(uid)
-            .fetch_one(&mut *tx)
-            .await?;
+    let mut tx = db.begin().await?;
+    // A broken legacy pointer must not authorize deletion of someone
+    // else's archive or an unrelated file after a successful replacement.
+    let (previous, owned): (i64, bool) = sqlx::query_as(
+        "SELECT coalesce(export_file_id,0),
+            EXISTS(SELECT 1 FROM files f WHERE f.id=u.export_file_id AND f.created_by_id=u.id
+                AND f.mime='application/zip') FROM users u WHERE u.id=$1 FOR UPDATE",
+    )
+    .bind(uid)
+    .fetch_one(&mut *tx)
+    .await?;
     actor.0.revalidate(&mut tx).await?;
     if previous != prior || Access::for_user(&mut tx, uid).await?.ids() != scope.ids() {
         return Err(Problem::conflict());
@@ -169,11 +188,12 @@ async fn generate(
         .execute(&mut *tx)
         .await?;
     blob::commit_files(tx, || pending.commit()).await?;
+    drop(db);
     // A mail outage must not invalidate an archive already available to its owner.
     if app.0.auth.notify_export_ready(uid, id).await.is_err() {
         tracing::warn!("Private export published, but mail could not be queued");
     }
-    if prior > 0 {
+    if prior > 0 && owned {
         reap_attachments(app, &[prior]).await
     }
     Ok(())
@@ -207,5 +227,25 @@ impl Application {
                 }
             }
         })))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn confirmation_never_selects_an_export_or_its_owner() {
+        for body in [json!({"id":4}), json!({"user_id":5}), json!({"password":7})] {
+            assert!(serde_json::from_value::<Confirmation>(body).is_err());
+        }
+        for body in [json!({}), json!({"password":null}), json!({"$schema":0})] {
+            assert!(
+                serde_json::from_value::<Confirmation>(body)
+                    .unwrap()
+                    .password
+                    .is_none()
+            );
+        }
     }
 }

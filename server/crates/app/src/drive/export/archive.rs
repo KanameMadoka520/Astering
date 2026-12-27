@@ -13,14 +13,15 @@ enum Part {
 }
 pub(super) struct Archive {
     sender: mpsc::Sender<Part>,
-    handle: JoinHandle<io::Result<u64>>,
+    handle: JoinHandle<io::Result<blob::Draft>>,
 }
 impl Archive {
-    pub(super) async fn new(file: &blob::Pending) -> Result<Self> {
-        let output = file.writer().await?;
+    pub(super) fn new(store: &Store) -> Self {
+        let root = store.root.clone();
         let (sender, mut rx) = mpsc::channel(4);
         let handle = tokio::task::spawn_blocking(move || {
-            let mut zip = ZipWriter::new(std::io::BufWriter::new(output));
+            let mut draft = blob::Draft::new(&root)?;
+            let mut zip = ZipWriter::new(std::io::BufWriter::new(draft.writer()));
             let options =
                 SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
             while let Some(part) = rx.blocking_recv() {
@@ -39,11 +40,10 @@ impl Archive {
                     }
                 }
             }
-            let mut f = zip.finish()?;
-            f.flush()?;
-            Ok(f.get_ref().metadata()?.len())
+            zip.finish()?.flush()?;
+            Ok(draft)
         });
-        Ok(Self { sender, handle })
+        Self { sender, handle }
     }
     async fn part(&self, p: Part) -> Result<()> {
         self.sender.send(p).await.map_err(|_| STORAGE)
@@ -61,13 +61,8 @@ impl Archive {
         let source = blob::open(store, item).await?;
         self.part(Part::File(item.id, source.file)).await
     }
-    pub(super) async fn finish(self) -> Result<i64> {
+    pub(super) async fn finish(self) -> Result<blob::Draft> {
         drop(self.sender);
-        let size = self
-            .handle
-            .await
-            .map_err(|_| STORAGE)?
-            .map_err(|_| STORAGE)?;
-        i64::try_from(size).map_err(|_| LARGE)
+        self.handle.await.map_err(|_| STORAGE)?.map_err(|_| STORAGE)
     }
 }
