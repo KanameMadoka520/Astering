@@ -18,20 +18,24 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::{
-    Api, AuthError,
+    Api, AuthError, handshake,
     mfa::Factor,
     token::{self, User},
 };
 
 #[derive(Deserialize, Default)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub(super) struct Login {
+    #[serde(deserialize_with = "handshake::zero")]
     username: String,
+    #[serde(deserialize_with = "handshake::zero")]
     password: String,
+    #[serde(deserialize_with = "handshake::zero")]
     long_token: bool,
+    #[serde(deserialize_with = "handshake::zero")]
     totp_passcode: String,
-    #[serde(rename = "$schema")]
-    _schema: Option<String>,
+    #[serde(flatten)]
+    extra: handshake::Extra,
 }
 
 #[derive(sqlx::FromRow)]
@@ -135,8 +139,9 @@ pub(super) async fn login(
         password,
         long_token,
         totp_passcode,
-        ..
-    } = input?.0;
+        extra,
+    } = handshake::document(input, api.legacy, handshake::BAD_BODY)?;
+    handshake::validate(&extra, api.legacy)?;
     if username.is_empty() || password.is_empty() {
         return Err(AuthError::REQUIRED);
     }

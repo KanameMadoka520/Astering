@@ -163,7 +163,19 @@ pub(super) async fn logout(
         api.config.set_refresh(&mut response, "", 0)?;
         return Ok(response);
     }
-    let principal = api.config.parse_access(&headers)?;
+    let principal = match api.config.parse_access(&headers) {
+        Ok(principal) => principal,
+        Err(AuthError::TOKEN) => {
+            // A share has no SID. The browser may still own an independent
+            // account's refresh cookies, so this must not set either cookie.
+            api.active_link(&headers).await?;
+            return Ok(api.response(
+                "LogoutBodyBody",
+                json!({"message":"Successfully logged out."}),
+            ));
+        }
+        Err(error) => return Err(error),
+    };
     let mut tx = api.pool.begin().await?;
     let owner = api
         .lock_user(&mut tx, principal.user_id.get())

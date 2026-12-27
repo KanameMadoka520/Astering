@@ -132,6 +132,16 @@ impl Identity {
 }
 
 impl Api {
+    /// A signed share may invoke session-less actions only while the link
+    /// still exists. Do not convert a link into an account or trust its
+    /// historical permission.
+    pub(super) async fn active_link(&self, headers: &HeaderMap) -> Result<(), AuthError> {
+        let link = self.parse_link(headers)?;
+        let mut db = self.pool.acquire().await?;
+        link.current(&mut db, false).await?;
+        Ok(())
+    }
+
     pub(super) async fn test_credential(&self, headers: &HeaderMap) -> Result<(), AuthError> {
         match self.authenticate(headers).await {
             Ok(_) => Ok(()),
@@ -143,12 +153,7 @@ impl Api {
                 self.record_token_use(&key);
                 Ok(())
             }
-            Err(AuthError::TOKEN) => {
-                let link = self.parse_link(headers)?;
-                let mut db = self.pool.acquire().await?;
-                link.current(&mut db, false).await?;
-                Ok(())
-            }
+            Err(AuthError::TOKEN) => self.active_link(headers).await,
             Err(other) => Err(other),
         }
     }
@@ -280,7 +285,15 @@ pub(super) async fn renew(
     }
     let link = api.parse_link(&headers)?;
     let mut tx = api.pool.begin().await?;
-    link.current(&mut tx, true).await?;
+    // Echo's v1 handler reports a missing resource for a removed share.
+    // The v2 caller receives the existing explicit revoked-link error.
+    if let Err(error) = link.current(&mut tx, true).await {
+        return Err(if error == REVOKED && api.legacy {
+            MISSING
+        } else {
+            error
+        });
+    }
     let row = find(&mut tx, &link.0.hash, false).await?;
     if row.id != link.0.id || row.scope.project_id != link.0.project_id {
         return Err(REVOKED);

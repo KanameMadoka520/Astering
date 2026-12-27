@@ -1,6 +1,6 @@
 //! OpenID Connect transport and callback. Keep identity binding and token
 //! validation in this crate, network and project administration in the host.
-use crate::{Api, AuthError, Identity, IdentityConfig};
+use crate::{Api, AuthError, Identity, IdentityConfig, handshake};
 use astering_partial::object::NamedJson;
 use axum::{
     Extension,
@@ -321,9 +321,14 @@ impl Identity {
 pub(super) struct Callback {
     code: String,
     redirect_url: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "handshake::zero")]
     totp_passcode: String,
     nonce: Option<String>,
+    // The provider configuration is authoritative, never callback input.
+    #[serde(rename = "scope")]
+    _scope: Option<String>,
+    #[serde(flatten)]
+    extra: handshake::Extra,
 }
 pub(super) async fn callback(
     State(api): State<Api>,
@@ -332,7 +337,8 @@ pub(super) async fn callback(
     Path(provider): Path<String>,
     input: Result<NamedJson<Callback>, JsonRejection>,
 ) -> Outcome<Response> {
-    let body = input?.0;
+    let body = handshake::document(input, api.legacy, REJECTED)?;
+    handshake::validate(&body.extra, api.legacy)?;
     let all = api.config.openid.as_ref().ok_or(REJECTED)?;
     let entry = all.entries.get(&provider).ok_or(REJECTED)?;
     if !short(&body.code, 8192)

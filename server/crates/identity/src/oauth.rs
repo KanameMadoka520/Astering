@@ -1,7 +1,7 @@
 //! Native-app authorization. Codes are one-use even on a failed exchange.
 //! OAuth accepts only explicit JSON/form token fields, never a browser cookie.
 use crate::{
-    Api, AuthError, Identity, local, sessions,
+    Api, AuthError, Identity, handshake, local, sessions,
     token::{self, Delivery},
 };
 use astering_partial::object::{NamedJson, Object};
@@ -43,24 +43,40 @@ const GRANT: AuthError = invalid(
 );
 
 #[derive(Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub(super) struct Authorize {
+    #[serde(deserialize_with = "handshake::zero")]
     response_type: String,
+    #[serde(deserialize_with = "handshake::zero")]
     client_id: String,
+    #[serde(deserialize_with = "handshake::zero")]
     redirect_uri: String,
+    #[serde(deserialize_with = "handshake::zero")]
     code_challenge: String,
+    #[serde(deserialize_with = "handshake::zero")]
     code_challenge_method: String,
+    #[serde(deserialize_with = "handshake::zero")]
     state: String,
+    #[serde(flatten)]
+    extra: handshake::Extra,
 }
 #[derive(Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 struct Exchange {
+    #[serde(deserialize_with = "handshake::zero")]
     grant_type: String,
+    #[serde(deserialize_with = "handshake::zero")]
     code: String,
+    #[serde(deserialize_with = "handshake::zero")]
     client_id: String,
+    #[serde(deserialize_with = "handshake::zero")]
     redirect_uri: String,
+    #[serde(deserialize_with = "handshake::zero")]
     code_verifier: String,
+    #[serde(deserialize_with = "handshake::zero")]
     refresh_token: String,
+    #[serde(flatten)]
+    extra: handshake::Extra,
 }
 
 fn redirect(value: &str) -> bool {
@@ -114,8 +130,20 @@ pub(super) async fn authorize(
             "API tokens cannot be used to authorize OAuth clients",
         ));
     }
-    let actor = api.config.parse_access(&headers)?;
-    let fields = input?.0;
+    let actor = match api.config.parse_access(&headers) {
+        Ok(actor) => actor,
+        Err(AuthError::TOKEN) => {
+            api.active_link(&headers).await?;
+            return Err(AuthError::new(
+                StatusCode::FORBIDDEN,
+                1023,
+                "This action requires a user account.",
+            ));
+        }
+        Err(error) => return Err(error),
+    };
+    let fields = handshake::document(input, api.legacy, handshake::BAD_BODY)?;
+    handshake::validate(&fields.extra, api.legacy)?;
     if fields.response_type != "code" {
         return Err(invalid(0, "response_type must be 'code'"));
     }
@@ -186,7 +214,7 @@ impl Grant {
     }
 }
 
-fn parse(headers: &HeaderMap, body: &[u8]) -> Result<Exchange, AuthError> {
+fn parse(headers: &HeaderMap, body: &[u8], legacy: bool) -> Result<Exchange, AuthError> {
     let mut types = headers.get_all(CONTENT_TYPE).iter();
     let content = types
         .next()
@@ -208,12 +236,19 @@ fn parse(headers: &HeaderMap, body: &[u8]) -> Result<Exchange, AuthError> {
         {
             return Err(invalid(0, "invalid form body"));
         }
-        let fields = url::form_urlencoded::parse(body).into_owned();
-        return Exchange::deserialize(serde::de::value::MapDeserializer::<
-            _,
-            serde::de::value::Error,
-        >::new(fields))
-        .map_err(|_| invalid(0, "invalid form body"));
+        // Keep individual pairs so a repeated credential cannot disappear
+        // into a map. All form values are non-null strings.
+        let fields = url::form_urlencoded::parse(body)
+            .into_owned()
+            .map(|(key, value)| (key, serde_json::Value::String(value)));
+        let form = Exchange::deserialize(
+            serde::de::value::MapDeserializer::<_, serde_json::Error>::new(fields),
+        )
+        .map_err(|_| invalid(0, "invalid form body"))?;
+        if !form.extra.is_empty() {
+            return Err(invalid(0, "invalid form body"));
+        }
+        return Ok(form);
     }
     if !content.eq_ignore_ascii_case("application/json") {
         return Err(AuthError::new(
@@ -222,9 +257,15 @@ fn parse(headers: &HeaderMap, body: &[u8]) -> Result<Exchange, AuthError> {
             "Expected a JSON or form body.",
         ));
     }
-    serde_json::from_slice::<Object<Exchange>>(body)
-        .map(|exchange| exchange.0)
-        .map_err(|_| AuthError::VALIDATION)
+    let Object(fields) = serde_json::from_slice::<Object<Exchange>>(body).map_err(|_| {
+        if legacy {
+            handshake::BAD_BODY
+        } else {
+            AuthError::VALIDATION
+        }
+    })?;
+    handshake::validate(&fields.extra, legacy)?;
+    Ok(fields)
 }
 
 pub(super) async fn exchange(
@@ -233,7 +274,7 @@ pub(super) async fn exchange(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, AuthError> {
-    let input = parse(&headers, &body)?;
+    let input = parse(&headers, &body, api.legacy)?;
     match input.grant_type.as_str() {
         "authorization_code" => {}
         "refresh_token" => {
@@ -298,12 +339,13 @@ mod tests {
     fn exchange_requires_named_json_fields() {
         let mut h = HeaderMap::new();
         h.insert(CONTENT_TYPE, "application/json".parse().unwrap());
-        assert!(parse(&h, br#"["refresh_token","","","","","xyz"]"#).is_err());
-        assert!(parse(&h, br#"[]"#).is_err());
+        assert!(parse(&h, br#"["refresh_token","","","","","xyz"]"#, false).is_err());
+        assert!(parse(&h, br#"[]"#, false).is_err());
         assert_eq!(
             parse(
                 &h,
-                br#"{"grant_type":"refresh_token","refresh_token":"xyz"}"#
+                br#"{"grant_type":"refresh_token","refresh_token":"xyz"}"#,
+                false
             )
             .unwrap()
             .refresh_token,
@@ -321,12 +363,12 @@ mod tests {
                 .unwrap(),
         );
         assert_eq!(
-            parse(&h, b"grant_type=refresh_token&refresh_token=xyz")
+            parse(&h, b"grant_type=refresh_token&refresh_token=xyz", false)
                 .unwrap()
                 .refresh_token,
             "xyz"
         );
-        assert!(parse(&h, b"code=1&code=2").is_err());
-        assert!(parse(&h, b"code=%2").is_err());
+        assert!(parse(&h, b"code=1&code=2", false).is_err());
+        assert!(parse(&h, b"code=%2", false).is_err());
     }
 }

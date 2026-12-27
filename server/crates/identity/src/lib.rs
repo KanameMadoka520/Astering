@@ -29,6 +29,7 @@ mod replay;
 pub use recovery::{AccountMail, Notice};
 mod error;
 mod external;
+mod handshake;
 pub mod ldap;
 mod link;
 mod local;
