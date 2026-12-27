@@ -7,6 +7,8 @@
 	import { signIn, Failure, type Session, type SignIn } from './core/session'
 	import { readEntry, takeEntry, type Entry } from './access/entry'
 	import { takeInvitation } from './guest/invitation'
+	import { firstBoard, type CatalogBoard } from './core/projectPages'
+	import { projectIndex } from './core/projects'
 	import { Navigation } from './core/navigation.svelte'
 	import { clearBoardPreferences } from './board/preferences'
 	import type { Lang } from './board/types'
@@ -17,6 +19,7 @@
 	import { readPreference, writePreference, type Theme } from './shell/prefs'
 
 	let session = $state.raw<Session>()
+	let opening = $state.raw<CatalogBoard>()
 	let notice = $state<LoginNotice>()
 	let pending = $state(true),
 		offline = $state(false)
@@ -61,6 +64,7 @@
 		authenticating = undefined
 		session?.close()
 		session = undefined
+		opening = undefined
 		displayFor()
 		clearBoardPreferences()
 		pending = false
@@ -122,6 +126,17 @@
 		partialSignOut = false
 		remoteChange = 0
 		session = next
+		opening = undefined
+		if (!entry && nav.current.name === 'project' && !next.guest && next.user.id) {
+			// The token, profile and account-generation checks above all finished.
+			// Start the same catalog query that Shell will observe while it mounts.
+			void next.cache.prefetchQuery(
+				projectIndex(next, (items) => {
+					if (session === next && generation === cycle && !next.signal.aborted)
+						opening = firstBoard(items, nav.current)
+				}),
+			)
+		}
 		if (entry?.kind === 'remove')
 			nav.go('/user/settings/deletion#accountDeletionConfirm=' + entry.token, true)
 		if (entry?.kind !== 'authorize') entry = undefined
@@ -129,6 +144,12 @@
 		offline = false
 		displayFor(next)
 		if (req.kind !== 'resume') channel?.publish()
+		else if (pending && !entry && nav.current.name === 'project') {
+			// Let the SDK dispatch its signed GET before mounting the synchronous
+			// shell. Do not wait on the network, defer account changes or block a
+			// deliberate login. A hidden tab still uses a normal task, not rAF.
+			await new Promise<void>((ready) => setTimeout(ready))
+		}
 	}
 	function language() {
 		lang = lang === 'en' ? 'zh-CN' : 'en'
@@ -263,7 +284,7 @@
 {:else if session}
 	{#key session}
 		<QueryClientProvider client={session.cache}>
-			<Shell {credentials} {session} {lang} {language} {theme} {appearance} {nav} {exit} />
+			<Shell bind:opening {credentials} {session} {lang} {language} {theme} {appearance} {nav} {exit} />
 		</QueryClientProvider>
 	{/key}
 {:else}

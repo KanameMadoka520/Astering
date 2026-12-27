@@ -15,7 +15,7 @@ import type {
 } from '@sdk/types.gen'
 import { Failure, type Session } from './session'
 
-export const projectIndex = (session: Session) => ({
+export const projectIndex = (session: Session, first?: (items: readonly Project[]) => void) => ({
 	queryKey: ['projects'],
 	queryFn: async ({ signal }: { signal: AbortSignal }) => {
 		const list = await projectPages(
@@ -25,6 +25,17 @@ export const projectIndex = (session: Session) => ({
 					query: { expand: 'permissions', is_archived: true, page, per_page: 50 },
 					signal: active,
 				})
+				if (
+					first &&
+					page === 1 &&
+					data.items?.length &&
+					Number.isSafeInteger(data.total_pages) &&
+					data.total_pages! > 1
+				) {
+					active.throwIfAborted()
+					session.check()
+					first(data.items)
+				}
 				return data
 			},
 			AbortSignal.any([session.signal, signal]),

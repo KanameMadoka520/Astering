@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { projectPages } from './projectPages'
+import { firstBoard, projectPages } from './projectPages'
 const first = { items: [{ id: 1 }], total_pages: 5 }
 const lifetime = () => new AbortController().signal
 describe('project catalog', () => {
@@ -67,5 +67,46 @@ describe('project catalog', () => {
 		expect(read).toHaveBeenCalledTimes(4)
 		await expect(projectPages(read, controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
 		expect(read).toHaveBeenCalledTimes(4)
+	})
+})
+
+describe('first authenticated board page', () => {
+	const view = { id: 17, project_id: 7, view_kind: 'kanban' as const }
+	const project = { id: 7, max_permission: 1, views: [view] }
+	const route = { name: 'project', project: 7, view: 17 }
+	it('uses the exact view returned by the account directory, including read only', () => {
+		const read = { ...project, max_permission: 0 }
+		expect(firstBoard([read], route)).toEqual({ project: read, view })
+	})
+	it.each([
+		{ project: -7 },
+		{ project: null },
+		{ view: null },
+		{ view: -17 },
+		{ project: 0 },
+		{ view: 3.14 },
+		{ view: Infinity },
+		{ view: Number.MAX_SAFE_INTEGER + 1 },
+		{ name: 'task' },
+		{ name: 'filters' },
+		{ name: 'layouts' },
+	])('never infers an unconfirmed target (%o)', (change) => {
+		expect(firstBoard([project], { ...route, ...change })).toBeUndefined()
+	})
+	it.each([
+		{ is_archived: true },
+		{ max_permission: undefined },
+		{ max_permission: -1 },
+		{ max_permission: 3 },
+		{ id: -12 },
+		{ views: [] },
+		{ views: [{ ...view, project_id: 8 }] },
+		{ views: [{ ...view, view_kind: 'list' as const }] },
+		{ views: [{ ...view, id: 42 }] },
+	])('rejects mismatched or unavailable permissions and views (%o)', (change) => {
+		expect(firstBoard([{ ...project, ...change }], route)).toBeUndefined()
+	})
+	it('keeps the first server occurrence, even when a duplicate appears valid', () => {
+		expect(firstBoard([{ ...project, views: [] }, project], route)).toBeUndefined()
 	})
 })

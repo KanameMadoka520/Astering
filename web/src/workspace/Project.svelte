@@ -12,6 +12,7 @@
 		nav,
 		scope,
 		masked = $bindable(false),
+		waiting = false,
 	}: {
 		session: Session
 		project: Project
@@ -20,13 +21,14 @@
 		nav: Navigation
 		scope?: import('../filters/access').FilterScope
 		masked?: boolean
+		waiting?: boolean
 	} = $props()
 
 	let zh = $derived(lang === 'zh-CN')
 </script>
 
 {#if view.view_kind === 'kanban'}
-	<BoardPage {session} {project} {view} {lang} {nav} {scope} bind:masked />
+	<BoardPage {waiting} {session} {project} {view} {lang} {nav} {scope} bind:masked />
 {:else}
 	{#await import('../views/Views.svelte')}
 		<div role="status" class="stage">{zh ? '正在打开项目视图…' : 'Opening project view…'}</div>

@@ -5,13 +5,20 @@
 	// another asynchronous import after a successful module load.
 	let loaded: typeof import('./DetailFields.svelte') | undefined
 	let asset: string | undefined
-	function fields() {
-		if (loaded) return loaded
+	let pending: Promise<typeof import('./DetailFields.svelte')> | undefined
+	// An explicit card activation can start the static module before route
+	// updates, focus and layout. The drawer consumes the same result or error.
+	export function beginFields() {
+		if (loaded || pending) return
 		const links = document.head.getElementsByTagName('link')
 		const start = links.length
-		const pending = import('./DetailFields.svelte').then((component) => (loaded = component))
+		pending = import('./DetailFields.svelte').then((component) => (loaded = component))
 		asset ??= detailAsset(links, start)
-		return pending
+		void pending.catch(() => {})
+	}
+	function fields() {
+		beginFields()
+		return loaded ?? pending!
 	}
 </script>
 

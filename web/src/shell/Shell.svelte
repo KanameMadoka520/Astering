@@ -1,6 +1,7 @@
 <script lang="ts">
 	import Activity from '../instruments/Activity.svelte'
 	import { scheduled } from '../management/access'
+	import type { CatalogBoard } from '../core/projectPages'
 	import { viewIdentity } from '../core/viewIdentity'
 	import ProjectView from '../workspace/Project.svelte'
 	import SignOutAll from './SignOutAll.svelte'
@@ -64,6 +65,7 @@
 	import Control from '../speech/Control.svelte'
 	import Companion from '../conversations/Companion.svelte'
 	let {
+		opening = $bindable(),
 		credentials,
 		session,
 		lang,
@@ -73,6 +75,7 @@
 		appearance,
 		theme,
 	}: {
+		opening?: CatalogBoard
 		credentials: Cooldown
 		session: Session
 		lang: Lang
@@ -83,7 +86,7 @@
 		appearance: (v: Theme) => void
 	} = $props()
 	const tracker = untrack(() => provideTracking(session, nav))
-	const projects = createQuery(() => projectIndex(session))
+	const projects = createQuery(() => ({ ...projectIndex(session), retryOnMount: false }))
 	const direct = createQuery(() => taskQuery(session, nav.current.name === 'task' ? nav.current.task : null))
 	let route = $derived(nav.current)
 	let records = $derived((projects.data ?? []).filter((p) => (p.id ?? 0) > 0))
@@ -94,6 +97,24 @@
 			? project?.views?.find((v) => v.id === route.view)
 			: defaultView(project, session.user.settings),
 	)
+	// Use a single keyed observer from the first confirmed page through
+	// the full catalog. Discard its hint on success or error, so a later
+	// permission change can never revive the original project snapshot.
+	let target = $derived(
+		route.name !== 'project'
+			? undefined
+			: project && view
+				? { project, view }
+				: projects.isPending &&
+					  opening &&
+					  route.project === opening.project.id &&
+					  route.view === opening.view.id
+					? opening
+					: undefined,
+	)
+	$effect(() => {
+		if (!projects.isPending && opening) opening = undefined
+	})
 	let zh = $derived(lang === 'zh-CN')
 	let online = $state(navigator.onLine),
 		expanded = $state(readPreference('rail', ['open', 'closed'], 'closed') === 'open')
@@ -696,6 +717,20 @@
 					<page.default {session} {nav} {lang} projects={records} />
 				{/if}
 			{:catch}<ModuleIssue {zh} {nav} />{/await}
+		{:else if target}
+			{#key viewIdentity(target.project.id!, target.view)}
+				<Place {session} project={target.project} masked={masked || projects.isPending}>
+					<ProjectView
+						project={target.project}
+						view={target.view}
+						{session}
+						{lang}
+						{nav}
+						waiting={projects.isPending}
+						bind:masked
+					/>
+				</Place>
+			{/key}
 		{:else if projects.isPending}
 			<div class="stage" role="status">{zh ? '正在读取项目与访问权限…' : 'Loading projects and access…'}</div>
 		{:else if route.name === 'settings'}
@@ -815,12 +850,6 @@
 				{:then page}
 					<page.default {project} {lang} {session} {nav} />
 				{:catch}<ModuleIssue {zh} {nav} />{/await}
-			{/key}
-		{:else if route.name === 'project' && project && view}
-			{#key viewIdentity(project.id!, view)}
-				<Place {session} {project} {masked}>
-					<ProjectView {project} {view} {session} {lang} {nav} bind:masked />
-				</Place>
 			{/key}
 		{:else if route.name === 'task' && direct.isPending}
 			<div class="stage" role="status">{zh ? '正在定位任务…' : 'Locating task…'}</div>

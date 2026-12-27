@@ -29,6 +29,7 @@
 	import type { BoardModel } from './model.svelte'
 	import TitleEdit from './TitleEdit.svelte'
 	import Cover from './Cover.svelte'
+	import { beginFields } from './Detail.svelte'
 
 	let {
 		board,
@@ -101,7 +102,10 @@
 	const select = (event: MouseEvent) => {
 		if (drag.suppress || board.mask) return
 		if ((event.ctrlKey || event.metaKey) && checkable) void board.toggle(task)
-		else board.open(lane, task)
+		else {
+			board.open(lane, task)
+			beginFields()
+		}
 	}
 	function move() {
 		if (!drag.suppress && !pending && writable && board.manual) {

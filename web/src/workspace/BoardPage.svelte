@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onNextPeriod } from '../tasks/periods'
-	import { untrack } from 'svelte'
+	import { untrack, onDestroy } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import type { Project, ProjectView, Lang } from '../board/types'
 	import type { Navigation } from '../core/navigation.svelte'
@@ -17,6 +17,7 @@
 		nav,
 		scope,
 		masked = $bindable(false),
+		waiting = false,
 	}: {
 		session: Session
 		project: Project
@@ -25,17 +26,26 @@
 		nav: Navigation
 		scope?: import('../filters/access').FilterScope
 		masked?: boolean
+		waiting?: boolean
 	} = $props()
 	const source = untrack(() => boardSource(session, project, view))
 	const board = createQuery(() => source.getBoard)
-	const detail = createQuery(() => taskQuery(session, nav.current.task))
+	const detail = createQuery(() => taskQuery(session, waiting ? null : nav.current.task))
 	let zh = $derived(lang === 'zh-CN')
-	$effect(() =>
-		onNextPeriod(
+	// A failed or interrupted catalog must not leave the provisional
+	// response available for a later retry after permissions change.
+	let provisional = untrack(() => waiting)
+	onDestroy(() => {
+		if (provisional) session.cache.removeQueries({ queryKey: source.getBoard.queryKey, exact: true })
+	})
+	$effect(() => {
+		if (waiting) return
+		provisional = false
+		return onNextPeriod(
 			(board.data ?? []).map((b) => b.tasks),
 			() => void board.refetch(),
-		),
-	)
+		)
+	})
 </script>
 
 <!-- The route owns the query and its AbortSignal. Start loading the renderer
@@ -43,7 +53,9 @@
 {#await import('../board/Board.svelte')}
 	<div role="status" class="stage">{zh ? '正在打开看板…' : 'Opening board…'}</div>
 {:then page}
-	{#if board.isError}
+	{#if waiting}
+		<div role="status" class="stage">{zh ? '正在读取项目与访问权限…' : 'Loading projects and access…'}</div>
+	{:else if board.isError}
 		<Issue error={board.error} {lang} retry={() => board.refetch()} />
 	{:else if !board.data}
 		<div role="status" class="stage">{zh ? '正在加载栏目和任务…' : 'Loading columns and tasks…'}</div>
