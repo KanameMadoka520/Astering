@@ -1,11 +1,11 @@
 <script lang="ts">
-	import { onMount } from 'svelte'
+	import { onMount, untrack } from 'svelte'
 	import { Layers3, Maximize2, Minus, Plus, RotateCcw } from '@lucide/svelte'
 	import type { Book, Space, Context } from './model'
 	import { pad, kindName } from './model'
 	import { COMPASS_KINDS } from './constants'
 	import { readPreference } from '../shell/prefs'
-	import { qualityLevel } from '../terrain/schedule'
+	import { observeDisplay, qualityLevel, type Display } from '../terrain/schedule'
 	import type { Orrery } from './orrery'
 	let {
 		lang,
@@ -22,10 +22,34 @@
 	} = $props()
 	let zh = $derived(lang === 'zh-CN')
 	let leaders: SVGSVGElement
-	let stage: HTMLCanvasElement,
+	let host: HTMLDivElement
+	let stage = $state<HTMLCanvasElement>(),
 		control = $state.raw<Orrery | undefined>()
 	let ready = $state(false),
 		open = $state(false)
+	const mode = untrack(() =>
+		readPreference(
+			'terrain.' + session.user.id + '.quality',
+			['auto', 'fine', 'standard', 'eco', 'static'] as const,
+			'auto',
+		),
+	)
+	let display = $state.raw<Display>()
+	let explicit = $state(false)
+	let failed = $state(false)
+	let level = $derived(
+		!display || mode === 'static'
+			? 'static'
+			: explicit
+				? 'eco'
+				: display.reduced
+					? 'static'
+					: qualityLevel(mode, display.width, display.device, false),
+	)
+	let render = $derived(
+		!failed && level !== 'static' && display?.visible && display.width > 0 && display.height > 0,
+	)
+	const view = { ax: 0.46, ay: 0.54, z: 1, open: 0 }
 	const uid = $props.id()
 	let vector = $derived(COMPASS_KINDS.findIndex((k) => k === selected))
 	function choose(i: number) {
@@ -35,41 +59,43 @@
 	$effect(() => {
 		control?.select(vector)
 	})
-	onMount(() => {
-		const mode = readPreference(
-			'terrain.' + session.user.id + '.quality',
-			['auto', 'fine', 'standard', 'eco', 'static'] as const,
-			'auto',
-		)
-		const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
-		const level = qualityLevel(mode, stage.clientWidth, navigator, reduced)
-		if (level === 'static' || reduced) return
+	onMount(() => observeDisplay(host, (next) => (display = next)))
+	$effect(() => {
+		const canvas = stage
+		const detail = level
+		if (!canvas || !render || detail === 'static') return
 		let alive = true
 		function shutdown() {
 			alive = false
 			ready = false
+			drag = undefined
 			control?.dispose()
 			control = undefined
 		}
+		function fallback() {
+			if (alive) failed = true
+		}
 		import('./orrery')
 			.then(({ instrument }) => {
-				if (alive)
-					control = instrument(
-						stage,
-						level,
-						getComputedStyle(stage).getPropertyValue('--cs-hot').trim() || '#9bffdd',
-						choose,
-						shutdown,
-						(value) => (ready = value),
-						leaders,
-					)
+				if (!alive) return
+				control = instrument(
+					canvas,
+					detail,
+					getComputedStyle(canvas).getPropertyValue('--cs-hot').trim() || '#9bffdd',
+					choose,
+					fallback,
+					(value) => (ready = value),
+					leaders,
+					view,
+				)
+				if (!control) fallback()
 			})
-			.catch(shutdown)
+			.catch(fallback)
 		return shutdown
 	})
 	let drag: { id: number; x: number; y: number; travel: number } | undefined
 	function down(e: PointerEvent) {
-		if (e.button !== 0 || !e.isPrimary || !ready) return
+		if (e.button !== 0 || !e.isPrimary || !ready || !stage) return
 		stage.setPointerCapture(e.pointerId)
 		drag = { id: e.pointerId, x: e.clientX, y: e.clientY, travel: 0 }
 	}
@@ -93,8 +119,8 @@
 	}
 </script>
 
-<div class="instrument" data-theme={space.theme}>
-	<div class="scope">
+<section class="instrument" aria-label={zh ? '星图仪' : 'Orrery'} data-theme={space.theme}>
+	<div class="scope" bind:this={host}>
 		<span class="code" aria-hidden="true">A · ORBIT / {pad(space.id)}</span>
 		{#if !ready}
 			<svg viewBox="-250 -158 500 316" aria-hidden="true" class="still">
@@ -130,16 +156,19 @@
 				</g>
 			</svg>
 		{/if}
-		<canvas
-			class={{ ready }}
-			aria-hidden="true"
-			bind:this={stage}
-			onpointerdown={down}
-			onpointermove={move}
-			onpointerup={up}
-			onpointercancel={() => (drag = undefined)}
-		></canvas>
-		<svg class="leaders" aria-hidden="true" bind:this={leaders}>
+		{#if render}
+			{#key level}<canvas
+					class={{ ready }}
+					aria-hidden="true"
+					bind:this={stage}
+					onpointerdown={down}
+					onpointermove={move}
+					onpointerup={up}
+					onpointercancel={() => (drag = undefined)}
+					onlostpointercapture={() => (drag = undefined)}
+				></canvas>{/key}
+		{/if}
+		<svg class={['leaders', { ready }]} aria-hidden="true" bind:this={leaders}>
 			{#each COMPASS_KINDS as k, i}
 				<g color={selected === k ? 'var(--cs-hot)' : '#fff'}>
 					<path fill="none" stroke="currentColor" />
@@ -167,6 +196,17 @@
 				</button>
 				<button aria-label={zh ? '复位' : 'Reset'} onclick={reset}><RotateCcw size={15} /></button>
 			</div>
+		{:else if mode !== 'static' && (level === 'static' || failed)}
+			<div class="tools">
+				<button
+					onclick={() => {
+						explicit = true
+						failed = false
+					}}
+				>
+					{zh ? '打开三维星图仪' : 'Enable 3D'}
+				</button>
+			</div>
 		{/if}
 	</div>
 	<div class="key">
@@ -193,7 +233,7 @@
 			</button>
 		</div>
 	</div>
-</div>
+</section>
 
 <style>
 	.leaders {
@@ -204,6 +244,9 @@
 		width: 100%;
 		height: 100%;
 		font: 600 11px var(--mono);
+	}
+	.leaders:not(.ready) {
+		visibility: hidden;
 	}
 	.instrument {
 		display: grid;
@@ -251,7 +294,7 @@
 		height: 100%;
 	}
 	canvas.ready {
-		touch-action: pan-y;
+		touch-action: pan-y pinch-zoom;
 		cursor: grab;
 	}
 	canvas.ready:active {
@@ -318,6 +361,8 @@
 	}
 	i {
 		font: 11px var(--mono);
+		white-space: nowrap;
+		flex: none;
 		opacity: 0.75;
 	}
 	@container compass (max-width:680px) {
@@ -332,16 +377,62 @@
 			min-height: 44px;
 		}
 		.scope {
-			min-height: 215px;
-			height: clamp(215px, 62cqw, 328px);
+			/* Keep the projected rings clear of the identifier and touch targets. */
+			--tools-height: 60px;
+			--title-height: 26px;
+			height: calc(clamp(184px, 62cqw, 296px) + var(--tools-height) + var(--title-height));
+			min-height: 0;
+		}
+		.scope::after {
+			inset: var(--title-height) 10% var(--tools-height);
+		}
+		.code {
+			top: 7px;
+			left: 16px;
+			font-size: 10px;
+		}
+		canvas,
+		.still,
+		.leaders {
+			top: var(--title-height);
+			height: calc(100% - var(--tools-height) - var(--title-height));
 		}
 		.key {
 			padding: 10px 8px;
 			border-left: 0;
 		}
+		.tools {
+			inset: auto 8px 8px;
+		}
 		.tools button {
 			min-width: 44px;
 			min-height: 44px;
+		}
+		.tools button:first-child {
+			flex: 1;
+		}
+		.tools button :global(svg) {
+			flex: none;
+		}
+	}
+	@container lens (width < 25rem) {
+		.selectors {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+	}
+	@container lens (width < 17rem) {
+		.selectors {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.scope {
+			--tools-height: 110px;
+		}
+		.tools {
+			display: grid;
+			grid-template-columns: repeat(3, minmax(0, 1fr));
+		}
+		.tools button:first-child {
+			grid-column: 1/-1;
 		}
 	}
 </style>

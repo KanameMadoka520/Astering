@@ -5,6 +5,66 @@ type Hardware = {
 	hardwareConcurrency?: number
 	connection?: { saveData?: boolean; effectiveType?: string }
 }
+export type Display = {
+	width: number
+	height: number
+	reduced: boolean
+	visible: boolean
+	device: Hardware
+}
+
+/** Snapshot mutable browser signals. Reading navigator.connection in a derived
+ * value alone won't notify a mounted scene when the network changes. */
+export function observeDisplay(host: HTMLElement, update: (next: Display) => void) {
+	const media = matchMedia('(prefers-reduced-motion: reduce)')
+	const device: Hardware = navigator
+	const connection = device.connection
+	let width = 0,
+		height = 0,
+		visible = false
+	function sync() {
+		update({ width, height, visible: visible && !document.hidden, reduced: media.matches, device })
+	}
+	const viewport = new IntersectionObserver((entries) => {
+		const last = entries.at(-1)
+		visible = !!last?.isIntersecting
+		sync()
+	})
+	const size = new ResizeObserver(([entry]) => {
+		if (!entry) return
+		width = entry.contentRect.width
+		height = entry.contentRect.height
+		sync()
+	})
+	media.addEventListener('change', sync)
+	document.addEventListener('visibilitychange', sync)
+	if (connection instanceof EventTarget) connection.addEventListener('change', sync)
+	viewport.observe(host)
+	size.observe(host)
+	sync()
+	return () => {
+		viewport.disconnect()
+		size.disconnect()
+		media.removeEventListener('change', sync)
+		document.removeEventListener('visibilitychange', sync)
+		if (connection instanceof EventTarget) connection.removeEventListener('change', sync)
+	}
+}
+
+// Count slow frames only within one continuous movement. Idle time between
+// two separate clicks is not evidence that the renderer missed a frame.
+export function slowFrames(threshold: number, limit: number) {
+	let count = 0
+	return (elapsed: number) => {
+		// At less than ten frames per second a complete camera move can be
+		// over before four samples arrive. Two such frames justify a drop.
+		count = elapsed > threshold ? count + (elapsed > 100 ? 2 : 1) : 0
+		if (count < limit) return false
+		count = 0
+		return true
+	}
+}
+
 export function qualityLevel(
 	mode: Quality,
 	width: number,

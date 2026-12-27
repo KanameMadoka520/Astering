@@ -16,7 +16,7 @@ import {
 	WebGLRenderer,
 } from 'three'
 import { fragment, vertex } from './ink'
-import { pixels, sleep, wake } from './schedule'
+import { pixels, sleep, slowFrames, wake } from './schedule'
 import { stations3d } from './sites'
 import type { Detail, Schedule, Site, TerrainGeometry } from './types'
 
@@ -78,11 +78,13 @@ function terrain({ scene, detail, signal }: Mount): Promise<TerrainGeometry> {
 		}
 		const deadline = setTimeout(fail, 12_000)
 		signal.addEventListener('abort', cancel, { once: true })
-		worker.onerror = fail
+		worker.onerror = (event) => {
+			event.preventDefault()
+			fail()
+		}
 		worker.onmessageerror = fail
 		worker.onmessage = ({ data }: { data: TerrainGeometry }) => {
 			finish()
-			cache = { key, model: data }
 			resolve(data)
 		}
 		worker.postMessage({ scene, detail })
@@ -100,14 +102,40 @@ const azimuth = -0.115
 export async function mount(options: Mount): Promise<Schedule> {
 	const { element, signal, scene, detail, onready, onproject, onerror } = options
 	const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-	const { vertices, indices, normals, shadow, extent } = await terrain(options)
 	signal.throwIfAborted()
 	occupant?.dispose()
 	clearTimeout(idle)
-	// One canvas follows the active scene. A renderer without multisampling is used in economy mode.
+	// Acquire a usable context first. On devices with WebGL disabled no worker
+	// should start, and no mesh should be kept waiting for a renderer.
 	const antialias = detail !== 'eco'
 	if (owned && owned.getContext().getContextAttributes()?.antialias !== antialias) release(owned, true)
-	const renderer = (owned ??= new WebGLRenderer({ alpha: true, antialias, powerPreference: 'low-power' }))
+	if (!owned) {
+		const canvas = document.createElement('canvas')
+		const context = canvas.getContext('webgl2', { alpha: true, antialias, powerPreference: 'low-power' })
+		if (!context) throw new Error('WebGL unavailable')
+		try {
+			owned = new WebGLRenderer({ canvas, context, alpha: true, antialias })
+		} catch (error) {
+			context.getExtension('WEBGL_lose_context')?.loseContext()
+			throw error
+		}
+	}
+	const renderer = owned
+	const cancel = () => release(renderer, false)
+	signal.addEventListener('abort', cancel, { once: true })
+	let data: TerrainGeometry
+	try {
+		data = await terrain(options)
+		signal.throwIfAborted()
+		if (renderer.getContext().isContextLost()) throw new Error('Context lost during generation')
+	} catch (error) {
+		if (!signal.aborted) release(renderer, true)
+		throw error
+	} finally {
+		signal.removeEventListener('abort', cancel)
+	}
+	cache = { key: scene + '/' + detail, model: data }
+	const { vertices, indices, normals, shadow, extent } = data
 	const canvas = renderer.domElement
 	canvas.setAttribute('aria-hidden', 'true')
 	canvas.style.cssText = 'display:block;width:100%;height:100%;pointer-events:none'
@@ -160,31 +188,40 @@ export async function mount(options: Mount): Promise<Schedule> {
 		ratio = 0,
 		scale = 1
 	let last = 0,
-		frames = 0,
-		slow = 0
+		frames = 0
+	const slow = slowFrames(26, 4)
 	let tracking: { pointer: number; x: number; y: number; angle: number; tilt: number } | undefined
 	let dropped = false,
 		released = false
 	const lifecycle = new AbortController()
 	const bind = { signal: lifecycle.signal }
-	const resize = new ResizeObserver(() => wake(render))
+	const resize = new ResizeObserver(() => {
+		if (width !== element.clientWidth || height !== element.clientHeight) wake(render)
+	})
+	// Slow frames and the clamp on their time steps must not extend a camera
+	// movement indefinitely. Each fresh action replaces the previous target.
+	let settleAt = 0
+	function move() {
+		settleAt = performance.now() + 360
+		wake(render)
+	}
 	const control: Schedule = {
 		focus(index) {
 			if (selected === index) return
 			selected = index
 			targetOffset = (index - 1) * 0.067
-			wake(render)
+			move()
 		},
 		top(overhead) {
 			targetPitch = overhead ? 1.52 : initial
 			targetYaw = overhead ? 0 : azimuth
-			wake(render)
+			move()
 		},
 		reset() {
 			targetOffset = 0
 			targetYaw = azimuth
 			targetPitch = initial
-			wake(render)
+			move()
 		},
 		dispose() {
 			if (released) return
@@ -211,13 +248,8 @@ export async function mount(options: Mount): Promise<Schedule> {
 		const w = element.clientWidth,
 			h = element.clientHeight
 		if (!w || !h) return
-		const gap = now - last
-		if (options.adapt && frames > 4 && gap < 120 && gap > 26 && scale > 0.65) {
-			if (++slow >= 4) {
-				scale *= 0.78
-				slow = 0
-			}
-		}
+		const gap = last ? now - last : 16.67
+		if (options.adapt && scale > 0.65 && slow(gap)) scale *= 0.78
 		const dpr = pixels(detail, w, h, devicePixelRatio) * scale
 		if (w !== width || h !== height || dpr !== ratio) {
 			width = w
@@ -226,12 +258,13 @@ export async function mount(options: Mount): Promise<Schedule> {
 			renderer.setDrawingBufferSize(w, h, dpr)
 			renderer.getDrawingBufferSize(size)
 		}
-		const amount = tracking || reduced.matches ? 1 : 1 - exp(-clip(gap, 8, 48) * 0.024)
-		const mix = (from: number, to: number) => (abs(from - to) < 0.001 ? to : from + (to - from) * amount)
+		const immediate = tracking || reduced.matches || performance.now() >= settleAt
+		const amount = 1 - exp(-clip(gap, 8, 96) * 0.024)
+		const mix = (from: number, to: number) =>
+			immediate || abs(from - to) < 0.001 ? to : from + (to - from) * amount
 		yaw = mix(yaw, targetYaw)
 		pitch = mix(pitch, targetPitch)
 		offset = mix(offset, targetOffset)
-		last = now
 		// Fit the projected skyline below the two top labels even as the camera tilts.
 		const pad = min(h * 0.31, w < 570 ? 61 : 70)
 		let radius = max(0.506, (h / w) * 1.04)
@@ -264,7 +297,9 @@ export async function mount(options: Mount): Promise<Schedule> {
 			}),
 		)
 		if (!frames++) onready()
-		if (yaw !== targetYaw || pitch !== targetPitch || offset !== targetOffset) wake(render)
+		const moving = yaw !== targetYaw || pitch !== targetPitch || offset !== targetOffset
+		last = moving || tracking ? now : 0
+		if (moving) wake(render)
 	}
 	function render(now: number) {
 		if (released || signal.aborted || document.hidden) return
@@ -301,12 +336,16 @@ export async function mount(options: Mount): Promise<Schedule> {
 			if (!tracking || tracking.pointer !== event.pointerId) return
 			targetYaw = clip(tracking.angle - ((event.clientX - tracking.x) / width) * 2.7, -0.81, 0.81)
 			targetPitch = clip(tracking.tilt - (event.clientY - tracking.y) / height, 0.48, 1.52)
+			settleAt = 0
 			wake(render)
 		},
 		bind,
 	)
 	const lift = (event: PointerEvent) => {
-		if (tracking?.pointer === event.pointerId) tracking = undefined
+		if (tracking?.pointer === event.pointerId) {
+			tracking = undefined
+			last = 0
+		}
 	}
 	for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const)
 		element.addEventListener(type, lift, bind)

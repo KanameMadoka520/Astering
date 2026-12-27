@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { buildModel } from './geometry'
 import { stations } from './stops'
-import { qualityLevel, pixels } from './schedule'
+import { qualityLevel, pixels, slowFrames } from './schedule'
 
 describe('Project map', () => {
 	it('excludes virtual and archived projects without mutating the cache', () => {
@@ -26,6 +26,15 @@ describe('Project map', () => {
 		expect(qualityLevel('fine', 1200, { deviceMemory: 2 }, false)).toBe('fine')
 		expect(pixels('fine', 430, 220, 4)).toBeLessThan(1.25)
 		expect(pixels('standard', 4000, 1600, 2) ** 2 * 4000 * 1600).toBeLessThanOrEqual(820000)
+	})
+	it('requires sustained slow rendering before lowering the pixel budget', () => {
+		const slow = slowFrames(26, 4)
+		for (const gap of [35, 29, 48, 16, 29, 34, 39, 16.67, 29, 39, 35]) expect(slow(gap)).toBe(false)
+		expect(slow(152)).toBe(true)
+		expect(slow(34)).toBe(false)
+		expect(slow(16)).toBe(false)
+		expect(slow(248)).toBe(false)
+		expect(slow(179)).toBe(true)
 	})
 	it.each(['coast', 'red', 'snow'] as const)('builds valid geometry and shadows for %s', (site) => {
 		const mesh = buildModel(site, 'eco')

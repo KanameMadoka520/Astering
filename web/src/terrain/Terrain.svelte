@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { ArrowUpRight, Boxes, Crosshair, List, Map as MapIcon, RotateCcw, X } from '@lucide/svelte'
-	import { onMount } from 'svelte'
+	import { onMount, tick } from 'svelte'
 	import { stations } from './stops'
-	import { qualityLevel } from './schedule'
+	import { observeDisplay, qualityLevel, type Display } from './schedule'
 	import type { TerrainProps, Schedule, Detail } from './types'
 	import Plate from './Plate.svelte'
 	let props: TerrainProps = $props()
@@ -33,24 +33,21 @@
 	let graphic = $state<HTMLDivElement>()
 	let stage = $state.raw<Schedule>()
 	let ready = $state(false)
-	let visible = $state(false)
 	let failed = $state(false)
 	let overhead = $state(false)
-	let reduce = $state(false)
-	let page = $state(false)
-	let width = $state(0)
-	let height = $state(0)
+	let display = $state.raw<Display>()
+	let width = $derived(display?.width ?? 0)
+	let height = $derived(display?.height ?? 0)
 	let pin = $state.raw<[number, number][]>([])
 	let table = $state(false)
 	let explicit = $state<Detail>()
 	let level = $derived(
-		props.quality === 'static'
+		!display || props.quality === 'static'
 			? 'static'
-			: (explicit ?? qualityLevel(props.quality, width, navigator, reduce)),
+			: (explicit ?? qualityLevel(props.quality, width, display.device, display.reduced)),
 	)
 	let drawing = $derived(
-		page &&
-			visible &&
+		display?.visible &&
 			level !== 'static' &&
 			!failed &&
 			!table &&
@@ -70,33 +67,7 @@
 					[width * 0.785, height * 0.29],
 				],
 	)
-	onMount(() => {
-		const media = matchMedia('(prefers-reduced-motion: reduce)')
-		const observer = new IntersectionObserver(([entry]) => {
-			if (entry) visible = entry.isIntersecting
-		})
-		const resize = new ResizeObserver(([entry]) => {
-			if (entry) {
-				width = entry.contentRect.width
-				height = entry.contentRect.height
-			}
-		})
-		const sync = () => {
-			reduce = media.matches
-			page = !document.hidden
-		}
-		sync()
-		media.addEventListener('change', sync)
-		document.addEventListener('visibilitychange', sync)
-		observer.observe(host!)
-		resize.observe(host!)
-		return () => {
-			observer.disconnect()
-			resize.disconnect()
-			media.removeEventListener('change', sync)
-			document.removeEventListener('visibilitychange', sync)
-		}
-	})
+	onMount(() => observeDisplay(host!, (next) => (display = next)))
 	$effect(() => {
 		const scene = props.scene
 		const mode = props.quality
@@ -180,6 +151,13 @@
 		failed = false
 		explicit = 'eco'
 	}
+	async function directory(open: boolean) {
+		table = open
+		await tick()
+		host
+			?.querySelector<HTMLButtonElement>(open ? '.directory header button' : '.tools button:last-child')
+			?.focus({ preventScroll: true })
+	}
 </script>
 
 <section
@@ -255,7 +233,7 @@
 				class="key"
 				aria-label={zh ? '项目列表' : 'Project list'}
 				title={subtitle}
-				onclick={() => (table = true)}
+				onclick={() => directory(true)}
 			>
 				<List size={18} />
 			</button>
@@ -278,7 +256,7 @@
 			<header>
 				<strong>{title}</strong>
 				{#if accessible.length}
-					<button class="key" aria-label={zh ? '返回地图' : 'Back to map'} onclick={() => (table = false)}>
+					<button class="key" aria-label={zh ? '返回地图' : 'Back to map'} onclick={() => directory(false)}>
 						<X size={18} />
 					</button>
 				{/if}

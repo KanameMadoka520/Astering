@@ -18,7 +18,7 @@ import {
 	Vector3,
 	WebGLRenderer,
 } from 'three'
-import { pixels, wake, sleep } from '../terrain/schedule'
+import { pixels, wake, sleep, slowFrames } from '../terrain/schedule'
 import type { Detail } from '../terrain/types'
 
 export type Orrery = {
@@ -38,6 +38,7 @@ export function instrument(
 	fail: () => void,
 	shown: (visible: boolean) => void,
 	leaders: SVGSVGElement,
+	to: { ax: number; ay: number; z: number; open: number },
 ): Orrery | undefined {
 	const context = canvas.getContext('webgl2', {
 		alpha: true,
@@ -45,7 +46,15 @@ export function instrument(
 		powerPreference: 'low-power',
 	})
 	if (!context) return
-	const renderer = new WebGLRenderer({ canvas, context, alpha: true, antialias: level !== 'eco' })
+	let renderer: WebGLRenderer
+	try {
+		renderer = new WebGLRenderer({ canvas, context, alpha: true, antialias: level !== 'eco' })
+	} catch (error) {
+		context.getExtension('WEBGL_lose_context')?.loseContext()
+		throw error
+	}
+	renderer.debug.onShaderError = fail
+	const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 	const world = new Scene()
 	const camera = new OrthographicCamera(-4, 4, 4, -4, 0.1, 80)
 	camera.position.z = 20
@@ -146,11 +155,11 @@ export function instrument(
 		body.add(g)
 		return { g, color, marker, track }
 	})
-	const to = { ax: 0.46, ay: 0.54, z: 1, open: 0 },
-		at = { ...to }
+	// The panel owns the target pose so leaving the viewport can free the GL
+	// context without discarding the user's rotation, zoom or exploded view.
+	const at = { ...to }
 	let selected = -1,
 		live = true,
-		visible = false,
 		ready = false,
 		w = 0,
 		h = 0
@@ -189,23 +198,29 @@ export function instrument(
 		}
 	}
 	let last = 0,
-		slow = 0,
 		economy = false
+	const slow = slowFrames(55, 3)
+	let settleAt = 0
+	function move() {
+		settleAt = performance.now() + 440
+		invalidate()
+	}
 	function animate(now: number) {
-		if (!live || !visible || document.hidden || w <= 0 || h <= 0) return
+		if (!live || document.hidden || w <= 0 || h <= 0) return
 		// Match movement duration across refresh rates. A slow GPU can settle in two
 		// or three frames instead of accumulating a backlog of interpolation steps.
 		const dt = last ? Math.max(4, now - last) : 16.67
 		last = now
-		const damping = 1 - Math.exp(-dt / 69)
-		if (dt > 55 && ++slow >= 3 && !economy) {
+		const damping = 1 - Math.exp(-Math.min(dt, 120) / 69)
+		if (!economy && slow(dt)) {
 			economy = true
-			fit()
+			fit(false)
 		}
 		let again = false
+		const immediate = reduced.matches || performance.now() >= settleAt
 		for (const key of ['ax', 'ay', 'z', 'open'] as const) {
 			const diff = to[key] - at[key]
-			if (Math.abs(diff) < 0.001) at[key] = to[key]
+			if (immediate || Math.abs(diff) < 0.001) at[key] = to[key]
 			else {
 				at[key] += diff * damping
 				again = true
@@ -234,9 +249,9 @@ export function instrument(
 		else last = 0
 	}
 	function invalidate() {
-		if (live && visible && !document.hidden) wake(animate)
+		if (live && !document.hidden) wake(animate)
 	}
-	function fit() {
+	function fit(redraw = true) {
 		w = canvas.clientWidth
 		h = canvas.clientHeight
 		if (!w || !h) return
@@ -246,18 +261,17 @@ export function instrument(
 		camera.left = (-span * w) / h
 		camera.right = (span * w) / h
 		camera.updateProjectionMatrix()
-		renderer.setPixelRatio(pixels(economy ? 'eco' : level, w, h, devicePixelRatio) * (economy ? 0.8 : 1))
-		renderer.setSize(w, h, false)
-		invalidate()
+		renderer.setDrawingBufferSize(
+			w,
+			h,
+			pixels(economy ? 'eco' : level, w, h, devicePixelRatio) * (economy ? 0.8 : 1),
+		)
+		if (redraw) invalidate()
 	}
-	const size = new ResizeObserver(fit),
-		intersection = new IntersectionObserver(([entry]) => {
-			visible = !!entry?.isIntersecting
-			invalidate()
-		})
+	const size = new ResizeObserver(() => {
+		if (w !== canvas.clientWidth || h !== canvas.clientHeight) fit()
+	})
 	size.observe(canvas)
-	intersection.observe(canvas)
-	document.addEventListener('visibilitychange', invalidate)
 	canvas.addEventListener('webglcontextlost', fail)
 	function select(kind: number) {
 		selected = kind
@@ -277,19 +291,19 @@ export function instrument(
 		rotate(dx, dy) {
 			to.ax = Math.max(-1.5, Math.min(1.5, to.ax + dy * 0.01))
 			to.ay += dx * 0.013
-			invalidate()
+			move()
 		},
 		zoom(scale) {
 			to.z = Math.max(0.63, Math.min(1.45, to.z * scale))
-			invalidate()
+			move()
 		},
 		spread(open) {
 			to.open = open ? 1 : 0
-			invalidate()
+			move()
 		},
 		reset() {
 			Object.assign(to, { ax: 0.46, ay: 0.54, z: 1, open: 0 })
-			invalidate()
+			move()
 		},
 		pick(x, y) {
 			const ray = new Raycaster()
@@ -306,8 +320,6 @@ export function instrument(
 			live = false
 			sleep(animate)
 			size.disconnect()
-			intersection.disconnect()
-			document.removeEventListener('visibilitychange', invalidate)
 			canvas.removeEventListener('webglcontextlost', fail)
 			const materials = new Set([ceramic, graphite, accent, brass, ...layers.map(({ color }) => color)])
 			world.traverse((node) => {
@@ -315,8 +327,9 @@ export function instrument(
 				if (node instanceof InstancedMesh) node.dispose()
 			})
 			materials.forEach((m) => m.dispose())
+			renderer.debug.onShaderError = null
 			renderer.dispose()
-			renderer.forceContextLoss()
+			if (!renderer.getContext().isContextLost()) renderer.forceContextLoss()
 		},
 	}
 }
