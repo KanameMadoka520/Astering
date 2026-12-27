@@ -1,8 +1,8 @@
 import { filtersRead, filtersCreate, patchFiltersRead, filtersDelete } from '@sdk/sdk.gen'
 import { createQuery } from '@tanstack/svelte-query'
 import type { SavedFilter } from '@sdk/types.gen'
-import { changes, fields, type Draft, filterID, projectID } from './model'
-import type { Session } from '../core/session'
+import { changes, draft, fields, replacements, type Draft, filterID, projectID } from './model'
+import { Failure, type Session } from '../core/session'
 export function read(session: Session, p: () => number | null) {
 	return createQuery(() => {
 		const id = p()
@@ -38,8 +38,27 @@ export async function save(session: Session, d: Draft, old?: SavedFilter, remove
 		next = null
 	} else if (id) {
 		if (!old.updated) throw Error()
-		const { data } = await patchFiltersRead({ client, path: { filter: id }, body: changes(d, old.updated) })
-		snapshot = data
+		const body = changes(d, draft(old), old.updated)
+		if (!body.length) return '/projects/' + projectID(id)
+		const path = { filter: id }
+		const { response, data, error } = await patchFiltersRead({ client, path, body, throwOnError: false })
+		session.check()
+		if (response?.status === 304) {
+			// A bodyless no-op can also follow another tab's equivalent write.
+			// Only leave the form once an authorized read confirms our draft.
+			const current = await filtersRead({ client, path, signal: session.signal })
+			session.check()
+			if (
+				current.data.id !== id ||
+				current.data.owner?.id !== session.user.id ||
+				replacements(d, draft(current.data)).length
+			)
+				throw new Failure(409)
+			snapshot = current.data
+		} else {
+			if (error || !response?.ok || !data) throw error ?? new Failure(500)
+			snapshot = data
+		}
 		next = projectID(id)
 	} else {
 		const { data } = await filtersCreate({ client, body: fields(d) })

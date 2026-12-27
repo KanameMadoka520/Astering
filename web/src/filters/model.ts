@@ -38,11 +38,27 @@ export function fields(d: Draft): SavedFilterWritable {
 		},
 	}
 }
-export function changes(d: Draft, updated: string): JsonPatchOp[] {
-	return [
-		{ op: 'test', path: '/updated', value: updated },
-		...Object.entries(fields(d)).map(([k, value]) => ({ op: 'replace' as const, path: '/' + k, value })),
-	]
+// Compare the values that the API would receive. An unchanged field may
+// contain legacy whitespace or optional values that must survive a rename.
+export function replacements(d: Draft, initial: Draft): JsonPatchOp[] {
+	const next = fields(d)
+	const previous = fields(initial)
+	const result: JsonPatchOp[] = []
+	for (const key of ['title', 'description', 'is_favorite', 'filters'] as const) {
+		const same =
+			key === 'filters'
+				? JSON.stringify(next.filters) === JSON.stringify(previous.filters)
+				: next[key] === previous[key]
+		if (!same) result.push({ op: 'replace', path: '/' + key, value: next[key] })
+	}
+	return result
+}
+export function changes(d: Draft, initial: Draft, updated: string): JsonPatchOp[] {
+	const edits = replacements(d, initial)
+	return edits.length ? [{ op: 'test', path: '/updated', value: updated }, ...edits] : []
+}
+export function titleLength(d: Draft) {
+	return Array.from(d.title.trim()).length
 }
 export function presets(zh: boolean, user: string) {
 	const mine = 'assignees = ' + JSON.stringify(user)

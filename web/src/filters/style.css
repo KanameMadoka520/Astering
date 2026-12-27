@@ -2,6 +2,7 @@
 	flex: 1;
 	min-height: 0;
 	overflow: auto;
+	scroll-padding-block: 12px 6rem;
 	background: var(--paper);
 	container-type: inline-size;
 	overflow-wrap: anywhere;
@@ -208,6 +209,47 @@
 	background: var(--error);
 	color: var(--surface);
 }
+.filter-paper header.filter-heading {
+	justify-content: flex-start;
+	gap: 18px;
+	margin-block: 0 14px;
+}
+.filter-heading .action {
+	border-inline-end: 1px solid var(--line);
+	padding-inline-start: 4px;
+	color: var(--muted);
+}
+.filter-grid .filter-sort {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(5rem, 27%) auto;
+	gap: 6px;
+}
+.filter-sort .action {
+	width: 44px;
+}
+.filter-count {
+	float: right;
+	font-variant-numeric: tabular-nums;
+	color: var(--muted);
+}
+.filter-count.over {
+	color: var(--error);
+}
+.filter-state {
+	font-size: 0.81rem;
+	color: var(--muted);
+	margin-inline-end: auto;
+}
+.filter-paper footer p[role='alert'] {
+	flex-basis: 100%;
+	line-height: 1.4;
+}
+.filter-paper footer[aria-busy='false'] button:disabled {
+	background: var(--dim);
+	color: var(--muted);
+	opacity: 1;
+	cursor: default;
+}
 @container (max-width:700px) {
 	.filter-grid {
 		grid-template-columns: minmax(0, 1fr);
@@ -218,8 +260,12 @@
 	.filter-paper :is(select, input:not([type='checkbox']), textarea) {
 		font-size: 1rem;
 	}
-	.filter-paper .action {
-		min-height: 40px;
+	.filter-paper .action,
+	.filter-grid .filter-line select {
+		min-height: 44px;
+	}
+	.filter-paper footer button {
+		padding-inline: 9px;
 	}
 }
 @media (max-width: 520px) {

@@ -6,7 +6,7 @@
 	import { Failure, type Session } from '../core/session'
 	import type { Navigation } from '../core/navigation.svelte'
 	import type { Lang } from '../board/types'
-	import { draft, presets, sorts } from './model'
+	import { draft, presets, replacements, sorts, titleLength } from './model'
 	import { save } from './api'
 	let {
 		session,
@@ -26,7 +26,9 @@
 	let zh = $derived(lang === 'zh-CN')
 	const snapshot = untrack(() => old)
 	let d = $state(draft(snapshot))
-	const initial = JSON.stringify(draft(snapshot))
+	const initial = draft(snapshot)
+	let expanded = $state(!!initial.description || initial.sort.length > 0)
+	let loadDescription = $state(untrack(() => expanded))
 	let recipes = $derived(presets(zh, session.user.username!))
 	let pending = $state(false),
 		leaving = false,
@@ -36,7 +38,10 @@
 	let zone = $derived(session.user.settings?.timezone || 'UTC')
 	let project = $state(0)
 	let options = $derived(projects.filter((p) => p.id! > 0 && !p.is_archived))
-	let changed = $derived(initial !== JSON.stringify(d))
+	let changed = $derived(replacements(d, initial).length > 0)
+	let length = $derived(titleLength(d))
+	let unchanged = $derived(!!snapshot && !remove && !changed)
+	let blocked = $derived(pending || unchanged || (!remove && (!length || length > 250)))
 	let available = $derived(sorts.filter(([key]) => !d.sort.some((entry) => entry.field === key)))
 	onMount(() =>
 		nav.guard(
@@ -50,7 +55,11 @@
 	)
 	$effect(() => {
 		if (remove) return
+		// A position only has meaning inside a specific view.
+		const sorted = d.sort.filter((s) => s.field !== 'position')
 		const query = {
+			sort_by: sorted.map((s) => s.field),
+			order_by: sorted.map((s) => s.order),
 			q: d.term.trim(),
 			filter: d.filter.trim(),
 			filter_include_nulls: d.nulls,
@@ -78,7 +87,7 @@
 		nav.go('/filters')
 	}
 	async function submit() {
-		if (pending || (!remove && !d.title.trim())) return
+		if (blocked) return
 		pending = true
 		problem = ''
 		try {
@@ -87,17 +96,21 @@
 			nav.go(dest, true)
 		} catch (e) {
 			problem =
-				e instanceof Failure && e.status === 409
+				e instanceof Failure && [409, 412].includes(e.status)
 					? zh
 						? '其他页面已修改这个筛选。请保留你的修改，重新打开对比。'
 						: 'This filter changed elsewhere. Keep a copy and reopen it to compare.'
-					: e instanceof Failure && [400, 422].includes(e.status)
+					: e instanceof Failure && [403, 404].includes(e.status)
 						? zh
-							? '请检查条件、排序和名称。'
-							: 'Check your expression, sorting and name.'
-						: zh
-							? '没能确认保存结果，请检查网络和筛选列表。'
-							: 'Could not confirm changes. Check the connection and filter list.'
+							? '这个筛选已删除或无法访问。请返回筛选列表。'
+							: 'This filter is no longer available. Return to your filters.'
+						: e instanceof Failure && [400, 422].includes(e.status)
+							? zh
+								? '请检查条件、排序和名称。'
+								: 'Check your expression, sorting and name.'
+							: zh
+								? '没能确认保存结果，请检查网络和筛选列表。'
+								: 'Could not confirm changes. Check the connection and filter list.'
 		} finally {
 			pending = false
 		}
@@ -111,8 +124,10 @@
 
 <section class="filter-bay">
 	<div class="filter-paper">
-		<button class="action" onclick={back}><ArrowLeft size={15} />{zh ? '我的筛选' : 'Filters'}</button>
-		<header>
+		<header class="filter-heading">
+			<button class="action" onclick={back} disabled={pending}>
+				<ArrowLeft size={15} />{zh ? '我的筛选' : 'Filters'}
+			</button>
 			<h1>
 				{remove
 					? zh
@@ -144,10 +159,22 @@
 				<div class="filter-grid">
 					<fieldset disabled={pending}>
 						<label>
-							{zh ? '名称' : 'Name'}<input name="name" required maxlength="250" bind:value={d.title} />
+							<span>
+								{zh ? '名称' : 'Name'}{#if length >= 220}<span
+										class={['filter-count', { over: length > 250 }]}
+									>
+										{length} / 250
+									</span>{/if}
+							</span>
+							<input name="name" required maxlength="502" aria-invalid={length > 250} bind:value={d.title} />
 						</label>
 						<label>
-							{zh ? '标题包含' : 'Title contains'}<input name="term" type="search" bind:value={d.term} />
+							{zh ? '搜索任务' : 'Task search'}<input
+								name="term"
+								type="search"
+								placeholder={zh ? '标题、说明或 #编号' : 'Title, description or #index'}
+								bind:value={d.term}
+							/>
 						</label>
 						<label>
 							{zh ? '匹配条件' : 'Expression'}<textarea
@@ -193,10 +220,15 @@
 								? '收藏此筛选'
 								: 'Favorite this filter'}
 						</label>
-						<details open={!!snapshot?.description || d.sort.length > 0}>
+						<details
+							bind:open={expanded}
+							ontoggle={(e) => {
+								if (e.currentTarget.open) loadDescription = true
+							}}
+						>
 							<summary>{zh ? '排序与说明' : 'Sorting and description'}</summary>
 							{#each d.sort as s, i}
-								<div class="filter-line">
+								<div class="filter-line filter-sort">
 									<select aria-label={zh ? '排序字段' : 'Sort by'} bind:value={s.field}>
 										{#if !sorts.some((k) => k[0] === s.field)}<option value={s.field}>{s.field}</option>{/if}
 										{#each sorts as [key, cn, en]}<option
@@ -207,8 +239,8 @@
 											</option>{/each}
 									</select>
 									<select aria-label={zh ? '方向' : 'Order'} bind:value={s.order}>
-										<option value="asc">{zh ? '升序' : 'Ascending'}</option><option value="desc">
-											{zh ? '降序' : 'Descending'}
+										<option value="asc">{zh ? '升序' : 'Asc'}</option><option value="desc">
+											{zh ? '降序' : 'Desc'}
 										</option>
 									</select>
 									<button
@@ -229,14 +261,17 @@
 							>
 								<Plus size={15} />{zh ? '增加排序字段' : 'Add sort field'}
 							</button>
-							{#await import('../editor/Editor.svelte') then page}
-								<page.default
-									{lang}
-									label={zh ? '说明' : 'Description'}
-									initial={snapshot?.description ?? ''}
-									change={(html) => (d.description = html)}
-								/>
-							{/await}
+							{#if loadDescription}
+								{#await import('../editor/Editor.svelte') then page}
+									<page.default
+										{lang}
+										label={zh ? '说明' : 'Description'}
+										disabled={pending}
+										initial={snapshot?.description ?? ''}
+										change={(html) => (d.description = html)}
+									/>
+								{/await}
+							{/if}
 						</details>
 					</fieldset>
 					<aside aria-live="polite">
@@ -258,16 +293,32 @@
 					</aside>
 				</div>
 			{/if}
-			{#if problem}<p role="alert">{problem}</p>{/if}
-			<footer>
+			<footer aria-busy={pending}>
+				{#if problem}<p role="alert">{problem}</p>{/if}
+				{#if length > 250 && !remove}<p role="alert">
+						{zh ? '名称最多 250 个字符。' : 'Use up to 250 characters for the name.'}
+					</p>{/if}
+				{#if !remove}
+					<output class="filter-state">
+						{pending
+							? zh
+								? '保存中…'
+								: 'Saving…'
+							: unchanged
+								? zh
+									? '未修改'
+									: 'No edits'
+								: changed
+									? zh
+										? '未保存'
+										: 'Unsaved'
+									: ''}
+					</output>
+				{/if}
 				<button type="button" class="action" onclick={back} disabled={pending}>
 					{zh ? '取消' : 'Cancel'}
 				</button>
-				<button
-					type="submit"
-					class={['action solid', { danger: remove }]}
-					disabled={pending || (!remove && !d.title.trim())}
-				>
+				<button type="submit" class={['action solid', { danger: remove }]} disabled={blocked}>
 					{#if remove}<Trash2 size={16} />{zh ? '确认删除筛选' : 'Delete filter'}
 					{:else if snapshot}<Check size={16} />{zh ? '保存修改' : 'Save changes'}
 					{:else}{zh ? '保存并查看' : 'Save and open'}<ArrowRight size={16} />{/if}

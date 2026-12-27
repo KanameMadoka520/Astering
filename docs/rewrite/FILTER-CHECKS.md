@@ -51,3 +51,62 @@ The Rust implementation now rejects empty rule objects, preserves saved sort key
 Fifty credential checks covered project links and four single-action API grants. Both servers rejected revoked keys on their previously allowed operations. Three simultaneous pairs of writes across two Rust processes each produced one winner and no deadlocks. An unrelated account was denied even while the target row was locked. Four intentionally failed commits preserved all five tables’ row versions. A Markdown PATCH with the correct representation tag round-tripped through the legacy HTML reader.
 
 Deleting the filter left four views, three buckets, twelve positions and three task links in .81. Rust removed those rows while preserving the original projects and tasks. A separately removable subscription remains compatible with .81. Rust honors the saved search string and rejects stale conditional writes. The legacy reader ignored the saved string in the search sample and accepted stale write tags. A failed JSON Patch test returns 422 in .81 and 409 in Rust. These HTTP and database checks cover the sampled expressions and races. They do not measure mobile rendering or establish exhaustive expression compatibility.
+
+## 保存反馈与窄屏 / Save feedback and compact layouts
+
+浏览器专项使用上述 gate87 后端和单独的 Vite 生产构建。改动前，在 Chromium 中文 320 × 680、390 × 844、1366 × 720 中，未编辑就按保存会发送 PATCH。服务端返回 304，页面却显示网络错误，手机上还需要滚动查看该提示。320 宽时，移除排序按钮单独换到下一行。
+
+- 现在按实际要提交的值判断有无修改。输入后恢复原值、只改名称或搜索词两端的空格，均显示“未修改”并禁用保存。按 Enter 或通过表单提交同样不会写入。重命名只发送修订号测试和名称替换，保留原始规则与说明。名称按 Unicode 码点统计，250 个星星表情可提交，251 个汉字显示上限提示。
+- 304 本身没有结果正文。编辑器使用当前会话回读筛选，核对 ID、所有者与输入。读回相同才更新缓存和返回视图。结果不符或网络中断时保留编辑内容，在底部操作区显示反馈。保存中禁用输入并阻止重复提交。排序方向、字段与移除按钮在同一行，预览使用选定排序，位置依赖具体视图，预览时忽略。
+- 说明和排序均为空时，首次展开才加载富文本编辑器。改动前 Chromium 在展开前请求的编辑器 JS、CSS 两个文件的 Vite gzip 估算分别为 136.82 和 0.73 kB。改后首次展开前这两个请求为零。筛选路由自身的 JS 从 6.87 增至 7.54 kB，CSS 从 1.26 增至 1.48 kB。这里记录模块请求和构建体积，没有测量真实链路字节或启动耗时。
+
+[浏览器脚本](../../web/src/filters/filter-journey.mjs)在 Chromium、Firefox、WebKit 中分别检查中文 320 × 680、390 × 844、1366 × 720、640 × 320 和英文 320 × 680。每个引擎 23 个截图状态，共 69 个。检查范围包括初始、排序、待保存、重新打开、冲突、回读中断及延迟提交。所有状态的外框和表单都没有横向越界。三个引擎均走完删除流程。另以 Chromium 复跑[原有交互脚本](../../web/tests/filters.mjs)，1440、390、320 宽度下六种预设、实时预览、四种视图、改名、删除与源任务保留通过。前端类型检查为 0 错误、0 警告，99 个文件共 1140 项单测通过。
+
+为独立触发 304 分支，专项脚本关闭浏览器 Service Worker，在指定用例中只把提交的操作换成真实服务端执行的 JSON Patch 测试。390 宽度先通过第二个登录会话保存相同内容。320 中文场景保留原值，640 横屏场景中止随后的一次回读。1366 场景延迟放行写请求。WebKit 的自动化协议把此处的 304 报成 200，脚本在三个引擎中均断言页面 Fetch 实际收到的状态，以及随后的回读、编辑保留、重试和最终数据库可读结果。触摸与屏幕规格是浏览器模拟，未覆盖实体键盘、设备软键盘和离线应用缓存。
+
+The editor compares normalized outgoing values, disables unchanged submissions and sends just the changed fields under a revision test. A 304 triggers an authorized read. Only a matching record, owner and draft let the user leave. Mismatches and interrupted reads preserve the draft. Sorting controls stay on one row, and an empty, collapsed editor defers its rich-text assets until expansion.
+
+The isolated production build passed 69 screenshot states across Chromium, Firefox and WebKit. Each engine covered five viewport and language combinations. The tests disabled service workers and changed selected requests to test-only operations so the server would return a real 304. They also interrupted one follow-up GET and delayed one save. WebKit reported 200 in the automation protocol while page Fetch received 304. The assertions use the actual page response. Touch was emulated. Asset sizes are build estimates.
+
+### 浏览器复跑 / Browser reproduction
+
+在仓库根执行，使用已备好的本地 Playwright 浏览器及依赖。WebKit 若需自定义启动器，请设置 `BROWSER_PATH`。
+
+```bash
+export ASTERING_TEST_PROFILE=gate87
+mkdir -p "$ASTERING_LAB_DIR/filter-compat"
+export UX="$(basename "$(mktemp -d "$ASTERING_LAB_DIR/filter-compat/build-XXXXXXXX")")"
+(
+    cd web
+    pnpm typecheck
+    pnpm exec vitest run src/filters
+    pnpm exec vite build --outDir "$ASTERING_LAB_DIR/filter-compat/$UX"
+)
+for ENGINE in chromium firefox webkit; do
+    export ENGINE
+    PYTHONPATH=tools/rewrite nice -n15 tools/rewrite/lab run python3 -Bu - <<'PY'
+import os, json, tempfile, subprocess
+from pathlib import Path
+from restore import verify_lab, ROOT, database, restore, dump, new
+verify_lab()
+os.umask(0o077)
+out=Path(os.environ['ASTERING_LAB_DIR'])/'filter-compat'
+web=out/os.environ['UX']
+engine=os.environ['ENGINE']
+with tempfile.TemporaryDirectory() as work, database("a") as db:
+    root=Path(work)
+    files=root/'files'
+    files.mkdir()
+    d=root/'dump'
+    restore(db,d,dump('reference',d))
+    with new(db,files,web_root=web) as api:
+        folder=Path(tempfile.mkdtemp(dir=out,prefix=web.name+'-'+engine+'-'))
+        print('Evidence',folder.name,flush=True)
+        args=dict(base=api.removesuffix('/api'),password=os.environ['LAB_LOGIN'],
+                  folder=str(folder),engine=engine)
+        env={k:v for k,v in os.environ.items() if not k.startswith(('LAB_','ASTERING_', 'DATABASE_'))}
+        subprocess.run(['node','src/filters/filter-journey.mjs'],cwd=ROOT/'web',env=env,
+                       input=json.dumps(args),text=True,check=True,timeout=225)
+PY
+done
+```
