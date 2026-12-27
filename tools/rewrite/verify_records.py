@@ -9,7 +9,7 @@ import json
 from observe import frozen_catalog, SUITES, catalog, check_run, digest
 
 
-def verify(folder, extended=False):
+def verify(folder, extended=False, identity=False):
     ledger=frozen_catalog(folder)
     registered = set(json.loads((folder/'run.json').read_text())['suites'])
     seen = set()
@@ -17,6 +17,8 @@ def verify(folder, extended=False):
                 'webhooks_queue','app_tokens','app_key_task','project_keys','shared_records'}
     if extended:
         required.update(('link_records','bot_records','related_events','patch_formats','record_formats'))
+    if identity:
+        required.update(('identity_contract','identity_links','identity_factors'))
     for suite in sorted(required):
         if suite not in registered or (folder/(suite+'.error')).exists():
             raise SystemExit('Missing or failed suite: '+suite)
@@ -107,6 +109,34 @@ def verify(folder, extended=False):
         require('record_formats',[102,258,368],201)
         require('record_formats',[164],409)
         local('record_formats',[105,163,258,261,368,369],422)
+    if identity:
+        # One successful login never substitutes for a device boundary or
+        # rejected second factor. Require these in the named cross-version suites.
+        profiles = {
+            'identity_contract': {
+                303:[200,403],304:[204,403],305:[204,403],
+                306:[200,401,403,409],307:[200,401,403,412],
+                328:[200],329:[204,403,404],364:[200,401],
+            },
+            'identity_factors': {
+                322:[200,401,403,412,422],331:[200,401],334:[200,401,412],337:[200,401],
+                347:[200,401,412],348:[200,412],349:[200,412],
+                350:[200,403,412],351:[200,401,403,412],
+            },
+        }
+        for suite, cases in profiles.items():
+            for i, codes in cases.items():
+                positive.add(i)
+                for code in codes:
+                    require(suite,[i],code)
+        require('identity_links',[337])
+        require('identity_links',range(347,352),412)
+        local('identity_links',[338],304)
+        require('read_matrix',[303],403)
+        require('read_matrix',[328,331,337,347,351],401)
+        require('anonymous_http',[304],403)
+        require('anonymous_http',[305,307],422)
+        require('anonymous_http',[306,322,329,334,348,349,350,364],401)
     for suite,engine,i,code in sorted(checks-seen):
         print(f'MISSING {suite} {engine} SDK-{i:03d} HTTP {code}')
     if checks-seen:
@@ -119,5 +149,6 @@ if __name__ == '__main__':
     args=argparse.ArgumentParser(description=__doc__)
     args.add_argument('run')
     args.add_argument('--extended',action='store_true',help='Require link, bot, outbox, PATCH and Unicode suites too.')
+    args.add_argument('--identity',action='store_true',help='Also require device, settings and factor checks in both services.')
     flags=args.parse_args()
-    verify(check_run(flags.run),flags.extended)
+    verify(check_run(flags.run),flags.extended,flags.identity)
