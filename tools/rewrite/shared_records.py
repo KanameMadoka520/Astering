@@ -32,7 +32,9 @@ def exercise(base, previous, write):
         assert set(req('/webhooks/events')) == events
     if not write:
         return
-    suffix = uuid4().hex[:12]
+    # Numeric q values are label IDs in both engines. A random hex code
+    # can be all digits, silently switching the search mode.
+    suffix = 'tag-' + uuid4().hex[:12]
     name = '航线校对-'+suffix
     pid = req('/projects', dict(title='航标',parent_project_id=9), status=201)['id']
     project = '/projects/'+str(pid)
@@ -52,6 +54,11 @@ def exercise(base, previous, write):
 
     def label(title):
         return req('/labels',dict(title=title,hex_color='132b52'),status=201)['id']
+    numeric='235025332626'
+    number=label(numeric)
+    assert not ids(req('/labels?q='+numeric))
+    assert ids(req('/labels?q='+str(number)))=={number}
+    req('/labels/'+str(number),None,'DELETE',status=204)
     public, deleted=label(suffix),label(name+'-待删除')
     row='/labels/'+str(public)
     labelset=task+'/labels'

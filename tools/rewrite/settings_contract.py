@@ -213,7 +213,7 @@ def named_identity(db, uid, base, token):
     # Reject positional records before the request can create an identity,
     # touch a local proof, issue a session or change an account setting.
     version = snapshot(db, uid)
-    actions = ['/v2/login', '/v1/login', '/v2/register', '/v2/user/confirm',
+    actions = ['/v2/login', '/v2/register', '/v2/user/confirm',
                '/v2/user/password', '/v2/user/password/token', '/v2/user/password/reset',
                '/v2/user/deletion/request', '/v2/user/deletion/cancel', '/v2/user/deletion/confirm',
                '/v2/user/settings/totp/enroll', '/v2/user/settings/totp/enable',
@@ -222,6 +222,7 @@ def named_identity(db, uid, base, token):
                '/v2/shares/fixture/auth']
     for path in actions:
         send(base, token, 'POST', ['unnamed'], 422, path=path)
+    send(base, token, 'POST', ['unnamed'], 400, path='/v1/login')
     # Both v1 settings routes classify a positional body as Invalid Model.
     legacy_actions = ['/v1/user/settings/avatar', '/v1/user/settings/email']
     for path in legacy_actions:
@@ -229,7 +230,7 @@ def named_identity(db, uid, base, token):
     for path in [AVATAR, '/v2/user/settings/email']:
         send(base, token, 'PUT', ['unnamed'], 422, path=path)
     assert snapshot(db, uid) == version
-    print('PASS positional JSON rejected on', len(actions)+len(legacy_actions)+2, 'related v1/v2 entry points')
+    print('PASS positional JSON rejected on', len(actions)+len(legacy_actions)+3, 'related v1/v2 entry points')
 
 
 def restricted(db, uid, base, token):

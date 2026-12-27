@@ -37,7 +37,7 @@ assert call(notice,dict(title='',content='',revision=2),'PUT')['revision']==3
 print('Concurrent revision, ACL, stale patch rejection, ETag, sanitization and removal OK')
 task=call(project+'/tasks',dict(title='确认人员'))
 tags=f"/tasks/{task['id']}/labels"
-suffix=uuid4().hex[:8]
+suffix='tag-'+uuid4().hex[:8]
 label=call('/labels',dict(title='测绘-'+suffix,hex_color='#00aacc'))
 private=call('/labels',dict(title='个人-'+suffix))
 lid,label_id=label['id'],private['id']
