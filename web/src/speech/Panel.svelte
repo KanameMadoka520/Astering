@@ -6,7 +6,8 @@
 	import { joinTaskLayer } from '../core/taskLayer'
 	import type { Navigation } from '../core/navigation.svelte'
 	import { Failure, type Session } from '../core/session'
-	import { preferences } from './preferences'
+	import { preferences, persist, key, profileKey, restoreChoice, type Pause } from './preferences'
+	import { parseCommand, unclearOpening } from './language/parse'
 	import { readAloud, stopReading, holdMicrophone, microphoneInUse, replyReading } from '../native/playback'
 	import { getNativeAndroidClientInfo } from '../native/bridge'
 	import { Navigator } from './commands'
@@ -101,9 +102,16 @@
 	let release: (() => void) | undefined
 	let announcement = ''
 
-	const key = (v: Recognizer) =>
-		v.engine ? 'site/' + v.engine : JSON.stringify([v.id, v.model, v.rate, v.stream])
-	const profileKey = (v: VoiceChoice) => JSON.stringify([v.id, v.connection_id, v.model])
+	let review = $state(pref.review)
+	let delay = $state<Pause>(pref.delay)
+	let auto = $state(pref.auto)
+	let reviewing = $state(false)
+	let resumeRevision = $state<number>()
+	let stoppedByUser = false
+	function stop() {
+		stoppedByUser = true
+		capture?.stop()
+	}
 	function save() {
 		commands.clear()
 		continuation = ''
@@ -113,8 +121,12 @@
 		pref.source = source
 		pref.mode = mode
 		pref.narrate = narrate
+		pref.delay = delay
+		pref.review = review
+		pref.auto = auto
+		if (!ondictate) persist(session, pref, current, selected)
 	}
-	let received = untrack(() => session.connectionChanges)
+	let received = $state(untrack(() => session.connectionChanges))
 	let refreshing = $state(false)
 	$effect(() => {
 		const revision = session.connectionChanges
@@ -175,8 +187,11 @@
 			const preferred = match && (ondictate || !local) ? key(match) : local ? 'site/balanced' : ''
 			// A grant appearing, expiring, or being renamed must never
 			// redirect audio, change the assistant or discard an alias draft.
-			source = source || (pref.source ?? preferred)
-			profile = profile || (pref.profile ?? '')
+			const saved = ondictate || refresh ? undefined : restoreChoice(session, list, profiles)
+			source = source || (pref.source ?? saved?.source ?? preferred)
+			profile = profile || (pref.profile ?? saved?.profile ?? '')
+			pref.source = source
+			pref.profile = profile
 			if (!current || (profile && !selected)) {
 				show = true
 				small = false
@@ -204,6 +219,9 @@
 	}
 	let operation: AbortController | undefined
 	function cancel() {
+		if (reviewing) text = ''
+		reviewing = false
+		resumeRevision = undefined
 		announcement = ''
 		stopReading(speech)
 		tidy?.abortBatch()
@@ -389,18 +407,34 @@
 		}
 	}
 	function type() {
-		if (busy || !text.trim()) return
+		if (busy || loading || refreshing || !text.trim() || text.length > 240 || (!!profile && !selected)) return
 		const input = text
 		text = ''
 		show = false
-		void run(input)
+		const resume = reviewing && resumeRevision !== undefined && resumeRevision === session.connectionChanges
+		reviewing = false
+		resumeRevision = undefined
+		void run(input).then((ok) => {
+			if (ok && resume && !show && !draft && !document.hidden && received === session.connectionChanges)
+				start(undefined, true)
+		})
 	}
-	function start(press?: import('./hold.svelte').Hold) {
-		if (!current || busy || loading || refreshing || failed || signal.aborted || (profile && !selected))
+	function start(press?: import('./hold.svelte').Hold, resume = false) {
+		if (
+			!current ||
+			busy ||
+			reviewing ||
+			loading ||
+			refreshing ||
+			failed ||
+			signal.aborted ||
+			(profile && !selected)
+		)
 			return
 		show = false
 		small = false
-		problem = output = heard = draft = ''
+		problem = draft = ''
+		if (!resume) output = heard = ''
 		elapsed = 0
 		live = false
 		bars = Array(34).fill(0)
@@ -415,11 +449,13 @@
 		tidy?.begin()
 		release = holdMicrophone()
 		pause = 0
+		stoppedByUser = false
 		if (!ondictate) spoken = traceFor(mode, current)
 		let accepted = false
 		const recorder = new VoiceCapture(session, {
 			speech: current,
 			mode: press ? 'manual' : mode,
+			delay,
 			dictate: !!ondictate,
 			onstage: (s) => {
 				stage = s
@@ -464,6 +500,27 @@
 				: undefined,
 			ontext: async (words) => {
 				if (press && (!(await press.released) || signal.aborted)) return false
+				if (!ondictate) {
+					const today = calendarDateAt(new Date(), session.user.settings?.timezone || 'UTC')
+					const parsed = parseCommand(words, today)
+					if (parsed.kind === 'cancel') {
+						cancel()
+						return false
+					}
+					if (review || unclearOpening(words)) {
+						spoken?.submit(performance.now())
+						finishSpeech('review')
+						reviewing = true
+						text = words
+						continuation = ''
+						heard = output = problem = ''
+						resumeRevision = mode === 'continuous' && !stoppedByUser ? received : undefined
+						small = show = false
+						// No command resolution or model call until the user confirms.
+						// Returning false releases the mic and discards queued samples.
+						return false
+					}
+				}
 				accepted = await run(words)
 				return accepted
 			},
@@ -536,6 +593,8 @@
 			})
 		void load().then(() => {
 			if (!signal.aborted && held?.active && ondictate) start(held)
+			else if (!ondictate && auto && current?.engine && !profile && !document.hidden && !show && !text)
+				start()
 		})
 	})
 	onDestroy(() => {
@@ -559,7 +618,7 @@
 				disabled={stage === 'finishing' && mode !== 'continuous'}
 				title={zh ? '停止并识别' : 'Stop and transcribe'}
 				aria-label={zh ? '停止并识别' : 'Stop and transcribe'}
-				onclick={() => capture?.stop()}
+				onclick={stop}
 			>
 				<Square size={15} fill="currentColor" />
 			</button>
@@ -574,7 +633,7 @@
 				<Mic size={17} />
 			</button>
 		{/if}
-		{#if !capture}
+		{#if !capture && !reviewing}
 			<button
 				class="icon-key"
 				aria-label={zh ? '语音设置' : 'Voice settings'}
@@ -682,7 +741,7 @@
 					{/each}
 				</ol>
 			{/if}
-			{#if !busy && !loading && !failed}
+			{#if !busy && !loading && !failed && !reviewing}
 				{#if show}
 					<label>
 						{zh ? '语音识别' : 'Speech recognition'}
@@ -759,9 +818,65 @@
 						</button>
 					{/if}
 					{#if !ondictate}
+						<label class="v-check">
+							<input
+								type="checkbox"
+								checked={review}
+								onchange={(e) => {
+									review = e.currentTarget.checked
+									save()
+								}}
+								data-review-first
+							/>
+							{zh ? '执行前先核对识别文字' : 'Review transcripts before acting'}
+						</label>
+						<small>
+							{zh
+								? '核对时会关闭麦克风。确认后才会定位页面或交给阿罗娜。'
+								: 'The microphone stops during review. Confirm before navigating or asking Arona.'}
+						</small>
+						{#if mode !== 'manual'}
+							<label>
+								{zh ? '什么时候算说完' : 'End of a phrase'}
+								<select
+									value={delay}
+									onchange={(e) => {
+										const v = Number(e.currentTarget.value)
+										delay = v === 0.5 || v === 0.8 || v === 1.2 ? v : 'adaptive'
+										save()
+									}}
+									data-delay
+								>
+									<option value="adaptive">{zh ? '自动判断 · 推荐' : 'Adaptive · recommended'}</option>
+									{#each [0.5, 0.8, 1.2] as seconds}
+										<option value={seconds}>{zh ? '停顿 ' + seconds + ' 秒' : seconds + ' s pause'}</option>
+									{/each}
+								</select>
+							</label>
+						{/if}
+						{#if current?.engine && !profile}
+							<label class="v-check">
+								<input
+									type="checkbox"
+									checked={auto}
+									onchange={(e) => {
+										auto = e.currentTarget.checked
+										save()
+									}}
+									data-auto-site
+								/>
+								{zh ? '打开语音控制时开始收音' : 'Listen when I open voice control'}
+							</label>
+							<small>
+								{zh
+									? '仅在使用本站识别并关闭阿罗娜理解时生效。'
+									: 'Site recognition only, with Arona interpretation off.'}
+							</small>
+						{/if}
 						<label>
 							{zh ? '复杂指令理解' : 'Interpret complex requests'}
 							<select
+								data-command-profile
 								value={profile}
 								onchange={(e) => {
 									profile = e.currentTarget.value
@@ -860,6 +975,9 @@
 				{/if}
 			{/if}
 			{#if !ondictate && !capture}
+				{#if reviewing}
+					<p role="status">{zh ? '麦克风已关闭，请核对这条指令。' : 'Mic off. Review this command.'}</p>
+				{/if}
 				<form
 					class="v-line"
 					onsubmit={(e) => {
@@ -876,14 +994,39 @@
 						bind:value={text}
 						placeholder={zh ? '试试“打开明天的日历”' : 'Try “Open my calendar tomorrow”'}
 					/>
-					<button
-						class="icon-key"
-						disabled={!text.trim() || working || loading}
-						aria-label={zh ? '执行指令' : 'Run command'}
-					>
-						<CornerDownLeft size={17} />
-					</button>
+					{#if !reviewing}
+						<button
+							class="icon-key"
+							disabled={!text.trim() || working || loading || refreshing}
+							aria-label={zh ? '执行指令' : 'Run command'}
+						>
+							<CornerDownLeft size={17} />
+						</button>
+					{/if}
 				</form>
+				{#if reviewing}
+					<div class="v-line">
+						<button
+							class="action primary"
+							data-approve-command
+							disabled={!text.trim() ||
+								refreshing ||
+								loading ||
+								text.length > 240 ||
+								(!!profile && !selected)}
+							onclick={type}
+						>
+							{resumeRevision !== undefined && resumeRevision === received
+								? zh
+									? '执行并继续收音'
+									: 'Run and resume listening'
+								: zh
+									? '执行指令'
+									: 'Run command'}
+						</button>
+						<button class="action" onclick={cancel}>{zh ? '取消' : 'Cancel'}</button>
+					</div>
+				{/if}
 			{/if}
 		{/if}
 	</div>

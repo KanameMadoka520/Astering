@@ -64,8 +64,13 @@ async function check(width, lang = 'zh-CN') {
 	const options = {
 		ignoreHTTPSErrors: accounts,
 		// WebKit routes requests from active service workers outside Playwright
-		// interception. Only the read-substitution fixture needs this exception.
-		serviceWorkers: accounts || process.env.ASTERING_BOARD_REVIEW_ONLY === '1' ? 'block' : 'allow',
+		// interception. Keep synthetic project and voice routes inside the intercepted page.
+		serviceWorkers:
+			accounts ||
+			process.env.ASTERING_BOARD_REVIEW_ONLY === '1' ||
+			(ENGINE === 'webkit' && process.env.ASTERING_VOICE_ONLY === '1')
+				? 'block'
+				: 'allow',
 		viewport: { width, height: mobile ? 800 : 885 },
 		hasTouch: mobile,
 		locale: lang,
@@ -111,8 +116,11 @@ async function check(width, lang = 'zh-CN') {
 	})
 	p.on('requestfailed', (req) => {
 		const route = new URL(req.url()).pathname
-		if (/^\/assets\/[a-zA-Z0-9._-]+$/.test(route) || ['/api/v2/user','/api/v2/user/token/refresh'].includes(route))
-			console.log('transport',route,req.failure()?.errorText?.slice(0,72))
+		if (
+			/^\/assets\/[a-zA-Z0-9._-]+$/.test(route) ||
+			['/api/v2/user', '/api/v2/user/token/refresh'].includes(route)
+		)
+			console.log('transport', route, req.failure()?.errorText?.slice(0, 72))
 	})
 	p.on('response', (res) => {
 		if (res.status() >= 400 && !res.url().includes('token/refresh'))

@@ -20,6 +20,7 @@ export type Fault = 'denied' | 'quiet' | 'offline' | 'interrupted' | 'busy' | 'u
 export type RecorderOptions = {
 	speech: Recognizer
 	mode: Mode
+	delay?: import('./preferences').Pause
 	dictate: boolean
 	onstage: (stage: Stage) => void
 	onframe: (frame: CaptureFrame) => void
@@ -49,7 +50,7 @@ export class VoiceCapture {
 		private opts: RecorderOptions,
 	) {
 		this.signal = AbortSignal.any([session.signal, this.controller.signal])
-		this.turn = new Utterance(opts.mode === 'manual' ? null : 'adaptive', opts.speech.rate, {
+		this.turn = new Utterance(opts.mode === 'manual' ? null : (opts.delay ?? 'adaptive'), opts.speech.rate, {
 			continuous: opts.mode === 'continuous',
 			multiple: opts.mode === 'continuous' && opts.dictate && !!opts.onconfirmed && !!opts.speech.multiple,
 			site: !!opts.speech.engine,

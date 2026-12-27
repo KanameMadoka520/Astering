@@ -1,0 +1,125 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Session } from '../core/session'
+import { preferences, persist, restoreChoice, profileKey, key } from './preferences'
+import { parseCommand, unclearOpening } from './language/parse'
+
+const map = new Map<string, string>()
+const account = (id = 41) => ({ user: { id }, signal: new AbortController().signal }) as Session
+const field = JSON.stringify(['voice-control', 'https://fixture.invalid/api/v2', 41])
+const clear = { engine: 'clear', name: 'Site', id: '', stream: true, rate: 16000 } as const
+const another = { name: 'other preset', id: 'other', stream: true, rate: 24000 } as const
+const profile = { id: 'fast', connection_id: 'connected', model: 'test-model' }
+describe('voice command device settings', () => {
+	beforeEach(() => {
+		map.clear()
+		vi.stubGlobal('localStorage', {
+			getItem: (k: string) => map.get(k) ?? null,
+			setItem: (k: string, v: string) => map.set(k, v),
+		})
+		vi.stubGlobal('location', { origin: 'https://fixture.invalid' })
+	})
+	afterEach(() => {
+		vi.unstubAllGlobals()
+	})
+	it('reads .81 review and fixed pause without routing dictation through commands', () => {
+		map.set(
+			field,
+			JSON.stringify({
+				mode: 'continuous',
+				pause: 0.8,
+				reviewFirst: true,
+				readReplies: true,
+				siteEngine: 'clear',
+				autoStart: true,
+			}),
+		)
+		const s = account()
+		const p = preferences(s, false)
+		expect(p).toMatchObject({ delay: 'adaptive', review: true, auto: true, mode: 'continuous' })
+		expect(restoreChoice(s, [clear], []).source).toBe(key(clear))
+		expect(preferences(s, true)).toMatchObject({
+			delay: 'adaptive',
+			review: false,
+			auto: false,
+			mode: 'once',
+		})
+		p.delay = 0.8
+		p.profile = profileKey(profile)
+		persist(s, p, clear, profile)
+		expect(JSON.parse(map.get(field)!)).toMatchObject({ readReplies: true, fixedPause: true })
+		expect(map.get(field)).not.toContain('test-model')
+		expect(preferences(account(), false).delay).toBe(0.8)
+		expect(preferences(account(51), false).review).toBe(false)
+	})
+	it('keeps stale grant selections unavailable without falling back locally', () => {
+		map.set(
+			field,
+			JSON.stringify({
+				siteEngine: 'clear',
+				preferredSpeech: 'gone',
+				speechID: 'gone',
+				assistant: true,
+				profileID: 'fast',
+				profileConnection: 'retired',
+			}),
+		)
+		const s = account()
+		expect(restoreChoice(s, [clear, another], [profile])).toEqual({ source: 'missing', profile: 'missing' })
+		const p = preferences(s, false)
+		p.profile = 'missing'
+		persist(s, p)
+		expect(JSON.parse(map.get(field)!)).toMatchObject({
+			preferredSpeech: 'gone',
+			profileConnection: 'retired',
+		})
+	})
+	it('does not activate a microphone or a service from malformed flags', () => {
+		for (const v of ['{', '[true]', '{"autoStart":"true","assistant":[],"announce":1}']) {
+			map.set(field, v)
+			const s = account()
+			expect(preferences(s, false)).toMatchObject({ auto: false, narrate: false })
+			expect(restoreChoice(s, [], [profile]).profile).toBe('')
+		}
+	})
+})
+const today = '2026-03-19'
+describe('spoken requests', () => {
+	it.each(['停一下星图', '请暂停一下，日历', 'stop listening now', 'Cancel, open drive'])(
+		'stops before dispatching %s',
+		(t) => {
+			expect(parseCommand(t, today)).toEqual({ kind: 'cancel' })
+		},
+	)
+	it.each([
+		['切换到另一个项目', 'projects'],
+		['我存的文件在哪里', 'drive'],
+		['帮我查一下以前记下的东西', 'notes'],
+		['我给自己立过哪些规矩', 'principle'],
+		['翻到实验室项目低看板', 'board'],
+	])('retains the page for %s', (t, page) => {
+		expect(parseCommand(t, today)).toMatchObject({ kind: 'open', target: { page } })
+	})
+	it('does not open a title or a list position from ambiguous syllables', () => {
+		expect(unclearOpening('这一下笔记。')).toBe(true)
+		expect(unclearOpening('打开笔记《这一下》')).toBe(false)
+		expect(parseCommand('一二个就好', today)).toEqual({ kind: 'restate' })
+		expect(parseCommand('第十二个就好', today)).toEqual({ kind: 'pick', index: 11 })
+	})
+	it('preserves quotes, discourse context and possible misheard negation', () => {
+		expect(parseCommand('打开笔记《停一下星图》', today)).toMatchObject({
+			kind: 'open',
+			target: { page: 'note', subject: '停一下星图' },
+		})
+		expect(parseCommand('我上次的历史版本', today)).toEqual({ kind: 'recall', page: 'versions' })
+		expect(unclearOpening('部打开日历')).toBe(true)
+		expect(unclearOpening('返回到上一页')).toBe(false)
+		expect(parseCommand('我又看课堂记录这篇笔记', today)).toMatchObject({
+			kind: 'open',
+			target: { page: 'note', subject: '课堂记录' },
+		})
+		expect(parseCommand('打开笔记《我又看课堂记录》', today)).toMatchObject({
+			kind: 'open',
+			target: { page: 'note', subject: '我又看课堂记录' },
+		})
+	})
+})

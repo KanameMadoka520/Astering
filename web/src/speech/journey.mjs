@@ -273,7 +273,7 @@ export async function navigate(p, state, base, shot, name, media) {
 	await send('跳到验收那一列')
 	await expect(p).toHaveURL(base + 'projects/714/715?bucket=716')
 	await panel.locator('button:has(.lucide-settings-2)').click()
-	await panel.locator('label select').nth(1).selectOption({ index: 1 })
+	await panel.locator('[data-command-profile]').selectOption({ index: 1 })
 	await send('想了解一下文件夹里的常用资料')
 	await panel.locator('li button').first().waitFor()
 	assert.equal(state.decisions[0].profile_id, 'fast')

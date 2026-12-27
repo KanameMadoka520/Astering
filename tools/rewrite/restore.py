@@ -141,7 +141,7 @@ def old(db,files,*,operator=0,objects=None):
 
 
 @contextmanager
-def new(db,files,*,restricted=False,automation_clock=False,bark_queue=False,hook_mode=None,local_smtp=None,cloud_probe=False,account_preview=False,operator=0,enable_registration=False,web_root=None,objects=None):
+def new(db,files,*,restricted=False,automation_clock=False,bark_queue=False,hook_mode=None,local_smtp=None,cloud_probe=False,account_preview=False,operator=0,enable_registration=False,web_root=None,objects=None,navigation_socket=None):
     assert db in created
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0))
@@ -155,6 +155,10 @@ def new(db,files,*,restricted=False,automation_clock=False,bark_queue=False,hook
     if objects:
         assert files.name=="files" and all(k.startswith("ASTERING_FILES_S3_") for k in objects)
         env.update(ASTERING_FILES_TYPE="s3",ASTERING_FILES_BASEPATH="files",**objects)
+    if navigation_socket is not None:
+        assert navigation_socket == files.parent/'run'/'recognize.sock'
+        assert navigation_socket.resolve(strict=True) == navigation_socket and navigation_socket.is_socket()
+        env.update(ASTERING_NAVIGATION_SOCKET=str(navigation_socket),ASTERING_SERVICE_PUBLICURL=f'http://{listen}/')
     if web_root is not None:
         web_root=web_root.resolve(strict=True)
         assert web_root == ROOT/'web/dist' or web_root.is_relative_to(Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True))

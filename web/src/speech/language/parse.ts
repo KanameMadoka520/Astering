@@ -179,6 +179,10 @@ export function unclearOpening(input: string) {
 		.normalize('NFKC')
 		.trim()
 		.replace(/^(?:(?:啊|哎|嗯|好|那个)[,\s]+)+/u, '')
+	// A demonstrative followed by a dangling adverb is not a reliable
+	// document name. Do not silently search the user's notes for "这".
+	if (/^(?:这|那)一下(?:笔记|文章|任务|项目)[。！？!?.,，]*$/u.test(text)) return true
+	if (text.startsWith('返回到')) return false
 	const first = /^(\p{Script=Han})[,\s]*(?:打开|进入|切到|跳转到|切换到|翻到|回到)/u.exec(text)?.[1]
 	return !!first && !'啊哎嗯好请我你先再去想要来能帮快就那别不没'.includes(first) && !blockedCommand(text)
 }
@@ -197,7 +201,7 @@ function stripOpening(text: string) {
 				'',
 			)
 			.replace(
-				/^(?:(?:哎|啊|嗯|好[,，]|现在|麻烦|请|能不能|可不可以|能否|可以(?=帮)|帮我|帮忙|给我|带我|让我|我想要?|我要|我的|我|那我|你|去(?!年)|把|到(?=项目)|那个(?=[,，])|[,，])\s*)+/u,
+				/^(?:(?:哎|啊|嗯|好[,，]|现在|麻烦|请|能不能|可不可以|能否|可以(?=帮)|帮我|帮忙|给我|带我|让我|我想要?|我[又再](?=看)|我要|我的|我|那我|你|去(?!年)|把|到(?=项目)|那个(?=[,，])|[,，])\s*)+/u,
 				'',
 			)
 			.replace(
@@ -219,7 +223,7 @@ function repairParticles(value: string) {
 	return value
 		.replace(/^目前(?=这个项目)/u, '')
 		.replace(
-			/项目\s*[地得第]\s*(?=(?:背景图?片?(?:设置)?|共享(?:界面|设置|权限)|历史版本|版本历史|版本记录|备份记录|看板|甘特图|表格|(?:所有|全部)?任务(?:清单|列表)?)$)/u,
+			/项目\s*[地得第低]\s*(?=(?:背景图?片?(?:设置)?|共享(?:界面|设置|权限)|历史版本|版本历史|版本记录|备份记录|看板|甘特图|表格|(?:所有|全部)?任务(?:清单|列表)?)$)/u,
 			'项目的',
 		)
 		.replace(/^(上|下|这|本)各(?=星期|月|礼拜)/u, '$1个')
@@ -303,12 +307,24 @@ function confirmationReply(text: string, question: boolean): Command | undefined
 }
 
 function specialCommand(text: string, question: boolean): Command | undefined {
+	// ASR can join a stop with the next phrase. A trailing page name must
+	// never overrule a request to stop or reach the active model.
+	if (
+		/^(?:(?:先|请|麻烦|帮我)*(?:停一下|停下来|暂停一下|停止收音|停止聆听|关闭语音控制)|(?:please )?(?:stop listening|cancel|pause voice control)\b)/u.test(
+			text,
+		)
+	)
+		return { kind: 'cancel' }
 	if (
 		/^(?:不用了|可以了|好了|先这样|就这样吧)?[,，]?\s*(?:帮我|请|麻烦)?(?:关掉|关闭|结束|停止|退出)(?:语音控制|收音|聆听)(?:了|吧)?$/u.test(
 			text,
 		)
 	)
 		return { kind: 'cancel' }
+	// Never turn a hesitant "one or two" into a choice of item twelve.
+	// Proper ordinals, Arabic digits and 十二 remain unambiguous.
+	if (/^(?:选|我要|就)?[一二两三四五六七八九]{2,}(?:个|项|条|号)(?:吧|就好|就行)?$/u.test(text))
+		return { kind: 'restate' }
 	const answer = confirmationReply(text, question)
 	if (answer) return answer
 	if (
@@ -553,6 +569,13 @@ export function parseCommand(
 			if (date.date) return open('calendar', date)
 		}
 	}
+	if (/^(?:另一个|其他|别的|其余)项目$/u.test(text)) return open('projects')
+	if (/^(?:我)?(?:之前|刚才|以前|上次)?(?:存|传|保存|上传)(?:过|了)?的(?:那些)?文件$/u.test(text))
+		return open('drive')
+	if (/^(?:我)?(?:之前|刚才|以前|上次)?(?:记下|写下|记录)(?:来|过)?的(?:那些)?(?:东西|内容)$/u.test(text))
+		return open('notes')
+	if (/^(?:我)?(?:给自己|自己)?(?:立|定|设)(?:了|过)?(?:哪些|什么|的)(?:规矩|守则)$/u.test(text))
+		return open('principle')
 	const recalled = recallPage(text)
 	if (recalled) return { kind: 'recall', page: recalled }
 	const nested = nestedDestination(raw, today)
