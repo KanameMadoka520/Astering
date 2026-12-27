@@ -4,6 +4,7 @@
 use super::*;
 use crate::access::AccountActor;
 use crate::access::TaskEvent;
+use crate::object::Object;
 use crate::{
     mutations::{begin_task, clean, color_valid},
     query::conditional,
@@ -333,7 +334,7 @@ async fn attach(
     State(app): State<Application>,
     actor: SharedActor,
     Path(task): Path<TaskId>,
-    Json(req): Json<Connect>,
+    Json(Object(req)): Json<Object<Connect>>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let (mut tx, _) = begin_task(&app, &actor, task, None).await?;
     let time = attach_in(&mut tx, &actor, task, req.label_id).await?;
@@ -390,13 +391,14 @@ struct LabelId {
 }
 #[derive(Deserialize)]
 struct Set {
+    #[serde(default, deserialize_with = "crate::object::optional_array")]
     labels: Option<Vec<LabelId>>,
 }
 async fn replace(
     State(app): State<Application>,
     actor: SharedActor,
     Path(task): Path<TaskId>,
-    Json(req): Json<Set>,
+    Json(Object(req)): Json<Object<Set>>,
 ) -> Result<Json<Value>> {
     let ids = req
         .labels

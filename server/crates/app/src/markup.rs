@@ -1,6 +1,6 @@
 //! .81 Markdown is an opt-in representation of a closed set of rich fields.
 //! All other API bodies (especially settings and credentials) are opaque.
-use crate::{Application, Problem, Result};
+use crate::{Application, Problem, Result, object::Object};
 use axum::{
     Json,
     body::{Body, to_bytes},
@@ -115,12 +115,12 @@ impl<T: DeserializeOwned + Send> FromRequest<Application> for Payload<T> {
     type Rejection = Response;
     async fn from_request(req: Request, app: &Application) -> std::result::Result<Self, Response> {
         let Some(input) = req.extensions().get::<Input>().copied() else {
-            return Json::<T>::from_request(req, app)
+            return Json::<Object<T>>::from_request(req, app)
                 .await
-                .map(|Json(v)| Self(v))
+                .map(|Json(Object(v))| Self(v))
                 .map_err(IntoResponse::into_response);
         };
-        let Json(value) = Json::<Value>::from_request(req, app)
+        let Json(Object(value)) = Json::<Object<Value>>::from_request(req, app)
             .await
             .map_err(IntoResponse::into_response)?;
         let value = input

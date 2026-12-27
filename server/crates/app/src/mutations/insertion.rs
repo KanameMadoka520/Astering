@@ -12,6 +12,7 @@ use uuid::Uuid;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Batch {
+    #[serde(deserialize_with = "crate::object::array")]
     tasks: Vec<NewTask>,
 }
 

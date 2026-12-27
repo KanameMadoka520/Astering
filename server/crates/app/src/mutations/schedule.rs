@@ -14,6 +14,7 @@ pub(crate) struct Schedule {
     pub(crate) all_day: bool,
     pub(crate) all_day_start: String,
     pub(crate) all_day_end: String,
+    #[serde(default, deserialize_with = "crate::object::optional_array")]
     pub(crate) reminders: Option<Vec<Reminder>>,
 }
 #[derive(Clone, Debug, Default, Deserialize)]

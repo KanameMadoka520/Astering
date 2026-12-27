@@ -185,7 +185,7 @@ pub struct NewTask {
     is_favorite: bool,
     #[serde(default)]
     cover_image_attachment_id: i64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::object::array")]
     buckets: Vec<Destination>,
     #[serde(default)]
     bucket_id: i64,

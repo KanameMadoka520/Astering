@@ -28,6 +28,7 @@ pub use listener::Listener;
 mod mutations;
 mod notes;
 mod notifications;
+mod object;
 mod openid;
 mod partial;
 mod projects;
