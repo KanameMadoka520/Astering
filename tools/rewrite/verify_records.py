@@ -9,7 +9,7 @@ import json
 from observe import frozen_catalog, SUITES, catalog, check_run, digest
 
 
-def verify(folder, extended=False, identity=False, records=False, access=False, profiles=False):
+def verify(folder, extended=False, identity=False, records=False, access=False, profiles=False, lifecycle=False):
     ledger=frozen_catalog(folder)
     registered = set(json.loads((folder/'run.json').read_text())['suites'])
     seen = set()
@@ -30,6 +30,8 @@ def verify(folder, extended=False, identity=False, records=False, access=False, 
     if profiles:
         required.update(('directory_contract','avatar_contract','bots_contract','notification_contract',
                          'app_drive','app_client_notifications','app_notifications','app_key_profile','app_key_team'))
+    if lifecycle:
+        required.update(('bot_retention','bots_contract','recovery_contract','export_contract'))
     for suite in sorted(required):
         if suite not in registered or (folder/(suite+'.error')).exists():
             raise SystemExit('Missing or failed suite: '+suite)
@@ -262,6 +264,33 @@ def verify(folder, extended=False, identity=False, records=False, access=False, 
         local('app_key_team',[365],200)
         local('app_key_team',[308,365],401)
         require('anonymous_http',[145,147,149,309,310,312,313,314,330,332,333],401)
+    if lifecycle:
+        # Keep suite-level distinctions. Old services never produced some
+        # of the safe failure states introduced by Rust.
+        require('bots_contract',[310],204)
+        require('bots_contract',[310],401)
+        require('bots_contract',[310],404)
+        require('bot_retention',[311],404)
+        for code in (204,404,409):
+            local('bot_retention',[310],code)
+        positive.add(310)
+        for suite,methods in {
+            'recovery_contract':{
+                315:[200,400,412,422],323:[200,400,412,422],324:[200,400,404,412,422],
+                334:[200,401,412],335:[200,400,401,403,422],336:[401,412,429],
+            },
+            'export_contract':{
+                319:[200,401],320:[200,401,403,404,422],321:[200,401,403,422],
+            },
+        }.items():
+            for i,codes in methods.items():
+                positive.add(i)
+                for code in codes:
+                    require(suite,[i],code)
+        local('recovery_contract',[336])
+        for code in (429,500,503):
+            local('recovery_contract',[335],code)
+        local('export_contract',[321],409)
     for suite,engine,i,code in sorted(checks-seen):
         print(f'MISSING {suite} {engine} SDK-{i:03d} HTTP {code}')
     if checks-seen:
@@ -278,5 +307,6 @@ if __name__ == '__main__':
     args.add_argument('--records',action='store_true',help='Require feature switches, representation and concurrency checks.')
     args.add_argument('--access',action='store_true',help='Require teams, project grants, profile and token checks.')
     args.add_argument('--profiles',action='store_true',help='Require profile, directory, avatar, bot and notification checks.')
+    args.add_argument('--lifecycle',action='store_true',help='Require bot succession, recovery and private data export checks.')
     flags=args.parse_args()
-    verify(check_run(flags.run),flags.extended,flags.identity,flags.records,flags.access,flags.profiles)
+    verify(check_run(flags.run),flags.extended,flags.identity,flags.records,flags.access,flags.profiles,flags.lifecycle)

@@ -229,3 +229,9 @@ python3 -B tools/rewrite/witness_report.py witness70
 - `python3 -B tools/rewrite/verify_records.py witness74 --extended --identity --records --access --profiles` 在 39 套脚本中对 97 个 SDK 方法核对 1360 项组合。这里包括前一轮验收 78 个方法、19 个新增待审方法，编号 331 与较早的身份检查重合，只计一次。
 - [头像](AVATAR-CHECKS.md)、[用户目录](DIRECTORY-CHECKS.md)、[通知](NOTIFICATION-CHECKS.md)、[机器人](BOTS-CHECKS.md)分别提供正反例、旧版差异与保留范围。新增签收 18 项，累计 96。SDK-310 的普通删除和失效标签检查通过，追加交接用例仍能复现误删，先保留实现中。
 - 在同一台主机上另用 gate75 对照验证推送重试时的权限。这里没有发出真实推送。后续构建须把这份专项复验加入新一轮观测，不能据旧二进制推断新实现通过。
+
+## 账号交接、找回与个人数据导出
+
+- 2026-12-27，witness79 使用有本地修改的 f4f5c5a3d 与 gate79 二进制（SHA-256 为 b06712f33ebd93e4b3c25e58f1987bc5fc4d611348047442a7e0f13069837af3）。119 组全部通过，329 项有正常响应，40 项尚未观测到常规成功。离线报告在 1366、390、320 宽复测通过。
+- `python3 -B tools/rewrite/verify_records.py witness79 --extended --identity --records --access --profiles --lifecycle` 检查 42 个专项的 1,440 条约束，覆盖 105 个方法。结合[机器人交接](BOTS-CHECKS.md)、[找回邮件](RECOVERY-CHECKS.md)和[导出文件](EXPORT-CHECKS.md)的数据库、权限、邮件、重启与原件证据，新增签收 310、315、319–321、323、324、335、336。重发确认邮件的旧版成功路径未在这轮复现，已区分旧端冷却与 Rust 的并发观察。
+- 共计 105 项已验证，264 项仍在实现或逐项核对。以上状态不等于新版本已可发布，账号注销、空间清理回执的最新修改在独立后续构建上另测。
