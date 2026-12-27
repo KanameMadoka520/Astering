@@ -170,12 +170,21 @@ pub(super) async fn login(
             return Err(AuthError::PENDING);
         }
     }
-    check_password(
+    if let Err(error) = check_password(
         &api,
         password,
         initial.and_then(|candidate| candidate.password.clone()),
     )
-    .await?;
+    .await
+    {
+        if error == AuthError::PASSWORD
+            && let Some(candidate) = initial
+            && candidate.user.status == 0
+        {
+            warn_failed(&api, candidate).await;
+        }
+        return Err(error);
+    }
     let previous = initial.ok_or(AuthError::PASSWORD)?;
 
     // Never hold a connection during bcrypt. Recheck the proof, identity and
@@ -208,7 +217,7 @@ pub(super) async fn login(
             .verify_factor(tx, user.id, secret, totp_passcode)
             .await?;
     }
-    issue(
+    let response = issue(
         &api,
         &user,
         long_token,
@@ -217,7 +226,38 @@ pub(super) async fn login(
         tx,
         token::Delivery::Cookie,
     )
-    .await
+    .await?;
+    api.password_notice(user.id, true).await;
+    Ok(response)
+}
+
+// Re-read the destination only when an alert is due. A concurrent change
+// of address, credentials or account state cancels this stale alert.
+async fn warn_failed(api: &Api, account: &LocalUser) {
+    let uid = account.user.id;
+    if !api.password_notice(uid, false).await {
+        return;
+    }
+    let current = sqlx::query_scalar::<_, String>(
+        "SELECT email FROM users WHERE id=$1 AND issuer='local' AND status=0
+           AND COALESCE(bot_owner_id,0)=0 AND password=$2 AND email=$3 AND email<>''",
+    )
+    .bind(uid)
+    .bind(account.password.as_deref())
+    .bind(account.email.as_deref())
+    .fetch_optional(&api.pool)
+    .await;
+    match current {
+        Ok(None) => return,
+        Ok(Some(email)) => {
+            if let Ok(notification) = api.notice(&email, crate::Notice::InvalidPassword).await {
+                notification.send();
+                return;
+            }
+        }
+        Err(_) => {}
+    }
+    tracing::event!(name:"Password warning could not be queued",tracing::Level::WARN,{});
 }
 
 pub(super) async fn issue(

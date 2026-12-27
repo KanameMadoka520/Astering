@@ -1,6 +1,6 @@
 ﻿.81 YAML 路径,Go 声明,Astering 环境键,旧环境键,读取状态,显式 YAML,Rust 读取位置,说明
-service.secret,pkg/config/config.go:44,ASTERING_SERVICE_SECRET,VIKUNJA_SERVICE_SECRET,条件映射,接入,server/crates/app/src/config.rs,必须稳定配置，新服务不自动生成。
-service.jwtsecret,pkg/config/config.go:45,ASTERING_SERVICE_JWTSECRET,VIKUNJA_SERVICE_JWTSECRET,条件映射,接入,server/crates/app/src/config.rs,兼容别名，优先使用 service.secret。
+service.secret,pkg/config/config.go:44,ASTERING_SERVICE_SECRET,VIKUNJA_SERVICE_SECRET,条件映射,接入,server/crates/app/src/config.rs,必须稳定配置，新服务不自动生成。凭据文件为空或不可读时拒绝启动。
+service.jwtsecret,pkg/config/config.go:45,ASTERING_SERVICE_JWTSECRET,VIKUNJA_SERVICE_JWTSECRET,条件映射,接入,server/crates/app/src/config.rs,仅当 service.secret 缺失或为字面空字符串时采用。空白、新键解析错误和无有效密钥均拒绝。
 service.jwtttl,pkg/config/config.go:46,ASTERING_SERVICE_JWTTTL,VIKUNJA_SERVICE_JWTTTL,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。
 service.jwtttllong,pkg/config/config.go:47,ASTERING_SERVICE_JWTTTLLONG,VIKUNJA_SERVICE_JWTTTLLONG,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。
 service.jwtttlshort,pkg/config/config.go:48,ASTERING_SERVICE_JWTTTLSHORT,VIKUNJA_SERVICE_JWTTTLSHORT,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。
@@ -59,7 +59,7 @@ auth.ldap.attribute.memberid,pkg/config/config.go:104,ASTERING_AUTH_LDAP_ATTRIBU
 auth.ldap.attribute.id,pkg/config/config.go:105,ASTERING_AUTH_LDAP_ATTRIBUTE_ID,VIKUNJA_AUTH_LDAP_ATTRIBUTE_ID,条件映射,接入,server/crates/app/src/ldap.rs,LDAP 要求受信 TLS，仅回环可显式明文。
 legal.imprinturl,pkg/config/config.go:107,ASTERING_LEGAL_IMPRINTURL,VIKUNJA_LEGAL_IMPRINTURL,已读取,接入,server/crates/app/src/features.rs,仍需对照默认值、边界及组合。
 legal.privacyurl,pkg/config/config.go:108,ASTERING_LEGAL_PRIVACYURL,VIKUNJA_LEGAL_PRIVACYURL,已读取,接入,server/crates/app/src/features.rs,仍需对照默认值、边界及组合。
-database.type,pkg/config/config.go:110,ASTERING_DATABASE_TYPE,VIKUNJA_DATABASE_TYPE,条件映射,接入,server/crates/app/src/config/policy.rs,生产服务仅 PostgreSQL，其他引擎另走离线转换。
+database.type,pkg/config/config.go:110,ASTERING_DATABASE_TYPE,VIKUNJA_DATABASE_TYPE,条件映射,接入,server/crates/app/src/config/database.rs,生产服务仅 PostgreSQL，其他引擎另走离线转换。
 database.host,pkg/config/config.go:111,ASTERING_DATABASE_HOST,VIKUNJA_DATABASE_HOST,条件映射,接入,server/crates/app/src/config/database.rs,支持单个主机、IPv6 或 Unix 目录以及可选端口。DATABASE_URL 优先。
 database.user,pkg/config/config.go:112,ASTERING_DATABASE_USER,VIKUNJA_DATABASE_USER,已读取,接入,server/crates/app/src/config/database.rs,仍需对照默认值、边界及组合。
 database.password,pkg/config/config.go:113,ASTERING_DATABASE_PASSWORD,VIKUNJA_DATABASE_PASSWORD,已读取,接入,server/crates/app/src/config/database.rs,仍需对照默认值、边界及组合。

@@ -1,3 +1,4 @@
+mod compatibility;
 pub(crate) mod database;
 mod defaults;
 mod file;
@@ -24,7 +25,7 @@ pub(crate) fn object_prefix() -> String {
 }
 
 pub(crate) fn read(key: &str) -> Option<String> {
-    file::configured(key).or_else(|| environment(key))
+    file::configured(key).or_else(|| environment(key).map(|raw| compatibility::value(key, raw)))
 }
 fn environment(key: &str) -> Option<String> {
     env::var(format!("ASTERING_{key}"))
@@ -49,10 +50,8 @@ fn positive(key: &str, default: u32) -> Result<u32, &'static str> {
 impl Config {
     pub fn load() -> Result<Self, &'static str> {
         policy::check()?;
-        let secret = read("SERVICE_SECRET")
-            .or_else(|| read("SERVICE_JWTSECRET"))
-            .filter(|s| !s.is_empty())
-            .ok_or("Missing service secret")?;
+        let secret =
+            compatibility::signing_key(read("SERVICE_SECRET"), || read("SERVICE_JWTSECRET"))?;
         crate::telemetry::Metrics::load(&secret)?;
         crate::resources::branding::validate()?;
         let public_url = setting("SERVICE_PUBLICURL", "http://127.0.0.1:13457/");

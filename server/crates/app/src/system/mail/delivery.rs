@@ -75,6 +75,7 @@ fn letter(notice: Notice) -> (&'static str, Zeroizing<String>) {
  format!("打开链接确认你的邮箱地址。\nFollow this link to verify your email address.\n\n{}",link.as_str())),
  Notice::Reset{link}=>("重设密码 · Reset your password",format!("打开此链接设置新密码，请不要转发。\nUse this private link to choose a new password. Do not forward it.\n\n{}",link.as_str())),
  Notice::PasswordChanged=>("密码已更新 · Password changed","账号密码已经变更。\nYour account password has changed.".into()),
+ Notice::InvalidPassword=>("连续登录失败 · Failed sign-in attempts","有人连续三次输入错误密码。请登录 Astering 查看登录设备，必要时更改密码并开启两步验证。\nThree consecutive sign-in attempts used an incorrect password. Check your devices in Astering, and consider changing your password and enabling two-factor authentication.".into()),
  Notice::InvalidTotp=>("动态验证码错误 · Invalid verification code","登录时输入的动态验证码不正确。\nAn incorrect verification code was entered at sign-in.".into()),
  Notice::AccountLocked=>("账号暂时锁定 · Account locked","请通过重设密码恢复账号。\nReset your password to recover access.".into()),
  Notice::ChangeRequested{new_email}=>("邮箱变更申请 · Email change requested",format!("有人申请将账号邮箱改为 {new_email}。\nA request was made to change the account email to {new_email}.")),

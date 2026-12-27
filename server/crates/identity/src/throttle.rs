@@ -13,6 +13,7 @@ use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::Arc,
 };
+mod alerts;
 mod memory;
 mod shared;
 
@@ -96,6 +97,7 @@ impl RateLimits {
 }
 
 pub(super) struct Throttle {
+    alerts: alerts::Local,
     limits: RateLimits,
     backend: Backend,
 }
@@ -107,6 +109,7 @@ impl Throttle {
     pub(super) fn new(limits: RateLimits) -> Self {
         Self {
             limits,
+            alerts: alerts::Local::default(),
             backend: Backend::Local(memory::Windows::default()),
         }
     }
@@ -259,6 +262,7 @@ impl Identity {
     pub fn with_redis_limits(mut self, client: redis::Client, namespace: &[u8]) -> Self {
         self.throttle = Arc::new(Throttle {
             limits: self.config.limits,
+            alerts: alerts::Local::default(),
             backend: Backend::Shared(Box::new(shared::Store::new(client, namespace))),
         });
         self

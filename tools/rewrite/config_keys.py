@@ -14,8 +14,8 @@ KEY=re.compile(r'^\s*([A-Za-z0-9_]+)\s+Key\s*=\s*[\x60"]([^\x60"]+)')
 ALLOWED=set((ROOT/APP/"config/keys.txt").read_text().splitlines())
 
 # Point at the actual consumer. A diagnostic check does not imply support.
-FILES=("config.rs", "config/policy.rs", "config/database.rs", "config/defaults.rs", "features.rs", "openid.rs", "ldap.rs", "collaboration.rs",
-       "collaboration/grants.rs", "drive.rs", "drive/object.rs", "drive/unsplash/photos.rs", "traffic/settings.rs", "cross_origin.rs", "listener.rs",
+FILES=("config.rs", "config/database.rs", "config/defaults.rs", "features.rs", "openid.rs", "ldap.rs", "collaboration.rs",
+       "collaboration/grants.rs", "config/policy.rs", "drive.rs", "drive/object.rs", "drive/unsplash/photos.rs", "traffic/settings.rs", "cross_origin.rs", "listener.rs",
        "notifications/mail.rs", "system/mail.rs", "system/mail/delivery/queue.rs", "drive/gravatar.rs", "webhooks.rs", "webhooks/dispatch.rs",
        "imports/cloud/auth.rs", "imports/limits.rs", "telemetry/output.rs", "telemetry/metrics.rs", "resources/branding.rs", "repair/previews.rs", "cli/diagnostics.rs")
 SRC={p:(ROOT/APP/p).read_text().splitlines() for p in FILES}
@@ -49,8 +49,8 @@ DIFFERENCES={
     "migration.vikunjafile.maxuserstorage":"备份导入前与写入事务末分别检查用户已占和新增空间。",
     "service.customlogourl":"需配置 WEB_ROOT。站内根路径或 HTTPS 图片，禁止内联及凭据。",
     "service.customlogourldark":"同一站点的暗色或星辰主题图标，缺失则回用浅色图标。",
-    "service.secret":"必须稳定配置，新服务不自动生成。",
-    "service.jwtsecret":"兼容别名，优先使用 service.secret。",
+    "service.secret":"必须稳定配置，新服务不自动生成。凭据文件为空或不可读时拒绝启动。",
+    "service.jwtsecret":"仅当 service.secret 缺失或为字面空字符串时采用。空白、新键解析错误和无有效密钥均拒绝。",
     "service.interface":"默认监听回环，显式 Unix socket 优先。",
     "service.unixsocket":"应用服务器使用单个 Unix 路径，启动时不删除已存在的文件。",
     "service.unixsocketmode":"默认 0o660，拒绝无属主写权限或所有人可写的模式。",

@@ -59,6 +59,8 @@ astering migrate list --config /srv/isolated/site.yml
 - [参数和路径解析](../../server/crates/app/src/config/file.rs)发生在连接数据库和初始化后台作业之前。可用 `--config=PATH` 或 `--config PATH`，一次只能指定一份。没有显式文件时继续从环境读取，不自动扫描工作目录、用户主目录或系统目录。提供无法读取的文件会立即报错。
 - 相对的 `service.rootpath` 以所选文件的父目录为基准，未指定时采用该目录。文件存储相对路径、审计文件和引用的密钥路径再基于根目录解析。`.81` 镜像内置的 `VIKUNJA_SERVICE_ROOTPATH` 也可能覆盖 YAML。更换启动方式时请检查最终挂载。目录不存在时诊断不会自行创建。
 - 普通值由 `ASTERING_` 环境优先，其次为 `VIKUNJA_`，最后为 YAML。对同一键，显式文件引用先于普通值，优先使用环境的 `_FILE`，其次为 YAML 的 `.file`。例如 `database.password.file: keys/database`。路径支持 `$NAME` 和 `${NAME}`，不会对读取的密钥内容进行替换。禁止用文件间接定义配置根。使用 `DATABASE_URL` 会覆盖单独的 PostgreSQL 连接选项。服务密钥在首次部署和切换时都要显式提供，不能重新生成。
+- [布尔兼容表](../../server/crates/app/src/config/compatibility.rs)限定 49 个旧开关，可用 Go 支持的 `1/0`、`t/f`、`T/F`、`True/False`、`TRUE/FALSE` 和原小写形式。凭据、端口、用户名、公告文本和数值不参与转换。非法的公开团队或共享成员搜索设置会阻止启动。
+- 与 .81 一样，服务密钥优先使用 `service.secret`。仅当该键未设置或值为字面空字符串时回落到 `service.jwtsecret`。全空白、类型错误、无法读取或内容为空的凭据文件直接拒绝。未提供稳定密钥时拒绝生成替代密钥，以免遗留的会话和加密文件无法读取。先在隔离副本验证两代签发的令牌可以互认。
 - 单份 YAML 上限 512 KiB，引用文件上限 64 KiB，要求 UTF-8 普通文件，拒绝末级符号链接。含数字的凭据应加引号。引用内容去除首尾换行，空文件报错。另请用系统权限控制配置文件、密钥和各级目录。错误信息不打印解析原文。
 - [解析限制](../../server/crates/app/src/config/file/yaml.rs)采用 [serde-saphyr 的解析选项](https://docs.rs/serde-saphyr/3.2.0/serde_saphyr/options/struct.Options.html)，只启用反序列化，限定单文档、嵌套深度、节点和文本大小，拒绝别名、重复键及合并键。白名单接受已适配的旧版配置键和 3.0 专用的 `auth.ldap.ca_pem`，不会把任意 YAML 键转换成系统环境变量。未知键和未接入的设置会阻止启动。管理员 ID、启用投递或清理作业等新选项仍由部署环境独立配置。
 - [LDAP 私有证书](../../server/crates/identity/tests/ldap/README.md)可以通过 `auth.ldap.ca_pem.file: trust/directory.crt` 按目录单独配置，保留主机名校验。该新增项不计入旧版 185 项。
@@ -70,6 +72,7 @@ astering migrate list --config /srv/isolated/site.yml
 ```sh
 python3 tools/rewrite/config_keys.py
 tools/rewrite/lab run python3 -Bu tools/rewrite/config_http.py
+tools/rewrite/lab run python3 -Bu tools/rewrite/login_config.py
 tools/rewrite/lab run python3 -Bu tools/rewrite/traffic_http.py
 tools/rewrite/lab run python3 -Bu tools/rewrite/access_http.py
 ASTERING_EDGE_BROWSER=1 tools/rewrite/lab run python3 -Bu tools/rewrite/access_http.py

@@ -86,6 +86,7 @@ pub enum Notice {
         link: Zeroizing<String>,
     },
     PasswordChanged,
+    InvalidPassword,
     InvalidTotp,
     AccountLocked,
     ChangeRequested {

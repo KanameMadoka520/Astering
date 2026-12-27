@@ -108,6 +108,36 @@ impl Store {
         .await?;
         Ok(())
     }
+    // A warning crossing a process boundary is claimed once. Never retry
+    // an uncertain write; this is independent of the credential decision.
+    pub(super) async fn password_notice(&self, uid: i64, successful: bool) -> Result<bool> {
+        use super::alerts::{QUIET, THRESHOLD, WINDOW};
+        let _slot = self
+            .capacity
+            .try_acquire()
+            .map_err(|_| Denial::Unavailable)?;
+        timeout(TIMEOUT, async {
+            let (_, mut conn) = self.acquire().await?;
+            let tag = hmac::sign(
+                &self.namespace,
+                format!("astering:password-warning:v1:{uid}").as_bytes(),
+            );
+            let key = format!("astering:password-warning:v1:{}", hex::encode(tag.as_ref()));
+            redis::cmd("EVAL")
+                .arg(include_str!("alerts.lua"))
+                .arg(1)
+                .arg(key)
+                .arg(u8::from(successful))
+                .arg(THRESHOLD)
+                .arg(WINDOW)
+                .arg(QUIET)
+                .query_async::<bool>(&mut conn)
+                .await
+                .map_err(|_| Denial::Unavailable)
+        })
+        .await
+        .map_err(|_| Denial::Unavailable)?
+    }
     pub(super) async fn change(
         &self,
         bucket: Bucket,

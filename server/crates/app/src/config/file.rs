@@ -33,6 +33,15 @@ pub(super) fn configured(key: &str) -> Option<String> {
 impl Config {
     pub fn configure_args(args: &mut Vec<String>) -> Result<()> {
         let path = remove_config(args)?;
+        // A non-UTF-8 environment value must not demote an explicit
+        // credential or authorization policy to a legacy alias/default.
+        if env::vars_os().any(|(name, value)| {
+            name.to_str()
+                .is_some_and(|s| s.starts_with("ASTERING_") || s.starts_with("VIKUNJA_"))
+                && value.to_str().is_none()
+        }) {
+            return Err("Astering environment values must be valid UTF-8");
+        }
         let indirect = KEYS
             .lines()
             .any(|key| environment(&format!("{}_FILE", variable(key))).is_some());
@@ -173,6 +182,7 @@ fn load(path: Option<&Path>, repair: bool) -> Result<Overlay> {
             }
             _ => value,
         };
+        let value = super::compatibility::value(&name, value);
         overlay.insert(name, Zeroizing::new(value));
     }
     if !repair {

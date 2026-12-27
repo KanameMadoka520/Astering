@@ -42,6 +42,20 @@ pub(crate) fn private_mcp() -> Result<Option<astering_agent_runtime::mcp::Privat
 }
 pub(super) fn check() -> Result<()> {
     private_mcp()?;
+    for (flag, reason) in [
+        (
+            "SERVICE_ENABLEOPENIDTEAMUSERSEARCH",
+            "Invalid service.enableopenidteamusersearch",
+        ),
+        (
+            "SERVICE_ENABLEPUBLICTEAMS",
+            "Invalid service.enablepublicteams",
+        ),
+    ] {
+        if read(flag).is_some_and(|value| value.parse::<bool>().is_err()) {
+            return Err(reason);
+        }
+    }
     check_timeout(&setting("OUTGOINGREQUESTS_TIMEOUTSECONDS", "30"))?;
     disabled("OUTGOINGREQUESTS_ALLOWNONROUTABLEIPS", PRIVATE)?;
     disabled("WEBHOOKS_ALLOWNONROUTABLEIPS", PRIVATE)?;
