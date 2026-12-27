@@ -66,6 +66,15 @@ def checks(go,base,accounts):
         assert ET.fromstring(service("PROPFIND",principal,props,207).content).findtext(".//C:calendar-home-set/D:href",namespaces=ns).rstrip("/") == "/dav/projects"
     print("ok • authenticated .81 discovery, OPTIONS, login challenge and private principal URLs")
 
+    # Test the opposite direction too. The new issuer must produce an app
+    # password understood by the existing client and instantly revocable.
+    create="/user/settings/token/caldav"
+    minted=owner(create,method="POST",code=201).json()
+    access(go,login,minted["token"])("OPTIONS","/dav/")
+    access(base,login,minted["token"])("OPTIONS","/dav/")
+    owner(create+"/"+str(minted["id"]),method="DELETE",code=204)
+    access(base,login,minted["token"])("OPTIONS","/dav/",code=401)
+    access(go,login,minted["token"])("OPTIONS","/dav/",code=401)
     scope=tokens["issue"](owner,{"caldav":["access"]})
     app_password=old("/user/settings/token/caldav",method="POST",code=201).json()
     for secret in [scope["token"],app_password["token"]]:

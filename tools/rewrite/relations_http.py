@@ -1,11 +1,11 @@
 """Cross-project task links, cycle races and short URLs on disposable lab records."""
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
-from http_lab import call, base, owner, reader, editor, visitor
+from http_lab import call, database, base, owner, reader, editor, visitor
 import subprocess
 
 def sql(query):
-    subprocess.run(['docker','exec','-i','astering3-lab-db-1','psql','-X','-v','ON_ERROR_STOP=1','-U','lab','candidate'],input=query,text=True,check=True)
+    subprocess.run(['docker','exec','-i','astering3-lab-db-1','psql','-X','-v','ON_ERROR_STOP=1','-U','lab',database],input=query,text=True,check=True)
 shared=next(p['id'] for p in call('/projects')['items'] if p['identifier']=='SEA')
 code='R'+uuid4().hex[:6]
 def project(name,parent=0,identifier=''):

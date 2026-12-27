@@ -38,6 +38,12 @@ def exercise(base, history, write):
         max_runtime_seconds=3600,notify_on_success=True,notify_on_failure=True)
     req(BASE,{**spec,'schedule':dict(kind='weekly',time='05:15',weekdays=[1,1])},status=(400,422))
     req(BASE,{**spec,'timezone':'Wrong/Tz'},status=(400,422))
+    disposable=req(BASE,{**spec,'enabled':False,'title':'限本次测试删除'},status=201)
+    spare=BASE+'/'+disposable['id']
+    req(spare,dict(expected_revision=1),'DELETE',who=stranger,status=404)
+    assert req(spare)['revision']==1
+    req(spare,dict(expected_revision=1),'DELETE',status=204)
+    req(spare,status=404)
     item=req(BASE,spec,status=201)
     path=BASE+'/'+item['id']
     assert item['revision']==1 and item['next_run']

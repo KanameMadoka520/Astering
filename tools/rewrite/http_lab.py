@@ -7,7 +7,8 @@ import re
 origin = environ.get("LAB_ORIGIN", "http://127.0.0.1:13457")
 assert re.fullmatch(r"http://127\.0\.0\.1:[0-9]{4,5}", origin)
 base = origin + "/api/v2"
-assert environ['DATABASE_URL'].endswith('/candidate') and environ['LAB_PG']
+database = environ['DATABASE_URL'].rsplit('/', 1)[-1]
+assert re.fullmatch(r'candidate|rehearsal_[a-f0-9]{12}_[abc]', database) and environ['LAB_PG']
 
 
 def client(name):

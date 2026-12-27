@@ -6,7 +6,7 @@ import requests
 from restore import database, verify_lab, dump, restore, old, new
 
 
-def clients(base):
+def clients(base, names=('mapper','reader','editor','visitor')):
     def session(name):
         client = requests.Session()
         client.trust_env = False
@@ -16,7 +16,7 @@ def clients(base):
         client.headers['Authorization'] = 'Bearer ' + result.json()['token']
         return client
 
-    owner, reader, editor, stranger = map(session, ['mapper', 'reader', 'editor', 'visitor'])
+    owner, *others = map(session, names)
 
     def req(path, data=None, method=None, who=owner, status=200):
         method = method or ('GET' if data is None else 'POST')
@@ -26,7 +26,7 @@ def clients(base):
             method, path, status, response.status_code, response.text[:240])
         return response.json() if response.content else None
 
-    return req, owner, reader, editor, stranger
+    return req, owner, *others
 
 
 def rehearse(exercise):

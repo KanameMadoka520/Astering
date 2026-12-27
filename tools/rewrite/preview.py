@@ -28,6 +28,17 @@ def preview_root(variant=None):
     return path
 
 
+def feature_flags(restricted):
+    env = {}
+    if restricted:
+        env.update(VIKUNJA_SERVICE_ENABLETASKCOMMENTS="true", ASTERING_SERVICE_ENABLETASKCOMMENTS="0",
+                   ASTERING_SERVICE_ENABLETASKATTACHMENTS="false", ASTERING_SERVICE_ENABLEEMAILREMINDERS="false",
+                   ASTERING_SERVICE_MOTD="工作台 <b>maintenance</b>",
+                   ASTERING_LEGAL_PRIVACYURL="https://legal.example.test/private",
+                   ASTERING_LEGAL_IMPRINTURL="javascript:alert(1)")
+    return env
+
+
 def run(cmd, *, restricted=False, web_variant=None):
     web = preview_root(web_variant)
     db = lab['output'](*lab['COMPOSE'], "ps", "-q", "db")
@@ -42,12 +53,7 @@ def run(cmd, *, restricted=False, web_variant=None):
     origin = "http://" + listen
     binary = ROOT / "server/target" / os.environ.get("ASTERING_TEST_PROFILE","debug") / "astering"
     env = {key:os.environ[key] for key in ["DATABASE_URL","ASTERING_SERVICE_SECRET","ASTERING_FILES_BASEPATH"]}
-    if restricted:
-        env.update(VIKUNJA_SERVICE_ENABLETASKCOMMENTS="true", ASTERING_SERVICE_ENABLETASKCOMMENTS="0",
-                   ASTERING_SERVICE_ENABLETASKATTACHMENTS="false", ASTERING_SERVICE_ENABLEEMAILREMINDERS="false",
-                   ASTERING_SERVICE_MOTD="工作台 <b>maintenance</b>",
-                   ASTERING_LEGAL_PRIVACYURL="https://legal.example.test/private",
-                   ASTERING_LEGAL_IMPRINTURL="javascript:alert(1)")
+    env.update(feature_flags(restricted))
     app = subprocess.Popen([binary], env={**env, "ASTERING_SERVICE_INTERFACE":listen,
         "ASTERING_SERVICE_PUBLICURL":origin+"/","ASTERING_WEB_ROOT":str(web)}, stdout=subprocess.DEVNULL)
     try:

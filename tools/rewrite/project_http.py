@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 import subprocess
 
-from http_lab import call, editor, owner, reader, replace, visitor
+from http_lab import call, database, editor, owner, reader, replace, visitor
 
 code = uuid4().hex[:8]
 shared = next(p for p in call('/projects')['items'] if p['identifier'] == 'SEA')
@@ -58,7 +58,7 @@ call(history+'&timezone=BadZone',status=(422,))
 call(history+'&day=1800-01-01',status=(422,))
 print('idempotent completion, reopen, child and task untouched, history ACL OK',flush=True)
 # Insert deterministic civil dates only into this run's synthetic project.
-subprocess.run(['docker','exec','-i','astering3-lab-db-1','psql','-X','-v','ON_ERROR_STOP=1','-U','lab','candidate'],
+subprocess.run(['docker','exec','-i','astering3-lab-db-1','psql','-X','-v','ON_ERROR_STOP=1','-U','lab',database],
   input=f"""INSERT INTO project_lifecycle_events(project_id,kind,occurred_at)
             VALUES ({pid},'archived','2019-12-31 16:01'),({pid},'archived',NULL);
             INSERT INTO project_lifecycle_events(project_id,kind,occurred_at)
@@ -80,7 +80,7 @@ for i,columns in enumerate([
     "start_date='2020-04-04'",
     "start_date='2020-02-29 00:01',end_date='2020-02-29 04:00'"]):
     item=call(p+'/tasks',dict(title='日期样本 '+str(i)))
-    subprocess.run(['docker','exec','-i','astering3-lab-db-1','psql','-X','-v','ON_ERROR_STOP=1','-U','lab','candidate'],
+    subprocess.run(['docker','exec','-i','astering3-lab-db-1','psql','-X','-v','ON_ERROR_STOP=1','-U','lab',database],
         input=f"UPDATE tasks SET {columns} WHERE id={int(item['id'])} AND project_id={pid}", text=True,check=True)
 timeline = f'/projects/timeline?project={pid}&year=2020'
 a=call(timeline+'&timezone=Asia/Shanghai')

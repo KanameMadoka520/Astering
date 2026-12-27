@@ -141,7 +141,7 @@ def old(db,files,*,operator=0,objects=None):
 
 
 @contextmanager
-def new(db,files,*,automation_clock=False,bark_queue=False,hook_mode=None,local_smtp=None,cloud_probe=False,account_preview=False,operator=0,enable_registration=False,web_root=None,objects=None):
+def new(db,files,*,restricted=False,automation_clock=False,bark_queue=False,hook_mode=None,local_smtp=None,cloud_probe=False,account_preview=False,operator=0,enable_registration=False,web_root=None,objects=None):
     assert db in created
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0))
@@ -149,6 +149,9 @@ def new(db,files,*,automation_clock=False,bark_queue=False,hook_mode=None,local_
     env={"DATABASE_URL":f"postgres://lab:{os.environ['LAB_PASSWORD']}@{os.environ['LAB_PG']}:5432/{db}",
          "ASTERING_SERVICE_SECRET":os.environ["LAB_SECRET"],"ASTERING_SERVICE_INTERFACE":listen,
          "ASTERING_SERVICE_PUBLICURL":lab["ORIGIN"]+"/","ASTERING_FILES_BASEPATH":str(files)}
+    if restricted:
+        from preview import feature_flags
+        env.update(feature_flags(restricted))
     if objects:
         assert files.name=="files" and all(k.startswith("ASTERING_FILES_S3_") for k in objects)
         env.update(ASTERING_FILES_TYPE="s3",ASTERING_FILES_BASEPATH="files",**objects)

@@ -31,7 +31,12 @@ def checks(go,base,accounts):
         if group=="caldav":
             assert entries==old_routes[group]
         else:
-            assert all(m["path"].startswith("/api/v2/") for m in entries.values())
+            for action, metadata in entries.items():
+                if (group, action) == ("projects", "projectusers"):
+                    # This grant is exclusively for the legacy project-user endpoint.
+                    assert metadata == {"method":"GET", "path":"/api/v1/projects/:project/projectusers"}
+                else:
+                    assert metadata["path"].startswith("/api/v2/")
     assert "tokens" not in routes and "admin" not in routes
     assert routes["tasks"]["read_all"]["method"]=="GET"
     client(base,None)("/routes",code=401)

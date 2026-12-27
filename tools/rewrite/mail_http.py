@@ -22,7 +22,9 @@ class Relay(StreamRequestHandler):
         while line := self.rfile.readline(2048):
             if line.startswith(b'EHLO'):
                 answer(b'250-localhost\r\n250 8BITMIME')
-            elif line.startswith(b'MAIL FROM:<sender@example.test>') or line.startswith(b'RCPT TO:<guest@example.test>'):
+            elif line.startswith(b'MAIL FROM:<sender@example.test>') or line.startswith((
+                    b'RCPT TO:<guest@example.test>', b'RCPT TO:<reader-next@example.test>',
+                    b'RCPT TO:<editor-next@example.test>')):
                 answer(b'250 OK')
             elif line == b'DATA\r\n':
                 answer(b'354 go')
@@ -48,6 +50,9 @@ def test(db, files):
         forward=Thread(target=smtp.serve_forever,daemon=True)
         forward.start()
         out(*psql, db, '-c', "UPDATE users SET email='guest@example.test' WHERE username='visitor'")
+        # Seed pending requests predating the test. Exercise real delivery and
+        # cancellation without shortening the new-address resend cooldown.
+        out(*psql,db,'-c',"UPDATE users SET pending_email=username||'-next@example.test' WHERE username IN ('reader','editor')")
         try:
             with new(db,files,local_smtp=smtp.server_address[1],cloud_probe=True) as base:
                 req,owner,reader,editor,guest=clients(base)
@@ -67,9 +72,9 @@ def test(db, files):
                     req(path+'/migrate', {'code':'synthetic','state':q['state'][0]},who=editor,status=400)
                     req(path+'/migrate', {'code':'synthetic','state':'not-issued'},status=400)
                 print('Three conditional authorizations and account isolation passed.',flush=True)
-                def receive():
+                def receive(recipient='guest@example.test'):
                     message=smtp.queue.get(timeout=12)
-                    assert message['To'].addresses[0].addr_spec=='guest@example.test'
+                    assert message['To'].addresses[0].addr_spec==recipient
                     assert message['From'].addresses[0].addr_spec=='sender@example.test'
                     assert 'Astering' in message['Subject']
                     return message.get_body(preferencelist=('plain',)).get_content()
@@ -89,6 +94,27 @@ def test(db, files):
                 changed=receive()
                 assert token not in changed and 'password' in changed.lower()
                 print('Loopback SMTP delivery, single-use reset and session revocation passed.',flush=True)
+            # Password recovery and pending email changes are independent
+            # fixtures. Each runs with a real, unmodified public throttle.
+            with new(db,files,local_smtp=smtp.server_address[1]) as base:
+                req,owner,reader,editor=clients(base,('mapper','reader','editor'))
+                url='/user/settings/email'
+                for who,name,confirm in [(reader,'reader',False),(editor,'editor',True)]:
+                    target=name+'-next@example.test'
+                    previous=req('/user',who=who)['email']
+                    req(url+'/resend',method='POST',who=who)
+                    message=receive(target)
+                    assert '#userEmailConfirm=' in message
+                    proof={'token':message.split('#userEmailConfirm=')[1].split()[0]}
+                    if confirm:
+                        req('/user/confirm',proof,who=who)
+                    else:
+                        req(url,method='DELETE',who=who)
+                    assert req('/user/confirm',proof,who=who,status=412)['code']==1010
+                    profile=req('/user',who=who)
+                    assert profile['email']==(target if confirm else previous)
+                    assert not profile.get('pending_email')
+                print('PASS pending address, confirmation mail, cancellation and consumed links',flush=True)
         finally:
             smtp.shutdown()
             forward.join(5)
