@@ -9,12 +9,17 @@ import json
 from observe import frozen_catalog, SUITES, catalog, check_run, digest
 
 
-def verify(folder, extended=False, identity=False):
+def verify(folder, extended=False, identity=False, records=False):
     ledger=frozen_catalog(folder)
     registered = set(json.loads((folder/'run.json').read_text())['suites'])
     seen = set()
     required = {'anonymous_http','read_matrix','labels','discussion','webhooks',
                 'webhooks_queue','app_tokens','app_key_task','project_keys','shared_records'}
+    if records:
+        if not extended:
+            raise SystemExit('--records requires --extended')
+        required.update(('record_effects','record_options','attachment_contention',
+                         'markdown_http','record_contention'))
     if extended:
         required.update(('link_records','bot_records','related_events','patch_formats','record_formats'))
     if identity:
@@ -109,6 +114,44 @@ def verify(folder, extended=False, identity=False):
         require('record_formats',[102,258,368],201)
         require('record_formats',[164],409)
         local('record_formats',[105,163,258,261,368,369],422)
+    if records:
+        # Keep denial and format checks separate. Don't infer a conditional
+        # response from a 200 or depend on a particular winner of a write race.
+        scoped = [*range(101,107),*range(162,165),*range(257,263),
+                  *range(264,268),367,368,369]
+        assert len(scoped) == 22 and set(scoped) <= positive
+        writes = [102,106,164,258,262,265,266,368,369]
+        patch = [105,163,261]
+        for suite in ('record_options', 'markdown_http'):
+            ids = scoped if suite=='record_options' else [101,102,104,105,106,162,163,164,257,258,260,261,262]
+            for i in ids:
+                success = 201 if i in (102,258,265,368) else 204 if i in (103,259,267) else 200
+                require(suite,[i],success)
+            require(suite,ids,401)
+            require(suite,patch,304)
+        require('markdown_http',[104,162,260],304)
+        require('markdown_http',[104,162,260,*patch],403)
+        require('markdown_http',[101,102,104,106,162,164,257,258,260,262],422)
+        require('markdown_http',[164],409)
+        require('record_options',[i for i in scoped if i!=101],403)
+        require('record_options',range(257,263),404)
+        for status in (415,422):
+            require('record_options',writes+patch,status)
+        require('record_options',writes,400)
+        for status in (401,403,404):
+            require('record_effects',[103,367,368,369],status)
+        require('record_effects',[102,258,265,368],201)
+        require('record_effects',[103],204)
+        require('record_effects',[104,264,367,369])
+        require('record_effects',[368,369],422)
+        require('record_effects',[369],400)
+        require('record_contention',[257,264,367],engines=('old',))
+        local('record_contention',[102,258,368],201)
+        local('record_contention',[103,259],204)
+        local('record_contention',[264,367])
+        require('attachment_contention',[257])
+        local('attachment_contention',[253,258],201)
+        local('attachment_contention',[253,257,258],403)
     if identity:
         # One successful login never substitutes for a device boundary or
         # rejected second factor. Require these in the named cross-version suites.
@@ -150,5 +193,6 @@ if __name__ == '__main__':
     args.add_argument('run')
     args.add_argument('--extended',action='store_true',help='Require link, bot, outbox, PATCH and Unicode suites too.')
     args.add_argument('--identity',action='store_true',help='Also require device, settings and factor checks in both services.')
+    args.add_argument('--records',action='store_true',help='Require feature switches, representation and concurrency checks.')
     flags=args.parse_args()
-    verify(check_run(flags.run),flags.extended,flags.identity)
+    verify(check_run(flags.run),flags.extended,flags.identity,flags.records)

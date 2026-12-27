@@ -186,3 +186,23 @@ python3 -B tools/rewrite/witness_report.py witness56
 - [富文本输入与回读](../../tools/rewrite/record_formats.py)在 .81、Rust、.81 间核对公告、标签、评论、表格合并单元格、粗体、链接、首尾空白和 20 个 Unicode 字符的回应。原版保留标签描述和评论里的部分不安全标记。新写入清除这些标记，旧有内容读取时不批量重写。JSON Patch 对超长、无效或空字段的拒绝另验。此脚本覆盖 HTML。Markdown 请求、带格式头的 PATCH 和提及重建需要专门验收。
 - [双进程实验](../../tools/rewrite/record_contention.py)对 16 个任务分别安排标签挂接或批量替换与删除、评论回应与删除、同一用户两次添加同一种任务回应。48 组竞争后直接检查数据库行及死锁数，再用 .81 从不同用户读回并再次核验。未出现失去标签或评论的关联行、重复回应、死锁。SDK-367 至 369 另核对单用户只能撤销自己的回应，任务及评论目标、令牌、机器人、访客授权、撤权及超长字符串各自独立验证。
 - 账号接口双向检查见 [身份复验](IDENTITY-CHECKS.md)，脚本 167618b2d。普通集成中的成功响应不能证明多进程限额、异常恢复与不同登录状态适配全部完成。
+
+### 2026-12-27　共享内容专项签核
+
+在 e46e32408 的程序与测试代码上执行 witness66，候选可执行文件 SHA-256 为 `457eb19070c7de5229e29a6ef53fff8169dbc37d064fba4447c4534fb4c417b0`。103 套独立脚本全部通过，按 369 个 SDK 调用名统计，329 个观察到至少一次候选成功响应，40 个只观察到其他响应。签核仅覆盖已核实的场景。临时库使用合成内容，第三方最终送达、生产迁移及正式候选仍有独立验收项。
+
+```sh
+export ASTERING_LAB_DIR="$L" ASTERING_TEST_PROFILE=gate66
+export ASTERING_SYNTHETIC_VOICE=/opt/astering/worklogs/navigation-v76
+export PYTHONPATH="$L/totp-bin/usr/lib/python3/dist-packages"
+tools/rewrite/lab run python3 -B tools/rewrite/observe.py --out witness66
+python3 -B tools/rewrite/verify_records.py witness66 --extended --identity --records
+python3 -B tools/rewrite/witness_report.py witness66
+```
+
+[观测校验](../../tools/rewrite/verify_records.py)对 23 套具名测试验证 916 项组合条件，包括此前 10 个 Webhook 和 17 个身份接口。以下 22 个接口另经逐项核对业务结果、持久化及差异。读取原始结果时保留同轮冻结的清单与脚本指纹，独立复跑应使用新目录。
+
+- SDK-101～106 与 264～267 涵盖标签本体和任务关联。标签删除按所有者控制，跨项目清理关联时不授予额外读取权限。批量失败、重复挂载与权限失效不应产生多余事件或部分写入。检查见 [删除副作用](RECORD-EFFECTS.md)、[事务事件](../../tools/rewrite/related_events.py)与本页的双进程实验。
+- SDK-162～164 与 257～262 覆盖公告及评论的创建、编辑、补丁、读取与可用的删除入口。已核对修订冲突、链接作者边界、账户与机器人、搜索、历史读回、禁用后不可用。[格式对照](MARKDOWN.md)补充了此前未验的 Markdown 请求、提及、格式头与有损转换案例。新写入清除危险标记，标题补丁保留未编辑正文。[附件竞争](EXPORT-CHECK.md)另测同项目并发。
+- SDK-367～369 包括任务及评论回应。区分角色、实体类型、变更作者、既有重复记录清理，验证 WebSocket 正向对照、无多余通知和业务更新、两个版本的旧客户端响应。[回应对照](RECORD-EFFECTS.md)记录重复请求结果。
+- [开关和异常](RECORD-OPTIONS.md)逐一记录错误媒体类型、空字段、非数字编号、未注册实体及 HEAD、OPTIONS 状态差异。关闭评论后连同已有评论的回应一并停用。分享关闭时各类旧令牌都失效。以上差异保留在兼容说明中。
