@@ -102,3 +102,11 @@ pair35e、pair35f、pair35g 分别通过 1366 Chromium、390 触屏 Chromium、3
 ### HTTP/1 提前返回
 
 在隔离环境使用 `tools/rewrite/lab run python3 -Bu tools/rewrite/persistence_http.py`。原有候选服务在拒绝访问时可能未读完当前请求的正文，客户端收到缺少关闭标记的响应后继续发送，下一条请求偶发断开。在头与正文之间留出时间可稳定重现。现在 HTTP/1.0、1.1 对仍未读完的请求显式返回 Connection: close，不主动等待或缓存上传，不自动重放写入。WebSocket 升级与 HTTP/2 保持原状。fragment2 用四条路由分别验证定长与分块传输的八次提前返回和 EOF，并在单连接依次完成登录、读取用户、匿名拒绝与公开信息查询。
+
+### 2026-12-27　复查 HTTP 连接与服务商
+
+witness42 固定二进制 `d25959b4b9de811a364b715d2b550c5def72b20fb7476c16eab142d927291e19`。71 组断言运行成功，369 个方法中 320 个观察到 2xx，44 个观察到其他响应，5 个未观察到。匿名分段请求与重复指派均通过。报告在 Chromium 1366、390、320 离线复测过滤、展开与横向布局。此轮取证不包含后续加入的三组私有接入脚本。
+
+peers2 在另一份固定构建上独立观察了 OIDC 跨版本、临时 TLS 发行方和企业 MCP 三组。SDK-063 在 .81 为 200，在新端记录 200、400 和 412。SDK-343 记录 200、403、409 和 502。复现命令为 `tools/rewrite/lab run python3 -B tools/rewrite/observe.py --out peers2 oidc_tls oidc_legacy private_mcp_tls`。依赖本机临时证书工具及预置的实验容器，禁止在外网重放测试。
+
+`tools/rewrite/lab run python3 -Bu tools/rewrite/provider_http.py` 的 prov40 在独立 PostgreSQL 18.7 上通过八项应用路由测试。含四种来源授权和导入、图片来源、上传、语音控制、连接分享、笔记整理。Planka 首轮使用纯文本冒充 PNG，被图像校验正确拒绝。改用合法合成图片后，检查了原始数据里的自定义字段、封面、分页评论、归档卡和其他用户不可见。语音控制按 WAV 头与采样率检查，验证真实鉴权边界，语音服务使用离线应答。此类测试没有外部服务商实测，不累计到普通 HTTP 观测总数。
