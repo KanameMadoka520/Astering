@@ -37,7 +37,7 @@ pub use operator::AccountCommand;
 mod profile;
 use profile::preferences;
 mod sessions;
-mod throttle;
+pub mod throttle;
 mod token;
 
 use std::sync::Arc;

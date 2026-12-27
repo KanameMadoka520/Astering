@@ -133,7 +133,8 @@ async fn choose(
         size,
         created: Some(Utc::now().naive_utc()),
     };
-    images::validate(store, &file).await?;
+    images::validate_pending(store, &file).await?;
+    pending.publish(store).await?;
     service.gateway.get(notice, 0).await?;
     let mut tx = app.write(&actor, project).await?;
     store.check_background(&mut tx, project, &headers).await?;

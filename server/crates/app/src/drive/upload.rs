@@ -96,6 +96,7 @@ pub(super) async fn personal(
 ) -> Result<Json<Value>> {
     let _slot = app.0.drive.upload_slots.try_acquire().map_err(|_| BUSY)?;
     let mut item = single(&app, form, "file").await?;
+    item.pending.publish(&app.0.drive).await?;
     let mut tx = actor.begin(&app).await?;
     item.save(&mut tx, actor.id()).await?;
     let result = owned(&mut tx, actor.id(), item.file.id, false).await?;
@@ -132,6 +133,9 @@ pub(super) async fn task(
     }
     if staged.is_empty() && errors.is_empty() {
         return Err(Problem::invalid());
+    }
+    for item in &mut staged {
+        item.pending.publish(&app.0.drive).await?;
     }
     let (mut tx, _) = begin_task(&app, &actor, id, None).await?;
     let mut results = Vec::new();
@@ -195,5 +199,6 @@ pub(super) async fn picture(
         };
         item.file.name = format!("avatar.{ext}");
     }
+    item.pending.publish(&app.0.drive).await?;
     Ok((item, hash))
 }

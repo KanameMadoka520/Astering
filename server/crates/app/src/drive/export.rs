@@ -138,6 +138,7 @@ async fn generate(
     let size = archive.finish().await?;
     pending.sync().await?;
     tx.commit().await?;
+    pending.publish(&app.0.drive).await?;
     let mut tx = app.0.pool.begin().await?;
     let previous: i64 =
         sqlx::query_scalar("SELECT coalesce(export_file_id,0) FROM users WHERE id=$1 FOR UPDATE")

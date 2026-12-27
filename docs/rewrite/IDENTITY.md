@@ -25,7 +25,7 @@
 - 有设备时先锁设备，随后按账户、会话顺序获得锁。bcrypt 在数据库事务外执行，最多两个并行计算。改密重新验证当前密码摘要与会话后才写入。注销与改密会删除对应会话。失效的设备关联无法再登录。
 - `app/src/config.rs` 读取 `ASTERING_` 前缀，兼容 `VIKUNJA_`。旧环境应保留相同的服务密钥、公开地址、时区和期限。对应项为 `SERVICE_JWTTTLSHORT`、`SERVICE_JWTTTL`、`SERVICE_JWTTTLLONG`、`SERVICE_BCRYPTROUNDS`、`RATELIMIT_NOAUTHLIMIT`、`RATELIMIT_TOKENREFRESHLIMIT`、`AUTH_LOCAL_ENABLED`、`SERVICE_ENABLEREGISTRATION`。公开注册缺省关闭。v2 的 schema 地址取自配置的公开地址，忽略外部 Host。
 - 设置 `MAILER_ENABLED` 或发现原有的加密 SMTP 设置文件时，需通过 `IdentityConfig::enable_account_mail` 接入可信队列。无接收方或队列满时，需要投递的变更返回 503 并回滚。邮件接口预留容量，在数据库提交后释放通知。测试未发外部邮件。运行时加密配置已接入。账户邮件使用进程内队列，协作通知另有[数据库队列](../../server/crates/app/src/notifications/mail/README.md)。明确关闭邮件时，重置请求沿用旧端的响应和摘要写入行为，不产生外发邮件。
-- 与 .81 的有意差异包括校验错误不回显请求体内密码，拒绝重复敏感 Cookie 和重复 Authorization，在消费时核对重置令牌 24 小时期限，改密及邮箱变更作废旧重置链接。登录请求、按账户二次认证限流与邮箱冷却暂为进程内状态。TOTP 的步号与失败次数可通过 0007 共享。仍需验证限流多实例同步、可信反向代理地址、长连接和定时器长稳、许可管理操作和 Android 真机。
+- 与 .81 的有意差异包括校验错误不回显请求体内密码，拒绝重复敏感 Cookie 和重复 Authorization，在消费时核对重置令牌 24 小时期限，改密及邮箱变更作废旧重置链接。[登录与请求限流](../../server/crates/app/src/traffic/README.md)可选共享 Redis。按账户二次认证限流与邮箱冷却暂为进程内状态。TOTP 的步号与失败次数可通过 0007 共享。仍需验证实际代理网络、长连接和定时器长稳、许可管理操作和 Android 真机。
 
 ## 邀请权限边界
 

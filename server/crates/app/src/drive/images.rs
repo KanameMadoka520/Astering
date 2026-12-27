@@ -126,11 +126,22 @@ pub(super) async fn validate(store: &Store, item: &File) -> Result<()> {
     dimensions(store, item).await.map(|_| ())
 }
 
+pub(super) async fn validate_pending(store: &Store, item: &File) -> Result<()> {
+    if item.size > MAX_SOURCE {
+        return Err(LARGE);
+    }
+    shape(store, blob::local(store, item).await?)
+        .await
+        .map(|_| ())
+}
 pub(super) async fn dimensions(store: &Store, item: &File) -> Result<(i32, i32)> {
     if item.size > MAX_SOURCE {
         return Err(LARGE);
     }
-    let source = blob::open(store, item).await?;
+    shape(store, blob::open(store, item).await?).await
+}
+
+async fn shape(store: &Store, source: blob::Opened) -> Result<(i32, i32)> {
     if source.image.is_none() {
         return Err(NO_PREVIEW);
     }
@@ -237,7 +248,7 @@ pub(super) async fn prepare(
     if item.size > MAX_SOURCE {
         return Err(LARGE);
     }
-    let source = blob::open(store, item).await?;
+    let source = blob::local(store, item).await?;
     if source.image.is_none() {
         return Err(INVALID);
     }

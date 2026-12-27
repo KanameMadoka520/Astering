@@ -8,7 +8,7 @@ use astering_identity::CalendarUser;
 use axum::{
     Router,
     body::to_bytes,
-    extract::{ConnectInfo, OriginalUri, Request, State},
+    extract::{OriginalUri, Request, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::any,
@@ -16,10 +16,7 @@ use axum::{
 use chrono::{DateTime, NaiveDateTime, Utc};
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
 use sqlx::PgConnection;
-use std::{
-    collections::BTreeMap,
-    net::{IpAddr, Ipv4Addr, SocketAddr},
-};
+use std::collections::BTreeMap;
 
 mod agenda;
 mod calendar;
@@ -141,9 +138,13 @@ async fn handle(
     OriginalUri(uri): OriginalUri,
     req: Request,
 ) -> Response {
-    let mut response = match dispatch(&app, uri.path(), req).await {
-        Ok(response) => response,
-        Err(e) => e.into_response().status().into_response(),
+    let peer = astering_identity::throttle::client_ip(&req);
+    let mut response = match app.0.auth.calendar_user(req.headers(), peer).await {
+        Err(e) => e,
+        Ok(user) => match dispatch(&app, uri.path(), req, user).await {
+            Ok(response) => response,
+            Err(e) => e.into_response().status().into_response(),
+        },
     };
     if response.status() == StatusCode::UNAUTHORIZED {
         response.headers_mut().insert(
@@ -158,14 +159,13 @@ async fn handle(
     response
 }
 
-async fn dispatch(app: &Application, path: &str, req: Request) -> Result<Response> {
+async fn dispatch(
+    app: &Application,
+    path: &str,
+    req: Request,
+    user: astering_identity::CalendarUser,
+) -> Result<Response> {
     let (parts, body) = req.into_parts();
-    let peer = parts
-        .extensions
-        .get::<ConnectInfo<SocketAddr>>()
-        .map(|x| x.0.ip())
-        .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
-    let user = app.0.auth.calendar_user(&parts.headers, peer).await?;
     let target = Target::parse(path, user.username())?;
     let method = parts.method.as_str();
     if matches!(method, "PUT" | "DELETE") {

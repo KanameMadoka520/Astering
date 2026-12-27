@@ -91,6 +91,27 @@ impl Identity {
         bearer(headers).is_some()
     }
 
+    /// Optional per-user traffic accounting. Check the active principal
+    /// independently of any endpoint authorization. Do not trigger a slow or
+    /// mutating legacy-key upgrade on requests which never needed a key.
+    pub async fn rate_actor(&self, headers: &HeaderMap) -> Option<i64> {
+        if let Some(value) = bearer(headers) {
+            return sqlx::query_scalar(&format!("SELECT t.owner_id{ACTIVE}"))
+                .bind(token::digest(value))
+                .fetch_optional(&self.pool)
+                .await
+                .ok()
+                .flatten();
+        }
+        if let Ok(actor) = self.authenticate(headers).await {
+            return Some(actor.user_id.get());
+        }
+        let link = self.parse_link(headers).ok()?;
+        let mut db = self.pool.acquire().await.ok()?;
+        link.current(&mut db, false).await.ok()?;
+        Some(link.actor_id())
+    }
+
     /// As in .81, return cleartext once to the authenticated creator and
     /// retain only the digest in persistent storage.
     pub fn new_api_key(&self) -> Result<(Zeroizing<String>, String), AuthError> {

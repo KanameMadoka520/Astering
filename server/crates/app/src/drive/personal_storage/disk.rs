@@ -73,6 +73,23 @@ fn one(base: &OwnedFd, id: i64, with_original: bool) -> Sizes {
     m
 }
 pub(super) async fn measure(store: &Store, ids: Vec<i64>) -> Result<Vec<Sizes>> {
+    if let Some(remote) = &store.remote {
+        use futures_util::{StreamExt, stream};
+        return Ok(stream::iter(ids)
+            .map(|id| async move {
+                match remote.stat(id).await {
+                    Ok(Some(size)) => Sizes {
+                        original: size,
+                        complete: true,
+                        ..Sizes::default()
+                    },
+                    _ => Sizes::default(),
+                }
+            })
+            .buffered(4)
+            .collect()
+            .await);
+    }
     let path = store.root.clone();
     tokio::task::spawn_blocking(move || {
         let base = fs::open(path, blob::DIR, Mode::empty()).map_err(|_| UNAVAILABLE)?;
@@ -126,6 +143,7 @@ impl Scan {
 }
 
 pub(super) async fn scan(store: &Store, ids: Vec<i64>, owner: Option<i64>) -> Result<Scan> {
+    let private = store.private_root.clone();
     let path = store.root.clone();
     let permit = store
         .storage
@@ -161,7 +179,7 @@ pub(super) async fn scan(store: &Store, ids: Vec<i64>, owner: Option<i64>) -> Re
             out.total.count += item.count;
             out.total.complete &= item.complete;
         }
-        out.ai = owner.map(|uid| AiUsage::personal(&path, uid, until));
+        out.ai = owner.map(|uid| AiUsage::personal(&private, uid, until));
         Ok(out)
     })
     .await

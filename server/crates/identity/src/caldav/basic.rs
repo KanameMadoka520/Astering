@@ -1,7 +1,10 @@
 //! Cache only the cost of verifying a password, never authority. Every use
 //! must still match the active owner, the precise bcrypt row and TOTP policy.
 use crate::{Api, ApiKey, AuthError, Identity, local, token};
-use axum::http::{HeaderMap, HeaderValue, header::AUTHORIZATION};
+use axum::{
+    http::{HeaderMap, HeaderValue, StatusCode, header::AUTHORIZATION},
+    response::{IntoResponse, Response},
+};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use ring::hmac;
 use sqlx::PgConnection;
@@ -133,12 +136,30 @@ impl Identity {
         &self,
         headers: &HeaderMap,
         source: IpAddr,
-    ) -> Result<CalendarUser, AuthError> {
+    ) -> Result<CalendarUser, Response> {
+        let denied = || StatusCode::UNAUTHORIZED.into_response();
+        if !self.calendar_enabled() {
+            return Err(denied());
+        }
+        let bytes = read(headers).map_err(|_| denied())?;
+        if !bytes.contains(&b':') {
+            return Err(denied());
+        }
+        let charge = self
+            .admit(crate::throttle::Kind::Basic, source)
+            .await
+            .map_err(IntoResponse::into_response)?;
+        let result = self.authenticate_calendar(&bytes).await;
+        if !matches!(&result,Err(error) if error.status==StatusCode::UNAUTHORIZED) {
+            charge.refund().await.map_err(IntoResponse::into_response)?;
+        }
+        result.map_err(|e| e.status.into_response())
+    }
+    async fn authenticate_calendar(&self, bytes: &[u8]) -> Result<CalendarUser, AuthError> {
         if !self.calendar_enabled() {
             return Err(AuthError::TOKEN);
         }
-        let bytes = read(headers)?;
-        let (name, value) = std::str::from_utf8(&bytes)
+        let (name, value) = std::str::from_utf8(bytes)
             .ok()
             .and_then(|s| s.split_once(':'))
             .ok_or(AuthError::TOKEN)?;
@@ -162,11 +183,10 @@ impl Identity {
             }
             (key.owner(), Credential::Key(key))
         } else {
-            let tag = hmac::sign(&cache.key, &bytes);
+            let tag = hmac::sign(&cache.key, bytes);
             let (id, proof) = if let Some(row) = cache.find(&tag) {
                 row
             } else {
-                self.throttle.calendar(source.to_canonical())?;
                 let row = tokio::time::timeout(
                     Duration::from_secs(10),
                     self.verify_calendar(name, value),

@@ -6,6 +6,7 @@ import {
 	criteria,
 	entry,
 	failure,
+	explain,
 	formatDate,
 	locationFor,
 	pathFor,
@@ -25,6 +26,14 @@ const example = entry({
 	pinned: true,
 })
 describe('Drive references and snapshots', () => {
+	it('separates remote storage outages from missing files and ambiguous writes', () => {
+		const key = failure({ status: 503, detail: 'drive_storage_unavailable' })
+		expect(key).toBe('drive_storage_unavailable')
+		expect(explain(key, 'zh-CN')).toContain('刷新')
+		expect(explain(key, 'en')).toContain('temporarily')
+		expect(failure({ status: 404 })).toBe('drive_missing')
+		expect(failure({ status: 503 })).toBe('unknown')
+	})
 	it('excludes unsigned identities and malformed or duplicated selection data', () => {
 		expect(() => entry({ ...example, file_id: Number.MAX_SAFE_INTEGER + 1 })).toThrow()
 		expect(() => entry({ ...example, revision: 0 })).toThrow()

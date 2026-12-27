@@ -1,94 +1,94 @@
 ﻿.81 YAML 路径,Go 声明,Astering 环境键,旧环境键,读取状态,显式 YAML,Rust 读取位置,说明
-service.secret,pkg/config/config.go:44,ASTERING_SERVICE_SECRET,VIKUNJA_SERVICE_SECRET,条件映射,接入,server/crates/app/src/config.rs:42,必须稳定配置，新服务不自动生成。
-service.jwtsecret,pkg/config/config.go:45,ASTERING_SERVICE_JWTSECRET,VIKUNJA_SERVICE_JWTSECRET,条件映射,接入,server/crates/app/src/config.rs:43,兼容别名，优先使用 service.secret。
-service.jwtttl,pkg/config/config.go:46,ASTERING_SERVICE_JWTTTL,VIKUNJA_SERVICE_JWTTTL,已读取,接入,server/crates/app/src/config.rs:104,仍需对照默认值、边界及组合。
-service.jwtttllong,pkg/config/config.go:47,ASTERING_SERVICE_JWTTTLLONG,VIKUNJA_SERVICE_JWTTTLLONG,已读取,接入,server/crates/app/src/config.rs:105,仍需对照默认值、边界及组合。
-service.jwtttlshort,pkg/config/config.go:48,ASTERING_SERVICE_JWTTTLSHORT,VIKUNJA_SERVICE_JWTTTLSHORT,已读取,接入,server/crates/app/src/config.rs:103,仍需对照默认值、边界及组合。
-service.interface,pkg/config/config.go:49,ASTERING_SERVICE_INTERFACE,VIKUNJA_SERVICE_INTERFACE,条件映射,接入,server/crates/app/src/config.rs:47,仅 TCP 的 IP 与端口，默认监听回环。
+service.secret,pkg/config/config.go:44,ASTERING_SERVICE_SECRET,VIKUNJA_SERVICE_SECRET,条件映射,接入,server/crates/app/src/config.rs,必须稳定配置，新服务不自动生成。
+service.jwtsecret,pkg/config/config.go:45,ASTERING_SERVICE_JWTSECRET,VIKUNJA_SERVICE_JWTSECRET,条件映射,接入,server/crates/app/src/config.rs,兼容别名，优先使用 service.secret。
+service.jwtttl,pkg/config/config.go:46,ASTERING_SERVICE_JWTTTL,VIKUNJA_SERVICE_JWTTTL,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。
+service.jwtttllong,pkg/config/config.go:47,ASTERING_SERVICE_JWTTTLLONG,VIKUNJA_SERVICE_JWTTTLLONG,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。
+service.jwtttlshort,pkg/config/config.go:48,ASTERING_SERVICE_JWTTTLSHORT,VIKUNJA_SERVICE_JWTTTLSHORT,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。
+service.interface,pkg/config/config.go:49,ASTERING_SERVICE_INTERFACE,VIKUNJA_SERVICE_INTERFACE,条件映射,接入,server/crates/app/src/config.rs,仅 TCP 的 IP 与端口，默认监听回环。
 service.unixsocket,pkg/config/config.go:50,ASTERING_SERVICE_UNIXSOCKET,VIKUNJA_SERVICE_UNIXSOCKET,待适配,拒绝,—,目前只支持 TCP 监听。
 service.unixsocketmode,pkg/config/config.go:51,ASTERING_SERVICE_UNIXSOCKETMODE,VIKUNJA_SERVICE_UNIXSOCKETMODE,待适配,拒绝,—,依赖 Unix socket 支持。
-service.publicurl,pkg/config/config.go:52,ASTERING_SERVICE_PUBLICURL,VIKUNJA_SERVICE_PUBLICURL,已读取,接入,server/crates/app/src/config.rs:46,仍需对照默认值、边界及组合。
-service.apiurl,pkg/config/config.go:53,ASTERING_SERVICE_APIURL,VIKUNJA_SERVICE_APIURL,条件映射,接入,server/crates/app/src/drive.rs:140,用于识别已有富文本中本站图片的地址。
-service.enablecaldav,pkg/config/config.go:54,ASTERING_SERVICE_ENABLECALDAV,VIKUNJA_SERVICE_ENABLECALDAV,已读取,接入,server/crates/app/src/config.rs:82,仍需对照默认值、边界及组合。
-service.rootpath,pkg/config/config.go:55,ASTERING_SERVICE_ROOTPATH,VIKUNJA_SERVICE_ROOTPATH,条件映射,接入,server/crates/app/src/config/file.rs:98,相对根目录以显式配置文件所在目录为基准。
-service.maxitemsperpage,pkg/config/config.go:56,ASTERING_SERVICE_MAXITEMSPERPAGE,VIKUNJA_SERVICE_MAXITEMSPERPAGE,已读取,接入,server/crates/app/src/config.rs:112,仍需对照默认值、边界及组合。
-service.demomode,pkg/config/config.go:57,ASTERING_SERVICE_DEMOMODE,VIKUNJA_SERVICE_DEMOMODE,已读取,接入,server/crates/app/src/features.rs:28,仍需对照默认值、边界及组合。
-service.motd,pkg/config/config.go:58,ASTERING_SERVICE_MOTD,VIKUNJA_SERVICE_MOTD,已读取,接入,server/crates/app/src/features.rs:33,仍需对照默认值、边界及组合。
-service.enablelinksharing,pkg/config/config.go:59,ASTERING_SERVICE_ENABLELINKSHARING,VIKUNJA_SERVICE_ENABLELINKSHARING,已读取,接入,server/crates/app/src/config.rs:85,仍需对照默认值、边界及组合。
-service.enableregistration,pkg/config/config.go:60,ASTERING_SERVICE_ENABLEREGISTRATION,VIKUNJA_SERVICE_ENABLEREGISTRATION,条件映射,接入,server/crates/app/src/config.rs:98,默认关闭，本地认证关闭时保持不可注册。
-service.enabletaskattachments,pkg/config/config.go:61,ASTERING_SERVICE_ENABLETASKATTACHMENTS,VIKUNJA_SERVICE_ENABLETASKATTACHMENTS,已读取,接入,server/crates/app/src/drive.rs:120,仍需对照默认值、边界及组合。
-service.timezone,pkg/config/config.go:62,ASTERING_SERVICE_TIMEZONE,VIKUNJA_SERVICE_TIMEZONE,已读取,接入,server/crates/app/src/config.rs:81,仍需对照默认值、边界及组合。
-service.enabletaskcomments,pkg/config/config.go:63,ASTERING_SERVICE_ENABLETASKCOMMENTS,VIKUNJA_SERVICE_ENABLETASKCOMMENTS,已读取,接入,server/crates/app/src/features.rs:26,仍需对照默认值、边界及组合。
-service.enabletotp,pkg/config/config.go:64,ASTERING_SERVICE_ENABLETOTP,VIKUNJA_SERVICE_ENABLETOTP,已读取,接入,server/crates/app/src/config.rs:91,仍需对照默认值、边界及组合。
+service.publicurl,pkg/config/config.go:52,ASTERING_SERVICE_PUBLICURL,VIKUNJA_SERVICE_PUBLICURL,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。
+service.apiurl,pkg/config/config.go:53,ASTERING_SERVICE_APIURL,VIKUNJA_SERVICE_APIURL,条件映射,接入,server/crates/app/src/drive.rs,用于识别已有富文本中本站图片的地址。
+service.enablecaldav,pkg/config/config.go:54,ASTERING_SERVICE_ENABLECALDAV,VIKUNJA_SERVICE_ENABLECALDAV,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。
+service.rootpath,pkg/config/config.go:55,ASTERING_SERVICE_ROOTPATH,VIKUNJA_SERVICE_ROOTPATH,条件映射,接入,server/crates/app/src/config/file.rs,相对根目录以显式配置文件所在目录为基准。
+service.maxitemsperpage,pkg/config/config.go:56,ASTERING_SERVICE_MAXITEMSPERPAGE,VIKUNJA_SERVICE_MAXITEMSPERPAGE,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。
+service.demomode,pkg/config/config.go:57,ASTERING_SERVICE_DEMOMODE,VIKUNJA_SERVICE_DEMOMODE,已读取,接入,server/crates/app/src/features.rs,仍需对照默认值、边界及组合。
+service.motd,pkg/config/config.go:58,ASTERING_SERVICE_MOTD,VIKUNJA_SERVICE_MOTD,已读取,接入,server/crates/app/src/features.rs,仍需对照默认值、边界及组合。
+service.enablelinksharing,pkg/config/config.go:59,ASTERING_SERVICE_ENABLELINKSHARING,VIKUNJA_SERVICE_ENABLELINKSHARING,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。
+service.enableregistration,pkg/config/config.go:60,ASTERING_SERVICE_ENABLEREGISTRATION,VIKUNJA_SERVICE_ENABLEREGISTRATION,条件映射,接入,server/crates/app/src/config.rs,默认关闭，本地认证关闭时保持不可注册。
+service.enabletaskattachments,pkg/config/config.go:61,ASTERING_SERVICE_ENABLETASKATTACHMENTS,VIKUNJA_SERVICE_ENABLETASKATTACHMENTS,已读取,接入,server/crates/app/src/drive.rs,仍需对照默认值、边界及组合。
+service.timezone,pkg/config/config.go:62,ASTERING_SERVICE_TIMEZONE,VIKUNJA_SERVICE_TIMEZONE,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。
+service.enabletaskcomments,pkg/config/config.go:63,ASTERING_SERVICE_ENABLETASKCOMMENTS,VIKUNJA_SERVICE_ENABLETASKCOMMENTS,已读取,接入,server/crates/app/src/features.rs,仍需对照默认值、边界及组合。
+service.enabletotp,pkg/config/config.go:64,ASTERING_SERVICE_ENABLETOTP,VIKUNJA_SERVICE_ENABLETOTP,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。
 service.testingtoken,pkg/config/config.go:65,ASTERING_SERVICE_TESTINGTOKEN,VIKUNJA_SERVICE_TESTINGTOKEN,不迁移,拒绝,—,拒绝测试凭据进入正式认证链。
-service.enableemailreminders,pkg/config/config.go:66,ASTERING_SERVICE_ENABLEEMAILREMINDERS,VIKUNJA_SERVICE_ENABLEEMAILREMINDERS,条件映射,接入,server/crates/app/src/features.rs:31,另需显式开启相应的捕获、调度与投递作业。
-service.enableuserdeletion,pkg/config/config.go:67,ASTERING_SERVICE_ENABLEUSERDELETION,VIKUNJA_SERVICE_ENABLEUSERDELETION,已读取,接入,server/crates/app/src/config.rs:94,仍需对照默认值、边界及组合。
-service.maxavatarsize,pkg/config/config.go:68,ASTERING_SERVICE_MAXAVATARSIZE,VIKUNJA_SERVICE_MAXAVATARSIZE,已读取,接入,server/crates/app/src/drive.rs:133,仍需对照默认值、边界及组合。
-service.allowiconchanges,pkg/config/config.go:69,ASTERING_SERVICE_ALLOWICONCHANGES,VIKUNJA_SERVICE_ALLOWICONCHANGES,已读取,接入,server/crates/app/src/features.rs:29,仍需对照默认值、边界及组合。
+service.enableemailreminders,pkg/config/config.go:66,ASTERING_SERVICE_ENABLEEMAILREMINDERS,VIKUNJA_SERVICE_ENABLEEMAILREMINDERS,条件映射,接入,server/crates/app/src/features.rs,另需显式开启相应的捕获、调度与投递作业。
+service.enableuserdeletion,pkg/config/config.go:67,ASTERING_SERVICE_ENABLEUSERDELETION,VIKUNJA_SERVICE_ENABLEUSERDELETION,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。
+service.maxavatarsize,pkg/config/config.go:68,ASTERING_SERVICE_MAXAVATARSIZE,VIKUNJA_SERVICE_MAXAVATARSIZE,已读取,接入,server/crates/app/src/drive.rs,仍需对照默认值、边界及组合。
+service.allowiconchanges,pkg/config/config.go:69,ASTERING_SERVICE_ALLOWICONCHANGES,VIKUNJA_SERVICE_ALLOWICONCHANGES,已读取,接入,server/crates/app/src/features.rs,仍需对照默认值、边界及组合。
 service.customlogourl,pkg/config/config.go:70,ASTERING_SERVICE_CUSTOMLOGOURL,VIKUNJA_SERVICE_CUSTOMLOGOURL,待适配,拒绝,—,需要独立的服务行为或前端实现。
 service.customlogourldark,pkg/config/config.go:71,ASTERING_SERVICE_CUSTOMLOGOURLDARK,VIKUNJA_SERVICE_CUSTOMLOGOURLDARK,待适配,拒绝,—,需要独立的服务行为或前端实现。
-service.enablepublicteams,pkg/config/config.go:72,ASTERING_SERVICE_ENABLEPUBLICTEAMS,VIKUNJA_SERVICE_ENABLEPUBLICTEAMS,已读取,接入,server/crates/app/src/collaboration.rs:81,仍需对照默认值、边界及组合。
-service.bcryptrounds,pkg/config/config.go:73,ASTERING_SERVICE_BCRYPTROUNDS,VIKUNJA_SERVICE_BCRYPTROUNDS,已读取,接入,server/crates/app/src/config.rs:108,仍需对照默认值、边界及组合。
-service.enableopenidteamusersearch,pkg/config/config.go:74,ASTERING_SERVICE_ENABLEOPENIDTEAMUSERSEARCH,VIKUNJA_SERVICE_ENABLEOPENIDTEAMUSERSEARCH,已读取,接入,server/crates/app/src/collaboration/grants.rs:91,仍需对照默认值、边界及组合。
-service.ipextractionmethod,pkg/config/config.go:75,ASTERING_SERVICE_IPEXTRACTIONMETHOD,VIKUNJA_SERVICE_IPEXTRACTIONMETHOD,待适配,拒绝,—,尚未启用转发头信任。
-service.trustedproxies,pkg/config/config.go:76,ASTERING_SERVICE_TRUSTEDPROXIES,VIKUNJA_SERVICE_TRUSTEDPROXIES,待适配,拒绝,—,尚未启用转发头信任。
+service.enablepublicteams,pkg/config/config.go:72,ASTERING_SERVICE_ENABLEPUBLICTEAMS,VIKUNJA_SERVICE_ENABLEPUBLICTEAMS,已读取,接入,server/crates/app/src/collaboration.rs,仍需对照默认值、边界及组合。
+service.bcryptrounds,pkg/config/config.go:73,ASTERING_SERVICE_BCRYPTROUNDS,VIKUNJA_SERVICE_BCRYPTROUNDS,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。
+service.enableopenidteamusersearch,pkg/config/config.go:74,ASTERING_SERVICE_ENABLEOPENIDTEAMUSERSEARCH,VIKUNJA_SERVICE_ENABLEOPENIDTEAMUSERSEARCH,已读取,接入,server/crates/app/src/collaboration/grants.rs,仍需对照默认值、边界及组合。
+service.ipextractionmethod,pkg/config/config.go:75,ASTERING_SERVICE_IPEXTRACTIONMETHOD,VIKUNJA_SERVICE_IPEXTRACTIONMETHOD,条件映射,接入,server/crates/app/src/traffic/settings.rs,默认 direct，xff 或 realip 时须显式列出受信代理。
+service.trustedproxies,pkg/config/config.go:76,ASTERING_SERVICE_TRUSTEDPROXIES,VIKUNJA_SERVICE_TRUSTEDPROXIES,条件映射,接入,server/crates/app/src/traffic/settings.rs,仅信任指定 CIDR，无隐式本地、私网信任。
 sentry.enabled,pkg/config/config.go:78,ASTERING_SENTRY_ENABLED,VIKUNJA_SENTRY_ENABLED,待适配,拒绝,—,不自动启用外部错误上报。
 sentry.dsn,pkg/config/config.go:79,ASTERING_SENTRY_DSN,VIKUNJA_SENTRY_DSN,待适配,拒绝,—,不自动启用外部错误上报。
 sentry.frontendenabled,pkg/config/config.go:80,ASTERING_SENTRY_FRONTENDENABLED,VIKUNJA_SENTRY_FRONTENDENABLED,待适配,拒绝,—,不自动启用外部错误上报。
 sentry.frontenddsn,pkg/config/config.go:81,ASTERING_SENTRY_FRONTENDDSN,VIKUNJA_SENTRY_FRONTENDDSN,待适配,拒绝,—,不自动启用外部错误上报。
-auth.local.enabled,pkg/config/config.go:83,ASTERING_AUTH_LOCAL_ENABLED,VIKUNJA_AUTH_LOCAL_ENABLED,已读取,接入,server/crates/app/src/config.rs:88,仍需对照默认值、边界及组合。
-auth.openid.enabled,pkg/config/config.go:84,ASTERING_AUTH_OPENID_ENABLED,VIKUNJA_AUTH_OPENID_ENABLED,已读取,接入,server/crates/app/src/openid.rs:15,仍需对照默认值、边界及组合。
-auth.openid.providers,pkg/config/config.go:85,ASTERING_AUTH_OPENID_PROVIDERS,VIKUNJA_AUTH_OPENID_PROVIDERS,条件映射,接入,server/crates/app/src/openid.rs:21,接受按名称分组的 YAML 对象和完整 JSON。显式验证提供商设置。
-auth.ldap.enabled,pkg/config/config.go:87,ASTERING_AUTH_LDAP_ENABLED,VIKUNJA_AUTH_LDAP_ENABLED,条件映射,接入,server/crates/app/src/ldap.rs:65,LDAP 要求受信 TLS，仅回环可显式明文。
-auth.ldap.host,pkg/config/config.go:88,ASTERING_AUTH_LDAP_HOST,VIKUNJA_AUTH_LDAP_HOST,条件映射,接入,server/crates/app/src/ldap.rs:69,LDAP 要求受信 TLS，仅回环可显式明文。
-auth.ldap.port,pkg/config/config.go:89,ASTERING_AUTH_LDAP_PORT,VIKUNJA_AUTH_LDAP_PORT,条件映射,接入,server/crates/app/src/ldap.rs:70,LDAP 要求受信 TLS，仅回环可显式明文。
-auth.ldap.basedn,pkg/config/config.go:90,ASTERING_AUTH_LDAP_BASEDN,VIKUNJA_AUTH_LDAP_BASEDN,条件映射,接入,server/crates/app/src/ldap.rs:77,LDAP 要求受信 TLS，仅回环可显式明文。
-auth.ldap.userfilter,pkg/config/config.go:91,ASTERING_AUTH_LDAP_USERFILTER,VIKUNJA_AUTH_LDAP_USERFILTER,条件映射,接入,server/crates/app/src/ldap.rs:78,LDAP 要求受信 TLS，仅回环可显式明文。
-auth.ldap.usetls,pkg/config/config.go:92,ASTERING_AUTH_LDAP_USETLS,VIKUNJA_AUTH_LDAP_USETLS,条件映射,接入,server/crates/app/src/ldap.rs:73,LDAP 要求受信 TLS，仅回环可显式明文。
-auth.ldap.verifytls,pkg/config/config.go:93,ASTERING_AUTH_LDAP_VERIFYTLS,VIKUNJA_AUTH_LDAP_VERIFYTLS,条件映射,接入,server/crates/app/src/ldap.rs:74,LDAP 要求受信 TLS，仅回环可显式明文。
-auth.ldap.binddn,pkg/config/config.go:94,ASTERING_AUTH_LDAP_BINDDN,VIKUNJA_AUTH_LDAP_BINDDN,条件映射,接入,server/crates/app/src/ldap.rs:75,LDAP 要求受信 TLS，仅回环可显式明文。
-auth.ldap.bindpassword,pkg/config/config.go:96,ASTERING_AUTH_LDAP_BINDPASSWORD,VIKUNJA_AUTH_LDAP_BINDPASSWORD,条件映射,接入,server/crates/app/src/ldap.rs:76,LDAP 要求受信 TLS，仅回环可显式明文。
-auth.ldap.groupsyncenabled,pkg/config/config.go:97,ASTERING_AUTH_LDAP_GROUPSYNCENABLED,VIKUNJA_AUTH_LDAP_GROUPSYNCENABLED,条件映射,接入,server/crates/app/src/ldap.rs:85,LDAP 要求受信 TLS，仅回环可显式明文。
-auth.ldap.groupsyncfilter,pkg/config/config.go:98,ASTERING_AUTH_LDAP_GROUPSYNCFILTER,VIKUNJA_AUTH_LDAP_GROUPSYNCFILTER,条件映射,接入,server/crates/app/src/ldap.rs:87,LDAP 要求受信 TLS，仅回环可显式明文。
-auth.ldap.groupsyncuseserviceaccount,pkg/config/config.go:99,ASTERING_AUTH_LDAP_GROUPSYNCUSESERVICEACCOUNT,VIKUNJA_AUTH_LDAP_GROUPSYNCUSESERVICEACCOUNT,条件映射,接入,server/crates/app/src/ldap.rs:90,LDAP 要求受信 TLS，仅回环可显式明文。
-auth.ldap.avatarsyncattribute,pkg/config/config.go:100,ASTERING_AUTH_LDAP_AVATARSYNCATTRIBUTE,VIKUNJA_AUTH_LDAP_AVATARSYNCATTRIBUTE,条件映射,接入,server/crates/app/src/ldap.rs:84,LDAP 要求受信 TLS，仅回环可显式明文。
-auth.ldap.attribute.username,pkg/config/config.go:101,ASTERING_AUTH_LDAP_ATTRIBUTE_USERNAME,VIKUNJA_AUTH_LDAP_ATTRIBUTE_USERNAME,条件映射,接入,server/crates/app/src/ldap.rs:79,LDAP 要求受信 TLS，仅回环可显式明文。
-auth.ldap.attribute.email,pkg/config/config.go:102,ASTERING_AUTH_LDAP_ATTRIBUTE_EMAIL,VIKUNJA_AUTH_LDAP_ATTRIBUTE_EMAIL,条件映射,接入,server/crates/app/src/ldap.rs:80,LDAP 要求受信 TLS，仅回环可显式明文。
-auth.ldap.attribute.displayname,pkg/config/config.go:103,ASTERING_AUTH_LDAP_ATTRIBUTE_DISPLAYNAME,VIKUNJA_AUTH_LDAP_ATTRIBUTE_DISPLAYNAME,条件映射,接入,server/crates/app/src/ldap.rs:81,LDAP 要求受信 TLS，仅回环可显式明文。
-auth.ldap.attribute.memberid,pkg/config/config.go:104,ASTERING_AUTH_LDAP_ATTRIBUTE_MEMBERID,VIKUNJA_AUTH_LDAP_ATTRIBUTE_MEMBERID,条件映射,接入,server/crates/app/src/ldap.rs:83,LDAP 要求受信 TLS，仅回环可显式明文。
-auth.ldap.attribute.id,pkg/config/config.go:105,ASTERING_AUTH_LDAP_ATTRIBUTE_ID,VIKUNJA_AUTH_LDAP_ATTRIBUTE_ID,条件映射,接入,server/crates/app/src/ldap.rs:82,LDAP 要求受信 TLS，仅回环可显式明文。
-legal.imprinturl,pkg/config/config.go:107,ASTERING_LEGAL_IMPRINTURL,VIKUNJA_LEGAL_IMPRINTURL,已读取,接入,server/crates/app/src/features.rs:34,仍需对照默认值、边界及组合。
-legal.privacyurl,pkg/config/config.go:108,ASTERING_LEGAL_PRIVACYURL,VIKUNJA_LEGAL_PRIVACYURL,已读取,接入,server/crates/app/src/features.rs:35,仍需对照默认值、边界及组合。
-database.type,pkg/config/config.go:110,ASTERING_DATABASE_TYPE,VIKUNJA_DATABASE_TYPE,条件映射,接入,server/crates/app/src/config.rs:52,生产服务仅 PostgreSQL，其他引擎另走离线转换。
-database.host,pkg/config/config.go:111,ASTERING_DATABASE_HOST,VIKUNJA_DATABASE_HOST,条件映射,接入,server/crates/app/src/config.rs:59,单个主机与可选端口。DATABASE_URL 优先。
-database.user,pkg/config/config.go:112,ASTERING_DATABASE_USER,VIKUNJA_DATABASE_USER,已读取,接入,server/crates/app/src/config.rs:69,仍需对照默认值、边界及组合。
-database.password,pkg/config/config.go:113,ASTERING_DATABASE_PASSWORD,VIKUNJA_DATABASE_PASSWORD,已读取,接入,server/crates/app/src/config.rs:70,仍需对照默认值、边界及组合。
-database.database,pkg/config/config.go:114,ASTERING_DATABASE_DATABASE,VIKUNJA_DATABASE_DATABASE,已读取,接入,server/crates/app/src/config.rs:71,仍需对照默认值、边界及组合。
+auth.local.enabled,pkg/config/config.go:83,ASTERING_AUTH_LOCAL_ENABLED,VIKUNJA_AUTH_LOCAL_ENABLED,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。
+auth.openid.enabled,pkg/config/config.go:84,ASTERING_AUTH_OPENID_ENABLED,VIKUNJA_AUTH_OPENID_ENABLED,已读取,接入,server/crates/app/src/openid.rs,仍需对照默认值、边界及组合。
+auth.openid.providers,pkg/config/config.go:85,ASTERING_AUTH_OPENID_PROVIDERS,VIKUNJA_AUTH_OPENID_PROVIDERS,条件映射,接入,server/crates/app/src/openid.rs,接受按名称分组的 YAML 对象和完整 JSON。显式验证提供商设置。
+auth.ldap.enabled,pkg/config/config.go:87,ASTERING_AUTH_LDAP_ENABLED,VIKUNJA_AUTH_LDAP_ENABLED,条件映射,接入,server/crates/app/src/ldap.rs,LDAP 要求受信 TLS，仅回环可显式明文。
+auth.ldap.host,pkg/config/config.go:88,ASTERING_AUTH_LDAP_HOST,VIKUNJA_AUTH_LDAP_HOST,条件映射,接入,server/crates/app/src/ldap.rs,LDAP 要求受信 TLS，仅回环可显式明文。
+auth.ldap.port,pkg/config/config.go:89,ASTERING_AUTH_LDAP_PORT,VIKUNJA_AUTH_LDAP_PORT,条件映射,接入,server/crates/app/src/ldap.rs,LDAP 要求受信 TLS，仅回环可显式明文。
+auth.ldap.basedn,pkg/config/config.go:90,ASTERING_AUTH_LDAP_BASEDN,VIKUNJA_AUTH_LDAP_BASEDN,条件映射,接入,server/crates/app/src/ldap.rs,LDAP 要求受信 TLS，仅回环可显式明文。
+auth.ldap.userfilter,pkg/config/config.go:91,ASTERING_AUTH_LDAP_USERFILTER,VIKUNJA_AUTH_LDAP_USERFILTER,条件映射,接入,server/crates/app/src/ldap.rs,LDAP 要求受信 TLS，仅回环可显式明文。
+auth.ldap.usetls,pkg/config/config.go:92,ASTERING_AUTH_LDAP_USETLS,VIKUNJA_AUTH_LDAP_USETLS,条件映射,接入,server/crates/app/src/ldap.rs,LDAP 要求受信 TLS，仅回环可显式明文。
+auth.ldap.verifytls,pkg/config/config.go:93,ASTERING_AUTH_LDAP_VERIFYTLS,VIKUNJA_AUTH_LDAP_VERIFYTLS,条件映射,接入,server/crates/app/src/ldap.rs,LDAP 要求受信 TLS，仅回环可显式明文。
+auth.ldap.binddn,pkg/config/config.go:94,ASTERING_AUTH_LDAP_BINDDN,VIKUNJA_AUTH_LDAP_BINDDN,条件映射,接入,server/crates/app/src/ldap.rs,LDAP 要求受信 TLS，仅回环可显式明文。
+auth.ldap.bindpassword,pkg/config/config.go:96,ASTERING_AUTH_LDAP_BINDPASSWORD,VIKUNJA_AUTH_LDAP_BINDPASSWORD,条件映射,接入,server/crates/app/src/ldap.rs,LDAP 要求受信 TLS，仅回环可显式明文。
+auth.ldap.groupsyncenabled,pkg/config/config.go:97,ASTERING_AUTH_LDAP_GROUPSYNCENABLED,VIKUNJA_AUTH_LDAP_GROUPSYNCENABLED,条件映射,接入,server/crates/app/src/ldap.rs,LDAP 要求受信 TLS，仅回环可显式明文。
+auth.ldap.groupsyncfilter,pkg/config/config.go:98,ASTERING_AUTH_LDAP_GROUPSYNCFILTER,VIKUNJA_AUTH_LDAP_GROUPSYNCFILTER,条件映射,接入,server/crates/app/src/ldap.rs,LDAP 要求受信 TLS，仅回环可显式明文。
+auth.ldap.groupsyncuseserviceaccount,pkg/config/config.go:99,ASTERING_AUTH_LDAP_GROUPSYNCUSESERVICEACCOUNT,VIKUNJA_AUTH_LDAP_GROUPSYNCUSESERVICEACCOUNT,条件映射,接入,server/crates/app/src/ldap.rs,LDAP 要求受信 TLS，仅回环可显式明文。
+auth.ldap.avatarsyncattribute,pkg/config/config.go:100,ASTERING_AUTH_LDAP_AVATARSYNCATTRIBUTE,VIKUNJA_AUTH_LDAP_AVATARSYNCATTRIBUTE,条件映射,接入,server/crates/app/src/ldap.rs,LDAP 要求受信 TLS，仅回环可显式明文。
+auth.ldap.attribute.username,pkg/config/config.go:101,ASTERING_AUTH_LDAP_ATTRIBUTE_USERNAME,VIKUNJA_AUTH_LDAP_ATTRIBUTE_USERNAME,条件映射,接入,server/crates/app/src/ldap.rs,LDAP 要求受信 TLS，仅回环可显式明文。
+auth.ldap.attribute.email,pkg/config/config.go:102,ASTERING_AUTH_LDAP_ATTRIBUTE_EMAIL,VIKUNJA_AUTH_LDAP_ATTRIBUTE_EMAIL,条件映射,接入,server/crates/app/src/ldap.rs,LDAP 要求受信 TLS，仅回环可显式明文。
+auth.ldap.attribute.displayname,pkg/config/config.go:103,ASTERING_AUTH_LDAP_ATTRIBUTE_DISPLAYNAME,VIKUNJA_AUTH_LDAP_ATTRIBUTE_DISPLAYNAME,条件映射,接入,server/crates/app/src/ldap.rs,LDAP 要求受信 TLS，仅回环可显式明文。
+auth.ldap.attribute.memberid,pkg/config/config.go:104,ASTERING_AUTH_LDAP_ATTRIBUTE_MEMBERID,VIKUNJA_AUTH_LDAP_ATTRIBUTE_MEMBERID,条件映射,接入,server/crates/app/src/ldap.rs,LDAP 要求受信 TLS，仅回环可显式明文。
+auth.ldap.attribute.id,pkg/config/config.go:105,ASTERING_AUTH_LDAP_ATTRIBUTE_ID,VIKUNJA_AUTH_LDAP_ATTRIBUTE_ID,条件映射,接入,server/crates/app/src/ldap.rs,LDAP 要求受信 TLS，仅回环可显式明文。
+legal.imprinturl,pkg/config/config.go:107,ASTERING_LEGAL_IMPRINTURL,VIKUNJA_LEGAL_IMPRINTURL,已读取,接入,server/crates/app/src/features.rs,仍需对照默认值、边界及组合。
+legal.privacyurl,pkg/config/config.go:108,ASTERING_LEGAL_PRIVACYURL,VIKUNJA_LEGAL_PRIVACYURL,已读取,接入,server/crates/app/src/features.rs,仍需对照默认值、边界及组合。
+database.type,pkg/config/config.go:110,ASTERING_DATABASE_TYPE,VIKUNJA_DATABASE_TYPE,条件映射,接入,server/crates/app/src/config.rs,生产服务仅 PostgreSQL，其他引擎另走离线转换。
+database.host,pkg/config/config.go:111,ASTERING_DATABASE_HOST,VIKUNJA_DATABASE_HOST,条件映射,接入,server/crates/app/src/config.rs,单个主机与可选端口。DATABASE_URL 优先。
+database.user,pkg/config/config.go:112,ASTERING_DATABASE_USER,VIKUNJA_DATABASE_USER,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。
+database.password,pkg/config/config.go:113,ASTERING_DATABASE_PASSWORD,VIKUNJA_DATABASE_PASSWORD,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。
+database.database,pkg/config/config.go:114,ASTERING_DATABASE_DATABASE,VIKUNJA_DATABASE_DATABASE,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。
 database.path,pkg/config/config.go:115,ASTERING_DATABASE_PATH,VIKUNJA_DATABASE_PATH,待适配,拒绝,—,文件数据库走独立离线转换。
-database.maxopenconnections,pkg/config/config.go:116,ASTERING_DATABASE_MAXOPENCONNECTIONS,VIKUNJA_DATABASE_MAXOPENCONNECTIONS,已读取,接入,server/crates/app/src/config.rs:118,仍需对照默认值、边界及组合。
+database.maxopenconnections,pkg/config/config.go:116,ASTERING_DATABASE_MAXOPENCONNECTIONS,VIKUNJA_DATABASE_MAXOPENCONNECTIONS,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。
 database.maxidleconnections,pkg/config/config.go:117,ASTERING_DATABASE_MAXIDLECONNECTIONS,VIKUNJA_DATABASE_MAXIDLECONNECTIONS,待适配,拒绝,—,连接池或连接凭据需要额外映射。
 database.maxconnectionlifetime,pkg/config/config.go:118,ASTERING_DATABASE_MAXCONNECTIONLIFETIME,VIKUNJA_DATABASE_MAXCONNECTIONLIFETIME,待适配,拒绝,—,连接池或连接凭据需要额外映射。
-database.sslmode,pkg/config/config.go:119,ASTERING_DATABASE_SSLMODE,VIKUNJA_DATABASE_SSLMODE,条件映射,接入,server/crates/app/src/config.rs:73,由 SQLx 解析，旧证书三项和代理链仍待实测。
+database.sslmode,pkg/config/config.go:119,ASTERING_DATABASE_SSLMODE,VIKUNJA_DATABASE_SSLMODE,条件映射,接入,server/crates/app/src/config.rs,由 SQLx 解析，旧证书三项和代理链仍待实测。
 database.sslcert,pkg/config/config.go:120,ASTERING_DATABASE_SSLCERT,VIKUNJA_DATABASE_SSLCERT,待适配,拒绝,—,连接池或连接凭据需要额外映射。
 database.sslkey,pkg/config/config.go:121,ASTERING_DATABASE_SSLKEY,VIKUNJA_DATABASE_SSLKEY,待适配,拒绝,—,连接池或连接凭据需要额外映射。
 database.sslrootcert,pkg/config/config.go:122,ASTERING_DATABASE_SSLROOTCERT,VIKUNJA_DATABASE_SSLROOTCERT,待适配,拒绝,—,连接池或连接凭据需要额外映射。
 database.tls,pkg/config/config.go:123,ASTERING_DATABASE_TLS,VIKUNJA_DATABASE_TLS,待适配,拒绝,—,不作为 PostgreSQL 的 sslmode 别名。
-database.schema,pkg/config/config.go:124,ASTERING_DATABASE_SCHEMA,VIKUNJA_DATABASE_SCHEMA,条件映射,接入,server/crates/app/src/config/file.rs:151,当前只接受 public。
-mailer.enabled,pkg/config/config.go:126,ASTERING_MAILER_ENABLED,VIKUNJA_MAILER_ENABLED,条件映射,接入,server/crates/app/src/system/mail.rs:123,加密的运行时设置优先，账户邮件和通知投递另需打开作业。
-mailer.host,pkg/config/config.go:127,ASTERING_MAILER_HOST,VIKUNJA_MAILER_HOST,条件映射,接入,server/crates/app/src/system/mail.rs:124,加密的管理员运行时设置优先。
-mailer.port,pkg/config/config.go:128,ASTERING_MAILER_PORT,VIKUNJA_MAILER_PORT,条件映射,接入,server/crates/app/src/system/mail.rs:125,加密的管理员运行时设置优先。
-mailer.username,pkg/config/config.go:129,ASTERING_MAILER_USERNAME,VIKUNJA_MAILER_USERNAME,条件映射,接入,server/crates/app/src/system/mail.rs:128,加密的管理员运行时设置优先。
-mailer.password,pkg/config/config.go:130,ASTERING_MAILER_PASSWORD,VIKUNJA_MAILER_PASSWORD,条件映射,接入,server/crates/app/src/system/mail.rs:129,加密的管理员运行时设置优先。
-mailer.authtype,pkg/config/config.go:131,ASTERING_MAILER_AUTHTYPE,VIKUNJA_MAILER_AUTHTYPE,条件映射,接入,server/crates/app/src/system/mail.rs:121,仅支持 plain、login、cram-md5 和 none。
-mailer.skiptlsverify,pkg/config/config.go:132,ASTERING_MAILER_SKIPTLSVERIFY,VIKUNJA_MAILER_SKIPTLSVERIFY,条件映射,接入,server/crates/app/src/system/mail.rs:142,旧值保留，doctor 标记为异常。
-mailer.fromemail,pkg/config/config.go:133,ASTERING_MAILER_FROMEMAIL,VIKUNJA_MAILER_FROMEMAIL,条件映射,接入,server/crates/app/src/system/mail.rs:130,加密的管理员运行时设置优先。
+database.schema,pkg/config/config.go:124,ASTERING_DATABASE_SCHEMA,VIKUNJA_DATABASE_SCHEMA,条件映射,接入,server/crates/app/src/config/file.rs,当前只接受 public。
+mailer.enabled,pkg/config/config.go:126,ASTERING_MAILER_ENABLED,VIKUNJA_MAILER_ENABLED,条件映射,接入,server/crates/app/src/system/mail.rs,加密的运行时设置优先，账户邮件和通知投递另需打开作业。
+mailer.host,pkg/config/config.go:127,ASTERING_MAILER_HOST,VIKUNJA_MAILER_HOST,条件映射,接入,server/crates/app/src/system/mail.rs,加密的管理员运行时设置优先。
+mailer.port,pkg/config/config.go:128,ASTERING_MAILER_PORT,VIKUNJA_MAILER_PORT,条件映射,接入,server/crates/app/src/system/mail.rs,加密的管理员运行时设置优先。
+mailer.username,pkg/config/config.go:129,ASTERING_MAILER_USERNAME,VIKUNJA_MAILER_USERNAME,条件映射,接入,server/crates/app/src/system/mail.rs,加密的管理员运行时设置优先。
+mailer.password,pkg/config/config.go:130,ASTERING_MAILER_PASSWORD,VIKUNJA_MAILER_PASSWORD,条件映射,接入,server/crates/app/src/system/mail.rs,加密的管理员运行时设置优先。
+mailer.authtype,pkg/config/config.go:131,ASTERING_MAILER_AUTHTYPE,VIKUNJA_MAILER_AUTHTYPE,条件映射,接入,server/crates/app/src/system/mail.rs,仅支持 plain、login、cram-md5 和 none。
+mailer.skiptlsverify,pkg/config/config.go:132,ASTERING_MAILER_SKIPTLSVERIFY,VIKUNJA_MAILER_SKIPTLSVERIFY,条件映射,接入,server/crates/app/src/system/mail.rs,旧值保留，doctor 标记为异常。
+mailer.fromemail,pkg/config/config.go:133,ASTERING_MAILER_FROMEMAIL,VIKUNJA_MAILER_FROMEMAIL,条件映射,接入,server/crates/app/src/system/mail.rs,加密的管理员运行时设置优先。
 mailer.queuelength,pkg/config/config.go:134,ASTERING_MAILER_QUEUELENGTH,VIKUNJA_MAILER_QUEUELENGTH,待适配,拒绝,—,队列和等待周期当前使用固定上限。
 mailer.queuetimeout,pkg/config/config.go:135,ASTERING_MAILER_QUEUETIMEOUT,VIKUNJA_MAILER_QUEUETIMEOUT,待适配,拒绝,—,队列和等待周期当前使用固定上限。
-mailer.forcessl,pkg/config/config.go:136,ASTERING_MAILER_FORCESSL,VIKUNJA_MAILER_FORCESSL,条件映射,接入,server/crates/app/src/system/mail.rs:136,加密的管理员运行时设置优先。
-redis.enabled,pkg/config/config.go:138,ASTERING_REDIS_ENABLED,VIKUNJA_REDIS_ENABLED,仅清理旧缓存,仅清理旧缓存,server/crates/app/src/repair/previews.rs:15,只用于 repair attachment-previews，不能启动在线 Redis。
-redis.host,pkg/config/config.go:139,ASTERING_REDIS_HOST,VIKUNJA_REDIS_HOST,仅清理旧缓存,仅清理旧缓存,server/crates/app/src/repair/previews.rs:18,只用于 repair attachment-previews，不能启动在线 Redis。
-redis.password,pkg/config/config.go:140,ASTERING_REDIS_PASSWORD,VIKUNJA_REDIS_PASSWORD,仅清理旧缓存,仅清理旧缓存,server/crates/app/src/repair/previews.rs:35,只用于 repair attachment-previews，不能启动在线 Redis。
-redis.db,pkg/config/config.go:141,ASTERING_REDIS_DB,VIKUNJA_REDIS_DB,仅清理旧缓存,仅清理旧缓存,server/crates/app/src/repair/previews.rs:32,只用于 repair attachment-previews，不能启动在线 Redis。
+mailer.forcessl,pkg/config/config.go:136,ASTERING_MAILER_FORCESSL,VIKUNJA_MAILER_FORCESSL,条件映射,接入,server/crates/app/src/system/mail.rs,加密的管理员运行时设置优先。
+redis.enabled,pkg/config/config.go:138,ASTERING_REDIS_ENABLED,VIKUNJA_REDIS_ENABLED,条件映射,接入,server/crates/app/src/config.rs,只用于共享限流窗口和 repair attachment-previews 清理旧缓存。
+redis.host,pkg/config/config.go:139,ASTERING_REDIS_HOST,VIKUNJA_REDIS_HOST,条件映射,接入,server/crates/app/src/config.rs,只用于共享限流窗口和 repair attachment-previews 清理旧缓存。
+redis.password,pkg/config/config.go:140,ASTERING_REDIS_PASSWORD,VIKUNJA_REDIS_PASSWORD,条件映射,接入,server/crates/app/src/config.rs,只用于共享限流窗口和 repair attachment-previews 清理旧缓存。
+redis.db,pkg/config/config.go:141,ASTERING_REDIS_DB,VIKUNJA_REDIS_DB,条件映射,接入,server/crates/app/src/config.rs,只用于共享限流窗口和 repair attachment-previews 清理旧缓存。
 log.enabled,pkg/config/config.go:143,ASTERING_LOG_ENABLED,VIKUNJA_LOG_ENABLED,待适配,拒绝,—,tracing 固定输出，不沿用原日志路由。
 log.standard,pkg/config/config.go:144,ASTERING_LOG_STANDARD,VIKUNJA_LOG_STANDARD,待适配,拒绝,—,tracing 固定输出，不沿用原日志路由。
 log.level,pkg/config/config.go:145,ASTERING_LOG_LEVEL,VIKUNJA_LOG_LEVEL,待适配,拒绝,—,tracing 固定输出，不沿用原日志路由。
@@ -97,58 +97,58 @@ log.database,pkg/config/config.go:147,ASTERING_LOG_DATABASE,VIKUNJA_LOG_DATABASE
 log.databaselevel,pkg/config/config.go:148,ASTERING_LOG_DATABASELEVEL,VIKUNJA_LOG_DATABASELEVEL,待适配,拒绝,—,tracing 固定输出，不沿用原日志路由。
 log.http,pkg/config/config.go:149,ASTERING_LOG_HTTP,VIKUNJA_LOG_HTTP,待适配,拒绝,—,tracing 固定输出，不沿用原日志路由。
 log.httplevel,pkg/config/config.go:150,ASTERING_LOG_HTTPLEVEL,VIKUNJA_LOG_HTTPLEVEL,待适配,拒绝,—,tracing 固定输出，不沿用原日志路由。
-log.path,pkg/config/config.go:151,ASTERING_LOG_PATH,VIKUNJA_LOG_PATH,条件映射,接入,server/crates/app/src/config.rs:142,当前只用于审计日志默认目录。
+log.path,pkg/config/config.go:151,ASTERING_LOG_PATH,VIKUNJA_LOG_PATH,条件映射,接入,server/crates/app/src/config.rs,当前只用于审计日志默认目录。
 log.events,pkg/config/config.go:152,ASTERING_LOG_EVENTS,VIKUNJA_LOG_EVENTS,待适配,拒绝,—,tracing 固定输出，不沿用原日志路由。
 log.eventslevel,pkg/config/config.go:153,ASTERING_LOG_EVENTSLEVEL,VIKUNJA_LOG_EVENTSLEVEL,待适配,拒绝,—,tracing 固定输出，不沿用原日志路由。
 log.mail,pkg/config/config.go:154,ASTERING_LOG_MAIL,VIKUNJA_LOG_MAIL,待适配,拒绝,—,tracing 固定输出，不沿用原日志路由。
 log.maillevel,pkg/config/config.go:155,ASTERING_LOG_MAILLEVEL,VIKUNJA_LOG_MAILLEVEL,待适配,拒绝,—,tracing 固定输出，不沿用原日志路由。
-ratelimit.enabled,pkg/config/config.go:157,ASTERING_RATELIMIT_ENABLED,VIKUNJA_RATELIMIT_ENABLED,待适配,拒绝,—,需要核对速率策略、窗口和跨进程限制。
-ratelimit.kind,pkg/config/config.go:158,ASTERING_RATELIMIT_KIND,VIKUNJA_RATELIMIT_KIND,待适配,拒绝,—,需要核对速率策略、窗口和跨进程限制。
-ratelimit.period,pkg/config/config.go:159,ASTERING_RATELIMIT_PERIOD,VIKUNJA_RATELIMIT_PERIOD,待适配,拒绝,—,需要核对速率策略、窗口和跨进程限制。
-ratelimit.limit,pkg/config/config.go:160,ASTERING_RATELIMIT_LIMIT,VIKUNJA_RATELIMIT_LIMIT,待适配,拒绝,—,需要核对速率策略、窗口和跨进程限制。
-ratelimit.store,pkg/config/config.go:161,ASTERING_RATELIMIT_STORE,VIKUNJA_RATELIMIT_STORE,待适配,拒绝,—,需要核对速率策略、窗口和跨进程限制。
-ratelimit.noauthlimit,pkg/config/config.go:162,ASTERING_RATELIMIT_NOAUTHLIMIT,VIKUNJA_RATELIMIT_NOAUTHLIMIT,条件映射,接入,server/crates/app/src/config.rs:110,进程内凭据请求限额，待多节点测试。
-ratelimit.tokenrefreshlimit,pkg/config/config.go:163,ASTERING_RATELIMIT_TOKENREFRESHLIMIT,VIKUNJA_RATELIMIT_TOKENREFRESHLIMIT,条件映射,接入,server/crates/app/src/config.rs:111,进程内刷新限额，待多节点测试。
-ratelimit.basicauthlimit,pkg/config/config.go:164,ASTERING_RATELIMIT_BASICAUTHLIMIT,VIKUNJA_RATELIMIT_BASICAUTHLIMIT,待适配,拒绝,—,需要核对速率策略、窗口和跨进程限制。
-files.basepath,pkg/config/config.go:166,ASTERING_FILES_BASEPATH,VIKUNJA_FILES_BASEPATH,已读取,接入,server/crates/app/src/config.rs:101,仍需对照默认值、边界及组合。
-files.maxsize,pkg/config/config.go:167,ASTERING_FILES_MAXSIZE,VIKUNJA_FILES_MAXSIZE,已读取,接入,server/crates/app/src/drive.rs:118,仍需对照默认值、边界及组合。
-files.type,pkg/config/config.go:168,ASTERING_FILES_TYPE,VIKUNJA_FILES_TYPE,条件映射,接入,server/crates/app/src/config/file.rs:148,当前只接受 local。
-files.s3.endpoint,pkg/config/config.go:171,ASTERING_FILES_S3_ENDPOINT,VIKUNJA_FILES_S3_ENDPOINT,待适配,拒绝,—,在线文件目录当前使用本地存储。
-files.s3.bucket,pkg/config/config.go:172,ASTERING_FILES_S3_BUCKET,VIKUNJA_FILES_S3_BUCKET,待适配,拒绝,—,在线文件目录当前使用本地存储。
-files.s3.region,pkg/config/config.go:173,ASTERING_FILES_S3_REGION,VIKUNJA_FILES_S3_REGION,待适配,拒绝,—,在线文件目录当前使用本地存储。
-files.s3.accesskey,pkg/config/config.go:174,ASTERING_FILES_S3_ACCESSKEY,VIKUNJA_FILES_S3_ACCESSKEY,待适配,拒绝,—,在线文件目录当前使用本地存储。
-files.s3.secretkey,pkg/config/config.go:175,ASTERING_FILES_S3_SECRETKEY,VIKUNJA_FILES_S3_SECRETKEY,待适配,拒绝,—,在线文件目录当前使用本地存储。
-files.s3.usepathstyle,pkg/config/config.go:176,ASTERING_FILES_S3_USEPATHSTYLE,VIKUNJA_FILES_S3_USEPATHSTYLE,待适配,拒绝,—,在线文件目录当前使用本地存储。
-files.s3.disablesigning,pkg/config/config.go:177,ASTERING_FILES_S3_DISABLESIGNING,VIKUNJA_FILES_S3_DISABLESIGNING,待适配,拒绝,—,在线文件目录当前使用本地存储。
-files.s3.tempdir,pkg/config/config.go:178,ASTERING_FILES_S3_TEMPDIR,VIKUNJA_FILES_S3_TEMPDIR,待适配,拒绝,—,在线文件目录当前使用本地存储。
-migration.todoist.enable,pkg/config/config.go:180,ASTERING_MIGRATION_TODOIST_ENABLE,VIKUNJA_MIGRATION_TODOIST_ENABLE,已读取,接入,server/crates/app/src/imports/cloud/auth.rs:52,仍需对照默认值、边界及组合。
-migration.todoist.clientid,pkg/config/config.go:181,ASTERING_MIGRATION_TODOIST_CLIENTID,VIKUNJA_MIGRATION_TODOIST_CLIENTID,已读取,接入,server/crates/app/src/imports/cloud/auth.rs:52,仍需对照默认值、边界及组合。
-migration.todoist.clientsecret,pkg/config/config.go:182,ASTERING_MIGRATION_TODOIST_CLIENTSECRET,VIKUNJA_MIGRATION_TODOIST_CLIENTSECRET,已读取,接入,server/crates/app/src/imports/cloud/auth.rs:52,仍需对照默认值、边界及组合。
-migration.todoist.redirecturl,pkg/config/config.go:183,ASTERING_MIGRATION_TODOIST_REDIRECTURL,VIKUNJA_MIGRATION_TODOIST_REDIRECTURL,已读取,接入,server/crates/app/src/imports/cloud/auth.rs:52,仍需对照默认值、边界及组合。
-migration.trello.enable,pkg/config/config.go:184,ASTERING_MIGRATION_TRELLO_ENABLE,VIKUNJA_MIGRATION_TRELLO_ENABLE,已读取,接入,server/crates/app/src/imports/cloud/auth.rs:52,仍需对照默认值、边界及组合。
-migration.trello.key,pkg/config/config.go:185,ASTERING_MIGRATION_TRELLO_KEY,VIKUNJA_MIGRATION_TRELLO_KEY,已读取,接入,server/crates/app/src/imports/cloud/auth.rs:52,仍需对照默认值、边界及组合。
-migration.trello.redirecturl,pkg/config/config.go:186,ASTERING_MIGRATION_TRELLO_REDIRECTURL,VIKUNJA_MIGRATION_TRELLO_REDIRECTURL,已读取,接入,server/crates/app/src/imports/cloud/auth.rs:52,仍需对照默认值、边界及组合。
-migration.microsofttodo.enable,pkg/config/config.go:187,ASTERING_MIGRATION_MICROSOFTTODO_ENABLE,VIKUNJA_MIGRATION_MICROSOFTTODO_ENABLE,已读取,接入,server/crates/app/src/imports/cloud/auth.rs:52,仍需对照默认值、边界及组合。
-migration.microsofttodo.clientid,pkg/config/config.go:188,ASTERING_MIGRATION_MICROSOFTTODO_CLIENTID,VIKUNJA_MIGRATION_MICROSOFTTODO_CLIENTID,已读取,接入,server/crates/app/src/imports/cloud/auth.rs:52,仍需对照默认值、边界及组合。
-migration.microsofttodo.clientsecret,pkg/config/config.go:189,ASTERING_MIGRATION_MICROSOFTTODO_CLIENTSECRET,VIKUNJA_MIGRATION_MICROSOFTTODO_CLIENTSECRET,已读取,接入,server/crates/app/src/imports/cloud/auth.rs:52,仍需对照默认值、边界及组合。
-migration.microsofttodo.redirecturl,pkg/config/config.go:190,ASTERING_MIGRATION_MICROSOFTTODO_REDIRECTURL,VIKUNJA_MIGRATION_MICROSOFTTODO_REDIRECTURL,已读取,接入,server/crates/app/src/imports/cloud/auth.rs:52,仍需对照默认值、边界及组合。
+ratelimit.enabled,pkg/config/config.go:157,ASTERING_RATELIMIT_ENABLED,VIKUNJA_RATELIMIT_ENABLED,条件映射,接入,server/crates/app/src/traffic/settings.rs,仅控制全局限额，不关闭凭据、Basic 和语音保护。
+ratelimit.kind,pkg/config/config.go:158,ASTERING_RATELIMIT_KIND,VIKUNJA_RATELIMIT_KIND,条件映射,接入,server/crates/app/src/traffic/settings.rs,按 IP 或已校验身份。无有效身份时按 IP。
+ratelimit.period,pkg/config/config.go:159,ASTERING_RATELIMIT_PERIOD,VIKUNJA_RATELIMIT_PERIOD,已读取,接入,server/crates/app/src/traffic/settings.rs,仍需对照默认值、边界及组合。
+ratelimit.limit,pkg/config/config.go:160,ASTERING_RATELIMIT_LIMIT,VIKUNJA_RATELIMIT_LIMIT,已读取,接入,server/crates/app/src/traffic/settings.rs,仍需对照默认值、边界及组合。
+ratelimit.store,pkg/config/config.go:161,ASTERING_RATELIMIT_STORE,VIKUNJA_RATELIMIT_STORE,条件映射,接入,server/crates/app/src/traffic/settings.rs,仅 memory、redis 及使用 keyvalue.type 的兼容别名。
+ratelimit.noauthlimit,pkg/config/config.go:162,ASTERING_RATELIMIT_NOAUTHLIMIT,VIKUNJA_RATELIMIT_NOAUTHLIMIT,条件映射,接入,server/crates/app/src/config.rs,每分钟鉴权、WS 升级共用额度，待鉴权语音使用等额独立窗口。
+ratelimit.tokenrefreshlimit,pkg/config/config.go:163,ASTERING_RATELIMIT_TOKENREFRESHLIMIT,VIKUNJA_RATELIMIT_TOKENREFRESHLIMIT,条件映射,接入,server/crates/app/src/config.rs,每分钟会话续期、OAuth 交换额度，独立于登录。
+ratelimit.basicauthlimit,pkg/config/config.go:164,ASTERING_RATELIMIT_BASICAUTHLIMIT,VIKUNJA_RATELIMIT_BASICAUTHLIMIT,条件映射,接入,server/crates/app/src/traffic/settings.rs,按分钟预占，验证成功归还；DAV 与 Atom 共用。
+files.basepath,pkg/config/config.go:166,ASTERING_FILES_BASEPATH,VIKUNJA_FILES_BASEPATH,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。
+files.maxsize,pkg/config/config.go:167,ASTERING_FILES_MAXSIZE,VIKUNJA_FILES_MAXSIZE,已读取,接入,server/crates/app/src/drive.rs,仍需对照默认值、边界及组合。
+files.type,pkg/config/config.go:168,ASTERING_FILES_TYPE,VIKUNJA_FILES_TYPE,条件映射,接入,server/crates/app/src/drive/object.rs,本地文件或显式 S3，账户数据与临时文件仍依赖私有本地目录。
+files.s3.endpoint,pkg/config/config.go:171,ASTERING_FILES_S3_ENDPOINT,VIKUNJA_FILES_S3_ENDPOINT,条件映射,接入,server/crates/app/src/drive/object.rs,仅显式 S3 提供商。需要单独验证存储迁移、权限和恢复。
+files.s3.bucket,pkg/config/config.go:172,ASTERING_FILES_S3_BUCKET,VIKUNJA_FILES_S3_BUCKET,条件映射,接入,server/crates/app/src/drive/object.rs,仅显式 S3 提供商。需要单独验证存储迁移、权限和恢复。
+files.s3.region,pkg/config/config.go:173,ASTERING_FILES_S3_REGION,VIKUNJA_FILES_S3_REGION,条件映射,接入,server/crates/app/src/drive/object.rs,仅显式 S3 提供商。需要单独验证存储迁移、权限和恢复。
+files.s3.accesskey,pkg/config/config.go:174,ASTERING_FILES_S3_ACCESSKEY,VIKUNJA_FILES_S3_ACCESSKEY,条件映射,接入,server/crates/app/src/drive/object.rs,仅显式 S3 提供商。需要单独验证存储迁移、权限和恢复。
+files.s3.secretkey,pkg/config/config.go:175,ASTERING_FILES_S3_SECRETKEY,VIKUNJA_FILES_S3_SECRETKEY,条件映射,接入,server/crates/app/src/drive/object.rs,仅显式 S3 提供商。需要单独验证存储迁移、权限和恢复。
+files.s3.usepathstyle,pkg/config/config.go:176,ASTERING_FILES_S3_USEPATHSTYLE,VIKUNJA_FILES_S3_USEPATHSTYLE,条件映射,接入,server/crates/app/src/drive/object.rs,仅显式 S3 提供商。需要单独验证存储迁移、权限和恢复。
+files.s3.disablesigning,pkg/config/config.go:177,ASTERING_FILES_S3_DISABLESIGNING,VIKUNJA_FILES_S3_DISABLESIGNING,条件映射,接入,server/crates/app/src/drive/object.rs,仅显式 S3 提供商。需要单独验证存储迁移、权限和恢复。
+files.s3.tempdir,pkg/config/config.go:178,ASTERING_FILES_S3_TEMPDIR,VIKUNJA_FILES_S3_TEMPDIR,条件映射,接入,server/crates/app/src/drive/object.rs,仅显式 S3 提供商。需要单独验证存储迁移、权限和恢复。
+migration.todoist.enable,pkg/config/config.go:180,ASTERING_MIGRATION_TODOIST_ENABLE,VIKUNJA_MIGRATION_TODOIST_ENABLE,已读取,接入,server/crates/app/src/imports/cloud/auth.rs,仍需对照默认值、边界及组合。
+migration.todoist.clientid,pkg/config/config.go:181,ASTERING_MIGRATION_TODOIST_CLIENTID,VIKUNJA_MIGRATION_TODOIST_CLIENTID,已读取,接入,server/crates/app/src/imports/cloud/auth.rs,仍需对照默认值、边界及组合。
+migration.todoist.clientsecret,pkg/config/config.go:182,ASTERING_MIGRATION_TODOIST_CLIENTSECRET,VIKUNJA_MIGRATION_TODOIST_CLIENTSECRET,已读取,接入,server/crates/app/src/imports/cloud/auth.rs,仍需对照默认值、边界及组合。
+migration.todoist.redirecturl,pkg/config/config.go:183,ASTERING_MIGRATION_TODOIST_REDIRECTURL,VIKUNJA_MIGRATION_TODOIST_REDIRECTURL,已读取,接入,server/crates/app/src/imports/cloud/auth.rs,仍需对照默认值、边界及组合。
+migration.trello.enable,pkg/config/config.go:184,ASTERING_MIGRATION_TRELLO_ENABLE,VIKUNJA_MIGRATION_TRELLO_ENABLE,已读取,接入,server/crates/app/src/imports/cloud/auth.rs,仍需对照默认值、边界及组合。
+migration.trello.key,pkg/config/config.go:185,ASTERING_MIGRATION_TRELLO_KEY,VIKUNJA_MIGRATION_TRELLO_KEY,已读取,接入,server/crates/app/src/imports/cloud/auth.rs,仍需对照默认值、边界及组合。
+migration.trello.redirecturl,pkg/config/config.go:186,ASTERING_MIGRATION_TRELLO_REDIRECTURL,VIKUNJA_MIGRATION_TRELLO_REDIRECTURL,已读取,接入,server/crates/app/src/imports/cloud/auth.rs,仍需对照默认值、边界及组合。
+migration.microsofttodo.enable,pkg/config/config.go:187,ASTERING_MIGRATION_MICROSOFTTODO_ENABLE,VIKUNJA_MIGRATION_MICROSOFTTODO_ENABLE,已读取,接入,server/crates/app/src/imports/cloud/auth.rs,仍需对照默认值、边界及组合。
+migration.microsofttodo.clientid,pkg/config/config.go:188,ASTERING_MIGRATION_MICROSOFTTODO_CLIENTID,VIKUNJA_MIGRATION_MICROSOFTTODO_CLIENTID,已读取,接入,server/crates/app/src/imports/cloud/auth.rs,仍需对照默认值、边界及组合。
+migration.microsofttodo.clientsecret,pkg/config/config.go:189,ASTERING_MIGRATION_MICROSOFTTODO_CLIENTSECRET,VIKUNJA_MIGRATION_MICROSOFTTODO_CLIENTSECRET,已读取,接入,server/crates/app/src/imports/cloud/auth.rs,仍需对照默认值、边界及组合。
+migration.microsofttodo.redirecturl,pkg/config/config.go:190,ASTERING_MIGRATION_MICROSOFTTODO_REDIRECTURL,VIKUNJA_MIGRATION_MICROSOFTTODO_REDIRECTURL,已读取,接入,server/crates/app/src/imports/cloud/auth.rs,仍需对照默认值、边界及组合。
 migration.claimtimeout,pkg/config/config.go:191,ASTERING_MIGRATION_CLAIMTIMEOUT,VIKUNJA_MIGRATION_CLAIMTIMEOUT,待适配,拒绝,—,另需核对导入上限及超时。
 migration.maxcsvrows,pkg/config/config.go:192,ASTERING_MIGRATION_MAXCSVROWS,VIKUNJA_MIGRATION_MAXCSVROWS,待适配,拒绝,—,另需核对导入上限及超时。
 migration.maxitems,pkg/config/config.go:193,ASTERING_MIGRATION_MAXITEMS,VIKUNJA_MIGRATION_MAXITEMS,待适配,拒绝,—,另需核对导入上限及超时。
 migration.vikunjafile.maxsize,pkg/config/config.go:194,ASTERING_MIGRATION_VIKUNJAFILE_MAXSIZE,VIKUNJA_MIGRATION_VIKUNJAFILE_MAXSIZE,待适配,拒绝,—,另需核对导入上限及超时。
 migration.vikunjafile.maxfiles,pkg/config/config.go:195,ASTERING_MIGRATION_VIKUNJAFILE_MAXFILES,VIKUNJA_MIGRATION_VIKUNJAFILE_MAXFILES,待适配,拒绝,—,另需核对导入上限及超时。
 migration.vikunjafile.maxuserstorage,pkg/config/config.go:196,ASTERING_MIGRATION_VIKUNJAFILE_MAXUSERSTORAGE,VIKUNJA_MIGRATION_VIKUNJAFILE_MAXUSERSTORAGE,待适配,拒绝,—,另需核对导入上限及超时。
-cors.enable,pkg/config/config.go:198,ASTERING_CORS_ENABLE,VIKUNJA_CORS_ENABLE,仅诊断,拒绝,server/crates/app/src/cli/diagnostics.rs:77,目前需由反向代理配置跨域。
+cors.enable,pkg/config/config.go:198,ASTERING_CORS_ENABLE,VIKUNJA_CORS_ENABLE,仅诊断,拒绝,server/crates/app/src/cli/diagnostics.rs,目前需由反向代理配置跨域。
 cors.origins,pkg/config/config.go:199,ASTERING_CORS_ORIGINS,VIKUNJA_CORS_ORIGINS,待适配,拒绝,—,目前需由反向代理配置跨域。
 cors.maxage,pkg/config/config.go:200,ASTERING_CORS_MAXAGE,VIKUNJA_CORS_MAXAGE,待适配,拒绝,—,目前需由反向代理配置跨域。
 avatar.gravatarexpiration,pkg/config/config.go:202,ASTERING_AVATAR_GRAVATAREXPIRATION,VIKUNJA_AVATAR_GRAVATAREXPIRATION,待适配,拒绝,—,需要头像代理支持。
 avatar.gravatarbaseurl,pkg/config/config.go:203,ASTERING_AVATAR_GRAVATARBASEURL,VIKUNJA_AVATAR_GRAVATARBASEURL,待适配,拒绝,—,需要头像代理支持。
-backgrounds.enabled,pkg/config/config.go:205,ASTERING_BACKGROUNDS_ENABLED,VIKUNJA_BACKGROUNDS_ENABLED,已读取,接入,server/crates/app/src/drive.rs:124,仍需对照默认值、边界及组合。
-backgrounds.providers.upload.enabled,pkg/config/config.go:206,ASTERING_BACKGROUNDS_PROVIDERS_UPLOAD_ENABLED,VIKUNJA_BACKGROUNDS_PROVIDERS_UPLOAD_ENABLED,已读取,接入,server/crates/app/src/drive.rs:129,仍需对照默认值、边界及组合。
-backgrounds.providers.unsplash.enabled,pkg/config/config.go:207,ASTERING_BACKGROUNDS_PROVIDERS_UNSPLASH_ENABLED,VIKUNJA_BACKGROUNDS_PROVIDERS_UNSPLASH_ENABLED,已读取,接入,server/crates/app/src/drive/unsplash/photos.rs:106,仍需对照默认值、边界及组合。
-backgrounds.providers.unsplash.accesstoken,pkg/config/config.go:208,ASTERING_BACKGROUNDS_PROVIDERS_UNSPLASH_ACCESSTOKEN,VIKUNJA_BACKGROUNDS_PROVIDERS_UNSPLASH_ACCESSTOKEN,已读取,接入,server/crates/app/src/drive/unsplash/photos.rs:114,仍需对照默认值、边界及组合。
-backgrounds.providers.unsplash.applicationid,pkg/config/config.go:209,ASTERING_BACKGROUNDS_PROVIDERS_UNSPLASH_APPLICATIONID,VIKUNJA_BACKGROUNDS_PROVIDERS_UNSPLASH_APPLICATIONID,已读取,接入,server/crates/app/src/drive/unsplash/photos.rs:117,仍需对照默认值、边界及组合。
-keyvalue.type,pkg/config/config.go:211,ASTERING_KEYVALUE_TYPE,VIKUNJA_KEYVALUE_TYPE,仅清理旧缓存,仅清理旧缓存,server/crates/app/src/repair/previews.rs:48,只用于 repair attachment-previews，不能启动在线 Redis。
+backgrounds.enabled,pkg/config/config.go:205,ASTERING_BACKGROUNDS_ENABLED,VIKUNJA_BACKGROUNDS_ENABLED,已读取,接入,server/crates/app/src/drive.rs,仍需对照默认值、边界及组合。
+backgrounds.providers.upload.enabled,pkg/config/config.go:206,ASTERING_BACKGROUNDS_PROVIDERS_UPLOAD_ENABLED,VIKUNJA_BACKGROUNDS_PROVIDERS_UPLOAD_ENABLED,已读取,接入,server/crates/app/src/drive.rs,仍需对照默认值、边界及组合。
+backgrounds.providers.unsplash.enabled,pkg/config/config.go:207,ASTERING_BACKGROUNDS_PROVIDERS_UNSPLASH_ENABLED,VIKUNJA_BACKGROUNDS_PROVIDERS_UNSPLASH_ENABLED,已读取,接入,server/crates/app/src/drive/unsplash/photos.rs,仍需对照默认值、边界及组合。
+backgrounds.providers.unsplash.accesstoken,pkg/config/config.go:208,ASTERING_BACKGROUNDS_PROVIDERS_UNSPLASH_ACCESSTOKEN,VIKUNJA_BACKGROUNDS_PROVIDERS_UNSPLASH_ACCESSTOKEN,已读取,接入,server/crates/app/src/drive/unsplash/photos.rs,仍需对照默认值、边界及组合。
+backgrounds.providers.unsplash.applicationid,pkg/config/config.go:209,ASTERING_BACKGROUNDS_PROVIDERS_UNSPLASH_APPLICATIONID,VIKUNJA_BACKGROUNDS_PROVIDERS_UNSPLASH_APPLICATIONID,已读取,接入,server/crates/app/src/drive/unsplash/photos.rs,仍需对照默认值、边界及组合。
+keyvalue.type,pkg/config/config.go:211,ASTERING_KEYVALUE_TYPE,VIKUNJA_KEYVALUE_TYPE,条件映射,接入,server/crates/app/src/traffic/settings.rs,仅用作 ratelimit.store=keyvalue 的限额后端选择和旧预览清理。
 metrics.enabled,pkg/config/config.go:213,ASTERING_METRICS_ENABLED,VIKUNJA_METRICS_ENABLED,待适配,拒绝,—,非原版 metrics 或 pprof 接口。
 metrics.username,pkg/config/config.go:214,ASTERING_METRICS_USERNAME,VIKUNJA_METRICS_USERNAME,待适配,拒绝,—,非原版 metrics 或 pprof 接口。
 metrics.password,pkg/config/config.go:215,ASTERING_METRICS_PASSWORD,VIKUNJA_METRICS_PASSWORD,待适配,拒绝,—,非原版 metrics 或 pprof 接口。
@@ -163,16 +163,16 @@ defaultsettings.default_project_id,pkg/config/config.go:224,ASTERING_DEFAULTSETT
 defaultsettings.week_start,pkg/config/config.go:225,ASTERING_DEFAULTSETTINGS_WEEK_START,VIKUNJA_DEFAULTSETTINGS_WEEK_START,待适配,拒绝,—,需要映射到账户首次初始化。
 defaultsettings.language,pkg/config/config.go:226,ASTERING_DEFAULTSETTINGS_LANGUAGE,VIKUNJA_DEFAULTSETTINGS_LANGUAGE,待适配,拒绝,—,需要映射到账户首次初始化。
 defaultsettings.timezone,pkg/config/config.go:227,ASTERING_DEFAULTSETTINGS_TIMEZONE,VIKUNJA_DEFAULTSETTINGS_TIMEZONE,待适配,拒绝,—,需要映射到账户首次初始化。
-defaultsettings.overdue_tasks_reminders_time,pkg/config/config.go:228,ASTERING_DEFAULTSETTINGS_OVERDUE_TASKS_REMINDERS_TIME,VIKUNJA_DEFAULTSETTINGS_OVERDUE_TASKS_REMINDERS_TIME,条件映射,接入,server/crates/app/src/notifications/mail.rs:59,用于逾期邮件汇总未填值时的回退时间。
-webhooks.enabled,pkg/config/config.go:230,ASTERING_WEBHOOKS_ENABLED,VIKUNJA_WEBHOOKS_ENABLED,条件映射,接入,server/crates/app/src/webhooks.rs:49,投递和捕获另有显式开关。
-webhooks.timeoutseconds,pkg/config/config.go:231,ASTERING_WEBHOOKS_TIMEOUTSECONDS,VIKUNJA_WEBHOOKS_TIMEOUTSECONDS,条件映射,接入,server/crates/app/src/webhooks/dispatch.rs:47,仅用于 Webhook 投递。其他出站请求不继承。
+defaultsettings.overdue_tasks_reminders_time,pkg/config/config.go:228,ASTERING_DEFAULTSETTINGS_OVERDUE_TASKS_REMINDERS_TIME,VIKUNJA_DEFAULTSETTINGS_OVERDUE_TASKS_REMINDERS_TIME,条件映射,接入,server/crates/app/src/notifications/mail.rs,用于逾期邮件汇总未填值时的回退时间。
+webhooks.enabled,pkg/config/config.go:230,ASTERING_WEBHOOKS_ENABLED,VIKUNJA_WEBHOOKS_ENABLED,条件映射,接入,server/crates/app/src/webhooks.rs,投递和捕获另有显式开关。
+webhooks.timeoutseconds,pkg/config/config.go:231,ASTERING_WEBHOOKS_TIMEOUTSECONDS,VIKUNJA_WEBHOOKS_TIMEOUTSECONDS,条件映射,接入,server/crates/app/src/webhooks/dispatch.rs,仅用于 Webhook 投递。其他出站请求不继承。
 webhooks.proxyurl,pkg/config/config.go:232,ASTERING_WEBHOOKS_PROXYURL,VIKUNJA_WEBHOOKS_PROXYURL,待适配,拒绝,—,旧代理策略不能自动放宽出网限制。
 webhooks.proxypassword,pkg/config/config.go:233,ASTERING_WEBHOOKS_PROXYPASSWORD,VIKUNJA_WEBHOOKS_PROXYPASSWORD,待适配,拒绝,—,旧代理策略不能自动放宽出网限制。
 webhooks.allownonroutableips,pkg/config/config.go:234,ASTERING_WEBHOOKS_ALLOWNONROUTABLEIPS,VIKUNJA_WEBHOOKS_ALLOWNONROUTABLEIPS,待适配,拒绝,—,旧代理策略不能自动放宽出网限制。
-audit.enabled,pkg/config/config.go:236,ASTERING_AUDIT_ENABLED,VIKUNJA_AUDIT_ENABLED,条件映射,接入,server/crates/app/src/config.rs:135,需要相应的正式许可。
-audit.logfile,pkg/config/config.go:237,ASTERING_AUDIT_LOGFILE,VIKUNJA_AUDIT_LOGFILE,条件映射,接入,server/crates/app/src/config.rs:139,需要相应的正式许可。
-audit.rotation.maxsizemb,pkg/config/config.go:238,ASTERING_AUDIT_ROTATION_MAXSIZEMB,VIKUNJA_AUDIT_ROTATION_MAXSIZEMB,条件映射,接入,server/crates/app/src/config.rs:146,需要相应的正式许可。
-audit.rotation.maxage,pkg/config/config.go:239,ASTERING_AUDIT_ROTATION_MAXAGE,VIKUNJA_AUDIT_ROTATION_MAXAGE,条件映射,接入,server/crates/app/src/config.rs:147,需要相应的正式许可。
+audit.enabled,pkg/config/config.go:236,ASTERING_AUDIT_ENABLED,VIKUNJA_AUDIT_ENABLED,条件映射,接入,server/crates/app/src/config.rs,需要相应的正式许可。
+audit.logfile,pkg/config/config.go:237,ASTERING_AUDIT_LOGFILE,VIKUNJA_AUDIT_LOGFILE,条件映射,接入,server/crates/app/src/config.rs,需要相应的正式许可。
+audit.rotation.maxsizemb,pkg/config/config.go:238,ASTERING_AUDIT_ROTATION_MAXSIZEMB,VIKUNJA_AUDIT_ROTATION_MAXSIZEMB,条件映射,接入,server/crates/app/src/config.rs,需要相应的正式许可。
+audit.rotation.maxage,pkg/config/config.go:239,ASTERING_AUDIT_ROTATION_MAXAGE,VIKUNJA_AUDIT_ROTATION_MAXAGE,条件映射,接入,server/crates/app/src/config.rs,需要相应的正式许可。
 outgoingrequests.allownonroutableips,pkg/config/config.go:241,ASTERING_OUTGOINGREQUESTS_ALLOWNONROUTABLEIPS,VIKUNJA_OUTGOINGREQUESTS_ALLOWNONROUTABLEIPS,待适配,拒绝,—,不沿用旧出站代理或私网例外。
 outgoingrequests.proxyurl,pkg/config/config.go:242,ASTERING_OUTGOINGREQUESTS_PROXYURL,VIKUNJA_OUTGOINGREQUESTS_PROXYURL,待适配,拒绝,—,不沿用旧出站代理或私网例外。
 outgoingrequests.proxypassword,pkg/config/config.go:243,ASTERING_OUTGOINGREQUESTS_PROXYPASSWORD,VIKUNJA_OUTGOINGREQUESTS_PROXYPASSWORD,待适配,拒绝,—,不沿用旧出站代理或私网例外。
@@ -183,4 +183,4 @@ autotls.renewbefore,pkg/config/config.go:248,ASTERING_AUTOTLS_RENEWBEFORE,VIKUNJ
 plugins.enabled,pkg/config/config.go:250,ASTERING_PLUGINS_ENABLED,VIKUNJA_PLUGINS_ENABLED,待适配,拒绝,—,旧 Go 插件 ABI 无法直接载入。
 plugins.dir,pkg/config/config.go:251,ASTERING_PLUGINS_DIR,VIKUNJA_PLUGINS_DIR,待适配,拒绝,—,旧 Go 插件 ABI 无法直接载入。
 plugins.loader,pkg/config/config.go:252,ASTERING_PLUGINS_LOADER,VIKUNJA_PLUGINS_LOADER,待适配,拒绝,—,旧 Go 插件 ABI 无法直接载入。
-license.key,pkg/config/config.go:256,ASTERING_LICENSE_KEY,VIKUNJA_LICENSE_KEY,条件映射,接入,server/crates/app/src/config.rs:131,只接受真实有效授权。无授权时相关操作关闭。
+license.key,pkg/config/config.go:256,ASTERING_LICENSE_KEY,VIKUNJA_LICENSE_KEY,条件映射,接入,server/crates/app/src/config.rs,只接受真实有效授权。无授权时相关操作关闭。

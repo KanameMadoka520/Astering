@@ -39,6 +39,14 @@ database.user
 defaultsettings.overdue_tasks_reminders_time
 files.basepath
 files.maxsize
+files.s3.accesskey
+files.s3.bucket
+files.s3.disablesigning
+files.s3.endpoint
+files.s3.region
+files.s3.secretkey
+files.s3.tempdir
+files.s3.usepathstyle
 files.type
 keyvalue.type
 legal.imprinturl
@@ -65,7 +73,13 @@ migration.todoist.redirecturl
 migration.trello.enable
 migration.trello.key
 migration.trello.redirecturl
+ratelimit.basicauthlimit
+ratelimit.enabled
+ratelimit.kind
+ratelimit.limit
 ratelimit.noauthlimit
+ratelimit.period
+ratelimit.store
 ratelimit.tokenrefreshlimit
 redis.db
 redis.enabled
@@ -86,6 +100,7 @@ service.enabletaskcomments
 service.enabletotp
 service.enableuserdeletion
 service.interface
+service.ipextractionmethod
 service.jwtsecret
 service.jwtttl
 service.jwtttllong
@@ -97,5 +112,6 @@ service.publicurl
 service.rootpath
 service.secret
 service.timezone
+service.trustedproxies
 webhooks.enabled
 webhooks.timeoutseconds

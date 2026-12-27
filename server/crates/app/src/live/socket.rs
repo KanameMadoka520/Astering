@@ -70,6 +70,7 @@ pub(super) async fn open(
     Extension(limits): Extension<navigation::Capacity>,
     OriginalUri(uri): OriginalUri,
     headers: HeaderMap,
+    crate::traffic::PendingSpeech(receipt): crate::traffic::PendingSpeech,
     upgrade: WebSocketUpgrade,
 ) -> Result<Response> {
     let site = url::Url::parse(&app.0.public_url)
@@ -84,15 +85,20 @@ pub(super) async fn open(
         return Err(Problem::denied());
     }
     let note = uri.path().ends_with("/notes/live");
-    Ok(upgrade.max_frame_size(32768).max_message_size(32768).on_upgrade(move|mut ws|async move{
+    let status = receipt.status();
+    let mut response=upgrade.max_frame_size(32768).max_message_size(32768).on_upgrade(move|mut ws|async move{
         let mut stats=Progress::default();
         let limit=Duration::from_secs(if note{600}else{245});
-        let result=timeout(limit,session(&app,&slots,&limits,&mut ws,note,&mut stats)).await.unwrap_or(Err("limit"));
+        let run=session(&app,&slots,&limits,&mut ws,note,&mut stats,receipt);
+        let result=timeout(limit,run).await.unwrap_or(Err("limit"));
         if let Err(code)=result && !matches!(code,"disconnected"|"save_failed"){
-            let _=write(&mut ws,json!({"type":"error","code":code,"request_id":stats.id,"diagnostics":stats.snapshot()})).await;
+            let message=json!({"type":"error","code":code,"request_id":stats.id,"diagnostics":stats.snapshot()});
+            let _=write(&mut ws,message).await;
         }
         let _=timeout(Duration::from_secs(2),ws.send(Message::Close(None))).await;
-    }))
+    });
+    status.annotate(&mut response);
+    Ok(response)
 }
 async fn write(ws: &mut WebSocket, data: Value) -> StreamResult<()> {
     let text = data.to_string();
@@ -291,6 +297,7 @@ async fn session(
     ws: &mut WebSocket,
     note: bool,
     stats: &mut Progress,
+    receipt: astering_identity::throttle::Receipt,
 ) -> StreamResult<()> {
     let Ok(Some(Ok(Message::Text(first)))) = timeout(Duration::from_secs(5), ws.recv()).await
     else {
@@ -320,6 +327,10 @@ async fn session(
         )
     };
     let slot = slots.take(actor.id(), start.note_id)?;
+    receipt
+        .accept_speech(actor.id())
+        .await
+        .map_err(|_| "rate_limited")?;
     if note {
         start.offset_ms = start.offset_ms.max(start.offset(app, &actor).await?);
     }

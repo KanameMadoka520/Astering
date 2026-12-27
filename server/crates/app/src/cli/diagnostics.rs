@@ -67,12 +67,13 @@ impl Config {
                 .map(|_| "recognized")
                 .map_err(|_| "Invalid service.timezone"),
         );
+        let limits = crate::traffic::Settings::load(&mut self.auth);
         report.check(
-            "Redis",
-            match setting("REDIS_ENABLED", "false").as_str() {
-                "false" | "0" => Ok("disabled"),
-                _ => Err("This server does not support a Redis dependency"),
-            },
+            "Traffic",
+            limits
+                .as_ref()
+                .map(|settings| settings.describe())
+                .map_err(|msg| *msg),
         );
         if setting("CORS_ENABLE", "false") != "false" {
             println!(
@@ -91,7 +92,7 @@ impl Config {
         if setting("FILES_TYPE", "local") != "local" {
             report.check(
                 "File provider",
-                Err::<&str, _>("A local file root is required. Migrate remote storage first."),
+                crate::drive::diagnose(self.files.clone(), probe).await,
             );
         }
         report.check("SMTP", System::diagnose_mail(&self, probe).await);
@@ -117,6 +118,12 @@ impl Config {
         }
         let ldap = ldap::configure(&mut self.auth);
         let identity = Identity::new(pool.clone(), self.auth);
+        if let Ok(settings) = limits {
+            report.check(
+                "Redis",
+                settings.probe(&identity, &self.secret, probe).await,
+            );
+        }
         let directory = match ldap {
             Ok(None) => Ok("disabled"),
             Ok(Some(_)) if probe => identity

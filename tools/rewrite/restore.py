@@ -116,14 +116,22 @@ def mapper_operator(db,operator):
 
 
 @contextmanager
-def old(db,files,*,operator=0):
+def old(db,files,*,operator=0,objects=None):
     extra=mapper_operator(db,operator)
     options=[arg for k,v in extra.items() for arg in ("-e",k+"="+v)]
     for p in (files,*files.rglob("*")):
         os.chown(p,1000,1000)
-    container=out(*compose,"run","--rm","--pull","never","--no-deps","-d",
-                  "-v",str(files)+":/rehearsal","-e","ASTERING_FILES_BASEPATH=/rehearsal",
-                  "-e","ASTERING_DATABASE_DATABASE="+db,*options,"baseline")
+    target,basepath="/rehearsal","/rehearsal"
+    if objects:
+        assert db in created and all(k.startswith("ASTERING_FILES_S3_") for k in objects)
+        target,basepath="/app/astering/files","files"
+        options.extend(["-e","ASTERING_FILES_TYPE=s3"])
+        for key in objects:
+            options.extend(["-e",key])
+    container=sp.check_output([*compose,"run","--rm","--pull","never","--no-deps","-d",
+                  "-v",str(files)+":"+target,"-e","ASTERING_FILES_BASEPATH="+basepath,
+                  "-e","ASTERING_DATABASE_DATABASE="+db,*options,"baseline"],
+                  text=True,env={**os.environ,**(objects or {})}).strip()
     try:
         base=f'http://{lab["address"](container)}:3456/api'
         lab["wait_for_service"](base)
@@ -133,7 +141,7 @@ def old(db,files,*,operator=0):
 
 
 @contextmanager
-def new(db,files,*,automation_clock=False,bark_queue=False,hook_mode=None,local_smtp=None,cloud_probe=False,account_preview=False,operator=0,enable_registration=False,web_root=None):
+def new(db,files,*,automation_clock=False,bark_queue=False,hook_mode=None,local_smtp=None,cloud_probe=False,account_preview=False,operator=0,enable_registration=False,web_root=None,objects=None):
     assert db in created
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0))
@@ -141,6 +149,9 @@ def new(db,files,*,automation_clock=False,bark_queue=False,hook_mode=None,local_
     env={"DATABASE_URL":f"postgres://lab:{os.environ['LAB_PASSWORD']}@{os.environ['LAB_PG']}:5432/{db}",
          "ASTERING_SERVICE_SECRET":os.environ["LAB_SECRET"],"ASTERING_SERVICE_INTERFACE":listen,
          "ASTERING_SERVICE_PUBLICURL":lab["ORIGIN"]+"/","ASTERING_FILES_BASEPATH":str(files)}
+    if objects:
+        assert files.name=="files" and all(k.startswith("ASTERING_FILES_S3_") for k in objects)
+        env.update(ASTERING_FILES_TYPE="s3",ASTERING_FILES_BASEPATH="files",**objects)
     if web_root is not None:
         web_root=web_root.resolve(strict=True)
         assert web_root == ROOT/'web/dist' or web_root.is_relative_to(Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True))
@@ -175,7 +186,7 @@ def new(db,files,*,automation_clock=False,bark_queue=False,hook_mode=None,local_
     if bark_queue:
         env["ASTERING_JOBS_BARK"]="1"
     binary=ROOT/"server/target"/os.environ.get("ASTERING_TEST_PROFILE","debug")/"astering"
-    app=sp.Popen([binary],env=env,stdout=sp.DEVNULL)
+    app=sp.Popen([binary],env=env,stdout=sp.DEVNULL,cwd=files.parent if objects else None)
     try:
         base=f"http://{listen}/api"
         lab["wait_for_service"](base)

@@ -34,6 +34,12 @@ fn duplicate_mappings_budgets_and_includes_fail_closed() {
         "service: {timezone: UTC, TIMEZONE: GMT}",
         "service.timezone: GMT\nservice:\n  timezone: UTC",
         "database.password.file: a\ndatabase: {password: b}",
+        "files: {s3: {accesskey: 100}}",
+        "files: {s3: {secretkey: 100}}",
+        "files: {s3: {accesskey: {file: 100}}}",
+        "files: {s3: {secretkey: {file: 100}}}",
+        "files.s3.accesskey.file: 100",
+        "files.s3.secretkey.file: 100",
         "service: {testingtoken: turn_on}",
         "database: {password: 23111}",
         "mailer: {password: false}",
@@ -87,4 +93,19 @@ fn key_paths_preserve_underscores_and_provider_fields() {
     let providers: Value = serde_json::from_str(&json).unwrap();
     assert_eq!(providers["campus_login"]["clientid"], "0142");
     assert_eq!(providers["campus_login"]["forceuserinfo"], true);
+}
+
+#[test]
+fn s3_identifiers_are_text_even_when_numeric() {
+    let dir = tempdir().unwrap();
+    let config = dir.path().join("test.yml");
+    std::fs::write(dir.path().join("key"), "0001200\n").unwrap();
+    std::fs::write(
+        &config,
+        "files: {s3: {accesskey: '0001', secretkey: {file: key}}}",
+    )
+    .unwrap();
+    let map = load(Some(&config), false).unwrap();
+    assert_eq!(map["FILES_S3_ACCESSKEY"].as_str(), "0001");
+    assert_eq!(map["FILES_S3_SECRETKEY"].as_str(), "0001200");
 }

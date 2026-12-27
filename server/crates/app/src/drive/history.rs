@@ -33,7 +33,12 @@ pub(crate) async fn inspect(
         .fetch_all(db)
         .await?;
     for f in files {
-        if blob::open(&app.0.drive, &f).await.is_ok() {
+        let visible = if let Some(remote) = &app.0.drive.remote {
+            remote.stat(f.id).await? == Some(f.size)
+        } else {
+            blob::open(&app.0.drive, &f).await.is_ok()
+        };
+        if visible {
             present.insert(f.id, f.size);
         }
     }

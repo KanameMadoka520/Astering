@@ -37,6 +37,7 @@ async fn originals(db: &mut PgConnection, source: TaskId) -> Result<Vec<Original
 /// Every named file is ours (O_EXCL); never unlink an existing original.
 pub(crate) struct Replicas {
     dir: Option<OwnedFd>,
+    uploads: Vec<object::Uploaded>,
     files: Vec<i64>,
     records: Vec<Original>,
     source: TaskId,
@@ -77,6 +78,7 @@ impl Replicas {
     ) -> Result<Self> {
         let mut batch = Self {
             dir: None,
+            uploads: Vec::new(),
             files: Vec::new(),
             records,
             source,
@@ -122,7 +124,8 @@ impl Replicas {
             }
             copy.sync().await?;
             batch.files.push(id);
-            copy.commit();
+            copy.publish(store).await?;
+            copy.transfer(&mut batch.uploads);
         }
         Ok(batch)
     }
@@ -167,6 +170,9 @@ impl Replicas {
     /// Disarm immediately before COMMIT. An ambiguous database commit must
     /// retain originals, even if an orphan check will be needed after a crash.
     pub(crate) fn keep(mut self) {
+        for guard in &mut self.uploads {
+            guard.keep();
+        }
         self.dir.take();
     }
 }

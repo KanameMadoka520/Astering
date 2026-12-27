@@ -39,6 +39,7 @@ mod system;
 mod tasks;
 mod time_entries;
 mod tokens;
+mod traffic;
 mod versions;
 mod webhooks;
 pub use config::Config;
@@ -68,6 +69,7 @@ struct Shared {
     realtime: realtime::Hub,
     pool: PgPool,
     auth: Identity,
+    traffic: traffic::Policy,
     conversations: Directory,
     usage: collaboration::Usage,
     showcase: showcase::Store,
@@ -141,6 +143,11 @@ impl Application {
         let app = Self::assemble(cfg, pool)?;
         app.0
             .auth
+            .probe_limits()
+            .await
+            .map_err(|_| "Redis rate-limit store unavailable")?;
+        app.0
+            .auth
             .prepare_openid()
             .await
             .map_err(|_| "Required OpenID provider unavailable")?;
@@ -177,12 +184,14 @@ impl Application {
         let totp_enabled = cfg.auth.totp_enabled;
         let timezone = cfg.auth.timezone.clone();
         let directory = ldap::configure(&mut cfg.auth)?;
-        let auth = Identity::new(pool.clone(), cfg.auth);
+        let settings = traffic::Settings::load(&mut cfg.auth)?;
+        let auth = settings.apply(Identity::new(pool.clone(), cfg.auth), &cfg.secret);
         let app = Self(Arc::new(Shared {
             readiness: health::Probe::default(),
             features: features::load()?,
             pool,
             auth,
+            traffic: settings.policy,
             conversations,
             usage,
             showcase,
@@ -280,7 +289,11 @@ impl Application {
         if let Some(dir) = self.0.web_root.as_ref() {
             root = resources::attach(root, dir);
         }
-        root.layer(SetResponseHeaderLayer::overriding(
+        root.layer(axum::middleware::from_fn_with_state(
+            self.clone(),
+            traffic::handle,
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
             header::X_CONTENT_TYPE_OPTIONS,
             HeaderValue::from_static("nosniff"),
         ))

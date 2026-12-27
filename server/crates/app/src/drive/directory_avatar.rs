@@ -42,6 +42,7 @@ impl Application {
             return Ok(());
         }
         pending.replace(&png).await?;
+        pending.publish(store).await?;
         file.size = png.len() as i64;
         file.mime = "image/png".to_owned();
         let mut tx = self.0.pool.begin().await?;

@@ -76,6 +76,9 @@ async fn projects(db: &mut Connection, dry: bool) -> Result<String> {
 }
 
 async fn mime(db: &mut Connection, cfg: &Config, dry: bool) -> Result<String> {
+    if crate::config::setting("FILES_TYPE", "local") != "local" {
+        return Err(Failure("MIME repair requires local original files"));
+    }
     let (mut last, mut total) = (0i64, 0usize);
     loop {
         let batch: Vec<(i64, i64)> = sqlx::query_as(

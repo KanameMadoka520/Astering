@@ -1,28 +1,28 @@
-use std::{
-    collections::HashMap,
-    net::{IpAddr, Ipv4Addr, SocketAddr},
-    sync::Mutex,
-    time::{Duration, Instant},
-};
-
+//! Independent, bounded admission windows shared by v1, v2 and non-API
+//! endpoints. A receipt is never an identity or an authorization decision.
+use crate::{Api, Identity};
 use axum::{
     Json,
     extract::{ConnectInfo, Request, State},
-    http::{StatusCode, header},
+    http::{HeaderValue, StatusCode, header},
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use chrono::Utc;
 use serde_json::json;
+use std::{
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    sync::Arc,
+};
+mod memory;
+mod shared;
 
-use crate::{Api, AuthError};
-
-/// Per-minute IP budgets remain active independently of global rate limiting.
-/// Kept separate so ordinary refreshes cannot starve the login flow.
 #[derive(Clone, Copy)]
 pub struct RateLimits {
     pub credentials: u32,
     pub refresh: u32,
+    pub basic: u32,
+    pub global: u32,
+    pub period: u32,
 }
 
 impl Default for RateLimits {
@@ -30,146 +30,248 @@ impl Default for RateLimits {
         Self {
             credentials: 10,
             refresh: 60,
+            basic: 10,
+            global: 100,
+            period: 60,
         }
     }
 }
 
-#[derive(Clone, Copy, Hash, PartialEq, Eq)]
-pub(super) enum Kind {
+#[derive(Clone, Copy, Hash, Ord, PartialOrd, PartialEq, Eq)]
+pub enum Kind {
     Credentials,
-    Calendar,
     Refresh,
+    Basic,
+    PendingSpeech,
+    ActiveSpeech(i64),
+    GlobalUser(i64),
+    GlobalIp,
+}
+
+#[derive(Clone, Copy, Hash, Ord, PartialOrd, PartialEq, Eq)]
+struct Bucket(Kind, IpAddr);
+impl Bucket {
+    fn new(kind: Kind, source: IpAddr) -> Self {
+        // A single account gets one budget across all devices and addresses.
+        let ip = match kind {
+            Kind::ActiveSpeech(_) | Kind::GlobalUser(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            _ => source.to_canonical(),
+        };
+        Self(kind, ip)
+    }
+    fn aligned(self) -> bool {
+        matches!(self.0, Kind::Basic | Kind::PendingSpeech)
+    }
+}
+
+struct Rule {
+    limit: u32,
+    millis: u64,
+}
+
+impl RateLimits {
+    fn rule(self, kind: Kind) -> Rule {
+        let (limit, seconds) = match kind {
+            Kind::Credentials | Kind::PendingSpeech => (self.credentials, 60),
+            Kind::Refresh => (self.refresh, 60),
+            Kind::ActiveSpeech(_) => (60, 60),
+            Kind::Basic => (self.basic, 60),
+            Kind::GlobalUser(_) | Kind::GlobalIp => (self.global, self.period),
+        };
+        Rule {
+            limit,
+            millis: u64::from(seconds.max(1)) * 1000,
+        }
+    }
 }
 
 pub(super) struct Throttle {
     limits: RateLimits,
-    windows: Mutex<Windows>,
+    backend: Backend,
 }
-
-struct Windows {
-    last_sweep: Instant,
-    records: HashMap<(Kind, IpAddr), Window>,
+enum Backend {
+    Local(memory::Windows),
+    Shared(Box<shared::Store>),
 }
-
-#[derive(Copy, Clone)]
-struct Window {
-    end: Instant,
-    hits: u32,
-}
-
-const PERIOD: Duration = Duration::from_secs(60);
-const MAX_BUCKETS: usize = 65_536;
-
 impl Throttle {
-    pub fn new(limits: RateLimits) -> Self {
+    pub(super) fn new(limits: RateLimits) -> Self {
         Self {
             limits,
-            windows: Mutex::new(Windows {
-                last_sweep: Instant::now(),
-                records: HashMap::new(),
-            }),
+            backend: Backend::Local(memory::Windows::default()),
+        }
+    }
+}
+
+pub struct Receipt {
+    counter: Arc<Throttle>,
+    bucket: Bucket,
+    until: u64,
+    status: Status,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Status {
+    limit: u32,
+    remaining: u32,
+    reset: u64,
+    retry: u64,
+}
+impl Status {
+    pub fn annotate(self, response: &mut Response) {
+        let headers = response.headers_mut();
+        headers.insert("x-ratelimit-limit", self.limit.into());
+        headers.insert("x-ratelimit-remaining", self.remaining.into());
+        headers.insert("x-ratelimit-reset", self.reset.into());
+    }
+}
+
+#[derive(Debug)]
+pub enum Denial {
+    Unavailable,
+    Exhausted(Status),
+}
+impl IntoResponse for Denial {
+    fn into_response(self) -> Response {
+        let mut response = match self {
+            Self::Exhausted(s) => {
+                let mut out = (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    Json(json!({"message":"Too Many Requests"})),
+                )
+                    .into_response();
+                out.headers_mut()
+                    .insert(header::RETRY_AFTER, s.retry.into());
+                s.annotate(&mut out);
+                out
+            }
+            Self::Unavailable => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({"message":"Request accounting is temporarily unavailable."})),
+            )
+                .into_response(),
+        };
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-store"),
+        );
+        response
+    }
+}
+
+struct Change {
+    admitted: bool,
+    remaining: u32,
+    until: u64,
+    now: u64,
+}
+
+impl Receipt {
+    pub fn status(&self) -> Status {
+        self.status
+    }
+
+    /// The caller can release a reservation once. Disconnects do not cancel
+    /// the task after authentication has succeeded. Never debit a newer window.
+    pub async fn refund(self) -> Result<(), Denial> {
+        match &self.counter.backend {
+            Backend::Local(windows) => windows.refund(self.bucket, self.until),
+            Backend::Shared(_) => tokio::spawn(async move {
+                let Backend::Shared(storage) = &self.counter.backend else {
+                    return Err(Denial::Unavailable);
+                };
+                storage
+                    .change(
+                        self.bucket,
+                        self.counter.limits.rule(self.bucket.0),
+                        Some(self.until),
+                    )
+                    .await
+                    .map(|_| ())
+            })
+            .await
+            .map_err(|_| Denial::Unavailable)?,
         }
     }
 
-    pub(super) fn calendar(&self, peer: IpAddr) -> Result<(), AuthError> {
-        let (window, limit) = self.reserve((Kind::Calendar, peer), Instant::now())?;
-        (window.hits <= limit).then_some(()).ok_or(AuthError::RATE)
+    /// Only a live, admitted speech stream may trade its IP reservation for
+    /// an account charge. Invalid handshakes never replenish an IP budget.
+    pub async fn accept_speech(self, id: i64) -> Result<(), Denial> {
+        if self.bucket.0 != Kind::PendingSpeech || id <= 0 {
+            return Err(Denial::Unavailable);
+        }
+        self.counter
+            .take(Kind::ActiveSpeech(id), self.bucket.1)
+            .await?;
+        self.refund().await
     }
+}
 
-    fn reserve(&self, key: (Kind, IpAddr), now: Instant) -> Result<(Window, u32), AuthError> {
-        let limit = match key.0 {
-            Kind::Credentials | Kind::Calendar => self.limits.credentials,
-            Kind::Refresh => self.limits.refresh,
+impl Throttle {
+    async fn take(self: &Arc<Self>, kind: Kind, ip: IpAddr) -> Result<Receipt, Denial> {
+        let bucket = Bucket::new(kind, ip);
+        let rule = self.limits.rule(kind);
+        let limit = rule.limit;
+        let change = match &self.backend {
+            Backend::Local(windows) => windows.take(bucket, rule)?,
+            Backend::Shared(storage) => storage.change(bucket, rule, None).await?,
         };
-        let mut state = self.windows.lock().map_err(|_| AuthError::INTERNAL)?;
-        if now.duration_since(state.last_sweep) >= PERIOD {
-            state.records.retain(|_, window| window.end > now);
-            state.last_sweep = now;
-        }
-        if state.records.len() >= MAX_BUCKETS && !state.records.contains_key(&key) {
-            return Err(AuthError::RATE);
-        }
-        let fresh = Window {
-            end: now + PERIOD,
-            hits: 0,
+        let reset = change.until / 1000;
+        let status = Status {
+            limit,
+            remaining: change.remaining,
+            reset,
+            retry: reset.saturating_sub(change.now / 1000) + 1,
         };
-        let window = state.records.entry(key).or_insert(fresh);
-        if window.end <= now {
-            *window = fresh;
+        if !change.admitted {
+            return Err(Denial::Exhausted(status));
         }
-        window.hits = window.hits.saturating_add(1);
-        Ok((*window, limit))
+        Ok(Receipt {
+            counter: Arc::clone(self),
+            bucket,
+            until: change.until,
+            status,
+        })
     }
+}
+
+impl Identity {
+    pub fn with_redis_limits(mut self, client: redis::Client, namespace: &[u8]) -> Self {
+        self.throttle = Arc::new(Throttle {
+            limits: self.config.limits,
+            backend: Backend::Shared(Box::new(shared::Store::new(client, namespace))),
+        });
+        self
+    }
+    pub async fn probe_limits(&self) -> Result<(), Denial> {
+        if let Backend::Shared(storage) = &self.throttle.backend {
+            storage.probe().await?;
+        }
+        Ok(())
+    }
+    pub async fn admit(&self, kind: Kind, ip: IpAddr) -> Result<Receipt, Denial> {
+        self.throttle.take(kind, ip).await
+    }
+}
+
+pub fn client_ip(request: &Request) -> IpAddr {
+    request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map_or(Ipv4Addr::UNSPECIFIED.into(), |peer| {
+            peer.0.ip().to_canonical()
+        })
 }
 
 pub(super) async fn guard(
     State((api, kind)): State<(Api, Kind)>,
     request: Request,
     next: Next,
-) -> Result<Response, AuthError> {
-    let source = request
-        .extensions()
-        .get::<ConnectInfo<SocketAddr>>()
-        .map_or(Ipv4Addr::UNSPECIFIED.into(), |peer| {
-            peer.0.ip().to_canonical()
-        });
-    let now = Instant::now();
-    let (window, limit) = api.throttle.reserve((kind, source), now)?;
-    let seconds = window.end.duration_since(now).as_secs();
-    let reset = Utc::now().timestamp().saturating_add_unsigned(seconds);
-    let mut response = if window.hits > limit {
-        let mut out = (
-            StatusCode::TOO_MANY_REQUESTS,
-            Json(json!({"message":"Too Many Requests"})),
-        )
-            .into_response();
-        out.headers_mut()
-            .insert(header::RETRY_AFTER, (seconds + 1).into());
-        out
-    } else {
-        next.run(request).await
-    };
-    let headers = response.headers_mut();
-    headers.insert("x-ratelimit-limit", limit.into());
-    headers.insert(
-        "x-ratelimit-remaining",
-        limit.saturating_sub(window.hits).into(),
-    );
-    headers.insert("x-ratelimit-reset", reset.into());
-    Ok(response)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn separate_windows_and_expiry() {
-        let throttle = Throttle::new(RateLimits::default());
-        let a = IpAddr::V4(Ipv4Addr::LOCALHOST);
-        let b = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
-        let now = Instant::now();
-        for hits in 1..=11 {
-            let (window, limit) = throttle.reserve((Kind::Credentials, a), now).unwrap();
-            assert_eq!(window.hits, hits);
-            assert_eq!(limit, 10);
-        }
-        assert_eq!(throttle.reserve((Kind::Refresh, a), now).unwrap().0.hits, 1);
-        assert_eq!(
-            throttle
-                .reserve((Kind::Credentials, b), now)
-                .unwrap()
-                .0
-                .hits,
-            1
-        );
-        assert_eq!(
-            throttle
-                .reserve((Kind::Credentials, a), now + PERIOD)
-                .unwrap()
-                .0
-                .hits,
-            1
-        );
+) -> Result<Response, Denial> {
+    let payment = api.admit(kind, client_ip(&request)).await?;
+    let mut response = next.run(request).await;
+    if response.status() != StatusCode::TOO_MANY_REQUESTS
+        || !response.headers().contains_key(header::RETRY_AFTER)
+    {
+        payment.status().annotate(&mut response);
     }
+    Ok(response)
 }

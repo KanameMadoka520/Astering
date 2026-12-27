@@ -183,7 +183,7 @@ mailer:
     for raw in [
         yaml+"unknown: "+secret, yaml+"service: {motd: duplicate}",yaml+"---\n{}\n",
         yaml+"redis: {enabled: true}\n",yaml+"keyvalue: {type: redis}\n",
-        yaml.replace("type: local","type: s3"),yaml.replace("file: signing","file: missing"),
+        yaml.replace("type: local","type: unknown"),yaml.replace("file: signing","file: missing"),
         yaml.replace("file: signing","file: missing-"+secret),
         yaml.replace("file: signing","file: !include signing"),yaml+"#"+("x"*524289),
     ]:

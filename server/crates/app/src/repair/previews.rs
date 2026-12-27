@@ -2,7 +2,6 @@
 //! operate in the explicitly selected logical database, with a fixed prefix.
 //! There is no reason to mount an originals directory for this command.
 use crate::config::setting;
-use redis::{Client, IntoConnectionInfo as _, RedisConnectionInfo};
 use std::time::Duration;
 use tokio::time::timeout;
 
@@ -10,39 +9,6 @@ const PREFIX: &[u8] = b"task_attachment_preview_";
 const INVALID: &str = "Check the legacy key-value backend and Redis connection settings";
 const IO: &str = "Redis preview cleanup incomplete. Check the selected cache, then retry";
 const WAIT: Duration = Duration::from_secs(8);
-
-fn client() -> Result<Client, &'static str> {
-    if !matches!(setting("REDIS_ENABLED", "false").as_str(), "true" | "1") {
-        return Err(INVALID);
-    }
-    let addr = setting("REDIS_HOST", "localhost:6379");
-    let (h, p) = addr.rsplit_once(':').ok_or(INVALID)?;
-    let host = h
-        .strip_prefix('[')
-        .and_then(|s| s.strip_suffix(']'))
-        .unwrap_or(h);
-    let port = p.parse::<u16>().ok().filter(|v| *v != 0).ok_or(INVALID)?;
-    if host.is_empty()
-        || host
-            .bytes()
-            .any(|b| !b.is_ascii_alphanumeric() && !b".:_-".contains(&b))
-    {
-        return Err(INVALID);
-    }
-    let db = setting("REDIS_DB", "0")
-        .parse::<u32>()
-        .map_err(|_| INVALID)?;
-    let password = setting("REDIS_PASSWORD", "");
-    let mut options = RedisConnectionInfo::default().set_db(i64::from(db));
-    if !password.is_empty() {
-        options = options.set_password(password);
-    }
-    let info = (host, port)
-        .into_connection_info()
-        .map_err(|_| INVALID)?
-        .set_redis_settings(options);
-    Client::open(info).map_err(|_| INVALID)
-}
 
 pub(super) async fn run(dry: bool) -> Result<(), &'static str> {
     match setting("KEYVALUE_TYPE", "memory").as_str() {
@@ -53,10 +19,13 @@ pub(super) async fn run(dry: bool) -> Result<(), &'static str> {
         "redis" => {}
         _ => return Err(INVALID),
     }
-    let mut conn = timeout(WAIT, client()?.get_multiplexed_async_connection())
-        .await
-        .map_err(|_| IO)?
-        .map_err(|_| IO)?;
+    let mut conn = timeout(
+        WAIT,
+        crate::config::redis_client()?.get_multiplexed_async_connection(),
+    )
+    .await
+    .map_err(|_| IO)?
+    .map_err(|_| IO)?;
     let (mut cursor, mut scanned, mut removed) = (0u64, 0usize, 0u64);
     loop {
         let (next, keys): (u64, Vec<Vec<u8>>) = timeout(

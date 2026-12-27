@@ -64,6 +64,7 @@ pub(crate) async fn stage(app: &Application, source: &ChatImage, name: &str) -> 
     let mut pending = blob::Pending::create(&app.0.drive, id).await?;
     pending.write(bytes).await?;
     pending.sync().await?;
+    pending.publish(&app.0.drive).await?;
     let file = File {
         id,
         name: name.into(),

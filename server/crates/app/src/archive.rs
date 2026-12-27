@@ -168,6 +168,11 @@ async fn connect(cfg: &Config) -> Outcome<PgConnection> {
 
 impl Config {
     pub async fn archive_command(&self, args: &[String]) -> Result<(), &'static str> {
+        if crate::config::setting("FILES_TYPE", "local") != "local" {
+            return Err(
+                "Use a consistent object-store snapshot alongside the database and private directories",
+            );
+        }
         let Some((cmd, opts)) = args.split_first() else {
             return Err(USAGE);
         };

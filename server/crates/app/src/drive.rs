@@ -14,6 +14,7 @@ pub(crate) mod history;
 mod images;
 pub(crate) mod import;
 pub(crate) mod mounts;
+mod object;
 mod orphan;
 pub(crate) use orphan::{reap_attachments, reap_bot};
 mod personal_storage;
@@ -69,7 +70,27 @@ const NO_PREVIEW: Problem = Problem::Request(
     "This attachment has no preview.",
 );
 
+pub(crate) async fn diagnose(
+    root: PathBuf,
+    probe: bool,
+) -> std::result::Result<&'static str, &'static str> {
+    let (_, remote) = object::Bucket::configure(root)?;
+    let Some(remote) = remote else {
+        return Ok("local");
+    };
+    if !probe {
+        return Ok("S3 configured, network not probed");
+    }
+    tokio::time::timeout(std::time::Duration::from_secs(8), remote.stat(1))
+        .await
+        .map_err(|_| "S3 probe timed out")?
+        .map_err(|_| "S3 HEAD failed. Check service and bucket access")?;
+    Ok("S3 HEAD completed. No write performed")
+}
+
 pub(crate) struct Store {
+    remote: Option<Arc<object::Bucket>>,
+    private_root: PathBuf,
     root: PathBuf,
     limit: usize,
     pub(crate) attachments: bool,
@@ -138,8 +159,12 @@ impl Store {
             .ok_or("Invalid service.maxavatarsize")?
             .min(1024);
         let roots = richtext::Roots::new(public, setting("SERVICE_APIURL").as_deref())?;
+        let private_root = root.clone();
+        let (root, remote) = object::Bucket::configure(root)?;
         Ok(Self {
             root,
+            private_root,
+            remote,
             limit,
             attachments,
             backgrounds,

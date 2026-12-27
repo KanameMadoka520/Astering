@@ -15,7 +15,7 @@ ALLOWED=set((ROOT/APP/"config/keys.txt").read_text().splitlines())
 
 # Point at the actual consumer. A diagnostic check does not imply support.
 FILES=("config.rs", "features.rs", "openid.rs", "ldap.rs", "collaboration.rs",
-       "collaboration/grants.rs", "drive.rs", "drive/unsplash/photos.rs",
+       "collaboration/grants.rs", "drive.rs", "drive/object.rs", "drive/unsplash/photos.rs", "traffic/settings.rs",
        "notifications/mail.rs", "system/mail.rs", "webhooks.rs", "webhooks/dispatch.rs",
        "imports/cloud/auth.rs", "repair/previews.rs", "cli/diagnostics.rs")
 SRC={p:(ROOT/APP/p).read_text().splitlines() for p in FILES}
@@ -29,7 +29,7 @@ DIFFERENCES={
     "service.enableemailreminders":"另需显式开启相应的捕获、调度与投递作业。",
     "auth.openid.providers":"接受按名称分组的 YAML 对象和完整 JSON。显式验证提供商设置。",
     "service.rootpath":"相对根目录以显式配置文件所在目录为基准。",
-    "files.type":"当前只接受 local。",
+    "files.type":"本地文件或显式 S3，账户数据与临时文件仍依赖私有本地目录。",
     "database.schema":"当前只接受 public。",
     "database.type":"生产服务仅 PostgreSQL，其他引擎另走离线转换。",
     "database.host":"单个主机与可选端口。DATABASE_URL 优先。",
@@ -38,8 +38,16 @@ DIFFERENCES={
     "mailer.authtype":"仅支持 plain、login、cram-md5 和 none。",
     "mailer.enabled":"加密的运行时设置优先，账户邮件和通知投递另需打开作业。",
     "log.path":"当前只用于审计日志默认目录。",
-    "ratelimit.noauthlimit":"进程内凭据请求限额，待多节点测试。",
-    "ratelimit.tokenrefreshlimit":"进程内刷新限额，待多节点测试。",
+    "service.ipextractionmethod":"默认 direct，xff 或 realip 时须显式列出受信代理。",
+    "service.trustedproxies":"仅信任指定 CIDR，无隐式本地、私网信任。",
+    "ratelimit.noauthlimit":"每分钟鉴权、WS 升级共用额度，待鉴权语音使用等额独立窗口。",
+    "ratelimit.tokenrefreshlimit":"每分钟会话续期、OAuth 交换额度，独立于登录。",
+    "ratelimit.basicauthlimit":"按分钟预占，验证成功归还；DAV 与 Atom 共用。",
+    "ratelimit.store":"仅 memory、redis 及使用 keyvalue.type 的兼容别名。",
+    "ratelimit.kind":"按 IP 或已校验身份。无有效身份时按 IP。",
+    "ratelimit.enabled":"仅控制全局限额，不关闭凭据、Basic 和语音保护。",
+    "keyvalue.type":"仅用作 ratelimit.store=keyvalue 的限额后端选择和旧预览清理。",
+
     "webhooks.enabled":"投递和捕获另有显式开关。",
     "webhooks.timeoutseconds":"仅用于 Webhook 投递。其他出站请求不继承。",
     "defaultsettings.overdue_tasks_reminders_time":"用于逾期邮件汇总未填值时的回退时间。",
@@ -48,8 +56,6 @@ DIFFERENCES={
 PENDING={
     "service.unixsocket":"目前只支持 TCP 监听。",
     "service.unixsocketmode":"依赖 Unix socket 支持。",
-    "service.ipextractionmethod":"尚未启用转发头信任。",
-    "service.trustedproxies":"尚未启用转发头信任。",
     "database.path":"文件数据库走独立离线转换。",
     "database.tls":"不作为 PostgreSQL 的 sslmode 别名。",
     "service":"需要独立的服务行为或前端实现。",
@@ -73,15 +79,18 @@ PENDING={
 
 def classify(name):
     key=name.upper().replace(".","_")
-    if name in {"service.rootpath","files.type","database.schema"}:
+    if name in {"service.rootpath","database.schema"}:
         src=APP/"config/file.rs"
-        line=next(i for i,s in enumerate((ROOT/src).read_text().splitlines(),1) if f'"{name}"' in s)
-        return "条件映射",f"{src}:{line}",DIFFERENCES[name]
+        return "条件映射",str(src),DIFFERENCES[name]
     for p,lines in SRC.items():
         cloud=p=="imports/cloud/auth.rs" and name.startswith(("migration.trello.","migration.todoist.","migration.microsofttodo."))
-        for index,line in enumerate(lines,1):
+        for line in lines:
             if (cloud and '"MIGRATION_{}_{}"' in line) or f'"{key}"' in line or f'"ASTERING_{key}"' in line:
-                origin=f"{APP/p}:{index}"
+                origin=str(APP/p)
+                if name.startswith("files.s3."):
+                    return "条件映射",origin,"仅显式 S3 提供商。需要单独验证存储迁移、权限和恢复。"
+                if name.startswith("redis."):
+                    return "条件映射",origin,"只用于共享限流窗口和 repair attachment-previews 清理旧缓存。"
                 if p=="repair/previews.rs":
                     return "仅清理旧缓存",origin,"只用于 repair attachment-previews，不能启动在线 Redis。"
                 if p=="cli/diagnostics.rs":

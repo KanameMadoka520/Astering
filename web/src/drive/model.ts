@@ -159,6 +159,14 @@ const reasons = {
 	drive_changed: ['文件已变更，请刷新后重新选择。', 'File changed. Refresh and reselect it.'],
 	drive_in_use: ['仍在使用，先解除引用。', 'File is still in use. Remove its references first.'],
 	drive_missing: ['无法找到文件。', 'File unavailable.'],
+	drive_storage_unavailable: [
+		'暂时无法访问文件存储。请先刷新核对文件状态，再重试。',
+		'Storage is temporarily unavailable. Refresh to check the file before retrying.',
+	],
+	drive_storage_error: [
+		'存储服务未能完成操作，请检查可用空间并刷新后重试。',
+		'The storage operation failed. Check free space and refresh before retrying.',
+	],
 	drive_trashed: ['文件已移入回收站或正在删除。', 'File is in trash or being deleted.'],
 	drive_confirm: ['操作条件已变，请核对文件名和使用位置。', 'Check the file name and where it is used.'],
 	drive_chat_unreadable: [

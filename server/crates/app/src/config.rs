@@ -14,6 +14,10 @@ pub struct Config {
     pub(crate) web_root: Option<PathBuf>,
 }
 
+pub(crate) fn object_prefix() -> String {
+    file::configured("S3_RAW_PREFIX").unwrap_or_else(|| setting("FILES_BASEPATH", "files"))
+}
+
 pub(crate) fn read(key: &str) -> Option<String> {
     file::configured(key).or_else(|| environment(key))
 }
@@ -152,4 +156,39 @@ pub(crate) async fn licensing(
         None
     };
     auth.configure_license(pool, key, audit).await
+}
+
+pub(crate) fn redis_client() -> Result<redis::Client, &'static str> {
+    use redis::{Client, IntoConnectionInfo as _, RedisConnectionInfo};
+    const INVALID: &str = "Check the configured Redis connection settings";
+    if !matches!(setting("REDIS_ENABLED", "false").as_str(), "true" | "1") {
+        return Err(INVALID);
+    }
+    let addr = setting("REDIS_HOST", "localhost:6379");
+    let (h, p) = addr.rsplit_once(':').ok_or(INVALID)?;
+    let host = h
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(h);
+    let port = p.parse::<u16>().ok().filter(|v| *v != 0).ok_or(INVALID)?;
+    if host.is_empty()
+        || host
+            .bytes()
+            .any(|b| !b.is_ascii_alphanumeric() && !b".:_-".contains(&b))
+    {
+        return Err(INVALID);
+    }
+    let db = setting("REDIS_DB", "0")
+        .parse::<u32>()
+        .map_err(|_| INVALID)?;
+    let password = setting("REDIS_PASSWORD", "");
+    let mut options = RedisConnectionInfo::default().set_db(i64::from(db));
+    if !password.is_empty() {
+        options = options.set_password(password);
+    }
+    let info = (host, port)
+        .into_connection_info()
+        .map_err(|_| INVALID)?
+        .set_redis_settings(options);
+    Client::open(info).map_err(|_| INVALID)
 }

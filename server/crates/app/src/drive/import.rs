@@ -17,6 +17,7 @@ struct Item {
 #[derive(Default)]
 pub(crate) struct Batch {
     dir: Option<OwnedFd>,
+    uploads: Vec<object::Uploaded>,
     files: Vec<i64>,
     media: HashMap<(i64, i64), Vec<Item>>,
     backgrounds: HashMap<i64, Item>,
@@ -105,12 +106,13 @@ impl Batch {
                 .1
         } else {
             if source.cover {
-                images::validate(&app.0.drive, &file).await?;
+                images::validate_pending(&app.0.drive, &file).await?;
             }
             String::new()
         };
         self.files.push(id);
-        pending.commit();
+        pending.publish(&app.0.drive).await?;
+        pending.transfer(&mut self.uploads);
         Ok(Item {
             file,
             source: source.id,
@@ -157,6 +159,9 @@ impl Batch {
         Ok(links)
     }
     pub(crate) fn keep(mut self) {
+        for guard in &mut self.uploads {
+            guard.keep();
+        }
         self.dir.take();
     }
 }

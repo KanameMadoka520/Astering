@@ -105,14 +105,6 @@ fn load(path: Option<&Path>, repair: bool) -> Result<Overlay> {
     for key in KEYS.lines().filter(|s| *s != "service.rootpath") {
         let name = variable(key);
         let value = input.remove(key);
-        if !repair && (key.starts_with("redis.") || key == "keyvalue.type") {
-            if value.is_some() || environment(&format!("{name}_FILE")).is_some() {
-                return Err(
-                    "Redis and legacy keyvalue settings are only accepted for repair attachment-previews",
-                );
-            }
-            continue;
-        }
         let path_key = format!("{name}_FILE");
         let value = if let Some(reference) = environment(&path_key) {
             indirect(&root, &reference)?
@@ -139,14 +131,20 @@ fn load(path: Option<&Path>, repair: bool) -> Result<Overlay> {
         if value.contains('\0') {
             return Err(VALUE);
         }
+        if key == "files.basepath" {
+            overlay.insert("S3_RAW_PREFIX".into(), Zeroizing::new(value.clone()));
+        }
         let value = match key {
-            "files.basepath" | "log.path" | "audit.logfile" if !value.is_empty() => root
-                .join(value)
-                .into_os_string()
-                .into_string()
-                .map_err(|_| VALUE)?,
-            "files.type" if value != "local" => {
-                return Err("Only local file storage is configured");
+            "files.basepath" | "files.s3.tempdir" | "log.path" | "audit.logfile"
+                if !value.is_empty() =>
+            {
+                root.join(value)
+                    .into_os_string()
+                    .into_string()
+                    .map_err(|_| VALUE)?
+            }
+            "files.type" if !matches!(value.as_str(), "local" | "s3") => {
+                return Err("Choose local or s3 file storage");
             }
             "database.schema" if value != "public" => {
                 return Err("Only the public schema is supported");
@@ -154,6 +152,27 @@ fn load(path: Option<&Path>, repair: bool) -> Result<Overlay> {
             _ => value,
         };
         overlay.insert(name, Zeroizing::new(value));
+    }
+    if !repair {
+        let value = |key: &str| overlay.get(key).map(|s| s.as_str());
+        let store = value("RATELIMIT_STORE");
+        let alias = store == Some("keyvalue");
+        if !alias && value("KEYVALUE_TYPE").is_some_and(|s| s != "memory") {
+            return Err(
+                "keyvalue.type is used only with ratelimit.store=keyvalue or repair attachment-previews",
+            );
+        }
+        let redis = store == Some("redis") || alias && value("KEYVALUE_TYPE") == Some("redis");
+        if !redis
+            && (value("REDIS_ENABLED").is_some_and(|s| !matches!(s, "false" | "0"))
+                || ["REDIS_HOST", "REDIS_DB", "REDIS_PASSWORD"]
+                    .iter()
+                    .any(|k| value(k).is_some()))
+        {
+            return Err(
+                "Redis settings require ratelimit.store=redis or repair attachment-previews",
+            );
+        }
     }
     Ok(overlay)
 }

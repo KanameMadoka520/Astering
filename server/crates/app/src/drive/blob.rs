@@ -53,6 +53,8 @@ pub(super) struct Pending {
     dir: OwnedFd,
     pub(super) id: i64,
     keep: bool,
+    uploaded: Option<object::Uploaded>,
+    staging: bool,
     file: tokio::fs::File,
 }
 
@@ -61,6 +63,7 @@ impl Pending {
         if id <= 0 {
             return Err(STORAGE);
         }
+        let staging = store.remote.is_some();
         let root = store.root.clone();
         tokio::task::spawn_blocking(move || {
             let dir = fs::open(root, DIR, Mode::empty()).map_err(|_| STORAGE)?;
@@ -75,6 +78,8 @@ impl Pending {
                 dir,
                 id,
                 keep: false,
+                staging,
+                uploaded: None,
                 file: tokio::fs::File::from_std(std::fs::File::from(fd)),
             })
         })
@@ -108,14 +113,27 @@ impl Pending {
             .map_err(|_| STORAGE)?
             .map_err(|_| STORAGE)
     }
+    pub(super) async fn publish(&mut self, store: &Store) -> Result<()> {
+        if let Some(remote) = &store.remote {
+            self.uploaded = Some(remote.upload(self.id, &store.root).await?);
+        }
+        Ok(())
+    }
+    pub(super) fn transfer(&mut self, target: &mut Vec<object::Uploaded>) {
+        target.extend(self.uploaded.take());
+        self.commit();
+    }
     pub(super) fn commit(&mut self) {
+        if let Some(guard) = &mut self.uploaded {
+            guard.keep();
+        }
         self.keep = true
     }
 }
 
 impl Drop for Pending {
     fn drop(&mut self) {
-        if !self.keep {
+        if self.staging || !self.keep {
             // The path comes from PostgreSQL's sequence and was opened O_EXCL.
             let _ = fs::unlinkat(&self.dir, self.id.to_string(), AtFlags::empty());
         }
@@ -128,6 +146,11 @@ pub(super) struct Removal {
 }
 
 pub(super) async fn purge(store: &Store, id: i64) -> Result<Removal> {
+    if let Some(remote) = &store.remote {
+        let result = remote.remove(id).await?;
+        store.previews.evict(id);
+        return Ok(result);
+    }
     unlink(store, id, true).await
 }
 
@@ -211,6 +234,13 @@ pub(crate) fn original(
 }
 
 pub(super) async fn open(store: &Store, metadata: &File) -> Result<Opened> {
+    if let Some(remote) = &store.remote {
+        return remote.open(metadata).await;
+    }
+    local(store, metadata).await
+}
+
+pub(super) async fn local(store: &Store, metadata: &File) -> Result<Opened> {
     let root = store.root.clone();
     let (id, size) = (metadata.id, metadata.size);
     tokio::task::spawn_blocking(move || {
@@ -238,6 +268,15 @@ pub(super) async fn open(store: &Store, metadata: &File) -> Result<Opened> {
     .map_err(|_| MISSING)?
 }
 
+pub(super) fn matches_tag(headers: &HeaderMap, tag: &str) -> bool {
+    headers
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .any(|v| matches!(v.trim(), "*") || v.trim().trim_start_matches("W/") == tag)
+}
+
 pub(super) fn image_response(
     headers: &HeaderMap,
     tag: &str,
@@ -245,12 +284,7 @@ pub(super) fn image_response(
     mut reply: Response,
 ) -> Response {
     let tag = format!("\"{tag}\"");
-    let matches = headers
-        .get_all(header::IF_NONE_MATCH)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(','))
-        .any(|v| matches!(v.trim(), "*") || v.trim().trim_start_matches("W/") == tag);
+    let matches = matches_tag(headers, &tag);
     if matches {
         reply = StatusCode::NOT_MODIFIED.into_response()
     }
@@ -289,9 +323,8 @@ fn range(value: &str, size: u64) -> Option<(u64, u64)> {
 }
 
 pub(super) async fn download(store: &Store, item: File, headers: HeaderMap) -> Result<Response> {
-    let original = open(store, &item).await?;
-    let size = item.size as u64;
-    let mut file = tokio::fs::File::from_std(original.file);
+    let size = u64::try_from(item.size).map_err(|_| MISSING)?;
+    let mut span = None;
     let mut length = size;
     let mut response = Response::builder().header(header::ACCEPT_RANGES, "bytes");
     let range_header = headers.get(header::RANGE).and_then(|h| h.to_str().ok());
@@ -305,16 +338,30 @@ pub(super) async fn download(store: &Store, item: File, headers: HeaderMap) -> R
             )
                 .into_response());
         };
-        file.seek(std::io::SeekFrom::Start(start))
-            .await
-            .map_err(|_| MISSING)?;
+        span = Some((start, end));
         length = end - start + 1;
         response = response
             .status(StatusCode::PARTIAL_CONTENT)
             .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{size}"));
     }
+    let (body, image, etag) = if let Some(remote) = &store.remote {
+        remote.stream(&item, &headers, span).await?
+    } else {
+        let original = local(store, &item).await?;
+        let mut file = tokio::fs::File::from_std(original.file);
+        if let Some((start, _)) = span {
+            file.seek(std::io::SeekFrom::Start(start))
+                .await
+                .map_err(|_| MISSING)?;
+        }
+        (
+            Body::from_stream(ReaderStream::with_capacity(file.take(length), 64 * 1024)),
+            original.image,
+            original.etag,
+        )
+    };
     let filename = utf8_percent_encode(&item.name, NON_ALPHANUMERIC);
-    let disposition = if original.image.is_some() {
+    let disposition = if image.is_some() {
         "inline"
     } else {
         "attachment"
@@ -337,13 +384,10 @@ pub(super) async fn download(store: &Store, item: File, headers: HeaderMap) -> R
                 "application/octet-stream"
             },
         )
-        .body(Body::from_stream(ReaderStream::with_capacity(
-            file.take(length),
-            64 * 1024,
-        )))
+        .body(body)
         .map_err(|_| STORAGE)?;
-    Ok(match original.image {
-        Some(mime) => image_response(&headers, &original.etag, mime, reply),
+    Ok(match image {
+        Some(mime) => image_response(&headers, &etag, mime, reply),
         None => reply,
     })
 }
