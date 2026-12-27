@@ -10,9 +10,15 @@
 		lang,
 		nav,
 		task,
+		retryDetail,
 		project,
 		view,
-	}: Omit<Context, 'projects'> & { task: Task; project: Project; view: ProjectView } = $props()
+	}: Omit<Context, 'projects'> & {
+		task: Task
+		retryDetail?: () => void
+		project: Project
+		view: ProjectView
+	} = $props()
 	const source = untrack(() => boardSource(session, project, view))
 	const board = new BoardModel(() => ({
 		project,
@@ -23,6 +29,7 @@
 		apiBaseUrl: location.origin + '/api/v2',
 		selection: task.id!,
 		detail: task,
+		retryDetail,
 		buckets: [],
 		onselect: nav.select,
 		guard: nav.guard,

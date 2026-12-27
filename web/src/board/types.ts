@@ -18,6 +18,7 @@ export interface BoardProps {
 	identityType?: number
 	scope?: import('../filters/access').FilterScope
 	detail?: Task | null
+	retryDetail?: () => void
 	privateMode?: boolean
 	onprivacy?: (privateMode: boolean) => void
 	project: Project

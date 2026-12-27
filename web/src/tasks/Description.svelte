@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ReadOnlyDraft from './ReadOnlyDraft.svelte'
 	import { shortcut } from '../board/shortcut'
 	import { tick, untrack, onDestroy } from 'svelte'
 	import { Pencil, Check, Save, ListChecks, FileText, ChevronDown, ChevronRight } from '@lucide/svelte'
@@ -70,7 +71,16 @@
 		)
 	})
 	$effect(() => {
-		if (!active || !ready || saving || remote === base || issue === 'conflict') return
+		if (!active || saving) return
+		if (!ready) {
+			clearTimeout(timer)
+			if (dirty) {
+				initial = body
+				if (!issue) issue = 'review'
+			}
+			return
+		}
+		if (remote === base || issue === 'conflict') return
 		issue = 'conflict'
 		clearTimeout(timer)
 	})
@@ -186,7 +196,10 @@
 				issue = (e as { patchConflict?: boolean })?.patchConflict ? 'conflict' : 'failed'
 				// Read back the newest version before offering a comparison. Never
 				// replay a write automatically after a timeout or ambiguous receipt.
-				await session.cache.invalidateQueries({ queryKey: ['task', task.id] })
+				const status = (e as { status?: number })?.status
+				// The mutation path already re-reads on denied writes.
+				if (status !== 403 && status !== 404)
+					await session.cache.invalidateQueries({ queryKey: ['task', task.id] }, { cancelRefetch: false })
 				await tick()
 				if (!composing) box?.querySelector('.compare')?.scrollIntoView({ block: 'nearest' })
 			}
@@ -229,6 +242,9 @@
 	let grouped = $derived(asStages ?? summary.total >= 12)
 	let unfolded = $state.raw<number[]>([])
 	let userToggled = $state(false)
+	let rescue = $derived(
+		!board.mask && board.props.detail?.id === task.id && !ready ? (active && dirty ? body : recover) : null,
+	)
 	const canCheck = $derived(ready && !protectedText && !pending && recover === null)
 	function expand(i: number) {
 		if (!userToggled)
@@ -251,7 +267,7 @@
 
 <svelte:document onvisibilitychange={visibility} />
 
-{#if remote || ready || active}
+{#if remote || ready || active || rescue !== null}
 	<section class="description" bind:this={box} aria-label={board.t('body')}>
 		<div class="commands">
 			<strong>{board.t('body')}</strong>
@@ -282,7 +298,18 @@
 				</button>
 			{/if}
 		</div>
-		{#if active && !(saving && closeToggle)}
+		{#if rescue !== null}
+			<ReadOnlyDraft
+				{zh}
+				html={rescue}
+				disabled={saving}
+				discard={() => {
+					if (window.confirm(zh ? '丢弃本机保存的描述草稿？' : 'Discard your local description draft?'))
+						revert()
+				}}
+			/>
+			<TaskBody {lang} {session} {task} html={remote} />
+		{:else if active && !(saving && closeToggle)}
 			{#if issue === 'conflict' || issue === 'review' || issue === 'failed' || !ready}
 				<div class="compare">
 					<p role="alert">

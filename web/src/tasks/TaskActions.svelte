@@ -33,7 +33,7 @@
 		search = $state('')
 	function prepare(action: 'move' | 'delete' | 'duplicate') {
 		message = ''
-		if (busy || !board.editable(task) || (action === 'move' && session.guest)) return
+		if (busy || !board.editableDetail(task) || (action === 'move' && session.guest)) return
 		if (editing || board.pending.size || board.drafts.has(task.id) || board.props.clean?.() === false) {
 			message = zh
 				? '有未保存的内容或正在处理的操作。请先保存、取消编辑或等操作完成。'
@@ -54,7 +54,7 @@
 		message = ''
 	}
 	async function submit(next?: number) {
-		if (busy || !target || !board.editable(task) || target.id !== task.id) return
+		if (busy || !target || !board.editableDetail(task) || target.id !== task.id) return
 		const { id, updated, project, action } = target
 
 		if (action === 'move' && (!next || next === project || session.guest)) return

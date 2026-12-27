@@ -15,10 +15,17 @@
 	let { session, task, board }: { session: Session; task: Card; board: BoardModel } = $props()
 	let lang = $derived(board.props.lang),
 		zh = $derived(lang === 'zh-CN')
-	let writable = $derived(board.editable(task))
+	let writable = $derived(board.editableDetail(task))
 	let picker = $state(false),
 		files = $state.raw<File[]>(),
 		removing = $state.raw<TaskAttachment>()
+	$effect(() => {
+		if (!writable) {
+			picker = false
+			files = undefined
+			removing = undefined
+		}
+	})
 	let display = $state.raw<TaskAttachment>(),
 		preview = $state('')
 	let note = $state(''),

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
-import { taskDraft, localTaskDrafts, clearTaskDrafts } from './drafts'
+import { taskDraft, localTaskDrafts, clearTaskDrafts, revokeTaskDrafts } from './drafts'
 import { patchConflict } from '../core/patchFailure'
 import { validTaskId, itemId } from './checklist'
 const scope = (id = 7) => ({ signal: new AbortController().signal, user: { id }, guest: undefined })
@@ -54,6 +54,29 @@ describe('task drafts', () => {
 		expect(taskDraft(scope(), 10)?.text).toBe('two')
 		expect(b.acknowledge('one')).toBe(false)
 		expect(b.acknowledge('two')).toBe(true)
+	})
+	it('clears only a revoked task, including old absolute API scopes, and fences late writers', () => {
+		const desc = taskDraft(scope(), 12)!
+		const fresh = taskDraft(scope(), 12, 0)!
+		desc.write('old body')
+		taskDraft(scope(), 120)?.write('unrelated')
+		taskDraft(scope(77), 12)?.write('other user')
+		keys.set(
+			'editorDraft-v2:https%3A%2F%2Fsynthetic.example.test%2Fapi%2Fv2:1:7:task-comment-12-edit-9',
+			'old edit',
+		)
+		revokeTaskDrafts(7, 12)
+		expect(taskDraft(scope(), 12, 9)?.text).toBeNull()
+		expect(taskDraft(scope(), 12)?.text).toBeNull()
+		expect(fresh.write('late draft')).toBe(false)
+		const newDraft = taskDraft(scope(), 12)!
+		newDraft.write('old body')
+		expect(desc.acknowledge('old body')).toBe(false)
+		expect(taskDraft(scope(), 120)?.text).toEqual('unrelated')
+		expect(taskDraft(scope(77), 12)?.text).toEqual('other user')
+		clearTaskDrafts(7)
+		expect([...keys.keys()].some((name) => name.endsWith(':task:12'))).toBe(false)
+		expect(newDraft.write('late')).toBe(false)
 	})
 	it('rejects late callbacks even after saving identical text again', () => {
 		const a = taskDraft(scope(), 99)!

@@ -59,6 +59,7 @@ export function writable(props: BoardProps) {
 
 export function canUpdate(props: BoardProps, task: Task) {
 	if (props.project.is_archived) return false
+	if ('max_permission' in task && task.max_permission === 0) return false
 	if (ownsColumns(props)) return sourceWritable(props.scope?.sources.get(task.project_id!), task)
 	return writable(props) && props.project.id! > 0 && task.project_id === props.project.id
 }

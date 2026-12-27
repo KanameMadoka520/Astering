@@ -22,7 +22,7 @@
 		copiedto: ['已复制到', 'Copied to'],
 	} satisfies Record<Relation, [string, string]>
 	const types = Object.keys(labels) as Relation[]
-	let edit = $derived(board.editable(task) && !!board.props.relate)
+	let edit = $derived(board.editableDetail(task) && !!board.props.relate)
 	let kind = $derived<Relation>(board.account.relation)
 	let open = $state(false),
 		text = $state(''),

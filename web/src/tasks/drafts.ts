@@ -26,16 +26,45 @@ export function localTaskDrafts(id?: number) {
 		return 0
 	}
 }
+const ticket = () => Array.from(crypto.getRandomValues(new Uint32Array(4))).join('.')
+const taskStamp = (scope: string, id: number) => generation(scope) + ':task:' + id
+
+// Rich drafts contain the whole old description or edited comment. Preserve
+// them when write access alone is lost, but forget the whole draft after
+// losing read access. Invalidate outstanding writers in both .81 API scopes.
+export function revokeTaskDrafts(user: number | undefined, id: number) {
+	if (typeof location === 'undefined' || !Number.isSafeInteger(id) || id < 1) return
+	for (const owner of accounts(user)) {
+		try {
+			const base = start(owner)
+			const description = base + 'task-description-' + id
+			const comment = base + 'task-comment-' + id
+			const entries = keys(owner).filter(
+				(k) => k === description || k === comment || k.startsWith(comment + '-edit-'),
+			)
+			try {
+				localStorage.setItem(taskStamp(owner, id), ticket())
+			} finally {
+				// Removal can still succeed if storage is over quota.
+				for (const name of entries) localStorage.removeItem(name)
+			}
+		} catch {
+			/* Storage may be disabled. Never keep displaying content. */
+		}
+	}
+}
+
 export function clearTaskDrafts(id?: number) {
 	try {
 		for (const account of accounts(id)) {
 			const names = keys(account)
 			// The fence survives sign-out so a late save/ack in another tab cannot
 			// re-create a discarded draft or erase a new draft with the same body.
-			localStorage.setItem(
-				generation(account),
-				Array.from(crypto.getRandomValues(new Uint32Array(4))).join('.'),
-			)
+			localStorage.setItem(generation(account), ticket())
+			for (let i = localStorage.length - 1; i >= 0; i--) {
+				const entry = localStorage.key(i)
+				if (entry?.startsWith(generation(account) + ':task:')) localStorage.removeItem(entry)
+			}
 			for (const name of names) localStorage.removeItem(name)
 		}
 		return true
@@ -56,7 +85,9 @@ export function taskDraft(session: Pick<Session, 'user' | 'guest' | 'signal'>, i
 		if (!scope) return
 		const key = start(scope) + name
 		const stamp = generation(scope),
-			lease = localStorage.getItem(stamp)
+			lease = localStorage.getItem(stamp),
+			taskKey = taskStamp(scope, id),
+			permission = localStorage.getItem(taskKey)
 		let expected = localStorage.getItem(key)
 		return {
 			get text() {
@@ -67,6 +98,7 @@ export function taskDraft(session: Pick<Session, 'user' | 'guest' | 'signal'>, i
 					if (
 						session.signal.aborted ||
 						localStorage.getItem(stamp) !== lease ||
+						localStorage.getItem(taskKey) !== permission ||
 						localStorage.getItem(key) !== expected
 					)
 						return false

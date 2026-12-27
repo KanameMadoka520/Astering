@@ -1,3 +1,4 @@
+import { checkTaskScope, revokeTaskRead } from './taskAccess'
 import { ownsFilter, sourceWritable } from '../filters/access'
 import { projectPages } from './projectPages'
 import { completed } from '../board/cards'
@@ -37,15 +38,23 @@ export function taskQuery(session: Session, id: number | null) {
 	return {
 		queryKey: ['task', id],
 		enabled: !!id,
+		refetchOnWindowFocus: 'always' as const,
 		queryFn: async ({ signal }: { signal: AbortSignal }) => {
-			const { data } = await api.tasksRead({
-				client: session.client,
-				path: { task: id! },
-				query: { expand: ['buckets', 'comment_count', 'is_unread'] },
-				signal,
-			})
-			session.check()
-			return data
+			try {
+				const { data } = await api.tasksRead({
+					client: session.client,
+					path: { task: id! },
+					query: { expand: ['buckets', 'comment_count', 'is_unread'] },
+					signal,
+				})
+				session.check()
+				checkTaskScope(session, data)
+				return data
+			} catch (error) {
+				if (!signal.aborted && error instanceof Failure && (error.status === 403 || error.status === 404))
+					revokeTaskRead(session, id!)
+				throw error
+			}
 		},
 	}
 }
@@ -164,8 +173,8 @@ export function boardSource(session: Session, project: Project, view: ProjectVie
 	// dispatch time; the directory may have changed since a drag or form began.
 	async function mutation<T>(request: () => Promise<T>, task?: Task) {
 		session.check()
-		if (!saved) return request()
 		try {
+			if (!saved) return await request()
 			const record = cache.getQueryData<SavedFilter>(['saved-filter', path.project])
 			const list = cache.getQueryData<Project[]>(['projects'])
 			if (
@@ -185,14 +194,24 @@ export function boardSource(session: Session, project: Project, view: ProjectVie
 				error instanceof Failure &&
 				[403, 404, 409, 412].includes(error.status)
 			) {
+				const accessError = error.status === 403 || error.status === 404
+				if (!saved && !accessError) throw error
+				// Read back the selected task first. Refreshing the project directory
+				// in parallel could unmount the drawer and cancel this permission
+				// check before distinguishing a downgrade from loss of read access.
+				if (accessError && task?.id) {
+					await invalidate(['task', task.id])
+					if (session.signal.aborted || cache.getQueryData(['task', task.id]) === null) throw error
+				}
 				const keys: unknown[][] = [
 					['board', path.project],
 					['views', path.project],
-					['saved-filter', path.project],
 				]
-				if (task?.id) keys.push(['task', task.id])
-				if (error.status === 403 || error.status === 404) keys.push(['projects'])
-				if (task?.project_id) keys.push(['board', task.project_id], ['views', task.project_id])
+				if (saved) keys.push(['saved-filter', path.project])
+				if (!accessError && task?.id) keys.push(['task', task.id])
+				if (accessError && !session.guest) keys.push(['projects'])
+				if (task?.project_id && task.project_id !== path.project)
+					keys.push(['board', task.project_id], ['views', task.project_id])
 				await Promise.all(keys.map(invalidate))
 			}
 			throw error

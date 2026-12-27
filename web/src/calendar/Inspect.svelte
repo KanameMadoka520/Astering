@@ -14,9 +14,17 @@
 </script>
 
 {#if nav.current.task}
-	{#if task.data && task.data.id === nav.current.task && project && view && !task.isError}
+	{#if task.data && task.data.id === nav.current.task && project && view}
 		{#key task.data.id}
-			<Sheet {session} {lang} {nav} {project} {view} task={task.data} />
+			<Sheet
+				{session}
+				{lang}
+				{nav}
+				{project}
+				{view}
+				task={task.data}
+				retryDetail={task.isError ? () => void task.refetch() : undefined}
+			/>
 		{/key}
 	{:else}
 		<Drawer

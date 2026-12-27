@@ -180,6 +180,15 @@ export class BoardModel {
 		return !this.mask && canUpdate(this.props, task)
 	}
 
+	// The collection provides an instant preview, not authorization to edit in
+	// the drawer. Keep permission checks out of the hot card rendering path.
+	editableDetail(task: Task) {
+		return (
+			(!this.props.session || (this.props.detail?.id === task.id && !this.props.retryDetail)) &&
+			this.editable(task)
+		)
+	}
+
 	addable(lane: Lane) {
 		return this.write && this.manual && !isFull(lane)
 	}

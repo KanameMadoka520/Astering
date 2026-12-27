@@ -143,11 +143,12 @@
 		editingFields = task.id
 	}
 	function favorite(current: Card) {
-		if (!board.editable(current) || current.id !== task?.id || board.props.session?.guest || pending) return
+		if (!board.editableDetail(current) || current.id !== task?.id || board.props.session?.guest || pending)
+			return
 		void board.run(key, () => board.props.onupdate(current, { is_favorite: !current.is_favorite }), 'saved')
 	}
 	let editing = $state<number | null>(null)
-	let writable = $derived(task && board.editable(task))
+	let writable = $derived(task && board.editableDetail(task))
 	let key = $derived('task:' + task?.id)
 	let pending = $derived(board.pending.has(key))
 	let display = $derived(task && pageOrder?.display.has(task.id) ? pageOrder.display : board.index.display)
@@ -245,8 +246,8 @@
 					<p class="path">{path}</p>
 				{/if}
 			{/if}
-			{#if writable && (editing === task.id || board.drafts.has(task.id))}
-				<TitleEdit {board} {task} onfinish={finish} />
+			{#if (writable && editing === task.id) || ((writable || board.props.detail?.id === task.id) && board.drafts.has(task.id))}
+				<TitleEdit {board} {task} onfinish={finish} suspended={!writable} />
 			{:else}
 				<h3>{task.title}</h3>
 			{/if}
@@ -341,6 +342,16 @@
 				{/if}
 				<span role="status">{pending ? t('saving') : copyStatus}</span>
 			</div>
+			{#if board.props.retryDetail}
+				<div role="alert" class="ba-row ba-issue">
+					{zh
+						? '无法刷新任务。暂时显示上次读取的内容，已暂停编辑。'
+						: 'Unable to refresh this task. Showing the last loaded version with editing paused.'}
+					<button class="ba-control" onclick={board.props.retryDetail}>{t('retry')}</button>
+				</div>
+			{:else if !writable && board.props.detail?.id === current.id && !board.owned}
+				<p role="status" class="read-level">{t(board.props.project.is_archived ? 'archived' : 'read')}</p>
+			{/if}
 			{#if error}<p class="ba-issue" role="alert">{t(error)}</p>{/if}
 			{#if task.cover_image_attachment_id && board.props.getcover}
 				<Cover {task} {board} fetchCover={board.props.getcover} />

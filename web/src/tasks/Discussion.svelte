@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ReadOnlyDraft from './ReadOnlyDraft.svelte'
 	import { taskDraft } from './drafts'
 	import { toggleItem } from './checklist'
 	import { refreshTaskLists } from '../filters/access'
@@ -46,7 +47,7 @@
 		}
 	}
 	let zh = $derived(board.props.lang === 'zh-CN')
-	let enabled = $derived(board.editable(task))
+	let enabled = $derived(board.editableDetail(task))
 	let page = $state(1),
 		query = $state(''),
 		term = $state(''),
@@ -74,6 +75,9 @@
 	let changedRow = $derived(editing?.id ? comments.data?.items?.find((r) => r.id === editing?.id) : null)
 	const reactions = createQuery(() => taskReactions(session.client, task.id))
 	let dirty = $derived(formatting && text !== (editing?.comment ?? ''))
+	$effect(() => {
+		if (!enabled && dirty) initial = text
+	})
 	$effect(() => {
 		if (!dirty && !busy) return
 		return board.props.guard?.(
@@ -151,6 +155,8 @@
 				}
 			}
 		} catch (error) {
+			if ((error as { status?: number })?.status === 403 || (error as { status?: number })?.status === 404)
+				void session.cache.invalidateQueries({ queryKey: ['task', task.id] }, { cancelRefetch: false })
 			const patchConflict = (error as { patchConflict?: boolean })?.patchConflict
 			if (patchConflict) {
 				conflict = !!editing
@@ -449,7 +455,9 @@
 					</button>{/if}
 			</form>
 		{/if}
-		{#if enabled}
+		{#if !enabled && dirty && !board.mask && board.props.detail?.id === task.id}
+			<ReadOnlyDraft {zh} html={text} disabled={busy} {discard} />
+		{:else if enabled}
 			{#if formatting && (!editing || !changedRow || comments.isError)}{@render composer()}
 			{:else if !formatting}<button class="ba-control write" disabled={busy} onclick={() => choose()}>
 					<Pencil size={14} />{zh ? '写评论' : 'Write a comment'}

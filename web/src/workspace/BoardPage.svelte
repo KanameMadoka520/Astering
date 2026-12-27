@@ -48,7 +48,7 @@
 	{:else if !board.data}
 		<div role="status" class="stage">{zh ? '正在加载栏目和任务…' : 'Loading columns and tasks…'}</div>
 	{:else}
-		{#if detail.isError && nav.current.task}
+		{#if detail.isError && !detail.data && nav.current.task}
 			<div class="problem" role="alert">
 				<span>{zh ? '无法打开此任务，请确认权限和网络。' : 'Check your access and connection.'}</span>
 				<button class="action" onclick={() => detail.refetch()}>{zh ? '重试' : 'Retry'}</button>
@@ -62,7 +62,8 @@
 			userId={session.user.id!}
 			timezone={session.user.settings?.timezone}
 			buckets={board.data}
-			selection={detail.isError ? null : nav.current.task}
+			retryDetail={detail.isError ? () => void detail.refetch() : undefined}
+			selection={detail.isError && !detail.data ? null : nav.current.task}
 			anchorBucket={Number(nav.url.searchParams.get('bucket')) || undefined}
 			detail={detail.data}
 			onselect={nav.select}

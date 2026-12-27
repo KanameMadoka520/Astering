@@ -133,7 +133,8 @@
 		userId: session.user.id!,
 		timezone: zone,
 		apiBaseUrl: location.origin + '/api/v2',
-		selection: inspect.isError ? null : nav.current.task,
+		retryDetail: inspect.isError ? () => void inspect.refetch() : undefined,
+		selection: inspect.isError && !inspect.data ? null : nav.current.task,
 		detail: inspect.data,
 		onselect: nav.select,
 		guard: nav.guard,
@@ -532,7 +533,7 @@
 			</button>
 		</div>
 	{/if}
-	{#if inspect.isError && nav.current.task && !masked}
+	{#if inspect.isError && !inspect.data && nav.current.task && !masked}
 		<div class="ba-row problem" role="alert">
 			<span>{t('loadFailed')}</span>
 			<button class="ba-control" onclick={() => inspect.refetch()}>{t('retry')}</button>
@@ -607,7 +608,7 @@
 	{/if}
 
 	{#if !masked && valid}
-		{#if nav.current.task && !inspect.isError}
+		{#if nav.current.task && (!inspect.isError || inspect.data)}
 			{#if board.detail}<Detail {board} pageOrder={reader?.orderedTasks()} />{:else}<Drawer
 					title={t('details')}
 					closeLabel={t('close')}

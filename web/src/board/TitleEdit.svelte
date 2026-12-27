@@ -8,10 +8,12 @@
 		board,
 		task,
 		onfinish,
+		suspended = false,
 	}: {
 		board: BoardModel
 		task: Card
 		onfinish: () => void
+		suspended?: boolean
 	} = $props()
 	let input: HTMLTextAreaElement
 	let draft = $derived(board.drafts.get(task.id))
@@ -26,7 +28,7 @@
 		input.select()
 	})
 	async function save() {
-		if (pending || stale || !draft?.title.trim() || !board.editable(task)) return
+		if (suspended || pending || stale || !draft?.title.trim() || !board.editable(task)) return
 		const orig = task
 		const submitted = draft
 		const key = 'task:' + task.id
@@ -41,6 +43,12 @@
 	}
 	function cancel() {
 		if (pending) return
+		if (
+			suspended &&
+			draft?.before !== draft?.title &&
+			!window.confirm(board.props.lang === 'zh-CN' ? '放弃尚未提交的任务标题？' : 'Discard the unsent title?')
+		)
+			return
 		board.drafts.delete(task.id)
 		onfinish()
 	}
@@ -62,10 +70,16 @@
 		class="ba-field"
 		aria-label={board.t('title')}
 		value={draft?.title ?? task.title ?? ''}
-		readonly={pending}
+		readonly={pending || suspended}
 		oninput={(event) => update(event.currentTarget.value)}
 		onkeydown={key}></textarea>
-	{#if stale}
+	{#if suspended}
+		<p role="status">
+			{board.props.lang === 'zh-CN'
+				? '无法提交，离开前请先复制标题。'
+				: 'Unable to submit. Copy your title before leaving.'}
+		</p>
+	{:else if stale}
 		<div role="alert" class="ba-issue">
 			{board.t('conflict')}
 			<strong>{task.title}</strong>
@@ -78,14 +92,31 @@
 		</div>
 	{/if}
 	<div class="ba-row">
-		<button
-			class="ba-control ba-solid"
-			aria-disabled={pending || stale || !draft?.title.trim()}
-			onclick={save}
-		>
-			<Check size={16} />
-			{pending ? board.t('saving') : board.t('save')}
-		</button>
+		{#if suspended}
+			<button
+				class="ba-control"
+				onclick={async () => {
+					input.focus()
+					input.select()
+					try {
+						await navigator.clipboard.writeText(input.value)
+					} catch {
+						/* Keep the title selected for manual copy. */
+					}
+				}}
+			>
+				{board.t('copy')}
+			</button>
+		{:else}
+			<button
+				class="ba-control ba-solid"
+				aria-disabled={pending || stale || !draft?.title.trim()}
+				onclick={save}
+			>
+				<Check size={16} />
+				{pending ? board.t('saving') : board.t('save')}
+			</button>
+		{/if}
 		<button class="ba-control" aria-disabled={pending} onclick={cancel}>
 			<X size={16} />
 			{board.t('cancel')}
