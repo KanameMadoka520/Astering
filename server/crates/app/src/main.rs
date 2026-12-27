@@ -24,6 +24,7 @@ const HELP: &str = "Usage: astering COMMAND
   testmail EMAIL                           Send one test message
   migrate [status|list|init|up|rollback-additions]
   dump | restore                           Database and file archives
+  repair COMMAND [--dry-run]               Inspect or fix inconsistent records
   user list [-e EMAIL]
   user create -u NAME -e EMAIL [-a AVATAR] [--language TAG] --password-stdin
   user update ID [-u NAME] [-e EMAIL] [-a AVATAR]
@@ -44,6 +45,9 @@ async fn serve() -> Result<(), &'static str> {
         .is_some_and(|s| matches!(s.as_str(), "dump" | "restore"))
     {
         return Config::load()?.archive_command(&args).await;
+    }
+    if args.first().is_some_and(|s| s == "repair") {
+        return Config::load()?.repair_command(&args[1..]).await;
     }
     if args.first().is_some_and(|s| s == "user") {
         return Application::user_command(Config::load()?, args.into_iter().skip(1).collect())

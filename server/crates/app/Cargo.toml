@@ -54,6 +54,7 @@ rpassword = "7"
 email_address = {version = "0.2", default-features = false}
 mail-send = { version = "0.7", default-features=false, features=["ring","tls12","builder","cram-md5"] }
 smtp-proto = "0.2"
+redis = { version = "1.8.5", default-features = false, features = ["tokio-comp"] }
 
 [dev-dependencies]
 bcrypt = "0.19"

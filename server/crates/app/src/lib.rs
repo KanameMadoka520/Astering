@@ -28,6 +28,7 @@ mod openid;
 mod projects;
 mod query;
 mod realtime;
+mod repair;
 mod resources;
 mod retirement;
 mod schema;

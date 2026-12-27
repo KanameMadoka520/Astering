@@ -32,7 +32,7 @@ pub(super) fn valid_name(name: &str) -> bool {
         && !name.chars().any(|c| c.is_control())
 }
 
-pub(super) fn mime(sample: &[u8]) -> &'static str {
+pub(crate) fn mime(sample: &[u8]) -> &'static str {
     if let Some(kind) = infer::get(sample) {
         return kind.mime_type();
     }
@@ -189,21 +189,32 @@ pub(super) struct Opened {
     pub(super) image: Option<&'static str>,
 }
 
-pub(super) async fn open(store: &Store, metadata: &File) -> Result<Opened> {
-    let root = store.root.clone();
-    let (id, size) = (metadata.id, metadata.size);
+// Keep the same checks for the MIME repair command and HTTP downloads.
+pub(crate) fn original(
+    root: &std::path::Path,
+    id: i64,
+    size: i64,
+) -> Result<(std::fs::File, std::fs::Metadata)> {
     if id <= 0 || size < 0 {
         return Err(MISSING);
     }
+    let dir = fs::open(root, DIR, Mode::empty()).map_err(|_| MISSING)?;
+    let fd = fs::openat(&dir, id.to_string(), FLAGS | OFlags::RDONLY, Mode::empty())
+        .map_err(|_| MISSING)?;
+    let file = std::fs::File::from(fd);
+    let m = file.metadata().map_err(|_| MISSING)?;
+    if !m.is_file() || m.nlink() != 1 || m.len() != size as u64 {
+        return Err(MISSING);
+    }
+
+    Ok((file, m))
+}
+
+pub(super) async fn open(store: &Store, metadata: &File) -> Result<Opened> {
+    let root = store.root.clone();
+    let (id, size) = (metadata.id, metadata.size);
     tokio::task::spawn_blocking(move || {
-        let dir = fs::open(root, DIR, Mode::empty()).map_err(|_| MISSING)?;
-        let fd = fs::openat(&dir, id.to_string(), FLAGS | OFlags::RDONLY, Mode::empty())
-            .map_err(|_| MISSING)?;
-        let mut file = std::fs::File::from(fd);
-        let m = file.metadata().map_err(|_| MISSING)?;
-        if !m.is_file() || m.nlink() != 1 || m.len() != size as u64 {
-            return Err(MISSING);
-        }
+        let (mut file, m) = original(&root, id, size)?;
         let mut sample = [0u8; 64];
         let n = file.read(&mut sample).map_err(|_| MISSING)?;
         std::io::Seek::rewind(&mut file).map_err(|_| MISSING)?;
