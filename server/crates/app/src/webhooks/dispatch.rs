@@ -7,7 +7,14 @@ use hmac::{Hmac, Mac};
 use sha2::Sha256;
 use sqlx::PgPool;
 use std::time::Duration;
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, JoinSet};
+
+#[cfg(test)]
+mod delivery;
+
+const CONCURRENCY: usize = 4;
+const IDLE: Duration = Duration::from_secs(2);
+const FAULT: Duration = Duration::from_secs(5);
 
 fn flag(key: &str) -> std::result::Result<bool, &'static str> {
     match setting(key, "0").to_ascii_lowercase().as_str() {
@@ -53,30 +60,20 @@ impl Application {
             pool,
             timeout,
             allow_http: flag("WEBHOOKS_ALLOWHTTP")?,
+            #[cfg(test)]
+            receiver: None,
         };
-        Ok(Some(tokio::spawn(async move {
-            loop {
-                let delay = match worker.tick().await {
-                    Ok(true) => Duration::from_millis(5),
-                    Ok(false) => Duration::from_secs(2),
-                    Err(_) => {
-                        tracing::warn!("Webhook worker deferred a delivery");
-                        Duration::from_secs(5)
-                    }
-                };
-                tokio::select! {
-                    _=tokio::time::sleep(delay)=>{},
-                    _=worker.pool.close_event()=>break,
-                }
-            }
-        })))
+        Ok(Some(tokio::spawn(worker.run())))
     }
 }
 
+#[derive(Clone)]
 struct Worker {
     pool: PgPool,
     timeout: u64,
     allow_http: bool,
+    #[cfg(test)]
+    receiver: Option<std::net::SocketAddr>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -97,20 +94,71 @@ struct Job {
 }
 const CLAIM: &str = include_str!("claim.sql");
 impl Worker {
-    async fn tick(&self) -> Result<bool> {
+    // A single poller avoids multiplying idle DB traffic. Only the head
+    // of each subscription can be claimed, even across several processes.
+    // Keep leases in the database, never reserve an in-memory backlog.
+    async fn run(self) {
+        let mut active = JoinSet::new();
+        let mut delay = Duration::ZERO;
+        loop {
+            tokio::select! {
+                biased;
+                _ = self.pool.close_event() => break,
+                Some(result) = active.join_next(), if !active.is_empty() => {
+                    if matches!(result, Ok(Ok(()))) {
+                        delay = Duration::ZERO;
+                    } else {
+                        tracing::warn!("Webhook worker deferred a delivery");
+                        delay = FAULT;
+                    }
+                }
+                _ = tokio::time::sleep(delay), if active.len() < CONCURRENCY => {
+                    delay = match self.claim().await {
+                        Ok(Some((job, lease))) => {
+                            let worker = self.clone();
+                            active.spawn(async move { worker.deliver(job, lease).await });
+                            Duration::from_millis(5)
+                        }
+                        Ok(None) => IDLE,
+                        Err(_) => {
+                            tracing::warn!("Webhook lease unavailable");
+                            FAULT
+                        }
+                    };
+                }
+            }
+        }
+        active.shutdown().await;
+    }
+
+    async fn claim(&self) -> Result<Option<(Job, String)>> {
         let lease = uuid::Uuid::new_v4().to_string();
         let job = sqlx::query_as::<_, Job>(CLAIM)
             .bind(&lease)
             .bind((self.timeout + 30) as f64)
             .fetch_optional(&self.pool)
             .await?;
-        let Some(job) = job else { return Ok(false) };
+        Ok(job.map(|job| (job, lease)))
+    }
+
+    async fn deliver(&self, job: Job, lease: String) -> Result<()> {
         // A grant, account or subscription can disappear while a message
         // waits. Unavailable data must never be republished on a later retry.
-        let retry = if job.valid && job.attempts <= 8 && self.permitted(&job).await? {
-            tokio::time::timeout(Duration::from_secs(self.timeout), self.send(&job))
-                .await
-                .unwrap_or(true)
+        // The lease reserves 30s beyond the request timeout. Do not start
+        // delivery with an access check that outlived that safety margin.
+        let retry = if job.valid && job.attempts <= 8 {
+            match tokio::time::timeout(Duration::from_secs(12), self.permitted(&job)).await {
+                Err(_) => true,
+                Ok(allowed) => {
+                    if allowed? {
+                        tokio::time::timeout(Duration::from_secs(self.timeout), self.send(&job))
+                            .await
+                            .unwrap_or(true)
+                    } else {
+                        false
+                    }
+                }
+            }
         } else {
             false
         };
@@ -132,7 +180,7 @@ impl Worker {
                 .execute(&self.pool)
                 .await?;
         }
-        Ok(true)
+        Ok(())
     }
     async fn permitted(&self, job: &Job) -> Result<bool> {
         let mut db = self.pool.acquire().await?;
@@ -168,13 +216,28 @@ impl Worker {
         }
         Ok(true)
     }
+    async fn post(&self, url: url::Url) -> std::result::Result<reqwest::RequestBuilder, Failure> {
+        #[cfg(test)]
+        if let Some(addr) = self.receiver {
+            assert!(addr.ip().is_loopback());
+            assert_eq!(url.host_str(), Some("receiver.invalid"));
+            return Ok(reqwest::Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .unwrap()
+                .post(format!("http://{addr}{}", url.path())));
+        }
+        webhook_request(url, self.allow_http).await
+    }
+
     // Return true only for retryable failures. Never log target, credentials,
     // message, redirected URL, untrusted response, or raw HTTP error text.
     async fn send(&self, job: &Job) -> bool {
         let Ok(url) = destination(&job.target_url) else {
             return false;
         };
-        let mut request = match webhook_request(url, self.allow_http).await {
+        let mut request = match self.post(url).await {
             Ok(r) => r,
             Err(e) => return matches!(e, Failure::Transport),
         };

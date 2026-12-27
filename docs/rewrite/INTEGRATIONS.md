@@ -30,3 +30,22 @@ ASTERING_LAB_DIR="$L" INTEGRATIONS_EVIDENCE="$L/board/relay" \
 - 一次性凭据只属于发起者，其他用户提交无出站请求，消费后重复提交失败。核对回调授权码、PKCE、认证头与每个提供商的调用次数。状态响应没有夹具密钥，另一个用户读不到进度。
 - Microsoft To Do 的非原域分页在发送前拒绝，没有写项目。合法续页去重并保留完成状态。Trello 列表与 Todoist 分区分别形成正确的任务栏目。从真实任务 API 回读四项记录，所有者可读，另一账号被拒绝。
 - 同一轮还验证 Unsplash 图片检索及历史引用、文件导入事务、听写和跨账号分享、语音控制、长文整理。模型、照片和三方数据均来自合成夹具。外部生产服务和真实授权尚未验证。这些进程内路由测试独立于 SDK 网络观测统计。
+
+## Webhook 投递与顺序
+
+开启 `webhooks.enabled` 且完成 `0003_webhooks` 迁移后，可用 `ASTERING_WEBHOOKS_CAPTURE=1` 只记录事件，或 `ASTERING_JOBS_WEBHOOKS=1` 同时启用记录与投递。没有显式启用作业时不自动发出通知。第一次切换应先核对旧进程的投递和队列状态，避免出现两个发送方。
+
+- 单进程一个轮询器，最多四个投递任务。数据库中只领取每个订阅最早的未完成事件。单个接收端迟迟不回复不再阻塞全部订阅，等待期间不持有数据库连接或事务。多个进程共用 PostgreSQL 的行锁和租约，不共享内存计数。
+- 失败后以同一投递编号及原始字节重试。接收方应按 `X-Astering-Delivery` 去重。队列传输和对方业务提交无法合并为一次事务。停机可能在接收端已成功但确认尚未落库时中断，后续会复投。
+- 每次投递都核对用户、项目与订阅。服务器错误、超时及部分可重试的状态会延后重试，最多 8 次且限 24 小时。已取消订阅及不再可见的记录不重发。收件地址和密钥只保留在订阅配置中，更新订阅只变更事件种类。与 .81 相同，更新请求也必须携带合法地址。
+- 复验使用 `tools/rewrite/lab run python3 -Bu tools/rewrite/shared_records.py`、`webhooks_http.py`、`webhooks_queue.py` 和 `project_keys.py`。专用的 [投递测试](../../server/crates/app/src/webhooks/dispatch/delivery.rs) 使用合成库、真实 HTTP 回环接收器和普通投递代码。测试端口只可由单元测试编译时注入，未开放配置入口。与旧版一样使用 `X-Vikunja-Signature`，签名只覆盖发出的原始 JSON 字节。
+
+```bash
+tools/rewrite/lab run bash -eu -c '
+  export ASTERING_TEST_PG="${DATABASE_URL%/candidate}/conversations"
+  cd server
+  cargo test --locked -j1 -p astering --lib fifo_retry_and_independent_delivery -- --ignored --nocapture
+'
+```
+
+gate49 使用 `hook-deliver1` 通过了以下过程。先挂起首条请求，确认不同订阅先收到请求并完成。首条响应 503 后验证实际延迟，再在合成库中提前到期，重启工作循环，逐字比对重试内容与编号。接收成功后才出现同订阅第二条。400 不重发，撤销事件后不再收到回调。公网第三方接收端仍需部署方核对。
