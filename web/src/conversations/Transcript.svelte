@@ -19,6 +19,8 @@
 	import Message from './Message.svelte'
 	import Attachment from './Attachment.svelte'
 	import Execution from './Execution.svelte'
+	import Phases from './Phases.svelte'
+	import { display } from './display'
 	import Evidence from './Evidence.svelte'
 	import VersionReceipts from './VersionReceipts.svelte'
 	let {
@@ -42,6 +44,7 @@
 	// Each streamed frame replaces chat. Only an actual session switch may
 	// discard the active turn that is waiting for its final reply.
 	let conversation = $derived(chat.id)
+	const prefs = untrack(() => display(session))
 	const replies = untrack(() => replyReading(session))
 	const speaker = Symbol('Arona')
 	let speaking = $state(''),
@@ -294,6 +297,7 @@
 							{#if turn.status !== 'completed'}<b>{activity(turn.status, zh)}</b>{/if}
 						</div>
 						{#if run}
+							{#if run.steps?.length}<Phases {nav} {run} {zh} prefs={$prefs} />{/if}
 							<Evidence {nav} {run} {zh} />
 							{#if run.reply}<Message text={run.reply} {nav} />{/if}
 							{#if run.question}<p>{run.question}</p>{/if}

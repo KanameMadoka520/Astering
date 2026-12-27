@@ -3,6 +3,7 @@
 	import { tcyAiModels } from '@sdk/sdk.gen'
 	import type { ListedModel, ModelList } from '@sdk/types.gen'
 	import type { Session } from '../core/session'
+	import { reported, type Capabilities } from './capabilities'
 	import { diagnose, type Entry } from './model-settings'
 
 	let {
@@ -12,6 +13,8 @@
 		from,
 		busy,
 		onpick,
+		input,
+		onapply,
 	}: {
 		session: Session
 		zh: boolean
@@ -19,6 +22,8 @@
 		from?: string
 		busy: boolean
 		onpick: (id: string) => void
+		input: string
+		onapply: (capabilities: Capabilities) => void
 	} = $props()
 	let request: AbortController | undefined
 	let loading = $state(false),
@@ -26,6 +31,18 @@
 		term = $state(''),
 		page = $state(0)
 	let result = $state.raw<ModelList>()
+	let catalog = $state.raw<ListedModel[]>([])
+	const hints = $derived(
+		form.kind === 'chat'
+			? reported(catalog.find((item) => item.id && item.id === form.model?.trim()))
+			: undefined,
+	)
+	const matches = $derived(
+		hints &&
+			(!hints.context || form.context_window === hints.context) &&
+			(!hints.output || form.max_output_tokens === hints.output) &&
+			(!hints.input || input === hints.input),
+	)
 	const rows = $derived.by(() => {
 		const q = term.trim().toLowerCase()
 		const entries: ListedModel[] = result?.details?.length
@@ -53,10 +70,12 @@
 	$effect(() => {
 		void body
 		void session
+		catalog = []
 		clear()
 		return () => request?.abort()
 	})
 	async function refresh() {
+		catalog = []
 		clear()
 		const owner = session
 		request = new AbortController()
@@ -65,7 +84,10 @@
 		try {
 			const { data } = await tcyAiModels({ client: owner.client, body, signal })
 			owner.check()
-			if (!signal.aborted && owner === session) result = data
+			if (!signal.aborted && owner === session) {
+				result = data
+				catalog = data.details ?? []
+			}
 		} catch (e) {
 			if (!signal.aborted && owner === session) error = diagnose(e, zh)
 		} finally {
@@ -92,6 +114,35 @@
 			<small>{zh ? '也可直接填写模型 ID。' : 'Or type a model ID above.'}</small>
 		{/if}
 	</div>
+	{#if hints}
+		<div class="ar-commands hints" data-model-hints>
+			<small>
+				{zh ? '服务商报告' : 'Provider reports'}
+				{#if hints.context}
+					· {zh ? '上下文' : 'Context'} {hints.context}{/if}
+				{#if hints.output}
+					· {zh ? '输出上限' : 'Max output'} {hints.output}{/if}
+				{#if hints.input}
+					· {hints.input === 'image'
+						? zh
+							? '文字与图片'
+							: 'Text and images'
+						: zh
+							? '仅文字'
+							: 'Text only'}{/if}
+			</small>
+			<button
+				type="button"
+				class="action"
+				disabled={busy || matches}
+				onclick={() => {
+					if (hints) onapply(hints)
+				}}
+			>
+				{matches ? (zh ? '已匹配' : 'Matches draft') : zh ? '填入当前配置' : 'Apply to draft'}
+			</button>
+		</div>
+	{/if}
 	{#if error}<div class="issue" role="alert">{error}</div>{/if}
 	{#if result}
 		<small data-model-endpoint>{result.endpoint}</small>
@@ -173,6 +224,11 @@
 		display: grid;
 		gap: 8px;
 		grid-template-columns: minmax(0, 1fr);
+	}
+	.hints {
+		padding: 8px;
+		background: var(--paper);
+		overflow-wrap: anywhere;
 	}
 	.ar-candidates {
 		overflow: auto;

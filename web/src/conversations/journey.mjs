@@ -1,3 +1,4 @@
+import { displays } from './display-journey.mjs'
 import { uploadJourney } from './transfer-journey.mjs'
 import { tidyJourney } from '../speech/tidy-journey.mjs'
 import assert from 'node:assert/strict'
@@ -111,6 +112,11 @@ async function check(width, lang = 'zh-CN') {
 		await p.locator('#password').fill(password)
 		await p.locator('button[type=submit]').click()
 		await p.locator('.ar-viewport article[data-index="999"]').waitFor()
+		if (simulator && process.env.ASTERING_DISPLAY_ONLY === '1') {
+			await displays(p, base, shot, name)
+			await configure(p, name)
+			return
+		}
 		if (simulator && process.env.ASTERING_TRANSFER_ONLY === '1') {
 			await uploadJourney(p, base, shot, name)
 			return
@@ -388,6 +394,17 @@ async function configure(p, name) {
 	await shot(p, name + '-models')
 	await box.locator('[data-listed-model]').click()
 	await expect(box.locator('input[name=model]')).toHaveValue('artemis-lab')
+	const capability = box.locator('[data-model-hints] button')
+	await expect(capability).toBeEnabled()
+	await expect(box.locator('[data-model-context]')).not.toHaveValue('32000')
+	await capability.click()
+	await expect(box.locator('[data-model-context]')).toHaveValue('32000')
+	await expect(box.locator('[data-model-output]')).toHaveValue('16000')
+	await expect(box.locator('[data-model-input]')).toHaveValue('image')
+	await expect(capability).toBeDisabled()
+	await box.locator('input[name=api_key]').fill('temporary')
+	await expect(capability).toHaveCount(0)
+	await box.locator('input[name=api_key]').fill('')
 	assert.equal(fetches, 1)
 	await p.unroute(catalog)
 	await box.locator('[data-search-config]').click()

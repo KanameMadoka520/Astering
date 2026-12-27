@@ -505,3 +505,9 @@ cargo test --locked -p astering --lib -- assistant:: --skip lab_domain_actions -
 
 - 在阿罗娜输入区域粘贴、拖放或选择本机文件，按会话剩余名额预检 16 项上限，每项最多 32 MiB。一批只选一次原件或 WebP。逐个提交带登录验证的同源 SDK 请求，显示表单实传字节、速度与进度。取消仅中止未完成传输，成功项保留，可单独重试失败项。首次明确确认后才创建空会话，重试不新增会话，不自动发送消息。重载页面不会恢复本机 File 对象。
 - 复跑本页 `browser_journey` 时额外设置 `ASTERING_TRANSFER_ONLY=1 ASTERING_CONVERSATIONS_SMOKE=1 ASTERING_TEST_MODEL=local`。Chromium、WebKit、Firefox 均通过 1440 中文与 320 英文，包括粘贴超额、取消、拖入两张图片、模拟第二个请求返回 503、单项补传、追加文本附件及不发送。Chromium 与 Firefox 可额外核对重传文件名。WebKit 拦截器未提供 multipart 原始包，按真实服务返回的草稿数量与文件名断言。手工复查 320px 时发现第 3 张附件曾横向折行至视区外，已改为单列纵向滚动，增加横向溢出检查。隔离日志为 `server/target/conversations-browser-{chromium,webkit}-upload3.log`、`server/target/conversations-browser-firefox-upload4.log`，`conversations-speech-tests-transfer1.log` 566 项通过，`alerts65-types.log` 0 错误 0 警告。
+
+### 可见过程与服务商能力提示
+
+对照 .81 的 `useAronaDisplayPreferences.ts` 与 `TcyAISettingsForm.vue`，全屏和悬浮窗按登录用户复用设备内三项回复偏好，跨标签页同步。显示中间公开回复、工具执行情况、每轮用量和耗时。历史偏好 `expandReasoning` 只控制展开请求统计。没有展示原始推理字段。默认展示最近 6 个步骤，可展开更早的记录。遇到重复轮号时保留原始执行日志，不推断调用和轮次的对应关系。
+
+模型列表返回的输入类型与额度经校验后可按需填入当前草稿，选择模型本身不会覆盖既有参数。更换地址、协议或密钥后原有建议失效。验收时按上文重新编译 Go 合成夹具，设置 `ASTERING_DISPLAY_ONLY=1 ASTERING_CONVERSATIONS_SMOKE=1 ASTERING_TEST_MODEL=local` 运行 `browser_journey`。Chromium 与 WebKit 各通过 1440 中文、320 英文的初始偏好、修改、刷新保留、重置、模型手动应用、密钥修改失效、测试连接、共享和撤销等操作。使用隔离服务和模拟目录响应。证据为 `server/target/conversations-browser-{chromium-display1,webkit-display2}.log`、`server/target/conversations-speech-{tests,types}-display1.log`，570 项通过，类型检查零错误和警告。

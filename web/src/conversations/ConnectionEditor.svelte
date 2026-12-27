@@ -199,6 +199,12 @@
 						{busy}
 						from={preserve && copying && !form.api_key ? source?.id : undefined}
 						onpick={(id) => (form.model = id)}
+						{input}
+						onapply={(hints) => {
+							if (hints.context) form.context_window = hints.context
+							if (hints.output) form.max_output_tokens = hints.output
+							if (hints.input) input = hints.input
+						}}
 					/>
 				{/if}
 				{#if preserve && copying}
@@ -278,7 +284,7 @@
 				{:else}
 					<label>
 						{zh ? '可用输入' : 'Input types'}
-						<select bind:value={input}>
+						<select data-model-input bind:value={input}>
 							<option value="">{zh ? '自动判断' : 'Automatic'}</option><option value="text">
 								{zh ? '仅文字' : 'Text'}
 							</option><option value="image">{zh ? '文字与图片' : 'Text and images'}</option>
@@ -298,6 +304,7 @@
 									min="0"
 									max="9007199254740991"
 									placeholder="0"
+									data-model-context
 									bind:value={form.context_window}
 								/>
 							</label>
@@ -307,6 +314,7 @@
 									min="0"
 									max="9007199254740991"
 									placeholder="0"
+									data-model-output
 									bind:value={form.max_output_tokens}
 								/>
 							</label>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import DisplaySettings from './DisplaySettings.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { ArrowRight, Plus, RotateCw, SlidersHorizontal, Star, Trash2, X } from '@lucide/svelte'
 	import { onDestroy, onMount, tick } from 'svelte'
@@ -217,6 +218,7 @@
 		</button>
 	</header>
 	<div class="ap-editor" bind:this={area}>
+		{#if !automation}<DisplaySettings {session} {zh} />{/if}
 		{#if loading}<p role="status">{zh ? '正在读取模板…' : 'Loading scenarios…'}</p>{/if}
 		{#if prefs}
 			<div class="ap-select">

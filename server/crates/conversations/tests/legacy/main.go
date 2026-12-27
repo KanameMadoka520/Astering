@@ -59,6 +59,17 @@ func seed(dir string, count, turns, owner int, secret string) {
 		if count == 70 && turns == 1 && i == 42 {
 			receiptFixture(&result)
 		}
+		if count == 70 && turns == 1 && i == 43 {
+			result.Reply = "潮位勘测安排已确认。"
+			result.Model = "lab"
+			result.Steps = []tcyai.ModelStep{
+				{Round: 1, Started: started, Model: "lab", Text: "正在核对近岸工作记录。", Reasoning: "non-display-sentinel", DurationMS: 182,
+					ToolCalls: []tcyai.ToolCall{{ID: "lab", Type: "function", Function: tcyai.FunctionCall{Name: "list_projects", Arguments: "{}"}}},
+					Usage:     tcyai.Usage{Input: 412, Output: 77, Reported: true, Reasoning: 51, ReasoningReported: true}},
+				{Round: 2, Started: started.Add(time.Second), Model: "lab", Text: result.Reply, DurationMS: 736},
+			}
+			result.Actions = []tcyai.Action{{Round: 1, Tool: "list_projects", Arguments: "{}", Success: true, DurationMS: 22, Result: `{"title":"蓝岸试验"}`}}
+		}
 		record := map[string]any{
 			"id":       id,
 			"title":    title,
