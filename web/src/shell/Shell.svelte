@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Activity from '../instruments/Activity.svelte'
 	import { scheduled } from '../management/access'
 	import { viewIdentity } from '../core/viewIdentity'
 	import ProjectView from '../workspace/Project.svelte'
@@ -820,6 +821,7 @@
 	</main>
 </div>
 {#if !session.guest && !masked}
+	<Activity source={session.transfers} {zh} {online} />
 	{#key session}<Companion {session} {lang} {nav} {dockHost} />{/key}
 {/if}
 <dialog

@@ -573,7 +573,7 @@
 		</section>
 	{/if}
 	<footer>
-		<span class="digits">{total === undefined ? '—' : total.toLocaleString(lang)} {zh ? '项' : 'files'}</span>
+		<span class="digits">{total === undefined ? '—' : total.toLocaleString(lang)} {zh ? '项' : total === 1 ? 'file' : 'files'}</span>
 		<span class="space"></span>
 		{#if request.isFetching || busy}<span role="status">
 				{busy ? (zh ? '正在附加…' : 'Attaching…') : zh ? '读取中…' : 'Loading…'}

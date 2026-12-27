@@ -54,6 +54,7 @@
 				<X size={20} />
 			</button>
 		</header>{/if}
+	{#if !bodyOnly}<div data-network-slot></div>{/if}
 	<div class="inner">{@render children()}</div>
 	{#if footer}<footer>{@render footer()}</footer>{/if}
 </dialog>
@@ -121,6 +122,13 @@
 		text-wrap: pretty;
 		overflow-wrap: anywhere;
 		line-height: 1.3;
+	}
+	[data-network-slot] {
+		flex: none;
+		min-width: 0;
+		max-height: 28dvh;
+		overflow: auto;
+		overscroll-behavior: contain;
 	}
 	.inner {
 		min-height: 0;

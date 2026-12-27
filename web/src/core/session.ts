@@ -1,3 +1,4 @@
+import { Transfers, resource } from './transfers'
 import { firstProfile } from './firstProfile'
 import { exclusive, loginNotice, watchLogin, type LoginGuard, type LoginNotice } from './accountChanges'
 import { patchConflict } from './patchFailure'
@@ -261,6 +262,7 @@ export class Session {
 	isCurrentSession(sid: string) {
 		return !this.guest && !this.signal.aborted && !!sid && this.key === String(this.user?.id) + '/' + sid
 	}
+	readonly transfers = new Transfers()
 	readonly client = transport()
 	readonly cache = new QueryClient({
 		defaultOptions: { queries: { retry: false, staleTime: 8000, gcTime: 120000, networkMode: 'always' } },
@@ -377,6 +379,10 @@ export class Session {
 							headers,
 							credentials: this.guest ? 'omit' : req.credentials,
 						})
+					const label =
+						!this.guest && this.user && req.method === 'GET'
+							? resource(req.url.slice(baseUrl.length + 1))
+							: undefined
 					const guard = bootstrap
 					bootstrap = undefined
 					const res =
@@ -388,7 +394,9 @@ export class Session {
 										original === this.token &&
 										guard.unchanged(guard.resume ? (value) => this.matchesLegacy(value) : undefined),
 								)
-							: await read()
+							: label
+								? await this.transfers.track(label, signal, read)
+								: await read()
 					this.check()
 					return res
 				}
