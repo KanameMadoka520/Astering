@@ -6,7 +6,7 @@ impl Live {
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
             let running: Vec<_> = self
-                .0
+                .slots
                 .lock()
                 .iter()
                 .filter(|((id, _), _)| *id == owner.0)

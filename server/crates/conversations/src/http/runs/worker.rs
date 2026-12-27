@@ -23,14 +23,14 @@ impl Drop for Lease {
             .directory
             .0
             .live
-            .0
+            .slots
             .lock()
             .remove(&(self.owner.0, self.id));
     }
 }
 impl Lease {
     pub fn claim(api: Api, owner: Owner, id: Uuid, actor: Principal) -> Result<Self> {
-        let mut entries = api.directory.0.live.0.lock();
+        let mut entries = api.directory.0.live.slots.lock();
         if entries.contains_key(&(owner.0, id)) {
             return Err(Error::Changed);
         }

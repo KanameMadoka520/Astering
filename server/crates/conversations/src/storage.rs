@@ -6,6 +6,8 @@ pub(crate) mod audit;
 #[cfg(feature = "http")]
 pub(crate) mod automations;
 #[cfg(feature = "http")]
+pub(crate) mod commands;
+#[cfg(feature = "http")]
 pub(crate) mod inventory;
 #[cfg(feature = "http")]
 pub(crate) mod media;
@@ -60,6 +62,16 @@ impl From<std::io::Error> for Error {
     fn from(_: std::io::Error) -> Self {
         Self::Storage
     }
+}
+
+#[cfg(feature = "http")]
+pub(crate) fn fingerprint(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut text = String::with_capacity(64);
+    for b in ring::digest::digest(&SHA256, bytes).as_ref() {
+        write!(text, "{b:02x}").expect("fixed size string");
+    }
+    text
 }
 
 pub(crate) struct Key(LessSafeKey);
@@ -252,12 +264,8 @@ impl<'a> Files<'a> {
     /// lookup or copy. No record body leaves the conversations crate.
     #[cfg(feature = "http")]
     pub fn reviewed(&self, id: Uuid) -> Result<(Stamp, Vec<u8>, String)> {
-        use std::fmt::Write as _;
         let (stamp, data) = self.sealed(&format!("{id}.enc"), RECORD_LIMIT)?;
-        let mut revision = String::with_capacity(64);
-        for b in ring::digest::digest(&SHA256, &data).as_ref() {
-            write!(revision, "{b:02x}").map_err(|_| Error::Storage)?;
-        }
+        let revision = fingerprint(&data);
         Ok((stamp, self.key.open(data, &self.aad(id))?, revision))
     }
 

@@ -1,22 +1,21 @@
 //! Request-scoped /ai/run. Keep its replay table separate from chat history.
 //! One active legacy command per account. Other conversations remain available.
 use super::*;
+mod durable;
 use crate::detail::wire::RunResult;
+use crate::storage::commands::{Admission, MAX_ENTRIES, TTL};
 use axum::body::Bytes;
 use axum::http::header;
 use worker::{Lease, Worker};
 
 type Key = (i64, String);
-const TTL: Duration = Duration::from_secs(600);
-const MAX_ENTRIES: usize = 256;
-const CAPACITY: usize = 32 * 1024 * 1024;
 
 #[derive(Clone, Default)]
 pub(in crate::http) struct Ledger(Arc<Mutex<HashMap<Key, Entry>>>);
 struct Entry {
     fingerprint: String,
     expires: Option<Instant>,
-    reply: Option<Bytes>,
+    known: bool,
 }
 struct Ticket {
     ledger: Ledger,
@@ -32,7 +31,7 @@ impl Drop for Ticket {
         if self.started {
             // A panic after dispatch may mean a mutation happened. Refuse a
             // duplicate in that case, even if the receipt was not returned.
-            self.finish(None);
+            self.finish(false);
         } else {
             self.ledger.0.lock().remove(&self.key);
         }
@@ -40,12 +39,14 @@ impl Drop for Ticket {
 }
 enum Reservation {
     Start(Ticket),
-    Replay(Bytes),
+    Replay,
 }
 impl Ledger {
     fn admit(&self, owner: Owner, id: &str, fingerprint: String) -> Result<Reservation> {
         let now = Instant::now();
-        let key = (owner.0, id.to_owned());
+        // Keep only hashes, timestamps and status in this bounded map.
+        // Entries are expired lazily, without one timer per request.
+        let key = (owner.0, resources::attachments::fingerprint(id.as_bytes()));
         let mut entries = self.0.lock();
         entries.retain(|_, v| v.expires.is_none_or(|t| t > now));
         if let Some(entry) = entries.get(&key) {
@@ -53,9 +54,8 @@ impl Ledger {
                 return Err(Error::Changed);
             }
             return entry
-                .reply
-                .clone()
-                .map(Reservation::Replay)
+                .known
+                .then_some(Reservation::Replay)
                 .ok_or(Error::Unknown);
         }
         if entries.len() >= MAX_ENTRIES
@@ -70,7 +70,7 @@ impl Ledger {
             Entry {
                 fingerprint,
                 expires: None,
-                reply: None,
+                known: false,
             },
         );
         Ok(Reservation::Start(Ticket {
@@ -82,35 +82,19 @@ impl Ledger {
     }
 }
 impl Ticket {
-    fn finish(&mut self, reply: Option<Bytes>) {
-        let now = Instant::now();
-        let expires = now + TTL;
+    fn finish(&mut self, known: bool) {
+        self.retain(known, TTL);
+    }
+    // A replay after restarting the service protects against a later missing
+    // file too. Reuse its original expiration without extending the window.
+    fn retain(&mut self, known: bool, lifetime: Duration) {
+        let expires = Instant::now() + lifetime;
         let mut cache = self.ledger.0.lock();
-        let used = cache
-            .values()
-            .filter_map(|row| row.reply.as_ref())
-            .map(Bytes::len)
-            .sum::<usize>();
         if let Some(entry) = cache.get_mut(&self.key) {
             entry.expires = Some(expires);
-            entry.reply = reply.filter(|r| r.len() + used <= CAPACITY);
+            entry.known = known;
         }
         self.done = true;
-        drop(cache);
-        let store = Arc::downgrade(&self.ledger.0);
-        let key = self.key.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(TTL).await;
-            if let Some(cache) = store.upgrade() {
-                let mut entries = cache.lock();
-                if entries
-                    .get(&key)
-                    .is_some_and(|e| e.expires == Some(expires))
-                {
-                    entries.remove(&key);
-                }
-            }
-        });
     }
 }
 fn encode(value: RunResult, schema: String) -> Result<Bytes> {
@@ -186,15 +170,17 @@ pub(super) async fn run(
     }
     // A replay must match the authenticated session and the same resolved
     // connection. A later default-model change cannot cause redispatch.
+    let schema = api.identity.schema("RunResult");
     let fingerprint = resources::attachments::fingerprint(
         &serde_json::to_vec(&(
             fp,
             actor.session_id(),
+            &schema,
             &bindings,
             model.as_ref().map(|(selection, _)| {
                 (
                     &selection.id,
-                    selection.provider.endpoint(),
+                    selection.destination.as_ref(),
                     selection.provider.protocol(),
                     selection.provider.model(),
                 )
@@ -202,12 +188,19 @@ pub(super) async fn run(
         ))
         .expect("strings"),
     );
-    let mut ticket = match api.commands.admit(owner, &input.request_id, fingerprint) {
-        Ok(Reservation::Replay(data)) => return response(data),
+    let mut ticket = match api
+        .commands
+        .admit(owner, &input.request_id, fingerprint.clone())
+    {
+        Ok(Reservation::Replay) => {
+            return match durable::replay(&api, &actor, owner, input.request_id, fingerprint).await {
+                Ok(data) => response(data.into()),
+                Err(error) => api.error(error),
+            };
+        }
         Ok(Reservation::Start(t)) => t,
         Err(e) => return api.error(e),
     };
-    let schema = api.identity.schema("RunResult");
     let Some((selection, zone)) = model else {
         // .81 returns a RunResult for an unconfigured account. Keep that
         // response idempotent and visibly unsuccessful. A later selection
@@ -232,10 +225,29 @@ pub(super) async fn run(
         let Ok(wire) = encode(result, schema) else {
             return api.error(Error::Unknown);
         };
-        ticket.finish(Some(wire.clone()));
-        return response(wire);
+        return match durable::admit(
+            &api,
+            &actor,
+            owner,
+            input.request_id,
+            fingerprint,
+            Some(wire.clone()),
+        )
+        .await
+        {
+            Ok(Admission::Replay(bytes, remaining)) => {
+                ticket.retain(true, remaining);
+                response(bytes.into())
+            }
+            Ok(Admission::Stored) => {
+                ticket.finish(true);
+                response(wire)
+            }
+            Ok(Admission::Launch(_)) => api.error(Error::Unknown),
+            Err(error) => api.error(error),
+        };
     };
-    let lease = match Lease::claim(api.clone(), owner, Uuid::new_v4(), actor) {
+    let lease = match Lease::claim(api.clone(), owner, Uuid::new_v4(), actor.clone()) {
         Ok(l) => l,
         Err(e) => return api.error(e),
     };
@@ -255,16 +267,35 @@ pub(super) async fn run(
         engine,
         turn: json!({}),
     };
+    let service = api.clone();
+    // Admission and execution belong to one worker. A dropped connection
+    // must not strand a reservation in between these two operations.
     let handle = tokio::spawn(async move {
+        let journal =
+            match durable::admit(&service, &actor, owner, input.request_id, fingerprint, None)
+                .await?
+            {
+                Admission::Replay(bytes, remaining) => {
+                    ticket.retain(true, remaining);
+                    return Ok(Bytes::from(bytes));
+                }
+                Admission::Launch(fence) => fence,
+                Admission::Stored => return Err(Error::Unknown),
+            };
         ticket.started = true;
-        let raw = worker.transient().await?;
-        let wire = encode(serde_json::from_value(raw)?, schema)?;
-        ticket.finish(Some(wire.clone()));
+        let raw = worker.transient().await.map_err(|_| Error::Unknown)?;
+        let result = serde_json::from_value(raw).map_err(|_| Error::Unknown)?;
+        let wire = encode(result, schema).map_err(|_| Error::Unknown)?;
+        durable::finish(&service, actor, owner, journal, wire.clone())
+            .await
+            .map_err(|_| Error::Unknown)?;
+        ticket.finish(true);
         Ok::<_, Error>(wire)
     });
     match handle.await {
         Ok(Ok(bytes)) => response(bytes),
-        _ => api.error(Error::Unknown),
+        Ok(Err(error)) => api.error(error),
+        Err(_) => api.error(Error::Unknown),
     }
 }
 
@@ -298,8 +329,8 @@ mod tests {
         let Ok(Reservation::Start(mut ticket)) = admit("A", 1) else {
             panic!()
         };
-        ticket.finish(Some(Bytes::from_static(b"ready")));
-        assert!(matches!(admit("A",1),Ok(Reservation::Replay(r)) if r==b"ready"[..]));
+        ticket.finish(true);
+        assert!(matches!(admit("A", 1), Ok(Reservation::Replay)));
         assert!(matches!(
             ledger.admit(Owner(1), "A", "changed".into()),
             Err(Error::Changed)
@@ -308,7 +339,7 @@ mod tests {
             let Ok(Reservation::Start(mut t)) = admit(&Uuid::new_v4().to_string(), 1) else {
                 panic!()
             };
-            t.finish(None)
+            t.finish(false)
         }
         assert!(matches!(admit("another", 3), Err(Error::Busy)));
     }

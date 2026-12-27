@@ -2,7 +2,7 @@
 use super::*;
 const LIMIT: usize = 16 * 1024 * 1024;
 pub(super) const NAME: &str = ".automations.enc";
-fn lock(at: &OwnedFd, name: &str, wait: bool) -> Result<OwnedFd> {
+pub(super) fn lock(at: &OwnedFd, name: &str, wait: bool) -> Result<OwnedFd> {
     let fd = fs::openat(
         at,
         name,

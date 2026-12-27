@@ -34,7 +34,10 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 #[derive(Default)]
-pub(crate) struct Live(Mutex<HashMap<(i64, Uuid), Arc<Slot>>>);
+pub(crate) struct Live {
+    slots: Mutex<HashMap<(i64, Uuid), Arc<Slot>>>,
+    cleaner: std::sync::OnceLock<replays::Cleaner>,
+}
 
 #[derive(Default)]
 pub(crate) struct Slot {
@@ -46,7 +49,7 @@ pub(crate) struct Slot {
 }
 impl Live {
     pub(crate) fn get(&self, owner: Owner, id: Uuid) -> Option<Arc<Slot>> {
-        self.0.lock().get(&(owner.0, id)).cloned()
+        self.slots.lock().get(&(owner.0, id)).cloned()
     }
 }
 impl Slot {
@@ -81,6 +84,8 @@ mod history;
 mod precondition;
 mod purge;
 pub(super) mod recovery;
+mod replays;
+pub(super) use replays::start as sweep_after_restart;
 mod standalone;
 mod worker;
 use document::Document;

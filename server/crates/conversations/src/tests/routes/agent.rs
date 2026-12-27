@@ -2,6 +2,7 @@ mod automation;
 mod contracts;
 use contracts::{mark, yes};
 mod recovery;
+mod standalone;
 use super::*;
 use astering_agent_runtime::{Answer, Failure, Function, Gateway, Message, Provider};
 use astering_identity::Principal;
@@ -18,6 +19,7 @@ fn settings(lab: &Lab, user: Owner) -> Files<'_> {
 }
 
 struct Harness {
+    identity: Identity,
     lab: Lab,
     app: Router,
     a: String,
@@ -28,7 +30,16 @@ struct Harness {
     tools: Arc<TestTools>,
     grant: Uuid,
 }
+fn identity_for(db: &PgPool, secret: &str) -> Identity {
+    Identity::new(
+        db.clone(),
+        IdentityConfig::new(secret, "https://synthetic.example.test/").unwrap(),
+    )
+}
 async fn harness(db: &PgPool) -> Harness {
+    harness_for(db, &Uuid::new_v4().simple().to_string()).await
+}
+async fn harness_for(db: &PgPool, secret: &str) -> Harness {
     prep(db).await;
     sqlx::query(
         "CREATE TABLE ai_connection_shares (LIKE public.ai_connection_shares INCLUDING ALL)",
@@ -37,19 +48,12 @@ async fn harness(db: &PgPool) -> Harness {
     .await
     .unwrap();
     let lab = Lab::new();
-    let identity = Identity::new(
-        db.clone(),
-        IdentityConfig::new(
-            Uuid::new_v4().simple().to_string(),
-            "https://synthetic.example.test/",
-        )
-        .unwrap(),
-    );
+    let identity = identity_for(db, secret);
     let tools = Arc::new(TestTools::default());
     let app = Router::new().nest(
         "/api/v2",
         identity.router().merge(lab.1.configured(
-            identity,
+            identity.clone(),
             vec![A.0],
             tools.clone(),
             Arc::new(Fixture),
@@ -79,6 +83,7 @@ async fn harness(db: &PgPool) -> Harness {
         .bind(grant.to_string()).bind(A.0).bind(B.0).bind(source.to_string()).execute(db).await.unwrap();
 
     Harness {
+        identity,
         lab,
         app,
         a,

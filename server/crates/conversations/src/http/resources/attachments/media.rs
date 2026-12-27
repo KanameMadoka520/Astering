@@ -1,6 +1,6 @@
+pub(crate) use crate::storage::fingerprint as hash;
 use crate::{Error, Result, detail::wire::ChatAttachment, storage::media::MAX_BYTES};
 use image::{ImageFormat, ImageReader, Limits};
-use ring::digest::{SHA256, digest};
 use std::io::Cursor;
 
 pub(super) fn clean(name: &str) -> Option<String> {
@@ -10,15 +10,6 @@ pub(super) fn clean(name: &str) -> Option<String> {
         return None;
     }
     Some(cleaned)
-}
-
-pub(crate) fn hash(bytes: &[u8]) -> String {
-    use std::fmt::Write;
-    let mut text = String::with_capacity(64);
-    for b in digest(&SHA256, bytes).as_ref() {
-        let _ = write!(text, "{b:02x}");
-    }
-    text
 }
 
 pub(super) fn is_image(mime: &str) -> bool {

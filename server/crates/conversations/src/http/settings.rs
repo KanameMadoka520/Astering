@@ -120,6 +120,7 @@ pub(super) struct ProfileVersion {
 }
 pub(super) struct Selection {
     pub provider: Provider,
+    pub destination: ring::digest::Digest,
     pub search: Option<SearchProvider>,
     pub persona: bool,
     pub id: String,
@@ -338,6 +339,10 @@ impl Catalog {
             )
         })
         .map_err(|_| Error::InvalidPage)?;
+        // Shared providers expose only the grant ID. Bind standalone
+        // receipts to the resolved destination before replacing its label.
+        let destination =
+            ring::digest::digest(&ring::digest::SHA256, provider.endpoint().as_bytes());
         if let Some(grant) = grant {
             provider = provider.shared(grant)
         }
@@ -370,6 +375,7 @@ impl Catalog {
         };
         Ok(Selection {
             provider,
+            destination,
             search,
             persona: self.private["persona"] != "none",
             id: id.to_owned(),

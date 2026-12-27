@@ -159,6 +159,26 @@ async fn verify(db: PgPool) {
         {"id":legacy,"name":"prior.png","mime":"image/png","size":13},
         {"id":"c".repeat(64),"name":"unknown.png","mime":"image/png","size":14,"drive_file_id":UPLOAD+1}
     ]);
+    // A readable projection alone is insufficient to offer recovery. First
+    // check the partial archive, then supply a matching .81 checkpoint.
+    lab.write(A, CHAT, &example);
+    let incomplete = api(&app, &a, "GET", &chat, Value::Null, 200).await;
+    assert_eq!(incomplete["turns"][1]["retryable"], false);
+    assert_eq!(incomplete["turns"][1]["resume_policy"], "incompatible");
+    let result = &mut example["turns"][1]["result"];
+    result["budget"] = json!({});
+    result["usage"] = json!({});
+    result["system_prompt"] = "synthetic".into();
+    result["protocol"] = "openai-chat".into();
+    result["requested_model"] = "lab".into();
+    result["endpoint"] = "https://synthetic.example.test/v1".into();
+    let state = json!({
+        "owner_id":A.0, "conversation_id":CHAT, "history_start":1,
+        "input":{"connection_id":"abc","mode":"read","message":"重试","request_id":"r2"},
+        "messages":[{"role":"system","content":"never-export"},{"role":"user","content":"重试"}],
+        "result":result,
+    });
+    example["states"][1] = state;
     lab.write(A, CHAT, &example);
     let folder = lab.account(A).join("attachments");
     fs::create_dir(&folder).unwrap();
@@ -239,6 +259,7 @@ async fn verify(db: PgPool) {
         "abc"
     );
     assert_eq!(detail["turns"][1]["retryable"], true);
+    assert_eq!(detail["turns"][1]["resume_policy"], "recheck");
     assert_eq!(detail["unread"], true);
     assert_eq!(detail["storage"]["attachment_count"], 3);
     assert_eq!(detail["storage"]["drive_attachment_count"], 1);
@@ -394,18 +415,27 @@ async fn owner_routes_and_references() {
     isolated(|db, _| verify(db)).await;
 }
 
-async fn isolated<F: std::future::Future<Output = ()> + Send + 'static>(
-    run: impl FnOnce(PgPool, String) -> F,
-) {
+async fn isolated_pool(schema: &str) -> PgPool {
+    let suffix = schema.strip_prefix("test_").unwrap();
+    assert_eq!(
+        Uuid::parse_str(suffix).unwrap().simple().to_string(),
+        suffix
+    );
     let options: PgConnectOptions = env::var("ASTERING_TEST_PG").unwrap().parse().unwrap();
     assert_eq!(options.get_database(), Some("conversations"));
     assert_eq!(options.get_host(), env::var("LAB_PG").unwrap());
-    let schema = format!("test_{}", Uuid::new_v4().simple());
-    let db = PgPoolOptions::new()
+    PgPoolOptions::new()
         .max_connections(4)
-        .connect_with(options.options([("search_path", schema.clone())]))
+        .connect_with(options.options([("search_path", schema)]))
         .await
-        .unwrap();
+        .unwrap()
+}
+
+async fn isolated<F: std::future::Future<Output = ()> + Send + 'static>(
+    run: impl FnOnce(PgPool, String) -> F,
+) {
+    let schema = format!("test_{}", Uuid::new_v4().simple());
+    let db = isolated_pool(&schema).await;
     sqlx::query(&format!("CREATE SCHEMA {schema}"))
         .execute(&db)
         .await

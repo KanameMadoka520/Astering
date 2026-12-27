@@ -119,6 +119,7 @@ impl Directory {
         tools: Arc<dyn Tools>,
         gateway: Arc<dyn Gateway>,
     ) -> Router {
+        runs::sweep_after_restart(self);
         let api = Api {
             operators: Arc::new(operators),
             tools,

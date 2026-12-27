@@ -299,18 +299,49 @@ SDK-039 的单轮搜索和 SDK-061 的搜索诊断共用 [搜索连接](../../se
 
 ## 单次 Agent 请求与重放
 
-SDK-056 的 `POST /ai/run` 复用会话执行器、当前账户的模型授权、工具目录、审核与执行边界。独立请求不创建聊天文件，最多提供 12 条用户或助手文本历史。拒绝伪造系统指令、工具结果及不属于会话的附件。需要人工确认时返回待审核结果，调用者应使用有会话 ID 的接口进行后续交互。接收请求后任务和应答缓存独立于 HTTP 连接，已经递交给业务层的写入会等待真实回执。
+SDK-056 的 `POST /ai/run` 复用会话执行器、当前账户的模型授权、工具目录、审核与执行边界。独立请求不创建聊天文件，最多提供 12 条用户或助手文本历史。拒绝伪造系统指令、工具结果及不属于会话的附件。需要人工确认时返回待审核结果，调用者应使用有会话 ID 的接口进行后续交互。接收请求后任务独立于 HTTP 连接，已经递交给业务层的写入会等待真实回执。
 
-本机进程按账户和请求 ID 防重，单个账户同时只处理一个此类命令，其他独立会话仍可使用。相同请求需匹配会话身份及当前选中的模型。处理中重放和同 ID 不同内容返回 409，同账户其他并发命令返回 429。成功应答保留 10 分钟，最多 256 个条目和 32 MiB 应答正文，缓存不足或结果未知时保留防重记录并拒绝盲目重试。进程重启后该短期缓存消失，不能据此保证跨进程幂等。与 .81 不同，显式连接 ID 会按发起者权限选择。已失效的连接返回 400，防止错误操作其他默认服务。
+### 如何重试独立请求
+
+每次新操作使用独立的请求号，建议生成随机 UUID。丢失 HTTP 应答时，保留原登录、原请求号和完整请求体。服务端重新鉴权，再核对登录会话、响应架构地址、请求体指纹、所选 MCP 连接修订以及实际模型连接、协议、目的地与模型标识。共享连接写入回执前只取真实目的地的摘要，对外仍使用授权编号。与 .81 不同，显式连接 ID 会按发起者权限选择。已失效的连接返回 400，防止错误操作其他默认服务。
+
+| 返回 | 含义 |
+| --- | --- |
+| 200 | 返回第一次保存的公开结果。需要配置、等待审批、连接失败和已记录的写入结果不明均需看正文。看到 `WRITE_UNCERTAIN` 或操作状态 `unknown` 时先对账 |
+| 409 | 同进程同一请求正在执行，或该编号对应的请求、登录或模型选择已有变化 |
+| 429 | 另一个独立命令正在执行、另一个进程持有该账户的独立命令锁，或本次准入所需的容量已用尽 |
+| 503 和 `conversation_outcome_unknown` | 只有准入凭据、应答过大未能保存，或已知的回执丢失、损坏、无法确认。不能据此认定没有写入，也不能换编号自动重试 |
+
+[防重凭据](../../server/crates/conversations/src/storage/commands.rs) 位于 `.tcymc-ai/conversations/<uid>/.run-receipts/`。文件名为请求号的 SHA-256。内容按账户和文件名绑定认证加密，独立于会话目录索引、搜索和导出。执行器在第一次模型调用前原子发布并刷盘，取得结果后再原子替换。落盘内容为指纹、过期时间和可选的公开应答。目录与文件分别按 0700 和 0600 创建。配置缺失的提示也会保存，补选模型后重试旧编号不会启动执行。
+
+- 每个账户的独立命令共用一把非阻塞文件锁，从准入持有到最终回执落盘。其他会话、自动化与其他账户仍有各自的执行槽。模型执行期间不持有数据库事务或账户目录写锁。销户沿用 `cleanup_retired`，核实销户标记及账号不存在，等待本进程执行槽退出，清理该账户的整个会话子目录。
+- 单进程最多保留 256 条内存防重记录，只保存账户、摘要、状态和期限。每账户磁盘最多保留 256 条、合计 32 MiB 的已发布密文。新请求没有预留空间时拒绝准入。结果体积超过剩余容量时，第一次应答仍可返回，后续只保留防重复执行的标记。
+- 应答保留 10 分钟。未收到结果时从准入起保留 13 分钟，覆盖最多 3 分钟的模型调度和随后 10 分钟的重试窗口。执行器会等待正在提交的写入，文件锁在此期间继续生效。超出保留期，同一编号可能发起新执行。遇到强制退出、写入结果未知或回执期已过时，应先核查业务数据。只在同一受信任的 Linux 文件根、密钥和正常系统时钟下验证了这段时间内的防重。丢失文件根、跨版本回滚和全服务多副本部署不在保证范围内。
+- [后台清理](../../server/crates/conversations/src/http/runs/replays.rs) 在启动后分批读取账户目录，一批至多 256 项，此后每日补扫。每个账户只排最早的清理时间，进程最多排 1,024 个账户。清理时先获取同一把文件锁，用密文内认证过的期限判断是否删除。锁繁忙时延后重试，队列遗漏可由新请求或下次扫描补上。无法确认的文件保留待核查。过期的回执即使尚未删除也不会被当成有效应答。
+
+按上文准备隔离 PostgreSQL、合成用户和 Go 互通夹具。在仓库根执行以下命令，普通二进制须提前构建。若用固定的验收构建，可将 `ASTERING_TEST_PROFILE` 设为该二进制在 `server/target` 下的目录名。
 
 ```sh
+set -eo pipefail
+nice -n15 tools/rewrite/lab run python3 -Bu server/crates/conversations/tests/legacy/standalone.py
 cd server
-export CARGO_BUILD_JOBS=1
-flock /opt/astering/worklogs/a3/heavy.lock nice -n15 cargo test --locked --all-features -p astering-conversations --lib reservations_are_scoped
-flock /opt/astering/worklogs/a3/heavy.lock nice -n15 cargo test --locked --all-features -p astering-conversations --lib private_profiles -- --ignored --nocapture
+nice -n18 cargo test --locked --offline --all-features -p astering-conversations -j1 --lib -- --include-ignored --test-threads=1 standalone storage::commands runs::replays owner_routes_and_references storage::purge
 ```
 
-隔离测试覆盖进程内预留、异常、容量、过期、跨用户和并发重放，使用合成操作计数断言审核模式零次写入、免审模式重复提交只执行一次。证据见 server/target/conversations-standalone1.log。上一节的 WebKit 串行回归在四种宽度下均通过，包含联网搜索回执、来源折叠、安全外链、测试草稿和单次搜索后恢复策略，见 server/target/conversations-browser-webkit-search1.log。
+[普通二进制演练](../../server/crates/conversations/tests/legacy/standalone.py) 仅使用一次性 PostgreSQL 副本、临时文件夹和没有监听服务的回环端口。两个合成账号保留原登录，实测重启前后三份加密回执字节相同，没有新增会话文件，任务、评论和项目计数不变。换登录、改文、补选模型均拒绝复用旧编号。Gate57 结果见 `server/target/conversations-durable2-binary.log`。Gate58 和 Gate59 又核对了请求号摘要与文件权限，并在同一个连接 ID 下替换本机端口。端口变化时返回 409，改回原端口可取回原回执。两次都通过，日志为 `server/target/conversations-durable4-binary.log` 和 `server/target/conversations-durable5-binary.log`。
+
+[强制中断演练](../../server/crates/conversations/src/tests/routes/agent/standalone/interruption.rs) 从测试二进制启动独立子进程，用真实登录与模拟网关抵达工具写入点。父进程用另一套路由验证文件锁已占用，随后只对该子进程发送 SIGKILL。父进程和新路由重试原请求都收到 503，改文返回 409，工具只执行一次。主动断开 HTTP 连接另测，原工作线程可以写完已知的 `WRITE_UNCERTAIN`，重放只取回原结果。首次 8 项回归见 `server/target/conversations-durable2-test.log`。
+
+补充执行 `owner_routes_and_references` 时，历史合成记录缺少恢复所需的身份、请求和消息起点，原断言却期望可重试。现先核对残缺记录标记为 `incompatible`，再补齐 .81 检查点，核对原有可重试断言和 `recheck`。首次结果见 `server/target/conversations-durable3-test.log`。按上文的本机环境执行下列命令，51 项通过，排除需要独立浏览器环境的 `browser_journey`。同一请求的上游变化、销户期间的在途写入、过期回收、锁忙时重新排队和跨批扫描均通过。与固定 .81 日志对比，10 种工具的 23 个运行时检查点全部匹配。
+
+```sh
+# server 下沿用隔离库和 ASTERING_TEST_ORACLE
+set -eo pipefail
+ASTERING_AGENT_WITNESS=1 nice -n18 cargo test --offline --locked --all-features -p astering-conversations -j1 --lib -- --include-ignored --test-threads=1 --skip browser_journey --nocapture 2>&1 | tee target/conversations-durable4-test.log
+python3 -B crates/conversations/tests/legacy/compare_agent.py target/conversations-go-imgagent1.log target/conversations-durable4-test.log | tee target/conversations-durable4-compare.log
+```
+
+上一节的 WebKit 串行回归在四种宽度下均通过，包含联网搜索回执、来源折叠、安全外链、测试草稿和单次搜索后恢复策略，见 `server/target/conversations-browser-webkit-search1.log`。
 
 ## 并行调查
 
@@ -703,7 +734,7 @@ SQLite 不支持项目视图与任务行锁竞争。该项单独运行 `python3 
 
 `tools/rewrite/agent_lifecycle.py` 在一次性 PostgreSQL 副本和空文件目录中按 .81 → Rust → Rust 重启 → .81 回读运行。四个合成用户分别通过正常登录建立会话。启动前绑定一个不监听的回环端口，按普通用户操作从设置写入指向该端口的虚构 HTTPS 连接，保留两端的默认网络准入规则。没有提供商、模拟传输、代签身份或手改的会话。脚本比对任务、评论和项目计数，逐份检查合成密钥没有明文出现在 HTTP 响应与私有归档。
 
-- 未配置默认助手且未明确选连接时，单次命令按 .81 返回 HTTP 200 的设置提示和空操作列表。Rust 另有 `CONNECTION_UNAVAILABLE` 和 `configuration` 两个字段，便于客户端显示失败。按账户保存回执，改请求内容会冲突。旧端添加连接后重放仍返回旧提示，新端在同一进程的十分钟回执期内拒绝复用旧编号。两种情况下都没有自动发起模型调用。指定不存在的连接始终由新端拒绝，避免静默使用其他账户或其他模型。
+- 未配置默认助手且未明确选连接时，单次命令按 .81 返回 HTTP 200 的设置提示和空操作列表。Rust 另有 `CONNECTION_UNAVAILABLE` 和 `configuration` 两个字段，便于客户端显示失败。按账户保存回执，改请求内容会冲突。旧端添加连接后重放仍返回旧提示，新端在十分钟回执期内拒绝复用旧编号。两种情况下都没有自动发起模型调用。指定不存在的连接始终由新端拒绝，避免静默使用其他账户或其他模型。
 - 空会话和没有新回合的会话请求压缩返回 400。正在压缩的请求仍按并发冲突处理。已有失败回合可以提交压缩，等待结果后核实错误标志、没有新增检查点、原文仍在。
 - 审批校验覆盖决策枚举、修改参数和答复长度。无待办的批准、驳回和继续要求冲突，重试只作用于原回合。四档单次权限策略都验证了连接失败时没有工具操作、没有待审批操作。有效写入的批准与撤权另由隔离模型和实际数据库用例覆盖。
 - 交叉账户读取、发送、审核、插话、压缩、停止均应为 404。取消与连接失败存在正常时序竞争，分别核实停止或失败的终态。若插话先被收下，检查同请求重试只保留一条、改文冲突、重启与回滚可读。若连接先失败，核实插话返回冲突且未修改记录。
