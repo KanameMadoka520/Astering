@@ -123,9 +123,21 @@ def mapper_operator(db,operator):
     return {"ASTERING_SUPERADMIN_IDS":str(operator)}
 
 
+def background_fixture():
+    return {
+        "ASTERING_BACKGROUNDS_ENABLED":"true",
+        "ASTERING_BACKGROUNDS_PROVIDERS_UNSPLASH_ENABLED":"true",
+        "ASTERING_BACKGROUNDS_PROVIDERS_UNSPLASH_ACCESSTOKEN":"lab-invalid",
+        "ASTERING_BACKGROUNDS_PROVIDERS_UNSPLASH_APPLICATIONID":"lab-invalid",
+    }
+
+
 @contextmanager
-def old(db,files,*,operator=0,objects=None):
+def old(db,files,*,operator=0,objects=None,background_probe=False):
     extra=mapper_operator(db,operator)
+    if background_probe:
+        assert db in created
+        extra={**extra,**background_fixture()}
     options=[arg for k,v in extra.items() for arg in ("-e",k+"="+v)]
     for p in (files,*files.rglob("*")):
         os.chown(p,1000,1000)
@@ -149,7 +161,7 @@ def old(db,files,*,operator=0,objects=None):
 
 
 @contextmanager
-def new(db,files,*,restricted=False,automation_clock=False,bark_queue=False,hook_mode=None,local_smtp=None,cloud_probe=False,account_preview=False,operator=0,enable_registration=False,web_root=None,objects=None,navigation_socket=None):
+def new(db,files,*,restricted=False,automation_clock=False,bark_queue=False,hook_mode=None,local_smtp=None,cloud_probe=False,account_preview=False,operator=0,enable_registration=False,web_root=None,objects=None,navigation_socket=None,background_probe=False):
     assert db in created
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0))
@@ -157,6 +169,9 @@ def new(db,files,*,restricted=False,automation_clock=False,bark_queue=False,hook
     env={"DATABASE_URL":f"postgres://lab:{os.environ['LAB_PASSWORD']}@{os.environ['LAB_PG']}:5432/{db}",
          "ASTERING_SERVICE_SECRET":os.environ["LAB_SECRET"],"ASTERING_SERVICE_INTERFACE":listen,
          "ASTERING_SERVICE_PUBLICURL":lab["ORIGIN"]+"/","ASTERING_FILES_BASEPATH":str(files)}
+    if background_probe:
+        assert db in created
+        env.update(background_fixture())
     if restricted:
         from preview import feature_flags
         env.update(feature_flags(restricted))
