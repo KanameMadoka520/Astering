@@ -357,7 +357,9 @@ impl Worker {
             }
             Step::Tool(call) => {
                 if call.function.name == "find_tools" {
-                    let result = self.engine.discover(&call, &defs);
+                    let result =
+                        self.engine
+                            .discover_enabled(&call, &defs, selection.search.is_some());
                     self.engine.resolve(None, result, 0);
                 } else {
                     match self.plan(&call, &defs).await {

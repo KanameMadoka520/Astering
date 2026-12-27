@@ -48,7 +48,7 @@ impl Worker {
             return Err(ToolError::Denied);
         }
         let request: Find = serde_json::from_value(call.args()?).map_err(|_| ToolError::Invalid)?;
-        if request.query.chars().count() > 160 {
+        if request.query.chars().count() > 500 {
             return Err(ToolError::Invalid);
         }
         let mut selected = self.selected_mcp().await?;

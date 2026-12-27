@@ -90,11 +90,14 @@ async fn go(db: PgPool, _: String) {
         assert_eq!(body["system_prompt"], astering_agent_runtime::prompt(true));
         let raw = body["tool_schema"].as_str().unwrap();
         let tools: Vec<Value> = serde_json::from_str(raw).unwrap();
-        assert_eq!(tools.len(), if allowed { 7 } else { 6 });
+        assert_eq!(tools.len(), if allowed { 10 } else { 9 });
         assert_eq!(raw.contains("move_task"), allowed);
         assert!(
             raw.contains("find_tools")
-                && raw.contains("invoke_tool")
+                && raw.contains("delegate_tasks")
+                && raw.contains("web_search")
+                && raw.contains("find_mcp_tools")
+                && raw.contains("call_mcp_tool")
                 && raw.contains("ask_user")
                 && raw.contains("list_chat_attachments")
         );
@@ -466,7 +469,16 @@ impl Gateway for Fixture {
                 msg.tool_calls
                     .push(call("find_mcp_tools", json!({"server_id":"remote"})));
             } else {
-                msg.tool_calls.push(call("call_mcp_tool",json!({"server_id":"remote","tool_name":if m=="read"{"read"}else{"write"},"arguments":{"id":if m=="invalid"{0}else{7}}})));
+                let args = json!({"server_id":"remote","tool_name":if m=="read"{"read"}else{"write"},"arguments":{"id":if m=="invalid"{0}else{7}}});
+                let request = if tools.iter().any(|d| d.name == "invoke_tool") {
+                    call(
+                        "invoke_tool",
+                        json!({"name":"call_mcp_tool","arguments":args}),
+                    )
+                } else {
+                    call("call_mcp_tool", args)
+                };
+                msg.tool_calls.push(request);
             }
         } else if last.content == "over-context" {
             if messages.iter().any(|m| m.content.starts_with("obsolete")) {

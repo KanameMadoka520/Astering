@@ -94,7 +94,7 @@ fn discovery() -> Definition {
         description:
             "Discover an application contract by exact tool name or capability keywords. Then call invoke_tool. No mutations."
                 .into(),
-        parameters: json!({"type":"object","properties":{"query":{"type":"string","minLength":1,"maxLength":160},"limit":{"type":"integer","minimum":1,"maximum":5}},"required":["query"],"additionalProperties":false}),
+        parameters: json!({"type":"object","properties":{"query":{"type":"string","maxLength":12000},"limit":{"type":"integer","minimum":1,"maximum":5}},"required":["query"],"additionalProperties":false}),
     }
 }
 pub fn visible_tools(
@@ -244,8 +244,13 @@ impl State {
             self.result["first_text_ms"] = time.into();
             self.result["first_token_ms"] = time.into();
         }
-        self.pending
-            .extend(answer.message.tool_calls.iter().map(discovery::unpack));
+        self.pending.extend(
+            answer
+                .message
+                .tool_calls
+                .iter()
+                .map(|call| discovery::unpack(call, defs)),
+        );
         if self.pending.is_empty() {
             self.result["stage"] = "completed".into();
             self.result["reply"] = answer.message.content.clone().into();

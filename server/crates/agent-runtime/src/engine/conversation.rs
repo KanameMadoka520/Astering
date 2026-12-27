@@ -31,7 +31,7 @@ pub(super) fn catalog() -> [Definition; 4] {
             "ask_user",
             true,
             "Pause for missing details, never to authorize writes. Offer up to eight choices.",
-            json!({"question":{"type":"string","maxLength":1200},"choices":{"type":"array","maxItems":8,"items":{"type":"string","maxLength":250}}}),
+            json!({"question":{"type":"string","maxLength":12000},"choices":{"type":"array","maxItems":8,"items":{"type":"string","maxLength":250}}}),
             &["question"],
         ),
         tool(
@@ -82,11 +82,16 @@ pub(super) fn extend(defs: &mut Vec<Definition>, loaded: Option<&BTreeSet<String
     }
 }
 impl State {
+    /// Static settings preview, matching the .81 /ai/prompt contract. Dynamic
+    /// families describe protocols only. Never include a selected server,
+    /// its tools, or credentials. Actual turns always call definitions().
     pub fn conversation_catalog(options: &Options, domain: &[Definition]) -> Vec<Definition> {
         let names = domain.iter().map(|d| d.name.clone()).collect();
         let mut defs = visible_tools(options, domain, &names);
         extend(&mut defs, None);
-        super::discovery::advertise(&mut defs);
+        defs.extend(super::external::definitions());
+        defs.push(super::delegate::delegate_definition());
+        defs.push(super::search::search_definition(false));
         defs
     }
 
@@ -114,7 +119,7 @@ impl State {
         let input: Question =
             serde_json::from_value(call.args()?).map_err(|_| ToolError::Invalid)?;
         if input.question.trim().is_empty()
-            || input.question.chars().count() > 1200
+            || input.question.chars().count() > 12000
             || input.choices.len() > 8
             || input
                 .choices

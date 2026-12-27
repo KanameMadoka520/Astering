@@ -1,7 +1,7 @@
 use super::*;
 use crate::{Search, SearchReport, validate_query};
 
-fn search_definition(required: bool) -> Definition {
+pub(super) fn search_definition(required: bool) -> Definition {
     Definition {
         module: Module::ProjectTasks,
         effect: Effect::Read,

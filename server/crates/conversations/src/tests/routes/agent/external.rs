@@ -103,6 +103,29 @@ pub(super) async fn exercise(app: &Router, a: &str, b: &str, shared: &str) {
             assert!(r["actions"].as_array().unwrap().last().unwrap()["success"] == false)
         }
     }
+    let chat = api(
+        app,
+        b,
+        "POST",
+        BASE,
+        json!({"title":"external-envelope"}),
+        201,
+    )
+    .await;
+    let base = format!("{BASE}/{}", chat["id"].as_str().unwrap());
+    api(
+        app,
+        b,
+        "POST",
+        &format!("{base}/messages"),
+        run("read"),
+        201,
+    )
+    .await;
+    let row = wait_for(app, b, &base, "completed").await;
+    assert_eq!(row["result"]["actions"][1]["tool"], "call_mcp_tool");
+    assert_eq!(row["result"]["actions"][1]["success"], true);
+    assert_eq!(CALLS.load(Ordering::Acquire), 3);
     for revoked in [false, true] {
         let chat = api(app, b, "POST", BASE, json!({"title":"external"}), 201).await;
         let base = format!("{BASE}/{}", chat["id"].as_str().unwrap());
@@ -142,7 +165,7 @@ pub(super) async fn exercise(app: &Router, a: &str, b: &str, shared: &str) {
                     .contains("CONFLICT")
             )
         }
-        assert_eq!(CALLS.load(Ordering::Acquire), 2);
+        assert_eq!(CALLS.load(Ordering::Acquire), 3);
     }
     api(app, b, "POST", path, run("write"), 400).await;
 }

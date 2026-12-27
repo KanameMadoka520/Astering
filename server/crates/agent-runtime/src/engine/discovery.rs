@@ -4,19 +4,14 @@
 use super::*;
 
 const WRAPPER: &str = "invoke_tool";
-fn reserved(name: &str) -> bool {
+fn dynamic(name: &str) -> bool {
     matches!(
         name,
-        WRAPPER
-            | "find_tools"
-            | "find_mcp_tools"
-            | "call_mcp_tool"
-            | "delegate_tasks"
-            | "web_search"
+        "find_mcp_tools" | "call_mcp_tool" | "delegate_tasks" | "web_search"
     )
 }
 pub(super) fn domain_tool(name: &str) -> bool {
-    !reserved(name) && !conversation::builtin(name)
+    !dynamic(name) && !matches!(name, WRAPPER | "find_tools") && !conversation::builtin(name)
 }
 pub(super) fn advertise(defs: &mut Vec<Definition>) {
     if !defs.iter().any(|d| d.name == "find_tools") {
@@ -40,7 +35,7 @@ struct Invoke {
 /// Preserve the original wire name, ID, arguments and any provider-native
 /// message on the transcript. Only the execution queue gets the inner call.
 /// An invalid envelope stays wrapped and is rejected by locate().
-pub(super) fn unpack(call: &Call) -> Call {
+pub(super) fn unpack(call: &Call, visible: &[Definition]) -> Call {
     let mut result = call.clone();
     if call.function.name != WRAPPER || call.function.arguments.len() > 256 * 1024 {
         return result;
@@ -50,7 +45,12 @@ pub(super) fn unpack(call: &Call) -> Call {
     };
     if body.name.is_empty()
         || body.name.len() > 128
-        || reserved(&body.name)
+        || matches!(body.name.as_str(), WRAPPER | "find_tools")
+        // A dynamic family is not part of the domain catalogue. Unwrap it
+        // only if this very model request included both the transport and
+        // the opted-in function. The worker re-authorizes it at execution.
+        || (dynamic(&body.name) && !(visible.iter().any(|d| d.name == WRAPPER)
+            && visible.iter().any(|d| d.name == body.name)))
         || !body
             .name
             .bytes()
@@ -97,28 +97,46 @@ impl State {
         call: &Call,
         catalog: &[Definition],
     ) -> std::result::Result<Value, ToolError> {
-        if call.function.name != "find_tools" || call.function.arguments.len() > 2048 {
+        self.discover_enabled(call, catalog, false)
+    }
+
+    pub fn discover_enabled(
+        &mut self,
+        call: &Call,
+        catalog: &[Definition],
+        search_configured: bool,
+    ) -> std::result::Result<Value, ToolError> {
+        if self.needs_search() {
+            return Err(ToolError::Denied);
+        }
+        if call.function.name != "find_tools" || call.function.arguments.len() > 160 * 1024 {
             return Err(ToolError::Invalid);
         }
         let Search { query, limit } = serde_json::from_str::<Search>(&call.function.arguments)
             .map_err(|_| ToolError::Invalid)?;
         let limit = limit.unwrap_or(5);
-        if query.chars().count() > 160 || !(1..=5).contains(&limit) {
+        if query.chars().count() > 12000 || !(1..=5).contains(&limit) {
             return Err(ToolError::Invalid);
         }
         let q = query.to_lowercase();
         let terms: Vec<_> = q
             .split(|c: char| c.is_whitespace() || matches!(c, ',' | '，' | '/'))
             .filter(|term| !term.is_empty())
+            // Bound substring scans for pathological whitespace-separated
+            // queries. Long prompts stay legal but cannot multiply the work
+            // of every catalogue entry by thousands of individual terms.
+            .take(128)
             .collect();
         if terms.is_empty() {
             return Err(ToolError::Invalid);
         }
         let own = conversation::catalog();
+        let enabled = self.definitions(&[], search_configured);
         let mut matches: Vec<_> = catalog
             .iter()
             .filter(|d| domain_tool(&d.name) && self.input.allows(d))
             .chain(own.iter().filter(|_| self.interactive))
+            .chain(enabled.iter().filter(|d| dynamic(&d.name)))
             .filter_map(|d| {
                 let text = d.description.to_lowercase();
                 let (topic, prose) = text.split_once('·').unwrap_or(("", &text));
@@ -313,6 +331,60 @@ mod tests {
         assert!(s.result["operations"].as_array().unwrap().is_empty());
     }
     #[test]
+    fn preview_is_not_authority_and_dynamic_discovery_tracks_the_current_request() {
+        let (_, mut s, defs) = setup();
+        let query = |name| call(WRAPPER, json!({"name":name,"arguments":{"k":2}}));
+        let preview = State::conversation_catalog(&s.input, &defs);
+        assert!(preview.iter().all(|d| d.name != WRAPPER));
+        let names = [
+            "find_mcp_tools",
+            "call_mcp_tool",
+            "delegate_tasks",
+            "web_search",
+        ];
+        for name in names {
+            assert!(preview.iter().any(|d| d.name == name));
+            assert_eq!(unpack(&query(name), &preview).function.name, WRAPPER);
+            let contracts = s.discover(&load(name), &defs).unwrap();
+            assert_eq!(contracts["tools"], json!([]));
+        }
+        s.input.enable_subagents = true;
+        s.input.mcp_server_ids.push("private-server".into());
+        let visible = s.definitions(&defs, true);
+        for name in names {
+            let contracts = s.discover_enabled(&load(name), &defs, true).unwrap();
+            assert_eq!(contracts["tools"][0]["name"], name);
+            assert!(!contracts.to_string().contains("private-server"));
+            let inner = unpack(&query(name), &visible);
+            assert_eq!(inner.function.name, name);
+            assert_eq!(inner.args().unwrap(), json!({"k":2}));
+        }
+        s.input.enable_subagents = false;
+        s.input.mcp_server_ids.clear();
+        s.input.search_mode = crate::Search::Off;
+        for name in names {
+            let contracts = s.discover_enabled(&load(name), &defs, true).unwrap();
+            assert_eq!(contracts["tools"], json!([]));
+            assert_eq!(
+                unpack(&query(name), &s.definitions(&defs, true))
+                    .function
+                    .name,
+                WRAPPER
+            );
+        }
+        s.input.search_mode = crate::Search::Required;
+        assert!(matches!(
+            s.discover_enabled(&load("web_search"), &defs, true),
+            Err(ToolError::Denied)
+        ));
+        assert_eq!(
+            unpack(&query("web_search"), &s.definitions(&defs, true))
+                .function
+                .name,
+            WRAPPER
+        );
+    }
+    #[test]
     fn envelope_is_not_a_back_door_to_privileged_or_external_calls() {
         let (_, mut s, defs) = setup();
         for args in [
@@ -323,7 +395,7 @@ mod tests {
             json!({"name":"web_search","arguments":{}}),
             json!({"name":"delegate_tasks","arguments":{}}),
         ] {
-            let inner = unpack(&call(WRAPPER, args));
+            let inner = unpack(&call(WRAPPER, args), &s.definitions(&defs, false));
             assert_eq!(inner.function.name, WRAPPER);
             assert!(matches!(s.locate(&inner, &defs), Err(ToolError::Invalid)));
         }
