@@ -24,14 +24,13 @@ const TASK_FIELDS: &[&str] = &[
 ];
 fn schema(key: &str) -> Value {
     match key {
-        "id" | "project_id" | "view_id" | "bucket_id" | "task_id" | "page" => {
-            json!({"type":"integer","minimum":1})
+        "id" | "project_id" | "view_id" | "bucket_id" | "task_id" | "page" | "version_id" => {
+            json!({"type":"integer","minimum":1,"maximum":9007199254740991i64})
         }
-        "version_id" => json!({"type":"integer","minimum":1,"maximum":9007199254740991i64}),
         "per_page" => json!({"type":"integer","minimum":1,"maximum":50}),
         "kind" => json!({"type":"string","minLength":1,"maxLength":64,"pattern":"^[a-z_]+$"}),
         "entity_id" => {
-            json!({"type":"string","minLength":1,"maxLength":100,"pattern":"^[a-zA-Z0-9_:.=-]+$"})
+            json!({"type":"string","minLength":1,"maxLength":160,"pattern":"^[a-zA-Z0-9_:.=-]+$"})
         }
         "name" => json!({"type":"string","minLength":1,"maxLength":160}),
         "block_index" | "image_index" => json!({"type":"integer","minimum":0}),
@@ -73,14 +72,14 @@ fn schema(key: &str) -> Value {
         "month_day" => json!({"type":"integer","minimum":1,"maximum":31}),
         "unit" => json!({"type":"string","maxLength":40}),
         "target" => schema("version_id"),
-        "date" => json!({"type":"string","minLength":10,"maxLength":10,"format":"date"}),
+        "date" => json!({"type":"string","pattern":"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}),
         "revision" | "amount" => {
             json!({"type":"integer","minimum":0,"maximum":9007199254740991i64})
         }
         "year" => json!({"type":"integer","minimum":1970,"maximum":9998}),
         "month" => json!({"type":"integer","minimum":1,"maximum":12}),
         "label_id" | "other_task_id" | "user_id" => schema("version_id"),
-        "comment" => json!({"type":"string","minLength":1,"maxLength":64000}),
+        "comment" => json!({"type":"string","minLength":1,"maxLength":12000}),
         "relation_kind" => {
             json!({"type":"string","enum":["subtask","parenttask","related","blocking","blocked","precedes","follows"]})
         }
@@ -118,9 +117,9 @@ fn schema(key: &str) -> Value {
         | "expected_current_hash" => {
             json!({"type":"string","minLength":64,"maxLength":64,"pattern":"^[a-f0-9]{64}$"})
         }
-        "title" => json!({"type":"string","minLength":1,"maxLength":1024}),
+        "title" => json!({"type":"string","minLength":1,"maxLength":250}),
         "description" => {
-            json!({"type":"string","description":"HTML; replace only when requested.","maxLength":32768})
+            json!({"type":"string","description":"HTML; replace only when requested.","maxLength":12000})
         }
         "priority" => json!({"type":"integer","minimum":0,"maximum":5}),
         "hex_color" => json!({"type":"string","pattern":"^([0-9a-fA-F]{6})?$"}),
@@ -132,20 +131,20 @@ fn schema(key: &str) -> Value {
             json!({"type":"string","format":"date-time","description":"RFC3339 with offset. Clear with 0001-01-01T00:00:00Z."})
         }
         "all_day_start" | "all_day_end" => {
-            json!({"type":"string","description":"YYYY-MM-DD, end is exclusive; clear both with empty strings."})
+            json!({"type":"string","maxLength":10,"description":"YYYY-MM-DD, end is exclusive; clear both with empty strings."})
         }
-        "from" | "to" => json!({"type":"string","format":"date"}),
-        "query" | "filter" | "timezone" => json!({"type":"string","maxLength":1024}),
+        "from" | "to" => schema("date"),
+        "query" | "filter" | "timezone" => json!({"type":"string","maxLength":12000}),
         "repeat_after" => {
             json!({"type":"integer","minimum":0,"maximum":315360000,"description":"Seconds. Whole days for all-day tasks."})
         }
         "repeat_mode" => {
             json!({"type":"integer","enum":[0,1,2],"description":"0 interval, 1 monthly, 2 after completion"})
         }
-        "reminders" => json!({"type":"array","maxItems":64,"items":{"type":"object","properties":{
+        "reminders" => json!({"type":"array","maxItems":20,"items":{"type":"object","properties":{
             "reminder":{"type":"string","format":"date-time"},
-            "relative_to":{"type":"string","enum":["","start_date","end_date","due_date"]},
-            "relative_period":{"type":"integer","description":"Signed seconds from relative_to"}
+            "relative_to":{"type":"string","enum":["","start_date","end_date","due_date","routine_period_end"]},
+            "relative_period":{"type":"integer","minimum":-315360000,"maximum":315360000,"description":"Signed seconds from relative_to"}
         },"additionalProperties":false}}),
         _ => unreachable!("unknown field in built-in catalog"),
     }
@@ -184,6 +183,12 @@ fn entry(
         "list_buckets" | "list_view_tasks" | "reorder_view_tasks"
     ) {
         fields.insert("bucket_id".into(), schema("after_bucket_id"));
+    }
+    if (super::lanes::reads(name) || super::lanes::writes(name))
+        && !matches!(name, "list_view_tasks" | "reorder_view_tasks")
+    {
+        fields.insert("project_id".into(), json!({"type":"integer","minimum":-9_007_199_254_740_991i64,"maximum":9_007_199_254_740_991i64,
+        "description":"Real project ID or own saved filter ID below -1 from list_projects. Saved filter writes require no project allow-list and task mutations require access to the actual task project."}));
     }
     if matches!(name, "create_bucket" | "update_bucket") {
         fields.insert(
@@ -242,12 +247,27 @@ fn entry(
     }
     if name == "update_project_announcement" {
         fields.insert("title".into(), json!({"type":"string","maxLength":160}));
-        fields.insert("content".into(), json!({"type":"string","maxLength":64000}));
+        fields.insert("content".into(), json!({"type":"string","maxLength":12000}));
     }
     if matches!(name, "update_project" | "create_project") {
         fields.insert(
             "title".into(),
             json!({"type":"string","minLength":1,"maxLength":250}),
+        );
+    }
+    if matches!(name, "list_calendar_events" | "list_view_tasks") {
+        fields.insert(
+            "page".into(),
+            json!({"type":"integer","minimum":1,"maximum":10000000}),
+        );
+    }
+    if matches!(name, "configure_task_routine" | "list_calendar_events") {
+        fields.insert("timezone".into(), json!({"type":"string","maxLength":100}));
+    }
+    if name == "configure_task_routine" {
+        fields.insert(
+            "timezone".into(),
+            json!({"type":"string","minLength":1,"maxLength":100}),
         );
     }
     if name == "list_calendar_events" {

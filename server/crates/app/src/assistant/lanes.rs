@@ -37,6 +37,13 @@ fn int(args: &Value, key: &str, otherwise: i64) -> ToolResult<i64> {
             .ok_or(ToolError::Invalid),
     }
 }
+fn project(args: &Value) -> ToolResult<ProjectId> {
+    args["project_id"]
+        .as_i64()
+        .filter(|n| !matches!(n, 0 | -1) && n.unsigned_abs() <= 9_007_199_254_740_991)
+        .map(ProjectId)
+        .ok_or(ToolError::Invalid)
+}
 pub(super) async fn inspect(
     app: &Application,
     principal: &Principal,
@@ -44,7 +51,7 @@ pub(super) async fn inspect(
     args: &Value,
 ) -> ToolResult<Value> {
     let actor = Actor(principal.clone());
-    let p = ProjectId(number(args, "project_id")?);
+    let p = project(args)?;
     if name == "list_project_views" {
         return views(app, &actor, p).await.map_err(map_error);
     }
@@ -116,15 +123,30 @@ pub(super) async fn inspect(
         }
         "get_task_repeat_bucket" => {
             let (mut tx, acl) = app.snapshot(&actor).await.map_err(map_error)?;
-            acl.permission(p).map_err(map_error)?;
             let task = TaskId(number(args, "task_id")?);
-            if tasks::project_id(&mut tx, task).await.map_err(map_error)? != p {
-                return Err(ToolError::Denied);
-            }
+            let projected = if p.0 < -1 {
+                Some(
+                    board::saved::members(app, &actor, &mut tx, p, v)
+                        .await
+                        .map_err(map_error)?
+                        .require(task)
+                        .map_err(map_error)?
+                        .1,
+                )
+            } else {
+                acl.permission(p).map_err(map_error)?;
+                if tasks::project_id(&mut tx, task).await.map_err(map_error)? != p {
+                    return Err(ToolError::Denied);
+                }
+                None
+            };
             board::manual(&mut tx, p, v).await.map_err(map_error)?;
-            let result = mutations::inspect_policy(&mut tx, task, v)
+            let mut result = mutations::inspect_policy(&mut tx, task, v)
                 .await
                 .map_err(map_error)?;
+            if let Some(b) = projected {
+                result["bucket_id"] = json!(b);
+            }
             tx.commit().await.map_err(|_| ToolError::Unavailable)?;
             Ok(result)
         }
@@ -134,7 +156,23 @@ pub(super) async fn inspect(
 async fn views(app: &Application, actor: &Actor, p: ProjectId) -> crate::Result<Value> {
     use std::collections::BTreeMap;
     let (mut tx, acl) = app.snapshot(actor).await?;
-    acl.permission(p)?;
+    let saved = if p.0 < -1 {
+        let rule = crate::filters::rule(&mut tx, actor, p).await?;
+        let title = sqlx::query_scalar::<_, String>(
+            "SELECT title FROM saved_filters WHERE id=$1 AND owner_id=$2",
+        )
+        .bind(crate::filters::from_project(p)?)
+        .bind(actor.id())
+        .fetch_one(&mut *tx)
+        .await?;
+        Some(
+            json!({"title":title,"filter":rule.filter.chars().take(300).collect::<String>(),
+            "note":"This private board spans projects. Moving a task also requires permission to write its real project."}),
+        )
+    } else {
+        acl.permission(p)?;
+        None
+    };
     let rows = projects::fetch_views(&mut tx, &[p.0]).await?;
     let counts=sqlx::query_as::<_,(i64,i64)>("SELECT b.project_view_id,count(*) FROM buckets b JOIN project_views pv ON b.project_view_id=pv.id WHERE pv.project_id=$1 GROUP BY b.project_view_id").bind(p).fetch_all(&mut *tx).await?.into_iter().collect::<BTreeMap<_,_>>();
     tx.commit().await?;
@@ -165,5 +203,9 @@ async fn views(app: &Application, actor: &Actor, p: ProjectId) -> crate::Result<
             item
         })
         .collect::<Vec<_>>();
-    Ok(json!({"project_id":p,"total":views.len(),"views":views}))
+    let mut result = json!({"project_id":p,"total":views.len(),"views":views});
+    if let Some(filter) = saved {
+        result["saved_filter"] = filter;
+    }
+    Ok(result)
 }

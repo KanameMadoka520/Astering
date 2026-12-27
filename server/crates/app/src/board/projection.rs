@@ -12,7 +12,7 @@ fn search(q: &mut Query, s: &str) {
             .push(") in lower(t.title))>0");
     }
 }
-fn apply(q: &mut Query, source: &Value, v: ViewId, zone: &str) -> Result<()> {
+pub(super) fn apply(q: &mut Query, source: &Value, v: ViewId, zone: &str) -> Result<()> {
     search(q, source["s"].as_str().unwrap_or_default());
     tasks::filter::add(
         q,
@@ -84,7 +84,7 @@ async fn select(
 ) -> Result<(Value, Vec<Value>)> {
     let (mut tx, scope) = app.snapshot(actor).await?;
     let saved = if p.0 < -1 {
-        Some(crate::filters::rule(&mut tx, actor, p).await?)
+        Some(crate::filters::owned_rule(&mut tx, saved::owner(actor)?, p).await?)
     } else {
         scope.read_tasks(p)?;
         None

@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
 
 mod projection;
+pub(crate) mod saved;
 pub(crate) use projection::{inspect, legacy_groups};
 pub fn routes() -> Router<Application> {
     Router::new()
@@ -146,9 +147,14 @@ async fn create(
     Json(req): Json<Change>,
 ) -> Result<(StatusCode, Json<Value>)> {
     req.validate()?;
-    let mut tx = app.write(&actor, p).await?;
+    let mut tx = saved::write(&app, &actor, p).await?;
 
-    let item = create_in(&mut tx, actor.id(), p, v, req).await?;
+    let mut item = create_in(&mut tx, actor.id(), p, v, req).await?;
+    if p.0 < -1 {
+        saved::members(&app, &actor, &mut tx, p, v)
+            .await?
+            .fill(std::slice::from_mut(&mut item));
+    }
     tx.commit().await?;
     Ok((StatusCode::CREATED, app.envelope("Bucket", item)))
 }
@@ -191,9 +197,14 @@ async fn update(
     Json(req): Json<Change>,
 ) -> Result<Json<Value>> {
     req.validate()?;
-    let mut tx = app.write(&actor, p).await?;
+    let mut tx = saved::write(&app, &actor, p).await?;
 
-    let item = update_in(&mut tx, p, v, b, req).await?;
+    let mut item = update_in(&mut tx, p, v, b, req).await?;
+    if p.0 < -1 {
+        saved::members(&app, &actor, &mut tx, p, v)
+            .await?
+            .fill(std::slice::from_mut(&mut item));
+    }
     tx.commit().await?;
     Ok(app.envelope("Bucket", item))
 }
@@ -221,7 +232,7 @@ async fn remove(
     actor: SharedActor,
     Path((p, v, b)): Path<(ProjectId, ViewId, BucketId)>,
 ) -> Result<StatusCode> {
-    let mut tx = app.write(&actor, p).await?;
+    let mut tx = saved::write(&app, &actor, p).await?;
 
     remove_in(&mut tx, p, v, b).await?;
     tx.commit().await?;

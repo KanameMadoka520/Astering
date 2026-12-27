@@ -43,6 +43,7 @@ pub(crate) async fn read<S: Subject>(
     let (mut tx, scope) = app.snapshot(&actor).await?;
     let p = tasks::project_id(&mut tx, id).await?;
     scope.read_one(p)?;
+    let p = board::saved::task_view(&app, &actor, &mut tx, id, p, v, false).await?;
     board::manual(&mut tx, p, v).await?;
     let (_, policy) = current(&mut tx, id, v).await?;
     tx.commit().await?;
@@ -77,6 +78,7 @@ async fn change(
 ) -> Result<Json<Value>> {
     let (mut tx, p) = begin_task(&app, &actor, id, None).await?;
 
+    let p = board::saved::task_view(&app, &actor, &mut tx, id, p, v, true).await?;
     let item = apply(&mut tx, p, id, v, input).await?;
     tx.commit().await?;
     Ok(app.envelope("TaskRepeatBucketPolicy", item))
@@ -150,6 +152,24 @@ async fn first(
     .fetch_optional(db)
     .await?
     .ok_or_else(Problem::no_bucket)
+}
+pub(super) async fn saved_destination(
+    db: &mut PgConnection,
+    id: TaskId,
+    lane: &LaneView,
+    source: BucketId,
+) -> Result<Option<BucketId>> {
+    let recurring = sqlx::query_scalar::<_, bool>(
+        "SELECT coalesce(repeat_after,0)>0 OR coalesce(repeat_mode,0)=1 FROM tasks WHERE id=$1",
+    )
+    .bind(id)
+    .fetch_one(&mut *db)
+    .await?;
+    if !recurring {
+        return Ok(None);
+    }
+    let (_, policy) = current(db, id, lane.id).await?;
+    destination(db, lane, source, policy).await.map(Some)
 }
 async fn destination(
     db: &mut PgConnection,

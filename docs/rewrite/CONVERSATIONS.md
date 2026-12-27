@@ -477,3 +477,26 @@ nice -n15 tools/rewrite/lab run python3 -Bu server/crates/conversations/tests/le
 阿罗娜输入区支持触控和手写笔按住 350 毫秒说话，松开将最终结果放进草稿，向上或横向移动 72 像素可取消。最左端的麦克风也能向上取消。短按和桌面点击仅打开面板。录音权限尚未就绪、出现第二触点、指针捕获丢失、切换到后台和页面卸载时会放弃当前手势。录音提前达到时限时，先保留结果，松开确认后再写入。
 
 复用上节的浏览器隔离命令，`server/target/conversations-browser-chromium-hold2.log` 记录桌面鼠标长按不自动录音，320 像素移动端通过浏览器调试协议派发触摸，实际验证加载中松开、按住、松开、上滑取消和轻点。使用本地合成音频，不涉及物理设备授权弹窗。语音、对话和原生联动单测合计 564 条通过。
+
+## .81 工具预览与私人筛选看板
+
+用 .81 与 Rust 分别启动全新隔离实例，比对 SDK-055 的工具预览。工具名、入参、必填项、类型、枚举、字符串长度和数字上下界递归检查。四组权限下工具名分别为 90、35、19、9 项，两端完全相同。首轮旧版 90 项对新版 87 项，新版漏列网页搜索、子代理及两项 MCP，且把内部调用封装列作独立工具。现在预览仅列通用协议，实际请求仍按单次开关、可用连接和角色决定模型能看见及能调用的工具。找不到已授权的连接、强制搜索未完成、子代理再次委派及跨账户读取都不能通过封装调用绕开。MCP 更改和撤销后的旧审核结果不得执行。
+
+逐项比较中恢复了日常打卡周期结束提醒、时间范围、批量任务字段长度等约束。保留并逐项校验 64 处参数差异，包括哈希长度、整数精度、安全颜色、日期类型、标签标题及必要的非空校验。新任务没有已有附件，封面 ID 只能留空或填 0，关联附件后用更新工具指定。新建任务的可选初始栏目与完成状态属于扩展项。约束差异清单由 `verify_catalog.py` 中的 `reviewed` 显式校验。此检查覆盖调用契约，不代表每个现实服务商或操作副作用已经实机验收。
+
+9 项栏目管理工具可以使用本人的负编号筛选看板。读取按当前可访问项目和筛选表达式交集计算，个人筛选不自动赋予任何任务权限。移动和设置重复任务归位时先锁实际项目与任务，随后锁个人筛选和视图，再次核验成员、列、容量及权限。明确限定写入项目的请求不能改跨项目的个人筛选板。API 令牌只可通过获授对应看板操作的入口操作所属人的筛选。分享链接和日历凭据不能借用此权限。未命中筛选的任务与撤权后的旧记录不能写入或展示。
+
+`.81` 在隔离数据上移动命中筛选的任务也曾返回 HTTP 409 / 20250，要求另一个项目锁。Rust 服务同一用例正常移动，账户本人及精确授权的本人令牌返回 200，未命中任务返回 403，操作作用域不足返回 401，其他用户与他们的令牌均为 403。前端筛选界面单独验收。
+
+本机复测使用专用实验库和临时结构，不调用外部模型。先按上文准备 Go 目录契约、授权矩阵与隔离环境。
+
+```bash
+tools/rewrite/lab run python3 -Bu server/crates/conversations/tests/legacy/verify_catalog.py
+tools/rewrite/lab run python3 -Bu server/crates/conversations/tests/legacy/verify_saved.py
+cd server
+cargo test --locked -p astering-agent-runtime --lib
+cargo test --locked -p astering-conversations --all-features --lib private_profiles -- --ignored
+cargo test --locked -p astering --lib -- assistant:: --skip lab_domain_actions --skip lab_snapshot_actions --include-ignored --test-threads=1
+```
+
+对应本机证据位于 `server/target/conversations-{legacy-runtime-2,legacy-contract1,contract-4,filter-profile-5}.log`。运行时 29 项、会话 23 项及私有模型与共享连接联测通过。应用域含临时 PostgreSQL 的 18 项通过。负项目的令牌支持随后使用相同测试库的完整 .81 与 Rust HTTP 进程交叉验证。

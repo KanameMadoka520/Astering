@@ -3,6 +3,31 @@ fn request(name: &str, args: Value) -> Call {
     serde_json::from_value(json!({"id":"receipt-1","type":"function","function":{"name":name,"arguments":args.to_string()}})).unwrap()
 }
 #[test]
+fn task_reminders_match_legacy_limits_and_accept_routine_boundaries() {
+    let patch = |period: i64, count: usize| json!({"id":8,"reminders":vec![json!({"relative_to":"routine_period_end","relative_period":period});count]});
+    for (period, count, valid) in [
+        (-315360000, 20, true),
+        (315360000, 1, true),
+        (315360001, 1, false),
+        (-315360001, 1, false),
+        (0, 21, false),
+    ] {
+        let args = patch(period, count);
+        assert_eq!(
+            catalog::arguments(&request("update_task", args.clone())).is_ok(),
+            valid
+        );
+        let batch = json!({"updates":[{"id":8,"changes":{"reminders":args["reminders"]}}]});
+        assert_eq!(
+            catalog::arguments(&request("bulk_update_tasks", batch)).is_ok(),
+            valid
+        );
+    }
+    assert!(
+        catalog::arguments(&request("get_task", json!({"id":9_007_199_254_740_992i64}))).is_err()
+    );
+}
+#[test]
 fn arguments_are_not_grants() {
     for (name, args) in [
         ("create_task", json!({"title":"x","project_id":0})),

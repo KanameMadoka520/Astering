@@ -57,7 +57,7 @@ pub(crate) async fn check_capacity(
 ) -> Result<()> {
     require_capacity(occupancy(conn, v, b, p, id).await?, 1)
 }
-fn require_capacity((cap, count): (i64, i64), needed: i64) -> Result<()> {
+pub(crate) fn require_capacity((cap, count): (i64, i64), needed: i64) -> Result<()> {
     if cap > 0 && needed > cap - count {
         return Err(Problem::Request(
             StatusCode::PRECONDITION_FAILED,
@@ -279,13 +279,29 @@ pub async fn move_card(
     Json(req): Json<Move>,
 ) -> Result<Json<Value>> {
     let id = req.task_id;
-    let (mut tx, _) = begin_task(&app, &actor, id, Some(p)).await?;
+    let mut tx = begin_move(&app, &actor, id, p).await?;
 
     let result = move_in(&app, &actor, &mut tx, (p, v, b), req).await?;
     tx.commit().await?;
     Ok(app.envelope("TaskBucket", result))
 }
-/// Caller holds project/ancestor and task locks via begin_task.
+/// Never use a saved filter's ownership to authorize a task write.
+pub(crate) async fn begin_move(
+    app: &Application,
+    actor: &dyn Subject,
+    id: TaskId,
+    p: ProjectId,
+) -> Result<Tx> {
+    if p.0 < -1 {
+        board::saved::owner(actor)?;
+    }
+    let (mut tx, _) = begin_task(app, actor, id, (p.0 >= -1).then_some(p)).await?;
+    if p.0 < -1 {
+        board::saved::lock(&mut tx, actor, p).await?;
+    }
+    Ok(tx)
+}
+/// Caller holds project/ancestor and task locks via begin_move.
 pub(crate) async fn move_in(
     app: &Application,
     actor: &dyn Subject,
@@ -295,7 +311,12 @@ pub(crate) async fn move_in(
 ) -> Result<Value> {
     let id = req.task_id;
     let lane = board::manual(db, p, v).await?;
-    let (from, done, done_at) =
+    let saved = if p.0 < -1 {
+        Some(board::saved::members(app, actor, db, p, v).await?)
+    } else {
+        None
+    };
+    let (stored, done, done_at) =
         sqlx::query_as::<_, (Option<BucketId>, bool, Option<chrono::NaiveDateTime>)>(
             "SELECT b.bucket_id,coalesce(t.done,false),t.done_at FROM tasks t
         LEFT JOIN task_buckets b ON b.task_id=t.id AND b.project_view_id=$2 WHERE t.id=$1",
@@ -304,6 +325,13 @@ pub(crate) async fn move_in(
         .bind(v)
         .fetch_one(&mut *db)
         .await?;
+    let (actual, from) = match saved.as_ref() {
+        Some(members) => {
+            let (project, source) = members.require(id)?;
+            (project, Some(source))
+        }
+        None => (p, stored),
+    };
     let mut result = json!({"bucket_id":b,"project_view_id":v,"task_id":id,"repeat_return_mode":"","repeat_return_bucket_id":0,"task":null,"bucket":null});
     if req.from_bucket_id.is_some() && req.from_bucket_id != from {
         return Err(Problem::conflict());
@@ -317,16 +345,34 @@ pub(crate) async fn move_in(
     let mut returned = None;
     if from != Some(b) {
         if lane.done_id.0 > 0 && b == lane.done_id && !done {
-            returned = mark(app, actor, db, id, p, true, Some(v)).await?;
+            returned = mark(app, actor, db, id, actual, true, Some(v)).await?;
+            // Recurring completion updates the task's real boards. The
+            // optional source board is private and has a distinct policy.
+            if saved.is_some() {
+                returned =
+                    repeat::saved_destination(db, id, &lane, from.ok_or_else(Problem::no_bucket)?)
+                        .await?;
+            }
         } else if from == Some(lane.done_id) && done {
-            mark(app, actor, db, id, p, false, Some(v)).await?;
-        }
-        if returned.is_none() {
-            set_lane(db, v, b, p, id).await?;
+            mark(app, actor, db, id, actual, false, Some(v)).await?;
         }
     }
+    if let Some(members) = saved.as_ref() {
+        let target = returned.unwrap_or(b);
+        if from != Some(target) {
+            let limit = board::bucket(db, p, v, target).await?["limit"]
+                .as_i64()
+                .unwrap_or_default();
+            require_capacity((limit, members.count(target)), 1)?;
+        }
+        if stored != Some(target) {
+            set_lane(db, v, target, p, id).await?;
+        }
+    } else if from != Some(b) && returned.is_none() {
+        set_lane(db, v, b, p, id).await?;
+    }
     if let Some(before) = req.before_task_id.filter(|_| returned.is_none()) {
-        result["position"] = ordering::insert_before(db, p, v, b, id, before)
+        result["position"] = ordering::insert_before(db, p, v, b, id, before, saved.as_ref())
             .await?
             .into();
     }
@@ -335,6 +381,11 @@ pub(crate) async fn move_in(
         let actual = returned.unwrap_or(b);
         result["bucket_id"] = json!(actual);
         result["bucket"] = board::bucket(db, p, v, actual).await?;
+        if saved.is_some() {
+            board::saved::members(app, actor, db, p, v)
+                .await?
+                .fill(std::slice::from_mut(&mut result["bucket"]));
+        }
     }
     Ok(result)
 }

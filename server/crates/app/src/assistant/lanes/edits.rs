@@ -91,19 +91,20 @@ async fn locked(
     args: &Value,
 ) -> ToolResult<Checked> {
     let name = call.function.name.as_str();
-    let p = ProjectId(number(args, "project_id")?);
+    let p = project(args)?;
     let v = ViewId(number(args, "view_id")?);
     let task = args
         .get("task_id")
         .map(|_| number(args, "task_id").map(TaskId))
         .transpose()?;
     let mut tx = if let Some(t) = task {
-        mutations::begin_task(app, actor, t, Some(p))
+        mutations::begin_move(app, actor, t, p)
             .await
             .map_err(map_error)?
-            .0
     } else {
-        app.write(actor, p).await.map_err(map_error)?
+        board::saved::write(app, actor, p)
+            .await
+            .map_err(map_error)?
     };
     if name == "reorder_view_tasks" {
         let units = args["task_ids"]
@@ -133,7 +134,16 @@ async fn locked(
         });
     }
     let lane = board::manual(&mut tx, p, v).await.map_err(map_error)?;
-    let rows = board::buckets(&mut tx, p, v).await.map_err(map_error)?;
+    let mut rows = board::buckets(&mut tx, p, v).await.map_err(map_error)?;
+    let saved = if p.0 < -1 {
+        let members = board::saved::members(app, actor, &mut tx, p, v)
+            .await
+            .map_err(map_error)?;
+        members.fill(&mut rows);
+        Some(members)
+    } else {
+        None
+    };
     let layout = Layout {
         rows,
         default: lane.default_id.0,
@@ -144,11 +154,19 @@ async fn locked(
     let id = || number(args, "bucket_id").map(BucketId);
     let mut members = Vec::<i64>::new();
     if let Some(task) = task {
+        let projected = saved
+            .as_ref()
+            .map(|m| m.require(task))
+            .transpose()
+            .map_err(map_error)?;
         let item = tasks::one(&mut tx, actor, task).await.map_err(map_error)?;
         before["task"] = read::card(&item);
         before["policy"] = mutations::inspect_policy(&mut tx, task, v)
             .await
             .map_err(map_error)?;
+        if let Some((_, b)) = projected {
+            before["policy"]["bucket_id"] = json!(b);
+        }
     }
     let change = match name {
         "create_bucket" => layout.change(args, None, &mut after)?,
@@ -176,7 +194,11 @@ async fn locked(
             } else {
                 target
             };
-            members=sqlx::query_scalar("SELECT t.id FROM tasks t JOIN task_buckets tb ON tb.task_id=t.id AND tb.project_view_id=$2 WHERE t.project_id=$1 AND tb.bucket_id=$3 AND t.deleted_at IS NULL ORDER BY t.id").bind(p).bind(v).bind(b).fetch_all(&mut *tx).await.map_err(|_|ToolError::Unavailable)?;
+            members = if let Some(saved) = saved.as_ref() {
+                saved.ids(b)
+            } else {
+                sqlx::query_scalar("SELECT t.id FROM tasks t JOIN task_buckets tb ON tb.task_id=t.id AND tb.project_view_id=$2 WHERE t.project_id=$1 AND tb.bucket_id=$3 AND t.deleted_at IS NULL ORDER BY t.id").bind(p).bind(v).bind(b).fetch_all(&mut *tx).await.map_err(|_|ToolError::Unavailable)?
+            };
             before["bucket"] = summary(row);
             after["moved_task_count"] = members.len().into();
             after["destination_bucket_id"] = next.into();
@@ -187,12 +209,13 @@ async fn locked(
             Change::Remove(b, BucketId(next))
         }
         "set_view_buckets" => {
-            if Access::load(&mut tx, actor)
-                .await
-                .map_err(map_error)?
-                .permission(p)
-                .map_err(map_error)?
-                != 2
+            if saved.is_none()
+                && Access::load(&mut tx, actor)
+                    .await
+                    .map_err(map_error)?
+                    .permission(p)
+                    .map_err(map_error)?
+                    != 2
             {
                 return Err(ToolError::Denied);
             }
@@ -221,9 +244,17 @@ async fn locked(
             after["bucket_title"] = row["title"].clone();
             after["enters_done"] = (layout.done == b.0).into();
             if before["bucket_id"] != b.0 {
-                mutations::check_capacity(&mut tx, v, b, p, t)
-                    .await
+                if let Some(saved) = saved.as_ref() {
+                    mutations::require_capacity(
+                        (row["limit"].as_i64().unwrap_or_default(), saved.count(b)),
+                        1,
+                    )
                     .map_err(map_error)?;
+                } else {
+                    mutations::check_capacity(&mut tx, v, b, p, t)
+                        .await
+                        .map_err(map_error)?;
+                }
             }
             Change::Move(t, b)
         }
@@ -250,7 +281,8 @@ async fn locked(
     }
     let version = format!("{:x}", hash.finalize());
     let plan = Plan {
-        project_ids: vec![p.0],
+        // An account-level board never satisfies a project allow-list.
+        project_ids: if p.0 < -1 { vec![] } else { vec![p.0] },
         before,
         after,
         units: 1,
@@ -308,12 +340,18 @@ pub(in crate::assistant) async fn execute(
             .await
             .map_err(map_error)?,
         Change::Save(id, req, at) => {
-            let item = if let Some(b) = id {
+            let mut item = if let Some(b) = id {
                 board::update_in(&mut tx, p, v, b, req).await
             } else {
                 board::create_in(&mut tx, actor.id(), p, v, req).await
             }
             .map_err(map_error)?;
+            if p.0 < -1 {
+                board::saved::members(app, &actor, &mut tx, p, v)
+                    .await
+                    .map_err(map_error)?
+                    .fill(std::slice::from_mut(&mut item));
+            }
             let lanes = board::buckets(&mut tx, p, v).await.map_err(map_error)?;
             let index = lanes
                 .iter()

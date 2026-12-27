@@ -75,16 +75,7 @@ pub async fn position(
     if !pos.is_finite() || pos < 0. {
         return Err(Problem::invalid());
     }
-    if !sqlx::query_scalar::<_, bool>(
-        "SELECT exists(SELECT 1 FROM project_views WHERE id=$1 AND project_id=$2)",
-    )
-    .bind(v)
-    .bind(p)
-    .fetch_one(&mut *tx)
-    .await?
-    {
-        return Err(Problem::no_view());
-    }
+    board::saved::task_view(&app, &actor, &mut tx, id, p, v, true).await?;
     sqlx::query(
         "INSERT INTO task_positions(task_id,project_view_id,position) VALUES ($1,$2,$3)
         ON CONFLICT(task_id,project_view_id) DO UPDATE SET position=excluded.position",
@@ -123,16 +114,21 @@ pub(super) async fn insert_before(
     b: BucketId,
     id: TaskId,
     before: TaskId,
+    saved: Option<&board::saved::Members>,
 ) -> Result<f64> {
     if before == id || before.0 < 0 {
         return Err(Problem::invalid());
     }
-    let entries = sqlx::query_as::<_, (TaskId, Option<f64>)>("SELECT t.id,pos.position
+    let entries = if let Some(members) = saved {
+        members.entries(b, id)
+    } else {
+        sqlx::query_as::<_, (TaskId, Option<f64>)>("SELECT t.id,pos.position
        FROM task_buckets tb JOIN tasks t ON tb.task_id=t.id AND t.project_id=$1 AND t.deleted_at IS NULL
        LEFT JOIN task_positions pos ON t.id=pos.task_id AND pos.project_view_id=$2
        WHERE tb.project_view_id=$2 AND tb.bucket_id=$3 AND t.id<>$4
        ORDER BY pos.position,t.id")
-       .bind(p).bind(v).bind(b).bind(id).fetch_all(&mut *conn).await?;
+       .bind(p).bind(v).bind(b).bind(id).fetch_all(&mut *conn).await?
+    };
     let at = if before.0 == 0 {
         entries.len()
     } else {

@@ -171,6 +171,11 @@ async fn record(db: &mut PgConnection, uid: i64, id: i64, lock: bool) -> Result<
 }
 pub(crate) async fn rule(db: &mut PgConnection, actor: &dyn Subject, p: ProjectId) -> Result<Rule> {
     let uid = actor.human().ok_or_else(Problem::denied)?.id();
+    owned_rule(db, uid, p).await
+}
+// A scoped board credential has already passed its own exact route check.
+// Keep the non-board reader above limited to interactive users.
+pub(crate) async fn owned_rule(db: &mut PgConnection, uid: i64, p: ProjectId) -> Result<Rule> {
     let value = sqlx::query_scalar::<_, Value>(
         "SELECT filters FROM saved_filters WHERE id=$1 AND owner_id=$2",
     )

@@ -286,3 +286,10 @@ mod batch_checks;
 async fn real_batch_actions() {
     isolated(batch_checks::run).await;
 }
+
+mod saved_checks;
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "ASTERING_TEST_PG must point at isolated conversations"]
+async fn real_saved_board_actions() {
+    isolated(saved_checks::run).await;
+}
