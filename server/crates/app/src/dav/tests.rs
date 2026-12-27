@@ -88,7 +88,37 @@ fn folded_utf8_and_article_formatting() {
         json!(title)
     );
     assert_eq!(
-        calendar::markdown("<p>Test <strong>你好</strong> &amp; text</p><p>More</p>").unwrap(),
+        astering_richtext::markdown("<p>Test <strong>你好</strong> &amp; text</p><p>More</p>")
+            .unwrap(),
         "Test **你好** & text\n\nMore"
     );
+}
+
+#[test]
+fn article_text_is_separate_from_parameters_and_alarm() {
+    let t = task(concat!(
+        "DESCRIPTION;ALTREP=\"cid:part;value=x\";VALUE=TEXT;charset=utf-8:",
+        "甲\\,乙\\;丙\\n\\\\n \"x:y\"\r\n\t星\r\n",
+        "BEGIN:VALARM\r\nTRIGGER:-PT5M\r\nDESCRIPTION:Alarm only\r\nEND:VALARM"
+    ))
+    .unwrap();
+    assert_eq!(t.fields["description"], json!("甲,乙;丙\n\\n \"x:y\"星"));
+    assert_eq!(
+        task("DESCRIPTION:").unwrap().fields["description"],
+        json!("")
+    );
+    assert!(
+        !task("SUMMARY:test")
+            .unwrap()
+            .fields
+            .contains_key("description")
+    );
+    for params in [
+        "ENCODING=BASE64",
+        "VALUE=BINARY",
+        "CHARSET=GBK",
+        "ALTREP=\"cid:open",
+    ] {
+        assert!(task(&format!("DESCRIPTION;{params}:body")).is_err());
+    }
 }

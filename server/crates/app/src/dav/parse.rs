@@ -131,6 +131,18 @@ fn period(raw: &str) -> Result<i64> {
     }
     Ok(if neg { -total } else { total })
 }
+// ALTREP and other quoted parameters can contain both separators. Treat
+// their values as opaque metadata, never as the beginning of the article.
+fn separator(delimiter: char) -> impl FnMut(char) -> bool {
+    let mut quoted = false;
+    move |ch| {
+        if ch == '"' {
+            quoted = !quoted;
+        }
+        !quoted && ch == delimiter
+    }
+}
+
 fn parse_lines(raw: &str) -> Result<Lines> {
     if raw.contains('\0') {
         return Err(invalid());
@@ -155,11 +167,11 @@ fn parse_lines(raw: &str) -> Result<Lines> {
         if complete {
             return Err(invalid());
         }
-        let (meta, v) = line.split_once(':').ok_or_else(invalid)?;
+        let (meta, v) = line.split_once(separator(':')).ok_or_else(invalid)?;
         if meta.len() > 4096 {
             return Err(invalid());
         }
-        let mut keys = meta.split(';');
+        let mut keys = meta.split(separator(';'));
         let name = keys.next().ok_or_else(invalid)?.to_ascii_uppercase();
         let scope = chain.last().map(String::as_str);
         match name.as_str() {
@@ -377,6 +389,20 @@ pub(super) fn edit(input: &[u8], uid: &str) -> Result<Edit> {
     }
     for (key, name) in [("SUMMARY", "title"), ("DESCRIPTION", "description")] {
         if let Some(t) = f.get(key) {
+            // Unsupported binary or encoded content cannot replace a text
+            // field safely. Reject the entire PUT before taking a write lock.
+            for (param, supported) in [
+                ("VALUE", "TEXT"),
+                ("ENCODING", "8BIT"),
+                ("CHARSET", "UTF-8"),
+            ] {
+                if t.params
+                    .get(param)
+                    .is_some_and(|v| !v.eq_ignore_ascii_case(supported))
+                {
+                    return Err(invalid());
+                }
+            }
             fields.insert(name, json!(unescape(&t.value)));
         }
     }

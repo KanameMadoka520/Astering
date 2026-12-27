@@ -74,6 +74,12 @@ pub struct CalendarUser {
     credential: Credential,
 }
 impl CalendarUser {
+    /// Only a local password has the account directory scope. A calendar
+    /// credential or scoped token can still submit literal @handles.
+    pub fn allows_mentions(&self) -> bool {
+        matches!(&self.credential, Credential::Password(Proof::Local(_)))
+    }
+
     pub fn id(&self) -> i64 {
         self.id
     }

@@ -49,7 +49,7 @@ pub(super) async fn store(
         return Ok(StatusCode::NO_CONTENT.into_response());
     };
     let id = if let Some((id, _)) = current.first() {
-        prepare(&mut tx, *id, &mut edit).await?;
+        prepare(&mut tx, actor, p, *id, &mut edit).await?;
         let ops = edit
             .fields
             .into_iter()
@@ -70,7 +70,7 @@ pub(super) async fn store(
         if sqlx::query_scalar::<_,bool>("SELECT exists(SELECT FROM tasks WHERE uid=$1 AND deleted_at IS NULL AND project_id=ANY($2))").bind(&uid).bind(visible).fetch_one(&mut *tx).await?{
             return Err(missing())
         }
-        prepare_html(&mut edit, None).await?;
+        prepare_html(&mut tx, actor, &mut edit, None).await?;
         create(&mut tx, actor, p, &uid, json!(edit.fields)).await?
     };
     if let Some(selected) = edit.labels {
@@ -120,43 +120,58 @@ async fn create(
     let item = mutations::create_in(db, actor, p, task, uid).await?;
     Ok(TaskId(item["id"].as_i64().ok_or_else(invalid)?))
 }
-async fn prepare_html(edit: &mut Edit, before: Option<String>) -> Result<()> {
+async fn prepare_html(
+    db: &mut PgConnection,
+    actor: &CalendarUser,
+    edit: &mut Edit,
+    before: Option<String>,
+) -> Result<()> {
     let Some(Value::String(raw)) = edit.fields.remove("description") else {
         return Ok(());
     };
-    if raw.len() > 1_000_000 {
-        return Err(invalid());
-    }
-    let html = tokio::task::spawn_blocking(move || {
-        use pulldown_cmark::{Event, Options, Parser, html};
+    // A client may reformat Markdown even when only editing the title.
+    // Avoid replacing richer editor HTML on those calendar round trips.
+    let can_resolve = actor.allows_mentions();
+    let pending = crate::markup::convert(move || {
         if let Some(article) = before
-            && calendar::markdown(&article)? == raw
+            && !astering_richtext::changed::changed(&article, &raw).map_err(|_| invalid())?
         {
             return Ok(None);
         }
-        let items = Parser::new_ext(&raw, Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES)
-            .map(|event| match event {
-                Event::Html(t) | Event::InlineHtml(t) => Event::Text(t),
-                v => v,
-            });
-        let mut output = String::new();
-        html::push_html(&mut output, items);
-        Ok::<_, Problem>(Some(output))
+        let mut names = BTreeSet::new();
+        if can_resolve {
+            astering_richtext::collect_names(&raw, &mut names).map_err(|_| invalid())?;
+        }
+        Ok(Some((raw, names)))
     })
-    .await
-    .map_err(|_| limit())??;
-    if let Some(html) = html {
+    .await?;
+    if let Some((raw, names)) = pending {
+        let names = crate::markup::names(db, actor.id(), names).await?;
+        let html = crate::markup::convert(move || {
+            astering_richtext::changed::render(&raw, &names).map_err(|_| invalid())
+        })
+        .await?;
         edit.fields.insert("description", json!(html));
     }
     Ok(())
 }
-async fn prepare(db: &mut PgConnection, id: TaskId, edit: &mut Edit) -> Result<()> {
-    let (body, mode, seconds): (Option<String>, i32, Option<i64>) =
-        sqlx::query_as("SELECT description,repeat_mode,repeat_after FROM tasks WHERE id=$1")
-            .bind(id)
-            .fetch_one(&mut *db)
-            .await?;
-    prepare_html(edit, body).await?;
+async fn prepare(
+    db: &mut PgConnection,
+    actor: &CalendarUser,
+    p: ProjectId,
+    id: TaskId,
+    edit: &mut Edit,
+) -> Result<()> {
+    let (body, mode, seconds): (Option<String>, i32, Option<i64>) = sqlx::query_as(
+        "SELECT CASE WHEN $3 THEN description END, repeat_mode, repeat_after
+                       FROM tasks WHERE id=$1 AND project_id=$2 AND deleted_at IS NULL",
+    )
+    .bind(id)
+    .bind(p)
+    .bind(edit.fields.contains_key("description"))
+    .fetch_one(&mut *db)
+    .await?;
+    prepare_html(db, actor, edit, body).await?;
     // The exported INTERVAL cannot encode .81's repeat-from-completion mode.
     if mode == 2 && edit.fields.get("repeat_after") == Some(&json!(seconds)) {
         edit.fields.remove("repeat_mode");

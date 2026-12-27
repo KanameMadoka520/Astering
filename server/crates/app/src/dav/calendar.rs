@@ -5,7 +5,6 @@ use super::{
     *,
 };
 use chrono::{Datelike, NaiveDate};
-use lol_html::{RewriteStrSettings, element, html_content::ContentType, rewrite_str};
 use std::fmt::Write;
 
 type Time = NaiveDateTime;
@@ -42,75 +41,6 @@ struct Extra {
     labels: Vec<String>,
     links: Vec<(String, String)>,
     alarms: Vec<Alarm>,
-}
-
-pub(super) fn markdown(input: &str) -> Result<String> {
-    if !input.contains('<') {
-        return Ok(input.to_owned());
-    }
-    let body = rewrite_str(
-        input,
-        RewriteStrSettings {
-            element_content_handlers: vec![element!("*", |e| {
-                let (prefix, suffix) = match e.tag_name().as_str() {
-                    "br" => ("\n", ""),
-                    "p" | "div" | "pre" => ("", "\n\n"),
-                    "li" => ("- ", "\n"),
-                    "strong" | "b" => ("**", "**"),
-                    "i" | "em" => ("*", "*"),
-                    "s" | "del" => ("~~", "~~"),
-                    "h1" => ("# ", "\n\n"),
-                    "h2" => ("## ", "\n\n"),
-                    "h3" => ("### ", "\n\n"),
-                    "blockquote" => ("> ", "\n"),
-                    "code" => ("\x60", "\x60"),
-                    "style" | "script" => {
-                        e.remove();
-                        return Ok(());
-                    }
-                    "img" | "a" => {
-                        let image = e.tag_name() == "img";
-                        let path = e
-                            .get_attribute(if image { "src" } else { "href" })
-                            .unwrap_or_default();
-                        if image {
-                            e.before(
-                                &format!(
-                                    "![{}]({})",
-                                    e.get_attribute("alt").unwrap_or_default(),
-                                    path
-                                ),
-                                ContentType::Text,
-                            );
-                        } else if !path.is_empty() {
-                            e.before("[", ContentType::Text);
-                            e.after(&format!("]({path})"), ContentType::Text);
-                        }
-                        ("", "")
-                    }
-                    _ => ("", ""),
-                };
-                if !prefix.is_empty() {
-                    e.before(prefix, ContentType::Text)
-                }
-                if !suffix.is_empty() {
-                    e.after(suffix, ContentType::Text)
-                }
-                e.remove_and_keep_content();
-                Ok(())
-            })],
-            ..RewriteStrSettings::default()
-        },
-    )
-    .map_err(|_| invalid())?;
-    Ok(body
-        .trim()
-        .replace("&nbsp;", " ")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&amp;", "&"))
 }
 
 fn text(input: &str) -> String {
@@ -182,7 +112,8 @@ fn todo(task: &Todo, more: Extra) -> Result<String> {
             }
         }
     }
-    let body = markdown(task.description.as_deref().unwrap_or_default())?;
+    let body = astering_richtext::markdown(task.description.as_deref().unwrap_or_default())
+        .map_err(|_| invalid())?;
     if !body.is_empty() {
         let _ = writeln!(doc, "DESCRIPTION:{}", text(&body));
     }
@@ -316,7 +247,7 @@ pub(super) async fn contents(
         for a in alarms {
             extra.entry(a.task_id).or_default().alarms.push(a);
         }
-        let batch = tokio::task::spawn_blocking(move || {
+        let batch = crate::markup::convert(move || {
             let mut rows = Vec::with_capacity(tasks.len());
             for task in tasks {
                 let body = todo(&task, extra.remove(&task.id).unwrap_or_default())?;
@@ -328,8 +259,7 @@ pub(super) async fn contents(
             }
             Ok((total, rows))
         })
-        .await
-        .map_err(|_| limit())??;
+        .await?;
         total = batch.0;
         contents.extend(batch.1);
     }
