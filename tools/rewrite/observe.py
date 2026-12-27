@@ -34,7 +34,7 @@ SINGLE = 'board calendar cover deletion features labels project relations repeat
 # These own their disposable databases and launch the old and new processes.
 PAIRED = '''assignees automations bulk checklist discussion duplicate edits export filters import
             layouts legacy lifecycle mail mcp order ownership project_copy routine subtasks task_search webhooks bark'''.split()
-CROSS = 'assignee_contention automations_clock legacy_grants project_keys webhooks_queue read_matrix anonymous_http subtasks_scale media_lifecycle comment_contention agent_lifecycle'.split()
+CROSS = 'assignee_contention automations_clock legacy_grants project_keys webhooks_queue read_matrix anonymous_http subtasks_scale media_lifecycle comment_contention agent_lifecycle shared_records'.split()
 # Existing identity fixture. No destructive tests, external services or licence overrides.
 MODULES = '''admin client_notifications collaboration compass dav drive notes notifications
              realtime retirement shares showcase system time_entries tokens versions'''.split()

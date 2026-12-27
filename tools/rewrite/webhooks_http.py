@@ -44,14 +44,18 @@ def exercise(base, previous, write):
         if rust:
             assert len(records['items'])==1
             url=endpoint+'/'+str(records['items'][0]['id'])
-            req(url,{'events':[second]},'PUT',who=editor if mine else reader,status=403)
+            req(url,dict(data,events=[second]),'PUT',who=editor if mine else reader,status=403)
             req(url,method='DELETE',who=stranger,status=403)
             req(endpoint,dict(data,events=['task.created' if mine else 'x']),status=422)
             req(endpoint,dict(data,target_url='https://name:password@example.invalid/'),status=422)
             req(endpoint,dict(data,events=[]),status=422)
             if mine:
-                req(url,{'events':['task.created']},'PUT',status=422)
-            req(url,{'events':[second]},'PUT')
+                req(url,dict(data,events=['task.created']),'PUT',status=422)
+            req(url,{'events':[event]},'PUT',status=422)
+            req(url,dict(data,target_url='bad URL'),'PUT',status=422)
+            unchanged=req(endpoint)['items'][0]
+            assert unchanged['events']==[second] and unchanged['target_url']==data['target_url']
+            req(url,dict(data,events=[second]),'PUT')
         record=req(endpoint, data,status=201)
         hidden(record)
         saved = endpoint + '/' + str(record['id'])
@@ -64,7 +68,7 @@ def exercise(base, previous, write):
         if rust:
             assert result['total']==2 and result['total_pages']==2
             bad=(project if mine else personal)+'/'+str(record['id'])
-            req(bad,{'events':['task.overdue']},'PUT',status=403)
+            req(bad,dict(data,events=['task.created' if mine else 'task.overdue']),'PUT',status=403)
             req(bad,method='DELETE',status=403)
             tmp=req(endpoint,dict(data,user_id=999,project_id=8,id=1),status=201)
             assert tmp['project_id']==(0 if mine else 9)

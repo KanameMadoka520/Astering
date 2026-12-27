@@ -158,6 +158,7 @@ impl Subscription {
 struct Target {
     #[serde(flatten)]
     subscription: Subscription,
+    #[serde(default)]
     target_url: String,
     #[serde(default)]
     secret: String,
@@ -266,10 +267,12 @@ async fn update(
     State(app): State<Application>,
     actor: AccountActor,
     Path(route): Path<Route>,
-    Json(changes): Json<Subscription>,
+    Json(changes): Json<Target>,
 ) -> Result<Json<Value>> {
+    // .81 requires a complete target on PUT, but only the event selection
+    // is mutable. Never move an existing secret to a caller-supplied URL.
+    changes.validate(route.project.is_none())?;
     let (mut tx, scope) = route.scope(&app, &actor, true).await?;
-    changes.validate(scope.user > 0)?;
     let id = route.id()?;
     if sqlx::query(&format!(
         "UPDATE webhooks w SET events=to_json($4::text[]),updated=now() WHERE {SCOPE} AND w.id=$3"
@@ -277,7 +280,7 @@ async fn update(
     .bind(scope.project)
     .bind(scope.user)
     .bind(id)
-    .bind(changes.events)
+    .bind(changes.subscription.events)
     .execute(&mut *tx)
     .await?
     .rows_affected()
@@ -323,6 +326,18 @@ mod tests {
             assert_eq!(change.validate(true).is_ok(), DIRECT.contains(e));
         }
     }
+    #[test]
+    fn update_requires_a_valid_target() {
+        for target in [None, Some(""), Some("not a URL"), Some("https://a@b")] {
+            let mut input = serde_json::json!({"events":["task.created"]});
+            if let Some(value) = target {
+                input["target_url"] = value.into();
+            }
+            let change: Target = serde_json::from_value(input).unwrap();
+            assert!(change.validate(false).is_err());
+        }
+    }
+
     #[test]
     fn constrained_url() {
         for bad in [

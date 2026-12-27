@@ -70,7 +70,7 @@ def exercise(db, files):
             assert target==row['target_url']
             req('/projects/9/tasks',dict(title='Relay from Rust'),status=201)
             assert sql(f"SELECT payload#>>'{{data,doer,id}}' FROM {table} WHERE event_name='task.created' LIMIT 1")=='4'
-            req(project+'/'+str(row['id']), {'events':['task.created']}, 'PUT')
+            req(project+'/'+str(row['id']), {'target_url':target,'events':['task.created']}, 'PUT')
         with new(db,files,hook_mode='worker') as base:
             # Receiver is a disallowed loopback address. Nothing can be sent.
             until = time.monotonic()+15
