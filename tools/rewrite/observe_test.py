@@ -1,5 +1,6 @@
 """Offline tests for the SDK witness mapper and privacy boundary."""
 import ipaddress
+import requests
 import json
 from pathlib import Path
 import tempfile
@@ -26,6 +27,13 @@ class Witness(unittest.TestCase):
         self.assertIsNone(match('PUT','/api/v2/tasks//'))
         self.assertIsNone(match('GET','/api/v1/tasks/42'))
         self.assertIsNone(match('OPTIONS','/api/v2/tasks/42'))
+
+    def test_interrupted_calls_are_diagnosable_but_never_counted(self):
+        req = requests.Request('GET', 'http://127.0.0.1:32100/api/v2/tasks/123?q=do-not-log').prepare()
+        error = requests.ConnectionError('do-not-log')
+        self.tracker.failed(req, error)
+        self.assertEqual(error.astering_method,'SDK-245')
+        self.assertFalse(self.tracker.seen)
 
     def test_excludes_outside_services_and_redacts_values(self):
         for url in ('https://example.test', 'http://127.0.0.1:80', 'http://172.31.0.9:3456'):

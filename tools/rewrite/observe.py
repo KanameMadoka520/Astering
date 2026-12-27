@@ -123,11 +123,23 @@ class Observer:
             with self.lock:
                 self.seen[key, server].add(code)
 
+    def failed(self,request,error):
+        """Only report the fixed catalogue identity and transport exception class."""
+        path = urlsplit(request.url).path
+        key = self.match(request.method, path)
+        if key and isinstance(error, requests.RequestException):
+            # Leave actual requests, headers and exception text out of logs.
+            error.astering_method = key
+
     def hook(self):
         send = requests.adapters.HTTPAdapter.send
 
         def observe(adapter, request, *args, **kwargs):
-            result = send(adapter, request, *args, **kwargs)
+            try:
+                result = send(adapter, request, *args, **kwargs)
+            except requests.RequestException as error:
+                self.failed(request, error)
+                raise
             self.record(request.method, request.url, result.status_code)
             return result
         return patch.object(requests.adapters.HTTPAdapter, 'send', observe)
@@ -203,6 +215,15 @@ def run(args, folder):
             # exception strings. Only persist code locations and the exception class.
             frames = traceback.extract_tb(exc.__traceback__)
             summary = [type(exc).__name__]
+            cause = exc
+            for _ in range(5):
+                if cause is None:
+                    break
+                key = getattr(cause, "astering_method", None)
+                if isinstance(cause, requests.RequestException) and key and re.fullmatch(r"SDK-[0-9]{3}",key):
+                    summary.append(key+" "+type(cause).__name__)
+                    break
+                cause = cause.__cause__
             if isinstance(exc, AssertionError) and len(exc.args)==1 and isinstance(exc.args[0], tuple):
                 summary.extend('http ' + str(code) for code in exc.args[0]
                                if type(code) is int and 100 <= code <= 599)
