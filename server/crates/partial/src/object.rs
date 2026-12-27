@@ -25,6 +25,14 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
     }
 }
 
+/// Opt in only for .81 fields where JSON null means the type's zero value.
+/// A zero revision still requires an exact match against the original state.
+pub fn empty_if_null<'de, T: Default + Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<T, D::Error> {
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+}
+
 pub fn named<'de, T: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> Result<T, D::Error> {
     Object::<T>::deserialize(d).map(|Object(t)| t)
 }

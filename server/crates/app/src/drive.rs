@@ -519,11 +519,7 @@ enum Action {
     Purge,
 }
 
-fn empty_if_null<'de, T: Default + Deserialize<'de>, D: serde::Deserializer<'de>>(
-    d: D,
-) -> std::result::Result<T, D::Error> {
-    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
-}
+use crate::object::empty_if_null;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

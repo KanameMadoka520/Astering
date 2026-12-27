@@ -31,6 +31,7 @@ pub(super) enum Message {
     Address,
     Key,
     Credentials,
+    Required,
 }
 impl Message {
     fn error(self, headers: &HeaderMap) -> Problem {
@@ -43,6 +44,11 @@ impl Message {
                     .is_some_and(|v| v.eq_ignore_ascii_case("zh"))
             });
         let (code, en, cn) = match self {
+            Self::Required => (
+                400,
+                "Provide the port, authentication type and TLS mode.",
+                "请填写端口，并选择认证方式和 TLS 模式。",
+            ),
             Self::Forbidden => (
                 403,
                 "Only site-settings administrators can manage SMTP.",
@@ -155,32 +161,28 @@ impl Runtime {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Update {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::object::empty_if_null")]
     enabled: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::object::empty_if_null")]
     host: String,
-    #[serde(default)]
-    port: u16,
-    #[serde(default)]
+    port: Option<u16>,
+    #[serde(default, deserialize_with = "crate::object::empty_if_null")]
     username: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::object::empty_if_null")]
     password: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::object::empty_if_null")]
     clear_password: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::object::empty_if_null")]
     from_email: String,
-    #[serde(default)]
-    auth_type: String,
-    #[serde(default)]
-    tls_mode: String,
-    #[serde(default)]
+    auth_type: Option<String>,
+    tls_mode: Option<String>,
+    #[serde(default, deserialize_with = "crate::object::empty_if_null")]
     skip_tls_verify: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::object::empty_if_null")]
     revision: i64,
     #[serde(rename = "$schema")]
-    _schema: Option<String>,
-    #[serde(rename = "source")]
-    _source: Option<String>,
+    _schema: Option<serde::de::IgnoredAny>,
+    source: Option<String>,
     #[serde(rename = "has_password")]
     _has_password: Option<bool>,
 }
@@ -191,21 +193,32 @@ impl Drop for Update {
 }
 impl Update {
     fn valid(&self) -> bool {
-        self.port != 0
+        self.port != Some(0)
             && self.host.chars().count() <= 253
             && self.username.chars().count() <= 320
             && self.from_email.chars().count() <= 320
             && self.password.chars().count() <= 4096
             && matches!(
-                self.auth_type.as_str(),
-                "plain" | "login" | "cram-md5" | "none"
+                self.auth_type.as_deref(),
+                None | Some("plain" | "login" | "cram-md5" | "none")
             )
-            && matches!(self.tls_mode.as_str(), "auto" | "starttls" | "tls")
+            && matches!(
+                self.tls_mode.as_deref(),
+                None | Some("auto" | "starttls" | "tls")
+            )
+            && matches!(self.source.as_deref(), None | Some("environment" | "saved"))
     }
     pub(super) fn apply(mut self, mut old: Runtime) -> std::result::Result<Runtime, Message> {
         if self.revision != old.revision {
             return Err(Message::Conflict);
         }
+        // A missing protocol field is a domain error after checking the
+        // revision. Invalid values already failed schema validation above.
+        let (Some(port), Some(auth_type), Some(tls_mode)) =
+            (self.port, self.auth_type.take(), self.tls_mode.take())
+        else {
+            return Err(Message::Required);
+        };
         let host = self.host.trim();
         let username = self.username.trim();
         let sender = self.from_email.trim();
@@ -241,12 +254,12 @@ impl Update {
         let next = Runtime {
             enabled: self.enabled,
             host: host.to_owned(),
-            port: self.port,
+            port,
             username: username.to_owned(),
             password,
             from_email: sender.to_owned(),
-            auth_type: std::mem::take(&mut self.auth_type),
-            tls_mode: std::mem::take(&mut self.tls_mode),
+            auth_type,
+            tls_mode,
             skip_tls_verify: self.skip_tls_verify,
             revision: old.revision.checked_add(1).ok_or(Message::Unavailable)?,
         };
