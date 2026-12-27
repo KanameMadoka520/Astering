@@ -7,6 +7,7 @@ pub(super) async fn run(app: Application) {
         reader,
         visitor,
         token,
+        _headers: headers,
         task,
         project,
         ..
@@ -94,11 +95,39 @@ pub(super) async fn run(app: Application) {
             .await
             .is_err()
     );
+    let comment = posted["comment_id"].as_i64().unwrap();
+    post(
+        &app,
+        &format!("/comments/{comment}/reactions"),
+        &headers,
+        json!({"value":"💡"}),
+    )
+    .await;
     let discussion = invoke(&app, &reader, "list_comments", lookup)
         .await
         .unwrap();
     assert_eq!(discussion["items"][0]["comment"], "<p>本周推进</p>");
     assert_eq!(discussion["items"][0]["id"], posted["comment_id"]);
+    assert_eq!(discussion["items"][0]["reaction_count"], 1);
+    let by = &discussion["items"][0]["reactions"]["💡"][0];
+    assert_eq!(by["id"], 72);
+    assert!(by.get("email").is_none());
+    assert!(by.get("settings").is_none());
+    assert_eq!(posted["task_id"], task);
+    assert_eq!(posted["id"], posted["comment_id"]);
+    assert_eq!(posted["author"]["id"], 72);
+    assert!(posted["author"].get("email").is_none());
+    let another = invoke(
+        &app,
+        &owner,
+        "add_comment",
+        json!({"id":task,"comment":"<p>跟进</p>"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(another["task_id"], task);
+    assert_eq!(another["id"], another["comment_id"]);
+    assert_ne!(another["id"], posted["id"]);
     let child = invoke(
         &app,
         &owner,
@@ -114,9 +143,12 @@ pub(super) async fn run(app: Application) {
             .await
             .is_err()
     );
-    invoke(&app, &owner, "relate_tasks", edge.clone())
+    let made = invoke(&app, &owner, "relate_tasks", edge.clone())
         .await
         .unwrap();
+    assert_eq!(made["task_id"], task);
+    assert_eq!(made["created_by"]["id"], 72);
+    assert!(made["created_by"].get("email").is_none());
     assert!(
         invoke(&app, &owner, "relate_tasks", backward)
             .await

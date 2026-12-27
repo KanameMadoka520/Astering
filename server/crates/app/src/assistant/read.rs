@@ -13,6 +13,58 @@ pub(super) fn pick(item: &Value, keys: &[&str]) -> Value {
     }
     row
 }
+// Render only the caller's own notification state. An inherited follow may
+// refer to an ancestor the caller cannot browse, so never expose that ID or
+// the underlying subscription record in a child-only response.
+fn subscription(answer: &mut Value, value: &Value, project: i64, task: Option<i64>) {
+    let (Some(kind), Some(id)) = (value["entity"].as_str(), value["entity_id"].as_i64()) else {
+        return;
+    };
+    match kind {
+        "task" if task == Some(id) => {}
+        "project" if project == id => {}
+        "project" => {
+            answer["subscription"] = json!({"entity":"project","inherited":true});
+            return;
+        }
+        _ => return,
+    }
+    answer["subscription"] = pick(value, &["id", "entity", "entity_id", "created"]);
+}
+
+// A long thread should not multiply the size of the model input by its
+// participant count. Include the total and say explicitly when truncated.
+pub(super) fn reactions(answer: &mut Value, value: &Value, mut remaining: usize) {
+    let Some(groups) = value.as_object() else {
+        return;
+    };
+    let mut total = 0_usize;
+    let mut shown = 0_usize;
+    for (emoji, actors) in groups {
+        let Some(list) = actors.as_array() else {
+            continue;
+        };
+        total += list.len();
+        if remaining == 0 || list.is_empty() {
+            continue;
+        }
+        let n = remaining.min(list.len());
+        answer["reactions"][emoji] = list
+            .iter()
+            .take(n)
+            .map(|who| pick(who, &["id", "name", "username"]))
+            .collect();
+        remaining -= n;
+        shown += n;
+    }
+    if total > 0 {
+        answer["reaction_count"] = total.into();
+    }
+    if shown < total {
+        answer["reaction_details_omitted"] = true.into();
+    }
+}
+
 pub(super) fn card(item: &Value) -> Value {
     pick(
         item,
@@ -38,7 +90,7 @@ pub(super) fn card(item: &Value) -> Value {
     )
 }
 // Keep compact list contracts distinct from write receipts. A detail is
-// projected from tasks::one, whose SQL has already filtered every relation
+// projected from tasks::hydrate, whose SQL has already filtered every relation
 // and bucket by the current reader's access.
 fn project_summary(item: &Value) -> Value {
     pick(
@@ -83,6 +135,7 @@ fn task_detail(item: &Value) -> Value {
     for k in [
         "description",
         "created",
+        "index",
         "cover_image_attachment_id",
         "reminders",
         "buckets",
@@ -90,6 +143,9 @@ fn task_detail(item: &Value) -> Value {
         if !item[k].is_null() {
             answer[k] = item[k].clone()
         }
+    }
+    if item["created_by"].is_object() {
+        answer["created_by"] = pick(&item["created_by"], &["id", "username", "name"]);
     }
     for (name, fields) in [
         (
@@ -150,6 +206,7 @@ fn page(data: Value, detail: Option<&str>, project: impl Fn(&Value) -> Value) ->
             "total",
             "total_pages",
             "timezone",
+            "days",
             "from",
             "to",
         ],
@@ -230,7 +287,13 @@ pub(super) async fn execute(
                 .map_err(map_error)?
                 .0;
             let mut answer = project_summary(&data);
-            answer["description"] = data["description"].clone();
+            for key in ["description", "created", "max_permission"] {
+                answer[key] = data[key].clone();
+            }
+            subscription(&mut answer, &data["subscription"], p.0, None);
+            if data["owner"].is_object() {
+                answer["owner"] = pick(&data["owner"], &["id", "username", "name"]);
+            }
             answer["views"] = data["views"]
                 .as_array()
                 .into_iter()
@@ -263,11 +326,33 @@ pub(super) async fn execute(
             ))
         }
         "get_task" => {
-            let (mut tx, _) = app.snapshot(&actor).await.map_err(map_error)?;
-            let item = tasks::one(&mut tx, &actor, TaskId(id()?))
+            // The same scope must determine all returned relationships and the
+            // role on the project. Reuse it instead of loading the ACL twice.
+            let (mut tx, scope) = app.snapshot(&actor).await.map_err(map_error)?;
+            let task = id()?;
+            let expansions =
+                Page::parse(Some("expand=buckets&expand=reactions"), 1).map_err(map_error)?;
+            let item = tasks::hydrate(&mut tx, &scope, &actor, &[task], None, &expansions)
                 .await
-                .map_err(map_error)?;
-            Ok(task_detail(&item))
+                .map_err(map_error)?
+                .remove(&task)
+                .ok_or(ToolError::Missing)?;
+            let mut answer = task_detail(&item);
+            let project = ProjectId(number(&item, "project_id")?);
+            answer["max_permission"] = scope.read_one(project).map_err(map_error)?.into();
+            reactions(&mut answer, &item["reactions"], 64);
+            if let Some(sub) = crate::notifications::subscriptions::task(
+                &mut tx,
+                actor.id(),
+                project,
+                TaskId(task),
+            )
+            .await
+            .map_err(map_error)?
+            {
+                subscription(&mut answer, &sub, project.0, Some(task));
+            }
+            Ok(answer)
         }
         "list_calendar_events" => Ok(page(
             tasks::read_calendar(state, actor, RawQuery(q))
@@ -312,5 +397,41 @@ pub(super) async fn execute(
             |item| pick(item, &["id", "title", "hex_color"]),
         )),
         _ => Err(ToolError::Denied),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn inherited_subscription_and_reaction_boundaries() {
+        let mut row = json!({});
+        subscription(
+            &mut row,
+            &json!({"id":81,"entity":"project","entity_id":105}),
+            12,
+            None,
+        );
+        assert_eq!(
+            row["subscription"],
+            json!({"entity":"project","inherited":true})
+        );
+        reactions(
+            &mut row,
+            &json!({"💡":[{"id":2,"email":"secret@example.test"},{"id":3}],"🎯":[{"id":4}]}),
+            1,
+        );
+        assert_eq!(row["reaction_count"], 3);
+        assert_eq!(row["reaction_details_omitted"], true);
+        assert!(!row.to_string().contains("email"));
+        assert_eq!(
+            row["reactions"]
+                .as_object()
+                .unwrap()
+                .values()
+                .map(|x| x.as_array().unwrap().len())
+                .sum::<usize>(),
+            1
+        );
     }
 }

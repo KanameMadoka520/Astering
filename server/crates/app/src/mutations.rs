@@ -23,6 +23,7 @@ pub(crate) use replace::{lock_many, replace, update_batch};
 pub(crate) use transfer::move_to as transfer_in;
 mod repeat;
 pub(crate) mod schedule;
+pub(crate) mod targets;
 pub use ordering::position;
 pub(crate) use repeat::{
     apply_policy, inspect_policy, patch as patch_policy, read as read_policy,
@@ -244,22 +245,27 @@ async fn mark(
     if done && recurring {
         return repeat::complete(app, conn, actor, id, p, source).await;
     }
-    for lane in lanes(conn, p).await? {
-        if Some(lane.id) == source || lane.done_id.0 == 0 || (!done && source.is_some()) {
-            continue;
+    if done {
+        for row in targets::completion(conn, id, p, source).await? {
+            set_lane(conn, row.view, row.target, p, id).await?;
         }
-        let current = sqlx::query_scalar::<_, BucketId>(
-            "SELECT bucket_id FROM task_buckets WHERE task_id=$1 AND project_view_id=$2",
-        )
-        .bind(id)
-        .bind(lane.id)
-        .fetch_optional(&mut *conn)
-        .await?;
-        if done && current != Some(lane.done_id) {
-            set_lane(conn, lane.id, lane.done_id, p, id).await?;
-        }
-        if !done && current == Some(lane.done_id) {
-            set_lane(conn, lane.id, lane.default_id, p, id).await?;
+    } else if source.is_none() {
+        // Reopening via the task editor also resets other Done columns.
+        // Reopening from a board only changes that source column.
+        for lane in lanes(conn, p).await? {
+            if lane.done_id.0 == 0 {
+                continue;
+            }
+            let current = sqlx::query_scalar::<_, BucketId>(
+                "SELECT bucket_id FROM task_buckets WHERE task_id=$1 AND project_view_id=$2",
+            )
+            .bind(id)
+            .bind(lane.id)
+            .fetch_optional(&mut *conn)
+            .await?;
+            if current == Some(lane.done_id) {
+                set_lane(conn, lane.id, lane.default_id, p, id).await?;
+            }
         }
     }
     sqlx::query("UPDATE tasks SET done=$2,done_at=CASE WHEN $2 THEN now() END,updated=clock_timestamp() WHERE id=$1")

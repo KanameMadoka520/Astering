@@ -246,29 +246,46 @@ pub(crate) async fn complete(
     sqlx::query("UPDATE tasks SET done=false,done_at=$2,description=$3,updated=clock_timestamp() WHERE id=$1")
         .bind(id).bind(now.naive_utc()).bind(description).execute(&mut *db).await?;
     let mut result = None;
-    let views=sqlx::query_as::<_,LaneView>("SELECT id,coalesce(default_bucket_id,0) default_id,coalesce(done_bucket_id,0) done_id
-        FROM project_views WHERE project_id=$1 AND view_kind=3 AND bucket_configuration_mode=1 ORDER BY id")
-        .bind(p).fetch_all(&mut *db).await?;
-    for lane in views {
-        let (b, policy) = current(db, id, lane.id).await?;
-        let target = destination(db, &lane, b, policy).await?;
-        if b != target {
-            set_lane(db, lane.id, target, p, id).await?;
+    for row in targets(db, id, p).await? {
+        if row.original != row.target {
+            set_lane(db, row.view, row.target, p, id).await?;
             sqlx::query(
                 "INSERT INTO task_positions(task_id,project_view_id,position)
                 SELECT id,$2,index::double precision*65536 FROM tasks WHERE id=$1
                 ON CONFLICT (task_id,project_view_id) DO UPDATE SET position=excluded.position",
             )
             .bind(id)
-            .bind(lane.id)
+            .bind(row.view)
             .execute(&mut *db)
             .await?;
         }
-        if source == Some(lane.id) {
-            result = Some(target)
+        if source == Some(row.view) {
+            result = Some(row.target)
         }
     }
     Ok(result)
+}
+// Keep unchanged rows here, including the source. Completion uses the
+// resolved source destination even when the policy says to stay put.
+pub(super) async fn targets(
+    db: &mut PgConnection,
+    id: TaskId,
+    p: ProjectId,
+) -> Result<Vec<targets::Target>> {
+    let views=sqlx::query_as::<_,LaneView>("SELECT id,coalesce(default_bucket_id,0) default_id,coalesce(done_bucket_id,0) done_id
+        FROM project_views WHERE project_id=$1 AND view_kind=3 AND bucket_configuration_mode=1 ORDER BY id")
+        .bind(p).fetch_all(&mut *db).await?;
+    let mut list = Vec::with_capacity(views.len());
+    for lane in views {
+        let (original, policy) = current(db, id, lane.id).await?;
+        let target = destination(db, &lane, original, policy).await?;
+        list.push(targets::Target {
+            view: lane.id,
+            original,
+            target,
+        });
+    }
+    Ok(list)
 }
 #[cfg(test)]
 mod tests {

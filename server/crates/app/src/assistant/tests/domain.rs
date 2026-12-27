@@ -301,3 +301,10 @@ mod read_checks;
 async fn real_read_visibility() {
     isolated(read_checks::run).await;
 }
+
+mod legacy;
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "ASTERING_TEST_PG must point at isolated conversations"]
+async fn real_secondary_board_impact() {
+    isolated(board_checks::other_views).await;
+}

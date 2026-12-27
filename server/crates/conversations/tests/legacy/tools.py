@@ -28,6 +28,14 @@ if dst.exists():
     with dst.open() as f:
         rows.update((row["tool"], row) for row in csv.DictReader(f))
 
+# Keep the replay evidence linked to the exact zero-based scenario numbers.
+cases = {}
+for index, action in enumerate(json.loads(dst.with_name("tool-cases.json").read_text())):
+    name = action["tool"]
+    if name not in catalog:
+        raise ValueError(f"unknown replay action {name}")
+    cases.setdefault(name, []).append(f"{index:03d}")
+
 fields = ["tool", "legacy", "rust", "stage", "evidence", "pending"]
 declarations = set(re.findall(r'entry\(\s*"(\w+)"', (host / "catalog.rs").read_text()))
 for path in sorted((host / "catalog").glob("*.rs")):
@@ -62,8 +70,11 @@ with dst.open("w", newline="") as f:
             rust = str((host / "catalog.rs").relative_to(repo))
             stage = "已声明"
         item = rows.get(name, {})
+        evidence = item.get("evidence", "").split(" / v81_tool_journey [", 1)[0]
+        if name in cases:
+            evidence += f" / v81_tool_journey [{','.join(cases[name])}]"
         writer.writerow(dict(
             tool=name, legacy=catalog[name], rust=item.get("rust") or rust,
             stage=item.get("stage") if item.get("stage") and item["stage"] != "待实现" else (stage or "待实现"),
-            evidence=item.get("evidence", ""), pending=item.get("pending", "完整兼容验收")))
+            evidence=evidence, pending=item.get("pending", "完整兼容验收")))
 print(f"{len(catalog)-1} tools + invoke_tool | {len(runtime)} runtime entries, {len(declarations)} app declarations")

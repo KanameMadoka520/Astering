@@ -47,6 +47,11 @@ pub(super) async fn run(app: Application) {
     assert!(child.get("description").is_none());
     assert!(child.get("attachments").is_none());
     assert!(detail["created"].is_string());
+    assert_eq!(detail["created_by"]["id"], 72);
+    assert_eq!(detail["max_permission"], 0);
+    assert!(detail["index"].is_i64());
+    assert!(detail["created_by"].get("email").is_none());
+    assert!(detail["created_by"].get("settings").is_none());
     let up = invoke(&app, &reader, "get_task", json!({"id":other}))
         .await
         .unwrap();
@@ -193,11 +198,56 @@ pub(super) async fn run(app: Application) {
         .await
         .unwrap();
     assert_eq!(single["is_completed"], false);
+    assert_eq!(single["owner"]["id"], 72);
+    assert_eq!(single["max_permission"], 0);
+    assert!(single["owner"].get("email").is_none());
+    assert!(single["owner"].get("settings").is_none());
     assert!(
         invoke(&app, &reader, "get_project", json!({"id":private}))
             .await
             .is_err()
     );
+    post(
+        &app,
+        &format!("/subscriptions/project/{project}"),
+        &headers,
+        json!({}),
+    )
+    .await;
+    post(
+        &app,
+        &format!("/tasks/{task}/reactions"),
+        &headers,
+        json!({"value":"👀"}),
+    )
+    .await;
+    let mine = invoke(&app, &owner, "get_project", json!({"id":project}))
+        .await
+        .unwrap();
+    assert_eq!(mine["subscription"]["entity_id"], project);
+    // Task creators follow their own tasks directly. A different member
+    // should neither see that record nor inherit the creator's project follow.
+    let own = invoke(&app, &owner, "get_task", json!({"id":task}))
+        .await
+        .unwrap();
+    assert_eq!(own["subscription"]["entity"], "task");
+    assert_eq!(own["subscription"]["entity_id"], task);
+    let public = lookup().await.unwrap();
+    assert!(public.get("subscription").is_none());
+    assert_eq!(public["reaction_count"], 1);
+    let who = &public["reactions"]["👀"][0];
+    assert_eq!(who["id"], 72);
+    assert!(who.get("email").is_none());
+    assert!(who.get("settings").is_none());
+    sqlx::query("INSERT INTO subscriptions(user_id,entity_type,entity_id,muted,created) VALUES(73,2,$1,false,now())")
+        .bind(project).execute(&app.0.pool).await.unwrap();
+    let followed = lookup().await.unwrap();
+    assert_eq!(followed["subscription"]["entity"], "project");
+    assert_eq!(followed["subscription"]["entity_id"], project);
+    assert_ne!(followed["subscription"]["id"], mine["subscription"]["id"]);
+    sqlx::query("INSERT INTO subscriptions(user_id,entity_type,entity_id,muted,created) VALUES(73,3,$1,true,now())")
+        .bind(task).execute(&app.0.pool).await.unwrap();
+    assert!(lookup().await.unwrap().get("subscription").is_none());
     let window = json!({"from":"2026-03-01","to":"2026-03-02","timezone":"Asia/Shanghai","done":"open","project_id":0});
     invoke(
         &app,
@@ -215,6 +265,8 @@ pub(super) async fn run(app: Application) {
     assert_eq!(calendar["items"][0]["hex_color"], "ee9922");
     assert_eq!(calendar["items"][0]["id"], task);
     assert_eq!(calendar["timezone"], "Asia/Shanghai");
+    assert_eq!(calendar["days"][0]["start_at"], "2026-02-28T16:00:00Z");
+    assert_eq!(calendar["days"][0]["end_at"], "2026-03-01T16:00:00Z");
     assert_eq!(
         invoke(&app, &visitor, "list_calendar_events", window)
             .await

@@ -182,7 +182,7 @@ pub(super) async fn execute(
             tasks::lifecycle::remove_in(&mut tx, actor, source, task)
                 .await
                 .map_err(map_error)?;
-            rows.push(json!({"id":id,"project_id":source,"deleted":true}));
+            rows.push(json!({"id":id,"project_id":source,"deleted":true,"success":true}));
             continue;
         }
         let target = destination(&fields).unwrap_or(source);

@@ -1,11 +1,12 @@
 //! The preview and commit paths use the same ACL, project locks and
 //! snapshot. Do not retain transactions while waiting for user approval.
 use super::*;
+use crate::mutations::targets;
 use placement::Position;
 
 enum Change {
     Save(Option<BucketId>, board::Change, Option<usize>),
-    Move(TaskId, BucketId),
+    Move(TaskId, BucketId, Vec<targets::Target>),
     Policy(TaskId),
     Links(i64, i64),
     Remove(BucketId, BucketId),
@@ -181,13 +182,17 @@ async fn locked(
         "update_bucket" => {
             let b = id()?;
             before["bucket"] = summary(layout.lane(b.0)?);
-            before["bucket"]["order"] = (layout
+            let at = layout
                 .rows
                 .iter()
                 .position(|row| row["id"] == b.0)
-                .ok_or(ToolError::Missing)?
-                + 1)
-            .into();
+                .ok_or(ToolError::Missing)?;
+            before["bucket"]["order"] = (at + 1).into();
+            before["bucket"]["after_bucket_id"] = if at == 0 {
+                0.into()
+            } else {
+                layout.rows[at - 1]["id"].clone()
+            };
             layout.change(args, Some(b), &mut after)?
         }
         "delete_bucket" => {
@@ -308,7 +313,21 @@ async fn locked(
                         .map_err(map_error)?;
                 }
             }
-            Change::Move(t, b)
+            // The currently selected board may be a saved projection. Only
+            // the task's real project participates in automatic side effects.
+            let others = if matches!(effect, "advance" | "complete") {
+                let real = ProjectId(number(&before["task"], "project_id")?);
+                if p.0 > 0 && real != p {
+                    return Err(ToolError::Denied);
+                }
+                targets::preview_others(&mut tx, t, real, v, effect == "advance")
+                    .await
+                    .map_err(map_error)?
+            } else {
+                Vec::new()
+            };
+            after["other_board_count"] = others.len().into();
+            Change::Move(t, b, others)
         }
         "set_task_repeat_bucket" => {
             let target = int(args, "repeat_return_bucket_id", 0)?;
@@ -325,6 +344,11 @@ async fn locked(
     };
     let mut hash = Sha256::new();
     hash.update(json!([name, actor.id(), args, before, after]).to_string());
+    if let Change::Move(_, _, rows) = &change {
+        // A reconfiguration can preserve the count while changing the
+        // actual destination. Bind all identities, disclose only the count.
+        hash.update(json!(rows).to_string());
+    }
     for r in &layout.rows {
         hash.update(summary(r).to_string())
     }
@@ -415,7 +439,25 @@ pub(in crate::assistant) async fn execute(
             {
                 return Err(ToolError::Conflict);
             }
-            json!({"bucket_id":item["id"],"bucket":summary(&item),"order":index+1})
+            let mut receipt =
+                json!({"bucket_id":item["id"],"bucket":summary(&item),"order":index+1});
+            receipt["bucket"]["order"] = (index + 1).into();
+            if id.is_some() {
+                receipt["previous"] = read::pick(
+                    &plan.before["bucket"],
+                    &["title", "limit", "after_bucket_id"],
+                );
+            }
+            receipt["buckets"] = lanes
+                .iter()
+                .enumerate()
+                .map(|(i, lane)| {
+                    let mut row = read::pick(lane, &["id", "title", "limit"]);
+                    row["order"] = (i + 1).into();
+                    row
+                })
+                .collect();
+            receipt
         }
         Change::Remove(b, target) => {
             let got = board::remove_in(&mut tx, p, v, b)
@@ -435,7 +477,19 @@ pub(in crate::assistant) async fn execute(
             if leftovers {
                 return Err(ToolError::Conflict);
             }
-            plan.after.clone()
+            let view = board::manual(&mut tx, p, v).await.map_err(map_error)?;
+            let mut result = plan.after.clone();
+            result["deleted_bucket_id"] = json!(b);
+            result["deleted_bucket_title"] = plan.before["bucket"]["title"].clone();
+            result["tasks_moved"] = plan.after["moved_task_count"].clone();
+            result["tasks_deleted"] = 0.into();
+            result["view"] =
+                json!({"default_bucket_id":view.default_id,"done_bucket_id":view.done_id});
+            if result["tasks_moved"] != 0 {
+                result["moved_to_bucket"] =
+                    json!({"id":target,"title":plan.after["destination_title"]});
+            }
+            result
         }
         Change::Links(default, done) => {
             let changed=sqlx::query("UPDATE project_views SET default_bucket_id=$3,done_bucket_id=$4,updated=clock_timestamp() WHERE project_id=$1 AND id=$2").bind(p).bind(v).bind(default).bind(done).execute(&mut *tx).await.map_err(|_|ToolError::Unavailable)?;
@@ -444,9 +498,20 @@ pub(in crate::assistant) async fn execute(
             {
                 return Err(ToolError::Conflict);
             }
-            plan.after.clone()
+            let title = sqlx::query_scalar::<_, String>(
+                "SELECT title FROM project_views WHERE id=$1 AND project_id=$2",
+            )
+            .bind(v)
+            .bind(p)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|_| ToolError::Unavailable)?;
+            let mut result = plan.after.clone();
+            result["previous"] = read::pick(&plan.before, &["default_bucket_id", "done_bucket_id"]);
+            result["view"] = json!({"id":v,"title":title,"default_bucket_id":default,"default_bucket_title":plan.after["default_title"],"done_bucket_id":done,"done_bucket_title":plan.after["done_title"]});
+            result
         }
-        Change::Move(task, b) => {
+        Change::Move(task, b, others) => {
             let req = serde_json::from_value(args).map_err(|_| ToolError::Invalid)?;
             let moved = mutations::move_in(app, &actor, &mut tx, (p, v, b), req)
                 .await
@@ -461,7 +526,12 @@ pub(in crate::assistant) async fn execute(
             {
                 return Err(ToolError::Conflict);
             }
-            json!({"task_id":task,"bucket_id":moved["bucket_id"],"requested_bucket_id":b,"task":read::card(&item)})
+            targets::verify(&mut tx, task, &others)
+                .await
+                .map_err(map_error)?;
+            json!({"task_id":task,"bucket_id":moved["bucket_id"],"requested_bucket_id":b,"task":read::card(&item),
+                "previous_bucket_id":plan.before["bucket_id"],"bucket":{"id":moved["bucket_id"],"title":plan.after["target_title"]},
+                "effects":effects(plan),"other_board_count":others.len()})
         }
         Change::Policy(task) => {
             let changed = mutations::apply_policy(&mut tx, p, task, v, args)
@@ -475,9 +545,13 @@ pub(in crate::assistant) async fn execute(
                     return Err(ToolError::Conflict);
                 }
             }
-            saved
+            let mut result = saved.clone();
+            result["repeat_bucket"] = saved;
+            result["task"] = plan.before["task"].clone();
+            result
         }
     };
+    receipt["success"] = true.into();
     receipt["operation_id"] = json!(op);
     receipt["project_id"] = json!(p);
     receipt["view_id"] = json!(v);
@@ -488,4 +562,33 @@ pub(in crate::assistant) async fn execute(
         .map_err(|_| ToolError::Denied)?;
     tx.commit().await.map_err(|_| ToolError::Unknown)?;
     Ok(receipt)
+}
+
+fn effects(plan: &Plan) -> Vec<&'static str> {
+    let out = &plan.after;
+    let also = out["other_board_count"].as_u64().unwrap_or_default() > 0;
+    match out["effect"].as_str() {
+        Some("unchanged") => vec!["already_in_bucket"],
+        Some("advance") => {
+            let mut result = vec!["repeating_task_advances_dates"];
+            result.push(if out["target_bucket_id"] == plan.before["bucket_id"] {
+                "stays_in_current_bucket"
+            } else if out["target_bucket_id"] == plan.before["default_bucket_id"] {
+                "returns_to_default_bucket"
+            } else {
+                "returns_to_configured_bucket"
+            });
+            if also {
+                result.push("also_returns_on_other_views");
+            }
+            result
+        }
+        Some("complete") if also => vec![
+            "marks_task_done",
+            "also_moves_into_done_bucket_of_other_views",
+        ],
+        Some("complete") => vec!["marks_task_done"],
+        Some("reopen") => vec!["reopens_task"],
+        _ => vec![],
+    }
 }

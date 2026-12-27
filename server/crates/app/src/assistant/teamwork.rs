@@ -42,7 +42,9 @@ pub(super) async fn comments(
     .0;
     for row in list["items"].as_array_mut().into_iter().flatten() {
         let author = read::pick(&row["author"], &["id", "name", "username"]);
-        *row = read::pick(row, &["id", "created", "updated", "comment"]);
+        let mut item = read::pick(row, &["id", "created", "updated", "comment"]);
+        read::reactions(&mut item, &row["reactions"], 16);
+        *row = item;
         row["author"] = author;
     }
     Ok(list)
@@ -249,6 +251,7 @@ async fn apply(db: &mut PgConnection, actor: &Actor, plan: &Plan, edit: Edit) ->
     let p = ProjectId(*plan.project_ids.first().ok_or_else(Problem::invalid)?);
     let mut result = plan.after.clone();
     result["project_id"] = p.0.into();
+    result["task_id"] = plan.after["id"].clone();
     match edit {
         Edit::Link(task, label, true) => {
             labels::attach_in(db, actor, task, label).await?;
@@ -258,12 +261,20 @@ async fn apply(db: &mut PgConnection, actor: &Actor, plan: &Plan, edit: Edit) ->
         Edit::Assign(task, uid, false) => assignees::remove_in(db, p, task, uid).await?,
         Edit::Post(task, body) => {
             let row = discussion::create_in(db, actor, p, task, &body).await?;
+            // The .81 API uses id for the persisted comment, not its parent.
+            // Keep both explicit IDs for agents following up a prior response.
             result["comment_id"] = row["id"].clone();
-            result["comment"] = row["comment"].clone();
+            for key in ["id", "comment", "created", "updated"] {
+                result[key] = row[key].clone();
+            }
+            result["author"] = read::pick(&row["author"], &["id", "name", "username"]);
         }
         Edit::Relate(a, b, kind, true) => {
             let row = relations::create_in(db, actor, a, b, &kind).await?;
             result["relation_id"] = row["id"].clone();
+            result["task_id"] = row["task_id"].clone();
+            result["created"] = row["created"].clone();
+            result["created_by"] = read::pick(&row["created_by"], &["id", "name", "username"]);
         }
         Edit::Relate(a, b, kind, false) => relations::remove_in(db, a, b, &kind).await?,
         Edit::Label => return Err(Problem::invalid()),
