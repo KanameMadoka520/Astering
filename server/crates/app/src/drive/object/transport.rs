@@ -63,6 +63,24 @@ impl Bucket {
         if let Some(tag) = tag {
             request.headers_mut().insert(header::IF_MATCH, tag);
         }
+        self.signed(request, body).await
+    }
+
+    pub(super) async fn list_first(&self) -> Result<reqwest::Response> {
+        let request = self
+            .client
+            .get(self.bucket_url.clone())
+            .query(&[("list-type", "2"), ("max-keys", "1")])
+            .build()
+            .map_err(|_| STORAGE)?;
+        self.signed(request, SignableBody::Bytes(&[])).await
+    }
+
+    async fn signed(
+        &self,
+        mut request: reqwest::Request,
+        body: SignableBody<'_>,
+    ) -> Result<reqwest::Response> {
         let mut opts = SigningSettings::default();
         opts.percent_encoding_mode = PercentEncodingMode::Single;
         opts.uri_path_normalization_mode = UriPathNormalizationMode::Disabled;

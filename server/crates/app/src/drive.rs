@@ -15,6 +15,7 @@ mod images;
 pub(crate) mod import;
 pub(crate) mod mounts;
 mod object;
+pub(crate) use object::maintenance;
 mod orphan;
 pub(crate) use orphan::{reap_attachments, reap_bot};
 mod personal_storage;

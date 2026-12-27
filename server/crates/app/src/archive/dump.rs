@@ -47,6 +47,22 @@ fn begin(zip: &mut Writer<'_>, name: &str) -> Outcome<()> {
     Ok(())
 }
 
+struct ObjectWriter<'a, 'b> {
+    zip: &'a mut Writer<'b>,
+    hash: Hash,
+}
+
+impl Write for ObjectWriter<'_, '_> {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        let n = self.zip.write(data)?;
+        self.hash.add(&data[..n]);
+        Ok(n)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.zip.flush()
+    }
+}
+
 fn append_files(
     zip: &mut Writer<'_>,
     manifest: &mut Manifest,
@@ -157,16 +173,31 @@ pub(super) async fn run(cfg: &Config, opts: &[String]) -> Outcome<()> {
         manifest.entries.insert(path, digest.done());
     }
     append_files(&mut zip, &mut manifest, &root, &root, 0)?;
+    let remote = crate::drive::maintenance::remote(&root).map_err(Failure)?;
     let mut rows = sqlx::query_as::<_, (i64, i64)>("SELECT id,size FROM files").fetch(&mut *tx);
     while let Some((id, size)) = rows.try_next().await? {
-        if id <= 0
-            || size < 0
-            || manifest
-                .entries
-                .get(&format!("files/{id}"))
-                .map(|e| e.bytes)
-                != Some(size as u64)
-        {
+        if id <= 0 || size < 0 {
+            return Err(INVALID);
+        }
+        let name = format!("files/{id}");
+        if let Some(ref store) = remote {
+            if manifest.entries.contains_key(&name) {
+                return Err(Failure(
+                    "Conflicting local and remote original. Verify the file root",
+                ));
+            }
+            begin(&mut zip, &name)?;
+            let mut out = ObjectWriter {
+                zip: &mut zip,
+                hash: Hash::default(),
+            };
+            store
+                .copy_to(id, size, false, &mut out)
+                .await
+                .map_err(|_| Failure("Cannot archive original. Check storage and disk space"))?;
+            manifest.entries.insert(name.clone(), out.hash.done());
+        }
+        if manifest.entries.get(&name).map(|e| e.bytes) != Some(size as u64) {
             return Err(Failure(
                 "An original is missing or changed. No archive published",
             ));

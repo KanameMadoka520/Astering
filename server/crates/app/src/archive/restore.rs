@@ -264,7 +264,13 @@ pub(super) async fn run(cfg: &Config, opts: &[String]) -> Outcome<()> {
     }
     let mut zip = ZipArchive::new(File::open(filename.ok_or(Failure(USAGE))?)?)?;
     let manifest = inspect(&mut zip)?;
-    let root = &cfg.files;
+    // A relative .81 S3 prefix is separate from the absolute staging path.
+    let destination = std::path::absolute(&cfg.files)?;
+    let root = &destination;
+    let remote = crate::drive::maintenance::remote(root).map_err(Failure)?;
+    if remote.is_none() && !cfg.files.is_absolute() {
+        return Err(INVALID);
+    }
     let parent = root.parent().ok_or(INVALID)?;
     if !root.is_absolute()
         || root.file_name().is_none()
@@ -283,22 +289,46 @@ pub(super) async fn run(cfg: &Config, opts: &[String]) -> Outcome<()> {
     let mut db = connect(cfg).await?;
     let mut tx = db.begin().await?;
     install(&mut tx, &mut zip, manifest.as_ref()).await?;
+    let mut pending = Vec::new();
     let mut rows = sqlx::query_as::<_, (i64, i64)>("SELECT id,size FROM files").fetch(&mut *tx);
     while let Some((id, size)) = rows.try_next().await? {
         if id <= 0 || size < 0 || stage.path().join(id.to_string()).metadata()?.len() != size as u64
         {
             return Err(Failure("Missing or incomplete file"));
         }
+        if remote.is_some() {
+            pending.push((id, size));
+        }
     }
     drop(rows);
+    if let Some(ref store) = remote {
+        store
+            .require_empty()
+            .await
+            .map_err(|_| Failure("Restore requires a separate empty bucket with listing access"))?;
+    }
     if dry {
         tx.rollback().await?;
         println!("Dry run passed. No database or file destination installed.");
         return Ok(());
     }
-    File::open(stage.path())?.sync_all()?;
-    renameat_with(CWD, stage.path(), CWD, root, RenameFlags::NOREPLACE)
-        .map_err(|_| Failure("Cannot publish file staging directory"))?;
+    let batch = match remote {
+        Some(store) => store.stage(&pending, stage.path()).await.map_err(|_| {
+            Failure(
+                "Cannot verify staged S3 originals. Check the destination bucket before retrying",
+            )
+        })?,
+        None => crate::drive::maintenance::Batch::default(),
+    };
+    if File::open(stage.path())
+        .and_then(|dir| dir.sync_all())
+        .is_err()
+        || renameat_with(CWD, stage.path(), CWD, root, RenameFlags::NOREPLACE).is_err()
+    {
+        batch.cancel().await;
+        return Err(Failure("Cannot publish file staging directory"));
+    }
+    batch.keep();
     let _ = stage.keep();
     File::open(parent)?.sync_all()?;
     tx.commit().await.map_err(|_| {

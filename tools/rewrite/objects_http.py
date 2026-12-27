@@ -8,8 +8,9 @@ import secrets
 import subprocess as sp
 import tempfile
 import time
+import zipfile
 
-from restore import verify_lab, lab, out, psql, dump, restore, database, session, write, check, old, new, drive
+from restore import ROOT, created, verify_lab, lab, out, psql, dump, restore, database, session, write, check, old, new, drive
 
 IMAGE=os.environ.get('LAB_MINIO_IMAGE','minio/minio:RELEASE.2025-09-07T16-13-09Z')
 BUCKET='astering-roundtrip'
@@ -47,6 +48,72 @@ def ephemeral():
         yield {f'ASTERING_FILES_S3_{k}':v for k,v in options.items()},mc
     finally:
         sp.run(['docker','stop','-t','5',container],check=True,stdout=sp.DEVNULL)
+
+
+def admin(root,db,options,*args,fail=False):
+    assert db in created and root.is_absolute()
+    env={"DATABASE_URL":f"postgres://lab:{os.environ['LAB_PASSWORD']}@{os.environ['LAB_PG']}:5432/{db}",
+         "ASTERING_SERVICE_SECRET":os.environ["LAB_SECRET"],
+         "ASTERING_SERVICE_PUBLICURL":"http://127.0.0.1:13456/","ASTERING_FILES_BASEPATH":"files",
+         "ASTERING_FILES_TYPE":"s3",**options}
+    cmd=ROOT/'server/target'/os.environ.get('ASTERING_TEST_PROFILE','debug')/'astering'
+    r=sp.run([cmd,*args],env=env,cwd=root,capture_output=True,timeout=140,text=True)
+    for secret in [os.environ['LAB_PASSWORD'],os.environ['LAB_SECRET'],options['ASTERING_FILES_S3_ACCESSKEY'],
+                   options['ASTERING_FILES_S3_SECRETKEY']]:
+        assert secret not in r.stdout+r.stderr
+    assert (r.returncode!=0)==fail,(args[0],r.returncode,(r.stdout+r.stderr)[-230:])
+
+
+def archive(root,db,options,mc,records,binary):
+    # All writers are stopped. Leave one local, non-public file as a sentinel.
+    private=root/'files'/'.private-fixture'
+    private.write_bytes(secrets.token_bytes(29))
+    file_id,payload=binary
+    out(*psql,db,'-c',"UPDATE files SET mime=''")
+    unknown="SELECT count(*) FROM files WHERE coalesce(mime,'')=''"
+    total=int(out(*psql,db,'-c',unknown))
+    assert total>=3
+    admin(root,db,options,'repair','file-mime-types','--dry-run')
+    assert int(out(*psql,db,'-c',unknown))==total
+    admin(root,db,options,'repair','file-mime-types')
+    assert out(*psql,db,'-c',unknown)=='0'
+    print('PASS remote MIME sample, dry-run and transaction',flush=True)
+    cfg=['dump','--path',str(root),'-f','objects']
+    local=root/'files'/str(records[0][5])
+    local.write_bytes(b'conflicting')
+    admin(root,db,options,*cfg,fail=True)
+    local.unlink()
+    name=root/'objects.zip'
+    assert not name.exists()
+    admin(root,db,options,*cfg)
+    with zipfile.ZipFile(name) as z:
+        assert z.read('files/.private-fixture')==private.read_bytes()
+        assert z.read('files/'+str(file_id))==payload
+        for record in records:
+            assert z.read('files/'+str(record[5]))==record[7]
+    print('PASS private tree, streamed objects, conflicting local file refused',flush=True)
+    with database('b') as target:
+        copy=root/'target'
+        copy.mkdir()
+        dest=copy/'files'
+        cmd=['restore',str(name),'--preserve-config']
+        admin(copy,target,options,*cmd,fail=True)
+        assert not dest.exists()
+        key=BUCKET+'-restored'
+        mc('mb','lab/'+key)
+        staged={**options,'ASTERING_FILES_S3_BUCKET':key}
+        admin(copy,target,staged,*cmd,'--dry-run')
+        assert not dest.exists() and not mc('ls','lab/'+key).stdout
+        assert out(*psql,target,'-c',"SELECT to_regclass('public.files') IS NULL")=='t'
+        admin(copy,target,staged,*cmd)
+        assert not any(f.name.isnumeric() for f in dest.iterdir())
+        assert (dest/private.name).read_bytes()==private.read_bytes()
+        assert mc('cat','lab/'+key+'/files/'+str(file_id)).stdout==payload
+        with new(target,dest,objects=staged) as base:
+            check(base,records)
+        with old(target,dest,objects=staged) as base:
+            check(base,records)
+        print('PASS nonempty bucket refused, empty dry run, separate bucket restored and read by both backends',flush=True)
 
 
 def exercise():
@@ -120,8 +187,10 @@ def exercise():
                 assert result.headers['Content-Range'].endswith('/'+str(len(data)))
             own(large,Range='bytes=8-5',code=416)
             assert own(large,Range='bytes=10-20',**{'If-Range':'"different"'}).content==data
-            mc('rm',prefix+str(item['file_id']))
-            own(large,code=404)
+        archive(root,db,options,mc,[one,two],(item['file_id'],data))
+        mc('rm',prefix+str(item['file_id']))
+        with new(db,files,objects=unsigned) as base:
+            session(base,'mapper')(large,code=404)
             print('PASS .81 unsigned payload mode retains credential, large ranges and explicit missing key')
 
 

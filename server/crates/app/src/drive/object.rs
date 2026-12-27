@@ -1,5 +1,6 @@
 //! The compatibility S3 store owns immutable numeric originals only. Private
 //! account state, job logs and encryption keys never go to an object service.
+pub(crate) mod maintenance;
 mod stream;
 mod transport;
 use super::{File, MISSING, PURGE_FAILED, Result, STORAGE, blob, setting};
@@ -26,6 +27,7 @@ pub(super) struct Bucket {
     credentials: Credentials,
     region: String,
     base: Url,
+    bucket_url: Url,
     unsigned: bool,
     staging: TempDir,
     transfers: Arc<tokio::sync::Semaphore>,
@@ -134,12 +136,10 @@ impl Bucket {
         let secret = required("FILES_S3_SECRETKEY")?;
         let bucket = required("FILES_S3_BUCKET")?;
         let prefix = crate::config::object_prefix();
-        let base = endpoint(
-            &required("FILES_S3_ENDPOINT")?,
-            &bucket,
-            &prefix,
-            flag("FILES_S3_USEPATHSTYLE")?,
-        )?;
+        let raw = required("FILES_S3_ENDPOINT")?;
+        let style = flag("FILES_S3_USEPATHSTYLE")?;
+        let base = endpoint(&raw, &bucket, &prefix, style)?;
+        let bucket_url = endpoint(&raw, &bucket, "", style)?;
         let region = setting("FILES_S3_REGION")
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "us-east-1".into());
@@ -171,6 +171,7 @@ impl Bucket {
             credentials: Credentials::new(access, secret, None, None, "Astering storage"),
             region,
             base,
+            bucket_url,
             unsigned: flag("FILES_S3_DISABLESIGNING")?,
             staging,
             transfers: Arc::new(tokio::sync::Semaphore::new(8)),

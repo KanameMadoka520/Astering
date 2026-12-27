@@ -8,7 +8,7 @@ use axum::{
 use futures_util::{StreamExt, stream};
 use tokio::sync::OwnedSemaphorePermit;
 
-fn checked(
+pub(super) fn checked(
     reply: &reqwest::Response,
     bytes: u64,
     span: Option<(u64, u64)>,

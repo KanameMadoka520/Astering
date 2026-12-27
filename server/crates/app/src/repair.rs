@@ -76,9 +76,7 @@ async fn projects(db: &mut Connection, dry: bool) -> Result<String> {
 }
 
 async fn mime(db: &mut Connection, cfg: &Config, dry: bool) -> Result<String> {
-    if crate::config::setting("FILES_TYPE", "local") != "local" {
-        return Err(Failure("MIME repair requires local original files"));
-    }
+    let remote = drive::maintenance::remote(&cfg.files).map_err(Failure)?;
     let (mut last, mut total) = (0i64, 0usize);
     loop {
         let batch: Vec<(i64, i64)> = sqlx::query_as(
@@ -93,13 +91,20 @@ async fn mime(db: &mut Connection, cfg: &Config, dry: bool) -> Result<String> {
         let mut ids = Vec::new();
         let mut types = Vec::new();
         for (id, size) in batch {
-            let (file, _) = drive::original(&cfg.files, id, size).map_err(|_| {
-                Failure("Missing, linked or incomplete original. Check storage before repair")
-            })?;
             let mut sample = Vec::new();
-            file.take(8192)
-                .read_to_end(&mut sample)
-                .map_err(|_| Failure("Cannot read original"))?;
+            if let Some(ref store) = remote {
+                store
+                    .copy_to(id, size, true, &mut sample)
+                    .await
+                    .map_err(|_| Failure("Cannot read S3 original for MIME repair"))?;
+            } else {
+                let (file, _) = drive::original(&cfg.files, id, size).map_err(|_| {
+                    Failure("Missing, linked or incomplete original. Check storage before repair")
+                })?;
+                file.take(8192)
+                    .read_to_end(&mut sample)
+                    .map_err(|_| Failure("Cannot read original"))?;
+            }
             ids.push(id);
             types.push(drive::detect_mime(&sample));
             last = id;

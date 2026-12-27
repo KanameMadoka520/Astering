@@ -1,5 +1,5 @@
-//! Offline, trusted backups. No connections to providers, job runners or
-//! secret-bearing configuration restoration on the CLI data path.
+//! Offline, trusted backups. Only the configured database and original
+//! storage are contacted. No job runners or config secrets in the ZIP.
 mod dump;
 mod legacy;
 mod restore;
@@ -168,11 +168,6 @@ async fn connect(cfg: &Config) -> Outcome<PgConnection> {
 
 impl Config {
     pub async fn archive_command(&self, args: &[String]) -> Result<(), &'static str> {
-        if crate::config::setting("FILES_TYPE", "local") != "local" {
-            return Err(
-                "Use a consistent object-store snapshot alongside the database and private directories",
-            );
-        }
         let Some((cmd, opts)) = args.split_first() else {
             return Err(USAGE);
         };
