@@ -1,3 +1,4 @@
+pub(crate) mod branding;
 use axum::{
     Router,
     body::Body,
@@ -50,12 +51,13 @@ async fn cache(request: Request<Body>, next: Next) -> Response {
 
 // No directory listing, API-to-index fallthrough, or probing arbitrary paths
 // under the server's working directory. Static files are public build output.
-pub fn attach(root: Router, dir: &Path) -> Router {
+pub fn attach(root: Router, dir: &Path, brand: Option<branding::Page>) -> Router {
     let assets = ServeDir::new(dir.join("assets")).append_index_html_on_directories(false);
     let credits = ServeDir::new(dir.join("credits")).append_index_html_on_directories(false);
     let html = ServeFile::new(dir.join("index.html"));
     let fallback = move |uri: Uri, req: Request| {
         let mut html = html.clone();
+        let brand = brand.clone();
         async move {
             let path = uri.path();
             if !matches!(
@@ -70,6 +72,9 @@ pub fn attach(root: Router, dir: &Path) -> Router {
                 || path.contains('.')
             {
                 return StatusCode::NOT_FOUND.into_response();
+            }
+            if let Some(page) = brand {
+                return page.serve(&req);
             }
             match html.try_call(req).await {
                 Ok(res) => res.into_response(),

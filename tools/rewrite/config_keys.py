@@ -17,7 +17,7 @@ ALLOWED=set((ROOT/APP/"config/keys.txt").read_text().splitlines())
 FILES=("config.rs", "config/database.rs", "config/defaults.rs", "features.rs", "openid.rs", "ldap.rs", "collaboration.rs",
        "collaboration/grants.rs", "drive.rs", "drive/object.rs", "drive/unsplash/photos.rs", "traffic/settings.rs", "cross_origin.rs", "listener.rs",
        "notifications/mail.rs", "system/mail.rs", "webhooks.rs", "webhooks/dispatch.rs",
-       "imports/cloud/auth.rs", "imports/limits.rs", "repair/previews.rs", "cli/diagnostics.rs")
+       "imports/cloud/auth.rs", "imports/limits.rs", "telemetry/output.rs", "telemetry/metrics.rs", "resources/branding.rs", "repair/previews.rs", "cli/diagnostics.rs")
 SRC={p:(ROOT/APP/p).read_text().splitlines() for p in FILES}
 
 DIFFERENCES={
@@ -27,6 +27,8 @@ DIFFERENCES={
     "migration.vikunjafile.maxsize":"压缩包不超过 64 MiB 或上传限额，解包不超过 128 MiB。按配置进一步收紧。",
     "migration.vikunjafile.maxfiles":"压缩包最多 2 万条，默认允许 1 万个上传文件。",
     "migration.vikunjafile.maxuserstorage":"备份导入前与写入事务末分别检查用户已占和新增空间。",
+    "service.customlogourl":"需配置 WEB_ROOT。站内根路径或 HTTPS 图片，禁止内联及凭据。",
+    "service.customlogourldark":"同一站点的暗色或星辰主题图标，缺失则回用浅色图标。",
     "service.secret":"必须稳定配置，新服务不自动生成。",
     "service.jwtsecret":"兼容别名，优先使用 service.secret。",
     "service.interface":"默认监听回环，显式 Unix socket 优先。",
@@ -55,7 +57,11 @@ DIFFERENCES={
     "mailer.skiptlsverify":"旧值保留，doctor 标记为异常。",
     "mailer.authtype":"仅支持 plain、login、cram-md5 和 none。",
     "mailer.enabled":"加密的运行时设置优先，账户邮件和通知投递另需打开作业。",
-    "log.path":"当前只用于审计日志默认目录。",
+    "log.path":"标准文件日志与管理员审计默认目录，不得包含符号链接。",
+    "metrics.enabled":"开启后必须同时设置独立用户名和密码。默认关闭，仅 /api/v1/metrics。",
+    "metrics.username":"只用于指标 HTTP Basic 认证。与应用登录身份无关。",
+    "metrics.password":"只用于指标 HTTP Basic 认证。推荐文件引用。",
+    "metrics.pprof":"仅接受关闭。Rust 不提供 Go 调试接口。",
     "service.ipextractionmethod":"默认 direct，xff 或 realip 时须显式列出受信代理。",
     "service.trustedproxies":"仅信任指定 CIDR，无隐式本地、私网信任。",
     "ratelimit.noauthlimit":"每分钟鉴权、常规 WS 和语音 WS 分开计数。已通过授权的连接转入个人额度。",
@@ -120,6 +126,8 @@ def classify(name):
                     return "条件映射",origin,DIFFERENCES[name]
                 if name.startswith("defaultsettings."):
                     return "条件映射",origin,"仅账户首次初始化。机器人禁用邮件和可发现性。"
+                if name.startswith("log."):
+                    return "条件映射",origin,"异步有界队列。仅输出静态事件元数据和受限数字，忽略外部日志、SQL 文本、路径值和账号。"
                 if name.startswith("mailer."):
                     return "条件映射",origin,"加密的管理员运行时设置优先。"
                 if name.startswith("audit."):

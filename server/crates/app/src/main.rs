@@ -4,13 +4,10 @@ use tokio::signal;
 
 #[tokio::main]
 async fn main() {
-    // Machine-readable subcommand output must never be mixed with diagnostics.
-    tracing_subscriber::fmt()
-        .with_target(false)
-        .with_writer(std::io::stderr)
-        .init();
     if let Err(message) = serve().await {
-        tracing::error!(message);
+        // Only static, actionable startup diagnostics. Never emit arguments,
+        // values from the config file, or driver error details.
+        eprintln!("{message}");
         std::process::exit(1);
     }
 }
@@ -34,6 +31,8 @@ const HELP: &str = "Usage: astering [--config FILE] COMMAND
 async fn serve() -> Result<(), &'static str> {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
     Config::configure_args(&mut args)?;
+    let web = args.is_empty() || matches!(args.as_slice(), [name] if name=="web"||name=="serve");
+    let _logs = Config::init_logging(!web)?;
     if args.iter().any(|a| matches!(a.as_str(), "-h" | "--help"))
         || args.first().is_some_and(|s| s == "help")
     {
@@ -83,7 +82,7 @@ async fn serve() -> Result<(), &'static str> {
     let exports = app.start_export_expiry().await?;
     let bark = app.start_bark().await?;
     let router = app.routes();
-    tracing::info!("Astering API ready");
+    tracing::event!(name:"Astering API ready",tracing::Level::INFO,{});
     listener.serve(router, shutdown()).await?;
     for worker in [
         hooks,

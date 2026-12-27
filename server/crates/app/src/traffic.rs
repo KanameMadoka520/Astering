@@ -70,7 +70,7 @@ pub(crate) async fn handle(
     // potentially slow calendar body. The Atom handler is a short query.
     let trial = if matches!(
         path,
-        "/feeds/notifications.atom" | "/api/v2/notifications.atom"
+        "/feeds/notifications.atom" | "/api/v2/notifications.atom" | "/api/v1/metrics"
     ) && basic_trial(req.headers())
     {
         Some(identity.admit(Kind::Basic, ip).await?)

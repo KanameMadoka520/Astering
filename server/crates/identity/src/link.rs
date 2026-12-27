@@ -71,6 +71,7 @@ impl Link {
         if self.0.exp <= Utc::now().timestamp() {
             return Err(AuthError::TOKEN);
         }
+        crate::activity::verified(self.actor_id());
         Ok(row)
     }
 

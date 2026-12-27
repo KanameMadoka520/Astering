@@ -126,19 +126,22 @@ impl Identity {
         let statement = format!(
             "SELECT t.id,t.owner_id,t.title,t.expires_at,t.token_sha256 AS digest,t.permissions{ACTIVE}"
         );
-        if let Some(key) = sqlx::query_as(&statement)
+        if let Some(key) = sqlx::query_as::<_, ApiKey>(&statement)
             .bind(&digest)
             .fetch_optional(&self.pool)
             .await?
         {
+            crate::activity::verified(key.owner_id);
             return Ok(key);
         }
         self.upgrade_legacy_key(value, &digest).await?;
-        sqlx::query_as(&statement)
+        let key: ApiKey = sqlx::query_as(&statement)
             .bind(&digest)
             .fetch_optional(&self.pool)
             .await?
-            .ok_or(AuthError::TOKEN)
+            .ok_or(AuthError::TOKEN)?;
+        crate::activity::verified(key.owner_id);
+        Ok(key)
     }
 
     async fn upgrade_legacy_key(&self, value: &str, digest: &str) -> Result<(), AuthError> {

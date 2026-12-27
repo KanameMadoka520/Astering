@@ -40,6 +40,8 @@ mod showcase;
 mod specification;
 mod system;
 mod tasks;
+mod telemetry;
+pub use telemetry::Logs;
 mod time_entries;
 mod tokens;
 mod traffic;
@@ -73,6 +75,7 @@ struct Shared {
     pool: PgPool,
     auth: Identity,
     traffic: traffic::Policy,
+    metrics: Option<telemetry::Metrics>,
     origins: cross_origin::Origins,
     conversations: Directory,
     usage: collaboration::Usage,
@@ -86,6 +89,7 @@ struct Shared {
     registration_enabled: bool,
     totp_enabled: bool,
     web_root: Option<std::path::PathBuf>,
+    brand: Option<resources::branding::Page>,
 }
 
 struct Actor(Principal);
@@ -140,9 +144,7 @@ impl Application {
                 |_| "Shared TOTP guard unavailable. Check migration 0007 and database permissions",
             )?;
         if !shared {
-            tracing::warn!(
-                "TOTP replay checks are limited to this process. Apply migration 0007 before using multiple processes and set ASTERING_AUTH_TOTP_REQUIRE_SHARED=true"
-            );
+            tracing::event!(name:"TOTP replay checks are limited to this process. Apply migration 0007 before using multiple processes and set ASTERING_AUTH_TOTP_REQUIRE_SHARED=true",tracing::Level::WARN,{});
         }
         Ok(shared)
     }
@@ -203,6 +205,7 @@ impl Application {
             pool,
             auth,
             traffic: settings.policy,
+            metrics: telemetry::Metrics::load(&cfg.secret)?,
             origins: cross_origin::Origins::load(&cfg.public_url)?,
             conversations,
             usage,
@@ -218,6 +221,11 @@ impl Application {
             local_enabled,
             registration_enabled,
             totp_enabled,
+            brand: if serve {
+                resources::branding::Page::load(cfg.web_root.as_deref())?
+            } else {
+                None
+            },
             web_root: cfg.web_root,
         }));
         if serve && let Some(pending) = directory {
@@ -286,6 +294,7 @@ impl Application {
                     Router::new()
                         .route("/info", get(info))
                         .merge(realtime::routes())
+                        .merge(telemetry::routes(self))
                         .with_state(self.clone()),
                 ),
             )
@@ -299,7 +308,7 @@ impl Application {
             root = root.merge(dav::routes().with_state(self.clone()));
         }
         if let Some(dir) = self.0.web_root.as_ref() {
-            root = resources::attach(root, dir);
+            root = resources::attach(root, dir, self.0.brand.clone());
         }
         root.layer(axum::middleware::from_fn_with_state(
             self.clone(),
@@ -314,6 +323,10 @@ impl Application {
             HeaderValue::from_static("nosniff"),
         ))
         .layer(CompressionLayer::new())
+        .layer(axum::middleware::from_fn_with_state(
+            self.clone(),
+            telemetry::handle,
+        ))
     }
     pub async fn start_automation_jobs(
         &self,

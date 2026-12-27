@@ -5,6 +5,8 @@
 #![forbid(unsafe_code)]
 
 mod accounts;
+mod activity;
+pub use activity::observe as observe_request;
 pub mod admin;
 mod api_keys;
 mod automation;
@@ -232,6 +234,9 @@ impl Principal {
         if session.is_none() || self.expires_at <= Utc::now().timestamp() {
             return Err(AuthError::TOKEN);
         }
+        if !self.automation {
+            activity::verified(self.user_id.get());
+        }
         Ok(())
     }
 }
@@ -270,6 +275,7 @@ impl Identity {
         if !live || principal.expires_at <= Utc::now().timestamp() {
             return Err(AuthError::TOKEN);
         }
+        activity::verified(principal.user_id.get());
         Ok(principal)
     }
 

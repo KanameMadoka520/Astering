@@ -61,6 +61,7 @@ impl Api {
         if principal.expires_at <= Utc::now().timestamp() {
             return Err(AuthError::TOKEN);
         }
+        crate::activity::verified(principal.user_id.get());
         Ok(profile)
     }
 

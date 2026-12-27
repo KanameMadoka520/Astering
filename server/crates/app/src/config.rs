@@ -49,6 +49,8 @@ impl Config {
             .or_else(|| read("SERVICE_JWTSECRET"))
             .filter(|s| !s.is_empty())
             .ok_or("Missing service secret")?;
+        crate::telemetry::Metrics::load(&secret)?;
+        crate::resources::branding::validate()?;
         let public_url = setting("SERVICE_PUBLICURL", "http://127.0.0.1:13457/");
         let address = if setting("SERVICE_UNIXSOCKET", "").is_empty() {
             let mut address = setting("SERVICE_INTERFACE", "127.0.0.1:13457");

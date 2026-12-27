@@ -25,8 +25,8 @@ service.enableemailreminders,pkg/config/config.go:66,ASTERING_SERVICE_ENABLEEMAI
 service.enableuserdeletion,pkg/config/config.go:67,ASTERING_SERVICE_ENABLEUSERDELETION,VIKUNJA_SERVICE_ENABLEUSERDELETION,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。
 service.maxavatarsize,pkg/config/config.go:68,ASTERING_SERVICE_MAXAVATARSIZE,VIKUNJA_SERVICE_MAXAVATARSIZE,已读取,接入,server/crates/app/src/drive.rs,仍需对照默认值、边界及组合。
 service.allowiconchanges,pkg/config/config.go:69,ASTERING_SERVICE_ALLOWICONCHANGES,VIKUNJA_SERVICE_ALLOWICONCHANGES,已读取,接入,server/crates/app/src/features.rs,仍需对照默认值、边界及组合。
-service.customlogourl,pkg/config/config.go:70,ASTERING_SERVICE_CUSTOMLOGOURL,VIKUNJA_SERVICE_CUSTOMLOGOURL,待适配,拒绝,—,需要独立的服务行为或前端实现。
-service.customlogourldark,pkg/config/config.go:71,ASTERING_SERVICE_CUSTOMLOGOURLDARK,VIKUNJA_SERVICE_CUSTOMLOGOURLDARK,待适配,拒绝,—,需要独立的服务行为或前端实现。
+service.customlogourl,pkg/config/config.go:70,ASTERING_SERVICE_CUSTOMLOGOURL,VIKUNJA_SERVICE_CUSTOMLOGOURL,条件映射,接入,server/crates/app/src/resources/branding.rs,需配置 WEB_ROOT。站内根路径或 HTTPS 图片，禁止内联及凭据。
+service.customlogourldark,pkg/config/config.go:71,ASTERING_SERVICE_CUSTOMLOGOURLDARK,VIKUNJA_SERVICE_CUSTOMLOGOURLDARK,条件映射,接入,server/crates/app/src/resources/branding.rs,同一站点的暗色或星辰主题图标，缺失则回用浅色图标。
 service.enablepublicteams,pkg/config/config.go:72,ASTERING_SERVICE_ENABLEPUBLICTEAMS,VIKUNJA_SERVICE_ENABLEPUBLICTEAMS,已读取,接入,server/crates/app/src/collaboration.rs,仍需对照默认值、边界及组合。
 service.bcryptrounds,pkg/config/config.go:73,ASTERING_SERVICE_BCRYPTROUNDS,VIKUNJA_SERVICE_BCRYPTROUNDS,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。
 service.enableopenidteamusersearch,pkg/config/config.go:74,ASTERING_SERVICE_ENABLEOPENIDTEAMUSERSEARCH,VIKUNJA_SERVICE_ENABLEOPENIDTEAMUSERSEARCH,已读取,接入,server/crates/app/src/collaboration/grants.rs,仍需对照默认值、边界及组合。
@@ -89,19 +89,19 @@ redis.enabled,pkg/config/config.go:138,ASTERING_REDIS_ENABLED,VIKUNJA_REDIS_ENAB
 redis.host,pkg/config/config.go:139,ASTERING_REDIS_HOST,VIKUNJA_REDIS_HOST,条件映射,接入,server/crates/app/src/config.rs,只用于共享限流窗口和 repair attachment-previews 清理旧缓存。
 redis.password,pkg/config/config.go:140,ASTERING_REDIS_PASSWORD,VIKUNJA_REDIS_PASSWORD,条件映射,接入,server/crates/app/src/config.rs,只用于共享限流窗口和 repair attachment-previews 清理旧缓存。
 redis.db,pkg/config/config.go:141,ASTERING_REDIS_DB,VIKUNJA_REDIS_DB,条件映射,接入,server/crates/app/src/config.rs,只用于共享限流窗口和 repair attachment-previews 清理旧缓存。
-log.enabled,pkg/config/config.go:143,ASTERING_LOG_ENABLED,VIKUNJA_LOG_ENABLED,待适配,拒绝,—,tracing 固定输出，不沿用原日志路由。
-log.standard,pkg/config/config.go:144,ASTERING_LOG_STANDARD,VIKUNJA_LOG_STANDARD,待适配,拒绝,—,tracing 固定输出，不沿用原日志路由。
-log.level,pkg/config/config.go:145,ASTERING_LOG_LEVEL,VIKUNJA_LOG_LEVEL,待适配,拒绝,—,tracing 固定输出，不沿用原日志路由。
-log.format,pkg/config/config.go:146,ASTERING_LOG_FORMAT,VIKUNJA_LOG_FORMAT,待适配,拒绝,—,tracing 固定输出，不沿用原日志路由。
-log.database,pkg/config/config.go:147,ASTERING_LOG_DATABASE,VIKUNJA_LOG_DATABASE,待适配,拒绝,—,tracing 固定输出，不沿用原日志路由。
-log.databaselevel,pkg/config/config.go:148,ASTERING_LOG_DATABASELEVEL,VIKUNJA_LOG_DATABASELEVEL,待适配,拒绝,—,tracing 固定输出，不沿用原日志路由。
-log.http,pkg/config/config.go:149,ASTERING_LOG_HTTP,VIKUNJA_LOG_HTTP,待适配,拒绝,—,tracing 固定输出，不沿用原日志路由。
-log.httplevel,pkg/config/config.go:150,ASTERING_LOG_HTTPLEVEL,VIKUNJA_LOG_HTTPLEVEL,待适配,拒绝,—,tracing 固定输出，不沿用原日志路由。
-log.path,pkg/config/config.go:151,ASTERING_LOG_PATH,VIKUNJA_LOG_PATH,条件映射,接入,server/crates/app/src/config.rs,当前只用于审计日志默认目录。
-log.events,pkg/config/config.go:152,ASTERING_LOG_EVENTS,VIKUNJA_LOG_EVENTS,待适配,拒绝,—,tracing 固定输出，不沿用原日志路由。
-log.eventslevel,pkg/config/config.go:153,ASTERING_LOG_EVENTSLEVEL,VIKUNJA_LOG_EVENTSLEVEL,待适配,拒绝,—,tracing 固定输出，不沿用原日志路由。
-log.mail,pkg/config/config.go:154,ASTERING_LOG_MAIL,VIKUNJA_LOG_MAIL,待适配,拒绝,—,tracing 固定输出，不沿用原日志路由。
-log.maillevel,pkg/config/config.go:155,ASTERING_LOG_MAILLEVEL,VIKUNJA_LOG_MAILLEVEL,待适配,拒绝,—,tracing 固定输出，不沿用原日志路由。
+log.enabled,pkg/config/config.go:143,ASTERING_LOG_ENABLED,VIKUNJA_LOG_ENABLED,条件映射,接入,server/crates/app/src/telemetry/output.rs,异步有界队列。仅输出静态事件元数据和受限数字，忽略外部日志、SQL 文本、路径值和账号。
+log.standard,pkg/config/config.go:144,ASTERING_LOG_STANDARD,VIKUNJA_LOG_STANDARD,条件映射,接入,server/crates/app/src/telemetry/output.rs,异步有界队列。仅输出静态事件元数据和受限数字，忽略外部日志、SQL 文本、路径值和账号。
+log.level,pkg/config/config.go:145,ASTERING_LOG_LEVEL,VIKUNJA_LOG_LEVEL,条件映射,接入,server/crates/app/src/telemetry/output.rs,异步有界队列。仅输出静态事件元数据和受限数字，忽略外部日志、SQL 文本、路径值和账号。
+log.format,pkg/config/config.go:146,ASTERING_LOG_FORMAT,VIKUNJA_LOG_FORMAT,条件映射,接入,server/crates/app/src/telemetry/output.rs,异步有界队列。仅输出静态事件元数据和受限数字，忽略外部日志、SQL 文本、路径值和账号。
+log.database,pkg/config/config.go:147,ASTERING_LOG_DATABASE,VIKUNJA_LOG_DATABASE,条件映射,接入,server/crates/app/src/telemetry/output.rs,异步有界队列。仅输出静态事件元数据和受限数字，忽略外部日志、SQL 文本、路径值和账号。
+log.databaselevel,pkg/config/config.go:148,ASTERING_LOG_DATABASELEVEL,VIKUNJA_LOG_DATABASELEVEL,条件映射,接入,server/crates/app/src/telemetry/output.rs,异步有界队列。仅输出静态事件元数据和受限数字，忽略外部日志、SQL 文本、路径值和账号。
+log.http,pkg/config/config.go:149,ASTERING_LOG_HTTP,VIKUNJA_LOG_HTTP,条件映射,接入,server/crates/app/src/telemetry/output.rs,异步有界队列。仅输出静态事件元数据和受限数字，忽略外部日志、SQL 文本、路径值和账号。
+log.httplevel,pkg/config/config.go:150,ASTERING_LOG_HTTPLEVEL,VIKUNJA_LOG_HTTPLEVEL,条件映射,接入,server/crates/app/src/telemetry/output.rs,异步有界队列。仅输出静态事件元数据和受限数字，忽略外部日志、SQL 文本、路径值和账号。
+log.path,pkg/config/config.go:151,ASTERING_LOG_PATH,VIKUNJA_LOG_PATH,条件映射,接入,server/crates/app/src/config.rs,标准文件日志与管理员审计默认目录，不得包含符号链接。
+log.events,pkg/config/config.go:152,ASTERING_LOG_EVENTS,VIKUNJA_LOG_EVENTS,条件映射,接入,server/crates/app/src/telemetry/output.rs,异步有界队列。仅输出静态事件元数据和受限数字，忽略外部日志、SQL 文本、路径值和账号。
+log.eventslevel,pkg/config/config.go:153,ASTERING_LOG_EVENTSLEVEL,VIKUNJA_LOG_EVENTSLEVEL,条件映射,接入,server/crates/app/src/telemetry/output.rs,异步有界队列。仅输出静态事件元数据和受限数字，忽略外部日志、SQL 文本、路径值和账号。
+log.mail,pkg/config/config.go:154,ASTERING_LOG_MAIL,VIKUNJA_LOG_MAIL,条件映射,接入,server/crates/app/src/telemetry/output.rs,异步有界队列。仅输出静态事件元数据和受限数字，忽略外部日志、SQL 文本、路径值和账号。
+log.maillevel,pkg/config/config.go:155,ASTERING_LOG_MAILLEVEL,VIKUNJA_LOG_MAILLEVEL,条件映射,接入,server/crates/app/src/telemetry/output.rs,异步有界队列。仅输出静态事件元数据和受限数字，忽略外部日志、SQL 文本、路径值和账号。
 ratelimit.enabled,pkg/config/config.go:157,ASTERING_RATELIMIT_ENABLED,VIKUNJA_RATELIMIT_ENABLED,条件映射,接入,server/crates/app/src/traffic/settings.rs,仅控制全局限额，不关闭凭据、Basic 和语音保护。
 ratelimit.kind,pkg/config/config.go:158,ASTERING_RATELIMIT_KIND,VIKUNJA_RATELIMIT_KIND,条件映射,接入,server/crates/app/src/traffic/settings.rs,按 IP 或已校验身份。无有效身份时按 IP。
 ratelimit.period,pkg/config/config.go:159,ASTERING_RATELIMIT_PERIOD,VIKUNJA_RATELIMIT_PERIOD,已读取,接入,server/crates/app/src/traffic/settings.rs,仍需对照默认值、边界及组合。
@@ -149,10 +149,10 @@ backgrounds.providers.unsplash.enabled,pkg/config/config.go:207,ASTERING_BACKGRO
 backgrounds.providers.unsplash.accesstoken,pkg/config/config.go:208,ASTERING_BACKGROUNDS_PROVIDERS_UNSPLASH_ACCESSTOKEN,VIKUNJA_BACKGROUNDS_PROVIDERS_UNSPLASH_ACCESSTOKEN,已读取,接入,server/crates/app/src/drive/unsplash/photos.rs,仍需对照默认值、边界及组合。
 backgrounds.providers.unsplash.applicationid,pkg/config/config.go:209,ASTERING_BACKGROUNDS_PROVIDERS_UNSPLASH_APPLICATIONID,VIKUNJA_BACKGROUNDS_PROVIDERS_UNSPLASH_APPLICATIONID,已读取,接入,server/crates/app/src/drive/unsplash/photos.rs,仍需对照默认值、边界及组合。
 keyvalue.type,pkg/config/config.go:211,ASTERING_KEYVALUE_TYPE,VIKUNJA_KEYVALUE_TYPE,条件映射,接入,server/crates/app/src/traffic/settings.rs,仅用作 ratelimit.store=keyvalue 的限额后端选择和旧预览清理。
-metrics.enabled,pkg/config/config.go:213,ASTERING_METRICS_ENABLED,VIKUNJA_METRICS_ENABLED,待适配,拒绝,—,非原版 metrics 或 pprof 接口。
-metrics.username,pkg/config/config.go:214,ASTERING_METRICS_USERNAME,VIKUNJA_METRICS_USERNAME,待适配,拒绝,—,非原版 metrics 或 pprof 接口。
-metrics.password,pkg/config/config.go:215,ASTERING_METRICS_PASSWORD,VIKUNJA_METRICS_PASSWORD,待适配,拒绝,—,非原版 metrics 或 pprof 接口。
-metrics.pprof,pkg/config/config.go:216,ASTERING_METRICS_PPROF,VIKUNJA_METRICS_PPROF,待适配,拒绝,—,非原版 metrics 或 pprof 接口。
+metrics.enabled,pkg/config/config.go:213,ASTERING_METRICS_ENABLED,VIKUNJA_METRICS_ENABLED,条件映射,接入,server/crates/app/src/telemetry/metrics.rs,开启后必须同时设置独立用户名和密码。默认关闭，仅 /api/v1/metrics。
+metrics.username,pkg/config/config.go:214,ASTERING_METRICS_USERNAME,VIKUNJA_METRICS_USERNAME,条件映射,接入,server/crates/app/src/telemetry/metrics.rs,只用于指标 HTTP Basic 认证。与应用登录身份无关。
+metrics.password,pkg/config/config.go:215,ASTERING_METRICS_PASSWORD,VIKUNJA_METRICS_PASSWORD,条件映射,接入,server/crates/app/src/telemetry/metrics.rs,只用于指标 HTTP Basic 认证。推荐文件引用。
+metrics.pprof,pkg/config/config.go:216,ASTERING_METRICS_PPROF,VIKUNJA_METRICS_PPROF,条件映射,接入,server/crates/app/src/telemetry/metrics.rs,仅接受关闭。Rust 不提供 Go 调试接口。
 defaultsettings.avatar_provider,pkg/config/config.go:218,ASTERING_DEFAULTSETTINGS_AVATAR_PROVIDER,VIKUNJA_DEFAULTSETTINGS_AVATAR_PROVIDER,条件映射,接入,server/crates/app/src/config/defaults.rs,沿用旧头像标识。尚未接入 Gravatar 出站服务。
 defaultsettings.avatar_file_id,pkg/config/config.go:219,ASTERING_DEFAULTSETTINGS_AVATAR_FILE_ID,VIKUNJA_DEFAULTSETTINGS_AVATAR_FILE_ID,条件映射,接入,server/crates/app/src/config/defaults.rs,只允许重新使用已公开给站内登录用户的有效头像。不会公开私人网盘原件。
 defaultsettings.email_reminders_enabled,pkg/config/config.go:220,ASTERING_DEFAULTSETTINGS_EMAIL_REMINDERS_ENABLED,VIKUNJA_DEFAULTSETTINGS_EMAIL_REMINDERS_ENABLED,条件映射,接入,server/crates/app/src/config/defaults.rs,仅账户首次初始化。机器人禁用邮件和可发现性。

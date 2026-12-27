@@ -67,12 +67,12 @@ impl From<sqlx::Error> for Problem {
     fn from(v: sqlx::Error) -> Self {
         if let Some(e) = v.as_database_error() {
             let code = e.code().unwrap_or_default();
-            tracing::warn!(sqlstate=%code,"Database request failed");
+            tracing::event!(name:"Database request failed",tracing::Level::WARN,{sqlstate=%code});
             if matches!(code.as_ref(), "23505" | "40001" | "40P01" | "55P03") {
                 return Self::conflict();
             }
         } else {
-            tracing::warn!(kind=?std::mem::discriminant(&v),"Storage operation failed");
+            tracing::event!(name:"Storage operation failed",tracing::Level::WARN,{});
         }
         Self::Request(
             StatusCode::INTERNAL_SERVER_ERROR,
