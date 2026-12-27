@@ -30,7 +30,7 @@ pub(super) async fn download(
         None
     };
     tx.commit().await?;
-    let response = blob::download(&app.0.drive, item, headers).await?;
+    let response = blob::display(&app.0.drive, item, headers).await?;
     if let (Some(provider), Some(photo)) = (provider, photo) {
         provider.viewed(&photo)
     }

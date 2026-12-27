@@ -60,15 +60,20 @@ async fn download(
     let mut file = current(&mut tx, uid).await?.ok_or(MISSING)?;
     tx.commit().await?;
     file.name = format!("Astering-{}.zip", file.id);
-    let mut reply = blob::download(&app.0.drive, file, headers).await?;
-    let h = reply.headers_mut();
-    h.insert(
+    // The URL always means the most recent export. Never produce a
+    // cache hit for a password-confirmed POST. Keep the range and its
+    // validator together so a stale resume can fall back to a full ZIP.
+    file.mime = "application/zip".into();
+    let mut resume = HeaderMap::new();
+    for key in [header::RANGE, header::IF_RANGE] {
+        if let Some(value) = headers.get(&key) {
+            resume.insert(key, value.clone());
+        }
+    }
+    let mut reply = blob::download(&app.0.drive, file, resume).await?;
+    reply.headers_mut().insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static("private, no-store"),
-    );
-    h.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("application/zip"),
     );
     Ok(reply)
 }

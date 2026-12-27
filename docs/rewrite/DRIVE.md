@@ -69,3 +69,11 @@ tools/rewrite/lab run bash -c 'cd web && node --input-type=module < ../tools/rew
 - 在合成目录中，给正确的 revision 和 task_id 或 project_id 追加未知字段，.81 返回 422。早期候选直接附加文件或改变封面。对 87、88、89 统一拒绝未知字段，保留旧 SDK 的 $schema 元数据。校验版本、目标编号、字符数与类型，通过后才开启写事务。
 - 列表兼容空查询参数、数字 0 和 1、大小写布尔值以及旧版短写。类别与搜索按 Unicode 字符计数，提前拒绝零字节，避免将此输入交给数据库。旧版在实验库中对该输入返回 500，候选为 422。
 - [drive_inputs.py](../../tools/rewrite/drive_inputs.py) 在临时库对照 .81 和 Rust。gate74 在第一个空分页条件下返回 400。gate78 的 drive_inputs78 退出码 0，双方分别通过筛选、附加、封面和编辑。拒绝后比较文件、网盘行、任务、项目的 xmin 和附件数。有效请求只推进一次版本，重复使用旧版本返回 409。
+
+## 2026-12-27　原件的断点续传和缓存
+
+[drive_transport.py](../../tools/rewrite/drive_transport.py) 在临时数据库和文件树里依次测 .81、本地 Rust 与一次性 MinIO。只在已隔离实验网络的主机上设置 `LAB_MINIO_IMAGE=local-release/minio:20261215-b2` 和 `ASTERING_TEST_PROFILE=gate85`，执行 `tools/rewrite/lab run python3 -Bu tools/rewrite/drive_transport.py`。使用本机已存在的镜像，不挂载其他桶。此处 gate85 是本地临时构建的名称。
+
+- transport82b 首先复现 .81 凭有效 If-Range 取 3 字节，Rust 却传完整 74 字节原图。Rust 旧实现忽略 If-Match，并拒绝本地多段请求。drive_transport85 的三组后端、各四组检查通过。对授权本人，强 ETag 或日期匹配可续传，弱标记或过时验证器应返回整份。匹配缓存时 304。其他账号仍是 404，未登录 401。条件不满足时 412。旧版在 412 上仍可能声明原长度，Rust 空响应不声明原长度。
+- [分段响应](../../server/crates/app/src/drive/blob/transfer.rs) 在授权并打开指定版本后判断条件和字节范围。本地多段流使用同一个已打开的文件，按 64 KiB 读取，检查乱序和跨缓冲区的每个片段与总长度。超过 16 段或合计超原长时改为完整返回。S3 多段只返回一份完整文件，单段继续按对象版本校验。非图像不落入浏览器缓存。网盘原件下载使用 attachment，嵌入图片用 inline 且不暴露原文件名。
+- 单独的 objects83 测试曾因测试客户端给 9 字节哨兵文件预分配分段上传内存而退出 137。改为在临时容器内一次 PUT，保留 512 MiB 上限。objects83b 成功完成旧版互读、跨用户拒绝、冲突保护、大文件范围、备份恢复和缺失对象检查。与真实供应商网络、网关和带宽无关。

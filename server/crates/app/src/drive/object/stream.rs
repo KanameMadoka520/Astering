@@ -58,8 +58,7 @@ impl Bucket {
         &self,
         item: &File,
         headers: &HeaderMap,
-        span: Option<(u64, u64)>,
-    ) -> Result<(Body, Option<&'static str>, String)> {
+    ) -> Result<axum::response::Response> {
         let size = u64::try_from(item.size).map_err(|_| MISSING)?;
         let slot = tokio::time::timeout(
             Duration::from_secs(8),
@@ -70,7 +69,12 @@ impl Bucket {
         .map_err(|_| BUSY)?;
         // For partial or conditional reads, inspect at most 64 bytes for MIME
         // and the object revision. Never trust an extension or a database MIME.
-        let probe = if size > 64 && (span.is_some() || headers.contains_key(header::IF_NONE_MATCH))
+        let probe = if size > 64
+            && (headers.contains_key(header::RANGE)
+                || headers.contains_key(header::IF_NONE_MATCH)
+                || headers.contains_key(header::IF_MODIFIED_SINCE)
+                || headers.contains_key(header::IF_MATCH)
+                || headers.contains_key(header::IF_UNMODIFIED_SINCE))
         {
             Some((0, 63))
         } else {
@@ -92,17 +96,15 @@ impl Bucket {
         );
         let mime = blob::mime(&sample);
         let image = blob::raster(mime).then_some(mime);
-        if image.is_some() && blob::matches_tag(headers, &format!("\"{tag}\"")) {
-            return Ok((Body::empty(), image, tag));
+        let plan = blob::Plan::new(item, headers, size, image, &tag, true);
+        if plan.empty() {
+            return plan.reply(Body::empty());
         }
+        let span = plan.span();
         if let Some((start, end)) = span
             && end < sample.len() as u64
         {
-            return Ok((
-                Body::from(sample.slice(start as usize..=end as usize)),
-                image,
-                tag,
-            ));
+            return plan.reply(Body::from(sample.slice(start as usize..=end as usize)));
         }
         let body = if probe.is_some() {
             let next = self
@@ -115,6 +117,6 @@ impl Bucket {
         } else {
             contents(sample, reply, slot)
         };
-        Ok((body, image, tag))
+        plan.reply(body)
     }
 }

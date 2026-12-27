@@ -163,6 +163,6 @@ impl Mounted {
     pub(crate) async fn send(mut self, app: &Application, headers: HeaderMap) -> Result<Response> {
         // Space access does not imply access to private file metadata.
         self.0.name = "compass-image".into();
-        blob::download(&app.0.drive, self.0, headers).await
+        blob::display(&app.0.drive, self.0, headers).await
     }
 }

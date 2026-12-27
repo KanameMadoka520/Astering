@@ -166,7 +166,10 @@ def exercise():
             assert mc('stat',prefix+str(fid),fail=True).returncode!=0
             print('PASS thumbnail, download, conditional GET, range, owner, recycle and final purge',flush=True)
             next_id=int(out(*psql,db,'-c','SELECT last_value+1 FROM files_id_seq'))
-            mc('pipe',prefix+str(next_id),body=b'untouched')
+            # The streaming client reserves multipart buffers even for a
+            # 9-byte sentinel. Keep the 512 MiB server limit and use one PUT.
+            mc('pipe','/tmp/sentinel',body=b'untouched')
+            mc('cp','--quiet','--disable-multipart','/tmp/sentinel',prefix+str(next_id))
             owner(path,files={'file':('existing.png', image,'image/png')},code=503)
             assert mc('cat',prefix+str(next_id)).stdout==b'untouched'
             assert out(*psql,db,'-c',f'SELECT count(*) FROM files WHERE id={next_id}')=='0'

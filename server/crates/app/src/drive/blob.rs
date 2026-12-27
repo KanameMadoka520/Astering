@@ -381,93 +381,8 @@ pub(super) fn image_response(
     reply
 }
 
-fn range(value: &str, size: u64) -> Option<(u64, u64)> {
-    let (start, end) = value.strip_prefix("bytes=")?.split_once('-')?;
-    if size == 0 {
-        return None;
-    }
-    let start = if start.is_empty() {
-        size.saturating_sub(end.parse().ok()?)
-    } else {
-        start.parse().ok()?
-    };
-    let end = if value.starts_with("bytes=-") || end.is_empty() {
-        size - 1
-    } else {
-        end.parse::<u64>().ok()?.min(size - 1)
-    };
-    (start <= end).then_some((start, end))
-}
-
-pub(super) async fn download(store: &Store, item: File, headers: HeaderMap) -> Result<Response> {
-    let size = u64::try_from(item.size).map_err(|_| MISSING)?;
-    let mut span = None;
-    let mut length = size;
-    let mut response = Response::builder().header(header::ACCEPT_RANGES, "bytes");
-    let range_header = headers.get(header::RANGE).and_then(|h| h.to_str().ok());
-    if let Some(request) = range_header
-        && !headers.contains_key(header::IF_RANGE)
-    {
-        let Some((start, end)) = range(request, size) else {
-            return Ok((
-                StatusCode::RANGE_NOT_SATISFIABLE,
-                [(header::CONTENT_RANGE, format!("bytes */{size}"))],
-            )
-                .into_response());
-        };
-        span = Some((start, end));
-        length = end - start + 1;
-        response = response
-            .status(StatusCode::PARTIAL_CONTENT)
-            .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{size}"));
-    }
-    let (body, image, etag) = if let Some(remote) = &store.remote {
-        remote.stream(&item, &headers, span).await?
-    } else {
-        let original = local(store, &item).await?;
-        let mut file = tokio::fs::File::from_std(original.file);
-        if let Some((start, _)) = span {
-            file.seek(std::io::SeekFrom::Start(start))
-                .await
-                .map_err(|_| MISSING)?;
-        }
-        (
-            Body::from_stream(ReaderStream::with_capacity(file.take(length), 64 * 1024)),
-            original.image,
-            original.etag,
-        )
-    };
-    let filename = utf8_percent_encode(&item.name, NON_ALPHANUMERIC);
-    let disposition = if image.is_some() {
-        "inline"
-    } else {
-        "attachment"
-    };
-    let reply = response
-        .header(header::CONTENT_LENGTH, length)
-        .header(
-            header::CONTENT_DISPOSITION,
-            format!("{disposition}; filename*=UTF-8''{filename}"),
-        )
-        .header(
-            header::CONTENT_SECURITY_POLICY,
-            "default-src 'none'; sandbox",
-        )
-        .header(
-            header::CONTENT_TYPE,
-            if item.mime.starts_with("text/plain") {
-                "text/plain; charset=utf-8"
-            } else {
-                "application/octet-stream"
-            },
-        )
-        .body(body)
-        .map_err(|_| STORAGE)?;
-    Ok(match image {
-        Some(mime) => image_response(&headers, &etag, mime, reply),
-        None => reply,
-    })
-}
+mod transfer;
+pub(super) use transfer::{Plan, display, download};
 
 #[cfg(test)]
 mod tests {
@@ -507,14 +422,5 @@ mod tests {
         let lost_reply = unlink(&dir, 8, retry).unwrap();
         assert!(!lost_reply.complete);
         assert_eq!(lost_reply.bytes, 0);
-    }
-    #[test]
-    fn bounded_ranges() {
-        assert_eq!(range("bytes=2-8", 5), Some((2, 4)));
-        assert_eq!(range("bytes=-3", 5), Some((2, 4)));
-        assert_eq!(range("bytes=1-", 5), Some((1, 4)));
-        assert_eq!(range("bytes=2-1", 5), None);
-        assert_eq!(range("bytes=0-1,4-5", 5), None);
-        assert_eq!(range("bytes=-0", 5), None);
     }
 }
