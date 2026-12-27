@@ -118,6 +118,8 @@ pub(crate) struct Usage {
     pub input: i64,
     pub output: i64,
     pub cached: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_created: Option<i64>,
     pub reasoning: i64,
     pub reported: bool,
     pub cache_reported: bool,
@@ -403,4 +405,22 @@ pub(crate) struct WebSource {
     pub url: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub snippet: String,
+}
+
+#[cfg(test)]
+mod usage_tests {
+    use super::*;
+    use serde_json::{from_value, json, to_value};
+
+    #[test]
+    fn old_usage_round_trip_omits_unknown_cache_creation_and_keeps_zero() {
+        let v = json!({"partial":false,"input":24,"output":6,"cached":3,"reasoning":0,
+            "reported":true,"cache_reported":true,"reasoning_reported":false});
+        let mut usage: Usage = from_value(v.clone()).unwrap();
+        assert_eq!(to_value(&usage).unwrap(), v);
+        usage.cache_created = Some(0);
+        let zero = to_value(&usage).unwrap();
+        assert_eq!(zero["cache_created"], 0);
+        assert_eq!(from_value::<Usage>(zero).unwrap().cache_created, Some(0));
+    }
 }

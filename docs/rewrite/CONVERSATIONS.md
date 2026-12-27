@@ -517,3 +517,5 @@ cargo test --locked -p astering --lib -- assistant:: --skip lab_domain_actions -
 在“执行记录”中按需查看该回合由应用保存的系统提示词、每轮用量和工具定义大小。执行及压缩诊断在浏览器按字段白名单生成，可预览、复制、下载相同 JSON。仅含状态、阶段、协议类别、时间、计量、追踪 UUID 等，不包含提示词、录音、文本、地址、模型名、工具名、参数、结果或原始错误文本。每份报告最多保留最后 48 轮模型请求、64 条动作、64 条操作和 8 项自动压缩细节，其余保留总数，未上报的值显示为未知。总用量与主模型缓存样本分开，命中率按有读数的各轮缓存令牌总量除以这些轮的输入总量计算，另列写入总数和各自有样本的轮数。压缩、子代理或缺报轮次不会被错误当作缓存未命中。
 
 沿用 `ASTERING_DISPLAY_ONLY=1` 的隔离命令，Chromium 1440 中文及 320 英文通过提示词本地折叠查看、哨兵文本隔离、真实下载文件与预览逐字对比。证据为 `server/target/conversations-browser-chromium-report1.log`、`server/target/conversations-speech-{tests,types}-report1.log`，574 项通过，类型检查零错误和警告。
+
+Rust 将服务商明确给出的创建缓存令牌数放在可选 `usage.cache_created`，缺报省略，显式零保持为零。按 [Anthropic 缓存计量](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) 和[流式累计值](https://platform.claude.com/docs/en/build-with-claude/streaming) 分别计普通输入、读取和创建，多个消息帧覆盖已知累计值。按 [OpenAI Responses 缓存计量](https://developers.openai.com/api/docs/guides/prompt-caching) 读取 `input_tokens_details.cache_write_tokens`，不把读写量再次加进输入，也不重复相加各存活期细项。旧记录缺字段的往返测试、累计帧和混合缺报测试在 `server/target/conversations-measurement1.log`，运行时 31 项、会话 24 项、隔离 PostgreSQL `private_profiles`、两包 clippy 均通过。本次未向外部服务发送模型请求。

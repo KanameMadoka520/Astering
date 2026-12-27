@@ -105,6 +105,9 @@ pub struct Usage {
     pub input: u64,
     pub output: u64,
     pub cached: u64,
+    /// Explicit writes only. Absence and a reported zero are different.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_created: Option<u64>,
     pub reasoning: u64,
     pub partial: bool,
     pub reported: bool,
@@ -116,13 +119,22 @@ impl Usage {
         self.input = self.input.saturating_add(more.input);
         self.output = self.output.saturating_add(more.output);
         self.cached = self.cached.saturating_add(more.cached);
+        // Keep the aggregate absent if any contributing request lacks a
+        // counter. Individual steps still expose every reported observation.
+        self.cache_created = if self.reported || self.partial {
+            self.cache_created
+                .zip(more.cache_created)
+                .map(|(a, b)| a.saturating_add(b))
+        } else {
+            more.cache_created
+        };
         self.reasoning = self.reasoning.saturating_add(more.reasoning);
         self.partial |= more.partial || !more.reported;
         self.reported |= more.reported;
         self.cache_reported |= more.cache_reported;
         self.reasoning_reported |= more.reasoning_reported;
     }
-    fn update(&mut self, data: &Value) {
+    fn update(&mut self, data: &Value, uncached_input: Option<&mut Option<u64>>) {
         let n = |name: &str| {
             data.pointer(name)
                 .and_then(Value::as_u64)
@@ -134,6 +146,11 @@ impl Usage {
             "/output_tokens",
             "/completion_tokens",
             "/candidatesTokenCount",
+        ]);
+        let created = first(&[
+            "/input_tokens_details/cache_write_tokens",
+            "/prompt_tokens_details/cache_write_tokens",
+            "/cache_creation_input_tokens",
         ]);
         let cached = first(&[
             "/input_tokens_details/cached_tokens",
@@ -147,10 +164,22 @@ impl Usage {
             "/completion_tokens_details/reasoning_tokens",
             "/thoughtsTokenCount",
         ]);
-        if let Some(v) = input {
-            self.input = v
-                + n("/cache_read_input_tokens").unwrap_or(0)
-                + n("/cache_creation_input_tokens").unwrap_or(0);
+        // A streamed usage block is cumulative, not a delta. Messages
+        // expresses reads, writes and ordinary input as disjoint counters.
+        // Chat/Responses report reads and writes *within* total input.
+        if created.is_some() {
+            self.cache_created = created;
+        }
+        if let Some(base) = uncached_input {
+            if input.is_some() {
+                *base = input;
+            }
+            if let Some(ordinary) = *base {
+                self.input =
+                    ordinary + cached.unwrap_or(self.cached) + self.cache_created.unwrap_or(0);
+            }
+        } else if let Some(v) = input {
+            self.input = v;
         }
         if let Some(v) = output {
             self.output = v + n("/thoughtsTokenCount").unwrap_or(0)
@@ -353,6 +382,7 @@ pub(crate) fn body(p: &Provider, messages: &[Message], tools: &[Definition]) -> 
 pub(crate) struct Decoder {
     pub answer: Answer,
     pub complete: bool,
+    uncached_input: Option<u64>,
     calls: std::collections::BTreeMap<u64, Call>,
 }
 fn text<'a>(v: &'a Value, path: &str) -> &'a str {
@@ -418,7 +448,10 @@ impl Decoder {
         {
             return Err(Failure::Interrupted);
         }
-        self.answer.usage.update(&v["usage"]);
+        self.answer.usage.update(
+            &v["usage"],
+            (protocol == "anthropic").then_some(&mut self.uncached_input),
+        );
         if let Some(model) = v["model"].as_str() {
             self.answer.model = model.into()
         }
@@ -460,7 +493,7 @@ impl Decoder {
                 let result = if stream { &v["response"] } else { &v };
                 self.stop(text(result, "/incomplete_details/reason"))?;
                 self.stop(text(result, "/status"))?;
-                self.answer.usage.update(&result["usage"]);
+                self.answer.usage.update(&result["usage"], None);
                 if let Some(model) = result["model"].as_str() {
                     self.answer.model = model.into()
                 }
@@ -490,7 +523,9 @@ impl Decoder {
                     let i = v["index"].as_u64().unwrap_or(0);
                     match text(&v, "/type") {
                         "message_start" => {
-                            self.answer.usage.update(&v["message"]["usage"]);
+                            self.answer
+                                .usage
+                                .update(&v["message"]["usage"], Some(&mut self.uncached_input));
                             self.answer.model = text(&v, "/message/model").into()
                         }
                         "content_block_start" => {
@@ -541,7 +576,7 @@ impl Decoder {
                 }
             }
             "gemini" => {
-                self.answer.usage.update(&v["usageMetadata"]);
+                self.answer.usage.update(&v["usageMetadata"], None);
                 if let Some(name) = v["modelVersion"].as_str() {
                     self.answer.model = name.into()
                 }
@@ -714,5 +749,64 @@ mod gemini_tests {
             defs.iter()
                 .all(|d| d["parametersJsonSchema"].is_object() && d.get("parameters").is_none())
         );
+    }
+}
+
+#[cfg(test)]
+mod usage_tests {
+    use super::*;
+    #[test]
+    fn messages_usage_is_disjoint_and_streaming_stats_are_cumulative() {
+        let mut d = Decoder::default();
+        d.parse("anthropic",json!({"type":"message_start","message":{"usage":{"input_tokens":8,"cache_read_input_tokens":250,"cache_creation_input_tokens":100,"cache_creation":{"ephemeral_5m_input_tokens":100}}}}),true).unwrap();
+        assert_eq!(d.answer.usage.input, 358);
+        assert_eq!(d.answer.usage.cache_created, Some(100));
+        for n in [7, 11, 11] {
+            d.parse(
+                "anthropic",
+                json!({"type":"message_delta","usage":{"input_tokens":8,"output_tokens":n}}),
+                true,
+            )
+            .unwrap();
+        }
+        let usage = d.answer.usage;
+        assert_eq!(
+            (usage.input, usage.output, usage.cached, usage.cache_created),
+            (358, 11, 250, Some(100))
+        );
+        let mut total = Usage::default();
+        total.accumulate(usage);
+        total.accumulate(usage);
+        assert_eq!(total.cache_created, Some(200));
+        total.accumulate(Usage {
+            input: 3,
+            reported: true,
+            ..Default::default()
+        });
+        assert_eq!(total.cache_created, None);
+        total.accumulate(usage);
+        assert_eq!(total.cache_created, None);
+        assert!(
+            serde_json::to_value(total)
+                .unwrap()
+                .get("cache_created")
+                .is_none()
+        );
+    }
+    #[test]
+    fn responses_usage_never_counts_lifetimes_or_writes_twice() {
+        let mut d = Decoder::default();
+        d.parse("openai-responses",json!({"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":210,"input_tokens_details":{"cached_tokens":100,"cache_write_tokens":80,"cache_write_tokens_details":{"ttl_30m_tokens":5,"ttl_12h_tokens":75}}}}}),true).unwrap();
+        let usage = d.answer.usage;
+        assert_eq!(
+            (usage.input, usage.cached, usage.cache_created),
+            (210, 100, Some(80))
+        );
+        let mut old: Usage = serde_json::from_value(json!({"input":12,"reported":true})).unwrap();
+        assert_eq!(old.cache_created, None);
+        old.update(&json!({"input_tokens":47,"input_tokens_details":{"cached_tokens":10,"cache_write_tokens":0}}),None);
+        assert_eq!(old.cache_created, Some(0));
+        assert_eq!(old.input, 47);
+        assert_eq!(serde_json::to_value(old).unwrap()["cache_created"], 0);
     }
 }
