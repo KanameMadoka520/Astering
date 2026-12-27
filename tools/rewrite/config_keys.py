@@ -45,7 +45,7 @@ DIFFERENCES={
     "log.path":"当前只用于审计日志默认目录。",
     "service.ipextractionmethod":"默认 direct，xff 或 realip 时须显式列出受信代理。",
     "service.trustedproxies":"仅信任指定 CIDR，无隐式本地、私网信任。",
-    "ratelimit.noauthlimit":"每分钟鉴权、WS 升级共用额度，待鉴权语音使用等额独立窗口。",
+    "ratelimit.noauthlimit":"每分钟鉴权、常规 WS 和语音 WS 分开计数。已通过授权的连接转入个人额度。",
     "ratelimit.tokenrefreshlimit":"每分钟会话续期、OAuth 交换额度，独立于登录。",
     "ratelimit.basicauthlimit":"按分钟预占，验证成功归还；DAV 与 Atom 共用。",
     "ratelimit.store":"仅 memory、redis 及使用 keyvalue.type 的兼容别名。",

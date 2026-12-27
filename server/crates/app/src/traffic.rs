@@ -66,13 +66,6 @@ pub(crate) async fn handle(
     } else {
         None
     };
-    // Gate upgrades before the first (anonymous) frame. Live speech has
-    // separate pending and account credits in the extractor below.
-    let handshake = if relative == Some("ws") {
-        Some(identity.admit(Kind::Credentials, ip).await?)
-    } else {
-        None
-    };
     // CalDAV authenticates and releases its own reservation before reading a
     // potentially slow calendar body. The Atom handler is a short query.
     let trial = if matches!(
@@ -92,7 +85,7 @@ pub(crate) async fn handle(
     }
     // Preserve more specific headers, especially when an inner limit failed.
     if !response.headers().contains_key("x-ratelimit-limit")
-        && let Some(receipt) = handshake.or(global)
+        && let Some(receipt) = global
     {
         receipt.status().annotate(&mut response);
     }

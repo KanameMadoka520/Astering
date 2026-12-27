@@ -42,6 +42,8 @@ pub enum Kind {
     Credentials,
     Refresh,
     Basic,
+    PendingSocket,
+    ActiveSocket(i64),
     PendingSpeech,
     ActiveSpeech(i64),
     GlobalUser(i64),
@@ -54,13 +56,18 @@ impl Bucket {
     fn new(kind: Kind, source: IpAddr) -> Self {
         // A single account gets one budget across all devices and addresses.
         let ip = match kind {
-            Kind::ActiveSpeech(_) | Kind::GlobalUser(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            Kind::ActiveSocket(_) | Kind::ActiveSpeech(_) | Kind::GlobalUser(_) => {
+                IpAddr::V4(Ipv4Addr::UNSPECIFIED)
+            }
             _ => source.to_canonical(),
         };
         Self(kind, ip)
     }
     fn aligned(self) -> bool {
-        matches!(self.0, Kind::Basic | Kind::PendingSpeech)
+        matches!(
+            self.0,
+            Kind::Basic | Kind::PendingSocket | Kind::PendingSpeech
+        )
     }
 }
 
@@ -72,9 +79,9 @@ struct Rule {
 impl RateLimits {
     fn rule(self, kind: Kind) -> Rule {
         let (limit, seconds) = match kind {
-            Kind::Credentials | Kind::PendingSpeech => (self.credentials, 60),
+            Kind::Credentials | Kind::PendingSocket | Kind::PendingSpeech => (self.credentials, 60),
             Kind::Refresh => (self.refresh, 60),
-            Kind::ActiveSpeech(_) => (60, 60),
+            Kind::ActiveSocket(_) | Kind::ActiveSpeech(_) => (60, 60),
             Kind::Basic => (self.basic, 60),
             Kind::GlobalUser(_) | Kind::GlobalIp => (self.global, self.period),
         };
@@ -192,16 +199,28 @@ impl Receipt {
         }
     }
 
-    /// Only a live, admitted speech stream may trade its IP reservation for
-    /// an account charge. Invalid handshakes never replenish an IP budget.
-    pub async fn accept_speech(self, id: i64) -> Result<(), Denial> {
-        if self.bucket.0 != Kind::PendingSpeech || id <= 0 {
+    /// Only an admitted stream may trade its IP reservation for one account
+    /// charge. Keep the two socket types, Basic auth and login independent.
+    async fn transfer(self, expected: Kind, active: Kind) -> Result<(), Denial> {
+        if self.bucket.0 != expected {
             return Err(Denial::Unavailable);
         }
-        self.counter
-            .take(Kind::ActiveSpeech(id), self.bucket.1)
-            .await?;
+        self.counter.take(active, self.bucket.1).await?;
         self.refund().await
+    }
+    pub async fn accept_speech(self, id: i64) -> Result<(), Denial> {
+        if id <= 0 {
+            return Err(Denial::Unavailable);
+        }
+        self.transfer(Kind::PendingSpeech, Kind::ActiveSpeech(id))
+            .await
+    }
+    pub async fn accept_socket(self, id: i64) -> Result<(), Denial> {
+        if id <= 0 {
+            return Err(Denial::Unavailable);
+        }
+        self.transfer(Kind::PendingSocket, Kind::ActiveSocket(id))
+            .await
     }
 }
 

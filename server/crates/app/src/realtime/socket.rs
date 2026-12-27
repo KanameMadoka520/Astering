@@ -1,5 +1,5 @@
 use super::{Application, Principal, Problem, Signal, hub::Membership};
-use astering_identity::AuthError;
+use astering_identity::{AuthError, throttle::Receipt};
 use axum::{
     extract::ws::{CloseFrame, Message, WebSocket, close_code},
     http::{HeaderMap, HeaderValue, header},
@@ -159,8 +159,9 @@ async fn session(
     app: &Application,
     ws: &mut WebSocket,
     handshake: OwnedSemaphorePermit,
+    reservation: Receipt,
 ) -> Outcome<()> {
-    let mut pending = Some(handshake);
+    let mut pending = Some((handshake, reservation));
     let mut active: Option<Authenticated> = None;
     let mut ping = Instant::now() + PING;
     let mut waiting = false;
@@ -228,9 +229,16 @@ async fn session(
             }
             let user = authenticate(app, &request.token, active.as_ref().map(|a| &a.user)).await;
             let result = match user {
-                Ok(user) if active.is_none() => login(app, user).await.map(|auth| {
+                Ok(user) if active.is_none() => {
+                    let auth = login(app, user).await?;
+                    let (_permit, reservation) = pending.take().ok_or(RETRY)?;
+                    reservation
+                        .accept_socket(auth.user.user_id.get())
+                        .await
+                        .map_err(|_| RETRY)?;
                     active = Some(auth);
-                }),
+                    Ok(())
+                }
                 Ok(user) => {
                     if let Some(current) = active.as_mut() {
                         current.user = user;
@@ -246,7 +254,6 @@ async fn session(
                 }
                 return Err(code);
             }
-            pending.take();
             reply(ws, json!({"action":"auth.success","success":true})).await?;
         } else if matches!(request.action.as_str(), "subscribe" | "unsubscribe") {
             let Some(current) = active.as_mut() else {
@@ -264,8 +271,13 @@ async fn session(
     }
 }
 
-pub(super) async fn run(app: Application, mut ws: WebSocket, handshake: OwnedSemaphorePermit) {
-    if let Err((code, reason)) = session(&app, &mut ws, handshake).await {
+pub(super) async fn run(
+    app: Application,
+    mut ws: WebSocket,
+    handshake: OwnedSemaphorePermit,
+    reservation: Receipt,
+) {
+    if let Err((code, reason)) = session(&app, &mut ws, handshake, reservation).await {
         let _ = timeout(
             Duration::from_secs(2),
             ws.send(Message::Close(Some(CloseFrame {

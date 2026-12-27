@@ -107,7 +107,7 @@ ratelimit.kind,pkg/config/config.go:158,ASTERING_RATELIMIT_KIND,VIKUNJA_RATELIMI
 ratelimit.period,pkg/config/config.go:159,ASTERING_RATELIMIT_PERIOD,VIKUNJA_RATELIMIT_PERIOD,已读取,接入,server/crates/app/src/traffic/settings.rs,仍需对照默认值、边界及组合。
 ratelimit.limit,pkg/config/config.go:160,ASTERING_RATELIMIT_LIMIT,VIKUNJA_RATELIMIT_LIMIT,已读取,接入,server/crates/app/src/traffic/settings.rs,仍需对照默认值、边界及组合。
 ratelimit.store,pkg/config/config.go:161,ASTERING_RATELIMIT_STORE,VIKUNJA_RATELIMIT_STORE,条件映射,接入,server/crates/app/src/traffic/settings.rs,仅 memory、redis 及使用 keyvalue.type 的兼容别名。
-ratelimit.noauthlimit,pkg/config/config.go:162,ASTERING_RATELIMIT_NOAUTHLIMIT,VIKUNJA_RATELIMIT_NOAUTHLIMIT,条件映射,接入,server/crates/app/src/config.rs,每分钟鉴权、WS 升级共用额度，待鉴权语音使用等额独立窗口。
+ratelimit.noauthlimit,pkg/config/config.go:162,ASTERING_RATELIMIT_NOAUTHLIMIT,VIKUNJA_RATELIMIT_NOAUTHLIMIT,条件映射,接入,server/crates/app/src/config.rs,每分钟鉴权、常规 WS 和语音 WS 分开计数。已通过授权的连接转入个人额度。
 ratelimit.tokenrefreshlimit,pkg/config/config.go:163,ASTERING_RATELIMIT_TOKENREFRESHLIMIT,VIKUNJA_RATELIMIT_TOKENREFRESHLIMIT,条件映射,接入,server/crates/app/src/config.rs,每分钟会话续期、OAuth 交换额度，独立于登录。
 ratelimit.basicauthlimit,pkg/config/config.go:164,ASTERING_RATELIMIT_BASICAUTHLIMIT,VIKUNJA_RATELIMIT_BASICAUTHLIMIT,条件映射,接入,server/crates/app/src/traffic/settings.rs,按分钟预占，验证成功归还；DAV 与 Atom 共用。
 files.basepath,pkg/config/config.go:166,ASTERING_FILES_BASEPATH,VIKUNJA_FILES_BASEPATH,已读取,接入,server/crates/app/src/config.rs,仍需对照默认值、边界及组合。

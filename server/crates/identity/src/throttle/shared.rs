@@ -48,6 +48,8 @@ impl Store {
             Kind::Credentials => ("credentials", ip.to_string()),
             Kind::Refresh => ("refresh", ip.to_string()),
             Kind::Basic => ("basic", ip.to_string()),
+            Kind::PendingSocket => ("handshake", ip.to_string()),
+            Kind::ActiveSocket(id) => ("socket", id.to_string()),
             Kind::PendingSpeech => ("pending", ip.to_string()),
             Kind::ActiveSpeech(id) => ("speech", id.to_string()),
             Kind::GlobalUser(id) => ("actor", id.to_string()),

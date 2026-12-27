@@ -5,15 +5,16 @@ mod socket;
 pub(crate) use hub::Hub;
 
 use crate::{Application, Principal, Problem, Result};
+use astering_identity::throttle::Kind;
 use axum::{
     Router,
-    extract::{OriginalUri, State, WebSocketUpgrade},
+    extract::{ConnectInfo, OriginalUri, State, WebSocketUpgrade},
     http::{HeaderMap, StatusCode, header},
-    response::Response,
+    response::{IntoResponse, Response},
     routing::get,
 };
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{net::SocketAddr, sync::Arc};
 
 #[derive(Clone)]
 enum Signal {
@@ -32,6 +33,7 @@ async fn upgrade(
     headers: HeaderMap,
     OriginalUri(uri): OriginalUri,
     ws: WebSocketUpgrade,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
 ) -> Result<Response> {
     let site = url::Url::parse(&app.0.public_url)
         .map_err(|_| Problem::denied())?
@@ -52,6 +54,13 @@ async fn upgrade(
             "Realtime delivery unavailable.",
         ));
     }
+    // A listener which has not started yet (e.g. before migration 0004)
+    // cannot accept a connection. Retries there spend no anonymous quota.
+    let pending = match app.0.auth.admit(Kind::PendingSocket, peer.ip()).await {
+        Ok(receipt) => receipt,
+        Err(denial) => return Ok(denial.into_response()),
+    };
+    let status = pending.status();
     let busy = || Problem::Request(StatusCode::TOO_MANY_REQUESTS, 0, "Too many connections.");
     let session = hub
         .capacity
@@ -63,13 +72,15 @@ async fn upgrade(
         .clone()
         .try_acquire_owned()
         .map_err(|_| busy())?;
-    Ok(ws
+    let mut response = ws
         .max_message_size(32_768)
         .max_frame_size(32_768)
         .on_upgrade(move |ws| async move {
             let _slot = session;
-            socket::run(app, ws, handshake).await;
-        }))
+            socket::run(app, ws, handshake, pending).await;
+        });
+    status.annotate(&mut response);
+    Ok(response)
 }
 
 impl Application {

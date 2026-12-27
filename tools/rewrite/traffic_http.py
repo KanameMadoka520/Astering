@@ -13,7 +13,8 @@ import requests
 from restore import (verify_lab,database,dump,restore,created,psql,out,lab,compose,ROOT)
 
 BIN=ROOT/"server/target"/os.environ.get("ASTERING_TEST_PROFILE","debug")/"astering"
-Peer=runpy.run_path(str(ROOT/"server/crates/app/src/realtime/interop.py"))["Peer"]
+realtime=runpy.run_path(str(ROOT/"server/crates/app/src/realtime/interop.py"))
+Peer,upgrade=realtime["Peer"],realtime["http_upgrade"]
 BAD=("mapper","failed-guess")
 DIRECT={"RATELIMIT_NOAUTHLIMIT":"2","RATELIMIT_TOKENREFRESHLIMIT":"3","RATELIMIT_BASICAUTHLIMIT":"2"}
 PROXY={"SERVICE_IPEXTRACTIONMETHOD":"xff","SERVICE_TRUSTEDPROXIES":"127.0.0.1/32,10.0.0.8/32"}
@@ -99,7 +100,7 @@ def login(base,code=200,version=2,**options):
     return r.json()["token"] if code==200 else r
 
 
-def floors(base):
+def floors(base,legacy):
     for ip,version in zip(ADDR[:2],(1,2)):
         login(base,ip=ip,real=ip,version=version)
     denied=login(base,429,ip=ADDR[2],real=ADDR[2])
@@ -113,7 +114,13 @@ def floors(base):
             assert r.status_code==429
     for _ in range(3):
         request(base,"/api/v2/info")
-    assert request(base,"/api/v2/ws",429).status_code==429
+    if legacy:
+        request(base,"/api/v2/ws",429)
+    else:
+        # Distinct reservations: prior to migration 0004 connection retries
+        # neither consume login attempts nor receive an anonymous reservation.
+        for _ in range(3):
+            assert upgrade(base+"/api","/v2/ws",lab["ORIGIN"])==503
 
 
 def avoid_boundary():
@@ -137,7 +144,7 @@ def basic(base):
 def local(db,folder):
     for service in (previous,candidate):
         with service(db,folder,**({} if service is previous else DIRECT)) as base:
-            floors(base)
+            floors(base,service is previous)
             print("PASS",service.__name__,"v1/v2 credential, refresh and WS limits with untrusted direct headers")
             basic(base)
             print("PASS",service.__name__,"DAV/Atom Basic window, challenge and successful auth refunds")
@@ -198,6 +205,33 @@ def redis_fixture(folder):
     finally:
         sp.run(["docker","stop","-t","5",container],stdout=sp.DEVNULL,check=True)
         file.unlink(missing_ok=True)
+
+
+def ordinary_sockets(first,second,redis=None):
+    avoid_boundary()
+    token=login(first)
+    for service in (first,second,first,second):
+        with Peer(service+"/api/v2/ws") as peer:
+            peer.auth(token)
+            # Same-SID auth renews without spending a second connection.
+            peer.auth(token)
+    with Peer(first+"/api/v1/ws") as peer:
+        peer.send(action="auth",token="invalid")
+        assert peer.receive()=={"error":"invalid_token"}
+    with Peer(second+"/api/v2/ws"):
+        pass
+    for service in (first,second):
+        assert upgrade(service+"/api","/v2/ws",lab["ORIGIN"])==429
+    # Incomplete connections cannot block passwords, and burning through the
+    # login allowance cannot let a source upgrade more sockets.
+    login(second)
+    login(first,429)
+    if redis:
+        socket=redis("keys","astering:limits:v1:socket:*",db=3)
+        pending=redis("keys","astering:limits:v1:handshake:*",db=3)
+        assert redis("hget",socket,"hits",db=3)=="4"
+        assert redis("hget",pending,"hits",db=3)=="2"
+    print("PASS independent WS, pending reservation, v1/v2 user admission, malformed and idle auth, login unaffected", "Redis" if redis else "memory")
 
 
 def shared(db,folder):
@@ -263,6 +297,16 @@ def shared(db,folder):
             time.sleep(.4)
             request(first,"/api/v2/info",429,ip=ADDR[2])
             print("PASS cross-replica Basic failures and connection loss never grant fresh in-memory allowances")
+        assert db in created
+        sql(db,(ROOT/"server/migrations/0004_realtime.up.sql").read_text())
+        try:
+            with candidate(db,folder,**DIRECT) as only:
+                ordinary_sockets(only,only)
+            settings={**DIRECT,**opts,"REDIS_DB":"3"}
+            with candidate(db,folder,**settings) as first,candidate(db,folder,**settings) as second:
+                ordinary_sockets(first,second,redis)
+        finally:
+            sql(db,(ROOT/"server/migrations/0004_realtime.down.sql").read_text())
 
 
 if __name__=="__main__":
