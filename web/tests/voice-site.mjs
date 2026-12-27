@@ -16,14 +16,20 @@ const expect = baseExpect.configure({ timeout: 12500 })
 const normalize = (s) => s.replace(/[^\p{L}\p{N}]/gu, '')
 async function run(width, height) {
 	const mobile = width < 600
+	const recording = process.env.ASTERING_VOICE_VIDEO === '1'
 	const ctx = await browser.newContext({
 		locale: 'zh-CN',
+		recordVideo: recording ? { dir, size: { width, height } } : undefined,
 		timezoneId: 'Asia/Shanghai',
 		viewport: { width, height },
 		isMobile: mobile,
 		hasTouch: mobile,
 	})
 	const p = await ctx.newPage()
+	const clip = p.video()
+	const view = async () => {
+		if (recording) await p.waitForTimeout(720)
+	}
 	p.setDefaultTimeout(12500)
 	const click = (target) => (mobile ? target.tap() : target.click())
 	const panel = p.locator('.voice-unit')
@@ -81,6 +87,7 @@ async function run(width, height) {
 		await expect(automatic).toBeChecked()
 		assert.deepEqual(await tracks(), [])
 		await shot('options')
+		await view()
 		await p.reload()
 		await expect(open).toBeEnabled()
 		assert.deepEqual(await tracks(), [])
@@ -92,6 +99,7 @@ async function run(width, height) {
 		assert.equal(normalize(await command.inputValue()), normalize(TEST_SAID))
 		assert.ok(!paths.some((path) => path.endsWith('/intent')))
 		await shot('review')
+		await view()
 		await click(panel.getByRole('button', { name: '取消', exact: true }))
 		await expect(command).toHaveValue('')
 		await click(settings)
@@ -106,18 +114,33 @@ async function run(width, height) {
 		assert.equal(normalize(await command.inputValue()), normalize(TEST_SAID))
 		assert.equal(new URL(p.url()).pathname, '/drive')
 		assert.ok(!paths.some((path) => path.endsWith('/intent')))
+		await view()
+		const confirmed = performance.now()
 		await click(approve)
 		await expect(p).toHaveURL(base + '/notes')
 		await expect.poll(tracks).toEqual(['ended', 'ended', 'live'])
 		await click(panel.locator('.v-stop'))
 		await expect.poll(tracks).toEqual(['ended', 'ended', 'ended'])
 		await expect(p.locator('.notebook')).toBeVisible()
+		const ready = Math.round(performance.now() - confirmed)
+		if (recording) {
+			await view()
+			await click(panel.locator('header .icon-key').last())
+			await expect(panel).not.toBeVisible()
+			await view()
+		}
 		await shot('done')
 		assert.equal(await p.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
 		assert.deepEqual(errors, [])
 		assert.ok(!paths.some((path) => path.endsWith('/intent')))
 		assert.ok(sockets >= 2)
-		console.log(width, 'PASS auto opt-in, review, cancel, confirm, resume, stop', sockets, 'navigation WS')
+		console.log(
+			width,
+			'PASS auto opt-in, review, cancel, confirm, resume, stop',
+			sockets,
+			'navigation WS · click to notes visible, including mic restart & stop, ms',
+			ready,
+		)
 	} catch (e) {
 		await shot('failure')
 		console.error(
@@ -134,6 +157,10 @@ async function run(width, height) {
 		throw e
 	} finally {
 		await ctx.close()
+		if (clip) {
+			await clip.saveAs(dir + '/voice-' + width + '.webm')
+			await clip.delete()
+		}
 	}
 }
 try {
