@@ -8,6 +8,7 @@
 	import { stages, toggleItem } from './checklist'
 	import { prepareBody } from './media'
 	import { editPosition } from './editPosition'
+	import { instance } from '../core/instance'
 	import type { Session } from '../core/session'
 	import type { BoardModel } from '../board/model.svelte'
 	import type { Card } from '../board/hierarchy'
@@ -19,6 +20,7 @@
 	}: { session: Session; task: Card; board: BoardModel; writable: boolean } = $props()
 	let lang = $derived(board.props.lang),
 		zh = $derived(lang === 'zh-CN')
+	const features = instance()
 	let remote = $derived(task.description ?? '')
 	let ready = $derived(board.props.detail?.id === task.id && writable && !board.mask)
 	let protectedText = $derived(
@@ -394,6 +396,7 @@
 							{change}
 							label={zh ? '任务描述' : 'Task description'}
 							disabled={!ready}
+							allowUpload={ready && !board.props.paused && features?.data?.task_attachments_enabled !== false}
 						/>
 					</div>
 				{:catch}

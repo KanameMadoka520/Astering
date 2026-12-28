@@ -96,10 +96,14 @@
 			'Link',
 			Link2,
 			(e: Editor) => {
-				linking = !linking
+				if (linking) {
+					closeLink()
+					return
+				}
 				href = e.getAttributes('link').href ?? ''
 				bad = false
-				if (linking) void tick().then(() => linkInput?.focus())
+				linking = true
+				void tick().then(() => linkInput?.focus())
 			},
 		],
 		['undo', '撤销', 'Undo', Undo2, (e: Editor) => e.chain().focus().undo().run()],
@@ -181,6 +185,10 @@
 		event.stopPropagation()
 		next?.focus()
 	}
+	function toolbarKeys(node: HTMLButtonElement) {
+		node.addEventListener('keydown', toolbarKey)
+		return () => node.removeEventListener('keydown', toolbarKey)
+	}
 	async function toggleTools(event: MouseEvent) {
 		expanded = !expanded
 		if (!expanded) tabStop = 'more'
@@ -193,9 +201,16 @@
 	}
 	onMount(() => {
 		const screen = matchMedia('(max-width: 560px)')
-		const reset = () => {
+		const reset = async () => {
+			const focused = document.activeElement
 			tabStop = 'bold'
 			expanded = false
+			if (!(focused instanceof HTMLButtonElement) || !toolbar.contains(focused)) return
+			await tick()
+			if (!toolbar.isConnected || (document.activeElement !== focused && document.activeElement !== document.body)) return
+			const current = stops()
+			if (current.includes(focused)) tabStop = focused.value
+			else current[0]?.focus()
 		}
 		screen.addEventListener('change', reset)
 		const clean = extension?.clean ?? safeMarkup
@@ -235,25 +250,36 @@
 	$effect(() => {
 		if (instance) instance.setEditable(!disabled, false)
 	})
+	function closeLink() {
+		linking = false
+		instance?.view.focus()
+	}
 	function linkKey(e: KeyboardEvent) {
 		if (e.isComposing || e.keyCode === 229) return
 		if (e.key === 'Escape') {
 			e.preventDefault()
 			e.stopPropagation()
-			linking = false
-			instance?.view.focus()
+			closeLink()
 		} else if (e.key === 'Enter' && e.currentTarget === linkInput) {
 			e.preventDefault()
 			link()
 		}
 	}
+	function linkKeys(node: HTMLElement) {
+		node.addEventListener('keydown', linkKey)
+		return () => node.removeEventListener('keydown', linkKey)
+	}
 	function link() {
 		if (!instance || disabled) return
-		if (!/^(https?:\/\/|mailto:)/i.test(href.trim())) {
+		const address = href.trim()
+		try {
+			if (!/^(https?:\/\/|mailto:)/i.test(address)) throw new TypeError()
+			new URL(address)
+		} catch {
 			bad = true
 			return
 		}
-		instance.chain().focus().extendMarkRange('link').setLink({ href: href.trim() }).run()
+		instance.chain().focus().extendMarkRange('link').setLink({ href: address }).run()
 		linking = false
 	}
 </script>
@@ -271,7 +297,7 @@
 				value={key}
 				tabindex={(tabStop === 'table' && active.includes('table') ? 'bold' : tabStop) === key ? 0 : -1}
 				onfocus={focusTool}
-				onkeydown={toolbarKey}
+				{@attach toolbarKeys}
 				class={{ 'icon-key': true, advanced: !prominent.has(key) }}
 				disabled={disabled || !instance || (key === 'table' && active.includes('table'))}
 				aria-label={zh ? cn : en}
@@ -292,7 +318,7 @@
 				value="more"
 				tabindex={tabStop === 'more' ? 0 : -1}
 				onfocus={focusTool}
-				onkeydown={toolbarKey}
+				{@attach toolbarKeys}
 				class="icon-key reveal"
 				aria-expanded={expanded}
 				aria-label={expanded
@@ -357,17 +383,18 @@
 			<input
 				bind:this={linkInput}
 				bind:value={href}
+				oninput={() => (bad = false)}
 				{disabled}
 				aria-label={zh ? '链接地址' : 'Link URL'}
 				placeholder="https://"
-				onkeydown={linkKey}
+				{@attach linkKeys}
 			/>
 			<button
 				type="button"
 				class="icon-key"
 				aria-label={zh ? '插入链接' : 'Insert link'}
 				{disabled}
-				onkeydown={linkKey}
+				{@attach linkKeys}
 				onclick={link}
 			>
 				<Check size={18} />
@@ -377,7 +404,7 @@
 				class="icon-key"
 				aria-label={zh ? '移除链接' : 'Remove link'}
 				{disabled}
-				onkeydown={linkKey}
+				{@attach linkKeys}
 				onclick={() => {
 					instance?.chain().focus().extendMarkRange('link').unsetLink().run()
 					linking = false
@@ -386,7 +413,7 @@
 				<Unlink size={18} />
 			</button>
 			{#if bad}<span role="alert">
-					{zh ? '请输入带 https:// 的网址或 mailto: 链接。' : 'Include https:// or mailto: in the address.'}
+					{zh ? '请输入完整的 HTTP、HTTPS 或 mailto: 链接。' : 'Enter a complete HTTP, HTTPS, or mailto: link.'}
 				</span>{/if}
 		</div>
 	{/if}

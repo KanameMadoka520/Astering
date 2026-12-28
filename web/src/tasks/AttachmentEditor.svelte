@@ -4,9 +4,9 @@
 	import { mentionContent } from '../editor/suggestions'
 	import { member, quoted } from './references'
 	import { checklist } from './taskItem'
-	import { tick, untrack } from 'svelte'
+	import { onDestroy, tick, untrack } from 'svelte'
 	import { Node, type Editor } from '@tiptap/core'
-	import { ImagePlus, ImageOff } from '@lucide/svelte'
+	import { ImagePlus, ImageOff, Upload } from '@lucide/svelte'
 	import TextEditor from '../editor/Editor.svelte'
 	import type { Session } from '../core/session'
 	import type { Lang } from '../board/types'
@@ -20,6 +20,7 @@
 		initial,
 		change,
 		disabled = false,
+		allowUpload = false,
 		autoFocus = false,
 		position,
 	}: {
@@ -30,6 +31,7 @@
 		initial: string
 		change: (html: string) => void
 		disabled?: boolean
+		allowUpload?: boolean
 		autoFocus?: boolean
 		position?: (editor: Editor) => void
 	} = $props()
@@ -48,6 +50,13 @@
 	let altInput = $state<HTMLInputElement>()
 	let removed = $state(0),
 		members = $state(false)
+	let uploadInput = $state<HTMLInputElement>()
+	let uploads = $state.raw<File[]>()
+	let reviewingUpload = $state(false)
+	let uploadIssue = $state(false)
+	let attachment: number | undefined
+	let alive = true
+	onDestroy(() => (alive = false))
 	const image = Node.create({
 		name: 'attachmentPicture',
 		group: 'inline',
@@ -165,7 +174,7 @@
 		}
 		if (focus) editor.view.focus()
 	}
-	function altKeys(e: KeyboardEvent) {
+	function altKey(e: KeyboardEvent) {
 		if (e.isComposing || e.keyCode === 229) return
 		if (e.key === 'Escape' || (e.key === 'Enter' && e.currentTarget === altInput)) {
 			e.preventDefault()
@@ -173,13 +182,41 @@
 			finish(e.key === 'Enter')
 		}
 	}
+	function altKeys(node: HTMLElement) {
+		node.addEventListener('keydown', altKey)
+		return () => node.removeEventListener('keydown', altKey)
+	}
 	function insert() {
-		const file = files.get(selection)
-		if (!editor || disabled || !file?.id || !isPhoto(file)) return
-		if (!editor.commands.insertContent({ type: 'attachmentPicture', attrs: { id: file.id, alt: '' } })) return
+		if (insertPicture(selection)) selection = 0
+	}
+	function insertPicture(id: number) {
+		const file = files.get(id)
+		if (!editor || disabled || !file?.id || !isPhoto(file)) return false
+		if (!editor.commands.insertContent({ type: 'attachmentPicture', attrs: { id, alt: '' } })) return false
 		void describe(editor.state.selection.from - 1)
 		removed = 0
-		selection = 0
+		return true
+	}
+	async function finishUpload() {
+		const id = attachment
+		const target = session
+		attachment = undefined
+		uploads = undefined
+		if (!target || target.signal.aborted || !alive) return
+		reviewingUpload = true
+		try {
+			await target.cache.invalidateQueries(
+				{ queryKey: ['task', original.id], exact: true },
+				{ throwOnError: true },
+			)
+			await tick()
+			if (id && alive && session === target && !target.signal.aborted && allowUpload)
+				uploadIssue = !insertPicture(id)
+		} catch {
+			if (id && alive && !target.signal.aborted) uploadIssue = true
+		} finally {
+			reviewingUpload = false
+		}
 	}
 	function remove() {
 		if (!editor || disabled || !editor.isActive('attachmentPicture')) return
@@ -256,6 +293,49 @@
 			}}
 		/>
 	{/if}
+	{#if session && allowUpload}
+		<div class="picker">
+			<input
+				hidden
+				type="file"
+				aria-label={zh ? '正文图片文件' : 'Description image file'}
+				accept="image/png,image/jpeg,image/gif,image/webp,image/bmp,image/tiff"
+				bind:this={uploadInput}
+				onchange={({ currentTarget }) => {
+					const file = currentTarget.files?.[0]
+					currentTarget.value = ''
+					if (!file || disabled || !allowUpload || uploads || reviewingUpload) return
+					uploadIssue = false
+					uploads = [file]
+				}}
+			/>
+			<button class="action" type="button" disabled={disabled || !editor || !!uploads || reviewingUpload}
+				onclick={() => uploadInput?.click()}>
+				<Upload size={16} />{zh ? '上传图片并插入' : 'Upload and insert image'}
+			</button>
+			{#if uploadIssue}<small role="status">
+				{zh
+					? '图片已上传。请重新读取任务，再从附件选择插入。'
+					: 'Image uploaded. Refresh the task, then insert it from the attachment picker.'}
+			</small>{/if}
+		</div>
+	{/if}
+	{#if session && uploads}
+		{#await import('../drive/Uploader.svelte') then uploader}
+			<uploader.default
+				{lang}
+				{session}
+				taskId={original.id}
+				files={uploads}
+				onattached={(file) => (attachment = file.id)}
+				onclose={finishUpload}
+			/>
+		{:catch}
+			<button class="action" type="button" onclick={() => (uploads = undefined)}>
+				{zh ? '上传工具暂时不可用，关闭' : 'Uploader unavailable. Close'}
+			</button>
+		{/await}
+	{/if}
 	{#if session && photos.length}
 		<div class="picker">
 			<select
@@ -309,16 +389,16 @@
 						bind:this={altInput}
 						bind:value={altText}
 						{disabled}
-						onkeydown={altKeys}
+						{@attach altKeys}
 						placeholder={zh
 							? '描述图片内容，装饰图可留空'
 							: 'Describe the image or leave blank for decoration'}
 					/>
 				</label>
-				<button class="action" type="button" {disabled} onkeydown={altKeys} onclick={() => finish(true)}>
+				<button class="action" type="button" {disabled} {@attach altKeys} onclick={() => finish(true)}>
 					{zh ? '应用替代文本' : 'Apply alt text'}
 				</button>
-				<button class="action" type="button" onkeydown={altKeys} onclick={() => finish(false)}>
+				<button class="action" type="button" {@attach altKeys} onclick={() => finish(false)}>
 					{zh ? '取消编辑替代文本' : 'Cancel alt text'}
 				</button>
 			</div>
