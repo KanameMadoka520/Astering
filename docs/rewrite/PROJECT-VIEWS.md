@@ -55,7 +55,13 @@
 
 `project-views-layouts-base2` 的 .81 通过键盘上移、刷新、下移、只读名单与删除。旧候选显示位置数字输入，缺少相邻调整按钮，留图 `candidate/layouts-without-adjacent-move-1440.png`。两版排序写入分别使用原 PUT 和候选带修订条件的 PATCH。
 
-`project-views-layouts-final1` 双版退出 0。管理员在桌面用 Enter 上移，刷新后顺序保持。候选 390 点击下移时，代理先让 Rust 实际写入，再把回执替换为 503。界面要求重读，原按钮在此期间不能再次提交。人工重读确认为原顺序，无重放。两个版本均让 390 读者看到实际视图，服务端拒绝该读者改名。管理员删除视图后实际任务仍保留。候选在移动前保留手填位置的入口，旧版管理页的拖动手柄未复演。16 项视图单测和 Svelte 零错误零警告见 `project-views-layouts-build1`。[视图管理实现](../../web/src/views/Layouts.svelte)
+`project-views-layouts-final1` 双版退出 0。管理员在桌面用 Enter 上移，刷新后顺序保持。候选 390 点击下移时，代理先让 Rust 实际写入，再把回执替换为 503。界面要求重读，原按钮在此期间不能再次提交。人工重读确认为原顺序，无重放。两个版本均让 390 读者看到实际视图，服务端拒绝该读者改名。管理员删除视图后实际任务仍保留。候选在移动前保留手填位置的入口。16 项视图单测和 Svelte 零错误零警告见 `project-views-layouts-build1`。[视图管理实现](../../web/src/views/Layouts.svelte)
+
+W065 的 `project-views-order-before1` 使用实际 .81 与 gate169，1440 Chromium 在旧版把第七项直接拖到首位，只有一次服务端写入，刷新保持。修复前的候选无拖动手柄，截图为 `candidate/view-order-no-drag.png`。候选拖动与相邻移动使用同一个顺序保存流程，拖动仅更新视图位置；落下前可见目标行的插入线。
+
+`project-views-order-after2` 双版 Chromium 均退出 0，`project-views-order-webkit2` 候选也退出 0。候选有未保存表单时保留输入且阻止拖动，Escape 取消和拖动无效位置不落库。跨多行写入使用带原视图版本的单次 JSON Patch。另一次真实写入后遮挡回执为 503 时，禁止重拖，主动重读后展示后端顺序。键盘 Enter 相邻调整保留焦点，390 触屏仍可使用至少 44 像素的相邻调整，读者没有调整入口，服务端拒绝相同写入。`project-views-order-build2` 的构建、Worker 类型、16 项视图单测和 Svelte 零错误零警告均通过。截图在各证据目录下，包括 `view-order-drag.png`、`view-order-saved.png` 和 `view-order-receipt-lost.png`。
+
+复跑使用 [project_views_order.py](../../tools/rewrite/project_views_order.py) 和 [project-views-order.mjs](../../web/tests/project-views-order.mjs)，传入新证据目录和构建目录。候选 WebKit 可指定 `--engine webkit --version candidate`。浏览器中真实鼠标触发桌面拖动，390 使用模拟触屏相邻按钮。此次没有实机数据。
 
 ## 项目背景
 

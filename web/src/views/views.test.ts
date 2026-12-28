@@ -200,6 +200,10 @@ describe('Project views', () => {
 		expect(movedPosition(views, 1, 1)).toBe(350)
 		expect(movedPosition(views, 1, -1)).toBe(0)
 		expect(movedPosition(views, 2, 1)).toBe(500)
+		expect(movedPosition(views, 3, -3)).toBe(0)
+		expect(movedPosition(views, 0, 3)).toBe(500)
+		expect(movedPosition(views, 0, 2)).toBe(350)
+		expect(movedPosition(views, 1, 0)).toBeUndefined()
 		expect(movedPosition(views, 0, -1)).toBeUndefined()
 		expect(
 			movedPosition([{ position: 1 }, { position: 1 + Number.EPSILON }, { position: 3 }], 2, -1),

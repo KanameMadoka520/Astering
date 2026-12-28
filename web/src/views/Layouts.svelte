@@ -13,6 +13,7 @@
 		Table2,
 		Kanban,
 		ListChecks,
+		GripVertical,
 	} from '@lucide/svelte'
 	import * as api from '@sdk/sdk.gen'
 	import type { Project, ProjectView } from '@sdk/types.gen'
@@ -60,6 +61,8 @@
 	let manual = $derived(selected.view_kind === 'kanban' && selected.bucket_configuration_mode === 'manual')
 	const lanes = createQuery(() => columns(session, pid, manual ? selected.id : undefined))
 	let contents = $state<HTMLFormElement>()
+	let moving = $state.raw<{ view: ProjectView; index: number; order: ProjectView[] }>()
+	let insertion = $state<{ row: number; side: 'before' | 'after' }>()
 	function leave(unload = false) {
 		return (
 			!saving &&
@@ -163,6 +166,54 @@
 		const position = movedPosition(views, index, offset)
 		if (position !== undefined) void save(false, { view, position })
 	}
+	function startDrag(event: DragEvent, view: ProjectView, index: number) {
+		if (!ready || dirty || !event.dataTransfer) {
+			event.preventDefault()
+			return
+		}
+		moving = { view, index, order: views }
+		event.dataTransfer.effectAllowed = 'move'
+		event.dataTransfer.setData('application/x-astering-view', String(view.id))
+		const row = (event.currentTarget as HTMLElement).parentElement
+		if (row) {
+			const bounds = row.getBoundingClientRect()
+			event.dataTransfer.setDragImage(row, event.clientX - bounds.left, event.clientY - bounds.top)
+		}
+	}
+	function endDrag() {
+		moving = insertion = undefined
+	}
+	function destination(event: DragEvent, row: number) {
+		if (!moving || !ready || dirty || moving.order !== views) return
+		const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect()
+		const after = event.clientY >= bounds.top + bounds.height / 2
+		const gap = row + Number(after)
+		const target = gap > moving.index ? gap - 1 : gap
+		const position = movedPosition(views, moving.index, target - moving.index)
+		if (position !== undefined) return { position, view: moving.view, after }
+	}
+	function dragOver(event: DragEvent, row: number) {
+		const next = destination(event, row)
+		if (!next) {
+			insertion = undefined
+			return
+		}
+		event.preventDefault()
+		if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+		const side = next.after ? 'after' : 'before'
+		if (insertion?.row !== row || insertion.side !== side) insertion = { row, side }
+	}
+	function dropView(event: DragEvent, row: number) {
+		const next = destination(event, row)
+		endDrag()
+		if (!next) return
+		event.preventDefault()
+		void save(false, { view: next.view, position: next.position })
+	}
+	function leaveViewList(event: DragEvent) {
+		if (!(event.relatedTarget instanceof Node && (event.currentTarget as HTMLElement).contains(event.relatedTarget)))
+			insertion = undefined
+	}
 	function swap(i: number, j: number) {
 		const row = form.columns.splice(i, 1)[0]
 		form.columns.splice(j, 0, row)
@@ -203,12 +254,33 @@
 			</p>
 		{/if}
 		<div class="spread">
-			<aside aria-label={zh ? '项目视图' : 'Project views'}>
+			<aside
+				aria-label={zh ? '项目视图' : 'Project views'}
+				ondragover={(event) => {
+					if (event.target === event.currentTarget) insertion = undefined
+				}}
+				ondragleave={leaveViewList}
+			>
 				{#each views as v, i (v.id)}
 					{const Icon = $derived(icons[v.view_kind ?? 'list'])}
 					{const title = $derived(labelFor(v, lang))}
 					{#if can}
-						<div class="view-row" data-view-id={v.id}>
+						<div
+							class="view-row"
+							role="group"
+							data-view-id={v.id}
+							data-insert={insertion?.row === i ? insertion.side : undefined}
+							ondragover={(event) => dragOver(event, i)}
+							ondrop={(event) => dropView(event, i)}
+						>
+							<span
+								class="view-grip"
+								aria-hidden="true"
+								title={zh ? '拖动以调整顺序' : 'Drag to reorder'}
+								draggable={ready && !dirty}
+								ondragstart={(event) => startDrag(event, v, i)}
+								ondragend={endDrag}
+							><GripVertical size={17} /></span>
 							<button
 								class="entry"
 								aria-pressed={selected.id === v.id}
@@ -525,8 +597,41 @@
 		border-left: 4px solid transparent;
 	}
 	.view-row {
+		position: relative;
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) repeat(2, 44px);
+	}
+	.view-row[data-insert]::after {
+		content: '';
+		position: absolute;
+		z-index: 1;
+		inset-inline: 0;
+		inset-block-start: 0;
+		border-block-start: 2px solid var(--blue);
+		pointer-events: none;
+	}
+	.view-row[data-insert='after']::after {
+		inset-block-start: auto;
+		inset-block-end: 0;
+	}
+	.view-grip {
+		display: none;
+		color: var(--muted);
+	}
+	.view-grip[draggable='true'] {
+		cursor: grab;
+	}
+	.view-grip[draggable='true']:active {
+		cursor: grabbing;
+	}
+	@media (pointer: fine) {
+		.view-row {
+			grid-template-columns: 24px minmax(0, 1fr) repeat(2, 44px);
+		}
+		.view-grip {
+			display: grid;
+			place-items: center;
+		}
 	}
 	.view-row .entry :global(svg) {
 		flex: none;
