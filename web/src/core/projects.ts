@@ -396,7 +396,13 @@ export function boardSource(session: Session, project: Project, view: ProjectVie
 				api.bucketsUpdate({
 					client,
 					path: { ...path, bucket: b.id! },
-					body: { title: b.title, limit: b.limit, ...changes },
+					// .81 replaces omitted fields with zero. Preserve the lane position
+					// on rename and send only writable properties, never embedded tasks.
+					body: {
+						title: changes.title ?? b.title,
+						limit: changes.limit ?? b.limit,
+						position: changes.position ?? b.position,
+					},
 				}),
 			)
 			await changed()
@@ -432,7 +438,8 @@ export function boardSource(session: Session, project: Project, view: ProjectVie
 			? {
 					...actions,
 					identityType: 2,
-					oncheckin: undefined,
+					oncheckin:
+						(project.max_permission ?? 0) >= 1 && !project.is_archived ? actions.oncheckin : undefined,
 					onfavorite: undefined,
 					relate: undefined,
 					findrelated: undefined,
