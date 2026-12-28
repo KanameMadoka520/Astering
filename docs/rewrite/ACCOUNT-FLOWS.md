@@ -60,7 +60,7 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/account_flow_clients.py pw154 ac
 
 ## E152 身份服务头像补验
 
-`account-flow-openid-avatar-320-e` 和 `account-flow-openid-avatar-1440-d` 在真实 Chromium 内从合成目录完成 HTTPS 登录。候选设置页显示目录头像及管理来源，浏览器核对头像中心像素并确认图像来自本站的对象 URL。匿名读取返回 401，目录只接到后端一次请求且无 Authorization，请求没有来自浏览器。数据库中只出现一条归属该账号的 PNG 原件。320 和 1440 证据各含 `candidate/03-issuer-avatar.png`。
+`account-flow-openid-avatar-320-e` 和 `account-flow-openid-avatar-1440-e` 在真实 Chromium 内从合成目录完成 HTTPS 登录。候选设置页显示目录头像及管理来源，浏览器核对头像中心像素并确认图像来自本站的对象 URL。匿名读取返回 401，合成目录只收到一次来自后端的头像请求，请求未携带 Authorization。数据库中只出现一条归属该账号的 PNG 原件。320 和 1440 证据各含 `candidate/03-issuer-avatar.png`。
 
 ```sh
 export PYTHONPATH="$L/totp-bin/usr/lib/python3/dist-packages"
