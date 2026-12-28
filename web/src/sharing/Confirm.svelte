@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte'
 	import Modal from '../drive/Modal.svelte'
 	import type { Context, Prompt } from './model'
 	import { describe } from './service'
@@ -7,13 +8,23 @@
 		nav,
 		prompt,
 		close,
-	}: { lang: Context['lang']; nav: Context['nav']; prompt: Prompt; close: (failed: boolean) => void } =
-		$props()
+		details,
+		checking = false,
+	}: {
+		lang: Context['lang']
+		nav: Context['nav']
+		prompt: Prompt
+		close: (failed: boolean) => void
+		details?: Snippet
+		checking?: boolean
+	} = $props()
 	let zh = $derived(lang === 'zh-CN')
 	let value = $state(''),
 		busy = $state(false),
 		error = $state('')
-	let enabled = $derived(!error && !busy && (prompt.confirm === undefined || value === prompt.confirm))
+	let enabled = $derived(
+		!error && !busy && !checking && (prompt.confirm === undefined || value === prompt.confirm),
+	)
 	$effect(() => nav.guard(() => !busy))
 	async function run() {
 		if (!enabled) return
@@ -38,6 +49,7 @@
 	close={() => close(!!error)}
 >
 	<p class="notice">{prompt.text}</p>
+	{#if details}{@render details()}{/if}
 	{#if error}<p class="critical" role="alert">{error}</p>
 	{:else if prompt.confirm !== undefined}<label class="field">
 			{zh ? '输入完整的团队名称确认删除' : 'Enter the full team name to confirm deletion'}<strong

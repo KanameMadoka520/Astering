@@ -6,6 +6,7 @@
 	import type { TeamReadBody, TeamUser } from '@sdk/types.gen'
 	import { type Context, type Prompt, adminCounts, allowedMemberActions, display, label } from './model'
 	import { team, removeTeam, invite, membership } from './service'
+	import { spaces } from '../compass/api'
 	import Issue from '../shell/Issue.svelte'
 	import Document from '../editor/Document.svelte'
 	import AccessForm from './AccessForm.svelte'
@@ -16,7 +17,8 @@
 	let zh = $derived(lang === 'zh-CN')
 	let editing = $state(false),
 		adding = $state(false),
-		prompt = $state.raw<Prompt>()
+		prompt = $state.raw<Prompt>(),
+		deleting = $state(false)
 	const stateQuery = createQuery(() => team(session, id))
 	let data = $derived(stateQuery.data)
 	let lost = $derived(
@@ -26,6 +28,15 @@
 	)
 	let admin = $derived(data?.max_permission === 2),
 		me = $derived(session.user.id!)
+	const deleteSpaces = createQuery(() => ({
+		queryKey: ['sharing', 'team-delete-spaces', id],
+		enabled: deleting && admin && !lost,
+		staleTime: 0,
+		gcTime: 0,
+		retry: false,
+		queryFn: async ({ signal }) =>
+			(await spaces(session).queryFn({ signal })).filter((space) => space.team_id === id),
+	}))
 	let page = $state(1),
 		q = $state(''),
 		message = $state(''),
@@ -48,7 +59,10 @@
 			}
 			editing = false
 			adding = false
-			if (!leaving || lost) prompt = undefined
+			if (!leaving || lost) {
+				prompt = undefined
+				deleting = false
+			}
 		}
 	})
 	async function restoreFocus() {
@@ -68,6 +82,7 @@
 		adding = false
 		editing = false
 		prompt = undefined
+		deleting = false
 		if (exit) {
 			nav.go('/teams', true)
 			return
@@ -79,11 +94,12 @@
 	}
 	function remove(current: TeamReadBody) {
 		leaving = false
+		deleting = true
 		prompt = {
 			title: zh ? '永久删除团队' : 'Permanently delete team',
 			text: zh
-				? '此操作会永久删除团队星图的所有空间、内容、图片关联和版本历史。成员将失去由此团队授予的项目权限，邀请将不再加入此团队。项目本身保留。删除后无法撤销。'
-				: 'All team compass spaces, entries, media references and revisions will be permanently deleted. Members lose project access via this team and invitations no longer assign it. Projects are kept. This cannot be undone.',
+				? '此操作会永久删除团队星图的所有空间、内容、图片关联和版本历史。成员将失去由此团队授予的项目权限，邀请将不再加入此团队。项目和成员账号均保留。删除后无法撤销。'
+				: 'All team compass spaces, entries, media references and revisions will be permanently deleted. Members lose project access via this team and invitations no longer assign it. Projects and member accounts are kept. This cannot be undone.',
 			confirm: current.name || '#' + id,
 			label: zh ? '永久删除' : 'Delete permanently',
 			danger: true,
@@ -289,8 +305,12 @@
 						</div>
 					{:else if row.lastAdmin && row.me}<small>
 							{zh
-								? '退出前，请先将另一位团队成员设为管理员。'
-								: 'Appoint another person as admin before leaving.'}
+								? members.length === 1
+									? '你是唯一的成员。若要退出，请删除团队。'
+									: '退出前，请先将另一位团队成员设为管理员。'
+								: members.length === 1
+									? 'You are the only member. To leave, delete the team.'
+									: 'Appoint another person as admin before leaving.'}
 						</small>{/if}
 				</div>
 			{:else}<p>{zh ? '未找到匹配成员。' : 'No members matched.'}</p>{/each}
@@ -324,13 +344,38 @@
 			{prompt}
 			{nav}
 			{lang}
+			checking={deleting && deleteSpaces.isPending}
 			close={(failed) => {
 				if (failed || exit || done) void refresh(done)
-				else prompt = undefined
+				else {
+					prompt = undefined
+					deleting = false
+				}
 				if (!exit) void restoreFocus()
 				done = false
 			}}
-		/>{/if}
+		>
+			{#snippet details()}
+				{#if deleting}
+					{#if deleteSpaces.isPending}<p role="status">
+							{zh ? '正在核对团队星图空间…' : 'Checking team Compass spaces…'}
+						</p>
+					{:else if deleteSpaces.isError}<p class="notice">
+							{zh
+								? '无法核对团队星图空间。确认删除仍会移除全部团队星图。'
+								: 'Could not list team Compass spaces. Deleting the team still removes all its spaces.'}
+						</p>
+					{:else if deleteSpaces.data?.length}
+						<p>{zh ? '你可访问的待删除空间' : 'Spaces you can access that will be deleted'}</p>
+						<ul>
+							{#each deleteSpaces.data as space (space.id)}<li class="row-name">{space.title}</li>{/each}
+						</ul>
+					{:else}<p>
+							{zh ? '当前没有可供你查看的团队空间。' : 'There are no team spaces visible to you.'}
+						</p>{/if}
+				{/if}
+			{/snippet}
+		</Confirm>{/if}
 {/if}
 
 <style>

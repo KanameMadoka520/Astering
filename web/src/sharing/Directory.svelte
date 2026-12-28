@@ -7,14 +7,27 @@
 	import Issue from '../shell/Issue.svelte'
 	import { formatDate } from '../drive/model'
 	import { zoneFor } from '../history/dates'
+	import { pageNumber, reconcilePage, showPage } from '../core/pageNumber'
 	let { session, lang, nav, allowPublic }: Context & { allowPublic: boolean } = $props()
 	let zh = $derived(lang === 'zh-CN')
 	let zone = $derived(zoneFor(session.user.settings?.timezone))
 	let filter = $state(''),
 		query = $state(''),
-		page = $state(1),
+		localPage = $state(1),
 		include = $state(false)
+	let limited = $derived(!!query || (allowPublic && include))
+	let page = $derived(limited ? localPage : pageNumber(nav.url.searchParams.get('page')))
+	function changePage(next: number) {
+		if (limited) localPage = next
+		else showPage(nav, next)
+	}
 	const teams = createQuery(() => directory(session, query, allowPublic && include, page))
+	$effect(() => {
+		if (!teams.isSuccess || teams.isFetching) return
+		const available = Math.max(1, teams.data.total_pages ?? 1)
+		if (!limited) reconcilePage(nav, available)
+		else if (localPage > available) localPage = available
+	})
 	let members = $derived(
 		new Map(teams.data?.items?.map((t) => [t.id, t.members?.find((m) => m.id === session.user.id)])),
 	)
@@ -23,7 +36,7 @@
 		const timer = setTimeout(() => {
 			if (q !== query) {
 				query = q
-				page = 1
+				localPage = 1
 			}
 		}, 240)
 		return () => clearTimeout(timer)
@@ -40,7 +53,7 @@
 		/>
 	</label>
 	{#if allowPublic}<label class="check">
-			<input type="checkbox" bind:checked={include} onchange={() => (page = 1)} />{zh
+			<input type="checkbox" bind:checked={include} onchange={() => (localPage = 1)} />{zh
 				? '包含公开团队'
 				: 'Include public teams'}
 		</label>{/if}
@@ -118,7 +131,7 @@
 			</p>
 		{/each}
 	</div>
-	<Pager {zh} {page} pages={teams.data.total_pages || 1} change={(n) => (page = n)} />
+	<Pager {zh} {page} pages={teams.data.total_pages || 1} change={changePage} />
 {/if}
 
 <style>
