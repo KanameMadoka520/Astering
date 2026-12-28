@@ -656,6 +656,26 @@
 		void recorder.start()
 	}
 	let mounted = $state<HTMLDialogElement>()
+	// A receipt stays open while the destination is usable. Reserve the area
+	// actually covered, including the safe inset when the mobile header hides.
+	$effect(() => {
+		const node = mounted
+		if (!node || !small || ondictate || !nav || nav.current.task) return
+		const main = document.getElementById('main-content')
+		if (!main) return
+		const position = () => {
+			const overlap = Math.ceil(node.offsetTop + node.offsetHeight - main.getBoundingClientRect().top + 8)
+			main.style.setProperty('--voice-space', Math.max(0, overlap) + 'px')
+		}
+		const size = new ResizeObserver(position)
+		size.observe(node, { box: 'border-box' })
+		size.observe(main, { box: 'border-box' })
+		position()
+		return () => {
+			size.disconnect()
+			main.style.removeProperty('--voice-space')
+		}
+	})
 	$effect(() => {
 		const node = mounted
 		const home = document.getElementById('app')

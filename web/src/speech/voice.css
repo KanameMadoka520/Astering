@@ -1,3 +1,8 @@
+@media screen {
+	#main-content {
+		padding-block-start: min(45dvh, var(--voice-space, 0px));
+	}
+}
 .voice-unit {
 	position: fixed;
 	inset: max(8px, env(safe-area-inset-top)) 0 auto;

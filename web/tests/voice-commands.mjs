@@ -72,6 +72,20 @@ export async function spoken({ page, api, base, width, zh, legacy, expect, insid
 		await expect(back).toHaveAttribute('href', '/calendar')
 		await inside(back, width, 'Single return link')
 		await shot('spoken-return')
+		if (!legacy) {
+			const add = page.getByRole('button', { name: zh ? '新建笔记' : 'New note', exact: true })
+			await expect(add).toBeVisible()
+			await expect
+				.poll(() =>
+					add.evaluate((el) => {
+						const r = el.getBoundingClientRect()
+						return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+					}),
+				)
+				.toBe(true)
+			if (zh) await add.tap({ trial: true })
+			else await add.click({ trial: true })
+		}
 		await (zh ? back.tap() : back.click())
 		await arrive('/calendar')
 		await expect(back).toHaveCount(0)
@@ -97,6 +111,7 @@ export async function spoken({ page, api, base, width, zh, legacy, expect, insid
 		if (!legacy || !zh) await expect(field).toBeFocused()
 		await field.press('Escape')
 		await expect(panel).toBeHidden()
+		if (!legacy) await expect(page.locator('#main-content')).toHaveCSS('padding-top', '0px')
 		assert.equal(documents, origin)
 		console.log('PASS return, no-op, spoken back, two continuous keyboard commands', width)
 	}
