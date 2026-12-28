@@ -87,6 +87,12 @@ CHECKPOINTS = {
         "ready", "Preview discovered the real column removal tool", "verified the owner declined the column removal",
         "Approve discovered the real column removal tool", "verified the refreshed three-task movement receipt",
     ],
+    "voice-file": [
+        "ready", "first WAV reached the recognizer", "second WAV reached the recognizer",
+        "unchanged transcript held by the cleanup peer", "third WAV reached the recognizer",
+        "edited transcript held by the cleanup peer", "fourth WAV reached the recognizer",
+        "cleanup peer returned a synthetic failure", "edited raw transcript sent explicitly once",
+    ],
     "compass": [
         "ready", "compass discovery", "compass proposal", "verified compass receipt",
         "compass discovery", "compass proposal", "verified compass receipt",
@@ -252,7 +258,7 @@ def main(suite):
             "compass-edit", "note-create", "note-delete", "parallel", "web-background",
             "parallel-compact", "board-background", "automation-clock", "steer-recover", "runtime-timeline", "configuration",
             "project-grant", "segment-profile", "unread-race", "list-order", "column-delete", "chat-navigation",
-            "output-speed",
+            "output-speed", "voice-file",
         ):
             documents["common"] = program.encode()
             program = Path(__file__).with_name(f"arona_{model_suite.replace('-', '_')}_peer.py").read_text()
@@ -283,6 +289,11 @@ def main(suite):
                 model = "arona-non-streaming"
                 connections.append(dict(connection, id=model, name="Non-streaming isolated model", non_streaming=True))
                 model_rules.append(dict(permitted, connection_id=model))
+            if suite == "voice-file":
+                audio = dict(connection, id="arona-file-speech", name="Isolated audio file model",
+                             kind="transcription", protocol="openai-transcription", model="arona-audio-lab")
+                connections.append(audio)
+                model_rules.append(dict(permitted, connection_id=audio["id"], protocol=audio["protocol"]))
             if suite == "configuration":
                 remote_id = "arona-layout-remote"
                 remote_key = secrets.token_hex(32)
@@ -308,8 +319,10 @@ def main(suite):
             with candidate(db, files, **settings, **runtime) as base:
                 credentials = {field: users[0][field] for field in ("username", "password")}
                 token = call(base + "/api", "/login", data=credentials)["token"]
-                call(base + "/api", "/ai/settings", token=token,
-                     data=dict(connections=connections, assistant=CONNECTION))
+                options = dict(connections=connections, assistant=CONNECTION)
+                if suite == "voice-file":
+                    options.update(transcription=audio["id"], cleanup=CONNECTION)
+                call(base + "/api", "/ai/settings", token=token, data=options)
                 if suite == "configuration":
                     call(base + "/api", "/user/settings/tcy-ai/mcp", token=token, method="PUT",
                          data=dict(revision=0, connections=[remote]))
