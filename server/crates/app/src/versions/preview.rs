@@ -394,7 +394,7 @@ pub(super) async fn review(
 pub(super) async fn get_preview(
     State(app): State<Application>,
     actor: SharedActor,
-    Path((p, v)): Path<(i64, i64)>,
+    VersionPath((p, v)): VersionPath<(i64, i64)>,
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
     let page = pagination(q.as_deref(), 50)?;

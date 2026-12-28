@@ -49,7 +49,7 @@ async fn find(db: &mut PgConnection, p: i64) -> Result<Option<NaiveDateTime>> {
 pub(super) async fn read(
     State(app): State<Application>,
     actor: SharedActor,
-    Path(p): Path<i64>,
+    VersionPath(p): VersionPath<i64>,
 ) -> Result<Json<Value>> {
     let mut tx = reader(&app, &actor, p, 2).await?;
     let at = find(&mut tx, p).await?;
@@ -57,13 +57,16 @@ pub(super) async fn read(
     Ok(response(&app, at))
 }
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Setting {
     enabled: bool,
+    #[serde(rename = "$schema")]
+    _schema: Option<serde::de::IgnoredAny>,
 }
 pub(super) async fn put(
     State(app): State<Application>,
     actor: SharedActor,
-    Path(p): Path<i64>,
+    VersionPath(p): VersionPath<i64>,
     NamedJson(setting): NamedJson<Setting>,
 ) -> Result<Json<Value>> {
     change(app, actor, p, Some(setting.enabled), Value::Null).await
@@ -71,7 +74,7 @@ pub(super) async fn put(
 pub(super) async fn patch(
     State(app): State<Application>,
     actor: SharedActor,
-    Path(p): Path<i64>,
+    VersionPath(p): VersionPath<i64>,
     crate::partial::Document(ops): crate::partial::Document,
 ) -> Result<Json<Value>> {
     change(app, actor, p, None, ops).await

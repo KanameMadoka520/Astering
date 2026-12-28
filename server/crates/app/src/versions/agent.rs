@@ -60,13 +60,13 @@ pub(crate) async fn inspect(
     let query = RawQuery(Some(query));
     let version = || id(args, "version_id");
     let Json(mut response) = match tool {
-        "list_project_versions" => list(state, actor, Path(p), query).await?,
-        "get_project_version" => read(state, actor, Path((p, version()?))).await?,
+        "list_project_versions" => list(state, actor, VersionPath(p), query).await?,
+        "get_project_version" => read(state, actor, VersionPath((p, version()?))).await?,
         "list_project_version_entities" => {
-            entities(state, actor, Path((p, version()?)), query).await?
+            entities(state, actor, VersionPath((p, version()?)), query).await?
         }
         "get_project_version_preview" => {
-            preview::get_preview(state, actor, Path((p, version()?)), query).await?
+            preview::get_preview(state, actor, VersionPath((p, version()?)), query).await?
         }
         "get_project_version_entity" => {
             let entity_id = text(args, "entity_id")?;
@@ -79,7 +79,7 @@ pub(crate) async fn inspect(
             entity(
                 state,
                 actor,
-                Path((p, version()?, kind.to_owned(), entity_id.to_owned())),
+                VersionPath((p, version()?, kind.to_owned(), entity_id.to_owned())),
             )
             .await?
         }
@@ -187,6 +187,7 @@ pub(crate) async fn commit(
             let input = Create {
                 name: text(&args, "name")?.to_owned(),
                 request_id,
+                _schema: None,
             };
             let Json(saved) =
                 save_checkpoint(app.clone(), actor, p, input, Some(&approved.before)).await?;
@@ -197,9 +198,14 @@ pub(crate) async fn commit(
         }
         "restore_project_version" => {
             let v = id(&args, "version_id")?;
-            let mut input = args;
-            input["request_id"] = request_id.into();
-            let input = serde_json::from_value(input).map_err(|_| INVALID)?;
+            // Project and version are already checked separately. Pass only
+            // the reviewed restore fields and the server's own operation ID.
+            let input = serde_json::from_value(json!({
+                "expected_current_hash":text(&args,"expected_current_hash")?,
+                "plan_hash":text(&args,"plan_hash")?,
+                "request_id":request_id
+            }))
+            .map_err(|_| INVALID)?;
             let Json(restored) =
                 restore::apply_approved(app.clone(), actor, p, v, input, Some(&approved.before))
                     .await?;

@@ -2,10 +2,14 @@ use super::*;
 use crate::object::NamedJson;
 
 #[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Input {
     expected_current_hash: String,
     plan_hash: String,
     request_id: String,
+    // Response metadata is not part of the idempotency receipt.
+    #[serde(rename = "$schema", skip_serializing)]
+    _schema: Option<serde::de::IgnoredAny>,
 }
 
 async fn replay(
@@ -56,7 +60,7 @@ fn name(source: &Value, label: &str) -> Result<String> {
 pub(super) async fn restore(
     State(app): State<Application>,
     actor: SharedActor,
-    Path((p, v)): Path<(i64, i64)>,
+    VersionPath((p, v)): VersionPath<(i64, i64)>,
     NamedJson(input): NamedJson<Input>,
 ) -> Result<Json<Value>> {
     apply_approved(app, actor, p, v, input, None).await

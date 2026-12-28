@@ -18,8 +18,8 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::{Path, RawQuery, State},
-    http::{HeaderMap, StatusCode},
+    extract::{FromRequestParts, Path, RawQuery, State},
+    http::{HeaderMap, StatusCode, request::Parts},
     response::Response,
     routing::get,
 };
@@ -103,12 +103,27 @@ pub(crate) fn routes() -> Router<Application> {
 fn valid_request(s: &str) -> bool {
     (16..=80).contains(&s.len()) && s.chars().count() >= 16 && !s.contains(['\0', '\n', '\r'])
 }
+// .81 validates route parameters together with the named request.
+// In particular, malformed numbers must not escape as Axum text errors.
+struct VersionPath<T>(T);
+
+impl<S: Send + Sync, T: serde::de::DeserializeOwned + Send> FromRequestParts<S> for VersionPath<T> {
+    type Rejection = Problem;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self> {
+        let Path(value) = Path::<T>::from_request_parts(parts, state)
+            .await
+            .map_err(|_| Problem::invalid())?;
+        Ok(Self(value))
+    }
+}
+
 fn pagination(q: Option<&str>, default: u32) -> Result<Page> {
     let mut page = Page::parse(q, 100)?;
     if page.number > 10_000_000 || page.get("per_page").parse::<i64>().is_ok_and(|n| n > 100) {
         return Err(INVALID);
     }
-    if !page.params.contains_key("per_page") {
+    if page.get("per_page").is_empty() {
         page.size = default.into();
         page.offset = (page.number - 1) * page.size;
     }
@@ -205,7 +220,7 @@ async fn begin(
 async fn list(
     State(app): State<Application>,
     actor: SharedActor,
-    Path(p): Path<i64>,
+    VersionPath(p): VersionPath<i64>,
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
     let page = pagination(q.as_deref(), 24)?;
@@ -217,7 +232,7 @@ async fn list(
 async fn read(
     State(app): State<Application>,
     actor: SharedActor,
-    Path((p, v)): Path<(i64, i64)>,
+    VersionPath((p, v)): VersionPath<(i64, i64)>,
 ) -> Result<Json<Value>> {
     let mut tx = reader(&app, &actor, p, 0).await?;
     let item = store::metadata(&mut tx, p, v).await?;
@@ -226,14 +241,17 @@ async fn read(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Create {
     name: String,
     request_id: String,
+    #[serde(rename = "$schema")]
+    _schema: Option<serde::de::IgnoredAny>,
 }
 async fn create(
     State(app): State<Application>,
     actor: SharedActor,
-    Path(p): Path<i64>,
+    VersionPath(p): VersionPath<i64>,
     NamedJson(input): NamedJson<Create>,
 ) -> Result<Json<Value>> {
     save_checkpoint(app, actor, p, input, None).await
@@ -286,13 +304,16 @@ async fn save_checkpoint(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Delete {
     confirm_name: String,
+    #[serde(rename = "$schema")]
+    _schema: Option<serde::de::IgnoredAny>,
 }
 async fn remove(
     State(app): State<Application>,
     actor: SharedActor,
-    Path((p, v)): Path<(i64, i64)>,
+    VersionPath((p, v)): VersionPath<(i64, i64)>,
     NamedJson(input): NamedJson<Delete>,
 ) -> Result<StatusCode> {
     let (mut tx, _, _) = begin(&app, &actor, p, 2).await?;
@@ -309,7 +330,7 @@ async fn remove(
 async fn entities(
     State(app): State<Application>,
     actor: SharedActor,
-    Path((p, v)): Path<(i64, i64)>,
+    VersionPath((p, v)): VersionPath<(i64, i64)>,
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
     let page = pagination(q.as_deref(), 50)?;
@@ -341,13 +362,19 @@ fn expected(meta: &Value) -> Result<&str> {
 async fn entity(
     State(app): State<Application>,
     actor: SharedActor,
-    Path((p, v, kind, id)): Path<(i64, i64, String, String)>,
+    VersionPath((p, v, kind, id)): VersionPath<(i64, i64, String, String)>,
 ) -> Result<Json<Value>> {
-    if !codec::KINDS.contains(&kind.as_str()) || id.len() > 100 || id.contains('\0') {
+    if !codec::KINDS.contains(&kind.as_str()) || id.chars().count() > 100 || id.contains('\0') {
         return Err(INVALID);
     }
     let mut tx = reader(&app, &actor, p, 0).await?;
     let meta = store::metadata(&mut tx, p, v).await?;
+    // The entity key is opaque on the wire, but all stored single and
+    // compound keys start with a positive numeric ID. Never widen a lookup
+    // for a malformed key into a full project capture.
+    if snapshot::positive(id.split(':').next().unwrap_or_default()).is_none() {
+        return Err(MISSING);
+    }
     let only = Some((kind.as_str(), id.as_str()));
     let old = snapshot::load(
         &mut tx,
@@ -419,9 +446,12 @@ async fn render(
 async fn file(
     State(app): State<Application>,
     actor: SharedActor,
-    Path((p, v, f)): Path<(i64, i64, i64)>,
+    VersionPath((p, v, f)): VersionPath<(i64, i64, i64)>,
     headers: HeaderMap,
 ) -> Result<Response> {
+    if f <= 0 {
+        return Err(Problem::invalid());
+    }
     let mut tx = reader(&app, &actor, p, 0).await?;
     store::metadata(&mut tx, p, v).await?;
     let stream = history::download(&mut tx, &app, p, v, f, headers).await?;
