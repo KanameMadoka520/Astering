@@ -89,7 +89,17 @@
 	let active = $state.raw<Card>()
 	let message = $state('')
 	let selected = $state<number>()
-	let slide = $state<{ id: number; offset: number; mode: DateKey | 'all' }>()
+	let slide = $state.raw<{ task: Card; offset: number; mode: DateKey | 'all' }>()
+	let saving = $state.raw<{ task: Card; patch: Partial<Card> }>()
+	const shifted = $derived(slide ? clock.slide(slide.task, slide.offset, slide.mode) : undefined)
+	const activeDates = $derived.by(() => {
+		const movement = slide && shifted ? { task: slide.task, patch: shifted } : saving
+		return movement && {
+			id: movement.task.id,
+			spot: geometry({ ...movement.task, ...movement.patch }, clock, params.dateFrom, params.dateTo),
+		}
+	})
+	const invalidMove = $derived(zh ? '无法移动，请核对起止时间。' : 'Could not reschedule. Check the date range.')
 	let pointer:
 		| { id: number; target: HTMLButtonElement; x: number; scroll: number; task: Card; mode: DateKey | 'all' }
 		| undefined
@@ -136,8 +146,10 @@
 			chart.stride > 1 ||
 			!area ||
 			!e.isPrimary ||
+			e.pointerType === 'touch' ||
 			e.button !== 0 ||
 			pointer ||
+			saving ||
 			board.pending.has('task:' + task.id)
 		)
 			return
@@ -154,7 +166,7 @@
 			((e.clientX - pointer.x + area.scrollLeft - pointer.scroll) * chart.length) / size,
 		)
 		if (slide?.offset !== offset && (offset || slide))
-			slide = { mode: pointer.mode, id: pointer.task.id, offset }
+			slide = { mode: pointer.mode, task: pointer.task, offset }
 	}
 	function cancel() {
 		const grip = pointer
@@ -169,8 +181,9 @@
 	async function finish(e: PointerEvent) {
 		if (!pointer || pointer.id !== e.pointerId || !area) return
 		move(e)
-		const { task, mode } = pointer
+		const { task } = pointer
 		const offset = slide?.offset
+		const updates = shifted
 		const box = area.getBoundingClientRect()
 		cancel()
 		if (
@@ -182,17 +195,22 @@
 			e.clientX > box.right
 		)
 			return
-		const updates = clock.slide(task, offset, mode)
 		if (!updates || !Object.keys(updates).length) {
-			message = zh ? '无法移动，请核对起止时间。' : 'Could not reschedule. Check the date range.'
+			message = invalidMove
 			return
 		}
 		const key = 'task:' + task.id
+		saving = { task, patch: updates }
 		const saved = await board.run(key, () => board.props.onupdate(task, updates), 'saved')
+		saving = undefined
 		if (!saved) message = t(board.errors.get(key) ?? 'failed')
 	}
 	function keyboard(e: KeyboardEvent) {
-		if (e.key === 'Escape') cancel()
+		if (e.key === 'Escape' && pointer) {
+			e.preventDefault()
+			cancel()
+			return
+		}
 		const node = e.target as HTMLElement
 		if (
 			!area ||
@@ -235,7 +253,7 @@
 						: ''
 		return [range, row.due && t('due') + ' ' + day(row.due)].filter(Boolean).join(' · ') || description(row)
 	}
-	function description(row: (typeof rows)[number]) {
+	function description(row: Pick<(typeof rows)[number], 'start' | 'end' | 'due'>) {
 		if (board.mask) return t('masked')
 		return (
 			[
@@ -248,10 +266,7 @@
 		)
 	}
 	function preview(row: (typeof rows)[number]) {
-		if (slide?.id !== row.task.id) return row
-		const values = clock.slide(row.task, slide.offset, slide.mode)
-		if (!values) return row
-		return geometry({ ...row.task, ...values }, clock, params.dateFrom, params.dateTo)
+		return !board.mask && activeDates?.id === row.task.id ? activeDates.spot : row
 	}
 	function select(id?: number) {
 		selected = id
@@ -325,6 +340,11 @@
 		<GitBranch size={16} />
 	</button>
 	<small>{params.dateFrom} – {params.dateTo} · {chart.stride} {zh ? '天 / 格' : 'days / tick'}</small>
+	<div class="drag-report" role="status" aria-label={zh ? '排期变动' : 'Schedule change'} aria-atomic="true">
+		{#if !board.mask && activeDates}
+			{saving ? t('saving') + ' · ' : ''}{description(activeDates.spot)}
+		{:else if !board.mask && slide?.offset}{invalidMove}{/if}
+	</div>
 </div>
 {#if message}<p role="alert" class="ba-issue">{message}</p>{/if}
 <div class="chart" bind:this={area} bind:clientWidth={width} style:--width={size + 'px'}>
@@ -371,7 +391,7 @@
 			{const spot = $derived(preview(row))}
 			{const works = $derived(!board.mask && !row.context && board.editable(task))}
 			{const title = $derived(board.mask ? t('task') + ' ' + (i + 1) : task.title)}
-			{const tip = $derived(description(row))}
+			{const tip = $derived(description(spot))}
 			{const other = $derived(
 				!board.mask && task.project_id !== board.props.project.id
 					? projectLabel(task, board.props.project, board.props.scope?.sources)
@@ -442,7 +462,7 @@
 						>
 							<span style:width={100 * (completed(task) ? 1 : (task.percent_done ?? 0)) + '%'}></span>
 							<button
-								class="move"
+								class={['move', { movable: works && chart.stride === 1 }]}
 								disabled={board.mask || row.context}
 								title={tip}
 								aria-label={title + ' · ' + tip}
@@ -498,7 +518,7 @@
 						)}
 						{#if at !== undefined}
 							<button
-								class={['point', { due: field === 'due_date' }]}
+								class={['point', { due: field === 'due_date', movable: works && chart.stride === 1 }]}
 								style:left={at + '%'}
 								disabled={board.mask || row.context}
 								title={tip}
@@ -527,12 +547,26 @@
 <style>
 	.commands {
 		display: flex;
+		position: relative;
 		gap: 3px;
 		align-items: center;
 		padding: 3px var(--ba-edge);
 		background: var(--paper);
 		border-bottom: 1px solid var(--line);
 		flex-wrap: wrap;
+	}
+	.drag-report {
+		position: absolute;
+		z-index: 4;
+		inset: 100% 6px auto auto;
+		pointer-events: none;
+		color: var(--ink);
+		background: var(--surface);
+		font: 600 0.78rem var(--mono);
+	}
+	.drag-report:not(:empty) {
+		padding: 6px 8px;
+		border: 1px solid var(--blue);
 	}
 	.commands small {
 		font: 0.8rem var(--mono);
@@ -688,7 +722,8 @@
 	.resize {
 		position: absolute;
 		inset: 0;
-		touch-action: pan-y;
+	}
+	.movable {
 		cursor: grab;
 	}
 	.move {
@@ -723,7 +758,6 @@
 		transform: translate(-50%, -50%);
 		display: grid;
 		place-items: center;
-		touch-action: pan-y;
 	}
 	.point:before {
 		content: '';
@@ -775,6 +809,15 @@
 		}
 		.commands small {
 			margin: 0 auto 4px;
+		}
+	}
+	@media (pointer: coarse) {
+		.meta button.ba-control.ba-icon {
+			min-width: 44px;
+			min-height: 44px;
+		}
+		.resize {
+			display: none;
 		}
 	}
 </style>
