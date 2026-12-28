@@ -31,7 +31,10 @@
 	let selected = $derived(current.space || item?.space_id || 0)
 	const header = createQuery(() => spaceQuery(session, selected))
 	let space = $derived(header.data?.id === selected ? header.data : undefined)
-	let deniedHeader = $derived(denied(header.error) || denied(row.error))
+	// An entry list can report revoked membership before the next team
+	// header poll. Hide the old title and write actions at the same time.
+	let deniedSpace = $state<number>()
+	let deniedHeader = $derived(selected === deniedSpace || denied(header.error) || denied(row.error))
 	let bad = $derived(
 		current.screen === 'missing' || deniedHeader || (header.isError && !space) || (row.isError && !item),
 	)
@@ -52,7 +55,9 @@
 			: '/compass',
 	)
 	let candidates = $derived(
-		listing.filter((s) => s.title.toLocaleLowerCase().includes(q.trim().toLocaleLowerCase())),
+		listing.filter(
+			(s) => s.id !== deniedSpace && s.title.toLocaleLowerCase().includes(q.trim().toLocaleLowerCase()),
+		),
 	)
 	let attempt = $state(0)
 	$effect(() => {
@@ -72,10 +77,14 @@
 		if (deniedHeader) untrack(() => revoke(session, selected, current.entry))
 		else if (space && ready) rememberCompassSpace(owner, space.id)
 	})
-	function retry() {
+	async function retry() {
 		if (current.entry) void row.refetch()
-		if (selected) void header.refetch()
 		void index.refetch()
+		const sid = selected
+		if (!sid) return
+		const result = await header.refetch()
+		if (result.isSuccess && result.data?.id === sid && sid === selected && sid === deniedSpace)
+			deniedSpace = undefined
 	}
 	async function create() {
 		creating = true
@@ -185,7 +194,15 @@
 		{/if}
 		{#key path}
 			{#if open && space}
-				<Library {session} {lang} {nav} {space} />
+				<Library
+					{session}
+					{lang}
+					{nav}
+					{space}
+					lostAccess={(sid) => {
+						if (selected === sid) deniedSpace = sid
+					}}
+				/>
 			{:else}
 				{#key attempt}
 					{#await import('./Section.svelte')}

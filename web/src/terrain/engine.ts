@@ -16,7 +16,7 @@ import {
 	WebGLRenderer,
 } from 'three'
 import { fragment, vertex } from './ink'
-import { pixels, sleep, slowFrames, wake } from './schedule'
+import { contextAttributes, pixels, sleep, slowFrames, wake } from './schedule'
 import { stations3d } from './sites'
 import type { Detail, Schedule, Site, TerrainGeometry } from './types'
 
@@ -107,14 +107,21 @@ export async function mount(options: Mount): Promise<Schedule> {
 	clearTimeout(idle)
 	// Acquire a usable context first. On devices with WebGL disabled no worker
 	// should start, and no mesh should be kept waiting for a renderer.
-	const antialias = detail !== 'eco'
-	if (owned && owned.getContext().getContextAttributes()?.antialias !== antialias) release(owned, true)
+	const attributes = contextAttributes(detail, element.clientWidth, element.clientHeight)
+	const current = owned?.getContext().getContextAttributes()
+	if (
+		owned &&
+		(!current ||
+			current.antialias !== attributes.antialias ||
+			current.preserveDrawingBuffer !== attributes.preserveDrawingBuffer)
+	)
+		release(owned, true)
 	if (!owned) {
 		const canvas = document.createElement('canvas')
-		const context = canvas.getContext('webgl2', { alpha: true, antialias, powerPreference: 'low-power' })
+		const context = canvas.getContext('webgl2', attributes)
 		if (!context) throw new Error('WebGL unavailable')
 		try {
-			owned = new WebGLRenderer({ canvas, context, alpha: true, antialias })
+			owned = new WebGLRenderer({ canvas, context, ...attributes })
 		} catch (error) {
 			context.getExtension('WEBGL_lose_context')?.loseContext()
 			throw error

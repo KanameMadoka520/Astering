@@ -1,8 +1,11 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte'
-	import { Layers3, Maximize2, Minus, Plus, RotateCcw } from '@lucide/svelte'
-	import type { Book, Space, Context } from './model'
-	import { pad, kindName } from './model'
+	import { Layers3, Map, Minus, Plus, RotateCcw } from '@lucide/svelte'
+	import type { Book, Space, Context, Entry } from './model'
+	import { pad } from './model'
+	import LensIndex from './LensIndex.svelte'
+	import LensPlate from './LensPlate.svelte'
+	import type { LensLocation } from './positions'
 	import { COMPASS_KINDS } from './constants'
 	import { readPreference } from '../shell/prefs'
 	import { observeDisplay, qualityLevel, type Display } from '../terrain/schedule'
@@ -14,11 +17,21 @@
 		selected,
 		change,
 		total,
+		rows,
+		scope,
+		resume,
+		unavailable,
+		read,
 	}: Pick<Context, 'lang' | 'session'> & {
 		space: Space
 		selected: Book['kind']
 		change: (kind: Book['kind']) => void
 		total?: number
+		rows: Entry[]
+		scope: string
+		resume?: LensLocation
+		unavailable: boolean
+		read: (lens: LensLocation) => void
 	} = $props()
 	let zh = $derived(lang === 'zh-CN')
 	let leaders: SVGSVGElement
@@ -26,7 +39,8 @@
 	let stage = $state<HTMLCanvasElement>(),
 		control = $state.raw<Orrery | undefined>()
 	let ready = $state(false),
-		open = $state(false)
+		open = $state(untrack(() => !!resume?.view.open)),
+		flat = $state(untrack(() => !!resume?.flat))
 	const mode = untrack(() =>
 		readPreference(
 			'terrain.' + session.user.id + '.quality',
@@ -37,7 +51,17 @@
 	let display = $state.raw<Display>()
 	let explicit = $state(false)
 	let failed = $state(false)
-	let level = $derived(
+	let planeButton = $state<HTMLButtonElement>(),
+		enableButton = $state<HTMLButtonElement>()
+	let transfer = $state<'enable' | 'plane'>()
+	$effect(() => {
+		if (!transfer) return
+		const next = transfer === 'enable' || failed ? enableButton : planeButton
+		if (!next?.isConnected) return
+		if (document.activeElement === document.body) next.focus({ preventScroll: true })
+		transfer = undefined
+	})
+	let automatic = $derived(
 		!display || mode === 'static'
 			? 'static'
 			: explicit
@@ -46,11 +70,11 @@
 					? 'static'
 					: qualityLevel(mode, display.width, display.device, false),
 	)
+	let level = $derived(flat ? 'static' : automatic)
 	let render = $derived(
 		!failed && level !== 'static' && display?.visible && display.width > 0 && display.height > 0,
 	)
-	const view = { ax: 0.46, ay: 0.54, z: 1, open: 0 }
-	const uid = $props.id()
+	const view = untrack(() => (resume?.view ? { ...resume.view } : { ax: 0.46, ay: 0.54, z: 1, open: 0 }))
 	let vector = $derived(COMPASS_KINDS.findIndex((k) => k === selected))
 	function choose(i: number) {
 		const name = COMPASS_KINDS[i]
@@ -113,6 +137,15 @@
 		if (drag.travel < 5) control?.pick(e.offsetX, e.offsetY)
 		drag = undefined
 	}
+	function turn(event: KeyboardEvent) {
+		if (!ready || event.metaKey || event.altKey || event.ctrlKey || event.isComposing) return
+		const dx = event.key === 'ArrowRight' ? 18 : event.key === 'ArrowLeft' ? -18 : 0
+		const dy = event.key === 'ArrowUp' ? -18 : event.key === 'ArrowDown' ? 18 : 0
+		if (dx || dy) {
+			event.preventDefault()
+			control?.rotate(dx, dy)
+		}
+	}
 	function reset() {
 		open = false
 		control?.reset()
@@ -120,41 +153,40 @@
 </script>
 
 <section class="instrument" aria-label={zh ? '星图仪' : 'Orrery'} data-theme={space.theme}>
-	<div class="scope" bind:this={host}>
-		<span class="code" aria-hidden="true">A · ORBIT / {pad(space.id)}</span>
+	<div class={['scope', { fixed: mode === 'static' }]} bind:this={host}>
+		<div class="code">
+			<span aria-hidden="true">A · ORBIT / {pad(space.id)}</span>
+			<span role="status">
+				{ready
+					? '3D'
+					: failed
+						? zh
+							? '三维不可用'
+							: '3D unavailable'
+						: level === 'static'
+							? zh
+								? '平面'
+								: 'Flat'
+							: zh
+								? '正在准备三维…'
+								: 'Loading 3D…'}
+			</span>
+		</div>
+		{#if ready}
+			<button
+				class="plane"
+				bind:this={planeButton}
+				aria-label={zh ? '切换到平面' : 'Use flat projection'}
+				onclick={(event) => {
+					if (!event.detail) transfer = 'enable'
+					flat = true
+				}}
+			>
+				<Map size={15} />{zh ? '平面' : 'Flat'}
+			</button>
+		{/if}
 		{#if !ready}
-			<svg viewBox="-250 -158 500 316" aria-hidden="true" class="still">
-				<defs>
-					<radialGradient id={uid}>
-						<stop stop-color="#fff" /><stop offset="70%" stop-color="var(--cs-hot)" /><stop
-							offset="100%"
-							stop-color="var(--cs-mid)"
-						/>
-					</radialGradient>
-				</defs>
-				<g fill="none" stroke="#fff9">
-					<path d="M0 -152v304M-230 0h460" stroke-dasharray="3 5" />
-					<ellipse rx="146" ry="146" stroke-width="1.5" stroke-dasharray="1 3" />
-					<circle r="126" stroke-opacity=".4" /><circle r="105" stroke-opacity=".25" />
-					<g transform="rotate(-16)">
-						<circle r="36" fill={'url(#' + uid + ')'} /><ellipse rx="20" ry="36" /><ellipse rx="36" ry="12" />
-						<path d="M0 -88v170M-42 0h84" />
-					</g>
-					{#each COMPASS_KINDS as k, i}
-						<g
-							transform={'rotate(' + (i * 18 - 36) + ')'}
-							stroke={k === selected ? 'var(--cs-hot)' : '#fff9'}
-						>
-							<ellipse rx={68 + i * 37} ry={23 + i * 11} stroke-width={k === selected ? 3 : 0.9} />
-							<circle
-								cx={(68 + i * 37) * (i % 2 ? -1 : 1)}
-								r={k === selected ? 10 : 4}
-								fill="var(--cs-hot)"
-							/>
-						</g>
-					{/each}
-				</g>
-			</svg>
+			<div class="still"><LensPlate {zh} {choose} {selected} /></div>
 		{/if}
 		{#if render}
 			{#key level}<canvas
@@ -171,15 +203,27 @@
 		<svg class={['leaders', { ready }]} aria-hidden="true" bind:this={leaders}>
 			{#each COMPASS_KINDS as k, i}
 				<g color={selected === k ? 'var(--cs-hot)' : '#fff'}>
-					<path fill="none" stroke="currentColor" />
-					<rect width="28" height="20" x="-14" y="-10" fill="var(--cs-deep)" stroke="currentColor" />
-					<text text-anchor="middle" fill="currentColor" y="4">{pad(i + 1)}</text>
+					<path fill="none" stroke="currentColor" stroke-width={selected === k ? 1.8 : 1} />
+					<rect
+						width="34"
+						height="26"
+						x="-17"
+						y="-13"
+						fill={selected === k ? 'var(--cs-hot)' : 'var(--cs-deep)'}
+						stroke="currentColor"
+					/>
+					<text text-anchor="middle" fill={selected === k ? 'var(--cs-deep)' : 'currentColor'} y="4">
+						{pad(i + 1)}
+					</text>
 				</g>
 			{/each}
 		</svg>
 		{#if ready}
+			<span class="hint">{zh ? '拖动旋转，点选星轨筛选' : 'Drag to rotate. Select an orbit to filter.'}</span>
 			<div class="tools">
 				<button
+					onkeydown={turn}
+					aria-keyshortcuts="ArrowLeft ArrowRight ArrowDown ArrowUp"
 					aria-pressed={open}
 					onclick={() => {
 						open = !open
@@ -188,19 +232,24 @@
 				>
 					<Layers3 size={15} />{open ? (zh ? '合拢' : 'Assemble') : zh ? '拆解' : 'Explode'}
 				</button>
-				<button aria-label={zh ? '缩小' : 'Zoom out'} onclick={() => control?.zoom(0.83)}>
+				<button onkeydown={turn} aria-label={zh ? '缩小' : 'Zoom out'} onclick={() => control?.zoom(0.83)}>
 					<Minus size={17} />
 				</button>
-				<button aria-label={zh ? '放大' : 'Zoom in'} onclick={() => control?.zoom(1.2)}>
+				<button onkeydown={turn} aria-label={zh ? '放大' : 'Zoom in'} onclick={() => control?.zoom(1.2)}>
 					<Plus size={17} />
 				</button>
-				<button aria-label={zh ? '复位' : 'Reset'} onclick={reset}><RotateCcw size={15} /></button>
+				<button onkeydown={turn} aria-label={zh ? '复位' : 'Reset'} onclick={reset}>
+					<RotateCcw size={15} />
+				</button>
 			</div>
 		{:else if mode !== 'static' && (level === 'static' || failed)}
 			<div class="tools">
 				<button
-					onclick={() => {
-						explicit = true
+					bind:this={enableButton}
+					onclick={(event) => {
+						if (!event.detail) transfer = 'plane'
+						if (automatic === 'static' || failed) explicit = true
+						flat = false
 						failed = false
 					}}
 				>
@@ -209,30 +258,18 @@
 			</div>
 		{/if}
 	</div>
-	<div class="key">
-		<div class="summary">
-			<b>{zh ? '星图仪' : 'Orrery'}</b><span>{total ?? '…'} {zh ? '篇匹配' : 'matching'}</span>
-		</div>
-		<small>
-			{ready
-				? zh
-					? '拖动旋转，点选星轨筛选。'
-					: 'Drag to rotate. Select an orbit to filter.'
-				: zh
-					? '点选类型筛选下方文章。'
-					: 'Choose a category to filter entries.'}
-		</small>
-		<div class="selectors">
-			{#each COMPASS_KINDS as k, i}
-				<button aria-pressed={selected === k} onclick={() => choose(i)}>
-					<i>{pad(i + 1)}</i>{kindName(k, zh)}
-				</button>
-			{/each}
-			<button aria-pressed={!selected} onclick={() => change('')}>
-				<Maximize2 size={12} />{zh ? '全部' : 'All'}
-			</button>
-		</div>
-	</div>
+	<LensIndex
+		{zh}
+		{selected}
+		{total}
+		{choose}
+		{change}
+		{rows}
+		{scope}
+		resume={resume?.id}
+		read={(id) => read({ id, view: { ...view }, flat })}
+		failed={unavailable}
+	/>
 </section>
 
 <style>
@@ -243,14 +280,14 @@
 		inset: 0;
 		width: 100%;
 		height: 100%;
-		font: 600 11px var(--mono);
+		font: 650 12px var(--mono);
 	}
 	.leaders:not(.ready) {
 		visibility: hidden;
 	}
 	.instrument {
 		display: grid;
-		grid-template-columns: 1fr clamp(230px, 25%, 25rem);
+		grid-template-columns: minmax(0, 1.8fr) minmax(312px, 1fr);
 		background: var(--cs-deep);
 		color: #fff;
 		border-top: 1px solid #fff4;
@@ -259,10 +296,9 @@
 	.scope {
 		position: relative;
 		min-width: 0;
-		min-height: 320px;
-		height: clamp(320px, 34cqw, 500px);
+		min-height: clamp(390px, 36cqw, 506px);
 		background:
-			radial-gradient(ellipse at 50% 70%, var(--cs-mid), transparent 74%),
+			radial-gradient(ellipse at 50% 50%, var(--cs-mid), transparent 72%),
 			radial-gradient(#fff4 0.6px, transparent 1px) 0 0/19px 19px;
 	}
 	.scope::before,
@@ -280,6 +316,8 @@
 	}
 	.code {
 		position: absolute;
+		display: flex;
+		gap: 12px;
 		top: 24px;
 		left: 26px;
 		font: 11px var(--mono);
@@ -292,6 +330,12 @@
 		inset: 0;
 		width: 100%;
 		height: 100%;
+	}
+	.still {
+		container-type: size;
+	}
+	canvas:not(.ready) {
+		visibility: hidden;
 	}
 	canvas.ready {
 		touch-action: pan-y pinch-zoom;
@@ -327,69 +371,62 @@
 		background: var(--cs-hot);
 		font-weight: 770;
 	}
-	.key {
-		align-self: center;
-		display: grid;
-		gap: 9px;
-		padding: 16px 21px;
-		border-left: 1px solid #fff4;
+
+	@container compass (width > 820px) {
+		.still {
+			top: 26px;
+			height: calc(100% - 78px);
+		}
 	}
-	.summary {
-		display: flex;
-		justify-content: space-between;
-		align-items: baseline;
+	.hint {
+		position: absolute;
+		bottom: 20px;
+		left: 24px;
+		font-size: 0.78rem;
+		color: #fffc;
 	}
-	.summary b {
-		font: 740 1.38rem var(--book);
+	.plane {
+		position: absolute;
+		top: 12px;
+		right: 12px;
+		z-index: 1;
 	}
-	.summary span {
-		font-size: 0.77rem;
-		color: var(--cs-hot);
+	.plane,
+	.tools button {
+		min-height: 44px;
+		min-width: 44px;
 	}
-	.key small {
-		font-size: 0.77rem;
-		color: #fffd;
+	@container lens (max-width:60rem) {
+		.hint {
+			display: none;
+		}
 	}
-	.selectors {
-		display: grid;
-		gap: 3px;
-	}
-	.selectors button {
-		justify-content: start;
-		padding-left: 13px;
-		font-size: 0.86rem;
-	}
-	i {
-		font: 11px var(--mono);
-		white-space: nowrap;
-		flex: none;
-		opacity: 0.75;
-	}
-	@container compass (max-width:680px) {
+	@container compass (max-width:820px) {
 		.instrument {
-			grid-template-columns: 1fr;
-		}
-		.selectors {
-			grid-template-columns: repeat(3, 1fr);
-		}
-		.selectors button {
-			padding-inline: 6px;
-			min-height: 44px;
+			grid-template-columns: minmax(0, 1fr);
 		}
 		.scope {
-			/* Keep the projected rings clear of the identifier and touch targets. */
-			--tools-height: 60px;
-			--title-height: 26px;
-			height: calc(clamp(184px, 62cqw, 296px) + var(--tools-height) + var(--title-height));
+			--tools-height: 58px;
+			--title-height: 40px;
+			height: calc(clamp(155px, 52cqw, 270px) + var(--tools-height) + var(--title-height));
 			min-height: 0;
+		}
+		.scope.fixed {
+			--tools-height: 10px;
 		}
 		.scope::after {
 			inset: var(--title-height) 10% var(--tools-height);
 		}
 		.code {
-			top: 7px;
+			top: 16px;
 			left: 16px;
 			font-size: 10px;
+		}
+		.plane {
+			top: 0;
+			right: 6px;
+			border: 0;
+			background: transparent;
 		}
 		canvas,
 		.still,
@@ -397,16 +434,8 @@
 			top: var(--title-height);
 			height: calc(100% - var(--tools-height) - var(--title-height));
 		}
-		.key {
-			padding: 10px 8px;
-			border-left: 0;
-		}
 		.tools {
 			inset: auto 8px 8px;
-		}
-		.tools button {
-			min-width: 44px;
-			min-height: 44px;
 		}
 		.tools button:first-child {
 			flex: 1;
@@ -415,15 +444,7 @@
 			flex: none;
 		}
 	}
-	@container lens (width < 25rem) {
-		.selectors {
-			grid-template-columns: repeat(2, minmax(0, 1fr));
-		}
-	}
 	@container lens (width < 17rem) {
-		.selectors {
-			grid-template-columns: minmax(0, 1fr);
-		}
 		.scope {
 			--tools-height: 110px;
 		}

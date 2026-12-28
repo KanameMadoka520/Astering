@@ -1193,6 +1193,56 @@ async function trace(person) {
 	)
 	await p.context().close()
 }
+// Under reduced motion every camera action takes exactly one frame. Hide
+// labels in this probe so a changed overlay cannot mask a stale GL image.
+async function paint(person) {
+	assert.ok(['chromium', 'webkit'].includes(ENGINE))
+	const missed = []
+	for (const [width, height, quality] of [
+		[390, 844, 'eco'],
+		[320, 640, 'eco'],
+		[1366, 820, 'eco'],
+		[1366, 820, 'standard'],
+	]) {
+		const p = await open(person, width, height, { quality, reduced: true })
+		const region = p.locator('[data-terrain="3d"]')
+		const canvas = region.locator('canvas')
+		await canvas.waitFor()
+		await p.addStyleTag({ content: '.terrain > :not(.surface){opacity:0!important}' })
+		await p.waitForTimeout(330)
+		const tag = 'terrain-' + width + '-' + quality
+		const snap = (step) => canvas.screenshot({ path: join(out, tag + '-' + step + '.png') })
+		const camera = await canvas.evaluate((node) => {
+			const gl = node.getContext('webgl2')
+			const clear = gl.clear.bind(gl)
+			window.draws = 0
+			gl.clear = (...args) => {
+				window.draws++
+				return clear(...args)
+			}
+			const { antialias, preserveDrawingBuffer } = gl.getContextAttributes()
+			return { width: node.width, height: node.height, antialias, preserveDrawingBuffer }
+		})
+		const start = await snap('start')
+		const act = async (node, step) => {
+			const before = await p.evaluate(() => window.draws)
+			if (width < 600) await node.tap()
+			else await node.click()
+			await p.waitForFunction((count) => window.draws > count, before)
+			await p.waitForTimeout(280)
+			assert.equal((await p.evaluate(() => window.draws)) - before, 1)
+			return snap(step)
+		}
+		const top = await act(btn(region, '俯视'), 'overhead')
+		const home = await act(btn(region, '归位'), 'home')
+		const focus = await act(region.locator('[data-station-index="1"]'), 'focus')
+		const ok = { changed: !top.equals(start), restored: home.equals(start), selected: !focus.equals(home) }
+		console.log(tag, JSON.stringify({ ...camera, ...ok }))
+		if (Object.values(ok).includes(false)) missed.push(tag)
+		await p.context().close()
+	}
+	assert.deepEqual(missed, [])
+}
 try {
 	if (SUITE === 'plates') await relief()
 	else {
@@ -1206,6 +1256,7 @@ try {
 		else if (SUITE === 'roles') await roles(person)
 		else if (SUITE === 'interaction') await interaction(person)
 		else if (SUITE === 'trace') await trace(person)
+		else if (SUITE === 'paint') await paint(person)
 		else throw Error('Unknown suite')
 	}
 	assert.deepEqual(errors, [])

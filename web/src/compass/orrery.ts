@@ -1,5 +1,6 @@
 import {
 	BoxGeometry,
+	type BufferGeometry,
 	Color,
 	CylinderGeometry,
 	DirectionalLight,
@@ -18,8 +19,9 @@ import {
 	Vector3,
 	WebGLRenderer,
 } from 'three'
-import { pixels, wake, sleep, slowFrames } from '../terrain/schedule'
+import { contextAttributes, pixels, wake, sleep, slowFrames } from '../terrain/schedule'
 import type { Detail } from '../terrain/types'
+import { skyChart } from './skyChart'
 
 export type Orrery = {
 	select: (kind: number) => void
@@ -40,15 +42,12 @@ export function instrument(
 	leaders: SVGSVGElement,
 	to: { ax: number; ay: number; z: number; open: number },
 ): Orrery | undefined {
-	const context = canvas.getContext('webgl2', {
-		alpha: true,
-		antialias: level !== 'eco',
-		powerPreference: 'low-power',
-	})
+	const attributes = contextAttributes(level, canvas.clientWidth, canvas.clientHeight)
+	const context = canvas.getContext('webgl2', attributes)
 	if (!context) return
 	let renderer: WebGLRenderer
 	try {
-		renderer = new WebGLRenderer({ canvas, context, alpha: true, antialias: level !== 'eco' })
+		renderer = new WebGLRenderer({ canvas, context, ...attributes })
 	} catch (error) {
 		context.getExtension('WEBGL_lose_context')?.loseContext()
 		throw error
@@ -59,42 +58,56 @@ export function instrument(
 	const camera = new OrthographicCamera(-4, 4, 4, -4, 0.1, 80)
 	camera.position.z = 20
 	const body = new Group()
-	world.add(body, new HemisphereLight('#f0fbff', '#cad7ed', 1.85))
-	const sun = new DirectionalLight('#fffef6', 3.3),
-		edge = new DirectionalLight('#8ed5ff', 2.2)
-	sun.position.set(1, 6, 6)
-	edge.position.set(-5, -1, -5)
+	world.add(body, new HemisphereLight('#d5e8ff', '#647182', 1.24))
+	const sun = new DirectionalLight('#fff0cb', 3.1),
+		edge = new DirectionalLight('#99dfff', 3.4)
+	sun.position.set(-4, 7, 4)
+	edge.position.set(6, 2, -3)
 	world.add(sun, edge)
-	const alloy = (value: string, roughness = 0.45, metalness = 0.32) =>
+	const alloy = (value: string, roughness = 0.38, metalness = 0.28) =>
 		new MeshStandardMaterial({ color: value, roughness, metalness })
-	const ceramic = alloy('#f5f4ed'),
-		graphite = alloy('#263540'),
-		brass = alloy('#daae5b'),
+	const ceramic = alloy('#f2efd9'),
+		graphite = alloy('#283848', 0.35),
+		brass = alloy('#f0b660', 0.3, 0.27),
 		accent = alloy(tint, 0.28, 0.05)
-	accent.emissive = new Color(tint).multiplyScalar(0.34)
-	const segments = level === 'eco' ? 64 : level === 'standard' ? 100 : 160
+	accent.emissive = new Color(tint).multiplyScalar(0.52)
+	const eco = level === 'eco'
+	const segments = eco ? 64 : level === 'standard' ? 100 : 148
+	const stock = new CylinderGeometry(1, 1, 1, segments)
+	const cube = new BoxGeometry(1, 1, 1)
+	const bead = new SphereGeometry(1, eco ? 16 : 24, eco ? 10 : 16)
 	function cylinder(parent: Group, r: number, h: number, y: number, material: MeshStandardMaterial) {
-		const piece = new Mesh(new CylinderGeometry(r, r, h, segments), material)
+		const piece = new Mesh(stock, material)
+		piece.scale.set(r, h, r)
 		piece.position.y = y
 		parent.add(piece)
 		return piece
 	}
 	function ring(parent: Group, r: number, t: number, material: MeshStandardMaterial) {
-		const piece = new Mesh(new TorusGeometry(r, t, level === 'eco' ? 6 : 12, segments), material)
+		const piece = new Mesh(new TorusGeometry(r, t, eco ? 6 : 10, segments), material)
 		piece.rotation.x = Math.PI / 2
 		parent.add(piece)
 		return piece
 	}
-	function scale(parent: Group, r: number, y: number, n: number, material: MeshStandardMaterial) {
-		const ticks = new InstancedMesh(new BoxGeometry(1, 1, 1), material, n)
-		const matrix = new Matrix4()
+	// Reuse a single draw for the major and minor divisions of each scale.
+	function scale(
+		parent: Group,
+		r: number,
+		y: number,
+		n: number,
+		material: MeshStandardMaterial,
+		gear = false,
+	) {
+		const ticks = new InstancedMesh(cube, material, n)
+		const matrix = new Matrix4(),
+			delta = new Matrix4()
 		for (let i = 0; i < n; i++) {
 			const angle = (i * Math.PI * 2) / n
-			const length = i % 6 === 0 ? 0.124 : 0.058
+			const length = gear ? 0.12 : i % 6 === 0 ? 0.145 : 0.062
 			matrix
 				.makeRotationY(angle)
-				.multiply(new Matrix4().makeTranslation(0, y, r - length / 2))
-				.multiply(new Matrix4().makeScale(i % 6 === 0 ? 0.03 : 0.016, 0.018, length))
+				.multiply(delta.makeTranslation(0, y, r - length / 2))
+				.multiply(delta.makeScale(gear ? 0.08 : i % 6 === 0 ? 0.035 : 0.017, gear ? 0.085 : 0.018, length))
 			ticks.setMatrixAt(i, matrix)
 		}
 		parent.add(ticks)
@@ -102,58 +115,79 @@ export function instrument(
 	const foot = new Group(),
 		core = new Group()
 	body.add(foot, core)
-	cylinder(foot, 1.43, 0.16, -1.62, graphite)
-	cylinder(foot, 1.5, 0.09, -1.48, ceramic)
-	cylinder(foot, 1.26, 0.12, -1.41, brass)
-	cylinder(foot, 1.15, 0.12, -1.32, graphite)
-	cylinder(foot, 0.65, 0.26, -1.16, ceramic)
-	scale(foot, 1.48, -1.424, 120, graphite)
-	cylinder(body, 0.066, 4.2, 0, brass)
-	cylinder(body, 0.16, 0.55, -0.84, graphite)
-	cylinder(body, 0.125, 0.23, 1.78, brass)
-	const globe = new Mesh(new SphereGeometry(0.69, segments, segments / 2), ceramic)
+	cylinder(foot, 1.4, 0.14, -1.78, graphite)
+	cylinder(foot, 1.45, 0.06, -1.68, brass)
+	cylinder(foot, 1.46, 0.1, -1.605, graphite)
+	cylinder(foot, 1.1, 0.08, -1.52, brass)
+	cylinder(foot, 0.99, 0.11, -1.495, graphite)
+	cylinder(foot, 0.56, 0.14, -1.39, brass)
+	cylinder(foot, 0.39, 0.18, -1.25, graphite)
+	scale(foot, 1.44, -1.548, 120, ceramic)
+	scale(foot, 1.195, -1.525, 60, brass, true)
+	const bolts = new InstancedMesh(stock, ceramic, 6)
+	const pin = new Matrix4()
+	for (let i = 0; i < 6; i++) {
+		const angle = (i * Math.PI) / 3
+		bolts.setMatrixAt(
+			i,
+			pin.makeScale(0.055, 0.078, 0.055).setPosition(0.84 * Math.cos(angle), -1.42, 0.84 * Math.sin(angle)),
+		)
+	}
+	foot.add(bolts)
+	const arm = cylinder(body, 0.052, 3.58, 0, brass)
+	cylinder(body, 0.137, 0.45, -1.06, brass)
+	const finial = cylinder(body, 0.124, 0.2, 1.73, graphite)
+	const top = new Mesh(bead, brass)
+	top.scale.setScalar(0.105)
+	top.position.y = 1.88
+	body.add(top)
+	// The programmatic globe material never requests a file or a personal photo.
+	const map = skyChart(eco)
+	const enamel = alloy(map ? '#ffffff' : '#184a60', 0.25, 0.04)
+	if (map) enamel.map = map
+	const globe = new Mesh(new SphereGeometry(0.86, eco ? 40 : 72, eco ? 20 : 36), enamel)
 	core.add(globe)
-	for (let i = -3; i <= 3; i++) {
-		const y = i * 0.175
-		ring(
-			core,
-			Math.sqrt(0.69 * 0.69 - y * y),
-			i === 0 ? 0.014 : 0.006,
-			i === 0 ? graphite : brass,
-		).position.y = y
-	}
-	for (let i = 0; i < 5; i++) {
-		const line = ring(core, 0.695, 0.006, graphite)
-		line.rotation.set(0, (i * Math.PI) / 5, 0)
-	}
-	const zero = ring(core, 0.94, 0.062, brass)
-	zero.rotation.set(0, 0.1, 0)
-	ring(core, 0.82, 0.024, graphite)
-	const dial = ring(core, 1.09, 0.035, ceramic)
-	dial.rotation.set(0.45, 0.5, 0.5)
-	const layers = Array.from({ length: 5 }, (_, i) => {
+	const zero = ring(core, 0.998, 0.054, brass)
+	zero.rotation.set(0, -0.75, 0)
+	const meridian = ring(core, 1.023, 0.019, ceramic)
+	meridian.rotation.set(0, -0.75, 0)
+	ring(core, 0.89, 0.026, brass)
+	const dial = ring(core, 1.148, 0.032, ceramic)
+	dial.rotation.set(0.63, 0.76, 0.12)
+	const settings = [
+		[0.21, 0.18, 27, '#f2dfbe'],
+		[-0.08, 0.4, 176, '#ed9566'],
+		[0.24, -0.14, 238, '#93cbe1'],
+		[-0.05, -0.25, 50, '#f2c882'],
+		[0.26, 0.04, 330, '#dcdbe6'],
+	] as const
+	const layers = settings.map(([pitch, roll, azimuth, base], i) => {
 		const g = new Group(),
-			r = 1.36 + i * 0.343
-		g.rotation.set((i - 2) * 0.21, i * 0.7, 0.21 * Math.cos(i))
-		const color = alloy('#c5d5dc')
-		const track = ring(g, r, i === 4 ? 0.047 : 0.024, color)
-		ring(g, r - 0.083, 0.007, brass)
-		if (i === 4) scale(g, r, 0.036, 240, ceramic)
-		const angle = i * Math.PI * 0.8 + 0.6
+			r = 1.38 + i * 0.36
+		g.rotation.set(pitch, 0, roll)
+		const color = alloy(base, 0.33, 0.15)
+		const track = ring(g, r, i === 4 ? 0.048 : 0.022, color)
+		if (i === 4) {
+			ring(g, r - 0.09, 0.017, brass)
+			scale(g, r, 0.044, 180, brass)
+		}
+		const angle = (azimuth * Math.PI) / 180
 		const x = r * Math.cos(angle),
 			z = r * Math.sin(angle)
-		const marker = new Mesh(new SphereGeometry(i * 0.012 + 0.115, 28, 18), color)
-		marker.position.set(x, 0, z)
+		const marker = new Mesh(bead, color)
+		marker.position.set(x, 0.13, z)
 		g.add(marker)
-		const collar = cylinder(g, 0.185, 0.054, 0, graphite)
+		const collar = cylinder(g, 0.196, 0.06, 0, graphite)
 		collar.position.set(x, 0, z)
-		const rail = cylinder(g, 0.018, r, 0, brass)
+		const setting = cylinder(g, 0.176, 0.045, 0.047, brass)
+		setting.position.set(x, 0.047, z)
+		const rail = cylinder(g, 0.021, r, 0, brass)
 		rail.position.set(x / 2, 0, z / 2)
 		rail.rotation.order = 'YXZ'
 		rail.rotation.y = Math.PI / 2 - angle
 		rail.rotation.x = Math.PI / 2
 		body.add(g)
-		return { g, color, marker, track }
+		return { g, color, marker, track, base }
 	})
 	// The panel owns the target pose so leaving the viewport can free the GL
 	// context without discarding the user's rotation, zoom or exploded view.
@@ -165,35 +199,45 @@ export function instrument(
 		h = 0
 	// Project the real anchors only as part of the render pass. At narrow widths
 	// the equivalent indexed buttons remain available below the mechanism.
-	const marks = Array.from(leaders.querySelectorAll('g'))
-	const position = new Vector3()
+	const marks = Array.from(leaders.querySelectorAll('g'), (group) => ({
+		group,
+		line: group.querySelector('path'),
+		x: 0,
+		y: 0,
+		label: { x: 0, y: 0 },
+		active: false,
+		visible: false,
+	}))
+	const position = new Vector3(),
+		center = new Vector3()
 	function annotate() {
-		if (w < 560) {
-			leaders.style.display = 'none'
-			return
-		}
-		leaders.style.display = 'block'
-		const anchors = layers.map(({ marker }, i) => {
+		const wide = w >= 560 && h >= 270
+		globe.getWorldPosition(center).project(camera)
+		const radius = (0.86 * body.scale.x * h) / (camera.top - camera.bottom)
+		leaders.style.display = wide ? 'block' : 'none'
+		layers.forEach(({ marker }, i) => {
 			marker.getWorldPosition(position).project(camera)
-			return { i, x: w * (position.x + 1) * 0.5, y: h * (1 - position.y) * 0.5 }
+			const m = marks[i]
+			m.x = w * (position.x + 1) * 0.5
+			m.y = h * (1 - position.y) * 0.5
+			// Do not label or capture a satellite behind the globe.
+			const distance = Math.hypot(((position.x - center.x) * w) / 2, ((position.y - center.y) * h) / 2)
+			m.visible = position.z <= center.z || distance >= radius
+			m.active = wide && m.visible && m.x >= 78 && m.x <= w - 78 && m.y >= 14 && m.y <= h - 14
+			if (wide && !m.active) m.group.setAttribute('opacity', '0')
 		})
+		if (!wide) return
 		for (const left of [true, false]) {
-			const group = anchors.filter(({ x }) => x < w / 2 === left).sort((a, b) => a.y - b.y)
-			group.forEach(({ i, x, y }, rank) => {
-				const g = marks[i]
-				if (!g) return
+			const side = marks.filter((m) => m.active && m.x < w / 2 === left).sort((a, b) => a.y - b.y)
+			side.forEach((m, rank) => {
 				const px = left ? 50 : w - 50,
-					py = 56 + ((rank + 0.5) * (h - 120)) / group.length
-				g.setAttribute('transform', 'translate(' + px + ' ' + py + ')')
-				g.setAttribute(
-					'opacity',
-					x < 22 || x > w - 22 || y < 8 || y > h - 8 ? '0' : i === selected ? '1' : '.76',
-				)
-				const dx = x - px
-				g.querySelector('path')?.setAttribute(
-					'd',
-					'M' + (left ? 14 : -14) + ' 0H' + dx * 0.52 + 'L' + dx + ' ' + (y - py),
-				)
+					py = 56 + ((rank + 0.5) * (h - 120)) / side.length
+				m.label.x = px
+				m.label.y = py
+				m.group.setAttribute('transform', 'translate(' + px + ' ' + py + ')')
+				m.group.setAttribute('opacity', m === marks[selected] ? '1' : '.84')
+				const dx = m.x - px
+				m.line?.setAttribute('d', 'M' + (left ? 16 : -16) + ' 0H' + dx * 0.52 + 'L' + dx + ' ' + (m.y - py))
 			})
 		}
 	}
@@ -227,12 +271,16 @@ export function instrument(
 			}
 		}
 		body.rotation.order = 'XYZ'
-		body.rotation.set(at.ax, at.ay, 0)
+		body.rotation.set(at.ax, at.ay, -0.22)
 		body.scale.setScalar(at.z * (1 - 0.275 * at.open))
-		body.position.y = -0.22 * at.open
-		foot.position.y = -at.open * 0.88
+		body.position.y = -0.12 * at.open
+		arm.scale.y = 3.58 + at.open * 1.05
+		arm.position.y = -at.open * 0.24
+		finial.position.y = 1.73 + at.open * 0.3
+		top.position.y = 1.88 + at.open * 0.3
+		foot.position.y = -at.open * 0.95
 		layers.forEach(({ g }, i) => {
-			g.position.y = (i - 2) * 0.94 * at.open
+			g.position.y = (i - 2) * 0.85 * at.open
 		})
 		try {
 			renderer.render(world, camera)
@@ -255,7 +303,7 @@ export function instrument(
 		w = canvas.clientWidth
 		h = canvas.clientHeight
 		if (!w || !h) return
-		const span = Math.max(2.78, (3.2 * h) / w)
+		const span = Math.max(2.61, (3.19 * h) / (w >= 560 && h >= 270 ? w - 104 : w))
 		camera.top = span
 		camera.bottom = -span
 		camera.left = (-span * w) / h
@@ -275,11 +323,11 @@ export function instrument(
 	canvas.addEventListener('webglcontextlost', fail)
 	function select(kind: number) {
 		selected = kind
-		layers.forEach(({ color, marker, track }, i) => {
+		layers.forEach(({ color, marker, track, base }, i) => {
 			const hot = selected === i
-			color.color.set(hot ? tint : selected < 0 ? '#eff4ee' : '#839899')
+			color.color.set(hot ? tint : selected < 0 ? base : '#899daa')
 			color.emissive.set(hot ? tint : '#000').multiplyScalar(0.5)
-			marker.scale.setScalar(hot ? 1.55 : 1)
+			marker.scale.setScalar(hot ? 0.216 : 0.146)
 			track.material = hot ? accent : color
 		})
 		invalidate()
@@ -306,13 +354,29 @@ export function instrument(
 			move()
 		},
 		pick(x, y) {
+			// The SVG is a visual overlay. Test the projected labels before the
+			// thin tracks and give the nearest small satellite a usable radius.
+			const label = marks.findIndex(
+				(m) => m.active && Math.abs(m.label.x - x) < 22 && Math.abs(m.label.y - y) < 20,
+			)
+			if (label >= 0) return activate(label)
+			let nearest = -1
+			let range = w < 560 ? 16 : 13
+			marks.forEach((m, i) => {
+				const d = Math.hypot(m.x - x, m.y - y)
+				if (m.visible && d < range) {
+					nearest = i
+					range = d
+				}
+			})
+			if (nearest >= 0) return activate(nearest)
 			const ray = new Raycaster()
 			ray.setFromCamera(new Vector2((2 * x) / w - 1, 1 - (2 * y) / h), camera)
 			const hit = ray.intersectObjects(
-				layers.flatMap(({ marker, track }) => [marker, track]),
+				[globe, ...layers.flatMap(({ marker, track }) => [marker, track])],
 				false,
 			)[0]
-			if (hit)
+			if (hit && hit.object !== globe)
 				activate(layers.findIndex(({ marker, track }) => hit.object === marker || hit.object === track))
 		},
 		dispose() {
@@ -321,11 +385,21 @@ export function instrument(
 			sleep(animate)
 			size.disconnect()
 			canvas.removeEventListener('webglcontextlost', fail)
-			const materials = new Set([ceramic, graphite, accent, brass, ...layers.map(({ color }) => color)])
+			const geometries = new Set<BufferGeometry>()
+			const materials = new Set([
+				ceramic,
+				graphite,
+				accent,
+				brass,
+				enamel,
+				...layers.map(({ color }) => color),
+			])
 			world.traverse((node) => {
-				if (node instanceof Mesh) node.geometry.dispose()
+				if (node instanceof Mesh) geometries.add(node.geometry)
 				if (node instanceof InstancedMesh) node.dispose()
 			})
+			geometries.forEach((g) => g.dispose())
+			map?.dispose()
 			materials.forEach((m) => m.dispose())
 			renderer.debug.onShaderError = null
 			renderer.dispose()

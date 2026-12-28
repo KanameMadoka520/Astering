@@ -84,6 +84,14 @@ export function qualityLevel(
 	return width < 610 || (device.deviceMemory ?? 8) < 5 ? 'eco' : 'standard'
 }
 
+// A transient non-antialiased context can leave WebKit one frame behind
+// (or blank until the second draw). Keep small eco views antialiased at
+// DPR 1 and retain one colour buffer for larger eco views. No extra frames.
+export function contextAttributes(detail: Detail, width: number, height: number): WebGLContextAttributes {
+	const antialias = detail !== 'eco' || width * height <= 120_000
+	return { alpha: true, antialias, preserveDrawingBuffer: !antialias, powerPreference: 'low-power' }
+}
+
 export function pixels(level: Detail, width: number, height: number, ratio: number) {
 	const limit = Math.min({ fine: 1.5, standard: 1.33, eco: 1 }[level], width < 550 ? 1.15 : 1.5)
 	const budget = { fine: 1_260_000, standard: 820_000, eco: 380_000 }[level]

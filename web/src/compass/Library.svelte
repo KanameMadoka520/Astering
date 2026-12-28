@@ -34,7 +34,7 @@
 		type Context,
 	} from './model'
 	import { COMPASS_KINDS, COMPASS_SORTS, COMPASS_STATE_FILTERS } from './constants'
-	import { entries, catalog, revoke } from './api'
+	import { entries, catalog } from './api'
 	import { dateTime } from '../notes/model'
 	import { zoneFor } from '../history/dates'
 	import Poster from './Poster.svelte'
@@ -44,8 +44,14 @@
 	import Modal from '../drive/Modal.svelte'
 	import Article from './Article.svelte'
 	import { prepareCompassHtml } from './readerHtml'
-	import { keepPosition, previous } from './positions'
-	let { session, lang, nav, space }: Context & { space: Space } = $props()
+	import { keepPosition, previous, takeLens, type LensLocation } from './positions'
+	let {
+		session,
+		lang,
+		nav,
+		space,
+		lostAccess,
+	}: Context & { space: Space; lostAccess: (sid: number) => void } = $props()
 	let zh = $derived(lang === 'zh-CN')
 	const sid = untrack(() => space.id)
 	const stamp = $props.id()
@@ -65,7 +71,8 @@
 	let modal = $state(false),
 		draft = $state<Book>({ ...empty })
 	let exporting = $state(false)
-	let atlas = $state(false)
+	let resume = $state.raw(untrack(() => takeLens(session, sid, uri)))
+	let atlas = $state(untrack(() => !!resume))
 	let guide = $derived(prepareCompassHtml(space.introduction, 'preface', { images: false }))
 	const listing = createQuery(() => entries(session, sid, book))
 	const topics = createQuery(() => ({ ...catalog(session, sid), enabled: modal }))
@@ -109,7 +116,7 @@
 		})
 	})
 	$effect(() => {
-		if (blocked) untrack(() => revoke(session, sid))
+		if (blocked) untrack(() => lostAccess(sid))
 	})
 	$effect(() => {
 		const field = search.trim()
@@ -118,8 +125,8 @@
 		return () => clearTimeout(timer)
 	})
 	onDestroy(() => clearTimeout(prefetch))
-	function stash() {
-		if (view) keepPosition(session, sid, uri, view.scrollTop)
+	function stash(lens?: LensLocation) {
+		if (view) keepPosition(session, sid, uri, view.scrollTop, lens)
 	}
 	function move(query: Partial<Book>, replace = false) {
 		const next = library(sid, { ...book, ...query, page: query.page ?? 1 }, true)
@@ -128,8 +135,8 @@
 			nav.go(next, replace)
 		}
 	}
-	function open(n: number) {
-		stash()
+	function open(n: number, lens?: LensLocation) {
+		stash(lens)
 		nav.go(entryURL(n))
 	}
 	function warm(kind: Book['kind']) {
@@ -151,7 +158,7 @@
 </script>
 
 <div class="cs-page" bind:this={view}>
-	<div class="cs-inner">
+	<div class={['cs-inner', { atlas }]}>
 		{#if blocked}
 			<p class="issue">{zh ? '空间访问权限已变更，请重新打开。' : 'Access changed. Reopen this space.'}</p>
 		{:else}
@@ -166,7 +173,10 @@
 				x={space.background_focus_x}
 				y={space.background_focus_y}
 				scrim={space.background_scrim}
-				show={() => (atlas = !atlas)}
+				show={() => {
+					resume = undefined
+					atlas = !atlas
+				}}
 				expanded={atlas}
 			/>
 			{#if atlas}
@@ -178,6 +188,11 @@
 						{lang}
 						{space}
 						total={listing.data?.total}
+						{rows}
+						scope={uri}
+						{resume}
+						unavailable={listing.isError && !listing.data}
+						read={(lens) => open(lens.id, lens)}
 						selected={book.kind}
 						change={(kind) => move({ kind })}
 					/>
@@ -267,7 +282,7 @@
 				</div>
 				{#if listing.isFetching}<small role="status">{zh ? '正在读取书库…' : 'Loading…'}</small>{/if}
 				{#if access.write && book.kind}<button class="action" onclick={() => nav.go(newURL(sid, book.kind))}>
-						<Plus size={14} />{zh ? '写' : 'Write'}{reading}
+						<Plus size={14} />{zh ? '写' : 'Write '}{reading}
 					</button>{/if}
 			</div>
 			{#if listing.isError}<Issue {lang} error={listing.error} retry={() => listing.refetch()} />{/if}
@@ -411,6 +426,14 @@
 {/if}
 
 <style>
+	.cs-inner.atlas {
+		padding-top: clamp(8px, 1.1cqw, 20px);
+	}
+	@container compass (max-width:820px) {
+		.atlas:has(:global(.instrument)) .kind {
+			display: none;
+		}
+	}
 	.preface {
 		background: var(--surface);
 		border: 1px solid var(--line);
@@ -893,6 +916,25 @@
 		}
 		.results {
 			gap: 4px;
+		}
+	}
+	@container compass (width < 16rem) {
+		.rail {
+			position: static;
+		}
+		.find {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) max-content;
+		}
+		.query {
+			grid-column: 1/-1;
+		}
+		.kind {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+		.kind button {
+			white-space: normal;
+			min-width: 0;
 		}
 	}
 	@media (max-height: 520px) {

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { attachPhoto } from './media'
-	import { Layers3, Maximize2 } from '@lucide/svelte'
+	import { X, Maximize2 } from '@lucide/svelte'
 	import type { Context, SpaceForm } from './model'
 	let {
 		lang,
@@ -57,12 +57,12 @@
 	}))
 </script>
 
-<div class="poster" data-theme={theme}>
+<div class={['poster', { expanded }]} data-theme={theme}>
 	{#if file && space}
 		<img class={{ hidden: failed }} alt="" style:object-position={x + '% ' + y + '%'} {@attach background} />
 		<div class="veil" style:--opacity={scrim === 'strong' ? 0.69 : scrim === 'soft' ? 0.19 : 0.4}></div>
 	{/if}
-	{#if !file || failed}
+	{#if (!file || failed) && !expanded}
 		<svg viewBox="0 0 612 340" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
 			<defs>
 				<pattern width="3" height="3" id={uid + '-tone'} patternUnits="userSpaceOnUse">
@@ -126,9 +126,9 @@
 		{#if motto}<p>{motto}</p>{/if}
 	</div>
 	{#if show}<button class="action launch" aria-expanded={expanded} onclick={show}>
-			{#if expanded}<Layers3 size={15} />{zh ? '收起星图仪' : 'Close atlas'}{:else}<Maximize2 size={15} />{zh
-					? '星图仪'
-					: '3D atlas'}{/if}
+			{#if expanded}<X size={17} /><span>{zh ? '收起星图仪' : 'Close atlas'}</span>{:else}<Maximize2
+					size={15}
+				/>{zh ? '星图仪' : '3D atlas'}{/if}
 		</button>{/if}
 </div>
 
@@ -216,6 +216,8 @@
 		right: 13px;
 		background: #fcfaf2;
 		color: #151c26;
+		min-height: 44px;
+		padding-inline: 16px;
 	}
 	.launch:hover,
 	.launch[aria-expanded='true'] {
@@ -228,12 +230,109 @@
 			padding-bottom: 66px;
 		}
 		svg {
-			width: 84%;
-			right: -18%;
-			opacity: 0.64;
+			width: 54%;
+			right: 0;
+			opacity: 0.96;
 		}
 		.poster::after {
-			background: linear-gradient(90deg, #0009, #0003);
+			background: linear-gradient(90deg, var(--cs-deep) 10%, transparent 92%);
+		}
+		.poster:not(.expanded) .launch {
+			left: 16px;
+			right: auto;
+		}
+		.poster:not(.expanded) small {
+			letter-spacing: 0.07em;
+			font-size: 0.68rem;
+		}
+		.poster:not(.expanded) h1 {
+			max-width: 77%;
+		}
+		.poster:not(.expanded) p {
+			max-width: 68%;
+			font-size: 0.91rem;
+		}
+		.poster:not(.expanded) .type {
+			padding: 16px 16px 68px;
+		}
+		.poster:has(img)::after {
+			background: linear-gradient(90deg, #000a, #0002);
+		}
+	}
+	.expanded {
+		min-height: 0;
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		padding: 8px 14px;
+	}
+	.expanded .type {
+		display: flex;
+		flex: 1;
+		align-items: center;
+		min-width: 0;
+		gap: clamp(10px, 2cqw, 26px);
+		padding: 0;
+	}
+	.expanded .type small {
+		flex: none;
+	}
+	.expanded h1 {
+		font-size: 1.16rem;
+		margin: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.expanded p {
+		display: none;
+	}
+	.expanded .launch {
+		position: static;
+		flex: none;
+	}
+	@container compass (max-width:820px) {
+		.expanded {
+			padding: 4px 6px 4px 12px;
+		}
+		.expanded .type small {
+			display: none;
+		}
+		.expanded h1 {
+			font-size: 1rem;
+		}
+		.expanded .launch {
+			font-size: 0.81rem;
+			padding-inline: 9px;
+			min-height: 44px;
+		}
+	}
+	@container compass (width<16rem) {
+		.poster:not(.expanded) svg {
+			inset: auto 0 0 auto;
+			width: 46%;
+			height: 130px;
+		}
+		.poster:not(.expanded) h1,
+		.poster:not(.expanded) p {
+			max-width: 100%;
+		}
+		.poster:not(.expanded) h1 {
+			font-size: 1.55rem;
+		}
+		.poster:not(.expanded) .type {
+			padding-bottom: 105px;
+		}
+		.expanded .launch {
+			min-width: 44px;
+			justify-content: center;
+		}
+		.expanded .launch span {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
 		}
 	}
 </style>
