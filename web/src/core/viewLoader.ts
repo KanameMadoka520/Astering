@@ -1,0 +1,110 @@
+// A failed module-map entry may survive until the document is discarded.
+// For a first visit or a client without a worker, recover one page entry
+// without reloading the document or repeating any business operation.
+const recent: number[] = []
+const rebound = new Map<string, Promise<unknown>>()
+const failed = new Set<string>()
+let watching = false
+
+export function viewPath(id: string, registry: string) {
+	if (!/^[\w/-]+$/.test(id)) return
+	const pairs = registry.split(' ').filter((pair) => pair.startsWith(id + '='))
+	if (pairs.length !== 1) return
+	const name = pairs[0].slice(id.length + 1)
+	if (/^[\w-]+-[\w-]{8}\.js$/.test(name)) return '/assets/' + name
+}
+
+export function retryKind(error: unknown) {
+	if (!(error instanceof Error)) return
+	if (error.message.startsWith('Unable to preload CSS for ')) return 'style'
+	if (error.name !== 'TypeError') return
+	if (error.message.startsWith('Failed to fetch dynamically imported module: ')) return 'fragment'
+	if (
+		error.message.startsWith('error loading dynamically imported module: ') ||
+		error.message === 'Importing a module script failed.'
+	)
+		return 'normal'
+}
+
+function transient(url: string) {
+	const entries = performance.getEntriesByName(url, 'resource')
+	const timing = entries.at(-1) as PerformanceResourceTiming | undefined
+	const code = timing?.responseStatus
+	return !timing?.redirectStart && (!code || code === 502 || code === 503 || code === 504)
+}
+
+function controller() {
+	try {
+		return navigator.serviceWorker?.controller
+	} catch {
+		return undefined
+	}
+}
+
+function again() {
+	const time = performance.now()
+	while (recent.length && time - recent[0] > 10000) recent.shift()
+	if (recent.length >= 3) return false
+	recent.push(time)
+	return true
+}
+
+function watch() {
+	if (watching) return
+	watching = true
+	// WebKit reports a generic TypeError without the URL. Record only the
+	// same-origin module preload itself, not other elements or response text.
+	window.addEventListener(
+		'error',
+		(event) => {
+			const link = event.target
+			if (
+				link instanceof HTMLLinkElement &&
+				link.rel === 'modulepreload' &&
+				link.href.startsWith(location.origin + '/assets/') &&
+				failed.size < 96
+			) {
+				failed.add(link.href)
+			}
+		},
+		true,
+	)
+}
+
+export function openView<T>(id: string, load: () => Promise<T>): Promise<T> {
+	if (import.meta.env.DEV) return load()
+	if (rebound.has(id)) return rebound.get(id) as Promise<T>
+	if (controller()) return load()
+	watch()
+	return load().catch(async (error: unknown) => {
+		const kind = retryKind(error)
+		if (!kind || !(error instanceof Error) || !navigator.onLine || controller()) throw error
+		if (kind === 'style') {
+			if (!transient(error.message.slice('Unable to preload CSS for '.length))) throw error
+		}
+		if (rebound.has(id)) return rebound.get(id) as Promise<T>
+		// Only import a key supplied by the call site and this build's registry.
+		// No request value, logged error or user-selected path can supply a module.
+		const registry = document.head.querySelector<HTMLMetaElement>('meta[name="astering:views"]')?.content
+		const path = registry && kind !== 'style' ? viewPath(id, registry) : undefined
+		if (path && !transient(location.origin + path)) throw error
+		const direct = path && failed.has(location.origin + path)
+		if (!direct && kind !== 'style') throw error
+		if (!again()) throw error
+		const next = new Promise<void>((ready) => setTimeout(ready, 160)).then(() => {
+			if (!navigator.onLine) throw error
+			// The fragment reuses the immutable request URL. WebKit also caches
+			// the failed preload without its fragment, so it needs a fixed query.
+			if (direct) {
+				const alternate = error.message === 'Importing a module script failed.' ? '?resume=1' : '#resume'
+				return import(/* @vite-ignore */ path + alternate) as Promise<T>
+			}
+			return load()
+		})
+		if (direct) {
+			rebound.set(id, next)
+			void next.catch(() => rebound.delete(id))
+		}
+		return next
+	})
+}

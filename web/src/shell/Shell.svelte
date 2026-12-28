@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import Activity from '../instruments/Activity.svelte'
 	import PendingRead from './PendingRead.svelte'
 	import { projectsRead } from '@sdk/sdk.gen'
@@ -495,7 +496,7 @@
 			title={zh ? '工时追踪' : 'Time tracking'}
 			aria-label={zh ? '工时追踪' : 'Time tracking'}
 		>
-			{#await import('../time/Badge.svelte')}
+			{#await openView('time/Badge', () => import('../time/Badge.svelte'))}
 				<Clock3 size={20} />{zh ? '工时追踪' : 'Time tracking'}
 			{:then part}<part.default {session} {zh} />
 			{:catch}<Clock3 size={20} />{zh ? '工时追踪' : 'Time tracking'}{/await}
@@ -600,7 +601,7 @@
 			<ProjectMenu {nav} {lang} {project} {session} />
 		{/key}
 		{#key project.id}
-			{#await import('../workspace/Announcement.svelte') then page}
+			{#await openView('workspace/Announcement', () => import('../workspace/Announcement.svelte')) then page}
 				<page.default {lang} {session} {project} />
 			{/await}
 		{/key}
@@ -628,7 +629,7 @@
 </header>
 <Release {nav} {zh} enabled={online && !session.guest && !masked} />
 {#if meter.detailed}
-	{#await import('../instruments/Status.svelte')}
+	{#await openView('instruments/Status', () => import('../instruments/Status.svelte'))}
 		<div role="status">{zh ? '正在打开负载详情…' : 'Opening server metrics…'}</div>
 	{:then module}
 		<module.default {meter} {lang} timezone={session.user.settings?.timezone} />
@@ -650,51 +651,51 @@
 	{/if}
 	<main>
 		{#if route.name === 'ai'}
-			{#await import('../conversations/Conversations.svelte')}
+			{#await openView('conversations/Conversations', () => import('../conversations/Conversations.svelte'))}
 				<div role="status" class="stage">{zh ? '正在打开阿罗娜…' : 'Opening Arona…'}</div>
 			{:then page}
 				<page.default {session} {lang} {nav} {openMenu} />
 			{:catch}<ModuleIssue {zh} {nav} />{/await}
 		{:else if route.name === 'notes'}
-			{#await import('../notes/Notes.svelte')}
+			{#await openView('notes/Notes', () => import('../notes/Notes.svelte'))}
 				<div role="status" class="stage">{zh ? '正在打开笔记…' : 'Opening notes…'}</div>
 			{:then page}
 				<page.default {session} {lang} {nav} />
 			{:catch}<ModuleIssue {zh} {nav} />{/await}
 		{:else if route.name === 'compass'}
-			{#await import('../compass/Compass.svelte')}
+			{#await openView('compass/Compass', () => import('../compass/Compass.svelte'))}
 				<div role="status" class="stage">{zh ? '正在打开星图…' : 'Opening Compass…'}</div>
 			{:then page}
 				<page.default {session} {lang} {nav} />
 			{:catch}<ModuleIssue {zh} {nav} />{/await}
 		{:else if !session.guest && (route.name === 'notifications' || route.name === 'feeds' || route.name === 'push')}
-			{#await route.name === 'notifications' ? import('../notifications/Inbox.svelte') : route.name === 'feeds' ? import('../notifications/Feeds.svelte') : import('../notifications/Push.svelte')}
+			{#await route.name === 'notifications' ? openView('notifications/Inbox', () => import('../notifications/Inbox.svelte')) : route.name === 'feeds' ? openView('notifications/Feeds', () => import('../notifications/Feeds.svelte')) : openView('notifications/Push', () => import('../notifications/Push.svelte'))}
 				<div role="status" class="stage">{zh ? '正在打开通知…' : 'Opening notifications…'}</div>
 			{:then part}<part.default {session} {lang} {nav} />
 			{:catch}<ModuleIssue {zh} {nav} />{/await}
 		{:else if !session.guest && route.name === 'bots'}
-			{#await import('../integrations/Bots.svelte')}
+			{#await openView('integrations/Bots', () => import('../integrations/Bots.svelte'))}
 				<div class="stage" role="status">{zh ? '正在打开机器人设置…' : 'Opening bots…'}</div>
 			{:then part}<part.default {session} {lang} {nav} />{:catch}<ModuleIssue {zh} {nav} />{/await}
 		{:else if !session.guest && route.name === 'webhooks'}
-			{#await import('../integrations/Webhooks.svelte')}
+			{#await openView('integrations/Webhooks', () => import('../integrations/Webhooks.svelte'))}
 				<div class="stage" role="status">{zh ? '正在读取订阅…' : 'Opening webhooks…'}</div>
 			{:then part}<part.default {session} {lang} {nav} />{:catch}<ModuleIssue {zh} {nav} />{/await}
 		{:else if !session.guest && (route.name === 'export' || route.name === 'exportDownload')}
-			{#await import('../transfer/Export.svelte')}
+			{#await openView('transfer/Export', () => import('../transfer/Export.svelte'))}
 				<div role="status" class="stage">{zh ? '正在读取导出信息…' : 'Loading export details…'}</div>
 			{:then part}<part.default {session} {lang} {nav} />
 			{:catch}<ModuleIssue {zh} {nav} />{/await}
 		{:else if !session.guest && route.name === 'migrate'}
 			{#key nav.url.pathname}
-				{#await import('../transfer/Migrate.svelte')}
+				{#await openView('transfer/Migrate', () => import('../transfer/Migrate.svelte'))}
 					<div role="status" class="stage">{zh ? '正在读取导入方式…' : 'Loading import options…'}</div>
 				{:then part}<part.default {session} {lang} {nav} />
 				{:catch}<ModuleIssue {zh} {nav} />{/await}
 			{/key}
 		{:else if !session.guest && (route.name === 'mcpKeys' || route.name === 'apiKeys' || route.name === 'caldav')}
 			{#key route.name}
-				{#await import('../settings/tokens/Keys.svelte')}
+				{#await openView('settings/tokens/Keys', () => import('../settings/tokens/Keys.svelte'))}
 					<div role="status" class="stage">{zh ? '正在打开令牌设置…' : 'Opening tokens…'}</div>
 				{:then part}<part.default
 						{session}
@@ -706,42 +707,45 @@
 				{:catch}<ModuleIssue {zh} {nav} />{/await}
 			{/key}
 		{:else if route.name === 'teams'}
-			{#await import('../sharing/Teams.svelte')}
+			{#await openView('sharing/Teams', () => import('../sharing/Teams.svelte'))}
 				<div role="status" class="stage">{zh ? '正在读取团队…' : 'Opening teams…'}</div>
 			{:then page}
 				<page.default {session} {lang} {nav} />
 			{:catch}<ModuleIssue {zh} {nav} />{/await}
 		{:else if route.name === 'storage'}
-			{#await import('../storage/Storage.svelte')}
+			{#await openView('storage/Storage', () => import('../storage/Storage.svelte'))}
 				<div role="status" class="stage">{zh ? '正在读取存储空间…' : 'Opening storage…'}</div>
 			{:then page}<page.default {lang} {session} {nav} />
 			{:catch}<ModuleIssue {zh} {nav} />{/await}
 		{:else if route.name === 'aiSettings'}
-			{#await import('../conversations/Settings.svelte')}
+			{#await openView('conversations/Settings', () => import('../conversations/Settings.svelte'))}
 				<div role="status" class="stage">{zh ? '正在打开模型与共享…' : 'Opening models and sharing…'}</div>
 			{:then page}
 				<page.default {session} {lang} />
 			{:catch}<ModuleIssue {zh} {nav} />{/await}
 		{:else if route.name === 'labels'}
-			{#await import('../labels/Labels.svelte')}<div role="status" class="stage">
+			{#await openView('labels/Labels', () => import('../labels/Labels.svelte'))}<div
+					role="status"
+					class="stage"
+				>
 					{zh ? '正在打开标签…' : 'Opening labels…'}
 				</div>
 			{:then page}<page.default {session} {lang} {nav} />
 			{:catch}<ModuleIssue {zh} {nav} />{/await}
 		{:else if route.name === 'drive'}
-			{#await import('../drive/Drive.svelte')}<div role="status" class="stage">
+			{#await openView('drive/Drive', () => import('../drive/Drive.svelte'))}<div role="status" class="stage">
 					{zh ? '正在打开网盘…' : 'Opening drive…'}
 				</div>
 			{:then page}<page.default {session} {lang} {nav} />
 			{:catch}<ModuleIssue {zh} {nav} />{/await}
 		{:else if route.name === 'about'}
-			{#await import('./About.svelte')}
+			{#await openView('shell/About', () => import('./About.svelte'))}
 				<div role="status" class="stage">{zh ? '正在打开关于页…' : 'Opening About…'}</div>
 			{:then page}
 				<page.default {session} {lang} {nav} />
 			{:catch}<ModuleIssue {zh} {nav} />{/await}
 		{:else if route.name === 'management' && !session.guest}
-			{#await import('../management/Management.svelte')}
+			{#await openView('management/Management', () => import('../management/Management.svelte'))}
 				<div role="status" class="stage">{zh ? '正在读取账户权限…' : 'Checking account permissions…'}</div>
 			{:then page}
 				<page.default {session} {lang} {nav} {exit} />
@@ -751,7 +755,7 @@
 		{:else if home}
 			<!-- Import only the requested workspace. Start its static assets in
 			     parallel with the signed-in project list, never a private prefetch. -->
-			{#await import('../workspace/Dashboard.svelte')}
+			{#await openView('workspace/Dashboard', () => import('../workspace/Dashboard.svelte'))}
 				<div class="stage" role="status">{zh ? '正在打开工作台…' : 'Opening workspace…'}</div>
 			{:then page}
 				{#if projects.isPending}
@@ -775,7 +779,7 @@
 				{/if}
 			{:catch}<ModuleIssue {zh} {nav} />{/await}
 		{:else if route.name === 'projects'}
-			{#await import('../workspace/Library.svelte')}
+			{#await openView('workspace/Library', () => import('../workspace/Library.svelte'))}
 				<div class="stage" role="status">{zh ? '正在打开项目目录…' : 'Opening projects…'}</div>
 			{:then page}
 				{#if projects.isPending}
@@ -811,13 +815,13 @@
 		{:else if projects.isPending}
 			<PendingRead {session} {zh} kind="catalog" retry={() => projects.refetch({ cancelRefetch: false })} />
 		{:else if route.name === 'settings'}
-			{#await import('../settings/Settings.svelte')}
+			{#await openView('settings/Settings', () => import('../settings/Settings.svelte'))}
 				<div role="status" class="stage">{zh ? '正在读取账户设置…' : 'Loading account settings…'}</div>
 			{:then page}
 				<page.default {session} {lang} {nav} {language} {theme} {appearance} {exit} projects={active} />
 			{:catch}<ModuleIssue {zh} {nav} />{/await}
 		{:else if route.name === 'showcase'}
-			{#await import('../showcase/Showcase.svelte')}
+			{#await openView('showcase/Showcase', () => import('../showcase/Showcase.svelte'))}
 				<div role="status" class="stage">
 					{zh ? '正在打开公开主页设置…' : 'Opening public profile settings…'}
 				</div>
@@ -825,20 +829,20 @@
 				<page.default {session} {lang} {nav} projects={active} />
 			{:catch}<ModuleIssue {zh} {nav} />{/await}
 		{:else if route.name === 'upcoming'}
-			{#await import('../calendar/Upcoming.svelte')}
+			{#await openView('calendar/Upcoming', () => import('../calendar/Upcoming.svelte'))}
 				<div role="status" class="stage">{zh ? '正在打开近期任务…' : 'Opening upcoming tasks…'}</div>
 			{:then page}
 				<page.default {session} {lang} {nav} projects={active} />
 			{:catch}<ModuleIssue {zh} {nav} />{/await}
 		{:else if route.name === 'automations'}
-			{#await import('../automations/Automations.svelte')}
+			{#await openView('automations/Automations', () => import('../automations/Automations.svelte'))}
 				<div role="status" class="stage">{zh ? '正在打开自动化…' : 'Opening automations…'}</div>
 			{:then page}
 				<page.default {session} {lang} {nav} projects={active} />
 			{:catch}<ModuleIssue {zh} {nav} />{/await}
 		{:else if route.name === 'timeTracking' && !session.guest}
 			{#if tracker.enabled()}
-				{#await import('../time/Clock.svelte')}
+				{#await openView('time/Clock', () => import('../time/Clock.svelte'))}
 					<div role="status" class="stage">{zh ? '正在打开工时…' : 'Opening time entries…'}</div>
 				{:then part}<part.default {session} {nav} {lang} projects={records} />
 				{:catch}<ModuleIssue {zh} {nav} />{/await}
@@ -854,26 +858,26 @@
 					{zh ? '此站点未开放工时追踪。' : 'Time tracking is unavailable on this site.'}
 				</p>{/if}
 		{:else if route.name === 'calendar'}
-			{#await import('../calendar/Calendar.svelte')}
+			{#await openView('calendar/Calendar', () => import('../calendar/Calendar.svelte'))}
 				<div role="status" class="stage">{zh ? '正在打开日历…' : 'Opening calendar…'}</div>
 			{:then page}
 				<page.default {session} {lang} {nav} projects={active} />
 			{:catch}<ModuleIssue {zh} {nav} />{/await}
 		{:else if route.name === 'history'}
-			{#await import('../history/History.svelte')}
+			{#await openView('history/History', () => import('../history/History.svelte'))}
 				<div role="status" class="stage">{zh ? '正在打开项目时间线…' : 'Opening timeline…'}</div>
 			{:then page}
 				<page.default {session} {lang} {nav} projects={records} />
 			{:catch}<ModuleIssue {zh} {nav} />{/await}
 		{:else if route.name === 'filters' && !session.guest}
-			{#await import('../filters/Filters.svelte')}
+			{#await openView('filters/Filters', () => import('../filters/Filters.svelte'))}
 				<div role="status" class="stage">{zh ? '正在打开筛选…' : 'Opening filters…'}</div>
 			{:then page}
 				<page.default {session} {lang} {nav} projects={projects.data ?? []} bind:masked />
 			{:catch}<ModuleIssue {zh} {nav} />{/await}
 		{:else if route.name === 'projectAction'}
 			{#key nav.url.pathname}
-				{#await import('../workspace/ProjectEntry.svelte')}
+				{#await openView('workspace/ProjectEntry', () => import('../workspace/ProjectEntry.svelte'))}
 					<div role="status" class="stage">{zh ? '正在读取项目…' : 'Loading project…'}</div>
 				{:then page}
 					<page.default
@@ -889,7 +893,7 @@
 			{/key}
 		{:else if project && route.name === 'projectHooks' && !session.guest}
 			{#key project.id}
-				{#await import('../integrations/Webhooks.svelte')}
+				{#await openView('integrations/Webhooks', () => import('../integrations/Webhooks.svelte'))}
 					<div class="stage" role="status">{zh ? '正在读取订阅…' : 'Opening webhooks…'}</div>
 				{:then part}<part.default {session} {lang} {nav} {project} />{:catch}<ModuleIssue
 						{zh}
@@ -898,7 +902,7 @@
 			{/key}
 		{:else if project && route.name === 'background' && !session.guest}
 			{#key project.id}
-				{#await import('../backdrops/Background.svelte')}
+				{#await openView('backdrops/Background', () => import('../backdrops/Background.svelte'))}
 					<div role="status" class="stage">{zh ? '正在读取背景设置…' : 'Opening background settings…'}</div>
 				{:then page}
 					<page.default {project} {session} {lang} {nav} />
@@ -906,7 +910,7 @@
 			{/key}
 		{:else if project && route.name === 'versions'}
 			{#key project.id}
-				{#await import('../versions/Versions.svelte')}
+				{#await openView('versions/Versions', () => import('../versions/Versions.svelte'))}
 					<div role="status" class="stage">{zh ? '正在读取历史版本…' : 'Opening version history…'}</div>
 				{:then page}
 					<page.default {project} {session} {lang} {nav} />
@@ -914,7 +918,7 @@
 			{/key}
 		{:else if project && route.name === 'share' && project.max_permission === 2 && !project.is_archived}
 			{#key project.id}
-				{#await import('../sharing/ProjectSharing.svelte')}
+				{#await openView('sharing/ProjectSharing', () => import('../sharing/ProjectSharing.svelte'))}
 					<div role="status" class="stage">{zh ? '正在读取项目权限…' : 'Opening access settings…'}</div>
 				{:then page}
 					<page.default {project} {session} {nav} {lang} projects={records} />
@@ -922,7 +926,7 @@
 			{/key}
 		{:else if project && (route.name === 'layouts' || (route.name === 'project' && !project.views?.length && project.max_permission === 2))}
 			{#key project.id}
-				{#await import('../views/Layouts.svelte')}
+				{#await openView('views/Layouts', () => import('../views/Layouts.svelte'))}
 					<div role="status" class="stage">{zh ? '正在读取视图…' : 'Opening views…'}</div>
 				{:then page}
 					<page.default {project} {lang} {session} {nav} />
@@ -1120,7 +1124,7 @@
 
 {#if !session.guest && !masked && popup}
 	{#if popup === 'search'}
-		{#await import('../search/Palette.svelte')}
+		{#await openView('search/Palette', () => import('../search/Palette.svelte'))}
 			<button class="action" onclick={() => (popup = undefined)}>
 				{zh ? '正在打开搜索，点击取消' : 'Opening search · Cancel'}
 			</button>
@@ -1139,7 +1143,7 @@
 			</button>
 		{/await}
 	{:else}
-		{#await import('../search/Guides.svelte')}
+		{#await openView('search/Guides', () => import('../search/Guides.svelte'))}
 			<button class="action" onclick={() => (popup = undefined)}>
 				{zh ? '正在打开指南，点击取消' : 'Opening guide · Cancel'}
 			</button>

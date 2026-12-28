@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import type { Project, ProjectView, Lang } from '../board/types'
 	import type { Navigation } from '../core/navigation.svelte'
 	import type { Session } from '../core/session'
@@ -30,7 +31,7 @@
 {#if view.view_kind === 'kanban'}
 	<BoardPage {waiting} {session} {project} {view} {lang} {nav} {scope} bind:masked />
 {:else}
-	{#await import('../views/Views.svelte')}
+	{#await openView('views/Views', () => import('../views/Views.svelte'))}
 		<div role="status" class="stage">{zh ? '正在打开项目视图…' : 'Opening project view…'}</div>
 	{:then page}
 		<page.default {project} {view} {session} {lang} {nav} {scope} bind:masked />

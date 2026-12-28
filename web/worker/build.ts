@@ -35,6 +35,22 @@ export function application(version: string): Plugin {
 		name: 'astering-installation',
 		apply: 'build',
 		enforce: 'post',
+		transformIndexHtml(_, context) {
+			// Whitelist only component entries emitted in this build. This small
+			// registry stays in the document and does not add a network lookup.
+			const entries: string[] = []
+			for (const row of Object.values(context.bundle ?? {})) {
+				if (row.type !== 'chunk' || !row.isDynamicEntry) continue
+				const id = row.facadeModuleId?.replaceAll('\\', '/').match(/\/src\/([\w/-]+)\.svelte$/)?.[1]
+				if (id && /^assets\/[\w-]+-[\w-]{8}\.js$/.test(row.fileName))
+					entries.push(id + '=' + row.fileName.slice(7))
+			}
+			entries.sort()
+			if (!entries.length) this.error('Missing Svelte entry manifest')
+			return [
+				{ tag: 'meta', attrs: { name: 'astering:views', content: entries.join(' ') }, injectTo: 'head' },
+			]
+		},
 		async generateBundle(_, bundle) {
 			const files = Object.keys(bundle)
 				.filter((file) => file.startsWith('assets/') && !file.endsWith('.map'))

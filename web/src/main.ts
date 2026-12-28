@@ -4,4 +4,5 @@ import './shell/base.css'
 import App from './App.svelte'
 
 mount(App, { target: document.getElementById('app')! })
+document.getElementById('opening-guide')?.remove()
 installWorker()

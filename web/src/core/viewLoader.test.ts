@@ -1,0 +1,47 @@
+import { describe, expect, it, vi } from 'vitest'
+import { openView, retryKind, viewPath } from './viewLoader'
+
+const key = 'calendar/Calendar'
+const index = 'calendar/Calendar=Calendar-XZDa4_00.js access/Login=Login-ddY8M_zA.js'
+describe('page module recovery', () => {
+	it('permits a single generated entry on the current origin', () => {
+		expect(viewPath(key, index)).toBe('/assets/Calendar-XZDa4_00.js')
+		expect(viewPath(key, index + ' ' + index)).toBeUndefined()
+		expect(viewPath('other/Calendar', index)).toBeUndefined()
+		expect(viewPath('/../calendar/Calendar', index)).toBeUndefined()
+		for (const other of [
+			'https://other.example.test/Calendar-XZDa4_00.js',
+			'../Calendar-XZDa4_00.js',
+			'Calendar-abc.js',
+			'Calendar-XZDa4_00.css',
+			'Calendar-XZDa4_00.js?origin=private',
+			'Calendar-XZDa4_00.js#resume',
+			'a/../api/v2/assets/Calendar-XZDa4_00.js',
+			'x.x-aaaa_aaa.js',
+		])
+			expect(viewPath(key, key + '=' + other)).toBeUndefined()
+	})
+	it('only treats resource failures as transport errors', () => {
+		expect(retryKind(new TypeError('Importing a module script failed.'))).toBe('normal')
+		expect(retryKind(new TypeError('error loading dynamically imported module: test'))).toBe('normal')
+		expect(retryKind(new TypeError('Failed to fetch dynamically imported module: test'))).toBe('fragment')
+		expect(retryKind(new Error('Unable to preload CSS for test'))).toBe('style')
+		for (const other of [
+			null,
+			new Error('Failed to fetch'),
+			new TypeError('Cannot access component'),
+			'Importing a module script failed.',
+			new SyntaxError('unexpected token'),
+		])
+			expect(retryKind(other)).toBeUndefined()
+	})
+	it('returns the original resolved view and never repeats application exceptions', async () => {
+		const value = { default: () => 0 }
+		const run = vi.fn().mockResolvedValue(value)
+		expect(await openView(key, run)).toBe(value)
+		expect(run).toHaveBeenCalledOnce()
+		const fail = vi.fn().mockRejectedValue(new Error('component'))
+		await expect(openView(key, fail)).rejects.toThrow('component')
+		expect(fail).toHaveBeenCalledOnce()
+	})
+})

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openView } from '../core/viewLoader'
 	import { onNextPeriod } from '../tasks/periods'
 	import { untrack, onDestroy } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
@@ -110,7 +111,7 @@
 
 <!-- The route owns the query and its AbortSignal. Start loading the renderer
      in parallel. Leaving the view tears down both query observers. -->
-{#await import('../board/Board.svelte')}
+{#await openView('board/Board', () => import('../board/Board.svelte'))}
 	<div role="status" class="stage">{zh ? '正在打开看板…' : 'Opening board…'}</div>
 {:then page}
 	{#if waiting}
