@@ -131,6 +131,81 @@ export async function spoken({ page, api, base, width, zh, legacy, expect, insid
 		}
 		console.log('PASS five calendar positions and retained filters', width)
 	}
+	async function scope() {
+		const second = await api('/projects/' + beta.id)
+		const secondView = second.views.find((item) => item.view_kind === 'kanban')
+		const otherBoard = '/projects/' + beta.id + '/' + secondView.id
+		const directory = '/projects/' + beta.id + '/views/' + secondView.id + '/buckets'
+		const lane = await api(directory, { title: '试讲复盘' })
+		assert.ok(lane.id > 0)
+		await page.goto(base + '/')
+		await expect(trigger).toBeVisible()
+		const origin = documents
+		await say('我想看星骸的看板')
+		await expect(choices).toHaveCount(1)
+		await say('又是这个')
+		await expect(choices).toHaveCount(1)
+		await arrive('/')
+		await say('不是这个')
+		await expect(choices).toHaveCount(0)
+		await say('就是这个')
+		await arrive('/')
+		await say('我想看星骸的看板')
+		await expect(choices).toHaveCount(1)
+		await say('打开二月三十号的日程')
+		await expect(choices).toHaveCount(0)
+		await say('就是这个')
+		await arrive('/')
+		await say('星海项目明天的日程')
+		await expect(page).toHaveURL(
+			(url) => url.pathname === '/calendar' && url.searchParams.get('project') === String(alpha.id),
+		)
+		await say('当前项目的看板')
+		await arrive(board)
+		await expect(page.locator(legacy ? '.kanban' : '[data-board]')).toBeVisible()
+		await say('打开外勤项目看板的试讲复盘那一列')
+		await arrive(otherBoard)
+		const column = page.locator(
+			legacy ? '[data-bucket-id="' + lane.id + '"].bucket' : '[data-lane="' + lane.id + '"]',
+		)
+		await expect(column).toBeInViewport({ ratio: 0.4 })
+		await shot('spoken-column')
+		await say('打开当前项目的共享界面')
+		await arrive('/projects/' + beta.id + '/settings/share')
+		if (!legacy) {
+			// A stale project index cannot by itself authorise a settings route.
+			await say('当前项目的看板')
+			await arrive(otherBoard)
+			await expect(column).toBeVisible()
+			const path = '**/api/v2/projects/' + beta.id
+			let checked = 0
+			const deny = async (route) => {
+				const upstream = await route.fetch()
+				assert.equal(upstream.status(), 200)
+				checked++
+				await route.fulfill({ response: upstream, json: { ...(await upstream.json()), max_permission: 0 } })
+			}
+			await page.route(path, deny)
+			try {
+				await say('打开当前项目的共享界面')
+				await expect.poll(() => checked).toBeGreaterThan(0)
+				await arrive(otherBoard)
+				await expect(choices).toHaveCount(0)
+				const before = checked
+				await say('我想看当前项目的背景图设置')
+				await expect.poll(() => checked).toBeGreaterThan(before)
+				await arrive(otherBoard)
+				await expect(choices).toHaveCount(0)
+			} finally {
+				await page.unroute(path, deny)
+			}
+		}
+		assert.equal(documents, origin)
+		console.log(
+			'PASS reject uncertain confirmations, current project scoped calendar to board and named column',
+			width,
+		)
+	}
 	await page.goto(base + '/')
 	await expect(trigger).toBeVisible()
 	const doc = documents
@@ -165,6 +240,7 @@ export async function spoken({ page, api, base, width, zh, legacy, expect, insid
 	)
 	await shot('spoken-pinned')
 	await returnTrip()
+	await scope()
 	assert.equal(await page.evaluate(() => window.micCount), 0)
 	assert.deepEqual(external, [])
 	assert.deepEqual(writes, [])

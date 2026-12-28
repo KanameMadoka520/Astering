@@ -70,6 +70,10 @@ export const messages = {
 	noSpace: ['没有可用的星图空间。', 'No accessible spaces.'],
 	noAccess: ['此操作需要额外的项目权限。', 'Additional project access is required.'],
 	choose: ['请点选，或说“第一个”“第二个”。', 'Choose one or say “first” or “second”.'],
+	confirmChoice: [
+		'要打开这一项吗？请说“就是这个”或“不是这个”。',
+		'Say “yes” to confirm or “no” to dismiss this choice.',
+	],
 	project: ['请选择项目。', 'Choose a project.'],
 	view: ['请选择视图。', 'Choose a view.'],
 	space: ['请选择星图空间。', 'Choose a space.'],

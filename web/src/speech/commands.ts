@@ -2,7 +2,7 @@ import { navigationInterpret } from '@sdk/sdk.gen'
 import type { VoiceAlias, VoiceChoice } from '@sdk/types.gen'
 import { route, type Navigation } from '../core/navigation.svelte'
 import type { Session } from '../core/session'
-import { calendarDateAt } from '../calendar/calendar'
+import { calendarDateAt, resolveCalendarWallTime } from '../calendar/calendar'
 import { calendarStep, defaultView, position } from '../calendar/position'
 import { resources } from './resources'
 import { returnPath, type VoiceTrail } from './trail'
@@ -82,6 +82,14 @@ export function link({ name, params, query, hash }: RouteLocationRaw): URL | und
 			break
 		case 'project.versions':
 			path = '/projects/' + id(params?.projectId) + '/versions'
+			break
+		case 'project.settings.share':
+		case 'project.settings.background':
+			path =
+				'/projects/' +
+				id(params?.projectId) +
+				'/settings/' +
+				(name === 'project.settings.share' ? 'share' : 'background')
 			break
 		case 'task.detail':
 			path = '/tasks/' + id(params?.id)
@@ -167,11 +175,17 @@ export class Navigator {
 		const page = Math.max(1, Number(current.searchParams.get('page')) || 1)
 		const note = Number(/^\/notes\/(\d+)/.exec(current.pathname)?.[1]) || undefined
 		const text = typeof input === 'string' ? input.trim() : this.pending
+		let confirmed = text
 		const prior = this.offered
 		this.offered = undefined
 		const open = (url: URL, place: Destination, label?: string): Outcome => {
 			check()
 			if (url.origin !== location.origin || route(url).name === 'missing') return { kind: 'unsupported' }
+			if (url.pathname === '/calendar' && url.searchParams.has('at')) {
+				const clock = url.searchParams.get('date') + 'T' + url.searchParams.get('at')
+				if (resolveCalendarWallTime(clock, session.user.settings?.timezone || 'UTC').kind !== 'valid')
+					return { kind: 'invalidDate' }
+			}
 			if (base === url.href) return { kind: 'already' }
 			trace?.mark('opening', performance.now())
 			nav.go(url.href)
@@ -181,14 +195,17 @@ export class Navigator {
 				nav.current.task ??
 				nav.current.project ??
 				Number(/^\/(?:notes|compass\/spaces)\/(\d+)/.exec(url.pathname)?.[1])
-			this.history = [...this.history.slice(-3), { page: place, text, resource: resource || undefined }]
+			this.history = [
+				...this.history.slice(-3),
+				{ page: place, text: confirmed, resource: resource || undefined },
+			]
 			return { kind: 'opened', page: place, label }
 		}
 		const resolve = async (result: Resolution): Promise<Outcome> => {
 			check()
 			if (result.choices.length === 1 && !result.prompt) return select(result.choices[0]!)
 			if (!result.prompt && !result.choices.length) return { kind: 'noMatch' }
-			this.pending = text
+			this.pending = confirmed
 			this.offered = result
 			return { kind: 'options', result }
 		}
@@ -271,9 +288,25 @@ export class Navigator {
 		if (cmd.kind === 'blocked' || cmd.kind === 'invalidDate') return { kind: cmd.kind }
 		const answer = answerSelection(text, prior)
 		if (answer) trace?.via('selection')
+		if (prior?.choices.length && (answer || cmd.kind === 'confirm' || cmd.kind === 'pick'))
+			confirmed = this.pending || text
+		// An uncertain answer is local. Never run a model to infer consent or
+		// replace a visible choice by the result of a global text search.
+		if (
+			cmd.kind === 'clarify' ||
+			answer?.kind === 'clarify' ||
+			(cmd.kind === 'confirm' && prior?.choices.length !== 1) ||
+			(cmd.kind === 'pick' && !prior?.choices[cmd.index])
+		) {
+			if (!prior?.choices.length) return { kind: 'clarify' }
+			this.offered = prior
+			return {
+				kind: 'options',
+				result: { ...prior, prompt: prior.choices.length === 1 ? 'confirmChoice' : 'choose' },
+			}
+		}
 		if (answer?.kind === 'pick') return select(prior?.choices[answer.index])
 		if (answer?.kind === 'subset') return resolve({ ...prior, choices: answer.choices, prompt: 'choose' })
-		if (answer?.kind === 'clarify' && prior) return resolve(prior)
 		const perform = async (command: Command): Promise<Outcome> => {
 			switch (command.kind) {
 				case 'open':
@@ -383,7 +416,7 @@ export class Navigator {
 				)
 			}
 		}
-		if (cmd.kind !== 'match' && cmd.kind !== 'clarify') return perform(cmd)
+		if (cmd.kind !== 'match') return perform(cmd)
 		if (options.assistant || options.local) {
 			const recent = this.history.map(({ page, text }) => ({ page, text }))
 			const profile = options.assistant

@@ -5,6 +5,7 @@ import type { Navigation } from '../core/navigation.svelte'
 import { projectIndex } from '../core/projects'
 import type { Library } from './language/resolve'
 import { noteFilters } from './language/noteLookup'
+import { currentProject } from './language/scope'
 
 function items<T extends { id?: number; title?: string }>(list?: T[] | null) {
 	return (list ?? []).flatMap((item) =>
@@ -52,9 +53,22 @@ export function resources(session: Session, nav: Navigation, signal: AbortSignal
 		}
 	}
 	const library: Library = {
-		currentProject: nav.current.project ?? undefined,
+		currentProject: currentProject(nav.current, nav.url.searchParams),
 		currentSpace: Number(/^\/compass\/spaces\/(\d+)/.exec(nav.url.pathname)?.[1]) || undefined,
 		projects,
+		async canOpenSettings(id, page) {
+			if (session.guest) return false
+			// A recently cached list can outlive a role change. Read this project
+			// again before offering a surface that can change access or assets.
+			const { data } = await api.projectsRead({ ...base, path: { id } })
+			session.check()
+			if (data.id !== id || data.is_archived) return false
+			if (page === 'projectSharing') return data.max_permission === 2
+			if (data.max_permission !== 1 && data.max_permission !== 2) return false
+			const capabilities = await api.info(base)
+			session.check()
+			return !!capabilities.data.enabled_background_providers?.length
+		},
 		views: async (id) => (await projects()).find((p) => p.id === id)?.views ?? [],
 		spaces: async () => {
 			const all = []

@@ -54,6 +54,7 @@ export type Resolution = {
 	}
 	prompt?:
 		| 'choose'
+		| 'confirmChoice'
 		| 'project'
 		| 'space'
 		| 'view'
