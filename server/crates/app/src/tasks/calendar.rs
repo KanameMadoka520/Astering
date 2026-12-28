@@ -1,9 +1,33 @@
 //! An interval query on existing tasks. Civil days are not 86400-second slots.
-//! Only the requested page is materialized. No task relations or attachments.
+//! The browser may ask for consecutive pages from one authorized snapshot.
+//! No task relations or attachments are loaded.
 use super::*;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
 use chrono_tz::Tz;
+use futures_util::TryStreamExt;
+
+const MAX_PAGES: i64 = 16;
+const MAX_ROWS: i64 = 800;
+const EXTRA_TEXT_BYTES: usize = 512 * 1024;
+
+fn requested_pages(headers: &HeaderMap) -> i64 {
+    let mut values = headers.get_all("x-astering-calendar-pages").iter();
+    let (Some(one), None) = (values.next(), values.next()) else {
+        return 1;
+    };
+    one.to_str()
+        .ok()
+        .filter(|s| !s.starts_with('0') && s.len() <= 2 && s.bytes().all(|c| c.is_ascii_digit()))
+        .and_then(|s| s.parse::<i64>().ok())
+        .filter(|count| (2..=MAX_PAGES).contains(count))
+        .unwrap_or(1)
+}
+
+fn row_limit(size: i64, pages: i64) -> i64 {
+    // Keep the configured per-page size even if it is larger than the prefetch budget.
+    size * pages.min(MAX_ROWS / size).max(1)
+}
 
 fn bad(msg: &'static str) -> Problem {
     Problem::Request(StatusCode::BAD_REQUEST, 0, msg)
@@ -105,6 +129,15 @@ struct Item {
 }
 
 impl Item {
+    fn text_bytes(&self) -> usize {
+        self.title.len()
+            + self.project_title.len()
+            + self.project_color.len()
+            + self.hex_color.len()
+            + self.all_day_start.len()
+            + self.all_day_end.len()
+    }
+
     fn json(self) -> Value {
         json!({"id":self.id,"title":self.title,"project_id":self.project_id,"project_title":self.project_title,
  "project_color":self.project_color,"hex_color":self.hex_color,"priority":self.priority,"done":self.done,
@@ -113,10 +146,35 @@ impl Item {
     }
 }
 
+pub(crate) async fn http(
+    app: State<Application>,
+    actor: SharedActor,
+    query: RawQuery,
+    headers: HeaderMap,
+) -> Result<Json<Value>> {
+    // Interactive accounts alone use this representation. Keep the existing
+    // pagination contract and admission cost for guest links and scoped keys.
+    let pages = if matches!(&actor, SharedActor::Human(_)) {
+        requested_pages(&headers)
+    } else {
+        1
+    };
+    window(app, actor, query, pages).await
+}
+
 pub(crate) async fn read<S: Subject>(
+    app: State<Application>,
+    actor: S,
+    query: RawQuery,
+) -> Result<Json<Value>> {
+    window(app, actor, query, 1).await
+}
+
+async fn window<S: Subject>(
     State(app): State<Application>,
     actor: S,
     RawQuery(q): RawQuery,
+    pages: i64,
 ) -> Result<Json<Value>> {
     let page = Page::parse(q.as_deref(), app.0.page_max)?;
     let from = page.get("from");
@@ -165,24 +223,43 @@ pub(crate) async fn read<S: Subject>(
     let total: i64 = scope!(sqlx::query_scalar(&format!("SELECT count(*){WINDOW}")))
         .fetch_one(&mut *tx)
         .await?;
-    let rows = if total > page.offset {
-        scope!(sqlx::query_as::<_, Item>(&format!(
-            "{FIELDS}{WINDOW} ORDER BY t.id LIMIT $9 OFFSET $10"
-        )))
-        .bind(page.size)
-        .bind(page.offset)
-        .fetch_all(&mut *tx)
-        .await?
-    } else {
-        vec![]
-    };
+    let size = page.size as usize;
+    let mut rows = Vec::new();
+    if total > page.offset {
+        let query = format!("{FIELDS}{WINDOW} ORDER BY t.id LIMIT $9 OFFSET $10");
+        let mut cursor = scope!(sqlx::query_as::<_, Item>(&query))
+            .bind(row_limit(page.size, pages))
+            .bind(page.offset)
+            .fetch(&mut *tx);
+        let mut budget = EXTRA_TEXT_BYTES;
+        while let Some(row) = cursor.try_next().await? {
+            if rows.len() >= size {
+                let Some(left) = budget.checked_sub(row.text_bytes()) else {
+                    // Never advertise a partial page. The client will resume
+                    // at this page and fetch it as an ordinary primary page.
+                    rows.truncate(rows.len() / size * size);
+                    break;
+                };
+                budget = left;
+            }
+            rows.push(row);
+        }
+    }
     tx.commit().await?;
+    let mut rows = rows.into_iter().map(Item::json);
     let mut data = page.response(
         &app,
         "CalendarTasksResponse",
-        rows.into_iter().map(Item::json).collect(),
+        rows.by_ref().take(size).collect(),
         total,
     );
+    if pages > 1 {
+        let mut following = Vec::new();
+        while rows.len() > 0 {
+            following.push(Value::Array(rows.by_ref().take(size).collect()));
+        }
+        data.0["following_pages"] = Value::Array(following);
+    }
     data.0["from"] = from.into();
     data.0["to"] = to.into();
     data.0["timezone"] = zone.into();
@@ -193,6 +270,27 @@ pub(crate) async fn read<S: Subject>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn prefetch_is_explicit_and_never_splits_a_page() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(requested_pages(&headers), 1);
+        for value in ["0", "-1", "1", "02", "+2", "17", "3,2", "1000000000"] {
+            headers.insert("x-astering-calendar-pages", value.parse().unwrap());
+            assert_eq!(requested_pages(&headers), 1);
+        }
+        for n in 2..=MAX_PAGES {
+            headers.insert("x-astering-calendar-pages", n.to_string().parse().unwrap());
+            assert_eq!(requested_pages(&headers), n);
+            for size in [1, 37, 50, 100, 501, 800, 1024, i64::from(u32::MAX)] {
+                let limit = row_limit(size, n);
+                assert_eq!(limit % size, 0);
+                assert!((size..=size.max(MAX_ROWS)).contains(&limit));
+                assert!(limit <= size * n);
+            }
+        }
+        headers.append("x-astering-calendar-pages", "2".parse().unwrap());
+        assert_eq!(requested_pages(&headers), 1);
+    }
     #[test]
     fn civil_day_boundaries() {
         for (zone, from, to, start, hours) in [

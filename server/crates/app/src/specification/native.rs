@@ -62,6 +62,21 @@ pub(super) fn catalog(source: &str) -> Result<Value, StatusCode> {
     }
     admin::describe(&mut doc, v2)?;
     if v2 {
+        let calendar = &mut doc["paths"]["/tasks/calendar"]["get"];
+        calendar["parameters"].as_array_mut().ok_or(ERROR)?.push(json!({
+            "name":"X-Astering-Calendar-Pages","in":"header",
+            "description":"An interactive account may request adjacent pages from this same authorized calendar snapshot. Other clients can ignore this hint. The requested page always uses the ordinary pagination rules.",
+            "schema":{"type":"integer","minimum":1,"maximum":16,"default":1}
+        }));
+        let result = &mut doc["components"]["schemas"]["CalendarTasksResponse"]["properties"];
+        if !result["items"].is_object() {
+            return Err(ERROR);
+        }
+        result["following_pages"] = json!({
+            "description":"Optional subsequent pages, in order, using the same metadata. Advance by one plus the number actually returned. The server may supply fewer pages to bound memory.",
+            "type":"array","maxItems":15,
+            "items":{"type":"array","items":{"$ref":"#/components/schemas/CalendarTask"}}
+        });
         doc["components"]["schemas"]["VikunjaInfos"]["properties"]["routine_check_in_guards"] = json!({
             "type":"boolean","readOnly":true,
             "description":"This server supports conditional check-in and undo with the observed amount and completion timestamp."

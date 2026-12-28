@@ -53,7 +53,7 @@ pub fn routes() -> Router<Application> {
             "/projects/{project}/tasks/bulk",
             axum::routing::post(mutations::create_batch),
         )
-        .route("/tasks/calendar", get(calendar::read::<SharedActor>))
+        .route("/tasks/calendar", get(calendar::http))
         .route("/projects/{project}/tasks/by-index/{index}", get(by_index))
         .route(
             "/projects/{project}/tasks",

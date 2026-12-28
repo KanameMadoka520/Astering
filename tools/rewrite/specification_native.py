@@ -71,6 +71,12 @@ def canonical(doc):
 
     assert props("ShareControl")["revoke_only"]["type"]=="boolean"
     assert props("VikunjaInfos")["routine_check_in_guards"]["readOnly"] is True
+    header = next(p for p in doc["paths"]["/tasks/calendar"]["get"]["parameters"]
+                  if p["in"] == "header" and p["name"] == "X-Astering-Calendar-Pages")
+    assert header["schema"]["maximum"] == 16 and header["schema"]["default"] == 1
+    following = props("CalendarTasksResponse")["following_pages"]
+    assert following["maxItems"] == 15
+    assert following["items"]["items"] == {"$ref": "#/components/schemas/CalendarTask"}
     conditional = props("Task-routine-check-inRequest")
     assert conditional["expected_current_amount"]["maximum"] == 2**53-1
     assert conditional["expected_completed_at"]["format"] == "date-time"

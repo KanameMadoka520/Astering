@@ -1,7 +1,8 @@
 import { tasksCalendar, tasksCreate } from '@sdk/sdk.gen'
-import type { TasksCalendarData, CalendarTask, TaskWritable } from '@sdk/types.gen'
+import type { TasksCalendarData, TaskWritable } from '@sdk/types.gen'
 import type { Session } from '../core/session'
 import type { CalendarDay } from './calendar'
+import { calendarPages, calendarPageHint } from './pages'
 import type { Options } from './model'
 import { dateShift, tick } from '../views/schedule'
 
@@ -27,10 +28,15 @@ export function windowQuery(session: Session, opts: Options, timezone: string) {
 	}
 }
 export async function readWindow(session: Session, query: Search, signal: AbortSignal) {
-	const read = async (page: number) => {
+	const read = async (page: number, hint: boolean) => {
 		check(session, signal)
 		const send = async () => {
-			const result = await tasksCalendar({ client: session.client, query: { ...query, page }, signal })
+			const result = await tasksCalendar({
+				client: session.client,
+				query: { ...query, page },
+				signal,
+				headers: hint ? { 'X-Astering-Calendar-Pages': String(calendarPageHint) } : undefined,
+			})
 			check(session, signal)
 			return result.data
 		}
@@ -45,7 +51,7 @@ export async function readWindow(session: Session, query: Search, signal: AbortS
 			return send()
 		}
 	}
-	const first = await read(1)
+	const { first, items } = await calendarPages(read, () => check(session, signal))
 	if (
 		first.from !== query.from ||
 		first.to !== query.to ||
@@ -62,22 +68,7 @@ export async function readWindow(session: Session, query: Search, signal: AbortS
 			throw new Error('Invalid day boundary')
 		return { date: day.date, start_at: day.start_at, end_at: day.end_at }
 	})
-	const items = new Map<number, CalendarTask>()
-	const collect = (page: CalendarTask[]) => {
-		for (const t of page) if (t.id && t.id > 0) items.set(t.id, t)
-	}
-	collect(first.items ?? [])
-	const pages = first.total_pages ?? 1
-	for (let n = 2; n <= pages; n += 2) {
-		check(session, signal)
-		for (const page of await Promise.all(n < pages ? [read(n), read(n + 1)] : [read(n)])) {
-			if (page.from !== first.from || page.to !== first.to || page.timezone !== first.timezone)
-				throw new Error('Window changed')
-			collect(page.items ?? [])
-		}
-	}
-	check(session, signal)
-	return { items: [...items.values()], days }
+	return { items, days }
 }
 export async function invalidateCalendar(session: Session) {
 	const queryKey = ['calendar-tasks']
