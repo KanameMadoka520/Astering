@@ -81,3 +81,12 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/account_flow_usage.py \
 flock "$L/interactive.lock" nice -n15 tools/rewrite/lab run python3 -Bu \
   tools/rewrite/account_flow_site.py labels-flow-fix2 account-flow-site-review 390
 ```
+
+`account-flow-site-races-final-1440` 和 `account-flow-site-races-final-390` 在 .81 与 gate138 通过真实冲突、翻页与撤权补验。保留一笔用户表单请求，由同一实验服务中的第二次操作先变更状态，放行后第一笔收到 409。等待期间重复回车和 Escape 均未发起第二笔请求，返回后用户名、说明和键盘焦点仍在原处。重新读取后通过页面真正启用账户并显示回执，停用前已有的会话仍返回 401。
+
+两版分别以 25 条和 20 条审计记录为一页。等待第二页真实响应时隐藏旧记录并保留翻页键焦点，最后一页继续保留焦点。从末页返回时请求发往同一临时库的独立非管理员实例，实际 403 清除列表、审计和成功回执。权限由服务端判断，浏览器只控制请求时序。最终四次浏览器运行通过，日志为 `site-notes-final-a.log`。截图包括每个版本的 `01-stale-write.png`、`02-audit-read-pending.png`、`03-audit-last-page.png` 和 `04-audit-real-denial.png`。早期桌面轮的 .81 初始列表加载超时一次，选择器及两种语言的拒绝文案先后校正后，最终两种视口均完整通过。旧断言中的 500 注入、可见性恢复、拒绝列表读取和保留光标沿用本页已有候选验收。
+
+```bash
+ASTERING_TEST_PROFILE=gate138 flock "$L/interactive.lock" nice -n15 tools/rewrite/lab run \
+  python3 -Bu tools/rewrite/account_flow_site.py caldav-last-page account-flow-site-races-local 1440 --suite races
+```

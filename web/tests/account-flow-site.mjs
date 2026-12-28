@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { chromium, expect as baseExpect } from '@playwright/test'
+import { accountRaces } from './account-flow-site-races.mjs'
 
-const { origin, version, password, output, width } = JSON.parse(readFileSync(0, 'utf8'))
+const { origin, limited, suite, version, password, output, width } = JSON.parse(readFileSync(0, 'utf8'))
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/)
 const expect = baseExpect.configure({ timeout: 11000 })
 const legacy = version === 'legacy'
@@ -91,7 +92,7 @@ async function shot(page, file) {
 	await page.screenshot({ path: join(output, file + '.png'), animations: 'disabled' })
 }
 
-try {
+async function lifecycle() {
 	const operator = await actor('mapper')
 	const owner = await actor(member)
 	const observer = await actor('reader')
@@ -189,6 +190,27 @@ try {
 		width,
 		'PASS disable, re-enable, revoke, audit and ordinary/operator access boundaries',
 	)
+}
+
+try {
+	if (suite === 'races')
+		await accountRaces({
+			origin,
+			limited,
+			version,
+			actor,
+			shot,
+			press,
+			rows,
+			labels,
+			expect,
+			site,
+			adminApi,
+			member,
+			zh,
+		})
+	else await lifecycle()
+	assert.deepEqual(errors, [])
 } finally {
 	await browser.close()
 }

@@ -1,6 +1,7 @@
 """Verify administration UI writes and resource isolation on disposable .81 and Rust services."""
 
 import argparse
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -30,13 +31,22 @@ def version_run(args, version, evidence, folder):
         flags = dict(SUPERADMIN_IDS=uid, **LIMITS)
         backend = (previous_with_flags(db, flags) if version == "legacy" else
                    candidate_with_flags(db, store, args.bundle, flags))
-        with backend as (origin, _):
+        with ExitStack() as stack:
+            origin, _ = stack.enter_context(backend)
+            limited = None
+            if args.suite == "races":
+                limited_store = root / "limited-files"
+                limited_store.mkdir()
+                restricted = (previous_with_flags(db, LIMITS) if version == "legacy" else
+                              candidate_with_flags(db, limited_store, args.bundle, LIMITS))
+                limited, _ = stack.enter_context(restricted)
             output = evidence / version
             output.mkdir()
             return subprocess.run(
                 ["node", "tests/account-flow-site.mjs"], cwd=ROOT / "web",
                 env=browser_env(folder, "chromium"), text=True, timeout=220,
                 input=json.dumps(dict(origin=origin, output=str(output), version=version,
+                                      limited=limited, suite=args.suite,
                                       password=os.environ["LAB_LOGIN"], width=args.width)),
             ).returncode
 
@@ -48,6 +58,7 @@ if __name__ == "__main__":
     parser.add_argument("bundle")
     parser.add_argument("evidence")
     parser.add_argument("width", type=int, choices=(390, 1440))
+    parser.add_argument("--suite", choices=("lifecycle", "races"), default="lifecycle")
     parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")
     args = parser.parse_args()
     verify_lab()
