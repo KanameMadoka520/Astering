@@ -19,6 +19,7 @@ from restore import ROOT, database, dump, restore, verify_lab
 from traffic_http import sql
 
 FLOWS = {
+    "shell": "shell-essentials.mjs",
     "navigation": "weak-navigation.mjs",
     "active-navigation": "weak-navigation.mjs",
     "page-timing": "weak-navigation.mjs",
@@ -87,7 +88,7 @@ def main():
     passes = []
     for version in engines:
         with app_copy(version, web) as (origin, db):
-            if args.flow in ("navigation", "page-timing", "active-navigation"):
+            if args.flow in ("shell", "navigation", "page-timing", "active-navigation"):
                 # "reader" sees thousands of shared cards in the benchmark
                 # database. The legacy navigation assertion starts empty.
                 assert (

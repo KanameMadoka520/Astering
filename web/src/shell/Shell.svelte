@@ -357,16 +357,33 @@
 		const owner = session
 		if (!owner.guest && hasChatDrafts(owner)) return nav.guardReload(() => !hasChatDrafts(owner))
 	})
+	let main: HTMLElement
+	function focusPage() {
+		void tick().then(() => {
+			// A slow module may land after the user has moved to another control.
+			if (!main?.isConnected || document.querySelector('dialog[open]')) return
+			const active = document.activeElement
+			if (
+				!active ||
+				active === document.body ||
+				active.matches('[data-open-navigation], [data-navigation-state] *, .side *')
+			)
+				main.focus({ preventScroll: true })
+		})
+	}
 	function go(e: MouseEvent, url: string) {
 		if (e.altKey || e.shiftKey || e.ctrlKey || e.metaKey || e.button !== 0 || e.defaultPrevented) return
 		e.preventDefault()
+		const arrived = menu?.open ? focusPage : undefined
 		menu?.close()
 		if (routeGate && isPage(url) && !session.guest && !masked) {
 			const link = e.currentTarget as HTMLAnchorElement
-			routeGate.open(url, link.title || link.textContent?.trim() || 'Astering')
+			routeGate.open(url, link.title || link.textContent?.trim() || 'Astering', arrived)
 		} else {
 			routeGate?.cancel()
+			const from = nav.url
 			nav.go(url)
+			if (nav.url !== from) arrived?.()
 		}
 	}
 	const logout = new Cooldown()
@@ -468,6 +485,14 @@
 		if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
 			event.preventDefault()
 			launch('search')
+		} else if (
+			!mobile.current &&
+			!event.shiftKey &&
+			(event.ctrlKey || event.metaKey) &&
+			event.key.toLowerCase() === 'e'
+		) {
+			event.preventDefault()
+			toggle()
 		} else if (event.key === '?' && !event.metaKey && !event.ctrlKey) {
 			event.preventDefault()
 			launch('guide')
@@ -677,7 +702,20 @@
 	</a>
 	{#if !masked && !session.guest}<Gauge {meter} {lang} mode={full ? 'full' : 'short'} />{/if}
 	{#if full && !masked}
-		<RailProjects {zh} projects={active} current={project?.id} {session} {go} />
+		{#if projects.isError}
+			<div class="rail-error" role="status" data-rail-error>
+				{zh ? '暂时无法加载项目。' : 'Your projects couldn’t be loaded.'}
+				<button
+					class="action"
+					disabled={projects.isFetching}
+					onclick={() => projects.refetch({ cancelRefetch: false })}
+				>
+					{projects.isFetching ? (zh ? '加载中…' : 'Loading…') : zh ? '重试' : 'Retry'}
+				</button>
+			</div>
+		{:else}
+			<RailProjects {zh} projects={active} current={project?.id} {session} {go} />
+		{/if}
 	{/if}
 {/snippet}
 <header class={['mast', { projectTools: !!project && !masked, conversation: route.name === 'ai' }]}>
@@ -685,6 +723,8 @@
 		class="icon-key desktop"
 		aria-expanded={expanded}
 		aria-controls="rail"
+		aria-keyshortcuts="Control+e Meta+e"
+		title={zh ? '切换侧栏 · Ctrl E' : 'Toggle sidebar · Ctrl E'}
 		aria-label={zh ? '切换侧栏' : 'Toggle sidebar'}
 		onclick={toggle}
 	>
@@ -693,6 +733,9 @@
 	<button
 		class="icon-key mobile"
 		data-open-navigation
+		aria-haspopup="dialog"
+		aria-controls="mobile-menu"
+		aria-expanded={showLinks}
 		aria-label={zh ? '打开导航' : 'Open navigation'}
 		onclick={openMenu}
 	>
@@ -765,7 +808,7 @@
 	{#if !session.guest}
 		<RailSize {session} {zh} visible={expanded && !mobile.current && !masked} bind:width={railWidth} />
 	{/if}
-	<main>
+	<main id="main-content" tabindex="-1" bind:this={main}>
 		{#if route.name === 'missing' && !session.guest}
 			{#await openView('shell/NotFound', () => import('./NotFound.svelte'))}
 				<div role="status" class="stage">{zh ? '找不到这个页面' : 'Page not found'}</div>
@@ -1101,6 +1144,7 @@
 {/if}
 <dialog
 	bind:this={menu}
+	id="mobile-menu"
 	class="side"
 	aria-label={zh ? '导航' : 'Navigation'}
 	onclose={() => {
@@ -1419,6 +1463,13 @@
 		flex-direction: column;
 		min-width: 0;
 		overflow: hidden;
+	}
+	.rail-error {
+		display: grid;
+		gap: 8px;
+		margin: 10px 6px;
+		font-size: 13px;
+		line-height: 1.45;
 	}
 	nav {
 		flex: none;

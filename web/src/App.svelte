@@ -17,16 +17,15 @@
 	import Shell from './shell/Shell.svelte'
 	import Brand from './shell/Brand.svelte'
 	import { visualKey, accountTheme } from './settings/preferred'
-	import { readPreference, writePreference, type Theme } from './shell/prefs'
+	import { browserLanguage, readPreference, writePreference, type Theme } from './shell/prefs'
 
 	let session = $state.raw<Session>()
 	let opening = $state.raw<CatalogBoard>()
 	let notice = $state<LoginNotice>()
 	let pending = $state(true),
 		offline = $state(false)
-	let lang = $state<Lang>(
-		readPreference('lang', ['en', 'zh-CN'], navigator.language.startsWith('zh') ? 'zh-CN' : 'en'),
-	)
+	const deviceLanguage = () => readPreference('lang', ['en', 'zh-CN'], browserLanguage(navigator))
+	let lang = $state<Lang>(deviceLanguage())
 	let theme = $state<Theme>(readPreference('theme', ['auto', 'light', 'dark', 'stars'], 'auto'))
 	let dark = $state(matchMedia('(prefers-color-scheme: dark)').matches)
 	// Any public profile path, including an invalid one, must never trigger
@@ -43,11 +42,7 @@
 	function displayFor(s?: Session) {
 		const account = s && !s.guest ? s.user : undefined
 		const accountLang = account?.settings?.language
-		const device = readPreference(
-			'lang',
-			['en', 'zh-CN'],
-			navigator.language.startsWith('zh') ? 'zh-CN' : 'en',
-		)
+		const device = deviceLanguage()
 		const fallback = accountLang === 'en' || accountLang === 'zh-CN' ? accountLang : device
 		const languages = ['en', 'zh-CN'] as const
 		const appearances = ['auto', 'stars', 'dark', 'light'] as const

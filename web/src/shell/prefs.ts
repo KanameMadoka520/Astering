@@ -1,4 +1,24 @@
 export type Theme = 'auto' | 'light' | 'dark' | 'stars'
+
+// Embedded browsers and privacy extensions sometimes expose only one of
+// these two properties. An unavailable locale must not block initial login.
+export function browserLanguage(device: Pick<Navigator, 'language' | 'languages'>): 'zh-CN' | 'en' {
+	let primary: unknown
+	try {
+		primary = device.language
+	} catch {
+		/* Try the ordered list below. */
+	}
+	if (typeof primary !== 'string' || !primary.trim()) {
+		try {
+			primary = device.languages?.find((item) => typeof item === 'string' && item.trim())
+		} catch {
+			/* Use the built-in fallback. */
+		}
+	}
+	return typeof primary === 'string' && /^zh(?:[-_]|$)/i.test(primary.trim()) ? 'zh-CN' : 'en'
+}
+
 export function readPreference<T extends string>(name: string, options: readonly T[], fallback: T): T {
 	try {
 		const value = localStorage.getItem('astering.ui.' + name)

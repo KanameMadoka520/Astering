@@ -5,7 +5,7 @@
 	import { pages, type PagePath } from './pages'
 
 	let { nav, zh, signal }: { nav: Navigation; zh: boolean; signal: AbortSignal } = $props()
-	type Attempt = { path: PagePath; label: string; from: URL; tries: number }
+	type Attempt = { path: PagePath; label: string; from: URL; tries: number; arrived?: () => void }
 	let current = $state.raw<Attempt>()
 	let status = $state<'quiet' | 'slow' | 'failed'>('quiet')
 	let online = $state(navigator.onLine)
@@ -28,14 +28,14 @@
 		clear()
 		status = 'failed'
 	}
-	export function open(path: PagePath, label: string) {
+	export function open(path: PagePath, label: string, arrived?: () => void) {
 		const from = nav.url
 		const previous = current
 		if (previous?.from === from && previous.path === path && status !== 'failed') return
 		cancel()
 		if (signal.aborted || from.href === new URL(path, from).href) return
 		const tries = previous?.from === from && previous.path === path ? previous.tries + 1 : 1
-		const ticket = { path, label, from, tries }
+		const ticket = { path, label, from, tries, arrived }
 		current = ticket
 		// Warm pages usually arrive before the first paint. Slow or abandoned
 		// imports cannot send the user to a different route after seeing an error.
@@ -47,14 +47,16 @@
 			() => {
 				if (!valid(ticket)) return
 				cancel()
-				if (!document.querySelector('dialog[open]')) nav.go(path)
+				if (document.querySelector('dialog[open]')) return
+				nav.go(path)
+				if (nav.url !== from) ticket.arrived?.()
 			},
 			() => failed(ticket),
 		)
 	}
 	let problem = $derived(status === 'failed')
 	function retry() {
-		if (current) open(current.path, current.label)
+		if (current) open(current.path, current.label, current.arrived)
 	}
 	onDestroy(cancel)
 	$effect(() => {
