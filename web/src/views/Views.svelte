@@ -636,6 +636,9 @@
 					</span>
 				{:else}{t('total')} {itemQuery.data.total ?? 0} · {zone}{/if}
 			</span>
+			{#if board.undoCheckIn && !masked && board.props.selection === null}
+				<button class="ba-control" onclick={() => board.revertCheckIn()}>{t('undo')}</button>
+			{/if}
 			{#if pages > 1}
 				<button
 					class="ba-control ba-icon"

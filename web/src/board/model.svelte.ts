@@ -59,6 +59,7 @@ export class BoardModel {
 	now = $state(Date.now())
 	tool = $state.raw<Tool | null>(null)
 	notice = $state<Label | null>(null)
+	undoCheckIn = $state.raw<{ task: number; perform: () => Promise<unknown> }>()
 	targetLane = $state<number | null>(null)
 	quick = $state<number | null>(null)
 	jump = $state.raw<Jump | null>(null)
@@ -254,6 +255,7 @@ export class BoardModel {
 
 	inform(label: Label) {
 		clearTimeout(this.timer)
+		this.undoCheckIn = undefined
 		this.notice = label
 		this.timer = setTimeout(() => {
 			this.notice = null
@@ -309,11 +311,20 @@ export class BoardModel {
 		if (!this.editable(task)) return
 		const key = 'task:' + task.id
 		const wasOpen = !completed(task)
-		const ok = task.routine?.enabled
-			? this.props.oncheckin &&
-				!task.routine.paused &&
-				(await this.run(key, () => this.props.oncheckin!(task), 'saved'))
-			: await this.run(key, () => this.props.onupdate(task, { done: !task.done }), 'saved')
+		let ok
+		if (task.routine?.enabled) {
+			const checkIn = this.props.oncheckin
+			if (!checkIn || task.routine.paused) return
+			const saved = await this.run(key, () => checkIn(task))
+			ok = !!saved
+			if (saved) {
+				this.inform(saved.result.undo ? 'checkedIn' : 'saved')
+				if (saved.result.undo) {
+					clearTimeout(this.timer)
+					this.undoCheckIn = { task: task.id, perform: saved.result.undo }
+				}
+			}
+		} else ok = await this.run(key, () => this.props.onupdate(task, { done: !task.done }), 'saved')
 		if (
 			ok &&
 			wasOpen &&
@@ -323,6 +334,15 @@ export class BoardModel {
 			this.account.sound
 		)
 			doneClick()
+	}
+	async revertCheckIn() {
+		const undo = this.undoCheckIn
+		if (!undo || this.mask) return
+		const key = 'task:' + undo.task
+		if (this.pending.has(key)) return
+		this.undoCheckIn = undefined
+		const restored = await this.run(key, undo.perform)
+		if (!this.closed) this.inform(restored ? 'undoneCheckIn' : (this.errors.get(key) ?? 'failed'))
 	}
 
 	async move(task: Card, from: number, lane: Lane, before?: number) {

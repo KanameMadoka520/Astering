@@ -16,7 +16,7 @@ def main():
         "editor", "position", "filters", "sidebar", "move", "views", "rail",
         "comments", "dates", "properties", "sorting", "columns", "assignees",
         "batch", "relations", "hierarchy", "schedule", "privacy", "projection", "versions", "history",
-        "announcement",
+        "announcement", "routine", "preferred", "description", "upload",
     )
     parser.add_argument("case", nargs="?", default="editor",
                         choices=[c for c in cases if (ROOT / f"web/tests/ui-parity-{c}.mjs").is_file()])
@@ -47,6 +47,16 @@ def main():
             assert reader(project).json()["max_permission"] == 0
             params = dict(base=api.removesuffix("/api"), project=pid, folder=str(out),
                           password=os.environ["LAB_LOGIN"], probe=args.probe)
+            if args.case == "routine":
+                task = int(writer(project + "/tasks", body={"title": "Daily field notes"}, code=201).json()["id"])
+                path = f"/tasks/{task}/routine"
+                writer(path, method="PUT", body={"enabled": True, "timezone": "UTC", "revision": 0})
+                sp.run([*psql, db, "-c",
+                        "INSERT INTO task_routine_checkins (task_id,local_date,timezone,completed_at,completed_by_id) "
+                        f"SELECT {task}, (now() AT TIME ZONE 'UTC')::date - 1, 'UTC', "
+                        "now() AT TIME ZONE 'UTC' - INTERVAL '1 day', id FROM users WHERE username='mapper'"],
+                       check=True)
+                params["previousRoutineTask"] = task
             if args.case == "history":
                 # Import the two kinds of historical records outside HTTP write semantics.
                 sp.run([*psql, db, "-c",

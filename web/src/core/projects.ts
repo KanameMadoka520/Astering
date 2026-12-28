@@ -253,32 +253,78 @@ export function boardSource(
 			throw error
 		}
 	}
+	const noCompletion = '0001-01-01T00:00:00Z'
+	type ExpectedProgress = { expected_current_amount: number; expected_completed_at: string }
+	async function checkIn(task: Task, done: boolean, expected?: ExpectedProgress) {
+		const routine = task.routine
+		const id = task.id
+		const date = routine?.date
+		if (!id || !date || !routine?.enabled || routine.paused) throw new Failure(409)
+		const body = { date, revision: routine.revision, completed: done, ...expected }
+		try {
+			const { data } = await mutation(
+				() => api.taskRoutineCheckIn({ client, path: { task: id }, body }),
+				task,
+			)
+			await changed(data)
+			return data
+		} catch (error) {
+			if (expected && !session.signal.aborted) {
+				void invalidate(['views', path.project])
+				void invalidate(['board', path.project])
+			}
+			throw error
+		} finally {
+			if (!session.signal.aborted) {
+				void invalidate(['routine', id])
+				void invalidate(['routine-history', id])
+				void invalidate(['task', id])
+			}
+		}
+	}
 	const actions = {
 		session,
 		async oncheckin(task: Task) {
-			const routine = task.routine
-			if (!task.id || !routine?.date || !routine.enabled || routine.paused) throw new Failure(409)
-			try {
-				const { data } = await mutation(
-					() =>
-						api.taskRoutineCheckIn({
-							client,
-							path: { task: task.id! },
-							body: {
-								date: routine.date!,
-								revision: routine.revision,
-								completed: !completed(task),
-							},
-						}),
-					task,
-				)
-				await changed(data)
-			} finally {
-				if (!session.signal.aborted) {
-					void invalidate(['routine', task.id])
-					void invalidate(['routine-history', task.id])
-					void invalidate(['task', task.id])
-				}
+			const done = !completed(task)
+			const current = task.routine
+			let expected: ExpectedProgress | undefined
+			if (
+				current?.period === 'daily' &&
+				current.target === 1 &&
+				current.current_amount !== undefined &&
+				current.completed_at
+			) {
+				const info = await cache.ensureQueryData({
+					queryKey: ['settings', 'capabilities'],
+					queryFn: async ({ signal }) => (await api.info({ client, signal })).data,
+				})
+				if ('routine_check_in_guards' in info && info.routine_check_in_guards === true)
+					expected = {
+						expected_current_amount: current.current_amount,
+						expected_completed_at: current.completed_at,
+					}
+			}
+			const offerUndo =
+				done && expected?.expected_current_amount === 0 && expected.expected_completed_at === noCompletion
+			const result = await checkIn(task, done, expected)
+			const checked = result?.routine
+			const at = checked?.completed_at
+			if (
+				!offerUndo ||
+				!checked ||
+				!at ||
+				at === noCompletion ||
+				checked.current_amount !== 1 ||
+				checked.date !== current?.date ||
+				checked.revision !== current?.revision
+			)
+				return {}
+			return {
+				undo: () =>
+					checkIn({ ...task, routine: checked }, false, {
+						expected_current_amount: 1,
+						expected_completed_at: at,
+					}),
 			}
 		},
 		async findrelated(term: string, signal: AbortSignal) {

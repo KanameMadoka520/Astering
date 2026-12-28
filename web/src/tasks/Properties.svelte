@@ -265,6 +265,13 @@
 								{#each units as unit, j}<option value={unit}>{names[j][n]}</option>{/each}
 							</select>
 						</div>
+						{#if r.anchor === 'routine_period_end'}
+							<p class="routine-reminder">
+								{zh
+									? '仅在本期尚未达标时提醒。'
+									: 'Reminds you only if the period target has not been reached.'}
+							</p>
+						{/if}
 					{:else}
 						<input
 							type="datetime-local"
@@ -316,6 +323,10 @@
 		grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
 		gap: clamp(16px, 3vw, 34px);
 		margin-top: 14px;
+	}
+	.routine-reminder {
+		color: var(--muted);
+		font-size: 0.875rem;
 	}
 	section,
 	.dates,

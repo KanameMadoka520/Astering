@@ -284,6 +284,9 @@
 							{task.routine?.enabled ? t(done ? 'uncheck' : 'checkin') : t(done ? 'reopen' : 'done')}
 						</button>
 					{/if}
+					{#if board.undoCheckIn?.task === current.id}
+						<button class="ba-control" onclick={() => board.revertCheckIn()}>{t('undo')}</button>
+					{/if}
 					{#if board.props.session}
 						<button class="ba-control" disabled={pending} onclick={() => openProperty()}>
 							<Settings2 size={15} />{board.props.lang === 'zh-CN' ? '编辑任务' : 'Edit task'}

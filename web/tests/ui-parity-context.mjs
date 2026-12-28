@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 
 // Input comes only from ui_parity_editor.py and its temporary Rust instance.
-const { base, password, project, folder, probe, legacyTask, legacyPartialTask } = JSON.parse(readFileSync(0, 'utf8'))
+const { base, password, project, folder, probe, legacyTask, legacyPartialTask, previousRoutineTask } =
+	JSON.parse(readFileSync(0, 'utf8'))
 assert.ok(/^http:\/\/127\.0\.0\.1:\d+$/.test(base) && Number.isSafeInteger(project) && password)
 const engine = process.env.ENGINE ?? 'chromium'
 const browser = await { chromium, firefox, webkit }[engine].launch({
@@ -53,4 +54,17 @@ async function account(width, name, height = width === 320 ? 640 : 844) {
 	return { ctx, p, headers }
 }
 
-export { base, api, account, browser, project, errors, folder, probe, engine, legacyTask, legacyPartialTask }
+export {
+	base,
+	api,
+	account,
+	browser,
+	project,
+	errors,
+	folder,
+	probe,
+	engine,
+	legacyTask,
+	legacyPartialTask,
+	previousRoutineTask,
+}

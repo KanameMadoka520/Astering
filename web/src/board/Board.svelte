@@ -578,7 +578,12 @@
 			{drag.hint || drag.moving.task.title}
 		</div>
 	{/if}
-	<div class="ba-status" role="status">{board.notice && !mask ? t(board.notice) : ''}</div>
+	<div class="ba-status">
+		<span role="status">{board.notice && !mask ? t(board.notice) : ''}</span>
+		{#if board.undoCheckIn && !mask && props.selection === null}
+			<button class="ba-control ba-undo" onclick={() => board.revertCheckIn()}>{t('undo')}</button>
+		{/if}
+	</div>
 	{#if props.selection !== null && !mask}
 		<Detail {board} shortcuts />
 	{:else if board.tool && !mask}

@@ -6,6 +6,7 @@ export type Lang = 'zh-CN' | 'en'
 
 /** Remount per account session, API, project and view. The host owns the authoritative data cache. */
 export type Relation = NonNullable<TaskRelationWritable['relation_kind']>
+export type CheckIn = { undo?: () => Promise<unknown> }
 export interface BoardProps {
 	serverFilter?: { rule: Rule; active: boolean; apply: (rule?: Rule) => void }
 	clean?: () => boolean
@@ -42,7 +43,7 @@ export interface BoardProps {
 	onview?: (view: ProjectView) => void
 	onfavorite?: (value: boolean) => Promise<unknown>
 	getcover?: (task: Task, signal: AbortSignal) => Promise<Blob>
-	oncheckin?: (task: Task) => Promise<unknown>
+	oncheckin?: (task: Task) => Promise<CheckIn>
 	timezone?: string
 	apiBaseUrl?: string
 }
