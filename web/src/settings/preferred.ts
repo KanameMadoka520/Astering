@@ -22,6 +22,13 @@ export const formats = [
 	'dayMonthYear',
 	'weekdayDayMonthYear',
 ] as const
+const elapsedUnits = [
+	['year', 365 * 86400],
+	['month', 30 * 86400],
+	['day', 86400],
+	['hour', 3600],
+	['minute', 60],
+] as const
 export const relations = [
 	'subtask',
 	'parenttask',
@@ -171,19 +178,44 @@ export function taskDates(lang: Lang, zone?: string, settings?: UserGeneralSetti
 		const { yyyy, mm, dd } = pieces(at)
 		return Date.UTC(+yyyy, +mm - 1, +dd)
 	}
+	const formattedNumber = (at: number) => {
+		const p = pieces(at)
+		return pattern.replace(/(mm|dd|yyyy)/g, (k) => p[k as keyof typeof p]) + ' ' + time.format(at)
+	}
 	const human = style === 'relative' ? new Intl.RelativeTimeFormat(lang, { numeric: 'auto' }) : undefined
+	let elapsed: Intl.RelativeTimeFormat | undefined
+	let exact: Intl.DateTimeFormat | undefined
 	return {
 		resolvedOptions: () => classic.resolvedOptions(),
 		format(at: number, now = Date.now()) {
-			if (pattern) {
-				const p = pieces(at)
-				return pattern.replace(/(mm|dd|yyyy)/g, (k) => p[k as keyof typeof p]) + ' ' + time.format(at)
-			}
+			if (pattern) return formattedNumber(at)
 			if (human) {
 				const days = (epoch(at) - epoch(now)) / 86400000
 				if (Math.abs(days) <= 6) return human.format(days, 'day') + ' ' + time.format(at)
 			}
 			return classic.format(at)
+		},
+		timestamp(at: number, now = Date.now()) {
+			if (pattern) return formattedNumber(at)
+			if (verbose) return classic.format(at)
+			const seconds = (at - now) / 1000
+			const unit = elapsedUnits.find(([, size]) => Math.abs(seconds) >= size)
+			if (!unit) return lang === 'zh-CN' ? '刚刚' : 'Just now'
+			elapsed ??= new Intl.RelativeTimeFormat(lang)
+			return elapsed.format(Math.round(seconds / unit[1]), unit[0])
+		},
+		exact(at: number) {
+			exact ??= new Intl.DateTimeFormat(lang, {
+				...options,
+				weekday: 'long',
+				day: 'numeric',
+				month: 'long',
+				year: 'numeric',
+				hour: 'numeric',
+				minute: '2-digit',
+				hourCycle: cycle,
+			})
+			return exact.format(at)
 		},
 	}
 }

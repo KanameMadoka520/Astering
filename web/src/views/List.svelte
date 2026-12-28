@@ -451,7 +451,7 @@
 					{/if}
 				</div>
 				{#if Number.isFinite(due) && !board.mask && !row.context}
-					<time datetime={task.due_date} class={{ late: due < board.now && !completed(task) }}>
+					<time datetime={task.due_date} title={t('due') + ' ' + board.date.exact(due)} class={{ late: due < board.now && !completed(task) }}>
 						<CalendarDays size={14} />
 						{board.date.format(due)}
 					</time>

@@ -282,7 +282,7 @@
 					<time
 						class={{ urgent: overdue }}
 						datetime={task.due_date}
-						title={t('due') + ' ' + board.date.format(due)}
+						title={t('due') + ' ' + board.date.exact(due)}
 					>
 						<Clock size={13} />{overdue ? t('overdue') + ' ' : ''}{board.date.format(due)}
 					</time>

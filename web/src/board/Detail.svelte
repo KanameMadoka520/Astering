@@ -496,6 +496,29 @@
 					{/if}
 				{/await}
 			{/key}
+			{#if board.props.detail?.id === current.id && !board.mask && board.props.session && !board.props.session.guest}
+				{const stamps = $derived([
+					{ kind: 'created', label: zh ? '创建时间' : 'Created', date: current.created },
+					{ kind: 'updated', label: zh ? '更新时间' : 'Updated', date: current.updated !== current.created ? current.updated : undefined },
+					{ kind: 'completed', label: zh ? '完成时间' : 'Completed', date: current.done ? current.done_at : undefined },
+				].flatMap(({ kind, label, date }) => {
+					const at = date && !date.startsWith('0001-01-01') ? Date.parse(date) : NaN
+					return Number.isFinite(at) ? [{ kind, label, date, at }] : []
+				}))}
+				{#if stamps.length}
+					<dl class="timestamps" data-task-timestamps aria-label={zh ? '任务时间' : 'Task timestamps'}>
+						{#each stamps as { kind, label, date, at } (kind)}
+							<dt>{label}</dt>
+							<dd>
+								<time data-task-time={kind} datetime={date} title={board.date.exact(at)}>{board.date.timestamp(at, board.now)}</time>
+								{#if kind === 'created' && (current.created_by?.name || current.created_by?.username)}
+									<span class="author">{current.created_by.name || current.created_by.username}</span>
+								{/if}
+							</dd>
+						{/each}
+					</dl>
+				{/if}
+			{/if}
 		{/key}
 	{:else}
 		<p class="ba-issue" role="alert">{t('gone')}</p>
@@ -555,6 +578,20 @@
 	}
 	dd {
 		margin: 0;
+	}
+	.timestamps {
+		border-top: 1px solid var(--line);
+		font-size: 0.875rem;
+		grid-template-columns: auto minmax(0, 1fr);
+		gap: 0.4rem 1rem;
+		padding-top: 0.75rem;
+	}
+	.timestamps dd {
+		overflow-wrap: anywhere;
+	}
+	.author {
+		margin-inline-start: 0.5rem;
+		color: var(--muted);
 	}
 	.tools span:empty {
 		display: none;
