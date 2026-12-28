@@ -33,21 +33,21 @@
 
 | 键      | 旧步骤                                               | 已有实证                                                                                                         | 尾项                                                |
 | ------- | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| E024.01 | 正文、题记、元信息、分类标签、个人署名省略、返回空间 | reader-fix-d2 长文、图、命名文章、分类标签深链                                                                   | 实际点分类/标签后返回、单标题免目录、版本和署名差异 |
+| E024.01 | 正文、题记、元信息、分类标签、个人署名省略、返回空间 | `reader-links` 双版点击书库、分类、标签和页尾历史，回退原文，无多余目录。团队署名显示名字 | — |
 | E024.02 | 空文章邀请起笔，有题记时正常展示                     | reader-fix-d2                                                                                                    | —                                                   |
 | E024.03 | 桌面目录跳转且 URL 不变                              | reader-fix-d2，焦点落到正文标题                                                                                  | —                                                   |
-| E024.04 | 手机目录可展开，长文本和操作无横溢                   | reader-fix-d2 320 跳转及双图                                                                                     | 实际手势滚动与触屏操作                              |
+| E024.04 | 手机目录可展开，长文本和操作无横溢                   | reader-fix-d2 320 跳转及双图，`reader-links` 双版 Chromium 原生触控事件实际滚动长文                         | 物理手机手势 |
 | E024.05 | 真置顶、重载后仍置顶、取消且正文不变                 | reader-continuity D，置顶、刷新、取消，各生成一个修订，正文相同                                                  | —                                                   |
 | E024.06 | 归档后可读，恢复后回书库                             | recovery-fix-b 真写入                                                                                            | —                                                   |
 | E024.07 | 回收要确认、移除置顶、只读至恢复                     | recovery-fix-b 真写入、取消零写入                                                                                | —                                                   |
-| E024.08 | 仅回收条目可永久删除，明确确认后到回收区             | recovery-fix-b，候选以标题确认                                                                                   | —                                                   |
+| E024.08 | 仅回收条目可永久删除，明确确认后到回收区             | recovery-fix-b 候选以标题确认，`reader-delete-race` 双版拒绝过期永久删除，保留新修订、历史和图                   | —                                                   |
 | E024.09 | 团队署名、队员可回收、仅队管员永久删除               | team-contribution C，成员与管理员两身份保存、署名、回收、恢复、拒绝永久删除、重新授权                            | —                                                   |
 | E024.10 | 私人文章、不存在文章和历史同样拒绝                   | reader-continuity D，两个账号实查，私人、缺失、历史同用拒绝提示，无正文和无效重试。history-revoke-h 验证撤权清理 | —                                                   |
 | E024.11 | 首次文章读取失败，提示重试后成功                     | reader-continuity D，GET 经回环返回受控 503，点 Retry 读取正文                                                   | —                                                   |
 | E024.12 | 置顶已落盘，背景 GET 失败保留正文和提示              | reader-continuity D，置顶真 PUT 后模拟 503，保留正文和置顶，重试无额外 PUT                                       | —                                                   |
 | E024.13 | 纯 Markdown 包含完整正文和元数据，关闭后还焦点       | markdown-export-after 核对单篇文件名、完整 Markdown、front matter 及焦点。media-fix-c 核对单篇图文 ZIP           | —                                                   |
 | E024.14 | 浏览器打印只含文章                                   | contrast-fix-c 候选真实 A4                                                                                       | 原打印检查是浏览器媒体模拟，实体打印机未测          |
-| E024.15 | 字体字号切换并记忆                                   | reader-fix-d2 无衬线、大号及重开                                                                                 | 小号变体                                            |
+| E024.15 | 字体字号切换并记忆                                   | reader-fix-d2 无衬线、大号及重开，`reader-links` 双版 320 实选小号并刷新回读                                  | — |
 | E024.16 | 所有修订及最初/当前内容                              | history-pages B 双版在 390 像素跨历史页、重试、读到最初正文并回到原列表页。history-revoke-h 同时覆盖历史原图          | —                                                   |
 | E024.17 | 恢复旧版生成新修订、保留置顶和当前状态及正文         | history-navigation A，另测已归档置顶条目恢复，原正文回读并新增一个修订                                           | —                                                   |
 | E024.18 | 远端修改导致 409，复查再由用户确认                   | version-conflict-after-b 真实 409、单次请求、保留本机草稿                                                        | —                                                   |
@@ -145,6 +145,10 @@ E025 的原用例是空间设置，条目归档属于 E024。两版空间设置�
 
 阅读试验的 503 来自拦截真实回环 GET 后替换响应。两版各产生两次真实 PUT，先置顶再取消，各增长一个修订。候选共六次文章 GET，.81 十次，包含首次故障、人工重试、写入后刷新和全页重载。使用同一动作序列。此计数不测公网性能。
 
+`reader-links` 用 1440 桌面阅读私人文章，核对副标题、题记、正文、仅一个标题时省略目录、无私人署名、返回书库、分类与标签的实际筛选结果、返回原文，以及页尾从真实创建时间旁打开版本历史。打印样式隐藏历史操作。私人浏览全程只读。320 触屏用第二个账号打开团队的长文。候选故意延迟团队资料读取，首屏即出现原文，取得授权团队资料后显示队友的显示名或账号名。两版都实际选择小字号并刷新回读，再通过 Chromium 的触控协议滑过长文，没有横向溢出。`compass-flow-reader-links-e.log/.exit` 双版退出 0。截图 `compass-flow-reader-links-e/{legacy,candidate}/1440-reader-one-heading-private.png`、`320-reader-first-view.png` 和 `320-reader-scrolled-by-touch.png`。C 已通过主流程，D 的请求拦截提前取消导致断言中止，E 采用仅拦截一次再释放的顺序。`compass-flow-reader-links-pre-b` 证实原候选缺页尾日期与版本入口。`compass-flow-reader-links-{team,access}-b` 候选复验均退出 0，覆盖原有队员贡献、移除资格和 503 后以只读请求核验权限。`compass-reader-links-b-build.log` 的全量 Svelte 类型检查为 0 错误、0 警告。未使用物理手机触屏和实体打印机。
+
+`reader-delete-race` 的两个独立账号均有团队管理权。320 触屏已打开永久删除确认时，另一管理员真实恢复条目，再修改标题及重新移入回收站。两版各只提交一次带旧修订号的 DELETE，均收到真实 409。候选保持当前页，刷新后可见新标题和原图。旧版在重开后可见新标题。新确认框按 Esc 关闭，两版均没有下一次 DELETE，服务端历史的最初修订仍可读。`compass-flow-reader-delete-race-c.log/.exit` 双版退出 0。截图 `compass-flow-reader-delete-race-c/{legacy,candidate}/320-reader-stale-delete-rejected.png`。旧版一次只读导航受 `ERR_NETWORK_CHANGED` 影响，经重试后继续。
+
 `writer-scope` 使用独立浏览器环境。320 像素的成员编辑本机文本，1440 像素的拥有者真实保存新正文，成员一次保存收到 409。已授权团队的冲突对照通过团队接口读取作者，对私人写作深链不查询成员。取消采用后保留本机草稿，再次明确采用后焦点回到标题、刷新读回队友正文。同一文档仅有先前被拒绝的一次 PUT。初始编辑读取的 503 来自浏览器注入，点重试后由真实服务返回。`compass-writer-scope-a.log` 中旧版通过，原候选只以编号显示队友，双版驱动合计退出 1。`compass-writer-scope-b.log` 候选通过并退出 0。两版截图在 `compass-flow-writer-scope-a/legacy/` 和 `compass-flow-writer-scope-b/candidate/`，包括 `320-writer-identified-team-conflict.png`、`320-writer-adopted-saved-team-revision.png`、`320-writer-private-route-denied.png` 和 `1440-writer-first-read-unavailable.png`。
 
 `library-restore` 在 320 像素让普通队员直接从回收列表恢复。候选 A 缺少入口，旧版 A 通过，驱动合计退出 1。B 双版均通过，普通队员实际删除请求返回 403，恢复后留在回收区，管理员独立读回完整正文、分类和新增的一条修订。旧版先读取全文再 PUT，候选提交一条仅含修订号和状态的 PATCH。B 的候选另由管理员并发改正文，过期请求收到 409。列表回读后，普通队员明确重试。在请求挂起时再次按 Enter 无额外 PATCH，成功后键盘焦点回到回收区标题。日志 `compass-library-restore-{a,b}.log`，双版截图 `compass-flow-library-restore-b/{legacy,candidate}/320-member-*.png`。
@@ -170,6 +174,10 @@ done
 for suite in active-writer-access active-reader-access locked-space-scope; do
   flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 tools/rewrite/lab run \
     python3 -Bu tools/rewrite/compass_flow.py compass-active-b "compass-flow-$suite-local" chromium "$suite"
+done
+for suite in reader-links reader-delete-race; do
+  flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 tools/rewrite/lab run \
+    python3 -Bu tools/rewrite/compass_flow.py compass-reader-links-b "compass-flow-$suite-local" chromium "$suite"
 done
 ```
 

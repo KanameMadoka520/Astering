@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { createQuery } from '@tanstack/svelte-query'
 	import { openView } from '../core/viewLoader'
 	import { untrack, onDestroy, tick } from 'svelte'
 	import {
@@ -16,7 +17,7 @@
 		RotateCcw,
 		AArrowUp,
 	} from '@lucide/svelte'
-	import { saveEntry, purge } from './api'
+	import { saveEntry, purge, teamAuthor } from './api'
 	import {
 		can,
 		denied,
@@ -94,6 +95,10 @@
 	)
 	let blocked = $state(false)
 	let checkingAccess = $state(false)
+	let anotherAuthor = $derived(!!row.updated_by_id && row.updated_by_id !== session.user.id)
+	const author = createQuery(() =>
+		teamAuthor(session, !blocked && anotherAuthor ? (space?.team_id ?? 0) : 0, row.updated_by_id ?? 0),
+	)
 	let headings: NodeListOf<HTMLElement> | undefined
 	const deniedPurge = () =>
 		zh ? '已失去永久删除权限。' : 'You no longer have permission to delete this entry forever.'
@@ -348,15 +353,16 @@
 				<h1 id="compass-reader-title" tabindex="-1" bind:this={title} dir="auto">{row.title}</h1>
 				{#if row.subtitle}<div class="subtitle">{row.subtitle}</div>{/if}
 				<p class="byline">
+					{zh ? '更新于' : 'Updated'}
 					{dateTime(row.updated, zone, lang, true)}
-					{#if space?.team_id}
+					{#if space?.team_id && row.updated_by_id}
 						· {row.updated_by_id === session.user.id
 							? zh
 								? '由你保存'
 								: 'By you'
 							: zh
-								? `由成员 #${row.updated_by_id} 保存`
-								: `By member #${row.updated_by_id}`}{/if}
+								? `由 ${author.data || `成员 #${row.updated_by_id}`} 保存`
+								: `By ${author.data || `member #${row.updated_by_id}`}`}{/if}
 					{#if reading}
 						· {zh ? '约 ' + reading + ' 分钟' : reading + ' min read'}{/if}
 				</p>
@@ -409,7 +415,19 @@
 						{/if}
 					</div>
 				{/if}
-				<div class="end">✦</div>
+				<div class="end" aria-hidden="true">✦</div>
+				<footer class="entry-end">
+					{#if row.created}
+						<p>
+							{zh ? '写于' : 'Written'}
+							<time datetime={row.created}>{dateTime(row.created, zone, lang, true)}</time>
+						</p>
+					{/if}
+					{const href = $derived(entryURL(row.id) + '/history')}
+					<a class="action frame" {href} onclick={(event) => navigate(event, href)}>
+						<History size={16} />{zh ? '版本历史' : 'Version history'}
+					</a>
+				</footer>
 			</article>
 		</div>
 	</div>
@@ -630,6 +648,23 @@
 	article[data-size='large'] {
 		font-size: 1.3rem;
 	}
+	.entry-end {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		align-items: center;
+		gap: 8px;
+		border-block-start: 1px solid var(--line);
+		padding-block-start: 12px;
+		color: var(--muted);
+		font:
+			0.82rem/1.5 ui-sans-serif,
+			system-ui,
+			sans-serif;
+	}
+	.entry-end p {
+		margin: 0;
+	}
 	h1 {
 		font-size: clamp(1.7rem, 2.24em, 3.8rem);
 		line-height: 1.26;
@@ -767,6 +802,7 @@
 		.draft-note,
 		.state-note,
 		.empty .action,
+		.entry-end a,
 		.marker,
 		.end {
 			display: none !important;
