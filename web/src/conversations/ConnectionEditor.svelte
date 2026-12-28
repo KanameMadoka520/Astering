@@ -23,6 +23,8 @@
 		control,
 		busy,
 		error,
+		saveBlocked,
+		onrefresh,
 		onclose,
 		onsave,
 	}: {
@@ -34,6 +36,8 @@
 		control?: ShareControl
 		busy: boolean
 		error: string
+		saveBlocked: boolean
+		onrefresh?: () => void
 		onclose: () => void
 		onsave: (item: Entry) => void
 	} = $props()
@@ -93,7 +97,7 @@
 	}
 	function submit(e: SubmitEvent) {
 		e.preventDefault()
-		if (busy || !form.id) return
+		if (busy || saveBlocked || !form.id) return
 		const body: Entry = { ...form, name: form.name?.trim(), model: form.model?.trim() }
 		if (voice) {
 			body.speech = {
@@ -416,8 +420,13 @@
 		</div>
 		{#if error}<p class="issue" role="alert">{error}</p>{/if}
 		<footer>
+			{#if onrefresh}
+				<button class="action" type="button" disabled={busy} onclick={onrefresh}>
+					{zh ? '刷新设置' : 'Refresh settings'}
+				</button>
+			{/if}
 			<button type="button" class="action" disabled={busy} onclick={dismiss}>{zh ? '取消' : 'Cancel'}</button>
-			<button data-connection-save class="action primary" type="submit" disabled={busy}>
+			<button data-connection-save class="action primary" type="submit" disabled={busy || saveBlocked}>
 				{busy ? (zh ? '正在保存…' : 'Saving…') : zh ? '保存连接' : 'Save connection'}
 			</button>
 		</footer>

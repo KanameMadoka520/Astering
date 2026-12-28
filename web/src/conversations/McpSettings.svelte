@@ -30,10 +30,11 @@
 	let busy = $state(''),
 		error = $state(''),
 		notice = $state('')
+	let conflict = $state<'refresh' | 'changed'>()
 	let entries = $derived(source.data?.connections ?? [])
 	let changed = $derived(!!prev?.has_key && (prev.url !== form?.url || prev.transport !== form?.transport))
 	let needsKey = $derived(changed || !prev?.has_key)
-	let stale = $derived(!!saved && saved.revision !== source.data?.revision)
+	let stale = $derived(!!conflict || (!!saved && saved.revision !== source.data?.revision))
 	let ready = $derived(
 		!!form?.name?.trim() &&
 			!!form.url?.trim() &&
@@ -60,6 +61,7 @@
 		initial = connectionDraft(form, reading)
 		removing = remove
 		notice = error = ''
+		conflict = undefined
 		evidence = undefined
 	}
 	function close() {
@@ -69,6 +71,26 @@
 		form = undefined
 		initial = ''
 		evidence = undefined
+		conflict = undefined
+	}
+	async function refreshDraft() {
+		if (busy || !form?.id || !stale || conflict === 'changed') return
+		const handle = session
+		const id = form.id
+		busy = 'refresh'
+		error = ''
+		try {
+			const next = await source.refetch({ throwOnError: true })
+			if (handle !== session || handle.signal.aborted || id !== form?.id || !next.data) return
+			const current = next.data.connections?.find((entry) => entry.id === id)
+			saved = next.data
+			const same = prev ? !!prev.revision && prev.revision === current?.revision : !current
+			conflict = same ? undefined : 'changed'
+		} catch (e) {
+			if (handle === session && !handle.signal.aborted && id === form?.id) error = explain(e, zh)
+		} finally {
+			if (handle === session) busy = ''
+		}
 	}
 	async function submit(kind: 'save' | 'test' | 'remove') {
 		if (!saved || !form?.id || busy || stale) return
@@ -95,8 +117,10 @@
 			}
 		} catch (e) {
 			if (handle.signal.aborted || handle !== session) return
-			if (e instanceof Failure && e.status === 409) void source.refetch()
-			if (e instanceof Failure && e.detail === 'mcp_connection_forbidden') {
+			if (e instanceof Failure && e.status === 409) {
+				conflict = 'refresh'
+				void source.refetch()
+			} else if (e instanceof Failure && e.detail === 'mcp_connection_forbidden') {
 				error = zh
 					? '当前账号不能使用这个连接。请核对登录状态，或请管理员检查私网授权。'
 					: 'This account cannot use the connection. Check your session or ask your administrator to review access to the private service.'
@@ -370,12 +394,22 @@
 				{/if}
 			{/if}
 		</div>
-		{#if stale}<p role="alert" class="issue">
+		{#if error}<p role="alert" class="issue">{error}</p>
+		{:else if conflict === 'changed'}<p role="alert" class="issue">
 				{zh
-					? '另一页面刚修改了连接。请关闭并重新编辑。'
-					: 'Server settings changed. Close and reopen the editor.'}
-			</p>{:else if error}<p role="alert" class="issue">{error}</p>{/if}
+					? '这条连接已在别处修改或移除。草稿仍在此处，关闭后可核对最新设置。'
+					: 'This server changed or was removed elsewhere. Your draft is still here. Close to review the latest settings.'}
+			</p>{:else if stale}<p role="alert" class="issue">
+				{zh
+					? '工具连接设置已变化。刷新后可保留并继续编辑草稿。'
+					: 'Server settings changed. Refresh to keep editing this draft.'}
+			</p>{/if}
 		<footer>
+			{#if stale && conflict !== 'changed'}
+				<button class="action" disabled={!!busy} onclick={refreshDraft}>
+					{zh ? '刷新连接设置' : 'Refresh server settings'}
+				</button>
+			{/if}
 			{#if removing}
 				<button class="action" disabled={!!busy} onclick={close}>{zh ? '取消' : 'Cancel'}</button>
 				<button class="action issue" disabled={!!busy || stale} onclick={() => submit('remove')}>

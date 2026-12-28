@@ -5,9 +5,12 @@ import json
 import os
 from pathlib import Path
 import secrets
+import socket
 import subprocess as sp
 from tempfile import TemporaryDirectory
 
+from archive_http import cli
+from browser_env import browser_env
 from private_fixture import private_peer
 from private_models import BASE, DOMAIN, MOCK, SETTINGS, silence
 from restore import ROOT, database, dump, restore, verify_lab
@@ -15,7 +18,7 @@ from roundtrip import clients
 from traffic_http import candidate, sql
 
 
-def run(web, out, engine, width):
+def run(web, out, engine, width, live_grant=False):
     assert width in (320, 390, 1366)
     assert web.is_dir() and (web / "index.html").is_file()
     assert not any(entry.is_symlink() for entry in web.rglob("*"))
@@ -42,7 +45,10 @@ def run(web, out, engine, width):
         pg, files = root / "seed", root / "files"
         files.mkdir()
         restore(db, pg, dump("reference", pg))
-        if width == 1366 or engine == "firefox":
+        if live_grant:
+            cli(db, files, "migrate", "up")
+            assert sql(db, "SELECT to_regprocedure('astering_realtime_signal()') IS NOT NULL") == "t"
+        if width == 1366 or engine == "firefox" or live_grant:
             sql(db, "UPDATE users SET language='en' WHERE username IN ('reader','mapper')")
         owner = int(sql(db, "SELECT id FROM users WHERE username='mapper'"))
         assert owner > 0
@@ -91,7 +97,7 @@ def run(web, out, engine, width):
                 for c in (text, audio)
             ]
             payload = None
-            for restricted in (False, True):
+            for restricted in ((False,) if live_grant else (False, True)):
                 rules = [
                     dict(row, allow_shared=not restricted and row["connection_id"] == "file")
                     for row in bindings
@@ -102,6 +108,7 @@ def run(web, out, engine, width):
                     WEB_ROOT=str(web),
                     SUPERADMIN_IDS=str(owner),
                     MODEL_PRIVATE_UPSTREAMS=json.dumps(rules),
+                    **(same_origin() if live_grant else {}),
                 ) as base:
                     call, person, recipient = clients(base + "/api", ("mapper", "reader"))
                     if not restricted:
@@ -114,6 +121,11 @@ def run(web, out, engine, width):
                                 cleanup="text",
                             ),
                         )
+                        if live_grant:
+                            call(SETTINGS, {"connections": [dict(
+                                id="reader-voice", name="Reader voice", model="personal-file", kind="transcription",
+                                protocol="openai-transcription", base_url="https://personal.example.invalid/v1",
+                            )]}, who=recipient)
                     else:
                         assert not call(SETTINGS, who=recipient).get("shared_connections")
                         assert events() == ["ready", "speech"]
@@ -130,8 +142,10 @@ def run(web, out, engine, width):
                         engine=engine,
                         restricted=restricted,
                     )
+                    if live_grant:
+                        params["sample"] = silence()
                     sp.run(
-                        ["node", "tests/private-models.mjs"],
+                        ["node", "tests/private-models-grant-live.mjs" if live_grant else "tests/private-models.mjs"],
                         cwd=ROOT / "web",
                         env=env,
                         input=json.dumps(params),
@@ -141,7 +155,13 @@ def run(web, out, engine, width):
                     )
                     shared = call(SETTINGS, who=recipient)
                     assert key not in str(shared) and DOMAIN not in str(shared)
-                    if restricted:
+                    if live_grant:
+                        assert not shared.get("shared_connections") and shared.get("transcription") == "reader-voice"
+                        (personal,) = shared["connections"]
+                        assert personal["name"] == "Unfinished personal speech"
+                        assert not call(SETTINGS).get("transcription")
+                        assert events() == ["ready", "speech", "speech"]
+                    elif restricted:
                         assert not shared.get("shared_connections")
                         assert (
                             next(
@@ -167,12 +187,97 @@ def run(web, out, engine, width):
                         )
                     person.close()
                     recipient.close()
-    print(
-        "PASS one grant, one synthetic speech request, server policy change, no further delivery",
-        engine,
-        width,
-        flush=True,
-    )
+    if not live_grant:
+        print("PASS one grant, one synthetic speech request, server policy change, no further delivery",
+              engine, width, flush=True)
+
+
+def same_origin():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        address = f"127.0.0.1:{sock.getsockname()[1]}"
+    return dict(SERVICE_INTERFACE=address, SERVICE_PUBLICURL=f"http://{address}/")
+
+
+def model_editing(web, out, engine, width, suite):
+    # Reuse the restricted provider transport and extend just the catalog shape.
+    program = MOCK.read_text()
+    simple = 'self.respond({"data": [{"id": "small"}, {"id": "large"}, {"id": "large"}]})'
+    assert program.count(simple) == 1
+    catalog = [
+        {"id": "small", "name": "Small text"},
+        {
+            "id": "lab-text",
+            "name": "Spectrum Multimodal",
+            "context_length": 1048576,
+            "top_provider": {"max_completion_tokens": 32768},
+            "architecture": {"input_modalities": ["image", "text", "video"]},
+        },
+        {"id": "small", "name": "Small text"},
+    ]
+    program = program.replace(simple, 'self.respond(' + repr({"data": catalog}) + ')')
+    with database("a") as db, TemporaryDirectory() as work:
+        root = Path(work)
+        pg, files = root / "seed", root / "files"
+        files.mkdir()
+        restore(db, pg, dump("reference", pg))
+        sql(db, "UPDATE users SET language='en' WHERE username IN ('reader','mapper')")
+        owner = int(sql(db, "SELECT id FROM users WHERE username='mapper'"))
+        key = secrets.token_hex(32)
+        with private_peer(root, DOMAIN, program, {"token": key.encode()}) as (addr, events, _):
+            rules = [
+                dict(
+                    user_id=owner,
+                    connection_id="text",
+                    protocol="openai-chat",
+                    base_url=BASE,
+                    address=addr,
+                    ca_pem=(root / "ca.crt").read_text(),
+                )
+            ]
+            with candidate(
+                db,
+                files,
+                WEB_ROOT=str(web),
+                MODEL_PRIVATE_UPSTREAMS=json.dumps(rules),
+                **same_origin(),
+            ) as base:
+                call, person = clients(base + "/api", ("mapper",))
+                text = dict(id="text", name="Spectrum", model="lab-text", kind="chat",
+                            protocol="openai-chat", base_url=BASE, api_key=key)
+                context = dict(id="retained", name="Independent", model="other-model", kind="chat",
+                               protocol="openai-chat", base_url=BASE)
+                call(SETTINGS, dict(connections=[text, context], assistant="text", cleanup="retained"))
+                params = dict(base=base, password=os.environ["LAB_LOGIN"], output=str(out), width=width,
+                              engine=engine, suite=suite)
+                sp.run(
+                    ["node", "tests/private-models-editing.mjs"], cwd=ROOT / "web",
+                    env=browser_env(Path(os.environ["ASTERING_LAB_DIR"]), engine),
+                    input=json.dumps(params), text=True, check=True, timeout=100,
+                )
+                verified = call(SETTINGS)
+                assert key not in str(verified), "saved settings disclosed a private credential"
+                assert verified["assistant"] == "text" and verified["cleanup"] == "retained"
+                saved = {c["name"]: c for c in verified["connections"]}
+                assert saved["Shared copy"]["has_key"] is True
+                if suite == "reproduce":
+                    assert "Spectrum" in saved and "Unsaved spectrum" not in saved
+                else:
+                    edited = saved["Saved in second tab"]
+                    assert edited["context_window"] == 1000000 and edited["max_output_tokens"] == 24576
+                    assert edited["input_types"] == ["text", "image"] and edited["auto_compact_tokens"] == 24000
+                    assert saved["Independent updated"]["model"] == "other-model"
+                    assert saved["Shared copy"]["model"] == "manual-model"
+                assert events() == ["ready", "catalog", "catalog"], "unexpected upstream traffic"
+                # The editor omits credential reuse at a different endpoint. Prove the
+                # backend enforces the same rule if requested directly.
+                row = dict(id="unsafe-copy", name="Wrong copy destination", model="lab-text",
+                           kind="chat", protocol="openai-chat", base_url=BASE + "/another",
+                           copy_key_from="text")
+                result = person.post(base + "/api/v2" + SETTINGS, json={"connections": [row]}, timeout=8)
+                assert result.status_code in (400, 422) and key not in result.text
+                assert call(SETTINGS) == verified and events() == ["ready", "catalog", "catalog"]
+                person.close()
 
 
 def main():
@@ -180,14 +285,20 @@ def main():
     parser.add_argument("web", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("engine", choices=("chromium", "webkit", "firefox"))
-    parser.add_argument("width", type=int)
+    parser.add_argument("width", type=int, choices=(320, 390, 1366))
+    parser.add_argument("--suite", choices=("grants", "live-grant", "editing", "reproduce"), default="grants")
     args = parser.parse_args()
     os.umask(0o077)
     lab = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
     assert args.out.resolve().is_relative_to(lab) and args.web.resolve().is_relative_to(lab)
     args.out.mkdir(exist_ok=False)
     verify_lab()
-    run(args.web, args.out, args.engine, args.width)
+    if args.suite in ("grants", "live-grant"):
+        run(args.web, args.out, args.engine, args.width, live_grant=args.suite == "live-grant")
+    else:
+        assert args.web.is_dir() and (args.web / "index.html").is_file()
+        assert not any(entry.is_symlink() for entry in args.web.rglob("*"))
+        model_editing(args.web, args.out, args.engine, args.width, args.suite)
 
 
 if __name__ == "__main__":

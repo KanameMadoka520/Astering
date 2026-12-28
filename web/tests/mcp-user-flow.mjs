@@ -1,0 +1,353 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { chromium, expect, firefox, webkit } from '@playwright/test'
+
+const { base, password, output, engine, width, suite, task, inaccessible, provider, identity, chats } =
+	JSON.parse(readFileSync(0, 'utf-8'))
+assert.match(base, /^http:\/\/127\.0\.0\.1:[0-9]+$/)
+const browser = await { chromium, firefox, webkit }[engine].launch({
+	executablePath: process.env.BROWSER_PATH,
+})
+const errors = []
+
+async function newContext() {
+	const context = await browser.newContext({ viewport: { width, height: 800 }, serviceWorkers: 'block' })
+	await context.route('**/*', (route) => {
+		if (new URL(route.request().url()).origin === base) return route.continue()
+		errors.push('external request')
+		return route.abort()
+	})
+	await context.routeWebSocket('**/*', (socket) => {
+		if (socket.url().startsWith(base.replace(/^http/, 'ws') + '/')) socket.connectToServer()
+		else {
+			errors.push('external socket')
+			void socket.close()
+		}
+	})
+	return context
+}
+
+async function open(context, path, user) {
+	const page = await context.newPage()
+	page.setDefaultTimeout(13_000)
+	page.on('pageerror', (err) => errors.push(err.name))
+	await page.goto(base + path, { waitUntil: 'domcontentloaded' })
+	if (user) {
+		await page.locator('input[autocomplete=username]').fill(user)
+		await page.locator('#password').fill(password)
+		await page.locator('button[type=submit]').click()
+		await page.locator('input[autocomplete=username]').waitFor({ state: 'hidden' })
+	}
+	return page
+}
+
+async function geometry(page, elements) {
+	await page.evaluate(() => document.fonts.ready)
+	assert.deepEqual(
+		await page.evaluate(
+			(selectors) =>
+				selectors.filter((selector) => {
+					const node = document.querySelector(selector)
+					return node && node.scrollWidth - node.clientWidth > 2
+				}),
+			elements,
+		),
+		[],
+	)
+}
+
+const button = (where, name) => where.getByRole('button', { name, exact: true })
+
+async function inbound() {
+	const path = '/user/settings/mcp'
+	const endpoint = `${base}/api/v2/mcp`
+	const person = await open(await newContext(), path, 'mapper')
+	const other = await open(await newContext(), path, 'reader')
+	await expect(person.getByLabel('MCP endpoint')).toHaveValue(endpoint)
+	await expect(other.getByLabel('MCP endpoint')).toHaveValue(endpoint)
+	const guides = person.getByLabel('Client instructions')
+	for (const name of ['codex', 'claude code', 'claude desktop', 'mistral', 'http', 'chatgpt']) {
+		await guides.selectOption(name)
+		await geometry(person, ['html', '.keys', '.guide'])
+	}
+	await guides.selectOption('codex')
+	await expect(person.locator('.guide')).toContainText('--bearer-token-env-var ASTERING_MCP_TOKEN')
+	await button(person, 'New MCP token').click()
+	await person.getByLabel('Token title').fill('Browser MCP permission proof')
+	const access = person.getByRole('checkbox', { name: 'mcp:access', exact: true })
+	await expect(access).toBeChecked()
+	await expect(access).toBeDisabled()
+	await expect(person.getByRole('checkbox', { name: 'tasks:update', exact: true })).toBeChecked()
+	await expect(person.getByRole('checkbox', { name: 'other:users', exact: true })).toBeChecked()
+	await button(person, 'Connection only').click()
+	await expect(person.locator('input[type=checkbox][aria-label]:checked')).toHaveCount(1)
+	await person.getByLabel('Filter permissions').fill('tasks:read_one')
+	await person.getByRole('checkbox', { name: 'tasks:read_one', exact: true }).check()
+	await button(person, 'Review permissions').click()
+	const dialog = person.locator('dialog[open]')
+	await expect(dialog).toContainText('mcp:access')
+	await expect(dialog).toContainText('tasks:read_one')
+	await expect(dialog).not.toContainText('tasks:update')
+	await geometry(person, ['html', 'dialog[open]'])
+	const create = person.waitForResponse(
+		(response) => response.url().endsWith('/api/v2/tokens') && response.request().method() === 'POST',
+	)
+	await button(dialog, 'Create token').click()
+	const response = await create
+	assert.equal(response.status(), 201)
+	const issued = await response.json()
+	assert.deepEqual(issued.permissions, { mcp: ['access'], tasks: ['read_one'] })
+	await button(dialog, 'Reveal').click()
+	const key = (await dialog.locator('code.secret').innerText()).trim()
+	assert.ok(key.length > 12 && issued.token === key, 'one-time secret matches creation')
+	assert.ok(!(await dialog.locator('.guide').innerText()).includes(key), 'examples do not embed the secret')
+	await button(dialog, 'Close').click()
+	await expect(dialog).toHaveCount(0)
+	assert.ok(
+		!(
+			await person.evaluate(() =>
+				JSON.stringify([localStorage, sessionStorage, history.state, document.body.innerText]),
+			)
+		).includes(key),
+	)
+	await expect(other.getByText('Browser MCP permission proof')).toHaveCount(0)
+	await expect(button(other, `Revoke #${issued.id}`)).toHaveCount(0)
+
+	async function rpc(method, params = {}, denied = false) {
+		const result = await fetch(endpoint, {
+			method: 'POST',
+			redirect: 'error',
+			headers: {
+				Authorization: `Bearer ${key}`,
+				'Content-Type': 'application/json',
+				Accept: 'application/json, text/event-stream',
+			},
+			body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+		})
+		if (denied) {
+			assert.ok([401, 403].includes(result.status))
+			await result.body?.cancel()
+			return
+		}
+		assert.equal(result.status, 200)
+		const payload = await result.text()
+		assert.ok(!payload.includes(key))
+		const data = result.headers.get('content-type').includes('text/event-stream')
+			? payload
+					.split('\n')
+					.find((line) => line.startsWith('data:'))
+					.slice(5)
+			: payload
+		return JSON.parse(data).result
+	}
+	const initialized = await rpc('initialize', {
+		protocolVersion: '2025-06-18',
+		capabilities: {},
+		clientInfo: { name: 'lab', version: '1' },
+	})
+	assert.equal(initialized.serverInfo.name, 'Astering')
+	assert.deepEqual(
+		(await rpc('tools/list')).tools.map((tool) => tool.name),
+		['tasks_read'],
+	)
+	const read = (id) => rpc('tools/call', { name: 'tasks_read', arguments: { task: id, fields: ['title'] } })
+	assert.deepEqual((await read(task)).structuredContent, { title: 'Scoped tool task' })
+	const foreign = await read(inaccessible)
+	assert.ok(foreign.isError && !JSON.stringify(foreign).includes('Private fixture task'))
+	assert.ok(
+		(await rpc('tools/call', { name: 'tasks_update', arguments: { task, title: 'Must not write' } })).isError,
+	)
+	await person.reload({ waitUntil: 'domcontentloaded' })
+	const revoke = button(person, `Revoke #${issued.id}`)
+	await expect(revoke).toBeVisible()
+	assert.ok(!(await person.locator('body').innerText()).includes(key))
+	await revoke.click()
+	await button(dialog, 'Confirm revocation').click()
+	await expect(revoke).toHaveCount(0)
+	await rpc('tools/list', {}, true)
+	await person.screenshot({ path: `${output}/inbound-revoked-${width}.png`, animations: 'disabled' })
+	console.log(
+		'PASS real browser token issue and revoke, one-time secret, scoped MCP RPC, different-account denial',
+		engine,
+		width,
+	)
+}
+
+async function external() {
+	const path = '/user/settings/ai?tab=mcp'
+	const context = await newContext()
+	const person = await open(context, path, 'mapper')
+	const second = await open(context, path)
+	const other = await open(await newContext(), path, 'reader')
+	const original = person.locator('article').filter({ hasText: 'Synthetic ledger' })
+	await expect(other.getByText('No servers yet.', { exact: false })).toBeVisible()
+	await button(original, 'Edit & test').click()
+	const box = person.locator('dialog[open]')
+	await expect(box.locator('[data-mcp-url]')).toHaveValue(provider)
+	await expect(box.locator('[data-mcp-key]')).toHaveValue('')
+	await box.locator('[data-mcp-name]').fill('Unfinished ledger')
+	await box.locator('[data-mcp-test]').click()
+	const evidence = box.locator('[data-mcp-evidence]')
+	await expect(evidence).toContainText('Ledger · 2')
+	await expect(evidence).toContainText('first · Read')
+	await expect(evidence).toContainText('second · High risk')
+	await expect(evidence).toContainText('[redacted]')
+	await geometry(person, ['html', 'dialog[open]'])
+	await person.screenshot({ path: `${output}/validated-mcp-${width}.png`, animations: 'disabled' })
+	const reuses = second.locator('dialog[open]')
+	await second.locator('[data-mcp-add]').click()
+	await reuses.getByRole('combobox', { name: 'Tool policy' }).selectOption('wallos')
+	await reuses.locator('[data-mcp-name]').fill('Wallos review cabinet')
+	await expect(reuses.locator('[data-mcp-url]')).toHaveValue('https://wallos.tcymc.space/api/agent/mcp.php')
+	await expect(reuses.locator('[data-mcp-test]')).toBeDisabled()
+	await reuses.locator('[data-mcp-save]').click()
+	await expect(reuses).toHaveCount(0)
+	await expect(second.locator('article').filter({ hasText: 'Wallos' })).toContainText('Missing key')
+	await expect(box.locator('[data-mcp-name]')).toHaveValue('Unfinished ledger')
+	const rejected = person.waitForResponse(
+		(response) =>
+			response.url().endsWith('/api/v2/user/settings/tcy-ai/mcp') && response.request().method() === 'PUT',
+	)
+	await box.locator('[data-mcp-save]').click()
+	assert.equal((await rejected).status(), 409)
+	await expect(box.getByRole('alert')).toContainText('Server settings changed')
+	const reload = button(box, 'Refresh server settings')
+	if (suite === 'external-reproduce') {
+		await expect(reload).toHaveCount(0)
+		console.log('REPRODUCED saving Wallos in a second tab left open custom draft unable to refresh after 409')
+	} else {
+		await reload.click()
+		await expect(box.locator('[data-mcp-name]')).toHaveValue('Unfinished ledger')
+		await expect(box.locator('[data-mcp-reads]')).toHaveValue('first')
+		await box.locator('[data-mcp-save]').click()
+		await expect(box).toHaveCount(0)
+		const revised = person.locator('article').filter({ hasText: 'Unfinished ledger' })
+		await expect(revised).toBeVisible()
+		await expect(person.locator('article').filter({ hasText: 'Wallos' })).toBeVisible()
+		await second.reload({ waitUntil: 'domcontentloaded' })
+		await button(revised, 'Edit & test').click()
+		await box.locator('[data-mcp-name]').fill('Keep this losing draft')
+		await button(second.locator('article').filter({ hasText: 'Unfinished ledger' }), 'Edit & test').click()
+		await reuses.locator('[data-mcp-name]').fill('Ledger saved in second tab')
+		await reuses.locator('[data-mcp-save]').click()
+		await expect(reuses).toHaveCount(0)
+		await box.locator('[data-mcp-save]').click()
+		await expect(reload).toBeVisible()
+		await reload.click()
+		await expect(box.getByRole('alert')).toContainText('This server changed or was removed elsewhere')
+		await expect(box.locator('[data-mcp-name]')).toHaveValue('Keep this losing draft')
+		await expect(box.locator('[data-mcp-save]')).toBeDisabled()
+		await expect(second.locator('article').filter({ hasText: 'Ledger saved in second tab' })).toBeVisible()
+		console.log(
+			'PASS real private TLS MCP catalog, redaction, independent Wallos template, draft recovery',
+			engine,
+			width,
+		)
+	}
+}
+
+async function conversation() {
+	const context = await newContext()
+	const page = await open(context, `/ai?chat=${chats[0]}`, 'mapper')
+	const settings = await open(context, '/user/settings/ai?tab=mcp')
+	const composer = page.locator('.ar-composer textarea')
+	const chooseProfile = button(page, 'Choose profile and model')
+	const profile = page.getByRole('dialog', { name: 'Profile and model' })
+	await chooseProfile.click()
+	await profile.locator('[data-scenarios]').click()
+	const scenario = page.locator('.ar-scenarios[open]')
+	await expect(scenario.locator('[data-scenario]')).toBeVisible()
+	await scenario.locator('[data-profile-name]').fill('Shared ledger review')
+	await scenario.locator('[data-create]').click()
+	await expect(scenario.getByRole('status')).toContainText('Saved.')
+	const template = await scenario.locator('[data-scenario]').inputValue()
+	assert.match(template, /^custom-/)
+	await scenario.locator('[data-default]').click()
+	await expect(scenario.getByRole('status')).toContainText('Default updated.')
+	await scenario.locator('[data-apply]').click()
+	await expect(scenario).toHaveCount(0)
+
+	await chooseProfile.click()
+	const remotePicker = profile.locator('[data-mcp-pick]')
+	await remotePicker.click()
+	const selected = profile.getByRole('checkbox', { name: 'Synthetic ledger · Read only' })
+	await expect(selected).not.toBeChecked()
+	await expect(profile.getByRole('checkbox', { name: 'Disabled Wallos · Disabled' })).toBeDisabled()
+	await selected.check()
+	const profileSelection = profile.locator('select').first()
+	await profileSelection.selectOption('plan')
+	await expect(selected).toBeChecked()
+	await profileSelection.selectOption(template)
+	await expect(selected).toBeChecked()
+	await button(profile, 'Close').click()
+	async function submitMessage(prompt) {
+		const received = page.waitForResponse(
+			(response) =>
+				response.url().endsWith(`/api/v2/ai/conversations/${chats[0]}/messages`) &&
+				response.request().method() === 'POST',
+		)
+		await composer.fill(prompt)
+		await button(page, 'Send').click()
+		return received
+	}
+	const success = await submitMessage('Read the synthetic ledger.')
+	assert.equal(success.status(), 201)
+	assert.deepEqual(success.request().postDataJSON().mcp_server_ids, [identity])
+	assert.deepEqual(
+		JSON.parse(await success.request().headerValue('x-astering-mcp-revisions')).map(([id]) => id),
+		[identity],
+	)
+	await expect(page.getByText('Read-only ledger confirmed.', { exact: true })).toBeVisible({
+		timeout: 25_000,
+	})
+	const refusal = await submitMessage('Try the untrusted synthetic tool.')
+	assert.equal(refusal.status(), 201)
+	await expect(page.getByText('The untrusted tool stayed locked.', { exact: true })).toBeVisible({
+		timeout: 25_000,
+	})
+
+	const other = await open(context, `/ai?chat=${chats[1]}`)
+	await button(other, 'Choose profile and model').click()
+	const otherDialog = other.getByRole('dialog', { name: 'Profile and model' })
+	await expect(otherDialog.locator('select').first()).toHaveValue(template)
+	await otherDialog.locator('[data-mcp-pick]').click()
+	await expect(otherDialog.getByRole('checkbox', { name: 'Synthetic ledger · Read only' })).not.toBeChecked()
+	await other.close()
+	await button(settings.locator('article').filter({ hasText: 'Synthetic ledger' }), 'Edit & test').click()
+	const edit = settings.locator('dialog[open]')
+	await edit.locator('[data-mcp-name]').fill('Renamed ledger')
+	await edit.locator('[data-mcp-save]').click()
+	await expect(edit).toHaveCount(0)
+	const stale = await submitMessage('Keep this draft after the tool changes.')
+	assert.equal(stale.status(), 409)
+	await expect(
+		page.getByText('A selected MCP server changed. Nothing sent. Select the affected tools again.'),
+	).toBeVisible()
+	await expect(composer).toHaveValue('Keep this draft after the tool changes.')
+	await chooseProfile.click()
+	if ((await remotePicker.getAttribute('aria-expanded')) === 'false') await remotePicker.click()
+	await expect(profile.locator('[data-changed-mcp]')).toBeVisible()
+	await expect(profile.getByRole('checkbox', { name: 'Renamed ledger · Read only' })).toBeChecked()
+	await geometry(page, ['html', 'dialog[open]'])
+	await page.screenshot({ path: `${output}/mcp-stale-selection-${width}.png`, animations: 'disabled' })
+	await page.reload({ waitUntil: 'domcontentloaded' })
+	await chooseProfile.click()
+	await expect(profileSelection).toHaveValue(template)
+	await remotePicker.click()
+	await expect(profile.getByRole('checkbox', { name: 'Renamed ledger · Read only' })).not.toBeChecked()
+	console.log(
+		'PASS saved scenario, per-conversation server scope, real read-only tool and refused write, CAS blocked stale selection',
+		engine,
+		width,
+	)
+}
+
+try {
+	if (suite === 'inbound') await inbound()
+	else if (suite === 'external' || suite === 'external-reproduce') await external()
+	else if (suite === 'conversation') await conversation()
+	else throw new Error('Unknown suite')
+	assert.deepEqual(errors, [])
+} finally {
+	await browser.close()
+}

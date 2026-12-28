@@ -20,11 +20,12 @@
 		X,
 	} from '@lucide/svelte'
 	import type { Connection, ShareControl } from '@sdk/types.gen'
-	import type { Session } from '../core/session'
+	import { Failure, type Session } from '../core/session'
 	import {
 		asBody,
 		changeDefault,
 		chosen,
+		connectionDraft,
 		explain,
 		fetchSettings,
 		host,
@@ -64,6 +65,7 @@
 	let busy = $state(false),
 		error = $state(''),
 		status = $state('')
+	let conflict = $state<'refresh' | 'changed'>()
 	let editor = $state.raw<{ draft: Entry; source?: Connection; control?: ShareControl }>()
 	let testing = $state.raw<Connection>()
 	let removing = $state.raw<Connection>()
@@ -89,6 +91,7 @@
 	function reset() {
 		error = ''
 		status = ''
+		conflict = undefined
 		editor = undefined
 		removing = undefined
 		testing = undefined
@@ -109,7 +112,10 @@
 			reset()
 			status = notice
 		} catch (e) {
-			if (owner === session && !owner.signal.aborted) error = explain(e, zh)
+			if (owner === session && !owner.signal.aborted) {
+				error = explain(e, zh)
+				if (editor && e instanceof Failure && e.status === 409) conflict = 'refresh'
+			}
 		} finally {
 			if (owner === session) busy = false
 		}
@@ -151,11 +157,42 @@
 		editor = { draft, source: c, control: copy ? undefined : control(c?.id) }
 	}
 	function apply(entry: Entry) {
-		if (!info || !snapshot) return
+		if (!info || !snapshot || conflict) return
 		return run(
 			() => save(session, snapshot!, asBody(info!, entry)),
 			zh ? '已保存连接。' : 'Connection saved.',
 		)
+	}
+	async function refreshDraft() {
+		if (!editor || busy || conflict !== 'refresh') return
+		const current = editor
+		const owner = session
+		busy = true
+		try {
+			const next = await fetchSettings(owner)
+			if (owner !== session || owner.signal.aborted || current !== editor) return
+			snapshot = next
+			const previous = current.source
+			const saved = next.data.connections?.find((item) => item.id === previous?.id)
+			const same = previous
+				? saved &&
+					connectionDraft(writable(saved), saved.has_key) ===
+						connectionDraft(writable(previous), previous.has_key)
+				: !next.data.connections?.some((item) => item.id === current.draft.id)
+			if (same) {
+				conflict = undefined
+				error = ''
+			} else {
+				conflict = 'changed'
+				error = zh
+					? '这条连接已在别处修改或删除。草稿仍在此处，关闭后可核对最新设置。'
+					: 'This connection changed or was removed elsewhere. Your draft is still here. Close to review the latest settings.'
+			}
+		} catch (e) {
+			if (owner === session && !owner.signal.aborted && current === editor) error = explain(e, zh)
+		} finally {
+			if (owner === session) busy = false
+		}
 	}
 </script>
 
@@ -434,6 +471,8 @@
 			{...editor}
 			{busy}
 			{error}
+			saveBlocked={!!conflict}
+			onrefresh={conflict === 'refresh' ? refreshDraft : undefined}
 			onclose={reset}
 			onsave={apply}
 		/>{/if}
