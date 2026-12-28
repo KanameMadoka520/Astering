@@ -1,6 +1,6 @@
 # CalDAV 任务正文兼容性
 
-日历使用 VTODO 的 `DESCRIPTION` 传递 Markdown。任务 API 默认返回编辑器 HTML，两者共享同一份任务记录。连接方式、权限、时间和提醒的约定见 [CalDAV 接口说明](../../server/crates/app/src/dav/README.md)。
+日历使用 VTODO 的 `DESCRIPTION` 传递 Markdown。任务 API 默认返回编辑器 HTML，两者共享同一份任务记录。连接方式、权限、时间和提醒的约定见 [CalDAV 接口说明](../../server/crates/app/src/dav/README.md)。真实客户端的发现、查询、重复任务、冲突及跨版本增量同步见[独立 CalDAV 客户端复验](DAV-CLIENT.md)。
 
 ## 写回时会发生什么
 

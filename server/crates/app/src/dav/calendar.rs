@@ -6,6 +6,7 @@ use super::{
 };
 use chrono::{Datelike, NaiveDate};
 use std::fmt::Write;
+pub(super) mod filter;
 
 type Time = NaiveDateTime;
 #[derive(sqlx::FromRow)]
@@ -57,6 +58,13 @@ fn when(time: Time) -> String {
 }
 fn instant(t: Option<Time>) -> Option<Time> {
     t.filter(|v| v.and_utc().timestamp() > 0)
+}
+pub(super) fn monthly_day(civil: &str, due: Option<Time>, start: Option<Time>) -> Result<u32> {
+    if civil.is_empty() {
+        Ok(instant(due).or(instant(start)).map_or(1, |t| t.day()))
+    } else {
+        Ok(civil.parse::<NaiveDate>().map_err(|_| invalid())?.day())
+    }
 }
 fn color(buffer: &mut String, color: &str) {
     if color.len() == 6 && color.bytes().all(|c| c.is_ascii_hexdigit()) {
@@ -138,16 +146,12 @@ fn todo(task: &Todo, more: Extra) -> Result<String> {
         let _ = writeln!(doc, "PRIORITY:{}", [0, 9, 5, 3, 2, 1][v as usize]);
     }
     if task.repeat_mode == 1 {
-        let day = if task.all_day {
-            task.all_day_start
-                .parse::<NaiveDate>()
-                .map_err(|_| invalid())?
-                .day()
+        let civil = if task.all_day {
+            task.all_day_start.as_str()
         } else {
-            instant(task.due_date)
-                .or(instant(task.start_date))
-                .map_or(1, |t| t.day())
+            ""
         };
+        let day = monthly_day(civil, task.due_date, task.start_date)?;
         let _ = writeln!(doc, "RRULE:FREQ=MONTHLY;BYMONTHDAY={day:02}");
     } else if let Some(seconds) = task.repeat_after.filter(|s| *s > 0)
         && let Some((freq, interval)) = INTERVALS.iter().find(|(_, i)| *i > 0 && seconds % i == 0)
@@ -203,6 +207,7 @@ pub(super) async fn contents(
     db: &mut PgConnection,
     acl: &Access,
     members: &[Member],
+    filter: Option<&filter::Filter>,
 ) -> Result<BTreeMap<i64, String>> {
     if members.iter().map(|m| m.bytes).sum::<i64>() > MAX_OUTPUT as i64 {
         return Err(limit());
@@ -247,15 +252,21 @@ pub(super) async fn contents(
         for a in alarms {
             extra.entry(a.task_id).or_default().alarms.push(a);
         }
+        let filter = filter.cloned().unwrap_or_default();
         let batch = crate::markup::convert(move || {
             let mut rows = Vec::with_capacity(tasks.len());
             for task in tasks {
+                if !filter.matches_dates(&task)? {
+                    continue;
+                }
                 let body = todo(&task, extra.remove(&task.id).unwrap_or_default())?;
                 total += body.len();
                 if total > MAX_OUTPUT {
                     return Err(limit());
                 }
-                rows.push((task.id, body));
+                if filter.matches_text(&body) {
+                    rows.push((task.id, body));
+                }
             }
             Ok((total, rows))
         })

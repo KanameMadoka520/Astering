@@ -7,6 +7,7 @@ use crate::{
     mutations::{self, Op},
     tasks::{labels, lifecycle, relations},
 };
+use chrono::Datelike;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
@@ -15,6 +16,56 @@ fn validate(uid: &str) -> Result<()> {
         return Err(invalid());
     }
     Ok(())
+}
+
+#[derive(Default, sqlx::FromRow)]
+struct Prior {
+    body: Option<String>,
+    repeat_mode: i32,
+    repeat_after: Option<i64>,
+    civil: String,
+    due_date: Option<NaiveDateTime>,
+    start_date: Option<NaiveDateTime>,
+}
+
+// BYMONTHDAY is not stored separately. Check the merged input before a
+// completion can advance January 31 to the last day of February.
+fn validate_month(edit: &Edit, prior: &Prior, site: chrono_tz::Tz) -> Result<()> {
+    let Some(day) = edit.month_day else {
+        return Ok(());
+    };
+    let civil = edit
+        .fields
+        .get("all_day_start")
+        .and_then(Value::as_str)
+        .unwrap_or(&prior.civil);
+    let instant = |key: &str, original| match edit.fields.get(key) {
+        None => Ok(original),
+        Some(value) => serde_json::from_value::<Option<DateTime<Utc>>>(value.clone())
+            .map(|t| t.map(|t| t.naive_utc()))
+            .map_err(|_| invalid()),
+    };
+    let due = instant("due_date", prior.due_date)?;
+    let start = instant("start_date", prior.start_date)?;
+    if day == calendar::monthly_day(civil, due, start)? {
+        return Ok(());
+    }
+    // .81 rendered timed RRULEs from the deadline in the service zone,
+    // including day 01 of its year-one sentinel when only DTSTART was set.
+    // Tolerate an unchanged echo, never use that day to reschedule a task.
+    let active = |t: Option<NaiveDateTime>| t.map(|t| t.and_utc()).filter(|t| t.timestamp() > 0);
+    if prior.repeat_mode == 1
+        && prior.civil.is_empty()
+        && civil.is_empty()
+        && active(due) == active(prior.due_date)
+        && active(start) == active(prior.start_date)
+        && (active(due).is_none() || edit.fields.contains_key("due_date"))
+        && (active(start).is_none() || edit.fields.contains_key("start_date"))
+        && day == active(due).map_or(1, |d| d.with_timezone(&site).day())
+    {
+        return Ok(());
+    }
+    Err(Problem::unsupported())
 }
 
 pub(super) async fn store(
@@ -26,7 +77,8 @@ pub(super) async fn store(
     body: Option<&[u8]>,
 ) -> Result<Response> {
     validate(&uid)?;
-    let parsed = body.map(|b| parse::edit(b, &uid)).transpose()?;
+    let site = app.0.timezone.parse().unwrap_or(chrono_tz::UTC);
+    let parsed = body.map(|b| parse::edit(b, &uid, site)).transpose()?;
     let mut tx = app.write(actor, p).await?;
     let current: Vec<(TaskId, NaiveDateTime)> = sqlx::query_as(
         "SELECT id,updated FROM tasks
@@ -49,7 +101,7 @@ pub(super) async fn store(
         return Ok(StatusCode::NO_CONTENT.into_response());
     };
     let id = if let Some((id, _)) = current.first() {
-        prepare(&mut tx, actor, p, *id, &mut edit).await?;
+        prepare(&mut tx, actor, p, *id, &mut edit, site).await?;
         let ops = edit
             .fields
             .into_iter()
@@ -70,6 +122,7 @@ pub(super) async fn store(
         if sqlx::query_scalar::<_,bool>("SELECT exists(SELECT FROM tasks WHERE uid=$1 AND deleted_at IS NULL AND project_id=ANY($2))").bind(&uid).bind(visible).fetch_one(&mut *tx).await?{
             return Err(missing())
         }
+        validate_month(&edit, &Prior::default(), site)?;
         prepare_html(&mut tx, actor, &mut edit, None).await?;
         create(&mut tx, actor, p, &uid, json!(edit.fields)).await?
     };
@@ -161,19 +214,23 @@ async fn prepare(
     p: ProjectId,
     id: TaskId,
     edit: &mut Edit,
+    site: chrono_tz::Tz,
 ) -> Result<()> {
-    let (body, mode, seconds): (Option<String>, i32, Option<i64>) = sqlx::query_as(
-        "SELECT CASE WHEN $3 THEN description END, repeat_mode, repeat_after
-                       FROM tasks WHERE id=$1 AND project_id=$2 AND deleted_at IS NULL",
+    let prior: Prior = sqlx::query_as(
+        "SELECT CASE WHEN $3 THEN description END AS body, repeat_mode, repeat_after,
+                CASE WHEN all_day THEN all_day_start ELSE '' END AS civil, due_date, start_date
+           FROM tasks WHERE id=$1 AND project_id=$2 AND deleted_at IS NULL",
     )
     .bind(id)
     .bind(p)
     .bind(edit.fields.contains_key("description"))
     .fetch_one(&mut *db)
     .await?;
-    prepare_html(db, actor, edit, body).await?;
+    validate_month(edit, &prior, site)?;
+    prepare_html(db, actor, edit, prior.body).await?;
     // The exported INTERVAL cannot encode .81's repeat-from-completion mode.
-    if mode == 2 && edit.fields.get("repeat_after") == Some(&json!(seconds)) {
+    if prior.repeat_mode == 2 && edit.fields.get("repeat_after") == Some(&json!(prior.repeat_after))
+    {
         edit.fields.remove("repeat_mode");
     }
     if let Some(Value::Array(reminders)) = edit.fields.get_mut("reminders") {

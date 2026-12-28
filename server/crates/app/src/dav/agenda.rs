@@ -238,7 +238,7 @@ pub(super) async fn download(
     if !condition(headers, Some(&tag), true)? {
         return Ok((StatusCode::NOT_MODIFIED, [(header::ETAG, tag)]).into_response());
     }
-    let docs = calendar::contents(db, acl, &members).await?;
+    let docs = calendar::contents(db, acl, &members, None).await?;
     let output = calendar::wrap(
         (!one).then_some(project),
         members

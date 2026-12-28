@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 #[derive(Default)]
 pub(super) struct Edit {
     pub fields: BTreeMap<&'static str, Value>,
+    pub month_day: Option<u32>,
     pub labels: Option<BTreeSet<String>>,
     pub edges: BTreeSet<(&'static str, String)>,
 }
@@ -36,7 +37,7 @@ impl Field {
         }
         Ok(day)
     }
-    fn instant(&self) -> Result<Option<DateTime<Utc>>> {
+    fn instant(&self, site: chrono_tz::Tz) -> Result<Option<DateTime<Utc>>> {
         if self.value.is_empty() {
             return Ok(None);
         }
@@ -49,13 +50,19 @@ impl Field {
             return Err(invalid());
         }
         let zone = self.param("TZID");
-        let value = if zone.is_empty() {
-            local.and_utc()
-        } else {
-            if self.value.ends_with('Z') {
+        let value = if self.value.ends_with('Z') {
+            if !zone.is_empty() {
                 return Err(invalid());
             }
-            let zone: chrono_tz::Tz = zone.parse().map_err(|_| invalid())?;
+            local.and_utc()
+        } else {
+            // .81 treats floating values as local to the service, independent
+            // of both the account zone and the server process environment.
+            let zone = if zone.is_empty() {
+                site
+            } else {
+                zone.parse().map_err(|_| invalid())?
+            };
             zone.from_local_datetime(&local)
                 .earliest()
                 .ok_or_else(invalid)?
@@ -86,7 +93,7 @@ fn values(raw: &str, split: bool) -> Vec<String> {
     list.push(part);
     list
 }
-fn unescape(raw: &str) -> String {
+pub(super) fn unescape(raw: &str) -> String {
     values(raw, false).pop().unwrap_or_default()
 }
 fn period(raw: &str) -> Result<i64> {
@@ -200,6 +207,10 @@ fn parse_lines(raw: &str) -> Result<Lines> {
             }
             _ if scope.is_none() => return Err(invalid()),
             _ if !matches!(scope, Some("VTODO" | "VALARM")) => continue,
+            "EXDATE" | "EXRULE" | "RDATE" | "RECURRENCE-ID" if scope == Some("VTODO") => {
+                // Applying an exception to the one stored task would change the entire series.
+                return Err(Problem::unsupported());
+            }
             _ => {}
         }
         if !matches!(
@@ -267,7 +278,7 @@ fn parse_lines(raw: &str) -> Result<Lines> {
 }
 
 type Fields = BTreeMap<&'static str, Value>;
-fn dates(input: &BTreeMap<String, Field>, fields: &mut Fields) -> Result<()> {
+fn dates(input: &BTreeMap<String, Field>, fields: &mut Fields, site: chrono_tz::Tz) -> Result<()> {
     let start = input.get("DTSTART");
     let due = input.get("DUE");
     let end = input.get("DTEND");
@@ -309,7 +320,7 @@ fn dates(input: &BTreeMap<String, Field>, fields: &mut Fields) -> Result<()> {
             ("end_date", Value::Null),
         ]);
         if let Some(f) = input.get("X-VIKUNJA-DUE") {
-            fields.insert("due_date", json!(f.instant()?));
+            fields.insert("due_date", json!(f.instant(site)?));
         }
         return Ok(());
     }
@@ -322,7 +333,7 @@ fn dates(input: &BTreeMap<String, Field>, fields: &mut Fields) -> Result<()> {
     }
     for (field, key) in [(start, "start_date"), (due, "due_date"), (end, "end_date")] {
         if let Some(f) = field {
-            fields.insert(key, json!(f.instant()?));
+            fields.insert(key, json!(f.instant(site)?));
         }
     }
     if let Some(d) = duration {
@@ -330,7 +341,10 @@ fn dates(input: &BTreeMap<String, Field>, fields: &mut Fields) -> Result<()> {
         if seconds <= 0 || end.is_some() {
             return Err(invalid());
         }
-        let begin = start.ok_or_else(invalid)?.instant()?.ok_or_else(invalid)?;
+        let begin = start
+            .ok_or_else(invalid)?
+            .instant(site)?
+            .ok_or_else(invalid)?;
         let finish = begin
             .checked_add_signed(Duration::seconds(seconds))
             .filter(|t| t.year() <= 9998)
@@ -339,10 +353,10 @@ fn dates(input: &BTreeMap<String, Field>, fields: &mut Fields) -> Result<()> {
     }
     Ok(())
 }
-fn recurrence(raw: &str, fields: &mut Fields) -> Result<()> {
-    let mut interval = 1;
+fn recurrence(raw: &str, fields: &mut Fields) -> Result<Option<u32>> {
+    let mut interval = None;
     let mut unit = None;
-    let mut month_day = false;
+    let mut month_day = None;
     for pair in raw.split(';') {
         let (k, v) = pair.split_once('=').ok_or_else(invalid)?;
         match k {
@@ -355,21 +369,28 @@ fn recurrence(raw: &str, fields: &mut Fields) -> Result<()> {
                         .1,
                 )
             }
-            "INTERVAL" => {
-                interval = v
-                    .parse::<i64>()
-                    .ok()
-                    .filter(|v| *v > 0)
-                    .ok_or_else(invalid)?
+            "INTERVAL" if interval.is_none() => {
+                interval = Some(
+                    v.parse::<i64>()
+                        .ok()
+                        .filter(|v| *v > 0)
+                        .ok_or_else(invalid)?,
+                )
             }
-            "BYMONTHDAY" if v.parse::<u8>().is_ok_and(|v| (1..=31).contains(&v)) => {
-                month_day = true
+            "BYMONTHDAY" if month_day.is_none() => {
+                month_day = Some(
+                    v.parse::<u32>()
+                        .ok()
+                        .filter(|v| (1..=31).contains(v))
+                        .ok_or_else(Problem::unsupported)?,
+                );
             }
             _ => return Err(Problem::unsupported()),
         }
     }
     let unit = unit.ok_or_else(invalid)?;
-    if (unit == 0 && interval != 1) || (unit != 0 && month_day) {
+    let interval = interval.unwrap_or(1);
+    if (unit == 0 && interval != 1) || (unit != 0 && month_day.is_some()) {
         return Err(Problem::unsupported());
     }
     fields.insert(
@@ -377,9 +398,9 @@ fn recurrence(raw: &str, fields: &mut Fields) -> Result<()> {
         json!(unit.checked_mul(interval).ok_or_else(invalid)?),
     );
     fields.insert("repeat_mode", json!(i64::from(unit == 0)));
-    Ok(())
+    Ok(month_day)
 }
-pub(super) fn edit(input: &[u8], uid: &str) -> Result<Edit> {
+pub(super) fn edit(input: &[u8], uid: &str, site: chrono_tz::Tz) -> Result<Edit> {
     let doc = parse_lines(std::str::from_utf8(input).map_err(|_| invalid())?)?;
     let mut edit = Edit::default();
     let fields = &mut edit.fields;
@@ -412,7 +433,7 @@ pub(super) fn edit(input: &[u8], uid: &str) -> Result<Edit> {
             json!(status.value.eq_ignore_ascii_case("COMPLETED")),
         );
     } else if let Some(t) = f.get("COMPLETED") {
-        fields.insert("done", json!(t.instant()?.is_some()));
+        fields.insert("done", json!(t.instant(site)?.is_some()));
     }
     if let Some(p) = f.get("PRIORITY") {
         let n = p.value.parse::<usize>().map_err(|_| invalid())?;
@@ -438,9 +459,9 @@ pub(super) fn edit(input: &[u8], uid: &str) -> Result<Edit> {
             }
         }
     }
-    dates(f, fields)?;
+    dates(f, fields, site)?;
     if let Some(rule) = f.get("RRULE") {
-        recurrence(&rule.value, fields)?
+        edit.month_day = recurrence(&rule.value, fields)?;
     }
     if !doc.categories.is_empty() {
         let mut names = BTreeSet::new();
@@ -473,7 +494,7 @@ pub(super) fn edit(input: &[u8], uid: &str) -> Result<Edit> {
         let mut alarms = Vec::new();
         for a in doc.alarms {
             let alarm = if a.param("VALUE") == "DATE-TIME" {
-                json!({"reminder":a.instant()?.ok_or_else(invalid)?})
+                json!({"reminder":a.instant(site)?.ok_or_else(invalid)?})
             } else {
                 let anchor = if a.param("RELATED") == "END" {
                     if fields.get("due_date").is_some_and(|v| !v.is_null())

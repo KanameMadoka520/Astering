@@ -2,6 +2,7 @@
 //! dereferenced. Property names are only taken from parsed element names.
 use super::{
     agenda::{Collection, Member, Selection},
+    calendar::filter::Filter,
     *,
 };
 use std::{collections::BTreeSet, fmt::Write};
@@ -39,6 +40,7 @@ pub(super) struct Query {
     token: Option<String>,
     hrefs: Vec<String>,
     skip: bool,
+    filter: Option<Filter>,
 }
 
 fn xml(status: StatusCode, text: String) -> Response {
@@ -88,6 +90,7 @@ impl Query {
             token: None,
             hrefs: vec![],
             skip: false,
+            filter: None,
         };
         let raw = std::str::from_utf8(data).map_err(|_| invalid())?.trim();
         if raw.is_empty() && method == "PROPFIND" {
@@ -127,9 +130,20 @@ impl Query {
                 query.token = Some(el.text().unwrap_or_default().trim().to_owned());
             } else if el.has_tag_name((D, "sync-level")) && el.text() != Some("1") {
                 return Err(invalid());
-            } else if el.has_tag_name((C, "filter")) {
+            } else if el.has_tag_name((C, "filter")) && query.kind == Operation::Query {
+                if query.filter.is_some() {
+                    return Err(invalid());
+                }
                 query.skip = el.descendants().any(|e| {
-                    e.has_tag_name((C, "comp-filter")) && e.attribute("name") == Some("VEVENT")
+                    e.has_tag_name((C, "comp-filter"))
+                        && matches!(e.attribute("name"), Some("VEVENT" | "VJOURNAL"))
+                });
+                // Event clients often probe every collection with a date
+                // range. This task-only collection has no matching events.
+                query.filter = Some(if query.skip {
+                    Filter::default()
+                } else {
+                    Filter::read(el, C)?
                 });
             }
         }
@@ -234,7 +248,7 @@ impl Query {
                     calendar: project,
                     zone,
                 };
-                let members = if self.skip {
+                let mut members = if self.skip {
                     vec![]
                 } else {
                     selected.members(db, filter, after).await?
@@ -242,11 +256,15 @@ impl Query {
                 if requested.is_some() && members.is_empty() {
                     return Err(missing());
                 }
+                if let Some(filter) = &self.filter {
+                    members.retain(|member| filter.matches_uid(&member.uid));
+                }
                 let with_data = !self.names
                     && self.kind != Operation::Patch
                     && (self.wants(C, "calendar-data") || self.wants(D, "getcontentlength"));
-                let docs = if with_data {
-                    calendar::contents(db, acl, &members).await?
+                let needs_docs = with_data || self.filter.as_ref().is_some_and(Filter::needs_doc);
+                let docs = if needs_docs {
+                    calendar::contents(db, acl, &members, self.filter.as_ref()).await?
                 } else {
                     BTreeMap::new()
                 };
@@ -257,7 +275,10 @@ impl Query {
                         page.absent(&path)?;
                         continue;
                     }
-                    let doc = if let Some(body) = docs.get(&member.id) {
+                    if needs_docs && !docs.contains_key(&member.id) {
+                        continue;
+                    }
+                    let doc = if with_data && let Some(body) = docs.get(&member.id) {
                         Some(calendar::wrap(None, std::iter::once(body.as_str()))?)
                     } else {
                         None

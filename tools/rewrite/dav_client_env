@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Debian 13 amd64 optional offline runner. Call through tools/rewrite/lab.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../.."
+: "${LAB_PG:?use tools/rewrite/lab run tools/rewrite/dav_client_env}"
+: "${ASTERING_LAB_DIR:?set ASTERING_LAB_DIR to the private laboratory directory}"
+client="$(realpath -e "$ASTERING_LAB_DIR/dav-client-139")"
+run="$(mktemp -d "$client/scan-XXXXXXXX")"
+trap 'rm -rf -- "$run"' EXIT
+unset PYTHONPATH PYTHONHOME LD_LIBRARY_PATH
+export PYTHONNOUSERSITE=1
+python3 -m venv --without-pip --system-site-packages "$run/venv"
+# Hashes checked against the Debian archive index, without installing packages.
+cat >"$run/SHA256SUMS" <<'PACKAGES'
+c8e5a745ca3afaa079b01e0c00d80a241101d1ab840407fcd4bb423de3326160  libxslt1.1_1.1.35-1.2+deb13u3_amd64.deb
+adc81abb776a851fe103fa986fefddd9ed82a6a46e42826fbb82642261bcf556  python3-caldav_1.3.9-1_all.deb
+739d0fd19fb37f05090c1336a274de3d399e206bc7d0cb0f0c6c701131c49a78  python3-icalendar_6.0.1-2_all.deb
+d3d2ae79d21d2433305a69d28bddf226331b3c13b5e53b71443f18366a425045  python3-lxml_5.4.0-1_amd64.deb
+a5aa854697849a1e59737373795114587e2325f1d3f9c9a87092254ca88e58fd  python3-pytz_2025.2-3_all.deb
+65d0c71a07295425386ffcee49594ee97ea642fbc1145448d21da37c911f0c53  python3-recurring-ical-events_3.3.3-2_all.deb
+062d91bbe3370dfb72d40d6157e253a75d7f1ef7d23f99acf212019ee7e1983a  python3-tz_2025.2-3_all.deb
+b15baa3caa80112451332d60e8bdc9a5d60266c920551f7c6ae253dd77d5e044  python3-tzlocal_5.3.1-1_all.deb
+21b27b4535f35cf4b09a220d494988ce5ed51dd04f49ed4c08f87aa8d843d787  python3-vobject_0.9.8+dfsg-2_all.deb
+4eeb24bae3a365a9e82940acac722e888b0f64bd47c2615238fb3898352ceb21  python3-x-wr-timezone_1.0.1-1_all.deb
+PACKAGES
+(
+  cd "$client/pkg"
+  sha256sum --strict --quiet --check "$run/SHA256SUMS"
+  while read -r hash file; do
+    dpkg-deb --extract "$file" "$run/repo"
+  done <"$run/SHA256SUMS"
+)
+printf '%s\n' "$run/repo/usr/lib/python3/dist-packages" >"$run/venv/lib/python3.13/site-packages/caldav.pth"
+LD_LIBRARY_PATH="$run/repo/usr/lib/x86_64-linux-gnu" "$run/venv/bin/python" -Bu tools/rewrite/dav_client.py

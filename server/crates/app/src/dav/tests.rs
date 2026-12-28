@@ -7,6 +7,7 @@ fn task(body: &str) -> Result<parse::Edit> {
         )
         .as_bytes(),
         "item",
+        chrono_tz::UTC,
     )
 }
 #[test]
@@ -53,6 +54,48 @@ fn date_period_and_alarm_precedence() {
     );
 }
 #[test]
+fn floating_dates_follow_the_service_calendar() {
+    let task = |body: &str| {
+        parse::edit(
+            format!("BEGIN:VCALENDAR\nBEGIN:VTODO\n{body}\nEND:VTODO\nEND:VCALENDAR\n").as_bytes(),
+            "floating",
+            chrono_tz::Europe::Berlin,
+        )
+    };
+    let t = task("DTSTART:20280606T081500\nDUE:20280606T091500Z\nBEGIN:VALARM\nTRIGGER;VALUE=DATE-TIME:20280606T080000\nEND:VALARM").unwrap();
+    assert_eq!(t.fields["start_date"], json!("2028-06-06T06:15:00Z"));
+    assert_eq!(t.fields["due_date"], json!("2028-06-06T09:15:00Z"));
+    assert_eq!(
+        t.fields["reminders"][0]["reminder"],
+        json!("2028-06-06T06:00:00Z")
+    );
+    let t = task("DTSTART:20280106T081500\nDURATION:PT1H").unwrap();
+    assert_eq!(t.fields["end_date"], json!("2028-01-06T08:15:00Z"));
+    assert!(task("DTSTART:20280326T021500").is_err());
+    assert_eq!(
+        task("DTSTART:20281029T021500").unwrap().fields["start_date"],
+        json!("2028-10-29T00:15:00Z")
+    );
+    assert_eq!(
+        task("DTSTART;TZID=Asia/Shanghai:20280606T081500")
+            .unwrap()
+            .fields["start_date"],
+        json!("2028-06-06T00:15:00Z")
+    );
+}
+#[test]
+fn event_and_journal_probes_accept_ranges_without_vtodo_validation() {
+    for kind in ["VEVENT", "VJOURNAL"] {
+        let query = format!(
+            r#"<calendar-query xmlns="urn:ietf:params:xml:ns:caldav">
+            <filter><comp-filter name="VCALENDAR"><comp-filter name="{kind}">
+            <time-range start="20280605T000000Z" end="20280607T000000Z"/>
+            </comp-filter></comp-filter></filter></calendar-query>"#
+        );
+        assert!(xml::Query::read("REPORT", query.as_bytes(), true).is_ok());
+    }
+}
+#[test]
 fn reject_ambiguous_documents_and_entity_expansion() {
     for payload in [
         "UID:other",
@@ -61,6 +104,11 @@ fn reject_ambiguous_documents_and_entity_expansion() {
         "DTSTART;VALUE=DATE:20240301\r\nDUE;VALUE=DATE:20240229",
         "DTSTART;TZID=Invalid/None:20260101T040000",
         "RRULE:FREQ=SECONDLY;INTERVAL=9223372036854775808",
+        "RRULE:FREQ=MONTHLY;BYMONTHDAY=1;BYMONTHDAY=2",
+        "RRULE:FREQ=WEEKLY;INTERVAL=2;INTERVAL=1",
+        "RRULE:FREQ=DAILY\r\nEXDATE:20260601T000000Z",
+        "RECURRENCE-ID:20260601T000000Z",
+        "RDATE:20260601T000000Z",
         "DTSTART:20260101T123000Z\r\nDURATION:P999999999999D",
         "DTSTART:bad",
         "BEGIN:VALARM\r\nACTION:DISPLAY\r\nEND:VALARM",
@@ -75,6 +123,7 @@ fn reject_ambiguous_documents_and_entity_expansion() {
         )
         .is_err()
     );
+    assert!(xml::Query::read("REPORT", br#"<calendar-query xmlns="urn:ietf:params:xml:ns:caldav"><filter><comp-filter name="VTODO"><time-range start="20260102T000000Z" end="20260101T000000Z"/></comp-filter></filter></calendar-query>"#, true).is_err());
     assert!(xml::Query::read("REPORT",br#"<D:sync-collection xmlns:D="DAV:"><D:sync-token/><D:sync-token/></D:sync-collection>"#,false).is_err());
 }
 #[test]
@@ -84,7 +133,9 @@ fn folded_utf8_and_article_formatting() {
     let body = calendar::wrap(None, std::iter::once(item.as_str())).unwrap();
     assert!(body.lines().all(|l| l.len() <= 75));
     assert_eq!(
-        parse::edit(body.as_bytes(), "a").unwrap().fields["title"],
+        parse::edit(body.as_bytes(), "a", chrono_tz::UTC)
+            .unwrap()
+            .fields["title"],
         json!(title)
     );
     assert_eq!(
