@@ -79,6 +79,9 @@ CHECKPOINTS = {
         "ready", "waiting to write in the first conversation", "independent conversation streaming",
         "separate project write refused", "only the first project received a verified task write",
     ],
+    "web-background": [
+        "ready", "loopback image omitted from safe source list", "unlisted source rejected before a project or Drive write",
+    ],
     "delivery": ["ready", "original model stream held for steering"],
     "pending-draft": ["ready", "original model stream held for steering"],
     "landscape": ["ready", "finished profile", "finished drive", "finished rename", "finished export", "finished image"],
@@ -151,7 +154,7 @@ def main(suite):
         secret = secrets.token_hex(32)
         documents = {"token": secret.encode()}
         program = PEER.read_text()
-        if suite in ("files", "landscape", "scope", "sources", "dock", "aloud", "shared-chat", "compass-edit", "note-create", "note-delete", "parallel"):
+        if suite in ("files", "landscape", "scope", "sources", "dock", "aloud", "shared-chat", "compass-edit", "note-create", "note-delete", "parallel", "web-background"):
             documents["common"] = program.encode()
             program = Path(__file__).with_name(f"arona_{suite.replace('-', '_')}_peer.py").read_text()
         with private_peer(work, DOMAIN, program, documents) as (
@@ -163,7 +166,7 @@ def main(suite):
             )
             if suite in ("background", "files", "landscape"):
                 connection["input_types"] = ["text", "image"]
-            if suite == "sources":
+            if suite in ("sources", "web-background"):
                 connection["web_search_protocol"] = "openai-chat"
             permitted = dict(
                 user_id=users[0]["uid"], connection_id=CONNECTION,
