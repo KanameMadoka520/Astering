@@ -72,7 +72,7 @@ async function desktop(writer, tasks) {
 	await expect(due).toContainText('Due dates only this year')
 	await expect(due.locator('i.mark')).toHaveCount(1)
 	await expect(due.locator('.bar')).toHaveCount(0)
-	await expect(p.getByText('1 undated tasks excluded')).toBeVisible()
+	await expect(p.getByText('1 undated task excluded')).toBeVisible()
 	const filter = p.getByRole('combobox', { name: 'Project status' })
 	await filter.selectOption('archived')
 	await expect(rows).toHaveCount(1)
@@ -83,7 +83,10 @@ async function desktop(writer, tasks) {
 	await filter.selectOption('all')
 	await expect(rows).toHaveCount(2)
 	const picked = day(p, year + '-02-05')
-	await expect(picked).toHaveAttribute('aria-label', /1 due across 1 projects/)
+	await expect(picked).toHaveAttribute(
+		'aria-label',
+		/1 project scheduled · \d+ elapsed · 1 due across 1 project$/,
+	)
 	await picked.click()
 	await expect.poll(() => criteria(p, 'day')).toBe(year + '-02-05')
 	await expect(picked).toHaveAttribute('aria-pressed', 'true')

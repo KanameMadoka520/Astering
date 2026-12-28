@@ -182,7 +182,10 @@ export function calendar(year: number, days: Record<string, ProjectTimelineDay |
 }
 
 export function daySummary(cell: Cell, lang: Lang, lifecycle: boolean) {
-	if (lifecycle) return lang === 'zh-CN' ? cell.count + ' 次项目事件' : cell.count + ' project events'
+	if (lifecycle)
+		return lang === 'zh-CN'
+			? cell.count + ' 次项目事件'
+			: cell.count + (cell.count === 1 ? ' project event' : ' project events')
 	return lang === 'zh-CN'
 		? '排期 ' +
 				cell.count +
@@ -194,11 +197,11 @@ export function daySummary(cell: Cell, lang: Lang, lifecycle: boolean) {
 				cell.projects +
 				' 个项目）'
 		: cell.count +
-				' projects scheduled · ' +
+				(cell.count === 1 ? ' project scheduled · ' : ' projects scheduled · ') +
 				cell.elapsed +
 				' elapsed · ' +
 				cell.due +
 				' due across ' +
 				cell.projects +
-				' projects'
+				(cell.projects === 1 ? ' project' : ' projects')
 }

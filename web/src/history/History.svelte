@@ -418,15 +418,27 @@
 					<strong>{zh ? '当前筛选范围 · 所有年份' : 'All years within current filters'}</strong>
 					{#if timeline.undated_tasks}<span>
 							{timeline.undated_tasks}
-							{zh ? '个任务无日期，未纳入' : 'undated tasks excluded'}
+							{zh
+								? '个任务无日期，未纳入'
+								: timeline.undated_tasks === 1
+									? 'undated task excluded'
+									: 'undated tasks excluded'}
 						</span>{/if}
 					{#if timeline.incomplete_tasks}<span>
 							{timeline.incomplete_tasks}
-							{zh ? '个缺开始或结束且无截止日期，未纳入' : 'incomplete ranges excluded'}
+							{zh
+								? '个缺开始或结束且无截止日期，未纳入'
+								: timeline.incomplete_tasks === 1
+									? 'incomplete range excluded'
+									: 'incomplete ranges excluded'}
 						</span>{/if}
 					{#if timeline.invalid_tasks}<span>
 							{timeline.invalid_tasks}
-							{zh ? '个日期无效，有效截止点仍保留' : 'invalid dates, valid deadlines retained'}
+							{zh
+								? '个日期无效，有效截止点仍保留'
+								: timeline.invalid_tasks === 1
+									? 'invalid date, valid deadlines retained'
+									: 'invalid dates, valid deadlines retained'}
 						</span>{/if}
 				</div>
 			{/if}
