@@ -1,7 +1,7 @@
 //! Decode once, then stream a bounded CSV reader. The header is consumed
 //! separately. skip_rows always refers to data records, including quoted ones.
 use super::sources::{Label, Project, Task};
-use crate::{Problem, Result};
+use crate::{Problem, Result, object::Object};
 use axum::http::StatusCode;
 use chrono::{DateTime, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use chrono_tz::Tz;
@@ -104,11 +104,12 @@ pub(super) struct Config {
     date_format: String,
     #[serde(default)]
     skip_rows: usize,
+    #[serde(deserialize_with = "crate::object::array")]
     mapping: Vec<Mapping>,
 }
 impl Config {
     pub(super) fn parse(text: &str) -> Result<Self> {
-        let mut c: Config = serde_json::from_str(text).map_err(|_| CONFIG)?;
+        let Object(mut c): Object<Config> = serde_json::from_str(text).map_err(|_| CONFIG)?;
         if c.delimiter.is_empty() {
             c.delimiter = ",".into()
         }
@@ -513,6 +514,19 @@ mod tests {
         assert!(detect(b"\xff\xfe\x13").is_err());
         assert!(detect(&[b','; 8192]).is_err());
         assert!(detect(format!("Title\n{}", "a\n".repeat(100001)).as_bytes()).is_err());
+    }
+    #[test]
+    fn config_and_each_mapping_require_field_names() {
+        assert!(
+            Config::parse(r#"[";","", "",0,[{"column_index":0,"attribute":"title"}]]"#).is_err()
+        );
+        assert!(Config::parse(r#"{"mapping":[[0,"title"]]}"#).is_err());
+        assert!(
+            Config::parse(
+                r#"{"mapping":[{"column_index":0,"column_name":"名称","attribute":"title"}]}"#
+            )
+            .is_ok()
+        );
     }
     #[test]
     fn date_order_and_offset() {

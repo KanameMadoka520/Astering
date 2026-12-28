@@ -95,7 +95,7 @@ async fn atomic_import() {
         let mut headers=HeaderMap::new();
         headers.insert(header::AUTHORIZATION,token.parse().unwrap());
         let actor=AccountActor::Human(crate::Actor(app.0.auth.authenticate(&headers).await.unwrap()));
-        let run=claim(&app,actor.id(),"vikunja-file").await.unwrap();
+        let run=claim(&app,&actor,"vikunja-file").await.unwrap();
         // Last-step ownership mismatch must undo every row and staged file.
         let result=write(&app,&actor,projects(),run+1,extras(),true).await;
         assert!(matches!(result,Err(Problem::Request(axum::http::StatusCode::FORBIDDEN,..))),"{result:?}");

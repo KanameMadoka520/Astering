@@ -3,6 +3,10 @@
 use super::Transport;
 use super::{Client, Problem, Provider, Result, UPSTREAM, auth_header, read_body};
 use crate::config::setting;
+use crate::{
+    Application,
+    access::{AccountActor, Subject},
+};
 use axum::http::StatusCode;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::Deserialize;
@@ -163,7 +167,8 @@ impl Registry {
     pub(in crate::imports) async fn exchange(
         &self,
         name: &str,
-        uid: i64,
+        app: &Application,
+        actor: &AccountActor,
         state: &str,
         code: String,
     ) -> Result<Client> {
@@ -176,7 +181,8 @@ impl Registry {
         {
             return Err(STATE);
         }
-        let grant = self.consume(name, uid, state)?;
+        let grant = self.consume(name, actor.id(), state)?;
+        crate::imports::check_available(app, actor).await?;
         let token = cfg.token(&code, &grant.verifier, self.transport).await?;
         let header = auth_header(cfg.provider, &cfg.client, &token)?;
         Ok(Client::new(cfg.provider, header, self.transport))

@@ -1,23 +1,32 @@
 use super::*;
+use crate::object::Object;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::collections::{HashMap, HashSet};
+// Keep the streaming item bound and null-list compatibility. Only records
+// require names. Card label IDs remain a list of strings.
+fn records<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+    de: D,
+) -> std::result::Result<Vec<T>, D::Error> {
+    bounded::<Object<T>, _>(de).map(|rows| rows.into_iter().map(|Object(row)| row).collect())
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct Board {
     title: String,
-    #[serde(deserialize_with = "bounded")]
+    #[serde(deserialize_with = "records")]
     lists: Vec<List>,
-    #[serde(deserialize_with = "bounded")]
+    #[serde(deserialize_with = "records")]
     labels: Vec<Tag>,
-    #[serde(deserialize_with = "bounded")]
+    #[serde(deserialize_with = "records")]
     cards: Vec<Card>,
-    #[serde(deserialize_with = "bounded")]
+    #[serde(deserialize_with = "records")]
     checklists: Vec<Checklist>,
-    #[serde(deserialize_with = "bounded")]
+    #[serde(deserialize_with = "records")]
     checklist_items: Vec<Item>,
-    #[serde(deserialize_with = "bounded")]
+    #[serde(deserialize_with = "records")]
     comments: Vec<Post>,
-    #[serde(deserialize_with = "bounded")]
+    #[serde(deserialize_with = "records")]
     attachments: Vec<File>,
 }
 #[derive(Default, Deserialize)]
@@ -128,7 +137,7 @@ fn unique<'a>(ids: impl Iterator<Item = &'a str>) -> Result<()> {
     Ok(())
 }
 pub(super) fn parse(bytes: &[u8]) -> Result<Vec<Project>> {
-    let mut board: Board = serde_json::from_slice(bytes).map_err(|_| invalid())?;
+    let Object(mut board): Object<Board> = serde_json::from_slice(bytes).map_err(|_| invalid())?;
     let count = board.lists.len()
         + board.labels.len()
         + board.cards.len()
@@ -272,6 +281,13 @@ mod tests {
         assert!(p.tasks.iter().any(|t| !t.comments.is_empty()));
     }
 
+    #[test]
+    fn rejects_positional_records_but_accepts_legacy_null_collections() {
+        assert!(parse(br#"["board",null,null,null]"#).is_err());
+        assert!(parse(br#"{"cards":[["a","card"]]}"#).is_err());
+        assert!(parse(br#"{"comments":[["a","body"]]}"#).is_err());
+        assert!(parse(br#"{"lists":null,"cards":[{"_id":"a","labelIds":["x"]}]}"#).is_ok());
+    }
     #[test]
     fn attachment_and_repeated_id() {
         let v=parse(br#"{"cards":[{"_id":"a","title":"A","labelIds":null}],"attachments":[{"cardId":"a","file":"aGVsbG8=","name":"hi.txt","type":"text/plain"}]}"#).unwrap();

@@ -78,19 +78,13 @@ pub(super) fn routes(limit: usize, registry: &Registry) -> Router<Application> {
                           actor: Actor,
                           NamedJson(receipt): NamedJson<Receipt>| async move {
                         let slot = permit()?;
+                        let actor = AccountActor::Human(actor);
                         let client = app
                             .0
                             .migrations
-                            .exchange(provider, actor.id(), &receipt.state, receipt.code)
+                            .exchange(provider, &app, &actor, &receipt.state, receipt.code)
                             .await?;
-                        start(
-                            app,
-                            AccountActor::Human(actor),
-                            provider,
-                            Work::Cloud(client),
-                            slot,
-                        )
-                        .await
+                        start(app, actor, provider, Work::Cloud(client), slot).await
                     },
                 )
                 .layer(DefaultBodyLimit::max(16 * 1024)),
@@ -136,22 +130,51 @@ async fn status(
     if !app.0.migrations.available().contains(&provider) {
         return Err(MISSING);
     }
-    let mut db = app.0.pool.acquire().await?;
+    // Reading a status can also release a stale claim. Authorize both
+    // operations together even when another worker holds the row lock.
+    let mut db = actor.begin(&app).await?;
     app.0.migrations.limits.release(&mut db, actor.id()).await?;
     let value:Option<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'migrator_name',migrator_name,
  'started_at',started_at AT TIME ZONE 'UTC','finished_at',coalesce(to_jsonb(finished_at AT TIME ZONE 'UTC'),to_jsonb($3::text)),
  'error_kind',coalesce(error_kind,''),'error_message',coalesce(error_message,''))
  FROM migration_status WHERE user_id=$1 AND migrator_name=$2 ORDER BY id DESC LIMIT 1")
  .bind(actor.id()).bind(provider).bind(ZERO).fetch_optional(&mut *db).await?;
+    actor.revalidate(&mut db).await?;
+    db.commit().await?;
     Ok(app.envelope("Status",value.unwrap_or_else(||json!({"id":0,"migrator_name":"","started_at":ZERO,"finished_at":ZERO,"error_kind":"","error_message":""}))))
 }
 
-async fn claim(app: &Application, uid: i64, name: &str) -> Result<i64> {
-    let mut tx = app.0.pool.begin().await?;
+// Do not contact a provider for an account already importing. Reuse the
+// lease recovery rules in a rollback-only transaction, so an invalid login
+// cannot change status. Never hold a credential lock across network I/O.
+// The final INSERT remains authoritative when two workers race this check.
+async fn check_available(app: &Application, actor: &AccountActor) -> Result<()> {
+    let mut tx = actor.begin(app).await?;
+    app.0.migrations.limits.release(&mut tx, actor.id()).await?;
+    let busy: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT FROM migration_status WHERE active_user_id=$1)")
+            .bind(actor.id())
+            .fetch_one(&mut *tx)
+            .await?;
+    actor.revalidate(&mut tx).await?;
+    tx.rollback().await?;
+    if busy {
+        return Err(BUSY);
+    }
+    Ok(())
+}
+
+async fn claim(app: &Application, actor: &AccountActor, name: &str) -> Result<i64> {
+    let uid = actor.id();
+    let mut tx = actor.begin(app).await?;
     app.0.migrations.limits.release(&mut tx, uid).await?;
     let run=sqlx::query_scalar("INSERT INTO migration_status(user_id,migrator_name,started_at,active_user_id,heartbeat_at)
  VALUES($1,$2,clock_timestamp(),$1,clock_timestamp()) ON CONFLICT (active_user_id) DO NOTHING RETURNING id")
- .bind(uid).bind(name).fetch_optional(&mut *tx).await?.ok_or(BUSY)?;
+ .bind(uid).bind(name).fetch_optional(&mut *tx).await?;
+    // A long upload or a wait on the unique active-user slot may outlive
+    // the credential. Never publish a job for an expired grant.
+    actor.revalidate(&mut tx).await?;
+    let run = run.ok_or(BUSY)?;
     tx.commit().await?;
     Ok(run)
 }
@@ -204,7 +227,7 @@ async fn start(
     let uid = actor.id();
     let archive = provider == "vikunja-file";
     let limits = app.0.migrations.limits;
-    let run = claim(&app, uid, provider).await?;
+    let run = claim(&app, &actor, provider).await?;
     let response = app.envelope(
         "MigrationStartedBodyBody",
         json!({"message":"Migration was started successfully."}),
@@ -227,6 +250,11 @@ async fn start(
                     || status == StatusCode::UNPROCESSABLE_ENTITY =>
             {
                 ("detail", message)
+            }
+            Problem::Auth(e)
+                if matches!(e.status, StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED) =>
+            {
+                ("credentials", "")
             }
             Problem::Request(StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED, _, _) => {
                 ("credentials", "")
@@ -381,6 +409,7 @@ async fn planka(
     NamedJson(config): NamedJson<Planka>,
 ) -> Reply {
     let slot = permit()?;
+    check_available(&app, &actor).await?;
     sources::check_planka(&config).await?;
     start(app, actor, "planka", Work::Remote(config), slot).await
 }

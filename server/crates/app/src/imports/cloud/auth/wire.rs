@@ -114,13 +114,7 @@ async fn upstream(
     })
 }
 
-async fn execute(
-    owner: &Session,
-    peer: &Session,
-    fixture: &Fixture,
-    provider: Provider,
-    bad: bool,
-) {
+async fn grant(owner: &Session, fixture: &Fixture, provider: Provider) -> Value {
     let route = format!("/migration/{}", provider.name());
     let auth = owner
         .json("GET", &format!("{route}/auth"), Value::Null, 200)
@@ -132,13 +126,49 @@ async fn execute(
         *fixture.challenge.lock().unwrap() = query(&url, "code_challenge");
         query(&url, "state")
     };
-    let data = json!({"code":"fixture-code","state":state});
+    json!({"code":"fixture-code","state":state})
+}
+
+// The two responses are unordered. Whichever request consumes the grant,
+// the other must never send a second exchange to the loopback server.
+async fn redeem(owner: &Session, path: &str, data: &Value) -> u16 {
+    use axum::{body::Body, http::Request};
+    use tower::ServiceExt;
+    let request = Request::post(format!("/api/v2{path}"))
+        .header("Content-Type", "application/json")
+        .header("Authorization", format!("Bearer {}", owner.token))
+        .body(Body::from(data.to_string()))
+        .unwrap();
+    owner
+        .router
+        .clone()
+        .oneshot(request)
+        .await
+        .unwrap()
+        .status()
+        .as_u16()
+}
+
+async fn execute(
+    owner: &Session,
+    peer: &Session,
+    fixture: &Fixture,
+    provider: Provider,
+    bad: bool,
+) {
+    let route = format!("/migration/{}", provider.name());
+    let data = grant(owner, fixture, provider).await;
     let start = format!("{route}/migrate");
     let status = format!("{route}/status");
     let before = fixture.calls.load(Ordering::Relaxed);
     peer.json("POST", &start, data.clone(), 400).await;
     assert_eq!(fixture.calls.load(Ordering::Relaxed), before);
-    owner.json("POST", &start, data.clone(), 200).await;
+    if bad {
+        owner.json("POST", &start, data.clone(), 200).await;
+    } else {
+        let pair = tokio::join!(redeem(owner, &start, &data), redeem(owner, &start, &data));
+        assert!(matches!(pair, (200, 400) | (400, 200)));
+    }
     owner.json("POST", &start, data, 400).await;
     tokio::time::timeout(Duration::from_secs(8), async {
         loop {
@@ -192,6 +222,26 @@ async fn flow(db: &PgPool, options: PgConnectOptions) {
     };
     let owner = anonymous.login(db, "sourceowner").await;
     let peer = anonymous.login(db, "outsider").await;
+    let run: i64 = sqlx::query_scalar(
+        "INSERT INTO migration_status(user_id,migrator_name,started_at,active_user_id)
+         SELECT id,'csv',clock_timestamp(),id FROM users WHERE username='sourceowner' RETURNING id",
+    )
+    .fetch_one(db)
+    .await
+    .unwrap();
+    for provider in [Provider::Microsoft, Provider::Trello, Provider::Todoist] {
+        let receipt = grant(&owner, &mock, provider).await;
+        let route = format!("/migration/{}/migrate", provider.name());
+        peer.json("POST", &route, receipt.clone(), 400).await;
+        owner.json("POST", &route, receipt.clone(), 412).await;
+        owner.json("POST", &route, receipt, 400).await;
+    }
+    assert_eq!(mock.calls.load(Ordering::Relaxed), 0);
+    sqlx::query("DELETE FROM migration_status WHERE id=$1")
+        .bind(run)
+        .execute(db)
+        .await
+        .unwrap();
     mock.bad_page.store(true, Ordering::Release);
     execute(&owner, &peer, &mock, Provider::Microsoft, true).await;
     let n: i64 = sqlx::query_scalar("SELECT count(*) FROM projects")
