@@ -116,3 +116,11 @@ tools/rewrite/lab run flock "$L/interactive.lock" nice -n15 python3 -Bu tools/re
 `board-card-click-after2` 双版均退出 0。1440 验证点卡身和修饰键点编号，完成后原文档保留，实际任务状态及完成栏位置重载一致。390 的触屏点按打开原任务。候选另验证键盘 Enter 打开，关闭后焦点回标题；父项按钮仍聚焦对应父卡，移动按钮仍打开专用面板，普通点编号进入行内改名。改名时修饰键点卡体、截图预览遮挡下点击以及只读账号按住 Ctrl 点编号均无写入。只读账号仍可用 Enter 打开详情，真正回读显示任务状态未变。
 
 `board-card-click-build2` 的生产构建、Worker 类型、Svelte 检查和 15 项看板单测均退出 0，Svelte 零错误零警告。使用同一[双版脚本](../../tools/rewrite/board_parity_hierarchy.py)的 `--case card-clicks` 可复跑。最终截图保存在 `$L/board-card-click-after2/{legacy,candidate}/`，候选附 `card-read-only-details.png`。同构建 `board-card-click-touch2` 用 390 和 320 模拟触屏及四倍 CPU 降速复验横向滚动后真实落位、取消及满栏。只有落位产生一次移动请求，拖动未误开详情。浏览器按 Linux 的 Ctrl 键验证修饰操作，触屏为 Chromium 模拟设备。
+
+## E037 任务详情的极窄工具栏
+
+使用相同测试与 gate169 构建前后对照。`board-task-toolbar-before4` 在 320 英文、中文及英文根字号 125% 测得工具按钮中心分别跨 49.59、49.59、51 像素，最后的定位按钮分到下一行。390 英文的五项操作已在同一行，订阅文字可见。基线退出 1，准确指向三个 320 组合。
+
+`board-task-toolbar-after1` 退出 0。三组 320 的订阅、收藏、快捷键、复制标题和定位按钮中心均在同一行，五个按钮都处于视口内且高度至少 44 像素。只有任务详情在 360 像素及以下收起按钮文字。正向和反向 Tab 可让订阅按钮显示完整本地化提示，支持键盘空格取消订阅。三组都核对图标、`aria-pressed` 与真实接口的订阅状态同步。390 英文仍显示文字和原有单行工具布局。
+
+`board-task-toolbar-build1` 的生产构建、Worker TypeScript、Svelte 检查和 25 项单测均退出 0，Svelte 零错误零警告。截图位于 `$L/board-task-toolbar-{before4,after1}/candidate/`，候选另有 `task-toolbar-focus-320-*.png`。使用[浏览器脚本](../../tools/rewrite/board_parity_hierarchy.py)启动 `--case toolbar --version candidate`，分别传入构建前后的产物复跑。测试使用模拟触屏和网页根字号，实体设备、系统字号和软键盘仍需验证。[Android 对照](ANDROID.md)

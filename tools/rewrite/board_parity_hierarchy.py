@@ -162,13 +162,26 @@ def card_clicks(origin, _db):
     return dict(project=project, view=view['id'], first=first, second=second, parent=parent)
 
 
+def toolbar(origin, _db):
+    req, owner = clients(origin + '/api', ('reader',))
+    with owner:
+        project = req('/projects', {'title': 'Task toolbar dimensions'}, status=201)['id']
+        view = next(row for row in req(f'/projects/{project}')['views'] if row['view_kind'] == 'kanban')
+        item = req(f'/projects/{project}/tasks', {
+            'title': 'Align the survey markers', 'bucket_id': view['default_bucket_id'],
+        }, status=201)['id']
+        if not req(f'/tasks/{item}').get('subscription'):
+            req(f'/subscriptions/task/{item}', method='POST', status=201)
+    return dict(project=project, view=view['id'], item=item)
+
+
 def main():
     options = argparse.ArgumentParser(description=__doc__)
     options.add_argument('output', type=Path)
     options.add_argument('web', type=Path)
     options.add_argument('--version', choices=('both', 'legacy', 'candidate'), default='both')
     setups = {'columns': fixture, 'relations': relations, 'recurrence': recurrence, 'speech': speech,
-              'indicators': indicators, 'card-clicks': card_clicks}
+              'indicators': indicators, 'card-clicks': card_clicks, 'toolbar': toolbar}
     options.add_argument('--case', choices=tuple(setups), default='columns')
     args = options.parse_args()
     verify_lab()

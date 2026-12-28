@@ -16,7 +16,7 @@ const api = base + '/api/v2'
 const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH })
 const outside = []
 
-async function actor(width, username = 'reader') {
+async function actor(width, username = 'reader', lang = 'en') {
 	const phone = width < 500
 	const ctx = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: phone, isMobile: phone, serviceWorkers: 'block' })
 	await ctx.route('**/*', (route) => {
@@ -36,11 +36,11 @@ async function actor(width, username = 'reader') {
 	const read = async (path) => (await apiCall(path)).json()
 	const { id } = await read('/user')
 	const page = await ctx.newPage()
-	await page.addInitScript(({ base, token, id }) => {
+	await page.addInitScript(({ base, token, id, lang }) => {
 		localStorage.setItem('API_URL', base)
 		if (token) localStorage.setItem('token', token)
-		for (const hint of ['auto', 'en', 'zh-CN']) localStorage.setItem('astering.ui.person.' + id + '.lang.' + hint, 'en')
-	}, { base, token: legacy ? token : '', id })
+		for (const hint of ['auto', 'en', 'zh-CN']) localStorage.setItem('astering.ui.person.' + id + '.lang.' + hint, lang)
+	}, { base, token: legacy ? token : '', id, lang })
 	return { ctx, page, apiCall, read, press: (locator) => phone ? locator.tap() : locator.click() }
 }
 
@@ -664,6 +664,64 @@ async function cardClicks() {
 	console.log(version, 'pointer body, targeted modifier, normal controls, and touch PASS')
 }
 
+async function taskToolbar() {
+	assert(!legacy)
+	const { project, view, item } = fixture
+	const subscription = '/subscriptions/task/' + item
+	const address = base + `/projects/${project}/${view}`
+	const failures = []
+	for (const [width, lang, zoom] of [[320, 'en', 100], [320, 'zh-CN', 100], [320, 'en', 125], [390, 'en', 100]]) {
+		const owner = await actor(width, 'reader', lang)
+		const { page, read, press } = owner
+		const zh = lang === 'zh-CN'
+		const name = `${width}-${lang}-${zoom}`
+		await page.goto(address)
+		const card = page.locator(`[data-open="${item}"]`)
+		await waitForBoard(page, card, press)
+		await page.evaluate((zoom) => (document.documentElement.style.fontSize = zoom + '%'), zoom)
+		await press(card)
+		const detail = page.getByRole('dialog', { name: zh ? '任务详情' : 'Task details', exact: true })
+		const subscribed = detail.getByRole('button', { name: zh ? '取消订阅此任务' : 'Unsubscribe from this task', exact: true })
+		await expect(subscribed).toHaveAttribute('aria-pressed', 'true')
+		const utilities = [subscribed, ...[
+			zh ? '收藏任务' : 'Favorite task', zh ? '任务快捷键' : 'Task shortcuts',
+			zh ? '复制标题' : 'Copy title', zh ? '定位任务' : 'Locate task',
+		].map((label) => detail.getByRole('button', { name: label, exact: true }))]
+		const rectangles = await Promise.all(utilities.map((button) => button.boundingBox()))
+		assert(rectangles.every(Boolean))
+		const centers = rectangles.map((rect) => rect.y + rect.height / 2)
+		const rowSpread = Math.max(...centers) - Math.min(...centers)
+		const showingLabel = await subscribed.locator('span').isVisible()
+		console.log(name, 'utility button vertical spread', rowSpread, 'subscription text visible', showingLabel)
+		await page.screenshot({ path: join(folder, `task-toolbar-${name}.png`) })
+		assert(rectangles.every(({ x, width: w, height }) => x >= 0 && x + w <= width && height >= 44))
+		const isCompact = width < 360
+		if (showingLabel === isCompact || rowSpread > 2) failures.push(name)
+		if (isCompact && !showingLabel) {
+			assert.equal(rectangles[0].width, 44)
+			await subscribed.focus()
+			await page.keyboard.press('Tab')
+			await page.keyboard.press('Shift+Tab')
+			await expect(subscribed).toBeFocused()
+			const tooltip = detail.getByRole('tooltip')
+			await expect(tooltip).toBeVisible()
+			await expect(tooltip).toContainText(zh ? '接收任务评论和指派通知' : 'Get updates on comments and assignments')
+			const hintBox = await tooltip.boundingBox()
+			assert(hintBox.x >= 0 && hintBox.x + hintBox.width <= width)
+			await page.screenshot({ path: join(folder, `task-toolbar-focus-${name}.png`) })
+			const activeGlyph = await subscribed.locator('svg').innerHTML()
+			await subscribed.press('Space')
+			const off = detail.getByRole('button', { name: zh ? '订阅此任务' : 'Subscribe to this task', exact: true })
+			await expect(off).toHaveAttribute('aria-pressed', 'false')
+			assert.notEqual(await off.locator('svg').innerHTML(), activeGlyph)
+			assert(!(await read(task(item))).subscription)
+			await owner.apiCall(subscription, { method: 'POST' }, [201])
+		}
+		await owner.ctx.close()
+	}
+	assert.deepEqual(failures, [])
+}
+
 try {
 	if (suite === 'columns') {
 		await sourcePermissions()
@@ -673,6 +731,7 @@ try {
 	else if (suite === 'speech') await boardSpeech()
 	else if (suite === 'indicators') await cardIndicators()
 	else if (suite === 'card-clicks') await cardClicks()
+	else if (suite === 'toolbar') await taskToolbar()
 	else assert.fail('Unknown board workflow')
 	assert.deepEqual(outside, [])
 } finally {

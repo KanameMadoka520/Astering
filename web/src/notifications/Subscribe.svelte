@@ -12,7 +12,16 @@
 		kind,
 		id,
 		subscription,
-	}: { session: Session; lang: Lang; kind: Kind; id: number; subscription?: Subscription | null } = $props()
+		collapseAtNarrow = false,
+	}: {
+		session: Session
+		lang: Lang
+		kind: Kind
+		id: number
+		subscription?: Subscription | null
+		collapseAtNarrow?: boolean
+	} = $props()
+	const helpId = $props.id()
 	let busy = $state(false),
 		failed = $state(false),
 		result = $state<'confirmed' | 'unchanged' | 'unknown'>()
@@ -94,9 +103,10 @@
 
 {#if !session.guest}
 	<button
-		class={['follow', { compact: kind === 'task' }]}
+		class={['follow', { compact: kind === 'task', narrow: collapseAtNarrow }]}
 		disabled={busy || result === 'unknown'}
 		aria-label={title}
+		aria-describedby={collapseAtNarrow ? helpId : undefined}
 		aria-pressed={on}
 		title={hint}
 		onclick={toggle}
@@ -108,6 +118,9 @@
 			{#if kind === 'project'}<small>{hint}</small>{/if}
 		</span>
 	</button>
+	{#if collapseAtNarrow}
+		<span class="focus-help" id={helpId} role="tooltip">{title}{zh ? '。' : '. '}{hint}</span>
+	{/if}
 	{#if result === 'confirmed'}
 		<small class="feedback" role="status">
 			{zh ? '已核对订阅状态。' : 'Subscription confirmed from the server.'}
@@ -174,6 +187,34 @@
 	}
 	.failure {
 		color: var(--error);
+	}
+	.focus-help {
+		display: none;
+	}
+	@media (max-width: 360px) {
+		.follow.compact.narrow {
+			width: 44px;
+			min-height: 44px;
+			flex: none;
+			justify-content: center;
+			padding-inline: 0;
+		}
+		.follow.narrow > span {
+			display: none;
+		}
+		.follow.narrow:focus-visible + .focus-help {
+			display: block;
+			position: absolute;
+			z-index: 1;
+			inset-inline: 0;
+			inset-block-start: calc(100% + 4px);
+			padding: 6px 8px;
+			background: var(--surface);
+			color: var(--ink);
+			border: 1px solid var(--line);
+			font-size: 0.8125rem;
+			pointer-events: none;
+		}
 	}
 	@media (pointer: coarse) {
 		.follow.compact,

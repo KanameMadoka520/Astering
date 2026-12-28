@@ -283,6 +283,11 @@
 				<h3>{task.title}</h3>
 			{/if}
 			<div class="ba-row tools">
+				{const personalSession = $derived(
+					board.props.session && !board.props.session.guest && current.id > 0 && board.props.detail?.id === current.id
+						? board.props.session
+						: undefined,
+				)}
 				{#if writable}
 					{#if !task.routine?.enabled || (board.props.oncheckin && !task.routine.paused)}
 						<button
@@ -351,63 +356,63 @@
 						</button>
 					{/if}
 				{/if}
-				{#if board.props.session && !board.props.session.guest && current.id > 0 && board.props.detail?.id === current.id}
-					{#if tracker?.enabled()}
-						<button class="ba-control" onclick={() => tracker?.open(current.id!)}>
-							<Timer size={15} />{board.props.lang === 'zh-CN'
-								? '工时'
-								: 'Time'}{#if current.time_entries_count}
-								· {current.time_entries_count}{/if}
-						</button>
-					{/if}
-					<Subscribe
-						kind="task"
-						id={current.id}
-						session={board.props.session}
-						lang={board.props.lang}
-						subscription={current.subscription}
-					/>
-				{/if}
-				{#if board.props.session && !board.props.session.guest && !board.mask}
-					{#if writable}
-						<button
-							class="ba-control"
-							{@attach shortcut('favorite')}
-							aria-pressed={!!current.is_favorite}
-							aria-label={zh ? '收藏任务' : 'Favorite task'}
-							title={zh ? '收藏任务' : 'Favorite task'}
-							disabled={pending}
-							onclick={() => favorite(current)}
-						>
-							<Star size={15} fill={current.is_favorite ? 'currentColor' : 'none'} />
-						</button>
-					{/if}
-					{#if shortcuts}
-						<ShortcutMenu
-							{board}
-							task={current}
-							writable={!!writable}
-							editing={editing === current.id || editingFields === current.id || board.drafts.has(current.id)}
-							{openProperty}
-						/>
-					{/if}
-				{/if}
-				<button class="ba-control" title={t('copy')} aria-label={t('copy')} onclick={() => copy(current)}>
-					<Copy size={15} />
-				</button>
-				{#if board.index.loaded.has(task.id)}
-					<button
-						class="ba-control"
-						title={t('locate')}
-						aria-label={t('locate')}
-						onclick={() => {
-							board.rememberCard(current.id, lane?.lane.id)
-							board.closeDetail()
-						}}
-					>
-						<Target size={16} />
+				{#if personalSession && tracker?.enabled()}
+					<button class="ba-control" onclick={() => tracker?.open(current.id!)}>
+						<Timer size={15} />{zh ? '工时' : 'Time'}{#if current.time_entries_count} · {current.time_entries_count}{/if}
 					</button>
 				{/if}
+				<div class="detail-utilities">
+					{#if personalSession}
+						<Subscribe
+							kind="task"
+							id={current.id}
+							session={personalSession}
+							lang={board.props.lang}
+							subscription={current.subscription}
+							collapseAtNarrow
+						/>
+					{/if}
+					{#if board.props.session && !board.props.session.guest && !board.mask}
+						{#if writable}
+							<button
+								class="ba-control"
+								{@attach shortcut('favorite')}
+								aria-pressed={!!current.is_favorite}
+								aria-label={zh ? '收藏任务' : 'Favorite task'}
+								title={zh ? '收藏任务' : 'Favorite task'}
+								disabled={pending}
+								onclick={() => favorite(current)}
+							>
+								<Star size={15} fill={current.is_favorite ? 'currentColor' : 'none'} />
+							</button>
+						{/if}
+						{#if shortcuts}
+							<ShortcutMenu
+								{board}
+								task={current}
+								writable={!!writable}
+								editing={editing === current.id || editingFields === current.id || board.drafts.has(current.id)}
+								{openProperty}
+							/>
+						{/if}
+					{/if}
+					<button class="ba-control" title={t('copy')} aria-label={t('copy')} onclick={() => copy(current)}>
+						<Copy size={15} />
+					</button>
+					{#if board.index.loaded.has(task.id)}
+						<button
+							class="ba-control"
+							title={t('locate')}
+							aria-label={t('locate')}
+							onclick={() => {
+								board.rememberCard(current.id, lane?.lane.id)
+								board.closeDetail()
+							}}
+						>
+							<Target size={16} />
+						</button>
+					{/if}
+				</div>
 				<span role="status">{pending ? t('saving') : copyStatus}</span>
 			</div>
 			{#if board.props.retryDetail}
@@ -563,6 +568,9 @@
 	.tools {
 		margin-bottom: 1.25rem;
 	}
+	.detail-utilities {
+		display: contents;
+	}
 	.tools span {
 		font-size: 0.8125rem;
 	}
@@ -595,6 +603,18 @@
 	}
 	.tools span:empty {
 		display: none;
+	}
+	@media (max-width: 360px) {
+		.tools {
+			position: relative;
+		}
+		.detail-utilities {
+			display: flex;
+			align-items: center;
+			flex-wrap: wrap;
+			gap: inherit;
+			max-width: 100%;
+		}
 	}
 	@media (max-width: 375px) {
 		.tools .ba-control {
