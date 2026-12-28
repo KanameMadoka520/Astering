@@ -89,6 +89,10 @@
 	}))
 	let allowed = $derived(!session.guest && (!dav || (info.data?.caldav_enabled === true && !info.isError)))
 	let url = $derived(caldav(location.origin, info.data?.frontend_url, session.user.username))
+	let calendarKey = $derived(
+		'/user/settings/api-tokens?' +
+			new URLSearchParams({ title: zh ? 'CalDAV 同步' : 'CalDAV sync', scopes: 'caldav:access' }).toString(),
+	)
 	const query = createQuery(() => ({ ...list(session, dav, page, bot, mcp), enabled: allowed }))
 	const choices = createQuery(() => ({ ...routes(session), enabled: allowed && !dav && !mcp && editing }))
 	const remote = createQuery(() => ({ ...tools(session), enabled: mcp && allowed }))
@@ -292,9 +296,21 @@
 					<p>{zh ? '用户名' : 'Username'} · <strong>{session.user.username}</strong></p>
 					<p>
 						{zh
-							? '在客户端密码栏填写专用 CalDAV 令牌，每台设备建议使用独立令牌。API 令牌不能用于此处。'
-							: 'Use a separate CalDAV token as the password for each device. API tokens cannot be used here.'}
+							? '在客户端的密码栏填写专用 CalDAV 令牌，建议每台设备使用独立令牌。也可使用仅授予 caldav:access 的 API 令牌。'
+							: 'Use a separate CalDAV token as the password for each device. An API token scoped to caldav:access also works.'}
 					</p>
+					<a
+						class="action frame"
+						href={calendarKey}
+						onclick={(event) => {
+							if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)
+								return
+							event.preventDefault()
+							nav.go(event.currentTarget.href)
+						}}
+					>
+						{zh ? '准备 CalDAV API 令牌' : 'Set up a CalDAV API token'}
+					</a>
 				{/if}
 			</section>
 		{/if}

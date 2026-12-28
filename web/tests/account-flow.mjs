@@ -400,6 +400,43 @@ async function general(owner) {
 	assert.equal(stored.week_start, 3)
 	assert.equal(stored.frontend_settings.color_schema, 'starlight')
 	assert.equal(stored.frontend_settings.sidebar_width, 422)
+	await page.setViewportSize(plan(1200))
+	await name.fill('Unsaved account settings witness')
+	const sessions = page.getByRole('link', { name: 'Sessions', exact: true })
+	const warnings = []
+	async function tryLeaving(leave) {
+		if (!legacy)
+			page.once('dialog', async (dialog) => {
+				warnings.push([dialog.type(), dialog.message()])
+				if (leave) await dialog.accept()
+				else await dialog.dismiss()
+			})
+		await sessions.click()
+		if (legacy) {
+			const confirmation = page.getByRole('dialog', { name: 'Leave without saving?' })
+			const edit = button(confirmation, 'Keep editing')
+			await expect(edit).toBeFocused()
+			await (leave ? button(confirmation, 'Discard and leave') : edit).click()
+		}
+	}
+	await tryLeaving(false)
+	await expect(page).toHaveURL(/\/user\/settings\/general$/)
+	await expect(name).toHaveValue('Unsaved account settings witness')
+	await tryLeaving(true)
+	await expect(page).toHaveURL(/\/user\/settings\/sessions$/)
+	if (!legacy)
+		assert.deepEqual(
+			warnings,
+			Array.from({ length: 2 }, () => ['confirm', 'Discard unsaved personal settings?']),
+		)
+	await page.goBack()
+	await expect(page).toHaveURL(/\/user\/settings\/general$/)
+	await expect(name).toHaveValue('Field settings operator')
+	assert.ok(
+		await page.evaluate(() => window.accountSettingsVisit),
+		'settings tab switch retained its document',
+	)
+	await page.setViewportSize(plan(320))
 	await page.reload()
 	try {
 		await expect(name).toHaveValue('Field settings operator')
@@ -429,7 +466,7 @@ async function general(owner) {
 	await shot(page, 'general-zh-starlight-320', !legacy)
 	console.log(
 		version,
-		'general settings preserve a concurrent preference and apply week start, language and Starlight without a document reload',
+		'general settings preserve a concurrent preference, guard unsaved changes, retain the saved value after a tab switch, and apply week start, language and Starlight',
 	)
 }
 

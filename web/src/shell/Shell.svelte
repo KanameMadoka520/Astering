@@ -4,6 +4,8 @@
 	import PendingRead from './PendingRead.svelte'
 	import { projectsRead } from '@sdk/sdk.gen'
 	import { scheduled } from '../management/access'
+	import { formatDate } from '../drive/model'
+	import { zoneFor } from '../history/dates'
 	import type { CatalogBoard } from '../core/projectPages'
 	import { viewIdentity } from '../core/viewIdentity'
 	import { viewWasRemovedByRestore } from '../versions/refresh'
@@ -191,9 +193,16 @@
 		expanded = $state(readPreference('rail', ['open', 'closed'], 'closed') === 'open')
 	let masked = $state(false)
 	let railWidth = $state(245)
-	let scheduledDeletion = $derived(!masked && !session.guest && scheduled(session.user.deletion_scheduled_at))
+	let deletionDeadline = $derived(
+		!masked && !session.guest && scheduled(session.user.deletion_scheduled_at)
+			? formatDate(session.user.deletion_scheduled_at, lang, zoneFor(session.user.settings?.timezone), true)
+			: '',
+	)
+	let scheduledDeletion = $derived(Boolean(deletionDeadline))
 	let deletionHint = $derived(
-		zh ? '账号待注销，查看或撤销申请' : 'Account deletion pending. Review or cancel.',
+		zh
+			? `账号待注销，计划于 ${deletionDeadline} 执行。查看或撤销申请。`
+			: `Account deletion pending. Scheduled for ${deletionDeadline}. Review or cancel.`,
 	)
 	const meter = untrack(() => monitor(session, () => !masked && online))
 	$effect(() => {

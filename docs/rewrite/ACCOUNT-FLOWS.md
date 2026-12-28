@@ -24,8 +24,27 @@ ASTERING_TEST_PROFILE=gate116 tools/rewrite/lab run python3 -Bu tools/rewrite/ac
 | W010、W011 / E149 | `account-flow-recovery-a` 记录修复前 3.0 的空路径差异。`account-flow-recovery-e` 双版验证真实邮件链接重置、拒绝重复凭证及旧会话撤销。3.0 另验证清除地址中的凭证和畸形链接状态 | 本机 SMTP 只接收合成域名 |
 | W021 / E152 | `account-flow-avatar-before-b` 复现候选默认裁剪。`account-flow-avatar-j` 双版验证原件字节、显式裁剪生成的 WebP、同页顶栏更新。候选另验证访客、截图脱敏、头像读取 503 和切换账号。`account-flow-avatar-firefox-j` 与 `account-flow-avatar-webkit-j` 通过原件、WebP 与顶栏显示复验 | 503 由浏览器测试注入。WebKit 的原件字节通过下载网盘原件核实。外部头像服务与实体 Android WebView 未接入 |
 | W027 / E159 | `account-flow-email-b` 复现候选确认成功后原设置页仍显示旧地址。`account-flow-email-e` 双版验证错误密码、待确认旧地址、重发冷却、取消和新地址确认 | 候选通过真实服务重新读取，Chromium 由测试触发前台事件。旧版刷新页面后核对当前地址 |
-| W028 / E043、E152、E174 | `account-flow-general-d` 双版验证名称、周首日、星辰主题、语言以及保留另一会话并发写入的偏好 | 项目背景与实体手机未包含在本场景 |
+| W028 / E043、E152、E174 | `account-flow-general-d` 双版验证名称、周首日、星辰主题、语言以及保留另一会话并发写入的偏好。`account-flow-general-clients-a` 另验证有未保存内容时保留编辑或放弃，切至登录设备，再通过浏览器返回已保存的常规设置 | 320 和 1440 视口以及放弃修改确认。旧版在主机网络变化时重试一次初始只读导航。项目背景与实体手机未包含在本场景 |
 | W029 / E161 | `account-flow-password-b` 双版实测错误当前密码、两台会话凭证失效、旧密码拒绝及新密码登录，另一账号仍可访问 | 两个独立浏览器会话和合成口令 |
 | W030 / E170 | `account-flow-factor-before-pattern` 记录候选 DOM 中的错误输入格式。`account-flow-factor-f` 双版走完真实表单绑定、错误六位码、正确动态码、重新登录与关闭，候选还验证五位码不能提交、离开页后重新进入不显示密钥或二维码 | 用现有 TOTP 库模拟独立认证器，实体扫码未实测 |
 
 `account-flow-build-i.exit` 与 `account-flow-types-i.exit` 均为 0。Svelte 类型检查为 0 错误、0 警告，入口、路由和个人设置的 53 项单测通过。
+
+## 协议客户端、账号注销和设备
+
+浏览器使用两版真实页面与 HTTP 接口。CalDAV 和 Atom 使用无浏览器会话的独立 HTTP 客户端，注销信只在实验室回环中继投递到 `example.test`。设备场景用不同浏览器上下文实际登录两次，另在同一临时库植入五条不会签发凭证的分页记录。日志中的写入失败为明确的浏览器注入，账户、授权和撤销使用实际服务。截图仅使用合成内容，且在令牌展示前或清除后采集。
+
+```bash
+ASTERING_TEST_PROFILE=gate126 tools/rewrite/lab run python3 -Bu tools/rewrite/account_flow_clients.py account-flow-clients-g account-flow-caldav-local chromium caldav
+```
+
+可将最后一个参数换成 `feeds`、`deletion` 或 `sessions`，并为证据目录选择同名功能前缀。临时库网关、邮件中继与 Chromium 以外的客户端边界沿用[协议互通记录](DAV-CLIENT.md)和[注销服务联测](RETIREMENT-CHECKS.md)。
+
+| 对照项 | 浏览器与协议证据 | 范围 |
+| --- | --- | --- |
+| W022 / E156 | `account-flow-caldav-b` 记录 3.0 服务实际接收 `caldav:access` 与页面文案矛盾。`account-flow-caldav-e` 双版验证专用令牌及范围受限的 API 令牌，实际 PROPFIND 207、错误账号 401、撤销后 401。共享项目真实 VTODO 在授权后允许读取，移除用户权限后普通和带 ETag 的请求都返回 404，拥有者仍可读 | 3.0 的有权条件读取返回 304，.81 返回 200。两版跨账号撤销专用令牌均返回幂等 204，令牌所属人的权限仍有效。未接实体日历应用 |
+| W025 | `account-flow-feeds-e` 双版验证 Atom 地址、`feeds:access` 预选、真实私有条目及订阅读取不标记已读。另一用户以自己的有效凭证读取时看不到该条目。错误用户名或账户口令返回 401，撤销订阅令牌后返回 401 | W025 是 Atom 通知订阅。日历任务见上方 CalDAV 行。未接第三方阅读器 |
+| W026 / E158 | `account-flow-deletion-d` 复现 3.0 同页打开真实邮件链接后仍停在撤销视图。`account-flow-deletion-f` 双版验证空或错误密码、回环邮件、跨账号拒绝、确认后的 72 小时计划、首页含年份提示、取消与重载。`account-flow-deletion-g` 验证 3.0 在 390 视口首屏展示计划时间和撤销入口，顶栏与账户菜单提示使用账号时区。确认前要求独立同意，确认后清理一次性凭证，取消已成功但状态 GET 失败时仅刷新状态 | 申请、确认、撤销用真实服务。状态 GET 的 500 由浏览器注入。未等待实际到期，保留数据与到期清理由注销服务联测见证 |
+| E162 / W032 | `account-flow-sessions-g` 双版验证当前登录不可撤销、其他账号撤销无效、失败保留设备信息与确认框、手动重试撤销成功、原设备访问与续期均返回 401，且当前设备仍可读。第 2 页可通过地址、后退与刷新复现，撤销末页唯一会话后自动退回第 1 页 | 3.0 将首页规范为省略页码，.81 退回 `?page=1`。一次写入 500 由浏览器注入，两个实际登录会话位于隔离浏览器上下文。未使用实体设备 |
+
+`account-flow-clients-build-g.exit`、`account-flow-clients-types-g.exit` 和 `account-flow-clients-unit-g.exit` 均为 0，Svelte 类型检查为 0 错误、0 警告，分页、个人设置、令牌及管理模型 21 项单测通过。

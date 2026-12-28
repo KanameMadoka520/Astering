@@ -8,18 +8,19 @@
 	import Modal from '../drive/Modal.svelte'
 	import { zoneFor } from '../history/dates'
 	import { formatDate } from '../drive/model'
+	import { pageNumber, reconcilePage, showPage } from '../core/pageNumber'
 	let { nav, session, lang }: Pick<Context, 'nav' | 'session' | 'lang'> = $props()
 	let zh = $derived(lang === 'zh-CN'),
 		zone = $derived(zoneFor(session.user.settings?.timezone))
-	let page = $state(1),
-		selected = $state.raw<Device>(),
+	let page = $derived(pageNumber(nav.url.searchParams.get('page')))
+	let selected = $state.raw<Device>(),
 		busy = $state(false),
 		issue = $state(''),
 		status = $state('')
 	const query = createQuery(() => devices(session, page))
 	const life = new AbortController()
 	$effect(() => {
-		if (!query.isFetching && query.data && page > query.data.pages) page = query.data.pages
+		if (!busy && !selected && query.isSuccess && !query.isFetching) reconcilePage(nav, query.data.pages)
 	})
 	onMount(() => {
 		const off = nav.guard(() => !busy)
@@ -82,8 +83,8 @@
 							size={21}
 						/>{/if}
 					<div>
-						<strong>{row.device || (zh ? '未知设备' : 'Unknown device')}</strong>
-						<small>{row.ip} · {zone}</small>
+						<strong><bdi>{row.device || (zh ? '未知设备' : 'Unknown device')}</bdi></strong>
+						<small><bdi dir="ltr">{row.ip}</bdi> · {zone}</small>
 						<small>
 							{zh ? '最近活动' : 'Last active'}
 							{formatDate(row.active, lang, zone, true)} · {zh ? '首次登录' : 'Signed in'}
@@ -103,7 +104,7 @@
 				</li>
 			{/each}
 		</ul>
-		<Pager {zh} {page} pages={query.data.pages} change={(n) => (page = n)} />
+		<Pager {zh} {page} pages={query.data.pages} change={(n) => showPage(nav, n)} />
 	{/if}
 </section>
 {#if selected}
@@ -114,7 +115,7 @@
 		locked={busy}
 		{close}
 	>
-		<strong>{selected.device}</strong>
+		<strong><bdi>{selected.device}</bdi></strong>
 		<p>{zh ? '该次登录将立即失效，下次访问需要重新登录。' : 'The next visit will require a new sign-in.'}</p>
 		{#if issue}<p role="alert" class="issue">{issue}</p>{/if}
 		{#snippet footer()}
@@ -152,6 +153,9 @@
 		font-size: 0.87rem;
 		font-weight: 650;
 		line-height: 1.55;
+	}
+	bdi {
+		overflow-wrap: anywhere;
 	}
 	@container settings (max-width:510px) {
 		li {

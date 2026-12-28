@@ -18,13 +18,16 @@ from urllib.parse import parse_qs, urlsplit
 from compass_flow import loopback
 from notebook import candidate_binary
 from preview import preview_root
-from recovery_contract import extract, mail, old_server, relay, unpack
+from recovery_contract import mail, old_server, relay, unpack
 from restore import ROOT, database, dump, lab, old, restore, verify_lab
 from traffic_http import config
 
 
 @contextmanager
 def mailbox(smtp):
+    fragments = ("userEmailConfirm", "userPasswordReset", "accountDeletionConfirm")
+    link = re.compile(r"#(" + "|".join(fragments) + r")=([A-Za-z0-9_-]+)")
+
     class Mail(BaseHTTPRequestHandler):
         def log_message(self, _format, *_args):
             pass
@@ -33,9 +36,7 @@ def mailbox(smtp):
             query = parse_qs(urlsplit(self.path).query)
             address = query.get("to", [""])[0]
             kind = query.get("purpose", [""])[0]
-            if not re.fullmatch(r"[a-z0-9._+-]+@example\.test", address) or kind not in (
-                "userEmailConfirm", "userPasswordReset", "notice",
-            ):
+            if not re.fullmatch(r"[a-z0-9._+-]+@example\.test", address) or kind not in (*fragments, "notice"):
                 self.send_error(400)
                 return
             while True:
@@ -44,13 +45,14 @@ def mailbox(smtp):
                 except Empty:
                     break
                 recipient, body = unpack(message)
-                found = re.search(r"#(userPasswordReset|userEmailConfirm)=", body)
-                pending.append((recipient, found[1] if found else "notice", body))
-            for index, (recipient, purpose, body) in enumerate(pending):
+                found = link.findall(body)
+                assert len(found) <= 1
+                purpose, token = found[0] if found else ("notice", None)
+                pending.append((recipient, purpose, token))
+            for index, (recipient, purpose, token) in enumerate(pending):
                 if (recipient, purpose) == (address, kind):
                     pending.pop(index)
-                    value = extract(body, kind) if kind != "notice" else None
-                    payload = json.dumps({"token": value}).encode()
+                    payload = json.dumps({"token": token}).encode()
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
                     self.send_header("Cache-Control", "no-store")
