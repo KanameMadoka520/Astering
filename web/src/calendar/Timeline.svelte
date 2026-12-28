@@ -16,6 +16,7 @@
 		dayMinutes as duration,
 		hourTicks,
 		focusMinute,
+		initialTimelineScroll,
 		trackWidths,
 		labelBudget,
 		selectionRange,
@@ -205,11 +206,16 @@
 			tick().then(() => {
 				if (!viewport.isConnected || version !== generation) return
 				activeWindow = key
+				if (first && !locate && saved) viewport.scrollLeft = saved.columns * col
+				else if ((locate || first) && selected) {
+					const left = range.indexOf(selected) * col
+					viewport.scrollLeft = Math.max(0, left - (viewport.clientWidth - gutter - col) / 2)
+				}
+				const available =
+					viewport.clientHeight - (viewport.querySelector('.heads')?.clientHeight ?? headHeight)
 				if (next !== undefined) {
 					if (seek) positions.focusedToday = focus
 					anchor = next
-					const available =
-						viewport.clientHeight - (viewport.querySelector('.heads')?.clientHeight ?? headHeight)
 					// Prefer a complete hour row at the top if there is still
 					// room for the requested time and a short event below it.
 					const target = next * factor
@@ -218,19 +224,24 @@
 					viewport.scrollTop = Math.max(0, row <= target && target + 50 <= row + available ? row : ideal)
 				} else if (first) {
 					anchor = undefined
-					const minutes =
-						saved?.minutes ?? (current ? (now - Date.parse(current.start_at)) / 60000 - 60 : 8 * 60)
-					viewport.scrollTop = Math.max(0, minutes * factor)
+					if (saved) viewport.scrollTop = saved.minutes * factor
+					else {
+						const minutes = current ? (now - Date.parse(current.start_at)) / 60000 - 60 : 8 * 60
+						const from = Math.round(viewport.scrollLeft / col)
+						const count = Math.max(1, Math.round((viewport.clientWidth - gutter) / col))
+						viewport.scrollTop = initialTimelineScroll(
+							data.slice(from, from + count),
+							minutes,
+							factor,
+							available,
+							length,
+						)
+					}
 				} else if (prev && prev !== factor) {
 					anchor = center
 					viewport.scrollTop = zoomScroll(center, factor, middle * 2, rem)
 				}
 				expectedScroll = viewport.scrollTop
-				if (first && !locate && saved) viewport.scrollLeft = saved.columns * col
-				else if ((locate || first) && selected) {
-					const left = range.indexOf(selected) * col
-					viewport.scrollLeft = Math.max(0, left - (viewport.clientWidth - gutter - col) / 2)
-				}
 				// A target near midnight can already be visible at scrollTop 0.
 				// In that case the browser will never dispatch a scroll event.
 				remember(viewport)

@@ -93,3 +93,48 @@ export function zoomScroll(minute: number, px: number, available: number, rem: n
 	const snap = Math.min(rem, available * 0.12)
 	return Math.max(0, Math.abs(hour - center) <= snap ? hour : center)
 }
+
+type Block = { visualTopMinutes: number; visualDurationMinutes: number }
+type Column = {
+	layout: { events: readonly Block[]; overflow: readonly Block[] }
+	budget: { min: number }
+}
+
+// Only used for a new window without a requested time or a saved scroll.
+// Check the rendered card geometry, including the single button replacing
+// a dense group. Day headings and all-day events never scroll out of sight.
+export function initialTimelineScroll(
+	visible: readonly Column[],
+	minutes: number,
+	px: number,
+	height: number,
+	dayLength: number,
+) {
+	const max = Math.max(0, dayLength * px - height)
+	const top = Math.min(max, Math.max(0, minutes * px))
+	if (height <= 0 || !max) return top
+	let nearest = top
+	let shift = Infinity
+	for (const { layout, budget } of visible) {
+		for (const blocks of [layout.events, layout.overflow]) {
+			const limit = blocks === layout.overflow ? Math.max(72, budget.min) : Infinity
+			for (const block of blocks) {
+				const start = block.visualTopMinutes * px
+				const size = Math.min(block.visualDurationMinutes * px - 2, limit)
+				const overlap = Math.min(top + height, start + size) - Math.max(top, start)
+				if (overlap >= Math.min(size, budget.min - 2, height)) return top
+				const offset = start < top ? start - top : start + Math.min(size, height) - (top + height)
+				if (Math.abs(offset) < shift) {
+					shift = Math.abs(offset)
+					nearest = start
+				}
+			}
+		}
+	}
+	if (!Number.isFinite(shift)) return top
+	// Leave context above the card, and keep the hour label clear of the header.
+	const hour = 60 * px
+	const aligned = Math.max(0, Math.ceil(nearest / hour - 1) * hour)
+	const padding = Math.max(0, height - 76)
+	return Math.min(max, Math.max(aligned, nearest - padding))
+}

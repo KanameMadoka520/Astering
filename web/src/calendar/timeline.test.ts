@@ -1,9 +1,42 @@
 import { describe, expect, it } from 'vitest'
-import { TimelinePositions, dayMinutes, focusMinute, hourTicks } from './timeline'
+import { TimelinePositions, dayMinutes, focusMinute, hourTicks, initialTimelineScroll } from './timeline'
 
 const zone = 'America/New_York'
 const spring = { date: '2031-03-09', start_at: '2031-03-09T05:00:00Z', end_at: '2031-03-10T04:00:00Z' }
 const autumn = { date: '2031-11-02', start_at: '2031-11-02T04:00:00Z', end_at: '2031-11-03T05:00:00Z' }
+describe('First visit to an unpositioned time grid', () => {
+	const at = (visualTopMinutes: number, visualDurationMinutes = 60) => ({
+		visualTopMinutes,
+		visualDurationMinutes,
+	})
+	const column = (events: ReturnType<typeof at>[], overflow: ReturnType<typeof at>[] = []) => ({
+		layout: { events, overflow },
+		budget: { min: 50 },
+	})
+	it('shows a real morning group when the default would be an empty afternoon', () => {
+		const group = column([], [at(360, 960)])
+		expect(initialTimelineScroll([group], 780, 1, 540, 1440)).toBe(300)
+		expect(initialTimelineScroll([group], 780, 2, 510, 1440)).toBe(600)
+	})
+	it('preserves useful visible content in a neighbouring column, including ongoing events', () => {
+		const early = column([at(60)])
+		expect(initialTimelineScroll([early, column([at(500)])], 480, 1, 360, 1440)).toBe(480)
+		expect(initialTimelineScroll([column([at(30, 600)])], 480, 1, 360, 1440)).toBe(480)
+		expect(initialTimelineScroll([column([])], 480, 1, 360, 1440)).toBe(480)
+	})
+	it('chooses the nearest offscreen card and clamps on short, repeated and fully visible days', () => {
+		const sparse = column([at(0), at(930)])
+		expect(initialTimelineScroll([sparse], 480, 1, 360, 1440)).toBe(900)
+		expect(initialTimelineScroll([column([at(1440)])], 480, 1, 360, 1500)).toBe(1140)
+		expect(initialTimelineScroll([column([at(1320)])], 480, 1, 360, 1380)).toBe(1020)
+		expect(initialTimelineScroll([sparse], 480, 0.25, 480, 1440)).toBe(0)
+	})
+	it('keeps the card on screen when a zoomed hour is taller than the viewport', () => {
+		const top = initialTimelineScroll([column([at(90)])], 500, 4, 90, 1440)
+		expect(top).toBeLessThanOrEqual(360)
+		expect(top + 90).toBeGreaterThanOrEqual(360 + 76)
+	})
+})
 describe('Timeline wall clocks and navigation', () => {
 	it.each(['zh-CN', 'en'] as const)(
 		'uses the account clock in %s, skipping a missing hour and distinguishing repeated labels',

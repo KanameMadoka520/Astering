@@ -78,3 +78,9 @@ The landscape calendar combines its controls in one row. All-day entries can be 
 The Chromium comparison measured 127 visible timeline pixels at 640 × 320 and 197 at 844 × 390, up from 0 and 52. Returning from the following day restored the original position at all five sizes. Four date selections in one week reduced page-wide date formatting calls from 768 to 8 at widths 320 and 1366, with no additional queries. The production calendar chunks grew by 1.34 kB combined after gzip compression.
 
 Chromium, WebKit and Firefox each passed 60 browser states using isolated synthetic data. The checks used emulated touch and rotation. Physical phones and end-to-end timing remain untested.
+
+## 2026-12-28　从空白时段定位到实际安排
+
+测试周每个可见日期都有 606 项在 06:00 截止。旧默认位置落在 13:00 附近，周标题有 4,242 项，所有可见列却是空的。首次进入新时段时，时间轴会先检查可见列中的普通卡片和组合按钮。若默认时段仍能读到卡片，就保留原位置。否则定位到离该时段最近的安排，并留出时间刻度。按钮高度以实际显示为准，不按被折叠的整个时间跨度计算。点击今天、指定 `at`、已保存的滚动位置以及缩放中心都优先于自动选择。没有定时安排的日期保留原来的默认位置。
+
+在 `gate138`、`pw140` 上执行 `tools/rewrite/lab run python3 -B tools/rewrite/calendar_window.py pw140 --profile --evidence calendar-window-140a`。1366 和 390 像素宽的首个可见时段均为 05:00，首日 06:00 组合完整呈现，点击后显示合成项目的任务标题和总数 606，继续加载从 40 项增到 80 项。仅记录读取，未写入任务。另运行日历全部 65 个单测、整站类型检查和构建。此次会话为 CPU 采样，独立计时见[弱网连续页对照](CALENDAR-CHECKS.md#2026-12-28弱网下的连续日历页)。
