@@ -244,7 +244,7 @@ def oversize(files, writer, peer):
             if include:
                 row, = data["success"]
                 blob = original(files, row["file"]["id"], SAMPLE)
-                assert set(files.iterdir()) - before == {blob}
+                assert blob not in before and set(files.iterdir()) == before | {blob}
                 assert peer.send(path_of(url, row)).content == SAMPLE
             else:
                 assert data["success"] == (None if writer.legacy else [])
@@ -532,6 +532,10 @@ def main():
         restore(db, pg, dump("reference", pg))
         pg.unlink()
         files.mkdir()
+        # The .81 process polls its scheduler every 15 seconds. Let it create
+        # its lease in the expected directory without racing the file census
+        # for uploads below. No attachment, lock or successful write is seeded.
+        (files / ".tcymc-ai").mkdir(mode=0o700)
         with old(db, files) as first, new(db, files, enable_registration=True) as second:
             owner, secret = account(first, second)
             member, _ = account(first, second)
