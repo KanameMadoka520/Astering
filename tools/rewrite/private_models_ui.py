@@ -319,6 +319,11 @@ def model_editing(web, out, engine, width, suite):
                     assert edited["context_window"] == 1000000 and edited["max_output_tokens"] == 24576
                     assert edited["input_types"] == ["text", "image"] and edited["auto_compact_tokens"] == 24000
                     assert saved["Independent updated"]["model"] == "other-model"
+                    policy = saved["Independent updated"]
+                    assert policy["disable_auto_compact"] is True and not edited.get("disable_auto_compact")
+                    assert (policy["auto_compact_tokens"], policy["context_window"], policy["max_output_tokens"]) == (
+                        48000, 200000, 32000,
+                    )
                     assert saved["Shared copy"]["model"] == "manual-model"
                 expected = ["ready", "catalog", "catalog"]
                 if suite != "reproduce":

@@ -13,6 +13,8 @@
 		connectionDraft,
 		modal,
 		presets,
+		temporaryConnection,
+		type ConnectionForm,
 		type Entry,
 	} from './model-settings'
 	let {
@@ -20,6 +22,7 @@
 		nav,
 		zh,
 		draft,
+		fields,
 		source,
 		control,
 		reviewedRevision,
@@ -28,12 +31,14 @@
 		saveBlocked,
 		onrefresh,
 		onclose,
+		onkeep,
 		onsave,
 	}: {
 		session: Session
 		nav: Navigation
 		zh: boolean
 		draft: Entry
+		fields?: Pick<ConnectionForm, 'words' | 'input'>
 		source?: Connection
 		control?: ShareControl
 		reviewedRevision?: string
@@ -42,13 +47,18 @@
 		saveBlocked: boolean
 		onrefresh?: () => void
 		onclose: () => void
+		onkeep?: (form: ConnectionForm) => void
 		onsave: (item: Entry) => void
 	} = $props()
 	let form = $state<Entry>(untrack(() => ({ ...draft })))
 	let speech = $state<SpeechOptions>(untrack(() => ({ ...draft.speech })))
-	let words = $state(untrack(() => draft.speech?.hotwords?.join('\n') ?? ''))
+	let words = $state(untrack(() => fields?.words ?? draft.speech?.hotwords?.join('\n') ?? ''))
 	let input = $state(
-		untrack(() => (draft.input_types?.includes('image') ? 'image' : draft.input_types?.length ? 'text' : '')),
+		untrack(
+			() =>
+				fields?.input ??
+				(draft.input_types?.includes('image') ? 'image' : draft.input_types?.length ? 'text' : ''),
+		),
 	)
 	let list = $state.raw<SpeechProvider[]>([]),
 		failed = $state(false)
@@ -122,6 +132,8 @@
 	let blocked = $derived(busy || saveBlocked || (reviewKey && reviewedRevision !== approvedRevision))
 	const snapshot = () => connectionDraft(form, speech, words, input)
 	const initial = untrack(snapshot)
+	let keeping = $state(false)
+	let dirty = $derived(!!fields || snapshot() !== initial)
 	function forgetKey() {
 		form.api_key = ''
 		approvedRevision = undefined
@@ -145,10 +157,17 @@
 		if (regional) setAddress(workspaceEndpoint(regional[choice], choice))
 	}
 	function leave(physical: boolean) {
-		return !busy && canDiscardConnection(snapshot() !== initial, zh, physical)
+		return !busy && canDiscardConnection(dirty, zh, physical)
 	}
 	function dismiss() {
-		if (leave(false)) onclose()
+		if (keeping) keeping = false
+		else if (leave(false)) onclose()
+	}
+	function keep() {
+		if (busy || !onkeep || !dirty) return
+		const raw = $state.snapshot(form)
+		if (voice) raw.speech = $state.snapshot(speech)
+		onkeep(temporaryConnection({ draft: raw, words, input }))
 	}
 	onMount(() => {
 		if (voice)
@@ -198,7 +217,7 @@
 	}
 	function submit(e: SubmitEvent) {
 		e.preventDefault()
-		if (blocked || !form.id) return
+		if (blocked || keeping || !form.id) return
 		if (voice && form.api_key && typedKeyTarget !== currentKeyTarget) forgetKey()
 		const body: Entry = { ...form, name: form.name?.trim(), model: form.model?.trim() }
 		if (voice) {
@@ -506,6 +525,7 @@
 									min="0"
 									max="9007199254740991"
 									placeholder="0"
+									disabled={form.disable_auto_compact}
 									bind:value={form.auto_compact_tokens}
 								/>
 							</label>
@@ -590,16 +610,43 @@
 			</label>
 		{/if}
 		{#if error}<p class="issue" role="alert">{error}</p>{/if}
+		{#if keeping}<p class="ar-warning ar-key-replacement" role="status">
+				{zh
+					? '只在当前设置页保留草稿，离开、刷新或切换账号后会清除。API 密钥和含凭据或参数的地址不会暂存。'
+					: 'Keep this draft on the current settings page. Leaving, reloading or switching accounts clears it. API keys and URLs containing credentials or parameters are left out.'}
+			</p>{/if}
 		<footer>
-			{#if onrefresh}
-				<button class="action" type="button" disabled={busy} onclick={onrefresh}>
-					{zh ? '刷新设置' : 'Refresh settings'}
+			{#if keeping}
+				<button class="action" type="button" onclick={() => (keeping = false)}>
+					{zh ? '继续当前编辑' : 'Keep editing'}
+				</button>
+				<button class="action primary" type="button" data-confirm-keep onclick={keep}>
+					{zh ? '暂存于此页' : 'Keep on this page'}
+				</button>
+			{:else}
+				{#if onrefresh}
+					<button class="action" type="button" disabled={busy} onclick={onrefresh}>
+						{zh ? '刷新设置' : 'Refresh settings'}
+					</button>
+				{/if}
+				{#if onkeep && dirty}
+					<button
+						type="button"
+						class="action"
+						data-keep-connection
+						disabled={busy}
+						onclick={() => (keeping = true)}
+					>
+						{zh ? '暂存草稿' : 'Keep as draft'}
+					</button>
+				{/if}
+				<button type="button" class="action" disabled={busy} onclick={dismiss}>
+					{zh ? '取消' : 'Cancel'}
+				</button>
+				<button data-connection-save class="action primary" type="submit" disabled={blocked}>
+					{busy ? (zh ? '正在保存…' : 'Saving…') : zh ? '保存连接' : 'Save connection'}
 				</button>
 			{/if}
-			<button type="button" class="action" disabled={busy} onclick={dismiss}>{zh ? '取消' : 'Cancel'}</button>
-			<button data-connection-save class="action primary" type="submit" disabled={blocked}>
-				{busy ? (zh ? '正在保存…' : 'Saving…') : zh ? '保存连接' : 'Save connection'}
-			</button>
 		</footer>
 	</form>
 </dialog>

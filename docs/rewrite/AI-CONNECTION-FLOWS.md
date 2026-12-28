@@ -11,7 +11,7 @@
 | W023、E160 | 两个独立账号使用 `/user/settings/mcp`。页面提供六种客户端说明，示例以环境变量和占位符引用密钥。新建表单必选 `mcp:access`，常用预设包含任务更新和用户查询。切换仅连接后精确加入 `tasks:read_one`。令牌签发后只显示一次，关闭及刷新后查询不再返回可用密钥。真实 `initialize`、`tools/list` 与 `tools/call` 仅能读取已授权任务，另一账号私有任务和写操作均被拒绝。撤销后原令牌失效。证据为 `mcp-ui-inbound1`（Chromium 320）和 `mcp-ui-inbound2`（Firefox 390）。 |
 | E166 | 同一账号测试已授权的私网 TLS 工具目录，分页得到两项工具。只读与高风险依据个人信任设置显示，响应中的合成服务密钥已脱敏。另一个账号看不到这条连接。另一个标签页可保存无密钥、停用的 Wallos 模板，该操作不会请求 Wallos。保留自定义连接草稿并明确刷新后可保存，也保留新添的模板。同一连接已被另页修改时，原草稿保留且禁止覆盖。证据为 `mcp-ui-external1`（Chromium 320）与 `mcp-ui-external2`（WebKit 390，追加同连接冲突）。 |
 | E166、W020 场景与工具权限 | 保存并使用个人默认场景，同一会话切换场景仍保留已选服务器，另一会话需自行选择。正式 Rust 执行链经两台隔离 TLS 服务，合成模型发现工具后获准调用一项明确受信的只读工具。另一项即使带有服务商的只读声明也未抵达工具执行。另一标签页修改已选连接后，发送时旧修订被 409 拒绝，草稿保留并提示重新勾选，服务端没有开启新的模型执行。证据为 `mcp-ui-conversation3`（Chromium 320）与 `mcp-ui-conversation-final`（WebKit 390，追加只读声明与硬刷新复验）。 |
-| E166 运行中撤销信任 | 合成模型经真实工具目录读取且仍在流式响应时，同一账号在第二标签页取消对工具 `first` 的免审信任。流继续提交该工具后，Rust 结束回合并记录 `MCP_CONNECTION_CHANGED`，没有执行记录。切换模板后旧修订继续被拒绝，稿件保留。显式勾选更新后的连接允许发送下一轮，但服务拒绝旧工具，即使工具目录仍自称只读。两轮合计没有任何 `tools/call` 到达 MCP 服务。证据为 `mcp-revoke-ui3`（Chromium 390，gate138）。 |
+| E166 运行中撤销信任 | 合成模型经真实工具目录读取且仍在流式响应时，同一账号在第二标签页取消对工具 `first` 的免审信任。流继续提交该工具后，Rust 结束回合并记录 `MCP_CONNECTION_CHANGED`，没有执行记录。切换模板后旧修订继续被拒绝，稿件保留。显式勾选更新后的连接允许发送下一轮，但服务拒绝旧工具，即使工具目录仍自称只读。两轮合计没有任何 `tools/call` 到达 MCP 服务。证据为 `mcp-revoke-ui3`（Chromium 390，gate138）和 `model-mcp-revocation-live2`（WebKit 390，gate224）。新界面应用场景后返回原配置弹窗，测试直接在该弹窗内选取工具服务。同构建的 `model-mcp-conversation-live2` 在 Chromium 320 从实际只读调用走到确认丢弃未发送草稿并刷新。已存模板仍选中，同一对话的外接权限需重新勾选。 |
 
 ## 两个标签页保存同一份设置
 
@@ -62,6 +62,8 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/private_models_ui.py \
 
 gate224 和 `model-options-ui2` 的 `model-search-live5/6`，Chromium 320 中文、WebKit 390 英文，均退出 0。填写有效同源搜索地址即可预览请求目标。改为不同站点或含凭据参数的地址时，测试按钮禁用。隔离 TLS 测试真实返回了带安全来源的结果，拒绝的相同主机另一路径返回 422，测试输入保留。保存前修改模型会清除原来源并提示重测。实际保存及重载后，独立搜索设置、非流式配置和品牌可见。基线 `model-search-base1` 缺少地址预览，退出 1。两次真实 POST 只有一次抵达受控供应商。
 
+后续 `model-search-live7/8` 使用 gate224 和 `model-drafts-ui2`，Chromium 320、WebKit 390 均退出 0。合成供应商返回文本但没有协议搜索记录时，界面显示无法验证，来源列表保持空。实际保存后进入阿罗娜欢迎页，核对已有源码链接的目标和隔离属性，切换为只读并将今日建议填入草稿。该步骤无发送操作，也未打开源码链接。
+
 ```bash
 tools/rewrite/lab run python3 -Bu tools/rewrite/model_search_ui.py \
   "$ASTERING_LAB_DIR/model-options-ui2-web" "$ASTERING_LAB_DIR/model-search-new" chromium 320
@@ -76,4 +78,24 @@ gate224 的 `model-mcp-live1/2` 在 Chromium 320、WebKit 390 均退出 0。实�
 ```bash
 tools/rewrite/lab run python3 -Bu tools/rewrite/mcp_ui.py \
   "$ASTERING_LAB_DIR/model-scope-ui1-web" "$ASTERING_LAB_DIR/model-mcp-new" chromium 320 destination
+```
+
+## 连接各自的自动压缩策略
+
+gate224 和 `model-drafts-ui1` 的 `model-compaction-live1/2` 在 Chromium 320、WebKit 390 均退出 0。关闭其中一条连接的自动压缩时，阈值输入禁用，原值保留到重新启用。两条连接持有各自的上下文容量、输出上限和阈值。浏览器测试真实保存并重开，服务端回读确认关闭位与容量字段都在。基线 `model-compaction-base1` 关闭后仍可编辑阈值，退出 1。相同套件还保留已验证的并发编辑及密钥轮换操作。
+
+```bash
+tools/rewrite/lab run python3 -Bu tools/rewrite/private_models_ui.py \
+  "$ASTERING_LAB_DIR/model-drafts-ui1-web" "$ASTERING_LAB_DIR/model-compaction-new" chromium 320 --suite editing
+```
+
+## 同页暂存与独立保存
+
+用户可以暂存一条尚未完成的连接，切换类别配置其他连接，再回到原处继续。确认界面说明暂存的有效范围。暂存在当前设置页的内存中，密钥及含凭据、查询参数或片段的地址不会进入草稿。离页、刷新或切换账号后会清除。恢复已有连接的暂存时，页面核对连接仍与编辑开始时一致。连接已被更改或删除时，保留草稿供核对并禁止覆盖。仍可继续暂存、放弃或读取最新设置。
+
+gate224 和 `model-drafts-ui2` 的 `model-drafts-live5/6` 分别为 320 中文 Chromium、390 英文 WebKit，均退出 0。打开确认后按 Esc 继续编辑会保留本次正在输入的密钥，确认暂存再恢复时密钥为空。普通 URL 中路径的 `@` 完整保留，含用户信息的地址恢复后为空。实际保存文字和语音、选择各自默认、遇 422 后保留原编辑、删除文字连接且只清空相关默认均通过。草稿不进入成功返回的设置数据和浏览器存储。刷新、完整离页返回及同文档换到另一账户后，未发送的草稿不会恢复。没有调用任何提供商。基线 `model-drafts-base1` 缺少暂存入口，退出 1。中间的 `model-drafts-live3` 在新页尚未恢复登录时触发后退，随后出现需重新登录。最终测试先等新页面登录恢复，再验证浏览器后退。
+
+```bash
+tools/rewrite/lab run python3 -Bu tools/rewrite/model_drafts_ui.py \
+  "$ASTERING_LAB_DIR/model-drafts-ui2-web" "$ASTERING_LAB_DIR/model-drafts-new" chromium 320
 ```

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte'
+	import { SvelteMap } from 'svelte/reactivity'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { liveSpeechQuery, liveSpeechKey } from '../core/liveSpeech'
 	import type { Navigation } from '../core/navigation.svelte'
@@ -34,6 +35,7 @@
 		revokeOnly,
 		save,
 		writable,
+		type ConnectionForm,
 		type Entry,
 		type Kind,
 		type Revision,
@@ -67,12 +69,16 @@
 		error = $state(''),
 		status = $state('')
 	let conflict = $state<'refresh' | 'changed'>()
-	let editor = $state.raw<{
+	type Editor = {
 		draft: Entry
 		source?: Connection
 		control?: ShareControl
 		reviewedRevision?: string
-	}>()
+		fields?: Pick<ConnectionForm, 'words' | 'input'>
+	}
+	let editor = $state.raw<Editor>()
+	const drafts = new SvelteMap<string, Editor>()
+	let pending = $derived([...drafts].filter(([, item]) => item.draft.kind === kind))
 	let testing = $state.raw<Connection>()
 	let removing = $state.raw<Connection>()
 	let sharing = $state.raw<{ entry: Connection; control: ShareControl; startWithGrants: boolean }>()
@@ -99,6 +105,10 @@
 	function openSharing(entry: Connection, control: ShareControl, startWithGrants = false) {
 		reset()
 		sharing = { entry, control, startWithGrants }
+	}
+	function closePage() {
+		drafts.clear()
+		reset()
 	}
 	function reset() {
 		error = ''
@@ -139,7 +149,7 @@
 		const s = session
 		busy = false
 		snapshot = undefined
-		reset()
+		untrack(closePage)
 		untrack(() => {
 			if (!s.signal.aborted) reload()
 		})
@@ -157,6 +167,8 @@
 		void run(() => changeDefault(session, snapshot!, role, id), zh ? '默认连接已更新。' : 'Default updated.')
 	}
 	function edit(c?: Connection, copy = false) {
+		const pending = !copy && c?.id ? drafts.get(c.id) : undefined
+		if (pending) return resume(pending)
 		reset()
 		let draft: Entry = c
 			? writable(c)
@@ -175,6 +187,40 @@
 			zh ? '已保存连接。' : 'Connection saved.',
 		)
 	}
+	function keep(form: ConnectionForm) {
+		const { draft, words, input } = form
+		const id = draft.id
+		if (!editor || busy || !id || id !== editor.draft.id) return
+		drafts.set(id, { draft, source: editor.source, fields: { words, input } })
+		reset()
+		status = zh ? '草稿已暂存于此页。' : 'Draft kept on this settings page.'
+	}
+	function unchanged(current: Editor, next: Revision) {
+		const previous = current.source
+		const saved = next.data.connections?.find((item) => item.id === previous?.id)
+		const occupied =
+			current.draft.id !== previous?.id && next.data.connections?.some((item) => item.id === current.draft.id)
+		return (
+			!occupied &&
+			(!previous ||
+				(saved &&
+					connectionDraft(writable(saved), saved.has_key) ===
+						connectionDraft(writable(previous), previous.has_key)))
+		)
+	}
+	function blockChanged() {
+		conflict = 'changed'
+		error = zh
+			? '这条连接已在别处修改或删除。草稿仍在此处，关闭后可核对最新设置。'
+			: 'This connection changed or was removed elsewhere. Your draft is still here. Close to review the latest settings.'
+	}
+	function resume(item: Editor) {
+		if (busy || !item.draft.id || !snapshot) return
+		reset()
+		editor = { ...item, control: item.source?.id === item.draft.id ? control(item.draft.id) : undefined }
+		drafts.delete(item.draft.id)
+		if (!unchanged(item, snapshot)) blockChanged()
+	}
 	async function refreshDraft() {
 		if (!editor || busy || conflict !== 'refresh') return
 		const current = editor
@@ -184,17 +230,7 @@
 			const next = await fetchSettings(owner)
 			if (owner !== session || owner.signal.aborted || current !== editor) return
 			snapshot = next
-			const previous = current.source
-			const saved = next.data.connections?.find((item) => item.id === previous?.id)
-			const occupied =
-				current.draft.id !== previous?.id &&
-				next.data.connections?.some((item) => item.id === current.draft.id)
-			const same =
-				!previous ||
-				(saved &&
-					connectionDraft(writable(saved), saved.has_key) ===
-						connectionDraft(writable(previous), previous.has_key))
-			if (same && !occupied) {
+			if (unchanged(current, next)) {
 				// A GET reveals only whether a key exists. Two otherwise identical
 				// snapshots can represent different keys and different grants.
 				editor = {
@@ -205,10 +241,7 @@
 				conflict = undefined
 				error = ''
 			} else {
-				conflict = 'changed'
-				error = zh
-					? '这条连接已在别处修改或删除。草稿仍在此处，关闭后可核对最新设置。'
-					: 'This connection changed or was removed elsewhere. Your draft is still here. Close to review the latest settings.'
+				blockChanged()
 			}
 		} catch (e) {
 			if (owner === session && !owner.signal.aborted && current === editor) error = explain(e, zh)
@@ -217,6 +250,8 @@
 		}
 	}
 </script>
+
+<svelte:window onpagehide={closePage} />
 
 {#snippet dictation(id?: string)}
 	{#if voice && live.isSuccess && id}
@@ -413,6 +448,24 @@
 						</article>
 					{/each}
 				{/if}
+				{#if pending.length}
+					<section class="ar-unit" data-connection-drafts aria-labelledby="connection-drafts">
+						<h2 id="connection-drafts">{zh ? '此页的连接草稿' : 'Connection drafts on this page'}</h2>
+						{#each pending as [id, item] (id)}
+							<div class="ar-ui-row" data-connection-draft>
+								<span>{item.draft.name?.trim() || (zh ? '未命名连接' : 'Unnamed connection')}</span>
+								<div class="ar-commands">
+									<button class="action" disabled={busy} onclick={() => resume(item)}>
+										{zh ? '继续编辑' : 'Resume editing'}
+									</button>
+									<button class="action issue" disabled={busy} onclick={() => drafts.delete(id)}>
+										{zh ? '放弃草稿' : 'Discard draft'}
+									</button>
+								</div>
+							</div>
+						{/each}
+					</section>
+				{/if}
 				<h2>
 					<KeyRound size={17} />{zh ? '我的连接' : 'My connections'}
 					<small>{String(connections.length).padStart(2, '0')}</small>
@@ -506,6 +559,7 @@
 			saveBlocked={!!conflict}
 			onrefresh={conflict === 'refresh' ? refreshDraft : undefined}
 			onclose={reset}
+			onkeep={keep}
 			onsave={apply}
 		/>{/if}
 	{#if testing}<Diagnostic {session} {zh} connection={testing} onclose={reset} />{/if}

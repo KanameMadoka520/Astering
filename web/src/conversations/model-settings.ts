@@ -19,8 +19,7 @@ export type Role = SharedChoiceWritable['role']
 export const roles: Role[] = ['assistant', 'cleanup', 'transcription']
 export type Revision = { data: Settings; revision: string }
 
-// Called only when opening/leaving an editor, never on a keystroke. A saved
-// key never enters the browser and a newly typed one stays out of the snapshot.
+// A saved key never enters the browser, and a newly typed one stays out of the snapshot.
 export function connectionDraft(entry: Entry | McpConnectionWritable, ...options: unknown[]) {
 	const { api_key, ...fields } = entry
 	return JSON.stringify([fields, !!api_key, ...options])
@@ -55,6 +54,27 @@ export const channel = (kind: Kind) =>
 export function writable(c: Connection): Entry {
 	const { has_key: _key, resolved: _resolved, ...rest } = c
 	return { ...rest, speech: rest.speech ? { ...rest.speech } : undefined }
+}
+
+export type ConnectionForm = { draft: Entry; words: string; input: string }
+
+function privateAddress(value: string) {
+	if (/[?#]/.test(value)) return true
+	try {
+		const url = new URL(value)
+		return !!(url.username || url.password)
+	} catch {
+		return value.includes('@')
+	}
+}
+
+export function temporaryConnection({ draft, words, input }: ConnectionForm): ConnectionForm {
+	const { api_key: _key, ...fields } = draft
+	for (const name of ['base_url', 'web_search_base_url'] as const) {
+		const value = fields[name]
+		if (value && privateAddress(value)) delete fields[name]
+	}
+	return { draft: { ...fields, speech: fields.speech ? { ...fields.speech } : undefined }, words, input }
 }
 
 export function asBody(data: Settings, change?: Entry, remove?: string): SettingsWritable {
