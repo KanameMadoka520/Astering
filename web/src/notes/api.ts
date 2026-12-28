@@ -51,7 +51,13 @@ export function segmentQuery(session: Session, id: number, after: number) {
 	return {
 		queryKey: [...pages(id), after],
 		gcTime: 0,
-		structuralSharing: false,
+		// The latest page can advance through a socket receipt while its GET
+		// is in flight. A saved transcript is append-only.
+		structuralSharing:
+			after < 0
+				? (previous: unknown, next: unknown) =>
+						previous && (previous as Page).total > (next as Page).total ? previous : next
+				: false,
 		refetchOnWindowFocus: false,
 		queryFn: async ({ signal }: { signal: AbortSignal }): Promise<Page> => {
 			const { data } = await sdk.noteSegmentsList({

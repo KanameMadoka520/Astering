@@ -1,0 +1,620 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { base, connections, expect, folder, launch } from './notebook-fixture.mjs'
+
+const { password, version, suite, peer } = JSON.parse(readFileSync(0, 'utf8'))
+const legacy = version === 'legacy'
+const original = 'Original article remains intact.'
+const interrupted = 'A committed observation without its receipt.'
+const continued = 'A new observation saved after reconnecting.'
+const caption = 'Interim words from the disconnected socket.'
+const browser = await launch()
+const output = (...details) => console.log(version, ...details)
+const button = (page, name) => page.getByRole('button', { name, exact: true })
+
+async function actor(username, width) {
+	const context = await browser.newContext({
+		serviceWorkers: 'block',
+		locale: 'en',
+		timezoneId: 'Asia/Shanghai',
+		reducedMotion: 'reduce',
+		viewport: { width, height: width < 600 ? 844 : 1000 },
+		isMobile: width < 600,
+		hasTouch: width < 600,
+	})
+	await context.route('**/*', (route) => {
+		const url = new URL(route.request().url())
+		return url.origin === base || ['data:', 'blob:'].includes(url.protocol) ? route.continue() : route.abort()
+	})
+	const login = await context.request.post(base + '/api/v2/login', { data: { username, password } })
+	assert.equal(login.status(), 200, 'synthetic account authentication')
+	const { token } = await login.json()
+	assert.ok(token)
+	if (legacy) {
+		await context.addInitScript(
+			({ origin, token }) => {
+				localStorage.setItem('API_URL', origin)
+				if (!sessionStorage.getItem('notebook-parity-started')) {
+					localStorage.setItem('token', token)
+					sessionStorage.setItem('notebook-parity-started', 'true')
+				}
+			},
+			{ origin: base, token },
+		)
+	}
+	const page = await context.newPage()
+	const errors = []
+	page.on('pageerror', (error) => errors.push(error.name))
+	page.on('requestfailed', (request) => {
+		if (request.failure()?.errorText.includes('ERR_NETWORK_CHANGED')) errors.push('ERR_NETWORK_CHANGED')
+	})
+	async function call(path, body, method = body === undefined ? 'GET' : 'POST', status = 200) {
+		const response = await context.request.fetch(base + '/api/v2' + path, {
+			method,
+			data: body,
+			headers: {
+				Authorization: 'Bearer ' + token,
+				...(method === 'PATCH' ? { 'Content-Type': 'application/merge-patch+json' } : {}),
+			},
+			maxRedirects: 0,
+		})
+		assert.ok(
+			[status].flat().includes(response.status()),
+			method + ' ' + path + ' returned ' + response.status(),
+		)
+		return response.ok() && response.status() !== 204 ? response.json() : undefined
+	}
+	await call(
+		'/user/settings/general',
+		{ language: 'en', frontend_settings: { live_notes_timezone: 'Asia/Shanghai' } },
+		'PATCH',
+		[200, 204, 304],
+	)
+	return { context, page, call, errors, width }
+}
+
+async function picture(page, name) {
+	await page.evaluate(() => document.fonts.ready)
+	assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), name)
+	await page.screenshot({ path: join(folder, name + '.png'), animations: 'disabled' })
+}
+
+async function open(person, path) {
+	const { page, width } = person
+	await page.goto(base + path + (legacy ? '' : '?section=transcript'))
+	if (legacy && width < 901) await page.getByRole('tab', { name: /^Raw transcript/ }).click()
+}
+
+function transcript(page, text) {
+	return page.locator(legacy ? '.note-transcript__content p' : '[data-segment] p').filter({ hasText: text })
+}
+
+async function add(
+	person,
+	path,
+	text,
+	{ start = 0, end = 1500, recording, clock, offset, append = false } = {},
+) {
+	const payload = {
+		client_id: randomUUID(),
+		text,
+		start_ms: start,
+		end_ms: end,
+		recording_id: recording,
+		recording_started_at: clock,
+		recording_offset_ms: offset,
+		append_to_article: append,
+		timezone: 'Asia/Shanghai',
+	}
+	const create = () => person.call(path + '/segments/import', payload, 'POST', 201)
+	const receipt = await create()
+	assert.equal((await create()).segment.id, receipt.segment.id, 'retry must retain one raw segment')
+	return receipt
+}
+
+async function capture(person, path, noteId) {
+	const { page, call } = person
+	const catchup = suite === 'catchup'
+	let holdTail = false
+	let staleTail
+	let recoveryReads = 0
+	let releaseTail
+	const tailGate = new Promise((resolve) => (releaseTail = resolve))
+	if (catchup) {
+		await page.route('**/api/v2' + path + '/segments?*', async (route) => {
+			if (!holdTail) return route.continue()
+			recoveryReads++
+			if (recoveryReads !== 1) return route.continue()
+			const response = await route.fetch()
+			assert.equal(response.status(), 200)
+			staleTail = (await response.json()).total
+			await tailGate
+			await route.fulfill({ response })
+		})
+	}
+	await page.addInitScript(() => {
+		window.notebookTestTracks = []
+		navigator.mediaDevices.getUserMedia = async () => {
+			const context = new AudioContext()
+			const oscillator = context.createOscillator()
+			const volume = context.createGain()
+			volume.gain.value = 0
+			const output = context.createMediaStreamDestination()
+			oscillator.connect(volume).connect(output)
+			oscillator.start()
+			for (const track of output.stream.getTracks()) {
+				window.notebookTestTracks.push(track)
+				const stop = track.stop.bind(track)
+				track.stop = () => {
+					stop()
+					void context.close()
+				}
+			}
+			return output.stream
+		}
+	})
+	await page.route('**/api/v2/notes/live-connections', (route) => connections(route))
+	const wires = []
+	let uploads = 0
+	const badSocket = []
+	page.on('websocket', (wire) => {
+		if (
+			new URL(wire.url()).pathname === '/api/v2/notes/live' &&
+			wire.url() !== base.replace('http:', 'ws:') + '/api/v2/notes/live'
+		)
+			badSocket.push('invalid URL')
+	})
+	page.on('request', (request) => {
+		if (request.method() === 'POST' && /attachments|\/transcribe$/.test(new URL(request.url()).pathname))
+			uploads++
+	})
+	await page.routeWebSocket('**/api/v2/notes/live', (peer) => {
+		const wire = { peer, bytes: 0, nonzero: 0, stops: 0 }
+		wires.push(wire)
+		peer.onMessage((data) => {
+			if (typeof data !== 'string') {
+				if (data.byteLength < 1 || data.byteLength > 3200) badSocket.push('invalid PCM packet')
+				wire.bytes += data.byteLength
+				if (data.some((sample) => sample !== 0)) wire.nonzero++
+				return
+			}
+			const message = JSON.parse(data)
+			if (message.action === 'stop') {
+				wire.stops++
+				return
+			}
+			if (
+				message.action !== 'start' ||
+				message.note_id !== noteId ||
+				message.connection_id !== 'speech-fixture' ||
+				!message.token
+			) {
+				badSocket.push('invalid start command')
+				return
+			}
+			wire.start = {
+				id: message.recording_id,
+				clock: message.recording_started_at,
+				offset: message.recording_offset_ms,
+				relative: message.offset_ms,
+				append: message.append_to_article,
+			}
+			peer.send(
+				JSON.stringify({
+					type: 'ready',
+					offset_ms: wire.start.relative,
+					sample_rate: 16000,
+					rotate_seconds: 30,
+					model: 'Synthetic ASR',
+					endpoint: 'wss://fixture.invalid/realtime',
+					request_id: 'fixture',
+				}),
+			)
+		})
+	})
+	await open(person, path)
+	const recorder = page.locator(legacy ? '.live-voice' : '.recorder')
+	const details = legacy ? recorder.locator('summary') : button(page, 'Recording settings and diagnostics')
+	const pref = page.getByRole('checkbox', {
+		name: legacy
+			? 'Automatically append confirmed transcripts to the article'
+			: 'Append new segments to the article',
+		exact: true,
+	})
+	await details.click()
+	await expect(pref).not.toBeChecked()
+	await pref.check()
+	await expect
+		.poll(async () => (await call('/user')).settings.frontend_settings.live_notes_auto_append)
+		.toBe(true)
+	if (legacy) await details.click()
+	else await page.getByRole('dialog').getByRole('button', { name: 'Done' }).click()
+	await button(page, legacy ? 'Start recording' : 'Dictate').click()
+	await expect
+		.poll(() => wires[0]?.bytes ?? 0, { timeout: 15_000 })
+		.toBeGreaterThanOrEqual(catchup ? 9600 : 272000)
+	const first = wires[0]
+	assert.equal(first.nonzero, 0)
+	assert.equal(first.start.append, true)
+	first.peer.send(JSON.stringify({ type: 'partial', id: 'old', text: caption }))
+	await expect(recorder.getByText(caption)).toBeVisible()
+	const commit = await add(person, path, interrupted, {
+		recording: first.start.id,
+		clock: first.start.clock,
+		offset: first.start.offset,
+		append: first.start.append,
+	})
+	assert.equal(commit.segment.article_appended, true)
+	assert.equal(await transcript(page, interrupted).count(), 0)
+	holdTail = true
+	first.peer.close({ code: 1011, reason: 'simulated interruption' })
+	await expect.poll(() => wires[1]?.bytes ?? 0).toBeGreaterThanOrEqual(3200)
+	const next = wires[1]
+	assert.equal(next.start.id, first.start.id)
+	assert.equal(next.start.clock, first.start.clock)
+	assert.equal(next.start.relative, Math.round(first.bytes / 32))
+	assert.equal(next.start.offset, next.start.relative)
+	assert.equal(next.start.append, true)
+	if (catchup) {
+		await expect.poll(() => staleTail).toBe(1)
+	} else if (!legacy) {
+		await expect(transcript(page, interrupted)).toBeVisible()
+		await expect(recorder.getByText(caption)).toHaveCount(0)
+	} else {
+		output('retained interim after reconnect', await recorder.getByText(caption).isVisible())
+		output('recovered committed segment before next receipt', await transcript(page, interrupted).isVisible())
+	}
+	if (!catchup) await picture(page, '01-connected-after-silence')
+	const final = await add(person, path, continued, {
+		recording: next.start.id,
+		clock: next.start.clock,
+		offset: next.start.offset,
+		append: next.start.append,
+		start: next.start.relative,
+		end: next.start.relative + 2000,
+	})
+	next.peer.send(JSON.stringify({ type: 'segment', ...final }))
+	if (catchup) {
+		await expect(recorder.getByRole('status').filter({ hasText: '2 segments in note' })).toBeVisible()
+	}
+	releaseTail()
+	if (legacy) {
+		const refresh = button(page, 'Refresh latest records')
+		await expect(refresh).toBeVisible()
+		assert.equal(await transcript(page, continued).count(), 0)
+		await refresh.click()
+	}
+	await expect(transcript(page, continued)).toBeVisible()
+	if (catchup) {
+		await expect(transcript(page, interrupted)).toBeVisible()
+		assert.ok(recoveryReads <= 2)
+		output('PASS held one-segment recovery response cannot hide a new socket receipt')
+		await picture(page, '06-both-receipts-after-stale-read')
+	}
+	await button(page, legacy ? 'Stop and save' : 'Stop').click()
+	await expect.poll(() => next.stops).toBe(1)
+	next.peer.send(JSON.stringify({ type: 'done' }))
+	await expect
+		.poll(() =>
+			page.evaluate(
+				() => window.notebookTestTracks.length === 1 && window.notebookTestTracks[0].readyState === 'ended',
+			),
+		)
+		.toBe(true)
+	await page.reload()
+	if (legacy && person.width < 901) await page.getByRole('tab', { name: /^Raw transcript/ }).click()
+	await expect(transcript(page, continued)).toHaveCount(1)
+	await expect(transcript(page, interrupted)).toHaveCount(1)
+	const note = await call(path)
+	assert.equal(note.segment_count, 2)
+	assert.equal(note.content.split(interrupted).length, 2)
+	assert.equal(note.content.split(continued).length, 2)
+	assert.ok(note.content.startsWith(original))
+	assert.equal(final.segment.recording_offset_ms, next.start.offset)
+	assert.equal(Date.parse(final.segment.captured_at) - Date.parse(next.start.clock), next.start.offset)
+	assert.equal(uploads, 0)
+	assert.deepEqual(badSocket, [])
+	output('PASS silent PCM, one stable recording and rebase, two timestamped raw/article rows, no uploads')
+}
+
+async function append(person, path) {
+	const { page, call, width } = person
+	const copy = 'Manually selected transcript remains recoverable.'
+	const raw = await add(person, path, copy)
+	assert.equal(raw.segment.article_appended, false)
+	assert.equal((await call(path)).content, original)
+	await open(person, path)
+	await expect(transcript(page, copy)).toBeVisible()
+	const row = transcript(page, copy).locator('xpath=../..')
+	await row.getByRole('checkbox').check()
+	await button(page, legacy ? 'Add to article' : 'Append').click()
+	if (legacy && width < 901) await page.getByRole('tab', { name: 'Article', exact: true }).click()
+	const editor = page.getByRole('textbox', { name: legacy ? 'Article in Markdown' : 'Article', exact: true })
+	await expect(editor).toHaveValue(new RegExp(copy))
+	assert.ok((await editor.inputValue()).startsWith(original))
+	if (legacy) await button(page, 'Save').click()
+	await expect.poll(async () => (await call(path)).content).toContain(copy)
+	const note = await call(path)
+	assert.equal(note.segment_count, 1)
+	assert.equal(note.content.split(copy).length, 2)
+	await picture(page, '02-manual-selection-in-article')
+	output('PASS explicit raw selection and timestamped article copy are stored exactly once')
+	const concurrent = 'A saved edit from another tab.'
+	const draft = 'A different draft typed in this tab.'
+	await call(path, { title: note.title, content: concurrent, expected_revision: note.revision }, 'PUT')
+	await editor.fill(draft)
+	if (legacy) await button(page, 'Save').click()
+	await expect(button(page, legacy ? 'Review server version' : 'Compare')).toBeVisible()
+	await expect(editor).toHaveValue(draft)
+	assert.equal((await call(path)).content, concurrent)
+	await button(page, legacy ? 'Review server version' : 'Compare').click()
+	const comparison = page.getByRole('dialog')
+	if (legacy) {
+		await expect(comparison.locator('pre').filter({ hasText: concurrent })).toBeVisible()
+		await expect(comparison.locator('pre').filter({ hasText: draft })).toBeVisible()
+	} else {
+		await expect(comparison.getByRole('textbox', { name: 'Server article' })).toHaveValue(concurrent)
+		await expect(comparison.getByRole('textbox', { name: 'Draft article' })).toHaveValue(draft)
+	}
+	await picture(page, '07-compare-before-replacing-draft')
+	await button(comparison, 'Use server version').click()
+	await expect(editor).toHaveValue(concurrent)
+	assert.equal((await call(path)).segment_count, 1)
+	output(
+		'PASS stale article edit preserves the draft and latest content, explicit choice restores current article',
+	)
+	if (!legacy) await manualImport(person, path, concurrent)
+}
+
+async function manualImport(person, path, existing) {
+	const { page, call } = person
+	const text = 'Transcript imported by hand after reconnecting.'
+	await call(
+		'/user/settings/general',
+		{ frontend_settings: { live_notes_auto_append: true } },
+		'PATCH',
+		[200, 204],
+	)
+	const receipts = []
+	await page.route('**/api/v2' + path + '/segments', async (route) => {
+		if (route.request().method() !== 'POST') return route.continue()
+		const payload = route.request().postDataJSON()
+		receipts.push(payload.client_id)
+		const response = await route.fetch()
+		assert.equal(response.status(), 201)
+		if (receipts.length === 1) return route.abort('failed')
+		await route.fulfill({ response })
+	})
+	await open(person, path)
+	await button(page, 'Add segment manually').click()
+	const editor = page.getByRole('dialog')
+	await expect(editor.getByRole('checkbox', { name: 'Also append to the article' })).toBeChecked()
+	await editor.getByRole('textbox', { name: 'Segment text' }).fill(text)
+	await editor.getByLabel('End (ms)', { exact: true }).fill('9000')
+	await editor.getByLabel('Capture date and time (optional)').fill('2026-11-09T15:08:10')
+	await button(editor, 'Save segment').click()
+	await expect(editor.getByRole('alert')).toContainText('Save unconfirmed.')
+	await expect(editor.getByRole('textbox', { name: 'Segment text' })).toHaveValue(text)
+	await button(editor, 'Retry').click()
+	await expect(editor).toHaveCount(0)
+	await expect(transcript(page, text)).toHaveCount(1)
+	assert.equal(receipts.length, 2)
+	assert.equal(receipts[0], receipts[1])
+	const note = await call(path)
+	assert.ok(note.content.startsWith(existing))
+	assert.equal(note.content.split(text).length, 2)
+	assert.equal(note.segment_count, 2)
+	await picture(page, '08-manual-segment-after-lost-response')
+	output('PASS a lost import response reuses the same segment ID and leaves one timestamped article copy')
+}
+
+async function setupJob(person, marker) {
+	const { page, call } = person
+	const phrase = 'Review the ' + marker + ' observations before deciding.'
+	const content =
+		`Record sample readings for fixture-${marker}. Keep the original account of the conditions.\n\n`.repeat(
+			250,
+		)
+	await call('/ai/settings', {
+		connections: [
+			{
+				id: peer.connection,
+				name: 'Isolated organization model',
+				model: 'notebook-organizer',
+				kind: 'chat',
+				protocol: 'openai-chat',
+				api_key: peer.key,
+				base_url: peer.base,
+				context_window: 12000,
+				max_output_tokens: 2048,
+				input_types: ['text'],
+			},
+		],
+		assistant: peer.connection,
+		cleanup: peer.connection,
+		transcription: '',
+		persona: 'none',
+	})
+	const note = await call('/notes', { title: 'Notebook ' + marker, content }, 'POST', 201)
+	const path = '/notes/' + note.id
+	const raw = 'Unchanged raw source for ' + marker
+	await add(person, path, raw)
+	const activity = () => call(path + '/organization').then(({ job }) => job)
+	assert.equal(Boolean(await activity()), false)
+	const reopen = async () => {
+		const response = await page.goto(base + path)
+		assert.equal(response?.status(), 200, 'notebook browser document')
+		assert.match(response?.headers()['content-type'] ?? '', /text\/html/)
+		if (legacy) await page.locator('.note-organization__toggle').click()
+		else await button(page, 'Organize').click()
+		const panel = page.locator(legacy ? '.note-organization' : '.organize')
+		await expect(panel).toBeVisible()
+		return panel
+	}
+	const panel = await reopen()
+	const source = panel.locator('select').filter({ has: page.locator('option[value=article]') })
+	await expect(source).toBeEnabled()
+	await source.selectOption('article')
+	const model = panel
+		.locator('select')
+		.filter({ has: page.locator('option[value="' + peer.connection + '"]') })
+	await expect(model).toBeEnabled()
+	await model.selectOption(peer.connection)
+	await button(panel, legacy ? 'Organize into an article' : 'Start job').click()
+	await expect.poll(async () => (await activity())?.status).toBe('running')
+	await expect(panel).toContainText(legacy ? 'You can leave this page.' : 'The job continues when you leave.')
+	await picture(page, '03-running-' + marker)
+	return { person, note, path, activity, reopen, content, phrase, raw }
+}
+
+async function switchWhileOrganizing(first, second) {
+	const switching = await actor('mapper', 390)
+	const { page } = switching
+	try {
+		await page.goto(base + first.path)
+		await button(page, 'Organize').click()
+		await expect(page.getByRole('progressbar', { name: 'Organization progress' })).toBeVisible()
+		await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click()
+		await page.locator('.identity').click()
+		await button(page, 'Remember and switch').click()
+		await page.locator('input[autocomplete=username]').fill('reader')
+		await page
+			.locator('#password')
+			.fill(password)
+			.catch(() => {
+				throw new Error('Could not enter the synthetic account password')
+			})
+		await button(page, 'Sign in').click()
+		await expect(page.locator('.identity')).toBeVisible()
+		await page.goto(base + first.path)
+		await expect(page.getByText('This note does not exist or is unavailable.', { exact: true })).toBeVisible()
+		await expect(page.getByText(first.note.title, { exact: true })).toHaveCount(0)
+		await expect(page.getByRole('progressbar')).toHaveCount(0)
+		await picture(page, '09-private-job-after-account-switch')
+		await page.goto(base + second.path)
+		await button(page, 'Organize').click()
+		await expect(page.getByRole('progressbar', { name: 'Organization progress' })).toBeVisible()
+		assert.deepEqual(switching.errors, [])
+		output('PASS interactive account switch keeps its current job and hides the previous account')
+	} finally {
+		await switching.context.close()
+	}
+}
+
+async function jobs(owner, other) {
+	const first = await setupJob(owner, 'tide')
+	const second = await setupJob(other, 'ridge')
+	for (const [their, your] of [
+		[first, second],
+		[second, first],
+	]) {
+		const { call, page } = your.person
+		const id = (await their.activity()).id
+		await call(their.path + '/organization', undefined, 'GET', [403, 404])
+		await call(
+			their.path + '/organization',
+			{ connection_id: peer.connection, source: 'article' },
+			'POST',
+			[403, 404],
+		)
+		await call(their.path + '/organization/' + id + '/control', { action: 'cancel' }, 'POST', [403, 404])
+		await call(
+			their.path + '/organization/' + id + '/apply',
+			{
+				mode: 'append',
+				expected_revision: their.note.revision,
+			},
+			'POST',
+			[403, 404],
+		)
+		await page.goto(base + '/notes')
+		assert.ok((await their.activity()).status === 'running')
+	}
+	if (!legacy) await switchWhileOrganizing(first, second)
+	writeFileSync(peer.mode, 'release')
+	for (const job of [first, second]) {
+		await expect.poll(async () => (await job.activity())?.status, { timeout: 35_000 }).toBe('completed')
+		assert.ok((await job.activity()).completed_steps > 2)
+		assert.equal((await job.person.call(job.path)).content, job.content)
+	}
+	const { page, call } = owner
+	const panel = await first.reopen()
+	await expect(panel.getByText(first.phrase, { exact: true })).toBeVisible()
+	await expect(panel.getByText(second.phrase, { exact: true })).toHaveCount(0)
+	await picture(page, '04-unapplied-preview')
+	const ask = () => button(panel, legacy ? 'Append to article' : 'Append').click()
+	const apply = () => button(page.getByRole('dialog'), legacy ? 'Apply this preview' : 'Confirm').click()
+	await ask()
+	const current = await call(first.path)
+	const revision = await call(
+		first.path,
+		{
+			title: current.title,
+			content: first.content + '\n\nUpdate made while the preview was open.',
+			expected_revision: current.revision,
+		},
+		'PUT',
+	)
+	await apply()
+	await expect(
+		page
+			.getByRole('alert')
+			.filter({ hasText: legacy ? 'The article or job changed.' : 'Article or job changed.' }),
+	).toBeVisible()
+	assert.equal((await call(first.path)).content, revision.content)
+	assert.equal((await first.activity()).status, 'completed')
+	await picture(page, '05-concurrent-edit-preserves-preview')
+	await first.reopen()
+	await ask()
+	await apply()
+	await expect.poll(async () => (await call(first.path)).content).toContain(first.phrase)
+	const stored = await call(first.path)
+	assert.ok(stored.content.startsWith(revision.content))
+	assert.equal(stored.content.split(first.phrase).length, 2)
+	assert.equal(stored.segment_count, 1)
+	assert.equal((await other.call(second.path)).content, second.content)
+	await open(owner, first.path)
+	await expect(transcript(page, first.raw)).toHaveCount(1)
+	output(
+		'PASS two real multi-step jobs continue in the background, ownership denies reads and writes, stale preview rejects then appends exactly once',
+	)
+}
+
+try {
+	const isCapture = ['capture', 'catchup'].includes(suite)
+	const owner = await actor('mapper', isCapture ? 390 : 1440)
+	const other = await actor('reader', 390)
+	if (suite === 'jobs') {
+		await jobs(owner, other)
+	} else {
+		const note = await owner.call(
+			'/notes',
+			{ title: 'Notebook parity observations', content: original },
+			'POST',
+			201,
+		)
+		const path = '/notes/' + note.id
+		if (isCapture) await capture(owner, path, note.id)
+		else await append(owner, path)
+		await other.call(path, undefined, 'GET', 404)
+		await other.call(path + '/segments', undefined, 'GET', 404)
+		const settings = await other.call('/user')
+		assert.equal(settings.settings.frontend_settings.live_notes_auto_append === true, false)
+		await other.page.goto(base + path)
+		await expect(
+			other.page.getByText(
+				legacy
+					? 'This note was deleted or is no longer accessible.'
+					: 'This note does not exist or is unavailable.',
+				{ exact: true },
+			),
+		).toBeVisible()
+		await expect(other.page.getByText(original, { exact: true })).toHaveCount(0)
+		output('PASS note, transcript and auto-append preference remain account-private')
+	}
+	assert.deepEqual([...owner.errors, ...other.errors], [])
+} finally {
+	await browser.close()
+}

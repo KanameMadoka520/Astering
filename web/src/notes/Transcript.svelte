@@ -90,6 +90,8 @@
 	let tooLarge = $state(false)
 	let reloadArticle = false
 	let refreshTimer: ReturnType<typeof setTimeout> | undefined
+	let latestReceiptCount = 0
+	let catchingUp = false
 	function reset() {
 		selection = []
 		fragment = ''
@@ -252,9 +254,14 @@
 	function receive(receipt: Receipt) {
 		if (life.signal.aborted || session.signal.aborted || receipt.segment.note_id !== id) return
 		if (receipt.segment.append_to_article && !receipt.segment.article_appended) tooLarge = true
-		session.cache.setQueryData<Page>(latest(id), (previous) =>
+		const key = latest(id)
+		const first = latestReceiptCount === 0
+		latestReceiptCount = Math.max(latestReceiptCount, receipt.stats.segment_count)
+		const previousTail = session.cache.getQueryData<Page>(key)
+		const tail = session.cache.setQueryData<Page>(key, (previous) =>
 			previous ? followed(previous, receipt) : undefined,
 		)
+		if (last && (tail ? tail.incomplete && !previousTail?.incomplete : first)) void catchUp()
 		const articleKey = record(id)
 		session.cache.setQueryData<Article>(articleKey, (previous) =>
 			previous ? receiptUpdate(previous, receipt) : undefined,
@@ -265,11 +272,28 @@
 		if (!refreshTimer)
 			refreshTimer = setTimeout(refresh, (article?.content_bytes ?? 0) > 512 * 1024 ? 12000 : 4000)
 	}
+	async function catchUp() {
+		if (catchingUp || life.signal.aborted || session.signal.aborted) return
+		catchingUp = true
+		const key = latest(id)
+		// Join an active tail read, then consult the latest receipt count.
+		// A GET that began before that receipt can legitimately miss it.
+		const load = () =>
+			session.cache.invalidateQueries({ queryKey: key, exact: true }, { cancelRefetch: false })
+		try {
+			await load()
+			const tail = session.cache.getQueryData<Page>(key)
+			if (last && tail && tail.total < latestReceiptCount && !life.signal.aborted && !session.signal.aborted)
+				await load()
+		} finally {
+			catchingUp = false
+		}
+	}
 	function recover() {
 		if (life.signal.aborted || session.signal.aborted) return
 		// The previous connection may have committed a final segment before its
 		// receipt was lost. Keep a selected page on screen while reading the tail.
-		void session.cache.invalidateQueries({ queryKey: latest(id), exact: true })
+		void catchUp()
 		reloadArticle = true
 		refresh()
 	}

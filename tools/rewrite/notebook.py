@@ -56,8 +56,8 @@ def capture_clock(base):
 
 
 @contextmanager
-def browser_backend(db, files, web):
-    env = config(db, files, WEB_ROOT=str(web), SERVICE_ENABLEREGISTRATION="true")
+def browser_backend(db, files, web, **settings):
+    env = config(db, files, WEB_ROOT=str(web), SERVICE_ENABLEREGISTRATION="true", **settings)
     origin = "http://" + env["ASTERING_SERVICE_INTERFACE"]
     # Account-management requests verify their browser origin.
     env["ASTERING_SERVICE_PUBLICURL"] = origin + "/"

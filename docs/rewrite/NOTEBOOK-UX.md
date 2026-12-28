@@ -64,6 +64,28 @@ done
 | 旧版矩阵 | 可复验证据 | 本轮边界 |
 | --- | --- | --- |
 | E059 | `notebook-clock-b` 双版验证旧分段时间未知、采集时区、导入时间戳和幂等追加。候选 `notebook-workflows-d` 验证亚秒和正文冲突 | 采集源的硬件时钟漂移未测 |
-| E060 | `notebook-recorder120`、`notebook-identity-a`、`notebook-real-rust-a` 验证合成 PCM、长录音重连、尾段、停止与跨笔记和账号 | 持续收音、重连和尾段使用候选浏览器与本机夹具。真实设备中断、WebView 和外部识别服务未测 |
-| E061 | `notebook-workflows-d` 验证私人正文编辑、导入、Markdown 导出、链接、冲突保护与另账号拒绝。布局见 `notebook-layouts-portable` 与 `notebook-layouts-wide` | 旧版正文所有组合和物理手机未逐项复演 |
-| E062 | `notebook-workflows-d` 验证离开后继续整理、修订冲突、应用和删除。 `notebook-real-rust-a` 覆盖实际候选 HTTP 与 WebSocket | 生产模型、模型响应质量及旧版全部整理时序未测 |
+| E060 | `notebook-parity-capture-fix1` 双版验证静音、断线、自动入正文、尾段与跨账号拒绝。`notebook-parity-catchup-fix1` 验证尾页慢响应与新回执交错。`notebook-recorder120`、`notebook-identity-a`、`notebook-real-rust-a` 补充长录音与切换笔记 | 合成 PCM 和本机协议替身。真实设备中断、WebView 和外部识别服务未测 |
+| E061 | `notebook-parity-append-fix1` 双版验证手动选段入正文、并发编辑及另账号拒绝，同时验证候选手工导入丢回执重试。`notebook-workflows-d` 补充导出、来源链接与整理草稿 | 本轮正文对照为 1440 逻辑像素。其他布局见 `notebook-layouts-portable` 与 `notebook-layouts-wide` |
+| E062 | `notebook-parity-jobs-f` 双版验证双账户长作业、离页、越权拒绝、修订冲突和重新确认。`notebook-workflows-d` 补充共享模型显式选取和删除整理记录 | 模型为隔离的本地 TLS SSE 夹具。生产模型质量及旧版所有断线、共享和撤销组合未测 |
+
+### 双版原文与整理联测
+
+.81 与 gate138 分别启动于独立的合成库。Chromium 在 390 逻辑像素通过真实 AudioWorklet 发送 8.5 秒以上的静音 PCM。套接字替身控制断线与回执时序，原始分段、正文和账号权限均由各版实际 HTTP 服务处理。两版恢复后的录音编号、起始时刻和下一段偏移一致，保持相同的自动入正文设置。旧版重连时仍显示断线前的临时字幕，收到后续回执后提示手动刷新。3.0 重连后清除已失效的临时字幕并自动读回首段。两句合成文本各有一个原文分段和一个带采集时间的正文副本，原有正文保留。截图见 `notebook-parity-capture-fix1/{legacy,candidate}/01-connected-after-silence.png`。
+
+候选旧构建 `pw159` 复现了重连后的尾页请求只读到第一段、第二段回执先到而其文字仍不可见的情况。现在已读到更长的尾页时保留该页，发现分段数量落后于回执时复用当前读取并补一次尾页读取。常规连续回执直接推进列表。复验在同样的请求时序下显示两段，最多发起两次恢复读取。候选修复前日志为 `notebook-parity-catchup-baseline.log`，修复后为 `notebook-parity-catchup-fix1.log`，截图为 `candidate/06-both-receipts-after-stale-read.png`。
+
+正文对照先选中已存在的分段，由用户显式追加到文章，再测试两标签页的正文修订冲突。两版都保留未保存草稿，比较弹窗显示服务器正文，经明确选择再采用服务器版本。候选的手工输入另注入一次保存成功后的断线，界面保留同一个分段编号重试，最终保留一份原文和一份正文副本。见 `notebook-parity-append-fix1/{legacy,candidate}/07-compare-before-replacing-draft.png` 和候选 `08-manual-segment-after-lost-response.png`。
+
+整理走内部网络中的本地 HTTPS 流式服务。独立的请求和预览均使用各自账号的合成资料。每人有五次模型请求，最大输入 5848 字节，均开启流式响应并且没有传入工具。两人离开后保持后台任务。跨账号读取、新建、停止、采用全部拒绝。确认期间另一标签保存正文会触发修订冲突，原文和预览保留，重新确认才追加。截图包含 390 像素运行中、1440 像素预览、修订冲突和候选换号后的拒绝。每版的 `provider.txt` 只记录合成作业标记和输入字节数。
+
+以 gate138 为例，构建后在一个空证据目录下复跑。[双版驱动](../../tools/rewrite/notebook_parity.py) · [浏览器断言](../../web/tests/notebook-parity.mjs) · [本地模型夹具](../../tools/rewrite/notebook/organization_peer.py)
+
+```sh
+export ASTERING_TEST_PROFILE=gate138
+for suite in capture append jobs; do
+  flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 tools/rewrite/lab run \
+    python3 -Bu tools/rewrite/notebook_parity.py notebook-parity-fix1 "notebook-parity-$suite-local" "$suite"
+done
+flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 tools/rewrite/lab run \
+  python3 -Bu tools/rewrite/notebook_parity.py notebook-parity-fix1 notebook-parity-catchup-local catchup --version candidate
+```
