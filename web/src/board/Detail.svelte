@@ -27,7 +27,7 @@
 	import { tracking } from '../time/gate'
 	import { shortcut, type Property } from './shortcut'
 	import ShortcutMenu from './ShortcutMenu.svelte'
-	import { Star, Timer, Settings2 } from '@lucide/svelte'
+	import { Star, Timer, Settings2, CalendarDays } from '@lucide/svelte'
 	import {
 		Check,
 		ChevronLeft,
@@ -147,6 +147,13 @@
 	let done = $derived(task && completed(task))
 	let due = $derived(task && dueTime(task))
 	let editingFields = $state<number>()
+	let pickingDate = $state<number>()
+	let dateTrigger = $state<HTMLButtonElement>()
+	async function closeDate() {
+		pickingDate = undefined
+		await tick()
+		if (dateTrigger?.isConnected) dateTrigger.focus({ preventScroll: true })
+	}
 	let startAt = $state<Property>()
 	function openProperty(field?: Property) {
 		if (!task || !writable || pending) return
@@ -183,6 +190,7 @@
 		copyStatus = ''
 		editing = null
 		editingFields = undefined
+		pickingDate = undefined
 	}
 	async function finish() {
 		editing = null
@@ -279,6 +287,27 @@
 						<button class="ba-control" disabled={pending} onclick={() => openProperty()}>
 							<Settings2 size={15} />{board.props.lang === 'zh-CN' ? '编辑任务' : 'Edit task'}
 						</button>
+						{#if !board.props.session.guest && board.props.detail?.id === current.id && !board.mask}
+							<button
+								class="ba-control"
+								disabled={pending}
+								aria-haspopup="dialog"
+								bind:this={dateTrigger}
+								onclick={() => (pickingDate = current.id)}
+							>
+								<CalendarDays size={15} />{zh ? '截止日期' : 'Due date'}
+							</button>
+							{#if pickingDate === current.id}
+								{#await import('../tasks/DueDate.svelte')}
+									<span role="status">{t('loading')}</span>
+								{:then picker}
+									<picker.default {board} task={current} close={closeDate} />
+								{:catch}
+									<span role="alert">{t('loadFailed')}</span>
+									<button class="ba-control" onclick={closeDate}>{t('close')}</button>
+								{/await}
+							{/if}
+						{/if}
 						{#if editingFields === current.id}
 							{#await import('../tasks/Properties.svelte')}
 								<span role="status">{t('loading')}</span>
