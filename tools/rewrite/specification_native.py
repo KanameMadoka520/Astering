@@ -69,6 +69,7 @@ def canonical(doc):
     def props(key):
         return schemas[key]["properties"]
 
+    assert props("ShareControl")["revoke_only"]["type"]=="boolean"
     assert props("VikunjaInfos")["enabled_pro_features"]["maxItems"] == 0
     assert props("VikunjaInfos")["enabled_pro_features"]["deprecated"]
     modules = props("VikunjaInfos")["astering_modules"]

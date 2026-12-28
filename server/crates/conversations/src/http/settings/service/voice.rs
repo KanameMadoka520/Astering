@@ -152,6 +152,8 @@ mod tests {
     #[test]
     fn omit_optional_flags_but_preserve_explicit_true() {
         let mut c = Catalog {
+            owner: crate::Owner::new(1).unwrap(),
+            routes: Default::default(),
             private: json!({}),
             grants: vec![],
         };

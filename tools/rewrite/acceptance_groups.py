@@ -252,7 +252,16 @@ def native_modules(r):
     r.require('time_contract',[292],404,engines=('old',))
 
 
-GROUPS={'modules':native_modules,'content':content,'workspace':workspace,'work-items':work_items,'assistant':assistant,'imports':imports}
+def model_upstreams(r):
+    # The .81 comparison is anonymous. A Rust HTTP server uses explicit
+    # account-scoped TLS routes and disposable services for positive calls.
+    r.signed('private_models',{
+        23:[200,400,401,409],46:[200,401,422,502],
+        61:[200,401,404],62:[200,400,401,409],
+    },engines=('rust',))
+
+
+GROUPS={'models':model_upstreams,'modules':native_modules,'content':content,'workspace':workspace,'work-items':work_items,'assistant':assistant,'imports':imports}
 
 
 def requirements(names):

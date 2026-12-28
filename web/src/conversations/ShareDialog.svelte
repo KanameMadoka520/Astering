@@ -8,7 +8,7 @@
 		PaginatedAiShareTarget,
 	} from '@sdk/types.gen'
 	import type { Session } from '../core/session'
-	import { explain, grant, modal, recipients, revoke } from './model-settings'
+	import { explain, grant, modal, recipients, revoke, revokeOnly } from './model-settings'
 	let {
 		session,
 		zh,
@@ -24,6 +24,7 @@
 		control: ShareControl
 		onclose: () => void
 	} = $props()
+	let restricted = $derived(revokeOnly(control))
 	let q = $state(''),
 		sharedOnly = $state(false),
 		page = $state(1),
@@ -40,7 +41,7 @@
 	$effect(() => {
 		const term = q.trim(),
 			current = page,
-			filter = sharedOnly
+			filter = restricted || sharedOnly
 		void revision
 		const controller = new AbortController()
 		loading = true
@@ -70,7 +71,7 @@
 		else if (selected.length < 50) selected = [...selected, { id, username }]
 	}
 	async function submit() {
-		if (!confirm || busy) return
+		if (!confirm || busy || (restricted && confirm === 'grant')) return
 		busy = true
 		failure = ''
 		notice = ''
@@ -161,11 +162,18 @@
 						oninput={() => (page = 1)}
 					/>
 				</label>
-				<label class="ar-switch">
-					<input type="checkbox" bind:checked={sharedOnly} onchange={() => (page = 1)} />{zh
-						? '只看已共享'
-						: 'Show grants only'}
-				</label>
+				{#if restricted}
+					<p class="ar-warning">
+						{zh
+							? '站点现已限制此连接。原有授权暂时无法使用，仍可在这里撤销。'
+							: 'This site now limits the connection. Previous grants cannot be used. You may still revoke them here.'}
+					</p>
+				{:else}
+					<label class="ar-switch">
+						<input type="checkbox" bind:checked={sharedOnly} onchange={() => (page = 1)} />{zh
+							? '只看已共享'
+							: 'Show grants only'}
+					</label>{/if}
 			</div>
 			{#if notice}<p class="ar-saved" role="status">{notice}</p>{/if}
 			{#if loading}<p role="status">{zh ? '正在查找账户…' : 'Finding accounts…'}</p>
@@ -175,7 +183,7 @@
 					{const picked = $derived(selected.some((c) => c.id === user.id))}
 					<div class="ar-recipient">
 						<label class="ar-switch">
-							{#if !active}<input
+							{#if !active && !restricted}<input
 									type="checkbox"
 									checked={picked}
 									disabled={!user.available || (!picked && selected.length >= 50)}
@@ -232,7 +240,7 @@
 					</div>
 				{/if}
 			{/if}
-			{#if selected.length}
+			{#if !restricted && selected.length}
 				<div class="ar-picked">
 					{#each selected as item (item.id)}<button
 							class="action"
@@ -268,7 +276,7 @@
 			<button class="action solid" data-confirm-share disabled={busy} onclick={submit}>
 				{confirm === 'grant' ? (zh ? '确认共享' : 'Grant access') : zh ? '确认撤销' : 'Revoke access'}
 			</button>
-		{:else}
+		{:else if !restricted}
 			<button
 				class="action primary"
 				data-review-share

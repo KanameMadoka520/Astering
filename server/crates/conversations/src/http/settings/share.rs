@@ -115,6 +115,7 @@ pub(super) fn controls(
     private: &Value,
     tx: &mut Tx,
     public: &mut Value,
+    routes: &astering_agent_runtime::trusted_models::ModelRoutes,
 ) -> Result<()> {
     let rows = Handle::current()
         .block_on(
@@ -136,6 +137,13 @@ pub(super) fn controls(
             if let Some(expiry) = expiry {
                 item["next_expiry"] = expiry.clone().into()
             }
+        }
+        // Keep old grants revocable after the operator narrows a route.
+        if routes
+            .resolve(owner.0, id, true, text(c, "base_url"), protocol(c))
+            .is_err()
+        {
+            item["revoke_only"] = true.into();
         }
         out.push(item);
     }
@@ -333,6 +341,17 @@ async fn grant(
                 &body.version,
                 body.allow_automations,
             )?;
+            let c = owner_connection(&private, &body.connection_id).ok_or(Error::Changed)?;
+            inner
+                .private_models
+                .resolve(
+                    owner.0,
+                    &body.connection_id,
+                    true,
+                    text(c, "base_url"),
+                    protocol(c),
+                )
+                .map_err(|_| Error::Forbidden)?;
             let fresh = key.is_empty();
             if fresh {
                 key = Uuid::new_v4().to_string()

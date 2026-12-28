@@ -40,8 +40,19 @@ pub(crate) fn private_mcp() -> Result<Option<astering_agent_runtime::mcp::Privat
         _ => Err(INVALID),
     }
 }
+pub(crate) fn private_models() -> Result<astering_agent_runtime::trusted_models::ModelRoutes> {
+    const INVALID: &str = "Check ASTERING_MODEL_PRIVATE_UPSTREAMS. Supply distinct account and connection ids with an exact HTTPS base, REST protocol and RFC1918 IPv4 address.";
+    match std::env::var("ASTERING_MODEL_PRIVATE_UPSTREAMS") {
+        Err(std::env::VarError::NotPresent) => Ok(Default::default()),
+        Ok(value) => {
+            astering_agent_runtime::trusted_models::ModelRoutes::parse(&value).map_err(|_| INVALID)
+        }
+        _ => Err(INVALID),
+    }
+}
 pub(super) fn check() -> Result<()> {
     private_mcp()?;
+    private_models()?;
     for (flag, reason) in [
         (
             "SERVICE_ENABLEOPENIDTEAMUSERSEARCH",

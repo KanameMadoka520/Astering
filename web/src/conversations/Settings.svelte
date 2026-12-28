@@ -26,6 +26,7 @@
 		host,
 		modal,
 		roles,
+		revokeOnly,
 		save,
 		writable,
 		type Entry,
@@ -360,13 +361,19 @@
 							{#if sharingInfo}<button
 									class="action"
 									data-share
-									disabled={busy}
+									disabled={busy || (revokeOnly(sharingInfo) && !sharingInfo.count)}
 									onclick={() => {
 										reset()
 										sharing = { entry: item, control: sharingInfo }
 									}}
 								>
-									<Share2 size={15} />{zh ? '共享' : 'Share'} · {sharingInfo.count}
+									<Share2 size={15} />{#if revokeOnly(sharingInfo)}
+										{sharingInfo.count
+											? (zh ? '管理旧授权' : 'Review prior grants') + ' · ' + sharingInfo.count
+											: zh
+												? '仅本人使用'
+												: 'Owner only'}
+									{:else}{zh ? '共享' : 'Share'} · {sharingInfo.count}{/if}
 								</button>{/if}
 							<button
 								class="icon-key issue"

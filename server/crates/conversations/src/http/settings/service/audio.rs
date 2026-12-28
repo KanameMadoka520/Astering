@@ -41,16 +41,10 @@ pub(in crate::http::settings) fn provider(c: &Value) -> Result<Speech> {
 }
 impl Catalog {
     pub(super) fn audio(&self, id: &str) -> Result<(Speech, Digest)> {
-        let connection = if let Some(token) = id.strip_prefix("shared-") {
-            self.grants
-                .iter()
-                .find(|(g, _)| g.id.to_string() == token)
-                .map(|(_, c)| c)
-        } else {
-            owner_connection(&self.private, id)
-        }
-        .ok_or(Error::Forbidden)?;
-        let provider = provider(connection)?;
+        let (connection, _, route) = self.bound(id)?;
+        let provider = provider(connection)?
+            .routed(route)
+            .map_err(|_| Error::Forbidden)?;
         // Renaming a shared connection preserves its binding in settings.
         // Do not interrupt a lecture because the owner edited its caption.
         // All routing, credential and recognition options stay pinned.

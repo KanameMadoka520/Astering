@@ -175,6 +175,8 @@ struct Inner {
     #[cfg(feature = "http")]
     private_mcp: Option<astering_agent_runtime::mcp::PrivateRoute>,
     #[cfg(feature = "http")]
+    private_models: astering_agent_runtime::trusted_models::ModelRoutes,
+    #[cfg(feature = "http")]
     live: http::runs::Live,
     #[cfg(feature = "http")]
     jobs: http::automations::Jobs,
@@ -240,6 +242,8 @@ impl Directory {
         Ok(Self(Arc::new(Inner {
             #[cfg(feature = "http")]
             private_mcp: None,
+            #[cfg(feature = "http")]
+            private_models: Default::default(),
             #[cfg(feature = "http")]
             live: Default::default(),
             #[cfg(feature = "http")]

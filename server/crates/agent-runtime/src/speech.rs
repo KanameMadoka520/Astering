@@ -44,6 +44,7 @@ pub struct Speech {
     secret: Zeroizing<String>,
     options: SpeechOptions,
     url: Url,
+    private: Option<Client>,
     display: String,
     rate: Option<u32>,
 }
@@ -201,6 +202,7 @@ impl Speech {
         }
         let display = url.to_string();
         Ok(Self {
+            private: None,
             protocol: protocol.into(),
             model: model.into(),
             secret,
@@ -209,6 +211,13 @@ impl Speech {
             display,
             rate,
         })
+    }
+    pub fn routed(mut self, route: crate::trusted_models::ModelRoute<'_>) -> Result<Self> {
+        if self.private.is_some() {
+            return Err(Failure::Destination);
+        }
+        self.private = route.client(&self.url, &self.protocol, false)?;
+        Ok(self)
     }
     /// Public vocabulary only. A navigation request must never disclose
     /// aliases, project titles or other private records to the recognizer.
@@ -338,7 +347,10 @@ impl Speech {
                 let (data, rate) = wav.ok_or(Failure::Invalid)?;
                 return socket::file(self, data, rate, started).await;
             }
-            let client = transport::checked_client(&self.url).await?;
+            let client = match &self.private {
+                Some(client) => client.clone(),
+                None => transport::checked_client(&self.url).await?,
+            };
             let text = upload::send(&client, self, filename, &audio).await?;
             Ok((text, None))
         })

@@ -61,6 +61,16 @@ pub(super) fn catalog(source: &str) -> Result<Value, StatusCode> {
         );
     }
     admin::describe(&mut doc, v2)?;
+    if v2 {
+        let control = &mut doc["components"]["schemas"]["ShareControl"]["properties"];
+        if !control.is_object() {
+            return Err(StatusCode::INTERNAL_SERVER_ERROR);
+        }
+        control["revoke_only"] = json!({
+            "type":"boolean",
+            "description":"The site restricts this model connection. Existing grants can be revoked, but cannot be issued or used."
+        });
+    }
     // Edit prose only. Protocol field names, legacy headers, URI schemes,
     // paths, component refs, operation IDs and attribution must survive.
     copy_edit(&mut doc, v2);

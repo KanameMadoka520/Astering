@@ -2,9 +2,10 @@
 //! applies to outbound, account-owned Streamable HTTP MCP. Public endpoints
 //! and all other transports still use the standard public-address policy.
 use super::{Endpoint, Failure, Result};
+use crate::operator::explicit_ca;
 use reqwest::Url;
 use serde::Deserialize;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::Ipv4Addr;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -32,7 +33,6 @@ impl PrivateRoute {
             return Err(Failure::Invalid);
         }
         let rule: Rule = serde_json::from_str(json).map_err(|_| Failure::Invalid)?;
-        let url = Url::parse(&rule.url).map_err(|_| Failure::Invalid)?;
         if rule.user_id <= 0
             || rule.connection_id.is_empty()
             || rule.connection_id.len() > 80
@@ -40,51 +40,10 @@ impl PrivateRoute {
                 .connection_id
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
-            || !rule.address.is_private()
-            || rule.url.len() > 2048
-            || url.as_str() != rule.url
-            || url.scheme() != "https"
-            || url.query().is_some()
-            || url.fragment().is_some()
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.port() == Some(0)
-            || !url.domain().is_some_and(|host| {
-                host.len() <= 253
-                    && host.contains('.')
-                    && host.split('.').all(|label| {
-                        !label.is_empty()
-                            && label.len() <= 63
-                            && !label.starts_with('-')
-                            && !label.ends_with('-')
-                            && label
-                                .bytes()
-                                .all(|c| c.is_ascii_alphanumeric() || c == b'-')
-                    })
-            })
-            || url.path().contains("//")
-            || !url
-                .path()
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b"/.-_~".contains(&c))
         {
             return Err(Failure::Invalid);
         }
-        let destination = SocketAddr::new(
-            rule.address.into(),
-            url.port_or_known_default().ok_or(Failure::Invalid)?,
-        );
-        // A deployment-specific root is exclusive to this one client. Never
-        // change system roots or relax certificate and hostname validation.
-        let mut builder = crate::transport::builder()
-            .https_only(true)
-            .resolve(url.domain().ok_or(Failure::Invalid)?, destination);
-        if let Some(pem) = rule.ca_pem {
-            builder = builder
-                .tls_built_in_root_certs(false)
-                .add_root_certificate(crate::transport::private_root_certificate(&pem)?);
-        }
-        let client = builder.build().map_err(|_| Failure::Invalid)?;
+        let (url, client) = crate::operator::pinned(&rule.url, rule.address, rule.ca_pem)?;
         Ok(Self {
             user_id: rule.user_id,
             connection: rule.connection_id,
@@ -115,12 +74,6 @@ impl PrivateRoute {
         endpoint.private = Some(self.client.clone());
         Ok(endpoint)
     }
-}
-
-fn explicit_ca<'de, D: serde::Deserializer<'de>>(
-    de: D,
-) -> std::result::Result<Option<String>, D::Error> {
-    String::deserialize(de).map(Some)
 }
 
 #[cfg(test)]

@@ -101,6 +101,7 @@ struct Choice {
     connection_id: String,
 }
 struct Grant {
+    private: bool,
     id: Uuid,
     owner: Owner,
     name: String,
@@ -109,6 +110,8 @@ struct Grant {
     automation: bool,
 }
 struct Catalog {
+    owner: Owner,
+    routes: astering_agent_runtime::trusted_models::ModelRoutes,
     private: Value,
     grants: Vec<(Grant, Value)>,
 }
@@ -249,7 +252,8 @@ fn shared(g: &Grant, c: &Value) -> Value {
     let mut v = select(c, &["name", "kind", "model", "web_search_protocol"]);
     v["id"] = format!("shared-{}", g.id).into();
     v["shared_by"] = g.name.clone().into();
-    if let Ok(url) = url::Url::parse(text(c, "base_url"))
+    if !g.private
+        && let Ok(url) = url::Url::parse(text(c, "base_url"))
         && let Some(host) = url.host_str()
         && !host.contains('{')
     {
@@ -281,6 +285,18 @@ fn preferences_of(v: &Value) -> Result<Preferences> {
     Ok(serde_json::from_value(v["preferences"].clone())?)
 }
 
+impl crate::Directory {
+    pub fn private_models(
+        &mut self,
+        routes: astering_agent_runtime::trusted_models::ModelRoutes,
+    ) -> std::result::Result<(), &'static str> {
+        let inner = std::sync::Arc::get_mut(&mut self.0)
+            .ok_or("Bind private models before sharing the directory")?;
+        inner.private_models = routes;
+        Ok(())
+    }
+}
+
 impl Catalog {
     fn public(&self) -> Result<Value> {
         let v = &self.private;
@@ -301,25 +317,47 @@ impl Catalog {
         }
         Ok(public)
     }
+    fn bound(
+        &self,
+        id: &str,
+    ) -> Result<(
+        &Value,
+        Option<Uuid>,
+        astering_agent_runtime::trusted_models::ModelRoute<'_>,
+    )> {
+        let (connection, grant, owner) = if let Some(token) = id.strip_prefix("shared-") {
+            let (g, c) = self
+                .grants
+                .iter()
+                .find(|(g, _)| g.id.to_string() == token)
+                .ok_or(Error::Forbidden)?;
+            (c, Some(g.id), g.owner)
+        } else {
+            (
+                owner_connection(&self.private, id).ok_or(Error::Forbidden)?,
+                None,
+                self.owner,
+            )
+        };
+        let route = self
+            .routes
+            .resolve(
+                owner.0,
+                text(connection, "id"),
+                grant.is_some(),
+                text(connection, "base_url"),
+                protocol(connection),
+            )
+            .map_err(|_| Error::Forbidden)?;
+        Ok((connection, grant, route))
+    }
     fn find(&self, key: &str) -> Result<Selection> {
         let id = if key.is_empty() {
             text(&self.private, "assistant")
         } else {
             key
         };
-        let (connection, grant) = if let Some(token) = id.strip_prefix("shared-") {
-            let (g, c) = self
-                .grants
-                .iter()
-                .find(|(g, _)| g.id.to_string() == token)
-                .ok_or(Error::Forbidden)?;
-            (c, Some(g.id))
-        } else {
-            (
-                owner_connection(&self.private, id).ok_or(Error::Forbidden)?,
-                None,
-            )
-        };
+        let (connection, grant, route) = self.bound(id)?;
         if connection["kind"] != "chat" {
             return Err(Error::Forbidden);
         }
@@ -331,6 +369,7 @@ impl Catalog {
             text(connection, "api_key").to_owned(),
             connection["non_streaming"] != true,
         )
+        .and_then(|p| p.routed(route))
         .and_then(|p| {
             p.capacity(
                 resolved["max_output_tokens"].as_u64().unwrap_or_default(),
@@ -417,6 +456,7 @@ fn grants(access: &Access, trusted: &[i64], id: &str) -> Result<Vec<Grant>> {
                 return None;
             }
             Some(Grant {
+                private: false,
                 id: Uuid::parse_str(&id).ok()?,
                 owner: Owner::new(uid).ok()?,
                 name,
@@ -445,6 +485,8 @@ fn load(
             };
             let Some(token) = target.strip_prefix("shared-") else {
                 return Ok(Catalog {
+                    owner,
+                    routes: inner.private_models.clone(),
                     private,
                     grants: found,
                 });
@@ -457,7 +499,7 @@ fn load(
         None => "",
     };
     let mut sources = BTreeMap::new();
-    for grant in grants(access, trusted, filter)? {
+    for mut grant in grants(access, trusted, filter)? {
         if access.principal.is_automation() && !grant.automation {
             if !filter.is_empty() && grant.id.to_string() == filter {
                 return Err(Error::AutomationDenied);
@@ -478,11 +520,21 @@ fn load(
         };
         if matches.next().is_none()
             && let Some(c) = owner_connection(record, id)
+            && let Ok(route) = inner.private_models.resolve(
+                grant.owner.0,
+                id,
+                true,
+                text(c, "base_url"),
+                protocol(c),
+            )
         {
+            grant.private = route.is_private();
             found.push((grant, c.clone()));
         }
     }
     Ok(Catalog {
+        owner,
+        routes: inner.private_models.clone(),
         private,
         grants: found,
     })
@@ -663,7 +715,7 @@ async fn catalog(api: Api, Extension((owner, principal)): Actor, input: Edit) ->
             let revision = writer::revision(&catalog.private)?;
             let mut admin = share::settings_tx(&access, &trusted)?;
             if let Some(tx) = &mut admin {
-                share::controls(owner, &catalog.private, tx, &mut out)?;
+                share::controls(owner, &catalog.private, tx, &mut out, &inner.private_models)?;
             }
             if save {
                 let mut tx = match admin {

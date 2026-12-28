@@ -134,6 +134,11 @@ export async function presets(s: Session): Promise<SpeechProvider[]> {
 	s.check()
 	return data ?? []
 }
+// The checked-in SDK is the .81 contract. Newer servers may restrict a
+// previously shared connection while keeping its old grants revocable.
+export const revokeOnly = (control?: ShareControl) =>
+	!!control && 'revoke_only' in control && control.revoke_only === true
+
 export async function recipients(
 	s: Session,
 	control: ShareControl,

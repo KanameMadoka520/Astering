@@ -5,10 +5,12 @@
 mod discovery;
 pub use discovery::list_models;
 pub mod mcp;
+mod operator;
 mod policy;
 mod protocol;
 pub mod speech;
 mod transport;
+pub mod trusted_models;
 pub use async_trait::async_trait;
 pub use policy::*;
 pub use protocol::{Answer, Call, Function, Message, Picture, Usage};

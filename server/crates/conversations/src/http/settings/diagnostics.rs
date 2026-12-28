@@ -55,28 +55,46 @@ pub(super) async fn models(
         return api.invalid();
     };
     let access = api.access(principal);
+    let id = body.id.clone();
     let params = api
         .directory
         .job(&api.directory.0.readers, move |inner, cancel| {
             cancel.check()?;
             drop(access.guard()?);
-            writer::model_source(
-                &read(inner, owner)?,
+            let previous = read(inner, owner)?;
+            let (base, proto, key) = writer::model_source(
+                &previous,
                 body.id,
                 body.kind,
                 body.base_url,
                 body.protocol,
                 body.api_key,
-            )
+            )?;
+            let saved = owner_connection(&previous, &id)
+                .is_some_and(|c| text(c, "base_url") == base && protocol(c) == proto);
+            Ok((base, proto, key, id, saved))
         })
         .await;
-    let (url, protocol, key) = match params {
+    let (url, protocol, key, id, stored) = match params {
         Ok(value) => value,
         Err(e) => return api.error(e),
     };
+    let Ok(route) = api
+        .directory
+        .0
+        .private_models
+        .resolve(owner.0, &id, false, &url, &protocol)
+    else {
+        return api.invalid();
+    };
+    // A private binding is usable only with the saved connection. A draft
+    // must not borrow a pin by supplying an id from a previous connection.
+    if route.is_private() && !stored {
+        return api.invalid();
+    }
     match timeout(
         Duration::from_secs(30),
-        api.gateway.models(&url, &protocol, key),
+        api.gateway.routed_models(route, &url, &protocol, key),
     )
     .await
     {
@@ -124,6 +142,8 @@ pub(super) async fn check(
         if c["kind"] == "chat" {
             let private = json!({"connections":[c.clone()]});
             let model = Catalog {
+                owner,
+                routes: api.directory.0.private_models.clone(),
                 private,
                 grants: vec![],
             }
@@ -145,7 +165,16 @@ pub(super) async fn check(
         } else if body.web_search {
             Err(Failure::Invalid)
         } else {
-            let provider = service::audio::provider(&c).map_err(|_| Failure::Invalid)?;
+            let route = api.directory.0.private_models.resolve(
+                owner.0,
+                text(&c, "id"),
+                false,
+                text(&c, "base_url"),
+                protocol(&c),
+            )?;
+            let provider = service::audio::provider(&c)
+                .map_err(|_| Failure::Invalid)?
+                .routed(route)?;
             if body.audio.is_empty() {
                 let started = Instant::now();
                 provider.probe().await?;

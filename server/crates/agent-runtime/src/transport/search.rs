@@ -1,6 +1,6 @@
 //! Native provider search. Only the user's short query is sent. No app tool,
 //! conversation, file, project, prompt prefix or tool result crosses this boundary.
-use super::{Provider, authorize, checked_client, wire};
+use super::{Provider, authorize, wire};
 use crate::{Failure, Message, Result, Usage, protocol::body};
 use reqwest::{Client, Url};
 use serde::Serialize;
@@ -41,6 +41,13 @@ impl SearchProvider {
             ));
             provider.display = provider.url.to_string();
         }
+        // A private key cannot be reused on another path of the same host.
+        if parent.private.is_some() {
+            if provider.url != parent.url || provider.protocol != parent.protocol || direct {
+                return Err(Failure::Destination);
+            }
+            provider.private.clone_from(&parent.private);
+        }
         if parent.display.starts_with("shared:") {
             provider.display.clone_from(&parent.display);
         }
@@ -63,7 +70,7 @@ impl SearchProvider {
         if !self.provider.secret.is_empty() && query.contains(self.provider.secret.as_str()) {
             return Err(Failure::Invalid);
         }
-        let client = checked_client(&self.provider.url).await?;
+        let client = self.provider.client().await?;
         self.exchange(&client, self.provider.url.clone(), query)
             .await
     }

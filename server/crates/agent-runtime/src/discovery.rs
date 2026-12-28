@@ -7,6 +7,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use zeroize::Zeroizing;
 
 pub async fn list_models(base: &str, protocol: &str, key: String) -> Result<Value> {
+    routed(base, protocol, key, None).await
+}
+
+pub(crate) async fn routed(
+    base: &str,
+    protocol: &str,
+    key: String,
+    route: Option<crate::trusted_models::ModelRoute<'_>>,
+) -> Result<Value> {
     let key = Zeroizing::new(key);
     let mut url = Url::parse(base).map_err(|_| Failure::Destination)?;
     if url.scheme() != "https"
@@ -25,7 +34,14 @@ pub async fn list_models(base: &str, protocol: &str, key: String) -> Result<Valu
     } else {
         format!("{}/models", url.path().trim_end_matches('/'))
     });
-    let client = transport::checked_client(&url).await?;
+    let pinned = route
+        .map(|binding| binding.client(&url, protocol, true))
+        .transpose()?
+        .flatten();
+    let client = match pinned {
+        Some(client) => client,
+        None => transport::checked_client(&url).await?,
+    };
     page(
         &client,
         url,

@@ -22,6 +22,7 @@ pub struct Provider {
     pub(crate) output_field: String,
     secret: Zeroizing<String>,
     url: Url,
+    private: Option<Client>,
     display: String,
 }
 impl Provider {
@@ -79,6 +80,7 @@ impl Provider {
             "max_completion_tokens"
         };
         Ok(Self {
+            private: None,
             protocol: protocol.into(),
             model: model.into(),
             streaming,
@@ -88,6 +90,19 @@ impl Provider {
             max_output_tokens: 0,
             output_field: field.into(),
         })
+    }
+    pub fn routed(mut self, route: crate::trusted_models::ModelRoute<'_>) -> Result<Self> {
+        if self.private.is_some() {
+            return Err(Failure::Destination);
+        }
+        self.private = route.client(&self.url, &self.protocol, false)?;
+        Ok(self)
+    }
+    async fn client(&self) -> Result<Client> {
+        match &self.private {
+            Some(client) => Ok(client.clone()),
+            None => checked_client(&self.url).await,
+        }
     }
     pub fn shared(mut self, id: uuid::Uuid) -> Self {
         self.display = format!("shared:{id}");
@@ -138,6 +153,19 @@ pub trait Gateway: Send + Sync {
     ) -> Result<serde_json::Value> {
         Err(Failure::Unavailable)
     }
+    /// Mock gateways cannot accidentally reach a configured upstream.
+    async fn routed_models(
+        &self,
+        route: crate::trusted_models::ModelRoute<'_>,
+        base: &str,
+        protocol: &str,
+        key: String,
+    ) -> Result<serde_json::Value> {
+        if route.is_private() {
+            return Err(Failure::Unavailable);
+        }
+        self.models(base, protocol, key).await
+    }
     /// Download only after a domain has established provenance and permission.
     /// No implicit network traffic in isolated or mock gateways.
     async fn public_picture(&self, _url: Url) -> Result<Vec<u8>> {
@@ -163,6 +191,15 @@ pub trait Gateway: Send + Sync {
 pub struct Network;
 #[async_trait]
 impl Gateway for Network {
+    async fn routed_models(
+        &self,
+        route: crate::trusted_models::ModelRoute<'_>,
+        base: &str,
+        protocol: &str,
+        key: String,
+    ) -> Result<serde_json::Value> {
+        crate::discovery::routed(base, protocol, key, Some(route)).await
+    }
     async fn models(&self, base: &str, protocol: &str, key: String) -> Result<serde_json::Value> {
         crate::list_models(base, protocol, key).await
     }
@@ -232,7 +269,7 @@ impl Gateway for Network {
         tools: &[Definition],
         delta: &mut (dyn FnMut(&str) + Send),
     ) -> Result<Answer> {
-        let client = checked_client(&p.url).await?;
+        let client = p.client().await?;
         send(&client, p, p.url.clone(), messages, tools, delta).await
     }
 }

@@ -87,3 +87,32 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/oidc_legacy.py
 cd server
 cargo test --locked -p astering-agent-runtime --lib mcp::
 ```
+
+## 账号专用的内网模型与文件语音识别
+
+公网模型沿用默认出站检查。运营者自建兼容服务时，可在受保护的部署配置中提供 `ASTERING_MODEL_PRIVATE_UPSTREAMS`，重启生效。缺省没有内网绑定。配置含 1 至 32 项，最多 64 KiB，示例仅展示格式。
+
+```json
+[
+  {
+    "user_id": 42,
+    "connection_id": "station",
+    "base_url": "https://models.example.invalid/v1",
+    "protocol": "openai-chat",
+    "address": "10.30.0.4"
+  },
+  {
+    "user_id": 42,
+    "connection_id": "dictation",
+    "base_url": "https://models.example.invalid/v1",
+    "protocol": "openai-transcription",
+    "address": "10.30.0.4",
+    "allow_shared": true
+  }
+]
+```
+
+- 使用用户数字编号及该用户已保存的连接 ID。精确匹配协议、规范 HTTPS 基址和端口。基础地址不带末尾斜杠、凭据、查询或片段。只允许一个 RFC1918 IPv4 固定地址。账号和连接编号组合不能重复。信任私有 CA 时可增加只含一张 PEM 证书的 `ca_pem`，仅供这一客户端使用。依然核验证书、域名和 SNI。私钥、模型凭据不属于此处。
+- 模型协议支持 `openai-chat`、`openai-responses`、`anthropic`，文件语音支持 `openai-transcription`、`openai-audio`、`mimo-asr`、`sensevoice`。不提供通用出站代理或私有 WebSocket。目录仅允许已存连接的同协议同址请求。原生搜索不得将私有模型密钥转送至其他路径。注册的模型主机不会在身份、协议或地址不匹配时转用公网解析。
+- 一个私网绑定默认仅限所有者。显式允许 `allow_shared` 后，还需在站内逐个授权。共享界面不展示私网主机名、密钥和真实请求端点。修改策略关闭共享后，历史授权对接收人不可用，所有者可撤销。恢复共享开关前应核对历史授权。撤销时无法召回已发给服务商的内容，尚未交付的识别结果将再做权限校验。
+- [本机替身](../../tools/rewrite/private_models.py) 随实验签发临时证书，使用隔离容器检查主机、身份、路径、上传、流式工具测试和计费前的权限。gate118 的 `private-models118b`、`mod118` 均退出 0。SDK-023、046、061、062 各有未修改的独立 HTTP 应用成功路径。公网供应商可用性需按实际部署验证。
