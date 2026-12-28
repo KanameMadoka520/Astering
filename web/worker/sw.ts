@@ -160,7 +160,49 @@ async function directAsset(request: Request) {
 	const response = await fetch(request, { redirect: 'manual' })
 	return response.type === 'opaqueredirect' && request.redirect !== 'manual' ? Response.error() : response
 }
-async function loadAsset(request: Request) {
+// A network handoff tends to interrupt several imports together. Elect
+// one of the failed requests as a probe. Only after a verified immutable
+// response can its peers retry. An unavailable origin still sees at most
+// three probes per ten seconds across all controlled windows.
+type Recovery = { urls: Set<string>; ready: Promise<boolean> }
+const recoveries = new Set<Recovery>()
+
+async function recoverAsset(request: Request, formats: string[]) {
+	// A second batch can recover a larger route without extending the
+	// origin-wide retry budget. Never retry a URL twice in a pending batch.
+	let available: Recovery | undefined
+	for (const group of recoveries) {
+		if (group.urls.has(request.url)) return
+		if (group.urls.size < 24) available = group
+	}
+	if (available) {
+		available.urls.add(request.url)
+		if ((await available.ready) && retryable(request)) return directAsset(request)
+		return
+	}
+	if (!reserveRetry()) return
+	const probe = new Promise<void>((resolve) => setTimeout(resolve, 140)).then(() =>
+		retryable(request) ? directAsset(request) : undefined,
+	)
+	let timer: ReturnType<typeof setTimeout>
+	const ready = new Promise<boolean>((resolve) => {
+		// Never let an unrelated slow connection block future recoveries.
+		timer = setTimeout(() => resolve(false), 3500)
+		void probe.then(
+			(response) => resolve(!!response && valid(response, request, formats)),
+			() => resolve(false),
+		)
+	})
+	const group = { urls: new Set([request.url]), ready }
+	recoveries.add(group)
+	void ready.then(() => {
+		clearTimeout(timer)
+		recoveries.delete(group)
+	})
+	return probe
+}
+
+async function loadAsset(request: Request, formats: string[]) {
 	if (!retryable(request)) return directAsset(request)
 	let response: Response | undefined
 	try {
@@ -169,25 +211,24 @@ async function loadAsset(request: Request) {
 			![502, 503, 504].includes(response.status) ||
 			response.redirected ||
 			response.headers.has('retry-after') ||
-			!retryable(request) ||
-			!reserveRetry()
+			!retryable(request)
 		)
 			return response
 	} catch (error) {
-		if (!(error instanceof TypeError) || !retryable(request) || !reserveRetry()) throw error
-	}
-	await new Promise((resolve) => setTimeout(resolve, 140))
-	if (!retryable(request)) {
-		if (response) return response
-		throw new TypeError('Asset request interrupted')
+		if (!(error instanceof TypeError) || !retryable(request)) throw error
 	}
 	// Keep an explicit server response if the second connection fails.
 	try {
-		return await directAsset(request)
+		const next = await recoverAsset(request, formats)
+		if (next) {
+			void response?.body?.cancel().catch(() => undefined)
+			return next
+		}
 	} catch (error) {
-		if (response) return response
-		throw error
+		if (!response) throw error
 	}
+	if (response) return response
+	throw new TypeError('Asset request interrupted')
 }
 
 async function serve(event: FetchEvent, formats: string[]) {
@@ -208,7 +249,7 @@ async function serve(event: FetchEvent, formats: string[]) {
 		if (hit && valid(hit, request, formats)) return hit
 		if (hit) await cache.delete(request).catch(() => undefined)
 	}
-	const response = await loadAsset(request)
+	const response = await loadAsset(request, formats)
 	if (cache && valid(response, request, formats)) {
 		event.waitUntil(cache.put(request, response.clone()).catch(() => undefined))
 	}
