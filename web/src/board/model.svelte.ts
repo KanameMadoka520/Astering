@@ -20,6 +20,7 @@ import {
 import { focusScope, groupRows, hasId, hierarchy, plainRow, type Card, type Lane } from './hierarchy'
 import { translator, type Label } from './i18n'
 import { preferences, storageKey, type Display } from './preferences'
+import { laneCreation } from './laneCreation.svelte'
 import type { BoardProps, Task } from './types'
 
 type Tool =
@@ -52,6 +53,7 @@ export class BoardModel {
 	}
 	readonly key: string
 	readonly preferences: ReturnType<typeof preferences>
+	readonly columnCreation: ReturnType<typeof laneCreation>
 	display!: Display
 	layout = $state<Layout>('rail')
 	filters = $state(defaults())
@@ -76,6 +78,7 @@ export class BoardModel {
 	constructor(getProps: () => BoardProps) {
 		this.getProps = getProps
 		const props = getProps()
+		this.columnCreation = laneCreation(props)
 		this.key = storageKey(props)
 		this.preferences = preferences(this.key, props.project.id + ':' + props.view.id)
 		this.display = $state.raw(this.preferences.load())

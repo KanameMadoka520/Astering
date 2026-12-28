@@ -132,3 +132,30 @@ tools/rewrite/lab run flock "$L/interactive.lock" nice -n15 python3 -Bu tools/re
 同组从一个确实没有看板视图的项目打开任务，双版都不显示栏目选择。另一个手动看板的任务有 12 位夹具负责人。.81 在 1440 确认下拉菜单实际盖住移除按钮，用交叉区域的浏览器命中测试验证菜单在前，选栏后收起菜单。候选在 390 以原生选择框预选，预选阶段无写入。Tab 到确认按钮，按 Enter 后只发一次真实 PUT。从实际接口读取栏目更新和 12 位原负责人，两个版本都保持完成与日期动作。原生选择框的弹出界面由浏览器管理，候选检查正文按钮和键盘顺序。
 
 使用[双版启动器](../../tools/rewrite/board_parity_edges.py)和[浏览器步骤](../../web/tests/board-parity-edges.mjs)复跑。日志与退出码在 `$L/board-parity-edges-initial4.{log,exit}`，两版截图位于同名目录。早期运行修正了侧栏初始折叠、真实 403 状态及旧下拉与负责人区域未交叉的夹具。真实设备上的操作系统选择面板仍未验证。
+
+## E085–E087 · 旧用例的证据和剩余差异
+
+| 旧用例 | 已实测或已实现的行为 | 剩余差异和验证 |
+| --- | --- | --- |
+| [E085 隐藏父级提示与折叠中搜索](../../frontend/tests/e2e/project/project-view-kanban-hierarchy.spec.ts#L116) | 显示设置可切换父提示，个别跨列、收起与焦点流程见 `board-parity-flows7`。列表的多个直属上级和来源授权另有 `board-hierarchy-relations-final3`。 | 设置抽屉代替旧按钮是入口差异。旧版逐项验证关闭提示后卡片变矮、关系仍在、刷新延续，以及已折叠分组中搜索后还原，尚缺同组双版证据。 |
+| [E085 多列长层级](../../frontend/tests/e2e/project/project-view-kanban-hierarchy.spec.ts#L138) | 候选已实测跨栏目上下文、展开和收起、实际移动后的焦点、直属进度更新和分页边界。 | 看板卡的第二直属上级当前只有 `+N`，旧版可读授权上级名称，是功能差异。完整 28 个直属子项、跨分页折叠、父链与自环、四列家族范围、排除数量及多层 Escape 的组合仍需双版复验。 |
+| [E085 重叠规则列和来源授权](../../frontend/tests/e2e/project/project-view-kanban-hierarchy.spec.ts#L263) | `board-hierarchy-columns-base2` 已双版验证匹配卡同时在两列、无手动移动、完成后精确移除一处，以及混合来源权限和真实撤权。 | 候选完成后即时重算，.81 在后续读取更新。已测范围为 1440 规则列和 390 个人筛选。 |
+| [E085 长中文标题](../../frontend/tests/e2e/project/project-view-kanban-hierarchy.spec.ts#L327) | 候选验证了 320 的 200% 网页字和读者卡片布局。 | 缺旧用例中 390、共有长前缀的父子标题、三个 44px 可点目标及整板无溢出的组合。 |
+| [E086 语音导航](../../frontend/tests/e2e/project/project-view-kanban-mobile.spec.ts#L56) | `board-voice-final2` 双版验证两个宽度的正式文字指令、首尾边界、单栏翻页和零业务写入。 | 麦克风、识别服务和实体设备不属于该看板测试。 |
+| [E086 窄屏选栏、录入和阅读](../../frontend/tests/e2e/project/project-view-kanban-mobile.spec.ts#L111) | `board-parity-flows7` 实际移到折叠的第四栏，核对键盘焦点和只读权限。`board-touch-repeat3` 实际触屏横滚后落位，验证 390 英文与 320 中文、满栏和取消。桌面打开卡片另有 `board-card-click-after2`。 | 候选用栏导航与移动抽屉，旧版用原生选择器。需补原组合的第六栏、25→31、长标题、录入和重载，包含只读者仍可快速访问每一栏目并且看不到写入口。 |
+| [E086 读取和建栏恢复](../../frontend/tests/e2e/project/project-view-kanban-mobile.spec.ts#L252) | `board-parity-flows7` 已覆盖开板和翻页 503、保留先前卡片、键盘重试聚焦并回读。`board-lanes-after2` 实际慢建栏时关闭再进抽屉保留输入，只写一次，实际已写无回执时需核对。 | 旧版通过导航去新建栏，候选通过抽屉进入，见下述两宽实证。尚未在同一次操作中结合长列表分页与第六栏目切换。 |
+| [E086 删栏后授权刷新](../../frontend/tests/e2e/project/project-view-kanban-mobile.spec.ts#L333) | 通用看板 403 立即隐藏卡片及成功复查恢复已有候选证据。 | 缺实际删除第六栏后，下一次看板刷新失败、屏蔽旧卡、恢复时显示剩余五栏及重载持久的完整流程。 |
+| [E087 建栏、限额、改名和删除](../../frontend/tests/e2e/project/project-view-kanban.spec.ts#L122) | 基础加载、分页、任务新增、拖放、周期任务落入完成栏及容量提示分别有证据。 | 候选编辑栏目抽屉代替旧内联标题和下拉。普通建栏、设置上限、改名、删栏并复查受影响任务，应连成双版实际流程。 |
+| [E087 完成及移到另一项目](../../frontend/tests/e2e/project/project-view-kanban.spec.ts#L275) | 点卡片、Ctrl 点击完成、首页真实刷新和读者操作受限已有 `board-card-click-after2`，另有 [阿罗娜操作后的看板同步](ARONA-LIVE.md)。 | 原规格从任务详情移到另一项目后旧卡消失，需要独立验证与原看板到返回键的路径。 |
+| [E087 筛选、搜索与删任务](../../frontend/tests/e2e/project/project-view-kanban.spec.ts#L407) | 现有路由接受 `filter` 与旧 `s` 查询。普通卡片删除和拒绝访问分开处理，见 [TASK-FOLLOW.md](TASK-FOLLOW.md)。 | 旧规格所设已过滤、指定列、删任务、浏览器返回和重载同时成立的组合仍无双版证据。 |
+| [E087 封面、描述标志及计数](../../frontend/tests/e2e/project/project-view-kanban.spec.ts#L462) | 真浏览器双版对照了单次封面读取、非空文字、空正文和空段落、未设或关闭计数、保留容量计数及打开后重载。 | 候选在同一看板显示设置中保存计数偏好，旧版在账户设置。共同验证的尺寸和模拟边界见上文。 |
+
+## E086、E087 · 建栏回执丢失
+
+`board-lanes-baseline2` 在隔离 .81 和 gate194 的 Chromium 双版退出 0。1440 和 390 在旧版正常建栏，各只有一笔浏览器写入。候选第一次建栏实际返回 201，浏览器丢弃响应。此时服务端已有一个栏目，候选虽显示未收到回执，仍允许立刻再次提交，最终服务端存有两个同名栏目和两个不同编号。证据目录含 `create-receipt-lost-{1440,390}.png`、`create-receipt-duplicated-{1440,390}.png`。首次运行的旧版移动选择器命中两项，候选旧提示的预期文本不精确，复跑修正定位后获得上述证据。
+
+`board-lanes-after2` 用相同服务在 Chromium 1440 及 390 通过最终 .81 与候选复验。候选在写前记录有权读取的同名栏目编号。实际 201 回执丢失后，连续 Enter 及关闭再开保持一个请求与原输入。核对第一次读目录注入 503，仍需用户重试，第二次目录实际返回只增加一个同名编号，原来已经存在的同名栏目不会作为新结果。可定位已找到的栏目，或明确再建同名栏才会写第二次。等真实的慢建栏响应时关闭再进入抽屉，两宽都保留草稿，仍只发一次写入。
+
+候选另验证写前读取 503 时没有写请求，明确 409 拒绝时显示失败，注入 500 时先核对；没有发现同名栏目仍按结果未知处理。390 的独立所有者真实撤下成员访问，成员的核对 GET 被拒，旧共享卡片清除，未显示结果和再次新建入口。关键截图为 `$L/board-lanes-after2/candidate/create-receipt-checked-390.png` 与 `create-receipt-access-revoked-390.png`。生产构建、Worker 类型、Svelte 零错误零警告、169 项单测见 `board-lanes-build2`，退出 0。
+
+核对只读分页栏目信息，按精确同名筛选，并按当前文档的账号会话、项目与视图隔离。另一个客户端恰好同名新建时，名单提供候选编号供位点核对，不能证明原请求已提交。整页重载、跨标签页、实体设备和非 Chromium 未覆盖。[隔离启动器](../../tools/rewrite/board_parity_lanes.py) · [浏览器脚本](../../web/tests/board-parity-lanes.mjs)

@@ -26,12 +26,14 @@
 	let { board }: { board: BoardModel } = $props()
 	const tool = untrack(() => board.tool!)
 	const id = 'lane' in tool ? tool.lane : undefined
+	const making = tool.kind === 'lane' && id === undefined
+	const creation = untrack(() => board.columnCreation)
 	let t = $derived(board.t)
 	let title = $derived(t(tool.kind === 'lane' ? (id === undefined ? 'newLane' : 'editLane') : tool.kind))
 	let lane = $derived(board.lanes.find((item) => item.id === id))
 	let column = $derived(board.columns.find((col) => col.lane.id === id))
 	let key = $derived(tool.kind === 'move' ? 'task:' + tool.task : 'lane:' + (id ?? 'new'))
-	let pending = $derived(board.pending.has(key))
+	let pending = $derived(board.pending.has(key) || (making && !!creation.busy))
 	let error = $derived(board.errors.get(key))
 	const countsPreference = 'board-counts'
 	let countsPending = $derived(board.pending.has(countsPreference))
@@ -98,7 +100,15 @@
 			board.jump = { lane: target, focus: true }
 		}
 	}
-	let name = $state(initial?.title ?? '')
+	let name = $state(initial?.title ?? untrack(() => making ? creation.title : ''))
+	let reopenedTitle = $state(untrack(() => making && creation.busy === 'create' ? creation.title : ''))
+	$effect(() => {
+		if (!reopenedTitle || creation.busy) return
+		if (!creation.title && name === reopenedTitle) name = ''
+		reopenedTitle = ''
+	})
+	let intent = $derived(making ? creation.intents.get(name.trim()) : undefined)
+	let check = $derived(intent?.check)
 	let limit = $state(initial?.limit ?? 0)
 	let stale = $derived(
 		id !== undefined &&
@@ -146,19 +156,29 @@
 		)
 	}
 
-	async function saveLane() {
+	async function saveLane(repeat = false) {
 		if (pending || stale || confirmRemoval || choose || !board.manual) return
 		if (!name.trim()) {
 			board.errors.set(key, 'required')
 			return
 		}
 		if (id === undefined) {
-			const create = board.props.oncreatebucket
-			if (!create) return
-			const saved = await board.run(key, () => create(name.trim()), 'saved')
-			if (!saved || board.tool !== tool) return
-			dismiss()
-			if (saved.result.id !== undefined) board.jump = { lane: saved.result.id, focus: true }
+			board.errors.delete(key)
+			const result = await creation.create(
+				name.trim(),
+				() => !board.closed && board.manual && !board.props.paused ? board.props : undefined,
+				repeat,
+			)
+			if (board.closed) return
+			if (result.kind === 'saved') {
+				board.inform('saved')
+				if (board.tool?.kind === 'lane' && board.tool.lane === undefined) {
+					board.tool = null
+					board.jump = { lane: result.bucket.id!, focus: true }
+				}
+			} else if (result.kind === 'denied' && !intent) board.errors.set(key, 'forbidden')
+			else if (result.kind === 'unavailable' && !intent) board.errors.set(key, 'laneBeforeUnavailable')
+			else if (result.kind === 'notWritten') board.errors.set(key, 'laneRefused')
 		} else {
 			const update = board.props.onupdatebucket
 			const current = lane
@@ -166,6 +186,25 @@
 			const saved = await board.run(key, () => update(current, { title: name.trim(), limit }), 'saved')
 			if (saved) dismiss()
 		}
+	}
+
+	async function checkColumn() {
+		if (!board.manual || board.props.paused || !intent) return
+		board.errors.delete(key)
+		await creation.check(name.trim(), board.props)
+	}
+
+	async function locateColumn(id: number) {
+		const refresh = board.props.onrefreshbuckets
+		if (!refresh || !board.manual || pending) return
+		const result = await board.run(key, refresh)
+		if (!result || board.tool !== tool) return
+		if (!board.lanes.some((item) => item.id === id)) {
+			board.errors.set(key, 'laneLocateUnavailable')
+			return
+		}
+		dismiss()
+		board.jump = { lane: id, focus: true }
 	}
 
 	async function move(card: Card, lane: Lane, before?: number) {
@@ -455,13 +494,45 @@
 				{/if}
 				{#if stale}<p class="ba-issue" role="alert">{t('stale')}</p>{/if}
 				<div class="ba-row">
-					<button class="ba-control ba-solid" aria-disabled={pending || stale} type="submit">
+					<button class="ba-control ba-solid" aria-disabled={pending || stale || !!intent} type="submit">
 						<Check size={16} />
 						{pending ? t('saving') : t('save')}
 					</button>
 					<button class="ba-control" type="button" onclick={dismiss}><X size={16} />{t('cancel')}</button>
 				</div>
 			</form>
+			{#if intent}
+				<section class="stack roles" aria-label={t('laneCheck')}>
+					{#if check?.kind === 'checked'}
+						{#if check.matches.length}
+							<p role="status">{t('laneMatches')}</p>
+							{#each check.matches as match (match)}
+								<button class="ba-control" disabled={pending} onclick={() => locateColumn(match)}>
+									{t('laneLocate')} #{match}
+								</button>
+							{/each}
+						{:else}
+							<p role="status">{t('laneNoMatch')}</p>
+						{/if}
+					{:else if check?.kind === 'denied'}
+						<p class="ba-issue" role="alert">{t('forbidden')}</p>
+					{:else if check?.kind === 'unavailable'}
+						<p class="ba-issue" role="alert">{t('laneCheckUnavailable')}</p>
+					{:else}
+						<p class="ba-issue" role="alert">{t('uncertain')}</p>
+					{/if}
+					<div class="ba-row">
+						<button class="ba-control" disabled={pending} onclick={checkColumn}>
+							{creation.busy === 'check' ? t('loading') : t('laneCheck')}
+						</button>
+						{#if check?.kind === 'checked'}
+							<button class="ba-control" disabled={pending} onclick={() => saveLane(true)}>
+								{t('laneRepeat')}
+							</button>
+						{/if}
+					</div>
+				</section>
+			{/if}
 			{#if lane && allowed}
 				<section class="stack roles">
 					<h3>{zh ? '栏目用途' : 'Column roles'}</h3>

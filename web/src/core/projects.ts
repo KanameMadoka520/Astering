@@ -443,6 +443,36 @@ export function boardSource(
 			await changed()
 			return data
 		},
+		async onfindbuckets(title: string) {
+			const ids = new Set<number>()
+			let pages = 1
+			try {
+				for (let page = 1; page <= pages; page++) {
+					const { data } = await api.bucketsList({
+						client,
+						path,
+						query: { page },
+						signal: session.signal,
+					})
+					session.check()
+					const items = data.items ?? (data.total === 0 ? [] : undefined)
+					if (!Array.isArray(items)) throw new TypeError('Missing column directory')
+					const last = data.total_pages ?? 1
+					if (!Number.isSafeInteger(last) || last < 0 || (page > 1 && last !== pages))
+						throw new TypeError('Column directory changed while reading')
+					pages = last
+					for (const item of items) {
+						if (item.title === title && Number.isSafeInteger(item.id) && item.id) ids.add(item.id)
+					}
+				}
+			} catch (error) {
+				if (error instanceof Failure && [403, 404].includes(error.status) && !session.signal.aborted)
+					void Promise.all([invalidate(['projects']), invalidate(['board', path.project])])
+				throw error
+			}
+			return [...ids]
+		},
+		onrefreshbuckets: () => cache.invalidateQueries({ queryKey: ['board', path.project] }, { throwOnError: true }),
 		async ondeletebucket(bucket: number) {
 			await mutation(() => api.bucketsDelete({ client, path: { ...path, bucket } }))
 			await Promise.all([invalidate(['projects']), changed()])

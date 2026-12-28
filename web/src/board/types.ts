@@ -39,6 +39,8 @@ export interface BoardProps {
 	onmove: (task: Task, targetBucketId: number, beforeTaskId?: number) => Promise<unknown>
 	onloadmore?: (bucketId: number) => Promise<unknown>
 	oncreatebucket?: (title: string) => Promise<Bucket>
+	onfindbuckets?: (title: string) => Promise<number[]>
+	onrefreshbuckets?: () => Promise<unknown>
 	onupdatebucket?: (bucket: Bucket, patch: Partial<Bucket>) => Promise<Bucket>
 	onmanageviews?: () => void
 	ondeletebucket?: (id: number) => Promise<void>
