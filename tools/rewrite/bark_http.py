@@ -18,10 +18,11 @@ def check(db, files):
     first = dict(server_url='https://127.0.0.1:1', device_key=synthetic, enabled=True,
                  revision=0, scope='reminders', level='timeSensitive', preview=False, language='zh-CN')
 
-    def request(actor, base, body=None, *, test=False, status=200):
+    def request(actor, base, body=None, *, test=False, status=200, tag=None):
         path = base + '/v2' + PATH + ('/test' if test else '')
         method = 'POST' if test or body else 'GET'
-        response = actor.request(method, path, json=body, timeout=15)
+        headers = {} if tag is None else {'If-Match': tag}
+        response = actor.request(method, path, json=body, headers=headers, timeout=15)
         assert response.status_code == status, (method, status, response.status_code)
         assert synthetic not in response.text and 'device_key' not in response.text
         if status in (200, 201):
@@ -59,7 +60,12 @@ def check(db, files):
         request(account, url, {**updated, 'server_url': 'https://127.0.0.1:2'}, status=400)
         changed = request(account, url, updated, status=201)
         assert changed['settings']['has_key'] and changed['settings']['revision'] == 2
-        tested = request(account, url, test=True, status=201)
+        sealed = record.read_bytes()
+        for stale in ('"1"', '"3"', 'W/"2"', '*', '2', '"1", "2"'):
+            request(account, url, test=True, tag=stale, status=412)
+        assert record.read_bytes() == sealed
+        assert request(account, url)['deliveries'] == changed['deliveries']
+        tested = request(account, url, test=True, tag='"2"', status=201)
         assert tested['deliveries'][0]['notification_id'] == 0
         assert tested['deliveries'][0]['status'] == 'failed'
         request(account, url, test=True, status=409)

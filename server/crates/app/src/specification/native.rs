@@ -36,6 +36,18 @@ pub(super) fn catalog(source: &str) -> Result<Value, StatusCode> {
         auth["APITokenAuth"]["description"] =
             json!("A scoped Astering API token created at /api/v2/tokens.");
         time::describe(&mut doc)?;
+        let push = &mut doc["paths"]["/user/push/bark/test"]["post"];
+        if !push["operationId"].is_string() {
+            return Err(ERROR);
+        }
+        push["parameters"] = json!([{
+            "name":"If-Match","in":"header","required":false,
+            "description":"Pass the saved settings.revision as one strong quoted decimal tag to test only the reviewed destination. Omit for legacy clients.",
+            "schema":{"type":"string","example":"\"17\""}
+        }]);
+        push["responses"]["412"] = json!({
+            "description":"The supplied tag does not match the saved settings. No delivery was reserved or sent."
+        });
         let preview = &mut doc["paths"]["/drive/files/{file}/preview"]["get"];
         let params = preview["parameters"].as_array_mut().ok_or(ERROR)?;
         params.push(json!({

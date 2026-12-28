@@ -2,6 +2,20 @@
 use super::*;
 use remote::{Report, decode, message};
 #[test]
+fn test_push_targets_exactly_one_observed_settings_revision() {
+    let mut headers = HeaderMap::new();
+    assert!(check_destination(&headers, 17).is_ok());
+    headers.insert(header::IF_MATCH, "\"17\"".parse().unwrap());
+    assert!(check_destination(&headers, 17).is_ok());
+    assert!(check_destination(&headers, 18).is_err());
+    headers.append(header::IF_MATCH, "\"17\"".parse().unwrap());
+    assert!(check_destination(&headers, 17).is_err());
+    for tag in ["", "*", "17", "\"017\"", "W/\"17\"", "\"16\", \"17\""] {
+        headers.insert(header::IF_MATCH, tag.parse().unwrap());
+        assert!(check_destination(&headers, 17).is_err());
+    }
+}
+#[test]
 fn destination_and_redaction() {
     let mut old = Settings::default();
     old.device_key = "synthetic-private".into();

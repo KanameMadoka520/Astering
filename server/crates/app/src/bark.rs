@@ -6,7 +6,7 @@ use astering_identity::Principal;
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, State},
-    http::{StatusCode, header},
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -328,9 +328,30 @@ async fn save(
     .await?;
     Ok(reply(&app, StatusCode::CREATED, value))
 }
-async fn test(State(app): State<Application>, actor: Actor) -> Result<Response> {
+// A test is for one specific saved destination. Legacy callers supplied no
+// precondition. Do not silently downgrade an ambiguous or malformed tag.
+fn check_destination(headers: &HeaderMap, revision: i64) -> Result<()> {
+    let mut tags = headers.get_all(header::IF_MATCH).iter();
+    let Some(tag) = tags.next() else {
+        return Ok(());
+    };
+    if tags.next().is_some() || tag.as_bytes() != format!("\"{revision}\"").as_bytes() {
+        return Err(Problem::Request(
+            StatusCode::PRECONDITION_FAILED,
+            0,
+            "Check the current Bark settings before testing.",
+        ));
+    }
+    Ok(())
+}
+async fn test(
+    State(app): State<Application>,
+    actor: Actor,
+    headers: HeaderMap,
+) -> Result<Response> {
     let uid = actor.id();
-    let settings = access(&app, uid, Some(actor.0.clone()), true, |r, _| {
+    let settings = access(&app, uid, Some(actor.0.clone()), true, move |r, _| {
+        check_destination(&headers, r.settings.revision)?;
         if r.settings.device_key.is_empty() || r.settings.includes_key(&r.settings.device_key) {
             return Err(invalid());
         }
