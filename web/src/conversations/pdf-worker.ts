@@ -45,9 +45,15 @@ channel.onmessage = async ({ data }) => {
 			typeof pdfMake.addVirtualFileSystem
 		>[0]
 		pdfMake.addVirtualFileSystem(vfs)
-		pdfMake.addFonts({
-			NotoSansSC: { normal: fontName, bold: fontName, italics: fontName, bolditalics: fontName },
-		})
+		// The bundled variable font's default axis is Thin (100). PDFMake
+		// forwards [file, instance] to fontkit, also for non-collection fonts.
+		const family = {
+			normal: [fontName, 'Regular'],
+			bold: [fontName, 'Bold'],
+			italics: [fontName, 'Regular'],
+			bolditalics: [fontName, 'Bold'],
+		}
+		pdfMake.addFonts({ NotoSansSC: family } as unknown as Parameters<typeof pdfMake.addFonts>[0])
 		pdfMake.setUrlAccessPolicy(() => false)
 		channel.postMessage({ stage: 'layout' })
 		const file = await pdfMake

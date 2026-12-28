@@ -1,0 +1,4 @@
+# PDFKit in PDFMake 0.3.13 must distinguish variable-font instances when
+# embedding subsets. See docs/rewrite/ARONA-PDF.md for the two upstream fixes.
+patchedDependencies:
+  pdfmake@0.3.13: patches/pdfmake-0.3.13.patch

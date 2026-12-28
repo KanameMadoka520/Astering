@@ -1,0 +1,12 @@
+diff --git a/build/pdfmake.js b/build/pdfmake.js
+--- a/build/pdfmake.js
++++ b/build/pdfmake.js
+@@ -24551,3 +24551,3 @@
+         let tail = 4 - size % 4;
+-        let stream = new EncodeStream(size + tail);
++        let stream = new EncodeStream(new Uint8Array(size + tail));
+         $807e58506be70005$var$Glyf.encode(stream, glyf);
+@@ -31302,2 +31302,3 @@
+ const isEqualFont = (font1, font2) => {
++  if (JSON.stringify(font1.font.variationCoords) !== JSON.stringify(font2.font.variationCoords)) return false;
+   if (font1.font._tables?.head?.checkSumAdjustment !== font2.font._tables?.head?.checkSumAdjustment) {
