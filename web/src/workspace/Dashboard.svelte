@@ -1397,7 +1397,7 @@
 			font-size: 0.77rem;
 		}
 	}
-	@container agenda (max-width: 17rem) {
+	@container agenda (max-width: 20rem) {
 		.next {
 			grid-template-columns: minmax(0, 1fr) auto;
 		}
@@ -1406,7 +1406,8 @@
 		}
 		.when b {
 			display: inline;
-			margin-right: 6px;
+			margin-inline-end: 6px;
+			white-space: nowrap;
 		}
 	}
 	@media (pointer: coarse) {

@@ -12,7 +12,7 @@ export async function workspace({ actor, go, shot, newProject, make, expect, leg
 		await person.settings({ frontend_settings: { color_schema: theme } })
 		const project = await newProject(person, '实地观察与值班记录')
 		const title = '湿地监测手机复核 ' + width
-		await make(person, project.id, { title, due_date: new Date().toISOString() })
+		await make(person, project.id, { title, due_date: new Date(Date.now() - 1000).toISOString() })
 		await go(person, '/')
 		if (legacy) await expect(page.locator('html')).toHaveClass(new RegExp(`\\b${theme}\\b`))
 		else await expect(page.locator('html')).toHaveAttribute('data-tone', theme)
@@ -31,6 +31,18 @@ export async function workspace({ actor, go, shot, newProject, make, expect, leg
 		await expect(page.getByText(title, { exact: true }).first()).toBeVisible()
 		assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
 		await shot(page, width + '-' + theme + '-workspace')
+		if (!legacy) {
+			const row = page.locator('.agenda .item').filter({ hasText: title })
+			const label = row.getByText('已过截止时间', { exact: true })
+			await expect(label).toBeVisible()
+			const lines = await label.evaluate((element) => {
+				const range = document.createRange()
+				range.selectNodeContents(element)
+				return new Set([...range.getClientRects()].map((rect) => rect.y)).size
+			})
+			assert.equal(lines, 1, 'elapsed deadline label should stay on one line at ' + width)
+			await expect(row.getByRole('button', { name: '标记完成 · ' + title })).toBeVisible()
+		}
 
 		const opener = legacy
 			? page.locator('button.menu-show-button:visible')

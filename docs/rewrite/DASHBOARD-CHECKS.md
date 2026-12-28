@@ -161,6 +161,8 @@ E034、W006 的两种手机组合在隔离 .81 和 gate138 的 Chromium 上退�
 
 保存的截图见 `calendar-flow-workspace-verified/{legacy,candidate}/{320-dark,390-light}-{welcome,workspace,navigation}.png`。[场景脚本](../../web/tests/calendar-flow-workspace.mjs)复用日历的临时库驱动。
 
+320 深色工作台还复现了「已过截止时间」折成两行，日期和任务标题同时挤在窄列。将紧凑任务行的截止区域提前铺满标题上方，在同一行显示状态和截止时间，完成按钮仍保有独立入口。候选改动前实测文字两行，修订后 320 深色和 390 浅色均为一行，完成按钮和原有导航操作均可用。双版 Chromium 比较记录在 `workspace-deadline-and-caldav.log`，候选前后截图分别为 `calendar-flow-workspace-deadline-{before,after}/candidate/320-dark-workspace.png`。此次宽度断言只针对候选的截止区域。
+
 ```bash
 export ASTERING_TEST_PROFILE=gate138
 tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py calendar-flow-verified calendar-flow-workspace-repro workspace
