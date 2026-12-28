@@ -124,9 +124,15 @@ impl crate::Directory {
     }
 }
 impl Connection {
+    // Permission to call "list" without review only makes sense for the
+    // server and policy whose catalog the user actually inspected.
+    fn same_target(&self, other: &Self) -> bool {
+        self.url == other.url && self.transport == other.transport && self.preset == other.preset
+    }
+
     fn reconcile(&mut self, old: &Settings) -> Result<()> {
         self._schema = None;
-        self.has_key = false;
+        let kept_key = std::mem::take(&mut self.has_key);
         if self.id.is_empty()
             || self.id.chars().count() > 80
             || self.name.is_empty()
@@ -161,14 +167,22 @@ impl Connection {
         self.read_tools.sort();
         self.read_tools.dedup();
         let previous = old.connections.iter().find(|c| c.id == self.id);
-        if self.api_key.is_empty()
-            && let Some(prev) = previous
-            && !prev.api_key.is_empty()
-        {
-            if self.url != prev.url || self.transport != prev.transport {
+        if let Some(prev) = previous {
+            if self.same_target(prev) {
+                if self.api_key.is_empty() {
+                    self.api_key.clone_from(&prev.api_key);
+                }
+            } else if kept_key
+                || self.enabled
+                || self.allow_write
+                || self.allow_delete
+                || !self.read_tools.is_empty()
+            {
+                // Require a disabled revision before granting access to a
+                // replacement target. Neither a submitted key nor the same
+                // connection ID can carry forward an old tool allowlist.
                 return Err(Error::InvalidMetadata);
             }
-            self.api_key.clone_from(&prev.api_key);
         }
         if self.enabled && self.api_key.trim().is_empty() {
             return Err(Error::InvalidMetadata);
@@ -428,6 +442,79 @@ pub(crate) fn check_archive(raw: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod shape_tests {
     use super::*;
+
+    #[test]
+    fn replacing_an_mcp_target_requires_an_inactive_revision_and_new_key() {
+        let configured = json!({
+            "id": "second", "name": "Range", "url": "https://example.invalid/team",
+            "transport": "streamable_http", "preset": "custom", "revision": "old",
+            "enabled": true, "allow_write": true, "allow_delete": true,
+            "read_tools": ["measure"], "api_key": "original"
+        });
+        let old = Settings {
+            connections: vec![serde_json::from_value(configured.clone()).unwrap()],
+            ..Settings::default()
+        };
+        let mut renamed = old.connections[0].clone();
+        renamed.name = "Updated label".into();
+        renamed.api_key.clear();
+        renamed.reconcile(&old).unwrap();
+        assert!(renamed.enabled && renamed.allow_write && renamed.allow_delete);
+        assert_eq!(renamed.read_tools, ["measure"]);
+        assert_eq!(renamed.api_key, "original");
+
+        for (field, value) in [
+            ("url", "https://example.invalid/another-team"),
+            ("transport", "sse"),
+            ("preset", "wallos"),
+        ] {
+            let mut next = configured.clone();
+            next[field] = json!(value);
+            for flag in [
+                "enabled",
+                "allow_write",
+                "allow_delete",
+                "api_key",
+                "read_tools",
+            ] {
+                next.as_object_mut().unwrap().remove(flag);
+            }
+            for flag in [
+                "enabled",
+                "allow_write",
+                "allow_delete",
+                "has_key",
+                "read_tools",
+            ] {
+                let mut stale = next.clone();
+                stale[flag] = if flag == "read_tools" {
+                    json!(["measure"])
+                } else {
+                    json!(true)
+                };
+                stale["api_key"] = json!("replacement");
+                let mut c: Connection = serde_json::from_value(stale).unwrap();
+                assert!(matches!(c.reconcile(&old), Err(Error::InvalidMetadata)));
+            }
+            let mut off: Connection = serde_json::from_value(next).unwrap();
+            off.reconcile(&old).unwrap();
+            assert_ne!(off.revision, "old");
+            assert!(off.api_key.is_empty() && !off.has_key);
+            off.api_key = "replacement".into();
+            off.reconcile(&old).unwrap();
+            let mut active = Connection {
+                enabled: true,
+                api_key: String::new(),
+                ..off.clone()
+            };
+            let current = Settings {
+                connections: vec![off],
+                ..Settings::default()
+            };
+            active.reconcile(&current).unwrap();
+            assert_eq!(active.api_key, "replacement");
+        }
+    }
 
     #[test]
     fn connections_are_named_after_replacement_or_patch() {

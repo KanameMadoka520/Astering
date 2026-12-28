@@ -34,3 +34,11 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/mcp_contract.py
 tools/rewrite/lab run python3 -Bu tools/rewrite/private_mcp_tls.py
 tools/rewrite/lab run python3 -Bu tools/rewrite/mcp_http.py
 ```
+
+## 更换已有连接的目标
+
+2026-12-29，隔离后端 gate224。旧策略只在地址或传输改变时拒绝空密钥。提交新密钥时仍能一次带上旧服务器的免审工具、写入及删除权限。gate221 的 `mcp-change221base` 在第一次更换路径时返回 200，复现该问题。权限按服务器区分，名称相同的工具不能据此共用许可。
+
+- 同一账户、同一连接 ID 改 URL（含路径）、传输或预设时，先提交 `enabled=false`、`allow_write=false`、`allow_delete=false`、`read_tools=[]`、`has_key=false`。不填密钥会移除旧密钥，也可以显式提供新密钥。只有保存后的下一版才能重新授权启用。旧版客户端若沿用授权或“保留密钥”标记会收到 400，配置与修订不变。换密钥或重命名时只要目标不变，就能继续沿用已有授权。
+- `mcp_retarget.py` 不连接外部服务。两个独立进程对同一临时账户读写，每个维度覆盖 PUT、JSON Patch、Merge Patch、测试连接、旧修订 409、空密钥启用失败、换新密钥再授予、另一个账户不变。服务重启后再次核对。结果 `mcp-change224a` 退出 0。
+- `mcp224a` 完整双版测试退出 0，含 12 对竞争保存，24 次不相关标签页的过期保存被拒，.81 → Rust → .81 → Rust 往返后已移除密钥仍然不可用。`chat224-tests` 单独启用 http 的会话库单测 54 通过，13 条依赖独立测试环境的用例未在该命令下运行。旧连接的已存设置不批量改写。
