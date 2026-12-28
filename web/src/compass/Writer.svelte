@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, onDestroy, tick, untrack } from 'svelte'
+	import { createQuery } from '@tanstack/svelte-query'
 	import { BookOpen, Save, Pin, PinOff, Eye, PenLine, Trash2, X } from '@lucide/svelte'
 	import {
 		can,
@@ -35,7 +36,7 @@
 	import { draftLease, identity, localCompassKey, readCompassStorage } from './storage'
 	import { compassImageIds } from './images'
 	import { size } from '../drive/model'
-	import { entryQuery, saveEntry } from './api'
+	import { entryQuery, saveEntry, teamAuthor } from './api'
 	import { prepareCompassHtml } from './readerHtml'
 	import { sanitizeCompass } from './sanitizeCompass'
 	import Writing from './Writing.svelte'
@@ -87,6 +88,24 @@
 		!can(space?.max_permission ?? 0).write || (!!item && !can(item.max_permission).write),
 	)
 	let stale = $derived(!!remote && remote.revision !== version)
+	let comparing = $derived(!!remote && stale && !busy && !blocked)
+	let anotherAuthor = $derived(comparing && remote?.updated_by_id !== session.user.id)
+	const author = createQuery(() =>
+		teamAuthor(session, anotherAuthor ? (space?.team_id ?? 0) : 0, remote?.updated_by_id ?? 0),
+	)
+	let attribution = $derived(
+		!anotherAuthor
+			? zh
+				? '由你保存'
+				: 'Saved by you'
+			: author.isSuccess && author.data
+				? zh
+					? `由 ${author.data} 保存`
+					: `Saved by ${author.data}`
+				: zh
+					? '由另一位作者保存'
+					: 'Saved by another author',
+	)
 	let changes = $derived(
 		changedCompassDraftFields(
 			form,
@@ -408,23 +427,29 @@
 				</div>
 				{#if error}<p class="issue" role="alert">{error}</p>{/if}
 			</section>
-		{:else if stale && remote && !busy}
+		{:else if comparing && remote}
 			<section class="cs-paper">
 				<h2 class="cs-title">{zh ? '发现更新，已暂停编辑' : 'New revision found'}</h2>
-				<p>
+				<p role="alert">
+					{attribution} · {zh ? '修订' : 'Revision'}
+					{remote.revision}.<br />
 					{zh ? '这份草稿基于版本' : 'Draft based on'}
 					{version} · {zh ? '存在差异的字段' : 'Different fields'}
 					{changes.map((k) => fields[k][zh ? 0 : 1]).join(' / ') || '—'}
 				</p>
 				<div class="compare">
 					{#each [form, remote] as doc, i}
-						<article>
+						<section
+							aria-label={i
+								? zh
+									? '最新保存版本'
+									: 'Latest saved version'
+								: zh
+									? '本机草稿'
+									: 'Local draft'}
+						>
 							<small>
-								{i
-									? (zh ? '服务器版本' : 'Saved') + ' · ' + remote.revision + ' · #' + remote.updated_by_id
-									: zh
-										? '本机草稿'
-										: 'Draft'}
+								{i ? (zh ? '服务器版本' : 'Saved') : zh ? '本机草稿' : 'Draft'}
 							</small>
 							<h2>{doc.title}</h2>
 							<p>{doc.subtitle}</p>
@@ -436,7 +461,7 @@
 								space={sid}
 								article={prepareCompassHtml(doc.content, 'version-' + i)}
 							/>
-						</article>
+						</section>
 					{/each}
 				</div>
 				<div class="line">
@@ -756,7 +781,7 @@
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 		margin-bottom: 20px;
 	}
-	.compare article {
+	.compare section {
 		max-height: 52dvh;
 		overflow: auto;
 		background: var(--paper);

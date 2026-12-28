@@ -76,12 +76,12 @@
 | E022.10 | 图片待提交不显示已保存，离开有提示                         | writer-touch G/I，两个桌面 Chromium 模拟 320 触屏，用真 PNG 验证上传中保护、继续编辑和回读附件字节 | 操作系统文件选择器及物理触屏     |
 | E022.11 | 先确认放弃，再回服务端已保存正文                           | drafts-fix-d2                                                                                      | —                                |
 | E022.12 | 另一端真实 409，保留本地后显式提交                         | editing-final-d                                                                                    | —                                |
-| E022.13 | 团队冲突具名，确认后采用队友保存的内容                     | editing-final-d 个人真实 409                                                                       | 双人真实冲突及作者               |
+| E022.13 | 团队冲突具名，确认后采用队友保存的内容                     | `writer-scope` 双浏览器真实 409，核对作者、远端正文及先取消再确认，服务端不产生额外修订               | —                                |
 | E022.14 | 保存失联保留文字，重连后重试                               | first-draft-a                                                                                      | —                                |
 | E022.15 | 条目被永久删除后保留文字，可明确另存                       | orphan-after-a，两版查实际 404 与一次新增                                                          | —                                |
 | E022.16 | 回收状态只读提示，恢复进入编辑                             | recovery-fix-b                                                                                     | —                                |
-| E022.17 | 不可给另一人的私人空间或条目写作                           | permissions-fix-c 私人读取和写权限基础                                                             | 两个写作深链的正式 UI            |
-| E022.18 | 首次编辑读取等待、失败和重试                               | 文章/书库有读取故障对照，编辑入口待测                                                              | 受控输入数据 GET                 |
+| E022.17 | 不可给另一人的私人空间或条目写作                           | `writer-scope` 两条私人写作深链和真实读取拒绝，界面无私有标题、表单及无效重试                         | —                                |
+| E022.18 | 首次编辑读取等待、失败和重试                               | `writer-scope` 等待已有条目时截断首次 GET 为 503。等待和故障均无表单，重试打开正稿且原修订不变         | —                                |
 
 旧编辑器文件另有一个 390 像素测试。它按实际声明第 19 组记录。
 
@@ -126,6 +126,8 @@
 | `writer-touch`       | G 候选成功，I 仅复跑旧版成功。G 汇总退出码为 1，旧版测试曾把原生详情点成关闭，随后因字段不可见失败。I 只在旧版原生详情打开时先关闭，退出码为 0。日志为 `compass-old-assertions-g-writer-touch.log` 和 `compass-old-assertions-i-writer-touch.log/.exit` | `compass-flow-legacy-g-writer-touch/candidate/` 与 `compass-flow-legacy-i-writer-touch/legacy/` 的 `320-writer-details-error.png`、`320-writer-image-pending.png`、`320-writer-saved-photo.png`                                                              |
 
 阅读试验的 503 来自拦截真实回环 GET 后替换响应。两版各产生两次真实 PUT，先置顶再取消，各增长一个修订。候选共六次文章 GET，.81 十次，包含首次故障、人工重试、写入后刷新和全页重载。使用同一动作序列。此计数不测公网性能。
+
+`writer-scope` 使用独立浏览器环境。320 像素的成员编辑本机文本，1440 像素的拥有者真实保存新正文，成员一次保存收到 409。已授权团队的冲突对照通过团队接口读取作者，对私人写作深链不查询成员。取消采用后保留本机草稿，再次明确采用后焦点回到标题、刷新读回队友正文。同一文档仅有先前被拒绝的一次 PUT。初始编辑读取的 503 来自浏览器注入，点重试后由真实服务返回。`compass-writer-scope-a.log` 旧版通过，原候选只以编号显示队友。`compass-writer-scope-b.log` 候选通过。两版截图在 `compass-flow-writer-scope-a/legacy/` 和 `compass-flow-writer-scope-b/candidate/`，包括 `320-writer-identified-team-conflict.png`、`320-writer-adopted-saved-team-revision.png`、`320-writer-private-route-denied.png` 和 `1440-writer-first-read-unavailable.png`。
 
 团队试验旧版初始化遇到一次 `ERR_NETWORK_CHANGED`，只重试初始导航。成员初次保存和管理员复核各自回读，成员收到 403 后保留原修订。重新授予权限后同一账号可重新打开编辑台。
 

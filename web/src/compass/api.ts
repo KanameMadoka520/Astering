@@ -84,6 +84,20 @@ export function teamName(session: Session, team: number) {
 		},
 	}
 }
+export function teamAuthor(session: Session, team: number, person: number) {
+	return {
+		queryKey: ['compass', 'team-author', team, person],
+		enabled: id(team) && id(person),
+		gcTime: 0,
+		queryFn: async ({ signal }: Signal) => {
+			const { data } = await sdk.teamsRead({ client: session.client, path: { id: team }, signal })
+			guard(session, signal)
+			if (data.id !== team || !data.members?.some((member) => member.id === session.user.id)) return ''
+			const author = data.members.find((member) => member.id === person)
+			return author?.name?.trim() || author?.username || ''
+		},
+	}
+}
 export function spaceQuery(session: Session, space: number) {
 	return {
 		queryKey: [...shelf(space), 'header'],
