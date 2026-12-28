@@ -1,5 +1,6 @@
 """Exercise the normal Arona web and Rust applications using a pinned local TLS peer."""
 
+from contextlib import ExitStack
 from hashlib import sha256
 import json
 import os
@@ -13,6 +14,8 @@ from zipfile import ZipFile
 from archive_http import cli
 from entry_contract import call, signup
 from private_fixture import private_peer
+from private_mcp import BASE as MCP_BASE
+from private_mcp_tls import MOCK as MCP_MOCK
 from private_models import BASE, DOMAIN
 from private_models_ui import same_origin
 from restore import ROOT, database, verify_lab
@@ -100,6 +103,10 @@ CHECKPOINTS = {
         "both child model requests overlapped", "child direct write was refused", "child received the real scoped task",
         "the second child model call failed independently", "parent reused completed and failed child receipts",
     ],
+    "configuration": [
+        "ready", "configured model requested the chosen private ledger",
+        "configured model received the genuine private catalogue",
+    ],
     "web-background": [
         "ready", "loopback image omitted from safe source list", "unlisted source rejected before a project or Drive write",
     ],
@@ -178,13 +185,12 @@ def main(suite):
         if suite in (
             "files", "landscape", "scope", "sources", "dock", "aloud", "shared-chat",
             "compass-edit", "note-create", "note-delete", "parallel", "web-background",
-            "parallel-compact", "board-background", "automation-clock", "steer-recover", "runtime-timeline",
+            "parallel-compact", "board-background", "automation-clock", "steer-recover", "runtime-timeline", "configuration",
         ):
             documents["common"] = program.encode()
             program = Path(__file__).with_name(f"arona_{suite.replace('-', '_')}_peer.py").read_text()
-        with private_peer(work, DOMAIN, program, documents) as (
-            host, events, mode,
-        ):
+        with ExitStack() as peers:
+            host, events, mode = peers.enter_context(private_peer(work, DOMAIN, program, documents))
             connection = dict(
                 id=CONNECTION, name="Isolated model", model="arona-lab", kind="chat",
                 protocol="openai-chat", base_url=BASE, api_key=secret,
@@ -204,14 +210,38 @@ def main(suite):
             if suite == "shared-chat":
                 runtime.update(same_origin(), SUPERADMIN_IDS=str(users[0]["uid"]))
                 permitted["allow_shared"] = True
-            runtime["MODEL_PRIVATE_UPSTREAMS"] = json.dumps([permitted])
+            model_rules = [permitted]
+            connections = [connection]
+            if suite == "configuration":
+                remote_id = "arona-layout-remote"
+                remote_key = secrets.token_hex(32)
+                remote_root = work / "mcp"
+                remote_root.mkdir()
+                remote_code = MCP_MOCK.replace(
+                    '"description":key}', '"description":"Fixture ledger entry","annotations":{"readOnlyHint":True}}',
+                )
+                remote_host, remote_events, _ = peers.enter_context(private_peer(
+                    remote_root, "billing.example.invalid", remote_code, {"token": remote_key.encode()},
+                ))
+                runtime["MCP_PRIVATE_UPSTREAM"] = json.dumps(dict(
+                    user_id=users[0]["uid"], connection_id=remote_id, url=MCP_BASE, address=remote_host,
+                    ca_pem=(remote_root / "ca.crt").read_text(),
+                ))
+                remote = dict(id=remote_id, name="Fixture ledger", enabled=True, url=MCP_BASE,
+                              preset="custom", transport="streamable_http", read_tools=["first"], api_key=remote_key)
+                connections.append(dict(connection, id="arona-alternate", name="Alternate isolated model"))
+                model_rules.append(dict(permitted, connection_id="arona-alternate"))
+            runtime["MODEL_PRIVATE_UPSTREAMS"] = json.dumps(model_rules)
             if suite in ("automation", "automation-clock"):
                 runtime["JOBS_AUTOMATIONS"] = "1"
             with candidate(db, files, **settings, **runtime) as base:
                 credentials = {field: users[0][field] for field in ("username", "password")}
                 token = call(base + "/api", "/login", data=credentials)["token"]
                 call(base + "/api", "/ai/settings", token=token,
-                     data=dict(connections=[connection], assistant=CONNECTION))
+                     data=dict(connections=connections, assistant=CONNECTION))
+                if suite == "configuration":
+                    call(base + "/api", "/user/settings/tcy-ai/mcp", token=token, method="PUT",
+                         data=dict(revision=0, connections=[remote]))
                 env["ARONA_PRIVATE_MODE"] = str(mode)
                 try:
                     subprocess.run(
@@ -228,6 +258,11 @@ def main(suite):
                 print("PASS private TLS provider checkpoints:", ", ".join(trace[1:]), flush=True)
                 if suite == "files":
                     verify_package(evidence)
+                if suite == "configuration":
+                    assert remote_events() == [
+                        "ready", "initialize", "notifications/initialized", "tools/list", "tools/list", "close",
+                    ]
+                    print("PASS selected MCP performed one bounded catalogue read in the isolated TLS peer", flush=True)
 
 
 if __name__ == "__main__":

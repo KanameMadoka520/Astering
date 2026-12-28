@@ -22,14 +22,21 @@
 		settings: () => void
 	} = $props()
 	let expanded = $state(false)
+	let trigger = $state<HTMLButtonElement>()
 	const source = createQuery(() => mcpQuery(session, expanded || selected.length > 0))
 	let missing = $derived(
 		selected.filter((id) => !source.data?.connections?.some((c) => c.id === id && c.enabled && c.has_key)),
 	)
+	export function dismiss() {
+		if (!expanded) return false
+		expanded = false
+		trigger?.focus({ preventScroll: true })
+		return true
+	}
 </script>
 
 <section class="ar-remote">
-	<button class="action" data-mcp-pick aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
+	<button class="action" bind:this={trigger} data-mcp-pick aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
 		{zh ? '外接工具' : 'External tools'} · MCP {selected.length ? '· ' + selected.length : ''}
 	</button>
 	{#if expanded}

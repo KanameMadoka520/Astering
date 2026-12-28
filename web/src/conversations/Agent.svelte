@@ -84,6 +84,9 @@
 	let choices = $derived(profiles(services.data, zh))
 	const draft = untrack(() => composition(session, id, initialDraft))
 	let manager = $state(false)
+	let managerButton = $state<HTMLButtonElement>()
+	let external = $state<ReturnType<typeof McpPicker>>()
+	let configTrigger: HTMLElement | undefined
 	let stored = $state<ChatProfile | null>()
 	$effect(() => {
 		let active = true
@@ -413,6 +416,25 @@
 		box.style.height = 'auto'
 		box.style.height = box.scrollHeight + 2 + 'px'
 	}
+	function openConfiguration(trigger?: HTMLElement) {
+		const active = document.activeElement
+		configTrigger = trigger ?? (active instanceof HTMLElement ? active : undefined)
+		dialog?.showModal()
+	}
+	function restoreConfigurationFocus() {
+		if (manager || dialog?.open) return
+		const trigger = configTrigger
+		configTrigger = undefined
+		if (alive && !session.signal.aborted && trigger?.isConnected) trigger.focus({ preventScroll: true })
+	}
+	function closeManager() {
+		manager = false
+		void tick().then(() => {
+			if (!alive || session.signal.aborted || lock || running || !dialog?.isConnected) return
+			if (!dialog.open) dialog.showModal()
+			managerButton?.focus({ preventScroll: true })
+		})
+	}
 	function chooseProfile(item: AssistantProfile, temporary: boolean, version: number) {
 		if (restricted) {
 			draft.remotes = []
@@ -684,7 +706,7 @@
 		drafting={!!draft.text || !!chat.draft_attachments?.length}
 		enabled={!!list.length}
 		configured={!!model}
-		configure={() => dialog?.showModal()}
+		configure={() => openConfiguration()}
 		loaded={services.isSuccess}
 		{choose}
 		settings={() => nav.go('/user/settings/ai')}
@@ -903,7 +925,7 @@
 			</p>
 		{/if}
 		{#if !chat.compacting && !running && (grants || context.project_id || (options.approval === 'unattended' && options.mode === 'write'))}
-			<button class="ar-scope" disabled={lock || !list.length} onclick={() => dialog?.showModal()}>
+			<button class="ar-scope" disabled={lock || !list.length} onclick={(event) => openConfiguration(event.currentTarget)}>
 				{#if grants}<strong data-child-indicator>
 						{zh ? '子代理' : 'Subagents'} · MCP × {grants.mcp_server_ids.length} · {zh ? '图片' : 'Images'} × {grants
 							.image_ids.length}
@@ -966,7 +988,7 @@
 						<button
 							class="ar-profile"
 							disabled={lock}
-							onclick={() => dialog?.showModal()}
+							onclick={(event) => openConfiguration(event.currentTarget)}
 							aria-label={zh ? '选择模板和模型' : 'Choose profile and model'}
 						>
 							<strong>{profile?.name}</strong><span>
@@ -1019,7 +1041,15 @@
 		</div>
 	{/if}
 </div>
-<dialog class="ar-modal ar-config" bind:this={dialog} aria-label={zh ? '模板与模型' : 'Profile and model'}>
+<dialog
+	class="ar-modal ar-config"
+	bind:this={dialog}
+	aria-label={zh ? '模板与模型' : 'Profile and model'}
+	onclose={restoreConfigurationFocus}
+	oncancel={(event) => {
+		if (external?.dismiss()) event.preventDefault()
+	}}
+>
 	<header class="ar-line">
 		<strong>{zh ? '本次对话' : 'This conversation'}</strong>
 		<button class="icon-key" onclick={() => dialog?.close()} aria-label={zh ? '关闭' : 'Close'}>
@@ -1049,10 +1079,11 @@
 	{/if}
 	<button
 		class="action"
+		bind:this={managerButton}
 		data-scenarios
 		onclick={() => {
-			dialog?.close()
 			manager = true
+			dialog?.close()
 		}}
 	>
 		{zh ? '场景、权限与偏好…' : 'Scenarios, permissions and preferences…'}
@@ -1112,6 +1143,7 @@
 		</p>
 	{/if}
 	{#if !restricted}<McpPicker
+			bind:this={external}
 			{session}
 			{zh}
 			selected={draft.remotes}
@@ -1324,10 +1356,10 @@
 				options: { ...options, connection_id: draft.connection || options.connection_id || '' },
 			}}
 			onapply={chooseProfile}
-			onclose={() => (manager = false)}
+			onclose={closeManager}
 		/>
 	{:catch}
-		<button class="action" onclick={() => (manager = false)}>
+		<button class="action" onclick={closeManager}>
 			{zh ? '加载失败，返回对话' : 'Could not load. Back to conversation'}
 		</button>
 	{/await}
