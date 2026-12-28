@@ -76,6 +76,10 @@ CHECKPOINTS = {
         "reviewed fixture card completion", "verified fixture card completion",
         "reviewed fixture card deletion", "verified fixture card deletion",
     ],
+    "write-retry": [
+        "ready", "discovered real task creation", "proposed a reviewable task creation",
+        "received a single verified task creation before the failure", "resumed with the same verified task receipt",
+    ],
     "board": [
         "ready", "read live board order", "proposed reorder with live scope version", "verified board order receipt",
     ],
@@ -259,7 +263,7 @@ def main(suite):
             "compass-edit", "note-create", "note-delete", "parallel", "web-background",
             "parallel-compact", "board-background", "automation-clock", "steer-recover", "runtime-timeline", "configuration",
             "project-grant", "segment-profile", "unread-race", "list-order", "column-delete", "chat-navigation",
-            "output-speed", "voice-file",
+            "output-speed", "voice-file", "write-retry",
         ):
             documents["common"] = program.encode()
             program = Path(__file__).with_name(f"arona_{model_suite.replace('-', '_')}_peer.py").read_text()
