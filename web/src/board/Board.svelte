@@ -27,6 +27,7 @@
 	import ViewSelect from './ViewSelect.svelte'
 	import Survey from './Survey.svelte'
 	import Profile from './Profile.svelte'
+	import ScreenshotPreview from './ScreenshotPreview.svelte'
 	import './board.css'
 
 	let props: BoardProps = $props()
@@ -44,6 +45,8 @@
 	let track = $state<HTMLDivElement>()
 	let rail = $state<HTMLElement>()
 	let familyHeading = $state<HTMLHeadingElement>()
+	let privacyTrigger = $state<HTMLButtonElement>()
+	let displayTrigger = $state<HTMLButtonElement>()
 	let active = $derived(board.active)
 	let position = $derived(board.lanes.findIndex((lane) => lane.id === active?.id))
 	let loadingAll = $state(false)
@@ -296,6 +299,13 @@
 			board.add(addTo)
 		}
 	}
+	async function restoreScreenshot() {
+		board.setMask(false)
+		await tick()
+		if (!root?.isConnected) return
+		const trigger = privacyTrigger?.getClientRects().length ? privacyTrigger : displayTrigger
+		trigger?.focus()
+	}
 	async function loadMore() {
 		const load = board.props.onloadmore
 		if (!load || loadingAll || board.closed) return
@@ -417,6 +427,7 @@
 				</button>
 				<button
 					class="ba-control ba-icon"
+					bind:this={displayTrigger}
 					aria-label={t('show')}
 					title={t('show')}
 					onclick={() => (board.tool = { kind: 'show' })}
@@ -425,6 +436,7 @@
 				</button>
 				<button
 					class="ba-control ba-icon ba-mask"
+					bind:this={privacyTrigger}
 					aria-label={t('mask')}
 					title={t('mask')}
 					onclick={() => board.setMask(true)}
@@ -452,7 +464,7 @@
 				{/if}
 			</div>
 		{:else}
-			<button class="ba-control ba-solid" onclick={() => board.setMask(false)}>
+			<button class="ba-control ba-solid" onclick={restoreScreenshot}>
 				<Eye size={16} />{t('unmask')}
 			</button>
 		{/if}
@@ -601,9 +613,11 @@
 			<button class="ba-control ba-undo" onclick={() => board.revertCheckIn()}>{t('undo')}</button>
 		{/if}
 	</div>
-	{#if props.selection !== null && !mask}
+	{#if mask}
+		<ScreenshotPreview lang={props.lang} kind={ledger ? 'list' : 'kanban'} dismiss={restoreScreenshot} />
+	{:else if props.selection !== null}
 		<Detail {board} shortcuts />
-	{:else if board.tool && !mask}
+	{:else if board.tool}
 		{#key board.tool}
 			<Tool {board} />
 		{/key}

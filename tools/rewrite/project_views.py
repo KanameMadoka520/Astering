@@ -14,7 +14,7 @@ from restore import ROOT, verify_lab
 
 def main():
     options = argparse.ArgumentParser(description=__doc__)
-    options.add_argument('suite', choices=('gantt', 'table', 'list', 'listperf'))
+    options.add_argument('suite', choices=('gantt', 'table', 'list', 'listperf', 'privacy'))
     options.add_argument('output', type=Path)
     options.add_argument('web', type=Path)
     options.add_argument('--version', choices=('both', 'legacy', 'candidate'), default='both')

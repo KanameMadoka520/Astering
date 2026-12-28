@@ -16,7 +16,8 @@ async function run(width) {
 	const path = '/projects/' + project
 	const { views } = await request(path)
 	const mask = p.getByRole('button', { name: zh ? '截图脱敏' : 'Mask for screenshot', exact: true })
-	const unmask = p.getByRole('button', { name: zh ? '退出脱敏' : 'Exit privacy mode', exact: true })
+	const preview = p.getByRole('dialog', { name: zh ? '隐私截图预览' : 'Private screenshot preview', exact: true })
+	const unmask = preview.getByRole('button', { name: zh ? '恢复真实内容' : 'Restore real content', exact: true })
 	const writes = []
 	const exports = []
 	let downloads = 0
@@ -57,6 +58,7 @@ async function run(width) {
 			await tap(drawer.getByRole('button', { name: zh ? '关闭' : 'Close', exact: true }))
 		}
 		await enable()
+		await expect(preview).toContainText(zh ? '示例项目' : 'Example project')
 		await expect(card).toHaveCount(0)
 		await expect(p.locator('body')).not.toContainText(original)
 		await expect(p.locator('body')).not.toContainText('North ridge')
@@ -67,19 +69,19 @@ async function run(width) {
 		await p.keyboard.press('g')
 		await p.keyboard.press('o')
 		await expect(p).toHaveURL(href)
-		await expect(p.locator('dialog[open]')).toHaveCount(0)
-		const identity = p.getByRole('button', { name: zh ? '账户与显示' : 'Account and display', exact: true })
-		await tap(identity)
-		const accountMenu = p.locator('dialog[open]')
-		await expect(accountMenu).toBeVisible()
-		await expect(accountMenu.getByRole('button', { name: zh ? '个人设置' : 'Account settings', exact: true })).toHaveCount(0)
+		await expect(p.locator('dialog[open]')).toHaveCount(1)
+		const identity = p.getByRole('button', { name: zh ? '账户与显示' : 'Account and display', exact: true, includeHidden: true })
+		await identity.evaluate((button) => button.focus())
+		await expect(unmask).toBeFocused()
 		await expect(p.locator('a[href^="/user/settings/data-export"], a[href^="/user/export/download"]')).toHaveCount(0)
-		await tap(accountMenu.getByRole('button', { name: zh ? '关闭' : 'Close', exact: true }).first())
 		await request(taskPath, { title: changed }, 'PATCH', other)
 		await expect(p.locator('body')).not.toContainText(changed)
 		await p.screenshot({ path: folder + '/masked-' + kind + '-' + width + '.png' })
 		await tap(unmask)
 		await expect(card).toHaveText(changed)
+		if (zh && kind === 'kanban')
+			await expect(p.getByRole('button', { name: '显示设置', exact: true })).toBeFocused()
+		else await expect(mask).toBeFocused()
 		if (kind === 'list') {
 			await tap(p.getByRole('button', { name: newName, exact: true }).first())
 			await expect(title).toHaveValue(draft)

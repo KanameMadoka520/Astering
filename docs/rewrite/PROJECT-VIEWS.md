@@ -35,9 +35,17 @@
 
 四轮退出码均为 0。二分查找把该拖动路径的行读取减少 83.1%，计时也下降。指针序列壁钟的结果重叠，最快的一轮基线比两轮优化都快，因此没有观察到稳定的端到端加速。`project-views-perf-{a1,b1,b2,a2}/candidate/list-density-390.png` 保留同一拖动的画面。该测量是单页 50 条，不等同于全项目首屏或 10,000 条项目性能。
 
+## 截图隐私
+
+`project-views-privacy-base1` 保存修复前的对照。.81 在 Chromium 1440 和 390 像素均通过示例预览和两种恢复。候选 1440 点同一操作后，只遮住当前视图中的项目与任务，账户入口仍可见，页面没有示例预览。画面为 `candidate/privacy-without-preview-1440.png`。.81 初次资源加载出现 `ERR_NETWORK_CHANGED`，由原页面提示重载一次后通过。
+
+`project-views-privacy-final2` 的双版各退出 0。1440 和 390 的列表截图铺满页面视口，样例保留示例项目、任务和排序标识。候选在表格、看板与甘特也使用独立的固定样例。预览没有真实项目、描述、任务、草稿、可跳转链接或外部媒体。关闭或 Escape 回到同一文档和地址，候选焦点回到原工具栏按钮。两版提交前的草稿均保留，服务端任务说明不变，测到的业务写入和下载均为零。
+
+`project-views-privacy-extra2` 在候选 1366 英文和模拟触屏 320 中文各跑列表和看板，退出 0。浏览器内账户按钮无法取得焦点，搜索和工作台快捷键无动作。另一会话修改已打开任务时，预览仍只显示示例，退出后读回新标题。320 看板用显示设置启动，返回后焦点回到显示设置。浏览器没有发出导出请求。断言针对网页视口，浏览器工具栏、操作系统录屏、实体设备及其他引擎未测。[双版预览断言](../../web/tests/project-views-flows.mjs) · [候选看板和列表断言](../../web/tests/ui-parity-privacy.mjs)
+
 ## 复验方式
 
-已准备隔离实验室、gate138 和候选生产构建后，在仓库根执行。下列目标目录应尚不存在。使用 `table`、`list` 或 `gantt` 各跑一组。仅复验一版可加 `--version legacy` 或 `--version candidate`。
+已准备隔离实验室、gate138 和候选生产构建后，在仓库根执行。下列目标目录应尚不存在。可选择 `table`、`list`、`gantt` 或 `privacy`。仅复验一版可加 `--version legacy` 或 `--version candidate`。
 
 ```bash
 export ASTERING_TEST_PROFILE=gate138

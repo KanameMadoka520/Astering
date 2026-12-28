@@ -598,8 +598,96 @@ async function listperf() {
 	await ctx.close()
 }
 
+async function privacy() {
+	for (const width of [1440, 390]) {
+		const owner = await actor(width, 'reader')
+		const { p, press, shot, create, read } = owner
+		const name = 'Lab private project sentinel'
+		const content = 'Lab private description sentinel'
+		const text = 'Lab private task sentinel'
+		const draft = 'Lab private draft sentinel'
+		const { path, view } = await project(owner, name)
+		const row = await create(path + '/tasks', { title: text, description: content })
+		const live = legacy
+			? p.locator('.tasktext').filter({ hasText: text })
+			: p.locator('[data-open="' + row.id + '"]')
+		await openPage(p, base + view('list'), live)
+		await expect(live).toHaveText(text)
+		const newTask = p.getByRole('dialog', { name: 'New task' })
+		const draftField = legacy ? p.locator('.add-task-textarea') : newTask.getByLabel('Task title')
+		const reopenDraft = async () => {
+			if (!legacy) await press(p.getByRole('button', { name: 'New task', exact: true }).first())
+		}
+		const closeDraft = async () => {
+			if (!legacy) await press(newTask.getByRole('button', { name: 'Close', exact: true }))
+		}
+		await reopenDraft()
+		await draftField.fill(draft)
+		await closeDraft()
+		const writes = []
+		p.on('request', (req) => {
+			const path = new URL(req.url()).pathname
+			if (req.method() !== 'GET' && path.includes('/api/v2/') && !path.includes('/refresh'))
+				writes.push(req.method() + ' ' + path)
+		})
+		let downloads = 0
+		p.on('download', () => downloads++)
+		const trigger = p.getByRole('button', {
+			name: legacy ? 'One-click screenshot privacy' : 'Mask for screenshot', exact: true,
+		})
+		const preview = p.getByRole('dialog', { name: 'Private screenshot preview', exact: true })
+		const url = p.url()
+		const originalDocument = await p.evaluate(() => performance.timeOrigin)
+		await press(trigger)
+		if (!legacy) await expect(preview.or(p.getByRole('button', { name: 'Exit privacy mode', exact: true })).first()).toBeVisible()
+		if (!legacy && !(await preview.isVisible())) {
+			await shot('privacy-without-preview')
+			console.log(version, width, 'live privacy mode only, account menu visible', await p.getByRole('button', { name: 'Account and display' }).isVisible())
+		}
+		await expect(preview).toBeVisible()
+		await expect(preview).toHaveCSS('opacity', '1')
+		await expect(preview).toHaveCSS('animation-name', 'none')
+		await expect(live).not.toBeVisible()
+		for (const value of [name, content, text, draft]) await expect(preview).not.toContainText(value)
+		await expect(preview).toContainText('Example project')
+		await expect(preview).toContainText('Example task')
+		await expect(preview).toContainText('Sort')
+		assert.ok(await preview.evaluate((el) => el.scrollWidth <= innerWidth))
+		if (legacy) await expect(p.locator('#app')).not.toBeVisible()
+		else {
+			await expect(preview.locator('a, img, iframe, canvas, video, audio, input, textarea')).toHaveCount(0)
+			assert.ok(await preview.evaluate((dialog) =>
+				[[1, 1], [innerWidth - 1, 1], [1, innerHeight - 1], [innerWidth - 1, innerHeight - 1]]
+					.every(([x, y]) => dialog.contains(document.elementFromPoint(x, y)))))
+			await p.keyboard.press('Control+k')
+			await p.keyboard.press('Alt+n')
+			await expect(p.locator('dialog[open]')).toHaveCount(1)
+		}
+		await shot('privacy-preview')
+		await press(preview.getByRole('button', { name: 'Restore real content', exact: true }))
+		await expect(live).toBeVisible()
+		if (!legacy) await expect(trigger).toBeFocused()
+		await press(trigger)
+		await expect(preview).toBeVisible()
+		await p.keyboard.press('Escape')
+		await expect(preview).toHaveCount(0)
+		await expect(live).toHaveText(text)
+		if (!legacy) await expect(trigger).toBeFocused()
+		await reopenDraft()
+		await expect(draftField).toHaveValue(draft)
+		await closeDraft()
+		await expect(p).toHaveURL(url)
+		assert.equal(await p.evaluate(() => performance.timeOrigin), originalDocument)
+		assert.equal((await read('/tasks/' + row.id)).description, content)
+		assert.deepEqual(writes, [])
+		assert.equal(downloads, 0)
+		await owner.ctx.close()
+		console.log(version, width, 'private preview keeps only sample content, blocks writes and restores the original view and draft')
+	}
+}
+
 try {
-	await { gantt, table, list, listperf }[suite]()
+	await { gantt, table, list, listperf, privacy }[suite]()
 	assert.deepEqual(external, [])
 } finally {
 	await browser.close()

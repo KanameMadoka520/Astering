@@ -58,6 +58,7 @@
 	import Detail from '../board/Detail.svelte'
 	import ViewSelect from '../board/ViewSelect.svelte'
 	import Tool from '../board/Tool.svelte'
+	import ScreenshotPreview from '../board/ScreenshotPreview.svelte'
 	import Issue from '../shell/Issue.svelte'
 	import List from './List.svelte'
 	import RuleForm from './RuleForm.svelte'
@@ -89,6 +90,7 @@
 	let time = $state(Date.now())
 	let today = $derived(localDate(zone, time))
 	let zh = $derived(lang === 'zh-CN')
+	let privacyTrigger = $state<HTMLButtonElement>()
 	const prefs = untrack(() => preferences(() => localStorage, session.user.id!, vid))
 	let visible = $state.raw(prefs.columns)
 	let combineColumns = $state(false)
@@ -320,6 +322,11 @@
 	function close() {
 		if (!saving) panel = undefined
 	}
+	async function restoreScreenshot() {
+		board.setMask(false)
+		await tick()
+		privacyTrigger?.focus()
+	}
 	function hotkeys(e: KeyboardEvent) {
 		if (
 			panel ||
@@ -456,7 +463,7 @@
 				</span>{/if}
 		</div>
 		{#if masked}
-			<button class="ba-control ba-solid" onclick={() => board.setMask(false)}>
+			<button class="ba-control ba-solid" onclick={restoreScreenshot}>
 				<Eye size={16} />{t('unmask')}
 			</button>
 		{:else}
@@ -472,6 +479,7 @@
 				/>
 				<button
 					class="ba-control ba-icon"
+					bind:this={privacyTrigger}
 					title={t('mask')}
 					aria-label={t('mask')}
 					onclick={() => board.setMask(true)}
@@ -836,6 +844,9 @@
 				/>
 			</Drawer>
 		{/if}
+	{/if}
+	{#if masked}
+		<ScreenshotPreview {lang} {kind} dismiss={restoreScreenshot} />
 	{/if}
 </section>
 
