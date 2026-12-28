@@ -72,18 +72,21 @@ export function service(s: Session, signal: AbortSignal) {
 			check()
 		},
 	}
+	async function checkProject(id: number) {
+		check()
+		const { data } = await sdk.projectsRead({ client, path: { id }, signal })
+		check()
+		const current = target(data, undefined, [])
+		if (current.id !== id) throw new Ineligible('changed')
+		return current
+	}
 	async function create(ready: Ready, options: Options) {
 		check()
 		const project = ready.target.id
 		// Explicit selectors are revalidated before every project write.
 		if (ready.rows.some((item) => item.row.project)) {
-			const { data } = await sdk.projectsRead({ client, path: { id: project }, signal })
-			check()
-			if (
-				target(data, undefined, []).id !== project ||
-				data.title !== ready.target.title ||
-				data.identifier !== ready.target.identifier
-			)
+			const current = await checkProject(project)
+			if (current.title !== ready.target.title || current.identifier !== ready.target.identifier)
 				throw new Ineligible('changed')
 		}
 		const tasks = request(ready, options)
@@ -120,5 +123,5 @@ export function service(s: Session, signal: AbortSignal) {
 		})
 		check()
 	}
-	return { directory, bindings, create, refresh, relate }
+	return { directory, bindings, checkProject, create, refresh, relate }
 }

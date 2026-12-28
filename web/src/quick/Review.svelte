@@ -23,6 +23,7 @@
 		guard,
 		relation,
 		allowed,
+		nextDraft,
 	}: {
 		session: Session
 		lang: Lang
@@ -36,6 +37,7 @@
 		guard?: import('../core/navigation.svelte').Navigation['guard']
 		relation?: RelationTarget
 		allowed?: () => boolean
+		nextDraft?: { value: string; input: (value: string) => void }
 	} = $props()
 	const life = new AbortController()
 	const openingSession = untrack(() => session)
@@ -72,8 +74,12 @@
 	let hasMissing = $derived(tasks.length < parsed.rows.length || pending.length > 0 || relations > 0)
 	let uncertain = $derived(result.unknown.size > 0)
 	let endRecovery = $derived(abandonUnconfirmed ? (zh ? '关闭窗口' : 'Close window') : (zh ? '结束恢复' : 'End recovery'))
-	let blocked = $derived(allowed?.() === false)
+	let scopeBlocked = $state(false),
+		checkingScope = $state(false)
+	let blocked = $derived(allowed?.() === false || scopeBlocked)
 	let started = $derived(tasks.length > 0 || uncertain)
+	let showNext = $derived(!!nextDraft && started && (hasMissing || writing))
+	let showReceipts = $derived(!nextDraft || !blocked)
 	let retryable = $derived(result.rejected.size > 0 || pending.length > 0 || result.relations.size > 0)
 	let confirmingClose = $state(false)
 	let generation = 0
@@ -152,6 +158,29 @@
 		api.bindings.check()
 		if (allowed && !allowed()) throw new Ineligible('permission')
 	}
+	async function verifyScope(model: Batch) {
+		const projects = new Set(model.groups.map(({ ready }) => ready.target.id))
+		if (source.id) projects.add(source.id)
+		try {
+			await Promise.all([...projects].map((project) => api.checkProject(project)))
+			api.bindings.check()
+			scopeBlocked = false
+			return true
+		} catch {
+			if (!life.signal.aborted) scopeBlocked = true
+			return false
+		}
+	}
+	async function recheckScope() {
+		const model = ready
+		if (!model || !active || checkingScope || writing) return
+		checkingScope = true
+		try {
+			if (await verifyScope(model)) await openingSession.cache.invalidateQueries({ queryKey: ['projects'], exact: true })
+		} finally {
+			if (!life.signal.aborted) checkingScope = false
+		}
+	}
 	function dismiss() {
 		if (writing || !active) return
 		if (uncertain || (started && hasMissing && abandonUnconfirmed)) {
@@ -194,8 +223,15 @@
 	})
 	async function submit() {
 		const model = ready
-		if (!active || !model || writing || loading || blocked || (needsApproval && !approved) || (started && !retryable)) return
+		if (!active || !model || writing || checkingScope || loading || blocked || (needsApproval && !approved) || (started && !retryable)) return
 		const continued = started
+		if (continued && nextDraft) {
+			checkingScope = true
+			const verified = await verifyScope(model)
+			if (life.signal.aborted) return
+			checkingScope = false
+			if (!active || !verified || blocked) return
+		}
 		failed = false
 		writing = true
 		try {
@@ -212,7 +248,7 @@
 		}
 		if (!active || life.signal.aborted) return
 		// Read receipt state synchronously before deciding whether to close this panel.
-		if (!hasMissing && !cross && !continued) finish(tasks)
+		if (!hasMissing && ((!cross && !continued) || (nextDraft?.value.trim() && continued))) finish(tasks)
 	}
 </script>
 
@@ -244,7 +280,7 @@
 		{:else if problem}<p class="notice critical" role="alert">
 				{reasons[problem.reason][zh ? 0 : 1]} <bdi>{problem.value}</bdi>
 			</p>
-		{:else if ready}
+		{:else if ready && showReceipts}
 			{#each ready.groups as group (group.ready.target.id)}
 				<div class="target">
 					<small>{zh ? '目标项目' : 'Destination'}</small>
@@ -265,7 +301,13 @@
 					{time(options.start_date)} – {time(options.end_date)} · {parsed.zone}
 				</p>{/if}
 		{/if}
-		{#if uncertain}
+		{#if blocked && nextDraft}
+			<p class="notice critical" role="alert">
+				{checkingScope
+					? zh ? '正在核对项目权限…' : 'Checking project access…'
+					: zh ? '暂时无法核对项目权限。已保留本机输入。' : 'Project access cannot be verified. Your local text is retained.'}
+			</p>
+		{:else if uncertain}
 			<p class="notice critical" role="alert">
 				{zh
 					? '未收到可靠的创建回执。为防止重复提交，请先核对项目里的任务。已保留原始输入。'
@@ -293,9 +335,27 @@
 					: 'Could not save. Check permissions, column limits and task contents. Original input retained.'}
 			</p>
 		{/if}
+		{#if showNext && nextDraft}
+			<label class="next-draft">
+				<span>{zh ? '下一份草稿' : 'Next draft'}</span>
+				<textarea
+					rows="2"
+					value={nextDraft.value}
+					oninput={(event) => nextDraft?.input(event.currentTarget.value)}
+					onkeydown={(event) => {
+						if (event.key === 'Enter') event.stopPropagation()
+					}}
+				></textarea>
+			</label>
+			{#if nextDraft.value.trim() && nextDraft.value.trim() === submitted.trim()}
+				<p class="notice" role="status">
+					{zh ? '这与已提交的一批原文相同。请在新建前修改草稿。' : 'This matches the submitted batch. Edit the draft before creating it.'}
+				</p>
+			{/if}
+		{/if}
 		{#if writing}
 			<p role="status">{zh ? '正在保存任务及关联…' : 'Saving tasks and links…'}</p>
-		{:else if started && hasMissing}
+		{:else if started && hasMissing && showReceipts}
 			<p role="status">
 				{zh
 					? `${tasks.length} 项已创建 · ${parsed.rows.length - tasks.length} 项待确认 · ${unfinished} 项关联未完成`
@@ -314,7 +374,7 @@
 				</ul>
 			{/if}
 		{/if}
-		<ol>
+		{#if showReceipts}<ol>
 			{#each parsed.rows as item, i}
 				{const entry = $derived(entries.get(i)?.entry)}
 				{const pid = $derived(entries.get(i)?.project.id)}
@@ -366,8 +426,8 @@
 					</div>
 				</li>
 			{/each}
-		</ol>
-		{#if ready && needsApproval && !started && !problem}
+		</ol>{/if}
+		{#if ready && needsApproval && !started && !problem && showReceipts}
 			<label class="check">
 				<input type="checkbox" disabled={writing} bind:checked={approved} />
 				<span>
@@ -379,11 +439,16 @@
 		{/if}
 	</div>
 	{#snippet footer()}
+		{#if nextDraft && blocked && started && ready}
+			<button class="action frame" disabled={writing || checkingScope} onclick={recheckScope}>
+				{zh ? '核对项目权限' : 'Check project access'}
+			</button>
+		{/if}
 		{#if tasks.length}
 			<button class="action frame" disabled={writing} onclick={dismiss}>
 				{uncertain ? endRecovery : (zh ? '关闭' : 'Close')}
 			</button>
-			{#if retryable}<button class="action solid" aria-disabled={writing || blocked} onclick={submit}>
+			{#if retryable}<button class="action solid" aria-disabled={writing || checkingScope || blocked} onclick={submit}>
 					<RefreshCw size={15} />{result.rejected.size
 						? zh
 							? '重试未完成项'
@@ -433,6 +498,21 @@
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
 		gap: 12px;
+	}
+	.next-draft {
+		display: grid;
+		gap: 0.375rem;
+	}
+	.next-draft textarea {
+		box-sizing: border-box;
+		min-width: 0;
+		width: 100%;
+		padding: 0.5rem;
+		border: 1px solid var(--line);
+		font: inherit;
+		color: var(--ink);
+		background: var(--surface);
+		resize: vertical;
 	}
 	.summary small,
 	.target span {

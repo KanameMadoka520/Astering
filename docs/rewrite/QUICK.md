@@ -50,3 +50,13 @@ ASTERING_LAB_DIR="$L" QUICK_EVIDENCE="$L/board/quick" \
 同一构建的 `board-quick-replay-window2` 通过独立快速新建窗口回归，包含真实回执丢失、取消关闭、确认后只关闭一次、无重复写入或本机存储中的任务原文。另一标签退出会清除窗口的项目选项和未发稿。`board-quick-replay-build2` 的生产构建、Worker TypeScript、Svelte 检查和 35 项单测退出 0，Svelte 零错误零警告。
 
 复跑使用 [场景启动器](../../tools/rewrite/ui_parity_editor.py)和[批量浏览器流程](../../web/tests/ui-parity-batch.mjs)，用 `batch --probe` 在旧候选明确复现双写，新构建以 `batch` 验证保护。日志和同名 `.exit` 在 `$L`，截图在对应的 `UI_EVIDENCE` 目录。故障被限制为本机测试实例的一次回复，普通 500 是否完成由测试后端数据独立核对。
+
+## E104 在列表恢复期间编辑下一份草稿
+
+`board-drafts-after5` 用独立 .81 和 gate194 在 Chromium 1440 及 390 均退出 0。原批有两个同名上级及两个缩进子项，子项送往另一项目。旧版测试注入写入前 500，候选注入明确拒绝的 409。只重试失败目标。实际响应延迟时，两版都能编辑同名下一稿，普通 Enter 不执行写入；候选另验证中文输入法组合事件不会提交。恢复后键盘焦点回新建输入，原上级编号不变，两个子项仍分别指向原编号。只有确认后的下一稿另外新增一次。
+
+候选 390 实际丢失批量 201 回执后，在恢复面板及结束恢复的第二层确认之间使用触屏。两次都还可读取本次本机原文。结束后完整相同的下一稿仍不能提交。无论是否重试，检查真实服务中的任务仍各一份。修改过的下一稿才能再次发出。
+
+另一独立所有者在恢复期间实际把提交者从可写降为只读。候选再次尝试恢复前读取来源项目和本批目标，隐藏旧回执，暂停写入并保留本机下一稿。再次授权后，第一次权限复核返回受控 503，仍无写入。第二次手动核对得到实际权限，单独再点重试才补写原失败项。核对入口本身只发 GET。
+
+`board-recovery-build2` 的生产构建、Worker 类型、77 项单测均通过，Svelte 检查零错误零警告。同构建 `board-drafts-regression1` 退出 0，重验 1366／320 已知拒绝和 201 丢回执，以及 390 的看板、全局搜索与任务关联。桌面和触屏证据位于 `$L/board-drafts-after5/{legacy,candidate}/edit-next-{before,during}-retry-{1440,390}.png`。候选另有 `reader-keeps-next-draft-390.png` 和 `exact-copy-not-submitted-390.png`。实体设备、系统输入法和跨刷新恢复未验。[冲突恢复启动器](../../tools/rewrite/board_parity_drafts.py) · [浏览器步骤](../../web/tests/board-parity-quick-draft.mjs)

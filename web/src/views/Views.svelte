@@ -25,7 +25,7 @@
 	import { projectViewTasksList, tasksCreate } from '@sdk/sdk.gen'
 	import type { Session } from '../core/session'
 	import { Failure } from '../core/session'
-	import type { Lang, Project, ProjectView } from '../board/types'
+	import type { Lang, Project, ProjectView, Task } from '../board/types'
 	import { type Navigation } from '../core/navigation.svelte'
 	import { showPage } from '../core/pageNumber'
 	import { boardSource, taskQuery } from '../core/projects'
@@ -171,6 +171,10 @@
 	let q = $derived(params.q)
 	let draft = $state('')
 	let review = $state.raw<{ parsed: Plan; options: Options; draft: string }>()
+	let nextDraft = $state('')
+	let previousBatch = $state('')
+	let repeatsBatch = $derived(!!previousBatch && draft.trim() === previousBatch)
+	let entryInput = $state<HTMLInputElement | HTMLTextAreaElement>()
 	let entryComposing = false,
 		composingReturn = false
 
@@ -269,7 +273,7 @@
 		panel = undefined
 	}
 	async function create() {
-		if (!canWrite || !draft.trim() || saving || review || entryComposing || composingReturn) return
+		if (!canWrite || !draft.trim() || repeatsBatch || saving || review || entryComposing || composingReturn) return
 		const guest = session.guest ? guestTaskTitle(draft) : undefined
 		const title = guest?.title ?? draft.trim()
 		let schedule = {}
@@ -285,6 +289,8 @@
 		if (!session.guest) {
 			const parsed = parseDraft(draft, session.user.settings)
 			if (parsed) {
+				nextDraft = ''
+				previousBatch = ''
 				review = { parsed, options: schedule, draft }
 				return
 			}
@@ -303,6 +309,7 @@
 		})
 		if (saved) {
 			draft = ''
+			previousBatch = ''
 			panel = undefined
 			board.informCreation(!tasks.some((task) => task.id === saved.result.id), guest?.skippedLabel)
 		}
@@ -322,6 +329,19 @@
 	}
 	function close() {
 		if (!saving) panel = undefined
+	}
+	function finishReview(created: Task[]) {
+		const original = review?.draft
+		if (draft === original) {
+			previousBatch = original?.trim() === nextDraft.trim() ? nextDraft.trim() : ''
+			draft = nextDraft
+			if (!draft.trim() || !canWrite) panel = undefined
+		}
+		nextDraft = ''
+		review = undefined
+		if (created.length)
+			board.inform(created.some((task) => task.project_id === pid) ? 'created' : 'createdHidden')
+		if (panel === 'create' && canWrite) void tick().then(() => entryInput?.focus())
 	}
 	async function restoreScreenshot() {
 		board.setMask(false)
@@ -374,7 +394,7 @@
 		previous = current
 	})
 	$effect(() => {
-		if (!canWrite && panel === 'create') panel = undefined
+		if (!canWrite && panel === 'create' && (!review || kind !== 'list')) panel = undefined
 	})
 	onMount(() => {
 		const timer = setInterval(() => {
@@ -709,7 +729,7 @@
 					{t('loading')}
 				</Drawer>{/if}
 		{:else if board.tool}<Tool {board} />
-		{:else if panel === 'create' && canWrite}
+		{:else if panel === 'create' && (canWrite || (kind === 'list' && review))}
 			<Drawer title={t('create')} closeLabel={t('close')} dismiss={close}>
 				<form
 					onsubmit={(e) => {
@@ -724,12 +744,13 @@
 								rows={Math.min(6, Math.max(2, draft.split('\n').length))}
 								required
 								{@attach (element: HTMLTextAreaElement) => element.focus()}
+								bind:this={entryInput}
 								bind:value={draft}
 								oncompositionstart={() => (entryComposing = true)}
 								oncompositionend={() => (entryComposing = false)}
 								onblur={() => (entryComposing = false)}
 								onkeydown={entryKey}
-								readonly={saving}></textarea>
+								readonly={saving || !canWrite}></textarea>
 							<small>
 								{zh
 									? '每行一项，缩进表示子任务。Shift + Enter 换行。'
@@ -740,12 +761,13 @@
 								type="text"
 								required
 								{@attach (element: HTMLInputElement) => element.focus()}
+								bind:this={entryInput}
 								bind:value={draft}
 								oncompositionstart={() => (entryComposing = true)}
 								oncompositionend={() => (entryComposing = false)}
 								onblur={() => (entryComposing = false)}
 								onkeydown={entryKey}
-								readonly={saving}
+								readonly={saving || !canWrite}
 							/>
 						{/if}
 					</label>
@@ -753,7 +775,12 @@
 					{#if board.errors.has('create')}<p class="ba-issue" role="alert">
 							{t(board.errors.get('create')!)}
 						</p>{/if}
-					<button class="ba-control ba-solid" disabled={saving || !draft.trim()}>
+					{#if repeatsBatch}
+						<p class="ba-issue" role="status">
+							{zh ? '这与已提交的一批原文相同。请在新建前修改草稿。' : 'This matches the submitted batch. Edit the draft before creating it.'}
+						</p>
+					{/if}
+					<button class="ba-control ba-solid" disabled={!canWrite || saving || !draft.trim() || repeatsBatch}>
 						{saving ? t('saving') : t('create')}
 					</button>
 				</form>
@@ -769,15 +796,8 @@
 					parsed={review.parsed}
 					draft={review.draft}
 					close={() => (review = undefined)}
-					finish={(created) => {
-						if (draft === review?.draft) {
-							draft = ''
-							panel = undefined
-						}
-						review = undefined
-						if (created.length)
-							board.inform(created.some((task) => task.project_id === pid) ? 'created' : 'createdHidden')
-					}}
+					nextDraft={kind === 'list' ? { value: nextDraft, input: (text) => (nextDraft = text) } : undefined}
+					finish={finishReview}
 				/>
 			{/if}
 		{:else if panel === 'columns'}
