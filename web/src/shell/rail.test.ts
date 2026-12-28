@@ -1,7 +1,23 @@
 import { describe, it, expect } from 'vitest'
-import { railPage, railSize } from './rail'
+import { projectOrder, railPage, railSize } from './rail'
 
 describe('Project navigation', () => {
+	it('fits a shared project between visible neighbours across pages without changing its parent', () => {
+		const projects = Array.from({ length: 28 }, (_, index) => ({
+			id: index + 1,
+			parent_project_id: 7,
+			position: (index + 1) * 65536,
+			max_permission: 1,
+			updated: 'x',
+		}))
+		expect(projectOrder(projects, 23, 24)).toMatchObject({ id: 24, parent: 7, position: 25.5 * 65536 })
+		expect(projectOrder(projects, 27, 0)?.position).toBeLessThan(65536)
+		expect(projectOrder(projects, 0, 27)?.position).toBeGreaterThan(28 * 65536)
+		projects[24].position = projects[25].position
+		expect(projectOrder(projects, 23, 24)).toBeUndefined()
+		projects[23].max_permission = 0
+		expect(projectOrder(projects, 23, 20)).toBeUndefined()
+	})
 	const rows = Array.from({ length: 10003 }, (_, index) => ({
 		id: index + 1,
 		title: '专案 ' + (index + 1),

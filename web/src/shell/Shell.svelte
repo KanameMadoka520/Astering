@@ -575,7 +575,7 @@
 	</a>
 	{#if !masked && !session.guest}<Gauge {meter} {lang} mode={full ? 'full' : 'short'} />{/if}
 	{#if full && !masked}
-		<RailProjects {zh} projects={active} current={project?.id} settings={session.user.settings} {go} />
+		<RailProjects {zh} projects={active} current={project?.id} {session} {go} />
 	{/if}
 {/snippet}
 <header class={['mast', { projectTools: !!project && !masked, conversation: route.name === 'ai' }]}>

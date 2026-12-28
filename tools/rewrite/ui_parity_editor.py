@@ -12,7 +12,8 @@ from restore import ROOT, candidate_binary, database, dump, new, restore, sessio
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    cases = ("editor", "position", "filters", "sidebar", "move")
+    cases = ("editor", "position", "filters", "sidebar", "move", "views", "rail",
+             "comments", "dates", "properties")
     parser.add_argument("case", nargs="?", default="editor",
                         choices=[c for c in cases if (ROOT / f"web/tests/ui-parity-{c}.mjs").is_file()])
     parser.add_argument("--probe", action="store_true", help="Collect pre-fix observations only")
