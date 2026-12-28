@@ -4,7 +4,10 @@
 use crate::{Api, AuthError, token};
 use astering_partial::object::NamedJson;
 use axum::{
-    extract::{Path, Query, State, rejection::JsonRejection},
+    extract::{
+        Path, Query, State,
+        rejection::{JsonRejection, PathRejection, QueryRejection},
+    },
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
@@ -301,12 +304,15 @@ impl List {
     }
 }
 
+// Keep malformed pagination and IDs behind the same authentication and
+// feature checks as well-formed requests. Axum otherwise rejects them first.
 pub(super) async fn list(
     State(api): State<Api>,
     headers: HeaderMap,
-    Query(params): Query<List>,
+    params: Result<Query<List>, QueryRejection>,
 ) -> Result<Response, AuthError> {
     let mut tx = admin(&api, &headers).await?;
+    let Query(params) = params.map_err(|e| AuthError::new(e.status(), 0, "Invalid query."))?;
     let (_, size, offset) = params.bounds(&api)?;
     let (ids,total):(Vec<i64>,i64)=sqlx::query_as(
         "SELECT ARRAY(SELECT id FROM user_invite_links ORDER BY id DESC LIMIT $1 OFFSET $2),COUNT(*) FROM user_invite_links")
@@ -319,9 +325,10 @@ pub(super) async fn list(
 pub(super) async fn teams(
     State(api): State<Api>,
     headers: HeaderMap,
-    Query(params): Query<List>,
+    params: Result<Query<List>, QueryRejection>,
 ) -> Result<Response, AuthError> {
     let mut tx = admin(&api, &headers).await?;
+    let Query(params) = params.map_err(|e| AuthError::new(e.status(), 0, "Invalid query."))?;
     let (_, size, offset) = params.bounds(&api)?;
     let (values,total):(Value,i64)=sqlx::query_as(
         "WITH visible AS (SELECT id,name FROM teams WHERE COALESCE(external_id,'')=''
@@ -356,9 +363,10 @@ async fn remove(db: &mut PgConnection, id: i64) -> Result<(), AuthError> {
 pub(super) async fn delete(
     State(api): State<Api>,
     headers: HeaderMap,
-    Path(id): Path<i64>,
+    id: Result<Path<i64>, PathRejection>,
 ) -> Result<StatusCode, AuthError> {
     let mut tx = admin(&api, &headers).await?;
+    let Path(id) = id.map_err(|e| AuthError::new(e.status(), 0, "Invalid invitation ID."))?;
     let uid = api.config.parse_access(&headers)?.user_id.get();
     remove(&mut tx, id).await?;
     let trusted = grant(&api)?;
