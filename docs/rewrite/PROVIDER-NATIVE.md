@@ -1,0 +1,52 @@
+# 外部服务接口的独立进程验证
+
+2026-12-28 在隔离实验室运行原始 gate115 应用二进制，向 12 个依赖外部服务的 SDK 入口发起真实 HTTP 请求。普通应用按现行网络策略拒绝本机模型、语音和 Planka 服务。图库与另外三种迁移使用固定的服务商地址。**本轮新增 12 项拒绝边界证据，新增上游成功路径为 0 项。** [原有独立协议回归](COMPATIBILITY.md) 继续提供合成响应、成功转换及持久化证据。这两类结果分别保留。
+
+## 为什么普通应用不能接入本地替身
+
+- [模型目录](../../server/crates/agent-runtime/src/discovery.rs)、[模型请求](../../server/crates/agent-runtime/src/transport.rs)、[音频上传](../../server/crates/agent-runtime/src/speech.rs)、[实时语音](../../server/crates/agent-runtime/src/speech/socket.rs) 和 [Planka](../../server/crates/app/src/imports/sources/planka/client.rs) 共用受限出站通道。HTTPS 和 WSS 连接前校验解析得到的全部地址并固定解析结果。任一地址属于回环、私网或文档保留段即拒绝，系统代理与自动重定向也已禁用。保存连接设置只验证输入结构，实际调用还会执行出站校验。
+- [出站配置](EGRESS.md) 仅允许给特定 MCP 连接或 OpenID 身份提供商单独绑定私网上游。这两种配置都不适用于模型、语音、图库或数据迁移。[启动检查](../../server/crates/app/src/config/policy.rs) 拒绝全局放开非公网地址。
+- [图库](../../server/crates/app/src/drive/unsplash/source.rs) 固定 API、图片和浏览通知来源，配置项仅启用功能和设置应用凭据。[云导入](../../server/crates/app/src/imports/cloud.rs) 固定数据源地址，[授权实现](../../server/crates/app/src/imports/cloud/auth.rs) 固定授权及令牌交换地址。调整同站回调不能改变上游。
+
+因此前五项仍需符合现行出站条件的真实可访问上游才能证明成功。其余七项还需固定供应商提供有效授权及数据。本轮未访问任何此类服务。没有更改名称解析、证书、路由、代理、二进制或网络策略。
+
+## 真实请求结果
+
+所有路径都在 `/api/v2` 下。两名用户由本轮新注册。首次重启时仅指定第一人为合成部署管理员，以行使产品已有的模型共享和撤销能力。第二人保持普通用户。使用程序生成的无声 WAV 和临时随机标记，未使用真实录音、账户或服务商凭据。
+
+| SDK | 接口 | 身份、输入与结果 |
+| --- | --- | --- |
+| 023 | POST `/ai/cleanup` | 已选模型返回 400 和 `ai_provider_unavailable`，选项已变化返回 409，匿名 401。 |
+| 046 | POST `/ai/models` | 已保存连接、带临时密钥的草稿、变更地址后沿用已保存密钥均为 422，匿名 401。 |
+| 061 | POST `/ai/test` | 对话、带音频的上传测试和 WSS 握手探测均为 422。另一账户使用原连接编号得到 404。 |
+| 062 | POST `/ai/transcribe` | 文件和实时协议均为 400。自身连接返回 `ai_provider_unavailable`，未授权的他人连接返回 `ai_connection_unavailable`。授权期间只向接收人展示共享编号，撤销后连接列表移除入口，原编号重新返回连接不可用。 |
+| 117 | POST `/migration/planka/migrate` | 合成令牌和用户名密码两种登录均为 400/14204，HTTP 地址为 400/14203，匿名 401。已有其他导入时为 412/14005。无迁移任务写入。 |
+| 115、122、125 | POST `/migration/{provider}/migrate` | Microsoft To Do、Todoist、Trello 的跨用户、跨来源、重启和重放状态均为 400/14019。有效状态遇到已有任务返回 412/14005。 |
+| 065、066、067 | GET `/backgrounds/unsplash/images/{image}`、其 `/thumb` 及 `/backgrounds/unsplash/search` | 匿名 401。登录后以无效图片编号或页码请求得到 422，未发起图片或搜索下载。 |
+| 167 | PUT `/projects/{project}/backgrounds/unsplash` | 固定提交无效图片编号。无项目权限为 403，所有者持有陈旧条件为 412，所有者正常请求进入图片编号校验后为 422。 |
+
+### 副作用与权限
+
+- 服务地址使用同一隔离环境中已绑定并在监听的回环端口。端口保留到服务进程退出，随后检查待接入队列为空。测试能够区分连接前拒绝和连接建立后的协议失败。未为自有监听器签发或信任证书。
+- 应用重启前由三个 `/auth` 接口签发独立状态。仅解析返回的 URL，绝不访问授权页。在临时库内为第一人插入一条活跃的 CSV 导入记录，确认只有该用户能读到它。每种来源再次签发状态，由另一人和错误来源尝试后，原用户与正确来源仍能抵达忙碌检查。该次请求已消费状态，紧接着重放被拒绝。已有导入使服务在令牌交换前停止。没有启动真实迁移，也没有通过模拟授权结果伪造任务。
+- 业务请求前后比较项目、任务、评论、附件、笔记、文件、个人存储、图库、迁移及模型授权表的记录数和行版本总和。额外检查导入占用记录未被改写，结束后只移除本次合成记录。模型诊断前后核对设置回读及模型文件内容，响应头和正文不含本轮提交的密钥、测试文本或音频。共享能力通过产品接口发放和撤销。
+
+## 复跑与证据
+
+[启动脚本](../../tools/rewrite/provider_native.py) 仅从实验室 `reference` 读取合成基线。只读复用[隔离容器工具](../../tools/rewrite/rehearsal/sandbox.py)，以本机缓存的 PostgreSQL 18.7 和 Python 3.12 镜像内容编号启动，缺镜像时终止，禁止拉取。数据库使用 `--network=none`，客户端只与本次数据库共享网络空间。[HTTP 驱动](../../tools/rewrite/providers/probe.py) 启动前确认唯一接口为回环。应用和数据库都只监听回环，不映射宿主端口。只读挂载普通应用二进制、驱动脚本和现生成的合成密钥文件。测试目录、凭据和会话位于临时内存文件系统，完成后销毁。
+
+在仓库根执行，要求本地隔离实验室已初始化，应用构建已完成，并具备单独启动临时容器的权限。与隔离恢复实验相同，脚本核查本机无交换分区、可用内存至少 3 GiB，且 `/dev/shm` 位于内存文件系统。
+
+```bash
+export L=/opt/astering/worklogs/a3
+export ASTERING_LAB_DIR="$L" ASTERING_TEST_PROFILE=gate115
+test "$(cat "$L/gate115-build.exit")" = 0 && test -x server/target/gate115/astering || exit 1
+umask 077
+flock "$L/heavy.lock" tools/rewrite/lab run nice -n15 python3 -Bu tools/rewrite/provider_native.py
+```
+
+应用二进制的 SHA-256 为 `dd16ac828d1f829367a71a06a024e8f22b7514645b10bbafa091bb79563b8be8`。脚本只读匹配 [SDK 目录](PARITY.csv) 的请求方法与静态路径模板，汇总为独立的 `BOUNDARY` 记录。原有观测器和通过条件不变。
+
+本轮日志位于 `$L/board/provider-native/`。第一次准备合成用户时遇到缺省关闭注册的 404，随后仅在准备进程启用注册，业务验证阶段重新关闭。`gate115-2.log` 记录首次完整回归。`gate115-3.log` 和 `gate115-3.exit` 记录最终版本，含 12 条按真实响应汇总的模板记录、文件核对、三次启动和容器清理后的成功退出。
+
+格式整理后另用 gate116 复测。普通二进制 `provider116c` 的 12 项边界、隔离监听和数据库核对均通过。配套测试二进制以 `prov116` 完成 16 个 SDK 调用的协议替身回归，其中包含 12 个仍待普通进程成功见证的方法。两组返回码均为 0，测试二进制的结果单列。
