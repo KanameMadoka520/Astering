@@ -102,6 +102,7 @@
 		if (
 			event.key !== 'Enter' ||
 			event.isComposing ||
+			event.keyCode === 229 ||
 			event.shiftKey ||
 			event.metaKey ||
 			event.altKey ||

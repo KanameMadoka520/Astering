@@ -147,6 +147,13 @@ async function index(owner) {
 		if (new URL(request.url()).pathname === '/api/v2/labels' && request.method() === 'POST')
 			createRequests.push(request)
 	})
+	if (!legacy) {
+		for (const editing of [{ isComposing: true }, { keyCode: 229 }]) {
+			await input.dispatchEvent('keydown', { key: 'Enter', ...editing })
+			await expect(input).toHaveValue('Keyboard inventory label')
+			assert.equal(createRequests.length, 0)
+		}
+	}
 	const saved = page
 		.waitForResponse(
 			(response) =>
@@ -240,6 +247,10 @@ async function keyboard(owner) {
 				? list.locator('.is-create-option').filter({ hasText: name })
 				: list.getByRole(legacy ? 'option' : 'button', { name: new RegExp(name, 'i') }).first()
 		await expect(match).toBeVisible()
+		if (!legacy) {
+			await input.dispatchEvent('keydown', { key: 'ArrowDown', keyCode: 229 })
+			await expect(input).toBeFocused()
+		}
 		await input.press('ArrowDown')
 		const moved = await expect(match)
 			.toBeFocused({ timeout: 900 })

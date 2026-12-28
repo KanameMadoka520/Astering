@@ -31,7 +31,15 @@
 	})
 
 	function navigate(event: KeyboardEvent) {
-		if (event.isComposing || event.shiftKey || event.metaKey || event.altKey || event.ctrlKey) return
+		if (
+			event.isComposing ||
+			event.keyCode === 229 ||
+			event.shiftKey ||
+			event.metaKey ||
+			event.altKey ||
+			event.ctrlKey
+		)
+			return
 		const direction = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
 		if (!direction && event.key !== 'Escape') return
 		const buttons = Array.from(choices?.querySelectorAll<HTMLButtonElement>('button:enabled') ?? [])
