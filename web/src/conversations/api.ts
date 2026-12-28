@@ -85,11 +85,23 @@ async function invalidate(session: Session, id?: string) {
 }
 
 export async function acknowledge(session: Session, id: string, reply: string) {
-	const { data } = await sdk.tcyAiConversationsMarkRead({
-		...account(session),
-		path: { id },
-		body: { through_reply_id: reply },
-	})
+	const { data } = await sdk
+		.tcyAiConversationsMarkRead({
+			...account(session),
+			path: { id },
+			body: { through_reply_id: reply },
+		})
+		.catch(async (error: unknown) => {
+			// A retry can replace a final reply in the same turn. Refresh the
+			// transcript before letting the reader act on the old receipt.
+			if (error instanceof Failure && error.status === 409 && !session.signal.aborted) {
+				await Promise.all([
+					session.cache.invalidateQueries({ queryKey: detail(id) }),
+					session.cache.invalidateQueries({ queryKey: histories }),
+				])
+			}
+			throw error
+		})
 	session.check()
 	if (data.latest_reply_id !== reply) {
 		await invalidate(session, id)

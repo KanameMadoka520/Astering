@@ -7,10 +7,12 @@
 	import TidyStatus from '../speech/TidyStatus.svelte'
 	import { tcyAiCleanup } from '@sdk/sdk.gen'
 	import DelegateAccess from './DelegateAccess.svelte'
+	import AttachmentMenu from './AttachmentMenu.svelte'
 	import { conflict, sourceImages, sentIds, type SourceImage } from './delegation'
 	import McpPicker from './McpPicker.svelte'
 	import Clarify from './Clarify.svelte'
-	import { deletionPlan } from './evidence'
+	import { deletionPlan, grantPlan } from './evidence'
+	import type { Level } from './receipts'
 	import ImageReview from './ImageReview.svelte'
 	import ChangeReview from './ChangeReview.svelte'
 	import RenameReview from './RenameReview.svelte'
@@ -19,17 +21,7 @@
 	import { boardProposal } from './boardProposal'
 	import VersionReview from './VersionReview.svelte'
 	import { createQuery } from '@tanstack/svelte-query'
-	import {
-		ArrowUp,
-		Check,
-		ChevronDown,
-		FolderOpen,
-		Paperclip,
-		Pause,
-		RotateCw,
-		Square,
-		X,
-	} from '@lucide/svelte'
+	import { ArrowUp, Check, ChevronDown, Pause, RotateCw, Square, X } from '@lucide/svelte'
 	import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte'
 	import Welcome from './Welcome.svelte'
 	import { suggestedPlan, outgoing, type Start } from './welcome'
@@ -146,6 +138,11 @@
 	let edited = $state('')
 	let openedProposal = $state<string>()
 	let deletion = $derived(operation && deletionPlan(operation))
+	let grant = $derived(operation && grantPlan(operation))
+	let editableGrant = $derived(
+		grant && ['share_project', 'update_project_share'].includes(operation?.tool ?? ''),
+	)
+	let accessEdit = $state<{ id: string; arguments: string; level: Level }>()
 	let board = $derived(operation && boardProposal(operation))
 	let rename = $derived(operation && renameReview(operation))
 	let reviewTitle = $derived(
@@ -159,7 +156,11 @@
 					? zh
 						? '删除栏目'
 						: 'Remove column'
-					: operation?.tool,
+					: grant
+						? zh
+							? '核对项目权限'
+							: 'Review project access'
+						: operation?.tool,
 	)
 	let paused = $derived(last?.status === 'paused')
 	let full = $derived(!running && (chat.turns?.length ?? 0) >= 200)
@@ -500,6 +501,15 @@
 			return value
 		}
 	}
+	function changeAccess(level: Level) {
+		if (lock || !operation?.id || operation.id !== openedProposal || !editableGrant || !grant) return
+		if (level !== 'read' && level !== 'write' && level !== 'admin') return
+		const args = JSON.parse(operation.arguments ?? '')
+		const value =
+			level === grant.desired ? (operation.arguments ?? '') : JSON.stringify({ ...args, permission: level })
+		accessEdit = { id: operation.id, arguments: value, level }
+		edited = value
+	}
 	$effect(() => {
 		const turn = watching,
 			key = id,
@@ -609,8 +619,10 @@
 	{#if chat.compacting}
 		<div class="ar-row ar-waiting">
 			<span role="status">
-				{zh ? '正在压缩上下文' : 'Summarizing context'} · {chat.compact_progress?.batch ?? 1}/{chat
-					.compact_progress?.batches ?? 1}
+				{zh ? '正在压缩上下文' : 'Summarizing context'}
+				{#if chat.compact_progress}
+					· {chat.compact_progress.batch ?? '—'}/{chat.compact_progress.batches ?? '—'}
+				{/if}
 			</span>
 			<button class="action" disabled={lock} onclick={() => perform({ stop: true })}>
 				<Square size={13} fill="currentColor" />{zh ? '停止压缩' : 'Stop'}
@@ -732,24 +744,7 @@
 			<div class="ar-row">
 				<Control {session} {nav} lang={zh ? 'zh-CN' : 'en'} ondictate={dictate} {tidy} disabled={lock} />
 				{#if !running}
-					<button
-						class="icon-key"
-						disabled={lock}
-						onclick={pick}
-						title={zh ? '添加附件' : 'Attach'}
-						aria-label={zh ? '添加附件' : 'Attach'}
-					>
-						<Paperclip size={17} />
-					</button>
-					<button
-						class="icon-key"
-						disabled={lock}
-						onclick={drive}
-						title={zh ? '从网盘选择' : 'Choose from drive'}
-						aria-label={zh ? '从网盘选择' : 'Choose from drive'}
-					>
-						<FolderOpen size={18} />
-					</button>
+					<AttachmentMenu {zh} disabled={lock || !!chat.compacting} {pick} {drive} />
 					{#if services.isPending}
 						<small>{zh ? '加载模型…' : 'Loading models…'}</small>
 					{:else if !list.length}
@@ -1035,7 +1030,11 @@
 		{#if !operation.external && (operation.tool === 'save_project_version' || operation.tool === 'restore_project_version')}
 			<VersionReview {operation} {zh} dirty={edited !== operation.arguments} />
 		{/if}
-		{#if deletion && edited === operation.arguments}
+		{#if deletion && edited !== operation.arguments}
+			<p role="status">
+				{zh ? '更新预览后核对任务将移往哪里。' : 'Update the preview to verify where tasks will move.'}
+			</p>
+		{:else if deletion}
 			<p class="ar-warning">
 				{zh ? '将移除栏目' : 'Remove column'} <strong>{deletion.title}</strong> · {deletion.count}
 				{zh ? '项任务将保留并移至' : 'tasks will be kept and moved to'} <strong>{deletion.to}</strong>{zh
@@ -1049,7 +1048,16 @@
 		{#if rename && edited === operation.arguments}
 			<RenameReview plan={rename} {zh} />
 		{:else}
-			<ChangeReview {operation} {zh} dirty={edited !== operation.arguments} />
+			<ChangeReview
+				{operation}
+				{zh}
+				dirty={edited !== operation.arguments}
+				accessDraft={accessEdit && accessEdit.id === operation.id && accessEdit.arguments === edited
+					? accessEdit.level
+					: undefined}
+				onaccess={editableGrant ? changeAccess : undefined}
+				locked={lock}
+			/>
 		{/if}
 		<ImageReview {operation} {zh} dirty={edited !== operation.arguments} />
 		{#if board}
@@ -1072,14 +1080,13 @@
 				{zh ? '工具参数' : 'Arguments'}<textarea rows="4" bind:value={edited} readonly={lock}></textarea>
 			</label>
 		{/snippet}
-		{#if board || rename}
+		{#if board || rename || grant || deletion}
 			<details>
 				<summary>{zh ? '查看原始内容或编辑参数' : 'Review raw changes or edit arguments'}</summary>
 				<p><code>{operation.tool}</code></p>
 				{@render snapshots()}
 			</details>
 		{:else}
-			{#if deletion}<code>{operation.tool}</code>{/if}
 			{@render snapshots()}
 		{/if}
 		<div class="ar-line ar-review-actions">

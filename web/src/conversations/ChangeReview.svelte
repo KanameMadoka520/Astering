@@ -1,7 +1,22 @@
 <script lang="ts">
 	import type { Operation } from '@sdk/types.gen'
 	import { grantPlan, taskPlan } from './evidence'
-	let { operation, zh, dirty }: { operation: Operation; zh: boolean; dirty: boolean } = $props()
+	import type { Level } from './receipts'
+	let {
+		operation,
+		zh,
+		dirty,
+		accessDraft,
+		onaccess,
+		locked,
+	}: {
+		operation: Operation
+		zh: boolean
+		dirty: boolean
+		accessDraft?: Level
+		onaccess?: (level: Level) => void
+		locked: boolean
+	} = $props()
 	let grant = $derived(grantPlan(operation)),
 		tasks = $derived(taskPlan(operation))
 	const fields: Record<string, string> = {
@@ -31,7 +46,7 @@
 	}
 </script>
 
-{#if (grant || tasks) && dirty}
+{#if (grant || tasks) && dirty && !accessDraft}
 	<p role="status">
 		{zh ? '参数已修改，请更新预览后核对影响范围。' : 'Update the preview to check the impact of your edits.'}
 	</p>
@@ -45,6 +60,25 @@
 				: 'Current access'}
 			{level(grant.effective)}
 		</p>
+		{#if onaccess}
+			<label>
+				{zh ? '拟授予直接权限' : 'Proposed direct grant'}
+				<select
+					disabled={locked}
+					value={accessDraft ?? grant.desired}
+					onchange={(event) => onaccess?.(event.currentTarget.value as Level)}
+				>
+					<option value="read">{level('read')}</option>
+					<option value="write">{level('write')}</option>
+					<option value="admin">{level('admin')}</option>
+				</select>
+			</label>
+		{/if}
+		{#if dirty}
+			<p role="status">
+				{zh ? '更新预览后核对新的授权。' : 'Update the preview to verify the new grant.'}
+			</p>
+		{/if}
 		{#if grant.count}<p>{zh ? '同时影响下级项目' : 'Subprojects affected'} · {grant.count}</p>{/if}
 		{#if grant.desired === 'none'}
 			<p>
@@ -105,5 +139,18 @@
 	p {
 		margin: 4px 0;
 		line-height: 1.55;
+	}
+	label {
+		display: grid;
+		gap: 4px;
+		margin-block: 8px;
+	}
+	select {
+		min-height: 44px;
+		padding: 6px 8px;
+		font: inherit;
+		color: var(--ink);
+		background: var(--surface);
+		border: 1px solid var(--line);
 	}
 </style>

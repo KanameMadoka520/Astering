@@ -2,7 +2,7 @@
 	import { FileText, Download, RefreshCw, X, FileQuestion } from '@lucide/svelte'
 	import { tick, untrack } from 'svelte'
 	import type { ChatAttachment } from '@sdk/types.gen'
-	import type { Session } from '../core/session'
+	import { Failure, type Session } from '../core/session'
 	import { attachment, save } from './api'
 	import { size, isImage } from './format'
 	let {
@@ -21,11 +21,14 @@
 		busy?: boolean
 	} = $props()
 	let url = $state(''),
-		failed = $state(false),
+		problem = $state<'temporary' | 'missing' | 'denied' | ''>(''),
 		loading = $state(false)
 	let holder = $state<HTMLElement>(),
 		preview = $state<HTMLDialogElement>(),
-		trigger = $state<HTMLButtonElement>()
+		trigger = $state<HTMLButtonElement>(),
+		retryButton = $state<HTMLButtonElement>(),
+		downloadButton = $state<HTMLButtonElement>()
+	let unavailable = $derived(file.missing || problem === 'missing' || problem === 'denied')
 	let blob: Blob | undefined
 	let inFlight: Promise<Blob> | undefined
 	let controller: AbortController | undefined
@@ -35,17 +38,27 @@
 		const request = new AbortController()
 		controller = request
 		loading = true
-		failed = false
 		inFlight = attachment(session, id, file, request.signal)
-			.then((result) => {
+			.then(async (result) => {
 				session.check()
 				request.signal.throwIfAborted()
+				const focused = retryButton && document.activeElement === retryButton
 				blob = result
 				if (isImage(file)) url = URL.createObjectURL(result)
+				problem = ''
+				if (focused) {
+					await tick()
+					const next = trigger ?? downloadButton
+					if (!request.signal.aborted && document.activeElement === document.body) next?.focus()
+				}
 				return result
 			})
 			.catch((error) => {
-				if (!request.signal.aborted) failed = true
+				if (!request.signal.aborted && !session.signal.aborted) {
+					if (error instanceof Failure && error.status === 404) problem = 'missing'
+					else if (error instanceof Failure && [401, 403].includes(error.status)) problem = 'denied'
+					else problem = 'temporary'
+				}
 				throw error
 			})
 			.finally(() => {
@@ -55,6 +68,7 @@
 		return inFlight
 	}
 	async function download() {
+		if (loading || unavailable) return
 		try {
 			const result = await load()
 			session.check()
@@ -63,15 +77,8 @@
 			/* inline status */
 		}
 	}
-	async function retry(event: MouseEvent) {
-		const from = event.currentTarget
-		try {
-			await load()
-			await tick()
-			if (document.activeElement === from || document.activeElement === document.body) trigger?.focus()
-		} catch {
-			/* inline status */
-		}
+	function retry() {
+		if (!loading) void load().catch(() => {})
 	}
 	$effect(() => {
 		const root = holder
@@ -97,9 +104,15 @@
 </script>
 
 <div class="ar-file" bind:this={holder}>
-	{#if file.missing}<FileQuestion size={20} />
-	{:else if failed}
-		<button class="icon-key" onclick={retry} aria-label={zh ? '重新加载附件' : 'Retry attachment'}>
+	{#if unavailable}<FileQuestion size={20} />
+	{:else if problem === 'temporary'}
+		<button
+			class="icon-key"
+			bind:this={retryButton}
+			aria-disabled={loading}
+			onclick={retry}
+			aria-label={zh ? '重新加载附件' : 'Retry attachment'}
+		>
 			<RefreshCw size={17} />
 		</button>
 	{:else if url}
@@ -125,24 +138,38 @@
 		</dialog>
 	{:else}<FileText size={19} />{/if}
 	<span>
-		<b title={file.name}>{file.name}</b><small>
-			{file.missing
-				? zh
-					? '附件已丢失'
-					: 'Attachment missing'
-				: failed
+		<b title={file.name}>{file.name}</b>
+		{#if unavailable || (problem && !loading)}
+			<small role="alert">
+				{problem === 'denied'
 					? zh
-						? '加载失败'
-						: 'Unavailable'
-					: loading
+						? '没有权限读取附件'
+						: 'Access denied'
+					: unavailable
 						? zh
-							? '正在读取…'
-							: 'Loading…'
-						: size(file.size)}
-		</small>
+							? '附件已丢失'
+							: 'Attachment missing'
+						: zh
+							? '加载失败'
+							: 'Could not load attachment'}
+			</small>
+		{:else if loading}
+			<small role="status">{zh ? '正在读取…' : 'Loading…'}</small>
+		{:else}
+			<small>
+				{size(file.size)}{#if file.drive_file_id}
+					· {zh ? '已存入网盘' : 'In Drive'}{/if}
+			</small>
+		{/if}
 	</span>
-	{#if !file.missing}
-		<button class="icon-key" aria-label={(zh ? '下载 ' : 'Download ') + file.name} onclick={download}>
+	{#if !unavailable}
+		<button
+			class="icon-key"
+			bind:this={downloadButton}
+			aria-disabled={loading}
+			aria-label={(zh ? '下载 ' : 'Download ') + file.name}
+			onclick={download}
+		>
 			<Download size={16} />
 		</button>
 	{/if}

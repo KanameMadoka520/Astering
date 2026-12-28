@@ -126,7 +126,7 @@
 		last = $state(0)
 	let copied = $state(''),
 		copyError = $state(''),
-		readError = $state(false),
+		readError = $state(''),
 		readAttempt = $state(0)
 	let jump = $state(false)
 	let selected = $state(1)
@@ -215,6 +215,7 @@
 		let timer: number
 		let visible = false
 		let marked = false
+		const current = chat.id!
 		const reset = () => {
 			clearTimeout(timer)
 			if (
@@ -237,8 +238,8 @@
 				const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
 				if (!hit || !node.contains(hit)) return
 				marked = true
-				void acknowledge(session, chat.id!, version).catch(() => {
-					readError = true
+				void acknowledge(session, current, version).catch(() => {
+					if (node.isConnected && chat.id === current && chat.latest_reply_id === version) readError = version
 				})
 			}, 800)
 		}
@@ -396,10 +397,10 @@
 							{#key chat.latest_reply_id + readAttempt}
 								<div class="ar-sentinel" {@attach (node) => watch(node, chat.latest_reply_id!)}></div>
 							{/key}
-							{#if readError}<button
+							{#if readError === chat.latest_reply_id}<button
 									class="action"
 									onclick={() => {
-										readError = false
+										readError = ''
 										readAttempt++
 									}}
 								>

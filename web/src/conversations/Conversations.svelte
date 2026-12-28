@@ -460,21 +460,46 @@
 	})
 	onMount(() => {
 		const media = matchMedia('(max-width: 760px)')
+		const touch = matchMedia('(pointer: coarse)')
+		const viewport = window.visualViewport
+		let frame = 0
+		const measure = () => {
+			if (!viewport || !app) return
+			const { height, offsetTop, scale } = viewport
+			// Some mobile browsers pan and shrink just the visual viewport for
+			// the keyboard. Leave the shell in place and fit this reader inside it.
+			const keyboardViewport =
+				!dock && (media.matches || touch.matches) && Math.abs(scale - 1) < 0.02 && height < window.innerHeight
+			const origin = keyboardViewport ? (app.parentElement?.getBoundingClientRect().top ?? 0) : 0
+			const inset = Math.max(0, offsetTop - origin)
+			app.style.setProperty('--ar-vh', height + 'px')
+			app.style.setProperty('--ar-top', offsetTop + 'px')
+			if (keyboardViewport) {
+				app.style.setProperty('--ar-page-inset', inset + 'px')
+				app.style.setProperty(
+					'--ar-page-height',
+					Math.max(0, height - Math.max(0, origin - offsetTop)) + 'px',
+				)
+			} else {
+				app.style.removeProperty('--ar-page-inset')
+				app.style.removeProperty('--ar-page-height')
+			}
+		}
+		const resize = () => {
+			cancelAnimationFrame(frame)
+			frame = requestAnimationFrame(measure)
+		}
 		const update = () => {
 			narrow = !!dock || media.matches
 			if (!narrow) hideHistory()
+			resize()
 		}
 		media.addEventListener('change', update)
-		const viewport = window.visualViewport
-		const resize = () => {
-			if (!viewport || !app) return
-			app.style.setProperty('--ar-vh', viewport.height + 'px')
-			app.style.setProperty('--ar-top', viewport.offsetTop + 'px')
-		}
-		resize()
+		measure()
 		viewport?.addEventListener('resize', resize)
 		viewport?.addEventListener('scroll', resize)
 		return () => {
+			cancelAnimationFrame(frame)
 			media.removeEventListener('change', update)
 			viewport?.removeEventListener('resize', resize)
 			viewport?.removeEventListener('scroll', resize)
@@ -514,7 +539,7 @@
 	{/if}
 	{#if working}<p class="ar-wait" role="status">{progress || (zh ? '正在处理…' : 'Working…')}</p>{/if}
 {/snippet}
-<div class="ar-app" bind:this={app}>
+<div class={['ar-app', { 'ar-page': !dock }]} bind:this={app}>
 	{#if !narrow && !hidden}
 		{@render directory(false)}
 	{/if}

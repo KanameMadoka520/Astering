@@ -7,6 +7,10 @@
 	--ar-glow: color-mix(in srgb, var(--blue) 8%, var(--surface));
 	--ar-channel: clamp(244px, 21vw, 338px);
 }
+.ar-app.ar-page {
+	margin-block-start: var(--ar-page-inset, 0px);
+	max-block-size: var(--ar-page-height, none);
+}
 .ar-app :where(h1, h2, p) {
 	margin: 0;
 }
@@ -931,7 +935,7 @@
 		flex-flow: column nowrap;
 	}
 	.ar-draft .ar-files {
-		max-height: min(25dvh, 192px);
+		max-height: min(25dvh, 192px, calc(var(--ar-vh, 100dvh) * 0.25));
 	}
 	.ar-draft .ar-file {
 		flex-shrink: 0;
@@ -990,7 +994,7 @@
 .ar-composer textarea {
 	width: 100%;
 	display: block;
-	max-height: min(28vh, 178px);
+	max-height: min(28vh, 178px, calc(var(--ar-vh, 100dvh) * 0.28));
 	resize: none;
 	font: inherit;
 	font-size: 1rem;
@@ -1000,6 +1004,9 @@
 	outline: none;
 	border: none;
 	padding: 6px 9px 5px;
+}
+.ar-page .ar-composer textarea {
+	max-height: min(28vh, 178px, calc(var(--ar-page-height, 100dvh) * 0.23));
 }
 .ar-composer .ar-row {
 	gap: 4px;

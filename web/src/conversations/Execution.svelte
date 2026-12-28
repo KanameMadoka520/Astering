@@ -83,7 +83,7 @@
 				</small>
 				{#if item.usage?.reported}<small>
 						{zh ? '输入 / 输出' : 'Input / output'}
-						{item.usage.input ?? 0} / {item.usage.output ?? 0}
+						{item.usage.input ?? '—'} / {item.usage.output ?? '—'}
 					</small>{/if}
 				{#if item.reply}<p>{item.reply}</p>{/if}
 				{#if item.error}<p>
@@ -120,17 +120,17 @@
 				</summary>
 				{#if step.progress}<small>
 						{zh ? '分批处理' : 'Batch'}
-						{step.progress.batch ?? 1} / {step.progress.batches ?? 1}
+						{step.progress.batch ?? '—'} / {step.progress.batches ?? '—'}
 					</small>{/if}
 				<small>
-					{zh ? '上下文估计' : 'Estimated context'} · {step.before_tokens ?? '—'} → {step.after_tokens || '—'} tokens
+					{zh ? '上下文估计' : 'Estimated context'} · {step.before_tokens || '—'} → {step.after_tokens || '—'} tokens
 				</small>
 				{#if step.attachment_count}<small>
 						{zh ? '关联图片' : 'Images referenced'} · {step.attachment_count}
 					</small>{/if}
 				{#if step.usage?.reported}<small>
-						{zh ? '本次压缩输入 / 输出' : 'Summary input / output'} · {step.usage.input ?? 0} / {step.usage
-							.output ?? 0}
+						{zh ? '本次压缩输入 / 输出' : 'Summary input / output'} · {step.usage.input ?? '—'} / {step.usage
+							.output ?? '—'}
 					</small>{/if}
 				{#if step.summary}<p>{step.summary}</p>{/if}
 				{#if step.error}<small>
