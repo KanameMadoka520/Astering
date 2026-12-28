@@ -43,7 +43,7 @@ describe('first message', () => {
 		const draft = composition(first, '')
 		draft.text = 'private'
 		draft.pending = true
-		draft.attempt = { request: 'bounded', token: 'new-key' }
+		draft.attempt = { text: draft.text, request: 'bounded', token: 'new-key' }
 		expect(promote(first, 'created')).toBe(draft)
 		expect(composition(first, 'created').attempt?.token).toBe('new-key')
 		expect(composition(first, '').text).toBe('')

@@ -3,6 +3,8 @@ import type { AssistantOptions, AssistantProfile } from '@sdk/types.gen'
 import type { ChildGrant } from './delegation'
 import type { Revisions } from './precondition'
 import type { Session } from '../core/session'
+import { registerChatCheck } from '../core/chatGuard'
+import { SvelteMap } from 'svelte/reactivity'
 
 // Drafts are scoped to one live session. They are never written to browser
 // storage. An idempotency key belongs to the exact input, including its scope.
@@ -10,7 +12,7 @@ class Composition {
 	readonly queue = new Steering()
 	text = $state('')
 	failure = $state('')
-	attempt?: { request: string; token: string }
+	attempt?: { request: string; token: string; text: string }
 	pending = $state(false)
 	// Keep the same model, profile and approval scope when the editor moves
 	// between the popover and the page. These are never restored after login.
@@ -46,8 +48,9 @@ export function composition(session: Session, id: string, initial = '') {
 	if (session.signal.aborted) return new Composition('')
 	let drafts = buffers.get(session)
 	if (!drafts) {
-		drafts = new Map()
+		drafts = new SvelteMap<string, Composition>()
 		buffers.set(session, drafts)
+		registerChatCheck(session, () => hasUnsent(session))
 		session.signal.addEventListener(
 			'abort',
 			() => {
@@ -66,6 +69,13 @@ export function composition(session: Session, id: string, initial = '') {
 	drafts.set(id, created)
 	return created
 }
+export function hasUnsent(session: Session): boolean {
+	for (const draft of buffers.get(session)?.values() ?? []) {
+		if (draft.text || draft.pending || draft.queue.entries.length) return true
+	}
+	return false
+}
+
 export function clearComposition(session: Session, id: string) {
 	const drafts = buffers.get(session)
 	drafts?.get(id)?.queue.dispose()

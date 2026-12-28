@@ -47,6 +47,13 @@ export function record(session: Session, id: string) {
 	return {
 		queryKey: detail(id),
 		enabled: !!id,
+		// An idle tab has no run stream. Recheck the open conversation when
+		// returning to it so a turn started in another tab can be observed.
+		refetchOnWindowFocus: (query: { state: { data?: Conversation } }) => {
+			const open = query.state.data
+			if (open?.compacting || open?.turns?.at(-1)?.status === 'running') return false
+			return 'always' as const
+		},
 		queryFn: async ({ signal }: { signal: AbortSignal }) => {
 			if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)) throw new Failure(404)
 			const { data } = await sdk.tcyAiConversationsRead({ client: session.client, signal, path: { id } })

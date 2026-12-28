@@ -348,6 +348,19 @@
 		box.style.height = 'auto'
 		box.style.height = box.scrollHeight + 2 + 'px'
 	}
+	function confirmMessage(request: string | undefined) {
+		const attempt = draft.attempt
+		if (!attempt || request !== attempt.token) return
+		if (draft.text === attempt.text) {
+			draft.text = ''
+			if (alive && box) box.style.height = 'auto'
+		}
+		draft.attempt = undefined
+		draft.failure = ''
+		draft.nextSearch = undefined
+		draft.nextGroup = undefined
+		draft.grant = undefined
+	}
 	async function perform(command: Parameters<typeof issue>[2]) {
 		const owner = session
 		if (lock || owner.signal.aborted) return
@@ -364,18 +377,8 @@
 			if ('stop' in command && running) draft.queue.stop(running)
 			await issue(owner, active, command)
 			if (owner.signal.aborted || owner !== session) return
-			if ('send' in command) {
-				draft.text = ''
-				draft.attempt = undefined
-				draft.nextSearch = undefined
-				draft.nextGroup = undefined
-				draft.grant = undefined
-			}
-			if (!alive) return
-			review?.close()
-			if ('send' in command) {
-				if (box) box.style.height = 'auto'
-			}
+			if ('send' in command) confirmMessage(command.send.request_id)
+			if (alive) review?.close()
 		} catch (e) {
 			if (owner.signal.aborted || owner !== session) return
 			draft.failure =
@@ -437,8 +440,9 @@
 		// Preconditions change when a picker refreshes. They are never a
 		// reason to run the same unconfirmed message under a new request ID.
 		const request = JSON.stringify(body)
-		if (draft.attempt?.request !== request) draft.attempt = { request, token: crypto.randomUUID() }
-		const payload = { ...body, request_id: draft.attempt.token }
+		const token = draft.attempt?.request === request ? draft.attempt.token : crypto.randomUUID()
+		draft.attempt = { request, token, text: draft.text }
+		const payload = { ...body, request_id: token }
 		void perform({ send: payload, headers })
 	}
 	async function takeBack(item: Unconfirmed) {
@@ -522,7 +526,20 @@
 	})
 	$effect(() => {
 		const current = chat
-		untrack(() => draft.queue.observe(current))
+		const sending = draft.pending
+		untrack(() => {
+			draft.queue.observe(current)
+			// The server may have accepted the send before a proxy dropped its
+			// response. A matching persisted receipt is enough to confirm it.
+			const request = draft.attempt?.token
+			if (
+				!sending &&
+				request &&
+				!session.signal.aborted &&
+				current.turns?.some((turn) => turn.request_id === request)
+			)
+				confirmMessage(request)
+		})
 	})
 	$effect(() => {
 		if (!operation || operation.id !== openedProposal) review?.close()

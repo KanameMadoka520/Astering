@@ -1,0 +1,192 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { expect } from '@playwright/test'
+import { uploadJourney } from '../src/conversations/transfer-journey.mjs'
+import { api, base, browser, chats, english, evidence, login, sameOrigin, users } from './arona-flow-lab.mjs'
+
+const drive = api + '/drive/files'
+const prompt = 'Review the attached fixture package.'
+const reply = 'The fixture package reached the model intact.'
+const image = Buffer.from(
+	'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR4nGOQqV5GU8QwasGoBaMWjFowasGoBaMWjFowasGoBaMWDBULAOZ69D1JDQfDAAAAAElFTkSuQmCC',
+	'base64',
+)
+const survey = { name: 'survey.png', mimeType: 'image/png', buffer: image }
+const signature = (bytes) => createHash('sha256').update(bytes).digest('hex')
+const context = await browser.newContext({
+	baseURL: base,
+	viewport: { width: 390, height: 844 },
+	serviceWorkers: 'block',
+})
+const other = await browser.newContext({ baseURL: base })
+const page = await context.newPage()
+page.setDefaultTimeout(11000)
+const shots = (page, name) => page.screenshot({ path: join(evidence, `${name}.png`) })
+const issues = []
+const openMenu = () => page.getByRole('button', { name: 'Manage conversation' }).click()
+const menu = page.locator('.ar-modal[open]')
+const draft = page.locator('.ar-draft .ar-file')
+const composer = page.locator('.ar-composer textarea')
+
+async function json(response, status = 200) {
+	assert.equal(response.status(), status, new URL(response.url()).pathname)
+	return response.json()
+}
+
+try {
+	await english(page, users[0].uid)
+	await sameOrigin(context, issues)
+	await sameOrigin(other, issues)
+	page.on('pageerror', (error) => issues.push(error.name))
+	await page.addInitScript(() => {
+		const append = HTMLBodyElement.prototype.append
+		HTMLBodyElement.prototype.append = function (...nodes) {
+			append.apply(this, nodes)
+			for (const node of nodes) {
+				if (node instanceof HTMLIFrameElement && node.title === 'Print conversation')
+					node.contentWindow.print = () => {
+						window.fixturePrintReady = true
+					}
+			}
+		}
+	})
+	const headers = await login(context, users[0])
+	const others = await login(other, users[1])
+	const get = (path) => context.request.get(path, { headers })
+	const remote = await json(await context.request.post(drive, { headers, multipart: { file: survey } }))
+	await page.goto(`${base}/ai`)
+	const auth = page.locator('input[autocomplete=username]')
+	await auth.or(composer).first().waitFor()
+	if (await auth.isVisible()) {
+		await auth.fill(users[0].username)
+		await page.locator('#password').fill(users[0].password)
+		await page.locator('button[type=submit]').click()
+		await expect(composer).toBeVisible()
+	}
+	await uploadJourney(page, base + '/', shots, 'package')
+	let sends = 0
+	let streams = 0
+	page.on('request', (request) => {
+		if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/messages')) sends++
+	})
+	page.on('response', (response) => {
+		if (response.headers()['content-type']?.startsWith('text/event-stream')) streams++
+	})
+	const id = new URL(page.url()).searchParams.get('chat')
+	assert.match(id, /^[a-f0-9-]+$/)
+	const conversation = `${chats}/${id}`
+	const attach = page.getByRole('button', { name: 'Attach', exact: true })
+	await attach.focus()
+	await page.keyboard.press('Enter')
+	await page.keyboard.press('ArrowDown')
+	await expect(page.getByRole('menuitem', { name: 'Choose from Drive' })).toBeFocused()
+	await page.keyboard.press('Enter')
+	const picker = page.getByRole('dialog', { name: 'Choose from Drive' })
+	await picker.getByRole('button', { name: survey.name, exact: true }).click()
+	await picker.getByRole('button', { name: 'Use selection', exact: true }).click()
+	await expect(picker).toBeHidden()
+	await expect(draft).toHaveCount(4)
+	await expect(composer).toHaveValue('draft remains')
+	const saved = await json(await get(conversation))
+	assert.equal(saved.turns.length, 0)
+	const packageFiles = saved.draft_attachments
+	assert.deepEqual(packageFiles.map(({ name }) => name).sort(), [
+		'proof-0.txt',
+		'proof-0.webp',
+		'proof-1.webp',
+		survey.name,
+	])
+	assert.equal(packageFiles.find((item) => item.name === survey.name).drive_file_id, remote.file_id)
+	assert.equal(new Set(packageFiles.map((item) => item.id)).size, 4)
+	const hashes = {}
+	for (const file of packageFiles) {
+		const path = `${conversation}/attachments/${file.id}`
+		const stored = await get(path)
+		assert.equal(stored.status(), 200)
+		const bytes = await stored.body()
+		if (file.name === survey.name) assert.ok(bytes.equals(image))
+		else if (file.mime === 'image/webp') assert.equal(bytes.subarray(8, 12).toString('ascii'), 'WEBP')
+		else assert.equal(bytes.toString('utf8'), 'proof 0')
+		hashes[file.name] = signature(bytes)
+		assert.ok([403, 404].includes((await other.request.get(path, { headers: others })).status()))
+	}
+	assert.equal(sends, 0)
+	await writeFile(
+		process.env.ARONA_PRIVATE_MODE,
+		JSON.stringify({
+			images: packageFiles.filter((file) => file.mime.startsWith('image/')).map((file) => hashes[file.name]),
+		}),
+	)
+	page.once('dialog', (confirmation) => confirmation.accept())
+	await page.reload()
+	await expect(draft).toHaveCount(4)
+	await expect(composer).toHaveValue('')
+	await composer.fill(prompt)
+	await page.getByRole('button', { name: 'Send', exact: true }).click()
+	await expect(page.getByText(reply, { exact: true })).toBeVisible({ timeout: 30000 })
+	await expect(draft).toHaveCount(0)
+	const snapshot = async () => json(await get(conversation))
+	await expect.poll(async () => (await snapshot()).turns.at(-1)?.status).toBe('completed')
+	const sent = await snapshot()
+	assert.equal(sent.draft_attachments?.length ?? 0, 0)
+	assert.equal(sent.turns.length, 1)
+	assert.equal(sent.turns[0].status, 'completed')
+	assert.equal(sent.turns[0].prompt, prompt)
+	assert.deepEqual(
+		sent.turns[0].attachments.map((file) => file.id).sort(),
+		packageFiles.map((file) => file.id).sort(),
+	)
+	assert.deepEqual(issues, [])
+	assert.equal(sends, 1)
+	assert.ok(streams > 0)
+	assert.ok(
+		[403, 404].includes(
+			(await other.request.get(`${conversation}/export?format=zip`, { headers: others })).status(),
+		),
+	)
+	await openMenu()
+	await menu.getByRole('button', { name: 'Export', exact: true }).click()
+	const zip = page.waitForEvent('download')
+	await menu.getByRole('button', { name: 'ZIP · Markdown + JSON + attachments' }).click()
+	await (await zip).saveAs(join(evidence, 'package.zip'))
+	await writeFile(join(evidence, 'package-signatures.json'), JSON.stringify(hashes))
+	await expect(menu).toBeHidden()
+	await openMenu()
+	await menu.getByRole('button', { name: 'Export', exact: true }).click()
+	await menu.getByRole('button', { name: 'Print or save as PDF' }).click()
+	await page.waitForFunction(() => window.fixturePrintReady)
+	const frame = page.frameLocator('iframe[title="Print conversation"]')
+	await expect(frame.locator('body')).toContainText(reply)
+	await expect(frame.locator('img')).toHaveCount(3)
+	await expect
+		.poll(() => frame.locator('img').evaluateAll((nodes) => nodes.every((node) => node.naturalWidth > 0)))
+		.toBe(true)
+	const printHtml = await frame.locator('html').evaluate((node) => node.outerHTML)
+	const print = await context.newPage()
+	await print.setContent(printHtml)
+	await print.pdf({ path: join(evidence, 'package.pdf'), preferCSSPageSize: true })
+	await print.close()
+	await expect(menu).toBeHidden()
+	await openMenu()
+	await menu.getByRole('button', { name: 'Delete', exact: true }).click()
+	await menu.getByRole('button', { name: 'Delete permanently' }).click()
+	await expect(menu).toBeHidden()
+	await expect.poll(async () => (await get(conversation)).status()).toBe(404)
+	assert.equal((await get(`${conversation}/attachments/${packageFiles[0].id}`)).status(), 404)
+	const original = await get(`${drive}/${remote.file_id}/download`)
+	assert.equal(original.status(), 200)
+	assert.ok((await original.body()).equals(image))
+	assert.ok((await readFile(join(evidence, 'package.pdf'))).subarray(0, 5).equals(Buffer.from('%PDF-')))
+	console.log(
+		'PASS one actual chat owns the retried package, sends once, exports and deletes with its Drive original intact',
+	)
+} catch (error) {
+	await shots(page, 'package-failure')
+	throw error
+} finally {
+	await context.close()
+	await other.close()
+	await browser.close()
+}

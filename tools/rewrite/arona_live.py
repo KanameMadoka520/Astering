@@ -1,5 +1,6 @@
 """Exercise the normal Arona web and Rust applications using a pinned local TLS peer."""
 
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import secrets
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from zipfile import ZipFile
 
 from archive_http import cli
 from entry_contract import call, signup
@@ -51,7 +53,34 @@ CHECKPOINTS = {
         "automation received stored task receipt", "automation discovered task creation",
         "automation invoked task creation", "automation scope denied the write",
     ],
+    "delivery": ["ready", "original model stream held for steering"],
+    "landscape": ["ready", "finished profile", "finished drive", "finished rename", "finished export", "finished image"],
+    "files": ["ready", "three original images and text attachment reached the model"],
+    "scope": [
+        "ready", "mixed note read discovered", "mixed note read checked", "mixed note write hidden",
+        "mixed note write refused", "mixed project write hidden", "mixed project write refused",
+        "mixed compass write discovered", "mixed compass receipt verified",
+        "reviewed task write discovered", "reviewed task rejected", "unattended task write discovered",
+        "unattended task receipt verified", "blocked task write discovered",
+        "unattended out-of-scope project refused", "read task query discovered",
+        "read task write hidden", "read task write refused",
+    ],
 }
+
+
+def verify_package(evidence):
+    expected = json.loads((evidence / "package-signatures.json").read_text())
+    with ZipFile(evidence / "package.zip") as archive:
+        record = json.loads(archive.read("conversation.json"))
+        turn, = record["turns"]
+        assert turn["status"] == "completed" and not record.get("draft_attachments")
+        markdown = archive.read("conversation.md").decode()
+        binaries = [name for name in archive.namelist() if name.startswith("attachments/")]
+        assert len(binaries) == len(expected) == len(turn["attachments"]) == 4
+        for name in binaries:
+            assert name in markdown
+            assert sha256(archive.read(name)).hexdigest() == expected[Path(name).name]
+    print("PASS ZIP JSON, Markdown links and original bytes match the single sent package", flush=True)
 
 
 def main(suite):
@@ -89,14 +118,19 @@ def main(suite):
             for user in users:
                 user["uid"] = call(base + "/api", "/register", 201, data=user)["id"]
         secret = secrets.token_hex(32)
-        with private_peer(work, DOMAIN, PEER.read_text(), {"token": secret.encode()}) as (
+        documents = {"token": secret.encode()}
+        program = PEER.read_text()
+        if suite in ("files", "landscape", "scope"):
+            documents["common"] = program.encode()
+            program = Path(__file__).with_name(f"arona_{suite}_peer.py").read_text()
+        with private_peer(work, DOMAIN, program, documents) as (
             host, events, mode,
         ):
             connection = dict(
                 id=CONNECTION, name="Isolated model", model="arona-lab", kind="chat",
                 protocol="openai-chat", base_url=BASE, api_key=secret,
             )
-            if suite == "background":
+            if suite in ("background", "files", "landscape"):
                 connection["input_types"] = ["text", "image"]
             permitted = dict(
                 user_id=users[0]["uid"], connection_id=CONNECTION,
@@ -125,6 +159,8 @@ def main(suite):
                 trace = events()
                 assert trace == CHECKPOINTS[suite], trace
                 print("PASS private TLS provider checkpoints:", ", ".join(trace[1:]), flush=True)
+                if suite == "files":
+                    verify_package(evidence)
 
 
 if __name__ == "__main__":
