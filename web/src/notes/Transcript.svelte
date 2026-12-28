@@ -114,8 +114,8 @@
 		index = 0
 	}
 	function move(dir: number) {
-		if (last || request.isFetching || !page) return
-		if (dir > 0 && page.hasMore && page.next > cursor) positions[index + 1] = page.next
+		if (last || request.isFetching) return
+		if (dir > 0 && page?.hasMore && page.next > cursor) positions[index + 1] = page.next
 		else if (dir > 0 || index === 0) return
 		reset()
 		index += dir

@@ -148,7 +148,8 @@ if __name__ == "__main__":
     parser.add_argument("bundle")
     parser.add_argument("evidence")
     parser.add_argument("suite", choices=(
-        "capture", "catchup", "append", "jobs", "diagnostics", "handoff", "editing", "shared-job", "checkpoint",
+        "capture", "capture-tail", "catchup", "append", "jobs", "diagnostics", "handoff", "editing", "pages",
+        "shared-job", "checkpoint",
     ))
     parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")
     args = parser.parse_args()

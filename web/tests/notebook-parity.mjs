@@ -6,12 +6,14 @@ import { base, connections, expect, folder, launch, visit } from './notebook-fix
 import { diagnosticsJourney } from './notebook-diagnostics.mjs'
 import { editingJourney, handoffJourney } from './notebook-handoff.mjs'
 import { sharedJobJourney } from './notebook-shared-job.mjs'
+import { transcriptPages } from './notebook-parity-pages.mjs'
 
 const { password, version, suite, peer } = JSON.parse(readFileSync(0, 'utf8'))
 const legacy = version === 'legacy'
 const original = 'Original article remains intact.'
 const interrupted = 'A committed observation without its receipt.'
 const continued = 'A new observation saved after reconnecting.'
+const flushed = 'A final observation saved after asking to stop.'
 const caption = 'Interim words from the disconnected socket.'
 const browser = await launch()
 const output = (...details) => console.log(version, ...details)
@@ -120,6 +122,7 @@ async function add(
 async function capture(person, path, noteId) {
 	const { page, call } = person
 	const catchup = suite === 'catchup'
+	const flush = suite === 'capture-tail'
 	let holdTail = false
 	let staleTail
 	let recoveryReads = 0
@@ -298,6 +301,20 @@ async function capture(person, path, noteId) {
 	}
 	await button(page, legacy ? 'Stop and save' : 'Stop').click()
 	await expect.poll(() => next.stops).toBe(1)
+	if (flush) {
+		const receipt = await add(person, path, flushed, {
+			recording: next.start.id,
+			clock: next.start.clock,
+			offset: next.start.offset,
+			append: next.start.append,
+			start: next.start.relative + 2000,
+			end: next.start.relative + 2500,
+		})
+		assert.equal(receipt.segment.article_appended, true)
+		next.peer.send(JSON.stringify({ type: 'segment', ...receipt }))
+		await expect(transcript(page, flushed)).toHaveCount(1)
+		await picture(page, '02-tail-after-stop-before-done')
+	}
 	next.peer.send(JSON.stringify({ type: 'done' }))
 	await expect
 		.poll(() =>
@@ -311,7 +328,11 @@ async function capture(person, path, noteId) {
 	await expect(transcript(page, continued)).toHaveCount(1)
 	await expect(transcript(page, interrupted)).toHaveCount(1)
 	const note = await call(path)
-	assert.equal(note.segment_count, 2)
+	assert.equal(note.segment_count, flush ? 3 : 2)
+	if (flush) {
+		await expect(transcript(page, flushed)).toHaveCount(1)
+		assert.equal(note.content.split(flushed).length, 2)
+	}
 	assert.equal(note.content.split(interrupted).length, 2)
 	assert.equal(note.content.split(continued).length, 2)
 	assert.ok(note.content.startsWith(original))
@@ -319,7 +340,10 @@ async function capture(person, path, noteId) {
 	assert.equal(Date.parse(final.segment.captured_at) - Date.parse(next.start.clock), next.start.offset)
 	assert.equal(uploads, 0)
 	assert.deepEqual(badSocket, [])
-	output('PASS silent PCM, one stable recording and rebase, two timestamped raw/article rows, no uploads')
+	output('PASS silent PCM, one stable recording and rebase, timestamped raw/article rows, no uploads', {
+		segments: note.segment_count,
+		finalAfterStop: flush,
+	})
 }
 
 async function append(person, path) {
@@ -677,6 +701,8 @@ try {
 		await handoffJourney({ actor, legacy, picture, output, add })
 	} else if (suite === 'editing') {
 		await editingJourney({ actor, legacy, picture, output })
+	} else if (suite === 'pages') {
+		await transcriptPages({ actor, legacy, open, picture, transcript, output })
 	} else if (suite === 'checkpoint') {
 		await checkpoint(await actor('mapper', 390))
 	} else if (suite === 'shared-job') {
@@ -688,7 +714,7 @@ try {
 			peer,
 		})
 	} else {
-		const isCapture = ['capture', 'catchup'].includes(suite)
+		const isCapture = ['capture', 'capture-tail', 'catchup'].includes(suite)
 		const owner = await actor('mapper', isCapture ? 390 : 1440)
 		const other = await actor('reader', 390)
 		if (suite === 'jobs') {
