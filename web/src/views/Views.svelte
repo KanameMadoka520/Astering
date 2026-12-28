@@ -27,6 +27,7 @@
 	import { Failure } from '../core/session'
 	import type { Lang, Project, ProjectView } from '../board/types'
 	import { type Navigation } from '../core/navigation.svelte'
+	import { showPage } from '../core/pageNumber'
 	import { boardSource, taskQuery } from '../core/projects'
 	import { BoardModel } from '../board/model.svelte'
 	import { pageTasks } from './tree'
@@ -89,6 +90,7 @@
 	let zh = $derived(lang === 'zh-CN')
 	const prefs = untrack(() => preferences(() => localStorage, session.user.id!, vid))
 	let visible = $state.raw(prefs.columns)
+	let combineColumns = $state(false)
 	let defaults = $derived(initial(kind, today, view, prefs))
 	// Opening the drawer changes ?task=. Keep the result set and scroll position stable.
 	let listing = $derived.by(() => {
@@ -194,6 +196,10 @@
 		clearTimeout(pending)
 		nav.go(viewPath(pid, vid, kind, { ...params, page: 1, ...delta }), true)
 	}
+	function goPage(page: number) {
+		clearTimeout(pending)
+		showPage(nav, page)
+	}
 	function updateField(field: Field, flip = true) {
 		const order =
 			field === params.field && flip && field !== 'position'
@@ -206,7 +212,7 @@
 		change({ field, order, more: [] })
 	}
 	function sortTable(field: Field, append: boolean) {
-		const next = headerSort(params, field, append)
+		const next = headerSort(params, field, append || combineColumns)
 		prefs.save(visible, next.field, next.order, next.more)
 		change(next)
 	}
@@ -619,7 +625,7 @@
 					{#if active}<button class="ba-control" onclick={() => change(defaults)}>{t('clear')}</button>{/if}
 				</div>
 			{:else if kind === 'table'}
-				<Table {board} {tasks} {visible} {params} onsort={sortTable} />
+				<Table {board} {tasks} {visible} {params} {combineColumns} onsort={sortTable} />
 			{:else if kind === 'gantt'}
 				<Gantt bind:this={reader} {board} {tasks} {params} {clock} {today} onwindow={change} />
 			{:else}
@@ -646,14 +652,14 @@
 					class="ba-control ba-icon"
 					disabled={params.page <= 1}
 					aria-label={zh ? '上一页' : 'Previous page'}
-					onclick={() => change({ page: params.page - 1 })}
+					onclick={() => goPage(params.page - 1)}
 				>
 					<ChevronLeft size={16} />
 				</button>
 				<select
 					value={params.page}
 					aria-label={zh ? '页码' : 'Page'}
-					onchange={(e) => change({ page: Number(e.currentTarget.value) })}
+					onchange={(e) => goPage(Number(e.currentTarget.value))}
 				>
 					{#each Array.from(new Set( [1, ...Array.from({ length: Math.min(pages, 21) }, (_, i) => Math.min(Math.max(1, params.page - 10), Math.max(1, pages - 20)) + i), pages] )) as p}
 						<option value={p}>{p} / {pages}</option>
@@ -663,7 +669,7 @@
 					class="ba-control ba-icon"
 					disabled={params.page >= pages}
 					aria-label={zh ? '下一页' : 'Next page'}
-					onclick={() => change({ page: params.page + 1 })}
+					onclick={() => goPage(params.page + 1)}
 				>
 					<ChevronRight size={16} />
 				</button>
@@ -764,6 +770,10 @@
 						</label>
 					{/each}
 				</div>
+				<label class="check">
+					<input type="checkbox" bind:checked={combineColumns} />
+					{zh ? '组合列排序' : 'Combine column sorting'}
+				</label>
 				<button class="ba-control ba-solid" onclick={() => setColumns(defaultColumns)}>
 					{zh ? '恢复默认' : 'Reset columns'}
 				</button>

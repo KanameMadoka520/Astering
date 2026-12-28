@@ -4,7 +4,7 @@
 	import { trail, type Card } from '../board/hierarchy'
 	import { dueTime, completed, safeColor } from '../board/cards'
 	import { ordered, fieldFor, columns, columnKeys, type Params, type Column, type Field } from './filters'
-	import { epoch } from './schedule'
+	import { epoch, lastAllDayDate } from './schedule'
 	import { projectLabel } from './tree'
 	import { priorities } from '../tasks/properties'
 	import State from './State.svelte'
@@ -14,12 +14,14 @@
 		tasks,
 		visible,
 		params,
+		combineColumns,
 		onsort,
 	}: {
 		board: BoardModel
 		tasks: Card[]
 		visible: Column[]
 		params: Params
+		combineColumns: boolean
 		onsort: (field: Field, append: boolean) => void
 	} = $props()
 	let sorted = $derived(ordered(params))
@@ -75,7 +77,16 @@
 </script>
 
 <div class="table-wrap">
-	<div class="scroll" bind:this={root} bind:clientWidth={outer} onscroll={monitor}>
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex (keyboard users need a focus target for native scrolling) -->
+	<div
+		class="scroll"
+		role="region"
+		aria-label={zh ? '可滚动表格区域' : 'Scrollable task table'}
+		tabindex="0"
+		bind:this={root}
+		bind:clientWidth={outer}
+		onscroll={monitor}
+	>
 		<table bind:offsetWidth={inner} aria-label={zh ? '任务表格' : 'Task table'}>
 			<thead>
 				<tr>
@@ -95,7 +106,13 @@
 								<button
 									onclick={(e) => onsort(field, e.ctrlKey || e.metaKey)}
 									disabled={board.mask}
-									title={zh ? '按住 Ctrl 或 ⌘ 组合排序' : 'Hold Ctrl or ⌘ to sort by multiple columns'}
+									title={combineColumns
+										? zh
+											? '调整组合排序'
+											: 'Change combined sorting'
+										: zh
+											? '按住 Ctrl 或 ⌘ 组合排序'
+											: 'Hold Ctrl or ⌘ to sort by multiple columns'}
 								>
 									{columns[column][zh ? 0 : 1]}
 									{#if rank >= 0}
@@ -170,8 +187,7 @@
 									<progress value={progress} max="100" aria-label={board.t('progress')}></progress>
 									{progress}%
 								{:else if column === 'startDate' && task.all_day}{task.all_day_start || '—'}
-								{:else if column === 'endDate' && task.all_day}{task.all_day_end || '—'}
-									{zh ? '（不含）' : '(exclusive)'}
+								{:else if column === 'endDate' && task.all_day}{lastAllDayDate(task.all_day_end) || '—'}
 								{:else}{formatted(
 										task[
 											fieldFor(column)! as
@@ -361,6 +377,12 @@
 			padding: 4px 8px;
 		}
 		th button {
+			min-height: 44px;
+		}
+	}
+	@media (pointer: coarse) {
+		.pan button {
+			min-width: 44px;
 			min-height: 44px;
 		}
 	}

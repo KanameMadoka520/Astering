@@ -17,6 +17,9 @@ export function isDay(day: string) {
 		dateShift(day, 0) === day
 	)
 }
+export function lastAllDayDate(end?: string) {
+	return end && isDay(end) ? dateShift(end, -1) : undefined
+}
 export function epoch(value?: string) {
 	if (!value || value.startsWith('0001-01-01')) return undefined
 	const stamp = Date.parse(value)
@@ -69,11 +72,7 @@ export function zoned(zone: string) {
 	function draft(task?: Task): Draft {
 		return {
 			start_date: task?.all_day ? (task.all_day_start ?? '') : local(task?.start_date),
-			end_date: task?.all_day
-				? task.all_day_end && isDay(task.all_day_end)
-					? dateShift(task.all_day_end, -1)
-					: ''
-				: local(task?.end_date),
+			end_date: task?.all_day ? (lastAllDayDate(task.all_day_end) ?? '') : local(task?.end_date),
 			due_date: local(task?.due_date),
 		}
 	}
@@ -117,10 +116,7 @@ export function geometry(task: Task, clock: Clock, from: string, to: string) {
 		size = tick(to) - first + 1
 	const date = (v?: string) => clock.local(v).slice(0, 10)
 	const start = task.all_day ? task.all_day_start : date(task.start_date)
-	const end =
-		task.all_day && task.all_day_end && isDay(task.all_day_end)
-			? dateShift(task.all_day_end, -1)
-			: date(task.end_date)
+	const end = (task.all_day && lastAllDayDate(task.all_day_end)) || date(task.end_date)
 	const due = date(task.due_date)
 	const left = (day?: string) => (day && isDay(day) ? tick(day) - first : undefined)
 	const point = (day?: string) => {
@@ -155,4 +151,20 @@ export function axis(from: string, to: string) {
 		}
 	})
 	return { length, stride, columns }
+}
+
+export function monthBands(from: string, length: number, width: number) {
+	// Drop month labels before very wide date ranges make them unreadable.
+	if ((28 * width) / length < 48) return []
+	const first = tick(from)
+	const month = new Date(from.slice(0, 7) + '-01T00:00:00Z')
+	const bands = []
+	while (month.getTime() / DAY < first + length) {
+		const start = new Date(month)
+		const left = Math.max(0, month.getTime() / DAY - first)
+		month.setUTCMonth(month.getUTCMonth() + 1)
+		const end = Math.min(length, month.getTime() / DAY - first)
+		bands.push({ start, left: (100 * left) / length, width: (100 * (end - left)) / length })
+	}
+	return bands
 }

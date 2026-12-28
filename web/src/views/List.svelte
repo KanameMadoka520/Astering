@@ -193,13 +193,17 @@
 		)
 		const previous = scroll.scrollTop
 		if (speed) scroll.scrollTop += speed
-		const cards = [...scroll.querySelectorAll<HTMLElement>('[data-row]')]
-		let offset = 0
-		for (const card of cards) {
-			const b = card.getBoundingClientRect()
-			if (mouseY < b.top + b.height / 2) break
-			offset++
+		const cards = scroll.querySelectorAll<HTMLElement>('ol > [data-row]')
+		// Manual ordering uses a flat page; row midpoints increase in DOM order.
+		let low = 0,
+			high = cards.length
+		while (low < high) {
+			const middle = (low + high) >>> 1
+			const rect = cards[middle].getBoundingClientRect()
+			if (mouseY < rect.top + rect.height / 2) high = middle
+			else low = middle + 1
 		}
+		const offset = low
 		const target = offset > start.index ? offset - 1 : offset
 		const b = cards[Math.min(offset, cards.length - 1)]?.getBoundingClientRect()
 		if (!b) {
@@ -480,7 +484,15 @@
 		style:top={grip.top + 'px'}
 		style:left={grip.left + 'px'}
 		style:width={grip.width + 'px'}
-	></div>
+	>
+		{#if grip.target !== grip.index}
+			<span>
+				{zh
+					? `本页第 ${grip.target + 1} 项，共 ${tasks.length} 项`
+					: `Position ${grip.target + 1} of ${tasks.length}`}
+			</span>
+		{/if}
+	</div>
 {/if}
 {#if moving && orderable}
 	{const task = $derived(moving)}
@@ -654,6 +666,13 @@
 		z-index: 3;
 		border-top: 3px solid var(--blue);
 	}
+	.marker span {
+		float: inline-end;
+		padding: 4px 8px;
+		color: var(--surface);
+		background: var(--ink);
+		font: 600 0.78rem var(--mono);
+	}
 	.context {
 		background: color-mix(in srgb, var(--blue) 6%, var(--surface));
 	}
@@ -680,6 +699,12 @@
 		}
 		.name {
 			min-height: 42px;
+		}
+	}
+	@media (pointer: coarse) {
+		.handle {
+			min-width: 44px;
+			min-height: 44px;
 		}
 	}
 </style>

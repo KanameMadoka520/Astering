@@ -16,7 +16,16 @@
 	import { visibleRange } from './window.svelte'
 	import { localParents, parentInfo, projectLabel } from './tree'
 	import { groupRows, type Card } from '../board/hierarchy'
-	import { axis, tick as dayNo, dateShift, geometry, isDay, type Clock, type DateKey } from './schedule'
+	import {
+		axis,
+		tick as dayNo,
+		dateShift,
+		geometry,
+		isDay,
+		monthBands,
+		type Clock,
+		type DateKey,
+	} from './schedule'
 	import { connections, plot } from './relations'
 	import type { Params } from './filters'
 	import ScheduleEdit from './ScheduleEdit.svelte'
@@ -63,6 +72,10 @@
 	let zoom = $state(1)
 	const scales = [12, 24, 44, 76]
 	let size = $derived(Math.max(width - sidebar - 2, chart.columns.length * scales[zoom]))
+	let months = $derived(monthBands(params.dateFrom, chart.length, size))
+	let monthName = $derived(
+		new Intl.DateTimeFormat(board.props.lang, { month: 'long', year: 'numeric', timeZone: 'UTC' }),
+	)
 	let marks = $derived(
 		chart.columns.map((c, i) => {
 			const density =
@@ -94,12 +107,16 @@
 	const shifted = $derived(slide ? clock.slide(slide.task, slide.offset, slide.mode) : undefined)
 	const activeDates = $derived.by(() => {
 		const movement = slide && shifted ? { task: slide.task, patch: shifted } : saving
-		return movement && {
-			id: movement.task.id,
-			spot: geometry({ ...movement.task, ...movement.patch }, clock, params.dateFrom, params.dateTo),
-		}
+		return (
+			movement && {
+				id: movement.task.id,
+				spot: geometry({ ...movement.task, ...movement.patch }, clock, params.dateFrom, params.dateTo),
+			}
+		)
 	})
-	const invalidMove = $derived(zh ? '无法移动，请核对起止时间。' : 'Could not reschedule. Check the date range.')
+	const invalidMove = $derived(
+		zh ? '无法移动，请核对起止时间。' : 'Could not reschedule. Check the date range.',
+	)
 	let pointer:
 		| { id: number; target: HTMLButtonElement; x: number; scroll: number; task: Card; mode: DateKey | 'all' }
 		| undefined
@@ -352,10 +369,16 @@
 		<div class="meta" bind:offsetWidth={sidebar}>
 			<span>{zh ? '任务排期' : 'Schedule'}</span>
 		</div>
-		<div class="scale">
+		<div class={['scale', { months: months.length > 0 }]}>
+			{#each months as month (month.start.getTime())}
+				<div class="month" style:left={month.left + '%'} style:width={month.width + '%'}>
+					{const name = $derived(monthName.format(month.start))}
+					<span title={name}>{name}</span>
+				</div>
+			{/each}
 			{#each marks as mark}
 				<span
-					class={{ weekend: chart.stride === 1 && mark.weekday >= 5 }}
+					class={['day', { weekend: chart.stride === 1 && mark.weekday >= 5 }]}
 					style:left={mark.at + '%'}
 					style:width={mark.width + '%'}
 					title={mark.date}
@@ -655,13 +678,13 @@
 		position: relative;
 		flex: none;
 	}
-	.scale span,
+	.scale .day,
 	.grid i {
 		position: absolute;
 		height: 100%;
 		border-inline-start: 1px solid var(--line);
 	}
-	.scale span {
+	.scale .day {
 		display: flex;
 		align-items: center;
 		padding-inline: 2px;
@@ -670,7 +693,28 @@
 		border-color: #9996;
 	}
 	.scale {
+		overflow: clip;
+	}
+	.scale.months .day {
+		top: 17px;
+		height: calc(100% - 17px);
+	}
+	.month {
+		position: absolute;
+		height: 17px;
+		border-inline-start: 1px solid #9996;
+		border-block-end: 1px solid #9996;
+		font: 600 0.6875rem/16px var(--mono);
+	}
+	.month span {
+		display: inline-block;
+		position: sticky;
+		left: var(--left);
+		max-width: 100%;
+		padding-inline: 3px;
 		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	.axis {
 		position: relative;
