@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import os
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -228,6 +229,35 @@ def media(site, url, member):
     return validators
 
 
+@contextmanager
+def finish_metadata(db, site, task):
+    """Wait for the .81 listener in sequential fixtures only.
+
+    The Go attachment/comment response can precede its task -> project
+    timestamp transaction. An immediate Go save takes those locks in reverse.
+    Require that this write actually committed before testing snapshots.
+    The contention, revocation and no-deadlocks checks stay independent.
+    """
+    if not site.legacy:
+        yield
+        return
+    tid = int(task.split("/")[-1])
+
+    def stamps():
+        return sql(db, f"""SELECT t.xmin::text,p.xmin::text FROM tasks t
+                         JOIN projects p ON p.id=t.project_id WHERE t.id={tid}""").split("|")
+
+    before = stamps()
+    yield
+    deadline = time.monotonic() + 5
+    while True:
+        t, p = stamps()
+        if t == p and t not in before:
+            return
+        assert time.monotonic() < deadline, "missing .81 task and project timestamp commit"
+        time.sleep(.04)
+
+
 def transfer(db, files, writer, peer, prior, present):
     root, task, path = setup(writer)
     pid, tid = int(root.split("/")[-1]), int(task.split("/")[-1])
@@ -235,7 +265,8 @@ def transfer(db, files, writer, peer, prior, present):
     binary = config(writer, check_task, 1)
     progress = config(writer, task, 3)
     writer.grant(root, prior, 2)
-    original, aid = writer.upload(files, tid)
+    with finish_metadata(db, writer, task):
+        original, aid = writer.upload(files, tid)
     record = writer(path, save())
     v = path_of(path, record)
     preview, restore_url = v + "/preview", v + "/restore"
@@ -255,13 +286,16 @@ def transfer(db, files, writer, peer, prior, present):
     guest_share = writer(root + "/shares", dict(name="temporary", permission=1), 201)
     auth = peer("/shares/" + guest_share["hash"] + "/auth", {})
     guest = Account(0, "", auth["token"])
-    peer(task + "/attachments/" + str(aid), code=204, method="DELETE")
-    later, retained = peer.upload(files, tid)
+    with finish_metadata(db, peer, task):
+        peer(task + "/attachments/" + str(aid), code=204, method="DELETE")
+    with finish_metadata(db, peer, task):
+        later, retained = peer.upload(files, tid)
     assert later != original
     # Exercise both the historic lazy-image attribute and ordinary canonical links.
     attr = "data-src" if peer.legacy else "src"
     text = f'<img {attr}="/api/v2{task}/attachments/{retained}"> {COMMENT}'
-    comment = peer(task + "/comments", dict(comment=text), 201, actor=present)
+    with finish_metadata(db, peer, task):
+        comment = peer(task + "/comments", dict(comment=text), 201, actor=present)
     assert comment["comment"] == text
     peer(task + "/routine/progress", dict(date=progress["date"], revision=progress["revision"], amount=2),
          actor=present)
@@ -337,10 +371,12 @@ def fail_at_commit(db):
 
 def commit_failure(db, files, writer, peer):
     root, task, path = setup(writer)
-    fid, aid = writer.upload(files, int(task.split("/")[-1]))
+    with finish_metadata(db, writer, task):
+        fid, aid = writer.upload(files, int(task.split("/")[-1]))
     v = path_of(path, writer(path, save()))
     image = v + f"/files/{fid}"
-    peer(task + f"/attachments/{aid}", code=204, method="DELETE")
+    with finish_metadata(db, peer, task):
+        peer(task + f"/attachments/{aid}", code=204, method="DELETE")
     peer(task, [change("title", AFTER)], method="PATCH")
     operation = apply(peer(v + "/preview"))
     before = persisted(db, root)
