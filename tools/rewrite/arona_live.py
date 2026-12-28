@@ -41,6 +41,7 @@ CHECKPOINTS = {
         "ready", "the restored profile enabled delegation", "both segment investigators overlapped",
         "the continued segment reused both findings",
     ],
+    "site-menu": ["ready"],
     "steer": [
         "ready", "original model stream held for steering",
         "ordered instructions each reached the model once",

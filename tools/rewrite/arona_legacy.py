@@ -73,7 +73,7 @@ def main(evidence_name, suite="controls"):
     verify_lab()
     lab = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
     assert evidence_name.startswith("arona-legacy-") and Path(evidence_name).name == evidence_name
-    assert suite in ("controls", "dock", "pending-draft", "compass-edit", "unread")
+    assert suite in ("controls", "dock", "pending-draft", "compass-edit", "unread", "site-menu")
     evidence = lab / evidence_name
     evidence.mkdir()
     engine = "chromium"

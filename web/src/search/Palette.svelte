@@ -233,6 +233,11 @@
 	}
 	function navigate(event: KeyboardEvent) {
 		if (composing || event.isComposing || event.keyCode === 229) return
+		if (event.key === 'Escape') {
+			event.preventDefault()
+			if (!event.repeat) dismiss()
+			return
+		}
 		if (event.key === 'Enter') {
 			event.preventDefault()
 			if (!event.repeat && (!loading || active?.href || active?.kind === 'new')) accept(active)

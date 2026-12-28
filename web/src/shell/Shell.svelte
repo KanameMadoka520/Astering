@@ -232,12 +232,20 @@
 	const phone = new MediaQuery('max-width: 767px')
 	let showLinks = $state(false)
 	let showOptions = $state(false)
+	let conversationMenuPath: string | undefined
 	function openMenu() {
 		routeGate?.cancel()
 		if (!menu?.isConnected || menu.open) return
+		conversationMenuPath = route.name === 'ai' ? nav.url.href : undefined
 		flushSync(() => (showLinks = true))
 		menu.showModal()
 	}
+	$effect(() => {
+		const path = nav.url.href
+		untrack(() => {
+			if (conversationMenuPath && path !== conversationMenuPath) menu?.close()
+		})
+	})
 	let deviceSupported = $state(false),
 		deviceFailed = $state(false)
 	onMount(() => {
@@ -444,7 +452,12 @@
 		opener = undefined
 		popup = undefined
 		void tick().then(() => {
-			if (popup || document.querySelector('dialog[open]')) return
+			if (popup) return
+			if (menu?.open && last?.isConnected && menu.contains(last)) {
+				last.focus({ preventScroll: true })
+				return
+			}
+			if (document.querySelector('dialog[open]')) return
 			if (last?.isConnected && last.getClientRects().length && !last.closest('dialog:not([open])')) {
 				if (document.activeElement === document.body || wasGuide) last.focus({ preventScroll: true })
 				return
@@ -464,7 +477,9 @@
 			const control = source ?? document.activeElement
 			opener = control instanceof HTMLElement && control !== document.body ? control : undefined
 		}
-		menu?.close()
+		const nestedSearch =
+			which === 'search' && route.name === 'ai' && menu?.open && source instanceof HTMLElement && menu.contains(source)
+		if (!nestedSearch) menu?.close()
 		account?.close()
 		if (which === 'guide') hideWelcome()
 		popup = which
@@ -533,6 +548,9 @@
 	onfocusin={clearHomeKey}
 	oncompositionstart={clearHomeKey}
 />
+{#snippet notificationBell()}
+	<Bell {lang} {session} {online} open={notificationsOpen} onOpen={() => (notificationsOpen = true)} />
+{/snippet}
 {#snippet globalTools()}
 	{#if !session.guest && !masked}
 		<button
@@ -784,8 +802,8 @@
 	{#if !online}<span role="status" class="offline" title={zh ? '离线' : 'Offline'}>
 			<WifiOff size={16} /><span>{zh ? '离线' : 'Offline'}</span>
 		</span>{/if}
-	{#if !session.guest && !masked}
-		<Bell {lang} {session} {online} open={notificationsOpen} onOpen={() => (notificationsOpen = true)} />
+	{#if !session.guest && !masked && !(route.name === 'ai' && showLinks)}
+		{@render notificationBell()}
 	{/if}
 	<Control {session} {lang} {nav} shortcut={!masked && !session.guest} />
 	{#if !masked && !session.guest && route.name !== 'ai'}
@@ -1195,7 +1213,10 @@
 	class="side"
 	aria-label={zh ? '导航' : 'Navigation'}
 	onclose={() => {
-		if (!menu?.open) showLinks = false
+		if (!menu?.open) {
+			showLinks = false
+			conversationMenuPath = undefined
+		}
 	}}
 >
 	{#if showLinks || popup === 'guide'}
@@ -1213,15 +1234,20 @@
 				<button
 					class="action nav-account"
 					aria-haspopup="dialog"
-					onclick={() => {
-						menu?.close()
+					onclick={(e) => {
+						e.currentTarget.focus({ preventScroll: true })
 						showAccount()
 					}}
 				>
 					<UserRoundCog size={20} />{labels.account}
 				</button>
 			{/if}
-			{#if !session.guest && !masked}<div class="shortcuts-primary">{@render globalTools()}</div>{/if}
+			{#if !session.guest && !masked}
+				<div class="shortcuts-primary">
+					{@render globalTools()}
+					{#if route.name === 'ai' && showLinks}{@render notificationBell()}{/if}
+				</div>
+			{/if}
 			{@render links(true)}
 		</nav>
 	{/if}
@@ -1572,6 +1598,10 @@
 		text-decoration: none;
 		overflow-wrap: anywhere;
 		line-height: 1.28;
+	}
+	.side .shortcuts-primary :global(.bell) {
+		min-width: 44px;
+		min-height: 44px;
 	}
 	nav a:hover {
 		background: var(--dim);
