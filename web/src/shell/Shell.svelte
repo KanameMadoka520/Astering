@@ -11,6 +11,7 @@
 	import { onMount, untrack, flushSync } from 'svelte'
 	import { MediaQuery } from 'svelte/reactivity'
 	import RailProjects from './RailProjects.svelte'
+	import RailSize from './RailSize.svelte'
 	import { getNativeAndroidClientInfo, openNativeAndroidClientSettings } from '../native/bridge'
 	import { provideTracking } from '../time/gate'
 	import { createQuery } from '@tanstack/svelte-query'
@@ -162,6 +163,7 @@
 	let online = $state(navigator.onLine),
 		expanded = $state(readPreference('rail', ['open', 'closed'], 'closed') === 'open')
 	let masked = $state(false)
+	let railWidth = $state(245)
 	let scheduledDeletion = $derived(!masked && !session.guest && scheduled(session.user.deletion_scheduled_at))
 	let deletionHint = $derived(
 		zh ? '账号待注销，查看或撤销申请' : 'Account deletion pending. Review or cancel.',
@@ -635,9 +637,17 @@
 	{/await}
 {/if}
 <div class="below">
-	<nav id="rail" class={{ expanded }} aria-label={zh ? '主导航' : 'Main navigation'}>
+	<nav
+		id="rail"
+		class={{ expanded }}
+		style:width={expanded && !mobile.current ? railWidth + 'px' : undefined}
+		aria-label={zh ? '主导航' : 'Main navigation'}
+	>
 		{#if !mobile.current}{@render links(expanded)}{/if}
 	</nav>
+	{#if !session.guest}
+		<RailSize {session} {zh} visible={expanded && !mobile.current && !masked} bind:width={railWidth} />
+	{/if}
 	<main>
 		{#if route.name === 'ai'}
 			{#await import('../conversations/Conversations.svelte')}
