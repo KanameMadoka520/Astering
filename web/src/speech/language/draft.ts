@@ -54,3 +54,50 @@ export function offerVoiceDraft(value: string) {
 
 // Resolve a demonstrative only from the visible route. No arbitrary query,
 // title, body text or hidden parent page becomes part of a chat draft.
+export type DraftLink = { path: string; label: string }
+
+export function draftReference(input: string, url: URL, zh: boolean): DraftLink | undefined {
+	if (!offerVoiceDraft(input)) return
+	const text = input.normalize('NFKC').replace(/([\p{Script=Han}])\s+(?=[\p{Script=Han}])/gu, '$1')
+	function link(base: string, id: string, label: string) {
+		if (!/^[1-9]\d*$/u.test(id) || !Number.isSafeInteger(Number(id))) return
+		return { path: base + id, label: label + ' #' + id }
+	}
+	const path = url.pathname
+	const project = /^\/projects\/([1-9]\d*)(?:\/(?:[1-9]\d*|settings\/(?:share|background)))?\/?$/u.exec(path)
+	const task = /^\/tasks\/(\d+)\/?$/u.exec(path)
+	const overlay = url.searchParams.getAll('task')
+	if (task || overlay.length) {
+		if (!/这[个条项]任务|当前的?任务|\b(?:this|current) task\b/iu.test(text)) return
+		if (task && !overlay.length) return link('/tasks/', task[1], zh ? '任务' : 'Task')
+		if (project && overlay.length === 1) return link('/tasks/', overlay[0], zh ? '任务' : 'Task')
+		return
+	}
+	if (project && /这[个项]项目|当前的?项目|本项目|\b(?:this|current) project\b/iu.test(text))
+		return link('/projects/', project[1], zh ? '项目' : 'Project')
+	const note = /^\/notes\/(\d+)\/?$/u.exec(path)
+	if (
+		note &&
+		/这(?:篇|份|条|个)(?:笔记|文章|录音|转录)|当前的?(?:笔记|文章)|\b(?:this|current) (?:note|article|transcript)\b/iu.test(
+			text,
+		)
+	)
+		return link('/notes/', note[1], zh ? '笔记' : 'Note')
+	const space = /^\/compass\/spaces\/(\d+)\/?$/u.exec(path)
+	if (space && /这个(?:星图)?空间|当前的?(?:星图)?空间|\b(?:this|current) (?:compass )?space\b/iu.test(text))
+		return link('/compass/spaces/', space[1], zh ? '星图空间' : 'Space')
+}
+
+export function visibleReference(input: string, url: URL, zh: boolean) {
+	if (url.origin !== location.origin) return
+	const reference = draftReference(input, url, zh)
+	if (!reference) return
+	const node = document.querySelector<HTMLElement>('[data-voice-reference="' + reference.path + '"]')
+	if (
+		!node?.isConnected ||
+		node.closest('[inert], [hidden], [aria-hidden=true]') ||
+		!node.getClientRects().length
+	)
+		return
+	return reference
+}

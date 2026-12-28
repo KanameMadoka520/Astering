@@ -13,6 +13,7 @@ import { SvelteMap } from 'svelte/reactivity'
 class Composition {
 	readonly queue = new Steering()
 	text = $state('')
+	voiceRevision = $state(0)
 	failure = $state('')
 	attempt = $state.raw<{ request: string; token: string; text: string }>()
 	pending = $state(false)
@@ -108,6 +109,34 @@ export function composition(session: Session, id: string, initial = '') {
 	const created = new Composition(initial)
 	drafts.set(id, created)
 	return created
+}
+function voiceBusy(draft: Composition | undefined) {
+	return !!(
+		draft?.attempt ||
+		draft?.pending ||
+		draft?.sending ||
+		draft?.keepEarlier ||
+		draft?.parked !== undefined ||
+		draft?.failure
+	)
+}
+
+// A local draft must never alter the identity of an in-flight message or
+// dispatch a task. Run route guards first and re-check the login afterwards.
+export function appendVoiceDraft(session: Session, id: string, text: string, enter: () => boolean) {
+	if (session.signal.aborted || session.guest || !text.trim()) return 'blocked'
+	const drafts = buffers.get(session)
+	const current = drafts?.get(id)
+	if ((id && !current) || voiceBusy(current)) return 'blocked'
+	const original = current?.text ?? ''
+	const next = original ? original + '\n\n' + text : text
+	if (next.length > 12000) return 'full'
+	if (!enter() || session.signal.aborted) return 'stayed'
+	const target = composition(session, id)
+	if ((current && target !== current) || target.text !== original || voiceBusy(target)) return 'blocked'
+	target.text = next
+	target.voiceRevision++
+	return 'inserted'
 }
 export function hasUnsent(session: Session): boolean {
 	for (const draft of buffers.get(session)?.values() ?? []) {

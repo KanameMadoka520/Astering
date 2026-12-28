@@ -92,6 +92,20 @@
 .voice-unit .v-body:empty {
 	display: none;
 }
+.voice-unit .v-drafts {
+	display: grid;
+	gap: 6px;
+	grid-template-columns: minmax(0, 1fr);
+}
+.voice-unit .v-drafts .action {
+	min-height: 44px;
+	height: auto;
+	padding: 8px 12px;
+	justify-content: flex-start;
+	white-space: normal;
+	text-align: start;
+	line-height: 1.4;
+}
 .voice-unit .v-body p {
 	margin: 0;
 }

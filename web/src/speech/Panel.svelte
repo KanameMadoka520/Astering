@@ -15,7 +15,8 @@
 	import { activityLog, traceFor, resultFor } from './diagnostics'
 	import { outcome as traceOutcome, type CommandTrace, type TraceResult } from './trace'
 	import TracePane from './TracePane.svelte'
-	import { offerVoiceDraft } from './language/draft'
+	import { offerVoiceDraft, sensitiveSpeech, visibleReference, type DraftLink } from './language/draft'
+	import { appendVoiceDraft } from '../conversations/composition.svelte'
 	import { stageDraft } from '../notes/handoff'
 	import { liveCommands, liveDictation } from './captions'
 	import { VoiceCapture, type Recognizer, type Stage, type Mode } from './record'
@@ -103,8 +104,58 @@
 	let commandBox = $state<HTMLInputElement>(),
 		choiceList = $state<HTMLOListElement>()
 	let draft = $state('')
+	let draftPage = $state<URL>()
+	let reference = $state.raw<DraftLink>()
+	$effect(() => {
+		if (!draft || draftPage === nav?.url) return
+		draft = heard = output = ''
+		reference = undefined
+	})
+	function append(link?: DraftLink) {
+		if (busy || !nav || !draft || nav.url !== draftPage || signal.aborted || !offerVoiceDraft(draft)) return
+		if (link && visibleReference(draft, nav.url, zh)?.path !== link.path) {
+			reference = undefined
+			problem = zh
+				? '此页已不可引用。可以只加入文字。'
+				: 'The page is no longer available. You can add just the text.'
+			return
+		}
+		const here = nav.current.name === 'ai'
+		const ids = nav.url.searchParams.getAll('chat')
+		const id = here ? (ids[0] ?? '') : ''
+		const editor = document.querySelector<HTMLElement>('#main-content [data-voice-chat]')
+		if (
+			here &&
+			(ids.length > 1 || !editor || editor.dataset.voiceChat !== id || !editor.getClientRects().length)
+		) {
+			problem = zh
+				? '请等当前对话就绪后重试。'
+				: 'Wait for this conversation to become available, then try again.'
+			return
+		}
+		const value = link ? draft + '\n\n[' + link.label + '](' + link.path + ')' : draft
+		const status = appendVoiceDraft(session, id, value, () => {
+			if (here) return true
+			nav.go('/ai')
+			return nav.url.href === new URL('/ai', location.origin).href
+		})
+		if (status === 'inserted') {
+			onclose()
+			return
+		}
+		problem =
+			status === 'stayed'
+				? messages.stayed[locale]
+				: status === 'full'
+					? zh
+						? '草稿没有足够空间，请缩短内容或另开对话。'
+						: 'The draft is full. Shorten it or start a separate chat.'
+					: zh
+						? '现有草稿暂时无法编辑。请稍后再试或另开对话。'
+						: 'The current draft is busy. Try again later or start a separate chat.'
+	}
 	function transfer() {
-		if (busy || !nav || !draft || !offerVoiceDraft(draft)) return
+		if (busy || !nav || !draft || nav.url !== draftPage || signal.aborted || !offerVoiceDraft(draft)) return
 		const dispose = stageDraft(session, draft)
 		const target = '/ai?source=voice'
 		nav.go(target)
@@ -370,12 +421,27 @@
 					onclose()
 					return false
 				case 'blocked':
-					output = messages.blocked[locale]
-					if (typeof input === 'string' && offerVoiceDraft(input)) {
+					if (typeof input === 'string' && sensitiveSpeech(input)) {
+						heard = ''
+						problem = zh
+							? '指令可能含有敏感信息或链接，请去掉后再试。'
+							: 'This command may contain sensitive details or a link. Remove them and try again.'
+						return false
+					}
+					if (
+						typeof input === 'string' &&
+						!session.guest &&
+						nav.url.href === previous &&
+						offerVoiceDraft(input)
+					) {
 						small = false
+						output = zh ? '可加入阿罗娜草稿，确认后再发送。' : 'Review your draft in Arona before sending.'
+						draftPage = nav.url
+						reference = visibleReference(input, nav.url, zh)
 						draft = input
 						return false
 					}
+					output = messages.blocked[locale]
 					break
 				case 'settings':
 					show = true
@@ -841,7 +907,7 @@
 				<button class="action" onclick={cancel}>{zh ? '取消' : 'Cancel'}</button>
 			</div>
 		{/if}
-		{#if heard}<p class="v-heard" title={heard}>{heard}</p>{/if}
+		{#if heard && (ondictate || !sensitiveSpeech(heard))}<p class="v-heard" title={heard}>{heard}</p>{/if}
 		{#if output}
 			<div class="v-receipt">
 				<p class="v-output" role="status">{output}</p>
@@ -855,9 +921,19 @@
 		{#if problem}<p role="alert">{problem}</p>{/if}
 		{#if !small}
 			{#if draft && !busy}
-				<button class="action solid" data-voice-draft onclick={transfer}>
-					{zh ? '新建阿罗娜草稿，不会自动发送' : 'Create Arona draft without sending'}
-				</button>
+				<div class="v-drafts">
+					<button class="action solid" data-navigation-draft onclick={() => append()}>
+						<span>{zh ? '追加到草稿 · 只加文字' : 'Append text to draft'}</span>
+					</button>
+					{#if reference}
+						<button class="action frame" data-navigation-draft-link onclick={() => append(reference)}>
+							<span>{zh ? '追加文字和链接 · ' : 'Append text and link · '}{reference.label}</span>
+						</button>
+					{/if}
+					<button class="action frame" data-voice-draft onclick={transfer}>
+						<span>{zh ? '另开对话 · 只加文字' : 'New conversation · Text only'}</span>
+					</button>
+				</div>
 			{/if}
 			{#if result?.choices.length}
 				<ol bind:this={choiceList}>
@@ -1133,6 +1209,9 @@
 						disabled={loading}
 						readonly={working}
 						onkeydown={focusChoice}
+						oninput={() => {
+							if (draft) draft = heard = output = problem = ''
+						}}
 						bind:value={text}
 						placeholder={zh ? '试试“打开明天的日历”' : 'Try “Open my calendar tomorrow”'}
 					/>

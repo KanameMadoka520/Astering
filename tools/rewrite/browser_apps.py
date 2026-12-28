@@ -32,6 +32,7 @@ FLOWS = {
     "daylight": "appearance-pages.mjs",
     "dayBoard": "appearance-pages.mjs",
     "spoken": "appearance-pages.mjs",
+    "spoken-draft": "appearance-pages.mjs",
     "largeType": "appearance-pages.mjs",
     "driveAccess": "appearance-pages.mjs",
     "driveWait": "appearance-pages.mjs",
@@ -97,7 +98,8 @@ def main():
     parser.add_argument("--isolated", action="store_true", help="use a private Linux loopback network")
     args = parser.parse_args()
     if args.isolated and (
-        args.engine != "chromium" or args.flow not in ("start-reload", "dayBoard", "draft-reload", "shell", "spoken")
+        args.engine != "chromium"
+        or args.flow not in ("start-reload", "dayBoard", "draft-reload", "shell", "spoken", "spoken-draft")
     ):
         parser.error("--isolated is limited to Chromium functional tests using one loopback origin")
     verify_lab()

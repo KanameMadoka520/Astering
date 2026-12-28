@@ -417,6 +417,15 @@
 		void tick().then(fit)
 		return true
 	}
+	$effect(() => {
+		if (!draft.voiceRevision) return
+		untrack(() => {
+			tidy.edited()
+			void tick().then(() => {
+				if (alive) fit()
+			})
+		})
+	})
 	function fit() {
 		if (!box) return
 		box.style.height = 'auto'
@@ -654,6 +663,7 @@
 		void perform({ review: body })
 	}
 	function onKey(e: KeyboardEvent) {
+		if (!running && !list.length) return
 		if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229 || e.shiftKey || e.altKey) return
 		if (matchMedia('(pointer:coarse)').matches && !e.ctrlKey && !e.metaKey) return
 		e.preventDefault()
@@ -985,29 +995,31 @@
 			</button>
 		{/if}
 		<TidyStatus {tidy} {zh} />
-		<div class="ar-composer">
-			{#if chat.compacting || running || list.length || draft.text}
-				<textarea
-					rows="1"
-					bind:this={box}
-					bind:value={draft.text}
-					maxlength={running ? 64000 : 12000}
-					readonly={pending && !draft.sending}
-					oninput={() => {
-						if (draft.sending) draft.editedAfterSend = true
-						tidy.edited()
-						fit()
-					}}
-					onkeydown={onKey}
-					aria-label={running ? (zh ? '补充指令' : 'Add instruction') : zh ? '发送消息' : 'Message Arona'}
-					placeholder={running
+		<div class="ar-composer" data-voice-chat={visible && !lock && !chat.compacting ? id : undefined}>
+			<textarea
+				rows="1"
+				bind:this={box}
+				bind:value={draft.text}
+				maxlength={running ? 64000 : 12000}
+				readonly={pending && !draft.sending}
+				oninput={() => {
+					if (draft.sending) draft.editedAfterSend = true
+					tidy.edited()
+					fit()
+				}}
+				onkeydown={onKey}
+				aria-label={running ? (zh ? '补充指令' : 'Add instruction') : zh ? '发送消息' : 'Message Arona'}
+				placeholder={running
+					? zh
+						? '补充这次任务的要求…'
+						: 'Add to the current request…'
+					: !list.length && !services.isPending
 						? zh
-							? '补充这次任务的要求…'
-							: 'Add to the current request…'
+							? '先写下草稿，选好模型后再发送…'
+							: 'Save a draft here. Select a model to send…'
 						: zh
 							? '告诉阿罗娜你想做什么…'
 							: 'Message Arona…'}></textarea>
-			{/if}
 			<div class="ar-row">
 				{#if visible && !chat.compacting}<Control
 						{session}
