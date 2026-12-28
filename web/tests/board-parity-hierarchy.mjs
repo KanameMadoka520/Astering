@@ -544,6 +544,126 @@ async function cardIndicators() {
 	}
 }
 
+async function cardClicks() {
+	const { project, view, first, second, parent } = fixture
+	const owner = await actor(1440)
+	const { page, read, press } = owner
+	const route = base + `/projects/${project}/${view}`
+	const source = lane(page, 'To-Do')
+	const item = (root, id) => legacy ? root.locator(`.task[data-task-id="${id}"]`) : card(root, id)
+	const leading = item(source, first)
+	const draft = item(source, second)
+	const destination = lane(page, 'Done')
+	const details = legacy ? page.locator('.task-view-container') : page.getByRole('dialog', { name: 'Task details', exact: true })
+	const writes = []
+	page.on('request', (request) => {
+		const path = new URL(request.url()).pathname
+		if (path.startsWith('/api/v2/') && ['PATCH', 'PUT', 'DELETE'].includes(request.method()))
+			writes.push([request.method(), path])
+	})
+	await page.goto(route)
+	await waitForBoard(page, leading, press)
+	await page.evaluate(() => (window.boardCardOrigin = true))
+	const body = leading.locator(legacy ? '.kanban-card__body' : '.metadata')
+	const rect = await body.boundingBox()
+	await body.click({ position: { x: rect.width - 6, y: rect.height - 4 } })
+	const opened = await details.waitFor({ timeout: 2400 }).then(() => true, () => false)
+	console.log(version, 'task detail opened by clicking card body', opened)
+	await page.screenshot({ path: join(folder, 'card-body-click.png') })
+	if (opened) {
+		await page.keyboard.press('Escape')
+		if (await details.isVisible()) await page.goBack()
+		await expect(details).toBeHidden()
+	}
+	await expect(leading).toBeVisible()
+	assert.equal(writes.length, 0)
+	await draft.locator(legacy ? '.task-id' : '.code').click({ modifiers: ['ControlOrMeta'] })
+	const completed = await item(destination, second).waitFor({ timeout: 2400 }).then(() => true, () => false)
+	console.log(version, 'control-click identifier moves the completed card to Done', completed)
+	await page.screenshot({ path: join(folder, 'card-modifier-click.png') })
+	assert(opened && completed)
+	assert.deepEqual(writes, [['PATCH', '/api/v2' + task(second)]])
+	assert.equal((await read(task(first))).done, false)
+	assert.equal((await read(task(second))).done, true)
+	assert.equal(await page.evaluate(() => window.boardCardOrigin), true)
+	await expect(details).toBeHidden()
+	await expect(draft).toHaveCount(0)
+	assert((await read(buckets(project, view))).items.find(({ title }) => title === 'Done').tasks.some(({ id }) => id === second))
+	await page.reload()
+	await waitForBoard(page, item(destination, second), press)
+	assert.equal(writes.length, 1)
+	if (!legacy) {
+		const title = leading.getByRole('button', { name: 'Inspect the card surface', exact: true })
+		await title.press('Enter')
+		await expect(details).toBeVisible()
+		await press(details.getByRole('button', { name: 'Close', exact: true }))
+		await expect(title).toBeFocused()
+
+		await leading.getByRole('button', { name: 'Source procedure', exact: true }).click({ modifiers: ['ControlOrMeta'] })
+		await expect(page.locator(`[data-open="${parent}"]`)).toBeFocused()
+		await expect(details).toBeHidden()
+		await leading.getByRole('button', { name: 'Move task Inspect the card surface', exact: true }).click()
+		const move = page.getByRole('dialog', { name: 'Move task', exact: true })
+		await expect(move).toBeVisible()
+		await press(move.getByRole('button', { name: 'Close', exact: true }))
+		await leading.locator('.code').click()
+		const rename = leading.locator('textarea')
+		await expect(rename).toBeFocused()
+		await body.click({ position: { x: rect.width - 6, y: rect.height - 4 }, modifiers: ['ControlOrMeta'] })
+		await expect(rename).toBeVisible()
+		await rename.press('Escape')
+		await expect(title).toBeFocused()
+		assert.equal(writes.length, 1)
+
+		await press(page.getByRole('button', { name: 'Mask for screenshot', exact: true }))
+		const privatePreview = page.getByRole('dialog', { name: 'Private screenshot preview', exact: true })
+		await expect(privatePreview).toBeVisible()
+		const masked = page.locator(`[data-card="${first}"] .redacted`)
+		await expect(masked).toBeVisible()
+		const behindPreview = await masked.boundingBox()
+		await page.keyboard.down('Control')
+		await page.mouse.click(behindPreview.x + behindPreview.width / 2, behindPreview.y + behindPreview.height / 2)
+		await page.keyboard.up('Control')
+		await expect(privatePreview).toBeVisible()
+		await expect(details).toBeHidden()
+		assert.equal(writes.length, 1)
+		assert.equal((await read(task(first))).done, false)
+
+		const peer = await actor(1440, 'editor')
+		const viewer = peer.page
+		const attempts = []
+		viewer.on('request', (request) => {
+			if (['PATCH', 'PUT', 'DELETE'].includes(request.method())) attempts.push(request.method())
+		})
+		await viewer.goto(route)
+		const readOnly = item(lane(viewer, 'To-Do'), first)
+		await waitForBoard(viewer, readOnly, peer.press)
+		await expect(readOnly.getByRole('checkbox')).toHaveCount(0)
+		await readOnly.locator('.code').click({ modifiers: ['ControlOrMeta'] })
+		const viewerDialog = viewer.getByRole('dialog', { name: 'Task details', exact: true })
+		await expect(viewerDialog).toBeHidden()
+		await readOnly.locator(`[data-open="${first}"]`).press('Enter')
+		await expect(viewerDialog).toBeVisible()
+		await viewer.screenshot({ path: join(folder, 'card-read-only-details.png') })
+		assert.deepEqual(attempts, [])
+		assert.equal((await peer.read(task(first))).done, false)
+		await peer.ctx.close()
+	}
+	await owner.ctx.close()
+	const phone = await actor(390)
+	await phone.page.goto(route)
+	const phoneCard = item(lane(phone.page, 'To-Do'), first)
+	await waitForBoard(phone.page, phoneCard, phone.press)
+	const phoneBody = phoneCard.locator(legacy ? '.kanban-card__body' : '.metadata')
+	const phoneRect = await phoneBody.boundingBox()
+	await phoneBody.tap({ position: { x: phoneRect.width - 6, y: phoneRect.height - 4 } })
+	await expect(legacy ? phone.page.locator('.task-view-container') : phone.page.getByRole('dialog', { name: 'Task details', exact: true })).toBeVisible()
+	await phone.page.screenshot({ path: join(folder, 'card-body-tap-390.png') })
+	assert.equal((await phone.read(task(first))).done, false)
+	await phone.ctx.close()
+	console.log(version, 'pointer body, targeted modifier, normal controls, and touch PASS')
+}
+
 try {
 	if (suite === 'columns') {
 		await sourcePermissions()
@@ -552,6 +672,7 @@ try {
 	else if (suite === 'recurrence') await recurringDrop()
 	else if (suite === 'speech') await boardSpeech()
 	else if (suite === 'indicators') await cardIndicators()
+	else if (suite === 'card-clicks') await cardClicks()
 	else assert.fail('Unknown board workflow')
 	assert.deepEqual(outside, [])
 } finally {

@@ -101,13 +101,33 @@
 		}
 		return count ? checked + '/' + count : ''
 	})
-	const select = (event: MouseEvent) => {
+	function openTask() {
+		board.open(lane, task)
+		beginFields()
+	}
+	function toggleTask() {
+		if (!drag.suppress && checkable && !pending) void board.toggle(task)
+	}
+	function select(event: MouseEvent) {
 		if (drag.suppress || board.mask) return
-		if ((event.ctrlKey || event.metaKey) && checkable) void board.toggle(task)
-		else {
-			board.open(lane, task)
-			beginFields()
-		}
+		if ((event.ctrlKey || event.metaKey) && checkable) toggleTask()
+		else openTask()
+	}
+	function selectBody(event: MouseEvent) {
+		if (
+			drag.suppress || board.mask || row.context || editing || event.defaultPrevented || event.shiftKey || event.altKey
+		)
+			return
+		if (!(event.target instanceof Element) || event.target.closest('button,a,input,select,textarea,[contenteditable]'))
+			return
+		if (event.ctrlKey || event.metaKey) toggleTask()
+		else if (document.getSelection()?.isCollapsed !== false) openTask()
+	}
+	function rename(event: MouseEvent) {
+		if (drag.suppress) return
+		if (event.detail > 0 && (event.ctrlKey || event.metaKey)) {
+			if (!event.shiftKey && !event.altKey) toggleTask()
+		} else startEdit()
 	}
 	function move() {
 		if (!drag.suppress && !pending && writable && board.manual) {
@@ -131,6 +151,7 @@
 	}
 </script>
 
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (The task title button offers keyboard access to the same action.) -->
 <article
 	class={[
 		'card',
@@ -150,6 +171,7 @@
 	aria-label={name}
 	aria-busy={pending}
 	data-card={row.context ? undefined : task.id}
+	onclick={selectBody}
 >
 	{#if !row.context && !board.mask && !compact && !ledger && task.cover_image_attachment_id && board.display.showCovers && board.props.getcover}
 		<Cover {board} {task} fetchCover={board.props.getcover} />
@@ -202,9 +224,7 @@
 					aria-disabled={pending}
 					title={toggleLabel}
 					aria-label={toggleLabel + ' ' + name}
-					onclick={() => {
-						if (!pending) void board.toggle(task)
-					}}
+					onclick={toggleTask}
 				>
 					<span class={{ routine }}>
 						{#if done}<Check size={14} strokeWidth={3} />{/if}
@@ -264,7 +284,7 @@
 					<button
 						class="code rename"
 						aria-disabled={pending}
-						onclick={startEdit}
+						onclick={rename}
 						aria-label={t('rename') + ' ' + name}
 						title={t('rename') + ' · F2'}
 					>

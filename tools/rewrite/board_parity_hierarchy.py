@@ -144,13 +144,31 @@ def indicators(origin, _db):
                 full=ids['Has a description'], placeholder=ids['Empty paragraph'], empty=ids['No description'])
 
 
+def card_clicks(origin, _db):
+    req, owner, reader = clients(origin + '/api', ('reader', 'editor'))
+    with owner, reader:
+        project = req('/projects', {'title': 'Task card activation'}, status=201)['id']
+        req(f'/projects/{project}/users', {'username': 'editor', 'permission': 0}, status=201)
+        view = next(row for row in req(f'/projects/{project}')['views'] if row['view_kind'] == 'kanban')
+        lanes = req(f'/projects/{project}/views/{view["id"]}/buckets')['items']
+        parent_lane = next(row['id'] for row in lanes if row['title'] == 'Doing')
+        tasks = req(f'/projects/{project}/tasks/bulk', {'tasks': [
+            {'title': 'Inspect the card surface', 'bucket_id': view['default_bucket_id']},
+            {'title': 'Complete from the identifier', 'bucket_id': view['default_bucket_id']},
+            {'title': 'Source procedure', 'bucket_id': parent_lane},
+        ]}, status=201)['tasks']
+        first, second, parent = (row['id'] for row in tasks)
+        req(f'/tasks/{parent}/relations', {'other_task_id': first, 'relation_kind': 'subtask'}, status=201)
+    return dict(project=project, view=view['id'], first=first, second=second, parent=parent)
+
+
 def main():
     options = argparse.ArgumentParser(description=__doc__)
     options.add_argument('output', type=Path)
     options.add_argument('web', type=Path)
     options.add_argument('--version', choices=('both', 'legacy', 'candidate'), default='both')
     setups = {'columns': fixture, 'relations': relations, 'recurrence': recurrence, 'speech': speech,
-              'indicators': indicators}
+              'indicators': indicators, 'card-clicks': card_clicks}
     options.add_argument('--case', choices=tuple(setups), default='columns')
     args = options.parse_args()
     verify_lab()
