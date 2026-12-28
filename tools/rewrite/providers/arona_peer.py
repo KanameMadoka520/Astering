@@ -102,6 +102,8 @@ class Peer(BaseHTTPRequestHandler):
             or self.steering_request(request, messages, prompt)
             or self.automation_request(request, messages, prompt)
             or self.compass_request(request, messages, prompt)
+            or self.board_request(request, messages, prompt)
+            or self.tasks_request(request, messages, prompt)
             or self.background_request(request, messages, prompt)
         ):
             return
@@ -295,6 +297,71 @@ class Peer(BaseHTTPRequestHandler):
                 self.reply(request, COMPASS_FINAL)
             else:
                 self.send_error(504)
+        return True
+
+    def board_request(self, request, messages, prompt):
+        match = re.fullmatch(r"Move fixture card (\d+) to the head of project (\d+) view (\d+) lane (\d+)\.", prompt)
+        if not match:
+            return False
+        task, project, view, lane = map(int, match.groups())
+        scope = dict(project_id=project, view_id=view, bucket_id=lane)
+        last = messages[-1]
+        if last["role"] != "tool":
+            self.reply(request, "", tool_call("board-find-read", "find_tools", {"query": "list_view_tasks"}))
+            return True
+        call = last.get("tool_call_id")
+        result = json.loads(last["content"])
+        if call == "board-find-read" and [t["name"] for t in result.get("tools", [])] == ["list_view_tasks"]:
+            self.reply(request, "", tool_call("board-read", "invoke_tool", {"name": "list_view_tasks", "arguments": scope}))
+        elif call == "board-read" and result.get("total") == 60 and result.get("items"):
+            print("read live board order", flush=True)
+            self.reply(request, "", tool_call("board-find-write", "find_tools", {"query": "reorder_view_tasks"}))
+        elif call == "board-find-write" and [t["name"] for t in result.get("tools", [])] == ["reorder_view_tasks"]:
+            stored = json.loads(next(msg["content"] for msg in messages if msg.get("tool_call_id") == "board-read"))
+            args = dict(scope, task_ids=[task], after_task_id=0, before_task_id=stored["items"][0]["id"],
+                        order_version=stored["order_version"])
+            print("proposed reorder with live scope version", flush=True)
+            self.reply(request, "", tool_call("board-write", "invoke_tool", {"name": "reorder_view_tasks", "arguments": args}))
+        elif (
+            call == "board-write" and result.get("manual_order_saved") is True
+            and result.get("task_ids") == [task] and all(result.get(key) == value for key, value in scope.items())
+        ):
+            print("verified board order receipt", flush=True)
+            if await_mode("release-board-order"):
+                self.reply(request, "The card moved to the first position in its column.")
+            else:
+                self.send_error(504)
+        else:
+            print("board fixture rejected", call, result.get("error_code"), flush=True)
+            self.send_error(400)
+        return True
+
+    def tasks_request(self, request, messages, prompt):
+        create = re.fullmatch(r"Create a fixture card for project (\d+) lane (\d+)\.", prompt)
+        complete = re.fullmatch(r"Complete fixture card (\d+)\.", prompt)
+        if create:
+            tool, operation = "create_task", "creation"
+            args = dict(project_id=int(create[1]), bucket_id=int(create[2]), title="Fixture card created by Arona")
+        elif complete:
+            tool, operation = "update_task", "completion"
+            args = dict(id=int(complete[1]), done=True)
+        else:
+            return False
+        last = messages[-1]
+        if last["role"] != "tool":
+            self.reply(request, "", tool_call("task-find", "find_tools", {"query": tool}))
+            return True
+        call = last.get("tool_call_id")
+        result = json.loads(last["content"])
+        if call == "task-find" and [t["name"] for t in result.get("tools", [])] == [tool]:
+            print(f"reviewed fixture card {operation}", flush=True)
+            self.reply(request, "", tool_call("task-write", "invoke_tool", {"name": tool, "arguments": args}))
+        elif call == "task-write" and result.get("verified") is True and isinstance(result.get("id"), int):
+            print(f"verified fixture card {operation}", flush=True)
+            self.reply(request, f"The fixture card {operation} was verified.")
+        else:
+            print("task fixture rejected", call, result.get("error_code"), flush=True)
+            self.send_error(400)
         return True
 
     def background_request(self, request, messages, prompt):

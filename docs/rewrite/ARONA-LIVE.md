@@ -24,6 +24,12 @@ Chromium 390 像素在普通服务的活动回合中连续输入两条补充。�
 
 Chromium 1440 和 390 像素各打开一个只含一条记录的独立星图库。隔离模型先发现 `create_compass_entry`，随后提出写入。真实审核确认空间、标题及正文一致，批准前库里仍只有一条。批准后收起浮窗时模型仍在等待，原资料库计数已变成二，新增条目出现，原条目节点仍在。未发生页面重载或额外任务、项目视图请求。真实回执指向新增条目，另一合成账户访问私有空间和新增条目均被拒绝。见 `${ASTERING_LAB_DIR}/arona-live-compass-chromium-1.log` 和同名目录内的两张截图。
 
+## 打开看板时新建、完成及排序任务
+
+Chromium 1440 像素在普通 gate123 服务上打开两页共 30 项。正常审核写入使用 `create_task`，批准前仍为 30 项，批准后原栏目显示 31 项，真实排序接口中新增编号只出现一次。一次看板刷新和一次已加载分页刷新完成同步。随后批准 `update_task` 的完成操作，任务从原栏目移到完成列，后端 `done` 为真，原栏目节点和浏览器文档保留。见 `${ASTERING_LAB_DIR}/arona-live-tasks-chromium-2.log` 及两张截图。
+
+排序场景用 60 项，提前加载前两页并在列内向下滚动。隔离模型用真实 `list_view_tasks` 读取当前顺序及版本，再提出将第三页最后一项移到列首。旧 gate123 原本会在审核前返回 `INVALID_TOOL_ARGUMENTS`，见 `${ASTERING_LAB_DIR}/arona-live-board-chromium-2.log`。修复后的普通 gate126 允许审核批准，原列及滚动容器保留，仍加载 50 项，只刷新打开列的第二页。新顺序和回执链接均回读，列表视图独立顺序不变。重载后从保存的新顺序重新显示首批 25 项。见 `${ASTERING_LAB_DIR}/arona-live-board-chromium-3.log` 及同名目录内的截图。该场景复跑时把 `ASTERING_TEST_PROFILE` 改为 `gate126` 或更新候选。
+
 ## 审核项目背景图片
 
 Chromium 1440 和 320 像素各用正常上传入口把合成 PNG 发送到独立会话。隔离模型读取实际附件来源，真实审核显示本地 JPEG 缩略图、原尺寸与项目可见性。批准前项目背景仍为空，页面没有写入回执。桌面批准后回执链接指向对应的网盘原件和项目背景设置，项目背景接口和网盘下载取得的字节均与上传一致。窄屏拒绝后项目背景仍为空，不出现网盘写入回执。另一个账户访问私有项目背景、会话附件和已批准的网盘文件都被拒绝。见 `${ASTERING_LAB_DIR}/arona-live-background-chromium-3.log` 和同名目录内的四张截图。
@@ -45,7 +51,7 @@ export ARONA_EVIDENCE="$ASTERING_LAB_DIR/arona-live-recheck" ENGINE=chromium
 flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu tools/rewrite/arona_live.py tools
 ```
 
-将 `tools` 换为 `branch` 可复跑压缩、分支与长回复。使用 `steer` 可复跑插话，`compass` 可复跑星图库，`background` 可复跑项目背景审批，`automation` 可复跑后台写工具。
+将 `tools` 换为 `branch` 可复跑压缩、分支与长回复。使用 `steer` 可复跑插话，`compass` 可复跑星图库，`background` 可复跑项目背景审批，`automation` 可复跑后台写工具。`tasks` 可复跑看板新增与完成，`board` 可复跑看板排序。
 
 ## .81 浏览器用例覆盖核对
 
@@ -56,11 +62,11 @@ flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu
 | E005 | 三引擎 `conversations-browser-*-upload{3,4}.log` 验证批量图片只问一次格式、拖贴、单文件失败重传。Chromium 与 WebKit `arona-files-*-8.log` 验证键盘入口、网盘引用、图片预览失败恢复与原件字节。 | 两组使用不同候选构建。当前普通进程未串行重演批量上传和键盘网盘引用的全部组合。 |
 | E006 | `arona-live-compass-chromium-1.log` 在 1440 和 390 以普通 Rust 服务审核并新建条目，资料库实时更新计数，无关任务接口未刷新。`arona-receipts-chromium-3.log` 在 390 验证真实条目更新和同页保留草稿，回执及审批用夹具。 | 草稿冲突还缺普通模型链路复演及 1440 星图编辑器验证。 |
 | E007 | `conversations-browser-chromium-dock6.log`、`firefox-dock5.log`、`webkit-dock4.log` 验证桌面键盘移动、调整大小、取消与复位，320 验证浮窗限制、最小化后草稿、单 SSE。 | 390 触屏滚动和刷新后恢复几何的旧组合未在当前构建复跑。 |
-| E008 | [看板联测](ASSISTANT-BOARD.md) 中应用级改名经实际工具执行，保留看板栏目节点。`arona-board-chromium-2.log` 验证从全页返回看板后卡片只出现一次，资源接口真实。`arona-live-tools-chromium-5.log` 验证普通服务的真实回执和返回运行页。 | 仍缺同一套看板上的增卡双分页、完成后移动到完成列及离开待办列表、打开任务详情时删除和两会话并行提交的逐项复演。 |
+| E008 | [看板联测](ASSISTANT-BOARD.md) 中应用级改名经实际工具执行，保留看板栏目节点。`arona-board-chromium-2.log` 验证从全页返回看板后卡片只出现一次。`arona-live-tasks-chromium-2.log` 验证普通 gate123 服务新增卡片后双分页局部刷新，实际完成任务移到完成列。 | 待办列表移出、任务详情打开时删除、并行会话，以及完成操作的网络次数还缺专项。 |
 | E009 | `arona-reading-chromium-6.log`、`arona-review-chromium-1.log`、`arona-live-branch-chromium-2.log` 验证 320/390 窄屏审核、模拟键盘仅缩小可见视口、长流式正文、输入节点和草稿。 | 768 横屏、浮窗软键盘、每种对话框遮挡未读和历史前进组合仍待复验。实机软键盘和触摸还需设备测试。 |
 | E010 | `arona-receipts-chromium-3.log` 核对 1440/390 的同页刷新，默认工具关闭另见模板专项。`arona-live-tools-chromium-5.log` 在普通服务执行真实 `update_note` 并保护草稿。 | 旧用例中的删除后关闭干净编辑器、笔记库新建与工具只读/禁用全组合未在正常模型链路复演。 |
 | E011 | `arona-review-chromium-1.log` 验证 1440/320 栏目删除预览、访问权限修订和批准按钮。`arona-live-background-chromium-3.log` 验证实际附件在 1440 审批写入并核对网盘字节，320 拒绝后背景仍为空。 | 正常模型链路使用上传原件。旧用例的受控网页来源另有内容来源与网络准入契约。 |
-| E012 | `arona-board-chromium-2.log` 在 1440/390 确认标题排序不跳变，点手动顺序后保留搜索词，并核对真实排序旧版本 409。 | `.81` 的两页均已加载、排序后保持栏目和滚动位置仍缺专项。旧用例另有窄屏中文场景。 |
+| E012 | `arona-board-chromium-2.log` 在 1440/390 确认标题排序不跳变，点手动顺序后保留搜索词，并核对真实排序旧版本 409。`arona-live-board-chromium-3.log` 以普通 gate126 服务验证真实排序审批、保留已加载两页和滚动位置。 | 真实审批双分页用例为 Chromium 1440。旧用例另有窄屏中文组合。 |
 | E013 | `arona-timeline-chromium-3.log` 验证图片回执正反例、活动与最终外链、浮窗站内跳转及真实删除后原件保留。`conversations-tape-{chromium,webkit}-new2.log` 验证长回复节点、选区和横滚。 | 新版呈现常规资料来源链接。提供方搜索卡片的原始 SVG、HTML 与私有推理保持不可见。 |
 | E014 | `arona-profiles-chromium-1.log` 验证 1440/390 保存后重开，并核对可用工具目录和实际发出的请求。`arona-live-tools-chromium-5.log` 验证只授权笔记工具时发生真实笔记修改。 | 中文 390 的星图读/写、同轮切换到项目和笔记后，对每一种目录组合的普通模型调用仍未逐个执行。 |
 | E015 | `arona-reading-chromium-6.log` 在 1440/390 实测后台未读、过期回执 409、一次回执故障后恢复。`arona-live-tools-chromium-5.log` 在 390 确认正常回复后台到达、返回后阅读才清除。 | 不同遮挡层、不同引擎的后台流式成功路径还未逐项复跑。 |

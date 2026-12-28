@@ -32,6 +32,13 @@ CHECKPOINTS = {
         "ready", "read sent background image", "proposed the actual image source", "verified project background",
         "read sent background image", "proposed the actual image source", "background approval declined",
     ],
+    "tasks": [
+        "ready", "reviewed fixture card creation", "verified fixture card creation",
+        "reviewed fixture card completion", "verified fixture card completion",
+    ],
+    "board": [
+        "ready", "read live board order", "proposed reorder with live scope version", "verified board order receipt",
+    ],
     "compass": [
         "ready", "compass discovery", "compass proposal", "verified compass receipt",
         "compass discovery", "compass proposal", "verified compass receipt",
