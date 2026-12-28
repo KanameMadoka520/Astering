@@ -121,3 +121,22 @@ calendar_capture flame python3 -B tools/rewrite/calendar/flame.py "$name"
 tools/rewrite/lab run python3 -B tools/rewrite/calendar_window.py pw139
 tools/rewrite/lab run python3 -B tools/rewrite/calendar_window.py pw139 --before pw137 --evidence calendar-window-repeat1
 ```
+
+### 首屏列宽与二次布局
+
+时间栅格等待容器首次测出非零宽度后再建立可见列、冲突组和时间槽。避免按 0 像素宽创建的窄版在桌面立即重建，同时等待宽度再应用首屏定位。没有修改事件日期或读写协议。
+
+同一台主机 `gate138`、独立数据副本及相同 16 页连读。用下列命令按 A/B/B/A 依次运行。两版本前端均须支持连读，打开第一天的 606 项折叠组，并实测首批 40 项及展开为 80 项。每次 4,242 项、6 次 GET、零横向溢出。计时单位为毫秒。
+
+| 构建 | 桌面进入这一周 | 390 像素、4 倍 CPU 降速和 768 Kbit/s、180 ms | 手机最长主线程任务 |
+| --- | --- | --- | --- |
+| pw140 | 509 / 483 | 1,917 / 1,974 | 185 / 167 |
+| pw141 | 434 / 471 | 1,914 / 1,916 | 139 / 161 |
+
+`cal-speed141ab` 和 `calendar141` 均退出 0。该组样本只支持减少重复布局，未证明大数据量首屏已无长任务。两份独立 CPU 采样在 `calendar-window-140a` 与 `calendar-window-141a`，计时时未打开分析器。首次交互加载与后续滚动分开统计。
+
+```bash
+tools/rewrite/lab run python3 -B tools/rewrite/calendar_window.py pw141 --before pw140 --before-batched --focus --evidence calendar-window-repeat2
+```
+
+`calendar141` 27 组均通过。Chromium、WebKit、Firefox 各回放 journey、actions、layouts、scaling、visual、recovery、extras、create。Chromium 单独完成 measure、trace、video。切换显示格式时，1366 和 320 像素各 8 次均为 0 次新日程读取。指定滚动轨迹录得 529 帧，最大帧间隔 33 ms，期间日程读取 0 次。此数值来自实验环境中的指定轨迹，不代表所有用户设备。

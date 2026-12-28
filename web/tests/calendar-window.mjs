@@ -15,7 +15,7 @@ assert.ok(
 )
 assert.match(db, /^rehearsal_[0-9a-f]{12}_b$/)
 assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/)
-const grouped = round === 1 || round === 2
+const grouped = round === 1 || round === 2 || process.env.WINDOW_BEFORE_BATCHED === '1'
 const profile = process.env.WINDOW_PROFILE === '1'
 const checkFocus = grouped && process.env.WINDOW_FOCUS === '1'
 const browser = await chromium.launch()

@@ -132,6 +132,7 @@ def browser(args, lab):
                 APP_EVIDENCE=str(out),
                 SYNTHETIC_LAB_LOGIN=os.environ["LAB_LOGIN"],
                 WINDOW_ROUND=str(i),
+                WINDOW_BEFORE_BATCHED="1" if args.before_batched else "0",
                 WINDOW_PROFILE="1" if args.profile else "0",
                 WINDOW_FOCUS="1" if args.focus or args.profile else "0",
             )
@@ -150,6 +151,11 @@ def main():
     parser.add_argument("after")
     parser.add_argument("--before")
     parser.add_argument(
+        "--before-batched",
+        action="store_true",
+        help="Expect both frontend builds to request 16 pages",
+    )
+    parser.add_argument(
         "--focus", action="store_true", help="Require visible cards after grouped reads"
     )
     parser.add_argument(
@@ -157,6 +163,8 @@ def main():
     )
     parser.add_argument("--evidence")
     args = parser.parse_args()
+    if args.before_batched and (not args.before or args.profile):
+        parser.error("--before-batched requires a comparison via --before")
     verify_lab()
     if args.before or args.profile:
         assert args.evidence and re.fullmatch("calendar-window-[a-z0-9-]{1,36}", args.evidence)

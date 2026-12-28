@@ -68,8 +68,12 @@
 	// The parent reads zoom from the current URL. Selecting a sibling date
 	// also replaces that URL. Invalidate placement only for a scale change.
 	let dense = $derived(width >= 820 && (compact || zoom < 75))
+	// A zero-width mount has no usable lane budget. Wait for the first
+	// viewport measurement instead of building a narrow layout and immediately
+	// discarding every column, slot and overlap group.
+	let measured = $derived(width > 0)
 	let data = $derived(
-		days.map((day, index) => {
+		(measured ? days : []).map((day, index) => {
 			const list = segments.get(day.date) ?? []
 			const minutes = duration(day)
 			const holiday = list.filter((e) => e.kind === 'all_day')
@@ -179,7 +183,7 @@
 			viewport = scroller,
 			range = days
 		const requested = at ? display.selected + 'T' + at : ''
-		if (!viewport || !range.length) return
+		if (!viewport || !range.length || !measured) return
 		const timezone = zone,
 			key = positionKey,
 			focus = focusNow
