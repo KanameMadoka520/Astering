@@ -53,6 +53,8 @@ CHECKPOINTS = {
         "automation received stored task receipt", "automation discovered task creation",
         "automation invoked task creation", "automation scope denied the write",
     ],
+    "sources": ["ready", "first protocol citation reply", "second protocol citation reply", "chat received both verified search receipts"],
+    "history": ["ready", "first checkpoint", "original model stream held for steering"],
     "delivery": ["ready", "original model stream held for steering"],
     "landscape": ["ready", "finished profile", "finished drive", "finished rename", "finished export", "finished image"],
     "files": ["ready", "three original images and text attachment reached the model"],
@@ -120,7 +122,7 @@ def main(suite):
         secret = secrets.token_hex(32)
         documents = {"token": secret.encode()}
         program = PEER.read_text()
-        if suite in ("files", "landscape", "scope"):
+        if suite in ("files", "landscape", "scope", "sources"):
             documents["common"] = program.encode()
             program = Path(__file__).with_name(f"arona_{suite}_peer.py").read_text()
         with private_peer(work, DOMAIN, program, documents) as (
@@ -132,6 +134,8 @@ def main(suite):
             )
             if suite in ("background", "files", "landscape"):
                 connection["input_types"] = ["text", "image"]
+            if suite == "sources":
+                connection["web_search_protocol"] = "openai-chat"
             permitted = dict(
                 user_id=users[0]["uid"], connection_id=CONNECTION,
                 protocol=connection["protocol"], base_url=BASE, address=host,

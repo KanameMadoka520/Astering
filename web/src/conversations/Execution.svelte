@@ -14,12 +14,17 @@
 	let usage = $derived(run.usage)
 	const cached = $derived(measured(run.steps))
 	let budget = $derived(run.context_status)
-	let links = $derived(
-		run.actions
-			?.flatMap((a) => a.search?.sources ?? [])
-			.map((source) => ({ ...source, url: safeLink(source.url) }))
-			.filter((s) => s.url) ?? [],
-	)
+	let links = $derived.by(() => {
+		const seen = new Set<string>()
+		return (run.actions ?? []).flatMap((action) =>
+			(action.search?.sources ?? []).flatMap((source) => {
+				const url = safeLink(source.url)
+				if (!url || seen.has(url.href)) return []
+				seen.add(url.href)
+				return [{ ...source, url }]
+			}),
+		)
+	})
 	let expanded = $state(false)
 	function progress(status?: string) {
 		if (status === 'completed') return zh ? '已完成' : 'Completed'
@@ -33,10 +38,10 @@
 	<details class="ar-sources">
 		<summary>{zh ? '参考资料' : 'Sources'} · {links.length}</summary>
 		<ol>
-			{#each links as item}
+			{#each links as item (item.url.href)}
 				<li>
-					<a href={item.url!.href} target="_blank" rel="noopener noreferrer">
-						{item.title || item.url!.hostname}
+					<a href={item.url.href} target="_blank" rel="noopener noreferrer">
+						{item.title || item.url.hostname}
 					</a>
 					{#if item.snippet}<small>{item.snippet}</small>{/if}
 				</li>

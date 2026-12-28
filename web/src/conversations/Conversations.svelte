@@ -91,6 +91,8 @@
 	type Command = 'create' | 'manage' | 'details' | 'rename' | 'erase' | 'export' | 'upload'
 	const current = createQuery(() => api.record(session, id))
 	let chat = $derived(current.data?.id === id && !denied(current.error) ? current.data : undefined)
+	let active = $derived(!!chat?.compacting || chat?.turns?.at(-1)?.status === 'running')
+	let targetActive = $derived(target.id === chat?.id ? active : target.running === true)
 	// A direct link in the compact reader needs only the requested conversation.
 	// Only the landing page renders recent titles with the directory closed.
 	let needsHistory = $derived(!id || (narrow ? inHistory : !hidden))
@@ -151,7 +153,13 @@
 		if (working) return
 		hideHistory()
 		failure = progress = ''
-		target = { id: item.id, title: item.title, pinned: item.pinned, archived: item.archived }
+		target = {
+			id: item.id,
+			title: item.title,
+			pinned: item.pinned,
+			archived: item.archived,
+			running: 'running' in item && item.running === true,
+		}
 		command = cmd
 		title = cmd === 'create' ? '' : (item.title ?? '')
 
@@ -165,6 +173,10 @@
 				? '图片总量超出浏览器排版容量，请改用 ZIP 导出。'
 				: 'Too many images to print. Export a ZIP instead.'
 		if (error instanceof Failure) {
+			if (error.status === 409 && command === 'erase')
+				return zh
+					? '对话已变化。请先核对当前状态，再删除会话。'
+					: 'The conversation changed. Check its current state before deleting it.'
 			if (error.status === 409)
 				return zh
 					? '记录已变化，或文件正在回收站中。请刷新记录后重试。'
@@ -230,6 +242,7 @@
 		})
 	}
 	function removeConversation() {
+		if (targetActive) return
 		const key = target.id!
 		const here = routeKey
 		void run(async (signal) => {
@@ -630,7 +643,7 @@
 						{nav}
 						{zh}
 						{fork}
-						busy={working || !!chat.compacting || chat.turns?.at(-1)?.status === 'running'}
+						busy={working || active}
 						covered={covered || inHistory || choosing}
 					/>
 				{/if}
@@ -725,6 +738,13 @@
 			<button class="icon-key" aria-label={zh ? '关闭' : 'Close'} onclick={dismiss}><X size={20} /></button>
 		</header>
 		{#if covered}{@render fault()}{/if}
+		{#if targetActive && (command === 'manage' || command === 'erase')}
+			<p class="ar-meta">
+				{zh
+					? '请在当前操作结束后删除这段对话。'
+					: 'Wait for the current operation to finish before deleting this conversation.'}
+			</p>
+		{/if}
 		{#if command === 'manage'}
 			{#if target.id === chat?.id}
 				<button class="action" onclick={() => show('details')}>
@@ -755,7 +775,7 @@
 						size={17}
 					/>{zh ? '归档' : 'Archive'}{/if}
 			</button>
-			<button class="action issue" disabled={working} onclick={() => show('erase', target)}>
+			<button class="action issue" disabled={working || targetActive} onclick={() => show('erase', target)}>
 				<Trash2 size={17} />{zh ? '删除' : 'Delete'}
 			</button>
 		{:else if command === 'create' || command === 'rename'}
@@ -795,7 +815,7 @@
 			<div class="ar-choices">
 				<button class="action" onclick={close}>{zh ? '取消' : 'Cancel'}</button><button
 					class="action ar-danger"
-					disabled={working}
+					disabled={working || targetActive}
 					onclick={removeConversation}
 				>
 					{zh ? '永久删除' : 'Delete permanently'}
