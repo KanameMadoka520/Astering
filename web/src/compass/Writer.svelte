@@ -78,7 +78,10 @@
 	let categoryInput = $state<HTMLInputElement>()
 	let quoteInput = $state<HTMLTextAreaElement>()
 	let tagInput = $state<HTMLInputElement>()
+	let tagProblem = $state<HTMLElement>()
 	let tag = $state(''),
+		tagIssue = $state(''),
+		tagAnnouncement = $state(''),
 		error = $state(''),
 		notice = $state(''),
 		stored = $state<'edited' | 'memory' | 'stored' | 'restored' | 'clean'>(recovered ? 'restored' : 'clean')
@@ -86,6 +89,8 @@
 	let accessUnverified = $state(false)
 	let checkingAccess = $state(false)
 	let bypass = false
+	let composingTag = false
+	const tagSeparator = /[,，、]/
 
 	let remote = $derived(base && item && base.revision > item.revision ? base : item)
 	let blocked = $derived(
@@ -123,14 +128,6 @@
 	let categoryIssue = $derived(overrun(runeLength(form.category), COMPASS_LIMITS.category))
 	let invalidTags = $derived(
 		form.tags.length > COMPASS_LIMITS.tags || form.tags.some((t) => runeLength(t) > COMPASS_LIMITS.tag),
-	)
-	let pendingTag = $derived(tag.replace(/^[#\s]+/, '').trim())
-	let pendingTagInvalid = $derived(
-		!!pendingTag &&
-			!form.tags.includes(pendingTag) &&
-			(runeLength(pendingTag) > COMPASS_LIMITS.tag ||
-				form.tags.length >= COMPASS_LIMITS.tags ||
-				/[\r\n]/.test(pendingTag)),
 	)
 	const categoryNote = detailId + '-category-note'
 	const quoteNote = detailId + '-quote-note'
@@ -206,12 +203,75 @@
 		const timer = setTimeout(store, 800)
 		return () => clearTimeout(timer)
 	})
-	function addTag() {
-		if (!pendingTag) return true
-		if (pendingTagInvalid) return false
-		if (!form.tags.includes(pendingTag)) form.tags.push(pendingTag)
-		tag = ''
-		return true
+	function addTags() {
+		if (composingTag) return false
+		const next = [...form.tags]
+		const rejected: string[] = []
+		let issue = ''
+		for (const part of tag.split(tagSeparator)) {
+			const name = part
+				.replace(/^[#\s]+/, '')
+				.replace(/\s+/g, ' ')
+				.trim()
+			if (!name) continue
+			const key = name.toLocaleLowerCase()
+			if (next.some((current) => current.toLocaleLowerCase() === key)) {
+				tagAnnouncement = zh ? `已包含「${name}」。` : `“${name}” is already here.`
+			} else if (next.length >= COMPASS_LIMITS.tags) {
+				issue = zh
+					? `每篇条目最多有 ${COMPASS_LIMITS.tags} 个标签。`
+					: `An entry can have up to ${COMPASS_LIMITS.tags} tags.`
+				rejected.push(name)
+			} else if (runeLength(name) > COMPASS_LIMITS.tag) {
+				issue = zh
+					? `每个标签最多 ${COMPASS_LIMITS.tag} 字。`
+					: `A tag can be at most ${COMPASS_LIMITS.tag} characters.`
+				rejected.push(name)
+			} else {
+				next.push(name)
+				tagAnnouncement = zh ? `已添加标签「${name}」。` : `Added tag ${name}.`
+			}
+		}
+		if (next.length !== form.tags.length) form.tags = next
+		tag = rejected.join('、')
+		tagIssue = issue
+		return !issue
+	}
+	function commitTagInput() {
+		if (!addTags()) void tick().then(() => tagProblem?.scrollIntoView({ block: 'center' }))
+	}
+	function editTag(event: Event & { currentTarget: HTMLInputElement }) {
+		tag = event.currentTarget.value
+		tagIssue = ''
+		if (
+			!composingTag &&
+			event instanceof InputEvent &&
+			!event.isComposing &&
+			(tagSeparator.test(event.data ?? '') ||
+				(event.inputType === 'insertFromPaste' && tagSeparator.test(tag)))
+		)
+			commitTagInput()
+	}
+	function finishTagComposition(event: CompositionEvent & { currentTarget: HTMLInputElement }) {
+		composingTag = false
+		tag = event.currentTarget.value
+		if (tagSeparator.test(tag)) commitTagInput()
+	}
+	function removeTag(position: number) {
+		const [name] = form.tags.splice(position, 1)
+		tagIssue = ''
+		tagAnnouncement = zh ? `已移除标签「${name}」。` : `Removed tag ${name}.`
+		tagInput?.focus()
+	}
+	function tagKey(event: KeyboardEvent) {
+		if (composingTag || event.isComposing) return
+		if (event.key === 'Enter' || (event.key.length === 1 && tagSeparator.test(event.key))) {
+			event.preventDefault()
+			commitTagInput()
+		} else if (event.key === 'Backspace' && !tag && form.tags.length) {
+			event.preventDefault()
+			removeTag(form.tags.length - 1)
+		}
 	}
 	function dispose() {
 		if (owned()) {
@@ -227,6 +287,8 @@
 		form = remote ? writing(remote) : emptyCompassDraftFields(isCompassKind(kind) ? kind : 'note')
 		editKey++
 		tag = ''
+		tagIssue = ''
+		tagAnnouncement = ''
 		error = ''
 		notice = ''
 		confirming = false
@@ -315,12 +377,15 @@
 			else subtitleInput?.focus()
 			return
 		}
-		if (quoteIssue || categoryIssue || invalidTags || !addTag()) {
+		if (quoteIssue || categoryIssue || invalidTags || !addTags()) {
 			showMeta = true
 			await tick()
 			if (quoteIssue) quoteInput?.focus()
 			else if (categoryIssue) categoryInput?.focus()
-			else tagInput?.focus()
+			else {
+				tagInput?.focus()
+				tagProblem?.scrollIntoView({ block: 'center' })
+			}
 			return
 		}
 		if (!dirty) return
@@ -644,29 +709,48 @@
 							/>
 						</label>
 						{#if categoryIssue}<small class="issue" id={categoryNote}>{categoryIssue}</small>{/if}
-						<label class="cs-label">
-							{zh ? '标签' : 'Tags'} ({form.tags.length}/24)<input
-								bind:value={tag}
-								bind:this={tagInput}
-								aria-invalid={pendingTagInvalid || invalidTags ? true : undefined}
-								aria-describedby={pendingTagInvalid || invalidTags ? tagNote : undefined}
-								placeholder={zh ? '最多 40 字，回车确认' : '40 chars, press Enter'}
-								onkeydown={(e) => {
-									if (['Enter', ',', '，'].includes(e.key) && !e.isComposing) {
-										e.preventDefault()
-										addTag()
-									}
-								}}
-								onblur={addTag}
-							/>
-						</label>
-						{#if pendingTagInvalid || invalidTags}<small id={tagNote} class="issue">
-								{zh ? '最多 24 个标签，每个 40 字。' : 'Up to 24 tags, 40 characters each.'}
-							</small>{/if}
-						<div class="line">
-							{#each form.tags as name, i}<button class="chip" onclick={() => form.tags.splice(i, 1)}>
-									{name}<X size={12} />
-								</button>{/each}
+						<div class="tag-field">
+							<label class="cs-label">
+								{zh ? '标签' : 'Tags'} ({form.tags.length}/{COMPASS_LIMITS.tags})<input
+									value={tag}
+									bind:this={tagInput}
+									aria-invalid={tagIssue || invalidTags ? true : undefined}
+									aria-describedby={tagIssue || invalidTags ? tagNote : undefined}
+									placeholder={zh ? '最多 40 字，回车确认' : '40 chars, press Enter'}
+									autocomplete="off"
+									enterkeyhint="enter"
+									onkeydown={tagKey}
+									oninput={editTag}
+									oncompositionstart={() => (composingTag = true)}
+									oncompositionend={finishTagComposition}
+									onblur={addTags}
+								/>
+							</label>
+							{#if tagIssue || invalidTags}<small
+									id={tagNote}
+									class="issue"
+									role="alert"
+									bind:this={tagProblem}
+								>
+									{tagIssue || (zh ? '最多 24 个标签，每个 40 字。' : 'Up to 24 tags, 40 characters each.')}
+								</small>{/if}
+							{#if form.tags.length}
+								<ul class="line tag-list" aria-label={zh ? '本条目的标签' : 'Tags on this entry'}>
+									{#each form.tags as name, i}
+										<li class="chip">
+											<span>{name}</span>
+											<button
+												type="button"
+												aria-label={zh ? `移除标签 ${name}` : `Remove tag ${name}`}
+												onclick={() => removeTag(i)}
+											>
+												<X size={14} />
+											</button>
+										</li>
+									{/each}
+								</ul>
+							{/if}
+							<span class="tag-live" aria-live="polite">{tagAnnouncement}</span>
 						</div>
 						<label class="cs-label">
 							{zh ? '阅读主题' : 'Reading theme'}<select bind:value={form.theme}>
@@ -814,13 +898,43 @@
 		background: var(--paper);
 		padding: 16px;
 	}
+	.tag-list {
+		margin: 6px 0 0;
+		padding: 0;
+		list-style: none;
+	}
+	.tag-field .issue {
+		display: block;
+		margin-block: 5px;
+		line-height: 1.45;
+	}
 	.chip {
 		display: flex;
 		align-items: center;
-		gap: 5px;
+		max-inline-size: 100%;
 		font-size: 0.81rem;
-		padding: 5px;
+		padding-inline-start: 8px;
+		border: 1px solid var(--line);
 		background: var(--paper);
+	}
+	.chip span {
+		min-inline-size: 0;
+		overflow-wrap: anywhere;
+	}
+	.chip button {
+		display: grid;
+		place-items: center;
+		flex: 0 0 36px;
+		min-block-size: 36px;
+		padding: 0;
+	}
+	.tag-live {
+		position: absolute;
+		inline-size: 1px;
+		block-size: 1px;
+		clip-path: inset(50%);
+		overflow: hidden;
+		white-space: nowrap;
 	}
 	@container compass (max-width:820px) {
 		.layout,

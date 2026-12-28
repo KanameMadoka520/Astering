@@ -67,7 +67,7 @@
 | E022.01 | 新条目详情与正文用 Ctrl+S 持久化，停留编辑台               | editing-final-d 连续 Ctrl+S 保持焦点。team-contribution C 在 320 触控建档并由独立账号回读          | 物理手机长按选区与软键盘         |
 | E022.02 | 改旧条目新增修订并保留归档和置顶                           | writer-touch G/I，320 触控真写已归档置顶条目，修订增加且两种状态均保留                             | —                                |
 | E022.03 | 空标题或超字数聚焦字段，零提交                             | writer-limits-after，客户端表单                                                                    | —                                |
-| E022.04 | 回车、逗号、重复、数量及长度、顺序                         | editing-final-d 中英逗号和去重，writer-limits-after 字段边界                                       | 标签总数和长度拒绝、输入法组合键 |
+| E022.04 | 回车、逗号、重复、数量及长度、顺序                         | `writer-tags` 双版验证第 25 个标签、41 字、大小写去重、退格、顿号组合输入、一次写入及顺序               | 物理设备输入法 |
 | E022.05 | 刷新恢复本机草稿，确认丢弃                                 | drafts-fix-d2、first-draft-a                                                                       | —                                |
 | E022.06 | 过期草稿暂停，继续可覆盖已阅读的新版本                     | editing-final-d、drafts-fix-d2                                                                     | —                                |
 | E022.07 | 放弃过期草稿读取最新版本                                   | drafts-fix-d2                                                                                      | —                                |
@@ -182,6 +182,13 @@ done
 J 的快速创建在真实服务端返回 201 后由浏览器测试丢弃回执。界面要求先刷新空间列表，刷新只读，重新打开唯一新空间。候选保持既有的默认名称「我的星图」或 “My compass”。书库对照同时检查排序变更后的真实结果及全页刷新，采用两账号和同账号的独立浏览器环境。
 
 同一候选包另行通过既有的 `space-switch`、`editing` 和星图十项单元测试，日志及退出码为 `compass-old-assertions-k-{space-switch,editing,unit}.log/.exit`。覆盖此次改动可能影响的五类入口、团队切换、长序言、写作焦点、草稿复原和 409。
+
+`writer-tags` 从已有 24 个标签的条目开始。320 触屏上拒绝第 25 个标签和 41 字的标签，两次均零写入。删除标签后焦点回编辑框，保留原大小写，重复名称只提示，空字段退格移除最后一个。用 Chromium 输入法协议提交「慢慢来、」，组合期间不添加标签，结束后只存「慢慢来」。Ctrl+S 真实写入一次。独立读取和浏览器重载核对同一顺序及新增一条修订。E 双版退出 0，候选 `320-writer-tag-count-limit.png` 还验证错误文字在窄屏视口内完整可见。截图在 `compass-flow-writer-tags-e/{legacy,candidate}/`，日志 `compass-flow-writer-tags-e.log/.exit`。A、B 的 `.81` 定位未区分原生下拉辅助的组合框，C 双版通过业务对照。原候选用同一脚本 `compass-flow-writer-tags-pre-c` 仅有通用文案。D 进一步检出候选错误提示位于视口下沿，E 修复后通过。E 的旧版只读导航遇到 `ERR_NETWORK_CHANGED` 后重试成功，无重复写入。构建 `compass-writer-tags-e` 全量类型检查为 0 错误、0 警告。物理机器的输入法、系统软键盘和长按选择未测。
+
+```sh
+flock "$L/interactive.lock" nice -n15 tools/rewrite/lab run \
+  python3 -Bu tools/rewrite/compass_flow.py compass-writer-tags-e compass-flow-writer-tags-local chromium writer-tags
+```
 
 复验使用 [Compass 浏览器启动器](../../tools/rewrite/compass_flow.py)。已构建包名为 `compass-old-assertions-h`，候选构建和全量类型检查退出码为 0，Svelte 为 0 错误、0 警告。将下列套件传入既有隔离命令即可复验。阅读与历史两套的操作范围仍由上表限定。
 
