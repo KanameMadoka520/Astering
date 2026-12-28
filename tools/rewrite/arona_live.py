@@ -28,6 +28,10 @@ CHECKPOINTS = {
         "ready", "original model stream held for steering",
         "ordered instructions each reached the model once",
     ],
+    "background": [
+        "ready", "read sent background image", "proposed the actual image source", "verified project background",
+        "read sent background image", "proposed the actual image source", "background approval declined",
+    ],
     "compass": [
         "ready", "compass discovery", "compass proposal", "verified compass receipt",
         "compass discovery", "compass proposal", "verified compass receipt",
@@ -82,6 +86,8 @@ def main(suite):
                 id=CONNECTION, name="Isolated model", model="arona-lab", kind="chat",
                 protocol="openai-chat", base_url=BASE, api_key=secret,
             )
+            if suite == "background":
+                connection["input_types"] = ["text", "image"]
             permitted = dict(
                 user_id=users[0]["uid"], connection_id=CONNECTION,
                 protocol=connection["protocol"], base_url=BASE, address=host,

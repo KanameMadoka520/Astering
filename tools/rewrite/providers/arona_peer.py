@@ -95,11 +95,14 @@ class Peer(BaseHTTPRequestHandler):
             return
         messages = request["messages"]
         prompt = next((msg["content"] for msg in reversed(messages) if msg["role"] == "user"), "")
+        if isinstance(prompt, list):
+            prompt = "\n".join(part["text"] for part in prompt if part.get("type") == "text")
         if (
             self.branch_request(request, messages, prompt)
             or self.steering_request(request, messages, prompt)
             or self.automation_request(request, messages, prompt)
             or self.compass_request(request, messages, prompt)
+            or self.background_request(request, messages, prompt)
         ):
             return
         match = re.search(r"Update fixture note (\d+) from revision (\d+)\.", prompt)
@@ -292,6 +295,41 @@ class Peer(BaseHTTPRequestHandler):
                 self.reply(request, COMPASS_FINAL)
             else:
                 self.send_error(504)
+        return True
+
+    def background_request(self, request, messages, prompt):
+        match = re.search(r"Set the fixture chat image as the background for project (\d+)\.", prompt)
+        if not match:
+            return False
+        project = int(match[1])
+        last = messages[-1]
+        if last["role"] != "tool":
+            self.reply(request, "", tool_call("image-find-read", "find_tools", {"query": "list_project_background_images"}))
+            return True
+        call = last.get("tool_call_id")
+        result = json.loads(last["content"])
+        if call == "image-find-read" and [t["name"] for t in result.get("tools", [])] == ["list_project_background_images"]:
+            self.reply(request, "", tool_call("image-read", "invoke_tool", {"name": "list_project_background_images", "arguments": {}}))
+        elif call == "image-read" and len(result.get("items", [])) == 1:
+            print("read sent background image", flush=True)
+            self.reply(request, "", tool_call("image-find-write", "find_tools", {"query": "set_project_background"}))
+        elif call == "image-find-write" and [t["name"] for t in result.get("tools", [])] == ["set_project_background"]:
+            stored = json.loads(next(msg["content"] for msg in messages if msg.get("tool_call_id") == "image-read"))
+            args = dict(project_id=project, source_id=stored["items"][0]["source_id"], request_review=True)
+            print("proposed the actual image source", flush=True)
+            self.reply(request, "", tool_call("image-write", "invoke_tool", {"name": "set_project_background", "arguments": args}))
+        elif (
+            call == "image-write" and result.get("has_background") is True and result.get("verified") is True
+            and result.get("project_id") == project and isinstance(result.get("drive_file_id"), int)
+        ):
+            print("verified project background", flush=True)
+            self.reply(request, "The project now uses the approved fixture image.")
+        elif call == "image-write" and result.get("error_code") == "TOOL_PERMISSION_DENIED":
+            print("background approval declined", flush=True)
+            self.reply(request, "The project background was left empty after you declined.")
+        else:
+            print("background fixture rejected", call, result.get("error_code"), flush=True)
+            self.send_error(400)
         return True
 
     def open_stream(self):
