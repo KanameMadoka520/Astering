@@ -59,6 +59,47 @@ export async function spoken({ page, api, base, width, zh, legacy, expect, insid
 	async function arrive(path) {
 		await expect(page).toHaveURL((url) => url.pathname === path)
 	}
+	async function returnTrip() {
+		await page.goto(base + '/')
+		await expect(trigger).toBeVisible()
+		const origin = documents
+		const back = page.locator('[data-navigation-return]')
+		await say('打开日历')
+		await arrive('/calendar')
+		await say('打开笔记')
+		await arrive('/notes')
+		await expect(back).toHaveCount(1)
+		await expect(back).toHaveAttribute('href', '/calendar')
+		await inside(back, width, 'Single return link')
+		await shot('spoken-return')
+		await (zh ? back.tap() : back.click())
+		await arrive('/calendar')
+		await expect(back).toHaveCount(0)
+		await say('打开日历')
+		await expect(legacy ? page.locator('.arrival') : panel.locator('.v-output')).toContainText(
+			zh ? /当前|已经|已在|就在/ : /already here/i,
+		)
+		await expect(back).toHaveCount(0)
+		await say('回到上一页')
+		await arrive('/notes')
+		await open()
+		await panel.locator(legacy ? '[data-navigation-mode="continuous"]' : '.v-mode button:last-child').click()
+		await say('Open drive')
+		await arrive('/drive')
+		if (!legacy || !zh) await expect(field).toBeFocused()
+		else await field.tap()
+		await expect(panel).toBeVisible()
+		assert.ok(!(await panel.evaluate((p) => p.matches(':modal'))))
+		await page.keyboard.type('Open notes')
+		await expect(field).toHaveValue('Open notes')
+		await field.press('Enter')
+		await arrive('/notes')
+		if (!legacy || !zh) await expect(field).toBeFocused()
+		await field.press('Escape')
+		await expect(panel).toBeHidden()
+		assert.equal(documents, origin)
+		console.log('PASS return, no-op, spoken back, two continuous keyboard commands', width)
+	}
 	async function calendar() {
 		const url = '/calendar?project=' + alpha.id + '&date=2026-01-31&view=day&at=11:30&important=1&zoom=145'
 		await page.goto(base + url)
@@ -123,6 +164,7 @@ export async function spoken({ page, api, base, width, zh, legacy, expect, insid
 		(url) => url.pathname === '/drive' && url.searchParams.get('show') === 'pinned',
 	)
 	await shot('spoken-pinned')
+	await returnTrip()
 	assert.equal(await page.evaluate(() => window.micCount), 0)
 	assert.deepEqual(external, [])
 	assert.deepEqual(writes, [])

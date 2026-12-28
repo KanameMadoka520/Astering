@@ -62,6 +62,8 @@ export const messages = {
 	],
 	declined: ['已取消本次候选。', 'Dismissed this suggestion.'],
 	stayed: ['已留在原页面，未跳转。', 'Stayed on the current page.'],
+	already: ['已经在这个页面了。', 'You’re already here.'],
+	returned: ['已返回上一页。', 'Returned to the previous page.'],
 	invalidDate: ['请换一个有效的日期。', 'Try another date.'],
 	moved: ['已移动视图', 'View moved'],
 	noMatch: ['没有找到匹配的内容，请检查名称和访问权限。', 'No match. Check the name and your access.'],

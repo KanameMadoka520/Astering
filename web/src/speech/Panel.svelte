@@ -11,6 +11,7 @@
 	import { readAloud, stopReading, holdMicrophone, microphoneInUse, replyReading } from '../native/playback'
 	import { getNativeAndroidClientInfo } from '../native/bridge'
 	import { Navigator } from './commands'
+	import { returnPath, type VoiceTrail } from './trail'
 	import { activityLog, traceFor, resultFor } from './diagnostics'
 	import { outcome as traceOutcome, type CommandTrace, type TraceResult } from './trace'
 	import TracePane from './TracePane.svelte'
@@ -29,6 +30,7 @@
 		session,
 		lang,
 		nav,
+		trail,
 		ondictate,
 		tidy,
 		held,
@@ -38,6 +40,7 @@
 		session: Session
 		lang: 'zh-CN' | 'en'
 		nav?: Navigation
+		trail: VoiceTrail
 		ondictate?: (text: string) => boolean
 		tidy?: import('./tidy.svelte').Tidier
 		held?: import('./hold.svelte').Hold
@@ -80,6 +83,23 @@
 		output = $state(''),
 		problem = $state('')
 	let result = $state.raw<Resolution>()
+	let arrival = $state.raw<{ from: string; to: string }>()
+	$effect(() => {
+		if (arrival && arrival.to !== nav?.url.href) arrival = undefined
+	})
+	function returnToPage(event: MouseEvent) {
+		if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+		event.preventDefault()
+		if (!nav || !arrival || signal.aborted || working || nav.url.href !== arrival.to) return
+		const { from, to } = arrival
+		if (from !== trail.previous(nav.url, session.signal)) return
+		nav.go(from)
+		if (nav.url.href === to) return
+		arrival = undefined
+		heard = ''
+		output = messages.returned[locale]
+		stopReading(speech)
+	}
 	let commandBox = $state<HTMLInputElement>(),
 		choiceList = $state<HTMLOListElement>()
 	let draft = $state('')
@@ -234,6 +254,7 @@
 		continuation = ''
 		draft = ''
 		result = undefined
+		arrival = undefined
 		commands.clear()
 		heard = output = problem = ''
 	}
@@ -267,7 +288,7 @@
 			}
 		})
 	})
-	async function run(input: string | Choice): Promise<boolean> {
+	async function run(input: string | Choice, typing = false): Promise<boolean> {
 		if (working || signal.aborted) return false
 		const trace = ondictate ? undefined : (spoken ?? traceFor(mode))
 		spoken = undefined
@@ -278,6 +299,7 @@
 		const request = (operation = new AbortController())
 		const active = AbortSignal.any([request.signal, signal])
 		working = true
+		arrival = undefined
 		problem = output = ''
 		draft = ''
 		result = undefined
@@ -312,7 +334,10 @@
 				problem = zh ? '模板已变更，请重新选择。' : 'Select an available profile.'
 				return false
 			}
+			const from = returnPath(nav.url, location.origin)
+			const previous = nav.url.href
 			const outcome = await commands.execute(session, nav, active, input, {
+				trail,
 				aliases: book?.aliases ?? [],
 				assistant: selected,
 				local,
@@ -321,6 +346,8 @@
 			})
 			active.throwIfAborted()
 			classification = resultFor[outcome.kind]
+			if ((outcome.kind === 'opened' || outcome.kind === 'returned') && from && nav.url.href !== previous)
+				arrival = { from, to: nav.url.href }
 			switch (outcome.kind) {
 				case 'opened': {
 					output =
@@ -328,7 +355,7 @@
 						pages[outcome.page][locale] +
 						(outcome.label ? ' · ' + outcome.label : '')
 					speak((zh ? '已打开' : 'Opened ') + pages[outcome.page][locale])
-					small = true
+					small = !(typing && mode === 'continuous')
 					break
 				}
 				case 'options': {
@@ -450,7 +477,7 @@
 		const resume = reviewing && resumeRevision !== undefined && resumeRevision === session.connectionChanges
 		reviewing = false
 		resumeRevision = undefined
-		void run(input).then((ok) => {
+		void run(input, !resume).then((ok) => {
 			if (ok && resume && !show && !draft && !document.hidden && received === session.connectionChanges)
 				start(undefined, true)
 		})
@@ -795,7 +822,16 @@
 			</div>
 		{/if}
 		{#if heard}<p class="v-heard" title={heard}>{heard}</p>{/if}
-		{#if output}<p class="v-output" role="status">{output}</p>{/if}
+		{#if output}
+			<div class="v-receipt">
+				<p class="v-output" role="status">{output}</p>
+				{#if arrival && arrival.to === nav?.url.href}
+					<a href={arrival.from} data-navigation-return onclick={returnToPage}>
+						{zh ? '返回上一页' : 'Go back'}
+					</a>
+				{/if}
+			</div>
+		{/if}
 		{#if problem}<p role="alert">{problem}</p>{/if}
 		{#if !small}
 			{#if draft && !busy}
@@ -1046,7 +1082,9 @@
 								: 'Audio goes to this connection'}
 					</small>
 				{:else if recognizers.length}
-					<small>{zh ? '请先选择要使用的语音识别连接。' : 'Choose a speech connection before recording.'}</small>
+					<small>
+						{zh ? '请先选择要使用的语音识别连接。' : 'Choose a speech connection before recording.'}
+					</small>
 				{:else}
 					<small>
 						{zh

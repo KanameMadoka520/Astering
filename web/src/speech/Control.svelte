@@ -2,6 +2,7 @@
 	import { openView } from '../core/viewLoader'
 	import { onDestroy } from 'svelte'
 	import { HoldButton, type Hold } from './hold.svelte'
+	import { VoiceTrail } from './trail'
 	import { Mic, RotateCw } from '@lucide/svelte'
 	import type { Navigation } from '../core/navigation.svelte'
 	import type { Session } from '../core/session'
@@ -25,6 +26,10 @@
 	let panel = $state.raw<Promise<typeof import('./Panel.svelte')>>()
 	let condition = $state<'loading' | 'failed' | 'idle'>('idle')
 	let promptOnly = $state(false)
+	const trail = new VoiceTrail()
+	$effect(() => {
+		if (!ondictate && nav) trail.visit(nav.url, session.signal)
+	})
 	function load() {
 		condition = 'loading'
 		const request = openView('speech/Panel', () => import('./Panel.svelte'))
@@ -134,7 +139,7 @@
 </button>
 {#if panel}
 	{#await panel then module}
-		<module.default {session} {lang} {nav} {ondictate} {tidy} {held} {promptOnly} onclose={dismiss} />
+		<module.default {session} {lang} {nav} {trail} {ondictate} {tidy} {held} {promptOnly} onclose={dismiss} />
 	{:catch}
 		<small class="sr-only" role="status">
 			{zh ? '语音加载失败，点击重试' : 'Could not load voice. Tap to retry.'}

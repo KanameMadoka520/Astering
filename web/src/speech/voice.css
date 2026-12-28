@@ -179,7 +179,24 @@
 .voice-unit li button:focus-visible {
 	background: var(--paper);
 }
+.voice-unit .v-receipt {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+.voice-unit .v-receipt a {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	padding-inline: 8px;
+	min-height: 36px;
+	color: inherit;
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
 .voice-unit .v-output {
+	min-width: 0;
+	flex: auto;
 	font-weight: 700;
 	line-height: 1.4;
 	padding-inline-start: 8px;

@@ -5,6 +5,7 @@ import type { Session } from '../core/session'
 import { calendarDateAt } from '../calendar/calendar'
 import { calendarStep, defaultView, position } from '../calendar/position'
 import { resources } from './resources'
+import { returnPath, type VoiceTrail } from './trail'
 import { parseCommand, type Command, type Destination, type Target } from './language/parse'
 import { answerSelection } from './language/clarification'
 import { surfaceCommand, type Surface } from './language/controls'
@@ -58,6 +59,8 @@ export type Outcome =
 				| 'restate'
 				| 'settings'
 				| 'stayed'
+				| 'already'
+				| 'returned'
 				| 'invalidDate'
 				| 'moved'
 				| 'noMatch'
@@ -118,6 +121,7 @@ export function link({ name, params, query, hash }: RouteLocationRaw): URL | und
 }
 
 export type Options = {
+	trail?: VoiceTrail
 	aliases: VoiceAlias[]
 	assistant?: VoiceChoice
 	local: boolean
@@ -125,7 +129,7 @@ export type Options = {
 	onroute?: (href: string) => void
 }
 
-type Visit = VoiceLocation & { url: string; text: string }
+type Visit = VoiceLocation & { text: string }
 export class Navigator {
 	private history: Visit[] = []
 	offered?: Resolution
@@ -168,6 +172,7 @@ export class Navigator {
 		const open = (url: URL, place: Destination, label?: string): Outcome => {
 			check()
 			if (url.origin !== location.origin || route(url).name === 'missing') return { kind: 'unsupported' }
+			if (base === url.href) return { kind: 'already' }
 			trace?.mark('opening', performance.now())
 			nav.go(url.href)
 			if (nav.url.href !== url.href) return { kind: 'stayed' }
@@ -176,10 +181,7 @@ export class Navigator {
 				nav.current.task ??
 				nav.current.project ??
 				Number(/^\/(?:notes|compass\/spaces)\/(\d+)/.exec(url.pathname)?.[1])
-			this.history = [
-				...this.history.slice(-3),
-				{ page: place, text, resource: resource || undefined, url: url.href },
-			]
+			this.history = [...this.history.slice(-3), { page: place, text, resource: resource || undefined }]
 			return { kind: 'opened', page: place, label }
 		}
 		const resolve = async (result: Resolution): Promise<Outcome> => {
@@ -291,11 +293,17 @@ export class Navigator {
 				case 'voiceSettings':
 					return { kind: 'settings' }
 				case 'back': {
-					const last = this.history
-						.slice()
-						.reverse()
-						.find((x) => x.url !== base)
-					return last ? open(new URL(last.url), last.page) : { kind: 'noMatch' }
+					check()
+					const last = options.trail?.previous(current, session.signal)
+					if (!last) return { kind: 'noMatch' }
+					const next = new URL(last, location.origin)
+					if (returnPath(next, location.origin) !== last || route(next).name === 'missing')
+						return { kind: 'unsupported' }
+					trace?.mark('opening', performance.now())
+					nav.go(last)
+					if (nav.url.href !== next.href) return { kind: 'stayed' }
+					options.onroute?.(nav.url.href)
+					return { kind: 'returned' }
 				}
 				case 'scroll':
 				case 'tablePan': {

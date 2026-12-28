@@ -50,6 +50,8 @@ export function feedback(rows: VoiceTrace[]) {
 
 export const resultFor: Record<Outcome['kind'], TraceResult> = {
 	opened: 'done',
+	already: 'done',
+	returned: 'done',
 	moved: 'done',
 	settings: 'done',
 	cancel: 'cancelled',
