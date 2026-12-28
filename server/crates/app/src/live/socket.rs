@@ -245,8 +245,12 @@ impl Source {
                     return super::tests::microphone(m, frames, events).await;
                 }
                 m.stream(mode, frames, events).await.map_err(|e| match e {
+                    // This connection was selected and authorized at start.
+                    // Losing it later must invalidate partial captions just
+                    // like the explicit check immediately before a final.
                     astering_conversations::Error::Forbidden
-                    | astering_conversations::Error::Changed => "connection",
+                    | astering_conversations::Error::Changed
+                    | astering_conversations::Error::UnavailableChoice => "authentication",
                     _ => "provider",
                 })
             }

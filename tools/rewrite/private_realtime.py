@@ -258,7 +258,7 @@ def exercise(db, root, address, token, events, mode):
                 assert not partial["final"]
                 call(SHARES + "/" + original.removeprefix("shared-"), code=204, method="DELETE")
                 error = read(ws, "error")
-                assert error["code"] == "connection" and TEXT not in str(error)
+                assert error["code"] == "authentication" and TEXT not in str(error), error["code"]
         finally:
             mode.write_text("normal")
         assert not call("/notes/live-connections", who=guest)
