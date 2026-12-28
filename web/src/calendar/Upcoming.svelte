@@ -95,10 +95,9 @@
 	}
 	function apply() {
 		if (!first || !last || last < first) return
-		const from = time(first, now, zone, week),
-			to = time(addCalendarDays(last, 1), now, zone, week)
-		if (!from || !to) return
-		change({ from, to })
+		const after = addCalendarDays(last, 1)
+		if (!time(first, now, zone, week) || !time(after, now, zone, week)) return
+		change({ from: first, to: after })
 		picking = false
 	}
 	function can(task: Task) {
@@ -275,9 +274,9 @@
 										</small>
 									</span>
 									{#if readable(task.due_date)}
-										<time title={fullDay(readable(task.due_date), lang)}>
-											{#if key === '!'}{readable(task.due_date)}
-											{/if}{calendarTimeLabel(task.due_date, zone, lang)}
+										<time datetime={task.due_date} title={fullDay(readable(task.due_date), lang)}>
+											{#if key === '!'}<span>{readable(task.due_date)}</span>{/if}
+											<span>{calendarTimeLabel(task.due_date, zone, lang)}</span>
 										</time>
 									{/if}
 									<ArrowUpRight size={16} />
@@ -468,6 +467,10 @@
 		font: 500 0.77rem var(--mono);
 		color: var(--ink);
 	}
+	.open time span {
+		display: block;
+		white-space: nowrap;
+	}
 	.priority {
 		font-variant-numeric: tabular-nums;
 		font-weight: 650;
@@ -573,7 +576,14 @@
 			justify-content: space-between;
 		}
 		.cal-controls .windows select {
-			max-width: 43%;
+			max-width: 62%;
+		}
+		.cal-controls .windows .range {
+			justify-content: flex-end;
+			flex: 1;
+			min-width: 0;
+			text-align: end;
+			white-space: normal;
 		}
 		.cal-controls .filters {
 			gap: 0 10px;

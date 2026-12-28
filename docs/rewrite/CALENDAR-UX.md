@@ -84,3 +84,25 @@ Chromium, WebKit and Firefox each passed 60 browser states using isolated synthe
 测试周每个可见日期都有 606 项在 06:00 截止。旧默认位置落在 13:00 附近，周标题有 4,242 项，所有可见列却是空的。首次进入新时段时，时间轴会先检查可见列中的普通卡片和组合按钮。若默认时段仍能读到卡片，就保留原位置。否则定位到离该时段最近的安排，并留出时间刻度。按钮高度以实际显示为准，不按被折叠的整个时间跨度计算。点击今天、指定 `at`、已保存的滚动位置以及缩放中心都优先于自动选择。没有定时安排的日期保留原来的默认位置。
 
 在 `gate138`、`pw140` 上执行 `tools/rewrite/lab run python3 -B tools/rewrite/calendar_window.py pw140 --profile --evidence calendar-window-140a`。1366 和 390 像素宽的首个可见时段均为 05:00，首日 06:00 组合完整呈现，点击后显示合成项目的任务标题和总数 606，继续加载从 40 项增到 80 项。仅记录读取，未写入任务。另运行日历全部 65 个单测、整站类型检查和构建。此次会话为 CPU 采样，独立计时见[弱网连续页对照](CALENDAR-CHECKS.md#2026-12-28弱网下的连续日历页)。
+
+## 双版日历写入和近期日期
+
+隔离 .81 和 gate138 分别恢复临时库。[浏览器脚本](../../web/tests/calendar-flow.mjs)保存两个真实安排，再用项目拥有者的会话读取持久化日期。当前浏览器时区为巴黎。日历账号使用上海和 Lord Howe，近期账号使用纽约。390 像素中文日历和 320 像素英文近期使用 Chromium 触屏模拟。
+
+| 对应条目 | 操作与读回 | 证据目录 |
+| --- | --- | --- |
+| W051、E105 | 1440 桌面从 15:30 向上拖至 14:15，得到 14:15–15:45。只读项目的日历可打开，新建表单仅提供可写项目，私人项目不出现在选项里。目标项目收到一次创建，拥有者读回同一项目和两端时刻。 | `calendar-flow-schedule-verified/{legacy,candidate}/1440-upward-selection.png` |
+| W051、E105 | Lord Howe 的 23.5 小时日按 End 到 23:30，再按 Enter 打开只到次日 00:00 的表单。候选早期构建关闭后焦点丢失。修改后在取消时恢复到当初触发新建的时间格。 | `calendar-flow-schedule-probe/candidate/` 与 `calendar-flow-schedule-verified/{legacy,candidate}/1440-lord-howe-keyboard.png` |
+| W051、E105 | 手机点按空白的 09:15 并保存 09:15–09:45。普通滑动保持滚动。候选有单独的「选时段」开关，打开后触屏向上拖出 11:15–12:45。打开表单后撤销项目访问，读写拒绝，已输入标题留在表单，拥有者核对目标项目只有先前两条记录。 | `calendar-flow-schedule-verified/{legacy,candidate}/390-{tap-selection,revoked-project-draft}.png` 与 `candidate/390-touch-range.png` |
+| W051、E105 | 320 中文、70% 缩放有两组同时安排和一项 08:00–08:02 的短安排。两版能读取短安排的两端时刻，时间文字在卡片内，页面无横向溢出。两组分别折叠 6 和 6 项、8 和 7 项。旧版展开跳到全日，候选先打开点中的组，再可查看当日全部 17 项。 | `calendar-flow-density-readable/{legacy,candidate}/320-dense-{timeline,full-day}.png` |
+| W052、E117 | 纽约跳时当天只有 23 小时。明确指定 RFC 3339 端点的旧链接保留严格下界。自选日历日期含第一天，并在末日次日开始时结束。核对起止边界、早期与未定日期开关、今天与明天分组以及隐藏私人和已完成任务。 | `calendar-flow-upcoming-verified/{legacy,candidate}/320-upcoming-{spring-window,groups}.png` |
+| W052、E117 | 以固定的浏览器时间复测「未来 7 天」的终点。02:30 落进缺失的春季小时后按 03:30 取界，请求保留秒和毫秒。用真实服务读回范围内的任务。320 像素宽度给日期范围选择器留出完整英文文案所需空间。 | `calendar-flow-upcoming-verified/candidate/320-upcoming-relative-dst.png` |
+
+日历编辑仍要求用户解决缺失或重复时刻。近期日期查询可按日历日期跨过缺失小时。以上步骤覆盖这组日期、权限和交互，其他原版用例见本页与 [CALENDAR-CHECKS](CALENDAR-CHECKS.md)。本轮没有使用实体设备，也没有重跑原日历的全部浏览器组合。
+
+```bash
+export ASTERING_TEST_PROFILE=gate138
+tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py calendar-flow-verified calendar-flow-schedule-repro schedule
+tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py calendar-flow-verified calendar-flow-upcoming-repro upcoming
+tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py calendar-flow-verified calendar-flow-density-repro density
+```

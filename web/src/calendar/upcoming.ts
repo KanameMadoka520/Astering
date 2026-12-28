@@ -29,7 +29,7 @@ export const presets = [
 ] as const
 const valid = (value: number) => Number.isSafeInteger(value) && value > 0
 const instant = (local: string, zone: string) => {
-	const resolved = resolveCalendarWallTime(local, zone)
+	const resolved = resolveCalendarWallTime(local, zone, 'advance')
 	return resolved.kind === 'valid'
 		? resolved.instant
 		: resolved.kind === 'ambiguous'
@@ -81,6 +81,7 @@ export function criteria(params: URLSearchParams, now: number, zone: string, wee
 	return {
 		from,
 		to,
+		includeFirstDay: isDay(a) || /^now\/[dwMy]/.test(a),
 		preset: presets.find((p) => p[3] === a && p[4] === b)?.[0] ?? 'custom',
 		valid: !!from && !!to && from < to,
 		week,
@@ -95,7 +96,9 @@ export type Criteria = ReturnType<typeof criteria>
 export function upcoming(session: Session, opts: Criteria) {
 	const conditions = ['done = false']
 	if (opts.to) conditions.push("due_date < '" + opts.to + "'")
-	if (opts.from && !opts.showOverdue) conditions.push("due_date > '" + opts.from + "'")
+	if (opts.from && !opts.showOverdue) {
+		conditions.push(`due_date ${opts.includeFirstDay ? '>=' : '>'} '${opts.from}'`)
+	}
 	if (opts.labels.length) conditions.push('labels in ' + opts.labels.join(', '))
 	const query: NonNullable<TasksListData['query']> = {
 		page: opts.page,

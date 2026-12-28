@@ -152,3 +152,16 @@ WebKit 26.6 复现快速新增后的竞态。第二次诊断中 `beforeunload` �
 - 修复前 `atlas122/terrain-reference-webkit.log` 中 390、320、1366 宽的节能档全部失败。390 的第一帧只有底网，切换视角后地形落后一帧。1366 标准档通过。
 - 工作台和星图共用 [WebGL 上下文选项](../../web/src/terrain/schedule.ts)。节能档画布面积不超过 120,000 平方 CSS 像素时请求抗锯齿，较大的画布关闭抗锯齿并保留绘图缓冲区。切换模式时先检查复用上下文的选项。没有增加静止时的补帧或定时重绘。
 - 修复后 `orbit123/paint-webkit.log`、`orbit123/paint-chromium.log` 中四组均通过。Chromium 重新导出的六张静态底图与仓库文件逐字节一致。100 次进入三维的中位数为 222 ms，P95 为 316 ms，最大 519 ms。该值包含自动点击与等待画布可见。第 25、50、75、100 次抽样的 JS 监听器均为 100。退出后测到 1 个上下文释放，活动程序和缓冲对象计数均为 0。软件渲染的时延与内存数字不能代表实体手机。
+
+## 320 深色和 390 浅色补测
+
+E034、W006 的两种手机组合在隔离 .81 和 gate138 的 Chromium 上退出 0。320 像素账号保存深色，浏览器模拟浅色。390 像素账号保存浅色，浏览器模拟深色。两版都采用账号主题，首次提示和操作入口未越出视口，关闭提示后能看到真实项目任务。导航打开时工作台保持当前页标记，近期入口可点。Escape 恢复到菜单按钮，随后八次 Tab 未进入关闭的抽屉。再次触屏打开并点近期后到达 `/tasks/by/upcoming`。
+
+旧版导航有独立的「记录与回顾」与「整理」分组，候选采用当前的抽屉结构。候选首次提示按钮的触点至少 44 个 CSS 像素。结果为模拟触控和系统主题，无实体手机数据。其他桌面键盘顺序及 320 浅色、390 深色仍见[工作台分组、录入和任务顺序](UI-PARITY.md#e034e117-工作台分组录入和任务顺序)。
+
+保存的截图见 `calendar-flow-workspace-verified/{legacy,candidate}/{320-dark,390-light}-{welcome,workspace,navigation}.png`。[场景脚本](../../web/tests/calendar-flow-workspace.mjs)复用日历的临时库驱动。
+
+```bash
+export ASTERING_TEST_PROFILE=gate138
+tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py calendar-flow-verified calendar-flow-workspace-repro workspace
+```

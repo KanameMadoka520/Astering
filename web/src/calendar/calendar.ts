@@ -224,7 +224,11 @@ function wallClockStamp(instant: number, timeZone: string): number | null {
 	return date.getTime()
 }
 
-export function resolveCalendarWallTime(value: string, timeZone: string): CalendarWallTime {
+export function resolveCalendarWallTime(
+	value: string,
+	timeZone: string,
+	gap: 'reject' | 'advance' = 'reject',
+): CalendarWallTime {
 	const match = /^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):([0-5]\d)$/.exec(value)
 	const date = match ? civilDate(match[1]) : null
 	if (!match || !date) return { kind: 'invalid' }
@@ -238,11 +242,14 @@ export function resolveCalendarWallTime(value: string, timeZone: string): Calend
 			const stamp = wallClockStamp(probe, timeZone)
 			if (stamp !== null) offsets.add(stamp - probe)
 		}
-		const instants = [...offsets]
-			.map((offset) => naive - offset)
-			.filter((instant) => wallClockStamp(instant, timeZone) === naive)
-			.sort((a, b) => a - b)
-			.map((instant) => new Date(instant).toISOString())
+		const candidates = [...offsets].map((offset) => {
+			const instant = naive - offset
+			return { instant, wall: wallClockStamp(instant, timeZone) ?? -Infinity }
+		})
+		const instants = candidates
+			.filter(({ wall }) => wall === naive)
+			.sort((a, b) => a.instant - b.instant)
+			.map(({ instant }) => new Date(instant).toISOString())
 		if (instants.length === 1)
 			return {
 				kind: 'valid',
@@ -253,6 +260,12 @@ export function resolveCalendarWallTime(value: string, timeZone: string): Calend
 				kind: 'ambiguous',
 				instants,
 			}
+		// Date windows may continue across a skipped hour; explicit event
+		// edits keep rejecting nonexistent local times.
+		if (gap === 'advance') {
+			const next = candidates.filter(({ wall }) => wall > naive).sort((a, b) => a.wall - b.wall)[0]
+			if (next) return { kind: 'valid', instant: new Date(next.instant).toISOString() }
+		}
 	} catch {
 		return { kind: 'invalid' }
 	}

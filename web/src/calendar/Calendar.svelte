@@ -72,6 +72,7 @@
 		selectedGroup = group ? new Set(group.map((g) => g.id)) : undefined
 	}
 	let draft = $state.raw<Slot>()
+	let scheduleTrigger: HTMLElement | undefined
 	let content = $state<HTMLElement>()
 	let known = $derived(projects.filter((p) => p.id && p.id > 0 && !p.is_archived))
 	let unknown = $derived(opts.project && !known.some((p) => p.id === opts.project))
@@ -102,9 +103,18 @@
 		},
 		create: (slot) => {
 			day = ''
+			const focused = document.activeElement
+			scheduleTrigger = focused instanceof HTMLElement && focused !== document.body ? focused : undefined
 			draft = { ...slot }
 		},
 	})
+	async function closeSchedule() {
+		const trigger = scheduleTrigger
+		draft = undefined
+		scheduleTrigger = undefined
+		await tick()
+		if (!draft && !nav.current.task && trigger?.isConnected) trigger.focus({ preventScroll: true })
+	}
 	let groupDisplay = $derived(
 		selectedGroup && day
 			? {
@@ -545,7 +555,7 @@
 		{zone}
 		project={opts.project}
 		slot={draft}
-		onclose={() => (draft = undefined)}
+		onclose={closeSchedule}
 	/>
 {/if}
 {#if nav.current.task}<Inspect {session} {lang} {projects} {nav} />{/if}

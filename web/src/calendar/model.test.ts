@@ -122,6 +122,14 @@ describe('Upcoming dates and filters', () => {
 		expect(time('now/w', now, zone, 0)).toBe('2026-03-01T05:00:00.000Z')
 		expect(time('now/d+2d', now, zone, 0)).toBe('2026-03-09T04:00:00.000Z')
 	})
+	it('keeps a relative window when its end lands in a skipped local hour', () => {
+		const before = Date.parse('2026-03-01T07:30:12.005Z')
+		expect(time('now+7d', before, zone, 1)).toBe('2026-03-08T07:30:12.005Z')
+		expect(time('2026-09-06', before, 'America/Santiago', 1)).toBe('2026-09-06T04:00:00.000Z')
+		expect(time('now/d', Date.parse('2026-09-06T15:00:00.000Z'), 'America/Santiago', 1)).toBe(
+			'2026-09-06T04:00:00.000Z',
+		)
+	})
 	it('sanitizes labels and invalid dates, groups empty sentinels independently', () => {
 		const opts = criteria(
 			new URLSearchParams('from=2026-02-29&labels=1,2,-3&labels=1&labels=oops&page=0'),
