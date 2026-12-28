@@ -603,6 +603,21 @@ E018 的 `compass-flow-core-chain-a` 双版 320 实际新建、遭遇另端写�
 
 `routine-progress-after3` 用 gate194 实测 1440 周、390 月两个账号的实际旧值提交被 409 拒绝。首次核对读取 503 后本机输入仍在，用户核对成功后才能继续。实际 200 丢回执可读回且零重传，真实撤权去掉旧进度，首次竞态在周、月各只有一次写入。保留 .81 三字段调用，候选按站点明确能力添加观测值。时钟未推进实际跨周月。[周期进度冲突](TASK-FOLLOW.md)
 
+## 最近补验的入口与设备范围
+
+- E007、E009、E064、E065 与 W003。实际 .81 的 `arona-legacy-dock3` 在 320／390 验证浮窗缩起后保留原编辑器和选区。gate217 候选另验桌面真实几何操作、移动浏览器触屏、同文档切账号、中文 16 行长稿及选中备用模型后真实提交。390 两引擎六组遮挡逐一关闭后才发送唯一已读回执。缓存总览使用已明确报告的请求，缺报显示说明。系统键盘和实体输入法未测。[阿罗娜窄屏与浮窗](ARONA-RESPONSIVE.md)
+- W020、E164、E165、E167。gate220 在移动宽度的 Chromium 和 WebKit 验证四种实际端点的预览、不同 Gemini 流式地址、阿里云标准及专属工作空间、服务端保存默认项和重开。口令、认证参数或查询串不会由预览回显。目录使用隔离 TLS 模型，语音握手与 WAV 保留同源替身，真实外部服务及设置页之后的发布组合未验。[连接设置逐项对照](AI-CONNECTION-CASES.md)
+- E023 与 W041、W043 的 `compass-flow-library-tails-b` 在实际 .81 与 gate193 的 Chromium 验证分类和标签交集、逐一取消与重载、1440 断网后一次成功恢复、390 两主题长标题与回收入口，全程零写入。[星图区分项](COMPASS-LEGACY-CASES.md)
+- W004、W005、E061 的 `notebook-parity-create-receipt-a/b` 和 `notebook-parity-article-receipt-a/b` 分别验证真实建稿或保存后丢回执、限流、独立账号拒绝以及第二设备修改。候选对已保存的正文只核对真实修订，建稿的明确重试沿用原请求编号。旧版再次确认可新增一份。[笔记旧断言](NOTEBOOK-LEGACY-CASES.md)
+- W070、E086 的 `board-touch-perf-matrix-{1-after-a6,2-before-a1,3-before-a1,4-after-a6}` 在 320／390 模拟触屏中各执行真实移动并回读，对满栏及取消没有额外写入。之前 320 一次未找到移动把手未再复现，保留原失败且未确定原因。本轮没有追加耗时测量。[看板首屏与手势](BOARD.md)
+- W070、E086、E103 的 `board-filtered-move-c2` 在实际 .81 与 gate217 的 Chromium 390 验证旧搜索、优先级筛选、一次实际移栏以及重开详情。候选返回到已移动卡片，保留原条件，且真只读成员与失权用户不能写入。[看板操作](BOARD-FLOWS.md)
+- W040、E131 的 `task-pdf-c3` 双版均在 1440／390 从任务附件打开真实 PDF，读取原字节并绘制 PDF 页面。候选可安全重试错误格式，在查看器不可用时可明确下载，关闭后还焦及释放临时地址。[任务附件](MEDIA-FLOWS.md)
+- E133 的原三项在 Chromium 双版走真实看板弹窗 1440／390 的限速上传和 1440 直达任务 500 后主动重试，均复读精确字节与重载结果。320／390 另经真实看板重开和只读拒绝，候选在上传弹窗关闭后还焦。[上传行为](MEDIA-FLOWS.md)
+- W040、E131 的 `task-scroll-details-c4` 双版通过 1280 长正文和真实长讨论的尾部跳转、短任务及 375 模拟触屏浏览；候选支持 Shift+Tab、Enter 到尾部并给焦点到达提示。涉及原任务主套件的其他步骤维持逐项范围。[详情尾部跳转](TASK-FOLLOW.md)
+- W041、W043、E023 的 `compass-flow-library-tails-contrast-d` 在 390 对照两版，候选所选标签文字与计数亮色 17.78∶1、暗色 13.27∶1。E060 的 `notebook-parity-recording-prefs-d.log` 四项验证实际转录与服务端偏好，W005、E061 的 `notebook-parity-article-viewport-g` 补 320×640 及 1120 正文、焦点和录音控件。实体软键盘和语音设备未测。[星图逐项对照](COMPASS-LEGACY-CASES.md) · [笔记逐项对照](NOTEBOOK-LEGACY-CASES.md)
+- W020、E153、E164、E166、E167 的 gate220 和 gate224 候选复验包括 320 中文、360 英文和 390 英文的独立场景。真实连接授权集中查看及按人撤销，目录支持键盘并忽略旧地址迟到响应。OpenAI 实时模型选择只走站点保存与回读。独立联网端点、MCP 切换地址及逐项工具授权均使用隔离 TLS。[连接设置逐项对照](AI-CONNECTION-CASES.md)
+- E054 至 E057 的 `v-flow-222mix`、`v-flow-222dev` 和 `v-flow-222recB` 以浏览器音源和实际站点识别验证连续中英文、切页中止、模糊候选、设备释放、键盘和触屏进入笔记。语料准确率、实体设备和实际 Android WebView 不计入这一轮。[语音操作复验](VOICE.md)
+
 ## 迁移来源与回调
 
 W035、W037、E035 见[外部服务接口](PROVIDER-NATIVE.md)。`tools/rewrite/import_ui.py` 配合 `web/tests/import-availability.mjs` 从同一份 .81 合成基线逐组还原。pw129 与 gate123 在 Chromium 中文 1366、Firefox 英文 320、WebKit 中文 390 上核对了五个基础入口和三个受配置控制的授权入口。校验服务信息、链接、状态、授权接口四者一致。新版以真实链接导航，同页往返无需重载。
