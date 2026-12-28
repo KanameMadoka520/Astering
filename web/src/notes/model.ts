@@ -121,10 +121,13 @@ export function sections(value: string) {
 }
 export function stamp(row: Segment) {
 	if (!row.start_ms && !row.end_ms) return ''
+	const precise =
+		row.end_ms > row.start_ms && Math.floor(row.start_ms / 1000) === Math.floor(row.end_ms / 1000)
+	const point = (ms: number) => elapsed(ms) + (precise ? '.' + String(ms % 1000).padStart(3, '0') : '')
 	return (
 		(row.timing_estimated ? '≈ ' : '') +
-		elapsed(row.start_ms) +
-		(row.end_ms > row.start_ms ? '–' + elapsed(row.end_ms) : '')
+		point(row.start_ms) +
+		(row.end_ms > row.start_ms ? '–' + point(row.end_ms) : '')
 	)
 }
 export function elapsed(ms: number) {

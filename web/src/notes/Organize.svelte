@@ -11,7 +11,7 @@
 	import { models } from '../conversations/live'
 	import { size } from '../drive/model'
 	import Modal from '../drive/Modal.svelte'
-	import { publish } from './api'
+	import { publish, record } from './api'
 	import { article, isId, type Context, type Article } from './model'
 	import Read from './Read.svelte'
 	let {
@@ -120,6 +120,10 @@
 			action = undefined
 		} catch (e) {
 			const status = (e as { status: number })?.status
+			if (status === 409 && writing && !life.signal.aborted && !session.signal.aborted) {
+				action = undefined
+				void session.cache.invalidateQueries({ queryKey: record(id), exact: true })
+			}
 			error =
 				status === 409
 					? zh
@@ -196,8 +200,18 @@
 					)} / {size(job.source_bytes)}
 				</small>
 			</div>
-			{#if active}<progress max={Math.max(1, job.source_bytes ?? 1)} value={job.processed_bytes ?? 0}
-				></progress>{/if}
+			{#if active}
+				<progress
+					aria-label={zh ? '整理进度' : 'Organization progress'}
+					max={Math.max(1, job.source_bytes ?? 1)}
+					value={job.processed_bytes ?? 0}
+				></progress>
+				<p class="hint">
+					{zh
+						? '离开后仍会继续整理。回来可以查看进度或预览结果。'
+						: 'The job continues when you leave. Return to check progress or preview the result.'}
+				</p>
+			{/if}
 			<p class="hint">
 				{job.completed_steps ?? 0}
 				{zh ? '步' : 'steps'} · {job.input_tokens ?? 0}

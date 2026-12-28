@@ -21,6 +21,7 @@
 		receiptUpdate,
 		dateTime,
 		followed,
+		target,
 		type Article,
 		type Context,
 		type Page,
@@ -159,7 +160,17 @@
 					? '请整理选段，说明关键观点、结论和待确认的问题。'
 					: 'Summarize key ideas, decisions and open questions in these excerpts.'
 		draft =
-			prompt + '\n\n' + (zh ? '来源笔记' : 'Source note') + ' #' + id + ' · ' + note.title + '\n\n' + text
+			prompt +
+			'\n\n' +
+			(zh ? '来源笔记' : 'Source note') +
+			' #' +
+			id +
+			' · ' +
+			note.title +
+			'\n' +
+			target(id) +
+			'\n\n' +
+			text
 		sending = true
 	}
 	function deliver() {
@@ -254,6 +265,14 @@
 		if (!refreshTimer)
 			refreshTimer = setTimeout(refresh, (article?.content_bytes ?? 0) > 512 * 1024 ? 12000 : 4000)
 	}
+	function recover() {
+		if (life.signal.aborted || session.signal.aborted) return
+		// The previous connection may have committed a final segment before its
+		// receipt was lost. Keep a selected page on screen while reading the tail.
+		void session.cache.invalidateQueries({ queryKey: latest(id), exact: true })
+		reloadArticle = true
+		refresh()
+	}
 	$effect(() => {
 		const wanted = match
 		if (wanted) untrack(() => first(wanted))
@@ -287,7 +306,18 @@
 	})
 </script>
 
-<Recorder {session} {lang} {nav} {id} {receive} bind:recording blocked={locked || manualOpen} />
+<Recorder
+	{session}
+	{lang}
+	{nav}
+	{id}
+	{receive}
+	{recover}
+	visible={active}
+	segmentCount={note.segment_count}
+	bind:recording
+	blocked={locked || manualOpen}
+/>
 <div class="tools">
 	<button class="action" aria-pressed={last && !frozen} onclick={jumpLatest}>{zh ? '最新' : 'Latest'}</button>
 	<button class="action" aria-pressed={!last && !pinned} onclick={() => first()}>

@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { onDestroy, untrack } from 'svelte'
+	import { onDestroy, onMount, untrack } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
-	import { Mic, Square, SlidersHorizontal } from '@lucide/svelte'
+	import { ChevronDown, Mic, Square, SlidersHorizontal } from '@lucide/svelte'
 	import { notesLiveConnections } from '@sdk/sdk.gen'
 	import { elapsed, type Context, type Receipt } from './model'
 	import { normalize, persist, preferenceQuery, type Preferences } from './preferences'
@@ -12,17 +12,25 @@
 	import Modal from '../drive/Modal.svelte'
 	import Instrument from './Instrument.svelte'
 	import { size } from '../drive/model'
+	import { readPreference, writePreference } from '../shell/prefs'
+	import { qualityLevel } from '../terrain/schedule'
 	let {
 		session,
 		lang,
 		nav,
 		id,
 		receive,
+		recover,
+		visible,
+		segmentCount,
 		recording = $bindable(false),
 		blocked,
 	}: Context & {
 		id: number
 		receive: (receipt: Receipt) => void
+		recover: () => void
+		visible: boolean
+		segmentCount: number
 		recording: boolean
 		blocked: boolean
 	} = $props()
@@ -76,6 +84,7 @@
 		allowBackground: () => current.live_notes_allow_background,
 		keepAwake: () => current.live_notes_keep_awake,
 		onSegment: (receipt) => receive(receipt),
+		onRecover: () => recover(),
 	}
 	const device = account.deviceSid
 		? untrack(() => deviceCapture(account, requested, () => current.live_notes_engine))
@@ -99,14 +108,43 @@
 	let decibels = $derived(diagnostic.rms ? 20 * Math.log10(diagnostic.rms) : null)
 	let energy = $state.raw<number[]>([])
 	let open = $state(false)
+	const displayPreference = 'notes.instrument'
+	const displayModes = ['auto', 'fine', 'eco', 'static'] as const
+	let mode = $state(readPreference(displayPreference, displayModes, 'auto'))
+	const media = matchMedia('(prefers-reduced-motion: reduce)')
+	let reduced = $state(media.matches)
+	let automatic = $state(qualityLevel('auto', innerWidth, navigator, media.matches))
+	let detail = $derived(reduced ? 'static' : mode === 'auto' ? automatic : mode)
+	onMount(() => {
+		const network = (navigator as Navigator & { connection?: EventTarget }).connection
+		const listeners = new AbortController()
+		const sync = () => {
+			reduced = media.matches
+			automatic = qualityLevel('auto', innerWidth, navigator, reduced)
+		}
+		window.addEventListener('resize', sync, { signal: listeners.signal })
+		media.addEventListener('change', sync, { signal: listeners.signal })
+		network?.addEventListener?.('change', sync, { signal: listeners.signal })
+		return () => listeners.abort()
+	})
 	$effect(() => {
 		if (active) return holdMicrophone()
 	})
-	let motion = $derived(active && meter.state !== 'stopping')
+	let sampling = $derived(visible && ['recording', 'reconnecting'].includes(meter.state))
+	let moving = $derived(sampling && (detail === 'fine' || detail === 'standard'))
+	let quietLevel = $state(-64)
+	let quietPeak = $state(0)
+	let wholeSeconds = $derived(Math.floor(meter.elapsed))
+	$effect(() => {
+		void wholeSeconds
+		const measure = sampling && detail === 'static'
+		quietLevel = measure ? untrack(() => Math.max(-64, decibels ?? -64)) : -64
+		quietPeak = measure ? untrack(() => diagnostic.peak) : 0
+	})
 	let priorFrame = 0
 	$effect(() => {
 		recording = active
-		if (!motion) {
+		if (!moving) {
 			energy = []
 			priorFrame = 0
 		}
@@ -114,13 +152,16 @@
 	$effect(() => {
 		const frame = diagnostic.captureFrames
 		const level = diagnostic.rms
-		if (motion && frame > priorFrame) {
+		if (moving && frame > priorFrame) {
 			priorFrame = frame
 			energy = [...untrack(() => energy.slice(-39)), Math.min(1, Math.sqrt(level) * 2.5)]
 		}
 	})
 	const flat = Array<number>(18).fill(0)
 	let bars = $derived(flat.concat(energy).slice(-18))
+	let level = $derived(
+		sampling ? (detail === 'static' ? quietLevel : Math.min(0, Math.max(-64, decibels ?? -64))) : -64,
+	)
 	$effect(() => {
 		if (active && !device && !connections.isFetching && !connections.isError && !selection) rec.revoke()
 	})
@@ -233,7 +274,7 @@
 	)
 	let phase = $derived(
 		{
-			idle: zh ? '待机' : 'Ready',
+			idle: meter.finished ? (zh ? '听写已结束' : 'Recording finished') : zh ? '待机' : 'Ready',
 			permission: zh ? '等待授权' : 'Permission',
 			connecting: zh ? '连接中' : 'Connecting',
 			recording:
@@ -244,7 +285,13 @@
 					: zh
 						? '等待采音'
 						: 'Awaiting audio',
-			reconnecting: zh ? '重连中' : 'Reconnecting',
+			reconnecting: meter.rotating
+				? zh
+					? '续接录音'
+					: 'Changing connection'
+				: zh
+					? '重连中'
+					: 'Reconnecting',
 			stopping: zh ? '等待尾段' : 'Finishing',
 			paused: zh ? '已暂停' : 'Paused',
 		}[meter.state],
@@ -277,16 +324,20 @@
 	] as const)
 </script>
 
-<div class="recorder">
+<section class="recorder" aria-label={zh ? '录音仪' : 'Recorder'} data-detail={detail}>
 	<div class="deck">
 		<button
 			class={['action', { yellow: !active, stop: active }]}
 			disabled={active ? meter.state === 'stopping' : !available}
 			onclick={toggle}
 		>
-			{#if active}<Square size={14} fill="currentColor" />{zh ? '结束' : 'Stop'}{:else}<Mic size={16} />{zh
-					? '开始听写'
-					: 'Dictate'}{/if}
+			{#if active}<Square size={14} fill="currentColor" />{meter.state === 'permission'
+					? zh
+						? '取消'
+						: 'Cancel'
+					: zh
+						? '结束'
+						: 'Stop'}{:else}<Mic size={16} />{zh ? '开始听写' : 'Dictate'}{/if}
 		</button>
 		<button
 			type="button"
@@ -295,9 +346,21 @@
 			aria-label={open ? (zh ? '收起录音仪' : 'Collapse meters') : zh ? '展开录音仪' : 'Expand meters'}
 			onclick={() => (open = !open)}
 		>
-			{#each bars as n}<i style:height={3 + Math.round(28 * n) + 'px'}></i>{/each}
+			<span class="signal" aria-hidden="true">
+				{#if moving}
+					{#each bars as n}<i style:height={3 + Math.round(23 * n) + 'px'}></i>{/each}
+				{:else}
+					<span
+						class="signal-rail"
+						style:--signal={detail === 'static' ? '0%' : ((level + 64) / 64) * 100 + '%'}
+					></span>
+				{/if}
+			</span>
+			<ChevronDown size={14} />
 		</button>
-		<span class="digits">{elapsed(meter.elapsed * 1000)}</span>
+		<time class="digits clock" aria-label={zh ? '录音时长' : 'Recording duration'}>
+			{elapsed(meter.elapsed * 1000)}
+		</time>
 		<button
 			class="icon-key"
 			aria-label={zh ? '录音选项与连接详情' : 'Recording settings and diagnostics'}
@@ -306,11 +369,19 @@
 			<SlidersHorizontal size={17} />
 		</button>
 	</div>
-	<div class="state" role="status">
-		{#if active}{phase} · {meter.savedSegments}
-			{zh ? '段已保存' : 'saved'} · {#if local && device}{zh ? '本机推理' : 'On device'}
-				{device.extra.inference} ms{:else}{size(meter.bytesPerSecond)}/s{/if}
-			{#if meter.bufferedSeconds > 0.3}· {meter.bufferedSeconds.toFixed(1)} s {zh ? '待传' : 'queued'}{/if}
+	<div class="state">
+		<span class="phase" data-phase={meter.state} role="status">
+			<i aria-hidden="true"></i>{phase}
+			{#if active || meter.finished}
+				· {segmentCount}
+				{zh ? '段原始转录' : segmentCount === 1 ? 'segment in note' : 'segments in note'}{/if}
+		</span>
+		{#if active}
+			{#if local && device}<span>{zh ? '本机推理' : 'On device'} {device.extra.inference} ms</span>
+			{:else if meter.bytesPerSecond > 0}<span>{size(meter.bytesPerSecond)}/s</span>{/if}
+			{#if meter.bufferedSeconds > 0.3}<span>
+					{meter.bufferedSeconds.toFixed(1)} s {zh ? '待传' : 'queued'}
+				</span>{/if}
 		{:else if local && device}
 			<button class="link" onclick={() => (options = true)}>
 				{zh ? '本地识别' : 'On device'} · {localReady
@@ -335,14 +406,25 @@
 		{:else}<button class="link" onclick={() => (options = true)}>
 				{zh ? '选择或配置语音连接' : 'Select or configure speech'}
 			</button>{/if}
+		<meter
+			min={-64}
+			max={0}
+			low={-50}
+			high={-3}
+			optimum={-18}
+			value={level}
+			aria-label={zh ? '麦克风输入电平' : 'Microphone input'}
+		></meter>
 	</div>
 	{#if open}
 		<Instrument
 			{lang}
 			samples={energy}
-			elapsedSeconds={meter.elapsed}
-			peak={motion ? diagnostic.peak : 0}
-			saved={meter.savedSegments}
+			elapsedSeconds={visible ? meter.elapsed : 0}
+			peak={detail === 'static' ? quietPeak : sampling ? diagnostic.peak : 0}
+			saved={segmentCount}
+			{detail}
+			{moving}
 		/>
 	{/if}
 	{#if local && device && device.extra.infoText}<p class="partial">
@@ -361,7 +443,7 @@
 			<b>{zh ? '临时字幕，未保存' : 'Interim · not saved'}</b>
 			{meter.partial}
 		</p>{/if}
-</div>
+</section>
 {#if options}
 	<Modal
 		{lang}
@@ -427,6 +509,15 @@
 					/>{title}
 				</label>
 			{/each}
+			<label class="field">
+				{zh ? '仪表效果' : 'Meter display'}
+				<select bind:value={mode} onchange={() => writePreference(displayPreference, mode)}>
+					<option value="auto">{zh ? '自动' : 'Auto'}</option>
+					<option value="fine">{zh ? '精细' : 'Detailed'}</option>
+					<option value="eco">{zh ? '节能' : 'Economy'}</option>
+					<option value="static">{zh ? '静态' : 'Static'}</option>
+				</select>
+			</label>
 			{#if saveError}<button class="action frame" onclick={() => change({})}>
 					{zh ? '偏好保存失败，重试' : 'Save failed. Retry'}
 				</button>{:else if saving}<span role="status">
@@ -458,7 +549,7 @@
 					{/if}
 					<dt>{zh ? '待传' : 'Queued'}</dt>
 					<dd>{meter.bufferedSeconds.toFixed(1)} s</dd>
-					<dt>{zh ? '已保存' : 'Saved'}</dt>
+					<dt>{zh ? '本次实时回执' : 'Live save receipts'}</dt>
 					<dd>{meter.savedSegments}</dd>
 					<dt>{zh ? '常亮锁' : 'Wake lock'}</dt>
 					<dd>{meter.screenAwake ? (zh ? '已取得' : 'Held') : zh ? '未取得' : 'Not held'}</dd>
@@ -493,55 +584,138 @@
 	.recorder {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
-		padding: 10px 12px 8px;
-		gap: 4px;
-		background: var(--ink);
-		color: var(--surface);
+		padding: 8px 10px;
+		gap: 5px;
+		background: linear-gradient(160deg, #30363c, #1d2227 70%);
+		color: #f0f3f5;
+		border-block: 1px solid #575f65;
 		max-height: 38dvh;
 		overflow: auto;
 	}
 	.deck {
 		display: flex;
 		align-items: center;
-		gap: 10px;
+		gap: clamp(4px, 1cqw, 10px);
+	}
+	.deck .action,
+	.deck .icon-key,
+	.ticks {
+		min-height: 44px;
+	}
+	.recorder button:focus-visible {
+		outline-color: #f1d062;
+		outline-offset: -2px;
+	}
+	.deck .action {
+		padding: 5px 9px;
+		white-space: nowrap;
 	}
 	.stop {
-		background: var(--surface);
-		color: var(--error);
+		background: #f5eee1;
+		color: #9e2514;
 	}
 	.ticks {
 		display: flex;
 		align-items: center;
-		overflow: hidden;
 		flex: 1;
-		gap: 2px;
-		max-width: 22rem;
-		height: 36px;
-		min-width: 32px;
-		padding: 0 3px;
+		gap: 4px;
+		min-width: 38px;
+		padding: 0 4px;
 		color: inherit;
 	}
 	.ticks:hover,
 	.ticks[aria-expanded='true'] {
-		background: color-mix(in srgb, var(--surface) 17%, transparent);
+		background: #41494e;
 	}
-	.ticks i {
+	.ticks[aria-expanded='true'] :global(svg) {
+		transform: rotate(180deg);
+	}
+	.signal {
+		display: flex;
+		align-items: center;
+		justify-content: space-evenly;
+		flex: 1;
+		min-width: 0;
+		height: 32px;
+		overflow: hidden;
+		gap: 2px;
+		color: #fff4bc;
+	}
+	.signal i {
 		min-width: 1px;
 		flex: 1;
-		max-width: 6px;
-		background: var(--surface);
+		max-width: 4px;
+		background: currentColor;
 		transition: height 70ms linear;
 	}
+	.signal-rail {
+		width: 100%;
+		height: 4px;
+		background:
+			linear-gradient(to right, #f8d859 var(--signal), transparent var(--signal)),
+			repeating-linear-gradient(90deg, #8b969c 0 1px, transparent 1px 5px);
+	}
 	@media (prefers-reduced-motion: reduce) {
-		.ticks i {
+		.signal i {
 			transition: none;
 		}
 	}
-	.digits {
-		margin-left: auto;
+	.clock {
+		flex: none;
+		padding: 6px;
+		background: #13191e;
+		color: #f6e8aa;
+		border: 1px solid #515959;
+		box-shadow: inset 0 1px 3px #0008;
+		min-width: 4.2em;
+		text-align: center;
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+	}
+	.deck .icon-key {
+		min-width: 44px;
 	}
 	.deck .icon-key:hover {
 		color: var(--ink);
+	}
+	.state {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 3px 9px;
+		color: #e4e6e3;
+	}
+	.phase {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		font-weight: 720;
+	}
+	.phase i {
+		flex: none;
+		border: 1px solid #b6c1c6;
+		inline-size: 7px;
+		block-size: 7px;
+		border-radius: 50%;
+	}
+	.phase[data-phase='recording'] i {
+		background: #ff916c;
+		border-color: #ff916c;
+	}
+	.phase:is(
+			[data-phase='permission'],
+			[data-phase='connecting'],
+			[data-phase='reconnecting'],
+			[data-phase='stopping']
+		)
+		i {
+		background: #f1d062;
+		border-color: #f1d062;
+	}
+	meter {
+		width: 3.2em;
+		height: 0.6em;
+		margin-inline-start: auto;
 	}
 	.state,
 	small,
@@ -556,7 +730,7 @@
 		text-underline-offset: 2px;
 	}
 	.recorder small.issue {
-		color: var(--surface);
+		color: #ffd1b2;
 		border-left: 3px solid currentColor;
 		padding-inline-start: 6px;
 	}

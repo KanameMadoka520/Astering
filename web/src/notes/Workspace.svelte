@@ -63,6 +63,9 @@
 		comparing = $state(false),
 		organizing = $state(false)
 	let area = $state<HTMLTextAreaElement>()
+	let sectionBar = $state<HTMLElement>()
+	let transcriptPanel = $state<HTMLElement>()
+	const panelID = $props.id()
 
 	let lock = $derived(saving || deleting || loading || applying)
 	let reason = $derived({
@@ -294,6 +297,25 @@
 		tab = section
 		if (section === 'transcript') expanded = true
 	}
+	function focusTranscript() {
+		showPanel('transcript')
+		if (matchMedia('(min-width: 900px)').matches) {
+			void tick().then(() => transcriptPanel?.focus({ preventScroll: true }))
+		}
+	}
+	function sectionKey(event: KeyboardEvent, at: number) {
+		const direction = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0
+		const next =
+			event.key === 'Home' ? 0 : event.key === 'End' ? 2 : direction ? (at + direction + 3) % 3 : at
+		if (next === at || !sectionBar) return
+		event.preventDefault()
+		if (next === 2) showPanel('transcript')
+		else {
+			preview = next === 1
+			showPanel('article')
+		}
+		sectionBar.querySelectorAll('button')[next]?.focus()
+	}
 </script>
 
 <svelte:window onkeydown={shortcut} />
@@ -381,10 +403,12 @@
 			oninput={edit}
 			bind:value={form.title}
 		/>
-		<nav class="tabs" aria-label={zh ? '笔记分区' : 'Note sections'}>
+		<nav class="tabs" aria-label={zh ? '笔记分区' : 'Note sections'} bind:this={sectionBar}>
 			<button
 				class="action"
 				aria-pressed={tab === 'article' && !preview}
+				aria-controls={panelID + '-article'}
+				onkeydown={(event) => sectionKey(event, 0)}
 				onclick={() => {
 					preview = false
 					showPanel('article')
@@ -395,6 +419,8 @@
 			<button
 				class="action"
 				aria-pressed={tab === 'article' && preview}
+				aria-controls={panelID + '-article'}
+				onkeydown={(event) => sectionKey(event, 1)}
 				onclick={() => {
 					preview = true
 					showPanel('article')
@@ -402,14 +428,24 @@
 			>
 				<PanelTop size={15} />{zh ? '预览' : 'Read'}
 			</button>
-			<button class="action" aria-pressed={tab === 'transcript'} onclick={() => showPanel('transcript')}>
+			<button
+				class="action"
+				aria-pressed={tab === 'transcript'}
+				aria-controls={expanded ? panelID + '-transcript' : undefined}
+				aria-describedby={recording ? panelID + '-recording' : undefined}
+				onkeydown={(event) => sectionKey(event, 2)}
+				onclick={focusTranscript}
+			>
 				<AudioLines size={16} />{zh ? '转录' : 'Transcript'}
-				<span class="digits">{note.segment_count}</span>{#if recording}<i></i>{/if}
+				<span class="digits">{note.segment_count}</span>{#if recording}<i aria-hidden="true"></i>{/if}
 			</button>
+			{#if recording}<span id={panelID + '-recording'} hidden>
+					{zh ? '正在进行听写' : 'Recording in progress'}
+				</span>{/if}
 			<span class="digits version">REV {base.revision} · {size(note.content_bytes)}</span>
 		</nav>
 		<div class={['panels', { source: tab === 'transcript' }]}>
-			<div class="article">
+			<div class="article" id={panelID + '-article'}>
 				{#if preview}
 					{#key retryRead}{#await import('./Read.svelte')}<div class="stage">
 								{zh ? '正在排版…' : 'Formatting…'}
@@ -430,7 +466,14 @@
 				{/if}
 			</div>
 			{#if expanded}
-				<div class="transcript">
+				<div
+					class="transcript"
+					id={panelID + '-transcript'}
+					role="region"
+					aria-label={zh ? '原始转录' : 'Raw transcript'}
+					tabindex="-1"
+					bind:this={transcriptPanel}
+				>
 					{#key retryTranscript}{#await import('./Transcript.svelte')}<div class="stage">
 								{zh ? '正在读取分段…' : 'Loading transcript…'}
 							</div>{:then panel}
@@ -502,7 +545,7 @@
 		</p>
 		<p class="notice">
 			{removal?.segment_count}
-			{zh ? '段原始转录' : 'original segments'} · {size(
+			{zh ? '段原始转录' : removal?.segment_count === 1 ? 'original segment' : 'original segments'} · {size(
 				removal.transcript_bytes + (removal.content_bytes ?? 0),
 			)}
 		</p>
@@ -695,6 +738,7 @@
 		display: flex;
 		flex: 1;
 		min-height: 0;
+		container: note-panels / inline-size;
 	}
 	.article textarea {
 		display: block;
@@ -745,7 +789,7 @@
 		background: var(--surface);
 		margin-top: 8px;
 	}
-	@container notes (min-width:1300px) {
+	@container note-panels (min-width:48rem) {
 		.panels.source .article {
 			display: flex;
 			flex: 1.17;

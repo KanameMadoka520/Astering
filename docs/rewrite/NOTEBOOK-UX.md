@@ -1,0 +1,62 @@
+# 笔记录音仪与长时听写复核
+
+对照版本为 .81。此轮采用隔离 PostgreSQL、独立的候选服务和合成文本。入口、数据格式与服务端完整契约见[个人笔记](NOTES.md)、[笔记接口复核](NOTE-CHECKS.md)和[旧版网页矩阵](UI-PARITY.csv)。有线或无线真人麦克风、手机系统中断、真实 WebView 和服务商识别质量由各自的环境验收。
+
+## 录音与尾段
+
+- 录音仪明确区分待机、麦克风授权、连接、收音、轮换、断网重连、等待尾段和结束。停表和熄灭声波跟随停止操作，麦克风释放后仍可收到服务端的最后一段。待机不打开麦克风或套接字。
+- 旧套接字可能提交分段后丢失回执。新套接字确认连接时，回读最新原文及正文版本。停在旧页或已经选择的文字保持可用。断线前的临时字幕清空，已交给旧套接字的音频不重播。网络恢复时仍提示检查可能缺失的尾句。
+- 仪表计数采用笔记的原始分段总数，恢复读取到的分段也计入。详情单独列本次收到的实时保存回执。重复回执行为由服务端幂等分段编号和浏览器输入校验共同约束。
+- 录音日期按用户选择的采集时区展示，原始采集时间缺失时显示未知。同一秒内的非零区间显示毫秒，使两个端点可区分。
+- 手机保持正文和原始转录分别可选。版芯有足够宽度时，原始转录可和正文并排。分区支持方向键及 Home、End。宽屏点击转录后，可直接在原始转录区继续键盘操作。
+- 整理开始后可离开。确认采用期间如果正文修订已变更，返回预览并刷新正文，再以更新后的版本显式确认。
+
+## 纸带与显示档
+
+可展开仪表取材于 YHMX Field Terminal 的纸路和传动，在组件内独立画出滚轮、穿孔纸带、读数、刻线和定位针。纸带位移和滚轮转角按同一段实际采样时长换算，只在精细和常规动态显示条件下推进。目录插画仍沿用单独署名的原有 WebP，见[美术来源](NOTES.md#记录仪美术来源)。
+
+显示档是本机外观偏好。精细档显示真实采样历史与双滚轮。节能档停用传动和历史绘制，保留输入电平。静态档保留刻线、纯静态纸带和每秒一次的输入读数。自动档按流量偏好、硬件能力和视口决定效果，系统减少动态优先于本机选项。折叠时销毁细节图形，切到正文时停彩饰计算。无录音时没有持续运行的图形计时器，仪表无需下载 WebGL、字体或模型。
+
+## 本机复跑
+
+[隔离启动器](../../tools/rewrite/notebook.py)为每次运行复制一份新的合成数据库。运行后清理临时服务及库，截图和日志留在实验室。浏览器测试脚本只允许本机服务地址，识别端使用合成协议替身。组织离开／回来专项使用界面作业替身，服务端真实短流程使用独立 Rust 测试进程。
+
+```sh
+export ASTERING_TEST_PROFILE=gate116
+export ASTERING_LAB_DIR=/opt/astering/worklogs/a3
+cd web
+flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 pnpm build --outDir "$ASTERING_LAB_DIR/board/bundles/notebook-local"
+cd ..
+for suite in clock recorder identity workflows; do
+  flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run \
+    python3 -Bu tools/rewrite/notebook.py notebook-local "notebook-local-$suite" chromium "$suite"
+done
+for group in portable wide; do
+  flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run \
+    python3 -Bu tools/rewrite/notebook.py notebook-local "notebook-local-$group" chromium layouts --layout-group "$group"
+done
+for engine in firefox webkit; do
+  flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run \
+    python3 -Bu tools/rewrite/notebook.py notebook-local "notebook-local-$engine" "$engine" layouts
+done
+```
+
+短流程可用现有 gate116 库测试程序后缀 `--ignored --nocapture notes_browser_journey`，详见[浏览器到候选后端](NOTES.md#真实浏览器到候选后端的录音整理与确认)。各项回归的源码在[录音](../../web/tests/notebook-recorder.mjs)、[工作流](../../web/tests/notebook-workflows.mjs)和[布局](../../web/tests/notebook-layouts.mjs)。
+
+### 分项证据
+
+| 证据 | 结果 |
+| --- | --- |
+| `notebook-clock-b.log` | 临时 .81 与 gate116 使用相同合成时间。旧分段保持采集时刻未知，导入后采集时刻为 `2026-11-09T07:08:10.123Z`，正文显示 `15:08:10`，笔记偏移为 3000–5000 毫秒，重复导入只写一次。 |
+| `notebook-baseline-b/` 与同名日志 | 3.0 修复前构建在 390×844 实际复现。原话已提交但回执丢失，重连后仍是零段，临时字幕仍显示。 |
+| `notebook-recorder-b/` 与同名日志 | 第一轮修复在 390×844 Chromium 正常回读已提交的尾句。实际 AudioWorklet 发送 1,022,456 字节 PCM，连续采样跨越 30 秒夹具轮换边界。四个合法分段各保存一次，连接撤销停止上行，音频没有作为附件上传。 |
+| `notebook-workflows-c/` 与同名日志 | Chromium 在 320、390、1366 像素复核亚秒区间、未确认保存后的相同分段编号、导入后正文冲突、手动保留草稿、并排编辑、未发送移交与其他账户拒绝。整理界面使用确定性的进度／预览夹具。离开后重新打开，复核共享模型显式选取、一次成功采用、修订冲突回读和删除整理记录后正文保持。 |
+| `notebook-real-rust-a/` 与同名日志 | gate116 在独立 PostgreSQL schema 启动实际 WebSocket、提交原始分段及整理作业。1366、390、320 像素发送 78,392、71,332、69,754 字节。各宽度一次正文采用，先确认后写入，页面未重新加载。语音识别及模型响应来自进程内夹具。 |
+| `notebook-account-origin-check.log` | 临时服务以随机端口监听。记住账号接口在错误来源返回 403，匹配来源返回 200。专项浏览器启动器为候选服务设置实测监听来源。 |
+| `notebook-recorder-d/`、`notebook-identity-a/` 与同名日志 | D 轮 390 像素长录音使用六条连接并发送 1,017,962 字节 PCM。静音八秒以上仍持续送样，回读期间的选段保持，点停止后追加的尾句只保存一次。切换笔记可取消，确认后释放麦克风和旧连接。使用真实账号切换入口得到 HTTP 200，另一合成账号打开原笔记时没有正文、转录或麦克风请求。 |
+| `notebook-recorder120/` 与同名日志 | 390 像素复核修复后的英文单段提示、重连和收尾。Chromium 经六条连接发送 1,022,420 字节 PCM，未重复插入。 |
+| `notebook-workflows-d/` 与同名日志 | 在 C 轮工作流上补验下载的 Markdown 正文与真实内部笔记链接。阿罗娜只打开一条未发送草稿。 |
+| `notebook-layouts-portable/`、`notebook-layouts-wide/` 与同名日志 | Chromium 在 320、390、768、1366、2048 像素验证亮色、暗色、星夜、模拟 2G、减少动态和精细、节能、静态档。每档独立观察 2300 毫秒，均为零动画回调、零仪表 DOM 变化、零运行中动画、零麦克风申请、零语音连接。CDP 页面任务累计分别为 8.37、9.09、15.17、7.02、6.75 毫秒。 |
+| `notebook-layouts-compatibility/`、`notebook-layouts-webkit/` 与同名日志 | Firefox 和 WebKit 各在 320、390、1366 像素通过同样的空闲与横向溢出检查。浏览器测试逐档分组，新开临时服务以遵守登录限流。 |
+
+修复前构建清单摘要为 `eed095bbb11d73f9feeb4a06fa89b3a8c19fc49c37c427f17fa23af4d1eab68d`。首次录音修复的清单摘要为 `8b14fd35e5b8226d8a39e2d248e472103d3c387a050673592c4d26eeee835d80`。C 轮工作流与 Rust 短流程使用清单 `d4d68ecfac56e71dca85a170db2d35ff143bb4575c61f0e725459db3e4e45031`。D 轮候选构建使用清单 `d7f721ff064b9bcda8cc83b052e12356d81c7a97951afa5b8255c59bd4e640e5`。清单、退出状态及前后截图保存在 `/opt/astering/worklogs/a3`。

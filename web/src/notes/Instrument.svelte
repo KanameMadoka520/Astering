@@ -1,16 +1,21 @@
 <script lang="ts">
 	import type { Context } from './model'
+	import type { Detail } from '../terrain/types'
 	let {
 		lang,
 		samples,
 		elapsedSeconds,
 		peak,
 		saved,
+		detail,
+		moving,
 	}: Pick<Context, 'lang'> & {
 		samples: number[]
 		elapsedSeconds: number
 		peak: number
 		saved: number
+		detail: Detail | 'static'
+		moving: boolean
 	} = $props()
 	const uid = $props.id()
 	const hub = uid + '-hub'
@@ -19,13 +24,13 @@
 	let history = $derived(samples.slice(-40))
 	// One 100 ms PCM frame advances the paper by 5 units. Both 25-unit
 	// capstans rotate the matching arc length. No wall-clock animation.
-	let arc = $derived(elapsedSeconds * 50)
+	let arc = $derived(detail === 'fine' || detail === 'standard' ? elapsedSeconds * 50 : 0)
 	let degrees = $derived((-arc / 25) * (180 / Math.PI))
 	let level = $derived(peak ? Math.min(0, 20 * Math.log10(peak)) : null)
 	let reading = $derived((level === null ? '—' : level.toFixed(1)) + ' dBFS')
 </script>
 
-<figure>
+<figure class={{ moving }}>
 	<svg viewBox="0 0 360 95" aria-hidden="true">
 		<defs>
 			<linearGradient id={hub} x1="0%" y1="0%" x2="95%" y2="100%">
@@ -52,6 +57,7 @@
 			stroke="#82868a"
 			stroke-width=".7"
 		/>
+		<path d="M66 7H294M66 88H294" stroke="#82868a" stroke-width=".6" opacity=".6" />
 		<path
 			d="M63 22H297A25 25 0 0 1 297 72H63A25 25 0 0 1 63 22"
 			fill="none"
@@ -93,15 +99,22 @@
 		<path d="M273 61H283L278 56Z" fill="#df3c13" />
 		<path d="M95 69H265L269 74H91Z" fill="#2a2e33" stroke="#808486" stroke-width=".7" />
 		<rect x="111" y="68" width="138" height="7" fill="#090d12" />
-		{#each Array(32) as _, i}
-			<rect
-				x={115 + i * 4.1}
-				y="69.5"
-				width="2.5"
-				height="4"
-				fill={level !== null && (level + 64) / 2 > i ? (i > 29 ? '#fa5b2b' : '#f9e731') : '#434954'}
-			/>
-		{/each}
+		{#if detail === 'fine' || detail === 'standard'}
+			{#each Array(32) as _, i}
+				<rect
+					x={115 + i * 4.1}
+					y="69.5"
+					width="2.5"
+					height="4"
+					fill={level !== null && (level + 64) / 2 > i ? (i > 29 ? '#fa5b2b' : '#f9e731') : '#434954'}
+				/>
+			{/each}
+		{:else}
+			<rect x="114" y="69.5" width="132" height="4" fill="#434954" />
+			{#if detail === 'eco' && level !== null}
+				<rect x="114" y="69.5" width={132 * Math.max(0, (level + 64) / 64)} height="4" fill="#f9e731" />
+			{/if}
+		{/if}
 		{#each [10, 350] as x}
 			{#each [10, 85] as y}
 				<circle cx={x} cy={y} r="3.3" fill="#0f1215" stroke="#565d68" stroke-width="1.1" />
@@ -118,14 +131,14 @@
 	</svg>
 	<figcaption class="digits">
 		<span>{lang === 'zh-CN' ? '输入峰值' : 'Input peak'} · {reading}</span>
-		<span>{lang === 'zh-CN' ? '已保存' : 'Saved'} · {saved}</span>
+		<span>{lang === 'zh-CN' ? '原始分段' : 'Segments'} · {saved}</span>
 	</figcaption>
 </figure>
 
 <style>
 	figure {
 		margin: 0 auto;
-		width: min(100%, 26rem);
+		width: min(100%, 32rem);
 	}
 	svg {
 		display: block;
@@ -142,6 +155,8 @@
 	}
 	.rotor {
 		transform-origin: 0 0;
+	}
+	.moving .rotor {
 		transition: transform 90ms linear;
 	}
 	@media (prefers-reduced-motion: reduce) {

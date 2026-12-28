@@ -119,6 +119,8 @@ type Session = {
 	lastTranscriptAt?: number
 	lastSoundAt?: number
 	quietStartedAt?: number
+	unconfirmed: boolean
+	lastReceiptCount: number
 }
 
 const MAX_BUFFER_SECONDS = 30
@@ -156,6 +158,7 @@ export function capture(
 		timezone?: () => string
 		appendToArticle?: () => boolean
 		onSegment: (receipt: Receipt) => void
+		onRecover?: () => void
 	},
 ) {
 	const display = $state(initialDisplay())
@@ -205,6 +208,7 @@ export function capture(
 			display.bufferedSeconds = 0
 			display.bytesPerSecond = 0
 			display.retryInSeconds = 0
+			display.rotating = false
 			display.diagnostics = s.current()
 				? { ...display.diagnostics, rms: 0, peak: 0, warning: '' }
 				: emptyDiagnostics()
@@ -313,7 +317,11 @@ export function capture(
 		if (!s.current()) return cleanup(s)
 		if (s.disposed) return
 		display.error = code
-
+		if (code === 'permission_changed' || code === 'authentication' || code === 'note_unavailable') {
+			display.partial = ''
+		} else if (s.unconfirmed || s.sent > 0) {
+			options.onRecover?.()
+		}
 		s.reason = code
 		cleanup(s)
 	}
@@ -321,7 +329,12 @@ export function capture(
 	function retry(s: Session, noteID: number, connectionID: string) {
 		if (s.disposed) return
 		if (!s.current()) return cleanup(s)
-		if (s.sent > 0) display.recoveryWarning = true
+		if (s.sent > 0) {
+			display.recoveryWarning = true
+			s.unconfirmed = true
+		}
+		display.partial = ''
+		display.rotating = false
 		// Never replay bytes handed to a failed wire: its last final may have committed without a receipt.
 		s.offset += Math.round((s.sent / s.rate) * 1000)
 		s.sent = 0
@@ -346,7 +359,7 @@ export function capture(
 			s.retryTimer = undefined
 			display.retryInSeconds = 0
 			if (!s.current() || s.disposed) return cleanup(s)
-			void connect(s, noteID, connectionID).catch((cause) => connectionFailed(s, cause))
+			void connect(s, noteID, connectionID)
 		}, delay)
 	}
 
@@ -395,6 +408,7 @@ export function capture(
 		if (s.ending && s.captureClosed && !s.queue.length) finishWire(s)
 		else if (!s.ending && s.sent / s.rate >= s.rotateAt) {
 			display.state = 'reconnecting'
+			display.rotating = true
 			finishWire(s)
 		}
 	}
@@ -420,20 +434,26 @@ export function capture(
 		s.sent = 0
 		clearTimeout(s.deadline)
 		s.deadline = setTimeout(() => retry(s, noteID, connectionID), 10_000)
-		const socket = await account.openLiveNote(
-			{
-				note_id: noteID,
-				connection_id: connectionID,
-				offset_ms: s.offset,
-				language: s.language,
-				recording_id: s.recordingID,
-				recording_started_at: s.recordingStartedAt,
-				recording_offset_ms: Math.round(((s.captured - s.queueBytes / 2) / s.rate) * 1000),
-				timezone: s.timezone,
-				append_to_article: s.appendToArticle,
-			},
-			s.life.signal,
-		)
+		let socket: WebSocket
+		try {
+			socket = await account.openLiveNote(
+				{
+					note_id: noteID,
+					connection_id: connectionID,
+					offset_ms: s.offset,
+					language: s.language,
+					recording_id: s.recordingID,
+					recording_started_at: s.recordingStartedAt,
+					recording_offset_ms: Math.round(((s.captured - s.queueBytes / 2) / s.rate) * 1000),
+					timezone: s.timezone,
+					append_to_article: s.appendToArticle,
+				},
+				s.life.signal,
+			)
+		} catch (cause) {
+			if (wireCurrent()) connectionFailed(s, cause)
+			return
+		}
 		if (!wireCurrent()) {
 			socket.close()
 			return
@@ -489,19 +509,28 @@ export function capture(
 			s.ready = true
 			s.connectedAt = performance.now()
 			display.retryInSeconds = 0
+			display.rotating = false
 			display.model = event.model
 			display.endpoint = event.endpoint
 			display.state = s.ending ? 'stopping' : 'recording'
+			if (s.unconfirmed) {
+				s.unconfirmed = false
+				options.onRecover?.()
+			}
 			pump(s)
 		} else if (event.type === 'partial') {
 			if (typeof event.text !== 'string' || event.text.length > 65536) return fail(s, 'protocol')
 			if (event.text.trim()) s.lastTranscriptAt = performance.now()
 			display.partial = event.text
 		} else if (event.type === 'segment') {
-			s.lastTranscriptAt = performance.now()
-			display.partial = ''
-			display.savedSegments++
-			options.onSegment(normalizeReceipt({ segment: event.segment, stats: event.stats }, noteID))
+			const receipt = normalizeReceipt({ segment: event.segment, stats: event.stats }, noteID)
+			if (receipt.stats.segment_count > s.lastReceiptCount) {
+				s.lastReceiptCount = receipt.stats.segment_count
+				s.lastTranscriptAt = performance.now()
+				display.partial = ''
+				display.savedSegments++
+			}
+			options.onSegment(receipt)
 		} else if (event.type === 'done') {
 			if (!s.closingWire) {
 				fail(s, 'protocol')
@@ -514,8 +543,10 @@ export function capture(
 			s.socket = undefined
 			previous?.close()
 			s.offset += Math.round((s.sent / s.rate) * 1000)
-			if (s.ending && s.captureClosed && !s.queue.length) cleanup(s)
-			else void connect(s, noteID, connectionID).catch((cause) => connectionFailed(s, cause))
+			if (s.ending && s.captureClosed && !s.queue.length) {
+				display.finished = !s.reason && s.captured > 0
+				cleanup(s)
+			} else void connect(s, noteID, connectionID)
 		}
 	}
 
@@ -550,7 +581,7 @@ export function capture(
 			s.queue.push(frame)
 			s.queueBytes += frame.byteLength
 			measureFrame(s, frame)
-			display.elapsed = s.captured / s.rate
+			if (!s.ending) display.elapsed = s.captured / s.rate
 			display.bufferedSeconds = s.queueBytes / 2 / s.rate
 			pump(s)
 		}
@@ -662,6 +693,8 @@ export function capture(
 			appendToArticle: options.appendToArticle?.() === true,
 			retryCount: 0,
 			connectedAt: 0,
+			unconfirmed: false,
+			lastReceiptCount: 0,
 		}
 		session = s
 		display.state = 'permission'
@@ -675,6 +708,7 @@ export function capture(
 		display.retryAttempt = 0
 		display.retryInSeconds = 0
 		display.recoveryWarning = false
+		display.finished = false
 		display.diagnostics = emptyDiagnostics()
 		try {
 			// Create/resume the audio context within the initial user gesture on mobile Safari.
@@ -733,7 +767,7 @@ export function capture(
 				}
 				if (!s.ending && context.state !== 'running') void stop('microphone')
 			}, 1000)
-			await connect(s, noteID, connectionID).catch((cause) => connectionFailed(s, cause))
+			await connect(s, noteID, connectionID)
 		} catch (cause) {
 			if (s.current() && !s.disposed) {
 				const code = (cause as DOMException)?.name
@@ -778,8 +812,8 @@ export function capture(
 		const done = new Promise<void>((resolve) => {
 			s.complete = resolve
 		})
-		pump(s)
 		s.stopDeadline = setTimeout(() => fail(s, 'finalize_timeout'), 40_000)
+		pump(s)
 		await done
 	}
 
@@ -839,6 +873,8 @@ export function initialDisplay() {
 		retryAttempt: 0,
 		retryInSeconds: 0,
 		recoveryWarning: false,
+		finished: false,
+		rotating: false,
 		diagnostics: emptyDiagnostics(),
 	}
 }

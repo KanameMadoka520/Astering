@@ -118,6 +118,11 @@ describe('Final transcript segments', () => {
 		expect(stamp(empty)).toBe('')
 		expect(quote([empty], [1], 'UTC', 'zh-CN')).toBe('第1句')
 	})
+	it('shows distinct endpoints when a segment starts and ends in the same second', () => {
+		const brief = { ...one(1), start_ms: 4100, end_ms: 4610, timing_estimated: true }
+		expect(stamp(brief)).toBe('≈ 00:04.100–00:04.610')
+		expect(stamp({ ...brief, end_ms: 5100 })).toBe('≈ 00:04–00:05')
+	})
 	it('previews long text without dropping Unicode or looping on a single paragraph', () => {
 		const text = 'a'.repeat(63999) + '🌠' + '夏天'.repeat(30000) + '\n\n' + 'abcd'.repeat(52000)
 		const slices = sections(text)
