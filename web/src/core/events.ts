@@ -1,4 +1,4 @@
-import type { Query, QueryClient } from '@tanstack/svelte-query'
+import type { Query, QueryClient, QueryFilters } from '@tanstack/svelte-query'
 import { modules } from './modules'
 
 // The socket signals changes. Only authenticated HTTP reads feed the UI.
@@ -7,7 +7,6 @@ const notifications = 'notification.created'
 const connections = 'ai.connections.changed'
 const timers = ['timer.created', 'timer.updated', 'timer.deleted']
 const taskNotices = new Set(['task.comment', 'task.mentioned', 'task.assigned', 'task.deleted'])
-type Topic = 'notifications' | 'connections' | 'timers'
 type Listen = {
 	user: number
 	cache: QueryClient
@@ -18,7 +17,7 @@ type Listen = {
 }
 type Packet =
 	| { kind: 'ready' | 'rejected' }
-	| { kind: 'notifications'; id: number; task?: number; comments?: true }
+	| { kind: 'notifications'; id: number; task?: number; comments?: true; projects?: true }
 	| { kind: 'connections' | 'timers' }
 const id = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0
 export function packet(raw: unknown, user: number): Packet | undefined {
@@ -38,6 +37,7 @@ export function packet(raw: unknown, user: number): Packet | undefined {
 	if (body.event === notifications && id(data.id)) {
 		const task = data.notification?.task?.id
 		const notice: Packet = { kind: 'notifications', id: data.id }
+		if (data.name === 'team.member.added') notice.projects = true
 		if (taskNotices.has(data.name) && id(task)) {
 			notice.task = task
 			if (data.name === 'task.comment') notice.comments = true
@@ -64,9 +64,9 @@ export function observeChanges({ user, cache, signal, token, online, changed }: 
 	address.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
 	const visible = () => !signal.aborted && !document.hidden && navigator.onLine !== false
 	const track = () => modules(cache.getQueryData(['settings', 'capabilities'])).includes('time_tracking')
-	const pending = new Set<Topic>(),
-		seen = new Set<number>(),
-		taskReads = new Set<Query>()
+	const queries = cache.getQueryCache()
+	const reads = new Set<Query>(),
+		seen = new Set<number>()
 	let socket: WebSocket | undefined
 	let reconnect: number | undefined, timeout: number | undefined, debounce: number | undefined
 	let authorized = false,
@@ -75,37 +75,47 @@ export function observeChanges({ user, cache, signal, token, online, changed }: 
 		dirty = false,
 		denied = false,
 		gap = false,
-		linked = false
+		linked = false,
+		connectionsChanged = false
 	let attempts = 0,
 		lastFlush = 0,
 		nextProbe = 0
-	function invalidate(topic: Topic) {
-		pending.add(topic)
-		if (debounce !== undefined || !visible()) return
+	function scheduleReads() {
+		if (debounce !== undefined || !visible() || (!reads.size && !connectionsChanged)) return
 		debounce = window.setTimeout(
 			() => {
 				debounce = undefined
 				if (!visible()) return
 				lastFlush = Date.now()
-				if (pending.has('notifications')) void cache.invalidateQueries({ queryKey: ['notifications'] })
-				for (const query of taskReads)
-					if (query.isActive())
-						void cache.invalidateQueries({ queryKey: query.queryKey, exact: true, type: 'active' })
-				taskReads.clear()
-				if (pending.has('connections')) {
-					for (const queryKey of [
-						['arona', 'settings'],
-						['notes', 'models'],
-						['notes', 'live-connections'],
-					])
-						void cache.invalidateQueries({ queryKey })
+				for (const query of reads) {
+					if (query.state.fetchStatus !== 'idle') continue
+					reads.delete(query)
+					void cache.invalidateQueries({ queryKey: query.queryKey, exact: true }, { cancelRefetch: false })
+				}
+				if (connectionsChanged) {
+					connectionsChanged = false
 					changed()
 				}
-				if (pending.has('timers') && track()) void cache.invalidateQueries({ queryKey: ['time-entries'] })
-				pending.clear()
 			},
 			Math.max(100, Math.min(1500, 1500 + lastFlush - Date.now())),
 		)
+	}
+	function refresh(filter: QueryFilters) {
+		for (const query of queries.findAll(filter)) {
+			// Inactive cached pages are stale if reopened, with no background GET.
+			if (query.isActive()) reads.add(query)
+			else query.invalidate()
+		}
+		scheduleReads()
+	}
+	function refreshConnections() {
+		connectionsChanged = true
+		for (const queryKey of [
+			['arona', 'settings'],
+			['notes', 'models'],
+			['notes', 'live-connections'],
+		])
+			refresh({ queryKey })
 	}
 	function schedule(delay: number) {
 		if (reconnect !== undefined || !visible() || socket || denied) return
@@ -165,7 +175,7 @@ export function observeChanges({ user, cache, signal, token, online, changed }: 
 			if (!send({ action: enabled ? 'subscribe' : 'unsubscribe', event })) return
 		}
 		tracking = enabled
-		if (!enabled) pending.delete('timers')
+		if (!enabled) for (const query of reads) if (query.queryKey[0] === 'time-entries') reads.delete(query)
 	}
 	function receive(raw: unknown) {
 		const value = packet(raw, user)
@@ -186,10 +196,11 @@ export function observeChanges({ user, cache, signal, token, online, changed }: 
 				// Don't overlap the first lazy GET. After a gap all active
 				// affected queries must reconcile; no writes are replayed.
 				if (gap || cache.getQueriesData({ queryKey: ['notifications'] }).some(([, data]) => !!data))
-					invalidate('notifications')
+					refresh({ queryKey: ['notifications'] })
 				if (gap) {
-					invalidate('connections')
-					invalidate('timers')
+					refreshConnections()
+					if (track()) refresh({ queryKey: ['time-entries'] })
+					for (const kind of ['projects', 'task', 'comments']) refresh({ queryKey: [kind], type: 'active' })
 				}
 				gap = false
 			}
@@ -204,16 +215,14 @@ export function observeChanges({ user, cache, signal, token, online, changed }: 
 			if (seen.has(value.id)) return
 			if (seen.size === 64) seen.delete(seen.values().next().value!)
 			seen.add(value.id)
+			refresh({ queryKey: ['notifications'] })
+			if (value.projects) refresh({ queryKey: ['projects'] })
 			if (value.task) {
-				const queries = cache.getQueryCache()
-				const task = queries.find({ queryKey: ['task', value.task], exact: true, type: 'active' })
-				if (task) taskReads.add(task)
-				if (value.comments)
-					for (const page of queries.findAll({ queryKey: ['comments', value.task], type: 'active' }))
-						taskReads.add(page)
+				refresh({ queryKey: ['task', value.task], exact: true, type: 'active' })
+				if (value.comments) refresh({ queryKey: ['comments', value.task], type: 'active' })
 			}
-			invalidate('notifications')
-		} else if (value.kind === 'connections' || (value.kind === 'timers' && tracking)) invalidate(value.kind)
+		} else if (value.kind === 'connections') refreshConnections()
+		else if (value.kind === 'timers' && tracking) refresh({ queryKey: ['time-entries'] })
 	}
 	function open() {
 		reconnect = undefined
@@ -241,8 +250,8 @@ export function observeChanges({ user, cache, signal, token, online, changed }: 
 		close()
 		clearTimeout(debounce)
 		debounce = undefined
-		pending.clear()
-		taskReads.clear()
+		reads.clear()
+		connectionsChanged = false
 	}
 	function resume() {
 		if (!visible()) return suspend()
@@ -251,8 +260,15 @@ export function observeChanges({ user, cache, signal, token, online, changed }: 
 	}
 	const options = { signal }
 	// Instance metadata may arrive after socket authentication.
-	const unobserve = cache.getQueryCache().subscribe(({ query }) => {
+	const unobserve = queries.subscribe((event) => {
+		const { query } = event
 		if (query.queryKey[0] === 'settings' && query.queryKey[1] === 'capabilities') syncTimers()
+		if (event.type === 'removed') reads.delete(query)
+		if (event.type !== 'updated' || !reads.has(query)) return
+		// A GET started since the signal already covers it. An older GET
+		// finishes first and earns at most one trailing read for a burst.
+		if (event.action.type === 'fetch') reads.delete(query)
+		else if (query.state.fetchStatus === 'idle') scheduleReads()
 	})
 	document.addEventListener('visibilitychange', resume, options)
 	window.addEventListener('offline', suspend, options)
@@ -266,8 +282,8 @@ export function observeChanges({ user, cache, signal, token, online, changed }: 
 			close()
 			clearTimeout(debounce)
 			seen.clear()
-			pending.clear()
-			taskReads.clear()
+			reads.clear()
+			connectionsChanged = false
 		},
 		{ once: true },
 	)

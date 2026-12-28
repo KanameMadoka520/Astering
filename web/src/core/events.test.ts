@@ -52,8 +52,12 @@ function fixture(tracking = false) {
 	const stop = new AbortController()
 	const cache = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } })
 	if (tracking) cache.setQueryData(['settings', 'capabilities'], { astering_modules: ['time_tracking'] })
-	const invalid = vi.spyOn(cache, 'invalidateQueries')
-	const labels = () => invalid.mock.calls.map(([arg]) => arg?.queryKey?.join('.'))
+	const invalid: string[] = []
+	cache.getQueryCache().subscribe((event) => {
+		if (event.type === 'updated' && event.action.type === 'invalidate')
+			invalid.push(event.query.queryKey.join('.'))
+	})
+	const labels = () => invalid
 	let generation = 0
 	const online = vi.fn(),
 		changed = vi.fn()
@@ -66,6 +70,21 @@ function fixture(tracking = false) {
 		token: () => 'v' + ++generation,
 	})
 	return { stop, online, changed, rotate, labels, document, window, nav, cache }
+}
+
+function watch(
+	f: ReturnType<typeof fixture>,
+	queryKey: readonly unknown[],
+	read = async () => 'authorized read',
+) {
+	const queryFn = vi.fn(read)
+	const observer = new QueryObserver(f.cache, {
+		queryKey,
+		initialData: 'initial read',
+		queryFn,
+		staleTime: Infinity,
+	})
+	return { queryFn, observer, release: observer.subscribe(() => {}) }
 }
 
 function first(ms = 900) {
@@ -122,6 +141,13 @@ it('订阅前不收数据，丢弃重复编号，合并刷新且不写入事件�
 	ws.notify(ok)
 	expect(f.online).toHaveBeenLastCalledWith(true)
 	expect(ws.messages.slice(1).map((x) => x.event)).toEqual(['notification.created', 'ai.connections.changed'])
+	for (const key of [
+		['notifications'],
+		['arona', 'settings'],
+		['notes', 'models'],
+		['notes', 'live-connections'],
+	])
+		f.cache.setQueryData(key, 'authorized cache')
 	for (let i = 0; i < 50; i++) {
 		ws.notify(notify)
 		ws.notify(changed)
@@ -140,22 +166,13 @@ it('订阅前不收数据，丢弃重复编号，合并刷新且不写入事件�
 
 it('连发的任务通知只复核已打开的任务和评论，退出丢弃排队复核', async () => {
 	const f = fixture()
-	const watch = (queryKey: readonly unknown[]) => {
-		const queryFn = vi.fn(async () => 'authorized read')
-		const observer = new QueryObserver(f.cache, {
-			queryKey,
-			initialData: 'initial read',
-			queryFn,
-			staleTime: Infinity,
-		})
-		return { queryFn, release: observer.subscribe(() => {}) }
-	}
-	const task = watch(['task', 12])
-	const comments = watch(['comments', 12, 1])
-	const other = watch(['task', 13])
-	const closed = watch(['task', 15])
+	const task = watch(f, ['task', 12])
+	const comments = watch(f, ['comments', 12, 1])
+	const other = watch(f, ['task', 13])
+	const closed = watch(f, ['task', 15])
 	const ws = first()
 	ws.notify(ok)
+	f.cache.setQueryData(['notifications'], 'authorized cache')
 	for (let i = 20; i < 40; i++) ws.notify(taskNotice(i, 12))
 	ws.notify(taskNotice(40, 14))
 	ws.notify(taskNotice(41, 15))
@@ -171,16 +188,69 @@ it('连发的任务通知只复核已打开的任务和评论，退出丢弃排�
 	ws.notify(taskNotice(43, 12, 'task.assigned'))
 	f.stop.abort()
 	await vi.advanceTimersByTimeAsync(2000)
-	expect(f.labels()).toEqual(['notifications', 'task.12', 'comments.12.1'])
+	expect(f.labels()).toEqual(['notifications', 'task.12', 'comments.12.1', 'task.15'])
 	expect(task.queryFn).toHaveBeenCalledOnce()
 	task.release()
 	comments.release()
 	other.release()
 })
 
+it('旧读取结束后只补读一次，期间由其他入口启动的新读取可以接手', async () => {
+	const f = fixture()
+	let complete: (result: string) => void = () => {}
+	const delayed = new Promise<string>((resolve) => (complete = resolve))
+	const comments = watch(f, ['comments', 12, 1])
+	comments.queryFn.mockImplementationOnce(() => delayed)
+	const ws = first()
+	ws.notify(ok)
+	ws.notify(taskNotice(10, 12))
+	await vi.advanceTimersByTimeAsync(200)
+	expect(comments.queryFn).toHaveBeenCalledOnce()
+	for (let i = 20; i < 40; i++) ws.notify(taskNotice(i, 12))
+	await vi.advanceTimersByTimeAsync(2000)
+	expect(comments.queryFn).toHaveBeenCalledOnce()
+	complete('earlier response')
+	await vi.advanceTimersByTimeAsync(1600)
+	expect(comments.queryFn).toHaveBeenCalledTimes(2)
+	expect(f.cache.getQueryData(['comments', 12, 1])).toBe('authorized read')
+	ws.notify(taskNotice(50, 12))
+	await comments.observer.refetch()
+	await vi.advanceTimersByTimeAsync(2000)
+	expect(comments.queryFn).toHaveBeenCalledTimes(3)
+	f.stop.abort()
+	comments.release()
+})
+
+it('团队邀请刷新项目列表，重连只刷新已打开的任务与评论', async () => {
+	const f = fixture()
+	const projects = watch(f, ['projects'])
+	const task = watch(f, ['task', 12])
+	const comments = watch(f, ['comments', 12, 1])
+	const closed = watch(f, ['comments', 13, 1])
+	closed.release()
+	const ws = first()
+	ws.notify(ok)
+	ws.notify({ ...notify, data: { id: 1, name: 'team.member.added' } })
+	await vi.advanceTimersByTimeAsync(200)
+	expect(projects.queryFn).toHaveBeenCalledOnce()
+	expect(comments.queryFn).not.toHaveBeenCalled()
+	ws.close(1013)
+	first(4000).notify(ok)
+	await vi.advanceTimersByTimeAsync(200)
+	expect(projects.queryFn).toHaveBeenCalledTimes(2)
+	expect(task.queryFn).toHaveBeenCalledOnce()
+	expect(comments.queryFn).toHaveBeenCalledOnce()
+	expect(closed.queryFn).not.toHaveBeenCalled()
+	f.stop.abort()
+	projects.release()
+	task.release()
+	comments.release()
+})
+
 it('计时订阅遵守站点模块，令牌续期不重复订阅', () => {
 	const f = fixture(true),
 		ws = first()
+	const timerQuery = watch(f, ['time-entries'])
 	ws.notify(ok)
 	ws.notify(timer)
 	f.rotate?.()
@@ -193,12 +263,14 @@ it('计时订阅遵守站点模块，令牌续期不重复订阅', () => {
 	vi.advanceTimersByTime(200)
 	expect(f.labels()).toEqual(['time-entries'])
 	f.stop.abort()
+	timerQuery.release()
 })
 
 it('模块信息晚于连接时补订阅，关闭后取消订阅及待刷新事件', () => {
 	const f = fixture()
 	const ws = first()
 	const key = ['settings', 'capabilities']
+	const timerQuery = watch(f, ['time-entries'])
 	ws.notify(ok)
 	f.cache.setQueryData(key, { enabled_pro_features: ['time_tracking'] })
 	expect(ws.messages).toHaveLength(3)
@@ -210,12 +282,14 @@ it('模块信息晚于连接时补订阅，关闭后取消订阅及待刷新事�
 	vi.advanceTimersByTime(200)
 	expect(f.labels()).toEqual([])
 	f.stop.abort()
+	timerQuery.release()
 })
 
 it('离线、后台和退出不保活，恢复时按账户补拉', () => {
 	const f = fixture(),
 		ws = first()
 	ws.notify(ok)
+	f.cache.setQueryData(['notifications'], 'authorized cache')
 	f.document.hidden = true
 	f.document.dispatchEvent(new Event('visibilitychange'))
 	ws.notify(changed)
