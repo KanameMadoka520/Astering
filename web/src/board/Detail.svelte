@@ -43,6 +43,7 @@
 	import { trail, type Card } from './hierarchy'
 	import type { BoardModel } from './model.svelte'
 	import Drawer from './Drawer.svelte'
+	import DetailColumn from './DetailColumn.svelte'
 	import TitleEdit from './TitleEdit.svelte'
 	import Cover from './Cover.svelte'
 
@@ -395,6 +396,9 @@
 				<p role="status" class="read-level">{t(board.props.project.is_archived ? 'archived' : 'read')}</p>
 			{/if}
 			{#if error}<p class="ba-issue" role="alert">{t(error)}</p>{/if}
+			{#if lane && writable && board.manual && board.props.view.view_kind === 'kanban'}
+				<DetailColumn {board} task={current} lane={lane.lane} />
+			{/if}
 			{#if task.cover_image_attachment_id && board.props.getcover}
 				<Cover {task} {board} fetchCover={board.props.getcover} />
 			{/if}
