@@ -16,7 +16,8 @@ def main():
     options = argparse.ArgumentParser(description=__doc__)
     options.add_argument('suite', choices=('subscription', 'recurrence', 'deletion', 'deletion-list',
                                            'deletion-neighbor', 'routine', 'routine-board', 'routine-reset',
-                                           'routine-eligibility'))
+                                           'routine-eligibility', 'related-description',
+                                           'related-description-recovery'))
     options.add_argument('output', type=Path)
     options.add_argument('web', type=Path)
     options.add_argument('--version', choices=('both', 'legacy', 'candidate'), default='both')

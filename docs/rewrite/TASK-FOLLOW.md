@@ -14,6 +14,12 @@
 
 候选版本的看板、列表、停在邻任务和跨日复验分别见 `task-follow-{deletion,deletion-list,neighbor,routine-reset}-final7`。重复、订阅和看板拖放见 `task-follow-{recurrence,subscription,routine-board}-final6`。日历和暂停恢复见 `task-follow-routine-final9`，启用阻挡见 `task-follow-routine-eligibility-final8`。各目录有浏览器截图，同名 `.log` 和 `.exit` 记录双版运行和退出状态。候选 `task-follow-build6` 的生产构建完成，Svelte 检查为零错误、零警告，21 项相关单测通过。
 
+## E132 编辑任务正文后打开关联任务
+
+隔离 `.81` 的 Chromium 在 1440 同项目和 390 跨项目均实际先写回来源正文，再打开已存在的关联任务。在 `task-related-base1` 中，修复前的候选留在来源详情并弹出离开确认，三秒内没有写入。保持线上且权限已核实时，候选现在先完成正文保存，再移动到关联任务。
+
+`task-related-final2` 的两种宽度退出 0。两版校验来源只写一次，实际 API 返回新正文，目标正文保持原内容。`task-related-recovery2` 在 390 触屏通过真实成功写入后遮挡回执的测试。待写状态收到第二次点击时只提交一次。回执丢失后页面留在原任务，草稿可读；取消离开后仍保留文本，读回确认服务端已保存一次。故障使用浏览器拦截，未触发公网。长时间编辑、跨浏览器及 Android 实机另验。
+
 ## 复验
 
 ```sh
@@ -23,3 +29,5 @@ tools/rewrite/lab run flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 \
 ```
 
 使用同一个已冻结构建时可依次指定 `recurrence`、`deletion`、`deletion-list`、`deletion-neighbor`、`routine`、`routine-board`、`routine-reset` 或 `routine-eligibility`，每次以全新证据目录运行。跨日用例创建临近重置的每日周期，等待两个服务使用各自真实时钟跨越边界。真实设备、外部推送、系统通知和长时间调度另验。同期写入保护、历史跨周期与链接角色沿用独立契约。 [ROUTINE-CHECKS.md](ROUTINE-CHECKS.md)
+
+关联任务使用 `related-description` 运行双版对照，使用 `related-description-recovery --version candidate` 单独核对候选的回执故障。

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { shortcut } from '../board/shortcut'
 	import { ArrowUpRight, Check, Link2, Unlink, Plus, Search, X } from '@lucide/svelte'
-	import { tick } from 'svelte'
+	import { onDestroy, tick } from 'svelte'
 	import type { BoardModel } from './model.svelte'
 	import { hasId, type Card } from './hierarchy'
 	import type { Relation } from './types'
@@ -10,7 +10,12 @@
 	import { zoneFor } from '../history/dates'
 	import Preview from '../quick/Preview.svelte'
 	import { literal, parse, type Plan } from '../quick/parse'
-	let { board, task, select }: { board: BoardModel; task: Card; select: (card: Card) => void } = $props()
+	let {
+		board,
+		task,
+		select,
+		prepareNavigation,
+	}: { board: BoardModel; task: Card; select: (card: Card) => void; prepareNavigation?: () => Promise<boolean> } = $props()
 	let zh = $derived(board.props.lang === 'zh-CN')
 	const labels = {
 		subtask: ['子任务', 'Subtasks'],
@@ -31,6 +36,7 @@
 	let open = $state(false),
 		text = $state(''),
 		busy = $state(false),
+		opening = $state(false),
 		loading = $state(false),
 		failed = $state(false),
 		error = $state('')
@@ -56,6 +62,8 @@
 	let total = $derived(groups.reduce((sum, g) => sum + g.items.length, 0))
 	let linked = $derived(new Set(task.related_tasks?.[kind]?.map((t) => t.id) ?? []))
 	let query = $derived(text.trim())
+	let alive = true
+	onDestroy(() => (alive = false))
 	$effect(() => {
 		const search = board.props.findrelated
 		const term = query
@@ -120,10 +128,18 @@
 		review = undefined
 		void tick().then(() => input?.focus({ preventScroll: true }))
 	}
-	function view(item: Card) {
-		if (board.index.loaded.has(item.id)) select(item)
-		else if (item.project_id === task.project_id) board.props.onselect(item.id, true)
-		else board.props.onlinked?.(item.id)
+	async function view(item: Card) {
+		if (opening || busy) return
+		opening = true
+		try {
+			if (prepareNavigation && !(await prepareNavigation())) return
+			if (!alive || session?.signal.aborted || board.mask) return
+			if (board.index.loaded.has(item.id)) select(item)
+			else if (item.project_id === task.project_id) board.props.onselect(item.id, true)
+			else board.props.onlinked?.(item.id)
+		} finally {
+			opening = false
+		}
 	}
 	async function change() {
 		if (!prompt || busy || !edit || !board.props.relate) return
@@ -284,7 +300,7 @@
 			</div>
 			{#each group.items.slice(0, visible[group.kind] ?? 8) as item (item.id)}
 				<div class="row">
-					<button class="entry ba-control" onclick={() => view(item)} disabled={busy}>
+					<button class="entry ba-control" onclick={() => view(item)} aria-disabled={opening} disabled={busy}>
 						{#if item.done}<Check size={15} />{:else}<span class="dot"></span>{/if}
 						<span class={{ done: item.done }}>
 							{item.title}{#if projectName(item)}<small>{projectName(item)}</small>{/if}

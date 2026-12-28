@@ -27,6 +27,7 @@
 		editing: boolean
 	} = $props()
 	const features = instance()
+	let description = $state<ReturnType<typeof Description>>()
 	let t = $derived(board.t)
 	// A compact preview can arrive before the full, authorized task.
 	// Avoid building an empty set of controls that will be replaced as
@@ -65,12 +66,12 @@
 		/>
 	{/if}
 	{#if board.props.session}
-		<Description {board} session={board.props.session} task={current} writable={!!writable} />
+		<Description bind:this={description} {board} session={board.props.session} task={current} writable={!!writable} />
 	{:else if current.description}
 		<h4>{t('body')}</h4>
 		<Document html={current.description} />
 	{/if}
-	<Links {board} task={current} {select} />
+	<Links {board} task={current} {select} prepareNavigation={description?.prepareRelatedNavigation} />
 	{#if board.props.session}
 		{#if features?.data?.task_attachments_enabled !== false}<Files
 				session={board.props.session}

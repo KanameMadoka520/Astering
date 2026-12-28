@@ -857,6 +857,92 @@ async function routineEligibility() {
 	)
 }
 
+async function relatedDescription(recovery = false) {
+	for (const width of recovery ? [390] : [1440, 390]) {
+		const owner = await actor(width, 'reader')
+		const { p, press, shot, create, read, send } = owner
+		const source = await project(owner, 'Source of description ' + width)
+		const destination = width === 1440 ? source : await project(owner, 'Related task project ' + width)
+		const item = await create(source.path + '/tasks', { title: 'Source description task', description: '<p>Original field notes</p>' })
+		const target = await create(destination.path + '/tasks', { title: 'Related target task', description: '<p>Separate field notes</p>' })
+		const endpoint = taskPath(item)
+		await send(endpoint + '/relations', { method: 'POST', status: 201,
+			data: { relation_kind: 'related', other_task_id: target.id },
+		})
+
+		const description = legacy
+			? p.locator('.task-view .details.content.description')
+			: p.getByRole('region', { name: 'Description', exact: true })
+		const edit = legacy ? description.locator('.tiptap button.done-edit') : button(description, 'Edit description')
+		const editor = legacy ? description.locator('.tiptap__editor .tiptap.ProseMirror') : description.getByRole('textbox', { name: 'Task description', exact: true })
+		const link = legacy
+			? p.locator('.related-tasks a').filter({ hasText: target.title }).first()
+			: p.locator('.links').getByRole('button', { name: new RegExp(target.title) }).first()
+		await openPage(p, base + endpoint, edit)
+		await expect(link).toBeVisible()
+		await press(edit)
+		let prompts = 0
+		p.on('dialog', (dialog) => {
+			prompts++
+			void dialog.dismiss()
+		})
+		let writes = 0
+		p.on('request', (request) => {
+			if (match(endpoint)(request.url()) && request.method() !== 'GET') writes++
+		})
+		let releaseResponse
+		if (recovery) {
+			const heldResponse = new Promise((resolve) => (releaseResponse = resolve))
+			await p.route(match(endpoint), async (route) => {
+				if (route.request().method() === 'GET') return route.continue()
+				assert.equal((await route.fetch()).status(), 200)
+				await heldResponse
+				await route.abort('failed')
+			})
+		}
+		const text = 'Fresh notes before a linked task opens'
+		await editor.fill(text)
+		const original = p.url()
+		await press(link)
+		if (recovery) {
+			try {
+				await expect.poll(() => writes).toBe(1)
+				await expect(link).toHaveAttribute('aria-disabled', 'true')
+				await link.evaluate((button) => button.click())
+				await expect(p).toHaveURL(original)
+			} finally {
+				releaseResponse()
+			}
+			await expect(description.getByRole('alert')).toContainText('Save unconfirmed')
+			await expect(p).toHaveURL(original)
+			await expect(editor).toContainText(text)
+			await press(link)
+			await expect.poll(() => prompts).toBe(1)
+			await expect(p).toHaveURL(original)
+			await shot('related-description-unconfirmed')
+		} else {
+			try {
+				await expect(p).toHaveURL((url) => legacy
+					? url.pathname === taskPath(target)
+					: url.searchParams.get('task') === String(target.id), { timeout: 3000 })
+			} catch (error) {
+				console.log(version, width, 'related navigation did not complete', { prompts, writes })
+				await shot('related-description-stayed')
+				throw error
+			}
+			assert.equal(prompts, 0)
+			await expect(description).toContainText('Separate field notes')
+			await expect(description).not.toContainText(text)
+			await shot('related-description-target')
+		}
+		await expect.poll(async () => (await read(endpoint)).description).toContain(text)
+		assert.equal(writes, 1)
+		assert.match((await read(taskPath(target))).description, /Separate field notes/)
+		await owner.ctx.close()
+		console.log(version, width, recovery ? 'lost description receipt retained source without a second write PASS' : 'related task opened and saved only source description once PASS')
+	}
+}
+
 try {
 	await {
 		subscription,
@@ -868,6 +954,8 @@ try {
 		'deletion-neighbor': () => deletion('kanban', true),
 		'routine-reset': routineReset,
 		'routine-eligibility': routineEligibility,
+		'related-description': () => relatedDescription(),
+		'related-description-recovery': () => relatedDescription(true),
 	}[suite]()
 	assert.deepEqual(external, [])
 } finally {
