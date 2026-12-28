@@ -2,8 +2,9 @@
 	import { createQuery } from '@tanstack/svelte-query'
 	import { ArrowLeft, RefreshCw, ShieldCheck, UsersRound, UserRound, Link2 } from '@lucide/svelte'
 	import { projectURL } from '../core/navigation.svelte'
+	import { Failure } from '../core/session'
 	import { display, parents, type ProjectContext, type Tab } from './model'
-	import { capabilities, project as read } from './service'
+	import { capabilities, grants, project as read } from './service'
 	import Issue from '../shell/Issue.svelte'
 	import Access from './Access.svelte'
 	import './sharing.css'
@@ -18,9 +19,78 @@
 	let locked = $derived(data?.is_archived || ancestry.list.some((p) => p.is_archived))
 	let selected = $derived(tab === 'link' && !info.data?.links ? 'user' : tab)
 	let version = $state(0)
-	async function refresh() {
-		await record.refetch()
-		version++
+	let verifyingOwnAccess = $state(false)
+	let verificationError = $state.raw<unknown>()
+	let canConfirmPrivate = $derived(
+		!!data?.id &&
+			!!data.owner?.id &&
+			data.owner.id === session.user.id &&
+			record.isSuccess &&
+			!record.isFetching &&
+			!locked &&
+			!ancestry.incomplete &&
+			ancestry.list.every((p) => p.owner?.id === data?.owner?.id) &&
+			info.isSuccess &&
+			!info.isFetching,
+	)
+	const privateAccess = createQuery(() => {
+		const id = data?.id
+		const owner = data?.owner?.id
+		const ancestors = ancestry.list
+		const links = info.data?.links
+		return {
+			queryKey: ['sharing', 'private-access', id, owner, ancestors.map((p) => p.id), links, version],
+			enabled: canConfirmPrivate,
+			retry: false,
+			gcTime: 0,
+			queryFn: async ({ signal }) => {
+				for (const project of [id!, ...ancestors.map((p) => p.id!)]) {
+					signal.throwIfAborted()
+					const users = await session.cache.fetchQuery(grants(session, project, 'user', '', 1))
+					if (users.total > users.items.length || users.items.some((entry) => entry.item.id !== owner))
+						return false
+					signal.throwIfAborted()
+					const teams = await session.cache.fetchQuery(grants(session, project, 'team', '', 1))
+					if (teams.total > 0) return false
+				}
+				if (!links) return true
+				signal.throwIfAborted()
+				return (await session.cache.fetchQuery(grants(session, id!, 'link', '', 1))).total === 0
+			},
+		}
+	})
+	const openingViews = new WeakMap<typeof session, Map<number, number>>()
+	function linkViews() {
+		let views = openingViews.get(session)
+		if (!views) {
+			views = new Map()
+			openingViews.set(session, views)
+		}
+		return views
+	}
+	async function refresh(ownAccessChanged = false) {
+		if (ownAccessChanged || verifyingOwnAccess) {
+			verifyingOwnAccess = true
+			verificationError = undefined
+			const path = nav.url.pathname
+			const query = read(session, project.id!)
+			try {
+				const updated = await query.queryFn({ signal: session.signal })
+				if (session.signal.aborted || nav.url.pathname !== path) return
+				verifyingOwnAccess = false
+				if (updated.max_permission !== 2) {
+					nav.go(projectURL(updated, session.user.settings), true)
+					return
+				}
+				session.cache.setQueryData(query.queryKey, updated)
+			} catch (error) {
+				if (session.signal.aborted || nav.url.pathname !== path) return
+				if (error instanceof Failure && [401, 403, 404].includes(error.status)) nav.go('/', true)
+				else verificationError = error
+				return
+			}
+		} else await record.refetch()
+		if (!session.signal.aborted) version++
 	}
 </script>
 
@@ -41,7 +111,11 @@
 				</div>
 			{/if}
 		</header>
-		{#if record.isError}<Issue {lang} error={record.error} retry={refresh} />
+		{#if verificationError}<Issue {lang} error={verificationError} retry={() => refresh()} />
+		{:else if verifyingOwnAccess}<p role="status">
+				{zh ? '正在核对你的访问权限…' : 'Checking your access…'}
+			</p>
+		{:else if record.isError}<Issue {lang} error={record.error} retry={() => refresh()} />
 		{:else if !data}<p role="status">{zh ? '正在核实项目权限…' : 'Checking project permissions…'}</p>
 		{:else if data.max_permission !== 2 || locked}
 			<p class="notice">
@@ -54,6 +128,13 @@
 						: 'Only project admins can manage sharing.'}
 			</p>
 		{:else}
+			{#if canConfirmPrivate && privateAccess.isSuccess && !privateAccess.isFetching && privateAccess.data}
+				<p class="notice">
+					{zh
+						? '你尚未直接或通过上级项目与他人共享此项目。'
+						: 'Not shared with anyone else, directly or through a parent project.'}
+				</p>
+			{/if}
 			<div class="sharing-actions selection" role="group" aria-label={zh ? '共享方式' : 'Access types'}>
 				<button class="action" aria-pressed={selected === 'user'} onclick={() => (tab = 'user')}>
 					<UserRound size={17} />{zh ? '用户' : 'Users'}
@@ -71,7 +152,16 @@
 			</div>
 			{#key session}
 				{#key project.id + '-' + selected + '-' + version}
-					<Access {nav} {session} {lang} project={data} {projects} tab={selected} {refresh} />
+					<Access
+						{nav}
+						{session}
+						{lang}
+						project={data}
+						{projects}
+						tab={selected}
+						{refresh}
+						openingViews={linkViews()}
+					/>
 				{/key}
 			{/key}
 		{/if}

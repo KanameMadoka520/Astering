@@ -1,0 +1,155 @@
+import assert from 'node:assert/strict'
+import { api, base, call, expect, flow, response, users } from './sharing-flow-lab.mjs'
+
+const button = (scope, name) => scope.getByRole('button', { name, exact: true })
+const roster = (page, username) => page.locator('.roster .sharing-record').filter({ hasText: '@' + username })
+const access = (actor, path, status = 200) => call(actor.client, path, { headers: actor.headers, status })
+const send = (actor, path, data, status = 201, method = 'POST') =>
+	call(actor.client, path, { headers: actor.headers, status, method, data })
+
+await flow('team creation, member identity, removal and directory paging', async (context) => {
+	const owner = await context(1440, users[0])
+	const member = await context(320, users[1])
+	const second = await context(390, users[2])
+	const visitor = await context(390, users[3])
+	const page = owner.page
+	const original = 'New workgroup for fixtures'
+	const renamed = 'Renamed workgroup for fixtures'
+	await page.goto('/teams')
+	await button(page, 'New team').click()
+	await expect(page).toHaveURL(base + '/teams/new')
+	await page.getByLabel('Team name').fill(original)
+	await page.locator('.tiptap').fill('Synthetic team description')
+	const created = response(page, 'POST', api + '/teams')
+	await button(page, 'Create team').click()
+	const createdReply = await created
+	assert.equal(createdReply.status(), 201)
+	const { id } = await createdReply.json()
+	const team = '/teams/' + id
+	await expect(page).toHaveURL(base + team + '/edit')
+	await expect(page.getByRole('heading', { name: original })).toBeVisible()
+	await expect(page.getByText('Synthetic team description', { exact: true })).toBeVisible()
+	await expect(button(page, 'Leave')).toHaveCount(0)
+	await button(page, 'Edit profile').click()
+	await page.getByLabel('Team name').fill(renamed)
+	await button(page, 'Save changes').click()
+	await expect(page.getByRole('heading', { name: renamed })).toBeVisible()
+	assert.equal((await access(owner, team)).name, renamed)
+
+	await button(page, 'Add member').click()
+	const invite = page.getByRole('dialog', { name: 'Add member' })
+	const names = invite.getByRole('searchbox', { name: 'Exact username or discoverable name' })
+	await expect(names).toBeFocused()
+	await names.fill(users[2].username)
+	await expect(invite.getByRole('button', { name: new RegExp(users[2].username) })).toBeVisible()
+	await names.clear()
+	await expect(invite.getByRole('button', { name: new RegExp(users[2].username) })).toHaveCount(0)
+	await names.fill(users[1].username)
+	await invite.getByRole('button', { name: new RegExp(users[1].username) }).click()
+	await button(invite, 'Add member').click()
+	await expect(roster(page, users[1].username)).toBeVisible()
+	assert.deepEqual(
+		(await access(owner, team)).members.map((user) => user.id).sort(),
+		[users[0].uid, users[1].uid].sort(),
+	)
+	await access(second, team, 403)
+	await access(visitor, team, 403)
+	await member.page.goto(team + '/edit')
+	await expect(member.page.getByRole('heading', { name: renamed })).toBeVisible()
+	await expect(button(member.page, 'Edit profile')).toHaveCount(0)
+	await expect(button(member.page, 'Add member')).toHaveCount(0)
+	await expect(button(member.page, 'Make admin')).toHaveCount(0)
+	await send(member, `${team}/members`, { username: users[2].username, admin: false }, 403)
+	await button(roster(page, users[1].username), 'Make admin').click()
+	const promote = page.getByRole('dialog', { name: 'Make admin' })
+	await expect(promote).toContainText(users[1].username)
+	await button(promote, 'Make admin').click()
+	await expect(roster(page, users[1].username).locator('.role')).toHaveText('Admin')
+	await button(member.page, 'Refresh members').click()
+	await expect(button(member.page, 'Edit profile')).toBeVisible()
+	await button(member.page, 'Edit profile').click()
+	await member.page.getByLabel('Team name').fill('Draft from soon-to-be-demoted member')
+	await button(roster(page, users[1].username), 'Make member').click()
+	await button(page.getByRole('dialog', { name: 'Make member' }), 'Make member').click()
+	await expect(button(roster(page, users[1].username), 'Make admin')).toBeVisible()
+	assert.equal((await access(member, team)).max_permission, 0)
+	await member.page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+	await expect(member.page.getByLabel('Team name')).toHaveCount(0)
+	await expect(member.page.getByText('Your role changed. You are now a member.')).toBeVisible()
+	await expect(button(member.page, 'Edit profile')).toHaveCount(0)
+	assert.equal((await access(owner, team)).name, renamed)
+	assert.ok(await member.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1))
+	await member.screenshot('member-role-after-demotion-320')
+
+	await button(roster(page, users[1].username), 'Remove').click()
+	const remove = page.getByRole('dialog', { name: 'Remove member' })
+	await expect(remove).toContainText(users[1].username)
+	await button(remove, 'Remove member').click()
+	await expect(roster(page, users[1].username)).toHaveCount(0)
+	await access(member, team, 403)
+	await member.page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+	await expect(member.page.getByText('This account does not have access.')).toBeVisible()
+	await expect(member.page.getByRole('heading', { name: renamed })).toHaveCount(0)
+	await expect(roster(member.page, users[0].username)).toHaveCount(0)
+
+	const teamSpace = await send(owner, '/compass/spaces', {
+		title: 'The exact team space to be deleted',
+		team_id: id,
+	})
+	const privateSpace = await send(owner, '/compass/spaces', { title: 'Keep this personal space' })
+	await button(page, 'Delete team').click()
+	const erase = page.getByRole('dialog', { name: 'Permanently delete team' })
+	await expect(erase).toContainText('All team compass spaces')
+	await expect(erase.getByText(teamSpace.title, { exact: true })).toBeVisible()
+	await expect(erase.getByText(privateSpace.title, { exact: true })).toHaveCount(0)
+	await expect(button(erase, 'Delete permanently')).toBeDisabled()
+	await erase.getByRole('textbox').fill(renamed)
+	await page.route(
+		api + team,
+		(route) =>
+			route.request().method() === 'DELETE' ? route.fulfill({ status: 500, json: {} }) : route.fallback(),
+		{ times: 2 },
+	)
+	await button(erase, 'Delete permanently').click()
+	await expect(erase.getByRole('alert')).toContainText('Unable to confirm the outcome')
+	assert.equal((await access(owner, team)).name, renamed)
+	await expect(page).toHaveURL(base + team + '/edit')
+	await button(erase, 'Close and refresh').click()
+	await button(page, 'Delete team').click()
+	await erase.getByRole('textbox').fill(renamed)
+	await button(erase, 'Delete permanently').click()
+	await expect(page).toHaveURL(base + '/teams')
+	await access(owner, team, 403)
+	await access(owner, '/compass/spaces/' + teamSpace.id, 404)
+	assert.equal((await access(owner, '/compass/spaces/' + privateSpace.id)).title, privateSpace.title)
+
+	for (let index = 1; index <= 32; index++) {
+		await send(owner, '/teams', { name: `Paged roster ${String(index).padStart(2, '0')}` })
+	}
+	await page.reload()
+	const cards = page.locator('.directories article h2')
+	await expect(cards).toHaveCount(30)
+	const firstPage = await cards.allTextContents()
+	await button(page, 'Next page').click()
+	await expect(cards).toHaveCount(2)
+	const secondPage = await cards.allTextContents()
+	assert.equal(new Set([...firstPage, ...secondPage]).size, 32)
+	await expect(page).toHaveURL(base + '/teams?page=2')
+	await page.reload()
+	await expect(cards).toHaveText(secondPage)
+	await page.goto('/teams?page=99')
+	await expect(page).toHaveURL(base + '/teams?page=2')
+	await expect(cards).toHaveText(secondPage)
+	await button(page, 'Previous page').click()
+	await expect(page).toHaveURL(base + '/teams')
+	await expect(cards).toHaveText(firstPage)
+	await page.goBack()
+	await expect(page).toHaveURL(base + '/teams?page=2')
+	await expect(cards).toHaveText(secondPage)
+	await page.getByRole('searchbox', { name: 'Search teams' }).fill('Paged roster 16')
+	await expect(cards).toHaveText(['Paged roster 16'])
+	assert.ok(!page.url().includes('roster'))
+	console.log(
+		'PASS team creation, live permission changes and revocation, scoped Compass deletion, private search, URL paging',
+	)
+})

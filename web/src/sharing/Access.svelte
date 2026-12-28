@@ -42,7 +42,12 @@
 		projects,
 		tab,
 		refresh,
-	}: ProjectContext & { tab: Tab; refresh: () => Promise<void> } = $props()
+		openingViews,
+	}: ProjectContext & {
+		tab: Tab
+		refresh: (ownAccessChanged?: boolean) => Promise<void>
+		openingViews: Map<number, number>
+	} = $props()
 	let zh = $derived(lang === 'zh-CN')
 	let zone = $derived(zoneFor(session.user.settings?.timezone))
 	let filter = $state(''),
@@ -78,6 +83,9 @@
 					: 'Share with a user',
 	)
 	let done = $state(false)
+	let ownAccessChanged = false
+	const isSelf = (entry: Pick<Grant, 'kind' | 'item'>) =>
+		entry.kind === 'user' && entry.item.id === session.user.id
 	let message = $state('')
 	$effect(() => {
 		const q = filter.trim()
@@ -99,6 +107,11 @@
 			void refresh()
 			return
 		}
+		if (ownAccessChanged) {
+			ownAccessChanged = false
+			await refresh(true)
+			return
+		}
 		if (query || page !== 1) {
 			filter = query = ''
 			page = 1
@@ -107,6 +120,7 @@
 	}
 	function remove(item: Grant) {
 		done = false
+		const mine = isSelf(item)
 		const from = inherited(sources.data ?? [], item)
 		const remaining = from
 			? zh
@@ -124,12 +138,19 @@
 			text:
 				label(item, zh) +
 				' · ' +
+				(mine
+					? zh
+						? '这会撤销你自己的直接权限。若无其他授权，你将离开该项目。'
+						: 'This removes your own access grant. If you have no other access, you will leave the project.'
+					: '') +
+				' ' +
 				remaining +
 				(zh
 					? '仅取消本项目的直接授权。其他团队或上级授权可能仍有效。如果不再有权限，相关任务指派、订阅和 Webhook 将被清理。'
 					: 'Only this direct grant is removed. Other team or inherited access may remain. Assignments, subscriptions and webhooks will be cleaned up if no access remains.'),
 			execute: async () => {
 				await grant(session, project, item, null)
+				ownAccessChanged = mine
 				done = true
 			},
 		}
@@ -148,6 +169,7 @@
 					: 'This link stops working immediately, including for current visitors. To share again, create a new link.'),
 			execute: async () => {
 				await revokeLink(session, project.id!, current.id!)
+				openingViews.delete(current.id!)
 				done = true
 			},
 		}
@@ -177,7 +199,7 @@
 		<button
 			class="icon-key"
 			aria-label={zh ? '刷新权限' : 'Refresh permissions'}
-			onclick={refresh}
+			onclick={() => refresh()}
 			disabled={list.isFetching}
 		>
 			<RefreshCw size={16} />
@@ -189,7 +211,7 @@
 			{#if tab === 'link'}<Plus size={16} />{:else}<Share2 size={16} />{/if}{addLabel}
 		</button>
 	</div>
-	{#if list.isError}<Issue {lang} error={list.error} retry={refresh} />
+	{#if list.isError}<Issue {lang} error={list.error} retry={() => refresh()} />
 	{:else if !list.data}<p role="status">{zh ? '正在读取共享记录…' : 'Loading sharing records…'}</p>
 	{:else}
 		{#if message}<p role="status" class="notice">{message}</p>{/if}
@@ -312,6 +334,7 @@
 		{lang}
 		{project}
 		id={link}
+		{openingViews}
 		finish={(r) => {
 			adding = false
 			link = undefined
@@ -327,7 +350,10 @@
 		kind={tab}
 		{existing}
 		{editing}
-		submit={(target, level) => grant(session, project, target, level, !editing)}
+		submit={async (target, level) => {
+			await grant(session, project, target, level, !editing)
+			ownAccessChanged = isSelf(target)
+		}}
 		{finish}
 	/>
 {/if}

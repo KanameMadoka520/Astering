@@ -12,10 +12,12 @@
 		lang,
 		project,
 		id,
+		openingViews,
 		finish,
 	}: Context & {
 		project: Project
 		id?: number
+		openingViews: Map<number, number>
 		finish: (refresh: boolean) => void
 	} = $props()
 	let zh = $derived(lang === 'zh-CN')
@@ -28,7 +30,12 @@
 		error = $state(''),
 		ack = $state(false)
 	let openId = $state(untrack(() => id)),
-		view = $state(0)
+		view = $state(
+			untrack(() => {
+				const saved = id ? openingViews.get(id) : undefined
+				return saved && project.views?.some((item) => item.id === saved) ? saved : 0
+			}),
+		)
 	let link = $derived(value ? shareURL(location.origin, value, view) : '')
 	let input = $state<HTMLInputElement>(),
 		copied = $state(false),
@@ -43,6 +50,7 @@
 		return () => controller.abort()
 	})
 	async function resolve(share: number) {
+		error = ''
 		try {
 			value = await readLink(session, project.id!, share, controller.signal)
 			if (!link) throw new Error()
@@ -116,7 +124,8 @@
 				{zh ? '首选视图' : 'Opening view'}
 				<select
 					bind:value={view}
-					onchange={() => {
+					onchange={(event) => {
+						if (openId) openingViews.set(openId, Number(event.currentTarget.value))
 						manual = false
 						copied = false
 					}}
@@ -203,7 +212,9 @@
 		<button class="action frame" disabled={busy} onclick={close}>
 			{openId || error ? (zh ? '关闭' : 'Close') : zh ? '取消' : 'Cancel'}
 		</button>
-		{#if !error}
+		{#if error && openId}<button class="action solid" disabled={busy} onclick={() => resolve(openId!)}>
+				{zh ? '重试获取链接' : 'Retry loading link'}
+			</button>{:else if !error}
 			{#if !openId}<button class="action solid" onclick={create} disabled={!valid}>
 					{busy ? (zh ? '正在创建…' : 'Creating…') : zh ? '创建链接' : 'Create link'}
 				</button>

@@ -37,6 +37,9 @@
 		problem = $state('')
 	let selected = $state.raw<Candidate | undefined>(untrack(() => editing)),
 		level = $state(untrack(() => editing?.item.permission ?? 0))
+	let lowersOwnAccess = $derived(
+		editing?.kind === 'user' && editing.item.id === session.user.id && level < (editing.item.permission ?? 0),
+	)
 	let options = $state.raw<Candidate[]>([])
 	let attempt = $state(0)
 	let input = $state<HTMLInputElement>()
@@ -139,6 +142,11 @@
 				</button>{/if}
 		</div>
 		<Permission {zh} {team} bind:level disabled={busy || !!error} />
+		{#if lowersOwnAccess}<p class="notice" role="status">
+				{zh
+					? '你正在降低自己的直接权限。若无其他管理授权，更改后将退出共享设置。'
+					: 'You are lowering your own permission. Without another management grant, you will leave sharing settings.'}
+			</p>{/if}
 		{#if !team}<p class="notice">
 				{zh
 					? '对子项目同样有效。上级项目的管理权限始终保留，用户也可能通过其他团队获得授权。'
@@ -168,15 +176,15 @@
 		<div class="results" aria-busy={waiting}>
 			{#if waiting}<p role="status">{zh ? '正在查找…' : 'Searching…'}</p>
 			{:else if problem}<p role="alert" class="critical">{problem}</p>
-				{#if team}<button
-						class="action frame"
-						onclick={() => {
-							attempt++
-							input?.focus()
-						}}
-					>
-						{zh ? '重试' : 'Retry'}
-					</button>{/if}
+				<button
+					class="action frame"
+					onclick={() => {
+						attempt++
+						input?.focus()
+					}}
+				>
+					{zh ? '重试' : 'Retry'}
+				</button>
 			{:else if !query.trim() && kind === 'user'}<p>
 					{zh ? '只列出当前账号可以找到的用户。' : 'Only users visible to your account can appear here.'}
 				</p>
