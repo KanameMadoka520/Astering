@@ -261,7 +261,12 @@ def model_upstreams(r):
     },engines=('rust',))
 
 
-GROUPS={'models':model_upstreams,'modules':native_modules,'content':content,'workspace':workspace,'work-items':work_items,'assistant':assistant,'imports':imports}
+def local_import(r):
+    # The import worker must commit its graph and drop temporary sessions.
+    r.signed('private_planka',{117:[200,400,401,412]},engines=('rust',))
+
+
+GROUPS={'planka':local_import,'models':model_upstreams,'modules':native_modules,'content':content,'workspace':workspace,'work-items':work_items,'assistant':assistant,'imports':imports}
 
 
 def requirements(names):

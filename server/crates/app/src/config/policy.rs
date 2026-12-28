@@ -50,9 +50,20 @@ pub(crate) fn private_models() -> Result<astering_agent_runtime::trusted_models:
         _ => Err(INVALID),
     }
 }
+pub(crate) fn private_planka() -> Result<Option<astering_agent_runtime::trusted_planka::Site>> {
+    const INVALID: &str = "Check ASTERING_PLANKA_PRIVATE_UPSTREAM. Supply one account id, an exact HTTPS URL ending in /api, and an RFC1918 IPv4 address.";
+    match std::env::var("ASTERING_PLANKA_PRIVATE_UPSTREAM") {
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Ok(value) => astering_agent_runtime::trusted_planka::Site::parse(&value)
+            .map(Some)
+            .map_err(|_| INVALID),
+        _ => Err(INVALID),
+    }
+}
 pub(super) fn check() -> Result<()> {
     private_mcp()?;
     private_models()?;
+    private_planka()?;
     for (flag, reason) in [
         (
             "SERVICE_ENABLEOPENIDTEAMUSERSEARCH",

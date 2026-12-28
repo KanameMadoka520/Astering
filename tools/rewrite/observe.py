@@ -52,7 +52,7 @@ CROSS = '''assignee_contention automations_clock legacy_grants project_keys webh
 # Existing identity fixture. No destructive tests, external services or licence overrides.
 MODULES = '''admin client_notifications collaboration compass dav drive notes notifications
              realtime retirement shares showcase system time_entries tokens versions'''.split()
-PEERS = "oidc_tls oidc_legacy private_mcp_tls private_models identity_links".split()
+PEERS = "oidc_tls oidc_legacy private_mcp_tls private_models private_planka identity_links".split()
 SUITES = {name: HERE / (name + '_http.py') for name in SINGLE + PAIRED}
 SUITES.update({name: HERE / (name + '.py') for name in CROSS + PEERS})
 if os.environ.get('ASTERING_SYNTHETIC_VOICE'):

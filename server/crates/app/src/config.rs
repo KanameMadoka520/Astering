@@ -3,7 +3,7 @@ pub(crate) mod database;
 mod defaults;
 mod file;
 mod policy;
-pub(crate) use policy::{outgoing, private_mcp, private_models};
+pub(crate) use policy::{outgoing, private_mcp, private_models, private_planka};
 use sqlx::postgres::PgConnectOptions;
 use std::{env, net::SocketAddr, path::PathBuf, time::Duration};
 

@@ -406,10 +406,13 @@ async fn upload(
 async fn planka(
     State(app): State<Application>,
     actor: AccountActor,
-    NamedJson(config): NamedJson<Planka>,
+    NamedJson(mut config): NamedJson<Planka>,
 ) -> Reply {
     let slot = permit()?;
     check_available(&app, &actor).await?;
+    if let Some(site) = &app.0.private_planka {
+        config.bind(site, actor.id())?;
+    }
     sources::check_planka(&config).await?;
     start(app, actor, "planka", Work::Remote(config), slot).await
 }

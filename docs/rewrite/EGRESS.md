@@ -116,3 +116,15 @@ cargo test --locked -p astering-agent-runtime --lib mcp::
 - 模型协议支持 `openai-chat`、`openai-responses`、`anthropic`，文件语音支持 `openai-transcription`、`openai-audio`、`mimo-asr`、`sensevoice`。不提供通用出站代理或私有 WebSocket。目录仅允许已存连接的同协议同址请求。原生搜索不得将私有模型密钥转送至其他路径。注册的模型主机不会在身份、协议或地址不匹配时转用公网解析。
 - 一个私网绑定默认仅限所有者。显式允许 `allow_shared` 后，还需在站内逐个授权。共享界面不展示私网主机名、密钥和真实请求端点。修改策略关闭共享后，历史授权对接收人不可用，所有者可撤销。恢复共享开关前应核对历史授权。撤销时无法召回已发给服务商的内容，尚未交付的识别结果将再做权限校验。
 - [本机替身](../../tools/rewrite/private_models.py) 随实验签发临时证书，使用隔离容器检查主机、身份、路径、上传、流式工具测试和计费前的权限。gate118 的 `private-models118b`、`mod118` 均退出 0。SDK-023、046、061、062 各有未修改的独立 HTTP 应用成功路径。公网供应商可用性需按实际部署验证。
+
+### 部署自管的 Planka
+
+默认不提供私网访问。部署者可在 `ASTERING_PLANKA_PRIVATE_UPSTREAM` 设置单个账户可用的迁移来源，例如下面的合成配置。
+
+```json
+{"user_id":42,"api_url":"https://planka.example.invalid:8443/archive/api","address":"10.12.3.4"}
+```
+
+- `api_url` 须为以 `/api` 结尾的规范 HTTPS 地址。真实用户填写完全相同的地址。端口或路径不符、其他账户借用此主机，均在建立连接前被拒绝。固定目标为 RFC1918 IPv4。可选的 `ca_pem` 仅容纳一张该客户端独占的信任证书。密钥和密码通过原有导入表单提交。
+- 只有迁移器生成的登录、退出、用户、项目、看板、存档、评论和附件路径可用。私网请求不跟随重定向。密码登录临时会话分别用于凭证检查和实际作业，使用后请求注销。令牌方式不注销用户已有的会话。已完成的项目、评论和附件独立保存，读取时无需保留该环境变量。
+- [应用验证](../../tools/rewrite/private_planka.py)和[协议替身](../../tools/rewrite/providers/planka_peer.py)使用仅在隔离环境签发的临时证书。部署之前应核对真实 Planka 版本、目录结构和本地存储容量。需要重定向到对象存储的私有实例不在此选项的范围内。

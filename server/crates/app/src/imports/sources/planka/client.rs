@@ -1,4 +1,5 @@
-//! Every network hop is pinned to a verified public HTTPS address. Do not
+//! Public HTTPS hops use the checked outbound policy. A site-specific
+//! binding can only use generated Planka endpoints and never redirects. Do not
 //! forward credentials to object storage, including subsequent redirects.
 use super::*;
 use astering_agent_runtime::{checked_get, checked_planka_logout, checked_post};
@@ -15,7 +16,7 @@ const MAX_ALL: usize = 128 << 20;
 const MAX_FILES: usize = 64 << 20;
 const MAX_RECORDS: usize = 50_000;
 const CALLS: usize = 2_000;
-const BAD: Problem = Problem::Request(
+pub(super) const BAD: Problem = Problem::Request(
     StatusCode::BAD_REQUEST,
     14203,
     "Enter a Planka URL and token or login credentials.",
@@ -37,6 +38,7 @@ const STEP: Problem = Problem::Request(
 );
 
 pub(super) struct Client {
+    pub(super) private: Option<astering_agent_runtime::trusted_planka::Connection>,
     pub(super) user: String,
     root: Url,
     calls: usize,
@@ -51,12 +53,17 @@ pub(super) struct Client {
     pub(super) fixture: Option<super::tests::Server>,
 }
 struct Owned {
+    private: Option<astering_agent_runtime::trusted_planka::Connection>,
     endpoint: Url,
     auth: HeaderValue,
 }
 async fn close(session: Owned) {
     let _ = tokio::time::timeout(crate::config::outgoing(8), async {
-        if let Ok(request) = checked_planka_logout(session.endpoint).await {
+        let close = match session.private {
+            Some(client) => client.logout(session.endpoint),
+            None => checked_planka_logout(session.endpoint).await,
+        };
+        if let Ok(request) = close {
             let _ = request.header("authorization", session.auth).send().await;
         }
     })
@@ -107,6 +114,7 @@ impl Client {
         root.set_path(&path);
         Ok(Self {
             user: String::new(),
+            private: None,
             root,
             calls: 0,
             decoded: 0,
@@ -196,13 +204,19 @@ impl Client {
                 return Ok(Reply { status, data });
             }
             let request = if let Some(body) = post.take() {
-                checked_post(url.clone())
-                    .await
-                    .map_err(|_| NO_API)?
-                    .header("content-type", "application/json")
-                    .body(body)
+                match &self.private {
+                    Some(client) => client.login(url.clone()),
+                    None => checked_post(url.clone()).await,
+                }
+                .map_err(|_| NO_API)?
+                .header("content-type", "application/json")
+                .body(body)
             } else {
-                checked_get(url.clone()).await.map_err(|_| NO_API)?
+                match &self.private {
+                    Some(client) => client.read(url.clone(), file),
+                    None => checked_get(url.clone()).await,
+                }
+                .map_err(|_| NO_API)?
             };
             let mut response = request
                 .headers(headers)
@@ -211,6 +225,9 @@ impl Client {
                 .await
                 .map_err(|_| NO_API)?;
             let status = response.status();
+            if status.is_redirection() && self.private.is_some() {
+                return Err(NO_API);
+            }
             if status.is_redirection() && !is_post {
                 let location = response
                     .headers()
@@ -330,6 +347,7 @@ impl Client {
             }
             self.bearer(&Zeroizing::new(session.item))?;
             self.owned = Some(Owned {
+                private: self.private.clone(),
                 endpoint: self.endpoint(&["api", "access-tokens", "me"])?,
                 auth: self.auth.clone().ok_or(CREDENTIALS)?,
             });

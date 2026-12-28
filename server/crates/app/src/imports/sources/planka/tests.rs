@@ -91,6 +91,7 @@ impl Server {
 async fn api_key_session_password_and_nested_boards() {
     for mode in 0..3 {
         let mut config = Planka {
+            private: None,
             url: "https://fixture.invalid/root/api/".to_string(),
             token: String::new(),
             username: String::new(),

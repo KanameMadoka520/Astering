@@ -13,6 +13,8 @@ use data::*;
 
 #[derive(Default, Deserialize)]
 pub(crate) struct Planka {
+    #[serde(skip)]
+    private: Option<astering_agent_runtime::trusted_planka::Connection>,
     #[serde(default)]
     url: String,
     #[serde(default)]
@@ -21,6 +23,16 @@ pub(crate) struct Planka {
     username: String,
     #[serde(default)]
     password: String,
+}
+impl Planka {
+    pub(crate) fn bind(
+        &mut self,
+        site: &astering_agent_runtime::trusted_planka::Site,
+        user: i64,
+    ) -> Result<()> {
+        self.private = site.bind(user, &self.url).map_err(|_| client::BAD)?;
+        Ok(())
+    }
 }
 impl Drop for Planka {
     fn drop(&mut self) {
@@ -38,6 +50,7 @@ pub(crate) async fn planka(config: &Planka) -> Result<Vec<Project>> {
 }
 async fn execute(config: &Planka, probe: bool) -> Result<Vec<Project>> {
     let mut client = Client::new(&config.url)?;
+    client.private = config.private.clone();
     #[cfg(test)]
     if config.url == "https://fixture.invalid/root/api" {
         client.fixture = Some(tests::Server::default());
