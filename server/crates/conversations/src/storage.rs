@@ -403,6 +403,34 @@ impl<'a> Files<'a> {
 }
 
 #[cfg(feature = "http")]
+impl crate::Inner {
+    /// All changes to the two private settings files must take this lease
+    /// after the local settings mutex, before reading the optimistic version
+    /// or opening a database transaction. A file being atomically replaced
+    /// cannot itself be the lock target. The owner directory is never renamed
+    /// during publication and changing one user cannot block another.
+    pub(crate) fn settings_lease(&self, owner: Owner) -> Result<OwnedFd> {
+        use std::time::{Duration, Instant};
+        let fd = Files::at(&self.base, &self.key, owner, true)?.dir;
+        let started = Instant::now();
+        let mut backoff = 1;
+        loop {
+            match fs::flock(&fd, fs::FlockOperation::NonBlockingLockExclusive) {
+                Ok(()) => return Ok(fd),
+                Err(Errno::AGAIN | Errno::INTR) => {
+                    if started.elapsed() >= Duration::from_secs(2) {
+                        return Err(Error::Busy);
+                    }
+                    std::thread::sleep(Duration::from_millis(backoff));
+                    backoff = (2 * backoff).min(16);
+                }
+                Err(other) => return Err(other.into()),
+            }
+        }
+    }
+}
+
+#[cfg(feature = "http")]
 impl<'a> Files<'a> {
     pub fn settings(base: &Path, key: &'a Key, owner: Owner, create: bool) -> Result<Self> {
         Self::under(base, key, owner, create, &[".tcymc-ai"])

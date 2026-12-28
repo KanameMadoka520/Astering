@@ -323,6 +323,7 @@ async fn grant(
         .job(&api.directory.0.writers, move |inner, cancel| {
             let account = inner.account(owner);
             let _lock = account.settings.lock();
+            let _lease = inner.settings_lease(owner)?;
             cancel.check()?;
             let mut tx = operator(&access, &trusted)?;
             let mut private = read(inner, owner)?;
@@ -380,6 +381,7 @@ async fn revoke(
         .job(&api.directory.0.writers, move |inner, cancel| {
             let account = inner.account(owner);
             let _lock = account.settings.lock();
+            let _lease = inner.settings_lease(owner)?;
             cancel.check()?;
             let mut tx = operator(&access, &trusted)?;
             let count = Handle::current()

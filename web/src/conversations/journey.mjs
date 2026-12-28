@@ -197,7 +197,8 @@ async function check(width, lang = 'zh-CN') {
 			return
 		}
 		const last = p.locator('[data-index="999"]')
-		await expect(last.locator('.ar-content')).toContainText('近岸测线')
+		await expect(last.locator(':scope > .ar-user')).toContainText('还需复核的事项')
+		await expect(last.locator(':scope > .ar-content')).toContainText('近岸测线')
 		await expect(last.locator('a[href^="https://example.test"]')).toHaveAttribute('target', '_blank')
 		await p.waitForTimeout(330)
 		await shot(p, name)

@@ -616,6 +616,7 @@ async fn catalog(api: Api, Extension((owner, principal)): Actor, input: Edit) ->
         .job(lane, move |inner, cancel| {
             let account = inner.account(owner);
             let _lock = account.settings.lock();
+            let _lease = save.then(|| inner.settings_lease(owner)).transpose()?;
             cancel.check()?;
             let mut catalog = load(inner, owner, &access, &trusted, None)?;
             let mut detached = vec![];
@@ -757,6 +758,8 @@ async fn save_preferences(
         .job(&api.directory.0.writers, move |inner, cancel| {
             let account = inner.account(owner);
             let _lock = account.settings.lock();
+            let _lease = inner.settings_lease(owner)?;
+            cancel.check()?;
             let mut private = read(inner, owner)?;
             if preferences_of(&private)?.revision != prefs.revision {
                 return Err(Error::Changed);

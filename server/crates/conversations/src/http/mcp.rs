@@ -12,7 +12,7 @@ use axum::{
     Extension, Router,
     extract::{DefaultBodyLimit, State},
     http::StatusCode,
-    response::Response,
+    response::{IntoResponse, Response},
     routing::{get, post},
 };
 use serde::{Deserialize, Serialize};
@@ -30,6 +30,12 @@ pub(super) fn routes() -> Router<Api> {
         .route("/user/settings/tcy-ai/mcp/test", post(test))
         .layer(DefaultBodyLimit::max(512 * 1024))
 }
+// The legacy API treats explicit null in switches as disabled. Never
+// coerce strings, numbers, arrays or objects into truthy permissions.
+fn switch<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<bool, D::Error> {
+    Ok(Option::<bool>::deserialize(d)?.unwrap_or_default())
+}
+
 #[derive(Clone, Deserialize, Serialize, Default, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub(super) struct Connection {
@@ -40,8 +46,11 @@ pub(super) struct Connection {
     pub url: String,
     pub preset: String,
     pub transport: String,
+    #[serde(deserialize_with = "switch")]
     pub enabled: bool,
+    #[serde(deserialize_with = "switch")]
     pub allow_write: bool,
+    #[serde(deserialize_with = "switch")]
     pub allow_delete: bool,
     #[serde(deserialize_with = "list")]
     pub read_tools: Vec<String>,
@@ -118,8 +127,9 @@ impl Connection {
     fn reconcile(&mut self, old: &Settings) -> Result<()> {
         self._schema = None;
         self.has_key = false;
-        if !identifier(&self.id, 80)
-            || self.name.trim().is_empty()
+        if self.id.is_empty()
+            || self.id.chars().count() > 80
+            || self.name.is_empty()
             || self.name.chars().count() > 100
             || self.name.chars().any(char::is_control)
             || self.api_key.len() > 8192
@@ -129,11 +139,16 @@ impl Connection {
             || !matches!(self.transport.as_str(), "streamable_http" | "sse")
             || !matches!(self.preset.as_str(), "wallos" | "custom")
             || self.read_tools.len() > 100
-            || self.read_tools.iter().any(|name| !identifier(name, 128))
         {
             return Err(Error::InvalidPage);
         }
-        let address = url::Url::parse(&self.url).map_err(|_| Error::InvalidPage)?;
+        if !identifier(&self.id, 80)
+            || self.name.trim().is_empty()
+            || self.read_tools.iter().any(|name| !identifier(name, 128))
+        {
+            return Err(Error::Config);
+        }
+        let address = url::Url::parse(&self.url).map_err(|_| Error::Config)?;
         if address.scheme() != "https"
             || address.host_str().is_none()
             || address.query().is_some()
@@ -141,7 +156,7 @@ impl Connection {
             || !address.username().is_empty()
             || address.password().is_some()
         {
-            return Err(Error::InvalidPage);
+            return Err(Error::Config);
         }
         self.read_tools.sort();
         self.read_tools.dedup();
@@ -213,7 +228,7 @@ impl Settings {
         let mut ids = BTreeSet::new();
         for c in &mut self.connections {
             if !ids.insert(c.id.clone()) {
-                return Err(Error::InvalidPage);
+                return Err(Error::Config);
             }
             c.reconcile(old)?
         }
@@ -230,6 +245,7 @@ async fn load(api: &Api, owner: Owner) -> Result<Settings> {
 }
 fn status(api: &Api, error: Error) -> Response {
     match error {
+        Error::Config => api.failure(StatusCode::BAD_REQUEST, "mcp_invalid_configuration"),
         Error::Changed => api.failure(StatusCode::CONFLICT, "mcp_settings_changed"),
         Error::InvalidMetadata => api.failure(StatusCode::BAD_REQUEST, "mcp_credentials_required"),
         Error::Remote => api.failure(StatusCode::BAD_GATEWAY, "mcp_connection_unavailable"),
@@ -275,6 +291,13 @@ async fn patch(
         let allow = |path: &str| {
             path == "/connections" || path.starts_with("/connections/") || path == "/revision"
         };
+        if patch.as_array().is_some_and(|edits| {
+            edits
+                .iter()
+                .any(|e| e["path"].as_str().is_some_and(|path| !allow(path)))
+        }) {
+            return api.invalid();
+        }
         redacted = match astering_partial::apply_settings(redacted, patch, 512 * 1024, allow) {
             Ok(settings) => settings,
             Err(_) => return status(&api, Error::Changed),
@@ -283,6 +306,9 @@ async fn patch(
         json_patch::merge(&mut redacted, &patch);
     } else {
         return api.invalid();
+    }
+    if redacted == json!(old) {
+        return StatusCode::NOT_MODIFIED.into_response();
     }
     if redacted["revision"] != old.revision {
         return status(&api, Error::Changed);
@@ -305,6 +331,8 @@ async fn save(api: Api, Extension((owner, principal)): Actor, input: Input) -> R
             let account = inner.account(owner);
             let _shared = account.lifecycle.read();
             let _saved = account.settings.lock();
+            let _lease = inner.settings_lease(owner)?;
+            cancel.check()?;
             let settings = settings.apply(&Settings::read(inner, owner)?)?;
             let files = Files::at(&inner.base, &inner.key, owner, true)?;
             files.save_mcp(serde_json::to_vec(&settings)?, || {

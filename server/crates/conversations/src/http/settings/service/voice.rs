@@ -125,6 +125,7 @@ impl ModelSession {
         self.directory.job(&self.directory.0.writers,move|inner,cancel|{
             let account=inner.account(owner);
             let _lock=account.settings.lock();
+            let _lease=replace.is_some().then(|| inner.settings_lease(owner)).transpose()?;
             cancel.check()?;
             drop(access.guard()?);
             let mut private=read(inner,owner)?;
