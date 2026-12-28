@@ -1,10 +1,11 @@
 // A failed module-map entry may survive until the document is discarded.
-// For a first visit or a client without a worker, recover one page entry
-// without reloading the document or repeating any business operation.
+// Recover one public entry without reloading or repeating a business
+// operation. A controlling worker gets the entire initial attempt.
 const recent: number[] = []
 const rebound = new Map<string, Promise<unknown>>()
 const attempts = new Map<string, number>()
 const failed = new Set<string>()
+const rejectedByWorker = new Set<string>()
 let watching = false
 
 export function viewPath(id: string, registry: string) {
@@ -82,11 +83,23 @@ function watch() {
 export function openView<T>(id: string, load: () => Promise<T>): Promise<T> {
 	if (import.meta.env.DEV) return load()
 	if (rebound.has(id)) return rebound.get(id) as Promise<T>
-	if (controller()) return load()
+	const handled = !!controller()
+	const previousFailure = rejectedByWorker.has(id)
 	watch()
 	return load().catch(async (error: unknown) => {
 		const kind = retryKind(error)
-		if (!kind || !(error instanceof Error) || !navigator.onLine || controller()) throw error
+		if (!kind || !(error instanceof Error)) throw error
+		// If a worker has exhausted its retries, the browser may still remember
+		// the failed module even when the network recovers. Only a *later*
+		// invocation may give that module another identity. CSS is repaired
+		// by Vite on the next invocation and needs no additional request.
+		const worker = handled || !!controller()
+		if (worker) {
+			if (kind === 'style') throw error
+			rejectedByWorker.add(id)
+			if (!previousFailure) throw error
+		}
+		if (!navigator.onLine) throw error
 		if (kind === 'style') {
 			if (!transient(error.message.slice('Unable to preload CSS for '.length))) throw error
 		}
@@ -102,7 +115,8 @@ export function openView<T>(id: string, load: () => Promise<T>): Promise<T> {
 		const alternate = retrySuffix(attempt, error.message === 'Importing a module script failed.')
 		if (direct && !alternate) throw error
 		if (!again()) throw error
-		const next = new Promise<void>((ready) => setTimeout(ready, 160)).then(() => {
+		const delay = worker ? Promise.resolve() : new Promise<void>((ready) => setTimeout(ready, 160))
+		const next = delay.then(() => {
 			if (!navigator.onLine) throw error
 			// The fragment reuses the immutable request URL. WebKit also caches
 			// the failed preload without its fragment, so it needs a fixed query.

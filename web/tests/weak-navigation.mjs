@@ -3,9 +3,11 @@ import { writeFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { chromium, firefox, webkit, expect as baseExpect } from '@playwright/test'
+import { viewOrigin } from './view-origin.mjs'
+import { workerVersion } from './worker-version.mjs'
 
 const {
-	LAB_ORIGIN: base,
+	LAB_ORIGIN: origin,
 	LAB_DATABASE: db,
 	APP_EVIDENCE: folder,
 	APP_VERSION: variant,
@@ -14,11 +16,13 @@ const {
 } = process.env
 assert.ok(!process.env.DATABASE_URL && password && folder)
 assert.match(db, /^rehearsal_[0-9a-f]{12}_b$/)
-assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/)
+assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/)
 assert.ok(['legacy', 'candidate'].includes(variant))
 const legacy = variant === 'legacy'
 const expect = baseExpect.configure({ timeout: 24000 })
 delete process.env.SYNTHETIC_LAB_LOGIN
+const proxy = process.env.APP_FLOW === 'active-navigation' ? await viewOrigin(origin) : undefined
+const base = proxy?.origin ?? origin
 const browser = await { chromium, firefox, webkit }[engine].launch({
 	executablePath: process.env.BROWSER_PATH,
 })
@@ -49,7 +53,7 @@ async function start(width) {
 		viewport: { width, height: 900 },
 		hasTouch: mobile,
 		isMobile: mobile && engine !== 'firefox',
-		serviceWorkers: 'block',
+		serviceWorkers: proxy ? 'allow' : 'block',
 	})
 	const page = await context.newPage()
 	page.setDefaultTimeout(15500)
@@ -549,8 +553,74 @@ async function timing(width) {
 	}
 }
 
+async function activeOutage(width, ext, once) {
+	assert.ok(!legacy)
+	const { context, page, click, visit, ready, verify } = await start(width)
+	let reads = 0
+	try {
+		await ready()
+		await page.waitForFunction(() => !!navigator.serviceWorker.controller)
+		assert.ok(await page.evaluate(workerVersion))
+		page.on('request', (req) => {
+			if (new URL(req.url()).pathname === routes[0][1]) reads++
+		})
+		const blocker = proxy.fail(
+			new RegExp('^/assets/Calendar-[a-zA-Z0-9_-]{8}\\.' + ext + '$'),
+			once ? 1 : Infinity,
+		)
+		await visit('/calendar')
+		const failure = page.locator('[data-navigation-state="failed"]')
+		if (!once) {
+			await expect(failure).toBeVisible({ timeout: 8400 })
+			console.log('outage', engine, ext, 'requests before manual recovery', blocker.hits)
+			assert.ok(blocker.hits >= 1 && blocker.hits <= 2)
+			assert.equal(reads, 0)
+			await verify()
+			await expect(page).toHaveURL(base + '/ai')
+			blocker.unavailable = 0
+			await click(failure.getByRole('button', { name: 'Retry navigation' }))
+		}
+		await expect(page).toHaveURL(base + '/calendar', { timeout: 6100 })
+		await expect(page.locator(routes[0][2]).first()).toBeVisible()
+		if (ext === 'css')
+			assert.ok(
+				await page.evaluate(() =>
+					[...document.styleSheets].some((x) => x.href?.includes('/assets/Calendar-')),
+				),
+			)
+		assert.ok(blocker.hits >= 2 && blocker.hits <= 3)
+		assert.equal(reads, 1)
+		await visit('/ai')
+		await verify()
+		const cache = await page.evaluate(async () => {
+			const urls = []
+			for (const name of await caches.keys()) {
+				const entries = await (await caches.open(name)).keys()
+				for (const r of entries) urls.push(new URL(r.url).pathname)
+			}
+			return urls
+		})
+		assert.ok(cache.length > 0 && cache.every((path) => path.startsWith('/assets/')))
+		console.log(
+			'PASS',
+			engine,
+			width,
+			ext,
+			once ? 'single' : 'manual',
+			blocker.hits,
+			'one document, retained draft, one authorized read, public assets cached',
+			cache.length,
+		)
+	} finally {
+		await context.close()
+	}
+}
 try {
-	if (process.env.APP_FLOW === 'page-timing') {
+	if (proxy) {
+		for (const ext of ['js', 'css'])
+			for (const once of [true, false])
+				await activeOutage({ chromium: 1440, webkit: 390, firefox: 320 }[engine], ext, once)
+	} else if (process.env.APP_FLOW === 'page-timing') {
 		for (const width of [1440, 390]) await timing(width)
 	} else {
 		if (engine === 'chromium') for (const width of [1440, 390]) await replay(width)
@@ -561,4 +631,5 @@ try {
 	}
 } finally {
 	await browser.close()
+	proxy?.close()
 }
