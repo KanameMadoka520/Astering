@@ -1,0 +1,21 @@
+# AI 设置旧版操作对照
+
+W020 对应旧版 [AI 与语音设置路由](../../frontend/src/router/index.ts#L147)；3.0 的实际设置页仍在 `/user/settings/ai`。下表区分真实接口、隔离供应商与浏览器替身。旧测试中的 CSS 选择器、卡片结构和弹窗名称只用于定位原断言。已完成的专项步骤和运行方法见[模型、语音与 MCP 操作复验](AI-CONNECTION-FLOWS.md)及[阿里云识别区域与密钥验收](SPEECH-PROVIDER-FLOWS.md)。
+
+| 编号和旧断言 | 3.0 已有实测 | 待补的操作或有意差异 |
+| --- | --- | --- |
+| [E153:31](../../frontend/tests/e2e/user/settings/ai-sharing.spec.ts#L31) 多收件人、筛选后保留勾选、30 天／7 天／直到撤销 | `model-grant-final-chromium`（320）和 `model-grant-final-firefox`（390）走真实分享、30 天与永久期限。 | 仍需同一份文字连接一次授予两人，再按名称筛选和只撤一人；核对 320 × 485。 |
+| [E153:117–155](../../frontend/tests/e2e/user/settings/ai-sharing.spec.ts#L117) 普通用户默认仅能手动使用、主动选择阿罗娜和整理 | `arona-shared-chat-live4` 走真实共享、明确选择、新授权重新选择；隔离合成模型接收真实请求。 | 继续核对仅本会话使用与设为默认的区别、清理角色选择与隐私字段。 |
+| [E153:156–251](../../frontend/tests/e2e/user/settings/ai-sharing.spec.ts#L156) 各类分享、按模型过滤、层级 Esc、改名、撤销、保留私有草稿 | `model-grant-final-*` 走同站实时语音分享撤销、失效 ID 拒绝和草稿保留；`arona-shared-chat-live4` 走运行中的文字流撤权与恢复。 | 继续核对管理列表种类、大小写搜索、文字改名不改变收件人及语音继续有效。语音导航的站点识别选择由语音专项复验。 |
+| [E164:22](../../frontend/tests/e2e/user/settings/tcy-ai.spec.ts#L22) 独立搜索地址、手动测试、改后提醒重测、非流式、默认功能和品牌 | `ARONA-SOURCES.md` 证明隔离模型搜索回执走真实运行链；`ARONA-CASES.md` 记录欢迎页与对话偏好。 | 设置页只在测试后显示搜索地址，修改时直接清除测试显示。待复核预览、过时提示、搜索配置的真实保存与回读。旧版在浏览器拦截搜索测试。 |
+| [E164:88](../../frontend/tests/e2e/user/settings/tcy-ai.spec.ts#L88) 浏览多模型、手填、键盘筛选、实例地址变化后移除旧目录 | `model-mobile-live3/4` 使用 Chromium 320、WebKit 390 和真实 Rust + 合成 TLS。65 条候选分三页、去重，已测键盘与触屏焦点、502/429 后重试及手填。 | 浏览器使用就地展开的分页列表；旧版弹出式组合框的精确位置、箭头和选择器随组件变化。仍需证明切换协议或目的地后，不会把未完成请求的候选带进新地址。 |
+| [E164:132](../../frontend/tests/e2e/user/settings/tcy-ai.spec.ts#L132) 独立保存文字和语音、失败保留草稿、删除后清理默认 | `model-edit-ui1-chromium/firefox` 和 `key-rebase151-*` 证明实际两个标签保存独立配置、冲突恢复、目标约束和密钥隔离。 | 旧页面允许同一标签并列编辑两份草稿并切换签页，3.0 同时只打开一个含可放弃确认的编辑器。需补真实删除清理默认与另一份配置相互独立的证据。 |
+| [E164:215](../../frontend/tests/e2e/user/settings/tcy-ai.spec.ts#L215) 两个 OpenAI 实时模型、低延迟下记住选择、24kHz、安全读取 | 仓库的真实隔离 WSS 复验覆盖声源授权和实时输入，见[语音专项](VOICE.md)。设置页已有 OpenAI 实时预设与延迟选项。 | 分别核对两个模型的实际服务端选项，按模型显示支持的识别参数。旧测试不会向 OpenAI 发送音频。 |
+| [E164:256](../../frontend/tests/e2e/user/settings/tcy-ai.spec.ts#L256) 默认语音、文件结果、换文件清空、停用与重载 | `model-grant-final-*` 走真实设置与合成 WAV，重选文件清除结果，停用清空语音默认；`arona-speech-region-zh2/en1/zh3` 另覆盖握手和音频两个诊断入口。 | 提供商试验使用隔离服务或同源替身，线上服务和音质在本表范围外。 |
+| [E164:340](../../frontend/tests/e2e/user/settings/tcy-ai.spec.ts#L340) 选阿里云专属工作空间，保存语言、热词、上下文与默认，显示展开目标 | gate220 的 `model-workspace-live1/2`（Chromium 320 中文、WebKit 390 英文）均退出 0。真实保存、默认项、重开与地址展开通过。同一区域同一协议切模型保留待填密钥；改区和改协议清除。 | 页面直接根据已填工作空间 ID 显示地址。使用内部实验站进行保存和回读，未接通阿里云。 |
+| [E164:386](../../frontend/tests/e2e/user/settings/tcy-ai.spec.ts#L386) 两个连接的压缩阈值及关闭策略互不干扰，容量不变 | `model-edit-ui1-*` 核对单连接阈值、容量建议和人工覆盖，`key-rebase151-*` 核对独立连接在并发保存中保留。 | 压缩关闭、阈值保留及两种配置同时从真实接口回读仍待单组闭环。 |
+| [E165:51](../../frontend/tests/e2e/user/settings/tcy-aliyun-speech.spec.ts#L51) 标准地址无需工作空间，分开握手和文件、区域改址须换密钥 | 旧版 Chromium 320 `arona-speech-region-legacy1`，候选 Chromium 320/1366 和 WebKit 390 `arona-speech-region-zh2/zh3/en1`。实际保存、跨区拒绝、重开与同区域模型切换通过。候选握手和 WAV 使用浏览器同源替身。 | 真实区域凭据和云端音频处理均未调用。 |
+| [E166:98](../../frontend/tests/e2e/user/settings/tcy-mcp.spec.ts#L98) Wallos 模板、无密钥不可测试、保存独立草稿、只读信任及密钥不回传 | `mcp-ui-external1/2` 的实验 TLS 服务验证真实自定义 MCP 目录和独立保存，Wallos 无密钥情况下无出站，密钥不回读。 | 旧版拦截对 Wallos 的测试。本轮若补验证，应在候选同源或独立私网服务限定范围；不使用公开站点。 |
+| [E166:165](../../frontend/tests/e2e/user/settings/tcy-mcp.spec.ts#L165) 单会话选择启用 MCP、禁用提示、场景切换与重开 | `mcp-ui-conversation3/final` 与 `mcp-revoke-ui3` 走真实 Rust、模型和 MCP 内网 HTTPS。普通场景切换保留当前会话选择；服务端撤权、停发及零越权工具调用已有实测。 | 重新加载后要求明确重选外接工具，场景设置可恢复。此处与旧版自动继承临时授权有意不同。 |
+| [E167:23](../../frontend/tests/e2e/user/settings/tcy-mobile.spec.ts#L23) 360／390 各协议预览、目录、手填和保存，进入阿罗娜 | gate220 的 `model-preview-live1/2`（Chromium 360、WebKit 390）均退出 0。四种协议的长地址、Gemini 流式及非流式、不可预览的认证参数和目录失败恢复通过。隔离 TLS 目录真实走 Anthropic 游标，旧版特定的 Gemini 目录使用浏览器替身。 | 旧构建 `model-preview-base1` 退出 1，无法显示第一种协议的预览。该用例后半段进入公共发布，超出本 AI 设置专项。 |
+| [E167:98](../../frontend/tests/e2e/user/settings/tcy-mobile.spec.ts#L98)、[:120](../../frontend/tests/e2e/user/settings/tcy-mobile.spec.ts#L120)、[:141](../../frontend/tests/e2e/user/settings/tcy-mobile.spec.ts#L141) 手机公共页面、Worker 待更新和登录 | [登录专项](ACCESS-FLOWS.md)有 360 双版真实提交。 | 这三个旧断言覆盖导航、项目、任务和 Worker。与其他共享模块的已有证据分别核对，不用 AI 设置结果代替。 |

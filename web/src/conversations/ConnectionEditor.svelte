@@ -3,6 +3,7 @@
 	import { untrack, onMount } from 'svelte'
 	import SearchProbe from './SearchProbe.svelte'
 	import ModelList from './ModelList.svelte'
+	import { connectionEndpoint, workspaceEndpoint, type Region } from './connection-endpoint'
 	import type { Connection, ShareControl, SpeechProvider, SpeechOptions } from '@sdk/types.gen'
 	import type { Session } from '../core/session'
 	import type { Navigation } from '../core/navigation.svelte'
@@ -71,9 +72,24 @@
 		),
 	)
 	let endpoint = $derived(endpointOf(form.base_url))
-	let region = $derived(
-		endpoint === regional?.beijing ? 'beijing' : endpoint === regional?.singapore ? 'singapore' : 'custom',
+	let workspaceRequired = $derived(voice && endpoint.includes('{workspace_id}'))
+	let dedicated = $derived<Region | undefined>(
+		regional && endpoint === workspaceEndpoint(regional.beijing, 'beijing')
+			? 'beijing'
+			: regional && endpoint === workspaceEndpoint(regional.singapore, 'singapore')
+				? 'singapore'
+				: undefined,
 	)
+	let region = $derived(
+		endpoint === regional?.beijing
+			? 'beijing'
+			: endpoint === regional?.singapore
+				? 'singapore'
+				: dedicated
+					? 'workspace'
+					: 'custom',
+	)
+	let requestURL = $derived(connectionEndpoint(form, speech.workspace_id))
 	let endpointInput = $state<HTMLInputElement>()
 	const keyTarget = () =>
 		JSON.stringify([form.protocol, endpointOf(form.base_url), speech.workspace_id ?? '', speech.app_id ?? ''])
@@ -111,8 +127,14 @@
 			return
 		}
 		if (!regional || (choice !== 'beijing' && choice !== 'singapore')) return
-		if (regional[choice] !== endpoint) forgetKey()
-		form.base_url = regional[choice]
+		setAddress(regional[choice])
+	}
+	function setAddress(next: string) {
+		if (next !== endpoint) forgetKey()
+		form.base_url = next
+	}
+	function selectWorkspace(choice: Region) {
+		if (regional) setAddress(workspaceEndpoint(regional[choice], choice))
 	}
 	function leave(physical: boolean) {
 		return !busy && canDiscardConnection(snapshot() !== initial, zh, physical)
@@ -134,10 +156,17 @@
 		const { model, provider } = active
 		if (!channel('transcription').includes(model.protocol as Entry['protocol'])) return
 		const defaults = aliyunRegions(model.base_url)
+		const sameProvider = provider.id === speech.provider
+		const workspace = speech.workspace_id
+		const targetWorkspace =
+			sameProvider && provider.id === 'aliyun' && dedicated && defaults
+				? workspaceEndpoint(defaults[dedicated], dedicated)
+				: undefined
 		const sameEndpoint =
 			!!endpoint &&
 			(endpoint === endpointOf(model.base_url) ||
-				(provider.id === 'aliyun' && endpoint === defaults?.singapore))
+				(provider.id === 'aliyun' && endpoint === defaults?.singapore) ||
+				endpoint === targetWorkspace)
 		if (sameEndpoint && form.protocol === model.protocol && speech.provider === provider.id) {
 			const previous = models.find(
 				({ model: item, provider: source }) => source.id === provider.id && item.id === form.model,
@@ -149,12 +178,14 @@
 		forgetKey()
 		form.model = model.id
 		form.base_url =
-			provider.id === 'aliyun' && speech.provider === 'aliyun' && region === 'singapore' && defaults
-				? defaults.singapore
-				: model.base_url
+			targetWorkspace ??
+			(provider.id === 'aliyun' && sameProvider && region === 'singapore'
+				? defaults?.singapore
+				: undefined) ??
+			model.base_url
 		form.protocol = model.protocol as Entry['protocol']
 		form.name = model.name
-		speech = { provider: provider.id }
+		speech = { provider: provider.id, ...(targetWorkspace ? { workspace_id: workspace } : {}) }
 		words = ''
 	}
 	function submit(e: SubmitEvent) {
@@ -177,6 +208,13 @@
 		onsave(body)
 	}
 </script>
+
+{#snippet workspaceField(required: boolean)}
+	<label>
+		{zh ? '工作空间 ID' : 'Workspace ID'}
+		<input {required} maxlength="100" bind:value={speech.workspace_id} />
+	</label>
+{/snippet}
 
 <dialog
 	class="ar-ui-dialog"
@@ -252,11 +290,26 @@
 						<select data-aliyun-region value={region} onchange={selectRegion}>
 							<option value="beijing">{zh ? '中国内地（北京）' : 'China (Beijing)'}</option>
 							<option value="singapore">{zh ? '国际（新加坡）' : 'International (Singapore)'}</option>
+							{#if dedicated}<option value="workspace">
+									{zh ? '专属工作空间' : 'Dedicated workspace'}
+								</option>{/if}
 							<option value="custom">{zh ? '自定义地址' : 'Custom endpoint'}</option>
 						</select>
 						<small>{zh ? '不同地域使用各自的 API 密钥。' : 'Use the API key for the selected region.'}</small>
 					</label>
+					<details class="ar-wide">
+						<summary>{zh ? '专属工作空间地址' : 'Dedicated workspace endpoint'}</summary>
+						<div class="ar-workspace-regions">
+							<button class="action" type="button" onclick={() => selectWorkspace('beijing')}>
+								{zh ? '使用北京专属工作空间地址' : 'Use a Beijing workspace endpoint'}
+							</button>
+							<button class="action" type="button" onclick={() => selectWorkspace('singapore')}>
+								{zh ? '使用新加坡专属工作空间地址' : 'Use a Singapore workspace endpoint'}
+							</button>
+						</div>
+					</details>
 				{/if}
+				{#if workspaceRequired}{@render workspaceField(true)}{/if}
 				<label class="ar-wide">
 					{zh ? '接口基础地址' : 'API base URL'}
 					<input
@@ -269,6 +322,12 @@
 						bind:value={form.base_url}
 					/>
 				</label>
+				{#if requestURL}
+					<dl class="ar-wide ar-request-address">
+						<dt>{zh ? '请求地址' : 'Request endpoint'}</dt>
+						<dd><code data-request-endpoint>{requestURL}</code></dd>
+					</dl>
+				{/if}
 				<label>
 					{zh ? '模型 ID' : 'Model ID'}<input
 						name="model"
@@ -367,19 +426,7 @@
 									bind:value={speech.vocabulary_id}
 								/>
 							</label>
-							<label>
-								{zh ? '工作空间 ID' : 'Workspace ID'}
-								<input
-									required={form.base_url?.includes('{workspace_id}')}
-									maxlength="100"
-									bind:value={speech.workspace_id}
-								/>
-								<small>
-									{zh
-										? '仅当地址含 {workspace_id} 时必填。'
-										: 'Required only if the URL includes {workspace_id}.'}
-								</small>
-							</label>
+							{#if !workspaceRequired}{@render workspaceField(false)}{/if}
 							<label>{zh ? '应用 ID' : 'App ID'}<input maxlength="200" bind:value={speech.app_id} /></label>
 							<label>
 								{zh ? '服务资源 ID' : 'Resource ID'}<input maxlength="200" bind:value={speech.resource_id} />
@@ -540,3 +587,21 @@
 		</footer>
 	</form>
 </dialog>
+
+<style>
+	.ar-request-address {
+		min-width: 0;
+		margin: 0;
+		font-size: 0.875rem;
+	}
+	.ar-request-address dd {
+		margin: 4px 0 0;
+		overflow-wrap: anywhere;
+	}
+	.ar-workspace-regions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+		margin-top: 8px;
+	}
+</style>

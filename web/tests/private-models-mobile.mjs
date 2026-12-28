@@ -98,11 +98,38 @@ try {
 	const protocol = dialog.locator('select:not([data-search-protocol])').filter({
 		has: page.locator('option[value=openai-chat], option[value=openai-transcription]'),
 	})
-	for (const value of ['openai-chat', 'openai-responses', 'gemini', 'anthropic']) {
+	const baseField = dialog.locator('[name=endpoint]')
+	const source = await baseField.inputValue()
+	const preview = dialog.locator('[data-request-endpoint]')
+	const proxy = source.replace(/\/v1$/, '/a-long-custom-proxy-path/v1')
+	await baseField.fill(proxy)
+	for (const [value, ending] of [
+		['openai-chat', '/chat/completions'],
+		['openai-responses', '/responses'],
+		['gemini', '/models/given-text:streamGenerateContent?alt=sse'],
+		['anthropic', '/messages'],
+	]) {
 		await protocol.selectOption(value)
 		await expect(model).toHaveValue('given-text')
+		await expect(preview).toHaveText(proxy + ending)
 		await fits()
 	}
+	await protocol.selectOption('gemini')
+	const streaming = dialog.getByRole('checkbox', { name: 'Disable streaming', exact: true })
+	await streaming.check()
+	await expect(preview).toHaveText(proxy + '/models/given-text:generateContent')
+	await model.fill('models/example-name')
+	await expect(preview).toHaveText(proxy + '/models/example-name:generateContent')
+	await model.fill('models/path/unsafe')
+	await expect(preview).toHaveCount(0)
+	await model.fill('given-text')
+	await baseField.fill(proxy + '?fixture-value=should-never-be-shown')
+	await expect(preview).toHaveCount(0)
+	await baseField.fill(proxy.replace('https://', 'https://user:fixture-password@'))
+	await expect(preview).toHaveCount(0)
+	await baseField.fill(source)
+	await streaming.uncheck()
+	await protocol.selectOption('anthropic')
 	const rejection = await catalog('reject', true, 502)
 	assert.ok(JSON.stringify(rejection).includes('provider_credentials_rejected'))
 	await expect(dialog.getByRole('alert')).toContainText(

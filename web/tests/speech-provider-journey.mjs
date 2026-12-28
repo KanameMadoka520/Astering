@@ -248,9 +248,88 @@ try {
 	await secret.fill(crypto.randomUUID())
 	await dialog.getByLabel(text('应用 ID', 'App ID'), { exact: true }).fill('synthetic-application')
 	await expect(secret).toBeEmpty()
+
+	await changePreset(pattern)
+	const dedicated = dialog.getByText(text('专属工作空间地址', 'Dedicated workspace endpoint'), {
+		exact: true,
+	})
+	await dedicated.click()
+	const beijingWorkspace = dialog.getByRole('button', {
+		name: text('使用北京专属工作空间地址', 'Use a Beijing workspace endpoint'),
+		exact: true,
+	})
+	await beijingWorkspace.click()
+	const workspaceTemplate = 'wss://{workspace_id}.cn-beijing.maas.aliyuncs.com/api-ws/v1/inference'
+	const resolved = 'wss://fixture-workspace.cn-beijing.maas.aliyuncs.com/api-ws/v1/inference'
+	const preview = dialog.locator('[data-request-endpoint]')
+	await expect(endpoint).toHaveValue(workspaceTemplate)
+	await expect(workspace).toBeVisible()
+	assert.ok(await workspace.evaluate((input) => input.required))
+	await expect(preview).toHaveCount(0)
+	await workspace.fill('fixture-workspace')
+	await expect(preview).toHaveText(resolved)
+	await expect(secret).toBeEmpty()
+	assert.ok(await secret.evaluate((input) => input.required))
+	if (!(await vocabulary.isVisible()))
+		await dialog
+			.getByText(text('热词与识别选项', 'Vocabulary & recognition options'), { exact: true })
+			.click()
+	await dialog.getByLabel(text('语言提示', 'Language hint'), { exact: true }).fill('zh')
+	await dialog.getByLabel(text('识别提示', 'Prompt'), { exact: true }).fill('Synthetic fixture meeting')
+	await dialog
+		.getByLabel(text('热词，每行一个', 'Hotwords, one per line'), { exact: true })
+		.fill('Astering\nFixture')
+	await secret.fill(crypto.randomUUID())
+	const workspaceSave = saveResponse()
+	await save.click()
+	const savedWorkspace = await workspaceSave
+	assert.equal(savedWorkspace.status(), 200)
+	const currentWorkspace = await savedWorkspace.json()
+	const selected = currentWorkspace.connections.find((row) => row.id === connection.id)
+	assert.equal(currentWorkspace.transcription, connection.id)
+	assert.equal(selected.base_url, workspaceTemplate)
+	assert.equal(selected.model, pattern)
+	assert.equal(selected.speech.workspace_id, 'fixture-workspace')
+	assert.equal(selected.speech.language, 'zh')
+	assert.equal(selected.speech.prompt, 'Synthetic fixture meeting')
+	assert.deepEqual(selected.speech.hotwords, ['Astering', 'Fixture'])
+	assert.ok(selected.has_key)
+	assert.equal(Object.hasOwn(selected, 'api_key'), false)
+	await expect(dialog).toHaveCount(0)
+
+	await page.reload({ waitUntil: 'domcontentloaded' })
+	await settings.locator('[data-tab=transcription]').click()
+	await expect(role).toHaveValue(connection.id)
+	await card.locator('[data-edit]').click()
+	await expect(preview).toHaveText(resolved)
+	await expect(region).toHaveValue('workspace')
+	await expect(workspace).toHaveValue('fixture-workspace')
+	await expect(secret).toBeEmpty()
+	await page.screenshot({ path: `${output}/aliyun-workspace-${width}.png`, animations: 'disabled' })
+	const sameWorkspaceKey = crypto.randomUUID()
+	await secret.fill(sameWorkspaceKey)
+	await changePreset('fun-asr-realtime')
+	await expect(preview).toHaveText(resolved)
+	assert.ok(await secret.evaluate((input, expected) => input.value === expected, sameWorkspaceKey))
+	await dedicated.click()
+	await dialog
+		.getByRole('button', {
+			name: text('使用新加坡专属工作空间地址', 'Use a Singapore workspace endpoint'),
+			exact: true,
+		})
+		.click()
+	await expect(preview).toHaveText(
+		'wss://fixture-workspace.ap-southeast-1.maas.aliyuncs.com/api-ws/v1/inference',
+	)
+	await expect(secret).toBeEmpty()
+	await changePreset('qwen3-asr-flash-realtime')
+	await expect(preview).toHaveText(
+		'wss://fixture-workspace.ap-southeast-1.maas.aliyuncs.com/api-ws/v1/realtime?model=qwen3-asr-flash-realtime',
+	)
+	assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
 	assert.deepEqual(errors, [])
 	console.log(
-		'PASS saved Alibaba endpoints, scoped key replacement, model and vocabulary retention, separate synthetic diagnostics',
+		'PASS Alibaba standard and workspace endpoints, scoped keys, retained recognition settings and synthetic diagnostics',
 		engine,
 		width,
 		language,
