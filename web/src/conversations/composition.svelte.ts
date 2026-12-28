@@ -4,11 +4,12 @@ import type { ChildGrant } from './delegation'
 import type { Revisions } from './precondition'
 import type { Session } from '../core/session'
 import { registerChatCheck } from '../core/chatGuard'
+import { draftTransfer } from './refreshDraft'
 import { saveChatProfile } from '../core/chatProfiles'
 import { SvelteMap } from 'svelte/reactivity'
 
-// Drafts are scoped to one live session. They are never written to browser
-// storage. An idempotency key belongs to the exact input, including its scope.
+// Drafts stay in memory unless the user specifically confirms a single reload.
+// An idempotency key belongs to the exact input, including its scope.
 class Composition {
 	readonly queue = new Steering()
 	text = $state('')
@@ -52,13 +53,44 @@ class Composition {
 	}
 }
 const buffers = new WeakMap<Session, Map<string, Composition>>()
+function unsent(draft: Composition) {
+	return !!(draft.text || draft.pending || draft.keepEarlier || draft.parked || draft.queue.entries.length)
+}
+
+function transferable(session: Session, id: string) {
+	const drafts = buffers.get(session)
+	const draft = drafts?.get(id)
+	if (
+		!drafts ||
+		!draft?.text ||
+		draft.attempt ||
+		draft.sending ||
+		draft.pending ||
+		draft.keepEarlier ||
+		draft.parked !== undefined ||
+		draft.queue.entries.length ||
+		draft.failure
+	)
+		return
+	for (const other of drafts.values()) if (other !== draft && unsent(other)) return
+	return draft.text
+}
+
 export function composition(session: Session, id: string, initial = '') {
 	if (session.signal.aborted) return new Composition('')
 	let drafts = buffers.get(session)
 	if (!drafts) {
 		drafts = new SvelteMap<string, Composition>()
 		buffers.set(session, drafts)
-		registerChatCheck(session, () => hasUnsent(session))
+		let armed = $state.raw<(() => boolean) | undefined>()
+		const transfer = draftTransfer(
+			session,
+			(chat) => transferable(session, chat),
+			(allow) => {
+				armed = allow
+			},
+		)
+		registerChatCheck(session, () => hasUnsent(session) && !armed?.(), transfer)
 		session.signal.addEventListener(
 			'abort',
 			() => {
@@ -79,8 +111,7 @@ export function composition(session: Session, id: string, initial = '') {
 }
 export function hasUnsent(session: Session): boolean {
 	for (const draft of buffers.get(session)?.values() ?? []) {
-		if (draft.text || draft.pending || draft.keepEarlier || draft.parked || draft.queue.entries.length)
-			return true
+		if (unsent(draft)) return true
 	}
 	return false
 }

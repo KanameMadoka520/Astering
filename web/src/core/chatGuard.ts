@@ -1,10 +1,13 @@
 import { fromStore, writable } from 'svelte/store'
 import type { Session } from './session'
 
-// The shell must not import the conversation runtime. Only a synchronous
-// yes/no check crosses this boundary, and only for this exact login.
+// The shell never reads the text or imports the conversation runtime.
 type Owner = Pick<Session, 'signal'>
-const slot = () => fromStore(writable<(() => boolean) | undefined>(undefined))
+export type DraftTransfer = (
+	url: URL,
+) => undefined | ((valid: () => boolean) => Promise<undefined | (() => void)>)
+const slot = () =>
+	fromStore(writable<{ pending: () => boolean; transfer?: DraftTransfer } | undefined>(undefined))
 const checks = new WeakMap<Owner, ReturnType<typeof slot>>()
 
 function entry(session: Owner) {
@@ -22,9 +25,12 @@ function entry(session: Owner) {
 	)
 	return value
 }
-export function registerChatCheck(session: Owner, hasUnsent: () => boolean) {
-	if (!session.signal.aborted) entry(session).current = hasUnsent
+export function registerChatCheck(session: Owner, pending: () => boolean, transfer?: DraftTransfer) {
+	if (!session.signal.aborted) entry(session).current = { pending, transfer }
 }
 export function hasChatDrafts(session: Owner) {
-	return !session.signal.aborted && entry(session).current?.() === true
+	return !session.signal.aborted && entry(session).current?.pending() === true
+}
+export function chatTransfer(session: Owner, url: URL) {
+	if (!session.signal.aborted) return entry(session).current?.transfer?.(url)
 }

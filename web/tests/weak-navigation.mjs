@@ -152,15 +152,26 @@ async function start(width) {
 		)
 		.first()
 	const draft = 'Unsent · 轨道测绘 ' + width
-	async function ready() {
-		await page.goto(base + '/ai', { waitUntil: 'domcontentloaded' })
+	async function ready(saved = false) {
+		let path = '/ai'
+		if (saved) {
+			const response = await context.request.post(base + '/api/v2/ai/conversations', {
+				headers: { Authorization: 'Bearer ' + token },
+				data: { title: 'Private text recovery' },
+			})
+			assert.ok(response.ok(), String(response.status()))
+			const { id } = await response.json()
+			assert.ok(id)
+			path += '?chat=' + id
+		}
+		await page.goto(base + path, { waitUntil: 'domcontentloaded' })
 		await expect(composer).toBeVisible()
 		await composer.fill(draft)
 		await expect(composer).toHaveValue(draft)
 	}
-	const verify = async () => {
+	const verify = async (count = 1) => {
 		await expect(composer).toHaveValue(draft)
-		assert.equal(documents, 1)
+		assert.equal(documents, count)
 		assert.deepEqual(errors, [])
 		assert.deepEqual(external, [])
 		assert.deepEqual(writes, [])
@@ -260,6 +271,73 @@ async function replay(width) {
 		)
 		await page.screenshot({ path: join(folder, 'failed-' + width + '.png') })
 		process.exitCode = 1
+	} finally {
+		await context.close()
+	}
+}
+async function reloadDraft(width) {
+	const { context, page, click, visit, composer, ready, verify } = await start(width)
+	const notice = page.locator(legacy ? '.chunk-load-recovery' : '[data-navigation-state="failed"]')
+	const key = 'astering.arona.reload.v1'
+	const storage = () => page.evaluate((name) => sessionStorage.getItem(name), key)
+	const pattern = '**/assets/Drive-*.js*'
+	let failures = 0
+	try {
+		await ready(width === 1440)
+		await page.route(pattern, (route) => {
+			failures++
+			return route.fulfill({ status: 503, contentType: 'text/plain', body: 'synthetic outage' })
+		})
+		await visit('/drive')
+		await expect(notice).toBeVisible()
+		await verify()
+		const retry = notice.getByRole('button', { name: 'Retry navigation', exact: true })
+		await click(retry)
+		const reload = legacy
+			? notice.getByRole('button', { name: 'Refresh page…', exact: true })
+			: notice.locator('[data-carry-chat]')
+		await expect(reload).toBeVisible({ timeout: 10000 })
+		assert.ok(failures > 0)
+		await page.unroute(pattern)
+		await click(reload)
+		await verify()
+		assert.equal(await storage(), null)
+		const confirm = notice.getByRole('button', {
+			name: legacy ? 'Confirm refresh' : 'Keep text and reload',
+			exact: true,
+		})
+		await expect(confirm).toBeInViewport()
+		if (!legacy) {
+			assert.ok(await notice.evaluate((el) => el.scrollWidth <= el.clientWidth))
+			await click(notice.getByRole('button', { name: 'Cancel', exact: true }))
+			await verify()
+			assert.equal(await storage(), null)
+			await click(reload)
+			await expect(confirm).toBeInViewport()
+			await page.screenshot({ path: join(folder, 'reload-' + width + '.png'), animations: 'disabled' })
+		}
+		await Promise.all([page.waitForEvent('domcontentloaded'), click(confirm)])
+		await verify(2)
+		if (!legacy) {
+			await expect(page.locator('[data-restored-text]')).toBeVisible()
+			assert.equal(await storage(), null)
+			await page.screenshot({ path: join(folder, 'restored-' + width + '.png'), animations: 'disabled' })
+			await composer.fill('')
+			await expect(page.locator('[data-restored-text]')).toHaveCount(0)
+			await page.reload()
+			await expect(composer).toHaveValue('')
+		}
+		console.log(
+			'PASS',
+			variant,
+			engine,
+			width,
+			'explicit refresh recovers only unsent text without automatic writes',
+		)
+	} catch (error) {
+		console.log('interrupted with', failures, 'failed module attempts')
+		await page.screenshot({ path: join(folder, 'carry-failure-' + width + '.png') }).catch(() => {})
+		throw error
 	} finally {
 		await context.close()
 	}
@@ -620,6 +698,9 @@ try {
 		for (const ext of ['js', 'css'])
 			for (const once of [true, false])
 				await activeOutage({ chromium: 1440, webkit: 390, firefox: 320 }[engine], ext, once)
+	} else if (process.env.APP_FLOW === 'draft-reload') {
+		for (const width of engine === 'chromium' ? [1440, 390] : [engine === 'webkit' ? 390 : 320])
+			await reloadDraft(width)
 	} else if (process.env.APP_FLOW === 'page-timing') {
 		for (const width of [1440, 390]) await timing(width)
 	} else {

@@ -33,6 +33,7 @@ FLOWS = {
     "largeType": "appearance-pages.mjs",
     "driveAccess": "appearance-pages.mjs",
     "navigation": "weak-navigation.mjs",
+    "draft-reload": "weak-navigation.mjs",
     "active-navigation": "weak-navigation.mjs",
     "page-timing": "weak-navigation.mjs",
     "feedback": "completion-feedback.mjs",
@@ -105,6 +106,7 @@ def main():
                 "home-install",
                 "task-resume",
                 "navigation",
+                "draft-reload",
                 "page-timing",
                 "active-navigation",
             ):

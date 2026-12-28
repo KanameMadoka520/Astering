@@ -807,7 +807,7 @@
 	</button>
 </header>
 {#if !masked && !session.guest}
-	<PageOpening bind:this={routeGate} {nav} {zh} signal={session.signal} />
+	<PageOpening bind:this={routeGate} {nav} {zh} {session} />
 {/if}
 <Release {nav} {zh} enabled={online && !session.guest && !masked}>
 	{#if home && phone.current && !session.deviceSid}<AddHome {zh} />{/if}

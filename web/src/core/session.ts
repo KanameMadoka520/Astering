@@ -315,6 +315,23 @@ export class Session {
 		this.check()
 		return key.slice('astering.workspace.'.length)
 	}
+	// This key is independent of the persisted profile scope and broadcast
+	// channel. A new login, even to the same account, cannot resume the draft.
+	async tabDraftKey(salt: Uint8Array<ArrayBuffer>) {
+		this.check()
+		if (this.guest || !globalThis.crypto?.subtle) return
+		const encode = new TextEncoder()
+		const source = await crypto.subtle.importKey('raw', encode.encode(this.key), 'HKDF', false, ['deriveKey'])
+		const key = await crypto.subtle.deriveKey(
+			{ name: 'HKDF', salt, hash: 'SHA-256', info: encode.encode('astering.tab-draft.v1') },
+			source,
+			{ name: 'AES-GCM', length: 256 },
+			false,
+			['encrypt', 'decrypt'],
+		)
+		this.check()
+		return key
+	}
 	// Indirect changes (for example an agent run) do not have a task URL.
 	workspaceChanged() {
 		if (!this.signal.aborted) this.announce?.()

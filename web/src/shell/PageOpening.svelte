@@ -2,13 +2,17 @@
 	import { onDestroy } from 'svelte'
 	import { ArrowRight, CloudOff, RotateCcw, X, ExternalLink } from '@lucide/svelte'
 	import type { Navigation } from '../core/navigation.svelte'
+	import type { Session } from '../core/session'
+	import { chatTransfer } from '../core/chatGuard'
 	import { pages, type PagePath } from './pages'
 
-	let { nav, zh, signal }: { nav: Navigation; zh: boolean; signal: AbortSignal } = $props()
+	let { nav, zh, session }: { nav: Navigation; zh: boolean; session: Session } = $props()
+	const signal = $derived(session.signal)
 	type Attempt = { path: PagePath; label: string; from: URL; tries: number; arrived?: () => void }
 	let current = $state.raw<Attempt>()
 	let status = $state<'quiet' | 'slow' | 'failed'>('quiet')
 	let online = $state(navigator.onLine)
+	let phase = $state<'idle' | 'confirm' | 'preparing' | 'blocked'>('idle')
 	let wait: number | undefined
 	let limit: number | undefined
 	function clear() {
@@ -17,6 +21,7 @@
 	}
 	export function cancel() {
 		clear()
+		phase = 'idle'
 		current = undefined
 		status = 'quiet'
 	}
@@ -55,6 +60,40 @@
 		)
 	}
 	let problem = $derived(status === 'failed')
+	const transfer = $derived(
+		problem && current && current.tries > 1 ? chatTransfer(session, nav.url) : undefined,
+	)
+	const confirming = $derived(!!transfer && (phase === 'confirm' || phase === 'preparing'))
+	async function refresh() {
+		if (!online || !current || !transfer || phase === 'preparing') return
+		if (phase !== 'confirm') {
+			phase = 'confirm'
+			return
+		}
+		const ticket = current,
+			owner = session
+		phase = 'preparing'
+		const valid = () =>
+			current === ticket &&
+			ticket.from === nav.url &&
+			session === owner &&
+			!owner.signal.aborted &&
+			online &&
+			navigator.onLine &&
+			nav.clean()
+		const cancelRefresh = await transfer(valid)
+		if (!cancelRefresh || !valid() || !nav.canReload()) {
+			cancelRefresh?.()
+			if (current === ticket) phase = 'blocked'
+			return
+		}
+		try {
+			location.reload()
+		} catch {
+			cancelRefresh()
+			phase = 'blocked'
+		}
+	}
 	function retry() {
 		if (current) open(current.path, current.label, current.arrived)
 	}
@@ -78,6 +117,7 @@
 		// An edit made while waiting is a stronger signal than a prior click.
 		const input = () => {
 			if (status !== 'failed') cancel()
+			else if (phase !== 'preparing') phase = 'idle'
 		}
 		window.addEventListener('keydown', key)
 		window.addEventListener('input', input, true)
@@ -103,9 +143,10 @@
 			</span>
 			<div role="status" aria-atomic="true">
 				<strong>
-					{problem ? (zh ? '暂时打不开' : 'Couldn’t open') : zh ? '正在打开' : 'Opening'} · {current.label}
+					{#if confirming}{zh ? '保留草稿并刷新此页？' : 'Reload this page with your draft?'}
+					{:else}{problem ? (zh ? '暂时打不开' : 'Couldn’t open') : zh ? '正在打开' : 'Opening'} · {current.label}{/if}
 				</strong>
-				{#if problem}<p>
+				{#if problem && (!online || (!confirming && phase !== 'blocked'))}<p>
 						{!online
 							? zh
 								? '当前离线。联网后可以重试。'
@@ -130,21 +171,57 @@
 		</div>
 		{#if problem}
 			<div class="actions">
-				{#if current.tries <= 2}
+				{#if transfer && phase !== 'idle'}
+					<p class="notice" role="status">
+						{phase === 'blocked'
+							? zh
+								? '暂时无法安全保留草稿，请留在本页或打开新标签页。'
+								: 'Could not preserve your draft safely. Stay here or open a new tab.'
+							: zh
+								? '仅将本条文字加密暂存于当前标签页，3 分钟内可恢复一次。刷新后请核对模型与权限。'
+								: 'Keep just this text encrypted in this tab for one reload within 3 minutes. Review the model and permissions afterwards.'}
+					</p>
+				{/if}
+				{#if current.tries <= 2 && !confirming}
 					<button class="action solid" onclick={retry} disabled={!online}>
 						<RotateCcw size={15} />{zh ? '重试打开页面' : 'Retry navigation'}
 					</button>
 				{/if}
 				{#if current.tries > 1}
-					<a
-						class="action frame"
-						target="_blank"
-						rel="noopener noreferrer"
-						href={current.path}
-						onclick={cancel}
-					>
-						<ExternalLink size={15} />{zh ? '新标签页打开' : 'Open in new tab'}
-					</a>
+					{#if confirming}
+						<button class="action frame" onclick={() => (phase = 'idle')} disabled={phase === 'preparing'}>
+							{zh ? '取消' : 'Cancel'}
+						</button>
+					{/if}
+					{#if transfer}
+						<button
+							class={['action', { solid: confirming }]}
+							disabled={!online || phase === 'preparing'}
+							onclick={refresh}
+							data-carry-chat
+						>
+							{phase === 'preparing'
+								? zh
+									? '正在保留草稿…'
+									: 'Saving draft…'
+								: phase === 'confirm'
+									? zh
+										? '确认保留文字并刷新'
+										: 'Keep text and reload'
+									: zh
+										? '保留草稿并刷新…'
+										: 'Reload with draft…'}
+						</button>
+					{/if}
+					{#if !confirming}<a
+							class="action frame"
+							target="_blank"
+							rel="noopener noreferrer"
+							href={current.path}
+							onclick={cancel}
+						>
+							<ExternalLink size={15} />{zh ? '新标签页打开' : 'Open in new tab'}
+						</a>{/if}
 				{/if}
 			</div>
 		{/if}
@@ -219,6 +296,10 @@
 		justify-content: flex-end;
 		gap: 0.5rem;
 		padding: 0.2rem 0.65rem 0.65rem;
+	}
+	.notice {
+		width: 100%;
+		line-height: 1.45;
 	}
 	.actions .action {
 		min-height: 44px;

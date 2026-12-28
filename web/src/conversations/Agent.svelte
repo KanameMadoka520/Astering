@@ -40,6 +40,7 @@
 	} from './live'
 	import { saveChatProfile, savedChatProfile, type ChatProfile } from '../core/chatProfiles'
 	import { legacyCount, dismissLegacy, recoverText } from './legacyDraft'
+	import { takeRefresh } from './refreshDraft'
 	import { issue, refreshDraft, settings, observe, record } from './api'
 	import { pageHints } from './companion'
 	import { composition } from './composition.svelte'
@@ -323,9 +324,34 @@
 		}
 	})
 
+	let restored = $state('')
+	$effect(() => {
+		if (restored && restored !== draft.text) restored = ''
+	})
 	onMount(() => {
 		if (draft.text) fit()
 		if (initialDraft) consumed()
+		if (!initialDraft && !draft.text && visible && nav.url.pathname === '/ai') {
+			const owner = session
+			const chatId = id
+			void takeRefresh(owner, chatId).then(async (text) => {
+				if (
+					!text ||
+					!alive ||
+					session !== owner ||
+					owner.signal.aborted ||
+					chatId !== id ||
+					draft.text ||
+					draft.pending ||
+					draft.attempt ||
+					draft.queue.entries.length
+				)
+					return
+				draft.text = restored = text
+				await tick()
+				if (alive) fit()
+			})
+		}
 	})
 	onDestroy(() => {
 		alive = false
@@ -666,6 +692,13 @@
 {/if}
 <div class="ar-draft">
 	{@render attachments()}
+	{#if restored && restored === draft.text}
+		<p class="ar-row ar-waiting" role="status" data-restored-text>
+			{zh
+				? '已恢复刷新前的文字，尚未发送。请核对模型和权限。'
+				: 'Draft restored. Check the model and permissions before sending.'}
+		</p>
+	{/if}
 	<Steering
 		{zh}
 		{running}
