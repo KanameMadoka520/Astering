@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy, onMount, untrack } from 'svelte'
+	import { onDestroy, onMount, tick, untrack } from 'svelte'
 	import { ChevronDown, ChevronUp, CornerDownLeft, Mic, Settings2, Square, X } from '@lucide/svelte'
 	import * as api from '@sdk/sdk.gen'
 	import type { VoiceAliasBook, VoiceChoice } from '@sdk/types.gen'
@@ -80,6 +80,8 @@
 		output = $state(''),
 		problem = $state('')
 	let result = $state.raw<Resolution>()
+	let commandBox = $state<HTMLInputElement>(),
+		choiceList = $state<HTMLOListElement>()
 	let draft = $state('')
 	function transfer() {
 		if (busy || !nav || !draft || !offerVoiceDraft(draft)) return
@@ -338,6 +340,7 @@
 				}
 				case 'cancel':
 					cancel()
+					onclose()
 					return false
 				case 'blocked':
 					output = messages.blocked[locale]
@@ -452,6 +455,30 @@
 				start(undefined, true)
 		})
 	}
+	function focusChoice(event: KeyboardEvent) {
+		if (
+			event.defaultPrevented ||
+			event.isComposing ||
+			event.keyCode === 229 ||
+			event.altKey ||
+			event.ctrlKey ||
+			event.metaKey ||
+			event.shiftKey ||
+			(event.key !== 'ArrowUp' && event.key !== 'ArrowDown')
+		)
+			return
+		const buttons = Array.from(choiceList?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])
+		if (!buttons.length) return
+		const index = buttons.findIndex((button) => button === event.currentTarget)
+		const next =
+			event.key === 'ArrowDown'
+				? buttons[(index + 1) % buttons.length]
+				: index === 0 && commandBox
+					? commandBox
+					: (buttons[index - 1] ?? buttons.at(-1))
+		event.preventDefault()
+		next?.focus()
+	}
 	function start(press?: import('./hold.svelte').Hold, resume = false) {
 		if (
 			!current ||
@@ -538,6 +565,7 @@
 					const parsed = parseCommand(words, today)
 					if (parsed.kind === 'cancel') {
 						cancel()
+						onclose()
 						return false
 					}
 					if (review || unclearOpening(words)) {
@@ -625,18 +653,13 @@
 			void getNativeAndroidClientInfo().then((info) => {
 				availableVoice = !!info?.capabilities.speechPlayback
 			})
-		void load().then(() => {
-			if (!signal.aborted && held?.active && ondictate) start(held)
-			else if (
-				!ondictate &&
-				!promptOnly &&
-				auto &&
-				current?.engine &&
-				!profile &&
-				!document.hidden &&
-				!show &&
-				!text
-			)
+		void load().then(async () => {
+			if (signal.aborted) return
+			if (promptOnly) {
+				await tick()
+				if (!signal.aborted && !document.hidden) commandBox?.focus({ preventScroll: true })
+			} else if (held?.active && ondictate) start(held)
+			else if (!ondictate && auto && current?.engine && !profile && !document.hidden && !show && !text)
 				start()
 		})
 	})
@@ -770,10 +793,10 @@
 				</button>
 			{/if}
 			{#if result?.choices.length}
-				<ol>
+				<ol bind:this={choiceList}>
 					{#each result.choices as c, i (i)}
 						<li>
-							<button disabled={working} onclick={() => run(c)}>
+							<button disabled={working} onkeydown={focusChoice} onclick={() => run(c)}>
 								<b>{i + 1}</b><span>
 									{c.label || pages[c.page][locale]}<small>
 										{[c.label ? pages[c.page][locale] : '', c.detail].filter(Boolean).join(' · ')}
@@ -956,13 +979,6 @@
 								/>{zh ? '简短播报结果，连续收音时静音' : 'Announce results, except during continuous input'}
 							</label>
 						{/if}
-						{#if availableVoice}
-							<label class="v-check">
-								<input type="checkbox" bind:checked={$readReplies} />{zh
-									? '用本机语音朗读当前对话的新回复'
-									: 'Read new replies in the open chat using a device voice'}
-							</label>
-						{/if}
 						{#if book && nav}<AliasBook
 								{session}
 								{book}
@@ -972,6 +988,13 @@
 								update={(b) => (book = b)}
 							/>{/if}
 						<TracePane {session} {zh} />
+					{/if}
+					{#if availableVoice}
+						<label class="v-check">
+							<input type="checkbox" bind:checked={$readReplies} />{zh
+								? '用本机语音朗读当前对话的新回复'
+								: 'Read new replies in the open chat using a device voice'}
+						</label>
 					{/if}
 				{/if}
 				<div class="v-mode">
@@ -1030,10 +1053,13 @@
 				>
 					<input
 						type="text"
+						bind:this={commandBox}
 						aria-label={zh ? '输入指令' : 'Type a command'}
 						maxlength={240}
 						autocomplete="off"
-						disabled={working || loading}
+						disabled={loading}
+						readonly={working}
+						onkeydown={focusChoice}
 						bind:value={text}
 						placeholder={zh ? '试试“打开明天的日历”' : 'Try “Open my calendar tomorrow”'}
 					/>

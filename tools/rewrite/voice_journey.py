@@ -20,7 +20,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("web", type=Path)
     parser.add_argument(
-        "cases", nargs="+", choices=("recovery", "aliases", "sentences", "device", "routing", "account")
+        "cases", nargs="+", choices=("recovery", "aliases", "sentences", "device", "routing", "account", "quiet", "dock", "keyboard", "passage", "decline")
     )
     args = parser.parse_args()
     os.umask(0o077)
@@ -29,12 +29,20 @@ def main():
     evidence = Path(tempfile.mkdtemp(dir=lab, prefix="voice-journey-"))
     notes, clip = corpus()[0][25]
     samples = [clip]
-    if "sentences" in args.cases:
+    if {"sentences", "quiet", "dock", "decline"} & set(args.cases):
         rows = [
             ("correction", "drive", "打开日历，不对，打开网盘。"),
             ("english", "notes", "Please open notes"),
             ("dictation", "", "今天下午整理三份材料，然后记录下一步的计划。"),
         ]
+        if {"quiet", "decline"} & set(args.cases):
+            rows.append(("voice stop", "", "停止录音。"))
+        if "decline" in args.cases:
+            rows.extend([
+                ("ambiguous note", "", "打开笔记研究计划。"),
+                ("decline note", "", "不是这个。"),
+                ("resume control", "drive", "打开网盘。"),
+            ])
         samples.extend(generate(lab / "asr-eval", rows))
     print("browser evidence", evidence.name, flush=True)
     with tempfile.TemporaryDirectory() as work, database("a") as db:

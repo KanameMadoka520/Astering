@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { chromium, expect as baseExpect } from '@playwright/test'
@@ -612,8 +613,353 @@ async function account() {
 	}
 }
 
+async function quiet() {
+	const { context, page, panel, start, tap, trackStates, sentPCM, errors, sockets, requests } = await open(
+		'zh-CN',
+		320,
+	)
+	const play = (clip) => page.evaluate((index) => window.voiceRig.play(index), clip)
+	const paths = []
+	page.on('framenavigated', (frame) => {
+		if (!frame.parentFrame()) paths.push(new URL(frame.url()).pathname)
+	})
+	try {
+		await page.goto(base + '/')
+		await tap(page.getByRole('button', { name: '语音控制', exact: true }))
+		await tap(panel.locator('.v-mode button').nth(2))
+		await tap(start)
+		await expect(panel.getByRole('status')).toContainText('等待说话')
+		await play(1)
+		await expect(page).toHaveURL(base + '/drive', { timeout: 18000 })
+		assert.deepEqual(
+			sockets.map(({ finals }) => finals),
+			[['1']],
+		)
+		assert.ok((await sentPCM()) > 0)
+		const now = await page.evaluate(() => performance.now())
+		await page.waitForFunction((began) => performance.now() - began >= 7800, now, { timeout: 10000 })
+		assert.deepEqual(await trackStates(), ['live'])
+		assert.deepEqual(
+			sockets.map(({ finals }) => finals),
+			[['1']],
+		)
+		assert.equal(sockets[0].closed, false)
+		await expect(page).toHaveURL(base + '/drive')
+		await play(2)
+		await expect(page).toHaveURL(base + '/notes', { timeout: 18000 })
+		assert.deepEqual(
+			sockets.map(({ finals }) => finals),
+			[['1', '2']],
+		)
+		await expect.poll(() => sockets[0].closed, { timeout: 19000 }).toBe(true)
+		assert.deepEqual(await trackStates(), ['live'])
+		await expect(panel.getByRole('status').filter({ hasText: '等待说话' })).toBeVisible()
+		await play(4)
+		await expect(panel).not.toBeVisible({ timeout: 18000 })
+		await expect.poll(trackStates).toEqual(['ended'])
+		await expect.poll(() => sockets.at(-1)?.closed).toBe(true)
+		assert.deepEqual(
+			sockets.map(({ finals }) => finals),
+			[['1', '2'], ['1']],
+		)
+		assert.deepEqual(
+			paths.filter((path) => path !== '/'),
+			['/drive', '/notes'],
+		)
+		assert.ok(!requests.some(([method, path]) => method === 'POST' && /intent|transcribe/.test(path)))
+		assert.deepEqual(errors, [])
+		console.log(
+			'quiet zh 320 PASS actual corrective command, 7.8 s quiet reuse, idle socket release, new voice stop on same mic',
+		)
+	} catch (error) {
+		await page.screenshot({ path: join(evidence, 'quiet-failure.png') }).catch(() => {})
+		console.error('quiet paths and public socket status', paths, sockets)
+		throw error
+	} finally {
+		await context.close()
+	}
+}
+
+async function keyboard() {
+	const { context, headers, page, panel, sockets, trackStates, errors } = await open('en', 1366)
+	const input = panel.getByRole('textbox', { name: 'Type a command' })
+	const choices = panel.locator('.v-body > ol button')
+	const notesPath = base + '/api/v2/notes'
+	try {
+		const byTitle = new Map()
+		for (const title of ['North instrument log', 'East instrument log']) {
+			const note = await context.request.post(notesPath, {
+				headers,
+				data: { title, content: 'Synthetic log.' },
+			})
+			assert.equal(note.status(), 201)
+			byTitle.set(title, (await note.json()).id)
+		}
+		const sent = []
+		page.on('request', (request) => {
+			const url = new URL(request.url())
+			if (url.pathname === '/api/v2/notes/lookup') sent.push({ search: url.search, method: request.method() })
+		})
+		await page.goto(base + '/')
+		await expect(page.getByRole('button', { name: 'Voice control', exact: true })).toBeVisible()
+		await page.keyboard.press('Alt+J')
+		await expect(input).toBeFocused()
+		await input.fill('打开我今天写的笔记')
+		await input.press('Enter')
+		await expect(choices).toHaveCount(2)
+		const chosen = choices.last()
+		const title = (
+			await chosen
+				.locator('span')
+				.first()
+				.evaluate((node) => node.firstChild.textContent)
+		).trim()
+		assert.ok(byTitle.has(title))
+		await expect(input).toBeFocused()
+		await input.evaluate((node) => {
+			node.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, isComposing: true, key: 'ArrowDown' }))
+		})
+		await expect(input).toBeFocused()
+		await input.press('ArrowDown')
+		await expect(choices.first()).toBeFocused()
+		await page.keyboard.press('ArrowUp')
+		await expect(input).toBeFocused()
+		await page.keyboard.press('ArrowDown')
+		await page.keyboard.press('ArrowDown')
+		await expect(chosen).toBeFocused()
+		await expect(page).toHaveURL(base + '/')
+		await page.keyboard.press('Enter')
+		await expect(page).toHaveURL(base + '/notes/' + byTitle.get(title))
+		assert.deepEqual(sent, [{ search: '', method: 'POST' }])
+		assert.deepEqual(await trackStates(), [])
+		assert.deepEqual(sockets, [])
+		assert.deepEqual(errors, [])
+		console.log(
+			'keyboard en PASS Alt+J focuses entry, real note list, IME leaves focus alone, arrows and Enter choose',
+		)
+	} catch (error) {
+		await page.screenshot({ path: join(evidence, 'keyboard-failure.png') }).catch(() => {})
+		throw error
+	} finally {
+		await context.close()
+	}
+}
+
+async function passage() {
+	const { context, headers, page, panel, tap, sockets, trackStates, errors } = await open('zh-CN', 390)
+	const api = base + '/api/v2'
+	const launch = page.getByRole('button', { name: '语音控制', exact: true })
+	const command = panel.getByRole('textbox', { name: '输入指令' })
+	const match = page.locator('.match[data-segment]')
+	try {
+		const settings = await context.request.patch(api + '/user/settings/general', {
+			headers,
+			data: { timezone: 'UTC' },
+		})
+		assert.ok(settings.ok())
+		const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10)
+		async function create(title) {
+			const answer = await context.request.post(api + '/notes', { headers, data: { title } })
+			assert.ok(answer.ok())
+			return (await answer.json()).id
+		}
+		async function add(note, hour, text) {
+			const answer = await context.request.post(`${api}/notes/${note}/segments/import`, {
+				headers,
+				data: {
+					client_id: randomUUID(),
+					recording_id: randomUUID(),
+					text,
+					start_ms: 0,
+					end_ms: 900,
+					recording_offset_ms: 0,
+					recording_started_at: yesterday + 'T' + hour + ':15:00Z',
+					timezone: 'UTC',
+				},
+			})
+			assert.ok(answer.ok())
+		}
+		const classId = await create('Workshop')
+		const teamId = await create('Team meeting')
+		await add(classId, '09', '基础力学第一讲')
+		await add(classId, '14', '新内容')
+		await add(classId, '15', '基础力学第二讲')
+		await add(teamId, '20', '年度考核')
+		await add(classId, '10', '晚到的分句')
+		const requests = []
+		page.on('request', (request) => {
+			const url = new URL(request.url())
+			if (url.pathname.startsWith('/api/v2/')) requests.push([request.method(), url.pathname, url.search])
+		})
+		await page.goto(base + '/')
+		await tap(launch)
+		await command.fill('昨天下午我说到基础力学的那段录音')
+		await command.press('Enter')
+		await expect(page).toHaveURL(
+			(url) => url.pathname === '/notes/' + classId && url.searchParams.get('section') === 'transcript',
+		)
+		await expect(match).toContainText('基础力学第二讲')
+		await expect(match).toBeInViewport({ ratio: 0.95 })
+		await expect
+			.poll(() =>
+				match.locator('p').evaluate((node) => {
+					const rect = node.getBoundingClientRect()
+					return node.contains(document.elementFromPoint(rect.left + 5, rect.top + rect.height / 2))
+				}),
+			)
+			.toBe(true)
+		await expect(page.getByRole('region', { name: '原始分段' }).locator('input:checked')).toHaveCount(0)
+		await page.screenshot({ path: join(evidence, 'passage-highlight-390.png') })
+		if (await panel.isVisible()) await tap(panel.getByRole('button', { name: '关闭语音面板' }))
+		await tap(launch)
+		await command.fill('上一次录音的内容在哪')
+		await command.press('Enter')
+		await expect(page).toHaveURL(
+			(url) => url.pathname === '/notes/' + teamId && url.searchParams.has('segment'),
+		)
+		await expect(match).toContainText('年度考核')
+		assert.deepEqual(
+			requests.filter(([, path]) => path.endsWith('/notes/lookup')),
+			[
+				['POST', '/api/v2/notes/lookup', ''],
+				['POST', '/api/v2/notes/lookup', ''],
+			],
+		)
+		assert.ok(!requests.some(([, path]) => /navigation\/intent|\/speech\/|\/transcribe/.test(path)))
+		assert.deepEqual(await trackStates(), [])
+		assert.deepEqual(sockets, [])
+		assert.deepEqual(errors, [])
+		console.log(
+			'passage zh 390 PASS account-time match and last actual recording delivered from real Notes without audio capture',
+		)
+	} catch (error) {
+		await page.screenshot({ path: join(evidence, 'passage-failure.png') }).catch(() => {})
+		throw error
+	} finally {
+		await context.close()
+	}
+}
+
+async function decline() {
+	const { context, headers, page, panel, start, tap, trackStates, errors, sockets, requests } = await open(
+		'zh-CN',
+		390,
+	)
+	const play = (clip) => page.evaluate((index) => window.voiceRig.play(index), clip)
+	try {
+		for (const words of ['First classroom', 'Second classroom']) {
+			const note = await context.request.post(base + '/api/v2/notes', {
+				headers,
+				data: { title: '研究计划', content: words },
+			})
+			assert.ok(note.ok())
+		}
+		await page.goto(base + '/')
+		await tap(page.getByRole('button', { name: '语音控制', exact: true }))
+		await tap(panel.locator('.v-mode button').nth(2))
+		await tap(start)
+		await expect(panel.getByRole('status')).toContainText('等待说话')
+		await play(5)
+		await expect(panel.locator('.v-body > ol button')).toHaveCount(2, { timeout: 18000 })
+		await expect(page).toHaveURL(base + '/')
+		await play(6)
+		await expect.poll(() => sockets[0]?.finals.length).toBe(2)
+		await expect(panel.locator('.v-output')).toContainText('已取消本次候选。')
+		await expect(panel.locator('.v-body > ol button')).toHaveCount(0)
+		assert.deepEqual(await trackStates(), ['live'])
+		await expect(page).toHaveURL(base + '/')
+		await play(7)
+		await expect(page).toHaveURL(base + '/drive', { timeout: 18000 })
+		await play(4)
+		await expect(panel).not.toBeVisible({ timeout: 18000 })
+		await expect.poll(trackStates).toEqual(['ended'])
+		assert.deepEqual(
+			sockets.map(({ finals }) => finals),
+			[['1', '2', '3', '4']],
+		)
+		assert.ok(!requests.some(([method, path]) => method === 'POST' && /intent|transcribe/.test(path)))
+		assert.deepEqual(errors, [])
+		console.log(
+			'decline zh 390 PASS genuine ambiguous note, local rejection kept same mic and socket, explicit stop closed',
+		)
+	} catch (error) {
+		await page.screenshot({ path: join(evidence, 'decline-failure.png') }).catch(() => {})
+		console.error('decline public socket status', sockets)
+		throw error
+	} finally {
+		await context.close()
+	}
+}
+
+async function dock() {
+	const { context, page, panel, start, tap, trackStates, errors, sockets, requests } = await open('en', 320)
+	const play = (clip) => page.evaluate((index) => window.voiceRig.play(index), clip)
+	const floating = page.getByRole('dialog', { name: 'Arona panel', exact: true })
+	const launch = page.getByRole('button', { name: 'Open Arona panel', exact: true })
+	const draft = floating.locator('.ar-composer textarea')
+	try {
+		await page.goto(base + '/drive')
+		await tap(launch)
+		await tap(floating.getByRole('button', { name: 'Dictate', exact: true }))
+		await tap(panel.locator('.v-mode button').nth(2))
+		await tap(start)
+		await expect(panel.getByRole('status')).toContainText('Ready')
+		await play(0)
+		await expect
+			.poll(async () => normalize(await draft.inputValue()), { timeout: 16000 })
+			.toMatch(new RegExp('^' + normalize(notes) + '吧?$'))
+		const confirmed = await draft.inputValue()
+		const original = await draft.elementHandle()
+		await play(3)
+		await expect.poll(() => sockets.length).toBe(2)
+		await expect.poll(() => sockets[1].events.includes('transcript')).toBe(true)
+		assert.ok(!sockets[1].events.includes('transcript:final'))
+		await tap(floating.getByRole('button', { name: 'Minimize', exact: true }))
+		await expect(floating).not.toBeVisible()
+		await expect(panel).not.toBeVisible()
+		await expect.poll(trackStates).toEqual(['ended'])
+		await expect.poll(() => sockets[1].closed).toBe(true)
+		assert.ok(!sockets[1].events.includes('transcript:final'))
+		await tap(launch)
+		await expect(draft).toHaveValue(confirmed)
+		assert.ok(await draft.evaluate((node, before) => node === before, original))
+		await original.dispose()
+		assert.deepEqual(await trackStates(), ['ended'])
+		await tap(floating.getByRole('button', { name: 'Dictate', exact: true }))
+		await expect(start).toBeVisible()
+		assert.deepEqual(await trackStates(), ['ended'])
+		assert.equal(sockets.length, 2)
+		assert.ok(
+			!requests.some(([method, path]) => method === 'POST' && /messages|intent|transcribe/.test(path)),
+		)
+		assert.deepEqual(errors, [])
+		await page.screenshot({ path: join(evidence, 'dock-confirmed-draft-320.png') })
+		console.log(
+			'dock en 320 PASS actual dictation commit, floating minimize releases interim audio, original draft and editor survive',
+		)
+	} catch (error) {
+		await page.screenshot({ path: join(evidence, 'dock-dictation-failure.png') }).catch(() => {})
+		console.error('dock public socket status', sockets)
+		throw error
+	} finally {
+		await context.close()
+	}
+}
+
 try {
-	const cases = { recovery, aliases, device, sentences, routing, account }
+	const cases = {
+		recovery,
+		aliases,
+		device,
+		sentences,
+		routing,
+		account,
+		quiet,
+		dock,
+		keyboard,
+		passage,
+		decline,
+	}
 	const failures = []
 	for (const name of config.cases) {
 		assert.ok(Object.hasOwn(cases, name))

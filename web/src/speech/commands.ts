@@ -51,6 +51,7 @@ export type Outcome =
 			kind:
 				| 'blocked'
 				| 'cancel'
+				| 'declined'
 				| 'unsupported'
 				| 'clarify'
 				| 'settings'
@@ -234,7 +235,8 @@ export class Navigator {
 						? 'board'
 						: undefined
 		const cmd = parseCommand(text, today, surface)
-		if (cmd.kind === 'cancel' || cmd.kind === 'decline') return { kind: 'cancel' }
+		if (cmd.kind === 'cancel') return { kind: 'cancel' }
+		if (cmd.kind === 'decline') return { kind: 'declined' }
 		if (cmd.kind === 'restate') return { kind: 'clarify' }
 		if (cmd.kind === 'blocked' || cmd.kind === 'invalidDate') return { kind: cmd.kind }
 		const answer = answerSelection(text, prior)
@@ -251,8 +253,9 @@ export class Navigator {
 				case 'column':
 					return column(command, current)
 				case 'cancel':
-				case 'decline':
 					return { kind: 'cancel' }
+				case 'decline':
+					return { kind: 'declined' }
 				case 'pick':
 					return select(prior?.choices[command.index])
 				case 'confirm':

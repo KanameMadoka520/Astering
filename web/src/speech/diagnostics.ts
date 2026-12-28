@@ -53,6 +53,7 @@ export const resultFor: Record<Outcome['kind'], TraceResult> = {
 	moved: 'done',
 	settings: 'done',
 	cancel: 'cancelled',
+	declined: 'cancelled',
 	options: 'choose',
 	unsupported: 'miss',
 	stayed: 'review',
