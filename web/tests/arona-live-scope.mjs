@@ -57,6 +57,7 @@ try {
 	}
 	const main = await call(chats, { title: 'Mixed permissions conversation' })
 	const second = await call(chats, { title: 'Independent read conversation' })
+	const stable = await call(chats, { title: 'Saved restricted conversation' })
 	const note = await call(api + '/notes', {
 		title: 'Route survey',
 		content: 'An unchanged synthetic route survey.',
@@ -77,6 +78,12 @@ try {
 	}
 	const mixed = { notes: 'read', compass: 'write', project_tasks: 'off' }
 	const tasks = { notes: 'off', compass: 'off', project_tasks: 'write' }
+	const closed = { notes: 'off', compass: 'off', project_tasks: 'off' }
+	const restrictedProfile = {
+		id: 'custom-closed',
+		name: 'No tools or search',
+		options: { ...editorBase, mode: 'read', approval: 'review', tool_modules: closed, max_rounds: 24 },
+	}
 	const taskScope = Object.assign({}, editorBase, {
 		mode: 'write',
 		approval: 'review',
@@ -89,6 +96,7 @@ try {
 			name: 'Write Compass, read notes',
 			options: { ...editorBase, mode: 'write', approval: 'review', tool_modules: mixed },
 		},
+		restrictedProfile,
 		{ id: 'custom-reviewed', name: 'Review project changes', options: taskScope },
 		{ id: 'custom-unattended', name: 'Run in the selected project', options: taskScope },
 		{
@@ -248,10 +256,55 @@ try {
 	page.once('dialog', (confirmation) => confirmation.accept())
 	await page.reload()
 	await setup()
-	await expect(await config()).toHaveValue('ask')
+	const reduced = page.locator('[data-profile-restricted]')
+	await expect(reduced).toContainText('Workspace tools and web search are disabled.')
 	assert.equal((await last()).result.configuration.approval, 'unattended')
 	assert.equal((await call(prefs)).default_profile, 'ask')
+	await reduced.getByRole('button', { name: 'Choose a profile' }).click()
+	await expect(model.getByRole('combobox', { name: 'Profile', exact: true })).toHaveValue('')
+	await expect(model.locator('[data-mcp-pick],[data-delegate],[data-search-mode]')).toHaveCount(0)
 	await model.getByRole('button', { name: 'Close', exact: true }).click()
+	await send('reload')
+	const afterReload = await completed('reload')
+	assert.deepEqual(afterReload.result.configuration.tool_modules, closed)
+	assert.equal(afterReload.result.configuration.search_mode, 'off')
+
+	await choose(stable)
+	await expect(await config()).toHaveValue('ask')
+	await model.locator('[data-scenarios]').click()
+	await editor.locator('[data-scenario]').selectOption(restrictedProfile.id)
+	await editor.locator('[data-apply]').click()
+	await expect(editor).toHaveCount(0)
+	await page.reload()
+	await setup()
+	await expect(await config()).toHaveValue(restrictedProfile.id)
+	await expect(reduced).toHaveCount(0)
+	await model.getByRole('button', { name: 'Close', exact: true }).click()
+	await send('retained')
+	const retained = await completed('retained', stable)
+	assert.equal(retained.result.configuration.connection_id, 'arona-fixture')
+	assert.equal(retained.result.configuration.max_rounds, 24)
+	assert.deepEqual(retained.result.configuration.tool_modules, closed)
+
+	const beforeDrift = await call(prefs)
+	await call(prefs, {
+		revision: beforeDrift.revision,
+		default_profile: beforeDrift.default_profile,
+		profiles: beforeDrift.profiles.map((item) =>
+			item.id === restrictedProfile.id
+				? { ...item, options: { ...item.options, tool_modules: { ...closed, project_tasks: 'read' } } }
+				: item,
+		),
+	})
+	await page.reload()
+	await setup()
+	await expect(reduced).toContainText('Workspace tools and web search are disabled.')
+	await send('drift')
+	assert.deepEqual((await completed('drift', stable)).result.configuration.tool_modules, closed)
+	await select(restrictedProfile.id)
+	await expect(reduced).toHaveCount(0)
+	await send('read')
+	assert.equal((await completed('read', stable)).result.configuration.tool_modules.project_tasks, 'read')
 	assert.deepEqual(
 		policies.map(({ mode, approval }) => [mode, approval]),
 		[
@@ -260,14 +313,18 @@ try {
 			['write', 'unattended'],
 			['write', 'unattended'],
 			['read', 'unattended'],
+			['read', 'review'],
+			['read', 'review'],
+			['read', 'review'],
+			['read', 'review'],
 		],
 	)
 	assert.deepEqual(
 		policies.map((row) => row.tool_modules),
-		[mixed, tasks, tasks, tasks, tasks],
+		[mixed, tasks, tasks, tasks, tasks, closed, closed, closed, { ...closed, project_tasks: 'read' }],
 	)
 	assert.deepEqual(
-		policies.slice(1).map((row) => row.write_project_ids),
+		policies.slice(1, 5).map((row) => row.write_project_ids),
 		[[project.id], [project.id], [project.id], [project.id]],
 	)
 	assert.deepEqual(usedReviews, ['approve', 'reject'])
@@ -275,8 +332,31 @@ try {
 	assert.deepEqual(problems, [])
 	assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
 	await page.screenshot({ path: join(evidence, 'scope-results-390.png') })
+
+	const tabOpened = context.waitForEvent('page')
+	await page.evaluate(() => {
+		window.open('/user/settings', 'copied-profile-tab')
+	})
+	const copy = await tabOpened
+	await copy.waitForLoadState('domcontentloaded')
+	const entry = (page) =>
+		page.evaluate((id) => {
+			const current = JSON.parse(sessionStorage.getItem('astering.arona.profile.v1') ?? 'null')
+			return current?.chats?.[id]?.id ?? null
+		}, stable.id)
+	await expect.poll(() => entry(copy)).toBe(restrictedProfile.id)
+	await copy.getByRole('button', { name: 'Account and display' }).click()
+	await copy.getByRole('dialog').getByRole('button', { name: 'Sign out', exact: true }).click()
+	await expect(copy.locator('input[autocomplete=username]')).toBeVisible()
+	assert.equal(await entry(copy), null)
+	await copy.locator('input[autocomplete=username]').fill(users[1].username)
+	await copy.locator('#password').fill(users[1].password)
+	await copy.getByRole('button', { name: 'Sign in', exact: true }).click()
+	await expect(copy.getByRole('button', { name: 'Account and display' })).toBeVisible()
+	assert.equal(await entry(copy), null)
+	assert.deepEqual(problems, [])
 	console.log(
-		'PASS actual Rust mixed tool discovery and enforcement, distinct approval policies, scoped writes, separate chats, safe account default',
+		'PASS real tool scope, approval policies, per-chat reload, explicit recovery after preference drift, and copied-tab account isolation',
 		390,
 	)
 } catch (error) {

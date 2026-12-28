@@ -129,6 +129,43 @@ export function selectedProfile(
 export function chatOptions(options: AssistantOptions | undefined, remotes: readonly string[]) {
 	return { ...options, mcp_server_ids: [...remotes] }
 }
+
+export function canRestoreProfile(
+	options: AssistantOptions | undefined,
+	account: AssistantOptions | undefined,
+) {
+	if (!options || options.mode === 'write' || options.approval === 'unattended' || options.enable_subagents)
+		return false
+	if (options.search_mode === 'required' || (options.search_mode !== 'off' && account?.search_mode === 'off'))
+		return false
+	// Copying a tab can copy session storage. A saved reference can retain
+	// restrictions, but never activate modules that the account default closes.
+	const access = (profile: AssistantOptions | undefined) => ({
+		project_tasks: profile?.tool_modules?.project_tasks !== 'off',
+		compass: !!profile?.tool_modules?.compass && profile.tool_modules.compass !== 'off',
+		notes: !!profile?.tool_modules?.notes && profile.tool_modules.notes !== 'off',
+	})
+	const requested = access(options)
+	const baseline = access(account)
+	return (Object.keys(requested) as (keyof typeof requested)[]).every(
+		(key) => !requested[key] || baseline[key],
+	)
+}
+
+export function chatOnly(zh: boolean): AssistantProfile {
+	return {
+		id: '',
+		name: zh ? '仅对话' : 'Chat only',
+		options: {
+			mode: 'read',
+			approval: 'review',
+			allow_delete: false,
+			search_mode: 'off',
+			enable_subagents: false,
+			tool_modules: { project_tasks: 'off', compass: 'off', notes: 'off' },
+		},
+	}
+}
 export function unsupported(opts: AssistantOptions, hasSearch = false) {
 	return opts.search_mode === 'required' && !hasSearch
 }

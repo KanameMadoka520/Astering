@@ -27,9 +27,18 @@
 	import Welcome from './Welcome.svelte'
 	import { suggestedPlan, outgoing, type Start } from './welcome'
 	import type { Navigation } from '../core/navigation.svelte'
-	import type { AssistantOptions, Conversation, ReviewInputWritable } from '@sdk/types.gen'
+	import type { AssistantOptions, AssistantProfile, Conversation, ReviewInputWritable } from '@sdk/types.gen'
 	import { Failure, type Session } from '../core/session'
-	import { chatOptions, models, profiles, selectedProfile, unsupported } from './live'
+	import {
+		canRestoreProfile,
+		chatOnly,
+		chatOptions,
+		models,
+		profiles,
+		selectedProfile,
+		unsupported,
+	} from './live'
+	import { saveChatProfile, savedChatProfile, type ChatProfile } from '../core/chatProfiles'
 	import { legacyCount, dismissLegacy, recoverText } from './legacyDraft'
 	import { issue, refreshDraft, settings, observe, record } from './api'
 	import { pageHints } from './companion'
@@ -72,34 +81,58 @@
 	let choices = $derived(profiles(services.data, zh))
 	const draft = untrack(() => composition(session, id, initialDraft))
 	let manager = $state(false)
-	let selected = $derived(
-		selectedProfile(choices, draft.preset, services.data?.preferences?.default_profile, draft.applied),
+	let stored = $state<ChatProfile | null>()
+	$effect(() => {
+		let active = true
+		void savedChatProfile(session, id).then((value) => {
+			if (active) stored = value
+		})
+		return () => {
+			active = false
+		}
+	})
+	let revision = $derived(services.data?.preferences?.revision ?? 0)
+	let accountProfile = $derived(selectedProfile(choices, '', services.data?.preferences?.default_profile))
+	let requested = $derived(draft.preset || (stored ? stored.id : ''))
+	let candidate = $derived(
+		selectedProfile(choices, requested, services.data?.preferences?.default_profile, draft.applied),
 	)
-	let profile = $derived(selected ?? { id: '', name: zh ? '重新选择模板' : 'Choose profile again' })
-	let options = $derived(chatOptions(selected?.options, draft.remotes))
+	let restricted = $derived(
+		!!services.data &&
+			(!candidate ||
+				(draft.preset
+					? draft.profileRevision !== undefined && draft.profileRevision !== revision
+					: stored === false ||
+						(!!stored &&
+							(stored.revision !== revision ||
+								!canRestoreProfile(candidate.options, accountProfile?.options))))),
+	)
+	let profile = $derived(restricted ? chatOnly(zh) : candidate)
+	let options = $derived(chatOptions(profile?.options, restricted ? [] : draft.remotes))
 	let context = $derived(pageHints(nav, options.project_id, options.tool_modules))
-	let group = $derived(draft.nextGroup ?? options.enable_subagents ?? false)
-	let policy = $derived(draft.nextSearch ?? options.search_mode ?? 'auto')
+	let group = $derived(!restricted && (draft.nextGroup ?? options.enable_subagents ?? false))
+	let policy = $derived(restricted ? 'off' : (draft.nextSearch ?? options.search_mode ?? 'auto'))
 	let model = $derived(
-		selected &&
+		profile &&
 			list.find((m) => m.id === (draft.connection || options.connection_id || services.data?.assistant)),
 	)
-	let stamps = $derived(precondition(services.data, draft.remoteStamps))
+	let stamps = $derived(precondition(services.data, restricted ? [] : draft.remoteStamps))
 	let last = $derived(chat.turns?.at(-1))
 	let running = $derived(last?.status === 'running' ? last.id : undefined)
 	let watching = $derived(chat.compacting ? last?.id : running)
-	let childStamp = $derived(JSON.stringify([profile.id, model?.id, policy, options, stamps]))
+	let childStamp = $derived(JSON.stringify([profile?.id, model?.id, policy, options, stamps]))
 	let childImages = $derived(
 		group && !draft.pending && (!watching || draft.grant)
 			? sourceImages(chat)
 			: new Map<string, SourceImage>(),
 	)
 	let childStale = $derived(
-		!!draft.grant &&
+		!restricted &&
+			!!draft.grant &&
 			(!group ||
 				conflict(draft.grant, childStamp, childImages, draft.remoteStamps, !!model?.images, draft.remotes)),
 	)
-	let grants = $derived(draft.grant?.scope)
+	let grants = $derived(!restricted ? draft.grant?.scope : undefined)
 	let fileIds = $derived(sentIds(chat, grants))
 	let canCompact = $derived(
 		!watching &&
@@ -179,9 +212,10 @@
 	let lock = $derived(pending || busy)
 	let allow = $derived(
 		!lock &&
+			stored !== undefined &&
 			(draft.text.trim().length > 0 || (!running && fileIds.length > 0)) &&
 			(running
-				? !draft.queue.full
+				? !restricted && !draft.queue.full
 				: !!model && !full && !unsupportedProfile && !incompatible && !childStale && fileIds.length <= 16),
 	)
 	let alive = true
@@ -348,6 +382,29 @@
 		box.style.height = 'auto'
 		box.style.height = box.scrollHeight + 2 + 'px'
 	}
+	function chooseProfile(item: AssistantProfile, temporary: boolean, version: number) {
+		if (restricted) {
+			draft.remotes = []
+			draft.remoteStamps = []
+		}
+		draft.preset = item.id ?? ''
+		draft.profileRevision = temporary ? undefined : version
+		draft.applied = temporary ? item : undefined
+		draft.nextGroup = undefined
+		draft.grant = undefined
+		draft.nextSearch = undefined
+		draft.connection = ''
+		void rememberProfile(session, id, item, draft.profileRevision)
+	}
+	function rememberProfile(owner: Session, chatId: string, item: AssistantProfile, version?: number) {
+		return saveChatProfile(
+			owner,
+			chatId,
+			item.id && version !== undefined && canRestoreProfile(item.options, accountProfile?.options)
+				? { id: item.id, revision: version }
+				: false,
+		)
+	}
 	function confirmMessage(request: string | undefined) {
 		const attempt = draft.attempt
 		if (!attempt || request !== attempt.token) return
@@ -373,6 +430,7 @@
 				const created = await begin()
 				if (!created || owner.signal.aborted || owner !== session) return
 				active = created
+				if (draft.preset && profile) void rememberProfile(owner, active, profile, draft.profileRevision)
 			}
 			if ('stop' in command && running) draft.queue.stop(running)
 			await issue(owner, active, command)
@@ -404,9 +462,8 @@
 		if (lock || draft.text || chat.turns?.length || !list.length) return
 		if (value.plan) {
 			const plan = choices.find((item) => item.id === 'plan')
-			if (!plan) return
-			draft.applied = suggestedPlan(profile, plan)
-			draft.preset = 'plan'
+			if (!plan || !profile) return
+			chooseProfile(suggestedPlan(profile, plan), true, revision)
 		}
 		draft.text = value.prompt[zh ? 0 : 1]
 		box?.focus()
@@ -704,13 +761,21 @@
 			<button class="action" onclick={create}>{zh ? '新建对话' : 'New chat'}</button>
 		</div>
 	{:else}
-		{#if !running && services.data && !selected}
-			<p class="ar-warning" role="status" data-profile-missing>
-				{zh
-					? '原模板已不可用。草稿已保留，请重新选择模板后再发送。'
-					: 'That profile is unavailable. Your draft is intact. Choose a profile before sending.'}
-			</p>
-		{:else if !running && !pending && (childStale || fileIds.length > 16)}
+		{#if restricted}
+			<div class="ar-warning" role="status" data-profile-restricted>
+				{running
+					? zh
+						? '模板权限已收窄。当前回复结束后，可继续仅对话。'
+						: 'Profile access was reduced. You can chat without tools after the current reply.'
+					: zh
+						? '当前仅对话，已关闭业务工具和联网搜索。'
+						: 'Chat only. Workspace tools and web search are disabled.'}
+				<button class="action" disabled={lock} onclick={() => dialog?.showModal()}>
+					{zh ? '重新选择模板' : 'Choose a profile'}
+				</button>
+			</div>
+		{/if}
+		{#if !running && !pending && (childStale || fileIds.length > 16)}
 			<p class="ar-warning" role="status">
 				{zh
 					? '请打开模板，检查本轮子代理授权和附件数量。'
@@ -790,8 +855,10 @@
 							onclick={() => dialog?.showModal()}
 							aria-label={zh ? '选择模板和模型' : 'Choose profile and model'}
 						>
-							<strong>{profile.name}</strong><span>
-								{draft.remotes.length ? 'MCP × ' + draft.remotes.length + ' · ' : ''}{policy === 'required'
+							<strong>{profile?.name}</strong><span>
+								{options.mcp_server_ids.length
+									? 'MCP × ' + options.mcp_server_ids.length + ' · '
+									: ''}{policy === 'required'
 									? zh
 										? '联网 · '
 										: 'Web · '
@@ -848,21 +915,18 @@
 	<label>
 		{zh ? '工作模板' : 'Profile'}
 		<select
-			value={profile.id}
+			value={profile?.id ?? ''}
+			disabled={stored === undefined || !services.data}
 			onchange={(e) => {
-				draft.preset = e.currentTarget.value
-				draft.applied = undefined
-				draft.nextGroup = undefined
-				draft.grant = undefined
-				draft.nextSearch = undefined
-				draft.connection = ''
+				const item = choices.find((choice) => choice.id === e.currentTarget.value)
+				if (item) chooseProfile(item, false, revision)
 			}}
 		>
-			{#if !selected}<option value="" disabled>{profile.name}</option>{/if}
+			{#if !profile?.id}<option value="" disabled>{profile?.name ?? ''}</option>{/if}
 			{#each choices as item (item.id)}<option value={item.id}>{item.name}</option>{/each}
 		</select>
 	</label>
-	{#if selected?.options?.mcp_server_ids?.length}
+	{#if profile?.options?.mcp_server_ids?.length}
 		<p data-mcp-legacy>
 			{zh
 				? '已忽略旧模板中的 MCP 连接。仅使用你在当前对话勾选的连接。'
@@ -933,67 +997,68 @@
 					: 'Text only'}
 		</p>
 	{/if}
-	<McpPicker
-		{session}
-		{zh}
-		selected={draft.remotes}
-		stamps={draft.remoteStamps}
-		change={(ids, source) => {
-			draft.remoteStamps = chooseRemotes(draft.remoteStamps, ids, source)
-			draft.remotes = ids
-		}}
-		settings={() => {
-			dialog?.close()
-			nav.go('/user/settings/ai?tab=mcp')
-		}}
-	/>
-	<label class="ar-delegate">
-		<input
-			type="checkbox"
-			data-delegate
-			checked={group}
-			onchange={(e) => {
-				draft.nextGroup = e.currentTarget.checked
-				draft.grant = undefined
-			}}
-		/>
-		{zh ? '本轮允许并行子代理（实验）' : 'Allow subagents this turn (experimental)'}
-	</label>
-	{#if group || draft.grant}
-		<DelegateAccess
+	{#if !restricted}<McpPicker
 			{session}
 			{zh}
-			vision={!!model?.images}
-			images={childImages}
+			selected={draft.remotes}
 			stamps={draft.remoteStamps}
-			stamp={childStamp}
-			grant={draft.grant}
-			disabled={lock}
-			stale={childStale}
-			drafts={sentIds(chat)}
-			change={(value) => (draft.grant = value)}
+			change={(ids, source) => {
+				draft.remoteStamps = chooseRemotes(draft.remoteStamps, ids, source)
+				draft.remotes = ids
+			}}
+			settings={() => {
+				dialog?.close()
+				nav.go('/user/settings/ai?tab=mcp')
+			}}
 		/>
-	{/if}
-	{#if model?.search || policy === 'required'}
-		<label>
-			{zh ? '本轮联网搜索' : 'Web search this turn'}
-			<select
-				data-search-mode
-				value={policy}
-				onchange={(e) => (draft.nextSearch = e.currentTarget.value as AssistantOptions['search_mode'])}
-			>
-				<option value="off">{zh ? '关闭' : 'Off'}</option>
-				<option value="auto">{zh ? '由模型按需搜索' : 'Let the model decide'}</option>
-				<option value="required" disabled={!model?.search}>
-					{zh ? '必须先联网搜索' : 'Require search before answering'}
-				</option>
-			</select>
+		<label class="ar-delegate">
+			<input
+				type="checkbox"
+				data-delegate
+				checked={group}
+				onchange={(e) => {
+					draft.nextGroup = e.currentTarget.checked
+					draft.grant = undefined
+				}}
+			/>
+			{zh ? '本轮允许并行子代理（实验）' : 'Allow subagents this turn (experimental)'}
 		</label>
-		<p>
-			{model?.search ?? (zh ? '此模型未配置联网搜索。' : 'Search is not configured.')}{zh
-				? ' · 搜索词会交给服务商。涉及隐私时请关闭。本轮发送后恢复模板设置。'
-				: ' · Queries go to the provider. Turn off for private requests. Resets to your profile after sending.'}
-		</p>
+		{#if group || draft.grant}
+			<DelegateAccess
+				{session}
+				{zh}
+				vision={!!model?.images}
+				images={childImages}
+				stamps={draft.remoteStamps}
+				stamp={childStamp}
+				grant={draft.grant}
+				disabled={lock}
+				stale={childStale}
+				drafts={sentIds(chat)}
+				change={(value) => (draft.grant = value)}
+			/>
+		{/if}
+		{#if model?.search || policy === 'required'}
+			<label>
+				{zh ? '本轮联网搜索' : 'Web search this turn'}
+				<select
+					data-search-mode
+					value={policy}
+					onchange={(e) => (draft.nextSearch = e.currentTarget.value as AssistantOptions['search_mode'])}
+				>
+					<option value="off">{zh ? '关闭' : 'Off'}</option>
+					<option value="auto">{zh ? '由模型按需搜索' : 'Let the model decide'}</option>
+					<option value="required" disabled={!model?.search}>
+						{zh ? '必须先联网搜索' : 'Require search before answering'}
+					</option>
+				</select>
+			</label>
+			<p>
+				{model?.search ?? (zh ? '此模型未配置联网搜索。' : 'Search is not configured.')}{zh
+					? ' · 搜索词会交给服务商。涉及隐私时请关闭。本轮发送后恢复模板设置。'
+					: ' · Queries go to the provider. Turn off for private requests. Resets to your profile after sending.'}
+			</p>
+		{/if}
 	{/if}
 	<p>
 		{zh
@@ -1144,14 +1209,7 @@
 				...profile,
 				options: { ...options, connection_id: draft.connection || options.connection_id || '' },
 			}}
-			onapply={(item, temporary) => {
-				draft.applied = temporary ? item : undefined
-				draft.nextGroup = undefined
-				draft.grant = undefined
-				draft.nextSearch = undefined
-				draft.preset = item.id!
-				draft.connection = ''
-			}}
+			onapply={chooseProfile}
 			onclose={() => (manager = false)}
 		/>
 	{:catch}

@@ -2,6 +2,7 @@ import { observeErrors } from './diagnostics'
 import { Transfers, resource } from './transfers'
 import { CompletionFeedback } from '../notifications/feedback'
 import { firstProfile } from './firstProfile'
+import { clearChatProfiles } from './chatProfiles'
 import { PendingNavigation } from './pendingNavigation'
 import { exclusive, loginNotice, watchLogin, type LoginGuard, type LoginNotice } from './accountChanges'
 import { patchConflict } from './patchFailure'
@@ -725,6 +726,10 @@ export class Session {
 		})
 	}
 	close() {
+		// A duplicated tab may own a copy of the previous profile marker
+		// without ever mounting Arona. Drop it when that login ends. A
+		// guest visit or a failed bootstrap has no established owner.
+		if (!this.signal.aborted && !this.guest && this.profile.current?.id) clearChatProfiles()
 		this.controller.abort()
 		this.feedback.clear()
 		this.device = undefined

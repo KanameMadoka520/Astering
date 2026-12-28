@@ -4,6 +4,7 @@ import type { ChildGrant } from './delegation'
 import type { Revisions } from './precondition'
 import type { Session } from '../core/session'
 import { registerChatCheck } from '../core/chatGuard'
+import { saveChatProfile } from '../core/chatProfiles'
 import { SvelteMap } from 'svelte/reactivity'
 
 // Drafts are scoped to one live session. They are never written to browser
@@ -17,6 +18,7 @@ class Composition {
 	// Keep the same model, profile and approval scope when the editor moves
 	// between the popover and the page. These are never restored after login.
 	preset = $state('')
+	profileRevision = $state<number>()
 	connection = $state('')
 	applied = $state.raw<AssistantProfile>()
 	nextGroup = $state<boolean>()
@@ -80,6 +82,7 @@ export function clearComposition(session: Session, id: string) {
 	const drafts = buffers.get(session)
 	drafts?.get(id)?.queue.dispose()
 	drafts?.delete(id)
+	void saveChatProfile(session, id, null)
 }
 
 // Promote the in-memory landing draft only after the server confirms the new

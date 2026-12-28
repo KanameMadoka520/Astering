@@ -14,6 +14,21 @@ describe('authenticated request renewal', () => {
 		vi.unstubAllGlobals()
 	})
 
+	it('clears a copied profile marker when the signed-in account closes outside Arona', async () => {
+		const { Session } = await import('./session')
+		const removeItem = vi.fn()
+		vi.stubGlobal('sessionStorage', { removeItem })
+		const token = credential('copied-tab', 1)
+		new Session(token, vi.fn(), 7).close()
+		new Session(token, vi.fn()).close()
+		expect(removeItem).not.toHaveBeenCalled()
+		const active = new Session(token, vi.fn())
+		active.user = { id: 8, username: 'fixture' }
+		active.close()
+		active.close()
+		expect(removeItem).toHaveBeenCalledExactlyOnceWith('astering.arona.profile.v1')
+	})
+
 	it('coalesces concurrent JWT rejections and retries both reads with the rotated credential', async () => {
 		const { Session } = await import('./session')
 		const original = credential('same-session', 1)

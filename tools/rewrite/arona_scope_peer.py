@@ -35,14 +35,21 @@ def denied(answer):
 
 class ScopePeer(shared["Peer"]):
     def branch_request(self, request, messages, prompt):
-        match = re.fullmatch(r"Scope (mixed|reviewed|unattended|blocked|read) note (\d+) revision (\d+) space (\d+) project (\d+)\.", prompt)
+        match = re.fullmatch(r"Scope (mixed|reviewed|unattended|blocked|read|reload|retained|drift) note (\d+) revision (\d+) space (\d+) project (\d+)\.", prompt)
         if not match:
             return False
         scenario = match[1]
         note, revision, space, project = map(int, match.groups()[1:])
         title = f"Task from {scenario} scope"
         create = {"project_id": project, "title": title}
-        if scenario == "mixed":
+        guarded = scenario in ("reload", "retained", "drift")
+        if guarded:
+            sequence = [
+                discover(f"{scenario} project tool hidden", "list_tasks", False),
+                discover(f"{scenario} Compass tool hidden", "list_compass_spaces", False),
+                discover(f"{scenario} journal tool hidden", "get_note", False),
+            ]
+        elif scenario == "mixed":
             sequence = [
                 discover("mixed note read discovered", "get_note"),
                 invoke("mixed note read checked", "get_note", {"id": note, "max_chars": 80},
@@ -75,7 +82,9 @@ class ScopePeer(shared["Peer"]):
                 invoke(result[0], "create_task", create, result[1]),
             ]
         offered = {tool["function"]["name"] for tool in request.get("tools", [])}
-        if not {"find_tools", "invoke_tool"} <= offered:
+        if not {"find_tools", "invoke_tool"} <= offered or (guarded and not offered <= {
+            "ask_user", "read_tool_result", "list_chat_attachments", "view_attachment", "find_tools", "invoke_tool",
+        }):
             self.send_error(400)
             return True
 

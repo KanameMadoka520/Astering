@@ -29,7 +29,7 @@
 		nav: Navigation
 		active?: AssistantProfile
 		automation?: boolean
-		onapply?: (profile: AssistantProfile, temporary: boolean) => void
+		onapply?: (profile: AssistantProfile, temporary: boolean, revision: number) => void
 		onclose: () => void
 	} = $props()
 	const services = createQuery(() => settings(session))
@@ -184,6 +184,7 @@
 				options: $state.snapshot(valid),
 			},
 			changed,
+			prefs?.revision ?? 0,
 		)
 		onclose()
 	}

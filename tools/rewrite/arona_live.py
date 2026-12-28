@@ -66,6 +66,10 @@ CHECKPOINTS = {
         "unattended task receipt verified", "blocked task write discovered",
         "unattended out-of-scope project refused", "read task query discovered",
         "read task write hidden", "read task write refused",
+        "reload project tool hidden", "reload Compass tool hidden", "reload journal tool hidden",
+        "retained project tool hidden", "retained Compass tool hidden", "retained journal tool hidden",
+        "drift project tool hidden", "drift Compass tool hidden", "drift journal tool hidden",
+        "read task query discovered", "read task write hidden", "read task write refused",
     ],
 }
 
