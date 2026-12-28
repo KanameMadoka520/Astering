@@ -22,7 +22,7 @@
 	import type { TaskComment } from '@sdk/types.gen'
 	import type { BoardModel } from '../board/model.svelte'
 	import type { Card } from '../board/hierarchy'
-	import type { Session } from '../core/session'
+	import { Failure, type Session } from '../core/session'
 	import Reference from './Reference.svelte'
 	import TaskBody from './TaskBody.svelte'
 
@@ -157,6 +157,15 @@
 		} catch (error) {
 			if ((error as { status?: number })?.status === 403 || (error as { status?: number })?.status === 404)
 				void session.cache.invalidateQueries({ queryKey: ['task', task.id] }, { cancelRefetch: false })
+			if (error instanceof Failure && error.status === 422 && error.detail === 'comment_detached_images') {
+				// Refresh the choices and existing comments, without replacing the unsent draft.
+				void session.cache.invalidateQueries({ queryKey: ['task', task.id] })
+				void session.cache.invalidateQueries({ queryKey: ['comments', task.id] })
+				issue = zh
+					? '图片附件已移除，草稿还在。请选择其他图片或输入文字后再发布。'
+					: 'The attachment was removed. Your draft is still here. Choose another image or add text before posting.'
+				return
+			}
 			const patchConflict = (error as { patchConflict?: boolean })?.patchConflict
 			if (patchConflict) {
 				conflict = !!editing
@@ -371,6 +380,7 @@
 				{zh ? '编辑器未能加载，请稍后重试。' : 'Could not load the editor. Please try again.'}
 			</span>
 		{/await}
+		{#if issue}<p role="alert" class="ba-issue">{issue}</p>{/if}
 		<div class="actions">
 			<button class="ba-control" disabled={busy} onclick={clear}>{zh ? '取消' : 'Cancel'}</button>
 			{#if dirty && draft}<button class="ba-control danger" disabled={busy} onclick={discard}>
@@ -421,7 +431,7 @@
 	</div>
 	{#if reactions.isError}<p class="ba-issue">{zh ? '任务回应加载失败' : 'Cannot load task reactions'}</p>
 	{:else if reactions.data}{@render replies(0, reactions.data)}{/if}
-	{#if issue}<p role="alert" class="ba-issue">{issue}</p>{/if}
+	{#if issue && (!formatting || !enabled)}<p role="alert" class="ba-issue">{issue}</p>{/if}
 	{#if notice}<span role="status">{notice}</span>{/if}
 	{#if allowComments}
 		<Reference {container} {session} {task} lang={board.props.lang} bind:this={reference} />

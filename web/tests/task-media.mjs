@@ -24,7 +24,17 @@ async function run(width, token, sea) {
 		if (r.resourceType() === 'image' && /\/tasks\/\d+\/attachments\//.test(r.url()))
 			errors.push([width, 'unauthenticated image request'])
 	})
+	let expectingDetached = false
 	p.on('response', (r) => {
+		if (
+			expectingDetached &&
+			r.status() === 422 &&
+			r.request().method() === 'POST' &&
+			r.url() === endpoint + '/comments'
+		) {
+			expectingDetached = false
+			return
+		}
 		if (r.status() >= 400 && new URL(r.url()).pathname !== '/api/v2/user/token/refresh')
 			errors.push([width, r.status(), new URL(r.url()).pathname])
 	})
@@ -67,7 +77,7 @@ async function run(width, token, sea) {
 	}
 	try {
 		const data = new FormData()
-		for (const id of [1, 2]) {
+		for (const id of [1, 2, 3]) {
 			const bytes = await p.evaluate((k) => {
 				const el = document.createElement('canvas')
 				el.width = 520
@@ -88,7 +98,7 @@ async function run(width, token, sea) {
 		}
 		const upload = await fetch(endpoint + '/attachments', { method: 'POST', headers, body: data })
 		assert.equal(upload.status, 201)
-		const [a, b] = (await upload.json()).success
+		const [a, b, c] = (await upload.json()).success
 		const base = '/api/v1' + path + '/attachments/' + a.id
 		await patch('<p>地表温度 · 08:00</p><p><img src="' + base + '" alt="地点一"></p><p>西坡 25 米</p>', a.id)
 		await p.goto(url + path)
@@ -118,6 +128,7 @@ async function run(width, token, sea) {
 		await insert(a.id)
 		await btn('发布评论').click()
 		await expect(modal.locator('article .task-body .task-image')).toHaveCount(1)
+		await checkPhotos(3)
 		await btn('编辑评论').click()
 		await insert(b.id)
 		await btn('保存评论').click()
@@ -129,10 +140,40 @@ async function run(width, token, sea) {
 		await btn('保存').click()
 		await checkPhotos(3)
 		const after = await request(path, undefined, token)
-		assert.equal(after.attachments.length, 2)
+		assert.equal(after.attachments.length, 3)
 		assert.equal((after.description.match(/<img/g) ?? []).length, 1)
 		await photo.first().scrollIntoViewIfNeeded()
 		await shot('view')
+		// Toggling the composer must not rebuild another comment's pictures.
+		const existing = modal.locator('article .task-body .task-image img').first()
+		const picture = await existing.elementHandle()
+		await btn('写评论').click()
+		await insert(c.id)
+		assert.equal(await picture.evaluate((img) => img.isConnected), true, 'comment preview replaced')
+		await picture.dispose()
+		// A second client removes an attachment while this composer is open.
+		const entry = modal.locator('.discussion .entry')
+		await expect(entry.locator('.task-image img')).toHaveCount(1)
+		const detach = await fetch(endpoint + '/attachments/' + c.id, { method: 'DELETE', headers })
+		assert.equal(detach.status, 204)
+		expectingDetached = true
+		await btn('发布评论').click()
+		const warning = entry.getByRole('alert')
+		await expect(warning).toContainText('图片附件已移除')
+		assert.equal(expectingDetached, false)
+		await expect(choose.locator('option[value="' + c.id + '"]')).toHaveCount(0)
+		await expect(choose.locator('option[value="' + b.id + '"]')).toHaveCount(1)
+		await expect(modal.getByText('field-3.png', { exact: true })).toHaveCount(0)
+		await expect(modal.locator('.discussion [role=alert]')).toHaveCount(1)
+		await expect(entry.locator('.task-image img')).toHaveCount(1)
+		assert.equal((await request(path + '/comments', null, token)).total, 1)
+		await warning.scrollIntoViewIfNeeded()
+		await shot('removed')
+		await entry.getByRole('textbox', { name: '评论正文' }).fill('更换为北站的文字记录')
+		await btn('发布评论').click()
+		await expect(entry).toHaveCount(0)
+		await expect(modal.locator('.discussion article .task-body')).toContainText(['更换为北站的文字记录'])
+		assert.equal((await request(path + '/comments', null, token)).total, 2)
 		await patch('<p>外部来源<img src="https://outside.invalid/tasks/7/attachments/5" alt="地图"></p>', a.id)
 		await p.reload()
 		await expect(modal).toContainText('图片缺失或来自外部')
@@ -142,7 +183,7 @@ async function run(width, token, sea) {
 		console.log(
 			ENGINE,
 			width,
-			'legacy inline image, local add/remove, image-only comment, protected external references passed',
+			'legacy inline image, local add/remove, image-only comment, removed attachment draft + retry, protected external references passed',
 		)
 		// Full-page navigation rotates the HttpOnly refresh cookie. Capture it only after the final navigation.
 		state = await p.context().storageState()

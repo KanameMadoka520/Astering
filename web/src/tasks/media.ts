@@ -24,7 +24,9 @@ export function localImage(source: string, task: number, origin: string) {
 	}
 }
 
-export function prepareBody(html: string, task: Card) {
+type BodySource = Pick<Card, 'id' | 'attachments'>
+
+export function prepareBody(html: string, task: BodySource) {
 	// Work in inert template content. No original src, srcset or arbitrary
 	// attribute is ever inserted into the live document or the editor.
 	const template = document.createElement('template')
@@ -145,7 +147,7 @@ export function mountBody(
 	element: HTMLElement,
 	html: string,
 	session: Session,
-	task: Card,
+	task: BodySource,
 	lang: Lang,
 	change?: (index: number, value: boolean) => void,
 	original?: (id: number) => void,

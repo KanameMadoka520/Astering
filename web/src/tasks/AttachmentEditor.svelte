@@ -31,13 +31,15 @@
 	} = $props()
 	const original = untrack(() => task)
 	const source = untrack(() => prepareBody(initial, original))
-	const files = new Map(original.attachments?.map((f) => [f.id, f]))
-	const photos = (original.attachments ?? []).filter((f) => f.id && isPhoto(f))
+	// A collaborator may attach or remove files while this draft is open.
+	// Keep the initial document, but use the latest authorized picker entries.
+	let photos = $derived((task.attachments ?? []).filter((f) => f.id && isPhoto(f)))
+	let files = $derived(new Map(task.attachments?.map((f) => [f.id, f])))
 	let zh = $derived(lang === 'zh-CN')
 	let editor = $state.raw<Editor>()
 	let selection = $state(0)
 	let selected = $state(false)
-	let removed = $state(false),
+	let removed = $state(0),
 		members = $state(false)
 	const image = Node.create({
 		name: 'attachmentPicture',
@@ -101,18 +103,19 @@
 	}
 	function insert() {
 		const file = files.get(selection)
-		if (!editor || disabled || !file?.id) return
+		if (!editor || disabled || !file?.id || !isPhoto(file)) return
 		editor
 			.chain()
 			.focus()
 			.insertContent({ type: 'attachmentPicture', attrs: { id: file.id, alt: file.file?.name ?? '' } })
 			.run()
-		removed = false
+		removed = 0
 		selection = 0
 	}
 	function remove() {
 		if (!editor || disabled || !editor.isActive('attachmentPicture')) return
-		removed = editor.chain().focus().deleteSelection().run()
+		const id = editor.getAttributes('attachmentPicture').id
+		if (editor.chain().focus().deleteSelection().run()) removed = id
 	}
 
 	function insertStages() {
@@ -199,7 +202,12 @@
 					<option value={file.id}>{file.file?.name || '#' + file.id}</option>
 				{/each}
 			</select>
-			<button type="button" class="action" disabled={disabled || !editor || !selection} onclick={insert}>
+			<button
+				type="button"
+				class="action"
+				disabled={disabled || !editor || !files.has(selection)}
+				onclick={insert}
+			>
 				<ImagePlus size={16} />{zh ? '插入图片' : 'Insert image'}
 			</button>
 			{#if selected}
@@ -209,9 +217,13 @@
 			{/if}
 		</div>
 		{#if removed}<p role="status">
-				{zh
-					? '图片已从草稿移除，原文件仍保留在任务附件中。'
-					: 'Removed from the draft. The task attachment is still available.'}
+				{#if files.has(removed)}
+					{zh
+						? '图片已从草稿移除，原文件仍保留在任务附件中。'
+						: 'Removed from the draft. The task attachment is still available.'}
+				{:else}
+					{zh ? '失效的图片已从草稿移除。' : 'Removed the unavailable image from the draft.'}
+				{/if}
 			</p>{/if}
 	{/if}
 {/if}

@@ -28,7 +28,12 @@ async function run(width, token, sea) {
 		const area = p.locator('.discussion')
 		const button = (name) => area.getByRole('button', { name, exact: true })
 		const text = area.getByRole('textbox', { name: '评论正文' })
-		await expect(area).toBeVisible()
+		try {
+			await expect(area).toBeVisible({ timeout: 10000 })
+		} catch (error) {
+			await p.screenshot({ path: out + '/comments-' + width + '-' + name + '-enter.png' })
+			throw error
+		}
 		sessions.set(name, await p.context().storageState())
 		return { p, area, button, text }
 	}

@@ -18,8 +18,16 @@
 		change?: (index: number, checked: boolean) => void
 		original?: (id: number) => void
 	} = $props()
+	// Switching editing mode can replace the parent's callbacks. Keep the
+	// same pictures, focus and selection when the rendered content is unchanged.
+	const check = (index: number, value: boolean) => change?.(index, value)
+	const reveal = (id: number) => original?.(id)
+	let onCheck = $derived(/data-type/i.test(html) && change ? check : undefined)
+	let onOriginal = $derived(/data-comment-id/i.test(html) && original ? reveal : undefined)
+	let id = $derived(task.id)
+	let attachments = $derived(/<img\b/i.test(html) ? task.attachments : undefined)
 	function content(node: HTMLElement) {
-		return mountBody(node, html, session, task, lang, change, original)
+		return mountBody(node, html, session, { id, attachments }, lang, onCheck, onOriginal)
 	}
 </script>
 
