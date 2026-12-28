@@ -141,10 +141,14 @@
 	function showHistory() {
 		if (!narrow) {
 			hidden = !hidden
-			return
+			if (hidden) return
+		} else {
+			historyDialog?.showModal()
+			inHistory = true
 		}
-		historyDialog?.showModal()
-		inHistory = true
+		// A recently cached list can miss work from another tab. The first
+		// opening already enables the query, so refresh only a cached page here.
+		if (result.data) void result.refetch({ cancelRefetch: false })
 	}
 	function site() {
 		hideHistory()

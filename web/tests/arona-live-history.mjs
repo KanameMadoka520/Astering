@@ -80,6 +80,15 @@ try {
 	await page.keyboard.press('Escape')
 	await expect(drawer).toBeHidden()
 	await expect(toolbar).toBeFocused()
+	const remoteTitle = 'Added from another session while history was closed'
+	const remote = await outsider.request.post(chats, { headers, data: { title: remoteTitle } })
+	assert.equal(remote.status(), 201)
+	const elsewhere = (await remote.json()).id
+	await toolbar.press('Enter')
+	await expect(drawer.locator(`a[href*="chat=${elsewhere}"]`)).toHaveAttribute('title', remoteTitle)
+	await expect(drawer.locator('a[aria-current=page]')).toHaveAttribute('title', currentTitle)
+	await page.keyboard.press('Escape')
+	await expect(composer).toHaveValue(draft)
 	const history = async () => {
 		if (!(await drawer.isVisible())) await toolbar.click()
 	}
