@@ -15,6 +15,12 @@ class ChatNavigationPeer(common["Peer"]):
             print("first visit chat received its draft", flush=True)
             self.reply(request, "The first chat reply is ready.")
             return True
+        if isinstance(prompt, str) and prompt.startswith("Line 01 keeps the mobile reader draft."):
+            expected = "\n".join(f"Line {index:02} keeps the mobile reader draft." for index in range(1, 17))
+            assert prompt == expected and not request.get("stream")
+            print("alternate model received the complete reader draft", flush=True)
+            self.reply(request, "The complete mobile draft arrived at the alternate model.")
+            return True
         fixture = re.fullmatch(r"Link to the (first|second) conversation ([0-9a-f-]{36})\.", prompt)
         if not fixture:
             return False

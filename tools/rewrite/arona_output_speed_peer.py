@@ -29,7 +29,33 @@ class OutputSpeedPeer(common["Peer"]):
         self.wfile.write(b"data: [DONE]\n\n")
         self.wfile.flush()
 
+    def cached(self, request, messages):
+        last = messages[-1]
+        make = common["tool_call"]
+        if last["role"] == "user":
+            print("round one reported 90 cached of 100 input", flush=True)
+            usage = {"prompt_tokens": 100, "completion_tokens": 10, "prompt_tokens_details": {"cached_tokens": 90}}
+            tool = make("cache-discover", "find_tools", {"query": "list_projects"})
+            self.reply(request, "", tool, usage_trailer=usage)
+        elif last.get("tool_call_id") == "cache-discover":
+            result = json.loads(last["content"])
+            assert any(row["name"] == "list_projects" for row in result["tools"])
+            print("round two reported 450 cached of 900 input", flush=True)
+            usage = {"prompt_tokens": 900, "completion_tokens": 15, "prompt_tokens_details": {"cached_tokens": 450}}
+            tool = make("cache-read", "invoke_tool", {"name": "list_projects", "arguments": {}})
+            self.reply(request, "", tool, usage_trailer=usage)
+        elif last.get("tool_call_id") == "cache-read":
+            assert "Visible cache fixture project" in last["content"]
+            assert "Other account cache fixture" not in last["content"]
+            print("round three did not report a cache count", flush=True)
+            self.reply(request, "The cache comparison is ready.", usage_trailer={"prompt_tokens": 100, "completion_tokens": 20})
+        else:
+            self.send_error(400)
+        return True
+
     def branch_request(self, request, messages, prompt):
+        if prompt == "Read the visible projects and compare the cache." and request.get("stream") is True:
+            return self.cached(request, messages)
         if prompt == "Measure the reply after an earlier tool round." and request.get("stream") is True:
             if messages[-1]["role"] == "user":
                 time.sleep(1.2)

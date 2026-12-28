@@ -18,7 +18,7 @@
 | E006 `arona-compass-receipts:107` | 1440/390 使用实际工具创建条目，已打开资料库更新计数、保留现有行、无任务重读和整页加载。见 `arona-live-compass-chromium-1`。 | 已验。`arona-compass-receipt-live1` 复验桌面私人条目、390 像素团队条目，点击真实回执并返回后保留聊天草稿。团队管理员移除成员后，再点同一回执确实重新鉴权，等待与拒绝期间不显示缓存正文。 |
 | E006 `:139` | 私网模型实际读和改条目，编辑器保留本地内容并出现真实版本冲突，其他帐号私有条目及只读模式拒绝写入。见 `arona-compass-edit-live{3,4}`；旧版 `arona-legacy-compass2` 使用脚本回执和真实冲突。 | 已验。冲突文案和编辑器组件变化。 |
 | E007 `arona-floating-geometry:46` | 1440 移动、缩放、限制在视口、重置、保留草稿。见三引擎 `conversations-browser-*-dock*` 及 [浮窗](ARONA-DOCK.md)。 | 已验键盘移动、尺寸和恢复。新版可抓取的窗口边缘和按钮路径不同。 |
-| E007 `:107` | 触屏滚动和最小化后草稿、同一输入节点及选区保留。候选 320 见 `arona-dock-live1`。 | 待复验旧版 390 的拖动、重载几何与正文滚动顺序。 |
+| E007 `:107` | 390 像素浮窗不提供移动和缩放把手。候选实测触摸正文滚动、缩起后同一草稿与选区、窄屏重载再恢复桌面几何。见 `arona-legacy-dock3`、`arona-dock-geometry-live{5,6}` 和 [窄屏复验](ARONA-RESPONSIVE.md)。 | 候选独立启动按钮可垂直拖动，桌面尺寸和位置按设备保留，换号无旧聊天或草稿。触摸事件由浏览器模拟。 |
 | E008 `arona-live-receipts:263` | 真实新建任务出现一次，已加载两页局部重读。见 `arona-live-tasks-chromium-2`、`arona-task-completion-reads{3,4}`。 | 已验。 |
 | E008 `:310` | 真实完成任务移到看板完成列，后端标为已完成。见 `arona-live-tasks-chromium-2`。 | 已验。 |
 | E008 `:337` | 隐藏已完成任务的待办列表只刷新一次，原任务从列表消失。见 `arona-live-tasks-chromium-4`。 | 已验。 |
@@ -29,12 +29,12 @@
 | E008 `:549` | 两个会话并行生成；独立作用域内的写入只影响对应看板，迟到回执不污染另一个会话。见 `arona-parallel-live{3,4}`。 | 已验。 |
 | E009 `arona-mobile-layout:63` | 320/390/430 手机正文、紧凑输入、长内容和横向边界。见 `arona-reading-chromium-6`、`conversations-browser-{chromium2,firefox2,webkit5}`。 | 界面变化。页面标头、工具栏和下拉配置改用 Svelte 响应式组件。 |
 | E009 `:124` | 从历史打开全站菜单，实际通知、搜索、账户和分层 Esc、还焦。见双版 `arona-legacy-site-menu1`、`arona-site-menu-live{6,7}`。 | 已验。通知放在独立对话框。 |
-| E009 `:162` | 短视口长稿仍可编辑并可发送，模型选项和内容使用真实运行配置。见 `arona-live-branch-chromium-2`、`arona-configuration-live{2,3}`、`arona-delivery-ui1`。 | 待复验软键盘收起前直接选择模型并发送的原组合。 |
+| E009 `:162` | 390 像素只缩小并平移可见视口，16 行可滚动草稿与同一编辑节点保留，指定备用模型后真实请求恰好发出一次。见 `arona-mobile-composition-live{6,7}` 和 [窄屏复验](ARONA-RESPONSIVE.md)。 | 已验页面层，设备软键盘和输入法单列。 |
 | E009 `:181` | 双版真实模型内链、Back/Forward、独立草稿。候选还恢复选区和输入滚动、真实换号。见 `arona-legacy-chat-navigation1`、`arona-chat-navigation-live{1,2}`。 | 有差异。旧版共用输入节点并写入 sessionStorage。候选每段话使用独立编辑器，文字和位置按本次登录留在内存。 |
 | E009 `:229` | 配置遮挡时不标已读，关闭后按真正可见的回复确认。见 `arona-unread-webkit1`。 | 已验。 |
-| E009 `:248` | 偏好、网盘、导出、管理和图片等遮挡时待读角标保留。见 `arona-landscape-ui5`、`arona-unread-webkit1`。 | 已验主要遮挡面板。浮窗和全页的所有覆盖层连续打开与系统键盘组合待复验。 |
+| E009 `:248` | 390 真 SSE 六种遮挡（配置、网盘、改名、导出、图片和缩小可见区后的浮窗）保留未读，关闭后才发送唯一回执，另一账号不能代读。见 `arona-unread-overlays-live{1,2}`，横屏见 `arona-landscape-ui5`。 | 已验页面层，旧 Vue 对话框选择器换为当前可访问控件。设备软键盘单列。 |
 | E009 `:314` | 仅 visualViewport 收缩时编辑器可达，原节点和草稿保留。见 `arona-dock-live1` 和 [横屏复验](ARONA-LANDSCAPE.md)。 | 已验浏览器模拟。设备软键盘待验。 |
-| E009 `:338` | 空暗色、短高度可滚动长稿。见 `arona-landscape-ui5`、[对话记录](CONVERSATIONS.md) 的三引擎暗色。 | 待复验空暗色和键盘实际弹出的同一次操作。 |
+| E009 `:338` | 390 × 420 全页空暗色在实际账号切中文后可编辑并滚动 16 行中文草稿，草稿区不高于 210、上方区域高于 140。见 `arona-mobile-composition-live{6,7}`。 | 已验页面层，设备软键盘和输入法单列。 |
 | E009 `:359` | 320 插话和停止可用，停止保留后来未发稿。见 `arona-steer-stop-live{3,4}`、`arona-dock-live1`。 | 已验。 |
 | E009 `:391` | 窄屏浮窗随可见视口缩放，最小化后原草稿保留。见 `arona-dock-live1`。 | 已验浏览器模拟。 |
 | E009 `:414` | 768×390 一行标题和触控，长回复和面板可用。见 `arona-landscape-ui5`。 | 已验。实体平板方向切换待验。 |
@@ -107,17 +107,17 @@
 | E064 `:595` | 桌面和手机浮窗保留所在页面，最小化后真实模型继续，恢复同一草稿与回合。见 `arona-dock-live1` 和 [浮窗](ARONA-DOCK.md)。 | 候选缩小后保留已加载面板，导航时使用单一会话状态。 |
 | E064 `:629` | 从已打开任务详情运行真实任务工具；页面更新而浮窗和草稿归属不变。见 `arona-live-tasks-chromium-4`、`arona-board-background-live{3,4}`。 | 已验真实同项目详情和后台改名。任务详情弹层关闭再重开浮窗的连续组合待复验。 |
 | E064 `:668` | 真实审核建任务后实际下一模型请求返回 503。重载再重试时沿用原回合、请求号及已核验工具回执，只有一个原任务，工作状态可见且允许草稿独立编辑。见 [写入后重试](ARONA-WRITE-RETRY.md) `arona-write-retry-live{2,3}`。 | 已验 Chromium 390、WebKit 320。桌面分支自身的模型 503 恢复见 `arona-live-branch-chromium-2`。 |
-| E064 `:699` | 分清单步缓存与按报告输入加权的回合缓存数据。见 `arona-sources-ui1` 和 [缓存计量](CONVERSATIONS.md#可复核诊断和缓存计量)。 | 旧数据 90% / 50% / 缺报按权重得 54% 可另用同一组三段数值跑三个窄屏尺寸。 |
+| E064 `:699` | 真实项目工具三轮在 Chromium 和 WebKit 的 320、390、1440 保留 90%、50% 与缺报，其中已报告数据加权为 54%。见 `arona-cache-metrics-live{1,2}`。 | 已验。新版只计报告的轮次，显式提示缺失；百分比采用自身格式。 |
 | E064 `:728` | 真实历史置顶、搜索、归档、恢复和删除，原草稿保留。见 `arona-history-{320a,reopen1}` 和 [历史](ARONA-HISTORY.md)。 | 已验。 |
 | E064 `:792` | 正在工作时历史不允许破坏性动作，删当前会话回到干净输入，连续点新建不会产生空历史。见 [历史](ARONA-HISTORY.md)。 | 界面变化。3.0 的原生对话框用 Tab 移动，旧方向键菜单动作不逐字复刻。 |
-| E064 `:822` | 首屏建议只填稿并聚焦，明确展示对应场景，等待首次发送才创建会话。见 `welcome-journey.mjs`。 | 待复验深色 320 的旧截图组合。新版使用对应任务场景文案。 |
+| E064 `:822` | 320 暗色四条建议只填稿并聚焦，展示对应只读或审核场景，发送前无创建。见 `arona-mobile-composition-live{6,7}`。 | 界面变化。候选文案不同，已有草稿时收起建议。 |
 | E064 `:852` | 未配置模型时提供设置入口，继续允许手工编辑未发稿。见 `welcome-journey.mjs`、`dual-draft208{a,b,c}`。 | 有差异。3.0 可先写，仍须配置模型才能发送。 |
 | E064 `:864` | 390 历史指示当前记录，Esc 关闭并还焦。见 `arona-site-menu-live{6,7}`、`arona-history-320a`。 | 界面变化。历史为独立对话框。 |
 | E065 `assistant-preferences:14` | 模板说明、默认项保存、模型选项和输入框在配置前后可用。见 `arona-legacy-ui2`、`arona-configuration-live{2,3}`。 | 已验主要交互。 |
 | E065 `:94` | 审核模式默认保守。明确选无人值守后按模板保存，真实写入仍按业务范围执行。见 `arona-scope-ui3`。 | 已验。 |
 | E065 `:150` | 两端改同一模板，真实 409 保留本机编辑及另一端已写入的选择，复读后才能应用。见 `arona-module-revision-formal-{chromium,webkit}`。 | 已验。 |
 | E065 `:169` | “并行调查”和“到分段上限暂停”独立保存和恢复，真实子查询重叠并从暂停继续。见 `arona-legacy-segment-profile2`、`arona-segment-profile-live{1,2}`。 | 已验。 |
-| E065 `:211` | 深色/星辰使用统一输入、对话框和正文配色，窄屏布局不溢出。见 [会话记录](CONVERSATIONS.md)。 | 待用同一套偏好字段与消息的阅读性断言在 320/390/桌面持续复验。 |
+| E065 `:211` | 在 320、390、1440 以实际账号菜单选暗色和星辰，偏好字段与正文对比度至少 4.5、无横向溢出。临时模型已存在时，Esc 直接退出未修改的偏好，改动才询问。见 `arona-mobile-composition-live{6,7}`。 | 界面变化。偏好表单以现有模块和权限分区，未修改时回到模型配置并还焦。 |
 | E065 `:330` | 中间公开文字与工具详情的展开偏好即时生效，按登录身份及设备隔离，重载与恢复默认配套验证。见 `display-journey.mjs` 和 [会话记录](CONVERSATIONS.md)。 | 有差异。历史“推理默认展开”字段只影响请求统计，不显示隐藏思维。 |
 
 ## E134 与 E135

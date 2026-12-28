@@ -2,11 +2,14 @@ import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { base, browser, chats, english, evidence, login, sameOrigin, users } from './arona-flow-lab.mjs'
+import { base, browser, chats, engine, english, evidence, login, sameOrigin, users } from './arona-flow-lab.mjs'
 
+const portrait = process.env.ARONA_PORTRAIT_OVERLAYS === '1'
 const context = await browser.newContext({
 	baseURL: base,
-	viewport: { width: 768, height: 390 },
+	viewport: portrait ? { width: 390, height: 844 } : { width: 768, height: 390 },
+	isMobile: portrait && engine !== 'firefox',
+	hasTouch: portrait,
 	serviceWorkers: 'block',
 })
 const outsider = await browser.newContext({ baseURL: base })
@@ -76,7 +79,7 @@ try {
 	})
 	await goto(viewer, id)
 	await text(viewer).fill(viewersDraft)
-	const retainedInput = await text(viewer).elementHandle()
+	let retainedInput = await text(viewer).elementHandle()
 	const reader = viewer.locator('.ar-viewport')
 	const latestMarker = (suffix) => viewer.locator('.ar-viewport').getByText(suffix, { exact: true })
 	const manager = viewer.locator('.ar-modal[open]').filter({ has: viewer.locator('#ar-modal-title') })
@@ -123,6 +126,30 @@ try {
 			},
 		],
 	]
+	if (portrait) dialogs.push(['floating', async () => {
+		await viewer.getByRole('button', { name: 'Conversation history', exact: true }).tap()
+		await viewer.getByRole('dialog', { name: 'History', exact: true })
+			.getByRole('button', { name: 'Open Astering menu', exact: true }).tap()
+		await viewer.getByRole('dialog', { name: 'Navigation', exact: true })
+			.getByRole('link', { name: 'Drive', exact: true }).tap()
+		await expect(viewer).toHaveURL(base + '/drive')
+		await viewer.getByRole('button', { name: 'Open Arona panel', exact: true }).tap()
+		const floating = viewer.getByRole('dialog', { name: 'Arona panel', exact: true })
+		await expect(text(floating)).toHaveValue(viewersDraft)
+		await retainedInput.dispose()
+		retainedInput = await text(floating).elementHandle()
+		await floating.getByRole('button', { name: 'Attach', exact: true }).tap()
+		await floating.getByRole('menuitem', { name: 'Choose from Drive', exact: true }).tap()
+		await expect(viewer.getByRole('dialog', { name: 'Choose from Drive', exact: true })).toBeVisible()
+		await viewer.evaluate(() => {
+			Object.defineProperties(visualViewport, {
+				height: { configurable: true, value: 420 },
+				offsetTop: { configurable: true, value: 18 },
+			})
+			visualViewport.dispatchEvent(new Event('resize'))
+		})
+		await expect.poll(async () => Math.round((await floating.boundingBox()).height)).toBe(420)
+	}])
 	for (const [screen, open] of dialogs) {
 		await writeFile(mode, 'hold-' + screen)
 		await open()
@@ -160,6 +187,7 @@ try {
 		await reader.evaluate((node) => (node.scrollTop = node.scrollHeight))
 		await expect(marker).toBeInViewport()
 		await expect(viewer.locator('dialog[open]')).toHaveCount(1)
+		if (portrait) await viewer.screenshot({ path: join(evidence, 'unread-behind-' + screen + '.png') })
 		// The complete reply is geometrically visible for longer than the 800 ms
 		// reading threshold, but the modal still owns the screen.
 		await viewer.waitForTimeout(1000)
@@ -192,6 +220,7 @@ try {
 			assert.ok(await viewer.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
 			await viewer.screenshot({ path: join(evidence, 'landscape-reader.png') })
 		}
+		if (screen === 'floating') await expect(viewer).toHaveURL(base + '/drive')
 		console.log('PASS withheld a real unread receipt under the ' + screen + ' dialog')
 	}
 	assert.equal(receipts.length, dialogs.length)

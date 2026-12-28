@@ -38,7 +38,8 @@
 	let prefs = $state.raw<AssistantPreferences>()
 	let selected = $state('')
 	let draft = $state<Scenario>(edit({}))
-	let initial = $state('')
+	let templateBaseline = $state(''),
+		openingBaseline = $state('')
 	let error = $state(''),
 		status = $state(''),
 		query = $state('')
@@ -48,7 +49,9 @@
 		removing = $state(false)
 	let area = $state<HTMLElement>()
 	let busy = $derived(saving || loading)
-	let changed = $derived(!!initial && initial !== JSON.stringify(draft))
+	let serialized = $derived(JSON.stringify(draft))
+	let changed = $derived(!!templateBaseline && templateBaseline !== serialized)
+	let edited = $derived(!!openingBaseline && openingBaseline !== serialized)
 	let scenarios = $derived(templateList(prefs ?? {}, zh))
 	let custom = $derived(selected.startsWith('custom-') && scenarios.some((x) => x.id === selected))
 	let valid = $derived(normalize(draft))
@@ -91,14 +94,15 @@
 	function choose(source: AssistantProfile, customized?: AssistantProfile) {
 		selected = source.id || 'ask'
 		draft = edit(customized ?? source)
-		initial = JSON.stringify(edit(source))
+		templateBaseline = JSON.stringify(edit(source))
+		openingBaseline = JSON.stringify(draft)
 		query = error = status = ''
 		removing = false
 		if (area) area.scrollTop = 0
 	}
 	function confirm() {
 		return (
-			!busy && (!changed || window.confirm(zh ? '放弃尚未应用的模板改动吗？' : 'Discard unapplied changes?'))
+			!busy && (!edited || window.confirm(zh ? '放弃尚未应用的模板改动吗？' : 'Discard unapplied changes?'))
 		)
 	}
 	function select(e: Event & { currentTarget: HTMLSelectElement }) {
@@ -107,7 +111,7 @@
 	}
 	function close() {
 		if (confirm()) {
-			initial = ''
+			openingBaseline = ''
 			onclose()
 		}
 	}
@@ -200,7 +204,7 @@
 	}
 	onMount(() => {
 		void load()
-		return nav.guard((leaving) => (leaving ? !changed && !busy : confirm()))
+		return nav.guard((leaving) => (leaving ? !edited && !busy : confirm()))
 	})
 	onDestroy(() => life.abort())
 </script>
@@ -512,7 +516,7 @@
 					? '请选择支持搜索的模型或更改联网策略。'
 					: 'Choose a search-enabled model or change the search policy.'}
 			</p>
-		{:else if changed}<p>{zh ? '临时调整尚未保存。' : 'Changes have not been saved.'}</p>{/if}
+		{:else if edited}<p>{zh ? '临时调整尚未保存。' : 'Changes have not been saved.'}</p>{/if}
 		<div class="ap-row">
 			{#if retry}<button class="action" disabled={busy} onclick={() => load(true)}>
 					<RotateCw size={15} />{zh ? '重新读取' : 'Reload'}

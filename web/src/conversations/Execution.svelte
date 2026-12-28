@@ -271,6 +271,9 @@
 							{hit.uncached}{/if}
 					</small>
 				{/if}
+				{#if !step.usage?.cache_reported}
+					<small>{zh ? '服务商未提供缓存命中数。' : 'Cache hits not reported by the provider.'}</small>
+				{/if}
 				{#if step.tool_schema_bytes}
 					<small>
 						{zh ? '工具定义' : 'Tool schema'} · {step.tool_schema_bytes} B

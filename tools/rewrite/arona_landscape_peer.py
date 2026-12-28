@@ -7,12 +7,12 @@ import runpy
 import ssl
 
 shared = runpy.run_path("common")
-SCREENS = ("profile", "drive", "rename", "export", "image")
+SCREENS = ("profile", "drive", "rename", "export", "image", "floating")
 
 
 class LandscapePeer(shared["Peer"]):
     def branch_request(self, request, messages, prompt):
-        match = re.fullmatch(r"Deliver fixture landscape reply (profile|drive|rename|export|image)\..*", prompt, re.DOTALL)
+        match = re.fullmatch(r"Deliver fixture landscape reply (profile|drive|rename|export|image|floating)\..*", prompt, re.DOTALL)
         if not match or not request.get("stream"):
             return False
         screen = match[1]

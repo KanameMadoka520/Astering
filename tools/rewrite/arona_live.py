@@ -50,6 +50,7 @@ CHECKPOINTS = {
     ],
     "site-menu": ["ready"],
     "first-visit": ["ready", "first visit chat received its draft"],
+    "mobile-composition": ["ready", "alternate model received the complete reader draft"],
     "chat-navigation": [
         "ready", "returned the link to the second conversation", "returned the link to the first conversation",
     ],
@@ -57,6 +58,10 @@ CHECKPOINTS = {
         "ready", "the earlier tool round reported its own output",
         "the final streamed reply reported separate visible and reasoning counts",
         "a non-streaming request reported its own elapsed time and output", "the last response reported input only",
+    ],
+    "cache-metrics": [
+        "ready", "round one reported 90 cached of 100 input",
+        "round two reported 450 cached of 900 input", "round three did not report a cache count",
     ],
     "steer": [
         "ready", "original model stream held for steering",
@@ -69,6 +74,7 @@ CHECKPOINTS = {
         "ready", "original model stream held for steering", "stopping the turn closed the TLS model stream",
     ],
     "dock": ["ready", "dock long stream started", "dock streamed all public paragraphs"],
+    "dock-geometry": ["ready", "dock long stream started", "dock streamed all public paragraphs"],
     "dictation-boundaries": ["ready", "dock long stream started", "dock streamed all public paragraphs"],
     "aloud": ["ready", "open reply running", "open reply completed", "hidden reply running", "hidden reply completed"],
     "shared-chat": ["ready", "initial shared reply", "revoked stream running", "newly granted reply"],
@@ -180,6 +186,10 @@ CHECKPOINTS = {
     "delivery": ["ready", "original model stream held for steering"],
     "pending-draft": ["ready", "original model stream held for steering"],
     "landscape": ["ready", "finished profile", "finished drive", "finished rename", "finished export", "finished image"],
+    "unread-overlays": [
+        "ready", "finished profile", "finished drive", "finished rename", "finished export", "finished image",
+        "finished floating",
+    ],
     "files": ["ready", "three original images and text attachment reached the model"],
     "pdf": ["ready", "PDF fixture turn received two original private images"],
     "module-revision": ["ready", *MIXED_MODULES],
@@ -279,7 +289,9 @@ def main(suite):
         program = PEER.read_text()
         model_suite = {"module-revision": "scope", "module-drift": "scope", "file-access": "files",
                        "first-visit": "chat-navigation", "recorded-dictation": "voice-file",
-                       "dictation-boundaries": "dock"}.get(suite, suite)
+                       "dictation-boundaries": "dock", "dock-geometry": "dock",
+                       "cache-metrics": "output-speed", "mobile-composition": "chat-navigation",
+                       "unread-overlays": "landscape"}.get(suite, suite)
         if model_suite in (
             "files", "pdf", "landscape", "scope", "sources", "dock", "aloud", "shared-chat",
             "compass-edit", "note-create", "note-delete", "parallel", "web-background",
@@ -295,7 +307,7 @@ def main(suite):
                 id=CONNECTION, name="Isolated model", model="arona-lab", kind="chat",
                 protocol="openai-chat", base_url=BASE, api_key=secret,
             )
-            if suite in ("background", "files", "file-access", "pdf", "landscape"):
+            if suite in ("background", "files", "file-access", "pdf", "landscape", "unread-overlays"):
                 connection["input_types"] = ["text", "image"]
             if suite in ("sources", "web-background"):
                 connection["web_search_protocol"] = "openai-chat"
@@ -315,6 +327,10 @@ def main(suite):
             if suite == "output-speed":
                 model = "arona-non-streaming"
                 connections.append(dict(connection, id=model, name="Non-streaming isolated model", non_streaming=True))
+                model_rules.append(dict(permitted, connection_id=model))
+            if suite == "mobile-composition":
+                model = "arona-mobile-alternate"
+                connections.append(dict(connection, id=model, name="Mobile alternate model", non_streaming=True))
                 model_rules.append(dict(permitted, connection_id=model))
             if model_suite == "voice-file":
                 audio = dict(connection, id="arona-file-speech", name="Isolated audio file model",
@@ -372,6 +388,9 @@ def main(suite):
                 elif suite == "module-drift":
                     script = "module-revision"
                     env["ARONA_MODULE_DRIFT"] = "1"
+                elif suite == "unread-overlays":
+                    script = "landscape"
+                    env["ARONA_PORTRAIT_OVERLAYS"] = "1"
                 try:
                     subprocess.run(
                         ["node", f"tests/arona-live-{script}.mjs"], cwd=ROOT / "web",
