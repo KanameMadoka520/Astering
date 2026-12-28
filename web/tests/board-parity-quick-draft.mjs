@@ -82,7 +82,7 @@ async function drafts(width) {
 	await a.scopedWrites(async (route, project, bulk) => {
 		attempts.push([project, bulk])
 		if (bulk && project === destination) {
-			if (++remote === 1) return route.fulfill({ status: legacy ? 500 : 409, json: { message: 'Test pre-write refusal' } })
+			if (++remote <= 2) return route.fulfill({ status: legacy ? 500 : 409, json: { message: 'Test pre-write refusal' } })
 			arrived()
 			await paused
 		}
@@ -108,15 +108,23 @@ async function drafts(width) {
 		await shot('edit-next-before-retry')
 		const retry = legacy ? review.locator('.bulk-recovery-retry') : review.getByRole('button', { name: 'Retry unfinished entries' })
 		await press(retry)
+		await expect.poll(() => remote).toBe(2)
+		await expect(retry).not.toHaveAttribute('aria-disabled', 'true')
+		await expect(next).toHaveValue(parentTitle)
+		await retry.press('Enter')
 		await requested
 		await expect(retry).toHaveAttribute('aria-disabled', 'true')
+		await retry.press('Enter')
+		await next.press('Enter')
+		assert.equal(attempts.length, 4)
+		await next.fill(parentTitle)
 		if (!legacy) {
 			await next.evaluate((element) => {
 				element.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
 				element.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter', isComposing: true }))
 				element.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
 			})
-			assert.equal(attempts.length, 3)
+			assert.equal(attempts.length, 4)
 		}
 		await expect(next).toHaveValue(parentTitle)
 		await shot('edit-next-during-retry')
@@ -124,7 +132,7 @@ async function drafts(width) {
 		await expect(review).toHaveCount(0)
 		await expect(entry).toHaveValue(parentTitle)
 		await expect(entry).toBeFocused()
-		assert.deepEqual(attempts, [[source, true], [destination, true], [destination, true]])
+		assert.deepEqual(attempts, [[source, true], [destination, true], [destination, true], [destination, true]])
 		const sorted = (rows) => rows.sort((a, b) => a.index - b.index)
 		const stored = sorted((await get(`/projects/${source}/tasks`)).items.filter(({ title }) => title === parentTitle))
 		assert.deepEqual(stored.map(({ id }) => id), sorted(initial).map(({ id }) => id))
@@ -136,9 +144,32 @@ async function drafts(width) {
 		}
 		await entry.press('Enter')
 		await expect.poll(async () => (await get(`/projects/${source}/tasks`)).items.filter(({ title }) => title === parentTitle).length).toBe(3)
-		assert.deepEqual(attempts, [[source, true], [destination, true], [destination, true], [source, legacy]])
+		assert.deepEqual(attempts, [[source, true], [destination, true], [destination, true], [destination, true], [source, legacy]])
 		await shot('next-same-name-explicitly-created')
-		console.log(version, width, 'independent same-named draft survived delayed recovery, parent IDs and links preserved, explicit new write once')
+		await page.reload()
+		for (const [i, parent] of stored.entries()) {
+			const child = children[i]
+			if (legacy) {
+				const row = page.locator(`.list-view .tasks > [data-task-id="${parent.id}"]`)
+				await expect(row).toHaveAttribute('data-project-id', String(source))
+				await expect(row.locator(':scope > .single-task .task-link')).toHaveText(parentTitle)
+				const nested = row.locator(`.subtask-branch > [data-task-id="${child.id}"]`)
+				await expect(nested).toHaveAttribute('data-project-id', String(destination))
+				await expect(nested.locator('.task-link')).toHaveText(childTitle)
+				await expect(nested.locator('.task-project')).toHaveText('Recoverybook')
+			} else {
+				const row = page.locator(`[data-row="${parent.id}"]`)
+				const nested = page.locator(`[data-row="${child.id}"]`)
+				await expect(row.locator('[data-open]')).toHaveText(parentTitle)
+				await expect(nested.locator('[data-open]')).toHaveText(childTitle)
+				await expect(nested.getByRole('button', { name: 'Recoverybook ↗', exact: true })).toBeVisible()
+				assert.equal(await row.evaluate((node) => node.style.getPropertyValue('--depth')), '0')
+				assert.equal(await nested.evaluate((node) => node.style.getPropertyValue('--depth')), '1')
+				assert.equal(Number(await nested.getAttribute('aria-posinset')), Number(await row.getAttribute('aria-posinset')) + 1)
+			}
+		}
+		await shot('reloaded-parent-and-child-rows')
+		console.log(version, width, 'next draft survived two pre-write refusals and a delayed retry; exact parent links and source labels survived reload')
 	} finally {
 		release()
 		await context.close()
