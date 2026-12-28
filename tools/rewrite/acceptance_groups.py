@@ -99,6 +99,7 @@ def workspace(r):
     })
     r.local('routine_contract',[273,277],409)
     r.local('routine_contract',[274,275,279,280],400)
+    r.signed('routine_guard',{278:[200,401,403,409,422]},engines=('rust',))
     r.signed('versions_contract',{
         187:[200,403,422],188:[200,409,422,500],189:[200,403],191:[200,422],
         192:[204,403,422,500],193:[200,403,404,422],194:[200,422],195:[200,404,422],
@@ -266,7 +267,24 @@ def local_import(r):
     r.signed('private_planka',{117:[200,400,401,412]},engines=('rust',))
 
 
-GROUPS={'planka':local_import,'models':model_upstreams,'modules':native_modules,'content':content,'workspace':workspace,'work-items':work_items,'assistant':assistant,'imports':imports}
+def production_library(r):
+    # Keep ordinary CLI checks and successes in the independently linked
+    # library host disjoint. Both engines have to reject unauthorised use.
+    for i in [65,66,67,167]:
+        r.anonymous_suite[i]='backdrop_contract'
+    for i in [115,122,125]:
+        r.anonymous_suite[i]='import_contract'
+    r.require('backdrop_contract',[167],403)
+    r.local('backdrop_contract',[65,66,67],422)
+    r.require('import_contract',[115,122,125],400)
+    r.signed('provider_contract',{
+        65:[200,304,401,404,502],66:[200,304,401],67:[200,401,503],
+        115:[200,400,401],122:[200,400,401],125:[200,400,401],
+        167:[200,401,403,412,502],
+    },engines=('embedded',))
+
+
+GROUPS={'providers':production_library,'planka':local_import,'models':model_upstreams,'modules':native_modules,'content':content,'workspace':workspace,'work-items':work_items,'assistant':assistant,'imports':imports}
 
 
 def requirements(names):

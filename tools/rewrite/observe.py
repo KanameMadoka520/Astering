@@ -45,14 +45,14 @@ CROSS = '''assignee_contention automations_clock legacy_grants project_keys webh
            storage_legacy_refs storage_receipts retirement_contract public_contract drive_transport
            storage_queries push_settings subscription_contract filters_contract handshake_contract compass_contract
            empty_pagination shares_contract showcase_contract automation_contract notes_contract system_contract
-           accounts_contract routine_contract mcp_contract versions_contract board_contract
+           accounts_contract routine_contract routine_guard mcp_contract versions_contract board_contract
            projects_contract entry_contract tasks_contract tasks_contention task_links_contract
            attachment_references chat_contract task_attachments recurrence_wire
            import_contract feature_gates_contract management_contract time_contract backdrop_contract'''.split()
 # Existing identity fixture. No destructive tests, external services or licence overrides.
 MODULES = '''admin client_notifications collaboration compass dav drive notes notifications
              realtime retirement shares showcase system time_entries tokens versions'''.split()
-PEERS = "oidc_tls oidc_legacy private_mcp_tls private_models private_planka identity_links".split()
+PEERS = "oidc_tls oidc_legacy private_mcp_tls private_models private_planka identity_links provider_contract".split()
 SUITES = {name: HERE / (name + '_http.py') for name in SINGLE + PAIRED}
 SUITES.update({name: HERE / (name + '.py') for name in CROSS + PEERS})
 if os.environ.get('ASTERING_SYNTHETIC_VOICE'):
@@ -76,6 +76,30 @@ def digest(path):
         for chunk in iter(lambda: f.read(1024 * 1024), b''):
             h.update(chunk)
     return h.hexdigest()
+
+
+def integration_evidence(folder, run):
+    """Only the disposable host may contribute to this distinct coverage class."""
+    assets = run.get('integration', {})
+    if 'provider_contract' not in run['suites']:
+        if assets:
+            raise SystemExit('Unexpected integration metadata')
+        return {}
+    if (set(assets) != {'contract_host','contract_host.rs','catalogue_peer.py'}
+        or assets['catalogue_peer.py'] != digest(HERE/'providers/catalogue_peer.py')
+        or assets['contract_host.rs'] != digest(ROOT/'server/crates/app/examples/contract_host.rs')
+        or not re.fullmatch('[a-f0-9]{64}', assets['contract_host'])
+        or assets['contract_host'] == run['binary_sha256']):
+        raise SystemExit('Inconsistent integration host, peer or binary identity')
+    raw = json.loads((folder/'provider_contract.json').read_text())
+    allowed = {'SDK-%03d'%n for n in (65,66,67,115,122,125,167)}
+    records = {key:codes for key,engine,codes in raw['requests'] if engine=='embedded' and key in allowed}
+    if set(records) != allowed or any(
+        200 not in values or 401 not in values or not all(type(c) is int and 100<=c<600 for c in values)
+        for values in records.values()
+    ):
+        raise SystemExit('Incomplete authenticated and anonymous provider evidence')
+    return records
 
 
 @dataclass(frozen=True)
@@ -120,6 +144,7 @@ def catalog():
 class Observer:
     def __init__(self, network):
         self.network = network
+        self.embedded_port = None
         self.by_shape = defaultdict(list)
         self.lock = Lock()
         self.seen = defaultdict(set)
@@ -149,7 +174,7 @@ class Observer:
         except ValueError:
             return
         if str(ip) == '127.0.0.1' and target.port >= 1024:
-            server = 'rust'
+            server = 'embedded' if target.port == self.embedded_port else 'rust'
         elif ip in self.network and target.port == 3456:
             server = 'old'
         else:
@@ -226,7 +251,10 @@ def child(name, path):
     sys.path.insert(0,str(SUITES[name].parent))
     try:
         with observer.hook():
-            if name in SINGLE:
+            if name == 'provider_contract':
+                import provider_contract
+                provider_contract.main(observer)
+            elif name in SINGLE:
                 run_single(name)
             else:
                 exercise(name)
@@ -259,7 +287,7 @@ def run(args, folder):
             last = getattr(exc,'witness',None)
             if last:
                 key, role, code = last
-                if re.fullmatch(r'SDK-[0-9]{3}',key) and role in ('old','rust') and type(code) is int:
+                if re.fullmatch(r'SDK-[0-9]{3}',key) and role in ('old','rust','embedded') and type(code) is int:
                     summary.append(f'last {role} {key} {code}')
             cause = exc
             for _ in range(5):
@@ -284,13 +312,27 @@ def run(args, folder):
     folder.mkdir(mode=0o700, exist_ok=False)
     (folder/'catalog.csv').write_bytes(CATALOG.read_bytes())
     binary = ROOT / 'server/target' / os.environ.get('ASTERING_TEST_PROFILE', 'debug') / 'astering'
+    components = {}
+    if 'provider_contract' in names:
+        components = {
+            'contract_host': binary.with_name('contract_host'),
+            'contract_host.rs': ROOT/'server/crates/app/examples/contract_host.rs',
+            'catalogue_peer.py': HERE/'providers/catalogue_peer.py',
+        }
     def fingerprint():
-        state = binary.stat()
-        return state.st_dev, state.st_ino, state.st_size, state.st_mtime_ns, state.st_ctime_ns
+        files = []
+        for path in (binary,*components.values()):
+            if path.is_symlink() or not path.is_file():
+                raise SystemExit('Missing or linked evidence component')
+            state = path.stat()
+            files.append((state.st_dev, state.st_ino, state.st_size, state.st_mtime_ns, state.st_ctime_ns))
+        return tuple(files)
     stamp = fingerprint()
     rev = sp.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     provenance = {'git': rev, 'dirty': bool(sp.check_output(['git','status','--porcelain'],cwd=ROOT)),
                   'binary_sha256': digest(binary), 'suites': names}
+    if components:
+        provenance['integration']={name:digest(path) for name,path in components.items()}
     (folder/'run.json').write_text(json.dumps(provenance, indent=2))
     def check(name):
         if fingerprint() != stamp:

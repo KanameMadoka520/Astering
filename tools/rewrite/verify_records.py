@@ -8,13 +8,16 @@ import json
 
 from acceptance_groups import GROUPS, requirements
 
-from observe import frozen_catalog, SUITES, catalog, check_run, digest
+from observe import frozen_catalog, SUITES, catalog, check_run, digest, integration_evidence
 
 
 def verify(folder, extended=False, identity=False, records=False, access=False, profiles=False, lifecycle=False, retirement=False, files=False, notifications=False, public=False,
            handshake=False, filters=False, compass=False, groups=()):
     ledger=frozen_catalog(folder)
-    registered = set(json.loads((folder/'run.json').read_text())['suites'])
+    run = json.loads((folder/'run.json').read_text())
+    registered = set(run['suites'])
+    if 'providers' in groups and len(integration_evidence(folder,run))!=7:
+        raise SystemExit('Missing integration host evidence')
     seen = set()
     required = {'anonymous_http','read_matrix','labels','discussion','webhooks',
                 'webhooks_queue','app_tokens','app_key_task','project_keys','shared_records'}
@@ -427,6 +430,8 @@ def verify(folder, extended=False, identity=False, records=False, access=False, 
     if checks-seen:
         raise SystemExit(1)
     print(f'PASS {len(positive)} methods, {len(checks)} required observations, {len(required)} suites')
+    if 'providers' in groups:
+        print('Seven provider successes used the separately linked application library with a local peer.')
     print('Evidence only. Review side effects, known differences and permission scopes before sign-off.')
 
 
