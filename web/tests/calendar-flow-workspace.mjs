@@ -170,3 +170,140 @@ export async function workspaceEmpty({ actor, go, shot, make, expect, legacy }) 
 		importOnlyWhenEmpty: true,
 	}
 }
+
+export async function workspaceAccess({
+	actor,
+	go,
+	shot,
+	newProject,
+	make,
+	grant,
+	expect,
+	legacy,
+	password,
+	step,
+}) {
+	const owner = await actor('mapper', 1440)
+	const member = await actor('calendar-workspace-access', 390)
+	const project = await newProject(owner, 'Laboratory project requiring an active grant')
+	const task = await make(owner, project.id, { title: 'Private validation for the laboratory' })
+	const homeProject = await newProject(member, 'Member’s personal workspace')
+	const own = await make(member, homeProject.id, { title: 'Public-facing notebook preparation' })
+	await grant(owner, project.id, 'calendar-workspace-access', 0)
+	const { page } = member
+	const grants = '/projects/' + project.id + '/users/calendar-workspace-access'
+	const agenda = legacy ? page.locator('main') : page.locator('.desk .agenda')
+	const entry = agenda.getByText(task.title, { exact: true })
+	const ownEntry = agenda.getByText(own.title, { exact: true })
+	const projectLabels = page.locator(
+		`.desk [title*="${project.title}"], .desk [aria-label*="${project.title}"]`,
+	)
+	const path = legacy ? '/' : '/?station=' + project.id + '&view=current'
+	await go(member, path)
+	if (legacy) {
+		const reload = page.getByRole('button', { name: 'Reload page', exact: true })
+		await expect(entry.or(reload)).toBeVisible()
+		if (await reload.isVisible()) {
+			console.log('legacy workspace app offered a reload before access checks')
+			await reload.tap()
+		}
+	}
+	step('read-only shared task on a phone')
+	await expect(entry).toBeVisible()
+	if (!legacy) await expect(agenda.getByRole('button', { name: 'Mark done · ' + task.title })).toHaveCount(0)
+	await member.request('/tasks/' + task.id, { done: true }, 'PATCH', [403, 404])
+	await page.evaluate(() => (window.workspaceAccessDocument = true))
+	await shot(page, '390-workspace-read-only-project')
+
+	if (!legacy) {
+		step('a foreground read fails transiently before a manual retry')
+		const allTasks = agenda.getByRole('button', { name: 'All', exact: true })
+		await allTasks.tap()
+		const overview = await page.evaluate(() =>
+			Object.keys(localStorage)
+				.filter((key) => key.startsWith('astering.ui.person.') && key.endsWith('.agenda'))
+				.map((key) => [key, localStorage.getItem(key)]),
+		)
+		assert.equal(overview.length, 1)
+		assert.equal(overview[0][1], 'current')
+		const scopedPath = '**/api/v2/projects/' + project.id + '/tasks?*'
+		let release
+		let reads = 0
+		const pending = new Promise((resolve) => (release = resolve))
+		const unavailable = async (route) => {
+			reads++
+			await pending
+			return route.fulfill({ status: 503, contentType: 'application/problem+json', body: '{}' })
+		}
+		await page.route(scopedPath, unavailable)
+		try {
+			await page.evaluate(() => {
+				document.dispatchEvent(new Event('visibilitychange'))
+				window.dispatchEvent(new Event('online'))
+			})
+			await expect.poll(() => reads).toBe(1)
+			await expect(entry).toHaveCount(0)
+			await expect(page.locator('.desk')).not.toContainText(project.title)
+			await expect(projectLabels).toHaveCount(0)
+		} finally {
+			release()
+		}
+		const retry = agenda.getByRole('button', { name: 'Retry', exact: true })
+		await expect(retry).toBeVisible()
+		await expect(entry).toHaveCount(0)
+		await expect(page.locator('.desk')).not.toContainText(project.title)
+		await shot(page, '390-workspace-transient-permission-check')
+		await page.unroute(scopedPath, unavailable)
+		await retry.tap()
+		await expect(entry).toBeVisible()
+		await expect(allTasks).toHaveAttribute('aria-pressed', 'true')
+		await expect(page).toHaveURL(new RegExp(`/\\?station=${project.id}&view=current$`))
+		assert.equal(reads, 1)
+		assert.equal(await page.evaluate((key) => localStorage.getItem(key), overview[0][0]), 'current')
+	}
+
+	step('an independent owner withdraws workspace access')
+	await owner.request(grants, undefined, 'DELETE', [200, 204])
+	await member.request('/tasks/' + task.id, undefined, 'GET', [403, 404])
+	if (legacy) await page.reload()
+	else await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+	await expect(entry).toHaveCount(0)
+	if (!legacy) {
+		await expect(agenda.getByText('This project is no longer on the map.')).toBeVisible()
+		await expect(page.locator('.desk')).not.toContainText(project.title)
+		await expect(projectLabels).toHaveCount(0)
+		assert.equal(await page.evaluate(() => window.workspaceAccessDocument), true)
+		await shot(page, '390-workspace-revoked-station')
+		await agenda.getByRole('button', { name: 'All open tasks', exact: true }).tap()
+	}
+	await expect(ownEntry).toBeVisible()
+	await expect(entry).toHaveCount(0)
+	await shot(page, '390-workspace-personal-after-revoke')
+	if (!legacy) {
+		step('same document switches accounts without retaining the prior viewer’s agenda')
+		await page.locator('.identity').tap()
+		await page.getByRole('button', { name: 'Remember and switch', exact: true }).tap()
+		const username = page.locator('input[autocomplete=username]')
+		await expect(username).toBeVisible()
+		await expect(ownEntry).toHaveCount(0)
+		await username.fill('mapper')
+		await page.locator('#password').fill(password)
+		await page.getByRole('button', { name: 'Sign in', exact: true }).tap()
+		await expect(page.locator('.identity')).toBeVisible()
+		assert.equal(await page.evaluate(() => window.workspaceAccessDocument), true)
+		await expect(ownEntry).toHaveCount(0)
+		await page
+			.locator('.terrain')
+			.getByRole('button', { name: new RegExp(project.title) })
+			.tap()
+		await expect(entry).toBeVisible()
+		await expect(ownEntry).toHaveCount(0)
+		await shot(page, '390-workspace-switched-to-owner')
+	}
+	assert.equal((await owner.api('/tasks/' + task.id)).done, false)
+	assert.deepEqual(member.writes, [])
+	assert.deepEqual(member.errors, [])
+	await member.context.close()
+	await owner.context.close()
+	return { permission: 'read-only then denied', sameDocument: !legacy, switchedAccount: !legacy, writes: 0 }
+}

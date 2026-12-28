@@ -80,6 +80,9 @@ export function agenda(
 	return queryOptions({
 		queryKey: ['upcoming', 'home', target ?? null, range, page] as const,
 		enabled: !current.invalid && (!current.project || target === current.project),
+		// Scoped agenda foreground reads hide previously verified content until the new read completes.
+		refetchOnWindowFocus: target === undefined,
+		refetchOnReconnect: target === undefined,
 		placeholderData: (data: PaginatedTask | undefined, previous) =>
 			previous?.queryKey[3] === range && !previous.state.error ? data : undefined,
 		queryFn: async ({ signal }) => {

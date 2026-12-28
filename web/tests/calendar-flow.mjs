@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { writeFile } from 'node:fs/promises'
 import { chromium, expect as baseExpect } from '@playwright/test'
-import { workspace, workspaceEmpty } from './calendar-flow-workspace.mjs'
+import { workspace, workspaceAccess, workspaceEmpty } from './calendar-flow-workspace.mjs'
 import { civil } from './calendar-flow-civil.mjs'
 import { upcomingPage } from './calendar-flow-upcoming.mjs'
 import { connection } from './calendar-flow-connection.mjs'
@@ -593,6 +593,19 @@ try {
 	} else if (suite === 'workspace-empty') {
 		stage = 'workspace first project and first task'
 		results.workspaceEmpty = await workspaceEmpty({ actor, go, shot, make, expect, legacy })
+	} else if (suite === 'workspace-access') {
+		results.workspaceAccess = await workspaceAccess({
+			actor,
+			go,
+			shot,
+			newProject,
+			make,
+			grant,
+			expect,
+			legacy,
+			password,
+			step: (name) => (stage = name),
+		})
 	} else if (suite === 'civil') {
 		results.civil = await civil({
 			actor,

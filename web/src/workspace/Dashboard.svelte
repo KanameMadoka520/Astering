@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { openView } from '../core/viewLoader'
 	import { onMount, untrack, tick } from 'svelte'
+	import { SvelteSet } from 'svelte/reactivity'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { tasksList } from '@sdk/sdk.gen'
 	import {
@@ -90,7 +91,7 @@
 			: ['3D on demand', 'Auto', 'Fine', 'Standard', 'Eco', 'Static'],
 	)
 	let options = $state<HTMLDialogElement>()
-	let choices = $derived(stations(projects))
+	const withdrawn = new SvelteSet<number>()
 	let settingsTitle = $derived(zh ? '地图设置' : 'Map settings')
 	let mapTitle = $derived(
 		folded ? (zh ? '展开项目地图' : 'Show project map') : zh ? '收起项目地图' : 'Hide project map',
@@ -100,11 +101,8 @@
 	let labels = $derived(zh ? ['全部', '今天', '已逾期'] : ['All', 'Today', 'Overdue'])
 	let preference = $state(defaultAgenda(agendaKey))
 	let current = $derived(selection(nav.url.searchParams, preference))
-	let focused = $derived(choices.find((p) => p.id === current.project))
-	let destination = $derived(focused ?? choices.find((p) => p.id === first?.project_id) ?? choices[0])
-	let ordinal = $derived(choices.findIndex((p) => p === destination) + 1)
-	let visible = $derived(!folded && !!destination)
-	let index = $derived(new Map(projects.map((p) => [p.id, p])))
+	let originalChoices = $derived(stations(projects))
+	let focused = $derived(originalChoices.find((p) => p.id === current.project))
 	// The shell passes active, real projects. Observe its existing catalog
 	// without starting another fetch to resolve a saved filter.
 	const catalog = createQuery(() => ({ ...projectIndex(session), enabled: false }))
@@ -125,6 +123,25 @@
 	const request = createQuery(() => query)
 	let previousPage = $state.raw<typeof query.queryKey>()
 	let denied = $derived(scopeDenied(request.error))
+	let scope = $derived(current.project ?? filter)
+	let rechecking = $state.raw<{ scope: number; pending: boolean }>()
+	let hiddenScope = $derived(!!scope && ((!!rechecking && rechecking.scope === scope) || denied))
+	let shownProjects = $derived(
+		withdrawn.size || (hiddenScope && current.project)
+			? projects.filter(
+					({ id }) => id === undefined || (!withdrawn.has(id) && !(hiddenScope && id === scope)),
+				)
+			: projects,
+	)
+	let choices = $derived(shownProjects === projects ? originalChoices : stations(shownProjects))
+	let destination = $derived(
+		choices.find((p) => p.id === focused?.id) ??
+			choices.find((p) => p.id === first?.project_id) ??
+			choices[0],
+	)
+	let ordinal = $derived(choices.findIndex((p) => p === destination) + 1)
+	let visible = $derived(!folded && !!destination)
+	let index = $derived(new Map(shownProjects.map((p) => [p.id, p])))
 	// Placeholder data disappears on a failed page load. Only fall back to a
 	// still-valid cached page in the same scope, never after loss of access.
 	let fallback = $derived.by(() => {
@@ -133,20 +150,26 @@
 		const cached = session.cache.getQueryState(previousPage)
 		if (cached?.status === 'success' && !cached.isInvalidated) return cached.data
 	})
-	let data = $derived(invalid || denied ? undefined : (request.data ?? fallback))
-	let tasks = $derived(data?.items ?? [])
+	let data = $derived(invalid || denied || hiddenScope ? undefined : (request.data ?? fallback))
+	let tasks = $derived(
+		withdrawn.size
+			? (data?.items ?? []).filter(({ project_id }) => project_id === undefined || !withdrawn.has(project_id))
+			: (data?.items ?? []),
+	)
 	let first = $derived(tasks[0])
 	let groups = $derived(tasks.map((task) => clock.group(dueTime(task), today)))
 	let page = $derived(data?.page ?? current.page)
 	let pages = $derived(Math.max(1, data?.total_pages ?? 1))
 	let start = $derived((page - 1) * (data?.per_page ?? 8) + 1)
 	let online = $state(navigator.onLine)
-	let editable = $derived(!session.guest && projects.some((p) => (p.max_permission ?? 0) > 0))
+	let editable = $derived(!session.guest && shownProjects.some((p) => (p.max_permission ?? 0) > 0))
 	let locked = $derived(!online || request.isFetching || request.isError || request.isPlaceholderData)
 	let composing = $state(false)
 	let captured = $state.raw<Task[]>([])
 	let capturedLink = $state<HTMLAnchorElement>()
-	let receipts = $derived(invalid || denied ? [] : captured.filter((task) => index.has(task.project_id)))
+	let receipts = $derived(
+		invalid || denied || hiddenScope ? [] : captured.filter((task) => index.has(task.project_id)),
+	)
 	let receipt = $derived(receipts[0])
 	let filtered = $derived(
 		current.view !== 'current' || !!current.project || !!saved || current.labels.length > 0,
@@ -207,7 +230,7 @@
 				? zh
 					? '工作台筛选已不可用。'
 					: 'The dashboard filter is unavailable.'
-				: invalid
+				: invalid || (current.project && denied)
 					? zh
 						? '这个项目已不在地图上。'
 						: 'This project is no longer on the map.'
@@ -303,11 +326,15 @@
 	async function retry() {
 		if (request.isFetching) return
 		const page = nav.url
+		const check = rechecking
 		const target = document.activeElement
 		const here = target && rows?.contains(target)
 		const result = await request.refetch()
 		if (session.signal.aborted || nav.url !== page) return
-		if (result.isSuccess) warning = ''
+		if (result.isSuccess) {
+			warning = ''
+			if (check?.scope === scope && rechecking === check) rechecking = undefined
+		}
 		await tick()
 		if (here && !target.isConnected && document.activeElement === document.body)
 			heading?.focus({ preventScroll: true })
@@ -357,6 +384,11 @@
 		if (current.project || filter) void session.cache.invalidateQueries({ queryKey: ['projects'] })
 	})
 	$effect(() => {
+		if (!current.project || request.isFetching || request.isPlaceholderData) return
+		if (denied) withdrawn.add(current.project)
+		else if (request.isSuccess) withdrawn.delete(current.project)
+	})
+	$effect(() => {
 		const point = place
 		if (!point || !data || request.isPlaceholderData || !desk) return
 		place = undefined
@@ -383,14 +415,34 @@
 		writePreference(key + 'map', folded ? 'folded' : 'open')
 	})
 	onMount(() => {
-		const resume = () => {
+		const updateToday = () => {
 			if (!document.hidden) now = Date.now()
 		}
-		const timer = setInterval(resume, 30000)
+		const resume = async () => {
+			if (document.hidden || !navigator.onLine || session.signal.aborted) return
+			updateToday()
+			await tick()
+			const target = scope
+			if (!target || invalid || (rechecking?.scope === target && rechecking.pending)) return
+			const check = { scope: target, pending: true }
+			rechecking = check
+			const key = query.queryKey
+			if (request.isFetching) await session.cache.cancelQueries({ queryKey: key, exact: true })
+			if (session.signal.aborted || query.queryKey !== key) {
+				if (rechecking === check) rechecking = undefined
+				return
+			}
+			const result = await request.refetch()
+			if (!session.signal.aborted && rechecking === check)
+				rechecking = result.isSuccess ? undefined : { scope: target, pending: false }
+		}
+		const timer = setInterval(updateToday, 30000)
 		document.addEventListener('visibilitychange', resume)
+		window.addEventListener('online', resume)
 		return () => {
 			clearInterval(timer)
 			document.removeEventListener('visibilitychange', resume)
+			window.removeEventListener('online', resume)
 		}
 	})
 </script>
@@ -496,7 +548,7 @@
 			<div class="map">
 				<Terrain
 					{lang}
-					{projects}
+					projects={shownProjects}
 					{scene}
 					preview={quality === 'preview'}
 					quality={quality === 'preview' ? 'auto' : quality}
@@ -540,7 +592,7 @@
 				</div>
 				{#if current.project || saved || current.labels.length || invalid}
 					<div class="scope">
-						{#if focused || saved}<b>{focused?.title ?? saved?.title}</b>{/if}
+						{#if !hiddenScope && (focused || saved)}<b>{focused?.title ?? saved?.title}</b>{/if}
 						{#if current.labels.length}<span>
 								{zh ? '标签' : 'Labels'} · {current.labels.map((id) => '#' + id).join(', ')}
 							</span>{/if}
@@ -588,7 +640,7 @@
 			{#if warning}<div role="alert" class="issue">
 					{warning}<button class="action" onclick={retry}>{zh ? '重新读取' : 'Refresh'}</button>
 				</div>{/if}
-			{#if invalid}
+			{#if invalid || (current.project && denied)}
 				<p role="status" class="stage">{availability}</p>
 			{:else if request.isError && !data}
 				<Issue {lang} error={request.error} {retry} />
@@ -711,7 +763,7 @@
 				<div class="stage" role="status">{zh ? '正在读取待办任务…' : 'Loading tasks…'}</div>
 			{/if}
 		</section>
-		<Library compact {session} {projects} {lang} {nav} />
+		<Library compact {session} projects={shownProjects} {lang} {nav} />
 	</div>
 </div>
 
@@ -723,7 +775,7 @@
 			{session}
 			{lang}
 			{nav}
-			{projects}
+			projects={shownProjects}
 			start
 			close={closeComposer}
 			oncreated={(tasks) => (captured = tasks)}

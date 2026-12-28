@@ -178,3 +178,23 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py calendar-connec
 export ASTERING_TEST_PROFILE=gate138
 tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py calendar-flow-verified calendar-flow-workspace-repro workspace
 ```
+
+## E034 工作台旧用例与站点撤权
+
+| 旧 `workspace.spec.ts` 位置 | 核验 |
+|---|---|
+| 102、143 | `ui-parity-workspace-parity.mjs` 已核分组、逾期任务的真实完成、保留账户所选范围和范围外新任务的回执。3.0 单列「明天」。 |
+| 174、196、227 | 同一场景用 56 条真实数据核对逐页 8 条和列表计数，另核标签深链不沿用旧范围、今天空数据仍可到近期。 |
+| 218 | `calendar-flow-workspace-empty-h` 的双版真实建立首个项目、显示导入入口、加入第一条任务后撤下入口。未执行导入写入。 |
+| 243、257 | 原候选专项核对最近项目、阿罗娜、项目时间线、Tab 顺序、箭头键和 `g o`。最近项目经索引打开。 |
+| 318 起 | 原候选覆盖 320/390 的相反主题组合，`calendar-flow-workspace-verified` 双版补 320 深色、390 浅色及关闭抽屉后焦点、当前页标记、屏蔽抽屉控件。 |
+| 保持工作台打开时授权撤回 | 两版用独立账号授予只读成员权限，成员的实际完成请求被拒。拥有者撤权后真实读取也拒绝，拥有者确认任务仍未完成。旧版刷新，候选在原页面收到前台事件并重新检查。 |
+
+390 英文的候选基线 `workspace-access-b.log` 中，独立服务已拒绝真实任务读取，原站点仍显示项目及任务标题。短暂回到前台时，已挂载的查询还处于新鲜期。修订后指定站点和已保存筛选在重新可见或恢复联网时先隐藏上次的结果并发起读请求。撤回权限后同时从地图、项目索引和快捷录入入口排除该项目。不会修改工作台既有视图设置，取消站点后仍可继续个人任务。
+
+独立的候选验证注入一次 503，前台与联网事件并发只发起一个范围检查，期间隐藏旧任务、项目名称及地图标签。显式重试重新读回有权限的任务，并保留站点地址、原选择和已写入的范围偏好。随后由另一个真实会话撤销权限，工作台保留当前文档，站点提示不可用，项目名和任务移出工作台。最后从账户菜单在同一文档登录为拥有者，重新选取该站点能读取原任务，上一账号的私有任务未出现。整个浏览器操作零任务写入。旧版证据 `workspace-access-c.log`，候选证据 `workspace-access-g.log`，构建及类型检查 `workspace-drive-e-{build,type}.log`。截图包括 `calendar-flow-workspace-access-g/candidate/390-workspace-{read-only-project,transient-permission-check,revoked-station,personal-after-revoke,switched-to-owner}.png`。前台与联网事件由浏览器测试派发，网络错误由测试注入，授予、撤销、拒绝、重试及切换账户由真实隔离服务处理。
+
+```bash
+export ASTERING_TEST_PROFILE=gate193
+tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py workspace-drive-e calendar-flow-workspace-access-repro workspace-access
+```
