@@ -203,12 +203,11 @@ pub(super) struct Progress {
 }
 enum Fact {
     Check(bool, Option<Observed>),
-    Amount(i64),
+    Amount(i64, Option<Observed>),
 }
 
-// Configuration revisions do not advance when another member checks in.
-// Compare the actual amount and completion instant under the existing task
-// lock. Replaying a stale undo must not clear a replacement check-in.
+// Period progress can change without advancing the configuration revision.
+// Check the observed state under the same lock as the write.
 #[derive(Debug, PartialEq)]
 struct Observed {
     amount: i64,
@@ -263,6 +262,8 @@ pub(super) async fn progress(
     Path(id): Path<TaskId>,
     NamedJson(raw): NamedJson<Value>,
 ) -> Result<Json<Value>> {
+    let mut raw = raw;
+    let expected = condition(&mut raw)?;
     let body: Progress = command(raw, "amount")?;
     apply(
         app,
@@ -270,7 +271,7 @@ pub(super) async fn progress(
         id,
         body.date,
         Some(body.revision),
-        Fact::Amount(body.amount),
+        Fact::Amount(body.amount, expected),
     )
     .await
 }
@@ -344,19 +345,22 @@ async fn apply_in(
     {
         return Err(stale());
     }
-    if let Fact::Check(_, Some(observed)) = &fact
+    let expected = match &fact {
+        Fact::Check(_, expected) | Fact::Amount(_, expected) => expected,
+    };
+    if let Some(observed) = expected
         && (observed.amount != period.amount || observed.at != stamp(period.at))
     {
         return Err(Problem::Request(
             StatusCode::CONFLICT,
             20002,
-            "The check-in changed. Reload the current period before saving.",
+            "The routine progress changed. Reload the current period before saving.",
         ));
     }
     let amount = match fact {
         Fact::Check(true, _) => cfg.target.max(period.amount),
         Fact::Check(false, _) => 0,
-        Fact::Amount(n) => n,
+        Fact::Amount(n, _) => n,
     };
     if !(0..=period::MAX).contains(&amount) {
         return Err(Problem::invalid());
@@ -450,7 +454,7 @@ pub(crate) async fn mutate(
                 target,
                 progress.date,
                 Some(progress.revision),
-                Fact::Amount(progress.amount),
+                Fact::Amount(progress.amount, None),
             )
             .await?
         }
@@ -491,6 +495,33 @@ mod tests {
             );
             assert_eq!(fields, json!({"completed":false}));
         }
+    }
+
+    #[test]
+    fn absolute_progress_accepts_legacy_or_observed_state_with_a_revision() {
+        let payload = json!({"date":"2026-03-01","revision":2,"amount":7});
+        let mut legacy = payload.clone();
+        assert_eq!(condition(&mut legacy).unwrap(), None);
+        assert_eq!(command::<Progress>(legacy, "amount").unwrap().amount, 7);
+
+        let mut guarded = payload;
+        guarded["expected_current_amount"] = 5.into();
+        guarded["expected_completed_at"] = "2026-03-01T12:23:34.120456Z".into();
+        assert_eq!(
+            condition(&mut guarded).unwrap(),
+            Some(Observed {
+                amount: 5,
+                at: "2026-03-01T12:23:34.120456Z".into()
+            })
+        );
+        assert_eq!(
+            command::<Progress>(guarded.clone(), "amount")
+                .unwrap()
+                .revision,
+            2
+        );
+        guarded.as_object_mut().unwrap().remove("revision");
+        assert!(command::<Progress>(guarded, "amount").is_err());
     }
 
     #[test]

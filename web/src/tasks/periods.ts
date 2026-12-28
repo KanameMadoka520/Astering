@@ -38,5 +38,11 @@ export function onNextPeriod(groups: (readonly Task[] | null | undefined)[], ref
 }
 
 export function sameProgress(a: TaskRoutine | undefined, b: TaskRoutine) {
-	return a?.date === b.date && a?.revision === b.revision && a?.current_amount === b.current_amount
+	return (
+		!!a &&
+		a.date === b.date &&
+		a.revision === b.revision &&
+		a.current_amount === b.current_amount &&
+		a.completed_at === b.completed_at
+	)
 }

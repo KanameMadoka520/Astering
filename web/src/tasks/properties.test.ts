@@ -56,9 +56,20 @@ describe('task scheduling edits', () => {
 		expect(changes(f, {}, z)).toBe('reminder')
 	})
 	it('does not rebase a typed total over another period, revision or concurrent change', () => {
-		const old = { date: '2026-01-01', revision: 4, current_amount: 2 }
+		const old = {
+			date: '2026-01-01',
+			revision: 4,
+			current_amount: 2,
+			completed_at: '2026-01-01T04:12:33.780254Z',
+		}
 		expect(sameProgress(old, { ...old })).toBe(true)
-		for (const edit of [{ date: '2026-01-08' }, { revision: 5 }, { current_amount: 3 }])
+		expect(sameProgress(undefined, {})).toBe(false)
+		for (const edit of [
+			{ date: '2026-01-08' },
+			{ revision: 5 },
+			{ current_amount: 3 },
+			{ completed_at: '2026-01-01T04:12:33.780256Z' },
+		])
 			expect(sameProgress(old, { ...old, ...edit })).toBe(false)
 	})
 	it('unsets civil dates and reminders explicitly', () => {

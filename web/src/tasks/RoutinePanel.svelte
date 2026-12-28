@@ -1,15 +1,17 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte'
 	import { refreshTaskLists } from '../filters/access'
 	import { sameProgress } from './periods'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { ChevronLeft, ChevronRight, Check, Save } from '@lucide/svelte'
 	import * as api from '@sdk/sdk.gen'
-	import type { TaskRoutine, TaskRoutineWritable } from '@sdk/types.gen'
+	import type { TaskRoutine, TaskRoutineProgressRequestWritable, TaskRoutineWritable } from '@sdk/types.gen'
 	import { Failure, type Session } from '../core/session'
 	import type { Card } from '../board/hierarchy'
 	import type { BoardModel } from '../board/model.svelte'
 	import { calendarDateAt } from '../calendar/calendar'
 	import Modal from '../drive/Modal.svelte'
+	import { capabilities } from '../settings/service'
 	import RoutineMonth from './RoutineMonth.svelte'
 	let {
 		session,
@@ -28,6 +30,8 @@
 		notice = $state('')
 	let draft = $state<TaskRoutineWritable>(),
 		clock = $state('00:00')
+	const lifetime = new AbortController()
+	onDestroy(() => lifetime.abort())
 	const pad = (n: number | undefined) => String(n ?? 0).padStart(2, '0')
 	const routine = createQuery(() => {
 		const id = task.id
@@ -97,6 +101,16 @@
 	)
 	const monthCompletions = $derived(records.filter((item) => item.done).length)
 	let initial = $state.raw<TaskRoutine>()
+	let reviewProgress = $state(false)
+	let reviewed = $state.raw<TaskRoutine>()
+	let progressReadDenied = $state(false)
+	const samePeriod = $derived(
+		!!reviewed &&
+			reviewed.enabled &&
+			!reviewed.paused &&
+			reviewed.date === initial?.date &&
+			reviewed.revision === initial?.revision,
+	)
 	function inputAmount(next?: number) {
 		if (amount === undefined) initial = r
 		amount = next
@@ -135,6 +149,8 @@
 		pristine = JSON.stringify({ draft, clock })
 		section = 'configure'
 		amount = undefined
+		reviewProgress = false
+		reviewed = undefined
 		notice = error = ''
 	}
 	function select(s: 'status' | 'history') {
@@ -142,6 +158,8 @@
 		section = s
 		notice = error = ''
 		amount = undefined
+		reviewProgress = false
+		reviewed = undefined
 	}
 	function shift(delta: number) {
 		if (delta < 0 ? !canGoBack : !canGoForward) return
@@ -184,11 +202,51 @@
 			].map((queryKey) => session.cache.invalidateQueries({ queryKey })),
 		)
 	}
+	async function verifyProgress() {
+		if (!reviewProgress || busy || session.signal.aborted) return
+		const id = task.id
+		const signal = AbortSignal.any([session.signal, lifetime.signal])
+		busy = true
+		error = ''
+		reviewed = undefined
+		try {
+			const { data } = await api.taskRoutineRead({ client: session.client, path: { task: id }, signal })
+			if (signal.aborted || task.id !== id) return
+			session.cache.setQueryData(['routine', id], data)
+			progressReadDenied = false
+			reviewed = data
+		} catch (e) {
+			if (signal.aborted || task.id !== id) return
+			if (e instanceof Failure && [403, 404].includes(e.status)) {
+				progressReadDenied = true
+				error = zh ? '此任务的进度已无法读取。' : 'This task’s progress is no longer available.'
+			} else {
+				error = zh
+					? '无法核对当前累计量，请再次读取。'
+					: 'Could not check the current total. Try reading again.'
+			}
+		} finally {
+			busy = false
+		}
+	}
+	function resumeProgress() {
+		if (!reviewed || busy || !writable) return
+		if (!samePeriod) amount = undefined
+		initial = reviewed
+		reviewed = undefined
+		reviewProgress = false
+		error = ''
+	}
 	async function save() {
-		if (busy || !writable || blocker || !r?.date) return
+		if (busy || !writable || blocker || !r?.date || (section === 'status' && reviewProgress)) return
 		busy = true
 		notice = error = ''
-		const opts = { path: { task: task.id }, client: session.client, signal: session.signal }
+		const opts = {
+			path: { task: task.id },
+			client: session.client,
+			signal: AbortSignal.any([session.signal, lifetime.signal]),
+		}
+		let submittedProgress = false
 		try {
 			if (section === 'configure' && draft) {
 				const [reset_hour, reset_minute] = clock.split(':').map(Number)
@@ -215,12 +273,32 @@
 				amount >= 0
 			) {
 				if (!sameProgress(initial, r)) {
+					reviewProgress = true
 					error = zh
-						? '本期或进度已变，请重新读取后再填写。'
-						: 'The period or progress changed. Reload before editing.'
+						? '本期或累计量已变，请核对后继续。'
+						: 'The period or total changed. Check the current total before continuing.'
 					return
 				}
-				await api.taskRoutineProgress({ ...opts, body: { date: r.date, amount, revision: r.revision ?? 0 } })
+				const info = await session.cache.fetchQuery(capabilities(session))
+				if (!writable || opts.signal.aborted || task.id !== opts.path.task) return
+				if (!r?.date || !sameProgress(initial, r)) {
+					reviewProgress = true
+					return
+				}
+				const body: TaskRoutineProgressRequestWritable & {
+					expected_current_amount?: number
+					expected_completed_at?: string
+				} = { date: r.date, amount, revision: r.revision ?? 0 }
+				if ('routine_progress_guards' in info && info.routine_progress_guards === true) {
+					if (r.current_amount === undefined || !r.completed_at) {
+						reviewProgress = true
+						return
+					}
+					body.expected_current_amount = r.current_amount
+					body.expected_completed_at = r.completed_at
+				}
+				submittedProgress = true
+				await api.taskRoutineProgress({ ...opts, body })
 			} else return
 			await refresh()
 			section = 'status'
@@ -229,6 +307,27 @@
 			amount = undefined
 			notice = zh ? '已保存' : 'Saved'
 		} catch (e) {
+			if (opts.signal.aborted || task.id !== opts.path.task) return
+			if (
+				submittedProgress &&
+				(!(e instanceof Failure) || [403, 404, 409].includes(e.status) || e.status >= 500)
+			) {
+				reviewProgress = true
+				if (e instanceof Failure && [403, 404].includes(e.status)) {
+					error = zh
+						? '目前无法保存此任务的进度。'
+						: 'This task’s progress could not be saved with your access.'
+				} else if (e instanceof Failure && e.status === 409) {
+					error = zh
+						? '这次累计量未保存。请核对当前累计量后继续。'
+						: 'This total was not saved. Check the current total before continuing.'
+				} else {
+					error = zh
+						? '无法确认这次累计量。请先核对当前累计量。'
+						: 'Could not confirm this total. Check the current total first.'
+				}
+				return
+			}
 			error =
 				e instanceof Failure && e.status === 409
 					? zh
@@ -257,7 +356,7 @@
 	<nav>
 		<button
 			class="action"
-			disabled={busy}
+			disabled={busy || reviewProgress}
 			aria-pressed={section === 'status'}
 			onclick={() => select('status')}
 		>
@@ -265,7 +364,7 @@
 		</button>
 		<button
 			class="action"
-			disabled={!r || busy}
+			disabled={!r || busy || progressReadDenied}
 			aria-pressed={section === 'history'}
 			onclick={() => select('history')}
 		>
@@ -274,7 +373,7 @@
 		{#if writable}
 			<button
 				class="action"
-				disabled={!r || busy || !!blocker}
+				disabled={!r || busy || !!blocker || progressReadDenied}
 				aria-pressed={section === 'configure'}
 				onclick={() => r && configure(r)}
 			>
@@ -374,11 +473,21 @@
 			</form>
 		{:else if section === 'history'}
 			<div class="period">
-				<button class="icon-key" aria-label={zh ? '上个月' : 'Previous month'} aria-disabled={!canGoBack} onclick={() => shift(-1)}>
+				<button
+					class="icon-key"
+					aria-label={zh ? '上个月' : 'Previous month'}
+					aria-disabled={!canGoBack}
+					onclick={() => shift(-1)}
+				>
 					<ChevronLeft size={16} />
 				</button>
 				<b class="digits" aria-live="polite">{currentMonth}</b>
-				<button class="icon-key" aria-label={zh ? '下个月' : 'Next month'} aria-disabled={!canGoForward} onclick={() => shift(1)}>
+				<button
+					class="icon-key"
+					aria-label={zh ? '下个月' : 'Next month'}
+					aria-disabled={!canGoForward}
+					onclick={() => shift(1)}
+				>
 					<ChevronRight size={16} />
 				</button>
 				<button class="action" onclick={() => (month = '')}>{zh ? '返回本期' : 'Back to this period'}</button>
@@ -395,7 +504,13 @@
 					<div>{zh ? '最长连续' : 'Best streak'}<b>{history.data.longest_streak}</b></div>
 				</div>
 				{#if r.period === 'daily' || checkedDays.size || dailyPeriods.length}
-					<RoutineMonth month={currentMonth} {today} weekStart={session.user.settings?.week_start ?? 1} checked={checkedDays} {lang} />
+					<RoutineMonth
+						month={currentMonth}
+						{today}
+						weekStart={session.user.settings?.week_start ?? 1}
+						checked={checkedDays}
+						{lang}
+					/>
 				{/if}
 				<p>
 					{zh
@@ -426,11 +541,19 @@
 		{:else if blocker && writable}
 			<p role="status">
 				{#if blocker === 'done'}
-					{zh ? '先关闭面板并在任务中选择「重新打开」，再启用周期打卡。' : 'Close this panel and select Reopen on the task before enabling check-ins.'}
+					{zh
+						? '先关闭面板并在任务中选择「重新打开」，再启用周期打卡。'
+						: 'Close this panel and select Reopen on the task before enabling check-ins.'}
 				{:else}
-					{zh ? '先在「编辑任务」中将重复方式设为「不重复」，再启用周期打卡。' : 'Set Recurrence to Never in Edit task before enabling check-ins.'}
+					{zh
+						? '先在「编辑任务」中将重复方式设为「不重复」，再启用周期打卡。'
+						: 'Set Recurrence to Never in Edit task before enabling check-ins.'}
 				{/if}
 			</p>
+		{:else if progressReadDenied}
+			{#if amount !== undefined}
+				<p>{zh ? `你的未提交累计量是 ${amount}。` : `Your unsent total was ${amount}.`}</p>
+			{/if}
 		{:else if r.enabled}
 			<div class="meter">
 				<b>{r.current_amount ?? 0} / {r.target} {r.unit}</b>
@@ -465,6 +588,7 @@
 							required
 							min="0"
 							max="9007199254740991"
+							disabled={busy || reviewProgress}
 							placeholder={String(r.current_amount ?? 0)}
 							bind:value={() => amount, inputAmount}
 						/>
@@ -487,7 +611,30 @@
 				</button>{/if}
 		{/if}
 	{:else}<p role="status">{zh ? '正在加载…' : 'Loading…'}</p>{/if}
-	{#if error}<p role="alert">{error}</p>
+	{#if error}<p role="alert">{error}</p>{/if}
+	{#if reviewProgress}
+		{#if reviewed}
+			<p role="status">
+				{zh
+					? `${reviewed.date} 开始的周期，当前已保存 ${reviewed.current_amount ?? 0}。`
+					: `The period starting ${reviewed.date} has a saved total of ${reviewed.current_amount ?? 0}.`}
+			</p>
+		{/if}
+		<button class="action" disabled={busy} onclick={verifyProgress}>
+			{zh ? '核对当前累计量' : 'Check current total'}
+		</button>
+		{#if reviewed && writable}
+			<button class="action" disabled={busy} onclick={resumeProgress}>
+				{samePeriod
+					? zh
+						? '保留我的输入并继续编辑'
+						: 'Keep my entry and continue editing'
+					: zh
+						? '丢弃旧输入并开始新记录'
+						: 'Discard old entry and start again'}
+			</button>
+		{/if}
+	{:else if error}
 		<button
 			class="action"
 			onclick={async () => {
@@ -499,14 +646,15 @@
 			}}
 		>
 			{zh ? '重新读取' : 'Reload'}
-		</button>{/if}
+		</button>
+	{/if}
 	{#if notice}<p role="status">{notice}</p>{/if}
 	{#snippet footer()}
 		<button class="action" disabled={busy} onclick={dismiss}>{zh ? '关闭面板' : 'Close panel'}</button>
 		{#if writable && !blocker && (section === 'configure' || (section === 'status' && r?.enabled && !r.paused))}
 			<button
 				form="routine-settings"
-				disabled={busy || (!dirty && section === 'status')}
+				disabled={busy || (section === 'status' && (!dirty || reviewProgress))}
 				class="action highlight"
 			>
 				<Save size={16} />{busy ? (zh ? '正在保存…' : 'Saving…') : zh ? '保存打卡' : 'Save changes'}

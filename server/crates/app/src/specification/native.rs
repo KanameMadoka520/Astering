@@ -93,6 +93,10 @@ pub(super) fn catalog(source: &str) -> Result<Value, StatusCode> {
             "type":"boolean","readOnly":true,
             "description":"This server supports conditional check-in and undo with the observed amount and completion timestamp."
         });
+        doc["components"]["schemas"]["VikunjaInfos"]["properties"]["routine_progress_guards"] = json!({
+            "type":"boolean","readOnly":true,
+            "description":"This server supports conditional updates to the absolute progress of a task routine."
+        });
         let check = &mut doc["components"]["schemas"]["Task-routine-check-inRequest"]["properties"];
         if !check.is_object() {
             return Err(ERROR);
@@ -104,6 +108,18 @@ pub(super) fn catalog(source: &str) -> Result<Value, StatusCode> {
         check["expected_completed_at"] = json!({
             "type":"string","format":"date-time",
             "description":"Copy routine.completed_at exactly with UTC precision. Supply revision and expected_current_amount as well. Incomplete periods use 0001-01-01T00:00:00Z."
+        });
+        let progress = &mut doc["components"]["schemas"]["Task-routine-progressRequest"]["properties"];
+        if !progress.is_object() {
+            return Err(ERROR);
+        }
+        progress["expected_current_amount"] = json!({
+            "type":"integer","format":"int64","minimum":0,"maximum":9_007_199_254_740_991_i64,
+            "description":"Pass with expected_completed_at to apply only to the progress you saw. A changed period, configuration or observed value returns 409 without writing."
+        });
+        progress["expected_completed_at"] = json!({
+            "type":"string","format":"date-time",
+            "description":"Copy routine.completed_at exactly in UTC, including fractional seconds. Supply expected_current_amount as well. Incomplete periods use 0001-01-01T00:00:00Z."
         });
         let control = &mut doc["components"]["schemas"]["ShareControl"]["properties"];
         if !control.is_object() {
