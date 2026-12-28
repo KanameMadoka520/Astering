@@ -138,6 +138,7 @@ try {
 	assert.ok(await boardNode.evaluate((node) => node.isConnected))
 	await page.screenshot({ path: join(evidence, 'board-created.png') })
 	await backlog.evaluate((node) => { node.scrollTop = 0 })
+	boardReads.length = 0
 	const moved = await approve(`Complete fixture card ${first.id}.`, 'update_task', async () => {
 		await expect(backlog.locator(`[data-card="${first.id}"]`)).toBeVisible()
 		assert.equal((await call(`${api}/tasks/${first.id}`)).done, false)
@@ -147,11 +148,12 @@ try {
 	await expect(complete.locator(`[data-card="${first.id}"]`)).toBeVisible()
 	await expect(backlog.locator(`[data-card="${first.id}"]`)).toHaveCount(0)
 	await expect(rows.first()).toHaveAttribute('aria-setsize', '30')
+	assert.deepEqual(boardReads, ['buckets', '2'])
 	assert.ok(await boardNode.evaluate((node) => node.isConnected))
 	assert.equal(navigations, 0)
 	assert.equal(stream, true)
 	await page.screenshot({ path: join(evidence, 'board-completed.png') })
-	console.log('PASS real Rust create and complete reconcile two loaded board pages and keep the original column')
+	console.log('PASS real Rust create and complete each read board first pages once and the loaded second page once, keeping the original column')
 	await dock.getByRole('button', { name: 'Minimize', exact: true }).click()
 	await page.getByRole('link', { name: 'Upcoming', exact: true }).first().click()
 	const upcomingRow = page.locator(`[data-upcoming="${upcoming.id}"]`)
@@ -212,8 +214,49 @@ try {
 	await openTaskLink(900000001, 404)
 	await openTaskLink(deniedTask, 403)
 	assert.equal(navigations, priorNavigations)
-	assert.deepEqual(issues, [])
 	console.log('PASS real Rust completion leaves the upcoming view and deletion clears the open task detail')
+
+	const revisedTitle = 'Completed earlier, edited since'
+	const edited = await context.request.patch(`${api}/tasks/${first.id}`, {
+		headers, data: [
+			{ op: 'replace', path: '/title', value: revisedTitle },
+			{ op: 'replace', path: '/done', value: false },
+		],
+	})
+	assert.equal(edited.status(), 200)
+	const later = await edited.json()
+	assert.equal(later.title, revisedTitle)
+	assert.equal(later.done, false)
+	await page.goto(target + '?task=' + first.id, { waitUntil: 'domcontentloaded' })
+	const reopened = detailSheet.getByRole('heading', { name: revisedTitle, exact: true })
+	await expect(reopened).toBeVisible()
+	const beforeHistory = await reopened.elementHandle()
+	await open.click()
+	await dock.getByRole('button', { name: 'Conversation history' }).click()
+	const archived = dock.locator(`.ar-entry a[href*="${chat.id}"]`)
+	await expect(archived).toBeVisible()
+	const historicReads = []
+	const recordRead = (request) => {
+		const path = new URL(request.url()).pathname
+		if (request.method() === 'GET' && /\/api\/v2\/(tasks|projects|labels)(\/|$)/.test(path))
+			historicReads.push(path)
+	}
+	page.on('request', recordRead)
+	await archived.click()
+	await expect(dock.getByText('The fixture card deletion was verified.', { exact: true })).toBeVisible()
+	await page.evaluate(() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted))))
+	await dock.getByRole('button', { name: 'Minimize', exact: true }).click()
+	await expect(reopened).toBeVisible()
+	assert.equal(await beforeHistory.evaluate((node) => node.isConnected), true)
+	assert.deepEqual(historicReads, [])
+	page.off('request', recordRead)
+	const retained = await call(`${api}/tasks/${first.id}`)
+	assert.equal(retained.title, revisedTitle)
+	assert.equal(retained.done, false)
+	assert.equal((await context.request.get(`${api}/tasks/${removable.id}`, { headers })).status(), 404)
+	assert.deepEqual(issues, [])
+	await page.screenshot({ path: join(evidence, 'task-after-history.png') })
+	console.log('PASS reopening actual completed tool history performs no task, project, or label reads and keeps a newer task edit')
 } catch (error) {
 	await page.screenshot({ path: join(evidence, 'board-tasks-failure.png') })
 	throw error
