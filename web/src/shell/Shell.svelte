@@ -20,6 +20,7 @@
 	import { onMount, untrack, flushSync, tick } from 'svelte'
 	import { MediaQuery } from 'svelte/reactivity'
 	import RailProjects from './RailProjects.svelte'
+	import FilterRail from '../filters/FilterRail.svelte'
 	import RailSize from './RailSize.svelte'
 	import { getNativeAndroidClientInfo, openNativeAndroidClientSettings } from '../native/bridge'
 	import { provideTracking } from '../time/gate'
@@ -716,6 +717,15 @@
 				</button>
 			</div>
 		{:else}
+			{#if !session.guest}
+				<FilterRail
+					{zh}
+					projects={projects.data ?? []}
+					current={route.name === 'filters' ? route.project : null}
+					{session}
+					{go}
+				/>
+			{/if}
 			<RailProjects {zh} projects={active} current={project?.id} {session} {go} />
 		{/if}
 	{/if}
