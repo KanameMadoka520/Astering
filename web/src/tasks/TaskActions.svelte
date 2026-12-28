@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { shortcut } from '../board/shortcut'
+	import { onMount } from 'svelte'
+	import { takeProject } from '../board/projectDrop'
 	import { CopyPlus, FolderInput, Trash2 } from '@lucide/svelte'
 	import { patchTasksRead, tasksDelete, tasksDuplicate } from '@sdk/sdk.gen'
 	import OnDemand from './OnDemand.svelte'
@@ -31,6 +33,13 @@
 
 	let chosen = $state(0),
 		search = $state('')
+	let dropped = $state(0)
+	onMount(() => {
+		const destination = takeProject(board, task)
+		if (!destination) return
+		prepare('move')
+		if (target?.action === 'move') chosen = dropped = destination
+	})
 	function prepare(action: 'move' | 'delete' | 'duplicate') {
 		message = ''
 		if (busy || !board.editableDetail(task) || (action === 'move' && session.guest)) return
@@ -44,7 +53,7 @@
 			message = zh ? '请等任务详情加载完成。' : 'Wait for the task details to load.'
 			return
 		}
-		chosen = 0
+		chosen = dropped = 0
 		search = ''
 		target = { action, id: task.id, project: task.project_id, title: task.title ?? '', updated: task.updated }
 	}
@@ -171,7 +180,11 @@
 			{const term = $derived(search.trim().toLocaleLowerCase())}
 			{const results = $derived(
 				destinations
-					.filter((p) => !term || [p.id, p.identifier, p.title].join(' ').toLocaleLowerCase().includes(term))
+					.filter((p) =>
+						dropped
+							? p.id === dropped
+							: !term || [p.id, p.identifier, p.title].join(' ').toLocaleLowerCase().includes(term),
+					)
 					.slice(0, 40),
 			)}
 			{const destination = $derived(
@@ -224,9 +237,13 @@
 						<button class="action" onclick={() => projects.refetch()}>
 							{zh ? '重试加载项目' : 'Reload projects'}
 						</button>
+					{:else if dropped && !destination}
+						<p role="alert">
+							{zh ? '目标项目不可用，请检查访问权限。' : 'Destination unavailable. Check your access.'}
+						</p>
 					{:else if !destinations.length}
 						<p>{zh ? '暂无其他可写入的项目。' : 'No other writable projects.'}</p>
-					{:else}
+					{:else if !dropped}
 						<label>
 							{zh ? '查找目标项目' : 'Find destination'}
 							<input
@@ -258,10 +275,10 @@
 									? '最多显示前 40 项，输入关键词可以缩小范围。'
 									: 'Showing the first 40 matches. Type to narrow the list.'}
 							</small>{/if}
-						{#if destination}<p role="status">
-								{zh ? '将移入' : 'Moving to'} <strong>{destination.title}</strong> · #{destination.id}
-							</p>{/if}
 					{/if}
+					{#if destination}<p role="status">
+							{zh ? '将移入' : 'Moving to'} <strong>{destination.title}</strong> · #{destination.id}
+						</p>{/if}
 				{:else}
 					<p>
 						{zh

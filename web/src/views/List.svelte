@@ -20,6 +20,7 @@
 	import { localParents, parentInfo, projectLabel } from './tree'
 	import { groupRows, plainRow, hasId, trail, type Card } from '../board/hierarchy'
 	import { dueTime, completed, safeColor } from '../board/cards'
+	import { clearProject, dropProject, highlightProject } from '../board/projectDrop'
 	import type { BoardModel } from '../board/model.svelte'
 	import type { Session } from '../core/session'
 	import { taskParams, type Params } from './filters'
@@ -66,11 +67,20 @@
 	let error = $derived(board.errors.get('position'))
 	let grip = $state<{ index: number; target: number; top: number; left: number; width: number; y: number }>()
 	let start:
-		| { button: HTMLButtonElement; index: number; pointer: number; y: number; x: number; items: Card[] }
+		| {
+				button: HTMLButtonElement
+				index: number
+				pointer: number
+				y: number
+				x: number
+				items: Card[]
+				title?: Card
+		  }
 		| undefined
 	let mouseY = 0
 	let animation = 0
 	let suppress = false
+	let traveling = false
 	let suppressTimer: ReturnType<typeof setTimeout>
 
 	function toggle(id: number) {
@@ -137,11 +147,18 @@
 			scroll?.querySelector<HTMLButtonElement>('[data-open="' + task.id + '"]')?.focus()
 		}
 	}
-	function begin(e: PointerEvent, index: number) {
-		if (e.button !== 0 || !e.isPrimary || busy || !orderable || start) return
+	function begin(e: PointerEvent, index: number, title?: Card) {
+		if (e.button !== 0 || !e.isPrimary || busy || (!orderable && !title) || start) return
+		if (
+			title &&
+			(e.pointerType !== 'mouse' ||
+				!board.editable(title) ||
+				!document.querySelector('#rail.expanded [data-project-drop]'))
+		)
+			return
 		const button = e.currentTarget as HTMLButtonElement
 		button.setPointerCapture(e.pointerId)
-		start = { button, index, pointer: e.pointerId, x: e.clientX, y: e.clientY, items: tasks }
+		start = { button, index, pointer: e.pointerId, x: e.clientX, y: e.clientY, items: tasks, title }
 		suppress = false
 		clearTimeout(suppressTimer)
 	}
@@ -190,24 +207,35 @@
 	}
 	function drag(e: PointerEvent) {
 		if (!start || start.pointer !== e.pointerId) return
-		if (!grip && Math.hypot(e.clientX - start.x, e.clientY - start.y) < 5) return
+		if (!grip && !traveling && Math.hypot(e.clientX - start.x, e.clientY - start.y) < 5) return
+		traveling = true
+		highlightProject(board, start.title ?? start.items[start.index], e.clientX, e.clientY)
+		if (start.title) return
 		mouseY = e.clientY
 		if (!animation) animation = requestAnimationFrame(frame)
 	}
 	function cancel() {
+		clearProject(board)
 		if (animation) cancelAnimationFrame(animation)
 		animation = 0
 		const old = start
 		start = undefined
 		if (old?.button.hasPointerCapture(old.pointer)) old.button.releasePointerCapture(old.pointer)
-		if (grip) {
+		if (grip || traveling) {
 			suppress = true
 			suppressTimer = setTimeout(() => (suppress = false), 300)
 		}
+		traveling = false
 		grip = undefined
 	}
 	function finish(e: PointerEvent) {
 		if (!start || start.pointer !== e.pointerId) return
+		const rail = traveling && start.items === tasks && (start.title ?? start.items[start.index])
+		if (rail && (start.title || document.elementFromPoint(e.clientX, e.clientY)?.closest('#rail'))) {
+			cancel()
+			dropProject(board, rail, e.clientX, e.clientY)
+			return
+		}
 		if (animation) {
 			cancelAnimationFrame(animation)
 			mouseY = e.clientY
@@ -354,7 +382,16 @@
 									<button
 										class="name"
 										data-open={task.id}
-										onclick={() => board.open(board.lanes[0], task)}
+										onpointerdown={(e) => {
+											if (!locked) begin(e, i, task)
+										}}
+										onpointermove={drag}
+										onlostpointercapture={cancel}
+										onpointercancel={cancel}
+										onpointerup={finish}
+										onclick={(e) => {
+											if (!suppress || !e.detail) board.open(board.lanes[0], task)
+										}}
 										onkeydown={(e) => {
 											if (!locked && e.key === 'F2') {
 												e.preventDefault()

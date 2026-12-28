@@ -1,4 +1,5 @@
 import { blockedMove, dropAnchor } from './cards'
+import { clearProject, dropProject, highlightProject } from './projectDrop'
 import type { BoardModel, Column } from './model.svelte'
 import type { Card, Lane } from './hierarchy'
 
@@ -110,7 +111,11 @@ export class BoardDrag {
 		this.hint = ''
 		const root = source.root
 		const rect = root.getBoundingClientRect()
-		if (this.y < rect.top || this.y > rect.bottom || this.x < rect.left || this.x > rect.right) return false
+		if (this.y < rect.top || this.y > rect.bottom || this.x < rect.left || this.x > rect.right) {
+			highlightProject(this.board, source.task, this.x, this.y)
+			return false
+		}
+		clearProject(this.board)
 		const viewport = document
 			.elementFromPoint(this.x, this.y)
 			?.closest('[data-lane]')
@@ -171,6 +176,7 @@ export class BoardDrag {
 		const current = source.columns === this.board.columns
 		this.cancel()
 		if (!current) this.board.inform('stale')
+		else if (!mark && this.board.orderable) dropProject(this.board, source.task, this.x, this.y)
 		else if (mark && this.board.orderable) {
 			void this.board.move(source.task, source.lane.id, mark.lane, mark.before).then((saved) => {
 				if (saved && document.activeElement === document.body) {
@@ -181,6 +187,7 @@ export class BoardDrag {
 	}
 
 	cancel = () => {
+		clearProject(this.board)
 		if (this.moving) {
 			this.suppress = true
 			this.clearClick = window.setTimeout(() => {

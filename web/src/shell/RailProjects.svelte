@@ -70,7 +70,14 @@
 	<div bind:this={links}>
 		{#each page.rows as p (p.id)}
 			{const href = $derived(projectURL(p, settings))}
-			<a aria-current={current === p.id ? 'page' : undefined} {href} onclick={(e) => go(e, href)}>
+			<a
+				aria-current={current === p.id ? 'page' : undefined}
+				data-project-drop={p.id && p.id > 0 && !p.is_archived && (p.max_permission ?? 0) >= 1
+					? p.id
+					: undefined}
+				{href}
+				onclick={(e) => go(e, href)}
+			>
 				<span>{p.identifier || '#' + p.id}</span>{p.title}
 			</a>
 		{/each}
@@ -78,6 +85,11 @@
 </section>
 
 <style>
+	.shortcuts a:global([data-dropping]) {
+		outline: 2px solid var(--ink);
+		background: var(--accent);
+		color: var(--hot);
+	}
 	section {
 		margin: 8px 0;
 		border-top: 1px solid var(--line);
