@@ -16,6 +16,8 @@ EXTENSIONS = {
     "credits": {".txt"},
     "images": {".svg", ".png", ".webp", ".ico"},
 }
+PDF_FONT = re.compile(r"site/assets/NotoSansSC-[a-zA-Z0-9_-]{8}\.ttf")
+PDF_FONT_SHA256 = "a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da"
 MAX_BYTES = 512 * 1024 * 1024
 
 
@@ -43,7 +45,12 @@ def allowed(name):
         return False
     if len(parts) == 2:
         return parts[1] in WEB_FILES
-    return PurePosixPath(name).suffix in EXTENSIONS.get(parts[1], set())
+    return PDF_FONT.fullmatch(name) is not None or PurePosixPath(name).suffix in EXTENSIONS.get(parts[1], set())
+
+
+def verify_pdf_font(name, checksum):
+    if PDF_FONT.fullmatch(name):
+        check(checksum == PDF_FONT_SHA256, "Unexpected PDF font checksum")
 
 
 def describe(root):
@@ -54,7 +61,9 @@ def describe(root):
             continue
         name = item.relative_to(root).as_posix()
         check(item.is_file() and allowed(name), f"Invalid runtime entry {name}")
-        files[name] = {"size": item.stat().st_size, "sha256": sha(item)}
+        checksum = sha(item)
+        verify_pdf_font(name, checksum)
+        files[name] = {"size": item.stat().st_size, "sha256": checksum}
     return files
 
 
@@ -75,6 +84,8 @@ def verify_site(site, version):
     for resource in vite.values():
         for path in [resource["file"], *resource.get("css", []), *resource.get("assets", [])]:
             check(allowed("site/" + path) and (site / path).is_file(), f"Missing Vite asset {path}")
+            if PDF_FONT.fullmatch("site/" + path):
+                verify_pdf_font("site/" + path, sha(site / path))
         for key in resource.get("imports", []) + resource.get("dynamicImports", []):
             check(key in vite, "Missing Vite module")
     html = (site / "index.html").read_text()
@@ -142,7 +153,9 @@ def verify(path, revision, digest=None):
                 checksum = hashlib.sha256()
                 for block in iter(lambda: body.read(65536), b""):
                     checksum.update(block)
-                files[name] = {"size": member.size, "sha256": checksum.hexdigest()}
+                file_digest = checksum.hexdigest()
+                verify_pdf_font(name, file_digest)
+                files[name] = {"size": member.size, "sha256": file_digest}
     check(record is not None and record["schema"] == SCHEMA, "Unknown archive format")
     check(record["revision"] == revision and record["epoch"] == epoch, "Wrong source snapshot")
     required = (ROOT_FILES - {"RECORD.json"}) | {"site/" + name for name in WEB_FILES}

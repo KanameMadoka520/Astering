@@ -179,6 +179,10 @@
 		void tick().then(() => modal?.querySelector<HTMLInputElement>('input')?.focus())
 	}
 	function explain(error: unknown) {
+		if (command === 'export' && error instanceof RangeError && error.message === 'export_limit')
+			return zh
+				? '这段会话超出 PDF 下载上限。可尝试打印或导出 ZIP。'
+				: 'This conversation exceeds the PDF download limit. Try printing or exporting a ZIP.'
 		if (error instanceof RangeError)
 			return zh
 				? '图片总量超出浏览器排版容量，请改用 ZIP 导出。'
@@ -419,16 +423,22 @@
 			dragging = flag
 		})
 	}
-	function output(format: api.Format | 'pdf') {
+	function output(format: api.Format | 'pdf' | 'print') {
 		const selected = chat
 		if (!selected?.id) return
 		const key = selected.id
 		void run(async (signal, report) => {
-			if (format === 'pdf') {
+			if (format === 'print') {
 				const { transcript } = await import('./print')
 				await transcript(session, selected, zh, signal, (n, total) =>
 					report((zh ? '排版中 ' : 'Preparing ') + n + ' / ' + total),
 				)
+			} else if (format === 'pdf') {
+				const { downloadPdf } = await import('./pdf')
+				const blob = await downloadPdf(session, key, zh, signal, report)
+				signal.throwIfAborted()
+				session.check()
+				if (id === key) api.save(blob, 'conversation-' + key + '.pdf')
 			} else {
 				report(zh ? '正在准备文件…' : 'Preparing file…')
 				const blob = await api.exportFile(session, key, format, signal, (bytes, total, rate) =>
@@ -845,6 +855,9 @@
 				<FileDown size={17} /> JSON
 			</button>
 			<button class="action" disabled={working} onclick={() => output('pdf')}>
+				<FileDown size={17} />{zh ? '下载 PDF' : 'Download PDF'}
+			</button>
+			<button class="action" disabled={working} onclick={() => output('print')}>
 				<Printer size={17} />{zh ? '打印或保存为 PDF' : 'Print or save as PDF'}
 			</button>
 		{:else if command === 'upload' && files.length}

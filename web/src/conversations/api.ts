@@ -231,6 +231,7 @@ export async function exportFile(
 	format: Format,
 	signal: AbortSignal,
 	progress: Progress,
+	limit = Infinity,
 ): Promise<Blob> {
 	const { response } = await sdk.tcyAiConversationsExport({
 		client: session.client,
@@ -250,13 +251,15 @@ export async function exportFile(
 	let transferred = 0,
 		last = 0
 	try {
+		if (total && total > limit) throw new RangeError('export_limit')
 		while (true) {
 			const { done, value } = await bytes.read()
 			session.check()
 			signal.throwIfAborted()
 			if (done) break
-			chunks.push(value as Uint8Array<ArrayBuffer>)
 			transferred += value.length
+			if (transferred > limit) throw new RangeError('export_limit')
+			chunks.push(value as Uint8Array<ArrayBuffer>)
 			const now = performance.now()
 			if (now - last > 160) {
 				progress(transferred, total, (transferred * 1000) / Math.max(1, now - started))
@@ -265,8 +268,22 @@ export async function exportFile(
 		}
 		return new Blob(chunks, { type: response.headers.get('content-type') || 'application/octet-stream' })
 	} finally {
+		await bytes.cancel().catch(() => undefined)
 		bytes.releaseLock()
 	}
+}
+
+export async function verifyExportAccess(session: Session, id: string, signal: AbortSignal) {
+	const { response } = await sdk.tcyAiConversationsRead({
+		client: session.client,
+		path: { id },
+		signal,
+		cache: 'no-store',
+		parseAs: 'stream',
+	})
+	await response.body?.cancel()
+	session.check()
+	signal.throwIfAborted()
 }
 
 export function save(blob: Blob, name: string) {

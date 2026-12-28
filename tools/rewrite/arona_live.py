@@ -131,6 +131,7 @@ CHECKPOINTS = {
     "pending-draft": ["ready", "original model stream held for steering"],
     "landscape": ["ready", "finished profile", "finished drive", "finished rename", "finished export", "finished image"],
     "files": ["ready", "three original images and text attachment reached the model"],
+    "pdf": ["ready", "PDF fixture turn received two original private images"],
     "scope": [
         "ready", "mixed note read discovered", "mixed note read checked", "mixed note write hidden",
         "mixed note write refused", "mixed project write hidden", "mixed project write refused",
@@ -160,6 +161,25 @@ def verify_package(evidence):
             assert name in markdown
             assert sha256(archive.read(name)).hexdigest() == expected[Path(name).name]
     print("PASS ZIP JSON, Markdown links and original bytes match the single sent package", flush=True)
+
+
+def verify_pdf(evidence):
+    source = evidence / "conversation.pdf"
+    text = subprocess.check_output(["pdftotext", "-layout", str(source), "-"], text=True)
+    expected = [
+        "星图观测报告", "请保留可检索的中文", "观测图.png", "Unavailable attachment", "缺失图.png",
+        "中文检索记录", "可选文字保留", "图文", "已核对", "Unsent attachments",
+    ]
+    positions = [text.find(marker) for marker in expected]
+    assert -1 not in positions and positions == sorted(positions), "PDF text order or encoding is invalid"
+    assert text.count("观测图.png") == 2 and text.rfind("观测图.png") > positions[-1]
+    assert "blocked.png" not in text and "Synthetic font outage" not in text
+    lines = subprocess.check_output(["pdfimages", "-list", str(source)], text=True).splitlines()
+    figures = [line.split() for line in lines[2:]]
+    assert len(figures) == 2 and all(row[2:5] == ["image", "32", "32"] for row in figures)
+    assert figures[0][10:12] == figures[1][10:12], "The same image was embedded twice"
+    assert all(row[12:14] == ["96", "96"] for row in figures), "A small image was enlarged"
+    print("PASS searchable Chinese, ordered captions, one embedded image displayed twice and a missing-file label", flush=True)
 
 
 def main(suite):
@@ -200,7 +220,7 @@ def main(suite):
         documents = {"token": secret.encode()}
         program = PEER.read_text()
         if suite in (
-            "files", "landscape", "scope", "sources", "dock", "aloud", "shared-chat",
+            "files", "pdf", "landscape", "scope", "sources", "dock", "aloud", "shared-chat",
             "compass-edit", "note-create", "note-delete", "parallel", "web-background",
             "parallel-compact", "board-background", "automation-clock", "steer-recover", "runtime-timeline", "configuration",
             "project-grant", "segment-profile",
@@ -213,7 +233,7 @@ def main(suite):
                 id=CONNECTION, name="Isolated model", model="arona-lab", kind="chat",
                 protocol="openai-chat", base_url=BASE, api_key=secret,
             )
-            if suite in ("background", "files", "landscape"):
+            if suite in ("background", "files", "pdf", "landscape"):
                 connection["input_types"] = ["text", "image"]
             if suite in ("sources", "web-background"):
                 connection["web_search_protocol"] = "openai-chat"
@@ -279,6 +299,8 @@ def main(suite):
                 print("PASS private TLS provider checkpoints:", ", ".join(trace[1:]), flush=True)
                 if suite == "files":
                     verify_package(evidence)
+                if suite == "pdf":
+                    verify_pdf(evidence)
                 if suite == "configuration":
                     assert remote_events() == [
                         "ready", "initialize", "notifications/initialized", "tools/list", "tools/list", "close",

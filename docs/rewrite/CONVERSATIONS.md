@@ -90,7 +90,7 @@ nice -n 10 cargo test -p astering-conversations --all-features --lib owner_route
 
 入口 [Conversations.svelte](../../web/src/conversations/Conversations.svelte) 使用会话专属的 SDK 和内存查询缓存。目录分页、输入法组合完成后搜索、置顶、归档、改名、创建、分支、删除和刷新失败重试复用同一路由。手机目录从侧边展开，保留主导航入口。聊天正文按实际高度虚拟化，支持首轮、末轮和指定轮次定位。仅在当前回复末尾可见并且未被弹窗覆盖 800 毫秒后才提交对应版本的回执。对话变化、关闭页面或登录失效时放弃旧的界面更新。渲染 Markdown 前拒绝远程图片和原始 HTML，再应用 DOMPurify 白名单。外链在独立标签页打开。
 
-图片和通用文件按需读取。上传可批量选择转 WebP 或保留原件，显示文件序号和传输体积。下方运行界面已改用网盘选择器。JSON、Markdown、ZIP 使用服务端导出，PDF 调用浏览器的打印和保存功能，独立排版所有轮次，在附件原位置放置图片或不可用说明。浏览器测试检查打印前的文档内容，不操作系统打印对话框。此批检查覆盖已保存的聊天、分支及附件。运行界面的联测独立记录，真机、软键盘和长时间运行待验。
+图片和通用文件按需读取。上传可批量选择转 WebP 或保留原件，显示文件序号和传输体积。下方运行界面已改用网盘选择器。JSON、Markdown、ZIP 使用服务端导出。用户可直接下载 PDF，也可单独调用浏览器的打印和保存功能。两者排版所有轮次，在附件原位置放置图片或不可用说明。PDF 下载边界及权限复验见 [阿罗娜直接下载 PDF](ARONA-PDF.md)。系统打印对话框需要设备复验。此批检查覆盖已保存的聊天、分支及附件。运行界面的联测独立记录，真机、软键盘和长时间运行待验。
 
 使用 Go 生成的 1,000 轮密文和带图片的两轮记录，由实际 Rust 进程登录后查看。每次测试建立新的 PostgreSQL schema、文件目录、随机测试密码，API 只绑定回环地址的随机端口，Vite 独占 127.0.0.1:13786。Chromium、Firefox、WebKit 各通过中文 1440×885、390×800 和英文 320×800、430×800 四种视口，含深色。在这批固定样本首屏均只挂载 4 个 article，无横向溢出，最后一轮底部偏差 0 至 1 px。手机正文可用高度 668 px。每个引擎验证搜索、页面切换、首末定位与恶意媒体不加载，桌面场景另测未读回执、跳第 501 轮、前进后退、附件预览、打印前原图与缺图位置、JSON 下载、草稿上传移除、重命名和分支后删除。未模拟模型回复。日志保存在 `server/target/conversations-browser-{chromium2,firefox2,webkit5}.log`，截图在 `server/target/conversations-browser/<引擎>/`，其他检查见 `server/target/conversations-{svelte-final,vite-unit,clippy-ui}.log`。
 

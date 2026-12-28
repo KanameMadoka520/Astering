@@ -7,3 +7,5 @@
 - E005、E063、W003。`arona-files-trash2.exit=0` 将同一组完整操作复跑于 `arona-dock-ui1` 的 Chromium 320 像素视口，并从第二标签打开网盘原件。详情显示实际会话引用链接。确认移入回收站后，已有对话仍可读取原始字节并导出 ZIP 与 PDF。网盘有引用时禁用永久删除；新会话尝试引用该回收站文件时，原帐号收到 409，另一独立帐号收到拒绝，且新草稿未写入文件。删除原会话后，刷新网盘可见引用消失、永久删除操作重新可用；选择恢复后，原帐号下载到相同字节。测试没有执行网盘永久删除。
 
 旧版 `arona-attachments.spec.ts` 与 `arona-files.spec.ts` 执行的多次添加、格式保留、发送和打包检查在一段真实会话里串行验证。Gate196 的 `arona-package-live-chromium1.exit=0` 与 `arona-package-live-webkit1.exit=0` 将完整链路复跑于两个模拟触摸的 320 像素浏览器。两者都核对三张图可解码的打印文档，Chromium 还生成 PDF。预览失败后原位置恢复见 [既有验收](ARONA-FLOWS.md)。.81 通过浏览器内生成后直接下载 PDF。上述 3.0 打印流程证据使用应用打印文档及 Chromium 打印引擎。系统打印窗口和 Android 打印宿主另需设备验收。
+
+可直接下载的 PDF 另见 [阿罗娜 PDF 复验](ARONA-PDF.md)。

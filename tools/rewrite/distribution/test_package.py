@@ -1,4 +1,5 @@
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 
@@ -47,6 +48,9 @@ class Archives(unittest.TestCase):
             "site/credits/.token.txt",
             "site/assets/../x.js",
             "site/assets/a.js.map",
+            "site/assets/NotoSansSC.ttf",
+            "site/assets/other-ab123_cd.ttf",
+            "site/fonts/NotoSansSC-ab123_cd.ttf",
             "site/images/secret.js",
             "site/assets//a.js",
             "site/images/cookie.json",
@@ -55,10 +59,22 @@ class Archives(unittest.TestCase):
             self.assertFalse(allowed(path), path)
         for path in [
             "site/assets/util-EdA38.js",
+            "site/assets/NotoSansSC-ab123_cd.ttf",
             "site/images/brand/a.webp",
             "site/credits/three-LICENSE.txt",
         ]:
             self.assertTrue(allowed(path), path)
+
+    def test_pdf_font_bytes(self):
+        root = self.runtime("pdf")
+        name = "site/assets/NotoSansSC-ab123_cd.ttf"
+        font = root / name
+        font.write_text("not the approved font")
+        with self.assertRaisesRegex(ValueError, "PDF font checksum"):
+            describe(root)
+        source = Path(__file__).resolve().parents[3] / "frontend/public/fonts/NotoSansSC.ttf"
+        shutil.copyfile(source, font)
+        self.assertIn(name, describe(root))
 
     def test_no_links(self):
         root = self.runtime("linked")
