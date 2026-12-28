@@ -19,6 +19,7 @@
 		change,
 		disabled = false,
 		autoFocus = false,
+		position,
 	}: {
 		session?: Session
 		task: Card
@@ -28,6 +29,7 @@
 		change: (html: string) => void
 		disabled?: boolean
 		autoFocus?: boolean
+		position?: (editor: Editor) => void
 	} = $props()
 	const original = untrack(() => task)
 	const source = untrack(() => prepareBody(initial, original))
@@ -107,6 +109,7 @@
 		clean: () => source.html,
 		ready: (e: Editor) => {
 			editor = e
+			if (position && !disabled) position(e)
 			if (autoFocus && !disabled && (document.activeElement === document.body || !document.activeElement))
 				e.commands.focus('end')
 			const update = () => {

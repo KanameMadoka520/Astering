@@ -7,6 +7,7 @@
 	import { taskDraft } from './drafts'
 	import { stages, toggleItem } from './checklist'
 	import { prepareBody } from './media'
+	import { editPosition } from './editPosition'
 	import type { Session } from '../core/session'
 	import type { BoardModel } from '../board/model.svelte'
 	import type { Card } from '../board/hierarchy'
@@ -85,8 +86,23 @@
 		clearTimeout(timer)
 	})
 	let autoFocus = $state(false)
+	let position = $state.raw<ReturnType<typeof editPosition>>()
+	function doubleClick(node: HTMLElement) {
+		const edit = (event: MouseEvent) => {
+			if (active || !ready || pending || protectedText || recover !== null || (summary.total && grouped))
+				return
+			const target = editPosition(event)
+			if (!target) return
+			autoFocus = false
+			open()
+			position = target
+		}
+		node.addEventListener('dblclick', edit)
+		return () => node.removeEventListener('dblclick', edit)
+	}
 	function open(draft?: string, review = false) {
 		if (!ready || pending || protectedText) return
+		position = undefined
 		base = remote
 		body = initial = draft ?? remote
 		closeToggle = false
@@ -268,7 +284,7 @@
 <svelte:document onvisibilitychange={visibility} />
 
 {#if remote || ready || active || rescue !== null}
-	<section class="description" bind:this={box} aria-label={board.t('body')}>
+	<section class="description" bind:this={box} aria-label={board.t('body')} {@attach doubleClick}>
 		<div class="commands">
 			<strong>{board.t('body')}</strong>
 			{#if !active && summary.total}
@@ -343,6 +359,7 @@
 					<div {@attach composition}>
 						<editor.default
 							{autoFocus}
+							{position}
 							{task}
 							{session}
 							{lang}
