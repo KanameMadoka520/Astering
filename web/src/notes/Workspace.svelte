@@ -462,9 +462,15 @@
 				oninput={edit}
 				bind:value={form.title}
 			/>
-			<nav class="tabs" aria-label={zh ? '笔记分区' : 'Note sections'} bind:this={sectionBar}>
+			<nav
+				class="tabs"
+				data-note-sections={note.id}
+				aria-label={zh ? '笔记分区' : 'Note sections'}
+				bind:this={sectionBar}
+			>
 				<button
 					class="action"
+					data-voice-section="article"
 					aria-pressed={tab === 'article' && !preview}
 					aria-controls={panelID + '-article'}
 					onkeydown={(event) => sectionKey(event, 0)}
@@ -477,6 +483,7 @@
 				</button>
 				<button
 					class="action"
+					data-voice-section="preview"
 					aria-pressed={tab === 'article' && preview}
 					aria-controls={panelID + '-article'}
 					onkeydown={(event) => sectionKey(event, 1)}
@@ -489,6 +496,7 @@
 				</button>
 				<button
 					class="action"
+					data-voice-section="transcript"
 					aria-pressed={tab === 'transcript'}
 					aria-controls={expanded ? panelID + '-transcript' : undefined}
 					aria-describedby={recording ? panelID + '-recording' : undefined}
@@ -503,7 +511,7 @@
 					</span>{/if}
 				<span class="digits version">REV {base.revision} · {size(note.content_bytes)}</span>
 			</nav>
-			<div class={['panels', { source: tab === 'transcript' }]}>
+			<div class={['panels', { source: tab === 'transcript' }]} data-note-panel={note.id} data-active={tab}>
 				<div class="article" id={panelID + '-article'}>
 					{#if preview}
 						{#key retryRead}{#await openView('notes/Read', () => import('./Read.svelte'))}<div class="stage">
@@ -513,6 +521,7 @@
 								)}{/await}{/key}
 					{:else}
 						<textarea
+							data-voice-scroll="article"
 							aria-label={zh ? '笔记正文' : 'Article'}
 							spellcheck={false}
 							disabled={applying || deleting}

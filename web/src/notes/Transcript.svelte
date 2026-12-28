@@ -415,6 +415,7 @@
 {:else}
 	<div
 		class="rows"
+		data-voice-scroll="transcript"
 		bind:this={block}
 		aria-label={zh ? '原始分段' : 'Original segments'}
 		role="region"

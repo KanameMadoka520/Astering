@@ -6,6 +6,7 @@ import { projectIndex } from '../core/projects'
 import type { Library } from './language/resolve'
 import { noteFilters } from './language/noteLookup'
 import { currentProject } from './language/scope'
+import { directorySize } from '../notes/link'
 
 function items<T extends { id?: number; title?: string }>(list?: T[] | null) {
 	return (list ?? []).flatMap((item) =>
@@ -30,8 +31,9 @@ export function resources(session: Session, nav: Navigation, signal: AbortSignal
 		}))
 	}
 	const notes = async (page: number, q = '') => {
-		const { data } = await api.notesList({ ...base, query: { page, per_page: 30, q: q || undefined } })
-		return { items: items(data.items), more: page < (data.total_pages ?? 1) }
+		const { data } = await api.notesList({ ...base, query: { page, per_page: directorySize, q: q || undefined } })
+		const pages = data.total_pages ?? 1
+		return { items: items(data.items), more: page < pages, pages }
 	}
 	const documents: Library['documents'] = async (page, q, id, project) => {
 		if (page === 'note') {

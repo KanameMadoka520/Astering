@@ -5,6 +5,7 @@ import type { Session } from '../core/session'
 import { calendarDateAt, resolveCalendarWallTime } from '../calendar/calendar'
 import { calendarStep, defaultView, position } from '../calendar/position'
 import { resources } from './resources'
+import { locateNote } from '../notes/directory'
 import { returnPath, type VoiceTrail } from './trail'
 import { parseCommand, type Command, type Destination, type Target } from './language/parse'
 import { answerSelection } from './language/clarification'
@@ -172,8 +173,18 @@ export class Navigator {
 			project && view ? document.querySelector<HTMLElement>('main .ba-board[data-board]') : null
 		const activeLane = (board: HTMLElement | null) =>
 			Number(board?.querySelector<HTMLElement>('[data-station][aria-current="true"]')?.dataset.station)
-		const page = Math.max(1, Number(current.searchParams.get('page')) || 1)
 		const note = Number(/^\/notes\/(\d+)/.exec(current.pathname)?.[1]) || undefined
+		const switchSection = (section: 'article' | 'preview' | 'transcript'): Outcome => {
+			check()
+			if (!note) return { kind: 'noMatch' }
+			const tab = document.querySelector<HTMLButtonElement>(
+				`main .notebook [data-note-sections="${note}"] [data-voice-section="${section}"]`,
+			)
+			if (!tab || tab.disabled || tab.closest('[inert]')) return { kind: 'unsupported' }
+			if (tab.getAttribute('aria-pressed') === 'true') return { kind: 'already' }
+			tab.click()
+			return { kind: 'moved' }
+		}
 		const text = typeof input === 'string' ? input.trim() : this.pending
 		let confirmed = text
 		const prior = this.offered
@@ -247,6 +258,7 @@ export class Navigator {
 			if (!url) return { kind: 'unsupported' }
 			if (c.focus?.kind === 'column') return column(c.focus, url)
 			if (c.focus?.kind === 'noteSection') {
+				if (url.pathname === current.pathname && !c.focus.segmentId) return switchSection(c.focus.section)
 				url.searchParams.set('section', c.focus.section)
 				if (c.focus.segmentId) url.searchParams.set('segment', String(id(c.focus.segmentId)))
 			}
@@ -349,6 +361,13 @@ export class Navigator {
 						const station = activeLane(board)
 						if (Number.isSafeInteger(station))
 							panel = board.querySelector<HTMLElement>(`[data-viewport="${station}"]`)
+					} else if (surface === 'notes') {
+						const root = document.querySelector('main .notebook')
+						const active = note ? root?.querySelector<HTMLElement>(`[data-note-panel="${note}"]`) : root
+						const name = note ? active?.getAttribute('data-active') : 'library'
+						panel = active?.querySelector<HTMLElement>(`[data-voice-scroll="${name}"]`)
+						if (!panel?.clientHeight || panel.scrollHeight <= panel.clientHeight)
+							return { kind: 'unsupported' }
 					} else {
 						const root = document.querySelector('main')
 						panel = [...(root?.querySelectorAll<HTMLElement>(':scope > *,[data-voice-scroll]') ?? [])].find(
@@ -376,26 +395,14 @@ export class Navigator {
 					return next ? open(next, 'calendar') : { kind: 'invalidDate' }
 				}
 				case 'noteSection':
-					return note ? target({ page: 'note', subject: '#' + note, focus: command }) : { kind: 'noMatch' }
+					return switchSection(command.section)
 				case 'noteStep':
 				case 'noteIndex':
 				case 'notePage': {
-					let next = command.kind === 'notePage' ? command.page : page
-					let index = command.kind === 'noteIndex' ? command.position - 1 : 0
-					if (command.kind === 'noteStep' && command.unit === 'page') next += command.direction
-					if (next < 1 || next > 10000 || !Number.isInteger(next)) return { kind: 'noMatch' }
-					const data = await notes(next)
-					if (command.kind === 'notePage' || (command.kind === 'noteStep' && command.unit === 'page'))
-						return data.items.length
-							? open(new URL('/notes?page=' + next, base), 'notes')
-							: { kind: 'noMatch' }
-					if (command.kind === 'noteStep') {
-						index = data.items.findIndex((n) => n.id === note)
-						if (index < 0) return { kind: 'noMatch' }
-						index += command.direction
-					}
-					const item = data.items[index]
-					return item ? open(new URL('/notes/' + item.id, base), 'note', item.title) : { kind: 'noMatch' }
+					const selection = await locateNote(command, session, surface === 'notes', notes, check)
+					return selection
+						? open(new URL(selection.path, base), selection.page, selection.label)
+						: { kind: 'noMatch' }
 				}
 				default:
 					return { kind: 'clarify' }

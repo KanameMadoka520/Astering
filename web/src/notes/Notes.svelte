@@ -21,6 +21,7 @@
 	import { size } from '../drive/model'
 	import { zoneFor, localDate } from '../history/dates'
 	import { add, library, noteQuery } from './api'
+	import { attachDirectory } from './directory'
 	import { dateTime, target, pageParam, isId, searchBody, type Lookup, type Context } from './model'
 	import Workspace from './Workspace.svelte'
 	import Cover from './Cover.svelte'
@@ -72,6 +73,42 @@
 	let listing = $state<HTMLElement>()
 	const life = new AbortController()
 	onDestroy(() => life.abort())
+	const ready = () =>
+		!life.signal.aborted &&
+		!creating &&
+		!searching &&
+		field === q &&
+		!invalid &&
+		!directories.isFetching &&
+		!directories.isError &&
+		!denied
+	attachDirectory(
+		untrack(() => session),
+		() => {
+			const visible = directories.data
+			if (!ready() || !visible) return
+			const active = id,
+				origin = page,
+				text = needle,
+				pins = pinned,
+				filter = extended
+			return {
+				visible,
+				page: origin,
+				active,
+				load: (n) => session.cache.fetchQuery(library(session, n, text, pins, filter)),
+				current: () =>
+					ready() &&
+					id === active &&
+					page === origin &&
+					needle === text &&
+					pinned === pins &&
+					extended === filter &&
+					directories.data === visible,
+			}
+		},
+		life.signal,
+	)
 	$effect(() => {
 		page = start
 	})
@@ -202,7 +239,12 @@
 			>
 				{lookup.first}{lookup.last !== lookup.first ? ' – ' + lookup.last : ''}<X size={15} />
 			</button>{/if}
-		<div class="directory" bind:this={listing} aria-busy={directories.isFetching}>
+		<div
+			class="directory"
+			data-voice-scroll={!id ? 'library' : undefined}
+			bind:this={listing}
+			aria-busy={directories.isFetching}
+		>
 			{#if invalid}<p class="issue">
 					{zh
 						? '搜索词最多 240 字，请检查日期与转录条件。'

@@ -103,3 +103,10 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/private_realtime.py \
 - `tools/rewrite/browser_apps.py spoken-draft` 对照旧版两个场景。`dual-draft206a-chromium` 复现未配置模型时无法起草，`dual-draft207a-chromium` 截图发现被挡下的敏感指令仍会回显。最终 `dual-draft208a-chromium` 双版和候选 `dual-draft208b-webkit`、`dual-draft208c-firefox` 均通过，候选构建、Worker 与类型检查通过，零类型告警。
 - 320×730 英文实际新建笔记后从带查询页面加入文字和链接，确认按钮同列、至少 44px、可触及，任务和模型无写入。390×844 中文保留已有未发稿，敏感命令不提供草稿，连续两次按段追加，未发出模型请求，URL 无指令文本。同文档完成。测试从文字指令入口开始，旧版本仅代入启用意图的能力开关。
 - .81 在该情景下刷新后自行恢复草稿。候选默认把草稿留在登录会话的内存里，确认式单次刷新另见 [安装和更新](INSTALLATION.md)。本组未启用真实麦克风，未将常规强刷后的持久化计为同等行为。
+
+### E054　以实际笔记列表为准
+
+旧版 `voice-control.spec.ts` 的筛选、长文阅读、跨页三组用例在 `web/tests/voice-notes.mjs` 使用隔离用户、真实目录和正文，无 ASR。命令从转写后的文字开始。创建置顶、同名片段和不命中三篇，筛选后无权跨出结果。旧候选 pw208 在“下一篇”落到筛选外的第三篇（`dual-vnotes210base-chromium`）。现在只读当前会话挂载的目录，当前可见页不发请求，跨页按原筛选查目标页，未就绪、切号、卸载、选项变化或越界就停止。转录命中沿用页面的分句链接。正文、预览和转录操作用当前工作区按钮，滚动只作用在活动面板。
+
+- .81 Chromium 1440 英文和 390 中文重跑 `dual-vnotes210old3-chromium` 通过。初轮 38 篇达不到原版分页，改为 59 篇。第二轮将只读 POST /notes/lookup 错算为业务写入，纠正时仅排除这个读取请求。
+- 候选 opt158 + pw210 的 Chromium、WebKit、Firefox（`dual-vnotes210a-chromium`、`210b-webkit`、`210c-firefox`）同两宽均通过。桌面实测筛选、错误页码不动、第二页首篇向前跨页再回；两宽实测长文和分区、同文档、零模型请求与笔记写入。候选额外验证筛选时零无条件目录读取、预览也滚动。目录单测 6 项，构建和类型检查通过。

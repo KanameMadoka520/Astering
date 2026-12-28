@@ -1,6 +1,7 @@
 import * as sdk from '@sdk/sdk.gen'
 import type { AsterNoteLookupBodyWritable, AsterNoteSegmentWritable, AsterNote } from '@sdk/types.gen'
 import type { Session } from '../core/session'
+import { directorySize } from './link'
 import { article, segment, isId, type Page, type Text, type Article } from './model'
 export const record = (id: number) => ['notes', 'record', id] as const
 const lists = ['notes', 'list'] as const
@@ -26,7 +27,7 @@ export function library(
 				? await sdk.notesLookup({ ...options, body: filter })
 				: await sdk.notesList({
 						...options,
-						query: { page, per_page: 30, q: q || undefined, pinned: pinned ? 'true' : undefined },
+						query: { page, per_page: directorySize, q: q || undefined, pinned: pinned ? 'true' : undefined },
 					})
 			guard(session, signal)
 			const items: AsterNote[] = (data.items ?? []).filter((n) => isId(n.id))

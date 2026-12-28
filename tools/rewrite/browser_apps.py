@@ -33,6 +33,7 @@ FLOWS = {
     "dayBoard": "appearance-pages.mjs",
     "spoken": "appearance-pages.mjs",
     "spoken-draft": "appearance-pages.mjs",
+    "spoken-notes": "appearance-pages.mjs",
     "largeType": "appearance-pages.mjs",
     "driveAccess": "appearance-pages.mjs",
     "driveWait": "appearance-pages.mjs",
@@ -99,7 +100,9 @@ def main():
     args = parser.parse_args()
     if args.isolated and (
         args.engine != "chromium"
-        or args.flow not in ("start-reload", "dayBoard", "draft-reload", "shell", "spoken", "spoken-draft")
+        or args.flow not in (
+            "start-reload", "dayBoard", "draft-reload", "shell", "spoken", "spoken-draft", "spoken-notes"
+        )
     ):
         parser.error("--isolated is limited to Chromium functional tests using one loopback origin")
     verify_lab()
