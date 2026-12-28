@@ -185,3 +185,52 @@ pub(crate) async fn task_view(
     members(app, actor, db, p, v).await?.require(task)?;
     Ok(p)
 }
+
+/// Position edits are available in list and table views too, where there
+/// is no manual bucket for members() to join. A full repair must never
+/// renumber private positions that the current filter no longer selects.
+pub(crate) async fn position_scope(
+    app: &Application,
+    actor: &dyn Subject,
+    db: &mut PgConnection,
+    task: TaskId,
+    actual: ProjectId,
+    v: ViewId,
+) -> Result<Option<Vec<i64>>> {
+    let p = sqlx::query_scalar::<_, ProjectId>("SELECT project_id FROM project_views WHERE id=$1")
+        .bind(v)
+        .fetch_optional(&mut *db)
+        .await?
+        .ok_or_else(Problem::no_view)?;
+    if p == actual {
+        return Ok(None);
+    }
+    if p.0 >= -1 {
+        return Err(Problem::read_denied());
+    }
+    lock(db, actor, p).await?;
+    let preset = sqlx::query_scalar::<_, Option<Value>>(
+        "SELECT filter FROM project_views WHERE id=$1 AND project_id=$2",
+    )
+    .bind(v)
+    .bind(p)
+    .fetch_optional(&mut *db)
+    .await?
+    .ok_or_else(Problem::no_view)?;
+    let rule = filters::owned_rule(db, owner(actor)?, p).await?;
+    let ids = Access::load(db, actor).await?.ids();
+    let zone = tasks::timezone(db, app, actor, "").await?;
+    let mut query = QueryBuilder::new(
+        "SELECT t.id FROM tasks t WHERE t.deleted_at IS NULL AND t.project_id=ANY(",
+    );
+    query.push_bind(ids).push(")");
+    rule.apply(&mut query, Some(v), &zone)?;
+    if let Some(filter) = preset {
+        projection::apply(&mut query, &filter, v, &zone)?;
+    }
+    let members = query.build_query_scalar::<i64>().fetch_all(db).await?;
+    if !members.contains(&task.0) {
+        return Err(Problem::read_denied());
+    }
+    Ok(Some(members))
+}

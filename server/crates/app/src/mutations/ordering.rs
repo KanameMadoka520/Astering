@@ -62,21 +62,32 @@ pub(super) async fn prepend(
 #[derive(Deserialize)]
 pub struct Position {
     project_view_id: ViewId,
-    position: f64,
+    position: Option<f64>,
 }
 pub async fn position(
     State(app): State<Application>,
     actor: SharedActor,
     Path(id): Path<TaskId>,
-    NamedJson(req): NamedJson<Position>,
+    NamedJson(raw): NamedJson<Value>,
 ) -> Result<Json<Value>> {
-    let (mut tx, p) = begin_task(&app, &actor, id, None).await?;
-    let v = req.project_view_id;
-    let mut pos = req.position;
-    if !pos.is_finite() || pos < 0. {
+    if raw.as_object().is_none_or(|fields| {
+        fields.keys().any(|k| {
+            !matches!(
+                k.as_str(),
+                "$schema" | "task_id" | "project_view_id" | "position"
+            )
+        })
+    }) {
         return Err(Problem::invalid());
     }
-    board::saved::task_view(&app, &actor, &mut tx, id, p, v, true).await?;
+    let req: Position = serde_json::from_value(raw).map_err(|_| Problem::invalid())?;
+    let (mut tx, p) = begin_task(&app, &actor, id, None).await?;
+    let v = req.project_view_id;
+    let mut pos = req.position.unwrap_or_default();
+    if !pos.is_finite() {
+        return Err(Problem::invalid());
+    }
+    let members = board::saved::position_scope(&app, &actor, &mut tx, id, p, v).await?;
     sqlx::query(
         "INSERT INTO task_positions(task_id,project_view_id,position) VALUES ($1,$2,$3)
         ON CONFLICT(task_id,project_view_id) DO UPDATE SET position=excluded.position",
@@ -87,10 +98,26 @@ pub async fn position(
     .execute(&mut *tx)
     .await?;
     let crowded=sqlx::query_scalar::<_,bool>("SELECT exists(SELECT 1 FROM task_positions
-        WHERE task_id<>$1 AND project_view_id=$2 AND position BETWEEN $3::float8-0.01 AND $3::float8+0.01)")
-       .bind(id).bind(v).bind(pos).fetch_one(&mut *tx).await?;
+        WHERE task_id<>$1 AND project_view_id=$2 AND position BETWEEN $3::float8-0.01 AND $3::float8+0.01
+          AND ($4::bigint[] IS NULL OR task_id=ANY($4)))")
+       .bind(id).bind(v).bind(pos).bind(&members).fetch_one(&mut *tx).await?;
     if pos < 0.01 || crowded {
-        renumber(&mut tx, v).await?;
+        // .81 distributes a full repair across 2^32 and includes members
+        // without a position. Restrict both reads and writes to this view.
+        sqlx::query(
+            "INSERT INTO task_positions(task_id,project_view_id,position)
+          SELECT t.id,$1,4294967296::float8 / count(*) OVER () *
+             row_number() OVER (ORDER BY pos.position,t.id)
+          FROM tasks t LEFT JOIN task_positions pos ON t.id=pos.task_id AND pos.project_view_id=$1
+          WHERE t.deleted_at IS NULL AND
+                (($2::bigint[] IS NULL AND t.project_id=$3) OR t.id=ANY($2))
+          ON CONFLICT(task_id,project_view_id) DO UPDATE SET position=excluded.position",
+        )
+        .bind(v)
+        .bind(&members)
+        .bind(p)
+        .execute(&mut *tx)
+        .await?;
         pos = sqlx::query_scalar(
             "SELECT position FROM task_positions WHERE task_id=$1 AND project_view_id=$2",
         )

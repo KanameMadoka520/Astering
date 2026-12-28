@@ -1,17 +1,18 @@
 //! View edits share the project write lock with task insertion, moves,
 //! role changes and bucket deletion. No client-supplied parent is trusted.
 use super::*;
+mod input;
 use crate::object::NamedJson;
 use crate::{
     access::{Access, Tx},
-    mutations::Op,
+    board,
     tasks::filter,
 };
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 #[derive(Default, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub(super) struct Collection {
     s: String,
     sort_by: Option<Vec<String>>,
@@ -32,6 +33,7 @@ impl Collection {
     }
 }
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Column {
     #[serde(default)]
     title: String,
@@ -39,7 +41,7 @@ struct Column {
     filter: Option<Collection>,
 }
 #[derive(Default, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub(super) struct Fields {
     title: String,
     view_kind: Option<String>,
@@ -104,6 +106,9 @@ impl Fields {
     }
 }
 async fn admin(app: &Application, actor: &SharedActor, p: ProjectId) -> Result<Tx> {
+    if p.0 < -1 {
+        return board::saved::write(app, actor, p).await;
+    }
     let mut tx = app.write(actor, p).await?;
     if Access::load(&mut tx, actor).await?.permission(p)? != 2 {
         return Err(Problem::denied());
@@ -121,8 +126,9 @@ pub(super) async fn create(
     State(app): State<Application>,
     actor: SharedActor,
     Path(p): Path<ProjectId>,
-    NamedJson(mut f): NamedJson<Fields>,
+    NamedJson(raw): NamedJson<Value>,
 ) -> Result<(StatusCode, Json<Value>)> {
+    let mut f = input::fields(raw)?;
     let (kind, mode) = f.normalize(&Value::Null)?;
     let mut tx = admin(&app, &actor, p).await?;
     let v:ViewId=sqlx::query_scalar(
@@ -220,44 +226,7 @@ async fn resolve(db: &mut PgConnection, v: ViewId, id: i64, previous: i64) -> Re
 }
 enum Edit {
     Put(Fields),
-    Patch(Vec<Op>),
-}
-
-fn change(old: &Value, ops: Vec<Op>) -> Result<Fields> {
-    if ops.is_empty() || ops.len() > 64 {
-        return Err(Problem::invalid());
-    }
-    let mut next = old.clone();
-    for op in ops {
-        let key = op.path.strip_prefix('/').ok_or_else(Problem::invalid)?;
-        let slot = next.get_mut(key).ok_or_else(Problem::invalid)?;
-        if op.op == "test" {
-            if *slot != op.value && (slot.as_f64().is_none() || slot.as_f64() != op.value.as_f64())
-            {
-                return Err(Problem::conflict());
-            }
-            continue;
-        }
-        if !matches!(
-            key,
-            "title"
-                | "view_kind"
-                | "filter"
-                | "position"
-                | "bucket_configuration_mode"
-                | "bucket_configuration"
-                | "default_bucket_id"
-                | "done_bucket_id"
-        ) {
-            return Err(Problem::invalid());
-        }
-        match op.op.as_str() {
-            "replace" | "add" => *slot = op.value,
-            "remove" if matches!(key, "filter" | "bucket_configuration") => *slot = Value::Null,
-            _ => return Err(Problem::invalid()),
-        }
-    }
-    serde_json::from_value(next).map_err(|_| Problem::invalid())
+    Patch(Value),
 }
 
 async fn update(
@@ -270,7 +239,7 @@ async fn update(
     let old = one(&mut tx, p, v).await?;
     let mut f = match edit {
         Edit::Put(f) => f,
-        Edit::Patch(ops) => change(&old, ops)?,
+        Edit::Patch(ops) => input::change(&old, ops)?,
     };
     let (kind, mode) = f.normalize(&old)?;
     let default = resolve(
@@ -320,15 +289,15 @@ pub(super) async fn put(
     State(app): State<Application>,
     actor: SharedActor,
     Path(ids): Path<(ProjectId, ViewId)>,
-    NamedJson(fields): NamedJson<Fields>,
+    NamedJson(raw): NamedJson<Value>,
 ) -> Result<Json<Value>> {
-    update(app, actor, ids, Edit::Put(fields)).await
+    update(app, actor, ids, Edit::Put(input::fields(raw)?)).await
 }
 pub(super) async fn patch(
     State(app): State<Application>,
     actor: SharedActor,
     Path(ids): Path<(ProjectId, ViewId)>,
-    crate::partial::Edits(ops): crate::partial::Edits,
+    crate::partial::Document(ops): crate::partial::Document,
 ) -> Result<Json<Value>> {
     update(app, actor, ids, Edit::Patch(ops)).await
 }

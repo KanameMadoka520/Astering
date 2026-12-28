@@ -45,7 +45,12 @@ pub struct LaneView {
     pub default_id: BucketId,
     pub done_id: BucketId,
 }
-pub async fn manual(db: &mut PgConnection, p: ProjectId, v: ViewId) -> Result<LaneView> {
+async fn lane_view(
+    db: &mut PgConnection,
+    p: ProjectId,
+    v: ViewId,
+    manual: bool,
+) -> Result<LaneView> {
     let row = sqlx::query(
         "SELECT id,view_kind,bucket_configuration_mode,coalesce(default_bucket_id,0) default_id,
         coalesce(done_bucket_id,0) done_id FROM project_views WHERE id=$1 AND project_id=$2",
@@ -55,12 +60,17 @@ pub async fn manual(db: &mut PgConnection, p: ProjectId, v: ViewId) -> Result<La
     .fetch_optional(db)
     .await?
     .ok_or_else(Problem::no_view)?;
-    if row.try_get::<i32, _>("view_kind")? != 3
-        || row.try_get::<Option<i32>, _>("bucket_configuration_mode")? != Some(1)
+    if manual
+        && (row.try_get::<i32, _>("view_kind")? != 3
+            || row.try_get::<Option<i32>, _>("bucket_configuration_mode")? != Some(1))
     {
         return Err(Problem::unsupported());
     }
     Ok(sqlx::FromRow::from_row(&row)?)
+}
+
+pub async fn manual(db: &mut PgConnection, p: ProjectId, v: ViewId) -> Result<LaneView> {
+    lane_view(db, p, v, true).await
 }
 
 pub(crate) async fn buckets(db: &mut PgConnection, p: ProjectId, v: ViewId) -> Result<Vec<Value>> {
@@ -110,7 +120,7 @@ pub(crate) async fn list<S: Subject>(
     }
     let (mut tx, scope) = app.snapshot(&actor).await?;
     scope.permission(p)?;
-    manual(&mut tx, p, v).await?;
+    lane_view(&mut tx, p, v, false).await?;
     let items = buckets(&mut tx, p, v).await?;
     tx.commit().await?;
     let total = items.len() as i64;
@@ -129,11 +139,34 @@ pub(crate) struct Change {
     pub(crate) limit: Option<i64>,
 }
 impl Change {
+    fn request(raw: Value) -> Result<Self> {
+        let fields = raw.as_object().ok_or_else(Problem::invalid)?;
+        if fields.keys().any(|key| {
+            !matches!(
+                key.as_str(),
+                "$schema"
+                    | "id"
+                    | "title"
+                    | "project_view_id"
+                    | "tasks"
+                    | "count"
+                    | "limit"
+                    | "position"
+                    | "created"
+                    | "updated"
+                    | "created_by"
+            )
+        }) {
+            return Err(Problem::invalid());
+        }
+        serde_json::from_value(raw).map_err(|_| Problem::invalid())
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
-        if self.title.trim().is_empty()
-            || self.title.chars().count() > 250
+        if self.title.is_empty()
+            || self.title.contains('\0')
             || self.limit.is_some_and(|n| n < 0)
-            || self.position.is_some_and(|p| !p.is_finite() || p < 0.)
+            || self.position.is_some_and(|p| !p.is_finite())
         {
             return Err(Problem::invalid());
         }
@@ -145,8 +178,9 @@ async fn create(
     State(app): State<Application>,
     actor: SharedActor,
     Path((p, v)): Path<(ProjectId, ViewId)>,
-    NamedJson(req): NamedJson<Change>,
+    NamedJson(raw): NamedJson<Value>,
 ) -> Result<(StatusCode, Json<Value>)> {
+    let req = Change::request(raw)?;
     req.validate()?;
     let mut tx = saved::write(&app, &actor, p).await?;
 
@@ -167,13 +201,11 @@ pub(crate) async fn create_in(
     req: Change,
 ) -> Result<Value> {
     req.validate()?;
-    manual(db, p, v).await?;
-    let (n, last) = sqlx::query_as::<_, (i64, Option<f64>)>(
-        "SELECT count(*),max(position) FROM buckets WHERE project_view_id=$1",
-    )
-    .bind(v)
-    .fetch_one(&mut *db)
-    .await?;
+    lane_view(db, p, v, false).await?;
+    let n = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM buckets WHERE project_view_id=$1")
+        .bind(v)
+        .fetch_one(&mut *db)
+        .await?;
     if n >= 100 {
         return Err(Problem::Request(
             StatusCode::PRECONDITION_FAILED,
@@ -184,8 +216,14 @@ pub(crate) async fn create_in(
     let id:BucketId=sqlx::query_scalar(r#"INSERT INTO buckets (title,project_view_id,"limit",position,created_by_id,created,updated)
       VALUES ($1,$2,$3,$4,$5,now(),now()) RETURNING id"#)
         .bind(req.title).bind(v).bind(req.limit.unwrap_or_default())
-        .bind(req.position.filter(|v|*v>0.).unwrap_or_else(||last.unwrap_or_default()+100.)).bind(user)
+        .bind(req.position.unwrap_or_default()).bind(user)
         .fetch_one(&mut *db).await?;
+    if req.position.unwrap_or_default() == 0. {
+        sqlx::query("UPDATE buckets SET position=id::float8*65536 WHERE id=$1")
+            .bind(id)
+            .execute(&mut *db)
+            .await?;
+    }
     let item = bucket(db, p, v, id).await?;
 
     Ok(item)
@@ -195,8 +233,9 @@ async fn update(
     State(app): State<Application>,
     actor: SharedActor,
     Path((p, v, b)): Path<(ProjectId, ViewId, BucketId)>,
-    NamedJson(req): NamedJson<Change>,
+    NamedJson(raw): NamedJson<Value>,
 ) -> Result<Json<Value>> {
+    let req = Change::request(raw)?;
     req.validate()?;
     let mut tx = saved::write(&app, &actor, p).await?;
 
@@ -217,7 +256,7 @@ pub(crate) async fn update_in(
     req: Change,
 ) -> Result<Value> {
     req.validate()?;
-    manual(db, p, v).await?;
+    lane_view(db, p, v, false).await?;
     let rows=sqlx::query(r#"UPDATE buckets SET title=$3,position=coalesce($4,position),"limit"=coalesce($5,"limit"),updated=now()
       WHERE id=$1 AND project_view_id=$2"#).bind(b).bind(v).bind(req.title).bind(req.position).bind(req.limit).execute(&mut *db).await?;
     if rows.rows_affected() != 1 {
@@ -245,7 +284,7 @@ pub(crate) async fn remove_in(
     v: ViewId,
     b: BucketId,
 ) -> Result<BucketId> {
-    let view = manual(db, p, v).await?;
+    let view = lane_view(db, p, v, false).await?;
     let mut lanes = sqlx::query_scalar::<_, BucketId>(
         "SELECT id FROM buckets WHERE project_view_id=$1
          ORDER BY COALESCE(position,0),id FOR UPDATE",

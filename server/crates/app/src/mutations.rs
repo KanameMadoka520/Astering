@@ -327,8 +327,31 @@ pub async fn move_card(
     State(app): State<Application>,
     actor: SharedActor,
     Path((p, v, b)): Path<(ProjectId, ViewId, BucketId)>,
-    NamedJson(req): NamedJson<Move>,
+    NamedJson(raw): NamedJson<Value>,
 ) -> Result<Json<Value>> {
+    let fields = raw.as_object().ok_or_else(Problem::invalid)?;
+    if fields.keys().any(|key| {
+        !matches!(
+            key.as_str(),
+            "$schema"
+                | "task_id"
+                | "bucket_id"
+                | "project_view_id"
+                | "repeat_return_mode"
+                | "repeat_return_bucket_id"
+                | "from_bucket_id"
+                | "expected_done_at"
+                | "before_task_id"
+                | "bucket"
+                | "task"
+        )
+    }) || ["bucket", "task"]
+        .iter()
+        .any(|k| fields.get(*k).is_some_and(|v| !v.is_null()))
+    {
+        return Err(Problem::invalid());
+    }
+    let req: Move = serde_json::from_value(raw).map_err(|_| Problem::invalid())?;
     let id = req.task_id;
     let mut tx = begin_move(&app, &actor, id, p).await?;
 

@@ -84,8 +84,15 @@ async fn select(
     };
     let (mode,preset,config,title,default,done)=sqlx::query_as::<_,(i32,Option<Value>,Option<Value>,String,i64,i64)>(
         "SELECT coalesce(bucket_configuration_mode,0),filter,bucket_configuration,title,COALESCE(default_bucket_id,0),COALESCE(done_bucket_id,0) FROM project_views
-         WHERE id=$1 AND project_id=$2 AND view_kind=3")
+         WHERE id=$1 AND project_id=$2")
         .bind(v).bind(p).fetch_optional(&mut *tx).await?.ok_or_else(Problem::no_view)?;
+    if mode == 0 {
+        return Err(Problem::Request(
+            StatusCode::BAD_REQUEST,
+            0,
+            "This view has no buckets. Use the view task list.",
+        ));
+    }
     let view = json!({"id":v,"title":title,"default_bucket_id":default,"done_bucket_id":done,"bucket_configuration_mode":if mode==1{"manual"}else{"filter"}});
     let zone = tasks::timezone(&mut tx, app, actor, page.get("filter_timezone")).await?;
     zone.parse::<chrono_tz::Tz>()

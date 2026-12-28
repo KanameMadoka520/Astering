@@ -174,7 +174,10 @@ impl Snapshot {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Change {
+    #[serde(rename = "$schema", default)]
+    _schema: Option<serde::de::IgnoredAny>,
     task_ids: Vec<i64>,
     #[serde(default)]
     after_task_id: i64,
@@ -199,6 +202,9 @@ async fn read(
         "" => 0,
         val => val.parse().map_err(|_| Problem::invalid())?,
     };
+    if bucket < 0 || p.0 < 1 || v.0 < 1 {
+        return Err(Problem::invalid());
+    }
     let (mut tx, scope) = app.snapshot(&actor).await?;
     scope.permission(p)?;
     let snapshot = Snapshot::load(&mut tx, p, v, bucket).await?;
@@ -216,7 +222,9 @@ async fn update(
     Path((p, v)): Path<(ProjectId, ViewId)>,
     NamedJson(req): NamedJson<Change>,
 ) -> Result<Json<Value>> {
-    if !(1..=100).contains(&req.task_ids.len())
+    if p.0 < 1
+        || v.0 < 1
+        || !(1..=100).contains(&req.task_ids.len())
         || req.order_version.len() != 64
         || req.before_task_id < 0
         || req.after_task_id < 0
