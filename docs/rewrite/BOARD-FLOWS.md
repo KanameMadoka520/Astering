@@ -124,3 +124,11 @@ tools/rewrite/lab run flock "$L/interactive.lock" nice -n15 python3 -Bu tools/re
 `board-task-toolbar-after1` 退出 0。三组 320 的订阅、收藏、快捷键、复制标题和定位按钮中心均在同一行，五个按钮都处于视口内且高度至少 44 像素。只有任务详情在 360 像素及以下收起按钮文字。正向和反向 Tab 可让订阅按钮显示完整本地化提示，支持键盘空格取消订阅。三组都核对图标、`aria-pressed` 与真实接口的订阅状态同步。390 英文仍显示文字和原有单行工具布局。
 
 `board-task-toolbar-build1` 的生产构建、Worker TypeScript、Svelte 检查和 25 项单测均退出 0，Svelte 零错误零警告。截图位于 `$L/board-task-toolbar-{before4,after1}/candidate/`，候选另有 `task-toolbar-focus-320-*.png`。使用[浏览器脚本](../../tools/rewrite/board_parity_hierarchy.py)启动 `--case toolbar --version candidate`，分别传入构建前后的产物复跑。测试使用模拟触屏和网页根字号，实体设备、系统字号和软键盘仍需验证。[Android 对照](ANDROID.md)
+
+## E088、E103 列表边界与任务选栏
+
+`board-parity-edges-initial4` 使用独立 .81 和 gate169，在 Chromium 双版退出 0。1440 的着色项目确有 `rgb(0, 219, 96)` 导航色点，同项目的任务行不使用该颜色。用 55 条真实任务验证第一页的上一页不可用，尝试按下时 URL 和任务读取都不变。第二页显示第 55 条且不再显示第 1 条。不存在的项目实际接口在 .81 返回 404，候选返回 403，双版页面均说明不可用并可返回项目目录。
+
+同组从一个确实没有看板视图的项目打开任务，双版都不显示栏目选择。另一个手动看板的任务有 12 位夹具负责人。.81 在 1440 确认下拉菜单实际盖住移除按钮，用交叉区域的浏览器命中测试验证菜单在前，选栏后收起菜单。候选在 390 以原生选择框预选，预选阶段无写入。Tab 到确认按钮，按 Enter 后只发一次真实 PUT。从实际接口读取栏目更新和 12 位原负责人，两个版本都保持完成与日期动作。原生选择框的弹出界面由浏览器管理，候选检查正文按钮和键盘顺序。
+
+使用[双版启动器](../../tools/rewrite/board_parity_edges.py)和[浏览器步骤](../../web/tests/board-parity-edges.mjs)复跑。日志与退出码在 `$L/board-parity-edges-initial4.{log,exit}`，两版截图位于同名目录。早期运行修正了侧栏初始折叠、真实 403 状态及旧下拉与负责人区域未交叉的夹具。真实设备上的操作系统选择面板仍未验证。
