@@ -5,8 +5,13 @@
 	import type { BoardModel } from '../board/model.svelte'
 	import { zoneFor, localDate } from '../history/dates'
 	import { dateShift, isDay, zoned } from '../views/schedule'
-	import { monthGrid, otherMonth, dueOn } from './due'
-	let { board, task, close }: { board: BoardModel; task: Card; close: () => void } = $props()
+	import { monthGrid, otherMonth, dueOn, dueShortcuts } from './due'
+	let {
+		board,
+		task,
+		close,
+		confirmSelection = false,
+	}: { board: BoardModel; task: Card; close: () => void; confirmSelection?: boolean } = $props()
 	let dialog: HTMLDialogElement
 	const zh = $derived(board.props.lang === 'zh-CN')
 	const zone = $derived(zoneFor(board.props.timezone))
@@ -21,6 +26,14 @@
 	const title = $derived(zh ? '截止日期' : 'Due date')
 	let cursor = $state(untrack(() => (isDay(selected.slice(0, 10)) ? selected.slice(0, 10) : today)))
 	const days = $derived(monthGrid(cursor, start))
+	let staged = $state(untrack(() => confirmSelection))
+	let observedDate = $state(untrack(() => task.due_date))
+	let originalTime = $state(untrack(() => selected.slice(11, 16) || '23:59'))
+	let proposedDay = $state(untrack(() => selected.slice(0, 10)))
+	let proposedTime = $state(untrack(() => originalTime))
+	let highlightedDay = $derived(staged ? proposedDay : selected.slice(0, 10))
+	let timeInput = $state<HTMLInputElement>()
+	const quickDays = $derived(dueShortcuts(today, Number(clock.local(new Date().toISOString()).slice(11, 13))))
 	let error = $state('')
 	let outcome = $state('')
 	let outside = false
@@ -49,30 +62,68 @@
 			dialog.close()
 		}
 	})
-	async function choose(day: string) {
-		if (
-			busy ||
-			board.mask ||
-			board.props.session?.guest ||
-			!board.editableDetail(task) ||
-			board.props.detail?.id !== task.id ||
-			(!day && anchored)
-		)
-			return
+	function writable() {
+		return !busy && !board.mask && !board.props.session?.guest && board.editableDetail(task)
+	}
+	async function enterTime() {
+		if (!writable()) return
+		observedDate = task.due_date
+		originalTime = selected.slice(11, 16) || '23:59'
+		proposedTime = originalTime
+		proposedDay = selected.slice(0, 10) || cursor
+		error = ''
+		staged = true
+		await tick()
+		if (dialog.isConnected && dialog.open) timeInput?.focus()
+	}
+	async function save(day: string) {
+		if (!writable() || board.props.detail?.id !== task.id || (!day && anchored)) return
 		error = ''
 		outcome = ''
-		const due_date = dueOn(clock, day, task.due_date)
+		if (staged && task.due_date !== observedDate) {
+			error = zh ? '截止日期已更新。请关闭并重新打开选择器，查看最新日期。' : 'The deadline changed. Reopen this picker to see the latest date.'
+			return
+		}
+		const timeChanged = staged && proposedTime !== originalTime
+		const due_date = timeChanged && day ? clock.utc(day + 'T' + proposedTime) : dueOn(clock, day, task.due_date)
 		if (!due_date) {
 			error = zh
-				? '所选日期无法保留原时间，请在编辑任务中调整。'
-				: 'This date cannot keep the current local time. Choose a time in Edit task.'
+				? '所选日期的当地时间无效，请选择其他时间。'
+				: 'This local time is invalid on the selected date. Choose another time.'
 			return
 		}
 		if (day) cursor = day
-		if (due_date === task.due_date) return
+		if (due_date === task.due_date || (!day && !selected)) {
+			if (staged) dismiss()
+			return
+		}
 		const result = await board.run(key, () => board.props.onupdate(task, { due_date }), 'saved')
-		if (result) outcome = zh ? '已保存' : 'Saved'
+		if (!dialog.isConnected || !dialog.open) return
+		if (result && staged) dismiss()
+		else if (result) outcome = zh ? '已保存' : 'Saved'
 		else error = board.t(board.errors.get(key) ?? 'loadFailed')
+	}
+	function pick(day: string) {
+		if (!staged) {
+			void save(day)
+			return
+		}
+		if (!writable()) return
+		error = ''
+		proposedDay = day
+		if (day) cursor = day
+	}
+	function quickKey(event: KeyboardEvent, index: number, day: string) {
+		if (event.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+		if (event.key === 'Enter') {
+			event.preventDefault()
+			if (!event.repeat) void save(day)
+		}
+		if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+			event.preventDefault()
+			const offset = event.key === 'ArrowUp' ? -1 : 1
+			dialog.querySelectorAll<HTMLButtonElement>('[data-quick-date]')[index + offset]?.focus()
+		}
 	}
 	async function move(event: KeyboardEvent) {
 		const offset: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }
@@ -107,9 +158,46 @@
 				<X size={17} />
 			</button>
 		</header>
+		{#if staged}
+			<div class="quick" role="group" aria-label={zh ? '快速日期' : 'Quick dates'}>
+				{#each quickDays as option, index (option.day)}
+					<button
+						class="ba-control"
+						data-quick-date={option.day}
+						aria-pressed={option.day === proposedDay}
+						disabled={busy}
+						onclick={() => pick(option.day)}
+						onkeydown={(event) => quickKey(event, index, option.day)}
+					>{option.title[zh ? 1 : 0]}</button>
+				{/each}
+			</div>
+		{/if}
 		<div class="value">
-			<strong>{selected ? selected.replace('T', ' ').slice(0, 16) : zh ? '未设置' : 'Not set'}</strong>
-			<small>{zone} · {selected ? (zh ? '保留时间' : 'Keep time') : '23:59'}</small>
+			{#if staged}
+				<strong>{proposedDay || (zh ? '未设置' : 'Not set')}</strong>
+				<label>
+					{zh ? '时刻' : 'Time'}
+					<input
+						type="time"
+						bind:this={timeInput}
+						bind:value={proposedTime}
+						disabled={busy}
+						oninput={() => {
+							if (!proposedDay) proposedDay = cursor
+						}}
+						onkeydown={(event) => {
+							if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return
+							event.preventDefault()
+							if (!event.repeat) void save(proposedDay || cursor)
+						}}
+					/>
+				</label>
+				<small>{zone}</small>
+			{:else}
+				<strong>{selected ? selected.replace('T', ' ').slice(0, 16) : zh ? '未设置' : 'Not set'}</strong>
+				<button class="ba-control" onclick={enterTime} disabled={busy}>{zh ? '设置时刻' : 'Set time'}</button>
+				<small>{zone} · {selected ? (zh ? '保留时间' : 'Keep time') : '23:59'}</small>
+			{/if}
 		</div>
 		<div class="month">
 			<button
@@ -140,25 +228,27 @@
 					data-date={day}
 					tabindex={cursor === day ? 0 : -1}
 					aria-current={day === today ? 'date' : undefined}
-					aria-pressed={selected.startsWith(day)}
+					aria-pressed={highlightedDay === day}
 					aria-label={day}
 					aria-disabled={busy}
 					disabled={!isDay(day)}
 					onkeydown={move}
-					onclick={() => choose(day)}
+					onclick={() => pick(day)}
 				>
 					{Number(day.slice(-2))}
 				</button>
 			{/each}
 		</div>
 		<div class="actions">
-			<button class="ba-control" disabled={busy} onclick={() => choose(today)}>
-				{zh ? '今天' : 'Today'}
-			</button>
-			<button class="ba-control" disabled={busy} onclick={() => choose(dateShift(today, 1))}>
-				{zh ? '明天' : 'Tomorrow'}
-			</button>
-			<button class="ba-control" disabled={busy || !selected || anchored} onclick={() => choose('')}>
+			{#if !staged}
+				<button class="ba-control" disabled={busy} onclick={() => pick(today)}>
+					{zh ? '今天' : 'Today'}
+				</button>
+				<button class="ba-control" disabled={busy} onclick={() => pick(dateShift(today, 1))}>
+					{zh ? '明天' : 'Tomorrow'}
+				</button>
+			{/if}
+			<button class="ba-control" disabled={busy || !highlightedDay || anchored} onclick={() => pick('')}>
 				{zh ? '清除日期' : 'Clear date'}
 			</button>
 		</div>
@@ -170,7 +260,13 @@
 		{#if error}<span role="alert" class="ba-issue">{error}</span>{/if}
 		<footer>
 			<span role="status">{busy ? board.t('saving') : outcome}</span>
-			<button class="ba-control ba-solid" onclick={dismiss} disabled={busy}>{zh ? '完成' : 'Done'}</button>
+			{#if staged}
+				<button class="ba-control ba-solid" onclick={() => save(proposedDay)} disabled={busy}>
+					{zh ? '确认' : 'Confirm'}
+				</button>
+			{:else}
+				<button class="ba-control ba-solid" onclick={dismiss} disabled={busy}>{zh ? '完成' : 'Done'}</button>
+			{/if}
 		</footer>
 	</div>
 </dialog>
@@ -218,6 +314,26 @@
 		padding: 9px 0;
 		border-block: 1px solid var(--line);
 		font: 500 0.87rem var(--mono);
+	}
+	.quick {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 4px;
+	}
+	.quick [aria-pressed='true'] {
+		border-color: currentColor;
+	}
+	.value label {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+	}
+	.value input {
+		font: inherit;
+		color: var(--ink);
+		background: var(--surface);
+		border: 1px solid var(--line);
+		min-block-size: 32px;
 	}
 	small {
 		color: var(--muted);

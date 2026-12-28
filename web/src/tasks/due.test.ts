@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { zoned, EMPTY } from '../views/schedule'
-import { monthGrid, otherMonth, dueOn } from './due'
+import { monthGrid, otherMonth, dueOn, dueShortcuts } from './due'
 describe('task date sheet', () => {
 	it('starts on the configured weekday and clamps month jumps', () => {
 		expect(monthGrid('2026-02-11', 0)[0]).toBe('2026-02-01')
@@ -16,5 +16,14 @@ describe('task date sheet', () => {
 		expect(dueOn(clock, '2026-11-01', '2026-10-31T05:30:00Z')).toBeUndefined()
 		expect(dueOn(clock, '2026-03-08', EMPTY)).toBe('2026-03-09T03:59:00.000Z')
 		expect(dueOn(clock, '')).toBe(EMPTY)
+	})
+	it('keeps one shortcut per local day, skips elapsed choices and clamps month end', () => {
+		const friday = dueShortcuts('2026-01-30', 20)
+		expect(friday.slice(0, 2).map(({ day }) => day)).toEqual(['2026-01-30', '2026-01-31'])
+		expect(friday.filter(({ day }) => day === '2026-01-31')).toHaveLength(1)
+		expect(friday.at(-1)?.day).toBe('2026-02-28')
+		const lateSunday = dueShortcuts('2026-02-01', 21)
+		expect(lateSunday[0].day).toBe('2026-02-02')
+		expect(lateSunday).toContainEqual({ day: '2026-02-07', title: ['Next weekend', '下周末'] })
 	})
 })

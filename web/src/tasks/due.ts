@@ -19,3 +19,26 @@ export function dueOn(clock: Clock, day: string, current?: string) {
 	if (previous.startsWith(day)) return current
 	return clock.utc(day + (previous.slice(10) || 'T23:59:00'))
 }
+
+export function dueShortcuts(today: string, hour: number) {
+	const weekday = (tick(today) + 4) % 7
+	const saturday = (6 - weekday + 7) % 7
+	const nextMonth = otherMonth(today, 1)
+	const options = [
+		{ day: today, title: ['Today', '今天'] },
+		{ day: dateShift(today, 1), title: ['Tomorrow', '明天'] },
+		{ day: dateShift(today, (8 - weekday) % 7), title: ['Next Monday', '下周一'] },
+		{ day: dateShift(today, saturday % 6), title: ['This weekend', '本周末'] },
+		{ day: dateShift(today, weekday > 0 && weekday < 5 ? 2 : 0), title: ['Later this week', '本周晚些时候'] },
+		{ day: dateShift(today, 7), title: ['Next week', '下周'] },
+		{ day: dateShift(today, saturday + (weekday === 0 ? 0 : 7)), title: ['Next weekend', '下周末'] },
+		{ day: dateShift(nextMonth.slice(0, 8) + '01', -1), title: ['End of the month', '本月底'] },
+		{ day: nextMonth, title: ['In a month', '一个月后'] },
+	]
+	const shown = new Set<string>()
+	return options.filter(({ day }) => {
+		if (shown.has(day) || (day === today && hour >= 21)) return false
+		shown.add(day)
+		return true
+	})
+}

@@ -160,6 +160,7 @@
 	let propertyAttempt = $state(0)
 	let dateAttempt = $state(0)
 	let pickingDate = $state<number>()
+	let confirmDate = $state(false)
 	let dateTrigger = $state<HTMLButtonElement>()
 	async function closeDate() {
 		pickingDate = undefined
@@ -169,8 +170,17 @@
 	let startAt = $state<Property>()
 	function openProperty(field?: Property) {
 		if (!task || !writable || pending) return
+		if (field === 'due') {
+			openDueDate(true)
+			return
+		}
 		startAt = field
 		editingFields = task.id
+	}
+	function openDueDate(confirmSelection = false) {
+		if (!task || !writable || pending || board.mask || board.props.session?.guest || board.props.detail?.id !== task.id) return
+		confirmDate = confirmSelection
+		pickingDate = task.id
 	}
 	function favorite(current: Card) {
 		if (!board.editableDetail(current) || current.id !== task?.id || board.props.session?.guest || pending)
@@ -313,7 +323,7 @@
 								disabled={pending}
 								aria-haspopup="dialog"
 								bind:this={dateTrigger}
-								onclick={() => (pickingDate = current.id)}
+								onclick={() => openDueDate()}
 							>
 								<CalendarDays size={15} />{zh ? '截止日期' : 'Due date'}
 							</button>
@@ -322,7 +332,7 @@
 									{#await openView('tasks/DueDate', () => import('../tasks/DueDate.svelte'), dateAttempt > 0)}
 										<span role="status">{t('loading')}</span>
 									{:then picker}
-										<picker.default {board} task={current} close={closeDate} />
+										<picker.default {board} task={current} close={closeDate} confirmSelection={confirmDate} />
 									{:catch}
 										<span role="alert">{zh ? '无法加载日期选择器。' : 'Could not load the date picker.'}</span>
 										<button class="ba-control" data-retry-date disabled={!online} onclick={() => dateAttempt++}>

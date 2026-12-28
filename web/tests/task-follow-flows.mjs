@@ -43,8 +43,8 @@ async function actor(width, username = 'mapper') {
 	const { token } = await response.json()
 	const headers = { Authorization: 'Bearer ' + token }
 	async function send(path, options = {}) {
-		const { status = 200, ...init } = options
-		const type = init.method === 'PATCH' ? { 'Content-Type': 'application/json-patch+json' } : {}
+		const { status = 200, patchType = 'application/json-patch+json', ...init } = options
+		const type = init.method === 'PATCH' ? { 'Content-Type': patchType } : {}
 		const result = await ctx.request.fetch(api + path, { headers: { ...headers, ...type }, ...init })
 		assert(
 			[status].flat().includes(result.status()),
@@ -1053,6 +1053,162 @@ async function duplicateRecovery() {
 	}
 }
 
+async function dateShortcut() {
+	const owner = await actor(1440, 'reader')
+	const { p, ctx, create, read, shot } = owner
+	const { path } = await project(owner, 'Task deadline keyboard')
+	const task = await create(path + '/tasks', { title: 'Choose a deadline with the keyboard' })
+	const endpoint = taskPath(task)
+	const trigger = button(p, legacy ? 'Set Due Date' : 'Task shortcuts')
+	const picker = legacy ? p.locator('.datepicker-popup').filter({ visible: true }) : p.getByRole('dialog', { name: 'Due date', exact: true })
+	const writes = []
+	p.on('request', (request) => {
+		if (match(endpoint)(request.url()) && request.method() === 'PATCH') writes.push(request.method())
+	})
+	try {
+		await openPage(p, base + endpoint, trigger)
+		await expect(trigger).toBeVisible()
+		if (!legacy) {
+			await trigger.click()
+			const shortcuts = p.getByRole('dialog', { name: 'Task shortcuts', exact: true })
+			await shortcuts.getByRole('checkbox', { name: 'Enable single-key actions on this board' }).check()
+			await button(shortcuts, 'Back to task').click()
+			await expect(trigger).toBeFocused()
+		}
+		await trigger.press('d')
+		if (!legacy) {
+			await expect(picker.or(p.getByRole('dialog', { name: 'Edit task', exact: true })).first()).toBeVisible()
+			await shot('keyboard-date-opening')
+		}
+		await expect(picker).toBeVisible()
+		const options = legacy ? picker.locator('.datepicker__quick-select-date') : picker.locator('[data-quick-date]')
+		await expect(options.first()).toBeVisible()
+		await expect(options.first()).not.toBeFocused()
+		await p.keyboard.press('Tab')
+		await expect(options.first()).toBeFocused()
+		await p.keyboard.press('ArrowUp')
+		await expect(options.first()).toBeFocused()
+		await p.keyboard.press('ArrowDown')
+		await expect(options.nth(1)).toBeFocused()
+		assert.deepEqual(writes, [])
+		const saved = taskChange(p, endpoint)
+		await p.keyboard.press('Enter')
+		assert((await saved).ok())
+		await expect(picker).toHaveCount(0)
+		const stored = (await read(endpoint)).due_date
+		assert(stored && !stored.startsWith('0001-01-01'))
+		assert.deepEqual(writes, ['PATCH'])
+		if (!legacy) await expect(button(p, 'Due date')).toBeFocused()
+		await trigger.press('d')
+		await expect(picker).toBeVisible()
+		const time = legacy ? picker.getByRole('textbox', { name: 'Minutes', exact: true }) : picker.locator('input[type="time"]')
+		await time.fill(legacy ? '47' : '11:47')
+		assert.deepEqual(writes, ['PATCH'])
+		const timeSaved = taskChange(p, endpoint)
+		await time.press('Enter')
+		assert((await timeSaved).ok())
+		await expect(picker).toHaveCount(0)
+		const finalDate = (await read(endpoint)).due_date
+		assert.equal(new Date(finalDate).getUTCMinutes(), 47)
+		assert.deepEqual(writes, ['PATCH', 'PATCH'])
+		const reopened = legacy ? button(p, 'Set Due Date') : button(p, 'Due date')
+		await openPage(p, base + endpoint, reopened)
+		await expect(reopened).toBeVisible()
+		await reopened.click()
+		await expect(picker).toBeVisible()
+		await p.keyboard.press('Escape')
+		await expect(picker).toHaveCount(0)
+		assert.equal((await read(endpoint)).due_date, finalDate)
+		assert.deepEqual(writes, ['PATCH', 'PATCH'])
+		console.log(version, 'task deadline shortcut, Tab and arrow traversal, quick choice and exact time each write once, Escape and reload PASS')
+	} finally {
+		await ctx.close()
+	}
+}
+
+async function dateTouch() {
+	const owner = await actor(390, 'reader')
+	const { p, ctx, create, read, send, press, shot } = owner
+	await send('/user/settings/general', {
+		method: 'PATCH', patchType: 'application/merge-patch+json', status: [200, 204, 304],
+		data: { timezone: 'UTC', language: 'en' },
+	})
+	const { path } = await project(owner, 'Mobile deadline controls')
+	const original = '2034-01-19T09:00:00Z'
+	const task = await create(path + '/tasks', { title: 'Choose a precise deadline time', due_date: original })
+	await create(path + '/users', { username: 'editor', permission: 0 })
+	const endpoint = taskPath(task)
+	const control = legacy ? 'Set Due Date' : 'Due date'
+	const trigger = button(p, control)
+	const picker = legacy ? p.locator('.datepicker-popup').filter({ visible: true }) : p.getByRole('dialog', { name: 'Due date', exact: true })
+	const time = legacy ? picker.getByRole('textbox', { name: 'Minutes', exact: true }) : picker.locator('input[type="time"]')
+	const complete = button(picker, 'Confirm')
+	const writes = []
+	p.on('request', (request) => {
+		if (match(endpoint)(request.url()) && request.method() === 'PATCH') writes.push(request.method())
+	})
+	async function open() {
+		await press(trigger)
+		await expect(picker).toBeVisible()
+		if (!legacy) {
+			await press(button(picker, 'Set time'))
+			await expect(time).toBeFocused()
+		}
+		await expect(time).toBeVisible()
+	}
+	try {
+		await openPage(p, base + endpoint, trigger)
+		await open()
+		await time.fill(legacy ? '37' : '09:37')
+		await shot('mobile-deadline-before-confirm')
+		assert.deepEqual(writes, [])
+		await p.keyboard.press('Escape')
+		await expect(picker).toHaveCount(0)
+		assert.equal(Date.parse((await read(endpoint)).due_date), Date.parse(original))
+		await open()
+		await time.fill(legacy ? '37' : '09:37')
+		const saved = taskChange(p, endpoint)
+		await press(complete)
+		assert((await saved).ok())
+		await expect(picker).toHaveCount(0)
+		if (!legacy) await expect(trigger).toBeFocused()
+		assert.deepEqual(writes, ['PATCH'])
+		const stored = (await read(endpoint)).due_date
+		assert.equal(Date.parse(stored), Date.parse('2034-01-19T09:37:00Z'))
+		await openPage(p, base + endpoint, trigger)
+		await open()
+		await expect(time).toHaveValue(legacy ? '37' : '09:37')
+		assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true)
+		await shot('mobile-deadline-readback')
+		await p.keyboard.press('Escape')
+		await expect(picker).toHaveCount(0)
+		if (!legacy) {
+			await press(trigger)
+			const direct = taskChange(p, endpoint)
+			await press(picker.locator('[data-date="2034-01-20"]'))
+			assert((await direct).ok())
+			await expect(picker.getByRole('status')).toHaveText('Saved')
+			assert.equal(Date.parse((await read(endpoint)).due_date), Date.parse('2034-01-20T09:37:00Z'))
+			assert.deepEqual(writes, ['PATCH', 'PATCH'])
+			await press(button(picker, 'Done'))
+			await expect(trigger).toBeFocused()
+		}
+		const viewer = await actor(390, 'editor')
+		try {
+			await openPage(viewer.p, base + endpoint, taskTitle(viewer.p, task))
+			await expect(taskTitle(viewer.p, task)).toBeVisible()
+			await expect(button(viewer.p, control)).toHaveCount(0)
+			await viewer.send(endpoint, { method: 'PATCH', status: [403, 404], data: [{ op: 'replace', path: '/due_date', value: original }] })
+		} finally {
+			await viewer.ctx.close()
+		}
+		assert.equal(Date.parse((await read(endpoint)).due_date), Date.parse(legacy ? stored : '2034-01-20T09:37:00Z'))
+		console.log(version, '390 touch time editing, Escape discards, one confirmed time write, real read-only denial PASS')
+	} finally {
+		await ctx.close()
+	}
+}
+
 try {
 	await {
 		subscription,
@@ -1067,6 +1223,7 @@ try {
 		'related-description': () => relatedDescription(),
 		'related-description-recovery': () => relatedDescription(true),
 		'duplicate-recovery': duplicateRecovery,
+		'date-shortcut': async () => { await dateShortcut(); await dateTouch() },
 	}[suite]()
 	assert.deepEqual(external, [])
 } finally {
