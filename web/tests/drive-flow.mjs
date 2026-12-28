@@ -550,11 +550,6 @@ async function taskcache(owner) {
 		.toContain(first.etag)
 	await shot(page, 'authorized-task-preview-390')
 	const formerURL = await photo.getAttribute('src')
-	const background = !legacy && headed ? await member.context.newPage() : undefined
-	if (background) {
-		await background.bringToFront()
-		await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe('hidden')
-	}
 	await owner.request(grant + '/reader', undefined, 'DELETE', [200, 204])
 	const forbidden = await page.evaluate(
 		async ({ path, token, etag }) => {
@@ -572,12 +567,10 @@ async function taskcache(owner) {
 			(response) =>
 				new URL(response.url()).pathname === '/api/v2' + taskPath && [403, 404].includes(response.status()),
 		)
-		if (background) await page.bringToFront()
-		// Headless Chromium keeps both tabs visible. Exercise the same
-		// foreground revalidation handler without replacing this document.
-		else await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+		// The automated browser keeps both tabs visible, including under Xvfb.
+		// Dispatch the foreground event without navigating or replacing the document.
+		await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
 		await denial
-		await background?.close()
 	} else await visit(page, taskPath)
 	await expect(photo).toHaveCount(0)
 	await expect(page.getByText(bodyText, { exact: true })).toHaveCount(0)

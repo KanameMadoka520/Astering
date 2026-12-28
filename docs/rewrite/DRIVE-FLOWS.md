@@ -39,6 +39,8 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/drive_flow.py \
 | `drive-flow-browser-before-candidate.log`、`drive-flow-cache-before-candidate.log` | 修复前的候选回收站没有文件控件，私人图片没有发生 304 |
 | `drive-flow-browser-d`、`drive-flow-categories-d` | 双版走完筛选、上传与分类。320 px 下保留清楚的操作区。候选大索引关闭后恢复入口焦点 |
 | `drive-flow-cache-d`、`drive-flow-taskcache-b` | Chromium 在两版均收到私人图像 304。带旧校验器的越权请求被拒绝 |
+| `drive-flow-taskcache-headed`、`drive-flow-taskcache-foreground` | Xvfb 中分别尝试自然切换标签页和取消 CDP 焦点模拟后切换。原标签页均持续报告 `visible`，未观测到真实的前后台切换 |
+| `drive-flow-taskcache-visible`、`drive-flow-storage-g` | Xvfb 派发 `visibilitychange` 后，候选仍在原页面，实际服务器返回撤权状态，正文和图片消失，旧对象 URL 无法读取。最终版的 320 px 存储清理流程已复验 |
 | `drive-flow-network-d`、`drive-flow-storage-d` | 已写入但回执丢失时没有自动重放。永久删除只解除确认过的无引用项，未知回执停止后续项 |
 | `drive-flow-batch-review`、`drive-flow-lifecycle-f` | 双版的同名原件拥有独立文件编号。恢复、末页回执和任务材料全程通过。任务附件重复复用仍只有一条，移除后正文和评论保留文字，原件可下载 |
 | `drive-flow-browser-webkit-e`、`drive-flow-browser-firefox-e`、`drive-flow-storage-webkit-e`、`drive-flow-storage-firefox-e` | 3.0 在另外两个浏览器引擎走完 320 px 网盘和存储流程，永久删除结果也保持明确 |
@@ -47,7 +49,7 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/drive_flow.py \
 
 | 旧版矩阵 | 可复验证据 | 本轮边界 |
 | --- | --- | --- |
-| E039 | `drive-flow-cache-d` 双版验证网盘 304、换账号拒绝及元数据策略。任务正文用 `drive-flow-taskcache-b` 验证成员授权、304 与撤权拒绝 | HTTP 缓存网络细节用 Chromium CDP 采集 |
+| E039 | `drive-flow-cache-d` 双版验证网盘 304、换账号拒绝及元数据策略。任务正文用 `drive-flow-taskcache-b` 验证成员授权、304 与撤权拒绝，`drive-flow-taskcache-visible` 验证前台处理程序收到事件后清理已载入的正文图 | HTTP 缓存细节用 Chromium CDP 采集。Xvfb 的 `visibilitychange` 由测试派发，操作系统触发的切换未验证 |
 | E066 | `drive-flow-browser-d`、`drive-flow-batch-review`、`drive-flow-network-d` 与 `drive-flow-categories-d` 验证上传、筛选、末页、弱网和分类。候选有另外两引擎证据 | 手机为浏览器模拟视口，物理设备和 Android WebView 未测 |
 | E067 | `drive-flow-lifecycle-f`、`drive-flow-batch-review`、`drive-flow-storage-d` 验证材料复用、账号原件归属、同名原件、引用保护与回收 | 以任务材料与个人存储作为代表路径 |
 | E102 | `drive-flow-lifecycle-f` 验证移除封面仍保正文图、移除附件清理正文和评论中的对应图、原件仍可下载 | 未逐项重放旧版所有附件失败与编辑器组合 |
