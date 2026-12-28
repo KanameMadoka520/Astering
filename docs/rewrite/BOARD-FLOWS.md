@@ -55,3 +55,36 @@ tools/rewrite/lab run flock "$L/interactive.lock" nice -n15 python3 -Bu tools/re
 `board-hierarchy-relations-base2` 中 `.81` 的两种宽度可直接打开任一直属上级；修复前的候选只有无操作的 `Parents 2`，截图留在 `candidate/parents-in-list-1440.png`。候选列表为单项提供打开按钮，多项放在可展开的父项列表里。名称取自已授权关系。对源任务可访问、父项不可访问的旧关系，真实读取返回 403 或 404，UI 未显示名称或入口。
 
 `board-hierarchy-relations-final3` 双版均退出 0。1440 键盘、390 触屏打开第二父项，候选按 Escape 返回来源标题。子项只出现一次，收起主要分组后普通关联保持在原层。标记孙项完成后，直接进度更新，中间任务维持未完成；320 及不同引擎未复跑。生产构建与类型检查见 `board-hierarchy-build3`，Svelte 零错误和零警告。使用同一 runner 的 `--case relations`。
+
+## E087 封面随滚动读取
+
+`board-media-base2` 以 20 个真实 PNG 附件和 20 张任务卡对照 .81 与 Rust gate169。1280 × 500 和 390 × 844 中逐次向下滚。两版各请求 20 个预览，每张一次，实际解码成功；读者被撤权后请求预览被拒，重载看板不保留旧封面。旧版首屏请求 5／7 个，候选修复前分别为 4／4 个，包含视口外的虚拟行。
+
+`board-media-paired1` 在同一个提交构建 A 和 B，唯一运行时差异为 `Cover.svelte`。四轮分别还原同一份合成数据库、上传同一份 PNG 并串行运行 Chromium。桌面原速，390 触屏模拟将 CPU 放慢四倍。候选将虚拟行封面首次请求推迟到真实滚动视口可见后。结果证据各含首尾截图、请求汇总和实际恢复截图。A1 与 B1 的两种宽度首屏截图逐字节一致。
+
+| 顺序 | 1280 请求数、视口外请求数、首次解码毫秒 | 390 请求数、视口外请求数、首次解码毫秒 |
+| --- | --- | --- |
+| A1 | 4 / 2 / 769 | 4 / 1 / 1973 |
+| B1 | 2 / 0 / 688 | 3 / 0 / 1799 |
+| B2 | 2 / 0 / 700 | 3 / 0 / 2219 |
+| A2 | 4 / 2 / 897 | 4 / 1 / 2133 |
+
+候选初屏请求在桌面和触屏减少 50% 和 25%，四轮向下浏览仍各取满 20 个封面，虚拟行数量不变。首次解码为打开页面到第一张图片的真实解码确认，包含导航、接口响应及浏览器绘制等待。桌面这两轮较短，触屏一快一慢，样本不足以确认总体显示加速。候选预览仍使用 `private, no-cache`。隐藏封面后原对象 URL 在同文档已不可读，单次 503 只在用户重试时再次执行。所有四轮和候选生产构建均退出 0，Svelte 零错误零警告。样本不包含实机、无线网络或大尺寸照片。
+
+第一次候选只读交叉回调的第一条记录。`board-media-batched-before` 在真实页面给封面交叉观察器一批先离开后进入的记录，旧候选漏读首屏，退出 1。最终构建读取末条记录，已开始的请求保持一次。`board-media-batched-final` 另送迟到的重复回调，1280 和 390 每个封面实际仍读取一次。`board-media-native-final` 在原生观察器下复验两宽，首屏为 2／3 次请求，视口外均为 0，两组累计均为 20。以上最终两次和 `board-media-build2` 均退出 0，Svelte 零错误零警告。无观察器时封面组件回退到直接读取，此分支未在整页测试中模拟。
+
+```bash
+tools/rewrite/lab run flock "$L/heavy.lock" nice -n15 python3 -Bu tools/rewrite/board_parity_media.py \
+  "$L/board-cover-new" "$L/<candidate-build>" --version candidate --only-visible
+```
+
+另指定 `--coalesced` 可除去原生回调合批时机的不确定性。页面和图片仍由真实服务提供。证据目录含首尾画面、预览请求记录和手动重试截图。
+
+## E086 触屏横滚后放下
+
+`board-touch-final3` 和 `board-touch-repeat3` 使用 gate169，390 英文和 320 中文 Chromium 触屏、四倍 CPU 降速，两轮均退出 0。手指从卡片拖动把手到视口边缘使看板横滚，在第二列指定卡之前看到放置指示线。松手产生一次移动 PUT，真实接口回读卡位于目标卡前且仍未完成。同文档取消拖动，再拖到已达上限的第三列，提示已满，两次均无新增写入。脚本检查指针事件为浏览器受信任的触摸事件，以及手势结束时无详情弹窗、无意外导航。`board-touch-final2` 首次在 320 因脚本的移动坐标越过安全区失败。最终脚本在两列的可见交集内计算脱离自动滚动区的触点。截图位于证据目录的 `1/`，包括 `touch-drop-marker`、`touch-drop-stored`、`touch-drop-full` 的两种宽度。此回归针对候选触屏拖放。旧版独立用例使用列选择器，实体手机未测。
+
+```bash
+tools/rewrite/lab run flock "$L/interactive.lock" nice -n15 python3 -Bu tools/rewrite/board_parity.py touch \
+  "$L/board-touch-new" "$L/<candidate-build>"
+```

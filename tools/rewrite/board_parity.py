@@ -12,7 +12,7 @@ from restore import ROOT, candidate_binary, database, dump, new, restore, sessio
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('case', choices=('drag', 'flows'))
+    parser.add_argument('case', choices=('drag', 'flows', 'touch'))
     parser.add_argument('output', type=Path)
     parser.add_argument('web', type=Path, nargs='+')
     args = parser.parse_args()
