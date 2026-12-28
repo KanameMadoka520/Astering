@@ -71,6 +71,7 @@
 		const { tab, year, day, page, kind, status, q, project, unknown } = pinned
 		const query = { year, day, page, q, project, timezone: zone }
 		return {
+			networkMode: 'online' as const,
 			queryKey: ['history', tab, { ...query, ...(tab === 'lifecycle' ? { kind, unknown } : { status }) }],
 			queryFn: async ({ signal }): Promise<Response> => {
 				const params = { signal, client: session.client }
@@ -338,7 +339,7 @@
 			class="icon-key"
 			title={zh ? '刷新' : 'Refresh'}
 			aria-label={zh ? '刷新' : 'Refresh'}
-			disabled={request.isFetching}
+			disabled={request.isFetching || request.isPaused}
 			onclick={() => request.refetch()}
 		>
 			<RotateCcw size={16} />
@@ -347,17 +348,19 @@
 	{#if request.isError && (!response || revoked)}
 		<Issue {lang} error={request.error} retry={() => request.refetch()} />
 	{:else if !response}
-		<div class="stage" role="status">{zh ? '正在读取项目记录…' : 'Loading project records…'}</div>
+		<div class="stage" role="status">
+			{#if request.isPaused}
+				{zh ? '等待网络连接…' : 'Waiting for a connection…'}
+			{:else}{zh ? '正在读取项目记录…' : 'Loading project records…'}{/if}
+		</div>
 	{:else}
-		{#if request.isFetching || request.isError}
+		{#if request.isFetching || request.isError || request.isPaused}
 			<div class="notice" role="status">
-				{request.isError
-					? zh
-						? '刷新失败，暂时保留上次内容。'
-						: 'Refresh failed. Showing previous results.'
-					: zh
-						? '正在更新…'
-						: 'Refreshing…'}
+				{#if request.isPaused}
+					{zh ? '等待网络连接…' : 'Waiting for a connection…'}
+				{:else if request.isError}
+					{zh ? '刷新失败，暂时保留上次内容。' : 'Refresh failed. Showing previous results.'}
+				{:else}{zh ? '正在更新…' : 'Refreshing…'}{/if}
 				{#if stale}
 					{viewed.year} · {labels[viewed.tab === 'lifecycle' ? 1 : 0]} · {zh
 						? '上次筛选结果'
@@ -366,7 +369,10 @@
 					{viewed.q ?? ''}
 					{viewed.project ? '#' + viewed.project : ''}
 				{/if}
-				{#if request.isError}<button class="action solid" onclick={() => request.refetch()}>
+				{#if request.isError && !request.isPaused}<button
+						class="action solid"
+						onclick={() => request.refetch()}
+					>
 						{zh ? '重试' : 'Retry'}
 					</button>{/if}
 			</div>

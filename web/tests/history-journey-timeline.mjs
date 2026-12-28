@@ -1,0 +1,146 @@
+import assert from 'node:assert/strict'
+import { actor, expect, legacy, report, shot, step, visit, witness } from './history-journey-fixture.mjs'
+
+const journey = '/projects/history'
+const prefix = 'History year boundary'
+const dated = prefix + ' delivery'
+const undated = prefix + ' brainstorming'
+const utcDeadline = '2040-01-01T04:30:00Z'
+const row = (page) => page.locator(legacy ? '.lane' : '.history article')
+const cell = (page, day, mobile) =>
+	page.locator(
+		legacy
+			? `[data-grid="${mobile ? 'month' : 'year'}"] [data-date="${day}"]`
+			: `.history .chart [data-day="${day}"]`,
+	)
+
+async function motion(page) {
+	const issues = await page.locator(legacy ? '.project-history' : '.history').evaluate((root) =>
+		[...root.querySelectorAll('*')].flatMap((element) => {
+			const style = getComputedStyle(element)
+			const durations = style.transitionDuration
+				.split(',')
+				.map((raw) => parseFloat(raw) * (raw.trim().endsWith('ms') ? 1 : 1000))
+			const unstable = style.transitionProperty
+				.split(',')
+				.map((property) => property.trim())
+				.filter(
+					(property, i) =>
+						durations[i % durations.length] > 1 &&
+						(durations[i % durations.length] > 250 ||
+							/^(all|width|height|inline-size|block-size|top|left|margin|padding)$/.test(property)),
+				)
+			return style.animationIterationCount.split(',').some((count) => count.trim() === 'infinite')
+				? [...unstable, 'infinite-animation']
+				: unstable
+		}),
+	)
+	if (legacy && issues.length) report(`motion witness found ${issues.length} CSS violations`)
+	else assert.deepEqual(issues, [])
+}
+
+function timelinePath(year, zone) {
+	return '/projects/timeline?' + new URLSearchParams({ year, q: prefix, timezone: zone })
+}
+
+async function datedView(account, { year, day, zone, mobile = false, missing }) {
+	const { page, json } = account
+	const current = await json(timelinePath(year, zone))
+	assert.equal(current.total, 1)
+	assert.equal(current.undated_tasks, missing)
+	assert.equal(current.items[0].title, dated)
+	assert.equal(current.items[0].scheduled_days, 0)
+	assert.deepEqual(current.items[0].scheduled_spans ?? [], [])
+	assert.deepEqual(current.items[0].deadline_days, [{ date: day, count: 1, open: 1, done: 0 }])
+	const other = await json(timelinePath(year + (mobile ? -1 : 1), zone))
+	assert.equal(other.total, 0)
+	const params = new URLSearchParams({ year, q: prefix, ...(mobile && { month: 1 }) })
+	await visit(page, `${journey}?${params}`, row(page).first())
+	await expect(row(page)).toHaveCount(1)
+	await expect(row(page).first()).toContainText(dated)
+	await expect(
+		row(page)
+			.first()
+			.locator(legacy ? '.lane-span' : '.bar'),
+	).toHaveCount(0)
+	await expect(
+		row(page)
+			.first()
+			.locator(legacy ? '.lane-deadline' : 'i.mark'),
+	).toHaveCount(1)
+	const dayCell = cell(page, day, mobile)
+	await expect(dayCell).toHaveAttribute('aria-label', /1 deadline|1 due/)
+	if (mobile) await dayCell.tap()
+	else await dayCell.click()
+	await expect(page).toHaveURL(new RegExp(`day=${day}`))
+	await expect(row(page)).toHaveCount(1)
+	await expect(dayCell).toHaveAttribute(legacy ? 'aria-selected' : 'aria-pressed', 'true')
+	await motion(page)
+	await page.emulateMedia({ reducedMotion: 'no-preference' })
+	await motion(page)
+	await page.emulateMedia({ reducedMotion: 'reduce' })
+	await shot(page, `window-${day}-${mobile ? 320 : 1366}`, legacy ? '.project-history' : '.history')
+}
+
+await witness(async () => {
+	step('create-boundary-and-undated-projects')
+	const owner = await actor('mapper', { zone: 'America/New_York' })
+	const reader = await actor('reader', { width: 320, zone: 'Asia/Shanghai' })
+	const delivery = await owner.json('/projects', { title: dated })
+	const brainstorming = await owner.json('/projects', { title: undated })
+	await owner.json(`/projects/${delivery.id}/tasks`, {
+		title: 'Send at the year boundary',
+		due_date: utcDeadline,
+	})
+	await owner.json(`/projects/${brainstorming.id}/tasks`, { title: 'Open-ended conversation' })
+	await owner.json(`/projects/${delivery.id}/users`, { username: 'reader', permission: 0 })
+
+	step('owner-real-day-in-new-york')
+	await datedView(owner, { year: 2039, day: '2039-12-31', zone: 'America/New_York', missing: 1 })
+	const missing = owner.page.locator(legacy ? '.timeline-missing' : '.history .quality')
+	await expect(missing).toContainText(legacy ? '1 task has no dates' : '1 undated task excluded')
+
+	step('reader-real-day-in-shanghai')
+	await datedView(reader, { year: 2040, day: '2040-01-01', zone: 'Asia/Shanghai', mobile: true, missing: 0 })
+	assert.ok([403, 404].includes((await reader.request(`/projects/${brainstorming.id}`)).status()))
+
+	step('empty-milestones-preserve-distinct-scope')
+	for (const [user, zone, total] of [
+		[owner, 'America/New_York', 2],
+		[reader, 'Asia/Shanghai', 1],
+	]) {
+		const year = 2040
+		const api = await user.json(journey + '?' + new URLSearchParams({ year, q: prefix, timezone: zone }))
+		assert.equal(api.total, 0)
+		assert.deepEqual(api.scope, { projects: total, completed: 0, archived: 0 })
+		const displayed = legacy
+			? (await user.json(journey + '?' + new URLSearchParams({ year, timezone: zone }))).scope
+			: api.scope
+		const tab = legacy
+			? user.page.getByRole('tab', { name: 'Status changes', exact: true })
+			: user.page.getByRole('link', { name: 'Milestones', exact: true })
+		await visit(
+			user.page,
+			`${journey}?` + new URLSearchParams({ tab: 'lifecycle', year, ...(legacy ? {} : { q: prefix }) }),
+			tab,
+		)
+		const scope = user.page.locator(legacy ? '.history-scope' : '.history .quality')
+		await expect(scope).toContainText(new RegExp(`Projects\\s*${displayed.projects}`))
+		if (legacy)
+			await expect(
+				scope
+					.locator('div')
+					.filter({ has: user.page.getByText('Projects', { exact: true }) })
+					.locator('dd'),
+			).toHaveText(String(displayed.projects))
+		await expect(scope).toContainText(new RegExp(`Archived\\s*${displayed.archived}`))
+		await expect(
+			user.page.getByText(legacy ? /No project-level status changes in 2040/ : 'No records in this range.'),
+		).toBeVisible()
+		await shot(user.page, `empty-milestones-${total}`, legacy ? '.project-history' : '.history')
+		await user.context.close()
+	}
+	report(
+		'The same deadline falls on Dec 31 for the owner and Jan 1 for the reader, without a fabricated span. Empty milestones retain each account’s accessible project count.',
+	)
+})

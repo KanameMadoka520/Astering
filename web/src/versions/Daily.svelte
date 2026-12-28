@@ -12,6 +12,7 @@
 	let busy = $state(false),
 		fault = $state('')
 	let enabled = $derived(value?.enabled)
+	let toggleAvailable = $derived(!project.is_archived || enabled === true)
 	let zone = $derived(zoneFor(value?.time_zone))
 	let status = $derived(
 		current.isError
@@ -36,7 +37,7 @@
 	)
 	$effect(() => nav.guard(() => !busy))
 	async function toggle() {
-		if (busy || !value || current.isFetching || current.isError) return
+		if (busy || !value || current.isFetching || current.isError || !toggleAvailable) return
 		busy = true
 		fault = ''
 		try {
@@ -73,19 +74,25 @@
 						{zone}
 					</p>{/if}
 			</div>
-			<button class="action frame" disabled={busy || current.isFetching} onclick={toggle}>
-				{busy
-					? zh
-						? '保存中…'
-						: 'Saving…'
-					: enabled
+			{#if toggleAvailable}
+				<button class="action frame" disabled={busy || current.isFetching} onclick={toggle}>
+					{busy
 						? zh
-							? '关闭每日保存'
-							: 'Disable daily snapshots'
-						: zh
-							? '开启每日保存'
-							: 'Enable daily snapshots'}
-			</button>
+							? '保存中…'
+							: 'Saving…'
+						: enabled
+							? zh
+								? '关闭每日保存'
+								: 'Disable daily snapshots'
+							: zh
+								? '开启每日保存'
+								: 'Enable daily snapshots'}
+				</button>
+			{:else}
+				<p class="hint">
+					{zh ? '取消归档后可以开启每日保存。' : 'Unarchive this project to enable daily snapshots.'}
+				</p>
+			{/if}
 		</div>
 	{:else if current.isError}<button class="action frame" onclick={() => current.refetch()}>
 			<RefreshCw size={14} />{zh ? '重新读取' : 'Retry'}

@@ -160,13 +160,14 @@
 						? '预览期间项目已变化。请点击重新读取版本后核对新的影响。'
 						: 'The project changed during preview. Reload to review the current impact.'}
 				</p>
+			{:else if project.is_archived}
+				{#if !plan.conflicts?.some((conflict) => conflict.code === 'project_version_archived')}
+					<p class="notice">{zh ? '恢复前需要先取消归档。' : 'Unarchive this project before restoring.'}</p>
+				{/if}
 			{:else if !preview.isFetching && plan.changes.total === 0}<p class="notice">
 					{zh
 						? '当前内容与此保存点一致，无需恢复。'
 						: 'Current content matches this snapshot. No restore is needed.'}
-				</p>
-			{:else if project.is_archived}<p class="notice">
-					{zh ? '恢复前需要先取消归档。' : 'Unarchive this project before restoring.'}
 				</p>
 			{:else if project.max_permission !== 2}<p class="hint">
 					{zh ? '只有项目管理员可以恢复内容。' : 'Only project admins can restore content.'}
