@@ -183,6 +183,7 @@
 			return
 		}
 		if (differentTitle && !another) return
+		const unresolved = creationError === 'unknown' ? attempt : undefined
 		const submitted =
 			attempt && !another
 				? attempt
@@ -200,9 +201,15 @@
 		} catch (error) {
 			if (life.signal.aborted || owner.signal.aborted || origin !== nav.url.href) return
 			const status = error instanceof Failure ? error.status : 0
-			creationError = status === 409 ? 'conflict' : !status || status >= 500 ? 'unknown' : 'rejected'
-			if (creationError === 'rejected') attempt = undefined
-			else if (remaining(submitted) <= 0) retryExpired = true
+			if (status === 409) creationError = 'conflict'
+			else if (unresolved === submitted || !status || status === 408 || status === 429 || status >= 500) {
+				creationError = 'unknown'
+			} else {
+				// A rejected separate creation does not resolve an earlier submission.
+				attempt = unresolved
+				creationError = unresolved ? 'unknown' : 'rejected'
+			}
+			if (attempt && remaining(attempt) <= 0) retryExpired = true
 		} finally {
 			adding = false
 		}

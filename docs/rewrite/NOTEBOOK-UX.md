@@ -144,3 +144,5 @@ export ASTERING_TEST_PROFILE=gate193
 flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run \
   python3 -Bu tools/rewrite/notebook_parity.py notes-receipts-a notebook-parity-article-receipt-local article-receipt
 ```
+
+`notes-receipts-b` 在独立 gate221 复验限流和超时，类型检查为 0 错误 0 警告。W004 补验实际 201 已写入后浏览器丢回执，第一次明确重试收到模拟网关 429，再点一次由服务器返回 201，三个请求的提交键相同，目录仍只有一个 ID。`notebook-parity-create-receipt-b` 退出 0，截图 `candidate/320-create-still-unconfirmed-after-rate-limit.png` 保留核对目录和重试两个操作。E061 正文从实际保存 200 改为丢回执并向浏览器返回非 JSON 408，两版均只发出一个 PUT。候选再次点保存先读一次正文，内容及修订匹配后显示已保存。证据为 `notebook-parity-article-receipt-b.log`、`.exit`（0）及双版 `320-article-gateway-{unconfirmed,resolved}.png`。新版复跑将前述构建名改成 `notes-receipts-b`，候选 `ASTERING_TEST_PROFILE=gate221`，两项均带上 `--migrate-creation-receipts`，只迁移实验库。

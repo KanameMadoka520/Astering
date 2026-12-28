@@ -15,7 +15,7 @@ export async function articleReceipt({ actor, legacy, picture, output }) {
 	const alert = page.getByText(legacy ? /Saving failed\. Your draft is still here/ : /Save unconfirmed/)
 	const conflict = page.getByText(legacy ? 'Newer version available' : /The server has a new version/)
 	const receipt = page.locator(legacy ? '.note-editor__status' : '.workspace .status')
-	for (const mode of ['committed', 'blocked', 'superseded']) {
+	for (const mode of ['committed', 'blocked', 'superseded', 'gateway']) {
 		const note = await call('/notes', { title: `Receipt ${mode}`, content: 'First revision.' }, 'POST', 201)
 		const path = `/notes/${note.id}`
 		const endpoint = (url) => url.pathname === '/api/v2' + path
@@ -40,6 +40,7 @@ export async function articleReceipt({ actor, legacy, picture, output }) {
 				if (drop) {
 					drop = false
 					if (mode !== 'blocked') assert.equal((await route.fetch()).status(), 200)
+					if (mode === 'gateway') return route.fulfill({ status: 408, body: 'Gateway request timeout' })
 					return route.abort('failed')
 				}
 			}
@@ -76,7 +77,7 @@ export async function articleReceipt({ actor, legacy, picture, output }) {
 		}
 		if (legacy && mode !== 'blocked') await expect(conflict).toBeVisible()
 		else await save.tap()
-		if (mode === 'superseded' || (mode === 'committed' && legacy)) {
+		if (mode === 'superseded' || (mode !== 'blocked' && legacy)) {
 			await expect(conflict).toBeVisible()
 			await expect(body).toHaveValue(draft)
 			await button(page, legacy ? 'Review server version' : 'Compare').tap()
@@ -92,7 +93,7 @@ export async function articleReceipt({ actor, legacy, picture, output }) {
 		assert.equal(putCount, mode === 'blocked' ? 2 : 1)
 		assert.equal(retry[0], legacy && mode === 'blocked' ? 'PUT' : 'GET')
 		await picture(page, `320-article-${mode}-resolved`)
-		if (mode === 'committed' && legacy) await button(page.getByRole('dialog'), 'Use server version').tap()
+		if (mode !== 'blocked' && legacy) await button(page.getByRole('dialog'), 'Use server version').tap()
 		await page.unroute(endpoint)
 		page.off('response', reportWrite)
 	}
@@ -121,11 +122,17 @@ export async function createReceipt({ actor, legacy, picture, output }) {
 	const keys = []
 	const statuses = []
 	let dropNext = true
+	let limited = false
 	const endpoint = (url) => url.pathname === '/api/v2/notes'
 	assert.deepEqual(await list(), [])
 	await page.route(endpoint, async (route) => {
 		if (route.request().method() !== 'POST') return route.continue()
 		keys.push(route.request().headers()['idempotency-key'] ?? '')
+		if (limited) {
+			limited = false
+			statuses.push(429)
+			return route.fulfill({ status: 429, headers: { 'Retry-After': '1' }, body: 'Temporary rate limit' })
+		}
 		const response = await route.fetch()
 		assert.ok(response.ok() || response.status() === 409)
 		statuses.push(response.status())
@@ -160,6 +167,23 @@ export async function createReceipt({ actor, legacy, picture, output }) {
 		await picture(page, '320-create-changed-title-explicit-choice')
 		await field.fill(title)
 	}
+	if (!legacy) {
+		limited = true
+		const response = page.waitForResponse(
+			(response) => response.status() === 429 && endpoint(new URL(response.url())),
+		)
+		await retry.tap()
+		await response
+		await expect(verification).toContainText('Could not confirm creation')
+		await expect(button(dialog, 'Retry creation')).toBeEnabled()
+		assert.equal(keys.length, 2)
+		assert.equal(keys[0], keys[1])
+		assert.deepEqual(
+			(await list()).map((row) => row.id),
+			posted,
+		)
+		await picture(page, '320-create-still-unconfirmed-after-rate-limit')
+	}
 	await retry.tap()
 	await expect(page).toHaveURL(/\/notes\/\d+$/)
 	await expect.poll(() => posted.length).toBe(2)
@@ -175,7 +199,9 @@ export async function createReceipt({ actor, legacy, picture, output }) {
 	else {
 		assert.equal(posted[0], posted[1])
 		assert.ok(keys[0], 'creation sends an idempotency key')
-		assert.equal(keys[0], keys[1])
+		assert.deepEqual(statuses, [201, 429, 201])
+		assert.deepEqual(keys, [keys[0], keys[0], keys[0]])
+		output('committed creation, refused retry and verified recovery statuses:', statuses.join(','))
 	}
 	await picture(page, '320-create-resolved-after-explicit-retry')
 	if (!legacy) {

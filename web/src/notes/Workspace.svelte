@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { Failure } from '../core/session'
 	import { openView } from '../core/viewLoader'
 	import { onDestroy, onMount, tick, untrack } from 'svelte'
 	import {
@@ -266,12 +267,13 @@
 			else base = final
 		} catch (e) {
 			if (life.signal.aborted || session.signal.aborted || missing) return
-			const code = (e as { status?: number }).status
-			if (code === 409) conflict = true
+			const status = e instanceof Failure ? e.status : 0
+			if (status === 409) conflict = true
 			else {
-				if (code === undefined || code >= 500) unconfirmed ??= { revision: base.revision, fields: sent }
+				if (!status || status === 408 || status >= 500)
+					unconfirmed ??= { revision: base.revision, fields: sent }
 				message = 'network'
-				if (code === 403 || code === 404) void reload().catch(() => {})
+				if (status === 403 || status === 404) void reload().catch(() => {})
 			}
 		} finally {
 			saving = false
