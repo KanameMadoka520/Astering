@@ -37,6 +37,10 @@ CHECKPOINTS = {
         "summary produced from stored turns", "compacted checkpoint reused",
         "recoverable model interruption", "branch streamed after retry",
     ],
+    "segment-profile": [
+        "ready", "the restored profile enabled delegation", "both segment investigators overlapped",
+        "the continued segment reused both findings",
+    ],
     "steer": [
         "ready", "original model stream held for steering",
         "ordered instructions each reached the model once",
@@ -198,7 +202,7 @@ def main(suite):
             "files", "landscape", "scope", "sources", "dock", "aloud", "shared-chat",
             "compass-edit", "note-create", "note-delete", "parallel", "web-background",
             "parallel-compact", "board-background", "automation-clock", "steer-recover", "runtime-timeline", "configuration",
-            "project-grant",
+            "project-grant", "segment-profile",
         ):
             documents["common"] = program.encode()
             program = Path(__file__).with_name(f"arona_{suite.replace('-', '_')}_peer.py").read_text()
