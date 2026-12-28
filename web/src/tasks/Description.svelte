@@ -41,6 +41,9 @@
 		saved = $state(false),
 		memory = $state(false),
 		saving = $state(false)
+	let online = $state(navigator.onLine)
+	let held = $state(false)
+	let offlineDraft = $derived(active && ready && !online && !session.guest)
 	let issue = $state<'conflict' | 'failed' | 'pending' | 'review' | ''>('')
 	let editId = $state(0),
 		confirm = $state(false),
@@ -79,6 +82,9 @@
 		if (!active || saving) return
 		if (!canEdit) {
 			clearTimeout(timer)
+			// The board may process the offline event before this component.
+			// A temporary lock on this live editor isn't a recovered draft.
+			if (offlineDraft || (ready && board.props.paused && (held || !navigator.onLine))) return
 			if (dirty) {
 				if (!ready) initial = body
 				if (!issue) issue = 'review'
@@ -121,6 +127,7 @@
 	function revert() {
 		if (saving) return
 		clearTimeout(timer)
+		held = false
 		local?.write(null)
 		recover = null
 		active = false
@@ -139,7 +146,23 @@
 		box?.querySelector<HTMLElement>('[contenteditable=true]')?.focus()
 	}
 	function visibility() {
-		if (document.hidden && dirty && !issue && !confirm && !composing && !saving && !pending) void save()
+		if (
+			document.hidden &&
+			dirty &&
+			online &&
+			!held &&
+			!issue &&
+			!confirm &&
+			!composing &&
+			!saving &&
+			!pending
+		)
+			void save()
+	}
+	function disconnect() {
+		online = false
+		clearTimeout(timer)
+		if (dirty) held = true
 	}
 	function composition(node: HTMLElement) {
 		const shortcut = (e: KeyboardEvent) => {
@@ -187,19 +210,23 @@
 	}
 	function plan() {
 		clearTimeout(timer)
-		if (canEdit && !composing && !issue && !confirm && body !== base)
+		if (online && !held && canEdit && !composing && !issue && !confirm && body !== base)
 			timer = setTimeout(() => void save(), 5000)
 	}
 	function change(value: string) {
 		if (!active) return
+		// Network recovery alone never submits text written offline. An edit
+		// made after reconnecting starts a fresh autosave window.
+		if (value !== body) held = !online
 		body = value
 		saved = false
 		memory = !session.guest && !local?.write(value !== base || saving ? value : null)
 		plan()
 	}
 	async function save(close = false) {
-		if (!active || saving || !canEdit || composing || !alive) return
+		if (!active || saving || !canEdit || composing || !alive || !online) return
 		clearTimeout(timer)
+		held = false
 		if (issue === 'conflict' || remote !== base) {
 			issue = 'conflict'
 			return
@@ -251,6 +278,7 @@
 	}
 	async function resolve() {
 		if (
+			!online ||
 			!canEdit ||
 			!window.confirm(
 				zh
@@ -264,7 +292,7 @@
 		await save()
 	}
 	async function toggle(index: number, value: boolean) {
-		if (pending || active || !canEdit || protectedText || recover !== null) return
+		if (!online || pending || active || !canEdit || protectedText || recover !== null) return
 		const next = toggleItem(remote, index, value)
 		if (next === undefined) return
 		open()
@@ -286,7 +314,7 @@
 	let rescue = $derived(
 		!board.mask && board.props.detail?.id === task.id && !ready ? (active && dirty ? body : recover) : null,
 	)
-	const canCheck = $derived(canEdit && !protectedText && !pending && recover === null)
+	const canCheck = $derived(online && canEdit && !protectedText && !pending && recover === null)
 	function expand(i: number) {
 		if (!userToggled)
 			unfolded = [
@@ -307,10 +335,12 @@
 </script>
 
 <svelte:document onvisibilitychange={visibility} />
+<svelte:window onoffline={disconnect} ononline={() => (online = true)} />
 
 {#if remote || ready || active || rescue !== null}
 	<section
 		class="description"
+		data-local-description={active && ready && !session.guest ? '' : undefined}
 		bind:this={box}
 		aria-label={board.t('body')}
 		{@attach doubleClick}
@@ -398,8 +428,8 @@
 							{initial}
 							{change}
 							label={zh ? '任务描述' : 'Task description'}
-							disabled={!canEdit}
-							allowUpload={canEdit && features?.data?.task_attachments_enabled !== false}
+							disabled={!canEdit && !offlineDraft}
+							allowUpload={online && canEdit && features?.data?.task_attachments_enabled !== false}
 						/>
 					</div>
 				{:catch}
@@ -426,15 +456,23 @@
 								? zh
 									? '放弃尚未保存的描述？'
 									: 'Discard unsaved description changes?'
-								: dirty && !issue && canEdit
+								: dirty && !online
 									? zh
-										? '停笔 5 秒后自动保存'
-										: 'Saves after 5 seconds'
-									: dirty
+										? '离线编辑中，联网后请保存'
+										: 'Editing offline. Save when reconnected.'
+									: dirty && held && !issue
 										? zh
-											? '未保存'
-											: 'Unsaved'
-										: ''}
+											? '网络已恢复，请保存或继续编辑'
+											: 'Back online. Save or continue editing.'
+										: dirty && !issue && canEdit
+											? zh
+												? '停笔 5 秒后自动保存'
+												: 'Saves after 5 seconds'
+											: dirty
+												? zh
+													? '未保存'
+													: 'Unsaved'
+												: ''}
 				</span>
 				{#if confirm}
 					<button class="ba-control" data-keep-description onclick={keepEditing}>
@@ -449,13 +487,13 @@
 					</button>
 					{#if dirty}
 						{#if issue === 'conflict'}
-							<button class="ba-control ba-solid" disabled={pending || !canEdit} onclick={resolve}>
+							<button class="ba-control ba-solid" disabled={!online || pending || !canEdit} onclick={resolve}>
 								<Check size={15} />{zh ? '核对后使用草稿' : 'Use reviewed draft'}
 							</button>
 						{:else}
 							<button
 								class="ba-control ba-solid"
-								disabled={pending || !canEdit || composing}
+								disabled={!online || pending || !canEdit || composing}
 								onclick={() => save()}
 							>
 								<Save size={15} />{zh ? '保存描述' : 'Save description'}

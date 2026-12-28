@@ -47,3 +47,22 @@ dual-route148 的 A1/B1/B2/A2 使用冻结源码和同一服务，唯一变量�
 ```sh
 tools/rewrite/lab run python3 -Bu tools/rewrite/browser_apps.py active-navigation pw155 dual-sw155a-chromium chromium --version candidate
 ```
+
+## 任务正文、日历背景与断网后的授权
+
+`dual-task161a-chromium` 对照了 .81 和 Rust 的真实任务链接。旧候选 pw159 在打开看板描述编辑器后离线会把光标锁在恢复对话框之外。现在只有已通过任务授权的登录用户、正在输入的正文和唯一的详情弹层能进入本地编辑状态。冻结兄弟操作，保留退出入口，暂停自动保存和上传。在实时断网时不查询联想的成员名单。重新连接要同时核对目录、看板和已打开任务，继续编辑或明确保存才会提交。失去读取权限会销毁对应的本地描述和评论草稿。
+
+`dual-task163d-chromium` 的双版、同编号 WebKit 与 Firefox 的新版均正常退出。每个新版本用隔离库运行八组，登录与读写均经真实 API。浏览器认证使用测试用户自己的 cookie，第二位项目所有者用单独的凭据上下文。验收同时断言页面实际身份和服务器拒绝状态。
+
+- 1366/390 从任务直链进入看板，断网前后编辑同一段。390 下在断网和重连后分别等待 5.25 秒，均跨过自动保存窗口，再手动保存。恰好一次写入并读回拼接后的文字。
+- 1366 下他人修改正文时展示两个版本，390 下所有者撤销项目权限，后端直接 GET 返回 403，再联网后详情消失、草稿清除。两者均无页面写入。
+- 在日历议程打开一条任务，1366/390 连续让详情与编辑任务 JS 获取失败，375/320 则对详情和截止日期 CSS 返回 503。各有受控和未受控页面。验证错误可读、分别重试两层面板、按钮高度与样式、无任务写入、只取一次主文档、关闭回到原日期及项目。原版日历做 1366 JS 故障对照，需要显式确认整页刷新。
+- 自动请求仍受 10 秒三次总预算限制。只有明确重试的已登记失败脚本，可以再使用该模块尚余的恢复地址，总共至多三个。不会从网络消息或用户输入构造脚本路径。CSS 不借用此分支。pw162 曾在同一页第二个面板手动重试时被全局配额挡住。
+
+复验时令冻结目录名指向当前快照，替换证据目录以免覆盖已有结果。
+
+```sh
+tools/rewrite/lab run python3 -Bu tools/rewrite/browser_apps.py task-resume pw163 dual-task163d-chromium chromium --version both
+tools/rewrite/lab run python3 -Bu tools/rewrite/browser_apps.py task-resume pw163 dual-task163d-webkit webkit --version candidate
+tools/rewrite/lab run python3 -Bu tools/rewrite/browser_apps.py task-resume pw163 dual-task163d-firefox firefox --version candidate
+```

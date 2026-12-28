@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isolateDraft } from './offlineDraft'
 	import { openView } from '../core/viewLoader'
 	import { onNextPeriod } from '../tasks/periods'
 	import { untrack, onDestroy } from 'svelte'
@@ -87,6 +88,7 @@
 	let needsVerification = $state(!navigator.onLine)
 	let verifying = $state(false)
 	let connection = 0
+	let destroyed = false
 	let recoverable = $derived(retryableBoardRead(board.error))
 	let catalogUnavailable = $derived(retryableBoardRead(catalogError))
 	let paused = $derived(!!board.data && (!online || needsVerification || recoverable || catalogUnavailable))
@@ -94,8 +96,19 @@
 	let recovery = $state<HTMLDialogElement>()
 	$effect.pre(() => {
 		if ((recoverable || catalogUnavailable) && board.data) needsVerification = true
-		if (paused) recoveringDialog = !!document.querySelector('[data-board] dialog[open]')
-		else recoveringDialog = false
+		const drawer = paused && document.querySelector<HTMLDialogElement>('[data-board] dialog[open]')
+		if (!drawer) {
+			recoveringDialog = false
+			return
+		}
+		if (!online && !recoverable && !catalogUnavailable && !session.guest) {
+			const release = isolateDraft(drawer, () => (recoveringDialog = true))
+			if (release) {
+				recoveringDialog = false
+				return release
+			}
+		}
+		recoveringDialog = true
 	})
 	$effect(() => {
 		if (!recoveringDialog || !recovery) return
@@ -104,22 +117,25 @@
 		return () => dialog.close()
 	})
 	async function verify() {
-		if (!online || verifying || session.signal.aborted) return
+		if (!online || verifying || destroyed || session.signal.aborted) return
 		const attempt = connection
 		verifying = true
 		try {
+			// A task may have moved out of this project or been edited during
+			// the outage. Wait for its own access check before resuming writes.
+			const task = nav.current.task
+			const read = { throwOnError: true, cancelRefetch: false }
 			const [result] = await Promise.all([
 				board.refetch({ cancelRefetch: false }),
-				session.cache.invalidateQueries(
-					{ queryKey: ['projects'], exact: true },
-					{ throwOnError: true, cancelRefetch: false },
-				),
+				session.cache.invalidateQueries({ queryKey: ['projects'], exact: true }, read),
+				task && session.cache.invalidateQueries({ queryKey: ['task', task], exact: true }, read),
 			])
 			if (!result.isError && online && connection === attempt && !session.signal.aborted) needsVerification = false
 		} catch {
 			// A successful board read alone cannot establish editing permission.
 		} finally {
 			verifying = false
+			if (online && attempt !== connection && needsVerification && !session.signal.aborted) void verify()
 		}
 	}
 	function connectivity() {
@@ -156,6 +172,7 @@
 	// response available for a later retry after permissions change.
 	let provisional = untrack(() => waiting)
 	onDestroy(() => {
+		destroyed = true
 		if (provisional) session.cache.removeQueries({ queryKey: source.getBoard.queryKey, exact: true })
 	})
 	$effect(() => {
@@ -252,6 +269,7 @@
 			onselect={select}
 			guard={nav.guard}
 			clean={nav.clean}
+			canReload={nav.canReload}
 			onproject={session.guest ? undefined : (id: number) => nav.go('/projects/' + id)}
 			onlinked={(id: number) => (session.guest ? nav.select(id, true) : nav.go('/tasks/' + id))}
 			onmanageviews={session.guest || project.id! < 0

@@ -1,5 +1,6 @@
 <script lang="ts" module>
 	import { detailAsset, inspectChunk, type ChunkIssue } from './chunkRecovery'
+	import { openView } from '../core/viewLoader'
 	// Only the immutable component is shared. Each task gets a fresh keyed
 	// instance. A second visit should never flash a loading state or wait on
 	// another asynchronous import after a successful module load.
@@ -8,22 +9,28 @@
 	let pending: Promise<typeof import('./DetailFields.svelte')> | undefined
 	// An explicit card activation can start the static module before route
 	// updates, focus and layout. The drawer consumes the same result or error.
-	export function beginFields() {
+	export function beginFields(manual = false) {
 		if (loaded || pending) return
 		const links = document.head.getElementsByTagName('link')
 		const start = links.length
-		pending = import('./DetailFields.svelte').then((component) => (loaded = component))
+		const attempt = openView('board/DetailFields', () => import('./DetailFields.svelte'), manual).then(
+			(component) => (loaded = component),
+		)
+		pending = attempt
 		asset ??= detailAsset(links, start)
-		void pending.catch(() => {})
+		void attempt.catch(() => {
+			// Share an in-flight read across drawer openings, never a permanent
+			// rejection. The current drawer keeps its error until explicit retry.
+			if (pending === attempt) pending = undefined
+		})
 	}
-	function fields() {
-		beginFields()
+	function fields(retry: number) {
+		beginFields(retry > 0)
 		return loaded ?? pending!
 	}
 </script>
 
 <script lang="ts">
-	import { openView } from '../core/viewLoader'
 	import Subscribe from '../notifications/Subscribe.svelte'
 	import { tracking } from '../time/gate'
 	import { shortcut, type Property } from './shortcut'
@@ -69,6 +76,7 @@
 		session?.navigation.begin(session.signal)
 	}
 	let recovering = $state(false)
+	let fieldAttempt = $state(0)
 	let issue = $state<ChunkIssue>()
 	let zh = $derived(board.props.lang === 'zh-CN')
 	let failure = $derived(
@@ -95,7 +103,7 @@
 	// only after explicit user action. A newer deployment may remove the
 	// previous hash, so always allow the subsequent guarded document reload.
 	async function reload(force = false) {
-		const { session, clean, selection } = board.props
+		const { session, canReload: clean, selection } = board.props
 		if (recovering || !navigator.onLine || !clean || session?.signal.aborted) return
 		unsaved = !clean()
 		if (unsaved) return
@@ -149,6 +157,8 @@
 	let done = $derived(task && completed(task))
 	let due = $derived(task && dueTime(task))
 	let editingFields = $state<number>()
+	let propertyAttempt = $state(0)
+	let dateAttempt = $state(0)
 	let pickingDate = $state<number>()
 	let dateTrigger = $state<HTMLButtonElement>()
 	async function closeDate() {
@@ -303,24 +313,35 @@
 								<CalendarDays size={15} />{zh ? '截止日期' : 'Due date'}
 							</button>
 							{#if pickingDate === current.id}
-								{#await openView('tasks/DueDate', () => import('../tasks/DueDate.svelte'))}
-									<span role="status">{t('loading')}</span>
-								{:then picker}
-									<picker.default {board} task={current} close={closeDate} />
-								{:catch}
-									<span role="alert">{t('loadFailed')}</span>
-									<button class="ba-control" onclick={closeDate}>{t('close')}</button>
-								{/await}
+								{#key dateAttempt}
+									{#await openView('tasks/DueDate', () => import('../tasks/DueDate.svelte'), dateAttempt > 0)}
+										<span role="status">{t('loading')}</span>
+									{:then picker}
+										<picker.default {board} task={current} close={closeDate} />
+									{:catch}
+										<span role="alert">{zh ? '无法加载日期选择器。' : 'Could not load the date picker.'}</span>
+										<button class="ba-control" data-retry-date disabled={!online} onclick={() => dateAttempt++}>
+											{t('retry')}
+										</button>
+										<button class="ba-control" onclick={closeDate}>{t('close')}</button>
+									{/await}
+								{/key}
 							{/if}
 						{/if}
 						{#if editingFields === current.id}
-							{#await openView('tasks/Properties', () => import('../tasks/Properties.svelte'))}
-								<span role="status">{t('loading')}</span>
-							{:then panel}
-								<panel.default {board} {startAt} task={current} close={() => (editingFields = undefined)} />
-							{:catch}
-								<button class="ba-control" onclick={() => (editingFields = undefined)}>{t('close')}</button>
-							{/await}
+							{#key propertyAttempt}
+								{#await openView('tasks/Properties', () => import('../tasks/Properties.svelte'), propertyAttempt > 0)}
+									<span role="status">{t('loading')}</span>
+								{:then panel}
+									<panel.default {board} {startAt} task={current} close={() => (editingFields = undefined)} />
+								{:catch}
+									<span role="alert">{zh ? '无法加载任务设置。' : 'Could not load task settings.'}</span>
+									<button class="ba-control" data-retry-property disabled={!online} onclick={() => propertyAttempt++}>
+										{t('retry')}
+									</button>
+									<button class="ba-control" onclick={() => (editingFields = undefined)}>{t('close')}</button>
+								{/await}
+							{/key}
 						{/if}
 					{/if}
 					{#if editing !== task.id && !board.drafts.has(task.id)}
@@ -426,41 +447,55 @@
 					<dd>{task.labels.map((tag) => tag.title).join(' · ')}</dd>
 				{/if}
 			</dl>
-			{#await fields()}
-				<p role="status">{t('loading')}</p>
-			{:then panel}
-				<panel.default
-					{board}
-					{current}
-					{select}
-					writable={!!writable}
-					editing={editing === current.id || editingFields === current.id}
-				/>
-			{:catch}
-				<p role="alert">
-					{board.props.lang === 'zh-CN'
-						? '无法加载任务正文、附件和讨论。网络恢复后，请先保存修改，再刷新页面。'
-						: 'Could not load description, attachments or discussion. Save your changes and reload when online.'}
-				</p>
-				{#if board.props.clean}
-					<button class="ba-control" onclick={() => reload()} disabled={!online || recovering}>
-						{recovering ? t('loading') : board.props.lang === 'zh-CN' ? '刷新页面' : 'Reload page'}
+			{#key fieldAttempt}
+				{#await fields(fieldAttempt)}
+					<p role="status">{t('loading')}</p>
+				{:then panel}
+					<panel.default
+						{board}
+						{current}
+						{select}
+						writable={!!writable}
+						editing={editing === current.id || editingFields === current.id}
+					/>
+				{:catch}
+					<p role="alert">
+						{board.props.lang === 'zh-CN'
+							? '无法加载任务正文、附件和讨论。可以单独重试，其他修改会保留。'
+							: 'Could not load description, attachments or discussion. Retry without leaving this page.'}
+					</p>
+					<button
+						class="ba-control"
+						data-retry-fields
+						onclick={() => {
+							issue = undefined
+							unsaved = false
+							fieldAttempt++
+						}}
+						disabled={!online || recovering}
+					>
+						{zh ? '重试加载详情' : 'Retry task details'}
 					</button>
-					{#if failure}
-						<p role="status">{failure}</p>
-						{#if online && issue === 'missing'}
-							<button class="ba-control" onclick={() => reload(true)} disabled={recovering}>
-								{zh ? '获取新版页面' : 'Reload latest version'}
-							</button>
+					{#if board.props.canReload}
+						<button class="ba-control" onclick={() => reload()} disabled={!online || recovering}>
+							{recovering ? t('loading') : board.props.lang === 'zh-CN' ? '刷新页面' : 'Reload page'}
+						</button>
+						{#if failure}
+							<p role="status">{failure}</p>
+							{#if online && issue === 'missing'}
+								<button class="ba-control" onclick={() => reload(true)} disabled={recovering}>
+									{zh ? '获取新版页面' : 'Reload latest version'}
+								</button>
+							{/if}
 						{/if}
+						{#if unsaved}<p role="status">
+								{board.props.lang === 'zh-CN'
+									? '请先保存修改或结束录音。'
+									: 'Save changes or finish recording first.'}
+							</p>{/if}
 					{/if}
-					{#if unsaved}<p role="status">
-							{board.props.lang === 'zh-CN'
-								? '请先保存修改或结束录音。'
-								: 'Save changes or finish recording first.'}
-						</p>{/if}
-				{/if}
-			{/await}
+				{/await}
+			{/key}
 		{/key}
 	{:else}
 		<p class="ba-issue" role="alert">{t('gone')}</p>

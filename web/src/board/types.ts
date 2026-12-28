@@ -10,6 +10,7 @@ export type CheckIn = { undo?: () => Promise<unknown> }
 export interface BoardProps {
 	serverFilter?: { rule: Rule; active: boolean; apply: (rule?: Rule) => void }
 	clean?: () => boolean
+	canReload?: () => boolean
 	guard?: import('../core/navigation.svelte').Navigation['guard']
 	session?: import('../core/session').Session
 	onproject?: (id: number) => void

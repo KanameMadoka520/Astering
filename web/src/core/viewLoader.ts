@@ -80,7 +80,7 @@ function watch() {
 	)
 }
 
-export function openView<T>(id: string, load: () => Promise<T>): Promise<T> {
+export function openView<T>(id: string, load: () => Promise<T>, manual = false): Promise<T> {
 	if (import.meta.env.DEV) return load()
 	if (rebound.has(id)) return rebound.get(id) as Promise<T>
 	const handled = !!controller()
@@ -114,7 +114,10 @@ export function openView<T>(id: string, load: () => Promise<T>): Promise<T> {
 		const attempt = (attempts.get(id) ?? 0) + 1
 		const alternate = retrySuffix(attempt, error.message === 'Importing a module script failed.')
 		if (direct && !alternate) throw error
-		if (!again()) throw error
+		// Adjacent panels can consume the whole automatic retry budget in
+		// one outage. A retry button may use the remaining per-module
+		// identities. It cannot generate a fourth URL or start a loop.
+		if (!(manual && direct) && !again()) throw error
 		const delay = worker ? Promise.resolve() : new Promise<void>((ready) => setTimeout(ready, 160))
 		const next = delay.then(() => {
 			if (!navigator.onLine) throw error

@@ -34,6 +34,7 @@
 		onselect: nav.select,
 		guard: nav.guard,
 		clean: nav.clean,
+		canReload: nav.canReload,
 		onlinked: (id: number) => nav.select(id, true),
 		...source.actions,
 	}))
