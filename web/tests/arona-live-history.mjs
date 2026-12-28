@@ -2,11 +2,23 @@ import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { base, browser, chats, english, evidence, login, sameOrigin, users } from './arona-flow-lab.mjs'
+import {
+	base,
+	browser,
+	chats,
+	engine,
+	english,
+	evidence,
+	login,
+	sameOrigin,
+	users,
+} from './arona-flow-lab.mjs'
 
 const context = await browser.newContext({
 	baseURL: base,
-	viewport: { width: 390, height: 844 },
+	viewport: { width: 320, height: 640 },
+	hasTouch: true,
+	isMobile: engine !== 'firefox',
 	serviceWorkers: 'block',
 })
 const outsider = await browser.newContext({ baseURL: base })
@@ -63,6 +75,8 @@ try {
 	await page.keyboard.press('Enter')
 	await expect(drawer).toBeVisible()
 	await expect(drawer.locator('a[aria-current=page]')).toHaveAttribute('title', currentTitle)
+	await page.keyboard.press('Tab')
+	assert.ok(await drawer.evaluate((node) => node.contains(document.activeElement)))
 	await page.keyboard.press('Escape')
 	await expect(drawer).toBeHidden()
 	await expect(toolbar).toBeFocused()
@@ -72,7 +86,7 @@ try {
 	const row = (title) => drawer.getByRole('button', { name: `Manage ${title}`, exact: true })
 	const opts = async (title) => {
 		await history()
-		await row(title).click()
+		await row(title).press('Enter')
 		await expect(manage).toBeVisible()
 	}
 	const action = (name) => manage.getByRole('button', { name, exact: true })
@@ -112,8 +126,8 @@ try {
 	await expect(drawer.locator('.ar-entry a')).toHaveAttribute('title', currentTitle)
 	await search.fill('')
 	await opts(renamed)
-	await action('Delete').click()
-	await action('Cancel').click()
+	await action('Delete').press('Enter')
+	await action('Cancel').press('Enter')
 	assert.equal((await read(second)).status(), 200)
 	await opts(renamed)
 	await action('Delete').click()
@@ -121,6 +135,7 @@ try {
 	await expect.poll(async () => (await read(second)).status()).toBe(404)
 	await expect(composer).toHaveValue(draft)
 	await expect(page).toHaveURL(normal)
+	assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
 	assert.equal((await saved(main)).turns.length, 1)
 	const nearbyTitle = 'Nearby blank chat'
 	const nearby = await create(nearbyTitle)
