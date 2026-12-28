@@ -17,6 +17,15 @@ describe('mail and native sign-in entry', () => {
 			})
 		})
 	}
+	it('goes to sign-in when the old reset path has no link and rejects a malformed credential', () => {
+		expect(parse('/password-reset')).toEqual({ kind: 'login' })
+		expect(parse('/password-reset/#userPasswordReset=')).toEqual({ kind: 'invalid' })
+		expect(parse('/password-reset?userPasswordReset=malformed!')).toEqual({ kind: 'invalid' })
+		expect(parse('/password-reset#userPasswordReset=' + credential)).toEqual({
+			kind: 'reset',
+			token: credential,
+		})
+	})
 	it('does not treat a public share as an invitation', () => {
 		expect(parse('/register#invite-link=' + credential)).toEqual({ kind: 'register', invitation: credential })
 		expect(parse('/#invite-link=' + credential)?.kind).toBe('invalid')

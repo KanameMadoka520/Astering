@@ -25,27 +25,46 @@
 				: validPassword(value) && value === repeat && value !== current),
 	)
 	const life = new AbortController()
+	let reading: AbortController | undefined
 	function reset() {
 		value = repeat = current = ''
 	}
+	async function readEmail(initial = false) {
+		if (reading || (!initial && (busy || document.hidden)) || life.signal.aborted) return
+		const request = new AbortController()
+		reading = request
+		const previous = session.user
+		try {
+			const user = await identity(session, request.signal)
+			if (previous.email !== user.email || previous.pending_email !== user.pending_email) status = ''
+		} catch (e) {
+			if (initial && !request.signal.aborted) issue = message(e, zh)
+		} finally {
+			if (reading === request) reading = undefined
+			if (initial && !life.signal.aborted) busy = false
+		}
+	}
+	const foreground = () => void readEmail()
 	onMount(() => {
 		const off = nav.guard(() => !busy)
 		if (email) {
 			busy = true
-			void identity(session, life.signal)
-				.catch((e) => {
-					if (!life.signal.aborted) issue = message(e, zh)
-				})
-				.finally(() => (busy = false))
+			void readEmail(true)
+			document.addEventListener('visibilitychange', foreground)
+			window.addEventListener('focus', foreground)
 		}
 		return () => {
 			off()
+			document.removeEventListener('visibilitychange', foreground)
+			window.removeEventListener('focus', foreground)
 			life.abort()
+			reading?.abort()
 			reset()
 		}
 	})
 	async function send(mode: 'save' | 'cancel' | 'resend') {
 		if (busy || (mode === 'save' && !ready)) return
+		reading?.abort()
 		busy = true
 		issue = status = ''
 		try {

@@ -55,6 +55,7 @@
 	import type { Session } from '../core/session'
 	import { projectIndex, taskQuery } from '../core/projects'
 	import { defaultView, rememberProject } from '../settings/preferred'
+	import AccountAvatar from '../settings/AccountAvatar.svelte'
 	import { projectURL, type Navigation } from '../core/navigation.svelte'
 	import { readPreference, writePreference, type Theme } from './prefs'
 	import { localTaskDrafts, clearTaskDrafts } from '../tasks/drafts'
@@ -665,8 +666,10 @@
 		title={scheduledDeletion ? deletionHint : undefined}
 		onclick={showAccount}
 	>
-		<span class={['avatar', { warning: scheduledDeletion }]}>
-			{scheduledDeletion ? '!' : name.slice(0, 1).toUpperCase()}
+		<span class={['avatar', { warning: scheduledDeletion }]} aria-hidden="true">
+			{#if scheduledDeletion}!{:else if masked || session.guest}{name.slice(0, 1).toUpperCase()}{:else}
+				<AccountAvatar {session} initial={name.slice(0, 1).toUpperCase()} />
+			{/if}
 		</span><span class="unique">
 			{scheduledDeletion ? (zh ? '待注销' : 'Deletion pending') : name}
 		</span><ChevronDown size={14} />

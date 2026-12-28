@@ -2,6 +2,7 @@ import * as sdk from '@sdk/sdk.gen'
 import type { JsonPatchOp, UserGeneralSettingsWritable, Session as LoginSession } from '@sdk/types.gen'
 import { Failure, type Session } from '../core/session'
 import { invalidateDrive } from '../drive/service'
+import { accountAvatarKey } from './accountAvatar'
 import { validPassword } from './model'
 import { rememberProject } from './preferred'
 type Request = { signal: AbortSignal }
@@ -188,6 +189,7 @@ export async function changeAvatar(s: Session, signal: AbortSignal, avatar_provi
 	const { data } = await sdk.userSetAvatarProvider({ client: s.client, signal, body: { avatar_provider } })
 	guard(s, signal)
 	if (data.avatar_provider !== avatar_provider) throw new Failure(500)
+	void s.cache.invalidateQueries({ queryKey: accountAvatarKey })
 	await invalidateDrive(s)
 }
 export async function uploadAvatar(
@@ -205,10 +207,15 @@ export async function uploadAvatar(
 		fetch: s.upload(progress),
 	})
 	guard(s, signal)
+	void s.cache.invalidateQueries({ queryKey: accountAvatarKey })
 	await invalidateDrive(s)
 }
 export function message(e: unknown, zh: boolean) {
 	if (e instanceof Failure) {
+		if (e.code === 1036)
+			return zh
+				? '请等一分钟后再申请确认邮件。'
+				: 'Wait a minute before requesting another confirmation email.'
 		if (e.status === 429) return zh ? '操作过于频繁，请稍后重试。' : 'Too many requests. Try again later.'
 		if (e.code === 1002) return zh ? '邮箱已被使用，请检查地址。' : 'Email already in use.'
 		if (e.code === 1011) return zh ? '当前密码不正确。' : 'Incorrect current password.'

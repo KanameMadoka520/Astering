@@ -172,7 +172,7 @@
 					{zh ? '六位动态码' : 'Six-digit code'}<input
 						type="text"
 						inputmode="numeric"
-						pattern="[0-9]{6}"
+						pattern={'[0-9]{6}'}
 						maxlength="6"
 						autocomplete="one-time-code"
 						bind:value={code}

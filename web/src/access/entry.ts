@@ -62,7 +62,7 @@ export function readEntry(url: URL): Entry | undefined {
 	const path = url.pathname.replace(/\/$/, '')
 	if (path === '/register') return { kind: 'register' }
 	if (path === '/get-password-reset') return { kind: 'recover' }
-	if (path === '/password-reset') return { kind: 'invalid' }
+	if (path === '/password-reset') return { kind: 'login' }
 	if (path.startsWith('/auth/openid/')) {
 		const provider = path.slice('/auth/openid/'.length)
 		const code = single(url.searchParams, 'code'),
@@ -128,8 +128,12 @@ export function followEntry(url: URL, current?: Entry) {
 }
 
 export function takeEntry() {
-	const entry = readEntry(new URL(location.href))
-	if (entry) history.replaceState(null, '', '/')
+	const url = new URL(location.href)
+	const entry = readEntry(url)
+	if (entry) {
+		const missingResetLink = entry.kind === 'login' && /^\/password-reset\/?$/.test(url.pathname)
+		history.replaceState(null, '', missingResetLink ? '/login' : '/')
+	}
 	return entry
 }
 

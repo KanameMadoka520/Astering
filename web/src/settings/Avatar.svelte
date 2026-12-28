@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte'
-	import { Camera, Upload, X } from '@lucide/svelte'
+	import { Camera, ImageUp, Upload, X } from '@lucide/svelte'
 	import type { Context } from './model'
 	import { avatar, changeAvatar, uploadAvatar, message } from './service'
 	import { picture, square } from './crop'
@@ -23,7 +23,7 @@
 		x = $state(50),
 		y = $state(50),
 		zoom = $state(1),
-		crop = $state(true),
+		crop = $state(false),
 		webp = $state(false)
 	let area = $derived(width && height && crop ? square(width, height, x, y, zoom) : undefined)
 	let busy = $state(false),
@@ -39,6 +39,7 @@
 			: !busy && !!now && !!selected && !!width && !!height,
 	)
 	let modified = $derived(!!now && (pick !== now.provider || !!selected))
+	let fileAction = $derived(selected ? (zh ? '更换图片' : 'Replace image') : zh ? '选择图片' : 'Choose image')
 	const life = new AbortController()
 	let upload = $state.raw<AbortController>()
 	onMount(() => {
@@ -169,16 +170,20 @@
 					</select>
 				</label>
 				{#if pick === 'upload'}
-					<label>
-						{zh ? '图片文件' : 'Image file'}<input
+					<label class="picker action">
+						<ImageUp size={16} />
+						{fileAction}
+						<input
 							type="file"
+							aria-label={fileAction}
+							aria-describedby={selected ? 'avatar-selected-file' : undefined}
 							accept="image/png,image/webp,image/jpeg,image/gif,image/bmp"
 							onchange={(e) => choose(e.currentTarget)}
 						/>
 					</label>
 					{#if selected}
-						<div class="row">
-							<strong>{selected.name} · {size(selected.size)}</strong><button
+						<div class="selection">
+							<strong id="avatar-selected-file">{selected.name} · {size(selected.size)}</strong><button
 								class="icon-key"
 								onclick={clear}
 								aria-label={zh ? '取消选择' : 'Clear selection'}
@@ -246,8 +251,8 @@
 									? '上传处理后的静态图片，最长边 1024 像素。'
 									: 'Uploads a still picture up to 1024 px on the longest side.'
 								: zh
-									? '原图上传会保留图片中的附加信息。'
-									: 'Original upload keeps embedded metadata.'}
+									? '上传原图可能保留 EXIF 和拍摄位置等元数据。'
+									: 'The original may contain EXIF data such as location.'}
 						</p>
 					{/if}
 				{:else if pick === 'gravatar'}
@@ -293,6 +298,36 @@
 	}
 	.current p {
 		margin-block: 2px;
+	}
+	.picker.action {
+		position: relative;
+		display: inline-flex;
+		align-items: center;
+		width: fit-content;
+	}
+	.picker:focus-within {
+		outline: 2px solid var(--blue);
+		outline-offset: 2px;
+	}
+	fieldset:disabled .picker {
+		opacity: 0.55;
+	}
+	.picker input {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		opacity: 0;
+		cursor: pointer;
+	}
+	.picker input:disabled {
+		cursor: default;
+	}
+	.selection {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: center;
+		gap: 8px;
+		overflow-wrap: anywhere;
 	}
 	.preview {
 		position: relative;

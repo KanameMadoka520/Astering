@@ -169,11 +169,12 @@ async function run(w, h) {
 			ctx.fillText('A', 140, 132)
 			return c.toDataURL('image/png').split(',')[1]
 		})
-		await field('图片文件').setInputFiles({
+		await field('选择图片').setInputFiles({
 			name: 'portrait.png',
 			mimeType: 'image/png',
 			buffer: Buffer.from(png, 'base64'),
 		})
+		await field('裁剪为方形').check()
 		await field('压缩为 WebP').check()
 		await field('缩放').fill('1.2')
 		await capture('crop')
