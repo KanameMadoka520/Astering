@@ -4,6 +4,7 @@
 	import type { Session } from '../core/session'
 	import type { Lang, Project, Task } from '../board/types'
 	import Modal from '../drive/Modal.svelte'
+	import ConfirmClose from './ConfirmClose.svelte'
 	import { zoned } from '../views/schedule'
 	import { literal, type Plan } from './parse'
 	import { Ineligible, type Issue, type Options } from './plan'
@@ -17,6 +18,7 @@
 		options,
 		close,
 		finish,
+		abandonUnconfirmed,
 		guard,
 		relation,
 		allowed,
@@ -28,6 +30,7 @@
 		options: Options
 		close: () => void
 		finish: (tasks: Task[]) => void
+		abandonUnconfirmed?: () => void
 		guard?: import('../core/navigation.svelte').Navigation['guard']
 		relation?: RelationTarget
 		allowed?: () => boolean
@@ -62,8 +65,10 @@
 	let unfinished = $derived(pending.length + relations)
 	let hasMissing = $derived(tasks.length < parsed.rows.length || pending.length > 0 || relations > 0)
 	let uncertain = $derived(result.unknown.size > 0)
+	let blocked = $derived(allowed?.() === false)
 	let started = $derived(tasks.length > 0 || uncertain)
 	let retryable = $derived(result.rejected.size > 0 || pending.length > 0 || result.relations.size > 0)
+	let confirmingClose = $state(false)
 	let generation = 0
 	const reasons: Record<Issue, [string, string]> = {
 		conflict: ['同一行指定了多个项目或优先级。', 'Use only one project and priority per line.'],
@@ -142,6 +147,10 @@
 	}
 	function dismiss() {
 		if (writing) return
+		if (started && hasMissing && abandonUnconfirmed) {
+			confirmingClose = true
+			return
+		}
 		if (!tasks.length) return close()
 		if (
 			hasMissing &&
@@ -176,7 +185,7 @@
 	})
 	async function submit() {
 		const model = ready
-		if (!model || writing || loading || (needsApproval && !approved) || (started && !retryable)) return
+		if (!model || writing || loading || blocked || (needsApproval && !approved) || (started && !retryable)) return
 		const continued = started
 		failed = false
 		writing = true
@@ -252,6 +261,10 @@
 				{zh
 					? '未收到可靠的创建回执。为防止重复提交，请先核对项目里的任务。已保留原始输入。'
 					: 'Unconfirmed creation. Check the project before retrying to avoid duplicate tasks. Original input retained.'}
+			</p>
+		{:else if blocked}
+			<p class="notice critical" role="alert">
+				{zh ? '暂时无法核对项目权限。已保留原始输入。' : 'Could not verify project permissions. Original input retained.'}
 			</p>
 		{:else if failed || (!started && result.rejected.size)}
 			<p class="notice critical" role="alert">
@@ -348,7 +361,7 @@
 	{#snippet footer()}
 		{#if tasks.length}
 			<button class="action frame" disabled={writing} onclick={dismiss}>{zh ? '关闭' : 'Close'}</button>
-			{#if retryable}<button class="action solid" aria-disabled={writing} onclick={submit}>
+			{#if retryable}<button class="action solid" aria-disabled={writing || blocked} onclick={submit}>
 					<RefreshCw size={15} />{result.rejected.size
 						? zh
 							? '重试未完成项'
@@ -359,7 +372,7 @@
 				</button>{/if}
 		{:else}
 			<button class="action frame" disabled={writing} onclick={dismiss}>
-				{zh ? '返回编辑' : 'Edit text'}
+				{uncertain && abandonUnconfirmed ? (zh ? '关闭窗口' : 'Close window') : zh ? '返回编辑' : 'Edit text'}
 			</button>
 			{#if !uncertain}
 				<button class="action frame" disabled={writing} onclick={() => lookup(!plain)}>
@@ -370,7 +383,7 @@
 					</button>
 				{:else}<button
 						class="action solid"
-						disabled={loading || writing || (needsApproval && !approved)}
+						disabled={loading || writing || blocked || (needsApproval && !approved)}
 						onclick={submit}
 					>
 						{zh ? '确认添加' : 'Create'} · {parsed.rows.length}
@@ -379,6 +392,16 @@
 		{/if}
 	{/snippet}
 </Modal>
+{#if confirmingClose}<ConfirmClose
+		{lang}
+		pending
+		close={() => (confirmingClose = false)}
+		discard={() => {
+			confirmingClose = false
+			if (tasks.length) finish(tasks)
+			else abandonUnconfirmed?.()
+		}}
+	/>{/if}
 
 <style>
 	.summary {

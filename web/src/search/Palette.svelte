@@ -23,6 +23,7 @@
 	import { zoneFor } from '../history/dates'
 	import { parseDraft, literal, type Plan } from '../quick/parse'
 	import Preview from '../quick/Preview.svelte'
+	import ConfirmClose from '../quick/ConfirmClose.svelte'
 	import {
 		lookup,
 		matchingProjects,
@@ -44,6 +45,9 @@
 		help,
 		oncreated,
 		start = false,
+		standalone = false,
+		permitted,
+		projectProblem,
 	}: {
 		session: Session
 		lang: Lang
@@ -53,6 +57,9 @@
 		help: () => void
 		oncreated?: (tasks: Task[]) => void
 		start?: boolean
+		standalone?: boolean
+		permitted?: () => boolean
+		projectProblem?: { reload: () => void }
 	} = $props()
 	const uid = $props.id()
 	let zh = $derived(lang === 'zh-CN')
@@ -62,6 +69,7 @@
 		body = $state<HTMLTextAreaElement>()
 	let creating = $state(untrack(() => start)),
 		draft = $state(''),
+		confirmingClose = $state(false),
 		composing = false
 	let scope = $state<Scope>('all'),
 		label = $state<Filter>(),
@@ -145,8 +153,14 @@
 	}
 	function dismiss() {
 		if (editor) return
-		if (dirty && draft.trim() && !window.confirm(zh ? '放弃尚未创建的任务？' : 'Discard this task draft?'))
-			return
+		if (dirty && draft.trim()) {
+			if (standalone) {
+				confirmingClose = true
+				return
+			}
+			if (!window.confirm(zh ? '放弃尚未创建的任务？' : 'Discard this task draft?')) return
+		}
+		dirty = false
 		close()
 	}
 	function switchTo(next: Scope) {
@@ -172,7 +186,7 @@
 		focus()
 	}
 	function preview() {
-		if (!source || editor || composing) return
+		if (!source || editor || composing || permitted?.() === false) return
 		const lines = quickTitles(draft)
 		if (!lines.length || lines.length > 100) return
 		const settings = session.user.settings
@@ -188,7 +202,7 @@
 		creating = false
 		editor = undefined
 		if (oncreated) {
-			close()
+			if (!standalone) close()
 			oncreated(created)
 			return
 		}
@@ -314,6 +328,10 @@
 	</header>
 	{#if creating}
 		<div class="composer">
+			{#if projectProblem}
+				<p role="alert">{zh ? '暂时无法核对项目权限。' : 'Could not verify project permissions.'}</p>
+				<button class="action" onclick={projectProblem.reload}>{zh ? '重试' : 'Retry'}</button>
+			{/if}
 			<label>
 				{zh ? '目标项目' : 'Destination project'}
 				<select bind:value={draftProject}>
@@ -341,22 +359,30 @@
 			{#if quickTitles(draft).length > 100}<p role="alert">
 					{zh ? '每批最多 100 项。' : 'At most 100 per batch.'}
 				</p>{/if}
-			{#if !candidates.length}<button class="action" onclick={() => go('/projects/new')}>
-					{zh ? '先创建一个项目' : 'Create a project first'}
-				</button>{/if}
+			{#if !candidates.length && !projectProblem}
+				{#if standalone}
+					<p role="status">{zh ? '没有可新建任务的项目。' : 'No writable projects available.'}</p>
+				{:else}
+					<button class="action" onclick={() => go('/projects/new')}>
+						{zh ? '先创建一个项目' : 'Create a project first'}
+					</button>
+				{/if}
+			{/if}
 			<div class="actions">
-				<button
-					class="action"
-					onclick={() => {
-						creating = false
-						focus()
-					}}
-				>
-					{zh ? '返回搜索' : 'Back to search'}
-				</button>
+				{#if !standalone}
+					<button
+						class="action"
+						onclick={() => {
+							creating = false
+							focus()
+						}}
+					>
+						{zh ? '返回搜索' : 'Back to search'}
+					</button>
+				{/if}
 				<button
 					class="action primary"
-					disabled={!source || !draft.trim() || quickTitles(draft).length > 100}
+					disabled={!source || !draft.trim() || quickTitles(draft).length > 100 || permitted?.() === false}
 					onclick={preview}
 				>
 					{zh ? '预览任务' : 'Preview tasks'}<ArrowUpRight size={15} />
@@ -510,14 +536,29 @@
 		</footer>
 	{/if}
 </dialog>
+{#if confirmingClose}<ConfirmClose
+		{lang}
+		close={() => {
+			confirmingClose = false
+			focus()
+		}}
+		discard={() => {
+			confirmingClose = false
+			dirty = false
+			draft = ''
+			close()
+		}}
+	/>{/if}
 {#if editor}<Preview
 		{session}
 		{lang}
 		source={editor.source}
 		parsed={editor.plan}
 		guard={nav.guard}
+		allowed={permitted}
 		options={{}}
 		{finish}
+		abandonUnconfirmed={standalone ? () => finish([]) : undefined}
 		close={() => {
 			editor = undefined
 			focus()

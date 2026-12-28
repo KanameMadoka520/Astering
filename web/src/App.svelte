@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { openView } from './core/viewLoader'
-	import { onMount } from 'svelte'
+	import { onMount, tick } from 'svelte'
 	import { accountChanges, loginNotice, type LoginNotice } from './core/accountChanges'
+	import { quickEntryHost } from './quick/host'
 	import { forgetDevice } from './native/bridge'
 	import { QueryClientProvider } from '@tanstack/svelte-query'
 	import { Cooldown } from './core/cooldown.svelte'
@@ -33,8 +34,26 @@
 	const publicPath = location.pathname.startsWith('/p/')
 	const slug = /^\/p\/([a-z0-9][a-z0-9-]{2,47})\/?$/.exec(location.pathname)?.[1]
 	const invite = publicPath ? undefined : takeInvitation()
-	let entry = $state.raw<Entry | undefined>(publicPath || invite ? undefined : takeEntry())
+	const initialEntry = publicPath || invite ? undefined : takeEntry()
+	let entry = $state.raw<Entry | undefined>(initialEntry)
+	const quickRequest = location.pathname === '/' && new URLSearchParams(location.search).get('mode') === 'quick-add' && !invite && !initialEntry
+	let quickWindow = $state(quickRequest)
+	document.documentElement.toggleAttribute('data-quick-add', quickRequest)
 	const nav = new Navigation()
+	function leaveQuick(path = '/') {
+		void tick().then(() => {
+			nav.go(path, true)
+			quickWindow = false
+			document.documentElement.removeAttribute('data-quick-add')
+		})
+	}
+	function openAstering() {
+		const host = quickEntryHost()
+		if (host?.showMainWindow) {
+			host.showMainWindow()
+			host.close()
+		} else leaveQuick()
+	}
 	let generation = 0
 	let authenticating: AbortController | undefined
 	let channel: ReturnType<typeof accountChanges> | undefined
@@ -269,6 +288,34 @@
 	{#await openView('access/Authorize', () => import('./access/Authorize.svelte'))}
 		<div class="stage" role="status">
 			<Brand />
+{:else if quickWindow}
+	<div class="quick-add-overlay">
+		{#if pending}
+			<p class="quick-notice" role="status">{lang === 'zh-CN' ? '正在恢复登录…' : 'Restoring session…'}</p>
+		{:else if session && !session.guest}
+			{#key session}
+				<QueryClientProvider client={session.cache}>
+					{#await openView('quick/Window', () => import('./quick/Window.svelte'))}
+						<p class="quick-notice" role="status">{lang === 'zh-CN' ? '正在打开新建任务…' : 'Opening quick entry…'}</p>
+					{:then page}
+						<page.default {session} {lang} {nav} leave={leaveQuick} />
+					{:catch}
+						<div class="quick-notice">
+							<p role="alert">{lang === 'zh-CN' ? '快速新建暂时无法打开。' : 'Quick entry could not load.'}</p>
+						<button class="action" onclick={openAstering}>{lang === 'zh-CN' ? '打开 Astering' : 'Open Astering'}</button>
+						</div>
+					{/await}
+				</QueryClientProvider>
+			{/key}
+		{:else}
+			<div class="quick-notice">
+				<p role="status">{lang === 'zh-CN'
+					? offline ? '无法核对登录。请在 Astering 主窗口重试。' : '请先在 Astering 主窗口登录。'
+					: offline ? 'Could not verify your session. Retry in the main Astering window.' : 'Sign in to Astering to use quick entry.'}</p>
+				<button class="action" onclick={openAstering}>{lang === 'zh-CN' ? '打开 Astering' : 'Open Astering'}</button>
+			</div>
+		{/if}
+	</div>
 			{lang === 'zh-CN' ? '正在核对授权…' : 'Checking authorization…'}
 		</div>
 	{:then page}
@@ -308,3 +355,34 @@
 		/>
 	{/key}
 {/if}
+
+<style>
+	:global(html[data-quick-add]), :global(html[data-quick-add] body) {
+		background: transparent;
+	}
+	.quick-add-overlay {
+		position: fixed;
+		inset: 0;
+		overflow: hidden;
+	}
+	.quick-notice {
+		width: min(42rem, 100% - 12px);
+		margin: 6px auto;
+		padding: 8px 12px;
+		background: var(--surface);
+		border: 1px solid var(--ink);
+	}
+	div.quick-notice {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		flex-wrap: wrap;
+	}
+	.quick-notice p {
+		margin: 0;
+	}
+	.quick-notice button {
+		min-block-size: 44px;
+	}
+</style>
