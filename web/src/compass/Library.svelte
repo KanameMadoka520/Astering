@@ -3,6 +3,7 @@
 	import { createQuery } from '@tanstack/svelte-query'
 	import { tick, onDestroy, untrack } from 'svelte'
 	import { SvelteSet } from 'svelte/reactivity'
+	import type { CompassTopic } from '@sdk/types.gen'
 	import {
 		Archive,
 		List,
@@ -617,7 +618,38 @@
 		{/if}
 	</div>
 </div>
-{#if modal}
+{#snippet topicChoices(items: CompassTopic[] | null | undefined, field: 'category' | 'tag')}
+	{const matches = $derived(
+		(items ?? [])
+			.filter(({ name }) => name?.toLowerCase().includes(draft[field].trim().toLowerCase()))
+			.slice(0, 6),
+	)}
+	{#if matches.length}
+		<div
+			class="topic-choices"
+			role="group"
+			aria-label={field === 'category'
+				? zh
+					? '现有分类'
+					: 'Existing categories'
+				: zh
+					? '现有标签'
+					: 'Existing tags'}
+		>
+			{#each matches as item (item.name)}
+				<button
+					class="action frame"
+					type="button"
+					aria-pressed={draft[field] === item.name}
+					onclick={() => (draft[field] = draft[field] === item.name ? '' : (item.name ?? ''))}
+				>
+					<bdi>{field === 'tag' ? '#' : ''}{item.name}</bdi><small class="digits">{item.count}</small>
+				</button>
+			{/each}
+		</div>
+	{/if}
+{/snippet}
+{#if modal && !blocked}
 	<Modal
 		{lang}
 		title={zh ? '筛选与排序' : 'Filters and order'}
@@ -643,12 +675,14 @@
 			<datalist id="cs-categories">
 				{#each topics.data?.items ?? [] as item}<option value={item.name}>{item.count}</option>{/each}
 			</datalist>
+			{@render topicChoices(topics.data?.items, 'category')}
 			<label class="field">
 				{zh ? '标签' : 'Tag'}<input list="cs-tags" maxlength="40" bind:value={draft.tag} />
 			</label>
 			<datalist id="cs-tags">
 				{#each topics.data?.tags ?? [] as item}<option value={item.name}>{item.count}</option>{/each}
 			</datalist>
+			{@render topicChoices(topics.data?.tags, 'tag')}
 			<label class="check">
 				<input type="checkbox" bind:checked={draft.pinned} />{zh ? '仅显示置顶' : 'Pinned only'}
 			</label>
@@ -982,6 +1016,29 @@
 	.options {
 		display: grid;
 		gap: 15px;
+	}
+	.topic-choices {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+		margin-block-start: -8px;
+		min-width: 0;
+	}
+	.topic-choices button {
+		max-width: 100%;
+		text-align: start;
+		white-space: normal;
+	}
+	.topic-choices bdi {
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+	.topic-choices small {
+		color: var(--muted);
+	}
+	.topic-choices button[aria-pressed='true'] {
+		border-color: var(--accent);
+		background: var(--raised);
 	}
 	.layout {
 		display: flex;

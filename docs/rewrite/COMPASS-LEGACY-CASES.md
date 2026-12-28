@@ -11,10 +11,10 @@
 | E023.01 | 空账号通过欢迎页快速建私人星图，五类起笔，再进打开已建空间 | library-navigation H/J，欢迎隐私说明、五种入口、真实创建、再次进入仍只有一个空间。候选模拟丢失回执后重读，零重复 POST | —                             |
 | E023.02 | 未记忆时首选私人空间，切到团队后根路径记住团队空间         | library-navigation H/J 和 space-switch-c，分别验证首选私人、打开团队并记忆、独立账号只看到获授权的空间、撤权后回私人  | —                             |
 | E023.03 | 查询、分类和排序写入地址，刷新及后退仍有效                 | library-fix-d2 合并筛选、320 中文搜索及 Escape。library-navigation H/J 点分类/标签深链，后退，修改排序后刷新仍在      | —                             |
-| E023.04 | 分类和标签交集，逐一移除筛选                               | library-fix-d2 组合、移除分类并保留标签                                                                               | 清除剩余标签对列表的效果      |
+| E023.04 | 分类和标签交集，逐一移除筛选 | `library-tails B` 双版用实际分类和标签选项验证交集、重载后保留、依次清除并恢复行。候选在筛选面板提供键盘和触屏快捷选项 | — |
 | E023.05 | 越界页回落                                                 | library-fix-d2                                                                                                        | —                             |
 | E023.06 | 新筛选等待时保留旧结果及 busy，完成后回读                  | library-fix-d2 320、1366，各一次读取                                                                                  | —                             |
-| E023.07 | 1440 和 320 离线换分类，在线恢复                           | library-fix-d2 320 实际断网恢复                                                                                       | 1440 宽度变体                 |
+| E023.07 | 1440 和 320 离线换分类，在线恢复 | `library-fix-d2` 覆盖 320；`library-tails B` 双版 1440 实际浏览器离线保留旧列表，在线后成功读一次所选分类 | — |
 | E023.08 | 首次读失败、提示重试、恢复                                 | library-recovery-b，路由模拟响应失败                                                                                  | —                             |
 | E023.09 | 已访问分类立即显示，其间后台刷新                           | library-recovery-b，慢请求受控                                                                                        | —                             |
 | E023.10 | 缓存刷新失败保留旧行，手动重试                             | library-recovery-b，真实回环读中模拟 503                                                                              | —                             |
@@ -25,7 +25,15 @@
 | E023.15 | 全库与归档的 Markdown 下载，取消零下载                     | markdown-export-after，下载真实 Markdown，取消零下载并复位焦点                                                        | —                             |
 | E023.16 | 普通队员可写、不可改设置或永久删除                         | team-contribution C 验证权限，library-restore B 双版在 320 像素直接恢复，成员 DELETE 403、保留完整正文 | — |
 | E023.17 | 另一人私人空间与不存在空间显示同一结果                     | library-navigation H/J，另一个合成账号打开他人空间与不存在空间，同提示且没有私人标题                                  | —                             |
-| E023.18 | 390 明暗主题，长标题、分类、回收区可用                     | contrast-fix-c，library-fix-d2 包含 320 书库                                                                          | 极长连续字符、主题里的回收区  |
+| E023.18 | 390 明暗主题，长标题、分类、回收区可用 | `library-tails B` 双版 390 点按标签、查看极长标题与分类、从筛选结果进回收并看到恢复及永久删除；零写入，无横溢 | 实体设备未测 |
+
+`compass-flow-library-tails-b` 用 Chromium 在 .81 和 gate193 复验，退出 0。1440 证据为 `{legacy,candidate}/1440-{intersecting-topics,library-offline-kind,library-reconnected-kind}.png`。390 证据为 `{legacy,candidate}/390-{light,dark}-{long-topic-result,long-trash-row}.png`，候选另有筛选弹窗和回收条目操作截图。书库、条目读与权限核对使用实际服务。A 首轮 .81 全部通过并在一次容器网络变化后安全重读，候选断言同时命中阅读页和弹窗两个同名按钮，退出 1。B 限定弹窗后两版均通过。
+
+```sh
+export ASTERING_TEST_PROFILE=gate193
+flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run \
+  python3 -Bu tools/rewrite/compass_flow.py notes-receipts-a compass-flow-library-tails-local chromium library-tails
+```
 
 ## 阅读 · W046–047 与历史入口
 

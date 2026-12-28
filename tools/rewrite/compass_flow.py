@@ -104,7 +104,7 @@ if __name__ == "__main__":
                                           "history-pages", "library-restore", "library-paths", "library-paths-access",
                                           "active-writer-access", "active-reader-access", "locked-space-scope",
                                           "writer-tags", "reader-links", "reader-delete-race",
-                                          "core-chain", "visual-root"))
+                                          "core-chain", "visual-root", "library-tails"))
     parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")
     args = parser.parse_args()
     if args.suite == "identity" and args.version != "candidate":

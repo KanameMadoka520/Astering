@@ -15,6 +15,7 @@ import { writerScope } from './compass-flow-writer-scope.mjs'
 import { editTags } from './compass-flow-tags.mjs'
 import { readerDeleteRace, readerLinks } from './compass-flow-reader-links.mjs'
 import { coreChain, visualRoot } from './compass-flow-root-specs.mjs'
+import { libraryTails } from './compass-flow-library-tails.mjs'
 import { activeReaderAccess, activeWriterAccess, lockedSpaceScope } from './compass-flow-active-access.mjs'
 import { historyPages } from './compass-flow-history-pages.mjs'
 import { libraryRestore } from './compass-flow-library-restore.mjs'
@@ -1116,6 +1117,7 @@ try {
 	const viewport = {
 		'core-chain': [320, 844],
 		'library-paths': [320, 844],
+		'library-tails': [1440, 900],
 		'reader-links': [1440, 900],
 		'visual-root': [1280, 900],
 	}[suite] ?? [390, 844]
@@ -1148,6 +1150,7 @@ try {
 		'history-pages': (person) => historyPages(person, journey),
 		'library-restore': (person) => libraryRestore(person, journey),
 		'library-paths': (person) => libraryPaths(person, journey),
+		'library-tails': (person) => libraryTails(person, journey),
 		'library-paths-access': (person) => privateArchive(person, journey),
 		'settings-guard': (person) => settingsGuard(person, journey),
 		'team-contribution': (person) => teamContribution(person, journey),
