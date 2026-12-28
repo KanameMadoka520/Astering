@@ -124,25 +124,45 @@
 		issue = ''
 		saved = false
 	}
+	function askDiscard() {
+		clearTimeout(timer)
+		confirm = true
+		void tick().then(() => box?.querySelector<HTMLButtonElement>('[data-keep-description]')?.focus())
+	}
+	function keepEditing() {
+		confirm = false
+		plan()
+		box?.querySelector<HTMLElement>('[contenteditable=true]')?.focus()
+	}
 	function visibility() {
-		if (document.hidden && dirty && !issue && !composing && !saving && !pending) void save()
+		if (document.hidden && dirty && !issue && !confirm && !composing && !saving && !pending) void save()
 	}
 	function composition(node: HTMLElement) {
 		const shortcut = (e: KeyboardEvent) => {
+			if (!active || !ready || e.isComposing || composing || e.keyCode === 229) return
+			if (e.key === 'Escape') {
+				e.preventDefault()
+				e.stopPropagation()
+				if (saving) return
+				if (confirm) keepEditing()
+				else if (dirty) askDiscard()
+				else {
+					revert()
+					void tick().then(() => box?.querySelector<HTMLButtonElement>('[data-edit-description]')?.focus())
+				}
+				return
+			}
 			if (
+				e.defaultPrevented ||
 				(!e.ctrlKey && !e.metaKey) ||
 				e.altKey ||
 				e.shiftKey ||
-				e.isComposing ||
-				composing ||
-				e.defaultPrevented ||
 				e.repeat ||
-				e.keyCode === 229 ||
 				e.key.toLowerCase() !== 's'
 			)
 				return
 			e.preventDefault()
-			if (!issue && dirty && !saving) void save()
+			if (!issue && !confirm && dirty && !saving) void save()
 		}
 		node.addEventListener('keydown', shortcut)
 		const on = () => {
@@ -163,7 +183,7 @@
 	}
 	function plan() {
 		clearTimeout(timer)
-		if (!composing && !issue && body !== base) timer = setTimeout(() => void save(), 5000)
+		if (!composing && !issue && !confirm && body !== base) timer = setTimeout(() => void save(), 5000)
 	}
 	function change(value: string) {
 		if (!active) return
@@ -284,7 +304,13 @@
 <svelte:document onvisibilitychange={visibility} />
 
 {#if remote || ready || active || rescue !== null}
-	<section class="description" bind:this={box} aria-label={board.t('body')} {@attach doubleClick}>
+	<section
+		class="description"
+		bind:this={box}
+		aria-label={board.t('body')}
+		{@attach doubleClick}
+		{@attach composition}
+	>
 		<div class="commands">
 			<strong>{board.t('body')}</strong>
 			{#if !active && summary.total}
@@ -303,6 +329,7 @@
 			{#if !active && ready && !protectedText && recover === null}
 				<button
 					class="ba-control"
+					data-edit-description
 					disabled={pending}
 					{@attach shortcut('describe')}
 					onclick={(e) => {
@@ -356,7 +383,7 @@
 				{#await import('./AttachmentEditor.svelte')}
 					<span role="status">{board.t('loading')}</span>
 				{:then editor}
-					<div {@attach composition}>
+					<div>
 						<editor.default
 							{autoFocus}
 							{position}
@@ -389,25 +416,29 @@
 							? zh
 								? '已保存'
 								: 'Saved'
-							: dirty && !issue && ready
+							: confirm
 								? zh
-									? '停笔 5 秒后自动保存'
-									: 'Saves after 5 seconds'
-								: dirty
+									? '放弃尚未保存的描述？'
+									: 'Discard unsaved description changes?'
+								: dirty && !issue && ready
 									? zh
-										? '未保存'
-										: 'Unsaved'
-									: ''}
+										? '停笔 5 秒后自动保存'
+										: 'Saves after 5 seconds'
+									: dirty
+										? zh
+											? '未保存'
+											: 'Unsaved'
+										: ''}
 				</span>
 				{#if confirm}
-					<button class="ba-control" onclick={() => (confirm = false)}>
+					<button class="ba-control" data-keep-description onclick={keepEditing}>
 						{zh ? '继续编辑' : 'Keep editing'}
 					</button>
 					<button class="ba-control" disabled={saving} onclick={revert}>
 						{zh ? '确认放弃草稿' : 'Discard draft'}
 					</button>
 				{:else}
-					<button class="ba-control" disabled={saving} onclick={() => (dirty ? (confirm = true) : revert())}>
+					<button class="ba-control" disabled={saving} onclick={() => (dirty ? askDiscard() : revert())}>
 						{dirty ? (zh ? '放弃' : 'Discard') : zh ? '完成' : 'Done'}
 					</button>
 					{#if dirty}
