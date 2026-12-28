@@ -4,11 +4,11 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { chromium, expect as baseExpect } from '@playwright/test'
 
-const { home, version, password, output, width, probe } = JSON.parse(readFileSync(0, 'utf8'))
+const { home, version, password, output, width, probe, layout = false } = JSON.parse(readFileSync(0, 'utf8'))
 assert.match(home, /^https:\/\/127\.0\.0\.1:\d+$/)
 const expect = baseExpect.configure({ timeout: 11000 })
 const legacy = version === 'legacy'
-const zh = width === 390
+const zh = width === 390 && !layout
 const lang = zh ? 'zh-CN' : 'en'
 const browser = await chromium.launch()
 
@@ -74,9 +74,9 @@ async function actor(mode) {
 	const context = await browser.newContext({
 		locale: lang,
 		ignoreHTTPSErrors: true,
-		viewport: { width, height: zh ? 844 : 1000 },
-		isMobile: zh,
-		hasTouch: zh,
+		viewport: { width, height: layout ? { 320: 740, 390: 844, 844: 390 }[width] : zh ? 844 : 1000 },
+		isMobile: zh || layout,
+		hasTouch: zh || layout,
 		reducedMotion: 'reduce',
 		serviceWorkers: 'block',
 	})
@@ -228,7 +228,7 @@ async function draftSettings({ page, call, network, id, sid }) {
 	}
 }
 
-try {
+async function notifications() {
 	const supported = await actor('supported')
 	const { context, page, call, id, sid, errors } = supported
 	if (!probe) await draftSettings(supported)
@@ -334,6 +334,13 @@ try {
 		width,
 		'PASS rejects wrong account, SID and origin, opens one task, and hides unsupported settings',
 	)
+}
+
+try {
+	if (layout) {
+		const { androidLayout } = await import('./android-layout.mjs')
+		await androidLayout(await actor('supported'), { width, home, legacy, output })
+	} else await notifications()
 } finally {
 	await browser.close()
 }

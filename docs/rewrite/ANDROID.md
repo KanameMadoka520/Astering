@@ -55,3 +55,15 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/account_flow_devices.py account-
 ```
 
 探针使用 Chromium 注入 WebMessage 门面，实际登录、任务读写和退出均经隔离服务器。模型设置指向未启动的回环端口，草稿无模型提交。1440 的 .81 遇到 `ERR_NETWORK_CHANGED` 后仅重试首次读取。两个版本均未连接实体 Android 或模拟器。`account-flow-native-build-f.exit`、`account-flow-native-type-f.exit` 和 `account-flow-native-unit-f.exit` 均为 0，Svelte 类型检查为 0 错误、0 警告，Session 与原生桥的 21 项单测通过。
+
+## 2026-12-29　应用内子页与横竖屏位置
+
+`account-flow-native-layout-320h`、`390h`、`844h` 使用 gate177 与 pw176，分别为 320 × 740、390 × 844 和 844 × 390。每组都与独立 .81 对照，全部退出 0。真实账号登录后，触摸进入常规、邮箱、会话、模型和空间设置，再新建笔记、聚焦并退出输入，打开看板任务、浏览器返回、打开复制项目对话框并取消。逐页检查目标在水平视口内、页面无横向溢出、无应用安装条、顶部间隔和标题、描述。各次页面主区域距离顶栏底部旧版实测 16px、候选 0px。移动端同时检查任务对话框上沿。另以 pw184 的 `account-flow-native-inbox-390h` 重跑 .81 与候选的设置及通知，均退出 0。
+
+```sh
+tools/rewrite/lab run python3 -Bu tools/rewrite/account_flow_devices.py pw176 account-flow-native-layout-local 320 --native --layout --isolated --version both
+```
+
+可更换宽度和输出名。Chromium 模拟触屏；浏览器内注入与客户端同形的消息桥。没有模拟实体软键盘占用高度，亦未测真机系统栏或折叠屏。
+
+部分复跑在容器网络接口增减时出现 `ERR_NETWORK_CHANGED`。可选 `--isolated` 给 Chromium 临时分配 Linux 网络命名空间，内部只留回环与同一空间内的一对链路端点，没有外部接口和网关。通过文件描述符把测试用的单个回环监听器交给父进程，仅转发到原来的临时站点端口，端到端 TLS 和应用响应保持原样。初次仅启用回环时浏览器判为离线，加入本地链路后又因地址探测触发接口事件，320h 之前的失败日志保留。该模式只用于 Linux 单源功能对照，计时及弱网性能仍采用常规网络。

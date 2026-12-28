@@ -1,0 +1,186 @@
+// Touch layout parity on an HTTPS origin with the Android message bridge.
+// The OS keyboard, notches and WebView version still require a physical device.
+import assert from 'node:assert/strict'
+import { join } from 'node:path'
+import { expect as baseExpect } from '@playwright/test'
+
+const expect = baseExpect.configure({ timeout: 6500 })
+
+export async function androidLayout(
+	{ context, page, call, errors, network },
+	{ width, home, legacy, output },
+) {
+	const version = legacy ? 'legacy' : 'candidate'
+	let phase = 'settings'
+	const capture = async (name) => page.screenshot({ path: join(output, name + '.png') })
+	const node = (selector) => page.locator(selector)
+	const viewport = async (target) => {
+		await expect(target).toBeVisible()
+		await expect
+			.poll(
+				() =>
+					target.evaluate((element) => {
+						const { left, right, width } = element.getBoundingClientRect()
+						return {
+							visible: left >= -1 && right <= innerWidth + 1 && width >= 40,
+							scrollX,
+							overflow: document.documentElement.scrollWidth - innerWidth,
+						}
+					}),
+				{ message: phase + ' ' + String(target) },
+			)
+			.toEqual({ visible: true, scrollX: 0, overflow: 0 })
+	}
+	const gap = async (a, b, limit) => {
+		let pixels
+		await expect
+			.poll(
+				async () => {
+					const [first, second] = await Promise.all([a.boundingBox(), b.boundingBox()])
+					pixels = first && second ? Math.round(second.y - first.y - first.height) : null
+					return pixels !== null && pixels >= 0 && pixels <= limit ? 'aligned' : pixels
+				},
+				{ message: phase + ' ' + String(b) + ' gap' },
+			)
+			.toBe('aligned')
+		return pixels
+	}
+	const shell = async (selector) => {
+		const header = node(legacy ? '.navbar' : '.mast'),
+			target = node(selector)
+		await viewport(header)
+		await viewport(target)
+		const offset = await gap(header, target, 24)
+		await expect(node('.add-to-home-screen,[data-home-install=home]')).toHaveCount(0)
+		await page.waitForFunction(() => typeof window.AsteringNative?.onmessage === 'function')
+		console.log(version, width, phase, 'header gap', offset)
+	}
+	const request = async (path, body) => {
+		const response = await call(path, body)
+		assert.ok(response.ok(), path + ' ' + response.status())
+		return response.json()
+	}
+	try {
+		const settings = '/user/settings/'
+		await page.goto(home + settings + 'general')
+		for (const section of ['general', 'email-update', 'sessions', 'ai', 'storage']) {
+			phase = section
+			const dest = settings + section
+			if (section !== 'general') {
+				if (!legacy && section === 'storage') {
+					await page.goBack()
+					await expect(page).toHaveURL(home + settings + 'sessions')
+				}
+				const toggle = node(legacy ? '.side-nav__toggle' : '.profile-page .more-toggle')
+				const link = node((legacy ? '.side-nav__groups' : '.profile-page') + ' a[href="' + dest + '"]')
+				if (!(await link.isVisible()) && (await toggle.isVisible())) await toggle.tap()
+				await link.tap()
+			}
+			await expect(page).toHaveURL(home + dest)
+			if (legacy) {
+				await expect(node('.side-nav-shell .view .page-header__title')).toBeVisible()
+				await shell('.side-nav-shell')
+				await viewport(node('.side-nav-shell .view'))
+				await viewport(node('.side-nav-shell .view .page-header'))
+			} else if (section === 'ai' || section === 'storage') {
+				const scope = section === 'ai' ? '.ar-settings' : '.storage-ui'
+				await viewport(node(section === 'ai' ? '.ar-settings .ar-setup' : '.storage-ui h1'))
+				await shell(scope)
+			} else {
+				await expect(node('.profile-content :is(h1,h2,h3,input,form)').first()).toBeVisible()
+				await shell('.profile-page')
+				await viewport(node('.profile-content'))
+			}
+			await capture(section)
+		}
+		phase = 'notes'
+		await page.goto(home + '/notes')
+		const notebook = legacy ? '.notes-page' : 'section.notebook'
+		await shell(notebook)
+		await node(legacy ? '.notes-page__header' : '.notebook .library header')
+			.getByRole('button', { name: 'New note', exact: true })
+			.tap()
+		if (!legacy) {
+			await node('#new-note input[type=text]').fill('Android alignment')
+			await node('button[type=submit][form=new-note]').tap()
+		}
+		const article = page.getByRole('textbox', {
+			name: legacy ? 'Article in Markdown' : 'Article',
+			exact: true,
+		})
+		await viewport(article)
+		phase = 'writing'
+		await shell(notebook)
+		await article.tap()
+		await expect(article).toBeFocused()
+		await article.blur()
+		await viewport(article)
+		await capture('article')
+		phase = 'board'
+		const project = await request('/projects', { title: 'NORTH / Viewport study' })
+		const path = '/projects/' + project.id
+		const task = await request(path + '/tasks', {
+			title: 'Align the survey markers',
+			description: '<p>Follow the first contour line.</p>',
+		})
+		const board = (await request(path)).views.find((x) => x.view_kind === 'kanban')
+		assert.ok(board.id && task.id)
+		const boardURL = home + path + '/' + board.id,
+			area = legacy ? '.project-view-shell' : '[data-board]'
+		await page.goto(boardURL)
+		const open = node(legacy ? '.kanban-card__title-link' : '[data-card] [data-open]').first()
+		await expect(open).toBeVisible()
+		await shell(area)
+		await open.tap()
+		phase = 'task'
+		const taskView = node(legacy ? '.task-view' : 'dialog.detail[open] .inside')
+		await viewport(taskView)
+		await expect(taskView).toContainText('Follow the first contour line.')
+		if (width <= 768)
+			await expect.poll(async () => (await taskView.boundingBox())?.y ?? Infinity).toBeLessThanOrEqual(20)
+		await capture('task')
+		await page.goBack()
+		await expect(page).toHaveURL(boardURL)
+		await expect(taskView).toHaveCount(0)
+		await shell(area)
+		phase = 'copy'
+		if (legacy) {
+			await node('.project-title-dropdown .project-title-button').tap()
+			await page.getByRole('link', { name: 'Duplicate', exact: true }).tap()
+		} else {
+			await page.getByRole('button', { name: 'Project actions', exact: true }).tap()
+			await node('[data-copy-project]').tap()
+		}
+		const dialog = page.getByRole('dialog', {
+			name: legacy ? 'Duplicate this project' : 'Duplicate project',
+			exact: true,
+		})
+		const box = legacy ? dialog.locator('.modal-content > .card') : dialog
+		await viewport(box)
+		await gap(
+			box.locator(legacy ? ':scope > .card-header' : ':scope > header'),
+			box.locator(legacy ? ':scope > .card-content' : ':scope > .inner'),
+			2,
+		)
+		await capture('duplicate')
+		if (legacy) await dialog.getByRole('button', { name: 'Cancel', exact: true }).tap()
+		else await dialog.locator('footer').getByRole('button', { name: 'Close', exact: true }).tap()
+		await expect(page).toHaveURL(boardURL)
+		await expect(dialog).toHaveCount(0)
+		phase = 'return'
+		await shell(area)
+		await capture('back')
+		assert.deepEqual(errors, [])
+		assert.deepEqual(
+			network.filter((x) => x !== 'net::ERR_ABORTED'),
+			[],
+		)
+		console.log(version, width, 'PASS settings, keyboard focus, task, back, duplicate and cancel')
+	} catch (error) {
+		console.error(version, width, phase, new URL(page.url()).pathname, errors, network)
+		await capture('failure-' + phase).catch(() => {})
+		throw error
+	} finally {
+		await context.close()
+	}
+}
