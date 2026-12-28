@@ -1038,7 +1038,9 @@
 	}
 	.topic-choices button[aria-pressed='true'] {
 		border-color: var(--accent);
-		background: var(--raised);
+	}
+	.topic-choices button[aria-pressed='true'] small {
+		color: inherit;
 	}
 	.layout {
 		display: flex;

@@ -25,14 +25,16 @@
 | E023.15 | 全库与归档的 Markdown 下载，取消零下载                     | markdown-export-after，下载真实 Markdown，取消零下载并复位焦点                                                        | —                             |
 | E023.16 | 普通队员可写、不可改设置或永久删除                         | team-contribution C 验证权限，library-restore B 双版在 320 像素直接恢复，成员 DELETE 403、保留完整正文 | — |
 | E023.17 | 另一人私人空间与不存在空间显示同一结果                     | library-navigation H/J，另一个合成账号打开他人空间与不存在空间，同提示且没有私人标题                                  | —                             |
-| E023.18 | 390 明暗主题，长标题、分类、回收区可用 | `library-tails B` 双版 390 点按标签、查看极长标题与分类、从筛选结果进回收并看到恢复及永久删除；零写入，无横溢 | 实体设备未测 |
+| E023.18 | 390 明暗主题，长标题、分类、回收区可用 | `library-tails B` 双版 390 点按标签、查看极长标题与分类、从筛选结果进回收并看到恢复及永久删除；零写入，无横溢。`library-tails-contrast D` 验证所选标签字与计数在明暗均清晰 | 实体设备未测 |
 
 `compass-flow-library-tails-b` 用 Chromium 在 .81 和 gate193 复验，退出 0。1440 证据为 `{legacy,candidate}/1440-{intersecting-topics,library-offline-kind,library-reconnected-kind}.png`。390 证据为 `{legacy,candidate}/390-{light,dark}-{long-topic-result,long-trash-row}.png`，候选另有筛选弹窗和回收条目操作截图。书库、条目读与权限核对使用实际服务。A 首轮 .81 全部通过并在一次容器网络变化后安全重读，候选断言同时命中阅读页和弹窗两个同名按钮，退出 1。B 限定弹窗后两版均通过。
+
+复看 B 的 390 明暗截图发现选中标签中文字很难辨认。`compass-flow-library-tails-contrast-before` 候选旧构建自动确认背景透明，退出 1。修复后复用书库选中态反色，文字及计数在亮色为 17.78:1，暗色为 13.27:1。用 `pw222` 的 `compass-flow-library-tails-contrast-d` 重走双版旧用例，退出 0。修复截图为 `candidate/390-{light,dark}-long-topic-picker.png`。
 
 ```sh
 export ASTERING_TEST_PROFILE=gate193
 flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run \
-  python3 -Bu tools/rewrite/compass_flow.py notes-receipts-a compass-flow-library-tails-local chromium library-tails
+  python3 -Bu tools/rewrite/compass_flow.py pw222 compass-flow-library-tails-local chromium library-tails
 ```
 
 ## 阅读 · W046–047 与历史入口

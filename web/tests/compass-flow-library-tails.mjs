@@ -1,5 +1,24 @@
 import assert from 'node:assert/strict'
 
+async function checkTopicContrast(topic) {
+	return topic.evaluate((element) => {
+		const luminance = (color) => {
+			const [r, g, b] = color.match(/\d+(?:\.\d+)?/g).map((value) => {
+				const channel = Number(value) / 255
+				return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+			})
+			return r * 0.2126 + g * 0.7152 + b * 0.0722
+		}
+		const background = getComputedStyle(element).backgroundColor
+		const surface = luminance(background)
+		const contrast = (part) => {
+			const text = luminance(getComputedStyle(element.querySelector(part)).color)
+			return (Math.max(surface, text) + 0.05) / (Math.min(surface, text) + 0.05)
+		}
+		return { background, title: contrast('bdi'), count: contrast('small') }
+	})
+}
+
 export async function libraryTails(owner, { legacy, actor, button, entry, expect, shot, visit }) {
 	const { page, context } = owner
 	const space = await owner.call(
@@ -142,11 +161,16 @@ export async function libraryTails(owner, { legacy, actor, button, entry, expect
 			await button(touch, 'Filters').tap()
 			const tagInput = picks(touch).locator('input[list="cs-tags"]')
 			await tagInput.fill(longTag.slice(0, 8))
-			await picks(touch)
+			const topic = picks(touch)
 				.getByRole('group', { name: 'Existing tags' })
 				.getByRole('button', { name: new RegExp(`^#${longTag}\\s*1$`) })
-				.tap()
+			await topic.tap()
 			await expect(tagInput).toHaveValue(longTag)
+			await expect(topic).toHaveAttribute('aria-pressed', 'true')
+			const contrast = await checkTopicContrast(topic)
+			assert.match(contrast.background, /^rgb\(/, 'selected topic has an opaque background')
+			assert.ok(contrast.title >= 4.5 && contrast.count >= 4.5, theme + ' ' + JSON.stringify(contrast))
+			console.log(theme, 'selected topic contrast', contrast.title.toFixed(2), contrast.count.toFixed(2))
 			await shot(touch, `390-${theme}-long-topic-picker`)
 			await button(picks(touch), 'Apply').tap()
 		}
