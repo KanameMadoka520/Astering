@@ -691,7 +691,7 @@
 		{/key}
 		{#key project.id}
 			{#await openView('workspace/Announcement', () => import('../workspace/Announcement.svelte')) then page}
-				<page.default {lang} {session} {project} />
+				{#if !projects.isError}<page.default {lang} {session} {project} emptyOnly={route.name === 'project'} />{/if}
 			{/await}
 		{/key}
 	{/if}
@@ -902,19 +902,26 @@
 		{:else if recoveringView}
 			<PendingRead {session} {zh} kind="catalog" retry={() => projects.refetch({ cancelRefetch: false })} />
 		{:else if target}
-			{#key viewIdentity(target.project.id!, target.view)}
+			{#key target.project.id}
 				<Place {session} project={target.project} masked={masked || projects.isPending}>
-					<ProjectView
-						project={target.project}
-						view={target.view}
-						scope={favoriteScope}
-						{session}
-						{lang}
-						{nav}
-						waiting={projects.isPending}
-						catalogError={projects.error}
-						bind:masked
-					/>
+					{#if project && !masked && !projects.isError && !projects.isPending}
+						{#await openView('workspace/Announcement', () => import('../workspace/Announcement.svelte')) then page}
+							<page.default {lang} {session} {project} inline />
+						{/await}
+					{/if}
+					{#key viewIdentity(target.project.id!, target.view)}
+						<ProjectView
+							project={target.project}
+							view={target.view}
+							scope={favoriteScope}
+							{session}
+							{lang}
+							{nav}
+							waiting={projects.isPending}
+							catalogError={projects.error}
+							bind:masked
+						/>
+					{/key}
 				</Place>
 			{/key}
 		{:else if projects.isPending}

@@ -1,13 +1,16 @@
 <script lang="ts">
-	import { tick } from 'svelte'
+	import { tick, untrack } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
-	import { Megaphone, X, Pencil, Trash2, ArrowRight } from '@lucide/svelte'
+	import { Megaphone, X, Pencil, Trash2, ArrowRight, ChevronDown, ChevronUp } from '@lucide/svelte'
 	import * as api from '@sdk/sdk.gen'
 	import type { Lang, Project } from '../board/types'
 	import type { Session } from '../core/session'
 	import { Failure } from '../core/session'
 	import Document from '../editor/Document.svelte'
-	let { session, lang, project }: { session: Session; lang: Lang; project: Project } = $props()
+	import { safeMarkup } from '../editor/clean'
+	let {
+		session, lang, project, inline = false, emptyOnly = false,
+	}: { session: Session; lang: Lang; project: Project; inline?: boolean; emptyOnly?: boolean } = $props()
 	let zh = $derived(lang === 'zh-CN')
 	let title = $state(''),
 		content = $state(''),
@@ -24,8 +27,21 @@
 	let editorVersion = $state(0)
 	let path = $derived({ project: project.id! })
 	let key = $derived(['announcement', project.id])
+	const preference = untrack(() =>
+		session.guest ? '' : 'astering.ui.person.' + session.user.id + '.announcement.' + project.id,
+	)
+	let folded = $state(untrack(() => {
+		try {
+			return preference ? Number(localStorage.getItem(preference)) : 0
+		} catch {
+			return 0
+		}
+	}))
 	const announcement = createQuery(() => ({
 		queryKey: key,
+		staleTime: 15000,
+		refetchOnWindowFocus: 'always' as const,
+		refetchOnReconnect: 'always' as const,
 		queryFn: async ({ signal }) =>
 			(await api.projectAnnouncementRead({ client: session.client, path, signal })).data,
 	}))
@@ -33,6 +49,34 @@
 	let shown = $derived(!!doc && (!!doc.title || !!doc.content))
 	let canEdit = $derived(!project.is_archived && (doc?.max_permission ?? 0) > 0)
 	let label = $derived(zh ? '项目公告' : 'Announcement')
+	let collapsed = $derived(!!doc?.revision && doc.revision === folded)
+	let heading = $derived(doc?.title || (collapsed && doc?.content ? firstLine(doc.content) : '') || label)
+	let ownRevision = $derived(!session.guest && !!doc?.updated_by_id && doc.updated_by_id === session.user.id)
+	function firstLine(html: string) {
+		const phrase = document.createElement('template')
+		phrase.innerHTML = safeMarkup(html)
+		return (phrase.content.querySelector('p,h1,h2,h3,li,blockquote')?.textContent ?? phrase.content.textContent)?.trim().split('\n')[0]
+	}
+	function toggle() {
+		folded = collapsed ? 0 : (doc?.revision ?? 0)
+		if (!preference) return
+		try {
+			if (folded) localStorage.setItem(preference, String(folded))
+			else localStorage.removeItem(preference)
+		} catch {
+			// The displayed preference can remain in this session.
+		}
+	}
+	function open(startEditing = false) {
+		if ((startEditing || !shown) && canEdit) edit()
+		dialog.showModal()
+	}
+	async function hide() {
+		dialog.close()
+		await tick()
+		if (!dialog?.isConnected || session.signal.aborted || document.activeElement !== document.body) return
+		document.querySelector<HTMLButtonElement>('[data-announcement-open="' + project.id + '"]')?.focus()
+	}
 	function edit() {
 		title = doc?.title ?? ''
 		content = doc?.content ?? ''
@@ -67,7 +111,7 @@
 		discard = false
 		conflict = false
 		problem = ''
-		dialog.close()
+		void hide()
 	}
 	async function publish() {
 		if (!canEdit || busy || conflict || (!clear && !dirty)) return
@@ -92,7 +136,7 @@
 			clear = false
 			conflict = false
 			void session.cache.invalidateQueries({ queryKey: ['projects'] })
-			if (!data.title && !data.content) dialog.close()
+			if (!data.title && !data.content) void hide()
 		} catch (err) {
 			if (err instanceof Failure && err.status === 409) {
 				conflict = editing
@@ -112,14 +156,44 @@
 	}
 </script>
 
-{#if shown || canEdit || announcement.isError}
+{#if inline && shown}
+	<section class="announcement" aria-label={label}>
+		<div class="announcement-head">
+			<Megaphone size={18} />
+			<h2>{heading}</h2>
+			{#if ownRevision}<span class="announcement-author">{zh ? '由你发布' : 'by you'}</span>{/if}
+			<button
+				class="icon-key"
+				aria-label={label}
+				data-announcement-open={project.id}
+				title={zh ? '打开公告' : 'Open announcement'}
+				onclick={() => open()}
+			><ArrowRight size={17} /></button>
+			{#if canEdit}
+				<button
+					class="icon-key"
+					aria-label={zh ? '编辑公告' : 'Edit announcement'}
+					title={zh ? '编辑公告' : 'Edit announcement'}
+					onclick={() => open(true)}
+				><Pencil size={17} /></button>
+			{/if}
+			<button
+				class="icon-key"
+				aria-label={collapsed ? (zh ? '展开公告' : 'Expand announcement') : (zh ? '收起公告' : 'Collapse announcement')}
+				aria-expanded={!collapsed}
+				onclick={toggle}
+			>{#if collapsed}<ChevronDown size={18} />{:else}<ChevronUp size={18} />{/if}</button>
+		</div>
+		{#if !collapsed}
+			<div class="announcement-preview"><Document html={doc?.content ?? ''} /></div>
+		{/if}
+	</section>
+{:else if !inline && (!emptyOnly || !shown) && (shown || canEdit || announcement.isError)}
 	<button
 		class={['action', 'notice', { shown }]}
 		aria-label={label}
-		onclick={() => {
-			if (!shown && canEdit) edit()
-			dialog.showModal()
-		}}
+		data-announcement-open={project.id}
+		onclick={() => open()}
 		title={doc?.title || label}
 	>
 		<Megaphone size={17} /><span>{doc?.title || label}</span>{#if shown}<ArrowRight size={14} />{/if}
@@ -263,6 +337,54 @@
 </dialog>
 
 <style>
+	.announcement {
+		margin: 6px 12px 0;
+		padding-inline: 8px;
+		min-width: 0;
+		flex: none;
+		border: 1px solid var(--line);
+		background: var(--surface);
+	}
+	.announcement-head {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 40px;
+	}
+	.announcement-head h2 {
+		display: block;
+		flex: 1;
+		min-width: 0;
+		font-size: 0.96rem;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.announcement-head button {
+		flex: none;
+		width: 44px;
+		height: 44px;
+	}
+	.announcement-author {
+		color: var(--muted);
+		font-size: 0.75rem;
+		white-space: nowrap;
+	}
+	.announcement-preview {
+		max-height: min(112px, 18dvh);
+		min-width: 0;
+		overflow: auto;
+		overflow-wrap: anywhere;
+		padding: 0 4px 5px;
+	}
+	@media (max-width: 560px) {
+		.announcement {
+			margin-inline: 6px;
+		}
+		.announcement-preview {
+			max-height: 78px;
+		}
+	}
 	.notice {
 		max-width: min(38vw, 460px);
 		min-width: 0;
