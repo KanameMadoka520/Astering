@@ -22,6 +22,7 @@ export function windowQuery(session: Session, opts: Options, timezone: string) {
 	return {
 		queryKey: ['calendar-tasks', query],
 		queryFn: ({ signal }: { signal: AbortSignal }) => readWindow(session, query, signal),
+		networkMode: 'online' as const,
 		retry: false,
 		staleTime: 30000,
 		gcTime: 120000,

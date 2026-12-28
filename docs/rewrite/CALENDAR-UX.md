@@ -97,6 +97,9 @@ Chromium, WebKit and Firefox each passed 60 browser states using isolated synthe
 | W051、E105 | 320 中文、70% 缩放有两组同时安排和一项 08:00–08:02 的短安排。两版能读取短安排的两端时刻，时间文字在卡片内，页面无横向溢出。两组分别折叠 6 和 6 项、8 和 7 项。旧版展开跳到全日，候选先打开点中的组，再可查看当日全部 17 项。 | `calendar-flow-density-readable/{legacy,candidate}/320-dense-{timeline,full-day}.png` |
 | W052、E117 | 纽约跳时当天只有 23 小时。明确指定 RFC 3339 端点的旧链接保留严格下界。自选日历日期含第一天，并在末日次日开始时结束。核对起止边界、早期与未定日期开关、今天与明天分组以及隐藏私人和已完成任务。 | `calendar-flow-upcoming-verified/{legacy,candidate}/320-upcoming-{spring-window,groups}.png` |
 | W052、E117 | 以固定的浏览器时间复测「未来 7 天」的终点。02:30 落进缺失的春季小时后按 03:30 取界，请求保留秒和毫秒。用真实服务读回范围内的任务。320 像素宽度给日期范围选择器留出完整英文文案所需空间。 | `calendar-flow-upcoming-verified/candidate/320-upcoming-relative-dst.png` |
+| W051、E105 | 390 英文，两版从日历修改既有全天安排。上海账户把首末日改为 11 月 4–6 日，两版保存右开端点 11 月 7 日。洛杉矶的只读账户在相同民用日期看到安排，且没有编辑入口。拥有者改用洛杉矶时区后转为 09:15–10:45，独立读回为 17:15–18:45 UTC。另一个安排清除时段后保留原截止日期，仍显示在时间线上。两版各三次 PATCH，只读账户零写。 | `calendar-flow-civil-d/{legacy,candidate}/390-calendar-{edit-civil,readonly-civil,converted-timed,retained-deadline}.png` 和 `calendar-civil-d.log` |
+| W051、E105 | 390 英文，在浏览器断网后切到未加载日期，改前候选显示连接错误且要求人工重试。改后与 `.81` 一样显示等待网络，离线不发请求，恢复后只读一次当天真实安排，不沿用前一天任务或提前提示空日历。联网后模拟两次范围 503，两版见到手动重试提示，重试读取真实安排，全程零通用任务列表查询和零浏览器写请求。 | `calendar-flow-connection-e/candidate/failure.png`、`calendar-flow-connection-f/{legacy,candidate}/390-calendar-{waiting-for-connection,after-reconnect,range-read-error,range-retried}.png` 和 `calendar-connection-f.log` |
+| W052、E117 | 390 英文，两版从独立服务读取按日期排序的 51 条有截止任务。第一页各 50 条，较早任务在前，未定日期任务未占用分页。只读共享任务的界面禁止完成，实测写入返回 403。当前账户完成末页唯一可写任务后，两版各提交一次 PATCH 并回到真实的第一页，保留原起止范围。 | `calendar-flow-upcoming-page-d/{legacy,candidate}/390-upcoming-last-page-{before,after}.png` 和 `calendar-upcoming-page-d.log` |
 
 日历编辑仍要求用户解决缺失或重复时刻。近期日期查询可按日历日期跨过缺失小时。以上步骤覆盖这组日期、权限和交互，其他原版用例见本页与 [CALENDAR-CHECKS](CALENDAR-CHECKS.md)。本轮没有使用实体设备，也没有重跑原日历的全部浏览器组合。
 
@@ -105,4 +108,7 @@ export ASTERING_TEST_PROFILE=gate138
 tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py calendar-flow-verified calendar-flow-schedule-repro schedule
 tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py calendar-flow-verified calendar-flow-upcoming-repro upcoming
 tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py calendar-flow-verified calendar-flow-density-repro density
+tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py compass-settings-review-i calendar-flow-civil-repro civil
+tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py compass-settings-review-i calendar-flow-upcoming-page-repro upcoming-page
+tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py calendar-connection-f calendar-flow-connection-repro connection
 ```

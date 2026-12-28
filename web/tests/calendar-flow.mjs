@@ -2,7 +2,10 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { writeFile } from 'node:fs/promises'
 import { chromium, expect as baseExpect } from '@playwright/test'
-import { workspace } from './calendar-flow-workspace.mjs'
+import { workspace, workspaceEmpty } from './calendar-flow-workspace.mjs'
+import { civil } from './calendar-flow-civil.mjs'
+import { upcomingPage } from './calendar-flow-upcoming.mjs'
+import { connection } from './calendar-flow-connection.mjs'
 
 const {
 	LAB_ORIGIN: origin,
@@ -114,7 +117,15 @@ const grant = (person, project, username, permission) =>
 
 async function go(person, path) {
 	active = person.page
-	await person.page.goto(origin + path, { waitUntil: 'domcontentloaded' })
+	for (let attempt = 0; ; attempt++) {
+		try {
+			await person.page.goto(origin + path, { waitUntil: 'domcontentloaded' })
+			return
+		} catch (error) {
+			if (attempt === 2 || !error.message.includes('ERR_NETWORK_CHANGED')) throw error
+			console.log(version, 'ERR_NETWORK_CHANGED during read navigation', attempt + 1)
+		}
+	}
 }
 async function shot(page, name) {
 	await page.evaluate(() => document.fonts.ready)
@@ -550,6 +561,54 @@ try {
 	if (suite === 'workspace') {
 		stage = 'workspace mobile theme and navigation'
 		results.workspace = await workspace({ actor, go, shot, newProject, make, expect, legacy })
+	} else if (suite === 'workspace-empty') {
+		stage = 'workspace first project and first task'
+		results.workspaceEmpty = await workspaceEmpty({ actor, go, shot, make, expect, legacy })
+	} else if (suite === 'civil') {
+		results.civil = await civil({
+			actor,
+			go,
+			shot,
+			newProject,
+			make,
+			grant,
+			calendarRoute,
+			taskRoute,
+			expect,
+			legacy,
+			step: (name) => {
+				stage = name
+			},
+		})
+	} else if (suite === 'upcoming-page') {
+		results.upcomingPage = await upcomingPage({
+			actor,
+			go,
+			shot,
+			newProject,
+			make,
+			grant,
+			taskRoute,
+			expect,
+			legacy,
+			step: (name) => {
+				stage = name
+			},
+		})
+	} else if (suite === 'connection') {
+		results.connection = await connection({
+			actor,
+			go,
+			shot,
+			newProject,
+			make,
+			calendarRoute,
+			expect,
+			legacy,
+			step: (name) => {
+				stage = name
+			},
+		})
 	} else await { schedule, upcoming, density }[suite]()
 	await writeFile(join(output, 'summary.json'), JSON.stringify(results, null, 2) + '\n')
 	console.log(version, 'PASS', suite, JSON.stringify(results))

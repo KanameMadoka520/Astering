@@ -396,6 +396,10 @@
 					{zh ? '清除筛选' : 'Clear filter'}
 				</button>
 			</div>
+		{:else if !result && request.isPaused}
+			<div class="stage">
+				<p role="status">{zh ? '等待网络连接…' : 'Waiting for a connection…'}</p>
+			</div>
 		{:else if request.isError}
 			<Issue error={request.error} {lang} retry={() => request.refetch()} />
 		{:else if !result}

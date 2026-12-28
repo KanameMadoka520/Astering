@@ -86,3 +86,87 @@ export async function workspace({ actor, go, shot, newProject, make, expect, leg
 	}
 	return states
 }
+
+export async function workspaceEmpty({ actor, go, shot, make, expect, legacy }) {
+	const person = await actor('calendar-workspace-empty', 320)
+	const { page } = person
+	const catalog = await person.api('/projects')
+	const projects = (Array.isArray(catalog) ? catalog : catalog.items).filter((project) => project.id > 0)
+	for (const project of projects)
+		assert.equal(project.title, 'Inbox', 'fresh account has only its empty inbox')
+	if (projects.length) {
+		await person.settings({ default_project_id: 0 })
+		for (const project of projects) {
+			const path = '/projects/' + project.id
+			if (legacy) {
+				await person.request(path, undefined, 'DELETE', [200, 204])
+				await person.request(path, undefined, 'GET', [403, 404])
+			} else {
+				await person.request(path, [{ op: 'replace', path: '/is_archived', value: true }], 'PATCH')
+				assert.equal((await person.api(path)).is_archived, true)
+			}
+		}
+	}
+	await go(person, '/')
+	const panel = legacy ? page.locator('[data-empty="no-projects"]') : page.locator('.desk')
+	const newLink = panel.getByRole('link', { name: 'New project', exact: true })
+	if (legacy) {
+		const reload = page.getByRole('button', { name: 'Reload page', exact: true })
+		await expect(newLink.or(reload)).toBeVisible()
+		if (await reload.isVisible()) {
+			console.log('legacy workspace app offered a reload before any writes')
+			await reload.tap()
+		}
+	}
+	await expect(newLink).toBeVisible()
+	const welcome = page.getByRole('button', {
+		name: legacy ? 'Dismiss this welcome message' : 'Dismiss tour tip',
+		exact: true,
+	})
+	if (await welcome.isVisible()) await welcome.tap()
+	await shot(page, '320-workspace-projectless')
+	await newLink.tap()
+	await expect(page).toHaveURL(/\/projects\/new$/)
+	const dialog = page.getByRole('dialog')
+	const name = legacy
+		? dialog.locator('input[name="projectTitle"]')
+		: dialog.getByLabel('Name', { exact: true })
+	await expect(name).toBeVisible()
+	const title = 'First observatory project'
+	await name.fill(title)
+	const [created] = await Promise.all([
+		page.waitForResponse(
+			(response) =>
+				response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v2/projects',
+		),
+		dialog.getByRole('button', { name: legacy ? 'Create' : 'Create and open', exact: true }).tap(),
+	])
+	assert.equal(created.status(), 201)
+	const project = await created.json()
+	assert.equal(project.title, title)
+	await expect(page).toHaveURL(new RegExp(`/projects/${project.id}(?:/\\d+)?$`))
+	assert.equal((await person.api('/projects/' + project.id)).title, title)
+
+	const importer = legacy
+		? page.getByText('Import your projects and tasks from other services into Astering:', { exact: true })
+		: page.locator('.agenda').getByRole('link', { name: 'Import projects', exact: true })
+	await go(person, '/')
+	await expect(importer).toBeVisible()
+	await shot(page, '320-workspace-import-empty')
+	const due = new Date(Date.now() + 3600000).toISOString()
+	const task = await make(person, project.id, { title: 'First observatory task', due_date: due })
+	await go(person, '/')
+	await expect(page.getByText(task.title, { exact: true }).first()).toBeVisible()
+	await expect(importer).toHaveCount(0)
+	await shot(page, '320-workspace-after-first-task')
+	assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
+	assert.deepEqual(person.writes, [])
+	assert.deepEqual(person.errors, [])
+	await person.context.close()
+	return {
+		width: 320,
+		fixtureInboxes: projects.length,
+		projectCreated: true,
+		importOnlyWhenEmpty: true,
+	}
+}

@@ -18,7 +18,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle")
     parser.add_argument("evidence")
-    parser.add_argument("suite", choices=("schedule", "upcoming", "density", "workspace"))
+    parser.add_argument(
+        "suite", choices=(
+            "schedule", "civil", "connection", "upcoming", "upcoming-page", "density", "workspace", "workspace-empty",
+        ),
+    )
     parser.add_argument("--version", choices=("legacy", "candidate", "both"), default="both")
     args = parser.parse_args()
     verify_lab()

@@ -7,7 +7,7 @@
 - `dash107/journey/chromium/base-1440-initial.png` 和 `base-320-initial.png` 保留改动前的 Svelte 首页。首次进入时，地图自动启动三维，未选站时首页左侧缺少首项。任务仅展示八项，堆积的过期任务可能挡住今天的安排。
 - `dash108/journey/chromium/{1440-home,390-home,320-home}.png` 是第一轮。用真实日期、首项和黄底项目入口组成左栏，右侧放白模航线。窄屏让出横向空间给任务，地图下移。检查发现默认项目和首项可能归属不同，手机地图还重复显示截断的项目名。
 - `dash113/journey/chromium/{1440-home,390-home,320-home}.png` 是选定构图。首项若在三站内，默认高亮该站。首项来自其他项目时，在任务下面单列来源。黄底入口带定位符、站号和项目名，宽屏附「打开项目」。站点仍按收藏优先、同组最近更新取三个，避免把任务顺序伪装成项目热度。手机只显示站号和引线，完整名称可在列表读取。`320-list.png` 显示三个站点与全部项目入口，`320-readonly.png` 覆盖跨年和地图外的长标题。
-- 保留原有地图设置、服务器指标、指南和项目索引。新任务通过已有快速添加与预览流程提交，成功后转入任务详情。与旧版 Vue 的首页内成功提示不同，返回用浏览器后退。日期和分组使用账户时区，兼容旧 `workspaceTaskView`，后续只按账户保存视图偏好。标签链接默认进入全部待办。工作台保存筛选只作用于未指定项目和标签的全部视图。地图收起后不启动地形。
+- 保留原有地图设置、服务器指标、指南和项目索引。初轮构图的快速添加成功后打开任务详情。现在在工作台显示新增回执，并可用「显示全部」查看不在当前筛选内的新增任务。日期和分组使用账户时区，兼容旧 `workspaceTaskView`，后续只按账户保存视图偏好。标签链接默认进入全部待办。工作台保存筛选只作用于未指定项目和标签的全部视图。地图收起后不启动地形。
 
 ## 交互和异常
 
@@ -162,6 +162,17 @@ E034、W006 的两种手机组合在隔离 .81 和 gate138 的 Chromium 上退�
 保存的截图见 `calendar-flow-workspace-verified/{legacy,candidate}/{320-dark,390-light}-{welcome,workspace,navigation}.png`。[场景脚本](../../web/tests/calendar-flow-workspace.mjs)复用日历的临时库驱动。
 
 320 深色工作台还复现了「已过截止时间」折成两行，日期和任务标题同时挤在窄列。将紧凑任务行的截止区域提前铺满标题上方，在同一行显示状态和截止时间，完成按钮仍保有独立入口。候选改动前实测文字两行，修订后 320 深色和 390 浅色均为一行，完成按钮和原有导航操作均可用。双版 Chromium 比较记录在 `workspace-deadline-and-caldav.log`，候选前后截图分别为 `calendar-flow-workspace-deadline-{before,after}/candidate/320-dark-workspace.png`。此次宽度断言只针对候选的截止区域。
+
+## 无可用项目与第一条任务
+
+320 英文触屏，`.81` 与 gate138 各用新注册账号。隔离账号各有一个初始 Inbox。`.81` 归档后的 Inbox 仍计作真实项目，用例移除该空 Inbox 取得只剩伪项目的状态。候选保留归档 Inbox，工作台把它排除在可用项目外。两版从当前工作台点击「New project」，填写并在浏览器提交，收到 201 后打开真正项目，独立 API 读回相同名称。返回工作台能看到空工作区的导入入口。服务加入第一条真实任务后，重新打开工作台显示任务并撤下导入入口。两版页面均无水平溢出。照片见 `calendar-flow-workspace-empty-h/{legacy,candidate}/320-workspace-{projectless,import-empty,after-first-task}.png`，运行记录见 `calendar-workspace-empty-h.log`。
+
+原 E034 的分组、限定范围的快捷录入回执、标签打开全部待办、今天空态、真实分页、最近项目和回顾入口、`g o` 与抽屉键盘行为已有独立脚本实证。候选工作台每页八项，最近项目位于可展开的索引，地图与抽屉分组使用当前设计。W052 的近期页独立保留每页 50 项，末页完成和只读权限见 [日历复验](CALENDAR-UX.md#双版日历写入和近期日期)。本项未实际执行导入。
+
+```bash
+export ASTERING_TEST_PROFILE=gate138
+tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py calendar-connection-f calendar-flow-workspace-empty-repro workspace-empty
+```
 
 ```bash
 export ASTERING_TEST_PROFILE=gate138
