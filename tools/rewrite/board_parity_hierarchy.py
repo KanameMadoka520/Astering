@@ -1,6 +1,7 @@
-"""Check overlapping grouped columns and source permissions in two disposable applications."""
+"""Check groups, source permissions, relationships, recurrence, and voice in disposable applications."""
 
 import argparse
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 import os
@@ -86,12 +87,48 @@ def relations(origin, db):
                 active=child, leaf=leaf, plain=plain, hidden=hidden)
 
 
+def recurrence(origin, _db):
+    req, owner, reader = clients(origin + '/api', ('reader', 'editor'))
+    with owner, reader:
+        project = req('/projects', {'title': 'Recurring board work'}, status=201)['id']
+        req(f'/projects/{project}/users', {'username': 'editor', 'permission': 0}, status=201)
+        view = next(row for row in req(f'/projects/{project}')['views'] if row['view_kind'] == 'kanban')
+        original = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(days=1)
+        weekly = req(f'/projects/{project}/tasks', {
+            'title': 'Weekly field check', 'bucket_id': view['default_bucket_id'],
+            'repeat_after': 604800, 'repeat_mode': 2,
+            'start_date': (original - timedelta(hours=2)).isoformat(),
+            'due_date': original.isoformat(),
+            'end_date': (original + timedelta(hours=1)).isoformat(),
+        }, status=201)['id']
+    return dict(project=project, view=view['id'], default=view['default_bucket_id'],
+                done=view['done_bucket_id'], weekly=weekly)
+
+
+def speech(origin, _db):
+    req, owner = clients(origin + '/api', ('reader',))
+    with owner:
+        project = req('/projects', {'title': 'Station navigation'}, status=201)['id']
+        view = next(row for row in req(f'/projects/{project}')['views'] if row['view_kind'] == 'kanban')
+        buckets = f'/projects/{project}/views/{view["id"]}/buckets'
+        position = max(row['position'] for row in req(buckets)['items'])
+        named = {}
+        for offset, title in enumerate(('Review', 'Waiting', 'Final'), 1):
+            named[title.lower()] = req(buckets, {'title': title, 'position': position + offset * 100}, status=201)['id']
+        for lane, prefix in ((view['default_bucket_id'], 'First station'), (named['review'], 'Review station')):
+            req(f'/projects/{project}/tasks/bulk', {'tasks': [
+                {'title': f'{prefix} {i:02}', 'bucket_id': lane} for i in range(1, 31)
+            ]}, status=201)
+    return dict(project=project, view=view['id'], default=view['default_bucket_id'], **named)
+
+
 def main():
     options = argparse.ArgumentParser(description=__doc__)
     options.add_argument('output', type=Path)
     options.add_argument('web', type=Path)
     options.add_argument('--version', choices=('both', 'legacy', 'candidate'), default='both')
-    options.add_argument('--case', choices=('columns', 'relations'), default='columns')
+    setups = {'columns': fixture, 'relations': relations, 'recurrence': recurrence, 'speech': speech}
+    options.add_argument('--case', choices=tuple(setups), default='columns')
     args = options.parse_args()
     verify_lab()
     os.umask(0o077)
@@ -109,7 +146,7 @@ def main():
         evidence.mkdir()
         with app_copy(version, web) as (origin, db):
             env = browser_env(lab, 'chromium')
-            setup = fixture if args.case == 'columns' else relations
+            setup = setups[args.case]
             env.update(LAB_ORIGIN=origin, LAB_DATABASE=db, APP_EVIDENCE=str(evidence),
                        APP_VERSION=version, BOARD_HIERARCHY_CASE=args.case, BOARD_FIXTURE=json.dumps(setup(origin, db)),
                        SYNTHETIC_LAB_LOGIN=os.environ['LAB_LOGIN'])

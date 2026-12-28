@@ -88,3 +88,15 @@ tools/rewrite/lab run flock "$L/heavy.lock" nice -n15 python3 -Bu tools/rewrite/
 tools/rewrite/lab run flock "$L/interactive.lock" nice -n15 python3 -Bu tools/rewrite/board_parity.py touch \
   "$L/board-touch-new" "$L/<candidate-build>"
 ```
+
+## E086 看板中的语音指令
+
+`board-voice-before1` 使用真实 .81 和 gate169 的同类合成项目，六栏，两栏各 30 项。.81 在 390 与 1440 通过候选修复前的对照。旧候选在 390 输入「往下翻一屏」后报告此视图不支持语音控制，当前栏 `scrollTop` 仍为 0。截图为 `candidate/voice-column-down-390.png`，该轮候选退出 1。
+
+最终实现从看板已有的当前栏标记定位纵向滚动区，同一看板上的列命令复用原有栏目按钮。`board-voice-final2` 两版均退出 0，测试脚本哈希前后一致。390 和 1440 实测从文字指令翻一屏、回顶部、定位最后一列及上一列、按名称选 Review、返回首列。候选另验证 Alt+J 获得输入焦点，切换到另一个有长列表的栏目后纵向命令只滚该栏，手动切栏后的相对命令按当前栏推进，即使地址仍有之前的栏目参数。首尾越界仍留在原栏。两版没有项目或任务写入，也没有调用模型意图端点。证据各含 `voice-column-down-{390,1440}.png` 和 `voice-column-review-{390,1440}.png`。此组用正式语音面板中的文字入口，未使用麦克风或外部识别服务。
+
+`board-voice-build1` 的生产构建、Worker 类型和 Svelte 检查均退出 0，Svelte 零错误零警告。使用同一[双版脚本](../../tools/rewrite/board_parity_hierarchy.py)的 `--case speech` 可复跑。
+
+## E087 普通周期任务拖入完成列
+
+`board-recurrence4` 在 .81 和 gate169 的 1440 Chromium 均退出 0。按旧用例拖动每周重复任务进入完成列。两版移动 PUT 返回默认栏和仍未完成的任务，原页面未重新加载，实际读取只在默认栏找到该卡。新截止时间为完成时刻后一周，开始和结束日分别仍比截止时间早两小时和晚一小时。.81 的直接移动回执与回读在秒以下精度有差异，按同一秒窗口核对。读者可以继续读取任务，手工发出的移动 PUT 被拒。候选发送观察到的原完成时刻，按同一请求重放得到 409，复读截止日和完成时刻均无变化。候选运行时曾用页面重试入口恢复一次模块读取。截图保存在 `$L/board-recurrence4/{legacy,candidate}`，[双版脚本](../../tools/rewrite/board_parity_hierarchy.py)使用 `--case recurrence`。

@@ -154,6 +154,10 @@ export class Navigator {
 		const today = calendarDateAt(new Date(), session.user.settings?.timezone || 'UTC')
 		const view = nav.current.view ?? undefined
 		const project = nav.current.project ?? undefined
+		const mountedBoard = () =>
+			project && view ? document.querySelector<HTMLElement>('main .ba-board[data-board]') : null
+		const activeLane = (board: HTMLElement | null) =>
+			Number(board?.querySelector<HTMLElement>('[data-station][aria-current="true"]')?.dataset.station)
 		const page = Math.max(1, Number(current.searchParams.get('page')) || 1)
 		const note = Number(/^\/notes\/(\d+)/.exec(current.pathname)?.[1]) || undefined
 		const text = typeof input === 'string' ? input.trim() : this.pending
@@ -187,12 +191,14 @@ export class Navigator {
 		const target = (t?: Target, projectId?: number): Promise<Outcome> =>
 			t ? resolveTarget(t, library, projectId).then(resolve) : Promise.resolve({ kind: 'noMatch' })
 		const column = async (command: Extract<Command, { kind: 'column' }>, url: URL): Promise<Outcome> => {
-			const { project, view } = route(url)
-			if (!project || !view) return { kind: 'noMatch' }
+			const { project: projectId, view: viewId } = route(url)
+			if (!projectId || !viewId) return { kind: 'noMatch' }
+			const available = await columns(projectId, viewId)
+			const active = projectId === project && viewId === view ? activeLane(mountedBoard()) : undefined
 			const result = resolveColumn(
 				command,
-				await columns(project, view),
-				Number(url.searchParams.get('bucket')) || undefined,
+				available,
+				active || Number(url.searchParams.get('bucket')) || undefined,
 			)
 			result.choices = result.choices.flatMap((c) =>
 				'column' in c
@@ -203,7 +209,7 @@ export class Navigator {
 								detail: c.detail,
 								route: {
 									name: 'project.view',
-									params: { projectId: project, viewId: view },
+									params: { projectId, viewId },
 									query: { bucket: String(id(c.column)) },
 								},
 							},
@@ -223,6 +229,15 @@ export class Navigator {
 				url.searchParams.set('section', c.focus.section)
 				if (c.focus.segmentId) url.searchParams.set('segment', String(id(c.focus.segmentId)))
 			}
+			const bucket = Number(url.searchParams.get('bucket'))
+			if (c.page === 'board' && url.pathname === current.pathname && Number.isSafeInteger(bucket) && bucket > 0) {
+				const station = mountedBoard()?.querySelector<HTMLButtonElement>(`[data-station="${bucket}"]`)
+				if (station) {
+					check()
+					station.click()
+					return { kind: 'opened', page: 'board', label: c.label }
+				}
+			}
 			return open(url, c.page, c.label)
 		}
 		if (typeof input !== 'string') return prior?.choices.includes(input) ? select(input) : { kind: 'stayed' }
@@ -237,7 +252,7 @@ export class Navigator {
 					? 'notes'
 					: table
 						? 'table'
-						: project && view && document.querySelector('main .ba-board[data-board]')
+						: mountedBoard()
 							? 'board'
 							: undefined
 		const cmd = parseCommand(text, today, surface)
@@ -278,16 +293,21 @@ export class Navigator {
 				case 'scroll':
 				case 'tablePan': {
 					check()
-					const root = document.querySelector('main')
-					const panel =
-						command.kind === 'tablePan'
-							? table?.isConnected && table.scrollWidth > table.clientWidth
-								? table
-								: undefined
-							: [...(root?.querySelectorAll<HTMLElement>(':scope > *,[data-voice-scroll]') ?? [])].find(
-									(el) => el.scrollHeight > el.clientHeight,
-								)
-					if (!panel) return { kind: 'unsupported' }
+					const board = surface === 'board' ? mountedBoard() : null
+					let panel: HTMLElement | null | undefined
+					if (command.kind === 'tablePan') {
+						if (table?.isConnected && table.scrollWidth > table.clientWidth) panel = table
+					} else if (board) {
+						const station = activeLane(board)
+						if (Number.isSafeInteger(station))
+							panel = board.querySelector<HTMLElement>(`[data-viewport="${station}"]`)
+					} else {
+						const root = document.querySelector('main')
+						panel = [...(root?.querySelectorAll<HTMLElement>(':scope > *,[data-voice-scroll]') ?? [])].find(
+							(el) => el.scrollHeight > el.clientHeight,
+						)
+					}
+					if (!panel || (board && panel.scrollHeight <= panel.clientHeight)) return { kind: 'unsupported' }
 					const d = command.direction
 					const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
 					if (command.kind === 'tablePan')

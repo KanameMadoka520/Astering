@@ -54,6 +54,16 @@ function lane(page, title) {
 		: page.getByRole('region', { name: title, exact: true })
 }
 
+async function waitForBoard(page, visible, press) {
+	const recovery = page.getByRole('button', { name: /Reload (this )?page|重新加载/ })
+	await expect(visible.or(recovery).filter({ visible: true }).first()).toBeVisible()
+	if (await recovery.isVisible()) {
+		console.log(version, 'startup reported unavailable resources; reloaded once with the page control')
+		await press(recovery)
+	}
+	await expect(visible).toBeVisible()
+}
+
 async function groups({ page, press }, project, view) {
 	const control = page.getByRole('button', { name: 'Groups', exact: true })
 	const display = page.getByRole('button', { name: 'Display settings', exact: true })
@@ -232,11 +242,208 @@ async function relationLinks() {
 	}
 }
 
+async function recurringDrop() {
+	const owner = await actor(1440)
+	const reader = await actor(1440, 'editor')
+	const { page, read, apiCall } = owner
+	const { project, view, default: backlog, done, weekly } = fixture
+	const title = 'Weekly field check'
+	const path = `/projects/${project}/views/${view}/buckets/${done}/tasks`
+	const address = base + `/projects/${project}/${view}`
+	const targetColumn = (p, id) =>
+		p.locator(legacy ? `.kanban [data-bucket-id="${id}"] .tasks` : `[data-viewport="${id}"]`)
+	const before = await read(task(weekly))
+	assert.equal(before.done, false)
+	assert.equal(before.repeat_after, 604800)
+	assert.equal(before.repeat_mode, 2)
+
+	await page.goto(address)
+	const source = targetColumn(page, backlog)
+	const destination = targetColumn(page, done)
+	const original = legacy ? source.locator('.task').filter({ hasText: title }) : source.locator(`[data-card="${weekly}"]`)
+	await waitForBoard(page, original, owner.press)
+	await expect(destination).toBeVisible()
+	const writes = []
+	await page.route(base + '/api/v2' + path, async (route) => {
+		if (route.request().method() === 'PUT') writes.push(route.request().postDataJSON())
+		await route.continue()
+	})
+	await page.evaluate(() => { window.recurringBoardSession = true })
+	const draggedAt = Date.now()
+	const moved = page.waitForResponse((response) => response.request().method() === 'PUT' && response.url() === base + '/api/v2' + path)
+	if (legacy) await original.dragTo(destination)
+	else {
+		const handle = source.locator(`[data-move="${weekly}"]`)
+		const from = await handle.boundingBox()
+		const to = await destination.boundingBox()
+		assert(from && to)
+		await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+		await page.mouse.down()
+		await page.mouse.move(to.x + to.width / 2, to.y + 44, { steps: 14 })
+		await expect(page.locator('.ba-drop')).toBeVisible()
+		await page.screenshot({ path: join(folder, 'recurring-done-drag.png') })
+		await page.mouse.up()
+	}
+	const response = await moved
+	const acceptedAt = Date.now()
+	assert.equal(response.status(), 200)
+	const receipt = await response.json()
+	assert.equal(receipt.task_id, weekly)
+	assert.equal(receipt.project_view_id, view)
+	assert.equal(receipt.bucket_id, backlog)
+	assert.equal(receipt.task.id, weekly)
+	assert.equal(receipt.task.done, false)
+	assert.equal(writes.length, 1)
+	await expect(original).toBeVisible()
+	await expect(destination.getByText(title)).toHaveCount(0)
+	await expect(page).toHaveURL(address)
+	assert(await page.evaluate(() => window.recurringBoardSession))
+
+	const after = await read(task(weekly))
+	const shift = (key) => Date.parse(after[key]) - Date.parse(before[key])
+	if (legacy) assert(Math.abs(Date.parse(after.due_date) - Date.parse(receipt.task.due_date)) < 1000)
+	else assert.equal(after.due_date, receipt.task.due_date)
+	assert.equal(after.done, false)
+	const occurrence = Date.parse(after.due_date) - 604800000
+	assert(occurrence >= draggedAt - 1000 && occurrence <= acceptedAt + 1000)
+	if (!legacy) {
+		assert.notEqual(after.done_at, before.done_at)
+		assert(Math.abs(occurrence - Date.parse(after.done_at)) < 1000)
+	}
+	assert.equal(shift('start_date'), shift('due_date'))
+	assert.equal(shift('end_date'), shift('due_date'))
+	const columns = (await read(buckets(project, view))).items
+	const stores = (column) => (columns.find(({ id }) => id === column).tasks ?? []).map(({ id }) => id)
+	assert(stores(backlog).includes(weekly))
+	assert(!stores(done).includes(weekly))
+	await page.screenshot({ path: join(folder, 'recurring-back-in-default.png') })
+
+	await reader.page.goto(address)
+	await waitForBoard(reader.page, targetColumn(reader.page, backlog).getByText(title), reader.press)
+	if (!legacy) {
+		await expect(reader.page.locator(`[data-move="${weekly}"]`)).toHaveCount(0)
+		assert.equal(writes[0].expected_done_at, before.done_at)
+		await apiCall(path, { method: 'PUT', data: writes[0] }, [409])
+		console.log(version, 'replaying the exact pre-completion observation returns actual 409')
+	}
+	await reader.apiCall(path, { method: 'PUT', data: writes[0] }, [403, 404])
+	const final = await read(task(weekly))
+	assert.equal(final.due_date, after.due_date)
+	assert.equal(final.done_at, after.done_at)
+	assert.equal(final.done, false)
+	await reader.ctx.close()
+	await owner.ctx.close()
+	console.log(version, 'actual recurring move returns the task to Backlog, date offsets preserved, read-only write rejected PASS')
+}
+
+async function boardSpeech() {
+	for (const width of [390, 1440]) {
+		const owner = await actor(width)
+		const { page, press, read } = owner
+		const { project, view, default: first, review, waiting, final } = fixture
+		const anchor = !legacy && width === 390 ? `?bucket=${first}` : ''
+		const address = base + `/projects/${project}/${view}` + anchor
+		const written = []
+		const spent = []
+		page.on('request', (request) => {
+			const path = new URL(request.url()).pathname
+			if (request.method() !== 'GET' && /\/api\/v2\/(projects|tasks)\//u.test(path)) written.push(request.method())
+			if (path === '/api/v2/ai/navigation/intent') spent.push(request.method())
+		})
+		const column = (id) => page.locator(legacy ? `.kanban [data-bucket-id="${id}"] .tasks` : `[data-viewport="${id}"]`)
+		const station = (id) => page.locator(`[data-station="${id}"]`)
+		const mic = legacy
+			? page.locator('[data-navigation-trigger]:visible').first()
+			: page.getByRole('button', { name: /^(Voice control|语音控制)$/ }).filter({ visible: true }).first()
+		const input = legacy ? page.locator('[data-navigation-input]')
+			: page.locator('dialog.voice-unit input[aria-label]').filter({ visible: true }).first()
+		const panel = page.locator('dialog.voice-unit[open]')
+		const board = legacy ? page.locator('.kanban') : page.locator('main [data-board]')
+		const top = (id) => column(id).evaluate((element) => element.scrollTop)
+		await page.emulateMedia({ reducedMotion: 'reduce' })
+		await page.goto(address)
+		await waitForBoard(page, column(first), press)
+		assert((await read(buckets(project, view))).items.length >= 6)
+		await board.evaluate((element) => { window.stationBoard = element })
+
+		async function say(text, keyboard = false) {
+			if (keyboard && !legacy) await page.keyboard.press('Alt+j')
+			else await press(mic)
+			await expect(input).toBeVisible()
+			if (keyboard && !legacy) await expect(input).toBeFocused()
+			await input.fill(text)
+			await input.press('Enter')
+			if (legacy) await expect(input).toHaveCount(0)
+			else await expect(panel.locator('.v-output')).toBeVisible()
+		}
+		async function clear() {
+			if (legacy) return
+			await page.keyboard.press('Escape')
+			await expect(panel).toBeHidden()
+		}
+		async function reached(id, index) {
+			await expect(column(id)).toBeInViewport({ ratio: 0.8 })
+			if (legacy) await expect(page.locator('.arrival-message')).toContainText(String(index))
+			else await expect(station(id)).toHaveAttribute('aria-current', 'true')
+		}
+
+		await say('往下翻一屏', width >= 1000)
+		await page.screenshot({ path: join(folder, `voice-column-down-${width}.png`) })
+		await expect.poll(() => top(first)).toBeGreaterThan(100)
+		await clear()
+		await say('回到顶部')
+		await expect.poll(() => top(first)).toBe(0)
+		await clear()
+		await say('翻到最后一列')
+		await reached(final, 6)
+		await clear()
+		await say('previous column')
+		await reached(waiting, 5)
+		await clear()
+		await say('跳到 Review 那一列')
+		await reached(review, 4)
+		await page.screenshot({ path: join(folder, `voice-column-review-${width}.png`) })
+		await clear()
+
+		if (!legacy) {
+			await say('往下翻一屏')
+			await expect.poll(() => top(review)).toBeGreaterThan(100)
+			assert.equal(await top(first), 0)
+			await clear()
+			await press(station(waiting))
+			await reached(waiting, 5)
+			await say('next column')
+			await reached(final, 6)
+			await clear()
+			await say('next column')
+			await reached(final, 6)
+			await clear()
+		}
+		await say('第一列')
+		await reached(first, 1)
+		await clear()
+		if (!legacy) {
+			await say('previous column')
+			await reached(first, 1)
+			await clear()
+		}
+		await expect(page).toHaveURL(address)
+		assert(await board.evaluate((element) => window.stationBoard === element))
+		assert.deepEqual(written, [])
+		assert.deepEqual(spent, [])
+		await owner.ctx.close()
+		console.log(version, width, 'typed board commands scroll the active station and navigate in the same page without writes PASS')
+	}
+}
+
 try {
 	if (suite === 'columns') {
 		await sourcePermissions()
 		await overlapping()
-	} else await relationLinks()
+	} else if (suite === 'relations') await relationLinks()
+	else if (suite === 'recurrence') await recurringDrop()
+	else if (suite === 'speech') await boardSpeech()
+	else assert.fail('Unknown board workflow')
 	assert.deepEqual(outside, [])
 } finally {
 	await browser.close()
