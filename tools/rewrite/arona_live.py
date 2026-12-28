@@ -14,6 +14,7 @@ from archive_http import cli
 from entry_contract import call, signup
 from private_fixture import private_peer
 from private_models import BASE, DOMAIN
+from private_models_ui import same_origin
 from restore import ROOT, database, verify_lab
 from traffic_http import candidate
 
@@ -32,6 +33,8 @@ CHECKPOINTS = {
     ],
     "steer-recover": ["ready", "original model stream held for steering"],
     "dock": ["ready", "dock long stream started", "dock streamed all public paragraphs"],
+    "aloud": ["ready", "open reply running", "open reply completed", "hidden reply running", "hidden reply completed"],
+    "shared-chat": ["ready", "initial shared reply", "revoked stream running", "newly granted reply"],
     "background": [
         "ready", "read sent background image", "proposed the actual image source", "verified project background",
         "read sent background image", "proposed the actual image source", "background approval declined",
@@ -128,9 +131,9 @@ def main(suite):
         secret = secrets.token_hex(32)
         documents = {"token": secret.encode()}
         program = PEER.read_text()
-        if suite in ("files", "landscape", "scope", "sources", "dock"):
+        if suite in ("files", "landscape", "scope", "sources", "dock", "aloud", "shared-chat"):
             documents["common"] = program.encode()
-            program = Path(__file__).with_name(f"arona_{suite}_peer.py").read_text()
+            program = Path(__file__).with_name(f"arona_{suite.replace('-', '_')}_peer.py").read_text()
         with private_peer(work, DOMAIN, program, documents) as (
             host, events, mode,
         ):
@@ -147,7 +150,11 @@ def main(suite):
                 protocol=connection["protocol"], base_url=BASE, address=host,
                 ca_pem=(work / "ca.crt").read_text(),
             )
-            runtime = dict(MODEL_PRIVATE_UPSTREAMS=json.dumps([permitted]))
+            runtime = {}
+            if suite == "shared-chat":
+                runtime.update(same_origin(), SUPERADMIN_IDS=str(users[0]["uid"]))
+                permitted["allow_shared"] = True
+            runtime["MODEL_PRIVATE_UPSTREAMS"] = json.dumps([permitted])
             if suite == "automation":
                 runtime["JOBS_AUTOMATIONS"] = "1"
             with candidate(db, files, **settings, **runtime) as base:
