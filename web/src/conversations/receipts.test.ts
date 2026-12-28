@@ -81,6 +81,22 @@ it('validates the ordered block and builds safe manual position links for the re
 	if (second.kind !== 'order') throw new Error('list receipt expected')
 	expect(orderLink(nav, second)).toBe('/projects/3/7?q=range&sort_by=position&order_by=asc')
 	expect(orderLink(nav, { ...second, view: 5 })).toBe('/projects/3/5?sort_by=position&order_by=asc')
+	const legacy = {
+		current: nav.current,
+		url: new URL(
+			'https://example.test?s=range&sort=title:asc&page=5&status=open&filter=priority%20%3E%3D%201&filter_include_nulls=true&task=55',
+		),
+	}
+	const manual = new URL(orderLink(legacy, second), nav.url).searchParams
+	expect(Object.fromEntries(manual)).toEqual({
+		q: 'range',
+		filter: 'priority >= 1',
+		filter_include_nulls: 'true',
+		status: 'open',
+		sort_by: 'position',
+		order_by: 'asc',
+	})
+	expect(orderLink(legacy, { ...second, project: 4 })).toBe('/projects/4/7?sort_by=position&order_by=asc')
 	for (const patch of [
 		{ view_kind: 'gantt' },
 		{ task_ids: [2, 1] },

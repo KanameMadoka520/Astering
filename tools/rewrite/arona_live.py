@@ -65,6 +65,10 @@ CHECKPOINTS = {
     "board": [
         "ready", "read live board order", "proposed reorder with live scope version", "verified board order receipt",
     ],
+    "list-order": [
+        "ready", "Preview proposed a real list order", "verified the order proposal was declined",
+        "Approve proposed a real list order", "verified the list order receipt",
+    ],
     "compass": [
         "ready", "compass discovery", "compass proposal", "verified compass receipt",
         "compass discovery", "compass proposal", "verified compass receipt",
@@ -224,7 +228,7 @@ def main(suite):
             "files", "pdf", "landscape", "scope", "sources", "dock", "aloud", "shared-chat",
             "compass-edit", "note-create", "note-delete", "parallel", "web-background",
             "parallel-compact", "board-background", "automation-clock", "steer-recover", "runtime-timeline", "configuration",
-            "project-grant", "segment-profile", "unread-race",
+            "project-grant", "segment-profile", "unread-race", "list-order",
         ):
             documents["common"] = program.encode()
             program = Path(__file__).with_name(f"arona_{suite.replace('-', '_')}_peer.py").read_text()

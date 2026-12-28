@@ -94,6 +94,14 @@ Gate196 的 `arona-compact-diagnostic-live4.log`（模拟触屏 WebKit 320）与
 
 `arona-board-background-live{3,4}.log` 在 Chromium 和 WebKit 的 1440 桌面复验普通 Rust 服务。操作从站点导航进入阿罗娜全页并选中会话，发送后沿浏览器历史回到普通看板，整次操作未打开浮窗。隔离 TLS 模型等看板恢复后才申请真实 `update_task`，只改授权项目里的目标任务。原卡片更新标题时最终答复仍未结束，栏目节点继续使用，看板只读一次首屏集合。看板上的会话历史目录读取为零，无整页导航，最终结束后真实 SSE 连接也结束。.81 原浏览器用例以任务 API 写入和脚本对话事件验证同一联动。
 
+## 从筛选后的列表主动查看手动顺序
+
+.81 的 `frontend/tests/e2e/ai/arona-task-order.spec.ts` 使用 `sort=title:asc&s=Task&page=2`，检查收到手动排序回执后仍停在标题顺序第二页，用户点击链接后保留搜索并回到第一页。旧版该用例使用真实排序接口及脚本对话回执。
+
+`arona-list-order-base3.log` 在 gate196、Chromium 与 `arona-unread-race-ui1-web` 退出 1。真实拒绝不改顺序，随后批准只移动目标列表中一项，标题顺序第二页仍保留。点击回执后，3.0 会丢掉旧链接的 `s` 搜索和当前高级筛选表达式。
+
+`arona-list-order-live1.log`（Chromium 1440）和 `arona-list-order-live2.log`（模拟触屏 WebKit 390）用 gate196 与 `arona-list-order-ui1-web` 退出 0。62 个可排序项中，实际拒绝保留完整版本与顺序，实际批准使第 60 个符合筛选的任务移到第一，另一个看板视图维持原顺序。用户沿回执显式切换后，保留原搜索词、待办状态和优先级表达式，第一页出现正确的手动顺序。切换复用原列表节点，冷重载后仍按相同筛选显示。浏览器只访问回环站点，读取、审批、回执和 SSE 使用 Rust 服务，模型使用隔离 TLS 替身。可用 `tools/rewrite/arona_live.py list-order` 复跑。
+
 ## 审核项目背景图片
 
 Chromium 1440 和 320 像素各用正常上传入口把合成 PNG 发送到独立会话。隔离模型读取实际附件来源，真实审核显示本地 JPEG 缩略图、原尺寸与项目可见性。批准前项目背景仍为空，页面没有写入回执。桌面批准后回执链接指向对应的网盘原件和项目背景设置，项目背景接口和网盘下载取得的字节均与上传一致。窄屏拒绝后项目背景仍为空，不出现网盘写入回执。另一个账户访问私有项目背景、会话附件和已批准的网盘文件都被拒绝。见 `${ASTERING_LAB_DIR}/arona-live-background-chromium-3.log` 和同名目录内的四张截图。

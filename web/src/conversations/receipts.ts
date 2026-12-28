@@ -1,5 +1,7 @@
 import type { TaskDeletion } from './taskDeletion'
 import type { Action, Operation, RunResult } from '@sdk/types.gen'
+import type { Navigation } from '../core/navigation.svelte'
+import { readRule, writeRule } from '../views/rule'
 
 export const imageTools = new Set([
 	'insert_chat_image',
@@ -318,17 +320,18 @@ export function verifiedDeletedTasks(run: RunResult) {
 // .81 linked to "sort=position:asc". Use the equivalent 3.0 view controls
 // and preserve only explicitly supported same-view filters.
 export function orderLink(
-	nav: import('../core/navigation.svelte').Navigation,
+	nav: Pick<Navigation, 'current' | 'url'>,
 	entry: Extract<Receipt, { kind: 'order' }>,
 ) {
 	const query = new URLSearchParams()
 	if (entry.bucket) query.set('bucket', String(entry.bucket))
 	else {
-		if (nav.current.project === entry.project && nav.current.view === entry.view)
-			for (const key of ['q', 'status']) {
-				const value = nav.url.searchParams.get(key)
-				if (value) query.set(key, value)
-			}
+		if (nav.current.project === entry.project && nav.current.view === entry.view) {
+			const active = nav.url.searchParams
+			writeRule(query, readRule(active))
+			const status = active.get('status')
+			if (status === 'open' || status === 'done') query.set('status', status)
+		}
 		query.set('sort_by', 'position')
 		query.set('order_by', 'asc')
 	}
