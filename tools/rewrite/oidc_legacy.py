@@ -15,7 +15,7 @@ from traffic_http import candidate, sql
 
 
 @contextmanager
-def legacy(db,work,files,fix,host):
+def legacy(db,work,files,fix,host,*,public_url=None):
     assert db in created
     # Test-only root in the .81 process, no modification of host trust stores,
     # open proxies or outbound traffic. Only the test peer IP is registered.
@@ -24,7 +24,7 @@ def legacy(db,work,files,fix,host):
     stage.mkdir(exist_ok=True)
     (stage/"ca.crt").write_bytes((work/"ca.crt").read_bytes())
     provider=json.loads(settings(fix,work,host)["AUTH_OPENID_PROVIDERS"])
-    config=dict(service=dict(rootpath="/fixture",publicurl=lab["ORIGIN"]+"/",
+    config=dict(service=dict(rootpath="/fixture",publicurl=public_url or lab["ORIGIN"]+"/",
                               secret=os.environ["LAB_SECRET"],enableregistration=False,interface=":3456"),
                 auth=dict(openid=dict(enabled=True,providers=provider)),
                 database=dict(type="postgres",host="db",user="lab",password=os.environ["LAB_PASSWORD"],

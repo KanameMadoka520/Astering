@@ -40,3 +40,20 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/access_flow.py access-flow-e acc
 [跨版写入](../../tools/rewrite/browser_cutover.py)在临时 PostgreSQL 库、同一回环 Nginx、两个页面与独立文件根下进行。保留 .81 前端连接新版，写入第一条任务并原地转到日历，随后保留新版前端连接 .81，再写一条并转日历。服务切换期间确认 GET、POST 都返回不可缓存的 503 及 Retry-After。检查两个标签同步注销、服务端两笔任务只各出现一次且位于预期栏目。pw137 与 gate127 的 `move137r`、`move137s`、`move137t` 和 `move137u` 均退出 0，覆盖 Firefox、WebKit、Chromium、两端主动退出、启用和禁用 Service Worker。该流程复用同一临时库验证跨版 API 兼容；[独立副本与数据库回退](ISOLATED-RECOVERY.md)另行验证。
 
 `move136a` 与 `move137e` 记录了 Chromium 日历 GET 已返回 200 后的 `net::ERR_ABORTED`。首次推测与 .81 Worker 有关，禁用后 `move137q` 仍出现。为区分已读完的响应与真实中断，[脚本](../../web/tests/cutover.mjs)只对 Chromium 向 .81 读取日历的 200 响应逐页核对。实际 SDK 解析结果为 94 页、4,677 条，页码连续，每页只请求一次，任务 ID 唯一，页面计数完全一致。禁用 Worker 时有 8 条此类告警，经 Worker 时有 21 条，两组都满足完整性判定。Firefox 和 WebKit 均为 0。没有更改正式页面的网络处理。其他中断、非 200、缺页、重发、重复或计数不符仍判失败。早先 `move136b` 一次项目读取中断单独保留为失败。
+
+## W077 / E148 发行方真实浏览器跳转
+
+Chromium 实际离开站点，到达隔离 HTTPS 发行方的登录表单。错误口令由发行方的真实表单拒绝。正确提交产生 HTTP 303，随后的应用回调完成一次换码，并创建一个合成账号。320 像素的候选版还返回原先带日期与视图参数的日历。浏览器按各自的公钥固定应用和发行方证书，服务端独立校验发行方的信任链。登录入口、发行方表单和回调均由真实服务返回。
+
+| 证据 | 范围 |
+| --- | --- |
+| `account-flow-openid-320-c` 与 `account-flow-openid-320-candidate-c` | .81 和候选各用一份实验库在 320 像素通过，分别保留真实发行方及认证后的截图 |
+| `account-flow-openid-1440-c` | 1440 像素双版通过，账号资料与换码回执来自真实站点 |
+
+早期 `a`、`b` 记录保留旧版登录入口检测失败。最终驱动在启动浏览器前读取服务公开配置，并通过按钮的可访问名称寻找合成发行方。外部 Dex 部署与生产身份源仍需独立验收。登录时的两步验证补充见已有 `oidc_browser.py` 三引擎证据。
+
+```bash
+export PYTHONPATH="$L/totp-bin/usr/lib/python3/dist-packages"
+flock "$L/interactive.lock" nice -n15 tools/rewrite/lab run python3 -Bu \
+  tools/rewrite/account_flow_openid.py labels-flow-fix2 account-flow-openid-review 1440
+```
