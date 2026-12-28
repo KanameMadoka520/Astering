@@ -112,6 +112,18 @@
 .voice-unit .v-body p[role='alert'] {
 	color: var(--error);
 }
+.voice-unit .v-profile-issue {
+	display: grid;
+	align-items: center;
+	gap: 8px;
+	padding: 10px;
+	border-inline-start: 3px solid var(--error);
+	background: var(--paper);
+}
+.voice-unit .v-profile-issue button {
+	justify-self: start;
+	min-height: 44px;
+}
 .voice-unit .v-body small {
 	display: block;
 	color: var(--muted);

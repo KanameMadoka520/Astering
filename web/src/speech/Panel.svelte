@@ -74,6 +74,8 @@
 		local = $state(false)
 	let current = $derived(recognizers.find((row) => key(row) === source))
 	let selected = $derived(profiles.find((row) => profileKey(row) === profile))
+	const profileNotice = $props.id()
+	let missingProfile = $derived(!!profile && !selected)
 	let capture = $state.raw<VoiceCapture>()
 	let capturePage = $state<string>()
 	let stage = $state<Stage>('connecting')
@@ -268,7 +270,7 @@
 			profile = profile || (pref.profile ?? saved?.profile ?? '')
 			pref.source = source
 			pref.profile = profile
-			if (!current || (profile && !selected)) {
+			if (!current || missingProfile) {
 				show = true
 				small = false
 			}
@@ -536,7 +538,7 @@
 		}
 	}
 	function type() {
-		if (busy || loading || refreshing || !text.trim() || text.length > 240 || (!!profile && !selected)) return
+		if (busy || loading || refreshing || !text.trim() || text.length > 240 || missingProfile) return
 		const input = text
 		text = ''
 		show = false
@@ -815,7 +817,7 @@
 		{:else if small}
 			<button
 				class="icon-key"
-				disabled={!current || busy || loading || refreshing || failed || (!!profile && !selected)}
+				disabled={!current || busy || loading || refreshing || failed || missingProfile}
 				title={zh ? '开始录音' : 'Start recording'}
 				aria-label={zh ? '开始录音' : 'Start recording'}
 				onclick={() => start()}
@@ -949,6 +951,84 @@
 						</li>
 					{/each}
 				</ol>
+			{/if}
+			{#if !ondictate && !capture}
+				{#if missingProfile}
+					<div class="v-profile-issue">
+						<p role="alert" id={profileNotice}>
+							{zh
+								? '原模板已更改或不可用。请重新选择模板，或切换到基础识别。'
+								: 'Your profile changed or is unavailable. Select a profile again or use basic mode.'}
+						</p>
+						<button
+							type="button"
+							class="action"
+							data-basic-voice
+							onclick={() => {
+								profile = ''
+								save()
+								commandBox?.focus()
+							}}
+						>
+							{zh ? '使用基础识别' : 'Use basic mode'}
+						</button>
+					</div>
+				{/if}
+				{#if reviewing}
+					<p role="status">{zh ? '麦克风已关闭，请核对这条指令。' : 'Mic off. Review this command.'}</p>
+				{/if}
+				<form
+					class="v-line"
+					onsubmit={(e) => {
+						e.preventDefault()
+						type()
+					}}
+				>
+					<input
+						type="text"
+						bind:this={commandBox}
+						aria-label={zh ? '输入指令' : 'Type a command'}
+						aria-describedby={missingProfile ? profileNotice : undefined}
+						maxlength={240}
+						autocomplete="off"
+						disabled={loading}
+						readonly={working}
+						onkeydown={focusChoice}
+						oninput={() => {
+							if (draft) draft = heard = output = problem = ''
+						}}
+						bind:value={text}
+						placeholder={zh ? '试试“打开明天的日历”' : 'Try “Open my calendar tomorrow”'}
+					/>
+					{#if !reviewing}
+						<button
+							class="icon-key"
+							disabled={!text.trim() || working || loading || refreshing || missingProfile}
+							aria-label={zh ? '执行指令' : 'Run command'}
+						>
+							<CornerDownLeft size={17} />
+						</button>
+					{/if}
+				</form>
+				{#if reviewing}
+					<div class="v-line">
+						<button
+							class="action primary"
+							data-approve-command
+							disabled={!text.trim() || refreshing || loading || text.length > 240 || missingProfile}
+							onclick={type}
+						>
+							{resumeRevision !== undefined && resumeRevision === received
+								? zh
+									? '执行并继续收音'
+									: 'Run and resume listening'
+								: zh
+									? '执行指令'
+									: 'Run command'}
+						</button>
+						<button class="action" onclick={cancel}>{zh ? '取消' : 'Cancel'}</button>
+					</div>
+				{/if}
 			{/if}
 			{#if !busy && !loading && !failed && !reviewing}
 				{#if show}
@@ -1095,7 +1175,7 @@
 								}}
 							>
 								<option value="">{zh ? '基础识别 · 不调用大模型' : 'Basic · no language model'}</option>
-								{#if profile && !selected}<option value={profile} disabled>
+								{#if missingProfile}<option value={profile} disabled>
 										{zh ? '原模板已不可用' : 'Previous profile unavailable'}
 									</option>{/if}
 								{#each profiles as p}
@@ -1158,7 +1238,7 @@
 				{#if current}
 					<button
 						class="action primary v-start"
-						disabled={refreshing || (!!profile && !selected)}
+						disabled={refreshing || missingProfile}
 						onclick={() => start()}
 					>
 						<Mic size={18} />{zh ? '开始录音' : 'Start recording'}
@@ -1187,66 +1267,6 @@
 							? '没有选定的语音服务。请先在模型与共享中配置语音识别。'
 							: 'No speech service selected. Configure speech in Models & sharing.'}
 					</small>
-				{/if}
-			{/if}
-			{#if !ondictate && !capture}
-				{#if reviewing}
-					<p role="status">{zh ? '麦克风已关闭，请核对这条指令。' : 'Mic off. Review this command.'}</p>
-				{/if}
-				<form
-					class="v-line"
-					onsubmit={(e) => {
-						e.preventDefault()
-						type()
-					}}
-				>
-					<input
-						type="text"
-						bind:this={commandBox}
-						aria-label={zh ? '输入指令' : 'Type a command'}
-						maxlength={240}
-						autocomplete="off"
-						disabled={loading}
-						readonly={working}
-						onkeydown={focusChoice}
-						oninput={() => {
-							if (draft) draft = heard = output = problem = ''
-						}}
-						bind:value={text}
-						placeholder={zh ? '试试“打开明天的日历”' : 'Try “Open my calendar tomorrow”'}
-					/>
-					{#if !reviewing}
-						<button
-							class="icon-key"
-							disabled={!text.trim() || working || loading || refreshing}
-							aria-label={zh ? '执行指令' : 'Run command'}
-						>
-							<CornerDownLeft size={17} />
-						</button>
-					{/if}
-				</form>
-				{#if reviewing}
-					<div class="v-line">
-						<button
-							class="action primary"
-							data-approve-command
-							disabled={!text.trim() ||
-								refreshing ||
-								loading ||
-								text.length > 240 ||
-								(!!profile && !selected)}
-							onclick={type}
-						>
-							{resumeRevision !== undefined && resumeRevision === received
-								? zh
-									? '执行并继续收音'
-									: 'Run and resume listening'
-								: zh
-									? '执行指令'
-									: 'Run command'}
-						</button>
-						<button class="action" onclick={cancel}>{zh ? '取消' : 'Cancel'}</button>
-					</div>
 				{/if}
 			{/if}
 		{/if}
