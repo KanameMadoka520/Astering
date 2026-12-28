@@ -113,7 +113,7 @@ cargo test --locked -p astering-agent-runtime --lib mcp::
 ```
 
 - 使用用户数字编号及该用户已保存的连接 ID。精确匹配协议、规范 HTTPS 基址和端口。基础地址不带末尾斜杠、凭据、查询或片段。只允许一个 RFC1918 IPv4 固定地址。账号和连接编号组合不能重复。信任私有 CA 时可增加只含一张 PEM 证书的 `ca_pem`，仅供这一客户端使用。依然核验证书、域名和 SNI。私钥、模型凭据不属于此处。
-- 模型协议支持 `openai-chat`、`openai-responses`、`anthropic`，文件语音支持 `openai-transcription`、`openai-audio`、`mimo-asr`、`sensevoice`。不提供通用出站代理或私有 WebSocket。目录仅允许已存连接的同协议同址请求。原生搜索不得将私有模型密钥转送至其他路径。注册的模型主机不会在身份、协议或地址不匹配时转用公网解析。
+- 模型协议支持 `openai-chat`、`openai-responses`、`anthropic`，文件语音支持 `openai-transcription`、`openai-audio`、`mimo-asr`、`sensevoice`。实时语音单独按下述规则绑定。没有通用出站代理。模型目录仅允许已存 HTTP 连接的同协议同址请求。原生搜索不得将私有模型密钥转送至其他路径。注册的模型主机不会在身份、协议或地址不匹配时转用公网解析。
 - 一个私网绑定默认仅限所有者。显式允许 `allow_shared` 后，还需在站内逐个授权。共享界面不展示私网主机名、密钥和真实请求端点。修改策略关闭共享后，历史授权对接收人不可用，所有者可撤销。恢复共享开关前应核对历史授权。撤销时无法召回已发给服务商的内容，尚未交付的识别结果将再做权限校验。
 - [本机替身](../../tools/rewrite/private_models.py) 随实验签发临时证书，使用隔离容器检查主机、身份、路径、上传、流式工具测试和计费前的权限。gate118 的 `private-models118b`、`mod118` 均退出 0。SDK-023、046、061、062 各有未修改的独立 HTTP 应用成功路径。公网供应商可用性需按实际部署验证。
 
@@ -136,3 +136,26 @@ cargo test --locked -p astering-agent-runtime --lib mcp::
 在 `gate123`、`pw126` 和本机临时 TLS 服务上运行了[两账户隔离脚本](../../tools/rewrite/private_models_ui.py)及[浏览器操作](../../web/tests/private-models.mjs)。`pmod126a` 中 Chromium 1366、390、320，WebKit 390 和 Firefox 320 五组均退出 0。涵盖英文和中文、窄屏首屏、返回键取消放弃后保留连接与 MCP 草稿、刷新语音页、加载共享默认值、长期授权及仅剩撤销权限时的界面。Firefox 英文 320 的早期测试 `pmod125a` 发现操作按钮仅有 61% 进入视口，缩短窄屏添加按钮的标签后保持原无障碍名称，再测要求整个共享操作按键可见。
 
 实际授予的是一个文件识别连接。接收者只获得不透明编号，不能读取提供者的私有文本连接、模型入口或密钥。每组仅一次合成音频到达本地替身。关闭该路由的共享许可并重启后，已有使用者无法再选用或调用，提供者仍能撤销旧授权。私有在线调用能力以运维设置为准。未向公开模型计费服务发送请求。
+
+## 自建实时识别通道
+
+私有实时识别默认关闭。仅部署人员可通过 `ASTERING_MODEL_PRIVATE_UPSTREAMS` 给已经保存的连接做精确绑定。使用同一份用户编号、连接编号、协议、HTTPS 基址、私网 IPv4 和共享设置。实时通道额外要求显式提供单张 `ca_pem`，不得填入私钥。填写 HTTPS 基址，服务在连接时转为 WSS，既有公网 WSS 连接无需修改。没有在本机生产配置上启用这项选择。
+
+| 协议 | 仅允许使用的识别路径 |
+| --- | --- |
+| `openai-realtime` | `/realtime?intent=transcription` |
+| `qwen-asr-realtime` | `/api-ws/v1/realtime`，查询项 model 为编码后的已存模型名 |
+| `dashscope-asr` | `/api-ws/v1/inference` |
+
+路径相对于已绑定基址，同一完整后缀只使用一次。会先核对授权人、连接、完整地址和协议，再连固定地址。TLS 用原主机名验证，单独信任指定的证书根。HTTP 与实时识别是不同的传输类型，实时绑定没有通用模型目录或任意路径读写能力。模型名可手填。无法验证时不会改走公共 DNS、系统代理、其他证书或另一个通道。共享还需 `allow_shared` 与站内有效的接收者授权，模型服务只收到服务器转交的识别数据。
+
+### 重放本地识别测试
+
+用 `tools/rewrite/private_realtime.py` 和 `tools/rewrite/providers/recognizer_peer.py` 运行。测试环境采用一个内网临时机、合成 PCM、临时证书与随机访问令牌。浏览器侧的 WebSocket 客户端由测试程序模拟，服务端使用实际编译的 Rust 程序。测试专用依赖放在实验目录，运行时离线验散列并直接导入纯 Python 包，服务和发行包没有此依赖。
+
+```sh
+python3 -m pip download --only-binary=:all: --platform any --implementation py --abi none --no-deps --dest "$ASTERING_LAB_DIR" websockets==15.0.1
+ASTERING_TEST_PROFILE=gate186 tools/rewrite/lab run python3 -Bu tools/rewrite/private_realtime.py
+```
+
+gate186 的构建、Clippy 与五个库测试退出 0，290 通过、33 忽略。运行日志 `wss186a` 验证了合成上游的文件、笔记写入和授权撤销。`wss186b` 暴露夹具未处理 Qwen 实时端的服务端切句，修正后分别验证了文件的显式提交和流式的服务端切句。`wss186c` 捕获同一共享撤权在最终分段到达与周期授权复核两条路径的错误标识差异。`wss186d` 按原标识分别断言，验证三次语音指令只开一次上游连接，私有根与域名不符时没有 HTTP 升级、拒绝及断流不重放，重新共享后旧编号无效。已撤权的分段既未落库也未改变笔记正文。上述覆盖服务和应用对接，不评估真实识别准确率、计费或互联网延迟。

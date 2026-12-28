@@ -29,7 +29,13 @@ async fn connect(c: &Speech) -> Result<Wire<MaybeTlsStream<TcpStream>>> {
         .into_client_request()
         .map_err(|_| Failure::Destination)?;
     request.headers_mut().extend(c.headers()?);
-    let addrs = transport::addresses(&c.url).await?;
+    let (addrs, connector) = match &c.peer {
+        Some(peer) => (
+            vec![peer.address],
+            Some(tokio_tungstenite::Connector::Rustls(peer.tls.clone())),
+        ),
+        None => (transport::addresses(&c.url).await?, None),
+    };
     let tcp = TcpStream::connect(&addrs[..])
         .await
         .map_err(|_| Failure::Transport)?;
@@ -37,7 +43,7 @@ async fn connect(c: &Speech) -> Result<Wire<MaybeTlsStream<TcpStream>>> {
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_BODY))
         .max_frame_size(Some(MAX_BODY));
-    let (ws, _) = client_async_tls_with_config(request, tcp, Some(config), None)
+    let (ws, _) = client_async_tls_with_config(request, tcp, Some(config), connector)
         .await
         .map_err(|e| match e {
             tokio_tungstenite::tungstenite::Error::Http(r) => Failure::Http(r.status().as_u16()),

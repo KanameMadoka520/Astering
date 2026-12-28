@@ -5,11 +5,7 @@ use reqwest::Url;
 use serde::Deserialize;
 use std::net::{Ipv4Addr, SocketAddr};
 
-pub(crate) fn pinned(
-    raw: &str,
-    address: Ipv4Addr,
-    ca_pem: Option<String>,
-) -> Result<(Url, reqwest::Client)> {
+pub(crate) fn destination(raw: &str, address: Ipv4Addr) -> Result<(Url, SocketAddr)> {
     let url = Url::parse(raw).map_err(|_| Failure::Invalid)?;
     if !address.is_private()
         || raw.len() > 2048
@@ -45,6 +41,15 @@ pub(crate) fn pinned(
         address.into(),
         url.port_or_known_default().ok_or(Failure::Invalid)?,
     );
+    Ok((url, destination))
+}
+
+pub(crate) fn pinned(
+    raw: &str,
+    address: Ipv4Addr,
+    ca_pem: Option<String>,
+) -> Result<(Url, reqwest::Client)> {
+    let (url, destination) = destination(raw, address)?;
     // A deployment-specific root is exclusive to this one client. Never
     // change system roots or relax certificate and hostname validation.
     let mut builder = crate::transport::builder()

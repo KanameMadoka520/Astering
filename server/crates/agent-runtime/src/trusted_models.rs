@@ -1,4 +1,4 @@
-//! Explicit REST model bindings for a self-hosted installation. The app
+//! Explicit model bindings for a self-hosted installation. The app
 //! configures them once, then resolves the *owner* and current grant before
 //! each use. They do not change the process's DNS, root store or proxy.
 use crate::{
@@ -8,6 +8,9 @@ use crate::{
 use reqwest::{Client, Url};
 use serde::Deserialize;
 use std::{net::Ipv4Addr, sync::Arc};
+
+mod realtime;
+pub(crate) use realtime::SocketPin;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -30,7 +33,12 @@ struct Pin {
     domain: String,
     protocol: String,
     allow_shared: bool,
-    client: Client,
+    service: Service,
+}
+
+enum Service {
+    Http(Client),
+    Realtime(SocketPin),
 }
 
 /// Empty by default. Deliberately neither serializable nor printable.
@@ -38,7 +46,7 @@ struct Pin {
 pub struct ModelRoutes(Arc<[Pin]>);
 
 /// No public access to the underlying client. Even a matching rule only
-/// permits the concrete HTTP operations of the selected protocol.
+/// permits the concrete operations of the selected protocol.
 pub struct ModelRoute<'a>(Option<&'a Pin>);
 
 fn suffix(protocol: &str) -> Result<&'static str> {
@@ -65,7 +73,6 @@ impl ModelRoutes {
         }
         let mut pins: Vec<Pin> = Vec::new();
         for r in rules {
-            suffix(&r.protocol)?;
             if r.user_id <= 0
                 || !(1..=80).contains(&r.connection_id.len())
                 || !r
@@ -81,7 +88,15 @@ impl ModelRoutes {
                 return Err(Failure::Invalid);
             }
             // Stored model connections always remove the trailing slash.
-            let (origin, client) = pinned(&format!("{}/", r.base_url), r.address, r.ca_pem)?;
+            let raw = format!("{}/", r.base_url);
+            let (origin, service) = if realtime::supported(&r.protocol) {
+                let (origin, peer) = SocketPin::new(&raw, r.address, r.ca_pem.as_deref())?;
+                (origin, Service::Realtime(peer))
+            } else {
+                suffix(&r.protocol)?;
+                let (origin, client) = pinned(&raw, r.address, r.ca_pem)?;
+                (origin, Service::Http(client))
+            };
             pins.push(Pin {
                 owner: r.user_id,
                 id: r.connection_id,
@@ -89,7 +104,7 @@ impl ModelRoutes {
                 protocol: r.protocol,
                 domain: origin.domain().ok_or(Failure::Invalid)?.to_owned(),
                 allow_shared: r.allow_shared,
-                client,
+                service,
             });
         }
         Ok(Self(pins.into()))
@@ -134,11 +149,14 @@ impl ModelRoute<'_> {
         models: bool,
     ) -> Result<Option<Client>> {
         let Some(pin) = self.0 else { return Ok(None) };
+        let Service::Http(client) = &pin.service else {
+            return Err(Failure::Destination);
+        };
         let path = if models { "models" } else { suffix(protocol)? };
         if protocol != pin.protocol || endpoint.as_str() != format!("{}/{path}", pin.base) {
             return Err(Failure::Destination);
         }
-        Ok(Some(pin.client.clone()))
+        Ok(Some(client.clone()))
     }
 }
 

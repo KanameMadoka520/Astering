@@ -45,6 +45,7 @@ pub struct Speech {
     options: SpeechOptions,
     url: Url,
     private: Option<Client>,
+    peer: Option<crate::trusted_models::SocketPin>,
     display: String,
     rate: Option<u32>,
 }
@@ -203,6 +204,7 @@ impl Speech {
         let display = url.to_string();
         Ok(Self {
             private: None,
+            peer: None,
             protocol: protocol.into(),
             model: model.into(),
             secret,
@@ -213,10 +215,14 @@ impl Speech {
         })
     }
     pub fn routed(mut self, route: crate::trusted_models::ModelRoute<'_>) -> Result<Self> {
-        if self.private.is_some() {
+        if self.private.is_some() || self.peer.is_some() {
             return Err(Failure::Destination);
         }
-        self.private = route.client(&self.url, &self.protocol, false)?;
+        if self.rate.is_some() {
+            self.peer = route.socket(&self.url, &self.protocol, &self.model)?;
+        } else {
+            self.private = route.client(&self.url, &self.protocol, false)?;
+        }
         Ok(self)
     }
     /// Public vocabulary only. A navigation request must never disclose
