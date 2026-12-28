@@ -158,13 +158,30 @@
 		next.connectDevice(nav.go)
 		offline = false
 		displayFor(next)
-		if (req.kind !== 'resume') channel?.publish()
+		if (req.kind !== 'resume') channel?.publish(req.kind === 'switch' ? 'switch' : 'clear')
 		else if (pending && !entry && nav.current.name === 'project') {
 			// Let the SDK dispatch its signed GET before mounting the synchronous
 			// shell. Do not wait on the network, defer account changes or block a
 			// deliberate login. A hidden tab still uses a normal task, not rAF.
 			await new Promise<void>((ready) => setTimeout(ready))
 		}
+	}
+	function resume() {
+		const cycle = generation + 1
+		pending = true
+		void login({ kind: 'resume' })
+			.catch((error) => {
+				if (generation !== cycle || (error instanceof DOMException && error.name === 'AbortError')) return
+				renewal.capture(error)
+				offline = !(
+					error instanceof Failure &&
+					([400, 401, 403].includes(error.status) || loginNotice(error))
+				)
+				if (!offline && !session) forgetDevice()
+			})
+			.finally(() => {
+				if (generation === cycle) pending = false
+			})
 	}
 	function language() {
 		lang = lang === 'en' ? 'zh-CN' : 'en'
@@ -213,33 +230,24 @@
 		window.addEventListener('hashchange', receiveEntry)
 		if (!publicPath && !invite) {
 			channel = accountChanges(
-				() => {
+				(change) => {
 					partialSignOut = false
 					if (!session && !authenticating && entry && !['authorize', 'remove', 'login'].includes(entry.kind))
 						return
+					const switchAccount = change === 'switch' && !session?.guest
 					// Discard any old login form and remembered names. Other tabs
 					// should not all query the device list on each account change.
 					remoteChange++
 					entry = undefined
 					reset()
 					nav.afterSignOut()
+					if (switchAccount) resume()
 				},
 				(value) => session?.matchesLegacy(value) ?? false,
 			)
 		}
 		if (entry && !['login', 'authorize', 'remove'].includes(entry.kind)) pending = false
-		else if (!publicPath && !invite)
-			void login({ kind: 'resume' })
-				.catch((error) => {
-					if (error instanceof DOMException && error.name === 'AbortError') return
-					renewal.capture(error)
-					offline = !(
-						error instanceof Failure &&
-						([400, 401, 403].includes(error.status) || loginNotice(error))
-					)
-					if (!offline && !session) forgetDevice()
-				})
-				.finally(() => (pending = false))
+		else if (!publicPath && !invite) resume()
 		return () => {
 			channel?.close()
 			window.removeEventListener('popstate', pop)

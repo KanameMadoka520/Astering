@@ -61,7 +61,12 @@ function stamp() {
 	return [...crypto.getRandomValues(new Uint32Array(4))].map((n) => n.toString(16).padStart(8, '0')).join('')
 }
 
-export function accountChanges(invalidate: () => void, sameSession: (value: string) => boolean) {
+type AccountChange = 'clear' | 'switch'
+
+export function accountChanges(
+	invalidate: (change: AccountChange) => void,
+	sameSession: (value: string) => boolean,
+) {
 	const lifetime = new AbortController()
 	const options = { signal: lifetime.signal }
 	let seen = read(key)
@@ -72,7 +77,7 @@ export function accountChanges(invalidate: () => void, sameSession: (value: stri
 		if (next !== undefined && next === seen) return
 		seen = next
 		legacyPresent = !!read(legacy)
-		invalidate()
+		invalidate(next && /^switch:[a-f0-9]{32}$/.test(next) ? 'switch' : 'clear')
 	}
 	try {
 		channel = new BroadcastChannel(channelName)
@@ -83,7 +88,10 @@ export function accountChanges(invalidate: () => void, sameSession: (value: stri
 				const latest = read(key)
 				if (latest && latest !== data.stamp) return
 				receive(data.stamp)
-			} else if (data === 'ended' || data === 'signed-in') invalidate()
+			} else if (data === 'ended' || data === 'signed-in') {
+				if (read(key)) check()
+				else invalidate('clear')
+			}
 		}
 	} catch {
 		// WebViews and partitioned browser contexts can deny this constructor.
@@ -91,7 +99,7 @@ export function accountChanges(invalidate: () => void, sameSession: (value: stri
 	const check = (resumed = false) => {
 		const next = read(key)
 		if (next === undefined) {
-			if (resumed) invalidate()
+			if (resumed) invalidate('clear')
 			return
 		}
 		if (next !== seen) return receive(next)
@@ -103,7 +111,7 @@ export function accountChanges(invalidate: () => void, sameSession: (value: stri
 		const token = read(legacy)
 		const removed = legacyPresent && !token
 		legacyPresent = !!token
-		if (removed || (token && !sameSession(token))) invalidate()
+		if (removed || (token && !sameSession(token))) invalidate('clear')
 	}
 	window.addEventListener(
 		'storage',
@@ -117,7 +125,7 @@ export function accountChanges(invalidate: () => void, sameSession: (value: stri
 			if (event.key === null) {
 				seen = read(key)
 				legacyPresent = !!read(legacy)
-				invalidate()
+				invalidate('clear')
 			} else check()
 		},
 		options,
@@ -138,15 +146,10 @@ export function accountChanges(invalidate: () => void, sameSession: (value: stri
 		},
 		options,
 	)
-	function announce(clearDesktop: boolean) {
-		const id = stamp()
+	function announce(clearDesktop: boolean, change: AccountChange = 'clear') {
+		const id = (change === 'switch' ? 'switch:' : '') + stamp()
 		seen = id
 		legacyPresent = false
-		try {
-			localStorage.setItem(key, id)
-		} catch {
-			/* Fall back to the live channel. */
-		}
 		try {
 			// Explicit sign-in/out changes the cookie shared with .81.
 			// Clear its obsolete credentials, never publish our new JWT.
@@ -154,6 +157,12 @@ export function accountChanges(invalidate: () => void, sameSession: (value: stri
 			if (clearDesktop) localStorage.removeItem('desktopOAuthRefreshToken')
 		} catch {
 			/* No persistent storage is available here. */
+		}
+		try {
+			// Publish only after legacy credentials can no longer pin a resume to an old login.
+			localStorage.setItem(key, id)
+		} catch {
+			/* Fall back to the live channel. */
 		}
 		try {
 			channel?.postMessage({ stamp: id })
@@ -179,8 +188,8 @@ export function accountChanges(invalidate: () => void, sameSession: (value: stri
 			if (read('desktopOAuthRefreshToken') || (source === 'resume' && !read(legacy))) return
 			announce(false)
 		},
-		publish() {
-			announce(true)
+		publish(change: AccountChange = 'clear') {
+			announce(true, change)
 		},
 		close() {
 			lifetime.abort()
