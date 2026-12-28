@@ -57,3 +57,20 @@ export PYTHONPATH="$L/totp-bin/usr/lib/python3/dist-packages"
 flock "$L/interactive.lock" nice -n15 tools/rewrite/lab run python3 -Bu \
   tools/rewrite/account_flow_openid.py labels-flow-fix2 account-flow-openid-review 1440
 ```
+
+## 拒绝授权后的续登录
+
+`openid-denied-legacy-b.log` 记录 `.81` 从真实 HTTPS 发行方收到 303 授权拒绝，展示 `access_denied`，回到登录页后可重新发起授权。`openid-denied-candidate-b.log` 记录同一真实回调在改前候选被归为无效链接。改后的候选以原发行方、一次性状态和有效期核对拒绝。只显示本站文案，去掉地址中的回调字段，不把发行方的说明或目标带入登录页，也不发任何换码请求。320 像素时焦点移到拒绝提示，发行方按钮同时进入视口。重新选择发行方后，新的授权只换码一次。候选回到原日历的日期与视图，另外一次由本地账号密码进入原日历，发行方不收到换码，数据库也没有因此创建外部账号。
+
+`account-flow-openid-denied-f/{legacy,candidate}/00-access-declined.png` 和 `account-flow-openid-fallback-f/candidate/02-authenticated-local-calendar.png` 记录双版及候选本地登录，退出码分别见 `account-openid-focus-f-denied.exit` 和 `account-openid-focus-f-fallback.exit`。单测覆盖重复参数、错误发行方、错误状态、过期、一次使用和外部说明不可见。`account-openid-totp-c.log` 用 gate193 在 Chromium、Firefox 和 WebKit 重跑真正的 TOTP 挑战、重新授权与同账号回读，均通过。
+
+E167 的 360 像素登录子场景在 `.81` 与 gate138 的 Chromium 上操作实际登录表单。输入框和提交按钮均在视口内，触屏提交得到 200，服务端账号与登录结果一致，工作台不再出现登录表单。屏幕记录在 `access-flow-mobile-login-c/{legacy,candidate}/360-login-{form-filled,workspace}.png`，输入的口令已遮盖。未改动模型选择、Worker 更新或 Android。
+
+```bash
+export ASTERING_TEST_PROFILE=gate193
+export PYTHONPATH="$L/totp-bin/usr/lib/python3/dist-packages"
+tools/rewrite/lab run python3 -Bu tools/rewrite/account_flow_openid.py account-openid-focus-f account-flow-openid-denial-repro 320 --denied
+tools/rewrite/lab run python3 -Bu tools/rewrite/account_flow_openid.py account-openid-focus-f account-flow-openid-fallback-repro 320 --denied --version candidate --local-after-decline
+export ASTERING_TEST_PROFILE=gate138
+tools/rewrite/lab run python3 -Bu tools/rewrite/access_flow.py account-openid-mobile-c access-flow-mobile-repro chromium mobile-login
+```

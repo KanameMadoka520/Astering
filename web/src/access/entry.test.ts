@@ -1,5 +1,5 @@
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest'
-import { readEntry, followEntry, nativeTarget, begin, receive, providerReturn } from './entry'
+import { readEntry, followEntry, nativeTarget, begin, receive, receiveDenial, providerReturn } from './entry'
 const origin = 'https://astering.example.test'
 const parse = (s: string) => readEntry(new URL(s, origin))
 const credential = 'abcd'.repeat(16)
@@ -130,6 +130,41 @@ describe('provider handoff', () => {
 		const time = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 610000)
 		try {
 			expect(receive(callback, storage)).toBeUndefined()
+		} finally {
+			time.mockRestore()
+		}
+	})
+	it('uses a matching decline once and discards all provider-supplied descriptions and destinations', () => {
+		const { storage, callback } = flow()
+		const declined = parse(
+			'/auth/openid/lab?error=access_denied&state=' +
+				callback.state +
+				'&error_description=malicious&redirect=https://untrusted.invalid&userPasswordReset=' +
+				credential,
+		)
+		expect(declined).toEqual({ kind: 'openid-denied', provider: 'lab', state: callback.state })
+		if (declined?.kind !== 'openid-denied') throw Error()
+		expect(receiveDenial(declined, storage)).toEqual({ provider: 'lab', factor: true, target: '/calendar' })
+		expect(receiveDenial(declined, storage)).toBeUndefined()
+		expect(receive(callback, storage)).toBeUndefined()
+	})
+	it('declines malformed, mismatched and expired refusal callbacks', () => {
+		for (const query of [
+			'error=access_denied',
+			'error=access_denied&state=state&state=second',
+			'error=access_denied&error=access_denied&state=state',
+			'error=access_denied&state=state&code=code',
+			'error=other&state=state',
+		])
+			expect(parse('/auth/openid/lab?' + query)).toEqual({ kind: 'invalid' })
+		for (const change of [{ state: 'other' }, { provider: 'else' }]) {
+			const { storage, callback } = flow()
+			expect(receiveDenial({ ...callback, kind: 'openid-denied', ...change }, storage)).toBeUndefined()
+		}
+		const { storage, callback } = flow()
+		const time = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 610000)
+		try {
+			expect(receiveDenial({ ...callback, kind: 'openid-denied' }, storage)).toBeUndefined()
 		} finally {
 			time.mockRestore()
 		}

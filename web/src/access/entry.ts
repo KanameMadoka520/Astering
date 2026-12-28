@@ -6,6 +6,7 @@ export type Entry =
 	| { kind: 'recover' | 'invalid' | 'login' }
 	| { kind: 'authorize'; body: AuthorizeRequestWritable }
 	| { kind: 'openid'; provider: string; code: string; state: string }
+	| { kind: 'openid-denied'; provider: string; state: string }
 
 const keyPattern = /^[A-Za-z0-9_-]{1,128}$/
 function single(params: URLSearchParams, name: string) {
@@ -57,20 +58,24 @@ export function nativeTarget(raw: string) {
 		return url
 }
 export function readEntry(url: URL): Entry | undefined {
-	const account = accountLink(url)
-	if (account) return account
 	const path = url.pathname.replace(/\/$/, '')
-	if (path === '/register') return { kind: 'register' }
-	if (path === '/get-password-reset') return { kind: 'recover' }
-	if (path === '/password-reset') return { kind: 'login' }
 	if (path.startsWith('/auth/openid/')) {
 		const provider = path.slice('/auth/openid/'.length)
 		const code = single(url.searchParams, 'code'),
 			state = single(url.searchParams, 'state')
-		if (!keyPattern.test(provider) || !code || code.length > 8192 || !state || url.searchParams.has('error'))
-			return { kind: 'invalid' }
+		if (!keyPattern.test(provider) || !state) return { kind: 'invalid' }
+		if (url.searchParams.has('error'))
+			return !url.searchParams.has('code') && single(url.searchParams, 'error') === 'access_denied'
+				? { kind: 'openid-denied', provider, state }
+				: { kind: 'invalid' }
+		if (!code || code.length > 8192) return { kind: 'invalid' }
 		return { kind: 'openid', provider, code, state }
 	}
+	const account = accountLink(url)
+	if (account) return account
+	if (path === '/register') return { kind: 'register' }
+	if (path === '/get-password-reset') return { kind: 'recover' }
+	if (path === '/password-reset') return { kind: 'login' }
 	if (path === '/login') {
 		if (!url.hash.startsWith('#redirect=')) return { kind: 'login' }
 		let next = ''
@@ -210,10 +215,7 @@ export function begin(
 	store.setItem(pendingKey, JSON.stringify(pending))
 	return url.href
 }
-export function receive(
-	entry: Extract<Entry, { kind: 'openid' }>,
-	store: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> = sessionStorage,
-) {
+function consume(entry: { provider: string; state: string }, store: Pick<Storage, 'getItem' | 'removeItem'>) {
 	const saved = store.getItem(pendingKey)
 	if (!saved) return
 	store.removeItem(pendingKey)
@@ -233,10 +235,25 @@ export function receive(
 		typeof p.target !== 'string'
 	)
 		return
+	return { ...p, target: providerReturn(p.target, location.origin) }
+}
+export function receive(
+	entry: Extract<Entry, { kind: 'openid' }>,
+	store: Pick<Storage, 'getItem' | 'removeItem'> = sessionStorage,
+) {
+	const p = consume(entry, store)
+	if (!p) return
 	return {
 		provider: p.key,
 		body: { code: entry.code, redirect_url: location.origin + '/auth/openid/' + p.key, nonce: p.nonce },
 		factor: !!p.factor,
-		target: providerReturn(p.target, location.origin),
+		target: p.target,
 	}
+}
+export function receiveDenial(
+	entry: Extract<Entry, { kind: 'openid-denied' }>,
+	store: Pick<Storage, 'getItem' | 'removeItem'> = sessionStorage,
+) {
+	const p = consume(entry, store)
+	if (p) return { provider: p.key, factor: !!p.factor, target: p.target }
 }

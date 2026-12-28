@@ -98,7 +98,9 @@ def main():
     parser.add_argument("bundle")
     parser.add_argument("evidence")
     parser.add_argument("engine", choices=("chromium", "firefox", "webkit"))
-    parser.add_argument("suite", choices=("login", "registration", "public-signup", "authorize", "sessions", "tokens", "logout"))
+    parser.add_argument(
+        "suite", choices=("login", "mobile-login", "registration", "public-signup", "authorize", "sessions", "tokens", "logout"),
+    )
     parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")
     args = parser.parse_args()
     verify_lab()

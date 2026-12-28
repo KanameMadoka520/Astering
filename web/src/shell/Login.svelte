@@ -3,7 +3,7 @@
 	import { onMount, tick } from 'svelte'
 	import { ArrowRight, Plus, Eye, EyeOff, KeyRound, X } from '@lucide/svelte'
 	import { info } from '@sdk/sdk.gen'
-	import { begin, readEntry, receive, type Entry } from '../access/entry'
+	import { begin, readEntry, receive, receiveDenial, type Entry } from '../access/entry'
 	import { legalLink } from '../core/instance'
 	import type { AuthInfo, Provider, VikunjaInfos } from '@sdk/types.gen'
 	import SignOutAll from './SignOutAll.svelte'
@@ -102,7 +102,9 @@
 	let callback = $state.raw<ReturnType<typeof receive>>()
 	let authorizeAfterAccount = $state.raw<Extract<Entry, { kind: 'authorize' }>>()
 	let challenge = $state<{ provider: string; target: string }>(),
+		retryTarget = $state<string>(),
 		providerError = $state('')
+	let providerMessage = $state<HTMLParagraphElement>()
 	let providers = $derived(auth?.openid_connect?.enabled ? (auth.openid_connect.providers ?? []) : [])
 	let local = $derived(auth?.local?.enabled !== false)
 	let directory = $derived(auth?.ldap?.enabled === true)
@@ -130,6 +132,7 @@
 		failure = ''
 		providerError = ''
 		challenge = undefined
+		retryTarget = undefined
 		callback = undefined
 		change(destination)
 		if (!next) void refresh()
@@ -143,6 +146,7 @@
 		try {
 			const target =
 				challenge?.target ??
+				retryTarget ??
 				(entry?.kind === 'authorize'
 					? '/oauth/authorize?' + new URLSearchParams(entry.body as Record<string, string>).toString()
 					: location.pathname + location.search + location.hash)
@@ -189,7 +193,7 @@
 	}
 	onMount(() => {
 		if (accountsChanged) listMissing = true
-		else if (!access && entry?.kind !== 'openid') void refresh()
+		else if (!access && entry?.kind !== 'openid' && entry?.kind !== 'openid-denied') void refresh()
 		void discover()
 		if (entry?.kind === 'openid') {
 			try {
@@ -199,6 +203,24 @@
 			}
 			if (!callback) choose({ kind: 'invalid' })
 			else if (!callback.factor) void finish()
+		} else if (entry?.kind === 'openid-denied') {
+			try {
+				const declined = receiveDenial(entry)
+				if (!declined) choose({ kind: 'invalid' })
+				else {
+					retryTarget = declined.target
+					if (declined.factor) challenge = { provider: declined.provider, target: declined.target }
+					providerError = zh
+						? '你已在登录服务拒绝授权，可以重试或换一种登录方式。'
+						: 'You declined access at the sign-in provider. Try again or choose another sign-in method.'
+					void tick().then(() => {
+						providerMessage?.focus({ preventScroll: true })
+						providerMessage?.scrollIntoView({ block: 'center', behavior: 'instant' })
+					})
+				}
+			} catch {
+				choose({ kind: 'invalid' })
+			}
 		}
 		return () => scope.abort()
 	})
@@ -225,12 +247,18 @@
 	}
 	function submit(e: SubmitEvent) {
 		e.preventDefault()
-		void run(() =>
-			login({
+		void run(async () => {
+			const target = retryTarget
+			if (target?.startsWith('/oauth/authorize?')) {
+				const redirect = readEntry(new URL(target, location.origin))
+				if (redirect?.kind === 'authorize') change(redirect)
+			}
+			await login({
 				kind: 'login',
 				body: { username: username.trim(), password, long_token: long, ...(code && { totp_passcode: otp }) },
-			}),
-		)
+			})
+			if (target && target !== '/' && !target.startsWith('/oauth/authorize?')) navigate(target)
+		})
 	}
 </script>
 
@@ -490,7 +518,9 @@
 							{zh ? '重试' : 'Retry'}
 						</button>
 					</div>{/if}
-				{#if providerError}<p class="issue" role="alert">{providerError}</p>{/if}
+				{#if providerError}<p class="issue" role="alert" tabindex="-1" bind:this={providerMessage}>
+						{providerError}
+					</p>{/if}
 				{#each providers as provider (provider.key)}
 					<button class="action provider" type="button" disabled={locked} onclick={() => external(provider)}>
 						{zh ? '使用 ' + provider.name + ' 登录' : 'Sign in with ' + provider.name}<ArrowRight size={18} />

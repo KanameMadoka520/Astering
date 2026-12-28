@@ -5,9 +5,8 @@ import { chromium, expect as baseExpect } from '@playwright/test'
 
 const channel = createInterface({ input: process.stdin })
 const lines = channel[Symbol.asyncIterator]()
-const { site, issuer, host, pins, supplied, width, version, output, avatar } = JSON.parse(
-	(await lines.next()).value,
-)
+const { site, issuer, host, pins, supplied, width, version, output, avatar, denied, localPassword } =
+	JSON.parse((await lines.next()).value)
 assert.match(site, /^https:\/\/127\.0\.0\.1:\d+$/)
 assert.equal(issuer, 'https://signin.example.invalid:8443/tenant')
 assert.match(host, /^(?:172\.(?:1[6-9]|2[0-9]|3[01])|192\.168|10\.\d+)\.\d+\.\d+$/)
@@ -25,7 +24,24 @@ const deepLink = !legacy && width === 320 ? '/calendar?date=2026-02-11&view=day'
 let stage = 'starting'
 let portraitRequests = 0
 
-try {
+async function localAfterDecline(page, errors) {
+	stage = 'local-login-after-decline'
+	await page.locator('input[autocomplete="username"]').fill('mapper')
+	await page.locator('input[autocomplete="current-password"]').fill(localPassword)
+	const [exchange, profile] = await Promise.all([
+		page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v2/login'),
+		page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v2/user' && response.ok()),
+		page.getByRole('button', { name: 'Sign in', exact: true }).tap(),
+	])
+	assert.equal(exchange.status(), 200)
+	assert.equal((await profile.json()).username, 'mapper')
+	await page.waitForURL(site + deepLink)
+	await expect(page.locator('.identity')).toBeVisible()
+	await page.screenshot({ path: join(output, '02-authenticated-local-calendar.png'), animations: 'disabled' })
+	assert.deepEqual(errors, [])
+}
+
+async function exercise() {
 	const page = await engine.newPage({
 		locale: 'en',
 		viewport: { width, height: width === 320 ? 720 : 1000 },
@@ -52,11 +68,20 @@ try {
 		}, site)
 	const errors = []
 	page.on('pageerror', (error) => errors.push(error.name))
+	let exchanges = 0
+	page.on('request', (request) => {
+		if (new URL(request.url()).pathname === '/api/v2/auth/openid/synthetic_directory/callback') exchanges++
+	})
 	stage = 'site-document'
 	await page.goto(site + (deepLink === '/' ? '/login' : deepLink))
 	stage = 'site-login'
 	const provider = page.getByRole('button', { name: /Synthetic provider/i })
 	try {
+		if (legacy) {
+			const reload = page.getByRole('button', { name: 'Reload page', exact: true })
+			await expect(provider.or(reload)).toBeVisible()
+			if (await reload.isVisible()) await reload.click()
+		}
 		await expect(provider).toBeVisible()
 	} catch {
 		await page.screenshot({ path: join(output, 'unready-site.png'), animations: 'disabled' })
@@ -66,6 +91,47 @@ try {
 	await provider.click()
 	stage = 'issuer-form'
 	await expect(page.getByRole('heading', { name: 'Log in to your directory' })).toBeVisible()
+	if (denied) {
+		stage = 'issuer-denied-return'
+		const denial = await Promise.all([
+			page.waitForResponse(
+				(response) => new URL(response.url()).origin === new URL(issuer).origin && response.status() === 303,
+			),
+			page.getByRole('button', { name: 'Decline access', exact: true }).click(),
+		])
+		assert.equal(denial[0].status(), 303)
+		await page.waitForURL((url) => url.origin === site)
+		if (legacy) await expect(page.getByText('access_denied', { exact: true })).toBeVisible()
+		else {
+			const notice = page.getByRole('alert')
+			try {
+				await expect(notice).toContainText('You declined access at the sign-in provider.')
+			} catch (error) {
+				await page.screenshot({
+					path: join(output, 'unrecognized-declined-return.png'),
+					animations: 'disabled',
+				})
+				throw error
+			}
+			await expect(notice).toBeFocused()
+			await expect(provider).toBeInViewport()
+			assert.equal(new URL(page.url()).search, '')
+			assert.equal(await page.evaluate(() => sessionStorage.getItem('astering.openid.pending')), null)
+		}
+		await expect(page.getByText('Untrusted synthetic provider text', { exact: false })).toHaveCount(0)
+		assert.equal(exchanges, 0)
+		await page.screenshot({ path: join(output, '00-access-declined.png'), animations: 'disabled' })
+		if (localPassword) {
+			await localAfterDecline(page, errors)
+			assert.equal(exchanges, 0)
+			return
+		}
+		if (legacy) await page.goto(site + '/login')
+		await expect(provider).toBeVisible()
+		await provider.click()
+		stage = 'issuer-reopened'
+		await expect(page.getByRole('heading', { name: 'Log in to your directory' })).toBeVisible()
+	}
 	const location = new URL(page.url())
 	assert.equal(location.origin + location.pathname, issuer + '/authorize')
 	assert.equal(location.searchParams.get('redirect_uri'), site + '/auth/openid/synthetic_directory')
@@ -102,6 +168,7 @@ try {
 	assert.equal(receipt.status(), 200)
 	const user = await profile
 	assert.equal((await user.json()).username, 'fixture-agent')
+	assert.equal(exchanges, 1)
 	await page.waitForURL(site + deepLink)
 	assert.ok(!/\b(?:code|state|nonce)=/.test(page.url()))
 	stage = 'workspace'
@@ -149,6 +216,9 @@ try {
 		await page.screenshot({ path: join(output, '03-issuer-avatar.png'), animations: 'disabled' })
 	}
 	assert.deepEqual(errors, [])
+}
+try {
+	await exercise()
 	console.log('complete')
 } catch (error) {
 	if (typeof error?.message === 'string') {

@@ -70,6 +70,7 @@ class BrowserPeer(Peer):
                 <label>Directory account<input name="login" autocomplete="username" required></label>
                 <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
                 <button>Sign in and continue</button>
+                <button name="decision" value="deny" formnovalidate>Decline access</button>
             </form></main></html>'''
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -90,18 +91,27 @@ class BrowserPeer(Peer):
         if ticket not in pending:
             return self.send_error(400)
         cfg = json.loads(Path("settings").read_text())
+        if data.get("decision") == ["deny"]:
+            state = pending.pop(ticket)
+            self.return_to_site(cfg, dict(error="access_denied", state=state,
+                                          error_description="Untrusted synthetic provider text"))
+            print("authorization-declined")
+            return
         if data.get("login") != ["lab-directory"] or data.get("password") != [cfg["form_password"]]:
             print("rejected-form")
             return self.form(ticket, failed=True)
         state = pending.pop(ticket)
         assert len(cfg["grants"]) == 1
         code = next(iter(cfg["grants"]))
+        self.return_to_site(cfg, dict(code=code, state=state))
+        print("authorization-return")
+
+    def return_to_site(self, cfg, result):
         self.send_response(303)
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Location", cfg["redirect"] + "?" + urllib.parse.urlencode(dict(code=code, state=state)))
+        self.send_header("Location", cfg["redirect"] + "?" + urllib.parse.urlencode(result))
         self.end_headers()
-        print("authorization-return")
 """
 
 
@@ -127,11 +137,13 @@ def browser(args, folder, version, root, site, upstream, host, fix, key, output)
         try:
             payload = dict(site=site, issuer=ISSUER, host=host, pins=[spki(root / name) for name in
                            ("server.crt", "test.pem")], supplied=fix["form_password"],
-                           width=args.width, version=version, output=str(output), avatar=args.avatar)
+                           width=args.width, version=version, output=str(output), avatar=args.avatar, denied=args.denied)
+            if args.local_after_decline:
+                payload["localPassword"] = os.environ["LAB_LOGIN"]
             node.stdin.write(json.dumps(payload) + "\n")
             node.stdin.flush()
             path = root / "peer" / "settings"
-            for wanted in ("prepare", "complete"):
+            for wanted in (("complete",) if args.local_after_decline else ("prepare", "complete")):
                 if not select.select([node.stdout], [], [], 45)[0]:
                     raise TimeoutError("browser timed out at " + wanted)
                 step, _, value = node.stdout.readline().strip().partition(" ")
@@ -188,7 +200,15 @@ def run_version(args, folder, evidence, version):
                             print("isolated avatar fetch count", events().count("portrait"))
                         raise
             seen = events()
-            assert seen.count("authorization-page") == seen.count("authorization-return") == 1
+            if args.local_after_decline:
+                assert seen.count("authorization-page") == seen.count("authorization-declined") == 1
+                assert seen.count("authorization-return") == seen.count("exchange") == 0
+                assert sql(db, f"SELECT count(*) FROM users WHERE issuer='{ISSUER}'") == "0"
+                print(version, args.width, "PASS denial followed by local login at the original calendar")
+                return
+            assert seen.count("authorization-page") == (2 if args.denied else 1)
+            assert seen.count("authorization-declined") == int(args.denied)
+            assert seen.count("authorization-return") == 1
             assert seen.count("rejected-form") == seen.count("exchange") == 1
             assert "unexpected" not in seen
             assert sql(db, f"SELECT count(*) FROM users WHERE issuer='{ISSUER}'") == "1"
@@ -210,9 +230,13 @@ if __name__ == "__main__":
     parser.add_argument("width", type=int, choices=(320, 1440))
     parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")
     parser.add_argument("--avatar", action="store_true", help="check the candidate's verified issuer portrait")
+    parser.add_argument("--denied", action="store_true", help="decline the first issuer request and try again")
+    parser.add_argument("--local-after-decline", action="store_true", help="after declining, sign in with a lab account")
     args = parser.parse_args()
     if args.avatar and args.version != "candidate":
         parser.error("--avatar requires --version candidate for the explicit private issuer policy")
+    if args.local_after_decline and (args.version != "candidate" or args.width != 320 or not args.denied or args.avatar):
+        parser.error("--local-after-decline requires --denied, --version candidate, and width 320")
     verify_lab()
     assert re.fullmatch(r"account-flow-openid-[a-z0-9][a-z0-9-]{0,40}", args.evidence)
     folder = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)

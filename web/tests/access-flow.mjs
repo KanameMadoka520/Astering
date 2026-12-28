@@ -203,6 +203,34 @@ async function login() {
 	console.log(version, 'blank and rejected credentials, deep project return and clock drift passed')
 }
 
+async function mobileLogin() {
+	const { page, context } = await actor(360)
+	await page.setViewportSize({ width: 360, height: 800 })
+	stage = 'mobile-login-form'
+	await visit(page, '/login')
+	const { username, passwordField, submit } = loginForm(page)
+	await username.fill('mapper')
+	await passwordField.fill(password)
+	await expect(passwordField).toHaveAttribute('type', 'password')
+	for (const control of [username, passwordField, submit]) {
+		const bounds = await control.boundingBox()
+		assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 361, 'mobile login control fits')
+	}
+	await capture(page, '360-login-form-filled')
+	stage = 'mobile-login-submit'
+	const auth = awaits(page, '/login')
+	const user = awaits(page, '/user', 'GET')
+	await submit.tap()
+	assert.equal((await auth).status(), 200)
+	await profile(await user, 'mapper')
+	await page.waitForURL(origin + '/')
+	await expect(page.locator(legacy ? '[data-tour="account-menu"]' : '.identity')).toBeVisible()
+	await expect(submit).toHaveCount(0)
+	await capture(page, '360-login-workspace')
+	await context.close()
+	console.log(version, '360px mobile sign-in fits before and after the real credential exchange')
+}
+
 async function registration() {
 	const requiresEmail = suite === 'registration'
 	assert.equal(Boolean(inbox), requiresEmail)
@@ -759,7 +787,16 @@ async function logout() {
 }
 
 try {
-	await { login, registration, 'public-signup': registration, authorize, sessions, tokens, logout }[suite]()
+	await {
+		login,
+		'mobile-login': mobileLogin,
+		registration,
+		'public-signup': registration,
+		authorize,
+		sessions,
+		tokens,
+		logout,
+	}[suite]()
 } catch (error) {
 	// Playwright's diagnostics include navigated URLs and input values. Report only the step and callsite.
 	const callsite = error.stack?.split('\n').find((line) => /access-flow\.mjs:\d+:\d+/.test(line))
