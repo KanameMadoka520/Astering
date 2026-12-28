@@ -34,6 +34,7 @@ FLOWS = {
     "spoken": "appearance-pages.mjs",
     "spoken-opening": "appearance-pages.mjs",
     "spoken-draft": "appearance-pages.mjs",
+    "spoken-preferences": "appearance-pages.mjs",
     "spoken-notes": "appearance-pages.mjs",
     "spoken-recordings": "appearance-pages.mjs",
     "largeType": "appearance-pages.mjs",
@@ -123,7 +124,7 @@ def main():
     if args.isolated and (
         args.engine != "chromium"
         or args.flow not in (
-            "start-reload", "dayBoard", "draft-reload", "shell", "spoken", "spoken-draft", "spoken-notes",
+            "start-reload", "dayBoard", "draft-reload", "shell", "spoken", "spoken-draft", "spoken-notes", "spoken-preferences",
             "spoken-recordings", "spoken-opening",
         )
     ):

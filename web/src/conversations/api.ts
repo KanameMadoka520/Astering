@@ -1,4 +1,5 @@
 import { withSteering } from './steering.svelte'
+import { isConversationId } from './identifier'
 import { versioned } from './precondition'
 import { clearComposition } from './composition.svelte'
 import { markRead, status } from './companion'
@@ -57,7 +58,7 @@ export function record(session: Session, id: string) {
 			return 'always' as const
 		},
 		queryFn: async ({ signal }: { signal: AbortSignal }) => {
-			if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)) throw new Failure(404)
+			if (!isConversationId(id)) throw new Failure(404)
 			const { data } = await sdk.tcyAiConversationsRead({ client: session.client, signal, path: { id } })
 			session.check()
 			if (data.id !== id) throw new Error('conversation_mismatch')

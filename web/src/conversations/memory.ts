@@ -1,9 +1,8 @@
 import type { Session } from '../core/session'
+import { isConversationId as uuid } from './identifier'
 
 // Resume only within a live authenticated tab. Storage does not carry text,
 // results, URLs, profile selection, session ID or any authorization material.
-const uuid = (id: unknown): id is string =>
-	typeof id === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)
 export type Cursor = { turn: string; compact: boolean }
 type Recall = {
 	selected?: string

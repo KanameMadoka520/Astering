@@ -249,7 +249,8 @@
 	text-overflow: ellipsis;
 }
 @media (max-width: 32rem) {
-	.voice-unit {
+	/* Arona already hides the global header on narrow screens. */
+	.voice-unit:not(.conversation) {
 		inset-block-start: calc(52px + env(safe-area-inset-top));
 		max-height: calc(100dvh - 68px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
 	}

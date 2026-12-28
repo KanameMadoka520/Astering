@@ -841,7 +841,7 @@
 
 <dialog
 	data-follows-navigation
-	class={['voice-unit', { minimal: small }]}
+	class={['voice-unit', { minimal: small, conversation: nav?.current.name === 'ai' }]}
 	aria-label={heading}
 	{@attach mount}
 >

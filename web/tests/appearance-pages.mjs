@@ -996,6 +996,14 @@ try {
 					: 'note order, page boundary, active reading pane and transcript',
 			)
 		}
+	} else if (mode === 'spoken-preferences') {
+		const { voicePreferences } = await import('./voice-preferences.mjs')
+		for (const width of [1440, 390, 320]) {
+			const zh = width === 390
+			const actor = await signedIn(width, width === 320 ? 730 : 844, zh)
+			await voicePreferences({ ...actor, base, width, zh, legacy, expect, inside })
+			await actor.finish('voice opens preferences in place and preserves the unsent draft on return')
+		}
 	} else if (mode === 'spoken-draft') {
 		const { voiceDraft } = await import('./voice-draft.mjs')
 		for (const width of [320, 390]) {

@@ -13,6 +13,7 @@ import { surfaceCommand, type Surface } from './language/controls'
 import { aliasTarget, safeAlias } from './language/aliases'
 import { suggestedTargets, isDestination } from './language/destinations'
 import { recallTarget, type VoiceLocation } from './language/recall'
+import { preferencesInPlace } from './language/scope'
 import {
 	resolveTarget,
 	resolveUnqualified,
@@ -192,6 +193,12 @@ export class Navigator {
 		const open = (url: URL, place: Destination, label?: string): Outcome => {
 			check()
 			if (url.origin !== location.origin || route(url).name === 'missing') return { kind: 'unsupported' }
+			const inPlace = place === 'aronaPreferences' && current.pathname === '/ai'
+			if (inPlace) {
+				const preferences = preferencesInPlace(current)
+				if (!preferences) return { kind: 'unsupported' }
+				url = preferences
+			}
 			if (url.pathname === '/calendar' && url.searchParams.has('at')) {
 				const clock = url.searchParams.get('date') + 'T' + url.searchParams.get('at')
 				if (resolveCalendarWallTime(clock, session.user.settings?.timezone || 'UTC').kind !== 'valid')
@@ -199,7 +206,7 @@ export class Navigator {
 			}
 			if (base === url.href) return { kind: 'already' }
 			trace?.mark('opening', performance.now())
-			nav.go(url.href)
+			nav.go(url.href, inPlace)
 			if (nav.url.href !== url.href) return { kind: 'stayed' }
 			options.onroute?.(nav.url.href)
 			const resource =

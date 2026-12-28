@@ -1,5 +1,26 @@
 import { describe, expect, it } from 'vitest'
-import { currentProject } from './scope'
+import { currentProject, preferencesInPlace } from './scope'
+
+describe('opening Arona preferences from a voice command', () => {
+	const chat = '5747d5e0-3d49-47a1-b87f-ccccddddefa0'
+	const open = (path: string) => preferencesInPlace(new URL(path, 'https://example.test'))
+	it('keeps only the active conversation and project, including on an edited URL', () => {
+		const target = open('/ai?source=voice&project=13&chat=' + chat + '&extra=value#private')
+		expect(target?.href).toBe('https://example.test/ai?chat=' + chat + '&project=13&panel=preferences')
+		expect(open('/ai?panel=anything')?.search).toBe('?panel=preferences')
+		expect(open('/ai?project=13')?.search).toBe('?project=13&panel=preferences')
+	})
+	it.each([
+		'/notes?chat=' + chat,
+		'/ai?chat=' + chat + '&chat=' + chat,
+		'/ai?chat=../../users',
+		'/ai?chat=',
+		'/ai?chat=' + chat + '&project=1&project=2',
+		'/ai?project=+1',
+	])('does not silently replace an ambiguous or unrelated conversation at %s', (path) => {
+		expect(open(path)).toBeUndefined()
+	})
+})
 
 describe('voice project context', () => {
 	it.each(['ai', 'calendar', 'history'])('reads one positive project from %s', (name) => {

@@ -1,5 +1,6 @@
 import type { Session } from '../core/session'
 import type { DraftTransfer } from '../core/chatGuard'
+import { isConversationId } from './identifier'
 
 // One explicit, in-tab reload. No draft autosave, ID in storage, tool grants,
 // model choice, attachment metadata or idempotency key crosses the boundary.
@@ -19,7 +20,7 @@ function destination(url: URL) {
 	)
 		return
 	const id = url.searchParams.get('chat') ?? ''
-	if (!id || /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)) return id
+	if (!id || isConversationId(id)) return id
 }
 function eligible(value?: string): value is string {
 	return !!value?.trim() && value.length <= 12000 && !value.includes('\0')
