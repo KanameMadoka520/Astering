@@ -43,7 +43,7 @@
 	let prompt = $state.raw<{ item: Card; kind: Relation; remove: boolean }>()
 	let input = $state<HTMLInputElement>()
 	let projectNames = $state.raw(new Map<number, string>())
-	let review = $state.raw<{ parsed: Plan; kind: Relation }>()
+	let review = $state.raw<{ parsed: Plan; kind: Relation; draft: string }>()
 	let session = $derived(board.props.session)
 	let canCreate = $derived(
 		edit &&
@@ -122,7 +122,7 @@
 		if (!canCreate || !session || review || !query) return
 		const settings = session.user.settings
 		const parsed = parse([query], settings) ?? { rows: [literal(query)], zone: zoneFor(settings?.timezone) }
-		review = { parsed, kind }
+		review = { parsed, kind, draft: text }
 	}
 	function closeReview() {
 		review = undefined
@@ -336,13 +336,14 @@
 		allowed={() => !!canCreate}
 		source={board.props.project}
 		parsed={review.parsed}
+		draft={review.draft}
 		relation={{ task, kind: review.kind }}
 		options={{}}
 		close={closeReview}
 		finish={(tasks) => {
-			if (tasks.length) {
+			if (text === review?.draft) {
 				text = ''
-				open = false
+				if (tasks.length) open = false
 			}
 			closeReview()
 		}}

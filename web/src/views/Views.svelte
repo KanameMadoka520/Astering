@@ -170,7 +170,7 @@
 	let panel = $state<'columns' | 'schedule' | 'create' | 'filters'>()
 	let q = $derived(params.q)
 	let draft = $state('')
-	let review = $state.raw<{ parsed: Plan; options: Options }>()
+	let review = $state.raw<{ parsed: Plan; options: Options; draft: string }>()
 	let entryComposing = false,
 		composingReturn = false
 
@@ -285,7 +285,7 @@
 		if (!session.guest) {
 			const parsed = parseDraft(draft, session.user.settings)
 			if (parsed) {
-				review = { parsed, options: schedule }
+				review = { parsed, options: schedule, draft }
 				return
 			}
 		}
@@ -767,10 +767,13 @@
 					allowed={() => canWrite}
 					options={review.options}
 					parsed={review.parsed}
+					draft={review.draft}
 					close={() => (review = undefined)}
 					finish={(created) => {
-						draft = ''
-						panel = undefined
+						if (draft === review?.draft) {
+							draft = ''
+							panel = undefined
+						}
 						review = undefined
 						if (created.length)
 							board.inform(created.some((task) => task.project_id === pid) ? 'created' : 'createdHidden')

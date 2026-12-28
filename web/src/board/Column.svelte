@@ -253,7 +253,7 @@
 	}
 	function finish(tasks: Task[]) {
 		if (review?.draft === draft) board.quickDrafts.delete(lane.id)
-		board.inform(tasks.some((task) => !board.index.loaded.has(task.id!)) ? 'createdHidden' : 'created')
+		if (tasks.length) board.inform(tasks.some((task) => !board.index.loaded.has(task.id!)) ? 'createdHidden' : 'created')
 		closeReview()
 	}
 	async function submit() {
@@ -462,6 +462,7 @@
 				guard={board.props.guard}
 				source={board.props.project}
 				parsed={review.parsed}
+				draft={review.draft}
 				options={{ bucket_id: lane.id }}
 				close={closeReview}
 				{finish}

@@ -15,6 +15,7 @@
 		lang,
 		source,
 		parsed,
+		draft,
 		options,
 		close,
 		finish,
@@ -27,6 +28,7 @@
 		lang: Lang
 		source: Project
 		parsed: Plan
+		draft: string
 		options: Options
 		close: () => void
 		finish: (tasks: Task[]) => void
@@ -36,7 +38,11 @@
 		allowed?: () => boolean
 	} = $props()
 	const life = new AbortController()
-	const api = untrack(() => service(session, life.signal))
+	const openingSession = untrack(() => session)
+	const submitted = untrack(() => draft)
+	const api = service(openingSession, life.signal)
+	let signedOut = $state(openingSession.signal.aborted)
+	let active = $derived(!signedOut && session === openingSession)
 	let zh = $derived(lang === 'zh-CN')
 	let ready = $state.raw<Batch>()
 	let result = $state.raw(recovery())
@@ -65,6 +71,7 @@
 	let unfinished = $derived(pending.length + relations)
 	let hasMissing = $derived(tasks.length < parsed.rows.length || pending.length > 0 || relations > 0)
 	let uncertain = $derived(result.unknown.size > 0)
+	let endRecovery = $derived(abandonUnconfirmed ? (zh ? '关闭窗口' : 'Close window') : (zh ? '结束恢复' : 'End recovery'))
 	let blocked = $derived(allowed?.() === false)
 	let started = $derived(tasks.length > 0 || uncertain)
 	let retryable = $derived(result.rejected.size > 0 || pending.length > 0 || result.relations.size > 0)
@@ -146,8 +153,8 @@
 		if (allowed && !allowed()) throw new Ineligible('permission')
 	}
 	function dismiss() {
-		if (writing) return
-		if (started && hasMissing && abandonUnconfirmed) {
+		if (writing || !active) return
+		if (uncertain || (started && hasMissing && abandonUnconfirmed)) {
 			confirmingClose = true
 			return
 		}
@@ -164,28 +171,30 @@
 		finish(tasks)
 	}
 	onMount(() => {
-		const release = guard?.(
-			(silent) =>
-				!writing &&
-				(!started ||
-					!hasMissing ||
-					(!silent &&
-						window.confirm(
-							zh
-								? '仍有未完成的任务或关联。离开会结束本次恢复。'
-								: 'Some tasks or links are unfinished. Leaving ends recovery for this batch.',
-						))),
-		)
+		const exit = () => (signedOut = true)
+		openingSession.signal.addEventListener('abort', exit, { once: true })
+		const release = guard?.((silent) => {
+			if (!active || openingSession.signal.aborted) return true
+			if (writing) return false
+			if (uncertain) {
+				if (!silent) confirmingClose = true
+				return false
+			}
+			return !started || !hasMissing || (!silent && window.confirm(zh
+				? '仍有未完成的任务或关联。离开会结束本次恢复。'
+				: 'Some tasks or links are unfinished. Leaving ends recovery for this batch.'))
+		})
 		void lookup()
 		return () => {
 			++generation
 			release?.()
+			openingSession.signal.removeEventListener('abort', exit)
 			life.abort()
 		}
 	})
 	async function submit() {
 		const model = ready
-		if (!model || writing || loading || blocked || (needsApproval && !approved) || (started && !retryable)) return
+		if (!active || !model || writing || loading || blocked || (needsApproval && !approved) || (started && !retryable)) return
 		const continued = started
 		failed = false
 		writing = true
@@ -201,13 +210,13 @@
 			void Promise.allSettled(refresh)
 			writing = false
 		}
-		if (life.signal.aborted) return
+		if (!active || life.signal.aborted) return
 		// Read receipt state synchronously before deciding whether to close this panel.
 		if (!hasMissing && !cross && !continued) finish(tasks)
 	}
 </script>
 
-<Modal
+{#if active}<Modal
 	{lang}
 	title={tasks.length
 		? tasks.length < parsed.rows.length
@@ -262,6 +271,17 @@
 					? '未收到可靠的创建回执。为防止重复提交，请先核对项目里的任务。已保留原始输入。'
 					: 'Unconfirmed creation. Check the project before retrying to avoid duplicate tasks. Original input retained.'}
 			</p>
+			{#if !blocked && ready}
+				<ul>
+					{#each ready.groups as group (group.ready.target.id)}
+						{#if result.unknown.has(group.ready.target.id)}<li>
+							<a href={'/projects/' + group.ready.target.id} target="_blank" rel="noopener noreferrer">
+								{zh ? '在新标签页核对项目' : 'Check project in a new tab'} · <bdi>{group.ready.target.title}</bdi>
+							</a>
+						</li>{/if}
+					{/each}
+				</ul>
+			{/if}
 		{:else if blocked}
 			<p class="notice critical" role="alert">
 				{zh ? '暂时无法核对项目权限。已保留原始输入。' : 'Could not verify project permissions. Original input retained.'}
@@ -360,7 +380,9 @@
 	</div>
 	{#snippet footer()}
 		{#if tasks.length}
-			<button class="action frame" disabled={writing} onclick={dismiss}>{zh ? '关闭' : 'Close'}</button>
+			<button class="action frame" disabled={writing} onclick={dismiss}>
+				{uncertain ? endRecovery : (zh ? '关闭' : 'Close')}
+			</button>
 			{#if retryable}<button class="action solid" aria-disabled={writing || blocked} onclick={submit}>
 					<RefreshCw size={15} />{result.rejected.size
 						? zh
@@ -372,7 +394,7 @@
 				</button>{/if}
 		{:else}
 			<button class="action frame" disabled={writing} onclick={dismiss}>
-				{uncertain && abandonUnconfirmed ? (zh ? '关闭窗口' : 'Close window') : zh ? '返回编辑' : 'Edit text'}
+				{uncertain ? endRecovery : (zh ? '返回编辑' : 'Edit text')}
 			</button>
 			{#if !uncertain}
 				<button class="action frame" disabled={writing} onclick={() => lookup(!plain)}>
@@ -391,15 +413,18 @@
 			{/if}
 		{/if}
 	{/snippet}
-</Modal>
-{#if confirmingClose}<ConfirmClose
+</Modal>{/if}
+{#if active && confirmingClose}<ConfirmClose
 		{lang}
 		pending
+		original={uncertain ? submitted : undefined}
+		standalone={!!abandonUnconfirmed}
 		close={() => (confirmingClose = false)}
 		discard={() => {
+			if (!active || openingSession.signal.aborted) return
 			confirmingClose = false
-			if (tasks.length) finish(tasks)
-			else abandonUnconfirmed?.()
+			if (!tasks.length && abandonUnconfirmed) abandonUnconfirmed()
+			else finish(tasks)
 		}}
 	/>{/if}
 

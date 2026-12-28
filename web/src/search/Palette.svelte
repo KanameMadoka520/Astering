@@ -86,7 +86,7 @@
 	let draftProject = $state(
 		untrack(() => projectChoice(projects, session.user.settings, nav.current.project ?? undefined)),
 	)
-	let editor = $state.raw<{ plan: Plan; source: Project }>()
+	let editor = $state.raw<{ plan: Plan; source: Project; draft: string }>()
 	let candidates = $derived(
 		projects.filter((p) => p.id && p.id > 0 && !p.is_archived && (p.max_permission ?? 0) >= 1),
 	)
@@ -194,16 +194,21 @@
 			rows: lines.map(literal),
 			zone: zoneFor(settings?.timezone),
 		}
-		editor = { plan, source }
+		editor = { plan, source, draft }
 	}
 	function finish(created: Task[]) {
+		const keepDraft = draft !== editor?.draft
+		editor = undefined
+		if (keepDraft) {
+			focus()
+			return
+		}
 		draft = ''
 		dirty = false
 		creating = false
-		editor = undefined
 		if (oncreated) {
 			if (!standalone) close()
-			oncreated(created)
+			if (standalone || created.length) oncreated(created)
 			return
 		}
 		if (created.length === 1 && created[0].id) go('/tasks/' + created[0].id)
@@ -554,6 +559,7 @@
 		{lang}
 		source={editor.source}
 		parsed={editor.plan}
+		draft={editor.draft}
 		guard={nav.guard}
 		allowed={permitted}
 		options={{}}
