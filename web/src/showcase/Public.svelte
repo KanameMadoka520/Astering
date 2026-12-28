@@ -9,7 +9,8 @@
 	let zh = $derived(lang === 'zh-CN')
 	let value = $state.raw<Page>(),
 		failed = $state(false),
-		loading = $state(false)
+		loading = $state(false),
+		offline = $state(false)
 	let refresh = $state<() => void>(() => {})
 	$effect(() => {
 		const path = slug,
@@ -18,13 +19,30 @@
 		failed = false
 		let request: AbortController | undefined
 		let next: number | undefined
-		const stop = () => {
+		function hide() {
 			clearTimeout(next)
-			request?.abort()
+			const previous = request
+			request = undefined
+			previous?.abort()
+			value = undefined
+			loading = false
+		}
+		function disconnected() {
+			offline = true
+			hide()
+		}
+		function connected() {
+			offline = false
+			void load()
 		}
 		async function load() {
-			stop()
-			if (document.hidden) return
+			if (document.hidden || request) return
+			if (!navigator.onLine) {
+				disconnected()
+				return
+			}
+			offline = false
+			clearTimeout(next)
 			const controller = new AbortController()
 			request = controller
 			loading = true
@@ -49,12 +67,6 @@
 				}
 			}
 		}
-		function hide() {
-			stop()
-			request = undefined
-			value = undefined
-			loading = false
-		}
 		function visibility() {
 			if (document.hidden) hide()
 			else void load()
@@ -65,12 +77,16 @@
 		refresh = () => void load()
 		window.addEventListener('pageshow', resume)
 		window.addEventListener('pagehide', hide)
+		window.addEventListener('offline', disconnected)
+		window.addEventListener('online', connected)
 		document.addEventListener('visibilitychange', visibility)
 		void load()
 		return () => {
 			hide()
 			window.removeEventListener('pageshow', resume)
 			window.removeEventListener('pagehide', hide)
+			window.removeEventListener('offline', disconnected)
+			window.removeEventListener('online', connected)
 			document.removeEventListener('visibilitychange', visibility)
 		}
 	})
@@ -87,7 +103,14 @@
 	{:else}
 		<section class="stage">
 			<Globe2 size={32} />
-			{#if failed}
+			{#if offline}
+				<div class="offline" role="status">
+					<h1>{zh ? '当前离线' : 'You’re offline'}</h1>
+					<p>
+						{zh ? '网络恢复后会重新读取公开日程。' : 'The public schedule will reload when you reconnect.'}
+					</p>
+				</div>
+			{:else if failed}
 				<h1>{zh ? '页面未公开或暂时无法访问' : 'Not published or temporarily unavailable'}</h1>
 				<p>{zh ? '请核对网址，或稍后重试。' : 'Check the address or try again later.'}</p>
 				<button class="action solid" onclick={refresh} disabled={loading}>
@@ -114,6 +137,11 @@
 		margin-top: 15dvh;
 		justify-items: center;
 		gap: 15px;
+	}
+	.offline {
+		max-width: 24rem;
+		padding-inline: 16px;
+		text-align: center;
 	}
 	h1 {
 		font-size: clamp(1.1rem, 3vw, 1.8rem);
