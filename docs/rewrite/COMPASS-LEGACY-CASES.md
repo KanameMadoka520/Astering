@@ -114,6 +114,8 @@
 
 双版 Chromium 使用 gate193、构建 `compass-reader-links-b` 和独立临时库。`compass-flow-core-chain-a.log/.exit`、`compass-flow-visual-root-b.log/.exit`、`compass-flow-reader-progress-c.log/.exit` 和 `compass-flow-settings-guard-b.log/.exit` 均退出 0。复验运行 `tools/rewrite/lab run python3 -Bu tools/rewrite/compass_flow.py compass-reader-links-b compass-flow-root-recheck chromium <core-chain|visual-root|reader|settings-guard>`，每项使用新的证据目录。`compass-flow-visual-root-b/{legacy,candidate}/1280-{before-project-to-compass,after-project-to-compass}.png` 记录真实项目菜单离场，同一 `performance.timeOrigin` 证实期间未重载。三宽度两主题各有书库、阅读和写作截图，窄屏正文上方仍可读中文标题、题记和英文章节。A4 PDF 保留正文，打印媒体隐藏顶栏并使用 `pre-wrap`，候选为 1 页，旧版为 2 页。`visual-root-a` 在旧版资源读取中遇到 Docker 网络变动，候选已跑完。`visual-root-b` 只对已见 `ERR_NETWORK_CHANGED` 的只读导航重试，两版均跑完。`compass-flow-reader-progress-c/{legacy,candidate}/1440-reader-progress-at-{middle,end}.png` 对照滚轮滚到末尾前后。浏览器后退与主动放弃各自保留可点击界面和实际回读，候选原生确认窗口由 Playwright 处理，截图记录返回后的书库。
 
+对输出文件运行 `pdftotext -raw` 后核对合成字符串。两版各保留 16 段长代码。候选 PDF 的长表格单元格含原文的 12 个英文标记和 25 个中文标记。旧版打印表格右端被裁，分别剩 6 个和 21 个完整标记。两版屏幕端表格都保留全部数据。计数见 `compass-flow-visual-root-b/pdf-content-check.txt`。
+
 ## 打开的编辑器和阅读页遇到撤权 · E022.17、E024.06/.09/.10
 
 | 路径 | `.81` | 候选 |

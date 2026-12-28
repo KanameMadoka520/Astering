@@ -463,6 +463,8 @@ E093 的 `project-views-saved-hierarchy2` 使用 gate138 补齐双版。1440 仅
 - E054、E056 与 W006 的 `dual-say198a-chromium` 双版验证改口、项目范围、打开网盘和置顶筛选。候选按明确日、周、月及实际可见时间跨度翻日历，保留筛选与缩放。`dual-say199a-chromium` 双版以及 `dual-say199b-webkit`、`dual-say199c-firefox` 候选另验明确返回入口与连续键入保焦。输入方式是键盘，设备语音另有报告。[键入指令和站内返回](VOICE.md)
 - E054 的 `dual-vnotes210old3-chromium` .81 与候选 `dual-vnotes210{a-chromium,b-webkit,c-firefox}` 在 1440／390 验证真实笔记目录的筛选、置顶、跨页及当前正文和预览内滚动。E057 的 `dual-vrec211old2-chromium` .81 与候选 `dual-vrec213{e-chromium,f-webkit,g-firefox}` 查找五条按真实时间入库的合成录音分句，按账号日期和标题处理改口，候选跨设备追加后真实同步页签和目录计数。两组均从转写文字驱动。[笔记语音导航](VOICE.md)
 - E016 的 `arona-voice-file-live{2,3}`、`arona-voice-file-switch{3,4}` 候选两引擎验证从聊天选择合成 WAV，关闭整理时只追加原词、失败时保留新稿且用户可明确只发送一次，实际整理晚回也不混入两个会话。没有麦克风和实时连接，语言服务是私网 TLS 模型，旧组合靠夹具。[聊天语音文件](ARONA-VOICE-FILE.md)
+- E054、E056 的 `v-intent-217a/b/c` 实测三引擎各六次私网 HTTPS 模型交互。回答期间另一客户端真实改绑后，旧连接虽仍有效，本次返回 503，路由及输入保留，重开仍提示原模板失效。用户明确改到基础模式并再次提交才跳转。指令由键盘输入。[语音模板改绑](VOICE.md#回答期间更换绑定)
+- E016 的 `arona-recorded-dictation-live{4,5}` 验证 Chromium 1440 和 WebKit 320 对设备缺失、启动失败分别提示，AudioWorklet 经非流式连接回到原编辑器。延迟手动整理保留新稿，已经明确发送的回合只落一次。`arona-dictation-boundary-live{3,4}` 验证采音、真实聊天流并行，收起即释放设备，真实前进后退及换号后迟到字幕零回流。设备输入和内部 TLS 识别端均使用测试环境。[聊天听写生命周期](ARONA-DICTATION.md)
 
 ### W074 和 W075 标签管理
 
@@ -546,6 +548,8 @@ E057 的 `dual-draft208a-chromium` 双版和候选 `dual-draft208b-webkit`、`du
 E023 的 `compass-library-restore-b` 在 320 双版以普通成员直接从回收卡片恢复，只读回收视图内留驻，正文、分类与修订一致，永久删除拒绝，候选 409 后需主动重试且等待时重复 Enter 不多写。E024 的 `compass-history-pages-b` 在 390 双版实际跨历史分页，第二页 503 后只手动重读，到最早修订核对正文、地址和焦点，全程零写入。[星图旧用例](COMPASS-LEGACY-CASES.md)
 
 E023 的 `compass-library-paths-f`、`compass-library-paths-access-f` 双版覆盖 320 触屏置顶六到七、清除恢复八、刷新保留筛选、归档回收阅读返回、独立账号拒读和零误写。候选只有归档条目时直接提供归档入口。E022、E024 的 `compass-active-{writer,reader}-access-c` 双版及候选 WebKit `compass-flow-active-{writer,reader}-access-dw` 验证打开编辑或阅读时的真实撤权、受控 503 与同页复核。候选无权时清除旧内容，仍有读取权限则保留本人可读原文原图，零自动重传。[星图旧用例](COMPASS-LEGACY-CASES.md)
+
+E018 的 `compass-flow-core-chain-a` 双版 320 实际新建、遭遇另端写入的 409、保留草稿再保存并恢复首版，独立读取确认修订 1 到 4。E021 的 `compass-flow-visual-root-b` 双版 1280／390／320 核对中英混合长文的书库、阅读、编辑、项目跳转和两种主题。实际生成的 A4 PDF 中，候选保留完整长表格，旧版裁掉部分文字。E024 的 `compass-flow-reader-progress-c` 双版 1440 真点目录、滚轮到末尾，唯一当前节、焦点和进度符合旧步骤，地址保持。E025 的 `compass-flow-settings-guard-b` 双版取消后退留稿，经实际返回链接明确放弃，重开读原值，零 PUT。结合原有实证，这四个套件的核心流程均有逐项索引。打印验证限浏览器生成的 PDF。[星图旧用例](COMPASS-LEGACY-CASES.md)
 
 ### E128 任务删除回执、结束日与跨设备草稿
 
