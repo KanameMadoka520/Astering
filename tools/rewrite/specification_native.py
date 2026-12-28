@@ -71,6 +71,15 @@ def canonical(doc):
 
     assert props("ShareControl")["revoke_only"]["type"]=="boolean"
     assert props("VikunjaInfos")["routine_check_in_guards"]["readOnly"] is True
+    assert props("VikunjaInfos")["routine_progress_guards"]["readOnly"] is True
+    progress = props("Task-routine-progressRequest")
+    assert progress["expected_current_amount"]["maximum"] == 2**53-1
+    assert progress["expected_completed_at"]["format"] == "date-time"
+    assert set(schemas["Task-routine-progressRequest"]["required"]) == {"date", "revision", "amount"}
+    push = doc["paths"]["/user/push/bark/test"]["post"]
+    guard, = [p for p in push["parameters"] if p["in"] == "header" and p["name"] == "If-Match"]
+    assert guard["required"] is False and guard["schema"]["example"] == '"17"'
+    assert "412" in push["responses"]
     header = next(p for p in doc["paths"]["/tasks/calendar"]["get"]["parameters"]
                   if p["in"] == "header" and p["name"] == "X-Astering-Calendar-Pages")
     assert header["schema"]["maximum"] == 16 and header["schema"]["default"] == 1
@@ -159,6 +168,11 @@ await createClient({
 
         for name in ("VikunjaInfos", "Overview"):
             assert "astering_modules:" in declaration(name)
+        assert "routine_progress_guards?" in declaration("VikunjaInfos")
+        assert "routine_progress_guards" not in declaration("VikunjaInfosWritable")
+        for field in ("expected_current_amount?: number", "expected_completed_at?: string"):
+            assert field in declaration("TaskRoutineProgressRequestWritable")
+        assert "'If-Match'?: string" in declaration("BarkTestData")
         assert "expected_owner_id?: number" in declaration("AdminOwnerPatchBodyWritable")
         for name, key in [("AdminUser", "is_protected"), ("Project", "owner_default"),
                           ("Project", "owner_protected")]:
@@ -322,6 +336,7 @@ def exercise(db, host, uid, operator, spec):
     info = send("/info")
     assert not info["enabled_pro_features"]
     assert info["routine_check_in_guards"] is True
+    assert info["routine_progress_guards"] is True
     assert info["astering_modules"] == ["administration", "invitations", "time_tracking"]
     assert request(host, "/api/v1/info").json()["astering_modules"] == info["astering_modules"]
     overview = send("/admin/overview")

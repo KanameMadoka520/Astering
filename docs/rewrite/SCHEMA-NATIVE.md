@@ -109,3 +109,9 @@ flock "$L/heavy.lock" nice -n15 python3 -B tools/rewrite/specification_native.py
 看板只对可核对的单次日常打卡提供撤销。操作使用刚刚收到的完成时间和数量，后端在事务锁内重查。后一次补打或数量变化使旧撤销返回 409。浏览器未看到保护标志时不发扩展字段，也不生成撤销入口。
 
 `gate123` 的 `sdk123` 和 `spec123` 离线复测均返回 0。原有 369 个方法、各路径与操作编号均保留。核对了新增打卡字段类型与边界、共享只撤销标志及旧客户端入参，站点的 v1、v2 文档在无外部请求的 Chromium 中成功渲染。此次 `astering-123.json` 为 1,391,198 字节，SHA-256 为 `630f1e90b9d564ba0a72c84675fb29dd6e1e802b1f3734e4c28efc702d2ed5d1`。文件仅留在隔离实验室。
+
+## 新增的有条件提交
+
+- `routine_progress_guards` 是发现信息中的只读标志。为真时，提交周期累计量可同时带上曾看到的进度和完成时间。配置修订及日期仍必填，既有的三个必填字段未变。具体冲突和跨设备核对见 [周期进度](TASK-FOLLOW.md)。
+- 试发个人通知现在允许携带单一带引号的配置修订 If-Match。错误返回 412，不产生投递记录。见 [推送复验](PUSH-CHECKS.md)。
+- gate194 在独立 PostgreSQL、独立文件区运行 `tools/rewrite/lab run python3 -Bu tools/rewrite/specification_native.py --check-client`，`schema194b` 退出 0。用两个 OpenAPI 版本和两种序列化格式核对站点声明，按本机配置投影为 355 个操作。临时离线生成的 TypeScript 客户端含两个进度预期字段、可选 If-Match 请求头，且没有可写的能力声明。保留 .81 原始 SDK 不变。
