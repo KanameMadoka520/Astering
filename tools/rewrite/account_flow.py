@@ -153,7 +153,7 @@ if __name__ == "__main__":
     parser.add_argument("bundle")
     parser.add_argument("evidence")
     parser.add_argument("engine", choices=("chromium", "firefox", "webkit"))
-    parser.add_argument("suite", choices=("avatar", "general", "password", "factor", "email", "recovery"))
+    parser.add_argument("suite", choices=("avatar", "general", "privacy", "password", "factor", "email", "recovery"))
     parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")
     args = parser.parse_args()
     verify_lab()

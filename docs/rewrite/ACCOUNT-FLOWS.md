@@ -75,3 +75,14 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/account_flow_openid.py pw168 acc
 ```
 
 该场景使用候选版私有身份服务的显式地址、路径和 CA 配置。.81 的头像上传及用户偏好已有前表双版证据。外部 Gravatar、真实企业目录及 Android 设备未接入。
+
+## W028 / E152 目录可见性
+
+`account-flow-directory-b/{legacy,candidate}/320-directory-visibility.png` 保留 320 英文常规设置。两版各用另一个合成账号调实际目录接口。允许时能按显示名称和完整邮箱找到该成员，邮箱截断后查不到，命中响应也没有返回邮箱或待确认邮箱。分别关闭两个选项后，每次 PATCH 的设置能独立读回，目录立即遵守新可见性。两个选项都关闭后，另一个合成账户仍能按已知用户名找到该成员。重新打开此页，两项设置都保持关闭。候选明确写出「完整邮箱地址」和用户名查找的边界。原始验证和改文案后的复验均退出 0，见 `account-directory-a.log` 和 `account-privacy-push-b-directory.log`。
+
+本场景沿用隔离站点已启用的目录策略。站点限制与项目成员范围的 HTTP 对照见 `tools/rewrite/directory_contract.py`。没有关联外部目录，也未改变用户名查找规则。
+
+```bash
+export ASTERING_TEST_PROFILE=gate138
+tools/rewrite/lab run python3 -Bu tools/rewrite/account_flow.py account-privacy-push-b account-flow-directory-repro chromium privacy
+```

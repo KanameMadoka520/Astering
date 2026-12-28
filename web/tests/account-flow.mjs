@@ -577,6 +577,69 @@ async function factor(owner) {
 	)
 }
 
+async function privacy(owner) {
+	const { page, request, token } = owner
+	const reader = await actor('editor', { width: 320 })
+	const displayName = 'Midnight Heliograph'
+	const identity = await profile(owner)
+	assert.match(identity.email, /@[^@]+$/)
+	privateValues.add(identity.email)
+	await request('/user/settings/general', {
+		method: 'PATCH',
+		token,
+		data: { name: displayName, discoverable_by_name: true, discoverable_by_email: true },
+		headers: { 'Content-Type': 'application/merge-patch+json' },
+		status: [200, 204],
+	})
+	const directory = async (term) => {
+		const result = await reader.request('/users?' + new URLSearchParams({ q: term }), { token: reader.token })
+		const items = (await result.json()).items
+		const row = items.find((user) => user.id === identity.id)
+		if (row) assert.ok(!row.email && !row.pending_email, 'lookup never sends either email address')
+		return Boolean(row)
+	}
+	await visit(page, settings('general'))
+	await page.setViewportSize(plan(320))
+	const name = page.getByRole('checkbox', { name: legacy ? /search for my name/ : /find me by name/ })
+	const email = page.getByRole('checkbox', {
+		name: legacy ? /search for my full email/ : /find me by.*email/,
+	})
+	const save = legacy ? page.locator('[data-cy=saveGeneralSettings]') : button(page, 'Save')
+	const persist = async (byName, byEmail) => {
+		const done = mutation(page, '/user/settings/general', 'PATCH')
+		await save.tap()
+		assert.ok((await done).ok())
+		await expect(save).toHaveAttribute(legacy ? 'aria-disabled' : 'disabled', legacy ? 'true' : '')
+		const stored = (await profile(owner)).settings
+		assert.equal(stored.discoverable_by_name, byName)
+		assert.equal(stored.discoverable_by_email, byEmail)
+	}
+	await expect(name).toBeChecked()
+	await expect(email).toBeChecked()
+	assert.equal(await directory('Heliograph'), true)
+	assert.equal(await directory(identity.email), true)
+	assert.equal(await directory(identity.email.slice(0, -1)), false)
+	await name.uncheck()
+	await persist(false, true)
+	assert.equal(await directory('Heliograph'), false)
+	assert.equal(await directory(identity.email), true)
+	await email.uncheck()
+	await persist(false, false)
+	assert.equal(await directory(identity.email), false)
+	assert.equal(await directory(identity.username), true)
+	await visit(page, settings('general'))
+	await expect(name).not.toBeChecked()
+	await expect(email).not.toBeChecked()
+	await email.scrollIntoViewIfNeeded()
+	await shot(page, '320-directory-visibility', !legacy)
+	assert.deepEqual(reader.errors, [])
+	await reader.context.close()
+	console.log(
+		version,
+		'independent directory honors both switches, full email match and existing username lookup',
+	)
+}
+
 async function picture(page, width, height, name) {
 	const data = await page.evaluate(
 		({ width, height }) => {
@@ -829,7 +892,7 @@ async function avatar(owner) {
 let failure
 try {
 	const owner = await actor('mapper')
-	await { avatar, email, password: changePassword, recovery, general, factor }[suite](owner)
+	await { avatar, email, password: changePassword, recovery, general, factor, privacy }[suite](owner)
 	assert.deepEqual(owner.errors, [], 'uncaught browser errors')
 } catch (error) {
 	failure = String(error.stack ?? error)

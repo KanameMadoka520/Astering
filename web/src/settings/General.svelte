@@ -178,9 +178,14 @@
 			</label>
 			<label class="check">
 				<input type="checkbox" bind:checked={draft.discoverable_by_email} />{zh
-					? '允许其他用户按邮箱查找我'
-					: 'Let others find me by email'}
+					? '允许其他用户按完整邮箱地址查找我'
+					: 'Let others find me by full email address'}
 			</label>
+			<p>
+				{zh
+					? '这两项设置不影响别人按用户名查找你。'
+					: 'These settings do not hide your username from people who search for it.'}
+			</p>
 		</section>
 		<section>
 			<h3>{zh ? '界面与时间' : 'Display and time'}</h3>
