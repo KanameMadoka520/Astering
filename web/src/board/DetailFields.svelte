@@ -55,7 +55,14 @@
 	{#if board.props.session && !board.props.session.guest}
 		<Routine session={board.props.session} {board} task={current} writable={!!writable} />
 		<Assignees session={board.props.session} task={current} lang={board.props.lang} writable={!!writable} />
-		<TaskLabels session={board.props.session} lang={board.props.lang} task={current} writable={!!writable} />
+	{/if}
+	{#if board.props.session && (!board.props.session.guest || board.props.session.guest === current.project_id)}
+		<TaskLabels
+			session={board.props.session}
+			lang={board.props.lang}
+			task={current}
+			writable={writable && (!board.props.session.guest || board.props.detail?.id === current.id)}
+		/>
 	{/if}
 	{#if board.props.session}
 		<Description {board} session={board.props.session} task={current} writable={!!writable} />

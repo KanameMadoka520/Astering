@@ -30,7 +30,7 @@
 	})
 
 	async function update(id?: number) {
-		if (busy || !writable) return
+		if (busy || !writable || (id === undefined && session.guest)) return
 		busy = true
 		error = ''
 		let created = false
@@ -95,7 +95,13 @@
 				type="search"
 				maxlength="250"
 				aria-label={zh ? '搜索标签' : 'Find labels'}
-				placeholder={zh ? '搜索或输入新标签名' : 'Find or name a new label'}
+				placeholder={session.guest
+					? zh
+						? '查找已有标签'
+						: 'Find an existing label'
+					: zh
+						? '搜索或输入新标签名'
+						: 'Find or name a new label'}
 			/>
 			<OnDemand options={() => lookup(session, q, page)}>
 				{#snippet children(tags)}
@@ -119,7 +125,9 @@
 								</button>
 							{/each}
 							{#if !tags.data.total}
-								{#if q}<button class="action solid" disabled={busy} onclick={() => update()}>
+								{#if session.guest}<p role="status">
+										{zh ? '共享链接不能创建新标签。' : 'New labels cannot be created from a shared link.'}
+									</p>{:else if q}<button class="action solid" disabled={busy} onclick={() => update()}>
 										<Plus size={15} />{zh ? '创建并添加' : 'Create and add'} “{q}”
 									</button>
 								{:else}<p>

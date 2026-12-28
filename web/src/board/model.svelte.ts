@@ -2,6 +2,7 @@ import { tick } from 'svelte'
 import { nearby, type Place } from './returnFocus'
 import { defaultsFor, taskDates } from '../settings/preferred'
 import { doneClick } from '../settings/feedback'
+import { guestTaskTitle } from '../guest/taskTitle'
 import { SvelteMap, SvelteSet } from 'svelte/reactivity'
 import {
 	blockedMove,
@@ -262,6 +263,11 @@ export class BoardModel {
 		}, 3200)
 	}
 
+	informCreation(hidden: boolean, skippedLabel = false) {
+		if (skippedLabel) this.inform(hidden ? 'guestCreatedHidden' : 'guestCreated')
+		else this.inform(hidden ? 'createdHidden' : 'created')
+	}
+
 	async run<T>(key: string, request: () => Promise<T>, confirm?: Label): Promise<{ result: T } | null> {
 		if (this.closed || this.pending.has(key) || this.mask) return null
 		this.errors.delete(key)
@@ -291,7 +297,9 @@ export class BoardModel {
 			return
 		}
 		const batch = this.props.oncreatebatch
-		const titles = batch ? quickTitles(draft) : [draft.trim()]
+		const entries = batch ? quickTitles(draft) : [draft.trim()]
+		const guest = this.props.session?.guest ? entries.map(guestTaskTitle) : undefined
+		const titles = guest?.map((entry) => entry.title) ?? entries
 		if (titles.length > 100 || titles.length > remainingSlots(lane)) {
 			this.errors.set(key, titles.length > 100 ? 'batchMax' : 'batchFull')
 			return
@@ -304,7 +312,10 @@ export class BoardModel {
 		if (this.quickDrafts.get(id) === draft) this.quickDrafts.delete(id)
 		const hidden =
 			this.filtered || this.focus !== null || saved.result.some((task) => !this.index.loaded.has(task.id!))
-		this.inform(hidden ? 'createdHidden' : 'created')
+		this.informCreation(
+			hidden,
+			guest?.some((entry) => entry.skippedLabel),
+		)
 	}
 
 	async toggle(task: Card) {

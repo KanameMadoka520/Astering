@@ -140,6 +140,14 @@ const labels = {
 	projectMoved: ['已移到目标项目', 'Task moved to the selected project'],
 	created: ['任务已创建', 'Task created'],
 	createdHidden: ['已创建任务，当前筛选或分页可能隐藏了它。', 'Task created. Filters or paging may hide it.'],
+	guestCreated: [
+		'已创建任务。访客无法应用快捷标签。',
+		'Task created. Labels could not be applied from a shared link.',
+	],
+	guestCreatedHidden: [
+		'已创建任务。访客无法应用快捷标签，当前筛选或分页可能隐藏任务。',
+		'Task created. Labels could not be applied from a shared link. Filters or paging may hide the task.',
+	],
 	moved: ['已移动', 'Moved'],
 	saved: ['已保存', 'Saved'],
 	failed: ['未能保存，请核对后重试。', 'Could not save. Check the result before retrying.'],

@@ -420,7 +420,7 @@
 					<dt>{t('assignees')}</dt>
 					<dd>{task.assignees.map((person) => person.name || person.username).join(' · ')}</dd>
 				{/if}
-				{#if (!board.props.session || board.props.session.guest) && task.labels?.length}
+				{#if !board.props.session && task.labels?.length}
 					<dt>{t('labels')}</dt>
 					<dd>{task.labels.map((tag) => tag.title).join(' · ')}</dd>
 				{/if}

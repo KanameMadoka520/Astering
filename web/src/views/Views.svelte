@@ -20,6 +20,7 @@
 	} from '@lucide/svelte'
 	import Preview from '../quick/Preview.svelte'
 	import { parseDraft, type Plan } from '../quick/parse'
+	import { guestTaskTitle } from '../guest/taskTitle'
 	import type { Options } from '../quick/plan'
 	import { projectViewTasksList, tasksCreate } from '@sdk/sdk.gen'
 	import type { Session } from '../core/session'
@@ -251,7 +252,8 @@
 	}
 	async function create() {
 		if (!canWrite || !draft.trim() || saving || review || entryComposing || composingReturn) return
-		const title = draft.trim()
+		const guest = session.guest ? guestTaskTitle(draft) : undefined
+		const title = guest?.title ?? draft.trim()
 		let schedule = {}
 		if (kind === 'gantt') {
 			const start_date = clock.utc(createFrom + 'T00:00')
@@ -284,7 +286,7 @@
 		if (saved) {
 			draft = ''
 			panel = undefined
-			board.inform(tasks.some((task) => task.id === saved.result.id) ? 'created' : 'createdHidden')
+			board.informCreation(!tasks.some((task) => task.id === saved.result.id), guest?.skippedLabel)
 		}
 	}
 	function entryKey(event: KeyboardEvent) {
