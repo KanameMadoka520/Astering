@@ -65,7 +65,7 @@ done
 | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------- |
 | E059     | `notebook-clock-b` 双版验证旧分段时间未知、采集时区、导入时间戳和幂等追加。候选 `notebook-workflows-d` 验证亚秒和正文冲突                                                                                                      | 采集源的硬件时钟漂移未测                                          |
 | E060     | `notebook-parity-capture-fix1` 双版验证静音、断线、自动入正文与跨账号拒绝。`notebook-parity-capture-tail-a` 追加验证点击停止后、服务端确认结束前收到的末句。`notebook-parity-catchup-fix1` 验证尾页慢响应与新回执交错。`notebook-parity-diagnostics-final` 双版核对取消授权等待、低电平、识别等待和诊断脱敏 | 合成 PCM 和本机协议替身。真实设备中断、WebView 和外部识别服务未测 |
-| E061     | `notebook-parity-append-fix1` 双版验证选段入正文、并发编辑及跨账号拒绝。`notebook-parity-handoff-final` 在 320 和 1440 像素验证实际 Markdown 文件、原文选段进入未发送的草稿以及桌面定位原文区域。`notebook-parity-pages-a` 的旧版与 `notebook-parity-pages-b` 的候选验证两设备、103 段翻页与失败恢复 | 物理设备及屏幕阅读器未测 |
+| E061     | `notebook-parity-append-fix1` 双版验证选段入正文、并发编辑及跨账号拒绝。`notebook-parity-handoff-final` 验证 Markdown、未发送的草稿和桌面定位。`notebook-parity-pages-selected-b` 双版验证两设备、103 段翻页与失败恢复，第二页选中的三段进入草稿预览、追加与实际保存 | 物理设备及屏幕阅读器未测 |
 | E062     | `notebook-parity-jobs-f` 双版验证双账户长作业、离页、越权拒绝、修订冲突和重新确认。`notebook-parity-shared-job-final` 新增真实共享模型授权、采用、用量、删除整理记录和撤权                                                     | 模型为隔离的本地 TLS SSE 夹具。模型质量和其他断线组合未测         |
 
 ### 双版原文与整理联测
@@ -77,6 +77,8 @@ done
 追加的 .81 和 gate193 实验在 390 像素保持同一个录音编号，静音至少 8.5 秒后断开套接字并继续。前两句在录制中写入，第三句在浏览器发送 Stop 后由实际 HTTP 服务保存，套接字替身先送分段回执，再发送 Done。结束前能看见第三句，刷新后三句原文与带采集时间的正文副本各只出现一次，合成音频没有作为附件上传。麦克风轨道结束，另一账号读取笔记、原文或该偏好均受限。见 `notebook-parity-capture-tail-a.log` 和 `notebook-parity-capture-tail-a/{legacy,candidate}/02-tail-after-stop-before-done.png`。
 
 原文分页使用真实的两台合成会话。一台在 320 像素选中最新页，另一台以同一账号保存第 103 段后立即读到它。第一台选区保持，主动回到最新后显示新的末句。第一历史页有 100 段，第二页有 3 段且边界无重复。模拟第二页 503 时，旧版可以退回第一页，原候选「上一页」已启用却无法操作。修复后按已保存游标回退，保留单独重试第二页的入口，翻页清除页内选择。浏览、回退和只读重试零写入，正文保持原样，其他账号的原文游标返回 404。见 `notebook-parity-pages-a.log`、`notebook-parity-pages-b.log` 和两次证据中的 `320-second-page-{outage,recovered}.png`。
+
+`notebook-parity-pages-selected-b` 在隔离的 .81 与 gate193 上继续操作 320 像素的第二页。点全选后，交接草稿预览和正文编辑器逐字只含选中的 101–103 三句，保留原正文。关闭交接、选段和追加到编辑器阶段零写入，点保存后各版产生一个 PUT 和一个新修订。独立读取精确匹配编辑器，整个流程零聊天提交。A 轮旧版通过，候选浏览器断言误把「关闭」写成「取消」，整体退出 1。B 双版都通过并退出 0。日志 `notebook-pages-selected-{a,b}.log`，双版截图 `notebook-parity-pages-selected-b/{legacy,candidate}/320-{only-second-page-in-chat-draft,saved-only-second-page}.png`。
 
 正文对照先选中已存在的分段，由用户显式追加到文章，再测试两标签页的正文修订冲突。两版都保留未保存草稿，比较弹窗显示服务器正文，经明确选择再采用服务器版本。候选的手工输入另注入一次保存成功后的断线，界面保留同一个分段编号重试，最终保留一份原文和一份正文副本。见 `notebook-parity-append-fix1/{legacy,candidate}/07-compare-before-replacing-draft.png` 和候选 `08-manual-segment-after-lost-response.png`。
 

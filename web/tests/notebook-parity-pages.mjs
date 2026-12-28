@@ -49,9 +49,14 @@ export async function transcriptPages({ actor, legacy, open, picture, transcript
 	const select = button(legacy ? 'Select this page' : 'Select page')
 	const blocked = []
 	let breakPage = false
-	let writes = 0
+	const writes = []
+	let chatWrites = 0
 	page.on('request', (request) => {
-		if (request.method() !== 'GET' && request.url().includes('/api/v2' + path)) writes++
+		const url = new URL(request.url())
+		if (request.method() !== 'GET' && url.pathname.startsWith('/api/v2' + path))
+			writes.push([request.method(), url.pathname])
+		if (request.method() === 'POST' && /^\/api\/v2\/ai\/conversations(?:\/|$)/.test(url.pathname))
+			chatWrites++
 	})
 	await page.route('**/api/v2' + path + '/segments?*', async (route) => {
 		const parameters = new URL(route.request().url()).searchParams
@@ -105,12 +110,54 @@ export async function transcriptPages({ actor, legacy, open, picture, transcript
 	await expect(select).toHaveAttribute('aria-pressed', 'false')
 	await picture(page, '320-second-page-recovered')
 	assert.ok(blocked.length >= 2 && blocked.every((value) => value === '100'), 'cursor reads stay bounded')
-	assert.equal(writes, 0, 'browse, failure and retry do not write')
+	assert.deepEqual(writes, [], 'browse, failure and retry do not write')
 	assert.equal((await owner.call(path)).content, 'Keep this.')
+	output('checking the recovered page contributes only its three rows to a draft or article')
+	await select.tap()
+	const expectOnlyPageTwo = (source) => {
+		assert.deepEqual(source.match(/Synthetic observation \d{3}/g), [text(101), text(102), text(103)])
+	}
+	const transcriptPanel = page.locator(legacy ? '#note-transcript-panel' : '.workspace .transcript')
+	await transcriptPanel
+		.getByRole('button', { name: legacy ? 'Work with Arona' : 'Ask Arona', exact: true })
+		.tap()
+	const handoff = page.getByRole('dialog')
+	const draft = handoff.getByRole('textbox', {
+		name: legacy ? 'Selected source text' : 'Chat draft',
+		exact: true,
+	})
+	await expect(draft).toBeVisible()
+	expectOnlyPageTwo(await draft.inputValue())
+	await picture(page, '320-only-second-page-in-chat-draft')
+	await handoff.getByRole('button', { name: legacy ? 'Cancel' : 'Close', exact: true }).tap()
+	await expect(handoff).toHaveCount(0)
+	assert.equal(chatWrites, 0)
+	await transcriptPanel.getByRole('button', { name: legacy ? 'Add to article' : 'Append', exact: true }).tap()
+	const article = page.getByRole('textbox', { name: legacy ? 'Article in Markdown' : 'Article', exact: true })
+	await expect(article).toBeVisible()
+	const value = await article.inputValue()
+	assert.ok(value.startsWith('Keep this.\n\n'))
+	expectOnlyPageTwo(value)
+	assert.deepEqual(writes, [], 'selecting, cancelling, and adding to the editor do not write')
+	assert.equal((await owner.call(path)).revision, note.revision)
+	const saved = page.waitForResponse(
+		(response) =>
+			new URL(response.url()).pathname === '/api/v2' + path && response.request().method() === 'PUT',
+	)
+	await (legacy ? page.locator('.note-editor__actions') : page.locator('.workspace'))
+		.getByRole('button', { name: 'Save', exact: true })
+		.tap()
+	assert.equal((await saved).status(), 200)
+	const persisted = await owner.call(path)
+	assert.equal(persisted.content, value)
+	assert.equal(persisted.revision, note.revision + 1)
+	assert.deepEqual(writes, [['PUT', '/api/v2' + path]])
+	assert.equal(chatWrites, 0)
+	await picture(page, '320-saved-only-second-page')
 	await outsider.call(path, undefined, 'GET', 404)
 	await outsider.call(path + '/segments?after_id=' + boundary, undefined, 'GET', 404)
 	assert.deepEqual([...owner.errors, ...second.errors, ...outsider.errors], [])
 	output(
-		'PASS 103 stored segments across two devices, stable selection, forward cursor retry and private access',
+		'PASS 103 segments, two devices, private cursor, retry, and precisely three selected rows saved once',
 	)
 }
