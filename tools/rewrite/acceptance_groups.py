@@ -226,7 +226,33 @@ def imports(r):
         r.require('import_contract',[117],code)
 
 
-GROUPS={'content':content,'workspace':workspace,'work-items':work_items,'assistant':assistant,'imports':imports}
+def native_modules(r):
+    """Native operations require affirmative Astering tests, never a hidden .81 response."""
+    administrative = list(range(1,15))
+    timers = [160,243,*range(290,297)]
+    for index in (*administrative, *timers, 100):
+        r.anonymous_suite[index]='feature_gates_contract'
+    r.anonymous[100]=404
+    r.require('feature_gates_contract',administrative+timers,404)
+    r.require('feature_gates_contract',[100],400)
+    r.local('management_contract',administrative,401)
+    r.local('management_contract',administrative,404)
+    r.signed('management_contract',{
+        1:[200],2:[201,422],3:[204],4:[200],5:[200],6:[200,403,409],7:[200],
+        8:[200],9:[201],10:[204,403,409,503],11:[200,403],12:[200,403,500],
+        13:[200,403,412],14:[200,403,422],100:[200,404],
+    }, engines=('rust',))
+    r.local('time_contract',timers,401)
+    r.signed('time_contract',{
+        160:[200],243:[200],290:[200,400],291:[201,400,403,500],
+        292:[200,403,404,412],293:[204,403,404],294:[200,403,404],
+        295:[200,400,403,409,412],296:[200,400,403,412],
+    },engines=('rust',))
+    r.require('time_contract',[294],404,engines=('old',))
+    r.require('time_contract',[292],404,engines=('old',))
+
+
+GROUPS={'modules':native_modules,'content':content,'workspace':workspace,'work-items':work_items,'assistant':assistant,'imports':imports}
 
 
 def requirements(names):

@@ -174,5 +174,7 @@ def checks(go,base,accounts):
 if __name__=="__main__":
     with identity["servers"]() as (go,server):
         accounts=[drive["acl"]["register"](server) for _ in range(2)]
-        with drive["local_server"](accounts[1][0]) as (rust,_):
+        # Compare the same set of modules. read_matrix and time_contract
+        # check the eight additional native scopes with tracking enabled.
+        with drive["local_server"](accounts[1][0], modules="none") as (rust,_):
             checks(go,rust,accounts)

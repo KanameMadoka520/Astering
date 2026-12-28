@@ -48,7 +48,7 @@ CROSS = '''assignee_contention automations_clock legacy_grants project_keys webh
            accounts_contract routine_contract mcp_contract versions_contract board_contract
            projects_contract entry_contract tasks_contract tasks_contention task_links_contract
            attachment_references chat_contract task_attachments recurrence_wire
-           import_contract feature_gates_contract backdrop_contract'''.split()
+           import_contract feature_gates_contract management_contract time_contract backdrop_contract'''.split()
 # Existing identity fixture. No destructive tests, external services or licence overrides.
 MODULES = '''admin client_notifications collaboration compass dav drive notes notifications
              realtime retirement shares showcase system time_entries tokens versions'''.split()

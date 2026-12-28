@@ -11,7 +11,7 @@ issue=runpy.run_path(str(root.parent/"tokens/interop.py"))["issue"]
 exchange=runpy.run_path(str(root.parent/"shares/interop.py"))["exchange"]
 
 
-def checks(go,base,records):
+def checks(go,base,records,signup):
     (uid,login,token,_),(tid,person,second,_)=records
     owner,friend=client(base,token),client(base,second)
     canary=secrets.token_hex(8)
@@ -59,7 +59,9 @@ def checks(go,base,records):
         print("ok • scoped credential, project-admin link and malformed identifier all denied; personal project ACLs unchanged")
         request={**login,"username":"unprivileged-"+canary,"email":"person-"+canary+"@example.test"}
         for field in ("is_admin","skip_email_confirm"):
-            assert owner("/register",body={**request,field:True},code=None).status_code in (400,422)
+            body={**request,field:True}
+            owner("/register",body=body,code=404)
+            assert client(signup,token)("/register",body=body,code=None).status_code in (400,422)
         assert sql(f"SELECT count(*) FROM users WHERE username='unprivileged-{canary}'")=="0"
         print("ok • public signup rejects role and activation overrides even when sent by a privileged session")
 
@@ -93,4 +95,4 @@ if __name__=="__main__":
     with identity["servers"]() as (go,base):
         accounts=[drive["acl"]["register"](base) for _ in range(2)]
         with drive["local_server"](0, modules="none") as (disabled, _):
-            checks(go,disabled,accounts)
+            checks(go,disabled,accounts,base)
