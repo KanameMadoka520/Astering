@@ -92,6 +92,7 @@ CHECKPOINTS = {
         "unchanged transcript held by the cleanup peer", "third WAV reached the recognizer",
         "edited transcript held by the cleanup peer", "fourth WAV reached the recognizer",
         "cleanup peer returned a synthetic failure", "edited raw transcript sent explicitly once",
+        "fifth WAV reached the recognizer", "first conversation cleanup released after switching",
     ],
     "compass": [
         "ready", "compass discovery", "compass proposal", "verified compass receipt",

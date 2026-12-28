@@ -42,7 +42,7 @@ class VoiceFilePeer(common["Peer"]):
         state = Path("mode").read_text()
         number = {
             "no-cleanup": "first", "hold-cleanup": "second",
-            "hold-edited": "third", "fail-cleanup": "fourth",
+            "hold-edited": "third", "fail-cleanup": "fourth", "hold-switch": "fifth",
         }
         print(f"{number[state]} WAV reached the recognizer", flush=True)
         payload = json.dumps({"text": RAW}).encode()
@@ -68,11 +68,15 @@ class VoiceFilePeer(common["Peer"]):
         checkpoints = {
             "hold-cleanup": "unchanged transcript held by the cleanup peer",
             "hold-edited": "edited transcript held by the cleanup peer",
+            "hold-switch": "first conversation cleanup released after switching",
         }
         if state not in checkpoints:
             return False
-        print(checkpoints[state], flush=True)
+        if state != "hold-switch":
+            print(checkpoints[state], flush=True)
         if common["await_mode"]("release-" + state, "stop"):
+            if state == "hold-switch":
+                print(checkpoints[state], flush=True)
             self.reply(request, CLEANED)
         else:
             self.send_error(504)

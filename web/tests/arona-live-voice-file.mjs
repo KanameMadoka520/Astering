@@ -94,7 +94,11 @@ try {
 			},
 		})
 	})
-	await login(context, users[0])
+	const headers = await login(context, users[0])
+	const created = await context.request.post(chats, { headers, data: { title: 'The other chat' } })
+	assert.equal(created.status(), 201)
+	const { id: otherId } = await created.json()
+	assert.ok(otherId)
 	await page.goto(base + '/ai')
 	const form = page.locator('input[autocomplete=username]')
 	await form.or(composer).first().waitFor()
@@ -167,8 +171,63 @@ try {
 	await page.getByRole('button', { name: 'Send', exact: true }).click()
 	await expect(page.getByText('I received the edited transcript.', { exact: true })).toBeVisible()
 	assert.deepEqual(messageWrites.map(({ message }) => message), [sent])
-	assert.deepEqual(issues, [])
 	console.log('PASS actual WAV upload avoids microphone and filename sharing; cleanup respects opt-in, edits and failure; explicit send once', engine, width)
+
+	// Forward the genuine cleanup request independently so the fixture can return
+	// a real reply even after the browser aborts the request for the old composer.
+	const originalId = new URL(page.url()).searchParams.get('chat')
+	assert.ok(originalId)
+	assert.notEqual(otherId, originalId)
+	let lateStatus
+	let browserDelivery = false
+	let documentNavigations = 0
+	page.on('request', (request) => {
+		if (request.isNavigationRequest() && request.frame() === page.mainFrame()) documentNavigations++
+	})
+	await page.route(base + tidyPath, async (route) => {
+		const response = await route.fetch().catch(() => undefined)
+		lateStatus = response?.status() ?? 0
+		if (!response) return
+		// Browser-specific cancellation can either reject this fulfillment or
+		// discard it after it has already been accepted by Playwright.
+		await route.fulfill({ response }).catch(() => {})
+		browserDelivery = true
+	}, { times: 1 })
+	async function selectChat(id) {
+		const row = page.locator(`.ar-entry a[href*="${id}"]`)
+		const directory = page.getByRole('complementary', { name: 'Conversations', exact: true })
+		if (!(await directory.isVisible())) await page.getByRole('button', { name: 'Conversation history', exact: true }).click()
+		await row.click()
+		await expect.poll(() => new URL(page.url()).searchParams.get('chat')).toBe(id)
+	}
+	await composer.fill('Draft in the first chat.')
+	await options()
+	await tidy.check()
+	await upload('hold-switch')
+	await expect(report).toContainText('Tidying up. You can still edit or send.')
+	await expect.poll(() => tidyRequests.length).toBe(4)
+	await expect(composer).toHaveValue(`Draft in the first chat. ${transcript}`)
+	await panel.getByRole('button', { name: 'Close voice panel', exact: true }).click()
+	await expect(report).toContainText('Tidying up. You can still edit or send.')
+	await selectChat(otherId)
+	await expect(composer).toHaveValue('')
+	await composer.fill('This belongs only to the other chat.')
+	assert.equal(lateStatus, undefined)
+	await writeFile(mode, 'release-hold-switch')
+	await expect.poll(() => lateStatus).toBe(200)
+	await expect.poll(() => browserDelivery).toBe(true)
+	await expect(report).toHaveCount(0)
+	await expect(composer).toHaveValue('This belongs only to the other chat.')
+	await page.screenshot({ path: join(evidence, 'voice-file-switched-chat.png') })
+	await selectChat(originalId)
+	await expect(composer).toHaveValue(`Draft in the first chat. ${transcript}`)
+	await expect(report).toHaveCount(0)
+	await selectChat(otherId)
+	await expect(composer).toHaveValue('This belongs only to the other chat.')
+	assert.equal(documentNavigations, 0)
+	assert.equal(messageWrites.length, 1)
+	assert.deepEqual(issues, [])
+	console.log('PASS real late cleanup cannot change either draft after switching conversations in the same page', engine, width)
 } catch (error) {
 	await page.screenshot({ path: join(evidence, 'voice-file-failure.png') }).catch(() => {})
 	throw error
