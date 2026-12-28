@@ -1,6 +1,17 @@
 <script lang="ts">
 	import { openView } from '../core/viewLoader'
-	import { Search, Plus, ChevronLeft, ChevronRight, Tag, ArrowUpRight, Trash2, X } from '@lucide/svelte'
+	import {
+		Search,
+		Plus,
+		ChevronLeft,
+		ChevronRight,
+		ChevronDown,
+		Tag,
+		ArrowUpRight,
+		Trash2,
+		X,
+	} from '@lucide/svelte'
+	import { tick } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import * as api from '@sdk/sdk.gen'
 	import type { LabelReadBody } from '@sdk/types.gen'
@@ -8,7 +19,7 @@
 	import type { Navigation } from '../core/navigation.svelte'
 	import { Failure, type Session } from '../core/session'
 	import { safeColor } from '../board/cards'
-	import { lookup, remove, save } from './data'
+	import { defaultLabelColor, lookup, remove, save } from './data'
 	import Palette from '../editor/Palette.svelte'
 	import Document from '../editor/Document.svelte'
 	import Issue from '../shell/Issue.svelte'
@@ -32,6 +43,7 @@
 	let creating = $derived(nav.url.pathname === '/labels/new')
 	let modal: HTMLDialogElement
 	let searchBox: HTMLInputElement
+	let name = $state<HTMLInputElement>()
 	$effect(() => {
 		const term = filter.trim()
 		const timer = setTimeout(() => {
@@ -51,18 +63,20 @@
 	let changed = $derived(
 		editing &&
 			((source?.title ?? '') !== draft ||
-				(source?.hex_color ?? '') !== color ||
+				(source ? (source.hex_color ?? '') : defaultLabelColor) !== color ||
 				(source?.description ?? '') !== description),
 	)
+	let canSave = $derived(!busy && !discard && !!draft.trim() && changed)
 	function edit(label?: LabelReadBody) {
 		source = label
 		draft = label?.title ?? ''
 		description = label?.description ?? ''
-		color = label?.hex_color ?? ''
+		color = label ? (label.hex_color ?? '') : defaultLabelColor
 		error = ''
 		discard = false
 		confirm = false
 		editing = true
+		if (matchMedia('(min-width: 770px)').matches) void tick().then(() => name?.focus())
 	}
 	$effect(() => {
 		if (creating) {
@@ -78,6 +92,24 @@
 		error = ''
 		discard = false
 		modal.showModal()
+	}
+	function openTasks(event: MouseEvent & { currentTarget: HTMLAnchorElement }) {
+		if (event.button !== 0 || event.shiftKey || event.metaKey || event.altKey || event.ctrlKey) return
+		event.preventDefault()
+		nav.go(event.currentTarget.href)
+	}
+	function saveOnEnter(event: KeyboardEvent) {
+		if (
+			event.key !== 'Enter' ||
+			event.isComposing ||
+			event.shiftKey ||
+			event.metaKey ||
+			event.altKey ||
+			event.ctrlKey
+		)
+			return
+		event.preventDefault()
+		if (canSave) void commit()
 	}
 	function dismiss() {
 		if (busy) return
@@ -98,7 +130,7 @@
 		modal.close()
 	}
 	async function commit() {
-		if (busy) return
+		if (busy || (!confirm && !canSave)) return
 		busy = true
 		error = ''
 		try {
@@ -201,18 +233,22 @@
 		{:else}
 			<div class="grid">
 				{#each list.data.items as tag (tag.id)}
-					<button
-						class="ticket"
-						style:--paint={safeColor(tag.hex_color)}
-						onclick={() => open(tag.id!)}
-						aria-label={tag.title}
-					>
-						<span class="ref">
-							<span class="digits">#{String(tag.id).padStart(4, '0')}</span><ArrowUpRight size={16} />
-						</span>
-						<strong>{tag.title}</strong>
-						<span class="owner">{tag.created_by?.name || tag.created_by?.username}</span>
-					</button>
+					<div class="ticket" style:--paint={safeColor(tag.hex_color)}>
+						<button class="tag-detail" onclick={() => open(tag.id!)} aria-label={tag.title}>
+							<span class="ref">
+								<span class="digits">#{String(tag.id).padStart(4, '0')}</span><ChevronDown size={16} />
+							</span>
+							<strong dir="auto">{tag.title}</strong>
+							<span class="owner">{tag.created_by?.name || tag.created_by?.username}</span>
+						</button>
+						<a
+							href={'/?labels=' + tag.id}
+							aria-label={(zh ? '查看待办任务 · ' : 'View open tasks · ') + tag.title}
+							onclick={openTasks}
+						>
+							{zh ? '查看待办任务' : 'View open tasks'}<ArrowUpRight size={15} />
+						</a>
+					</div>
 				{/each}
 			</div>
 		{/if}
@@ -244,7 +280,14 @@
 	</header>
 	{#if editing}
 		<label>
-			{zh ? '名称' : 'Name'}<input type="text" bind:value={draft} maxlength="250" disabled={busy} />
+			{zh ? '名称' : 'Name'}<input
+				type="text"
+				bind:this={name}
+				bind:value={draft}
+				maxlength="250"
+				disabled={busy}
+				onkeydown={saveOnEnter}
+			/>
 		</label>
 		<Palette {lang} bind:color name={zh ? '颜色' : 'Color'} />
 		<p>{zh ? '描述' : 'Description'}</p>
@@ -272,7 +315,7 @@
 			<footer>
 				<button class="action" disabled={busy} onclick={dismiss}>{zh ? '取消' : 'Cancel'}</button><button
 					class="action primary"
-					disabled={busy || !draft.trim() || !changed}
+					disabled={!canSave}
 					onclick={commit}
 				>
 					{busy ? (zh ? '保存中…' : 'Saving…') : zh ? '保存' : 'Save'}
@@ -394,20 +437,33 @@
 	}
 	.ticket {
 		display: grid;
-		grid-template-rows: auto 1fr auto;
-		gap: 12px;
-		min-height: 132px;
-		text-align: left;
+		grid-template-rows: 1fr auto;
+		min-width: 0;
 		background: var(--surface);
-		padding: 12px 14px;
-		overflow-wrap: anywhere;
 		border: 1px solid var(--line);
 		border-left: 7px solid var(--paint, var(--muted));
-		transition: border-color 0.15s ease;
 	}
-	.ticket:hover,
-	.ticket:focus-visible {
+	.ticket:hover {
 		border-color: var(--ink);
+	}
+	.tag-detail {
+		display: grid;
+		grid-template-rows: auto 1fr auto;
+		gap: 8px;
+		min-width: 0;
+		padding: 12px 14px 10px;
+		text-align: start;
+		overflow-wrap: anywhere;
+	}
+	.ticket a {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 6px;
+		min-height: 44px;
+		padding-inline: 14px;
+		border-top: 1px solid var(--line);
+		font-size: 0.84rem;
 	}
 	.ticket strong {
 		font-size: 1.15rem;

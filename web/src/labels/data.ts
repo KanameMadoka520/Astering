@@ -2,6 +2,9 @@ import { refreshTaskLists } from '../filters/access'
 import * as api from '@sdk/sdk.gen'
 import type { Label, JsonPatchOp, Task } from '@sdk/types.gen'
 import type { Session } from '../core/session'
+
+export const defaultLabelColor = '0577c6'
+
 export function lookup(session: Session, q: string, page: number, enabled = true) {
 	return {
 		queryKey: ['labels', 'list', q, page],

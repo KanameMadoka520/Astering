@@ -6,7 +6,7 @@
 	import { safeColor } from '../board/cards'
 	import type { Lang, Task } from '../board/types'
 	import type { Session } from '../core/session'
-	import { lookup, assign, save } from './data'
+	import { lookup, assign, defaultLabelColor, save } from './data'
 	let { session, lang, task, writable }: { session: Session; lang: Lang; task: Task; writable: boolean } =
 		$props()
 	let zh = $derived(lang === 'zh-CN')
@@ -17,6 +17,7 @@
 		busy = $state(false),
 		error = $state('')
 	let search = $state<HTMLInputElement>()
+	let choices = $state<HTMLDivElement>()
 	let ids = $derived(new Set((task.labels ?? []).map((l) => l.id)))
 	$effect(() => {
 		if (!open || !writable) return
@@ -29,6 +30,26 @@
 		return () => clearTimeout(timer)
 	})
 
+	function navigate(event: KeyboardEvent) {
+		if (event.isComposing || event.shiftKey || event.metaKey || event.altKey || event.ctrlKey) return
+		const direction = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
+		if (!direction && event.key !== 'Escape') return
+		const buttons = Array.from(choices?.querySelectorAll<HTMLButtonElement>('button:enabled') ?? [])
+		const index = buttons.findIndex((button) => button === event.currentTarget)
+		if (!direction && index < 0) return
+		const next = index < 0 ? buttons.at(direction === 1 ? 0 : -1) : (buttons[index + direction] ?? search)
+		const target = direction ? next : search
+		if (!target) return
+		event.preventDefault()
+		event.stopPropagation()
+		target.focus()
+	}
+	function choose(id?: number) {
+		if (busy) return
+		search?.focus()
+		search?.select()
+		void update(id)
+	}
 	async function update(id?: number) {
 		if (busy || !writable || (id === undefined && session.guest)) return
 		busy = true
@@ -36,7 +57,7 @@
 		let created = false
 		try {
 			if (id === undefined) {
-				id = (await save(session, { title: q, hex_color: '', description: '' })).id
+				id = (await save(session, { title: q, hex_color: defaultLabelColor, description: '' })).id
 				created = true
 			}
 			await assign(session, task, id!, created || !ids.has(id))
@@ -95,6 +116,7 @@
 				type="search"
 				maxlength="250"
 				aria-label={zh ? '搜索标签' : 'Find labels'}
+				onkeydown={navigate}
 				placeholder={session.guest
 					? zh
 						? '查找已有标签'
@@ -112,14 +134,15 @@
 							{zh ? '查找标签中…' : 'Finding labels…'}
 						</p>
 					{:else}
-						<div class="choices">
+						<div class="choices" bind:this={choices}>
 							{#each tags.data.items ?? [] as tag (tag.id)}
 								<button
 									class="action"
 									style:--swatch={safeColor(tag.hex_color)}
 									aria-pressed={ids.has(tag.id)}
 									disabled={busy}
-									onclick={() => update(tag.id)}
+									onkeydown={navigate}
+									onclick={() => choose(tag.id)}
 								>
 									{#if ids.has(tag.id)}<Check size={14} />{/if}{tag.title}
 								</button>
@@ -127,7 +150,12 @@
 							{#if !tags.data.total}
 								{#if session.guest}<p role="status">
 										{zh ? '共享链接不能创建新标签。' : 'New labels cannot be created from a shared link.'}
-									</p>{:else if q}<button class="action solid" disabled={busy} onclick={() => update()}>
+									</p>{:else if q}<button
+										class="action solid"
+										disabled={busy}
+										onkeydown={navigate}
+										onclick={() => choose()}
+									>
 										<Plus size={15} />{zh ? '创建并添加' : 'Create and add'} “{q}”
 									</button>
 								{:else}<p>
