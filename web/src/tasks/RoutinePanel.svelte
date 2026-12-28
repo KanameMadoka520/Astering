@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte'
 	import { refreshTaskLists } from '../filters/access'
-	import { sameProgress } from './periods'
+	import { recordedAt, recordedBy, sameProgress, simpleDaily } from './periods'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { ChevronLeft, ChevronRight, Check, Save } from '@lucide/svelte'
 	import * as api from '@sdk/sdk.gen'
@@ -43,6 +43,9 @@
 		}
 	})
 	let r = $derived(routine.data)
+	let daily = $derived(r && simpleDaily(r))
+	let completed = $derived(r?.completed_period ?? r?.completed_today)
+	let completionTime = $derived(completed && recordedAt(lang, r?.completed_at, r?.timezone))
 	const blocker = $derived(
 		!r?.enabled && (task.done ? 'done' : task.repeat_after || task.repeat_mode ? 'repeat' : undefined),
 	)
@@ -166,27 +169,6 @@
 		const [year, m] = currentMonth.split('-').map(Number)
 		const date = new Date(Date.UTC(year, m - 1 + delta, 1))
 		if (date.getUTCFullYear() >= 1970 && date.getUTCFullYear() <= 9998) month = date.toISOString().slice(0, 7)
-	}
-	function reset(cfg: TaskRoutine) {
-		if (!cfg.next_reset_at) return '—'
-		return cfg.next_reset_at.slice(0, 16).replace('T', ' ') + ' · ' + cfg.timezone
-	}
-	function recordedAt(value?: string | null, zone?: string) {
-		if (!value || value.startsWith('0001-01-01')) return ''
-		const instant = Date.parse(value)
-		if (!Number.isFinite(instant)) return ''
-		const options = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } as const
-		try {
-			return new Intl.DateTimeFormat(lang, { ...options, timeZone: zone || 'UTC' }).format(instant)
-		} catch {
-			return ''
-		}
-	}
-	function recordedBy(id?: number) {
-		if (!Number.isSafeInteger(id) || !id) return zh ? '记录人未知' : 'Unknown recorder'
-		if (id === session.user.id) return zh ? '由你打卡' : 'By you'
-		if (id < 0) return zh ? '由分享链接打卡' : 'From a shared link'
-		return zh ? '记录账号 #' + id : 'By account #' + id
 	}
 	async function refresh() {
 		if (session.signal.aborted) return
@@ -465,6 +447,9 @@
 						/>
 					</label>
 				</div>
+				{#if simpleDaily(draft, clock)}
+					<p>{zh ? '每天打卡一次即可。每天在所选时区的午夜重置。' : 'Just one check-in a day. It resets at midnight in the selected time zone.'}</p>
+				{/if}
 				<p>
 					{zh
 						? '项目成员共用进度。修改时区、周期或目标后，旧记录保留在历史中。短月按月末重置。'
@@ -518,7 +503,7 @@
 						: 'Grouped by start month. Streaks use the current schedule.'}
 				</p>
 				{#each records as item}
-					{const when = $derived(recordedAt(item.completedAt, item.zone))}
+					{const when = $derived(recordedAt(lang, item.completedAt, item.zone))}
 					<div class="line" data-date={item.date}>
 						<time datetime={item.date}>{item.date}</time><strong>
 							{item.amount} / {item.target}
@@ -533,7 +518,7 @@
 							{#if when}<time datetime={item.completedAt}>{when}</time>{' · '}
 							{/if}{item.zone || 'UTC'}
 							{#if item.done}
-								· {recordedBy(item.completedBy)}{/if}
+								· {recordedBy(zh, session.user.id, item.completedBy)}{/if}
 						</small>
 					</div>
 				{:else}<p>{zh ? '这个月没有打卡记录' : 'No check-ins this month'}</p>{/each}
@@ -555,24 +540,25 @@
 				<p>{zh ? `你的未提交累计量是 ${amount}。` : `Your unsent total was ${amount}.`}</p>
 			{/if}
 		{:else if r.enabled}
-			<div class="meter">
-				<b>{r.current_amount ?? 0} / {r.target} {r.unit}</b>
-				<span>
-					{r.paused
-						? zh
-							? '已暂停'
-							: 'Paused'
-						: r.completed_period
-							? zh
-								? '已达标'
-								: 'Complete'
-							: zh
-								? '进行中'
-								: 'Active'}
-				</span>
-				<progress max={r.target || 1} value={r.current_amount || 0} aria-label={zh ? '完成量' : 'Progress'}
-				></progress>
-				<small>{zh ? '下次重置' : 'Next reset'} · {reset(r)}</small>
+			<div class="meter" role="group" aria-label={zh ? '本期打卡' : 'Current check-in'}>
+				{#if daily}
+					<b>{#if r.paused}{zh ? '已暂停' : 'Paused'}
+						{:else if completed}{zh ? '今天已打卡' : 'Checked in today'}
+						{:else}{zh ? '今天尚未打卡' : 'Not checked in today'}{/if}</b>
+				{:else}
+					<b>{r.current_amount ?? 0} / {r.target} {r.unit}</b>
+					<span>{r.paused ? (zh ? '已暂停' : 'Paused') : completed ? (zh ? '已达标' : 'Complete') : (zh ? '进行中' : 'Active')}</span>
+					<progress max={r.target || 1} value={r.current_amount || 0} aria-label={zh ? '完成量' : 'Progress'}></progress>
+				{/if}
+				{#if completed}
+					<small class="completion">
+						{#if completionTime}<time datetime={r.completed_at}>{completionTime}</time> · {r.timezone} · {/if}
+						{recordedBy(zh, session.user.id, r.completed_by_id)}
+					</small>
+				{/if}
+				{#if r.next_reset_at}
+					<small>{zh ? '下次重置' : 'Next reset'} · <time datetime={r.next_reset_at}>{r.next_reset_at.slice(0, 16).replace('T', ' ')}</time> · {r.timezone}</small>
+				{/if}
 			</div>
 			{#if writable && !r.paused}
 				<form
@@ -681,6 +667,9 @@
 	nav button[aria-pressed='true'] {
 		box-shadow: inset 0 -3px var(--blue);
 		color: var(--blue);
+	}
+	.completion {
+		flex-basis: 100%;
 	}
 	.period,
 	.line,

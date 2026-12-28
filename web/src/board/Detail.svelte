@@ -54,6 +54,8 @@
 	import DetailColumn from './DetailColumn.svelte'
 	import TitleEdit from './TitleEdit.svelte'
 	import Cover from './Cover.svelte'
+	import { dateLabel } from '../tasks/due'
+	import { epoch, lastAllDayDate, type DateKey } from '../views/schedule'
 
 	let {
 		board,
@@ -156,29 +158,36 @@
 	let task = $derived(board.detail)
 	let done = $derived(task && completed(task))
 	let due = $derived(task && dueTime(task))
+	const scheduleEdges = ['start_date', 'end_date'] as const
 	let editingFields = $state<number>()
 	let propertyAttempt = $state(0)
 	let dateAttempt = $state(0)
 	let pickingDate = $state<number>()
 	let confirmDate = $state(false)
 	let dateTrigger = $state<HTMLButtonElement>()
+	let dateField = $state<DateKey>('due_date')
+	let dateReturn: HTMLButtonElement | undefined
 	async function closeDate() {
 		pickingDate = undefined
+		const trigger = dateReturn
+		dateReturn = undefined
 		await tick()
-		if (dateTrigger?.isConnected) dateTrigger.focus({ preventScroll: true })
+		if (trigger?.isConnected) trigger.focus({ preventScroll: true })
 	}
 	let startAt = $state<Property>()
 	function openProperty(field?: Property) {
 		if (!task || !writable || pending) return
 		if (field === 'due') {
-			openDueDate(true)
+			openDate('due_date', true, dateTrigger)
 			return
 		}
 		startAt = field
 		editingFields = task.id
 	}
-	function openDueDate(confirmSelection = false) {
-		if (!task || !writable || pending || board.mask || board.props.session?.guest || board.props.detail?.id !== task.id) return
+	function openDate(field: DateKey, confirmSelection: boolean, trigger?: HTMLButtonElement) {
+		if (!task || !canPickDate || pending) return
+		dateField = field
+		dateReturn = trigger
 		confirmDate = confirmSelection
 		pickingDate = task.id
 	}
@@ -189,6 +198,7 @@
 	}
 	let editing = $state<number | null>(null)
 	let writable = $derived(task && board.editableDetail(task))
+	let canPickDate = $derived(writable && !board.mask && !!board.props.session && !board.props.session.guest && board.props.detail?.id === task?.id)
 	let key = $derived('task:' + task?.id)
 	let pending = $derived(board.pending.has(key))
 	let display = $derived(task && pageOrder?.display.has(task.id) ? pageOrder.display : board.index.display)
@@ -317,13 +327,13 @@
 						<button class="ba-control" disabled={pending} onclick={() => openProperty()}>
 							<Settings2 size={15} />{board.props.lang === 'zh-CN' ? '编辑任务' : 'Edit task'}
 						</button>
-						{#if !board.props.session.guest && board.props.detail?.id === current.id && !board.mask}
+						{#if canPickDate}
 							<button
 								class="ba-control"
 								disabled={pending}
 								aria-haspopup="dialog"
 								bind:this={dateTrigger}
-								onclick={() => openDueDate()}
+								onclick={(event) => openDate('due_date', false, event.currentTarget)}
 							>
 								<CalendarDays size={15} />{zh ? '截止日期' : 'Due date'}
 							</button>
@@ -332,7 +342,7 @@
 									{#await openView('tasks/DueDate', () => import('../tasks/DueDate.svelte'), dateAttempt > 0)}
 										<span role="status">{t('loading')}</span>
 									{:then picker}
-										<picker.default {board} task={current} close={closeDate} confirmSelection={confirmDate} />
+										<picker.default {board} task={current} close={closeDate} confirmSelection={confirmDate} field={dateField} />
 									{:catch}
 										<span role="alert">{zh ? '无法加载日期选择器。' : 'Could not load the date picker.'}</span>
 										<button class="ba-control" data-retry-date disabled={!online} onclick={() => dateAttempt++}>
@@ -444,7 +454,27 @@
 			{/if}
 			<dl>
 				<dt>{t('status')}</dt>
-				<dd>{t(done ? 'complete' : 'incomplete')}</dd>
+				<dd data-task-status>{t(task.done ? 'complete' : 'incomplete')}</dd>
+				{#each scheduleEdges as field}
+					{const label = $derived(dateLabel(field, zh))}
+					{const civil = $derived(task.all_day && (field === 'start_date' ? task.all_day_start : lastAllDayDate(task.all_day_end)))}
+					{const stamp = $derived(task.all_day ? undefined : epoch(task[field]))}
+					{#snippet dateValue()}
+						{#if civil}<time datetime={civil}>{civil}</time>
+						{:else if stamp !== undefined}<time datetime={task[field]}>{board.date.format(stamp)}</time>{/if}
+					{/snippet}
+					{#if civil || stamp !== undefined || canPickDate}
+						<dt>{label}</dt>
+						<dd>
+							{#if canPickDate}
+								<button class="ba-control date" aria-label={label} aria-haspopup="dialog" disabled={pending}
+									onclick={(event) => openDate(field, true, event.currentTarget)}>
+									{#if civil || stamp !== undefined}{@render dateValue()}{:else}{zh ? '设置日期' : 'Set date'}{/if}
+								</button>
+							{:else}{@render dateValue()}{/if}
+						</dd>
+					{/if}
+				{/each}
 				{#if due !== undefined && Number.isFinite(due)}
 					<dt>{t('due')}</dt>
 					<dd><time datetime={task.due_date}>{board.date.format(due)}</time></dd>
@@ -596,6 +626,10 @@
 	}
 	dd {
 		margin: 0;
+	}
+	.date:has(time) {
+		text-align: start;
+		white-space: normal;
 	}
 	.timestamps {
 		border-top: 1px solid var(--line);

@@ -456,6 +456,8 @@ E093 的 `project-views-saved-hierarchy2` 使用 gate138 补齐双版。1440 仅
 - W020 和 E153 在真实文本流中核对共享中途撤销、旧模型拒绝、历史和草稿保留、显式选择新授权模型后草稿只发送一次。使用隔离 TLS 模型。[共享模型](AI-CONNECTION-FLOWS.md)
 - E016、E054–E057 补 320／390 的浏览器实测，覆盖站点识别静默后续听、否定候选保持同一连接、显式停止、浮窗听写、笔记选区和确认后朗读。朗读输出由浏览器替身观测。实体设备、Android 和外部语音供应商未联调。[语音工作流](VOICE-JOURNEY.md)
 - E054、E056 与 W006 的 `dual-say198a-chromium` 双版验证改口、项目范围、打开网盘和置顶筛选。候选按明确日、周、月及实际可见时间跨度翻日历，保留筛选与缩放。`dual-say199a-chromium` 双版以及 `dual-say199b-webkit`、`dual-say199c-firefox` 候选另验明确返回入口与连续键入保焦。输入方式是键盘，设备语音另有报告。[键入指令和站内返回](VOICE.md)
+- E054 的 `dual-vnotes210old3-chromium` .81 与候选 `dual-vnotes210{a-chromium,b-webkit,c-firefox}` 在 1440／390 验证真实笔记目录的筛选、置顶、跨页及当前正文和预览内滚动。E057 的 `dual-vrec211old2-chromium` .81 与候选 `dual-vrec213{e-chromium,f-webkit,g-firefox}` 查找五条按真实时间入库的合成录音分句，按账号日期和标题处理改口，候选跨设备追加后真实同步页签和目录计数。两组均从转写文字驱动。[笔记语音导航](VOICE.md)
+- E016 的 `arona-voice-file-live{2,3}`、`arona-voice-file-switch{3,4}` 候选两引擎验证从聊天选择合成 WAV，关闭整理时只追加原词、失败时保留新稿且用户可明确只发送一次，实际整理晚回也不混入两个会话。没有麦克风和实时连接，语言服务是私网 TLS 模型，旧组合靠夹具。[聊天语音文件](ARONA-VOICE-FILE.md)
 
 ### W074 和 W075 标签管理
 
@@ -508,11 +510,13 @@ gate127 的真实看板详情再验 E132。断网及重连后核验遇 503 时�
 - W006、E034 的 `calendar-flow-workspace-verified` 与 `workspace-deadline-after` 分别通过账号主题覆盖、抽屉键盘返焦和候选窄屏截止日期完整显示。`calendar-flow-workspace-empty-h` 在 320 双版实际新建项目，第一条任务后隐藏导入。场景使用 Chromium 模拟触屏，未执行导入。[工作台流程](DASHBOARD-CHECKS.md)
 - E006、E014 补候选 1440 Chromium 与 390 WebKit 星图读写审批、真实私有条目拒绝与双客户端 409 保稿。.81 Chromium 同两宽度使用回执夹具配合真实读取和 409。E015 补候选两引擎跨标签历史未读复核，真实回执和草稿均保留。`arona-legacy-unread1` 的 .81 真实后台回复和回执均通过，跨标签返回的旧角标要重载才消失。可见性事件由测试驱动。E064 补两版 320 首发中编辑下一稿，候选在回执不明后用真实 SSE 和查询核对原稿只送一次。[阿罗娜联测](ARONA-LIVE.md)、[横屏未读](ARONA-LANDSCAPE.md)、[连续编辑](ARONA-PENDING-DRAFT.md)
 - E010 的 `arona-note-create-live{1,2}` 在候选 1440 Chromium 与 390 WebKit 验证空库真实创建。拒绝不写不重读，批准只重读一次并显示首篇，原文档保留。`arona-note-delete-live{3,4}` 在 390 两引擎验证实际删除、未提交文字恢复与 Markdown 下载、普通 404、换号和越权拒绝。干净编辑器关闭，邻记录没有冗余读取。`arona-note-off-live{2,3}` 在候选桌面和触屏验证新草稿默认只读，关闭时六项笔记工具均从真实模型目录消失，直接读写被拒且零审批。旧版用例的模型审批使用夹具。[阿罗娜联测](ARONA-LIVE.md)
+- E006、E010 的 `arona-compass-receipt-live1`、`arona-note-receipt-live{1,2}` 在候选从真实回执打开原资源再返回原会话，保持草稿及同文档。团队撤权、独立删除后再点回执，即使真实 403／404 被延迟也无旧正文，离线历史证明仍在。E064 的 `arona-write-retry-live{2,3}` 在真实审批写入后遇模型 503 并重试同一回合，真实任务只新增一条，320／390 的新草稿保留。[资源回执](ARONA-LIVE.md) · [写入后重试](ARONA-WRITE-RETRY.md)
 - W003、E009 的 `arona-configuration-live{2,3}` 候选 Chromium 1440 与 WebKit 390 实际选择模型、外部工具和场景，键盘从嵌套设置逐层返回焦点，切换会话保留各自设置和草稿。E013 的 `arona-runtime-timeline-live{6,7}` 两宽真实自动压缩后复用摘要，同一回合两只读子代理并发，失败反馈与精确累计重载保留，展开面板无重叠。旧版相应用例用夹具，未测试本轮压缩附件计数和实体触屏。[会话设置](ARONA-CONFIGURATION.md) · [运行联测](ARONA-LIVE.md)
 - W028、E152 双版 320 用独立账号实际验证姓名和完整邮箱隐私开关。关闭后已知用户名仍可匹配。W019、E154 在 gate193 的两标签验证推送目标真正改变，旧版本试投收到 412，零发送记录，读取最新配置后需要主动重试。推送使用隔离回环地址，未接实体设备。[账户](ACCOUNT-FLOWS.md) · [通知](NOTICE-FLOWS.md)
 - W028、E152 的 `account-general-retry-b` 双版在写前 503 保留草稿，保存成功但随后查询故障时，重新读取能保留另一设备更新的名称和周首日，全程未再次写入。W019、E154 的 `account-bark-legacy-a/b` 双版实际保存合成密钥，响应及刷新不回显，1440／390／320 改地址后有保存提示、禁试发并且零发包。[常规设置](ACCOUNT-FLOWS.md) · [推送设置](NOTICE-FLOWS.md)
 - E131 的 `task-duplicate-after1` 双版验证 1440 及 390 的实际复制。候选丢失真实 201 后，返回原任务仍暂停复制，主动重读才可查看真实关联副本，邻任务入口独立。恢复状态限当前文档的登录会话。[任务专项](TASK-FOLLOW.md)
-- E131 与 W040 的 `task-date-editor-final3` 双版 Chromium 验证 1440 截止日期快捷键、Tab 与方向键、Enter 保存准确时间，390 触屏明确确认与取消。候选继续支持直接点选日期，时间保持。真实只读成员无写入口，独立更新被拒。起止日期仍从通用任务编辑访问。[任务截止快捷操作](TASK-FOLLOW.md#e131-任务详情的截止日期快捷操作)
+- E131 与 W040 的 `task-date-editor-final3` 双版 Chromium 验证 1440 截止日期快捷键、Tab 与方向键、Enter 保存准确时间，390 触屏明确确认与取消。候选继续支持直接点选日期，时间保持。真实只读成员无写入口，独立更新被拒。`task-date-editor-webkit4` 候选 WebKit 通过同样截止范围。[任务截止快捷操作](TASK-FOLLOW.md#e131-任务详情的截止日期快捷操作)
+- E131 与 W040 的 `task-schedule-dates-final3` 双版 Chromium 1440 起止日期 Tab、Escape 零写，候选实际写开始保留秒。390 各只写一次结束日期，重载后另改优先级不会填回结束，开始和独立截止保持，真实历史到截止共十一天。候选 320 触屏真实修改全天结束日，拒绝倒置，明确确认只写独立排他字段。候选 `task-schedule-dates-webkit3` 在同三宽复验。[任务起止日期](TASK-FOLLOW.md#e131-任务详情的开始结束日期与历史)
 - E008 的 `arona-parallel-live{3,4}` 在候选 Chromium 1440 和 WebKit 390 同时运行两个真实服务端回合，只改授权项目。另一个项目的同名任务与看板没有重读，原详情节点、未发草稿和两份结果均保持。`arona-parallel-compact-live{1,2}` 验证实际压缩时原输入保持可编辑，另一会话独立流式回复，原会话采用真实摘要后才提交草稿。`arona-task-completion-reads{3,4}` 在候选两个浏览器的 1440 各测实际新增和完成，分别各读一次栏目首屏集合及已加载第二页。重开含新增、完成及删除回执的旧会话时，任务、项目和标签零重读，之后的手工改动保留。这些候选链路使用隔离 TLS 模型，.81 的对话和回执原规格使用夹具。[阿罗娜联测](ARONA-LIVE.md)
 - E008 的 `arona-board-background-live{3,4}` 在两个候选浏览器的 1440 从完整对话直接返回原看板，全程没开浮窗。真实后台改名在最终答复前已经显示，只读取一次首屏集合，零会话目录读取，原栏目节点和文档维持。真实 SSE 随后结束。[阿罗娜联测](ARONA-LIVE.md)
 - E011 的 `arona-web-background-live{3,4}` 在候选 Chromium 与 WebKit 1440／320 使用受控网页来源和快照，核对本地预览、域名、批准或拒绝和零外部请求，并经真实 Rust 服务拒绝回环和无来源编号。真实背景存储及文件字节使用上传原件验证；普通网页下载成功由应用级网络替身覆盖。[阿罗娜联测](ARONA-LIVE.md)
@@ -533,6 +537,8 @@ E022 的 `compass-writer-scope-a/b` 补验真实两账号编辑产生的 409。�
 E057 的 `dual-draft208a-chromium` 双版和候选 `dual-draft208b-webkit`、`dual-draft208c-firefox` 用真实笔记复验小屏候选。320 英文按明确选择附上当前笔记链接，390 中文保留并连续追加到未发草稿，敏感命令不回显或转交，零模型请求与任务写入。候选常规强刷后的未发草稿恢复与旧版不同。输入为已转写文本。[语音草稿复验](VOICE.md#手动转交与可见位置--e057)
 
 E023 的 `compass-library-restore-b` 在 320 双版以普通成员直接从回收卡片恢复，只读回收视图内留驻，正文、分类与修订一致，永久删除拒绝，候选 409 后需主动重试且等待时重复 Enter 不多写。E024 的 `compass-history-pages-b` 在 390 双版实际跨历史分页，第二页 503 后只手动重读，到最早修订核对正文、地址和焦点，全程零写入。[星图旧用例](COMPASS-LEGACY-CASES.md)
+
+E023 的 `compass-library-paths-f`、`compass-library-paths-access-f` 双版覆盖 320 触屏置顶六到七、清除恢复八、刷新保留筛选、归档回收阅读返回、独立账号拒读和零误写。候选只有归档条目时直接提供归档入口。E022、E024 的 `compass-active-{writer,reader}-access-c` 双版及候选 WebKit `compass-flow-active-{writer,reader}-access-dw` 验证打开编辑或阅读时的真实撤权、受控 503 与同页复核。候选无权时清除旧内容，仍有读取权限则保留本人可读原文原图，零自动重传。[星图旧用例](COMPASS-LEGACY-CASES.md)
 
 ### E128 任务删除回执、结束日与跨设备草稿
 
@@ -578,7 +584,9 @@ E023 的 `compass-library-restore-b` 在 320 双版以普通成员直接从回�
 
 320 触控从每周 5 次、已记录 2 次切至每月 10 页，新周期从 0 开始。原记录的日期、计划编号、数量和单位保持，历史显示未达标及空完成时刻，页面和对话框均无横向溢出。
 
-`task-follow-routine-final9` 在 390 和 320 双版复验日历格、时间与时区、读者和真实撤权、停用后记录保留。暂停后写入受阻，恢复后原记录仍在。`task-follow-routine-eligibility-final8` 双版验证完成与普通重复任务都有阻挡，保持原历史，明确重开或取消普通重复后才可另行发出单次启用写入。候选精确引导使用现有重开与编辑任务入口。这组未逐项覆盖不同账户初始时区及各周月设置组合。[任务工作流](TASK-FOLLOW.md)
+`task-follow-routine-final9` 在 390 和 320 双版复验日历格、时间与时区、读者和真实撤权、停用后记录保留。暂停后写入受阻，恢复后原记录仍在。`task-follow-routine-eligibility-final8` 双版验证完成与普通重复任务都有阻挡，保持原历史，明确重开或取消普通重复后才可另行发出单次启用写入。候选精确引导使用现有重开与编辑任务入口。[任务工作流](TASK-FOLLOW.md)
+
+`task-routine-detail-final3` 使用浏览器洛杉矶、账号上海，在 1440 双版从普通任务启用每日午夜一次，真实双击仅提交一次，撤销及 `t` 复打各一次。调度面板显示记录人和任务当地时刻，详情状态仍打开。`task-routine-schedule-final1` 旧版和 `final2` 候选通过 1440／320 周、月、日切换。原周累计量暂停恢复后保留，改月归零、原周历史可读、回每日时历史仍累计一次。`task-routine-history-final3` 在 390 双版验证时区设置、暂停期间点击与 `t` 均零写，320 真撤权实拒。全部旧任务详情用例已逐条对照主要工作流，实际跨周月的系统调度另验。[任务周期设置](TASK-FOLLOW.md#e129-周期累计量的并发与回执)
 
 `routine-progress-after3` 用 gate194 实测 1440 周、390 月两个账号的实际旧值提交被 409 拒绝。首次核对读取 503 后本机输入仍在，用户核对成功后才能继续。实际 200 丢回执可读回且零重传，真实撤权去掉旧进度，首次竞态在周、月各只有一次写入。保留 .81 三字段调用，候选按站点明确能力添加观测值。时钟未推进实际跨周月。[周期进度冲突](TASK-FOLLOW.md)
 

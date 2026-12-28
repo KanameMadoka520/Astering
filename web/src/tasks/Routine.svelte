@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { openView } from '../core/viewLoader'
-	import { onNextPeriod } from './periods'
+	import { onNextPeriod, recordedAt, recordedBy, simpleDaily } from './periods'
 	import { Repeat, Activity } from '@lucide/svelte'
 	import type { Session } from '../core/session'
 	import type { Card } from '../board/hierarchy'
@@ -15,6 +15,9 @@
 	let open = $state(false)
 	let r = $derived(task.routine)
 	let available = $derived(!!r?.revision || writable)
+	let daily = $derived(r && simpleDaily(r))
+	let checked = $derived(r?.completed_period ?? r?.completed_today)
+	let when = $derived(daily && checked && recordedAt(board.props.lang, r?.completed_at, r?.timezone))
 	$effect(() =>
 		onNextPeriod([[task]], () => {
 			for (const queryKey of [
@@ -34,21 +37,30 @@
 					? zh
 						? '打卡已暂停'
 						: 'Paused'
+				: daily
+					? checked
+						? (zh ? '今天已打卡' : 'Checked in today')
+						: (zh ? '今天尚未打卡' : 'Not checked in today')
 					: zh
 						? '本期打卡进度'
 						: 'Period progress'}
-				<b>{r.current_amount ?? 0} / {r.target ?? 1} {r.unit ?? ''}</b>
+				{#if !daily}<b>{r.current_amount ?? 0} / {r.target ?? 1} {r.unit ?? ''}</b>{/if}
 			{:else}<Repeat size={16} />{zh ? '周期打卡' : 'Periodic check-ins'}{/if}
 		</button>
 		{#if r?.enabled}
-			<progress
+			{#if !daily}<progress
 				max={r.target || 1}
 				value={r.current_amount || 0}
 				aria-label={zh ? '本期打卡进度' : 'Period progress'}
-			></progress>
+			></progress>{/if}
 			<button class="ba-control" onclick={() => (open = true)}>
 				{zh ? '记录与设置' : 'History & settings'}
 			</button>
+			{#if when}
+				<small class="recorded">
+					<time datetime={r.completed_at}>{when}</time> · {r.timezone} · {recordedBy(zh, session.user.id, r.completed_by_id)}
+				</small>
+			{/if}
 		{/if}
 	</div>
 	{#if open}
@@ -85,6 +97,9 @@
 		min-width: 42px;
 		height: 7px;
 		accent-color: var(--blue);
+	}
+	.recorded {
+		flex-basis: 100%;
 	}
 	@media (pointer: coarse) {
 		.summary button {

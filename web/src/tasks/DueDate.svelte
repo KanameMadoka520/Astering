@@ -4,31 +4,34 @@
 	import type { Card } from '../board/hierarchy'
 	import type { BoardModel } from '../board/model.svelte'
 	import { zoneFor, localDate } from '../history/dates'
-	import { dateShift, isDay, zoned } from '../views/schedule'
-	import { monthGrid, otherMonth, dueOn, dueShortcuts } from './due'
+	import { dateShift, isDay, zoned, type DateKey } from '../views/schedule'
+	import { dateLabel, monthGrid, otherMonth, dueOn, dueShortcuts } from './due'
 	let {
 		board,
 		task,
 		close,
+		field = 'due_date',
 		confirmSelection = false,
-	}: { board: BoardModel; task: Card; close: () => void; confirmSelection?: boolean } = $props()
+	}: { board: BoardModel; task: Card; close: () => void; field?: DateKey; confirmSelection?: boolean } = $props()
 	let dialog: HTMLDialogElement
 	const zh = $derived(board.props.lang === 'zh-CN')
 	const zone = $derived(zoneFor(board.props.timezone))
 	const clock = $derived(zoned(zone))
-	const selected = $derived(clock.local(task.due_date))
+	const allDay = $derived(field !== 'due_date' && !!task.all_day)
+	const selected = $derived(clock.draft(task)[field])
+	const defaultTime = $derived(field === 'start_date' ? '00:00' : '23:59')
 	const today = $derived(localDate(zone))
 	const start = $derived(board.props.session?.user.settings?.week_start ?? 1)
 	const weekdays = $derived((zh ? '日一二三四五六' : 'Sun Mon Tue Wed Thu Fri Sat').split(zh ? '' : ' '))
 	const key = $derived('task:' + task.id)
 	const busy = $derived(board.pending.has(key))
-	const anchored = $derived(task.reminders?.some((reminder) => reminder.relative_to === 'due_date'))
-	const title = $derived(zh ? '截止日期' : 'Due date')
+	const anchored = $derived(task.reminders?.some((reminder) => reminder.relative_to === field))
+	const title = $derived(dateLabel(field, zh))
 	let cursor = $state(untrack(() => (isDay(selected.slice(0, 10)) ? selected.slice(0, 10) : today)))
 	const days = $derived(monthGrid(cursor, start))
 	let staged = $state(untrack(() => confirmSelection))
-	let observedDate = $state(untrack(() => task.due_date))
-	let originalTime = $state(untrack(() => selected.slice(11, 16) || '23:59'))
+	let observedDate = $state(untrack(observed))
+	let originalTime = $state(untrack(() => selected.slice(11, 16) || defaultTime))
 	let proposedDay = $state(untrack(() => selected.slice(0, 10)))
 	let proposedTime = $state(untrack(() => originalTime))
 	let highlightedDay = $derived(staged ? proposedDay : selected.slice(0, 10))
@@ -65,10 +68,14 @@
 	function writable() {
 		return !busy && !board.mask && !board.props.session?.guest && board.editableDetail(task)
 	}
+	function observed() {
+		if (field === 'due_date') return task.due_date
+		return JSON.stringify([task.start_date, task.end_date, task.all_day, task.all_day_start, task.all_day_end])
+	}
 	async function enterTime() {
 		if (!writable()) return
-		observedDate = task.due_date
-		originalTime = selected.slice(11, 16) || '23:59'
+		observedDate = observed()
+		originalTime = selected.slice(11, 16) || defaultTime
 		proposedTime = originalTime
 		proposedDay = selected.slice(0, 10) || cursor
 		error = ''
@@ -77,27 +84,41 @@
 		if (dialog.isConnected && dialog.open) timeInput?.focus()
 	}
 	async function save(day: string) {
-		if (!writable() || board.props.detail?.id !== task.id || (!day && anchored)) return
+		if (!writable() || board.props.detail?.id !== task.id || (!day && (allDay || anchored))) return
 		error = ''
 		outcome = ''
-		if (staged && task.due_date !== observedDate) {
-			error = zh ? '截止日期已更新。请关闭并重新打开选择器，查看最新日期。' : 'The deadline changed. Reopen this picker to see the latest date.'
+		if (staged && observed() !== observedDate) {
+			error = zh ? '日期已更新。请关闭并重新打开选择器，查看最新日期。' : 'The date changed. Reopen this picker to see the latest date.'
 			return
 		}
 		const timeChanged = staged && proposedTime !== originalTime
-		const due_date = timeChanged && day ? clock.utc(day + 'T' + proposedTime) : dueOn(clock, day, task.due_date)
-		if (!due_date) {
+		let changes
+		if (field === 'due_date') {
+			const due_date = timeChanged && day ? clock.utc(day + 'T' + proposedTime) : dueOn(clock, day, task.due_date)
+			if (due_date) changes = due_date === task.due_date || (!day && !selected) ? {} : { due_date }
+		} else {
+			const draft = clock.draft(task)
+			const time = timeChanged ? `T${proposedTime}:00` : selected.slice(10) || `T${defaultTime}:00`
+			draft[field] = day && (allDay ? day : day + time)
+			if (draft.start_date && draft.end_date && draft.start_date > draft.end_date) {
+				error = zh ? '开始日期不能晚于结束日期。' : 'The start must be on or before the end.'
+				return
+			}
+			if (!allDay || (isDay(draft.end_date) && isDay(dateShift(draft.end_date, 1)))) changes = clock.changes(draft, task)
+		}
+		if (!changes) {
 			error = zh
 				? '所选日期的当地时间无效，请选择其他时间。'
 				: 'This local time is invalid on the selected date. Choose another time.'
 			return
 		}
 		if (day) cursor = day
-		if (due_date === task.due_date || (!day && !selected)) {
+		if (!Object.keys(changes).length) {
 			if (staged) dismiss()
 			return
 		}
-		const result = await board.run(key, () => board.props.onupdate(task, { due_date }), 'saved')
+		const patch = changes
+		const result = await board.run(key, () => board.props.onupdate(task, patch), 'saved')
 		if (!dialog.isConnected || !dialog.open) return
 		if (result && staged) dismiss()
 		else if (result) outcome = zh ? '已保存' : 'Saved'
@@ -175,7 +196,7 @@
 		<div class="value">
 			{#if staged}
 				<strong>{proposedDay || (zh ? '未设置' : 'Not set')}</strong>
-				<label>
+				{#if !allDay}<label>
 					{zh ? '时刻' : 'Time'}
 					<input
 						type="time"
@@ -191,8 +212,9 @@
 							if (!event.repeat) void save(proposedDay || cursor)
 						}}
 					/>
-				</label>
-				<small>{zone}</small>
+				</label><small>{zone}</small>{:else}
+					<small>{zh ? '全天，包含首尾两天' : 'All day, including both dates'}</small>
+				{/if}
 			{:else}
 				<strong>{selected ? selected.replace('T', ' ').slice(0, 16) : zh ? '未设置' : 'Not set'}</strong>
 				<button class="ba-control" onclick={enterTime} disabled={busy}>{zh ? '设置时刻' : 'Set time'}</button>
@@ -248,11 +270,13 @@
 					{zh ? '明天' : 'Tomorrow'}
 				</button>
 			{/if}
-			<button class="ba-control" disabled={busy || !highlightedDay || anchored} onclick={() => pick('')}>
+			<button class="ba-control" disabled={busy || !highlightedDay || allDay || anchored} onclick={() => pick('')}>
 				{zh ? '清除日期' : 'Clear date'}
 			</button>
 		</div>
-		{#if anchored}<small>
+		{#if allDay}
+			<small>{zh ? '在编辑任务中可清除全天排期。' : 'Use Edit task to clear an all-day schedule.'}</small>
+		{:else if anchored}<small>
 				{zh
 					? '请先在编辑任务中移除关联的提醒。'
 					: 'Remove linked reminders in Edit task before clearing this date.'}

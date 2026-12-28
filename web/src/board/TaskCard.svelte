@@ -61,7 +61,7 @@
 	let done = $derived(completed(task))
 	let toggleLabel = $derived(routine ? t(done ? 'uncheck' : 'checkin') : t(done ? 'reopen' : 'done'))
 	let due = $derived(dueTime(task))
-	let overdue = $derived(!done && due < board.now)
+	let overdue = $derived(!routine && !done && due < board.now)
 	let compact = $derived(board.grouped || board.display.density === 'compact')
 	let ledger = $derived(board.layout === 'ledger')
 	let open = $derived(!board.mask && board.props.selection === task.id)
@@ -171,7 +171,7 @@
 			ledger,
 			compact,
 			open,
-			done,
+			done: task.done,
 			context: row.context,
 			nested: row.depth > 0,
 			picked: drag.moving?.lane.id === lane.id && drag.moving.task.id === task.id,
@@ -245,7 +245,7 @@
 					</span>
 				</button>
 			{:else}
-				<span class="status" title={t(done ? 'complete' : 'incomplete')}>
+				<span class="status" title={routine ? (done ? (zh ? '本期已打卡' : 'Checked in this period') : (zh ? '本期尚未打卡' : 'No check-in this period')) : t(done ? 'complete' : 'incomplete')}>
 					{#if done}<CircleCheck size={16} />{:else}<CircleDashed size={16} />{/if}
 				</span>
 			{/if}
@@ -307,7 +307,7 @@
 				{:else}
 					<span class="code">{identifier}</span>
 				{/if}
-				{#if priority >= board.account.minimum && !done}
+				{#if priority >= board.account.minimum && !task.done}
 					<span class={{ urgent: priority >= 3 }} title={t('priority') + ' ' + priority}>
 						<Flag size={12} fill={priority >= 3 ? 'currentColor' : 'none'} />{priority}
 					</span>

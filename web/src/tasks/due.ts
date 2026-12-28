@@ -1,4 +1,11 @@
-import { dateShift, isDay, tick, EMPTY, type Clock } from '../views/schedule'
+import { dateShift, isDay, tick, EMPTY, type Clock, type DateKey } from '../views/schedule'
+
+const labels = {
+	start_date: ['Start date', '开始日期'],
+	end_date: ['End date', '结束日期'],
+	due_date: ['Due date', '截止日期'],
+}
+export const dateLabel = (field: DateKey, zh: boolean) => labels[field][zh ? 1 : 0]
 
 export function monthGrid(cursor: string, weekStart: number) {
 	const first = cursor.slice(0, 8) + '01'

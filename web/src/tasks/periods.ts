@@ -46,3 +46,30 @@ export function sameProgress(a: TaskRoutine | undefined, b: TaskRoutine) {
 		a.completed_at === b.completed_at
 	)
 }
+
+export function simpleDaily(routine: TaskRoutine, draftReset?: string) {
+	const midnight = draftReset === undefined
+		? (routine.reset_hour ?? 0) === 0 && (routine.reset_minute ?? 0) === 0
+		: draftReset === '00:00'
+	return (routine.period ?? 'daily') === 'daily' && midnight && (routine.target ?? 1) === 1 && !routine.unit
+}
+
+export function recordedAt(lang: string, value?: string | null, zone?: string) {
+	if (!value || value.startsWith('0001-01-01')) return ''
+	const instant = Date.parse(value)
+	if (!Number.isFinite(instant)) return ''
+	try {
+		return new Intl.DateTimeFormat(lang, {
+			hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: zone || 'UTC',
+		}).format(instant)
+	} catch {
+		return ''
+	}
+}
+
+export function recordedBy(zh: boolean, user: number | undefined, id?: number) {
+	if (!id || !Number.isSafeInteger(id)) return zh ? '记录人未知' : 'Unknown recorder'
+	if (id === user) return zh ? '由你打卡' : 'By you'
+	if (id < 0) return zh ? '由分享链接打卡' : 'From a shared link'
+	return zh ? '记录账号 #' + id : 'By account #' + id
+}

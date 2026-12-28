@@ -32,9 +32,31 @@
 
 候选保留原本需要启用的单键工作流。`d` 直接打开截止日期面板，从关闭按钮 Tab 进入快捷列表。Enter 选择并确认，鼠标或触摸点选时先保持为草稿。日历和原生时间控件复用同一任务的账号时区，跳过过晚的当天选项，快捷日期按日去重。选择时间并确认后只写截止日期。普通「截止日期」按钮仍允许直接点日历格保存并保留原时间，新增「设置时刻」供明确提交精准时间。已有相对截止提醒时不允许直接清除日期。Escape 放弃待确认的值，焦点回日期按钮。
 
-`task-date-editor-final3` 在隔离 .81 和 gate194 的 Chromium 双版退出 0。1440 用键盘验证 Tab、方向键和 Enter，快捷日期、准确时刻分别只发一次真实 PATCH，重载读回且 Escape 不写。390 实际模拟触屏打开、确认和返回，取消保持原 09:00，保存后独立读回 09:37。候选普通点按选择下一天也只写一次，实际保留 09:37。真正获授只读项目权限的独立账户可看任务，日期入口隐藏，独立写请求被拒。截图在 `$L/task-date-editor-final3/{legacy,candidate}/`，包含键盘入口和手机保存前后。`task-date-editor-build3` 的构建、Worker 类型、Svelte 检查和 29 项单测退出 0，Svelte 零错误零警告。使用同一 runner 的 `date-shortcut` 套件复跑。开始／结束日期暂由通用编辑表单处理，实体触屏和系统级时间输入法未测。
+`task-date-editor-final3` 在隔离 .81 和 gate194 的 Chromium 双版退出 0。1440 用键盘验证 Tab、方向键和 Enter，快捷日期、准确时刻分别只发一次真实 PATCH，重载读回且 Escape 不写。390 实际模拟触屏打开、确认和返回，取消保持原 09:00，保存后独立读回 09:37。候选普通点按选择下一天也只写一次，实际保留 09:37。真正获授只读项目权限的独立账户可看任务，日期入口隐藏，独立写请求被拒。截图在 `$L/task-date-editor-final3/{legacy,candidate}/`，包含键盘入口和手机保存前后。`task-date-editor-build3` 的构建、Worker 类型、Svelte 检查和 29 项单测退出 0，Svelte 零错误零警告。同一 runner 的 `date-shortcut` 在综合构建中补跑 `task-date-editor-consolidated2` Chromium 与 `task-date-editor-webkit4` WebKit，均退出 0。WebKit 首轮 `webkit3` 未加载实验室动态库，复跑使用 `pw-env`。
+
+## E131 任务详情的开始、结束日期与历史
+
+旧 [任务详情用例](../../frontend/tests/e2e/task/task.spec.ts#L978) 明确要求开始和结束各自可打开，Tab 到快捷日期，Escape 退出。[日期回归](../../frontend/tests/e2e/task/task-detail-live.spec.ts#L187) 核对单独清除结束日期及历史的独立截止回退。原候选详情只直接打开截止日期，开始和结束藏在通用任务编辑中。候选现在在详情排期行复用同一个日历。打开后可快速选日或填写时刻，确认前不提交，从原字段还焦。实际写入检查任务权限和打开时的字段状态，全天结束按包含当日显示，服务端仍用不包含结束边界的存储格式。
+
+`task-schedule-dates-final3` 在隔离 .81 与 gate194 的 Chromium 退出 0。1440 两版分别打开开始、结束，Tab、Escape 零写，候选正向保存只写开始日期，原有时分秒保留。390 双版实际清结束只写一次 `/end_date`，重载后另改优先级只写 `/priority`，开始和独立截止均原样。真实历史及页面显示从 3 月 2 日到 3 月 12 日，共十一天。独立只读账号未见写入口且写入实拒。候选 320 触屏更改全天结束，倒置范围零写且解释原因，改用有效末日只发一次 `/all_day_end`，保存显示包含到 5 月 7 日，API 排他边界为 5 月 8 日，独立截止保持。`task-schedule-dates-webkit3` 候选同三宽、同范围通过。截图在同名目录。`.81` 首轮手机日历弹层挂到正文之外，定位器按手机范围修正。两轮发生旧站资产启动的 `ERR_NETWORK_CHANGED`，由原页面重载入口复核。实体触屏和系统时间控件未测。
 
 ## E129 周期累计量的并发与回执
+
+`task-routine-detail-final1` 与 `task-routine-detail-final3` 在隔离 .81 和 gate194 的 Chromium 1440 退出 0。浏览器时区为洛杉矶，账号为上海。普通任务第一次启用时只写一份每日、午夜、目标一、无单位的配置。双击提交一次，取消和 `t` 复打各提交一次，重开后仍为原任务。普通重复功能在启用期间不可用。此前候选 `task-routine-detail-before2` 已通过这些写入，缺每日只需一次的说明，也未在本期显示实际记录时刻和本人。候选现在在任务详情及本期面板显示任务时区、实际时刻与记录人。记录人沿用原有本人与账号编号规则。
+
+审图发现打卡成功后，候选曾在详情和看板把原来仍打开的任务画成普通完成。从 `task-routine-detail-final2` 的候选组起同时确认详情显示 Open、看板只勾选当期打卡、标题保持普通样式。第二轮 .81 快捷键因测试早于撤销后的可用状态而超时，最终复跑先等按钮恢复可用。
+
+`task-routine-schedule-final1` 的 .81 组和 `task-routine-schedule-final2` 的候选组分别在 1440 与模拟触屏的 320 像素通过。每周从周一 06:30 开始，目标五次，实际记两次，重载、暂停、恢复都保持进度。改每月 31 日、十页后独立从零开始。历史仍有原周编号、两次、单位及未达标状态。完成月目标后改回每日，当前从零开始，历史累计仍为一次。每条完整路径准确七次真实写入。初次候选运行的定位器把含选项的标签当纯文本，尚未开始写入即超时。修正定位后候选两种宽度退出 0。截图 `task-routine-schedule-{final1,final2}/{legacy,candidate}/` 包含重载后的周进度、按月读取的旧周记录和回每日后的累计值。
+
+| 原任务详情用例 | 双版 Chromium 证据 |
+| --- | --- |
+| [默认时区启用、双击、撤销、单键及普通任务状态](../../frontend/tests/e2e/task/task-routine-detail.spec.ts#L152) | `task-routine-detail-final3` |
+| [日历日期格、实际时刻和记录人](../../frontend/tests/e2e/task/task-routine-detail.spec.ts#L238) | `task-routine-history-final3` |
+| [重复任务先取消普通重复](../../frontend/tests/e2e/task/task-routine-detail.spec.ts#L277)、[已完成任务先手动重开](../../frontend/tests/e2e/task/task-routine-detail.spec.ts#L323) | `task-follow-routine-eligibility-final8` |
+| [暂停阻止点击与 `t`，恢复后可打卡](../../frontend/tests/e2e/task/task-routine-detail.spec.ts#L364)、[停用恢复 Done 并保留历史](../../frontend/tests/e2e/task/task-routine-detail.spec.ts#L411) | `task-routine-history-final3`。复验恢复后原记录时间不变，`task-routine-detail-final3` 另验活动状态可继续打卡 |
+| [只读历史无写入口](../../frontend/tests/e2e/task/task-routine-detail.spec.ts#L448)、[390 日历、36 像素日期格、时区选择无横向溢出](../../frontend/tests/e2e/task/task-routine-detail.spec.ts#L478) | `task-routine-history-final3`。320 独立只读账号，撤权实际拒绝 |
+| [普通日重复仍走任务完成并顺延截止](../../frontend/tests/e2e/task/task-routine-detail.spec.ts#L506) | `task-follow-recurrence-final6` |
+| [1440 和 320 在周、月、日之间改配置并保留历史](../../frontend/tests/e2e/task/task-routine-detail.spec.ts#L544) | `task-routine-schedule-final1` 的 .81 组、`task-routine-schedule-final2` 的候选组 |
 
 `routine-progress-before2` 用 gate169 的两个独立账号复现周、月周期的覆盖。在浏览器没有实时连接时，第一人确实保存 4，另一人以相同配置修订的旧表单输入 2，服务端返回 200 并把 4 改成 2。日期按任务的 `Asia/Kathmandu` 时区计算，浏览器时区为巴黎。
 
@@ -53,6 +75,8 @@ tools/rewrite/lab run flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 \
 ```
 
 使用同一个已冻结构建时可依次指定 `recurrence`、`deletion`、`deletion-list`、`deletion-neighbor`、`routine`、`routine-board`、`routine-reset` 或 `routine-eligibility`，每次以全新证据目录运行。跨日用例创建临近重置的每日周期，等待两个服务使用各自真实时钟跨越边界。真实设备、外部推送、系统通知和长时间调度另验。同期写入保护、历史跨周期与链接角色沿用独立契约。 [ROUTINE-CHECKS.md](ROUTINE-CHECKS.md)
+
+`routine-detail` 复验账号默认时区下的每日启用、双击、撤销和单键，`routine-schedule` 穿越周、月、日三种配置。使用 gate194 与 `task-routine-detail-web2` 时，`task-routine-detail-build2` 的生产构建、Worker 类型、47 项单测和 Svelte 零错误零警告通过。
 
 关联任务使用 `related-description` 运行双版对照，使用 `related-description-recovery --version candidate` 单独核对候选的回执故障。
 

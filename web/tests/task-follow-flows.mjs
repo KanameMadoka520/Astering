@@ -23,12 +23,12 @@ const browser = await { chromium, firefox, webkit }[engine].launch({
 })
 const external = []
 
-async function actor(width, username = 'mapper') {
+async function actor(width, username = 'mapper', timezoneId = 'UTC') {
 	const phone = width < 500
 	const ctx = await browser.newContext({
 		locale: 'en-US',
 		viewport: { width, height: 900 },
-		timezoneId: 'UTC',
+		timezoneId,
 		hasTouch: phone,
 		isMobile: phone && engine !== 'firefox',
 		serviceWorkers: 'block',
@@ -115,6 +115,15 @@ const taskTitle = (p, task) => p.getByRole('heading', { name: task.title, exact:
 const taskChange = (p, path, method = 'PATCH') => {
 	const matches = match(path)
 	return p.waitForResponse((response) => matches(response.url()) && response.request().method() === method)
+}
+
+async function enableTaskKeys(page) {
+	const trigger = button(page, 'Task shortcuts')
+	await trigger.click()
+	const shortcuts = page.getByRole('dialog', { name: 'Task shortcuts', exact: true })
+	await shortcuts.getByRole('checkbox', { name: 'Enable single-key actions on this board' }).check()
+	await button(shortcuts, 'Back to task').click()
+	await expect(trigger).toBeFocused()
 }
 
 async function subscription() {
@@ -525,6 +534,13 @@ async function routine() {
 	await expect(day).toHaveCount(0)
 	await press(next)
 	await expect(day).toContainText('today, checked in')
+	const settingsPanel = legacy ? p.locator('.task-routine') : history
+	await press(button(settingsPanel, legacy ? 'Change time zone' : 'Settings'))
+	await expect(settingsPanel.getByRole('combobox', { name: 'Time zone' })).toBeVisible()
+	assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+	await shot('routine-time-zone-settings')
+	if (legacy) await press(button(settingsPanel, 'Cancel'))
+	else await press(button(history, 'History'))
 
 	await create(path + '/users', { username: 'mapper', permission: 0 })
 	const viewer = await actor(320, 'mapper')
@@ -569,7 +585,15 @@ async function routine() {
 	if (legacy) {
 		await expect(checkIn).toHaveAttribute('aria-disabled', 'true')
 		await checkIn.dispatchEvent('click')
-	} else await expect(button(p, 'Undo check-in')).toHaveCount(0)
+		await p.evaluate(() => document.activeElement?.blur())
+		await p.keyboard.press('t')
+	} else {
+		await expect(button(p, 'Undo check-in')).toHaveCount(0)
+		await press(button(history, 'Close panel'))
+		await enableTaskKeys(p)
+		await p.keyboard.press('t')
+		await press(button(p, 'History & settings'))
+	}
 	await setPaused(false)
 	p.off('request', watchPaused)
 	assert.equal(attemptsWhilePaused, 0)
@@ -605,6 +629,239 @@ async function routine() {
 		version,
 		'390 daily history month and recorded local time, 320 read-only history, real disable preserves record, revoked member denied',
 	)
+}
+
+async function routineDetail() {
+	const owner = await actor(1440, 'reader', 'America/Los_Angeles')
+	const { p, ctx, read, send, create, shot } = owner
+	const zone = 'Asia/Shanghai'
+	await send('/user/settings/general', {
+		method: 'PATCH', patchType: 'application/merge-patch+json', status: [200, 204, 304],
+		data: { timezone: zone, frontend_settings: { time_format: '24h' } },
+	})
+	const { path } = await project(owner, 'Create a daily routine in the task')
+	const task = await create(path + '/tasks', { title: 'Water the plants' })
+	const endpoint = taskPath(task)
+	const schedule = endpoint + '/routine'
+	const checkPath = schedule + '/check-in'
+	const panel = legacy ? p.locator('.task-routine') : p.getByRole('dialog', { name: 'Periodic check-ins' })
+	const trigger = legacy ? p.locator('.task-routine-action') : button(p, 'Periodic check-ins')
+	const complete = legacy ? p.locator('.button--mark-done') : button(p, 'Mark complete')
+	const checkIn = legacy ? p.locator('.button--routine-check-in') : button(p, 'Check in for this period')
+	const checkedIn = legacy ? p.locator('.button--routine-check-in') : button(p, 'Undo check-in')
+	const writes = []
+	await p.route('**/api/v2/tasks/' + task.id + '**', async (route) => {
+		const request = route.request()
+		if (request.method() !== 'GET' && [endpoint, schedule, checkPath].some((path) => match(path)(request.url())))
+			writes.push({ method: request.method(), body: request.postDataJSON() })
+		await route.fallback()
+	})
+	try {
+		await openPage(p, base + endpoint, complete)
+		await expect(complete).toBeVisible()
+		await trigger.click()
+		if (!legacy) await button(panel, 'Set up').click()
+		await expect(panel.getByLabel('Time zone', { exact: true })).toHaveValue(zone)
+		const explained = (await panel.innerText()).includes('one check-in a day')
+		await shot('daily-routine-setup')
+		const configured = taskChange(p, schedule, 'PUT')
+		await button(panel, legacy ? 'Turn on daily routine' : 'Save changes').click()
+		assert((await configured).ok())
+		if (!legacy) await button(panel, 'Close panel').click()
+		const initial = await read(schedule)
+		const defaults = { period: 'daily', reset_hour: 0, reset_minute: 0, week_start: 0, month_day: 1,
+			target: 1, unit: '', enabled: true, paused: false, timezone: zone }
+		assert.deepEqual(writes, [{ method: 'PUT', body: { ...defaults, revision: 0 } }])
+		await expect(checkIn).toBeVisible()
+		await expect(complete).toHaveCount(0)
+		if (legacy) await expect(button(p, 'Set Repeating Interval')).toHaveAttribute('aria-disabled', 'true')
+		else {
+			await button(p, 'Edit task').click()
+			const edit = p.getByRole('dialog', { name: 'Edit task', exact: true })
+			await expect(edit).toBeVisible()
+			await expect(edit.getByLabel('Recurrence', { exact: true })).toHaveCount(0)
+			await p.keyboard.press('Escape')
+			await expect(edit).toHaveCount(0)
+		}
+		const checked = taskChange(p, checkPath, 'POST')
+		await checkIn.dblclick()
+		assert((await checked).ok())
+		await expect(checkedIn).toBeVisible()
+		const active = await read(endpoint)
+		assert.equal(active.done, false)
+		assert.equal(active.routine.completed_today, true)
+		if (!legacy) {
+			await expect(button(p, 'Checked in today')).toBeVisible()
+			await expect(p.locator('[data-task-status]')).toHaveText('Open')
+			const card = p.locator('[data-card="' + task.id + '"]')
+			await expect(card.getByRole('checkbox')).toHaveAttribute('aria-checked', 'true')
+			await expect(card.locator('[data-open]')).not.toHaveCSS('text-decoration-line', 'line-through')
+		}
+		assert.equal(writes.length, 2)
+		assert.equal(writes[1].body.date, initial.date)
+		assert.equal(writes[1].body.completed, true)
+		assert.equal(writes[1].body.revision, initial.revision)
+		if (!legacy) {
+			await button(p, 'History & settings').click()
+			await expect(panel.getByText('Next reset', { exact: false })).toBeVisible()
+		}
+		const status = legacy ? panel.locator('.task-routine__status') : panel.getByRole('group', { name: 'Current check-in' })
+		const shown = legacy ? await status.innerText() : (await status.allTextContents()).join(' ')
+		const local = new Intl.DateTimeFormat('en', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(active.routine.completed_at))
+		await shot('daily-routine-current')
+		if (!legacy) await button(panel, 'Close panel').click()
+		const cleared = taskChange(p, checkPath, 'POST')
+		await checkedIn.click()
+		assert((await cleared).ok())
+		const afterUndo = await read(endpoint)
+		assert.equal(afterUndo.routine.completed_today, false)
+		assert.equal(afterUndo.done, false)
+		await expect(checkIn).toBeVisible()
+		await expect(checkIn).not.toHaveAttribute('aria-disabled', 'true')
+		if (!legacy) await enableTaskKeys(p)
+		else {
+			await expect(checkIn).toHaveText('Check in today')
+			await p.evaluate(() => document.activeElement?.blur())
+		}
+		const shortcut = taskChange(p, checkPath, 'POST')
+		await p.keyboard.press('t')
+		assert((await shortcut).ok())
+		await openPage(p, base + endpoint, checkedIn)
+		await expect(checkedIn).toBeVisible()
+		assert.deepEqual(writes.map((entry) => entry.method), ['PUT', 'POST', 'POST', 'POST'])
+		assert.equal((await read(endpoint)).done, false)
+		console.log(version, 'account-zone setup, double click, undo and keyboard each check in once without completing task')
+		const missing = []
+		if (!explained) missing.push('one-check-in-per-day setup explanation')
+		if (!/by you/i.test(shown)) missing.push('current recorder')
+		if (!shown.includes(local)) missing.push('currently recorded local time')
+		if (!legacy && !shown.includes(zone)) missing.push('routine zone beside the recorded time')
+		assert.deepEqual(missing, [], 'Missing daily routine information')
+		console.log(version, 'daily setup explains one check-in, Current shows verified completion time in Asia/Shanghai and the current recorder PASS')
+	} finally {
+		await ctx.close()
+	}
+}
+
+async function routineSchedule(width) {
+	const owner = await actor(width, 'reader', 'America/Los_Angeles')
+	const { p, ctx, read, send, create, press, shot } = owner
+	const zone = 'Asia/Shanghai'
+	await send('/user/settings/general', {
+		method: 'PATCH', patchType: 'application/merge-patch+json', status: [200, 204, 304], data: { timezone: zone },
+	})
+	const { path } = await project(owner, 'Practice with shared calendar targets')
+	const task = await create(path + '/tasks', { title: 'Reading practice' })
+	const endpoint = taskPath(task)
+	const schedule = endpoint + '/routine'
+	const panel = legacy ? p.locator('.task-routine') : p.getByRole('dialog', { name: 'Periodic check-ins' })
+	const trigger = (enabled) => legacy
+		? p.locator('.task-routine-action')
+		: button(p, enabled ? 'History & settings' : 'Periodic check-ins')
+	const field = (name, old = name) => legacy
+		? panel.getByLabel(old, { exact: true })
+		: name === 'Period' || name === 'Start day'
+			? panel.getByRole('combobox', { name: new RegExp('^' + name + '\\b') })
+			: panel.getByLabel(name, { exact: true })
+	const amount = field('Recorded total', 'Total recorded for this period')
+	const total = async (value) => {
+		if (legacy) await expect(amount).toHaveValue(String(value))
+		else await expect(amount).toHaveAttribute('placeholder', String(value))
+	}
+	const persist = async (label, route = schedule, method = 'PUT') => {
+		const response = taskChange(p, route, method)
+		await press(button(panel, legacy ? label : 'Save changes'))
+		assert((await response).ok())
+		return read(schedule)
+	}
+	const edit = async () => press(button(panel, legacy ? 'Period and target' : 'Settings'))
+	const open = async (enabled) => {
+		if (!legacy || !enabled) await press(trigger(enabled))
+		if (!legacy) await expect(panel).toBeVisible()
+	}
+	const pause = async (value) => {
+		if (!legacy) {
+			await edit()
+			await press(field('Pause'))
+		}
+		return persist(value ? 'Pause' : 'Resume')
+	}
+	const writes = []
+	p.on('request', (request) => {
+		const pathname = new URL(request.url()).pathname
+		if (pathname.startsWith('/api/v2' + schedule) && request.method() !== 'GET') writes.push([request.method(), pathname])
+	})
+	try {
+		await openPage(p, base + endpoint, trigger(false))
+		await open(false)
+		if (!legacy) await press(button(panel, 'Set up'))
+		await field('Period', 'Repeat period').selectOption('weekly')
+		await field('Start day', 'Start each week on').selectOption('1')
+		await field('Reset at', 'Start time in the selected timezone').fill('06:30')
+		await field('Target per period').fill('5')
+		await field('Unit', 'Unit (optional)').fill('sessions')
+		const weekly = await persist('Turn on routine')
+		expect(weekly).toMatchObject({ period: 'weekly', timezone: zone, reset_hour: 6, reset_minute: 30,
+			week_start: 1, target: 5, unit: 'sessions', current_amount: 0 })
+		await amount.fill('2')
+		expect(await persist('Save progress', schedule + '/progress', 'POST')).toMatchObject({ current_amount: 2, completed_period: false })
+		await openPage(p, base + endpoint, legacy ? panel : trigger(true))
+		await open(true)
+		await total(2)
+		if (!legacy) await expect(panel.locator('time[datetime="' + weekly.next_reset_at + '"]')).toContainText('06:30')
+		await shot('weekly-two-sessions-after-reload')
+		expect(await pause(true)).toMatchObject({ paused: true, current_amount: 2 })
+		if (legacy) await expect(amount).toHaveAttribute('readonly', '')
+		else await expect(amount).toHaveCount(0)
+		expect(await pause(false)).toMatchObject({ paused: false, current_amount: 2 })
+		await edit()
+		await field('Period', 'Repeat period').selectOption('monthly')
+		await field('Day of month', 'Start each month on day').fill('31')
+		await field('Target per period').fill('10')
+		await field('Unit', 'Unit (optional)').fill('pages')
+		const monthly = await persist('Save period and target')
+		expect(monthly).toMatchObject({ period: 'monthly', month_day: 31, target: 10, unit: 'pages', current_amount: 0 })
+		assert.notEqual(monthly.schedule_key, weekly.schedule_key)
+		const [year, month] = weekly.date.split('-').map(Number)
+		const historyRoute = `${schedule}/history?year=${year}&month=${month}`
+		const history = await read(historyRoute)
+		expect(history.periods).toContainEqual(expect.objectContaining({ period: 'weekly', amount: 2, target: 5,
+			unit: 'sessions', completed_at: null, schedule_key: weekly.schedule_key }))
+		await openPage(p, base + endpoint, legacy ? panel : trigger(true))
+		await open(true)
+		await total(0)
+		await press(button(panel, legacy ? 'View routine history' : 'History'))
+		if (weekly.date.slice(0, 7) !== monthly.date.slice(0, 7)) {
+			await press(button(panel, weekly.date > monthly.date ? 'Next month' : 'Previous month'))
+		}
+		await expect(panel.getByText('2 / 5 sessions', { exact: true })).toBeVisible()
+		await expect(panel.getByText('Below target', { exact: true })).toBeVisible()
+		await shot('monthly-keeps-weekly-partial-history')
+		if (!legacy) await press(button(panel, 'Close panel'))
+		const completed = taskChange(p, schedule + '/check-in', 'POST')
+		await press(legacy ? p.locator('.button--routine-check-in') : button(p, 'Check in for this period'))
+		assert((await completed).ok())
+		expect(await read(schedule)).toMatchObject({ current_amount: 10, completed_period: true })
+		await open(true)
+		await edit()
+		await field('Period', 'Repeat period').selectOption('daily')
+		await field('Reset at', 'Start time in the selected timezone').fill('00:00')
+		await field('Target per period').fill('1')
+		await field('Unit', 'Unit (optional)').fill('')
+		const daily = await persist('Save period and target')
+		expect(daily).toMatchObject({ period: 'daily', current_amount: 0, target: 1, unit: '' })
+		assert.equal((await read(historyRoute)).total_checkins, 1)
+		if (!legacy) await press(button(panel, 'History'))
+		const count = legacy ? panel.locator('.routine-stat').last().locator('dd') : panel.getByText('Total completed', { exact: false })
+		await expect(count).toHaveText(legacy ? '1 check-in' : /Total completed\s*1$/)
+		await shot('daily-retains-one-completed-period')
+		assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
+		assert.deepEqual(writes.map(([method]) => method), ['PUT', 'POST', 'PUT', 'PUT', 'PUT', 'POST', 'PUT'])
+		assert.equal((await read(endpoint)).done, false)
+		console.log(version, width, 'weekly partial amount and pause, monthly day 31, daily return, preserved old amounts and total, exactly seven writes PASS')
+	} finally {
+		await ctx.close()
+	}
 }
 
 async function routineBoard() {
@@ -1209,12 +1466,179 @@ async function dateTouch() {
 	}
 }
 
+async function scheduleDates(width) {
+	const owner = await actor(width, 'reader', 'America/Los_Angeles')
+	const { p, ctx, create, read, send, press, shot } = owner
+	await send('/user/settings/general', {
+		method: 'PATCH', patchType: 'application/merge-patch+json', status: [200, 204, 304], data: { timezone: 'UTC' },
+	})
+	const projectTitle = 'Release schedule without an explicit end'
+	const { path } = await project(owner, projectTitle)
+	const year = 2034
+	const startDay = `${year}-03-02`
+	const dueDay = `${year}-03-12`
+	const endDay = `${year}-03-20`
+	const at = (day) => day + 'T12:23:45Z'
+	const task = await create(path + '/tasks', { title: 'Plan the release', priority: 1,
+		start_date: at(startDay), due_date: at(dueDay), end_date: at(endDay) })
+	const endpoint = taskPath(task)
+	const oldField = (title) => p.locator('.task-view .columns.details .column').filter({ hasText: title })
+	const trigger = (edge) => button(p, legacy ? `Set ${edge} Date` : `${edge} date`)
+	const picker = (edge) => legacy
+		? (width < 500 ? p : oldField(`${edge} Date`)).locator('.datepicker-popup').filter({ visible: true })
+		: p.getByRole('dialog', { name: `${edge} date`, exact: true })
+	const writes = []
+	await p.route(api + endpoint, (route) => {
+		if (route.request().method() === 'PATCH') writes.push(route.request().postDataJSON())
+		return route.fallback()
+	})
+	try {
+		await openPage(p, base + endpoint, taskTitle(p, task))
+		for (const edge of ['Start', 'End']) {
+			const open = trigger(edge)
+			await press(open)
+			const dialog = picker(edge)
+			await expect(dialog).toBeVisible()
+			const first = (legacy ? dialog.locator('.datepicker__quick-select-date') : dialog.locator('[data-quick-date]')).first()
+			await expect(first).not.toBeFocused()
+			if (width === 1440) {
+				await p.keyboard.press('Tab')
+				await expect(first).toBeFocused()
+				await shot(edge.toLowerCase() + '-date-quick-focus')
+			}
+			await p.keyboard.press('Escape')
+			await expect(dialog).toHaveCount(0)
+			if (!legacy) await expect(open).toBeFocused()
+		}
+		assert.deepEqual(writes, [], 'Opening, keyboard selection and Escape must not write')
+		if (width === 1440) {
+			if (!legacy) {
+				await press(trigger('Start'))
+				const dialog = picker('Start')
+				const movedDay = `${year}-03-04`
+				await press(dialog.locator('[data-date="' + movedDay + '"]'))
+				assert.equal(Date.parse((await read(endpoint)).start_date), Date.parse(at(startDay)))
+				const changed = taskChange(p, endpoint)
+				await press(button(dialog, 'Confirm'))
+				assert((await changed).ok())
+				await expect(trigger('Start')).toBeFocused()
+				const stored = await read(endpoint)
+				assert.equal(Date.parse(stored.start_date), Date.parse(at(movedDay)))
+				assert.equal(Date.parse(stored.due_date), Date.parse(at(dueDay)))
+				assert.deepEqual(writes.flatMap((patch) => patch.filter(({ op }) => op !== 'test').map(({ path }) => path)), ['/start_date'])
+			}
+			console.log(version, width, 'Start and End independent quick pickers, Tab, Escape with zero writes and candidate real exact Start PATCH PASS')
+			return
+		}
+		let changed = taskChange(p, endpoint)
+		if (legacy) await press(button(oldField('End Date'), 'Remove end date'))
+		else {
+			await press(trigger('End'))
+			const dialog = picker('End')
+			await press(button(dialog, 'Clear date'))
+			assert.equal(Date.parse((await read(endpoint)).end_date), Date.parse(at(endDay)))
+			await shot('clear-end-before-confirming')
+			await press(button(dialog, 'Confirm'))
+		}
+		assert((await changed).ok())
+		if (!legacy) await expect(trigger('End')).toBeFocused()
+		await openPage(p, base + endpoint, taskTitle(p, task))
+		if (legacy) await expect(oldField('End Date')).toHaveCount(0)
+		else await expect(trigger('End')).toHaveText('Set date')
+		await shot('end-remains-clear-after-reload')
+		if (legacy) {
+			changed = taskChange(p, endpoint)
+			await oldField('Priority').locator('.select select').selectOption('Urgent')
+		} else {
+			await press(button(p, 'Edit task'))
+			const edit = p.getByRole('dialog', { name: 'Edit task', exact: true })
+			await edit.getByRole('combobox', { name: 'Priority', exact: true }).selectOption('4')
+			changed = taskChange(p, endpoint)
+			await press(button(edit, 'Save'))
+		}
+		assert((await changed).ok())
+		const actual = writes.map((body) => body.filter(({ op }) => op !== 'test').map(({ path }) => path))
+		assert.deepEqual(actual, [['/end_date'], ['/priority']])
+		assert(writes[0].some(({ op, value }) => op !== 'test' && value === '0001-01-01T00:00:00Z'))
+		const stored = await read(endpoint)
+		assert.equal(stored.priority, 4)
+		assert(!stored.end_date || stored.end_date.startsWith('0001-01-01'))
+		assert.equal(Date.parse(stored.start_date), Date.parse(at(startDay)))
+		assert.equal(Date.parse(stored.due_date), Date.parse(at(dueDay)))
+		const projectId = Number(path.split('/').at(-1))
+		const timeline = await read(`/projects/timeline?year=${year}&timezone=UTC&project=${projectId}`)
+		expect(timeline.items.find(({ id }) => id === projectId)).toMatchObject({ start_date: startDay, end_date: dueDay, scheduled_days: 11 })
+		const lane = legacy ? p.locator('.lane').filter({ hasText: projectTitle })
+			: p.locator('.history article').filter({ has: p.getByRole('link', { name: projectTitle, exact: true }) })
+		await openPage(p, base + `/projects/history?year=${year}&project=${projectId}`, lane)
+		await expect(lane).toContainText(legacy ? 'of 11 scheduled days in ' + year : 'Elapsed / scheduled 0/11 days')
+		await shot('history-ends-at-independent-due-date')
+		await create(path + '/users', { username: 'editor', permission: 0 })
+		const viewer = await actor(390, 'editor')
+		try {
+			await openPage(viewer.p, base + endpoint, taskTitle(viewer.p, task))
+			await expect(button(viewer.p, legacy ? 'Set End Date' : 'End date')).toHaveCount(0)
+			await viewer.send(endpoint, { method: 'PATCH', status: [403, 404], data: [{ op: 'replace', path: '/end_date', value: at(endDay) }] })
+		} finally {
+			await viewer.ctx.close()
+		}
+		console.log(version, width, 'exact end clearing, unrelated priority write, persisted independent due and Start, actual eleven-day history and viewer denial PASS')
+	} finally {
+		await ctx.close()
+	}
+}
+
+async function allDayScheduleDates() {
+	const owner = await actor(320, 'reader', 'America/Los_Angeles')
+	const { p, ctx, create, read, press, shot } = owner
+	const { path } = await project(owner, 'Scope an inclusive all-day range')
+	const due = '2034-05-09T15:00:00Z'
+	const task = await create(path + '/tasks', { title: 'Three all-day sessions', all_day: true,
+		all_day_start: '2034-05-03', all_day_end: '2034-05-06', due_date: due })
+	const endpoint = taskPath(task)
+	const trigger = button(p, 'End date')
+	const dialog = p.getByRole('dialog', { name: 'End date', exact: true })
+	const writes = []
+	await p.route(api + endpoint, (route) => {
+		if (route.request().method() === 'PATCH') writes.push(route.request().postDataJSON())
+		return route.fallback()
+	})
+	try {
+		await openPage(p, base + endpoint, trigger)
+		await expect(trigger).toHaveText('2034-05-05')
+		await press(trigger)
+		await expect(dialog.locator('input[type="time"]')).toHaveCount(0)
+		await expect(button(dialog, 'Clear date')).toBeDisabled()
+		await press(dialog.locator('[data-date="2034-05-02"]'))
+		await press(button(dialog, 'Confirm'))
+		await expect(dialog.getByRole('alert')).toHaveText('The start must be on or before the end.')
+		assert.deepEqual(writes, [])
+		await press(dialog.locator('[data-date="2034-05-07"]'))
+		const changed = taskChange(p, endpoint)
+		await press(button(dialog, 'Confirm'))
+		assert((await changed).ok())
+		await expect(trigger).toBeFocused()
+		await expect(trigger).toHaveText('2034-05-07')
+		assert.deepEqual(writes.flatMap((patch) => patch.filter(({ op }) => op !== 'test').map(({ path }) => path)), ['/all_day_end'])
+		const stored = await read(endpoint)
+		expect(stored).toMatchObject({ all_day: true, all_day_start: '2034-05-03', all_day_end: '2034-05-08' })
+		assert.equal(Date.parse(stored.due_date), Date.parse(due))
+		assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
+		await shot('all-day-inclusive-end-saved')
+		console.log('candidate 320 touch inclusive End, rejects reversed range with zero mutations, one exclusive-boundary PATCH PASS')
+	} finally {
+		await ctx.close()
+	}
+}
+
 try {
 	await {
 		subscription,
 		recurrence,
 		deletion,
 		routine,
+		'routine-detail': routineDetail,
+		'routine-schedule': async () => { await routineSchedule(1440); await routineSchedule(320) },
 		'routine-board': routineBoard,
 		'deletion-list': () => deletion('list'),
 		'deletion-neighbor': () => deletion('kanban', true),
@@ -1224,6 +1648,11 @@ try {
 		'related-description-recovery': () => relatedDescription(true),
 		'duplicate-recovery': duplicateRecovery,
 		'date-shortcut': async () => { await dateShortcut(); await dateTouch() },
+		'schedule-dates': async () => {
+			await scheduleDates(1440)
+			await scheduleDates(390)
+			if (!legacy) await allDayScheduleDates()
+		},
 	}[suite]()
 	assert.deepEqual(external, [])
 } finally {
