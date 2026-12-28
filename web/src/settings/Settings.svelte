@@ -1,6 +1,15 @@
 <script lang="ts">
 	import { createQuery } from '@tanstack/svelte-query'
-	import { ArrowUpRight, Image, Mail, Monitor, KeyRound, UserRound, Shield } from '@lucide/svelte'
+	import {
+		ArrowUpRight,
+		ChevronDown,
+		Image,
+		Mail,
+		Monitor,
+		KeyRound,
+		UserRound,
+		Shield,
+	} from '@lucide/svelte'
 	import { section, sections, captions, route, type Context } from './model'
 	import { general, capabilities, message } from './service'
 	import { access, destinations } from '../management/access'
@@ -13,6 +22,8 @@
 	let zh = $derived(lang === 'zh-CN'),
 		tab = $derived(section(nav.url))
 	let names = $derived(captions(zh))
+	const moreId = $props.id()
+	let expanded = $state(false)
 	const icons = [UserRound, Image, Mail, Monitor, KeyRound, Shield]
 	const accessQuery = createQuery(() => access(session, true))
 	const info = createQuery(() => ({ ...capabilities(session), enabled: !session.guest }))
@@ -65,7 +76,17 @@
 						{/if}
 					{/each}
 				</div>
-				<div class="more">
+				<button
+					class="more-toggle"
+					aria-controls={moreId}
+					aria-expanded={expanded}
+					onclick={() => (expanded = !expanded)}
+				>
+					<strong>{zh ? '更多设置' : 'More settings'}</strong>
+					<span>{zh ? '通知、模型、存储等' : 'AI, alerts, storage…'}</span>
+					<ChevronDown size={16} />
+				</button>
+				<div class="more" id={moreId}>
 					{#each more as link}
 						<a href={link[0]} onclick={go}>{link[1]}<ArrowUpRight size={14} /></a>
 					{/each}
@@ -181,6 +202,9 @@
 	.more {
 		border-top: 1px solid var(--line);
 		padding-block: 5px;
+	}
+	.more-toggle {
+		display: none;
 	}
 	.more a {
 		color: var(--blue);
@@ -310,6 +334,35 @@
 			grid-template-columns: repeat(3, minmax(0, 1fr));
 			padding: 0;
 		}
+		.more-toggle {
+			display: flex;
+			align-items: center;
+			gap: 8px;
+			width: 100%;
+			min-height: 44px;
+			padding: 8px 10px;
+			text-align: start;
+			background: var(--paper);
+			border: 0;
+			border-top: 1px solid var(--line);
+			color: var(--ink);
+			font: inherit;
+			font-size: 0.83rem;
+			overflow-wrap: anywhere;
+		}
+		.more-toggle span {
+			margin-inline-start: auto;
+			color: var(--muted);
+		}
+		.more-toggle :global(svg) {
+			flex: none;
+		}
+		.more-toggle[aria-expanded='true'] :global(svg) {
+			transform: rotate(180deg);
+		}
+		.more-toggle[aria-expanded='false'] + .more:not(:focus-within) {
+			display: none;
+		}
 		nav a,
 		.more a {
 			justify-content: center;
@@ -333,8 +386,8 @@
 		.profile-content :global(label.check) {
 			min-height: 40px;
 		}
-		.more a {
-			font-size: 0.73rem;
+		.more {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
 		}
 		nav a :global(svg) {
 			display: none;

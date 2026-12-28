@@ -179,6 +179,27 @@
 	img {
 		object-fit: cover;
 	}
+	@media print {
+		.poster {
+			background: white;
+			color: #151c26;
+			min-height: 0;
+			border-color: currentColor;
+		}
+		.poster img,
+		.poster svg,
+		.poster .veil,
+		.poster::before,
+		.poster::after,
+		.poster .launch {
+			display: none;
+		}
+		.poster .type,
+		.poster .type small {
+			color: inherit;
+			width: 100%;
+		}
+	}
 	.hidden {
 		opacity: 0;
 	}

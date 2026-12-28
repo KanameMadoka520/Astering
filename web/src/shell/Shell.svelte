@@ -1517,7 +1517,11 @@
 		width: max(64px, 3.9rem);
 	}
 	nav:lang(en):not(.expanded) {
-		width: max(76px, 5.2rem);
+		/* Preserve whole words in the compact English menu, even with a
+		   non-overlay scrollbar. The expanded list keeps its own width. */
+		width: max(90px, calc(5.3rem + 11px));
+		scrollbar-width: thin;
+		padding-inline: 3px;
 	}
 	nav a {
 		display: flex;
