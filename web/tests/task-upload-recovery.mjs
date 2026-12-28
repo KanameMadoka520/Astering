@@ -9,6 +9,10 @@ const {
 	APP_EVIDENCE: folder,
 	APP_VERSION: version,
 	UPLOAD_OBSERVE: observe,
+	UPLOAD_PHONE_RETRY: phoneRetry,
+	UPLOAD_DIRECT_RETRY: directRetry,
+	UPLOAD_PDF_PREVIEW: pdfPreview,
+	UPLOAD_BOARD_RATE: boardRate,
 	SYNTHETIC_LAB_LOGIN: password,
 	BROWSER_PATH: executablePath,
 } = process.env
@@ -18,7 +22,10 @@ assert(password && !process.env.DATABASE_URL)
 const api = base + '/api/v2'
 const legacy = version === 'legacy'
 const expect = baseExpect.configure({ timeout: 10000 })
-const browser = await chromium.launch({ executablePath })
+const browser = await chromium.launch({
+	executablePath,
+	channel: pdfPreview === '1' ? 'chromium' : undefined,
+})
 const remote = []
 const picture = {
 	name: 'uncertain-task-image.png',
@@ -32,18 +39,25 @@ const note = {
 }
 const button = (where, name) => where.getByRole('button', { name, exact: true })
 
-async function actor(width, username = 'reader') {
-	const phone = width === 390
+async function actor(width, username = 'reader', height = 900) {
+	const phone = width <= 390
 	const context = await browser.newContext({
 		locale: 'en-US',
-		viewport: { width, height: 900 },
+		viewport: { width, height },
 		hasTouch: phone,
 		isMobile: phone,
 		serviceWorkers: 'block',
 	})
 	await context.route('**/*', (route) => {
-		if (new URL(route.request().url()).origin === base) return route.continue()
-		remote.push('outbound browser request')
+		const url = new URL(route.request().url())
+		if (url.origin === base) return route.continue()
+		if (
+			pdfPreview === '1' &&
+			((url.protocol === 'chrome-extension:' && url.hostname === 'mhjfbmdgcfjbbpaeojofohoefgiehjai') ||
+				(url.protocol === 'chrome:' && url.hostname === 'resources'))
+		)
+			return route.continue()
+		remote.push(url.protocol + ' ' + url.hostname)
 		return route.abort()
 	})
 	await context.routeWebSocket('**/*', (socket) => socket.close())
@@ -78,7 +92,22 @@ async function actor(width, username = 'reader') {
 	const press = (node) => (phone ? node.tap() : node.click())
 	const shot = (name) => page.screenshot({ path: join(folder, name + '-' + width + '.png') })
 	const file = (path) => context.request.get(api + path, { headers: { Authorization: 'Bearer ' + token } })
-	return { context, page, send, press, shot, file }
+	const upload = (path, file) =>
+		context.request.post(api + path, {
+			headers: { Authorization: 'Bearer ' + token },
+			multipart: { files: file },
+		})
+	return { context, page, send, press, shot, file, upload }
+}
+
+async function readyToOpen(page, press, target) {
+	const reload = page.getByRole('button', { name: /^Reload (?:this )?page$/ }).filter({ visible: true }).first()
+	await expect(target.or(reload).first()).toBeVisible()
+	if (await reload.isVisible()) {
+		console.log(version, 'used the startup reload control once')
+		await press(reload)
+	}
+	await expect(target).toBeVisible()
 }
 
 async function choose(user, surface, files, reopenEditor = true) {
@@ -289,25 +318,27 @@ async function accountIsolation() {
 	}
 }
 
-async function measured(width) {
+async function measured(width, fromBoard = false) {
 	const actorAtWidth = await actor(width)
-	const { page, context, send, shot } = actorAtWidth
+	const { page, context, send, shot, press } = actorAtWidth
 	try {
 		const project = await send('/projects', 'POST', { title: 'Measured task transfer' }, 201)
+		const projectPath = '/projects/' + project.id
+		const { views } = await send(projectPath)
+		const board = views.find(({ view_kind }) => view_kind === 'kanban')
 		const task = await send(
-			'/projects/' + project.id + '/tasks',
+			projectPath + '/tasks',
 			'POST',
-			{ title: 'Measure exact bytes' },
+			{ title: 'Measure exact bytes', bucket_id: board.default_bucket_id },
 			201,
 		)
 		const endpoint = '/tasks/' + task.id
-		await page.goto(base + endpoint)
-		const entry = button(page, legacy ? 'Add Attachments' : 'Upload')
-		if (legacy) {
-			const reload = button(page, 'Reload page')
-			await expect(entry.or(reload).first()).toBeVisible()
-			if (await reload.isVisible()) await actorAtWidth.press(reload)
-		}
+		const detail = fromBoard ? taskDrawer(page) : page
+		const entry = button(detail, legacy ? 'Add Attachments' : 'Upload')
+		const card = boardCard(page, task)
+		await page.goto(base + (fromBoard ? projectPath + '/' + board.id : endpoint))
+		await readyToOpen(page, press, fromBoard ? card : entry)
+		if (fromBoard) await press(card)
 		await expect(entry).toBeVisible()
 		const cdp = await context.newCDPSession(page)
 		await cdp.send('Network.enable')
@@ -353,17 +384,404 @@ async function measured(width) {
 		assert.equal(saved.file.size, file.buffer.length)
 		const downloaded = await actorAtWidth.file(endpoint + '/attachments/' + saved.id)
 		assert.deepEqual(await downloaded.body(), file.buffer)
+		await cdp.send('Network.emulateNetworkConditions', {
+			offline: false,
+			latency: 0,
+			downloadThroughput: -1,
+			uploadThroughput: -1,
+		})
 		await cdp.detach()
-		console.log(version, width, 'live rate unoccluded, completed 100% average and real file bytes verified')
+		if (fromBoard) {
+			if (!legacy) await press(button(modal, 'Done'))
+			const attachment = attachmentName(detail, file.name)
+			await expect(attachment).toBeVisible()
+			const detailUrl = page.url()
+			const reloadProblems = new Set()
+			const logFailure = (request) => {
+				const url = new URL(request.url())
+				if (url.origin !== base) return
+				const source = url.pathname.includes('/assets/') ? 'asset' : url.pathname.replace(/\d+/g, ':id')
+				reloadProblems.add(source + ' ' + request.failure()?.errorText)
+			}
+			page.on('requestfailed', logFailure)
+			await page.reload()
+			const retry = page.getByRole('main').getByRole('button', { name: 'Retry', exact: true }).filter({ visible: true }).first()
+			try {
+				await expect(attachment.or(retry).first()).toBeVisible()
+				if (await retry.isVisible()) {
+					console.log(version, width, 'used the task reload retry control once')
+					await press(retry)
+				}
+				await expect(attachment).toBeVisible()
+			} finally {
+				page.off('requestfailed', logFailure)
+				if (reloadProblems.size) console.log(version, width, 'task reload failures', [...reloadProblems])
+			}
+			await expect(page).toHaveURL(detailUrl)
+			assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+			await shot('task-upload-rate-after-reload')
+		}
+		console.log(version, width, 'live rate unoccluded, completed 100% average and real file bytes verified',
+			fromBoard ? 'from the actual board dialog with reload PASS' : 'from the direct task page')
 	} finally {
 		await context.close()
 	}
 }
 
+function boardCard(page, task) {
+	return legacy
+		? page.locator('.kanban .bucket .tasks').getByRole('link', { name: task.title, exact: true })
+		: page.locator(`[data-open="${task.id}"]`)
+}
+
+function taskDrawer(page) {
+	return page.locator(legacy ? 'dialog.task-detail-view-modal[open]' : 'dialog.detail[open]')
+}
+
+function attachmentName(root, name) {
+	return root.locator(legacy ? '.attachments .files .attachment .filename' : '.files .file .name')
+		.filter({ hasText: name })
+}
+
+async function clearLegacyTransfer(page, press) {
+	const close = page.locator('.global-notification .notification-close:visible')
+	for (let remaining = 2; remaining > 0 && await close.count(); remaining--) {
+		const control = close.first()
+		try {
+			if (await page.evaluate(() => navigator.maxTouchPoints > 0)) await control.tap({ timeout: 2400 })
+			else await control.click({ timeout: 2400 })
+		} catch (error) {
+			// The legacy notification can expire while its animated close button is settling.
+			if (await close.count()) throw error
+		}
+	}
+	const center = page.locator('.upload-center')
+	const collapsed = center.locator('.upload-center-heading[aria-expanded="false"]')
+	if (await collapsed.isVisible()) await press(collapsed)
+	await press(button(center, 'Clear finished uploads'))
+	await expect(center).toHaveCount(0)
+}
+
+async function retryUpload(width, fromBoard = true) {
+	const height = width === 320 ? 740 : 844
+	const owner = await actor(width, 'reader', height)
+	const { page, send, press, shot } = owner
+	const title = 'Attachment retry from ' + (fromBoard ? 'a board' : 'a direct task')
+	const original = {
+		name: 'phone-retry.bin',
+		mimeType: 'application/octet-stream',
+		buffer: Buffer.from([0, 1, 200, 125, 255, 91]),
+	}
+	try {
+		const project = await send('/projects', 'POST', { title: 'Board upload retry ' + width }, 201)
+		const projectPath = '/projects/' + project.id
+		const { views } = await send(projectPath)
+		const board = views.find(({ view_kind }) => view_kind === 'kanban')
+		const task = await send(
+			projectPath + '/tasks',
+			'POST',
+			{
+				title,
+				bucket_id: board.default_bucket_id,
+			},
+			201,
+		)
+		const endpoint = '/tasks/' + task.id
+		const path = endpoint + '/attachments'
+		const boardPath = projectPath + '/' + board.id
+		const boardUrl = base + boardPath
+		const exact = (relative) => (url) => new URL(url).pathname === '/api/v2' + relative
+		const requests = []
+		await page.route(exact(path), async (route) => {
+			const request = route.request()
+			if (request.method() !== 'POST') return route.continue()
+			const result = requests.length ? await route.fetch() : undefined
+			requests.push(result?.status() ?? 500)
+			if (result) return route.fulfill({ response: result })
+			// This deliberately stops before the real server. The UI only sees HTTP 500.
+			return route.fulfill({ status: 500, json: { message: 'Temporary upload failure' } })
+		})
+		const card = boardCard(page, task)
+		const detail = fromBoard ? taskDrawer(page) : page
+		const entry = button(detail, legacy ? 'Add Attachments' : 'Upload')
+		const storedFile = (root) => attachmentName(root, original.name)
+		await page.goto(fromBoard ? boardUrl : base + endpoint)
+		await readyToOpen(page, press, fromBoard ? card : entry)
+		if (fromBoard) {
+			await press(card)
+			await expect(detail).toBeVisible()
+		}
+		await expect(entry).toBeVisible()
+		await page.evaluate(() => (window.uploadBoardDocument = true))
+		const overlay = await choose(owner, 'files', original)
+		if (legacy) {
+			const failure = detail.locator('.attachment-upload-status .upload-row').first()
+			await expect(failure).toHaveAttribute('data-stage', 'error')
+			await expect(failure).toContainText('HTTP 500')
+			await shot('phone-upload-rejected')
+			assert.deepEqual(requests, [500])
+			assert.equal((await send(endpoint)).attachments?.length ?? 0, 0)
+			await choose(owner, 'files', original)
+			await expect(failure).toHaveAttribute('data-stage', 'done')
+		} else {
+			await expect(overlay.getByText('No reliable receipt.', { exact: false })).toBeVisible()
+			await expect(button(overlay, 'Retry files not uploaded')).toHaveCount(0)
+			await shot('phone-upload-rejected')
+			assert.deepEqual(requests, [500])
+			assert.equal((await send(endpoint)).attachments?.length ?? 0, 0)
+			await press(button(overlay, 'Check task attachments'))
+			await expect(
+				overlay.getByRole('status').filter({ hasText: 'No task attachments match this name and size.' }),
+			).toBeVisible()
+			assert.deepEqual(requests, [500])
+			const repeat = button(overlay, 'Upload this file again anyway')
+			await shot('phone-upload-checked')
+			await press(repeat)
+			await expect(overlay.getByRole('status')).toContainText('Uploaded 1 / 1')
+			await press(button(overlay, 'Done'))
+			await expect(overlay).toHaveCount(0)
+			await expect(entry).toBeFocused()
+		}
+		assert.deepEqual(requests, [500, 201])
+		await expect(storedFile(detail)).toBeVisible()
+		const records = (await send(endpoint)).attachments
+		assert.equal(records.length, 1)
+		assert.deepEqual(await (await owner.file(path + '/' + records[0].id)).body(), original.buffer)
+		await shot('phone-upload-persisted')
+		if (fromBoard) {
+			if (legacy) {
+				await clearLegacyTransfer(page, press)
+				await press(detail.locator('.task-view .task-properties .close'))
+			} else await press(button(detail, 'Close'))
+			await expect(page).toHaveURL(boardUrl)
+			await expect(detail).toHaveCount(0)
+			if (!legacy) await expect(card).toBeFocused()
+			await press(card)
+			await expect(storedFile(detail)).toBeVisible()
+			assert.equal(await page.evaluate(() => window.uploadBoardDocument), true)
+			assert.deepEqual(requests, [500, 201])
+			assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+			await shot('phone-upload-reopened')
+		}
+		const detailUrl = page.url()
+		await page.reload()
+		await expect(storedFile(detail)).toBeVisible()
+		await expect(page).toHaveURL(detailUrl)
+		assert.deepEqual(requests, [500, 201])
+		if (width === 320) {
+			await send(projectPath + '/users', 'POST', { username: 'visitor', permission: 0 }, 201)
+			const reader = await actor(width, 'visitor', height)
+			try {
+				await reader.page.goto(base + endpoint)
+				await expect(storedFile(reader.page)).toBeVisible()
+				await expect(button(reader.page, legacy ? 'Add Attachments' : 'Upload')).toHaveCount(0)
+				assert.equal((await reader.upload(path, original)).status(), 403)
+				assert.equal((await send(endpoint)).attachments.length, 1)
+			} finally {
+				await reader.context.close()
+			}
+		}
+		console.log(
+			version,
+			width,
+			fromBoard
+				? 'phone board upload 500, explicit retry, byte readback and same-document reopen PASS'
+				: 'direct task upload 500, explicit retry, exact bytes and reload PASS',
+		)
+	} finally {
+		await owner.context.close()
+	}
+}
+
+async function attachmentPdf(width) {
+	const owner = await actor(width, 'reader', width === 390 ? 844 : 900)
+	const { page, send, press, shot } = owner
+	const original = {
+		name: 'task-document.pdf',
+		mimeType: 'application/pdf',
+		buffer: await readFile(new URL('../../frontend/tests/fixtures/test.pdf', import.meta.url)),
+	}
+	try {
+		const project = await send('/projects', 'POST', { title: 'Task PDF preview project' }, 201)
+		const task = await send(
+			'/projects/' + project.id + '/tasks',
+			'POST',
+			{ title: 'Read an attached PDF' },
+			201,
+		)
+		const endpoint = '/tasks/' + task.id
+		await page.goto(base + endpoint)
+		const upload = button(page, legacy ? 'Add Attachments' : 'Upload')
+		await readyToOpen(page, press, upload)
+		const transfer = await choose(owner, 'files', original)
+		if (legacy)
+			await expect(page.locator('.attachment-upload-status .upload-row').first()).toHaveAttribute(
+				'data-stage',
+				'done',
+			)
+		else {
+			await expect(transfer.getByRole('status')).toContainText('Uploaded 1 / 1')
+			await press(button(transfer, 'Done'))
+		}
+		const buttonToPreview = button(page, original.name)
+		await shot('task-pdf-stored')
+		const [attachment] = (await send(endpoint)).attachments
+		const attachmentPath = endpoint + '/attachments/' + attachment.id
+		assert.equal(attachment.file.size, original.buffer.length)
+		await expect(buttonToPreview).toBeVisible()
+		if (legacy) await clearLegacyTransfer(page, press)
+
+		let downloads = 0
+		page.on('download', () => downloads++)
+		const bad = !legacy && width === 1440
+		if (bad) {
+			let once = true
+			await page.route(
+				(url) => new URL(url).pathname === '/api/v2' + attachmentPath,
+				(route) => {
+					if (!once || route.request().method() !== 'GET') return route.continue()
+					once = false
+					return route.fulfill({ contentType: 'text/html', body: '<p>Unexpected HTML response</p>' })
+				},
+			)
+		}
+		await press(buttonToPreview)
+		const preview = legacy
+			? page.getByRole('dialog', { name: 'PDF preview', exact: false })
+			: page.getByRole('dialog', { name: original.name, exact: true })
+		const frame = legacy ? page.locator('iframe.pdf-preview-iframe') : preview.locator('iframe')
+		const close = legacy ? preview.locator('.modal-container > .close') : button(preview, 'Close')
+		const expectFallback = async () => {
+			await expect(preview.getByRole('status')).toContainText('This browser cannot display PDFs here.')
+			await expect(frame).toHaveCount(0)
+			const download = page.waitForEvent('download')
+			await press(button(preview, 'Download original'))
+			assert.deepEqual(await readFile(await (await download).path()), original.buffer)
+			await shot('task-pdf-download-fallback')
+			await press(close)
+			await expect(buttonToPreview).toBeFocused()
+		}
+		const supportsInline = await page.evaluate(() => navigator.pdfViewerEnabled)
+		if (!supportsInline && !legacy) {
+			assert.equal(downloads, 0)
+			await expectFallback()
+			console.log(
+				version,
+				width,
+				'browser without an inline PDF viewer downloads the exact original on request PASS',
+			)
+			return
+		}
+		if (bad) {
+			await expect(preview.getByRole('alert')).toBeVisible()
+			await expect(frame).toHaveCount(0)
+			await expect(page.getByText('Unexpected HTML response', { exact: true })).toHaveCount(0)
+			await shot('task-pdf-invalid-response')
+			await press(button(preview, 'Retry'))
+		}
+		await expect(frame).toBeVisible()
+		const source = await frame.getAttribute('src')
+		assert.match(source, /^blob:/)
+		const media = await page.evaluate(async (source) => {
+			const data = await (await fetch(source)).blob()
+			return { type: data.type, bytes: [...new Uint8Array(await data.arrayBuffer())] }
+		}, source)
+		assert.equal(media.type, 'application/pdf')
+		assert.deepEqual(Buffer.from(media.bytes), original.buffer)
+		if (supportsInline) {
+			await expect.poll(async () => (await frame.boundingBox())?.height).toBeGreaterThan(400)
+			await expect.poll(async () => {
+				const screenshot = await frame.screenshot({ animations: 'disabled' })
+				return page.evaluate(async (data) => {
+					const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (v) => v.charCodeAt(0))], { type: 'image/png' }))
+					const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
+					const ctx = canvas.getContext('2d')
+					ctx.drawImage(bitmap, 0, 0)
+					bitmap.close()
+					const { data: pixels } = ctx.getImageData(0, 0, canvas.width, canvas.height)
+					let white = 0
+					for (let y = Math.floor(canvas.height * 0.2); y < canvas.height * 0.9; y += 3) {
+						for (let x = Math.floor(canvas.width * 0.1); x < canvas.width * 0.9; x += 3) {
+							const pixel = (y * canvas.width + x) * 4
+							if (pixels[pixel] > 245 && pixels[pixel + 1] > 245 && pixels[pixel + 2] > 245) white++
+						}
+					}
+					return white
+				}, screenshot.toString('base64'))
+			}, { timeout: 8000, message: 'white native PDF page painted inside the otherwise dark viewer' }).toBeGreaterThan(150)
+		}
+		if (supportsInline) assert.equal(downloads, 0)
+		await page.screenshot({
+			path: join(folder, 'task-pdf-preview-' + width + '.png'),
+			animations: 'disabled',
+		})
+		if (legacy && width === 390) {
+			const backdrop = await preview.locator('.modal-container').evaluate((node) => {
+				for (const y of [2, innerHeight / 2, innerHeight - 2]) {
+					for (const x of [2, innerWidth / 2, innerWidth - 2]) {
+						if (document.elementFromPoint(x, y) === node) return { x, y }
+					}
+				}
+				return null
+			})
+			if (backdrop) await page.touchscreen.tap(backdrop.x, backdrop.y)
+			else await preview.dispatchEvent('cancel', { cancelable: true })
+			console.log(
+				version,
+				width,
+				'old PDF dismiss uses',
+				backdrop ? 'a touch on the backdrop' : 'the native dialog cancel event',
+			)
+		} else await press(close)
+		await expect(frame).toHaveCount(0)
+		assert.equal(
+			await page.evaluate(
+				async (source) =>
+					fetch(source).then(
+						() => true,
+						() => false,
+					),
+				source,
+			),
+			false,
+		)
+		if (!legacy) await expect(buttonToPreview).toBeFocused()
+		if (supportsInline) assert.equal(downloads, 0)
+		console.log(
+			version,
+			width,
+			'authorized PDF preview typed blob matches original bytes and is released on close PASS',
+		)
+		if (!legacy && width === 390) {
+			await page.evaluate(() => Object.defineProperty(navigator, 'pdfViewerEnabled', { value: false }))
+			await press(buttonToPreview)
+			await expectFallback()
+			assert.equal(downloads, 1)
+			console.log(
+				version,
+				width,
+				'simulated missing native PDF viewer yields one explicit exact download PASS',
+			)
+		}
+	} finally {
+		await owner.context.close()
+	}
+}
+
 try {
-	for (const width of [1440, 390]) await flow(width)
-	if (!legacy && observe !== '1') await accountIsolation()
-	if (observe !== '1') for (const width of [1440, 390]) await measured(width)
+	if (phoneRetry === '1') {
+		for (const width of [320, 390]) await retryUpload(width)
+	} else if (directRetry === '1') {
+		await retryUpload(1440, false)
+	} else if (pdfPreview === '1') {
+		for (const width of [1440, 390]) await attachmentPdf(width)
+	} else if (boardRate === '1') {
+		for (const width of [1440, 390]) await measured(width, true)
+	} else {
+		for (const width of [1440, 390]) await flow(width)
+		if (!legacy && observe !== '1') await accountIsolation()
+		if (observe !== '1') for (const width of [1440, 390]) await measured(width)
+	}
 	assert.deepEqual(remote, [])
 } finally {
 	await browser.close()

@@ -17,7 +17,12 @@ def main():
     parser.add_argument('output', type=Path)
     parser.add_argument('web', type=Path)
     parser.add_argument('--version', choices=('legacy', 'candidate', 'both'), default='both')
-    parser.add_argument('--observe', action='store_true')
+    scenario = parser.add_mutually_exclusive_group()
+    scenario.add_argument('--observe', action='store_true')
+    scenario.add_argument('--phone-retry', action='store_true')
+    scenario.add_argument('--direct-retry', action='store_true')
+    scenario.add_argument('--pdf-preview', action='store_true')
+    scenario.add_argument('--board-rate', action='store_true')
     args = parser.parse_args()
     verify_lab()
     os.umask(0o077)
@@ -37,6 +42,10 @@ def main():
             env = browser_env(lab, 'chromium')
             env.update(LAB_ORIGIN=origin, LAB_DATABASE=db, APP_EVIDENCE=str(evidence),
                        APP_VERSION=version, UPLOAD_OBSERVE=str(int(args.observe)),
+                       UPLOAD_PHONE_RETRY=str(int(args.phone_retry)),
+                       UPLOAD_DIRECT_RETRY=str(int(args.direct_retry)),
+                       UPLOAD_PDF_PREVIEW=str(int(args.pdf_preview)),
+                       UPLOAD_BOARD_RATE=str(int(args.board_rate)),
                        SYNTHETIC_LAB_LOGIN=os.environ['LAB_LOGIN'])
             result = subprocess.run(['node', 'tests/' + script.name], cwd=ROOT / 'web', env=env, timeout=160)
         results.append(result.returncode)

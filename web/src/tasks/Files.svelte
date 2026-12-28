@@ -2,7 +2,7 @@
 	import { openView } from '../core/viewLoader'
 	import { shortcut } from '../board/shortcut'
 	import { refreshTaskLists } from '../filters/access'
-	import { onDestroy } from 'svelte'
+	import { onDestroy, tick } from 'svelte'
 	import { HardDrive, Paperclip, Image, Download, Upload, Unlink, ImageOff } from '@lucide/svelte'
 	import * as api from '@sdk/sdk.gen'
 	import type { DriveFile, TaskAttachment } from '@sdk/types.gen'
@@ -10,7 +10,7 @@
 	import type { Card } from '../board/hierarchy'
 	import type { BoardModel } from '../board/model.svelte'
 	import { size, entry } from '../drive/model'
-	import { downloadBlob, invalidateDrive } from '../drive/service'
+	import { downloadBlob, guard, invalidateDrive } from '../drive/service'
 	import { isPhoto as image } from './media'
 	import Modal from '../drive/Modal.svelte'
 	let { session, task, board }: { session: Session; task: Card; board: BoardModel } = $props()
@@ -29,10 +29,13 @@
 	})
 	let display = $state.raw<TaskAttachment>(),
 		preview = $state('')
+	let previewAttempt = $state(0)
+	let previewButton: HTMLButtonElement | undefined
 	let note = $state(''),
 		error = $state(''),
 		busy = $state(false)
 	let input = $state<HTMLInputElement>()
+	let uploadButton = $state<HTMLButtonElement>()
 	let key = $derived('task:' + task.id)
 	let disabled = $derived(busy || board.pending.has(key))
 	let attachments = $derived(task.attachments ?? [])
@@ -40,6 +43,27 @@
 	const life = new AbortController()
 	onDestroy(() => life.abort())
 	$effect(() => (busy ? board.props.guard?.(() => false) : undefined))
+	const pdfType = 'application/pdf'
+	const binary = 'application/octet-stream'
+	function isPdf(attachment: TaskAttachment) {
+		const mime = attachment.file?.mime?.toLowerCase()
+		return mime === pdfType || ((!mime || mime === binary) && /\.pdf$/i.test(attachment.file?.name ?? ''))
+	}
+	function openPreview(attachment: TaskAttachment, trigger: HTMLButtonElement) {
+		previewButton = trigger
+		display = attachment
+	}
+	async function closePreview() {
+		const trigger = previewButton
+		previewButton = undefined
+		display = undefined
+		await tick()
+		if (!display && !life.signal.aborted && trigger?.isConnected) trigger.focus({ preventScroll: true })
+	}
+	$effect.pre(() => {
+		const current = display
+		if (current && !attachments.some((file) => file.id === current.id)) display = undefined
+	})
 	function failed() {
 		error = zh ? '未能确认操作。请先核对附件列表。' : 'Action unconfirmed. Check the attachment list.'
 	}
@@ -54,6 +78,14 @@
 			...keys.map((queryKey) => session.cache.invalidateQueries({ queryKey })),
 			invalidateDrive(session),
 		])
+	}
+	async function closeUpload(refetch = true) {
+		const trigger = uploadButton
+		files = undefined
+		await tick()
+		if (!files && writable && !life.signal.aborted && trigger?.isConnected)
+			trigger.focus({ preventScroll: true })
+		if (refetch && !life.signal.aborted) await refresh()
 	}
 	async function fromDrive(rows: DriveFile[]) {
 		if (disabled || !writable) return
@@ -161,30 +193,48 @@
 	$effect(() => {
 		const current = display
 		if (!current) return
+		previewAttempt
+		const pdf = isPdf(current)
+		if (pdf && navigator.pdfViewerEnabled === false) {
+			preview = 'unsupported'
+			return
+		}
 		const controller = new AbortController()
+		const signal = AbortSignal.any([controller.signal, session.signal, life.signal])
+		const client = session.client
+		const scope = path(current)
 		let url = ''
 		preview = ''
-		api
-			.taskAttachmentsPreview({
-				client: session.client,
-				path: path(current),
-				query: { size: 'xl' },
-				parseAs: 'blob',
-				signal: controller.signal,
-			})
-			.then(({ data }) => {
-				if (controller.signal.aborted) return
-				if (!(data instanceof Blob) || data.type !== 'image/jpeg') throw Error()
-				url = URL.createObjectURL(data)
+		signal.addEventListener(
+			'abort',
+			() => {
+				if (url) URL.revokeObjectURL(url)
+			},
+			{ once: true },
+		)
+		async function load() {
+			try {
+				const request = { client, path: scope, parseAs: 'blob' as const, signal }
+				const { data } = pdf
+					? await api.taskAttachmentsDownload({ ...request, cache: 'no-store' })
+					: await api.taskAttachmentsPreview({ ...request, query: { size: 'xl' } })
+				guard(session, signal)
+				if (!(data instanceof Blob)) throw Error()
+				if (pdf) {
+					// The download endpoint sends PDFs as binary attachments.
+					// Verify the file header before assigning an inline content type.
+					if ((data.type !== pdfType && data.type !== binary) || (await data.slice(0, 5).text()) !== '%PDF-')
+						throw Error()
+					guard(session, signal)
+				} else if (data.type !== 'image/jpeg') throw Error()
+				url = URL.createObjectURL(pdf ? data.slice(0, data.size, pdfType) : data)
 				preview = url
-			})
-			.catch(() => {
-				if (!controller.signal.aborted) preview = 'failed'
-			})
-		return () => {
-			controller.abort()
-			if (url) URL.revokeObjectURL(url)
+			} catch {
+				if (!signal.aborted) preview = 'failed'
+			}
 		}
+		void load()
+		return () => controller.abort()
 	})
 </script>
 
@@ -206,7 +256,13 @@
 						note = ''
 					}}
 				/>
-				<button class="ba-control" {disabled} {@attach shortcut('attach')} onclick={() => input?.click()}>
+				<button
+					bind:this={uploadButton}
+					class="ba-control"
+					{disabled}
+					{@attach shortcut('attach')}
+					onclick={() => input?.click()}
+				>
 					<Upload size={15} />{zh ? '上传附件' : 'Upload'}
 				</button>
 				{#if !session.guest}<button class="ba-control" {disabled} onclick={() => (picker = true)}>
@@ -221,8 +277,10 @@
 			{const name = $derived(file.file?.name ?? '#' + file.id)}
 			<div class="file">
 				<div class="name">
-					{#if image(file)}
-						<button class="title" title={name} onclick={() => (display = file)}><bdi>{name}</bdi></button>
+					{#if image(file) || isPdf(file)}
+						<button class="title" title={name} onclick={(event) => openPreview(file, event.currentTarget)}>
+							<bdi>{name}</bdi>
+						</button>
 					{:else}
 						<bdi>{name}</bdi>
 					{/if}
@@ -294,11 +352,24 @@
 			<button class="action solid" {disabled} onclick={detach}>{zh ? '确认移除' : 'Detach'}</button>{/snippet}
 	</Modal>
 {:else if display}
-	<Modal {lang} title={display.file?.name ?? ''} kicker="PREVIEW" wide close={() => (display = undefined)}>
-		{#if preview === 'failed'}<p role="alert">
+	<Modal {lang} title={display.file?.name ?? ''} kicker="PREVIEW" wide close={closePreview}>
+		{#if preview === 'unsupported'}<p role="status">
+				{zh
+					? '此浏览器不能内嵌显示 PDF。可以下载原件。'
+					: 'This browser cannot display PDFs here. Download the original.'}
+			</p>
+		{:else if preview === 'failed'}<p role="alert">
 				{zh ? '预览不可用，可以下载原件。' : 'No preview. Download the original instead.'}
 			</p>
-		{:else if preview}<img src={preview} alt={display.file?.name ?? ''} />
+			{#if isPdf(display)}<button class="action" onclick={() => (previewAttempt += 1)}>
+					{zh ? '重试' : 'Retry'}
+				</button>{/if}
+		{:else if preview}
+			{#if isPdf(display)}
+				<iframe src={preview} title={display.file?.name ?? 'PDF'} referrerpolicy="no-referrer"></iframe>
+			{:else}
+				<img src={preview} alt={display.file?.name ?? ''} />
+			{/if}
 		{:else}<p role="status">{zh ? '正在读取预览…' : 'Loading preview…'}</p>{/if}
 		{#snippet footer()}<button class="action" disabled={busy} onclick={() => display && download(display)}>
 				<Download size={16} />{zh ? '下载原件' : 'Download original'}
@@ -320,17 +391,20 @@
 			onattached={() => {
 				note = zh ? '附件已保存至任务和个人网盘。' : 'Saved to the task and your Drive.'
 			}}
-			onclose={() => {
-				files = undefined
-				void refresh()
-			}}
+			onclose={() => closeUpload()}
 		/>
-	{:catch}<button class="action" onclick={() => (files = undefined)}>
+	{:catch}<button class="action" onclick={() => closeUpload(false)}>
 			{zh ? '上传暂时不可用，关闭' : 'Upload unavailable. Close'}
 		</button>{/await}
 {/if}
 
 <style>
+	iframe {
+		display: block;
+		width: 100%;
+		height: 70dvh;
+		border: 0;
+	}
 	.files {
 		margin-block: 18px;
 		border-top: 1px solid var(--line);
