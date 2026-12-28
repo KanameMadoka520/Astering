@@ -1,0 +1,140 @@
+# 工作台布局、任务和地形复验
+
+2026-12-28 在 Linux 隔离实验室验证。工作树基点在最终取样时为 `242d5ba22`，包含尚未提交的工作台改动和并行开发中的其他页面。前端为 Vite 8.4.6 优化构建，后端使用本地 Rust 档位 `gate106`。以下路径相对 `/opt/astering/worklogs/a3`。没有使用线上账户、线上数据或参考网站截图作为工作台素材。
+
+## 构图取舍
+
+- `dash107/journey/chromium/base-1440-initial.png` 和 `base-320-initial.png` 保留改动前的 Svelte 首页。首次进入时，地图自动启动三维，未选站时首页左侧缺少首项。任务仅展示八项，堆积的过期任务可能挡住今天的安排。
+- `dash108/journey/chromium/{1440-home,390-home,320-home}.png` 是第一轮。用真实日期、首项和黄底项目入口组成左栏，右侧放白模航线。窄屏让出横向空间给任务，地图下移。检查发现默认项目和首项可能归属不同，手机地图还重复显示截断的项目名。
+- `dash113/journey/chromium/{1440-home,390-home,320-home}.png` 是选定构图。首项若在三站内，默认高亮该站。首项来自其他项目时，在任务下面单列来源。黄底入口带定位符、站号和项目名，宽屏附「打开项目」。站点仍按收藏优先、同组最近更新取三个，避免把任务顺序伪装成项目热度。手机只显示站号和引线，完整名称可在列表读取。`320-list.png` 显示三个站点与全部项目入口，`320-readonly.png` 覆盖跨年和地图外的长标题。
+- 保留原有地图设置、服务器指标、指南和项目索引。新任务通过已有快速添加与预览流程提交，成功后转入任务详情。与旧版 Vue 的首页内成功提示不同，返回用浏览器后退。日期和分组使用账户时区，兼容旧 `workspaceTaskView`，后续只按账户保存视图偏好。标签链接默认进入全部待办。工作台保存筛选只作用于未指定项目和标签的全部视图。地图收起后不启动地形。
+
+## 交互和异常
+
+[工作台](../../web/src/workspace/Dashboard.svelte) 通过[查询及日期模块](../../web/src/workspace/dashboard.ts) 使用生成 SDK。每页八项，按截止日期升序和任务 ID 降序排列。今天和逾期是独立的自然日查询。翻页临时保留同范围的上一页，切换标签、时间范围或项目时不沿用旧数。无权访问时不显示此前的任务和数量，并清除其他工作台缓存页。定位信息只保留在当前会话的内存中，浏览器历史状态只写随机标记。
+
+[专用浏览器脚本](../../web/tests/dashboard-design.mjs) 使用合成账户、三个收藏项目和十二项任务。包含一项昨天到期、三项今天到期、跨年与未定日期、长中英文和不同优先级。浏览器时区为上海，测试账户使用 GMT。浮层、项目、用户和任务均为合成数据，截图与视频遮去实际负载数值。浏览器禁用 Service Worker，测试不代表 PWA 离线安装。
+
+| 检查 | 结果与证据 |
+| --- | --- |
+| 视口和语言 | `dash113/visual-{chromium,webkit,firefox}.log`。宽度 320、360、390、430、768、844 横屏、1024、1280、1366、1440、1920、2560。含英文星辰、浅色、深色、字体 125%、150%、200% 与 Chromium 强制颜色。受测容器无横向溢出，地图按钮矩形不相交。字体尺寸模拟不等同于设备浏览器整体缩放。 |
+| 三维 | Chromium 153.0.8010.12 和 WebKit 26.6 在 1440、390、320 均从静态切至实时画布。Firefox 155.0 在本环境未取得 WebGL，保留静态和列表。对应 `journey/引擎名/*-live.png` 或 `*-fallback.png`。 |
+| 任务和返回 | `dash113/actions2-chromium.log`、`actions4-webkit.log`、`actions2-firefox.log`。方向键、选站、切换日期、翻页、项目与任务直达、浏览器后退恢复焦点与滚动、完成及新增的接口回读、标签和保存筛选。 |
+| 空态、只读与撤权 | `dash113/roles2-chromium.log`。独立账户分享只读项目，验证无完成按钮。移除共享成员后分别检查整页重载和未刷新页面中重新选站，两者均不再显示旧标题、任务和数量。 |
+| 失败恢复 | `dash113/failure2-chromium.log`。拦截三维模块并取消，迟到资源不创建上下文。模拟拒绝 WebGL 后可重试。2G、节省流量、图片失败保留 SVG 选站。自动模式尊重减少动态，明确选择自动或精细时重载进入实时。断网和未确认的写入不重发，503 翻页保留上一页，403 清空。重试恢复焦点，切换日期取消在途翻页，无效链接不发宽泛任务查询。 |
+
+早期 `dash109/failure-chromium.log` 暴露重试后焦点丢失。替换被移除按钮的焦点处理后，`dash110/failure2-chromium.log` 通过。早期测试还修订了选项值、编辑成功后的路由预期、已取消请求的拦截器和过宽的测试定位。WebKit 快速新增后立即硬导航的异常单独保留在 `dash113/actions3-webkit.log`。其错误来自旧任务详情页的评论和反应请求。常规浏览器后退通过。额外的 `unload` 用例保留原始强制跳转与零页面异常断言，不能把后退通过当作硬导航问题已经解决。
+
+## 取样与限制
+
+`dash113/build.log` 优化构建通过，保留 Three.js 单块压缩前超过 500 kB 的构建提示。另一个页面的预览函数签名变更曾导致整站类型错误，修复后 `dash113/typecheck-final.log` 为 0 错误、0 警告。`test.log` 的 `pnpm test --maxWorkers=1` 通过 100 个文件、1,144 项测试。`format.log` 记录四个代码文件的 Prettier 检查。首轮和复验日志分别保留。
+
+对比 `dash107/baseline2-chromium.log` 与 `dash113/profile-chromium.log`。均为本机回环服务、同样的合成工作台，每个冷测新开浏览器上下文，热测在同页刷新。首项时间从导航开始到真实首项插入后的一次帧回调与定时器。地图时间同样测静态图载入或实时画布出现。两个状态的含义不同。弱网由 Chromium CDP 对单页模拟上下行 768 kbit/s、延迟 180 ms、CPU 降速 4 倍，仍报告 4G 以覆盖预览图加载。单位为毫秒。每格只有一轮冷、热样本，同机其他实验未暂停，工作树也有并行修改。
+
+| 场景 | 改前首项 冷 / 热 | 新版首项 冷 / 热 | 改前三维 冷 / 热 | 新版静态 冷 / 热 |
+| --- | --- | --- | --- | --- |
+| 1440 × 900 | 583 / 348 | 763 / 267 | 1074 / 637 | 763 / 206 |
+| 390 × 844 | 512 / 207 | 697 / 205 | 827 / 386 | 709 / 170 |
+| 390 × 844 限流 | 3984 / 1637 | 4242 / 1622 | 7041 / 1591 | 5303 / 1404 |
+
+新版冷测首项均晚于对照，热测波动也较大。`dash112/profile-chromium.log` 的限流热测首项为 2647 ms。图形减载不能据此推导任务首屏普遍加速。首屏窗口取首项和地图都可见后再等 600 ms。Resource Timing 的 `encodedBodySize` 实测如下，单位为字节，脚本响应为 gzip。
+
+| 宽度 | 改前 JS | 新版 JS | 新版 CSS | 字体 | 新版图片合计 | 其中地形预览 | 开启三维后追加脚本 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1440 | 293865 | 161459 | 14324 | 80524 | 128354 | 105896 | 141473 |
+| 390 | 294115 | 161453 | 14318 | 80524 | 59440 | 36982 | 141458 |
+
+- 首屏一项列表请求。新版默认无地形引擎、Three.js、地图 Worker 或 WebGL2 上下文。展开后追加脚本取引擎、Three.js 与地形 Worker 之和。
+- `interaction-chromium.log` 在 1440 × 900 测六次预热和一百次实际筛选点击。监听点击到首项 ID、数量、选中态与可见位置均匹配，再等两个刷新帧。热切换 P50 为 24 ms，P95 为 30 ms，最大 41 ms。首两次预热 160、115 ms。该口径近似可见时间，不能测物理屏幕出光。
+- `stress-chromium.log` 在 390 × 844 预热五轮，测一百轮静态切至三维再关闭。Playwright 调用点击至画布可见 P50 为 197 ms，P95 为 263 ms。每次关闭后 GL 缓冲区与程序差值为零，四个检查点均为 1949 个节点、99 个监听器。收起 5.5 秒并强制回收后，Worker 为零，唯一上下文已丢失，阴影弱引用不可达。JS 堆从 6814000 增至 7743080 字节，需更长观测。未测物理显存、驱动释放、RSS 或 24 小时混合负载。
+- `journey/chromium/dashboard.webm` 为 1440 × 900、14.8 秒的操作录屏。包含选站、三维、俯视、归位、静态、进入看板、返回、任务详情与返回。另一次开启分析器的采样输出 `timing.svg`、`timing.json` 和可在浏览器开发工具打开的 `terrain.cpuprofile`。178 个帧时间点中相邻间隔超过 33 ms 共 10 次，最大 250 ms。软件渲染下未达到稳定 60 Hz。
+- 测试未使用实体 Android WebView、硬件 GPU 或真实读屏器，未做旧 Vue 页面同口径性能回放。上述测量属于独立组件验收，不能外推到其他页面或整站。
+
+## 预览图来源和复现
+
+[地图组件](../../web/src/terrain/Terrain.svelte) 首次按需模式使用本地预览，状态标成「静态」，点击 3D 后才加载引擎。2G、节省流量及预览图失败使用原有 SVG。已选自动、精细、标准、节能或静态的用户沿用明确选择。按需模式只记住模式，本次手动展开不改变以后默认。显式选静态时不出现三维入口。
+
+[预览图目录](../../web/src/workspace/relief) 的六张 WebP 来自本项目 [engine.ts](../../web/src/terrain/engine.ts) 与 [geometry.ts](../../web/src/terrain/geometry.ts)，微缩建筑使用 [YHMX 的 MIT 代码与署名](TERRAIN.md)，更多来源见 [ARTWORK.md](ARTWORK.md)。每个场景导出 1152 × 864 和 576 × 432 两版。下方 `plates` 在独立空白页加载同一生产构建的引擎，固定 DPR 1、精细几何、无激活站点、不俯视，读取首帧透明画布，合成对应纸色并按质量 0.7 编码。没有项目数据、页面文字或参考站截图。脚本同时记录正交投影的三组归一化坐标用于放置站点。此次六图与仓库存档逐字节相同。浏览器、驱动或编码器改变时须复核投影与画面，不能仅按文件大小判断。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| coast-1152.webp | `89af94b1a848fb1ef2206cca795f3527e5e9ae070ba1d34d4c4b73d765ea5227` |
+| coast-576.webp | `aa3c66e9761045a25d8af6d4d2dfb39803976e6e5fea0a7ee8aa84e8ba62f181` |
+| red-1152.webp | `f21a3ce5f57230919ad9dbc0b4bb4e5ee60b2f895d4e1127af9593eadc3b3a9d` |
+| red-576.webp | `e6b36ed34761ab0053642e9bbf880c1d8739ac05878adc4589b71588024a2445` |
+| snow-1152.webp | `2df9b8bf843bac121b7cac68ab3c166822ba5833a95b183b95d3f45924152bf0` |
+| snow-576.webp | `fc9c4e3d1401d9cb91fc837dfc10c4fe72bd161e9d876c24f4bb636b90e82f82` |
+
+## 独立临时库复验
+
+在准备好本地合成实验室的工作树根目录执行。以下命令使用本轮的 Rust 档位，后续可换用新的实验档位和实验室目录。构建须用新的变体名。每个套件会把合成 `reference` 恢复到独立的 `rehearsal_…_b` 临时库，启动只监听回环地址的 Rust 进程，结束时撤销临时库及临时文件目录。Node 进程不继承数据库连接或登录环境变量。
+
+```bash
+set -eo pipefail
+source ../tools/env.sh
+export L=/opt/astering/worklogs/a3 ASTERING_LAB_DIR=/opt/astering/worklogs/a3 ASTERING_TEST_PROFILE=gate106
+source "$L/pw-env"
+cd web
+name=dashproof$(date -u +%Y%m%d%H%M%S)
+test ! -e "$L/board/bundles/$name"
+mkdir -p "$L/$name"
+nice -n18 node_modules/.bin/vite build --outDir "$L/board/bundles/$name" --emptyOutDir > "$L/$name/build.log" 2>&1
+dashboard_probe() {
+  local engine=$1 suite=$2 code=0
+  local output="$L/$name/$suite-$engine"
+  ../tools/rewrite/lab run nice -n15 python3 -B - "$name" "$engine" "$suite" > "$output.log" 2>&1 <<'PY' || code=$?
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+sys.path.insert(0, '../tools/rewrite')
+from restore import database, dump, restore, verify_lab
+from preview import preview_root
+from traffic_http import candidate
+os.umask(0o077)
+verify_lab()
+name, engine, suite = sys.argv[1:]
+assert engine in ('chromium', 'firefox', 'webkit')
+web = preview_root(name)
+lab = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
+out = lab / name / 'journey' / engine
+out.mkdir(parents=True, exist_ok=True)
+assert out.resolve() == out
+allowed = ("PATH", "HOME", "TMPDIR", "LANG", "PLAYWRIGHT_BROWSERS_PATH",
+           "LD_LIBRARY_PATH", "XDG_DATA_DIRS", "XDG_RUNTIME_DIR", "GIO_EXTRA_MODULES",
+           "GST_PLUGIN_PATH_1_0", "__EGL_VENDOR_LIBRARY_DIRS", "LIBGL_DRIVERS_PATH",
+           "LIBGL_ALWAYS_SOFTWARE", "EGL_PLATFORM")
+env = {k: os.environ[k] for k in allowed if k in os.environ}
+if engine == "webkit" and (lab / "wk-browser").is_file():
+    env["BROWSER_PATH"] = str(lab / "wk-browser")
+with database('b') as db, tempfile.TemporaryDirectory() as work:
+    root = Path(work)
+    archive = root / "base"
+    restore(db, archive, dump('reference', archive))
+    archive.unlink()
+    files = root / 'files'
+    files.mkdir()
+    with candidate(db, files, WEB_ROOT=str(web), SERVICE_ENABLEREGISTRATION='true') as origin:
+        env.update(DASHBOARD_BUNDLE=name, ENGINE=engine, SUITE=suite, LAB_ORIGIN=origin, LAB_DATABASE=db, DASHBOARD_EVIDENCE=str(out),
+                   GIO_USE_PROXY_RESOLVER='dummy', GSETTINGS_BACKEND='memory')
+        code = subprocess.run(['node', 'tests/dashboard-design.mjs'], env=env, timeout=360).returncode
+sys.exit(code)
+PY
+  printf '%s\n' "$code" > "$output.exit"
+  tail -n 20 "$output.log"
+  return "$code"
+}
+for engine in chromium firefox webkit; do
+  dashboard_probe "$engine" visual
+  dashboard_probe "$engine" actions
+done
+for suite in roles failure plates profile interaction stress video trace; do
+  dashboard_probe chromium "$suite"
+done
+for image in src/workspace/relief/*.webp; do
+  cmp "$image" "$L/$name/journey/chromium/${image##*/}"
+done
+```
+
+单独核对跨文档强制跳转时，在该 shell 执行 `dashboard_probe webkit unload`。与 `actions` 唯一的导航差异是快速记录成功、详情首次显示后直接转到根路径。两个套件都要求浏览器没有未处理异常。

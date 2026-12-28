@@ -5,7 +5,14 @@
 	import { observeDisplay, qualityLevel, type Display } from './schedule'
 	import type { TerrainProps, Schedule, Detail } from './types'
 	import Plate from './Plate.svelte'
-	let props: TerrainProps = $props()
+	import coast from '../workspace/relief/coast-1152.webp'
+	import snow from '../workspace/relief/snow-1152.webp'
+	import red from '../workspace/relief/red-1152.webp'
+	import coastSmall from '../workspace/relief/coast-576.webp'
+	import snowSmall from '../workspace/relief/snow-576.webp'
+	import redSmall from '../workspace/relief/red-576.webp'
+
+	let props: TerrainProps & { preview?: boolean } = $props()
 	let zh = $derived(props.lang === 'zh-CN')
 	let accessible = $derived(stations(props.projects))
 	let chosen = $state<number>()
@@ -17,7 +24,6 @@
 				)
 			: -1,
 	)
-	let current = $derived(accessible[active])
 	let title = $derived(zh ? '项目地图' : 'Project map')
 	let subtitle = $derived(
 		zh
@@ -41,10 +47,12 @@
 	let pin = $state.raw<[number, number][]>([])
 	let table = $state(false)
 	let explicit = $state<Detail>()
+	let expanded = $state(false)
+	let automatic = $derived(
+		display ? qualityLevel(props.quality, width, display.device, display.reduced) : 'static',
+	)
 	let level = $derived(
-		!display || props.quality === 'static'
-			? 'static'
-			: (explicit ?? qualityLevel(props.quality, width, display.device, display.reduced)),
+		props.quality === 'static' || (props.preview && !expanded) ? 'static' : (explicit ?? automatic),
 	)
 	let drawing = $derived(
 		display?.visible &&
@@ -58,20 +66,73 @@
 	let useList = $derived(table || !accessible.length)
 
 	const num = (i: number) => String(i + 1).padStart(2, '0')
+	// The static and live views use the same orthographic projection. Normalised
+	// offsets come from the neutral, unlabelled export in dashboard-design.mjs.
+	const offsets = [
+		[-0.287371, -0.078479],
+		[0.012026, 0.074977],
+		[0.26895, -0.140304],
+	] as const
+	const small = { coast: coastSmall, snow: snowSmall, red: redSmall }
+	const large = { coast, snow, red }
+	let span = $derived(Math.min(width, height * 2.08))
+	let loaded = $state('')
+	let raster = $derived.by(() => {
+		const link = display?.device.connection
+		if (!width || !height || !display?.visible || link?.saveData || ready || useList) return ''
+		if (link?.effectiveType === '2g' || link?.effectiveType === 'slow-2g') return ''
+		if (!props.preview && !failed && level !== 'static') return ''
+		return (span <= 576 || link?.effectiveType === '3g' ? small : large)[props.scene]
+	})
+	$effect(() => {
+		if (!raster) loaded = ''
+	})
+	let printed = $derived(!!raster && raster === loaded)
 	let anchors = $derived(
 		ready
 			? pin
-			: [
-					[width * 0.192, height * 0.302],
-					[width * 0.505, height * 0.625],
-					[width * 0.785, height * 0.29],
-				],
+			: printed
+				? offsets.map(([x, y]) => [width / 2 + span * x, height / 2 + span * y])
+				: [
+						[width * 0.192, height * 0.302],
+						[width * 0.505, height * 0.625],
+						[width * 0.785, height * 0.29],
+					],
+	)
+	let toggle = $derived(
+		ready
+			? zh
+				? '切换到静态地图'
+				: 'Use static map'
+			: drawing
+				? zh
+					? '取消加载三维地图'
+					: 'Cancel loading 3D'
+				: zh
+					? '打开三维地图'
+					: 'Enable 3D',
+	)
+	let status = $derived(
+		failed
+			? zh
+				? '三维不可用'
+				: '3D unavailable'
+			: ready
+				? '3D'
+				: drawing
+					? zh
+						? '加载三维地图…'
+						: 'Loading 3D…'
+					: zh
+						? '静态'
+						: 'Static',
 	)
 	onMount(() => observeDisplay(host!, (next) => (display = next)))
 	$effect(() => {
 		const scene = props.scene
-		const mode = props.quality
+		const mode = props.preview ? 'preview' : props.quality
 		if (scene && mode) {
+			expanded = false
 			explicit = undefined
 			failed = false
 			overhead = false
@@ -147,15 +208,21 @@
 			?.focus({ preventScroll: true })
 		if (props.onselect) select(next)
 	}
-	function show3d() {
+	function toggle3d() {
+		if (drawing && !ready) {
+			expanded = false
+			explicit = undefined
+			return
+		}
+		expanded = !ready
+		explicit = expanded && (automatic === 'static' || failed) ? 'eco' : undefined
 		failed = false
-		explicit = 'eco'
 	}
 	async function directory(open: boolean) {
 		table = open
 		await tick()
 		host
-			?.querySelector<HTMLButtonElement>(open ? '.directory header button' : '.tools button:last-child')
+			?.querySelector<HTMLButtonElement>(open ? '.directory header .key' : '.tools button:last-child')
 			?.focus({ preventScroll: true })
 	}
 </script>
@@ -167,7 +234,21 @@
 	data-terrain={useList ? 'list' : ready ? '3d' : drawing ? 'loading' : 'static'}
 >
 	{#if !useList}
-		{#if !ready}<Plate />{/if}
+		{#if !ready && !printed}<Plate />{/if}
+		{#if raster}
+			{#key raster}
+				<img
+					class={['relief', { printed }]}
+					style:width={span + 'px'}
+					src={raster}
+					alt=""
+					decoding="async"
+					fetchpriority="low"
+					onload={(e) => (loaded = e.currentTarget.getAttribute('src') ?? '')}
+					onerror={() => (loaded = '')}
+				/>
+			{/key}
+		{/if}
 		<div class="surface" bind:this={graphic} aria-hidden="true"></div>
 		<div class="corners" aria-hidden="true"></div>
 		{#each accessible as project, i (project.id)}
@@ -178,6 +259,13 @@
 			{const origin = $derived(Math.max(safe, Math.min(width - safe, x)))}
 			<svg class={['lead', { hot: i === active }]} aria-hidden="true">
 				<line x1={x} y1={y} x2={origin} y2={bottom ? height - 33 : 35} />
+				{#if i === active && !ready}
+					<g transform={'translate(' + x + ' ' + y + ')'} class="sight">
+						<circle r="31" stroke-dasharray="53 8 2 4 25 6" />
+						<circle r="35" stroke-dasharray="1 9" />
+						<path d="M-39 0h9M30 0h9M0 -39v9M0 30v9" />
+					</g>
+				{/if}
 				<circle cx={x} cy={y} r={i === active ? 11 : 7} />
 				<path transform={'translate(' + x + ' ' + y + ')'} d="M0 -6L6 0L0 6L-6 0Z" />
 			</svg>
@@ -219,14 +307,10 @@
 				>
 					<RotateCcw size={16} />
 				</button>
-			{:else if props.quality !== 'static' && (level === 'static' || failed)}
-				<button
-					class="key"
-					aria-label={zh ? '打开三维地图' : 'Enable 3D'}
-					title={zh ? '打开三维地图' : 'Enable 3D'}
-					onclick={show3d}
-				>
-					<Boxes size={17} />
+			{/if}
+			{#if props.preview || (props.quality !== 'static' && (level === 'static' || failed))}
+				<button class="key dimension" aria-label={toggle} title={toggle} onclick={toggle3d}>
+					<Boxes size={17} /><span aria-hidden="true">{ready || drawing ? '2D' : '3D'}</span>
 				</button>
 			{/if}
 			<button
@@ -241,27 +325,24 @@
 		<div class="legend" title={subtitle}>
 			<Crosshair size={14} />
 			<span>{sceneName}</span>
+			<b role="status">{status}</b>
 		</div>
-		{#if current}
-			<button
-				class="jump"
-				aria-label={(zh ? '打开 ' : 'Open ') + current.title}
-				onclick={() => props.onopen(current!)}
-			>
-				<span>{current.title}</span><ArrowUpRight size={16} />
-			</button>
-		{/if}
 	{:else}
 		<div class="directory">
 			<header>
 				<strong>{title}</strong>
+				{#if props.onmore}<button class="action" onclick={props.onmore}>
+						{zh ? '全部项目' : 'All projects'}<ArrowUpRight size={16} />
+					</button>{/if}
 				{#if accessible.length}
 					<button class="key" aria-label={zh ? '返回地图' : 'Back to map'} onclick={() => directory(false)}>
 						<X size={18} />
 					</button>
 				{/if}
 			</header>
-			<p>{accessible.length ? subtitle : zh ? '还没有可定位的项目。' : 'No active projects to locate.'}</p>
+			<p class={{ hint: accessible.length > 0 }}>
+				{accessible.length ? subtitle : zh ? '还没有可定位的项目。' : 'No active projects to locate.'}
+			</p>
 			{#each accessible as project, i (project.id)}
 				<div class={['row', { chosen: i === active }]}>
 					<button class="select" aria-pressed={i === active} onclick={() => select(i)}>
@@ -278,9 +359,6 @@
 					{/if}
 				</div>
 			{/each}
-			{#if props.onmore}<button class="action" onclick={props.onmore}>
-					{zh ? '全部项目' : 'All projects'}<ArrowUpRight size={16} />
-				</button>{/if}
 		</div>
 	{/if}
 </section>
@@ -316,6 +394,24 @@
 		inset: 0;
 		width: 100%;
 		height: 100%;
+	}
+	.relief {
+		pointer-events: none;
+		opacity: 0;
+		position: absolute;
+		top: 50%;
+		left: 50%;
+		transform: translate(-50%, -50%);
+		mask-image: linear-gradient(transparent, black 10%, black 90%, transparent);
+	}
+	.printed {
+		opacity: 1;
+	}
+	.sight {
+		opacity: 0.75;
+	}
+	.sight circle + circle {
+		stroke-width: 4;
 	}
 	.surface {
 		touch-action: pan-y pinch-zoom;
@@ -373,8 +469,7 @@
 	}
 	.flag,
 	.key,
-	.legend,
-	.jump {
+	.legend {
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
@@ -390,8 +485,7 @@
 	}
 	.flag,
 	.tools,
-	.legend,
-	.jump {
+	.legend {
 		position: absolute;
 	}
 	.tools {
@@ -415,14 +509,14 @@
 		font: 750 0.875rem var(--mono-font);
 		color: white;
 		background: var(--dark);
-		min-width: 36px;
+		min-width: max(36px, 2.45ch);
+		flex: none;
 		min-height: 36px;
 		display: grid;
 		place-items: center;
 		align-self: stretch;
 	}
-	.flag span,
-	.jump span {
+	.flag span {
 		padding: 0 10px;
 		overflow: hidden;
 		text-overflow: ellipsis;
@@ -447,8 +541,15 @@
 		padding: 4px 8px;
 		font-size: 0.75rem;
 	}
-	.jump {
-		display: none;
+	.legend b {
+		border-inline-start: 1px solid currentColor;
+		padding-inline-start: 7px;
+	}
+	.dimension {
+		width: auto;
+		padding: 0 10px;
+		gap: 5px;
+		font-family: var(--mono-font);
 	}
 	.terrain button:focus-visible {
 		outline: 2px solid #0871b3;
@@ -473,6 +574,9 @@
 		.terrain button {
 			border: 1px solid ButtonText;
 		}
+		.terrain button[aria-pressed='true'] {
+			outline: 3px solid Highlight;
+		}
 	}
 	.directory {
 		position: absolute;
@@ -487,6 +591,16 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
+	}
+	.directory header {
+		flex-wrap: wrap;
+		gap: 5px;
+	}
+	.directory .action {
+		margin-inline-start: auto;
+	}
+	.directory .key {
+		flex: none;
 	}
 	.directory p {
 		font-size: 0.875rem;
@@ -537,8 +651,29 @@
 			bottom: 7px;
 		}
 		.flag span,
-		.legend {
+		.legend span,
+		.legend :global(svg) {
 			display: none;
+		}
+		.legend {
+			top: 7px;
+			left: 50%;
+			transform: translateX(-50%);
+			min-height: 26px;
+			height: fit-content;
+			padding: 4px 6px;
+			font-size: min(0.75rem, 14px);
+			text-align: center;
+			max-width: 36%;
+			overflow-wrap: anywhere;
+		}
+		.legend b {
+			border: 0;
+			padding: 0;
+		}
+		.dimension {
+			padding: 0;
+			font-size: min(0.8125rem, 15px);
 		}
 		.tools {
 			right: 6px;
@@ -549,27 +684,36 @@
 		.tools .key {
 			background: #fffe;
 		}
+		.tools .key.dimension {
+			position: absolute;
+			left: calc(56px - 100cqi);
+			bottom: 0;
+			width: 66px;
+			display: inline-flex;
+			gap: 5px;
+		}
 		.tools .key[aria-pressed='true'] {
 			background: var(--dark);
 		}
-		.jump {
-			bottom: 7px;
-			left: 6px;
-			max-width: 32%;
-			display: flex;
-			min-height: 44px;
-		}
-		.jump span {
-			padding: 0 4px;
-		}
-		.jump :global(svg) {
-			flex: none;
-		}
 		.directory {
-			padding: 8px 12px;
+			padding: 1px 12px;
 		}
-		.directory p {
+		.directory .hint {
+			display: none;
+		}
+		.directory .select {
+			padding: 4px 0;
+		}
+		.directory .action {
 			font-size: 0.8125rem;
+		}
+	}
+	@container chart (max-width: 22rem) {
+		.directory header:has(.action) strong {
+			display: none;
+		}
+		.directory header .action {
+			margin-inline-start: 0;
 		}
 	}
 </style>

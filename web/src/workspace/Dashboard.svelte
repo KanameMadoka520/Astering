@@ -1,11 +1,29 @@
 <script lang="ts">
-	import { onMount, untrack } from 'svelte'
+	import { onMount, untrack, tick } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
-	import { tasksList, projectTasksList } from '@sdk/sdk.gen'
-	import { ArrowRight, ArrowUpRight, SlidersHorizontal, CalendarClock, X, Undo2 } from '@lucide/svelte'
-	import { projectURL, type Navigation } from '../core/navigation.svelte'
+	import {
+		ArrowRight,
+		ArrowUpRight,
+		SlidersHorizontal,
+		CalendarClock,
+		X,
+		Undo2,
+		Map as MapIcon,
+		MapPin,
+		ChevronLeft,
+		ChevronRight,
+		Plus,
+		Check,
+		MessageSquare,
+		Clock3,
+		Flag,
+		Repeat,
+	} from '@lucide/svelte'
+	import { projectURL, boardView, type Navigation } from '../core/navigation.svelte'
+	import { boardSource, projectIndex } from '../core/projects'
 	import type { Lang, Project, Task } from '../board/types'
-	import { taskDates } from '../settings/preferred'
+	import { frontend } from '../settings/preferred'
+	import { zoneFor } from '../history/dates'
 	import { dueTime } from '../board/cards'
 	import type { Session } from '../core/session'
 	import { readPreference, writePreference } from '../shell/prefs'
@@ -16,6 +34,17 @@
 	import Terrain from '../terrain/Terrain.svelte'
 	import type { Site, Quality } from '../terrain/types'
 	import { stations } from '../terrain/stops'
+	import {
+		agenda,
+		calendar,
+		defaultAgenda,
+		rememberLink,
+		returnPoint,
+		scopeDenied,
+		selection,
+		views,
+		type AgendaView,
+	} from './dashboard'
 
 	let {
 		session,
@@ -38,60 +67,154 @@
 	} = $props()
 	let zh = $derived(lang === 'zh-CN')
 	let now = $state(Date.now())
-	let zone = $derived(session.user.settings?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone)
-	let clock = $derived(taskDates(lang, zone, session.user.settings))
-	let date = $derived(
-		new Intl.DateTimeFormat(lang, {
-			month: 'long',
-			year: 'numeric',
-			weekday: 'long',
-			timeZone: clock.resolvedOptions().timeZone,
-		}).format(now),
-	)
-	let day = $derived(
-		new Intl.DateTimeFormat('en', { day: '2-digit', timeZone: clock.resolvedOptions().timeZone }).format(now),
-	)
+	let zone = $derived(zoneFor(session.user.settings?.timezone))
+	let clock = $derived(calendar(lang, zone, session.user.settings))
+	let today = $derived(clock.civil(now))
+	let number = $derived(new Intl.NumberFormat(lang))
 
 	const key = untrack(() => 'terrain.' + session.user.id + '.')
+	const agendaKey = untrack(() => 'person.' + session.user.id + '.agenda')
 	const sites = ['coast', 'snow', 'red'] as const
-	const levels = ['auto', 'fine', 'standard', 'eco', 'static'] as const
+	const levels = ['preview', 'auto', 'fine', 'standard', 'eco', 'static'] as const
 	let scene = $state<Site>(readPreference(key + 'site', sites, 'coast'))
-	let quality = $state<Quality>(readPreference(key + 'quality', levels, 'auto'))
+	let quality = $state<Quality | 'preview'>(readPreference(key + 'quality', levels, 'preview'))
+	let folded = $state(readPreference(key + 'map', ['folded', 'open'], 'open') === 'folded')
 	let siteLabels = $derived(
 		zh ? ['海岸高架', '雪线观测', '赤沙阵列'] : ['Coastal viaduct', 'Snow observatory', 'Sand array'],
 	)
 	let levelLabels = $derived(
-		zh ? ['自动', '精细', '标准', '节能', '静态'] : ['Auto', 'Fine', 'Standard', 'Eco', 'Static'],
+		zh
+			? ['按需开启三维', '自动', '精细', '标准', '节能', '静态']
+			: ['3D on demand', 'Auto', 'Fine', 'Standard', 'Eco', 'Static'],
 	)
 	let options = $state<HTMLDialogElement>()
 	let choices = $derived(stations(projects))
-	let picked = $state<number>()
-	let focused = $derived(choices.find((p) => p.id === picked))
-	let destination = $derived(focused ?? choices[0])
 	let settingsTitle = $derived(zh ? '地图设置' : 'Map settings')
+	let mapTitle = $derived(
+		folded ? (zh ? '展开项目地图' : 'Show project map') : zh ? '收起项目地图' : 'Hide project map',
+	)
 	let allTasks = $derived(zh ? '全部待办' : 'All open tasks')
 	let homeTitle = $derived(zh ? '工作台' : 'Workspace')
-	const agenda = createQuery(() => {
-		const project = focused?.id
-		return {
-			queryKey: ['upcoming', 'home', project ?? null],
-			queryFn: async ({ signal }) => {
-				const params = {
-					client: session.client,
-					signal,
-					query: { sort_by: ['due_date'], order_by: ['asc'], filter: 'done = false', per_page: 8 },
-				}
-				const result = project
-					? await projectTasksList({ ...params, path: { project } })
-					: await tasksList(params)
-				session.check()
-				return result.data
-			},
-		}
+	let labels = $derived(zh ? ['全部', '今天', '已逾期'] : ['All', 'Today', 'Overdue'])
+	let preference = $state(defaultAgenda(agendaKey))
+	let current = $derived(selection(nav.url.searchParams, preference))
+	let focused = $derived(choices.find((p) => p.id === current.project))
+	let destination = $derived(focused ?? choices.find((p) => p.id === first?.project_id) ?? choices[0])
+	let ordinal = $derived(choices.findIndex((p) => p === destination) + 1)
+	let visible = $derived(!folded && !!destination)
+	let index = $derived(new Map(projects.map((p) => [p.id, p])))
+	// The shell passes active, real projects. Observe its existing catalog
+	// without starting another fetch to resolve a saved filter.
+	const catalog = createQuery(() => ({ ...projectIndex(session), enabled: false }))
+	let filter = $derived.by(() => {
+		if (current.view !== 'current' || current.project || current.labels.length) return
+		const id = frontend(session.user.settings).filter_id_used_on_overview
+		if (typeof id === 'number' && Number.isSafeInteger(id) && id < 0) return id
 	})
+	let saved = $derived(filter ? catalog.data?.find((p) => p.id === filter) : undefined)
+	let invalid = $derived(current.invalid || (!!current.project && !focused) || (!!filter && !saved))
+	let query = $derived(agenda(session, focused ?? saved, { ...current, invalid }, zone, today))
+	const request = createQuery(() => query)
+	let previousPage = $state.raw<typeof query.queryKey>()
+	let denied = $derived(scopeDenied(request.error))
+	// Placeholder data disappears on a failed page load. Only fall back to a
+	// still-valid cached page in the same scope, never after loss of access.
+	let fallback = $derived.by(() => {
+		if (!request.isError || request.data || invalid || denied || !previousPage) return
+		if (previousPage[3] !== query.queryKey[3]) return
+		const cached = session.cache.getQueryState(previousPage)
+		if (cached?.status === 'success' && !cached.isInvalidated) return cached.data
+	})
+	let data = $derived(invalid || denied ? undefined : (request.data ?? fallback))
+	let tasks = $derived(data?.items ?? [])
+	let first = $derived(tasks[0])
+	let groups = $derived(tasks.map((task) => clock.group(dueTime(task), today)))
+	let page = $derived(data?.page ?? current.page)
+	let pages = $derived(Math.max(1, data?.total_pages ?? 1))
+	let start = $derived((page - 1) * (data?.per_page ?? 8) + 1)
+	let online = $state(navigator.onLine)
+	let editable = $derived(!session.guest && projects.some((p) => (p.max_permission ?? 0) > 0))
+	let locked = $derived(!online || request.isFetching || request.isError || request.isPlaceholderData)
+	let composing = $state(false)
+	let pending = $state<number>()
+	let warning = $state('')
+	let desk = $state<HTMLElement>()
+	let place = $state.raw(untrack(() => returnPoint(session)))
+	let heading = $state<HTMLElement>()
+	let rows = $state<HTMLElement>()
+	let create = $state<HTMLButtonElement>()
+	let firstDue = $derived(first ? dueTime(first) : Infinity)
+	let empty = $derived(
+		current.view === 'today'
+			? zh
+				? '今天没有到期的待办任务'
+				: 'No open tasks due today'
+			: current.view === 'overdue'
+				? zh
+					? '没有已逾期的待办任务'
+					: 'No overdue tasks'
+				: focused
+					? zh
+						? '项目下没有待办任务'
+						: 'No open tasks in this project'
+					: saved || current.labels.length
+						? zh
+							? '没有符合筛选条件的待办任务'
+							: 'No matching open tasks'
+						: zh
+							? '暂时没有待办任务'
+							: 'No open tasks',
+	)
+	let offline = $derived(zh ? '离线，仅显示上次读取的结果。' : 'Offline. Showing the last results.')
+	let availability = $derived(
+		current.invalid
+			? zh
+				? '筛选链接无效。'
+				: 'Invalid filter link.'
+			: filter && !saved
+				? zh
+					? '工作台筛选已不可用。'
+					: 'The dashboard filter is unavailable.'
+				: invalid
+					? zh
+						? '这个项目已不在地图上。'
+						: 'This project is no longer on the map.'
+					: denied
+						? zh
+							? '无法访问这些任务。'
+							: 'These tasks are not accessible.'
+						: zh
+							? '未能读取任务。'
+							: 'Could not load tasks.',
+	)
 
+	function change(fields: Record<string, string | number | undefined>) {
+		const url = new URL(nav.url)
+		for (const [name, value] of Object.entries(fields)) {
+			if (value === undefined) url.searchParams.delete(name)
+			else url.searchParams.set(name, String(value))
+		}
+		warning = ''
+		previousPage = undefined
+		nav.go(url.href, true)
+	}
 	function choose(project: Project) {
-		picked = project.id
+		change({ station: project.id, page: undefined })
+	}
+	function setView(next: AgendaView) {
+		preference = next
+		writePreference(agendaKey, next)
+		change({ view: next, page: undefined })
+	}
+	function reset() {
+		change({ station: undefined, labels: undefined, page: undefined })
+		heading?.focus({ preventScroll: true })
+	}
+	function turn(to: number) {
+		if (to < 1 || to > pages || locked) return
+		const from = query.queryKey
+		change({ page: to === 1 ? undefined : to })
+		previousPage = from
 	}
 	function open(project: Project) {
 		nav.go(projectURL(project, session.user.settings))
@@ -99,24 +222,130 @@
 	function link(event: MouseEvent, url: string) {
 		if (event.shiftKey || event.metaKey || event.altKey || event.ctrlKey || event.button !== 0) return
 		event.preventDefault()
+		if (event.currentTarget instanceof HTMLAnchorElement) rememberLink(session, event.currentTarget)
 		nav.go(url)
 	}
-	function detail(task: Task, project?: Project) {
+	function detail(task: Task) {
+		const project = index.get(task.project_id)
 		return project ? projectURL(project, session.user.settings) + '?task=' + task.id : '/tasks/' + task.id
 	}
+	function canFinish(task: Task) {
+		const project = index.get(task.project_id)
+		return (
+			!session.guest &&
+			!task.routine?.enabled &&
+			!!project?.views?.length &&
+			(project.max_permission ?? 0) > 0
+		)
+	}
+	async function finish(task: Task) {
+		const project = index.get(task.project_id)
+		const view = boardView(project) ?? project?.views?.[0]
+		if (!project || !view || !task.id || pending || locked || warning || !canFinish(task)) return
+		const page = nav.url
+		pending = task.id
+		warning = ''
+		try {
+			await boardSource(session, project, view).actions.onupdate(task, { done: true })
+		} catch (error) {
+			if (session.signal.aborted || nav.url !== page) return
+			if (scopeDenied(error)) {
+				session.cache.removeQueries({ queryKey: ['upcoming', 'home'], type: 'inactive' })
+				void session.cache.invalidateQueries({ queryKey: ['projects'] })
+				void request.refetch()
+			}
+			warning = zh ? '未能确认完成，请重新读取后核对。' : 'Could not confirm completion. Refresh to check.'
+		} finally {
+			pending = undefined
+		}
+	}
+	async function retry() {
+		if (request.isFetching) return
+		const page = nav.url
+		const target = document.activeElement
+		const here = target && rows?.contains(target)
+		const result = await request.refetch()
+		if (session.signal.aborted || nav.url !== page) return
+		if (result.isSuccess) warning = ''
+		await tick()
+		if (here && !target.isConnected && document.activeElement === document.body)
+			heading?.focus({ preventScroll: true })
+	}
+	// Preserve keyboard position when a successful completion removes a row.
+	$effect.pre(() => {
+		const next = tasks
+		const button = document.activeElement
+		if (!rows || !button?.matches('.finish') || !rows.contains(button)) return
+		const previous = Array.from(rows.querySelectorAll('.finish'))
+		const i = previous.indexOf(button)
+		if (next.some((task) => String(task.id) === button.getAttribute('data-task'))) return
+		void tick().then(() => {
+			if (!rows || button.isConnected || document.activeElement !== document.body) return
+			const remaining = rows.querySelectorAll<HTMLButtonElement>('.finish')
+			;(remaining[Math.min(i, remaining.length - 1)] ?? heading)?.focus()
+		})
+	})
+	function rangeKey(event: KeyboardEvent, index: number) {
+		if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing || !rows) return
+		const shift = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0
+		if (!shift) return
+		event.preventDefault()
+		const buttons = rows.querySelectorAll<HTMLButtonElement>('.range')
+		buttons[(index + shift + views.length) % views.length]?.focus()
+	}
+	function navigate(event: KeyboardEvent) {
+		if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing || !rows) return
+		const links = Array.from(rows.querySelectorAll<HTMLAnchorElement>('.next'))
+		const i = links.findIndex((link) => link === event.target)
+		if (i < 0) return
+		const n = event.key === 'ArrowDown' ? i + 1 : event.key === 'ArrowUp' ? i - 1 : undefined
+		if (n === undefined || !links[n]) return
+		event.preventDefault()
+		links[n].focus()
+	}
+	async function closeComposer() {
+		composing = false
+		await tick()
+		if (document.activeElement === document.body && !session.signal.aborted) create?.focus()
+	}
+	$effect(() => {
+		if (!denied || invalid) return
+		// An access failure can also invalidate a previously cached page
+		// or a different range. Ask the shell for a fresh project catalog.
+		session.cache.removeQueries({ queryKey: ['upcoming', 'home'], type: 'inactive' })
+		if (current.project || filter) void session.cache.invalidateQueries({ queryKey: ['projects'] })
+	})
+	$effect(() => {
+		const point = place
+		if (!point || !data || request.isPlaceholderData || !desk) return
+		place = undefined
+		const links = desk.querySelectorAll<HTMLAnchorElement>(
+			point.inList ? '.agenda .next' : '.date a,.agenda .action',
+		)
+		const link = Array.from(links).find((item) => item.href === point.href)
+		if (session.signal.aborted || document.activeElement !== document.body) return
+		if (!link) return heading?.focus()
+		desk.scrollTop += link.getBoundingClientRect().top - point.top
+		link.focus({ preventScroll: true })
+	})
+	$effect(() => {
+		if (data && !request.isPlaceholderData && !request.isFetching && !request.isError && current.page > pages)
+			change({ page: pages === 1 ? undefined : pages })
+	})
 	$effect(() => {
 		writePreference(key + 'site', scene)
 	})
 	$effect(() => {
 		writePreference(key + 'quality', quality)
 	})
+	$effect(() => {
+		writePreference(key + 'map', folded ? 'folded' : 'open')
+	})
 	onMount(() => {
-		const timer = setInterval(() => {
-			if (!document.hidden) now = Date.now()
-		}, 30000)
 		const resume = () => {
 			if (!document.hidden) now = Date.now()
 		}
+		const timer = setInterval(resume, 30000)
 		document.addEventListener('visibilitychange', resume)
 		return () => {
 			clearInterval(timer)
@@ -125,26 +354,92 @@
 	})
 </script>
 
-<div class="desk">
-	<section class="primary-block" aria-label={homeTitle}>
+<svelte:window bind:online />
+<div class="desk" bind:this={desk}>
+	<section class={['primary-block', { folded: !visible }]} aria-label={homeTitle}>
 		<div class="date">
-			<div class="cap">
+			<div class="toolbar">
 				<h1>{homeTitle}</h1>
 				{#if meter && !session.guest}<Gauge {meter} {lang} mode="home" />{/if}
-				<button
-					class="icon-key"
-					aria-label={settingsTitle}
-					title={settingsTitle}
-					onclick={() => options?.showModal()}
-				>
-					<SlidersHorizontal size={19} />
-				</button>
+				{#if destination}
+					<button
+						class="icon-key"
+						aria-expanded={visible}
+						aria-label={mapTitle}
+						title={mapTitle}
+						onclick={() => (folded = !folded)}
+					>
+						<MapIcon size={18} />
+					</button>
+				{/if}
+				<div class="cap">
+					<button
+						class="icon-key"
+						aria-label={settingsTitle}
+						title={settingsTitle}
+						onclick={() => options?.showModal()}
+					>
+						<SlidersHorizontal size={18} />
+					</button>
+				</div>
 			</div>
+			<time class="today" datetime={today}>
+				<strong>{today.slice(-2)}</strong>
+				<span class="calendar">
+					<b class="wide">{clock.weekday(now)}</b>
+					<span class="wide">{clock.yearMonth(now)}</span>
+					<b class="short">{clock.shortDay(now)}</b>
+					<span class="short">{clock.shortMonth(now)}</span>
+					<small class="digits"><CalendarClock size={13} /> {zone}</small>
+				</span>
+			</time>
+			<div class="summary" aria-live="polite">
+				<div class="caption">
+					<span>{page === 1 ? (zh ? '下一项' : 'Next up') : zh ? '本页首项' : 'First on this page'}</span>
+					{#if first}
+						<small class={{ late: firstDue < now }}>
+							{firstDue < now ? (zh ? '逾期 · ' : 'Overdue · ') : ''}{clock.due(firstDue, now, today)}
+						</small>
+					{/if}
+				</div>
+				{#if first}
+					{const url = $derived(detail(first))}
+					<a href={url} title={first.title} onclick={(e) => link(e, url)}>
+						{first.title}<ArrowUpRight size={17} />
+					</a>
+					<small class={['origin', { other: destination?.id !== first.project_id }]}>
+						{index.get(first.project_id)?.title || first.identifier}
+					</small>
+				{:else if invalid || request.isError}
+					<strong>{availability}</strong>
+				{:else if data}
+					<strong>{empty}</strong>
+				{:else}
+					<strong>{zh ? '正在读取任务…' : 'Loading tasks…'}</strong>
+				{/if}
+			</div>
+			{#if destination}
+				{const url = $derived(projectURL(destination, session.user.settings))}
+				<a
+					class="action primary"
+					title={(zh ? '打开项目 · ' : 'Open project · ') + destination.title}
+					href={url}
+					onclick={(e) => link(e, url)}
+				>
+					<b aria-hidden="true"><MapPin size={16} />{String(ordinal).padStart(2, '0')}</b>
+					<span>{destination.title}</span>
+					<small>{zh ? '打开项目' : 'Open project'}</small><ArrowRight size={20} />
+				</a>
+			{:else if !session.guest}
+				<a class="action primary" href="/projects/new" onclick={(e) => link(e, '/projects/new')}>
+					<Plus size={19} /><span>{zh ? '新建项目' : 'New project'}</span><ArrowRight size={20} />
+				</a>
+			{/if}
 			{#if welcome && guide && !session.guest}
 				<div class="welcome">
 					<button class="learn" onclick={guide}>
 						{zh ? '第一次用？查看使用指南' : 'New here? Take a tour'}
-						<ArrowUpRight size={16} />
+						<ArrowUpRight size={15} />
 					</button>
 					<button
 						class="icon-key"
@@ -155,81 +450,180 @@
 					</button>
 				</div>
 			{/if}
-			<div class="today">
-				<strong>{day}</strong><span>
-					{#each date.split(/(?<=年)/) as part, index}{#if index}<wbr />{/if}{part}{/each}
-				</span>
+		</div>
+		{#if visible}
+			<div class="map">
+				<Terrain
+					{lang}
+					{projects}
+					{scene}
+					preview={quality === 'preview'}
+					quality={quality === 'preview' ? 'auto' : quality}
+					selectedId={destination?.id}
+					onselect={choose}
+					onopen={open}
+					onmore={() => nav.go('/projects')}
+				/>
 			</div>
-			{#if focused}
-				<div class="summary" aria-live="polite">
-					<span>{zh ? '下一项' : 'Next up'}</span>
-					{#if agenda.isError}
-						<button onclick={() => agenda.refetch()}>
-							{zh ? '读取失败，重试' : 'Could not load. Retry'}
-						</button>
-					{:else if agenda.data}
-						{const next = $derived(agenda.data.items?.[0])}
-						{#if next}
-							{const url = $derived(detail(next, focused))}
-							<a href={url} onclick={(e) => link(e, url)}>{next.title}</a>
-						{:else}
-							<strong>{zh ? '项目下没有待办任务' : 'No open tasks in this project'}</strong>
-						{/if}
-					{:else}
-						<strong>{zh ? '正在读取任务…' : 'Loading tasks…'}</strong>
-					{/if}
-				</div>
-			{/if}
-			{#if destination}
-				{const url = $derived(projectURL(destination, session.user.settings))}
-				<a class="action primary" href={url} onclick={(e) => link(e, url)}>
-					<span>{destination.title}</span><ArrowRight size={20} />
-				</a>
-			{/if}
-		</div>
-		<div class="map">
-			<Terrain
-				{lang}
-				{projects}
-				{scene}
-				{quality}
-				selectedId={destination?.id}
-				onselect={choose}
-				onopen={open}
-				onmore={() => nav.go('/projects')}
-			/>
-		</div>
+		{/if}
 	</section>
 	<div class="indexes">
-		<section>
+		<section class="agenda" bind:this={rows}>
 			<header>
-				<h2>
-					{focused?.title ?? (zh ? '待办顺序' : 'Up next')}
-					{#if agenda.data?.total !== undefined}<span class="digits">{agenda.data.total}</span>{/if}
+				<h2 bind:this={heading} tabindex="-1">
+					{zh ? '待办任务' : 'Open tasks'}
+					{#if data?.total !== undefined}<span class="digits count">{number.format(data.total)}</span>{/if}
 				</h2>
-				{#if focused}
-					<button class="action" onclick={() => (picked = undefined)}><Undo2 size={16} />{allTasks}</button>
-				{:else}
-					<span class="digits"><CalendarClock size={14} /> {clock.resolvedOptions().timeZone}</span>
+				<div class="actions">
+					{#each views as view, i}
+						<button
+							class="range"
+							aria-pressed={current.view === view}
+							onkeydown={(e) => rangeKey(e, i)}
+							onclick={() => setView(view)}
+						>
+							{labels[i]}
+						</button>
+					{/each}
+					{#if editable}
+						<button
+							class="icon-key add"
+							aria-label={zh ? '快速添加任务' : 'Quick add task'}
+							title={zh ? '快速添加任务' : 'Quick add task'}
+							onclick={() => (composing = true)}
+							bind:this={create}
+						>
+							<Plus size={19} />
+						</button>
+					{/if}
+				</div>
+				{#if current.project || saved || current.labels.length || invalid}
+					<div class="scope">
+						{#if focused || saved}<b>{focused?.title ?? saved?.title}</b>{/if}
+						{#if current.labels.length}<span>
+								{zh ? '标签' : 'Labels'} · {current.labels.map((id) => '#' + id).join(', ')}
+							</span>{/if}
+						{#if !filter}
+							<button class="action" onclick={reset}><Undo2 size={16} />{allTasks}</button>
+						{:else}
+							<a
+								class="action"
+								href="/user/settings/general"
+								onclick={(e) => link(e, '/user/settings/general')}
+							>
+								{zh ? '工作台筛选' : 'Dashboard filter'}<ArrowUpRight size={15} />
+							</a>
+						{/if}
+					</div>
 				{/if}
 			</header>
-			{#if agenda.isError}
-				<Issue {lang} error={agenda.error} retry={() => agenda.refetch()} />
-			{:else if agenda.data}
-				{#each agenda.data.items ?? [] as task (task.id)}
-					{const project = $derived(projects.find((p) => p.id === task.project_id))}
+			{#if warning}<div role="alert" class="issue">
+					{warning}<button class="action" onclick={retry}>{zh ? '重新读取' : 'Refresh'}</button>
+				</div>{/if}
+			{#if invalid}
+				<p role="status" class="stage">{availability}</p>
+			{:else if request.isError && !data}
+				<Issue {lang} error={request.error} {retry} />
+			{:else if data}
+				{#if request.isError || request.isFetching || !online}
+					<div class="notice" role="status">
+						{!online
+							? offline
+							: fallback
+								? zh
+									? '翻页失败，仍显示上一页。'
+									: 'Page failed to load. Previous results shown.'
+								: request.isError
+									? zh
+										? '更新失败，显示上次读取的结果。'
+										: 'Refresh failed. Showing the last results.'
+									: request.isPlaceholderData
+										? zh
+											? '正在翻页，仍显示上一页。'
+											: 'Loading another page. Previous results shown.'
+										: zh
+											? '正在更新待办任务…'
+											: 'Refreshing open tasks…'}
+						{#if online && request.isError}<button class="action" onclick={retry}>
+								{zh ? '重试' : 'Retry'}
+							</button>{/if}
+					</div>
+				{/if}
+				{#each tasks as task, i (task.id)}
+					{const project = $derived(index.get(task.project_id))}
 					{const due = $derived(dueTime(task))}
-					{const url = $derived(detail(task, project))}
-					<a class="next" href={url} onclick={(e) => link(e, url)}>
-						<span class={{ late: due < now }}>
-							{Number.isFinite(due) ? clock.format(due, now) : zh ? '无截止时间' : 'Undated'}
-						</span>
-						<span><strong>{task.title}</strong><small>{project?.title || task.identifier}</small></span>
-						<ArrowUpRight size={16} />
-					</a>
+					{const url = $derived(detail(task))}
+					{#if groups[i] !== groups[i - 1] && current.view === 'current'}
+						<h3 class={{ late: groups[i]?.overdue }}>{groups[i]?.label}</h3>
+					{/if}
+					<div class="item">
+						{#if canFinish(task)}
+							<button
+								class="icon-key finish"
+								data-task={task.id}
+								aria-busy={pending === task.id}
+								aria-label={(zh ? '标记完成 · ' : 'Mark done · ') + task.title}
+								aria-disabled={locked || !!pending || !!warning}
+								onclick={() => finish(task)}
+							>
+								{#if pending === task.id}<Clock3 size={16} />{:else}<Check size={16} />{/if}
+							</button>
+						{/if}
+						<a
+							class="next"
+							data-agenda-id={task.id}
+							href={url}
+							onclick={(e) => link(e, url)}
+							onkeydown={navigate}
+						>
+							<span class={['when', { late: due < now }]}>
+								{#if due < now && !groups[i]?.overdue}<b>{zh ? '已过截止时间' : 'Past due'}</b>{/if}
+								{clock.due(due, now, today)}
+							</span>
+							<span class="subject">
+								<strong dir="auto" title={task.title}>{task.title}</strong>
+								<small>
+									{#if task.is_unread}<b>{zh ? '未读' : 'Unread'}</b>{/if}
+									<span>{project?.title || task.identifier}</span>
+									{#if task.priority}<span><Flag size={12} />{task.priority}</span>{/if}
+									{#if task.repeat_after || task.repeat_mode}<Repeat size={14} />{/if}
+									{#if task.comment_count}<span><MessageSquare size={13} />{task.comment_count}</span>{/if}
+								</small>
+							</span>
+							<ArrowUpRight size={16} />
+						</a>
+					</div>
 				{:else}
-					<div class="stage">{zh ? '暂时没有待办任务。' : 'No open tasks.'}</div>
+					<div class="stage" role="status">
+						<p>{empty}</p>
+						<a class="action" href="/calendar" onclick={(e) => link(e, '/calendar')}>
+							{zh ? '查看日历' : 'Open calendar'}<ArrowUpRight size={15} />
+						</a>
+					</div>
 				{/each}
+				{#if pages > 1}
+					<footer>
+						<span class="digits" aria-live="polite">
+							{number.format(start)}–{number.format(start + tasks.length - 1)} / {number.format(data.total!)}
+						</span>
+						<button
+							class="icon-key"
+							aria-disabled={locked || page <= 1}
+							aria-label={zh ? '上一页' : 'Previous page'}
+							onclick={() => turn(page - 1)}
+						>
+							<ChevronLeft size={18} />
+						</button>
+						<button
+							class="icon-key"
+							aria-disabled={locked || page >= pages}
+							aria-label={zh ? '下一页' : 'Next page'}
+							onclick={() => turn(page + 1)}
+						>
+							<ChevronRight size={18} />
+						</button>
+					</footer>
+				{/if}
 			{:else}
 				<div class="stage" role="status">{zh ? '正在读取待办任务…' : 'Loading tasks…'}</div>
 			{/if}
@@ -237,6 +631,30 @@
 		<Library compact {session} {projects} {lang} {nav} />
 	</div>
 </div>
+
+{#if composing}
+	{#await import('../search/Palette.svelte')}
+		<button class="action" onclick={closeComposer}>{zh ? '正在打开，点击取消' : 'Opening · Cancel'}</button>
+	{:then module}
+		<module.default
+			{session}
+			{lang}
+			{nav}
+			{projects}
+			start
+			close={closeComposer}
+			help={() => {
+				void closeComposer()
+				guide?.()
+			}}
+		/>
+	{:catch}
+		<button class="action" onclick={closeComposer}>
+			{zh ? '加载失败，点击关闭' : 'Could not load. Close'}
+		</button>
+	{/await}
+{/if}
+
 <dialog bind:this={options} aria-label={settingsTitle}>
 	<header>
 		<h2>{settingsTitle}</h2>
@@ -258,8 +676,8 @@
 	</label>
 	<p>
 		{zh
-			? '自动模式会根据设备性能、网络和减少动态效果设置调整画质。静态模式保留选点和项目列表。'
-			: 'Auto adjusts for device capacity, network and reduced motion. Static keeps project selection and list access.'}
+			? '按需模式下，点地图上的 3D 即可开启三维。自动模式根据设备、网络和减少动态效果设置选择画质。静态模式保留选点和项目列表。'
+			: 'Choose 3D on the map in on-demand mode. Auto adjusts for your device, network and reduced motion. Static keeps project selection and list access.'}
 	</p>
 	<p>
 		{zh
@@ -270,71 +688,410 @@
 </dialog>
 
 <style>
-	.welcome {
-		display: flex;
-		align-items: center;
-		border-inline-start: 4px solid var(--accent);
-		background: var(--dim);
-	}
-	.learn {
-		flex: 1;
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		min-height: 44px;
-		color: var(--ink);
-		font: inherit;
-		font-weight: 600;
-		font-size: 0.81rem;
-		text-align: start;
-		padding: 5px 8px;
-		cursor: pointer;
-		border: none;
-		background: none;
-	}
-	.learn:hover {
-		text-decoration: underline;
-	}
-
 	.desk {
+		container: desk / inline-size;
 		overflow: auto;
 		flex: 1;
-		padding: clamp(14px, 2.1vw, 48px);
+		padding: clamp(12px, 1.8vw, 42px);
+	}
+	.desk > * {
+		max-width: 1900px;
+		margin-inline: auto;
 	}
 	.primary-block {
-		min-height: clamp(300px, 42vh, 580px);
+		min-height: clamp(340px, 40dvh, 480px);
 		display: grid;
-		grid-template-columns: 35% minmax(0, 1fr);
+		grid-template-columns: minmax(310px, 34%) minmax(0, 1fr);
 		background: var(--surface);
 		border: 1px solid var(--line);
+	}
+	.date {
+		display: flex;
+		flex-direction: column;
+		justify-content: space-between;
+		gap: 12px;
+		padding: clamp(16px, 1.85cqw, 32px);
+		background:
+			radial-gradient(circle, var(--line) 0.6px, transparent 0.9px) top right / 9px 9px,
+			var(--surface);
+		position: relative;
+		min-width: 0;
+		isolation: isolate;
+	}
+	.date::before {
+		content: '';
+		position: absolute;
+		inset: 0;
+		z-index: -1;
+		background: linear-gradient(105deg, var(--surface) 30%, transparent 98%);
 	}
 	.map {
 		position: relative;
 		background: var(--dim);
+		min-height: 270px;
+	}
+	.toolbar,
+	header,
+	.actions,
+	footer,
+	.welcome,
+	.scope,
+	.notice {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		flex-wrap: wrap;
+	}
+	.toolbar {
+		position: relative;
+		border-top: 4px solid var(--ink);
+		padding-top: 6px;
+		gap: 2px;
+	}
+	.toolbar::before {
+		content: '';
+		position: absolute;
+		top: -4px;
+		right: 0;
+		width: 70px;
+		height: 4px;
+		border-left: 12px solid var(--surface);
+		background: repeating-linear-gradient(-60deg, var(--surface) 0 2px, var(--ink) 2px 4px);
+	}
+	.toolbar > .icon-key[aria-expanded='false'] {
+		background: var(--dim);
+	}
+	h1,
+	h2 {
+		margin: 0;
+		overflow-wrap: anywhere;
+		letter-spacing: -0.035em;
+	}
+	h1 {
+		font-size: clamp(1.42rem, 2cqw, 2rem);
+	}
+	h2 {
+		font-size: 1.28rem;
+	}
+	.today {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px clamp(12px, 1.55cqw, 24px);
+		align-items: center;
+	}
+	.today strong {
+		font: 840 clamp(5rem, 9.5cqw, 10.1rem)/0.82 var(--display);
+		margin: 0.06em 0 -0.02em -0.045em;
+		letter-spacing: -0.046em;
+	}
+	.calendar {
+		flex: 1 1 6rem;
+		min-width: 0;
+		display: grid;
+		gap: 3px;
+		overflow-wrap: anywhere;
+		font-weight: 650;
+		font-size: 0.94rem;
+	}
+	.calendar .short {
+		display: none;
+	}
+	.calendar b {
+		font-size: 1.24rem;
+	}
+	.calendar .digits {
+		margin-top: 5px;
+		display: flex;
+		gap: 6px;
+		align-items: center;
+		color: var(--muted);
+		line-height: 1.5;
+	}
+	.calendar :global(svg) {
+		flex: none;
 	}
 	.summary {
-		font-size: 0.875rem;
+		position: relative;
+		min-width: 0;
 		display: grid;
-		grid-template-columns: auto minmax(0, 1fr);
-		gap: 10px;
-		align-items: baseline;
+		align-content: center;
+		gap: 4px;
+		min-height: 4.65rem;
+		background: var(--surface);
+		overflow-wrap: anywhere;
 	}
-	.summary span {
+	.caption {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 5px 12px;
+		font-weight: 650;
 		color: var(--muted);
+		font-size: 0.81rem;
 	}
-	.summary a,
-	.summary strong {
+	.caption span {
+		display: inline-flex;
+		align-items: center;
+		gap: 7px;
+	}
+	.caption span::before {
+		content: '';
+		width: 19px;
+		height: 9px;
+		background: repeating-linear-gradient(-62deg, var(--hot) 0 2px, var(--accent) 2px 5px);
+		transform: skew(-22deg);
+		margin: 0 2px;
+	}
+	.caption small,
+	.origin {
+		color: var(--muted);
+		font-size: 0.8rem;
+		font-variant-numeric: tabular-nums;
+	}
+	.origin,
+	.primary span {
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-		font-weight: 650;
 	}
-	.summary a {
+	.summary a,
+	.summary strong {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		overflow: hidden;
+		font-size: clamp(1.05rem, 1.54cqw, 1.7rem);
+		font-weight: 740;
 		text-decoration: none;
+		line-height: 1.3;
 	}
-	.summary a:hover {
+	.summary a::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+	}
+	.summary a :global(svg) {
+		margin-inline-start: 7px;
+	}
+	.summary a:hover,
+	.learn:hover,
+	.next:hover strong {
 		text-decoration: underline;
 	}
+	.primary {
+		position: relative;
+		font-weight: 750;
+		text-decoration: none;
+		gap: 12px;
+		padding: 9px 17px;
+		min-width: 0;
+		isolation: isolate;
+	}
+	.primary b {
+		display: flex;
+		align-items: center;
+		gap: 5px;
+		font: 650 0.87rem var(--mono);
+		border-inline-end: 1px solid currentColor;
+		padding-inline-end: 12px;
+	}
+	.primary span {
+		margin-inline-end: auto;
+	}
+	.primary small {
+		flex: none;
+		font-size: 0.785rem;
+	}
+	.primary::after {
+		content: '';
+		position: absolute;
+		z-index: -1;
+		inset: 0 0 0 auto;
+		width: 54px;
+		background: repeating-linear-gradient(-58deg, #1718192b 0 1px, transparent 1px 3px);
+		clip-path: polygon(55% 0, 100% 0, 100% 100%, 0 100%);
+	}
+	.welcome {
+		background: var(--dim);
+		border-inline-start: 4px solid var(--line);
+		margin-top: -6px;
+	}
+	.learn {
+		flex: 1;
+		display: flex;
+		gap: 6px;
+		align-items: center;
+		font-weight: 600;
+		font-size: 0.81rem;
+		text-align: start;
+		min-height: 36px;
+		padding: 4px 8px;
+	}
+	.primary-block.folded {
+		display: block;
+		min-height: 0;
+	}
+	.indexes {
+		display: grid;
+		grid-template-columns: minmax(0, 1.26fr) minmax(0, 1fr);
+		gap: clamp(22px, 3cqw, 54px);
+		margin-top: 23px;
+	}
+	.agenda {
+		container: agenda / inline-size;
+	}
+	header {
+		justify-content: space-between;
+		border-bottom: 2px solid var(--ink);
+		padding-bottom: 8px;
+		margin-bottom: 4px;
+		min-height: 44px;
+	}
+	.count {
+		display: inline-block;
+		vertical-align: middle;
+		font-size: 0.78rem;
+		letter-spacing: 0;
+		padding: 3px 8px;
+		border-left: 1px solid var(--line);
+		margin-left: 8px;
+		color: var(--muted);
+	}
+	.range {
+		min-height: 36px;
+		min-width: 44px;
+		font-size: 0.875rem;
+		font-weight: 660;
+		padding-inline: 10px;
+	}
+	.range:hover {
+		background: var(--dim);
+	}
+	.range[aria-pressed='true'] {
+		background: var(--ink);
+		color: var(--surface);
+	}
+	.add {
+		border: 1px solid var(--line);
+	}
+	.scope,
+	.notice {
+		font-size: 0.875rem;
+		overflow-wrap: anywhere;
+		padding: 6px;
+		background: var(--surface);
+	}
+	.scope {
+		flex-basis: 100%;
+	}
+	.scope .action,
+	.notice .action {
+		margin-inline-start: auto;
+	}
+	.notice {
+		color: var(--warn);
+	}
+	h3 {
+		display: flex;
+		align-items: center;
+		margin: 10px 0 0;
+		gap: 8px;
+		color: var(--blue);
+		font-size: 0.81rem;
+	}
+	h3::before {
+		content: '';
+		width: 6px;
+		height: 6px;
+		background: currentColor;
+		transform: rotate(45deg);
+		margin: 0 2px;
+	}
+	h3.late {
+		color: var(--error);
+	}
+	.item {
+		display: flex;
+		align-items: center;
+		border-bottom: 1px solid var(--line);
+	}
+	.item:hover,
+	.item:focus-within {
+		background: var(--surface);
+	}
+	.finish :global(svg) {
+		border: 1px solid currentColor;
+	}
+	.finish:not(:hover, :focus-visible, [aria-busy='true']) :global(svg path),
+	.finish[aria-disabled='true']:not([aria-busy='true']) :global(svg path) {
+		opacity: 0;
+	}
+	[aria-disabled='true'] {
+		color: var(--muted);
+		cursor: default;
+	}
+	.next {
+		flex: 1;
+		min-width: 0;
+		display: grid;
+		align-items: center;
+		grid-template-columns: minmax(6rem, 25%) minmax(0, 1fr) auto;
+		gap: 12px;
+		padding: 9px 6px;
+		text-decoration: none;
+		font-size: 0.94rem;
+		overflow-wrap: anywhere;
+	}
+	.when,
+	.subject small {
+		font-size: 0.8rem;
+		color: var(--muted);
+		line-height: 1.4;
+	}
+	.when {
+		font-weight: 580;
+		font-variant-numeric: tabular-nums;
+	}
+	.when b {
+		display: block;
+		font-size: 0.75rem;
+	}
+	.caption .late,
+	.when.late {
+		color: var(--error);
+	}
+	.subject strong {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 3;
+		line-clamp: 3;
+		overflow: hidden;
+		text-wrap: balance;
+	}
+	.subject small {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 2px 10px;
+		margin-top: 3px;
+	}
+	.subject small b {
+		color: var(--blue);
+	}
+	.subject small :global(svg) {
+		margin-right: 3px;
+	}
+	footer {
+		justify-content: end;
+		gap: 8px;
+		padding: 6px 0;
+	}
+	footer .digits {
+		margin-right: auto;
+		overflow-wrap: anywhere;
+	}
+
 	dialog {
 		width: min(27rem, 94vw);
 		max-height: 90dvh;
@@ -369,191 +1126,241 @@
 		min-height: 44px;
 		width: 100%;
 	}
-	.next,
-	.primary {
-		text-decoration: none;
+
+	@container desk (min-width: 860px) {
+		.folded .date {
+			display: grid;
+			grid-template-columns: minmax(0, 0.9fr) minmax(0, 1fr) minmax(0, 0.9fr);
+			align-items: center;
+			column-gap: 30px;
+		}
+		.folded .toolbar {
+			grid-column: 1/-1;
+		}
+		.folded .welcome {
+			grid-column: 1/-1;
+		}
+		.folded .today strong {
+			font-size: clamp(4rem, 6cqw, 7rem);
+		}
 	}
-	.next:hover strong {
-		text-decoration: underline;
-	}
-	h2 {
-		overflow-wrap: anywhere;
-	}
-	.date {
-		display: flex;
-		flex-direction: column;
-		justify-content: space-between;
-		padding: clamp(14px, 2.3vw, 52px);
-		min-width: 0;
-		gap: 12px;
-	}
-	.cap,
-	header {
-		display: flex;
-		justify-content: space-between;
-		align-items: center;
-		gap: 8px;
-		flex-wrap: wrap;
-	}
-	.cap {
-		border-top: 5px solid var(--ink);
-		padding-top: 10px;
-	}
-	h1,
-	h2 {
-		margin: 0;
-		letter-spacing: -0.045em;
-	}
-	h1 {
-		font-size: clamp(1.65rem, 2.2vw, 2.5rem);
-	}
-	h2 {
-		font-size: 1.28rem;
-	}
-	.today strong {
-		font: 800 clamp(5rem, 9.5vw, 10rem)/0.87 var(--display);
-		letter-spacing: -0.032em;
-		margin-left: -0.04em;
-	}
-	.today span {
-		word-break: keep-all;
-		display: block;
-		font-weight: 650;
-		font-size: 1rem;
-		margin: 8px 0;
-	}
-	.primary {
-		justify-content: space-between;
-		min-width: 0;
-		padding: 10px 16px;
-	}
-	.primary span {
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.indexes {
-		display: grid;
-		grid-template-columns: 1.24fr 1fr;
-		gap: clamp(22px, 3vw, 64px);
-		margin-top: 30px;
-	}
-	.indexes section {
-		min-width: 0;
-	}
-	header {
-		border-bottom: 2px solid var(--ink);
-		padding-bottom: 8px;
-		min-height: 46px;
-		margin-bottom: 4px;
-	}
-	h2 .digits {
-		display: inline-block;
-		margin-inline-start: 0.55em;
-		padding: 0 0.36em;
-		border-inline-start: 1px solid var(--line);
-	}
-	.digits,
-	.next small {
-		color: var(--muted);
-	}
-	.next {
-		width: 100%;
-		border-bottom: 1px solid var(--line);
-		display: grid;
-		align-items: center;
-		grid-template-columns: minmax(5rem, 26%) minmax(0, 1fr) auto;
-		gap: 12px;
-		padding: 12px 6px;
-		text-align: start;
-		font-size: 0.94rem;
-		overflow-wrap: anywhere;
-	}
-	.next:hover {
-		background: var(--surface);
-	}
-	.next span:first-child,
-	.next small {
-		display: block;
-		font-size: 0.78rem;
-		font-weight: 550;
-	}
-	.next small {
-		margin-top: 3px;
-	}
-	.late {
-		color: var(--error);
-	}
-	@media (max-width: 850px) {
+	@container desk (max-width: 850px) {
 		.indexes {
-			grid-template-columns: 1fr;
+			grid-template-columns: minmax(0, 1fr);
 		}
 		.primary-block {
-			grid-template-columns: 45% minmax(0, 1fr);
+			grid-template-columns: minmax(274px, 42%) minmax(0, 1fr);
 		}
 	}
-	@media (max-width: 600px) {
+	@container desk (max-width: 635px) {
 		.primary-block {
 			display: flex;
 			flex-direction: column;
 			min-height: 0;
 		}
 		.date {
-			padding: 12px;
+			padding: 10px 12px;
 			display: grid;
 			grid-template-columns: minmax(0, 1fr) auto;
 			align-items: center;
-			gap: 10px;
+			gap: 8px 4px;
 		}
 		.today {
-			display: flex;
-			flex-wrap: wrap;
-			gap: 4px 12px;
-			align-items: center;
 			grid-area: 1/1;
+			gap: 4px 10px;
 		}
 		.today strong {
-			font-size: 2.1rem;
+			font-size: clamp(2.4rem, 13cqw, 3.8rem);
 		}
-		.today span {
-			flex: 1 1 5em;
-			min-width: 0;
-			word-break: keep-all;
-			overflow-wrap: anywhere;
-			font-size: 0.81rem;
-			margin: 0;
+		.calendar {
+			flex-basis: 3.8rem;
+			font-size: 0.755rem;
+			gap: 0;
 		}
-		.cap {
+		.calendar b {
+			font-size: 0.91rem;
+		}
+		.calendar .digits {
+			display: none;
+		}
+		.toolbar {
 			grid-area: 1/2;
 			border: none;
 			padding: 0;
-			gap: 4px;
+			gap: 0;
+		}
+		.toolbar::before {
+			content: none;
+		}
+		.toolbar .icon-key,
+		.welcome .icon-key,
+		.learn {
+			min-height: 44px;
+			min-width: 44px;
 		}
 		.welcome,
-		.summary {
+		.summary,
+		.primary {
 			grid-column: 1/-1;
+		}
+		.welcome {
+			margin-top: 0;
 		}
 		h1 {
 			font-size: 1.24rem;
 		}
+		.summary {
+			min-height: 3.3rem;
+			gap: 2px;
+		}
+		.summary a,
+		.summary strong {
+			font-size: 1rem;
+		}
+		.origin:not(.other) {
+			display: none;
+		}
 		.primary {
-			grid-column: 1/-1;
+			min-height: 44px;
+			padding: 8px 12px;
 		}
 		.map {
-			height: clamp(210px, 28dvh, 246px);
+			height: clamp(190px, 27dvh, 260px);
+			min-height: 0;
 		}
 		.indexes {
-			margin-top: 18px;
+			margin-top: 14px;
 		}
 	}
-	@media (max-width: 460px) {
-		/* The date identifies this screen visually. Keep its title for heading navigation. */
+	@container desk (max-width: 475px) {
 		h1 {
 			position: absolute;
 			width: 1px;
 			height: 1px;
 			overflow: hidden;
 			clip-path: inset(50%);
+		}
+	}
+	@container desk (max-width: 385px) or (max-width: 54rem) {
+		.primary {
+			gap: 8px;
+		}
+		.primary b {
+			padding-inline-end: 8px;
+		}
+		.primary small {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+		}
+	}
+	@container desk (max-width: 20rem) {
+		.calendar .wide {
+			display: none;
+		}
+		.calendar .short {
+			display: block;
+		}
+		.primary {
+			flex-wrap: wrap;
+		}
+		.primary span {
+			flex: 1;
+			min-width: 0;
+		}
+	}
+	@container agenda (max-width: 490px) {
+		header {
+			gap: 4px;
+			padding-bottom: 4px;
+		}
+		h2 {
+			font-size: 1.08rem;
+		}
+		.count {
+			font-size: 0.69rem;
+			margin-left: 4px;
+			padding-inline: 5px;
+		}
+		.actions {
+			gap: 1px;
+		}
+		.range {
+			font-size: 0.81rem;
+			padding-inline: 6px;
+		}
+		.next {
+			gap: 7px;
+			padding-inline: 3px;
+			grid-template-columns: minmax(0, 29%) minmax(0, 1fr) auto;
+		}
+		.when {
+			font-size: 0.77rem;
+		}
+	}
+	@container agenda (max-width: 17rem) {
+		.next {
+			grid-template-columns: minmax(0, 1fr) auto;
+		}
+		.when {
+			grid-column: 1/-1;
+		}
+		.when b {
+			display: inline;
+			margin-right: 6px;
+		}
+	}
+	@media (pointer: coarse) {
+		.range,
+		.learn {
+			min-height: 44px;
+		}
+	}
+	@media (forced-colors: active) {
+		.range[aria-pressed='true'] {
+			text-decoration: underline;
+			text-decoration-thickness: 3px;
+		}
+	}
+	@media print {
+		.desk {
+			overflow: visible;
+			padding: 0;
+		}
+		.map,
+		.toolbar button,
+		.welcome,
+		.actions,
+		.finish {
+			display: none;
+		}
+		.primary-block {
+			display: block;
+			min-height: 0;
+		}
+		h3 {
+			display: flex;
+			align-items: center;
+			margin: 10px 0 0;
+			gap: 8px;
+			color: var(--blue);
+			font-size: 0.81rem;
+		}
+		h3::before {
+			content: '';
+			width: 6px;
+			height: 6px;
+			background: currentColor;
+			transform: rotate(45deg);
+			margin: 0 2px;
+		}
+		h3.late {
+			color: var(--error);
+		}
+		.item {
+			break-inside: avoid;
 		}
 	}
 </style>

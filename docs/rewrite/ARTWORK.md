@@ -6,6 +6,7 @@
 |---|---|---|
 | media/visual/scene-01.webp | 雪线观测站登录页，CSS 裁切与叠字 | YHMX，CC BY-NC 4.0 |
 | src/miniature.js | [工作台地形](TERRAIN.md) 的程序几何，原文件随构建使用 | YHMX，MIT |
+| web/src/workspace/relief/*.webp | [工作台三种场景、两档像素和导出校验](DASHBOARD-CHECKS.md)，仅渲染无标注的地形，不含账号或项目数据 | Astering 工程地形和 YHMX 的 MIT 微缩建筑几何，致谢随构建分发 |
 | three 0.187.0 | 地形渲染引擎，使用时按需加载 | [MIT](../../web/public/credits/three-LICENSE.txt) |
 | media/fonts/anybody.woff2 | 英文标题与日期 | [OFL](../../web/public/credits/anybody-LICENSE.txt) |
 | media/fonts/martian-mono.woff2 | 工程编号 | [OFL](../../web/public/credits/martian-mono-LICENSE.txt) |
