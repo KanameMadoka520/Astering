@@ -12,7 +12,16 @@
 	import { calendarLunarLabel } from './calendarDisplay'
 	import { eventTime, fullDay, theme, type Display } from './model'
 	import { zoned } from '../views/schedule'
-	import { dayMinutes as duration, hourTicks, focusMinute, type TimelinePositions } from './timeline'
+	import {
+		dayMinutes as duration,
+		hourTicks,
+		focusMinute,
+		trackWidths,
+		labelBudget,
+		selectionRange,
+		zoomScroll,
+		type TimelinePositions,
+	} from './timeline'
 	let {
 		display,
 		days,
@@ -20,6 +29,8 @@
 		now,
 		at,
 		positions,
+		focusNow,
+		filtered,
 		landscape,
 		show,
 	}: {
@@ -29,6 +40,8 @@
 		now: number
 		at: string
 		positions: TimelinePositions
+		focusNow: number
+		filtered: boolean
 		landscape: boolean
 		show: (date: string, group?: CalendarSegment[]) => void
 	} = $props()
@@ -42,30 +55,60 @@
 	let scroller = $state<HTMLElement>()
 	let width = $state(0),
 		headHeight = $state(0)
-	const gutter = 62
-	let col = $derived(Math.max(compact ? 110 : 136, Math.floor((width - gutter) / Math.max(1, days.length))))
-	let columns = $derived(Math.max(1, Math.min(5, Math.floor(col / 108))))
+	let rem = $state(16)
+	let { gutter, col, columns } = $derived(trackWidths(width, days.length, compact, rem || 16))
+	let selecting = $state(false)
 	let length = $derived(days.length ? Math.max(...days.map(duration)) : 1440)
 	let ticks = $derived(days.map((day) => hourTicks(day, zone, lang)))
 	let lunar = $derived(display.lunar)
 	let singleShift = $derived(days.length === 1 && length !== 1440)
 	let positionKey = $derived([zone, days[0]?.date, days.length].join('/'))
-	let step = $derived(px < 0.35 ? 120 : 60)
+	let step = $derived(px * 60 < 1.15 * rem ? 120 : 60)
+	// The parent reads zoom from the current URL. Selecting a sibling date
+	// also replaces that URL. Invalidate placement only for a scale change.
+	let dense = $derived(width >= 820 && (compact || zoom < 75))
 	let data = $derived(
 		days.map((day, index) => {
 			const list = segments.get(day.date) ?? []
 			const minutes = duration(day)
 			const holiday = list.filter((e) => e.kind === 'all_day')
-			const layout = layoutCalendarTimeline(list, (compact ? 46 : 50) / px, columns)
+			const budget = labelBudget(
+				col / columns,
+				rem,
+				minutes !== 1440,
+				dense,
+				list.some((event) => event.kind === 'range'),
+			)
+			const layout = layoutCalendarTimeline(list, budget.min / px, columns)
 			const slots = ticks[index]
-			return { day, holiday, minutes, layout, slots }
+			return { day, holiday, minutes, layout, slots, budget, count: list.length }
 		}),
 	)
 	let haveAllDay = $derived(data.some((c) => c.holiday.length))
 	let expandAllDay = $state(false)
 	let nowAt = $derived(now)
+	let currentTime = $derived.by(() => {
+		if (days.length !== 1 && display.selected !== display.today) return
+		const active = days.find((day) => day.date === display.today)
+		if (!active) return
+		const minute = (now - Date.parse(active.start_at)) / 60000
+		if (minute < 0 || minute >= duration(active)) return
+		return { minute, clock: calendarTimeLabel(new Date(now), zone, lang) }
+	})
 	let drag = $state.raw<{ day: CalendarDay; top: number; end: number; id: number }>()
-	let cursor = $state({ day: 0, hour: 8 })
+	let selectedRange = $derived(drag ? selectionRange(drag.top, drag.end, duration(drag.day)) : undefined)
+	let cursor = $state({ date: '', hour: 8 })
+	let keyboardDay = $derived(days.some((d) => d.date === cursor.date) ? cursor.date : display.selected)
+	function cancel() {
+		drag = undefined
+		selecting = false
+	}
+	function escape(e: KeyboardEvent) {
+		if (e.key === 'Escape' && (drag || selecting)) {
+			e.preventDefault()
+			cancel()
+		}
+	}
 	let stamp = ''
 	let previousPx = 0
 	let activeWindow = ''
@@ -98,7 +141,9 @@
 		const { day, top } = drag
 		const end = position(e, day)
 		drag = undefined
-		request(day, Math.min(top, end), Math.max(top, end) + (top === end ? 30 : 15))
+		selecting = false
+		const range = selectionRange(top, end, duration(day))
+		request(day, range.from, range.to)
 	}
 	function keys(e: KeyboardEvent, d: number, h: number) {
 		if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return
@@ -114,10 +159,15 @@
 				: e.key === 'End'
 					? limit
 					: Math.min(limit, Math.max(0, h + Number(e.key === 'ArrowDown') - Number(e.key === 'ArrowUp')))
-		cursor = { day, hour }
+		cursor = { date: data[day].day.date, hour }
 		scroller?.querySelector<HTMLButtonElement>('[data-cell="' + day + '-' + hour + '"]')?.focus()
 	}
+	// Preserve the zoom target when the full day temporarily fits. A scroll
+	// by the user makes the newly visible time the next zoom target.
+	let anchor: number | undefined
+	let expectedScroll = 0
 	function remember(viewport: HTMLElement) {
+		if (Math.abs(expectedScroll - viewport.scrollTop) > 1) anchor = undefined
 		if (activeWindow === positionKey)
 			positions.save(activeWindow, viewport.scrollTop / px, viewport.scrollLeft / col)
 	}
@@ -130,25 +180,34 @@
 		const requested = at ? display.selected + 'T' + at : ''
 		if (!viewport || !range.length) return
 		const timezone = zone,
-			key = positionKey
+			key = positionKey,
+			focus = focusNow
 		untrack(() => {
-			drag = undefined
+			cancel()
+			const selected = range.find((d) => d.date === display.selected)
+			const seek = focus !== positions.focusedToday && selected?.date === display.today
 			const middle = Math.max(0, viewport.clientHeight - headHeight) / 2
-			const center = (viewport.scrollTop + middle) / (previousPx || factor)
+			const center = anchor ?? (viewport.scrollTop + middle) / (previousPx || factor)
 			const prev = previousPx
 			previousPx = factor
-			const locate = requested && requested !== stamp
+			const locate = seek || (requested && requested !== stamp)
 			stamp = requested
 			const first = activeWindow !== key
 			const saved = positions.get(key)
-			const selected = range.find((d) => d.date === display.selected)
-			const next = locate && selected ? focusMinute(selected, requested, timezone) : undefined
+			const next =
+				locate && selected
+					? seek
+						? (now - Date.parse(selected.start_at)) / 60000
+						: focusMinute(selected, requested, timezone)
+					: undefined
 			const current = range.find((d) => d.date === display.today)
 			const version = ++generation
 			tick().then(() => {
 				if (!viewport.isConnected || version !== generation) return
 				activeWindow = key
 				if (next !== undefined) {
+					if (seek) positions.focusedToday = focus
+					anchor = next
 					const available =
 						viewport.clientHeight - (viewport.querySelector('.heads')?.clientHeight ?? headHeight)
 					// Prefer a complete hour row at the top if there is still
@@ -158,10 +217,15 @@
 					const row = Math.round(ideal / (60 * factor)) * 60 * factor
 					viewport.scrollTop = Math.max(0, row <= target && target + 50 <= row + available ? row : ideal)
 				} else if (first) {
+					anchor = undefined
 					const minutes =
 						saved?.minutes ?? (current ? (now - Date.parse(current.start_at)) / 60000 - 60 : 8 * 60)
 					viewport.scrollTop = Math.max(0, minutes * factor)
-				} else if (prev && prev !== factor) viewport.scrollTop = Math.max(0, center * factor - middle)
+				} else if (prev && prev !== factor) {
+					anchor = center
+					viewport.scrollTop = zoomScroll(center, factor, middle * 2, rem)
+				}
+				expectedScroll = viewport.scrollTop
 				if (first && !locate && saved) viewport.scrollLeft = saved.columns * col
 				else if ((locate || first) && selected) {
 					const left = range.indexOf(selected) * col
@@ -175,8 +239,10 @@
 	})
 </script>
 
+<svelte:window onkeydown={escape} onblur={cancel} />
+<span class="measure" bind:offsetHeight={rem} aria-hidden="true"></span>
 <div
-	class="viewport"
+	class={['viewport', { selecting, narrow: col < 110, shaded: zoom >= 85, detailed: zoom >= 170 }]}
 	bind:this={scroller}
 	bind:clientWidth={width}
 	onscroll={(e) => remember(e.currentTarget)}
@@ -199,9 +265,23 @@
 					{zh ? '全天' : 'All day'}<ChevronDown size={14} />
 				</button>
 			{:else}
-				<div class="corner"><span class="digits">{Math.round(zoom)}%</span></div>
+				<button
+					class="corner range-toggle"
+					aria-pressed={selecting}
+					title={zh
+						? '按住空白处拖动选择时段，按 Esc 取消'
+						: 'Drag on an empty slot to select a range. Esc cancels.'}
+					aria-label={zh ? '拖动选择时段' : 'Drag to select a range'}
+					onclick={() => {
+						selecting = !selecting
+						drag = undefined
+					}}
+				>
+					<span>{selecting ? (zh ? '取消' : 'Cancel') : zh ? '选时段' : 'Select'}</span>
+					<small class="digits">{Math.round(zoom)}%</small>
+				</button>
 			{/if}
-			{#each data as { day, holiday } (day.date)}
+			{#each data as { day, holiday, count } (day.date)}
 				<button
 					class={[
 						'heading',
@@ -219,9 +299,10 @@
 					onclick={() => display.choose(day.date)}
 					ondblclick={() => show(day.date)}
 				>
-					<span>{calendarDateLabel(day.date, lang, { weekday: 'short' })}</span>
 					<b>{Number(day.date.slice(8))}</b>
-					{#if lunar && col > 145}<small>{calendarLunarLabel(day.date, lang)}</small>{/if}
+					<span>{calendarDateLabel(day.date, lang, { weekday: 'short' })}</span>
+					{#if lunar && col > rem * 9.5}<small>{calendarLunarLabel(day.date, lang)}</small>{/if}
+					{#if count && col > rem * 7.5}<em class="digits">{count}</em>{/if}
 				</button>
 			{/each}
 			{#if !landscape || expandAllDay}
@@ -231,12 +312,12 @@
 						{#if holiday.length}
 							{const first = $derived(holiday[0])}
 							<button
-								class="pill"
+								class={['pill', { before: first.continuesBefore, after: first.continuesAfter }]}
 								style:--swatch={theme(first.item)}
 								onclick={() => display.inspect(first.taskId)}
 								title={first.item.title}
 							>
-								{first.item.title}
+								<span>{first.item.title}</span>
 							</button>
 							{#if holiday.length > 1}<button class="others" onclick={() => show(day.date)}>
 									+{holiday.length - 1}
@@ -256,19 +337,34 @@
 		<div class="tracks" style:height={length * px + 'px'}>
 			<div class="hours" aria-hidden="true">
 				{#each Array.from({ length: Math.ceil(length / step) }, (_, i) => i * step) as minute}
-					<span class="digits" style:top={minute * px + 'px'}>
+					<span
+						class="digits"
+						hidden={!!currentTime && Math.abs((minute - currentTime.minute) * px) < rem * 1.35}
+						style:top={minute * px + 'px'}
+					>
 						{#if singleShift}
 							{const hour = $derived(ticks[0][minute / 60])}
-							{hour.time}{#if px >= 0.5}<small>{hour.offset}</small>{/if}
+							{hour.time}{#if px * 60 >= 2 * rem}<small>{hour.offset}</small>{/if}
 						{:else}{String(Math.floor(minute / 60)).padStart(2, '0')}:00{/if}
 					</span>
 				{/each}
+				{#if currentTime}
+					<time
+						class="clock digits"
+						style:top={'clamp(0px,' + (currentTime.minute * px - 0.58 * rem) + 'px,100% - 1.16rem)'}
+					>
+						{currentTime.clock}
+					</time>
+				{/if}
 			</div>
-			{#each data as { day, minutes, layout, slots }, d (day.date)}
+			{#each data as { day, minutes, layout, slots, budget }, d (day.date)}
 				{const line = $derived((nowAt - Date.parse(day.start_at)) / 60000)}
 				{const shift = $derived(minutes !== 1440)}
 				<div
-					class={['axis', { today: day.date === display.today, shift }]}
+					class={[
+						'axis',
+						{ today: day.date === display.today, chosen: day.date === display.selected, shift },
+					]}
 					data-timeline-date={day.date}
 					style:height={minutes * px + 'px'}
 				>
@@ -279,7 +375,7 @@
 							aria-label={(zh ? '新建安排' : 'Schedule') + ' · ' + day.date + ' ' + spoken}
 							style:top={minute * px + 'px'}
 							style:height={Math.min(60, minutes - minute) * px + 'px'}
-							tabindex={cursor.day === d && cursor.hour === h ? 0 : -1}
+							tabindex={keyboardDay === day.date && Math.min(cursor.hour, slots.length - 1) === h ? 0 : -1}
 							onkeydown={(e) => keys(e, d, h)}
 							onpointerdown={(e) => begin(e, day)}
 							onpointermove={move}
@@ -295,39 +391,64 @@
 					{/each}
 					{#each layout.events as event (event.id)}
 						{const desc = $derived(eventTime(event, zone, lang))}
+						{const split = $derived(shift && event.kind === 'range' ? desc.split('–') : undefined)}
+						{const height = $derived(event.visualDurationMinutes * px - 2)}
+						{const row = $derived(
+							(budget.row ||
+								(col / event.columnCount >= 16 * rem && !shift && event.durationMinutes * px < 32)) &&
+								height < rem * 3.2,
+						)}
+						{const clockLines = $derived(
+							!shift && !event.continuesBefore && !event.continuesAfter ? 1 : budget.clockLines,
+						)}
+						{const lanes = $derived(Math.floor((height - 6 - rem * clockLines) / (1.125 * rem)))}
+						{const project = $derived(!filtered && !row && lanes >= 3)}
+						{const lines = $derived(Math.max(1, Math.min(3, lanes - Number(project))))}
 						<button
 							class={[
 								'event',
-								{ point: event.kind !== 'range', deadline: event.kind === 'due', done: event.item.done },
+								{
+									point: event.kind !== 'range',
+									deadline: event.kind === 'due',
+									done: event.item.done,
+									row,
+									multi: !row && lines > 1,
+									marked: event.durationMinutes > 0 && event.durationMinutes < event.visualDurationMinutes,
+								},
 							]}
 							data-event={event.id}
 							title={desc + ' · ' + event.item.title + ' · ' + event.item.project_title}
 							aria-label={desc + ' · ' + event.item.title}
 							style:--swatch={theme(event.item)}
 							style:top={event.visualTopMinutes * px + 'px'}
-							style:height={event.visualDurationMinutes * px - 2 + 'px'}
+							style:height={height + 'px'}
+							style:--lines={lines}
+							style:--tick={(event.topMinutes - event.visualTopMinutes) * px + 'px'}
+							style:--mark={Math.max(3, event.durationMinutes * px) + 'px'}
 							style:left={'calc(' + (event.column / event.columnCount) * 100 + '% + 2px)'}
 							style:width={'calc(' + 100 / event.columnCount + '% - 4px)'}
 							onclick={() => display.inspect(event.taskId)}
 						>
-							<b dir="auto">{event.item.title}</b><small>{desc}</small>
-							{#if event.visualDurationMinutes * px > 72}<span>{event.item.project_title}</span>{/if}
+							<b dir="auto">{event.item.title}</b><small>
+								{#if split}<time>{split[0]}–</time><wbr /><time>{split[1]}</time>{:else}{desc}{/if}
+							</small>
+							{#if project}<span>{event.item.project_title}</span>{/if}
 						</button>
 					{/each}
 					{#each layout.overflow as group (group.id)}
 						<button
-							class="overflow"
+							class={['overflow', { row: budget.row && group.visualDurationMinutes * px < rem * 2.7 }]}
 							title={group.segments[0].item.title}
 							style:--swatch={theme(group.segments[0].item)}
 							aria-label={(zh ? '展开同时段安排' : 'View overlapping events') + ' · ' + group.segments.length}
 							style:top={group.visualTopMinutes * px + 'px'}
-							style:height={Math.min(72, group.visualDurationMinutes * px - 2) + 'px'}
+							style:height={Math.min(Math.max(72, budget.min), group.visualDurationMinutes * px - 2) + 'px'}
 							style:left={'calc(' + (group.column / group.columnCount) * 100 + '% + 2px)'}
 							style:width={'calc(' + 100 / group.columnCount + '% - 4px)'}
 							onclick={() => show(day.date, group.segments)}
 						>
 							<b>{group.segments[0].item.title}</b><small>
-								{group.segments.length}{zh ? ' 项 · 展开' : ' events · View'}
+								{group.segments.length}{zh ? ' 项 · 展开' : ' events'}
 							</small>
 						</button>
 					{/each}
@@ -336,13 +457,17 @@
 							style:top={line * px + 'px'}
 							aria-hidden="true"
 						></div>{/if}
-					{#if drag?.day.date === day.date}
+					{#if drag?.day.date === day.date && selectedRange}
 						<span
 							class="preview"
-							style:top={Math.min(drag.top, drag.end) * px + 'px'}
-							style:height={(15 + Math.abs(drag.end - drag.top)) * px + 'px'}
+							style:top={selectedRange.from * px + 'px'}
+							style:height={(selectedRange.to - selectedRange.from) * px + 'px'}
 						>
-							{label(day, Math.min(drag.top, drag.end))}
+							<strong class={{ above: selectedRange.from > minutes / 2 }}>
+								{label(day, selectedRange.from, shift)}–{selectedRange.to === minutes
+									? '24:00'
+									: label(day, selectedRange.to, shift)}
+							</strong>
 						</span>
 					{/if}
 				</div>
@@ -352,6 +477,13 @@
 </div>
 
 <style>
+	.measure {
+		position: absolute;
+		width: 0;
+		height: 1rem;
+		pointer-events: none;
+		visibility: hidden;
+	}
 	.viewport {
 		height: 100%;
 		overflow: auto;
@@ -398,6 +530,28 @@
 		place-items: center;
 		font-size: 0.75rem;
 	}
+	.range-toggle {
+		min-height: 44px;
+		align-content: center;
+		gap: 2px;
+		color: var(--blue);
+		line-height: 1.15;
+		font-weight: 650;
+	}
+	.range-toggle small {
+		font-size: 0.625rem;
+		color: var(--muted);
+	}
+	.range-toggle:hover {
+		background: var(--dim);
+	}
+	.range-toggle[aria-pressed='true'] {
+		background: var(--accent);
+		color: var(--hot);
+	}
+	.range-toggle[aria-pressed='true'] small {
+		color: inherit;
+	}
 	.toggle {
 		display: flex;
 		justify-content: center;
@@ -424,12 +578,19 @@
 		min-height: 44px;
 		font-size: 0.775rem;
 	}
+	.heading em {
+		color: var(--blue);
+		padding-inline-start: 6px;
+		border-inline-start: 1px solid var(--line);
+		font-size: 0.65rem;
+	}
 	.heading b {
 		display: grid;
 		place-items: center;
-		min-width: 28px;
-		height: 28px;
-		font-size: 1rem;
+		min-width: max(28px, 1.625rem);
+		min-height: max(28px, 1.625rem);
+		font: 760 1.15rem/1 var(--display);
+		font-variant-numeric: tabular-nums;
 	}
 	.heading small {
 		font-size: 0.7rem;
@@ -444,7 +605,7 @@
 		color: var(--hot);
 	}
 	.heading.current {
-		box-shadow: inset 0 2px 0 var(--ink);
+		box-shadow: inset 0 3px 0 var(--ink);
 	}
 	.heading:hover {
 		background: var(--dim);
@@ -488,11 +649,27 @@
 		background: color-mix(in srgb, var(--swatch) 15%, var(--surface));
 		font-weight: 620;
 	}
+	.pill.before {
+		border-left-style: dashed;
+	}
+	.pill.after {
+		border-right: 3px solid var(--swatch);
+		border-right-style: dashed;
+	}
 	.hours span {
 		position: absolute;
-		inset-inline-end: 8px;
+		inset-inline-end: 5px;
 		margin-top: 3px;
-		font-size: 0.63rem;
+		font-size: 0.64rem;
+	}
+	.clock {
+		position: absolute;
+		inset-inline: 0;
+		text-align: center;
+		background: var(--error);
+		color: var(--surface);
+		font-size: 0.64rem;
+		line-height: 1.16rem;
 	}
 	.hours small {
 		display: block;
@@ -504,6 +681,9 @@
 	.axis {
 		position: relative;
 		border-bottom: 1px solid var(--line);
+	}
+	.axis.chosen:not(:only-of-type) {
+		background: color-mix(in srgb, var(--blue) 2%, var(--surface));
 	}
 	.axis.today {
 		background: color-mix(in srgb, var(--blue) 3%, var(--surface));
@@ -524,6 +704,27 @@
 		touch-action: pan-x pan-y;
 		user-select: none;
 		outline-offset: -2px;
+	}
+	.shaded .slot::before,
+	.detailed .slot::after {
+		content: '';
+		position: absolute;
+		top: 50%;
+		inset-inline: 0;
+		border-top: 1px dashed color-mix(in srgb, var(--line) 54%, transparent);
+		pointer-events: none;
+	}
+	.detailed .slot::after {
+		top: 25%;
+		width: 8px;
+		height: 50%;
+		border-block: 1px solid var(--line);
+	}
+	.selecting .slot {
+		cursor: crosshair;
+		touch-action: none;
+		box-shadow: inset 2px 0 var(--blue);
+		-webkit-touch-callout: none;
 	}
 	.slot small {
 		position: absolute;
@@ -552,14 +753,14 @@
 		text-align: left;
 		overflow: hidden;
 		font-size: 0.8rem;
-		line-height: 1.28;
-		padding: 4px 6px;
-		gap: 2px;
+		line-height: 1.125rem;
+		padding: 3px 6px;
+		gap: 0;
 		transition: box-shadow 0.12s;
 	}
 	.event {
-		background: color-mix(in srgb, var(--swatch) 13%, var(--surface));
-		border-left: 3px solid var(--swatch);
+		background: color-mix(in srgb, var(--swatch) 12%, var(--surface));
+		border-inline-start: 3px solid var(--swatch);
 	}
 	.event b,
 	.event small,
@@ -571,10 +772,44 @@
 		text-overflow: ellipsis;
 		unicode-bidi: isolate;
 	}
+	.event.marked {
+		border-color: transparent;
+	}
+	.marked::before {
+		content: '';
+		position: absolute;
+		top: clamp(0px, var(--tick), calc(100% - 3px));
+		inset-inline-start: 0;
+		background: var(--swatch);
+		height: var(--mark);
+		width: 3px;
+	}
+	.event.multi b {
+		white-space: normal;
+		text-wrap: balance;
+		overflow-wrap: anywhere;
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: var(--lines);
+		line-clamp: var(--lines);
+	}
 	.event small,
 	.event span {
+		line-height: 1rem;
 		font-size: 0.745rem;
 		font-variant-numeric: tabular-nums;
+	}
+	.event small {
+		white-space: normal;
+		overflow-wrap: anywhere;
+		font-weight: 530;
+	}
+	.event small time {
+		display: inline-block;
+		max-width: 100%;
+	}
+	.event span {
+		color: var(--muted);
 	}
 	.event:hover,
 	.event:focus-visible,
@@ -587,6 +822,9 @@
 	}
 	.event.deadline {
 		border-left-color: var(--error);
+	}
+	.event.deadline small {
+		color: var(--error);
 	}
 	.event.done b {
 		text-decoration: line-through;
@@ -619,6 +857,30 @@
 	.overflow small {
 		font-size: 0.73rem;
 	}
+	.event.row,
+	.overflow.row {
+		flex-direction: row;
+		align-items: center;
+		gap: 6px;
+	}
+	.row b {
+		flex: 1;
+		min-width: 0;
+	}
+	.row small {
+		flex: none;
+	}
+	.narrow :is(.event, .overflow) {
+		font-size: 0.765rem;
+		padding-inline: 3px;
+	}
+	.narrow :is(.event, .overflow) small {
+		font-size: 0.705rem;
+	}
+	.overflow small {
+		font-size: 0.71rem;
+		line-height: 1rem;
+	}
 	.preview {
 		pointer-events: none;
 		background: color-mix(in srgb, var(--blue) 18%, transparent);
@@ -627,6 +889,22 @@
 		font-size: 0.75rem;
 		inset-inline: 0;
 		z-index: 2;
+	}
+	.preview strong {
+		position: absolute;
+		top: 0;
+		inset-inline-start: 0;
+		display: block;
+		max-width: 100%;
+		overflow-wrap: anywhere;
+		font-variant-numeric: tabular-nums;
+		padding: 3px;
+		background: var(--blue);
+		color: var(--surface);
+	}
+	.preview strong.above {
+		top: auto;
+		bottom: 0;
 	}
 	.now {
 		inset-inline: 0;
@@ -654,6 +932,42 @@
 		.add,
 		.others {
 			min-width: 38px;
+		}
+		.narrow .all-day {
+			padding-inline: 1px;
+			gap: 0;
+		}
+		.narrow .pill {
+			padding-inline: 1px;
+			border-inline-width: 2px;
+			font-size: 0.705rem;
+			line-height: 1rem;
+		}
+		.narrow .pill span {
+			display: -webkit-box;
+			overflow: hidden;
+			max-height: 2rem;
+			-webkit-box-orient: vertical;
+			-webkit-line-clamp: 2;
+			line-clamp: 2;
+			text-align: center;
+			white-space: normal;
+			text-wrap: balance;
+			overflow-wrap: anywhere;
+		}
+		.narrow .add,
+		.narrow .others {
+			min-width: 28px;
+		}
+	}
+	@media (forced-colors: active) {
+		.event,
+		.overflow,
+		.pill,
+		.range-toggle[aria-pressed='true'],
+		.heading.current {
+			outline: 1px solid ButtonText;
+			outline-offset: -2px;
 		}
 	}
 </style>

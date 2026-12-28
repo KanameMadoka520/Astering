@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { Plus, ArrowUpRight, CalendarCheck2 } from '@lucide/svelte'
-	import { calendarDateLabel } from './calendar'
+	import { calendarDateLabel, addCalendarDays } from './calendar'
 	import { calendarLunarLabel } from './calendarDisplay'
-	import { fullDay, eventTime, theme, occupied, type Display } from './model'
+	import { fullDay, eventTime, theme, occupied, elapsedText, type Display } from './model'
 	let { display, dates, single = false }: { display: Display; dates: string[]; single?: boolean } = $props()
 	let zh = $derived(display.lang === 'zh-CN')
 	let expanded = $state<Record<string, number>>({})
@@ -48,7 +48,7 @@
 							{zh ? '条安排' : 'events'}
 							{#if minutes > 0}
 								· {zh ? '占用' : 'Busy'}
-								{(minutes / 60).toLocaleString(display.lang, { maximumFractionDigits: 1 })} h{/if}
+								{elapsedText(minutes, display.lang)}{/if}
 						</div>
 						{#if minutes > 0}<div class="ruler" aria-hidden="true">
 								{#each bands as band}<i
@@ -67,6 +67,17 @@
 						>
 							<time class={{ deadline: event.kind === 'due' }}>
 								{eventTime(event, display.zone, display.lang)}
+								{#if event.kind === 'all_day' && item.all_day_start && item.all_day_end && (event.continuesBefore || event.continuesAfter)}
+									<span class="span">
+										{calendarDateLabel(item.all_day_start, display.lang, {
+											month: 'short',
+											day: 'numeric',
+										})}–{calendarDateLabel(addCalendarDays(item.all_day_end, -1), display.lang, {
+											month: 'short',
+											day: 'numeric',
+										})}
+									</span>
+								{/if}
 							</time>
 							<span class="subject">
 								<strong dir="auto">{item.title}</strong><small>
@@ -120,6 +131,12 @@
 	}
 	.current header {
 		box-shadow: inset 4px 0 var(--accent);
+	}
+	.span {
+		display: block;
+		font-weight: 500;
+		color: var(--muted);
+		font-size: 0.75rem;
 	}
 	h3 {
 		margin: 0;
@@ -233,7 +250,7 @@
 	}
 	@container (max-width:680px) {
 		section {
-			grid-template-columns: 1fr;
+			grid-template-columns: minmax(0, 1fr);
 		}
 		header {
 			align-items: center;
@@ -251,6 +268,18 @@
 		h3 {
 			font-size: 1.05rem;
 		}
+		header > div,
+		h3 {
+			flex-wrap: wrap;
+			row-gap: 2px;
+		}
+		.stats {
+			flex-wrap: wrap;
+		}
+		.ruler {
+			flex: 1;
+			max-width: 38%;
+		}
 		.stats,
 		.event,
 		.empty {
@@ -266,15 +295,23 @@
 	@container (max-width:420px) {
 		.event {
 			display: grid;
-			grid-template-columns: 1fr auto;
+			grid-template-columns: minmax(0, 1fr) auto;
 			grid-template-areas: 'time icon' 'what icon';
 			gap: 1px 5px;
-			padding-block: 10px;
+			padding-block: 8px;
 		}
 		.event time {
 			grid-area: time;
 			padding-left: 13px;
 			font-size: 0.775rem;
+			color: var(--blue);
+		}
+		.event time.deadline {
+			color: var(--warn);
+		}
+		.span {
+			display: inline;
+			margin-left: 6px;
 		}
 		.subject {
 			grid-area: what;

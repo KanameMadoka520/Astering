@@ -10,6 +10,7 @@
 		SlidersHorizontal,
 		Settings2,
 		CalendarRange,
+		Crosshair,
 		ListChecks,
 	} from '@lucide/svelte'
 	import { zoneFor, localDate } from '../history/dates'
@@ -114,6 +115,19 @@
 			: display,
 	)
 	let current = $derived(period(opts, lang))
+	let dayCount = $derived(segments.get(opts.selected)?.length ?? 0)
+	let focusNow = $state(0)
+	function todayView() {
+		now = Date.now()
+		jump(today)
+		if (timed) focusNow++
+	}
+	function selectView(selected: string) {
+		if (selected === '3' || selected === '14' || selected === 'week') {
+			patch({ view: 'week', days: selected === 'week' ? 7 : selected, date: opts.selected, selected: null })
+			expanded = advanced = false
+		} else view(selected as CalendarView)
+	}
 	onMount(() => {
 		const media = matchMedia('(max-width:768px)')
 		const resize = () => (mobile = media.matches)
@@ -175,7 +189,7 @@
 			return
 		if ((e.target as HTMLElement)?.closest('input,textarea,select,dialog,[contenteditable]')) return
 		const actions: Record<string, () => void> = {
-			t: () => jump(today),
+			t: todayView,
 			m: () => view('month'),
 			w: () => view('week'),
 			d: () => view('day'),
@@ -193,8 +207,16 @@
 
 <svelte:window onkeydown={keyboard} bind:innerHeight={viewportHeight} />
 {#snippet daySummary()}
-	<button class="action summary" onclick={() => showDay(opts.selected)}>
-		<CalendarRange size={15} />{zh ? '当天安排' : 'Day agenda'} · {opts.selected}
+	<button
+		class="action summary"
+		title={opts.selected}
+		aria-label={minimal ? (zh ? '当天安排' : 'Day agenda') : undefined}
+		onclick={() => showDay(opts.selected)}
+	>
+		<CalendarRange size={15} />
+		<span>{zh ? '当天安排' : 'Day agenda'}</span>
+		{#if !minimal}
+			· {opts.selected} <b class="digits">{dayCount}</b>{/if}
 	</button>
 {/snippet}
 {#snippet newEvent()}
@@ -237,15 +259,22 @@
 		<div class="top">
 			<div class="period">
 				<h1>{current}</h1>
-				<p>{zone} · {result ? count + ' ' + (zh ? '个任务' : 'tasks') : zh ? '日历' : 'Calendar'}</p>
+				<p title={zone}>
+					{zone} <span>· {result ? count + ' ' + (zh ? '个任务' : 'tasks') : zh ? '日历' : 'Calendar'}</span>
+				</p>
 			</div>
 			{#if minimal}
 				<select
 					aria-label={zh ? '视图' : 'View'}
-					value={opts.view}
-					onchange={(e) => view(e.currentTarget.value as CalendarView)}
+					value={opts.view === 'week' && opts.days !== 7 ? String(opts.days) : opts.view}
+					onchange={(e) => selectView(e.currentTarget.value)}
 				>
-					{#each views as v}<option value={v}>{labels[v][zh ? 0 : 1]}</option>{/each}
+					<option value="agenda">{zh ? '议程' : 'Agenda'}</option>
+					<option value="day">{zh ? '日' : 'Day'}</option>
+					<option value="3">{zh ? '三日' : '3 days'}</option>
+					<option value="week">{zh ? '周' : 'Week'}</option>
+					<option value="14">{zh ? '两周' : '2 weeks'}</option>
+					<option value="month">{zh ? '月' : 'Month'}</option>
 				</select>
 			{:else}
 				<div class="switches">
@@ -266,7 +295,9 @@
 				<button class="icon-key" aria-label={zh ? '上一段' : 'Previous period'} onclick={() => shift(-1)}>
 					<ChevronLeft size={17} />
 				</button>
-				{#if !minimal}<button class="action" onclick={() => jump(today)}>{zh ? '今天' : 'Today'}</button>{/if}
+				{#if !minimal}<button class="action" onclick={todayView}>
+						<Crosshair size={15} />{zh ? '今天' : 'Today'}
+					</button>{/if}
 				<button class="icon-key" aria-label={zh ? '下一段' : 'Next period'} onclick={() => shift(1)}>
 					<ChevronRight size={17} />
 				</button>
@@ -298,7 +329,25 @@
 							onclick={() => applyZoom(opts.zoom - 25)}
 						>
 							−
-						</button><span class="digits">{Math.round(opts.zoom)}%</span><button
+						</button>
+						<input
+							type="range"
+							min="25"
+							max="250"
+							step="1"
+							value={opts.zoom}
+							aria-label={zh ? '时间轴缩放' : 'Time scale'}
+							aria-valuetext={opts.zoom + '%'}
+							oninput={(e) => applyZoom(Number(e.currentTarget.value))}
+						/>
+						<button
+							class="digits reset"
+							aria-label={zh ? '恢复 100%' : 'Reset to 100%'}
+							title={zh ? '恢复 100%' : 'Reset to 100%'}
+							onclick={() => applyZoom(100)}
+						>
+							{Math.round(opts.zoom)}%
+						</button><button
 							class="icon-key"
 							aria-label={zh ? '放大' : 'Zoom in'}
 							disabled={opts.zoom >= 250}
@@ -343,6 +392,8 @@
 			<Timeline
 				{display}
 				{positions}
+				{focusNow}
+				filtered={!!opts.project}
 				{landscape}
 				days={result.days}
 				zoom={opts.zoom}
@@ -350,13 +401,13 @@
 				at={opts.at}
 				show={showDay}
 			/>
-			{#if !landscape}<div class="caption">
+			{#if !minimal}<div class="caption">
 					{@render daySummary()}
-					{#if !minimal}<span>
-							{zh
-								? '点击空白处新建，拖动选择时段。短安排适当放大，标注保留真实时间。'
-								: 'Click a free slot or drag a range. Short events keep their exact time labels.'}
-						</span>{/if}
+					<span>
+						{zh
+							? '点击空白处新建，拖动选择时段。短安排适当放大，标注保留真实时间。'
+							: 'Click a free slot or drag a range. Short events keep their exact time labels.'}
+					</span>
 				</div>{/if}
 		{:else if month}
 			<div class="overview">
@@ -375,20 +426,25 @@
 				<aside><Agenda {display} dates={[opts.selected]} single /></aside>
 			</div>
 		{:else}
-			<div class="date-strip">
+			<div class={['date-strip', { expanded }]}>
 				<Dates {display} {week} {landscape} month={opts.selected} fold={!expanded} mini />
-				<button class="action unfold" aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
-					{#if expanded}<ChevronUp size={16} />{zh ? '折为一周' : 'Show week'}{:else}<ChevronDown
+				<button
+					class="action unfold"
+					aria-expanded={expanded}
+					onclick={() => (expanded = !expanded)}
+					aria-label={expanded ? (zh ? '折为一周' : 'Show week') : zh ? '展开选日' : 'Pick date'}
+				>
+					{#if expanded}<ChevronUp size={16} /><span>{zh ? '折为一周' : 'Show week'}</span>{:else}<ChevronDown
 							size={16}
-						/>{zh ? '展开选日' : 'Pick date'}{/if}
+						/><span>{zh ? '展开选日' : 'Pick date'}</span>{/if}
 				</button>
 			</div>
 			<div class="agenda-list"><Agenda {display} dates={opts.range.dates} /></div>
 		{/if}
 	</div>
 	{#if minimal}<footer class="mobile">
-			{#if landscape && timed && result && !unknown}{@render daySummary()}{/if}
-			<button class="action" onclick={() => jump(today)}>{zh ? '今天' : 'Today'}</button>
+			{#if (timed || month) && result && !unknown}{@render daySummary()}{/if}
+			<button class="action" onclick={todayView}>{zh ? '今天' : 'Today'}</button>
 			<button
 				class="icon-key"
 				aria-label={zh ? '近期' : 'Upcoming'}
@@ -497,6 +553,30 @@
 	.calendar-content.agenda {
 		display: block;
 	}
+	@container (min-width:378px) {
+		.calendar-screen:not(.landscape) .date-strip:not(.expanded) {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) auto;
+			gap: 4px;
+			margin-bottom: 8px;
+		}
+		.date-strip:not(.expanded) .unfold {
+			border: 1px solid var(--line);
+			background: var(--surface);
+		}
+		.date-strip:not(.expanded) .unfold:hover {
+			background: var(--dim);
+		}
+	}
+	@container (min-width:378px) and (max-width:780px) {
+		.calendar-screen:not(.landscape) .date-strip:not(.expanded) .unfold {
+			padding-inline: 2px;
+			width: 44px;
+		}
+		.calendar-screen:not(.landscape) .date-strip:not(.expanded) .unfold span {
+			display: none;
+		}
+	}
 	.caption {
 		display: flex;
 		align-items: center;
@@ -539,6 +619,11 @@
 	.mobile button {
 		min-height: 44px;
 	}
+	.summary b {
+		background: var(--ink);
+		color: var(--surface);
+		padding: 3px 6px;
+	}
 	.mobile .new {
 		min-width: 7rem;
 		margin-left: auto;
@@ -547,9 +632,50 @@
 		min-height: 46px;
 		padding-block: 1px max(1px, env(safe-area-inset-bottom));
 	}
-	.landscape .summary {
+	.mobile .summary {
 		font-size: 0.8125rem;
 		margin-right: auto;
+	}
+	@container (max-width: 410px) {
+		.mobile {
+			gap: 1px;
+			padding-inline: 5px;
+		}
+		.mobile .action {
+			min-width: 44px;
+			padding-inline: 6px;
+			gap: 4px;
+			font-size: 0.81rem;
+		}
+	}
+	@container (max-width: 21rem) {
+		.mobile .summary :global(svg) {
+			display: none;
+		}
+		.mobile .action {
+			font-size: max(13px, 0.65rem);
+			min-width: 0;
+			padding-inline: 3px;
+		}
+	}
+	@container (max-width:18rem) {
+		.mobile .summary :global(svg) {
+			display: block;
+		}
+		.mobile .summary span {
+			display: none;
+		}
+		.mobile .action {
+			min-width: 44px;
+		}
+		.mobile .new {
+			font-size: 0.64rem;
+		}
+		.filter b {
+			font-size: 0.5rem;
+			line-height: 0.7rem;
+			min-width: 0.7rem;
+		}
 	}
 	.landscape-filters {
 		display: grid;

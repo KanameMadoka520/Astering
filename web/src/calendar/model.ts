@@ -127,12 +127,39 @@ export function period(o: Options, lang: Lang) {
 			day: 'numeric',
 			weekday: 'short',
 		})
-	return (
-		calendarDateLabel(o.range.from, lang, { month: 'short', day: 'numeric' }) +
-		' – ' +
-		calendarDateLabel(last, lang, { year: 'numeric', month: 'short', day: 'numeric' })
-	)
+	return periodLabel(o.range.from, last, lang)
 }
+export function periodLabel(first: string, last: string, lang: Lang) {
+	const sameYear = first.slice(0, 4) === last.slice(0, 4)
+	const sameMonth = first.slice(0, 7) === last.slice(0, 7)
+	const full = { year: 'numeric', month: 'short', day: 'numeric' } as const
+	const format = (day: string, fields: Intl.DateTimeFormatOptions) => calendarDateLabel(day, lang, fields)
+	if (first === last) return format(first, full)
+	if (lang === 'zh-CN') {
+		const from = format(first, full)
+		const to = format(
+			last,
+			sameMonth ? { day: 'numeric' } : sameYear ? { month: 'short', day: 'numeric' } : full,
+		)
+		return (sameMonth ? from.replace(/日$/, '') : from) + '–' + to
+	}
+	const from = format(first, sameYear ? { month: 'short', day: 'numeric' } : full)
+	const to = sameMonth ? Number(last.slice(8)) + ', ' + last.slice(0, 4) : format(last, full)
+	return from + (sameMonth ? '–' : ' – ') + to
+}
+// Keep short busy intervals visible and avoid reporting "0 h" for a two-minute task.
+export function elapsedText(minutes: number, lang: Lang) {
+	const zh = lang === 'zh-CN'
+	if (minutes > 0 && minutes < 1) return zh ? '不足 1 分钟' : '< 1 min'
+	const rounded = Math.round(minutes)
+	const hours = Math.floor(rounded / 60)
+	const rest = rounded % 60
+	const result = []
+	if (hours) result.push(hours + (zh ? ' 小时' : ' h'))
+	if (rest || !hours) result.push(rest + (zh ? ' 分钟' : ' min'))
+	return result.join(' ')
+}
+
 // The interval union includes real durations only. An independent deadline or
 // all-day civil date must not manufacture busy minutes on the hour scale.
 export function occupied(events: CalendarSegment[]) {

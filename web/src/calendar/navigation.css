@@ -45,9 +45,10 @@
 }
 .cal-controls {
 	display: grid;
-	gap: 7px;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 3px;
 	position: relative;
-	padding: 12px clamp(10px, 1.35cqw, 22px);
+	padding: 6px clamp(10px, 1.1cqw, 18px);
 	background: var(--surface);
 	border-bottom: 1px solid var(--line);
 }
@@ -69,6 +70,7 @@
 }
 .cal-controls .period h1 {
 	font: 750 clamp(1.13rem, 2cqw, 1.55rem)/1.25 var(--display);
+	font-variant-numeric: tabular-nums;
 	margin: 0;
 	letter-spacing: -0.02em;
 }
@@ -107,7 +109,29 @@
 	font-size: 0.82rem;
 }
 .cal-controls .filters select {
-	max-width: clamp(10rem, 21cqw, 24rem);
+	max-width: clamp(10rem, 18cqw, 20rem);
+}
+.cal-controls .zoom input {
+	padding: 0;
+	margin: 0;
+	width: clamp(88px, 9.5cqw, 180px);
+	border: none;
+	background: transparent;
+	cursor: ew-resize;
+}
+.cal-controls .zoom .reset {
+	min-width: 48px;
+	min-height: 36px;
+	color: var(--blue);
+}
+.cal-controls .zoom .reset:hover {
+	background: var(--paper);
+}
+.cal-controls .period p {
+	overflow-wrap: anywhere;
+}
+.cal-controls .period p span {
+	white-space: nowrap;
 }
 .cal-controls .saving {
 	position: absolute;
@@ -130,14 +154,19 @@
 	.cal-controls .filters select {
 		max-width: 10rem;
 	}
+	.cal-controls .zoom input {
+		display: none;
+	}
+}
+@container (max-width: 950px) {
 	.cal-controls .zoom {
 		display: none;
 	}
 }
 @container (max-width:768px) {
 	.cal-controls {
-		padding: 8px 10px;
-		gap: 4px;
+		padding: 4px 10px;
+		gap: 2px;
 	}
 	.cal-controls .top,
 	.cal-controls .second {
@@ -164,6 +193,7 @@
 		width: 100%;
 		max-width: 12rem;
 		padding: 3px;
+		min-width: 0;
 	}
 	.cal-controls .icon-key,
 	.cal-controls :is(input:not([type='checkbox']), select) {
@@ -196,6 +226,22 @@
 	}
 }
 
+@container (max-width:22rem) {
+	.cal-controls .top select {
+		max-width: 35%;
+		font-size: min(0.84rem, 5cqw);
+	}
+	.cal-controls .steps input {
+		font-size: min(0.8rem, 4cqw);
+	}
+	.cal-controls .period h1 {
+		font-size: min(0.96rem, 7.5cqw);
+		overflow-wrap: anywhere;
+	}
+	.cal-controls .period p {
+		font-size: min(0.72rem, 5.25cqw);
+	}
+}
 .calendar-screen.landscape .cal-controls {
 	display: flex;
 	gap: 8px;

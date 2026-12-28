@@ -20,7 +20,7 @@
 	import { boardView } from '../core/navigation.svelte'
 	import { criteria, grouped, presets, time, upcoming } from './upcoming'
 	import { addCalendarDays, calendarDateAt, calendarDateLabel, calendarTimeLabel } from './calendar'
-	import { link, fullDay, type Context, type Patch } from './model'
+	import { link, fullDay, periodLabel, type Context, type Patch } from './model'
 	import Inspect from './Inspect.svelte'
 	import Modal from '../drive/Modal.svelte'
 	import Issue from '../shell/Issue.svelte'
@@ -47,6 +47,14 @@
 	let ready = $derived(!request.isFetching && !request.isError && options.valid)
 	const readable = (date?: string) => calendarDateAt(date, zone)
 	const displayTo = $derived(options.to ? calendarDateAt(new Date(Date.parse(options.to) - 1), zone) : '')
+	const displayFrom = $derived(readable(options.from))
+	const dateRange = $derived(
+		displayFrom && displayTo && options.valid
+			? periodLabel(displayFrom, displayTo, lang)
+			: zh
+				? '选择起止日期'
+				: 'Choose dates',
+	)
 	const heading = (key: string) =>
 		key === '!'
 			? zh
@@ -64,7 +72,13 @@
 						? zh
 							? '明天'
 							: 'Tomorrow'
-						: calendarDateLabel(key, lang, { weekday: 'short', month: 'short', day: 'numeric' })
+						: calendarDateLabel(key, lang, { weekday: 'long' })
+	function openDay(date: string, first?: string) {
+		const at = calendarTimeLabel(first, zone, lang)
+		const params = new URLSearchParams({ date, view: 'day' })
+		if (at) params.set('at', at)
+		nav.go('/calendar?' + params)
+	}
 	function change(patch: Patch) {
 		nav.go(link(nav.url, { page: null, ...patch }), true)
 		if (body) body.scrollTop = 0
@@ -140,46 +154,50 @@
 		<div class="top">
 			<div class="period">
 				<h1>{zh ? '近期' : 'Upcoming'}</h1>
-				<p>{zone} · {request.data?.total ?? '—'} {zh ? '个任务' : 'tasks'}</p>
+				<p title={zone}>
+					{zone} <span>· {request.data?.total ?? '—'} {zh ? '个任务' : 'tasks'}</span>
+				</p>
 			</div>
 			<button class="action frame" onclick={() => nav.go('/calendar')}>
 				<CalendarRange size={17} />{zh ? '日历' : 'Calendar'}
 			</button>
 		</div>
 		<div class="second">
-			<select
-				aria-label={zh ? '日期范围' : 'Date range'}
-				value={options.preset}
-				onchange={(e) => select(e.currentTarget.value)}
-			>
-				{#each presets as p}<option value={p[0]}>{p[zh ? 1 : 2]}</option>{/each}
-				<option value="custom">{zh ? '自定区间' : 'Custom range'}</option>
-			</select>
-			<button class="action range" aria-label={zh ? '选择起止日期' : 'Choose dates'} onclick={custom}>
-				{readable(options.from)} – {displayTo}
-			</button>
-		</div>
-		<div class="filters">
-			<label>
-				<input
-					type="checkbox"
-					checked={options.showOverdue}
-					onchange={(e) => change({ showOverdue: String(e.currentTarget.checked) })}
-				/>{zh ? '包括更早的任务' : 'Include earlier tasks'}
-			</label>
-			<label>
-				<input
-					type="checkbox"
-					checked={options.showNulls}
-					onchange={(e) => change({ showNulls: String(e.currentTarget.checked) })}
-				/>{zh ? '包括无截止日期' : 'Include undated'}
-			</label>
-			{#each options.labels as label}<button
-					class="action"
-					onclick={() => change({ labels: options.labels.filter((id) => id !== label).join(',') })}
+			<div class="windows">
+				<select
+					aria-label={zh ? '日期范围' : 'Date range'}
+					value={options.preset}
+					onchange={(e) => select(e.currentTarget.value)}
 				>
-					#{label}<X size={15} />
-				</button>{/each}
+					{#each presets as p}<option value={p[0]}>{p[zh ? 1 : 2]}</option>{/each}
+					<option value="custom">{zh ? '自定区间' : 'Custom range'}</option>
+				</select>
+				<button class="action range" aria-label={zh ? '选择起止日期' : 'Choose dates'} onclick={custom}>
+					{dateRange}
+				</button>
+			</div>
+			<div class="filters">
+				<label>
+					<input
+						type="checkbox"
+						checked={options.showOverdue}
+						onchange={(e) => change({ showOverdue: String(e.currentTarget.checked) })}
+					/>{zh ? '包括更早的任务' : 'Include earlier tasks'}
+				</label>
+				<label>
+					<input
+						type="checkbox"
+						checked={options.showNulls}
+						onchange={(e) => change({ showNulls: String(e.currentTarget.checked) })}
+					/>{zh ? '包括无截止日期' : 'Include undated'}
+				</label>
+				{#each options.labels as label}<button
+						class="action"
+						onclick={() => change({ labels: options.labels.filter((id) => id !== label).join(',') })}
+					>
+						#{label}<X size={15} />
+					</button>{/each}
+			</div>
 		</div>
 	</header>
 	{#if notice}<p class="issue" role="alert">{notice}</p>{/if}
@@ -204,7 +222,25 @@
 		{:else}
 			{#each groups as [key, tasks] (key)}
 				<section class={['group', { late: key === '!' }]}>
-					<h2>{heading(key)}<span class="digits">{tasks.length}</span></h2>
+					<h2>
+						{#if key === '!' || key === 'none'}
+							{heading(key)}
+						{:else}
+							<button
+								class="open-day"
+								aria-label={(zh ? '在日历查看' : 'Open day') + ' · ' + fullDay(key, lang)}
+								title={zh ? '在日历查看' : 'Open day'}
+								onclick={() => openDay(key, tasks[0].due_date)}
+							>
+								<time datetime={key}>{Number(key.slice(8))}</time>
+								<span>
+									{heading(key)}
+									<small>{calendarDateLabel(key, lang, { year: 'numeric', month: 'short' })}</small>
+								</span>
+							</button>
+						{/if}
+						<span class="digits">{tasks.length}</span>
+					</h2>
 					<ul>
 						{#each tasks as task (task.id)}
 							{const project = $derived(projectMap.get(task.project_id))}
@@ -230,9 +266,9 @@
 									<span class="subject">
 										<strong dir="auto">{task.title}</strong>
 										<small>
-											{project?.title}
+											<span class="project" title={project?.title}>{project?.title}</span>
 											{#if task.priority}
-												· P{task.priority}{/if}
+												<span class="priority">P{task.priority}</span>{/if}
 											{#if task.repeat_after || task.repeat_mode}<Repeat size={14} />{/if}
 											{#if task.comment_count}<MessageSquare size={13} />{task.comment_count}{/if}
 											{#if task.is_unread}<b>{zh ? '未读' : 'Unread'}</b>{/if}
@@ -304,7 +340,25 @@
 
 <style>
 	.calendar-content {
-		padding: 10px clamp(8px, 2.1cqw, 38px);
+		padding: 4px clamp(8px, 1.15cqw, 22px);
+	}
+	.cal-controls .second {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px 20px;
+	}
+	.windows {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+	}
+	.cal-controls .windows select {
+		width: auto;
+		max-width: 13rem;
+	}
+	.cal-controls .filters {
+		gap: 4px 16px;
+		min-width: 0;
 	}
 	.range {
 		padding-inline: 6px;
@@ -314,8 +368,8 @@
 	}
 	.group {
 		display: grid;
-		grid-template-columns: clamp(130px, 16%, 230px) minmax(0, 1fr);
-		margin: 10px auto 19px;
+		grid-template-columns: clamp(204px, 19%, 270px) minmax(0, 1fr);
+		margin: 8px auto 12px;
 		background: var(--surface);
 		border: 1px solid var(--line);
 		border-top-color: var(--ink);
@@ -323,17 +377,49 @@
 	}
 	h2 {
 		display: flex;
-		align-items: baseline;
-		gap: 12px;
+		gap: 8px;
+		align-items: center;
+		justify-content: space-between;
 		align-self: start;
-		padding: 16px;
+		padding: 8px 12px;
 		font: 700 1.05rem var(--display);
 		margin: 0;
 		position: sticky;
 		top: 0;
 	}
-	h2 span {
-		color: var(--muted);
+	h2 .digits {
+		color: var(--blue);
+		font-size: 0.7rem;
+	}
+	.open-day {
+		display: flex;
+		gap: 10px;
+		align-items: center;
+		text-align: start;
+		font-size: 0.9rem;
+		font-weight: 670;
+		min-height: 44px;
+	}
+	.open-day time {
+		display: grid;
+		place-items: center;
+		min-width: 40px;
+		min-height: 40px;
+		background: var(--ink);
+		color: var(--surface);
+		font: 730 1.5rem/1 var(--display);
+	}
+	.open-day:hover time,
+	.open-day:focus-visible time {
+		background: var(--accent);
+		color: var(--hot);
+	}
+	.open-day small {
+		font: 500 0.7rem var(--mono);
+		margin-top: 3px;
+	}
+	.open-day:hover {
+		color: var(--blue);
 	}
 	.late h2,
 	.late time {
@@ -374,6 +460,24 @@
 		text-align: left;
 		flex: 1;
 		padding: 12px 0;
+	}
+	.open {
+		min-width: 0;
+	}
+	.open time {
+		font: 500 0.77rem var(--mono);
+		color: var(--ink);
+	}
+	.priority {
+		font-variant-numeric: tabular-nums;
+		font-weight: 650;
+		flex: none;
+		color: var(--blue);
+	}
+	.project {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	.open:hover strong {
 		color: var(--blue);
@@ -421,12 +525,29 @@
 	}
 	@container (max-width:720px) {
 		.group {
-			grid-template-columns: 1fr;
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.open-day {
+			font-size: 0.9rem;
+			min-height: 44px;
+		}
+		.open-day time {
+			min-height: 30px;
+			min-width: 30px;
+			font-size: 1.05rem;
+		}
+		.open-day span {
+			display: flex;
+			align-items: baseline;
+			gap: 6px;
+			flex-wrap: wrap;
 		}
 		h2 {
 			position: static;
 			background: var(--paper);
-			padding: 10px 12px;
+			padding: 0 8px;
+			font-size: 1rem;
+			min-height: 44px;
 			border-bottom: 1px solid var(--line);
 		}
 		ul {
@@ -447,11 +568,38 @@
 		.range {
 			font-size: 0.78rem;
 		}
-		.cal-controls .second {
-			flex-wrap: wrap;
+		.cal-controls .windows {
+			width: 100%;
+			justify-content: space-between;
 		}
-		.cal-controls .second select {
-			width: auto;
+		.cal-controls .windows select {
+			max-width: 43%;
+		}
+		.cal-controls .filters {
+			gap: 0 10px;
+		}
+		.cal-controls .filters label {
+			font-size: 0.77rem;
+		}
+		.open {
+			padding: 9px 0;
+		}
+		.open small {
+			flex-wrap: nowrap;
+		}
+		.open time {
+			font-size: 0.72rem;
+		}
+	}
+	@container (max-width: 24rem) {
+		.open > :global(svg:last-child) {
+			display: none;
+		}
+		.open time {
+			max-width: 5.25rem;
+		}
+		.open small {
+			font-size: 0.72rem;
 		}
 	}
 </style>

@@ -39,6 +39,9 @@ export function focusMinute(day: CalendarDay, target: string, zone: string) {
 
 // Kept by a mounted calendar, never shared across sessions or persisted.
 export class TimelinePositions {
+	// Loading a new window unmounts the timeline. Mark Today as handled only
+	// after the new grid has actually scrolled to the requested instant.
+	focusedToday = 0
 	private positions = new Map<string, { minutes: number; columns: number }>()
 	save(key: string, minutes: number, columns: number) {
 		this.positions.delete(key)
@@ -48,4 +51,45 @@ export class TimelinePositions {
 	get(key: string) {
 		return this.positions.get(key)
 	}
+}
+
+// The three-day view uses all three columns on a narrow phone. When text
+// is enlarged we allow panning instead of shrinking the type or time labels.
+export function trackWidths(width: number, days: number, compact: boolean, rem: number) {
+	const gutter = Math.ceil(Math.max(width < 550 ? 50 : 60, 3 * rem))
+	const floor = Math.ceil((days === 3 ? 5 : compact ? 6.8 : 7.5) * rem)
+	const visible = Math.max(1, Math.min(days, Math.floor((width - gutter) / floor)))
+	const col = Math.max(floor, Math.floor((width - gutter) / visible))
+	const columns = Math.max(1, Math.min(5, Math.floor(col / (7.1 * rem))))
+	return { gutter, col, columns }
+}
+
+// Layout uses elapsed minutes. Only text line budgets use pixels. A day
+// containing an offset change can require extra lines for the two offsets.
+export function labelBudget(lane: number, rem: number, shifted: boolean, compact: boolean, ranges: boolean) {
+	const narrow = lane < 6.6 * rem
+	const clockLines = shifted ? (narrow && ranges ? 4 : lane < 14 * rem ? 2 : 1) : narrow ? 2 : 1
+	const row = compact && lane >= 14 * rem && !shifted
+	const min = row
+		? Math.max(32, Math.ceil(1.125 * rem) + 10)
+		: Math.max(
+				compact ? 46 : 50,
+				!compact && lane < 10.5 * rem ? Math.ceil(3.25 * rem) + 8 : 0,
+				Math.ceil((1.125 + clockLines) * rem) + 12,
+			)
+	return { min, clockLines, row }
+}
+
+export function selectionRange(start: number, cursor: number, dayLength: number) {
+	const from = Math.min(start, cursor)
+	return { from, to: Math.min(dayLength, Math.max(start, cursor) + (start === cursor ? 30 : 15)) }
+}
+
+// Prefer a whole first hour if centring the target would leave only a few
+// pixels of the preceding label under the sticky heading.
+export function zoomScroll(minute: number, px: number, available: number, rem: number) {
+	const center = minute * px - available / 2
+	const hour = Math.round(center / (60 * px)) * 60 * px
+	const snap = Math.min(rem, available * 0.12)
+	return Math.max(0, Math.abs(hour - center) <= snap ? hour : center)
 }

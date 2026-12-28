@@ -71,8 +71,8 @@
 			</span>
 			{#if events.length}
 				<span class="dots" aria-hidden="true">
-					{#each events.slice(0, 3) as event}<i style:--pigment={theme(event.item)}
-						></i>{/each}{#if events.length > 3}<b>+</b>{/if}
+					{#each events.slice(0, events.length > 3 ? 1 : 3) as event}<i style:--pigment={theme(event.item)}
+						></i>{/each}{#if events.length > 3}<b>{events.length > 99 ? '99+' : events.length}</b>{/if}
 				</span>
 				{#if !mini}
 					<span class="marks" aria-hidden="true">
@@ -211,12 +211,13 @@
 	}
 	.dots i {
 		display: block;
-		width: 5px;
-		height: 5px;
+		width: 6px;
+		height: 4px;
 		background: var(--pigment);
 	}
 	.dots b {
-		font-size: 0.7rem;
+		font: 600 0.64rem/1 var(--mono);
+		color: var(--blue);
 	}
 	.mini .dots {
 		display: flex;
@@ -252,6 +253,15 @@
 		}
 		.number small {
 			display: none;
+		}
+		.weekday {
+			font-size: min(0.78rem, 3.5cqw);
+		}
+		.day time {
+			font-size: min(1rem, 5cqw);
+		}
+		.dots b {
+			font-size: min(0.7rem, 3.7cqw);
 		}
 	}
 </style>
