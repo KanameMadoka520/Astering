@@ -28,3 +28,23 @@ tools/rewrite/preview/run status
 2026-12-27 07:24 的优化构建首次连接早期调试卷，因 0005 的开发稿摘要与新镜像不同而中止。独立保存封闭库逻辑备份与原件后，用原调试镜像验证 5/5 并运行其自带的 rollback-additions。此处已核对为无实际业务队列的合成库，无站点数据。用优化构建恢复到 5/5，普通登录、持久任务和文件回读通过。未重写迁移台账。
 
 追加预检后反向复测，旧调试镜像连接新库被拒，优化镜像通过。负载运行期间再次启动 test 以 3 退出，原服务继续运行。每个进入可部署版本的迁移文件应冻结，后续差异用新迁移处理。发布操作必须另备完整回退方案，禁止直接套用开发样本的降级命令。
+
+## 长时验证与出错判定
+
+使用固定快照和构建产物。保存实际运行镜像摘要、脚本退出码和测试生成的整个时间目录。另一个终端内的 test、up、stop 和 soak 必须在工作负载进行中以 3 退出，避免测到另一进程。验证时用运行前保存的镜像摘要。不得从结果文件中取摘要充当预期值。
+
+```bash
+export ASTERING_LAB_DIR=/path/to/private-test-directory
+PREVIEW_PROFILE=release tools/rewrite/preview/run test
+image=$(docker inspect -f '{{.Image}}' astering3-preview-candidate-1)
+printf '%s\n' "$image" > "$ASTERING_LAB_DIR/expected-image"
+rc=0
+PREVIEW_SOAK_MINUTES=1440 tools/rewrite/preview/run soak || rc=$?
+printf '%s\n' "$rc" > "$ASTERING_LAB_DIR/run.exit"
+python3 -B tools/rewrite/preview/verify_soak.py "$ASTERING_LAB_DIR/preview/soak-$run_timestamp" \
+  "$ASTERING_LAB_DIR/run.exit" --minutes 1440 --image "$image"
+```
+
+时间目录后缀 `run_timestamp` 以本次实际生成的 UTC 名称为准。验证同时检查时长、进程退出、资源采样是否连贯、更新与跨代回读、请求分类、会话刷新、延迟和注销。每批轮换 3 个读请求，5 秒一批，1 分钟一次写回，5 分钟一次续期。低于计划频次 98% 或相邻样本间隔超过 90 秒也不通过。资源趋势和性能回退仍需人工检查。
+
+2026-12-28，bundle3 在初版优化镜像 9f3cbab92094 上实际运行 86,400.01 秒，17,280 批、55,014 次请求、1,440 次写入回读、288 次续期。写入 P95 28 毫秒，峰值采样 RSS 36,652 KiB，峰值文件描述符 22 个，应用错误为零。运行期间外层脚本被修改，结束后 shell 从旧偏移继续读取，最终返回 127。验收工具据此拒绝这次记录。改为由 Python 直接接管进程，保留独占锁。bundle4 短测 1 分钟、12 批、45 次请求，3 份采样与退出码核对通过。运行中重入被拒绝。以上均不足以替代最终候选版的长期验证。

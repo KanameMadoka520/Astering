@@ -60,9 +60,11 @@ case ${1:-status} in
     [[ "$PREVIEW_PID" =~ ^[1-9][0-9]+$ ]]
     unset PREVIEW_SECRET PREVIEW_PASSWORD
     if [[ $1 = soak ]]; then
-      python3 -B soak.py "$state"
+      # Keep the workload lock on fd 9. Do not resume a potentially updated
+      # shell script at a stale file offset after a multi-day run.
+      exec python3 -B soak.py "$state"
     else
-      python3 -B smoke.py
+      exec python3 -B smoke.py
     fi
     ;;
   *) exit 2 ;;
