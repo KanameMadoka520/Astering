@@ -474,6 +474,20 @@ async function deletion(owner) {
 	const status = async () => (await (await request('/user')).json()).deletion_scheduled_at
 	const active = async () => Date.parse(await status()) > 0
 	const counts = { request: 0, confirm: 0, cancel: 0 }
+	const lose = !legacy && process.env.ACCOUNT_LOSE_RECEIPTS === '1'
+	async function hideAck(action) {
+		if (!lose) return
+		await page.route(
+			api + endpoint + action,
+			async (route) => {
+				const result = await route.fetch({ maxRedirects: 0, maxRetries: 0 })
+				assert.ok(result.ok(), 'real isolated write was accepted')
+				await result.dispose()
+				await route.fulfill({ status: 503, body: 'Receipt unavailable', contentType: 'text/plain' })
+			},
+			{ times: 1 },
+		)
+	}
 	page.on('request', (r) => {
 		if (r.method() !== 'POST' || !r.url().startsWith(api + endpoint)) return
 		const action = r.url().slice((api + endpoint).length)
@@ -506,6 +520,33 @@ async function deletion(owner) {
 			: page.getByRole('alert'),
 	).toBeVisible()
 
+	if (!legacy) {
+		stage = 'deletion-unavailable-mail-vs-upstream'
+		for (const delivery of [true, false]) {
+			await page.route(
+				api + endpoint + 'request',
+				(route) =>
+					route.fulfill(
+						delivery
+							? {
+									status: 503,
+									json: { status: 503, detail: 'Email delivery is unavailable. Please try again later.' },
+								}
+							: { status: 503, contentType: 'text/html', body: '<html>Gateway offline</html>' },
+					),
+				{ times: 1 },
+			)
+			await secret.fill(password)
+			const missing = observe(page, endpoint + 'request')
+			await submit.click()
+			assert.equal((await missing).status(), 503)
+			await expect(page.getByRole('alert')).toContainText(
+				delivery ? 'Email is unavailable' : 'Could not verify the result',
+			)
+			await expect(secret).toHaveValue('')
+			assert.equal(await active(), false)
+		}
+	}
 	stage = 'deletion-actual-mail-request'
 	await secret.fill(password)
 	const sent = observe(page, endpoint + 'request')
@@ -514,7 +555,7 @@ async function deletion(owner) {
 	await expect(
 		page.getByText(legacy ? /receive an email with further instructions/i : /check your email/i).last(),
 	).toBeVisible()
-	assert.equal(counts.request, 2)
+	assert.equal(counts.request, legacy ? 2 : 4)
 	assert.equal(await active(), false)
 	const mail = new URL(inbox)
 	mail.searchParams.set('to', 'retirement-witness@example.test')
@@ -535,6 +576,7 @@ async function deletion(owner) {
 	assert.equal(await active(), false)
 
 	stage = 'deletion-open-one-time-mail'
+	await hideAck('confirm')
 	const fragment = '#accountDeletionConfirm=' + link
 	let completed
 	if (legacy) completed = observe(page, endpoint + 'confirm')
@@ -551,7 +593,10 @@ async function deletion(owner) {
 		completed = observe(page, endpoint + 'confirm')
 		await schedule.click()
 	}
-	assert.ok((await completed).ok(), 'browser spent the mail token')
+	if (lose) {
+		assert.equal((await completed).status(), 503)
+		await expect(page.getByText('Status checked. Account deletion is scheduled.')).toBeVisible()
+	} else assert.ok((await completed).ok(), 'browser spent the mail token')
 	assert.equal(counts.confirm, 1)
 	const deadline = Date.parse(await status())
 	assert.ok(Math.abs(deadline - Date.now() - 72 * 3_600_000) < 120_000)
@@ -584,6 +629,25 @@ async function deletion(owner) {
 	}
 	await visit(page, path, cancellation)
 	await expect(page.getByText(scheduled).first()).toBeVisible()
+	if (!legacy) {
+		stage = 'deletion-cancel-upstream'
+		await page.route(
+			api + endpoint + 'cancel',
+			(route) =>
+				route.fulfill({ status: 503, contentType: 'text/html', body: '<html>Gateway offline</html>' }),
+			{ times: 1 },
+		)
+		await secret.fill(password)
+		const unavailable = observe(page, endpoint + 'cancel')
+		await cancellation.click()
+		assert.equal((await unavailable).status(), 503)
+		await expect(page.getByRole('alert')).toContainText('Could not verify the result')
+		await expect(secret).toHaveValue('')
+		await expect(page.getByText(scheduled).first()).toBeVisible()
+		assert.equal(counts.cancel, 1)
+		assert.equal(await active(), true)
+		console.log('PASS distinguish unavailable mail, gateway errors and a still active deletion deadline')
+	}
 	let stateReads = 0
 	if (!legacy)
 		await page.route(api + '/user', async (route) => {
@@ -593,20 +657,27 @@ async function deletion(owner) {
 			return route.continue()
 		})
 	await secret.fill(password)
+	await hideAck('cancel')
 	const cancelled = observe(page, endpoint + 'cancel')
 	await cancellation.click()
-	assert.ok((await cancelled).ok())
+	if (lose) assert.equal((await cancelled).status(), 503)
+	else assert.ok((await cancelled).ok())
 	if (!legacy) {
 		await expect(page.getByText('The deletion status could not be refreshed.')).toBeVisible()
 		await expect(cancellation).toHaveCount(0)
 		assert.equal(stateReads, 1)
-		assert.equal(counts.cancel, 1)
+		assert.equal(counts.cancel, 2)
 		await button(page, 'Refresh deletion status').click()
 		await expect(submit).toBeVisible()
+		if (lose) {
+			await expect(page.getByText('Status checked. No account deletion is scheduled.')).toBeVisible()
+			await expect(page.getByRole('alert')).toHaveCount(0)
+			console.log('PASS lost confirmation and cancellation acknowledgements reconciled without replay')
+		}
 		assert.equal(stateReads, 2)
 	}
 	await expect(submit).toBeVisible()
-	assert.equal(counts.cancel, 1)
+	assert.equal(counts.cancel, legacy ? 1 : 2)
 	assert.equal(await active(), false)
 	await page.reload()
 	await expect(submit).toBeVisible()

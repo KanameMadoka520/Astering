@@ -68,6 +68,7 @@ def exercise(version, args, evidence):
             output.mkdir()
             env.update(LAB_ORIGIN=origin, LAB_DATABASE=db, ACCOUNT_CLIENTS_EVIDENCE=str(output),
                        ACCOUNT_VERSION=version, ACCOUNT_CLIENTS_SUITE=args.suite, ENGINE=args.engine,
+                       ACCOUNT_LOSE_RECEIPTS="1" if args.lose_receipts else "0",
                        ACCOUNT_TEST_MAILBOX=inbox,
                        SYNTHETIC_LAB_LOGIN=os.environ["LAB_LOGIN"])
             return subprocess.run(["node", "tests/account-flow-clients.mjs"], cwd=ROOT / "web",
@@ -83,7 +84,10 @@ if __name__ == "__main__":
     parser.add_argument("engine", choices=("chromium", "firefox", "webkit"))
     parser.add_argument("suite", choices=("caldav", "feeds", "sessions", "deletion"))
     parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")
+    parser.add_argument("--lose-receipts", action="store_true")
     args = parser.parse_args()
+    if args.lose_receipts and (args.suite != "deletion" or args.version != "candidate"):
+        parser.error("Lost receipts require the isolated candidate deletion flow")
     verify_lab()
     assert re.fullmatch(r"account-flow-(?:caldav|feeds|sessions|deletion)-[a-z0-9-]+", args.evidence)
     evidence = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True) / args.evidence

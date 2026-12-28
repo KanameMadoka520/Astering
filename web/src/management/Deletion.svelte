@@ -21,6 +21,7 @@
 		refreshNeeded = $state(false),
 		requested = $state(false)
 	const controller = new AbortController()
+	let verifyAfterLoss: 'cancel' | 'confirm' | undefined
 	onMount(() => {
 		const leave = nav.guard(() => !busy)
 		return () => {
@@ -28,11 +29,27 @@
 			controller.abort()
 		}
 	})
-	let mode = $derived(pending ? 'cancel' : confirmation ? 'confirm' : requested ? 'cancel' : 'request')
+	let mode: 'confirm' | 'cancel' | 'request' = $derived(
+		pending ? 'cancel' : confirmation ? 'confirm' : requested ? 'cancel' : 'request',
+	)
 	async function refreshSchedule() {
 		try {
-			await identity(session, controller.signal)
+			const fresh = await identity(session, controller.signal)
 			refreshNeeded = false
+			if (verifyAfterLoss && scheduled(fresh.deletion_scheduled_at) === (verifyAfterLoss === 'confirm')) {
+				success =
+					verifyAfterLoss === 'confirm'
+						? zh
+							? '已核对当前状态，账号已安排注销。'
+							: 'Status checked. Account deletion is scheduled.'
+						: zh
+							? '已核对当前状态，账号没有待执行的注销计划。'
+							: 'Status checked. No account deletion is scheduled.'
+				error = ''
+				confirmation = ''
+				requested = false
+			}
+			verifyAfterLoss = undefined
 		} catch {
 			if (!controller.signal.aborted) refreshNeeded = true
 		}
@@ -81,13 +98,28 @@
 							: 'Request cancelled. Previous confirmation links are now invalid.'
 			if (job !== 'request') await refreshSchedule()
 		} catch (e) {
-			if (!controller.signal.aborted)
-				error =
-					e instanceof Failure && e.status === 503
-						? zh
-							? '站点当前无法发送确认邮件，请联系管理员检查发信设置。'
-							: 'Email is unavailable. Ask an administrator to check delivery settings.'
-						: failure(e, zh)
+			if (controller.signal.aborted) return
+			// A gateway outage can affect any step. Only the explicit mail
+			// failure from the request endpoint says anything about delivery.
+			const mailFailure =
+				job === 'request' &&
+				e instanceof Failure &&
+				e.status === 503 &&
+				e.detail === 'Email delivery is unavailable. Please try again later.'
+			error = mailFailure
+				? zh
+					? '站点当前无法发送确认邮件，请联系管理员检查发信设置。'
+					: 'Email is unavailable. Ask an administrator to check delivery settings.'
+				: failure(e, zh)
+			if (job !== 'request' && (!(e instanceof Failure) || e.status >= 500)) {
+				// The operation may have reached the server. Re-read the live
+				// schedule without replaying a confirmation or cancellation.
+				confirm = false
+				// GET /user cannot prove an unconfirmed email link was
+				// invalidated. Only reconcile a visible schedule transition.
+				verifyAfterLoss = job === 'confirm' || pending ? job : undefined
+				await refreshSchedule()
+			}
 		} finally {
 			password = ''
 			busy = false

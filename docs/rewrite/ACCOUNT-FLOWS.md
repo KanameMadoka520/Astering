@@ -48,3 +48,12 @@ ASTERING_TEST_PROFILE=gate126 tools/rewrite/lab run python3 -Bu tools/rewrite/ac
 | E162 / W032 | `account-flow-sessions-g` 双版验证当前登录不可撤销、其他账号撤销无效、失败保留设备信息与确认框、手动重试撤销成功、原设备访问与续期均返回 401，且当前设备仍可读。第 2 页可通过地址、后退与刷新复现，撤销末页唯一会话后自动退回第 1 页 | 3.0 将首页规范为省略页码，.81 退回 `?page=1`。一次写入 500 由浏览器注入，两个实际登录会话位于隔离浏览器上下文。未使用实体设备 |
 
 `account-flow-clients-build-g.exit`、`account-flow-clients-types-g.exit` 和 `account-flow-clients-unit-g.exit` 均为 0，Svelte 类型检查为 0 错误、0 警告，分页、个人设置、令牌及管理模型 21 项单测通过。
+
+## 账号注销的回执与故障
+
+- `account-flow-deletion-151before-chromium` 复现普通网关的 503 被误报成邮件异常。现在仅当申请接口返回明确的投递失败才提示检查邮件。确认或取消时遭遇不明确的传输错误，客户端单独读回注销计划，不会重放写入。若读回仍失败，用户可再次查询。尚未确认邮件时没有公开计划可用于判断链接已撤销，不据此宣称成功。
+- `account-flow-deletion-153-chromium` 对照旧版和新版，使用隔离邮箱真实投递。新增 `--lose-receipts` 在服务端完成确认与撤销后将回执替换成 503，另在撤销后的首次读取注入 500。验证计划及主页提示、密码与链接清理、跨账号拒绝、手动读回及写入次数。Chromium 的 `153drop`、Firefox 和 WebKit 的 `154drop` 退出码均为 0，宽度 390。153 首次类型检查的联合类型问题已在 154 修正，154 和 155 构建及类型检查均通过。
+
+```sh
+tools/rewrite/lab run python3 -Bu tools/rewrite/account_flow_clients.py pw154 account-flow-deletion-154drop-webkit webkit deletion --version candidate --lose-receipts
+```
