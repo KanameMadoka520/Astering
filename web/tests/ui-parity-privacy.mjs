@@ -18,8 +18,16 @@ async function run(width) {
 	const mask = p.getByRole('button', { name: zh ? '截图脱敏' : 'Mask for screenshot', exact: true })
 	const unmask = p.getByRole('button', { name: zh ? '退出脱敏' : 'Exit privacy mode', exact: true })
 	const writes = []
+	const exports = []
+	let downloads = 0
+	p.on('download', () => downloads++)
+	p.on('requestfailed', (request) => {
+		if (['stylesheet', 'script', 'document'].includes(request.resourceType()))
+			console.log('Resource load failure', width, request.resourceType(), request.failure()?.errorText)
+	})
 	p.on('request', (request) => {
 		const url = new URL(request.url())
+		if (url.pathname.startsWith('/api/v2/user/export')) exports.push(url.pathname)
 		if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(request.method()) && !url.pathname.includes('/refresh'))
 			writes.push(url.pathname)
 	})
@@ -52,6 +60,21 @@ async function run(width) {
 		await expect(card).toHaveCount(0)
 		await expect(p.locator('body')).not.toContainText(original)
 		await expect(p.locator('body')).not.toContainText('North ridge')
+		await expect(p.locator('body')).not.toContainText('Draft sensitive fixture')
+		await expect(p.locator('body')).not.toContainText(draft)
+		await expect(p).toHaveTitle('Astering')
+		await p.keyboard.press('Control+k')
+		await p.keyboard.press('g')
+		await p.keyboard.press('o')
+		await expect(p).toHaveURL(href)
+		await expect(p.locator('dialog[open]')).toHaveCount(0)
+		const identity = p.getByRole('button', { name: zh ? '账户与显示' : 'Account and display', exact: true })
+		await tap(identity)
+		const accountMenu = p.locator('dialog[open]')
+		await expect(accountMenu).toBeVisible()
+		await expect(accountMenu.getByRole('button', { name: zh ? '个人设置' : 'Account settings', exact: true })).toHaveCount(0)
+		await expect(p.locator('a[href^="/user/settings/data-export"], a[href^="/user/export/download"]')).toHaveCount(0)
+		await tap(accountMenu.getByRole('button', { name: zh ? '关闭' : 'Close', exact: true }).first())
 		await request(taskPath, { title: changed }, 'PATCH', other)
 		await expect(p.locator('body')).not.toContainText(changed)
 		await p.screenshot({ path: folder + '/masked-' + kind + '-' + width + '.png' })
@@ -68,9 +91,11 @@ async function run(width) {
 		assert.equal((await request(taskPath)).description, '<p>Draft sensitive fixture</p>')
 	}
 	assert.deepEqual(writes, [])
+	assert.deepEqual(exports, [])
+	assert.equal(downloads, 0)
 	await actor.ctx.close()
 	await other.ctx.close()
-	console.log('PASS', engine, width, 'list and board privacy survive unrelated remote update, original draft and no client writes')
+	console.log('PASS', engine, width, 'masked board and list hide titles and export entry, block shortcuts, retain drafts after remote update and perform no writes or exports')
 }
 try {
 	for (const width of [1366, 320]) await run(width)
