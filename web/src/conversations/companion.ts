@@ -4,7 +4,8 @@ import type { Navigation } from '../core/navigation.svelte'
 
 export type Dock = { id: string; select: (id: string) => void }
 export type Activity = 'working' | 'waiting' | 'unread' | ''
-type Ledger = { state: Map<string, Activity>; listeners: Set<(id: string, state: Activity) => void> }
+type Entry = { activity: Exclude<Activity, ''>; reply?: string }
+type Ledger = { state: Map<string, Entry>; listeners: Set<(id: string, state: Activity) => void> }
 const accounts = new WeakMap<Session, Ledger>()
 function records(s: Session) {
 	let a = accounts.get(s)
@@ -23,23 +24,27 @@ function records(s: Session) {
 	}
 	return a
 }
-export function status(session: Session, id: string, activity: Activity) {
+export function status(session: Session, id: string, activity: Activity, latestReply?: string) {
 	if (session.signal.aborted || !id) return
 	const { state, listeners } = records(session)
-	if (state.get(id) === activity) return
-	if (activity) state.set(id, activity)
+	const prior = state.get(id)
+	const reply = activity === 'unread' ? latestReply : undefined
+	if ((prior?.activity ?? '') === activity && prior?.reply === reply) return
+	if (activity) state.set(id, { activity, reply })
 	else state.delete(id)
+	if (prior?.activity === activity) return
 	for (const listener of listeners) listener(id, activity)
 }
-export function markRead(s: Session, id: string) {
-	if (accounts.get(s)?.state.get(id) === 'unread') status(s, id, '')
+export function markRead(s: Session, id: string, reply: string) {
+	const entry = accounts.get(s)?.state.get(id)
+	if (entry?.activity === 'unread' && entry.reply === reply) status(s, id, '')
 }
 export function monitor(s: Session, id: string, notify: (state: Activity) => void) {
 	const ledger = records(s)
 	const emit = (key: string, state: Activity) => {
 		if (key === id) notify(state)
 	}
-	notify(ledger.state.get(id) ?? '')
+	notify(ledger.state.get(id)?.activity ?? '')
 	ledger.listeners.add(emit)
 	return () => ledger.listeners.delete(emit)
 }

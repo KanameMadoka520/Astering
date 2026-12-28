@@ -17,3 +17,9 @@
 `arona-unread-live4.log`（Chromium 1440 × 900）和 `arona-unread-live3.log`（模拟触屏的 WebKit 390 × 900）在相同 Rust 构建和 `arona-unread-ui1` 上均退出 0。启用的历史查询在回到可见标签后重新读取，按原搜索词返回，清除已读条目的角标，当前会话和输入草稿保持不变。服务端从合法标签只收到一个携带最新回复编号的回执；另一独立帐号的回执请求被拒。测试驱动可见性事件，使用真实站点、SSE、历史查询与回执。模型端是私网 TLS 替身。`arona-unread-ui1-bundle.exit` 与 `arona-unread-ui1-type.exit` 均为 0。
 
 `arona-legacy-unread1.log` 在真实 .81 服务、Chromium 1440 和 390 像素验证原用例的后台未读与服务端确认，退出码为 0。另一标签真正看到回复后只发送一次回执，另一个帐号请求被拒。原标签在两种宽度返回后的三秒内仍显示未读，重载后不再显示。运行器为本轮旧服务和合成 TLS 模型确认单一内部网络、无宿主端口和 IPv4/IPv6 默认外路由。仅临时旧服务使用测试 CA 及其测试网络开关，两个容器均在结束后回收。使用 `tools/rewrite/lab run python3 -Bu tools/rewrite/arona_legacy.py arona-legacy-unread-recheck unread` 可复跑旧版。
+
+## 同会话的上一条回执迟到
+
+`arona-unread-race-base1.log` 使用 gate196 与 `arona-pdf-ui3-web` 的 Chromium 模拟触屏 390，退出码为 1。第一条回复实际读完并向 Rust 发送回执。浏览器测试等待服务器返回 200，暂缓交付给原客户端。原会话下一条回复和另一会话的回复在后台完成，两项均显示历史未读。选择原会话并到网盘后，浮窗显示新回复提醒。交付真实旧响应后，提醒消失。
+
+当前修复将浮窗未读状态绑定到会话及最新回复编号。`arona-unread-race-live1.log`（Chromium）和 `arona-unread-race-live2.log`（WebKit）使用同一 Rust 服务与 `arona-unread-race-ui1-web`，在模拟触屏 390 均退出 0。迟到回执到达后，浮窗与服务端新回复标记都保留。打开浮窗看到较新回复后只读掉该会话，另一会话仍未读。再打开另一会话时收到第三个独立回执，两份未发送草稿均保留。SSE、会话状态和三个阅读请求均经过真实 Rust 服务。测试只控制已处理的第一条响应的传输时序和浏览器可见性，模型为私网 TLS 替身。复验入口是 `tools/rewrite/arona_live.py unread-race`。旧版原套件未包含迟到回执。

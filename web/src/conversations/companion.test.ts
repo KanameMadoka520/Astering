@@ -98,10 +98,25 @@ describe('session observers', () => {
 		const seen = vi.fn()
 		monitor(s, 'a', seen)
 		for (const next of ['waiting', 'working', 'unread'] as const) {
-			status(s, 'a', next)
-			markRead(s, 'a')
+			status(s, 'a', next, 'first')
+			markRead(s, 'a', 'first')
 			expect(seen).toHaveBeenLastCalledWith(next === 'unread' ? '' : next)
 		}
+	})
+	it('retains the newest unread reply when a previous acknowledgement arrives', () => {
+		const s = { signal: new AbortController().signal } as Session
+		const seen = vi.fn()
+		const separate = vi.fn()
+		monitor(s, 'a', seen)
+		monitor(s, 'b', separate)
+		status(s, 'a', 'unread', 'first')
+		status(s, 'a', 'unread', 'latest')
+		status(s, 'b', 'unread', 'independent')
+		markRead(s, 'a', 'first')
+		expect(seen.mock.calls).toEqual([[''], ['unread']])
+		markRead(s, 'a', 'latest')
+		expect(seen).toHaveBeenLastCalledWith('')
+		expect(separate).toHaveBeenLastCalledWith('unread')
 	})
 	it('only shares listeners within the same login and cancels on account switch', () => {
 		vi.stubGlobal('navigator', { onLine: true })

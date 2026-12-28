@@ -116,7 +116,7 @@ export async function acknowledge(session: Session, id: string, reply: string) {
 		await invalidate(session, id)
 		return
 	}
-	if (!data.unread) markRead(session, id)
+	if (!data.unread) markRead(session, id, reply)
 	const matches = (value: ConversationSummary | Conversation) =>
 		value.id === id && value.latest_reply_id === reply
 	const apply = () => {
@@ -358,7 +358,7 @@ export async function issue(session: Session, id: string, command: Command) {
 	reconcile(session, ledger, active.result)
 	if (active.status === 'running' || data.compacting)
 		observe(session, id, active.id, compact, undefined, ledger)
-	else if (!compact) status(session, id, terminal(active.status, data.unread))
+	else if (!compact) status(session, id, terminal(active.status, data.unread), data.latest_reply_id)
 }
 
 export function observe(
@@ -442,7 +442,7 @@ async function reconcileRun(session: Session, id: string, turn: string, signal: 
 	})
 	reconcile(session, ledger, active.result)
 	if (active.status === 'running' || data.compacting) return false
-	status(session, id, terminal(active.status, data.unread))
+	status(session, id, terminal(active.status, data.unread), data.latest_reply_id)
 	void invalidate(session)
 	return true
 }
@@ -498,7 +498,7 @@ async function receive(
 			connected()
 		}
 		if (event.turn.status !== 'running' && !event.compacting) {
-			status(session, id, terminal(event.turn.status, event.unread))
+			status(session, id, terminal(event.turn.status, event.unread), event.latest_reply_id)
 			void invalidate(session, id)
 			return true
 		}

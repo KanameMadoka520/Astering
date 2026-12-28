@@ -86,6 +86,7 @@ CHECKPOINTS = {
     "sources": ["ready", "first protocol citation reply", "second protocol citation reply", "chat received both verified search receipts"],
     "history": ["ready", "first checkpoint", "original model stream held for steering"],
     "unread": ["ready", "original model stream held for steering"],
+    "unread-race": ["ready", "first main reply", "held second main reply", "held separate conversation reply"],
     "note-delete": [
         "ready", "off delete tool hidden", "off direct deletion denied",
         "clean delete tool visible", "clean verified deletion",
@@ -223,7 +224,7 @@ def main(suite):
             "files", "pdf", "landscape", "scope", "sources", "dock", "aloud", "shared-chat",
             "compass-edit", "note-create", "note-delete", "parallel", "web-background",
             "parallel-compact", "board-background", "automation-clock", "steer-recover", "runtime-timeline", "configuration",
-            "project-grant", "segment-profile",
+            "project-grant", "segment-profile", "unread-race",
         ):
             documents["common"] = program.encode()
             program = Path(__file__).with_name(f"arona_{suite.replace('-', '_')}_peer.py").read_text()
