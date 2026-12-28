@@ -12,6 +12,7 @@ type Source = {
 	root: HTMLElement
 	columns: Column[]
 }
+type Drop = { lane: Lane; before: number; x: number; y: number; width: number }
 
 function edgeDelta(position: number, size: number, elapsed: number) {
 	const border = Math.min(42, size / 4)
@@ -34,7 +35,7 @@ export class BoardDrag {
 	suppress = false
 	moving = $state.raw<Source | null>(null)
 	preview = $state.raw({ x: 0, y: 0 })
-	mark = $state.raw<{ lane: Lane; before: number; x: number; y: number; width: number } | null>(null)
+	mark = $state.raw<Drop | null>(null)
 	hint = $state('')
 
 	constructor(board: BoardModel) {
@@ -102,53 +103,86 @@ export class BoardDrag {
 		}
 		const elapsed = Math.min(32, Math.max(time - this.last, 1))
 		this.last = time
-		this.preview = { x: this.x, y: this.y }
+		if (this.preview.x !== this.x || this.preview.y !== this.y) this.preview = { x: this.x, y: this.y }
 		if (this.measure(source, elapsed)) this.frame = requestAnimationFrame(this.frameStep)
 	}
 
+	private target(mark: Drop | null, hint = '') {
+		const previous = this.mark
+		if (
+			previous?.lane !== mark?.lane ||
+			previous?.before !== mark?.before ||
+			previous?.x !== mark?.x ||
+			previous?.y !== mark?.y ||
+			previous?.width !== mark?.width
+		)
+			this.mark = mark
+		if (this.hint !== hint) this.hint = hint
+	}
+
 	private measure(source: Source, elapsed: number) {
-		this.mark = null
-		this.hint = ''
 		const root = source.root
 		const rect = root.getBoundingClientRect()
 		if (this.y < rect.top || this.y > rect.bottom || this.x < rect.left || this.x > rect.right) {
+			this.target(null)
 			highlightProject(this.board, source.task, this.x, this.y)
 			return false
 		}
 		clearProject(this.board)
-		const viewport = document
-			.elementFromPoint(this.x, this.y)
-			?.closest('[data-lane]')
+		const hit = document.elementFromPoint(this.x, this.y)
+		const viewport = hit?.closest('[data-lane]')
 			?.querySelector<HTMLElement>('[data-viewport]')
 		const box = viewport?.getBoundingClientRect()
 		const dx = edgeDelta(this.x - rect.left, rect.width, elapsed)
 		if (source.columns !== this.board.columns) {
-			this.hint = this.board.t('stale')
+			this.target(null, this.board.t('stale'))
 			return false
 		}
 		let dy = 0
+		let mark: Drop | null = null
+		let hint = ''
 		if (viewport && box && root.contains(viewport)) {
 			const laneId = Number(viewport.dataset.viewport)
 			const column = source.columns.find((col) => col.lane.id === laneId)
-			if (!column) return false
+			if (!column) {
+				this.target(null)
+				return false
+			}
 			const issue = blockedMove(this.board.props, source.task, source.lane.id, column.lane)
-			if (issue) this.hint = this.board.t(issue)
+			if (issue) hint = this.board.t(issue)
 			else {
 				dy = edgeDelta(this.y - box.top, box.height, elapsed)
 				let index = 0
 				let y = box.top + 6
-				for (const element of viewport.querySelectorAll<HTMLElement>('[data-row]')) {
-					const item = element.getBoundingClientRect()
-					index = Number(element.dataset.row)
+				const row = hit?.closest<HTMLElement>('[data-row]')
+				let mounted = false
+				if (row && viewport.contains(row)) {
+					const item = row.getBoundingClientRect()
+					index = Number(row.dataset.row)
 					y = item.top
-					if (this.y <= item.top + item.height / 2) break
-					index++
-					y = item.bottom
+					if (this.y > item.top + item.height / 2) {
+						index++
+						const next = row.nextElementSibling as HTMLElement | null
+						y = Number(next?.dataset.row) === index ? next!.getBoundingClientRect().top : item.bottom
+					}
+					mounted = true
+				} else {
+					for (const element of viewport.querySelectorAll<HTMLElement>('[data-row]')) {
+						mounted = true
+						const item = element.getBoundingClientRect()
+						index = Number(element.dataset.row)
+						y = item.top
+						if (this.y <= item.top + item.height / 2) break
+						index++
+						y = item.bottom
+					}
 				}
-				const before = dropAnchor(column.cards, index, source.task.id, column.more)
-				if (before === undefined) this.hint = this.board.t('unloaded')
+				const before = mounted || !column.cards.length
+					? dropAnchor(column.cards, index, source.task.id, column.more)
+					: undefined
+				if (before === undefined) hint = this.board.t('unloaded')
 				else if (before !== null) {
-					this.mark = {
+					mark = {
 						lane: column.lane,
 						before,
 						x: box.left + 6,
@@ -158,6 +192,7 @@ export class BoardDrag {
 				}
 			}
 		}
+		this.target(mark, hint)
 		const left = root.scrollLeft
 		const top = viewport?.scrollTop
 		if (dx) root.scrollLeft += dx

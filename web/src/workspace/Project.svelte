@@ -12,6 +12,7 @@
 		lang,
 		nav,
 		scope,
+		catalogError,
 		masked = $bindable(false),
 		waiting = false,
 	}: {
@@ -21,6 +22,7 @@
 		lang: Lang
 		nav: Navigation
 		scope?: import('../filters/access').FilterScope
+		catalogError?: unknown
 		masked?: boolean
 		waiting?: boolean
 	} = $props()
@@ -29,7 +31,7 @@
 </script>
 
 {#if view.view_kind === 'kanban'}
-	<BoardPage {waiting} {session} {project} {view} {lang} {nav} {scope} bind:masked />
+	<BoardPage {waiting} {session} {project} {view} {lang} {nav} {scope} {catalogError} bind:masked />
 {:else}
 	{#await openView('views/Views', () => import('../views/Views.svelte'))}
 		<div role="status" class="stage">{zh ? '正在打开项目视图…' : 'Opening project view…'}</div>

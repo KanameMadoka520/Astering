@@ -4,6 +4,7 @@
 	import { untrack, onDestroy } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import type { Project, ProjectView, Lang } from '../board/types'
+	import { retryableBoardRead } from '../board/recovery'
 	import type { Navigation } from '../core/navigation.svelte'
 	import { boardSource, taskQuery } from '../core/projects'
 	import { taskDeletionKey, type TaskDeletion } from '../conversations/taskDeletion'
@@ -22,6 +23,7 @@
 		lang,
 		nav,
 		scope,
+		catalogError,
 		masked = $bindable(false),
 		waiting = false,
 	}: {
@@ -31,6 +33,7 @@
 		lang: Lang
 		nav: Navigation
 		scope?: import('../filters/access').FilterScope
+		catalogError?: unknown
 		masked?: boolean
 		waiting?: boolean
 	} = $props()
@@ -80,6 +83,53 @@
 		...source.getBoard,
 		notifyOnChangeProps: ['data', 'isError', 'error'],
 	}))
+	let online = $state(navigator.onLine)
+	let needsVerification = $state(!navigator.onLine)
+	let verifying = $state(false)
+	let connection = 0
+	let recoverable = $derived(retryableBoardRead(board.error))
+	let catalogUnavailable = $derived(retryableBoardRead(catalogError))
+	let paused = $derived(!!board.data && (!online || needsVerification || recoverable || catalogUnavailable))
+	let recoveringDialog = $state(false)
+	let recovery = $state<HTMLDialogElement>()
+	$effect.pre(() => {
+		if ((recoverable || catalogUnavailable) && board.data) needsVerification = true
+		if (paused) recoveringDialog = !!document.querySelector('[data-board] dialog[open]')
+		else recoveringDialog = false
+	})
+	$effect(() => {
+		if (!recoveringDialog || !recovery) return
+		const dialog = recovery
+		dialog.showModal()
+		return () => dialog.close()
+	})
+	async function verify() {
+		if (!online || verifying || session.signal.aborted) return
+		const attempt = connection
+		verifying = true
+		try {
+			const [result] = await Promise.all([
+				board.refetch({ cancelRefetch: false }),
+				session.cache.invalidateQueries(
+					{ queryKey: ['projects'], exact: true },
+					{ throwOnError: true, cancelRefetch: false },
+				),
+			])
+			if (!result.isError && online && connection === attempt && !session.signal.aborted) needsVerification = false
+		} catch {
+			// A successful board read alone cannot establish editing permission.
+		} finally {
+			verifying = false
+		}
+	}
+	function connectivity() {
+		online = navigator.onLine
+		if (!online) {
+			connection++
+			needsVerification = true
+		}
+		else if (needsVerification) void verify()
+	}
 	const detail = createQuery(() => ({
 		...taskQuery(session, waiting ? null : nav.current.task),
 		notifyOnChangeProps: ['data', 'isError', 'error'],
@@ -118,6 +168,20 @@
 	})
 </script>
 
+<svelte:window ononline={connectivity} onoffline={connectivity} />
+{#snippet recoveryNotice()}
+	<div class="problem recovery" role="status">
+		<span>
+			{zh
+				? '暂时无法核对看板权限。编辑已暂停，重新读取后可继续。'
+				: 'Board access could not be verified. Editing is paused. Refresh to continue.'}
+		</span>
+		<button class="action" disabled={!online || verifying} onclick={verify}>
+			{verifying ? (zh ? '正在重新读取…' : 'Refreshing…') : zh ? '重新读取' : 'Refresh'}
+		</button>
+	</div>
+{/snippet}
+
 <!-- The route owns the query and its AbortSignal. Start loading the renderer
      in parallel. Leaving the view tears down both query observers. -->
 {#await openView('board/Board', () => import('../board/Board.svelte'))}
@@ -125,7 +189,7 @@
 {:then page}
 	{#if waiting}
 		<PendingRead {session} {zh} kind="catalog" />
-	{:else if board.isError}
+	{:else if board.isError && (!board.data || !recoverable)}
 		{#if active}
 			<div class="problem">
 				<button class="action" onclick={() => apply()}>{zh ? '清除筛选' : 'Clear filters'}</button>
@@ -139,7 +203,7 @@
 				<RuleForm {zh} {rule} {apply} search />
 			</div>
 		{:else}
-			<Issue error={board.error} {lang} retry={() => board.refetch()} />
+			<Issue error={board.error} {lang} retry={() => needsVerification ? verify() : board.refetch()} />
 		{/if}
 	{:else if !board.data}
 		<PendingRead
@@ -150,6 +214,18 @@
 			retry={() => board.refetch({ cancelRefetch: false })}
 		/>
 	{:else}
+		{#if paused}
+			{#if recoveringDialog}
+				<dialog bind:this={recovery} aria-label={zh ? '看板恢复' : 'Board recovery'} oncancel={(event) => event.preventDefault()}>
+					{@render recoveryNotice()}
+					{#if !session.guest}<button class="action" onclick={() => nav.go('/projects')}>
+						{zh ? '返回项目目录' : 'Back to projects'}
+					</button>{/if}
+				</dialog>
+			{:else}
+				{@render recoveryNotice()}
+			{/if}
+		{/if}
 		{#if detail.isError && !detail.data && nav.current.task}
 			<div class="problem" role="alert">
 				{#if deleted}
@@ -183,6 +259,7 @@
 				: () => nav.go('/projects/' + project.id + '/settings/views?view=' + view.id)}
 			onview={(v) => nav.go(lastView(session, project.id!, v.id!))}
 			privateMode={masked}
+			{paused}
 			onprivacy={(value) => (masked = value)}
 			apiBaseUrl={location.origin + '/api/v2'}
 			{...source.actions}
@@ -202,5 +279,15 @@
 		font-size: 0.875rem;
 		padding: 4px 12px;
 		color: var(--error);
+	}
+	.recovery {
+		padding-block: 10px;
+	}
+	dialog {
+		width: min(390px, calc(100vw - 24px));
+		color: var(--ink);
+		background: var(--surface);
+		border: 1px solid var(--line);
+		padding: 12px;
 	}
 </style>

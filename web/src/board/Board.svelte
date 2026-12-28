@@ -43,6 +43,7 @@
 	let root = $state<HTMLElement>()
 	let track = $state<HTMLDivElement>()
 	let rail = $state<HTMLElement>()
+	let familyHeading = $state<HTMLHeadingElement>()
 	let active = $derived(board.active)
 	let position = $derived(board.lanes.findIndex((lane) => lane.id === active?.id))
 	let loadingAll = $state(false)
@@ -75,6 +76,7 @@
 				!props.session.guest &&
 				!props.session.signal.aborted &&
 				!board.closed &&
+				!props.paused &&
 				!mask &&
 				!props.selection &&
 				!board.tool &&
@@ -108,10 +110,23 @@
 	})
 
 	$effect(() => {
+		if (props.paused) drag.cancel()
+	})
+
+	$effect(() => {
 		const focus = board.focus
 		if (focus !== null && !board.focused) board.focus = null
 		JSON.stringify(board.filters)
 		board.transient = new Set()
+	})
+	$effect(() => {
+		const family = board.focus
+		if (family === null) return
+		const from = document.activeElement
+		void tick().then(() => {
+			if (board.focus !== family || props.paused || !familyHeading?.isConnected) return
+			if (document.activeElement === from || document.activeElement === document.body) familyHeading.focus()
+		})
 	})
 
 	$effect(() => {
@@ -249,7 +264,7 @@
 		if (id !== null) board.jumpTo(id, active?.id)
 	}
 	function hotkeys(event: KeyboardEvent) {
-		if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat || drag.moving)
+		if (props.paused || event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat || drag.moving)
 			return
 		const target = event.target as HTMLElement
 		if (
@@ -303,6 +318,7 @@
 		{ ledger, dragging: drag.moving, masked: mask, 'custom-track': board.display.width !== 316 },
 	]}
 	aria-label={t('board')}
+	inert={props.paused}
 	data-board
 	style:--ba-width={board.display.width + 'px'}
 >
@@ -445,7 +461,8 @@
 		<div class="ba-banner">
 			{#if board.focused}
 				<Crosshair size={16} />
-				<b>{board.focused.title}</b><span>{t('matching')} {board.matched}</span>
+				<h2 tabindex="-1" bind:this={familyHeading}>{board.focused.title}</h2>
+				<span>{t('matching')} {board.matched}</span>
 				{#if missing.length}
 					<details>
 						<summary>{t('notLoaded')} {missing.length}</summary>

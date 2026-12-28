@@ -257,7 +257,9 @@
 	position: relative;
 	z-index: 4;
 }
-.ba-banner b {
+.ba-banner h2 {
+	font-size: inherit;
+	margin: 0;
 	max-width: 38%;
 	white-space: nowrap;
 	overflow: hidden;

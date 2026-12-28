@@ -23,6 +23,7 @@ export interface BoardProps {
 	detail?: Task | null
 	retryDetail?: () => void
 	privateMode?: boolean
+	paused?: boolean
 	onprivacy?: (privateMode: boolean) => void
 	project: Project
 	view: ProjectView

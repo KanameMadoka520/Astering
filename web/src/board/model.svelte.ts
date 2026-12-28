@@ -269,7 +269,7 @@ export class BoardModel {
 	}
 
 	async run<T>(key: string, request: () => Promise<T>, confirm?: Label): Promise<{ result: T } | null> {
-		if (this.closed || this.pending.has(key) || this.mask) return null
+		if (this.closed || this.pending.has(key) || this.mask || this.props.paused) return null
 		this.errors.delete(key)
 		this.pending.add(key)
 		try {

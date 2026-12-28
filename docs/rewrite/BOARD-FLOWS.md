@@ -1,0 +1,45 @@
+# 看板交互与拖排复测
+
+对照 `.81` 的 `project-view-kanban-hierarchy.spec.ts`、`project-view-kanban-mobile.spec.ts` 和 `project-view-kanban.spec.ts`。旧流程分别检查同栏及跨栏父子上下文、标题可读性与移动后焦点、分页及读写权限。3.0 的既有验证见 [BOARD.md](BOARD.md)、[父子流程对照](UI-PARITY.md#e085e093e113-父子上下文与子任务预览)和 [Arona 看板排序](ARONA-LIVE.md)。
+
+## 拖动预览
+
+原实现逐个测量已挂载行来计算落点，并在每帧清空后重新设定放置标记。候选先命中指针所在的卡片行，只测该行和必要的下一行。指针在行间空隙或空白处时继续从已挂载行计算。放置标记仅在内容或坐标变化时更新。卡片尚未挂载的非空栏显示未加载提示。
+
+同一份只读复本中按 A1、B1、B2、A2 顺序启动四次 `gate127`，前端 A 与 B 只差 [drag.svelte.ts](../../web/src/board/drag.svelte.ts)。采用地貌样本库 30 栏、10,000 张卡、每栏起始读取 25 张和紧凑布局。Chromium 153.0.8010.12 桌面 1366 × 1100 用鼠标，390 × 844 用 Chrome 触摸输入及 4 倍 CPU 降速模拟。排除一轮热身，每个宽度有五轮来回拖动。逐次断言上、下半卡片的指示线纵坐标，取消拖动后检查标记清除及零请求写入。
+
+| 顺序 | 桌面行矩形读取 / 165 次 | 桌面 p50 / p95 毫秒 | 390px 行矩形读取 / 45 次 | 390px p50 / p95 毫秒 |
+| --- | ---: | ---: | ---: | ---: |
+| A1 | 1,095 | 11.1 / 17.3 | 165 | 29.8 / 69.1 |
+| B1 | 250 | 13.0 / 17.4 | 70 | 31.8 / 70.1 |
+| B2 | 250 | 3.5 / 17.3 | 70 | 30.9 / 57.1 |
+| A2 | 1,095 | 12.6 / 17.5 | 165 | 31.9 / 56.7 |
+
+读取行矩形次数在两个尺寸分别下降 77.2% 和 57.6%。桌面 p95 在 17.3–17.5 ms，390px 两个后跑样本的 p95 均更低，当前数据无法确认候选带来稳定的帧延迟改善。延时口径是原生 `pointermove` 时间戳到下一次 `requestAnimationFrame` 回调，受绘制节拍和输入派发影响。行矩形调用次数也无法直接换算成强制布局次数。测试量化已挂载卡片的拖动预览，实际写入另有浏览器流程，真实低端手机的体验仍待验证。
+
+证据保存在 `$L/board-parity-drag3.{log,exit,hash}`，退出码为 0。每个次序 `board-parity-drag3/{1,2,3,4}/results.json` 保存原始汇总，并有 `drag-1366.png` 和 `drag-390.png`。人工查看同一触摸落点，拖动浮标和栏内指示线均可见；A1/B2 对应尺寸的截图文件逐字节相同。对照构建记录位于 `$L/board-parity-drag-build.{log,exit}`。
+
+```bash
+tools/rewrite/lab run flock "$L/heavy.lock" nice -n15 python3 -Bu tools/rewrite/board_parity.py drag \
+  "$L/board-parity-drag-new" "$L/board-parity-drag-a" "$L/board-parity-drag-b" \
+  "$L/board-parity-drag-b" "$L/board-parity-drag-a"
+```
+
+脚本使用新的输出目录，并校验四次构建目录符合 A/B/B/A。请先设置 `ASTERING_LAB_DIR=$L`、`ASTERING_TEST_PROFILE=gate127`，为 A/B 指定已构建的版本。浏览器测试脚本为 [board-parity-drag.mjs](../../web/tests/board-parity-drag.mjs)。
+
+## 浏览器与服务端写入
+
+- 1366px 下单栏 32 张卡。首次读取的 503 显示重试，第二页单独的 503 保留 25 张，键盘重试将焦点放在第一张新增的卡；End 和 Home 可继续定位。拖动第 32 张到第 29 张前，实际服务收到一次 `PUT`，重读第二页确认顺序，仍可访问加载范围。
+- 行内标题保留在内存。看板读取 503 时编辑区域暂停，键盘操作没有发起额外写入；重读看板和目录成功后，同一标题草稿提交一次。模拟离线时关闭重试按钮，恢复连接会复核；明确 403 立即移除缓存卡片，成功重试才重新展示。另一授权客户端跨栏移动这张卡时，原页面重新读取后可在新栏用 F2 恢复草稿。
+- 用 Alt+M 移到第四个已折叠栏目，到达后展开并聚焦实际任务。390px 的 Chromium 原生触摸在标题长按 600 ms 后继续竖向滚动，期间没有打开任务或拖排。320px 用 CSS 将根字号调到 200%，标题换行仍可见，页面无横向溢出。
+- 目录读取返回 503 时保留已打开看板草稿并暂停写入。通过真正的共享权限修改将编辑者降为读者，恢复后的看板先更新权限，之后移除写入口。读者尝试键盘 F2、Alt+M 无响应，服务端拒绝该账号的跨栏 `PUT`，写者复读确认任务未移。撤销读者访问权后重载，旧卡不可见。
+- 分组中两张同栏子卡显示外栏父项的上下文；键盘收起和展开可复原。将子卡移动到父卡所在栏后，该子卡接收焦点，剩余一张子卡恢复单独的父级路径显示。将另一张子卡标记完成会移至完成栏，父卡显示直属子任务 1/2。键盘聚焦家族后标题接收焦点，Escape 回到实际父卡。
+
+使用隔离库、新项目、合成任务和实际 `gate127`。页面故障由测试控制首次、指定分页或目录响应，其余请求走真实 API。最终证据为 `$L/board-parity-flows7.{log,exit,hash}`，退出码为 0。截图位于该运行的 `1/`，包括 `draft-retained.png`、`unfolded-destination.png`、`touch-hold-and-scroll-390.png`、`read-only-320-text-200.png` 和 `cross-column-family.png`。`board-parity-flows-build5.{log,exit,hash}` 记录冻结构建、Svelte 零错误零警告和 26 个看板单测。实体设备、系统页面缩放和旧版语音导航未在这轮重放。
+
+```bash
+tools/rewrite/lab run flock "$L/interactive.lock" nice -n15 python3 -Bu tools/rewrite/board_parity.py flows \
+  "$L/board-parity-flows-new" "$L/board-parity-flows-v5"
+```
+
+每次运行创建新输出目录。请为最后一个参数指定对应的前端构建，脚本保留其 manifest 哈希。执行步骤见 [board-parity-flows.mjs](../../web/tests/board-parity-flows.mjs)。

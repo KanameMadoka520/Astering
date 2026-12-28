@@ -50,6 +50,7 @@
 		Globe,
 	} from '@lucide/svelte'
 	import type { Lang } from '../board/types'
+	import { retryableBoardRead } from '../board/recovery'
 	import CooldownMessage from '../access/CooldownMessage.svelte'
 	import { Cooldown } from '../core/cooldown.svelte'
 	import type { Session } from '../core/session'
@@ -828,7 +829,7 @@
 			{:then page}
 				<page.default {session} {lang} {nav} {exit} />
 			{:catch}<ModuleIssue {zh} {nav} />{/await}
-		{:else if projects.isError}
+		{:else if projects.isError && !(target?.view.view_kind === 'kanban' && retryableBoardRead(projects.error))}
 			<Issue {lang} error={projects.error} retry={() => projects.refetch()} />
 		{:else if home}
 			<!-- Import only the requested workspace. Start its static assets in
@@ -888,6 +889,7 @@
 						{lang}
 						{nav}
 						waiting={projects.isPending}
+						catalogError={projects.error}
 						bind:masked
 					/>
 				</Place>

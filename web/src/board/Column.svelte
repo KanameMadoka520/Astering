@@ -296,8 +296,18 @@
 		}
 	}
 
-	function load() {
-		if (board.props.onloadmore) void board.run(loadKey, () => board.props.onloadmore!(lane.id))
+	async function load() {
+		const more = board.props.onloadmore
+		if (!more) return
+		const trigger = document.activeElement
+		const previous = new Set(rows.map((row) => row.key))
+		const loaded = await board.run(loadKey, () => more(lane.id))
+		if (!loaded || board.props.paused) return
+		await tick()
+		if (document.activeElement !== trigger && document.activeElement !== document.body) return
+		const next = rows.findIndex((row) => !row.context && !previous.has(row.key))
+		if (next >= 0) focusEntry(next)
+		else if (!trigger?.isConnected) owner?.querySelector('h2')?.focus({ preventScroll: true })
 	}
 </script>
 
