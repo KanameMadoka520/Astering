@@ -9,3 +9,13 @@
 - E043。三个引擎均测试浏览器返回 zh-Hans-CN、账号使用英文。候选再测试浏览器首选语言缺失、两种语言属性均抛出异常。登录后的导航正常显示英文。新版首屏中英文本直接随组件提供，旧版动态翻译包故障在当前架构中没有相同请求。设备回退的顺序与无法访问偏好的分支另见 `web/src/shell/prefs.test.ts`。
 
 故障复现留在 `dual-shell156a` 至 `dual-shell156d` 的独立目录。核对截图时在引擎目录下按 legacy 或 candidate 区分，文件 `navigation.png`、`ime.png` 和 `catalog-error.png` 分别对应上述操作。
+
+## 登录到主导航的品牌一致性
+
+`dual-brand164b-chromium` 以 1440 和 320 宽、中英文分别从匿名页面输入隔离库的测试账号并登录。核对安装清单名称、仓库地址、移动菜单停稳位置、标记与副标题未裁切，检查表单及登录后入口。两版各四组均通过。新版还验证仓库链接会另开标签页、不访问 opener。未连接 GitHub。
+
+旧版在首轮连续启动四个全新浏览器资料时，第四次登录遇到正式的每分钟限流，HTTP 429。复测时在两组之间保留 61 秒的完整窗口。测试没有修改后端的访问限制。旧版无账号列表凭据时的 403 和新版无刷新凭据时的 401 在日志中单列，不代表表单登录结果。旧候选 pw163 还复现了登录页缺少仓库链接，修复后复用关于页的来源标记，移动端在导航抽屉中显示副标题。
+
+```sh
+tools/rewrite/lab run python3 -Bu tools/rewrite/browser_apps.py brand pw164 dual-brand164b-chromium chromium --version both
+```

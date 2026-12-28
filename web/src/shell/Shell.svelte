@@ -754,7 +754,7 @@
 		<Menu size={21} />
 	</button>
 	<a aria-label="Astering" href="/" onclick={(e) => go(e, '/')}><Brand /></a>
-	<span class="tagline">{zh ? 'Aster的AI集成工业系统' : 'Aster’s AI-integrated industrial system'}</span>
+	<span class="tagline">{@render tagline()}</span>
 	<span class="grow"></span>
 	{#if !mobile.current}<div class="desktop shortcuts-primary">{@render globalTools()}</div>{/if}
 	{#if project && !masked}
@@ -1167,7 +1167,11 @@
 >
 	{#if showLinks || popup === 'guide'}
 		<div class="cap">
-			<Brand /><button class="icon-key" onclick={() => menu?.close()} aria-label={labels.close}>
+			<div class="signature">
+				<Brand />
+				<small>{@render tagline()}</small>
+			</div>
+			<button class="icon-key" onclick={() => menu?.close()} aria-label={labels.close}>
 				<X size={20} />
 			</button>
 		</div>
@@ -1350,6 +1354,10 @@
 		{/await}
 	{/if}
 {/if}
+
+{#snippet tagline()}
+	{zh ? 'Aster的AI集成工业系统' : 'Aster’s AI-integrated industrial system'}
+{/snippet}
 
 <style>
 	.shortcuts-primary {
@@ -1612,6 +1620,22 @@
 		overflow: hidden;
 	}
 	.side .cap {
+		flex: none;
+	}
+	.signature {
+		display: grid;
+		min-width: 0;
+		gap: 2px;
+		padding-block: 4px;
+	}
+	.signature small {
+		color: var(--muted);
+		font-size: 0.75rem;
+		line-height: 1.35;
+		text-wrap: balance;
+		overflow-wrap: anywhere;
+	}
+	.side .cap button {
 		flex: none;
 	}
 	.side nav.expanded {

@@ -7,6 +7,7 @@
 	import { legalLink } from '../core/instance'
 	import type { AuthInfo, Provider, VikunjaInfos } from '@sdk/types.gen'
 	import SignOutAll from './SignOutAll.svelte'
+	import SourceLink from './SourceLink.svelte'
 	import { loginNotice, type LoginNotice } from '../core/accountChanges'
 	import type { Cooldown } from '../core/cooldown.svelte'
 	import CooldownMessage from '../access/CooldownMessage.svelte'
@@ -499,6 +500,7 @@
 		{/if}
 	</section>
 	<footer>
+		<SourceLink {zh} />
 		<span class="digits">Astering / AGPL-3.0</span><a href="/credits/YHMX.txt" target="_blank" rel="noopener">
 			YHMX · Field Terminal (2026) · CC BY-NC 4.0
 		</a>

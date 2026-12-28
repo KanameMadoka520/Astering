@@ -22,6 +22,7 @@ FLOWS = {
     "shell": "shell-essentials.mjs",
     "home-install": "install-flows.mjs",
     "task-resume": "resume-task.mjs",
+    "brand": "appearance-pages.mjs",
     "navigation": "weak-navigation.mjs",
     "active-navigation": "weak-navigation.mjs",
     "page-timing": "weak-navigation.mjs",
@@ -90,7 +91,14 @@ def main():
     passes = []
     for version in engines:
         with app_copy(version, web) as (origin, db):
-            if args.flow in ("shell", "home-install", "task-resume", "navigation", "page-timing", "active-navigation"):
+            if args.flow in (
+                "shell",
+                "home-install",
+                "task-resume",
+                "navigation",
+                "page-timing",
+                "active-navigation",
+            ):
                 # "reader" sees thousands of shared cards in the benchmark
                 # database. The legacy navigation assertion starts empty.
                 assert (
@@ -102,6 +110,17 @@ def main():
                     )
                     == "1"
                 )
+            if FLOWS[args.flow] == "appearance-pages.mjs":
+                for who, locale in (("meridian", "en"), ("arcadia", "zh-CN")):
+                    assert (
+                        sql(
+                            db,
+                            f"""INSERT INTO users(username,password,email,issuer,language,created,updated)
+                        SELECT '{who}',password,'{who}@example.test','local','{locale}',now(),now()
+                        FROM users WHERE username='reader' RETURNING 1""",
+                        )
+                        == "1"
+                    )
             env = browser_env(lab, args.engine)
             output = evidence / version
             output.mkdir()
