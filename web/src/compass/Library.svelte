@@ -329,7 +329,8 @@
 					</ul>
 				</section>
 			{/if}
-			<div class="rail" id="compass-library" bind:this={rail}>
+			<div class="rail" id="compass-library" bind:this={rail}
+				data-voice-reference={!blocked && listing.isSuccess ? '/compass/spaces/' + sid : undefined}>
 				<div class="kind">
 					{#each ['', ...COMPASS_KINDS] as const as kind, i}
 						<button

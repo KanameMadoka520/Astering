@@ -224,7 +224,7 @@
 <Drawer title={t('details')} closeLabel={t('close')} dismiss={() => board.closeDetail()} detail>
 	{#if task}
 		{const current = $derived(task)}
-		<div class="ba-row navigation">
+		<div class="ba-row navigation" data-voice-reference={!board.mask ? '/tasks/' + current.id : undefined}>
 			<span class="address">
 				<span class="id" style:--mark={safeColor(task.hex_color)}>
 					{task.identifier || '#' + (task.index || task.id)}

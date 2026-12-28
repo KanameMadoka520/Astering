@@ -330,6 +330,7 @@
 	aria-label={t('board')}
 	inert={props.paused}
 	data-board
+	data-voice-reference={!mask && !props.paused ? '/projects/' + props.project.id : undefined}
 	style:--ba-width={board.display.width + 'px'}
 >
 	<Survey />

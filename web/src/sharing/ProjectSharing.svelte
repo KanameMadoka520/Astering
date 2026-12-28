@@ -95,7 +95,8 @@
 </script>
 
 <section class="sharing-ui drive-ui" aria-label={zh ? '项目共享' : 'Project sharing'}>
-	<div class="sharing-sheet">
+	<div class="sharing-sheet" data-voice-reference={data?.max_permission === 2 && !locked && !verificationError && !verifyingOwnAccess && !record.isError
+		? '/projects/' + data.id : undefined}>
 		<header class="sharing-head">
 			<div>
 				<button class="action" onclick={() => nav.go(projectURL(project))}>

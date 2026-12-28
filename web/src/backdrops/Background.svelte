@@ -248,7 +248,7 @@
 	}
 </script>
 
-<section class="art-panel drive-ui">
+<section class="art-panel drive-ui" data-voice-reference={allowed ? '/projects/' + existing.id : undefined}>
 	<div class="page">
 		<header>
 			<div>

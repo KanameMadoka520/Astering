@@ -468,7 +468,7 @@
 		</p>{/if}
 {/snippet}
 
-<section class="ba-board views" data-view={kind} aria-label={t('view')}>
+<section class="ba-board views" data-view={kind} data-voice-reference={!board.mask ? '/projects/' + pid : undefined} aria-label={t('view')}>
 	<div class="ba-header">
 		<div class="ba-title">
 			<button

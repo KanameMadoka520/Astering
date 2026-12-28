@@ -381,7 +381,7 @@
 			</div>
 		</div>
 	{:else}
-		<header class="toolbar">
+		<header class="toolbar" data-voice-reference={'/notes/' + note.id}>
 			<button
 				class="icon-key fold"
 				aria-label={focused
