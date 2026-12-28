@@ -159,3 +159,5 @@ tools/rewrite/lab run flock "$L/interactive.lock" nice -n15 python3 -Bu tools/re
 候选另验证写前读取 503 时没有写请求，明确 409 拒绝时显示失败，注入 500 时先核对；没有发现同名栏目仍按结果未知处理。390 的独立所有者真实撤下成员访问，成员的核对 GET 被拒，旧共享卡片清除，未显示结果和再次新建入口。关键截图为 `$L/board-lanes-after2/candidate/create-receipt-checked-390.png` 与 `create-receipt-access-revoked-390.png`。生产构建、Worker 类型、Svelte 零错误零警告、169 项单测见 `board-lanes-build2`，退出 0。
 
 核对只读分页栏目信息，按精确同名筛选，并按当前文档的账号会话、项目与视图隔离。另一个客户端恰好同名新建时，名单提供候选编号供位点核对，不能证明原请求已提交。整页重载、跨标签页、实体设备和非 Chromium 未覆盖。[隔离启动器](../../tools/rewrite/board_parity_lanes.py) · [浏览器脚本](../../web/tests/board-parity-lanes.mjs)
+
+`board-lanes-after4` 复验原双版并新增迟到的写前目录查验。1440 和 390 在同一文档从看板切换至列表，真实目录 200 在切换后才交付，原看板与新视图均未提交栏目创建。1440 另在已收到目录、尚未交给页面时从账号菜单真实换号。文档未重载，原私有看板消失，迟到 200 未触发写入。独立请求复查原看板未出现该列。`board-lanes-build3` 生产构建、Worker、169 项测试及 Svelte 零错误零警告。早期运行的换号判断只接受英文字样，修正为接受真实中文按钮并核对账号名称后，最终整组退出 0。

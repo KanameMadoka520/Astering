@@ -18,7 +18,9 @@ def prepare(origin):
     req, owner, other = clients(origin + '/api', ('reader', 'editor'))
     with owner, other:
         project = req('/projects', {'title': 'Column recovery rehearsal'}, status=201)['id']
-        view = next(row for row in req(f'/projects/{project}')['views'] if row['view_kind'] == 'kanban')
+        views = req(f'/projects/{project}')['views']
+        view = next(row for row in views if row['view_kind'] == 'kanban')
+        list_view = next(row for row in views if row['view_kind'] == 'list')
         req(f'/projects/{project}/tasks', {
             'title': 'Initial card', 'bucket_id': view['default_bucket_id'],
         }, status=201)
@@ -28,7 +30,8 @@ def prepare(origin):
         req(f'/projects/{shared}/tasks', {
             'title': 'Shared recovery card', 'bucket_id': shared_view['default_bucket_id'],
         }, who=other, status=201)
-    return {'project': project, 'view': view['id'], 'shared': shared, 'shared_view': shared_view['id']}
+    return {'project': project, 'view': view['id'], 'list_view': list_view['id'],
+            'shared': shared, 'shared_view': shared_view['id']}
 
 
 def main():

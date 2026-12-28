@@ -56,10 +56,17 @@ export class LaneCreation {
 					this.intents.set(title, { before: previous.before, check: { kind: denied ? 'denied' : 'unavailable' } })
 				return { kind: denied ? 'denied' : 'unavailable' }
 			}
-			const create = active()?.oncreatebucket
-			if (!create || props.session?.signal.aborted) return { kind: 'blocked' }
+			const current = active()
+			if (
+				!current ||
+				current.session !== props.session ||
+				current.project.id !== props.project.id ||
+				current.view.id !== props.view.id ||
+				props.session?.signal.aborted
+			)
+				return { kind: 'blocked' }
 			try {
-				const bucket = await create(title)
+				const bucket = await props.oncreatebucket(title)
 				if (!Number.isSafeInteger(bucket?.id) || !bucket.id || before.includes(bucket.id))
 					throw new TypeError('Missing column receipt')
 				this.intents.delete(title)

@@ -9,7 +9,7 @@ const {
 assert.match(base, /^http:\/\/127\.0\.0\.1:[1-9]\d+$/)
 assert.match(database, /^rehearsal_[0-9a-f]{12}_b$/)
 assert(password && !process.env.DATABASE_URL)
-const { project, view, shared, shared_view: sharedView } = JSON.parse(raw)
+const { project, view, list_view: listView, shared, shared_view: sharedView } = JSON.parse(raw)
 const legacy = version === 'legacy'
 const pathname = `/api/v2/projects/${project}/views/${view}/buckets`
 const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH })
@@ -61,6 +61,7 @@ async function check(width) {
 	let cut = true
 	let attempts = 0
 	let hold
+	let pauseRead
 	const direct = async (label) => {
 		const response = await context.request.post(base + pathname, {
 			headers: { Authorization: 'Bearer ' + token }, data: { title: label },
@@ -70,6 +71,17 @@ async function check(width) {
 	}
 	const existing = legacy || observe === '1' ? null : await direct(title)
 	await page.route((url) => url.pathname === pathname, async (route) => {
+		if (route.request().method() === 'GET' && pauseRead) {
+			const waiting = pauseRead
+			pauseRead = undefined
+			const response = await route.fetch()
+			assert.equal(response.status(), 200)
+			waiting.ready()
+			await waiting.hold
+			await route.fulfill({ response }).catch(() => undefined)
+			waiting.replied()
+			return
+		}
 		if (route.request().method() === 'GET' && blockRead) {
 			blockRead = false
 			return route.fulfill({ status: 503, json: { detail: 'Column list temporarily unavailable' } })
@@ -93,6 +105,7 @@ async function check(width) {
 		return route.fulfill({ response })
 	})
 	const stored = async (label = title) => (await get(pathname)).items.filter((lane) => lane.title === label)
+	let count
 	await press(begin)
 	await input.fill(title)
 	if (legacy && !phone) await input.press('Enter')
@@ -139,6 +152,7 @@ async function check(width) {
 		await expect(input).toHaveValue(title)
 		await press(repeat)
 		await expect.poll(async () => (await stored()).length).toBe(3)
+		count = (await stored()).length
 		await expect(drawer).toHaveCount(0)
 		assert.equal(attempts, 2)
 
@@ -187,6 +201,65 @@ async function check(width) {
 		await expect(drawer).toHaveCount(0)
 		console.log(version, width, 'away and back during real slow creation kept the draft and issued one write')
 
+		async function leaveDuringRead(label, leave) {
+			await press(begin)
+			await input.fill(label)
+			const { resolve: ready, promise: requestReady } = Promise.withResolvers()
+			const { resolve: release, promise: hold } = Promise.withResolvers()
+			const { resolve: replied, promise: requestReplied } = Promise.withResolvers()
+			pauseRead = { ready, hold, replied }
+			try {
+				await press(submit)
+				await requestReady
+				await page.keyboard.press('Escape')
+				await expect(drawer).toHaveCount(0)
+				await leave()
+			} finally {
+				release()
+			}
+			await requestReplied
+			await page.evaluate(() => new Promise(requestAnimationFrame))
+			assert.equal(attempts, 5)
+			assert.equal(await page.evaluate(() => window.laneRecoveryDocument), true)
+		}
+
+		await page.evaluate(() => { window.laneRecoveryDocument = true })
+		const leaveTitle = `Leave during column lookup ${width}`
+		await leaveDuringRead(leaveTitle, async () => {
+			await page.getByRole('combobox', { name: 'Project view', exact: true }).selectOption(String(listView))
+			await expect(page).toHaveURL(new RegExp(`/projects/${project}/${listView}$`))
+		})
+		assert.equal((await stored(leaveTitle)).length, 0)
+		console.log(version, width, 'same-document view change discarded the late preflight and issued zero writes')
+
+		if (!phone) {
+			await page.goBack()
+			await expect(begin).toBeVisible()
+			const switchTitle = 'Account must keep original column preflight paused'
+			await leaveDuringRead(switchTitle, async () => {
+				await press(page.getByRole('button', { name: 'Account and display', exact: true }))
+				await press(page.getByRole('button', { name: 'Remember and switch', exact: true }))
+				await page.locator('input[autocomplete=username]').fill('editor')
+				await page.locator('#password').fill(password)
+				const signed = page.waitForResponse(
+					(response) => new URL(response.url()).pathname === '/api/v2/login' && response.request().method() === 'POST',
+				)
+				await press(page.locator('button[type=submit]'))
+				assert.equal((await signed).status(), 200)
+				await expect(page.getByRole('button', { name: /^(Account and display|账户与显示)$/ })).toContainText('editor')
+				await expect(page.getByText('Initial card', { exact: true })).toHaveCount(0)
+			})
+			const independent = await request.newContext()
+			try {
+				const response = await independent.get(base + pathname, { headers: { Authorization: 'Bearer ' + token } })
+				assert.equal(response.status(), 200)
+				assert(!(await response.json()).items.some(({ title }) => title === switchTitle))
+			} finally {
+				await independent.dispose()
+			}
+			console.log(version, width, 'real same-document account transition discarded the late original preflight')
+		}
+
 		if (phone) {
 			await page.goto(base + `/projects/${shared}/${sharedView}`)
 			await expect(page.getByText('Shared recovery card', { exact: true }).first()).toBeVisible()
@@ -231,7 +304,7 @@ async function check(width) {
 		}
 	}
 	assert.deepEqual(outside, [])
-	console.log(version, width, 'column titles stored', (await stored()).length, 'browser writes', writes.length)
+	console.log(version, width, 'column titles stored', count ?? (await stored()).length, 'browser writes', writes.length)
 	await context.close()
 }
 
