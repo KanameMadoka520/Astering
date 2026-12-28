@@ -249,14 +249,7 @@
 		if (id !== null) board.jumpTo(id, active?.id)
 	}
 	function hotkeys(event: KeyboardEvent) {
-		if (
-			event.defaultPrevented ||
-			event.isComposing ||
-			event.keyCode === 229 ||
-			event.repeat ||
-			drag.moving ||
-			mask
-		)
+		if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat || drag.moving)
 			return
 		const target = event.target as HTMLElement
 		if (
@@ -264,6 +257,13 @@
 			document.querySelector('dialog[open]')
 		)
 			return
+		if (mask) {
+			if (event.key === 'Escape') {
+				event.preventDefault()
+				board.setMask(false)
+			}
+			return
+		}
 		if (event.key === 'Escape' && board.focused) {
 			event.preventDefault()
 			unfocus()

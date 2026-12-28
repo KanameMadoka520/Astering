@@ -19,7 +19,7 @@
 		GitBranch,
 	} from '@lucide/svelte'
 	import Preview from '../quick/Preview.svelte'
-	import { parse as parseEntry, type Plan } from '../quick/parse'
+	import { parseDraft, type Plan } from '../quick/parse'
 	import type { Options } from '../quick/plan'
 	import { projectViewTasksList, tasksCreate } from '@sdk/sdk.gen'
 	import type { Session } from '../core/session'
@@ -60,6 +60,7 @@
 	import RuleForm from './RuleForm.svelte'
 	import Table from './Table.svelte'
 	import Gantt from './Gantt.svelte'
+	import RangeCalendar from './RangeCalendar.svelte'
 	import '../board/board.css'
 
 	let {
@@ -200,6 +201,7 @@
 					: 'asc'
 				: direction(field)
 		if (kind === 'table') prefs.save(visible, field, order)
+		if (kind === 'list' && pid > 0 && !session.guest) prefs.saveListOrder(field, order)
 		change({ field, order, more: [] })
 	}
 	function sortTable(field: Field, append: boolean) {
@@ -261,7 +263,7 @@
 			schedule = { start_date, end_date }
 		}
 		if (!session.guest) {
-			const parsed = parseEntry([title], session.user.settings)
+			const parsed = parseDraft(draft, session.user.settings)
 			if (parsed) {
 				review = { parsed, options: schedule }
 				return
@@ -285,12 +287,24 @@
 			board.inform(tasks.some((task) => task.id === saved.result.id) ? 'created' : 'createdHidden')
 		}
 	}
+	function entryKey(event: KeyboardEvent) {
+		if (event.key !== 'Enter') return
+		if (entryComposing || event.isComposing || event.keyCode === 229) {
+			composingReturn = true
+			event.stopPropagation()
+			setTimeout(() => (composingReturn = false), 0)
+			return
+		}
+		if (event.currentTarget instanceof HTMLTextAreaElement && !event.shiftKey) {
+			event.preventDefault()
+			void create()
+		}
+	}
 	function close() {
 		if (!saving) panel = undefined
 	}
 	function hotkeys(e: KeyboardEvent) {
 		if (
-			masked ||
 			panel ||
 			e.isComposing ||
 			e.defaultPrevented ||
@@ -300,6 +314,13 @@
 		)
 			return
 		if ((e.target as HTMLElement)?.closest('input,textarea,select,[contenteditable]')) return
+		if (masked) {
+			if (e.key === 'Escape') {
+				e.preventDefault()
+				board.setMask(false)
+			}
+			return
+		}
 		if (e.altKey && e.code === 'KeyN' && canWrite) {
 			e.preventDefault()
 			show('create')
@@ -664,25 +685,36 @@
 					}}
 				>
 					<label>
-						{t('title')}<input
-							type="text"
-							required
-							{@attach (element: HTMLInputElement) => {
-								element.focus()
-							}}
-							bind:value={draft}
-							oncompositionstart={() => (entryComposing = true)}
-							oncompositionend={() => (entryComposing = false)}
-							onblur={() => (entryComposing = false)}
-							onkeydown={(e) => {
-								if (e.key === 'Enter' && (entryComposing || e.isComposing || e.keyCode === 229)) {
-									composingReturn = true
-									e.stopPropagation()
-									setTimeout(() => (composingReturn = false), 0)
-								}
-							}}
-							readonly={saving}
-						/>
+						{t('title')}
+						{#if kind === 'list' && !session.guest}
+							<textarea
+								rows={Math.min(6, Math.max(2, draft.split('\n').length))}
+								required
+								{@attach (element: HTMLTextAreaElement) => element.focus()}
+								bind:value={draft}
+								oncompositionstart={() => (entryComposing = true)}
+								oncompositionend={() => (entryComposing = false)}
+								onblur={() => (entryComposing = false)}
+								onkeydown={entryKey}
+								readonly={saving}></textarea>
+							<small>
+								{zh
+									? '每行一项，缩进表示子任务。Shift + Enter 换行。'
+									: 'One task per line. Indent subtasks. Shift + Enter starts a new line.'}
+							</small>
+						{:else}
+							<input
+								type="text"
+								required
+								{@attach (element: HTMLInputElement) => element.focus()}
+								bind:value={draft}
+								oncompositionstart={() => (entryComposing = true)}
+								oncompositionend={() => (entryComposing = false)}
+								onblur={() => (entryComposing = false)}
+								onkeydown={entryKey}
+								readonly={saving}
+							/>
+						{/if}
 					</label>
 					{#if kind === 'gantt'}{@render dates(true)}{/if}
 					{#if board.errors.has('create')}<p class="ba-issue" role="alert">
@@ -699,6 +731,7 @@
 					{lang}
 					source={project}
 					guard={nav.guard}
+					allowed={() => canWrite}
 					options={review.options}
 					parsed={review.parsed}
 					close={() => (review = undefined)}
@@ -706,7 +739,8 @@
 						draft = ''
 						panel = undefined
 						review = undefined
-						board.inform(tasks.some((t) => t.id === created[0]?.id) ? 'created' : 'createdHidden')
+						if (created.length)
+							board.inform(created.some((task) => task.project_id === pid) ? 'created' : 'createdHidden')
 					}}
 				/>
 			{/if}
@@ -738,6 +772,21 @@
 					}}
 				>
 					{@render dates(false)}
+					<RangeCalendar
+						{lang}
+						{today}
+						{from}
+						{to}
+						weekStart={session.user.settings?.week_start ?? 1}
+						onfrom={(day) => {
+							from = day
+							if (to < day) to = day
+						}}
+						onto={(day) => {
+							to = day
+							if (from > day) from = day
+						}}
+					/>
 					<label class="check">
 						<input type="checkbox" bind:checked={untimed} />{zh
 							? '也显示未安排日期的任务'
@@ -780,7 +829,7 @@
 		background: var(--surface);
 	}
 	.views select,
-	.views form input:not([type='checkbox']) {
+	.views form :is(textarea, input:not([type='checkbox'])) {
 		min-width: 0;
 		max-width: 100%;
 		border: 1px solid var(--line);
@@ -907,12 +956,12 @@
 		}
 		.find input,
 		.views select,
-		.views form input:not([type='checkbox']) {
+		.views form :is(textarea, input:not([type='checkbox'])) {
 			font-size: 1rem;
 		}
 		.find,
 		.views select,
-		.views form input:not([type='checkbox']) {
+		.views form :is(textarea, input:not([type='checkbox'])) {
 			min-height: 44px;
 		}
 		footer {

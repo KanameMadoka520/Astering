@@ -7,13 +7,16 @@ from pathlib import Path
 import subprocess as sp
 from tempfile import TemporaryDirectory
 
-from restore import ROOT, candidate_binary, database, dump, new, restore, session, verify_lab
+from restore import ROOT, candidate_binary, database, dump, new, psql, restore, session, verify_lab
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    cases = ("editor", "position", "filters", "sidebar", "move", "views", "rail",
-             "comments", "dates", "properties")
+    cases = (
+        "editor", "position", "filters", "sidebar", "move", "views", "rail",
+        "comments", "dates", "properties", "sorting", "columns", "assignees",
+        "batch", "relations", "hierarchy", "schedule", "privacy", "projection",
+    )
     parser.add_argument("case", nargs="?", default="editor",
                         choices=[c for c in cases if (ROOT / f"web/tests/ui-parity-{c}.mjs").is_file()])
     parser.add_argument("--probe", action="store_true", help="Collect pre-fix observations only")
@@ -43,6 +46,19 @@ def main():
             assert reader(project).json()["max_permission"] == 0
             params = dict(base=api.removesuffix("/api"), project=pid, folder=str(out),
                           password=os.environ["LAB_LOGIN"], probe=args.probe)
+            if args.case == "schedule":
+                for key, body, fields in [
+                    ("legacyTask", {"title": "Imported empty dates"}, ("start_date", "end_date", "due_date")),
+                    ("legacyPartialTask", {"title": "Imported deadline only", "due_date": "2030-02-02T03:00:00Z"},
+                     ("start_date",)),
+                ]:
+                    task_id = int(writer(project + "/tasks", body=body, code=201).json()["id"])
+                    assert task_id > 0
+                    dates = ",".join(f"{field}=TIMESTAMP '0001-01-01'" for field in fields)
+                    updated = sp.check_output([*psql, db, "-c",
+                                               f"UPDATE tasks SET {dates} WHERE id={task_id} RETURNING id"], text=True)
+                    assert int(updated.strip()) == task_id
+                    params[key] = task_id
             env = {k: v for k, v in os.environ.items() if not k.startswith(("LAB_", "ASTERING_", "DATABASE_"))}
             sp.run(["node", f"tests/ui-parity-{args.case}.mjs"], cwd=ROOT / "web", env=env,
                    input=json.dumps(params), text=True, timeout=420, check=True)

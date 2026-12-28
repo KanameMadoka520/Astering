@@ -137,9 +137,16 @@ export class BoardModel {
 	}
 
 	setMask(value: boolean) {
+		const update = this.mask && !value
 		this.tool = null
 		if (this.props.onprivacy) this.props.onprivacy(value)
 		else this.localMask = value
+		const { session, project, view, selection } = this.props
+		if (update && session && project.id !== undefined && view.id !== undefined) {
+			const kind = view.view_kind === 'kanban' ? 'board' : 'views'
+			void session.cache.invalidateQueries({ queryKey: [kind, project.id, view.id] })
+			if (selection !== null) void session.cache.invalidateQueries({ queryKey: ['task', selection] })
+		}
 	}
 
 	change(patch: Partial<Display>) {

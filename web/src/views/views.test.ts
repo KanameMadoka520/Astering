@@ -7,6 +7,32 @@ import { connections, plot } from './relations'
 import { localParents, pageTasks, parentInfo, projectLabel } from './tree'
 
 describe('Project views', () => {
+	it('keeps list order separate from table, grouping and explicit legacy links', () => {
+		const map = new Map<string, string>()
+		const store = () => ({
+			getItem: (key: string) => map.get(key) ?? null,
+			setItem: (key: string, value: string) => map.set(key, value),
+		})
+		const pref = preferences(store, 1, 7)
+		pref.saveListOrder('due_date', 'asc')
+		pref.save(['title'], 'priority', 'desc')
+		pref.saveGrouping(false)
+		const saved = preferences(store, 1, 7)
+		const view = { project_id: 3 }
+		const list = initial('list', '2026-03-16', view, saved)
+		expect(saved.grouped).toBe(false)
+		expect(list).toMatchObject({ field: 'due_date', order: 'asc' })
+		expect(initial('table', '2026-03-16', view, saved)).toMatchObject({ field: 'priority', order: 'desc' })
+		expect(initial('list', '2026-03-16', { project_id: -3 }, saved).field).toBe('position')
+		expect(preferences(store, 2, 7).listOrder).toBeUndefined()
+		expect(preferences(store, 1, 6).listOrder).toBeUndefined()
+		const shared = (query: string) => parse(new URLSearchParams(query), list)
+		expect(shared('sort=title:desc')).toMatchObject({ field: 'title', order: 'desc' })
+		expect(shared('sort=priority:desc&sort_by=title')).toMatchObject({ field: 'title', order: 'asc' })
+		expect(shared('sort=position:desc')).toMatchObject({ field: 'position', order: 'asc' })
+		for (const bad of ['__proto__:asc', 'priority:x', 'title:desc:asc'])
+			expect(shared('sort=' + bad)).toEqual(list)
+	})
 	it('round trips shared .81 searches and joins a status without changing expression precedence', () => {
 		const defaults = initial('table', '2026-03-16', {}, { field: 'index', order: 'desc' })
 		const filter = 'due_date < now || priority > 2'
@@ -39,12 +65,19 @@ describe('Project views', () => {
 		expect(payload).toMatchObject({
 			page: 3,
 			per_page: 50,
-			filter_include_nulls: true,
+			filter_include_nulls: false,
 			sort_by: ['start_date', 'done', 'id'],
 			filter_timezone: 'Asia/Shanghai',
 		})
 		expect(payload.filter).toContain('due_date < "2026-04-01"')
 		expect(payload.filter).toContain('all_day_end > "2026-03-01"')
+		expect(payload.filter).toContain('start_date != null && start_date <= "2026-03-01"')
+		expect(payload.filter).toContain(
+			'all_day = false && start_date = null && end_date = null && due_date = null',
+		)
+		expect(
+			taskParams('gantt', { ...values, showTasksWithoutDates: false }, 'Asia/Shanghai').filter,
+		).not.toContain('due_date = null')
 		expect(viewPath(7, 9, 'gantt', values)).toBe(
 			'/projects/7/9?page=3&dateFrom=2026-03-01&dateTo=2026-03-31&showTasksWithoutDates=true',
 		)

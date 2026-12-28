@@ -6,7 +6,9 @@
 	import { ordered, fieldFor, columns, columnKeys, type Params, type Column, type Field } from './filters'
 	import { epoch } from './schedule'
 	import { projectLabel } from './tree'
+	import { priorities } from '../tasks/properties'
 	import State from './State.svelte'
+	import Subtasks from '../board/Subtasks.svelte'
 	let {
 		board,
 		tasks,
@@ -23,6 +25,7 @@
 	let sorted = $derived(ordered(params))
 	let active = $derived(columnKeys.filter((k) => visible.includes(k)))
 	let zh = $derived(board.props.lang === 'zh-CN')
+	let priorityNames = $derived(priorities(zh))
 	let zone = $derived(board.props.timezone || 'GMT')
 	let fmt = $derived.by(() => {
 		const options = {
@@ -134,12 +137,18 @@
 											{const path = $derived(trail(board.index, task.id))}
 											{#if path}<small><GitBranch size={13} /> {path}</small>{/if}
 											<b>{task.title}</b>
-											{#if board.index.progress.has(task.id)}
-												{const progress = $derived(board.index.progress.get(task.id)!)}
-												<small>{board.t('allChildren')} {progress.done}/{progress.total}</small>
-											{/if}
 										{:else}{task.identifier || '#' + task.index}{/if}
 									</button>
+									{#if column === 'title' && board.index.progress.has(task.id)}
+										<Subtasks
+											{board}
+											{task}
+											open={(child) => {
+												board.lastCard = { task: task.id, lane: board.props.view.id! }
+												board.props.onselect(child.id)
+											}}
+										/>
+									{/if}
 								{:else if column === 'done'}<State {board} {task} />
 								{:else if column === 'project'}{projectLabel(
 										task,
@@ -153,7 +162,7 @@
 									{#each task.labels ?? [] as tag}
 										<span class="label" style:--swatch={safeColor(tag.hex_color)}>{tag.title}</span>
 									{:else}—{/each}
-								{:else if column === 'priority'}{task.priority || '—'}
+								{:else if column === 'priority'}{priorityNames[task.priority ?? 0] ?? '—'}
 								{:else if column === 'createdBy'}{task.created_by?.name || task.created_by?.username || '—'}
 								{:else if column === 'commentCount'}{task.comment_count ?? '—'}
 								{:else if column === 'percentDone'}

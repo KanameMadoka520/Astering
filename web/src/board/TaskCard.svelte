@@ -29,6 +29,7 @@
 	import type { BoardModel } from './model.svelte'
 	import TitleEdit from './TitleEdit.svelte'
 	import Cover from './Cover.svelte'
+	import Subtasks from './Subtasks.svelte'
 	import { beginFields } from './Detail.svelte'
 
 	let {
@@ -310,7 +311,7 @@
 		{/if}
 		{#if row.local || sub}
 			<div class="progress">
-				{#if sub}
+				{#if sub && board.grouped}
 					<span title={t('allChildren')}>
 						<GitBranch size={13} />{t('allChildren')}
 						{sub.done}/{sub.total}
@@ -333,6 +334,16 @@
 					</button>
 				{/if}
 			</div>
+		{/if}
+		{#if !board.grouped && sub}
+			<Subtasks
+				{board}
+				{task}
+				open={(child) => {
+					board.rememberCard(task.id, lane.id)
+					board.props.onselect(child.id)
+				}}
+			/>
 		{/if}
 		{#if !row.context && labels?.length}
 			<div class="tags">

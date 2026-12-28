@@ -307,6 +307,20 @@ impl Parser<'_> {
             return Ok(());
         }
         let (field, kind) = column(name)?;
+        if kind == Kind::Date && value == "null" {
+            let comparison = match op {
+                "=" => " IS NULL)",
+                "!=" => " IS NOT NULL)",
+                _ => return Err(Problem::invalid()),
+            };
+            // Historical task rows may still represent an absent date with the Go zero time.
+            self.output
+                .push("(NULLIF(")
+                .push(field)
+                .push(", TIMESTAMP '0001-01-01')")
+                .push(comparison);
+            return Ok(());
+        }
         self.output.push("(").push(field);
         if op == "like " {
             if kind != Kind::Text {
@@ -486,6 +500,40 @@ mod tests {
         let deep = format!("{}done = true{}", "(".repeat(19), ")".repeat(19));
         assert!(add(&mut q, &deep, false, None, "UTC").is_err());
     }
+    #[test]
+    fn date_null_checks_keep_absence_separate_from_window() {
+        let mut query = Sql::new("SELECT 1 WHERE true");
+        add(
+            &mut query,
+            "((start_date >= '2030-01-07' && start_date < '2030-01-29') || (all_day = false && start_date = null && end_date = null && due_date = null)) && done_at != null",
+            false,
+            None,
+            "Asia/Shanghai",
+        )
+        .unwrap();
+        let sql = query.sql();
+        for field in ["start_date", "end_date", "due_date"] {
+            assert!(sql.contains(&format!(
+                "NULLIF(t.{field}, TIMESTAMP '0001-01-01') IS NULL"
+            )));
+        }
+        assert!(sql.contains("NULLIF(t.done_at, TIMESTAMP '0001-01-01') IS NOT NULL"));
+        assert!(!sql.contains("2030-01-07"));
+        assert!(!sql.contains("Asia/Shanghai"));
+        assert!(!sql.contains("t.start_date IS NULL"));
+        let mut explicit = Sql::new("SELECT 1 WHERE true");
+        add(&mut explicit, "due_date != null", true, None, "UTC").unwrap();
+        assert!(!explicit.sql().contains(" OR "));
+        for invalid in [
+            "due_date < null",
+            "due_date like null",
+            "done = null",
+            "priority = null",
+        ] {
+            assert!(add(&mut Sql::new(""), invalid, false, None, "UTC").is_err());
+        }
+    }
+
     #[test]
     fn ordinary_postgres_skips_score_without_shifting_sort_direction() {
         let page = Page::parse(

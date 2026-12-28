@@ -1,0 +1,80 @@
+import { base, api, account, browser, project, errors, folder, engine } from './ui-parity-context.mjs'
+import { expect } from '@playwright/test'
+import assert from 'node:assert/strict'
+
+async function run(width) {
+	const zh = width === 320
+	const actor = await account(width, 'mapper', 805)
+	const other = await account(1366, 'mapper')
+	const { p } = actor
+	const tap = (node) => (zh ? node.tap() : node.click())
+	const request = async (path, data, method = data ? 'POST' : 'GET', via = actor) => {
+		const res = await via.ctx.request.fetch(api + path, { headers: via.headers, method, data })
+		assert.ok(res.ok(), path + ' ' + res.status())
+		return res.json()
+	}
+	const path = '/projects/' + project
+	const { views } = await request(path)
+	const mask = p.getByRole('button', { name: zh ? '截图脱敏' : 'Mask for screenshot', exact: true })
+	const unmask = p.getByRole('button', { name: zh ? '退出脱敏' : 'Exit privacy mode', exact: true })
+	const writes = []
+	p.on('request', (request) => {
+		const url = new URL(request.url())
+		if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(request.method()) && !url.pathname.includes('/refresh'))
+			writes.push(url.pathname)
+	})
+	for (const kind of ['list', 'kanban']) {
+		const view = views.find((v) => v.view_kind === kind)
+		const original = 'Original private test ' + width + ' ' + kind
+		const changed = 'Changed private test ' + width + ' ' + kind
+		const task = await request(path + '/tasks', { title: original, description: '<p>Draft sensitive fixture</p>' })
+		const taskPath = '/tasks/' + task.id
+		const card = p.locator('[data-open="' + task.id + '"]')
+		const href = base + path + '/' + view.id + '?s=' + encodeURIComponent('private test ' + width + ' ' + kind)
+		await p.goto(href)
+		await expect(card).toHaveText(original, { timeout: 20000 })
+		const newName = zh ? '新建任务' : 'New task'
+		const drawer = p.getByRole('dialog', { name: newName })
+		const title = drawer.getByLabel(zh ? '任务标题' : 'Task title', { exact: false })
+		const draft = 'Retained draft ' + width
+		const enable = async () => {
+			if (zh && kind === 'kanban')
+				await tap(p.getByRole('button', { name: '显示设置', exact: true }))
+			await tap(mask)
+			await expect(unmask).toBeVisible()
+		}
+		if (kind === 'list') {
+			await tap(p.getByRole('button', { name: newName, exact: true }).first())
+			await title.fill(draft)
+			await tap(drawer.getByRole('button', { name: zh ? '关闭' : 'Close', exact: true }))
+		}
+		await enable()
+		await expect(card).toHaveCount(0)
+		await expect(p.locator('body')).not.toContainText(original)
+		await expect(p.locator('body')).not.toContainText('North ridge')
+		await request(taskPath, { title: changed }, 'PATCH', other)
+		await expect(p.locator('body')).not.toContainText(changed)
+		await p.screenshot({ path: folder + '/masked-' + kind + '-' + width + '.png' })
+		await tap(unmask)
+		await expect(card).toHaveText(changed)
+		if (kind === 'list') {
+			await tap(p.getByRole('button', { name: newName, exact: true }).first())
+			await expect(title).toHaveValue(draft)
+			await tap(drawer.getByRole('button', { name: zh ? '关闭' : 'Close', exact: true }))
+		}
+		await enable()
+		await p.keyboard.press('Escape')
+		await expect(card).toHaveText(changed)
+		assert.equal((await request(taskPath)).description, '<p>Draft sensitive fixture</p>')
+	}
+	assert.deepEqual(writes, [])
+	await actor.ctx.close()
+	await other.ctx.close()
+	console.log('PASS', engine, width, 'list and board privacy survive unrelated remote update, original draft and no client writes')
+}
+try {
+	for (const width of [1366, 320]) await run(width)
+	assert.deepEqual(errors, [])
+} finally {
+	await browser.close()
+}

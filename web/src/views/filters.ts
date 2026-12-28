@@ -103,6 +103,14 @@ export function preferences(storage: () => Pick<Storage, 'getItem' | 'setItem'>,
 			? columnKeys.filter((k) => legacy[k])
 			: defaultColumns
 	const sort = current?.sort ?? read('tableViewSortBy')
+	const listKey = 'astering-list-order:v1:' + user + ':' + view
+	const stored = read(listKey)
+	const listOrder: Pair | undefined =
+		typeof stored?.field === 'string' &&
+		Object.hasOwn(fields, stored.field) &&
+		(stored.order === 'asc' || (stored.order === 'desc' && stored.field !== 'position'))
+			? { field: stored.field, order: stored.order }
+			: undefined
 	function save(columns: Column[], field: Field, order: Order, more: Pair[] = []) {
 		try {
 			storage().setItem(
@@ -124,6 +132,14 @@ export function preferences(storage: () => Pick<Storage, 'getItem' | 'setItem'>,
 	return {
 		columns: visible.length ? visible : defaultColumns,
 		grouped: read(list) !== false,
+		listOrder,
+		saveListOrder(field: Field, order: Order) {
+			try {
+				storage().setItem(listKey, JSON.stringify({ field, order }))
+			} catch {
+				/* The URL still reflects this tab's explicit choice. */
+			}
+		},
 		saveGrouping(enabled: boolean) {
 			try {
 				storage().setItem(list, JSON.stringify(enabled))
@@ -143,7 +159,7 @@ export function initial(
 	kind: Kind,
 	today: string,
 	view: ProjectView,
-	table: Pair & { more?: Pair[] },
+	table: Pair & { more?: Pair[]; listOrder?: Pair },
 ): Params {
 	const saved: Pair[] =
 		(view.project_id ?? 0) < -1 && kind !== 'gantt'
@@ -158,10 +174,11 @@ export function initial(
 						: [],
 				)
 			: []
+	const personal = kind === 'list' && (view.project_id ?? 0) > 0 ? table.listOrder : undefined
 	const field = kind === 'table' ? table.field : kind === 'list' ? 'position' : 'start_date'
 	return {
-		field: saved[0]?.field ?? field,
-		order: saved[0]?.order ?? (kind === 'table' ? table.order : 'asc'),
+		field: saved[0]?.field ?? personal?.field ?? field,
+		order: saved[0]?.order ?? personal?.order ?? (kind === 'table' ? table.order : 'asc'),
 		more: saved.length ? saved.slice(1) : kind === 'table' ? table.more : undefined,
 		status: forcedStatus(view) ?? 'all',
 		page: 1,
@@ -179,14 +196,14 @@ export function parse(params: URLSearchParams, defaults: Params): Params {
 	if (Number.isSafeInteger(page) && page > 0 && page < 10_000_000) out.page = page
 	const status = params.get('status')
 	if (defaults.status === 'all' && (status === 'open' || status === 'done')) out.status = status
-	const sort = params.get('sort_by')
-	const order = params.get('order_by')
+	// Shared .81 links use sort=field:direction. Never infer secondary fields from stored preferences.
+	const legacy = /^([a-z_]+):(asc|desc)$/.exec(params.get('sort') ?? '')
+	const sort = params.get('sort_by') ?? legacy?.[1]
+	const order = params.has('sort_by') ? params.get('order_by') : legacy?.[2]
 	if (sort && Object.hasOwn(fields, sort)) {
 		out.field = sort as Field
 		out.order =
 			out.field === 'position' ? 'asc' : order === 'desc' || order === 'asc' ? order : direction(out.field)
-	}
-	if (sort && Object.hasOwn(fields, sort)) {
 		const dirs = params.getAll('order_by')
 		const used = new Set([sort])
 		out.more = params
@@ -255,24 +272,25 @@ export function taskParams(
 		const tomorrow = dateShift(b, 1)
 		const allDay = '(all_day = true && all_day_start < "' + tomorrow + '" && all_day_end > "' + a + '")'
 		const inside = (key: string) => '(' + key + ' >= "' + a + '" && ' + key + ' < "' + tomorrow + '")'
-		const spanning = (key: string) => '(start_date <= "' + a + '" && ' + key + ' >= "' + b + '")'
+		const spanning = (key: string) =>
+			'(start_date != null && start_date <= "' + a + '" && ' + key + ' >= "' + b + '")'
+		const dates = [
+			inside('start_date'),
+			inside('end_date'),
+			inside('due_date'),
+			spanning('end_date'),
+			spanning('due_date'),
+			allDay,
+		]
+		if (showTasksWithoutDates)
+			dates.push('(all_day = false && start_date = null && end_date = null && due_date = null)')
 		return {
 			...base,
 			sort_by: ['start_date', 'done', 'id'],
 			order_by: ['asc', 'asc', 'desc'],
 			expand: ['subtasks'],
-			filter:
-				'(' +
-				[
-					inside('start_date'),
-					inside('end_date'),
-					inside('due_date'),
-					spanning('end_date'),
-					spanning('due_date'),
-					allDay,
-				].join(' || ') +
-				')',
-			filter_include_nulls: showTasksWithoutDates,
+			filter: '(' + dates.join(' || ') + ')',
+			filter_include_nulls: false,
 		}
 	}
 	const statusClause = status === 'all' ? '' : 'done = ' + String(status === 'done')

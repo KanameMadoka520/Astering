@@ -8,7 +8,7 @@
 	import { fields } from '../views/filters'
 	import Modal from '../drive/Modal.svelte'
 	import Palette from '../editor/Palette.svelte'
-	import { changes, initialize, reminder, switchDay, units, type Issue } from './properties'
+	import { changes, initialize, priorities, reminder, switchDay, units, type Issue } from './properties'
 	let {
 		board,
 		task,
@@ -114,9 +114,7 @@
 			<div class="pair">
 				<label class="field">
 					{fields.priority[n]}<select bind:value={form.priority}>
-						{#each zh ? ['未设置', '低', '中', '高', '紧急', '最高'] : ['None', 'Low', 'Medium', 'High', 'Urgent', 'Critical'] as name, i}<option
-								value={i}
-							>
+						{#each priorities(zh) as name, i}<option value={i}>
 								{i} · {name}
 							</option>{/each}
 					</select>

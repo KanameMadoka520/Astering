@@ -2,6 +2,11 @@ import type { Task, TaskReminder } from '@sdk/types.gen'
 import { EMPTY, dateShift, isDay, type Clock } from '../views/schedule'
 
 export const units = [604800, 86400, 3600, 60, 1] as const
+export function priorities(zh: boolean) {
+	return zh
+		? ['未设置', '低', '中', '高', '紧急', '立即处理']
+		: ['Unset', 'Low', 'Medium', 'High', 'Urgent', 'Do now']
+}
 const maxDelay = 10 * 365 * 86400
 export function period(seconds: number) {
 	const unit = seconds ? (units.find((n) => seconds % n === 0) ?? 1) : 60
