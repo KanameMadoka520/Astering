@@ -9,7 +9,23 @@ pub(crate) struct Edits(pub Vec<Op>);
 impl FromRequest<crate::Application> for Edits {
     type Rejection = Problem;
     async fn from_request(req: Request, state: &crate::Application) -> Result<Self> {
+        let explicit = req
+            .headers()
+            .get(axum::http::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split(';').next())
+            .is_some_and(|media| {
+                media
+                    .trim()
+                    .eq_ignore_ascii_case("application/json-patch+json")
+            });
         let crate::markup::Patch(value) = crate::markup::Patch::from_request(req, state).await?;
+        Self::decode(value, explicit)
+    }
+}
+
+impl Edits {
+    fn decode(value: Value, explicit: bool) -> Result<Self> {
         match value {
             Value::Object(o) => o
                 .into_iter()
@@ -26,6 +42,18 @@ impl FromRequest<crate::Application> for Edits {
                 })
                 .collect::<Result<_>>()
                 .map(Self),
+            // Old JSON-only clients may send an array of typed values. Do
+            // not expand that compatibility format to silently clear fields.
+            // RFC 6902 requests and merge objects can explicitly reset them.
+            Value::Array(ref ops)
+                if !explicit
+                    && ops.iter().any(|op| {
+                        matches!(op["op"].as_str(), Some("add" | "replace"))
+                            && op["value"].is_null()
+                    }) =>
+            {
+                Err(Problem::invalid())
+            }
             _ => serde_json::from_value(value)
                 .map(Self)
                 .map_err(|_| Problem::invalid()),
@@ -101,6 +129,20 @@ mod tests {
     use super::*;
     use axum::http::StatusCode;
     use serde_json::json;
+    #[test]
+    fn short_array_cannot_clear_recurrence_by_accident() {
+        let clear = json!([{"op":"replace","path":"/repeat_after","value":null}]);
+        assert!(Edits::decode(clear.clone(), false).is_err());
+        assert!(Edits::decode(clear, true).is_ok());
+        assert!(Edits::decode(json!({"repeat_after":null}), false).is_ok());
+        assert!(
+            Edits::decode(
+                json!([{"op":"test","path":"/due_date","value":null}]),
+                false
+            )
+            .is_ok()
+        );
+    }
     #[test]
     fn source_and_destination_stay_in_projection() {
         let input = json!({"title":"a","description":"b","enabled":false});

@@ -93,3 +93,9 @@ The final gate104 run passed 25 groups, including nine failed commits per genera
 | gate102 | `472ec80ea2d347204a1b54ae614c8fba3cfb4598b1451d9105a2e5e687e1c859` |
 | gate103 | `f06937ec9663f1c0424c3a808b42aa447c13a7ef1229cadda705d3930cd8b0ca` |
 | gate104 | `a977fa217bddeff06e6b4f63ff74a9b9acf58c27dcc42c4f268b88d7d84bf789` |
+
+### 重复任务的清空语义 / Clearing a recurrence
+
+2026-12-28，witness106 中 `repeat_http.py` 第 53 行发现普通 JSON 数组中值为 null 的替换可能被当作有效清空。新旧 SDK 显式使用 `application/json-patch+json`。gate108 对未声明格式的数组拒绝不明确的新增与替换空值（422），测试操作仍可比较空值。显式 JSON Patch 和合并对象可清空重复周期。旧端的周期已经为零时，第二次显式 null 仍可能返回 200。新端返回 304 并保留原记录。
+
+`tools/rewrite/lab run python3 -B tools/rewrite/recurrence_wire.py` 在两个普通构建依次验证 600 秒周期、普通及带字符集的 JSON、补丁与合并清空、读回和不变更。rec108 两组及独立 repeat108 均通过。Both runtimes preserve the task on ambiguous null edits. Explicit media types can clear the interval. Resetting an already empty field is a no-op on the new server.
