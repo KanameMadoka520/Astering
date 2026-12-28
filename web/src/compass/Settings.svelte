@@ -3,7 +3,7 @@
 	import { openView } from '../core/viewLoader'
 	import { reserveLauncher } from '../conversations/launcher'
 	import { createQuery } from '@tanstack/svelte-query'
-	import { onMount, onDestroy, untrack } from 'svelte'
+	import { onMount, onDestroy, tick, untrack } from 'svelte'
 	import { ImagePlus, FolderOpen, Save, X } from '@lucide/svelte'
 	import {
 		can,
@@ -17,7 +17,8 @@
 		type Space,
 		type Entry,
 	} from './model'
-	import { teamName, teams, saveBook } from './api'
+	import { spaceQuery, teamName, teams, saveBook } from './api'
+	import { prepareCompassHtml } from './readerHtml'
 	import { attachPhoto } from './media'
 	import {
 		COMPASS_THEMES,
@@ -34,6 +35,7 @@
 	const stamp = $props.id()
 	const focusHint = `${stamp}-focus`
 	const teamHint = `${stamp}-team`
+	const conflictTitle = `${stamp}-conflict`
 	const starting = untrack(() => ({
 		...spaceForm(initial),
 		title: initial?.title ?? (zh ? '星图' : 'Compass'),
@@ -52,6 +54,8 @@
 	let titleInput = $state<HTMLInputElement>(),
 		mottoInput = $state<HTMLTextAreaElement>(),
 		teamInput = $state<HTMLSelectElement>()
+	let saveButton = $state<HTMLButtonElement>()
+	let reviewTitle = $state<HTMLHeadingElement>()
 	let prefatory = $state<HTMLElement>()
 	let attempted = $state(false),
 		lostWrite = $state(false)
@@ -93,6 +97,46 @@
 	let bypass = false
 	let base = $state(initial?.revision)
 	let stale = $derived(!!space && base !== undefined && space.revision > base)
+	let awaitingLatest = $state(false)
+	let decision = $state<'kept' | 'latest'>()
+	let latestPreface = $derived.by(() => {
+		if (!stale || !space?.introduction || !allow) return ''
+		const text = prepareCompassHtml(space.introduction, 'settings-preface', { images: false }).text
+		const preface = Array.from(text.replace(/\s+/g, ' '))
+		return preface.length > 360 ? preface.slice(0, 360).join('') + '…' : preface.join('')
+	})
+	let comparison = $derived.by(() => {
+		if (!stale || !space || !allow) return []
+		const latest = spaceForm(space)
+		const overlay = (zh ? ['浅', '中', '深'] : ['soft', 'medium', 'strong'])[
+			COMPASS_BACKGROUND_SCRIMS.indexOf(latest.background_scrim)
+		]
+		const background = latest.background_file_id
+			? zh
+				? `网盘图片，${overlay}色遮罩，焦点 ${latest.background_focus_x}% × ${latest.background_focus_y}%`
+				: `Drive image, ${overlay} overlay, focus ${latest.background_focus_x}% × ${latest.background_focus_y}%`
+			: zh
+				? '主题天空'
+				: 'Theme sky'
+		const backgroundChanged = (
+			['background_file_id', 'background_focus_x', 'background_focus_y', 'background_scrim'] as const
+		).some((field) => latest[field] !== fields[field])
+		return [
+			{ label: zh ? '空间名称' : 'Space name', value: latest.title, differs: latest.title !== fields.title },
+			{ label: zh ? '座右铭' : 'Motto', value: latest.motto, differs: latest.motto !== fields.motto },
+			{
+				label: zh ? '视觉主题' : 'Theme',
+				value: themes[latest.theme][zh ? 0 : 1],
+				differs: latest.theme !== fields.theme,
+			},
+			{ label: zh ? '背景' : 'Background', value: background, differs: backgroundChanged },
+			{
+				label: zh ? '序言' : 'Preface',
+				value: latestPreface,
+				differs: latest.introduction !== fields.introduction,
+			},
+		]
+	})
 	let badFocus = $state(false)
 	let key = $state(0)
 	$effect(() => {
@@ -151,7 +195,7 @@
 		e.preventDefault()
 	}
 	async function save() {
-		if (!allow || busy || stale || badFocus || (initial && !changed)) return
+		if (!allow || busy || stale || awaitingLatest || badFocus || (initial && !changed)) return
 		attempted = true
 		if (invalid) {
 			const invalidField = { title: titleInput, motto: mottoInput, team: teamInput, preface: prefatory }[
@@ -163,6 +207,7 @@
 		busy = true
 		error = ''
 		saved = false
+		decision = undefined
 		try {
 			const next = await saveBook(
 				session,
@@ -202,11 +247,51 @@
 					})
 				}
 			}
-			if (initial && (denied(e) || (e as { status: number })?.status === 409))
-				void session.cache.invalidateQueries({ queryKey: ['compass', 'space', initial.id] })
+			if (initial && denied(e))
+				void session.cache.invalidateQueries({ queryKey: spaceQuery(session, initial.id).queryKey })
+			if (initial && (e as { status?: number })?.status === 409) await checkLatest()
 		} finally {
 			busy = false
 		}
+	}
+	async function checkLatest() {
+		if (!initial || !allow || session.signal.aborted) return
+		const trigger = document.activeElement
+		awaitingLatest = true
+		try {
+			const request = spaceQuery(session, initial.id)
+			await session.cache.cancelQueries({ queryKey: request.queryKey, exact: true })
+			const current = await session.cache.fetchQuery({ ...request, staleTime: 0 })
+			if (life.signal.aborted || session.signal.aborted || base === undefined || current.revision <= base)
+				return
+			awaitingLatest = false
+			await tick()
+			if (life.signal.aborted || session.signal.aborted) return
+			const active = document.activeElement
+			if (reviewTitle && (active === trigger || active === saveButton || active === document.body)) {
+				reviewTitle.focus({ preventScroll: true })
+				reviewTitle.scrollIntoView({ block: 'start', behavior: 'instant' })
+			}
+		} catch (e) {
+			if (!life.signal.aborted && !session.signal.aborted) error = problem(e, zh)
+		}
+	}
+	async function chooseLatest(keep: boolean) {
+		if (!space || !allow || !stale || busy) return
+		original = spaceForm(space)
+		base = space.revision
+		error = ''
+		awaitingLatest = false
+		decision = keep ? 'kept' : 'latest'
+		if (!keep) {
+			fields = { ...original }
+			badFocus = false
+			key++
+		}
+		await tick()
+		if (life.signal.aborted || session.signal.aborted) return
+		if (keep && changed) saveButton?.focus({ preventScroll: true })
+		else titleInput?.focus()
 	}
 	function readPhoto(node: HTMLImageElement) {
 		if (!initial || !fields.background_file_id) return
@@ -432,34 +517,60 @@
 						</p>{/if}
 				</div>
 			</div>
-			<div class="line submit" {@attach reserveLauncher}>
-				{#if stale && space}<p class="issue">
-						{zh ? '空间设置已有更新，请选择下一步。' : 'A newer version is available.'}
-					</p>
-					<button
-						class="action frame"
-						onclick={() => {
-							original = spaceForm(space)
-							fields = { ...original }
-							base = space?.revision
-							key++
-							error = ''
-						}}
-					>
-						{zh ? '采用最新设置' : 'Use latest'}
-					</button>
-					<button
-						class="action frame"
-						onclick={() => {
-							original = spaceForm(space)
-							base = space?.revision
-							error = ''
-						}}
-					>
-						{zh ? '保留草稿，手动保存' : 'Keep draft and save manually'}
-					</button>
+			{#if stale && space && allow}
+				<section class="cs-paper conflict" aria-labelledby={conflictTitle}>
+					<h2 id={conflictTitle} role="alert" tabindex="-1" bind:this={reviewTitle}>
+						{zh ? '空间设置已有更新' : 'A newer version is available'}
+					</h2>
+					<p>{zh ? '最新保存的设置' : 'Latest saved version'}</p>
+					<dl class="summary">
+						{#each comparison as { label, value, differs } (label)}
+							<div>
+								<dt>
+									{label}{#if differs}<span class="changed-field">
+											{zh ? '与草稿不同' : 'Differs from draft'}
+										</span>{/if}
+								</dt>
+								<dd dir="auto">{value || (zh ? '空白' : 'Empty')}</dd>
+							</div>
+						{/each}
+					</dl>
+					<div class="line">
+						<button class="action frame" onclick={() => chooseLatest(false)}>
+							{zh ? '采用最新设置' : 'Use latest'}
+						</button>
+						<button class="action frame" onclick={() => chooseLatest(true)}>
+							{zh ? '保留草稿，手动保存' : 'Keep draft and save manually'}
+						</button>
+					</div>
+				</section>
+			{/if}
+			<div class={['line', 'submit', { reviewing: stale && allow }]} {@attach reserveLauncher}>
+				{#if stale && allow}<span class="calm">
+						{zh ? '请选择要保留的设置。' : 'Choose which settings to keep.'}
+					</span>
 				{:else if error}<span class="issue" role="alert">{error}</span>
+					{#if awaitingLatest && allow}<button
+							class="action frame"
+							disabled={busy}
+							onclick={async () => {
+								busy = true
+								try {
+									await checkLatest()
+								} finally {
+									busy = false
+								}
+							}}
+						>
+							{zh ? '读取最新设置' : 'Read latest settings'}
+						</button>{/if}
 				{:else if saved && !changed}<span role="status">{zh ? '已保存设置' : 'Settings saved'}</span>
+				{:else if decision === 'kept' && changed}<span role="status">
+						{zh ? '草稿已保留。保存将替换最新设置。' : 'Draft kept. Saving replaces the latest settings.'}
+					</span>
+				{:else if decision === 'latest' && !changed}<span role="status">
+						{zh ? '已采用最新设置。' : 'Latest settings loaded.'}
+					</span>
 				{:else if attempted && invalid}<span class="issue" role="alert">
 						{invalid === 'title'
 							? zh
@@ -491,7 +602,8 @@
 					</button>{/if}
 				{#if allow}<button
 						class="action yellow"
-						disabled={busy || badFocus || stale || (!!initial && !changed && !invalid)}
+						bind:this={saveButton}
+						disabled={busy || badFocus || stale || awaitingLatest || (!!initial && !changed && !invalid)}
 						onclick={save}
 					>
 						<Save size={16} />{busy
@@ -584,6 +696,19 @@
 		grid-template-columns: 1fr;
 		gap: 15px;
 	}
+	.conflict h2 {
+		margin: 0;
+		font-size: 1.15rem;
+		scroll-margin-block-start: 4.5rem;
+	}
+	.conflict .summary {
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+	}
+	.changed-field {
+		margin-inline-start: 0.5rem;
+		color: var(--muted);
+		font-size: 0.75rem;
+	}
 	.layout {
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -610,6 +735,9 @@
 		padding: 12px;
 		background: var(--surface);
 		border-top: 1px solid var(--ink);
+	}
+	.submit.reviewing {
+		position: static;
 	}
 	.hidden-input {
 		position: absolute;

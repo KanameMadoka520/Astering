@@ -149,6 +149,75 @@ export async function libraryJourney(owner, { legacy, expect, entry, shot, visit
 	assert.ok(independent, 'a topic chip removes only its own filter')
 }
 
+export async function libraryRecoveryJourney(owner, { legacy, expect, entry, shot, visit }) {
+	const { page, context, call } = owner
+	const space = await call('/compass/spaces', { title: 'Barometer test library', theme: 'ink' }, 'POST', 201)
+	const vision = await entry(owner, space, { title: 'Next season forecast', kind: 'vision' })
+	const note = await entry(owner, space, { title: 'Daily wind log', kind: 'note' })
+	const path = `/compass/spaces/${space.id}`
+	const endpoint = `${path}/entries`
+	const rows = page.locator(legacy ? '.compass-entry-row__title' : '.archive .body strong')
+	const visions = page.getByRole('button', { name: /Visions?/i }).first()
+	const notes = page.getByRole('button', { name: /^(?:\d{2}\s*)?Notes?$/ }).first()
+	const retry = page.getByRole('button', { name: 'Retry', exact: true }).first()
+	const only = (url) => url.pathname === `/api/v2${endpoint}` && url.searchParams.get('kind') === 'vision'
+	const failed = (route) => route.fulfill({ status: 503, json: { message: 'Synthetic temporary outage' } })
+	await page.setViewportSize({ width: 320, height: 844 })
+	await page.route(only, failed)
+	await visit(page, `${path}?kind=vision`)
+	await expect(page.getByRole('heading', { name: space.title, exact: true, level: 1 })).toBeVisible()
+	await expect(retry).toBeVisible()
+	await expect(rows).toHaveCount(0)
+	await shot(page, '320-library-first-read-failed')
+	await page.unroute(only, failed)
+	await retry.click()
+	await expect(rows).toHaveText([vision.title])
+	await notes.click()
+	await expect(rows).toHaveText([note.title])
+
+	const calls = []
+	page.on('request', (req) => {
+		const url = new URL(req.url())
+		if (req.method() === 'GET' && url.pathname.startsWith('/api/v2' + path)) {
+			calls.push(url.pathname.slice('/api/v2'.length))
+		}
+	})
+	await page.clock.setFixedTime(new Date(Date.now() + 65_000))
+	const release = Promise.withResolvers()
+	let intercepted = 0
+	const failRefresh = async (route) => {
+		intercepted++
+		await release.promise
+		return failed(route)
+	}
+	await page.route(only, failRefresh)
+	try {
+		const started = await page.evaluate(() => performance.now())
+		await visions.click()
+		await expect.poll(() => intercepted).toBe(1)
+		await expect(rows).toHaveText([vision.title], { timeout: 1_000 })
+		const elapsed = Math.round((await page.evaluate(() => performance.now())) - started)
+		console.log('cached category shown before releasing 503 after', elapsed, 'ms')
+	} finally {
+		release.resolve()
+	}
+	await expect(retry).toBeVisible()
+	await expect(rows).toHaveText([vision.title])
+	await shot(page, '320-library-cached-refresh-failed')
+	await page.unroute(only, failRefresh)
+	await retry.click()
+	await expect(retry).toHaveCount(0)
+	await expect(rows).toHaveText([vision.title])
+	assert.ok(calls.length >= 2 && calls.every((call) => call === endpoint))
+	if (!legacy) assert.equal(calls.length, 2)
+	assert.deepEqual(owner.errors, [])
+	await context.close()
+	console.log(
+		'PASS cold read failure, cached category before server reply, inline retry with listing reads',
+		calls.length,
+	)
+}
+
 export async function readerJourney(owner, { legacy, expect, button, entry, shot, visit, decoded }) {
 	const { page, context } = owner
 	const space = await owner.call(
@@ -350,6 +419,199 @@ export async function draftJourney(owner, { legacy, expect, button, entry, shot,
 	)
 }
 
+export async function versionConflictJourney(owner, { legacy, expect, button, entry, shot, visit }) {
+	const { page, context, call } = owner
+	const space = await call(
+		'/compass/spaces',
+		{ title: 'Field logs and revisions', theme: 'aurora' },
+		'POST',
+		201,
+	)
+	const first = await entry(owner, space, {
+		kind: 'principle',
+		title: 'Original field log',
+		content: '<p>The first watch observed clear air.</p>',
+	})
+	const path = `/compass/entries/${first.id}`
+	const second = await call(
+		path,
+		{
+			...first,
+			title: 'Updated field log',
+			content: '<p>The next watch reported fog.</p>',
+			tags: ['fog'],
+		},
+		'PUT',
+	)
+	const third = await call(path, { ...second, pinned: true }, 'PUT')
+	const title = page.getByRole('textbox', { name: legacy ? 'Title' : 'Entry title', exact: true })
+	await visit(page, path + '/edit')
+	await expect(title).toHaveValue(second.title)
+	const local = 'A fresh local observation still in draft'
+	await title.fill(local)
+	if (legacy) await page.getByRole('link', { name: 'Back to the entry', exact: true }).click()
+	else await button(page, 'Read entry').click()
+	await button(page.getByRole('dialog'), 'Leave and keep the draft').click()
+	await expect(page.getByText(/^Unsaved changes on this device/)).toBeVisible()
+
+	await page.setViewportSize({ width: 1440, height: 900 })
+	await visit(page, path + `/history?revision=${second.revision}`)
+	await expect(page.getByRole('heading', { name: second.title, exact: true, level: 3 })).toBeVisible()
+	const same = page.getByText('Same as the current version.', { exact: true })
+	const sameVisible = await same.isVisible()
+	await visit(page, path + `/history?revision=${first.revision}`)
+	const snapshot = page.getByRole('heading', { name: first.title, exact: true, level: 3 })
+	await expect(snapshot).toBeVisible()
+	const diff = page.getByText(/Changed compared with the current version:.*Title.*Body.*Tags/)
+	const diffVisible = await diff.isVisible()
+	await shot(page, '1440-old-version-fields')
+
+	await page.setViewportSize({ width: 390, height: 690 })
+	await button(page, legacy ? 'Restore this version' : 'Restore version').click()
+	const dialog = page.getByRole('dialog')
+	const confirm = button(dialog, legacy ? `Restore version ${first.revision}` : 'Confirm restore')
+	const draftWarning = dialog.getByText(/^This device has an unsaved draft of this entry\./)
+	const warned = await draftWarning.isVisible()
+	const restorePath = path + `/revisions/${first.revision}/restore`
+	const attempt = () =>
+		page.waitForResponse((res) => res.request().method() === 'POST' && res.url().endsWith(restorePath))
+	const writes = []
+	page.on('request', (req) => {
+		if (req.method() === 'POST' && req.url().endsWith(restorePath)) {
+			writes.push(req.postDataJSON().expected_revision)
+		}
+	})
+	const remote = await call(path, { ...third, subtitle: 'A new observation saved by another tab' }, 'PUT')
+	const release = Promise.withResolvers()
+	await page.route(
+		'**/api/v2' + restorePath,
+		async (route) => {
+			await release.promise
+			return route.continue()
+		},
+		{ times: 1 },
+	)
+	const rejected = attempt()
+	void rejected.catch(() => {})
+	try {
+		await confirm.press('Enter')
+		await expect.poll(() => writes.length).toBe(1)
+		await expect(confirm).toBeDisabled()
+		await confirm.press('Enter')
+		assert.deepEqual(writes, [third.revision])
+	} finally {
+		release.resolve()
+	}
+	assert.equal((await rejected).status(), 409)
+	await expect(dialog).toBeVisible()
+	await expect(dialog.getByRole('alert')).toContainText(/changed.*(check|review)/i)
+	await expect(dialog).toContainText(new RegExp(`new (version|revision) ${remote.revision + 1}`))
+	await expect(confirm).toBeFocused()
+	assert.equal((await call(path)).subtitle, remote.subtitle)
+	await shot(page, '390-restore-conflict-review')
+	const accepted = attempt()
+	void accepted.catch(() => {})
+	await confirm.press('Enter')
+	assert.equal((await accepted).status(), 200)
+	await expect(dialog).toHaveCount(0)
+	await expect.poll(() => new URL(page.url()).searchParams.get('revision')).toBe(String(remote.revision + 1))
+	const restored = await call(path)
+	assert.equal(restored.revision, remote.revision + 1)
+	assert.equal(restored.content, first.content)
+	assert.equal(restored.title, first.title)
+	assert.equal(restored.pinned, true)
+	assert.equal(restored.subtitle, '')
+	assert.deepEqual(writes, [third.revision, remote.revision])
+	await shot(page, '390-restored-new-version')
+	await visit(page, path + '/edit')
+	await button(
+		page,
+		legacy ? 'Continue with my draft (saving replaces the latest version)' : 'Keep draft and edit',
+	).click()
+	await expect(title).toHaveValue(local)
+	assert.equal((await call(path)).revision, restored.revision)
+	assert.ok(sameVisible, 'an earlier version with the same writing is identified')
+	assert.ok(diffVisible, 'the read-only snapshot lists changed fields')
+	assert.ok(warned, 'the restore dialog warns about the retained local draft')
+	assert.deepEqual(owner.errors, [])
+	await context.close()
+	console.log(
+		'PASS real 409 then explicit historical restoration, snapshot change summary, pin and local draft retained',
+	)
+}
+
+export async function orphanDraftJourney(owner, { legacy, expect, button, entry, shot, visit }) {
+	const { page, context, call, request } = owner
+	await page.setViewportSize({ width: 320, height: 844 })
+	const space = await call('/compass/spaces', { title: 'Storm observations', theme: 'ink' }, 'POST', 201)
+	const first = await entry(owner, space, {
+		title: 'Before the storm',
+		content: '<p>Watch the cloud line.</p>',
+	})
+	const neighbor = await entry(owner, space, { title: 'The other observation stays' })
+	const path = `/compass/entries/${first.id}`
+	const creation = `/compass/spaces/${space.id}/entries`
+	const title = page.getByRole('textbox', { name: legacy ? 'Title' : 'Entry title', exact: true })
+	const body = page.locator('.ProseMirror[contenteditable="true"]').last()
+	await visit(page, path + '/edit')
+	await expect(title).toHaveValue(first.title)
+	await title.fill('雨后保留的记录')
+	const draft = 'The writing continues after the original record was removed.'
+	await body.fill(draft)
+	const trashed = await call(path, { ...first, state: 'trashed' }, 'PUT')
+	await request(path + '?revision=' + trashed.revision, undefined, 'DELETE', [200, 204])
+	const writes = []
+	page.on('request', (req) => {
+		const url = new URL(req.url()).pathname
+		if (req.method() === 'POST' && url === '/api/v2' + creation) writes.push('create')
+		if (req.method() === 'PUT' && url === '/api/v2' + path) writes.push('update')
+	})
+	const rejected = page.waitForResponse((res) => res.request().method() === 'PUT' && res.url().endsWith(path))
+	void rejected.catch(() => {})
+	await button(page, 'Save').click()
+	assert.equal((await rejected).status(), 404)
+	const saveCopy = button(page, legacy ? 'Save as a new entry' : 'Save as new')
+	await expect(saveCopy).toBeVisible()
+	await expect(title).toHaveValue('雨后保留的记录')
+	await expect(body).toHaveText(draft)
+	const unexpected = page
+		.waitForRequest(
+			(req) => req.method() === 'POST' && new URL(req.url()).pathname === '/api/v2' + creation,
+			{ timeout: 800 },
+		)
+		.then(
+			() => true,
+			() => false,
+		)
+	await body.press('Control+s')
+	assert.equal(await unexpected, false, 'ordinary keyboard save does not silently create another entry')
+	if (!legacy) await expect(page.getByRole('alert')).toContainText('Your draft is still here')
+	await shot(page, '320-orphan-draft-still-editable')
+	const created = page.waitForResponse(
+		(res) => res.request().method() === 'POST' && res.url().endsWith(creation),
+	)
+	void created.catch(() => {})
+	await saveCopy.click()
+	const response = await created
+	assert.equal(response.status(), 201)
+	const copy = await response.json()
+	assert.notEqual(copy.id, first.id)
+	await expect.poll(() => new URL(page.url()).pathname).toBe(`/compass/entries/${copy.id}/edit`)
+	await expect(title).toHaveValue('雨后保留的记录')
+	const stored = await call(`/compass/entries/${copy.id}`)
+	assert.equal(stored.revision, 1)
+	assert.equal(stored.space_id, space.id)
+	assert.ok(stored.content.includes(draft))
+	await request(path, undefined, 'GET', 404)
+	assert.deepEqual((await call(creation)).items.map((item) => item.id).sort(), [neighbor.id, copy.id].sort())
+	assert.equal(writes.filter((write) => write === 'create').length, 1)
+	if (!legacy) assert.deepEqual(writes, ['update', 'create'])
+	await shot(page, '320-orphan-draft-saved-as-new')
+	assert.deepEqual(owner.errors, [])
+	await context.close()
+	console.log('PASS actual permanent deletion, retained draft, one explicit new entry')
+}
+
 export async function recoveryJourney(owner, { legacy, expect, button, entry, shot, visit }) {
 	const { page, context } = owner
 	const space = await owner.call(
@@ -527,6 +789,126 @@ export async function settingsJourney(owner, { legacy, expect, button, shot, vis
 	console.log(
 		'private preview persists theme, invalid forms and cancel send zero writes, real team demotion rejects write and keeps local text',
 	)
+}
+
+export async function settingsConflictJourney(owner, { legacy, expect, button, shot, visit }) {
+	const { page, context, call } = owner
+	const background = await owner.upload(undefined, 'settings-comparison.png')
+	const original = await call(
+		'/compass/spaces',
+		{
+			title: 'Weather log settings',
+			motto: 'Keep observing the sky.',
+			theme: 'aurora',
+		},
+		'POST',
+		201,
+	)
+	const path = `/compass/spaces/${original.id}`
+	const name = page.getByRole('textbox', { name: legacy ? 'Name' : 'Space name', exact: true })
+	const motto = page.getByRole('textbox', { name: 'Motto', exact: true })
+	const save = button(page, legacy ? 'Save' : 'Save space')
+	const panel = page.getByRole('region', {
+		name: legacy
+			? 'These settings were changed elsewhere while you were editing.'
+			: 'A newer version is available',
+	})
+	const writes = []
+	page.on('request', (req) => {
+		if (req.method() === 'PUT' && new URL(req.url()).pathname === '/api/v2' + path) {
+			writes.push(req.postDataJSON().revision)
+		}
+	})
+	const saveFromPage = async (result) => {
+		const response = page.waitForResponse(
+			(res) => res.request().method() === 'PUT' && new URL(res.url()).pathname === '/api/v2' + path,
+		)
+		void response.catch(() => {})
+		await save.click()
+		assert.equal((await response).status(), result)
+	}
+	await visit(page, path + '/settings')
+	await expect(name).toHaveValue(original.title)
+	await name.fill('A new name kept on my device')
+	const remote = await call(
+		path,
+		{
+			...original,
+			title: 'The other tab changed its name',
+			theme: 'ink',
+			introduction: '<p>Preface by the previous observer.</p>',
+			background_file_id: background,
+			background_focus_x: 70,
+			background_focus_y: 35,
+			background_scrim: 'strong',
+		},
+		'PUT',
+	)
+	await saveFromPage(409)
+	await expect(panel.getByRole('alert')).toBeVisible()
+	if (legacy) await panel.scrollIntoViewIfNeeded()
+	else {
+		await expect(panel.getByRole('alert')).toBeFocused()
+		await expect(panel.getByRole('alert')).toBeInViewport()
+		await expect(button(panel, 'Keep draft and save manually')).toBeInViewport()
+	}
+	await expect(panel).toContainText(remote.title)
+	await expect(panel).toContainText(remote.motto)
+	await expect(panel).toContainText('Preface by the previous observer.')
+	await expect(panel).toContainText('Ink')
+	await expect(panel).toContainText(/(?:Image, Strong veil|Drive image, strong overlay)/i)
+	await expect(name).toHaveValue('A new name kept on my device')
+	await expect(save).toBeDisabled()
+	await page.keyboard.press('Enter')
+	assert.deepEqual(writes, [original.revision])
+	await shot(page, '390-settings-review-remote')
+	await button(panel, legacy ? 'Keep my changes' : 'Keep draft and save manually').click()
+	await expect(save).toBeFocused()
+	assert.equal((await call(path)).revision, remote.revision)
+	await saveFromPage(200)
+	const retained = await call(path)
+	assert.equal(retained.title, 'A new name kept on my device')
+	assert.equal(retained.theme, 'aurora')
+	assert.equal(retained.background_file_id ?? 0, 0)
+	assert.equal(retained.revision, remote.revision + 1)
+	await expect(name).toHaveValue(retained.title)
+	await motto.fill('A second draft I will discard')
+	const latest = await call(
+		path,
+		{
+			...retained,
+			motto: 'Read this after the storm.',
+			theme: 'solar',
+			introduction: '<p>The final observation uses a new preface.</p>',
+			background_file_id: background,
+			background_focus_x: 70,
+		},
+		'PUT',
+	)
+	await saveFromPage(409)
+	await expect(panel).toContainText(latest.motto)
+	await button(panel, legacy ? 'Use the latest' : 'Use latest').click()
+	await expect(motto).toHaveValue(latest.motto)
+	await expect(save).toBeDisabled()
+	assert.deepEqual(writes, [original.revision, remote.revision, retained.revision])
+	assert.equal((await call(path)).revision, latest.revision)
+	await page.reload()
+	await expect(motto).toHaveValue(latest.motto)
+	await expect(
+		page.getByText('The final observation uses a new preface.', { exact: true }).first(),
+	).toBeVisible()
+	assert.equal((await call(path)).background_file_id, background)
+	await expect
+		.poll(async () =>
+			page
+				.locator('img[src^="blob:"]:visible')
+				.evaluateAll((images) => images.some((img) => img.complete && img.naturalWidth > 0)),
+		)
+		.toBe(true)
+	await shot(page, '390-settings-latest-after-reload')
+	assert.deepEqual(owner.errors, [])
+	await context.close()
+	console.log('PASS real settings conflicts, local and latest decisions, exact writes and reload readback')
 }
 
 export async function teamSettingsJourney(owner, { legacy, expect, button, shot, visit, actor }) {

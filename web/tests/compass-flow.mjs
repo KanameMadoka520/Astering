@@ -8,10 +8,14 @@ import {
 	draftJourney,
 	identityJourney,
 	libraryJourney,
+	libraryRecoveryJourney,
+	orphanDraftJourney,
 	readerJourney,
 	recoveryJourney,
+	settingsConflictJourney,
 	settingsJourney,
 	teamSettingsJourney,
+	versionConflictJourney,
 } from './compass-flow-reading.mjs'
 
 const {
@@ -669,6 +673,90 @@ async function permissions(owner) {
 	)
 }
 
+async function historyRevocation(owner) {
+	const member = await actor('reader', 390, 844)
+	const { page, context } = member
+	const team = await owner.call('/teams', { name: 'Historic observations' }, 'POST', [200, 201])
+	const roster = `/teams/${team.id}/members`
+	await owner.request(roster, { username: 'reader' }, 'POST', [200, 201])
+	const space = await owner.call(
+		'/compass/spaces',
+		{ title: 'Archived water marks', team_id: team.id },
+		'POST',
+		201,
+	)
+	const file = await owner.upload()
+	const row = await entry(owner, space, {
+		title: 'First reading from the team archive',
+		content: articleContent(file),
+	})
+	const path = `/compass/entries/${row.id}`
+	const spacePath = `/compass/spaces/${space.id}`
+	await owner.call(path, { ...row, title: 'Second reading' }, 'PUT')
+	const history = path + '/history?revision=1'
+	await visit(page, history)
+	const text = page.getByText(originalBody, { exact: true })
+	const picture = page.locator(`img[data-compass-image="${file}"]`).last()
+	await expect(text).toBeVisible()
+	await decoded(picture)
+	const photo = await picture.getAttribute('src')
+	assert.match(photo, /^blob:/)
+	await button(page, legacy ? 'Restore this version' : 'Restore version').click()
+	const dialog = page.getByRole('dialog')
+	await expect(dialog).toBeVisible()
+	await owner.request(roster + '/reader', undefined, 'DELETE', [200, 204])
+	const reject = page.waitForResponse(
+		(response) =>
+			response.request().method() === 'POST' && response.url().endsWith(path + '/revisions/1/restore'),
+	)
+	void reject.catch(() => {})
+	let held = 0
+	const release = Promise.withResolvers()
+	const match = (url) => [path, spacePath].some((endpoint) => url.pathname === '/api/v2' + endpoint)
+	await page.route(match, async (route) => {
+		if (route.request().method() === 'GET') {
+			held++
+			await release.promise
+		}
+		return route.continue()
+	})
+	try {
+		await button(dialog, legacy ? 'Restore version 1' : 'Confirm restore').click()
+		assert.ok([403, 404].includes((await reject).status()))
+		if (!legacy) {
+			await expect(dialog).toHaveCount(0)
+			await shot(page, '390-history-after-restore-denial')
+			await expect(text).toHaveCount(0)
+			await expect(picture).toHaveCount(0)
+			await expect(page.getByText(space.title, { exact: true })).toHaveCount(0)
+			await expect.poll(() => held).toBeGreaterThan(0)
+			assert.equal(
+				await page.evaluate(
+					async (url) =>
+						fetch(url).then(
+							() => true,
+							() => false,
+						),
+					photo,
+				),
+				false,
+			)
+			await shot(page, '390-history-cleared-during-verification')
+		}
+	} finally {
+		release.resolve()
+	}
+	if (legacy) await visit(page, history)
+	await expect(text).toHaveCount(0)
+	await expect(picture).toHaveCount(0)
+	await member.request(`${spacePath}/images/${file}`, undefined, 'GET', [403, 404])
+	assert.equal((await owner.call(path)).revision, row.revision + 1)
+	await shot(page, '390-history-rejected-after-revocation')
+	assert.deepEqual(member.errors, [])
+	await context.close()
+	console.log(version, 'PASS permission removed during version confirmation, real denial and no restoration')
+}
+
 async function switchSpaces(owner) {
 	const first = await actor('visitor', 320, 740)
 	await visit(first.page, '/compass')
@@ -1020,11 +1108,16 @@ try {
 		'team-settings': (person) => teamSettingsJourney(person, journey),
 		media,
 		permissions,
+		'history-revocation': historyRevocation,
 		library: (person) => libraryJourney(person, journey),
+		'library-recovery': (person) => libraryRecoveryJourney(person, journey),
 		reader: (person) => readerJourney(person, journey),
 		drafts: (person) => draftJourney(person, journey),
+		'orphan-draft': (person) => orphanDraftJourney(person, journey),
 		recovery: (person) => recoveryJourney(person, journey),
+		'version-conflict': (person) => versionConflictJourney(person, journey),
 		settings: (person) => settingsJourney(person, journey),
+		'settings-conflict': (person) => settingsConflictJourney(person, journey),
 		identity: (person) => identityJourney(person, journey),
 	}[suite]
 	assert.ok(check)

@@ -314,7 +314,12 @@
 						: 'Could not load the current revision. Draft retained.'
 				}
 			}
-			if (existing && response.status === 404) orphan = true
+			if (existing && response.status === 404) {
+				orphan = true
+				error = zh
+					? '原条目已不可用。草稿仍在此处，可以另存为新条目。'
+					: 'The original entry is unavailable. Your draft is still here. You can save it as a new entry.'
+			}
 		} finally {
 			busy = false
 		}
@@ -323,14 +328,14 @@
 		if (!(e.ctrlKey || e.metaKey) || (e.key.toLowerCase() !== 's' && e.key !== 'Enter') || e.isComposing)
 			return
 		e.preventDefault()
-		if (document.querySelector('dialog[open]')) return
+		if (orphan || document.querySelector('dialog[open]')) return
 		const field = document.activeElement
 		const selection = document.getSelection()
 		const range =
 			field instanceof HTMLElement && field.isContentEditable && selection?.rangeCount
 				? selection.getRangeAt(0).cloneRange()
 				: undefined
-		await write(orphan)
+		await write()
 		await tick()
 		if (!(field instanceof HTMLElement) || !field.isConnected || document.activeElement !== document.body)
 			return

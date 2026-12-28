@@ -7,7 +7,9 @@
 	import { onDestroy } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { ChevronRight, ChevronLeft, RotateCcw } from '@lucide/svelte'
-	import { snapshot, revisions, restore, revoke } from './api'
+	import { entryQuery, snapshot, revisions, restore, revoke } from './api'
+	import { changedCompassDraftFields, compassDraftKey, loadCompassDraft } from './drafts'
+	import { identity, localCompassKey } from './storage'
 	import {
 		entryURL,
 		problem,
@@ -16,6 +18,7 @@
 		can,
 		kindName,
 		bins,
+		writing,
 		type Context,
 		type Entry,
 		type Space,
@@ -49,15 +52,40 @@
 	let missingFailure = $derived((version.error as { status?: number } | null)?.status === 404)
 	let checked = $state.raw<unknown>()
 	let missing = $derived(missingFailure && checked === version.error)
-	let stale = $derived(denied(index.error) || (denied(version.error) && !missing))
-	let chosen = $state.raw<{ item: Entry; revision: number }>()
+	let restoreDenied = $state(false)
+	let stale = $derived(restoreDenied || denied(index.error) || (denied(version.error) && !missing))
+	let chosen = $state.raw<{ item: Entry; revision: number; hasDraft: boolean }>()
 	let busy = $state(false),
-		error = $state('')
+		recheck = $state(false),
+		error = $state(''),
+		restoreIssue = $state('')
 	let selected = $state<HTMLElement>()
 	let list = $derived(zh ? '保存的版本' : 'Saved versions')
 	let authorized = $derived(
 		can(Math.min(row.max_permission, space!.max_permission)).write && row.state !== 'trashed',
 	)
+	let needsRead = $derived(!!chosen && (recheck || row.revision !== chosen.item.revision))
+	let fieldNames = $derived({
+		kind: zh ? '类型' : 'Kind',
+		title: zh ? '标题' : 'Title',
+		subtitle: zh ? '副标题' : 'Subtitle',
+		quote: zh ? '题记' : 'Epigraph',
+		content: zh ? '正文' : 'Body',
+		category: zh ? '分类' : 'Category',
+		tags: zh ? '标签' : 'Tags',
+		theme: zh ? '主题' : 'Theme',
+	})
+	function textChanges(before: Entry, after: Entry) {
+		return changedCompassDraftFields(writing(before), writing(after)).filter((field) => field !== 'pinned')
+	}
+	let summary = $derived.by(() => {
+		if (!history) return ''
+		if (history.revision === row.revision) return zh ? '这是当前版本。' : 'This is the current version.'
+		const fields = textChanges(history, row).map((field) => fieldNames[field])
+		if (!fields.length) return zh ? '与当前版本的内容相同。' : 'Same as the current version.'
+		const names = new Intl.ListFormat(lang, { style: 'long', type: 'conjunction' }).format(fields)
+		return zh ? '与当前版本相比有变更：' + names : 'Changed compared with the current version: ' + names
+	})
 	$effect(() => {
 		if (!missingFailure || missing || denied(index.error)) return
 		// A revision 404 can also mean the entry is gone. Check access again before showing the list.
@@ -103,28 +131,84 @@
 		navigate(address(selectedRevision), split ? undefined : selectedRevision ? 'detail' : 'list')
 		if (selected) selected.scrollTop = 0
 	}
+	function askRestore() {
+		const key = localCompassKey(session, compassDraftKey(identity(session), row.space_id, row.id))
+		chosen = { item: row, revision, hasDraft: !!loadCompassDraft(key, row.space_id, row.id) }
+		recheck = false
+		restoreIssue = ''
+		error = ''
+	}
+	function handleDenied() {
+		chosen = undefined
+		restoreDenied = true
+		revoke(session, row.space_id, row.id)
+		void session.cache.resetQueries({ queryKey: entryQuery(session, row.id).queryKey, exact: true })
+	}
+	async function checkLatest(choice: NonNullable<typeof chosen>) {
+		recheck = true
+		try {
+			const request = entryQuery(session, choice.item.id)
+			await session.cache.cancelQueries({ queryKey: request.queryKey, exact: true })
+			const current = await session.cache.fetchQuery({ ...request, staleTime: 0 })
+			if (life.signal.aborted || session.signal.aborted || chosen !== choice) return
+			if (current.state === 'trashed' || !can(current.max_permission).write) {
+				chosen = undefined
+				error =
+					current.state === 'trashed'
+						? zh
+							? '请先从废纸篓恢复条目。'
+							: 'Restore the entry from the trash first.'
+						: zh
+							? '已无法恢复这一版。'
+							: 'You no longer have permission to restore this version.'
+				return
+			}
+			if (
+				history &&
+				current.revision > choice.item.revision &&
+				textChanges(history, choice.item).length &&
+				!textChanges(history, current).length
+			) {
+				chosen = undefined
+				navigate(address(current.revision, 1), 'detail', true)
+				return
+			}
+			chosen = { ...choice, item: current }
+			recheck = false
+			restoreIssue = zh
+				? '条目已经变更。已读取最新版本，请核对后再次确认。'
+				: 'This entry changed. The latest version is loaded. Review it and confirm again.'
+			void index.refetch()
+		} catch (e) {
+			if (life.signal.aborted || session.signal.aborted) return
+			if (denied(e)) handleDenied()
+			else restoreIssue = zh ? '无法读取最新版本，请重试。' : 'Could not load the latest version. Try again.'
+		}
+	}
 	async function submit() {
-		if (
-			!chosen ||
-			busy ||
-			stale ||
-			!authorized ||
-			row.revision !== chosen.item.revision ||
-			revision !== chosen.revision
-		)
+		const choice = chosen
+		if (!choice || busy || stale || !authorized || revision !== choice.revision || session.signal.aborted)
 			return
 		busy = true
-		error = ''
+		restoreIssue = ''
 		try {
-			const restored = await restore(session, chosen.item, chosen.revision, life.signal)
-			if (!life.signal.aborted) {
+			if (needsRead) {
+				await checkLatest(choice)
+				return
+			}
+			const restored = await restore(session, choice.item, choice.revision, life.signal)
+			if (!life.signal.aborted && !session.signal.aborted) {
 				chosen = undefined
 				navigate(address(restored.revision, 1), 'detail', true)
 			}
 		} catch (e) {
-			error = problem(e, zh)
-			chosen = undefined
-			if (denied(e)) revoke(session, row.space_id, row.id)
+			if (life.signal.aborted || session.signal.aborted) return
+			if (denied(e)) handleDenied()
+			else if ((e as { status?: number })?.status === 409) await checkLatest(choice)
+			else {
+				recheck = true
+				restoreIssue = problem(e, zh)
+			}
 		} finally {
 			busy = false
 		}
@@ -139,7 +223,7 @@
 				<h1 class="cs-title">{zh ? '版本历史' : 'Version history'}</h1>
 				<div class="grow"></div>
 				{#if authorized && history && revision !== row.revision}
-					<button class="action yellow" onclick={() => (chosen = { item: row, revision })}>
+					<button class="action yellow" onclick={askRestore}>
 						<RotateCcw size={15} />{zh ? '恢复这一版' : 'Restore version'}
 					</button>
 				{/if}
@@ -202,6 +286,7 @@
 							<small>
 								{kindName(history.kind, zh)} · {bins[history.state][zh ? 0 : 1]}
 							</small>
+							<p class="comparison">{summary}</p>
 							<h3>{history.title}</h3>
 							{#if row.state === 'trashed'}<p class="issue">
 									{zh ? '请先从废纸篓恢复条目。' : 'Restore the entry from the trash first.'}
@@ -225,26 +310,35 @@
 		close={() => (chosen = undefined)}
 		locked={busy}
 	>
+		<p><strong>{chosen.item.title}</strong></p>
 		<p>
 			{zh
-				? '将以此版内容生成新版本。现有历史、置顶和归档状态都会保留。'
-				: 'This creates a new revision. History, pinning and archive state are preserved.'}
+				? `将以此版内容生成版本 ${chosen.item.revision + 1}。现有历史、置顶和归档状态都会保留。`
+				: `This creates a new revision ${chosen.item.revision + 1}. History, pinning and archive state are preserved.`}
 		</p>
-		{#if chosen.item.revision !== row.revision}<p class="issue">
+		{#if chosen.hasDraft}<p class="issue">
+				{zh ? '此设备上有这篇条目未保存的草稿。' : 'This device has an unsaved draft of this entry.'}
+			</p>{/if}
+		{#if restoreIssue}<p role="alert" class="issue">{restoreIssue}</p>
+		{:else if needsRead}<p role="alert" class="issue">
 				{zh ? '最新版本已变化，请重新查看。' : 'Current revision changed. Review first.'}
 			</p>{/if}
 		{#snippet footer()}<button
 				class="action solid"
-				disabled={busy || !chosen || chosen.item.revision !== row.revision || revision !== chosen.revision}
+				aria-disabled={busy || !chosen || !authorized || stale || revision !== chosen.revision}
 				onclick={submit}
 			>
-				{zh ? '确认恢复' : 'Confirm restore'}
+				{needsRead ? (zh ? '读取最新版本' : 'Check latest') : zh ? '确认恢复' : 'Confirm restore'}
 			</button>{/snippet}
 	</Modal>{/if}
 
 <style>
 	.tools {
 		margin-bottom: 16px;
+	}
+	.comparison {
+		font-size: 0.875rem;
+		color: var(--muted);
 	}
 	.layout {
 		display: grid;
