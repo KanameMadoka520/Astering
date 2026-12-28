@@ -106,7 +106,7 @@
 	// The catalog may still be loading when the task resolves or fails.
 	const direct = createQuery(() => ({
 		...taskQuery(session, nav.current.name === 'task' ? nav.current.task : null),
-		notifyOnChangeProps: ['data', 'error', 'isPending', 'isError'],
+		notifyOnChangeProps: ['data', 'error', 'isPending', 'isFetching', 'isError'],
 	}))
 	let route = $derived(nav.current)
 	let records = $derived((projects.data ?? []).filter((p) => (p.id ?? 0) > 0))
@@ -308,13 +308,27 @@
 		close: zh ? '关闭' : 'Close',
 	})
 
+	// A newly shared task may already be readable while the signed-in project
+	// index is still fresh in the cache. Reconcile only that mismatch, once
+	// per navigation. Never infer a grant from the task or a cached failure.
+	let checkedCatalog = $state.raw<URL>()
+	let taskProject = $derived(
+		route.name === 'task' && !direct.isError && direct.data?.id === route.task
+			? direct.data?.project_id
+			: undefined,
+	)
+	let taskDestination = $derived(taskProject ? records.find((p) => p.id === taskProject) : undefined)
+	let needsCatalog = $derived(
+		!!taskProject && taskProject > 0 && !taskDestination && !session.guest && checkedCatalog !== nav.url,
+	)
 	$effect(() => {
-		if (route.name === 'task' && direct.data && projects.data) {
-			const p = records.find((p) => p.id === direct.data?.project_id)
-			if (p) {
-				const target = /^#comment-[1-9]\d*$/.test(nav.url.hash) ? nav.url.hash : ''
-				nav.go(projectURL(p, session.user.settings) + '?task=' + route.task + target, true)
-			}
+		if (!taskProject || !projects.data || direct.isFetching || projects.isError || session.signal.aborted) return
+		if (taskDestination) {
+			const target = /^#comment-[1-9]\d*$/.test(nav.url.hash) ? nav.url.hash : ''
+			nav.go(projectURL(taskDestination, session.user.settings) + '?task=' + route.task + target, true)
+		} else if (needsCatalog && !projects.isFetching) {
+			checkedCatalog = nav.url
+			untrack(() => void projects.refetch({ cancelRefetch: false }))
 		}
 	})
 	$effect(() => {
@@ -1162,7 +1176,7 @@
 			{/key}
 		{:else if route.name === 'task' && direct.isError}
 			<Issue {lang} error={direct.error} retry={() => direct.refetch({ cancelRefetch: false })} />
-		{:else if route.name === 'task' && direct.isPending}
+		{:else if route.name === 'task' && (direct.isPending || direct.isFetching)}
 			{#key route.task}
 				<PendingRead
 					{session}
@@ -1172,6 +1186,8 @@
 					retry={() => direct.refetch({ cancelRefetch: false })}
 				/>
 			{/key}
+		{:else if route.name === 'task' && (needsCatalog || projects.isFetching)}
+			<PendingRead {session} {zh} kind="catalog" retry={() => projects.refetch({ cancelRefetch: false })} />
 		{:else}
 			<div class="stage">
 				<p>
