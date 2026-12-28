@@ -14,14 +14,7 @@
 		ListChecks,
 	} from '@lucide/svelte'
 	import { zoneFor, localDate } from '../history/dates'
-	import {
-		addCalendarDays,
-		addCalendarMonths,
-		calendarSegments,
-		clampCalendarDate,
-		type CalendarView,
-		type CalendarSegment,
-	} from './calendar'
+	import { calendarSegments, clampCalendarDate, type CalendarView, type CalendarSegment } from './calendar'
 	import {
 		labels,
 		views,
@@ -34,6 +27,7 @@
 		type Patch,
 		type Slot,
 	} from './model'
+	import { adjacentDate, defaultView } from './position'
 	import { windowQuery } from './service'
 	import Agenda from './Agenda.svelte'
 	import Dates from './Dates.svelte'
@@ -45,7 +39,7 @@
 	import Issue from '../shell/Issue.svelte'
 	import './navigation.css'
 	let { session, nav, lang, projects }: Context = $props()
-	const initial = matchMedia('(max-width:768px)').matches ? 'agenda' : 'week'
+	const initial = defaultView()
 	let mobile = $state(initial === 'agenda')
 	let zh = $derived(lang === 'zh-CN')
 	let zone = $derived(zoneFor(session.user.settings?.timezone))
@@ -161,12 +155,8 @@
 		const next = clampCalendarDate(date)
 		if (next) patch({ date: next, selected: null })
 	}
-	function shift(direction: number) {
-		jump(
-			month
-				? addCalendarMonths(opts.date, direction)
-				: addCalendarDays(opts.range.from, direction * opts.range.dates.length),
-		)
+	function shift(direction: -1 | 1) {
+		jump(adjacentDate(opts, direction))
 	}
 	async function choose(date: string) {
 		const next = clampCalendarDate(date)
@@ -273,6 +263,7 @@
 {/snippet}
 <section
 	class={['calendar-screen', { landscape }]}
+	data-calendar-default={initial}
 	aria-label={zh ? '日历' : 'Calendar'}
 	bind:clientWidth={width}
 >

@@ -1,0 +1,129 @@
+/** Post-transcription, against real synthetic projects and unprivileged sessions.
+ * Microphone and external services must not be used by keyboard commands. */
+import assert from 'node:assert/strict'
+export async function spoken({ page, api, base, width, zh, legacy, expect, inside, shot }) {
+	const alpha = await api('/projects', { title: '星海' })
+	const beta = await api('/projects', { title: '外勤' })
+	const first = await api('/projects/' + alpha.id)
+	const stage = first.views.find((view) => view.view_kind === 'kanban')
+	const board = '/projects/' + alpha.id + '/' + stage.id
+	const other = await api('/projects/' + beta.id + '/tasks', { title: '课前准备' })
+	const target = await api('/projects/' + alpha.id + '/tasks', { title: '课前准备' })
+	const outside = await api('/projects/' + beta.id + '/tasks', { title: '讲课计划' })
+	const panel = page.locator(legacy ? '[data-navigation-panel]' : 'dialog.voice-unit')
+	const field = legacy
+		? page.locator('[data-navigation-input]')
+		: panel.getByRole('textbox', { name: zh ? '输入指令' : 'Type a command' })
+	const trigger = legacy
+		? page.locator('[data-navigation-trigger]:visible').first()
+		: page.getByRole('button', { name: zh ? '语音控制' : 'Voice control', exact: true })
+	const choices = panel.locator(legacy ? '[data-navigation-choice]' : '.v-body > ol button')
+	const hops = [],
+		external = [],
+		writes = []
+	let documents = 0
+	page.on('request', (req) => {
+		const u = new URL(req.url())
+		if (req.resourceType() === 'document') documents++
+		if (u.pathname.endsWith('/ai/navigation/intent')) external.push(req.method())
+		if (req.method() !== 'GET' && /^\/api\/v2\/(?:projects|tasks|ai\/conversations)\b/.test(u.pathname))
+			writes.push(req.method() + ' ' + u.pathname)
+	})
+	page.on('framenavigated', (frame) => {
+		if (frame === page.mainFrame()) hops.push(new URL(frame.url()).pathname)
+	})
+	page.on('websocket', (socket) => {
+		if (socket.url().includes('/speech/')) external.push('microphone')
+	})
+	await page.addInitScript(() => {
+		window.micCount = 0
+		if (navigator.mediaDevices)
+			navigator.mediaDevices.getUserMedia = async () => {
+				window.micCount++
+				throw new Error('No microphone expected')
+			}
+	})
+	async function open() {
+		if (!(await panel.isVisible())) await (zh ? trigger.tap() : trigger.click())
+		if (!legacy && !(await field.isVisible())) {
+			const expand = panel.getByRole('button', { name: zh ? '展开' : 'Expand', exact: true })
+			if (await expand.isVisible()) await (zh ? expand.tap() : expand.click())
+		}
+		await inside(field, width, 'Voice entry')
+	}
+	async function say(words) {
+		await open()
+		await field.fill(words)
+		await field.press('Enter')
+	}
+	async function arrive(path) {
+		await expect(page).toHaveURL((url) => url.pathname === path)
+	}
+	async function calendar() {
+		const url = '/calendar?project=' + alpha.id + '&date=2026-01-31&view=day&at=11:30&important=1&zoom=145'
+		await page.goto(base + url)
+		await expect(trigger).toBeVisible()
+		const origin = documents
+		for (const [text, view, date, at] of [
+			['往后翻一天', 'day', '2026-02-01', '11:30'],
+			['move one week ahead', 'week', '2026-02-08', null],
+			['向前一个月', 'month', '2026-01-08', null],
+			['下一页', 'month', '2026-02-08', null],
+			['上一页', 'month', '2026-01-08', null],
+		]) {
+			await say(text)
+			await expect(page).toHaveURL(
+				(url) =>
+					url.pathname === '/calendar' &&
+					url.searchParams.get('date') === date &&
+					url.searchParams.get('view') === view,
+			)
+			const params = new URL(page.url()).searchParams
+			for (const [name, value] of Object.entries({
+				at,
+				important: '1',
+				zoom: '145',
+				project: String(alpha.id),
+			}))
+				assert.equal(params.get(name), value, view + ' ' + name)
+			assert.equal(documents, origin)
+		}
+		console.log('PASS five calendar positions and retained filters', width)
+	}
+	await page.goto(base + '/')
+	await expect(trigger).toBeVisible()
+	const doc = documents
+	await say('打开日历不是王盘')
+	await expect(panel).toContainText(zh ? (legacy ? '改了主意' : '没听清你最后的选择') : /correction/i)
+	await arrive('/')
+	await say('打开王盘')
+	await expect(choices).toHaveCount(1)
+	await arrive('/')
+	await say('就是这个')
+	await arrive('/drive')
+	await say('打开星骸的看板')
+	await expect(choices).toContainText(['星海'])
+	await arrive('/drive')
+	await shot('spoken-proposal')
+	await say('是的')
+	await arrive(board)
+	await say('打开星海项目里的任务讲课计划')
+	await expect(panel).toContainText(/No match|没找到|没有匹配|未找到|找不到|没有找到/i)
+	await arrive(board)
+	await say('课前准备')
+	await arrive('/tasks/' + target.id)
+	assert.ok(!hops.includes('/tasks/' + other.id) && !hops.includes('/tasks/' + outside.id))
+	assert.equal(documents, doc)
+	console.log('PASS correction, homophone and task repair without outside match', width)
+	await calendar()
+	await say('打开网盘回收站')
+	await expect(page).toHaveURL((url) => url.pathname === '/drive' && url.searchParams.get('show') === 'trash')
+	await say('网盘里的置顶文件')
+	await expect(page).toHaveURL(
+		(url) => url.pathname === '/drive' && url.searchParams.get('show') === 'pinned',
+	)
+	await shot('spoken-pinned')
+	assert.equal(await page.evaluate(() => window.micCount), 0)
+	assert.deepEqual(external, [])
+	assert.deepEqual(writes, [])
+}

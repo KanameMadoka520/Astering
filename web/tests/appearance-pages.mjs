@@ -983,6 +983,14 @@ try {
 		}
 	} else if (mode === 'dayBoard') {
 		await dayBoard()
+	} else if (mode === 'spoken') {
+		const { spoken } = await import('./voice-commands.mjs')
+		for (const width of [1366, 390]) {
+			const zh = width === 390
+			const actor = await signedIn(width, zh ? 844 : 900, zh)
+			await spoken({ ...actor, base, width, zh, legacy, expect, inside })
+			await actor.finish('spoken repairs, scoped matches, relative calendar and Drive views')
+		}
 	} else throw new Error('Unknown appearance journey')
 } catch (error) {
 	for (const context of browser.contexts())

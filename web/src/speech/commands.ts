@@ -2,7 +2,8 @@ import { navigationInterpret } from '@sdk/sdk.gen'
 import type { VoiceAlias, VoiceChoice } from '@sdk/types.gen'
 import { route, type Navigation } from '../core/navigation.svelte'
 import type { Session } from '../core/session'
-import { addCalendarDays, addCalendarMonths, calendarDateAt, parseCalendarDate } from '../calendar/calendar'
+import { calendarDateAt } from '../calendar/calendar'
+import { calendarStep, defaultView, position } from '../calendar/position'
 import { resources } from './resources'
 import { parseCommand, type Command, type Destination, type Target } from './language/parse'
 import { answerSelection } from './language/clarification'
@@ -54,6 +55,7 @@ export type Outcome =
 				| 'declined'
 				| 'unsupported'
 				| 'clarify'
+				| 'restate'
 				| 'settings'
 				| 'stayed'
 				| 'invalidDate'
@@ -230,7 +232,12 @@ export class Navigator {
 				if (c.focus.segmentId) url.searchParams.set('segment', String(id(c.focus.segmentId)))
 			}
 			const bucket = Number(url.searchParams.get('bucket'))
-			if (c.page === 'board' && url.pathname === current.pathname && Number.isSafeInteger(bucket) && bucket > 0) {
+			if (
+				c.page === 'board' &&
+				url.pathname === current.pathname &&
+				Number.isSafeInteger(bucket) &&
+				bucket > 0
+			) {
 				const station = mountedBoard()?.querySelector<HTMLButtonElement>(`[data-station="${bucket}"]`)
 				if (station) {
 					check()
@@ -258,7 +265,7 @@ export class Navigator {
 		const cmd = parseCommand(text, today, surface)
 		if (cmd.kind === 'cancel') return { kind: 'cancel' }
 		if (cmd.kind === 'decline') return { kind: 'declined' }
-		if (cmd.kind === 'restate') return { kind: 'clarify' }
+		if (cmd.kind === 'restate') return { kind: 'restate' }
 		if (cmd.kind === 'blocked' || cmd.kind === 'invalidDate') return { kind: cmd.kind }
 		const answer = answerSelection(text, prior)
 		if (answer) trace?.via('selection')
@@ -319,16 +326,13 @@ export class Navigator {
 				}
 				case 'calendarStep': {
 					if (surface !== 'calendar') return { kind: 'noMatch' }
-					const next = new URL(current)
-					const unit = command.unit === 'page' ? (current.searchParams.get('view') ?? 'week') : command.unit
-					const start = parseCalendarDate(current.searchParams.get('date')) ?? today
-					next.searchParams.set(
-						'date',
-						unit === 'month'
-							? addCalendarMonths(start, command.direction)
-							: addCalendarDays(start, (unit === 'day' ? 1 : 7) * command.direction),
-					)
-					return open(next, 'calendar')
+					// Keep the mounted default even if the device has rotated since opening.
+					const mounted = document.querySelector<HTMLElement>('main [data-calendar-default]')?.dataset
+						.calendarDefault
+					const initial = mounted === 'agenda' || mounted === 'week' ? mounted : defaultView()
+					const p = position(current.searchParams, today, initial, session.user.settings?.week_start ?? 0)
+					const next = calendarStep(current, p, command)
+					return next ? open(next, 'calendar') : { kind: 'invalidDate' }
 				}
 				case 'noteSection':
 					return note ? target({ page: 'note', subject: '#' + note, focus: command }) : { kind: 'noMatch' }

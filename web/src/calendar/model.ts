@@ -1,12 +1,11 @@
+import { position } from './position'
 import type { Lang, Project } from '../board/types'
 import type { Session } from '../core/session'
 import type { Navigation } from '../core/navigation.svelte'
 import {
 	addCalendarDays,
 	calendarDateLabel,
-	calendarRange,
 	calendarTimeLabel,
-	clampCalendarDate,
 	type CalendarView,
 	type CalendarSegment,
 } from './calendar'
@@ -36,7 +35,7 @@ export interface Display {
 	inspect: (id: number) => void
 	create: (slot: Slot) => void
 }
-export const views = ['month', 'week', 'day', 'agenda'] as const
+export { views } from './position'
 export const labels = {
 	month: ['月', 'Month'],
 	week: ['周', 'Week'],
@@ -51,23 +50,10 @@ export function options(
 	week: number,
 	lang: Lang,
 ) {
-	const date = clampCalendarDate(params.get('date')) ?? clampCalendarDate(today)!
-	const raw = params.get('view')
-	const view = views.find((v) => v === raw) ?? initial
-	const d = Number(params.get('days'))
-	const days = d === 3 || d === 14 ? d : 7
-	const range = calendarRange(view, date, week, days)
-	const selected = clampCalendarDate(params.get('selected'))
 	const project = Number(params.get('project')),
 		zoom = Number(params.get('zoom') || 100)
-	const at = params.get('at')
 	return {
-		date,
-		view,
-		days,
-		range,
-		at: at && /^([01]\d|2[0-3]):[0-5]\d$/.test(at) ? at : '',
-		selected: selected && range.dates.includes(selected) ? selected : date,
+		...position(params, today, initial, week),
 		project: valid(project) ? project : undefined,
 		lunar: params.get('lunar') ? params.get('lunar') === '1' : lang === 'zh-CN',
 		fold: params.get('fold') === 'week',

@@ -59,6 +59,7 @@ export const resultFor: Record<Outcome['kind'], TraceResult> = {
 	stayed: 'review',
 	blocked: 'unsafe',
 	clarify: 'ambiguous',
+	restate: 'ambiguous',
 	invalidDate: 'miss',
 	noMatch: 'miss',
 }

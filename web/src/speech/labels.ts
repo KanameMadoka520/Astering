@@ -56,6 +56,10 @@ export const messages = {
 		'Voice control can open views and find items. For changes, review and send a message in Arona.',
 	],
 	clarify: ['请说出要打开的页面或具体内容。', 'Say which page or item to open.'],
+	restate: [
+		'没听清你最后的选择，已留在原页。请只说一次要打开的名称或序号。',
+		'I missed your correction. You’re still on this page. Say just the final name or number.',
+	],
 	declined: ['已取消本次候选。', 'Dismissed this suggestion.'],
 	stayed: ['已留在原页面，未跳转。', 'Stayed on the current page.'],
 	invalidDate: ['请换一个有效的日期。', 'Try another date.'],
