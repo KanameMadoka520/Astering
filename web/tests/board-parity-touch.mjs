@@ -117,6 +117,25 @@ async function exercise(owner, setup, width) {
 		assert(trusted.some(({ name }) => name === 'pointerup') && trusted.some(({ name }) => name === 'pointercancel'))
 		assert(trusted.every((event) => event.trusted))
 		console.log(width, 'trusted touch edge scroll, exact drop, cancellation, full-lane guard and one real write PASS')
+	} catch (error) {
+		console.error(width, 'touch board state', await p.evaluate(({ source, task }) => {
+			const track = document.querySelector('[data-track]')
+			const active = track?.querySelector('[data-lane].active')
+			const lane = track?.querySelector(`[data-lane="${source}"]`)
+			return {
+				hasTrack: !!track,
+				scrollLeft: track?.scrollLeft,
+				active: active?.dataset.lane,
+				sourceLane: !!lane,
+				sourceFolded: !!lane?.classList.contains('folded'),
+				sourceCards: lane?.querySelectorAll('[data-open]').length,
+				sourceCard: !!lane?.querySelector(`[data-open="${task}"]`),
+				sourceHandle: !!lane?.querySelector(`[data-move="${task}"]`),
+				tour: !!document.querySelector('[data-tour], [data-guide]'),
+			}
+		}, { source: source.id, task: task.id }))
+		await p.screenshot({ path: join(folder, `touch-failed-${width}.png`) }).catch(() => undefined)
+		throw error
 	} finally {
 		await native('touchCancel').catch(() => undefined)
 		await cdp.detach()

@@ -57,7 +57,7 @@
 	import Drawer from '../board/Drawer.svelte'
 	import Detail from '../board/Detail.svelte'
 	import ViewSelect from '../board/ViewSelect.svelte'
-	import Tool from '../board/Tool.svelte'
+	import ToolPanel from '../board/ToolPanel.svelte'
 	import ScreenshotPreview from '../board/ScreenshotPreview.svelte'
 	import Issue from '../shell/Issue.svelte'
 	import List from './List.svelte'
@@ -728,7 +728,8 @@
 				>
 					{t('loading')}
 				</Drawer>{/if}
-		{:else if board.tool}<Tool {board} />
+		{:else if board.tool}
+			{#key board.tool}<ToolPanel {board} tool={board.tool} />{/key}
 		{:else if panel === 'create' && (canWrite || (kind === 'list' && review))}
 			<Drawer title={t('create')} closeLabel={t('close')} dismiss={close}>
 				<form

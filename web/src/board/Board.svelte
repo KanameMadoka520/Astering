@@ -23,7 +23,7 @@
 	import Column from './Column.svelte'
 	import Detail from './Detail.svelte'
 	import { prepareBoard } from './prepare'
-	import Tool from './Tool.svelte'
+	import ToolPanel from './ToolPanel.svelte'
 	import ViewSelect from './ViewSelect.svelte'
 	import Survey from './Survey.svelte'
 	import Profile from './Profile.svelte'
@@ -69,6 +69,8 @@
 	)
 	let pointerScroll = false
 	let frame = 0
+	let settlingLane: number | undefined
+	let settleTimer = 0
 
 	onMount(() => {
 		const timer = setInterval(() => {
@@ -110,6 +112,7 @@
 		return () => {
 			clearInterval(timer)
 			cancelAnimationFrame(frame)
+			clearTimeout(settleTimer)
 			controller.abort()
 			drag.dispose()
 			board.dispose()
@@ -175,10 +178,36 @@
 				box.width >= 630 &&
 				Math.abs(lane.left - box.left) <= box.width * 1.5 &&
 				!matchMedia('(prefers-reduced-motion: reduce)').matches
+			const offset = lane.left - box.left
+			const interrupted = pointerScroll && box.width < 630 && Math.abs(offset) > 1
 			pointerScroll = false
-			track.scrollBy({ left: lane.left - box.left, behavior: motion ? 'smooth' : 'instant' })
+			if (Math.abs(offset) > 0.5) track.scrollTo({ left: track.scrollLeft + offset, behavior: motion ? 'smooth' : 'instant' })
+			if (interrupted) {
+				// A touch fling can finish after a station has already been selected.
+				// Correct the position after it settles unless another gesture takes over.
+				settlingLane = id
+				waitForTrack()
+			} else if (settlingLane !== id) stopSettling()
 		}
 		return true
+	}
+	function stopSettling() {
+		clearTimeout(settleTimer)
+		settlingLane = undefined
+	}
+	function waitForTrack() {
+		clearTimeout(settleTimer)
+		if (settlingLane !== undefined) settleTimer = window.setTimeout(settleStation, 180)
+	}
+	function settleStation() {
+		const id = settlingLane
+		stopSettling()
+		if (id === undefined || board.closed || props.paused || mask || props.selection !== null) return
+		if (board.targetLane === id) centerLane(id, false)
+	}
+	function startScrolling() {
+		stopSettling()
+		pointerScroll = true
 	}
 
 	$effect(() => {
@@ -215,23 +244,37 @@
 	})
 
 	function onScroll() {
+		if (settlingLane !== undefined) waitForTrack()
 		if (!track || ledger || frame || !pointerScroll) return
 		frame = requestAnimationFrame(() => {
 			frame = 0
-			if (!track || board.closed) return
-			const rect = track.getBoundingClientRect()
-			const items = [...track.querySelectorAll<HTMLElement>('[data-lane]')]
-			const last = items[items.length - 1]
-			const nearEnd =
-				track.scrollWidth > track.clientWidth + 2 &&
-				track.scrollLeft + track.clientWidth >= track.scrollWidth - 2
-			const nearest = nearEnd
-				? last
-				: items.find((item) => {
-						const box = item.getBoundingClientRect()
-						return (box.right + box.left) / 2 > rect.left
-					})
-			if (nearest) board.targetLane = Number(nearest.dataset.lane)
+			if (!track || board.closed || !pointerScroll) return
+			const items = track.children
+			const { scrollWidth, clientWidth, scrollLeft } = track
+			let low = 0
+			let high = items.length
+			if (scrollWidth > clientWidth + 2 && scrollLeft + clientWidth >= scrollWidth - 2) low = high - 1
+			else {
+				const { left } = track.getBoundingClientRect()
+				function afterEdge(item: Element) {
+					const { right, left: start } = item.getBoundingClientRect()
+					return (right + start) / 2 > left
+				}
+				// Column centers stay in order even when some columns have folded.
+				// Start at the current column to keep nearby scrolls cheap as well.
+				if (position >= 0 && position < high) {
+					if (!afterEdge(items[position])) low = position + 1
+					else if (position === 0 || !afterEdge(items[position - 1])) high = low = position
+					else high = position - 1
+				}
+				while (low < high) {
+					const mid = Math.floor((low + high) / 2)
+					if (afterEdge(items[mid])) high = mid
+					else low = mid + 1
+				}
+			}
+			const nearest = items[low]
+			if (nearest instanceof HTMLElement) board.targetLane = Number(nearest.dataset.lane)
 		})
 	}
 
@@ -606,8 +649,9 @@
 				data-track
 				bind:this={track}
 				onscroll={onScroll}
-				onpointerdown={() => (pointerScroll = true)}
-				onwheel={() => (pointerScroll = true)}
+				onscrollend={waitForTrack}
+				onpointerdown={startScrolling}
+				onwheel={startScrolling}
 			>
 				{#each board.columns as column, order (column.lane.id)}
 					{#if !ledger || column.lane.id === active?.id}
@@ -659,7 +703,7 @@
 		<Detail {board} shortcuts />
 	{:else if board.tool}
 		{#key board.tool}
-			<Tool {board} />
+			<ToolPanel {board} tool={board.tool} />
 		{/key}
 	{/if}
 </section>

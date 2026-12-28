@@ -15,6 +15,7 @@
 	import Preview from '../quick/Preview.svelte'
 	import { parse, parseDraft, type Plan } from '../quick/parse'
 	import type { Task } from './types'
+	import { observeLane } from './laneVisibility'
 
 	let {
 		board,
@@ -153,18 +154,11 @@
 	onMount(() => {
 		// The narrow layout exposes a thin edge of the next station. Do not
 		// activate an entire virtualizer just to paint that decorative strip.
-		const observer = new IntersectionObserver(
-			([entry]) => {
-				if (!entry) return
-				if (!entry.isIntersecting) scrolled = (viewport?.scrollTop ?? 0) > 0
-				visible = entry.isIntersecting
-			},
-			{ root: owner!.parentElement, rootMargin: window.innerWidth <= 560 ? '0px -24px' : '0px 180px' },
-		)
-		observer.observe(owner!)
-		return () => {
-			observer.disconnect()
-		}
+		if (!owner) return
+		return observeLane(owner, (intersecting) => {
+			if (!intersecting) scrolled = (viewport?.scrollTop ?? 0) > 0
+			visible = intersecting
+		})
 	})
 
 	// Inactive columns retain estimates and scroll offsets without holding

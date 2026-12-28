@@ -552,3 +552,71 @@ tools/rewrite/board/measure_network 130 133
 ../tools/rewrite/lab run python3 -B ../tools/rewrite/preview.py --web-variant account136 \
   node --input-type=module < ../tools/rewrite/board/reopen.mjs
 ```
+
+## 三十栏看板的首屏、滑动与面板回焦
+
+`pw217` 的入口为 151,738 B gzip，含看板静态依赖为 233,515 B。早期 `account139` 对应为 120,269 B 和 188,666 B。两份来自不同阶段，增加的体积用于定位依赖，不能折算成首屏或点击时间。
+
+本次 A、B 均从 `bee9064fa` 冻结构建，固定同一 Rust `gate217`，复制隔离库的 30 栏、10,000 条 ATLAS 任务。A 为 `board-perf-before-a1`，B 只包含本次看板改动。看板和列表在打开工具前不加载表单分块，面板标题、关闭和焦点约束立即可用。加载失败时用户可重新读取组件，不刷新整页或重放业务写入。栏目共用一个可见性观察器，每批只使用同一栏最后一个记录。横滑先从当前栏附近判断，再按列中心查找远处栏目；新的轨道手势优先于上一轮点击的滚动修正。
+
+`board-perf-flow-a2` 在基线复现从多列切目录再切回、按 Escape 后失去原按钮焦点。`board-perf-flow-a4` 补拍 390 触屏原地滑动后立即点第 30 栏，徽记选中但轨道卷动停在 8,664 px，第 30 栏左边在 x=1,815 px，超出 390 px 视口。未执行写入。第一次补偿方案 `board-perf-flow-a5` 在候选偶发同一错位，因此保留且不计入最终通过。
+
+`board-perf-flow-a6.exit=0` 在 390 与 1366 比较 A 与 B。基线的滚动指令确实先到 10,450 px，随后浏览器把轨道吸回 8,664 px。B 待滚动稳定时再核对位置，第一次点第 30 栏后即可打开卡片，关闭详情回该卡。键盘 Home 回首栏和对应按钮，切换栏目布局后 Escape 回到显示设置。390 启用减少动态效果，详情无动画，1366 保留常规动画。两版各一次同样的横滑，观察器数量 30→1，本次横滑期间栏位置读取 294→26。该计数使用浏览器诊断探针，不能按比例推算帧时或点击耗时。
+
+B 的 390 人工中断工具分块，面板标题和关闭可用，明确重试后继续切换布局和回焦。初始卡片显示前没有工具脚本请求。诊断目录 `board-perf-flow-a6/` 含 A 的 `a-390-last-station-offscreen.png`，B 的 `b-390-tools-unavailable.png`、`b-390-last-detail.png` 和 `b-390-last-return.png`，以及 1366 对照。`board-perf-build-a6` 的生产构建、Worker 类型检查和 Svelte 检查退出 0，Svelte 0 错误 0 警告，相关单元测试 44 项通过。
+
+`board-touch-perf-control-before-a1` 与 `board-touch-perf-control-after-a6` 在各自隔离项目中以相同脚本验证 390／320 模拟触屏拖放。每个宽度真移一次并从服务端回读次序，取消和满栏无额外写入。此前候选 `board-touch-perf-a6` 的 390 通过、320 一次未挂载可用把手，日志按失败保留。采用可记录页面状态的同一脚本复跑两版后各宽均通过，候选再以 `board-touch-perf-repeat` 独立通过一次。截图位于各目录的 `1/`。
+
+| 静态依赖 gzip | A | B |
+| --- | ---: | ---: |
+| 应用入口 | 151,747 B／1 块 | 151,749 B／1 块 |
+| 入口与看板 | 233,518 B／13 块 | 220,910 B／10 块 |
+| 入口与列表 | 241,886 B／14 块 | 228,866 B／11 块 |
+
+### 回环网络交错计时
+
+`board-perf-measure-a2-local` 按 A→B→B→A 执行。Chromium 153.0.8010.12，390 × 844 的触屏模拟降速四倍，1366 × 720 桌面使用鼠标、CPU 原速，两组均阻止 Service Worker。每宽度每版两次独立进入、24 次打开和关闭，移动栏导航每版 42 次，轮间没有重用浏览器标签。以下时间为毫秒。正文与讨论区记录容器出现，评论内容和附件仍可能在读。
+
+| 操作 | 390 A→B | 1366 A→B |
+| --- | ---: | ---: |
+| 冷启动首卡，两次原值 | 1928／1904 → 1563／1532 | 765／767 → 715／768 |
+| 释放指针至标题呈现，中位 | 192.5 → 192.6 | 82.8 → 85.7 |
+| 释放指针至标题呈现，P95 | 277.0 → 226.7 | 93.4 → 107.2 |
+| 正文和讨论容器，P95 | 623.3 → 638.1 | 158.4 → 160.8 |
+| 关闭并复原看板，P95 | 168.5 → 131.1 | 63.6 → 70.4 |
+| 选栏后卡片对齐并可点击，中位／P95 | 125.0／204.1 → 138.3／203.0 | — |
+
+390 首卡前实际编码 JS 两次为 255,647／255,946 B，候选为 243,121／243,509 B。移动首屏和关闭尾部耗时下降，标题中位几乎相同，标题 P95 仍超过 150 ms。正文尾部、选栏中位和部分桌面指标较慢，下一项与上一项各只有四次观测。390 首屏的两张功能截图逐字节相同。从首次启动到末轮结束，同机 10 秒 CPU 压力记录为 2.31%–3.39%。
+
+### 模拟弱网交错计时
+
+`board-perf-measure-a2-slow` 采用相同浏览器、数据和 A→B→B→A 次序，另设 180 ms 网络延迟、上下行各 768 kbps。每个宽度与版本两次冷进入、四次点击与关闭，样本只报中位。单位为毫秒。与回环网络测量均退出 0，单轮原始数据见目录下的 `*.log` 和 `*.pressure`。此组 CPU 压力记录为 2.21%–3.31%。
+
+| 操作 | 390 A→B | 1366 A→B |
+| --- | ---: | ---: |
+| 冷启动首卡，两次原值 | 6113／6121 → 5692／6085 | 5378／5395 → 5134／5226 |
+| 释放指针至标题呈现，中位 | 192.9 → 232.2 | 95.5 → 94.7 |
+| 正文和讨论容器，中位 | 671.8 → 729.4 | 496.2 → 520.0 |
+| 关闭并复原看板，中位 | 139.4 → 136.8 | 53.3 → 65.7 |
+
+两种网络下的首卡均较早出现。弱网移动的详情标题和正文容器样本更慢，首屏依赖减少后的详情收益仍需进一步定位。以上为 Chromium 模拟触屏、CPU 降速和隔离合成数据，尚无真实移动设备或生产网络计时。
+
+### 重跑方式
+
+从隔离重构工作树启动。`flow` 生成一组首屏、详情和返回截图，待测候选还模拟一次工具分块读取失败。`measure` 用 A→B→B→A，分样本记录退出值、同机 CPU 压力、原始 JSON 与单独的错误日志。`trace` 可另外查看各手势的布局和事件计数，采样跟踪和屏幕证据不混入响应分位计算。
+
+```bash
+source ../tools/env.sh
+export L=/opt/astering/worklogs/a3
+export ASTERING_LAB_DIR="$L" ASTERING_TEST_PROFILE=gate217
+source "$L/pw-env"
+tools/rewrite/lab run flock "$L/interactive.lock" nice -n15 \
+  python3 -Bu tools/rewrite/board_perf.py flow "$L/board-perf-flow-review" "$BEFORE" "$AFTER"
+tools/rewrite/lab run flock "$L/heavy.lock" nice -n15 \
+  python3 -Bu tools/rewrite/board_perf.py measure "$L/board-perf-measure-review" "$BEFORE" "$AFTER" \
+  --passes 12 --stations 21 --round-trip
+tools/rewrite/lab run flock "$L/heavy.lock" nice -n15 \
+  python3 -Bu tools/rewrite/board_perf.py measure "$L/board-perf-measure-slow-review" "$BEFORE" "$AFTER" \
+  --slow --passes 2 --stations 0
+python3 -B tools/rewrite/board/response.py "$L/board-perf-measure-review"/{1-a,2-b,4-a,3-b}.log
+```

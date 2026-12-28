@@ -5,7 +5,10 @@ import assert from 'node:assert/strict'
 import { chromium, expect } from '@playwright/test'
 const { LAB_ORIGIN: base, LAB_LOGIN, FOCUS = 'all', WIDTHS = '1366,390', PASSES = '20' } = process.env
 assert.ok(
-	LAB_LOGIN && process.env.DATABASE_URL?.endsWith('/candidate') && /^http:\/\/127\.0\.0\.1:\d+$/.test(base),
+	LAB_LOGIN &&
+		(process.env.DATABASE_URL?.endsWith('/candidate') ||
+			/^rehearsal_[a-f0-9]{12}_[abc]$/.test(process.env.BOARD_ISOLATED_CLONE ?? '')) &&
+		/^http:\/\/127\.0\.0\.1:\d+$/.test(base),
 )
 const reenter = process.env.BOARD_REENTER === '1'
 if (reenter) assert.ok(FOCUS === 'slow' && process.env.BOARD_PHASES === '1')

@@ -14,7 +14,6 @@
 		X,
 	} from '@lucide/svelte'
 	import { tick, untrack } from 'svelte'
-	import Drawer from './Drawer.svelte'
 	import { blockedMove, dropAnchor } from './cards'
 	import RuleForm from '../views/RuleForm.svelte'
 	import { store as savePreferences } from '../settings/service'
@@ -29,7 +28,6 @@
 	const making = tool.kind === 'lane' && id === undefined
 	const creation = untrack(() => board.columnCreation)
 	let t = $derived(board.t)
-	let title = $derived(t(tool.kind === 'lane' ? (id === undefined ? 'newLane' : 'editLane') : tool.kind))
 	let lane = $derived(board.lanes.find((item) => item.id === id))
 	let column = $derived(board.columns.find((col) => col.lane.id === id))
 	let key = $derived(tool.kind === 'move' ? 'task:' + tool.task : 'lane:' + (id ?? 'new'))
@@ -231,431 +229,429 @@
 	}
 </script>
 
-<Drawer {title} closeLabel={t('close')} {dismiss}>
-	{#if tool.kind === 'show'}
-		<div class="stack">
-			<div class="ba-row switch">
-				<button
-					class="ba-control"
-					aria-pressed={board.layout === 'rail'}
-					onclick={() => changeLayout('rail')}
-				>
-					<Columns3 size={16} />
-					{t('columns')}
-				</button>
-				<button
-					class="ba-control"
-					aria-pressed={board.layout === 'ledger'}
-					onclick={() => changeLayout('ledger')}
-				>
-					<List size={16} />
-					{t('ledger')}
-				</button>
-			</div>
-			<label>
-				<input
-					type="checkbox"
-					checked={board.grouped}
-					onchange={() => board.change({ mode: board.grouped ? 'cards' : 'groups' })}
-				/>{t('group')}
-			</label>
-			{#if board.groups.length}
-				{const expand = $derived(board.groups.some((group) => board.collapsed.has(group)))}
-				<button class="ba-control" onclick={() => board.toggleGroups(board.groups, !expand)}>
-					{t(expand ? 'expandAll' : 'collapseAll')}
-				</button>
-			{/if}
-			<label>
-				<input
-					type="checkbox"
-					checked={board.display.density === 'compact'}
-					onchange={(e) => board.change({ density: e.currentTarget.checked ? 'compact' : 'normal' })}
-				/>{t('compact')}
-			</label>
-			{#if board.layout === 'rail'}
-				{#if board.canFold && board.lanes.some((lane) => board.folded.has(lane.id))}
-					<button class="ba-control" onclick={() => board.change({ collapsedLanes: [] })}>
-						<Columns3 size={16} />
-						{t('unfoldAll')}
-					</button>
-				{/if}
-				<label class="width">
-					{t('width')}
-					<input
-						type="range"
-						min="280"
-						max="416"
-						step="4"
-						value={board.display.width}
-						oninput={(e) => board.change({ width: Number(e.currentTarget.value) })}
-					/>
-					<span>{board.display.width}px</span>
-				</label>
-			{/if}
-			{#each fields as field}
-				{#if field !== 'showCovers' || board.props.getcover}
-					<label>
-						<input type="checkbox" checked={board.display[field]} onchange={() => toggleField(field)} />
-						{t(fieldNames[field])}
-					</label>
-				{/if}
-			{/each}
-			{#if board.props.session && !board.props.session.guest && !board.mask}
-				<label>
-					<input
-						type="checkbox"
-						checked={board.account.counts}
-						aria-disabled={countsPending}
-						onchange={(event) => toggleCounts(event.currentTarget)}
-					/>{t('counts')}
-				</label>
-				{#if countsError}<p class="ba-issue" role="alert">{t(countsError)}</p>{/if}
-			{/if}
-			<button class="ba-control ba-solid" onclick={() => board.setMask(!board.mask)}>
-				{#if board.mask}<Eye size={16} /> {t('unmask')}{:else}<EyeOff size={16} /> {t('mask')}{/if}
+{#if tool.kind === 'show'}
+	<div class="stack">
+		<div class="ba-row switch">
+			<button
+				class="ba-control"
+				aria-pressed={board.layout === 'rail'}
+				onclick={() => changeLayout('rail')}
+			>
+				<Columns3 size={16} />
+				{t('columns')}
+			</button>
+			<button
+				class="ba-control"
+				aria-pressed={board.layout === 'ledger'}
+				onclick={() => changeLayout('ledger')}
+			>
+				<List size={16} />
+				{t('ledger')}
 			</button>
 		</div>
-	{:else if tool.kind === 'filter' && !board.mask}
-		<div class="stack">
-			<label class="field">
-				{t('search')}<input class="ba-field" type="search" bind:value={board.filters.query} />
-			</label>
-			<label class="field">
-				{t('status')}
-				<select class="ba-field" bind:value={board.filters.status}>
-					<option value="all">{t('all')}</option>
-					<option value="open">{t('incomplete')}</option>
-					<option value="done">{t('complete')}</option>
-					<option value="overdue">{t('overdue')}</option>
-				</select>
-			</label>
-			<label class="field">
-				{t('sort')}
-				<select class="ba-field" bind:value={board.filters.sort}>
-					<option value="original">{t('sortManual')}</option>
-					<option value="priority">{t('sortPriority')}</option>
-					<option value="due">{t('sortDue')}</option>
-					<option value="title">{t('sortTitle')}</option>
-				</select>
-			</label>
-			<label><input type="checkbox" bind:checked={board.filters.mine} /> {t('mine')}</label>
-			<label><input type="checkbox" bind:checked={board.filters.high} /> {t('high')}</label>
-			<p>{t('scope')} {t('matching')} {board.matched}</p>
-			<div class="ba-row">
-				<button class="ba-control ba-solid" onclick={dismiss}>{t('confirm')}</button>
-				<button class="ba-control" onclick={() => board.clearFilters()}>{t('clear')}</button>
-			</div>
-			{#if board.props.serverFilter}
-				<h3>{zh ? '筛选全部任务' : 'Filter all tasks'}</h3>
-				<RuleForm
-					{zh}
-					search
-					rule={board.props.serverFilter.rule}
-					apply={(values) => {
-						board.props.serverFilter?.apply(values)
-						dismiss()
-					}}
-				/>
-			{/if}
-		</div>
-	{:else if tool.kind === 'info' && !board.mask}
-		<div class="stack">
-			<h3>{board.props.project.title}</h3>
-			{#if board.props.project.owner}
-				<p>{t('owner')} · {board.props.project.owner.name || board.props.project.owner.username}</p>
-			{/if}
-			<p>{t('loaded')} · {board.index.loaded.size}</p>
-			{#if board.owned}<p>
-					{zh
-						? '栏目仅自己可见。任务来自不同项目，完成、编辑或删除会同步回原项目。新增任务请进入对应项目。'
-						: 'Only you can see these columns. Completing, editing or deleting a task changes its source project. Add new tasks in that project.'}
-				</p>{:else}
-				<p>{t(board.write ? 'write' : board.props.project.is_archived ? 'archived' : 'read')}</p>{/if}
-			{#if board.lanes.length}
-				<div class="overview">
-					{#each board.columns as column, i (column.lane.id)}
-						<button
-							class="ba-control lane-summary"
-							onclick={() => {
-								dismiss()
-								board.jump = { lane: column.lane.id, focus: true }
-							}}
-						>
-							<b>{String(i + 1).padStart(2, '0')}</b>
-							<span>{column.lane.title}</span>
-							<small>{column.loaded}/{column.total}</small>
-						</button>
-					{/each}
-				</div>
-			{/if}
-			{#if board.props.onfavorite}
-				<button
-					class="ba-control"
-					aria-disabled={board.pending.has('favorite')}
-					onclick={() =>
-						void board.run('favorite', () => board.props.onfavorite!(!board.props.project.is_favorite))}
-				>
-					{t(board.props.project.is_favorite ? 'unfavorite' : 'favorite')}
+		<label>
+			<input
+				type="checkbox"
+				checked={board.grouped}
+				onchange={() => board.change({ mode: board.grouped ? 'cards' : 'groups' })}
+			/>{t('group')}
+		</label>
+		{#if board.groups.length}
+			{const expand = $derived(board.groups.some((group) => board.collapsed.has(group)))}
+			<button class="ba-control" onclick={() => board.toggleGroups(board.groups, !expand)}>
+				{t(expand ? 'expandAll' : 'collapseAll')}
+			</button>
+		{/if}
+		<label>
+			<input
+				type="checkbox"
+				checked={board.display.density === 'compact'}
+				onchange={(e) => board.change({ density: e.currentTarget.checked ? 'compact' : 'normal' })}
+			/>{t('compact')}
+		</label>
+		{#if board.layout === 'rail'}
+			{#if board.canFold && board.lanes.some((lane) => board.folded.has(lane.id))}
+				<button class="ba-control" onclick={() => board.change({ collapsedLanes: [] })}>
+					<Columns3 size={16} />
+					{t('unfoldAll')}
 				</button>
 			{/if}
-			{#if board.props.onview}
-				{#each board.props.project.views ?? [] as view}
+			<label class="width">
+				{t('width')}
+				<input
+					type="range"
+					min="280"
+					max="416"
+					step="4"
+					value={board.display.width}
+					oninput={(e) => board.change({ width: Number(e.currentTarget.value) })}
+				/>
+				<span>{board.display.width}px</span>
+			</label>
+		{/if}
+		{#each fields as field}
+			{#if field !== 'showCovers' || board.props.getcover}
+				<label>
+					<input type="checkbox" checked={board.display[field]} onchange={() => toggleField(field)} />
+					{t(fieldNames[field])}
+				</label>
+			{/if}
+		{/each}
+		{#if board.props.session && !board.props.session.guest && !board.mask}
+			<label>
+				<input
+					type="checkbox"
+					checked={board.account.counts}
+					aria-disabled={countsPending}
+					onchange={(event) => toggleCounts(event.currentTarget)}
+				/>{t('counts')}
+			</label>
+			{#if countsError}<p class="ba-issue" role="alert">{t(countsError)}</p>{/if}
+		{/if}
+		<button class="ba-control ba-solid" onclick={() => board.setMask(!board.mask)}>
+			{#if board.mask}<Eye size={16} /> {t('unmask')}{:else}<EyeOff size={16} /> {t('mask')}{/if}
+		</button>
+	</div>
+{:else if tool.kind === 'filter' && !board.mask}
+	<div class="stack">
+		<label class="field">
+			{t('search')}<input class="ba-field" type="search" bind:value={board.filters.query} />
+		</label>
+		<label class="field">
+			{t('status')}
+			<select class="ba-field" bind:value={board.filters.status}>
+				<option value="all">{t('all')}</option>
+				<option value="open">{t('incomplete')}</option>
+				<option value="done">{t('complete')}</option>
+				<option value="overdue">{t('overdue')}</option>
+			</select>
+		</label>
+		<label class="field">
+			{t('sort')}
+			<select class="ba-field" bind:value={board.filters.sort}>
+				<option value="original">{t('sortManual')}</option>
+				<option value="priority">{t('sortPriority')}</option>
+				<option value="due">{t('sortDue')}</option>
+				<option value="title">{t('sortTitle')}</option>
+			</select>
+		</label>
+		<label><input type="checkbox" bind:checked={board.filters.mine} /> {t('mine')}</label>
+		<label><input type="checkbox" bind:checked={board.filters.high} /> {t('high')}</label>
+		<p>{t('scope')} {t('matching')} {board.matched}</p>
+		<div class="ba-row">
+			<button class="ba-control ba-solid" onclick={dismiss}>{t('confirm')}</button>
+			<button class="ba-control" onclick={() => board.clearFilters()}>{t('clear')}</button>
+		</div>
+		{#if board.props.serverFilter}
+			<h3>{zh ? '筛选全部任务' : 'Filter all tasks'}</h3>
+			<RuleForm
+				{zh}
+				search
+				rule={board.props.serverFilter.rule}
+				apply={(values) => {
+					board.props.serverFilter?.apply(values)
+					dismiss()
+				}}
+			/>
+		{/if}
+	</div>
+{:else if tool.kind === 'info' && !board.mask}
+	<div class="stack">
+		<h3>{board.props.project.title}</h3>
+		{#if board.props.project.owner}
+			<p>{t('owner')} · {board.props.project.owner.name || board.props.project.owner.username}</p>
+		{/if}
+		<p>{t('loaded')} · {board.index.loaded.size}</p>
+		{#if board.owned}<p>
+				{zh
+					? '栏目仅自己可见。任务来自不同项目，完成、编辑或删除会同步回原项目。新增任务请进入对应项目。'
+					: 'Only you can see these columns. Completing, editing or deleting a task changes its source project. Add new tasks in that project.'}
+			</p>{:else}
+			<p>{t(board.write ? 'write' : board.props.project.is_archived ? 'archived' : 'read')}</p>{/if}
+		{#if board.lanes.length}
+			<div class="overview">
+				{#each board.columns as column, i (column.lane.id)}
 					<button
-						class="ba-control"
-						aria-pressed={view.id === board.props.view.id}
+						class="ba-control lane-summary"
 						onclick={() => {
 							dismiss()
-							board.props.onview?.(view)
+							board.jump = { lane: column.lane.id, focus: true }
 						}}
 					>
-						{view.title}
+						<b>{String(i + 1).padStart(2, '0')}</b>
+						<span>{column.lane.title}</span>
+						<small>{column.loaded}/{column.total}</small>
 					</button>
 				{/each}
-			{/if}
-			{#if board.props.oncreatebucket && board.manual}
-				<button class="ba-control" onclick={() => (board.tool = { kind: 'lane' })}>{t('newLane')}</button>
-			{/if}
-		</div>
-	{:else if tool.kind === 'lane' && board.manual}
-		{#if choose && id}
-			<section class="stack roles" data-confirm-role={choose}>
-				<h3>{roleLabel(choose)}</h3>
-				<p>{board.props.view.title}</p>
-				<div><small>{zh ? '当前' : 'Current'}</small><strong>{labelFor(choose, before[choose])}</strong></div>
-				<div>
-					<small>{zh ? '改为' : 'New setting'}</small><strong>
-						{labelFor(choose, roleTarget(before, choose, id))}
-					</strong>
-				</div>
-				{#if choose === 'default_bucket_id'}
-					<p>
-						{zh
-							? '新任务没有指定栏目时，会分配到此处。已有任务不会移动。'
-							: 'New tasks without a specified column will go here. Existing tasks will stay in place.'}
-					</p>
-				{:else}
-					<p>
-						{zh
-							? '移入完成栏的任务会标记完成。取消后不再联动。已有任务的状态不会立即改变。'
-							: 'Moving a task into the done column marks it complete. Clearing the role stops this. Existing tasks keep their status.'}
-					</p>
-				{/if}
-				<p>{zh ? '本视图的所有成员将共用这项设置。' : 'This applies to everyone using this view.'}</p>
-				{#if !allowed}<p class="ba-issue" role="alert">{t('forbidden')}</p>
-				{:else if (stale || changed) && !pending && !error}<p class="ba-issue" role="alert">
-						{t('stale')}
-					</p>{/if}
-				<div class="ba-row">
-					<button class="ba-control" disabled={pending} onclick={() => (choose = undefined)}>
-						{t('cancel')}
-					</button>
-					<button class="ba-control ba-solid" disabled={roleBlocked || !allowed} onclick={applyRole}>
-						{pending ? t('saving') : zh ? '确认更改' : 'Confirm change'}
-					</button>
-				</div>
-			</section>
-		{:else if confirmRemoval && destination}
-			<div class="stack">
-				<h3>{zh ? '删除栏目' : 'Delete column'} · {lane?.title}</h3>
-				<p>
-					{zh ? '该栏的全部任务将移到' : 'All tasks in this column will move to'}
-					<strong>{destination.title}</strong>{zh
-						? '。保留任务内容和完成状态，栏目本身将被删除。'
-						: '. Tasks and completion status are preserved. The column will be removed.'}
-				</p>
-				{#if stale}<p class="ba-issue" role="alert">{t('stale')}</p>{/if}
-				<div class="ba-row">
-					<button class="ba-control" disabled={pending} onclick={() => (confirmRemoval = false)}>
-						{t('cancel')}
-					</button>
-					<button class="ba-control remove" disabled={pending || stale} onclick={removeColumn}>
-						<Trash2 size={16} />{zh ? '确认删除栏目' : 'Confirm deletion'}
-					</button>
-				</div>
 			</div>
-		{:else}
-			<form
-				class="stack"
-				onsubmit={(event) => {
-					event.preventDefault()
-					void saveLane()
-				}}
+		{/if}
+		{#if board.props.onfavorite}
+			<button
+				class="ba-control"
+				aria-disabled={board.pending.has('favorite')}
+				onclick={() =>
+					void board.run('favorite', () => board.props.onfavorite!(!board.props.project.is_favorite))}
 			>
+				{t(board.props.project.is_favorite ? 'unfavorite' : 'favorite')}
+			</button>
+		{/if}
+		{#if board.props.onview}
+			{#each board.props.project.views ?? [] as view}
+				<button
+					class="ba-control"
+					aria-pressed={view.id === board.props.view.id}
+					onclick={() => {
+						dismiss()
+						board.props.onview?.(view)
+					}}
+				>
+					{view.title}
+				</button>
+			{/each}
+		{/if}
+		{#if board.props.oncreatebucket && board.manual}
+			<button class="ba-control" onclick={() => (board.tool = { kind: 'lane' })}>{t('newLane')}</button>
+		{/if}
+	</div>
+{:else if tool.kind === 'lane' && board.manual}
+	{#if choose && id}
+		<section class="stack roles" data-confirm-role={choose}>
+			<h3>{roleLabel(choose)}</h3>
+			<p>{board.props.view.title}</p>
+			<div><small>{zh ? '当前' : 'Current'}</small><strong>{labelFor(choose, before[choose])}</strong></div>
+			<div>
+				<small>{zh ? '改为' : 'New setting'}</small><strong>
+					{labelFor(choose, roleTarget(before, choose, id))}
+				</strong>
+			</div>
+			{#if choose === 'default_bucket_id'}
+				<p>
+					{zh
+						? '新任务没有指定栏目时，会分配到此处。已有任务不会移动。'
+						: 'New tasks without a specified column will go here. Existing tasks will stay in place.'}
+				</p>
+			{:else}
+				<p>
+					{zh
+						? '移入完成栏的任务会标记完成。取消后不再联动。已有任务的状态不会立即改变。'
+						: 'Moving a task into the done column marks it complete. Clearing the role stops this. Existing tasks keep their status.'}
+				</p>
+			{/if}
+			<p>{zh ? '本视图的所有成员将共用这项设置。' : 'This applies to everyone using this view.'}</p>
+			{#if !allowed}<p class="ba-issue" role="alert">{t('forbidden')}</p>
+			{:else if (stale || changed) && !pending && !error}<p class="ba-issue" role="alert">
+					{t('stale')}
+				</p>{/if}
+			<div class="ba-row">
+				<button class="ba-control" disabled={pending} onclick={() => (choose = undefined)}>
+					{t('cancel')}
+				</button>
+				<button class="ba-control ba-solid" disabled={roleBlocked || !allowed} onclick={applyRole}>
+					{pending ? t('saving') : zh ? '确认更改' : 'Confirm change'}
+				</button>
+			</div>
+		</section>
+	{:else if confirmRemoval && destination}
+		<div class="stack">
+			<h3>{zh ? '删除栏目' : 'Delete column'} · {lane?.title}</h3>
+			<p>
+				{zh ? '该栏的全部任务将移到' : 'All tasks in this column will move to'}
+				<strong>{destination.title}</strong>{zh
+					? '。保留任务内容和完成状态，栏目本身将被删除。'
+					: '. Tasks and completion status are preserved. The column will be removed.'}
+			</p>
+			{#if stale}<p class="ba-issue" role="alert">{t('stale')}</p>{/if}
+			<div class="ba-row">
+				<button class="ba-control" disabled={pending} onclick={() => (confirmRemoval = false)}>
+					{t('cancel')}
+				</button>
+				<button class="ba-control remove" disabled={pending || stale} onclick={removeColumn}>
+					<Trash2 size={16} />{zh ? '确认删除栏目' : 'Confirm deletion'}
+				</button>
+			</div>
+		</div>
+	{:else}
+		<form
+			class="stack"
+			onsubmit={(event) => {
+				event.preventDefault()
+				void saveLane()
+			}}
+		>
+			<label class="field">
+				{t('bucketTitle')}
+				<input
+					class="ba-field"
+					bind:value={name}
+					oninput={(event) => {
+						if (making) board.columnDraft = event.currentTarget.value
+					}}
+					readonly={pending}
+					required
+				/>
+			</label>
+			{#if id !== undefined}
 				<label class="field">
-					{t('bucketTitle')}
+					{t('limit')}
 					<input
 						class="ba-field"
-						bind:value={name}
-						oninput={(event) => {
-							if (making) board.columnDraft = event.currentTarget.value
-						}}
+						type="number"
+						min="0"
+						step="1"
+						bind:value={limit}
 						readonly={pending}
 						required
 					/>
 				</label>
-				{#if id !== undefined}
-					<label class="field">
-						{t('limit')}
-						<input
-							class="ba-field"
-							type="number"
-							min="0"
-							step="1"
-							bind:value={limit}
-							readonly={pending}
-							required
-						/>
-					</label>
-				{/if}
-				{#if stale}<p class="ba-issue" role="alert">{t('stale')}</p>{/if}
-				<div class="ba-row">
-					<button class="ba-control ba-solid" aria-disabled={pending || stale || !!intent} type="submit">
-						<Check size={16} />
-						{pending ? t('saving') : t('save')}
-					</button>
-					<button class="ba-control" type="button" onclick={cancelLane}><X size={16} />{t('cancel')}</button>
-				</div>
-			</form>
-			{#if intent}
-				<section class="stack roles" aria-label={t('laneCheck')}>
-					{#if check?.kind === 'checked'}
-						{#if check.matches.length}
-							<p role="status">{t('laneMatches')}</p>
-							{#each check.matches as match (match)}
-								<button class="ba-control" disabled={pending} onclick={() => locateColumn(match)}>
-									{t('laneLocate')} #{match}
-								</button>
-							{/each}
-						{:else}
-							<p role="status">{t('laneNoMatch')}</p>
-						{/if}
-					{:else if check?.kind === 'denied'}
-						<p class="ba-issue" role="alert">{t('forbidden')}</p>
-					{:else if check?.kind === 'unavailable'}
-						<p class="ba-issue" role="alert">{t('laneCheckUnavailable')}</p>
-					{:else}
-						<p class="ba-issue" role="alert">{t('uncertain')}</p>
-					{/if}
-					<div class="ba-row">
-						<button class="ba-control" disabled={pending} onclick={checkColumn}>
-							{creation.busy === 'check' ? t('loading') : t('laneCheck')}
-						</button>
-						{#if check?.kind === 'checked'}
-							<button class="ba-control" disabled={pending} onclick={() => saveLane(true)}>
-								{t('laneRepeat')}
+			{/if}
+			{#if stale}<p class="ba-issue" role="alert">{t('stale')}</p>{/if}
+			<div class="ba-row">
+				<button class="ba-control ba-solid" aria-disabled={pending || stale || !!intent} type="submit">
+					<Check size={16} />
+					{pending ? t('saving') : t('save')}
+				</button>
+				<button class="ba-control" type="button" onclick={cancelLane}><X size={16} />{t('cancel')}</button>
+			</div>
+		</form>
+		{#if intent}
+			<section class="stack roles" aria-label={t('laneCheck')}>
+				{#if check?.kind === 'checked'}
+					{#if check.matches.length}
+						<p role="status">{t('laneMatches')}</p>
+						{#each check.matches as match (match)}
+							<button class="ba-control" disabled={pending} onclick={() => locateColumn(match)}>
+								{t('laneLocate')} #{match}
 							</button>
-						{/if}
-					</div>
-				</section>
-			{/if}
-			{#if lane && allowed}
-				<section class="stack roles">
-					<h3>{zh ? '栏目用途' : 'Column roles'}</h3>
-					{#each roles as role}
-						<button
-							data-role={role}
-							class="ba-control"
-							disabled={roleBlocked}
-							onclick={() => (choose = role)}
-						>
-							{roleLabel(role)}
-						</button>
-					{/each}
-					{#if changed}<p class="ba-issue" role="alert">{t('stale')}</p>
-					{:else if roleBlocked && !pending && !stale}<p>
-							{zh ? '请先保存名称或容量修改。' : 'Save your name or capacity changes first.'}
-						</p>{/if}
-				</section>
-			{/if}
-			{#if board.props.ondeletebucket && lane && destination}
-				<button class="ba-control remove" disabled={pending || stale} onclick={() => (confirmRemoval = true)}>
-					<Trash2 size={16} />{zh ? '删除栏目' : 'Delete column'}
-				</button>
-			{/if}
-		{/if}
-	{:else if tool.kind === 'move' && task && board.manual && lane && column}
-		{const card = $derived(task)}
-		<div class="stack">
-			<h3>{card.title}</h3>
-			{#if board.owned}<p>
-					{zh ? '所属项目' : 'Source project'} · {board.props.scope?.sources.get(card.project_id!)?.title}
-				</p>
-				<p>
-					{zh
-						? '移动只改变这个筛选中的位置。移入完成栏将同时完成原任务，任务可能不再符合筛选条件。'
-						: 'Moving a card changes its position in this filter. Moving it to Done also completes the original task and may remove it from this filter.'}
-				</p>{/if}
-			{#if board.orderable}
-				<div class="ba-row reorder">
-					<button
-						class="ba-control"
-						title={t('top')}
-						aria-label={t('top')}
-						aria-disabled={pending || index === 0}
-						onclick={() => reorder(0)}
-					>
-						<ChevronsUp size={18} />
-					</button>
-					<button
-						class="ba-control"
-						aria-disabled={pending || index === 0}
-						onclick={() => reorder(index - 1)}
-					>
-						<ArrowUp size={16} />
-						{t('up')}
-					</button>
-					<button
-						class="ba-control"
-						aria-disabled={pending || index >= column.cards.length - 1}
-						onclick={() => reorder(index + 2)}
-					>
-						<ArrowDown size={16} />
-						{t('down')}
-					</button>
-					<button
-						class="ba-control"
-						title={t('bottom')}
-						aria-label={t('bottom')}
-						aria-disabled={pending || column.more || index >= column.cards.length - 1}
-						onclick={() => reorder(column?.cards.length ?? 0)}
-					>
-						<ChevronsDown size={18} />
-					</button>
-				</div>
-				{#if column.more}<p>{t('unloaded')}</p>{/if}
-			{:else}
-				<p>{t('manual')}</p>
-			{/if}
-			<label class="field">
-				{t('destination')}
+						{/each}
+					{:else}
+						<p role="status">{t('laneNoMatch')}</p>
+					{/if}
+				{:else if check?.kind === 'denied'}
+					<p class="ba-issue" role="alert">{t('forbidden')}</p>
+				{:else if check?.kind === 'unavailable'}
+					<p class="ba-issue" role="alert">{t('laneCheckUnavailable')}</p>
+				{:else}
+					<p class="ba-issue" role="alert">{t('uncertain')}</p>
+				{/if}
 				<div class="ba-row">
-					<Search size={16} />
-					<input class="ba-field" type="search" placeholder={t('moveSearch')} bind:value={search} />
+					<button class="ba-control" disabled={pending} onclick={checkColumn}>
+						{creation.busy === 'check' ? t('loading') : t('laneCheck')}
+					</button>
+					{#if check?.kind === 'checked'}
+						<button class="ba-control" disabled={pending} onclick={() => saveLane(true)}>
+							{t('laneRepeat')}
+						</button>
+					{/if}
 				</div>
-			</label>
-			{#each options as target (target.id)}
-				{const blocked = $derived(blockedMove(board.props, card, tool.lane, target))}
+			</section>
+		{/if}
+		{#if lane && allowed}
+			<section class="stack roles">
+				<h3>{zh ? '栏目用途' : 'Column roles'}</h3>
+				{#each roles as role}
+					<button
+						data-role={role}
+						class="ba-control"
+						disabled={roleBlocked}
+						onclick={() => (choose = role)}
+					>
+						{roleLabel(role)}
+					</button>
+				{/each}
+				{#if changed}<p class="ba-issue" role="alert">{t('stale')}</p>
+				{:else if roleBlocked && !pending && !stale}<p>
+						{zh ? '请先保存名称或容量修改。' : 'Save your name or capacity changes first.'}
+					</p>{/if}
+			</section>
+		{/if}
+		{#if board.props.ondeletebucket && lane && destination}
+			<button class="ba-control remove" disabled={pending || stale} onclick={() => (confirmRemoval = true)}>
+				<Trash2 size={16} />{zh ? '删除栏目' : 'Delete column'}
+			</button>
+		{/if}
+	{/if}
+{:else if tool.kind === 'move' && task && board.manual && lane && column}
+	{const card = $derived(task)}
+	<div class="stack">
+		<h3>{card.title}</h3>
+		{#if board.owned}<p>
+				{zh ? '所属项目' : 'Source project'} · {board.props.scope?.sources.get(card.project_id!)?.title}
+			</p>
+			<p>
+				{zh
+					? '移动只改变这个筛选中的位置。移入完成栏将同时完成原任务，任务可能不再符合筛选条件。'
+					: 'Moving a card changes its position in this filter. Moving it to Done also completes the original task and may remove it from this filter.'}
+			</p>{/if}
+		{#if board.orderable}
+			<div class="ba-row reorder">
 				<button
-					class="ba-control destination"
-					data-destination={target.id}
-					aria-disabled={pending || Boolean(blocked)}
-					onclick={() => move(card, target)}
+					class="ba-control"
+					title={t('top')}
+					aria-label={t('top')}
+					aria-disabled={pending || index === 0}
+					onclick={() => reorder(0)}
 				>
-					<span>{target.title}</span>
-					{#if blocked}<small>{t(blocked)}</small>
-					{:else if target.id === board.props.view.done_bucket_id}<small>{t('doneLane')}</small>{/if}
+					<ChevronsUp size={18} />
 				</button>
-			{:else}
-				<p>{t('noLane')}</p>
-			{/each}
-		</div>
-	{:else}
-		<p class="ba-issue">{t('forbidden')}</p>
-	{/if}
-	{#if error}
-		<p class="ba-issue" role="alert">{t(error)}</p>
-	{/if}
-</Drawer>
+				<button
+					class="ba-control"
+					aria-disabled={pending || index === 0}
+					onclick={() => reorder(index - 1)}
+				>
+					<ArrowUp size={16} />
+					{t('up')}
+				</button>
+				<button
+					class="ba-control"
+					aria-disabled={pending || index >= column.cards.length - 1}
+					onclick={() => reorder(index + 2)}
+				>
+					<ArrowDown size={16} />
+					{t('down')}
+				</button>
+				<button
+					class="ba-control"
+					title={t('bottom')}
+					aria-label={t('bottom')}
+					aria-disabled={pending || column.more || index >= column.cards.length - 1}
+					onclick={() => reorder(column?.cards.length ?? 0)}
+				>
+					<ChevronsDown size={18} />
+				</button>
+			</div>
+			{#if column.more}<p>{t('unloaded')}</p>{/if}
+		{:else}
+			<p>{t('manual')}</p>
+		{/if}
+		<label class="field">
+			{t('destination')}
+			<div class="ba-row">
+				<Search size={16} />
+				<input class="ba-field" type="search" placeholder={t('moveSearch')} bind:value={search} />
+			</div>
+		</label>
+		{#each options as target (target.id)}
+			{const blocked = $derived(blockedMove(board.props, card, tool.lane, target))}
+			<button
+				class="ba-control destination"
+				data-destination={target.id}
+				aria-disabled={pending || Boolean(blocked)}
+				onclick={() => move(card, target)}
+			>
+				<span>{target.title}</span>
+				{#if blocked}<small>{t(blocked)}</small>
+				{:else if target.id === board.props.view.done_bucket_id}<small>{t('doneLane')}</small>{/if}
+			</button>
+		{:else}
+			<p>{t('noLane')}</p>
+		{/each}
+	</div>
+{:else}
+	<p class="ba-issue">{t('forbidden')}</p>
+{/if}
+{#if error}
+	<p class="ba-issue" role="alert">{t(error)}</p>
+{/if}
 
 <style>
 	.roles {
