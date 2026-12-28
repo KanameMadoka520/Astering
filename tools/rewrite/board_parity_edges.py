@@ -111,12 +111,34 @@ def prepare_move(origin):
     return fixtures
 
 
+def prepare_filtered_move(origin):
+    req, owner = clients(origin + '/api', ('reader',))
+    with owner:
+        project = req('/projects', {'title': 'Filtered ferry moves'}, status=201)['id']
+        path = f'/projects/{project}'
+        view = next(row for row in req(path)['views'] if row['view_kind'] == 'kanban')
+        route = f'{path}/views/{view["id"]}/buckets'
+        columns = req(route)['items']
+        source = next(lane for lane in columns if lane['id'] == view['default_bucket_id'])
+        destination = req(route, {'title': 'Arrivals', 'position': max(col['position'] for col in columns) + 10},
+                          status=201)
+        tasks = req(path + '/tasks/bulk', {'tasks': [
+            {'title': title, 'priority': priority, 'bucket_id': source['id']}
+            for title, priority in [('Ferry manifest', 5), ('Ferry schedule', 4),
+                                    ('Ferry storage', 1), ('Warehouse inventory', 5)]
+        ]}, status=201)['tasks']
+        req(path + '/users', {'username': 'visitor', 'permission': 0}, status=201)
+        return dict(project=project, view=view['id'], source=source, destination=destination, tasks=tasks)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
     parser.add_argument('web', type=Path)
     parser.add_argument('--version', choices=('legacy', 'candidate', 'both'), default='both')
-    parser.add_argument('--scenario', choices=('columns', 'list', 'deletion', 'project-move', 'all'), default='all')
+    parser.add_argument('--scenario',
+                        choices=('columns', 'list', 'deletion', 'project-move', 'filtered-move', 'all'),
+                        default='all')
     args = parser.parse_args()
     verify_lab()
     os.umask(0o077)
@@ -137,6 +159,8 @@ def main():
                 fixture = prepare_deletion(origin)
             elif args.scenario == 'project-move':
                 fixture = prepare_move(origin)
+            elif args.scenario == 'filtered-move':
+                fixture = prepare_filtered_move(origin)
             else:
                 fixture = prepare(origin, db)
             env = browser_env(lab, 'chromium')

@@ -212,3 +212,9 @@ tools/rewrite/lab run flock "$L/interactive.lock" nice -n15 python3 -Bu tools/re
 最终 `board-long-groups5` 在隔离 .81 与 gate194 的 Chromium 双版退出 0。1440 共 37 张卡，第一栏第一页已加载 25 张子项，上级仅作为参考。折叠后读第二页，上级卡出现并保持折叠，进度显示 2／28；真实完成另一组的一项任务后仅该项移入完成列，父项仍未完成。聚焦时四栏共显示 4／37，第一栏说明 28 张卡不在该组。进入父项后连按 Escape 保留任务组，候选焦点回聚焦标题中的按钮。从标题退出后两版都回到原卡上的聚焦按钮。已折叠分组的搜索恢复、历史循环记录无重复、实际移动成功后目的卡聚焦、服务端顺序值不变，以及重载后的分组展开和新栏归属均通过。
 
 390 模拟触屏验证父子长中文标题完整、三个触点实测至少 43.5 像素、聚焦标题和全页无横向溢出。桌面截图是 `long-family-scope-1440.png` 和 `moved-and-reloaded-1440.png`，手机是 `long-chinese-titles-390.png` 与 `long-chinese-focus-390.png`，证据位于 `$L/board-long-groups5/{legacy,candidate}`。`board-long-groups-build2` 的生产构建、Worker 类型、26 个单测及 Svelte 零错误零警告通过。使用[双版启动器](../../tools/rewrite/board_parity_hierarchy.py)的 `--case long-groups` 和[浏览器步骤](../../web/tests/board-parity-hierarchy.mjs)复跑。菜单行为按各版本真实界面运行，本次未测试实体设备。
+
+## E086、E103、W070 · 筛选中移栏、返回卡片和撤权
+
+`board-filtered-move-a3` 复现候选在 390 下点按打开任务，选择新栏目，写入成功并按 Escape 关闭详情。目标栏目已打开，原搜索和优先级仍有效，但浏览器把焦点交给了旧深链的 `#main-content`，没有回到已移动任务。候选现在在带片段的历史返回后还焦，浏览器已经将焦点留在其他控件时尊重该选择。
+
+`board-filtered-move-c2` 在实际 .81 与 gate217 的 Chromium 390 模拟触屏中双版退出 0。四条合成任务的真实优先级和名称决定命中结果，确认后浏览器各发一次真实移栏写入，关详情和重新点开均保持搜索及优先级。候选带 `#main-content` 与无片段两种入口均回到正确卡片，无片段的详情使用 Escape 关闭。真实只读成员只能看已授权任务，直接移栏被拒。所有者撤权后，候选授权项目列表移除项目，旧版具体请求拒绝，另有两版单独的真实任务读取拒绝。只读与撤权步骤无成功写入。证据为 `$L/board-filtered-move-c2/{legacy,candidate}/`，生产构建、49 项单测、零 Svelte 错误和警告见 `task-mobile-build-c1`。用[同一启动器](../../tools/rewrite/board_parity_edges.py)的 `--scenario filtered-move` 和[浏览器步骤](../../web/tests/board-parity-edges.mjs)复跑。实体设备及其他引擎未测。

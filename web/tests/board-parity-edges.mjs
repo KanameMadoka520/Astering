@@ -15,7 +15,7 @@ const api = base + '/api/v2'
 const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH })
 const outside = []
 
-async function actor(width) {
+async function actor(width, username = 'reader') {
 	const phone = width < 500
 	const ctx = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: phone, isMobile: phone, serviceWorkers: 'block' })
 	await ctx.route('**/*', (route) => {
@@ -23,14 +23,15 @@ async function actor(width) {
 		outside.push('outbound browser request')
 		return route.abort()
 	})
-	const login = await ctx.request.post(api + '/login', { data: { username: 'reader', password } })
+	const login = await ctx.request.post(api + '/login', { data: { username, password } })
 	assert.equal(login.status(), 200)
 	const { token } = await login.json()
-	const read = async (path, status = 200) => {
-		const response = await ctx.request.get(api + path, { headers: { Authorization: 'Bearer ' + token } })
+	const call = async (path, { method = 'GET', data, status = 200 } = {}) => {
+		const response = await ctx.request.fetch(api + path, { method, data, headers: { Authorization: 'Bearer ' + token } })
 		assert.equal(response.status(), status, path)
-		return response.json()
+		if (status !== 204) return response.json()
 	}
+	const read = (path, status = 200) => call(path, { status })
 	const { id } = await read('/user')
 	const page = await ctx.newPage()
 	await page.addInitScript(({ base, token, id }) => {
@@ -54,7 +55,7 @@ async function actor(width) {
 		await ready(target)
 	}
 	const shot = (name) => page.screenshot({ path: join(folder, name + '-' + width + '.png') })
-	return { ctx, page, read, press, open, ready, shot }
+	return { ctx, page, read, call, press, open, ready, shot }
 }
 
 const listPath = `/projects/${fixture.project}/${fixture.list_view}`
@@ -368,11 +369,159 @@ async function crossProjectMove(width) {
 	}
 }
 
+async function filteredMove() {
+	const owner = await actor(390)
+	const viewer = await actor(390, 'visitor')
+	const { page, read, call, press, open, ready, shot } = owner
+	const { project, view, source, destination, tasks: [moving, keeper, low, other] } = fixture
+	const projectPath = '/projects/' + project
+	const buckets = projectPath + '/views/' + view + '/buckets'
+	const query = new URLSearchParams({ s: 'Ferry', filter: 'priority >= 4' })
+	const board = projectPath + '/' + view + '?' + query + '#main-content'
+	const endpoint = '/tasks/' + moving.id
+	const row = (page, task) => taskLink(page, task.id, task.title)
+	const card = row(page, moving)
+	const dialog = detail(page)
+	const picker = (root) => legacy
+		? root.locator('.subtitle .bucket-name')
+		: root.getByRole('combobox', { name: 'Column', exact: true })
+	const moveButton = (root) => root.getByRole('button', { name: 'Move task', exact: true })
+	const writes = []
+	page.on('request', (request) => {
+		const path = new URL(request.url()).pathname
+		if (path.startsWith('/api/v2' + buckets) && request.method() !== 'GET') writes.push([request.method(), path])
+	})
+	const memberships = async () => (await read(buckets + '/tasks')).items
+		.filter((lane) => lane.tasks?.some(({ id }) => id === moving.id)).map(({ id }) => id)
+	async function locate(user, id) {
+		if (legacy) await user.page.getByRole('combobox', { name: /Jump to column/ }).selectOption(String(id))
+		else await user.press(user.page.locator(`[data-station="${id}"]`))
+	}
+	async function close(user) {
+		const drawer = detail(user.page)
+		if (legacy) await user.press(drawer.locator('.task-properties .close'))
+		else await user.press(drawer.getByRole('button', { name: 'Close', exact: true }))
+		await expect(drawer).toHaveCount(0)
+		if (!legacy) await expect(user.page).toHaveURL(base + board)
+		else {
+			const current = new URL(user.page.url())
+			assert.equal(current.pathname, projectPath + '/' + view)
+			for (const [name, value] of query) assert.equal(current.searchParams.get(name), value)
+		}
+	}
+	try {
+		await open(board, card)
+		await expect(row(page, keeper)).toBeVisible()
+		await expect(row(page, low)).toHaveCount(0)
+		await expect(row(page, other)).toHaveCount(0)
+		await expect(card).toBeInViewport()
+		await page.evaluate(() => (window.filteredMoveDocument = true))
+		await press(card)
+		const column = picker(dialog)
+		if (legacy) {
+			await expect(column).toContainText(source.title)
+			await press(column)
+			await press(dialog.locator('.subtitle .dropdown-menu').getByText(destination.title, { exact: true }))
+			await expect(column).toContainText(destination.title)
+		} else {
+			await expect(column).toHaveValue(String(source.id))
+			await column.selectOption(String(destination.id))
+			assert.deepEqual(writes, [])
+			assert.deepEqual(await memberships(), [source.id])
+			await press(moveButton(dialog))
+			await expect(dialog.locator('.where')).toHaveText(destination.title)
+		}
+		await expect.poll(memberships).toEqual([destination.id])
+		assert.deepEqual(writes, [['PUT', '/api/v2' + buckets + '/' + destination.id + '/tasks']])
+		await shot('filtered-board-move-applied')
+		await close(owner)
+		if (legacy) await locate(owner, destination.id)
+		else {
+			try {
+				await expect(card).toBeFocused()
+			} catch (error) {
+				console.error('Return focus', await card.evaluate((card) => ({
+					destination: card.closest('[data-lane]')?.getAttribute('data-lane'),
+					focused: document.activeElement?.outerHTML.slice(0, 180),
+					activeStation: document.querySelector('[data-station][aria-current=true]')?.getAttribute('data-station'),
+				})))
+				await shot('filtered-board-return-unfocused')
+				throw error
+			}
+		}
+		await expect(card).toBeInViewport()
+		await press(card)
+		await expect(picker(dialog)).toBeVisible()
+		if (legacy) await expect(picker(dialog)).toContainText(destination.title)
+		else await expect(picker(dialog)).toHaveValue(String(destination.id))
+		await close(owner)
+		assert.equal(await page.evaluate(() => window.filteredMoveDocument), true)
+		await expect(row(page, low)).toHaveCount(0)
+		await expect(row(page, other)).toHaveCount(0)
+		assert.equal((await read(endpoint)).done, false)
+		assert.equal(writes.length, 1)
+
+		const viewerCard = row(viewer.page, moving)
+		await viewer.open(board, row(viewer.page, keeper))
+		if (legacy) await viewerCard.scrollIntoViewIfNeeded()
+		else await locate(viewer, destination.id)
+		await viewer.press(viewerCard)
+		await expect(detail(viewer.page)).toBeVisible()
+		const viewerPicker = picker(detail(viewer.page))
+		if (!legacy) await expect(viewerPicker).toHaveCount(0)
+		else await expect(detail(viewer.page).locator('.subtitle .dropdown-menu')).toBeHidden()
+		const deniedMove = legacy
+			? { task_id: moving.id, bucket_id: source.id, project_view_id: view }
+			: { task_id: moving.id, from_bucket_id: destination.id }
+		await viewer.call(buckets + '/' + source.id + '/tasks', {
+			method: 'PUT', data: deniedMove, status: 403,
+		})
+		assert.deepEqual(await memberships(), [destination.id])
+		await close(viewer)
+		await call(projectPath + '/users/visitor', { method: 'DELETE', status: 204 })
+		await viewer.read(endpoint, 403)
+		const denied = viewer.page.waitForResponse((response) => {
+			const path = new URL(response.url()).pathname
+			if (!legacy) return path === '/api/v2/projects' && response.status() === 200
+			return (path === '/api/v2' + projectPath || path.startsWith('/api/v2' + buckets)) &&
+				[403, 404].includes(response.status())
+		})
+		await viewer.page.reload()
+		const scoped = await denied
+		if (!legacy) {
+			const rows = await scoped.json()
+			assert.ok((Array.isArray(rows) ? rows : rows.items).every((item) => item.id !== project))
+			await expect(viewer.page.getByText('Page not found or unavailable for this account.', { exact: true })).toBeVisible()
+		}
+		await expect(viewerCard).toHaveCount(0)
+		assert.equal(writes.length, 1)
+		await ready(card)
+		await shot('filtered-board-move-returned')
+		if (!legacy) {
+			const withoutFragment = board.split('#')[0]
+			await open(withoutFragment, row(page, keeper))
+			await locate(owner, destination.id)
+			await press(card)
+			await expect(dialog).toBeVisible()
+			await page.keyboard.press('Escape')
+			await expect(page).toHaveURL(base + withoutFragment)
+			await expect(card).toBeFocused()
+			assert.equal(writes.length, 1)
+		}
+		console.log(version, '390 board search + priority retained through real column move, task reopen, read-only rejection and revocation PASS')
+	} finally {
+		await owner.ctx.close()
+		await viewer.ctx.close()
+	}
+}
+
 try {
 	if (scenario === 'deletion') {
 		for (const width of [1440, 390]) await filteredDeletion(width)
 	} else if (scenario === 'project-move') {
 		for (const width of [1440, 390]) await crossProjectMove(width)
+	} else if (scenario === 'filtered-move') {
+		await filteredMove()
 	} else {
 		if (scenario !== 'columns') await listBoundary()
 		if (scenario !== 'list') await columnPicker()

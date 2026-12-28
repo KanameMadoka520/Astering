@@ -149,6 +149,18 @@
 						if (props.selection === null && board.focus === closedFamily && !mask && !props.paused && familyOpener?.isConnected)
 							familyOpener.focus()
 					})
+				} else if (location.hash) {
+					// History traversal restores its fragment after popstate.
+					// Wait for that focus before returning to the board card.
+					const anchor = board.lastCard
+					const fragment = document.getElementById(location.hash.slice(1))
+					const from = document.activeElement
+					requestAnimationFrame(() => {
+						if (board.closed || board.lastCard !== anchor || props.selection !== null) return
+						const active = document.activeElement
+						if (active === from || active === document.body || active === fragment) board.returnToCard()
+						else board.lastCard = null
+					})
 				} else board.returnToCard()
 				openedFamily = null
 			}
