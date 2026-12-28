@@ -83,7 +83,9 @@ pub(crate) async fn inspect(
             timeline::read(
                 state,
                 actor,
-                Query(serde_json::from_value(fields.into()).map_err(|_| Problem::invalid())?),
+                Ok(Query(
+                    serde_json::from_value(fields.into()).map_err(|_| Problem::invalid())?,
+                )),
             )
             .await?
         }
@@ -91,7 +93,9 @@ pub(crate) async fn inspect(
             history::read(
                 state,
                 actor,
-                Query(serde_json::from_value(fields.into()).map_err(|_| Problem::invalid())?),
+                Ok(Query(
+                    serde_json::from_value(fields.into()).map_err(|_| Problem::invalid())?,
+                )),
             )
             .await?
         }

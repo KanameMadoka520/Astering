@@ -1,10 +1,10 @@
 use super::*;
-use crate::mutations::{Op, clean, color_valid};
+use crate::mutations::{clean, color_valid};
 use crate::object::NamedJson;
 use axum::http::StatusCode;
 use serde::Deserialize;
 
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub(super) struct Fields {
     title: String,
@@ -18,6 +18,29 @@ pub(super) struct Fields {
 }
 
 impl Fields {
+    // .81 clients can send a read response back to PUT. Server-owned fields
+    // never take part in the write, including the identity and completion.
+    fn from_request(mut value: Value) -> Result<Self> {
+        let body = value.as_object_mut().ok_or_else(Problem::invalid)?;
+        for key in [
+            "$schema",
+            "id",
+            "owner",
+            "max_permission",
+            "subscription",
+            "views",
+            "created",
+            "updated",
+            "is_completed",
+            "completed_at",
+            "background_information",
+            "background_blur_hash",
+        ] {
+            body.remove(key);
+        }
+        serde_json::from_value(value).map_err(|_| Problem::invalid())
+    }
+
     pub(super) async fn validate(&mut self) -> Result<()> {
         self.identifier = self.identifier.to_uppercase();
         self.hex_color = self
@@ -25,15 +48,21 @@ impl Fields {
             .strip_prefix('#')
             .unwrap_or(&self.hex_color)
             .to_string();
-        if self.title.trim().is_empty()
-            || self.title.chars().count() > 250
+        if self.title.chars().count() > 250
             || self.title.contains('\0')
             || self.identifier.chars().count() > 10
             || self.identifier.contains('\0')
-            || !color_valid(&self.hex_color)
+            || self.hex_color.chars().count() > 7
             || !self.position.is_finite()
         {
             return Err(Problem::invalid());
+        }
+        if self.title.trim().is_empty() || !color_valid(&self.hex_color) {
+            return Err(Problem::Request(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                2002,
+                "Enter a project title and a valid color.",
+            ));
         }
         if self.parent_project_id.is_some_and(|id| id < 0) {
             return Err(Problem::Request(
@@ -96,9 +125,7 @@ pub(super) async fn response(
     id: ProjectId,
 ) -> Result<Json<Value>> {
     let Json(mut data) = projects(app, actor, Some(id), Page::parse(None, 1)?).await?;
-    data.as_object_mut()
-        .ok_or_else(Problem::invalid)?
-        .remove("max_permission");
+    data["max_permission"] = Value::Null;
     Ok(app.envelope("Project", data))
 }
 pub(super) async fn init_tree(
@@ -117,8 +144,9 @@ pub(super) async fn init_tree(
 pub(super) async fn create(
     State(app): State<Application>,
     actor: AccountActor,
-    crate::markup::Payload(mut f): crate::markup::Payload<Fields>,
+    crate::markup::Payload(value): crate::markup::Payload<Value>,
 ) -> Result<(StatusCode, Json<Value>)> {
+    let mut f = Fields::from_request(value)?;
     f.validate().await?;
     let parent = f.parent_project_id.filter(|id| *id > 0);
     let mut tx = match parent {
@@ -237,7 +265,9 @@ pub(super) async fn insert(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Completion {
+    #[serde(default)]
     completed: bool,
 }
 
@@ -247,6 +277,9 @@ pub(super) async fn complete(
     Path(id): Path<ProjectId>,
     NamedJson(req): NamedJson<Completion>,
 ) -> Result<(StatusCode, Json<Value>)> {
+    if id.0 < 1 {
+        return Err(Problem::invalid());
+    }
     let mut tx = completion_lock(&app, &actor, id).await?;
     complete_in(&mut tx, id, req.completed).await?;
     tx.commit().await?;
@@ -298,119 +331,145 @@ pub(super) async fn patch(
     State(app): State<Application>,
     actor: AccountActor,
     Path(id): Path<ProjectId>,
-    crate::partial::Edits(ops): crate::partial::Edits,
+    crate::markup::Patch(changes): crate::markup::Patch,
 ) -> Result<Json<Value>> {
-    if ops.is_empty() || ops.len() > 32 {
-        return Err(Problem::invalid());
-    }
-    if let [op] = ops.as_slice()
-        && op.path == "/is_favorite"
-        && matches!(op.op.as_str(), "add" | "replace")
-    {
-        let mut tx = actor.begin(&app).await?;
-        crate::access::Access::load(&mut tx, &actor)
-            .await?
-            .permission(id)?;
-        favorite(
-            &mut tx,
-            id,
-            &actor,
-            op.value.as_bool().ok_or_else(Problem::invalid)?,
-        )
-        .await?;
-        tx.commit().await?;
-        return response(&app, &actor, id).await;
-    }
-    update(&app, &actor, id, None, ops).await
+    update(&app, &actor, id, Change::Patch(changes)).await
 }
 
 pub(super) async fn replace(
     State(app): State<Application>,
     actor: AccountActor,
     Path(id): Path<ProjectId>,
-    crate::markup::Payload(fields): crate::markup::Payload<Fields>,
+    crate::markup::Payload(value): crate::markup::Payload<Value>,
 ) -> Result<Json<Value>> {
-    update(&app, &actor, id, Some(fields), Vec::new()).await
+    update(
+        &app,
+        &actor,
+        id,
+        Change::Replace(Fields::from_request(value)?),
+    )
+    .await
+}
+
+enum Change {
+    Replace(Fields),
+    Patch(Value),
+    Agent(Value),
+}
+
+impl Change {
+    // All hierarchy changes must declare their destination before taking locks.
+    // Moving or copying an arbitrary field into the tree would bypass that plan.
+    fn tree_target(&self) -> Result<Option<i64>> {
+        let changes = match self {
+            Self::Replace(fields) => return Ok(Some(fields.parent_project_id.unwrap_or_default())),
+            Self::Agent(_) => return Ok(None),
+            Self::Patch(value) => value,
+        };
+        if let Some(fields) = changes.as_object() {
+            if let Some(parent) = fields.get("parent_project_id") {
+                return Ok(Some(parent.as_i64().unwrap_or_default()));
+            }
+            return Ok(fields.contains_key("is_archived").then_some(0));
+        }
+        let mut target = None;
+        for op in changes.as_array().ok_or_else(Problem::invalid)? {
+            if op["op"] == "test" {
+                continue;
+            }
+            let tree = |key: &str| {
+                matches!(
+                    op[key].as_str(),
+                    Some("/parent_project_id" | "/is_archived")
+                )
+            };
+            if matches!(op["op"].as_str(), Some("move" | "copy")) && (tree("path") || tree("from"))
+            {
+                return Err(Problem::invalid());
+            }
+            if op["path"] == "/parent_project_id" {
+                target = Some(op["value"].as_i64().unwrap_or_default());
+            } else if op["path"] == "/is_archived" && target.is_none() {
+                target = Some(0);
+            }
+        }
+        Ok(target)
+    }
 }
 
 async fn update(
     app: &Application,
     actor: &AccountActor,
     id: ProjectId,
-    fields: Option<Fields>,
-    ops: Vec<Op>,
+    changes: Change,
 ) -> Result<Json<Value>> {
-    let target = fields
-        .as_ref()
-        .and_then(|f| f.parent_project_id)
-        .or_else(|| {
-            ops.iter()
-                .rev()
-                .find(|op| op.path == "/parent_project_id" && op.op != "test")
-                .and_then(|op| op.value.as_i64())
-        });
-    let changes_tree = fields.is_some()
-        || ops.iter().any(|op| {
-            matches!(op.path.as_str(), "/is_archived" | "/parent_project_id") && op.op != "test"
-        });
-    let mut tx = if changes_tree {
-        tree::lock(app, actor, id, target.unwrap_or_default()).await?
-    } else {
-        app.write(actor, id).await?
+    let target = changes.tree_target()?;
+    let mut tx = match target {
+        Some(parent) => tree::lock(app, actor, id, parent).await?,
+        None => app.write(actor, id).await?,
     };
-    if let Some(text) = crate::mutations::description_edit(&ops)
-        && sqlx::query_scalar::<_, bool>(
-            "SELECT coalesce(description,'')=$2 FROM projects WHERE id=$1",
-        )
-        .bind(id)
-        .bind(text)
-        .fetch_one(&mut *tx)
-        .await?
-    {
-        return Err(Problem::unchanged());
-    }
-    update_in(&mut tx, actor, id, fields, ops, changes_tree).await?;
+    update_in(&mut tx, actor, id, changes, target.is_some()).await?;
     tx.commit().await?;
     app.audit(actor, Activity::ProjectUpdated(id.0));
     response(app, actor, id).await
 }
+
 pub(super) async fn patch_in(
     db: &mut PgConnection,
     actor: &Actor,
     id: ProjectId,
     args: &Value,
 ) -> Result<()> {
-    let mut ops = Vec::new();
-    for (field, value) in args.as_object().ok_or_else(Problem::invalid)? {
-        if field == "id" {
-            continue;
-        }
-        if !matches!(
-            field.as_str(),
-            "title" | "identifier" | "description" | "hex_color" | "is_favorite"
-        ) {
-            return Err(Problem::denied());
-        }
-        ops.push(Op {
-            op: "replace".into(),
-            path: format!("/{field}"),
-            value: value.clone(),
-        });
-    }
-    if ops.is_empty() {
+    let mut fields = args.as_object().ok_or_else(Problem::invalid)?.clone();
+    fields.remove("id");
+    if fields.is_empty() {
         return Err(Problem::invalid());
     }
-    update_in(db, actor, id, None, ops, false).await
+    if fields.keys().any(|key| {
+        !matches!(
+            key.as_str(),
+            "title" | "identifier" | "description" | "hex_color" | "is_favorite"
+        )
+    }) {
+        return Err(Problem::denied());
+    }
+    update_in(db, actor, id, Change::Agent(Value::Object(fields)), false).await
 }
+
+fn apply_patch(form: Value, mut changes: Value, id: ProjectId, updated: String) -> Result<Fields> {
+    // GET clients use the id and timestamp as optimistic preconditions.
+    // Check them under the same lock but never expose them as writable fields.
+    if let Some(ops) = changes.as_array_mut() {
+        for op in ops.iter() {
+            if op["op"] == "test"
+                && ((op["path"] == "/id" && op["value"] != id.0)
+                    || (op["path"] == "/updated" && op["value"] != updated))
+            {
+                return Err(Problem::conflict());
+            }
+        }
+        ops.retain(|op| {
+            op["op"] != "test" || !matches!(op["path"].as_str(), Some("/id" | "/updated"))
+        });
+    }
+    let next = crate::partial::scalar(form.clone(), changes)?;
+    let fields = serde_json::from_value::<Fields>(next).map_err(|_| Problem::invalid())?;
+    // A JSON integer position and the corresponding floating-point value
+    // represent the same rank. Neither warrants a write or an audit event.
+    if fields == serde_json::from_value::<Fields>(form).map_err(|_| Problem::invalid())? {
+        return Err(Problem::unchanged());
+    }
+    Ok(fields)
+}
+
 async fn update_in(
     db: &mut PgConnection,
     actor: &dyn Subject,
     id: ProjectId,
-    fields: Option<Fields>,
-    ops: Vec<Op>,
+    changes: Change,
     changes_tree: bool,
 ) -> Result<()> {
-    let row=sqlx::query("SELECT to_jsonb(p) AS doc,EXISTS(SELECT 1 FROM favorites WHERE entity_id=p.id AND kind=2 AND user_id=$2) AS star
+    let row=sqlx::query("SELECT to_jsonb(p) AS doc,p.updated,EXISTS(SELECT 1 FROM favorites WHERE entity_id=p.id AND kind=2 AND user_id=$2) AS star
         FROM projects p WHERE id=$1").bind(id).bind(actor.id()).fetch_one(&mut *db).await?;
     let doc: Value = row.try_get("doc")?;
     let parent = doc["parent_project_id"].as_i64().unwrap_or(0);
@@ -418,26 +477,27 @@ async fn update_in(
         "identifier":doc["identifier"].as_str().unwrap_or_default(),"position":doc["position"].as_f64().unwrap_or_default(),
         "description":doc["description"].as_str().unwrap_or_default(),"parent_project_id":parent,
         "is_archived":doc["is_archived"],"is_favorite":row.try_get::<bool,_>("star")?});
-    let mut description = false;
-    for op in ops {
-        let key = op.path.strip_prefix('/').ok_or_else(Problem::invalid)?;
-        let slot = form.get_mut(key).ok_or_else(Problem::unsupported)?;
-        match op.op.as_str() {
-            "test" if *slot != op.value => return Err(Problem::conflict()),
-            "test" => continue,
-            "add" | "replace" => {
-                *slot = op.value;
-                description |= key == "description";
+    let (mut f, description) = match changes {
+        Change::Replace(fields) => {
+            let description = !fields.description.is_empty();
+            (fields, description)
+        }
+        Change::Patch(ops) => {
+            let fields = apply_patch(form, ops, id, stamp(row.try_get("updated")?))?;
+            let description =
+                !fields.description.is_empty() && fields.description != doc["description"];
+            (fields, description)
+        }
+        Change::Agent(values) => {
+            let values = values.as_object().ok_or_else(Problem::invalid)?;
+            for (key, value) in values {
+                form[key] = value.clone();
             }
-            _ => return Err(Problem::unsupported()),
+            (
+                serde_json::from_value(form).map_err(|_| Problem::invalid())?,
+                values.contains_key("description"),
+            )
         }
-    }
-    let mut f = match fields {
-        Some(fields) => {
-            description = !fields.description.is_empty();
-            fields
-        }
-        None => serde_json::from_value(form).map_err(|_| Problem::invalid())?,
     };
     if !description {
         f.description.clear()
@@ -462,4 +522,22 @@ async fn update_in(
         updated=now() WHERE id=$1").bind(id).bind(f.title).bind(f.identifier).bind(f.hex_color)
         .bind(description.then_some(f.description)).bind(f.position).execute(&mut *db).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn protect_tree_during_copy_and_move() {
+        for value in [
+            json!([{"op":"copy","from":"/position","path":"/parent_project_id"}]),
+            json!([{"op":"move","from":"/is_archived","path":"/is_favorite"}]),
+        ] {
+            assert!(Change::Patch(value).tree_target().is_err());
+        }
+        let edit = Change::Patch(json!([{"op":"test","path":"/parent_project_id","value":2},
+            {"op":"replace","path":"/parent_project_id","value":3}]));
+        assert_eq!(edit.tree_target().unwrap(), Some(3));
+    }
 }

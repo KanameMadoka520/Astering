@@ -1,18 +1,54 @@
 use super::*;
 use axum::extract::Query;
-use chrono::{Datelike, NaiveDate};
+use chrono::Datelike;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
 pub(super) struct Params {
     year: i32,
+    #[serde(default, deserialize_with = "super::optional_filter")]
     timezone: Option<String>,
+    #[serde(default, deserialize_with = "super::optional_filter")]
     project: Option<i64>,
+    #[serde(default, deserialize_with = "super::optional_filter")]
     kind: Option<String>,
     day: Option<String>,
-    unknown: Option<bool>,
+    #[serde(default, deserialize_with = "unknown_filter")]
+    unknown: bool,
     q: Option<String>,
+    #[serde(default, deserialize_with = "super::optional_filter")]
     page: Option<i64>,
+}
+
+fn unknown_filter<'de, D>(d: D) -> std::result::Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    match Value::deserialize(d)? {
+        Value::Bool(v) => Some(v),
+        Value::String(s) => super::flag(&s),
+        Value::Null => Some(false),
+        _ => None,
+    }
+    .ok_or_else(|| serde::de::Error::custom("invalid unknown filter"))
+}
+
+pub(super) fn invalid_date() -> Problem {
+    Problem::Request(
+        axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+        2002,
+        "Invalid project date or timezone.",
+    )
+}
+
+#[test]
+fn history_preserves_typed_filters() {
+    let query = serde_json::from_value::<Params>(
+        json!({"year":2020, "project":21, "page":2, "unknown":true}),
+    )
+    .unwrap();
+    assert!(query.unknown);
+    assert_eq!((query.project, query.page), (Some(21), Some(2)));
 }
 
 // Restrict every aggregate to the same ACL snapshot. The database already
@@ -51,21 +87,16 @@ SELECT jsonb_build_object(
 pub(super) async fn read(
     State(app): State<Application>,
     actor: AccountActor,
-    Query(input): Query<Params>,
+    query: std::result::Result<Query<Params>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Json<Value>> {
+    let Query(input) = query.map_err(|_| Problem::invalid())?;
     let page = input.page.unwrap_or(1);
     let year = input.year;
     let project = input.project.unwrap_or(0);
     let search = input.q.unwrap_or_default();
     let kind = input.kind.as_deref().unwrap_or("milestones");
     let tz = input.timezone.as_deref().unwrap_or("UTC");
-    let unknown = input.unknown.unwrap_or_default();
-    let day = input
-        .day
-        .filter(|s| !s.is_empty())
-        .map(|s| s.parse::<NaiveDate>())
-        .transpose()
-        .map_err(|_| Problem::invalid())?;
+    let unknown = input.unknown;
     if !(1970..=9998).contains(&year)
         || !(1..=10000000).contains(&page)
         || project < 0
@@ -74,10 +105,18 @@ pub(super) async fn read(
             kind,
             "all" | "milestones" | "completed" | "archived" | "reopened" | "unarchived"
         )
-        || day.is_some_and(|d| d.year() != year || unknown)
     {
         return Err(Problem::invalid());
     }
+    let day = input
+        .day
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            timeline::civil(&s)
+                .filter(|d| d.year() == year && !unknown)
+                .ok_or_else(invalid_date)
+        })
+        .transpose()?;
     let (mut tx, scope) = app.snapshot(&actor).await?;
     if tz != "UTC"
         && !sqlx::query_scalar::<_, bool>(
@@ -87,7 +126,7 @@ pub(super) async fn read(
         .fetch_one(&mut *tx)
         .await?
     {
-        return Err(Problem::invalid());
+        return Err(invalid_date());
     }
     let mut result: Value = sqlx::query_scalar(HISTORY)
         .bind(scope.ids())

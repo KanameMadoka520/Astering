@@ -8,11 +8,15 @@ use std::collections::BTreeMap;
 #[derive(Deserialize)]
 pub(super) struct Params {
     year: i32,
+    #[serde(default, deserialize_with = "super::optional_filter")]
     timezone: Option<String>,
+    #[serde(default, deserialize_with = "super::optional_filter")]
     project: Option<i64>,
+    #[serde(default, deserialize_with = "super::optional_filter")]
     status: Option<String>,
     day: Option<String>,
     q: Option<String>,
+    #[serde(default, deserialize_with = "super::optional_filter")]
     page: Option<usize>,
 }
 
@@ -162,7 +166,7 @@ impl Coverage {
 fn valid(date: Date) -> bool {
     (1970..=9998).contains(&date.year())
 }
-fn civil(date: &str) -> Option<Date> {
+pub(super) fn civil(date: &str) -> Option<Date> {
     date.parse()
         .ok()
         .filter(|d| valid(*d) && date == d.to_string())
@@ -316,28 +320,32 @@ impl ResultSet {
 pub(super) async fn read(
     State(app): State<Application>,
     actor: AccountActor,
-    Query(input): Query<Params>,
+    query: std::result::Result<Query<Params>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Json<Value>> {
+    let Query(input) = query.map_err(|_| Problem::invalid())?;
     let page = input.page.unwrap_or(1);
     let year = input.year;
     let project = input.project.unwrap_or(0);
     let search = input.q.unwrap_or_default();
     let status = input.status.as_deref().unwrap_or("all");
     let tz = input.timezone.unwrap_or_else(|| "UTC".into());
-    let day = input
-        .day
-        .filter(|s| !s.is_empty())
-        .map(|s| civil(&s).ok_or_else(Problem::invalid))
-        .transpose()?;
     if !(1970..=9998).contains(&year)
         || !(1..=10000000).contains(&page)
         || project < 0
         || search.chars().count() > 250
         || !matches!(status, "all" | "active" | "completed" | "archived")
-        || day.is_some_and(|d| d.year() != year)
     {
         return Err(Problem::invalid());
     }
+    let day = input
+        .day
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            civil(&s)
+                .filter(|d| d.year() == year)
+                .ok_or_else(history::invalid_date)
+        })
+        .transpose()?;
     let (mut tx, scope) = app.snapshot(&actor).await?;
     if tz != "UTC"
         && !sqlx::query_scalar::<_, bool>(
@@ -347,7 +355,7 @@ pub(super) async fn read(
         .fetch_one(&mut *tx)
         .await?
     {
-        return Err(Problem::invalid());
+        return Err(history::invalid_date());
     }
     let now = Utc::now();
     let today: Date = sqlx::query_scalar("SELECT ($1::timestamptz AT TIME ZONE $2)::date")
@@ -403,6 +411,14 @@ pub(super) async fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn agent_project_and_page_stay_scoped() {
+        let query =
+            serde_json::from_value::<Params>(json!({"year":2020, "project":21, "page":2})).unwrap();
+        assert_eq!((query.project, query.page), (Some(21), Some(2)));
+        assert!(serde_json::from_value::<Params>(json!({"year":2020, "project":false})).is_err());
+    }
+
     #[test]
     fn union_across_leap_day_and_year_boundary() {
         let mut dates = Coverage::default();

@@ -24,6 +24,36 @@ pub(crate) mod order;
 mod timeline;
 mod tree;
 
+// HTTP optional filters arrive as strings. The agent calls the same readers
+// with typed JSON values and must not turn a numeric project scope into None.
+fn optional_filter<'de, D, T>(d: D) -> std::result::Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned + std::str::FromStr,
+{
+    use serde::Deserialize;
+    match Value::deserialize(d)? {
+        Value::Null => Ok(None),
+        Value::String(s) if s.is_empty() => Ok(None),
+        Value::String(s) => s
+            .parse()
+            .map(Some)
+            .map_err(|_| serde::de::Error::custom("invalid filter")),
+        other => serde_json::from_value(other)
+            .map(Some)
+            .map_err(serde::de::Error::custom),
+    }
+}
+
+// .81 uses Go's ParseBool forms and ignores empty optional parameters.
+fn flag(value: &str) -> Option<bool> {
+    match value {
+        "true" | "True" | "TRUE" | "t" | "T" | "1" => Some(true),
+        "" | "false" | "False" | "FALSE" | "f" | "F" | "0" => Some(false),
+        _ => None,
+    }
+}
+
 pub fn routes() -> Router<Application> {
     Router::new()
         .merge(order::routes())
@@ -79,7 +109,7 @@ SELECT p.id,p.title,coalesce(p.description,'') description,
  EXISTS(SELECT 1 FROM favorites WHERE user_id=$1 AND entity_id=p.id AND kind=2) AS favorite
 FROM projects p JOIN users u ON p.owner_id=u.id
 WHERE p.id=ANY($2) AND ($3 OR NOT p.is_archived)
- AND ($4='' OR position(lower($4) in lower(p.title))>0)
+ AND ($4='' OR p.title ILIKE '%' || $4 || '%')
 ORDER BY p.position,p.id LIMIT $5 OFFSET $6"#;
 
 pub(crate) async fn fetch_views(db: &mut PgConnection, ids: &[i64]) -> Result<Vec<Value>> {
@@ -111,6 +141,9 @@ async fn list(
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
     let page = Page::parse(q.as_deref(), app.0.page_max)?;
+    if !matches!(page.get("expand"), "" | "permissions") {
+        return Err(Problem::invalid());
+    }
     // .81 attaches all virtual projects to every page. New clients can
     // request a bounded stream, as internal tool consumers already do.
     let bounded = headers
@@ -187,7 +220,8 @@ async fn projection(
         }
         None => scope.ids(),
     };
-    let archived = target.is_some() || page.get("is_archived") == "true";
+    let archived =
+        target.is_some() || flag(page.get("is_archived")).ok_or_else(Problem::invalid)?;
     let search = page.get("q");
     let rows = sqlx::query(PROJECTS)
         .bind(actor.id())
@@ -200,7 +234,7 @@ async fn projection(
         .await?;
     let mut total: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM projects WHERE id=ANY($1) AND ($2 OR NOT is_archived)
-        AND ($3='' OR position(lower($3) in lower(title))>0)",
+        AND ($3='' OR title ILIKE '%' || $3 || '%')",
     )
     .bind(&ids)
     .bind(archived)
@@ -250,7 +284,7 @@ async fn projection(
         if bounded {
             total += sqlx::query_scalar::<_, i64>(
                 "SELECT count(*) FROM saved_filters WHERE owner_id=$1
-            AND ($2='' OR position(lower($2) in lower(title))>0)",
+            AND ($2='' OR title ILIKE '%' || $2 || '%')",
             )
             .bind(actor.id())
             .bind(search)
@@ -259,7 +293,7 @@ async fn projection(
         }
         let filters=sqlx::query("SELECT -f.id-1 AS id, f.title, f.created, f.updated,coalesce(f.description,'') description,f.is_favorite,u.username,coalesce(u.name,'') name
            FROM saved_filters f JOIN users u ON f.owner_id=u.id WHERE f.owner_id=$1
-           AND ($2='' OR position(lower($2) in lower(f.title))>0) ORDER BY f.id LIMIT $3 OFFSET $4")
+           AND ($2='' OR f.title ILIKE '%' || $2 || '%') ORDER BY f.id LIMIT $3 OFFSET $4")
            .bind(actor.id()).bind(search).bind(room).bind(skip).fetch_all(&mut *tx).await?;
         for r in filters {
             let id = r.try_get::<i64, _>("id")?;
