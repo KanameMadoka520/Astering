@@ -38,7 +38,7 @@
 - W001、W015、E168 的 `showcase-flow-editor-fixed-c` 和 `showcase-flow-privacy-fixed-c` 双版均退出 0。Chromium 覆盖预览后发布、撤下 404、替换模板、离开编辑与同浏览器换号。公开页按北京时间展示脱敏日程。候选还验证断网立即清除正文和标签页标题，撤权后重连返回 503，恢复授权后重试返回 200。第三方图片和实机未测。[公开主页联测](SHOWCASE-FLOWS.md)
 - W006 与 E043、E044、E051 的 `dual-shell156e-*` 在 Chromium、WebKit 和 Firefox 双版均退出 0。目录故障、键盘与 375 导航焦点有实际页面证据。E043 覆盖浏览器简体中文和账号英文，候选加测语言属性缺失或抛错。旧动态翻译包故障未逐项重演。E051 使用 Chromium 实际组合事件和 412 触屏点选，用真实任务编号核对结果，候选组合期间 Enter 不跳转。实体输入法未测。[外壳导航联测](SHELL-FLOWS.md)
 - E043 和 E044 在 `dual-shell189b-chromium`、`dual-shell189c-webkit` 和 `dual-shell189e-firefox` 补齐双版对照。390 实测旧中文包缺失时英文回退、延迟后切回中文、迟到时保留账户英文。候选中英文随组件交付，三轮均零翻译包请求。复跑的旧 Firefox 中文缺失请求维持两次，保留前轮超限记录。双版用指针和键盘切换桌面菜单、验证手机默认隐藏及关闭后焦点、项目读取失败提示。候选桌面默认图标栏，能记住展开并原位重试。[菜单与语言故障](SHELL-FLOWS.md)
-- E046 的 `dual-activity192a-chromium` 双版验证 1440 英文与 390 中文目录等待，展开活动仍可编辑搜索。在文件模态内核对弱网下载速率、文件编号与隐私、结束后的活动关闭，以及文件实际字节。早期候选的活动层通过脚本填值却遮挡真实触点，390 重跑确认现在可点搜索输入；旧版活动层会占用搜索所在区域。[网络活动验证](NETWORK.md)
+- E046 的 `dual-activity192a-chromium` 双版验证 1440 英文与 390 中文目录等待，展开活动仍可编辑搜索。在文件模态内核对弱网下载速率、文件编号与隐私、结束后的活动关闭，以及文件实际字节。早期候选的活动层通过脚本填值却遮挡真实触点，390 重跑确认现在可点搜索输入；旧版活动层会占用搜索所在区域。[网络活动验证](NETWORK.md) · [浏览器脚本](../../web/tests/transfer-journey.mjs)
 - W006、W009、E050 与 E169 的 `dual-pwa158a-*` 在三引擎双版均退出 0。验证登录后主屏幕安装、同版与异版服务工作线程以及另一页面更新时保留输入。系统安装窗口由浏览器替身触发。E169 的无响应和延后更新另有候选单测，实际系统安装和全部旧终端组合未覆盖。[网页安装联测](INSTALLATION.md)
 - W020 与 E165 的 `arona-speech-region-legacy1` 和 `arona-speech-region-zh2` 双版 320 实际保存北京和新加坡，核对默认识别模型及跨地域密钥拒绝。候选其他宽度测试覆盖新密钥保护和无横向溢出，为 E167 提供阿里云设置部分的证据。同源握手和 WAV 使用测试替身，阿里云真实授权未验。[语音连接地域联测](SPEECH-PROVIDER-FLOWS.md)
 
@@ -345,6 +345,7 @@ E093 的 `project-views-saved-hierarchy2` 使用 gate138 补齐双版。1440 仅
 - 旧入口和项目脚本验证深链编辑、创建、重复编号的错误反馈、完成与重开、归档与恢复。`project-views-catalogue-final2` 验证双版目录空状态、四类计数、按代号搜索和清除，候选加测 320 读者直接写请求 403、子项目继承读取及真实撤权后消失。`project-views-catalogue-base3` 保留候选修复前的缺失和计数错位截图。[旧入口](../../tools/rewrite/routes/test.mjs) · [项目脚本](../../web/tests/projects.mjs) · [项目目录对照](PROJECT-VIEWS.md)
 - `project-views-virtual-catalogue-final3` 在双版验证收藏、八个私人筛选及目录正式项目计数。活动/全部显示独立分区，搜索同时查两区，完成/归档隐藏分区，渲染未新增筛选详情读取。另一账户读取返回 403，候选 320 保留返回页码和键盘焦点。[目录的虚拟项目](PROJECT-VIEWS.md)
 - `project-views-background-final5` 通过双版 1440/390 本地背景上传、原字节核对、重载预览及确认移除。项目和目录再次打开后均无该背景。图库正式授权、配额与外网仍未验。[项目背景对照](PROJECT-VIEWS.md) · [隔离媒体联测](MEDIA-FLOWS.md)
+- `project-background-after3` 候选两宽在实际上传回执丢失后停写，第一次核对 503 后明确重读，预览保留另一客户端写入的原字节。旧确认框删除收到 412，撤权实际 403 后清除预览和对象 URL。`project-entry-after2` 双版实测 1440 目录内、390 新建深链。候选丢失实际 201 后，同一页面重新打开相同输入只核对一次授权目录，重试可读正确项目，另一账号被拒。原候选确实重复创建，见前后截图。[背景与新建](PROJECT-VIEWS.md)
 - `project-views-layouts-final1` 通过双版键盘调序和刷新读回、390 读者直接写入 403、删除视图后原有任务保留。候选一次实际 PATCH 后丢失确认，界面停写，点击刷新后从服务器显示新位置。旧版拖拽手势未纳入此轮，W065 保持局部。[视图管理对照](PROJECT-VIEWS.md)
 
 ### E091、E096 侧栏收藏与跨视图更新
@@ -473,9 +474,13 @@ gate127 的真实看板详情再验 E132。断网及重连后核验遇 503 时�
 - E040 的 `dual-dayboard176c-chromium` 用 Chromium 1440 复验双版英文亮色和中文暗色。项目列表切看板、进入任务，再依次返回原看板和列表，全程维持同一文档和账户主题。候选还按每一站的实测对比度核对前景与底色。[外观联测](APPEARANCE-FLOWS.md)
 - E037 的 `account-flow-native-layout-{320h,390h,844h}` 在真实双版站点借助 Chromium 和应用桥替身，分别检查两个竖屏和一个横屏的设置子页、笔记输入、看板任务、返回和复制弹窗。应用通知另在 390 复验。实体 Android、折叠屏、系统栏与软键盘仍需设备测试。[Android 布局与通知](ANDROID.md)
 - E037 的 `board-task-toolbar-after1` 检查任务详情 320 英文、中文及英文根字号 125% 的五项辅助操作同排，390 保留完整订阅文字。Tab 和反向 Tab 可显示完整提示，按空格实际取消订阅，图标及状态与接口一致。同构建 `account-flow-native-toolbar-{320,390}-c` 各用 Chromium 的应用桥替身和真实站点复验周边操作，两组退出 0。[看板流程](BOARD-FLOWS.md)
-- W051、E105 与 W052、E117 的 `calendar-flow-{schedule,upcoming}-verified` 通过双版真实选时段、权限和夏令时边界。候选关闭新建弹窗回出发时间格的焦点，手机可明确开启拖选。`calendar-flow-density-readable` 双版验证 320 中文缩放下的两组拥挤日程和两分钟任务。W006、E034 的 `calendar-flow-workspace-verified` 与 `workspace-deadline-after` 分别通过账号主题覆盖、抽屉键盘返焦和候选窄屏截止日期完整显示，场景使用 Chromium 模拟触屏。[日历流程](CALENDAR-UX.md) · [工作台流程](DASHBOARD-CHECKS.md)
+- W051、E105 与 W052、E117 的 `calendar-flow-{schedule,upcoming}-verified` 通过双版真实选时段、权限和夏令时边界。候选关闭新建弹窗回出发时间格的焦点，手机可明确开启拖选。`calendar-flow-density-readable` 双版验证 320 中文缩放下的两组拥挤日程和两分钟任务。390 双版实际转换并清除全天日期，独立截止日期保留。候选离线切换未缓存的日期时等待连接，重连只读一次，后续 503 可主动重读。近期任务双版实际从 51 到 50，末页完成仅一次写入、范围保留、只读写入实际 403。[日历流程](CALENDAR-UX.md)
+- W006、E034 的 `calendar-flow-workspace-verified` 与 `workspace-deadline-after` 分别通过账号主题覆盖、抽屉键盘返焦和候选窄屏截止日期完整显示。`calendar-flow-workspace-empty-h` 在 320 双版实际新建项目，第一条任务后隐藏导入。场景使用 Chromium 模拟触屏，未执行导入。[工作台流程](DASHBOARD-CHECKS.md)
 - E006、E014 补候选 1440 Chromium 与 390 WebKit 星图读写审批、真实私有条目拒绝与双客户端 409 保稿。.81 Chromium 同两宽度使用回执夹具配合真实读取和 409。E015 补候选两引擎跨标签历史未读复核，真实回执和草稿均保留。`arona-legacy-unread1` 的 .81 真实后台回复和回执均通过，跨标签返回的旧角标要重载才消失。可见性事件由测试驱动。E064 补两版 320 首发中编辑下一稿，候选在回执不明后用真实 SSE 和查询核对原稿只送一次。[阿罗娜联测](ARONA-LIVE.md)、[横屏未读](ARONA-LANDSCAPE.md)、[连续编辑](ARONA-PENDING-DRAFT.md)
-- E010 的 `arona-note-create-live{1,2}` 在候选 1440 Chromium 与 390 WebKit 验证空库真实创建。拒绝不写不重读，批准只重读一次并显示首篇，原文档保留。`arona-note-delete-live{3,4}` 在 390 两引擎验证实际删除、未提交文字恢复与 Markdown 下载、普通 404、换号和越权拒绝。干净编辑器关闭，邻记录没有冗余读取。旧版用例的模型审批使用夹具；仍需完整重演新草稿默认模块和诊断目录的原始断言。[阿罗娜联测](ARONA-LIVE.md)
+- E010 的 `arona-note-create-live{1,2}` 在候选 1440 Chromium 与 390 WebKit 验证空库真实创建。拒绝不写不重读，批准只重读一次并显示首篇，原文档保留。`arona-note-delete-live{3,4}` 在 390 两引擎验证实际删除、未提交文字恢复与 Markdown 下载、普通 404、换号和越权拒绝。干净编辑器关闭，邻记录没有冗余读取。`arona-note-off-live{2,3}` 在候选桌面和触屏验证新草稿默认只读，关闭时六项笔记工具均从真实模型目录消失，直接读写被拒且零审批。旧版用例的模型审批使用夹具。[阿罗娜联测](ARONA-LIVE.md)
+- W003、E009 的 `arona-configuration-live{2,3}` 候选 Chromium 1440 与 WebKit 390 实际选择模型、外部工具和场景，键盘从嵌套设置逐层返回焦点，切换会话保留各自设置和草稿。E013 的 `arona-runtime-timeline-live{6,7}` 两宽真实自动压缩后复用摘要，同一回合两只读子代理并发，失败反馈与精确累计重载保留，展开面板无重叠。旧版相应用例用夹具，未测试本轮压缩附件计数和实体触屏。[会话设置](ARONA-CONFIGURATION.md) · [运行联测](ARONA-LIVE.md)
+- W028、E152 双版 320 用独立账号实际验证姓名和完整邮箱隐私开关。关闭后已知用户名仍可匹配。W019、E154 在 gate193 的两标签验证推送目标真正改变，旧版本试投收到 412，零发送记录，读取最新配置后需要主动重试。推送使用隔离回环地址，未接实体设备。[账户](ACCOUNT-FLOWS.md) · [通知](NOTICE-FLOWS.md)
+- E131 的 `task-duplicate-after1` 双版验证 1440 及 390 的实际复制。候选丢失真实 201 后，返回原任务仍暂停复制，主动重读才可查看真实关联副本，邻任务入口独立。恢复状态限当前文档的登录会话。[任务专项](TASK-FOLLOW.md)
 - E008 的 `arona-parallel-live{3,4}` 在候选 Chromium 1440 和 WebKit 390 同时运行两个真实服务端回合，只改授权项目。另一个项目的同名任务与看板没有重读，原详情节点、未发草稿和两份结果均保持。`arona-parallel-compact-live{1,2}` 验证实际压缩时原输入保持可编辑，另一会话独立流式回复，原会话采用真实摘要后才提交草稿。`arona-task-completion-reads{3,4}` 在候选两个浏览器的 1440 各测实际新增和完成，分别各读一次栏目首屏集合及已加载第二页。重开含新增、完成及删除回执的旧会话时，任务、项目和标签零重读，之后的手工改动保留。这些候选链路使用隔离 TLS 模型，.81 的对话和回执原规格使用夹具。[阿罗娜联测](ARONA-LIVE.md)
 - E008 的 `arona-board-background-live{3,4}` 在两个候选浏览器的 1440 从完整对话直接返回原看板，全程没开浮窗。真实后台改名在最终答复前已经显示，只读取一次首屏集合，零会话目录读取，原栏目节点和文档维持。真实 SSE 随后结束。[阿罗娜联测](ARONA-LIVE.md)
 - E011 的 `arona-web-background-live{3,4}` 在候选 Chromium 与 WebKit 1440／320 使用受控网页来源和快照，核对本地预览、域名、批准或拒绝和零外部请求，并经真实 Rust 服务拒绝回环和无来源编号。真实背景存储及文件字节使用上传原件验证；普通网页下载成功由应用级网络替身覆盖。[阿罗娜联测](ARONA-LIVE.md)
