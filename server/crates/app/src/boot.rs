@@ -41,6 +41,7 @@ async fn complete_router_starts_and_scopes_the_ui_fallback() {
             ("/api/v2/info", StatusCode::OK),
             ("/api/v2/health", StatusCode::INTERNAL_SERVER_ERROR),
             ("/health", StatusCode::INTERNAL_SERVER_ERROR),
+            ("/ready", StatusCode::SERVICE_UNAVAILABLE),
             ("/api/v2/tasks/42/comments", StatusCode::UNAUTHORIZED),
             ("/api/v2/not-a-route", StatusCode::NOT_FOUND),
             (

@@ -9,6 +9,6 @@ WORKDIR /srv/astering
 USER 10001:10001
 EXPOSE 3456
 STOPSIGNAL SIGTERM
-HEALTHCHECK --interval=15s --timeout=4s --retries=4 --start-period=5s CMD ["bash","-euc","exec 3<>/dev/tcp/127.0.0.1/3456; printf 'GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3; read -r proto code info <&3; test \"$code\" = 200"]
+HEALTHCHECK --interval=15s --timeout=4s --retries=4 --start-period=5s CMD ["bash","-euc","exec 3<>/dev/tcp/127.0.0.1/3456; printf 'GET /ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3; read -r proto code info <&3; test \"$code\" = 200"]
 ENTRYPOINT ["/usr/local/bin/astering"]
 CMD ["serve"]

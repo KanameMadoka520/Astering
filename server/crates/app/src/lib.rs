@@ -339,6 +339,7 @@ impl Application {
         let api = Router::new()
             .merge(specification::routes(self))
             .route("/health", get(health::check).with_state(self.clone()))
+            .route("/ready", get(health::ready).with_state(self.clone()))
             .route(
                 "/feeds/notifications.atom",
                 get(notifications::feed).with_state(self.clone()),

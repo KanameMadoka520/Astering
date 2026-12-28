@@ -103,6 +103,31 @@ pub(super) async fn verify(db: &mut PgConnection) -> Check<()> {
     Ok(())
 }
 
+/// Fast signal for a load balancer. Do not run full catalog audits, migrations
+/// or take the upgrade lock on a public HTTP request. The deployment still
+/// runs the strict status command before replacing a process.
+pub(super) async fn serving(db: &sqlx::PgPool) -> bool {
+    let rows = sqlx::query_as::<_, (String, String)>(
+        "SELECT version,digest FROM public.astering_schema_versions
+         WHERE NOT current_setting('transaction_read_only')::boolean
+           AND has_table_privilege('public.users', 'SELECT')
+           AND has_table_privilege('public.sessions', 'SELECT')
+           AND has_table_privilege('public.projects', 'SELECT')
+           AND has_table_privilege('public.tasks', 'SELECT')
+           AND has_table_privilege('public.files', 'SELECT')
+         ORDER BY version LIMIT $1",
+    )
+    .bind((CHANGES.len() + 1) as i64)
+    .fetch_all(db)
+    .await;
+    rows.is_ok_and(|rows| {
+        rows.len() == CHANGES.len()
+            && CHANGES.iter().zip(rows).all(|(change, (key, digest))| {
+                key == change.key && Dialect::installed(change, &digest).is_ok()
+            })
+    })
+}
+
 async fn revision(db: &mut PgConnection) -> Check<usize> {
     let rows = if exists(db, "astering_schema_versions").await? {
         sqlx::query_as::<_, (String, String)>(

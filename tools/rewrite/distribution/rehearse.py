@@ -79,6 +79,8 @@ def inspect_service(docker, compose, project, image):
 def read_assets(origin, record):
     with requests.Session() as client:
         client.trust_env = False
+        ready = client.get(origin + "/ready", timeout=5, allow_redirects=False)
+        check(ready.status_code == 200 and not ready.content, "Application not ready")
         for path in (
             "index.html",
             "web-version.json",
@@ -225,7 +227,11 @@ def execute(work, args):
             check(migrate("status") == "empty", "New project did not start with a blank database")
             migrate("init")
             status = migrate("status")
-            check(status and status != "empty", "Schema creation failed")
+            versions = re.fullmatch(r"base=\.81 revisions=(\d+)/(\d+) action=status", status)
+            check(
+                versions and int(versions[1]) > 0 and versions[1] == versions[2],
+                "Schema creation failed",
+            )
             print("PASS initialized fresh private database")
             compose(*up, "candidate")
             origin, first = inspect_service(docker, compose, job, image)
