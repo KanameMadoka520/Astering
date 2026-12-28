@@ -50,13 +50,19 @@ tools/rewrite/lab run flock "$L/interactive.lock" nice -n15 python3 -Bu tools/re
 
 390 触屏通过真实个人筛选混合本人任务与读者项目的任务。两版允许完成本人的任务，保留只读任务及其状态，来源项目拥有者复读确认只读任务未改变。真实撤权后再次读看板，旧卡移除，而且原读者直接读取被拒。测试仅在临时库补入旧专案使用的手动列位置。证据各含 1440 规则列和 390 混合权限截图。使用 [board_parity_hierarchy.py](../../tools/rewrite/board_parity_hierarchy.py) 的 `--case columns`，参数为新证据目录和候选构建目录。未覆盖实体设备及其他引擎。
 
-## E113 列表中的直属上级
+## E113 任务层级与解除关系
 
 `board-hierarchy-relations-base2` 中 `.81` 的两种宽度可直接打开任一直属上级；修复前的候选只有无操作的 `Parents 2`，截图留在 `candidate/parents-in-list-1440.png`。候选列表为单项提供打开按钮，多项放在可展开的父项列表里。名称取自已授权关系。对源任务可访问、父项不可访问的旧关系，真实读取返回 403 或 404，UI 未显示名称或入口。
 
 `board-hierarchy-relations-final3` 双版均退出 0。1440 键盘、390 触屏打开第二父项，候选按 Escape 返回来源标题。子项只出现一次，收起主要分组后普通关联保持在原层。标记孙项完成后，直接进度更新，中间任务维持未完成；320 及不同引擎未复跑。生产构建与类型检查见 `board-hierarchy-build3`，Svelte 零错误和零警告。使用同一 runner 的 `--case relations`。
 
-旧 [任务层级用例](../../frontend/tests/e2e/task/hierarchy.spec.ts)还要求从打开的看板详情实际解除父子关系，关闭后背景看板立即清掉层级标记，并在冷重载后保持。已有脚本在详情验证真实断联及双向读取，也分别覆盖三类视图的展开，但没有双版同文档断联的整条看板链。该组合仍待独立复验。
+同一 `relations` 用例在 `board-unlink-relations2` 双版 1440／390 补齐跨视图组合。列表中实际标记孙项完成，独立读取确认中间任务仍未完成。看板及表格的子项摘要均展开该孙项且地址不变。表格重载后仍显示同一完成数。只可访问现有项目的账号在使用实际被拒的第三父项关联时看不到私有名称。两版各附 `hierarchy-board-{1440,390}.png` 和 `hierarchy-table-{1440,390}.png`，均退出 0。
+
+旧 [任务层级用例](../../frontend/tests/e2e/task/hierarchy.spec.ts)要求从打开的看板详情解除父子关系，关闭后背景看板立即清掉层级标记，并在冷重载后保持。`board-unlink-original1` 的旧候选在点开卡内子任务摘要后误开详情。该轮 `.81` 使用的旧按钮测试定位器不存在，换用实际可访问按钮名称后通过。
+
+`board-unlink-final1` 在隔离 `.81` 和 gate194 的 Chromium 1440／390 均退出 0。点开表格、看板内的原生子任务摘要可以看见子项。桌面 Ctrl 点击展开控件只切换摘要，Enter 正常打开。390 实际模拟触屏点击候选摘要的图标子元素，仍停在原看板地址。取消解除时两条关系记录和网络写入均未改变，确认后仅有一次 `DELETE` 204。Escape 回同一文档和原看板地址，候选保留原卡节点并复原标题焦点。看板立即清除这一对子项标记，冷重载及对应表格同样无旧摘要。两条原任务、任务所属项目、未完成状态和另一对无关任务的双向关系均由独立接口读回确认。
+
+复跑使用 [board_parity_hierarchy.py](../../tools/rewrite/board_parity_hierarchy.py) 的 `--case unlink`。截图位于 `$L/board-unlink-final1/{legacy,candidate}/`，包含解除前表格、确认框及返回后的看板。相同候选资产 `board-unlink-web1` 的 `board-unlink-card-regression1` 验证两版正常点卡体、Ctrl 点任务编号实际完成和触屏点击仍可用。`board-unlink-build1` 构建、Worker 类型、Svelte 检查和 26 项单测退出 0，Svelte 零错误零警告。此链路未在实体触屏和非 Chromium 引擎上执行。
 
 ## E087 封面随滚动读取
 

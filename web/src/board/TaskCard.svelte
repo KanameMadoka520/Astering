@@ -130,7 +130,7 @@
 			drag.suppress || board.mask || row.context || editing || event.defaultPrevented || event.shiftKey || event.altKey
 		)
 			return
-		if (!(event.target instanceof Element) || event.target.closest('button,a,input,select,textarea,[contenteditable]'))
+		if (!(event.target instanceof Element) || event.target.closest('button,a,input,select,textarea,summary,[contenteditable]'))
 			return
 		if (event.ctrlKey || event.metaKey) toggleTask()
 		else if (document.getSelection()?.isCollapsed !== false) openTask()

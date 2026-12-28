@@ -85,8 +85,9 @@ def relations(origin, db):
         views = req(f'/projects/{source}')['views']
         list_view = next(row for row in views if row['view_kind'] == 'list')
         board_view = next(row for row in views if row['view_kind'] == 'kanban')
+        table_view = next(row for row in views if row['view_kind'] == 'table')
     return dict(source=source, view=list_view['id'], primary=primary, alternate=alternate,
-                board=board_view['id'], active=child, leaf=leaf, plain=plain, hidden=hidden)
+                board=board_view['id'], table=table_view['id'], active=child, leaf=leaf, plain=plain, hidden=hidden)
 
 
 def recurrence(origin, _db):
@@ -105,6 +106,24 @@ def recurrence(origin, _db):
         }, status=201)['id']
     return dict(project=project, view=view['id'], default=view['default_bucket_id'],
                 done=view['done_bucket_id'], weekly=weekly)
+
+
+def unlink(origin, _db):
+    req, owner = clients(origin + '/api', ('reader',))
+    with owner:
+        project = req('/projects', {'title': 'Read back a detached subtask'}, status=201)
+        views = {view['view_kind']: view for view in req(f"/projects/{project['id']}")['views']}
+        lane = views['kanban']['default_bucket_id']
+        path = f"/projects/{project['id']}/tasks/bulk"
+        tasks = req(path, {'tasks': [
+            {'title': title, 'bucket_id': lane}
+            for title in ('Parent work', 'Child work', 'Unchanged parent', 'Unchanged child')
+        ]}, status=201)['tasks']
+        parent, child, other, member = (row['id'] for row in tasks)
+        for root, leaf in ((parent, child), (other, member)):
+            req(f'/tasks/{root}/relations', {'other_task_id': leaf, 'relation_kind': 'subtask'}, status=201)
+    return dict(project=project['id'], board=views['kanban']['id'], table=views['table']['id'],
+                parent=parent, child=child, other=other, member=member)
 
 
 def speech(origin, _db):
@@ -235,7 +254,7 @@ def main():
     options.add_argument('output', type=Path)
     options.add_argument('web', type=Path)
     options.add_argument('--version', choices=('both', 'legacy', 'candidate'), default='both')
-    setups = {'columns': fixture, 'relations': relations, 'parent-hints': relations, 'recurrence': recurrence, 'speech': speech,
+    setups = {'columns': fixture, 'relations': relations, 'unlink': unlink, 'parent-hints': relations, 'recurrence': recurrence, 'speech': speech,
               'indicators': indicators, 'card-clicks': card_clicks, 'toolbar': toolbar, 'long-groups': long_groups}
     options.add_argument('--case', choices=tuple(setups), default='columns')
     args = options.parse_args()

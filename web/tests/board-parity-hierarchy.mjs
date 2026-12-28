@@ -174,7 +174,7 @@ async function relationLinks() {
 	for (const width of [1440, 390]) {
 		const owner = await actor(width)
 		const { page, read, press } = owner
-		const { source, view, primary, alternate, active, leaf, plain, hidden } = fixture
+		const { source, view, board, table, primary, alternate, active, leaf, plain, hidden } = fixture
 		const list = base + `/projects/${source}/${view}`
 		const direct = (id) => legacy
 			? page.locator('.tasks [data-task-id="' + id + '"]')
@@ -229,16 +229,170 @@ async function relationLinks() {
 		await expect(visible).toHaveCount(1)
 		await expect(descendants).toBeVisible()
 		const leaves = descendants.locator(legacy ? '.fancy-checkbox' : 'button.state')
-		if (width === 1440) {
-			await press(leaves)
-			await expect.poll(async () => (await read(task(leaf))).done).toBe(true)
-			await expect(child).toContainText(legacy ? 'Subtasks 1/1 done' : '1 / 1')
-			assert.equal((await read(task(active))).done, false)
-			await reopen(owner, leaf)
-		}
+		await press(leaves)
+		await expect.poll(async () => (await read(task(leaf))).done).toBe(true)
+		await expect(child).toContainText(legacy ? 'Subtasks 1/1 done' : '1 / 1')
+		assert.equal((await read(task(active))).done, false)
 		await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1)
+		const preview = (row) => row.locator('.subtasks-preview')
+		const boardPath = base + `/projects/${source}/${board}`
+		await page.goto(boardPath)
+		const boardChild = legacy ? page.locator(`.kanban .task[data-task-id="${active}"]`) : card(page, active)
+		await expect(boardChild).toBeVisible()
+		if (legacy) await expect(boardChild).toContainText('Parent: Launch plan')
+		else await expect(boardChild.getByRole('button', { name: 'Launch plan', exact: true })).toBeVisible()
+		await press(preview(boardChild).locator('summary'))
+		await expect(preview(boardChild)).toContainText('Review draft')
+		await expect(page).toHaveURL(boardPath)
+		await page.screenshot({ path: join(folder, 'hierarchy-board-' + width + '.png') })
+		const tablePath = base + `/projects/${source}/${table}`
+		const tableChild = legacy ? page.locator('tbody tr').filter({ has: names(page, 'Design work') })
+			: page.locator(`tbody tr[data-row="${active}"]`)
+		await page.goto(tablePath)
+		await expect(tableChild).toBeVisible()
+		if (legacy) await expect(tableChild).toContainText('Parent: Launch plan')
+		else await expect(tableChild.locator('button.title small')).toContainText('Launch plan')
+		await press(preview(tableChild).locator('summary'))
+		await expect(preview(tableChild)).toContainText('Review draft')
+		await expect(page).toHaveURL(tablePath)
+		await page.reload()
+		await expect(preview(tableChild).locator('summary')).toContainText(legacy ? 'Subtasks 1/1 done' : '1/1')
+		await page.screenshot({ path: join(folder, 'hierarchy-table-' + width + '.png') })
+		await reopen(owner, leaf)
 		await owner.ctx.close()
-		console.log(version, width, 'two visible parent destinations, private parent omitted, collapse and completion isolated PASS')
+		console.log(version, width, 'two visible parent destinations, private parent omitted; completed grandchild expands across list, board, and table PASS')
+	}
+}
+
+async function detachOnBoard() {
+	for (const width of [1440, 390]) {
+		const owner = await actor(width)
+		const { ctx, page, read, press, apiCall } = owner
+		const { project, board, table, parent, child, other, member } = fixture
+		const address = base + `/projects/${project}/${board}`
+		const root = page.locator(legacy ? '.kanban' : '[data-track]')
+		const item = (id) => legacy ? root.locator(`.task[data-task-id="${id}"]`) : card(root, id)
+		const parentCard = item(parent)
+		const childCard = item(child)
+		const title = parentCard.getByRole(legacy ? 'link' : 'button', { name: 'Parent work', exact: true })
+		const parentMarker = legacy ? '.task-hierarchy-summary' : '[data-parent-hint]'
+		const preview = (row) => row.locator('.subtasks-preview')
+		const modal = legacy ? page.locator('.task-view') : page.getByRole('dialog', { name: 'Task details', exact: true })
+		const path = `/api/v2/tasks/${parent}/relations/subtask/${child}`
+		const writes = []
+		const replies = []
+		function businessWrite(request) {
+			return ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method())
+				&& /^\/api\/v2\/(tasks|projects)(\/|$)/.test(new URL(request.url()).pathname)
+		}
+		page.on('request', (request) => {
+			if (businessWrite(request)) writes.push([request.method(), new URL(request.url()).pathname])
+		})
+		page.on('response', (response) => {
+			if (new URL(response.url()).pathname === path && response.request().method() === 'DELETE')
+				replies.push(response.status())
+		})
+		const links = (entry, kind) => (entry.related_tasks?.[kind] ?? []).map(({ id }) => id)
+		async function checkStored(detached) {
+			const [rootTask, childTask, unrelated, nearby] = await Promise.all([parent, child, other, member].map((id) => read(task(id))))
+			assert.deepEqual(links(rootTask, 'subtask'), detached ? [] : [child])
+			assert.deepEqual(links(childTask, 'parenttask'), detached ? [] : [parent])
+			assert.deepEqual(links(unrelated, 'subtask'), [member])
+			assert.deepEqual(links(nearby, 'parenttask'), [other])
+			assert.deepEqual([rootTask, childTask, unrelated, nearby].map(({ id }) => id), [parent, child, other, member])
+			assert([rootTask, childTask, unrelated, nearby].every(({ done, project_id }) => !done && project_id === project))
+		}
+		async function ready(locator) {
+			const retry = page.getByRole('button', { name: /Reload (this )?page|重新加载/ })
+				.or(page.locator('.kanban-view > .load-error').getByRole('button', { name: /^(Retry|重试)$/ }))
+				.filter({ visible: true }).first()
+			await expect(locator.or(retry).filter({ visible: true }).first()).toBeVisible()
+			if (await retry.isVisible()) await press(retry)
+			await expect(locator).toBeVisible()
+		}
+		try {
+			if (width === 390) {
+				await apiCall(task(parent) + '/relations', {
+					method: 'POST', data: { other_task_id: child, relation_kind: 'subtask' },
+				}, [201])
+			}
+			await checkStored(false)
+			const tableRow = page.locator('tbody tr').filter({
+				has: page.getByRole(legacy ? 'link' : 'button', { name: 'Parent work', exact: true }),
+			})
+			await page.goto(base + `/projects/${project}/${table}`)
+			await ready(tableRow)
+			await press(preview(tableRow).locator('summary'))
+			await expect(preview(tableRow)).toContainText('Child work')
+			await page.screenshot({ path: join(folder, 'table-subtask-before-unlink-' + width + '.png') })
+			await page.goto(address)
+			await ready(title)
+			await expect(childCard.locator(parentMarker)).toContainText('Parent work')
+			const summary = preview(parentCard).locator('summary')
+			await press(legacy ? summary : summary.locator('svg'))
+			await expect(preview(parentCard)).toContainText('Child work')
+			await expect(modal).toHaveCount(0)
+			await expect(page).toHaveURL(address)
+			if (width === 1440) {
+				await summary.click({ modifiers: ['ControlOrMeta'] })
+				await expect(preview(parentCard)).not.toHaveAttribute('open', '')
+				await summary.press('Enter')
+				await expect(preview(parentCard)).toHaveAttribute('open', '')
+				if (!legacy) await summary.locator('svg').dispatchEvent('click', { bubbles: true, ctrlKey: true })
+				assert.deepEqual(writes, [])
+				await expect(modal).toHaveCount(0)
+			}
+			await page.evaluate(() => (window.boardUnlinkDocument = true))
+			await title.evaluate((node) => (node.dataset.unlinkOrigin = 'original'))
+			await press(title)
+			await expect(modal).toBeVisible()
+			const remove = legacy ? modal.locator('.task-relations .remove') : modal.getByRole('button', { name: 'Unlink Child work', exact: true })
+			const prompt = legacy ? page.getByRole('dialog', { name: 'Delete Task Relation', exact: true }) : modal.locator('.links .composer')
+			await press(remove)
+			await expect(prompt).toContainText('Child work')
+			await press(prompt.getByRole('button', { name: 'Cancel', exact: true }))
+			await expect(prompt).toHaveCount(0)
+			assert.deepEqual(writes, [])
+			await checkStored(false)
+			await press(remove)
+			await expect(prompt).toContainText('Child work')
+			await page.screenshot({ path: join(folder, 'unlink-preview-' + width + '.png') })
+			const confirm = prompt.getByRole('button', { name: legacy ? 'Remove relation' : 'Confirm', exact: true })
+			if (width === 1440) {
+				await confirm.focus()
+				await confirm.press('Enter')
+			} else await press(confirm)
+			await expect.poll(() => replies).toEqual([204])
+			await expect(prompt).toHaveCount(0)
+			await expect(modal).toBeVisible()
+			await page.keyboard.press('Escape')
+			await expect(modal).toHaveCount(0)
+			await expect(page).toHaveURL(address)
+			assert(await page.evaluate(() => window.boardUnlinkDocument))
+			await expect(title).toBeVisible()
+			await expect(preview(parentCard)).toHaveCount(0)
+			await expect(childCard).toBeVisible()
+			await expect(childCard.locator(parentMarker)).toHaveCount(0)
+			await expect(preview(item(other))).toBeVisible()
+			if (!legacy) {
+				await expect(title).toHaveAttribute('data-unlink-origin', 'original')
+				await expect(title).toBeFocused()
+			}
+			await checkStored(true)
+			await page.screenshot({ path: join(folder, 'board-after-unlink-' + width + '.png') })
+			await page.reload()
+			await ready(title)
+			await expect(preview(parentCard)).toHaveCount(0)
+			await expect(childCard.locator(parentMarker)).toHaveCount(0)
+			await expect(preview(item(other))).toBeVisible()
+			await page.goto(base + `/projects/${project}/${table}`)
+			await ready(tableRow)
+			await expect(preview(tableRow)).toHaveCount(0)
+			assert.deepEqual(writes, [['DELETE', path]])
+			console.log(version, width, 'confirmed one actual unlink; both original records and unrelated relation persist, same-document board and reloaded table reflect the change')
+		} finally {
+			await ctx.close()
+		}
 	}
 }
 
@@ -945,6 +1099,7 @@ try {
 		await sourcePermissions()
 		await overlapping()
 	} else if (suite === 'relations') await relationLinks()
+	else if (suite === 'unlink') await detachOnBoard()
 	else if (suite === 'parent-hints') await boardParentHints()
 	else if (suite === 'recurrence') await recurringDrop()
 	else if (suite === 'speech') await boardSpeech()
