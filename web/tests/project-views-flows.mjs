@@ -32,9 +32,9 @@ async function actor(width, username = 'mapper') {
 	const { token } = await response.json()
 	const headers = { Authorization: 'Bearer ' + token }
 	async function send(path, options = {}) {
-		const { status = 200, ...init } = options
+		const { status = 200, headers: extraHeaders, ...init } = options
 		const type = init.method === 'PATCH' ? { 'Content-Type': 'application/json-patch+json' } : {}
-		const result = await ctx.request.fetch(api + path, { headers: { ...headers, ...type }, ...init })
+		const result = await ctx.request.fetch(api + path, { headers: { ...headers, ...type, ...extraHeaders }, ...init })
 		assert.equal(result.status(), status, (init.method ?? 'GET') + ' ' + path)
 		return result
 	}
@@ -1016,8 +1016,332 @@ async function layouts() {
 	console.log(version, 'keyboard move, persistent order, 390 reader and denied direct edit, confirmed delete retains project task PASS')
 }
 
+async function filterRail() {
+	const owner = await actor(1440, 'reader')
+	const { p, press, shot, create, send, read } = owner
+	const source = await project(owner, 'Sidebar filter source')
+	const title = 'Rail filter sentinel'
+	const rule = { filter: 'project = ' + source.path.split('/').at(-1) + ' && done = false' }
+	const filter = await create('/filters', { title, filters: rule })
+	const id = -filter.id - 1
+	const path = '/filters/' + filter.id
+	const projects = await read('/projects?per_page=50')
+	assert.ok(projects.items.some((project) => project.id === id && project.title === title))
+	const sidebar = p.getByRole('button', { name: 'Toggle sidebar', exact: true })
+	const rail = p.getByRole('region', { name: 'Saved filters', exact: true })
+	const legacyItems = p.locator('.list-menu .navigation-item').filter({ hasText: title })
+	const star = rail.getByRole('button', { name: 'Favorite filter · ' + title, exact: true })
+	const ensureRail = async () => {
+		if (legacy) {
+			await expect(legacyItems.first()).toBeVisible()
+			return
+		}
+		await expect(sidebar).toBeVisible()
+		if ((await sidebar.getAttribute('aria-expanded')) !== 'true') await press(sidebar)
+	}
+	let reads = 0
+	const writes = []
+	p.on('request', (request) => {
+		if (new URL(request.url()).pathname !== '/api/v2' + path) return
+		if (request.method() === 'GET') reads++
+		if (request.method() === 'PATCH') writes.push(request.method())
+	})
+	await openPage(p, base + '/projects', p.getByRole('heading', { name: /^Projects/ }))
+	await ensureRail()
+	let oldStar = legacyItems.first().locator('.favorite')
+	if (legacy) await legacyItems.first().hover()
+	else {
+		try {
+			await expect(star).toBeVisible()
+		} catch (error) {
+			await shot('filters-rail-missing')
+			console.log(version, 'private filter exists in authorized catalog response but has no sidebar item')
+			throw error
+		}
+		assert.equal(reads, 0)
+		await star.focus()
+	}
+	const saved = p.waitForResponse((response) =>
+		response.request().method() === 'PATCH' && new URL(response.url()).pathname === '/api/v2' + path)
+	if (legacy) await press(oldStar)
+	else await p.keyboard.press('Enter')
+	assert.ok((await saved).ok())
+	await expect.poll(async () => (await read(path)).is_favorite).toBe(true)
+	if (legacy) await expect(legacyItems.locator('.favorite.is-favorite')).toHaveCount(2)
+	else {
+		await expect(star).toHaveAttribute('aria-pressed', 'true')
+		await expect(star).toBeFocused()
+		assert.equal(writes.length, 1)
+	}
+	await p.reload()
+	await ensureRail()
+	if (legacy) {
+		await expect(legacyItems.locator('.favorite.is-favorite')).toHaveCount(2)
+		await legacyItems.first().hover()
+		oldStar = legacyItems.first().locator('.favorite.is-favorite')
+		await press(oldStar)
+		await expect(legacyItems.locator('.favorite:not(.is-favorite)')).toHaveCount(1)
+	} else {
+		await expect(star).toHaveAttribute('aria-pressed', 'true')
+		await press(rail.getByRole('link', { name: title, exact: true }))
+		await expect(p).toHaveURL(new RegExp('/projects/' + id + '(?:/[0-9]+)?$'))
+		await expect(rail.getByRole('link', { name: title, exact: true })).toHaveAttribute('aria-current', 'page')
+		await expect(p.locator('main .ba-project').filter({ hasText: title })).toBeVisible()
+		await press(p.getByRole('button', { name: 'Mask for screenshot', exact: true }))
+		await expect(p.getByRole('dialog', { name: 'Private screenshot preview' })).toBeVisible()
+		await expect(rail).toHaveCount(0)
+		await p.keyboard.press('Escape')
+		await expect(rail.getByRole('link', { name: title, exact: true })).toBeVisible()
+		await p.goBack()
+		await expect(p).toHaveURL(base + '/projects')
+		let realStatus
+		await p.route('**/api/v2' + path, async (route) => {
+			if (route.request().method() !== 'PATCH' || realStatus !== undefined) return route.continue()
+			realStatus = (await route.fetch()).status()
+			await route.abort('failed')
+		})
+		await press(star)
+		const feedback = rail.getByRole('alert').filter({ hasText: 'Could not confirm the favorite' })
+		await expect(feedback).toBeVisible()
+		assert.equal(realStatus, 200)
+		await expect(star).toHaveAttribute('aria-disabled', 'true')
+		assert.equal(writes.length, 2)
+		await star.evaluate((node) => node.click())
+		assert.equal(writes.length, 2)
+		await press(feedback.getByRole('button', { name: 'Refresh filters', exact: true }))
+		await expect(feedback).toHaveCount(0)
+		await expect(star).toHaveAttribute('aria-pressed', 'false')
+	}
+	await expect.poll(async () => !!(await read(path)).is_favorite).toBe(false)
+	if (!legacy) {
+		const other = await actor(320, 'mapper')
+		await other.send(path, { status: 403 })
+		await other.p.goto(base + '/projects')
+		await other.press(other.p.locator('[data-open-navigation]'))
+		await expect(other.p.getByRole('dialog', { name: 'Navigation' })).not.toContainText(title)
+		await other.ctx.close()
+		const stored = await read(path)
+		await send(path, {
+			method: 'DELETE', status: 204, headers: { 'X-Astering-Filter-Updated': stored.updated },
+		})
+		await press(star)
+		await expect(rail.getByRole('alert')).toContainText('This filter is unavailable')
+		await expect(rail.getByRole('link', { name: title, exact: true })).toHaveCount(0)
+		assert.equal(writes.length, 2)
+	}
+	await shot('filters-sidebar-desktop')
+	await owner.ctx.close()
+	console.log(version, 'sidebar real favorite and unfavorite, reload, private scope PASS')
+
+	if (legacy) return
+	const mobile = await actor(320, 'reader')
+	const min = await mobile.create('/filters', { title: 'Second page filter', filters: rule })
+	for (let i = 0; i !== 7; i++) await mobile.create('/filters', { title: 'Nearby rule ' + i, filters: rule })
+	await mobile.p.goto(base + '/projects')
+	const open = mobile.p.locator('[data-open-navigation]')
+	const nav = mobile.p.getByRole('dialog', { name: /^(Navigation|导航)$/ })
+	const filters = nav.getByRole('region', { name: 'Saved filters', exact: true })
+	await mobile.press(open)
+	await expect(filters.locator('[data-filter-star]')).toHaveCount(6)
+	await mobile.press(filters.getByRole('button', { name: 'Next filters', exact: true }))
+	const mobileStar = filters.getByRole('button', { name: 'Favorite filter · Second page filter', exact: true })
+	await expect(mobileStar).toBeVisible()
+	await mobile.press(nav.getByRole('button', { name: 'Close', exact: true }))
+	await mobile.press(open)
+	await expect(mobileStar).toBeVisible()
+	assert.ok((await mobileStar.boundingBox()).height >= 44)
+	await mobile.press(mobileStar)
+	await expect(mobileStar).toHaveAttribute('aria-pressed', 'true')
+	await expect(filters.locator('[data-filter-star]')).toHaveCount(6)
+	assert.equal((await mobile.read('/filters/' + min.id)).is_favorite, true)
+	await mobile.shot('filters-sidebar-mobile')
+	await mobile.press(nav.getByRole('button', { name: 'Close', exact: true }))
+	await mobile.p.evaluate(() => (globalThis.initialDocument = true))
+	await mobile.press(mobile.p.locator('.identity'))
+	await mobile.press(mobile.p.getByRole('button', { name: 'Remember and switch', exact: true }))
+	await expect(mobile.p.locator('#password')).toBeVisible()
+	await expect(filters).toHaveCount(0)
+	await mobile.p.locator('input[autocomplete=username]').fill('mapper')
+	await mobile.p.locator('#password').fill(password)
+	await mobile.press(mobile.p.getByRole('button', { name: 'Sign in', exact: true }))
+	await expect(open).toBeVisible()
+	assert.ok(await mobile.p.evaluate(() => globalThis.initialDocument))
+	await mobile.press(open)
+	await expect(nav).not.toContainText('Second page filter')
+	await expect(nav).not.toContainText('Nearby rule')
+	await mobile.ctx.close()
+	console.log(version, '320 real tap and saved page, six rows mounted, favorite returns to first page, same-document account switch PASS')
+}
+
+async function savedHierarchy() {
+	for (const [width, parentPriority, childPriority] of [[1440, 5, 1], [320, 1, 5]]) {
+		const owner = await actor(width, 'reader')
+		const { p, read, send, create, shot } = owner
+		const source = await project(owner, 'Hierarchy source ' + width)
+		const parent = await create(source.path + '/tasks', { title: 'Priority parent ' + width, priority: parentPriority })
+		const child = await create(source.path + '/tasks', { title: 'Priority child ' + width, priority: childPriority })
+		await send('/tasks/' + parent.id + '/relations', {
+			method: 'POST', status: 201,
+			data: { relation_kind: 'subtask', other_task_id: child.id },
+		})
+		const rule = 'project = ' + source.path.split('/').at(-1) + ' && done = false && priority = 5'
+		const filter = await create('/filters', {
+			title: 'Priority filter ' + width,
+			filters: { filter: rule, filter_include_nulls: false, s: '' },
+		})
+		const projection = '/projects/' + (-filter.id - 1)
+		const virtual = await read(projection)
+		const list = virtual.views.find((item) => item.view_kind === 'list')
+		assert.ok(list)
+		const parentLink = legacy
+			? p.locator('.tasks .task-link').filter({ hasText: parent.title })
+			: p.locator('[data-open="' + parent.id + '"]')
+		const childLink = legacy
+			? p.locator('.tasks .task-link').filter({ hasText: child.title })
+			: p.locator('[data-open="' + child.id + '"]')
+		await openPage(p, base + projection + '/' + list.id, childLink)
+		await expect(childLink).toBeVisible()
+		await expect(childLink).toHaveCount(1)
+		await expect(parentLink).toHaveCount(parentPriority === 5 ? 1 : 0)
+		if (legacy) {
+			await expect(p.locator('.subtask-nested .task-link').filter({ hasText: child.title }))
+				.toHaveCount(parentPriority === 5 ? 1 : 0)
+		} else {
+			const childRow = p.locator('[data-row="' + child.id + '"]')
+			const depth = await childRow.evaluate((node) => node.style.getPropertyValue('--depth'))
+			assert.equal(depth, parentPriority === 5 ? '1' : '0')
+		}
+		await shot('saved-hierarchy')
+		await p.reload()
+		await expect(childLink).toHaveCount(1)
+		await expect(parentLink).toHaveCount(parentPriority === 5 ? 1 : 0)
+		const viewer = await actor(width, 'mapper')
+		await viewer.send('/filters/' + filter.id, { status: 403 })
+		await viewer.ctx.close()
+		await owner.ctx.close()
+		console.log(version, width, parentPriority === 5 ? 'non-matching child nested once' : 'matching child at root, parent hidden', 'PASS')
+	}
+}
+
+async function savedProjection() {
+	const { source, target, task, virtual, fakeBoard } = JSON.parse(process.env.APP_PROJECTION_FIXTURE)
+	for (const value of [source, target, task, virtual, fakeBoard]) assert.ok(Number.isSafeInteger(value))
+	const owner = await actor(1440, 'reader')
+	const { p, read, send, press, shot } = owner
+	const sourcePath = '/projects/' + source
+	const filterPath = '/projects/' + virtual
+	const favoritePath = '/projects/-1/-1'
+	const sourceView = (await read(sourcePath)).views.find((view) => view.view_kind === 'kanban')
+	const filterView = (await read(filterPath)).views.find((view) => view.view_kind === 'kanban')
+	assert.ok(sourceView && filterView)
+	const sourceBoard = sourcePath + '/' + sourceView.id
+	const filterBoard = filterPath + '/' + filterView.id
+	const sourceApi = sourcePath + '/views/' + sourceView.id + '/buckets/tasks'
+	const filterApi = filterPath + '/views/' + filterView.id + '/buckets/tasks'
+	const favoriteBoard = '/projects/-1/views/' + fakeBoard + '/buckets/tasks'
+	const bucketItem = async (path) => (await read(path)).items.flatMap((bucket) => bucket.tasks ?? []).find((item) => item.id === task)
+	const favoriteTitle = async () => {
+		if (legacy) return (await bucketItem(favoriteBoard))?.title
+		const favorites = await read('/projects/-1/views/-1/tasks')
+		return favorites.items.find((item) => item.id === task)?.title
+	}
+	const detail = p.getByRole('dialog', { name: 'Task details', exact: true })
+	const record = (title, board = false) => legacy
+		? p.locator(board ? '.kanban .bucket .tasks .task' : '.tasks .task').filter({ hasText: title })
+		: p.locator('[data-open="' + task + '"]').filter({ hasText: title })
+	const oldTitle = 'Before projection edit'
+	const favoriteEdit = 'Edited from Favorites'
+	const filteredEdit = 'Edited from saved Kanban'
+	async function rename(old, next, board = false) {
+		const tile = record(old, board)
+		await expect(tile).toBeVisible()
+		await press(legacy ? tile.getByText(old, { exact: true }) : tile)
+		if (legacy) {
+			const heading = p.locator('.task-view h1[contenteditable]')
+			await heading.fill(next)
+			await heading.press('Enter')
+		} else {
+			await press(detail.getByRole('button', { name: 'Rename', exact: true }))
+			const heading = detail.getByLabel('Task title')
+			await heading.fill(next)
+			await heading.press('Enter')
+			await expect(detail.getByRole('heading', { name: next, exact: true })).toBeVisible()
+			await press(detail.getByRole('button', { name: 'Close', exact: true }).first())
+		}
+		await expect.poll(async () => (await read('/tasks/' + task)).title).toBe(next)
+	}
+
+	if (!legacy) await send(favoriteBoard, { status: 403 })
+	await openPage(p, base + favoritePath, record(oldTitle))
+	await rename(oldTitle, favoriteEdit)
+	assert.equal(await favoriteTitle(), favoriteEdit)
+	if (legacy) await openPage(p, base + favoritePath, record(favoriteEdit))
+	await expect(record(favoriteEdit)).toBeVisible()
+	await p.reload()
+	await expect(record(favoriteEdit)).toBeVisible()
+	await expect(record(oldTitle)).toHaveCount(0)
+	await shot('favorite-edit')
+
+	await openPage(p, base + filterBoard, record(favoriteEdit, true))
+	await rename(favoriteEdit, filteredEdit, true)
+	assert.equal((await bucketItem(filterApi))?.title, filteredEdit)
+	assert.equal(await favoriteTitle(), filteredEdit)
+	assert.equal((await bucketItem(sourceApi))?.title, filteredEdit)
+	if (legacy) await openPage(p, base + filterBoard, record(filteredEdit, true))
+	await expect(record(filteredEdit, true)).toBeVisible()
+	await p.reload()
+	await expect(record(filteredEdit, true)).toBeVisible()
+	await expect(record(favoriteEdit, true)).toHaveCount(0)
+	await shot('saved-board-edit')
+
+	await openPage(p, base + sourceBoard, record(filteredEdit, true))
+	await press(record(filteredEdit, true))
+	if (legacy) {
+		await press(p.locator('.task-view .action-buttons .button').filter({ hasText: /^Move$/ }))
+		const targetInput = p.locator('.task-view .content.details .field .multiselect.control .input-wrapper input')
+		await targetInput.click()
+		await targetInput.pressSequentially('Projection destination', { delay: 20 })
+		await press(p.locator('.task-view .content.details .field .multiselect.control .search-results > *').first())
+		await expect(p.locator('.global-notification')).toContainText('Success')
+		await p.goBack()
+	} else {
+		await press(detail.getByRole('button', { name: 'Move to project', exact: true }))
+		const move = p.getByRole('dialog', { name: 'Move to project', exact: true })
+		await move.getByRole('searchbox', { name: 'Find destination' }).fill('Projection destination')
+		await move.getByRole('radio', { name: /Projection destination/ }).check()
+		await press(move.getByRole('button', { name: 'Move task', exact: true }))
+	}
+	await expect(p).toHaveURL(base + sourceBoard)
+	await expect(p.locator(legacy ? '.kanban .bucket' : '.ba-board').first()).toBeVisible()
+	await expect(record(filteredEdit, true)).toHaveCount(0)
+	assert.equal(await bucketItem(sourceApi), undefined)
+	const stored = await read('/tasks/' + task)
+	assert.equal(stored.project_id, target)
+	assert.equal(stored.is_favorite, true)
+	if (!legacy) {
+		const sidebar = p.getByRole('button', { name: 'Toggle sidebar', exact: true })
+		if ((await sidebar.getAttribute('aria-expanded')) !== 'true') await press(sidebar)
+	}
+	const favoriteLink = legacy
+		? p.locator('li[data-project-id="-1"] .list-menu-link').first()
+		: p.locator('#rail a[href="/projects/-1"]').first()
+	await press(favoriteLink)
+	await expect(record(filteredEdit)).toBeVisible()
+	await p.reload()
+	await expect(record(filteredEdit)).toBeVisible()
+	await shot('favorite-after-move')
+	await p.goto(base + sourceBoard)
+	await expect(p.locator(legacy ? '.kanban .bucket' : '.ba-board').first()).toBeVisible()
+	await expect(record(filteredEdit, true)).toHaveCount(0)
+	await owner.ctx.close()
+	console.log(version, 'favorite list and saved Kanban editing, raw stored responses, real move and refresh PASS')
+}
+
 try {
-	await { gantt, table, list, listperf, privacy, catalogue, background, layouts }[suite]()
+	await {
+		gantt, table, list, listperf, privacy, catalogue, background, layouts,
+		filterrail: filterRail, hierarchy: savedHierarchy, projection: savedProjection,
+	}[suite]()
 	assert.deepEqual(external, [])
 } finally {
 	await browser.close()

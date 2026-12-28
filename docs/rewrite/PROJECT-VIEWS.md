@@ -59,9 +59,27 @@
 
 `project-views-background-final5` 双版 Chromium 1440 和 390 像素均通过。从项目菜单进入设置，上传本机合成 PNG，实际背景接口回读的字节与文件一致。关闭设置后重载项目，项目背景仍可见。进入目录后确认旧版卡片背景、新版展开的项目预览均显示该图片。实际移除后，两个页面重新打开均没有旧背景，项目接口也不再返回背景信息。候选确认框取消时原图仍可见。移除前后的截图为 `background-{before,after}-removal-{1440,390}.png`。首次脚本的旧关闭按钮定位过宽，随后也误选了目录中多个项目标题；最终使用页脚按钮和真实项目标题。图片来源是本机上传，外部图源另见[媒体流程](MEDIA-FLOWS.md)。
 
+## 侧栏个人筛选与收藏
+
+`project-views-filter-rail-base1` 的 .81 通过侧栏收藏、刷新与取消。旧版在收藏分组及原位置同时显示该条目。早期候选的授权项目集合已返回本人筛选，从项目目录打开侧栏仍无此入口，保留 `candidate/filters-rail-missing-1440.png`。最终 `project-views-filter-rail-final3` 双版退出 0。候选保留一个可操作条目，收藏置于该分组前方。
+
+候选桌面打开侧栏时没有额外读取单个筛选。Enter 收藏仅一次 PATCH，焦点保留，刷新和返回项目目录后验证持久状态。打开筛选显示当前项；截图隐私模式卸载整段个人筛选，退出时恢复。实际取消收藏返回 200，浏览器代理随后丢弃回执。再次触发没有新的 PATCH，主动刷新才从服务端显示已取消。另一账户直接读取返回 403；实际删除筛选后，收藏操作的前置读取发现 404，即清除入口，未再写入。
+
+候选 320 像素模拟触屏只陈列六条，关闭并重新打开移动导航保持第二页，星标按钮高 44 像素。收藏后跳至新位置，并实际回读。随后在同一文档中记住并切换到另一账户，新账户的中文导航没有前一账户的筛选。桌面及移动截图保存在 `project-views-filter-rail-final3`。构建的 Svelte 检查为零错误零警告，18 项筛选单测见 `project-views-filter-rail-unit1`。移动触屏未用真机。[侧栏筛选](../../web/src/filters/FilterRail.svelte) · [旧版侧栏用例](../../frontend/tests/e2e/project/saved-filter-favorite.spec.ts)
+
+## 个人筛选的父子任务
+
+`project-views-saved-hierarchy2` 双版均退出 0。使用真实关系和筛选读入列表，1440 只匹配父任务时，未匹配的子任务显示在父项下且只有一行。320 只匹配子项时，该子项作为一条顶层记录，未匹配的父项不可见。两组刷新后都保留断言，另一账号直接读取私人筛选返回 403。测试显式打开列表视图，避免候选使用账号偏好的其他视图。已授权子项能否显示私有父项名称另由候选层级脚本验证。[旧版个人筛选父子用例](../../frontend/tests/e2e/project/saved-filter-subtasks.spec.ts) · [跨项目父子关系](../../web/tests/ui-parity-hierarchy.mjs)
+
+## 收藏、个人看板与源项目的更新
+
+`project-views-cached-projection3` 与 `project-views-cached-projection4` 的 .81 通过完整的 1440 桌面流程。候选相同场景的最终 `project-views-cached-projection5` 退出 0。两版从实际收藏列表改标题，刷新后保留。再从实际个人筛选看板编辑，收藏列表、源看板和个人看板的授权接口均读到新标题。直接从源看板移动到另一项目后，原看板客户端与服务端均移除原卡，收藏仍在。刷新收藏及重进原看板再次核对。截图为 `favorite-edit-1440.png`、`saved-board-edit-1440.png`、`favorite-after-move-1440.png`。
+
+旧断言还有一个使用数据库夹具设在 `-1` 下面的 Kanban。试验在两份隔离库创建相同视图、列和任务关系。.81 可以通过此夹具读回改名，3.0 对这个非标准收藏看板报 403，内建收藏列表的授权接口仍回读新标题。候选首轮脚本在未等候账户恢复时再次重载，触发旧会话失效，最后一轮改为等当前投影实际可见再重载。旧版数据夹具现存差异单独保留。跨页缓存、第二页无多余加载与移动后的规则范围另有候选专项。[旧版伪看板缓存用例](../../frontend/tests/e2e/project/task-cache-pseudo-boards.spec.ts) · [候选缓存与第二页](../../web/tests/ui-parity-projection.mjs)
+
 ## 复验方式
 
-已准备隔离实验室、gate138 和候选生产构建后，在仓库根执行。下列目标目录应尚不存在。可选择 `table`、`list`、`gantt`、`privacy`、`catalogue`、`background` 或 `layouts`。仅复验一版可加 `--version legacy` 或 `--version candidate`。
+已准备隔离实验室、gate138 和候选生产构建后，在仓库根执行。下列目标目录应尚不存在。可选择 `table`、`list`、`gantt`、`privacy`、`catalogue`、`background`、`layouts`、`filterrail`、`hierarchy` 或 `projection`。仅复验一版可加 `--version legacy` 或 `--version candidate`。
 
 ```bash
 export ASTERING_TEST_PROFILE=gate138
