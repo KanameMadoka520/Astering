@@ -2,21 +2,45 @@ import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { api, base, browser, chats, english, evidence, login, sameOrigin, users } from './arona-flow-lab.mjs'
+import {
+	api,
+	base,
+	browser,
+	chats,
+	engine,
+	english,
+	evidence,
+	login,
+	sameOrigin,
+	users,
+} from './arona-flow-lab.mjs'
 
 const final = 'The card moved to the first position in its column.'
 const mode = process.env.ARONA_PRIVATE_MODE
+const mobile = engine === 'webkit'
+const width = mobile ? 390 : 1440
+const label = (en, zh) => (mobile ? zh : en)
 assert.ok(mode?.endsWith('/peer/mode'))
 
 const context = await browser.newContext({
-	baseURL: base, locale: 'en', viewport: { width: 1440, height: 900 }, serviceWorkers: 'block',
+	baseURL: base,
+	locale: label('en', 'zh-CN'),
+	viewport: { width, height: 900 },
+	isMobile: mobile,
+	hasTouch: mobile,
+	serviceWorkers: 'block',
 })
 const page = await context.newPage()
 page.setDefaultTimeout(12000)
 const issues = []
 page.on('pageerror', (error) => issues.push(error.name))
 await sameOrigin(context, issues)
-await english(page, users[0].uid)
+if (mobile) {
+	await page.addInitScript((uid) => {
+		for (const suffix of ['auto', 'zh-CN', 'en'])
+			localStorage.setItem(`astering.ui.person.${uid}.lang.${suffix}`, 'zh-CN')
+	}, users[0].uid)
+} else await english(page, users[0].uid)
 try {
 	const headers = await login(context, users[0])
 	async function call(path, body) {
@@ -90,22 +114,22 @@ try {
 		if (response.url().startsWith(base + detail + '/events') && response.status() === 200 &&
 			response.headers()['content-type']?.startsWith('text/event-stream')) stream = true
 	})
-	await viewport.getByRole('button', { name: 'Load more', exact: true }).click()
+	await viewport.getByRole('button', { name: label('Load more', '加载更多'), exact: true }).click()
 	await expect(rows.first()).toHaveAttribute('aria-setsize', '50')
 	assert.ok(boardReads.some((read) => read.page === '2'))
 	await viewport.evaluate((node) => { node.scrollTop = 500 })
 	await expect.poll(() => viewport.evaluate((node) => node.scrollTop)).toBeGreaterThan(300)
-	const open = page.getByRole('button', { name: 'Open Arona panel' })
-	const dock = page.getByRole('dialog', { name: 'Arona panel', exact: true })
+	const open = page.getByRole('button', { name: label('Open Arona panel', '打开阿罗娜浮窗'), exact: true })
+	const dock = page.getByRole('dialog', { name: label('Arona panel', '阿罗娜浮窗'), exact: true })
 	const turn = async () => (await call(detail)).turns?.at(-1)
 	await writeFile(mode, 'hold-board-order')
 	await open.click()
-	await dock.getByRole('button', { name: 'Conversation history' }).click()
+	await dock.getByRole('button', { name: label('Conversation history', '对话历史'), exact: true }).click()
 	await dock.locator(`.ar-entry a[href*="${chat.id}"]`).click()
 	await dock.locator('.ar-composer textarea').fill(`Move fixture card ${target} to the head of project ${project.id} view ${board.id} lane ${lane.id}.`)
-	await dock.getByRole('button', { name: 'Send', exact: true }).click()
-	await dock.getByRole('button', { name: 'Review changes', exact: true }).click()
-	const review = page.getByRole('dialog', { name: 'Review changes', exact: true })
+	await dock.getByRole('button', { name: label('Send', '发送'), exact: true }).click()
+	await dock.getByRole('button', { name: label('Review changes', '查看变更'), exact: true }).click()
+	const review = page.getByRole('dialog', { name: label('Review changes', '审核变更'), exact: true })
 	await expect(review).toBeVisible()
 	const pending = (await turn()).result.pending
 	assert.equal(pending.tool, 'reorder_view_tasks')
@@ -117,13 +141,12 @@ try {
 	const scrollBefore = await viewport.evaluate((node) => node.scrollTop)
 	assert.ok(scrollBefore > 300)
 	boardReads.length = 0
-	await review.getByRole('button', { name: 'Approve', exact: true }).click()
+	await review.getByRole('button', { name: label('Approve', '批准执行'), exact: true }).click()
 	await expect(review).toHaveCount(0)
 	const receipt = dock.locator('[data-receipt="order"]')
-	await expect(receipt).toContainText('Task order saved')
+	await expect(receipt).toContainText(label('Task order saved', '已保存任务顺序'))
 	await expect(receipt.getByRole('link')).toHaveAttribute('href', `/projects/${project.id}/${board.id}?bucket=${lane.id}`)
-	await expect.poll(() => boardReads.filter((read) => read.page === '2').length).toBe(1)
-	assert.ok(boardReads.every((read) => read.filter === `bucket_id = ${lane.id}`))
+	await expect.poll(() => boardReads).toEqual([{ page: '2', filter: `bucket_id = ${lane.id}` }])
 	await expect(rows.first()).toHaveAttribute('aria-setsize', '50')
 	assert.ok(await initialColumn.evaluate((node) => node.isConnected))
 	assert.ok(await initialViewport.evaluate((node) => node.isConnected))
@@ -139,14 +162,19 @@ try {
 	assert.deepEqual(await listOrder(), listBefore)
 	await writeFile(mode, 'release-board-order')
 	await expect(dock.getByText(final, { exact: true })).toBeVisible()
+	assert.deepEqual(boardReads, [{ page: '2', filter: `bucket_id = ${lane.id}` }])
 	assert.equal(navigations, 0)
 	assert.equal(stream, true)
 	assert.deepEqual(issues, [])
-	await dock.getByRole('button', { name: 'Minimize', exact: true }).click()
+	await dock.getByRole('button', { name: label('Minimize', '最小化'), exact: true }).click()
 	await page.reload({ waitUntil: 'domcontentloaded' })
 	await expect(rows.first()).toHaveAttribute('aria-setsize', '25')
 	await expect(firstCard).toHaveAttribute('data-card', String(target))
-	console.log('PASS real Rust board order approval retains two loaded pages, column and scroll, and leaves list ordering intact')
+	console.log(
+		'PASS real Rust board order approval retains two loaded pages, column and scroll, and leaves list ordering intact',
+		engine,
+		width,
+	)
 } catch (error) {
 	await page.screenshot({ path: join(evidence, 'board-order-failure.png') })
 	throw error
