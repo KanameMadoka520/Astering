@@ -52,6 +52,7 @@ def verify(folder, extended=False, identity=False, records=False, access=False, 
         required.update(('compass_contract','app_compass','media_lifecycle'))
     added=requirements(groups)
     required.update(suite for suite,_,_,_ in added.checks)
+    required.update(added.anonymous_suite.values())
     for suite in sorted(required):
         if suite not in registered or (folder/(suite+'.error')).exists():
             raise SystemExit('Missing or failed suite: '+suite)
@@ -91,7 +92,8 @@ def verify(folder, extended=False, identity=False, records=False, access=False, 
     for entry in catalog():
         i=int(entry.key[-3:])
         if i in positive:
-            require('read_matrix' if entry.method=='GET' else 'anonymous_http',[i],added.anonymous.get(i,401))
+            auth_suite=added.anonymous_suite.get(i, 'read_matrix' if entry.method=='GET' else 'anonymous_http')
+            require(auth_suite,[i],added.anonymous.get(i,401))
     require('shared_records',[103,104,105,106,162,163,164,215,216,217,259,261,
                               264,265,266,267,355,356,369],403)
     require('shared_records',[260],404)
