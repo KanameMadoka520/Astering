@@ -8,6 +8,7 @@
 	import { Failure, type Session } from '../core/session'
 	import { projectIndex } from '../core/projects'
 	import { checkTaskScope, revokeTaskRead } from '../core/taskAccess'
+	import { taskDeletionKey } from '../conversations/taskDeletion'
 	import type { Card } from '../board/hierarchy'
 	import type { BoardModel } from '../board/model.svelte'
 	import Modal from '../drive/Modal.svelte'
@@ -81,7 +82,7 @@
 		if (action === 'move' && (!next || next === project || session.guest)) return
 		let duplicate: number | undefined
 		const linkedTasks = Object.values(task.related_tasks ?? {})
-		const release = board.props.guard?.(() => false)
+		const release = action === 'delete' ? undefined : board.props.guard?.(() => false)
 		busy = true
 		message = ''
 		retryDelete = false
@@ -176,9 +177,16 @@
 			board.props.onselect(duplicate ?? null, true)
 		}
 		const { cache } = session
-		const keys = new Set(['task', 'task-image', 'task-reactions', 'comments', 'routine', 'routine-history'])
-		if (duplicate) void cache.invalidateQueries({ queryKey: ['task', id] })
-		else cache.removeQueries({ predicate: (q) => keys.has(String(q.queryKey[0])) && q.queryKey[1] === id })
+		const taskQuery = { queryKey: ['task', id], exact: true } as const
+		const keys = new Set(['task-image', 'task-reactions', 'comments', 'routine', 'routine-history'])
+		if (action === 'move') keys.add('task')
+		if (!duplicate) cache.removeQueries({ predicate: (q) => keys.has(String(q.queryKey[0])) && q.queryKey[1] === id })
+		if (action === 'delete') {
+			cache.setQueryData(taskDeletionKey(project, id), { project, task: id, deletedByUser: true })
+			await cache.cancelQueries(taskQuery)
+		}
+		if (session.signal.aborted) return
+		if (action !== 'move') void cache.invalidateQueries(taskQuery)
 		for (const key of ['board', 'views', 'history', 'calendar-tasks', 'upcoming'])
 			void cache.invalidateQueries({ queryKey: [key] })
 		// These changes update a project timestamp but no directory fields shown

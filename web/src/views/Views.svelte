@@ -29,6 +29,7 @@
 	import { type Navigation } from '../core/navigation.svelte'
 	import { showPage } from '../core/pageNumber'
 	import { boardSource, taskQuery } from '../core/projects'
+	import { taskDeletionKey, type TaskDeletion } from '../conversations/taskDeletion'
 	import { BoardModel } from '../board/model.svelte'
 	import { pageTasks } from './tree'
 	import { zoneFor, localDate } from '../history/dates'
@@ -127,6 +128,14 @@
 		}
 	})
 	const inspect = createQuery(() => taskQuery(session, nav.current.task))
+	const deletion = createQuery<TaskDeletion & { deletedByUser?: boolean }>(() => ({
+		queryKey: taskDeletionKey(pid, nav.current.task),
+		enabled: false,
+	}))
+	const deletedTask = $derived(
+		deletion.data?.deletedByUser && deletion.data.project === pid && deletion.data.task === nav.current.task &&
+		inspect.error instanceof Failure && inspect.error.status === 404,
+	)
 	const source = untrack(() => boardSource(session, project, view))
 	let tasks = $derived(pageTasks(itemQuery.data?.items))
 	let pages = $derived(Math.max(1, itemQuery.data?.total_pages ?? 0))
@@ -573,8 +582,12 @@
 	{/if}
 	{#if inspect.isError && !inspect.data && nav.current.task && !masked}
 		<div class="ba-row problem" role="alert">
-			<span>{t('loadFailed')}</span>
-			<button class="ba-control" onclick={() => inspect.refetch()}>{t('retry')}</button>
+			{#if deletedTask}
+				<span>{zh ? '此任务已删除。' : 'This task was deleted.'}</span>
+			{:else}
+				<span>{t('loadFailed')}</span>
+				<button class="ba-control" onclick={() => inspect.refetch()}>{t('retry')}</button>
+			{/if}
 			<button class="ba-control" onclick={() => nav.select(null)}>{t('close')}</button>
 		</div>
 	{/if}

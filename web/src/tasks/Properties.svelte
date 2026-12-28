@@ -9,7 +9,16 @@
 	import { fields } from '../views/filters'
 	import Modal from '../drive/Modal.svelte'
 	import Palette from '../editor/Palette.svelte'
-	import { changes, initialize, priorities, reminder, switchDay, units, type Issue } from './properties'
+	import {
+		changes,
+		initialize,
+		period,
+		priorities,
+		reminder,
+		switchDay,
+		units,
+		type Issue,
+	} from './properties'
 	let {
 		board,
 		task,
@@ -70,6 +79,15 @@
 		['分钟', 'minutes'],
 		['秒', 'seconds'],
 	]
+	const presets = [
+		{ seconds: 86400, label: ['每天', 'Every day'] },
+		{ seconds: 604800, label: ['每周', 'Every week'] },
+		{ seconds: 30 * 86400, label: ['每 30 天', 'Every 30 days'] },
+	]
+	function repeatOnSchedule(seconds: number) {
+		form.mode = 0
+		form.repeat = period(seconds)
+	}
 	async function save() {
 		if (!board.editable(task) || busy || !dirty || typeof delta === 'string') return
 		const patch = $state.snapshot(delta)
@@ -187,6 +205,18 @@
 			</div>
 			{#if !task.routine?.enabled}
 				<h3><Repeat size={17} />{zh ? '完成后' : 'After completion'}</h3>
+				<div class="presets" role="group" aria-label={zh ? '重复周期预设' : 'Recurrence presets'}>
+					{#each presets as preset}
+						<button
+							class="ba-control"
+							type="button"
+							aria-pressed={form.mode === 0 && form.repeat.amount * form.repeat.unit === preset.seconds}
+							onclick={() => repeatOnSchedule(preset.seconds)}
+						>
+							{preset.label[n]}
+						</button>
+					{/each}
+				</div>
 				<label class="field">
 					{zh ? '重复方式' : 'Recurrence'}
 					<select bind:value={form.mode}>
@@ -310,6 +340,20 @@
 </Modal>
 
 <style>
+	.presets {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	.presets button[aria-pressed='true'] {
+		color: var(--blue);
+		border-color: currentColor;
+	}
+	@media (pointer: coarse) {
+		.presets button {
+			min-height: 44px;
+		}
+	}
 	fieldset,
 	section,
 	h3,

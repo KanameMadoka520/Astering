@@ -8,7 +8,9 @@
 	import { Failure, type Session } from '../core/session'
 	import type { Card } from '../board/hierarchy'
 	import type { BoardModel } from '../board/model.svelte'
+	import { calendarDateAt } from '../calendar/calendar'
 	import Modal from '../drive/Modal.svelte'
+	import RoutineMonth from './RoutineMonth.svelte'
 	let {
 		session,
 		task,
@@ -37,7 +39,14 @@
 		}
 	})
 	let r = $derived(routine.data)
-	let currentMonth = $derived(month || r?.date?.slice(0, 7) || '')
+	const blocker = $derived(
+		!r?.enabled && (task.done ? 'done' : task.repeat_after || task.repeat_mode ? 'repeat' : undefined),
+	)
+	let today = $derived((r?.timezone && calendarDateAt(new Date(), r.timezone)) || r?.date || '')
+	let newestMonth = $derived(today.slice(0, 7))
+	let currentMonth = $derived(month && month <= newestMonth ? month : r?.date?.slice(0, 7) || newestMonth)
+	let canGoBack = $derived(currentMonth > '1970-01')
+	let canGoForward = $derived(currentMonth < newestMonth)
 	const history = createQuery(() => {
 		const id = task.id
 		const [year, m] = currentMonth.split('-').map(Number)
@@ -79,6 +88,14 @@
 			})),
 		].sort((a, b) => (b.date ?? '').localeCompare(a.date ?? '')),
 	)
+	const dailyPeriods = $derived((history.data?.periods ?? []).filter(({ period }) => period === 'daily'))
+	const checkedDays = $derived(
+		new Set([
+			...(history.data?.items ?? []).flatMap(({ date }) => (date ? [date] : [])),
+			...dailyPeriods.flatMap(({ date, completed_at }) => (date && completed_at ? [date] : [])),
+		]),
+	)
+	const monthCompletions = $derived(records.filter((item) => item.done).length)
 	let initial = $state.raw<TaskRoutine>()
 	function inputAmount(next?: number) {
 		if (amount === undefined) initial = r
@@ -102,7 +119,7 @@
 		if (leave()) close()
 	}
 	function configure(cfg: TaskRoutine) {
-		if (!leave()) return
+		if (!writable || blocker || !leave()) return
 		draft = {
 			enabled: cfg.revision ? cfg.enabled : true,
 			paused: cfg.paused,
@@ -127,6 +144,7 @@
 		amount = undefined
 	}
 	function shift(delta: number) {
+		if (delta < 0 ? !canGoBack : !canGoForward) return
 		const [year, m] = currentMonth.split('-').map(Number)
 		const date = new Date(Date.UTC(year, m - 1 + delta, 1))
 		if (date.getUTCFullYear() >= 1970 && date.getUTCFullYear() <= 9998) month = date.toISOString().slice(0, 7)
@@ -167,7 +185,7 @@
 		)
 	}
 	async function save() {
-		if (busy || !writable || !r?.date) return
+		if (busy || !writable || blocker || !r?.date) return
 		busy = true
 		notice = error = ''
 		const opts = { path: { task: task.id }, client: session.client, signal: session.signal }
@@ -256,7 +274,7 @@
 		{#if writable}
 			<button
 				class="action"
-				disabled={!r || busy}
+				disabled={!r || busy || !!blocker}
 				aria-pressed={section === 'configure'}
 				onclick={() => r && configure(r)}
 			>
@@ -269,7 +287,7 @@
 			{zh ? '未能加载，重试' : 'Retry loading'}
 		</button>
 	{:else if r}
-		{#if section === 'configure' && draft}
+		{#if section === 'configure' && draft && writable && !blocker}
 			<form
 				id="routine-settings"
 				onsubmit={(e) => {
@@ -356,14 +374,14 @@
 			</form>
 		{:else if section === 'history'}
 			<div class="period">
-				<button class="icon-key" aria-label={zh ? '上个月' : 'Previous month'} onclick={() => shift(-1)}>
+				<button class="icon-key" aria-label={zh ? '上个月' : 'Previous month'} aria-disabled={!canGoBack} onclick={() => shift(-1)}>
 					<ChevronLeft size={16} />
 				</button>
-				<b class="digits">{currentMonth}</b>
-				<button class="icon-key" aria-label={zh ? '下个月' : 'Next month'} onclick={() => shift(1)}>
+				<b class="digits" aria-live="polite">{currentMonth}</b>
+				<button class="icon-key" aria-label={zh ? '下个月' : 'Next month'} aria-disabled={!canGoForward} onclick={() => shift(1)}>
 					<ChevronRight size={16} />
 				</button>
-				<button class="action" onclick={() => (month = '')}>{zh ? '本期' : 'Current'}</button>
+				<button class="action" onclick={() => (month = '')}>{zh ? '返回本期' : 'Back to this period'}</button>
 			</div>
 			{#if history.isError}
 				<button class="action" onclick={() => history.refetch()}>
@@ -371,10 +389,14 @@
 				</button>
 			{:else if history.data}
 				<div class="stats">
-					<div>{zh ? '累计达标' : 'Completed'}<b>{history.data.total_checkins}</b></div>
+					<div>{zh ? '本月达标' : 'This month'}<b>{monthCompletions}</b></div>
+					<div>{zh ? '累计达标' : 'Total completed'}<b>{history.data.total_checkins}</b></div>
 					<div>{zh ? '连续达标' : 'Streak'}<b>{history.data.current_streak}</b></div>
 					<div>{zh ? '最长连续' : 'Best streak'}<b>{history.data.longest_streak}</b></div>
 				</div>
+				{#if r.period === 'daily' || checkedDays.size || dailyPeriods.length}
+					<RoutineMonth month={currentMonth} {today} weekStart={session.user.settings?.week_start ?? 1} checked={checkedDays} {lang} />
+				{/if}
 				<p>
 					{zh
 						? '按周期开始月份展示，连续达标按当前规则计算。'
@@ -382,7 +404,7 @@
 				</p>
 				{#each records as item}
 					{const when = $derived(recordedAt(item.completedAt, item.zone))}
-					<div class="line">
+					<div class="line" data-date={item.date}>
 						<time datetime={item.date}>{item.date}</time><strong>
 							{item.amount} / {item.target}
 							{item.unit}
@@ -393,7 +415,7 @@
 							<small>{zh ? '未达标' : 'Below target'}</small>
 						{/if}
 						<small class="recorded">
-							{#if when}<time datetime={item.completedAt}>{when}</time>
+							{#if when}<time datetime={item.completedAt}>{when}</time>{' · '}
 							{/if}{item.zone || 'UTC'}
 							{#if item.done}
 								· {recordedBy(item.completedBy)}{/if}
@@ -401,6 +423,14 @@
 					</div>
 				{:else}<p>{zh ? '这个月没有打卡记录' : 'No check-ins this month'}</p>{/each}
 			{:else}<p role="status">{zh ? '正在读取记录…' : 'Loading records…'}</p>{/if}
+		{:else if blocker && writable}
+			<p role="status">
+				{#if blocker === 'done'}
+					{zh ? '先关闭面板并在任务中选择「重新打开」，再启用周期打卡。' : 'Close this panel and select Reopen on the task before enabling check-ins.'}
+				{:else}
+					{zh ? '先在「编辑任务」中将重复方式设为「不重复」，再启用周期打卡。' : 'Set Recurrence to Never in Edit task before enabling check-ins.'}
+				{/if}
+			</p>
 		{:else if r.enabled}
 			<div class="meter">
 				<b>{r.current_amount ?? 0} / {r.target} {r.unit}</b>
@@ -473,7 +503,7 @@
 	{#if notice}<p role="status">{notice}</p>{/if}
 	{#snippet footer()}
 		<button class="action" disabled={busy} onclick={dismiss}>{zh ? '关闭面板' : 'Close panel'}</button>
-		{#if writable && (section === 'configure' || (section === 'status' && r?.enabled && !r.paused))}
+		{#if writable && !blocker && (section === 'configure' || (section === 'status' && r?.enabled && !r.paused))}
 			<button
 				form="routine-settings"
 				disabled={busy || (!dirty && section === 'status')}
@@ -531,7 +561,7 @@
 		margin: 12px 0;
 	}
 	.stats {
-		grid-template-columns: repeat(3, minmax(0, 1fr));
+		grid-template-columns: repeat(4, minmax(0, 1fr));
 		gap: 4px;
 	}
 	.stats div {
@@ -568,6 +598,18 @@
 	@media (max-width: 440px) {
 		.fields {
 			grid-template-columns: 1fr;
+		}
+		.stats {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+	}
+	.period button[aria-disabled='true'] {
+		opacity: 0.6;
+	}
+	@media (pointer: coarse) {
+		nav button,
+		.period button {
+			min-height: 44px;
 		}
 	}
 </style>

@@ -14,9 +14,7 @@
 	let zh = $derived(board.props.lang === 'zh-CN')
 	let open = $state(false)
 	let r = $derived(task.routine)
-	let available = $derived(
-		!!r?.revision || (writable && !task.done && !task.repeat_mode && !task.repeat_after),
-	)
+	let available = $derived(!!r?.revision || writable)
 	$effect(() =>
 		onNextPeriod([[task]], () => {
 			for (const queryKey of [
