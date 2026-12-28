@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { Trash2, Plus } from '@lucide/svelte'
-	import { voiceAliasesSave } from '@sdk/sdk.gen'
+	import { voiceAliases, voiceAliasesSave } from '@sdk/sdk.gen'
 	import type { VoiceAliasBook, VoiceAlias } from '@sdk/types.gen'
 	import { Failure, type Session } from '../core/session'
 	import type { Navigation } from '../core/navigation.svelte'
@@ -72,14 +72,20 @@
 			update(data)
 			if (remove === undefined) phrase = ''
 		} catch (e) {
-			error =
-				e instanceof Failure && e.status === 409
-					? zh
-						? '快捷口令已在别处更新，请重新打开语音控制。'
-						: 'Shortcuts changed. Reopen voice control.'
-					: zh
-						? '未保存，请重试。'
-						: 'Could not save. Try again.'
+			if (signal.aborted) return
+			if (e instanceof Failure && e.status === 409) {
+				try {
+					const { data } = await voiceAliases({ client: session.client, signal })
+					signal.throwIfAborted()
+					update(data)
+					error = zh
+						? '快捷口令已在另一个会话中更新。请核对后重试。'
+						: 'Shortcuts changed in another session. Review them and try again.'
+				} catch {
+					if (!signal.aborted)
+						error = zh ? '未能读取最新的快捷口令，请重试。' : 'Could not refresh shortcuts. Try again.'
+				}
+			} else error = zh ? '未保存，请重试。' : 'Could not save. Try again.'
 		} finally {
 			saving = false
 		}

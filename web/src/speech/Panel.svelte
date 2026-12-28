@@ -32,6 +32,7 @@
 		ondictate,
 		tidy,
 		held,
+		promptOnly = false,
 		onclose,
 	}: {
 		session: Session
@@ -40,6 +41,7 @@
 		ondictate?: (text: string) => boolean
 		tidy?: import('./tidy.svelte').Tidier
 		held?: import('./hold.svelte').Hold
+		promptOnly?: boolean
 		onclose: () => void
 	} = $props()
 	const pref = untrack(() => preferences(session, !!ondictate))
@@ -69,6 +71,7 @@
 	let current = $derived(recognizers.find((row) => key(row) === source))
 	let selected = $derived(profiles.find((row) => profileKey(row) === profile))
 	let capture = $state.raw<VoiceCapture>()
+	let capturePage = $state<string>()
 	let stage = $state<Stage>('connecting')
 	let bars = $state<number[]>(Array(34).fill(0))
 	let elapsed = $state(0)
@@ -218,7 +221,7 @@
 		})
 	}
 	let operation: AbortController | undefined
-	function cancel() {
+	function clearCommand() {
 		if (reviewing) text = ''
 		reviewing = false
 		resumeRevision = undefined
@@ -226,13 +229,42 @@
 		stopReading(speech)
 		tidy?.abortBatch()
 		operation?.abort()
-		capture?.close()
 		continuation = ''
 		draft = ''
 		result = undefined
 		commands.clear()
 		heard = output = problem = ''
 	}
+	function cancel() {
+		clearCommand()
+		capture?.close()
+	}
+	$effect(() => {
+		const page = nav?.url.href
+		const active = capture
+		const changedConnection = received !== session.connectionChanges && (!current?.engine || !!profile)
+		if (!active || (!changedConnection && page === capturePage)) return
+		untrack(() => {
+			small = false
+			finishSpeech('cancelled')
+			if (!changedConnection && !ondictate && mode === 'continuous' && active.discardTurn()) {
+				clearCommand()
+				capturePage = page
+				output = zh
+					? '页面已切换，上一句已取消。请停顿后再说。'
+					: 'Page changed. Previous phrase discarded. Pause before speaking again.'
+			} else {
+				cancel()
+				problem = changedConnection
+					? zh
+						? '语音或模型连接已变更，已停止收音。请核对连接后重试。'
+						: 'The speech or model connection changed. Recording stopped. Check the connection and try again.'
+					: zh
+						? '页面已切换，已停止本次收音。'
+						: 'Recording stopped because the page changed.'
+			}
+		})
+	})
 	async function run(input: string | Choice): Promise<boolean> {
 		if (working || signal.aborted) return false
 		const trace = ondictate ? undefined : (spoken ?? traceFor(mode))
@@ -283,6 +315,7 @@
 				assistant: selected,
 				local,
 				trace,
+				onroute: (href) => (capturePage = href),
 			})
 			active.throwIfAborted()
 			classification = resultFor[outcome.kind]
@@ -544,6 +577,7 @@
 				if (press && accepted && !signal.aborted) onclose()
 			},
 		})
+		capturePage = nav?.url.href
 		capture = recorder
 		if (press)
 			press.stop = () => {
@@ -593,7 +627,16 @@
 			})
 		void load().then(() => {
 			if (!signal.aborted && held?.active && ondictate) start(held)
-			else if (!ondictate && auto && current?.engine && !profile && !document.hidden && !show && !text)
+			else if (
+				!ondictate &&
+				!promptOnly &&
+				auto &&
+				current?.engine &&
+				!profile &&
+				!document.hidden &&
+				!show &&
+				!text
+			)
 				start()
 		})
 	})

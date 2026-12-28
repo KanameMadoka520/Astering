@@ -114,7 +114,13 @@ export function link({ name, params, query, hash }: RouteLocationRaw): URL | und
 	return url
 }
 
-export type Options = { aliases: VoiceAlias[]; assistant?: VoiceChoice; local: boolean; trace?: CommandTrace }
+export type Options = {
+	aliases: VoiceAlias[]
+	assistant?: VoiceChoice
+	local: boolean
+	trace?: CommandTrace
+	onroute?: (href: string) => void
+}
 
 type Visit = VoiceLocation & { url: string; text: string }
 export class Navigator {
@@ -158,6 +164,7 @@ export class Navigator {
 			trace?.mark('opening', performance.now())
 			nav.go(url.href)
 			if (nav.url.href !== url.href) return { kind: 'stayed' }
+			options.onroute?.(nav.url.href)
 			const resource =
 				nav.current.task ??
 				nav.current.project ??

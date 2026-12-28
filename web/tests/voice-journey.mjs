@@ -1,0 +1,630 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { chromium, expect as baseExpect } from '@playwright/test'
+
+const config = JSON.parse(readFileSync(0, 'utf8'))
+const { base, password, evidence, notes, clips } = config
+assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/)
+assert.match(evidence, /^\/opt\/astering\/worklogs\/a3\/voice-journey-[a-z0-9_]+$/)
+assert.match(config.microphone, /^\/tmp\/[\w-]+\/voice\.wav$/)
+const origin = new URL(base)
+const expect = baseExpect.configure({ timeout: 10000 })
+const normalize = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+const browser = await chromium.launch({
+	args: [
+		'--autoplay-policy=no-user-gesture-required',
+		'--use-fake-device-for-media-stream',
+		'--use-fake-ui-for-media-stream',
+		'--use-file-for-fake-audio-capture=' + config.microphone,
+	],
+})
+
+async function open(locale, width, native = false) {
+	const context = await browser.newContext({
+		serviceWorkers: 'block',
+		locale,
+		viewport: { width, height: 800 },
+		isMobile: width <= 390,
+		hasTouch: width <= 390,
+	})
+	await context.route('**/*', (route) =>
+		new URL(route.request().url()).origin === base ? route.continue() : route.abort(),
+	)
+	await context.routeWebSocket(
+		(url) => url.host !== origin.host,
+		(socket) => socket.close(),
+	)
+	const login = await context.request.post(base + '/api/v2/login', {
+		data: { username: 'mapper', password },
+	})
+	assert.equal(login.status(), 200)
+	const headers = { Authorization: 'Bearer ' + (await login.json()).token }
+	const user = await context.request.get(base + '/api/v2/user', { headers })
+	assert.equal(user.status(), 200)
+	const account = await user.json()
+	const savedLanguage = account.settings?.language
+	const languageKey = 'astering.ui.person.' + account.id + '.lang.'
+	const language = ['zh-CN', 'en'].includes(savedLanguage) ? savedLanguage : 'auto'
+	await context.addInitScript(
+		({ clips, storageKey, locale, native }) => {
+			localStorage.setItem(storageKey, locale)
+			const rig = {
+				captures: [],
+				playing: 0,
+				sentPCM: 0,
+				audio: null,
+				defer: false,
+				deny: false,
+				play: async (index) => {
+					const { audio, destination } = rig.captures.at(-1)
+					const bytes = Uint8Array.from(atob(clips[index]), (char) => char.charCodeAt(0))
+					const source = audio.createBufferSource()
+					source.buffer = await audio.decodeAudioData(bytes.buffer)
+					source.connect(destination)
+					rig.playing++
+					source.addEventListener('ended', () => rig.playing--, { once: true })
+					source.start()
+				},
+			}
+			window.voiceRig = rig
+			const send = WebSocket.prototype.send
+			WebSocket.prototype.send = function (data) {
+				if (new URL(this.url).pathname === '/api/v2/ai/speech/live' && data instanceof ArrayBuffer)
+					rig.sentPCM += data.byteLength
+				send.call(this, data)
+			}
+			const browserGet = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
+			if (native) {
+				navigator.mediaDevices.getUserMedia = async (...options) => {
+					try {
+						const stream = await browserGet(...options)
+						for (const track of stream.getAudioTracks()) rig.captures.push({ track })
+						return stream
+					} catch (error) {
+						rig.deviceError = error.name
+						throw error
+					}
+				}
+				return
+			}
+			navigator.mediaDevices.getUserMedia = async () => {
+				if (rig.deny) {
+					rig.deny = false
+					throw new DOMException('Synthetic permission denial', 'NotAllowedError')
+				}
+				const audio = (rig.audio ??= new AudioContext())
+				await audio.resume()
+				const destination = audio.createMediaStreamDestination()
+				const capture = { audio, destination, track: destination.stream.getAudioTracks()[0] }
+				rig.captures.push(capture)
+				if (rig.defer) {
+					rig.defer = false
+					await new Promise((resolve) => (rig.allow = resolve))
+				}
+				return destination.stream
+			}
+		},
+		{ clips, storageKey: languageKey + language, locale, native },
+	)
+	const page = await context.newPage()
+	page.setDefaultTimeout(10000)
+	const sockets = []
+	const requests = []
+	const errors = []
+	page.on('pageerror', (error) => errors.push(error.name))
+	page.on('request', (request) => {
+		const path = new URL(request.url()).pathname
+		if (path.includes('/ai/')) requests.push([request.method(), path])
+	})
+	page.on('websocket', (socket) => {
+		if (new URL(socket.url()).pathname !== '/api/v2/ai/speech/live') return
+		const speech = { events: [], finals: [], closed: false }
+		sockets.push(speech)
+		socket.on('framereceived', ({ payload }) => {
+			if (typeof payload !== 'string') return
+			const { type, final, id } = JSON.parse(payload)
+			if (type) speech.events.push(final ? type + ':final' : type)
+			if (final) speech.finals.push(String(id))
+		})
+		socket.on('close', () => (speech.closed = true))
+	})
+	const trackStates = () => page.evaluate(() => window.voiceRig.captures.map(({ track }) => track.readyState))
+	const sentPCM = () => page.evaluate(() => window.voiceRig.sentPCM)
+	const panel = page.locator('dialog.voice-unit')
+	const start = panel.locator('.v-start')
+	const tap = (target) => (width <= 390 ? target.tap() : target.click())
+	return { context, headers, page, panel, start, tap, trackStates, sentPCM, errors, sockets, requests }
+}
+
+async function recovery() {
+	const run = await open('en', 390)
+	const { context, page, panel, start, tap, trackStates, sentPCM, errors, sockets, requests } = run
+	const offline = 'Could not finish recognition. Check the network or choose another connection.'
+	const launch = page.getByRole('button', { name: 'Voice control', exact: true })
+	const review = panel.locator('[data-review-first]')
+	const approve = panel.locator('[data-approve-command]')
+	const options = panel.getByRole('button', { name: 'Voice settings' })
+	try {
+		await page.goto(base + '/drive')
+		await tap(launch)
+		await tap(options)
+		await tap(review)
+		await tap(options)
+		await tap(panel.locator('.v-mode button').nth(2))
+		await tap(start)
+		await expect(panel.getByRole('status')).toContainText('Ready')
+		await expect.poll(trackStates).toEqual(['live'])
+		assert.equal(sockets.length, 0)
+		await context.setOffline(true)
+		await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false)
+		console.log('Offline while ready, before any audio frame reached a socket')
+		await expect.poll(trackStates, { timeout: 3000 }).toEqual(['ended'])
+		await expect(panel.getByRole('alert')).toHaveText(offline)
+		await tap(start)
+		await expect(panel.getByRole('alert')).toHaveText(offline)
+		assert.deepEqual(await trackStates(), ['ended'])
+		await context.setOffline(false)
+		await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(true)
+		await page.evaluate(() => (window.voiceRig.deny = true))
+		await tap(start)
+		await expect(panel.getByRole('alert')).toHaveText(
+			'Allow microphone access in browser or system settings.',
+		)
+		assert.deepEqual(await trackStates(), ['ended'])
+		await page.evaluate(() => (window.voiceRig.defer = true))
+		await tap(start)
+		await expect.poll(trackStates).toEqual(['ended', 'live'])
+		await expect(panel.getByRole('status')).toContainText('Connecting microphone')
+		await tap(panel.getByRole('button', { name: 'Close voice panel' }))
+		await expect(panel).not.toBeVisible()
+		await page.evaluate(() => window.voiceRig.allow())
+		await expect.poll(trackStates).toEqual(['ended', 'ended'])
+		assert.equal(sockets.length, 0)
+
+		await tap(launch)
+		await tap(panel.locator('.v-mode button').nth(2))
+		await tap(start)
+		await expect(panel.getByRole('status')).toContainText('Ready')
+		await page.evaluate(() => window.voiceRig.play(0))
+		await expect(approve).toBeEnabled({ timeout: 18000 })
+		assert.equal(
+			normalize(await panel.locator('.v-line input[type=text]').inputValue()).replace(/吧$/u, ''),
+			normalize(notes),
+		)
+		assert.equal(new URL(page.url()).pathname, '/drive')
+		await expect.poll(trackStates).toEqual(['ended', 'ended', 'ended'])
+		await tap(approve)
+		await expect(page).toHaveURL(base + '/notes')
+		await expect(page.locator('.notebook')).toBeVisible()
+		await expect(panel.locator('.v-stop')).toBeVisible()
+		await tap(panel.locator('.v-stop'))
+		await expect.poll(trackStates).toEqual(['ended', 'ended', 'ended', 'ended'])
+		assert.ok(sockets.some(({ events }) => events.includes('transcript:final')))
+		assert.ok((await sentPCM()) > 0)
+		assert.ok(!requests.some(([method, path]) => method === 'POST' && path.endsWith('/intent')))
+		assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
+		assert.deepEqual(errors, [])
+		await page.screenshot({ path: join(evidence, 'recovery-en-390.png') })
+		console.log(
+			'recovery en 390 PASS silent offline, retry while offline, denial, late permission close, real PCM review, navigate and stop',
+		)
+	} catch (error) {
+		await page.screenshot({ path: join(evidence, 'recovery-failure.png') }).catch(() => {})
+		throw error
+	} finally {
+		await context.close()
+	}
+}
+
+async function aliases() {
+	const { context, page, errors, requests, sockets } = await open('en', 320)
+	const alternate = await context.newPage()
+	alternate.setDefaultTimeout(10000)
+	async function editor(tab) {
+		const panel = tab.locator('dialog.voice-unit')
+		if (tab.url() === 'about:blank') await tab.goto(base + '/drive')
+		else await panel.getByRole('button', { name: 'Close voice panel' }).tap()
+		await tab.getByRole('button', { name: 'Voice control', exact: true }).tap()
+		await panel.getByRole('button', { name: 'Voice settings' }).tap()
+		const book = panel.locator('details').filter({ hasText: 'My shortcuts' })
+		await book.locator('summary').tap()
+		return book
+	}
+	async function prepare(book, name) {
+		await book.getByRole('combobox', { name: 'Destination' }).selectOption('drive')
+		await book.getByRole('textbox', { name: 'Shortcut' }).fill(name)
+	}
+	async function submit(tab, button, status) {
+		const response = tab.waitForResponse(
+			(r) => new URL(r.url()).pathname === '/api/v2/ai/navigation/aliases' && r.request().method() === 'POST',
+		)
+		await button.tap()
+		assert.equal((await response).status(), status)
+	}
+	const localName = '青石小路'
+	const remoteName = '周末班级'
+	const lateName = '松影书架'
+	try {
+		const local = await editor(page)
+		const remote = await editor(alternate)
+		await prepare(local, localName)
+		await prepare(remote, remoteName)
+		await submit(alternate, remote.getByRole('button', { name: 'Add', exact: true }), 200)
+		await expect(remote.getByText(remoteName, { exact: true })).toBeVisible()
+		await submit(page, local.getByRole('button', { name: 'Add', exact: true }), 409)
+		console.log('Real second tab revision caused 409 on first tab')
+		await expect(local.getByText(remoteName, { exact: true })).toBeVisible({ timeout: 3500 })
+		await expect(local.getByRole('textbox', { name: 'Shortcut' })).toHaveValue(localName)
+		await expect(local.getByRole('alert')).toContainText('another session')
+		await submit(page, local.getByRole('button', { name: 'Add', exact: true }), 200)
+		await expect(local.getByText(localName, { exact: true })).toBeVisible()
+		await expect(local.getByText(remoteName, { exact: true })).toBeVisible()
+
+		const latestRemote = await editor(alternate)
+		await prepare(latestRemote, lateName)
+		await submit(alternate, latestRemote.getByRole('button', { name: 'Add', exact: true }), 200)
+		await submit(page, local.getByRole('button', { name: 'Remove shortcut ' + remoteName }), 409)
+		await expect(local.getByText(lateName, { exact: true })).toBeVisible()
+		await expect(local.getByText(remoteName, { exact: true })).toBeVisible()
+		await submit(page, local.getByRole('button', { name: 'Remove shortcut ' + remoteName }), 200)
+		await expect(local.getByText(remoteName, { exact: true })).toHaveCount(0)
+		await expect(local.getByText(localName, { exact: true })).toBeVisible()
+		await expect(local.getByText(lateName, { exact: true })).toBeVisible()
+		assert.equal(requests.filter(([method]) => method === 'POST').length, 4)
+		assert.equal(sockets.length, 0)
+		assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
+		assert.deepEqual(errors, [])
+		await page.screenshot({ path: join(evidence, 'aliases-en-320.png') })
+		console.log(
+			'aliases en 320 PASS real 409 on stale create and delete, keeps too-new edits and first tab draft, explicit retry',
+		)
+	} catch (error) {
+		await page.screenshot({ path: join(evidence, 'aliases-failure.png') }).catch(() => {})
+		throw error
+	} finally {
+		await context.close()
+	}
+}
+
+async function device() {
+	const { context, page, panel, start, trackStates, sentPCM, errors, sockets } = await open('en', 1366, true)
+	try {
+		await context.grantPermissions(['microphone'], { origin: base })
+		await page.goto(base + '/drive')
+		const control = page.getByRole('button', { name: 'Voice control', exact: true })
+		await expect(control).toHaveAttribute('aria-keyshortcuts', 'Alt+J')
+		await control.click()
+		await panel.getByRole('button', { name: 'Voice settings', exact: true }).click()
+		await panel.locator('[data-auto-site]').check()
+		await panel.getByRole('button', { name: 'Close voice panel', exact: true }).click()
+		const search = page.getByRole('searchbox', { name: 'Search files' })
+		await search.focus()
+		await page.keyboard.press('Alt+j')
+		await expect(panel).not.toBeVisible()
+		await search.blur()
+		const prevented = await page.evaluate(() => {
+			const event = new KeyboardEvent('keydown', {
+				key: 'j',
+				code: 'KeyJ',
+				altKey: true,
+				bubbles: true,
+				cancelable: true,
+				isComposing: true,
+			})
+			return !document.body.dispatchEvent(event)
+		})
+		assert.equal(prevented, false)
+		await expect(panel).not.toBeVisible()
+		await page.keyboard.down('Alt')
+		await page.keyboard.down('j')
+		await page.keyboard.down('j')
+		await page.keyboard.up('j')
+		await page.keyboard.up('Alt')
+		await expect(panel).toBeVisible()
+		assert.deepEqual(await trackStates(), [])
+		await start.press('Enter')
+		await expect(page).toHaveURL(base + '/notes', { timeout: 18000 })
+		await expect(page.locator('.notebook')).toBeVisible()
+		await expect.poll(trackStates).toEqual(['ended'])
+		assert.equal(sockets.length, 1)
+		assert.ok((await sentPCM()) > 0 && sockets[0].events.includes('done'))
+		await panel.getByRole('button', { name: 'Expand', exact: true }).click()
+		await panel.getByRole('button', { name: 'Voice settings', exact: true }).click()
+		await panel.locator('[data-voice-diagnostics]').click()
+		await expect(panel.locator('.trace-row')).toHaveCount(1)
+		await page.evaluate(() => {
+			Object.defineProperty(navigator, 'clipboard', {
+				configurable: true,
+				value: { writeText: async (value) => (window.voiceJourneyTrace = value) },
+			})
+		})
+		await panel.locator('[data-copy-trace]').click()
+		const report = await page.evaluate(() => window.voiceJourneyTrace)
+		const trace = JSON.parse(report).attempts[0]
+		assert.equal(trace.source, 'balanced')
+		assert.equal(trace.outcome, 'done')
+		assert.ok(
+			Number.isFinite(trace.asrMs) && Number.isFinite(trace.pauseMs) && Number.isFinite(trace.responseMs),
+		)
+		assert.ok(!report.includes('笔记') && !report.includes(base) && !report.includes('/notes'))
+		await page.keyboard.press('Escape')
+		await expect(panel).not.toBeVisible()
+		assert.deepEqual(errors, [])
+		await page.screenshot({ path: join(evidence, 'device-en-keyboard.png') })
+		console.log(
+			'device en PASS Alt+J opens once, leaves editors and IME alone, keyboard starts real Chromium device PCM, stops and opens notes',
+		)
+	} catch (error) {
+		await page.screenshot({ path: join(evidence, 'device-failure.png') }).catch(() => {})
+		console.error('observed native device', await page.evaluate(() => window.voiceRig.deviceError))
+		throw error
+	} finally {
+		await context.close()
+	}
+}
+
+async function sentences() {
+	const { context, headers, page, panel, start, tap, trackStates, errors, sockets, requests } = await open(
+		'zh-CN',
+		390,
+	)
+	const opened = []
+	page.on('framenavigated', (frame) => {
+		if (!frame.parentFrame()) opened.push(new URL(frame.url()).pathname)
+	})
+	const play = (clip) => page.evaluate((index) => window.voiceRig.play(index), clip)
+	const command = panel.getByRole('textbox', { name: '输入指令' })
+	const conversations = base + '/api/v2/ai/conversations'
+	const unsent = page.locator('.ar-composer textarea')
+	const draftWords = '帮我创建任务，明天带蓝色讲义'
+	const correction = '打开日历不对打开网盘'
+	try {
+		const other = await context.request.post(conversations, { headers, data: { title: '另一条声音会话' } })
+		assert.equal(other.status(), 201)
+		const otherId = (await other.json()).id
+		await page.goto(base + '/notes')
+		await tap(page.getByRole('button', { name: '语音控制', exact: true }))
+		await tap(panel.locator('.v-mode button').nth(2))
+		await tap(start)
+		await expect(panel.getByRole('status')).toContainText('等待说话')
+		await play(1)
+		await expect(page).toHaveURL(base + '/drive', { timeout: 18000 })
+		assert.ok(!opened.includes('/calendar'), 'the tentative destination was opened')
+		await expect(panel.locator('.v-heard')).toContainText(/不对/)
+		assert.equal(
+			normalize(await panel.locator('.v-heard').textContent()).replace(/吧$/u, ''),
+			normalize(correction),
+		)
+		await play(2)
+		await expect(page).toHaveURL(base + '/notes', { timeout: 18000 })
+		assert.deepEqual(
+			sockets.map(({ finals }) => finals),
+			[['1', '2']],
+		)
+		await expect.poll(trackStates).toEqual(['live'])
+		await tap(panel.locator('.v-stop'))
+		await expect.poll(trackStates).toEqual(['ended'])
+
+		await tap(panel.getByRole('button', { name: '展开', exact: true }))
+		await command.fill('新建任务，密码是例子')
+		await command.press('Enter')
+		await expect(panel.locator('.v-output')).toBeVisible()
+		await expect(panel.locator('[data-voice-draft]')).toHaveCount(0)
+		await command.fill(draftWords)
+		await command.press('Enter')
+		await expect(panel.locator('[data-voice-draft]')).toBeVisible()
+		assert.equal(new URL(page.url()).pathname, '/notes')
+		await tap(panel.locator('[data-voice-draft]'))
+		await expect(panel).not.toBeVisible()
+		await expect(unsent).toHaveValue(draftWords)
+		const id = new URL(page.url()).searchParams.get('chat')
+		assert.ok(id && id !== otherId && !decodeURIComponent(page.url()).includes(draftWords))
+		const dictate = page.getByRole('button', { name: '语音输入', exact: true })
+		await tap(dictate)
+		await tap(panel.locator('.v-mode button').nth(2))
+		await tap(start)
+		await expect(panel.getByRole('status')).toContainText('等待说话')
+		await play(0)
+		await expect
+			.poll(async () => normalize(await unsent.inputValue()), { timeout: 16000 })
+			.toMatch(new RegExp('^' + normalize(draftWords + notes) + '吧?$'))
+		const withNotes = await unsent.inputValue()
+		await expect(panel.getByRole('status').filter({ hasText: '已加入草稿' })).toBeVisible()
+		await play(2)
+		await expect
+			.poll(async () => normalize(await unsent.inputValue()), { timeout: 16000 })
+			.toMatch(new RegExp('^' + normalize(withNotes + 'Please open note') + 's?$'))
+		const bilingual = await unsent.inputValue()
+		await play(3)
+		await expect
+			.poll(async () => normalize((await unsent.inputValue()).slice(bilingual.length)), { timeout: 18000 })
+			.toMatch(/今天下午.{4,15}材料.{2,20}计划/)
+		const confirmed = await unsent.inputValue()
+		assert.ok(confirmed.startsWith(bilingual))
+		const beforeOffline = sockets.length
+		await play(3)
+		await expect.poll(() => sockets.length).toBe(beforeOffline + 1)
+		await expect.poll(() => sockets.at(-1)?.events.includes('transcript')).toBe(true)
+		await context.setOffline(true)
+		await expect(panel.getByRole('alert')).toContainText('请检查网络')
+		await expect.poll(trackStates).toEqual(['ended', 'ended'])
+		await expect(unsent).toHaveValue(confirmed)
+		await context.setOffline(false)
+		await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(true)
+		await tap(start)
+		await expect(panel.getByRole('status')).toContainText('等待说话')
+		assert.deepEqual(await trackStates(), ['ended', 'ended', 'live'])
+		const beforeSwitch = sockets.length
+		await play(3)
+		await expect.poll(() => sockets.length).toBe(beforeSwitch + 1)
+		await expect.poll(() => sockets.at(-1)?.events.includes('transcript')).toBe(true)
+		await tap(page.getByRole('button', { name: '对话历史', exact: true }))
+		await tap(page.getByRole('link', { name: /另一条声音会话/ }))
+		await expect(page).toHaveURL(base + '/ai?chat=' + otherId)
+		await expect(panel).not.toBeVisible()
+		await expect.poll(trackStates).toEqual(['ended', 'ended', 'ended'])
+		await expect(unsent).toHaveCount(0)
+		await tap(page.getByRole('button', { name: '对话历史', exact: true }))
+		await tap(page.getByRole('link', { name: /语音草稿/ }))
+		await expect(page).toHaveURL(base + '/ai?chat=' + id)
+		await expect(unsent).toHaveValue(confirmed)
+		for (const chat of [id, otherId]) {
+			const response = await context.request.get(conversations + '/' + chat, { headers })
+			assert.equal(response.status(), 200)
+			assert.equal((await response.json()).turns?.length ?? 0, 0)
+		}
+		assert.ok(
+			!requests.some(([method, path]) => method === 'POST' && /(?:intent|turns|dictation)$/.test(path)),
+		)
+		assert.ok(!requests.some(([, path]) => path.endsWith('/transcribe')), 'unexpected recognition fallback')
+		assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
+		assert.deepEqual(errors, [])
+		await page.screenshot({ path: join(evidence, 'sentences-zh-390.png') })
+		console.log(
+			'sentences zh 390 PASS correction, two numbered navigation turns on one true socket, bilingual unsent draft, live network interruption and chat switch',
+		)
+	} catch (error) {
+		await page.screenshot({ path: join(evidence, 'sentences-failure.png') }).catch(() => {})
+		console.error('observed speech events', sockets, 'routes', opened)
+		throw error
+	} finally {
+		await context.close()
+	}
+}
+
+async function routing() {
+	const { context, page, panel, start, tap, trackStates, sentPCM, errors, sockets } = await open('en', 1366)
+	try {
+		await page.goto(base + '/drive')
+		await tap(page.getByRole('button', { name: 'Voice control', exact: true }))
+		await tap(panel.locator('.v-mode button').nth(2))
+		await tap(start)
+		await expect(panel.getByRole('status')).toContainText('Ready')
+		await page.evaluate(() => window.voiceRig.play(0))
+		await expect.poll(() => sockets.at(-1)?.events.includes('transcript')).toBe(true)
+		assert.ok((await sentPCM()) > 0 && !sockets.at(-1).events.includes('transcript:final'))
+		await tap(page.getByRole('link', { name: 'Astering', exact: true }))
+		await expect(page).toHaveURL(base + '/')
+		console.log('Actual site recognizer had a partial before the user clicked home')
+		await expect(panel.locator('.v-output')).toContainText('Previous phrase discarded')
+		await expect.poll(() => sockets.at(-1).closed).toBe(true)
+		assert.ok(!sockets.at(-1).events.includes('transcript:final'))
+		await expect(page).toHaveURL(base + '/')
+		assert.deepEqual(await trackStates(), ['live'])
+		await expect(panel.getByRole('status').filter({ hasText: 'Ready' })).toBeVisible()
+		// Native capture must pass a local quiet boundary before another command.
+		await expect.poll(() => page.evaluate(() => window.voiceRig.playing)).toBe(0)
+		await page.waitForTimeout(500)
+		await page.evaluate(() => window.voiceRig.play(0))
+		await expect(page).toHaveURL(base + '/notes', { timeout: 18000 })
+		assert.deepEqual(
+			sockets.map(({ finals }) => finals),
+			[[], ['1']],
+		)
+		assert.deepEqual(await trackStates(), ['live'])
+		await tap(panel.locator('.v-stop'))
+		await expect.poll(trackStates).toEqual(['ended'])
+
+		await tap(panel.getByRole('button', { name: 'Expand', exact: true }))
+		await tap(panel.locator('.v-mode button').first())
+		await tap(start)
+		await expect(panel.getByRole('status')).toContainText('Ready')
+		await page.evaluate(() => window.voiceRig.play(0))
+		await expect.poll(() => sockets.length).toBe(3)
+		await expect.poll(() => sockets[2].events.includes('transcript')).toBe(true)
+		await tap(page.getByRole('link', { name: 'Astering', exact: true }))
+		await expect(page).toHaveURL(base + '/')
+		await expect(panel.getByRole('alert')).toContainText('page changed')
+		await expect.poll(trackStates).toEqual(['ended', 'ended'])
+		await expect.poll(() => sockets[2].closed).toBe(true)
+		assert.equal(sockets.length, 3)
+		assert.ok(!sockets[2].events.includes('done'))
+		assert.deepEqual(errors, [])
+		await page.screenshot({ path: join(evidence, 'routing-en.png') })
+		console.log(
+			'routing en PASS drop old genuine partial, same mic recognizes the next phrase, single recording releases on route change',
+		)
+	} catch (error) {
+		await page.screenshot({ path: join(evidence, 'routing-failure.png') }).catch(() => {})
+		console.error('observed speech events', sockets, 'route', new URL(page.url()).pathname)
+		throw error
+	} finally {
+		await context.close()
+	}
+}
+
+async function account() {
+	const { context, page, panel, start, tap, trackStates, errors, sockets } = await open('en', 390)
+	try {
+		await page.goto(base + '/drive')
+		await page.evaluate(() => (window.voiceJourneyDocument = true))
+		await tap(page.getByRole('button', { name: 'Voice control', exact: true }))
+		await tap(panel.getByRole('button', { name: 'Voice settings' }))
+		const recognizer = panel.locator('select').first()
+		await expect(recognizer).toHaveValue('site/balanced')
+		await recognizer.selectOption('site/clear')
+		await expect(recognizer).toHaveValue('site/clear')
+		await tap(panel.getByRole('button', { name: 'Voice settings' }))
+		await tap(panel.locator('.v-mode button').nth(2))
+		await tap(start)
+		await expect(panel.getByRole('status')).toContainText('Ready')
+		await expect.poll(trackStates).toEqual(['live'])
+		await page.evaluate(() => window.voiceRig.play(0))
+		await expect.poll(() => sockets.at(-1)?.events.includes('transcript')).toBe(true)
+		await tap(page.locator('.identity'))
+		await tap(page.getByRole('button', { name: 'Remember and switch', exact: true }))
+		await expect(panel).not.toBeVisible()
+		await expect.poll(trackStates).toEqual(['ended'])
+		await expect.poll(() => sockets.at(-1).closed).toBe(true)
+		const signIn = page.getByRole('button', { name: /Sign in|登录/ })
+		await page.locator('input[autocomplete=username]').fill('reader')
+		await page.locator('#password').fill(password)
+		const next = page.waitForResponse(
+			(r) => new URL(r.url()).pathname === '/api/v2/login' && r.request().method() === 'POST',
+		)
+		await tap(signIn)
+		const login = await next
+		assert.equal(login.status(), 200)
+		assert.equal(await page.evaluate(() => window.voiceJourneyDocument), true)
+		const account = await context.request.get(base + '/api/v2/user', {
+			headers: { Authorization: 'Bearer ' + (await login.json()).token },
+		})
+		assert.equal(account.status(), 200)
+		assert.equal((await account.json()).username, 'reader')
+		await tap(page.getByRole('button', { name: /^(Voice control|语音控制)$/ }))
+		await tap(panel.getByRole('button', { name: /^(Voice settings|语音设置)$/ }))
+		await expect(panel.locator('select').first()).toHaveValue('site/balanced')
+		await expect(panel.locator('.v-heard')).toHaveCount(0)
+		await expect(panel.locator('[data-approve-command]')).toHaveCount(0)
+		assert.equal(sockets.length, 1)
+		assert.deepEqual(await trackStates(), ['ended'])
+		assert.deepEqual(errors, [])
+		await page.screenshot({ path: join(evidence, 'account-after-switch-390.png') })
+		console.log(
+			'account 390 PASS switched two actual accounts in one document, closed old speech transport and mic, new account uses its own source',
+		)
+	} catch (error) {
+		await page.screenshot({ path: join(evidence, 'account-failure.png') }).catch(() => {})
+		throw error
+	} finally {
+		await context.close()
+	}
+}
+
+try {
+	const cases = { recovery, aliases, device, sentences, routing, account }
+	const failures = []
+	for (const name of config.cases) {
+		assert.ok(Object.hasOwn(cases, name))
+		try {
+			await cases[name]()
+		} catch (error) {
+			failures.push(name)
+			console.error(name, error)
+		}
+	}
+	assert.deepEqual(failures, [], 'failed voice journeys')
+} finally {
+	await browser.close()
+}

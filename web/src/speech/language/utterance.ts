@@ -36,6 +36,7 @@ export class Utterance {
 	private readonly limit: number
 	private frames: ArrayBuffer[] = []
 	private from = 0
+	private quietBeforeNext: number | undefined
 
 	constructor(
 		private readonly silenceSeconds: TurnPause = 0.8,
@@ -115,6 +116,11 @@ export class Utterance {
 		const remaining = this.limit - (this.options.continuous ? this.length - this.from : this.length)
 		const count = Math.min(samples, remaining)
 		const { speech, level } = this.activity(new DataView(block), count)
+		if (this.quietBeforeNext !== undefined) {
+			this.quietBeforeNext = speech ? 0 : this.quietBeforeNext + count
+			if (this.quietBeforeNext >= this.rate * 0.4) this.quietBeforeNext = undefined
+			return { level, elapsed: 0, pause: 0, voiced: false }
+		}
 		this.length += count
 		if (count > 0) this.frames.push(count === samples ? block : block.slice(0, count * 2))
 		if (speech) {
@@ -190,6 +196,11 @@ export class Utterance {
 		this.length = this.end = this.voiced = this.from = 0
 		this.start = -1
 		this.timing.reset()
+	}
+
+	discardUntilQuiet() {
+		this.clear()
+		this.quietBeforeNext = 0
 	}
 }
 

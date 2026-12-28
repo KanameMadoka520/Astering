@@ -200,6 +200,12 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
+@media (max-width: 32rem) {
+	.voice-unit {
+		inset-block-start: calc(52px + env(safe-area-inset-top));
+		max-height: calc(100dvh - 68px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+	}
+}
 @media (width<440px) {
 	.voice-unit header small {
 		display: none;

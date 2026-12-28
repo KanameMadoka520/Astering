@@ -699,7 +699,7 @@
 			<WifiOff size={16} /><span>{zh ? '离线' : 'Offline'}</span>
 		</span>{/if}
 	{#if !session.guest && !masked}<Bell {nav} {lang} {session} {online} />{/if}
-	<Control {session} {lang} {nav} />
+	<Control {session} {lang} {nav} shortcut={!masked && !session.guest} />
 	{#if !masked && !session.guest && route.name !== 'ai'}
 		<div class="board-companion" bind:this={dockHost}></div>
 	{/if}

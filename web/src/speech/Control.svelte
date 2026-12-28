@@ -11,6 +11,7 @@
 		ondictate,
 		tidy,
 		disabled = false,
+		shortcut = false,
 	}: {
 		session: Session
 		lang: 'zh-CN' | 'en'
@@ -18,9 +19,11 @@
 		ondictate?: (text: string) => boolean
 		tidy?: import('./tidy.svelte').Tidier
 		disabled?: boolean
+		shortcut?: boolean
 	} = $props()
 	let panel = $state.raw<Promise<typeof import('./Panel.svelte')>>()
 	let condition = $state<'loading' | 'failed' | 'idle'>('idle')
+	let promptOnly = $state(false)
 	function load() {
 		condition = 'loading'
 		const request = import('./Panel.svelte')
@@ -41,6 +44,7 @@
 		condition = 'idle'
 		panel = undefined
 		held = undefined
+		promptOnly = false
 	}
 	const button = new HoldButton(
 		() => !!ondictate && !panel && !disabled && !session.signal.aborted,
@@ -65,6 +69,40 @@
 		button.cancel()
 		close()
 	}
+	$effect(() => {
+		if (!shortcut || ondictate) return
+		function keydown(event: KeyboardEvent) {
+			if (
+				!event.altKey ||
+				(event.key.toLowerCase() !== 'j' && event.code !== 'KeyJ') ||
+				event.ctrlKey ||
+				event.metaKey ||
+				event.shiftKey ||
+				event.getModifierState('AltGraph') ||
+				event.defaultPrevented ||
+				event.repeat ||
+				event.isComposing ||
+				event.keyCode === 229 ||
+				disabled ||
+				panel ||
+				session.signal.aborted ||
+				document.querySelector('dialog[open]')
+			)
+				return
+			const target = event.target
+			if (
+				target instanceof HTMLElement &&
+				(target.isContentEditable ||
+					target.closest('input, textarea, select, [role=textbox], [role=combobox]'))
+			)
+				return
+			event.preventDefault()
+			promptOnly = true
+			load()
+		}
+		window.addEventListener('keydown', keydown)
+		return () => window.removeEventListener('keydown', keydown)
+	})
 	onDestroy(() => button.cancel())
 </script>
 
@@ -80,6 +118,7 @@
 	aria-busy={condition === 'loading'}
 	aria-expanded={!!panel}
 	aria-haspopup="dialog"
+	aria-keyshortcuts={shortcut ? 'Alt+J' : undefined}
 	onpointerdown={(e) => button.down(e)}
 	onpointermove={(e) => button.move(e)}
 	onpointerup={(e) => button.up(e)}
@@ -94,7 +133,7 @@
 </button>
 {#if panel}
 	{#await panel then module}
-		<module.default {session} {lang} {nav} {ondictate} {tidy} {held} onclose={dismiss} />
+		<module.default {session} {lang} {nav} {ondictate} {tidy} {held} {promptOnly} onclose={dismiss} />
 	{:catch}
 		<small class="sr-only" role="status">
 			{zh ? '语音加载失败，点击重试' : 'Could not load voice. Tap to retry.'}

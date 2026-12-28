@@ -185,6 +185,29 @@ describe('hands-free turn detection', () => {
 		expect(append(mic, 2, () => silent).end).toBe('done')
 	})
 
+	it('discards the previous phrase and its tail until a full quiet boundary', () => {
+		const streamed: ArrayBuffer[] = []
+		const mic = new Utterance('adaptive', COMMAND_RATE, {
+			continuous: true,
+			stream: (pcm) => streamed.push(pcm),
+		})
+		append(mic, 4, voice)
+		expect(streamed.length).toBeGreaterThan(0)
+		mic.discardUntilQuiet()
+		streamed.length = 0
+
+		append(mic, 6, voice)
+		append(mic, 3, () => silent)
+		append(mic, 4, voice)
+		expect(mic.hasSpeech).toBe(false)
+		expect(streamed).toEqual([])
+
+		append(mic, 4, () => silent)
+		const next = voice()
+		expect(append(mic, 4, () => next).voiced).toBe(true)
+		expect(streamed).toEqual([next, next, next, next])
+	})
+
 	it('ends a stable request for the notes page promptly, without shortening an unfinished title or dictation', () => {
 		for (const text of ['打开我的笔记', '请帮我进入笔记', 'Open my notes', 'Show me my notes']) {
 			const mic = new Utterance('adaptive')

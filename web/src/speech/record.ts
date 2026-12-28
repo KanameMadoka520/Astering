@@ -45,6 +45,7 @@ export class VoiceCapture {
 	private queue: ArrayBuffer[] = []
 	private watchdog?: ReturnType<typeof setTimeout>
 	private flushing?: ReturnType<typeof setTimeout>
+	private transcription?: AbortController
 	constructor(
 		private session: Session,
 		private opts: RecorderOptions,
@@ -89,6 +90,8 @@ export class VoiceCapture {
 			!globalThis.AudioWorkletNode
 		)
 			return this.fail('unavailable')
+		window.addEventListener('offline', () => this.fail('offline'), { once: true, signal })
+		if (navigator.onLine === false) return this.fail('offline')
 		document.addEventListener(
 			'visibilitychange',
 			() => {
@@ -163,6 +166,8 @@ export class VoiceCapture {
 		const continuous = this.opts.mode === 'continuous' && !this.closing
 		if (!continuous) this.release()
 		this.opts.onstage('finishing')
+		const transcription = (this.transcription = new AbortController())
+		const signal = AbortSignal.any([this.signal, transcription.signal])
 		try {
 			if (!this.turn.hasSpeech) {
 				if (this.closing && this.opts.mode === 'continuous') this.close()
@@ -172,15 +177,16 @@ export class VoiceCapture {
 			const text = (
 				await (this.live
 					? this.live.finish()
-					: recognize(this.session, this.signal, this.opts.speech, this.opts.dictate, this.turn.finish()!))
+					: recognize(this.session, signal, this.opts.speech, this.opts.dictate, this.turn.finish()!))
 			).trim()
-			this.signal.throwIfAborted()
+			signal.throwIfAborted()
 			if (!this.live?.open) this.live = undefined
 			if (isEmptyTranscript(text)) {
 				if (!continuous && this.opts.mode !== 'continuous') return this.fail('quiet')
-			} else if (!(await this.opts.ontext(text))) {
-				this.close()
-				return
+			} else {
+				const accepted = await this.opts.ontext(text)
+				signal.throwIfAborted()
+				if (!accepted) return this.close()
 			}
 			if (!continuous || this.ended) return this.close()
 			this.turn.clear()
@@ -191,8 +197,21 @@ export class VoiceCapture {
 			for (const data of next) this.append(data)
 			if (this.closing && !this.waiting && !this.node) void this.finish()
 		} catch {
-			if (!this.signal.aborted) this.fail('offline')
+			if (!signal.aborted) this.fail('offline')
+		} finally {
+			if (this.transcription === transcription) this.transcription = undefined
 		}
+	}
+	discardTurn() {
+		if (this.ended || this.closing || !this.node) return false
+		this.transcription?.abort()
+		this.live?.close()
+		this.live = undefined
+		this.queue = []
+		this.waiting = false
+		this.turn.discardUntilQuiet()
+		this.opts.onstage('listening')
+		return true
 	}
 	stop() {
 		if (this.closing || this.ended) return
