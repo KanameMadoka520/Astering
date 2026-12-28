@@ -45,28 +45,28 @@ done
 
 ### 分项证据
 
-| 证据 | 结果 |
-| --- | --- |
-| `notebook-clock-b.log` | 临时 .81 与 gate116 使用相同合成时间。旧分段保持采集时刻未知，导入后采集时刻为 `2026-11-09T07:08:10.123Z`，正文显示 `15:08:10`，笔记偏移为 3000–5000 毫秒，重复导入只写一次。 |
-| `notebook-baseline-b/` 与同名日志 | 3.0 修复前构建在 390×844 实际复现。原话已提交但回执丢失，重连后仍是零段，临时字幕仍显示。 |
-| `notebook-recorder-b/` 与同名日志 | 第一轮修复在 390×844 Chromium 正常回读已提交的尾句。实际 AudioWorklet 发送 1,022,456 字节 PCM，连续采样跨越 30 秒夹具轮换边界。四个合法分段各保存一次，连接撤销停止上行，音频没有作为附件上传。 |
-| `notebook-workflows-c/` 与同名日志 | Chromium 在 320、390、1366 像素复核亚秒区间、未确认保存后的相同分段编号、导入后正文冲突、手动保留草稿、并排编辑、未发送移交与其他账户拒绝。整理界面使用确定性的进度／预览夹具。离开后重新打开，复核共享模型显式选取、一次成功采用、修订冲突回读和删除整理记录后正文保持。 |
-| `notebook-real-rust-a/` 与同名日志 | gate116 在独立 PostgreSQL schema 启动实际 WebSocket、提交原始分段及整理作业。1366、390、320 像素发送 78,392、71,332、69,754 字节。各宽度一次正文采用，先确认后写入，页面未重新加载。语音识别及模型响应来自进程内夹具。 |
-| `notebook-account-origin-check.log` | 临时服务以随机端口监听。记住账号接口在错误来源返回 403，匹配来源返回 200。专项浏览器启动器为候选服务设置实测监听来源。 |
-| `notebook-recorder-d/`、`notebook-identity-a/` 与同名日志 | D 轮 390 像素长录音使用六条连接并发送 1,017,962 字节 PCM。静音八秒以上仍持续送样，回读期间的选段保持，点停止后追加的尾句只保存一次。切换笔记可取消，确认后释放麦克风和旧连接。使用真实账号切换入口得到 HTTP 200，另一合成账号打开原笔记时没有正文、转录或麦克风请求。 |
-| `notebook-recorder120/` 与同名日志 | 390 像素复核修复后的英文单段提示、重连和收尾。Chromium 经六条连接发送 1,022,420 字节 PCM，未重复插入。 |
-| `notebook-workflows-d/` 与同名日志 | 在 C 轮工作流上补验下载的 Markdown 正文与真实内部笔记链接。阿罗娜只打开一条未发送草稿。 |
-| `notebook-layouts-portable/`、`notebook-layouts-wide/` 与同名日志 | Chromium 在 320、390、768、1366、2048 像素验证亮色、暗色、星夜、模拟 2G、减少动态和精细、节能、静态档。每档独立观察 2300 毫秒，均为零动画回调、零仪表 DOM 变化、零运行中动画、零麦克风申请、零语音连接。CDP 页面任务累计分别为 8.37、9.09、15.17、7.02、6.75 毫秒。 |
-| `notebook-layouts-compatibility/`、`notebook-layouts-webkit/` 与同名日志 | Firefox 和 WebKit 各在 320、390、1366 像素通过同样的空闲与横向溢出检查。浏览器测试逐档分组，新开临时服务以遵守登录限流。 |
+| 证据                                                                     | 结果                                                                                                                                                                                                                                                                      |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `notebook-clock-b.log`                                                   | 临时 .81 与 gate116 使用相同合成时间。旧分段保持采集时刻未知，导入后采集时刻为 `2026-11-09T07:08:10.123Z`，正文显示 `15:08:10`，笔记偏移为 3000–5000 毫秒，重复导入只写一次。                                                                                             |
+| `notebook-baseline-b/` 与同名日志                                        | 3.0 修复前构建在 390×844 实际复现。原话已提交但回执丢失，重连后仍是零段，临时字幕仍显示。                                                                                                                                                                                 |
+| `notebook-recorder-b/` 与同名日志                                        | 第一轮修复在 390×844 Chromium 正常回读已提交的尾句。实际 AudioWorklet 发送 1,022,456 字节 PCM，连续采样跨越 30 秒夹具轮换边界。四个合法分段各保存一次，连接撤销停止上行，音频没有作为附件上传。                                                                           |
+| `notebook-workflows-c/` 与同名日志                                       | Chromium 在 320、390、1366 像素复核亚秒区间、未确认保存后的相同分段编号、导入后正文冲突、手动保留草稿、并排编辑、未发送移交与其他账户拒绝。整理界面使用确定性的进度／预览夹具。离开后重新打开，复核共享模型显式选取、一次成功采用、修订冲突回读和删除整理记录后正文保持。 |
+| `notebook-real-rust-a/` 与同名日志                                       | gate116 在独立 PostgreSQL schema 启动实际 WebSocket、提交原始分段及整理作业。1366、390、320 像素发送 78,392、71,332、69,754 字节。各宽度一次正文采用，先确认后写入，页面未重新加载。语音识别及模型响应来自进程内夹具。                                                    |
+| `notebook-account-origin-check.log`                                      | 临时服务以随机端口监听。记住账号接口在错误来源返回 403，匹配来源返回 200。专项浏览器启动器为候选服务设置实测监听来源。                                                                                                                                                    |
+| `notebook-recorder-d/`、`notebook-identity-a/` 与同名日志                | D 轮 390 像素长录音使用六条连接并发送 1,017,962 字节 PCM。静音八秒以上仍持续送样，回读期间的选段保持，点停止后追加的尾句只保存一次。切换笔记可取消，确认后释放麦克风和旧连接。使用真实账号切换入口得到 HTTP 200，另一合成账号打开原笔记时没有正文、转录或麦克风请求。     |
+| `notebook-recorder120/` 与同名日志                                       | 390 像素复核修复后的英文单段提示、重连和收尾。Chromium 经六条连接发送 1,022,420 字节 PCM，未重复插入。                                                                                                                                                                    |
+| `notebook-workflows-d/` 与同名日志                                       | 在 C 轮工作流上补验下载的 Markdown 正文与真实内部笔记链接。阿罗娜只打开一条未发送草稿。                                                                                                                                                                                   |
+| `notebook-layouts-portable/`、`notebook-layouts-wide/` 与同名日志        | Chromium 在 320、390、768、1366、2048 像素验证亮色、暗色、星夜、模拟 2G、减少动态和精细、节能、静态档。每档独立观察 2300 毫秒，均为零动画回调、零仪表 DOM 变化、零运行中动画、零麦克风申请、零语音连接。CDP 页面任务累计分别为 8.37、9.09、15.17、7.02、6.75 毫秒。       |
+| `notebook-layouts-compatibility/`、`notebook-layouts-webkit/` 与同名日志 | Firefox 和 WebKit 各在 320、390、1366 像素通过同样的空闲与横向溢出检查。浏览器测试逐档分组，新开临时服务以遵守登录限流。                                                                                                                                                  |
 
 修复前构建清单摘要为 `eed095bbb11d73f9feeb4a06fa89b3a8c19fc49c37c427f17fa23af4d1eab68d`。首次录音修复的清单摘要为 `8b14fd35e5b8226d8a39e2d248e472103d3c387a050673592c4d26eeee835d80`。C 轮工作流与 Rust 短流程使用清单 `d4d68ecfac56e71dca85a170db2d35ff143bb4575c61f0e725459db3e4e45031`。D 轮候选构建使用清单 `d7f721ff064b9bcda8cc83b052e12356d81c7a97951afa5b8255c59bd4e640e5`。清单、退出状态及前后截图保存在 `/opt/astering/worklogs/a3`。
 
-| 旧版矩阵 | 可复验证据 | 本轮边界 |
-| --- | --- | --- |
-| E059 | `notebook-clock-b` 双版验证旧分段时间未知、采集时区、导入时间戳和幂等追加。候选 `notebook-workflows-d` 验证亚秒和正文冲突 | 采集源的硬件时钟漂移未测 |
-| E060 | `notebook-parity-capture-fix1` 双版验证静音、断线、自动入正文、尾段与跨账号拒绝。`notebook-parity-catchup-fix1` 验证尾页慢响应与新回执交错。`notebook-recorder120`、`notebook-identity-a`、`notebook-real-rust-a` 补充长录音与切换笔记 | 合成 PCM 和本机协议替身。真实设备中断、WebView 和外部识别服务未测 |
-| E061 | `notebook-parity-append-fix1` 双版验证手动选段入正文、并发编辑及另账号拒绝，同时验证候选手工导入丢回执重试。`notebook-workflows-d` 补充导出、来源链接与整理草稿 | 本轮正文对照为 1440 逻辑像素。其他布局见 `notebook-layouts-portable` 与 `notebook-layouts-wide` |
-| E062 | `notebook-parity-jobs-f` 双版验证双账户长作业、离页、越权拒绝、修订冲突和重新确认。`notebook-workflows-d` 补充共享模型显式选取和删除整理记录 | 模型为隔离的本地 TLS SSE 夹具。生产模型质量及旧版所有断线、共享和撤销组合未测 |
+| 旧版矩阵 | 可复验证据                                                                                                                                                                                                                     | 本轮边界                                                          |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------- |
+| E059     | `notebook-clock-b` 双版验证旧分段时间未知、采集时区、导入时间戳和幂等追加。候选 `notebook-workflows-d` 验证亚秒和正文冲突                                                                                                      | 采集源的硬件时钟漂移未测                                          |
+| E060     | `notebook-parity-capture-fix1` 双版验证静音、断线、自动入正文、尾段与跨账号拒绝。`notebook-parity-catchup-fix1` 验证尾页慢响应与新回执交错。`notebook-parity-diagnostics-final` 补双版取消授权等待、低电平、识别等待和诊断脱敏 | 合成 PCM 和本机协议替身。真实设备中断、WebView 和外部识别服务未测 |
+| E061     | `notebook-parity-append-fix1` 双版验证选段入正文、并发编辑及跨账号拒绝。`notebook-parity-handoff-final` 在 320 和 1440 像素验证实际 Markdown 文件、原文选段进入未发送的草稿以及桌面定位原文区域                                | 物理设备及屏幕阅读器未测                                          |
+| E062     | `notebook-parity-jobs-f` 双版验证双账户长作业、离页、越权拒绝、修订冲突和重新确认。`notebook-parity-shared-job-final` 新增真实共享模型授权、采用、用量、删除整理记录和撤权                                                     | 模型为隔离的本地 TLS SSE 夹具。模型质量和其他断线组合未测         |
 
 ### 双版原文与整理联测
 
@@ -78,14 +78,23 @@ done
 
 整理走内部网络中的本地 HTTPS 流式服务。独立的请求和预览均使用各自账号的合成资料。每人有五次模型请求，最大输入 5848 字节，均开启流式响应并且没有传入工具。两人离开后保持后台任务。跨账号读取、新建、停止、采用全部拒绝。确认期间另一标签保存正文会触发修订冲突，原文和预览保留，重新确认才追加。截图包含 390 像素运行中、1440 像素预览、修订冲突和候选换号后的拒绝。每版的 `provider.txt` 只记录合成作业标记和输入字节数。
 
-以 gate138 为例，构建后在一个空证据目录下复跑。[双版驱动](../../tools/rewrite/notebook_parity.py) · [浏览器断言](../../web/tests/notebook-parity.mjs) · [本地模型夹具](../../tools/rewrite/notebook/organization_peer.py)
+### 麦克风、Markdown 草稿与共享模型复验
+
+- E060 `notebook-parity-diagnostics-final` 在 390 像素取消等待授权后放行系统输入，双方都释放了迟到的音轨，零录音套接字。320 像素以中文验证低电平提示，1440 像素以英文验证收到真实 PCM 音频仍无字幕时的识别等待提示，送达临时字幕后提示清除。双方能查看状态码、请求编号和服务端字节数。注入的合成服务商原文只出现在 .81 的文档中，候选未写入页面。服务端回读确认正文未改、分段数为零。截图包括 `390-pending-cancelled.png`、`320-silent-warning.png`、`1440-tone-provider-error.png`。
+- E061 `notebook-parity-handoff-final` 双版均通过 320 像素中文及 1440 像素英文。实际下载的 Markdown 文件字节与原标题、换行和正文完全一致。桌面切换原文后焦点落在原文区域，小屏可从原文回到正文。选段进入草稿后保留时间范围、原文和笔记链接，零消息提交，原笔记修订与分段不变。候选建立一条无附加工具授权的对话记录，原话未进入 URL 或浏览器存储。证据包括 `320-downloaded.md`、`1440-transcript-focused.png` 和 `320-unsent-arona-draft.png`。
+- E062 `notebook-parity-shared-job-final` 双版使用真实模型分享记录和内部 HTTPS SSE。受领账号只在主动选择共享模型后发起一次整理，离开后继续。模型提供者不能读取或停止受领账号的作业。每版五次模型请求，最大输入 5848 字节，不传工具。预览采用前原正文不变，采用后新增一份整理内容。整理占用只计入受领账号，删除预览后占用回到初值，正文和原转录保持。撤权后选项消失，旧共享编号无法新建作业。仅本轮合成服务为本机指定的 TLS 连接显式允许共享。截图含 `390-shared-model-waits-for-selection.png`、`390-shared-model-tls-preview.png` 和 `390-shared-model-revoked.png`。
+
+交接首轮在 .81 的桌面创建与候选手机对话打开时分别超时。两种视口改用不同合成账号，并增加失败时的导航与请求记录后，原构建的两轮双版复验均通过。三个最终流程的 `.exit` 均为 0，截图和下载文件分别保存在 `$ASTERING_LAB_DIR/notebook-parity-{diagnostics,handoff,shared-job}-final`。
+
+以 gate138 为例，构建后在一个空证据目录下复跑。以下构建名与诊断、草稿交接和共享模型的正式复验相同。[双版驱动](../../tools/rewrite/notebook_parity.py) · [浏览器断言](../../web/tests/notebook-parity.mjs) · [本地模型夹具](../../tools/rewrite/notebook/organization_peer.py)
 
 ```sh
 export ASTERING_TEST_PROFILE=gate138
-for suite in capture append jobs; do
+bundle=compass-flow-exports-team-web
+for suite in capture append jobs diagnostics handoff shared-job; do
   flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 tools/rewrite/lab run \
-    python3 -Bu tools/rewrite/notebook_parity.py notebook-parity-fix1 "notebook-parity-$suite-local" "$suite"
+    python3 -Bu tools/rewrite/notebook_parity.py "$bundle" "notebook-parity-$suite-local" "$suite"
 done
 flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 tools/rewrite/lab run \
-  python3 -Bu tools/rewrite/notebook_parity.py notebook-parity-fix1 notebook-parity-catchup-local catchup --version candidate
+  python3 -Bu tools/rewrite/notebook_parity.py "$bundle" notebook-parity-catchup-local catchup --version candidate
 ```

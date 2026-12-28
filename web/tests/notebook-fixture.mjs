@@ -8,6 +8,30 @@ assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/)
 assert.ok(folder)
 export const expect = baseExpect.configure({ timeout: 12_000 })
 
+export async function visit(person, path, report) {
+	const { page, errors } = person
+	for (let attempt = 1; attempt <= 3; attempt++) {
+		const before = errors.length
+		let interrupted = false
+		try {
+			await page.goto(base + path)
+		} catch (error) {
+			if (!error.message.includes('ERR_NETWORK_CHANGED')) throw error
+			interrupted = true
+		}
+		let changes = 0
+		for (let i = errors.length - 1; i >= before; i--) {
+			if (errors[i] !== 'ERR_NETWORK_CHANGED') continue
+			errors.splice(i, 1)
+			changes++
+		}
+		if (!interrupted && !changes) return
+		report('ERR_NETWORK_CHANGED during read navigation', attempt, changes)
+		await page.waitForTimeout(500 * attempt)
+	}
+	throw new Error('Loopback notebook navigation repeatedly interrupted')
+}
+
 export async function launch() {
 	const engine = process.env.ENGINE
 	const type = { chromium, firefox, webkit }[engine]

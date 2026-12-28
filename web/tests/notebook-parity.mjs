@@ -3,6 +3,9 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { base, connections, expect, folder, launch } from './notebook-fixture.mjs'
+import { diagnosticsJourney } from './notebook-diagnostics.mjs'
+import { handoffJourney } from './notebook-handoff.mjs'
+import { sharedJobJourney } from './notebook-shared-job.mjs'
 
 const { password, version, suite, peer } = JSON.parse(readFileSync(0, 'utf8'))
 const legacy = version === 'legacy'
@@ -583,38 +586,52 @@ async function jobs(owner, other) {
 }
 
 try {
-	const isCapture = ['capture', 'catchup'].includes(suite)
-	const owner = await actor('mapper', isCapture ? 390 : 1440)
-	const other = await actor('reader', 390)
-	if (suite === 'jobs') {
-		await jobs(owner, other)
+	if (suite === 'diagnostics') {
+		await diagnosticsJourney({ actor, legacy, picture, output })
+	} else if (suite === 'handoff') {
+		await handoffJourney({ actor, legacy, picture, output, add })
+	} else if (suite === 'shared-job') {
+		await sharedJobJourney(await actor('mapper', 1440), await actor('reader', 390), {
+			legacy,
+			picture,
+			output,
+			add,
+			peer,
+		})
 	} else {
-		const note = await owner.call(
-			'/notes',
-			{ title: 'Notebook parity observations', content: original },
-			'POST',
-			201,
-		)
-		const path = '/notes/' + note.id
-		if (isCapture) await capture(owner, path, note.id)
-		else await append(owner, path)
-		await other.call(path, undefined, 'GET', 404)
-		await other.call(path + '/segments', undefined, 'GET', 404)
-		const settings = await other.call('/user')
-		assert.equal(settings.settings.frontend_settings.live_notes_auto_append === true, false)
-		await other.page.goto(base + path)
-		await expect(
-			other.page.getByText(
-				legacy
-					? 'This note was deleted or is no longer accessible.'
-					: 'This note does not exist or is unavailable.',
-				{ exact: true },
-			),
-		).toBeVisible()
-		await expect(other.page.getByText(original, { exact: true })).toHaveCount(0)
-		output('PASS note, transcript and auto-append preference remain account-private')
+		const isCapture = ['capture', 'catchup'].includes(suite)
+		const owner = await actor('mapper', isCapture ? 390 : 1440)
+		const other = await actor('reader', 390)
+		if (suite === 'jobs') {
+			await jobs(owner, other)
+		} else {
+			const note = await owner.call(
+				'/notes',
+				{ title: 'Notebook parity observations', content: original },
+				'POST',
+				201,
+			)
+			const path = '/notes/' + note.id
+			if (isCapture) await capture(owner, path, note.id)
+			else await append(owner, path)
+			await other.call(path, undefined, 'GET', 404)
+			await other.call(path + '/segments', undefined, 'GET', 404)
+			const settings = await other.call('/user')
+			assert.equal(settings.settings.frontend_settings.live_notes_auto_append === true, false)
+			await other.page.goto(base + path)
+			await expect(
+				other.page.getByText(
+					legacy
+						? 'This note was deleted or is no longer accessible.'
+						: 'This note does not exist or is unavailable.',
+					{ exact: true },
+				),
+			).toBeVisible()
+			await expect(other.page.getByText(original, { exact: true })).toHaveCount(0)
+			output('PASS note, transcript and auto-append preference remain account-private')
+		}
+		assert.deepEqual([...owner.errors, ...other.errors], [])
 	}
-	assert.deepEqual([...owner.errors, ...other.errors], [])
 } finally {
 	await browser.close()
 }

@@ -30,7 +30,7 @@ CONNECTION = "notebook-organizer"
 
 
 @contextmanager
-def legacy_with_model(db, root, files, host):
+def legacy_with_model(db, root, files, host, operator=None):
     assert db in created and ip_address(host).is_private
     ca = root / "ca.crt"
     ca.chmod(0o444)
@@ -40,6 +40,8 @@ def legacy_with_model(db, root, files, host):
         environment=dict(SSL_CERT_FILE="/notebook-ca.crt", ASTERING_OUTGOINGREQUESTS_ALLOWNONROUTABLEIPS="true"),
         volumes=[dict(type="bind", source=str(ca), target="/notebook-ca.crt", read_only=True)],
     )))
+    if operator:
+        settings["services"]["baseline"]["environment"]["ASTERING_SUPERADMIN_IDS"] = str(operator)
     override = root / "legacy.json"
     override.write_text(json.dumps(settings))
     container = lab["output"](
@@ -69,17 +71,23 @@ def legacy_with_model(db, root, files, host):
 
 
 def backend_for(version, args, db, root, files, host=None):
+    operator = int(sql(db, "SELECT id FROM users WHERE username='mapper'")) if args.suite == "shared-job" else None
     if version == "legacy":
-        return legacy_with_model(db, root, files, host) if host else legacy_backend(db, files)
+        return legacy_with_model(db, root, files, host, operator) if host else legacy_backend(db, files)
     settings = {}
     if host:
+        names = ("mapper",) if operator else ("mapper", "reader")
         rows = [
             dict(user_id=int(sql(db, "SELECT id FROM users WHERE username='" + username + "'")),
                  connection_id=CONNECTION, protocol="openai-chat", base_url=BASE, address=host,
                  ca_pem=(root / "ca.crt").read_text())
-            for username in ("mapper", "reader")
+            for username in names
         ]
+        if operator:
+            rows[0]["allow_shared"] = True
         settings["MODEL_PRIVATE_UPSTREAMS"] = json.dumps(rows)
+        if operator:
+            settings["SUPERADMIN_IDS"] = str(operator)
     return browser_backend(db, files, preview_root(args.bundle), **settings)
 
 
@@ -97,7 +105,7 @@ def run_version(version, args, evidence):
         archive.unlink()
         files = root / "files"
         files.mkdir()
-        is_jobs = args.suite == "jobs"
+        is_jobs = args.suite in ("jobs", "shared-job")
         token = secrets.token_hex(32) if is_jobs else None
         fixture = (
             private_peer(root, DOMAIN, Path(__file__).with_name("notebook").joinpath("organization_peer.py").read_text(),
@@ -117,8 +125,9 @@ def run_version(version, args, evidence):
             if is_jobs:
                 trace = events()
                 (output / "provider.txt").write_text("\n".join(trace) + "\n")
+                markers = ("tide",) if args.suite == "shared-job" else ("tide", "ridge")
                 if (any(line.startswith("unexpected-") for line in trace) or
-                        any(sum(line.startswith(marker + " ") for line in trace) < 3 for marker in ("tide", "ridge"))):
+                        any(sum(line.startswith(marker + " ") for line in trace) < 3 for marker in markers)):
                     print(version, "provider checkpoints:", ", ".join(trace), flush=True)
                     return 1
                 print(version, "PASS private TLS streaming checkpoints:", ", ".join(trace), flush=True)
@@ -131,7 +140,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle")
     parser.add_argument("evidence")
-    parser.add_argument("suite", choices=("capture", "catchup", "append", "jobs"))
+    parser.add_argument("suite", choices=("capture", "catchup", "append", "jobs", "diagnostics", "handoff", "shared-job"))
     parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")
     args = parser.parse_args()
     if args.suite == "catchup" and args.version != "candidate":
