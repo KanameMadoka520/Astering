@@ -24,6 +24,7 @@
 	import { Failure, type Session } from '../core/session'
 	import type { Navigation } from '../core/navigation.svelte'
 	import Issue from '../shell/Issue.svelte'
+	import SourceLink from '../shell/SourceLink.svelte'
 	import Attachment from './Attachment.svelte'
 	import * as api from './api'
 	import { size, stamp } from './format'
@@ -708,6 +709,7 @@
 							{#if narrow || hidden}<button class="action" onclick={showHistory}>
 									<HistoryIcon size={17} />{zh ? '历史记录' : 'History'}
 								</button>{/if}
+							{#if !dock}<SourceLink {zh} />{/if}
 						</div>
 						{#each data?.items?.slice(0, 3) ?? [] as row (row.id)}
 							<button class="ar-recent" onclick={() => open(row.id!)}>

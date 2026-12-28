@@ -106,7 +106,7 @@
 					? '已验证搜索调用'
 					: 'Search verified'
 				: zh
-					? '缺少服务商搜索凭据，无法确认已联网。'
+					? '服务商未返回可验证的搜索记录。'
 					: 'The response did not confirm a search.'}
 			· {seconds(result.elapsed_ms)}
 		</div>

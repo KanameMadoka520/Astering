@@ -105,6 +105,17 @@ try {
 	await expect(result).toHaveCount(0)
 	await expect(stale).toBeVisible()
 	await expect(editor.getByRole('link', { name: 'First public survey' })).toHaveCount(0)
+	await model.fill('fixture-without-citations')
+	const unverified = post('/api/v2/ai/test')
+	await run.click()
+	assert.equal((await unverified).status(), 200)
+	await expect(result).toContainText(
+		text('服务商未返回可验证的搜索记录。', 'The response did not confirm a search.'),
+	)
+	await expect(editor.locator('summary').filter({ hasText: text(/^参考资料/, /^Sources/) })).toHaveCount(0)
+	await expect(stale).toHaveCount(0)
+	await model.fill('saved-fixture-model')
+	await expect(stale).toBeVisible()
 	await editor
 		.getByRole('checkbox', { name: text('使用非流式回复', 'Disable streaming'), exact: true })
 		.check()
@@ -137,7 +148,30 @@ try {
 	await expect(
 		page.getByRole('heading', { name: text('今天想从哪儿开始？', 'Where shall we start?') }),
 	).toBeVisible()
-	assert.deepEqual(probes, ['probe', 'probe'])
+	const sourceCode = page.getByRole('link', {
+		name: text('Astering 开源仓库', 'Astering on GitHub'),
+		exact: true,
+	})
+	await expect(sourceCode).toHaveAttribute('href', 'https://github.com/KanameMadoka520/Astering')
+	await expect(sourceCode).toHaveAttribute('rel', 'noopener noreferrer')
+	await page.getByRole('button', { name: text('选择模板和模型', 'Choose profile and model') }).click()
+	const profile = page.locator('.ar-config[open]')
+	await profile.locator('[data-scenarios]').click()
+	const scenario = page.locator('.ar-scenarios[open]')
+	await scenario.getByRole('button', { name: text('允许修改', 'Allow changes'), exact: true }).click()
+	const deletion = scenario.getByRole('checkbox', { name: text('允许使用删除工具', 'Allow deletion tools') })
+	await expect(deletion).toBeVisible()
+	await scenario.getByRole('button', { name: text('只读与建议', 'Read only'), exact: true }).click()
+	await expect(deletion).toHaveCount(0)
+	await scenario.locator('[data-apply]').click()
+	await expect(scenario).toHaveCount(0)
+	await expect(profile).toBeVisible()
+	await profile.getByRole('button', { name: text('关闭', 'Close'), exact: true }).click()
+	await page.getByRole('button', { name: text(/^今天先做什么/, /^Plan today/) }).click()
+	await expect(page.locator('.ar-composer textarea')).toHaveValue(
+		text(/列出我还未完成的任务/, /List my unfinished tasks/),
+	)
+	assert.deepEqual(probes, ['probe', 'probe', 'probe'])
 	assert.deepEqual(errors, [])
 	console.log(
 		'PASS search draft endpoint and same-origin constraint, true TLS probe, stale result cleared, saved model and persona',

@@ -37,8 +37,21 @@ def main():
     expected = '("Public route survey reports", "Public route survey follow-up")'
     assert probe.count(expected) == 1
     probe = probe.replace(expected, '("Astering official documentation", "Unused query")')
+    marker = "                self.native_search(prompt.endswith(QUERIES[1]))"
+    assert probe.count(marker) == 1
+    probe = probe.replace(marker, '''                if request["model"] == "fixture-without-citations":
+                    self.open_stream()
+                    self.delta("Synthetic text without search evidence.")
+                    self.end_stream(22)
+                    print("unverified protocol reply", flush=True)
+                else:
+                    self.native_search(prompt.endswith(QUERIES[1]))''')
+    common = (tools / "providers" / "arona_peer.py").read_text()
+    model_guard = 'request.get("model") != "arona-lab"'
+    assert common.count(model_guard) == 1
+    common = common.replace(model_guard, 'request.get("model") not in {"arona-lab", "fixture-without-citations"}')
     key = secrets.token_hex(32)
-    docs = {"token": key.encode(), "common": (tools / "providers" / "arona_peer.py").read_bytes()}
+    docs = {"token": key.encode(), "common": common.encode()}
     with database("a") as db, TemporaryDirectory() as work:
         root = Path(work)
         pg, files = root / "seed", root / "files"
@@ -71,7 +84,7 @@ def main():
                     assert connection["web_search_base_url"] == BASE
                     assert connection["web_search_model"] == "saved-fixture-model"
                     assert connection["non_streaming"] is True and key not in str(state)
-                    assert events() == ["ready", "first protocol citation reply"]
+                    assert events() == ["ready", "first protocol citation reply", "unverified protocol reply"]
                 finally:
                     person.close()
 
