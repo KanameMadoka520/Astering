@@ -15,7 +15,7 @@ import requests
 from contract_paths import withheld
 from restore import database, dump, new, old, restore, verify_lab
 from roundtrip import clients
-from read_matrix import route_catalog, RETIRED_NAMES
+from read_matrix import route_catalog, RETIRED_NAMES, NATIVE_SCOPES
 from specification import ROOT
 
 ROLES = ('owner','reader','editor','outsider','guest')
@@ -52,8 +52,16 @@ def summary(user, url, params):
             doc=json.loads(payload)
             item['kind']=type(doc).__name__
             if resp.status_code==200:
+                if url.endswith('/info') and 'astering_modules' in doc:
+                    assert sorted(doc['astering_modules']) == ['administration','invitations','time_tracking']
+                    assert doc.get('enabled_pro_features') == []
                 if url.endswith('/routes'):
                     item['scopes']=sorted(route_catalog(doc))
+                    for scope in NATIVE_SCOPES.keys() & set(item['scopes']):
+                        group,action=scope.split('.')
+                        entry=doc[group][action]
+                        endpoint=re.sub(r':[a-z_]+', '{}', entry['path'].removeprefix('/api/v2'))
+                        assert (entry['method'],endpoint)==NATIVE_SCOPES[scope],scope
                 if url.endswith('/user/timezones'):
                     assert isinstance(doc,list) and len(doc)==len(set(doc))
                     assert all(re.fullmatch(r'[A-Za-z0-9+_/.-]+',s) for s in doc)
@@ -95,12 +103,15 @@ def compare(before, after):
         assert not (left['status'] in (401,403,404) and 200<=right['status']<300), (pattern,role,'access')
         assert right['status']<500,(pattern,role,right['status'])
         allowed=set()
+        if (pattern=='/info' and left['status']==right['status']==200
+            and set(right['keys'])==set(left['keys'])|{'astering_modules'}):
+            allowed.add('keys')
         if role!='guest' and left['status']==right['status']==200:
             if pattern=='/routes':
                 old,new=set(left['scopes']),set(right['scopes'])
-                if (old-new==RETIRED_NAMES and not new-old and len(old)==179
+                if (old-new==RETIRED_NAMES and new-old==NATIVE_SCOPES.keys() and len(old)==179
                     and set(left['keys'])-set(right['keys'])=={'showcase','system'}
-                    and not set(right['keys'])-set(left['keys'])):
+                    and set(right['keys'])-set(left['keys'])=={'time_entries'}):
                     allowed.update(('keys','scopes'))
                 else:
                     changes.append((pattern,role,'unreviewed-scope-catalog',len(old),len(new)))

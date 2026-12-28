@@ -10,7 +10,7 @@ ASTERING_REGENERATE_ROUTES=1 pnpm exec vitest run src/core/routes.test.ts
 git diff -- ../docs/rewrite/ROUTES.csv
 ```
 
-测试调用会话入口、分享邀请和普通路由的实际解析函数。`/p/` 另检查公开页拆包入口，真实匿名访问与 Cookie 边界见 [公开页](SHOWCASE.md)。登录、管理和外部服务仍受部署、角色与许可控制。识别地址只验证第一层，不计入产品功能、后端权限或业务操作通过数。
+测试调用会话入口、分享邀请和普通路由的实际解析函数。`/p/` 另检查公开页拆包入口，真实匿名访问与 Cookie 边界见 [公开页](SHOWCASE.md)。登录、管理和外部服务仍受部署、角色与模块开关控制。识别地址只验证第一层，不计入产品功能、后端权限或业务操作通过数。
 
 ## 项目与关于页面
 

@@ -13,7 +13,7 @@ export ASTERING_LAB_DIR="$L" ASTERING_TEST_PROFILE=gate105
 tools/rewrite/lab run flock "$L/heavy.lock" nice -n15 python3 -Bu tools/rewrite/entry_contract.py
 ```
 
-脚本只从合成参考库读取备份。专用数据库、临时容器及文件按生命周期回收。客户端关闭环境代理和重定向，不打印请求正文、凭据、分享地址或账号名。开启注册和调整匿名请求计数预算仅用于当前进程的批量表单比较，未修改共享配置。测试不收发外部邮件，不提供许可，也不连接许可服务。
+脚本只从合成参考库读取备份。专用数据库、临时容器及文件按生命周期回收。客户端关闭环境代理和重定向，不打印请求正文、凭据、分享地址或账号名。开启注册和调整匿名请求计数预算仅用于当前进程的批量表单比较，未修改共享配置。测试不收发外部邮件。
 
 ## 复验记录
 
@@ -59,4 +59,4 @@ tools/rewrite/lab run flock "$L/heavy.lock" nice -n15 python3 -Bu tools/rewrite/
 
 ## 注册审计边界
 
-测试只开启本地审计开关，目标指向本轮临时目录。无许可时，成功、失败和回滚的账户注册均不应创建审计文件。现有 [审计单元测试](../../server/crates/identity/src/licensing/audit.rs) 中的 `accounts_keep_the_actor_and_source_separate` 独立检查 `user.created` 的 HTTP 来源和操作者。没有验证已获许可的审计写入、许可邀请、实际第三方身份提供商或真实生产数据。
+测试关闭 `ASTERING_AUDIT_ENABLED`，同时把审计目标指向本轮临时目录。成功、失败和回滚的账户注册均不应创建审计文件。[审计单元测试](../../server/crates/identity/src/audit.rs) 单独检查 `user.created` 的 HTTP 来源和操作者。写盘的正向对照见[账号与会话](IDENTITY.md#登录和凭据审计)。未接触生产数据。

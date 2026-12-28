@@ -105,7 +105,6 @@ DIFFERENCES={
     "avatar.gravatarbaseurl":"公共 HTTPS 基础地址。另需显式开启 ASTERING_AVATAR_NETWORK。",
     "mailer.queuelength":"账户通知队列 2 至 4096，默认 100。0 或 1 保留两个邮箱变更凭据发送位置。",
     "mailer.queuetimeout":"空闲 SMTP 连接复用时间，默认 30 秒，最多 3600 秒。0 每次关闭。",
-    "license.key":"只接受真实有效授权。无授权时相关操作关闭。",
 }
 PENDING={
     "database.path":"文件数据库走独立离线转换。",
@@ -128,6 +127,8 @@ PENDING={
 
 def classify(name):
     key=name.upper().replace(".","_")
+    if name=="license.key":
+        return "兼容忽略",str(APP/"config/file/yaml.rs"),"仅允许旧配置解析。独立模块由 ASTERING_MODULES 控制，不读取原权益。"
     if name in LIMITED:
         return "仅停用兼容",str(APP/"config/policy.rs"),LIMITED[name]
     if name in {"service.rootpath","database.schema"}:
@@ -155,7 +156,7 @@ def classify(name):
                 if name.startswith("mailer."):
                     return "条件映射",origin,"加密的管理员运行时设置优先。"
                 if name.startswith("audit."):
-                    return "条件映射",origin,"需要相应的正式许可。"
+                    return "条件映射",origin,"独立操作日志，默认关闭。开启时须配置管理员专用日志目录。"
                 if name.startswith("auth.ldap."):
                     return "条件映射",origin,"LDAP 要求受信 TLS，仅回环可显式明文。"
                 return "已读取",origin,"仍需对照默认值、边界及组合。"
@@ -181,10 +182,10 @@ def generate():
         seen.add(field)
         status,reader,detail=classify(name)
         counts[status]+=1
-        accepted=status in {"已读取","条件映射","仅清理旧缓存","仅停用兼容"}
+        accepted=status in {"已读取","条件映射","仅清理旧缓存","仅停用兼容","兼容忽略"}
         if accepted!=(name in ALLOWED):
             raise RuntimeError(f"review YAML policy for {name}")
-        yaml=status if status in {"仅清理旧缓存","仅停用兼容"} else ("接入" if accepted else "拒绝")
+        yaml=status if status in {"仅清理旧缓存","仅停用兼容","兼容忽略"} else ("接入" if accepted else "拒绝")
         writer.writerow([name,f"{BASE}:{i}","ASTERING_"+field,"VIKUNJA_"+field,status,yaml,reader,detail])
     if len(seen)!=185:
         raise RuntimeError("Review updated configuration declarations")

@@ -8,12 +8,24 @@
 | /user/settings/usage | systemUsageAccess | 数据口径、快照时间和未完成提示，按用量、近期新项目等筛选排序。无密码、邮箱、会话或修改入口 |
 | /user/settings/mail-server | systemSettingsAccess | SMTP 地址、认证和 TLS 参数，原密码留空保留，切换主机或用户名需重输。提交携带服务器版本号。冲突时需要核对并重新加载 |
 | /user/settings/deletion | user_deletion_enabled，已安排注销时仍允许撤销 | 明确提示作用范围与备份入口。邮件链接只在登录交接中短暂使用片段，展示前立即清除，必须手动确认。外部认证不要求本地密码 |
-| /admin、/admin/users、/admin/projects | 站点管理员和正式 admin_panel 许可 | 按需加载实例概览、用户与角色、登录状态、重置密码、预约或立即注销及所有权转交。避免通过管理工具停用自己 |
-| /admin/invite-links | 同时需要正式 user_invites 许可 | 选择团队、有效期和次数，邀请链接只展示一次，撤销前确认对现有成员的影响 |
+| /admin、/admin/users、/admin/projects | 已开启 administration 的站点管理员 | 按需加载实例概览、用户与角色、登录状态、重置密码、预约或立即注销及所有权转交。避免通过管理工具停用自己 |
+| /admin/invite-links | 站点管理员，还需开启 invitations | 选择团队、有效期和次数，邀请链接只展示一次，撤销前确认对现有成员的影响 |
 
-自研部署管理和许可功能相互独立。管理授权的服务端约束参见[账号与协作](../../server/crates/app/src/collaboration/README.md)、[实例管理](../../server/crates/app/src/admin/README.md)、[注销清理](../../server/crates/app/src/retirement/README.md)。有权访问部署界面并不自动获得用户项目、会话内容或实例许可。
+部署运维、用量查看、邮件设置和站点管理员是分别授权的职责。管理授权的服务端约束参见[账号与协作](../../server/crates/app/src/collaboration/README.md)、[实例管理](../../server/crates/app/src/admin/README.md)、[注销清理](../../server/crates/app/src/retirement/README.md)。有权访问部署界面并不自动获得用户项目、会话内容或站点管理角色。
 
-## 可复跑证据
+## 站点模块和角色
+
+Astering 启动时读取 `ASTERING_MODULES`。不设置时三个模块全部启用。指定 `none` 可全部关闭，或用逗号分隔 `administration`、`invitations`、`time_tracking`。成员邀请需要同时启用站点管理。重复、未知条目或缺少前置模块会中止启动。关闭模块不会删除已记录的工时或已加入的成员。多进程部署应统一配置后重启。操作日志走独立开关 `ASTERING_AUDIT_ENABLED`，默认关闭。生产部署如需记录操作，请准备[独占日志目录](../../server/crates/app/src/admin/README.md#管理审计)。
+
+通过本机维护命令 `astering user set-admin USER --admin` 授予站点角色，`USER` 为目标用户名。撤回使用 `--no-admin`。站点管理需要有效真人会话。已有角色从用户表保留，迁移不会根据用户名或系统运维配置暗中提升身份。切换前显式核对维护者与站点管理员名单，避免丢失必要权限。管理员查看项目归属时不会得到正文、封面或成员私有会话。移交前核实原所有者，目标不能为机器人、无效账号或受保护的运维账号。默认项目应先由所属成员重新指定。阿罗娜工具、分享访客和 API 令牌不继承管理入口。
+
+### 正向与关闭对照
+
+- 本地执行 `tools/rewrite/lab run python3 -B tools/rewrite/management_contract.py`。本轮在 gate113、gate114 独立合成库通过九组检查。包括管理员授予和撤销后的原会话、重置与改密邮件回环、目标保护、拒绝失效的原所有者、并发领取一次邀请、团队授权撤回、注册事务回滚、提交时出错不发送改密邮件、不产生成功操作记录。
+- 浏览器使用 `tools/rewrite/lab run python3 -B tools/rewrite/management_browser.py`，提供当前构建目录 `A3_WEB`、实验目录内的证据子目录 `ADMIN_EVIDENCE` 和浏览器 `ENGINE`。使用随机合成账号，在仅允许回环服务来源的管理和访客两个浏览器上下文中完成全程，最后核对团队成员和已撤销链接。脚本不保留注册链接截图。
+- 关闭实例使用 [24 个 SDK 操作的对照](FEATURE-GATES-CHECKS.md)，工时的独立证据见 [TIME-CHECKS](TIME-CHECKS.md)。
+
+## 早期部署管理复跑证据
 
 在已有的隔离实验网络和安装 .81 基线的 identity 合成库执行。浏览器测试脚本单独启动临时 Rust 实例，合成凭据通过匿名管道传递，浏览器只允许其回环地址。发信服务保持关闭，注销时使用合成邮箱证明。不会删除真实数据，也不访问任何许可服务器。
 
@@ -31,4 +43,8 @@ for engine in chromium webkit firefox; do
 done
 ```
 
-本轮管理单元测试 6 个，Svelte 类型检查 0 错误、0 警告。Chromium、WebKit、Firefox 在 1366、390、320 像素均通过真实账号搜索、禁用、启用、凭据撤销、审核、用量明细、邮件设置保存和横向溢出检查。另验证了英文只读角色、注销确认和撤销、无权直链隐藏且不请求许可数据。证据为实验目录中的 mgmt-type5.log、mgmt-unit2.log、mgmt2-{chromium,webkit,firefox}.log 和 management/ 截图。没有用真实授权或模拟许可，受限功能的成功路径必须在有权环境另行验证。旧接口没有原子版本条件的用户和项目写入，前端立即复读并比较用户、角色、所有者与更新时间，仍有读写间并发窗口。真实移动设备、投递服务和长期浏览器运行另行验收。
+本轮管理单元测试 6 个，Svelte 类型检查 0 错误、0 警告。Chromium、WebKit、Firefox 在 1366、390、320 像素均通过真实账号搜索、禁用、启用、凭据撤销、审核、用量明细、邮件设置保存和横向溢出检查。另验证了英文只读角色、注销确认和撤销、无权直链隐藏且不请求管理数据。证据为实验目录中的 mgmt-type5.log、mgmt-unit2.log、mgmt2-{chromium,webkit,firefox}.log 和 management/ 截图。上述记录对应早期部署管理入口。独立站点模块另行验证。旧接口没有原子版本条件的用户和项目写入，前端立即复读并比较用户、角色、所有者与更新时间，仍有读写间并发窗口。真实移动设备、投递服务和长期浏览器运行另行验收。
+
+## 原生站点管理复验
+
+`mgui114c-{chromium,webkit,firefox}` 各以 gate114 和 pw114c 完成 1366 中文、390 英文、320 中文三个视口，退出码均为 0。单个引擎使用一份独立库和目录。以不同站点管理员检查三个启用模块和关闭的日志，搜索到受保护的部署运维账号时，页面不显示管理入口。320 像素宽时把排序和所有者收进可展开筛选，首条项目可见。先以无效编号触发错误，之后修订、排除默认项目、重置。初次测试发现输入校验结果改变会引起表单重新初始化，修复后复测通过。另核对单次邀请、会话隔离、注册成功、撤回链接与团队成员留存。上述均使用临时用户、回环地址与浏览器模拟视口。

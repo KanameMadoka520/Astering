@@ -12,7 +12,7 @@
 | 302、331、337 | [账户和设置](../../server/crates/identity/src/profile.rs) | v2 返回当前用户自己的邮箱，v1 继续隐藏。与 .81 比对用户、常规设置和头像来源。支持外部提供商显示名和独立的 `other.user` 授权，细节见下文 |
 | 303 至 307、328、329 | [设备账户](../../server/crates/identity/src/accounts.rs)、会话管理 | 记住、切换、替换、移除和清空，设备上限 5 个；跨账户删除、禁用、旧 SID、同源与凭据轮换测试。按小时分批清理已过期会话和失效设备关联，已联动[WebSocket 撤权](../../server/crates/app/src/realtime/README.md)，长时重连待验 |
 | 332、333、338、339、362 | [个人偏好](../../server/crates/identity/src/profile/preferences.rs) | v2 常规设置和头像来源支持替换与部分更新，v1 保留 POST。按用户加锁合并嵌套 JSON，数组替换，null 移除键。允许覆盖过期默认项目，切换默认项目时重新校验可写和归档状态。新选时区来自 PostgreSQL 目录，保留本人已有的旧名称与继承状态。见[时区差异与保留规则](IDENTITY-CHECKS.md#时区差异与保留规则)。头像缓存联动待验 |
-| 001 至 003、007、100 | [邀请链接](../../server/crates/identity/src/invites.rs) | 仅验证 .81 未授权基线与独立存储事务，已接入[官方许可协议](../../server/crates/app/src/time_entries/README.md)，没有真实授权测试结果 |
+| 001 至 003、007、100 | [邀请链接](../../server/crates/identity/src/invites.rs) | [合成实例注册及消费](../../tools/rewrite/management_contract.py)与[关闭模块的对照](FEATURE-GATES-CHECKS.md) |
 | 219 | [注册与初始项目](../../server/crates/identity/src/registration.rs) | 默认关闭。显式启用后在同一事务生成本地普通账户、Inbox、项目祖先与计数器、个人筛选、8 个视图和 6 个桶。旧端能使用新密码登录、读取项目。未启用授权邀请分支，携带邀请令牌时返回 2005。仍需对照非默认注册模板、用户名验证、用户数限制及事件 |
 | 315、322 至 324、334 至 336 | [改密与撤销](../../server/crates/identity/src/credentials.rs)、[确认与恢复](../../server/crates/identity/src/recovery.rs) | 旧账户可改密和更新邮箱。并发单次消费、禁用状态、原邮箱令牌失效、全设备撤销、二次认证限流和发信冷却。确认和重置使用独立内存收件队列验证，另有[受控 SMTP 传输](../../server/crates/app/src/system/README.md)，只使用回环测试 |
 | 347 至 351 | [TOTP 二步验证](../../server/crates/identity/src/mfa.rs) | 旧端可读取新端登记草稿并生成二维码。已使用 JPEG 解码器和独立二维码读取器核实 300×300 图像，确认启用后隐藏密钥并撤销全部 SID，禁止复用动态码。跨进程需要 0007。仍须实测手机扫码 |
@@ -25,13 +25,13 @@
 - 有设备时先锁设备，随后按账户、会话顺序获得锁。bcrypt 在数据库事务外执行，最多两个并行计算。改密重新验证当前密码摘要与会话后才写入。注销与改密会删除对应会话。失效的设备关联无法再登录。
 - `app/src/config.rs` 读取 `ASTERING_` 前缀，兼容 `VIKUNJA_`。旧环境应保留相同的服务密钥、公开地址、时区和期限。对应项为 `SERVICE_JWTTTLSHORT`、`SERVICE_JWTTTL`、`SERVICE_JWTTTLLONG`、`SERVICE_BCRYPTROUNDS`、`RATELIMIT_NOAUTHLIMIT`、`RATELIMIT_TOKENREFRESHLIMIT`、`AUTH_LOCAL_ENABLED`、`SERVICE_ENABLEREGISTRATION`。公开注册缺省关闭。v2 的 schema 地址取自配置的公开地址，忽略外部 Host。
 - 设置 `MAILER_ENABLED` 或发现原有的加密 SMTP 设置文件时，需通过 `IdentityConfig::enable_account_mail` 接入可信队列。无接收方或队列满时，需要投递的变更返回 503 并回滚。邮件接口预留容量，在数据库提交后释放通知。测试未发外部邮件。运行时加密配置已接入。账户邮件使用进程内队列，协作通知另有[数据库队列](../../server/crates/app/src/notifications/mail/README.md)。明确关闭邮件时，重置请求沿用旧端的响应和摘要写入行为，不产生外发邮件。
-- 与 .81 的有意差异包括校验错误不回显请求体内密码，拒绝重复敏感 Cookie 和重复 Authorization，在消费时核对重置令牌 24 小时期限，改密及邮箱变更作废旧重置链接。[登录与请求限流](../../server/crates/app/src/traffic/README.md)可选共享 Redis。[账户密码复核](IDENTITY-CHECKS.md#密码复核与账号锁定)使用同一存储配置，按账户独立计量，15 分钟内最多 10 次。邮箱冷却仍在进程内。TOTP 的步号与失败次数须另行通过 0007 共享。仍需验证实际代理网络、长连接和定时器长稳、许可管理操作和 Android 真机。
+- 与 .81 的有意差异包括校验错误不回显请求体内密码，拒绝重复敏感 Cookie 和重复 Authorization，在消费时核对重置令牌 24 小时期限，改密及邮箱变更作废旧重置链接。[登录与请求限流](../../server/crates/app/src/traffic/README.md)可选共享 Redis。[账户密码复核](IDENTITY-CHECKS.md#密码复核与账号锁定)使用同一存储配置，按账户独立计量，15 分钟内最多 10 次。邮箱冷却仍在进程内。TOTP 的步号与失败次数须另行通过 0007 共享。仍需验证实际代理网络、长连接和定时器长稳和 Android 真机。
 
 ## 邀请权限边界
 
-管理邀请需要上游实例管理员身份和经许可服务确认的 `admin_panel`、`user_invites` 两个功能。公共检查和注册消费也要求 `user_invites` 有效。部署运维账号、用量查看者和邮件管理员均不自动获取此权限。当前候选实例没有已确认的许可特性，管理路由返回 404，公开检查与带邀请令牌的注册均返回 404 和业务码 2005。即使开放普通注册，失效邀请也不能静默改为普通注册。
+管理邀请要求有效真人会话、站点管理员身份，以及启用 `administration` 和 `invitations` 模块。关闭邀请后，公开检查与带邀请令牌的注册均返回 404 和业务码 2005。即使开放普通注册，失效邀请也不能静默改为普通注册。部署运维、用量查看、邮件设置权限不自动获得管理权限。
 
-在独立 PostgreSQL 临时表中，单测验证仅保留令牌摘要、列表不回传密钥、去重团队、拒绝外部团队、次数上限、过期、事务回滚、删除后保持已加入成员。单测不启用任何授权 HTTP 路由。已授权环境的完整成功链路、配额检查、管理事件、团队通知和 UI 验收仍需在真实许可测试环境执行。
+在独立 PostgreSQL 临时表中，单测验证仅保留令牌摘要、列表不回传密钥、去重团队、拒绝外部团队、次数上限、过期、事务回滚、删除后保持已加入成员。[管理端到端检查](../../tools/rewrite/management_contract.py)还覆盖签发和领取时的团队授权、并发争用最后一次名额、角色变更、审计和回环邮箱。
 
 ## 本机复跑
 
@@ -88,7 +88,7 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/oidc_browser.py account85
 ```
 
 - [新旧服务](../../tools/rewrite/oidc_legacy.py)用 .81 的真实回调建号，在 Rust 恢复会话并重新登录。用户、收件箱和团队 ID 一致，回切后旧端继续读取新会话，并能在下一次登录时撤回团队授权。
-- [服务端](../../tools/rewrite/oidc_tls.py)验证私有地址、独立根证书、发现文档、错误主体和随机数、资料补齐、跨用户权限、失权、头像更新与保留、重新登录后禁用。测试中的管理接口保持未授权状态，未模拟付费许可。
+- [服务端](../../tools/rewrite/oidc_tls.py)验证私有地址、独立根证书、发现文档、错误主体和随机数、资料补齐、跨用户权限、失权、头像更新与保留、重新登录后禁用。测试中未授予站点管理角色。
 - [浏览器](../../tools/rewrite/oidc_browser.py)仅替代服务商的人机登录页。客户端产生 state 与 nonce，后端通过内网 TLS 交换授权码、核验签名。每个浏览器独立建号并设置测试动态口令。收到 412 后使用新的授权码，再提交本人动态码，检查成功会话数量和 URL 清理。Chromium、Firefox 的 1366×820 和 WebKit 的 320×680 模拟视口均已通过。WebKit 的授权跳转使用模拟提供商页面的 `location.replace`，真实第三方授权界面和实体设备仍需独立验收。浏览器进程看不到签名私钥。全流程不会尝试读取生产项目的用户或授权凭据。
 
 ### 2026-12-27 账户入口与原生登录
@@ -97,7 +97,7 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/oidc_browser.py account85
 
 - 在隔离库运行 `tools/rewrite/lab run python3 -B tools/rewrite/access_browser.py`。以 ENGINE 分别选择 chromium、firefox、webkit，浏览器环境和 web/dist 需预先准备。使用回环 SMTP、一次性数据副本和本机应用回调，只在这次预览中打开注册，凭据在管道内交接。
 - access-http3 三引擎均通过创建账号、邮件确认、密码重置、重复链接拒绝、重新登录、原生授权前不跳转、确认后返回本机及错误 OpenID 状态拒绝。320×680 CSS 像素视口还检查首屏注册按钮和横向排版。access3 类型检查 0 错误 0 警告，入口解析测试 22 项通过。
-- 真实 OpenID 服务商授权、已授权的邀请链接、原生设备回跳及密钥轮换仍须单独验证。旧查询链接可能已进入代理访问日志，浏览器只能清除页面历史中的副本。
+- 真实 OpenID 服务商授权、原生设备回跳及密钥轮换仍须单独验证。旧查询链接可能已进入代理访问日志，浏览器只能清除页面历史中的副本。
 
 ## LDAP 目录和个人令牌
 
@@ -153,7 +153,7 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/oidc_browser.py account85
 
 ## 登录和凭据审计
 
-沿用 [管理审计](../../server/crates/app/src/admin/README.md#管理审计) 的双重条件。需启用配置，且受信校验返回有效 `audit_logs` 权益。每次事件入队都检查当前许可，过期或撤销后不再接收。未配置许可时服务不创建审计文件，也不发起许可请求。服务授权、账号限流、WebSocket 通知、协作邮件和审计队列各自独立。
+[管理审计](../../server/crates/app/src/admin/README.md#管理审计) 由 `ASTERING_AUDIT_ENABLED` 控制，默认关闭。关闭时不创建审计文件。身份鉴别、账号限流、WebSocket 通知、协作邮件和审计队列各自独立。
 
 | .81 动作 | 判定时机和数据范围 |
 |---|---|
@@ -168,14 +168,14 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/oidc_browser.py account85
 
 动作名称、账号与资源编号遵循 [旧版监听器](../../pkg/models/listeners.go)。采用固定字段投影，舍弃 IP、User-Agent 和请求追踪字段，不记录邮件、用户名、设备名、路径、原始凭据、摘要、参数和响应正文。此处的 `success` 仅对应具体事件，不代表后续操作或后台任务成功。队列出错不回退已提交的用户操作。
 
-`credential-audit1` 从合成 .81 数据恢复到临时目录与独立 PostgreSQL 库，通过 [五组隔离回归](../../tools/rewrite/credential_audit.py)。其中用延迟约束触发器让会话和令牌的增删在提交时失败，核对原数据与权限完好。另覆盖 MCP 批量成功与拒绝、后续请求立即撤权、安装令牌轮换回滚和未获许可时无输出。身份单测校验字段，不生成测试许可。正式许可下的端到端写盘、运行时吊销和轮转均待授权环境验证。
+[隔离回归](../../tools/rewrite/credential_audit.py)从合成 .81 数据恢复到临时目录与独立 PostgreSQL 库，通过延迟约束让会话和令牌的增删在提交时失败，核对原数据与权限完好。另覆盖 MCP 批量成功与拒绝、后续请求立即撤权、安装令牌轮换回滚和本地审计写盘。仅已经提交的相应操作可留下成功记录。关闭审计的对照见[账户入口](ENTRY-CHECKS.md)。
 
 
 第二次隔离回归 `credential-audit2` 共 8 组通过，新增公开注册、机器人增改和本人导出。仅该次临时库显式开启注册。创建用户或机器人、切换状态时触发提交失败均未留下部分结果。停用后改名不能恢复已撤销的访问权。身份单测 17 通过，另 1 项需数据库的测试未随命令运行。服务正常退出时和单次运维命令结束时最多等待 2 秒清空既有审计队列。强制中止、队列满或磁盘故障仍可能丢失记录。
 
 ### 项目与团队操作
 
-[协作审计记录](../../server/crates/identity/src/licensing/audit/activity.rs)沿用相同授权条件。身份由已验证的会话、API 令牌、日历凭据或分享链接派生。机器人活动按机器人账号记录。分享链接采用专用类型及链接记录编号，不写链接地址。无人值守操作保留执行账号编号，来源标为系统。
+[协作审计记录](../../server/crates/identity/src/audit/activity.rs)沿用相同授权条件。身份由已验证的会话、API 令牌、日历凭据或分享链接派生。机器人活动按机器人账号记录。分享链接采用专用类型及链接记录编号，不写链接地址。无人值守操作保留执行账号编号，来源标为系统。
 
 - 项目的创建、复制、修改、公告编辑、删除在事务提交后记录 `project.created`、`project.updated`、`project.deleted`。机器人新建项目时同时有一项直接授权，记录 `project.shared.user`。
 - 明确新增的用户和团队共享分别记录 `project.shared.user` 和 `project.shared.team`，附获授权的用户或团队编号。不把角色调整、撤销、继承权限或批量复制已有成员误报为新增授权。
@@ -188,7 +188,7 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/oidc_browser.py account85
 
 ### 任务审计
 
-[任务事件投影](../../server/crates/identity/src/licensing/audit/activity/tasks.rs)沿用 .81 的 12 种动作。只接收服务端经校验的编号和固定关系种类。不会传入任务标题、描述、评论内容、原始文件名或识别内容。
+[任务事件投影](../../server/crates/identity/src/audit/activity/tasks.rs)沿用 .81 的 12 种动作。只接收服务端经校验的编号和固定关系种类。不会传入任务标题、描述、评论内容、原始文件名或识别内容。
 
 | 操作 | 记录范围 |
 |---|---|
@@ -200,6 +200,6 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/oidc_browser.py account85
 
 提交后才向审计器交付事件。标签、周期、时间安排、打卡和任务排序变更归入 `task.updated`。对重复路由、恢复版本、导入、项目深复制及后台批处理仍需逐个核对 .81 语义。此处未将底层表的所有变动自动转换成用户操作。
 
-`python3 -B tools/rewrite/audit_catalog.py` 从 .81 监听器及常量提取 42 个动作，与 Rust 生产投影逐项比对，忽略测试源。它只检查动作名称。真实授权、记录条数、持久写盘、容量告警、轮换及排队期间权限变化仍需在许可环境验收。
+`python3 -B tools/rewrite/audit_catalog.py` 从 .81 监听器及常量提取 42 个动作，与 Rust 生产投影逐项比对，忽略测试源。它只检查动作名称。完整事件计数、容量告警、长期轮换及异常退出仍需独立验收。
 
 隔离构建 `task-audit1` 通过身份单测 20 项，1 项需数据库的测试未随命令运行。应用与身份的全目标 Clippy 无告警。机器人权限往返、复制任务及项目的双向回读均通过，额外的提交失败和原件清理测试见[网盘说明](../../server/crates/app/src/drive/README.md#提交中止与原件保护)。
