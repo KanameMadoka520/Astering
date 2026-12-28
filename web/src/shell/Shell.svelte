@@ -971,7 +971,15 @@
 						retry={() => projects.refetch({ cancelRefetch: false })}
 					/>
 				{:else}
-					<page.default {session} {nav} {lang} projects={records} />
+					<page.default
+						{session}
+						{nav}
+						{lang}
+						projects={records}
+						virtualProjects={session.guest || masked || projects.isError
+							? []
+							: (projects.data ?? []).filter((item) => (item.id ?? 0) < 0)}
+					/>
 				{/if}
 			{:catch}<ModuleIssue {zh} {nav} />{/await}
 		{:else if favorites && !catalogFavorite && fallback.isError}

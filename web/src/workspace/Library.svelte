@@ -21,23 +21,45 @@
 	import { createQuery } from '@tanstack/svelte-query'
 	import { projectTasksList } from '@sdk/sdk.gen'
 	import type { Session } from '../core/session'
+	import { favoriteActions } from '../filters/favorites.svelte'
 	import Issue from '../shell/Issue.svelte'
 	import ProjectForm from './ProjectForm.svelte'
 	let editing = $state.raw<Project | 'create'>()
 	let {
 		projects,
+		virtualProjects = [],
 		lang,
 		nav,
 		compact = false,
 		session,
-	}: { projects: Project[]; lang: Lang; nav: Navigation; compact?: boolean; session: Session } = $props()
+	}: {
+		projects: Project[]
+		virtualProjects?: Project[]
+		lang: Lang
+		nav: Navigation
+		compact?: boolean
+		session: Session
+	} = $props()
 	const key = $props.id()
-	const restore = untrack(() => catalogPlace(session, projects, compact))
+	const restore = untrack(() => catalogPlace(session, projects, compact, virtualProjects))
+	const favorites = untrack(() => favoriteActions(session))
+	const virtualPageSize = 6
 	let text = $state(restore?.text ?? ''),
 		pinned = $state(restore?.pinned ?? false),
 		status = $state(restore?.status ?? untrack(() => readProjectStatus(session.user.id))),
 		preview = $state<number | null>(null)
 	let zh = $derived(lang === 'zh-CN')
+	let starred = $derived(zh ? '收藏任务' : 'Starred tasks')
+	let virtualPage = $state(restore?.virtualPage ?? 0)
+	let virtualRows = $derived(
+		compact || session.guest || (status !== 'all' && status !== 'active')
+			? []
+			: catalogRows(virtualProjects, status, pinned, text, (project) =>
+					project.id === -1 ? starred : undefined,
+				).filter((project) => favorites.visible(project.id)),
+	)
+	let virtualCount = $derived(Math.ceil(virtualRows.length / virtualPageSize))
+	let virtualPosition = $derived(Math.min(virtualPage, Math.max(0, virtualCount - 1)))
 	let statuses = $derived(
 		zh
 			? { active: '进行中', completed: '已完成', archived: '已归档', all: '全部' }
@@ -128,8 +150,12 @@
 	}
 	onMount(() => {
 		if (restore && document.activeElement === document.body) {
-			const position = rows.findIndex((row) => row.id === restore.id)
-			jump(position, position % sectionSize !== 0)
+			if (restore.id < 0)
+				root?.querySelector<HTMLAnchorElement>('[data-virtual-project="' + restore.id + '"]')?.focus()
+			else {
+				const position = rows.findIndex((row) => row.id === restore.id)
+				jump(position, position % sectionSize !== 0)
+			}
 		}
 		return () => {
 			stop?.abort()
@@ -159,12 +185,13 @@
 	function link(e: MouseEvent, url: string, id?: number) {
 		if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return
 		e.preventDefault()
-		if (id) saveCatalog(session, { id, text, status, pinned, compact, recent })
+		if (id) saveCatalog(session, { id, text, status, pinned, compact, recent, virtualPage: virtualPosition })
 		nav.go(url)
 	}
 	function selectStatus(next: ProjectStatus) {
 		status = next
 		preview = null
+		virtualPage = 0
 		if (!session.guest && !session.signal.aborted) writeProjectStatus(next, session.user.id)
 	}
 	function clearFilters() {
@@ -174,7 +201,7 @@
 	}
 </script>
 
-<section bind:this={root} onscroll={scroll} class={{ compact, long: !!pages }}>
+<section bind:this={root} onscroll={scroll} class={{ catalog: true, compact, long: !!pages }}>
 	<svg class="glyphs" width="0" height="0" aria-hidden="true">
 		<symbol id={key + '-star'} viewBox="0 0 24 24"><Star size={24} fill="currentColor" /></symbol>
 	</svg>
@@ -201,16 +228,29 @@
 				<button class="action primary" onclick={() => (editing = 'create')}>
 					<Plus size={18} />{zh ? '新建项目' : 'New project'}
 				</button>
-				{#if projects.length}
+				{#if projects.length || virtualProjects.length}
 					<label>
 						<Search size={16} /><input
 							type="search"
-							bind:value={text}
+							bind:value={
+								() => text,
+								(value) => {
+									text = value
+									virtualPage = 0
+								}
+							}
 							placeholder={zh ? '项目名、编号或 #ID' : 'Name, code or #ID'}
 							aria-label={zh ? '搜索项目' : 'Search projects'}
 						/>
 					</label>
-					<button class="action" aria-pressed={pinned} onclick={() => (pinned = !pinned)}>
+					<button
+						class="action"
+						aria-pressed={pinned}
+						onclick={() => {
+							pinned = !pinned
+							virtualPage = 0
+						}}
+					>
 						<Star size={16} />{zh ? '仅收藏' : 'Favorites'}
 					</button>
 				{/if}
@@ -368,6 +408,45 @@
 						: 'No projects available'}
 			</div>{/if}
 	{/each}
+	{#if virtualRows.length}
+		<section class="virtual" aria-labelledby={key + '-virtual'}>
+			<h2 id={key + '-virtual'}>{zh ? '收藏与已保存的筛选条件' : 'Favorites and saved filters'}</h2>
+			<ul>
+				{#each virtualRows.slice(virtualPosition * virtualPageSize, (virtualPosition + 1) * virtualPageSize) as item (item.id)}
+					{const url = $derived(projectURL(item, session.user.settings))}
+					<li>
+						<a
+							class="action"
+							href={url}
+							data-virtual-project={item.id}
+							onclick={(event) => link(event, url, item.id)}
+						>
+							{item.id === -1 ? starred : item.title}<ArrowUpRight size={16} />
+						</a>
+					</li>
+				{/each}
+			</ul>
+			{#if virtualCount > 1}
+				<div class="virtual-pages">
+					<button
+						class="action"
+						disabled={!virtualPosition}
+						onclick={() => (virtualPage = virtualPosition - 1)}
+					>
+						{zh ? '上一页筛选' : 'Previous filters'}
+					</button>
+					<span class="digits" role="status">{virtualPosition + 1} / {virtualCount}</span>
+					<button
+						class="action"
+						disabled={virtualPosition >= virtualCount - 1}
+						onclick={() => (virtualPage = virtualPosition + 1)}
+					>
+						{zh ? '下一页筛选' : 'Next filters'}
+					</button>
+				</div>
+			{/if}
+		</section>
+	{/if}
 </section>
 
 {#if editing}
@@ -385,6 +464,36 @@
 {/if}
 
 <style>
+	.virtual {
+		margin-block: 20px;
+		border-block-start: 1px solid var(--line);
+		padding-block-start: 14px;
+	}
+	.virtual h2 {
+		font-size: 1rem;
+		margin: 0 0 8px;
+	}
+	.virtual ul {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+		gap: 6px;
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+	.virtual a {
+		width: 100%;
+		min-block-size: 44px;
+		justify-content: space-between;
+		overflow-wrap: anywhere;
+	}
+	.virtual-pages {
+		display: flex;
+		justify-content: flex-end;
+		align-items: center;
+		gap: 4px;
+		margin-block-start: 6px;
+	}
 	.glyphs {
 		position: absolute;
 		overflow: hidden;
@@ -526,16 +635,16 @@
 		inset: 0;
 	}
 
-	section {
+	.catalog {
 		min-width: 0;
 		container: library/inline-size;
 	}
-	section:not(.compact) {
+	.catalog:not(.compact) {
 		padding: clamp(16px, 4vw, 70px);
 		overflow: auto;
 		flex: 1;
 	}
-	section.long:not(.compact) {
+	.catalog.long:not(.compact) {
 		padding-block-start: 0;
 		scroll-padding-block-start: 56px;
 	}

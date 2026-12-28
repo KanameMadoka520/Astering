@@ -1337,9 +1337,85 @@ async function savedProjection() {
 	console.log(version, 'favorite list and saved Kanban editing, raw stored responses, real move and refresh PASS')
 }
 
+async function virtualCatalogue() {
+	const owner = await actor(1440, 'reader')
+	const { p, create, read, press, shot } = owner
+	const source = await project(owner, 'Union directory project')
+	const task = await create(source.path + '/tasks', { title: 'Starred directory task', is_favorite: true })
+	assert.equal((await read('/tasks/' + task.id)).is_favorite, true)
+	const filters = []
+	for (let index = 0; index < 8; index++) {
+		filters.push(await create('/filters', {
+			title: index === 0 ? 'Union directory only filter' : 'Nearby directory rule ' + index,
+			filters: { filter: 'project = ' + source.path.split('/').at(-1) + ' && done = false' },
+		}))
+	}
+	const catalog = p.locator(legacy ? '.project-overview' : 'main')
+	const section = catalog.getByRole('region', { name: 'Favorites and saved filters', exact: true })
+	const search = catalog.getByRole('searchbox', { name: 'Search projects', exact: true })
+	const group = catalog.getByRole('group', { name: 'Project status', exact: true })
+	const status = (name) => group.getByRole('button', { name: new RegExp('^' + name) })
+	const title = 'Union directory only filter'
+	const row = section.getByRole('link', { name: title, exact: true })
+	const filterApi = '/api/v2/filters/' + filters[0].id
+	let details = 0
+	p.on('request', (request) => {
+		if (new URL(request.url()).pathname === filterApi && request.method() === 'GET') details++
+	})
+	await openPage(p, base + '/projects', search)
+	try {
+		await expect(section).toBeVisible()
+	} catch (error) {
+		await shot('catalogue-no-virtual-section')
+		throw error
+	}
+	const basic = (await read('/projects?per_page=50')).items
+	const count = basic.filter((item) => item.id > 0).length
+	await expect(status('All').locator(legacy ? '.segment-count' : '.status-count')).toHaveText(String(count))
+	await press(status('Completed'))
+	await expect(section).toHaveCount(0)
+	await press(status('Archived'))
+	await expect(section).toHaveCount(0)
+	await press(status('All'))
+	await expect(section).toBeVisible()
+	await search.fill('union directory')
+	await expect(row).toBeVisible()
+	await expect(section.getByText('Nearby directory rule 1', { exact: true })).toHaveCount(0)
+	await expect(catalog.getByRole('link', { name: /Union directory project/ })).toBeVisible()
+	await search.fill('Favorites')
+	await expect(section.getByRole('link', { name: /Favorites|Starred tasks/ })).toBeVisible()
+	await expect(row).toHaveCount(0)
+	await search.fill('')
+	assert.equal(details, 0)
+	if (!legacy) {
+		await p.setViewportSize({ width: 320, height: 900 })
+		await expect(section.getByRole('link')).toHaveCount(6)
+		await press(section.getByRole('button', { name: 'Next filters', exact: true }))
+		await expect(section.getByRole('link')).toHaveCount(Math.min(basic.filter((item) => item.id < 0).length - 6, 6))
+		const last = section.getByRole('link').last()
+		const href = await last.getAttribute('href')
+		assert.ok((await last.boundingBox()).height >= 44)
+		assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+		await shot('catalogue-virtual-second-page')
+		await press(last)
+		await expect(p).toHaveURL(base + href)
+		await p.goBack()
+		await expect(section.getByRole('link').last()).toHaveAttribute('href', href)
+		await expect(section.getByRole('link').last()).toBeFocused()
+	}
+	await shot('catalogue-virtual-projects')
+	const other = await actor(390, 'mapper')
+	await other.send('/filters/' + filters[0].id, { status: 403 })
+	await other.p.goto(base + '/projects')
+	await expect(other.p.locator('main')).not.toContainText(title)
+	await other.ctx.close()
+	await owner.ctx.close()
+	console.log(version, 'directory separated virtual projects, active/all status, shared search, zero detail GET and private permission PASS')
+}
+
 try {
 	await {
-		gantt, table, list, listperf, privacy, catalogue, background, layouts,
+		gantt, table, list, listperf, privacy, catalogue, background, layouts, virtualcatalogue: virtualCatalogue,
 		filterrail: filterRail, hierarchy: savedHierarchy, projection: savedProjection,
 	}[suite]()
 	assert.deepEqual(external, [])

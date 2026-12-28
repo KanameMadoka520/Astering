@@ -31,7 +31,13 @@ function matchesStatus(row: Project, status: ProjectStatus) {
 	}
 }
 
-export function catalogRows(rows: Project[], status: ProjectStatus, pinned: boolean, text: string) {
+export function catalogRows(
+	rows: Project[],
+	status: ProjectStatus,
+	pinned: boolean,
+	text: string,
+	displayName?: (project: Project) => string | undefined,
+) {
 	const term = text.trim().toLowerCase()
 	const id = /^#[1-9]\d*$/.test(term) ? Number(term.slice(1)) : null
 	return rows.filter(
@@ -41,7 +47,7 @@ export function catalogRows(rows: Project[], status: ProjectStatus, pinned: bool
 			(id !== null
 				? row.id === id
 				: !term ||
-					[row.identifier, row.title].join(' ').toLowerCase().includes(term) ||
+					[row.identifier, row.title, displayName?.(row)].join(' ').toLowerCase().includes(term) ||
 					(row.description ?? '')
 						.replace(/<[^>]*>/g, ' ')
 						.toLowerCase()
@@ -82,6 +88,7 @@ type Place = {
 	pinned: boolean
 	compact: boolean
 	recent: boolean
+	virtualPage?: number
 }
 const visits = new WeakMap<Lifetime, Map<string, Place>>()
 export function saveCatalog(s: Lifetime, place: Place) {
@@ -97,7 +104,12 @@ export function saveCatalog(s: Lifetime, place: Place) {
 		/* History changes may be unavailable in restricted browsers. */
 	}
 }
-export function catalogPlace(s: Lifetime, projects: Project[], compact: boolean) {
+export function catalogPlace(
+	s: Lifetime,
+	projects: Project[],
+	compact: boolean,
+	virtualProjects: Project[] = [],
+) {
 	if (s.signal.aborted || s.guest) return
 	const pages = visits.get(s)
 	if (!pages) return
@@ -105,5 +117,6 @@ export function catalogPlace(s: Lifetime, projects: Project[], compact: boolean)
 	const place = pages.get(key)
 	if (!place || place.compact !== compact) return
 	pages.delete(key)
-	return projects.some((p) => p.id === place.id) ? place : undefined
+	const choices = place.id > 0 ? projects : virtualProjects
+	return choices.some((p) => p.id === place.id) ? place : undefined
 }

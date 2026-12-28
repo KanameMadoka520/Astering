@@ -49,6 +49,8 @@
 
 `project-views-catalogue-final2` 双版均退出 0。测试用两个独立合成账户、五个真实项目核对活动、完成、归档和全部计数。完成且归档的一项出现在两类，全部只计一次。确认空目录与无匹配结果不同、子项目显示可见父项、按项目代号搜索、清除筛选后恢复全部，刷新仍保留所选状态。320 单列实测无横向溢出。共享读取的父项和子项都出现在读者目录；直接修改被服务端以 403 拒绝，撤销父项共享后重载两项均消失。候选按账户保存状态偏好，搜索文字仍只存在于本标签页内存。候选的六项项目目录单测和 Svelte 零错误零警告见 `project-views-catalogue-build1`。[目录实现](../../web/src/workspace/Library.svelte)
 
+`project-views-virtual-catalogue-final3` 双版退出 0。用八个真实私人筛选和带真实星标的任务验证目录中的收藏与筛选分区。完成和归档不显示分区，全部可见。搜索同时覆盖正式项目和私人筛选，正式项目计数不含它们。渲染仅用已授权的目录清单，浏览器打开目录期间没有发出单个筛选读取，另一账号 API 读取实际返回 403。候选 320 只陈列六条，上一页地址和焦点在浏览器返回后恢复，入口高至少 44 像素。`project-views-virtual-catalogue-base1` 保存原候选缺少该分区的截图；旧版测试两轮使用文本定位器未命中可见的卡片链接，最终采用可访问名称。候选构建使用同日独立的导航品牌样式，HTML 功能断言只核对目录。类型检查零错误零警告，目录六项单测通过。[候选截图与启动器](../../tools/rewrite/project_views.py)
+
 ## 视图管理
 
 `project-views-layouts-base2` 的 .81 通过键盘上移、刷新、下移、只读名单与删除。旧候选显示位置数字输入，缺少相邻调整按钮，留图 `candidate/layouts-without-adjacent-move-1440.png`。两版排序写入分别使用原 PUT 和候选带修订条件的 PATCH。
@@ -79,7 +81,7 @@
 
 ## 复验方式
 
-已准备隔离实验室、gate138 和候选生产构建后，在仓库根执行。下列目标目录应尚不存在。可选择 `table`、`list`、`gantt`、`privacy`、`catalogue`、`background`、`layouts`、`filterrail`、`hierarchy` 或 `projection`。仅复验一版可加 `--version legacy` 或 `--version candidate`。
+已准备隔离实验室、gate138 和候选生产构建后，在仓库根执行。下列目标目录应尚不存在。可选择 `table`、`list`、`gantt`、`privacy`、`catalogue`、`background`、`layouts`、`filterrail`、`hierarchy`、`projection` 或 `virtualcatalogue`。仅复验一版可加 `--version legacy` 或 `--version candidate`。
 
 ```bash
 export ASTERING_TEST_PROFILE=gate138
