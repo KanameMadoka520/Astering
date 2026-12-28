@@ -1,11 +1,15 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { QueryClient } from '@tanstack/svelte-query'
+import { QueryClient, QueryObserver } from '@tanstack/svelte-query'
 import { observeChanges, packet, retryDelay } from './events'
 
 const ok = { action: 'auth.success', success: true }
 const changed = { event: 'ai.connections.changed', data: { user_id: 42 } }
 const notify = { event: 'notification.created', data: { id: 5 } }
 const timer = { event: 'timer.updated', data: { id: 14, user_id: 42 } }
+const taskNotice = (notice: number, task: unknown, name = 'task.comment') => ({
+	...notify,
+	data: { id: notice, name, notification: { task: { id: task, title: 'socket text' } } },
+})
 
 class Device {
 	static sockets: Device[] = []
@@ -93,6 +97,17 @@ it('忽略畸形、过大、跨用户和未支持的帧', () => {
 	expect(packet('{', 42)).toBeUndefined()
 	expect(packet(JSON.stringify({ ...notify, x: 'x'.repeat(262145) }), 42)).toBeUndefined()
 	expect(packet(JSON.stringify(notify), 42)).toEqual({ kind: 'notifications', id: 5 })
+	expect(packet(JSON.stringify(taskNotice(5, 6)), 42)).toEqual({
+		kind: 'notifications',
+		id: 5,
+		task: 6,
+		comments: true,
+	})
+	expect(packet(JSON.stringify(taskNotice(5, '6')), 42)).toEqual({ kind: 'notifications', id: 5 })
+	expect(packet(JSON.stringify(taskNotice(5, 6, 'task.unknown')), 42)).toEqual({
+		kind: 'notifications',
+		id: 5,
+	})
 	expect(packet(JSON.stringify(changed), 42)).toEqual({ kind: 'connections' })
 })
 
@@ -121,6 +136,46 @@ it('订阅前不收数据，丢弃重复编号，合并刷新且不写入事件�
 	expect(f.labels()).toHaveLength(4)
 	f.stop.abort()
 	expect(ws.readyState).toBe(3)
+})
+
+it('连发的任务通知只复核已打开的任务和评论，退出丢弃排队复核', async () => {
+	const f = fixture()
+	const watch = (queryKey: readonly unknown[]) => {
+		const queryFn = vi.fn(async () => 'authorized read')
+		const observer = new QueryObserver(f.cache, {
+			queryKey,
+			initialData: 'initial read',
+			queryFn,
+			staleTime: Infinity,
+		})
+		return { queryFn, release: observer.subscribe(() => {}) }
+	}
+	const task = watch(['task', 12])
+	const comments = watch(['comments', 12, 1])
+	const other = watch(['task', 13])
+	const closed = watch(['task', 15])
+	const ws = first()
+	ws.notify(ok)
+	for (let i = 20; i < 40; i++) ws.notify(taskNotice(i, 12))
+	ws.notify(taskNotice(40, 14))
+	ws.notify(taskNotice(41, 15))
+	ws.notify(taskNotice(42, 13, 'task.reminder'))
+	closed.release()
+	await vi.advanceTimersByTimeAsync(200)
+	expect(task.queryFn).toHaveBeenCalledOnce()
+	expect(comments.queryFn).toHaveBeenCalledOnce()
+	expect(other.queryFn).not.toHaveBeenCalled()
+	expect(closed.queryFn).not.toHaveBeenCalled()
+	expect(f.cache.getQueryState(['task', 14])).toBeUndefined()
+	expect(f.cache.getQueryData(['task', 12])).toBe('authorized read')
+	ws.notify(taskNotice(43, 12, 'task.assigned'))
+	f.stop.abort()
+	await vi.advanceTimersByTimeAsync(2000)
+	expect(f.labels()).toEqual(['notifications', 'task.12', 'comments.12.1'])
+	expect(task.queryFn).toHaveBeenCalledOnce()
+	task.release()
+	comments.release()
+	other.release()
 })
 
 it('计时订阅遵守站点模块，令牌续期不重复订阅', () => {

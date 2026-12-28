@@ -60,6 +60,8 @@
 			...(history.data?.items ?? []).map((x) => ({
 				date: x.date,
 				zone: x.timezone,
+				completedAt: x.completed_at,
+				completedBy: x.completed_by_id,
 				amount: 1,
 				target: 1,
 				unit: '',
@@ -68,6 +70,8 @@
 			...(history.data?.periods ?? []).map((x) => ({
 				date: x.date,
 				zone: x.timezone,
+				completedAt: x.completed_at,
+				completedBy: x.completed_by_id,
 				amount: x.amount,
 				target: x.target,
 				unit: x.unit,
@@ -130,6 +134,23 @@
 	function reset(cfg: TaskRoutine) {
 		if (!cfg.next_reset_at) return '—'
 		return cfg.next_reset_at.slice(0, 16).replace('T', ' ') + ' · ' + cfg.timezone
+	}
+	function recordedAt(value?: string | null, zone?: string) {
+		if (!value || value.startsWith('0001-01-01')) return ''
+		const instant = Date.parse(value)
+		if (!Number.isFinite(instant)) return ''
+		const options = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } as const
+		try {
+			return new Intl.DateTimeFormat(lang, { ...options, timeZone: zone || 'UTC' }).format(instant)
+		} catch {
+			return ''
+		}
+	}
+	function recordedBy(id?: number) {
+		if (!Number.isSafeInteger(id) || !id) return zh ? '记录人未知' : 'Unknown recorder'
+		if (id === session.user.id) return zh ? '由你打卡' : 'By you'
+		if (id < 0) return zh ? '由分享链接打卡' : 'From a shared link'
+		return zh ? '记录账号 #' + id : 'By account #' + id
 	}
 	async function refresh() {
 		if (session.signal.aborted) return
@@ -360,11 +381,23 @@
 						: 'Grouped by start month. Streaks use the current schedule.'}
 				</p>
 				{#each records as item}
+					{const when = $derived(recordedAt(item.completedAt, item.zone))}
 					<div class="line">
-						<time>{item.date}</time><small>{item.zone}</small><strong>
+						<time datetime={item.date}>{item.date}</time><strong>
 							{item.amount} / {item.target}
 							{item.unit}
-						</strong>{#if item.done}<Check size={16} aria-label={zh ? '达标' : 'Completed'} />{/if}
+						</strong>
+						{#if item.done}
+							<Check size={16} aria-label={zh ? '达标' : 'Completed'} />
+						{:else}
+							<small>{zh ? '未达标' : 'Below target'}</small>
+						{/if}
+						<small class="recorded">
+							{#if when}<time datetime={item.completedAt}>{when}</time>
+							{/if}{item.zone || 'UTC'}
+							{#if item.done}
+								· {recordedBy(item.completedBy)}{/if}
+						</small>
 					</div>
 				{:else}<p>{zh ? '这个月没有打卡记录' : 'No check-ins this month'}</p>{/each}
 			{:else}<p role="status">{zh ? '正在读取记录…' : 'Loading records…'}</p>{/if}
@@ -522,6 +555,9 @@
 	.line {
 		padding: 8px 0;
 		border-bottom: 1px solid var(--line);
+	}
+	.recorded {
+		flex-basis: 100%;
 	}
 	.choices label {
 		min-height: 40px;

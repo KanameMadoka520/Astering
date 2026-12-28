@@ -12,7 +12,7 @@ const browser = await { chromium, firefox, webkit }[engine].launch({
 })
 const api = base + '/api/v2'
 const errors = []
-async function account(width, name, height = width === 320 ? 640 : 844) {
+async function account(width, name, height = width === 320 ? 640 : 844, { nativeSocket = false } = {}) {
 	const touch = width < 500
 	const ctx = await browser.newContext({
 		locale: width === 320 ? 'zh-CN' : 'en-US',
@@ -26,8 +26,10 @@ async function account(width, name, height = width === 320 ? 640 : 844) {
 		errors.push('external')
 		return r.abort()
 	})
-	await ctx.routeWebSocket('**/*', (ws) =>
-		new URL(ws.url()).host === new URL(base).host ? ws.connectToServer() : ws.close(),
+	const host = new URL(base).host
+	await ctx.routeWebSocket(
+		(url) => !nativeSocket || url.host !== host,
+		(ws) => (new URL(ws.url()).host === host ? ws.connectToServer() : ws.close()),
 	)
 	const p = await ctx.newPage()
 	p.setDefaultTimeout(15000)

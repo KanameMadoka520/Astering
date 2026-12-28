@@ -1,4 +1,4 @@
-import type { QueryClient } from '@tanstack/svelte-query'
+import type { Query, QueryClient } from '@tanstack/svelte-query'
 import { modules } from './modules'
 
 // The socket signals changes. Only authenticated HTTP reads feed the UI.
@@ -6,6 +6,7 @@ import { modules } from './modules'
 const notifications = 'notification.created'
 const connections = 'ai.connections.changed'
 const timers = ['timer.created', 'timer.updated', 'timer.deleted']
+const taskNotices = new Set(['task.comment', 'task.mentioned', 'task.assigned', 'task.deleted'])
 type Topic = 'notifications' | 'connections' | 'timers'
 type Listen = {
 	user: number
@@ -16,7 +17,9 @@ type Listen = {
 	changed: () => void
 }
 type Packet =
-	{ kind: 'ready' | 'rejected' } | { kind: 'notifications'; id: number } | { kind: 'connections' | 'timers' }
+	| { kind: 'ready' | 'rejected' }
+	| { kind: 'notifications'; id: number; task?: number; comments?: true }
+	| { kind: 'connections' | 'timers' }
 const id = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0
 export function packet(raw: unknown, user: number): Packet | undefined {
 	if (typeof raw !== 'string' || raw.length > 262144 || !id(user)) return
@@ -32,7 +35,15 @@ export function packet(raw: unknown, user: number): Packet | undefined {
 	if (body.action === 'auth.success' && body.success === true) return { kind: 'ready' }
 	const data = body.data
 	if (!data || typeof data !== 'object' || Array.isArray(data)) return
-	if (body.event === notifications && id(data.id)) return { kind: 'notifications', id: data.id }
+	if (body.event === notifications && id(data.id)) {
+		const task = data.notification?.task?.id
+		const notice: Packet = { kind: 'notifications', id: data.id }
+		if (taskNotices.has(data.name) && id(task)) {
+			notice.task = task
+			if (data.name === 'task.comment') notice.comments = true
+		}
+		return notice
+	}
 	if (body.event === connections && data.user_id === user) return { kind: 'connections' }
 	if (timers.includes(body.event) && data.user_id === user && id(data.id)) return { kind: 'timers' }
 }
@@ -54,7 +65,8 @@ export function observeChanges({ user, cache, signal, token, online, changed }: 
 	const visible = () => !signal.aborted && !document.hidden && navigator.onLine !== false
 	const track = () => modules(cache.getQueryData(['settings', 'capabilities'])).includes('time_tracking')
 	const pending = new Set<Topic>(),
-		seen = new Set<number>()
+		seen = new Set<number>(),
+		taskReads = new Set<Query>()
 	let socket: WebSocket | undefined
 	let reconnect: number | undefined, timeout: number | undefined, debounce: number | undefined
 	let authorized = false,
@@ -76,6 +88,10 @@ export function observeChanges({ user, cache, signal, token, online, changed }: 
 				if (!visible()) return
 				lastFlush = Date.now()
 				if (pending.has('notifications')) void cache.invalidateQueries({ queryKey: ['notifications'] })
+				for (const query of taskReads)
+					if (query.isActive())
+						void cache.invalidateQueries({ queryKey: query.queryKey, exact: true, type: 'active' })
+				taskReads.clear()
 				if (pending.has('connections')) {
 					for (const queryKey of [
 						['arona', 'settings'],
@@ -188,6 +204,14 @@ export function observeChanges({ user, cache, signal, token, online, changed }: 
 			if (seen.has(value.id)) return
 			if (seen.size === 64) seen.delete(seen.values().next().value!)
 			seen.add(value.id)
+			if (value.task) {
+				const queries = cache.getQueryCache()
+				const task = queries.find({ queryKey: ['task', value.task], exact: true, type: 'active' })
+				if (task) taskReads.add(task)
+				if (value.comments)
+					for (const page of queries.findAll({ queryKey: ['comments', value.task], type: 'active' }))
+						taskReads.add(page)
+			}
 			invalidate('notifications')
 		} else if (value.kind === 'connections' || (value.kind === 'timers' && tracking)) invalidate(value.kind)
 	}
@@ -218,6 +242,7 @@ export function observeChanges({ user, cache, signal, token, online, changed }: 
 		clearTimeout(debounce)
 		debounce = undefined
 		pending.clear()
+		taskReads.clear()
 	}
 	function resume() {
 		if (!visible()) return suspend()
@@ -242,6 +267,7 @@ export function observeChanges({ user, cache, signal, token, online, changed }: 
 			clearTimeout(debounce)
 			seen.clear()
 			pending.clear()
+			taskReads.clear()
 		},
 		{ once: true },
 	)

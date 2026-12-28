@@ -17,6 +17,7 @@ def main():
         "comments", "dates", "properties", "sorting", "columns", "assignees",
         "batch", "relations", "hierarchy", "schedule", "privacy", "projection", "versions", "history",
         "announcement", "routine", "preferred", "description", "upload", "detail", "timeline",
+        "routine-history",
     )
     parser.add_argument("case", nargs="?", default="editor",
                         choices=[c for c in cases if (ROOT / f"web/tests/ui-parity-{c}.mjs").is_file()])
@@ -37,7 +38,20 @@ def main():
         restore(db, pg, dump("reference", pg))
         files = root / "files"
         files.mkdir()
-        with new(db, files, web_root=web) as api:
+        if args.case == "detail":
+            from notebook import browser_backend
+            installed = sp.check_output([
+                *psql, db, "-c", "SELECT to_regprocedure('astering_realtime_signal()') IS NOT NULL"
+            ], text=True).strip()
+            if installed == "f":
+                migration = ROOT / "server/migrations/0004_realtime.up.sql"
+                sp.run([*psql, db, "--single-transaction", "-f", "-"],
+                       input=migration.read_text(), text=True, check=True)
+            service = browser_backend(db, files, web)
+        else:
+            service = new(db, files, web_root=web)
+        with service as address:
+            api = address.removesuffix("/api") + "/api"
             writer = session(api, "mapper")
             reader = session(api, "visitor")
             pid = writer("/projects", body={"title": "North ridge"}, code=201).json()["id"]

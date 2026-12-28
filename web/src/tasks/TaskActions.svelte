@@ -3,10 +3,11 @@
 	import { onDestroy, onMount } from 'svelte'
 	import { takeProject } from '../board/projectDrop'
 	import { CopyPlus, FolderInput, Trash2 } from '@lucide/svelte'
-	import { patchTasksRead, tasksDelete, tasksDuplicate } from '@sdk/sdk.gen'
+	import { patchTasksRead, tasksDelete, tasksDuplicate, tasksRead } from '@sdk/sdk.gen'
 	import OnDemand from './OnDemand.svelte'
 	import { Failure, type Session } from '../core/session'
-	import { projectIndex, taskQuery } from '../core/projects'
+	import { projectIndex } from '../core/projects'
+	import { checkTaskScope, revokeTaskRead } from '../core/taskAccess'
 	import type { Card } from '../board/hierarchy'
 	import type { BoardModel } from '../board/model.svelte'
 	import Modal from '../drive/Modal.svelte'
@@ -67,7 +68,7 @@
 		message = ''
 	}
 	function deletionUnavailable(id: number, status: number) {
-		if (board.closed || board.props.selection !== id || session.signal.aborted) return
+		if (!alive || board.closed || board.props.selection !== id || session.signal.aborted) return
 		const label = status === 404 ? 'deleteMissing' : 'forbidden'
 		target = undefined
 		message = board.t(label)
@@ -137,8 +138,14 @@
 					: 'Action unconfirmed. Reopen this task to check its status.'
 				if (action === 'delete' && alive && !session.signal.aborted) {
 					try {
-						const current = await taskQuery(session, id).queryFn({ signal: session.signal })
+						const { data: current } = await tasksRead({
+							client: session.client,
+							path: { task: id },
+							signal: session.signal,
+						})
+						session.check()
 						if (!alive || target?.id !== id) return
+						checkTaskScope(session, current)
 						const same = current.id === id && current.project_id === project && current.updated === updated
 						if (same && board.editable(current)) {
 							retryDelete = true
@@ -151,8 +158,10 @@
 							void session.cache.invalidateQueries({ queryKey: ['task', id] })
 						}
 					} catch (check) {
-						if (check instanceof Failure && [401, 403, 404].includes(check.status))
+						if (alive && check instanceof Failure && [401, 403, 404].includes(check.status)) {
 							deletionUnavailable(id, check.status)
+							if (check.status !== 401) revokeTaskRead(session, id)
+						}
 					}
 				}
 			}
