@@ -30,6 +30,7 @@
 <div class="pagination digits">
 	<button
 		class="icon-key"
+		data-drive-page="previous"
 		type="button"
 		aria-label={zh ? '上一页' : 'Previous page'}
 		disabled={disabled || page <= 1}
@@ -38,6 +39,7 @@
 		<ChevronLeft size={17} />
 	</button>
 	<input
+		data-drive-page="number"
 		inputmode="numeric"
 		enterkeyhint="go"
 		autocomplete="off"
@@ -60,10 +62,14 @@
 			}
 		}}
 	/>
-	<span aria-live="polite">/ {pages}</span>
+	<span aria-hidden="true">/ {pages}</span>
+	<span class="announcement" role="status">
+		{zh ? '第 ' + page + ' 页，共 ' + pages + ' 页' : 'Page ' + page + ' of ' + pages}
+	</span>
 	{#if dirty}
 		<button
 			class="icon-key solid"
+			data-drive-page="number"
 			type="button"
 			aria-label={zh ? '跳到指定页' : 'Go to page'}
 			disabled={disabled || !target}
@@ -74,6 +80,7 @@
 	{:else}
 		<button
 			class="icon-key"
+			data-drive-page="next"
 			type="button"
 			aria-label={zh ? '下一页' : 'Next page'}
 			disabled={disabled || page >= pages}
@@ -86,6 +93,14 @@
 </div>
 
 <style>
+	.announcement {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		clip-path: inset(50%);
+		overflow: hidden;
+		white-space: nowrap;
+	}
 	.pagination {
 		display: flex;
 		align-items: center;
@@ -122,8 +137,10 @@
 			gap: 3px;
 		}
 		.pagination .icon-key {
-			min-width: 36px;
 			padding: 2px;
+		}
+		.pagination input {
+			width: 3rem;
 		}
 	}
 </style>

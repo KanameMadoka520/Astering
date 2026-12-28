@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte'
+	import { onDestroy, onMount, tick } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import {
 		ArrowUpFromLine,
@@ -51,6 +51,7 @@
 		type Filter,
 	} from './model'
 	import { holdToSelect } from './hold'
+	import { previews } from './previews'
 	import Pager from './Pager.svelte'
 	import Categories from './Categories.svelte'
 	import Thumb from './Thumb.svelte'
@@ -102,6 +103,7 @@
 	let layout = $state(readPreference('drive-layout', ['grid', 'list'] as const, 'grid'))
 	const hold = holdToSelect()
 	onDestroy(hold.cancel)
+	onMount(() => previews(session).mount())
 	let manage = $state(false)
 	let batch = $state<Action>()
 	let files = $state.raw<File[]>()
@@ -110,11 +112,16 @@
 	let selecting = $derived(picker ? multiple : manage)
 	let busy = $state(false)
 	let error = $state<Reason>()
+	let pageFocus = $state<{ page: number; control: string }>()
 	let prior = $state('')
 	let active = $derived(filter.search || filter.category || filter.file || (filter.images && !images))
 	const request = createQuery(() => {
 		const pinned = query
-		return { queryKey: ['drive', 'list', pinned], queryFn: ({ signal }) => list(session, pinned, signal) }
+		return {
+			queryKey: ['drive', 'list', pinned],
+			gcTime: 8000,
+			queryFn: ({ signal }) => list(session, pinned, signal),
+		}
 	})
 	let records = $derived(request.data?.files ?? [])
 	let total = $derived(request.data?.total)
@@ -166,14 +173,43 @@
 		if (idle && total !== undefined && filter.page > pages) change({ page: pages })
 	})
 	onDestroy(() => clearTimeout(timer))
+	async function refresh() {
+		const started = scope
+		selected = []
+		error = undefined
+		const result = await request.refetch()
+		if (result.isSuccess && body?.isConnected && !session.signal.aborted && started === scope)
+			previews(session).retryFailed()
+	}
 	function change(patch: Partial<Filter>) {
 		clearTimeout(timer)
+		pageFocus = undefined
 		const next = { ...filter, page: 1, file: undefined, ...patch }
 		selected = []
 		error = undefined
 		if (nav) nav.go(pathFor(next), true)
 		else local = next
 	}
+	function goToPage(page: number) {
+		const active = document.activeElement
+		const control =
+			active instanceof HTMLElement && active.matches(':focus-visible') ? active.dataset.drivePage : undefined
+		change({ page })
+		if (control) pageFocus = { page, control }
+	}
+	// A cold page has no pager until the total arrives. Restore a keyboard
+	// user's place only if they have not already moved to another control.
+	$effect(() => {
+		if (!pageFocus || filter.page !== pageFocus.page || (!idle && !request.isError)) return
+		const { control } = pageFocus
+		pageFocus = undefined
+		if (document.activeElement !== document.body || !body?.parentElement) return
+		const next =
+			body.parentElement.querySelector<HTMLElement>('[data-drive-page="' + control + '"]:enabled') ??
+			body.parentElement.querySelector<HTMLElement>('footer [data-drive-page="number"]:enabled') ??
+			body.querySelector<HTMLElement>('button:enabled')
+		next?.focus()
+	})
 	function clear(mode: Scope = 'all') {
 		q = ''
 		change({ ...criteria(new URLSearchParams(), images), mode })
@@ -203,6 +239,7 @@
 			: [...selected, entry(item)]
 	}
 	function startHold(e: PointerEvent, item: Entry) {
+		const card = e.currentTarget as HTMLButtonElement
 		hold.start(
 			e,
 			item.file_id,
@@ -212,6 +249,10 @@
 						if (!idle || selecting || !eligible.includes(item)) return false
 						manage = true
 						selected = [entry(item)]
+						void tick().then(() => {
+							if (card.isConnected && selectedIds.has(item.file_id))
+								card.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+						})
 						return true
 					},
 		)
@@ -221,6 +262,16 @@
 		if (selecting) flip(item)
 		else if (onpick) void choose([entry(item)])
 		else detail = entry(item)
+	}
+	async function closeDetail() {
+		const file = detail?.file_id
+		detail = undefined
+		await tick()
+		if (!body?.isConnected || document.activeElement !== document.body) return
+		const card =
+			body.querySelector<HTMLButtonElement>('[data-file="' + file + '"]:enabled') ??
+			body.querySelector<HTMLButtonElement>('.record:enabled')
+		card?.focus()
 	}
 	function closeBatch(reset: boolean, inspect?: Entry) {
 		batch = undefined
@@ -283,6 +334,7 @@
 
 <div
 	class={['drive-ui browser', { picker }]}
+	{@attach hold.capture}
 	role="region"
 	aria-label={title}
 	ondragenter={enter}
@@ -450,11 +502,7 @@
 					aria-label={zh ? '刷新' : 'Refresh'}
 					title={zh ? '刷新' : 'Refresh'}
 					disabled={busy || request.isFetching}
-					onclick={() => {
-						selected = []
-						error = undefined
-						request.refetch()
-					}}
+					onclick={refresh}
 				>
 					<RefreshCw size={15} />
 				</button>
@@ -540,9 +588,7 @@
 							oncontextmenu={(e) => {
 								if (hold.active(item.file_id)) e.preventDefault()
 							}}
-							onclick={(e) => {
-								if (!hold.consume(e, item.file_id)) open(item)
-							}}
+							onclick={() => open(item)}
 						>
 							<span class="sample"><Thumb {session} {item} compact={layout === 'list'} /></span>
 							<span class="ref digits">{String(item.file_id).padStart(5, '0')}</span>
@@ -581,7 +627,7 @@
 							: 'Select page'}
 				</button>
 				<strong aria-live="polite" aria-atomic="true">
-					{zh ? '已选' : 'Selected'}
+					{zh ? '本页已选' : 'Selected'}
 					{selected.length} / {eligible.length}
 				</strong>
 			</div>
@@ -627,7 +673,7 @@
 					{busy ? (zh ? '正在附加…' : 'Attaching…') : zh ? '读取中…' : 'Loading…'}
 				</span>{/if}
 			{#if pages > 1}
-				<Pager {zh} page={filter.page} {pages} disabled={!idle} go={(page) => change({ page })} />
+				<Pager {zh} page={filter.page} {pages} disabled={!idle} go={goToPage} />
 			{:else if !picker && !trash}<span class="drop-msg">
 					{zh ? '拖放文件到此处上传' : 'Drop files here to upload'}
 				</span>
@@ -647,7 +693,7 @@
 				{nav}
 				item={detail}
 				{categories}
-				onclose={() => (detail = undefined)}
+				onclose={closeDetail}
 			/>{/if}
 		{#if batch}<Selection
 				{session}
@@ -1236,11 +1282,13 @@
 			padding: 4px;
 			font-size: 0.79rem;
 		}
+		.tools .choose-category:lang(en),
 		.tools select:lang(en) {
-			min-width: 6.8rem;
+			min-width: 7.3rem;
 		}
 		.tools input {
-			font-size: 0.9rem;
+			font-size: 1rem;
+			min-height: 44px;
 		}
 		.modes .action {
 			padding-inline: 6px;

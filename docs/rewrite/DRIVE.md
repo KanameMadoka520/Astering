@@ -10,7 +10,7 @@
 
 ## SDK 扩展
 
-.81 生成的 drivePreview 未定义 size 参数。[查询模块](../../web/src/drive/service.ts) 在弱网或节流模式沿用 drivePreview 默认值。普通网络通过同一个生成客户端的 get、原类型约束的路径与相同鉴权发送 `size=lg`。服务端兼容忽略此参数的旧版本。待 3.0 OpenAPI 就绪后使用重新生成的 drivePreview 参数类型，删除该处过渡扩展。未改动基线生成文件。
+.81 生成的 drivePreview 未定义 size 参数。[查询模块](../../web/src/drive/service.ts) 直接用 drivePreview 获取默认宽 100 像素的小图。中图和大图通过同一个生成客户端的 get、原类型约束的路径与相同鉴权发送 `size=md` 或 `size=lg`。普通网络下列表按屏幕像素密度取小图或中图，网格与详情取大图。有省流量或低速连接提示时可降档。详见[大目录触摸与传输实测](DRIVE-DENSE.md)。待 3.0 OpenAPI 就绪后使用重新生成的 drivePreview 参数类型，删除该处过渡扩展。未改动基线生成文件。
 
 ## 复现及边界
 

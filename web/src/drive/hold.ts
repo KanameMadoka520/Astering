@@ -22,10 +22,28 @@ export function holdToSelect() {
 		if (touch && (touch.id !== e.pointerId || Math.hypot(touch.x - e.clientX, touch.y - e.clientY) > 9))
 			cancel()
 	}
-	function consume(e: MouseEvent, file: number) {
-		const stop = selected === file && e.detail > 0
+	function consume(e: MouseEvent, file = selected) {
+		const stop = selected !== undefined && selected === file && e.detail > 0
 		selected = undefined
 		return stop
 	}
-	return { start, move, cancel, consume, active: (id: number) => !!touch || selected === id }
+	// Showing the action bar can move a button under the finger. Chromium may
+	// dispatch the compatibility click to that button instead of the card.
+	function capture(node: HTMLElement) {
+		const begin = () => {
+			selected = undefined
+		}
+		const finish = (event: MouseEvent) => {
+			if (!consume(event)) return
+			event.preventDefault()
+			event.stopPropagation()
+		}
+		node.addEventListener('pointerdown', begin, true)
+		node.addEventListener('click', finish, true)
+		return () => {
+			node.removeEventListener('pointerdown', begin, true)
+			node.removeEventListener('click', finish, true)
+		}
+	}
+	return { start, move, cancel, consume, capture, active: (id: number) => !!touch || selected === id }
 }

@@ -86,4 +86,24 @@ describe('Long touch selection', () => {
 		vi.advanceTimersByTime(500)
 		expect(hold.consume({ detail: 0 } as MouseEvent, 7)).toBe(false)
 	})
+	it('blocks the click retargeted to a new toolbar, leaving subsequent taps intact', () => {
+		vi.useFakeTimers()
+		const area = new EventTarget() as HTMLElement
+		const hold = holdToSelect()
+		const detach = hold.capture(area)
+		const select = () => {
+			hold.start(touch(), 7, () => true)
+			vi.advanceTimersByTime(500)
+			hold.cancel()
+		}
+		const click = () =>
+			area.dispatchEvent(Object.assign(new Event('click', { cancelable: true }), { detail: 1 }))
+		select()
+		expect(click()).toBe(false)
+		expect(click()).toBe(true)
+		select()
+		area.dispatchEvent(new Event('pointerdown'))
+		expect(click()).toBe(true)
+		detach()
+	})
 })

@@ -97,21 +97,42 @@ export function downloadBlob(session: Session, data: Blob, name: string) {
 	}
 }
 
+export type PreviewSize = 'sm' | 'md' | 'lg'
+type Link = { saveData?: boolean; effectiveType?: string; downlink?: number }
+export function previewSize(
+	compact: boolean,
+	density = window.devicePixelRatio,
+	connection = (navigator as Navigator & { connection?: Link }).connection,
+): PreviewSize {
+	if (connection?.saveData || ['slow-2g', '2g', '3g'].includes(connection?.effectiveType ?? '')) {
+		return 'sm'
+	}
+	// List cells are at most 48 CSS pixels. Preserve the larger image for
+	// the grid and the inspector when moving between layouts.
+	const constrained =
+		connection?.downlink !== undefined && connection.downlink > 0 && connection.downlink <= 1
+	if (compact) return density > 2 && !constrained ? 'md' : 'sm'
+	if (constrained) return 'md'
+	return 'lg'
+}
+
 // v3 size extends the v81 operation (its query type is never). Always use
 // the authenticated generated client and the original typed operation path.
-export async function preview(session: Session, id: number, signal: AbortSignal) {
-	const connection = (
-		navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }
-	).connection
+export async function preview(
+	session: Session,
+	id: number,
+	signal: AbortSignal,
+	size: PreviewSize = previewSize(false),
+) {
 	const options = { path: { file: id }, signal, parseAs: 'blob' as const }
-	if (connection?.saveData || ['slow-2g', '2g', '3g'].includes(connection?.effectiveType ?? '')) {
+	if (size === 'sm') {
 		return (await drivePreview({ ...options, client: session.client })).data
 	}
 	const url: DrivePreviewData['url'] = '/drive/files/{file}/preview'
 	const result = await session.client.get<DrivePreviewResponses, DrivePreviewErrors, true>({
 		...options,
 		url,
-		query: { size: 'lg' },
+		query: { size },
 		throwOnError: true,
 	})
 	return result.data

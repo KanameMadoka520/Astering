@@ -1,9 +1,21 @@
+<script module lang="ts">
+	const slots = new WeakMap<Element, (visible: boolean) => void>()
+	let watcher: IntersectionObserver | undefined
+	let observed = 0
+	// A shared observer must not retain the first thumbnail's component
+	// scope and its detached page when the directory changes.
+	function updateVisibility(entries: IntersectionObserverEntry[]) {
+		for (const item of entries) slots.get(item.target)?.(item.isIntersecting)
+	}
+</script>
+
 <script lang="ts">
 	import { onMount } from 'svelte'
 	import { ImageOff, FileText, FileArchive, AudioLines, Film, Paperclip, Image } from '@lucide/svelte'
 	import type { Session } from '../core/session'
 	import { kindOf, canPreview, type Entry } from './model'
 	import { previews } from './previews'
+	import { previewSize } from './service'
 	let {
 		item,
 		session,
@@ -34,24 +46,38 @@
 			visible = true
 			return
 		}
-		const watcher = new IntersectionObserver(
-			(entries) => (visible = entries[entries.length - 1].isIntersecting),
-			{ rootMargin: '160px' },
-		)
-		watcher.observe(slot!)
-		return () => watcher.disconnect()
+		const target = slot!
+		watcher ??= new IntersectionObserver(updateVisibility, { rootMargin: '160px' })
+		slots.set(target, (value) => (visible = value))
+		watcher.observe(target)
+		observed++
+		return () => {
+			watcher?.unobserve(target)
+			slots.delete(target)
+			if (--observed === 0) {
+				watcher?.disconnect()
+				watcher = undefined
+			}
+		}
 	})
 	$effect(() => {
 		src = undefined
 		if (!visible || !canPreview(item)) return
-		return previews(session).subscribe(item.file_id, (url) => (src = url))
+		return previews(session).subscribe(item.file_id, previewSize(compact), (url) => (src = url))
 	})
 </script>
 
 <span class={['sample', { compact, full }]} bind:this={slot} data-kind={type} aria-hidden="true">
 	{#if src}
-		<img {src} alt="" decoding="async" onerror={() => (src = '')} />
-	{:else}
+		<img
+			{src}
+			alt=""
+			decoding="async"
+			onerror={(e) => {
+				if (e.currentTarget instanceof HTMLImageElement) previews(session).decodeFailed(e.currentTarget.src)
+			}}
+		/>
+	{:else if visible}
 		{const Icon = $derived(icon)}
 		<span class="mesh"></span>
 		<span class="stamp">
