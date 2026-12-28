@@ -14,6 +14,10 @@
 		node.showModal()
 		return () => node.close()
 	})
+	function dismiss() {
+		node.close()
+		close()
+	}
 </script>
 
 <dialog
@@ -22,10 +26,10 @@
 	bind:this={node}
 	oncancel={(e) => {
 		e.preventDefault()
-		close()
+		dismiss()
 	}}
 	onpointerdown={(e) => {
-		if (e.target === node) close()
+		if (e.target === node) dismiss()
 	}}
 >
 	<div class="surface">
@@ -37,7 +41,7 @@
 				aria-label={expand}
 				onclick={() => {
 					nav.go('/notifications')
-					if (nav.current.name === 'notifications') close()
+					if (nav.current.name === 'notifications') dismiss()
 				}}
 			>
 				<Maximize2 size={17} />
@@ -46,12 +50,12 @@
 				class="icon-key"
 				title={lang === 'zh-CN' ? '关闭' : 'Close'}
 				aria-label={lang === 'zh-CN' ? '关闭' : 'Close'}
-				onclick={close}
+				onclick={dismiss}
 			>
 				<X size={19} />
 			</button>
 		</header>
-		<Inbox {session} {lang} {nav} {close} />
+		<Inbox {session} {lang} {nav} close={dismiss} />
 	</div>
 </dialog>
 

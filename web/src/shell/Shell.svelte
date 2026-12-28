@@ -198,6 +198,15 @@
 	let online = $state(navigator.onLine),
 		expanded = $state(readPreference('rail', ['open', 'closed'], 'closed') === 'open')
 	let masked = $state(false)
+	let notificationsOpen = $state(false)
+	let handledInboxRequests = 0
+	$effect(() => {
+		const requested = session.deviceInboxRequests
+		if (masked) notificationsOpen = false
+		if (requested <= handledInboxRequests) return
+		handledInboxRequests = requested
+		if (!masked && !session.guest && !session.signal.aborted) notificationsOpen = true
+	})
 	let railWidth = $state(245)
 	let deletionDeadline = $derived(
 		!masked && !session.guest && scheduled(session.user.deletion_scheduled_at)
@@ -775,7 +784,9 @@
 	{#if !online}<span role="status" class="offline" title={zh ? '离线' : 'Offline'}>
 			<WifiOff size={16} /><span>{zh ? '离线' : 'Offline'}</span>
 		</span>{/if}
-	{#if !session.guest && !masked}<Bell {nav} {lang} {session} {online} />{/if}
+	{#if !session.guest && !masked}
+		<Bell {lang} {session} {online} open={notificationsOpen} onOpen={() => (notificationsOpen = true)} />
+	{/if}
 	<Control {session} {lang} {nav} shortcut={!masked && !session.guest} />
 	{#if !masked && !session.guest && route.name !== 'ai'}
 		<div class="board-companion" bind:this={dockHost}></div>
@@ -1159,6 +1170,20 @@
 		{/if}
 	</main>
 </div>
+{#if notificationsOpen && !session.guest && !masked}
+	{#await openView('notifications/Panel', () => import('../notifications/Panel.svelte'))}
+		<span class="notification-loading" role="status">{zh ? '正在打开通知…' : 'Opening notifications…'}</span>
+	{:then part}<part.default {session} {lang} {nav} close={() => (notificationsOpen = false)} />
+	{:catch}<button
+			class="notification-loading"
+			onclick={() => {
+				notificationsOpen = false
+				nav.go('/notifications')
+			}}
+		>
+			{zh ? '打开通知页' : 'Open inbox'}
+		</button>{/await}
+{/if}
 {#if !session.guest && !masked}
 	<Activity source={session.transfers} {zh} {online} />
 	{#key session}<Confirmation source={session.feedback} {zh} />{/key}
@@ -1184,6 +1209,18 @@
 			</button>
 		</div>
 		<nav class="expanded">
+			{#if route.name === 'ai'}
+				<button
+					class="action nav-account"
+					aria-haspopup="dialog"
+					onclick={() => {
+						menu?.close()
+						showAccount()
+					}}
+				>
+					<UserRoundCog size={20} />{labels.account}
+				</button>
+			{/if}
 			{#if !session.guest && !masked}<div class="shortcuts-primary">{@render globalTools()}</div>{/if}
 			{@render links(true)}
 		</nav>
@@ -1553,6 +1590,20 @@
 		padding: 12px;
 		font-size: 0.94rem;
 		gap: 10px;
+	}
+	.nav-account {
+		justify-content: flex-start;
+		padding: 10px 12px;
+		font-size: 0.94rem;
+	}
+	.notification-loading {
+		position: fixed;
+		inset: 46px 8px auto auto;
+		z-index: 101;
+		background: var(--ink);
+		color: var(--surface);
+		padding: 10px;
+		font-size: 0.81rem;
 	}
 	.mobile {
 		display: none;

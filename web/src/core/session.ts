@@ -304,6 +304,7 @@ export class Session {
 	private device?: ReturnType<typeof bindDevice>
 	private readonly linked = fromStore(writable(false))
 	private readonly changes = fromStore(writable(0))
+	private readonly inboxRequests = fromStore(writable(0))
 	private subscribe?: () => void
 	private announce?: ReturnType<typeof shareWorkspace>
 	// The storage namespace must not reveal a usable broadcast channel.
@@ -326,6 +327,9 @@ export class Session {
 	}
 	get deviceSid() {
 		return this.device?.sid
+	}
+	get deviceInboxRequests() {
+		return this.inboxRequests.current
 	}
 	async startDeviceNote(command: NoteCommand, signal: AbortSignal) {
 		this.check()
@@ -364,7 +368,11 @@ export class Session {
 			this.user.id,
 			this.signal,
 			this.cache,
-			go,
+			(path) => {
+				if (this.signal.aborted) return
+				if (path === '/notifications') this.inboxRequests.current++
+				else go(path)
+			},
 			() => this.token,
 			(next) => {
 				this.check()

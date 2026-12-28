@@ -40,3 +40,18 @@ flock "$L/heavy.lock" nice -n15 ../tools/rewrite/lab run python3 -B ../tools/rew
 这里的验收不能替代真机。未连接 Android 实机或模拟器，仍需在受支持设备核对系统麦克风权限、前台服务、锁屏、切换服务器与账号、系统通知和角标、离线模型下载及推理、音频中断、设备语音、WebView 文件选择及更新安装。没有创建或发布 APK。
 
 候选 `board/native22` 记录 30 张截图。TLS 回环中 390、320、768 横向、1366 四种布局均完成原生握手、录音及文字预览、主动清理、自动刷新、通知跳转、语音控制播报和越权事件忽略。320 宽另以合成 SSE 验证自动朗读只读新结果，重进不自动播旧消息，手动播放仍可用。1366 宽退出主动清理设备会话。普通 390 宽未见客户端专用入口。脚本未测真实 TTS 音色或设备音频。开发过程中曾观察到退出后多发停止朗读和 TLS 测试代理偶发加载失败，分别通过及时移除取消监听和避免提前销毁复用中的上游请求修正。
+
+## E146 手机会话、客户端设置和通知抽屉
+
+`account-flow-native-390-c/candidate/00-site-menu.png` 记录旧候选手机会话导航缺少账户入口。`account-flow-native-390-inbox-before` 与 `account-flow-native-1440-c` 记录通知点击卸载候选任务并转至完整通知页。.81 在同一任务页面打开抽屉。候选在移动会话导航复用账户弹窗，并对已通过账号、SID 和站点校验的原生收件箱事件打开当前页面的通知抽屉。主动打开完整通知中心仍使用原地址。
+
+| 浏览器对照 | 可复验证据 |
+| --- | --- |
+| 设置与普通浏览器 | `account-flow-native-390-f` 双版走真实 HTTPS 页面，在已有会话草稿时发出一次只包含 `action` 和 `id` 的设置指令。保持同一文档、同一个正文输入和未发送文字。手机候选额外验证 Esc 回到会话导航按钮。普通浏览器和不支持设置的桥均无该入口。画面为各版 `01-native-settings.png` |
+| 原生通知 | 同轮双版拒绝错误账号、SID 和站点的任务通知，正确通知读取真实任务，收件箱事件保持原任务及 URL，重复发出事件只显示一个抽屉。候选另验证手机聊天输入关闭后获焦、握手时收到的通知在界面挂载后出现、退出后旧账号事件无效。画面为各版 `02-notification-task.png`、`03-notification-inbox.png` 及候选 `04-inbox-during-draft.png` |
+
+```sh
+tools/rewrite/lab run python3 -Bu tools/rewrite/account_flow_devices.py account-flow-native-f account-flow-native-local 390 --native
+```
+
+探针使用 Chromium 注入 WebMessage 门面，实际登录、任务读写和退出均经隔离服务器。模型设置指向未启动的回环端口，草稿无模型提交。两个版本均未连接实体 Android 或模拟器。`account-flow-native-build-f.exit` 和 `account-flow-native-type-f.exit` 均为 0，Svelte 类型检查为 0 错误、0 警告。

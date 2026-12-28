@@ -157,3 +157,22 @@ done
 [public_contract.py](../../tools/rewrite/public_contract.py) 在临时恢复的旧库和单独的 PG 18 容器复核 SDK 098/099。public83c 退出 0。对齐注册开关时，两端 v1 与 v2 的 22 个公开字段除版本号外一致。未登录以及带失效登录头均能读取公开启动配置，未签发 Cookie。另测关闭注册、评论、附件和邮件提醒。旧版法律链接保留配置原文，页面通过 [legalLink](../../web/src/core/instance.ts) 只接受无身份信息的 HTTP/HTTPS 链接。初次断言曾误将网页的过滤职责归给配置接口，已按客户端与旧版实现校正。
 
 专用临时 PostgreSQL 启用 pg_stat_statements，24 次并发 HTTP 探测合并为一次 SQL 就绪查询。仅测试数据库结束后，再发 24 次均为 500，未返回连接串或实验密码，公开配置仍可用。OIDC 发行方的可用性另见隔离 TLS 测试。生产中不停止数据库。
+
+## E139 设备内切换与当前标签
+
+此前候选版在其他标签清除旧账号后停在登录页。现在只有用户明确选中已记住的账号，其他普通标签才会在清除会话、路由状态和缓存后，用当前浏览器 Cookie 重新向服务端恢复身份。账号退出、撤销、主动记住账号和旧客户端无法确认的变更通知仍走原有清理行为。新通知只包含随机标记和切换意图，两个通知通道按同一标记去重。等待中的旧请求和已卸载的表单无法回写新会话。
+
+| 证据 | 范围 |
+| --- | --- |
+| `account-flow-devices-390-d`、`account-flow-devices-1440-d` | .81 与候选各在独立合成库、真实 HTTPS 和两个标签上通过。第二标签在原文档中清除旧账号并恢复所选账号。切换与续期的 SID 一致。两条兼容路径的 Secure HttpOnly 刷新 Cookie 一致，逐一忘记和全部退出后设备凭证与刷新 Cookie 清除 |
+| `account-flow-devices-race-both-a`、`account-flow-devices-race-storage-a` | 候选常规通道及仅 storage 的两次验证。第二标签禁用 Web Locks 以实际构造晚到的资料响应。连续切换期间清除旧资料和未保存表单，重读失败时保持旧资料不可见，主动重试只请求一次。未产生表单写入 |
+
+`account-flow-switch-c` 构建和类型检查成功，Svelte 为零错误、零警告。两个针对性单测文件共 27 项通过，覆盖同一通知的两种到达顺序、过时的切换通知及认证请求失效。前缀为 `account-flow-devices-390-c` 的试跑触发了临时服务按来源 IP 的 429。最终为同一回环 IP 的高频实验使用既有合成凭据速率配置。原有失败、退避与重试场景仍由上方安全测试覆盖，正式配置没有变更。
+
+```bash
+flock "$L/interactive.lock" nice -n15 tools/rewrite/lab run python3 -Bu \
+  tools/rewrite/account_flow_devices.py account-flow-switch-c account-flow-devices-review 390
+flock "$L/interactive.lock" nice -n15 tools/rewrite/lab run python3 -Bu \
+  tools/rewrite/account_flow_devices.py account-flow-switch-c account-flow-devices-race-review 390 \
+    --version candidate --race --channel storage
+```

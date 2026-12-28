@@ -1,17 +1,25 @@
 <script lang="ts">
-	import { openView } from '../core/viewLoader'
 	import { onMount } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { Bell } from '@lucide/svelte'
 	import type { Lang } from '../board/types'
 	import type { Session } from '../core/session'
-	import type { Navigation } from '../core/navigation.svelte'
 	import { inbox } from './service'
-	let { session, lang, nav, online }: { session: Session; lang: Lang; nav: Navigation; online: boolean } =
-		$props()
+	let {
+		session,
+		lang,
+		online,
+		open,
+		onOpen,
+	}: {
+		session: Session
+		lang: Lang
+		online: boolean
+		open: boolean
+		onOpen: () => void
+	} = $props()
 	let zh = $derived(lang === 'zh-CN')
-	let ready = $state(false),
-		open = $state(false)
+	let ready = $state(false)
 	let visible = $state(document.visibilityState === 'visible')
 	let cadence = $state(60_000)
 	onMount(() => {
@@ -52,26 +60,12 @@
 	aria-haspopup="dialog"
 	aria-expanded={open}
 	title={label}
-	onclick={() => (open = true)}
+	onclick={onOpen}
 >
 	<Bell size={18} />{#if count}<b aria-hidden="true">
 			{count > 99 ? '99+' : count + (!unread?.exact ? '+' : '')}
 		</b>{/if}
 </button>
-{#if open}
-	{#await openView('notifications/Panel', () => import('./Panel.svelte'))}
-		<span class="loading" role="status">{zh ? '正在打开通知…' : 'Opening notifications…'}</span>
-	{:then part}<part.default {session} {lang} {nav} close={() => (open = false)} />
-	{:catch}<button
-			class="loading"
-			onclick={() => {
-				open = false
-				nav.go('/notifications')
-			}}
-		>
-			{zh ? '打开通知页' : 'Open inbox'}
-		</button>{/await}
-{/if}
 
 <style>
 	.bell {
@@ -90,14 +84,5 @@
 		min-width: 16px;
 		padding-inline: 3px;
 		box-shadow: 0 0 0 1px var(--surface);
-	}
-	.loading {
-		position: fixed;
-		inset: 46px 8px auto auto;
-		z-index: 101;
-		background: var(--ink);
-		color: var(--surface);
-		padding: 10px;
-		font-size: 0.81rem;
 	}
 </style>
