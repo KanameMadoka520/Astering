@@ -64,3 +64,11 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/drive_flow.py \
 | E175 / W014 | `drive-flow-storage-390-a`、`drive-flow-storage-1440-a`、`drive-flow-storage-chat-b`、`drive-flow-storage-g` 对照清理、文件引用、会话原件保留和中文小屏。跨页/混合清理及另外两个引擎参见[存储清单](STORAGE-UX.md) | 实验服务使用本机文件目录，物理手机、真实云存储和磁盘故障未测 |
 
 满页回收对照使用 390 × 844 的英文视口。确认后通过 CDP 加入 70 毫秒延迟，限下行 96,000 B/s、上行 48,000 B/s。同一轮从点击确认到显示 60 项结果，.81 为 6,558 毫秒，3.0 为 6,280 毫秒。这两个单次测量用于校验此操作能在模拟弱网完成。候选用独立的行状态区分未知回执、限流拒绝和版本更新提示。合法的手动重试以前一步服务器列表为准，已回收的文件在列表中消失。
+
+## 2026-12-29　同一浏览器彻底删除后的重验
+
+`drive-flow-cache186a` 用 gate186 与 pw185 和独立 .81 再跑 390 宽 Chromium。两版各自真实上传两张独立图片。第一张按原流程核对有效 ETag、浏览器自动附带验证标记以及 304，连续两次身份请求都返回 JSON、200 与 `no-store`。第二张在同一个页面、同一凭据、同一地址先取得真实图片，移入回收站再提交版本、确认和原名永久删除。再次直接读取得到 404 和非图片内容，重开网盘只看得到第一张，随后换号拿第一张的旧 ETag 读取也返回 404。在旧文件的换号和删除断言之外，继续检查候选切换账号后原对象地址已经失效，缓存存储没有私有响应。两版退出码均为 0。仅操作临时数据库和目录中的合成文件。
+
+```sh
+tools/rewrite/lab run python3 -Bu tools/rewrite/drive_flow.py pw185 drive-flow-cache-local chromium cache --version both
+```

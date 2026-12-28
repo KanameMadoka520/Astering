@@ -241,10 +241,29 @@ async function cache(owner) {
 			},
 			{ url, token, etag },
 		)
-	const metadata = await read('/api/v2/user', owner.token)
-	assert.equal(metadata.status, 200)
-	assert.match(metadata.cache, /no-store/)
-	assert.match(metadata.type, /json/)
+	for (let i = 0; i < 2; i++) {
+		const metadata = await read('/api/v2/user', owner.token)
+		assert.equal(metadata.status, 200)
+		assert.match(metadata.cache, /no-store/)
+		assert.match(metadata.type, /json/)
+	}
+	// A second, distinct file keeps the first still readable for the account
+	// switch below. Both requests before and after purge use the same bearer.
+	const removed = await owner.upload({ ...picture, name: 'cache-removed.png' })
+	assert.notEqual(removed.file_id, file.file_id)
+	const purgedPath = '/api/v2/drive/files/' + removed.file_id + '/preview'
+	const valid = await read(purgedPath, owner.token)
+	assert.equal(valid.status, 200)
+	assert.match(valid.type, /^image\//)
+	const recycled = await owner.mutate(removed, 'trash')
+	await owner.mutate(recycled, 'purge', { confirm: true, confirm_name: removed.file.name })
+	const unavailable = await read(purgedPath, owner.token)
+	assert.equal(unavailable.status, 404)
+	assert.doesNotMatch(unavailable.type, /^image\//)
+	await visit(page, '/drive')
+	await decoded(thumbnail)
+	await expect(row(page, removed.file.name)).toHaveCount(0)
+	console.log(version, 'same-owner preview revalidated after purge, denied with 404, still absent after reload')
 	const unauthorized = await read(path, member.token, first.etag)
 	assert.ok([403, 404].includes(unauthorized.status))
 	assert.doesNotMatch(unauthorized.type, /image/)
