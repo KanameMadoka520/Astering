@@ -7,11 +7,11 @@ import os
 from pathlib import Path
 import re
 import signal
-import subprocess
 from tempfile import TemporaryDirectory
 import zipfile
 
 from browser_env import browser_env
+from browser_loopback import browser_test
 from drive_flow import legacy_backend, terminate
 from notebook import browser_backend
 from preview import preview_root
@@ -30,6 +30,7 @@ FLOWS = {
     "tour320": "appearance-pages.mjs",
     "accountMenu": "appearance-pages.mjs",
     "daylight": "appearance-pages.mjs",
+    "dayBoard": "appearance-pages.mjs",
     "largeType": "appearance-pages.mjs",
     "driveAccess": "appearance-pages.mjs",
     "navigation": "weak-navigation.mjs",
@@ -90,7 +91,12 @@ def main():
     parser.add_argument("evidence")
     parser.add_argument("engine", choices=("chromium", "firefox", "webkit"))
     parser.add_argument("--version", choices=("legacy", "candidate", "both"), default="both")
+    parser.add_argument("--isolated", action="store_true", help="use a private Linux loopback network")
     args = parser.parse_args()
+    if args.isolated and (
+        args.engine != "chromium" or args.flow not in ("dayBoard", "draft-reload", "shell")
+    ):
+        parser.error("--isolated is limited to Chromium functional tests using one loopback origin")
     verify_lab()
     lab = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
     assert re.fullmatch(r"dual-[a-z0-9][a-z0-9-]{0,40}", args.evidence)
@@ -161,12 +167,12 @@ def main():
             with TemporaryDirectory() as work:
                 download = Path(work) / "download.zip"
                 env["LAB_EXPORT"] = str(download)
-                result = subprocess.run(
-                    ["node", "tests/" + FLOWS[args.flow]], cwd=ROOT / "web", env=env, timeout=220
+                status = browser_test(
+                    origin, "tests/" + FLOWS[args.flow], cwd=ROOT / "web", env=env, isolated=args.isolated
                 )
-                if args.flow == "export" and not result.returncode:
+                if args.flow == "export" and not status:
                     verify_export(download)
-                passes.append(result.returncode == 0)
+                passes.append(status == 0)
     return all(passes)
 
 

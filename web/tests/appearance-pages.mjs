@@ -511,7 +511,7 @@ async function tour(width) {
 			['task', '/tasks/' + task.id, '.task-view', 'dialog.detail[open],.detail .tools'],
 			['timeline', '/projects/history', '.project-timeline .timeline-stats', 'main .panel .stats'],
 			['chat', '/ai', '.tcy-assistant .chat-main', '.ar-page .ar-desk'],
-			['drive', '/drive', '.drive-browser .empty-state', 'main .drive-ui.browser .stage h2'],
+			['drive', '/drive', '.drive-browser .empty-state', 'main .drive-ui.browser :is(.stage,.first) h2'],
 			['general', '/user/settings/general', '.general-settings', '.account-general'],
 			['models', '/user/settings/ai', '.tcy-settings .model-tabs', '.ar-settings .ar-setup'],
 			['labels', '/labels', '.labels-page', '.sheet .tools'],
@@ -877,6 +877,72 @@ async function driveAccess(width) {
 	}
 	await finish('Drive private access, first upload and selection')
 }
+async function dayBoard() {
+	for (const scheme of ['light', 'dark']) {
+		const actor = await signedIn(1440, 900, scheme === 'dark', { colorScheme: scheme })
+		const { page, api, finish, shot } = actor
+		await setupTheme(actor, scheme)
+		const { task, view } = await projectSample(api)
+		const list = view('list'),
+			board = view('kanban')
+		let navigations = 0
+		page.on('request', (request) => {
+			if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navigations++
+		})
+		const checkTheme = async (inBoard) => {
+			if (!legacy) {
+				await expect(page.locator('html')).toHaveAttribute('data-tone', scheme)
+				const boardScope = page.locator(inBoard ? '[data-board]' : '.views[data-view=list]')
+				await expect(boardScope).toBeVisible()
+				await expect(boardScope).toHaveCSS('background-image', 'none')
+				await readable(boardScope, scheme + ' ' + (inBoard ? 'board' : 'list'))
+			} else {
+				await expect(page.locator('html')).toHaveClass(new RegExp('\\b' + scheme + '\\b'))
+				const body = expect(page.locator('body'))
+				if (!inBoard && scheme === 'light') await body.toHaveClass(/has-daylight/)
+				else await body.not.toHaveClass(/has-daylight/)
+			}
+		}
+		await page.goto(base + list)
+		const switcher = legacy
+			? page.locator('.switch-view-button[href^="' + board + '"]').first()
+			: page.locator('.views .ba-tools select').first()
+		await expect(switcher).toBeVisible()
+		await checkTheme(false)
+		if (legacy) await switcher.click()
+		else await switcher.selectOption(board.split('/').pop())
+		const card = page
+			.locator(legacy ? '.kanban-card__title-link' : '[data-card="' + task.id + '"] [data-open]')
+			.first()
+		await expect(card).toBeVisible()
+		await expect.poll(() => new URL(page.url()).pathname).toBe(board)
+		await checkTheme(true)
+		await card.click()
+		const surface = page.locator(legacy ? '.task-view' : 'dialog.detail[open]')
+		await expect(surface).toBeVisible()
+		if (legacy) await expect.poll(() => new URL(page.url()).pathname).toBe('/tasks/' + task.id)
+		else {
+			const active = new URL(page.url())
+			assert.equal(active.pathname, board)
+			assert.equal(active.searchParams.get('task'), String(task.id))
+		}
+		await checkTheme(true)
+		await shot('task-from-' + scheme + '-board')
+		await page.goBack()
+		await expect(surface).toHaveCount(0)
+		await expect(card).toBeVisible()
+		await expect.poll(() => new URL(page.url()).pathname).toBe(board)
+		assert.ok(!new URL(page.url()).searchParams.has('task'))
+		await checkTheme(true)
+		await page.goBack()
+		await expect(switcher).toBeVisible()
+		await expect.poll(() => new URL(page.url()).pathname).toBe(list)
+		await checkTheme(false)
+		assert.equal(navigations, 1, 'unexpected document reload on view switch')
+		await finish(scheme + ' list / board / task / board / list without document reload')
+	}
+}
+
 try {
 	if (mode === 'brand') {
 		for (const width of [1440, 320]) {
@@ -906,6 +972,8 @@ try {
 		await largeType()
 	} else if (mode === 'driveAccess') {
 		for (const width of [320, 390, 1440]) await driveAccess(width)
+	} else if (mode === 'dayBoard') {
+		await dayBoard()
 	} else throw new Error('Unknown appearance journey')
 } catch (error) {
 	for (const context of browser.contexts())
