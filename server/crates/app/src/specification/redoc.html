@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="referrer" content="no-referrer">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <!-- The bundled viewer otherwise loads a remote badge. Keep the text credit and local assets. -->
+    <meta http-equiv="Content-Security-Policy" content="img-src 'self' data:">
+    <title>Astering API v1</title>
+  </head>
+  <body style="margin:0">
+    <redoc spec-url="/api/v1/docs.json"></redoc>
+    <script src="/api/v1/docs/redoc.standalone.js"></script>
+    <noscript><a href="/api/v1/docs.json">Download the Astering Swagger document</a></noscript>
+  </body>
+</html>

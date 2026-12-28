@@ -1,0 +1,119 @@
+//! Adapt the immutable .81 input once, before selecting installed routes,
+//! converting dialects or resolving standalone schemas. The SDK uses the
+//! unfiltered catalog, so it is independent of one deployment's settings.
+use super::{ERROR, StatusCode, Value, admin, json, time};
+
+pub(super) fn module(path: &str) -> Option<&'static str> {
+    match path {
+        "/admin/invite-links"
+        | "/admin/invite-links/{id}"
+        | "/admin/teams"
+        | "/invite-links/check" => Some("invitations"),
+        p if p.starts_with("/admin/") => Some("administration"),
+        p if p.starts_with("/time-entries") || p.ends_with("/time-entries") => {
+            Some("time_tracking")
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn catalog(source: &str) -> Result<Value, StatusCode> {
+    let mut doc: Value = serde_json::from_str(source).map_err(|_| ERROR)?;
+    let v2 = doc.get("openapi").is_some();
+    doc["info"]["version"] = json!(env!("CARGO_PKG_VERSION"));
+    if v2 {
+        doc["info"]["license"] = json!({
+            "name": env!("CARGO_PKG_LICENSE"),
+            "url":"https://github.com/KanameMadoka520/Astering/blob/main/LICENSE"
+        });
+        doc["info"]["description"] = json!(format!(
+            "Use GET /info to discover this site's astering_modules. A module makes operations available. The authenticated account still needs the required role and project access.\n\n{}",
+            doc["info"]["description"].as_str().ok_or(ERROR)?
+        ));
+        let auth = &mut doc["components"]["securitySchemes"];
+        auth["JWTKeyAuth"]["description"] =
+            json!("User session issued by /api/v2/login or a configured sign-in provider.");
+        auth["APITokenAuth"]["description"] =
+            json!("A scoped Astering API token created at /api/v2/tokens.");
+        time::describe(&mut doc)?;
+        let preview = &mut doc["paths"]["/drive/files/{file}/preview"]["get"];
+        let params = preview["parameters"].as_array_mut().ok_or(ERROR)?;
+        params.push(json!({
+            "name":"size","in":"query","description":"Maximum width in pixels for sm, md, lg and xl is 100, 200, 400 and 800 respectively.",
+            "schema":{"type":"string","enum":["sm","md","lg","xl"],"default":"sm"}
+        }));
+        params.push(json!({"name":"If-None-Match","in":"header","schema":{"type":"string"}}));
+        preview["responses"]["200"] = json!({
+            "description":"A bounded thumbnail. Images with transparency use PNG. Opaque images use JPEG.",
+            "headers":{"ETag":{"schema":{"type":"string"}}},
+            "content":{
+                "image/jpeg":{"schema":{"type":"string","format":"binary"}},
+                "image/png":{"schema":{"type":"string","format":"binary"}}
+            }
+        });
+        preview["responses"]["304"] =
+            json!({"description":"The authorized thumbnail is unchanged."});
+    } else {
+        doc["host"] = json!("");
+        doc["schemes"] = json!([]);
+        doc["info"]["description"] = json!(
+            "Astering API v1 supports existing clients. For new integrations use /api/v2/docs.\n\nUse a session bearer token or a scoped API token. Paginated lists return x-pagination-total-pages and x-pagination-result-count. Check both the HTTP status and the error code."
+        );
+    }
+    admin::describe(&mut doc, v2)?;
+    // Edit prose only. Protocol field names, legacy headers, URI schemes,
+    // paths, component refs, operation IDs and attribution must survive.
+    copy_edit(&mut doc, v2);
+    Ok(doc)
+}
+
+fn copy_edit(node: &mut Value, v2: bool) {
+    match node {
+        Value::Array(list) => list.iter_mut().for_each(|v| copy_edit(v, v2)),
+        Value::Object(map) => {
+            for (key, v) in map {
+                if matches!(key.as_str(), "summary" | "description")
+                    && let Value::String(s) = v
+                {
+                    if s.contains("vikunja.io")
+                        || s.contains("licensed")
+                        || s.contains("license availability")
+                        || s.contains("Vikunja")
+                        || s.contains("vikunja")
+                    {
+                        *s = clean(s, v2);
+                    }
+                } else {
+                    copy_edit(v, v2);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn clean(text: &str, v2: bool) -> String {
+    let mut s = text
+        .replace(" See https://vikunja.io/docs/filters for the filter language.", "")
+        .replace(" See https://vikunja.io/docs/filters.", "")
+        .replace("; see https://vikunja.io/docs/errors/", ".")
+        .replace(" See https://vikunja.io/docs/webhooks/#signing.", "")
+        .replace(" Check out https://vikunja.io/docs/filters for a full explanation of the feature.", "")
+        .replace(" Check out https://vikunja.io/docs/filters for a full explanation.", "")
+        .replace(" Check out the docs about how to use this: https://vikunja.io/docs/webhooks/#signing", "")
+        .replace("a Vikunja or Astering export zip", "a compatible export ZIP")
+        .replace("vikunja-file", "a legacy export archive")
+        .replace("licensed administration", "instance administration")
+        .replace("licensed capabilities", "deployment operator rights")
+        .replace("licensed instance-admin roles", "instance-admin roles")
+        .replace("licensed admin features", "instance administration")
+        .replace("licensed admin gates", "instance-administrator roles")
+        .replace("Read-only flags; instance_admin does not imply license availability.", "Read-only flags. An instance administrator does not automatically have deployment operator rights.");
+    if !v2 {
+        s = s
+            .replace("Vikunjda data export", "legacy data export")
+            .replace("Vikunja", "Astering")
+            .replace("vikunja", "Astering");
+    }
+    s
+}

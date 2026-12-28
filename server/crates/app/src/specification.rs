@@ -14,10 +14,16 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use tokio::sync::OnceCell;
 
+mod admin;
+mod native;
+#[cfg(test)]
+mod tests;
+mod time;
+
 const CANONICAL: &str = include_str!("../../../contracts/sdk-v81.json");
 const SWAGGER: &str = include_str!("../../../../pkg/swagger/swagger.json");
-const SCALAR: &str = include_str!("../../../../pkg/routes/api/v2/scalar/scalar.html");
-const REDOC: &str = r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Astering API v1</title></head><body style="margin:0"><redoc spec-url="/api/v1/docs.json"></redoc><script src="/api/v1/docs/redoc.standalone.js"></script></body></html>"#;
+const SCALAR: &str = include_str!("specification/scalar.html");
+const REDOC: &str = include_str!("specification/redoc.html");
 const V1_SCRIPT: &[u8] = include_bytes!("../../../../pkg/routes/api/v1/redoc/redoc.standalone.js");
 const V2_SCRIPT: &[u8] =
     include_bytes!("../../../../pkg/routes/api/v2/scalar/scalar.standalone.js");
@@ -31,6 +37,7 @@ struct Library {
 #[derive(Clone)]
 struct Features {
     server: String,
+    modules: Vec<&'static str>,
     migrations: Vec<&'static str>,
     background_files: bool,
     backgrounds: Vec<&'static str>,
@@ -45,6 +52,11 @@ struct Features {
 }
 impl Features {
     fn enabled(&self, path: &str) -> bool {
+        if let Some(module) = native::module(path)
+            && !self.modules.contains(&module)
+        {
+            return false;
+        }
         if crate::features::comment_path(path) && !crate::features::comments() {
             return false;
         }
@@ -104,14 +116,10 @@ impl Features {
         !path.starts_with("/test/")
     }
     fn prepare(&self, source: &str) -> Result<Value, StatusCode> {
-        let mut document: Value = serde_json::from_str(source).map_err(|_| ERROR)?;
-        document["info"]["version"] = json!(env!("CARGO_PKG_VERSION"));
+        let mut document = native::catalog(source)?;
         if document.get("openapi").is_some() {
             document["servers"] =
                 json!([{"url":"/api/v2"},{"url":format!("{}api/v2",self.server)}]);
-        } else {
-            document["host"] = json!("");
-            document["schemes"] = json!([]);
         }
         document["paths"]
             .as_object_mut()
@@ -147,6 +155,7 @@ impl Features {
 pub(super) fn routes(app: &Application) -> Router {
     let features = Features {
         server: app.0.public_url.clone(),
+        modules: app.0.auth.modules(),
         migrations: app.0.migrations.available(),
         background_files: app.0.drive.backgrounds_enabled(),
         backgrounds: app.0.drive.background_providers(),
