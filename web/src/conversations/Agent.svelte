@@ -45,6 +45,7 @@
 	import { issue, refreshDraft, settings, observe, record } from './api'
 	import { pageHints } from './companion'
 	import { composition } from './composition.svelte'
+	import { retainComposerPosition, showDraftEnd } from './composer-position'
 	import Steering from './Steering.svelte'
 	import type { Item as Unconfirmed } from './steering.svelte'
 	import { deliver } from './steering-delivery'
@@ -417,15 +418,24 @@
 		void tick().then(fit)
 		return true
 	}
+	let shownVoice = draft.voiceRevision
 	$effect(() => {
-		if (!draft.voiceRevision) return
+		const revision = draft.voiceRevision
+		if (revision === shownVoice) return
+		shownVoice = revision
 		untrack(() => {
 			tidy.edited()
+			const text = draft.text
 			void tick().then(() => {
-				if (alive) fit()
+				if (!alive || !box || draft.voiceRevision !== revision || draft.text !== text) return
+				fit()
+				showDraftEnd(box)
 			})
 		})
 	})
+	function trackComposer(node: HTMLTextAreaElement) {
+		return retainComposerPosition(node, draft)
+	}
 	function fit() {
 		if (!box) return
 		box.style.height = 'auto'
@@ -998,6 +1008,7 @@
 		<div class="ar-composer" data-voice-chat={visible && !lock && !chat.compacting ? id : undefined}>
 			<textarea
 				rows="1"
+				{@attach trackComposer}
 				bind:this={box}
 				bind:value={draft.text}
 				maxlength={running ? 64000 : 12000}

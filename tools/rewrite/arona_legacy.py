@@ -44,7 +44,7 @@ def assert_private_containers(*roots):
 
 
 @contextmanager
-def unread_model():
+def legacy_model(suite):
     with database("b") as db, TemporaryDirectory() as work:
         root = Path(work)
         seed = root / "seed"
@@ -52,19 +52,24 @@ def unread_model():
         seed.unlink()
         files = root / "files"
         files.mkdir()
-        program = Path(__file__).with_name("providers") / "arona_peer.py"
+        program = (Path(__file__).with_name("providers") / "arona_peer.py").read_text()
         key = secrets.token_hex(32)
         documents = {"token": key.encode(), "domain": DOMAIN.encode()}
-        with private_peer(root, DOMAIN, program.read_text(), documents) as (host, events, mode):
+        if suite == "chat-navigation":
+            documents["common"] = program.encode()
+            program = Path(__file__).with_name("arona_chat_navigation_peer.py").read_text()
+            replies = ["returned the link to the second conversation", "returned the link to the first conversation"]
+        else:
+            replies = ["original model stream held for steering"] * 2
+        with private_peer(root, DOMAIN, program, documents) as (host, events, mode):
             assert_private_containers(root / "peer")
             with legacy_with_model(db, root, files, host) as origin:
                 assert_private_containers(root / "peer", files)
                 print("PASS temporary legacy and model containers use only the internal network with no host ports or default routes", flush=True)
-                mode.write_text("hold-steer")
+                if suite == "unread":
+                    mode.write_text("hold-steer")
                 yield origin, db, mode, key
-                assert events() == [
-                    "ready", "original model stream held for steering", "original model stream held for steering",
-                ]
+                assert events() == ["ready", *replies]
                 assert_private_containers(root / "peer", files)
 
 
@@ -73,14 +78,15 @@ def main(evidence_name, suite="controls"):
     verify_lab()
     lab = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
     assert evidence_name.startswith("arona-legacy-") and Path(evidence_name).name == evidence_name
-    assert suite in ("controls", "dock", "pending-draft", "compass-edit", "unread", "site-menu")
+    assert suite in ("controls", "dock", "pending-draft", "compass-edit", "unread", "site-menu", "chat-navigation")
     evidence = lab / evidence_name
     evidence.mkdir()
     engine = "chromium"
     with ExitStack() as stack:
         env = browser_env(lab, engine)
-        if suite == "unread":
-            base, db, mode, key = stack.enter_context(unread_model())
+        use_model = suite in ("unread", "chat-navigation")
+        if use_model:
+            base, db, mode, key = stack.enter_context(legacy_model(suite))
             env["ARONA_PRIVATE_MODE"] = str(mode)
         else:
             base, db = stack.enter_context(app_copy("legacy", None))
@@ -90,7 +96,7 @@ def main(evidence_name, suite="controls"):
              "uid": int(sql(db, "SELECT id FROM users WHERE username='" + name + "'"))}
             for name in names
         ]
-        if suite == "unread":
+        if use_model:
             sql(db, "UPDATE users SET language='en' WHERE username='reader'")
             token = call(base + "/api", "/login", data={k: users[0][k] for k in ("username", "password")})["token"]
             connection = dict(id="arona-fixture", name="Isolated model", model="arona-lab", kind="chat",

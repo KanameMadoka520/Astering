@@ -11,3 +11,13 @@ Gate196 的 `arona-site-menu-base1.log` 使用旧前端及真实普通服务，�
 - 原用例对照沿用 .81 的账户菜单和通知浮层，3.0 用实际通知对话框。实体软键盘和由系统输入法发出的按键由设备验收。
 
 复跑候选用 `tools/rewrite/arona_live.py site-menu`，真实 .81 用 `tools/rewrite/arona_legacy.py arona-legacy-site-menu-verify site-menu`，证据目录名称应保持唯一。
+
+## 消息里的会话链接与浏览器历史
+
+.81 的 `frontend/tests/e2e/ai/arona-mobile-layout.spec.ts:181` 使用脚本回复，从 A 的消息链接打开 B，再点 B 的回复返回 A。它检查浏览器 Back/Forward、两个草稿和共用的输入节点。隔离真实 .81 改用私网 TLS 模型生成两个链接，两个真实会话及浏览器历史仍通过。旧版在同一个输入节点恢复各自的草稿，并写入 `sessionStorage`。回到 A 时原选区从 `[181, 189]` 变成文末 `[578, 578]`，输入框滚动从 `209` 变成 `500`。见 `arona-legacy-chat-navigation1.log`，退出 0。
+
+3.0 基线使用 Gate196、`pw208-web` 和 Chromium 390。链接返回 A 后，正确的草稿仍在，但光标移到文末，滚动回顶部。见 `arona-chat-navigation-base3.log`，退出 1。候选按当前登录会话的草稿对象保存输入框选区及滚动位置。不同对话保留各自的输入节点，返回时恢复原选区和输入框内滚动，无需重新聚焦或装载整页。新选择的“加入阿罗娜草稿”把光标放到附加文字后并显示末尾。用户之后手动换的选区仍能经 Back/Forward 恢复。
+
+`arona-chat-navigation-live1.log` 和 `arona-chat-navigation-live2.log` 分别在模拟触屏 Chromium、WebKit 390 上退出 0，使用同一 Gate196 与 `arona-chat-navigation-ui1`。普通 Rust 服务创建会话、写入两条用户消息并提供真实 SSE，只有模型为私网 TLS 替身。语音控制扩展使用面板的键盘输入和实际追加按钮，浏览器捕获到零次麦克风请求。两次真实切换登录期间保留了同一浏览器文档，另一个帐号访问原对话被拒，原帐号再次登录只看到已经发送的消息。草稿和选区留在页面内存，测试确认草稿内容未写入 Web Storage。构建和类型检查均退出 0。
+
+候选复跑入口为 `tools/rewrite/arona_live.py chat-navigation`，真实 .81 使用 `tools/rewrite/arona_legacy.py arona-legacy-chat-navigation-verify chat-navigation`。
