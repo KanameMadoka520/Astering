@@ -29,6 +29,7 @@
 		initial,
 	}: Context & { initial: UserGeneralSettings } = $props()
 	let zh = $derived(lang === 'zh-CN')
+	const skyHelp = $props.id()
 	const tracker = tracking()
 	const regional = createQuery(() => zones(session))
 	let base = $state.raw(untrack(() => normalize(initial, lang, theme)))
@@ -193,11 +194,22 @@
 					</select>
 				</label>
 				<label>
-					{zh ? '主题' : 'Theme'}<select bind:value={f.color_schema}>
+					{zh ? '主题' : 'Theme'}<select
+						bind:value={f.color_schema}
+						aria-label={zh ? '主题' : 'Theme'}
+						aria-describedby={f.color_schema === 'starlight' ? skyHelp : undefined}
+					>
 						{#each themes as key, i}<option value={key === 'stars' ? 'starlight' : key}>
 								{accents[i]}
 							</option>{/each}
 					</select>
+					{#if f.color_schema === 'starlight'}
+						<small id={skyHelp}>
+							{zh
+								? '深色天空和静止的星光。项目和星图的自定义背景仍优先显示。'
+								: 'A dark sky with quiet, static stars. Your project and Compass backgrounds stay in front.'}
+						</small>
+					{/if}
 				</label>
 				<label>
 					{zh ? '时区' : 'Time zone'}

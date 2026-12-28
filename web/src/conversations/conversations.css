@@ -265,6 +265,9 @@
 	flex: 1;
 	background: var(--surface);
 }
+.ar-page .ar-desk {
+	background-image: var(--night-field, none);
+}
 .ar-bar {
 	flex: none;
 	padding: 6px 15px;

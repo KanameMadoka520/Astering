@@ -17,7 +17,7 @@
 	import Shell from './shell/Shell.svelte'
 	import Brand from './shell/Brand.svelte'
 	import { visualKey, accountTheme } from './settings/preferred'
-	import { browserLanguage, readPreference, writePreference, type Theme } from './shell/prefs'
+	import { browserLanguage, readPreference, startupTheme, writePreference, type Theme } from './shell/prefs'
 
 	let session = $state.raw<Session>()
 	let opening = $state.raw<CatalogBoard>()
@@ -26,7 +26,7 @@
 		offline = $state(false)
 	const deviceLanguage = () => readPreference('lang', ['en', 'zh-CN'], browserLanguage(navigator))
 	let lang = $state<Lang>(deviceLanguage())
-	let theme = $state<Theme>(readPreference('theme', ['auto', 'light', 'dark', 'stars'], 'auto'))
+	let theme = $state<Theme>(startupTheme())
 	let dark = $state(matchMedia('(prefers-color-scheme: dark)').matches)
 	// Any public profile path, including an invalid one, must never trigger
 	// a private-session refresh or enroll the page in cross-tab account sync.
@@ -158,6 +158,9 @@
 	$effect(() => {
 		document.documentElement.lang = lang
 		document.documentElement.dataset.tone = theme === 'auto' ? (dark ? 'dark' : 'light') : theme
+	})
+	$effect(() => {
+		if (!pending && session && !session.guest) writePreference('startup', theme)
 	})
 
 	onMount(() => {

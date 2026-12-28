@@ -59,6 +59,34 @@
 	--muted: #bac9d7;
 	--blue: #86eaff;
 }
+/* Fixed-size vector plates share a single cacheable asset. Paint only the
+   exposed paper, never an overlay on controls or the user's photographs. */
+@media screen and (forced-colors: none) {
+	:root[data-tone='stars']:not([data-quick-add]) {
+		--night-field:
+			linear-gradient(115deg, #0d162400, #10192796 53%, #101a2b00), url('../art/starlight.svg?no-inline'),
+			radial-gradient(ellipse at 82% 16%, #1c344b, #101b2c 51%, #0c121c);
+	}
+	:root[data-tone='stars']:not([data-quick-add]) body {
+		background-image: var(--night-field);
+	}
+}
+@media print {
+	:root:not([data-quick-add]) {
+		--paper: white;
+		--surface: white;
+		--ink: #171819;
+		--muted: #404448;
+		--dim: #eef0f1;
+		--line: #b6bcc0;
+		--blue: #044a83;
+	}
+	:root:not([data-quick-add]),
+	:root:not([data-quick-add]) body {
+		background: white;
+		color-scheme: light;
+	}
+}
 * {
 	box-sizing: border-box;
 }

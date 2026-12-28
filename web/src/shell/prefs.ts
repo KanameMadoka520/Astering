@@ -1,5 +1,19 @@
 export type Theme = 'auto' | 'light' | 'dark' | 'stars'
 
+// Accept the old public startup hint during session restoration only.
+// Never infer a user, active account or saved preference from this key.
+export function startupTheme(): Theme {
+	const options = ['auto', 'light', 'dark', 'stars'] as const
+	let fallback: Theme = 'auto'
+	try {
+		const previous = localStorage.getItem('vikunja-color-scheme')
+		fallback = previous === 'starlight' ? 'stars' : (options.find((v) => v === previous) ?? 'auto')
+	} catch {
+		// Still try the application's own keys if only this legacy key is denied.
+	}
+	return readPreference('startup', options, readPreference('theme', options, fallback))
+}
+
 // Embedded browsers and privacy extensions sometimes expose only one of
 // these two properties. An unavailable locale must not block initial login.
 export function browserLanguage(device: Pick<Navigator, 'language' | 'languages'>): 'zh-CN' | 'en' {

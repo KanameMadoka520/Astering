@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="912" height="624" viewBox="0 0 912 624" fill="none">
+  <title>Astering · Night survey / 01</title>
+  <defs>
+    <path id="a" d="M0-5 1-1 5 0 1 1 0 5-1 1-5 0-1-1Z" fill="#aceeff"/>
+    <path id="b" d="M0-3.5v7M-3.5 0h7" stroke="#71c4e6" stroke-width=".75"/>
+    <g id="c" stroke="#80cce8" stroke-width=".7">
+      <circle r="8" stroke-dasharray="7 2 1 2"/>
+      <path d="M0-12v7M-12 0h7M5 0h7M0 5v7"/>
+      <circle r="1.25" fill="#aceeff"/>
+    </g>
+    <pattern id="dust" width="304" height="208" patternUnits="userSpaceOnUse">
+      <path d="M17 25h.2M68 13h.1M42 54h.1M52 93h.1M71 106h.2M118 36h.1M130 42h.1M147 20h.1M184 55h.1M226 24h.2M240 16h.1M273 73h.1M233 93h.2M168 95h.1M133 108h.1M85 113h.1M29 135h.2M14 165h.1M89 175h.1M191 158h.1M216 181h.2M251 155h.1M300 177h.1M295 122h.2M253 198h.1M130 185h.1M149 151h.1M119 143h.2M89 193h.2M3 117h.1M225 117h.2M266 45h.1" stroke="#bce8ff" stroke-width="1.1" stroke-linecap="round"/>
+    </pattern>
+    <pattern id="mist" width="456" height="312" patternUnits="userSpaceOnUse">
+      <path d="M26 192h.3M33 88h.1M39 74h.1M119 57h.1M194 20h.2M256 49h.2M269 67h.1M164 121h.1M148 231h.1M127 215h.3M98 202h.1M14 292h.2M220 288h.1M242 254h.2M323 205h.1M376 121h.1M351 142h.1M399 60h.2M430 39h.1M434 229h.1M419 262h.1M294 303h.1M355 290h.2M67 237h.1M246 160h.3M307 22h.1M447 168h.2M311 213h.1M404 276h.1M367 79h.2" stroke="#d4edff" stroke-width="1.8" stroke-linecap="round"/>
+    </pattern>
+  </defs>
+  <path fill="url(#dust)" opacity=".32" d="M0 0H912V624H0Z"/>
+  <path fill="url(#mist)" opacity=".5" d="M0 0H912V624H0Z"/>
+  <g stroke="#77c9f8" stroke-width=".8" opacity=".17">
+    <path d="M55 175 147 140 178 88 228 121 147 140M228 121 299 83M533 350 643 402 724 364 697 456 643 402M697 456 836 499"/>
+    <path stroke-dasharray="2 6" d="M147 140 221 261 153 312M533 350 445 324 388 255M724 364 831 268 866 238"/>
+    <ellipse cx="695" cy="428" rx="196" ry="81" transform="rotate(-23 695 428)" stroke-dasharray="35 2 4 2"/>
+    <path d="M720 200h56m-6-4 6 4-6 4M750 192v16M326 493h90m-45-14v28"/>
+  </g>
+  <g opacity=".64">
+    <use href="#c" x="147" y="140"/><use href="#c" x="724" y="364"/>
+    <use href="#a" x="55" y="175"/><use href="#b" x="178" y="88"/>
+    <use href="#b" x="228" y="121"/><use href="#a" x="299" y="83"/>
+    <use href="#b" x="221" y="261"/><use href="#b" x="153" y="312"/>
+    <use href="#a" x="533" y="350"/><use href="#b" x="643" y="402"/>
+    <use href="#b" x="697" y="456"/><use href="#a" x="836" y="499"/>
+    <use href="#b" x="831" y="268"/><use href="#b" x="866" y="238"/>
+    <use href="#a" x="380" y="518"/><use href="#b" x="121" y="549"/>
+    <use href="#b" x="536" y="111"/><use href="#a" x="835" y="141"/>
+    <use href="#a" x="673" y="39"/><use href="#b" x="29" y="455"/>
+  </g>
+</svg>
