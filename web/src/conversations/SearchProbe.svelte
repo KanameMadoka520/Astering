@@ -1,10 +1,12 @@
 <script lang="ts">
 	import { Globe } from '@lucide/svelte'
+	import { untrack } from 'svelte'
 	import { tcyAiTest } from '@sdk/sdk.gen'
 	import type { AiTextResponseBody } from '@sdk/types.gen'
 	import type { Session } from '../core/session'
 	import { diagnose, type Entry } from './model-settings'
 	import { safeLink, seconds } from './format'
+	import { searchEndpoint } from './connection-endpoint'
 	let {
 		session,
 		zh,
@@ -22,6 +24,8 @@
 	let loading = $state(false),
 		error = $state('')
 	let result = $state.raw<AiTextResponseBody>()
+	let stale = $state(false)
+	let endpoint = $derived(searchEndpoint(form))
 	const draft = $derived.by(() => {
 		const connection: Entry = { ...form }
 		if (connection.api_key || !preserve) delete connection.copy_key_from
@@ -30,6 +34,7 @@
 	$effect(() => {
 		void draft
 		void session
+		if (untrack(() => !!result?.search)) stale = true
 		error = ''
 		loading = false
 		result = undefined
@@ -42,6 +47,7 @@
 		loading = true
 		error = ''
 		result = undefined
+		stale = false
 		try {
 			const { data } = await tcyAiTest({
 				client: owner.client,
@@ -65,6 +71,15 @@
 </script>
 
 <div class="ar-wide ar-probe">
+	{#if endpoint}
+		<p>{zh ? '搜索请求地址' : 'Search request endpoint'} <code data-search-endpoint>{endpoint}</code></p>
+	{:else if form.web_search_base_url?.trim()}
+		<p class="ar-warning">
+			{zh
+				? '无法预览搜索地址。请使用与主连接同源的 HTTPS 地址，且不含凭据、查询参数或片段。'
+				: 'Cannot preview the search endpoint. Use an HTTPS address on the same origin as the main connection without credentials, query parameters, or a fragment.'}
+		</p>
+	{/if}
 	<p>
 		{zh
 			? '按当前填写的配置搜索 “Astering official documentation”。不发送会话或项目。测试会产生请求，服务商可能收费。'
@@ -74,13 +89,16 @@
 		type="button"
 		class="action"
 		data-probe-search
-		disabled={busy || loading || !form.name?.trim() || !form.base_url?.trim() || !form.model?.trim()}
+		disabled={busy || loading || !endpoint || !form.name?.trim() || !form.model?.trim()}
 		onclick={test}
 	>
 		<Globe size={16} />
 		{loading ? (zh ? '搜索中…' : 'Searching…') : zh ? '测试联网搜索' : 'Test web search'}
 	</button>
 	{#if error}<div class="issue" role="alert">{error}</div>{/if}
+	{#if stale}<p role="status">
+			{zh ? '配置已修改，请重新测试联网搜索。' : 'The settings changed. Test web search again.'}
+		</p>{/if}
 	{#if result?.search}
 		<div data-probe-result role="status" class={result.search.verified ? 'ar-saved' : 'ar-warning'}>
 			{result.search.verified
@@ -117,6 +135,9 @@
 	}
 	.ar-probe button {
 		justify-self: start;
+	}
+	.ar-probe code {
+		overflow-wrap: anywhere;
 	}
 	.ar-probe details {
 		max-height: 26dvh;

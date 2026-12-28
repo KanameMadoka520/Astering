@@ -57,3 +57,23 @@ gate138 的 `key-rebase151-chromium-320`、`key-rebase151-chromium-1366`、`key-
 tools/rewrite/lab run python3 -Bu tools/rewrite/private_models_ui.py \
   "$ASTERING_LAB_DIR/pw151-web" "$ASTERING_LAB_DIR/key-rebase151-chromium-320" chromium 320 --suite editing
 ```
+
+## 联网搜索地址及诊断
+
+gate224 和 `model-options-ui2` 的 `model-search-live5/6`，Chromium 320 中文、WebKit 390 英文，均退出 0。填写有效同源搜索地址即可预览请求目标。改为不同站点或含凭据参数的地址时，测试按钮禁用。隔离 TLS 测试真实返回了带安全来源的结果，拒绝的相同主机另一路径返回 422，测试输入保留。保存前修改模型会清除原来源并提示重测。实际保存及重载后，独立搜索设置、非流式配置和品牌可见。基线 `model-search-base1` 缺少地址预览，退出 1。两次真实 POST 只有一次抵达受控供应商。
+
+```bash
+tools/rewrite/lab run python3 -Bu tools/rewrite/model_search_ui.py \
+  "$ASTERING_LAB_DIR/model-options-ui2-web" "$ASTERING_LAB_DIR/model-search-new" chromium 320
+```
+
+## 更换 MCP 目标
+
+修改地址、传输方式或预设时，编辑器清除现有配置和草稿中的密钥、停用连接，并撤回免审、写入和删除权限。保存后须重新打开连接，再逐一授权。可以先保存新密钥用于后续启用。同一目标重新输入密钥时，现有授权范围保留。连接测试返回的工具可由用户勾选为免审读取。工具目录的自述权限不会自动产生授权。
+
+gate224 的 `model-mcp-live1/2` 在 Chromium 320、WebKit 390 均退出 0。实际读合成 TLS 目录，核对地址修改后的取消、传输修改的停用保存、回读旧密钥已清除、重开后授权一项，以及更换 Wallos 预设后密钥按新值保存且连接停用。没有发送 Wallos 请求。基线 `model-mcp-base1` 缺少换目标提示，退出 1。既有的多页 TLS 目录和同连接并发冲突回归 `model-mcp-external-live1` 退出 0。
+
+```bash
+tools/rewrite/lab run python3 -Bu tools/rewrite/mcp_ui.py \
+  "$ASTERING_LAB_DIR/model-scope-ui1-web" "$ASTERING_LAB_DIR/model-mcp-new" chromium 320 destination
+```

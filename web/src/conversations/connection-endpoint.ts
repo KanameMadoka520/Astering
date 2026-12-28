@@ -37,6 +37,16 @@ export function workspaceEndpoint(standard: string, region: Region) {
 	return url.protocol + '//{workspace_id}.' + code + '.maas.aliyuncs.com' + url.pathname
 }
 
+function safeBase(value: string) {
+	if (/[?#]/.test(value)) return
+	try {
+		const url = new URL(value)
+		if (url.hostname && !url.username && !url.password) return url
+	} catch {
+		return
+	}
+}
+
 // Match the request paths in agent-runtime. This preview does not fetch or
 // validate a connection and receives no authentication or recognition content.
 export function connectionEndpoint(
@@ -49,20 +59,15 @@ export function connectionEndpoint(
 	}: Pick<Entry, 'kind' | 'protocol' | 'model' | 'base_url' | 'non_streaming'>,
 	workspace?: string,
 ) {
-	if (!protocol || !base_url || /[?#]/.test(base_url)) return
+	if (!protocol || !base_url) return
 	const voice = kind === 'transcription'
 	let base = base_url.trim()
 	if (base.includes('{workspace_id}')) {
 		if (!voice || !workspace || !/^[a-zA-Z0-9_-]{1,100}$/.test(workspace)) return
 		base = base.replaceAll('{workspace_id}', workspace)
 	}
-	let url: URL
-	try {
-		url = new URL(base)
-	} catch {
-		return
-	}
-	if (!url.hostname || url.username || url.password) return
+	const url = safeBase(base)
+	if (!url) return
 	const socket = voice && realtime.has(protocol)
 	if (socket && url.protocol === 'https:') url.protocol = 'wss:'
 	if (url.protocol !== (socket ? 'wss:' : 'https:')) return
@@ -84,4 +89,35 @@ export function connectionEndpoint(
 	if (protocol === 'openai-realtime') url.searchParams.set('intent', 'transcription')
 	if (protocol === 'qwen-asr-realtime' && name) url.searchParams.set('model', name)
 	return url.href
+}
+
+export function searchEndpoint(
+	form: Pick<
+		Entry,
+		| 'base_url'
+		| 'model'
+		| 'non_streaming'
+		| 'web_search_base_url'
+		| 'web_search_model'
+		| 'web_search_protocol'
+	>,
+) {
+	const protocol = form.web_search_protocol
+	const primary = safeBase(form.base_url?.trim() ?? '')
+	if (primary?.protocol !== 'https:' || !protocol) return
+	const target = form.web_search_base_url?.trim()
+	const base = target ? safeBase(target) : primary
+	if (!base || base.origin !== primary.origin) return
+	if (protocol === 'deepseek') {
+		if (!target && primary.origin === 'https://api.deepseek.com') base.pathname = '/v1'
+		base.pathname = base.pathname.replace(/\/+$/, '') + '/tools/search'
+		return base.href
+	}
+	return connectionEndpoint({
+		kind: 'chat',
+		protocol,
+		base_url: base.href,
+		model: form.web_search_model?.trim() || form.model,
+		non_streaming: form.non_streaming,
+	})
 }
