@@ -17,7 +17,7 @@ const survey = { name: 'survey.png', mimeType: 'image/png', buffer: image }
 const signature = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const context = await browser.newContext({
 	baseURL: base,
-	viewport: { width: 390, height: 844 },
+	viewport: { width: 320, height: 844 },
 	serviceWorkers: 'block',
 })
 const other = await browser.newContext({ baseURL: base })
@@ -146,6 +146,42 @@ try {
 			(await other.request.get(`${conversation}/export?format=zip`, { headers: others })).status(),
 		),
 	)
+	const library = await context.newPage()
+	await library.goto(`${base}/drive`, { waitUntil: 'domcontentloaded' })
+	const card = library.locator(`button[data-file="${remote.file_id}"]`)
+	await card.click()
+	const inspector = library.getByRole('dialog', { name: 'Details and references', exact: true })
+	await expect(inspector.locator(`a[href*="/ai?chat=${id}"]`)).toBeVisible()
+	await inspector.getByRole('button', { name: 'Move to trash', exact: true }).click()
+	await inspector.getByLabel('I checked these references and still want to move the file to trash.').check()
+	await inspector.getByRole('button', { name: 'Confirm move to trash', exact: true }).click()
+	await expect(inspector).toBeHidden()
+	await library.getByRole('button', { name: 'Trash', exact: true }).click()
+	await card.click()
+	await expect(inspector.getByRole('button', { name: 'Delete permanently', exact: true })).toBeDisabled()
+	await expect(inspector.locator(`a[href*="/ai?chat=${id}"]`)).toBeVisible()
+	const linked = packageFiles.find((item) => item.drive_file_id === remote.file_id)
+	assert.ok(linked?.id)
+	const stillReadable = await get(`${conversation}/attachments/${linked.id}`)
+	assert.equal(stillReadable.status(), 200)
+	assert.ok((await stillReadable.body()).equals(image))
+	const fresh = await json(
+		await context.request.post(chats, { headers, data: { title: 'Separate draft that cannot use Trash' } }),
+		201,
+	)
+	const foreign = await json(
+		await other.request.post(chats, { headers: others, data: { title: 'Another reader’s own draft' } }),
+		201,
+	)
+	const reuse = (context, target, headers) =>
+		context.request.post(`${chats}/${target.id}/attachments/from-drive`, {
+			headers,
+			data: { file_id: remote.file_id },
+		})
+	assert.equal((await reuse(context, fresh, headers)).status(), 409)
+	assert.ok([403, 404].includes((await reuse(other, foreign, others)).status()))
+	assert.equal((await json(await get(`${chats}/${fresh.id}`))).draft_attachments?.length ?? 0, 0)
+	await shots(library, 'package-drive-trash-references')
 	await openMenu()
 	await menu.getByRole('button', { name: 'Export', exact: true }).click()
 	const zip = page.waitForEvent('download')
@@ -175,12 +211,19 @@ try {
 	await expect(menu).toBeHidden()
 	await expect.poll(async () => (await get(conversation)).status()).toBe(404)
 	assert.equal((await get(`${conversation}/attachments/${packageFiles[0].id}`)).status(), 404)
+	assert.ok((await readFile(join(evidence, 'package.pdf'))).subarray(0, 5).equals(Buffer.from('%PDF-')))
+	await library.reload({ waitUntil: 'domcontentloaded' })
+	await card.click()
+	await expect(inspector.getByRole('button', { name: 'Delete permanently', exact: true })).toBeEnabled()
+	await expect(inspector.locator(`a[href*="/ai?chat=${id}"]`)).toHaveCount(0)
+	await inspector.getByRole('button', { name: 'Restore', exact: true }).click()
+	await expect(inspector).toBeHidden()
 	const original = await get(`${drive}/${remote.file_id}/download`)
 	assert.equal(original.status(), 200)
 	assert.ok((await original.body()).equals(image))
-	assert.ok((await readFile(join(evidence, 'package.pdf'))).subarray(0, 5).equals(Buffer.from('%PDF-')))
+	await library.close()
 	console.log(
-		'PASS one actual chat owns the retried package, sends once, exports and deletes with its Drive original intact',
+		'PASS one retried multimodal package, retained Trash reference, denied reuse, restoration, and original-byte export at 320px',
 	)
 } catch (error) {
 	await shots(page, 'package-failure')
