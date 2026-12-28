@@ -34,6 +34,16 @@ export function draftFrom(settings: BarkSettings, zh: boolean) {
 		device_key: '',
 	} satisfies BarkSettingsWritable
 }
+export function containsDeviceKey(normalizedEndpoint: string, key: string) {
+	return (
+		!!normalizedEndpoint &&
+		!!key &&
+		decodeURIComponent(new URL(normalizedEndpoint).pathname).split('/').includes(key)
+	)
+}
+export function deviceKeyUrlProblem(zh: boolean) {
+	return zh ? '请从服务地址移除设备密钥。' : 'Remove the device key from the server URL.'
+}
 export function validation(draft: BarkSettingsWritable, saved: BarkSettings, zh: boolean) {
 	const url = normalize(draft.server_url)
 	if (!url)
@@ -43,6 +53,7 @@ export function validation(draft: BarkSettingsWritable, saved: BarkSettings, zh:
 	const key = draft.device_key || ''
 	if (/[\s/?#\x00-\x1F]/.test(key) || new TextEncoder().encode(key).length > 300)
 		return zh ? '仅填写设备密钥，不含网址和空格。' : 'Enter only the device key without a URL or spaces.'
+	if (containsDeviceKey(url, key)) return deviceKeyUrlProblem(zh)
 	if (!key && draft.enabled && (!saved.has_key || url !== normalize(saved.server_url)))
 		return zh
 			? '启用时须填写该服务地址的设备密钥。'

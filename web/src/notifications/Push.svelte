@@ -9,7 +9,7 @@
 	import { Failure, type Session } from '../core/session'
 	import { taskDates } from '../settings/preferred'
 	import { time } from './model'
-	import { validation, draftFrom, normalize } from './delivery'
+	import { containsDeviceKey, deviceKeyUrlProblem, validation, draftFrom, normalize } from './delivery'
 	import './delivery.css'
 	let { session, lang, nav }: { session: Session; lang: Lang; nav: Navigation } = $props()
 	let zh = $derived(lang === 'zh-CN')
@@ -27,10 +27,15 @@
 	let dirty = $derived(!!draft && JSON.stringify(draft) !== snapshot)
 	let status = $state(''),
 		problem = $state(''),
+		keyCleared = $state(false),
+		misplacedKey = $state(false),
 		conflict = $state(false)
 	let changed = $derived(!!saved?.has_key && normalize(saved.server_url) !== normalize(draft?.server_url))
-	let invalid = $derived(draft && saved ? validation(draft, saved, zh) : '')
+	let invalid = $derived(
+		misplacedKey ? deviceKeyUrlProblem(zh) : draft && saved ? validation(draft, saved, zh) : '',
+	)
 	let endpoint = $derived(normalize(draft?.server_url))
+	const showEndpoint = $derived(endpoint && !containsDeviceKey(endpoint, draft?.device_key ?? ''))
 	let format = $derived(taskDates(lang, session.user.settings?.timezone, session.user.settings))
 	const query = createQuery(() => ({
 		queryKey: key,
@@ -48,11 +53,31 @@
 	let stale = $derived(
 		conflict || (!!saved && !!query.data?.settings && saved.revision !== query.data.settings.revision),
 	)
+	const testReady = $derived(
+		!stale && !dirty && !invalid && !!saved?.has_key && !!normalize(saved.server_url),
+	)
 	function edit(settings: BarkSettings) {
 		saved = settings
 		draft = draftFrom(settings, zh)
 		snapshot = JSON.stringify(draft)
 		conflict = false
+		keyCleared = false
+		misplacedKey = false
+	}
+	function changeServer(field: HTMLInputElement) {
+		if (!draft) return
+		const value = field.value
+		const target = normalize(value)
+		misplacedKey = containsDeviceKey(target, draft.device_key)
+		if (misplacedKey) {
+			field.value = draft.server_url
+			return
+		}
+		if (draft.device_key && target !== normalize(draft.server_url)) {
+			draft.device_key = ''
+			keyCleared = true
+		}
+		draft.server_url = value
 	}
 	$effect(() => {
 		const current = query.data?.settings
@@ -81,15 +106,7 @@
 		}
 	}
 	async function submit(op: 'test' | 'save') {
-		if (
-			!draft ||
-			!saved ||
-			posting ||
-			session.guest ||
-			stale ||
-			invalid ||
-			(op === 'test' && (dirty || !saved.has_key))
-		)
+		if (!draft || !saved || posting || session.guest || stale || invalid || (op === 'test' && !testReady))
 			return
 		posting = op
 		problem = status = ''
@@ -180,7 +197,8 @@
 									autocomplete="off"
 									maxlength={500}
 									required
-									bind:value={draft.server_url}
+									value={draft.server_url}
+									oninput={(e) => changeServer(e.currentTarget)}
 								/>
 							</label>
 							<p>
@@ -196,6 +214,7 @@
 									autocomplete="off"
 									spellcheck={false}
 									bind:value={draft.device_key}
+									oninput={() => (keyCleared = false)}
 									placeholder={saved.has_key && !changed
 										? zh
 											? '已保存，留空保留'
@@ -205,6 +224,11 @@
 											: 'Device key only'}
 								/>
 							</label>
+							{#if keyCleared}<p class="warning" role="status">
+									{zh
+										? '服务地址已更换，请输入该服务的密钥。'
+										: 'Server changed. Enter the key for this server.'}
+								</p>{/if}
 							{#if changed}<p class="warning">
 									{zh
 										? '更换服务地址后须重新填写密钥。保持关闭并留空将清除旧密钥。'
@@ -245,7 +269,7 @@
 									? '启用预览会把任务标题或提醒内容发送至推送服务，锁屏时也可能显示。'
 									: 'Previews send task titles or reminders to the push service. They may also appear on your lock screen.'}
 							</p>
-							{#if endpoint}<p>{zh ? '请求地址' : 'Endpoint'} · <bdi>{endpoint}/push</bdi></p>{/if}
+							{#if showEndpoint}<p>{zh ? '请求地址' : 'Endpoint'} · <bdi>{endpoint}/push</bdi></p>{/if}
 							{#if invalid}<p class="warning">{invalid}</p>{/if}
 							{#if stale}
 								<p class="warning" role="alert">
@@ -266,7 +290,7 @@
 								<button
 									type="button"
 									class="action frame"
-									disabled={stale || dirty || !saved.has_key}
+									disabled={!testReady}
 									onclick={() => submit('test')}
 								>
 									<Send size={15} />{posting === 'test'
