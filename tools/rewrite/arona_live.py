@@ -65,6 +65,12 @@ CHECKPOINTS = {
     "sources": ["ready", "first protocol citation reply", "second protocol citation reply", "chat received both verified search receipts"],
     "history": ["ready", "first checkpoint", "original model stream held for steering"],
     "unread": ["ready", "original model stream held for steering"],
+    "note-delete": [
+        "ready", "off delete tool hidden", "off direct deletion denied",
+        "clean delete tool visible", "clean verified deletion",
+        "neighbor delete tool visible", "neighbor verified deletion",
+        "draft delete tool visible", "draft outside note denied", "draft verified deletion",
+    ],
     "delivery": ["ready", "original model stream held for steering"],
     "pending-draft": ["ready", "original model stream held for steering"],
     "landscape": ["ready", "finished profile", "finished drive", "finished rename", "finished export", "finished image"],
@@ -137,7 +143,7 @@ def main(suite):
         secret = secrets.token_hex(32)
         documents = {"token": secret.encode()}
         program = PEER.read_text()
-        if suite in ("files", "landscape", "scope", "sources", "dock", "aloud", "shared-chat", "compass-edit"):
+        if suite in ("files", "landscape", "scope", "sources", "dock", "aloud", "shared-chat", "compass-edit", "note-delete"):
             documents["common"] = program.encode()
             program = Path(__file__).with_name(f"arona_{suite.replace('-', '_')}_peer.py").read_text()
         with private_peer(work, DOMAIN, program, documents) as (

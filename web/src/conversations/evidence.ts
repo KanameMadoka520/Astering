@@ -3,6 +3,7 @@ import { projectID } from '../filters/model'
 import type { RunResult } from '@sdk/types.gen'
 import type { Session } from '../core/session'
 import { taskDeletionKey } from './taskDeletion'
+import { noteDeletionKey } from './noteDeletion'
 import {
 	receipts,
 	verifiedDeletedTasks,
@@ -75,7 +76,8 @@ const regional = new Set(['board', 'columns', 'views', 'project-versions'])
 // Cache invalidation only. Regardless of model prose and tool payloads, the
 // server re-establishes the caller's access to every piece of freshly read data.
 export function affectedResources(run: RunResult) {
-	const { images } = evidence(run)
+	const { images, entries } = evidence(run)
+	const noteIds = new Set(entries.filter((entry) => entry.kind === 'note').map((entry) => entry.id))
 	const projects = new Set(images.map((i) => i.project)),
 		tasks = new Set(images.map((i) => i.task)),
 		covers = new Set<number>(),
@@ -153,7 +155,7 @@ export function affectedResources(run: RunResult) {
 		!notices.size
 	)
 		return
-	return ({ queryKey: [key, id] }: { queryKey: readonly unknown[] }) =>
+	return ({ queryKey: [key, id, entity] }: { queryKey: readonly unknown[] }) =>
 		((covers.size > 0 || metadata) && key === 'projects') ||
 		((key === 'backdrop' || key === 'background-editor') && covers.has(Number(id))) ||
 		((linked || images.length > 0) && key === 'drive') ||
@@ -163,7 +165,10 @@ export function affectedResources(run: RunResult) {
 		(shared && key === 'assignable' && projects.has(Number(id))) ||
 		(shared && key === 'sharing') ||
 		(labels && key === 'labels') ||
-		(notes && key === 'notes' && id !== 'preferences') ||
+		(notes &&
+			key === 'notes' &&
+			(id === 'list' ||
+				((id === 'record' || id === 'segments') && positive(entity) && noteIds.has(entity)))) ||
 		(compass && key === 'compass' && id !== 'teams') ||
 		(projects.size > 0 && (key === 'upcoming' || key === 'calendar-tasks')) ||
 		(key === 'saved-filter' && typeof id === 'number' && positive(id) && projects.has(projectID(id))) ||
@@ -175,6 +180,13 @@ export async function syncActions(session: Session, run: RunResult) {
 	if (session.signal.aborted) return
 	for (const deletion of verifiedDeletedTasks(run)) {
 		session.cache.setQueryData(taskDeletionKey(deletion.project, deletion.task), deletion)
+	}
+	if (!session.guest) {
+		for (const entry of receipts(run)) {
+			if (entry.kind === 'note' && entry.change === 'deleted') {
+				session.cache.setQueryData(noteDeletionKey(entry.id), { id: entry.id, revision: entry.revision })
+			}
+		}
 	}
 	const predicate = affectedResources(run)
 	if (!predicate) return

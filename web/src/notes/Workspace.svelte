@@ -29,6 +29,8 @@
 		nav,
 		focused = $bindable(false),
 		note,
+		missing,
+		deleted,
 		stale,
 		page,
 		reload,
@@ -36,6 +38,8 @@
 	}: Context & {
 		focused: boolean
 		note: Article
+		missing: boolean
+		deleted: boolean
 		page: number
 		stale: boolean
 		reload: () => Promise<Article>
@@ -46,6 +50,9 @@
 	let base = $state.raw(untrack(() => note))
 	let form = $state(untrack(() => plain(note)))
 	let dirty = $derived(!same(base, form))
+	let draftTitle = $derived(form.title !== base.title)
+	let draftArticle = $derived(form.content !== base.content)
+	let keptDraft = $derived(draftTitle || draftArticle)
 	let saving = $state(false),
 		deleting = $state(false),
 		loading = $state(false),
@@ -119,7 +126,7 @@
 		message = ''
 	}
 	function reconcile(next: Article) {
-		if (next.id !== base.id || life.signal.aborted || session.signal.aborted) return
+		if (next.id !== base.id || missing || life.signal.aborted || session.signal.aborted) return
 		if (saving) {
 			if (!newest || newest.revision < next.revision) newest = next
 			return
@@ -142,7 +149,7 @@
 		if (transcript) expanded = true
 	})
 	$effect(() => {
-		if (!dirty || lock || conflict || message || confirming || stale) return
+		if (!dirty || lock || conflict || message || confirming || stale || missing) return
 		void form.title
 		void form.content
 		void form.pinned
@@ -152,11 +159,11 @@
 	onMount(() =>
 		nav.guard((leaving) => {
 			if (bypass || life.signal.aborted || session.signal.aborted) return true
-			if (!dirty && !recording && !segmentDraft && !lock) return true
+			if (missing ? !deleted || !keptDraft : !dirty && !recording && !segmentDraft && !lock) return true
 			if (leaving) return false
-			if (lock) return false
+			if (lock && !missing) return false
 			return window.confirm(
-				recording
+				recording && !missing
 					? zh
 						? '录音尚未结束，离开可能丢失未确认的片段或未保存的编辑。仍要离开吗？'
 						: 'Recording in progress. Unconfirmed audio and unsaved edits may be lost. Leave?'
@@ -195,7 +202,7 @@
 		comparing = false
 	}
 	async function write() {
-		if (lock || conflict || !dirty) return
+		if (lock || conflict || !dirty || missing) return
 		const problem = validate(form)
 		if (problem) {
 			message = problem
@@ -210,7 +217,7 @@
 			if (same(form, sent)) sync(final)
 			else base = final
 		} catch (e) {
-			if (life.signal.aborted) return
+			if (life.signal.aborted || missing) return
 			const code = (e as { status?: number }).status
 			if (code === 409) conflict = true
 			else {
@@ -227,19 +234,21 @@
 		}
 	}
 	function shortcut(e: KeyboardEvent) {
+		if (missing) return
 		if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && !e.isComposing) {
 			e.preventDefault()
 			if (!document.querySelector('dialog[open]')) void write()
 		}
 	}
 	function download(ext: 'txt' | 'md') {
-		const body =
-			(ext === 'md' ? '# ' : '') + form.title.replace(/[\r\n]/g, ' ') + '\n\n' + form.content + '\n'
-		downloadBlob(
-			session,
-			new Blob([body], { type: 'text/plain;charset=utf-8' }),
-			(form.title.trim().slice(0, 120) || 'note') + '.' + ext,
-		)
+		const title = form.title.replace(/[\r\n]/g, ' ')
+		const heading = (ext === 'md' ? '# ' : '') + title + '\n\n'
+		const body = deleted
+			? (draftTitle ? heading : '') + (draftArticle ? form.content : '')
+			: heading + form.content + '\n'
+		const name =
+			(deleted && !draftTitle ? '' : form.title.trim().slice(0, 120)) || (deleted ? 'draft' : 'note')
+		downloadBlob(session, new Blob([body], { type: 'text/plain;charset=utf-8' }), name + '.' + ext)
 		more = false
 	}
 	let removal = $state.raw<Article>()
@@ -329,176 +338,217 @@
 	</div>
 {/snippet}
 <div class="workspace">
-	<header class="toolbar">
-		<button
-			class="icon-key fold"
-			aria-label={focused ? (zh ? '显示笔记目录' : 'Show note list') : zh ? '收起笔记目录' : 'Hide note list'}
-			aria-expanded={!focused}
-			onclick={() => (focused = !focused)}
-		>
-			{#if focused}<PanelLeftOpen size={17} />{:else}<PanelLeftClose size={17} />{/if}
-		</button>
-		<button
-			class="icon-key back"
-			aria-label={zh ? '返回目录' : 'Back to notes'}
-			onclick={() => nav.go(target(0, page))}
-		>
-			<ArrowLeft size={18} />
-		</button>
-		<button
-			class="icon-key"
-			aria-label={zh ? '置顶笔记' : 'Pin note'}
-			aria-pressed={form.pinned}
-			disabled={deleting || applying}
-			onclick={() => (form.pinned = !form.pinned)}
-		>
-			{#if form.pinned}<PinOff size={17} />{:else}<Pin size={17} />{/if}
-		</button>
-		<div role="status" class={['status', { warning: dirty || conflict }]}>
-			{#if conflict}<TriangleAlert size={14} />{:else if !dirty}<Check size={14} />{/if}{status}
+	{#if missing}
+		<div class={['stage', { recovery: deleted }]}>
+			<p role={deleted ? 'status' : 'alert'}>
+				{#if !deleted}
+					{zh ? '笔记不存在或当前账号没有查看权限。' : 'This note does not exist or is unavailable.'}
+				{:else}{keptDraft
+						? zh
+							? '笔记已删除，草稿仍在此标签页。'
+							: 'Note deleted. Your draft is still in this tab.'
+						: zh
+							? '笔记已删除。'
+							: 'Note deleted.'}{/if}
+			</p>
+			{#if deleted && draftTitle}<input
+					class="title"
+					readonly
+					value={form.title}
+					aria-label={zh ? '草稿标题' : 'Draft title'}
+				/>{/if}
+			{#if deleted && draftArticle}<textarea
+					rows="5"
+					readonly
+					value={form.content}
+					aria-label={zh ? '草稿正文' : 'Draft article'}></textarea>{/if}
+			<div class="exports">
+				{#if deleted && keptDraft}<button class="action frame" onclick={() => download('md')}>
+						{zh ? '导出 Markdown' : 'Export Markdown'}
+					</button>{/if}
+				<button class="action frame" onclick={() => nav.go(target(0, page))}>
+					{zh ? '返回目录' : 'Back to notes'}
+				</button>
+			</div>
 		</div>
-		<button
-			class="action arona"
-			aria-label={zh ? '整理' : 'Organize'}
-			title={zh ? '整理' : 'Organize'}
-			onclick={() => (organizing = true)}
-		>
-			<Sparkles size={16} /><span>{zh ? '整理' : 'Organize'}</span>
-		</button>
-		<button
-			class="action solid"
-			aria-label={zh ? '保存' : 'Save'}
-			title={zh ? '保存' : 'Save'}
-			disabled={lock || !dirty || conflict}
-			onclick={write}
-		>
-			<Save size={16} /><span>{zh ? '保存' : 'Save'}</span>
-		</button>
-		<button class="icon-key" aria-label={zh ? '更多操作' : 'More actions'} onclick={() => (more = true)}>
-			<Ellipsis size={18} />
-		</button>
-	</header>
-	{#if conflict || message || stale}<div class="notice" role="alert">
-			<span>
-				{conflict
+	{:else}
+		<header class="toolbar">
+			<button
+				class="icon-key fold"
+				aria-label={focused
 					? zh
-						? '服务器已有更新。自动保存已暂停，草稿已保留。'
-						: 'The server has a new version. Autosave paused. Draft retained.'
-					: reason[message || 'refresh']}
-			</span>
-			{#if conflict || stale || message === 'deleted'}<button
-					class="action frame"
-					disabled={lock}
-					onclick={refresh}
+						? '显示笔记目录'
+						: 'Show note list'
+					: zh
+						? '收起笔记目录'
+						: 'Hide note list'}
+				aria-expanded={!focused}
+				onclick={() => (focused = !focused)}
+			>
+				{#if focused}<PanelLeftOpen size={17} />{:else}<PanelLeftClose size={17} />{/if}
+			</button>
+			<button
+				class="icon-key back"
+				aria-label={zh ? '返回目录' : 'Back to notes'}
+				onclick={() => nav.go(target(0, page))}
+			>
+				<ArrowLeft size={18} />
+			</button>
+			<button
+				class="icon-key"
+				aria-label={zh ? '置顶笔记' : 'Pin note'}
+				aria-pressed={form.pinned}
+				disabled={deleting || applying}
+				onclick={() => (form.pinned = !form.pinned)}
+			>
+				{#if form.pinned}<PinOff size={17} />{:else}<Pin size={17} />{/if}
+			</button>
+			<div role="status" class={['status', { warning: dirty || conflict }]}>
+				{#if conflict}<TriangleAlert size={14} />{:else if !dirty}<Check size={14} />{/if}{status}
+			</div>
+			<button
+				class="action arona"
+				aria-label={zh ? '整理' : 'Organize'}
+				title={zh ? '整理' : 'Organize'}
+				onclick={() => (organizing = true)}
+			>
+				<Sparkles size={16} /><span>{zh ? '整理' : 'Organize'}</span>
+			</button>
+			<button
+				class="action solid"
+				aria-label={zh ? '保存' : 'Save'}
+				title={zh ? '保存' : 'Save'}
+				disabled={lock || !dirty || conflict}
+				onclick={write}
+			>
+				<Save size={16} /><span>{zh ? '保存' : 'Save'}</span>
+			</button>
+			<button class="icon-key" aria-label={zh ? '更多操作' : 'More actions'} onclick={() => (more = true)}>
+				<Ellipsis size={18} />
+			</button>
+		</header>
+		{#if conflict || message || stale}<div class="notice" role="alert">
+				<span>
+					{conflict
+						? zh
+							? '服务器已有更新。自动保存已暂停，草稿已保留。'
+							: 'The server has a new version. Autosave paused. Draft retained.'
+						: reason[message || 'refresh']}
+				</span>
+				{#if conflict || stale || message === 'deleted'}<button
+						class="action frame"
+						disabled={lock}
+						onclick={refresh}
+					>
+						{conflict ? (zh ? '比较版本' : 'Compare') : zh ? '重试' : 'Retry'}
+					</button>{/if}
+			</div>{/if}
+		<div class="sheet">
+			<input
+				class="title"
+				title={form.title}
+				aria-label={zh ? '笔记标题' : 'Note title'}
+				disabled={applying || deleting}
+				placeholder={zh ? '标题' : 'Title'}
+				oninput={edit}
+				bind:value={form.title}
+			/>
+			<nav class="tabs" aria-label={zh ? '笔记分区' : 'Note sections'} bind:this={sectionBar}>
+				<button
+					class="action"
+					aria-pressed={tab === 'article' && !preview}
+					aria-controls={panelID + '-article'}
+					onkeydown={(event) => sectionKey(event, 0)}
+					onclick={() => {
+						preview = false
+						showPanel('article')
+					}}
 				>
-					{conflict ? (zh ? '比较版本' : 'Compare') : zh ? '重试' : 'Retry'}
-				</button>{/if}
-		</div>{/if}
-	<div class="sheet">
-		<input
-			class="title"
-			title={form.title}
-			aria-label={zh ? '笔记标题' : 'Note title'}
-			disabled={applying || deleting}
-			placeholder={zh ? '标题' : 'Title'}
-			oninput={edit}
-			bind:value={form.title}
-		/>
-		<nav class="tabs" aria-label={zh ? '笔记分区' : 'Note sections'} bind:this={sectionBar}>
-			<button
-				class="action"
-				aria-pressed={tab === 'article' && !preview}
-				aria-controls={panelID + '-article'}
-				onkeydown={(event) => sectionKey(event, 0)}
-				onclick={() => {
-					preview = false
-					showPanel('article')
-				}}
-			>
-				<FileText size={15} />{zh ? '正文' : 'Edit'}
-			</button>
-			<button
-				class="action"
-				aria-pressed={tab === 'article' && preview}
-				aria-controls={panelID + '-article'}
-				onkeydown={(event) => sectionKey(event, 1)}
-				onclick={() => {
-					preview = true
-					showPanel('article')
-				}}
-			>
-				<PanelTop size={15} />{zh ? '预览' : 'Read'}
-			</button>
-			<button
-				class="action"
-				aria-pressed={tab === 'transcript'}
-				aria-controls={expanded ? panelID + '-transcript' : undefined}
-				aria-describedby={recording ? panelID + '-recording' : undefined}
-				onkeydown={(event) => sectionKey(event, 2)}
-				onclick={focusTranscript}
-			>
-				<AudioLines size={16} />{zh ? '转录' : 'Transcript'}
-				<span class="digits">{note.segment_count}</span>{#if recording}<i aria-hidden="true"></i>{/if}
-			</button>
-			{#if recording}<span id={panelID + '-recording'} hidden>
-					{zh ? '正在进行听写' : 'Recording in progress'}
-				</span>{/if}
-			<span class="digits version">REV {base.revision} · {size(note.content_bytes)}</span>
-		</nav>
-		<div class={['panels', { source: tab === 'transcript' }]}>
-			<div class="article" id={panelID + '-article'}>
-				{#if preview}
-					{#key retryRead}{#await openView('notes/Read', () => import('./Read.svelte'))}<div class="stage">
-								{zh ? '正在排版…' : 'Formatting…'}
-							</div>{:then p}<p.default {lang} {nav} text={form.content} />{:catch}{@render offline(
-								() => retryRead++,
-							)}{/await}{/key}
-				{:else}
-					<textarea
-						aria-label={zh ? '笔记正文' : 'Article'}
-						spellcheck={false}
-						disabled={applying || deleting}
-						bind:this={area}
-						oninput={edit}
-						bind:value={form.content}
-						placeholder={zh
-							? '从这里开始写。支持 Markdown，按 Ctrl / ⌘ + S 保存。'
-							: 'Start writing. Supports Markdown. Press Ctrl / ⌘ + S to save.'}></textarea>
+					<FileText size={15} />{zh ? '正文' : 'Edit'}
+				</button>
+				<button
+					class="action"
+					aria-pressed={tab === 'article' && preview}
+					aria-controls={panelID + '-article'}
+					onkeydown={(event) => sectionKey(event, 1)}
+					onclick={() => {
+						preview = true
+						showPanel('article')
+					}}
+				>
+					<PanelTop size={15} />{zh ? '预览' : 'Read'}
+				</button>
+				<button
+					class="action"
+					aria-pressed={tab === 'transcript'}
+					aria-controls={expanded ? panelID + '-transcript' : undefined}
+					aria-describedby={recording ? panelID + '-recording' : undefined}
+					onkeydown={(event) => sectionKey(event, 2)}
+					onclick={focusTranscript}
+				>
+					<AudioLines size={16} />{zh ? '转录' : 'Transcript'}
+					<span class="digits">{note.segment_count}</span>{#if recording}<i aria-hidden="true"></i>{/if}
+				</button>
+				{#if recording}<span id={panelID + '-recording'} hidden>
+						{zh ? '正在进行听写' : 'Recording in progress'}
+					</span>{/if}
+				<span class="digits version">REV {base.revision} · {size(note.content_bytes)}</span>
+			</nav>
+			<div class={['panels', { source: tab === 'transcript' }]}>
+				<div class="article" id={panelID + '-article'}>
+					{#if preview}
+						{#key retryRead}{#await openView('notes/Read', () => import('./Read.svelte'))}<div class="stage">
+									{zh ? '正在排版…' : 'Formatting…'}
+								</div>{:then p}<p.default {lang} {nav} text={form.content} />{:catch}{@render offline(
+									() => retryRead++,
+								)}{/await}{/key}
+					{:else}
+						<textarea
+							aria-label={zh ? '笔记正文' : 'Article'}
+							spellcheck={false}
+							disabled={applying || deleting}
+							bind:this={area}
+							oninput={edit}
+							bind:value={form.content}
+							placeholder={zh
+								? '从这里开始写。支持 Markdown，按 Ctrl / ⌘ + S 保存。'
+								: 'Start writing. Supports Markdown. Press Ctrl / ⌘ + S to save.'}></textarea>
+					{/if}
+				</div>
+				{#if expanded}
+					<div
+						class="transcript"
+						id={panelID + '-transcript'}
+						role="region"
+						aria-label={zh ? '原始转录' : 'Raw transcript'}
+						tabindex="-1"
+						bind:this={transcriptPanel}
+					>
+						{#key retryTranscript}{#await openView('notes/Transcript', () => import('./Transcript.svelte'))}<div
+									class="stage"
+								>
+									{zh ? '正在读取分段…' : 'Loading transcript…'}
+								</div>{:then panel}
+								<panel.default
+									{session}
+									{lang}
+									{nav}
+									{note}
+									{append}
+									bind:recording
+									bind:segmentDraft
+									active={tab === 'transcript'}
+									locked={lock || conflict}
+									match={isId(match) ? match : undefined}
+								/>
+							{:catch}{@render offline(() => retryTranscript++)}{/await}{/key}
+					</div>
 				{/if}
 			</div>
-			{#if expanded}
-				<div
-					class="transcript"
-					id={panelID + '-transcript'}
-					role="region"
-					aria-label={zh ? '原始转录' : 'Raw transcript'}
-					tabindex="-1"
-					bind:this={transcriptPanel}
-				>
-					{#key retryTranscript}{#await openView('notes/Transcript', () => import('./Transcript.svelte'))}<div
-								class="stage"
-							>
-								{zh ? '正在读取分段…' : 'Loading transcript…'}
-							</div>{:then panel}
-							<panel.default
-								{session}
-								{lang}
-								{nav}
-								{note}
-								{append}
-								bind:recording
-								bind:segmentDraft
-								active={tab === 'transcript'}
-								locked={lock || conflict}
-								match={isId(match) ? match : undefined}
-							/>
-						{:catch}{@render offline(() => retryTranscript++)}{/await}{/key}
-				</div>
-			{/if}
 		</div>
-	</div>
+	{/if}
 </div>
-{#if more}
+{#if more && !missing}
 	<Modal
 		{lang}
 		title={zh ? '笔记信息' : 'Note information'}
@@ -532,7 +582,7 @@
 			</button>{/snippet}
 	</Modal>
 {/if}
-{#if confirming && removal}
+{#if confirming && removal && !missing}
 	<Modal
 		{lang}
 		title={zh ? '永久删除笔记？' : 'Permanently delete note?'}
@@ -571,7 +621,7 @@
 			</button>{/snippet}
 	</Modal>
 {/if}
-{#if comparing && latest}
+{#if comparing && latest && !missing}
 	<Modal
 		{lang}
 		wide
@@ -610,7 +660,7 @@
 			</button>{/snippet}
 	</Modal>
 {/if}
-{#if organizing}
+{#if organizing && !missing}
 	{#await openView('notes/Organize', () => import('./Organize.svelte'))}
 		<Modal {lang} title={zh ? '正在打开整理…' : 'Opening…'} kicker="NOTES" close={() => (organizing = false)}>
 			<div class="tape"></div>
@@ -650,6 +700,18 @@
 	}
 	.workspace {
 		padding: 0 clamp(10px, 2.4cqw, 42px) 16px;
+	}
+	.recovery {
+		width: min(100%, 36rem);
+		margin: clamp(14px, 4cqw, 40px) auto;
+		grid-template-columns: minmax(0, 1fr);
+		align-content: start;
+		text-align: left;
+	}
+	.recovery textarea {
+		width: 100%;
+		padding: 10px 12px;
+		resize: vertical;
 	}
 	.sheet {
 		max-width: 96rem;

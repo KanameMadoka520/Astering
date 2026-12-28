@@ -15,6 +15,8 @@
 		FileText,
 	} from '@lucide/svelte'
 	import Issue from '../shell/Issue.svelte'
+	import { noteDeletionKey, type NoteDeletion } from '../conversations/noteDeletion'
+	import { Failure } from '../core/session'
 	import Modal from '../drive/Modal.svelte'
 	import { size } from '../drive/model'
 	import { zoneFor, localDate } from '../history/dates'
@@ -53,7 +55,17 @@
 		enabled: !invalid,
 	}))
 	const record = createQuery(() => noteQuery(session, id))
-	let denied = $derived([401, 403, 404].includes((record.error as { status?: number } | null)?.status ?? 0))
+	const deletion = createQuery<NoteDeletion>(() => ({ queryKey: noteDeletionKey(id), enabled: false }))
+	let httpStatus = $derived(record.error instanceof Failure ? record.error.status : undefined)
+	let denied = $derived(httpStatus === 401 || httpStatus === 403 || httpStatus === 404)
+	let missing = $derived(httpStatus === 404 && record.data?.id === id)
+	let deleted = $derived(
+		!session.guest &&
+			missing &&
+			deletion.data?.id === id &&
+			record.data?.id === id &&
+			deletion.data.revision >= record.data.revision,
+	)
 	let rows = $derived(!invalid && !directories.isError ? (directories.data?.items ?? []) : [])
 	let total = $derived(directories.data?.total ?? 0)
 	let count = $derived(directories.data?.pages ?? 1)
@@ -272,7 +284,7 @@
 	<div class="desk">
 		{#if !id}
 			<Cover {lang} {nav} {zone} {make} {dictate} {rows} {page} />
-		{:else if !isId(id) || denied || (record.isError && !record.data)}
+		{:else if !isId(id) || (denied && !missing) || (record.isError && !record.data)}
 			<div class="stage">
 				<p role="alert">
 					{denied
@@ -299,6 +311,8 @@
 					{page}
 					{zone}
 					note={record.data}
+					{missing}
+					{deleted}
 					stale={record.isError}
 					reload={async () => {
 						const result = await record.refetch()

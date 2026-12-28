@@ -8,6 +8,14 @@ Chromium 390 像素从笔记打开浮窗。合成模型先调用 `find_tools`，
 
 回到仍在工作的会话时可继续看到停止操作。另一个会话的草稿在切换与最小化后仍可继续编辑。最终回复在后台到达后，目录显示未读，真正打开并浏览回复后由服务端清除。另一合成账户访问笔记和会话被拒绝。全程无整页重载。见 `${ASTERING_LAB_DIR}/arona-live-tools-chromium-5.log` 和同名目录内三张截图。
 
+## 删除笔记与保留未提交的文字
+
+`arona-note-delete-base2.log` 在 gate138 与 `arona-unread-ui1` 退出 1。真实工具删除另一笔记会多读当前记录，删除当前笔记后没有保留未提交的文字。初版修复在正常到达的回执下可恢复，`arona-note-delete-race-base3.log` 进一步复现竞态。浏览器延后交付已提交的真实审批应答，正在保存的草稿先实际收到 404。审批回执随后到达时，已卸载的编辑器无法找回草稿。
+
+`arona-note-delete-live3.log`（Chromium）和 `arona-note-delete-live4.log`（模拟触屏的 WebKit）在 gate138、`arona-note-delete-ui3` 与 390 像素上均退出 0。正常工具执行验证关闭笔记模块时既找不到删除工具、直接调用也被拒。切到明确允许删除的模板后，审批前资源仍可读取，被批准的当前记录各删除一次。删除相邻笔记时，当前笔记保持草稿且没有产生重读，整段审批未引发任务读取。另一帐号的私有笔记对模型只返回通用不可用错误。
+
+真实保存先收到 404 时，原正文、转录和编辑操作立即隐藏。匹配的已核验删除回执到达后，正在编辑的本标签页仅显示用户未提交的标题或正文。该稿能只读查看和导出，下载字节与本地稿一致，恢复无需再次发送保存请求。干净编辑器关闭，普通 404 保持通用提示；真实退出并换号后同一个地址不显示草稿。测试仅控制网络应答交付顺序和私网合成模型，笔记 REST、审批和 SSE 均由正常服务执行。`arona-note-update-after-delete1.log` 以同构建复验真正的 `update_note`、保留草稿和回执，退出码为 0。`arona-note-delete-unit1.log` 包含 16 条通过的回执和缓存单测，`arona-note-delete-ui3-{bundle,type}.exit` 均为 0。复跑时使用 `note-delete` 套件。
+
 ## 手动压缩、早期分支与同回合重试
 
 Chromium 390 像素先完成两轮普通对话。第二轮模型请求仍包含第一轮原文。启动手动压缩时，分支按钮停用，直接请求分支也由服务端返回 409。压缩保留两个原回合及原回复版本。下一次请求使用摘要，隔离模型确认早期原文此时未重发。
@@ -76,7 +84,7 @@ flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu
 | E007 | `conversations-browser-chromium-dock6.log`、`firefox-dock5.log`、`webkit-dock4.log` 验证桌面键盘移动、调整大小、取消与复位，320 验证浮窗限制、最小化后草稿、单 SSE。 | 390 触屏滚动和刷新后恢复几何的旧组合未在当前构建复跑。 |
 | E008 | [看板联测](ASSISTANT-BOARD.md) 中应用级改名经实际工具执行，保留看板栏目节点。`arona-board-chromium-2.log` 验证从全页返回看板后卡片只出现一次。`arona-live-tasks-chromium-4.log` 验证新增后双分页局部刷新、完成后移到完成列及离开待办列表、打开详情时删除和普通 403/404 保持通用提示。 | 并行会话以及看板完成操作的网络次数还缺专项。 |
 | E009 | `arona-reading-chromium-6.log`、`arona-review-chromium-1.log`、`arona-live-branch-chromium-2.log` 验证 320/390 窄屏审核、模拟键盘仅缩小可见视口、长流式正文、输入节点和草稿。 | 768 横屏、浮窗软键盘、每种对话框遮挡未读和历史前进组合仍待复验。实机软键盘和触摸还需设备测试。 |
-| E010 | `arona-receipts-chromium-3.log` 核对 1440/390 的同页刷新，默认工具关闭另见模板专项。`arona-live-tools-chromium-5.log` 在普通服务执行真实 `update_note` 并保护草稿。 | 旧用例中的删除后关闭干净编辑器、笔记库新建与工具只读/禁用全组合未在正常模型链路复演。 |
+| E010 | `arona-receipts-chromium-3.log` 核对 1440/390 的同页刷新。`arona-note-update-after-delete1.log` 真实执行 `update_note` 并保护草稿。`arona-note-delete-live{3,4}.log` 两引擎真实执行 `delete_note`，验证禁用工具、审核、干净与有未提交文字的编辑器、延迟回执、邻笔记及换号。 | 空笔记库中的新建审批仍为回执夹具证据。工具模块的其他权限组合另见模板专项。 |
 | E011 | `arona-review-chromium-1.log` 验证 1440/320 栏目删除预览、访问权限修订和批准按钮。`arona-live-background-chromium-3.log` 验证实际附件在 1440 审批写入并核对网盘字节，320 拒绝后背景仍为空。 | 正常模型链路使用上传原件。旧用例的受控网页来源另有内容来源与网络准入契约。 |
 | E012 | `arona-board-chromium-2.log` 在 1440/390 确认标题排序不跳变，点手动顺序后保留搜索词，并核对真实排序旧版本 409。`arona-live-board-chromium-3.log` 以普通 gate126 服务验证真实排序审批、保留已加载两页和滚动位置。 | 真实审批双分页用例为 Chromium 1440。旧用例另有窄屏中文组合。 |
 | E013 | `arona-timeline-chromium-3.log` 验证图片回执正反例、活动与最终外链、浮窗站内跳转及真实删除后原件保留。`conversations-tape-{chromium,webkit}-new2.log` 验证长回复节点、选区和横滚。 | 新版呈现常规资料来源链接。提供方搜索卡片的原始 SVG、HTML 与私有推理保持不可见。 |

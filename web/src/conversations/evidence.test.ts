@@ -93,9 +93,26 @@ it('previews the confirmed destination and refreshes only the affected board', (
 })
 it('separates notes, space, and unrelated query families for verified edits', () => {
 	const verified = { status: 'succeeded' as const, verified: true }
-	const notes = affectedResources({ operations: [{ ...verified, tool: 'update_note' }] })!
+	const note = {
+		...verified,
+		id: 'checked-note-delete',
+		tool: 'delete_note',
+		arguments: '{"id":3,"expected_revision":2}',
+	}
+	const action = {
+		tool: note.tool,
+		arguments: note.arguments,
+		success: true,
+		result_ref: note.id,
+		result: JSON.stringify({ note_id: 3, revision: 2, deleted: true, verified: true, operation_id: note.id }),
+	}
+	const notes = affectedResources({ operations: [note], actions: [action] })!
 	const space = affectedResources({ operations: [{ ...verified, tool: 'restore_compass_revision' }] })!
 	expect(notes({ queryKey: ['notes', 'record', 3] })).toBe(true)
+	expect(notes({ queryKey: ['notes', 'segments', 3] })).toBe(true)
+	expect(notes({ queryKey: ['notes', 'record', 4] })).toBe(false)
+	expect(notes({ queryKey: ['notes', 'list', 1] })).toBe(true)
+	expect(affectedResources({ operations: [note] })!({ queryKey: ['notes', 'record', 3] })).toBe(false)
 	expect(notes({ queryKey: ['compass', 'entry', 3] })).toBe(false)
 	expect(space({ queryKey: ['compass', 'entry', 3] })).toBe(true)
 	expect(space({ queryKey: ['compass', 'teams'] })).toBe(false)
