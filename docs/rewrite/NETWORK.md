@@ -24,3 +24,7 @@
 - 看板、选中任务和直达任务从首次查询起显式订阅数据与错误。失败后立即显示重试。挂起五秒可继续等待或单独取消并重新获取对应内容。三种操作共享 [PendingRead.svelte](../../web/src/shell/PendingRead.svelte)。重试保留当前页面和其他读取，检查账号退出和页面卸载。
 - 使用 gate108、pw108-web、`ENTRY_ROUNDS=5` 和 [board-entry.mjs](../../web/tests/board-entry.mjs)。ms108c 在 Chromium、WebKit、Firefox 各 11 次通过，含 5 次普通访问及目录、任务、看板各一次挂起与连接中断。宽度 320、390、1366，合成编辑者和读者。正常访问允许 Service Worker，断线注入关闭 Service Worker，使用真实 HTTP 响应恢复。确认打开原任务讨论、页面只导航一次、没有项目或任务写入。每个失败的首个 GET 只重试一次，后续目录分页没有重复。
 - ms108 测试工作目录和启动脚本重名，未进入浏览器。ms108b 将成功读取目录的第二页误算成重试。修正断言后检查每个后续页恰好一次。早期失败日志保留。
+
+## 冻结优化构建复测
+
+`network158a` 使用从 bundle6 校验复制的 opt158 和 pw158 生产前端。在 Chromium 独立临时库运行 `tools/rewrite/network_browser.py` 和 `web/tests/slow-download.mjs`。不同宽度各检查延迟目录、收起提示、弹窗内真实下载速率、文件编号、进度条、按钮命中与逐字节校验。1366 中文、390 英文、320 中文各一遍，从点击下载至文件可用分别约为 4445、4439、4459 ms。浏览器内 RTT 附加 180 ms、下行 768 Kibit/s、上行 512 Kibit/s，未限制宿主网络。退出码 0，截图目录 `network-y24womp2`。这是候选的功能复验，不能得出相对速度结论。
