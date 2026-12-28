@@ -36,7 +36,7 @@ dl{margin:0;padding:12px 18px 22px;display:grid;grid-template-columns:150px 1fr;
 <select aria-label="请求方法"><option value="">全部方法</option><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option></select>
 <button id="reset">清除筛选</button><output aria-live="polite"></output></nav>
 <section id="results"></section>
-<footer>本地隔离实验 · 仅统计通过断言的脚本发出的 HTTP 请求。状态码用于定位覆盖空白，逐项验收还要核对数据、权限、错误和副作用。<br>实验程序 SHA-256　<code id="digest"></code></footer></main>
+<footer>本地隔离实验 · 仅统计通过断言的脚本发出的 HTTP 请求。状态码用于定位覆盖空白，逐项验收还要核对数据、权限、错误和副作用。<br>实验程序 SHA-256　<code id="digest"></code><br><span id="basis"></span>　<code id="notes"></code></footer></main>
 <script type="application/json" id="data">/*EVIDENCE*/</script>
 <script>
 const node = (name, value, css) => {
@@ -45,8 +45,10 @@ const node = (name, value, css) => {
  if (css) el.className = css
  return el
 }
-const {rows,sha,count}=JSON.parse(document.getElementById('data').textContent)
+const {rows,sha,count,reviewed,notes}=JSON.parse(document.getElementById('data').textContent)
 document.getElementById('digest').textContent=sha
+document.getElementById('basis').textContent=(reviewed?'复核后的验收表':'采集时的验收表')+' SHA-256'
+document.getElementById('notes').textContent=notes
 document.getElementById('intro').textContent='合成数据 · '+count+' 组测试 · v2.7.1-aster.81 与 Rust 开发构建。2xx 表示请求成功，仍须逐项验收业务效果。'
 const metrics=document.getElementById('metrics'), grid=document.getElementById('grid'), results=document.getElementById('results')
 const query=document.querySelector('input'), method=document.querySelector('select'), statusLine=document.querySelector('output')
@@ -65,7 +67,7 @@ const cards=rows.map(row=>{
   if (!item.open || item.children.length>1) return
   const lines=node('dl')
   for(const [name,value] of [
-   ['验收状态',row.state],['旧版响应',row.old],['新版响应',row.new],['成功请求所在测试',row.positive],['其他响应所在测试',row.other],['预期结果与副作用',row.effect],['授权核对',row.access],['异常和兼容',row.limits],['待核对项',row.remaining],['实现位置',row.code]
+   ['验收状态',row.state],['旧版响应',row.old],['新版响应',row.new],['成功请求所在测试',row.positive],['其他响应所在测试',row.other],['预期结果与副作用',row.effect],['授权核对',row.access],['异常和兼容',row.limits],['差异和待核对项',row.remaining],['实现位置',row.code]
   ]) lines.append(node('dt',name),node('dd',value||'本轮未记录'))
   item.append(lines)
  })

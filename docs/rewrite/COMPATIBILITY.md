@@ -278,3 +278,7 @@ tools/rewrite/lab run python3 -B tools/rewrite/observe.py --out witness108
 python3 -B tools/rewrite/verify_records.py witness108 --extended --identity --records --access --profiles --lifecycle --retirement --files --notifications --handshake --filters --compass --public --group content --group workspace --group assistant --group work-items --group imports
 python3 -B tools/rewrite/witness_report.py witness108
 ```
+
+## 2026-12-28　站点模块的原生验收
+
+详见 [witness116](MODULE-CHECKS.md)。在同一合成环境中补齐站点管理、邀请、工时的独立开关和正向操作。此前 witness108 的 24 项未开启对照保留为历史记录，当前 [SDK 表](PARITY.csv) 已复核 357 项。其余 12 项仍单独核查成功、失权、配置错误和持久化。
