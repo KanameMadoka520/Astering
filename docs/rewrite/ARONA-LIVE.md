@@ -24,6 +24,8 @@ Chromium 390 像素在普通服务的活动回合中连续输入两条补充。�
 
 Chromium 1440 和 390 像素各打开一个只含一条记录的独立星图库。隔离模型先发现 `create_compass_entry`，随后提出写入。真实审核确认空间、标题及正文一致，批准前库里仍只有一条。批准后收起浮窗时模型仍在等待，原资料库计数已变成二，新增条目出现，原条目节点仍在。未发生页面重载或额外任务、项目视图请求。真实回执指向新增条目，另一合成账户访问私有空间和新增条目均被拒绝。见 `${ASTERING_LAB_DIR}/arona-live-compass-chromium-1.log` 和同名目录内的两张截图。
 
+`arona-compass-edit-live2.log` 和 `.exit` 对应 Chromium 1440、gate138 与 `model-mobile-ui2` 的星图编辑验证，退出码为 0。明确选择只读模板后，模型发现读取并拿到本条目的真实版本。未发现更新工具，直接尝试更新也被拒绝。切换写入模板后，模型仍无法修改另一账号的私有条目。审核批准后，真实回执在浮窗隐藏、模型仍运行时使编辑器显示本地稿与新修订。保留草稿后，另一客户端保存下一版本，原浏览器尝试保存得到真实 409，并再次保留原稿供比较。只批准了一次工具操作，没有重载整页或重读任务和看板。旧版 `arona-compass-receipts.spec.ts` 的编辑器用例以对话夹具和真实资源 API 检查同类冲突。
+
 在 gate126 的另一个回合中，浏览器中断第一条插话的实际传输，第二条继续排队。通过真实停止结束回合后，模拟一次回执查询故障。界面保留两条未确认消息。核对恢复后，“取回草稿”只将所选一条复制到输入框并聚焦。另一条仍在待处理队列。两条都未写入浏览器 Web Storage，整页重载后均不恢复，也未向服务器重送。见 `${ASTERING_LAB_DIR}/arona-live-steer-recover-chromium-1.log` 和同名截图目录。
 
 ## 打开看板时新建、完成及排序任务
@@ -68,7 +70,7 @@ flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu
 | 编号 | 已有实测 | 待复验或现有差异 |
 | --- | --- | --- |
 | E005 | 三引擎 `conversations-browser-*-upload{3,4}.log` 验证批量图片只问一次格式、拖贴、单文件失败重传。Chromium 与 WebKit `arona-files-*-8.log` 验证键盘入口、网盘引用、图片预览失败恢复与原件字节。 | 两组使用不同候选构建。当前普通进程未串行重演批量上传和键盘网盘引用的全部组合。 |
-| E006 | `arona-live-compass-chromium-1.log` 在 1440 和 390 以普通 Rust 服务审核并新建条目，资料库实时更新计数，无关任务接口未刷新。`arona-receipts-chromium-3.log` 在 390 验证真实条目更新和同页保留草稿，回执及审批用夹具。 | 草稿冲突还缺普通模型链路复演及 1440 星图编辑器验证。 |
+| E006 | `arona-live-compass-chromium-1.log` 在 1440 和 390 以普通 Rust 服务审核并新建条目，资料库实时更新计数，无关任务接口未刷新。`arona-compass-edit-live2.log` 在 1440 经真实审批、版本回执和浏览器 409 验证编辑冲突。`arona-receipts-chromium-3.log` 在 390 验证真实条目更新和同页保留草稿，回执及审批用夹具。 | 390 星图编辑器的真实模型冲突组合仍需核对。 |
 | E007 | `conversations-browser-chromium-dock6.log`、`firefox-dock5.log`、`webkit-dock4.log` 验证桌面键盘移动、调整大小、取消与复位，320 验证浮窗限制、最小化后草稿、单 SSE。 | 390 触屏滚动和刷新后恢复几何的旧组合未在当前构建复跑。 |
 | E008 | [看板联测](ASSISTANT-BOARD.md) 中应用级改名经实际工具执行，保留看板栏目节点。`arona-board-chromium-2.log` 验证从全页返回看板后卡片只出现一次。`arona-live-tasks-chromium-4.log` 验证新增后双分页局部刷新、完成后移到完成列及离开待办列表、打开详情时删除和普通 403/404 保持通用提示。 | 并行会话以及看板完成操作的网络次数还缺专项。 |
 | E009 | `arona-reading-chromium-6.log`、`arona-review-chromium-1.log`、`arona-live-branch-chromium-2.log` 验证 320/390 窄屏审核、模拟键盘仅缩小可见视口、长流式正文、输入节点和草稿。 | 768 横屏、浮窗软键盘、每种对话框遮挡未读和历史前进组合仍待复验。实机软键盘和触摸还需设备测试。 |
@@ -76,7 +78,7 @@ flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu
 | E011 | `arona-review-chromium-1.log` 验证 1440/320 栏目删除预览、访问权限修订和批准按钮。`arona-live-background-chromium-3.log` 验证实际附件在 1440 审批写入并核对网盘字节，320 拒绝后背景仍为空。 | 正常模型链路使用上传原件。旧用例的受控网页来源另有内容来源与网络准入契约。 |
 | E012 | `arona-board-chromium-2.log` 在 1440/390 确认标题排序不跳变，点手动顺序后保留搜索词，并核对真实排序旧版本 409。`arona-live-board-chromium-3.log` 以普通 gate126 服务验证真实排序审批、保留已加载两页和滚动位置。 | 真实审批双分页用例为 Chromium 1440。旧用例另有窄屏中文组合。 |
 | E013 | `arona-timeline-chromium-3.log` 验证图片回执正反例、活动与最终外链、浮窗站内跳转及真实删除后原件保留。`conversations-tape-{chromium,webkit}-new2.log` 验证长回复节点、选区和横滚。 | 新版呈现常规资料来源链接。提供方搜索卡片的原始 SVG、HTML 与私有推理保持不可见。 |
-| E014 | `arona-profiles-chromium-1.log` 验证 1440/390 保存后重开，并核对可用工具目录和实际发出的请求。`arona-live-tools-chromium-5.log` 验证只授权笔记工具时发生真实笔记修改。 | 中文 390 的星图读/写、同轮切换到项目和笔记后，对每一种目录组合的普通模型调用仍未逐个执行。 |
+| E014 | `arona-profiles-chromium-1.log` 验证 1440/390 保存后重开，并核对可用工具目录和实际发出的请求。`arona-live-tools-chromium-5.log` 验证只授权笔记工具时发生真实笔记修改。`arona-compass-edit-live2.log` 验证只读的发现和直接调用限制、切换写入后的明确审批及另一账号私有记录的读写拒绝。 | 中文 390 的星图读/写切换和其他目录组合的普通模型调用仍未逐个执行。 |
 | E015 | `arona-reading-chromium-6.log` 在 1440/390 实测后台未读、过期回执 409、一次回执故障后恢复。`arona-live-tools-chromium-5.log` 在 390 确认正常回复后台到达、返回后阅读才清除。 | 不同遮挡层、不同引擎的后台流式成功路径还未逐项复跑。 |
 | E016 | `conversations-browser-chromium-speech-review2.log`、`conversations-browser-webkit-switch9.log` 与 [语音复验](VOICE.md) 含合成录音、实际 AudioWorklet、套接字、草稿、后台释放及换号组合。 | .81 的手势取消、权限拒绝、自动清理与编辑竞争、朗读和蓝牙设备组合未逐项重演。当前未测实体设备与真实模型。 |
 | E063 | `arona-files-{chromium,webkit}-8.log` 核对实际网盘引用、ZIP 原字节和打印文档。Chromium 生成实际 PDF 并检查嵌入图片。`arona-timeline-chromium-3.log` 进一步验证删除会话后原件保留。 | WebKit 验到应用打印文档，系统打印窗口和 Android 打印宿主另需设备验证。 |

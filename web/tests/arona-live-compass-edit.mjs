@@ -1,0 +1,202 @@
+import assert from 'node:assert/strict'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { expect } from '@playwright/test'
+import { api, base, browser, chats, english, evidence, login, sameOrigin, users } from './arona-flow-lab.mjs'
+
+const context = await browser.newContext({
+	baseURL: base,
+	locale: 'en',
+	viewport: { width: 1440, height: 900 },
+	serviceWorkers: 'block',
+})
+const outsider = await browser.newContext({ baseURL: base })
+const page = await context.newPage()
+const issues = []
+const revisions = []
+const mode = process.env.ARONA_PRIVATE_MODE
+const draft = 'My unsaved Compass draft'
+const remote = 'Approved field survey revision'
+const nextRemote = 'A separate Compass revision'
+let release = 'release-revised-compass'
+assert.ok(mode?.endsWith('/peer/mode'))
+page.setDefaultTimeout(14_000)
+page.on('pageerror', (error) => issues.push(error.name))
+
+try {
+	await sameOrigin(context, issues)
+	await english(page, users[0].uid)
+	const headers = await login(context, users[0])
+	const otherHeaders = await login(outsider, users[1])
+	async function call(path, body, method = body ? 'POST' : 'GET', owner = headers) {
+		const response = await context.request.fetch(path, { headers: owner, method, data: body })
+		assert.ok([200, 201].includes(response.status()), `${path} HTTP ${response.status()}`)
+		return response.json()
+	}
+	const spaces = api + '/compass/spaces'
+	const entries = api + '/compass/entries'
+	const library = await call(spaces, { title: 'Field survey notebook' })
+	const privateLibrary = await call(spaces, { title: 'An unshared synthetic library' }, 'POST', otherHeaders)
+	const create = (space, title, content, owner) =>
+		call(`${spaces}/${space.id}/entries`, { title, kind: 'note', content }, 'POST', owner)
+	const original = await create(library, 'Original field survey', '<p>Original field notes.</p>', headers)
+	const privateEntry = await create(
+		privateLibrary,
+		'Unshared synthetic Compass entry',
+		'<p>Unshared Compass body marker</p>',
+		otherHeaders,
+	)
+	const resource = entries + '/' + original.id
+	const privateResource = entries + '/' + privateEntry.id
+	assert.ok([403, 404].includes((await context.request.get(privateResource, { headers })).status()))
+	assert.ok([403, 404].includes((await outsider.request.get(resource, { headers: otherHeaders })).status()))
+	const chat = await call(chats, { title: 'Editing the field survey' })
+	const detail = `${chats}/${chat.id}`
+	assert.ok([403, 404].includes((await outsider.request.get(detail, { headers: otherHeaders })).status()))
+	const prefs = api + '/ai/preferences'
+	await call(prefs, {
+		revision: (await call(prefs)).revision,
+		default_profile: 'custom-compass-read',
+		profiles: ['read', 'write'].map((level) => ({
+			id: 'custom-compass-' + level,
+			name: 'Compass ' + level,
+			options: {
+				connection_id: 'arona-fixture',
+				mode: level,
+				approval: 'review',
+				max_rounds: 12,
+				max_operations: 12,
+				timeout_seconds: 45,
+				tool_modules: { compass: level, notes: 'off', project_tasks: 'off' },
+			},
+		})),
+	})
+	await page.goto(base + '/compass/entries/' + original.id + '/edit')
+	const form = page.locator('input[autocomplete=username]')
+	const editor = page.getByRole('textbox', { name: 'Entry title', exact: true })
+	await form.or(editor).first().waitFor()
+	if (await form.isVisible()) {
+		await form.fill(users[0].username)
+		await page.locator('#password').fill(users[0].password)
+		await page.locator('button[type=submit]').click()
+	}
+	await expect(editor).toHaveValue(original.title)
+	await editor.fill(draft)
+	let taskReads = 0
+	let navigations = 0
+	let streams = 0
+	page.on('request', (request) => {
+		const path = new URL(request.url()).pathname
+		if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navigations++
+		if (request.method() === 'GET' && /\/api\/v2\/(tasks(?:\/|$)|projects\/\d+\/views\/)/.test(path))
+			taskReads++
+	})
+	page.on('response', (response) => {
+		const path = new URL(response.url()).pathname
+		if (path === resource && response.request().method() === 'PUT') revisions.push(response.status())
+		if (path === detail + '/events' && response.headers()['content-type']?.startsWith('text/event-stream'))
+			streams++
+	})
+	const open = page.getByRole('button', { name: 'Open Arona panel' })
+	const dock = page.getByRole('dialog', { name: 'Arona panel', exact: true })
+	const profile = page.getByRole('dialog', { name: 'Profile and model', exact: true })
+	const review = page.getByRole('dialog', { name: 'Review changes', exact: true })
+	const turn = async () => (await call(detail)).turns?.at(-1)
+	async function choose(level) {
+		await dock.getByRole('button', { name: 'Choose profile and model' }).click()
+		await profile
+			.getByRole('combobox', { name: 'Profile', exact: true })
+			.selectOption('custom-compass-' + level)
+		await profile.getByRole('button', { name: 'Close', exact: true }).click()
+	}
+	async function send(level) {
+		await dock
+			.locator('.ar-composer textarea')
+			.fill(
+				`Compass editor ${level} entry ${original.id} revision ${original.revision} outside ${privateEntry.id}.`,
+			)
+		await dock.getByRole('button', { name: 'Send', exact: true }).click()
+	}
+
+	await open.click()
+	await dock.getByRole('button', { name: 'Conversation history' }).click()
+	await dock.locator(`.ar-entry a[href*="${chat.id}"]`).click()
+	await choose('read')
+	await send('read')
+	await expect(dock.getByText('The read-only Compass check finished.', { exact: true })).toBeVisible()
+	assert.equal((await turn()).result.configuration.tool_modules.compass, 'read')
+	assert.equal((await call(resource)).revision, original.revision)
+	assert.equal((await call(privateResource, undefined, 'GET', otherHeaders)).revision, privateEntry.revision)
+
+	await choose('write')
+	release = `release-revised-compass-${original.id}`
+	await send('write')
+	await dock.getByRole('button', { name: 'Review changes', exact: true }).click()
+	await expect(review).toContainText('update_compass_entry')
+	const pending = (await turn()).result.pending
+	assert.equal(pending.tool, 'update_compass_entry')
+	assert.deepEqual(JSON.parse(pending.arguments), {
+		id: original.id,
+		revision: original.revision,
+		title: remote,
+		content: '<p>A revision approved through the assistant.</p>',
+	})
+	assert.equal((await call(resource)).revision, original.revision)
+	await review.getByRole('button', { name: 'Approve', exact: true }).click()
+	await expect(review).toHaveCount(0)
+	await dock.getByRole('button', { name: 'Minimize', exact: true }).click()
+	await expect(dock).toHaveCount(0)
+	const comparison = page.getByRole('heading', { name: 'New revision found', exact: true })
+	await expect(comparison).toBeVisible()
+	await expect(page.getByRole('heading', { name: draft, exact: true })).toBeVisible()
+	await expect(page.getByRole('heading', { name: remote, exact: true })).toBeVisible()
+	const active = await turn()
+	assert.equal(active.status, 'running')
+	assert.deepEqual(
+		active.result.operations.filter((row) => row.verified === true).map((row) => row.id),
+		[pending.id],
+	)
+	const saved = await call(resource)
+	assert.equal(saved.revision, original.revision + 1)
+	assert.equal(saved.title, remote)
+	assert.equal(saved.content, '<p>A revision approved through the assistant.</p>')
+	assert.equal((await call(privateResource, undefined, 'GET', otherHeaders)).revision, privateEntry.revision)
+
+	await page.getByRole('button', { name: 'Keep draft and edit', exact: true }).click()
+	await expect(editor).toHaveValue(draft)
+	await call(resource, { revision: saved.revision, title: nextRemote }, 'PATCH')
+	await page.getByRole('button', { name: 'Save', exact: true }).click()
+	await expect.poll(() => revisions).toEqual([409])
+	await expect(comparison).toBeVisible()
+	await expect(page.getByRole('heading', { name: draft, exact: true })).toBeVisible()
+	await expect(page.getByRole('heading', { name: nextRemote, exact: true })).toBeVisible()
+	assert.equal((await call(resource)).revision, saved.revision + 1)
+	await page.screenshot({ path: join(evidence, 'compass-real-revision-conflict.png') })
+	await page.getByRole('button', { name: 'Keep draft and edit', exact: true }).click()
+	await expect(editor).toHaveValue(draft)
+	await writeFile(mode, release)
+	await expect.poll(async () => (await turn()).status).toBe('completed')
+	await open.click()
+	await expect(dock.getByText('The approved Compass revision was saved.', { exact: true })).toBeVisible()
+	const receipt = dock.locator('[data-receipt="compass"]')
+	await expect(receipt).toHaveCount(1)
+	await expect(receipt.getByRole('link', { name: remote })).toHaveAttribute(
+		'href',
+		'/compass/entries/' + original.id,
+	)
+	await expect(receipt).not.toContainText(draft)
+	assert.equal(navigations, 0)
+	assert.equal(taskReads, 0)
+	assert.ok(streams > 0)
+	assert.deepEqual(issues, [])
+	console.log(
+		'PASS real mixed permissions, reviewed Compass revision, draft comparison and stale browser save 409',
+	)
+} catch (error) {
+	await page.screenshot({ path: join(evidence, 'compass-editor-failure.png') }).catch(() => {})
+	throw error
+} finally {
+	await writeFile(mode, release)
+	await outsider.close()
+	await browser.close()
+}

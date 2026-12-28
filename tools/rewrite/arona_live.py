@@ -52,6 +52,11 @@ CHECKPOINTS = {
         "ready", "compass discovery", "compass proposal", "verified compass receipt",
         "compass discovery", "compass proposal", "verified compass receipt",
     ],
+    "compass-edit": [
+        "ready", "read tool discovered", "read original revision", "private entry denied",
+        "write tool hidden", "read profile denied update", "write tool discovered",
+        "private update denied", "verified revision",
+    ],
     "automation": [
         "ready", "automation discovered task creation", "automation invoked task creation",
         "automation received stored task receipt", "automation discovered task creation",
@@ -131,7 +136,7 @@ def main(suite):
         secret = secrets.token_hex(32)
         documents = {"token": secret.encode()}
         program = PEER.read_text()
-        if suite in ("files", "landscape", "scope", "sources", "dock", "aloud", "shared-chat"):
+        if suite in ("files", "landscape", "scope", "sources", "dock", "aloud", "shared-chat", "compass-edit"):
             documents["common"] = program.encode()
             program = Path(__file__).with_name(f"arona_{suite.replace('-', '_')}_peer.py").read_text()
         with private_peer(work, DOMAIN, program, documents) as (
