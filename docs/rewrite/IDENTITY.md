@@ -203,3 +203,9 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/oidc_browser.py account85
 `python3 -B tools/rewrite/audit_catalog.py` 从 .81 监听器及常量提取 42 个动作，与 Rust 生产投影逐项比对，忽略测试源。它只检查动作名称。完整事件计数、容量告警、长期轮换及异常退出仍需独立验收。
 
 隔离构建 `task-audit1` 通过身份单测 20 项，1 项需数据库的测试未随命令运行。应用与身份的全目标 Clippy 无告警。机器人权限往返、复制任务及项目的双向回读均通过，额外的提交失败和原件清理测试见[网盘说明](../../server/crates/app/src/drive/README.md#提交中止与原件保护)。
+
+## 独立 Dex 身份服务 · W077、E148
+
+按 [Dex 容器说明](https://dexidp.io/docs/getting-started/) 和[内置登录说明](https://dexidp.io/docs/connectors/local/)使用 v2.46.1 官方镜像。固定清单摘要为 `sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab`，本地核对容器中 dex 的版本。脚本只使用已拉取的镜像。每次临时创建内存身份库、随机密码和客户端、独立测试证书、限于一个明确回调的服务端配置。服务运行于实验内网，无端口发布，根文件系统只读，非特权用户。浏览器只为两个临时公钥指定信任。回调、令牌、登录凭据不进入证据。此检查不涉及变更系统或线上信任库。
+
+`tools/rewrite/lab run python3 -B tools/rewrite/dex_browser.py pw208 dex-209b 1440` 及 `pw208 dex-209d 320`，环境为 gate196、私有 Chromium 与测试用 pyotp。两宽、.81 与候选各一轮通过。实际 HTTP 发现 Dex，使用独立提供方登录表单，验证一次性换码，进入工作台，重载后身份相同。数据库按独立 issuer 和测试邮箱核实仅一条带 subject 的非管理用户。2026-12-29 的记录保存在 `dex-run-209{b,d}`。首次启动 209a 仅因依赖路径未加载而退出。209c 的旧站首屏未到达提供方列表，细因不可断定，209d 增加分段标记并在本机串行完成。原测试向用户显示的旧版标题在旧页面保留断言，3.0 检查新主区域标题与登录身份。未接触生产目录。

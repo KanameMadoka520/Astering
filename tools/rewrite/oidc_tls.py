@@ -154,7 +154,7 @@ def settings(fix, work, address):
                ca_pem=(work/"ca.crt").read_text(),
                token_path="/tenant/token",jwks_path="/tenant/jwks",
                userinfo_path="/tenant/userinfo", avatar_prefix="/tenant/avatars/")
-    provider = dict(authurl=ISSUER,name="Synthetic provider",
+    provider = dict(authurl=ISSUER,name=fix.get("provider_name","Synthetic provider"),
                     clientid="test-internal",clientsecret=fix["secret"],
                     requireavailability=True)
     return dict(AUTH_OPENID_ENABLED="true", AUTH_OPENID_PROVIDERS=json.dumps({ID:provider}),
