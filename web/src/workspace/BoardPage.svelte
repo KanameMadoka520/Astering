@@ -8,6 +8,7 @@
 	import type { Session } from '../core/session'
 	import { lastView } from '../views/memory'
 	import Issue from '../shell/Issue.svelte'
+	import PendingRead from '../shell/PendingRead.svelte'
 	import ModuleIssue from '../shell/ModuleIssue.svelte'
 	let {
 		session,
@@ -29,8 +30,17 @@
 		waiting?: boolean
 	} = $props()
 	const source = untrack(() => boardSource(session, project, view))
-	const board = createQuery(() => source.getBoard)
-	const detail = createQuery(() => taskQuery(session, waiting ? null : nav.current.task))
+	// The first read may fail before the lazy renderer has mounted. Until
+	// then only `data` is tracked by the period timer. Explicitly subscribe
+	// to errors as well so an early failure cannot leave a permanent loader.
+	const board = createQuery(() => ({
+		...source.getBoard,
+		notifyOnChangeProps: ['data', 'isError', 'error'],
+	}))
+	const detail = createQuery(() => ({
+		...taskQuery(session, waiting ? null : nav.current.task),
+		notifyOnChangeProps: ['data', 'isError'],
+	}))
 	function retry() {
 		if (!waiting && !session.signal.aborted) void detail.refetch({ cancelRefetch: false })
 	}
@@ -44,30 +54,7 @@
 	// A failed or interrupted catalog must not leave the provisional
 	// response available for a later retry after permissions change.
 	let provisional = untrack(() => waiting)
-	let closed = false
-	let slow = $state(false)
-	let restarting = $state(false)
-	$effect(() => {
-		slow = false
-		if (waiting || restarting || board.data || board.isError) return
-		const timer = setTimeout(() => (slow = true), 5000)
-		return () => clearTimeout(timer)
-	})
-	async function restartBoard() {
-		if (closed || waiting || restarting || board.data || session.signal.aborted) return
-		restarting = true
-		try {
-			// TanStack deduplicates refetch against a pending first read. Cancel
-			// this view's GET explicitly, leaving edits and the task request alone.
-			await session.cache.cancelQueries({ queryKey: source.getBoard.queryKey, exact: true })
-			if (!closed && !waiting && !session.signal.aborted && !board.data)
-				void board.refetch({ cancelRefetch: false })
-		} finally {
-			restarting = false
-		}
-	}
 	onDestroy(() => {
-		closed = true
 		if (provisional) session.cache.removeQueries({ queryKey: source.getBoard.queryKey, exact: true })
 	})
 	$effect(() => {
@@ -86,22 +73,17 @@
 	<div role="status" class="stage">{zh ? '正在打开看板…' : 'Opening board…'}</div>
 {:then page}
 	{#if waiting}
-		<div role="status" class="stage">{zh ? '正在读取项目与访问权限…' : 'Loading projects and access…'}</div>
+		<PendingRead {session} {zh} kind="catalog" />
 	{:else if board.isError}
 		<Issue error={board.error} {lang} retry={() => board.refetch()} />
 	{:else if !board.data}
-		<div role="status" class="stage">
-			{#if !restarting && (slow || board.fetchStatus === 'idle')}
-				<p>
-					{zh
-						? '还没收到看板数据。可以继续等待，或重新加载栏目和任务。'
-						: 'Still waiting for the board. You can wait or reload columns and tasks.'}
-				</p>
-				<button class="action solid" onclick={restartBoard}>{zh ? '重新加载看板' : 'Reload board'}</button>
-			{:else}
-				<p>{zh ? '正在加载栏目和任务…' : 'Loading columns and tasks…'}</p>
-			{/if}
-		</div>
+		<PendingRead
+			{session}
+			{zh}
+			kind="board"
+			queryKey={source.getBoard.queryKey}
+			retry={() => board.refetch({ cancelRefetch: false })}
+		/>
 	{:else}
 		{#if detail.isError && !detail.data && nav.current.task}
 			<div class="problem" role="alert">

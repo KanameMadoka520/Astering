@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Activity from '../instruments/Activity.svelte'
+	import PendingRead from './PendingRead.svelte'
 	import { projectsRead } from '@sdk/sdk.gen'
 	import { scheduled } from '../management/access'
 	import type { CatalogBoard } from '../core/projectPages'
@@ -89,7 +90,11 @@
 	} = $props()
 	const tracker = untrack(() => provideTracking(session, nav))
 	const projects = createQuery(() => ({ ...projectIndex(session), retryOnMount: false }))
-	const direct = createQuery(() => taskQuery(session, nav.current.name === 'task' ? nav.current.task : null))
+	// The catalog may still be loading when the task resolves or fails.
+	const direct = createQuery(() => ({
+		...taskQuery(session, nav.current.name === 'task' ? nav.current.task : null),
+		notifyOnChangeProps: ['data', 'error', 'isPending', 'isError'],
+	}))
 	let route = $derived(nav.current)
 	let records = $derived((projects.data ?? []).filter((p) => (p.id ?? 0) > 0))
 	let active = $derived(records.filter((p) => !p.is_archived))
@@ -740,9 +745,12 @@
 				<div class="stage" role="status">{zh ? '正在打开工作台…' : 'Opening workspace…'}</div>
 			{:then page}
 				{#if projects.isPending}
-					<div class="stage" role="status">
-						{zh ? '正在读取项目与访问权限…' : 'Loading projects and access…'}
-					</div>
+					<PendingRead
+						{session}
+						{zh}
+						kind="catalog"
+						retry={() => projects.refetch({ cancelRefetch: false })}
+					/>
 				{:else}
 					<page.default
 						welcome={welcome && !masked}
@@ -761,9 +769,12 @@
 				<div class="stage" role="status">{zh ? '正在打开项目目录…' : 'Opening projects…'}</div>
 			{:then page}
 				{#if projects.isPending}
-					<div class="stage" role="status">
-						{zh ? '正在读取项目与访问权限…' : 'Loading projects and access…'}
-					</div>
+					<PendingRead
+						{session}
+						{zh}
+						kind="catalog"
+						retry={() => projects.refetch({ cancelRefetch: false })}
+					/>
 				{:else}
 					<page.default {session} {nav} {lang} projects={records} />
 				{/if}
@@ -788,7 +799,7 @@
 				</Place>
 			{/key}
 		{:else if projects.isPending}
-			<div class="stage" role="status">{zh ? '正在读取项目与访问权限…' : 'Loading projects and access…'}</div>
+			<PendingRead {session} {zh} kind="catalog" retry={() => projects.refetch({ cancelRefetch: false })} />
 		{:else if route.name === 'settings'}
 			{#await import('../settings/Settings.svelte')}
 				<div role="status" class="stage">{zh ? '正在读取账户设置…' : 'Loading account settings…'}</div>
@@ -907,8 +918,18 @@
 					<page.default {project} {lang} {session} {nav} />
 				{:catch}<ModuleIssue {zh} {nav} />{/await}
 			{/key}
+		{:else if route.name === 'task' && direct.isError}
+			<Issue {lang} error={direct.error} retry={() => direct.refetch({ cancelRefetch: false })} />
 		{:else if route.name === 'task' && direct.isPending}
-			<div class="stage" role="status">{zh ? '正在定位任务…' : 'Locating task…'}</div>
+			{#key route.task}
+				<PendingRead
+					{session}
+					{zh}
+					kind="task"
+					queryKey={['task', route.task]}
+					retry={() => direct.refetch({ cancelRefetch: false })}
+				/>
+			{/key}
 		{:else}
 			<div class="stage">
 				<p>

@@ -17,16 +17,31 @@ async function open(route, who, width, n, issue = '') {
 	const elapsed = () => Date.now() - start
 	const step = (name, ...data) => times.push([elapsed(), name, ...data])
 	let count = 0
-	let boards = 0
+	const blocked = issue.startsWith('catalog')
+		? /\/api\/v2\/projects(?:\?|$)/
+		: issue.startsWith('task')
+			? /\/api\/v2\/tasks\/\d+(?:\?|$)/
+			: /\/api\/v2\/projects\/\d+\/views\/\d+\/buckets\/tasks(?:\?|$)/
+	const reset = issue.endsWith('reset')
+	let attempts = 0
+	const followUps = []
+	let first = 0
 	let documents = 0
 	let writes = 0
 	let release
 	const held = new Promise((resolve) => (release = resolve))
 	if (issue) {
-		await page.route(/\/api\/v2\/projects\/\d+\/views\/\d+\/buckets\/tasks(?:\?|$)/, async (intercept) => {
-			boards++
-			if (boards > 1) return intercept.continue()
-			if (issue === 'reset') return intercept.abort('connectionreset')
+		await page.route(blocked, async (intercept) => {
+			// Pagination is part of a successful catalog read, not a retry.
+			const part = Number(new URL(intercept.request().url()).searchParams.get('page') || 1)
+			if (issue.startsWith('catalog') && part !== 1) {
+				followUps.push(part)
+				return intercept.continue()
+			}
+			attempts++
+			if (attempts > 1) return intercept.continue()
+			first = elapsed()
+			if (reset) return intercept.abort('connectionreset')
 			await held
 			await intercept.abort('aborted').catch(() => {})
 		})
@@ -70,22 +85,30 @@ async function open(route, who, width, n, issue = '') {
 			await page.locator('button[type=submit]').click()
 		}
 		if (issue) {
-			const action = page
-				.locator('.stage')
-				.getByRole('button', { name: issue === 'reset' ? '重试' : '重新加载看板', exact: true })
+			const name = reset
+				? '重试'
+				: issue === 'catalog'
+					? '重新获取项目'
+					: issue === 'task'
+						? '重新获取任务'
+						: '重新加载看板'
+			const action = page.locator('.stage').getByRole('button', { name, exact: true })
 			await action.waitFor({ state: 'visible', timeout: 13000 })
-			assert.equal(boards, 1)
+			assert.equal(attempts, 1)
 			assert.equal(await page.locator('.discussion').count(), 0)
-			if (issue === 'stalled') {
-				const begin = times.find((x) => x[1] === 'begin' && x[2].endsWith('/buckets/tasks'))
-				assert(begin && elapsed() - begin[0] > 4200)
+			if (!reset) {
+				assert(first && elapsed() - first > 4200)
 				await page.screenshot({ path: out + '/entry-' + n + '-slow.png' })
 			}
 			await action.click()
 		}
 		await page.locator('.discussion').waitFor({ state: 'visible', timeout: 8500 })
 		if (issue) {
-			assert.equal(boards, 2)
+			assert.equal(attempts, 2)
+			assert.deepEqual(
+				[...followUps].sort((a, b) => a - b),
+				followUps.map((_, i) => i + 2),
+			)
 			assert.equal(documents, 1)
 			assert.equal(writes, 0)
 			assert.equal(new URL(page.url()).searchParams.get('task'), route.split('/').pop())
@@ -95,6 +118,8 @@ async function open(route, who, width, n, issue = '') {
 		console.log('OK', n, width, who, issue || 'direct', elapsed(), count, JSON.stringify(board))
 	} catch (e) {
 		failed++
+		// The failed attempt may already have rotated the login cookie.
+		sessions.delete(who)
 		const pending = [...active].map(([req, ms]) => [key(req), elapsed() - ms])
 		const status = await page.locator('.stage').count()
 		console.log(
@@ -104,6 +129,7 @@ async function open(route, who, width, n, issue = '') {
 			who,
 			elapsed(),
 			e.name,
+			e.stack?.match(/board-entry\.mjs:\d+:\d+/)?.[0],
 			'online',
 			await page.evaluate(() => navigator.onLine),
 			'stage',
@@ -128,6 +154,10 @@ try {
 		await open('/tasks/' + task.id, ['editor', 'reader'][n % 2], [320, 390, 1366][n % 3], n)
 	await open('/tasks/' + task.id, 'editor', 320, runs, 'stalled')
 	await open('/tasks/' + task.id, 'reader', 1366, runs + 1, 'reset')
+	await open('/tasks/' + task.id, 'editor', 390, runs + 2, 'task')
+	await open('/tasks/' + task.id, 'reader', 320, runs + 3, 'catalog')
+	await open('/tasks/' + task.id, 'reader', 1366, runs + 4, 'task-reset')
+	await open('/tasks/' + task.id, 'editor', 390, runs + 5, 'catalog-reset')
 	assert.equal(failed, 0)
 } finally {
 	await browser.close()
