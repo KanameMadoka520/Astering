@@ -2,12 +2,14 @@
 
 import argparse
 from contextlib import contextmanager
+import json
 import os
 from pathlib import Path
 import re
 import signal
 import subprocess
 from tempfile import TemporaryDirectory
+import zipfile
 
 from drive_flow import legacy_backend, terminate
 from notebook import browser_backend
@@ -15,7 +17,28 @@ from preview import preview_root
 from restore import ROOT, database, dump, restore, verify_lab
 from traffic_http import sql
 
-FLOWS = {"missing": "unknown-route.mjs"}
+FLOWS = {"missing": "unknown-route.mjs", "export": "account-export.mjs"}
+
+
+def verify_export(path):
+    with zipfile.ZipFile(path) as archive:
+        assert archive.testzip() is None
+        assert archive.read("VERSION")
+        for name in archive.namelist():
+            assert b"private-foreign-sentinel" not in archive.read(name)
+        projects = json.loads(archive.read("data.json"))
+        match = [row for row in projects if row["title"] == "Export browser owner"]
+        assert len(match) == 1
+        assert [row["title"] for row in match[0]["tasks"]] == ["Sample item"]
+        notes = [
+            json.loads(archive.read(name))
+            for name in archive.namelist()
+            if name.endswith("/note.json")
+        ]
+        assert any(note["title"] == "Sample article" for note in notes)
+    print(
+        "PASS ZIP integrity, exact project and task, note and foreign-account isolation", flush=True
+    )
 
 
 def browser_env(lab: Path, engine: str):
@@ -88,10 +111,15 @@ def main():
                 APP_VERSION=version,
                 SYNTHETIC_LAB_LOGIN=os.environ["LAB_LOGIN"],
             )
-            result = subprocess.run(
-                ["node", "tests/" + FLOWS[args.flow]], cwd=ROOT / "web", env=env, timeout=220
-            )
-            passes.append(result.returncode == 0)
+            with TemporaryDirectory() as work:
+                download = Path(work) / "download.zip"
+                env["LAB_EXPORT"] = str(download)
+                result = subprocess.run(
+                    ["node", "tests/" + FLOWS[args.flow]], cwd=ROOT / "web", env=env, timeout=220
+                )
+                if args.flow == "export" and not result.returncode:
+                    verify_export(download)
+                passes.append(result.returncode == 0)
     return all(passes)
 
 

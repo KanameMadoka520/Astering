@@ -99,3 +99,9 @@ flock "$L/heavy.lock" tools/rewrite/lab run nice -n15 python3 -Bu tools/rewrite/
 - Chromium 1366 中文在 import-ui-129b 的独立应用库和 import-ui-129c 的四组常规服务中通过。
 - Firefox 320 英文在 import-ui-129e 完整通过。
 - WebKit 390 中文在 import-ui-129d 通过四组常规服务，模拟服务返回 302 时 Playwright 未能完成重定向。改用只含定向导航的模拟同意页，import-ui-129f 的三种授权均完成。首次装载器误选了只读对比测试使用的临时库名称，独立宿主拒绝启动。改为专用实验库名称后重跑，未放宽宿主限制。
+
+## 2026-12-28 · 档案与服务入口
+
+- [来源目录](../../web/src/transfer/Migrate.svelte) 按实际启用的导入项分为「从文件导入」和「连接其他服务」，空分组不呈现。卡片保留真实链接，支持浏览器打开新标签和当前页内跳转。每种格式有对应图标。返回来源列表和返回设置的按钮分别位于二级页和一级页。
+- [导出页](EXPORT-CHECKS.md) 和导入页共用矢量纸张与入站、出站标记，小屏收窄插画，保留来源名称和导航。用户选择减弱动画时没有入场移动。旧 ZIP 的格式名用于说明导入兼容性。
+- `import-ui-132-chromium`、`import-ui-132-firefox`、`import-ui-132-webkit` 在 1366、320、390 像素分别完成 `rust-on`、`rust-off`、`roundtrip`，退出码均为 0。三条授权链逐项确认，重载不重发，独立应用重启后仍有三个项目、四项任务及预期完成状态。该组继续使用上文的隔离提供商。新版目录独立构建和类型检查见[个人数据导出](EXPORT-CHECKS.md)。

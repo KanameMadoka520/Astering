@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte'
+	import { onMount, tick } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { Archive, Download, RefreshCw, ShieldCheck } from '@lucide/svelte'
 	import type { Navigation } from '../core/navigation.svelte'
@@ -9,6 +9,7 @@
 	import { zoneFor } from '../history/dates'
 	import { zoned } from '../views/schedule'
 	import { request, archive, download, streamToFile } from './service'
+	import TransferHeader from './TransferHeader.svelte'
 	import '../integrations/panel.css'
 	import '../drive/controls.css'
 
@@ -17,6 +18,9 @@
 	let direct = $derived(nav.current.name === 'exportDownload')
 	let clock = $derived(zoned(zoneFor(session.user.settings?.timezone)))
 	let verify = $derived(!!session.user.is_local_user)
+	const proofHint = $props.id()
+	let proof = $state<HTMLInputElement>()
+	let rejected = $state(false)
 	let password = $state(''),
 		waiting = $state<string>(),
 		last = $state(0),
@@ -81,6 +85,7 @@
 			return
 		const secret = password
 		password = problem = status = ''
+		rejected = false
 		busy = kind
 		const c = new AbortController()
 		controller = c
@@ -119,6 +124,8 @@
 			if (session.signal.aborted) return
 			if (error instanceof DOMException && error.name === 'AbortError') {
 				status = zh ? '已取消下载。' : 'Download cancelled.'
+			} else if (verify && error instanceof Failure && error.status === 403) {
+				rejected = true
 			} else {
 				problem =
 					error instanceof Failure && [401, 403].includes(error.status)
@@ -136,27 +143,27 @@
 			}
 		} finally {
 			busy = controller = undefined
+			if (rejected) {
+				await tick()
+				// Don't take focus back from another control or an open dialog.
+				if (
+					!c.signal.aborted &&
+					proof?.isConnected &&
+					!document.hidden &&
+					(document.activeElement === document.body || proof.form?.contains(document.activeElement))
+				)
+					proof.focus()
+			}
 		}
 	}
 </script>
 
 <div class="integration drive-ui">
 	<div class="integral">
-		<header>
-			<div>
-				<span class="digits"><span class="tape"></span> ASTERING / ARCHIVE</span>
-				<h1>
-					{direct ? (zh ? '下载数据包' : 'Download archive') : zh ? '导出个人数据' : 'Export personal data'}
-				</h1>
-				<p class="hint">@{session.user.username} · {clock.zone}</p>
-			</div>
-			<button class="action frame" onclick={() => nav.go('/user/settings/general')}>
-				{zh ? '个人设置' : 'Account settings'}
-			</button>
-		</header>
+		<TransferHeader {nav} {zh} username={session.user.username} archive zone={clock.zone} {direct} />
 		<section>
 			<div class="group spread">
-				<h2 class="group"><Archive size={19} />{zh ? '项目与任务数据包' : 'Projects and tasks archive'}</h2>
+				<h2 class="group"><Archive size={19} />{zh ? '数据包状态' : 'Archive status'}</h2>
 				<button
 					class="action frame"
 					aria-label={zh ? '刷新导出状态' : 'Refresh export'}
@@ -208,17 +215,29 @@
 							{zh ? '当前账户密码' : 'Current password'}
 							<input
 								type="password"
+								bind:this={proof}
 								bind:value={password}
+								aria-invalid={rejected || undefined}
+								aria-describedby={proofHint}
+								oninput={() => (rejected = false)}
 								autocomplete="current-password"
 								required
 								disabled={!!busy}
 							/>
 						</label>
-						<p class="hint">
-							{zh
-								? '申请和下载都需验证身份。提交后立即清空此处密码。'
-								: 'Both actions require verification. This field clears on submission.'}
-						</p>
+						{#if rejected}
+							<p id={proofHint} class="issue" role="alert">
+								{zh
+									? '验证未通过。请重新输入当前账户的密码。'
+									: 'Verification failed. Enter your current password again.'}
+							</p>
+						{:else}
+							<p id={proofHint} class="hint">
+								{zh
+									? '申请和下载都需验证身份。提交后立即清空此处密码。'
+									: 'Both actions require verification. This field clears on submission.'}
+							</p>
+						{/if}
 					{/if}
 					{#if ready && streamToFile}
 						<label class="check">
@@ -287,17 +306,22 @@
 		</section>
 		<section>
 			<h2 class="group">
-				<ShieldCheck size={18} />{zh ? '请妥善保管下载文件' : 'Protect the downloaded file'}
+				<ShieldCheck size={18} />{zh ? '数据包里有什么？' : 'What’s in this archive?'}
 			</h2>
-			<p class="hint">
-				{zh
-					? '数据包包含项目、任务、附件、已保存的筛选器、项目背景和个人笔记记录。请谨慎保管其中的私密内容。'
-					: 'The archive includes projects, tasks, attachments, saved filters, project backgrounds and private notes. Keep this sensitive data secure.'}
+			<p class="hint scope">
+				<strong>{zh ? '包含' : 'Included'}</strong>
+				<span>
+					{zh
+						? '数据包包含项目、任务、附件、已保存的筛选器、项目背景和个人笔记记录。请谨慎保管其中的私密内容。'
+						: 'The archive includes projects, tasks, attachments, saved filters, project backgrounds and private notes. Keep this sensitive data secure.'}
+				</span>
 			</p>
-			<p class="hint">
-				{zh
-					? '星图文章、未作为任务附件的网盘原件和阿罗娜会话需要分别导出或下载。'
-					: 'Export Compass writing and Arona conversations separately. Download Drive files not attached to tasks directly.'}
+			<p class="hint scope">
+				<strong>{zh ? '另行保存' : 'Separate files'}</strong><span>
+					{zh
+						? '星图文章、未作为任务附件的网盘原件和阿罗娜会话需要分别导出或下载。'
+						: 'Export Compass writing and Arona conversations separately. Download Drive files not attached to tasks directly.'}
+				</span>
 			</p>
 			<div class="group">
 				{#each [['/compass', zh ? '星图' : 'Compass'], ['/drive', zh ? '我的网盘' : 'Drive'], ['/ai', zh ? '阿罗娜' : 'Arona'], ['/user/settings/migrate', zh ? '导入数据' : 'Import data']] as item}
@@ -309,6 +333,14 @@
 </div>
 
 <style>
+	.scope {
+		display: grid;
+		grid-template-columns: minmax(5.7rem, 15%) minmax(0, 1fr);
+		gap: 4px 12px;
+	}
+	.scope strong {
+		color: var(--ink);
+	}
 	.stats {
 		display: grid;
 		grid-template-columns: repeat(auto-fit, minmax(min(158px, 100%), 1fr));
@@ -325,5 +357,26 @@
 		font-variant-numeric: tabular-nums;
 		font-size: 0.81rem;
 		line-height: 1.55;
+	}
+	.integral .action {
+		min-height: 44px;
+	}
+	@media (max-width: 580px) {
+		.stats {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			gap: 6px;
+			padding: 10px 12px;
+			overflow-wrap: anywhere;
+		}
+		.stats span {
+			line-height: 1.4;
+		}
+		.scope {
+			grid-template-columns: 1fr;
+		}
+		.integration-form :global(input[type='password']) {
+			font-size: 1rem;
+			min-height: 44px;
+		}
 	}
 </style>
