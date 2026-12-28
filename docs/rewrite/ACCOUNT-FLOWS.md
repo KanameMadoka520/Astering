@@ -49,6 +49,13 @@ ASTERING_TEST_PROFILE=gate126 tools/rewrite/lab run python3 -Bu tools/rewrite/ac
 
 `account-flow-clients-build-g.exit`、`account-flow-clients-types-g.exit` 和 `account-flow-clients-unit-g.exit` 均为 0，Svelte 类型检查为 0 错误、0 警告，分页、个人设置、令牌及管理模型 21 项单测通过。
 
+E156 末页复验在 .81 与 gate138 各用六枚实际签发的 CalDAV 令牌和五条的服务端分页限制。390 像素 Chromium 验证键盘翻页、浏览器后退与刷新，撤销末页唯一令牌只发送一次 DELETE。两版都会退回第一页，重新打开已经失效的第二页地址也能回到有效列表。保留令牌的实际 PROPFIND 返回 207，被撤销的令牌返回 401。候选撤销后将留在消失按钮上的焦点移到列表标题。修复前 `caldav-stale-before.log` 记录了候选停在空的 `2 / 1` 页。修复后的 `caldav-last-page-b.exit` 为 0，日志为 `caldav-site-browser-b.log`，两版的 `caldav-page-two-390.png` 和 `caldav-return-page-one-390.png` 保存在 `account-flow-caldav-last-page-b`。
+
+```bash
+ASTERING_TEST_PROFILE=gate138 flock "$L/interactive.lock" nice -n15 tools/rewrite/lab run \
+  python3 -Bu tools/rewrite/account_flow_clients.py caldav-last-page account-flow-caldav-page-local chromium caldav-page
+```
+
 ## 账号注销的回执与故障
 
 - `account-flow-deletion-151before-chromium` 复现普通网关的 503 被误报成邮件异常。现在仅当申请接口返回明确的投递失败才提示检查邮件。确认或取消时遭遇不明确的传输错误，客户端单独读回注销计划，不会重放写入。若读回仍失败，用户可再次查询。尚未确认邮件时没有公开计划可用于判断链接已撤销，不据此宣称成功。

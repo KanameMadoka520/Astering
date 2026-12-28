@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, untrack } from 'svelte'
+	import { onMount, tick, untrack } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import {
 		CalendarRange,
@@ -17,6 +17,7 @@
 	import type { Bot } from '../../integrations/model'
 	import { Failure, type Session } from '../../core/session'
 	import type { Navigation } from '../../core/navigation.svelte'
+	import { pageNumber, reconcilePage } from '../../core/pageNumber'
 	import { zoned } from '../../views/schedule'
 	import { zoneFor } from '../../history/dates'
 	import { capabilities } from '../service'
@@ -63,7 +64,12 @@
 	)
 	let clock = $derived(zoned(zoneFor(session.user.settings?.timezone)))
 	let page = $derived(
-		Math.max(1, Math.min(1_000_000, Math.floor(Number(nav.url.searchParams.get('page')) || 1))),
+		Math.min(
+			1_000_000,
+			dav
+				? pageNumber(nav.url.searchParams.get('page'))
+				: Math.max(1, Math.floor(Number(nav.url.searchParams.get('page')) || 1)),
+		),
 	)
 	const [suggestion, titleHint] = untrack(() =>
 		bot || mcp
@@ -82,6 +88,8 @@
 		copyStatus = $state(''),
 		removalIssue = $state('')
 	let text = $state<HTMLInputElement>()
+	let tokenHeading = $state<HTMLHeadingElement>()
+	let revokeTrigger: HTMLButtonElement | undefined
 	const info = createQuery(() => ({
 		...capabilities(session),
 		enabled: dav && !session.guest,
@@ -100,6 +108,10 @@
 	let ready = $derived(!mcp || (!!view?.url && !!view.available))
 	let rows = $derived(mcp ? view?.rows : choices.data)
 	let displayed = $derived(mcp ? query.data?.items.slice((page - 1) * 20, page * 20) : query.data?.items)
+	$effect(() => {
+		if (dav && !busy && !removing && query.isSuccess && !query.isFetching && !session.signal.aborted)
+			reconcilePage(nav, query.data.pages)
+	})
 	const fmt = (v?: string) => clock.local(v).slice(0, 16).replace('T', ' ') || '—'
 	onMount(() => {
 		const leave = nav.guard(
@@ -189,6 +201,7 @@
 	async function forget() {
 		const id = removing?.id
 		if (!allowed || busy || !id) return
+		const trigger = revokeTrigger
 		busy = true
 		problem = status = removalIssue = ''
 		try {
@@ -211,7 +224,17 @@
 		}
 		if (session.signal.aborted) return
 		await session.cache.invalidateQueries({ queryKey: ['personal-keys', dav] })
-		if (!removing && query.data && !displayed?.length && page > 1)
+		if (dav && !removing && !session.signal.aborted) {
+			revokeTrigger = undefined
+			await tick()
+			const active = document.activeElement
+			if (
+				!session.signal.aborted &&
+				tokenHeading?.isConnected &&
+				(active === trigger || active === document.body)
+			)
+				tokenHeading.focus({ preventScroll: true })
+		} else if (!dav && !removing && query.data && !displayed?.length && page > 1)
 			navigate(Math.max(1, query.data.pages), true)
 	}
 	async function copy(value: string) {
@@ -370,7 +393,7 @@
 			{/if}
 			<section>
 				<div class="row">
-					<h2>
+					<h2 bind:this={tokenHeading} tabindex="-1">
 						<KeyRound size={18} />{mcp
 							? zh
 								? '具有 MCP 权限的令牌'
@@ -409,8 +432,9 @@
 									class="action frame remove"
 									aria-label={(zh ? '撤销' : 'Revoke') + ' #' + row.id}
 									disabled={busy}
-									onclick={() => {
+									onclick={(e) => {
 										removalIssue = ''
+										if (dav) revokeTrigger = e.currentTarget
 										removing = row
 									}}
 								>

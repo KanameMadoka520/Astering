@@ -51,10 +51,14 @@ def exercise(version, args, evidence):
             assert sql(db, """INSERT INTO users(username,password,email,issuer,timezone,created,updated)
                 SELECT 'retirement-witness',password,'retirement-witness@example.test','local','Asia/Shanghai',now(),now()
                 FROM users WHERE username='mapper' RETURNING 1""") == "1"
+        elif args.suite == "caldav-page":
+            assert sql(db, """INSERT INTO users(username,password,email,issuer,created,updated)
+                SELECT 'caldav-page-witness',password,'caldav-page-witness@example.test','local',now(),now()
+                FROM users WHERE username='mapper' RETURNING 1""") == "1"
         files = root / "files"
         files.mkdir()
         flags = dict(SERVICE_ENABLECALDAV="true", **LIMITS)
-        if args.suite == "sessions":
+        if args.suite in ("sessions", "caldav-page"):
             flags["SERVICE_MAXITEMSPERPAGE"] = "5"
         uses_mail = args.suite == "deletion"
         if uses_mail:
@@ -82,7 +86,7 @@ if __name__ == "__main__":
     parser.add_argument("bundle")
     parser.add_argument("evidence")
     parser.add_argument("engine", choices=("chromium", "firefox", "webkit"))
-    parser.add_argument("suite", choices=("caldav", "feeds", "sessions", "deletion"))
+    parser.add_argument("suite", choices=("caldav", "caldav-page", "feeds", "sessions", "deletion"))
     parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")
     parser.add_argument("--lose-receipts", action="store_true")
     args = parser.parse_args()

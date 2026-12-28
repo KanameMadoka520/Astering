@@ -245,6 +245,77 @@ async function caldav(owner) {
 	assert.equal((await propfind(principal, 'mapper', scoped.token)).status(), 401)
 }
 
+async function caldavPage(owner) {
+	const { page, request } = owner
+	const user = 'caldav-page-witness'
+	const endpoint = '/user/settings/token/caldav'
+	const address = settings + 'caldav'
+	const principal = origin + '/dav/principals/' + user + '/'
+	const rows = page.locator(legacy ? 'tbody tr' : '.keys article')
+	const next = legacy ? page.getByRole('link', { name: 'Goto page 2' }) : button(page, 'Next page')
+	const credentials = []
+	stage = 'caldav-last-page-fixture'
+	for (let i = 0; i < 6; i++) credentials.push(await issued(await request(endpoint, undefined, 'POST')))
+	const [first, , , , , last] = credentials
+	const propfind = (credential) => read(principal, user, credential.token, 'PROPFIND', { Depth: '0' })
+	assert.equal((await propfind(first)).status(), 207)
+	assert.equal((await propfind(last)).status(), 207)
+
+	stage = 'caldav-last-page-navigation'
+	await visit(page, address, page.getByLabel('CalDAV URL', { exact: true }))
+	await expect(rows).toHaveCount(5)
+	await next.focus()
+	await page.keyboard.press('Enter')
+	await expect(page).toHaveURL(/[?&]page=2$/)
+	const lastRow = legacy
+		? rows.filter({ has: page.getByText(String(last.id), { exact: true }) })
+		: rows.filter({ has: button(page, 'Revoke #' + last.id) })
+	await expect(rows).toHaveCount(1)
+	await expect(lastRow).toBeVisible()
+	await page.goBack()
+	await expect(rows).toHaveCount(5)
+	await next.click()
+	await expect(lastRow).toBeVisible()
+	await page.reload()
+	await expect(lastRow).toBeVisible()
+	await expect(rows).toHaveCount(1)
+	await ensureSecretCleared(page, last)
+	await shot(page, 'caldav-page-two-390')
+
+	stage = 'caldav-last-token-revoke'
+	const mutations = []
+	let navigations = 0
+	page.on('request', (req) => {
+		if (req.isNavigationRequest() && req.frame() === page.mainFrame()) navigations++
+		if (req.method() === 'DELETE' && new URL(req.url()).pathname === '/api/v2' + endpoint + '/' + last.id)
+			mutations.push(req.method())
+	})
+	await revoke(page, endpoint, lastRow, last.id)
+	await expect(page).not.toHaveURL(/[?&]page=2$/)
+	await expect(rows).toHaveCount(5)
+	await expect(next).toHaveCount(0)
+	assert.deepEqual(mutations, ['DELETE'])
+	assert.equal(navigations, 0)
+	assert.equal((await propfind(last)).status(), 401)
+	assert.equal((await propfind(first)).status(), 207)
+	await ensureSecretCleared(page, last)
+	await shot(page, 'caldav-return-page-one-390')
+	const heading = page.getByRole('heading', { name: /^My tokens/ })
+	const listFocused = !legacy && (await heading.evaluate((element) => document.activeElement === element))
+
+	stage = 'caldav-old-last-page-address'
+	await visit(page, address + '?page=2', page.getByLabel('CalDAV URL', { exact: true }))
+	await expect(page).not.toHaveURL(/[?&]page=2$/)
+	await expect(rows).toHaveCount(5)
+	await expect(next).toHaveCount(0)
+	if (!legacy)
+		assert.equal(listFocused, true, 'focus returns to the token list after the removed row disappears')
+	console.log(
+		version,
+		'PASS CalDAV uses the real five-row limit, Back/reload, one revoke, stale deep-link correction, and 401/207 DAV readback',
+	)
+}
+
 async function checkSharedCalendar(owner, reader, credential, tokenEndpoint) {
 	stage = 'caldav-project-sharing-and-cached-read'
 	const created = await owner('/projects', { title: 'Private calendar sharing witness' })
@@ -690,9 +761,12 @@ async function deletion(owner) {
 }
 
 try {
-	const user = { deletion: 'retirement-witness', sessions: 'sessions-witness' }[suite] ?? 'mapper'
+	const user =
+		{ deletion: 'retirement-witness', sessions: 'sessions-witness', 'caldav-page': 'caldav-page-witness' }[
+			suite
+		] ?? 'mapper'
 	const owner = await actor(user, 390, 'AsteringSettingsOwner')
-	await { caldav, feeds, sessions, deletion }[suite](owner)
+	await { caldav, 'caldav-page': caldavPage, feeds, sessions, deletion }[suite](owner)
 	await owner.context.close()
 } catch (error) {
 	console.log(version, stage)
