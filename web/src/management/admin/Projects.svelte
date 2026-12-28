@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { createQuery } from '@tanstack/svelte-query'
 	import type { Project } from '@sdk/types.gen'
-	import { ArrowRightLeft } from '@lucide/svelte'
+	import { ArrowRightLeft, SlidersHorizontal, Search } from '@lucide/svelte'
 	import { adminFailure, ownerFilter, projects, type Projects } from './service'
 	import type { PanelProps } from '../access'
 	import { stamp } from '../model'
@@ -17,12 +17,20 @@
 	let filters = $state.raw<Projects>({ page: 1, per_page: 20 }),
 		selected = $state.raw<Project>(),
 		done = $state(''),
-		invalid = $state(false)
+		invalid = $state(false),
+		expanded = $state(false)
+	const linkedOwner = $derived(nav.url.searchParams.get('owner_id') ?? '')
 	$effect(() => {
-		const id = nav.url.searchParams.get('owner_id') ?? ''
-		owner = id
-		invalid = ownerFilter(id) === null
-		filters = { page: 1, per_page: 20, owner_id: ownerFilter(id) ?? undefined }
+		// Only a change to the deep link should reinitialise this form.
+		const id = ownerFilter(linkedOwner)
+		owner = linkedOwner
+		invalid = id === null
+		expanded = id === null
+		q = ''
+		skip = false
+		sort = 'id'
+		direction = 'desc'
+		filters = { page: 1, per_page: 20, owner_id: id ?? undefined }
 	})
 	const list = createQuery(() => projects(session, filters, !selected && !invalid))
 	function apply(e: SubmitEvent) {
@@ -30,9 +38,11 @@
 		const id = ownerFilter(owner)
 		if (id === null) {
 			invalid = true
+			expanded = true
 			return
 		}
 		invalid = false
+		expanded = false
 		done = ''
 		filters = {
 			page: 1,
@@ -47,15 +57,30 @@
 </script>
 
 <div class="mg-stack">
-	<form class="mg-stack mg-block" onsubmit={apply}>
-		<div class="mg-fields">
-			<label>
-				{zh ? '项目名称、标识或编号' : 'Title, identifier or ID'}<input
-					type="search"
-					bind:value={q}
-					maxlength="250"
-				/>
-			</label>
+	<form class="mg-stack project-form" onsubmit={apply}>
+		<div class="mg-search-row">
+			<input
+				type="search"
+				bind:value={q}
+				maxlength="250"
+				aria-label={zh ? '项目名称、标识或编号' : 'Title, identifier or ID'}
+				placeholder={zh ? '项目名称、标识或编号' : 'Title, identifier or ID'}
+			/>
+			<button
+				type="button"
+				class="action advanced"
+				aria-label={zh ? '更多筛选' : 'More filters'}
+				aria-expanded={expanded}
+				aria-controls="owner-filters"
+				onclick={() => (expanded = !expanded)}
+			>
+				<SlidersHorizontal size={17} />
+			</button>
+			<button type="submit" class="action primary" aria-label={zh ? '应用筛选' : 'Apply filters'}>
+				<Search size={16} /><span>{zh ? '应用筛选' : 'Apply filters'}</span>
+			</button>
+		</div>
+		<div id="owner-filters" class={['owner-filters', { expanded }]}>
 			<label>
 				{zh ? '所有者 ID' : 'Owner ID'}<input
 					inputmode="numeric"
@@ -81,13 +106,34 @@
 					</option>
 				</select>
 			</label>
-		</div>
-		<div class="mg-line">
 			<label class="mg-check">
 				<input type="checkbox" bind:checked={skip} />{zh ? '排除默认项目' : 'Exclude default projects'}
 			</label>
-			<button class="action primary">{zh ? '应用筛选' : 'Apply filters'}</button>
+			<button type="submit" class="action solid compact-submit">{zh ? '查看结果' : 'Show results'}</button>
 		</div>
+		{#if filters.owner_id || filters.exclude_default_projects || filters.order_by?.[0] === 'asc' || (filters.sort_by?.[0] && filters.sort_by[0] !== 'id')}
+			<div class="mg-actions">
+				{#if filters.owner_id}<span class="mg-tag">{zh ? '所有者' : 'Owner'} #{filters.owner_id}</span>{/if}
+				{#if filters.exclude_default_projects}<span class="mg-tag">
+						{zh ? '已排除默认项目' : 'Default projects excluded'}
+					</span>{/if}
+				<button
+					class="action"
+					type="button"
+					onclick={() => {
+						if (nav.url.searchParams.has('owner_id')) nav.go('/admin/projects')
+						invalid = false
+						owner = ''
+						sort = 'id'
+						direction = 'desc'
+						skip = false
+						filters = { page: 1, per_page: 20, q: q.trim() }
+					}}
+				>
+					{zh ? '重置筛选' : 'Reset filters'}
+				</button>
+			</div>
+		{/if}
 	</form>
 	{#if done}<p class="mg-safe" role="status">{done}</p>{/if}
 	{#if invalid}<p class="mg-error" role="alert">
@@ -160,3 +206,44 @@
 		}}
 	/>
 {/if}
+
+<style>
+	.owner-filters {
+		display: grid;
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		gap: 12px;
+		align-items: end;
+	}
+	.owner-filters .mg-check {
+		align-self: center;
+	}
+	.advanced,
+	.compact-submit {
+		display: none;
+	}
+	@container (max-width:46rem) {
+		.owner-filters {
+			display: none;
+		}
+		.owner-filters.expanded {
+			display: grid;
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+		.owner-filters label:first-child {
+			grid-column: 1/-1;
+		}
+		.advanced,
+		.compact-submit {
+			display: flex;
+		}
+		.advanced[aria-expanded='true'] {
+			background: var(--ink);
+			color: var(--paper);
+		}
+	}
+	@container (max-width:30rem) {
+		.mg-search-row button span {
+			display: none;
+		}
+	}
+</style>

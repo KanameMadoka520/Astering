@@ -108,6 +108,12 @@
 }
 .mg-top nav a {
 	padding: 9px 13px;
+	text-decoration: none;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	min-height: 40px;
+	position: relative;
 	font-weight: 570;
 	font-size: 13px;
 	transition: background 0.15s;
@@ -118,6 +124,29 @@
 .mg-top nav a[aria-current] {
 	background: var(--ink);
 	color: var(--paper);
+}
+.mg-top nav a[aria-current]::after {
+	content: '';
+	position: absolute;
+	left: 0;
+	bottom: 0;
+	right: 0;
+	height: 3px;
+	background: var(--accent);
+}
+.mg-console .mg-search-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+}
+.mg-console .mg-search-row input[type='search'] {
+	flex: 1 1 0;
+	min-width: 0;
+}
+.mg-console .mg-search-row button {
+	flex: 0 0 auto;
+	min-width: 44px;
 }
 .mg-console .mg-stack {
 	display: grid;
@@ -292,8 +321,17 @@
 	.mg-console .action {
 		min-height: 44px;
 	}
+	.mg-top {
+		gap: 8px;
+	}
+	.mg-top nav {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(126px, 100%), 1fr));
+	}
 	.mg-top nav a {
-		padding: 9px;
+		text-align: center;
+		min-height: 44px;
+		padding: 6px 4px;
 		font-size: 13px;
 	}
 	.mg-console .mg-stats {

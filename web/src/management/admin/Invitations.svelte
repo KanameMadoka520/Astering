@@ -56,7 +56,7 @@
 		</button>
 	</div>
 	<form
-		class="mg-actions"
+		class="mg-search-row"
 		role="search"
 		onsubmit={(e) => {
 			e.preventDefault()

@@ -7,7 +7,7 @@
 	let { page, session, lang, nav }: PanelProps & { page: Page } = $props()
 </script>
 
-{#if page === 'overview'}<Overview {session} {lang} />
+{#if page === 'overview'}<Overview {session} {lang} {nav} />
 {:else if page === 'users'}<Users {session} {lang} {nav} />
 {:else if page === 'projects'}<Projects {session} {lang} {nav} />
 {:else if page === 'invites'}<Invitations {session} {lang} {nav} />
