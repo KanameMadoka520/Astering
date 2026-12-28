@@ -107,6 +107,11 @@ CHECKPOINTS = {
         "ready", "configured model requested the chosen private ledger",
         "configured model received the genuine private catalogue",
     ],
+    "project-grant": [
+        "ready", "discovered the genuine project grant tool", "revised project grant declined",
+        "discovered the genuine project grant tool", "revised project grant verified",
+        "holding a grant before invoking its discovered contract", "grant blocked after project access was revoked",
+    ],
     "web-background": [
         "ready", "loopback image omitted from safe source list", "unlisted source rejected before a project or Drive write",
     ],
@@ -175,7 +180,7 @@ def main(suite):
         files.mkdir()
         cli(db, files, "migrate", "init")
         cli(db, files, "migrate", "up")
-        users = [dict(signup(), language="en") for _ in range(2)]
+        users = [dict(signup(), language="en") for _ in range(3 if suite == "project-grant" else 2)]
         with candidate(db, files, **settings) as base:
             for user in users:
                 user["uid"] = call(base + "/api", "/register", 201, data=user)["id"]
@@ -186,6 +191,7 @@ def main(suite):
             "files", "landscape", "scope", "sources", "dock", "aloud", "shared-chat",
             "compass-edit", "note-create", "note-delete", "parallel", "web-background",
             "parallel-compact", "board-background", "automation-clock", "steer-recover", "runtime-timeline", "configuration",
+            "project-grant",
         ):
             documents["common"] = program.encode()
             program = Path(__file__).with_name(f"arona_{suite.replace('-', '_')}_peer.py").read_text()

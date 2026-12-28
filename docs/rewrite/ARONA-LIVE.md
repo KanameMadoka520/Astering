@@ -60,6 +60,12 @@ gate126 的加测在已打开的待办列表完成另一任务，目标消失，
 
 排序场景用 60 项，提前加载前两页并在列内向下滚动。隔离模型用真实 `list_view_tasks` 读取当前顺序及版本，再提出将第三页最后一项移到列首。旧 gate123 原本会在审核前返回 `INVALID_TOOL_ARGUMENTS`，见 `${ASTERING_LAB_DIR}/arona-live-board-chromium-2.log`。修复后的普通 gate126 允许审核批准，原列及滚动容器保留，仍加载 50 项，只刷新打开列的第二页。新顺序和回执链接均回读，列表视图独立顺序不变。重载后从保存的新顺序重新显示首批 25 项。见 `${ASTERING_LAB_DIR}/arona-live-board-chromium-3.log` 及同名目录内的截图。该场景复跑时把 `ASTERING_TEST_PROFILE` 改为 `gate126` 或更新候选。
 
+## 审核项目共享权限
+
+.81 的 `frontend/tests/e2e/ai/arona-review.spec.ts` 用脚本验证共享预览由只读改为编辑、生成新操作 ID、范围包含子项目。Gate138 的 Chromium 1440 与模拟触屏 WebKit 320 使用实际项目、独立账号、普通 Rust SSE 和隔离 TLS 模型验证同一操作。预览显示受影响的两个子项目。改动预览之前不可批准，更新后旧 ID 返回 409，第三方账号也无法批准。拒绝后父项目和两个子项目仍不可见。另一个真正批准的对话只写入修订后的编辑权限，一个子项目内可实际新建任务。回执可进入项目共享设置。
+
+在同一浏览器退出并换号时，待审对话返回 403/404，也看不到私有预览。重新登录原账号可以复读同一个待审操作。另一次请求中，项目所有者在合成模型找到写工具后、调用前撤回操作者权限，后续写入返回权限拒绝且不进入审核，拟添加的账号仍不可访问。日志为 `arona-project-grant-live4.log`、`arona-project-grant-live7.out`，各自退出码为 0。WebKit 的早期两次失败记录了窄屏测试从对话直接找账号菜单的错误，最终从站点主页进入真实账号菜单。
+
 ## 插话送达、断流与停止
 
 .81 的 `frontend/tests/e2e/tcy/arona-steering.spec.ts` 验证已确认的指令在刷新前后保留、输入法组合 Enter 不提交、浏览器在美西时区时仍显示 GMT+8，移动端停止能中止模型并保留下一个未发草稿。3.0 继续把未经确认的指令留在当前文档内存，刷新后的交付记录来自服务端。
@@ -107,7 +113,7 @@ export ARONA_EVIDENCE="$ASTERING_LAB_DIR/arona-live-recheck" ENGINE=chromium
 flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu tools/rewrite/arona_live.py tools
 ```
 
-将 `tools` 换为 `branch` 可复跑手动压缩、分支与长回复。使用 gate138 与 `runtime-timeline` 复跑自动压缩、并行调查以及用量归档。使用 `steer` 可复跑插话，`steer-recover` 可复跑停止后取回草稿，`compass` 可复跑星图库，`background` 可复跑项目背景审批，`automation` 可复跑后台写工具。`tasks` 可复跑看板新增、完成及详情删除，`board` 可复跑看板排序，`board-background` 可复跑全页离开后的后台改名。`tasks` 须使用包含已核验删除提示的前端构建。使用 gate138 与 `compass-edit` 复跑星图编辑。该套件的 `ENGINE=webkit` 走中文触屏窄屏。使用 gate138 与 `web-background` 复跑网页来源审批界面和真实来源拒绝。用 `parallel-compact` 复跑会话并发压缩和草稿编辑，Chromium 走英文桌面，WebKit 走中文触屏窄屏。旧版对照使用 `tools/rewrite/lab run python3 -Bu tools/rewrite/arona_legacy.py arona-legacy-compass-recheck compass-edit`。
+将 `tools` 换为 `branch` 可复跑手动压缩、分支与长回复。使用 gate138 与 `runtime-timeline` 复跑自动压缩、并行调查以及用量归档。使用 `steer` 可复跑插话，`steer-recover` 可复跑停止后取回草稿，`compass` 可复跑星图库，`background` 可复跑项目背景审批，`automation` 可复跑后台写工具。`tasks` 可复跑看板新增、完成及详情删除，`board` 可复跑看板排序，`board-background` 可复跑全页离开后的后台改名。`tasks` 须使用包含已核验删除提示的前端构建。使用 gate138 与 `compass-edit` 复跑星图编辑。该套件的 `ENGINE=webkit` 走中文触屏窄屏。使用 gate138 与 `web-background` 复跑网页来源审批界面和真实来源拒绝，使用 `project-grant` 复跑项目共享权限审核。用 `parallel-compact` 复跑会话并发压缩和草稿编辑，Chromium 走英文桌面，WebKit 走中文触屏窄屏。旧版对照使用 `tools/rewrite/lab run python3 -Bu tools/rewrite/arona_legacy.py arona-legacy-compass-recheck compass-edit`。
 
 ## .81 浏览器用例覆盖核对
 
@@ -121,7 +127,7 @@ flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu
 | E008 | [看板联测](ASSISTANT-BOARD.md) 中应用级改名经实际工具执行，保留看板栏目节点。`arona-board-chromium-2.log` 验证从全页返回看板后卡片只出现一次。`arona-live-tasks-chromium-4.log` 验证新增后双分页局部刷新、完成后移到完成列及离开待办列表、打开详情时删除和普通 403/404 保持通用提示。`arona-parallel-live{3,4}.log` 在 Chromium 1440、触屏 WebKit 390 同时运行两个真正的服务端回合，A 拒绝跨项目写入并完成范围内改名与完成，B 正在流式回复且有独立草稿。返回 B 的同名任务，A 后台写入及重新查看两份历史后，B 的任务详情和看板零重读，原详情节点、草稿和两份结果仍独立。 `arona-parallel-compact-live{1,2}.log` 验证 A 真实压缩时保留并继续编辑草稿，键盘不会发请求，B 同时产生回复，A 压缩完成后原输入节点提交并使用自己的摘要。`arona-task-completion-reads{3,4}.log` 在 Chromium 和 WebKit 的 1440 桌面各核对新增和完成都只读一次栏目首屏集合及一次已加载的第二页。真正完成的旧对话包含新增、完成及删除回执，在另存任务编辑后冷开该历史，任务、项目和标签零重读，新编辑和原详情节点保留。`arona-board-background-live{3,4}.log` 验证从全页返回原项目且从未打开浮窗，真实后台改名在最终答复前已经显示，只读取一次首屏集合，零历史目录请求。 | .81 的并行会话与回执原用例使用夹具。新版 Gate138 行为使用私网隔离模型、真实 SSE 和任务 API。 |
 | E009 | `arona-reading-chromium-6.log`、`arona-review-chromium-1.log`、`arona-live-branch-chromium-2.log` 验证 320/390 窄屏审核、模拟键盘仅缩小可见视口、长流式正文、输入节点和草稿。 | 768 横屏、浮窗软键盘、每种对话框遮挡未读和历史前进组合仍待复验。实机软键盘和触摸还需设备测试。 |
 | E010 | `arona-note-off-live{2,3}.log` 核对新草稿真实只读、笔记默认关闭、提示词目录排除六个笔记工具、直接读写被拒，随后实际拒绝与批准 `create_note`，空库实时出一条，未重载。`arona-note-update-after-delete1.log` 真实执行 `update_note` 并保护草稿。`arona-note-delete-live{3,4}.log` 两引擎真实执行 `delete_note`，验证禁用工具、审核、干净与有未提交文字的编辑器、延迟回执、邻笔记及换号。 | 旧版浏览器原用例的模型审批为夹具。新版验收使用真实工具及隔离的私网 TLS 模型。 |
-| E011 | `arona-review-chromium-1.log` 验证 1440/320 栏目删除预览、访问权限修订和批准按钮。`arona-live-background-chromium-3.log` 验证实际附件在 1440 审批写入并核对网盘字节，320 拒绝后背景仍为空。 `arona-web-background-live{3,4}.log` 验证 Chromium/WebKit 1440/320 的网页图片快照、来源域名、批准或拒绝及零外部请求，并在普通模型链路真实拒绝回环来源和未知来源 ID。 | 普通网页成功取回由 Rust 应用级网络替身覆盖。隔离浏览器中的实际图片写入使用上传原件。 |
+| E011 | `arona-review-chromium-1.log` 验证 1440/320 栏目删除预览、访问权限修订和批准按钮。`arona-live-background-chromium-3.log` 验证实际附件在 1440 审批写入并核对网盘字节，320 拒绝后背景仍为空。 `arona-web-background-live{3,4}.log` 验证 Chromium/WebKit 1440/320 的网页图片快照、来源域名、批准或拒绝及零外部请求，并在普通模型链路真实拒绝回环来源和未知来源 ID。`arona-project-grant-live4.log`、`arona-project-grant-live7.out` 验证真实项目权限预览修订、旧 ID 拒绝、同页换号和登录回来、批准后继承及运行中撤权拦截。 | 普通网页成功取回由 Rust 应用级网络替身覆盖。隔离浏览器中的实际图片写入使用上传原件。 |
 | E012 | `arona-board-chromium-2.log` 在 1440/390 确认标题排序不跳变，点手动顺序后保留搜索词，并核对真实排序旧版本 409。`arona-board-narrow-live1.log`（中文 WebKit 390，模拟触屏）和 `arona-board-narrow-live2.log`（Chromium 1440）通过 gate138 真审批，60 项末项移到首位，保留原栏目、两页和滚动位置，只读取目标栏第二页一次，重载仍用新顺序且独立列表顺序不变。 | 旧版浏览器的排序写入走真实资源接口，对话回执为夹具。新版两宽使用普通服务真实工具和私网合成模型。 |
 | E013 | `arona-timeline-chromium-3.log` 验证图片回执正反例、活动与最终外链、浮窗站内跳转及真实删除后原件保留。`conversations-tape-{chromium,webkit}-new2.log` 验证长回复节点、选区和横滚。`arona-runtime-timeline-live{6,7}.log` 验证真实自动压缩、只读并行调查、失败回执、用量各计一次和重载留存，同时展开的详情无遮挡。 | 自动压缩的图片引用计数另验。新版呈现常规资料来源链接。提供方搜索卡片的原始 SVG、HTML 与私有推理保持不可见。 |
 | E014 | `arona-legacy-ui2.log` 在 .81 保存并重开三个独立工具模块的选择。`arona-profiles-chromium-1.log` 在 1440/390 验证新版读取相应目录及实际发出的请求。`arona-live-tools-chromium-5.log` 在仅授权笔记时真正写入一条修订。`arona-compass-edit-live{3,4}.log` 在中文 390 和 1440 验证星图只读、只读情况下拒绝直接写入、切到写入模板并经过审核，以及对另一帐号私有记录的读写拒绝。 | 其他目录权限的普通模型调用没有逐一组合。 |
