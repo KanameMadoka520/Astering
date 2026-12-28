@@ -39,6 +39,8 @@ export function directory(session: Session, scope: Scope, page: number, q: strin
 			session.check()
 			return data
 		},
+		// Read badges may change in another tab without starting a local stream.
+		refetchOnWindowFocus: 'always' as const,
 		gcTime: 30000,
 	}
 }

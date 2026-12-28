@@ -79,7 +79,7 @@ flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu
 | E012 | `arona-board-chromium-2.log` 在 1440/390 确认标题排序不跳变，点手动顺序后保留搜索词，并核对真实排序旧版本 409。`arona-live-board-chromium-3.log` 以普通 gate126 服务验证真实排序审批、保留已加载两页和滚动位置。 | 真实审批双分页用例为 Chromium 1440。旧用例另有窄屏中文组合。 |
 | E013 | `arona-timeline-chromium-3.log` 验证图片回执正反例、活动与最终外链、浮窗站内跳转及真实删除后原件保留。`conversations-tape-{chromium,webkit}-new2.log` 验证长回复节点、选区和横滚。 | 新版呈现常规资料来源链接。提供方搜索卡片的原始 SVG、HTML 与私有推理保持不可见。 |
 | E014 | `arona-profiles-chromium-1.log` 验证 1440/390 保存后重开，并核对可用工具目录和实际发出的请求。`arona-live-tools-chromium-5.log` 验证只授权笔记工具时发生真实笔记修改。`arona-compass-edit-live2.log` 验证只读的发现和直接调用限制、切换写入后的明确审批及另一账号私有记录的读写拒绝。 | 中文 390 的星图读/写切换和其他目录组合的普通模型调用仍未逐个执行。 |
-| E015 | `arona-reading-chromium-6.log` 在 1440/390 实测后台未读、过期回执 409、一次回执故障后恢复。`arona-live-tools-chromium-5.log` 在 390 确认正常回复后台到达、返回后阅读才清除。 | 不同遮挡层、不同引擎的后台流式成功路径还未逐项复跑。 |
+| E015 | `arona-reading-chromium-6.log` 在 1440/390 实测后台未读、过期回执 409、一次回执故障后恢复。`arona-live-tools-chromium-5.log` 在 390 确认正常回复后台到达、返回后阅读才清除。Chromium 与 WebKit 也复验了弹窗遮挡及另一标签已读后的历史角标。 | 标签页可见性由测试驱动。见 [横屏、未读与遮挡](ARONA-LANDSCAPE.md)。 |
 | E016 | `conversations-browser-chromium-speech-review2.log`、`conversations-browser-webkit-switch9.log` 与 [语音复验](VOICE.md) 含合成录音、实际 AudioWorklet、套接字、草稿、后台释放及换号组合。 | .81 的手势取消、权限拒绝、自动清理与编辑竞争、朗读和蓝牙设备组合未逐项重演。当前未测实体设备与真实模型。 |
 | E063 | `arona-files-{chromium,webkit}-8.log` 核对实际网盘引用、ZIP 原字节和打印文档。Chromium 生成实际 PDF 并检查嵌入图片。`arona-timeline-chromium-3.log` 进一步验证删除会话后原件保留。 | WebKit 验到应用打印文档，系统打印窗口和 Android 打印宿主另需设备验证。 |
 | E064 | `arona-live-branch-chromium-2.log` 核对真正的摘要、分支、模型 503 同回合重试和长答。`arona-reading-chromium-6.log` 验证摘要失败保存历史。[规模检查](CONVERSATION-SCALE.md) 审核深历史和窗口尺寸。 | 创建中的二次输入、代理返回 HTML、旧移动初访、按键逐项管理及完整权限组合仍缺同一候选的回归矩阵。历史私有推理保持不公开。 |

@@ -9,3 +9,9 @@
 - E013。提供者通过额外字段送来合成私有标记，服务器会话接口和界面均无标记。普通长回答正常保存和渲染。旧版的 `arona-timeline.spec.ts` 允许展开提供者私有思维字段，此能力不对外提供。工具阶段与安全回执仍由 [组合工具与审批](ARONA-SCOPE.md) 等专项持续核对。
 
 `arona-unread-webkit1.log` 和 `.exit` 使用 gate138、桌面 WebKit 768 × 390 与 `model-mobile-ui2` 重跑上述五层弹窗，退出码为 0。可见性事件仍由测试驱动，服务端流与回执保持实际。两组对应旧版 `arona-mobile-layout.spec.ts` 的横屏阈值和弹窗，另覆盖 `arona-unread.spec.ts` 对后台回复的读取门槛。实体设备旋转、触屏和软键盘需独立验证。
+
+## 另一标签阅读后更新历史角标
+
+`arona-unread-base2.log` 在 gate138 / `model-mobile-ui2-web` 复现读取回执已写入服务端、历史列表仍显示未读。测试从历史列表点选另一会话，留下一份未发送草稿，同一帐号在第二标签读完已后台完成的回复，第一个标签在历史缓存仍有效时返回。旧构建的角标在三秒内仍显示未读，退出码为 1。
+
+`arona-unread-live4.log`（Chromium 1440 × 900）和 `arona-unread-live3.log`（模拟触屏的 WebKit 390 × 900）在相同 Rust 构建和 `arona-unread-ui1` 上均退出 0。启用的历史查询在回到可见标签后重新读取，按原搜索词返回，清除已读条目的角标，当前会话和输入草稿保持不变。服务端从合法标签只收到一个携带最新回复编号的回执；另一独立帐号的回执请求被拒。测试驱动可见性事件，使用真实站点、SSE、历史查询与回执。模型端是私网 TLS 替身。`arona-unread-ui1-bundle.exit` 与 `arona-unread-ui1-type.exit` 均为 0。
