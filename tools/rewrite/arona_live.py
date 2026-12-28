@@ -48,6 +48,7 @@ CHECKPOINTS = {
         "the continued segment reused both findings",
     ],
     "site-menu": ["ready"],
+    "first-visit": ["ready", "first visit chat received its draft"],
     "chat-navigation": [
         "ready", "returned the link to the second conversation", "returned the link to the first conversation",
     ],
@@ -59,6 +60,9 @@ CHECKPOINTS = {
     "steer": [
         "ready", "original model stream held for steering",
         "ordered instructions each reached the model once",
+    ],
+    "steer-retry": [
+        "ready", "original model stream held for steering", "ordered instructions each reached the model once",
     ],
     "steer-recover": [
         "ready", "original model stream held for steering", "stopping the turn closed the TLS model stream",
@@ -76,6 +80,7 @@ CHECKPOINTS = {
         "reviewed fixture card completion", "verified fixture card completion",
         "reviewed fixture card deletion", "verified fixture card deletion",
     ],
+    "file-access": ["ready", "one owner-authorized history image reached the model"],
     "write-retry": [
         "ready", "discovered real task creation", "proposed a reviewable task creation",
         "received a single verified task creation before the failure", "resumed with the same verified task receipt",
@@ -120,6 +125,8 @@ CHECKPOINTS = {
     "history": ["ready", "first checkpoint", "original model stream held for steering"],
     "unread": ["ready", "original model stream held for steering"],
     "unread-race": ["ready", "first main reply", "held second main reply", "held separate conversation reply"],
+    "long-unread": ["ready", *[f"saved historic turn {index}" for index in range(1, 13)],
+                    "new long reply started", "new long reply reached its conclusion"],
     "note-delete": [
         "ready", "off delete tool hidden", "off direct deletion denied",
         "clean delete tool visible", "clean verified deletion",
@@ -257,13 +264,14 @@ def main(suite):
         secret = secrets.token_hex(32)
         documents = {"token": secret.encode()}
         program = PEER.read_text()
-        model_suite = "scope" if suite in ("module-revision", "module-drift") else suite
+        model_suite = {"module-revision": "scope", "module-drift": "scope", "file-access": "files",
+                       "first-visit": "chat-navigation"}.get(suite, suite)
         if model_suite in (
             "files", "pdf", "landscape", "scope", "sources", "dock", "aloud", "shared-chat",
             "compass-edit", "note-create", "note-delete", "parallel", "web-background",
             "parallel-compact", "board-background", "automation-clock", "steer-recover", "runtime-timeline", "configuration",
             "project-grant", "segment-profile", "unread-race", "list-order", "column-delete", "chat-navigation",
-            "output-speed", "voice-file", "write-retry",
+            "output-speed", "voice-file", "write-retry", "long-unread",
         ):
             documents["common"] = program.encode()
             program = Path(__file__).with_name(f"arona_{model_suite.replace('-', '_')}_peer.py").read_text()
@@ -273,7 +281,7 @@ def main(suite):
                 id=CONNECTION, name="Isolated model", model="arona-lab", kind="chat",
                 protocol="openai-chat", base_url=BASE, api_key=secret,
             )
-            if suite in ("background", "files", "pdf", "landscape"):
+            if suite in ("background", "files", "file-access", "pdf", "landscape"):
                 connection["input_types"] = ["text", "image"]
             if suite in ("sources", "web-background"):
                 connection["web_search_protocol"] = "openai-chat"

@@ -114,6 +114,12 @@ Chromium 1440 和 320 像素各用正常上传入口把合成 PNG 发送到独�
 
 .81 的 `frontend/tests/e2e/ai/arona-review.spec.ts` 对普通网页图片使用合成审批快照。Gate138 的 `arona-web-background-live{3,4}.log` 用 Chromium 和 WebKit 复验同样的界面：1440 核对本地 JPEG、来源域名、原尺寸、批准前无回执及批准后的两个链接，320 还检查伪装成预览的远端地址不会加载、拒绝后无回执。浏览器内的审批快照与回执由脚本提供，真实项目和网盘均保持为空。相同两轮在普通 Rust 服务另用隔离 TLS 模型确认，即便模型配置可搜索，回环链接也不会进入候选列表，尝试写入无来源 ID 得到 `RESOURCE_UNAVAILABLE`。真实 SSE 正常完成，没有审批、背景或网盘写入。网页图片下载未接入实验室的模型专用地址，复验没有发公网请求。
 
+### 两条插话失败后按原编号逐条重试
+
+`$L/arona-steer-retry-live2.{log,exit}`（Chromium 390）与 `live3`（WebKit 320）在 `pw213` 和 gate196 上均退出 0。模拟中介分别在两条文本的首次请求进入 Rust 之前中断。第一条未得到确认时，后到的插话仍排队，新草稿可继续编辑。显式重试第一条后，才尝试第二条。再次失败后手动重试第二条。两次重试均复用原回合编号、原请求编号和原正文。真实服务端各确认一次，隔离 TLS 模型按原顺序收到两条，保留后写的未发稿。浏览器 Web Storage 中没有三份正文。
+
+对应 `.81` 的 `arona-steering.spec.ts:247`。旧版在重载后还能恢复尚未确认的正文。3.0 默认将其留在当前文档并在刷新前提示，允许留在页面内重试。独立的停止后取回和跨标签已确认记录复验见上文。首轮 `live1` 退出 1，测试误把所属回合编号当成单条服务端回执字段。修正后分别核对请求中的回合编号和实际回合中的回执。
+
 ## 后台自动化遵守保存的写入范围
 
 Chromium 1440 像素在自动化页点击立即运行，确认服务端已开始后离开页面。释放隔离模型后，正常 Rust 作业执行通过真实工具发现与 `create_task`，只在已保存范围的项目创建一个任务。回看运行历史可跳到实际会话，任务编号与同一工具回执一致。另一次运行以相同的写入配置尝试另一个本人可管理的项目，工具返回 `TOOL_PERMISSION_DENIED`，没有增加任务。另一合成账户也无法查看自动化。此场景使用手动触发真正的后台作业。到期调度和重复触发独立见 [自动化契约](AUTOMATION-CHECKS.md)。日志为 `${ASTERING_LAB_DIR}/arona-live-automation-chromium-1.log`，同名目录内有运行状态和执行回执截图。
@@ -121,6 +127,12 @@ Chromium 1440 像素在自动化页点击立即运行，确认服务端已开始
 gate126 的同一流程在自动化详情可操作后立即点击运行。真实服务已接受请求，但第一个或第二个运行可能在模型收到任何请求前结束。已观察到 `interrupted`（分配了会话，尚未保存回合）和 `failed`（回合错误为 `CONNECTION_UNAVAILABLE`）。前者出现在自动化列表、详情和两种回执读取重叠时，也可在从自动化回执进入会话、再打开另一计划时复现。仅在实验对照中等待页面正在发出的读取结束后点击，两个运行均完成。纯 API 依次运行两个计划也通过。浏览器记录为 `${ASTERING_LAB_DIR}/arona-live-126-automation-pressure{2,4}.log`、`${ASTERING_LAB_DIR}/arona-live-126-automation-diagnostic.log` 和 `${ASTERING_LAB_DIR}/arona-automation-settle4.log`，纯 API 对照为 `${ASTERING_LAB_DIR}/arona-automation-api2-both.log`。
 
 普通 gate127 修复后沿用相同的前端构建，连续三次在详情可操作时立即点击，每次建立独立数据库。六次点击均观察到四个自动化读取重叠。每次授权运行离开页面后恰好创建一个任务，另一运行保存 `TOOL_PERMISSION_DENIED` 回执，范围外项目仍为空。三次模型调用记录均完整。见 `${ASTERING_LAB_DIR}/arona-live-127-automation-three.log` 及 `arona-live-127-automation-chromium-{1,2,3}.log`。复跑此压力场景使用 gate127 或更新候选。
+
+## 首次访问首页后的窄屏发送
+
+`${ASTERING_LAB_DIR}/arona-first-visit-live2.{log,exit}`（Chromium 320）和 `live3`（WebKit 390）均退出 0。使用 `pw213`、gate196、独立新账户和隔离 TLS 模型。首页正常显示安装帮助。经移动站点菜单进入阿罗娜，无整页导航，安装提示也不占用输入区。触屏输入时 Enter 新增一行，Ctrl+Enter 恰好提交一次，真实服务端保存首轮用户消息和完成回合。截图在日志同名目录。
+
+对应 `.81` 的 `assistant-chat.spec.ts:376`。旧断言缩窄桌面浏览器，按 Enter 即发出。首轮 `arona-first-visit-live1` 退出 1，实际触屏模式保留了换行。复验断言同时验证了换行和键盘提交。浏览器未触发系统安装窗口。使用 `first-visit` 复跑。
 
 ## 复跑
 

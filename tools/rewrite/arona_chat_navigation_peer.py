@@ -11,6 +11,10 @@ common = runpy.run_path("common")
 
 class ChatNavigationPeer(common["Peer"]):
     def branch_request(self, request, messages, prompt):
+        if prompt == "First visit draft.":
+            print("first visit chat received its draft", flush=True)
+            self.reply(request, "The first chat reply is ready.")
+            return True
         fixture = re.fullmatch(r"Link to the (first|second) conversation ([0-9a-f-]{36})\.", prompt)
         if not fixture:
             return False
