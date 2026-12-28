@@ -4,6 +4,7 @@
 	import { pages, isPage } from './pages'
 	import PageOpening from './PageOpening.svelte'
 	import Activity from '../instruments/Activity.svelte'
+	import AddHome from '../instruments/AddHome.svelte'
 	import Confirmation from '../notifications/Confirmation.svelte'
 	import PendingRead from './PendingRead.svelte'
 	import { projectsRead } from '@sdk/sdk.gen'
@@ -218,6 +219,7 @@
 	// Do not mount a hidden duplicate of either navigation tree. Opening the
 	// native dialog is synchronous so its focusable descendants already exist.
 	const mobile = new MediaQuery('max-width: 840px')
+	const phone = new MediaQuery('max-width: 767px')
 	let showLinks = $state(false)
 	let showOptions = $state(false)
 	function openMenu() {
@@ -786,7 +788,9 @@
 {#if !masked && !session.guest}
 	<PageOpening bind:this={routeGate} {nav} {zh} signal={session.signal} />
 {/if}
-<Release {nav} {zh} enabled={online && !session.guest && !masked} />
+<Release {nav} {zh} enabled={online && !session.guest && !masked}>
+	{#if home && phone.current && !session.deviceSid}<AddHome {zh} />{/if}
+</Release>
 {#if meter.detailed}
 	{#await openView('instruments/Status', () => import('../instruments/Status.svelte'))}
 		<div role="status">{zh ? '正在打开负载详情…' : 'Opening server metrics…'}</div>
@@ -1188,6 +1192,7 @@
 				</select>
 			</label>
 			<button class="action" onclick={language}><Languages size={18} />{zh ? 'English' : '简体中文'}</button>
+			{#if !session.deviceSid && !session.guest && !masked}<AddHome {zh} settings />{/if}
 			{#if !masked}
 				<hr />
 				<p>{name}</p>

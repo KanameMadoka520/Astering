@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer, request } from 'node:http'
 
-export async function viewOrigin(target) {
+export async function viewOrigin(target, build) {
 	assert.match(target, /^http:\/\/127\.0\.0\.1:\d+$/)
 	assert.match(process.env.LAB_DATABASE, /^rehearsal_[0-9a-f]{12}_b$/)
 	assert.ok(!process.env.DATABASE_URL)
@@ -40,6 +40,16 @@ export async function viewOrigin(target) {
 	server.on('request', (req, res) => {
 		if (!allowed(req)) return res.writeHead(403).end()
 		const path = req.url.split('?', 1)[0]
+		if (build && req.method === 'GET' && (path === '/sw.js' || path === '/web-version.json')) {
+			const body = path === '/sw.js' ? build.worker : build.marker
+			if (body) {
+				res.writeHead(200, {
+					'cache-control': 'no-store',
+					'content-type': path === '/sw.js' ? 'text/javascript' : 'application/json',
+				})
+				return res.end(body)
+			}
+		}
 		if (req.method === 'GET' && stage?.match.test(path)) {
 			stage.hits++
 			if (stage.hits <= stage.unavailable) {

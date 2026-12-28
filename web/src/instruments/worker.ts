@@ -6,6 +6,22 @@ export function installWorker() {
 		const sw = navigator.serviceWorker
 		try {
 			const registration = await sw.register('/sw.js', { scope: '/', updateViaCache: 'none' })
+			const announce = () => document.dispatchEvent(new Event('astering:worker-changed'))
+			const watch = () => {
+				const worker = registration.installing
+				if (worker) {
+					const change = () => {
+						if (worker.state !== 'installed' && worker.state !== 'redundant' && worker.state !== 'activated')
+							return
+						worker.removeEventListener('statechange', change)
+						announce()
+					}
+					worker.addEventListener('statechange', change)
+				}
+				if (registration.waiting) announce()
+			}
+			registration.addEventListener('updatefound', watch)
+			watch()
 			// An installed worker can have a matching scope without controlling this
 			// navigation. Only an already active copy of this bundle can reclaim it.
 			const active = registration.active
@@ -30,11 +46,44 @@ export function installWorker() {
 // Activating only changes the public cache. Other tabs keep their documents.
 export async function waitingWorker() {
 	if (!('serviceWorker' in navigator)) return
+	let timer: number | undefined
 	try {
-		const registration = await navigator.serviceWorker.getRegistration('/')
+		const registration = await Promise.race([
+			navigator.serviceWorker.getRegistration('/'),
+			new Promise<undefined>((resolve) => (timer = window.setTimeout(resolve, 1200))),
+		])
 		const worker = registration?.waiting
-		if (worker?.scriptURL === new URL('/sw.js', location.origin).href) return worker
+		if (worker?.state === 'installed' && worker.scriptURL === new URL('/sw.js', location.origin).href)
+			return worker
 	} catch {
 		// Browser with storage disabled. Reload after checking drafts normally.
+	} finally {
+		clearTimeout(timer)
 	}
+}
+
+// Only query the browser's real registration, never an object supplied by a
+// DOM event. A waiting worker is allowed to activate solely by explicit click.
+export function workerVersion(worker: ServiceWorker, signal: AbortSignal) {
+	return new Promise<string | undefined>((resolve) => {
+		if (signal.aborted || typeof MessageChannel === 'undefined') return resolve(undefined)
+		const channel = new MessageChannel()
+		const stop = () => finish()
+		const timer = setTimeout(stop, 1200)
+		function finish(version?: string) {
+			clearTimeout(timer)
+			signal.removeEventListener('abort', stop)
+			channel.port1.close()
+			resolve(version)
+		}
+		channel.port1.onmessage = ({ data }) =>
+			finish(typeof data?.version === 'string' ? data.version : undefined)
+		channel.port1.onmessageerror = stop
+		signal.addEventListener('abort', stop, { once: true })
+		try {
+			worker.postMessage('getVersion', [channel.port2])
+		} catch {
+			finish()
+		}
+	})
 }
