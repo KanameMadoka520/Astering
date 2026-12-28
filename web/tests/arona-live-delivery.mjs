@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { base, browser, chats, english, evidence, login, sameOrigin, users } from './arona-flow-lab.mjs'
+import { api, base, browser, chats, english, evidence, login, sameOrigin, users } from './arona-flow-lab.mjs'
 
 const context = await browser.newContext({
 	baseURL: base,
@@ -52,14 +52,40 @@ try {
 		if (request.method() === 'POST' && request.url() === base + path + '/steer')
 			steering.push(request.postDataJSON().message)
 	})
+	let modelFault = true
+	await page.route(base + api + '/ai/settings', (route) => {
+		if (modelFault && route.request().method() === 'GET')
+			return route.fulfill({
+				status: 403,
+				contentType: 'text/html',
+				body: `<html><body>${htmlMarker}</body></html>`,
+			})
+		return route.fallback()
+	})
 	await page.goto(base + '/ai?chat=' + id)
 	const form = page.locator('input[autocomplete=username]')
-	await form.or(field).first().waitFor()
+	const reloadModels = page.getByRole('button', { name: 'Reload models', exact: true })
+	await form.or(reloadModels).first().waitFor()
 	if (await form.isVisible()) {
 		await form.fill(users[0].username)
 		await page.locator('#password').fill(users[0].password)
 		await page.locator('button[type=submit]').click()
 	}
+	await expect(reloadModels).toBeVisible()
+	await page.setViewportSize({ width: 320, height: 844 })
+	const diagnosis = page.getByText('Could not load model settings.', { exact: true })
+	await expect(diagnosis).toBeVisible()
+	await expect(page.getByText('HTTP 403 · /api/v2/ai/settings', { exact: true })).toBeVisible()
+	await expect(page.locator('body')).not.toContainText(htmlMarker)
+	assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+	await page.setViewportSize({ width: 390, height: 844 })
+	modelFault = false
+	await reloadModels.click()
+	await expect(diagnosis).toHaveCount(0)
+	await expect(field).toBeVisible()
+	console.log(
+		'PASS model settings HTTP 403 reports safe metadata, then Reload models recovers the normal composer',
+	)
 	await writeFile(mode, 'hold-steer')
 	await field.fill(prompt)
 	await send.click()

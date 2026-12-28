@@ -589,6 +589,14 @@
 			</button>
 		</div>
 	{/if}
+	{#if services.isError && !services.data}
+		<div class="ar-warning" role="status">
+			<span>{zh ? '无法加载模型设置。' : 'Could not load model settings.'}</span>
+			{#if services.error instanceof Failure}
+				<small>HTTP {services.error.status} · /api/v2/ai/settings</small>
+			{/if}
+		</div>
+	{/if}
 	{#if draft.failure && !review?.open}
 		<div class="ar-warning" role="alert">
 			{draft.failure}<button
