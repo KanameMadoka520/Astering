@@ -14,6 +14,15 @@ const result: Resolution = {
 }
 
 describe('one-turn clarification', () => {
+	it('answers by exact title inside the offered set without assuming intent from a question', () => {
+		expect(answerSelection('Green school', result, true)).toEqual({ kind: 'pick', index: 1 })
+		expect(answerSelection('green SCHOOL?', result, true)).toEqual({ kind: 'clarify' })
+		expect(answerSelection('Green school', { ...result, prompt: 'more' }, true)).toEqual({ kind: 'clarify' })
+		expect(
+			answerSelection('Green school', { ...result, choices: [...result.choices, result.choices[1]] }, true),
+		).toMatchObject({ kind: 'subset', choices: [result.choices[1], result.choices[1]] })
+		expect(answerSelection('Green school', result, false)).toBeUndefined()
+	})
 	it.each([
 		['最后一个', 2],
 		['倒数第二篇吧', 1],

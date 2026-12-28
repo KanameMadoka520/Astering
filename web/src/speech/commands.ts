@@ -298,7 +298,7 @@ export class Navigator {
 		if (cmd.kind === 'decline') return { kind: 'declined' }
 		if (cmd.kind === 'restate') return { kind: 'restate' }
 		if (cmd.kind === 'blocked' || cmd.kind === 'invalidDate') return { kind: cmd.kind }
-		const answer = answerSelection(text, prior)
+		const answer = answerSelection(text, prior, cmd.kind === 'match')
 		if (answer) trace?.via('selection')
 		if (prior?.choices.length && (answer || cmd.kind === 'confirm' || cmd.kind === 'pick'))
 			confirmed = this.pending || text
@@ -406,6 +406,24 @@ export class Navigator {
 				}
 				default:
 					return { kind: 'clarify' }
+			}
+		}
+		const filter = prior?.narrowDocument?.lookup
+		if (filter) {
+			const name =
+				cmd.kind === 'match'
+					? cmd.name
+					: cmd.kind === 'open' && cmd.target.page === 'note' && !cmd.target.focus
+						? cmd.target.subject
+						: undefined
+			if (name) {
+				// Keep the account date, source and recording window on a follow-up.
+				// Do not send a private title to a model or expand to a site search.
+				return target({
+					page: 'notes',
+					lookup: { ...filter, topic: name },
+					focus: prior?.narrowDocument?.focus,
+				})
 			}
 		}
 		const alias = aliasTarget(options.aliases.filter(safeAlias), text)

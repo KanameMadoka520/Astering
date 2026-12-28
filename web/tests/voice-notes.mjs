@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 
 // Session and all notes use real disposable backend records. Text entry
 // starts after ASR, without model or microphone access.
-export async function spokenNotes({ page, api, base, width, zh, legacy, expect, inside, shot }) {
+export async function spokenNotes({ page, api, me, base, width, zh, legacy, expect, inside, shot, lookup }) {
 	const panel = page.locator(legacy ? '[data-navigation-panel]' : 'dialog.voice-unit')
 	const field = legacy
 		? page.locator('[data-navigation-input]')
@@ -49,6 +49,11 @@ export async function spokenNotes({ page, api, base, width, zh, legacy, expect, 
 			.filter({ hasText: legacy ? /./ : /连续|Continuous/i })
 			.last()
 			.click()
+	}
+	if (lookup) {
+		await checkRecordings({ page, api, base, me, legacy, send, panel, expect, shot, article, active, zh })
+		assert.deepEqual(writes, [])
+		return
 	}
 	const content = '# Reading\n\n' + 'Long article with a private draft.\n\n'.repeat(100)
 	const create = (title, pinned = false) => api('/notes', { title, content, pinned })
@@ -120,4 +125,156 @@ export async function spokenNotes({ page, api, base, width, zh, legacy, expect, 
 		await shot('page-two')
 	}
 	assert.deepEqual(writes, [])
+}
+
+async function checkRecordings({
+	page,
+	api,
+	base,
+	me,
+	legacy,
+	send,
+	panel,
+	expect,
+	shot,
+	article,
+	active,
+	zh,
+}) {
+	const today = new Date().toISOString().slice(0, 10)
+	const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10)
+	await api('/user/settings/general', { ...me.settings, timezone: 'UTC' }, 'PATCH')
+	assert.equal((await api('/user')).settings.timezone, 'UTC')
+	const titles = ['Blue classroom', 'Green classroom']
+	const [blue, green] = [
+		await api('/notes', { title: titles[0], content: 'Blue' }),
+		await api('/notes', { title: titles[1], content: 'Green' }),
+	]
+	const requests = []
+	page.on('request', (req) => {
+		const url = new URL(req.url())
+		if (url.pathname.startsWith('/api/'))
+			requests.push({ path: url.pathname, text: url.href, method: req.method() })
+	})
+	const choices = panel.locator(legacy ? '[data-navigation-choice]' : 'ol li button')
+	const first = choices.first()
+	const selected = async (n) => {
+		const name = await choices
+			.nth(n)
+			.locator(legacy ? 'strong' : 'span')
+			.evaluate((e) => e.firstChild.textContent.trim())
+		assert.ok(titles.includes(name))
+		return name
+	}
+	await page.goto(base + '/')
+	await send('打开我今天写的笔记')
+	await expect(choices).toHaveCount(2)
+	await expect(first.locator('small')).toContainText(today)
+	const second = await selected(1)
+	await shot('today')
+	await send('不是第一个，是第二个')
+	await expect(active).toContainText(second)
+	await send('今天的笔记')
+	await expect(choices).toHaveCount(2)
+	await send('Green classroom')
+	await expect(active).toContainText('Green classroom')
+	await expect(page).toHaveURL((url) => url.pathname === '/notes/' + green.id)
+	if (!legacy) {
+		const initial = page.waitForRequest((req) => new URL(req.url()).pathname === '/api/v2/notes/lookup')
+		await send('今天创建的笔记')
+		await expect(choices).toHaveCount(2)
+		const original = (await initial).postDataJSON()
+		assert.equal(original.time_field, 'created')
+		assert.equal(original.date_from, today)
+		const offset = requests.length
+		const reply = page.waitForRequest((req) => new URL(req.url()).pathname === '/api/v2/notes/lookup')
+		await send('Blue')
+		const scope = (await reply).postDataJSON()
+		assert.deepEqual(scope, { ...original, q: 'Blue' })
+		await expect(active).toContainText('Blue classroom')
+		assert.ok(!requests.slice(offset).some((r) => /\/(tasks|projects|ai|compass)(\/|$)/.test(r.path)))
+		await send('今天的笔记')
+		await expect(choices).toHaveCount(2)
+		await send('Green classroom')
+		await expect(active).toContainText('Green classroom')
+	}
+	await send('昨天录的笔记')
+	await expect(panel.locator(legacy ? '.nav-prompt' : '.v-output')).toContainText(
+		/No matching|No match|没有|未找到|没找到|找不到/i,
+	)
+	await expect(choices).toHaveCount(0)
+	await expect(active).toContainText('Green classroom')
+	await send('打开今天写的笔记的原始转录')
+	await expect(choices).toHaveCount(2)
+	const wanted = await selected(1)
+	await send('第二个')
+	await expect(active).toContainText(wanted)
+	const transcript = page.locator(legacy ? '.notes-workspace__transcript' : '.panels.source .transcript')
+	await expect(transcript).toBeVisible()
+	if (zh) await expect(article).toBeHidden()
+	await send('打开笔记《Blue classroom》的正文')
+	await expect(article).toBeVisible()
+	await expect(article).toHaveValue('Blue')
+	const segment = async (id, hour, text) =>
+		api('/notes/' + id + '/segments/import', {
+			client_id: crypto.randomUUID(),
+			text,
+			start_ms: 0,
+			end_ms: 900,
+			recording_offset_ms: 0,
+			recording_id: crypto.randomUUID(),
+			recording_started_at: yesterday + 'T' + hour + ':15:00Z',
+			timezone: 'UTC',
+		})
+	await segment(blue.id, '09', '基础力学第一讲')
+	await segment(blue.id, '14', '新内容')
+	await segment(blue.id, '15', '基础力学第二讲')
+	await segment(green.id, '20', '年度考核')
+	await segment(blue.id, '10', '晚到的分句')
+	await send('昨天下午我说到基础力学的那段录音')
+	const highlight = page.locator(legacy ? '[data-transcript-match]' : '.transcript .row.match')
+	await expect(highlight).toContainText('基础力学第二讲')
+	if (!legacy) {
+		await expect(page.locator('[data-voice-section="transcript"] .digits')).toHaveText('4')
+		await expect(active.locator('small span')).toHaveText('4')
+	}
+	await expect(highlight).toBeInViewport({ ratio: 0.95 })
+	await expect
+		.poll(() =>
+			highlight.locator('p').evaluate((p) => {
+				const r = p.getBoundingClientRect()
+				return document.elementFromPoint(r.left + 18, r.top + r.height / 2) === p
+			}),
+		)
+		.toBe(true)
+	await shot('matched')
+	await expect(
+		page.locator(legacy ? '.note-transcript input:checked' : '.transcript input:checked'),
+	).toHaveCount(0)
+	if (zh) await expect(article).toBeHidden()
+	const all = legacy
+		? page.locator('.note-transcripts__browsing button').last()
+		: transcript.getByRole('button', { name: zh ? '从头' : 'First', exact: true })
+	await all.click()
+	await expect(highlight).toHaveCount(0)
+	await expect(page.locator(legacy ? '.note-transcript' : '.transcript .row').first()).toContainText(
+		'基础力学第一讲',
+	)
+	await send('上一次录音的内容在哪')
+	await expect(highlight).toContainText('年度考核')
+	if (!legacy) await expect(page.locator('[data-voice-section="transcript"] .digits')).toHaveText('1')
+	await expect(active).toContainText('Green classroom')
+	await shot('recorded-last')
+	const queries = requests.filter((r) => r.path === '/api/v2/notes/lookup')
+	assert.ok(queries.length >= 4)
+	assert.ok(queries.every((r) => r.method === 'POST' && !new URL(r.text).search))
+	assert.ok(
+		!requests.some(
+			(r) =>
+				r.text.includes(encodeURIComponent('基础力学')) ||
+				r.text.includes('基础力学') ||
+				r.path.includes('/speech/') ||
+				r.path.includes('navigation/intent'),
+		),
+	)
 }

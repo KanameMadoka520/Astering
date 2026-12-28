@@ -34,6 +34,7 @@ FLOWS = {
     "spoken": "appearance-pages.mjs",
     "spoken-draft": "appearance-pages.mjs",
     "spoken-notes": "appearance-pages.mjs",
+    "spoken-recordings": "appearance-pages.mjs",
     "largeType": "appearance-pages.mjs",
     "driveAccess": "appearance-pages.mjs",
     "driveWait": "appearance-pages.mjs",
@@ -101,7 +102,8 @@ def main():
     if args.isolated and (
         args.engine != "chromium"
         or args.flow not in (
-            "start-reload", "dayBoard", "draft-reload", "shell", "spoken", "spoken-draft", "spoken-notes"
+            "start-reload", "dayBoard", "draft-reload", "shell", "spoken", "spoken-draft", "spoken-notes",
+            "spoken-recordings",
         )
     ):
         parser.error("--isolated is limited to Chromium functional tests using one loopback origin")

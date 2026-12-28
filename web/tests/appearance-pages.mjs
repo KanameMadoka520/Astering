@@ -983,13 +983,18 @@ try {
 		}
 	} else if (mode === 'dayBoard') {
 		await dayBoard()
-	} else if (mode === 'spoken-notes') {
+	} else if (mode === 'spoken-notes' || mode === 'spoken-recordings') {
 		const { spokenNotes } = await import('./voice-notes.mjs')
 		for (const width of [1440, 390]) {
 			const zh = width === 390
 			const actor = await signedIn(width, zh ? 844 : 900, zh)
-			await spokenNotes({ ...actor, base, width, zh, legacy, expect, inside })
-			await actor.finish('note order, page boundary, active reading pane and transcript')
+			const lookup = mode === 'spoken-recordings'
+			await spokenNotes({ ...actor, base, width, zh, legacy, expect, inside, lookup })
+			await actor.finish(
+				lookup
+					? 'account dates, repaired choices, transcript match and recording order'
+					: 'note order, page boundary, active reading pane and transcript',
+			)
 		}
 	} else if (mode === 'spoken-draft') {
 		const { voiceDraft } = await import('./voice-draft.mjs')

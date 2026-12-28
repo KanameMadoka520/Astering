@@ -7,7 +7,7 @@ type Answer = { kind: 'pick'; index: number } | { kind: 'clarify' } | { kind: 's
 
 // Resolve only replies to the visible question. The assistant does not
 // need the titles or IDs of the candidates, even when it asked the question.
-export function answerSelection(input: string, offered?: Resolution): Answer | undefined {
+export function answerSelection(input: string, offered?: Resolution, byTitle = false): Answer | undefined {
 	if (!offered?.choices.length || blockedCommand(input)) return
 	const { choices } = offered
 	const ask = { kind: 'clarify' } as const
@@ -32,6 +32,17 @@ export function answerSelection(input: string, offered?: Resolution): Answer | u
 		return choices[index] ? { kind: 'pick', index } : ask
 	}
 	if (/^第.{1,6}(?:还是|或者|或|和)第/u.test(words)) return ask
+	// A repeated title answers the visible question. Don't guess when a
+	// second result has the same normalized name or more pages may match.
+	if (byTitle) {
+		const key = searchKey(text)
+		const matches = key ? choices.filter((item) => item.label && searchKey(item.label) === key) : []
+		if (matches.length) {
+			if (question || offered.prompt === 'more') return ask
+			if (matches.length === 1) return { kind: 'pick', index: choices.indexOf(matches[0]) }
+			return { kind: 'subset', choices: matches }
+		}
+	}
 	const name =
 		words.match(
 			/^(?:(?:名字|标题|名称)(?:里|中)?)?(?:包含|带有?|有|含有?)\s*(.*?)\s*的(?:那一?[篇个条项])?$/u,

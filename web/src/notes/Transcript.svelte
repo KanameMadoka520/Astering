@@ -91,7 +91,30 @@
 	let reloadArticle = false
 	let refreshTimer: ReturnType<typeof setTimeout> | undefined
 	let latestReceiptCount = 0
+	let reconciledCount = 0
 	let catchingUp = false
+	// A second client can append between opening an article and following
+	// a link into the same transcript. Re-read the authoritative revision
+	// and byte counters once per advance. Never overwrite the editor.
+	$effect(() => {
+		const observed = request.data?.total
+		if (
+			!observed ||
+			observed <= note.segment_count ||
+			observed <= reconciledCount ||
+			request.isFetching ||
+			request.isError ||
+			recording ||
+			saving
+		)
+			return
+		reconciledCount = observed
+		untrack(() => {
+			if (life.signal.aborted || session.signal.aborted) return
+			changed(session)
+			void session.cache.invalidateQueries({ queryKey: record(id), exact: true }, { cancelRefetch: false })
+		})
+	})
 	function reset() {
 		selection = []
 		fragment = ''

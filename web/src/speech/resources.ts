@@ -7,6 +7,7 @@ import type { Library } from './language/resolve'
 import { noteFilters } from './language/noteLookup'
 import { currentProject } from './language/scope'
 import { directorySize } from '../notes/link'
+import { calendarDateAt } from '../calendar/calendar'
 
 function items<T extends { id?: number; title?: string }>(list?: T[] | null) {
 	return (list ?? []).flatMap((item) =>
@@ -31,7 +32,10 @@ export function resources(session: Session, nav: Navigation, signal: AbortSignal
 		}))
 	}
 	const notes = async (page: number, q = '') => {
-		const { data } = await api.notesList({ ...base, query: { page, per_page: directorySize, q: q || undefined } })
+		const { data } = await api.notesList({
+			...base,
+			query: { page, per_page: directorySize, q: q || undefined },
+		})
 		const pages = data.total_pages ?? 1
 		return { items: items(data.items), more: page < pages, pages }
 	}
@@ -89,8 +93,18 @@ export function resources(session: Session, nav: Navigation, signal: AbortSignal
 				...base,
 				body: noteFilters(lookup, session.user.settings?.week_start ?? 0),
 			})
+			const recorded = lookup.filter === 'recorded' || lookup.filter === 'latest_recording'
+			const zone = session.user.settings?.timezone || 'UTC'
 			return {
-				items: items(data.items).map((n) => ({ ...n, segmentId: n.matched_segment_id })),
+				items: items(data.items).map((n) => ({
+					id: n.id,
+					title: n.title,
+					segmentId: n.matched_segment_id,
+					// Never mislabel the note edit date as a time of recording.
+					detail: recorded
+						? undefined
+						: calendarDateAt(lookup.filter === 'created' ? n.created : n.updated, zone),
+				})),
 				more: (data.total_pages ?? 1) > 1,
 			}
 		},
