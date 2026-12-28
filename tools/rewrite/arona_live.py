@@ -78,7 +78,8 @@ CHECKPOINTS = {
         "draft delete tool visible", "draft outside note denied", "draft verified deletion",
     ],
     "note-create": [
-        "ready", "declined library discovered", "declined library empty", "declined creation discovered", "declined review refused",
+        "ready", "disabled notes absent from discovery", "disabled direct listing refused", "disabled direct creation refused",
+        "declined library discovered", "declined library empty", "declined creation discovered", "declined review refused",
         "accepted library discovered", "accepted library empty", "accepted creation discovered", "accepted creation verified",
     ],
     "parallel": [
@@ -92,6 +93,12 @@ CHECKPOINTS = {
         "ready", "first checkpoint", "second checkpoint reused the first turn",
         "source conversation summary started", "separate conversation still able to generate",
         "summary produced from stored turns", "compacted checkpoint reused",
+    ],
+    "runtime-timeline": [
+        "ready", "recorded prior timeline turn", "parent context reached its configured threshold",
+        "automatic checkpoint verified the prior turn", "parent delegated after applying the checkpoint",
+        "both child model requests overlapped", "child direct write was refused", "child received the real scoped task",
+        "the second child model call failed independently", "parent reused completed and failed child receipts",
     ],
     "web-background": [
         "ready", "loopback image omitted from safe source list", "unlisted source rejected before a project or Drive write",
@@ -171,7 +178,7 @@ def main(suite):
         if suite in (
             "files", "landscape", "scope", "sources", "dock", "aloud", "shared-chat",
             "compass-edit", "note-create", "note-delete", "parallel", "web-background",
-            "parallel-compact", "board-background", "automation-clock", "steer-recover",
+            "parallel-compact", "board-background", "automation-clock", "steer-recover", "runtime-timeline",
         ):
             documents["common"] = program.encode()
             program = Path(__file__).with_name(f"arona_{suite.replace('-', '_')}_peer.py").read_text()
@@ -186,6 +193,8 @@ def main(suite):
                 connection["input_types"] = ["text", "image"]
             if suite in ("sources", "web-background"):
                 connection["web_search_protocol"] = "openai-chat"
+            if suite == "runtime-timeline":
+                connection["auto_compact_tokens"] = 4100
             permitted = dict(
                 user_id=users[0]["uid"], connection_id=CONNECTION,
                 protocol=connection["protocol"], base_url=BASE, address=host,

@@ -20,11 +20,21 @@ Chromium 390 像素从笔记打开浮窗。合成模型先调用 `find_tools`，
 
 `arona-note-create-live1.log`（Chromium 1440）和 `arona-note-create-live2.log`（模拟触屏的 WebKit 390）在 gate138 与 `arona-note-delete-ui3` 上均退出 0。开始时本帐号的网页目录和模型查询都确认为空，另一个合成帐号已有一条私有笔记。拒绝第一项真实审批后，库仍为空且未触发目录重读。批准下一项之前资源仍为空，批准后只重读一次目录，列出新笔记。浮窗已收起，此时模型尚在等待继续，整页未重载，也未读取任何任务或看板。对话回执链接到实际保存的笔记，标题和 Markdown 原文从真实接口核对。另一帐号读取该笔记被拒，其本人的目录保持原样，当前帐号重载后仍只显示写入的一条。退出码和截图与日志同名，复跑使用 `note-create` 套件。
 
+`.81` 的 `frontend/tests/e2e/ai/arona-note-receipts.spec.ts` 验证笔记页新草稿按默认只读模式发送、禁用笔记工具，并查询真实提示词目录。候选 `arona-note-off-live2.log`（Chromium 1440）和 `arona-note-off-live3.log`（触屏 WebKit 390）在 gate138 与 `arona-runtime-timeline-ui1` 上均退出 0。两次真实 `/api/v2/ai/prompt` 查询对比明确允许笔记与关闭笔记，六个笔记工具只在允许的目录中出现。真正新开的对话使用只读模式，Rust 将缺省笔记模块归为 `off`，回合持久记录也为 `off`。隔离模型查询不到笔记工具，直接尝试列出和创建均被拒，既无审批也无写入，随后同一套件继续拒绝和批准真正的笔记创建。`.81` 请求显式发送笔记模块为 `off`，3.0 的无设置草稿依赖相同的服务端默认值。
+
 ## 手动压缩、早期分支与同回合重试
 
 Chromium 390 像素先完成两轮普通对话。第二轮模型请求仍包含第一轮原文。启动手动压缩时，分支按钮停用，直接请求分支也由服务端返回 409。压缩保留两个原回合及原回复版本。下一次请求使用摘要，隔离模型确认早期原文此时未重发。
 
 从首轮分支只带原来的首轮，源会话仍保留两轮历史、后续回复及摘要。另一账户发起分支被服务端拒绝。分支第一次请求收到模型的真实 HTTPS 503，点重试后继续同一回合和请求编号。隔离模型仅看到首轮及分支问题。收到开头的流式文字后，测试用浏览器模拟键盘将可见高度缩至 410 像素。后续通过 Rust SSE 显示逾 18,000 字符，能滚动至结尾，原输入节点和未发送草稿仍可用。见 `${ASTERING_LAB_DIR}/arona-live-branch-chromium-2.log` 和同名截图目录。
+
+## 自动压缩与并行调查的执行记录
+
+.81 的 `frontend/tests/e2e/ai/arona-timeline.spec.ts` 使用脚本切换执行快照，核对同轮压缩、两个子代理和用量的归属。`runtime-timeline` 在 gate138 使用隔离模型报告超过阈值的用量，经真实 SSE 看到自动摘要开始。摘要使用首轮已经保存的问题和回复，下一轮模型请求使用已提交摘要。展开的摘要保留原节点，能核对压缩前后用量和摘要正文。
+
+父回合有一个项目的写入范围。隔离模型确认两个只读子代理的 HTTPS 请求同时进入服务。一项调查经真实目录发现任务读取工具，直接尝试更新任务被拒，读取获得当前任务标题，任务保持原样。另一项读到工具目录后遇到隔离服务的 503。界面保留一个已完成和一个未完成的调查，父回合随后实际收到两个结果并继续完成。总用量依次为 `4,200 / 27`、`6,306 / 132`、`8,638 / 250` 和 `9,588 / 291`，两个子代理和摘要的已结算用量各计一次。重载后两轮原始会话仍可审阅，之前的摘要、调查结论、失败详情和用量精确保留。
+
+`arona-runtime-timeline-live5.log` 在触屏 WebKit 390 的旧构建退出 1。摘要与调查同时展开时占据同一行，点开子任务会被摘要遮挡。改用各自独立的行后，`arona-runtime-timeline-live6.log`（触屏 WebKit 390）和 `arona-runtime-timeline-live7.log`（Chromium 1440）在同版本 Rust 和 `arona-runtime-timeline-ui1` 上均退出 0。复验实际展开摘要、调查、执行记录三块，读取两项调查，重载后重新展开，均无重叠。前端构建与类型检查退出 0。此回合没有附加图片，自动压缩附件计数另验。
 
 ## 插话、回执丢失和同编号核验
 
@@ -97,7 +107,7 @@ export ARONA_EVIDENCE="$ASTERING_LAB_DIR/arona-live-recheck" ENGINE=chromium
 flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu tools/rewrite/arona_live.py tools
 ```
 
-将 `tools` 换为 `branch` 可复跑压缩、分支与长回复。使用 `steer` 可复跑插话，`steer-recover` 可复跑停止后取回草稿，`compass` 可复跑星图库，`background` 可复跑项目背景审批，`automation` 可复跑后台写工具。`tasks` 可复跑看板新增、完成及详情删除，`board` 可复跑看板排序，`board-background` 可复跑全页离开后的后台改名。`tasks` 须使用包含已核验删除提示的前端构建。使用 gate138 与 `compass-edit` 复跑星图编辑。该套件的 `ENGINE=webkit` 走中文触屏窄屏。使用 gate138 与 `web-background` 复跑网页来源审批界面和真实来源拒绝。用 `parallel-compact` 复跑会话并发压缩和草稿编辑，Chromium 走英文桌面，WebKit 走中文触屏窄屏。旧版对照使用 `tools/rewrite/lab run python3 -Bu tools/rewrite/arona_legacy.py arona-legacy-compass-recheck compass-edit`。
+将 `tools` 换为 `branch` 可复跑手动压缩、分支与长回复。使用 gate138 与 `runtime-timeline` 复跑自动压缩、并行调查以及用量归档。使用 `steer` 可复跑插话，`steer-recover` 可复跑停止后取回草稿，`compass` 可复跑星图库，`background` 可复跑项目背景审批，`automation` 可复跑后台写工具。`tasks` 可复跑看板新增、完成及详情删除，`board` 可复跑看板排序，`board-background` 可复跑全页离开后的后台改名。`tasks` 须使用包含已核验删除提示的前端构建。使用 gate138 与 `compass-edit` 复跑星图编辑。该套件的 `ENGINE=webkit` 走中文触屏窄屏。使用 gate138 与 `web-background` 复跑网页来源审批界面和真实来源拒绝。用 `parallel-compact` 复跑会话并发压缩和草稿编辑，Chromium 走英文桌面，WebKit 走中文触屏窄屏。旧版对照使用 `tools/rewrite/lab run python3 -Bu tools/rewrite/arona_legacy.py arona-legacy-compass-recheck compass-edit`。
 
 ## .81 浏览器用例覆盖核对
 
@@ -110,10 +120,10 @@ flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu
 | E007 | `conversations-browser-chromium-dock6.log`、`firefox-dock5.log`、`webkit-dock4.log` 验证桌面键盘移动、调整大小、取消与复位，320 验证浮窗限制、最小化后草稿、单 SSE。 | 390 触屏滚动和刷新后恢复几何的旧组合未在当前构建复跑。 |
 | E008 | [看板联测](ASSISTANT-BOARD.md) 中应用级改名经实际工具执行，保留看板栏目节点。`arona-board-chromium-2.log` 验证从全页返回看板后卡片只出现一次。`arona-live-tasks-chromium-4.log` 验证新增后双分页局部刷新、完成后移到完成列及离开待办列表、打开详情时删除和普通 403/404 保持通用提示。`arona-parallel-live{3,4}.log` 在 Chromium 1440、触屏 WebKit 390 同时运行两个真正的服务端回合，A 拒绝跨项目写入并完成范围内改名与完成，B 正在流式回复且有独立草稿。返回 B 的同名任务，A 后台写入及重新查看两份历史后，B 的任务详情和看板零重读，原详情节点、草稿和两份结果仍独立。 `arona-parallel-compact-live{1,2}.log` 验证 A 真实压缩时保留并继续编辑草稿，键盘不会发请求，B 同时产生回复，A 压缩完成后原输入节点提交并使用自己的摘要。`arona-task-completion-reads{3,4}.log` 在 Chromium 和 WebKit 的 1440 桌面各核对新增和完成都只读一次栏目首屏集合及一次已加载的第二页。真正完成的旧对话包含新增、完成及删除回执，在另存任务编辑后冷开该历史，任务、项目和标签零重读，新编辑和原详情节点保留。`arona-board-background-live{3,4}.log` 验证从全页返回原项目且从未打开浮窗，真实后台改名在最终答复前已经显示，只读取一次首屏集合，零历史目录请求。 | .81 的并行会话与回执原用例使用夹具。新版 Gate138 行为使用私网隔离模型、真实 SSE 和任务 API。 |
 | E009 | `arona-reading-chromium-6.log`、`arona-review-chromium-1.log`、`arona-live-branch-chromium-2.log` 验证 320/390 窄屏审核、模拟键盘仅缩小可见视口、长流式正文、输入节点和草稿。 | 768 横屏、浮窗软键盘、每种对话框遮挡未读和历史前进组合仍待复验。实机软键盘和触摸还需设备测试。 |
-| E010 | `arona-note-create-live{1,2}.log` 在 1440 和 390 实际拒绝与批准 `create_note`，空库实时出一条，未重载。`arona-note-update-after-delete1.log` 真实执行 `update_note` 并保护草稿。`arona-note-delete-live{3,4}.log` 两引擎真实执行 `delete_note`，验证禁用工具、审核、干净与有未提交文字的编辑器、延迟回执、邻笔记及换号。 | 旧版浏览器原用例的模型审批为夹具。新版验收使用真实工具及隔离的私网 TLS 模型。 |
+| E010 | `arona-note-off-live{2,3}.log` 核对新草稿真实只读、笔记默认关闭、提示词目录排除六个笔记工具、直接读写被拒，随后实际拒绝与批准 `create_note`，空库实时出一条，未重载。`arona-note-update-after-delete1.log` 真实执行 `update_note` 并保护草稿。`arona-note-delete-live{3,4}.log` 两引擎真实执行 `delete_note`，验证禁用工具、审核、干净与有未提交文字的编辑器、延迟回执、邻笔记及换号。 | 旧版浏览器原用例的模型审批为夹具。新版验收使用真实工具及隔离的私网 TLS 模型。 |
 | E011 | `arona-review-chromium-1.log` 验证 1440/320 栏目删除预览、访问权限修订和批准按钮。`arona-live-background-chromium-3.log` 验证实际附件在 1440 审批写入并核对网盘字节，320 拒绝后背景仍为空。 `arona-web-background-live{3,4}.log` 验证 Chromium/WebKit 1440/320 的网页图片快照、来源域名、批准或拒绝及零外部请求，并在普通模型链路真实拒绝回环来源和未知来源 ID。 | 普通网页成功取回由 Rust 应用级网络替身覆盖。隔离浏览器中的实际图片写入使用上传原件。 |
 | E012 | `arona-board-chromium-2.log` 在 1440/390 确认标题排序不跳变，点手动顺序后保留搜索词，并核对真实排序旧版本 409。`arona-board-narrow-live1.log`（中文 WebKit 390，模拟触屏）和 `arona-board-narrow-live2.log`（Chromium 1440）通过 gate138 真审批，60 项末项移到首位，保留原栏目、两页和滚动位置，只读取目标栏第二页一次，重载仍用新顺序且独立列表顺序不变。 | 旧版浏览器的排序写入走真实资源接口，对话回执为夹具。新版两宽使用普通服务真实工具和私网合成模型。 |
-| E013 | `arona-timeline-chromium-3.log` 验证图片回执正反例、活动与最终外链、浮窗站内跳转及真实删除后原件保留。`conversations-tape-{chromium,webkit}-new2.log` 验证长回复节点、选区和横滚。 | 新版呈现常规资料来源链接。提供方搜索卡片的原始 SVG、HTML 与私有推理保持不可见。 |
+| E013 | `arona-timeline-chromium-3.log` 验证图片回执正反例、活动与最终外链、浮窗站内跳转及真实删除后原件保留。`conversations-tape-{chromium,webkit}-new2.log` 验证长回复节点、选区和横滚。`arona-runtime-timeline-live{6,7}.log` 验证真实自动压缩、只读并行调查、失败回执、用量各计一次和重载留存，同时展开的详情无遮挡。 | 自动压缩的图片引用计数另验。新版呈现常规资料来源链接。提供方搜索卡片的原始 SVG、HTML 与私有推理保持不可见。 |
 | E014 | `arona-legacy-ui2.log` 在 .81 保存并重开三个独立工具模块的选择。`arona-profiles-chromium-1.log` 在 1440/390 验证新版读取相应目录及实际发出的请求。`arona-live-tools-chromium-5.log` 在仅授权笔记时真正写入一条修订。`arona-compass-edit-live{3,4}.log` 在中文 390 和 1440 验证星图只读、只读情况下拒绝直接写入、切到写入模板并经过审核，以及对另一帐号私有记录的读写拒绝。 | 其他目录权限的普通模型调用没有逐一组合。 |
 | E015 | `arona-legacy-unread1.log` 实测 .81 的后台未读与持久回执。`arona-reading-chromium-6.log` 在 1440/390 实测后台未读、过期回执 409、一次回执故障后恢复。`arona-live-tools-chromium-5.log` 在 390 确认正常回复后台到达、返回后阅读才清除。Chromium 与 WebKit 也复验了弹窗遮挡及另一标签已读后的历史角标。 | .81 切回原标签时角标保持未读，重载后更新。双版可见性由测试驱动。见 [横屏、未读与遮挡](ARONA-LANDSCAPE.md)。 |
 | E016 | `conversations-browser-chromium-speech-review2.log`、`conversations-browser-webkit-switch9.log` 与 [语音复验](VOICE.md) 含合成录音、实际 AudioWorklet、套接字、草稿、后台释放及换号组合。 | .81 的手势取消、权限拒绝、自动清理与编辑竞争、朗读和蓝牙设备组合未逐项重演。当前未测实体设备与真实模型。 |

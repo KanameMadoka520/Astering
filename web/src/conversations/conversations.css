@@ -924,12 +924,8 @@
 	.ar-tape footer {
 		gap: 0 3px;
 	}
-	.ar-tape details[open] {
+	.ar-tape footer > details[open] {
 		grid-column: 1/-1;
-		grid-row: 2;
-	}
-	.ar-tape .ar-execution[open] {
-		grid-row: 3;
 	}
 	.ar-row {
 		gap: 3px;

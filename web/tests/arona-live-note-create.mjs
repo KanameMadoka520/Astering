@@ -59,6 +59,59 @@ try {
 		otherHeaders,
 	)
 	assert.equal((await call(notes)).total, 0)
+	await page.goto(base + '/notes')
+	const form = page.locator('input[autocomplete=username]')
+	await form.or(label(0)).first().waitFor()
+	if (await form.isVisible()) {
+		await form.fill(users[0].username)
+		await page.locator('#password').fill(users[0].password)
+		await page.locator('button[type=submit]').click()
+	}
+	await expect(empty).toBeVisible()
+	const open = page.getByRole('button', { name: 'Open Arona panel' })
+	const dock = page.getByRole('dialog', { name: 'Arona panel', exact: true })
+	const review = page.getByRole('dialog', { name: 'Review changes', exact: true })
+	const diagnostic = (module) =>
+		call(`${api}/ai/prompt?mode=write&notes=${module}&project_tasks=off&compass=off&allow_delete=true`)
+	const noteTools = ['list_notes', 'get_note', 'list_note_segments', 'create_note', 'update_note', 'delete_note']
+	const allowed = await diagnostic('write')
+	const omitted = await diagnostic('off')
+	const definitions = new Set(JSON.parse(allowed.tool_schema).map(({ function: tool }) => tool.name))
+	for (const tool of noteTools) {
+		assert.ok(definitions.has(tool), `positive catalogue check ${tool}`)
+		assert.ok(!`${omitted.system_prompt}\n${omitted.tool_schema}`.includes(tool), `disabled catalogue check ${tool}`)
+	}
+	await open.click()
+	await dock.locator('.ar-composer textarea').fill('Create the disabled fixture note.')
+	const create = page.waitForResponse((response) => new URL(response.url()).pathname === chats
+		&& response.request().method() === 'POST')
+	const sent = page.waitForResponse((response) => new URL(response.url()).pathname.startsWith(chats + '/')
+		&& new URL(response.url()).pathname.endsWith('/messages') && response.request().method() === 'POST')
+	await dock.getByRole('button', { name: 'Send', exact: true }).click()
+	const created = await create
+	assert.equal(created.status(), 201)
+	const disabled = await created.json()
+	const response = await sent
+	assert.equal(response.url(), base + `${chats}/${disabled.id}/messages`)
+	assert.equal(response.status(), 201)
+	const payload = response.request().postDataJSON()
+	assert.equal(payload.message, 'Create the disabled fixture note.')
+	assert.equal(payload.mode, 'read')
+	assert.ok(payload.tool_modules?.notes === undefined || payload.tool_modules.notes === 'off')
+	await expect(dock.getByText('The disabled note check finished.', { exact: true })).toBeVisible()
+	await expect.poll(async () => (await call(`${chats}/${disabled.id}`)).turns[0]?.status).toBe('completed')
+	const disabledTurn = (await call(`${chats}/${disabled.id}`)).turns[0]
+	assert.equal(disabledTurn.status, 'completed')
+	assert.equal(disabledTurn.result.configuration.tool_modules.notes, 'off')
+	assert.equal(disabledTurn.result.pending, undefined)
+	assert.ok(!(disabledTurn.result.operations ?? []).some((operation) => operation.verified))
+	await expect(review).toHaveCount(0)
+	await dock.getByRole('button', { name: 'Minimize', exact: true }).click()
+	await expect(empty).toBeVisible()
+	assert.equal((await call(notes)).total, 0)
+	await page.screenshot({ path: join(evidence, 'first-note-module-off.png') })
+	console.log('PASS new draft keeps Notes off in the browser, prompt catalogue, and direct Rust tool checks', engine, width)
+
 	const chat = await call(chats, { title: 'First note approval' })
 	const detail = `${chats}/${chat.id}`
 	const prefs = `${api}/ai/preferences`
@@ -82,14 +135,7 @@ try {
 			},
 		],
 	})
-	await page.goto(base + '/notes')
-	const form = page.locator('input[autocomplete=username]')
-	await form.or(label(0)).first().waitFor()
-	if (await form.isVisible()) {
-		await form.fill(users[0].username)
-		await page.locator('#password').fill(users[0].password)
-		await page.locator('button[type=submit]').click()
-	}
+	await page.reload({ waitUntil: 'domcontentloaded' })
 	await expect(label(0)).toBeVisible()
 	await expect(empty).toBeVisible()
 	await expect(card).toHaveCount(0)
@@ -109,9 +155,6 @@ try {
 		if (new URL(response.url()).pathname === detail + '/events')
 			streams.push(response.headers()['content-type'])
 	})
-	const open = page.getByRole('button', { name: 'Open Arona panel' })
-	const dock = page.getByRole('dialog', { name: 'Arona panel', exact: true })
-	const review = page.getByRole('dialog', { name: 'Review changes', exact: true })
 	const turn = async () => (await call(detail)).turns?.at(-1)
 	async function propose(scenario, proposedTitle) {
 		await dock.locator('.ar-composer textarea').fill(`Create the ${scenario} fixture note.`)

@@ -13,7 +13,7 @@ CONTENT = "# Field log\n\nThe red trail is open.\n"
 
 class NotePeer(common["Peer"]):
     def branch_request(self, request, messages, prompt):
-        match = re.fullmatch(r"Create the (declined|accepted) fixture note\.", prompt)
+        match = re.fullmatch(r"Create the (disabled|declined|accepted) fixture note\.", prompt)
         if not match:
             return False
         scenario = match[1]
@@ -36,6 +36,18 @@ class NotePeer(common["Peer"]):
             ("review refused" if scenario == "declined" else "creation verified", "invoke_tool",
              {"name": "create_note", "arguments": {"title": title, "content": CONTENT, "pinned": False}}, verify_write),
         ]
+        if scenario == "disabled":
+            denied = {"TOOL_NOT_FOUND", "TOOL_NOT_LOADED", "TOOL_PERMISSION_DENIED", "TOOL_UNAVAILABLE"}
+            steps = [
+                ("notes absent from discovery", "find_tools", {"query": "list_notes,create_note"},
+                 lambda result: isinstance(result["tools"], list)
+                 and not {"list_notes", "create_note"}.intersection(item["name"] for item in result["tools"])),
+                ("direct listing refused", "invoke_tool", {"name": "list_notes", "arguments": {}},
+                 lambda result: result.get("error_code") in denied),
+                ("direct creation refused", "invoke_tool",
+                 {"name": "create_note", "arguments": {"title": title, "content": CONTENT, "pinned": False}},
+                 lambda result: result.get("error_code") in denied),
+            ]
         last = messages[-1]
         prefix = "note-create-" + scenario + "-"
         index = 0
@@ -60,7 +72,7 @@ class NotePeer(common["Peer"]):
         if index < len(steps):
             _, tool, args, _ = steps[index]
             self.reply(request, "", tool_call(prefix + str(index), tool, args))
-        elif scenario == "declined" or common["await_mode"]("release-note-create"):
+        elif scenario != "accepted" or common["await_mode"]("release-note-create"):
             self.reply(request, f"The {scenario} note check finished.")
         else:
             self.send_error(408)
