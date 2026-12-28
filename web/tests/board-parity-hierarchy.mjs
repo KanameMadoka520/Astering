@@ -436,6 +436,114 @@ async function boardSpeech() {
 	}
 }
 
+async function cardIndicators() {
+	for (const width of [1440, 390]) {
+		const owner = await actor(width)
+		const { page, press, read, apiCall } = owner
+		const { project, view, first, limited, full, placeholder, empty } = fixture
+		const address = base + `/projects/${project}/${view}`
+		const prefs = '/user/settings/general'
+		const attribute = 'always_show_bucket_task_count'
+		const get = async () => (await read(prefs)).frontend_settings ?? {}
+		const update = (frontend_settings) => apiCall(prefs, {
+			method: 'PATCH', headers: { 'Content-Type': 'application/merge-patch+json' }, data: { frontend_settings },
+		})
+		const rest = ({ [attribute]: ignored, ...other }) => other
+		const header = (id) => legacy
+			? page.locator(`.kanban [data-bucket-id="${id}"] .bucket-header .limit`)
+			: page.locator(`[data-lane="${id}"] header .count`)
+		const icon = (id) => legacy
+			? page.locator(`.kanban .task[data-task-id="${id}"] .footer [aria-label="Description"]`)
+			: page.locator(`[data-card="${id}"] [title="Description"]`)
+		await update({ [attribute]: null, comment_sort_order: 'desc', minimum_priority: 2, time_format: '12h' })
+		assert(!Object.hasOwn(await get(), attribute), 'seed an absent preference through the actual API')
+		await page.goto(address)
+		await waitForBoard(page, icon(full), press)
+		await expect(icon(full)).toBeVisible()
+		await page.screenshot({ path: join(folder, `column-indicators-initial-${width}.png`) })
+		console.log(version, width, 'visible description icon, empty paragraph icon, unset count',
+			await icon(full).count(), await icon(placeholder).count(), await header(first).count())
+		await expect(icon(placeholder)).toHaveCount(0)
+		await expect(icon(empty)).toHaveCount(0)
+		await expect(header(first)).toHaveCount(0)
+		await expect(header(limited)).toHaveText(/2\s*\/\s*10/)
+
+		await update({ [attribute]: false })
+		assert.equal((await get())[attribute], false)
+		await page.reload()
+		await waitForBoard(page, icon(full), press)
+		await expect(header(first)).toHaveCount(0)
+		await expect(header(limited)).toHaveText(/2\s*\/\s*10/)
+
+		await update({ [attribute]: null })
+		const initial = await get()
+		assert(!Object.hasOwn(initial, attribute))
+		const writes = []
+		let release
+		const held = new Promise((resolve) => (release = resolve))
+		await page.route(base + '/api/v2' + prefs, async (route) => {
+			if (route.request().method() === 'PATCH') {
+				writes.push(route.request().postDataJSON())
+				if (!legacy && writes.length === 1) await held
+			}
+			await route.continue()
+		})
+		const show = page.getByRole('button', { name: 'Display settings', exact: true })
+		const dialog = page.getByRole('dialog', { name: 'Display settings', exact: true })
+		const toggle = (legacy ? page : dialog).getByRole('checkbox', { name: /Always show .*count/i })
+		await page.goto(legacy ? base + prefs : address)
+		if (!legacy) {
+			await waitForBoard(page, icon(full), press)
+			await press(show)
+		}
+		await expect(toggle).not.toBeChecked()
+		try {
+			if (width === 1440) await toggle.press('Space')
+			else await press(toggle)
+			if (legacy) await press(page.locator('.general-settings-form .sticky-save__actions').getByRole('button').last())
+			await expect.poll(() => writes.length).toBe(1)
+			if (!legacy) {
+				await expect(toggle).toHaveAttribute('aria-disabled', 'true')
+				await toggle.press('Space')
+				await update({ comment_sort_order: 'asc' })
+			}
+		} finally {
+			release()
+		}
+		await expect.poll(async () => (await get())[attribute]).toBe(true)
+		assert.deepEqual(rest(await get()), legacy ? rest(initial) : { ...rest(initial), comment_sort_order: 'asc' })
+		if (!legacy) {
+			assert.deepEqual(writes, [{ frontend_settings: { [attribute]: true } }])
+			await expect(toggle).toBeChecked()
+			await expect(toggle).toHaveAttribute('aria-disabled', 'false')
+			await press(dialog.getByRole('button', { name: 'Close', exact: true }))
+			await expect(header(first)).toHaveText('3')
+		}
+		await page.goto(address)
+		await waitForBoard(page, icon(full), press)
+		await expect(header(first)).toHaveText('3')
+		await expect(header(limited)).toHaveText(/2\s*\/\s*10/)
+		await page.screenshot({ path: join(folder, `column-indicators-enabled-${width}.png`) })
+
+		if (!legacy) {
+			await press(show)
+			await expect(toggle).toBeChecked()
+			await toggle.press('Space')
+			await expect.poll(async () => (await get())[attribute]).toBe(false)
+			await expect(toggle).not.toBeChecked()
+			assert.deepEqual(writes, [
+				{ frontend_settings: { [attribute]: true } },
+				{ frontend_settings: { [attribute]: false } },
+			])
+			await press(dialog.getByRole('button', { name: 'Close', exact: true }))
+			await expect(header(first)).toHaveCount(0)
+			await expect(header(limited)).toHaveText(/2\s*\/\s*10/)
+		}
+		await owner.ctx.close()
+		console.log(version, width, 'blank description and absent or disabled counts stay hidden, explicit opt-in persists PASS')
+	}
+}
+
 try {
 	if (suite === 'columns') {
 		await sourcePermissions()
@@ -443,6 +551,7 @@ try {
 	} else if (suite === 'relations') await relationLinks()
 	else if (suite === 'recurrence') await recurringDrop()
 	else if (suite === 'speech') await boardSpeech()
+	else if (suite === 'indicators') await cardIndicators()
 	else assert.fail('Unknown board workflow')
 	assert.deepEqual(outside, [])
 } finally {

@@ -17,6 +17,7 @@
 	import Drawer from './Drawer.svelte'
 	import { blockedMove, dropAnchor } from './cards'
 	import RuleForm from '../views/RuleForm.svelte'
+	import { store as savePreferences } from '../settings/service'
 	import { mayChangeRole, viewChanged, changeRole, roleTarget, type LaneRole } from './laneRole'
 	import type { BoardModel, Layout } from './model.svelte'
 	import type { Display } from './preferences'
@@ -32,6 +33,9 @@
 	let key = $derived(tool.kind === 'move' ? 'task:' + tool.task : 'lane:' + (id ?? 'new'))
 	let pending = $derived(board.pending.has(key))
 	let error = $derived(board.errors.get(key))
+	const countsPreference = 'board-counts'
+	let countsPending = $derived(board.pending.has(countsPreference))
+	let countsError = $derived(board.errors.get(countsPreference))
 	const initial = untrack(() => lane)
 	const before = untrack(() => board.props.view)
 	const roles = ['default_bucket_id', 'done_bucket_id'] as const
@@ -130,6 +134,16 @@
 	}
 	function toggleField(field: keyof Pick<Display, (typeof fields)[number]>) {
 		board.change({ [field]: !board.display[field] })
+	}
+	function toggleCounts(input: HTMLInputElement) {
+		const desired = input.checked
+		input.checked = board.account.counts
+		const session = board.props.session
+		if (!session || session.guest || desired === board.account.counts) return
+		void board.run(
+			countsPreference,
+			() => savePreferences(session, { frontend_settings: { always_show_bucket_task_count: desired } }, session.signal),
+		)
 	}
 
 	async function saveLane() {
@@ -240,6 +254,17 @@
 					</label>
 				{/if}
 			{/each}
+			{#if board.props.session && !board.props.session.guest && !board.mask}
+				<label>
+					<input
+						type="checkbox"
+						checked={board.account.counts}
+						aria-disabled={countsPending}
+						onchange={(event) => toggleCounts(event.currentTarget)}
+					/>{t('counts')}
+				</label>
+				{#if countsError}<p class="ba-issue" role="alert">{t(countsError)}</p>{/if}
+			{/if}
 			<button class="ba-control ba-solid" onclick={() => board.setMask(!board.mask)}>
 				{#if board.mask}<Eye size={16} /> {t('unmask')}{:else}<EyeOff size={16} /> {t('mask')}{/if}
 			</button>

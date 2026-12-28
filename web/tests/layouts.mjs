@@ -45,6 +45,13 @@ async function run(width, token, project) {
 			await p.locator('#password').fill(LAB_LOGIN)
 			await p.locator('button[type=submit]').click()
 		}
+		const picker = p.getByRole('combobox', { name: '项目视图', exact: true })
+		const retry = button('重试')
+		await expect(picker.or(retry).first()).toBeVisible()
+		if (await retry.isVisible()) {
+			console.log(ENGINE, width, 'retrying initial project load')
+			await retry.click()
+		}
 		await settings()
 		state = await p.context().storageState()
 		await button('新建视图').click()
@@ -52,7 +59,7 @@ async function run(width, token, project) {
 		await save()
 		await snap('manual')
 		await open()
-		await button('编辑栏目 · To-Do').click()
+		await p.getByRole('button', { name: /^编辑栏目 · 1 · To-Do(?: ·|$)/ }).click()
 		await button('删除栏目').click()
 		await expect(p.locator('dialog[open]')).toContainText('Doing')
 		await button('确认删除栏目').click()
@@ -77,7 +84,7 @@ async function run(width, token, project) {
 			(await p.locator('.lane .count').allTextContents()).map((s) => s.trim()),
 			['2', '2'],
 		)
-		await expect(button('编辑栏目 · 未完成')).toHaveCount(0)
+		await expect(p.getByRole('button', { name: /^编辑栏目 · \d+ · 未完成(?: ·|$)/ })).toHaveCount(0)
 		await settings()
 		await button('删除视图').click()
 		await button('确认删除视图').click()
@@ -96,6 +103,13 @@ async function run(width, token, project) {
 }
 try {
 	const { token } = await request('/login', { username: 'mapper', password: LAB_LOGIN })
+	const preference = await fetch(url + '/api/v2/user/settings/general', {
+		method: 'PATCH',
+		redirect: 'error',
+		headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/merge-patch+json' },
+		body: JSON.stringify({ frontend_settings: { always_show_bucket_task_count: true } }),
+	})
+	assert(preference.ok || preference.status === 304)
 	const project = await request('/projects', { title: '试验站 · 视图巡检' }, token)
 	for (const title of ['采集风向', '复核海岸观测记录'])
 		await request('/projects/' + project.id + '/tasks', { title }, token)

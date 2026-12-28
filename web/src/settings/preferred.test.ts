@@ -74,6 +74,8 @@ describe('Preference consumers', () => {
 		expect(
 			defaultsFor({ frontend_settings: { minimum_priority: 19, default_task_relation_type: 'unknown' } }),
 		).toMatchObject({ minimum: 1, relation: 'subtask' })
+		expect(defaultsFor(undefined).counts).toBe(false)
+		expect(defaultsFor({ frontend_settings: { always_show_bucket_task_count: true } }).counts).toBe(true)
 	})
 	it('separates local overrides across users and when the account theme changes', () => {
 		expect(visualKey(undefined, 'theme')).toBeUndefined()

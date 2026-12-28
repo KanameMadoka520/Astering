@@ -536,7 +536,9 @@
 							<i aria-hidden="true"></i>
 							<b>{String(i + 1).padStart(2, '0')}</b>
 							<span>{mask ? t('lane') : lane.title}</span>
-							{#if ledger && !mask}<small>{lane.count ?? lane.tasks?.length ?? 0}</small>{/if}
+							{#if ledger && !mask && (board.account.counts || lane.limit || board.filtered || board.focused)}
+								<small>{lane.count ?? lane.tasks?.length ?? 0}</small>
+							{/if}
 						</button>
 					{/each}
 				</nav>

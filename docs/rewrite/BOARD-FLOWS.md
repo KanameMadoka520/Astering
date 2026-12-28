@@ -100,3 +100,11 @@ tools/rewrite/lab run flock "$L/interactive.lock" nice -n15 python3 -Bu tools/re
 ## E087 普通周期任务拖入完成列
 
 `board-recurrence4` 在 .81 和 gate169 的 1440 Chromium 均退出 0。按旧用例拖动每周重复任务进入完成列。两版移动 PUT 返回默认栏和仍未完成的任务，原页面未重新加载，实际读取只在默认栏找到该卡。新截止时间为完成时刻后一周，开始和结束日分别仍比截止时间早两小时和晚一小时。.81 的直接移动回执与回读在秒以下精度有差异，按同一秒窗口核对。读者可以继续读取任务，手工发出的移动 PUT 被拒。候选发送观察到的原完成时刻，按同一请求重放得到 409，复读截止日和完成时刻均无变化。候选运行时曾用页面重试入口恢复一次模块读取。截图保存在 `$L/board-recurrence4/{legacy,candidate}`，[双版脚本](../../tools/rewrite/board_parity_hierarchy.py)使用 `--case recurrence`。
+
+## E087 描述标志与栏目计数偏好
+
+`board-indicators-before1` 用实际接口清除 `frontend_settings.always_show_bucket_task_count`，再分别验证未设置和明确关闭。.81 在 1440 和 390 Chromium 都隐藏无上限栏的计数和仅含 `<p></p>` 的描述标志。修复前的候选在 1440 两处均显示，退出 1。初始截图为 `candidate/column-indicators-initial-1440.png`。两版均以有内容的描述和带容量上限的栏目作对照。
+
+`board-indicators-after1` 使用相同步骤在 .81 与 gate169 各跑 1440 和 390，均退出 0。空描述和 `<p></p>` 无标志，有内容的描述仍可见。未设置或明确关闭时隐藏普通计数，容量栏继续显示 `2/10`。旧版在账户设置保存计数偏好，候选从看板显示设置直接开关。1440 按空格，390 触屏点按，开启后实际回读并在重载后显示 `3`，再关闭即隐藏。候选延迟第一次写入并立即再按空格，服务端只收到一份计数偏好的合并补丁。同时从另一客户端实际修改评论排序，回读确认评论排序、既有优先级及时间格式全都保留。候选没有把其他账户设置随开关写回。
+
+截图位于 `$L/board-indicators-after1/{legacy,candidate}/column-indicators-{initial,enabled}-{1440,390}.png`。`board-indicators-build1` 的生产构建、Worker 类型、Svelte 检查和 29 项单测均通过，Svelte 零错误零警告。使用同一[双版脚本](../../tools/rewrite/board_parity_hierarchy.py)的 `--case indicators` 可复跑。此组不包含实体触屏或真实多人同时修改同一个计数值。

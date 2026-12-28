@@ -122,12 +122,35 @@ def speech(origin, _db):
     return dict(project=project, view=view['id'], default=view['default_bucket_id'], **named)
 
 
+def indicators(origin, _db):
+    req, owner = clients(origin + '/api', ('reader',))
+    with owner:
+        project = req('/projects', {'title': 'Task card indicators'}, status=201)['id']
+        view = next(row for row in req(f'/projects/{project}')['views'] if row['view_kind'] == 'kanban')
+        view_id = view['id']
+        first = view['default_bucket_id']
+        lanes = f'/projects/{project}/views/{view_id}/buckets'
+        first_position = next(row['position'] for row in req(lanes)['items'] if row['id'] == first)
+        limited = req(lanes, {'title': 'Limited review', 'position': first_position + 10, 'limit': 10}, status=201)['id']
+        tasks = req(f'/projects/{project}/tasks/bulk', {'tasks': [
+            {'title': 'Has a description', 'description': '<p>Review the measurement notes.</p>', 'bucket_id': first},
+            {'title': 'Empty paragraph', 'description': '<p></p>', 'bucket_id': first},
+            {'title': 'No description', 'description': '', 'bucket_id': first},
+            {'title': 'Capacity sample A', 'bucket_id': limited},
+            {'title': 'Capacity sample B', 'bucket_id': limited},
+        ]}, status=201)['tasks']
+        ids = {row['title']: row['id'] for row in tasks}
+    return dict(project=project, view=view_id, first=first, limited=limited,
+                full=ids['Has a description'], placeholder=ids['Empty paragraph'], empty=ids['No description'])
+
+
 def main():
     options = argparse.ArgumentParser(description=__doc__)
     options.add_argument('output', type=Path)
     options.add_argument('web', type=Path)
     options.add_argument('--version', choices=('both', 'legacy', 'candidate'), default='both')
-    setups = {'columns': fixture, 'relations': relations, 'recurrence': recurrence, 'speech': speech}
+    setups = {'columns': fixture, 'relations': relations, 'recurrence': recurrence, 'speech': speech,
+              'indicators': indicators}
     options.add_argument('--case', choices=tuple(setups), default='columns')
     args = options.parse_args()
     verify_lab()

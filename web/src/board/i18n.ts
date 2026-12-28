@@ -29,6 +29,7 @@ const labels = {
 	matching: ['匹配', 'Matches'],
 	loaded: ['已加载', 'Loaded'],
 	total: ['总数', 'Total'],
+	counts: ['始终显示栏目任务数', 'Always show column counts'],
 	sort: ['排序', 'Sort'],
 	sortManual: ['原始顺序', 'Original order'],
 	sortPriority: ['优先级从高到低', 'Priority, highest first'],

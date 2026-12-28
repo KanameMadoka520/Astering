@@ -90,6 +90,7 @@
 	let reminders = $derived(task.reminders?.length ?? 0)
 	let attachments = $derived(task.attachments?.length ?? 0)
 	let priority = $derived(task.priority ?? 0)
+	let description = $derived(task.description?.trim())
 	let checklist = $derived.by(() => {
 		if (!task.description?.includes('data-checked')) return ''
 		let count = 0
@@ -303,7 +304,9 @@
 				{#if comments}<span title={t('comments')}><MessageSquare size={13} />{comments}</span>{/if}
 				{#if attachments}<span title={t('attachments')}><Paperclip size={13} />{attachments}</span>{/if}
 				{#if checklist}<span title={t('checklist')}><SquareCheckBig size={13} />{checklist}</span>
-				{:else if task.description && !compact}<span title={t('body')}><FileText size={13} /></span>{/if}
+				{:else if description && description !== '<p></p>' && !compact}<span title={t('body')}>
+					<FileText size={13} />
+				</span>{/if}
 				{#if people}
 					<span class="assigned" title={people}><b>{people}</b></span>
 				{/if}

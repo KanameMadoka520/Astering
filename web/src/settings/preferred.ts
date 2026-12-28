@@ -82,13 +82,12 @@ export function defaultsFor(settings: Settings) {
 	const pref = frontend(settings)
 	const minimum = pref.minimum_priority
 	return {
-		// Respect explicit .81 values. Where the account has never set a value,
-		// keep 3.0's board-first layout and visible counts.
+		// Preserve an explicit view preference and use the board for new accounts.
 		view: views.find((view) => view === pref.default_view) ?? 'kanban',
 		relation: relations.find((k) => k === pref.default_task_relation_type) ?? 'subtask',
 		minimum:
 			typeof minimum === 'number' && Number.isInteger(minimum) && minimum >= 1 && minimum <= 5 ? minimum : 1,
-		counts: pref.always_show_bucket_task_count !== false,
+		counts: pref.always_show_bucket_task_count === true,
 		recent: pref.show_last_viewed !== false,
 		newest: pref.comment_sort_order === 'desc',
 		sound: pref.play_sound_when_done !== false,
