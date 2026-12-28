@@ -1,9 +1,13 @@
 <script lang="ts">
 	import { untrack } from 'svelte'
+	import { createQuery } from '@tanstack/svelte-query'
+	import { liveSpeechQuery, liveSpeechKey } from '../core/liveSpeech'
+	import type { Navigation } from '../core/navigation.svelte'
 	import {
 		Activity,
 		AudioLines,
 		BrainCircuit,
+		Plug,
 		Check,
 		Copy,
 		KeyRound,
@@ -39,13 +43,24 @@
 	import ShareDialog from './ShareDialog.svelte'
 	import McpSettings from './McpSettings.svelte'
 	import './settings.css'
-	let { session, lang }: { session: Session; lang: 'zh-CN' | 'en' } = $props()
+	let { session, lang, nav }: { session: Session; nav: Navigation; lang: 'zh-CN' | 'en' } = $props()
 	let zh = $derived(lang === 'zh-CN')
 	let snapshot = $state.raw<Revision>()
-	let mcp = $state(new URL(location.href).searchParams.get('tab') === 'mcp')
-	let kind = $state<Kind>(
-		new URL(location.href).searchParams.get('tab') === 'transcription' ? 'transcription' : 'chat',
-	)
+	let tab = $derived(nav.url.searchParams.get('tab'))
+	let mcp = $derived(tab === 'mcp')
+	let kind = $derived<Kind>(tab === 'transcription' ? 'transcription' : 'chat')
+	function chooseTab(value: Kind | 'mcp') {
+		if (value === (mcp ? 'mcp' : kind)) return
+		const next = new URL(nav.url)
+		if (value === 'chat') next.searchParams.delete('tab')
+		else next.searchParams.set('tab', value)
+		nav.go(next.href)
+	}
+	// Browser back/forward and in-page controls follow the same leave guards.
+	$effect(() => {
+		void tab
+		untrack(reset)
+	})
 	let busy = $state(false),
 		error = $state(''),
 		status = $state('')
@@ -57,6 +72,11 @@
 	let connections = $derived((info?.connections ?? []).filter((c) => c.kind === kind))
 	let shared = $derived((info?.shared_connections ?? []).filter((c) => c.kind === kind))
 	let voice = $derived(kind === 'transcription')
+	let activeRoles = $derived(roles.filter((role) => (role === 'transcription') === voice))
+	const live = createQuery(() => ({
+		...liveSpeechQuery(session),
+		enabled: !mcp && voice && !!info && !!(connections.length + shared.length),
+	}))
 	let labels = $derived({
 		assistant: zh ? '阿罗娜对话' : 'Arona chat',
 		cleanup: zh ? '转录整理' : 'Transcript cleanup',
@@ -83,6 +103,8 @@
 		try {
 			const next = await op()
 			if (owner !== session || owner.signal.aborted) return
+			if (snapshot && snapshot.revision !== next.revision && voice)
+				void owner.cache.invalidateQueries({ queryKey: liveSpeechKey })
 			snapshot = next
 			reset()
 			status = notice
@@ -137,6 +159,14 @@
 	}
 </script>
 
+{#snippet dictation(id?: string)}
+	{#if voice && live.isSuccess && id}
+		{const ready = $derived(live.data.some((c) => c.id === id))}
+		<small class="ar-speech-badge" data-dictation={ready ? 'live' : 'unavailable'}>
+			{ready ? (zh ? '连续听写' : 'Live dictation') : zh ? '不支持笔记听写' : 'No live dictation'}
+		</small>
+	{/if}
+{/snippet}
 <section class="ar-settings">
 	<div class="ar-setup">
 		<header class="ar-setup-banner">
@@ -145,8 +175,8 @@
 				<h1>{zh ? '模型与语音' : 'Models & speech'}</h1>
 				<p>
 					{zh
-						? '按用途选择连接。共享模型只提供调用权限，密钥保留在提供者的账户中。'
-						: 'Pick a connection for each role. Shared access never transfers credentials.'}
+						? '可直接使用共享连接，密钥由提供者保管。'
+						: 'Use shared connections without receiving the provider’s key.'}
 				</p>
 			</div>
 			<svg aria-hidden="true" viewBox="0 0 220 92">
@@ -163,28 +193,24 @@
 				/><circle class="node" cx="184" cy="46" r="6" />
 			</svg>
 		</header>
-		<div class="ar-kind" data-ai-tab>
-			<button
-				aria-pressed={!mcp}
-				onclick={() => {
-					reset()
-					mcp = false
-				}}
-			>
-				{zh ? '模型与语音' : 'Models & speech'}
-			</button>
-			<button
-				data-mcp-tab
-				aria-pressed={mcp}
-				onclick={() => {
-					reset()
-					mcp = true
-				}}
-			>
-				MCP
-			</button>
+		<div class="ar-ui-row ar-switcher">
+			<div class="ar-kind" data-ai-tab role="group" aria-label={zh ? '连接类别' : 'Connection type'}>
+				<button data-tab="chat" aria-pressed={!mcp && !voice} onclick={() => chooseTab('chat')}>
+					<BrainCircuit size={17} />{zh ? '语言模型' : 'Language'}
+				</button>
+				<button
+					data-tab="transcription"
+					aria-pressed={!mcp && voice}
+					onclick={() => chooseTab('transcription')}
+				>
+					<AudioLines size={17} />{zh ? '语音识别' : 'Speech'}
+				</button>
+				<button data-mcp-tab aria-pressed={mcp} onclick={() => chooseTab('mcp')}>
+					<Plug size={17} />MCP
+				</button>
+			</div>
 		</div>
-		{#if mcp}{#key session}<McpSettings {session} {zh} />{/key}
+		{#if mcp}{#key session}<McpSettings {session} {zh} {nav} />{/key}
 		{:else}
 			{#if error && !editor && !sharing && !removing}<p class="issue" role="alert">
 					{error}<button class="action" onclick={reload}>{zh ? '刷新' : 'Refresh'}</button>
@@ -192,14 +218,28 @@
 			{#if status}<p class="ar-saved" role="status"><Check size={16} /> {status}</p>{/if}
 			{#if busy && !snapshot}<p role="status">{zh ? '正在读取模型连接…' : 'Loading connections…'}</p>{/if}
 			{#if info}
-				<section class="ar-unit">
-					<h2><SlidersHorizontal size={17} />{zh ? '默认连接' : 'Defaults'}</h2>
+				<section class="ar-unit ar-defaults">
+					<div class="ar-ui-row">
+						<h2><SlidersHorizontal size={17} />{zh ? '默认连接' : 'Defaults'}</h2>
+						<button
+							class="action primary"
+							data-connection-add
+							aria-label={zh ? '添加连接' : 'Add connection'}
+							disabled={busy || limit}
+							onclick={() => edit()}
+						>
+							<Plus size={17} />{#if zh}添加连接{:else}<span>
+									Add<span class="ar-connection-noun"> connection</span>
+								</span>{/if}
+						</button>
+					</div>
 					<div class="ar-ui-fields">
-						{#each roles as role}
+						{#each activeRoles as role (role)}
 							{const id = $derived(info[role] ?? '')}
 							<label>
 								{labels[role]}
 								<select
+									data-default-role={role}
 									value={id}
 									disabled={busy}
 									onchange={(e) => {
@@ -223,65 +263,53 @@
 								</select>
 							</label>
 						{/each}
-						<label>
-							{zh ? '对话语气' : 'Chat style'}
-							<select
-								value={info.persona}
-								disabled={busy}
-								onchange={(e) => {
-									const next = e.currentTarget.value === 'none' ? 'none' : 'arona'
-									e.currentTarget.value = info?.persona ?? 'arona'
-									void run(
-										() => save(session, snapshot!, { ...asBody(info!), persona: next }),
-										zh ? '语气已更新。' : 'Style saved.',
-									)
-								}}
-							>
-								<option value="arona">{zh ? '阿罗娜' : 'Arona'}</option><option value="none">
-									{zh ? '中性' : 'Neutral'}
-								</option>
-							</select>
-						</label>
+						{#if !voice}
+							<label>
+								{zh ? '对话语气' : 'Chat style'}
+								<select
+									value={info.persona}
+									disabled={busy}
+									onchange={(e) => {
+										const next = e.currentTarget.value === 'none' ? 'none' : 'arona'
+										e.currentTarget.value = info?.persona ?? 'arona'
+										void run(
+											() => save(session, snapshot!, { ...asBody(info!), persona: next }),
+											zh ? '语气已更新。' : 'Style saved.',
+										)
+									}}
+								>
+									<option value="arona">{zh ? '阿罗娜' : 'Arona'}</option><option value="none">
+										{zh ? '中性' : 'Neutral'}
+									</option>
+								</select>
+							</label>
+						{/if}
 					</div>
 				</section>
-				<div class="ar-ui-row">
-					<div class="ar-kind">
-						<button
-							aria-pressed={!voice}
-							onclick={() => {
-								reset()
-								kind = 'chat'
-							}}
-						>
-							<BrainCircuit size={17} />{zh ? '语言模型' : 'Language'}
-						</button>
-						<button
-							aria-pressed={voice}
-							onclick={() => {
-								reset()
-								kind = 'transcription'
-							}}
-						>
-							<AudioLines size={17} />{zh ? '语音识别' : 'Speech'}
-						</button>
-					</div>
-					<button class="action primary" data-connection-add disabled={busy || limit} onclick={() => edit()}>
-						<Plus size={17} />{zh ? '添加连接' : 'Add connection'}
-					</button>
-				</div>
 				{#if limit}<p>
 						{zh ? '已达 20 个自有连接上限。' : 'All 20 personal connection slots are used.'}
 					</p>{/if}
-				{#if voice}<p class="ar-warning">
-						{zh
-							? '阿罗娜和语音控制支持短句识别，笔记仅显示支持连续听写的连接。'
-							: 'Arona and voice control support short utterances. Notes only lists connections that support live dictation.'}
-					</p>{/if}
+				{#if voice}
+					{#if live.isError}
+						<p class="issue" role="alert">
+							{zh ? '暂时无法核对笔记听写支持情况。' : 'Could not verify which connections work with Notes.'}
+							<button class="action" disabled={live.isFetching} onclick={() => void live.refetch()}>
+								{zh ? '重试' : 'Retry'}
+							</button>
+						</p>
+					{:else}
+						<p class="ar-disclosure">
+							{zh
+								? '默认连接用于阿罗娜和语音控制。写笔记时，请选择标有「连续听写」的连接。'
+								: 'Arona and voice control use the default. In Notes, choose a connection marked “Live dictation”.'}
+						</p>
+					{/if}
+				{/if}
 				{#if shared.length}
 					<h2><Users size={18} />{zh ? '与我共享' : 'Shared with me'}</h2>
 					{#each shared as item (item.id)}
 						<article class="ar-unit ar-shared">
-							<h3>{item.name}</h3>
+							<h3>{item.name} {@render dictation(item.id)}</h3>
 							<p>{item.model} · {item.protocol} · @{item.shared_by}{item.host ? ' / ' + item.host : ''}</p>
 							<p>
 								{item.expires_at
@@ -297,7 +325,7 @@
 										: 'Interactive only'}
 							</p>
 							<div class="ar-ui-row">
-								{#each roles.filter((role) => (role === 'transcription') === voice) as role}
+								{#each activeRoles as role (role)}
 									<button
 										class="action"
 										aria-pressed={item.id === info[role]}
@@ -322,7 +350,7 @@
 					<article class="ar-unit ar-conn" data-arona-connection={item.id}>
 						<div>
 							<small>{String(index + 1).padStart(2, '0')} / {item.protocol}</small>
-							<h3>{item.name}</h3>
+							<h3>{item.name} {@render dictation(item.id)}</h3>
 							<p>{item.model} · {host(item.base_url)}</p>
 							<p>
 								{item.has_key ? (zh ? '已保存密钥' : 'Key saved') : zh ? '未保存密钥' : 'No key saved'}{item
@@ -401,6 +429,7 @@
 	</div>
 	{#if editor}<ConnectionEditor
 			{session}
+			{nav}
 			{zh}
 			{...editor}
 			{busy}

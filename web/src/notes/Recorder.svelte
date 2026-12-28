@@ -2,7 +2,7 @@
 	import { onDestroy, onMount, untrack } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { ChevronDown, Mic, Square, SlidersHorizontal } from '@lucide/svelte'
-	import { notesLiveConnections } from '@sdk/sdk.gen'
+	import { liveSpeechQuery } from '../core/liveSpeech'
 	import { elapsed, type Context, type Receipt } from './model'
 	import { normalize, persist, preferenceQuery, type Preferences } from './preferences'
 	import { capture } from './capture.svelte'
@@ -39,14 +39,7 @@
 	const life = new AbortController()
 	onDestroy(() => life.abort())
 	const connections = createQuery(() => ({
-		queryKey: ['notes', 'live-connections'],
-		gcTime: 0,
-		refetchOnWindowFocus: 'always',
-		queryFn: async ({ signal }) => {
-			const { data } = await notesLiveConnections({ client: session.client, signal })
-			session.check()
-			return (data ?? []).filter((c) => c.id && [16000, 24000].includes(c.sample_rate))
-		},
+		...liveSpeechQuery(session),
 		refetchInterval: ({ state }) => (state.data?.some((item) => item.shared_by) ? 30000 : false),
 	}))
 	const prefs = createQuery(() => preferenceQuery(session))
@@ -473,7 +466,10 @@
 							</option>{/each}
 					</select>
 				</label>
-				{#if !selection && !active}<button class="action frame" onclick={() => nav.go('/user/settings/ai')}>
+				{#if !selection && !active}<button
+						class="action frame"
+						onclick={() => nav.go('/user/settings/ai?tab=transcription')}
+					>
 						{zh ? '配置模型' : 'Configure models'}
 					</button>{/if}
 				{#if selection}<p class="hint">

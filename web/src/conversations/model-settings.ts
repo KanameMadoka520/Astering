@@ -9,6 +9,7 @@ import type {
 	SharedChoiceWritable,
 	AiShareRecipient,
 	SpeechProvider,
+	McpConnectionWritable,
 } from '@sdk/types.gen'
 import { Failure, type Session } from '../core/session'
 
@@ -17,6 +18,20 @@ export type Kind = NonNullable<Entry['kind']>
 export type Role = SharedChoiceWritable['role']
 export const roles: Role[] = ['assistant', 'cleanup', 'transcription']
 export type Revision = { data: Settings; revision: string }
+
+// Called only when opening/leaving an editor, never on a keystroke. A saved
+// key never enters the browser and a newly typed one stays out of the snapshot.
+export function connectionDraft(entry: Entry | McpConnectionWritable, ...options: unknown[]) {
+	const { api_key, ...fields } = entry
+	return JSON.stringify([fields, !!api_key, ...options])
+}
+export function canDiscardConnection(changed: boolean, zh: boolean, physical: boolean) {
+	return (
+		!changed ||
+		(!physical &&
+			window.confirm(zh ? '放弃尚未保存的连接设置？' : 'Discard the unsaved connection settings?'))
+	)
+}
 export const channel = (kind: Kind) =>
 	({
 		chat: ['openai-chat', 'openai-responses', 'anthropic', 'gemini'],

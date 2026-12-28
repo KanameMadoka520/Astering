@@ -5,9 +5,18 @@
 	import ModelList from './ModelList.svelte'
 	import type { Connection, ShareControl, SpeechProvider, SpeechOptions } from '@sdk/types.gen'
 	import type { Session } from '../core/session'
-	import { channel, modal, presets, type Entry } from './model-settings'
+	import type { Navigation } from '../core/navigation.svelte'
+	import {
+		canDiscardConnection,
+		channel,
+		connectionDraft,
+		modal,
+		presets,
+		type Entry,
+	} from './model-settings'
 	let {
 		session,
+		nav,
 		zh,
 		draft,
 		source,
@@ -18,6 +27,7 @@
 		onsave,
 	}: {
 		session: Session
+		nav: Navigation
 		zh: boolean
 		draft: Entry
 		source?: Connection
@@ -51,11 +61,20 @@
 	let preserve = $derived(source?.has_key && !changedKeyRoute)
 	let needsKey = $derived(current && source?.has_key && changedKeyRoute)
 	let accept = $state(false)
+	const snapshot = () => connectionDraft(form, speech, words, input)
+	const initial = untrack(snapshot)
+	function leave(physical: boolean) {
+		return !busy && canDiscardConnection(snapshot() !== initial, zh, physical)
+	}
+	function dismiss() {
+		if (leave(false)) onclose()
+	}
 	onMount(() => {
 		if (voice)
 			void presets(session)
 				.then((data) => (list = data))
 				.catch(() => (failed = true))
+		return nav.guard(leave)
 	})
 	function preset(value: string) {
 		if (value === '') return
@@ -98,7 +117,7 @@
 	aria-labelledby="ar-editor-title"
 	oncancel={(e) => {
 		e.preventDefault()
-		if (!busy) onclose()
+		dismiss()
 	}}
 >
 	<form onsubmit={submit} autocomplete="off">
@@ -121,7 +140,7 @@
 				type="button"
 				disabled={busy}
 				aria-label={zh ? '关闭' : 'Close'}
-				onclick={onclose}
+				onclick={dismiss}
 			>
 				<X size={20} />
 			</button>
@@ -397,7 +416,7 @@
 		</div>
 		{#if error}<p class="issue" role="alert">{error}</p>{/if}
 		<footer>
-			<button type="button" class="action" disabled={busy} onclick={onclose}>{zh ? '取消' : 'Cancel'}</button>
+			<button type="button" class="action" disabled={busy} onclick={dismiss}>{zh ? '取消' : 'Cancel'}</button>
 			<button data-connection-save class="action primary" type="submit" disabled={busy}>
 				{busy ? (zh ? '正在保存…' : 'Saving…') : zh ? '保存连接' : 'Save connection'}
 			</button>

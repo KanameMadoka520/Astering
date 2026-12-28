@@ -2,16 +2,30 @@
 	import { createQuery } from '@tanstack/svelte-query'
 	import { Pencil, Plus, RefreshCw, Trash2, X } from '@lucide/svelte'
 	import { Failure, type Session } from '../core/session'
+	import type { Navigation } from '../core/navigation.svelte'
 	import type { McpConnection, McpConnectionWritable, McpTestResult, McpSettings } from '@sdk/types.gen'
-	import { modal, explain } from './model-settings'
+	import { canDiscardConnection, connectionDraft, modal, explain } from './model-settings'
 	import { mcpQuery, writableMcp, wallos, saveMcp, testMcp } from './mcp'
-	let { session, zh }: { session: Session; zh: boolean } = $props()
+	let { session, zh, nav }: { session: Session; zh: boolean; nav: Navigation } = $props()
 	const source = createQuery(() => mcpQuery(session))
 	let saved = $state.raw<McpSettings>()
 	let prev = $state.raw<McpConnection>()
 	let form = $state<McpConnectionWritable>()
 	let removing = $state(false)
 	let reading = $state('')
+	let initial = ''
+	function leave(physical: boolean) {
+		return (
+			!busy &&
+			(!form || removing || canDiscardConnection(connectionDraft(form, reading) !== initial, zh, physical))
+		)
+	}
+	function dismiss() {
+		if (leave(false)) close()
+	}
+	$effect(() => {
+		if (form) return nav.guard(leave)
+	})
 	let evidence = $state.raw<McpTestResult>()
 	let busy = $state(''),
 		error = $state(''),
@@ -43,6 +57,7 @@
 					allow_delete: false,
 				}
 		reading = c?.read_tools?.join('\n') ?? ''
+		initial = connectionDraft(form, reading)
 		removing = remove
 		notice = error = ''
 		evidence = undefined
@@ -52,6 +67,7 @@
 		saved = undefined
 		prev = undefined
 		form = undefined
+		initial = ''
 		evidence = undefined
 	}
 	async function submit(kind: 'save' | 'test' | 'remove') {
@@ -179,12 +195,12 @@
 		aria-label={removing ? (zh ? '移除服务' : 'Remove server') : 'MCP'}
 		oncancel={(e) => {
 			e.preventDefault()
-			close()
+			dismiss()
 		}}
 	>
 		<header>
 			<h2>{removing ? (zh ? '移除服务' : 'Remove server') : 'MCP'}</h2>
-			<button class="icon-key" disabled={!!busy} onclick={close} aria-label={zh ? '关闭' : 'Close'}>
+			<button class="icon-key" disabled={!!busy} onclick={dismiss} aria-label={zh ? '关闭' : 'Close'}>
 				<X size={18} />
 			</button>
 		</header>

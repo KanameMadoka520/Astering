@@ -745,7 +745,7 @@
 			{#await openView('conversations/Settings', () => import('../conversations/Settings.svelte'))}
 				<div role="status" class="stage">{zh ? '正在打开模型与共享…' : 'Opening models and sharing…'}</div>
 			{:then page}
-				<page.default {session} {lang} />
+				<page.default {session} {lang} {nav} />
 			{:catch}<ModuleIssue {zh} {nav} />{/await}
 		{:else if route.name === 'labels'}
 			{#await openView('labels/Labels', () => import('../labels/Labels.svelte'))}<div
