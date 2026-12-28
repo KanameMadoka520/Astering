@@ -62,6 +62,10 @@ CHECKPOINTS = {
         "automation received stored task receipt", "automation discovered task creation",
         "automation invoked task creation", "automation scope denied the write",
     ],
+    "automation-clock": [
+        "ready", "due agent requested task discovery", "due agent refused the removed project",
+        "due agent verified the permitted write",
+    ],
     "sources": ["ready", "first protocol citation reply", "second protocol citation reply", "chat received both verified search receipts"],
     "history": ["ready", "first checkpoint", "original model stream held for steering"],
     "unread": ["ready", "original model stream held for steering"],
@@ -165,7 +169,7 @@ def main(suite):
         if suite in (
             "files", "landscape", "scope", "sources", "dock", "aloud", "shared-chat",
             "compass-edit", "note-create", "note-delete", "parallel", "web-background",
-            "parallel-compact", "board-background",
+            "parallel-compact", "board-background", "automation-clock",
         ):
             documents["common"] = program.encode()
             program = Path(__file__).with_name(f"arona_{suite.replace('-', '_')}_peer.py").read_text()
@@ -190,7 +194,7 @@ def main(suite):
                 runtime.update(same_origin(), SUPERADMIN_IDS=str(users[0]["uid"]))
                 permitted["allow_shared"] = True
             runtime["MODEL_PRIVATE_UPSTREAMS"] = json.dumps([permitted])
-            if suite == "automation":
+            if suite in ("automation", "automation-clock"):
                 runtime["JOBS_AUTOMATIONS"] = "1"
             with candidate(db, files, **settings, **runtime) as base:
                 credentials = {field: users[0][field] for field in ("username", "password")}
