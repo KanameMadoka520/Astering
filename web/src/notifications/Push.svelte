@@ -105,14 +105,19 @@
 			if (!data.settings) throw new Failure(500)
 			session.cache.setQueryData(key, data)
 			edit(data.settings)
-			status =
-				op === 'save'
-					? zh
-						? '推送设置已保存。'
-						: 'Settings saved.'
-					: zh
-						? '测试通知已提交，请到设备上检查。'
-						: 'Test submitted. Check your device.'
+			if (op === 'save') status = zh ? '推送设置已保存。' : 'Settings saved.'
+			else {
+				const delivery = data.deliveries?.find((item) => item.notification_id === 0)
+				if (delivery?.status === 'accepted')
+					status = zh
+						? '推送服务已受理测试通知，请到设备上检查。'
+						: 'Push service accepted the test. Check your device.'
+				else if (delivery?.status === 'failed')
+					problem = zh
+						? '测试投递失败。请检查服务地址和最近投递记录。'
+						: 'Test delivery failed. Check the server URL and recent deliveries.'
+				else throw new Failure(500)
+			}
 		} catch (e) {
 			if (session.signal.aborted) return
 			if (e instanceof Failure && e.status === 409 && op === 'save') conflict = true

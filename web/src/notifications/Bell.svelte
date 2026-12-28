@@ -14,7 +14,9 @@
 	let visible = $state(document.visibilityState === 'visible')
 	let cadence = $state(60_000)
 	onMount(() => {
-		const timer = setTimeout(() => (ready = true), 1400)
+		// Give the deferred WebSocket handshake a chance to start the first
+		// read. Servers without realtime still reach the HTTP fallback.
+		const timer = setTimeout(() => (ready = true), 2400)
 		const reduced = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData
 		cadence = reduced ? 180_000 : 60_000
 		const show = () => (visible = document.visibilityState === 'visible')
@@ -26,7 +28,7 @@
 	})
 	const list = createQuery(() => ({
 		...inbox(session, 1),
-		enabled: (ready || open) && visible && online && !session.guest,
+		enabled: (session.realtime || ready || open) && visible && online && !session.guest,
 		// A low-rate reconciliation still catches reads made by other devices.
 		refetchInterval: session.realtime ? 300_000 : cadence,
 		refetchIntervalInBackground: false,
