@@ -82,9 +82,11 @@ def relations(origin, db):
                 AS source(task,other,kind)
             CROSS JOIN users u WHERE u.username='editor' RETURNING 1
         ) SELECT count(*) FROM relation''') == '2'
-        list_view = next(row for row in req(f'/projects/{source}')['views'] if row['view_kind'] == 'list')
+        views = req(f'/projects/{source}')['views']
+        list_view = next(row for row in views if row['view_kind'] == 'list')
+        board_view = next(row for row in views if row['view_kind'] == 'kanban')
     return dict(source=source, view=list_view['id'], primary=primary, alternate=alternate,
-                active=child, leaf=leaf, plain=plain, hidden=hidden)
+                board=board_view['id'], active=child, leaf=leaf, plain=plain, hidden=hidden)
 
 
 def recurrence(origin, _db):
@@ -180,7 +182,7 @@ def main():
     options.add_argument('output', type=Path)
     options.add_argument('web', type=Path)
     options.add_argument('--version', choices=('both', 'legacy', 'candidate'), default='both')
-    setups = {'columns': fixture, 'relations': relations, 'recurrence': recurrence, 'speech': speech,
+    setups = {'columns': fixture, 'relations': relations, 'parent-hints': relations, 'recurrence': recurrence, 'speech': speech,
               'indicators': indicators, 'card-clicks': card_clicks, 'toolbar': toolbar}
     options.add_argument('--case', choices=tuple(setups), default='columns')
     args = options.parse_args()

@@ -67,12 +67,24 @@
 	let open = $derived(!board.mask && board.props.selection === task.id)
 	let sub = $derived(board.index.progress.get(task.id))
 	let parent = $derived(board.scope.display.get(task.id))
-	let parents = $derived(board.index.parents.get(task.id))
 	let parentPath = $derived(
 		board.display.showParents && !board.mask && !row.depth && parent !== undefined
 			? trail(board.index, task.id, board.scope.display)
 			: '',
 	)
+	let otherParents = $derived.by(() => {
+		if (!board.display.showParents || board.mask || row.context) return []
+		const parents = board.index.parents.get(task.id)
+		if (!parents || parents.size < 2) return []
+		const names: string[] = []
+		for (const id of parents) {
+			if (id === parent) continue
+			const name = board.index.known.get(id)?.title?.trim()
+			if (name) names.push(name)
+		}
+		return names
+	})
+	let zh = $derived(board.props.lang === 'zh-CN')
 	let amount = $derived(Math.min(100, Math.max(0, Math.round((task.percent_done ?? 0) * 100))))
 	let labels = $derived(board.display.showLabels ? task.labels : [])
 	let people = $derived(
@@ -186,16 +198,18 @@
 		</div>
 	{/if}
 	{#if parentPath}
-		<div class="parent">
+		<div class="parent" data-parent-hint>
 			<CornerDownRight size={14} />
 			{#if parent !== undefined && board.index.loaded.has(parent)}
 				<button title={parentPath} onclick={() => board.jumpTo(parent!)}>{parentPath}</button>
 			{:else}
 				<span title={parentPath}>{parentPath}</span>
 			{/if}
-			{#if parents && parents.size > 1}
-				<small>+{parents.size - 1}</small>
-			{/if}
+		</div>
+	{/if}
+	{#if otherParents.length}
+		<div class="parent other" data-parent-hint>
+			<span>{zh ? '同时也是这些任务的子任务：' : 'Also a subtask of '}<bdi>{otherParents.join(zh ? '、' : ', ')}</bdi></span>
 		</div>
 	{/if}
 	{#if board.mask}
@@ -468,6 +482,11 @@
 	}
 	.parent button:hover {
 		text-decoration: underline;
+	}
+	.parent.other span {
+		min-width: 0;
+		white-space: normal;
+		overflow-wrap: anywhere;
 	}
 	.face {
 		display: flex;

@@ -137,8 +137,8 @@ tools/rewrite/lab run flock "$L/interactive.lock" nice -n15 python3 -Bu tools/re
 
 | 旧用例 | 已实测或已实现的行为 | 剩余差异和验证 |
 | --- | --- | --- |
-| [E085 隐藏父级提示与折叠中搜索](../../frontend/tests/e2e/project/project-view-kanban-hierarchy.spec.ts#L116) | 显示设置可切换父提示，个别跨列、收起与焦点流程见 `board-parity-flows7`。列表的多个直属上级和来源授权另有 `board-hierarchy-relations-final3`。 | 设置抽屉代替旧按钮是入口差异。旧版逐项验证关闭提示后卡片变矮、关系仍在、刷新延续，以及已折叠分组中搜索后还原，尚缺同组双版证据。 |
-| [E085 多列长层级](../../frontend/tests/e2e/project/project-view-kanban-hierarchy.spec.ts#L138) | 候选已实测跨栏目上下文、展开和收起、实际移动后的焦点、直属进度更新和分页边界。 | 看板卡的第二直属上级当前只有 `+N`，旧版可读授权上级名称，是功能差异。完整 28 个直属子项、跨分页折叠、父链与自环、四列家族范围、排除数量及多层 Escape 的组合仍需双版复验。 |
+| [E085 隐藏父级提示与折叠中搜索](../../frontend/tests/e2e/project/project-view-kanban-hierarchy.spec.ts#L116) | `board-parents-after1` 双版关闭提示后卡片变矮、关系仍在、重载后保持。个别跨列、收起与焦点流程见 `board-parity-flows7`。列表的多个直属上级和来源授权另有 `board-hierarchy-relations-final3`。 | 设置抽屉代替旧按钮是入口差异。已折叠分组中搜索后还原仍缺双版同场景证据。 |
+| [E085 多列长层级](../../frontend/tests/e2e/project/project-view-kanban-hierarchy.spec.ts#L138) | 候选已实测跨栏目上下文、展开和收起、实际移动后的焦点、直属进度更新和分页边界。`board-parents-after1` 双版可读第二直属上级名称，私有上级无名称。 | 完整 28 个直属子项、跨分页折叠、父链与自环、四列家族范围、排除数量及多层 Escape 的组合仍需双版复验。 |
 | [E085 重叠规则列和来源授权](../../frontend/tests/e2e/project/project-view-kanban-hierarchy.spec.ts#L263) | `board-hierarchy-columns-base2` 已双版验证匹配卡同时在两列、无手动移动、完成后精确移除一处，以及混合来源权限和真实撤权。 | 候选完成后即时重算，.81 在后续读取更新。已测范围为 1440 规则列和 390 个人筛选。 |
 | [E085 长中文标题](../../frontend/tests/e2e/project/project-view-kanban-hierarchy.spec.ts#L327) | 候选验证了 320 的 200% 网页字和读者卡片布局。 | 缺旧用例中 390、共有长前缀的父子标题、三个 44px 可点目标及整板无溢出的组合。 |
 | [E086 语音导航](../../frontend/tests/e2e/project/project-view-kanban-mobile.spec.ts#L56) | `board-voice-final2` 双版验证两个宽度的正式文字指令、首尾边界、单栏翻页和零业务写入。 | 麦克风、识别服务和实体设备不属于该看板测试。 |
@@ -161,3 +161,9 @@ tools/rewrite/lab run flock "$L/interactive.lock" nice -n15 python3 -Bu tools/re
 核对只读分页栏目信息，按精确同名筛选，并按当前文档的账号会话、项目与视图隔离。另一个客户端恰好同名新建时，名单提供候选编号供位点核对，不能证明原请求已提交。整页重载、跨标签页、实体设备和非 Chromium 未覆盖。[隔离启动器](../../tools/rewrite/board_parity_lanes.py) · [浏览器脚本](../../web/tests/board-parity-lanes.mjs)
 
 `board-lanes-after4` 复验原双版并新增迟到的写前目录查验。1440 和 390 在同一文档从看板切换至列表，真实目录 200 在切换后才交付，原看板与新视图均未提交栏目创建。1440 另在已收到目录、尚未交给页面时从账号菜单真实换号。文档未重载，原私有看板消失，迟到 200 未触发写入。独立请求复查原看板未出现该列。`board-lanes-build3` 生产构建、Worker、169 项测试及 Svelte 零错误零警告。早期运行的换号判断只接受英文字样，修正为接受真实中文按钮并核对账号名称后，最终整组退出 0。
+
+## E085 · 看板上的其他直属上级
+
+`board-parents-baseline1` 用 gate194 复现候选分组选项中的功能差异。已加载子任务只有一张卡，可看到直属进度，但缺第二上级名称。旧 .81 已显示名称，首次同组后段因两个父级链接同时匹配了测试选择器而退出 1。最终改用明确首项选择器并执行相同的授权检查。
+
+`board-parents-after1` 在隔离 .81 和 gate194 的 Chromium 1440 及 390 均退出 0。两个已授权的实际父任务中，候选在子项的固定位置显示另一项名称，直接读确认私有第三项 403 或 404 且界面不出现该名称。子卡只出现一次。关闭提示后卡片实测变矮，重载后保持，真实任务的父子关系编号不变。重新开启立即出现提示，无全页横溢。截图为 `$L/board-parents-after1/{legacy,candidate}/board-alternate-parent-{1440,390}.png`。`board-recovery-build1` 生产构建、Worker 类型、77 项单测和 Svelte 零错误零警告通过。此组不包含多级分页的全部组合或实体设备。使用[同一启动器](../../tools/rewrite/board_parity_hierarchy.py)的 `--case parent-hints` 复跑。

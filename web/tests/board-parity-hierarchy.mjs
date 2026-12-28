@@ -242,6 +242,63 @@ async function relationLinks() {
 	}
 }
 
+async function boardParentHints() {
+	for (const width of [1440, 390]) {
+		const owner = await actor(width)
+		const { page, read, press } = owner
+		const { source, board, primary, alternate, active, hidden } = fixture
+		const address = base + `/projects/${source}/${board}`
+		await groups(owner, source, board)
+		const grouped = card(page, active)
+		await expect(grouped).toBeVisible()
+		await page.screenshot({ path: join(folder, 'board-alternate-parent-' + width + '.png') })
+		await expect(grouped.getByText('Also a subtask of Second parent plan', { exact: true })).toBeVisible()
+		await expect(grouped).toHaveCount(1)
+		await expect(page.getByText('Private parent sentinel', { exact: false })).toHaveCount(0)
+		await owner.apiCall(task(hidden), {}, [403, 404])
+		assert.deepEqual((await read(task(active))).related_tasks.parenttask.map(({ id }) => id).sort(), [primary, alternate].sort())
+
+		const display = page.getByRole('button', { name: 'Display settings', exact: true })
+		async function setHints(enabled) {
+			if (legacy) {
+				const toggle = page.getByRole('button', { name: 'Show parent tasks', exact: true })
+				if ((await toggle.getAttribute('aria-pressed') === 'true') !== enabled) await press(toggle)
+				await expect(toggle).toHaveAttribute('aria-pressed', String(enabled))
+				return
+			}
+			await press(display)
+			const dialog = page.getByRole('dialog', { name: 'Display settings', exact: true })
+			const toggle = dialog.getByRole('checkbox', { name: 'Show parents', exact: true })
+			if (await toggle.isChecked() !== enabled) await press(toggle)
+			await expect(toggle).toBeChecked({ checked: enabled })
+			await press(dialog.getByRole('button', { name: 'Close', exact: true }))
+		}
+		if (legacy) {
+			const cards = page.getByRole('button', { name: 'Cards', exact: true })
+			await press(cards)
+			await expect(cards).toHaveAttribute('aria-pressed', 'true')
+		}
+		const child = legacy ? page.locator('.kanban .task[data-task-id="' + active + '"]') : grouped
+		const hint = child.locator(legacy ? '.parent-task-link' : '[data-parent-hint]').first()
+		await expect(hint).toBeVisible()
+		const initialHeight = (await child.boundingBox()).height
+		await setHints(false)
+		await expect(hint).toHaveCount(0)
+		await expect(child).toBeVisible()
+		assert((await child.boundingBox()).height < initialHeight)
+		await page.reload()
+		await expect(page).toHaveURL(address)
+		await expect(child).toBeVisible()
+		await expect(hint).toHaveCount(0)
+		assert.deepEqual((await read(task(active))).related_tasks.parenttask.map(({ id }) => id).sort(), [primary, alternate].sort())
+		await setHints(true)
+		await expect(hint).toBeVisible()
+		await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1)
+		await owner.ctx.close()
+		console.log(version, width, 'authorized alternate parent named in the group, hints reversible and persisted, relationships unchanged')
+	}
+}
+
 async function recurringDrop() {
 	const owner = await actor(1440)
 	const reader = await actor(1440, 'editor')
@@ -727,6 +784,7 @@ try {
 		await sourcePermissions()
 		await overlapping()
 	} else if (suite === 'relations') await relationLinks()
+	else if (suite === 'parent-hints') await boardParentHints()
 	else if (suite === 'recurrence') await recurringDrop()
 	else if (suite === 'speech') await boardSpeech()
 	else if (suite === 'indicators') await cardIndicators()
