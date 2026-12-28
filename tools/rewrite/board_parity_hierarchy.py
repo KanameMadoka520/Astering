@@ -177,13 +177,66 @@ def toolbar(origin, _db):
     return dict(project=project, view=view['id'], item=item)
 
 
+def long_groups(origin, db):
+    req, owner = clients(origin + '/api', ('reader',))
+    with owner:
+        project = req('/projects', {'title': 'Four production columns'}, status=201)['id']
+        view = next(row for row in req(f'/projects/{project}')['views'] if row['view_kind'] == 'kanban')
+        columns = f'/projects/{project}/views/{view["id"]}/buckets'
+        lanes = req(columns)['items']
+        production, review, published = (row['id'] for row in lanes)
+        assert production == view['default_bucket_id'] and published == view['done_bucket_id']
+        for lane, title in zip(lanes, ('Production', 'Review', 'Published'), strict=True):
+            req(f'{columns}/{lane["id"]}', {'title': title, 'position': lane['position'], 'limit': 0}, method='PUT')
+        later = req(columns, {'title': 'Later', 'position': lanes[-1]['position'] + 100}, status=201)['id']
+        rows = [(n, f'Step {n:02}', production, n <= 2) for n in range(1, 28)]
+        rows[2] = (3, '【第三阶段·角色剧情】视频制作：第十二集 结局分支 A（夜之章）', production, False)
+        rows[3] = (4, '【第三阶段·角色剧情】视频制作：第十二集 结局分支 B（晨之章）', production, False)
+        rows += [(40, '【第三阶段·角色剧情】全部视频与配乐整理', production, False),
+                 (30, 'Review child of production', review, False), (31, 'Story review', review, False),
+                 (32, 'Visual review', review, False), (41, 'Phase B', review, False), (50, 'Total goal', review, False),
+                 (60, 'Side quest', published, True), (35, 'Published sample', published, True),
+                 (70, 'Loop X', published, True), (71, 'Loop Y', published, True)]
+        stored = req(f'/projects/{project}/tasks/bulk', {'tasks': [
+            {'title': title, 'bucket_id': lane, 'done': done} for _, title, lane, done in rows
+        ]}, status=201)['tasks']
+        by_title = {row['title']: row['id'] for row in stored}
+        ids = {n: by_title[title] for n, title, _, _ in rows}
+        # Older creation moves already-completed tasks into Done. The baseline
+        # imported two completed cards in Production to test honest progress.
+        assert sql(db, f'''WITH restored AS (
+            UPDATE task_buckets SET bucket_id={int(production)}
+              WHERE project_view_id={int(view['id'])} AND task_id IN ({int(ids[1])},{int(ids[2])}) RETURNING 1
+        ) SELECT count(*) FROM restored''') == '2'
+        edges = [(40, n) for n in range(1, 28)] + [(40, 30), (50, 40), (50, 41), (41, 31), (41, 32), (41, 35), (60, 31)]
+        for parent, child in edges:
+            req(f'/tasks/{ids[parent]}/relations', {'other_task_id': ids[child], 'relation_kind': 'subtask'}, status=201)
+        x, y = int(ids[70]), int(ids[71])
+        assert sql(db, f'''WITH added AS (
+            INSERT INTO task_relations (task_id,other_task_id,relation_kind,created_by_id,created)
+            SELECT source.task, source.other, source.kind, u.id, now()
+              FROM (VALUES ({x},{y},'subtask'),({x},{y},'parenttask'),
+                           ({y},{x},'subtask'),({y},{x},'parenttask')) source(task,other,kind)
+              CROSS JOIN users u WHERE u.username='reader' RETURNING 1
+        ) SELECT count(*) FROM added''') == '4'
+        positions = ','.join(f'({int(ids[n])},{order})' for order, (n, _, _, _) in enumerate(rows, 1))
+        assert sql(db, f'''WITH placed AS (
+            INSERT INTO task_positions (task_id,project_view_id,position)
+              SELECT source.task, {int(view['id'])}, source.position FROM (VALUES {positions}) source(task,position)
+              ON CONFLICT (task_id,project_view_id) DO UPDATE SET position=EXCLUDED.position RETURNING 1
+        ) SELECT count(*) FROM placed''') == str(len(rows))
+    return dict(project=project, view=view['id'], production=production, review=review, published=published, later=later,
+                phase=ids[40], chinese_one=ids[3], chinese_two=ids[4], review_parent=ids[41],
+                visual_review=ids[32], movable=ids[30], loop_x=ids[70], loop_y=ids[71])
+
+
 def main():
     options = argparse.ArgumentParser(description=__doc__)
     options.add_argument('output', type=Path)
     options.add_argument('web', type=Path)
     options.add_argument('--version', choices=('both', 'legacy', 'candidate'), default='both')
     setups = {'columns': fixture, 'relations': relations, 'parent-hints': relations, 'recurrence': recurrence, 'speech': speech,
-              'indicators': indicators, 'card-clicks': card_clicks, 'toolbar': toolbar}
+              'indicators': indicators, 'card-clicks': card_clicks, 'toolbar': toolbar, 'long-groups': long_groups}
     options.add_argument('--case', choices=tuple(setups), default='columns')
     args = options.parse_args()
     verify_lab()

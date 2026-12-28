@@ -299,6 +299,167 @@ async function boardParentHints() {
 	}
 }
 
+const phaseTitle = '【第三阶段·角色剧情】全部视频与配乐整理'
+const chinese = [
+	'【第三阶段·角色剧情】视频制作：第十二集 结局分支 A（夜之章）',
+	'【第三阶段·角色剧情】视频制作：第十二集 结局分支 B（晨之章）',
+]
+
+async function wideGroups() {
+	const owner = await actor(1440)
+	const { ctx, page, press, read } = owner
+	const { project, view, phase, review_parent: reviewParent, visual_review: visualReview, loop_x: loopX, loop_y: loopY, movable } = fixture
+	const production = lane(page, 'Production')
+	const review = lane(page, 'Review')
+	const published = lane(page, 'Published')
+	const context = production.locator(legacy ? '.kanban-tree-context' : 'article.context').filter({ hasText: phaseTitle })
+	const family = legacy ? page.locator('.kanban-focus-bar') : page.locator('.ba-banner').filter({ hasText: 'Phase B' })
+	const rows = (column) => column.locator(legacy ? '.kanban-tree-row' : '[data-card]')
+	const count = async (column, n, contextRows = 0) => {
+		if (legacy || n === 0) await expect(rows(column)).toHaveCount(n)
+		else await expect(column.locator(`[aria-setsize="${n + contextRows}"]`).first()).toBeVisible()
+	}
+	const namedButton = (root, verb) => root.getByRole('button', { name: new RegExp('^' + verb + ' ') })
+	try {
+		await groups(owner, project, view)
+		await expect(context.getByText(phaseTitle, { exact: true })).toBeVisible()
+		await expect(context).toContainText(legacy ? 'Progress unavailable' : 'Progress unknown')
+		await count(production, 25, 1)
+		await namedButton(context, 'Collapse').press('Enter')
+		await count(production, 0)
+		await press(production.getByRole('button', { name: 'Load more', exact: true }))
+		const actualPhase = card(production, phase)
+		await expect(actualPhase).toBeVisible()
+		await expect(actualPhase).toContainText(legacy ? '2 of 28 direct subtasks done' : '2/28')
+		await expect(actualPhase).toContainText('Total goal')
+		await expect(namedButton(actualPhase, 'Expand')).toHaveAttribute('aria-expanded', 'false')
+		await namedButton(actualPhase, 'Expand').press('Space')
+		await count(production, 28)
+		await expect(card(published, loopX)).toHaveCount(1)
+		await expect(card(published, loopY)).toHaveCount(1)
+		await expect(lane(page, 'Later').getByRole('button', { name: legacy ? 'Add a task' : 'New task', exact: true }).last()).toBeVisible()
+		await page.screenshot({ path: join(folder, 'long-groups-1440.png') })
+		await press(card(review, visualReview).getByRole('checkbox'))
+		await expect(card(review, reviewParent)).toContainText(legacy ? '2 of 3 direct subtasks done' : '2/3')
+		await expect(card(published, visualReview)).toBeVisible()
+		assert((await read(task(visualReview))).done)
+		assert.equal((await read(task(reviewParent))).done, false)
+		const trigger = card(review, reviewParent).getByRole('button', { name: legacy ? 'Focus on Phase B' : 'Focus this family', exact: true })
+		await press(trigger)
+		await expect(family.getByRole('heading', { name: /Phase B/ })).toBeFocused()
+		await count(review, 2)
+		await count(published, 2, 1)
+		await count(production, 0)
+		await page.screenshot({ path: join(folder, 'long-family-scope-1440.png') })
+		const scopeShown = /4 of 37 loaded cards shown/.test(await family.textContent())
+		const exclusionsShown = /28 loaded cards (are )?outside/.test(await production.textContent())
+		if (scopeShown) await expect(production).toContainText(legacy ? 'No loaded card of this group is in this column.' : 'No loaded card in this column belongs to this family')
+		const openFamily = family.getByRole(legacy ? 'link' : 'button', { name: 'Phase B', exact: true })
+		const openAvailable = await openFamily.isVisible()
+		if (openAvailable) {
+			await press(openFamily)
+			await expect(page.getByRole('dialog')).toBeVisible()
+			await expect(page).toHaveURL(new RegExp(`/tasks/${reviewParent}\\b|[?&]task=${reviewParent}(?:&|$)`))
+			await page.keyboard.press('Escape')
+			await page.keyboard.press('Escape')
+			await expect(page).toHaveURL(new RegExp(`/projects/${project}/${view}$`))
+			await expect(page.getByRole('dialog')).toHaveCount(0)
+			await expect(family).toBeVisible()
+			if (!legacy) await expect(openFamily).toBeFocused()
+		}
+		await family.getByRole('heading', { name: /Phase B/ }).focus()
+		await page.keyboard.press('Escape')
+		await expect(family).toHaveCount(0)
+		await expect(trigger).toBeFocused()
+		await count(production, 28)
+		await namedButton(actualPhase, 'Collapse').press('Enter')
+		await count(production, 1)
+		await page.goto(base + `/projects/${project}/${view}?s=Step%200`)
+		await count(production, 7, 1)
+		await expect(context.getByText(phaseTitle, { exact: true })).toBeVisible()
+		await expect(card(production, phase)).toHaveCount(0)
+		await page.goto(base + `/projects/${project}/${view}`)
+		await waitForBoard(page, namedButton(context, 'Expand'), press)
+		await expect(namedButton(context, 'Expand')).toHaveAttribute('aria-expanded', 'false')
+		await count(production, 0)
+		await press(namedButton(context, 'Expand'))
+		await press(production.getByRole('button', { name: 'Load more', exact: true }))
+		// A plain cross-column move reuses the saved order instead of reordering the view.
+		const previous = (await read(buckets(project, view))).items.find(({ title }) => title === 'Review').tasks.find(({ id }) => id === movable)
+		assert(Number.isFinite(previous?.position))
+		const source = card(review, movable)
+		if (legacy) await source.getByRole('combobox', { name: /^Move .* to another column$/ }).selectOption({ label: 'Production' })
+		else {
+			await source.getByRole('button', { name: 'Move task Review child of production', exact: true }).click()
+			await page.getByRole('dialog', { name: 'Move task', exact: true }).getByRole('button', { name: /^Production(?: |$)/ }).click()
+		}
+		const destination = card(production, movable)
+		await expect(destination.locator(legacy ? '.kanban-tree-row__title' : '[data-open]')).toBeFocused()
+		await expect(source).toHaveCount(0)
+		const next = (await read(buckets(project, view) + '?per_page=50')).items.find(({ title }) => title === 'Production').tasks.find(({ id }) => id === movable)
+		assert.equal(next?.position, previous.position)
+		await page.reload()
+		await waitForBoard(page, namedButton(context, 'Collapse'), press)
+		await expect(namedButton(context, 'Collapse')).toHaveAttribute('aria-expanded', 'true')
+		await press(production.getByRole('button', { name: 'Load more', exact: true }))
+		if (!legacy) await production.locator('[data-viewport]').evaluate((element) => { element.scrollTop = element.scrollHeight })
+		await expect(destination).toBeVisible()
+		await page.screenshot({ path: join(folder, 'moved-and-reloaded-1440.png') })
+		console.log(version, '1440 verified actual paging, collapse, completion, cycles, focus, search restoration and task move with persisted order', { scopeShown, exclusionsShown, openAvailable })
+		return { scopeShown, exclusionsShown, openAvailable }
+	} finally {
+		await ctx.close()
+	}
+}
+
+async function mobileGroupTitles() {
+	const owner = await actor(390)
+	const { ctx, page, press } = owner
+	const { project, view, phase, chinese_one: first, chinese_two: second } = fixture
+	const production = lane(page, 'Production')
+	const context = production.locator(legacy ? '.kanban-tree-context' : 'article.context').filter({ hasText: phaseTitle })
+	try {
+		await groups(owner, project, view)
+		await expect(context).toBeVisible()
+		for (const [index, id] of [first, second].entries()) {
+			const row = card(production, id)
+			const title = row.locator(legacy ? '.kanban-tree-row__title' : '[data-open]')
+			await expect(title).toHaveText(chinese[index])
+			const fits = await title.evaluate((node) =>
+				node.scrollHeight <= node.clientHeight + 1 && node.scrollWidth <= node.clientWidth + 1)
+			assert(fits)
+			const face = await row.boundingBox()
+			const text = await title.boundingBox()
+			assert(face && text && text.x + text.width <= face.x + face.width + 0.5)
+		}
+		const controls = [card(production, first).getByRole('checkbox'),
+			card(production, first).locator(legacy ? '.kanban-move' : '[data-move]'),
+			context.getByRole('button', { name: /^Collapse / })]
+		for (const control of controls) {
+			const box = await control.boundingBox()
+			assert(box && box.width >= 43.5 && box.height >= 43.5)
+		}
+		assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+		await page.screenshot({ path: join(folder, 'long-chinese-titles-390.png') })
+		const contextFocus = context.getByRole('button', { name: legacy ? /^Focus on/ : 'Focus this family' })
+		await press(contextFocus)
+		const family = legacy ? page.locator('.kanban-focus-bar') : page.locator('.ba-banner').filter({ hasText: phaseTitle })
+		await expect(family.getByRole('heading', { name: new RegExp(phaseTitle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) })).toBeVisible()
+		assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+		await expect(card(production, phase)).toHaveCount(0)
+		await page.screenshot({ path: join(folder, 'long-chinese-focus-390.png') })
+		console.log(version, '390 common-prefix Chinese titles have complete text, three 44px targets, clear context and no page overflow')
+	} finally {
+		await ctx.close()
+	}
+}
+
+async function longGroups() {
+	await mobileGroupTitles()
+	const scope = await wideGroups()
+	assert.deepEqual(scope, { scopeShown: true, exclusionsShown: true, openAvailable: true })
+}
+
 async function recurringDrop() {
 	const owner = await actor(1440)
 	const reader = await actor(1440, 'editor')
@@ -790,6 +951,7 @@ try {
 	else if (suite === 'indicators') await cardIndicators()
 	else if (suite === 'card-clicks') await cardClicks()
 	else if (suite === 'toolbar') await taskToolbar()
+	else if (suite === 'long-groups') await longGroups()
 	else assert.fail('Unknown board workflow')
 	assert.deepEqual(outside, [])
 } finally {

@@ -261,10 +261,18 @@
 .ba-banner h2 {
 	font-size: inherit;
 	margin: 0;
-	max-width: 38%;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
+	max-inline-size: min(100%, 38ch);
+}
+.ba-banner .ba-focus-open {
+	max-inline-size: 100%;
+	min-block-size: 44px;
+	border-color: transparent;
+	background: transparent;
+	padding-inline: 5px;
+	text-align: start;
+	text-decoration: underline;
+	white-space: normal;
+	overflow-wrap: anywhere;
 }
 .ba-banner ul {
 	margin: 0.25rem 0 0;

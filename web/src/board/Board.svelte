@@ -45,6 +45,7 @@
 	let track = $state<HTMLDivElement>()
 	let rail = $state<HTMLElement>()
 	let familyHeading = $state<HTMLHeadingElement>()
+	let familyOpener = $state<HTMLButtonElement>()
 	let privacyTrigger = $state<HTMLButtonElement>()
 	let displayTrigger = $state<HTMLButtonElement>()
 	let active = $derived(board.active)
@@ -56,8 +57,11 @@
 		active && board.addable(active) ? active : board.lanes.find((lane) => board.addable(lane)),
 	)
 	let previous: number | null = null
+	let openedFamily: number | null = null
+	let familyEscapeAt = -Infinity
 	let favoriteError = $derived(board.errors.get('favorite'))
 	let lanesWithMore = $derived(board.columns.filter((column) => column.more))
+	let loadedCards = $derived(board.columns.reduce((total, column) => total + column.loaded, 0))
 	let missing = $derived(
 		board.focused
 			? [...(board.index.children.get(board.focused.id) ?? [])].filter((id) => !board.index.loaded.has(id))
@@ -135,9 +139,21 @@
 	$effect(() => {
 		const selected = props.selection
 		untrack(() => {
-			if (selected === null && previous !== null) board.returnToCard()
+			if (selected === null && previous !== null) {
+				if (openedFamily === previous && board.focus === previous) {
+					const closedFamily = previous
+					void tick().then(() => {
+						if (props.selection === null && board.focus === closedFamily && !mask && !props.paused && familyOpener?.isConnected)
+							familyOpener.focus()
+					})
+				} else board.returnToCard()
+				openedFamily = null
+			}
 			// A retry reopens the existing route without another card click.
-			else if (selected !== null && previous === null && !board.lastCard) board.rememberCard(selected)
+			else if (selected !== null && selected !== openedFamily) {
+				openedFamily = null
+				if (previous === null && !board.lastCard) board.rememberCard(selected)
+			}
 			previous = selected
 		})
 	})
@@ -264,15 +280,26 @@
 	function unfocus() {
 		const id = board.focus
 		board.focus = null
-		if (id !== null) board.jumpTo(id, active?.id)
+		if (id !== null) board.jumpTo(id, board.focusLane, 'family')
+	}
+	function openFamily() {
+		const id = board.focused?.id
+		if (id === undefined || mask || props.paused) return
+		openedFamily = id
+		familyEscapeAt = -Infinity
+		board.lastCard = null
+		props.onselect(id)
 	}
 	function hotkeys(event: KeyboardEvent) {
 		if (props.paused || event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat || drag.moving)
 			return
 		const target = event.target as HTMLElement
+		const dialog = document.querySelector('dialog[open]')
+		if (event.key === 'Escape' && openedFamily !== null && props.selection === openedFamily && dialog?.classList.contains('detail'))
+			familyEscapeAt = performance.now()
 		if (
 			target.closest('dialog,input,textarea,select,[contenteditable]') ||
-			document.querySelector('dialog[open]')
+			dialog
 		)
 			return
 		if (mask) {
@@ -284,6 +311,8 @@
 		}
 		if (event.key === 'Escape' && board.focused) {
 			event.preventDefault()
+			// The next key may arrive just after the drawer unmounts and restores focus.
+			if ((target === familyOpener || target === document.body) && performance.now() - familyEscapeAt < 250) return
 			unfocus()
 		}
 		if (
@@ -474,8 +503,16 @@
 		<div class="ba-banner">
 			{#if board.focused}
 				<Crosshair size={16} />
-				<h2 tabindex="-1" bind:this={familyHeading}>{board.focused.title}</h2>
-				<span>{t('matching')} {board.matched}</span>
+				<h2 tabindex="-1" bind:this={familyHeading}>
+					<button class="ba-control ba-focus-open" onclick={openFamily} bind:this={familyOpener}>
+						{board.focused.title}
+					</button>
+				</h2>
+				<span>
+					{props.lang === 'zh-CN'
+						? `显示 ${board.matched} / ${loadedCards} 张已加载卡片`
+						: `${board.matched} of ${loadedCards} loaded ${loadedCards === 1 ? 'card' : 'cards'} shown`}
+				</span>
 				{#if missing.length}
 					<details>
 						<summary>{t('notLoaded')} {missing.length}</summary>

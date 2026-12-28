@@ -29,7 +29,7 @@ type Tool =
 	| { kind: 'move'; lane: number; task: number }
 
 export type Layout = 'rail' | 'ledger'
-export type Jump = { lane: number; task?: number; editor?: boolean; focus?: boolean; instant?: boolean }
+export type Jump = { lane: number; task?: number; editor?: boolean; focus?: boolean; instant?: boolean; target?: 'family' }
 
 function issue(reason: unknown): Label {
 	if (reason instanceof TypeError) return 'uncertain'
@@ -58,6 +58,7 @@ export class BoardModel {
 	layout = $state<Layout>('rail')
 	filters = $state(defaults())
 	focus = $state<number | null>(null)
+	focusLane?: number
 	transient = $state.raw<Set<string>>(new Set())
 	now = $state(Date.now())
 	tool = $state.raw<Tool | null>(null)
@@ -178,7 +179,7 @@ export class BoardModel {
 		else this.change({ collapsed: [...set] })
 	}
 
-	jumpTo(id: number, lane?: number) {
+	jumpTo(id: number, lane?: number, focusTarget?: Jump['target']) {
 		const record = this.index.loaded.get(id)
 		if (!record) return
 		const target = lane === undefined || !record.lanes.includes(lane) ? record.lanes[0] : lane
@@ -189,7 +190,7 @@ export class BoardModel {
 			parent = this.scope.display.get(parent)
 		}
 		if (groups.some((key) => this.collapsed.has(key))) this.toggleGroups(groups, false)
-		this.jump = { task: id, lane: target, focus: true }
+		this.jump = { task: id, lane: target, focus: true, target: focusTarget }
 	}
 
 	editable(task: Task) {

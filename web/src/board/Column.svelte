@@ -51,6 +51,7 @@
 	let focusGeneration = 0
 	let total = $state(0)
 	let rows = $derived(column.rows)
+	let hidden = $derived(column.loaded - column.cards.length)
 	let shown = $derived(active || visible || pinned || board.jump?.lane === lane.id)
 	let quick = $derived(board.quick === lane.id && board.manual)
 	let canFold = $derived(board.canFold && !quick && !review && !creating)
@@ -184,7 +185,7 @@
 		})
 	})
 
-	function focusEntry(index: number) {
+	function focusEntry(index: number, family = false) {
 		const entry = rows[index]
 		if (!entry || !viewport) return
 		const from = document.activeElement
@@ -193,7 +194,8 @@
 			if (!viewport?.isConnected || rows[index]?.key !== entry.key || generation !== focusGeneration) return
 			if (document.activeElement !== from && document.activeElement !== document.body) return
 			const node = viewport.querySelector<HTMLElement>('[data-row="' + index + '"]')
-			const target = node?.querySelector<HTMLElement>('[data-open], [data-focus-target]')
+			const target = (family && node?.querySelector<HTMLElement>('[data-focus-target]')) ||
+				node?.querySelector<HTMLElement>('[data-open], [data-focus-target]')
 			if (target && target !== document.activeElement) target.focus({ preventScroll: true })
 		}
 		// Native modal close normally restores an already-visible card.
@@ -241,7 +243,7 @@
 		tick().then(() => {
 			if (board.jump !== jump || !owner?.isConnected || board.closed) return
 			if (jump.editor) editor?.focus({ preventScroll: true })
-			else if (index >= 0) focusEntry(index)
+			else if (index >= 0) focusEntry(index, jump.target === 'family')
 			else if (jump.focus) owner.querySelector('h2')?.focus({ preventScroll: true })
 			if (board.jump === jump) board.jump = null
 		})
@@ -468,8 +470,14 @@
 				{finish}
 			/>
 		{/if}
-		{#if column.loaded > column.cards.length && !board.mask}
-			<div class="scope">{t('focusHidden')} {column.loaded - column.cards.length}</div>
+	{#if hidden > 0 && !board.mask}
+			<div class="scope">
+				{board.focused && !board.filtered
+					? board.props.lang === 'zh-CN'
+						? `${hidden} 张已加载卡片不在当前任务组中`
+						: `${hidden} loaded ${hidden === 1 ? 'card' : 'cards'} outside this family`
+					: `${t('focusHidden')} ${hidden}`}
+			</div>
 		{/if}
 		<div
 			class="viewport"
@@ -502,7 +510,7 @@
 				</div>
 			{:else}
 				<div class="empty">
-					{drag.moving ? t('drag') : column.loaded ? t('noMatches') : t('empty')}
+					{drag.moving ? t('drag') : board.focused && !board.filtered ? t('noFamilyHere') : column.loaded ? t('noMatches') : t('empty')}
 				</div>
 			{/if}
 			{#if column.more && !board.mask}

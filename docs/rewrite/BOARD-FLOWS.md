@@ -137,10 +137,10 @@ tools/rewrite/lab run flock "$L/interactive.lock" nice -n15 python3 -Bu tools/re
 
 | 旧用例 | 已实测或已实现的行为 | 剩余差异和验证 |
 | --- | --- | --- |
-| [E085 隐藏父级提示与折叠中搜索](../../frontend/tests/e2e/project/project-view-kanban-hierarchy.spec.ts#L116) | `board-parents-after1` 双版关闭提示后卡片变矮、关系仍在、重载后保持。个别跨列、收起与焦点流程见 `board-parity-flows7`。列表的多个直属上级和来源授权另有 `board-hierarchy-relations-final3`。 | 设置抽屉代替旧按钮是入口差异。已折叠分组中搜索后还原仍缺双版同场景证据。 |
-| [E085 多列长层级](../../frontend/tests/e2e/project/project-view-kanban-hierarchy.spec.ts#L138) | 候选已实测跨栏目上下文、展开和收起、实际移动后的焦点、直属进度更新和分页边界。`board-parents-after1` 双版可读第二直属上级名称，私有上级无名称。 | 完整 28 个直属子项、跨分页折叠、父链与自环、四列家族范围、排除数量及多层 Escape 的组合仍需双版复验。 |
+| [E085 隐藏父级提示与折叠中搜索](../../frontend/tests/e2e/project/project-view-kanban-hierarchy.spec.ts#L116) | `board-parents-after1` 双版关闭提示后卡片变矮、关系仍在、重载后保持。`board-long-groups5` 双版复验搜索时临时展开已收起的分组，未匹配上级只显示为参考，退出搜索恢复折叠。 | 候选从显示设置进入父级提示开关。列表的多个直属上级和来源授权另有 `board-hierarchy-relations-final3`。 |
+| [E085 多列长层级](../../frontend/tests/e2e/project/project-view-kanban-hierarchy.spec.ts#L138) | `board-long-groups5` 双版验证四列、28 个直属子项、跨分页折叠、父链、两张互为上级的历史记录、实际完成和移动、聚焦范围、排除数量及多层 Escape。 | 候选从移动对话框选择目标，旧版用原生选择器。候选按可见范围挂载卡片，验收并用显示位置、可访问列表项总数及独立服务端读取。 |
 | [E085 重叠规则列和来源授权](../../frontend/tests/e2e/project/project-view-kanban-hierarchy.spec.ts#L263) | `board-hierarchy-columns-base2` 已双版验证匹配卡同时在两列、无手动移动、完成后精确移除一处，以及混合来源权限和真实撤权。 | 候选完成后即时重算，.81 在后续读取更新。已测范围为 1440 规则列和 390 个人筛选。 |
-| [E085 长中文标题](../../frontend/tests/e2e/project/project-view-kanban-hierarchy.spec.ts#L327) | 候选验证了 320 的 200% 网页字和读者卡片布局。 | 缺旧用例中 390、共有长前缀的父子标题、三个 44px 可点目标及整板无溢出的组合。 |
+| [E085 长中文标题](../../frontend/tests/e2e/project/project-view-kanban-hierarchy.spec.ts#L327) | `board-long-groups5` 双版验证 390 共有长前缀的两个子标题及上级名称、三个约 44 像素的触点、聚焦标题和整板无横向溢出。候选另有 320 的 200% 网页字与只读卡片布局。 | 本组为 Chromium 模拟触屏，未接实体设备。 |
 | [E086 语音导航](../../frontend/tests/e2e/project/project-view-kanban-mobile.spec.ts#L56) | `board-voice-final2` 双版验证两个宽度的正式文字指令、首尾边界、单栏翻页和零业务写入。 | 麦克风、识别服务和实体设备不属于该看板测试。 |
 | [E086 窄屏选栏、录入和阅读](../../frontend/tests/e2e/project/project-view-kanban-mobile.spec.ts#L111) | `board-parity-flows7` 实际移到折叠的第四栏，核对键盘焦点和只读权限。`board-touch-repeat3` 实际触屏横滚后落位，验证 390 英文与 320 中文、满栏和取消。桌面打开卡片另有 `board-card-click-after2`。 | 候选用栏导航与移动抽屉，旧版用原生选择器。需补原组合的第六栏、25→31、长标题、录入和重载，包含只读者仍可快速访问每一栏目并且看不到写入口。 |
 | [E086 读取和建栏恢复](../../frontend/tests/e2e/project/project-view-kanban-mobile.spec.ts#L252) | `board-parity-flows7` 已覆盖开板和翻页 503、保留先前卡片、键盘重试聚焦并回读。`board-lanes-after2` 实际慢建栏时关闭再进抽屉保留输入，只写一次，实际已写无回执时需核对。 | 旧版通过导航去新建栏，候选通过抽屉进入，见下述两宽实证。尚未在同一次操作中结合长列表分页与第六栏目切换。 |
@@ -167,3 +167,11 @@ tools/rewrite/lab run flock "$L/interactive.lock" nice -n15 python3 -Bu tools/re
 `board-parents-baseline1` 用 gate194 复现候选分组选项中的功能差异。已加载子任务只有一张卡，可看到直属进度，但缺第二上级名称。旧 .81 已显示名称，首次同组后段因两个父级链接同时匹配了测试选择器而退出 1。最终改用明确首项选择器并执行相同的授权检查。
 
 `board-parents-after1` 在隔离 .81 和 gate194 的 Chromium 1440 及 390 均退出 0。两个已授权的实际父任务中，候选在子项的固定位置显示另一项名称，直接读确认私有第三项 403 或 404 且界面不出现该名称。子卡只出现一次。关闭提示后卡片实测变矮，重载后保持，真实任务的父子关系编号不变。重新开启立即出现提示，无全页横溢。截图为 `$L/board-parents-after1/{legacy,candidate}/board-alternate-parent-{1440,390}.png`。`board-recovery-build1` 生产构建、Worker 类型、77 项单测和 Svelte 零错误零警告通过。此组不包含多级分页的全部组合或实体设备。使用[同一启动器](../../tools/rewrite/board_parity_hierarchy.py)的 `--case parent-hints` 复跑。
+
+## E085 · 聚焦范围、返回及长层级
+
+原候选 `board-long-groups2` 在 1440 的四栏看板聚焦时给出通用的匹配数与隐藏数，缺载入总数、列内排除原因及上级任务入口。补入口后 `board-long-groups4` 又复现连续按两次 Escape 会把上级详情和任务组一并退出。.81 已可连续按键关闭详情并保留任务组。
+
+最终 `board-long-groups5` 在隔离 .81 与 gate194 的 Chromium 双版退出 0。1440 共 37 张卡，第一栏第一页已加载 25 张子项，上级仅作为参考。折叠后读第二页，上级卡出现并保持折叠，进度显示 2／28；真实完成另一组的一项任务后仅该项移入完成列，父项仍未完成。聚焦时四栏共显示 4／37，第一栏说明 28 张卡不在该组。进入父项后连按 Escape 保留任务组，候选焦点回聚焦标题中的按钮。从标题退出后两版都回到原卡上的聚焦按钮。已折叠分组的搜索恢复、历史循环记录无重复、实际移动成功后目的卡聚焦、服务端顺序值不变，以及重载后的分组展开和新栏归属均通过。
+
+390 模拟触屏验证父子长中文标题完整、三个触点实测至少 43.5 像素、聚焦标题和全页无横向溢出。桌面截图是 `long-family-scope-1440.png` 和 `moved-and-reloaded-1440.png`，手机是 `long-chinese-titles-390.png` 与 `long-chinese-focus-390.png`，证据位于 `$L/board-long-groups5/{legacy,candidate}`。`board-long-groups-build2` 的生产构建、Worker 类型、26 个单测及 Svelte 零错误零警告通过。使用[双版启动器](../../tools/rewrite/board_parity_hierarchy.py)的 `--case long-groups` 和[浏览器步骤](../../web/tests/board-parity-hierarchy.mjs)复跑。菜单行为按各版本真实界面运行，本次未测试实体设备。

@@ -365,7 +365,10 @@
 						data-focus-target={task.id}
 						onkeydown={focusByKey}
 						title={t('focus')}
-						onclick={() => (board.focus = task.id)}
+						onclick={() => {
+							board.focusLane = lane.id
+							board.focus = task.id
+						}}
 					>
 						<Crosshair size={14} />{t('focus')}
 					</button>

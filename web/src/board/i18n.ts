@@ -25,6 +25,7 @@ const labels = {
 	noLane: ['还没有栏目', 'No columns yet'],
 	empty: ['暂无任务', 'No tasks yet'],
 	noMatches: ['没有匹配的已加载任务', 'No matching loaded tasks'],
+	noFamilyHere: ['本栏已加载的卡片不含当前任务组', 'No loaded card in this column belongs to this family'],
 	search: ['搜索已加载任务', 'Search loaded tasks'],
 	matching: ['匹配', 'Matches'],
 	loaded: ['已加载', 'Loaded'],

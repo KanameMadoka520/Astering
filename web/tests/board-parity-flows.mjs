@@ -103,7 +103,7 @@ async function groupMovement(owner, { primary, later, tasks, view, boardURL }) {
 	await expect(p.locator('[data-card]')).toHaveCount(3)
 	await p.screenshot({ path: join(folder, 'cross-column-family.png') })
 	await p.keyboard.press('Escape')
-	await expect(card(review, parent.id)).toBeFocused()
+	await expect(button(parentCard, 'Focus this family')).toBeFocused()
 	console.log('PASS cross-column context and collapse, keyboard moving a child, global progress after completion, keyboard family focus and return')
 }
 
