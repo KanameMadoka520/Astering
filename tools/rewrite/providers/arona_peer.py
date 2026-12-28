@@ -8,7 +8,7 @@ import ssl
 import time
 
 TOKEN = Path("token").read_text()
-DOMAIN = "models.example.invalid"
+DOMAIN = Path("domain").read_text() if Path("domain").is_file() else "models.example.invalid"
 PUBLIC_NOTE = "Field log verified by the assistant."
 RESULT = "The field log was updated while you were away."
 FIRST = "Record the first checkpoint marker."

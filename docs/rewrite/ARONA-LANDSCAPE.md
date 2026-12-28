@@ -15,3 +15,5 @@
 `arona-unread-base2.log` 在 gate138 / `model-mobile-ui2-web` 复现读取回执已写入服务端、历史列表仍显示未读。测试从历史列表点选另一会话，留下一份未发送草稿，同一帐号在第二标签读完已后台完成的回复，第一个标签在历史缓存仍有效时返回。旧构建的角标在三秒内仍显示未读，退出码为 1。
 
 `arona-unread-live4.log`（Chromium 1440 × 900）和 `arona-unread-live3.log`（模拟触屏的 WebKit 390 × 900）在相同 Rust 构建和 `arona-unread-ui1` 上均退出 0。启用的历史查询在回到可见标签后重新读取，按原搜索词返回，清除已读条目的角标，当前会话和输入草稿保持不变。服务端从合法标签只收到一个携带最新回复编号的回执；另一独立帐号的回执请求被拒。测试驱动可见性事件，使用真实站点、SSE、历史查询与回执。模型端是私网 TLS 替身。`arona-unread-ui1-bundle.exit` 与 `arona-unread-ui1-type.exit` 均为 0。
+
+`arona-legacy-unread1.log` 在真实 .81 服务、Chromium 1440 和 390 像素验证原用例的后台未读与服务端确认，退出码为 0。另一标签真正看到回复后只发送一次回执，另一个帐号请求被拒。原标签在两种宽度返回后的三秒内仍显示未读，重载后不再显示。运行器为本轮旧服务和合成 TLS 模型确认单一内部网络、无宿主端口和 IPv4/IPv6 默认外路由。仅临时旧服务使用测试 CA 及其测试网络开关，两个容器均在结束后回收。使用 `tools/rewrite/lab run python3 -Bu tools/rewrite/arona_legacy.py arona-legacy-unread-recheck unread` 可复跑旧版。
