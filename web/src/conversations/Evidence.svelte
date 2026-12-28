@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Images, ArrowUpRight, ListOrdered, FileImage, Users } from '@lucide/svelte'
+	import { Images, ArrowUpRight, ListOrdered, FileImage, FileText, Compass, Users } from '@lucide/svelte'
 	import type { Navigation } from '../core/navigation.svelte'
 	import type { RunResult } from '@sdk/types.gen'
 	import { evidence } from './evidence'
@@ -10,6 +10,18 @@
 		return zh
 			? { none: '无', read: '可查看', write: '可编辑', admin: '可管理' }[level]
 			: { none: 'None', read: 'Read', write: 'Edit', admin: 'Admin' }[level]
+	}
+	const edits = {
+		note: {
+			created: ['已创建笔记', 'Note created'],
+			updated: ['已更新笔记', 'Note updated'],
+			deleted: ['已删除笔记', 'Note deleted'],
+		},
+		compass: {
+			created: ['已创建星图内容', 'Compass content created'],
+			updated: ['已更新星图内容', 'Compass content updated'],
+			restored: ['已恢复星图版本', 'Compass revision restored'],
+		},
 	}
 	function open(e: MouseEvent & { currentTarget: HTMLAnchorElement }) {
 		if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.button !== 0) return
@@ -70,6 +82,20 @@
 			{/if}
 			<a href={'/projects/' + item.project + '/settings/share'} onclick={open}>
 				<Users size={16} />{zh ? '查看项目权限' : 'Check access'} · #{item.project}<ArrowUpRight size={14} />
+			</a>
+		{:else if item.kind === 'note'}
+			<strong>{edits.note[item.change][zh ? 0 : 1]} · {zh ? '版本' : 'Revision'} {item.revision}</strong>
+			{#if item.change === 'deleted'}
+				<span>#{item.id}</span>
+			{:else}
+				<a href={'/notes/' + item.id} onclick={open}>
+					<FileText size={16} /><bdi>{item.title}</bdi><ArrowUpRight size={14} />
+				</a>
+			{/if}
+		{:else if item.kind === 'compass'}
+			<strong>{edits.compass[item.change][zh ? 0 : 1]} · {zh ? '版本' : 'Revision'} {item.revision}</strong>
+			<a href={'/compass/' + (item.scope === 'space' ? 'spaces/' : 'entries/') + item.id} onclick={open}>
+				<Compass size={16} /><bdi>{item.title}</bdi><ArrowUpRight size={14} />
 			</a>
 		{:else}
 			{#if item.kind === 'clear'}

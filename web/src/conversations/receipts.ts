@@ -11,7 +11,22 @@ export const backgroundTools = new Set([
 	'clear_project_background',
 	'save_chat_image_to_drive',
 ])
-const tools = new Set([...imageTools, ...grantTools, ...backgroundTools, 'reorder_view_tasks'])
+const noteTools = new Set(['create_note', 'update_note', 'delete_note'])
+const compassTools = new Set([
+	'create_compass_space',
+	'update_compass_space',
+	'create_compass_entry',
+	'update_compass_entry',
+	'restore_compass_revision',
+])
+const tools = new Set([
+	...imageTools,
+	...grantTools,
+	...backgroundTools,
+	...noteTools,
+	...compassTools,
+	'reorder_view_tasks',
+])
 const levels = ['none', 'read', 'write', 'admin'] as const
 export type Level = (typeof levels)[number]
 const level = (v: unknown): v is Level => levels.some((x) => x === v)
@@ -44,6 +59,15 @@ export type Receipt =
 	| { kind: 'clear'; project: number }
 	| { kind: 'background'; project: number; file: DriveFile }
 	| { kind: 'save'; file: DriveFile }
+	| { kind: 'note'; id: number; revision: number; title: string; change: 'created' | 'updated' | 'deleted' }
+	| {
+			kind: 'compass'
+			id: number
+			revision: number
+			title: string
+			scope: 'space' | 'entry'
+			change: 'created' | 'updated' | 'restored'
+	  }
 
 function image(tool: string, args: Fields, result: Fields, project: number): Image | undefined {
 	if (!positive(args.id) || args.id !== result.id) return
@@ -128,6 +152,35 @@ function file(args: Fields, result: Fields): DriveFile | undefined {
 	return { id, name, reused }
 }
 
+function noteReceipt(tool: string, args: Fields, result: Fields): Receipt | undefined {
+	const id = result.note_id
+	if (!positive(id) || (tool !== 'create_note' && id !== args.id)) return
+	if (tool === 'delete_note') {
+		if (result.deleted !== true || !positive(result.revision) || args.expected_revision !== result.revision)
+			return
+		return { kind: 'note', id, revision: result.revision, title: '', change: 'deleted' }
+	}
+	if (!result.note || typeof result.note !== 'object' || Array.isArray(result.note)) return
+	const { id: saved, title, revision } = result.note as Fields
+	if (saved !== id || typeof title !== 'string' || !title.trim() || !positive(revision)) return
+	if (tool === 'update_note' && (!positive(args.expected_revision) || revision <= args.expected_revision))
+		return
+	return { kind: 'note', id, title, revision, change: tool === 'create_note' ? 'created' : 'updated' }
+}
+
+function compassReceipt(tool: string, args: Fields, result: Fields): Receipt | undefined {
+	const { id, title, revision } = result
+	if (!positive(id) || typeof title !== 'string' || !title.trim() || !positive(revision)) return
+	const scope = tool.endsWith('_space') ? 'space' : 'entry'
+	if (scope === 'entry' && !positive(result.space_id)) return
+	if (tool === 'create_compass_entry' && args.space_id !== result.space_id) return
+	if (tool.startsWith('create_')) return { kind: 'compass', id, title, revision, scope, change: 'created' }
+	const restore = tool === 'restore_compass_revision'
+	const previous = restore ? args.expected_revision : args.revision
+	if (id !== args.id || !positive(previous) || revision <= previous) return
+	return { kind: 'compass', id, title, revision, scope, change: restore ? 'restored' : 'updated' }
+}
+
 function committed(action: Action, op: Operation): Receipt | undefined {
 	const tool = action.tool
 	if (
@@ -157,6 +210,10 @@ function committed(action: Action, op: Operation): Receipt | undefined {
 		('operation_id' in result && result.operation_id !== op.id)
 	)
 		return
+	if (noteTools.has(tool) || compassTools.has(tool)) {
+		if (op.project_ids?.length || result.verified !== true || result.operation_id !== op.id) return
+		return noteTools.has(tool) ? noteReceipt(tool, args, result) : compassReceipt(tool, args, result)
+	}
 	const project = result.project_id
 	if (tool === 'save_chat_image_to_drive') {
 		if (

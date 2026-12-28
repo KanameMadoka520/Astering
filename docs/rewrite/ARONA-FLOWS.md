@@ -26,6 +26,12 @@
 
 手动压缩使用本机回环目标产生真实模型准入失败，浏览器显示失败后仍保留既有摘要、回合和最新已读版本，原回复可以查看。隔离历史另含一次完成与一次失败的自动压缩记录，核对已报告用量中的零值和缺失的上下文估计分别显示为 0 和破折号。Chromium 1440 与 390 的完整日志位于 `${ASTERING_LAB_DIR}/arona-reading-chromium-6.log`。
 
+## E006、E010 星图与笔记的实时回执
+
+从星图或正文编辑页打开浮窗，审核后最小化，后台收到的已核验结果仍会刷新当前项目以外的工作区。较新版本不会覆盖本地编辑，页面显示草稿和服务器版本供选择。对话中的已核验笔记及星图回执显示版本和条目链接。删除笔记的回执仅显示记录编号和原版本。
+
+`arona_flow.py receipts` 在 Chromium 1440 与 390 像素实测笔记，在 390 像素实测星图。使用合成会话、审批和 SSE 响应模拟阿罗娜工具，审批通过后由独立测试客户端经真实资源 API 保存，对照账户的写入被真实 API 拒绝。打开旧回合未触发资源重读，新回执只更新一次，整页未重载，也未请求无关任务或看板。笔记验证 503 后的未保存文本和后到修订都能比较，星图验证两个修订及保留草稿，重新开浮窗核对回执指向实际资源。日志为 `${ASTERING_LAB_DIR}/arona-receipts-chromium-3.log`，同名目录内有合成截图。回执单元测试 7 项通过，覆盖不匹配的操作编号、笔记编号、版本和星图归属。测试未执行实际模型或工具运行器。
+
 ## 复跑
 
 在仓库根使用已启动的合成实验室、预构建 Svelte 静态文件和本机浏览器。`A3_WEB` 与 `ARONA_EVIDENCE` 均指向实验目录中的子路径，脚本只部署到随机回环端口。测试结束后回收临时数据库和文件。
@@ -39,4 +45,4 @@ export ARONA_EVIDENCE="$ASTERING_LAB_DIR/arona-files-recheck" ENGINE=chromium
 flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu tools/rewrite/arona_flow.py files
 ```
 
-将最后一个参数换成 `review` 或 `reading` 可执行对应场景。使用包含相应改动的构建，例如 `arona-flow-build-3` 对应审核，`arona-flow-build-5` 对应会话阅读、压缩与手机布局。每次复跑可使用新的证据目录。
+将最后一个参数换成 `review`、`reading` 或 `receipts` 可执行对应场景。使用包含相应改动的构建，例如 `arona-flow-build-3` 对应审核，`arona-flow-build-5` 对应会话阅读、压缩与手机布局，`arona-flow-build-6` 对应笔记与星图回执。每次复跑可使用新的证据目录。

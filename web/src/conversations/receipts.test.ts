@@ -163,3 +163,60 @@ it('binds project backgrounds to their exact source and treats Drive-only saves 
 	])
 		expect(receipts(run('save_chat_image_to_drive', source, { ...result, ...patch }))).toEqual([])
 })
+
+it('links notes only after their verified operation, identity and revision agree', () => {
+	const args = { id: 8, expected_revision: 3 }
+	const data = {
+		verified: true,
+		operation_id: 'synthetic',
+		note_id: 8,
+		note: { id: 8, title: 'Field note', revision: 4 },
+	}
+	const read = (tool: string, value: object) => {
+		const fixture = run(tool, args, value)
+		fixture.operations[0].project_ids = []
+		return receipts(fixture)
+	}
+	expect(read('update_note', data)).toEqual([
+		{ kind: 'note', id: 8, title: 'Field note', revision: 4, change: 'updated' },
+	])
+	for (const patch of [
+		{ verified: false },
+		{ operation_id: 'wrong' },
+		{ operation_id: undefined },
+		{ note_id: 11 },
+		{ note: { ...data.note, id: 11 } },
+		{ note: { ...data.note, revision: 3 } },
+	])
+		expect(read('update_note', { ...data, ...patch })).toEqual([])
+	expect(read('delete_note', { ...data, revision: 3, deleted: true })).toEqual([
+		{ kind: 'note', id: 8, title: '', revision: 3, change: 'deleted' },
+	])
+})
+
+it('validates Compass space, entry and restored revision IDs before linking', () => {
+	const base = { verified: true, operation_id: 'synthetic', id: 7, title: 'Survey', revision: 2 }
+	const read = (tool: string, args: object, data: object) => {
+		const fixture = run(tool, args, data)
+		fixture.operations[0].project_ids = []
+		return receipts(fixture)
+	}
+	expect(read('create_compass_space', {}, base)[0]).toMatchObject({
+		kind: 'compass',
+		scope: 'space',
+		change: 'created',
+	})
+	expect(read('create_compass_entry', { space_id: 3 }, { ...base, space_id: 3 })[0]).toMatchObject({
+		kind: 'compass',
+		scope: 'entry',
+		change: 'created',
+	})
+	expect(read('create_compass_entry', { space_id: 4 }, { ...base, space_id: 3 })).toEqual([])
+	const restore = { id: 7, revision: 1, expected_revision: 2 }
+	expect(read('restore_compass_revision', restore, { ...base, space_id: 3 })).toEqual([])
+	expect(read('restore_compass_revision', restore, { ...base, space_id: 3, revision: 3 })[0]).toMatchObject({
+		kind: 'compass',
+		scope: 'entry',
+		change: 'restored',
+	})
+})
