@@ -1,0 +1,90 @@
+"""Exercise the normal Arona web and Rust applications using a pinned local TLS peer."""
+
+import json
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+from archive_http import cli
+from entry_contract import call, signup
+from private_fixture import private_peer
+from private_models import BASE, DOMAIN
+from restore import ROOT, database, verify_lab
+from traffic_http import candidate
+
+PEER = Path(__file__).with_name("providers") / "arona_peer.py"
+CONNECTION = "arona-fixture"
+
+
+def main(suite):
+    os.umask(0o077)
+    verify_lab()
+    lab = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
+    web = Path(os.environ["A3_WEB"]).resolve(strict=True)
+    evidence = Path(os.environ["ARONA_EVIDENCE"]).resolve()
+    engine = os.environ.get("ENGINE", "chromium")
+    assert suite == "tools"
+    assert engine in ("chromium", "firefox", "webkit")
+    assert web != lab and web.is_relative_to(lab) and (web / ".vite/manifest.json").is_file()
+    assert not any(path.is_symlink() for path in web.rglob("*"))
+    assert evidence != lab and evidence.is_relative_to(lab)
+    evidence.mkdir(parents=True, mode=0o700, exist_ok=True)
+    allowed = (
+        "PATH", "HOME", "LANG", "PLAYWRIGHT_BROWSERS_PATH", "LD_LIBRARY_PATH",
+        "XDG_DATA_DIRS", "XDG_RUNTIME_DIR", "GIO_EXTRA_MODULES", "GST_PLUGIN_PATH_1_0",
+        "__EGL_VENDOR_LIBRARY_DIRS", "LIBGL_DRIVERS_PATH", "EGL_PLATFORM",
+        "GIO_USE_PROXY_RESOLVER", "GSETTINGS_BACKEND",
+    )
+    env = {name: os.environ[name] for name in allowed if name in os.environ}
+    if engine == "webkit" and (lab / "wk-browser").is_file():
+        env["BROWSER_PATH"] = str(lab / "wk-browser")
+    settings = dict(WEB_ROOT=str(web), SERVICE_ENABLEREGISTRATION="true", MAILER_ENABLED="false",
+                    WEBHOOKS_ENABLED="false", RATELIMIT_NOAUTHLIMIT="90")
+    with TemporaryDirectory(prefix="a3-arona-live-") as temp, database("c") as db:
+        work = Path(temp)
+        files = work / "files"
+        files.mkdir()
+        cli(db, files, "migrate", "init")
+        cli(db, files, "migrate", "up")
+        users = [dict(signup(), language="en") for _ in range(2)]
+        with candidate(db, files, **settings) as base:
+            for user in users:
+                user["uid"] = call(base + "/api", "/register", 201, data=user)["id"]
+        secret = secrets.token_hex(32)
+        with private_peer(work, DOMAIN, PEER.read_text(), {"token": secret.encode()}) as (
+            host, events, mode,
+        ):
+            connection = dict(
+                id=CONNECTION, name="Isolated model", model="arona-lab", kind="chat",
+                protocol="openai-chat", base_url=BASE, api_key=secret,
+            )
+            permitted = dict(
+                user_id=users[0]["uid"], connection_id=CONNECTION,
+                protocol=connection["protocol"], base_url=BASE, address=host,
+                ca_pem=(work / "ca.crt").read_text(),
+            )
+            with candidate(db, files, **settings, MODEL_PRIVATE_UPSTREAMS=json.dumps([permitted])) as base:
+                credentials = {field: users[0][field] for field in ("username", "password")}
+                token = call(base + "/api", "/login", data=credentials)["token"]
+                call(base + "/api", "/ai/settings", token=token,
+                     data=dict(connections=[connection], assistant=CONNECTION))
+                env["ARONA_PRIVATE_MODE"] = str(mode)
+                try:
+                    subprocess.run(
+                        ["node", f"tests/arona-live-{suite}.mjs"], cwd=ROOT / "web",
+                        input=json.dumps(dict(base=base, users=users, evidence=str(evidence),
+                                              engine=engine)),
+                        env=env, text=True, timeout=160, check=True,
+                    )
+                except subprocess.CalledProcessError:
+                    print("Isolated provider checkpoints:", ", ".join(events()), flush=True)
+                    raise
+                assert events() == ["ready", "note discovery", "proposal", "verified note receipt"], events()
+                print("PASS private TLS request binding, note proposal and returned tool receipt", flush=True)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1] if len(sys.argv) > 1 else "tools")
