@@ -105,7 +105,7 @@ def run_version(version, args, evidence):
         archive.unlink()
         files = root / "files"
         files.mkdir()
-        is_jobs = args.suite in ("jobs", "shared-job", "checkpoint", "apply-receipt")
+        is_jobs = args.suite in ("jobs", "shared-job", "checkpoint", "apply-receipt", "transcript-job")
         token = secrets.token_hex(32) if is_jobs else None
         fixture = (
             private_peer(root, DOMAIN, Path(__file__).with_name("notebook").joinpath("organization_peer.py").read_text(),
@@ -137,6 +137,17 @@ def run_version(version, args, evidence):
                     requests = sum(line.startswith("tide ") for line in trace)
                     if requests not in (completed, completed + 1):
                         raise RuntimeError(f"{version} sent {requests} model requests for {completed} completed steps")
+                if args.suite == "transcript-job":
+                    ordinals = []
+                    for line in trace:
+                        if line.startswith("transcript-ordinals "):
+                            ordinals.extend(map(int, line.split()[1].split(",")))
+                    ordinals = list(dict.fromkeys(ordinals))
+                    expected = list(range(1, 106))
+                    if ordinals != expected:
+                        raise RuntimeError(f"{version} transcript source was not exactly 105 rows in order")
+                    print(version, "PASS provider saw all 105 original transcript rows in order and no later row",
+                          flush=True)
                 print(version, "PASS private TLS streaming checkpoints:", ", ".join(trace), flush=True)
             return result
 
@@ -149,7 +160,7 @@ if __name__ == "__main__":
     parser.add_argument("evidence")
     parser.add_argument("suite", choices=(
         "capture", "capture-tail", "catchup", "append", "jobs", "diagnostics", "handoff", "editing", "pages",
-        "shared-job", "checkpoint", "apply-receipt",
+        "shared-job", "checkpoint", "apply-receipt", "clock-zones", "transcript-job",
     ))
     parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")
     args = parser.parse_args()

@@ -65,8 +65,8 @@ done
 | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------- |
 | E059     | `notebook-clock-b` 双版验证旧分段时间未知、采集时区、导入时间戳和幂等追加。候选 `notebook-workflows-d` 验证亚秒和正文冲突                                                                                                      | 采集源的硬件时钟漂移未测                                          |
 | E060     | `notebook-parity-capture-fix1` 双版验证静音、断线、自动入正文与跨账号拒绝。`notebook-parity-capture-tail-a` 追加验证点击停止后、服务端确认结束前收到的末句。`notebook-parity-catchup-fix1` 验证尾页慢响应与新回执交错。`notebook-parity-diagnostics-final` 双版核对取消授权等待、低电平、识别等待和诊断脱敏 | 合成 PCM 和本机协议替身。真实设备中断、WebView 和外部识别服务未测 |
-| E061     | `notebook-parity-append-fix1` 双版验证选段入正文、并发编辑及跨账号拒绝。`notebook-parity-handoff-final` 验证 Markdown、未发送的草稿和桌面定位。`notebook-parity-pages-selected-b` 双版验证两设备、103 段翻页与失败恢复，第二页选中的三段进入草稿预览、追加与实际保存 | 物理设备及屏幕阅读器未测 |
-| E062     | `notebook-parity-jobs-f` 双版验证双账户长作业、离页、越权拒绝、修订冲突和重新确认。`notebook-parity-shared-job-final` 核对共享模型与撤权。`notebook-parity-apply-receipt-b` 验证实际采用后丢失回执及明确重试 | 模型为隔离的本地 TLS SSE 夹具。模型质量和其他断线组合未测 |
+| E061     | `notebook-parity-append-fix1` 双版验证选段入正文、并发编辑及跨账号拒绝。`notebook-parity-handoff-final` 验证 Markdown、未发送的草稿和桌面定位。`notebook-parity-pages-selected-b` 双版验证两设备、103 段翻页与失败恢复，第二页选中的三段进入草稿预览、追加与实际保存。`notebook-parity-clock-zones-b` 验证回拨时同名时间、时区切换及带时间的正文保存 | 物理设备及屏幕阅读器未测 |
+| E062     | `notebook-parity-jobs-f` 双版验证双账户长作业、离页、越权拒绝、修订冲突和重新确认。`notebook-parity-shared-job-final` 核对共享模型与撤权。`notebook-parity-apply-receipt-b` 验证实际采用后丢失回执及明确重试。`notebook-parity-transcript-job-b` 证实整份原文跨页有序整理，启动后新段另留在原文 | 模型为隔离的本地 TLS SSE 夹具。模型质量和其他断线组合未测 |
 
 ### 双版原文与整理联测
 
@@ -79,6 +79,8 @@ done
 原文分页使用真实的两台合成会话。一台在 320 像素选中最新页，另一台以同一账号保存第 103 段后立即读到它。第一台选区保持，主动回到最新后显示新的末句。第一历史页有 100 段，第二页有 3 段且边界无重复。模拟第二页 503 时，旧版可以退回第一页，原候选「上一页」已启用却无法操作。修复后按已保存游标回退，保留单独重试第二页的入口，翻页清除页内选择。浏览、回退和只读重试零写入，正文保持原样，其他账号的原文游标返回 404。见 `notebook-parity-pages-a.log`、`notebook-parity-pages-b.log` 和两次证据中的 `320-second-page-{outage,recovered}.png`。
 
 `notebook-parity-pages-selected-b` 在隔离的 .81 与 gate193 上继续操作 320 像素的第二页。点全选后，交接草稿预览和正文编辑器逐字只含选中的 101–103 三句，保留原正文。关闭交接、选段和追加到编辑器阶段零写入，点保存后各版产生一个 PUT 和一个新修订。独立读取精确匹配编辑器，整个流程零聊天提交。A 轮旧版通过，候选浏览器断言误把「关闭」写成「取消」，整体退出 1。B 双版都通过并退出 0。日志 `notebook-pages-selected-{a,b}.log`，双版截图 `notebook-parity-pages-selected-b/{legacy,candidate}/320-{only-second-page-in-chat-draft,saved-only-second-page}.png`。
+
+W005 / E061 的 `notebook-parity-clock-zones-b` 在 320 像素的 .81 和 gate193 各导入两个保留上海采集时区的原始时刻。按纽约账户偏好显示时，两条都为 01:30，但分别标明 GMT−4 和 GMT−5，机器可读时间分别为 05:30Z 和 06:30Z。旧分段保持采集时间未知，仅保留相对偏移。两版选段后，草稿引用和加入正文的三行保留同样的时间与原文，关闭草稿和加入正文编辑器时零写入，点击保存才有一次 PUT。改成 UTC 后，原始转录显示 05:30、06:30，已保存正文没有重写。时区偏好由隔离 API 设置，原始行、引用、正文编辑和保存均用浏览器操作。`notebook-parity-clock-zones-a.log` 旧版通过，初版断言误把候选阿罗娜草稿的说明文字当作正文。B 对照实际引用行，两版退出 0，截图见 `notebook-parity-clock-zones-b/{legacy,candidate}/320-clock-*.png`。
 
 正文对照先选中已存在的分段，由用户显式追加到文章，再测试两标签页的正文修订冲突。两版都保留未保存草稿，比较弹窗显示服务器正文，经明确选择再采用服务器版本。候选的手工输入另注入一次保存成功后的断线，界面保留同一个分段编号重试，最终保留一份原文和一份正文副本。见 `notebook-parity-append-fix1/{legacy,candidate}/07-compare-before-replacing-draft.png` 和候选 `08-manual-segment-after-lost-response.png`。
 
@@ -97,6 +99,18 @@ W005 / E061 的 `notebook-parity-editing-before` 在 320 像素触屏录下候�
 W005 / E062 的 `notebook-parity-checkpoint-d` 在 390 像素以本地 HTTPS SSE 响应完成一个真实检查点，再暂缓后续模型请求。两版一次停止后都保留作业编号、已完成步数和处理字节。离开后重新进入，用户明确选择继续，从同一检查点开始新尝试。模型收到六个请求，服务端完成五步，只有未完成的请求重发。完成后出现预览，正文修订、原话和分段都未改变。候选补齐检查点说明与英文单数步数。早期复验分别遇到一次旧版入口未出现、一次候选全页离返显示登录、一次断言判错换行。候选最终由笔记目录组件实际站内离返。最终退出码 0，日志 `notebook-library-d.log`。两版可查看 `04-cancelled-checkpoint.png`、`05-resumed-checkpoint.png` 和 `06-resumed-preview.png`。本轮没有使用外部服务商或硬件。
 
 W005 / E062 的 `notebook-parity-apply-receipt-b` 在 390 像素使用 .81 和 gate193 的本地 TLS 流式整理。两版真实追加返回 201，浏览器夹具丢弃该响应。旧版显示错误，重载后读回正文。候选通过一次正文读取核对内容与修订，确认追加已落盘后回到更新后的编辑器。另在候选阻断一次替换请求并返回 503，用户看到需先核对正文的提示，原确认按钮关闭且正文保持不变。用户返回并核对正文后重新打开整理，明确执行替换，只新增一个修订，原转录仍完整。追加丢回执和替换故障均未自动重发。`notebook-apply-receipt-a.log` 旧版通过，首次导航遇到 `ERR_NETWORK_CHANGED` 后安全重试，原候选确认框停留导致合计退出 1。`notebook-apply-receipt-b.log` 两版均通过，退出 0。截图 `notebook-parity-apply-receipt-b/{legacy,candidate}/390-article-verified-after-lost-apply-response.png` 和候选 `390-unknown-apply-review-required.png`。两版的合成模型各处理五步，证据文件只保存标记及字节数。
+
+W005 / E062 的 `notebook-parity-transcript-job-b` 使用 320 像素的 .81 与 gate193，默认打开的尾页从第六段开始。用户选择整份原始转录，服务端记录启动时的第 105 段。另一设备在作业运行时提交第 106 段，随后用户离开笔记。两版的内部 TLS 模型各收到六次流式请求，最多 5875 字节，合成标记按次序覆盖原来的 105 段。第 106 段未送入本次整理，应用后通过独立设备的游标调用读回原文。返回后显示结果预览，候选也显示整理截至哪个分段。真实正文读取显示预览前修订不变，点确认后才追加一次并增加一个修订，原文仍为 106 段。`notebook-parity-transcript-job-b.log` 与 `.exit` 记录双版结果。截图见同名目录 `{legacy,candidate}/320-{tail-excludes-first-transcript-page,active-job-for-full-transcript,multipage-transcript-preview-after-return}.png`。`provider.txt` 只包含合成标记、输入字节与段号。
+
+两项复验使用构建 `notebook-clock-zones-a`，该构建的全量类型检查为 0 错误、0 警告。日志 `notebook-clock-zones-a-build.log`。
+
+```sh
+export ASTERING_TEST_PROFILE=gate193
+for suite in clock-zones transcript-job; do
+  flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run \
+    python3 -Bu tools/rewrite/notebook_parity.py notebook-clock-zones-a "notebook-parity-$suite-local" "$suite"
+done
+```
 
 以 gate138 为例，构建后在一个空证据目录下复跑。以下构建名与诊断、草稿交接和共享模型的正式复验相同。[双版驱动](../../tools/rewrite/notebook_parity.py) · [浏览器断言](../../web/tests/notebook-parity.mjs) · [本地模型夹具](../../tools/rewrite/notebook/organization_peer.py)
 

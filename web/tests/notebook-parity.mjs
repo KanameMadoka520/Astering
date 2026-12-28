@@ -7,6 +7,8 @@ import { diagnosticsJourney } from './notebook-diagnostics.mjs'
 import { editingJourney, handoffJourney } from './notebook-handoff.mjs'
 import { sharedJobJourney } from './notebook-shared-job.mjs'
 import { transcriptPages } from './notebook-parity-pages.mjs'
+import { transcriptClock } from './notebook-parity-clock.mjs'
+import { transcriptJob } from './notebook-parity-transcript-job.mjs'
 
 const { password, version, suite, peer } = JSON.parse(readFileSync(0, 'utf8'))
 const legacy = version === 'legacy'
@@ -437,13 +439,7 @@ async function manualImport(person, path, existing) {
 	output('PASS a lost import response reuses the same segment ID and leaves one timestamped article copy')
 }
 
-async function setupJob(person, marker) {
-	const { page, call } = person
-	const phrase = 'Review the ' + marker + ' observations before deciding.'
-	const content =
-		`Record sample readings for fixture-${marker}. Keep the original account of the conditions.\n\n`.repeat(
-			250,
-		)
+async function configureJobModel(call) {
 	await call('/ai/settings', {
 		connections: [
 			{
@@ -464,6 +460,16 @@ async function setupJob(person, marker) {
 		transcription: '',
 		persona: 'none',
 	})
+}
+
+async function setupJob(person, marker) {
+	const { page, call } = person
+	const phrase = 'Review the ' + marker + ' observations before deciding.'
+	const content =
+		`Record sample readings for fixture-${marker}. Keep the original account of the conditions.\n\n`.repeat(
+			250,
+		)
+	await configureJobModel(call)
 	const note = await call('/notes', { title: 'Notebook ' + marker, content }, 'POST', 201)
 	const path = '/notes/' + note.id
 	const raw = 'Unchanged raw source for ' + marker
@@ -785,6 +791,10 @@ try {
 		await editingJourney({ actor, legacy, picture, output })
 	} else if (suite === 'pages') {
 		await transcriptPages({ actor, legacy, open, picture, transcript, output })
+	} else if (suite === 'clock-zones') {
+		await transcriptClock({ actor, legacy, picture, output })
+	} else if (suite === 'transcript-job') {
+		await transcriptJob({ actor, configureJobModel, legacy, open, output, peer, picture, transcript })
 	} else if (suite === 'checkpoint') {
 		await checkpoint(await actor('mapper', 390))
 	} else if (suite === 'apply-receipt') {

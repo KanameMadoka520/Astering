@@ -452,6 +452,7 @@
 		}}
 	>
 		{#each rows as row (row.id)}
+			{const captured = $derived(dateTime(row.captured_at, zone, lang, true))}
 			<div
 				class={['row', { match: row.id === pinned, chosen: selection.includes(row.id) }]}
 				data-segment={row.id}
@@ -467,10 +468,10 @@
 					}}
 				/>
 				<div>
-					{#if stamp(row)}<time class="digits">{stamp(row)}</time>{/if}
+					{#if stamp(row)}<span class="digits">{stamp(row)}</span>{/if}
 					<small>
-						{dateTime(row.captured_at, zone, lang, true) ||
-							(zh ? '未记录采集时间' : 'Capture time unknown')}{row.article_appended
+						{#if captured}<time datetime={row.captured_at} title={zone}>{captured}</time>
+						{:else}{zh ? '未记录采集时间' : 'Capture time unknown'}{/if}{row.article_appended
 							? zh
 								? ' · 已入正文'
 								: ' · In article'
@@ -663,7 +664,7 @@
 	.row.match {
 		border-inline-start: 4px solid var(--accent);
 	}
-	.row time {
+	.row .digits {
 		color: var(--blue);
 	}
 	.row small {

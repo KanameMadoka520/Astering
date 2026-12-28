@@ -3,6 +3,7 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import re
 import ssl
 from threading import Lock
 import time
@@ -36,6 +37,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.unexpected("size")
         marker = markers[0]
         print(marker, size, flush=True)
+        source_rows = list(dict.fromkeys(re.findall(r"\bnotebook-segment-(\d{3})\.", content)))
+        if source_rows:
+            print("transcript-ordinals", ",".join(source_rows), flush=True)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
