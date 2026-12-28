@@ -23,10 +23,27 @@ export type Fault =
 	| 'interrupted'
 	| 'busy'
 	| 'unavailable'
+	| 'no-device'
+	| 'device'
 	| 'overloaded'
 	| 'authentication'
 	| 'connection'
 	| 'provider'
+function microphoneFault(error: unknown): Fault {
+	if (!(error instanceof DOMException)) return 'unavailable'
+	switch (error.name) {
+		case 'NotAllowedError':
+			return 'denied'
+		case 'NotFoundError':
+			return 'no-device'
+		case 'NotReadableError':
+		case 'AbortError':
+			return 'device'
+		default:
+			return 'unavailable'
+	}
+}
+
 export type RecorderOptions = {
 	speech: Recognizer
 	mode: Mode
@@ -115,18 +132,26 @@ export class VoiceCapture {
 			const context = (this.context = new AudioContext())
 			const resume = context.resume()
 			void resume.catch(() => {})
-			const stream = await navigator.mediaDevices.getUserMedia({
-				audio: { channelCount: 1, noiseSuppression: true, echoCancellation: true },
-				video: false,
-			})
+			const stream = await navigator.mediaDevices
+				.getUserMedia({
+					audio: { channelCount: 1, noiseSuppression: true, echoCancellation: true },
+					video: false,
+				})
+				.catch((error: unknown) => {
+					if (!signal.aborted) this.fail(microphoneFault(error))
+				})
+			if (!stream) return
 			if (signal.aborted) {
 				stream.getTracks().forEach((t) => t.stop())
 				return
 			}
 			this.mic = stream
-			if (document.hidden) return this.fail('interrupted')
-			for (const t of stream.getTracks())
-				t.addEventListener('ended', () => this.fail('interrupted'), { signal })
+			const tracks = stream.getAudioTracks()
+			if (!tracks.length) return this.fail('no-device')
+			if (document.hidden || tracks.some((track) => track.readyState === 'ended'))
+				return this.fail('interrupted')
+			for (const track of tracks)
+				track.addEventListener('ended', () => this.fail('interrupted'), { signal })
 			this.watchdog = setTimeout(() => this.fail('unavailable'), 8000)
 			await Promise.all([resume, context.audioWorklet.addModule(pcmURL)])
 			if (signal.aborted) return
@@ -150,9 +175,9 @@ export class VoiceCapture {
 			}
 			context.createMediaStreamSource(stream).connect(node).connect(mute).connect(context.destination)
 			this.opts.onstage('listening')
-		} catch (e) {
+		} catch (error) {
 			if (!signal.aborted)
-				this.fail(e instanceof DOMException && e.name === 'NotAllowedError' ? 'denied' : 'unavailable')
+				this.fail(error instanceof DOMException && error.name === 'NotAllowedError' ? 'denied' : 'unavailable')
 		}
 	}
 	private append(data: ArrayBuffer) {

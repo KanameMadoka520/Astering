@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 from archive_http import cli
+from arona_live_dictation import check_live_dictation, configure_live_dictation
 from entry_contract import call, signup
 from private_fixture import private_peer
 from private_mcp import BASE as MCP_BASE
@@ -68,6 +69,7 @@ CHECKPOINTS = {
         "ready", "original model stream held for steering", "stopping the turn closed the TLS model stream",
     ],
     "dock": ["ready", "dock long stream started", "dock streamed all public paragraphs"],
+    "dictation-boundaries": ["ready", "dock long stream started", "dock streamed all public paragraphs"],
     "aloud": ["ready", "open reply running", "open reply completed", "hidden reply running", "hidden reply completed"],
     "shared-chat": ["ready", "initial shared reply", "revoked stream running", "newly granted reply"],
     "background": [
@@ -102,6 +104,13 @@ CHECKPOINTS = {
         "edited transcript held by the cleanup peer", "fourth WAV reached the recognizer",
         "cleanup peer returned a synthetic failure", "edited raw transcript sent explicitly once",
         "fifth WAV reached the recognizer", "first conversation cleanup released after switching",
+    ],
+    "recorded-dictation": [
+        "ready", "recorded PCM reached the recognizer after device recovery",
+        "held real cleanup for edited draft", "released real cleanup for edited draft",
+        "recorded PCM reached the recognizer before explicit send",
+        "held real cleanup before explicit send", "received the explicit original transcript once",
+        "released real cleanup after explicit send",
     ],
     "compass": [
         "ready", "compass discovery", "compass proposal", "verified compass receipt",
@@ -249,6 +258,10 @@ def main(suite):
         env["ARONA_SPEED_WIDTH"] = width
     if engine == "webkit" and (lab / "wk-browser").is_file():
         env["BROWSER_PATH"] = str(lab / "wk-browser")
+    if suite in ("recorded-dictation", "dictation-boundaries") and "ASTERING_LAB_SOUND_DIR" in os.environ:
+        audio_dir = Path(os.environ["ASTERING_LAB_SOUND_DIR"]).resolve(strict=True)
+        assert audio_dir.parent == lab and audio_dir.name.startswith("ps-") and (audio_dir / "only").is_socket()
+        env.update(PULSE_SERVER=f"unix:{audio_dir}/only", PULSE_COOKIE=str(audio_dir / "cookie"))
     settings = dict(WEB_ROOT=str(web), SERVICE_ENABLEREGISTRATION="true", MAILER_ENABLED="false",
                     WEBHOOKS_ENABLED="false", RATELIMIT_NOAUTHLIMIT="90")
     with TemporaryDirectory(prefix="a3-arona-live-") as temp, database("c") as db:
@@ -265,7 +278,8 @@ def main(suite):
         documents = {"token": secret.encode()}
         program = PEER.read_text()
         model_suite = {"module-revision": "scope", "module-drift": "scope", "file-access": "files",
-                       "first-visit": "chat-navigation"}.get(suite, suite)
+                       "first-visit": "chat-navigation", "recorded-dictation": "voice-file",
+                       "dictation-boundaries": "dock"}.get(suite, suite)
         if model_suite in (
             "files", "pdf", "landscape", "scope", "sources", "dock", "aloud", "shared-chat",
             "compass-edit", "note-create", "note-delete", "parallel", "web-background",
@@ -302,11 +316,16 @@ def main(suite):
                 model = "arona-non-streaming"
                 connections.append(dict(connection, id=model, name="Non-streaming isolated model", non_streaming=True))
                 model_rules.append(dict(permitted, connection_id=model))
-            if suite == "voice-file":
+            if model_suite == "voice-file":
                 audio = dict(connection, id="arona-file-speech", name="Isolated audio file model",
                              kind="transcription", protocol="openai-transcription", model="arona-audio-lab")
                 connections.append(audio)
                 model_rules.append(dict(permitted, connection_id=audio["id"], protocol=audio["protocol"]))
+            if suite == "dictation-boundaries":
+                speech_owner, speech_guest, speech_events = configure_live_dictation(
+                    peers, lab, work, env, users, connections, model_rules,
+                )
+                runtime.update(same_origin())
             if suite == "configuration":
                 remote_id = "arona-layout-remote"
                 remote_key = secrets.token_hex(32)
@@ -333,8 +352,14 @@ def main(suite):
                 credentials = {field: users[0][field] for field in ("username", "password")}
                 token = call(base + "/api", "/login", data=credentials)["token"]
                 options = dict(connections=connections, assistant=CONNECTION)
-                if suite == "voice-file":
+                if model_suite == "voice-file":
                     options.update(transcription=audio["id"], cleanup=CONNECTION)
+                if suite == "dictation-boundaries":
+                    options["transcription"] = speech_owner["id"]
+                    who = users[1]
+                    reader = call(base + "/api", "/login", data={key: who[key] for key in ("username", "password")})
+                    call(base + "/api", "/ai/settings", token=reader["token"],
+                         data=dict(connections=[speech_guest], transcription=speech_guest["id"]))
                 call(base + "/api", "/ai/settings", token=token, data=options)
                 if suite == "configuration":
                     call(base + "/api", "/user/settings/tcy-ai/mcp", token=token, method="PUT",
@@ -356,10 +381,14 @@ def main(suite):
                     )
                 except subprocess.CalledProcessError:
                     print("Isolated provider checkpoints:", ", ".join(events()), flush=True)
+                    if suite == "dictation-boundaries":
+                        print("Isolated recognizer checkpoints:", ", ".join(speech_events()), flush=True)
                     raise
                 trace = events()
                 assert trace == CHECKPOINTS[suite], trace
                 print("PASS private TLS provider checkpoints:", ", ".join(trace[1:]), flush=True)
+                if suite == "dictation-boundaries":
+                    check_live_dictation(speech_events)
                 if suite == "files":
                     verify_package(evidence)
                 if suite == "pdf":

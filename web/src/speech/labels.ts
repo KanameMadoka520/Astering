@@ -86,6 +86,14 @@ export const faults: Record<Fault, [string, string]> = {
 		'请在浏览器或系统设置中允许麦克风访问。',
 		'Allow microphone access in browser or system settings.',
 	],
+	'no-device': [
+		'未找到麦克风。请连接麦克风，检查系统的声音输入设备后重试。',
+		'No microphone was found. Connect a microphone, check the system input device, then try again.',
+	],
+	device: [
+		'麦克风无法启动。请结束其他应用的录音，检查系统输入设备后重试。',
+		'The microphone could not start. Stop recording in other apps, check the system input device, then try again.',
+	],
 	quiet: ['没有听清，请靠近麦克风再试。', 'No clear speech. Move closer and try again.'],
 	unavailable: [
 		'无法访问录音设备。请检查设备、权限和安全连接。',

@@ -14,6 +14,11 @@ common = runpy.run_path("common")
 RAW = "Recorded raw phrase."
 CLEANED = "Edited recording transcript."
 SENT = "Keep the raw result. Recorded raw phrase. I added this by hand."
+RECORDED_EDITED = "Recorded raw phrase. Keep my additional instruction."
+RECORDINGS = {
+    "record-recovery": "after device recovery",
+    "record-send": "before explicit send",
+}
 
 
 class VoiceFilePeer(common["Peer"]):
@@ -27,7 +32,7 @@ class VoiceFilePeer(common["Peer"]):
             self.send_error(403)
             return
         size = int(self.headers.get("Content-Length", "0"))
-        if not 0 < size < 32768 or self.headers.get_content_type() != "multipart/form-data":
+        if not 0 < size < 224 * 1024 or self.headers.get_content_type() != "multipart/form-data":
             self.send_error(400)
             return
         header = f"Content-Type: {self.headers['Content-Type']}\r\n\r\n".encode("ascii")
@@ -35,16 +40,26 @@ class VoiceFilePeer(common["Peer"]):
         fields = {part.get_param("name", header="Content-Disposition"): part for part in body.iter_parts()}
         assert fields["model"].get_content() == "arona-audio-lab"
         attachment = fields["file"]
-        assert attachment.get_filename() == "recording.wav"
-        with wave.open(BytesIO(attachment.get_payload(decode=True))) as audio:
-            assert (audio.getnchannels(), audio.getsampwidth()) == (1, 2)
-            assert (audio.getframerate(), audio.getnframes()) == (16000, 6400)
         state = Path("mode").read_text()
-        number = {
-            "no-cleanup": "first", "hold-cleanup": "second",
-            "hold-edited": "third", "fail-cleanup": "fourth", "hold-switch": "fifth",
-        }
-        print(f"{number[state]} WAV reached the recognizer", flush=True)
+        recorded = RECORDINGS.get(state)
+        assert attachment.get_filename() == ("command.wav" if recorded else "recording.wav")
+        with wave.open(BytesIO(attachment.get_payload(decode=True))) as audio:
+            assert (audio.getnchannels(), audio.getsampwidth(), audio.getframerate()) == (1, 2, 16000)
+            frames = audio.getnframes()
+            if recorded:
+                assert 2560 <= frames <= 32000
+                samples = audio.readframes(frames)
+                assert any(abs(sample) > 1600 for sample in memoryview(samples).cast("h"))
+            else:
+                assert frames == 6400
+        if recorded:
+            print(f"recorded PCM reached the recognizer {recorded}", flush=True)
+        else:
+            number = {
+                "no-cleanup": "first", "hold-cleanup": "second",
+                "hold-edited": "third", "fail-cleanup": "fourth", "hold-switch": "fifth",
+            }
+            print(f"{number[state]} WAV reached the recognizer", flush=True)
         payload = json.dumps({"text": RAW}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -58,7 +73,27 @@ class VoiceFilePeer(common["Peer"]):
             print("edited raw transcript sent explicitly once", flush=True)
             self.reply(request, "I received the edited transcript.")
             return True
-        if prompt != RAW or request.get("tools"):
+        if prompt == RECORDED_EDITED and state == "record-send" and request.get("stream") is True:
+            print("received the explicit original transcript once", flush=True)
+            self.reply(request, "The original instructions were delivered.")
+            return True
+        recorded = state.removeprefix("release-")
+        hold = {
+            ("record-edit", "Before cleanup."): ("for edited draft", "for edited draft"),
+            ("record-send", RAW): ("before explicit send", "after explicit send"),
+        }.get((recorded, prompt))
+        if request.get("tools"):
+            return False
+        if hold:
+            waiting, released = hold
+            print(f"held real cleanup {waiting}", flush=True)
+            if common["await_mode"]("release-" + recorded):
+                print(f"released real cleanup {released}", flush=True)
+                self.reply(request, CLEANED)
+            else:
+                self.send_error(504)
+            return True
+        if prompt != RAW:
             return False
         if state == "fail-cleanup":
             print("cleanup peer returned a synthetic failure", flush=True)
