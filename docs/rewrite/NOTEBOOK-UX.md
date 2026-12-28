@@ -60,3 +60,10 @@ done
 | `notebook-layouts-compatibility/`、`notebook-layouts-webkit/` 与同名日志 | Firefox 和 WebKit 各在 320、390、1366 像素通过同样的空闲与横向溢出检查。浏览器测试逐档分组，新开临时服务以遵守登录限流。 |
 
 修复前构建清单摘要为 `eed095bbb11d73f9feeb4a06fa89b3a8c19fc49c37c427f17fa23af4d1eab68d`。首次录音修复的清单摘要为 `8b14fd35e5b8226d8a39e2d248e472103d3c387a050673592c4d26eeee835d80`。C 轮工作流与 Rust 短流程使用清单 `d4d68ecfac56e71dca85a170db2d35ff143bb4575c61f0e725459db3e4e45031`。D 轮候选构建使用清单 `d7f721ff064b9bcda8cc83b052e12356d81c7a97951afa5b8255c59bd4e640e5`。清单、退出状态及前后截图保存在 `/opt/astering/worklogs/a3`。
+
+| 旧版矩阵 | 可复验证据 | 本轮边界 |
+| --- | --- | --- |
+| E059 | `notebook-clock-b` 双版验证旧分段时间未知、采集时区、导入时间戳和幂等追加。候选 `notebook-workflows-d` 验证亚秒和正文冲突 | 采集源的硬件时钟漂移未测 |
+| E060 | `notebook-recorder120`、`notebook-identity-a`、`notebook-real-rust-a` 验证合成 PCM、长录音重连、尾段、停止与跨笔记和账号 | 持续收音、重连和尾段使用候选浏览器与本机夹具。真实设备中断、WebView 和外部识别服务未测 |
+| E061 | `notebook-workflows-d` 验证私人正文编辑、导入、Markdown 导出、链接、冲突保护与另账号拒绝。布局见 `notebook-layouts-portable` 与 `notebook-layouts-wide` | 旧版正文所有组合和物理手机未逐项复演 |
+| E062 | `notebook-workflows-d` 验证离开后继续整理、修订冲突、应用和删除。 `notebook-real-rust-a` 覆盖实际候选 HTTP 与 WebSocket | 生产模型、模型响应质量及旧版全部整理时序未测 |

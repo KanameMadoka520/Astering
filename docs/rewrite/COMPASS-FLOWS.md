@@ -41,3 +41,15 @@ done
 ```
 
 浏览器使用合成内容和固定回环服务。测试覆盖列出的操作，旧版规格表中的全部组合仍以原测试为准。触摸输入、离线和减少动态通过浏览器环境验证。物理手机、Android WebView、屏幕阅读器及打印机没有参加本轮实测。
+
+| 旧版矩阵 | 可复验证据 | 本轮边界 |
+| --- | --- | --- |
+| E017 | `compass-flow-media-fix-c` 验证网盘背景选择、焦点、保存、重开与清除 | 旧根路径样式组合未逐项复演 |
+| E018 | `compass-flow-editing-final-d` 验证草稿、409 后继续写作、Ctrl+S、历史恢复和离线保存 | 离线场景为浏览器网络中断 |
+| E019 | `compass-flow-media-fix-c` 验证一次格式选择、两张 WebP 及 ZIP 条目字节 | 合成图未覆盖所有输入格式 |
+| E020 | `compass-flow-media-fix-c` 与 `compass-flow-contrast-fix-c` 验证授权图像读写、正文和保留原件 | 采样为 PNG 和 WebP |
+| E021 | `compass-flow-contrast-fix-c` 对照两个宽度的章页、暗色、背景和打印，另有候选 Firefox 与 WebKit 证据 | A4 经浏览器打印预览，物理打印机未测 |
+| E022 | `compass-flow-editing-final-d` 验证新建、编辑和保存后连写；候选增测折叠详情、中文标签和去重 | 旧版编辑器全部输入法组合未测 |
+| E023 | `compass-flow-contrast-fix-c` 验证搜索刷新、目录和主题 | 原规格中的 18 组路径未逐项重跑 |
+| E024 | `compass-flow-editing-final-d` 与 `compass-flow-contrast-fix-c` 验证阅读入口、目录键盘落点及图片和历史 | 原规格中的 22 个阅读边界未逐项重跑 |
+| E025 | `compass-flow-permissions-fix-c` 验证私人空间拒绝、团队编辑与撤权；背景设置见 `compass-flow-media-fix-c` | 团队角色按读、写、管理设置的实测关系覆盖 |

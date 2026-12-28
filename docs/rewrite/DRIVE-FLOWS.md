@@ -44,3 +44,10 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/drive_flow.py \
 | `drive-flow-browser-webkit-e`、`drive-flow-browser-firefox-e`、`drive-flow-storage-webkit-e`、`drive-flow-storage-firefox-e` | 3.0 在另外两个浏览器引擎走完 320 px 网盘和存储流程，永久删除结果也保持明确 |
 
 实验中记录到 Docker 服务创建时的 `ERR_NETWORK_CHANGED`。只有初始只读导航按日志重试。变更请求不会随导航重放。旧版的浏览器经实验回环代理访问，保存的同源测试图使用代理 URL 供浏览器显示。删除前改用服务可以按其配置识别的本地附件路径，原件与附件编号保持一致。
+
+| 旧版矩阵 | 可复验证据 | 本轮边界 |
+| --- | --- | --- |
+| E039 | `drive-flow-cache-d` 双版验证网盘 304、换账号拒绝及元数据策略。任务正文用 `drive-flow-taskcache-b` 验证成员授权、304 与撤权拒绝 | HTTP 缓存网络细节用 Chromium CDP 采集 |
+| E066 | `drive-flow-browser-d`、`drive-flow-batch-review`、`drive-flow-network-d` 与 `drive-flow-categories-d` 验证上传、筛选、末页、弱网和分类。候选有另外两引擎证据 | 手机为浏览器模拟视口，物理设备和 Android WebView 未测 |
+| E067 | `drive-flow-lifecycle-f`、`drive-flow-batch-review`、`drive-flow-storage-d` 验证材料复用、账号原件归属、同名原件、引用保护与回收 | 以任务材料与个人存储作为代表路径 |
+| E102 | `drive-flow-lifecycle-f` 验证移除封面仍保正文图、移除附件清理正文和评论中的对应图、原件仍可下载 | 未逐项重放旧版所有附件失败与编辑器组合 |
