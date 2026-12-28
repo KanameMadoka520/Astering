@@ -1,6 +1,19 @@
 """Cross-project edits. Rehearse on an isolated clone, never on a production database."""
 from concurrent.futures import ThreadPoolExecutor
+from time import monotonic, sleep
+from restore import created, out, psql
 from roundtrip import clients,rehearse
+
+
+def task_version(key):
+    # This serial semantics test compares completed operations. On .81 the
+    # comment response can precede its task-update listener. Observe that
+    # commit even when timestamps have the same second. Never retry a write.
+    # attachment_contention.py separately forces overlapping transactions.
+    db, = created
+    value = out(*psql, db, "-c", f"SELECT xmin::text FROM tasks WHERE id={int(key)}")
+    assert value.isdecimal()
+    return value
 
 
 def exercise(base, previous, keep):
@@ -39,7 +52,13 @@ def exercise(base, previous, keep):
     second=create(old,'观测复查')['id']
     private=create(hidden,'内部资料')['id']
     create(dest,'编目')
+    pending = task_version(first)
     req(task(first)+'/comments',dict(comment='comment'),status=201)
+    deadline = monotonic() + 8
+    while task_version(first) == pending:
+        if monotonic() >= deadline:
+            raise TimeoutError("Comment activity never reached the task")
+        sleep(.025)
     def attach(key):
         res=owner.post(base+'/v2'+task(key)+'/attachments', files={'files': ('log.txt', b'field record')}, timeout=15)
         assert res.status_code==201
