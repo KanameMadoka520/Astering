@@ -164,6 +164,9 @@
 	}
 }
 @container (max-width:768px) {
+	.calendar-screen :is(input:not([type='checkbox'], [type='range']), select) {
+		font-size: max(16px, 1rem);
+	}
 	.cal-controls {
 		padding: 4px 10px;
 		gap: 2px;
@@ -183,7 +186,8 @@
 		font-size: 0.72rem;
 	}
 	.cal-controls .top select {
-		width: 6.25rem;
+		width: 6.5rem;
+		padding-inline: 4px;
 	}
 	.cal-controls .steps {
 		min-width: 0;
@@ -215,11 +219,10 @@
 		padding-inline: 6px;
 	}
 	.cal-controls .steps input {
-		font-size: 0.74rem;
 		margin: 0;
 	}
 	.cal-controls .top select {
-		width: 5.25rem;
+		width: 6.25rem;
 	}
 	.cal-controls .period h1 {
 		font-size: 0.98rem;
@@ -228,11 +231,7 @@
 
 @container (max-width:22rem) {
 	.cal-controls .top select {
-		max-width: 35%;
-		font-size: min(0.84rem, 5cqw);
-	}
-	.cal-controls .steps input {
-		font-size: min(0.8rem, 4cqw);
+		max-width: 40%;
 	}
 	.cal-controls .period h1 {
 		font-size: min(0.96rem, 7.5cqw);
@@ -271,16 +270,18 @@
 	font-size: 0.75rem;
 }
 .calendar-screen.landscape .top select {
-	width: 5.25rem;
+	width: 6.25rem;
+	padding-inline: 4px;
+	font-size: max(16px, 1rem);
 }
 .calendar-screen.landscape .steps {
 	flex: 0 1 auto;
 }
 .calendar-screen.landscape .steps input {
-	width: clamp(7.5rem, 19cqw, 10rem);
+	width: clamp(8.5rem, 19cqw, 10rem);
 	margin-inline: 0;
-	padding: 4px;
-	font-size: 0.8rem;
+	padding: 2px;
+	font-size: max(16px, 1rem);
 }
 .calendar-screen.landscape .icon-key,
 .calendar-screen.landscape .steps input,

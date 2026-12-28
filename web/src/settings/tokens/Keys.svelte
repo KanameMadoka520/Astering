@@ -641,6 +641,12 @@
 		background: var(--surface);
 		font: inherit;
 	}
+	@media (max-width: 860px), (pointer: coarse) {
+		.keys :global(input:not([type='checkbox'])),
+		.keys :global(select) {
+			font-size: max(16px, 1rem);
+		}
+	}
 	summary {
 		cursor: pointer;
 		line-height: 1.9;

@@ -1301,11 +1301,16 @@
 		.tools select {
 			min-width: 5.8rem;
 			padding: 4px;
-			font-size: 0.79rem;
+		}
+		.tools .choose-category {
+			font-size: 0.85rem;
+		}
+		.tools select {
+			font-size: max(16px, 1rem);
 		}
 		.tools .choose-category:lang(en),
 		.tools select:lang(en) {
-			min-width: 7.3rem;
+			min-width: 7.6rem;
 		}
 		.tools input {
 			font-size: 1rem;

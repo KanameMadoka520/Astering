@@ -346,7 +346,7 @@
 	}
 	@media (prefers-reduced-motion: no-preference) and (hover: hover) {
 		.machine {
-			transition: transform 0.4s var(--ease);
+			transition: transform 0.22s var(--ease);
 		}
 		.edition:has(button:hover) + .proof .machine {
 			transform: translateY(-4px) rotate(1deg);

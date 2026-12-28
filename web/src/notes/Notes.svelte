@@ -630,6 +630,7 @@
 		}
 		.search input {
 			height: 42px;
+			font-size: max(16px, 1rem);
 		}
 		.voice {
 			display: flex;
