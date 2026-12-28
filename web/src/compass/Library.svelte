@@ -2,6 +2,7 @@
 	import { openView } from '../core/viewLoader'
 	import { createQuery } from '@tanstack/svelte-query'
 	import { tick, onDestroy, untrack } from 'svelte'
+	import { SvelteSet } from 'svelte/reactivity'
 	import {
 		Archive,
 		List,
@@ -12,6 +13,7 @@
 		Images,
 		Pin,
 		Plus,
+		RotateCcw,
 		Search,
 		SlidersHorizontal,
 		Trash2,
@@ -30,12 +32,14 @@
 		parse,
 		empty,
 		denied,
+		problem,
 		type Book,
+		type Entry,
 		type Space,
 		type Context,
 	} from './model'
 	import { COMPASS_KINDS, COMPASS_SORTS, COMPASS_STATE_FILTERS } from './constants'
-	import { entries, catalog } from './api'
+	import { entries, catalog, restoreToLibrary } from './api'
 	import { dateTime } from '../notes/model'
 	import { zoneFor } from '../history/dates'
 	import Poster from './Poster.svelte'
@@ -96,6 +100,12 @@
 	let guide = $derived(prepareCompassHtml(space.introduction, 'preface', { images: false }))
 	const listing = createQuery(() => entries(session, sid, book))
 	const topics = createQuery(() => ({ ...catalog(session, sid), enabled: modal }))
+	const lifetime = new AbortController()
+	let restoring = $state(0)
+	let restoreError = $state('')
+	let restored = $state(false)
+	let resultsHeading = $state<HTMLHeadingElement>()
+	const concealed = new SvelteSet<string>()
 	let blocked = $derived(denied(listing.error) || denied(topics.error))
 	let previousResults = $state.raw<{
 		book: Book
@@ -104,7 +114,13 @@
 	let fallback = $derived(
 		!blocked && !listing.data && previousResults?.book.state === book.state ? previousResults : undefined,
 	)
-	let rows = $derived(!blocked ? (listing.data?.rows ?? fallback?.data.rows ?? []) : [])
+	let rows = $derived(
+		!blocked
+			? (listing.data?.rows ?? fallback?.data.rows ?? []).filter(
+					(row) => !concealed.has(`${row.id}:${row.revision}`),
+				)
+			: [],
+	)
 	let total = $derived(listing.data?.total)
 	let pages = $derived(listing.data?.pages || 1)
 	let narrowed = $derived(
@@ -135,6 +151,8 @@
 		const current = uri
 		const filter = book.q
 		search = filter
+		restoreError = ''
+		restored = false
 		clearTimeout(prefetch)
 		input = current
 		load = true
@@ -165,7 +183,34 @@
 		const timer = setTimeout(() => move({ q: field }, true), 285)
 		return () => clearTimeout(timer)
 	})
-	onDestroy(() => clearTimeout(prefetch))
+	onDestroy(() => {
+		clearTimeout(prefetch)
+		lifetime.abort()
+	})
+	async function restoreRow(row: Entry, trigger: HTMLButtonElement) {
+		if (restoring || !listing.isSuccess || listing.fetchStatus === 'paused') return
+		const location = uri
+		restoring = row.id
+		restoreError = ''
+		restored = false
+		const hadFocus = document.activeElement === trigger
+		try {
+			await restoreToLibrary(session, row, lifetime.signal)
+			if (location !== uri) return
+			concealed.add(`${row.id}:${row.revision}`)
+			restored = true
+		} catch (error) {
+			if (lifetime.signal.aborted || session.signal.aborted || location !== uri) return
+			if (denied(error)) concealed.add(`${row.id}:${row.revision}`)
+			restoreError = problem(error, zh)
+			await listing.refetch({ cancelRefetch: false })
+		} finally {
+			restoring = 0
+			await tick()
+			if (hadFocus && !trigger.isConnected && document.activeElement === document.body && location === uri)
+				resultsHeading?.focus({ preventScroll: true })
+		}
+	}
 	function stash(lens?: LensLocation) {
 		if (view) keepPosition(session, sid, uri, view.scrollTop, lens)
 	}
@@ -329,8 +374,12 @@
 					</ul>
 				</section>
 			{/if}
-			<div class="rail" id="compass-library" bind:this={rail}
-				data-voice-reference={!blocked && listing.isSuccess ? '/compass/spaces/' + sid : undefined}>
+			<div
+				class="rail"
+				id="compass-library"
+				bind:this={rail}
+				data-voice-reference={!blocked && listing.isSuccess ? '/compass/spaces/' + sid : undefined}
+			>
 				<div class="kind">
 					{#each ['', ...COMPASS_KINDS] as const as kind, i}
 						<button
@@ -374,7 +423,7 @@
 				</div>
 			</div>
 			<div class="results">
-				<h2>{reading} <span class="digits">{total ?? '…'}</span></h2>
+				<h2 bind:this={resultsHeading} tabindex="-1">{reading} <span class="digits">{total ?? '…'}</span></h2>
 				{#if book.state !== 'active' && book.kind}<span>{bins[book.state][zh ? 0 : 1]}</span>{/if}
 				{#if narrowed}<button class="action" onclick={() => move(empty)}>
 						<X size={15} />{zh ? '清除' : 'Reset'}
@@ -449,6 +498,10 @@
 				</p>
 			{/if}
 			{#if listing.isError}<Issue {lang} error={listing.error} retry={() => listing.refetch()} />{/if}
+			{#if restoreError}<p class="library-status" role="alert">{restoreError}</p>{/if}
+			{#if restored}<p class="library-status" role="status">
+					{zh ? '已恢复到书库。' : 'Restored to the library.'}
+				</p>{/if}
 			<div id="compass-results" aria-busy={listing.isFetching}>
 				{#if listing.isPending && !fallback && listing.fetchStatus !== 'paused'}
 					<div class="stage"><div class="tape"></div></div>
@@ -456,48 +509,61 @@
 					{#if gallery}<Plates {stamp} />{/if}
 					<div class={['archive', { gallery }]}>
 						{#each rows as row, i (row.id)}
-							<button
-								class="item"
-								data-entry={row.id}
-								data-theme={row.theme === 'inherit' ? undefined : row.theme}
-								onclick={() => open(row.id)}
-							>
-								{#if gallery}
-									<span class="plate" data-print={row.kind} aria-hidden="true">
-										<svg viewBox="0 0 300 100" preserveAspectRatio="xMidYMid slice">
-											<use href={'#' + stamp + '-' + row.kind} />
-										</svg>
-									</span>
-								{/if}
-								<span class="key">
-									<b class="digits">{pad(((fallback?.book.page ?? book.page) - 1) * 24 + i + 1)}</b><span>
-										{kindName(row.kind, zh)}
-									</span>
-									{#if row.pinned}<Pin size={15} />{:else if row.state === 'archived'}<Archive
-											size={15}
-										/>{:else if row.state === 'trashed'}<Trash2 size={15} />{/if}
-								</span>
-								<span class="body">
-									<strong dir="auto">{row.title}</strong>
-									{#if row.subtitle || row.quote || row.excerpt}<span class="sub">
-											{row.subtitle || row.quote || row.excerpt}
-										</span>{/if}
-									{#if row.category || row.tags.length}
-										<span class="labels">
-											{#if row.category}<em>{row.category}</em>{/if}
-											{#each row.tags.slice(0, 5) as tag}<span>#{tag}</span>{/each}
-											{#if row.tags.length > 5}<span>+{row.tags.length - 5}</span>{/if}
+							<div class="entry-row">
+								<button
+									class="item"
+									data-entry={row.id}
+									data-theme={row.theme === 'inherit' ? undefined : row.theme}
+									onclick={() => open(row.id)}
+								>
+									{#if gallery}
+										<span class="plate" data-print={row.kind} aria-hidden="true">
+											<svg viewBox="0 0 300 100" preserveAspectRatio="xMidYMid slice">
+												<use href={'#' + stamp + '-' + row.kind} />
+											</svg>
 										</span>
 									{/if}
-								</span>
-								<span class="meta">
-									<time>{dateTime(row.updated, zone, lang)}</time>
-									<small class="digits">
-										{#if row.image_count}<Images size={13} />{row.image_count}{/if} REV {row.revision}
-									</small>
-								</span>
-								<ChevronRight size={16} />
-							</button>
+									<span class="key">
+										<b class="digits">{pad(((fallback?.book.page ?? book.page) - 1) * 24 + i + 1)}</b><span>
+											{kindName(row.kind, zh)}
+										</span>
+										{#if row.pinned}<Pin size={15} />{:else if row.state === 'archived'}<Archive
+												size={15}
+											/>{:else if row.state === 'trashed'}<Trash2 size={15} />{/if}
+									</span>
+									<span class="body">
+										<strong dir="auto">{row.title}</strong>
+										{#if row.subtitle || row.quote || row.excerpt}<span class="sub">
+												{row.subtitle || row.quote || row.excerpt}
+											</span>{/if}
+										{#if row.category || row.tags.length}
+											<span class="labels">
+												{#if row.category}<em>{row.category}</em>{/if}
+												{#each row.tags.slice(0, 5) as tag}<span>#{tag}</span>{/each}
+												{#if row.tags.length > 5}<span>+{row.tags.length - 5}</span>{/if}
+											</span>
+										{/if}
+									</span>
+									<span class="meta">
+										<time>{dateTime(row.updated, zone, lang)}</time>
+										<small class="digits">
+											{#if row.image_count}<Images size={13} />{row.image_count}{/if} REV {row.revision}
+										</small>
+									</span>
+									<ChevronRight size={16} />
+								</button>
+								{#if row.state !== 'active' && access.write && can(row.max_permission).write}
+									<button
+										class="action entry-restore"
+										aria-label={zh ? `恢复「${row.title}」` : `Restore “${row.title}”`}
+										aria-disabled={!!restoring || !listing.isSuccess || listing.fetchStatus === 'paused'}
+										onclick={(event) => restoreRow(row, event.currentTarget)}
+									>
+										<RotateCcw size={15} />
+										{restoring === row.id ? (zh ? '正在恢复…' : 'Restoring…') : zh ? '恢复' : 'Restore'}
+									</button>
+								{/if}
+							</div>
 						{/each}
 					</div>
 				{:else if listing.data && !listing.isError && !narrowed && access.write}
@@ -807,8 +873,17 @@
 		padding: 15px clamp(12px, 1.8cqw, 28px);
 		transition: background 0.12s;
 	}
-	.item + .item {
+	.archive:not(.gallery) .entry-row + .entry-row {
 		border-top: 1px solid var(--line);
+	}
+	.entry-restore {
+		min-height: 44px;
+		margin: 0 12px 4px;
+		justify-self: start;
+	}
+	.entry-restore[aria-disabled='true'] {
+		opacity: 0.62;
+		cursor: default;
 	}
 	.item:hover {
 		background: color-mix(in srgb, var(--blue) 6%, var(--surface));
@@ -899,6 +974,11 @@
 		gap: clamp(10px, 1.3cqw, 20px);
 		background: none;
 		border: 0;
+	}
+	.gallery .entry-row {
+		display: grid;
+		grid-template-rows: 1fr auto;
+		min-width: 0;
 	}
 	.gallery .item {
 		display: flex;

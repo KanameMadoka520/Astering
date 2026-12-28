@@ -23,7 +23,7 @@
 | E023.13 | 长序言可展开并折回                                         | space-switch-c 展开后读到第 24 段、折回并量化高度，settings-review-i 保存及重载                                       | —                             |
 | E023.14 | 归档、回收、恢复，手工确认永久删除                         | recovery-fix-b，回收和删除由真实 UI 发请求                                                                            | 由两类列表进入文章的返回 URL  |
 | E023.15 | 全库与归档的 Markdown 下载，取消零下载                     | markdown-export-after，下载真实 Markdown，取消零下载并复位焦点                                                        | —                             |
-| E023.16 | 普通队员可写、不可改设置或永久删除                         | team-contribution C，320 成员真写、回收、恢复，管理员见独有删除操作，成员 DELETE 403                                  | 从回收列表直接恢复的入口      |
+| E023.16 | 普通队员可写、不可改设置或永久删除                         | team-contribution C 验证权限，library-restore B 双版在 320 像素直接恢复，成员 DELETE 403、保留完整正文 | — |
 | E023.17 | 另一人私人空间与不存在空间显示同一结果                     | library-navigation H/J，另一个合成账号打开他人空间与不存在空间，同提示且没有私人标题                                  | —                             |
 | E023.18 | 390 明暗主题，长标题、分类、回收区可用                     | contrast-fix-c，library-fix-d2 包含 320 书库                                                                          | 极长连续字符、主题里的回收区  |
 
@@ -48,7 +48,7 @@
 | E024.13 | 纯 Markdown 包含完整正文和元数据，关闭后还焦点       | markdown-export-after 核对单篇文件名、完整 Markdown、front matter 及焦点。media-fix-c 核对单篇图文 ZIP           | —                                                   |
 | E024.14 | 浏览器打印只含文章                                   | contrast-fix-c 候选真实 A4                                                                                       | 原打印检查是浏览器媒体模拟，实体打印机未测          |
 | E024.15 | 字体字号切换并记忆                                   | reader-fix-d2 无衬线、大号及重开                                                                                 | 小号变体                                            |
-| E024.16 | 所有修订及最初/当前内容                              | version-conflict-after-b 旧版/远端字段，history-revoke-h 历史原图，history-navigation A 两版列表/快照            | 超过一页的修订列表                                  |
+| E024.16 | 所有修订及最初/当前内容                              | history-pages B 双版在 390 像素跨历史页、重试、读到最初正文并回到原列表页。history-revoke-h 同时覆盖历史原图          | —                                                   |
 | E024.17 | 恢复旧版生成新修订、保留置顶和当前状态及正文         | history-navigation A，另测已归档置顶条目恢复，原正文回读并新增一个修订                                           | —                                                   |
 | E024.18 | 远端修改导致 409，复查再由用户确认                   | version-conflict-after-b 真实 409、单次请求、保留本机草稿                                                        | —                                                   |
 | E024.19 | 还原前提醒本机存在草稿                               | version-conflict-after-b 对草稿提醒及处置取证                                                                    | —                                                   |
@@ -127,7 +127,21 @@
 
 阅读试验的 503 来自拦截真实回环 GET 后替换响应。两版各产生两次真实 PUT，先置顶再取消，各增长一个修订。候选共六次文章 GET，.81 十次，包含首次故障、人工重试、写入后刷新和全页重载。使用同一动作序列。此计数不测公网性能。
 
-`writer-scope` 使用独立浏览器环境。320 像素的成员编辑本机文本，1440 像素的拥有者真实保存新正文，成员一次保存收到 409。已授权团队的冲突对照通过团队接口读取作者，对私人写作深链不查询成员。取消采用后保留本机草稿，再次明确采用后焦点回到标题、刷新读回队友正文。同一文档仅有先前被拒绝的一次 PUT。初始编辑读取的 503 来自浏览器注入，点重试后由真实服务返回。`compass-writer-scope-a.log` 旧版通过，原候选只以编号显示队友。`compass-writer-scope-b.log` 候选通过。两版截图在 `compass-flow-writer-scope-a/legacy/` 和 `compass-flow-writer-scope-b/candidate/`，包括 `320-writer-identified-team-conflict.png`、`320-writer-adopted-saved-team-revision.png`、`320-writer-private-route-denied.png` 和 `1440-writer-first-read-unavailable.png`。
+`writer-scope` 使用独立浏览器环境。320 像素的成员编辑本机文本，1440 像素的拥有者真实保存新正文，成员一次保存收到 409。已授权团队的冲突对照通过团队接口读取作者，对私人写作深链不查询成员。取消采用后保留本机草稿，再次明确采用后焦点回到标题、刷新读回队友正文。同一文档仅有先前被拒绝的一次 PUT。初始编辑读取的 503 来自浏览器注入，点重试后由真实服务返回。`compass-writer-scope-a.log` 中旧版通过，原候选只以编号显示队友，双版驱动合计退出 1。`compass-writer-scope-b.log` 候选通过并退出 0。两版截图在 `compass-flow-writer-scope-a/legacy/` 和 `compass-flow-writer-scope-b/candidate/`，包括 `320-writer-identified-team-conflict.png`、`320-writer-adopted-saved-team-revision.png`、`320-writer-private-route-denied.png` 和 `1440-writer-first-read-unavailable.png`。
+
+`library-restore` 在 320 像素让普通队员直接从回收列表恢复。候选 A 缺少入口，旧版 A 通过，驱动合计退出 1。B 双版均通过，普通队员实际删除请求返回 403，恢复后留在回收区，管理员独立读回完整正文、分类和新增的一条修订。旧版先读取全文再 PUT，候选提交一条仅含修订号和状态的 PATCH。B 的候选另由管理员并发改正文，过期请求收到 409。列表回读后，普通队员明确重试。在请求挂起时再次按 Enter 无额外 PATCH，成功后键盘焦点回到回收区标题。日志 `compass-library-restore-{a,b}.log`，双版截图 `compass-flow-library-restore-b/{legacy,candidate}/320-member-*.png`。
+
+`history-pages` 在 390 像素对真实修订翻页。旧版读取 52 条中的 50 条，候选读取 26 条中的 24 条。第二页各有两条，浏览器注入的 503 暂时阻止读取。两版手工重试后打开最初版本，完整核对正文，再回到第 2 页和列表标题焦点，浏览器零写入。A 的候选通过，旧版测试误要求当前版本卡片重复显示文章标题，驱动合计退出 1。B 依据两版实际标题展示通过，旧版启动导航遇到一次 `ERR_NETWORK_CHANGED` 后重试成功。日志 `compass-history-pages-{a,b}.log`，双版截图 `compass-flow-history-pages-b/{legacy,candidate}/390-history-*.png`。
+
+以下命令使用 `compass-archive-history-b` 构建和 gate193 隔离库。使用新的证据目录复跑。
+
+```sh
+export ASTERING_TEST_PROFILE=gate193
+for suite in library-restore history-pages; do
+  flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 tools/rewrite/lab run \
+    python3 -Bu tools/rewrite/compass_flow.py compass-archive-history-b "compass-flow-$suite-local" chromium "$suite"
+done
+```
 
 团队试验旧版初始化遇到一次 `ERR_NETWORK_CHANGED`，只重试初始导航。成员初次保存和管理员复核各自回读，成员收到 403 后保留原修订。重新授予权限后同一账号可重新打开编辑台。
 

@@ -238,6 +238,20 @@ export async function restore(session: Session, item: Entry, revision: number, s
 	guard(session, signal)
 	return publish(session, normalizeEntry(data, item.id, item.space_id))
 }
+export async function restoreToLibrary(session: Session, item: Entry, signal: AbortSignal) {
+	guard(session, signal)
+	const { data } = await sdk.patchCompassEntriesRead({
+		client: session.client,
+		path: { entry: item.id },
+		body: [
+			{ op: 'replace', path: '/revision', value: item.revision },
+			{ op: 'replace', path: '/state', value: 'active' },
+		],
+		signal,
+	})
+	guard(session, signal)
+	return publish(session, normalizeEntry(data, item.id, item.space_id))
+}
 async function publish(session: Session, next: Entry) {
 	const queryKey = entryQuery(session, next.id).queryKey
 	await session.cache.cancelQueries({ queryKey })

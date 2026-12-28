@@ -12,6 +12,8 @@ import {
 	writerTouch,
 } from './compass-flow-legacy-cases.mjs'
 import { writerScope } from './compass-flow-writer-scope.mjs'
+import { historyPages } from './compass-flow-history-pages.mjs'
+import { libraryRestore } from './compass-flow-library-restore.mjs'
 import { markdownJourney } from './compass-flow-exports.mjs'
 import {
 	draftJourney,
@@ -1124,6 +1126,8 @@ try {
 		'library-navigation': (person) => libraryNavigation(person, journey),
 		'writer-touch': (person) => writerTouch(person, journey),
 		'writer-scope': (person) => writerScope(person, journey),
+		'history-pages': (person) => historyPages(person, journey),
+		'library-restore': (person) => libraryRestore(person, journey),
 		'settings-guard': (person) => settingsGuard(person, journey),
 		'team-contribution': (person) => teamContribution(person, journey),
 		'reader-continuity': (person) => readerContinuity(person, journey),
