@@ -153,7 +153,11 @@
 		{#if resolution.kind === 'ambiguous'}
 			<label>
 				{zh ? '选择 UTC 偏移量' : 'Select UTC offset'}
-				<select required bind:value={form.offset[key]}>
+				<select
+					required
+					aria-label={label + ' · ' + (zh ? '选择 UTC 偏移量' : 'Select UTC offset')}
+					bind:value={form.offset[key]}
+				>
 					<option value="">{zh ? '请选择' : 'Select…'}</option>
 					{#each resolution.instants as instant}<option value={instant}>
 							{calendarTimeLabel(instant, zone, lang, false, true)}

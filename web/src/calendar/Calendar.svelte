@@ -247,7 +247,7 @@
 		value={opts.project ?? 0}
 		onchange={(e) => patch({ project: Number(e.currentTarget.value) || null })}
 	>
-		<option value="0">{zh ? '全部可访问项目' : 'All projects'}</option>
+		<option value={0}>{zh ? '全部可访问项目' : 'All projects'}</option>
 		{#if unknown}<option value={opts.project}>{zh ? '项目不可用' : 'Unavailable project'}</option>{/if}
 		{#each known as p}<option value={p.id}>{p.title}</option>{/each}
 	</select>
@@ -287,7 +287,14 @@
 			<div class="period">
 				<h1>{current}</h1>
 				<p title={zone}>
-					{zone} <span>· {result ? count + ' ' + (zh ? '个任务' : 'tasks') : zh ? '日历' : 'Calendar'}</span>
+					{zone}
+					<span>
+						· {result
+							? count + ' ' + (zh ? '个任务' : count === 1 ? 'task' : 'tasks')
+							: zh
+								? '日历'
+								: 'Calendar'}
+					</span>
 				</p>
 			</div>
 			{#if minimal}

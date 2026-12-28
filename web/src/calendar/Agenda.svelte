@@ -45,7 +45,7 @@
 					<div class="stats">
 						<div>
 							{events.length}
-							{zh ? '条安排' : 'events'}
+							{zh ? '条安排' : events.length === 1 ? 'event' : 'events'}
 							{#if minutes > 0}
 								· {zh ? '占用' : 'Busy'}
 								{elapsedText(minutes, display.lang)}{/if}

@@ -9,6 +9,9 @@ import { civil } from './calendar-flow-civil.mjs'
 import { upcomingPage } from './calendar-flow-upcoming.mjs'
 import { connection } from './calendar-flow-connection.mjs'
 import { calendarContinuity } from './calendar-flow-continuity.mjs'
+import { calendarWallTime } from './calendar-flow-wall-time.mjs'
+import { calendarCivilCreate } from './calendar-flow-civil-create.mjs'
+import { calendarToolbar } from './calendar-flow-toolbar.mjs'
 
 const {
 	LAB_ORIGIN: origin,
@@ -27,10 +30,12 @@ const browser = await chromium.launch()
 const results = {}
 let stage = 'setup'
 let active
+const assetFailures = new WeakMap()
+const readFailures = new WeakMap()
 const button = (root, name) => root.getByRole('button', { name, exact: true })
 
 async function actor(username, width = 1440, language = 'en', timezone = 'Asia/Shanghai') {
-	const mobile = width < 600
+	const mobile = width <= 768
 	const context = await browser.newContext({
 		locale: language === 'en' ? 'en-US' : 'zh-CN',
 		timezoneId: 'Europe/Paris',
@@ -80,6 +85,25 @@ async function actor(username, width = 1440, language = 'en', timezone = 'Asia/S
 	const settings = async (data) => request('/user/settings/general', data, 'PATCH', [200, 204])
 	const page = await context.newPage()
 	page.setDefaultTimeout(13_000)
+	const assets = []
+	const reads = []
+	assetFailures.set(page, assets)
+	readFailures.set(page, reads)
+	page.on('requestfailed', (request) => {
+		const url = new URL(request.url())
+		if (url.origin !== origin) return
+		const failure = request.failure()?.errorText
+		if (url.pathname.startsWith('/assets/')) assets.push([url.pathname, failure])
+		if (request.method() === 'GET' && failure !== 'net::ERR_ABORTED' && url.pathname.startsWith('/api/v2/'))
+			reads.push([url.pathname.replace(/\d+/g, '#'), failure])
+	})
+	page.on('response', (response) => {
+		const url = new URL(response.url())
+		if (url.origin !== origin || response.status() < 400) return
+		if (url.pathname.startsWith('/assets/')) assets.push([url.pathname, response.status()])
+		if (response.request().method() === 'GET' && url.pathname.startsWith('/api/v2/'))
+			reads.push([url.pathname.replace(/\d+/g, '#'), response.status()])
+	})
 	const writes = []
 	const errors = []
 	page.on('pageerror', (err) => errors.push(err.name))
@@ -118,14 +142,18 @@ const newProject = (person, title) => person.api('/projects', { title }, 'POST',
 const grant = (person, project, username, permission) =>
 	person.request('/projects/' + project + '/users', { username, permission }, 'POST', [201])
 
-async function go(person, path) {
+async function go(person, path, ready) {
 	active = person.page
 	for (let attempt = 0; ; attempt++) {
+		const assets = assetFailures.get(active)
+		const before = assets?.length
 		try {
 			await person.page.goto(origin + path, { waitUntil: 'domcontentloaded' })
+			await ready?.()
 			return
 		} catch (error) {
-			if (attempt === 2 || !error.message.includes('ERR_NETWORK_CHANGED')) throw error
+			const interrupted = assets?.slice(before).some(([, failure]) => failure === 'net::ERR_NETWORK_CHANGED')
+			if (attempt === 2 || (!interrupted && !error.message.includes('ERR_NETWORK_CHANGED'))) throw error
 			console.log(version, 'ERR_NETWORK_CHANGED during read navigation', attempt + 1)
 		}
 	}
@@ -665,11 +693,35 @@ try {
 				stage = name
 			},
 		})
+	} else if (suite === 'wall-time' || suite === 'toolbar' || suite === 'civil-create') {
+		const check = {
+			'wall-time': calendarWallTime,
+			toolbar: calendarToolbar,
+			'civil-create': calendarCivilCreate,
+		}[suite]
+		results[suite] = await check({
+			actor,
+			go,
+			shot,
+			newProject,
+			make,
+			grant,
+			calendarRoute,
+			taskRoute,
+			expect,
+			legacy,
+			step: (name) => (stage = name),
+		})
 	} else await { schedule, upcoming, density }[suite]()
 	await writeFile(join(output, 'summary.json'), JSON.stringify(results, null, 2) + '\n')
 	console.log(version, 'PASS', suite, JSON.stringify(results))
 } catch (error) {
 	console.error(version, 'FAIL', stage, error.message)
+	const assets = assetFailures.get(active)
+	if (assets?.length)
+		console.error(version, 'asset failures', assets.length, JSON.stringify(assets.slice(0, 4)))
+	const reads = readFailures.get(active)
+	if (reads?.length) console.error(version, 'read failures', JSON.stringify(reads.slice(-12)))
 	await active
 		?.screenshot({ path: join(output, 'failure.png'), animations: 'disabled', timeout: 2000 })
 		.catch(() => {})

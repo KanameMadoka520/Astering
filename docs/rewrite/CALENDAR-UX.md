@@ -110,11 +110,12 @@ Chromium, WebKit and Firefox each passed 60 browser states using isolated synthe
 | E105 第 177、1027 行，短安排、重叠组和缩放成本 | `calendar-flow-density-readable` 双版检查 320 中文短安排两端时刻、页内无溢出及两组重叠。[CALENDAR-CHECKS](CALENDAR-CHECKS.md) 另有候选多字号、颜色、宽度、缩放档和三引擎，以及 4,242 项合成数据的连读成本。旧用例固定 500 条的全部组合未逐项重跑。 |
 | E105 第 277、463、1184 行，视图与筛选、任务入口、空白时段、向上拖选 | `calendar-flow-schedule-verified` 双版实测桌面反向拖选、手机点按和真实写入。`CALENDAR-CHECKS.md` 候选另验同窗口切换、键盘和触摸选取。项目权限包括实际撤销后保留已输入内容。 |
 | E105 第 277 行，周视图缩放、任务详情重载和月视图筛选 | `calendar-flow-continuity-e` 双版验证 1440 键盘与 390 点按，详情打开和关闭全程精确保留纵横滚动。A 重复设置已生效的周首日收到 304，B 旧版把任务链接当成按钮，D 旧版漏开窄屏筛选菜单，三次驱动合计退出均为 1。C 修正后双版桌面验证通过，E 补全触屏和正文读回，两版通过并退出 0。 |
-| E105 第 516、596、764 行，时区变更、全天转换和高级表单 | `calendar-flow-civil-d` 双版核对民用日期、时段转换及清除后保留截止。高级表单由本轮 `calendar-advanced-real-a` 候选与 `calendar-advanced-real-b` 旧版补验。未在这些未来日期触发实际通知配送。 |
-| E105 第 879、926 行，纽约 25 小时时间列和 Lord Howe 的 23.5 小时日 | `calendar-flow-schedule-verified` 保留半小时夏令时日键盘选择末段的双版证据。`calendar-flow-dates-a` 显示旧版正确分列标注，改前候选普通日借用共用刻度，无法让每列独立显示当地时间。`calendar-flow-mixed-week-d` 的候选与 `calendar-flow-dates-c` 的旧版都查到前两日 25/24 个时段。切换日依次显示 01:00 GMT−4、01:00 GMT−5，次日显示 01:00、02:00。两次独立旧版补跑都停在页面启动的连接失败提示，旧版对照采用 C 轮通过记录。 |
+| E105 第 277 行末尾，手机从月视图新建定时安排 | `calendar-civil-create-h.log` 双版 390 中文一次真实创建，在账户为 `Pacific/Apia` 时将 11 月 3 日 09:00–10:00 保存为前一日 20:00–21:00 UTC，关闭详情后返回当月。刷新后在 11 月 3 日安排内仍能读到新记录。 |
+| E105 第 516、596、764 行，时区变更、全天转换和高级表单 | `calendar-flow-civil-create-h/{legacy,candidate}/` 双版在 1440 英文和 390 中文从全天排行真实新建，11 月 3–5 日保存为首日 3 日、排除末日 6 日。上海账户切换到阿皮亚后，仍从服务端读出同样三个自然日，没有产生两个带时刻的端点。午夜开始的定时安排仍在时间轴上。`calendar-flow-civil-d` 双版核对既有安排的民用日期、转换及清除后保留截止。`calendar-advanced-real-a/b` 核对高级表单与实际提醒设置，未触发通知配送。 |
+| E105 第 879、926 行，纽约 25 小时时间列和 Lord Howe 的 23.5 小时日 | `calendar-flow-schedule-verified` 保留半小时夏令时日键盘选择末段的双版证据。`calendar-flow-dates-a` 显示旧版正确分列标注，改前候选普通日借用共用刻度，无法让每列独立显示当地时间。`calendar-flow-mixed-week-d` 的候选与 `calendar-flow-dates-c` 的旧版都查到前两日 25/24 个时段。切换日依次显示 01:00 GMT−4、01:00 GMT−5，次日显示 01:00、02:00。`calendar-flow-wall-time-h/{legacy,candidate}/` 双版在 320 英文实测纽约春季 02:15 拦截零写，改为 03:15–03:45 后创建成功。秋季未选齐偏移时仍不提交，选择 01:45 GMT−4 至 01:15 GMT−5 后真实读回 05:45–06:15 UTC 共 30 分钟，重开当天从时间轴读到两个偏移。两版各两次创建。候选的两个偏移下拉可用名称区分开始和结束。 |
 | E105 第 974、995 行，日期请求离线与失败 | `calendar-flow-connection-f` 双版看到等待或错误、恢复真实数据，无通用任务列表查询。 |
 | E105 第 1127 行，保留月视图选中日、翻月和焦点 | `calendar-flow-dates-c` 的旧版完整通过，候选改前在新月数据载入时丢失焦点。`calendar-flow-month-focus-f` 的候选复验通过。同月选择不读新范围，重载仍保留选中日。390 中文按 PageDown 跳到下一月，读取实际范围、显示该日安排并将焦点放到选中的日期。故意延迟再下一个月的读取，等待时移到工具栏，数据回来时焦点留在工具栏。 |
-| E105 第 1258 行，工具栏首屏 | 本页和 `CALENDAR-CHECKS.md` 记录候选多个宽度、横屏、长标题及首屏可见高度。未重新测量旧版所有工具栏尺寸。 |
+| E105 第 1258 行，工具栏首屏 | `calendar-toolbar-h.log` 双版覆盖原 2048、1440、1280、820、768、390、320 七种尺寸与各自语言。旧版桌面内容从 178 px 开始，820 宽时从 300 px 开始，移动端从 176 px 开始。候选桌面和移动端分别为 135 px 和 144 px。双版移动工具栏和固定操作按钮最小触摸目标为 44 px，首条安排完整位于固定操作栏上方。390 的显示设置用键盘缩至 25%，关闭再打开仍保留。项目、高优先级及包含完成三项筛选跨刷新保留，排除其他项目和普通优先级。复制的任务链接在独立的 320 × 740 标签中打开真实内容，旧版进入独立任务页，候选关闭详情返回原日期与筛选。原标签关闭任务时仍使用同一文档。全程零业务写入。 |
 | W052、E117，近期任务 | `calendar-flow-upcoming-verified` 与 `calendar-flow-upcoming-page-d` 双版证实边界、排序、未定日期、超过一页和末页完成后回到有效页。旧 `overview.spec.ts` 从工作台验证新建任务和空状态提示，已有工作台直接验证见 [DASHBOARD-CHECKS](DASHBOARD-CHECKS.md)。 |
 
 ```bash
@@ -130,4 +131,10 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py compass-old-ass
 tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py calendar-flow-month-focus-f calendar-flow-mixed-week-repro mixed-week
 tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py calendar-flow-month-focus-f calendar-flow-month-keys-repro month-keys
 tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py notebook-apply-receipt-b calendar-flow-continuity-repro continuity
+export ASTERING_TEST_PROFILE=gate224
+flock "$ASTERING_LAB_DIR/heavy.lock" tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py calendar-wall-toolbar-e calendar-flow-wall-time-repro wall-time
+flock "$ASTERING_LAB_DIR/heavy.lock" tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py calendar-wall-toolbar-e calendar-flow-toolbar-repro toolbar
+flock "$ASTERING_LAB_DIR/heavy.lock" tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py calendar-wall-toolbar-e calendar-flow-civil-create-repro civil-create
 ```
+
+本轮采用本机 Chromium 桌面及模拟触屏视口、独立 `.81` 和 gate224 合成库。工具栏改前的 `calendar-toolbar-b.log` 记录 2048 中文下拉框初始无选中项，修复后初始显示「全部可访问项目」。320 英文正确使用单数 `1 task`、`1 event`。首屏检查包含减少动态效果时的空闲动画、长项目名与文档横向边界。初次浏览器启动曾有 `ERR_NETWORK_CHANGED`，旧版的连续注册和登录轮次也曾触及 429。成功摘要与失败运行各自保留。实体 Android、所有历史 500 条视口组合、生产提醒配送仍未在这轮复验。
