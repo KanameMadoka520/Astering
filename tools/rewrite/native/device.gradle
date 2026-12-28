@@ -1,0 +1,10 @@
+// Read the classpath resolved by the original Android debug unit test task.
+gradle.projectsEvaluated {
+    def tests = rootProject.project(':app').tasks.named('testDebugUnitTest')
+    rootProject.tasks.register('deviceTestClasspath') {
+        dependsOn tests
+        doLast {
+            new File(System.getenv('NATIVE_TEST_CLASSPATH')).text = tests.get().classpath.asPath
+        }
+    }
+}

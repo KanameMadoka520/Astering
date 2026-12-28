@@ -4,7 +4,11 @@ import type { NativeAndroidEvent } from './bridge'
 export function destination(event: NativeAndroidEvent, user: number, sid: string, origin: string) {
 	if (!sid || !Number.isSafeInteger(user) || user <= 0) return
 	if (event.event !== 'openNote' && event.event !== 'openNotification') return
-	if (event.sid !== sid || event.user_id !== user || (event.server_origin && event.server_origin !== origin))
+	if (
+		event.sid !== sid ||
+		event.user_id !== user ||
+		(event.server_origin !== undefined && event.server_origin !== origin)
+	)
 		return
 	if (event.event === 'openNote')
 		return Number.isSafeInteger(event.note_id) && event.note_id > 0

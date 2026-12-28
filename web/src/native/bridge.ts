@@ -1,4 +1,5 @@
 import { accepts, destination, identity } from './routing'
+import { currentRecording } from './records'
 import type { QueryClient } from '@tanstack/svelte-query'
 type NativeBridge = {
 	postMessage: (message: string) => void
@@ -67,7 +68,7 @@ export type NativeOfflineStatus = {
 }
 
 export type NativeAndroidEvent =
-	| { event: 'token'; token: string }
+	| { event: 'token'; token: string; server_origin?: string }
 	| { event: 'recording'; snapshot: NativeRecordingSnapshot }
 	| { event: 'meter'; note_id: number; user_id: number; sid: string; rms: number }
 	| { event: 'openNote'; note_id: number; user_id: number; sid: string; server_origin?: string }
@@ -75,6 +76,7 @@ export type NativeAndroidEvent =
 	| {
 			event: 'offline'
 			user_id: number
+			server_origin?: string
 			status: NativeOfflineStatus
 			receipt?: { segment: unknown; stats: unknown }
 	  }
@@ -109,7 +111,12 @@ type Handler = (event: NativeAndroidEvent) => void
 const handlers = new Set<Handler>()
 // The Android recording service can outlive a notes route. Keep one session-
 // scoped reading of the lease so app-wide speech need not open another mic.
-let recordingLease: { update: (value: NativeRecordingSnapshot) => void; busy: boolean } | undefined
+type RecordingLease = {
+	update: (value: NativeRecordingSnapshot, startingAt?: number) => void
+	busy: boolean
+	sequence: number
+}
+let recordingLease: RecordingLease | undefined
 export const deviceMicrophoneInUse = () => recordingLease?.busy === true
 let tokenListener: ((token: string) => void) | undefined
 type Pending = { respond: (data: Record<string, unknown>) => void; cancel: () => void }
@@ -173,6 +180,7 @@ function target() {
 			return
 		}
 		if (!value || typeof value !== 'object') return
+		if (value.server_origin !== undefined && value.server_origin !== origin) return
 		if (typeof value.id === 'string') {
 			pending.get(value.id)?.respond(value)
 			return
@@ -219,6 +227,7 @@ export function requestNativeAndroid<T>(
 		return Promise.reject(new Error('native_busy'))
 	return new Promise<T>((resolve, reject) => {
 		const id = crypto.randomUUID()
+		const startingAt = action === 'startRecording' ? recordingLease?.sequence : undefined
 		const timer = setTimeout(() => rejectOnce('native_timeout'), timeout)
 		function remove() {
 			clearTimeout(timer)
@@ -237,7 +246,7 @@ export function requestNativeAndroid<T>(
 				if (!remove()) return
 				if (message.ok === true) {
 					if (action === 'recordingStatus' || action === 'startRecording' || action === 'stopRecording')
-						recordingLease?.update(message.result as NativeRecordingSnapshot)
+						recordingLease?.update(message.result as NativeRecordingSnapshot, startingAt)
 					resolve(message.result as T)
 				} else
 					reject(
@@ -332,21 +341,13 @@ export function bindDevice(
 		return true
 	}
 	tokenListener = replace
-	let sequence = -1
-	const lease = {
+	const member = { id: uid, sid: owner.sid, origin }
+	const lease: RecordingLease = {
 		busy: false,
-		update(value: NativeRecordingSnapshot) {
-			if (
-				!active() ||
-				!value ||
-				value.user_id !== uid ||
-				value.sid !== owner.sid ||
-				(value.server_origin && value.server_origin !== origin) ||
-				!Number.isSafeInteger(value.sequence) ||
-				value.sequence <= sequence
-			)
-				return
-			sequence = value.sequence
+		sequence: -1,
+		update(value, startingAt) {
+			if (!active() || !currentRecording(value, member, lease.sequence, startingAt)) return
+			lease.sequence = value.sequence
 			lease.busy = ['permission', 'recording', 'connecting', 'reconnecting', 'stopping'].includes(value.state)
 		},
 	}

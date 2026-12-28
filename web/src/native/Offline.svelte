@@ -26,8 +26,13 @@
 		loading = $state(false),
 		problem = $state(false),
 		copied = $state('')
-	let selected = $state(0),
+	let listed = $state.raw<typeof status>(),
 		supported = $state(false)
+	// Clearing applies to every pending note. Even equal counts can refer to
+	// different entries after a sync, so expire the preview with its status.
+	$effect(() => {
+		if (listed !== status) panel = page = undefined
+	})
 	const life = new AbortController()
 	onDestroy(() => life.abort())
 	void getNativeAndroidClientInfo().then((info) => {
@@ -35,13 +40,21 @@
 	})
 	async function list(cursor = '') {
 		if (loading || !status?.ready) return
+		const expected = status
 		loading = true
 		copied = ''
 		problem = false
 		try {
 			const next = await requestNativeAndroid<Page>('listOffline', { limit: 20, cursor }, 20000, life.signal)
-			if (!pageValid(next, device.owner)) throw new Error('protocol')
+			if (
+				!pageValid(next, device.owner) ||
+				expected !== status ||
+				next.status.pending_count !== expected.pending_count ||
+				next.status.pending_bytes !== expected.pending_bytes
+			)
+				throw new Error('protocol')
 			if (!life.signal.aborted) {
+				listed = expected
 				page = next
 				panel = 'entries'
 			}
@@ -71,7 +84,9 @@
 	async function clear() {
 		if (
 			!status?.ready ||
-			selected !== status.pending_count ||
+			listed !== status ||
+			!page ||
+			panel !== 'confirm' ||
 			device.active() ||
 			loading ||
 			device.extra.busy
@@ -156,7 +171,7 @@
 							{zh ? '立即重试' : 'Sync now'}
 						</button>
 					</div>
-					{#if panel === 'entries' && page}
+					{#if panel === 'entries' && page && listed === status}
 						<div class="row">
 							<strong>{zh ? '此账户全部笔记' : 'All notes for this account'}</strong><button
 								class="action frame"
@@ -191,32 +206,26 @@
 							<button
 								class="action frame critical"
 								disabled={loading || device.active() || device.extra.busy}
-								onclick={() => {
-									selected = status?.pending_count ?? 0
-									panel = 'confirm'
-								}}
+								onclick={() => (panel = 'confirm')}
 							>
 								{zh ? '清理待同步文字' : 'Clear pending text'}
 							</button>
 						</div>
-					{:else if panel === 'confirm'}
+					{:else if panel === 'confirm' && listed === status}
 						<p class="notice">
 							{zh
 								? '将永久删除此服务器当前账户所有笔记的 ' +
-									selected +
+									status.pending_count +
 									' 条待同步文字，其他账户和已保存到服务器的文字不受影响。请先复制需要保留的部分。'
 								: 'Permanently remove ' +
-									selected +
+									status.pending_count +
 									' pending entries for all notes on this account and server. Other accounts and synced text are unaffected. Copy any text you want to keep first.'}
 						</p>
 						<div class="row">
 							<button class="action frame" onclick={() => (panel = 'entries')}>{zh ? '返回' : 'Back'}</button>
 							<button
 								class="action danger"
-								disabled={loading ||
-									device.active() ||
-									selected !== status.pending_count ||
-									device.extra.busy}
+								disabled={loading || device.active() || device.extra.busy}
 								onclick={clear}
 							>
 								{zh ? '永久删除待同步文字' : 'Delete pending text forever'}

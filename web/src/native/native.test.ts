@@ -1,6 +1,7 @@
-import { describe, it, expect } from 'vitest'
-import { allowed, type NativeOfflineStatus, type NativeRecordingSnapshot } from './bridge'
-import { applies, offline, pageValid, type Page } from './records'
+import { describe, it, expect, vi } from 'vitest'
+import { QueryClient } from '@tanstack/svelte-query'
+import { allowed, bindDevice, type NativeOfflineStatus, type NativeRecordingSnapshot } from './bridge'
+import { applies, currentRecording, offline, pageValid, type Page } from './records'
 import { accepts, destination, identity } from './routing'
 import { holdMicrophone, microphoneInUse, speechChunks } from './playback'
 const origin = 'https://native.example.test'
@@ -13,6 +14,7 @@ describe('Android 主框架和账户边界', () => {
 	it('即使账户与会话一致，也不接收其他站点的录音通知', () => {
 		const note = { ...event, event: 'openNote' as const, note_id: 5 }
 		expect(destination(note, 4, sid, origin)).toBe('/notes/5?section=transcript')
+		expect(destination({ ...note, server_origin: '' }, 4, sid, origin)).toBeUndefined()
 		expect(
 			destination({ ...note, server_origin: 'https://another.example.test' }, 4, sid, origin),
 		).toBeUndefined()
@@ -36,6 +38,37 @@ describe('Android 主框架和账户边界', () => {
 		expect(accepts(body, { ...body, exp: 61 })).toBe(true)
 		for (const p of [{ id: 9 }, { sid: sid + 'a' }, { iat: 29 }, { exp: 58 }])
 			expect(accepts(body, { ...body, ...p })).toBe(false)
+	})
+	it('令牌事件必须来自当前站点，失去会话后不处理迟到消息', () => {
+		const life = new AbortController()
+		const changed = vi.fn()
+		const bridge: NonNullable<Window['AsteringNative']> = {
+			postMessage(raw) {
+				const { id } = JSON.parse(raw)
+				bridge.onmessage?.({ data: JSON.stringify({ id, ok: true, result: { user_id: 4, sid } }) })
+			},
+		}
+		const location = { origin, href: origin + '/notes' }
+		const page = { location, AsteringNative: bridge }
+		vi.stubGlobal('location', location)
+		vi.stubGlobal('window', Object.assign(page, { top: page }))
+		const token = 'local.' + btoa(JSON.stringify({ type: 1, ...body })) + '.fixture'
+		const emit = (server_origin?: unknown) =>
+			bridge.onmessage?.({ data: JSON.stringify({ event: 'token', token, server_origin }) })
+		try {
+			bindDevice(api, 4, life.signal, new QueryClient(), vi.fn(), () => token, changed)
+			for (const site of ['https://other.invalid', '', null]) emit(site)
+			expect(changed).not.toHaveBeenCalled()
+			emit(origin)
+			emit() // Earlier WebMessage versions omitted server_origin.
+			expect(changed).toHaveBeenCalledTimes(2)
+			life.abort()
+			emit(origin)
+			expect(changed).toHaveBeenCalledTimes(2)
+		} finally {
+			life.abort()
+			vi.unstubAllGlobals()
+		}
 	})
 	it('只识别合法结构的本站操作', () => {
 		for (const [kind, id, expected] of [
@@ -96,17 +129,33 @@ describe('原生录音消息', () => {
 			{ sid: 'old' },
 			{ note_id: 2 },
 			{ server_origin: origin + 'x' },
+			{ server_origin: '' },
 			{ state: 'partial' },
 			{ sequence: 0 },
 		])
 			expect(applies({ ...row, ...p }, who, 0)).toBe(false)
 		expect(applies(row, who, 1)).toBe(false)
 	})
+	it('同一序号仅供本次启动回执使用，不能覆盖已推进的状态', () => {
+		const ack = { ...row, state: 'connecting' }
+		expect(applies(ack, who, 1, 1)).toBe(true)
+		expect(applies(ack, who, 1)).toBe(false)
+		expect(applies(ack, who, 2, 1)).toBe(false)
+		expect(applies({ ...ack, sequence: 2 }, who, 2, 1)).toBe(false)
+		expect(applies(row, who, 1, 1)).toBe(false)
+		expect(applies({ ...ack, note_id: 2 }, who, 1, 1)).toBe(false)
+	})
+	it('会话占用状态与单篇录音共用校验，只有待机允许零笔记编号', () => {
+		expect(currentRecording({ ...row, note_id: 0, state: 'idle' }, who, 0)).toBe(true)
+		for (const p of [{ note_id: 0 }, { note_id: -1 }, { state: 'unknown' }, { server_origin: '' }])
+			expect(currentRecording({ ...row, ...p }, who, 0)).toBe(false)
+	})
 	it('待同步只在原站点、已验证账户显示', () => {
 		expect(offline(status, who)).toBe(true)
 		for (const p of [
 			{ user_id: 2 },
 			{ ready: false },
+			{ server_origin: '' },
 			{ server_origin: origin + 'x' },
 			{ sample_rate: 24000 },
 			{ pending_count: 0.1 },

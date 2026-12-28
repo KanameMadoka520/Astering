@@ -67,8 +67,8 @@ export function deviceCapture(
 			/* A partial or foreign receipt cannot advance the server counters. */
 		}
 	}
-	function receive(row: NativeRecordingSnapshot) {
-		if (!valid() || !applies(row, owner, sequence)) return
+	function receive(row: NativeRecordingSnapshot, startingAt?: number) {
+		if (!valid() || !applies(row, owner, sequence, startingAt)) return
 		sequence = row.sequence
 		background = row.allow_background === true
 		extra.engine = row.engine === 'local' ? 'local' : 'online'
@@ -180,6 +180,7 @@ export function deviceCapture(
 		const selected = engine()
 		if (selected === 'local' && (!extra.status?.ready || extra.status.model_ready === false)) return
 		const run = ++generation
+		const startingAt = sequence
 		const c = new AbortController()
 		startup = c
 		extra.engine = selected
@@ -202,7 +203,7 @@ export function deviceCapture(
 				},
 				AbortSignal.any([signal, c.signal]),
 			)
-			if (valid() && generation === run) receive(snapshot)
+			if (valid() && generation === run) receive(snapshot, startingAt)
 		} catch (error) {
 			if (!valid() || generation !== run) return
 			const code = error instanceof Error ? error.message : 'network'

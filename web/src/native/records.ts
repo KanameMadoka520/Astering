@@ -16,21 +16,35 @@ export type Page = {
 	next_cursor?: string
 	has_more: boolean
 }
+export function currentRecording(
+	value: NativeRecordingSnapshot,
+	owner: Omit<Owner, 'note'>,
+	sequence: number,
+	startingAt?: number,
+): value is NativeRecordingSnapshot & { state: LiveRecordingState } {
+	return (
+		!!value &&
+		(value.server_origin === undefined || value.server_origin === owner.origin) &&
+		value.user_id === owner.id &&
+		Number.isSafeInteger(value.note_id) &&
+		(value.note_id > 0 || (value.note_id === 0 && value.state === 'idle')) &&
+		value.sid === owner.sid &&
+		Number.isSafeInteger(value.sequence) &&
+		value.sequence >= 0 &&
+		// .78 echoes the current sequence when acknowledging a launch. Only
+		// this request's connecting reply may reuse it, before any newer event.
+		(value.sequence > sequence ||
+			(startingAt === sequence && value.sequence === sequence && value.state === 'connecting')) &&
+		phases.has(value.state as LiveRecordingState)
+	)
+}
 export function applies(
 	value: NativeRecordingSnapshot,
 	owner: Owner,
 	sequence: number,
+	startingAt?: number,
 ): value is NativeRecordingSnapshot & { state: LiveRecordingState } {
-	return (
-		!!value &&
-		(!value.server_origin || value.server_origin === owner.origin) &&
-		value.user_id === owner.id &&
-		value.note_id === owner.note &&
-		value.sid === owner.sid &&
-		Number.isSafeInteger(value.sequence) &&
-		value.sequence > sequence &&
-		phases.has(value.state as LiveRecordingState)
-	)
+	return currentRecording(value, owner, sequence, startingAt) && value.note_id === owner.note
 }
 export function numberOrZero(n: unknown) {
 	return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : 0
@@ -43,7 +57,7 @@ export function offline(value: NativeOfflineStatus, owner: Owner) {
 		typeof value.ready === 'boolean' &&
 		value.engine === 'local' &&
 		value.sample_rate === 16000 &&
-		(!value.server_origin || value.server_origin === owner.origin) &&
+		(value.server_origin === undefined || value.server_origin === owner.origin) &&
 		Number.isSafeInteger(value.pending_count) &&
 		value.pending_count >= 0 &&
 		Number.isSafeInteger(value.pending_bytes) &&

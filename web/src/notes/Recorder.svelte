@@ -158,6 +158,24 @@
 					? '客户端桥接不可用，请检查应用版本。'
 					: 'App bridge unavailable. Check your app version.',
 				authentication: zh ? '请联网确认当前账户的身份。' : 'Go online to verify this account.',
+				notification_permission: zh
+					? '请在系统设置中为客户端开启通知权限，再重新开始录音。'
+					: 'Allow app notifications in system settings, then start recording again.',
+				local_storage_full: zh
+					? '设备上待同步文字已满，请先复制临时字幕，再联网同步待处理文字。'
+					: 'The pending text queue is full. Copy the interim text, then go online to sync pending entries.',
+				local_storage: zh
+					? '无法保存到本机存储。请先复制临时字幕，检查设备剩余空间后再试。'
+					: 'Could not save text on this device. Copy the interim text and check free space before retrying.',
+				local_model: zh
+					? '无法载入本地模型。请在客户端设置的「离线模型管理」里检查并选择可用模型。'
+					: 'Could not load the model. Check and select an available model in App settings → Offline models.',
+				local_inference: zh
+					? '本地识别失败。请在客户端设置中检查模型，重新开始听写。'
+					: 'On-device recognition failed. Check the model in app settings, then start dictation again.',
+				local_backpressure: zh
+					? '本机处理速度跟不上录音。请关闭其他应用，检查最后一段文字后再开始。'
+					: 'The recognizer could not keep up. Close other apps and check the last segment before restarting.',
 				offline_full: zh
 					? '设备上待同步文字已满，请先同步或清理。'
 					: 'The pending text queue is full. Sync or clear it first.',
