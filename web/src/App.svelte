@@ -280,14 +280,6 @@
 			{lang === 'zh-CN' ? '加载失败，请重新打开原分享链接。' : 'Reopen the original share link to retry.'}
 		</div>
 	{/await}
-{:else if pending}
-	<div class="stage" role="status">
-		<Brand /><span>{lang === 'zh-CN' ? '正在恢复登录…' : 'Restoring session…'}</span>
-	</div>
-{:else if session && entry?.kind === 'authorize'}
-	{#await openView('access/Authorize', () => import('./access/Authorize.svelte'))}
-		<div class="stage" role="status">
-			<Brand />
 {:else if quickWindow}
 	<div class="quick-add-overlay">
 		{#if pending}
@@ -316,6 +308,14 @@
 			</div>
 		{/if}
 	</div>
+{:else if pending}
+	<div class="stage" role="status">
+		<Brand /><span>{lang === 'zh-CN' ? '正在恢复登录…' : 'Restoring session…'}</span>
+	</div>
+{:else if session && entry?.kind === 'authorize'}
+	{#await openView('access/Authorize', () => import('./access/Authorize.svelte'))}
+		<div class="stage" role="status">
+			<Brand />
 			{lang === 'zh-CN' ? '正在核对授权…' : 'Checking authorization…'}
 		</div>
 	{:then page}
