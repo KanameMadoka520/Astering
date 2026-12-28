@@ -21,9 +21,11 @@ const browser = await { chromium, firefox, webkit }[engine].launch({
 	executablePath: process.env.BROWSER_PATH,
 })
 const list = new Map()
+const languageLimits = []
 const catalog = 'Lunar test track'
 let project
-async function start(width, height, privacy = false) {
+let legacySession
+async function start(width, height, privacy = false, accountLanguage) {
 	const mobile = width < 840
 	const context = await browser.newContext({
 		locale: 'en',
@@ -32,12 +34,23 @@ async function start(width, height, privacy = false) {
 		isMobile: mobile && engine !== 'firefox',
 		serviceWorkers: 'block',
 	})
-	const login = await context.request.post(base + '/api/v2/login', {
-		data: { username: 'navigator', password },
-	})
-	assert.equal(login.status(), 200)
-	const { token } = await login.json()
+	let token = legacySession
+	if (!token) {
+		const login = await context.request.post(base + '/api/v2/login', {
+			data: { username: 'navigator', password },
+		})
+		assert.equal(login.status(), 200)
+		token = (await login.json()).token
+		if (legacy) legacySession = token
+	}
 	assert.ok(token)
+	if (accountLanguage) {
+		const settings = await context.request.patch(base + '/api/v2/user/settings/general', {
+			headers: { Authorization: 'Bearer ' + token },
+			data: { language: accountLanguage },
+		})
+		assert.ok([200, 204, 304].includes(settings.status()), 'save language ' + settings.status())
+	}
 	if (!project) {
 		async function create(path, title) {
 			const res = await context.request.post(base + '/api/v2/' + path, {
@@ -135,7 +148,13 @@ async function desktop() {
 	await expect.poll(wide).toBe(!legacy)
 	await keys()
 	await expect.poll(wide).toBe(legacy)
-	if (!legacy) await toggle.click()
+	// Pointer and keyboard must both work even though the default width differs.
+	await toggle.click()
+	await expect.poll(wide).toBe(!legacy)
+	if (legacy) {
+		await toggle.click()
+		await expect.poll(wide).toBe(true)
+	}
 	const link = legacy ? rail.getByText(catalog) : rail.locator('[data-rail-row="' + project + '"]')
 	await expect(link.first()).toBeVisible()
 	if (!legacy) {
@@ -170,6 +189,8 @@ async function mobile() {
 		.first()
 	const drawer = page.locator(legacy ? '.menu-container.is-active' : '#mobile-menu[open]')
 	await home()
+	await expect(toggle).toBeVisible()
+	await expect(drawer).toHaveCount(0)
 	await expect(toggle).toBeVisible()
 	await expect(drawer).toHaveCount(0)
 	await toggle.tap()
@@ -251,6 +272,53 @@ async function locale(mode) {
 		)
 	await finish('language ' + mode)
 }
+
+async function languageBundle(mode) {
+	// In .81 a pending or failed Chinese translation chunk must not strand
+	// the account. The candidate ships both languages with each view.
+	const language = mode === 'changed' ? 'en' : 'zh-CN'
+	const { page, home, finish, shot } = await start(390, 844, mode, language)
+	let attempts = 0
+	let unblock
+	const released = new Promise((resolve) => (unblock = resolve))
+	const missing = mode === 'missing-file'
+	await page.route('**/assets/virtual_intlify-*.js', async (route) => {
+		const response = await route.fetch()
+		if (!(await response.text()).includes('语音控制')) return route.fulfill({ response })
+		attempts++
+		if (missing) return route.abort('internetdisconnected')
+		await released
+		await route.fulfill({ response })
+	})
+	const label = (name) => page.getByRole('button', { name, exact: true })
+	const trigger = page.locator('[data-navigation-trigger="home"]')
+	try {
+		await home()
+		if (legacy) {
+			await expect.poll(() => attempts).toBeGreaterThan(0)
+			await expect(page.locator('.workspace-capture')).toBeVisible()
+			await expect(trigger).toHaveText('Voice control')
+		} else {
+			await expect(label(language === 'en' ? 'Voice control' : '语音控制')).toBeVisible()
+			await expect(page.locator('html')).toHaveAttribute('lang', language)
+		}
+	} finally {
+		unblock()
+	}
+	const chinese = language === 'zh-CN' && (!legacy || !missing)
+	const name = chinese ? '语音控制' : 'Voice control'
+	await expect(page.locator('html')).toHaveAttribute('lang', chinese ? 'zh-CN' : 'en')
+	if (legacy) await expect(trigger).toHaveText(name)
+	await (legacy ? trigger : label(name)).tap()
+	if (legacy) await expect(page.locator('#nav-title')).toHaveText(name)
+	else await expect(page.getByRole('dialog', { name, exact: true })).toBeVisible()
+	await shot('language-' + mode)
+	if (legacy && attempts > 2) {
+		languageLimits.push({ mode, attempts })
+		console.error('legacy exceeded the two-request limit', mode, attempts)
+	} else assert.ok(legacy ? attempts >= 1 : attempts === 0)
+	await finish('translation ' + mode + ', language requests ' + attempts + ', control ' + name)
+}
 try {
 	for (const step of [
 		desktop,
@@ -258,6 +326,7 @@ try {
 		...(engine === 'chromium' ? [ime] : []),
 		() => locale('changed'),
 		...(legacy ? [] : [() => locale('missing'), () => locale('blocked')]),
+		...['missing-file', 'slow', 'changed'].map((mode) => () => languageBundle(mode)),
 	]) {
 		try {
 			await step()
@@ -278,3 +347,4 @@ try {
 } finally {
 	await browser.close()
 }
+assert.deepEqual(languageLimits, [], 'language request budget')
