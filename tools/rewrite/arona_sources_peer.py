@@ -45,7 +45,16 @@ class SourcesPeer(shared["Peer"]):
             self.reply(request, "", shared["tool_call"]("sources-2", "web_search", {"query": QUERIES[1]}))
         elif step == "sources-2":
             print("chat received both verified search receipts", flush=True)
-            self.reply(request, f"The two reports were compared. [Final public report]({REFERENCE}/final)")
+            self.open_stream()
+            self.delta("The two reports were compared.\n\n")
+            if shared["await_mode"]("finish-sources"):
+                self.delta(f"[Final public report]({REFERENCE}/final)")
+                usage = {
+                    "prompt_tokens": 3200, "completion_tokens": 56, "total_tokens": 3256,
+                    "prompt_tokens_details": {"cached_tokens": 2100},
+                }
+                chunk = {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}], "usage": usage}
+                self.wfile.write(b"data: " + json.dumps(chunk).encode() + b"\n\ndata: [DONE]\n\n")
         else:
             self.send_error(400)
         return True

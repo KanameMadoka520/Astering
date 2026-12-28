@@ -14,6 +14,14 @@
 	let usage = $derived(run.usage)
 	const cached = $derived(measured(run.steps))
 	let budget = $derived(run.context_status)
+	const latest = $derived(run.steps?.at(-1))
+	const latestRound = $derived(latest?.round || run.steps?.length || 0)
+	const activeRound = $derived(run.budget?.rounds ?? 0)
+	const waiting = $derived(status === 'running' && run.stage === 'model' && activeRound > latestRound)
+	const capacity = $derived(budget?.context_window || 0)
+	const formatter = $derived(new Intl.NumberFormat(zh ? 'zh-CN' : 'en'))
+	const count = (value?: number | null) => (value == null ? '—' : formatter.format(value))
+	const roundLabel = (round: number) => (zh ? `第 ${round} 轮` : `Round ${round}`)
 	let links = $derived.by(() => {
 		const seen = new Set<string>()
 		return (run.actions ?? []).flatMap((action) =>
@@ -154,42 +162,86 @@
 			· {run.actions.length} {zh ? '次工具调用' : run.actions.length === 1 ? 'tool call' : 'tool calls'}{/if}
 	</summary>
 	{#if expanded}
-		<dl>
-			<div>
-				<dt>{zh ? '首字' : 'First text'}</dt>
-				<dd>{seconds(run.first_text_ms)}</dd>
-			</div>
-			<div>
-				<dt>{zh ? '累计输入 / 输出' : 'Total input / output'}</dt>
-				<dd>{usage?.reported ? (usage.input ?? '—') + ' / ' + (usage.output ?? '—') : '—'}</dd>
-			</div>
-			<div>
-				<dt>{zh ? '缓存命中' : 'Cached input'}</dt>
-				<dd>
-					{cached?.read ?? '—'}{#if cached?.rate !== undefined}
-						· {cached.rate}%{/if}
-				</dd>
-			</div>
-			<div>
-				<dt>{zh ? '模型缓存写入' : 'Model cache writes'}</dt>
-				<dd>{cached?.written ?? '—'}</dd>
-			</div>
-			<div>
-				<dt>{zh ? '未命中输入' : 'Uncached input'}</dt>
-				<dd>{cached?.uncached ?? '—'}</dd>
-			</div>
-			<div>
-				<dt>{zh ? '推理用量' : 'Reasoning'}</dt>
-				<dd>{usage?.reasoning_reported ? (usage.reasoning ?? '—') : '—'}</dd>
-			</div>
-		</dl>
-		{#if cached}<small>
-				{zh ? '仅计有缓存数据的主模型请求' : 'Main model requests with cache data only'} · {zh
-					? '读取'
-					: 'Reads'}
-				{cached.reads}/{cached.total} · {zh ? '写入' : 'Writes'}
-				{cached.writes}/{cached.total}
-			</small>{/if}
+		{#if waiting}
+			<section class="usage-scope" data-scope="inflight">
+				<h4>{zh ? '请求进行中' : 'Request in progress'} · {roundLabel(activeRound)}</h4>
+				<small>{zh ? '等待服务商报告用量' : 'Waiting for usage from the provider'}</small>
+			</section>
+		{/if}
+		{#if latest}
+			<section class="usage-scope" data-scope="request">
+				<h4>{zh ? '最近完成的模型请求' : 'Latest completed model request'} · {roundLabel(latestRound)}</h4>
+				<small>
+					{zh ? '输入 / 输出' : 'Input / output'} · {count(
+						latest.usage?.reported ? latest.usage.input : null,
+					)} /
+					{count(latest.usage?.reported ? latest.usage.output : null)}
+					{#if latest.duration_ms != null}· {seconds(latest.duration_ms)}{/if}
+				</small>
+				{#if latest.usage?.cache_reported}
+					<small>{zh ? '缓存命中' : 'Cached input'} · {count(latest.usage.cached)}</small>
+				{/if}
+			</section>
+		{/if}
+		{#if budget}
+			<section class="usage-scope" data-scope="context">
+				<h4>{zh ? '当前上下文' : 'Current context'}</h4>
+				<small>
+					{budget.estimated ? '≈' : ''}{count(budget.tokens)}{#if capacity > 0}
+						/ {count(capacity)}{/if}
+					tokens
+					{#if capacity > 0 && budget.tokens != null}· {((budget.tokens / capacity) * 100).toFixed(1)}%{/if}
+				</small>
+				{#if budget.threshold_tokens}
+					<small>{zh ? '自动压缩阈值' : 'Auto-compact at'} · {count(budget.threshold_tokens)} tokens</small>
+				{/if}
+			</section>
+		{/if}
+		<section class="usage-scope" data-scope="turn">
+			<h4>{zh ? '本轮累计' : 'Turn total'}</h4>
+			<dl>
+				<div>
+					<dt>{zh ? '累计输入 / 输出' : 'Total input / output'}</dt>
+					<dd>
+						{count(usage?.reported ? usage.input : null)} / {count(usage?.reported ? usage.output : null)}
+					</dd>
+				</div>
+				<div>
+					<dt>{zh ? '首字' : 'First text'}</dt>
+					<dd>{seconds(run.first_text_ms)}</dd>
+				</div>
+				<div>
+					<dt>{zh ? '缓存命中' : 'Cached input'}</dt>
+					<dd>
+						{count(cached?.read)}{#if cached?.input !== undefined}
+							{' / ' + count(cached.input)}{/if}{#if cached?.rate !== undefined}
+							{' · ' + cached.rate + '%'}{/if}
+					</dd>
+				</div>
+				<div>
+					<dt>{zh ? '模型缓存写入' : 'Model cache writes'}</dt>
+					<dd>{count(cached?.written)}</dd>
+				</div>
+				<div>
+					<dt>{zh ? '未命中输入' : 'Uncached input'}</dt>
+					<dd>{count(cached?.uncached)}</dd>
+				</div>
+				<div>
+					<dt>{zh ? '推理用量' : 'Reasoning'}</dt>
+					<dd>{count(usage?.reasoning_reported ? usage.reasoning : null)}</dd>
+				</div>
+			</dl>
+			{#if cached}<small>
+					{zh ? '仅计有缓存数据的主模型请求' : 'Main model requests with cache data only'} · {zh
+						? '读取'
+						: 'Reads'}
+					{cached.reads}/{cached.total} · {zh ? '写入' : 'Writes'}
+					{cached.writes}/{cached.total}
+				</small>{/if}
+			{#if usage?.partial}<small>
+					{zh ? '服务商只报告了部分用量。' : 'The provider reported partial usage.'}
+				</small>{/if}
+		</section>
 		<ReportButton {zh} snapshot={{ run, status }} />
 		{#if run.system_prompt}
 			<details data-run-prompt>
@@ -202,19 +254,6 @@
 				<pre>{run.system_prompt}</pre>
 			</details>
 		{/if}
-		{#if budget}
-			<small>
-				{zh ? '当前上下文' : 'Current context'} · {budget.estimated ? '≈' : ''}{budget.tokens ?? '—'}
-				{#if budget.context_window}
-					/ {budget.context_window}{/if} tokens
-				{#if budget.threshold_tokens}
-					· {zh ? '自动压缩阈值' : 'Auto-compact at'} {budget.threshold_tokens}
-				{/if}
-			</small>
-		{/if}
-		{#if usage?.partial}<small>
-				{zh ? '服务商只报告了部分用量。' : 'The provider reported partial usage.'}
-			</small>{/if}
 		{#each run.steps ?? [] as step, i}
 			<details>
 				<summary>{step.round ?? i + 1} · {step.model || run.model} · {seconds(step.duration_ms)}</summary>
@@ -263,6 +302,18 @@
 </details>
 
 <style>
+	.usage-scope {
+		padding: 8px 0;
+		border-top: 1px solid var(--ar-grey);
+	}
+	.usage-scope h4 {
+		margin: 0 0 3px;
+		font-size: 0.82rem;
+		font-weight: 600;
+	}
+	.usage-scope small {
+		display: block;
+	}
 	[data-child-receipt] {
 		overflow-wrap: anywhere;
 		white-space: normal;
