@@ -2,6 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { commands, matchEmoji, token } from './suggestions'
 
 describe('editor suggestions', () => {
+	it('detects an inline project member only at a word boundary', () => {
+		expect(token('@')).toBe('@')
+		expect(token('Hi @john.doe_2')).toBe('@john.doe_2')
+		expect(token('联系 @林-星')).toBe('@林-星')
+		for (const value of ['mail@example', 'https://a/@user', '@alice ', '@@', '@' + 'a'.repeat(251)])
+			expect(token(value)).toBeUndefined()
+	})
 	it('only offers shortcodes after a word boundary', () => {
 		expect(token(':smi')).toBe(':smi')
 		expect(token('nav\t:Smi')).toBe(':Smi')

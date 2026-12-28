@@ -1,5 +1,7 @@
 <script lang="ts">
 	import Mention from './Mention.svelte'
+	import { possibleAssignees } from './reader'
+	import { mentionContent } from '../editor/suggestions'
 	import { member, quoted } from './references'
 	import { checklist } from './taskItem'
 	import { tick, untrack } from 'svelte'
@@ -105,6 +107,15 @@
 		},
 	})
 	const extension = {
+		async people(term: string, signal: AbortSignal) {
+			const project = task.project_id
+			if (!session || session.guest || disabled || !project || project < 0) return []
+			const members = await possibleAssignees(session.client, project, term, true).queryFn({ signal })
+			if (disabled || task.project_id !== project || signal.aborted || session.signal.aborted) return []
+			return members
+				.flatMap((user) => (user.username ? [{ id: user.username, label: user.name || user.username }] : []))
+				.slice(0, 15)
+		},
 		extensions: [image, ...checklist(untrack(() => zh)), member, quoted],
 		clean: () => source.html,
 		ready: (e: Editor) => {
@@ -235,14 +246,11 @@
 			{disabled}
 			project={task.project_id}
 			choose={(user) => {
-				if (!editor || disabled) return
+				if (!editor || disabled || !user.username) return
 				editor
 					.chain()
 					.focus()
-					.insertContent([
-						{ type: 'projectMember', attrs: { id: user.username, label: user.name || user.username } },
-						{ type: 'text', text: ' ' },
-					])
+					.insertContent(mentionContent({ id: user.username, label: user.name || user.username }))
 					.run()
 				members = false
 			}}

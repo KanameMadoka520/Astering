@@ -1,18 +1,32 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte'
 	import type { Editor } from '@tiptap/core'
-	import { commands, emoji, format, target } from './suggestions'
+	import {
+		commands,
+		emoji,
+		format,
+		target,
+		type FindMembers,
+		type Member,
+		mentionContent,
+	} from './suggestions'
 
-	let { editor, zh, lists }: { editor: Editor; zh: boolean; lists: boolean } = $props()
-	type Row = { key: string; label: string; glyph?: string }
+	let { editor, zh, lists, people }: { editor: Editor; zh: boolean; lists: boolean; people?: FindMembers } =
+		$props()
+	type Row = { key: string; label: string; glyph?: string; member?: Member }
 	const id = $props.id()
 	let popup = $state<HTMLDivElement>()
 	let rows = $state.raw<Row[]>([])
 	let active = $state(0)
 	let anchor: ReturnType<typeof target>
 	let revision = 0
+	let waiting: AbortController | undefined
+	let timer: ReturnType<typeof setTimeout> | undefined
 
 	function close() {
+		clearTimeout(timer)
+		waiting?.abort()
+		waiting = undefined
 		revision++
 		anchor = undefined
 		rows = []
@@ -36,19 +50,33 @@
 		popup.style.top = (flip ? at.top - popup.offsetHeight - 4 : at.bottom + 4) + 'px'
 	}
 
-	async function suggest() {
+	function suggest() {
 		const range = target(editor)
-		if (!range) {
-			close()
-			return
-		}
-		const current = ++revision
+		close()
+		if (!range) return
+		if (range.raw.startsWith('@')) {
+			if (!people) return
+			waiting = new AbortController()
+			const signal = waiting.signal
+			timer = setTimeout(() => void show(range, signal), 150)
+		} else void show(range)
+	}
+	async function show(range: NonNullable<ReturnType<typeof target>>, signal?: AbortSignal) {
+		const current = revision
 		const q = range.raw.slice(1)
 		try {
-			const choices = range.raw.startsWith(':')
-				? (await emoji(q)).map(({ glyph, key }) => ({ key, label: ':' + key + ':', glyph }))
-				: commands(q, zh, lists)
-			if (revision !== current) return
+			const choices =
+				signal && people
+					? (await people(q, signal)).map((member) => ({
+							key: member.id,
+							member,
+							label: '@' + member.id + (member.label === member.id ? '' : ' · ' + member.label),
+						}))
+					: range.raw.startsWith(':')
+						? (await emoji(q)).map(({ glyph, key }) => ({ key, label: ':' + key + ':', glyph }))
+						: commands(q, zh, lists)
+			if (revision !== current || signal?.aborted) return
+			waiting = undefined
 			if (!choices.length) {
 				close()
 				return
@@ -70,12 +98,13 @@
 		}
 		close()
 		const range = { from: here.from, to: here.to }
-		if (item.glyph) editor.chain().focus().insertContentAt(range, item.glyph).run()
+		if (item.member) editor.chain().focus().insertContentAt(range, mentionContent(item.member)).run()
+		else if (item.glyph) editor.chain().focus().insertContentAt(range, item.glyph).run()
 		else format(editor, range, item.key)
 	}
 	function keydown(event: KeyboardEvent) {
 		if (
-			!rows.length ||
+			(!rows.length && !(waiting && event.key === 'Escape')) ||
 			event.isComposing ||
 			event.keyCode === 229 ||
 			event.metaKey ||

@@ -34,6 +34,11 @@ const saved = {
 }
 const identity = { id: 1, settings: saved }
 describe('Preference consumers', () => {
+	it('shows oldest comments first unless newest was explicitly selected', () => {
+		expect(defaultsFor(undefined).newest).toBe(false)
+		expect(defaultsFor({ frontend_settings: { comment_sort_order: 'asc' } }).newest).toBe(false)
+		expect(defaultsFor({ frontend_settings: { comment_sort_order: 'desc' } }).newest).toBe(true)
+	})
 	it('chooses a writable destination, without falling through on a stale preference', () => {
 		const projects: Project[] = [
 			{ id: 1, max_permission: 0 },

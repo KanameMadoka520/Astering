@@ -83,7 +83,7 @@ export function defaultsFor(settings: Settings) {
 			typeof minimum === 'number' && Number.isInteger(minimum) && minimum >= 1 && minimum <= 5 ? minimum : 1,
 		counts: pref.always_show_bucket_task_count !== false,
 		recent: pref.show_last_viewed !== false,
-		newest: pref.comment_sort_order !== 'asc',
+		newest: pref.comment_sort_order === 'desc',
 		sound: pref.play_sound_when_done !== false,
 	}
 }

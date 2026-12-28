@@ -47,6 +47,7 @@
 		change: (html: string) => void
 		disabled?: boolean
 		extension?: {
+			people?: import('./suggestions').FindMembers
 			extensions: Extensions
 			clean: (html: string) => string
 			ready?: (editor: Editor) => void | (() => void)
@@ -391,7 +392,7 @@
 	{/if}
 	<div bind:this={mount} class="surface"></div>
 	{#if instance && !disabled}
-		<Suggestions editor={instance} {zh} lists={!!extension} />
+		<Suggestions editor={instance} {zh} lists={!!extension} people={extension?.people} />
 	{/if}
 </div>
 

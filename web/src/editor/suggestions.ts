@@ -5,9 +5,20 @@ type SymbolEntry = { emoji: string; shortcodes: string[]; annotation: string; ta
 type Glyph = { glyph: string; key: string; search: string }
 let symbols: Promise<Glyph[]> | undefined
 const limit = 15
+export type Member = { id: string; label: string }
+export type FindMembers = (term: string, signal: AbortSignal) => Promise<Member[]>
+export function mentionContent(member: Member) {
+	return [
+		{ type: 'projectMember', attrs: member },
+		{ type: 'text', text: ' ' },
+	]
+}
 
 export function token(text: string) {
-	const match = /(?:^|\s)(:[A-Za-z0-9_]{1,72}|\/[\p{Letter}\p{Number}]{0,40})$/u.exec(text)
+	const match =
+		/(?:^|\s)(:[A-Za-z0-9_]{1,72}|\/[\p{Letter}\p{Number}]{0,40}|@[\p{Letter}\p{Number}_.-]{0,250})$/u.exec(
+			text,
+		)
 	return match?.[1]
 }
 
@@ -23,7 +34,7 @@ export function target(editor: Editor) {
 	)
 		return
 	const prefix = $from.parent.textBetween(
-		Math.max(0, $from.parentOffset - 76),
+		Math.max(0, $from.parentOffset - 254),
 		$from.parentOffset,
 		'\n',
 		'\ufffc',

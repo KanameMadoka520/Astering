@@ -421,7 +421,7 @@
 				aria-label={zh ? '刷新讨论' : 'Reload discussion'}
 				disabled={busy}
 				onclick={() => {
-					if (allowComments) void comments.refetch()
+					if (allowComments) void session.cache.invalidateQueries({ queryKey: ['comments', task.id] })
 					void reactions.refetch()
 				}}
 			>
