@@ -143,7 +143,13 @@
 		getScrollElement: () => view ?? null,
 		getItemKey: (i) => i,
 		estimateSize: () => 305,
+		// Start at the latest reply. Measuring the first turns only to discard
+		// them on the next frame is particularly expensive for long histories.
+		initialOffset: (v) => v.getTotalSize(),
 		overscan: 2,
+		// Defer height corrections so that changing the visible turns doesn't
+		// resize another observed row during the same WebKit notification.
+		useAnimationFrameWithResizeObserver: true,
 		observeElementOffset,
 		observeElementRect,
 		scrollToFn: elementScroll,
@@ -164,7 +170,11 @@
 		})
 	})
 	function measure(node: HTMLElement) {
-		virtual.measureElement(node)
+		// Let Svelte finish inserting the other turns and their Markdown before
+		// reading any heights. A jump otherwise forces layout once per turn.
+		queueMicrotask(() => {
+			if (node.isConnected) virtual.measureElement(node)
+		})
 		return () => virtual.measureElement(null)
 	}
 	export function move(index: number) {

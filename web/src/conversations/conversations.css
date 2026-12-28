@@ -231,6 +231,10 @@
 	padding: 3px 12px;
 	border-top: 1px solid var(--line);
 }
+.ar-pages button[aria-disabled='true'] {
+	cursor: not-allowed;
+	opacity: 0.45;
+}
 .ar-pages form,
 .ar-jump form {
 	display: flex;

@@ -15,6 +15,7 @@
 	import type { ConversationSummary, PaginatedConversationSummary } from '@sdk/types.gen'
 	import type { Scope } from './api'
 	import { number, stamp } from './format'
+	import Issue from '../shell/Issue.svelte'
 	let {
 		current,
 		zh,
@@ -30,6 +31,8 @@
 		close,
 		siteMenu,
 		loading,
+		error,
+		retry,
 	}: {
 		current: string
 		zh: boolean
@@ -45,10 +48,21 @@
 		close?: () => void
 		siteMenu?: () => void
 		loading: boolean
+		error?: unknown
+		retry: () => void
 	} = $props()
 	let search = $state<HTMLInputElement>()
 	let list = $state<HTMLElement>()
-	let pages = $derived(data?.total_pages ?? 0)
+	// Keep the pager mounted across a page transition, without retaining its old rows.
+	let previous = $state.raw<{ scope: Scope; term: string; pages: number }>()
+	$effect(() => {
+		if (data) previous = { scope, term: filter.trim(), pages: data.total_pages ?? 0 }
+		else if (error) previous = undefined
+	})
+	let pages = $derived(
+		data?.total_pages ??
+			(loading && previous?.scope === scope && previous.term === filter.trim() ? previous.pages : 0),
+	)
 	let index = $state(1)
 	let composing = $state(false)
 	let value = $state('')
@@ -144,7 +158,16 @@
 		</button>
 	</div>
 	<div class="ar-records" bind:this={list} aria-busy={loading}>
-		{#if loading && !data}<div class="ar-placeholder" role="status">
+		{#if error}
+			<Issue
+				lang={zh ? 'zh-CN' : 'en'}
+				{error}
+				retry={() => {
+					search?.focus()
+					retry()
+				}}
+			/>
+		{:else if loading && !data}<div class="ar-placeholder" role="status">
 				{zh ? '正在读取对话目录…' : 'Loading conversations…'}
 			</div>
 		{:else if !data?.items?.length}<div class="ar-placeholder">
@@ -194,8 +217,10 @@
 		<div class="ar-pages">
 			<button
 				class="icon-key"
-				disabled={page <= 1 || loading}
-				onclick={() => page--}
+				aria-disabled={page <= 1 || loading}
+				onclick={() => {
+					if (!loading && page > 1) page--
+				}}
 				aria-label={zh ? '上一页' : 'Previous page'}
 			>
 				<ChevronLeft size={17} />
@@ -203,7 +228,7 @@
 			<form
 				onsubmit={(e) => {
 					e.preventDefault()
-					if (index >= 1 && index <= pages) page = index
+					if (Number.isInteger(index) && index >= 1 && index <= pages) page = index
 				}}
 			>
 				<input
@@ -218,8 +243,10 @@
 			</form>
 			<button
 				class="icon-key"
-				disabled={page >= pages || loading}
-				onclick={() => page++}
+				aria-disabled={page >= pages || loading}
+				onclick={() => {
+					if (!loading && page < pages) page++
+				}}
 				aria-label={zh ? '下一页' : 'Next page'}
 			>
 				<ChevronRight size={17} />

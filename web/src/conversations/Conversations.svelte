@@ -88,10 +88,14 @@
 	}
 	let noteDraft = $state.raw<{ id?: string; text: string }>()
 	type Command = 'create' | 'manage' | 'details' | 'rename' | 'erase' | 'export' | 'upload'
-	const result = createQuery(() => api.directory(session, scope, page, q))
 	const current = createQuery(() => api.record(session, id))
-	let data = $derived(result.data)
 	let chat = $derived(current.data?.id === id && !denied(current.error) ? current.data : undefined)
+	// A direct link in the compact reader needs only the requested conversation.
+	// Only the landing page renders recent titles with the directory closed.
+	let needsHistory = $derived(!id || (narrow ? inHistory : !hidden))
+	const result = createQuery(() => ({ ...api.directory(session, scope, page, q), enabled: needsHistory }))
+	let filtering = $derived(filter.trim() !== q)
+	let data = $derived(filtering || result.isError ? undefined : result.data)
 	let unnamed = $derived(zh ? '未命名对话' : 'Untitled chat')
 	let chatTitle = $derived(chat?.title || unnamed)
 	let transfers = $state<ReturnType<typeof Transfers>>()
@@ -146,7 +150,7 @@
 		if (working) return
 		hideHistory()
 		failure = progress = ''
-		target = item
+		target = { id: item.id, title: item.title, pinned: item.pinned, archived: item.archived }
 		command = cmd
 		title = cmd === 'create' ? '' : (item.title ?? '')
 
@@ -481,26 +485,24 @@
 </script>
 
 {#snippet directory(compact: boolean)}
-	{#if result.isError}
-		<Issue {lang} error={result.error} retry={() => result.refetch()} />
-	{:else}
-		<History
-			current={id}
-			link={(key) => chatLink(nav, key)}
-			{zh}
-			{data}
-			bind:scope
-			bind:page
-			bind:filter
-			{compact}
-			{manage}
-			{create}
-			{open}
-			loading={result.isFetching}
-			close={hideHistory}
-			siteMenu={openMenu ? site : undefined}
-		/>
-	{/if}
+	<History
+		current={id}
+		link={(key) => chatLink(nav, key)}
+		{zh}
+		{data}
+		bind:scope
+		bind:page
+		bind:filter
+		{compact}
+		{manage}
+		{create}
+		{open}
+		loading={filtering || result.isFetching}
+		error={!filtering && result.isError ? result.error : undefined}
+		retry={() => result.refetch()}
+		close={hideHistory}
+		siteMenu={openMenu ? site : undefined}
+	/>
 {/snippet}
 {#snippet fault()}
 	{#if failure}
