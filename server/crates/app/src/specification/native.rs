@@ -62,6 +62,22 @@ pub(super) fn catalog(source: &str) -> Result<Value, StatusCode> {
     }
     admin::describe(&mut doc, v2)?;
     if v2 {
+        doc["components"]["schemas"]["VikunjaInfos"]["properties"]["routine_check_in_guards"] = json!({
+            "type":"boolean","readOnly":true,
+            "description":"This server supports conditional check-in and undo with the observed amount and completion timestamp."
+        });
+        let check = &mut doc["components"]["schemas"]["Task-routine-check-inRequest"]["properties"];
+        if !check.is_object() {
+            return Err(ERROR);
+        }
+        check["expected_current_amount"] = json!({
+            "type":"integer","minimum":0,"maximum":9_007_199_254_740_991_i64,
+            "description":"Pass with revision and expected_completed_at to apply only to the period you saw. A change returns 409 without writing."
+        });
+        check["expected_completed_at"] = json!({
+            "type":"string","format":"date-time",
+            "description":"Copy routine.completed_at exactly with UTC precision. Supply revision and expected_current_amount as well. Incomplete periods use 0001-01-01T00:00:00Z."
+        });
         let control = &mut doc["components"]["schemas"]["ShareControl"]["properties"];
         if !control.is_object() {
             return Err(StatusCode::INTERNAL_SERVER_ERROR);

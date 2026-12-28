@@ -202,23 +202,58 @@ pub(super) struct Progress {
     amount: i64,
 }
 enum Fact {
-    Check(bool),
+    Check(bool, Option<Observed>),
     Amount(i64),
 }
+
+// Configuration revisions do not advance when another member checks in.
+// Compare the actual amount and completion instant under the existing task
+// lock. Replaying a stale undo must not clear a replacement check-in.
+#[derive(Debug, PartialEq)]
+struct Observed {
+    amount: i64,
+    at: String,
+}
+
+fn condition(raw: &mut Value) -> Result<Option<Observed>> {
+    let fields = raw.as_object_mut().ok_or_else(Problem::invalid)?;
+    let amount = fields.remove("expected_current_amount");
+    let completed = fields.remove("expected_completed_at");
+    match (amount, completed) {
+        (None, None) => Ok(None),
+        (Some(amount), Some(Value::String(at))) => {
+            let amount = amount
+                .as_i64()
+                .filter(|n| (0..=period::MAX).contains(n))
+                .ok_or_else(Problem::invalid)?;
+            if at.len() > 35 || !at.ends_with('Z') || DateTime::parse_from_rfc3339(&at).is_err() {
+                return Err(Problem::invalid());
+            }
+            Ok(Some(Observed { amount, at }))
+        }
+        _ => Err(Problem::invalid()),
+    }
+}
+
 pub(super) async fn check(
     State(app): State<Application>,
     actor: SharedActor,
     Path(id): Path<TaskId>,
     NamedJson(raw): NamedJson<Value>,
 ) -> Result<Json<Value>> {
+    let mut raw = raw;
+    let expected = condition(&mut raw)?;
     let body: Check = command(raw, "completed")?;
+    if expected.is_some() && body.revision.is_none() {
+        return Err(Problem::invalid());
+    }
     apply(
         app,
         actor,
         id,
         body.date,
         body.revision,
-        Fact::Check(body.completed),
+        Fact::Check(body.completed, expected),
     )
     .await
 }
@@ -309,15 +344,24 @@ async fn apply_in(
     {
         return Err(stale());
     }
+    if let Fact::Check(_, Some(observed)) = &fact
+        && (observed.amount != period.amount || observed.at != stamp(period.at))
+    {
+        return Err(Problem::Request(
+            StatusCode::CONFLICT,
+            20002,
+            "The check-in changed. Reload the current period before saving.",
+        ));
+    }
     let amount = match fact {
-        Fact::Check(true) => cfg.target.max(period.amount),
-        Fact::Check(false) => 0,
+        Fact::Check(true, _) => cfg.target.max(period.amount),
+        Fact::Check(false, _) => 0,
         Fact::Amount(n) => n,
     };
     if !(0..=period::MAX).contains(&amount) {
         return Err(Problem::invalid());
     }
-    let legacy = matches!(fact, Fact::Check(_))
+    let legacy = matches!(fact, Fact::Check(..))
         && cfg.legacy()
         && !period.quantitative
         && period
@@ -395,7 +439,7 @@ pub(crate) async fn mutate(
                 target,
                 check.date,
                 check.revision,
-                Fact::Check(check.completed),
+                Fact::Check(check.completed, None),
             )
             .await?
         }
@@ -422,6 +466,32 @@ pub(crate) async fn mutate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn check_conditions_require_the_complete_pair_and_preserve_precision() {
+        assert_eq!(condition(&mut json!({})).unwrap(), None);
+        for mut fields in [
+            json!({"expected_current_amount":0}),
+            json!({"expected_completed_at":"0001-01-01T00:00:00Z"}),
+            json!({"expected_current_amount":null,"expected_completed_at":null}),
+            json!({"expected_current_amount":-1,"expected_completed_at":"0001-01-01T00:00:00Z"}),
+            json!({"expected_current_amount":1,"expected_completed_at":"yesterday"}),
+        ] {
+            assert!(condition(&mut fields).is_err());
+        }
+        for at in ["0001-01-01T00:00:00Z", "2026-03-01T12:23:34.120456Z"] {
+            let mut fields =
+                json!({"expected_current_amount":1, "expected_completed_at":at, "completed":false});
+            assert_eq!(
+                condition(&mut fields).unwrap(),
+                Some(Observed {
+                    amount: 1,
+                    at: at.into()
+                })
+            );
+            assert_eq!(fields, json!({"completed":false}));
+        }
+    }
 
     #[test]
     fn computed_fields_are_ignored_only_when_replacing_settings() {

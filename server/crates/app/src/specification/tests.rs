@@ -21,6 +21,13 @@ fn sdk_catalog() {
         env!("CARGO_PKG_LICENSE")
     );
     let fields = &catalog["components"]["schemas"];
+    let check = &fields["Task-routine-check-inRequest"];
+    assert_eq!(check["required"], json!(["date", "completed"]));
+    assert_eq!(check["properties"]["expected_current_amount"]["minimum"], 0);
+    assert_eq!(
+        check["properties"]["expected_completed_at"]["format"],
+        "date-time"
+    );
     assert_eq!(
         fields["VikunjaInfos"]["properties"]["enabled_pro_features"]["maxItems"],
         0
