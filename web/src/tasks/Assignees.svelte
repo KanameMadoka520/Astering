@@ -3,6 +3,7 @@
 	import { refreshTaskLists } from '../filters/access'
 	import { possibleAssignees } from './reader'
 	import OnDemand from './OnDemand.svelte'
+	import MemberAvatar from './MemberAvatar.svelte'
 	import { Check, UsersRound, UserPlus, X } from '@lucide/svelte'
 	import { tick } from 'svelte'
 	import type { Session } from '../core/session'
@@ -110,13 +111,16 @@
 							{#each (people.data ?? []).slice(0, 40) as user (user.id)}
 								<button
 									class="ba-control person"
-									disabled={busy}
+									aria-disabled={busy}
 									aria-pressed={selected.has(user.id)}
 									onclick={() => toggle(user.id!)}
 								>
+									<MemberAvatar {session} username={user.username || user.name || '?'} />
+									<span>
+										<bdi>{user.name || user.username}</bdi>
+										{#if user.name}<small>@{user.username}</small>{/if}
+									</span>
 									{#if selected.has(user.id)}<Check size={16} />{:else}<UserPlus size={16} />{/if}
-									<bdi>{user.name || user.username}</bdi>
-									{#if user.name}<small>@{user.username}</small>{/if}
 								</button>
 							{:else}
 								<p>{zh ? '没有找到有权访问项目的成员' : 'No matching project members'}</p>
@@ -175,6 +179,16 @@
 		background: var(--surface);
 		color: var(--ink);
 		border: 1px solid var(--line);
+	}
+	.ba-control.person {
+		display: grid;
+		grid-template-columns: 28px minmax(0, 1fr) 16px;
+		text-align: start;
+		padding-block: 6px;
+	}
+	.person small {
+		display: block;
+		color: var(--muted);
 	}
 	.person[aria-pressed='true'] {
 		color: var(--blue);
