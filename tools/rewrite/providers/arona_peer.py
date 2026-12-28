@@ -11,6 +11,15 @@ TOKEN = Path("token").read_text()
 DOMAIN = "models.example.invalid"
 PUBLIC_NOTE = "Field log verified by the assistant."
 RESULT = "The field log was updated while you were away."
+FIRST = "Record the first checkpoint marker."
+SECOND = "Record the second checkpoint marker."
+USE_SUMMARY = "Use the compacted checkpoint."
+RECOVER = "Recover this branch and return a long answer."
+FIRST_REPLY = "Checkpoint one records the amber trail."
+SECOND_REPLY = "Checkpoint two records the cobalt river."
+SUMMARY = "Compact trail summary includes amber and cobalt checkpoints."
+LONG_START = "Streaming the recovered branch answer."
+LONG_END = "End of the long branch answer."
 
 
 def tool_call(call_id, name, arguments):
@@ -18,6 +27,14 @@ def tool_call(call_id, name, arguments):
         "id": call_id, "type": "function",
         "function": {"name": name, "arguments": json.dumps(arguments)},
     }
+
+
+def await_mode(*values):
+    for _ in range(350):
+        if Path("mode").read_text() in values:
+            return True
+        time.sleep(0.1)
+    return False
 
 
 class Peer(BaseHTTPRequestHandler):
@@ -68,6 +85,8 @@ class Peer(BaseHTTPRequestHandler):
             return
         messages = request["messages"]
         prompt = next((msg["content"] for msg in reversed(messages) if msg["role"] == "user"), "")
+        if self.branch_request(request, messages, prompt):
+            return
         match = re.search(r"Update fixture note (\d+) from revision (\d+)\.", prompt)
         if not match:
             print("fixture prompt missing", flush=True)
@@ -107,12 +126,92 @@ class Peer(BaseHTTPRequestHandler):
             self.send_error(400)
             return
         print("verified note receipt", flush=True)
-        for _ in range(350):
-            if Path("mode").read_text() == "release":
-                self.reply(request, RESULT)
-                return
-            time.sleep(0.1)
-        self.send_error(504)
+        if await_mode("release"):
+            self.reply(request, RESULT)
+        else:
+            self.send_error(504)
+
+    def branch_request(self, request, messages, prompt):
+        if messages[0]["content"].startswith("Summarize earlier turns for continuity"):
+            history = json.loads(prompt)
+            if not (
+                not request.get("tools") and not history["previous"]
+                and all(part in history["batch"] for part in (FIRST, FIRST_REPLY, SECOND, SECOND_REPLY))
+            ):
+                self.send_error(400)
+            elif await_mode("release-summary", "finish-long"):
+                print("summary produced from stored turns", flush=True)
+                self.reply(request, SUMMARY)
+            else:
+                self.send_error(504)
+            return True
+        if prompt == FIRST:
+            print("first checkpoint", flush=True)
+            self.reply(request, FIRST_REPLY)
+            return True
+        if prompt == SECOND:
+            historic = {message["content"] for message in messages[:-1]}
+            if not {FIRST, FIRST_REPLY} <= historic:
+                self.send_error(400)
+                return True
+            print("second checkpoint reused the first turn", flush=True)
+            self.reply(request, SECOND_REPLY)
+            return True
+        if prompt == USE_SUMMARY:
+            historic = [message["content"] for message in messages[:-1]]
+            if not (
+                any(text.endswith(SUMMARY) for text in historic)
+                and not any(text in {FIRST, FIRST_REPLY, SECOND, SECOND_REPLY} for text in historic)
+            ):
+                self.send_error(400)
+                return True
+            print("compacted checkpoint reused", flush=True)
+            self.reply(request, "The compacted checkpoint supplied both markers.")
+            return True
+        if prompt != RECOVER:
+            return False
+        historic = {message["content"] for message in messages[:-1]}
+        if not (
+            {FIRST, FIRST_REPLY} <= historic
+            and historic.isdisjoint({SECOND, SECOND_REPLY, USE_SUMMARY})
+            and not any(text.endswith(SUMMARY) for text in historic)
+        ):
+            self.send_error(400)
+        elif Path("mode").read_text() == "fail-long":
+            print("recoverable model interruption", flush=True)
+            self.send_error(503)
+        elif request.get("stream"):
+            print("branch streamed after retry", flush=True)
+            self.long_reply()
+        else:
+            self.send_error(400)
+        return True
+
+    def long_reply(self):
+        def delta(text):
+            chunk = {"choices": [{"index": 0, "delta": {"role": "assistant", "content": text}}]}
+            self.wfile.write(b"data: " + json.dumps(chunk).encode() + b"\n\n")
+            self.wfile.flush()
+
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        delta(LONG_START + "\n\n")
+        if not await_mode("finish-long"):
+            return
+        for number in range(1, 94):
+            delta(f"Field observation {number}. " + (
+                "Synthetic observations describe the drainage conditions along the amber trail, "
+                "the survey timing, and the practical checklist for returning to this checkpoint. "
+                "These details are included for continuous reading on a narrow screen.\n\n"
+            ))
+        delta(LONG_END)
+        chunk = {
+            "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 240, "completion_tokens": 4600, "total_tokens": 4840},
+        }
+        self.wfile.write(b"data: " + json.dumps(chunk).encode() + b"\n\ndata: [DONE]\n\n")
 
 
 def check_sni(sock, name, _context):

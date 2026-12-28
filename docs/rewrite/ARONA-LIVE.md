@@ -8,6 +8,12 @@ Chromium 390 像素从笔记打开浮窗。合成模型先调用 `find_tools`，
 
 回到仍在工作的会话时可继续看到停止操作。另一个会话的草稿在切换与最小化后仍可继续编辑。最终回复在后台到达后，目录显示未读，真正打开并浏览回复后由服务端清除。另一合成账户访问笔记和会话被拒绝。全程无整页重载。见 `${ASTERING_LAB_DIR}/arona-live-tools-chromium-5.log` 和同名目录内三张截图。
 
+## 手动压缩、早期分支与同回合重试
+
+Chromium 390 像素先完成两轮普通对话。第二轮模型请求仍包含第一轮原文。启动手动压缩时，分支按钮停用，直接请求分支也由服务端返回 409。压缩保留两个原回合及原回复版本。下一次请求使用摘要，隔离模型确认早期原文此时未重发。
+
+从首轮分支只带原来的首轮，源会话仍保留两轮历史、后续回复及摘要。另一账户发起分支被服务端拒绝。分支第一次请求收到模型的真实 HTTPS 503，点重试后继续同一回合和请求编号。隔离模型仅看到首轮及分支问题。收到开头的流式文字后，测试用浏览器模拟键盘将可见高度缩至 410 像素。后续通过 Rust SSE 显示逾 18,000 字符，能滚动至结尾，原输入节点和未发送草稿仍可用。见 `${ASTERING_LAB_DIR}/arona-live-branch-chromium-2.log` 和同名截图目录。
+
 ## 复跑
 
 使用实验室里包含对话改动的预构建 Svelte 文件。脚本自行建立并清理数据库、文件和隔离服务，浏览器只访问回环站点。
@@ -20,3 +26,5 @@ export A3_WEB="$ASTERING_LAB_DIR/pw120-web"
 export ARONA_EVIDENCE="$ASTERING_LAB_DIR/arona-live-recheck" ENGINE=chromium
 flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu tools/rewrite/arona_live.py tools
 ```
+
+将 `tools` 换为 `branch` 可复跑压缩、分支与长回复。
