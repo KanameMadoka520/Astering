@@ -2,7 +2,7 @@
 	import Mention from './Mention.svelte'
 	import { member, quoted } from './references'
 	import { checklist } from './taskItem'
-	import { untrack } from 'svelte'
+	import { tick, untrack } from 'svelte'
 	import { Node, type Editor } from '@tiptap/core'
 	import { ImagePlus, ImageOff } from '@lucide/svelte'
 	import TextEditor from '../editor/Editor.svelte'
@@ -39,6 +39,9 @@
 	let editor = $state.raw<Editor>()
 	let selection = $state(0)
 	let selected = $state(false)
+	let prompt = $state.raw<{ position: number; id: number; previous: string }>()
+	let altText = $state('')
+	let altInput = $state<HTMLInputElement>()
 	let removed = $state(0),
 		members = $state(false)
 	const image = Node.create({
@@ -51,7 +54,7 @@
 		addAttributes() {
 			return {
 				id: { default: null, parseHTML: (el) => Number(el.dataset.attachment) },
-				alt: { default: '', parseHTML: (el) => el.dataset.alt ?? '' },
+				alt: { default: null, parseHTML: (el) => el.dataset.alt ?? null },
 				title: { default: '', parseHTML: (el) => el.title ?? '' },
 			}
 		},
@@ -81,8 +84,21 @@
 					dom.textContent = zh ? '图片不可用' : 'Image unavailable'
 					return { dom }
 				}
-				const destroy = attachPhoto(dom, session, original.id, { file, alt, title }, lang)
-				return { dom, destroy, ignoreMutation: ({ type }) => type !== 'selection' }
+				const source = { file, alt, title }
+				const destroy = attachPhoto(dom, session, original.id, source, lang)
+				return {
+					dom,
+					destroy,
+					// An alt edit must not detach the image or fetch the preview again.
+					update(next) {
+						if (next.type !== node.type || next.attrs.id !== id || next.attrs.title !== title) return false
+						source.alt = next.attrs.alt
+						const img = dom.querySelector('img')
+						if (img) img.alt = source.alt ?? file.file?.name ?? '#' + id
+						return true
+					},
+					ignoreMutation: ({ type }) => type !== 'selection',
+				}
 			}
 		},
 	})
@@ -93,22 +109,61 @@
 			editor = e
 			if (autoFocus && !disabled && (document.activeElement === document.body || !document.activeElement))
 				e.commands.focus('end')
-			const update = () => (selected = e.isActive('attachmentPicture'))
+			const update = () => {
+				selected = e.isActive('attachmentPicture')
+				prompt = undefined
+			}
 			e.on('selectionUpdate', update)
+			e.on('update', update)
 			return () => {
 				e.off('selectionUpdate', update)
+				e.off('update', update)
 				editor = undefined
 			}
 		},
 	}
+	async function describe(position: number) {
+		if (!editor || disabled) return
+		const node = editor.state.doc.nodeAt(position)
+		if (node?.type.name !== 'attachmentPicture' || !files.has(node.attrs.id)) return
+		altText = node.attrs.alt ?? ''
+		prompt = { position, id: node.attrs.id, previous: altText }
+		await tick()
+		altInput?.focus()
+		altInput?.select()
+	}
+	function finish(apply: boolean, focus = true) {
+		if (!editor || !prompt) return
+		const { position, id } = prompt
+		prompt = undefined
+		const node = editor.state.doc.nodeAt(position)
+		// Target the occurrence, not every use of this attachment in the document.
+		if (
+			apply &&
+			!disabled &&
+			files.has(id) &&
+			node?.type.name === 'attachmentPicture' &&
+			node.attrs.id === id
+		) {
+			editor.view.dispatch(
+				editor.state.tr.setNodeMarkup(position, undefined, { ...node.attrs, alt: altText.trim() }),
+			)
+		}
+		if (focus) editor.view.focus()
+	}
+	function altKeys(e: KeyboardEvent) {
+		if (e.isComposing || e.keyCode === 229) return
+		if (e.key === 'Escape' || (e.key === 'Enter' && e.currentTarget === altInput)) {
+			e.preventDefault()
+			e.stopPropagation()
+			finish(e.key === 'Enter')
+		}
+	}
 	function insert() {
 		const file = files.get(selection)
 		if (!editor || disabled || !file?.id || !isPhoto(file)) return
-		editor
-			.chain()
-			.focus()
-			.insertContent({ type: 'attachmentPicture', attrs: { id: file.id, alt: file.file?.name ?? '' } })
-			.run()
+		if (!editor.commands.insertContent({ type: 'attachmentPicture', attrs: { id: file.id, alt: '' } })) return
+		void describe(editor.state.selection.from - 1)
 		removed = 0
 		selection = 0
 	}
@@ -211,11 +266,52 @@
 				<ImagePlus size={16} />{zh ? '插入图片' : 'Insert image'}
 			</button>
 			{#if selected}
+				<button
+					type="button"
+					class="action"
+					disabled={disabled || !editor}
+					onclick={() => editor && describe(editor.state.selection.from)}
+				>
+					{zh ? '替代文本' : 'Alt text'}
+				</button>
 				<button type="button" class="action" {disabled} onclick={remove}>
 					<ImageOff size={16} />{zh ? '从正文移除' : 'Remove from text'}
 				</button>
 			{/if}
 		</div>
+		{#if prompt && files.has(prompt.id)}
+			<div
+				class="picker alt-tools"
+				onfocusout={(e) => {
+					if (
+						e.relatedTarget instanceof Element &&
+						!e.currentTarget.contains(e.relatedTarget) &&
+						prompt &&
+						altText !== prompt.previous
+					)
+						finish(true, false)
+				}}
+			>
+				<label>
+					{zh ? '图片替代文本' : 'Image alt text'}
+					<input
+						bind:this={altInput}
+						bind:value={altText}
+						{disabled}
+						onkeydown={altKeys}
+						placeholder={zh
+							? '描述图片内容，装饰图可留空'
+							: 'Describe the image or leave blank for decoration'}
+					/>
+				</label>
+				<button class="action" type="button" {disabled} onkeydown={altKeys} onclick={() => finish(true)}>
+					{zh ? '应用替代文本' : 'Apply alt text'}
+				</button>
+				<button class="action" type="button" onkeydown={altKeys} onclick={() => finish(false)}>
+					{zh ? '取消编辑替代文本' : 'Cancel alt text'}
+				</button>
+			</div>
+		{/if}
 		{#if removed}<p role="status">
 				{#if files.has(removed)}
 					{zh
@@ -236,7 +332,25 @@
 		align-items: center;
 		margin-top: 0.5rem;
 	}
-	select {
+	.alt-tools {
+		padding: 0.6rem;
+		border-inline-start: 3px solid var(--blue);
+		background: var(--paper);
+	}
+	.alt-tools label {
+		display: grid;
+		width: 100%;
+		gap: 0.35rem;
+		min-width: 0;
+		font-size: 0.85rem;
+		font-weight: 650;
+	}
+	.alt-tools input {
+		width: 100%;
+		font-size: 1rem;
+	}
+	select,
+	input {
 		min-width: 0;
 		max-width: 100%;
 		flex: 1 1 11rem;
@@ -253,6 +367,7 @@
 	}
 	@media (pointer: coarse) {
 		select,
+		input,
 		button {
 			min-height: 44px;
 			font-size: 1rem;

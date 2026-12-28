@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte'
+	import { onMount, tick } from 'svelte'
 	import { Editor, type Extensions } from '@tiptap/core'
 	import StarterKit from '@tiptap/starter-kit'
 	import { TableKit } from '@tiptap/extension-table'
@@ -31,6 +31,7 @@
 		Check,
 	} from '@lucide/svelte'
 	import { safeMarkup } from './clean'
+	import Suggestions from './Suggestions.svelte'
 	import type { Lang } from '../board/types'
 	let {
 		lang,
@@ -53,6 +54,9 @@
 	} = $props()
 	let zh = $derived(lang === 'zh-CN')
 	let mount: HTMLElement
+	let toolbar: HTMLDivElement
+	let linkInput = $state<HTMLInputElement>()
+	let tabStop = $state('bold')
 	let instance = $state.raw<Editor>()
 	let active = $state.raw<string[]>([])
 	let linking = $state(false),
@@ -94,6 +98,7 @@
 				linking = !linking
 				href = e.getAttributes('link').href ?? ''
 				bad = false
+				if (linking) void tick().then(() => linkInput?.focus())
 			},
 		],
 		['undo', '撤销', 'Undo', Undo2, (e: Editor) => e.chain().focus().undo().run()],
@@ -135,7 +140,63 @@
 	let expanded = $state(false)
 	const prominent = new Set(['bold', 'heading', 'link', 'taskList', 'undo'])
 	const visible = $derived(extension ? [...buttons, ...more] : buttons)
+	function stops() {
+		return Array.from(toolbar.querySelectorAll<HTMLButtonElement>('button:enabled')).filter(
+			(button) => button.getClientRects().length,
+		)
+	}
+	function focusTool(event: FocusEvent) {
+		if (event.currentTarget instanceof HTMLButtonElement) tabStop = event.currentTarget.value
+	}
+	function toolbarKey(event: KeyboardEvent) {
+		if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return
+		const items = stops()
+		if (!items.length) return
+		const index = items.findIndex((button) => button === event.currentTarget)
+		const n = items.length
+		let next: HTMLButtonElement | undefined
+		switch (event.key) {
+			case 'ArrowRight':
+				next = items[(index + 1) % n]
+				break
+			case 'ArrowLeft':
+				next = items[(index + n - 1) % n]
+				break
+			case 'Home':
+				next = items[0]
+				break
+			case 'End':
+				next = items[n - 1]
+				break
+			case 'Escape':
+				if (!expanded) return
+				expanded = false
+				next = toolbar.querySelector<HTMLButtonElement>('.reveal') ?? items[0]
+				break
+			default:
+				return
+		}
+		event.preventDefault()
+		event.stopPropagation()
+		next?.focus()
+	}
+	async function toggleTools(event: MouseEvent) {
+		expanded = !expanded
+		if (!expanded) tabStop = 'more'
+		if (expanded && event.detail === 0) {
+			await tick()
+			stops()
+				.find((button) => button.classList.contains('advanced'))
+				?.focus()
+		}
+	}
 	onMount(() => {
+		const screen = matchMedia('(max-width: 560px)')
+		const reset = () => {
+			tabStop = 'bold'
+			expanded = false
+		}
+		screen.addEventListener('change', reset)
 		const clean = extension?.clean ?? safeMarkup
 		const editor = new Editor({
 			element: mount,
@@ -165,6 +226,7 @@
 		sync(editor)
 		const release = extension?.ready?.(editor)
 		return () => {
+			screen.removeEventListener('change', reset)
 			release?.()
 			editor.destroy()
 		}
@@ -172,8 +234,20 @@
 	$effect(() => {
 		if (instance) instance.setEditable(!disabled, false)
 	})
+	function linkKey(e: KeyboardEvent) {
+		if (e.isComposing || e.keyCode === 229) return
+		if (e.key === 'Escape') {
+			e.preventDefault()
+			e.stopPropagation()
+			linking = false
+			instance?.view.focus()
+		} else if (e.key === 'Enter' && e.currentTarget === linkInput) {
+			e.preventDefault()
+			link()
+		}
+	}
 	function link() {
-		if (!instance) return
+		if (!instance || disabled) return
 		if (!/^(https?:\/\/|mailto:)/i.test(href.trim())) {
 			bad = true
 			return
@@ -185,13 +259,18 @@
 
 <div class="editor">
 	<div
+		bind:this={toolbar}
 		class={{ tools: true, compact: !!extension && !expanded }}
-		role="group"
+		role="toolbar"
 		aria-label={zh ? '文字格式' : 'Formatting'}
 	>
 		{#each visible as [key, cn, en, Icon, command]}
 			<button
 				type="button"
+				value={key}
+				tabindex={(tabStop === 'table' && active.includes('table') ? 'bold' : tabStop) === key ? 0 : -1}
+				onfocus={focusTool}
+				onkeydown={toolbarKey}
 				class={{ 'icon-key': true, advanced: !prominent.has(key) }}
 				disabled={disabled || !instance || (key === 'table' && active.includes('table'))}
 				aria-label={zh ? cn : en}
@@ -209,6 +288,10 @@
 		{/each}
 		{#if extension}<button
 				type="button"
+				value="more"
+				tabindex={tabStop === 'more' ? 0 : -1}
+				onfocus={focusTool}
+				onkeydown={toolbarKey}
 				class="icon-key reveal"
 				aria-expanded={expanded}
 				aria-label={expanded
@@ -219,7 +302,7 @@
 						? '更多格式工具'
 						: 'More formatting tools'}
 				onmousedown={(e) => e.preventDefault()}
-				onclick={() => (expanded = !expanded)}
+				onclick={toggleTools}
 			>
 				{#if expanded}<ChevronUp size={16} />{:else}<Ellipsis size={16} />{/if}
 			</button>{/if}
@@ -271,23 +354,29 @@
 	{#if linking}
 		<div class="tools">
 			<input
+				bind:this={linkInput}
 				bind:value={href}
+				{disabled}
 				aria-label={zh ? '链接地址' : 'Link URL'}
 				placeholder="https://"
-				onkeydown={(e) => {
-					if (e.key === 'Enter') {
-						e.preventDefault()
-						link()
-					}
-				}}
+				onkeydown={linkKey}
 			/>
-			<button type="button" class="icon-key" aria-label={zh ? '插入链接' : 'Insert link'} onclick={link}>
+			<button
+				type="button"
+				class="icon-key"
+				aria-label={zh ? '插入链接' : 'Insert link'}
+				{disabled}
+				onkeydown={linkKey}
+				onclick={link}
+			>
 				<Check size={18} />
 			</button>
 			<button
 				type="button"
 				class="icon-key"
 				aria-label={zh ? '移除链接' : 'Remove link'}
+				{disabled}
+				onkeydown={linkKey}
 				onclick={() => {
 					instance?.chain().focus().extendMarkRange('link').unsetLink().run()
 					linking = false
@@ -301,6 +390,9 @@
 		</div>
 	{/if}
 	<div bind:this={mount} class="surface"></div>
+	{#if instance && !disabled}
+		<Suggestions editor={instance} {zh} lists={!!extension} />
+	{/if}
 </div>
 
 <style>

@@ -65,7 +65,7 @@ export function prepareBody(html: string, task: BodySource) {
 			span.setAttribute('data-attachment', 'missing')
 		} else {
 			span.setAttribute('data-attachment', String(id))
-			if (img.alt) span.setAttribute('data-alt', img.alt)
+			if (img.hasAttribute('alt')) span.setAttribute('data-alt', img.alt)
 			if (img.title) span.title = img.title
 			if ([...img.attributes].some((a) => !['src', 'data-src', 'alt', 'title'].includes(a.name)))
 				protectedBody = true
@@ -75,7 +75,7 @@ export function prepareBody(html: string, task: BodySource) {
 	return { html: taskMarkup(template.innerHTML), protectedBody }
 }
 
-type Media = { file: TaskAttachment; alt?: string; title?: string }
+type Media = { file: TaskAttachment; alt?: string | null; title?: string }
 export function attachPhoto(node: HTMLElement, session: Session, task: number, source: Media, lang: Lang) {
 	const id = source.file.id!
 	const label = source.alt || source.file.file?.name || '#' + id
@@ -109,7 +109,8 @@ export function attachPhoto(node: HTMLElement, session: Session, task: number, s
 			})
 			if (!alive || session.signal.aborted) return
 			const img = document.createElement('img')
-			img.alt = label
+			// A deliberately empty alternative marks a decorative image.
+			img.alt = source.alt ?? source.file.file?.name ?? '#' + id
 			img.decoding = 'async'
 			if (source.title) img.title = source.title
 			url = URL.createObjectURL(data)

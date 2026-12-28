@@ -1,0 +1,51 @@
+"""Launch one isolated UI scenario against a disposable lab database and files."""
+import argparse
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import subprocess as sp
+from tempfile import TemporaryDirectory
+
+from restore import ROOT, candidate_binary, database, dump, new, restore, session, verify_lab
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    cases = ("editor", "position", "filters", "sidebar", "move")
+    parser.add_argument("case", nargs="?", default="editor",
+                        choices=[c for c in cases if (ROOT / f"web/tests/ui-parity-{c}.mjs").is_file()])
+    parser.add_argument("--probe", action="store_true", help="Collect pre-fix observations only")
+    args = parser.parse_args()
+    verify_lab()
+    os.umask(0o077)
+    lab = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
+    web = Path(os.environ["A3_WEB"]).resolve(strict=True)
+    out = Path(os.environ["UI_EVIDENCE"]).resolve()
+    assert web.is_relative_to(lab) and out.is_relative_to(lab)
+    out.mkdir(mode=0o700, exist_ok=False)
+    print("Rust", sha256(candidate_binary().read_bytes()).hexdigest())
+    print("Web", sha256((web / ".vite/manifest.json").read_bytes()).hexdigest())
+    with TemporaryDirectory() as work, database("a") as db:
+        root = Path(work)
+        pg = root / "dump"
+        restore(db, pg, dump("reference", pg))
+        files = root / "files"
+        files.mkdir()
+        with new(db, files, web_root=web) as api:
+            writer = session(api, "mapper")
+            reader = session(api, "visitor")
+            pid = writer("/projects", body={"title": "North ridge"}, code=201).json()["id"]
+            project = f"/projects/{pid}"
+            assert reader(project, code=None).status_code in (403, 404)
+            writer(project + "/users", body={"username": "visitor", "permission": 0}, code=201)
+            assert reader(project).json()["max_permission"] == 0
+            params = dict(base=api.removesuffix("/api"), project=pid, folder=str(out),
+                          password=os.environ["LAB_LOGIN"], probe=args.probe)
+            env = {k: v for k, v in os.environ.items() if not k.startswith(("LAB_", "ASTERING_", "DATABASE_"))}
+            sp.run(["node", f"tests/ui-parity-{args.case}.mjs"], cwd=ROOT / "web", env=env,
+                   input=json.dumps(params), text=True, timeout=420, check=True)
+
+
+if __name__ == "__main__":
+    main()
