@@ -6,6 +6,7 @@
 	import { scheduled } from '../management/access'
 	import type { CatalogBoard } from '../core/projectPages'
 	import { viewIdentity } from '../core/viewIdentity'
+	import { viewWasRemovedByRestore } from '../versions/refresh'
 	import ProjectView from '../workspace/Project.svelte'
 	import SignOutAll from './SignOutAll.svelte'
 	import { loadProgress, progressKey, saveProgress } from '../search/progress'
@@ -159,6 +160,29 @@
 	)
 	$effect(() => {
 		if (!projects.isPending && opening) opening = undefined
+	})
+	let recoveringView = $state(false)
+	$effect(() => {
+		const { name, project: id, view: removed } = route
+		if (name !== 'project' || !id || !removed || !viewWasRemovedByRestore(session, id, removed)) return
+		let current = true
+		recoveringView = true
+		const refreshed = untrack(() => projects.refetch({ cancelRefetch: false }))
+		void refreshed.then((result) => {
+			if (!current || session.signal.aborted) return
+			const project = result.isSuccess ? result.data.find((item) => item.id === id) : undefined
+			if (
+				project &&
+				!project.views?.some((choice) => choice.id === removed) &&
+				defaultView(project, session.user.settings)
+			)
+				nav.go(projectURL(project, session.user.settings), true)
+			recoveringView = false
+		})
+		return () => {
+			current = false
+			recoveringView = false
+		}
 	})
 	let zh = $derived(lang === 'zh-CN')
 	let online = $state(navigator.onLine),
@@ -797,6 +821,8 @@
 			<Issue {lang} error={fallback.error} retry={() => fallback.refetch()} />
 		{:else if favorites && !catalogFavorite && fallback.isPending}
 			<div class="stage" role="status">{zh ? '正在读取收藏任务…' : 'Opening favorite tasks…'}</div>
+		{:else if recoveringView}
+			<PendingRead {session} {zh} kind="catalog" retry={() => projects.refetch({ cancelRefetch: false })} />
 		{:else if target}
 			{#key viewIdentity(target.project.id!, target.view)}
 				<Place {session} project={target.project} masked={masked || projects.isPending}>

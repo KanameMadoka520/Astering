@@ -1,5 +1,6 @@
-import { syncSnapshots } from './refresh'
+import { rememberRemovedViews, syncSnapshots } from './refresh'
 import * as sdk from '@sdk/sdk.gen'
+import type { Project, ProjectVersionIdMap } from '@sdk/types.gen'
 import { guard, invalidateDrive } from '../drive/service'
 import { positive } from '../drive/model'
 import { Failure, type Session } from '../core/session'
@@ -179,6 +180,35 @@ export async function remove(s: Session, path: Scope, version: Snapshot, confirm
 	await sdk.projectVersionsDelete({ client: s.client, path, body: { confirm_name }, signal: s.signal })
 	await refresh(s, path.project)
 }
+
+async function recordRemovedViews(s: Session, path: Scope, mapping?: ProjectVersionIdMap['views']) {
+	const mapped = Object.values(mapping ?? {})
+	if (!mapping || !mapped.every(positive)) return
+	const kept = new Set(mapped)
+	const project = s.cache.getQueryData<Project[]>(['projects'])?.find((p) => p.id === path.project)
+	const candidates = new Set(
+		project?.views?.flatMap((view) => (positive(view.id) && !kept.has(view.id) ? [view.id] : [])),
+	)
+	if (!candidates.size) return
+	const removed = new Set<number>()
+	let pages = 1
+	for (let page = 1; page <= pages && candidates.size; page++) {
+		const { data } = await sdk.projectVersionEntitiesList({
+			client: s.client,
+			path,
+			query: { kind: 'view', page, per_page: 100 },
+			signal: s.signal,
+		})
+		s.check()
+		for (const view of data.items ?? []) {
+			const id = Number(view.entity_id)
+			if (view.kind === 'view' && candidates.delete(id)) removed.add(id)
+		}
+		pages = data.total_pages ?? 1
+	}
+	rememberRemovedViews(s, path.project, removed)
+}
+
 export async function restore(s: Session, path: Scope, plan: Plan, request_id: string) {
 	if (
 		!request_id ||
@@ -199,14 +229,17 @@ export async function restore(s: Session, path: Scope, plan: Plan, request_id: s
 	})
 	s.check()
 	const result = receipt(data, path)
-	await syncSnapshots(s, [
-		{
-			project: path.project,
-			version: result.after,
-			name: data.version?.name ?? '',
-			before: result.before,
-			tasks: result.tasks,
-		},
+	await Promise.all([
+		recordRemovedViews(s, { ...path, version: result.before }, data.id_map?.views).catch(() => undefined),
+		syncSnapshots(s, [
+			{
+				project: path.project,
+				version: result.after,
+				name: data.version?.name ?? '',
+				before: result.before,
+				tasks: result.tasks,
+			},
+		]),
 	])
 	s.check()
 	return result

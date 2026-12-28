@@ -1,5 +1,21 @@
 import type { Session } from '../core/session'
 import type { VersionReceipt } from './receipts'
+
+const removedViews = new WeakMap<Session, Map<number, Set<number>>>()
+
+export function rememberRemovedViews(session: Session, project: number, ids: Set<number>) {
+	if (session.guest || session.signal.aborted || !ids.size) return
+	const projects = removedViews.get(session) ?? new Map<number, Set<number>>()
+	const known = projects.get(project) ?? new Set<number>()
+	for (const id of ids) known.add(id)
+	projects.set(project, known)
+	removedViews.set(session, projects)
+}
+
+export function viewWasRemovedByRestore(session: Session, project: number, view: number) {
+	return !session.guest && !session.signal.aborted && removedViews.get(session)?.get(project)?.has(view)
+}
+
 // A completed run can restore the same project more than once. Invalidate the union of
 // touched rows, then ask the server which entities are still accessible. Never patch
 // user-visible tasks or permissions with model output or a historic snapshot.

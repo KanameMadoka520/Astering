@@ -15,7 +15,7 @@ def main():
     cases = (
         "editor", "position", "filters", "sidebar", "move", "views", "rail",
         "comments", "dates", "properties", "sorting", "columns", "assignees",
-        "batch", "relations", "hierarchy", "schedule", "privacy", "projection",
+        "batch", "relations", "hierarchy", "schedule", "privacy", "projection", "versions", "history",
     )
     parser.add_argument("case", nargs="?", default="editor",
                         choices=[c for c in cases if (ROOT / f"web/tests/ui-parity-{c}.mjs").is_file()])
@@ -46,6 +46,12 @@ def main():
             assert reader(project).json()["max_permission"] == 0
             params = dict(base=api.removesuffix("/api"), project=pid, folder=str(out),
                           password=os.environ["LAB_LOGIN"], probe=args.probe)
+            if args.case == "history":
+                # Import the two kinds of historical records outside HTTP write semantics.
+                sp.run([*psql, db, "-c",
+                        "INSERT INTO project_lifecycle_events (project_id,kind,occurred_at) VALUES "
+                        f"({int(pid)},'archived',NULL),"
+                        f"({int(pid)},'completed',TIMESTAMP '2030-12-31 17:00:00')"], check=True)
             if args.case == "schedule":
                 for key, body, fields in [
                     ("legacyTask", {"title": "Imported empty dates"}, ("start_date", "end_date", "due_date")),
