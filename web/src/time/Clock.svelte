@@ -35,14 +35,14 @@
 	const listing = createQuery(() => ({ ...entries(session, criteria), enabled: !!filters }))
 	const current = createQuery(() => timer(session))
 	let active = $derived(current.isError ? null : current.data)
-	let rows = $derived(listing.data?.items ?? [])
+	let rows = $derived(listing.isError ? [] : (listing.data?.items ?? []))
 	let ids = $derived(
 		[
 			...new Set([criteria.task, active?.task_id ?? 0, ...rows.map((row) => row.task_id)].filter(Boolean)),
 		].sort((a, b) => a - b),
 	)
 	const titles = createQuery(() => ({ ...tasks(session, '', ids), enabled: !!ids.length }))
-	let labels = $derived(new Map(titles.data?.map((row) => [row.id, row.name])))
+	let labels = $derived(new Map(titles.isError ? [] : titles.data?.map((row) => [row.id, row.name])))
 	let byId = $derived(new Map(projects.map((p) => [p.id, p])))
 	let total = $derived(rows.reduce((sum, row) => sum + duration(row, now), 0))
 	let running = $derived(!!active || rows.some((row) => !row.end_time))
@@ -158,6 +158,8 @@
 					disabled={busy || listing.isFetching || current.isFetching}
 					onclick={() => {
 						message = ''
+						void session.cache.invalidateQueries({ queryKey: ['projects'] })
+						void session.cache.invalidateQueries({ queryKey: ['time-tasks'] })
 						void refresh(session)
 					}}
 				>
@@ -173,6 +175,16 @@
 					<div>
 						<strong>{zh ? '正在计时' : 'Running'} · {display(duration(active, now))}</strong>
 						<p>{title(active)} · {date(active.start_time)}</p>
+						{#if Date.parse(active.start_time) > now}
+							<p class="issue" role="alert">
+								{zh
+									? '起点晚于设备当前时间。请核对设备时间，或更正计时起点。'
+									: 'The timer starts in the future. Check your device clock or correct the start time.'}
+							</p>
+							<button class="action frame" disabled={busy} onclick={() => active && choose(active, 'edit')}>
+								<Pencil size={14} />{zh ? '更正起点' : 'Correct start time'}
+							</button>
+						{/if}
 					</div>
 					<button class="action solid" disabled={busy} onclick={() => active && choose(active, 'stop')}>
 						<Square size={14} />{zh ? '停止计时' : 'Stop timer'}
@@ -186,7 +198,7 @@
 		</section>
 		<section>
 			<div class="group spread">
-				<h2>{zh ? '工时记录' : 'Time entries'} · {listing.data?.total ?? '—'}</h2>
+				<h2>{zh ? '工时记录' : 'Time entries'} · {listing.isError ? '—' : (listing.data?.total ?? '—')}</h2>
 				{#if nav.url.search}<button class="action frame" onclick={() => apply(defaults())}>
 						{zh ? '重置筛选' : 'Reset filters'}
 					</button>{/if}
@@ -255,7 +267,7 @@
 				{:else}<p>{zh ? '此范围内没有工时记录。' : 'No entries in this range.'}</p>{/each}
 			{:else}<p role="status">{zh ? '正在读取工时…' : 'Loading time entries…'}</p>{/if}
 		</section>
-		{#if listing.data && filters}<Pager
+		{#if listing.data && !listing.isError && filters}<Pager
 				{zh}
 				page={filters.page}
 				pages={listing.data.pages}

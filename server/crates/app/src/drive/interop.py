@@ -20,7 +20,7 @@ DRIVE = "/drive/files"
 
 
 @contextmanager
-def local_server(operator, *, links=True, attachments=True, backgrounds=True):
+def local_server(operator, *, links=True, attachments=True, backgrounds=True, modules=None):
     # Caller enters identity.servers() to verify DB, internal network and app.
     assert sql("SELECT current_database()") == "identity"
     binary = identity["ROOT"] / "server/target" / os.environ.get(
@@ -41,6 +41,8 @@ def local_server(operator, *, links=True, attachments=True, backgrounds=True):
             "ASTERING_SERVICE_ENABLETASKATTACHMENTS": str(attachments).lower(),
             "ASTERING_BACKGROUNDS_ENABLED": str(backgrounds).lower(),
         }
+        if modules is not None:
+            env["ASTERING_MODULES"] = modules
         server = subprocess.Popen([binary], env=env, stdout=subprocess.DEVNULL)
         try:
             base = f"http://{listen}/api"

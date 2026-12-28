@@ -24,14 +24,7 @@ const FORBIDDEN: Problem =
     Problem::Request(StatusCode::FORBIDDEN, 0, "account_management_forbidden");
 const PROTECTED: Problem = Problem::Request(StatusCode::FORBIDDEN, 0, "account_protected");
 
-fn configured(uid: i64) -> bool {
-    uid > 0
-        && std::env::var("ASTERING_SUPERADMIN_IDS").is_ok_and(|value| {
-            value
-                .split(',')
-                .any(|token| token.trim().parse::<i64>() == Ok(uid))
-        })
-}
+use crate::operators::superadmin as configured;
 
 async fn permitted(db: &mut PgConnection, actor: &Actor) -> Result<bool> {
     if !configured(actor.id()) {

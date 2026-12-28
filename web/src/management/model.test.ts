@@ -17,6 +17,16 @@ describe('deployment controls', () => {
 			deletion: false,
 		}
 		expect(destinations(true, base)).toEqual([])
+		const site = { ...base, features: ['administration', 'time_tracking'] }
+		const invite = { ...site, features: [...site.features, 'invitations'] }
+		expect(destinations(true, site).map((d) => d.key)).toEqual(['overview', 'users', 'projects'])
+		expect(destinations(false, invite).map((d) => d.key)).toEqual([
+			'overview',
+			'users',
+			'projects',
+			'invites',
+		])
+		expect(destinations(true, { ...invite, admin: false })).toEqual([])
 		for (const key of ['mail', 'usage', 'accounts', 'deletion'])
 			expect(destinations(false, { ...base, [key]: true }).map((d) => d.key)).toEqual([key])
 		expect(pageAt(new URL('https://example.test/user/settings/deletion/#token'))).toEqual('deletion')

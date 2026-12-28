@@ -1,4 +1,4 @@
-//! Time-tracking endpoints share one dynamic entitlement gate. Authentication
+//! Time-tracking endpoints share one module gate. Authentication
 //! precedes it and the gate precedes all resource, query and body extraction.
 use crate::{
     Application, Problem, Result,
@@ -9,7 +9,7 @@ use crate::{
 use axum::{
     Json, Router,
     extract::{FromRequestParts, Path, RawQuery, State},
-    http::{HeaderMap, StatusCode, request::Parts},
+    http::{HeaderMap, StatusCode, header, request::Parts},
     response::Response,
     routing::{get, post},
 };
@@ -88,7 +88,29 @@ impl Entry {
     fn value(&self) -> Result<Value> {
         serde_json::to_value(self).map_err(|_| Problem::invalid())
     }
+
+    fn projection(&self, app: &Application, level: i64) -> Result<Json<Value>> {
+        let mut value = self.value()?;
+        value["max_permission"] = level.into();
+        Ok(app.envelope("TimeEntryReadBody", value))
+    }
+
+    fn check(&self, app: &Application, headers: &HeaderMap, level: i64) -> Result<()> {
+        if (headers.contains_key(header::IF_MATCH) || headers.contains_key(header::IF_NONE_MATCH))
+            && !conditional(headers, self.projection(app, level)?)?
+                .status()
+                .is_success()
+        {
+            return Err(CHANGED);
+        }
+        Ok(())
+    }
 }
+const CHANGED: Problem = Problem::Request(
+    StatusCode::PRECONDITION_FAILED,
+    0,
+    "Time entry changed. Reload the current entry.",
+);
 async fn one(db: &mut PgConnection, id: i64, lock: bool) -> Result<Entry> {
     let suffix = if lock { " FOR UPDATE" } else { "" };
     sqlx::query_as(&format!(
@@ -115,11 +137,9 @@ async fn read(
         ProjectId(entry.project_id)
     };
     let level = access.permission(p)?;
-    let mut value = entry.value()?;
-    value["max_permission"] = level.into();
     tx.commit().await?;
     enabled(&app)?;
-    conditional(&headers, app.envelope("TimeEntryReadBody", value))
+    conditional(&headers, entry.projection(&app, level)?)
 }
 
 enum Scope {

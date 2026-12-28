@@ -163,10 +163,10 @@ def run(db,folder):
         cli("user","change-status","-e","observer")
         cli("user","change-status","--disable=false","observer",fail=True)
         cli("user","reset-password","observer","-d","--password-stdin",password=secret+"\n")
-        cli("user","set-admin","observer","--admin",fail=True)
+        cli("user","set-admin","observer","--admin",fail=True,extra={"ASTERING_MODULES":"none"})
         cli("user","delete","--now","observer",fail=True)
         assert query("SELECT count(*) FROM users WHERE status=0 AND NOT is_admin")=="1"
-        print("PASS masked password and mismatch, username and numeric selectors, no license elevation, missing confirmation refused")
+        print("PASS masked password and mismatch, username and numeric selectors, administration disabled, missing confirmation refused")
         cli("user","reset-password","observer",extra=config)
         assert "reset" in str(messages.get(timeout=3)["Subject"]).lower()
         cli("user","delete","--confirm","observer",extra=config)

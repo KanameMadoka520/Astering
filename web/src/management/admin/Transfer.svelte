@@ -46,7 +46,8 @@
 		try {
 			const owner_id = await freshUser(session, target, signal)
 			const id = await freshProject(session, project, signal)
-			await sdk.adminProjectsPatchOwner({ client: session.client, signal, path: { id }, body: { owner_id } })
+			const body = { owner_id, expected_owner_id: project.owner?.id }
+			await sdk.adminProjectsPatchOwner({ client: session.client, signal, path: { id }, body })
 			check(session, signal)
 			close(project.title + ' → @' + target.username)
 			for (const key of [

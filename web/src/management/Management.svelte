@@ -109,7 +109,7 @@
 					{denied}
 				/>
 			{:else if page}
-				{#await import('./admin/Licensed.svelte')}
+				{#await import('./admin/Directory.svelte')}
 					<p role="status">{zh ? '正在读取站点管理界面…' : 'Loading site controls…'}</p>
 				{:then panel}
 					<panel.default {page} {session} {nav} {lang} />

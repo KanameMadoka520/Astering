@@ -12,6 +12,8 @@
 	let { session, lang, nav }: PanelProps = $props(),
 		zh = $derived(lang === 'zh-CN')
 	let page = $state(1),
+		search = $state(''),
+		q = $state(''),
 		selected = $state.raw<UserInviteLink>(),
 		dialog = $state<HTMLDialogElement>(),
 		creating = $state(false),
@@ -20,7 +22,7 @@
 		done = $state('')
 	const ctl = new AbortController()
 	onDestroy(() => ctl.abort())
-	const list = createQuery(() => invites(session, page, '', !creating && !selected))
+	const list = createQuery(() => invites(session, page, q, !creating && !selected))
 	async function revoke() {
 		if (!selected?.id || busy) return
 		const id = selected.id
@@ -53,6 +55,35 @@
 			<Plus size={16} />{zh ? '新建邀请' : 'Create invitation'}
 		</button>
 	</div>
+	<form
+		class="mg-actions"
+		role="search"
+		onsubmit={(e) => {
+			e.preventDefault()
+			page = 1
+			q = search.trim()
+		}}
+	>
+		<input
+			type="search"
+			maxlength="250"
+			bind:value={search}
+			aria-label={zh ? '邀请名称' : 'Invitation name'}
+			placeholder={zh ? '按邀请名称查找' : 'Find invitations by name'}
+		/>
+		<button class="action">{zh ? '搜索' : 'Search'}</button>
+		{#if q}<button
+				type="button"
+				class="action"
+				onclick={() => {
+					search = ''
+					q = ''
+					page = 1
+				}}
+			>
+				{zh ? '清除' : 'Clear'}
+			</button>{/if}
+	</form>
 	{#if done}<p class="mg-safe" role="status">{done}</p>{/if}
 	{#if list.isError}<p class="mg-error" role="alert">{adminFailure(list.error, zh)}</p>
 		<button class="action" onclick={() => list.refetch()}>{zh ? '重试' : 'Retry'}</button>
@@ -94,7 +125,15 @@
 						{zh ? '撤销链接' : 'Revoke link'}
 					</button>
 				</article>
-			{:else}<article>{zh ? '还没有邀请链接。' : 'No invitations yet.'}</article>{/each}
+			{:else}<article>
+					{q
+						? zh
+							? '未找到匹配的邀请。'
+							: 'No matching invitations.'
+						: zh
+							? '还没有邀请链接。'
+							: 'No invitations yet.'}
+				</article>{/each}
 		</div>
 	{:else}<p role="status">{zh ? '正在读取邀请记录…' : 'Reading invitations…'}</p>{/if}
 </div>
@@ -130,5 +169,6 @@
 		close={() => {
 			creating = false
 			page = 1
+			q = search = ''
 		}}
 	/>{/if}

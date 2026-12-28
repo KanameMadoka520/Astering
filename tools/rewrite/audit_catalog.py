@@ -11,7 +11,7 @@ def main():
                                 (ROOT / "pkg/audit/entry.go").read_text()))
     required = {constants[key] for key in re.findall(r'\baudit\.(Action\w+)', listeners)}
     assert required == set(constants.values()) and len(required) == 42
-    root = ROOT / "server/crates/identity/src/licensing"
+    root = ROOT / "server/crates/identity/src"
     files = [root / "audit.rs", *sorted((root / "audit").rglob("*.rs"))]
     observed = {}
     for path in files:

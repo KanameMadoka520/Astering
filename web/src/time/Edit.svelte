@@ -54,6 +54,7 @@
 		}
 	})
 	let draft = $state<Draft>({ ...initial })
+	let confirmedTimer = $state.raw<Entry>()
 	let title = $state(untrack(() => labels.get(initial.task) || ''))
 	let action = $state<'confirm' | 'check'>(),
 		problem = $state(''),
@@ -95,13 +96,14 @@
 			return
 		}
 		if (mode === 'new' && draft.live && active && !action) {
+			confirmedTimer = active
 			action = 'confirm'
 			return
 		}
 		problem = ''
 		busy = true
 		try {
-			await save(session, row, body, active)
+			await save(session, row, body, action === 'confirm' ? confirmedTimer : active)
 			await refresh(session, [row?.task_id ?? 0, draft.task])
 			close(
 				mode === 'delete'
@@ -163,11 +165,11 @@
 						? '删除会直接丢弃正在计时的工时。'
 						: 'Deleting discards the running timer.'}
 			</p>
-		{:else if action === 'confirm' && active}
+		{:else if action === 'confirm' && confirmedTimer}
 			<p class="notice">
 				{zh ? '开始新计时会先结束当前计时。' : 'Starting this timer ends the current one.'}
 			</p>
-			<strong>#{active.id} · {clock.local(active.start_time).replace('T', ' ')}</strong>
+			<strong>#{confirmedTimer.id} · {clock.local(confirmedTimer.start_time).replace('T', ' ')}</strong>
 		{:else}
 			<label class="field">
 				{zh ? '归属项目' : 'Book to project'}

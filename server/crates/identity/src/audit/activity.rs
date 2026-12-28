@@ -44,12 +44,7 @@ impl Identity {
         self.record_for(user, false, Activity::MemberAdded { team, user })
     }
     fn record_for(&self, actor: i64, system: bool, event: Activity) {
-        if let Some(writer) = self
-            .config
-            .verified_features
-            .as_deref()
-            .and_then(|provider| provider.audit_writer())
-        {
+        if let Some(writer) = &self.config.journal {
             writer.record_activity(actor, system, event);
         }
     }

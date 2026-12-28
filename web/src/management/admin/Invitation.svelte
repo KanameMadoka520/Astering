@@ -187,6 +187,11 @@
 				</div>
 				{#if show}
 					<div class="mg-stack mg-block">
+						<p class="mg-muted">
+							{zh
+								? '只列出你管理的本地团队。成员注册时会重新检查你的权限。'
+								: 'Only local teams you manage appear here. Your permissions are checked again at signup.'}
+						</p>
 						<label>
 							{zh ? '查找团队' : 'Find teams'}<input
 								type="search"

@@ -21,8 +21,10 @@ mod credentials;
 mod deletion;
 pub use deletion::check_account_removal;
 mod invites;
-mod licensing;
-pub use licensing::{Activity, AuditActor, AuditOptions, TaskEvent};
+mod modules;
+pub use modules::Modules;
+mod audit;
+pub use audit::{Activity, AuditActor, AuditOptions, TaskEvent};
 mod recovery;
 mod registration;
 mod replay;
@@ -68,7 +70,8 @@ use throttle::Throttle;
 
 pub struct IdentityConfig {
     defaults: Defaults,
-    verified_features: Option<Arc<licensing::Service>>,
+    modules: Modules,
+    journal: Option<Arc<audit::Writer>>,
     calendar: caldav::Cache,
     openid: Option<Arc<openid::Providers>>,
     ldap: Option<Arc<ldap::Directory>>,
@@ -109,7 +112,8 @@ impl IdentityConfig {
         }
         let secret = service_secret.as_ref();
         Ok(Self {
-            verified_features: None,
+            modules: Modules::default(),
+            journal: None,
             calendar: caldav::Cache::new()?,
             openid: None,
             ldap: None,

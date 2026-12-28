@@ -78,7 +78,7 @@ pub(super) async fn list(
         "{} {filter} ORDER BY {sort} LIMIT $5 OFFSET $6",
         include_str!("projects.sql")
     );
-    let items = sqlx::query_scalar(&statement)
+    let mut items: Vec<Value> = sqlx::query_scalar(&statement)
         .bind(owner)
         .bind(exclude)
         .bind(&ids)
@@ -87,6 +87,14 @@ pub(super) async fn list(
         .bind(page.offset)
         .fetch_all(op.connection())
         .await?;
+    let protected = crate::operators::protected();
+    for row in &mut items {
+        row["owner_protected"] = json!(
+            row["owner"]["id"]
+                .as_i64()
+                .is_some_and(|id| protected.contains(&id))
+        );
+    }
     op.finish(None).await?;
     Ok(page.response(&app, "PaginatedProject", items, total))
 }
@@ -95,6 +103,7 @@ pub(super) async fn list(
 #[serde(deny_unknown_fields)]
 pub(super) struct Owner {
     owner_id: i64,
+    expected_owner_id: Option<i64>,
     #[serde(rename = "$schema")]
     _schema: Option<String>,
 }
@@ -112,7 +121,23 @@ pub(super) async fn transfer(
     if next <= 0 {
         return Err(Problem::invalid());
     }
-    let mut op = actor.begin(&[next]).await?;
+    // Lock both account rows in the same order as administrative changes.
+    // Recheck the observed owner under project locks before transferring.
+    let observed: i64 = sqlx::query_scalar("SELECT owner_id FROM projects WHERE id=$1")
+        .bind(id)
+        .fetch_optional(&app.0.pool)
+        .await?
+        .ok_or(MISSING)?;
+    if crate::operators::protected().contains(&observed) {
+        return Err(Problem::denied());
+    }
+    if input
+        .expected_owner_id
+        .is_some_and(|expected| expected != observed)
+    {
+        return Err(Problem::conflict());
+    }
+    let mut op = actor.begin(&[observed, next]).await?;
     let db = op.connection();
     let valid: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT FROM users WHERE id=$1 AND status=0 AND COALESCE(bot_owner_id,0)=0
@@ -124,19 +149,25 @@ pub(super) async fn transfer(
     if !valid {
         return Err(OWNER);
     }
-    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT FROM projects WHERE id=$1)")
-        .bind(id)
-        .fetch_one(&mut *db)
-        .await?;
-    if !exists {
-        return Err(MISSING);
-    }
     collaboration::lock_scope(db, &[id]).await?;
     let previous: i64 = sqlx::query_scalar("SELECT owner_id FROM projects WHERE id=$1")
         .bind(id)
         .fetch_one(&mut *db)
         .await?;
+    if previous != observed {
+        return Err(Problem::conflict());
+    }
     if previous != next {
+        let inbox: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT FROM users WHERE id=$1 AND default_project_id=$2)",
+        )
+        .bind(previous)
+        .bind(id)
+        .fetch_one(&mut *db)
+        .await?;
+        if inbox {
+            return Err(Problem::conflict());
+        }
         sqlx::query("UPDATE projects SET owner_id=$2,updated=clock_timestamp() AT TIME ZONE 'UTC' WHERE id=$1")
             .bind(id).bind(next).execute(&mut *db).await?;
         collaboration::cleanup(db, &[previous], &[id]).await?;

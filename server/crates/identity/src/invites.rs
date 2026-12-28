@@ -1,6 +1,5 @@
-//! The unlicensed baseline has no invitation entitlements. Only a trusted,
-//! server-side license service may provide them. No HTTP, environment, database
-//! role or deployment-operator allowlist setting grants either feature.
+//! Administration may issue invitations even when public sign-up is off.
+//! Check both the native module and the active human role before any action.
 use crate::{Api, AuthError, token};
 use astering_partial::object::NamedJson;
 use axum::{
@@ -14,7 +13,7 @@ use axum::{
 use chrono::{DateTime, NaiveDateTime, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::{PgConnection, Postgres, Transaction};
+use sqlx::PgConnection;
 use std::collections::BTreeSet;
 
 const HIDDEN: AuthError = AuthError::UNLISTED;
@@ -35,35 +34,18 @@ const EXTERNAL: AuthError = AuthError::new(
 );
 const NO_TEAM: AuthError = AuthError::new(StatusCode::NOT_FOUND, 6002, "This team does not exist.");
 
-fn grant(api: &Api) -> Result<&crate::licensing::Service, AuthError> {
-    api.config
-        .verified_features
-        .as_deref()
-        .filter(|provider| {
-            provider.license_info().is_some_and(|info| {
-                info.features.iter().any(|f| f == "user_invites")
-                    && info.features.iter().any(|f| f == "admin_panel")
-            })
-        })
-        .ok_or(HIDDEN)
-}
-
 async fn admin(
     api: &Api,
     headers: &HeaderMap,
-) -> Result<Transaction<'static, Postgres>, AuthError> {
-    let principal = api.authenticate(headers).await?;
-    grant(api)?;
-    let mut tx = api.begin_authorized(&principal).await?;
-    if !sqlx::query_scalar::<_, bool>("SELECT COALESCE(is_admin,false) FROM users WHERE id=$1")
-        .bind(principal.user_id.get())
-        .fetch_one(&mut *tx)
-        .await?
-    {
+    write: bool,
+) -> Result<(i64, crate::admin::Operation), AuthError> {
+    let actor = api.administrator(headers).await?;
+    if !api.config.modules.invitations {
         return Err(HIDDEN);
     }
-    grant(api)?;
-    Ok(tx)
+    let id = actor.id();
+    let targets = [id];
+    Ok((id, actor.begin(if write { &targets } else { &[] }).await?))
 }
 
 #[derive(Deserialize)]
@@ -80,10 +62,10 @@ pub(super) async fn check(
         return Err(INVALID);
     };
     let row:Option<(String,bool,Value)>=sqlx::query_as(
-        "SELECT l.name,l.skip_email_confirm,COALESCE((SELECT jsonb_agg(jsonb_build_object('id',t.id,'name',t.name) ORDER BY t.id)
+        concat!("SELECT l.name,l.skip_email_confirm,COALESCE((SELECT jsonb_agg(jsonb_build_object('id',t.id,'name',t.name) ORDER BY t.id)
            FROM user_invite_link_teams it JOIN teams t ON t.id=it.team_id WHERE it.invite_link_id=l.id),'[]'::jsonb)
          FROM user_invite_links l WHERE token_hash=$1 AND (expires_at IS NULL OR expires_at>clock_timestamp())
-           AND (max_uses IS NULL OR uses<max_uses)")
+           AND (max_uses IS NULL OR uses<max_uses) ", include_str!("invite_active.sql")))
         .bind(hash).fetch_optional(&api.pool).await?;
     let (name, skip, teams) = row.ok_or(INVALID)?;
     Ok(api.response(
@@ -94,14 +76,7 @@ pub(super) async fn check(
 
 pub(super) fn digest(api: &Api, token: Option<&str>) -> Result<Option<String>, AuthError> {
     let Some(token) = token else { return Ok(None) };
-    if token.is_empty()
-        || api.legacy
-        || !api
-            .config
-            .verified_features
-            .as_ref()
-            .is_some_and(|f| f.user_invites())
-    {
+    if token.is_empty() || api.legacy || !api.config.modules.invitations {
         return Err(INVALID);
     }
     Ok(Some(token::digest(token)))
@@ -115,17 +90,31 @@ pub(super) struct Claim {
 pub(super) async fn claim(db: &mut PgConnection, hash: &str) -> Result<Claim, AuthError> {
     // Check expiry again after acquiring the lock: a slow previous claimant
     // must not turn a token that expired while waiting into a successful use.
-    let id: i64 =
-        sqlx::query_scalar("SELECT id FROM user_invite_links WHERE token_hash=$1 FOR UPDATE")
-            .bind(hash)
-            .fetch_optional(&mut *db)
-            .await?
-            .ok_or(INVALID)?;
-    let skip = sqlx::query_scalar(
-        "UPDATE user_invite_links SET uses=uses+1,updated=clock_timestamp()
-        WHERE id=$1 AND (expires_at IS NULL OR expires_at>clock_timestamp())
-        AND (max_uses IS NULL OR uses<max_uses) RETURNING skip_email_confirm",
+    // Privileges may have changed since the URL was issued. A lock on
+    // the issuing account serialises role withdrawal against registration.
+    let issuer: i64 = sqlx::query_scalar(
+        "SELECT u.id FROM users u JOIN user_invite_links l
+        ON u.id=l.created_by_id WHERE l.token_hash=$1 FOR SHARE OF u",
     )
+    .bind(hash)
+    .fetch_optional(&mut *db)
+    .await?
+    .ok_or(INVALID)?;
+    let id: i64 = sqlx::query_scalar(
+        "SELECT id FROM user_invite_links WHERE token_hash=$1 AND created_by_id=$2 FOR UPDATE",
+    )
+    .bind(hash)
+    .bind(issuer)
+    .fetch_optional(&mut *db)
+    .await?
+    .ok_or(INVALID)?;
+    let skip = sqlx::query_scalar(concat!(
+        "UPDATE user_invite_links l SET uses=uses+1,updated=clock_timestamp()
+        WHERE id=$1 AND (expires_at IS NULL OR expires_at>clock_timestamp())
+        AND (max_uses IS NULL OR uses<max_uses) ",
+        include_str!("invite_active.sql"),
+        " RETURNING skip_email_confirm"
+    ))
     .bind(id)
     .fetch_optional(db)
     .await?
@@ -152,6 +141,15 @@ impl Claim {
             return Err(INVALID);
         }
         let ids = teams.into_iter().map(|(id, _)| id).collect::<Vec<_>>();
+        // A concurrent team edit may have completed while we waited on
+        // the team row. Recheck after the wait and protect each grant.
+        let grants: Vec<i64> = sqlx::query_scalar(
+            "SELECT team_id FROM team_members WHERE user_id=(SELECT created_by_id FROM user_invite_links WHERE id=$1)
+             AND team_id=ANY($2) AND admin ORDER BY team_id FOR SHARE"
+        ).bind(self.id).bind(&ids).fetch_all(&mut *db).await?;
+        if grants != ids {
+            return Err(INVALID);
+        }
         sqlx::query(
             "INSERT INTO team_members(team_id,user_id,admin,created)
             SELECT id,$1,false,$2 FROM unnest($3::bigint[]) AS teams(id)",
@@ -202,6 +200,19 @@ async fn insert(db: &mut PgConnection, uid: i64, form: Create) -> Result<(i64, S
     if existing.iter().any(|(_, external)| *external) {
         return Err(EXTERNAL);
     }
+    // A site role alone is insufficient to enrol a new member in a
+    // private team. Lock the administrator memberships while issuing.
+    let permitted: Vec<i64> = sqlx::query_scalar(
+        "SELECT team_id FROM team_members WHERE user_id=$1 AND admin AND team_id=ANY($2)
+          ORDER BY team_id FOR SHARE",
+    )
+    .bind(uid)
+    .bind(ids.iter().copied().collect::<Vec<_>>())
+    .fetch_all(&mut *db)
+    .await?;
+    if permitted.into_iter().collect::<BTreeSet<_>>() != ids {
+        return Err(NO_TEAM);
+    }
     let secret = token::random::<32>()?;
     let now = Utc::now().naive_utc();
     let id = sqlx::query_scalar(
@@ -235,13 +246,12 @@ pub(super) async fn create(
     headers: HeaderMap,
     input: Result<NamedJson<Create>, JsonRejection>,
 ) -> Result<Response, AuthError> {
-    let mut tx = admin(&api, &headers).await?;
-    let uid = api.config.parse_access(&headers)?.user_id.get();
-    let (id, secret) = insert(&mut tx, uid, input?.0).await?;
-    let mut item = details(&mut tx, &[id]).await?.pop().ok_or(MISSING)?;
-    let trusted = grant(&api)?;
-    tx.commit().await?;
-    trusted.record_admin(uid, crate::admin::Event::InviteCreated(id));
+    let (uid, mut op) = admin(&api, &headers, true).await?;
+    let tx = op.connection();
+    let (id, secret) = insert(tx, uid, input?.0).await?;
+    let mut item = details(tx, &[id]).await?.pop().ok_or(MISSING)?;
+    op.finish(Some(crate::admin::Event::InviteCreated(id)))
+        .await?;
     // The secret appears in exactly one private response, never the listing.
     item["token"] = secret.into();
     Ok((StatusCode::CREATED, api.response("UserInviteLink", item)).into_response())
@@ -311,14 +321,14 @@ pub(super) async fn list(
     headers: HeaderMap,
     params: Result<Query<List>, QueryRejection>,
 ) -> Result<Response, AuthError> {
-    let mut tx = admin(&api, &headers).await?;
+    let (_, mut op) = admin(&api, &headers, false).await?;
     let Query(params) = params.map_err(|e| AuthError::new(e.status(), 0, "Invalid query."))?;
     let (_, size, offset) = params.bounds(&api)?;
     let (ids,total):(Vec<i64>,i64)=sqlx::query_as(
-        "SELECT ARRAY(SELECT id FROM user_invite_links ORDER BY id DESC LIMIT $1 OFFSET $2),COUNT(*) FROM user_invite_links")
-        .bind(size).bind(offset).fetch_one(&mut *tx).await?;
-    let items = details(&mut tx, &ids).await?;
-    tx.commit().await?;
+        "SELECT ARRAY(SELECT id FROM user_invite_links WHERE position(lower($3) in lower(name))>0 ORDER BY id DESC LIMIT $1 OFFSET $2),COUNT(*) FROM user_invite_links WHERE position(lower($3) in lower(name))>0")
+        .bind(size).bind(offset).bind(&params.q).fetch_one(op.connection()).await?;
+    let items = details(op.connection(), &ids).await?;
+    op.finish(None).await?;
     params.response(&api, "PaginatedUserInviteLink", items, total)
 }
 
@@ -327,16 +337,17 @@ pub(super) async fn teams(
     headers: HeaderMap,
     params: Result<Query<List>, QueryRejection>,
 ) -> Result<Response, AuthError> {
-    let mut tx = admin(&api, &headers).await?;
+    let (uid, mut op) = admin(&api, &headers, false).await?;
     let Query(params) = params.map_err(|e| AuthError::new(e.status(), 0, "Invalid query."))?;
     let (_, size, offset) = params.bounds(&api)?;
     let (values,total):(Value,i64)=sqlx::query_as(
         "WITH visible AS (SELECT id,name FROM teams WHERE COALESCE(external_id,'')=''
-           AND position(lower($1) in lower(name))>0)
+           AND position(lower($1) in lower(name))>0
+           AND EXISTS(SELECT FROM team_members WHERE team_id=teams.id AND user_id=$4 AND admin))
         SELECT COALESCE((SELECT jsonb_agg(to_jsonb(page)) FROM
           (SELECT id,name FROM visible ORDER BY id LIMIT $2 OFFSET $3)page),'[]'::jsonb),COUNT(*) FROM visible")
-        .bind(&params.q).bind(size).bind(offset).fetch_one(&mut *tx).await?;
-    tx.commit().await?;
+        .bind(&params.q).bind(size).bind(offset).bind(uid).fetch_one(op.connection()).await?;
+    op.finish(None).await?;
     let Value::Array(items) = values else {
         return Err(AuthError::INTERNAL);
     };
@@ -365,13 +376,11 @@ pub(super) async fn delete(
     headers: HeaderMap,
     id: Result<Path<i64>, PathRejection>,
 ) -> Result<StatusCode, AuthError> {
-    let mut tx = admin(&api, &headers).await?;
+    let (_, mut op) = admin(&api, &headers, true).await?;
     let Path(id) = id.map_err(|e| AuthError::new(e.status(), 0, "Invalid invitation ID."))?;
-    let uid = api.config.parse_access(&headers)?.user_id.get();
-    remove(&mut tx, id).await?;
-    let trusted = grant(&api)?;
-    tx.commit().await?;
-    trusted.record_admin(uid, crate::admin::Event::InviteDeleted(id));
+    remove(op.connection(), id).await?;
+    op.finish(Some(crate::admin::Event::InviteDeleted(id)))
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -379,7 +388,7 @@ pub(super) async fn delete(
 mod tests {
     use super::*;
     use sqlx::{Connection, postgres::PgConnectOptions};
-    // Storage semantics only. Never enable licensed HTTP routes for this test.
+    // Storage semantics only. HTTP access is covered by the isolated module suite.
     #[tokio::test]
     #[ignore = "requires isolated identity PostgreSQL .81 schema"]
     async fn temporary_link_storage_transaction() {
@@ -415,6 +424,12 @@ mod tests {
         .execute(&mut db)
         .await
         .unwrap();
+        sqlx::query("UPDATE pg_temp.users SET is_admin=true,status=0 WHERE id=1")
+            .execute(&mut db)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO pg_temp.team_members(team_id,user_id,admin,created) VALUES(1,1,true,now())")
+            .execute(&mut db).await.unwrap();
         let body = |teams: Vec<i64>| Create {
             name: "Demo".into(),
             team_ids: teams,
@@ -458,7 +473,7 @@ mod tests {
         assert!(matches!(claim(&mut db, &hash).await, Err(INVALID)));
         assert_eq!(
             sqlx::query_as::<_, (i64, i64, bool)>(
-                "SELECT team_id,user_id,admin FROM pg_temp.team_members"
+                "SELECT team_id,user_id,admin FROM pg_temp.team_members WHERE user_id=2"
             )
             .fetch_all(&mut db)
             .await

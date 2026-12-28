@@ -55,7 +55,6 @@ impl Administrator {
         .await?;
         let creator = self.id();
         let mut op = self.begin(&[creator]).await?;
-        op.check_capacity().await?;
         let (id, _, notice) = account
             .insert(&op.admin.api, &mut op.tx, form.skip_email_confirm)
             .await?;
@@ -101,9 +100,6 @@ impl Administrator {
                 }
                 if next != 0 {
                     deletion::guard(&mut op.tx, user).await?;
-                }
-                if next == 0 && previous != 0 {
-                    op.check_capacity().await?;
                 }
                 sqlx::query("UPDATE users SET status=$2,updated=clock_timestamp() AT TIME ZONE 'UTC' WHERE id=$1")
                     .bind(user).bind(next).execute(&mut *op.tx).await?;
@@ -168,27 +164,5 @@ impl Administrator {
         };
         op.event = Some(event);
         Ok(op)
-    }
-}
-
-impl Operation {
-    async fn check_capacity(&mut self) -> Result<(), AuthError> {
-        let limit = self.license()?.max_users;
-        if limit > 0 {
-            sqlx::query("SELECT pg_advisory_xact_lock(1163088961, 1800)")
-                .execute(&mut *self.tx)
-                .await?;
-            let active: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE status=0")
-                .fetch_one(&mut *self.tx)
-                .await?;
-            if active >= limit {
-                return Err(AuthError::new(
-                    StatusCode::CONFLICT,
-                    0,
-                    "The active user limit has been reached.",
-                ));
-            }
-        }
-        Ok(())
     }
 }

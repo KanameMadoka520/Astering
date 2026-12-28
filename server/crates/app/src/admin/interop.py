@@ -1,4 +1,4 @@
-"""Unlicensed .81 comparison. No test entitlements, bypass or public contacts."""
+"""Disabled module parity against the .81 baseline. See management_contract for native operations."""
 from pathlib import Path
 import runpy
 import secrets
@@ -42,14 +42,14 @@ def checks(go,base,records):
     print("ok • 10 .81 routes: anonymous 401, human non-admin 404 before payload validation")
     sql(f"UPDATE users SET is_admin=true WHERE id={uid}")
     try:
-        # Even a real instance admin and deployment operator are not a license.
+        # Deployment roles cannot enable disabled services.
         assert_denied(client(go,token),404)
         assert_denied(owner,404)
-        with drive["local_server"](uid) as (operator,_):
+        with drive["local_server"](uid, modules="none") as (operator,_):
             elevated=client(operator,token)
             assert elevated("/system/accounts/access").json()["can_manage_accounts"]
             assert_denied(elevated,404)
-        print("ok • instance role and Astering operator access cannot grant the upstream entitlement")
+        print("ok • instance role and Astering operator access cannot enable a disabled site module")
         for visitor in [client(base,link),client(base,key)]:
             assert_denied(visitor,401)
         owner("/admin/projects/not-an-integer/owner",method="PATCH",body={},code=404)
@@ -64,7 +64,7 @@ def checks(go,base,records):
         print("ok • public signup rejects role and activation overrides even when sent by a privileged session")
 
         # Validate ONLY the SQL projection on this isolated synthetic database.
-        # No mock granted feature and no licensed HTTP operation is performed.
+        # Check the minimal field projection even with the site module off.
         def project_read(statement):
             return json.loads(sql(statement))
         stats=project_read((root/"overview.sql").read_text())
@@ -92,4 +92,5 @@ def checks(go,base,records):
 if __name__=="__main__":
     with identity["servers"]() as (go,base):
         accounts=[drive["acl"]["register"](base) for _ in range(2)]
-        checks(go,base,accounts)
+        with drive["local_server"](0, modules="none") as (disabled, _):
+            checks(go,disabled,accounts)

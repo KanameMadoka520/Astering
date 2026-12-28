@@ -1,6 +1,6 @@
 //! .81 bearer credentials. These are never a browser Principal. The resource
 //! extractor separately checks route, method, expansion scopes and object ACL.
-use crate::{AuthError, Identity, Principal, licensing::Boundary, token};
+use crate::{AuthError, Identity, Principal, audit::Boundary, token};
 use axum::http::{HeaderMap, header};
 use ring::pbkdf2;
 use sqlx::{PgConnection, types::Json};

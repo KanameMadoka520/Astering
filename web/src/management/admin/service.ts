@@ -38,7 +38,7 @@ function secure<T>(
 	return {
 		...sensitive,
 		enabled,
-		queryKey: ['management', 'licensed', ...key],
+		queryKey: ['management', 'instance', ...key],
 		queryFn: async ({ signal }: { signal: AbortSignal }) => {
 			const result = await load({ client: s.client, signal })
 			check(s, signal)

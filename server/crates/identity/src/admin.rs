@@ -1,10 +1,9 @@
-//! The paid instance directory and the Astering deployment operator are
-//! different authorities. There is deliberately no constructor accepting an
-//! admin flag, a caller-supplied feature list, or a token without a human SID.
+//! Astering instance administration is independent of the deployment's
+//! account operators. Require an authenticated human and the current database
+//! role. Neither a feature switch nor a client claim supplies that role.
 use crate::{Api, AuthError, Identity, Principal, recovery::Pending};
 use axum::http::{HeaderMap, StatusCode};
-use chrono::{DateTime, Utc};
-use serde::Serialize;
+use chrono::Utc;
 use sqlx::{PgConnection, Postgres, Transaction};
 
 mod users;
@@ -12,19 +11,6 @@ pub use users::{Create, UserChange};
 
 const HIDDEN: AuthError = AuthError::UNLISTED;
 const MISSING: AuthError = AuthError::new(StatusCode::NOT_FOUND, 1005, "The user does not exist.");
-
-// The source delivers these fields from its verified cache. Never expose
-// the signed key, raw response, credentials, addresses, or connection data.
-#[derive(Serialize, Clone)]
-pub struct LicenseInfo {
-    pub licensed: bool,
-    pub instance_id: String,
-    pub features: Vec<String>,
-    pub max_users: i64,
-    pub expires_at: DateTime<Utc>,
-    pub validated_at: DateTime<Utc>,
-    pub last_check_failed: bool,
-}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Event {
@@ -87,35 +73,31 @@ impl Identity {
     }
 }
 
-async fn allowed(db: &mut PgConnection, id: i64) -> Result<bool, AuthError> {
+pub(crate) async fn allowed(db: &mut PgConnection, id: i64) -> Result<bool, AuthError> {
     Ok(sqlx::query_scalar("SELECT EXISTS(SELECT FROM users WHERE id=$1 AND is_admin AND status=0
         AND COALESCE(bot_owner_id,0)=0 AND NULLIF(deletion_scheduled_at,TIMESTAMP '0001-01-01') IS NULL)")
         .bind(id).fetch_one(db).await?)
 }
 
 impl Administrator {
-    fn id(&self) -> i64 {
+    pub fn id(&self) -> i64 {
         self.principal.user_id.get()
     }
 
-    fn check(&self) -> Result<LicenseInfo, AuthError> {
+    fn check(&self) -> Result<(), AuthError> {
         if self.principal.is_automation() || self.principal.expires_at() <= Utc::now().timestamp() {
             return Err(AuthError::TOKEN);
         }
         self.api
             .config
-            .verified_features
-            .as_ref()
-            .filter(|provider| provider.admin_panel())
-            .and_then(|provider| provider.license_info())
-            .filter(|info| info.licensed && info.features.iter().any(|f| f == "admin_panel"))
+            .modules
+            .administration
+            .then_some(())
             .ok_or(HIDDEN)
     }
 
     fn audit(&self, event: Event) {
-        if let Some(provider) = self.api.config.verified_features.as_ref() {
-            provider.record_admin(self.id(), event);
-        }
+        self.api.record_admin(self.id(), event);
     }
 
     /// The actor and addressed users are always acquired in primary-key order,
@@ -170,13 +152,8 @@ impl Operation {
         &mut self.tx
     }
 
-    pub fn license(&self) -> Result<LicenseInfo, AuthError> {
-        self.admin.check()
-    }
-
     pub async fn finish(self, event: Option<Event>) -> Result<(), AuthError> {
-        // A feature may be revoked in the middle of a request. Discard the
-        // result, rollback and drop all reserved mail when that happens.
+        // Do not commit the action or release pending mail after session expiry.
         self.admin.check()?;
         self.tx.commit().await?;
         if let Some(Event::UserCreated(id)) = self.event {

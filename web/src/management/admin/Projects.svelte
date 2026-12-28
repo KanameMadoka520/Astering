@@ -124,17 +124,26 @@
 							{stamp(row.updated, zh)}
 						</small>
 					</div>
-					<button
-						class="action solid"
-						onclick={() => {
-							done = ''
-							selected = row
-						}}
-						disabled={!row.id || list.isFetching}
-					>
-						<ArrowRightLeft size={16} />
-						{zh ? '转交项目' : 'Transfer project'}
-					</button>
+					{#if 'owner_protected' in row && row.owner_protected}
+						<span class="mg-tag">{zh ? '维护账号的项目 · 受保护' : 'Protected operator project'}</span>
+					{:else if 'owner_default' in row && row.owner_default}
+						<span class="mg-tag">
+							{zh ? '请先让所有者更改默认项目' : 'Ask the owner to change their default project first'}
+						</span>
+					{:else if !row.owner?.id}
+						<span class="mg-tag">{zh ? '需要核实原所有者' : 'Owner verification required'}</span>
+					{:else}
+						<button
+							class="action solid"
+							onclick={() => {
+								done = ''
+								selected = row
+							}}
+							disabled={!row.id || list.isFetching}
+						>
+							<ArrowRightLeft size={16} />
+							{zh ? '转交项目' : 'Transfer project'}
+						</button>{/if}
 				</article>
 			{:else}<article>{zh ? '未找到匹配的项目。' : 'No matching projects.'}</article>{/each}
 		</div>

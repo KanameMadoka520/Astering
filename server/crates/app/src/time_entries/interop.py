@@ -1,25 +1,33 @@
-"""Unlicensed .81 interoperability only. Never set or emulate a license."""
+"""Synthetic .81 default and Astering with all optional modules disabled."""
+import os
 from pathlib import Path
 import runpy
 import secrets
+import sys
+from tempfile import TemporaryDirectory
 
 root=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(root.parents[3]/"tools/rewrite"))
+from restore import database, dump, old as previous, restore, verify_lab
+from traffic_http import candidate, sql as query
+
 tokens=runpy.run_path(str(root/"tokens/interop.py"))
 drive=tokens["drive"]
-identity,client,issue,sql=tokens["identity"],tokens["client"],tokens["issue"],tokens["sql"]
+client,issue=tokens["client"],tokens["issue"]
 exchange=runpy.run_path(str(root/"shares/interop.py"))["exchange"]
 
 
-def checks(go,base,records):
+def checks(db,files,go,base,records):
+    def sql(statement):
+        return query(db,statement)
     (uid,_,token,_),(_,_,peer,_)=records
     owner,old=client(base,token),client(go,token)
     p=owner("/projects",body={"title":"QA times"},code=201).json()["id"]
     task=owner(f"/projects/{p}/tasks",body={"title":"QA timer"},code=201).json()["id"]
     link=exchange(base,owner(f"/projects/{p}/shares",body={"permission":2},code=201).json())
     note=secrets.token_hex(16)
-    assert sql("SELECT current_database()")=="identity"
-    # Historical content must be inert under the free build even if present
-    # after migration. No manipulation of validation state, cached or live.
+    assert sql("SELECT current_database()")==db
+    assert owner("/info").json()["astering_modules"] == []
     entry=int(sql(f"""INSERT INTO time_entries (task_id,user_id,comment,start_time,created,updated)
        VALUES({task},{uid},'{note}',now(),now(),now()) RETURNING id""").splitlines()[0])
     def before():
@@ -64,13 +72,13 @@ def checks(go,base,records):
             denied(visitor)
             assert "time_entries_count" not in visitor(f"/tasks/{task}?expand=time_entries_count").json()
             denied(client(target,issue(source,{"tasks":["read_one"]})["token"]),401)
-        print("ok • .81 and Rust round-trip dormant scoped keys, rejecting the wrong scope and enforcing the license gate")
+        print("ok • .81 and Rust round-trip dormant scoped keys, rejecting the wrong scope and keeping tracking disabled")
         sql(f"UPDATE users SET is_admin=true WHERE id={uid}")
         try:
             denied(old)
             denied(owner)
-            with drive["local_server"](uid) as (operator,_):
-                denied(client(operator,token))
+            with candidate(db,files,MODULES="none",SUPERADMIN_IDS=str(uid)) as operator:
+                denied(client(operator+"/api",token))
         finally:
             sql(f"UPDATE users SET is_admin=false WHERE id={uid}")
         print("ok • neither instance admin nor deployment operator grants tracking")
@@ -81,6 +89,16 @@ def checks(go,base,records):
 
 
 if __name__=="__main__":
-    with identity["servers"]() as (go,base):
-        accounts=[drive["acl"]["register"](base) for _ in range(2)]
-        checks(go,base,accounts)
+    os.umask(0o077)
+    verify_lab()
+    with TemporaryDirectory() as work, database("a") as db:
+        archive=Path(work)/"base"
+        restore(db,archive,dump("reference",archive))
+        store=Path(work)/"files"
+        store.mkdir()
+        with previous(db,store) as go, candidate(
+            db,store,MODULES="none",SERVICE_ENABLEREGISTRATION="true"
+        ) as server:
+            base=server+"/api"
+            accounts=[drive["acl"]["register"](base) for _ in range(2)]
+            checks(db,store,go,base,accounts)

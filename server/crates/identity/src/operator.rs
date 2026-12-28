@@ -47,28 +47,6 @@ async fn selected(
  .bind(id).bind(value).fetch_optional(db).await?.ok_or(MISSING)
 }
 impl Identity {
-    async fn ensure_operator_capacity(&self, db: &mut PgConnection) -> Result<(), AuthError> {
-        let Some(max) = self
-            .config
-            .verified_features
-            .as_ref()
-            .and_then(|v| v.license_info().map(|info| info.max_users))
-            .filter(|n| *n > 0)
-        else {
-            return Ok(());
-        };
-        sqlx::query("SELECT pg_advisory_xact_lock(1163088961,1800)")
-            .execute(&mut *db)
-            .await?;
-        if sqlx::query_scalar::<_, i64>("SELECT count(*) FROM users WHERE status=0")
-            .fetch_one(db)
-            .await?
-            >= max
-        {
-            return Err(AuthError::VALIDATION);
-        }
-        Ok(())
-    }
     /// CLI only. Resolve the legacy username-or-id selector while holding
     /// the row lock until the destructive operation commits or rolls back.
     pub async fn operator_lock_target(
@@ -108,7 +86,6 @@ impl Identity {
             let local =
                 registration::Local::prepare(&api, &username, password, &email, &language).await?;
             let mut tx = self.pool.begin().await?;
-            self.ensure_operator_capacity(&mut tx).await?;
             let (id, _, _) = local.insert(&api, &mut tx, true).await?;
             if let Some(name) = provider {
                 sqlx::query("UPDATE users SET avatar_provider=$2 WHERE id=$1")
@@ -118,7 +95,7 @@ impl Identity {
                     .await?;
             }
             tx.commit().await?;
-            self.record_boundary(id, crate::licensing::Boundary::Created { system: true });
+            self.record_boundary(id, crate::audit::Boundary::Created { system: true });
             return Ok(id);
         }
         let hash = if let AccountCommand::SetPassword(password) = &mut command {
@@ -190,9 +167,6 @@ impl Identity {
                     return Err(AuthError::VALIDATION);
                 }
                 let next = if flag.unwrap_or(previous != 0) { 0 } else { 2 };
-                if next == 0 && previous != 0 {
-                    self.ensure_operator_capacity(&mut tx).await?;
-                }
                 if next != 0 {
                     deletion::guard(&mut tx, id).await?;
                     credentials::revoke_logins(&mut tx, id).await?;
@@ -205,7 +179,7 @@ impl Identity {
                     .await?;
             }
             AccountCommand::Administrator(grant) => {
-                if !self.enabled_features().iter().any(|f| f == "admin_panel") {
+                if !self.config.modules.administration {
                     return Err(AuthError::VALIDATION);
                 }
                 if !grant {

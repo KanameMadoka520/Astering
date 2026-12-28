@@ -1,4 +1,5 @@
 import type { QueryClient } from '@tanstack/svelte-query'
+import { modules } from './modules'
 
 // The socket signals changes. Only authenticated HTTP reads feed the UI.
 // Don't put event payloads, notification text or connection names in caches.
@@ -51,15 +52,13 @@ export function observeChanges({ user, cache, signal, token, online, changed }: 
 	const address = new URL('/api/v2/ws', location.origin)
 	address.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
 	const visible = () => !signal.aborted && !document.hidden && navigator.onLine !== false
-	const track = () =>
-		cache
-			.getQueryData<{ enabled_pro_features?: string[] | null }>(['settings', 'capabilities'])
-			?.enabled_pro_features?.includes('time_tracking') === true
+	const track = () => modules(cache.getQueryData(['settings', 'capabilities'])).includes('time_tracking')
 	const pending = new Set<Topic>(),
 		seen = new Set<number>()
 	let socket: WebSocket | undefined
 	let reconnect: number | undefined, timeout: number | undefined, debounce: number | undefined
 	let authorized = false,
+		tracking = false,
 		waiting = false,
 		dirty = false,
 		denied = false,
@@ -101,6 +100,7 @@ export function observeChanges({ user, cache, signal, token, online, changed }: 
 		socket = undefined
 		gap ||= linked
 		authorized = waiting = dirty = false
+		tracking = false
 		online(false)
 		clearTimeout(timeout)
 		clearTimeout(reconnect)
@@ -142,6 +142,15 @@ export function observeChanges({ user, cache, signal, token, online, changed }: 
 		clearTimeout(timeout)
 		timeout = window.setTimeout(() => fail(), 12000)
 	}
+	function syncTimers() {
+		const enabled = track()
+		if (!authorized || enabled === tracking) return
+		for (const event of timers) {
+			if (!send({ action: enabled ? 'subscribe' : 'unsubscribe', event })) return
+		}
+		tracking = enabled
+		if (!enabled) pending.delete('timers')
+	}
 	function receive(raw: unknown) {
 		const value = packet(raw, user)
 		if (!value) return
@@ -151,9 +160,10 @@ export function observeChanges({ user, cache, signal, token, online, changed }: 
 			clearTimeout(timeout)
 			waiting = false
 			if (!authorized) {
-				for (const event of [notifications, connections, ...(track() ? timers : [])])
-					if (!send({ action: 'subscribe', event })) return
+				for (const event of [notifications, connections]) if (!send({ action: 'subscribe', event })) return
 				authorized = linked = true
+				syncTimers()
+				if (!authorized) return
 				nextProbe = 0
 				attempts = 0
 				online(true)
@@ -179,7 +189,7 @@ export function observeChanges({ user, cache, signal, token, online, changed }: 
 			if (seen.size === 64) seen.delete(seen.values().next().value!)
 			seen.add(value.id)
 			invalidate('notifications')
-		} else if (value.kind === 'connections' || value.kind === 'timers') invalidate(value.kind)
+		} else if (value.kind === 'connections' || (value.kind === 'timers' && tracking)) invalidate(value.kind)
 	}
 	function open() {
 		reconnect = undefined
@@ -215,6 +225,10 @@ export function observeChanges({ user, cache, signal, token, online, changed }: 
 		schedule(350)
 	}
 	const options = { signal }
+	// Instance metadata may arrive after socket authentication.
+	const unobserve = cache.getQueryCache().subscribe(({ query }) => {
+		if (query.queryKey[0] === 'settings' && query.queryKey[1] === 'capabilities') syncTimers()
+	})
 	document.addEventListener('visibilitychange', resume, options)
 	window.addEventListener('offline', suspend, options)
 	window.addEventListener('online', resume, options)
@@ -223,6 +237,7 @@ export function observeChanges({ user, cache, signal, token, online, changed }: 
 	signal.addEventListener(
 		'abort',
 		() => {
+			unobserve()
 			close()
 			clearTimeout(debounce)
 			seen.clear()

@@ -1,9 +1,9 @@
-"""Credential boundaries on a temporary .81 schema, with no paid entitlement.
-
-This script neither supplies a license nor calls a licensing service. It
-forces failures at transaction commit so earlier statement success cannot
-stand in for a durable issuance, revocation or logout.
+"""Local credential activity. Force failures at transaction commit so
+a successful statement cannot stand in for durable issuance or revocation.
+Only disposable data and loopback servers are used.
 """
+from collections import Counter
+import json
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -111,8 +111,28 @@ def check(db, work):
         call("/logout", 401, data={}, token=sid)
         print("PASS notification rotation rollback and success, device-only access, SID invalidation")
         accounts(db, call)
-    assert not target.parent.exists()
-    print("PASS audit.enabled alone produces no licensed events or audit output")
+    counts = verify_journal(target, [sid, secret, old, new, "Synthetic credential", "Test phone",
+                                     "One task", "Synthetic scope", "mapper", "@example.test"])
+    for action in ("auth.login.failed", "auth.login.succeeded", "auth.api_token.used",
+                   "auth.api_token.issued", "auth.api_token.revoked"):
+        assert counts[action] > 0, (action, counts)
+    for action, expected in (("user.created", 2), ("user.data_export.requested", 1),
+                             ("bot.status.changed", 2), ("auth.logout", 1)):
+        assert counts[action] == expected, (action, counts)
+    print("PASS private audit file, redacted action records and no events for rolled back actions")
+
+
+def verify_journal(target, excluded):
+    assert target.is_file() and not target.is_symlink() and target.stat().st_mode & 0o777 == 0o600
+    raw = target.read_text()
+    assert all(value and value not in raw for value in excluded)
+    entries = [json.loads(row) for row in raw.splitlines()]
+    assert entries and len({row["event_id"] for row in entries}) == len(entries)
+    for row in entries:
+        assert row["timestamp"] and row["action"] and row["outcome"] in ("success", "failure")
+        assert set(row) <= {"timestamp", "action", "outcome", "actor", "target",
+                            "source", "metadata", "reason", "event_id"}
+    return Counter(row["action"] for row in entries)
 
 
 def accounts(db, call):

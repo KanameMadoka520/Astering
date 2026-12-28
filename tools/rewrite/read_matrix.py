@@ -39,6 +39,18 @@ RETIRED = {
 RETIRED_NAMES={f'{g}.{a}' for g,v in RETIRED.items() for a in v.split()}
 
 
+NATIVE_SCOPES = {
+    "time_entries.read_all": ("GET", "/time-entries"),
+    "time_entries.create": ("POST", "/time-entries"),
+    "time_entries.read_one": ("GET", "/time-entries/{}"),
+    "time_entries.update": ("PUT", "/time-entries/{}"),
+    "time_entries.delete": ("DELETE", "/time-entries/{}"),
+    "time_entries.timer_stop": ("POST", "/time-entries/timer/stop"),
+    "tasks.time_entries": ("GET", "/tasks/{}/time-entries"),
+    "projects.time_entries": ("GET", "/projects/{}/time-entries"),
+}
+
+
 def route_catalog(data):
     names=set()
     for group,entries in data.items():
@@ -110,7 +122,18 @@ def probe(client, url, params, validator):
                 raise RuntimeError('oversize fixture')
             data = json.loads(content)
             if code==200:
-                result['invalid'] = violations(validator, data)
+                if url.endswith('/info') and 'astering_modules' in data:
+                    assert data['astering_modules']==['administration','invitations','time_tracking']
+                    assert not data['enabled_pro_features']
+                    # Validate every other field against the unmodified .81 contract.
+                    result['invalid'] = violations(validator, {k:v for k,v in data.items() if k!='astering_modules'})
+                    result['native_info']=True
+                else:
+                    result['invalid'] = violations(validator, data)
+                if url.endswith('/time-entries'):
+                    result['empty_time'] = (set(data)=={'$schema','items','page','per_page','total','total_pages'}
+                        and data['items']==[] and data['total']==data['total_pages']==0 and data['page']==1
+                        and data['per_page']==params.get('per_page',50))
                 if url.endswith('/routes'):
                     result['scopes']=route_catalog(data)
                 if isinstance(data,dict):
@@ -151,14 +174,27 @@ def compare(cases, before, after):
             a,b = before[n,role],after[n,role]
             changes = [key for key in ('status','kind','fields','error_code') if a.get(key)!=b.get(key)]
             reviewed=''
+            if (n==99 and b.get('native_info') and set(b['fields'])==set(a['fields'])|{'astering_modules'}
+                and 'astering_modules' not in a['fields'] and changes==['fields']):
+                changes.remove('fields')
+                reviewed='native module availability, all old fields schema checked'
+            if (n in (160,243,290) and role!='anonymous' and (a['status'],b['status'])==(404,200)
+                and changes==['status','kind','fields'] and b.get('empty_time') and not b['invalid']
+                and (a['kind'],b['kind'])==('application/problem+json','application/json')):
+                changes.clear()
+                reviewed='native time list, verified empty for this account and fixture'
+            if (n==294 and role!='anonymous' and a['status']==b['status']==404
+                and changes==['error_code'] and a.get('error_code') is None and b.get('error_code')==18001):
+                changes.remove('error_code')
+                reviewed='native time record missing, 404 with domain code'
             if n==220 and role!='anonymous':
-                # Require the exact reduction in the nested discovery table.
+                # Require precisely the native scopes and retired interactive entries.
                 old,new=a.get('scopes',set()),b.get('scopes',set())
-                if (old-new==RETIRED_NAMES and not new-old and len(old)==179
+                if (old-new==RETIRED_NAMES and new-old==NATIVE_SCOPES.keys() and len(old)==179
                     and set(a['fields'])-set(b['fields'])=={'showcase','system'}
-                    and not set(b['fields'])-set(a['fields']) and 'fields' in changes):
+                    and set(b['fields'])-set(a['fields'])=={'time_entries'} and 'fields' in changes):
                     changes.remove('fields')
-                    reviewed='interactive-only: '+','.join(sorted(old-new))
+                    reviewed='interactive-only: '+','.join(sorted(old-new))+' / native: '+','.join(sorted(new-old))
                 else:
                     changes.append('scopes')
             invalid = sorted(set(b['invalid']) - set(a['invalid']))
@@ -166,7 +202,7 @@ def compare(cases, before, after):
                 changes.append('schema')
             for label in changes:
                 differences[label]+=1
-            if a['status'] in [401,403,404] and b['status']==200:
+            if a['status'] in [401,403,404] and b['status']==200 and not (b.get('empty_time') and reviewed):
                 changes.append('access-review')
                 differences['access-review']+=1
             if changes:

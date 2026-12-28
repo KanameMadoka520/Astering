@@ -1,3 +1,4 @@
+import { modules } from '../core/modules'
 import * as sdk from '@sdk/sdk.gen'
 import { Failure, type Session } from '../core/session'
 import type { Context } from '../settings/model'
@@ -28,7 +29,7 @@ type Permissions = {
 	deletion: boolean
 }
 export function destinations(zh: boolean, rights?: Permissions) {
-	const admin = rights?.admin && rights.features.includes('admin_panel')
+	const admin = rights?.admin && rights.features.includes('administration')
 	const labels: Record<Page, string> = {
 		accounts: zh ? '账号管理' : 'Accounts',
 		usage: zh ? '用量统计' : 'Storage & activity',
@@ -47,7 +48,7 @@ export function destinations(zh: boolean, rights?: Permissions) {
 				case 'projects':
 					return admin
 				case 'invites':
-					return admin && rights?.features.includes('user_invites')
+					return admin && rights?.features.includes('invitations')
 				default:
 					return rights?.[key]
 			}
@@ -96,7 +97,7 @@ export function access(s: Session, menu = false) {
 			return {
 				id,
 				admin: profile.data.is_admin === true,
-				features: info?.enabled_pro_features ?? [],
+				features: modules(info),
 				accounts: account?.data.current_user_id === id && account.data.can_manage_accounts === true,
 				usage: usage?.data.can_view_usage === true,
 				mail: mail?.data.can_manage_mail === true,

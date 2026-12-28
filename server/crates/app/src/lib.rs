@@ -30,6 +30,7 @@ mod notes;
 mod notifications;
 use astering_partial::object;
 mod openid;
+mod operators;
 mod partial;
 mod projects;
 mod query;
@@ -143,7 +144,7 @@ impl Application {
                 Ok(())
             })).connect_with(cfg.database.clone()).await.map_err(|_|"Cannot connect to PostgreSQL")?;
         Self::configure_factors(&mut cfg, &pool).await?;
-        config::licensing(&mut cfg.auth, &pool).await?;
+        config::journal(&mut cfg.auth)?;
         Ok((cfg, pool, returns))
     }
     async fn configure_factors(
@@ -414,7 +415,7 @@ async fn info(State(app): State<Application>) -> Json<Value> {
         "task_attachments_enabled":app.0.drive.attachments,
         "enabled_background_providers":app.0.drive.background_providers(),
         "auth":{"ldap":{"enabled":app.0.auth.ldap_enabled()},"openid_connect":app.0.auth.openid_info(),"local":{"enabled":app.0.local_enabled,"registration_enabled":app.0.local_enabled && app.0.registration_enabled}},
-        "concurrent_writes":true,"available_migrators":app.0.migrations.available(),"enabled_pro_features":app.0.auth.enabled_features(),"motd":features.motd
+        "concurrent_writes":true,"available_migrators":app.0.migrations.available(),"enabled_pro_features":[],"astering_modules":app.0.auth.modules(),"motd":features.motd
     }))
 }
 

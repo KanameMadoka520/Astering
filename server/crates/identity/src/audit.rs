@@ -1,8 +1,14 @@
-//! Independent, bounded sink for licensed audit events. No request or response
+//! Independent, bounded sink for local activity records. No request or response
 //! bodies, credential material or profile fields are logged. Token IDs are
 //! numeric database row IDs, never bearer strings, hashes or device names.
 mod activity;
-use super::{AuditOptions, Event};
+use crate::admin::Event;
+
+pub struct AuditOptions {
+    pub path: std::path::PathBuf,
+    pub max_mib: u32,
+    pub max_age_days: u32,
+}
 pub use activity::{Activity, AuditActor, TaskEvent};
 use chrono::Utc;
 use serde_json::{Value, json};

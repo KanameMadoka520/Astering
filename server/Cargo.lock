@@ -295,7 +295,6 @@ dependencies = [
  "qrcodegen",
  "quircs",
  "redis",
- "reqwest",
  "ring",
  "rustix",
  "rustls",

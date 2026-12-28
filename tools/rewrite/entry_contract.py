@@ -16,7 +16,7 @@ from tempfile import TemporaryDirectory
 import requests
 
 from credential_audit import deny_commit
-from read_matrix import RETIRED_NAMES, SPECIFICATION, route_catalog
+from read_matrix import NATIVE_SCOPES, RETIRED_NAMES, SPECIFICATION, route_catalog
 from record_contention import compete
 from restore import compose, created, database, dump, lab, out, restore, verify_lab
 from tasks_contention import observe, wait
@@ -189,11 +189,16 @@ def normalize(path):
 
 
 def verify_catalog(before, after):
-    assert (len(before), len(after)) == (179, 162), (len(before), len(after))
-    assert before.keys() - after.keys() == RETIRED_NAMES and after.keys() <= before.keys()
+    assert (len(before), len(after)) == (179, 170), (len(before), len(after))
+    assert before.keys() - after.keys() == RETIRED_NAMES and after.keys() - before.keys() == NATIVE_SCOPES.keys()
     sdk = {(verb.upper(), normalize("/api/v2" + path))
            for path, methods in SPECIFICATION["paths"].items() for verb in methods}
     for key, target in after.items():
+        if key in NATIVE_SCOPES:
+            method, path = NATIVE_SCOPES[key]
+            assert (target["method"], normalize(target["path"])) == (method, "/api/v2"+path)
+            assert (method, "/api/v2"+path) in sdk
+            continue
         source = before[key]
         path, method = source["path"], source["method"]
         if key == "feeds.access":
@@ -216,7 +221,7 @@ def verify_catalog(before, after):
         assert (target["method"], normalize(target["path"])) == (method, expected), key
         if key not in ("projects.projectusers", "mcp.access", "caldav.access"):
             assert (method, normalize(path)) in sdk, key
-    print("PASS 179 to 162 permissions, exact 17 retired names, representative method/path and SDK checks")
+    print("PASS 179 to 170 permissions, exact 17 retired names and 8 time grants, representative method/path and SDK checks")
 
 
 def issue(base, token, permissions):
@@ -369,7 +374,7 @@ def main():
         target = root / "restricted" / "audit.log"
         with baseline(db, files) as base:
             first = exercise(base, db, True)
-        with candidate(db, files, SERVICE_ENABLEREGISTRATION="true", AUDIT_ENABLED="1",
+        with candidate(db, files, SERVICE_ENABLEREGISTRATION="true", AUDIT_ENABLED="false",
                        AUDIT_LOGFILE=str(target), **OPTIONS) as host:
             base = host + "/api"
             listing = reread(base, db, first, False)
@@ -378,7 +383,7 @@ def main():
             assert second[1] == listing
             transaction(db, base)
         assert not target.parent.exists()
-        print("PASS no licensed audit output with the local audit switch alone")
+        print("PASS no activity records by default with a configured destination and recording off")
         with baseline(db, files) as base:
             assert reread(base, db, second, True) == first[1]
         with baseline(db, files, enabled=False) as base:

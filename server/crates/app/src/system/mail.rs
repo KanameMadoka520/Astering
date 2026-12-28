@@ -2,19 +2,10 @@ use super::*;
 use axum::extract::rejection::JsonRejection;
 use email_address::EmailAddress;
 use serde::{Deserialize, Serialize};
-use std::{env, net::IpAddr};
+use std::net::IpAddr;
 use zeroize::Zeroize;
 
-fn allowed(uid: i64) -> bool {
-    let ids = env::var_os("ASTERING_SETTINGS_ADMIN_IDS")
-        .or_else(|| env::var_os("TCYMC_SETTINGS_ADMIN_IDS"));
-    uid > 0
-        && ids.is_some_and(|s| {
-            s.to_string_lossy()
-                .split(',')
-                .any(|v| v.trim().parse::<i64>() == Ok(uid))
-        })
-}
+use crate::operators::can_configure as allowed;
 pub(super) async fn access(State(app): State<Application>, actor: Actor) -> Json<Value> {
     app.envelope(
         "SettingsAccessBodyBody",

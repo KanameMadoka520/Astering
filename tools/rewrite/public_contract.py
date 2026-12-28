@@ -24,6 +24,9 @@ def inspect(host):
     other=read('/v1/info')
     assert info==other
     expected=set('allow_icon_changes auth available_migrators caldav_enabled concurrent_writes demo_mode_enabled email_reminders_enabled enabled_background_providers enabled_pro_features frontend_url legal link_sharing_enabled max_file_size max_items_per_page motd public_teams_enabled task_attachments_enabled task_comments_enabled totp_enabled user_deletion_enabled version webhooks_enabled'.split())
+    if info["version"].startswith("3."):
+        expected.add('astering_modules')
+        assert info['astering_modules']==['administration','invitations','time_tracking']
     assert info.keys()==expected, sorted(info.keys()^expected)
     assert set(info['auth'])=={'local','ldap','openid_connect'}
     # An obsolete cookie or header should not poison anonymous bootstrapping.
@@ -51,6 +54,7 @@ def main():
             actual=inspect(base)
             assert actual.pop('version').startswith('3.')
             assert '2.7.1' in expected.pop('version')
+            assert actual.pop('astering_modules')==['administration','invitations','time_tracking']
             assert expected==actual
         print('PASS v1/v2 public info, 22 fields and anonymous health, stale credentials',flush=True)
         with new(db,files,restricted=True) as base:

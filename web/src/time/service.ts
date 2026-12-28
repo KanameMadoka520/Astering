@@ -1,6 +1,7 @@
 import * as sdk from '@sdk/sdk.gen'
 import type { TimeEntryWritable } from '@sdk/types.gen'
 import { Failure, type Session } from '../core/session'
+import { modules } from '../core/modules'
 import { canTrack } from './gate'
 import { expression, normalize, sameEntry, type Filters, type Entry } from './model'
 import { zoneFor } from '../history/dates'
@@ -9,8 +10,8 @@ const fresh = { gcTime: 0, staleTime: 0, retry: false }
 const key = ['time-entries']
 function check(s: Session) {
 	s.check()
-	const info = s.cache.getQueryData<{ enabled_pro_features?: string[] | null }>(['settings', 'capabilities'])
-	if (!s.user.id || !canTrack(!!s.guest, info?.enabled_pro_features)) throw new Failure(404)
+	const info = s.cache.getQueryData(['settings', 'capabilities'])
+	if (!s.user.id || !canTrack(!!s.guest, modules(info))) throw new Failure(404)
 }
 async function resolve(s: Session, user: string, signal: AbortSignal) {
 	if (!user) return 0
@@ -92,20 +93,22 @@ export function timer(s: Session) {
 			})
 			check(s)
 			if (!data.items?.length) return null
+			if ((data.total ?? 0) > 1) throw new Failure(409)
 			const row = normalize(data.items[0])
 			if (!row || row.user_id !== s.user.id || row.end_time) throw new Failure(409)
 			return row
 		},
 	}
 }
-export async function freshEntry(s: Session, row: Entry) {
+export async function freshEntry(s: Session, row: Entry): Promise<Record<string, string>> {
 	check(s)
 	if (row.user_id !== s.user.id) throw new Failure(403)
 	const { data, response } = await sdk.timeEntriesRead({ client: s.client, path: { id: row.id } })
 	check(s)
 	if (!sameEntry(row, normalize(data))) throw new Failure(412)
 	const version = response.headers.get('etag')
-	return version ? { 'If-Match': version } : {}
+	if (!version) throw new Failure(412)
+	return { 'If-Match': version }
 }
 export async function refresh(s: Session, targets: number[] = []) {
 	if (s.signal.aborted) return
@@ -121,11 +124,13 @@ export async function save(s: Session, entry?: Entry, body?: TimeEntryWritable, 
 		if (body) await sdk.timeEntriesUpdate({ client, path, headers, body })
 		else await sdk.timeEntriesDelete({ client, path, headers })
 	} else if (body) {
+		let headers: Record<string, string> | undefined
 		if (!body.end_time) {
 			const current = await timer(s).queryFn({ signal: s.signal })
 			if (active ? !sameEntry(active, current ?? undefined) : !!current) throw new Failure(412)
+			headers = active ? await freshEntry(s, active) : { 'If-None-Match': '*' }
 		}
-		await sdk.timeEntriesCreate({ client, body })
+		await sdk.timeEntriesCreate({ client, body, headers })
 	} else throw new Failure(422)
 	check(s)
 }
@@ -133,6 +138,7 @@ export async function stop(s: Session, entry: Entry) {
 	check(s)
 	const current = await timer(s).queryFn({ signal: s.signal })
 	if (!sameEntry(entry, current ?? undefined)) throw new Failure(412)
-	await sdk.timeEntriesTimerStop({ client: s.client })
+	const headers = await freshEntry(s, entry)
+	await sdk.timeEntriesTimerStop({ client: s.client, headers })
 	check(s)
 }

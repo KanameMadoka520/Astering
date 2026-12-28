@@ -210,7 +210,7 @@ pub(super) async fn logout(
         return Err(AuthError::TOKEN);
     }
     tx.commit().await?;
-    api.record_boundary(principal.user_id.get(), crate::licensing::Boundary::Logout);
+    api.record_boundary(principal.user_id.get(), crate::audit::Boundary::Logout);
     let mut payload = json!({"message":"Successfully logged out."});
     if let Some(url) = endpoint {
         payload["oidc_logout_url"] = url.into()

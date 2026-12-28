@@ -34,7 +34,7 @@ class Device {
 	}
 }
 
-function fixture(licensed = false) {
+function fixture(tracking = false) {
 	vi.useFakeTimers()
 	Device.sockets = []
 	const document = Object.assign(new EventTarget(), { hidden: false })
@@ -47,7 +47,7 @@ function fixture(licensed = false) {
 	vi.stubGlobal('WebSocket', Device)
 	const stop = new AbortController()
 	const cache = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } })
-	if (licensed) cache.setQueryData(['settings', 'capabilities'], { enabled_pro_features: ['time_tracking'] })
+	if (tracking) cache.setQueryData(['settings', 'capabilities'], { astering_modules: ['time_tracking'] })
 	const invalid = vi.spyOn(cache, 'invalidateQueries')
 	const labels = () => invalid.mock.calls.map(([arg]) => arg?.queryKey?.join('.'))
 	let generation = 0
@@ -123,7 +123,7 @@ it('订阅前不收数据，丢弃重复编号，合并刷新且不写入事件�
 	expect(ws.readyState).toBe(3)
 })
 
-it('计时订阅遵守服务端许可，令牌续期不重复订阅', () => {
+it('计时订阅遵守站点模块，令牌续期不重复订阅', () => {
 	const f = fixture(true),
 		ws = first()
 	ws.notify(ok)
@@ -137,6 +137,23 @@ it('计时订阅遵守服务端许可，令牌续期不重复订阅', () => {
 	expect(ws.messages.filter((x) => x.action === 'subscribe')).toHaveLength(5)
 	vi.advanceTimersByTime(200)
 	expect(f.labels()).toEqual(['time-entries'])
+	f.stop.abort()
+})
+
+it('模块信息晚于连接时补订阅，关闭后取消订阅及待刷新事件', () => {
+	const f = fixture()
+	const ws = first()
+	const key = ['settings', 'capabilities']
+	ws.notify(ok)
+	f.cache.setQueryData(key, { enabled_pro_features: ['time_tracking'] })
+	expect(ws.messages).toHaveLength(3)
+	f.cache.setQueryData(key, { astering_modules: ['time_tracking'] })
+	expect(ws.messages.slice(-3).map((m) => m.action)).toEqual(Array(3).fill('subscribe'))
+	ws.notify(timer)
+	f.cache.setQueryData(key, { astering_modules: [] })
+	expect(ws.messages.slice(-3).map((m) => m.action)).toEqual(Array(3).fill('unsubscribe'))
+	vi.advanceTimersByTime(200)
+	expect(f.labels()).toEqual([])
 	f.stop.abort()
 })
 

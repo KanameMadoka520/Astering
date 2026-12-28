@@ -189,7 +189,7 @@ pub(super) async fn login(
         {
             // One audit event per actual credential failure. Never infer one
             // from a denied login, timeout, TOTP challenge or email alert.
-            api.record_boundary(candidate.user.id, crate::licensing::Boundary::WrongPassword);
+            api.record_boundary(candidate.user.id, crate::audit::Boundary::WrongPassword);
             if candidate.user.status == 0 {
                 warn_failed(&api, candidate).await;
             }
@@ -345,6 +345,6 @@ pub(super) async fn issue_session(
     if created {
         api.record_account_created(user.id);
     }
-    api.record_boundary(user.id, crate::licensing::Boundary::Login);
+    api.record_boundary(user.id, crate::audit::Boundary::Login);
     Ok(response)
 }

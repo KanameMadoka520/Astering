@@ -76,6 +76,8 @@
 							>
 								{zh ? '个人设置' : 'Settings'}
 							</button>
+						{:else if 'is_protected' in row && row.is_protected}
+							<span class="mg-tag">{zh ? '部署维护账号 · 受保护' : 'Protected operator'}</span>
 						{:else}<button
 								class="action solid"
 								onclick={() => edit(row)}

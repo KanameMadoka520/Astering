@@ -1,4 +1,4 @@
-"""Only negative behavior on unlicensed synthetic .81 and Rust instances."""
+"""Negative comparison of a synthetic .81 site and Astering with native modules disabled."""
 from collections import Counter
 import argparse
 import csv
@@ -181,11 +181,11 @@ def closed(base, db, files):
 def http(db, files):
     with baseline(db, files) as base:
         matrix(base, db, files, True)
-    with candidate(db, files, SERVICE_ENABLEREGISTRATION="true", **OPTIONS) as host:
+    with candidate(db, files, MODULES="none", SERVICE_ENABLEREGISTRATION="true", **OPTIONS) as host:
         matrix(host + "/api", db, files, False)
     with baseline(db, files, enabled=False) as base:
         closed(base, db, files)
-    with candidate(db, files, SERVICE_ENABLELINKSHARING="false", WEBHOOKS_ENABLED="false", **OPTIONS) as host:
+    with candidate(db, files, MODULES="none", SERVICE_ENABLELINKSHARING="false", WEBHOOKS_ENABLED="false", **OPTIONS) as host:
         closed(host + "/api", db, files)
     print("PASS 24 unlicensed endpoints, 8 identities and 2 invalid-input sets per backend")
 
@@ -223,7 +223,7 @@ def browser(db, files):
         archive.unlink()
         other = files.parent / "other"
         other.mkdir()
-        with candidate(clone, other, WEB_ROOT=str(web), **OPTIONS) as host:
+        with candidate(clone, other, MODULES="none", WEB_ROOT=str(web), **OPTIONS) as host:
             current = host + "/api"
             for front, ui in ((legacy, "vue"), (current, "svelte")):
                 for backend, service in ((legacy, "go"), (current, "rust")):

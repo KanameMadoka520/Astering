@@ -1,4 +1,4 @@
-//! Astering's site controls are separate from the licensed Admin Panel.
+//! Astering's site controls are separate from the instance directory.
 //! These endpoints only recognize active human sessions.
 use crate::{Actor, Application, Config, Problem, Result};
 use axum::{

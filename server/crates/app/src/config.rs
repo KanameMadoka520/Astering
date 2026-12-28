@@ -108,6 +108,12 @@ impl Config {
         database::Limits::load()?;
         let mut auth = astering_identity::IdentityConfig::new(&secret, &public_url)
             .map_err(|_| "Invalid service configuration")?;
+        let modules = match env::var("ASTERING_MODULES") {
+            Ok(raw) => raw,
+            Err(env::VarError::NotPresent) => astering_identity::Modules::STANDARD.into(),
+            Err(_) => return Err("Invalid ASTERING_MODULES"),
+        };
+        auth.configure_modules(&modules)?;
         let openid_images = crate::openid::configure(&mut auth)?;
         auth.timezone = setting("SERVICE_TIMEZONE", "GMT");
         defaults::configure(&mut auth)?;
@@ -159,14 +165,7 @@ impl Config {
     }
 }
 
-pub(crate) async fn licensing(
-    auth: &mut astering_identity::IdentityConfig,
-    pool: &sqlx::PgPool,
-) -> Result<(), &'static str> {
-    let key = setting("LICENSE_KEY", "");
-    if key.is_empty() {
-        return Ok(());
-    }
+pub(crate) fn journal(auth: &mut astering_identity::IdentityConfig) -> Result<(), &'static str> {
     let audit = if setting("AUDIT_ENABLED", "false")
         .parse::<bool>()
         .map_err(|_| "Invalid audit flag")?
@@ -186,7 +185,10 @@ pub(crate) async fn licensing(
     } else {
         None
     };
-    auth.configure_license(pool, key, audit, outgoing(10)).await
+    if let Some(options) = audit {
+        auth.configure_journal(options)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn redis_client() -> Result<redis::Client, &'static str> {

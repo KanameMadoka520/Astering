@@ -95,7 +95,7 @@ pub(super) async fn register(
         invite_token,
         ..
     } = input?.0;
-    // A licensed invite must be claimed by the invitation service. Never
+    // An Astering invite must be claimed by the invitation service. Never
     // convert a supplied invitation to a public signup behind the user's back.
     let invite = invites::digest(&api, invite_token.as_deref())?;
     if username.is_empty() || password.is_empty() || email.is_empty() {
@@ -132,8 +132,6 @@ pub(super) async fn register(
     let memberships = if let Some(claim) = claim {
         let teams = claim.assign(&mut tx, id, created).await?;
         api.defaults().after_grants(&mut tx, id).await?;
-        // Never complete an invited signup after local entitlement revocation.
-        invites::digest(&api, invite_token.as_deref())?;
         teams
     } else {
         Vec::new()

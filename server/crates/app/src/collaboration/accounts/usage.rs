@@ -235,14 +235,7 @@ impl Account {
     }
 }
 
-fn usage_ids() -> BTreeSet<i64> {
-    std::env::var("ASTERING_USAGE_ADMIN_IDS")
-        .unwrap_or_default()
-        .split(',')
-        .filter_map(|s| s.trim().parse::<i64>().ok())
-        .filter(|id| *id > 0)
-        .collect()
-}
+use crate::operators::usage as usage_ids;
 fn is_usage_admin(user: &User, ids: &BTreeSet<i64>) -> bool {
     user.status == 0
         && user.bot_owner_id == 0

@@ -1,4 +1,4 @@
-//! .81 instance administration. Authorization must precede URL/body validation
+//! Astering instance administration. Authorization must precede URL/body validation
 //! on every route, including the read-only, empty and invalid body cases.
 use crate::{Application, Problem, Result, query::Page};
 use astering_identity::admin::{Administrator, Create, Event, Operation, UserChange};
@@ -43,7 +43,7 @@ async fn overview(Panel(actor): Panel, State(app): State<Application>) -> Result
     let mut counts: Value = sqlx::query_scalar(include_str!("admin/overview.sql"))
         .fetch_one(op.connection())
         .await?;
-    counts["license"] = json!(op.license()?);
+    counts["astering_modules"] = json!(app.0.auth.modules());
     op.finish(None).await?;
     Ok(app.envelope("Overview", counts))
 }

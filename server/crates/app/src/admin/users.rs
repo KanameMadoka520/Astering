@@ -1,6 +1,13 @@
 use super::*;
 use crate::object::NamedJson;
 
+fn authorize_target(actor: &Administrator, user: i64) -> Result<()> {
+    if user == actor.id() || crate::operators::protected().contains(&user) {
+        return Err(Problem::denied());
+    }
+    Ok(())
+}
+
 async fn projected(
     op: &mut Operation,
     id: i64,
@@ -15,7 +22,9 @@ async fn projected(
         .bind(offset)
         .fetch_all(op.connection())
         .await?;
+    let protected = crate::operators::protected();
     for row in &mut rows {
+        row["is_protected"] = json!(row["id"].as_i64().is_some_and(|id| protected.contains(&id)));
         if let Some(name) = row["issuer"]
             .as_str()
             .and_then(|issuer| op.openid_name(issuer))
@@ -60,6 +69,10 @@ pub(super) async fn create(
     NamedJson(form): NamedJson<Create>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let (op, id) = actor.create(form).await?;
+    // A preassigned operator ID is reserved for provisioning by the host.
+    if crate::operators::protected().contains(&id) {
+        return Err(Problem::denied());
+    }
     Ok((StatusCode::CREATED, respond(&app, op, id).await?))
 }
 
@@ -91,6 +104,7 @@ pub(super) async fn admin(
     Path(id): Path<i64>,
     NamedJson(form): NamedJson<Role>,
 ) -> Result<Json<Value>> {
+    authorize_target(&actor, id)?;
     let op = actor
         .change(id, UserChange::Administrator(form.is_admin))
         .await?;
@@ -102,6 +116,7 @@ pub(super) async fn status(
     Path(id): Path<i64>,
     NamedJson(form): NamedJson<Status>,
 ) -> Result<Json<Value>> {
+    authorize_target(&actor, id)?;
     let op = actor.change(id, UserChange::Status(form.status)).await?;
     respond(&app, op, id).await
 }
@@ -111,6 +126,7 @@ pub(super) async fn password(
     Path(id): Path<i64>,
     NamedJson(form): NamedJson<Password>,
 ) -> Result<Json<Value>> {
+    authorize_target(&actor, id)?;
     let op = actor
         .change(id, UserChange::Password(form.new_password))
         .await?;
@@ -121,6 +137,7 @@ pub(super) async fn reset_mail(
     State(app): State<Application>,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>> {
+    authorize_target(&actor, id)?;
     let op = actor.change(id, UserChange::ResetMail).await?;
     op.finish(None).await?;
     Ok(app.envelope(
@@ -141,6 +158,7 @@ pub(super) async fn remove(
     Path(id): Path<i64>,
     Query(choice): Query<Choice>,
 ) -> Result<StatusCode> {
+    authorize_target(&actor, id)?;
     match choice.mode.as_str() {
         "" | "scheduled" => {
             actor

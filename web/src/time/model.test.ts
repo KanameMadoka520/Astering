@@ -15,6 +15,7 @@ import {
 	type Draft,
 } from './model'
 import { canTrack } from './gate'
+import { modules } from '../core/modules'
 vi.stubGlobal('location', { origin: 'http://127.0.0.1' })
 const sh = zoned('Asia/Shanghai')
 const record = normalize({
@@ -34,18 +35,20 @@ const form: Draft = {
 	live: false,
 }
 
-describe('Time feature entitlement', () => {
-	it('requires the real feature and signed-in member for every entry', () => {
-		expect(canTrack(true, ['time_tracking'])).toBe(false)
-		expect(canTrack(false, null)).toBe(false)
-		expect(canTrack(false, ['admin_panel'])).toBe(false)
-		expect(canTrack(false, ['time_tracking'])).toBe(true)
+describe('Time tracking module', () => {
+	it('requires the Astering module and a signed-in member', () => {
+		const enabled = modules({ astering_modules: ['time_tracking'] })
+		expect(canTrack(true, enabled)).toBe(false)
+		expect(canTrack(false, modules(null))).toBe(false)
+		expect(canTrack(false, modules({ astering_modules: ['administration'] }))).toBe(false)
+		expect(canTrack(false, modules({ enabled_pro_features: ['time_tracking'] }))).toBe(false)
+		expect(canTrack(false, enabled)).toBe(true)
 	})
 	it('fails closed immediately when revoked even for a stale open panel', async () => {
 		const { entries, save, timer, stop } = await import('./service')
 		const s = {
 			check() {},
-			cache: { getQueryData: () => ({ enabled_pro_features: [] }) },
+			cache: { getQueryData: () => ({ astering_modules: [], enabled_pro_features: ['time_tracking'] }) },
 			user: { id: 7 },
 		} as unknown as import('../core/session').Session
 		const p = { signal: new AbortController().signal }
