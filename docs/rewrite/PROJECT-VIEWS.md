@@ -43,9 +43,25 @@
 
 `project-views-privacy-extra2` 在候选 1366 英文和模拟触屏 320 中文各跑列表和看板，退出 0。浏览器内账户按钮无法取得焦点，搜索和工作台快捷键无动作。另一会话修改已打开任务时，预览仍只显示示例，退出后读回新标题。320 看板用显示设置启动，返回后焦点回到显示设置。浏览器没有发出导出请求。断言针对网页视口，浏览器工具栏、操作系统录屏、实体设备及其他引擎未测。[双版预览断言](../../web/tests/project-views-flows.mjs) · [候选看板和列表断言](../../web/tests/ui-parity-privacy.mjs)
 
+## 项目目录
+
+`project-views-catalogue-base3` 在真实 .81 完成所有断言。旧候选首次打开空目录只有通用提示，且只有归档开关，首次加载把已完成项目列在活动项目中。保留了 `candidate/catalogue-without-empty-state-1440.png` 和 `candidate/catalogue-without-status-1440.png`。
+
+`project-views-catalogue-final2` 双版均退出 0。测试用两个独立合成账户、五个真实项目核对活动、完成、归档和全部计数。完成且归档的一项出现在两类，全部只计一次。确认空目录与无匹配结果不同、子项目显示可见父项、按项目代号搜索、清除筛选后恢复全部，刷新仍保留所选状态。320 单列实测无横向溢出。共享读取的父项和子项都出现在读者目录；直接修改被服务端以 403 拒绝，撤销父项共享后重载两项均消失。候选按账户保存状态偏好，搜索文字仍只存在于本标签页内存。候选的六项项目目录单测和 Svelte 零错误零警告见 `project-views-catalogue-build1`。[目录实现](../../web/src/workspace/Library.svelte)
+
+## 视图管理
+
+`project-views-layouts-base2` 的 .81 通过键盘上移、刷新、下移、只读名单与删除。旧候选显示位置数字输入，缺少相邻调整按钮，留图 `candidate/layouts-without-adjacent-move-1440.png`。两版排序写入分别使用原 PUT 和候选带修订条件的 PATCH。
+
+`project-views-layouts-final1` 双版退出 0。管理员在桌面用 Enter 上移，刷新后顺序保持。候选 390 点击下移时，代理先让 Rust 实际写入，再把回执替换为 503。界面要求重读，原按钮在此期间不能再次提交。人工重读确认为原顺序，无重放。两个版本均让 390 读者看到实际视图，服务端拒绝该读者改名。管理员删除视图后实际任务仍保留。候选在移动前保留手填位置的入口，旧版管理页的拖动手柄未复演。16 项视图单测和 Svelte 零错误零警告见 `project-views-layouts-build1`。[视图管理实现](../../web/src/views/Layouts.svelte)
+
+## 项目背景
+
+`project-views-background-final5` 双版 Chromium 1440 和 390 像素均通过。从项目菜单进入设置，上传本机合成 PNG，实际背景接口回读的字节与文件一致。关闭设置后重载项目，项目背景仍可见。进入目录后确认旧版卡片背景、新版展开的项目预览均显示该图片。实际移除后，两个页面重新打开均没有旧背景，项目接口也不再返回背景信息。候选确认框取消时原图仍可见。移除前后的截图为 `background-{before,after}-removal-{1440,390}.png`。首次脚本的旧关闭按钮定位过宽，随后也误选了目录中多个项目标题；最终使用页脚按钮和真实项目标题。图片来源是本机上传，外部图源另见[媒体流程](MEDIA-FLOWS.md)。
+
 ## 复验方式
 
-已准备隔离实验室、gate138 和候选生产构建后，在仓库根执行。下列目标目录应尚不存在。可选择 `table`、`list`、`gantt` 或 `privacy`。仅复验一版可加 `--version legacy` 或 `--version candidate`。
+已准备隔离实验室、gate138 和候选生产构建后，在仓库根执行。下列目标目录应尚不存在。可选择 `table`、`list`、`gantt`、`privacy`、`catalogue`、`background` 或 `layouts`。仅复验一版可加 `--version legacy` 或 `--version candidate`。
 
 ```bash
 export ASTERING_TEST_PROFILE=gate138

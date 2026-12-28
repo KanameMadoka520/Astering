@@ -5,6 +5,7 @@ import { between } from './order'
 import { hierarchy, groupRows } from '../board/hierarchy'
 import { connections, plot } from './relations'
 import { localParents, pageTasks, parentInfo, projectLabel } from './tree'
+import { movedPosition } from './layouts'
 
 describe('Project views', () => {
 	it('keeps list order separate from table, grouping and explicit legacy links', () => {
@@ -192,6 +193,17 @@ describe('Project views', () => {
 		expect(between(tasks[0], tasks, 2, undefined, { id: 6, position: 60 })).toBe(55)
 		expect(between(tasks[1], tasks, 1)).toBeUndefined()
 		expect(between(tasks[1], tasks, 0, { id: 5, position: 30 })).toBeUndefined()
+	})
+	it('moves a project view between actual neighbors without colliding on tied or exhausted positions', () => {
+		const views = [100, 200, 300, 400].map((position, index) => ({ id: index + 1, position }))
+		expect(movedPosition(views, 2, -1)).toBe(150)
+		expect(movedPosition(views, 1, 1)).toBe(350)
+		expect(movedPosition(views, 1, -1)).toBe(0)
+		expect(movedPosition(views, 2, 1)).toBe(500)
+		expect(movedPosition(views, 0, -1)).toBeUndefined()
+		expect(
+			movedPosition([{ position: 1 }, { position: 1 + Number.EPSILON }, { position: 3 }], 2, -1),
+		).toBeUndefined()
 	})
 })
 

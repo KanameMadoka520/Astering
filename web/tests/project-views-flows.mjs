@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chromium, firefox, webkit, expect as baseExpect } from '@playwright/test'
 
@@ -686,8 +687,337 @@ async function privacy() {
 	}
 }
 
+async function catalogue() {
+	const owner = await actor(1440, 'catalogue-owner')
+	const visitor = await actor(320, 'catalogue-viewer')
+	const { p, press, shot, create, send, read } = owner
+	const catalog = p.locator(legacy ? '.project-overview' : 'main')
+	const statusFilter = catalog.getByRole('group', { name: 'Project status', exact: true })
+	const option = (name) => statusFilter.getByRole('button', { name: new RegExp('^' + name) })
+	const cards = catalog.locator(legacy ? '.project-grid .project-card' : 'article[data-row]')
+	const card = ({ id }) => cards.filter({
+		has: p.locator('a[href="/projects/' + id + '"], a[href^="/projects/' + id + '/"]'),
+	})
+	const empty = catalog.locator('[data-empty="no-projects"]')
+	await openPage(p, base + '/projects', p.getByRole('heading', { name: /^Projects/ }))
+	const emptyState = await empty.waitFor({ state: 'visible', timeout: 2200 }).then(() => true, () => false)
+	if (emptyState) {
+		await expect(empty).toContainText('No projects yet')
+		await expect(statusFilter).toHaveCount(0)
+		await expect(catalog.getByText('No projects match the current search and status.')).toHaveCount(0)
+		const newProject = catalog.getByRole(legacy ? 'link' : 'button', { name: 'New project', exact: true }).last()
+		await press(newProject)
+		if (legacy) await expect(p).toHaveURL(/\/projects\/new/)
+		else await expect(p.getByRole('dialog', { name: 'Create project', exact: true })).toBeVisible()
+	} else {
+		await shot('catalogue-without-empty-state')
+		console.log(version, 'empty directory lacks the distinct welcome state')
+	}
+	const active = await create('/projects', { title: 'Catalog active parent' })
+	const child = await create('/projects', { title: 'Catalog active child', parent_project_id: active.id })
+	const finished = await create('/projects', { title: 'Catalog garden plan', identifier: 'GRDN' })
+	const archived = await create('/projects', { title: 'Catalog tax archive' })
+	const both = await create('/projects', { title: 'Catalog finished and archived' })
+	for (const row of [finished, both]) {
+		await create('/projects/' + row.id + '/completion', { completed: true })
+		assert.equal((await read('/projects/' + row.id)).is_completed, true)
+	}
+	for (const row of [archived, both]) {
+		await send('/projects/' + row.id, {
+			method: 'PATCH', data: [{ op: 'replace', path: '/is_archived', value: true }],
+		})
+		assert.equal((await read('/projects/' + row.id)).is_archived, true)
+	}
+	await openPage(p, base + '/projects', card(active))
+	await expect(card(active)).toBeVisible()
+	if (!legacy && !(await statusFilter.isVisible())) {
+		await shot('catalogue-without-status')
+		console.log(version, 'archive toggle only; finished project visible under initial filter', await card(finished).isVisible())
+	}
+	await expect(option('Active')).toHaveAttribute('aria-pressed', 'true')
+	await expect(cards).toHaveCount(2)
+	await expect(card(child)).toContainText('Catalog active parent')
+	for (const [label, count] of [['Active', '2'], ['Completed', '2'], ['Archived', '2'], ['All', '5']]) {
+		await expect(option(label).locator(legacy ? '.segment-count' : '.status-count')).toHaveText(count)
+	}
+	await expect(catalog.getByText(/both completed and archived/)).toBeVisible()
+	await press(option('Completed'))
+	await expect(cards).toHaveCount(2)
+	await expect(card(finished).getByText('Completed', { exact: true })).toBeVisible()
+	await expect(card(both)).toBeVisible()
+	await press(option('Archived'))
+	await expect(cards).toHaveCount(2)
+	await expect(card(archived).getByText('Archived', { exact: true })).toBeVisible()
+	await expect(card(both)).toBeVisible()
+	await press(option('All'))
+	await expect(cards).toHaveCount(5)
+	const search = catalog.getByRole('searchbox', { name: 'Search projects' })
+	await search.fill('grdn')
+	await expect(cards).toHaveCount(1)
+	await expect(card(finished)).toBeVisible()
+	await press(option('Active'))
+	await search.fill('tax')
+	await expect(catalog.getByText('No projects match the current search and status.')).toBeVisible()
+	await press(catalog.getByRole('button', { name: 'Clear Filters', exact: true }))
+	await expect(search).toHaveValue('')
+	await expect(option('All')).toHaveAttribute('aria-pressed', 'true')
+	await expect(cards).toHaveCount(5)
+	await p.setViewportSize({ width: 320, height: 800 })
+	await p.reload()
+	await expect(option('All')).toHaveAttribute('aria-pressed', 'true')
+	await expect(cards).toHaveCount(5)
+	const cardLefts = await cards.evaluateAll((elements) =>
+		elements.map((element) => Math.round(element.getBoundingClientRect().left)))
+	assert.equal(new Set(cardLefts).size, 1)
+	assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+	if (!legacy) {
+		for (const label of ['Active', 'Completed', 'Archived', 'All'])
+			assert.ok((await option(label).boundingBox()).height >= 44)
+	}
+	await shot('catalogue-narrow')
+	await press(option('Active'))
+	await p.reload()
+	await expect(option('Active')).toHaveAttribute('aria-pressed', 'true')
+	await expect(cards).toHaveCount(2)
+	assert.ok(emptyState)
+	const activePath = '/projects/' + active.id
+	await create(activePath + '/users', { username: 'catalogue-viewer', permission: 0 })
+	const shared = visitor.p.locator(legacy ? '.project-grid .project-card' : 'main article[data-row]')
+	await openPage(visitor.p, base + '/projects', shared.first())
+	await expect(shared).toHaveCount(2)
+	await expect(shared.filter({ hasText: 'Catalog active child' })).toBeVisible()
+	await expect(visitor.p.locator('main')).not.toContainText('Catalog garden plan')
+	await visitor.send(activePath, {
+		method: 'PATCH', status: 403,
+		data: [{ op: 'replace', path: '/title', value: 'Forbidden title' }],
+	})
+	await send(activePath + '/users/catalogue-viewer', { method: 'DELETE', status: 204 })
+	await visitor.p.reload()
+	await expect(visitor.p.locator('[data-empty="no-projects"]')).toBeVisible()
+	await expect(shared).toHaveCount(0)
+	await expect(visitor.p.locator('main')).not.toContainText('Catalog active parent')
+	await visitor.shot('catalogue-revoked')
+	await owner.ctx.close()
+	await visitor.ctx.close()
+	console.log(version, 'catalogue empty, four statuses and counts, overlap, identifier, persistent clear, 320 layout and real reader revocation PASS')
+}
+
+async function background() {
+	for (const width of [1440, 390]) {
+		const owner = await actor(width, 'reader')
+		const { p, press, shot, send, read } = owner
+		const name = 'Catalog background ' + width
+		const { path, view } = await project(owner, name)
+		const record = p.locator(legacy ? '.project-grid .project-card' : 'main article[data-row]')
+			.filter({ has: p.getByRole('link', { name: new RegExp(name) }) })
+		const live = legacy ? p.locator('.app-container-background') : p.locator('.backdrop-picture img')
+		const title = legacy
+			? p.getByRole('heading', { name, exact: true })
+			: p.locator('main .ba-project').filter({ hasText: name })
+		const settings = legacy ? p.locator('.project-background-setting') : p.getByRole('heading', { name: 'Project background', exact: true })
+		const showSettings = async () => {
+			if (legacy) {
+				await press(p.locator('.project-title-dropdown .project-title-button'))
+			} else await press(p.getByRole('button', { name: 'Project actions', exact: true }))
+			await press(p.locator('a[href="' + path + '/settings/background"]'))
+			await expect(settings).toBeVisible()
+		}
+		const openCatalog = async () => {
+			await p.goto(base + '/projects')
+			await expect(record).toBeVisible()
+		}
+		const isImage = async (target) => {
+			await expect(target).toBeVisible()
+			await expect.poll(() => target.evaluate((img) => img.complete && img.naturalWidth > 0)).toBe(true)
+		}
+		const imageFixture = await readFile(new URL('../../frontend/tests/fixtures/image-blue.png', import.meta.url))
+		const file = { name: 'image-blue.png', mimeType: 'image/png', buffer: imageFixture }
+		await openPage(p, base + view('list'), title)
+		await showSettings()
+		const uploaded = p.waitForResponse((response) =>
+			response.request().method() === 'PUT' &&
+			new URL(response.url()).pathname === '/api/v2' + path + '/backgrounds/upload')
+		if (legacy) {
+			await settings.locator('input[type="file"]').setInputFiles(file)
+			await press(p.getByRole('dialog', { name: 'Choose how to upload images' }).getByRole('button', { name: 'Upload images', exact: true }))
+		} else {
+			await p.getByLabel('Image file').setInputFiles(file)
+			await expect(p.getByRole('img', { name: 'Selected image' })).toBeVisible()
+			await press(p.getByRole('button', { name: 'Apply background', exact: true }))
+		}
+		assert.ok((await uploaded).ok(), 'background upload')
+		const fetched = await send(path + '/background')
+		assert.deepEqual(await fetched.body(), imageFixture)
+		if (legacy) {
+			await expect(live).toHaveClass(/is-visible/)
+			await expect(live).toHaveCSS('background-image', /url\(/)
+			await press(settings.locator('footer.card-footer').getByRole('button', { name: 'Close', exact: true }))
+			await expect(settings).toBeHidden()
+		} else {
+			await expect(p.getByText('Background updated.', { exact: true })).toBeVisible()
+			await press(p.getByRole('button', { name: 'Back to project', exact: true }))
+		}
+		const matchingView = new RegExp(path + '/[0-9]+$')
+		await expect(p).toHaveURL(matchingView)
+		await p.reload()
+		await expect(title).toBeVisible()
+		if (legacy) await expect(live).toHaveCSS('background-image', /url\(/)
+		else await isImage(live)
+		await openCatalog()
+		const preview = p.locator('main .cover img')
+		const expand = record.getByRole('button', { name: 'Preview ' + name, exact: true })
+		if (legacy) await expect(record.locator('.project-background')).toHaveCSS('background-image', /url\(/)
+		else {
+			await press(expand)
+			await isImage(preview)
+		}
+		await shot('background-before-removal')
+		await press(record.getByRole('link', { name: new RegExp(name) }))
+		await expect(title).toBeVisible()
+		await showSettings()
+		const removed = p.waitForResponse((response) =>
+			response.request().method() === 'DELETE' &&
+			new URL(response.url()).pathname === '/api/v2' + path + '/background')
+		if (legacy) await press(p.getByRole('button', { name: 'Remove Background', exact: true }))
+		else {
+			await press(p.getByRole('button', { name: 'Remove background', exact: true }))
+			const question = p.getByRole('dialog', { name: 'Remove this background?' })
+			await press(question.getByRole('button', { name: 'Cancel', exact: true }))
+			await expect(question).toHaveCount(0)
+			await isImage(p.getByRole('img', { name: 'Project background', exact: true }))
+			await press(p.getByRole('button', { name: 'Remove background', exact: true }))
+			await press(question.getByRole('button', { name: 'Confirm removal', exact: true }))
+		}
+		assert.ok((await removed).ok(), 'background removal')
+		if (legacy) await expect(live).toHaveCSS('background-image', 'none')
+		else {
+			await expect(p.getByText('Background removed.', { exact: true })).toBeVisible()
+			await expect(p.getByRole('img', { name: 'Project background', exact: true })).toHaveCount(0)
+			await press(p.getByRole('button', { name: 'Back to project', exact: true }))
+		}
+		await expect(p).toHaveURL(matchingView)
+		await p.reload()
+		await expect(title).toBeVisible()
+		if (legacy) await expect(live).toHaveCSS('background-image', 'none')
+		else await expect(live).toHaveCount(0)
+		await openCatalog()
+		if (legacy) await expect(record.locator('.project-background')).toHaveCSS('background-image', 'none')
+		else {
+			await press(expand)
+			await expect(p.locator('main .preview')).toBeVisible()
+			await expect(preview).toHaveCount(0)
+		}
+		assert.ok(!(await read(path)).background_information)
+		await shot('background-after-removal')
+		console.log(version, width, 'original background bytes, project and directory previews after upload and remove, reload PASS')
+		await owner.ctx.close()
+	}
+}
+
+async function layouts() {
+	const owner = await actor(1440, 'reader')
+	const viewer = await actor(390)
+	const { p, press, shot, create, send, read } = owner
+	const { path } = await project(owner, 'Lab view management')
+	const settings = base + path + '/settings/views'
+	const task = await create(path + '/tasks', { title: 'Task survives view removal' })
+	const alt = await create(path + '/views', { title: 'Survey view', view_kind: 'list' })
+	const update = path + '/views/' + alt.id
+	const order = async () => (await read(path)).views.map(({ id }) => id)
+	const starting = await order()
+	const altIndex = starting.indexOf(alt.id)
+	assert.ok(altIndex > 0)
+	const heading = p.getByRole('heading', { name: legacy ? 'Edit views' : /^Manage views/ })
+	await openPage(p, settings, heading)
+	await expect(heading).toBeVisible()
+	const up = p.getByRole('button', { name: 'Move Survey view up', exact: true })
+	const down = p.getByRole('button', { name: 'Move Survey view down', exact: true })
+	if (!legacy && !(await up.isVisible())) {
+		await shot('layouts-without-adjacent-move')
+		console.log(version, 'view list offers no adjacent move control; raw Position input', await p.getByLabel('Position', { exact: true }).isVisible())
+	}
+	await expect(up).toBeVisible()
+	const moves = []
+	p.on('request', (request) => {
+		if (new URL(request.url()).pathname === '/api/v2' + update &&
+			['PATCH', 'PUT', 'DELETE'].includes(request.method())) moves.push(request.method())
+	})
+	await up.focus()
+	await p.keyboard.press('Enter')
+	await expect.poll(order).toEqual(starting.toSpliced(altIndex - 1, 2, starting[altIndex], starting[altIndex - 1]))
+	const rows = p.locator(legacy ? '.table .view-title' : '[data-view-id] .entry')
+	await expect(rows.nth(altIndex - 1)).toContainText('Survey view')
+	assert.equal(moves.length, 1)
+	await p.setViewportSize({ width: 390, height: 800 })
+	await p.reload()
+	await expect(rows.nth(altIndex - 1)).toContainText('Survey view')
+	if (!legacy) {
+		assert.ok((await down.boundingBox()).height >= 44)
+		const onlyWrite = 'PATCH'
+		let realStatus
+		let obscure = true
+		await p.route('**/api/v2' + update, async (route) => {
+			if (!obscure || route.request().method() !== onlyWrite) return route.continue()
+			obscure = false
+			realStatus = (await route.fetch()).status()
+			await route.fulfill({ status: 503, json: { message: 'Lab gateway failed to return the response' } })
+		})
+		await press(down)
+		const alert = p.getByRole('alert').filter({ hasText: 'Could not confirm the change' })
+		await expect(alert).toBeVisible()
+		assert.equal(realStatus, 200)
+		await expect(down).toHaveAttribute('aria-disabled', 'true')
+		assert.equal(moves.length, 2)
+		await down.evaluate((button) => button.click())
+		assert.equal(moves.length, 2)
+		assert.deepEqual(await order(), starting)
+		await shot('layouts-unknown-receipt')
+		const refresh = p.waitForResponse((response) =>
+			response.request().method() === 'GET' &&
+			new URL(response.url()).pathname === '/api/v2/projects' && response.status() === 200)
+		await press(alert.getByRole('button', { name: 'Reload', exact: true }))
+		await refresh
+		await expect(alert).toHaveCount(0)
+		await expect(rows.nth(altIndex)).toContainText('Survey view')
+		await expect(down).toHaveAttribute('aria-disabled', 'true')
+	} else {
+		await press(down)
+		await expect.poll(order).toEqual(starting)
+		await expect(rows.nth(altIndex)).toContainText('Survey view')
+	}
+	const other = legacy
+		? viewer.p.locator('.table .view-title').filter({ hasText: 'Survey view' })
+		: viewer.p.getByRole('link', { name: 'Survey view', exact: true })
+	await create(path + '/users', { username: 'mapper', permission: 0 })
+	await openPage(viewer.p, settings, other)
+	await expect(other).toBeVisible()
+	await expect(viewer.p.getByRole('button', { name: 'Move Survey view up', exact: true })).toHaveCount(0)
+	await expect(viewer.p.getByRole('button', { name: legacy ? 'Create view' : 'New view', exact: true })).toHaveCount(0)
+	await viewer.send(update, {
+		method: 'PATCH', status: 403,
+		data: [{ op: 'replace', path: '/title', value: 'Forbidden view' }],
+	})
+	await viewer.shot('layouts-read-only')
+	if (legacy) {
+		await press(p.locator('.table tbody tr').filter({ hasText: 'Survey view' }).getByRole('button', { name: 'Delete this view', exact: true }))
+		const dialog = p.getByRole('dialog').filter({ hasText: 'Delete this view' })
+		await press(dialog.getByRole('button', { name: 'Do it!', exact: true }))
+	} else {
+		await press(p.locator('[data-view-id="' + alt.id + '"]').getByRole('button', { name: 'Survey view', exact: true }))
+		await press(p.getByRole('button', { name: 'Delete view', exact: true }))
+		const dialog = p.getByRole('dialog', { name: 'Delete view', exact: true })
+		await press(dialog.getByRole('button', { name: 'Delete permanently', exact: true }))
+		await expect(p.getByText('View removed. Project tasks are intact.', { exact: true })).toBeVisible()
+	}
+	await expect.poll(order).toEqual(starting.filter((id) => id !== alt.id))
+	assert.equal((await read('/tasks/' + task.id)).title, task.title)
+	await owner.ctx.close()
+	await viewer.ctx.close()
+	console.log(version, 'keyboard move, persistent order, 390 reader and denied direct edit, confirmed delete retains project task PASS')
+}
+
 try {
-	await { gantt, table, list, listperf, privacy }[suite]()
+	await { gantt, table, list, listperf, privacy, catalogue, background, layouts }[suite]()
 	assert.deepEqual(external, [])
 } finally {
 	await browser.close()

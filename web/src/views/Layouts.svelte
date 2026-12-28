@@ -19,7 +19,7 @@
 	import type { Lang } from '../board/types'
 	import { Failure, type Session } from '../core/session'
 	import { projectURL, type Navigation } from '../core/navigation.svelte'
-	import { initialize, kinds, persist, columns } from './layouts'
+	import { initialize, kinds, persist, columns, movedPosition } from './layouts'
 	import { labelFor } from './filters'
 	import Modal from '../drive/Modal.svelte'
 	let { nav, project, lang, session }: { nav: Navigation; project: Project; lang: Lang; session: Session } =
@@ -38,6 +38,7 @@
 	let snapshot = $state(untrack(() => JSON.stringify(form)))
 	let dirty = $derived(snapshot !== JSON.stringify(form))
 	let saving = $state(false),
+		needsReload = $state(false),
 		confirm = $state(false),
 		message = $state(''),
 		error = $state('')
@@ -45,9 +46,9 @@
 	let stale = $derived(
 		!!selected.id && (selectedIndex < 0 || views[selectedIndex].updated !== selected.updated),
 	)
+	let ready = $derived(can && !saving && !needsReload)
 	let canSave = $derived(
-		can &&
-			!saving &&
+		ready &&
 			!stale &&
 			(!selected.id || dirty) &&
 			!!form.title.trim() &&
@@ -74,7 +75,7 @@
 		confirm = false
 	}
 	function choose(view: ProjectView) {
-		if (!leave()) return
+		if (!ready || !leave()) return
 		load(view)
 		if (matchMedia('(max-width: 720px)').matches)
 			void tick().then(() => contents?.scrollIntoView({ block: 'start' }))
@@ -83,24 +84,39 @@
 		session.check()
 		await Promise.all(
 			[['projects'], ['views', pid], ['board', pid], ['columns', pid]].map((queryKey) =>
-				session.cache.invalidateQueries({ queryKey }),
+				session.cache.invalidateQueries({ queryKey }, { throwOnError: true }),
 			),
 		)
 		session.check()
 		await tick()
 	}
-	async function save(removing = false) {
-		if (!can || saving || stale || (!removing && !canSave) || (removing && (!selected.id || !confirm))) return
+	async function save(removing = false, ordering?: { view: ProjectView; position: number }) {
+		if (
+			!ready ||
+			(!ordering && (stale || (!removing && !canSave) || (removing && (!selected.id || !confirm))))
+		)
+			return
 		saving = true
 		message = error = ''
+		let known = false
 		try {
 			const id = selected.id
-			if (removing) {
+			if (ordering) {
+				const { view, position } = ordering
+				const data = await persist(session, pid, view, { ...initialize(view), position })
+				known = true
+				session.check()
+				if (id === view.id) load(data)
+				await refresh()
+				message = zh ? '已调整视图顺序。' : 'View order updated.'
+			} else if (removing) {
 				await api.projectViewsDelete({
 					client: session.client,
 					signal: session.signal,
 					path: { project: pid, view: id! },
 				})
+				known = true
+				session.check()
 				confirm = false
 				const next = views.find((v) => v.id !== id)
 				load(next ?? {})
@@ -108,21 +124,29 @@
 				message = zh ? '已删除视图，项目任务保留。' : 'View removed. Project tasks are intact.'
 			} else {
 				const data = await persist(session, pid, selected, form)
+				known = true
+				session.check()
 				load(data)
 				await refresh()
 				message = zh ? '已保存视图' : 'View saved'
 			}
 		} catch (e) {
-			error =
-				e instanceof Failure && e.status === 409
+			if (session.signal.aborted) return
+			const status = e instanceof Failure ? e.status : undefined
+			needsReload = known || status !== 422
+			error = known
+				? zh
+					? '改动已保存，暂时无法刷新视图。重新读取后可继续。'
+					: 'Change saved. Could not refresh the views. Reload before continuing.'
+				: status === 409
 					? zh
 						? '其他成员已修改视图，请重新读取。'
 						: 'View changed. Reload first.'
-					: e instanceof Failure && e.status === 403
+					: status === 403
 						? zh
 							? '当前账户没有管理权限。'
 							: 'You no longer have permission.'
-						: e instanceof Failure && e.status === 422
+						: status === 422
 							? zh
 								? '请检查视图名称和筛选表达式。'
 								: 'Check the name and filters.'
@@ -134,14 +158,31 @@
 			saving = false
 		}
 	}
+	function move(view: ProjectView, index: number, offset: -1 | 1) {
+		if (!ready || dirty) return
+		const position = movedPosition(views, index, offset)
+		if (position !== undefined) void save(false, { view, position })
+	}
 	function swap(i: number, j: number) {
 		const row = form.columns.splice(i, 1)[0]
 		form.columns.splice(j, 0, row)
 	}
 	async function reload() {
 		if (!leave()) return
-		await refresh()
-		load(views.find((v) => v.id === selected.id) ?? views[0] ?? {})
+		saving = true
+		try {
+			await refresh()
+			load(views.find((v) => v.id === selected.id) ?? views[0] ?? {})
+			needsReload = false
+		} catch {
+			if (session.signal.aborted) return
+			needsReload = true
+			error = zh
+				? '未能重新读取视图。请检查连接并重试。'
+				: 'Could not reload the views. Check the connection and try again.'
+		} finally {
+			saving = false
+		}
 	}
 </script>
 
@@ -160,26 +201,52 @@
 					? '只有项目管理员可以编辑未归档项目的视图。'
 					: 'Only project admins can edit views of active projects.'}
 			</p>
-		{:else}
-			<div class="spread">
-				<aside aria-label={zh ? '项目视图' : 'Project views'}>
-					{#each views as v, i (v.id)}
-						{const Icon = $derived(icons[v.view_kind ?? 'list'])}
-						<button
-							class="entry"
-							aria-pressed={selected.id === v.id}
-							disabled={saving}
-							onclick={() => choose(v)}
-						>
-							<small>{String(i + 1).padStart(2, '0')}</small><Icon size={18} /><span>
-								{labelFor(v, lang)}
-							</span>
-						</button>
-					{/each}
-					<button class="action primary" disabled={saving} onclick={() => choose({})}>
+		{/if}
+		<div class="spread">
+			<aside aria-label={zh ? '项目视图' : 'Project views'}>
+				{#each views as v, i (v.id)}
+					{const Icon = $derived(icons[v.view_kind ?? 'list'])}
+					{const title = $derived(labelFor(v, lang))}
+					{#if can}
+						<div class="view-row" data-view-id={v.id}>
+							<button
+								class="entry"
+								aria-pressed={selected.id === v.id}
+								disabled={!ready}
+								onclick={() => choose(v)}
+							>
+								<Icon size={18} /><span>{title}</span>
+							</button>
+							<button
+								class="action move"
+								aria-label={zh ? '上移 ' + title : 'Move ' + title + ' up'}
+								aria-disabled={!ready || dirty || movedPosition(views, i, -1) === undefined}
+								onclick={() => move(v, i, -1)}
+							>
+								<ArrowUp size={16} />
+							</button>
+							<button
+								class="action move"
+								aria-label={zh ? '下移 ' + title : 'Move ' + title + ' down'}
+								aria-disabled={!ready || dirty || movedPosition(views, i, 1) === undefined}
+								onclick={() => move(v, i, 1)}
+							>
+								<ArrowDown size={16} />
+							</button>
+						</div>
+					{:else}
+						<a class="entry" href={'/projects/' + pid + '/' + v.id} data-view-id={v.id}>
+							<Icon size={18} /><span>{title}</span>
+						</a>
+					{/if}
+				{/each}
+				{#if can}
+					<button class="action primary" disabled={!ready} onclick={() => choose({})}>
 						<Plus size={18} />{zh ? '新建视图' : 'New view'}
 					</button>
-				</aside>
+				{/if}
+			</aside>
+			{#if can}
 				<form
 					bind:this={contents}
 					onsubmit={(e) => {
@@ -354,7 +421,7 @@
 						{#if selected.id}<button
 								class="action remove"
 								type="button"
-								disabled={stale || saving}
+								disabled={stale || !ready}
 								onclick={() => (confirm = true)}
 							>
 								<Trash2 size={16} />{zh ? '删除视图' : 'Delete view'}
@@ -364,8 +431,8 @@
 						</button>
 					</footer>
 				</form>
-			</div>
-		{/if}
+			{/if}
+		</div>
 	</div>
 </section>
 {#if confirm}
@@ -385,7 +452,7 @@
 			<button class="action" disabled={saving} onclick={() => (confirm = false)}>
 				{zh ? '取消' : 'Cancel'}
 			</button>
-			<button class="action solid" disabled={saving || stale} onclick={() => save(true)}>
+			<button class="action solid" disabled={!ready || stale} onclick={() => save(true)}>
 				{zh ? '确认删除视图' : 'Delete permanently'}
 			</button>
 		{/snippet}
@@ -456,6 +523,20 @@
 		text-align: start;
 		font-size: 0.925rem;
 		border-left: 4px solid transparent;
+	}
+	.view-row {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) repeat(2, 44px);
+	}
+	.view-row .entry :global(svg) {
+		flex: none;
+	}
+	.move {
+		padding: 0;
+		min-block-size: 44px;
+	}
+	.move[aria-disabled='true'] {
+		opacity: 0.45;
 	}
 	.entry[aria-pressed='true'] {
 		background: var(--dim);

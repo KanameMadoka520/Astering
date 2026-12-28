@@ -10,11 +10,12 @@ import subprocess
 from browser_apps import app_copy, terminate
 from browser_env import browser_env
 from restore import ROOT, verify_lab
+from traffic_http import sql
 
 
 def main():
     options = argparse.ArgumentParser(description=__doc__)
-    options.add_argument('suite', choices=('gantt', 'table', 'list', 'listperf', 'privacy'))
+    options.add_argument('suite', choices=('gantt', 'table', 'list', 'listperf', 'privacy', 'catalogue', 'background', 'layouts'))
     options.add_argument('output', type=Path)
     options.add_argument('web', type=Path)
     options.add_argument('--version', choices=('both', 'legacy', 'candidate'), default='both')
@@ -37,6 +38,13 @@ def main():
         folder = output / version
         folder.mkdir()
         with app_copy(version, web) as (origin, db):
+            if args.suite == 'catalogue':
+                assert sql(db, """WITH created AS (
+                    INSERT INTO users(username,password,email,issuer,language,created,updated)
+                    SELECT fixture.username,seed.password,fixture.username || '@example.test','local','en',now(),now()
+                    FROM (VALUES ('catalogue-owner'),('catalogue-viewer')) AS fixture(username)
+                    CROSS JOIN users AS seed WHERE seed.username='reader' RETURNING 1
+                ) SELECT count(*) FROM created""") == '2'
             env = browser_env(lab, args.engine)
             env.update(LAB_ORIGIN=origin, LAB_DATABASE=db, APP_EVIDENCE=str(folder), APP_VERSION=version,
                        APP_VIEWS_CASE=args.suite, APP_VIEWS_OBSERVE='1' if args.observe else '0',

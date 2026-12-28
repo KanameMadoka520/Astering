@@ -3,6 +3,20 @@ import * as api from '@sdk/sdk.gen'
 import type { Session } from '../core/session'
 
 export const kinds = ['kanban', 'list', 'table', 'gantt'] as const
+export function movedPosition(views: ProjectView[], index: number, offset: -1 | 1) {
+	const target = index + offset
+	if (index < 0 || index >= views.length || target < 0 || target >= views.length) return undefined
+	const before = views[offset < 0 ? target - 1 : target]?.position
+	const after = views[offset < 0 ? target : target + 1]?.position
+	const position =
+		before === undefined ? (after ?? 0) - 100 : after === undefined ? before + 100 : before / 2 + after / 2
+	if (
+		Number.isFinite(position) &&
+		(before === undefined || position > before) &&
+		(after === undefined || position < after)
+	)
+		return position
+}
 export function initialize(view: ProjectView, last = 0) {
 	return {
 		title: view.title ?? '',

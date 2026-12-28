@@ -1,9 +1,19 @@
 <script lang="ts">
 	import { openView } from '../core/viewLoader'
 	import { onMount, untrack } from 'svelte'
-	import { catalogPlace, saveCatalog, catalogRows, sectionSize } from './catalog'
+	import {
+		catalogPlace,
+		saveCatalog,
+		catalogRows,
+		catalogStats,
+		projectStatuses,
+		readProjectStatus,
+		sectionSize,
+		writeProjectStatus,
+		type ProjectStatus,
+	} from './catalog'
 
-	import { Archive, Plus, ArrowUpRight, Search, Star, ChevronRight } from '@lucide/svelte'
+	import { Plus, ArrowUpRight, Search, Star, ChevronRight } from '@lucide/svelte'
 	import { hasImage } from '../backdrops/model'
 	import { recentProjects } from '../settings/preferred'
 	import { projectURL, type Navigation } from '../core/navigation.svelte'
@@ -25,10 +35,17 @@
 	const restore = untrack(() => catalogPlace(session, projects, compact))
 	let text = $state(restore?.text ?? ''),
 		pinned = $state(restore?.pinned ?? false),
-		archived = $state(restore?.archived ?? false),
+		status = $state(restore?.status ?? untrack(() => readProjectStatus(session.user.id))),
 		preview = $state<number | null>(null)
 	let zh = $derived(lang === 'zh-CN')
-	let shown = $derived(catalogRows(projects, archived, pinned, text))
+	let statuses = $derived(
+		zh
+			? { active: '进行中', completed: '已完成', archived: '已归档', all: '全部' }
+			: { active: 'Active', completed: 'Completed', archived: 'Archived', all: 'All' },
+	)
+	let shown = $derived(catalogRows(projects, status, pinned, text))
+	let stats = $derived(catalogStats(projects))
+	let names = $derived(new Map(projects.map((project) => [project.id, project.title])))
 	let root = $state<HTMLElement>()
 	let guide = $state<HTMLElement>()
 	let markers: NodeListOf<HTMLElement> | undefined
@@ -142,8 +159,18 @@
 	function link(e: MouseEvent, url: string, id?: number) {
 		if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return
 		e.preventDefault()
-		if (id) saveCatalog(session, { id, text, archived, pinned, compact, recent })
+		if (id) saveCatalog(session, { id, text, status, pinned, compact, recent })
 		nav.go(url)
+	}
+	function selectStatus(next: ProjectStatus) {
+		status = next
+		preview = null
+		if (!session.guest && !session.signal.aborted) writeProjectStatus(next, session.user.id)
+	}
+	function clearFilters() {
+		text = ''
+		pinned = false
+		selectStatus('all')
 	}
 </script>
 
@@ -174,44 +201,50 @@
 				<button class="action primary" onclick={() => (editing = 'create')}>
 					<Plus size={18} />{zh ? '新建项目' : 'New project'}
 				</button>
-				<label>
-					<Search size={16} /><input
-						type="search"
-						bind:value={text}
-						placeholder={zh ? '项目名、编号或 #ID' : 'Name, code or #ID'}
-						aria-label={zh ? '搜索项目' : 'Search projects'}
-					/>
-				</label>
-				<button
-					class="action"
-					aria-pressed={archived}
-					onclick={() => {
-						archived = !archived
-						preview = null
-					}}
-				>
-					<Archive size={16} />{zh ? '已归档' : 'Archived'}
-				</button>
-				<button class="action" aria-pressed={pinned} onclick={() => (pinned = !pinned)}>
-					<Star size={16} />{zh ? '仅收藏' : 'Favorites'}
-				</button>
+				{#if projects.length}
+					<label>
+						<Search size={16} /><input
+							type="search"
+							bind:value={text}
+							placeholder={zh ? '项目名、编号或 #ID' : 'Name, code or #ID'}
+							aria-label={zh ? '搜索项目' : 'Search projects'}
+						/>
+					</label>
+					<button class="action" aria-pressed={pinned} onclick={() => (pinned = !pinned)}>
+						<Star size={16} />{zh ? '仅收藏' : 'Favorites'}
+					</button>
+				{/if}
 			</div>
 		</header>
+		{#if projects.length}
+			<div class="statuses" role="group" aria-label={zh ? '项目状态' : 'Project status'}>
+				{#each projectStatuses as option}
+					<button class="action" aria-pressed={status === option} onclick={() => selectStatus(option)}>
+						{statuses[option]} <span class="status-count">{stats.counts[option]}</span>
+					</button>
+				{/each}
+			</div>
+			{#if stats.overlap}
+				<p class="status-help">
+					{zh
+						? '同时已完成和已归档的项目会计入两个分类。'
+						: 'Projects that are both completed and archived count in both filters.'}
+				</p>
+			{/if}
+		{/if}
 	{/if}
 	{#if !compact && !rows.length}
-		<p>
-			{text || pinned
-				? zh
-					? '没有符合筛选条件的项目。'
-					: 'No projects match these filters.'
-				: archived
-					? zh
-						? '还没有归档的项目。'
-						: 'No archived projects.'
-					: zh
-						? '创建一个项目，开始安排任务。'
-						: 'Create a project to plan your tasks.'}
-		</p>
+		{#if projects.length}
+			<div class="empty" data-empty="no-matches">
+				<p>{zh ? '没有项目符合当前搜索和状态。' : 'No projects match the current search and status.'}</p>
+				<button class="action" onclick={clearFilters}>{zh ? '清除筛选' : 'Clear Filters'}</button>
+			</div>
+		{:else}
+			<div class="empty" data-empty="no-projects">
+				<h2>{zh ? '还没有项目' : 'No projects yet'}</h2>
+				<p>{zh ? '创建一个项目，开始安排任务。' : 'Create a project to plan your tasks.'}</p>
+			</div>
+		{/if}
 	{/if}
 	{#if pages}
 		<nav bind:this={guide} aria-label={zh ? '按位置跳转' : 'Jump to projects'}>
@@ -251,6 +284,7 @@
 	{/if}
 	{#each rows as p, index (p.id)}
 		{const open = $derived(preview === p.id)}
+		{const parent = $derived(!compact && p.parent_project_id ? names.get(p.parent_project_id) : undefined)}
 		<article data-row={index} data-range={pages && index % sectionSize === 0 ? index : undefined}>
 			<button
 				class="icon-key expand"
@@ -272,9 +306,11 @@
 							{zh ? '默认' : 'Default'}
 						</small>{/if}{#if p.is_favorite}
 						<svg width="13" height="13" aria-hidden="true"><use href={'#' + key + '-star'} /></svg>{/if}
+					{#if parent}<small class="parent">{parent}</small>{/if}
 				</strong>
 				<span class="role">
 					{#if p.is_completed}<span class="milestone">{zh ? '已完成' : 'Completed'}</span>{/if}
+					{#if !compact && p.is_archived}<span class="milestone">{zh ? '已归档' : 'Archived'}</span>{/if}
 					{p.max_permission === 2
 						? zh
 							? '管理'
@@ -542,6 +578,33 @@
 		flex-wrap: wrap;
 		gap: 6px;
 		max-width: 100%;
+	}
+	.statuses {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+		margin-block: 0.6rem;
+	}
+	.statuses button {
+		min-block-size: 44px;
+	}
+	.status-count {
+		font-variant-numeric: tabular-nums;
+	}
+	.status-help,
+	.parent {
+		color: var(--muted);
+		font-size: 0.8rem;
+	}
+	.parent {
+		display: block;
+		font-weight: 400;
+	}
+	.empty {
+		padding-block: 1rem;
+	}
+	.empty p {
+		margin-block: 0.5rem;
 	}
 	label {
 		background: var(--surface);
