@@ -8,7 +8,7 @@ use crate::object::NamedJson;
 use crate::{
     Actor, Application, Problem, Result,
     access::Tx,
-    query::{Page, stamp},
+    query::{Page, snapshot_instant},
 };
 use axum::{
     Json,
@@ -37,6 +37,12 @@ async fn permitted(db: &mut PgConnection, actor: &Actor) -> Result<bool> {
     if !configured(actor.id()) {
         return Ok(false);
     }
+    eligible(db, actor).await
+}
+
+// A queued account deletion suspends both kinds of operational access.
+// The session itself remains usable to withdraw the deletion request.
+async fn eligible(db: &mut PgConnection, actor: &Actor) -> Result<bool> {
     Ok(sqlx::query_scalar(
         "SELECT EXISTS(SELECT FROM users WHERE id=$1 AND status=0 AND COALESCE(bot_owner_id,0)=0
          AND (deletion_scheduled_at IS NULL OR deletion_scheduled_at=TIMESTAMP '0001-01-01'))",
@@ -72,10 +78,7 @@ pub(super) async fn access(State(app): State<Application>, actor: Actor) -> Resu
 fn page(q: Option<&str>, max: u32) -> Result<Page> {
     let max = max.min(100);
     let mut p = Page::parse(q, max)?;
-    if p.number > 10_000_000 || p.get("per_page").parse::<u64>().is_ok_and(|v| v > 100) {
-        return Err(Problem::invalid());
-    }
-    if !p.params.contains_key("per_page") {
+    if p.get("per_page").is_empty() {
         p.size = i64::from(max.min(25));
         p.offset = (p.number - 1) * p.size;
     }
@@ -88,6 +91,11 @@ pub(super) async fn events(
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
     let page = page(q.as_deref(), app.0.page_max)?;
+    // The .81 journal has explicit query bounds. Account and usage lists
+    // instead cap a requested page size to the service maximum.
+    if page.number > 10_000_000 || page.get("per_page").parse::<u64>().is_ok_and(|v| v > 100) {
+        return Err(Problem::invalid());
+    }
     let target = match page.get("target_id") {
         "" => 0,
         s => s
@@ -110,19 +118,29 @@ pub(super) async fn events(
     for row in rows {
         total = row.try_get("total")?;
         if let Some(mut item) = row.try_get::<Option<Value>, _>("event")? {
-            item["created"] = stamp(row.try_get("created")?).into();
+            item["created"] = created(row.try_get("created")?).into();
             items.push(item)
         }
     }
     Ok(page.response(&app, "PaginatedAccountAdminEvent", items, total))
 }
 
+fn created(value: Option<NaiveDateTime>) -> String {
+    value.map_or_else(
+        || "0001-01-01T00:00:00Z".into(),
+        |v| snapshot_instant(v.and_utc()),
+    )
+}
+
+type Target = std::result::Result<Path<i64>, axum::extract::rejection::PathRejection>;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Revoke {
     confirm_username: String,
-    #[serde(default)]
-    reason: String,
+    reason: Option<String>,
+    #[serde(rename = "$schema")]
+    _schema: Option<serde::de::IgnoredAny>,
 }
 
 #[derive(Deserialize)]
@@ -131,22 +149,23 @@ pub(super) struct Status {
     status: i32,
     expected_status: i32,
     confirm_username: String,
-    #[serde(default)]
-    reason: String,
+    reason: Option<String>,
+    #[serde(rename = "$schema")]
+    _schema: Option<serde::de::IgnoredAny>,
 }
 
 pub(super) async fn status(
     State(app): State<Application>,
     actor: Actor,
-    Path(id): Path<i64>,
+    target: Target,
     NamedJson(body): NamedJson<Status>,
 ) -> Result<Json<Value>> {
     apply(
         &app,
         &actor,
-        id,
+        target,
         &body.confirm_username,
-        &body.reason,
+        body.reason.as_deref().unwrap_or_default(),
         Some((body.expected_status, body.status)),
     )
     .await
@@ -155,10 +174,18 @@ pub(super) async fn status(
 pub(super) async fn revoke(
     State(app): State<Application>,
     actor: Actor,
-    Path(id): Path<i64>,
+    target: Target,
     NamedJson(body): NamedJson<Revoke>,
 ) -> Result<Json<Value>> {
-    apply(&app, &actor, id, &body.confirm_username, &body.reason, None).await
+    apply(
+        &app,
+        &actor,
+        target,
+        &body.confirm_username,
+        body.reason.as_deref().unwrap_or_default(),
+        None,
+    )
+    .await
 }
 
 #[derive(sqlx::FromRow)]
@@ -209,17 +236,18 @@ impl User {
 async fn apply(
     app: &Application,
     actor: &Actor,
-    id: i64,
+    target: Target,
     confirmation: &str,
     reason: &str,
     update: Option<(i32, i32)>,
 ) -> Result<Json<Value>> {
-    if id <= 0 || !configured(actor.id()) {
-        return Err(FORBIDDEN);
+    let Path(id) = target.map_err(|_| Problem::invalid())?;
+    if id <= 0 || !(1..=250).contains(&confirmation.chars().count()) || reason.contains('\0') {
+        return Err(Problem::invalid());
     }
     if reason.chars().count() > 250 {
         return Err(Problem::Request(
-            StatusCode::BAD_REQUEST,
+            StatusCode::UNPROCESSABLE_ENTITY,
             0,
             "account_reason_too_long",
         ));
@@ -228,7 +256,7 @@ async fn apply(
         && (!matches!(status, 0 | 2) || !(0..=3).contains(&expected))
     {
         return Err(Problem::Request(
-            StatusCode::BAD_REQUEST,
+            StatusCode::UNPROCESSABLE_ENTITY,
             0,
             "account_status_invalid",
         ));
@@ -259,7 +287,7 @@ async fn apply(
     if !flags.revoke || (update.is_some() && !flags.status) {
         return Err(PROTECTED);
     }
-    if confirmation.is_empty() || confirmation != target.username {
+    if confirmation != target.username {
         return Err(Problem::Request(
             StatusCode::CONFLICT,
             0,
@@ -330,10 +358,20 @@ async fn apply(
          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id")
         .bind(me.id).bind(&me.username).bind(id).bind(&target.username).bind(action)
         .bind(target.status).bind(status).bind(sessions).bind(tokens).bind(reason.trim()).bind(now)
-        .fetch_one(&mut *tx).await?;
-    tx.commit().await?;
+        .fetch_one(&mut *tx).await.map_err(journal_error)?;
+    tx.commit().await.map_err(journal_error)?;
     app.0.usage.invalidate();
     Ok(app.envelope("AccountManagementResult",json!({
         "user_id":id,"status":status,"revoked_sessions":sessions,"revoked_api_tokens":tokens,"event_id":event
     })))
+}
+
+fn journal_error(error: sqlx::Error) -> Problem {
+    // Preserve storage diagnostics without exposing a reason, token or username.
+    let _ = Problem::from(error);
+    Problem::Request(
+        StatusCode::SERVICE_UNAVAILABLE,
+        0,
+        "account_operation_unavailable",
+    )
 }

@@ -3,7 +3,10 @@
 mod metadata;
 pub(crate) use metadata::AiUsage;
 
-use super::{Actor, Application, Page, Problem, Result, User, authorized, configured, stamp};
+use super::{
+    Actor, Application, Page, Problem, Result, User, authorized, configured, created, eligible,
+};
+use crate::query::stamp;
 use axum::{
     Json,
     extract::{RawQuery, State},
@@ -36,6 +39,7 @@ pub(crate) struct Usage {
 
 struct Snapshot {
     generation: u64,
+    last_event: i64,
     started: Instant,
     as_of: String,
     overview: Value,
@@ -58,8 +62,17 @@ impl Usage {
     async fn get(&self, app: &Application) -> Result<Arc<Snapshot>> {
         let mut slot = self.cache.lock().await;
         let generation = self.generation.load(Ordering::Acquire);
+        // A peer (including .81) can change status without invalidating our
+        // process-local cache. Read the journal head before collection so an
+        // intervening commit will invalidate this snapshot on the next read.
+        let last_event =
+            sqlx::query_scalar::<_, i64>("SELECT COALESCE(MAX(id),0) FROM account_admin_events")
+                .fetch_one(&app.0.pool)
+                .await
+                .map_err(|_| UNAVAILABLE)?;
         if let Some(cached) = slot.as_ref()
             && cached.generation == generation
+            && cached.last_event == last_event
             && cached.started.elapsed() < TTL
         {
             return Ok(cached.clone());
@@ -100,6 +113,7 @@ impl Usage {
             overview["snapshot_complete"] = (scanned == rows.len()).into();
             Ok::<_, Problem>(Arc::new(Snapshot {
                 generation,
+                last_event,
                 started,
                 as_of,
                 overview,
@@ -203,7 +217,7 @@ impl Account {
         item["is_instance_admin"] = u.is_admin.into();
         item["is_usage_admin"] = is_usage_admin(u, usage_ids).into();
         item["deletion_scheduled"] = u.deletion_scheduled_at.is_some().into();
-        item["created"] = stamp(self.created).into();
+        item["created"] = created(self.created).into();
         item["anomalies"] = json!(self.anomalies());
         item["ai_scan_complete"] = self.ai_scan_complete.into();
         if let Some(m) = current {
@@ -230,13 +244,19 @@ fn usage_ids() -> BTreeSet<i64> {
         .collect()
 }
 fn is_usage_admin(user: &User, ids: &BTreeSet<i64>) -> bool {
-    user.status == 0 && user.bot_owner_id == 0 && ids.contains(&user.id)
+    user.status == 0
+        && user.bot_owner_id == 0
+        && user.deletion_scheduled_at.is_none()
+        && ids.contains(&user.id)
 }
 
 pub(crate) async fn access(State(app): State<Application>, actor: Actor) -> Result<Json<Value>> {
+    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    let allowed = usage_ids().contains(&actor.id()) && eligible(&mut tx, &actor).await?;
+    tx.commit().await?;
     Ok(app.envelope(
         "SystemUsageAccessBodyBody",
-        json!({"can_view_usage":usage_ids().contains(&actor.id())}),
+        json!({"can_view_usage":allowed}),
     ))
 }
 
@@ -260,14 +280,15 @@ async fn gate(app: &Application, actor: &Actor, manage: bool) -> Result<super::T
     if manage {
         return authorized(app, actor).await;
     }
-    if !usage_ids().contains(&actor.id()) {
+    let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
+    if !usage_ids().contains(&actor.id()) || !eligible(&mut tx, actor).await? {
         return Err(Problem::Request(
             StatusCode::FORBIDDEN,
             0,
             "operational usage access is not granted",
         ));
     }
-    Ok(app.0.auth.begin_authorized(&actor.0).await?)
+    Ok(tx)
 }
 
 fn select(
@@ -288,7 +309,7 @@ fn select(
         "account_locked" => Some(3),
         _ => return Err(Problem::invalid()),
     };
-    if needle.chars().count() > 250
+    if page.get("q").chars().count() > 250
         || !matches!(order, "" | "asc" | "desc")
         || !matches!(
             role,
