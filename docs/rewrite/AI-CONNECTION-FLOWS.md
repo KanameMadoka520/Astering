@@ -9,6 +9,7 @@
 | W023、E160 | 两个独立账号使用 `/user/settings/mcp`。页面提供六种客户端说明，示例以环境变量和占位符引用密钥。新建表单必选 `mcp:access`，常用预设包含任务更新和用户查询。切换仅连接后精确加入 `tasks:read_one`。令牌签发后只显示一次，关闭及刷新后查询不再返回可用密钥。真实 `initialize`、`tools/list` 与 `tools/call` 仅能读取已授权任务，另一账号私有任务和写操作均被拒绝。撤销后原令牌失效。证据为 `mcp-ui-inbound1`（Chromium 320）和 `mcp-ui-inbound2`（Firefox 390）。 |
 | E166 | 同一账号测试已授权的私网 TLS 工具目录，分页得到两项工具。只读与高风险依据个人信任设置显示，响应中的合成服务密钥已脱敏。另一个账号看不到这条连接。另一个标签页可保存无密钥、停用的 Wallos 模板，该操作不会请求 Wallos。保留自定义连接草稿并明确刷新后可保存，也保留新添的模板。同一连接已被另页修改时，原草稿保留且禁止覆盖。证据为 `mcp-ui-external1`（Chromium 320）与 `mcp-ui-external2`（WebKit 390，追加同连接冲突）。 |
 | E166、W020 场景与工具权限 | 保存并使用个人默认场景，同一会话切换场景仍保留已选服务器，另一会话需自行选择。正式 Rust 执行链经两台隔离 TLS 服务，合成模型发现工具后获准调用一项明确受信的只读工具。另一项即使带有服务商的只读声明也未抵达工具执行。另一标签页修改已选连接后，发送时旧修订被 409 拒绝，草稿保留并提示重新勾选，服务端没有开启新的模型执行。证据为 `mcp-ui-conversation3`（Chromium 320）与 `mcp-ui-conversation-final`（WebKit 390，追加只读声明与硬刷新复验）。 |
+| E166 运行中撤销信任 | 合成模型经真实工具目录读取且仍在流式响应时，同一账号在第二标签页取消对工具 `first` 的免审信任。流继续提交该工具后，Rust 结束回合并记录 `MCP_CONNECTION_CHANGED`，没有执行记录。切换模板后旧修订继续被拒绝，稿件保留。显式勾选更新后的连接允许发送下一轮，但服务拒绝旧工具，即使工具目录仍自称只读。两轮合计没有任何 `tools/call` 到达 MCP 服务。证据为 `mcp-revoke-ui3`（Chromium 390，gate138）。 |
 
 ## 两个标签页保存同一份设置
 
@@ -18,7 +19,7 @@
 
 `tools/rewrite/lab run python3 -Bu tools/rewrite/private_models_ui.py <实验室构建目录> <证据目录> chromium 320 --suite editing` 复验模型设置。`--suite reproduce` 用于带有旧编辑器的构建，检查同一失败。`--suite grants` 复验服务重启及关闭共享策略，`--suite live-grant` 复验同一服务内的实时撤销及语音诊断。
 
-`tools/rewrite/lab run python3 -Bu tools/rewrite/mcp_ui.py <实验室构建目录> <证据目录> chromium 320 inbound` 复验入站 MCP。`external` 使用内部 HTTPS 绑定，`external-reproduce` 用于旧构建复现，`conversation` 运行模型与 MCP 的实际对话。每个证据目录由脚本创建，退出码与日志另行保留。
+`tools/rewrite/lab run python3 -Bu tools/rewrite/mcp_ui.py <实验室构建目录> <证据目录> chromium 320 inbound` 复验入站 MCP。`external` 使用内部 HTTPS 绑定，`external-reproduce` 用于旧构建复现，`conversation` 运行模型与 MCP 的实际对话，`revocation` 在流式对话中撤销真实 MCP 信任。每个证据目录由脚本创建，退出码与日志另行保留。
 
 ## 现有交互边界
 

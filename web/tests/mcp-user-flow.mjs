@@ -1,9 +1,22 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { chromium, expect, firefox, webkit } from '@playwright/test'
 
-const { base, password, output, engine, width, suite, task, inaccessible, provider, identity, chats } =
-	JSON.parse(readFileSync(0, 'utf-8'))
+const {
+	base,
+	password,
+	output,
+	engine,
+	width,
+	suite,
+	task,
+	inaccessible,
+	provider,
+	identity,
+	chats,
+	modelMode,
+	prompts,
+} = JSON.parse(readFileSync(0, 'utf-8'))
 assert.match(base, /^http:\/\/127\.0\.0\.1:[0-9]+$/)
 const browser = await { chromium, firefox, webkit }[engine].launch({
 	executablePath: process.env.BROWSER_PATH,
@@ -290,6 +303,66 @@ async function conversation() {
 		await button(page, 'Send').click()
 		return received
 	}
+	if (suite === 'revocation') {
+		const pending = await submitMessage(prompts[0])
+		assert.equal(pending.status(), 201)
+		await expect(page.getByText('The isolated model received the ledger directory.')).toBeVisible()
+		const card = settings.locator('article').filter({ hasText: 'Synthetic ledger' })
+		await button(card, 'Edit & test').click()
+		const edit = settings.locator('dialog[open]')
+		const removal = settings.waitForResponse(
+			(r) => r.url().endsWith('/api/v2/user/settings/tcy-ai/mcp') && r.request().method() === 'PUT',
+		)
+		await edit.locator('[data-mcp-reads]').fill('')
+		await edit.locator('[data-mcp-save]').click()
+		assert.equal((await removal).status(), 200)
+		await expect(edit).toHaveCount(0)
+		writeFileSync(modelMode, 'release-revocation')
+
+		let turn
+		const authorization = await pending.request().headerValue('authorization')
+		assert.ok(authorization)
+		await expect
+			.poll(async () => {
+				const record = await context.request.get(`${base}/api/v2/ai/conversations/${chats[0]}`, {
+					headers: { authorization },
+				})
+				assert.equal(record.status(), 200)
+				turn = (await record.json()).turns.at(-1)
+				return turn?.status
+			})
+			.toBe('failed')
+		assert.equal(turn.result.error_code, 'MCP_CONNECTION_CHANGED')
+		assert.equal(turn.result.operations?.length ?? 0, 0)
+		await expect(page.locator('.ar-viewport .ar-warning')).toContainText('MCP')
+		await expect(page.locator('.ar-draft .ar-waiting button').filter({ hasText: 'Retry' })).toHaveCount(0)
+		await chooseProfile.click()
+		await profileSelection.selectOption('plan')
+		await button(profile, 'Close').click()
+		const stale = await submitMessage(prompts[1])
+		assert.equal(stale.status(), 409)
+		await expect(composer).toHaveValue(prompts[1])
+
+		await chooseProfile.click()
+		if ((await remotePicker.getAttribute('aria-expanded')) === 'false') await remotePicker.click()
+		await expect(profile.locator('[data-changed-mcp]')).toBeVisible()
+		const row = profile.getByRole('checkbox', { name: /Synthetic ledger/ })
+		await row.uncheck()
+		await row.check()
+		await expect(profile.locator('[data-changed-mcp]')).toHaveCount(0)
+		await profileSelection.selectOption(template)
+		await button(profile, 'Close').click()
+		const retried = await submitMessage(prompts[1])
+		assert.equal(retried.status(), 201)
+		assert.deepEqual(retried.request().postDataJSON().mcp_server_ids, [identity])
+		await expect(page.getByText('The revoked ledger tool stayed locked.')).toBeVisible({ timeout: 25_000 })
+		console.log(
+			'PASS real in-flight MCP trust revocation and new turn denial after explicit reselection',
+			engine,
+			width,
+		)
+		return
+	}
 	const success = await submitMessage('Read the synthetic ledger.')
 	assert.equal(success.status(), 201)
 	assert.deepEqual(success.request().postDataJSON().mcp_server_ids, [identity])
@@ -345,7 +418,7 @@ async function conversation() {
 try {
 	if (suite === 'inbound') await inbound()
 	else if (suite === 'external' || suite === 'external-reproduce') await external()
-	else if (suite === 'conversation') await conversation()
+	else if (suite === 'conversation' || suite === 'revocation') await conversation()
 	else throw new Error('Unknown suite')
 	assert.deepEqual(errors, [])
 } finally {

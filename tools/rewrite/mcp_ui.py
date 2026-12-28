@@ -20,6 +20,7 @@ from roundtrip import clients
 from traffic_http import candidate, sql
 
 MCP = "/user/settings/tcy-ai/mcp"
+REVOKE_PROMPTS = ("Hold a discovered ledger tool for permission review.", "Try the formerly trusted ledger tool.")
 
 TOOL_TURN = """
         assert self.path == '/v1/chat/completions'
@@ -28,9 +29,11 @@ TOOL_TURN = """
         assert request['messages']
         messages = request['messages']
         prompts = [m['content'] for m in messages if m['role'] == 'user']
-        assert prompts[-1] in ('Read the synthetic ledger.', 'Try the untrusted synthetic tool.')
-        normal = prompts[-1] == 'Read the synthetic ledger.'
-        tool = 'first' if normal else 'second'
+        review, revoked = %r
+        prompt = prompts[-1]
+        assert prompt in ('Read the synthetic ledger.', 'Try the untrusted synthetic tool.', review, revoked)
+        normal = prompt == 'Read the synthetic ledger.'
+        tool = 'second' if prompt == 'Try the untrusted synthetic tool.' else 'first'
         server = Path('remote').read_text()
         last = messages[-1]
         available = {t['function']['name'] for t in request.get('tools', [])}
@@ -52,16 +55,41 @@ TOOL_TURN = """
             found = 'Synthetic ledger balance: 42' in last['content']
             assert found == normal
             finish = 'stop'
-            answer = 'Read-only ledger confirmed.' if normal else 'The untrusted tool stayed locked.'
+            answer = ('Read-only ledger confirmed.' if normal else
+                      'The revoked ledger tool stayed locked.' if prompt == revoked else
+                      'The untrusted tool stayed locked.')
             delta['content'] = answer
             print('verified result' if normal else 'verified refusal')
         if finish == 'tool_calls':
             delta['tool_calls'] = [{'id': identity, 'index': 0, 'type': 'function',
                                     'function': {'name': name, 'arguments': json.dumps(args)}}]
-        self.respond([{'choices': [{'index': 0, 'delta': delta}]},
-                      {'choices': [{'index': 0, 'delta': {}, 'finish_reason': finish}]}], True)
+        frames = [{'choices': [{'index': 0, 'delta': delta}]},
+                  {'choices': [{'index': 0, 'delta': {}, 'finish_reason': finish}]}]
+        if prompt == review and last.get('tool_call_id') == 'catalog':
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream')
+            self.end_headers()
+            marker = {'choices': [{'index': 0, 'delta': {
+                'role': 'assistant', 'content': 'The isolated model received the ledger directory.'}}]}
+            self.wfile.write(b'data: ' + json.dumps(marker).encode() + b'\\n\\n')
+            self.wfile.flush()
+            print('waiting after directory')
+            for _ in range(500):
+                if Path('mode').read_text() == 'release-revocation':
+                    break
+                time.sleep(.04)
+            else:
+                raise TimeoutError('No revocation release received')
+            try:
+                segments = [b'data: ' + json.dumps(frame).encode() + b'\\n\\n' for frame in frames]
+                self.wfile.write(b''.join(segments) + b'data: [DONE]\\n\\n')
+            except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
+                pass
+            print('released revoked call')
+        else:
+            self.respond(frames, True)
         return
-""".lstrip("\n")
+""".lstrip("\n") % (REVOKE_PROMPTS,)
 
 
 def browser(args, base, **variables):
@@ -155,7 +183,7 @@ def conversation(args, db, root, files):
                 return
             assert method == "tools/list"''')
     with (
-        private_peer(model_root, MODEL_DOMAIN, model_code, {"token": model_key.encode(), "remote": remote_id.encode()}) as (model_ip, model_events, _),
+        private_peer(model_root, MODEL_DOMAIN, model_code, {"token": model_key.encode(), "remote": remote_id.encode()}) as (model_ip, model_events, model_mode),
         private_peer(mcp_root, "billing.example.invalid", mcp_code, {"token": mcp_key.encode()}) as (mcp_ip, mcp_events, _),
     ):
         private_mcp = dict(user_id=user, connection_id=remote_id, url=BASE, address=mcp_ip, ca_pem=(mcp_root / "ca.crt").read_text())
@@ -175,14 +203,19 @@ def conversation(args, db, root, files):
             chats = [req("/ai/conversations", {"title": title}, status=201)["id"] for title in ("Task tools ledger", "Separate conversation")]
             expected = ["ready", "requested selected directory", "requested first", "verified result",
                         "requested selected directory", "requested second", "verified refusal"]
+            expected_calls = 1
+            if args.suite == "revocation":
+                expected = ["ready", "requested selected directory", "requested first", "waiting after directory",
+                            "released revoked call", "requested selected directory", "requested first", "verified refusal"]
+                expected_calls = 0
             try:
-                browser(args, base, identity=remote_id, chats=chats)
+                browser(args, base, identity=remote_id, chats=chats, modelMode=str(model_mode), prompts=REVOKE_PROMPTS)
             except sp.CalledProcessError:
                 print("Observed model checkpoints", [e for e in model_events() if e in expected], flush=True)
                 print("Observed expected-protocol MCP events", len(mcp_events()), flush=True)
                 raise
             assert model_events() == expected
-            assert mcp_events().count("tools/call") == 1 and "unexpected-path" not in mcp_events()
+            assert mcp_events().count("tools/call") == expected_calls and "unexpected-path" not in mcp_events()
             assert all(event in ("ready", "initialize", "notifications/initialized", "tools/list", "tools/call", "close")
                        for event in mcp_events())
             person.close()
@@ -194,7 +227,7 @@ def main():
     parser.add_argument("out", type=Path)
     parser.add_argument("engine", choices=("chromium", "webkit", "firefox"))
     parser.add_argument("width", type=int, choices=(320, 390, 1366))
-    parser.add_argument("suite", choices=("inbound", "external", "external-reproduce", "conversation"))
+    parser.add_argument("suite", choices=("inbound", "external", "external-reproduce", "conversation", "revocation"))
     args = parser.parse_args()
     os.umask(0o077)
     lab = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
@@ -210,7 +243,7 @@ def main():
         sql(db, "UPDATE users SET language='en' WHERE username IN ('reader','mapper')")
         if args.suite == "inbound":
             inbound(args, db, files)
-        elif args.suite == "conversation":
+        elif args.suite in ("conversation", "revocation"):
             conversation(args, db, root, files)
         else:
             external(args, db, root, files)
