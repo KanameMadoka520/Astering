@@ -18,3 +18,9 @@ for suite in index index-wide keyboard; do
     tools/rewrite/labels_flow.py labels-flow-fix2 "labels-flow-${suite}-recheck" "$suite"
 done
 ```
+
+## 目录编辑与删除 · W074
+
+- `tools/rewrite/labels_flow.py pw208 labels-flow-edit-209b edit` 320 触屏和 `pw208 labels-flow-edit-209d edit-wide --isolated` 1440 桌面均通过。gate196 和 .81 各自使用空白隔离库的合成样本。
+- 实际打开一项已用于任务的标签并编辑名称与富文本，保留原本的颜色，重新读取详情和任务均得到新名。重载后取消一次删除，再确定一次。记录内只有一次编辑及一次删除，任务仍在且不含已删除标签。209a 初版脚本跳过了旧富文本编辑按钮。209c 旧页面重载遇到浏览器网络改变，209d 仅为功能复验使用独立浏览器回环。
+- 此处不包含两个用户同时改名时的冲突解决，也未将内网回环用于网络性能计时。

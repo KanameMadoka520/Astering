@@ -6,9 +6,9 @@ import os
 from pathlib import Path
 import re
 import signal
-import subprocess
 import tempfile
 
+from browser_loopback import browser_test
 from drive_flow import legacy_backend
 from notebook import browser_backend, terminate
 from preview import preview_root
@@ -34,11 +34,12 @@ def version_run(args, version, evidence):
         with backend as origin:
             output = evidence / version
             output.mkdir()
-            return subprocess.run(
-                ["node", "tests/labels-flow.mjs"], cwd=ROOT / "web", env=env, text=True, timeout=160,
-                input=json.dumps(dict(password=os.environ["LAB_LOGIN"], origin=origin, version=version,
-                                      output=str(output), suite=args.suite, probe=args.probe)),
-            ).returncode
+            return browser_test(
+                origin, "tests/labels-flow.mjs", cwd=ROOT / "web", env=env, timeout=160,
+                isolated=args.isolated,
+                payload=json.dumps(dict(password=os.environ["LAB_LOGIN"], origin=origin, version=version,
+                                        output=str(output), suite=args.suite, probe=args.probe)),
+            )
 
 
 if __name__ == "__main__":
@@ -47,8 +48,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle")
     parser.add_argument("evidence")
-    parser.add_argument("suite", choices=("index", "index-wide", "keyboard"))
+    parser.add_argument("suite", choices=("index", "index-wide", "keyboard", "edit", "edit-wide"))
     parser.add_argument("--probe", action="store_true", help="record candidate gaps and continue")
+    parser.add_argument("--isolated", action="store_true", help="private loopback for functional checks")
     parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")
     args = parser.parse_args()
     verify_lab()

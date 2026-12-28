@@ -278,9 +278,12 @@ async function keyboard(owner) {
 }
 
 try {
-	const owner = await actor('mapper', suite === 'index' ? 320 : suite === 'index-wide' ? 1440 : 390)
+	const owner = await actor('mapper', suite === 'keyboard' ? 390 : suite.endsWith('-wide') ? 1440 : 320)
 	if (suite.startsWith('index')) await index(owner)
-	else await keyboard(owner)
+	else if (suite.startsWith('edit')) {
+		const { editLabel } = await import('./labels-edit.mjs')
+		await editLabel({ owner, legacy, origin, button, shot, create, fixtures, expect })
+	} else await keyboard(owner)
 	assert.deepEqual(owner.errors, [])
 } finally {
 	await browser.close()
