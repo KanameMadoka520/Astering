@@ -652,6 +652,141 @@ async function accountMenu(zh) {
 	await finish('account drawer, focus, route/back and sidebar, 10 mixed viewports')
 }
 
+async function pageFits(page, width, reason) {
+	const geometry = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth])
+	assert.equal(geometry[1], width, reason + ' resized')
+	assert.ok(geometry[0] <= width + 1, reason + ' overflow ' + JSON.stringify(geometry))
+}
+async function daylight() {
+	const { page, api, finish, shot } = await signedIn(320, 700, true)
+	const address = '2001:0db8:0042:0000:0000:8a2e:0370:7334'
+	const agent = 'Mozilla/5.0 (Android 13; wv) Version/4.0 Chrome/121.0 Mobile Safari/537.36'
+	await page.goto(base + '/user/settings/sessions')
+	await page.addStyleTag({ content: 'html {font-size:20px!important}' })
+	const target = page
+		.locator(legacy ? '.session-list tbody tr' : '.profile-content section li')
+		.filter({ hasText: address })
+	const summary = target.locator('summary')
+	await expect(summary).toHaveText('Android · WebView 121')
+	await summary.click()
+	await expect(target.getByText(agent, { exact: true })).toBeVisible()
+	await expect(
+		target.locator(legacy ? '.session-network bdi' : 'small bdi').filter({ hasText: address }),
+	).toHaveText(address)
+	const button = target.getByRole('button')
+	await expect(button).toHaveCSS('white-space', 'nowrap')
+	assert.ok(await target.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+	await button.scrollIntoViewIfNeeded()
+	await pageFits(page, 320, 'session')
+	await shot('ipv6')
+	await button.click()
+	const prompt = page.locator('dialog[open]')
+	await expect(prompt).toContainText(address)
+	if (!legacy) {
+		await inside(prompt.getByText(address, { exact: true }), 320, 'full IPv6')
+		await expect(prompt.getByText(agent, { exact: true })).toBeVisible()
+	}
+	await pageFits(page, 320, 'revoke')
+	await shot('revoke')
+	await page.keyboard.press('Escape')
+	await expect(prompt).toBeHidden()
+	await expect(target).toBeVisible()
+	if (!legacy) await expect(button).toBeFocused()
+	console.log('PASS', variant, engine, '320 session IPv6 125% type and cancel')
+	const { path, view } = await projectSample(api)
+	const title = '调研可供选择的语音识别方案与现场离线识别的可行性'
+	await api(path + '/tasks', { title })
+	await page.setViewportSize({ width: 390, height: 770 })
+	await page.goto(base + view('table'))
+	const cell = page
+		.locator(legacy ? '.project-table tbody .task-title-column' : '.table-wrap td')
+		.filter({ hasText: title })
+	await expect(cell).toBeVisible()
+	assert.ok((await cell.boundingBox()).width >= 175)
+	const region = page.locator(legacy ? '.project-table-scroll' : '.table-wrap .scroll')
+	assert.ok(await region.evaluate((el) => el.clientWidth < el.scrollWidth))
+	const pan = (dir, zh) =>
+		page.locator(legacy ? '[data-table-pan="' + dir + '"]' : '.table-wrap [aria-label="' + zh + '"]')
+	const previous = pan('left', '向左滚动')
+	await expect(previous).toBeDisabled()
+	await pan('right', '向右滚动').click()
+	const x = () => region.evaluate((el) => el.scrollLeft)
+	await expect.poll(x).toBeGreaterThan(30)
+	await voiceButton(page).click()
+	const input = voiceInput(page)
+	await input.fill('向左翻')
+	await input.press('Enter')
+	await expect.poll(x, { timeout: 3500 }).toBeLessThan(2)
+	await expect(previous).toBeDisabled()
+	await pageFits(page, 390, 'spoken pan')
+	await shot('table-pan')
+	await finish('390px Chinese task width and table pan through the real text command entry')
+}
+function voiceButton(page) {
+	return page.locator(
+		legacy ? '[data-navigation-trigger="header"]' : '.mast button[aria-label="语音控制"]:visible',
+	)
+}
+function voiceInput(page) {
+	return page.locator(legacy ? '[data-navigation-input]' : 'dialog.voice-unit input[aria-label="输入指令"]')
+}
+async function largeType() {
+	const { page, finish, shot } = await signedIn(320, 680, true)
+	await page.goto(base + '/calendar')
+	await page.addStyleTag({ content: 'html {font-size:20px!important}' })
+	for (const width of [320, 768, 1280]) {
+		await page.setViewportSize({ width, height: 680 })
+		const date = page.locator(legacy ? '.calendar-date-input' : '.cal-controls .steps input')
+		await expect(date).toBeVisible()
+		await page.evaluate(() => document.fonts.ready)
+		await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+		const box = await date.boundingBox()
+		console.log('calendar', variant, width, 'date width', box.width)
+		await shot('date-' + width)
+		// Native date editors report extra internal picker width even when
+		// every segment is visible. Measure the input and page separately.
+		assert.ok(box.x >= 0 && box.x + box.width <= width + 1)
+		console.log(
+			'date element',
+			await date.evaluate((el) => [el.clientWidth, el.scrollWidth, el.value.length]),
+		)
+		await pageFits(page, width, 'calendar')
+		assert.ok(box.width >= 130, 'date ' + box.width)
+		if (legacy) {
+			await expect(page.locator('.navbar .project-title')).toHaveText('日历')
+			await expect(page.locator('body')).toHaveClass(/has-daylight/)
+		} else {
+			await expect(page.locator('html')).toHaveAttribute('data-tone', 'light')
+			await inside(page.locator('.cal-controls h1'), width, 'calendar period')
+		}
+		const trigger = voiceButton(page)
+		await inside(trigger, width, 'voice')
+		await trigger.click()
+		await expect(voiceInput(page)).toBeVisible()
+		const config = page.locator(
+			legacy ? '[data-navigation-options] > summary' : 'dialog.voice-unit [aria-label="语音设置"]',
+		)
+		if (!legacy) await expect(config).toBeEnabled()
+		if (legacy || (await config.getAttribute('aria-expanded')) !== 'true') await config.click()
+		const panel = page.locator(legacy ? '[data-navigation-panel]' : 'dialog.voice-unit')
+		if (!legacy) {
+			await expect(config).toHaveAttribute('aria-expanded', 'true')
+			await expect(panel.locator('select').first()).toBeVisible()
+			await inside(panel, width, 'speech settings')
+		}
+		await shot('voice-' + width)
+		if (legacy) await page.locator('[data-navigation-done]').click()
+		else {
+			await config.click()
+			await expect(config).toHaveAttribute('aria-expanded', 'false')
+		}
+		await pageFits(page, width, 'voice')
+		await page.keyboard.press('Escape')
+		await expect(panel).not.toBeVisible()
+		await expect(trigger).toBeFocused()
+	}
+	await finish('calendar, dates, voice options and focus at 320, 768, 1280 with 125% type')
+}
 try {
 	if (mode === 'brand') {
 		for (const width of [1440, 320]) {
@@ -675,6 +810,10 @@ try {
 	} else if (mode === 'accountMenu') {
 		await accountMenu(false)
 		await accountMenu(true)
+	} else if (mode === 'daylight') {
+		await daylight()
+	} else if (mode === 'largeType') {
+		await largeType()
 	} else throw new Error('Unknown appearance journey')
 } catch (error) {
 	for (const context of browser.contexts())

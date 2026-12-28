@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { createQuery } from '@tanstack/svelte-query'
-	import { onMount } from 'svelte'
+	import { onMount, tick } from 'svelte'
 	import { Laptop, Smartphone, RefreshCw, LogOut } from '@lucide/svelte'
 	import type { Context } from './model'
 	import { devices, message, revoke, type Device } from './service'
@@ -9,6 +9,7 @@
 	import { zoneFor } from '../history/dates'
 	import { formatDate } from '../drive/model'
 	import { pageNumber, reconcilePage, showPage } from '../core/pageNumber'
+	import { sessionDevice } from './sessionDevice'
 	let { nav, session, lang }: Pick<Context, 'nav' | 'session' | 'lang'> = $props()
 	let zh = $derived(lang === 'zh-CN'),
 		zone = $derived(zoneFor(session.user.settings?.timezone))
@@ -19,6 +20,7 @@
 		status = $state('')
 	const query = createQuery(() => devices(session, page))
 	const life = new AbortController()
+	let opener: HTMLButtonElement | undefined
 	$effect(() => {
 		if (!busy && !selected && query.isSuccess && !query.isFetching) reconcilePage(nav, query.data.pages)
 	})
@@ -33,6 +35,12 @@
 		if (!busy) {
 			selected = undefined
 			issue = ''
+			const target = opener
+			opener = undefined
+			void tick().then(() => {
+				if (!life.signal.aborted && target?.isConnected && document.activeElement === document.body)
+					target.focus({ preventScroll: true })
+			})
 		}
 	}
 	async function signout() {
@@ -78,12 +86,20 @@
 	{:else if query.data}
 		<ul>
 			{#each query.data.items as row (row.id)}
+				{const label = $derived(sessionDevice(row.device))}
 				<li>
 					{#if /iphone|ipad|mobile|android/i.test(row.device)}<Smartphone size={21} />{:else}<Laptop
 							size={21}
 						/>{/if}
 					<div>
-						<strong><bdi>{row.device || (zh ? '未知设备' : 'Unknown device')}</bdi></strong>
+						{#if label}
+							<details>
+								<summary><strong><bdi>{label}</bdi></strong></summary>
+								<small><bdi dir="ltr">{row.device}</bdi></small>
+							</details>
+						{:else}
+							<strong><bdi>{row.device || (zh ? '未知设备' : 'Unknown device')}</bdi></strong>
+						{/if}
 						<small><bdi dir="ltr">{row.ip}</bdi> · {zone}</small>
 						<small>
 							{zh ? '最近活动' : 'Last active'}
@@ -94,7 +110,8 @@
 					{#if row.current}<b>{zh ? '本次登录' : 'Current'}</b>
 					{:else}<button
 							class="action"
-							onclick={() => {
+							onclick={(e) => {
+								opener = e.currentTarget
 								selected = row
 								status = ''
 							}}
@@ -111,11 +128,12 @@
 	<Modal
 		{lang}
 		title={zh ? '撤销这个登录？' : 'Revoke this session?'}
-		kicker={selected.ip}
+		kicker={sessionDevice(selected.device) ?? (zh ? '登录设备' : 'Active sessions')}
 		locked={busy}
 		{close}
 	>
-		<strong><bdi>{selected.device}</bdi></strong>
+		<strong><bdi dir="ltr">{selected.ip}</bdi></strong>
+		<small><bdi>{selected.device}</bdi></small>
 		<p>{zh ? '该次登录将立即失效，下次访问需要重新登录。' : 'The next visit will require a new sign-in.'}</p>
 		{#if issue}<p role="alert" class="issue">{issue}</p>{/if}
 		{#snippet footer()}
@@ -156,6 +174,16 @@
 	}
 	bdi {
 		overflow-wrap: anywhere;
+	}
+	summary {
+		cursor: pointer;
+		padding-block: 0.4rem;
+	}
+	summary::marker {
+		color: var(--muted);
+	}
+	li .action {
+		white-space: nowrap;
 	}
 	@container settings (max-width:510px) {
 		li {

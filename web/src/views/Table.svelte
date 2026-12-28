@@ -80,6 +80,7 @@
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex (keyboard users need a focus target for native scrolling) -->
 	<div
 		class="scroll"
+		data-voice-scroll="table"
 		role="region"
 		aria-label={zh ? '可滚动表格区域' : 'Scrollable task table'}
 		tabindex="0"

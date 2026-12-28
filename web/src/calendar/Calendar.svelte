@@ -60,6 +60,7 @@
 	const positions = new TimelinePositions()
 	let landscape = $derived(viewportHeight <= 500 && width >= 540 && width <= 1060)
 	let minimal = $derived(landscape || mobile || (width && width <= 748))
+	let narrow = $derived(width > 0 && width < 375)
 	let showOptions = $state(false),
 		advanced = $state(false),
 		expanded = $state(false)
@@ -250,6 +251,16 @@
 		/>{zh ? '高优先级' : 'High priority'}
 	</label>
 {/snippet}
+{#snippet displayButton()}
+	<button
+		class="icon-key"
+		aria-label={zh ? '显示设置' : 'Display settings'}
+		title={zh ? '显示设置' : 'Display settings'}
+		onclick={() => (showOptions = true)}
+	>
+		<Settings2 size={18} />
+	</button>
+{/snippet}
 <section
 	class={['calendar-screen', { landscape }]}
 	aria-label={zh ? '日历' : 'Calendar'}
@@ -276,6 +287,7 @@
 					<option value="14">{zh ? '两周' : '2 weeks'}</option>
 					<option value="month">{zh ? '月' : 'Month'}</option>
 				</select>
+				{#if narrow}{@render displayButton()}{/if}
 			{:else}
 				<div class="switches">
 					{#each views as v}
@@ -357,14 +369,7 @@
 						</button>
 					</div>{/if}
 			{/if}
-			<button
-				class="icon-key"
-				aria-label={zh ? '显示设置' : 'Display settings'}
-				title={zh ? '显示设置' : 'Display settings'}
-				onclick={() => (showOptions = true)}
-			>
-				<Settings2 size={18} />
-			</button>
+			{#if !narrow}{@render displayButton()}{/if}
 		</div>
 		{#if advanced && minimal && !landscape}<div class="filters collapsible">{@render filters()}</div>{/if}
 		{#if request.isFetching}<div

@@ -29,6 +29,8 @@ FLOWS = {
     "tour390": "appearance-pages.mjs",
     "tour320": "appearance-pages.mjs",
     "accountMenu": "appearance-pages.mjs",
+    "daylight": "appearance-pages.mjs",
+    "largeType": "appearance-pages.mjs",
     "navigation": "weak-navigation.mjs",
     "active-navigation": "weak-navigation.mjs",
     "page-timing": "weak-navigation.mjs",
@@ -127,6 +129,18 @@ def main():
                         )
                         == "1"
                     )
+            if args.flow == "daylight":
+                assert (
+                    sql(
+                        db,
+                        """INSERT INTO sessions(id,user_id,token_hash,device_info,ip_address,last_active,created)
+                        SELECT gen_random_uuid()::text,id,'inert-ipv6-device',
+                            'Mozilla/5.0 (Android 13; wv) Version/4.0 Chrome/121.0 Mobile Safari/537.36',
+                            '2001:0db8:0042:0000:0000:8a2e:0370:7334',now(),now()
+                        FROM users WHERE username='arcadia' RETURNING 1""",
+                    )
+                    == "1"
+                )
             env = browser_env(lab, args.engine)
             output = evidence / version
             output.mkdir()

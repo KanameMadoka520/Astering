@@ -226,14 +226,20 @@ export class Navigator {
 			return open(url, c.page, c.label)
 		}
 		if (typeof input !== 'string') return prior?.choices.includes(input) ? select(input) : { kind: 'stayed' }
+		const table =
+			project && view
+				? document.querySelector<HTMLElement>('main .ba-board[data-view="table"] [data-voice-scroll="table"]')
+				: null
 		const surface: Surface =
 			nav.current.name === 'calendar'
 				? 'calendar'
 				: nav.current.name === 'notes'
 					? 'notes'
-					: project && view
-						? 'board'
-						: undefined
+					: table
+						? 'table'
+						: project && view && document.querySelector('main .ba-board[data-board]')
+							? 'board'
+							: undefined
 		const cmd = parseCommand(text, today, surface)
 		if (cmd.kind === 'cancel') return { kind: 'cancel' }
 		if (cmd.kind === 'decline') return { kind: 'declined' }
@@ -273,11 +279,14 @@ export class Navigator {
 				case 'tablePan': {
 					check()
 					const root = document.querySelector('main')
-					const panel = [
-						...(root?.querySelectorAll<HTMLElement>(':scope > *,[data-voice-scroll]') ?? []),
-					].find((el) =>
-						command.kind === 'scroll' ? el.scrollHeight > el.clientHeight : el.scrollWidth > el.clientWidth,
-					)
+					const panel =
+						command.kind === 'tablePan'
+							? table?.isConnected && table.scrollWidth > table.clientWidth
+								? table
+								: undefined
+							: [...(root?.querySelectorAll<HTMLElement>(':scope > *,[data-voice-scroll]') ?? [])].find(
+									(el) => el.scrollHeight > el.clientHeight,
+								)
 					if (!panel) return { kind: 'unsupported' }
 					const d = command.direction
 					const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
