@@ -34,6 +34,10 @@ pub(crate) struct ReactionWrite;
 #[derive(Clone, Copy)]
 pub(crate) struct CommentWrite;
 
+/// v1 uploads return 200. Its download route also serves preview_size.
+#[derive(Clone, Copy)]
+pub(crate) struct TaskAttachment;
+
 /// Only the v1 avatar endpoint treats nonpositive sizes as its default.
 #[derive(Clone, Copy)]
 pub(crate) struct AvatarRead;
@@ -242,6 +246,12 @@ async fn dispatch(
     } else if pattern == "/user/settings/avatar/upload" {
         // This endpoint always cropped and re-encoded the submitted image.
         next.headers_mut().remove("x-vikunja-image-mode");
+    } else if matches!(
+        (pattern, &parts.method),
+        ("/tasks/:task/attachments", &Method::PUT)
+            | ("/tasks/:task/attachments/:attachment", &Method::GET)
+    ) {
+        next.extensions_mut().insert(TaskAttachment);
     } else if matches!(
         (pattern, &parts.method),
         ("/tasks/:task/comments", &Method::PUT)

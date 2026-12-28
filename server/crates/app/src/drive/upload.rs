@@ -1,5 +1,6 @@
 //! Stream the form once. Only complete, durable originals enter the transaction.
 //! No DB connection or project lock is held while a client sends multipart data.
+use super::attachments::AttachmentPath;
 use super::*;
 use crate::access::TaskEvent;
 use crate::access::{SharedActor, Subject};
@@ -109,17 +110,33 @@ pub(super) async fn personal(
 pub(super) async fn task(
     State(app): State<Application>,
     actor: SharedActor,
-    Path(id): Path<TaskId>,
-    mut form: Multipart,
+    AttachmentPath(id): AttachmentPath<TaskId>,
+    legacy: Option<axum::Extension<crate::legacy::TaskAttachment>>,
+    form: std::result::Result<Multipart, axum::extract::multipart::MultipartRejection>,
 ) -> Result<(StatusCode, Json<Value>)> {
+    let legacy = legacy.is_some();
+    let mut form = form.map_err(|_| {
+        if legacy {
+            Problem::Request(StatusCode::BAD_REQUEST, 0, "No multipart form provided")
+        } else {
+            Problem::invalid()
+        }
+    })?;
     let _slot = app.0.drive.upload_slots.try_acquire().map_err(|_| BUSY)?;
-    let (tx, _) = begin_task(&app, &actor, id, None).await?;
+    let (tx, destination) = begin_task(&app, &actor, id, None).await?;
     tx.commit().await?;
     let mut staged = Vec::new();
     let mut errors = Vec::new();
+    let mut fields = 0;
     while let Some(field) = form.next_field().await.map_err(multipart)? {
-        if field.name() != Some("files") || staged.len() + errors.len() >= 256 {
+        fields += 1;
+        if fields > 256 {
             return Err(Problem::invalid());
+        }
+        // Go's multipart form only places named file parts in File["files"].
+        // Still count every field, including ignored ones, against the limit.
+        if field.name() != Some("files") || field.file_name().is_none_or(str::is_empty) {
+            continue;
         }
         match stage(&app,field).await{
             Ok(item)=>staged.push(item),
@@ -130,13 +147,15 @@ pub(super) async fn task(
             Err(failure)=>return Err(failure)
         }
     }
-    if staged.is_empty() && errors.is_empty() {
+    if !legacy && staged.is_empty() && errors.is_empty() {
         return Err(Problem::invalid());
     }
     for item in &mut staged {
         item.pending.publish(&app.0.drive).await?;
     }
-    let (mut tx, _) = begin_task(&app, &actor, id, None).await?;
+    // A task can move while we stream the multipart body. Write access to
+    // both projects does not authorize publishing to a different audience.
+    let (mut tx, _) = begin_task(&app, &actor, id, Some(destination)).await?;
     let mut results = Vec::new();
     for item in &staged {
         item.save(&mut tx, actor.id()).await?;
@@ -164,7 +183,11 @@ pub(super) async fn task(
     }
     let errors = (!errors.is_empty()).then_some(errors);
     Ok((
-        StatusCode::CREATED,
+        if legacy {
+            StatusCode::OK
+        } else {
+            StatusCode::CREATED
+        },
         app.envelope(
             "AttachmentUploadResult",
             json!({"success":results,"errors":errors}),

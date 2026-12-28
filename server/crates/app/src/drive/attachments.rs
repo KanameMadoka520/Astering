@@ -5,7 +5,10 @@ use crate::access::SharedActor;
 use crate::access::TaskEvent;
 use crate::object::NamedJson;
 use crate::{mutations::begin_task, tasks};
-use axum::extract::RawQuery;
+use axum::{
+    extract::{FromRequestParts, RawQuery},
+    http::request::Parts,
+};
 use sqlx::Row;
 
 const MISSING_ATTACHMENT: Problem = Problem::Request(
@@ -13,6 +16,23 @@ const MISSING_ATTACHMENT: Problem = Problem::Request(
     4011,
     "This attachment does not exist.",
 );
+
+// v2 handles malformed IDs as validation errors, including multipart uploads.
+pub(super) struct AttachmentPath<T>(pub(super) T);
+
+impl<S: Send + Sync, T: serde::de::DeserializeOwned + Send> FromRequestParts<S>
+    for AttachmentPath<T>
+{
+    type Rejection = Problem;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self> {
+        let Path(value) = Path::<T>::from_request_parts(parts, state)
+            .await
+            .map_err(|_| Problem::invalid())?;
+        Ok(Self(value))
+    }
+}
+
 const SELECT:&str="SELECT a.id AS attachment_id,a.task_id,a.created AS attached,
     COALESCE(u.id,-s.id) AS user_id,COALESCE(u.username,'link-share-'||s.id) username,
     CASE WHEN s.id IS NULL THEN COALESCE(u.name,'') WHEN COALESCE(s.name,'')='' THEN 'Link Share' ELSE s.name||' (Link Share)' END AS full_name,
@@ -127,7 +147,7 @@ pub(super) async fn attach(
 pub(super) async fn list(
     State(app): State<Application>,
     actor: SharedActor,
-    Path(task): Path<TaskId>,
+    AttachmentPath(task): AttachmentPath<TaskId>,
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
     let page = Page::parse(q.as_deref(), app.0.page_max)?;
@@ -184,9 +204,19 @@ async fn authorized(app: &Application, actor: &SharedActor, task: TaskId, id: i6
 pub(super) async fn download(
     State(app): State<Application>,
     actor: SharedActor,
-    Path((task, id)): Path<(TaskId, i64)>,
+    AttachmentPath((task, id)): AttachmentPath<(TaskId, i64)>,
+    legacy: Option<axum::Extension<crate::legacy::TaskAttachment>>,
+    RawQuery(q): RawQuery,
     headers: HeaderMap,
 ) -> Result<Response> {
+    // v1 authorizes previews under the download grant. Never treat a bad
+    // preview_size as a request for the original, even when it is empty.
+    if legacy.is_some()
+        && let Some(width) = preview_width(q.as_deref(), "preview_size")?
+    {
+        let file = authorized(&app, &actor, task, id).await?;
+        return images::preview(&app.0.drive, file, width, headers).await;
+    }
     let file = authorized(&app, &actor, task, id).await?;
     blob::download(&app.0.drive, file, headers).await
 }
@@ -194,25 +224,41 @@ pub(super) async fn download(
 pub(super) async fn preview(
     State(app): State<Application>,
     actor: SharedActor,
-    Path((task, id)): Path<(TaskId, i64)>,
+    AttachmentPath((task, id)): AttachmentPath<(TaskId, i64)>,
     RawQuery(q): RawQuery,
     headers: HeaderMap,
 ) -> Result<Response> {
-    let size = match Page::parse(q.as_deref(), 1)?.get("size") {
+    let size = preview_width(q.as_deref(), "size")?.ok_or_else(Problem::invalid)?;
+    let file = authorized(&app, &actor, task, id).await?;
+    images::preview(&app.0.drive, file, size, headers).await
+}
+
+fn preview_width(query: Option<&str>, key: &str) -> Result<Option<u32>> {
+    let Some((_, value)) =
+        url::form_urlencoded::parse(query.unwrap_or_default().as_bytes()).find(|(k, _)| k == key)
+    else {
+        return Ok(None);
+    };
+    Ok(Some(match value.as_ref() {
         "sm" => 100,
         "md" => 200,
         "lg" => 400,
         "xl" => 800,
+        _ if key == "preview_size" => {
+            return Err(Problem::Request(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                4039,
+                "The preview size must be one of sm, md, lg or xl.",
+            ));
+        }
         _ => return Err(Problem::invalid()),
-    };
-    let file = authorized(&app, &actor, task, id).await?;
-    images::preview(&app.0.drive, file, size, headers).await
+    }))
 }
 
 pub(super) async fn remove(
     State(app): State<Application>,
     actor: SharedActor,
-    Path((task, id)): Path<(TaskId, i64)>,
+    AttachmentPath((task, id)): AttachmentPath<(TaskId, i64)>,
 ) -> Result<StatusCode> {
     let (mut tx, project) = begin_task(&app, &actor, task, None).await?;
     let file: i64 = sqlx::query_scalar(
