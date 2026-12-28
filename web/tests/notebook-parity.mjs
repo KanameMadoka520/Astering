@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { base, connections, expect, folder, launch } from './notebook-fixture.mjs'
+import { base, connections, expect, folder, launch, visit } from './notebook-fixture.mjs'
 import { diagnosticsJourney } from './notebook-diagnostics.mjs'
-import { handoffJourney } from './notebook-handoff.mjs'
+import { editingJourney, handoffJourney } from './notebook-handoff.mjs'
 import { sharedJobJourney } from './notebook-shared-job.mjs'
 
 const { password, version, suite, peer } = JSON.parse(readFileSync(0, 'utf8'))
@@ -447,11 +447,16 @@ async function setupJob(person, marker) {
 	const activity = () => call(path + '/organization').then(({ job }) => job)
 	assert.equal(Boolean(await activity()), false)
 	const reopen = async () => {
-		const response = await page.goto(base + path)
-		assert.equal(response?.status(), 200, 'notebook browser document')
-		assert.match(response?.headers()['content-type'] ?? '', /text\/html/)
-		if (legacy) await page.locator('.note-organization__toggle').click()
-		else await button(page, 'Organize').click()
+		await visit(person, path, output)
+		const open = legacy ? page.locator('.note-organization__toggle') : button(page, 'Organize')
+		try {
+			await expect(open).toBeVisible()
+		} catch (error) {
+			output('organization entry at', new URL(page.url()).pathname, 'browser errors', person.errors)
+			await picture(page, 'organization-entry-failure-' + marker).catch(() => {})
+			throw error
+		}
+		await open.click()
 		const panel = page.locator(legacy ? '.note-organization' : '.organize')
 		await expect(panel).toBeVisible()
 		return panel
@@ -503,6 +508,86 @@ async function switchWhileOrganizing(first, second) {
 		output('PASS interactive account switch keeps its current job and hides the previous account')
 	} finally {
 		await switching.context.close()
+	}
+}
+
+async function checkpoint(person) {
+	const { page, context, call, errors } = person
+	writeFileSync(peer.mode, 'checkpoint')
+	try {
+		const { note, path, activity, reopen, content, phrase, raw } = await setupJob(person, 'tide')
+		await expect.poll(async () => (await activity())?.completed_steps).toBe(1)
+		const start = await activity()
+		assert.ok(start.processed_bytes > 0)
+		const controls = []
+		const endpoint = '/api/v2' + path + '/organization/' + start.id + '/control'
+		page.on('request', (req) => {
+			if (req.method() === 'POST' && new URL(req.url()).pathname === endpoint) {
+				controls.push(req.postDataJSON().action)
+			}
+		})
+		await button(page, legacy ? 'Stop organization' : 'Stop job').click()
+		await expect.poll(async () => (await activity())?.status).toBe('cancelled')
+		const cancelled = await activity()
+		assert.equal(cancelled.id, start.id)
+		assert.equal(cancelled.attempt, start.attempt)
+		assert.equal(cancelled.processed_bytes, start.processed_bytes)
+		assert.equal(cancelled.completed_steps, start.completed_steps)
+		assert.ok(!cancelled.result)
+		assert.deepEqual(controls, ['cancel'])
+		let panel
+		if (legacy) {
+			await visit(person, '/notes', output)
+			panel = await reopen()
+		} else {
+			await button(page.getByRole('dialog'), 'Close').click()
+			await button(page, 'Back to notes').click()
+			await page.locator(`a[data-note="${note.id}"]`).click()
+			await button(page, 'Organize').click()
+			panel = page.getByRole('dialog', { name: 'Organize with Arona' })
+		}
+		await expect(panel.getByText(/Saved fragments are retained/)).toBeVisible()
+		if (!legacy) await expect(panel.getByText(/^1\s+step\s+·\s+/)).toBeVisible()
+		await expect(panel.getByText(phrase, { exact: true })).toHaveCount(0)
+		assert.equal((await activity()).status, 'cancelled')
+		const unchanged = await call(path)
+		assert.equal(unchanged.content, content)
+		assert.equal(unchanged.revision, note.revision)
+		await picture(page, '04-cancelled-checkpoint')
+
+		await button(panel, 'Resume from checkpoint').click()
+		await expect.poll(async () => (await activity())?.status).toBe('running')
+		const resumed = await activity()
+		assert.equal(resumed.id, start.id)
+		assert.equal(resumed.attempt, start.attempt + 1)
+		assert.equal(resumed.completed_steps, start.completed_steps)
+		assert.equal(resumed.processed_bytes, start.processed_bytes)
+		await picture(page, '05-resumed-checkpoint')
+		writeFileSync(peer.mode, 'release')
+		await expect.poll(async () => (await activity())?.status, { timeout: 35000 }).toBe('completed')
+		await expect(panel.getByText(phrase, { exact: true })).toBeVisible()
+		assert.deepEqual(controls, ['cancel', 'retry'])
+		const finished = await activity()
+		assert.equal(finished.id, start.id)
+		assert.equal(finished.attempt, resumed.attempt)
+		assert.ok(finished.completed_steps > start.completed_steps)
+		assert.equal((await call(path)).content, content)
+		assert.equal((await call(path)).revision, note.revision)
+		const segments = await call(path + '/segments')
+		assert.equal(segments.items.length, 1)
+		assert.equal(segments.items[0].text, raw)
+		await picture(page, '06-resumed-preview')
+		writeFileSync(
+			join(folder, 'checkpoint.json'),
+			JSON.stringify({ completedSteps: finished.completed_steps }),
+		)
+		assert.deepEqual(errors, [])
+		output(
+			'PASS one cancellation, persisted checkpoint, one explicit retry, unchanged source and unapplied preview',
+		)
+	} finally {
+		writeFileSync(peer.mode, 'release')
+		await context.close()
 	}
 }
 
@@ -590,6 +675,10 @@ try {
 		await diagnosticsJourney({ actor, legacy, picture, output })
 	} else if (suite === 'handoff') {
 		await handoffJourney({ actor, legacy, picture, output, add })
+	} else if (suite === 'editing') {
+		await editingJourney({ actor, legacy, picture, output })
+	} else if (suite === 'checkpoint') {
+		await checkpoint(await actor('mapper', 390))
 	} else if (suite === 'shared-job') {
 		await sharedJobJourney(await actor('mapper', 1440), await actor('reader', 390), {
 			legacy,

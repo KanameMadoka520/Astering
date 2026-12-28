@@ -178,3 +178,79 @@ export async function handoffJourney(setup) {
 	for (const width of [320, 1440])
 		await handoff(await setup.actor(width === 320 ? 'mapper' : 'editor', width), setup, width === 320)
 }
+
+export async function editingJourney({ actor, legacy, picture, output }) {
+	for (const [username, width, zh] of [
+		['mapper', 320, true],
+		['reader', 390, false],
+		['editor', 1440, false],
+	]) {
+		const { page, context, call, errors } = await actor(username, width)
+		const touch = width < 600
+		try {
+			if (zh) await call('/user/settings/general', { language: 'zh-CN' }, 'PATCH', [200, 204, 304])
+			const title = `Unwritten test note ${width}`
+			const note = await call('/notes', { title, content: '' }, 'POST', 201)
+			const path = '/notes/' + note.id
+			await page.goto(base + path)
+			const name = zh
+				? legacy
+					? 'Markdown 文章正文'
+					: '笔记正文'
+				: legacy
+					? 'Article in Markdown'
+					: 'Article'
+			const editor = page.getByRole('textbox', { name, exact: true })
+			await expect(editor).toHaveValue('')
+			assert.equal(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), touch)
+			if (!legacy) {
+				const hint = touch ? (zh ? /点按顶部的「保存」/ : /Tap Save above/) : /Ctrl \/ ⌘ \+ S/
+				await expect(editor).toHaveAttribute('placeholder', hint)
+			}
+			await picture(page, `${width}-empty-article`)
+
+			const draft = '# Local decision\n\n**Retain the typed draft.**\n'
+			const remote = '# Another tab already updated this note\n'
+			if (!touch) await call(path, { title, content: remote, expected_revision: note.revision }, 'PUT')
+			let writes = 0
+			page.on('request', (req) => {
+				if (req.method() === 'PUT' && new URL(req.url()).pathname === '/api/v2' + path) writes++
+			})
+			const save = button(legacy ? page.locator('.note-editor__actions') : page, zh ? '保存' : 'Save')
+			await editor.fill(draft)
+			if (touch) await save.tap()
+			else {
+				await editor.press('Control+s')
+				const compare = button(page, legacy ? 'Review server version' : 'Compare')
+				await expect(compare).toBeVisible()
+				await expect(editor).toHaveValue(draft)
+				assert.equal((await call(path)).content, remote)
+				await compare.click()
+				const dialog = page.getByRole('dialog')
+				if (legacy) await expect(dialog.getByText(remote.trim())).toBeVisible()
+				else await expect(dialog.getByRole('textbox', { name: 'Server article' })).toHaveValue(remote)
+				await picture(page, `${width}-explicit-draft-choice`)
+				await button(dialog, legacy ? 'Keep my draft' : 'Keep draft').click()
+				await expect(editor).toHaveValue(draft)
+				assert.equal((await call(path)).content, remote)
+				await editor.press('Control+s')
+			}
+			await expect.poll(async () => (await call(path)).content).toBe(draft)
+			assert.equal((await call(path)).revision, note.revision + (touch ? 1 : 2))
+			assert.equal(writes, touch ? 1 : 2)
+			await page.reload()
+			await expect(editor).toHaveValue(draft)
+			assert.deepEqual(errors, [])
+			output(
+				'PASS',
+				width,
+				zh ? 'zh-CN' : 'en',
+				touch
+					? 'tap saved exact Markdown'
+					: 'Ctrl+S preserved and explicitly saved the local draft after conflict',
+			)
+		} finally {
+			await context.close()
+		}
+	}
+}

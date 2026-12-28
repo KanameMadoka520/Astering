@@ -4,7 +4,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import ssl
+from threading import Lock
 import time
+
+
+checkpoint_lock = Lock()
+checkpoint_sent = False
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -12,6 +17,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
+        global checkpoint_sent
         length = int(self.headers.get("Content-Length", "0"))
         if (self.path != "/v1/chat/completions" or
                 self.headers.get("Authorization") != "Bearer " + Path("token").read_text() or
@@ -33,8 +39,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
+        with checkpoint_lock:
+            allow_checkpoint = Path("mode").read_text().strip() == "checkpoint" and not checkpoint_sent
+            if allow_checkpoint:
+                checkpoint_sent = True
         limit = time.monotonic() + 55
-        while Path("mode").read_text().strip() != "release":
+        while not allow_checkpoint and Path("mode").read_text().strip() != "release":
             if time.monotonic() > limit:
                 return self.unexpected("release")
             time.sleep(.05)

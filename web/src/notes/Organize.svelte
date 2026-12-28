@@ -214,13 +214,20 @@
 			{/if}
 			<p class="hint">
 				{job.completed_steps ?? 0}
-				{zh ? '步' : 'steps'} · {job.input_tokens ?? 0}
+				{zh ? '步' : job.completed_steps === 1 ? 'step' : 'steps'} · {job.input_tokens ?? 0}
 				{zh ? '输入' : 'input'} / {job.output_tokens ?? 0}
 				{zh ? '输出' : 'output'} tokens {job.usage_partial ? '*' : ''}
 			</p>
 			{#if job.status === 'failed'}<p class="issue">
 					{zh ? '上次整理没有完成，请检查连接和模型配置后重试。' : 'Check your model settings and retry.'}
 				</p>{/if}
+			{#if job.status === 'failed' || job.status === 'interrupted' || job.status === 'cancelled'}
+				<p class="hint">
+					{zh
+						? '已保存的片段会保留。继续整理时，可能会重新发送上次未完成的请求。'
+						: 'Saved fragments are retained. The last unfinished request may run again when you resume.'}
+				</p>
+			{/if}
 			{#if job.source === 'article' && job.source_revision && job.source_revision !== note.revision}
 				<p class="issue">
 					{zh
@@ -248,7 +255,7 @@
 							{zh ? '追加到正文' : 'Append'}
 						</button>
 					{:else}<button class="action solid" disabled={busy || locked} onclick={() => run('retry')}>
-							{zh ? '重试整理' : 'Retry'}
+							{zh ? '继续整理' : 'Resume from checkpoint'}
 						</button>{/if}
 				{/if}
 			</div>

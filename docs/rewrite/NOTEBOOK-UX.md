@@ -86,6 +86,10 @@ done
 
 交接首轮在 .81 的桌面创建与候选手机对话打开时分别超时。两种视口改用不同合成账号，并增加失败时的导航与请求记录后，原构建的两轮双版复验均通过。三个最终流程的 `.exit` 均为 0，截图和下载文件分别保存在 `$ASTERING_LAB_DIR/notebook-parity-{diagnostics,handoff,shared-job}-final`。
 
+W005 / E061 的 `notebook-parity-editing-before` 在 320 像素触屏录下候选空白正文仍提示 Ctrl / ⌘ + S。`notebook-parity-editing-a` 用 .81 和 gate138 的独立合成账户，在 320 中文、390 英文触屏实际点按顶部保存，两版都写入一次并精确读回 Markdown。3.0 按主要输入方式提供双语点按提示，1440 英文桌面仍提示键盘快捷键。双版桌面复验从真正的并发修订打开比较界面，保留本机草稿时服务端正文不变，再按 Ctrl+S 才写入，重载后读回原稿。两版各有一次冲突请求和一次明确保存。`notebook-parity-editing-a.exit` 为 0，日志为 `site-notes-final-a.log`，截图包括 `320-empty-article.png`、`390-empty-article.png`、`1440-empty-article.png` 和 `1440-explicit-draft-choice.png`。触屏使用 Chromium 输入模拟。
+
+W005 / E062 的 `notebook-parity-checkpoint-d` 在 390 像素以本地 HTTPS SSE 响应完成一个真实检查点，再暂缓后续模型请求。两版一次停止后都保留作业编号、已完成步数和处理字节。离开后重新进入，用户明确选择继续，从同一检查点开始新尝试。模型收到六个请求，服务端完成五步，只有未完成的请求重发。完成后出现预览，正文修订、原话和分段都未改变。候选补齐检查点说明与英文单数步数。早期复验分别遇到一次旧版入口未出现、一次候选全页离返显示登录、一次断言判错换行。候选最终由笔记目录组件实际站内离返。最终退出码 0，日志 `notebook-library-d.log`。两版可查看 `04-cancelled-checkpoint.png`、`05-resumed-checkpoint.png` 和 `06-resumed-preview.png`。本轮没有使用外部服务商或硬件。
+
 以 gate138 为例，构建后在一个空证据目录下复跑。以下构建名与诊断、草稿交接和共享模型的正式复验相同。[双版驱动](../../tools/rewrite/notebook_parity.py) · [浏览器断言](../../web/tests/notebook-parity.mjs) · [本地模型夹具](../../tools/rewrite/notebook/organization_peer.py)
 
 ```sh
@@ -94,6 +98,10 @@ bundle=compass-flow-exports-team-web
 for suite in capture append jobs diagnostics handoff shared-job; do
   flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 tools/rewrite/lab run \
     python3 -Bu tools/rewrite/notebook_parity.py "$bundle" "notebook-parity-$suite-local" "$suite"
+done
+for suite in editing checkpoint; do
+  flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 tools/rewrite/lab run \
+    python3 -Bu tools/rewrite/notebook_parity.py personal-space-c "notebook-parity-$suite-local" "$suite"
 done
 flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 tools/rewrite/lab run \
   python3 -Bu tools/rewrite/notebook_parity.py "$bundle" notebook-parity-catchup-local catchup --version candidate

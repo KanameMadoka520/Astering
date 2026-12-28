@@ -71,6 +71,7 @@
 		comparing = $state(false),
 		organizing = $state(false)
 	let area = $state<HTMLTextAreaElement>()
+	let touch = $state(false)
 	let sectionBar = $state<HTMLElement>()
 	let transcriptPanel = $state<HTMLElement>()
 	const panelID = $props.id()
@@ -156,8 +157,12 @@
 		const timer = setTimeout(() => void write(), 1200)
 		return () => clearTimeout(timer)
 	})
-	onMount(() =>
-		nav.guard((leaving) => {
+	onMount(() => {
+		const pointer = matchMedia('(pointer: coarse)')
+		const updatePointer = () => (touch = pointer.matches)
+		updatePointer()
+		pointer.addEventListener('change', updatePointer)
+		const unguard = nav.guard((leaving) => {
 			if (bypass || life.signal.aborted || session.signal.aborted) return true
 			if (missing ? !deleted || !keptDraft : !dirty && !recording && !segmentDraft && !lock) return true
 			if (leaving) return false
@@ -171,8 +176,12 @@
 						? '仍有未保存的内容，确认离开并放弃草稿吗？'
 						: 'Leave and discard unsaved changes?',
 			)
-		}),
-	)
+		})
+		return () => {
+			pointer.removeEventListener('change', updatePointer)
+			unguard()
+		}
+	})
 	onDestroy(() => life.abort())
 	async function refresh() {
 		if (loading || deleting) return
@@ -510,9 +519,13 @@
 							bind:this={area}
 							oninput={edit}
 							bind:value={form.content}
-							placeholder={zh
-								? '从这里开始写。支持 Markdown，按 Ctrl / ⌘ + S 保存。'
-								: 'Start writing. Supports Markdown. Press Ctrl / ⌘ + S to save.'}></textarea>
+							placeholder={touch
+								? zh
+									? '从这里开始写。支持 Markdown，点按顶部的「保存」。'
+									: 'Start writing. Supports Markdown. Tap Save above.'
+								: zh
+									? '从这里开始写。支持 Markdown，按 Ctrl / ⌘ + S 保存。'
+									: 'Start writing. Supports Markdown. Press Ctrl / ⌘ + S to save.'}></textarea>
 					{/if}
 				</div>
 				{#if expanded}

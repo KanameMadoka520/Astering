@@ -105,7 +105,7 @@ def run_version(version, args, evidence):
         archive.unlink()
         files = root / "files"
         files.mkdir()
-        is_jobs = args.suite in ("jobs", "shared-job")
+        is_jobs = args.suite in ("jobs", "shared-job", "checkpoint")
         token = secrets.token_hex(32) if is_jobs else None
         fixture = (
             private_peer(root, DOMAIN, Path(__file__).with_name("notebook").joinpath("organization_peer.py").read_text(),
@@ -125,11 +125,18 @@ def run_version(version, args, evidence):
             if is_jobs:
                 trace = events()
                 (output / "provider.txt").write_text("\n".join(trace) + "\n")
-                markers = ("tide",) if args.suite == "shared-job" else ("tide", "ridge")
+                if result:
+                    return result
+                markers = ("tide",) if args.suite in ("shared-job", "checkpoint") else ("tide", "ridge")
                 if (any(line.startswith("unexpected-") for line in trace) or
                         any(sum(line.startswith(marker + " ") for line in trace) < 3 for marker in markers)):
                     print(version, "provider checkpoints:", ", ".join(trace), flush=True)
                     return 1
+                if args.suite == "checkpoint":
+                    completed = json.loads((output / "checkpoint.json").read_text())["completedSteps"]
+                    requests = sum(line.startswith("tide ") for line in trace)
+                    if requests not in (completed, completed + 1):
+                        raise RuntimeError(f"{version} sent {requests} model requests for {completed} completed steps")
                 print(version, "PASS private TLS streaming checkpoints:", ", ".join(trace), flush=True)
             return result
 
@@ -140,7 +147,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle")
     parser.add_argument("evidence")
-    parser.add_argument("suite", choices=("capture", "catchup", "append", "jobs", "diagnostics", "handoff", "shared-job"))
+    parser.add_argument("suite", choices=(
+        "capture", "catchup", "append", "jobs", "diagnostics", "handoff", "editing", "shared-job", "checkpoint",
+    ))
     parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")
     args = parser.parse_args()
     if args.suite == "catchup" and args.version != "candidate":
