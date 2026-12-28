@@ -408,7 +408,13 @@
 		if (which === 'guide') hideWelcome()
 		popup = which
 	}
+	let homeKey: { url: string; until: number } | undefined
+	function clearHomeKey() {
+		homeKey = undefined
+	}
 	function keydown(event: KeyboardEvent) {
+		const pendingHome = homeKey
+		clearHomeKey()
 		if (
 			masked ||
 			session.guest ||
@@ -416,6 +422,7 @@
 			event.defaultPrevented ||
 			event.repeat ||
 			event.isComposing ||
+			event.keyCode === 229 ||
 			event.altKey ||
 			document.querySelector('dialog[open]')
 		)
@@ -432,6 +439,12 @@
 		} else if (event.key === '?' && !event.metaKey && !event.ctrlKey) {
 			event.preventDefault()
 			launch('guide')
+		} else if (!home && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+			if (event.key === 'g') homeKey = { url: nav.url.href, until: event.timeStamp + 1000 }
+			else if (event.key === 'o' && pendingHome?.url === nav.url.href && event.timeStamp <= pendingHome.until) {
+				event.preventDefault()
+				nav.go('/')
+			}
 		}
 	}
 	function toggle() {
@@ -440,7 +453,13 @@
 	}
 </script>
 
-<svelte:window onkeydown={keydown} />
+<svelte:window
+	onkeydown={keydown}
+	onblur={clearHomeKey}
+	onpointerdown={clearHomeKey}
+	onfocusin={clearHomeKey}
+	oncompositionstart={clearHomeKey}
+/>
 {#snippet globalTools()}
 	{#if !session.guest && !masked}
 		<button

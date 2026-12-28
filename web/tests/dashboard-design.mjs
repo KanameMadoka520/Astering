@@ -513,6 +513,10 @@ async function actions(person) {
 	await modal.locator('button').filter({ hasText: '确认添加' }).click()
 	const added = await (await post).json()
 	assert.equal((await api('/tasks/' + added.id)).title, title)
+	const confirmation = agenda.locator('.confirmation')
+	await expect(confirmation.getByRole('status')).toContainText('已添加 1 项任务')
+	await expect(count).toHaveText('12')
+	await confirmation.getByRole('link', { name: title }).click()
 	p.stage = 'added detail'
 	await expect(p.locator('dialog.detail[open]')).toBeVisible()
 	p.stage = 'leave detail'

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount, untrack, tick } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
+	import { tasksList } from '@sdk/sdk.gen'
 	import {
 		ArrowRight,
 		ArrowUpRight,
@@ -107,7 +108,13 @@
 	// without starting another fetch to resolve a saved filter.
 	const catalog = createQuery(() => ({ ...projectIndex(session), enabled: false }))
 	let filter = $derived.by(() => {
-		if (current.view !== 'current' || current.project || current.labels.length) return
+		if (
+			current.view !== 'current' ||
+			current.project ||
+			current.labels.length ||
+			nav.url.searchParams.get('scope') === 'all'
+		)
+			return
 		const id = frontend(session.user.settings).filter_id_used_on_overview
 		if (typeof id === 'number' && Number.isSafeInteger(id) && id < 0) return id
 	})
@@ -136,6 +143,26 @@
 	let editable = $derived(!session.guest && projects.some((p) => (p.max_permission ?? 0) > 0))
 	let locked = $derived(!online || request.isFetching || request.isError || request.isPlaceholderData)
 	let composing = $state(false)
+	let captured = $state.raw<Task[]>([])
+	let capturedLink = $state<HTMLAnchorElement>()
+	let receipts = $derived(invalid || denied ? [] : captured.filter((task) => index.has(task.project_id)))
+	let receipt = $derived(receipts[0])
+	let filtered = $derived(current.view !== 'current' || !!current.project || !!saved || current.labels.length > 0)
+	let outside = $derived(
+		!!data && !locked && receipts.some((task) => !tasks.some(({ id }) => id === task.id)),
+	)
+	let checkForImport = $derived(!session.guest && !filtered && !invalid && !locked && data?.total === 0)
+	const importCheck = createQuery(() => ({
+		queryKey: ['upcoming', 'home-import'],
+		enabled: checkForImport,
+		queryFn: async ({ signal }) => {
+			const { data } = await tasksList({ client: session.client, signal, query: { per_page: 1 } })
+			signal.throwIfAborted()
+			session.check()
+			return data.items?.length === 0
+		},
+	}))
+	let showImport = $derived(checkForImport && importCheck.isSuccess && !importCheck.isFetching && importCheck.data)
 	let pending = $state<number>()
 	let warning = $state('')
 	let desk = $state<HTMLElement>()
@@ -204,7 +231,14 @@
 	function setView(next: AgendaView) {
 		preference = next
 		writePreference(agendaKey, next)
-		change({ view: next, page: undefined })
+		change({ view: next, scope: undefined, page: undefined })
+	}
+	async function showCaptured() {
+		preference = 'current'
+		writePreference(agendaKey, 'current')
+		change({ view: 'current', scope: 'all', station: undefined, labels: undefined, page: undefined })
+		await tick()
+		capturedLink?.focus()
 	}
 	function reset() {
 		change({ station: undefined, labels: undefined, page: undefined })
@@ -517,6 +551,26 @@
 					</div>
 				{/if}
 			</header>
+			{#if receipt}
+				<div class="confirmation">
+					<div role="status">
+						{zh
+							? `已添加 ${number.format(receipts.length)} 项任务`
+							: receipts.length === 1
+								? 'Added 1 task'
+								: `Added ${number.format(receipts.length)} tasks`}
+						{#if outside && filtered}
+							<span>{zh ? '新增任务未全部显示在当前结果中。' : 'New tasks are outside the current results.'}</span>
+						{/if}
+					</div>
+					<a class="action" href={detail(receipt)} onclick={(event) => link(event, detail(receipt))} bind:this={capturedLink}>
+						{receipt.title}<ArrowUpRight size={15} />
+					</a>
+					{#if outside && filtered}
+						<button class="action" onclick={showCaptured}>{zh ? '显示全部' : 'Show all'}</button>
+					{/if}
+				</div>
+			{/if}
 			{#if warning}<div role="alert" class="issue">
 					{warning}<button class="action" onclick={retry}>{zh ? '重新读取' : 'Refresh'}</button>
 				</div>{/if}
@@ -596,9 +650,20 @@
 				{:else}
 					<div class="stage" role="status">
 						<p>{empty}</p>
-						<a class="action" href="/calendar" onclick={(e) => link(e, '/calendar')}>
-							{zh ? '查看日历' : 'Open calendar'}<ArrowUpRight size={15} />
-						</a>
+						{#if current.view === 'today'}
+							<a class="action" href="/tasks/by/upcoming" onclick={(e) => link(e, '/tasks/by/upcoming')}>
+								{zh ? '查看近期任务' : 'See upcoming tasks'}<ArrowUpRight size={15} />
+							</a>
+						{:else}
+							<a class="action" href="/calendar" onclick={(e) => link(e, '/calendar')}>
+								{zh ? '查看日历' : 'Open calendar'}<ArrowUpRight size={15} />
+							</a>
+						{/if}
+						{#if showImport}
+							<a class="action" href="/user/settings/migrate" onclick={(e) => link(e, '/user/settings/migrate')}>
+								{zh ? '导入项目' : 'Import projects'}<ArrowUpRight size={15} />
+							</a>
+						{/if}
 					</div>
 				{/each}
 				{#if pages > 1}
@@ -643,6 +708,7 @@
 			{projects}
 			start
 			close={closeComposer}
+			oncreated={(tasks) => (captured = tasks)}
 			help={() => {
 				void closeComposer()
 				guide?.()
@@ -991,6 +1057,19 @@
 	}
 	.notice {
 		color: var(--warn);
+	}
+	.confirmation {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 6px 12px;
+		padding: 10px 0;
+		border-block-end: 1px solid var(--line);
+		font-size: 0.875rem;
+		overflow-wrap: anywhere;
+	}
+	.confirmation span {
+		display: block;
 	}
 	h3 {
 		display: flex;

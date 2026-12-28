@@ -42,6 +42,7 @@
 		projects,
 		close,
 		help,
+		oncreated,
 		start = false,
 	}: {
 		session: Session
@@ -50,6 +51,7 @@
 		projects: Project[]
 		close: () => void
 		help: () => void
+		oncreated?: (tasks: Task[]) => void
 		start?: boolean
 	} = $props()
 	const uid = $props.id()
@@ -185,6 +187,11 @@
 		dirty = false
 		creating = false
 		editor = undefined
+		if (oncreated) {
+			close()
+			oncreated(created)
+			return
+		}
 		if (created.length === 1 && created[0].id) go('/tasks/' + created[0].id)
 		else if (created[0]?.project_id) go('/projects/' + created[0].project_id)
 		else close()

@@ -18,7 +18,7 @@ def main():
         "comments", "dates", "properties", "sorting", "columns", "assignees",
         "batch", "relations", "hierarchy", "schedule", "privacy", "projection", "versions", "history",
         "announcement", "routine", "preferred", "description", "upload", "detail", "timeline",
-        "routine-history", "quick-safety", "filter-favorites",
+        "routine-history", "quick-safety", "filter-favorites", "workspace-parity",
     )
     parser.add_argument("case", nargs="?", default="editor",
                         choices=[c for c in cases if (ROOT / f"web/tests/ui-parity-{c}.mjs").is_file()])
@@ -50,7 +50,8 @@ def main():
                        input=migration.read_text(), text=True, check=True)
             service = browser_backend(db, files, web)
         else:
-            service = new(db, files, web_root=web, enable_registration=args.case == "quick-safety")
+            service = new(db, files, web_root=web,
+                          enable_registration=args.case in ("quick-safety", "workspace-parity"))
         with service as address:
             api = address.removesuffix("/api") + "/api"
             writer = session(api, "mapper")
@@ -60,18 +61,22 @@ def main():
             assert reader(project, code=None).status_code in (403, 404)
             writer(project + "/users", body={"username": "visitor", "permission": 0}, code=201)
             assert reader(project).json()["max_permission"] == 0
-            if args.case == "quick-safety":
+            fresh = {"quick-safety": ("quick-observer",),
+                     "workspace-parity": ("workspace-owner", "workspace-viewer")}.get(args.case, ())
+            for name in fresh:
                 register = Request(api + "/v2/register", data=json.dumps({
-                    "username": "quick-observer", "password": os.environ["LAB_LOGIN"],
-                    "language": "zh-CN", "email": "quick-observer@example.test",
+                    "username": name, "password": os.environ["LAB_LOGIN"],
+                    "language": "zh-CN", "email": name + "@example.test",
                 }).encode(), headers={"Content-Type": "application/json"})
                 with urlopen(register, timeout=10) as response:
                     assert response.status == 201
-                sp.run([*psql, db, "--single-transaction", "-f", "-"], input="""
+                if name == "workspace-owner":
+                    continue
+                sp.run([*psql, db, "--single-transaction", "-v", "account=" + name, "-f", "-"], input="""
                     UPDATE projects SET is_archived = true WHERE id = (
-                        SELECT default_project_id FROM users WHERE username = 'quick-observer'
-                    ) AND owner_id = (SELECT id FROM users WHERE username = 'quick-observer');
-                    UPDATE users SET default_project_id = 0 WHERE username = 'quick-observer';
+                        SELECT default_project_id FROM users WHERE username = :'account'
+                    ) AND owner_id = (SELECT id FROM users WHERE username = :'account');
+                    UPDATE users SET default_project_id = 0 WHERE username = :'account';
                 """, text=True, check=True)
             params = dict(base=api.removesuffix("/api"), project=pid, folder=str(out),
                           password=os.environ["LAB_LOGIN"], probe=args.probe)
