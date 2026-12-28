@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte'
+	import { createQuery } from '@tanstack/svelte-query'
+	import { projectIndex } from '../core/projects'
 	import {
 		ArrowDown,
 		ArrowUp,
@@ -41,6 +43,13 @@
 	let zh = $derived(board.props.lang === 'zh-CN')
 	let pid = $derived(board.props.project.id!)
 	let vid = $derived(board.props.view.id!)
+	const projects = createQuery(() => ({
+		...projectIndex(session),
+		enabled: !session.guest && pid > 0 && tasks.some((task) => task.project_id !== pid),
+	}))
+	let sources = $derived(
+		new Map(projects.data?.flatMap((project) => (project.id ? [[project.id, project] as const] : []))),
+	)
 	let folded = $state.raw(new Set<string>())
 	let display = $derived(grouped ? localParents(tasks, board.index) : board.index.display)
 	let rows = $derived(
@@ -358,7 +367,7 @@
 										onclick={() => board.props.onlinked?.(task.id)}
 										title={zh ? '前往所属项目中的任务' : 'Open task in its project'}
 									>
-										{zh ? '关联项目' : 'Other project'} #{task.project_id} ↗
+										{projectLabel(task, board.props.project, sources)} ↗
 									</button>
 								{:else}<small>{zh ? '关联项目' : 'Other project'} #{task.project_id}</small>{/if}
 							{/if}

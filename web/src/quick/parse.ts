@@ -13,7 +13,31 @@ type Shape = {
 	issue?: 'conflict' | 'date' | 'repeat' | 'reminders'
 }
 export type Row = Shape & { source: string }
-export type Plan = { rows: Row[]; zone: string }
+export type Plan = { rows: Row[]; zone: string; parents?: Map<number, number> }
+
+export function parseDraft(source: string, settings?: UserGeneralSettings): Plan | undefined {
+	const lines = source.split(/\r\n?|\n/).filter((line) => line.trim())
+	const entries = lines.map((line) => line.trim())
+	const parsed = parse(entries, settings)
+	if (entries.length < 2) return parsed
+
+	const parents = new Map<number, number>()
+	const stack: { row: number; width: number }[] = []
+	for (const [row, line] of lines.entries()) {
+		const indent = line.match(/^[ \t]*/)?.[0] ?? ''
+		let width = 0
+		for (const char of indent) width += char === '\t' ? 4 - (width % 4) : 1
+		while (stack.length && stack.at(-1)!.width >= width) stack.pop()
+		const parent = stack.at(-1)
+		if (parent) parents.set(row, parent.row)
+		stack.push({ row, width })
+	}
+	return {
+		rows: parsed?.rows ?? entries.map(literal),
+		zone: parsed?.zone ?? zoneFor(settings?.timezone),
+		parents,
+	}
+}
 
 export function literal(source: string): Row {
 	return { source, task: { title: source }, labels: [], people: [] }

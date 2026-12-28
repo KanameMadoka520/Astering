@@ -1,6 +1,7 @@
 import * as sdk from '@sdk/sdk.gen'
 import type { Label, Task } from '@sdk/types.gen'
 import { projectIndex } from '../core/projects'
+import type { Relation } from '../board/types'
 import type { Session } from '../core/session'
 import {
 	Ineligible,
@@ -74,8 +75,7 @@ export function service(s: Session, signal: AbortSignal) {
 	async function create(ready: Ready, options: Options) {
 		check()
 		const project = ready.target.id
-		// Explicit project selectors may name a different project. Re-read
-		// permission and title immediately before the single atomic task POST.
+		// Explicit selectors are revalidated before every project write.
 		if (ready.rows.some((item) => item.row.project)) {
 			const { data } = await sdk.projectsRead({ client, path: { id: project }, signal })
 			check()
@@ -108,5 +108,17 @@ export function service(s: Session, signal: AbortSignal) {
 		for (const t of tasks ?? []) if (t.id && s.cache.getQueryState(['task', t.id])) keys.push(['task', t.id])
 		await Promise.all(keys.map((queryKey) => s.cache.invalidateQueries({ queryKey })))
 	}
-	return { directory, bindings, create, refresh }
+	async function relate(item: Task, anchor: Task, kind: Relation) {
+		const parent = await bindings.read(anchor.id!)
+		if (parent.id !== anchor.id || parent.project_id !== anchor.project_id) throw new Ineligible('changed')
+		check()
+		await sdk.tasksRelationsCreate({
+			client,
+			signal,
+			path: { task: item.id! },
+			body: { other_task_id: anchor.id!, relation_kind: kind },
+		})
+		check()
+	}
+	return { directory, bindings, create, refresh, relate }
 }

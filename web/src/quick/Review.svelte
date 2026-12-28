@@ -6,7 +6,8 @@
 	import Modal from '../drive/Modal.svelte'
 	import { zoned } from '../views/schedule'
 	import { literal, type Plan } from './parse'
-	import { apply, Ineligible, plan, type Issue, type Options, type Ready, type Receipt } from './plan'
+	import { Ineligible, type Issue, type Options } from './plan'
+	import { created, missing, planBatch, recovery, saveBatch, type Batch, type RelationTarget } from './batch'
 	import { service } from './service'
 	let {
 		session,
@@ -17,6 +18,8 @@
 		close,
 		finish,
 		guard,
+		relation,
+		allowed,
 	}: {
 		session: Session
 		lang: Lang
@@ -26,24 +29,40 @@
 		close: () => void
 		finish: (tasks: Task[]) => void
 		guard?: import('../core/navigation.svelte').Navigation['guard']
+		relation?: RelationTarget
+		allowed?: () => boolean
 	} = $props()
 	const life = new AbortController()
 	const api = untrack(() => service(session, life.signal))
 	let zh = $derived(lang === 'zh-CN')
-	let ready = $state.raw<Ready>(),
-		saved = $state.raw<Receipt>(),
-		problem = $state.raw<Ineligible>()
+	let ready = $state.raw<Batch>()
+	let result = $state.raw(recovery())
+	let problem = $state.raw<Ineligible>()
 	let loading = $state(true),
 		writing = $state(false),
 		approved = $state(false),
 		plain = $state(false),
-		uncertain = $state(false),
-		failed = $state(false),
-		done = $state(0),
-		total = $state(0)
+		failed = $state(false)
 	let clock = $derived(zoned(parsed.zone))
-	let needsApproval = $derived(ready?.cross || ready?.rows.some((r) => r.links.length))
-	let hasMissing = $derived(!!saved?.missing.length)
+	let cross = $derived(!!ready?.groups.some(({ ready }) => ready.cross))
+	let needsApproval = $derived(
+		cross || ready?.groups.some(({ ready }) => ready.rows.some((r) => r.links.length)),
+	)
+	let byRow = $derived(ready ? created(ready, result) : new Map<number, Task>())
+	let tasks = $derived([...byRow].sort(([a], [b]) => a - b).map(([, task]) => task))
+	let entries = $derived(
+		new Map(
+			ready?.groups.flatMap(({ ready, indices }) =>
+				ready.rows.map((entry, i) => [indices[i], { entry, project: ready.target }] as const),
+			),
+		),
+	)
+	let pending = $derived(missing(result))
+	let relations = $derived((relation ? 1 : (parsed.parents?.size ?? 0)) - result.linked.size)
+	let hasMissing = $derived(tasks.length < parsed.rows.length || pending.length > 0 || relations > 0)
+	let uncertain = $derived(result.unknown.size > 0)
+	let started = $derived(tasks.length > 0 || uncertain)
+	let retryable = $derived(result.rejected.size > 0 || pending.length > 0 || result.relations.size > 0)
 	let generation = 0
 	const reasons: Record<Issue, [string, string]> = {
 		conflict: ['同一行指定了多个项目或优先级。', 'Use only one project and priority per line.'],
@@ -64,6 +83,7 @@
 			'有重名标签。请更换名称，或创建后手动关联。',
 			'More than one label matches. Use a different name or link it later.',
 		],
+		count: ['一次最多添加 100 项任务。', 'Add up to 100 tasks per batch.'],
 		mixed: ['每批请放到同一个项目，不同项目分开添加。', 'Split the batch by project before adding.'],
 		permission: [
 			'目标项目已归档或没有新建任务的权限。',
@@ -102,10 +122,11 @@
 		failed = false
 		problem = undefined
 		try {
-			const value = await plan(
+			const value = await planBatch(
 				source,
-				raw ? parsed.rows.map((r) => literal(r.source)) : parsed.rows,
+				raw ? { ...parsed, rows: parsed.rows.map((r) => literal(r.source)) } : parsed,
 				api.directory,
+				relation,
 			)
 			if (id === generation) ready = value
 		} catch (e) {
@@ -114,33 +135,35 @@
 			if (id === generation) loading = false
 		}
 	}
+	function check() {
+		api.bindings.check()
+		if (allowed && !allowed()) throw new Ineligible('permission')
+	}
 	function dismiss() {
 		if (writing) return
-		if (!saved) {
-			close()
-			return
-		}
+		if (!tasks.length) return close()
 		if (
 			hasMissing &&
 			!window.confirm(
 				zh
-					? '任务已保存。现在关闭会放弃本次重试，可以稍后到任务中补充缺失的关联。'
-					: 'Tasks are saved. Skip retry and add missing links later from the task?',
+					? '仍有未完成的任务或关联。关闭会结束本次恢复。'
+					: 'Some tasks or links are unfinished. Closing ends recovery for this batch.',
 			)
 		)
 			return
-		finish(saved.tasks)
+		finish(tasks)
 	}
 	onMount(() => {
 		const release = guard?.(
 			(silent) =>
 				!writing &&
-				(!hasMissing ||
+				(!started ||
+					!hasMissing ||
 					(!silent &&
 						window.confirm(
 							zh
-								? '任务已保存。离开后需要手动补上缺失的关联。'
-								: 'Tasks are saved. Leave and add missing links later?',
+								? '仍有未完成的任务或关联。离开会结束本次恢复。'
+								: 'Some tasks or links are unfinished. Leaving ends recovery for this batch.',
 						))),
 		)
 		void lookup()
@@ -152,51 +175,42 @@
 	})
 	async function submit() {
 		const model = ready
-		if (!model || writing || loading || uncertain || problem || (needsApproval && !approved)) return
-		if (saved && !saved.missing.length) return dismiss()
-		const previous = saved
+		if (!model || writing || loading || (needsApproval && !approved) || (started && !retryable)) return
+		const continued = started
 		failed = false
 		writing = true
-		done = total = 0
 		try {
-			const result = previous ?? (await api.create(model, options))
-			saved = result
-			total = result.missing.length
-			if (total) saved = await apply(model, result, !!previous, api.bindings, (n) => (done = n))
-		} catch (e) {
-			if (life.signal.aborted) return
-			if (e instanceof Ineligible) problem = e
-			else if (
-				!saved &&
-				!(
-					typeof e === 'object' &&
-					e !== null &&
-					'status' in e &&
-					Number(e.status) >= 400 &&
-					Number(e.status) < 500
-				)
-			)
-				uncertain = true
-			else failed = true
+			await saveBatch(model, result, api, options, (state) => (result = state), check)
+		} catch {
+			if (!life.signal.aborted) failed = true
 		} finally {
-			await api.refresh(model.target.id, saved?.tasks).catch(() => {})
+			const refresh = model.groups.map(({ ready }) =>
+				api.refresh(ready.target.id, result.receipts.get(ready.target.id)?.tasks),
+			)
+			if (relation?.task.project_id) refresh.push(api.refresh(relation.task.project_id, [relation.task]))
+			void Promise.allSettled(refresh)
 			writing = false
 		}
 		if (life.signal.aborted) return
-		if (saved && !hasMissing && !model.cross && !previous) finish(saved.tasks)
+		// Read receipt state synchronously before deciding whether to close this panel.
+		if (!hasMissing && !cross && !continued) finish(tasks)
 	}
 </script>
 
 <Modal
 	{lang}
-	title={saved
-		? hasMissing
+	title={tasks.length
+		? tasks.length < parsed.rows.length
 			? zh
-				? '任务已创建，部分关联未完成'
-				: 'Tasks created with missing links'
-			: zh
-				? '任务已创建'
-				: 'Tasks created'
+				? '部分任务已创建'
+				: 'Batch partially saved'
+			: hasMissing
+				? zh
+					? '任务已创建，部分关联未完成'
+					: 'Tasks created with missing links'
+				: zh
+					? '任务已创建'
+					: 'Tasks created'
 		: zh
 			? '核对快速添加'
 			: 'Review quick entry'}
@@ -212,17 +226,22 @@
 				{reasons[problem.reason][zh ? 0 : 1]} <bdi>{problem.value}</bdi>
 			</p>
 		{:else if ready}
-			<div class="target">
-				<small>{zh ? '目标项目' : 'Destination'}</small>
-				{#if ready.cross}<bdi>{source.title}</bdi><ArrowRight size={17} />{/if}
-				<strong><bdi>{ready.target.title}</bdi> · #{ready.target.id}</strong>
-				<span>{ready.target.max_permission === 2 ? (zh ? '管理' : 'Admin') : zh ? '可编辑' : 'Write'}</span>
-			</div>
-			{#if ready.cross}<p class="notice">
+			{#each ready.groups as group (group.ready.target.id)}
+				<div class="target">
+					<small>{zh ? '目标项目' : 'Destination'}</small>
+					{#if group.ready.cross}<bdi>{source.title}</bdi><ArrowRight size={17} />{/if}
+					<strong><bdi>{group.ready.target.title}</bdi> · #{group.ready.target.id}</strong>
+					<span>
+						{group.ready.target.max_permission === 2 ? (zh ? '管理' : 'Admin') : zh ? '可编辑' : 'Write'}
+					</span>
+				</div>
+			{/each}
+			{#if cross}<p class="notice">
 					{zh
-						? '目标项目不同，任务进入目标项目的默认分组。可访问该项目的成员将看到这些任务。'
-						: 'These tasks will go into the other project’s default column and will be visible to its members.'}
+						? '跨项目任务进入各自项目的默认分组，可访问对应项目的成员将看到这些任务。'
+						: 'Tasks in other projects go into their default columns and are visible to their members.'}
 				</p>{/if}
+			{#if relation}<p>{zh ? '关联到' : 'Link to'} <bdi>{relation.task.title}</bdi></p>{/if}
 			{#if options.start_date && options.end_date}<p class="hint">
 					{time(options.start_date)} – {time(options.end_date)} · {parsed.zone}
 				</p>{/if}
@@ -233,7 +252,7 @@
 					? '未收到可靠的创建回执。为防止重复提交，请先核对项目里的任务。已保留原始输入。'
 					: 'Unconfirmed creation. Check the project before retrying to avoid duplicate tasks. Original input retained.'}
 			</p>
-		{:else if failed}
+		{:else if failed || (!started && result.rejected.size)}
 			<p class="notice critical" role="alert">
 				{zh
 					? '保存失败。请检查权限、分组容量和任务内容。已保留原始输入。'
@@ -241,38 +260,47 @@
 			</p>
 		{/if}
 		{#if writing}
-			<div role="status">
-				<p>
-					{total
-						? zh
-							? '正在关联成员和标签'
-							: 'Applying assignees and labels'
-						: zh
-							? '正在创建任务…'
-							: 'Creating tasks…'}
-					{total ? done + ' / ' + total : ''}
-				</p>
-				{#if total}<progress value={done} max={total}></progress>{/if}
-			</div>
-		{:else if hasMissing}
-			<p role="alert" class="notice critical">
+			<p role="status">{zh ? '正在保存任务及关联…' : 'Saving tasks and links…'}</p>
+		{:else if started && hasMissing}
+			<p role="status">
 				{zh
-					? '只会重试下列缺失的关联，不会重复创建任务。'
-					: 'Retry checks only the missing links below. Tasks will not be recreated.'}
+					? `${tasks.length} 项已创建 · ${parsed.rows.length - tasks.length} 项待确认 · ${pending.length + relations} 项关联未完成`
+					: `${tasks.length} created · ${parsed.rows.length - tasks.length} pending · ${pending.length + relations} links unfinished`}
 			</p>
-			<ul>
-				{#each saved?.missing ?? [] as action}<li>
-						#{action.task} · {action.link.type === 'person' ? '@' : '*'}<bdi>{action.link.name}</bdi>
-					</li>{/each}
-			</ul>
+			{#if pending.length || result.relations.size}
+				<p role="alert" class="notice critical">
+					{zh
+						? '只会重试下列缺失的关联，不会重复创建任务。'
+						: 'Retry checks only the missing links below. Tasks will not be recreated.'}
+				</p>
+				<ul>
+					{#each pending as action}<li>
+							#{action.task} · {action.link.type === 'person' ? '@' : '*'}<bdi>{action.link.name}</bdi>
+						</li>{/each}
+				</ul>
+			{/if}
 		{/if}
 		<ol>
 			{#each parsed.rows as item, i}
-				{const entry = $derived(ready?.rows[i])}
+				{const entry = $derived(entries.get(i)?.entry)}
+				{const pid = $derived(entries.get(i)?.project.id)}
 				<li>
-					<small class="digits">{saved ? '#' + saved.tasks[i].id : String(i + 1).padStart(2, '0')}</small>
+					<small class="digits">
+						{byRow.has(i) ? '#' + byRow.get(i)!.id : String(i + 1).padStart(2, '0')}
+					</small>
 					<div>
 						<bdi>{entry?.row.task.title ?? item.source}</bdi>
+						{#if (ready?.groups.length ?? 0) > 1}<small class="original">
+								{entries.get(i)?.project.title}
+							</small>{/if}
+						{#if parsed.parents?.has(i)}
+							<small class="original">{zh ? '上级任务' : 'Parent task'} · {parsed.parents.get(i)! + 1}</small>
+						{/if}
+						{#if pid && result.unknown.has(pid)}
+							<small class="original">{zh ? '未确认' : 'Unconfirmed'}</small>
+						{:else if pid && result.rejected.has(pid)}
+							<small class="original">{zh ? '创建失败，可重试' : 'Creation rejected, retry available'}</small>
+						{/if}
 						{#if entry}
 							{const row = $derived(entry.row)}
 							<div class="tags">
@@ -305,7 +333,7 @@
 				</li>
 			{/each}
 		</ol>
-		{#if ready && needsApproval && !saved && !uncertain && !problem}
+		{#if ready && needsApproval && !started && !problem}
 			<label class="check">
 				<input type="checkbox" disabled={writing} bind:checked={approved} />
 				<span>
@@ -317,10 +345,16 @@
 		{/if}
 	</div>
 	{#snippet footer()}
-		{#if saved}
+		{#if tasks.length}
 			<button class="action frame" disabled={writing} onclick={dismiss}>{zh ? '关闭' : 'Close'}</button>
-			{#if hasMissing}<button class="action solid" disabled={writing} onclick={submit}>
-					<RefreshCw size={15} />{zh ? '重试缺失关联' : 'Retry missing links'}
+			{#if retryable}<button class="action solid" aria-disabled={writing} onclick={submit}>
+					<RefreshCw size={15} />{result.rejected.size
+						? zh
+							? '重试未完成项'
+							: 'Retry unfinished entries'
+						: zh
+							? '重试缺失关联'
+							: 'Retry missing links'}
 				</button>{/if}
 		{:else}
 			<button class="action frame" disabled={writing} onclick={dismiss}>

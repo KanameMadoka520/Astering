@@ -6,6 +6,10 @@
 	import { hasId, type Card } from './hierarchy'
 	import type { Relation } from './types'
 	import { Failure } from '../core/session'
+	import { projectIndex } from '../core/projects'
+	import { zoneFor } from '../history/dates'
+	import Preview from '../quick/Preview.svelte'
+	import { literal, parse, type Plan } from '../quick/parse'
 	let { board, task, select }: { board: BoardModel; task: Card; select: (card: Card) => void } = $props()
 	let zh = $derived(board.props.lang === 'zh-CN')
 	const labels = {
@@ -32,6 +36,16 @@
 		error = $state('')
 	let prompt = $state.raw<{ item: Card; kind: Relation; remove: boolean }>()
 	let input = $state<HTMLInputElement>()
+	let projectNames = $state.raw(new Map<number, string>())
+	let review = $state.raw<{ parsed: Plan; kind: Relation }>()
+	let session = $derived(board.props.session)
+	let canCreate = $derived(
+		edit &&
+			session &&
+			!session.guest &&
+			board.props.project.id === task.project_id &&
+			(task.project_id ?? 0) > 0,
+	)
 	let results = $state.raw<Card[]>([])
 	let groups = $derived(
 		types
@@ -45,6 +59,7 @@
 	$effect(() => {
 		const search = board.props.findrelated
 		const term = query
+		const owner = task.project_id
 		results = []
 		failed = false
 		loading = false
@@ -54,7 +69,11 @@
 		const id = setTimeout(async () => {
 			try {
 				const items = await search(term, abort.signal)
-				if (!abort.signal.aborted) results = items.filter(hasId).filter((t) => t.id !== task.id)
+				if (abort.signal.aborted) return
+				results = items
+					.filter(hasId)
+					.filter((t) => t.id !== task.id)
+					.sort((a, b) => Number(b.project_id === owner) - Number(a.project_id === owner))
 			} catch {
 				if (!abort.signal.aborted) failed = true
 			} finally {
@@ -66,6 +85,41 @@
 			abort.abort()
 		}
 	})
+	$effect(() => {
+		const account = session
+		const foreign =
+			results.some((item) => item.project_id !== task.project_id) ||
+			groups.some((group) => group.items.some((item) => item.project_id !== task.project_id))
+		if (!account || !foreign) return
+		let current = true
+		void account.cache
+			.fetchQuery(projectIndex(account))
+			.then((names) => {
+				if (current && !account.signal.aborted)
+					projectNames = new Map(names.flatMap((p) => (p.id && p.title ? [[p.id, p.title] as const] : [])))
+			})
+			.catch(() => {})
+		return () => {
+			current = false
+		}
+	})
+	function projectName(item: Card) {
+		return item.project_id && item.project_id !== task.project_id
+			? (projectNames.get(item.project_id) ??
+					board.props.scope?.sources.get(item.project_id)?.title ??
+					'#' + item.project_id)
+			: ''
+	}
+	function create() {
+		if (!canCreate || !session || review || !query) return
+		const settings = session.user.settings
+		const parsed = parse([query], settings) ?? { rows: [literal(query)], zone: zoneFor(settings?.timezone) }
+		review = { parsed, kind }
+	}
+	function closeReview() {
+		review = undefined
+		void tick().then(() => input?.focus({ preventScroll: true }))
+	}
 	function view(item: Card) {
 		if (board.index.loaded.has(item.id)) select(item)
 		else if (item.project_id === task.project_id) board.props.onselect(item.id, true)
@@ -171,6 +225,20 @@
 						bind:value={text}
 						placeholder={zh ? '输入标题、项目编号-序号或 #ID' : 'Title, CODE-123 or #ID'}
 						aria-label={zh ? '搜索要关联的任务' : 'Search tasks to link'}
+						onkeydown={(event) => {
+							if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return
+							if (!canCreate || !query) return
+							event.preventDefault()
+							if (
+								!loading &&
+								!failed &&
+								results.length === 1 &&
+								results[0].title === query &&
+								!linked.has(results[0].id)
+							)
+								prompt = { item: results[0], kind, remove: false }
+							else create()
+						}}
 					/>
 				</label>
 				{#if query}
@@ -188,10 +256,19 @@
 								disabled={linked.has(item.id)}
 								onclick={() => (prompt = { item, kind, remove: false })}
 							>
-								<span class="code">{item.identifier || '#' + item.id}</span><span>{item.title}</span>
+								<span class="code">{item.identifier || '#' + item.id}</span>
+								<span>
+									{item.title}{#if projectName(item)}<small>{projectName(item)}</small>{/if}
+								</span>
 								{#if linked.has(item.id)}<Check size={16} />{:else}<Plus size={16} />{/if}
 							</button>
 						{/each}
+					{/if}
+					{#if canCreate}
+						<button class="entry ba-control" onclick={create}>
+							<Plus size={16} />
+							<span><bdi>{query}</bdi><small>{zh ? '新建并关联任务' : 'Create and link task'}</small></span>
+						</button>
 					{/if}
 				{/if}
 			</div>
@@ -209,7 +286,9 @@
 				<div class="row">
 					<button class="entry ba-control" onclick={() => view(item)} disabled={busy}>
 						{#if item.done}<Check size={15} />{:else}<span class="dot"></span>{/if}
-						<span class={{ done: item.done }}>{item.title}</span><ArrowUpRight size={14} />
+						<span class={{ done: item.done }}>
+							{item.title}{#if projectName(item)}<small>{projectName(item)}</small>{/if}
+						</span><ArrowUpRight size={14} />
 					</button>
 					{#if edit}<button
 							class="ba-control ba-icon"
@@ -233,7 +312,32 @@
 	</section>
 {/if}
 
+{#if review && session}
+	<Preview
+		{session}
+		lang={board.props.lang}
+		guard={board.props.guard}
+		allowed={() => !!canCreate}
+		source={board.props.project}
+		parsed={review.parsed}
+		relation={{ task, kind: review.kind }}
+		options={{}}
+		close={closeReview}
+		finish={(tasks) => {
+			if (tasks.length) {
+				text = ''
+				open = false
+			}
+			closeReview()
+		}}
+	/>
+{/if}
+
 <style>
+	.entry small {
+		display: block;
+		color: var(--muted);
+	}
 	.links {
 		border-top: 2px solid var(--ink);
 		margin-top: 20px;

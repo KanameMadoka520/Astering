@@ -2,7 +2,15 @@ import type { Label, Project, User, Task, TaskWritable } from '@sdk/types.gen'
 import type { Row } from './parse'
 
 export type Issue =
-	NonNullable<Row['issue']> | 'person' | 'label' | 'mixed' | 'permission' | 'project' | 'lookup' | 'changed'
+	| NonNullable<Row['issue']>
+	| 'person'
+	| 'label'
+	| 'mixed'
+	| 'permission'
+	| 'project'
+	| 'lookup'
+	| 'changed'
+	| 'count'
 export class Ineligible extends Error {
 	constructor(
 		readonly reason: Issue,
