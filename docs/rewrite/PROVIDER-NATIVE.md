@@ -91,3 +91,11 @@ flock "$L/heavy.lock" tools/rewrite/lab run nice -n15 python3 -Bu tools/rewrite/
 ## 更新　gate119 的 Planka 导入
 
 [自管来源](EGRESS.md#部署自管的-planka) 的独立测试 `private_planka119` 返回 0。匿名、其他用户、错误绑定、证书颁发者不符、重定向和并发重复导入均被拒绝。普通 Rust 进程从临时 TLS 服务完成 API 密钥、密码两种导入，核对五个项目、分页存档、两条评论、封面字节和其他用户不可读取。密码方式的两次临时会话均收到退出请求。撤掉该站点配置后重启，项目与文件可独立读回。测试使用 Planka 协议替身，未用真实账户联网。
+
+## 浏览器导入联测 · gate123 / pw129
+
+执行 `tools/rewrite/lab run python3 -B tools/rewrite/import_ui.py pw129 import-ui-<新目录> <引擎>`，使用经过检查的本机前端构建和临时数据库。浏览器测试同时覆盖 .81 和 Rust 普通构建的三个外部来源关闭及开启状态。独立应用库另验 Microsoft To Do、Todoist、Trello 的完整导入流程。模拟的同意页只允许三个精确目标、已知回调主机和路径。Rust 生成并消费一次性状态，校验授权码流程的挑战值。Trello 通过片段返回。回站后先清理地址，授权参数不出现在正文或站内持久化存储。核对页尚未发起写入，每次确认只提交一次。重载显示保存的状态。新启动的无上游普通服务再次核对四项任务和三个项目。
+
+- Chromium 1366 中文在 import-ui-129b 的独立应用库和 import-ui-129c 的四组常规服务中通过。
+- Firefox 320 英文在 import-ui-129e 完整通过。
+- WebKit 390 中文在 import-ui-129d 通过四组常规服务，模拟服务返回 302 时 Playwright 未能完成重定向。改用只含定向导航的模拟同意页，import-ui-129f 的三种授权均完成。首次装载器误选了只读对比测试使用的临时库名称，独立宿主拒绝启动。改为专用实验库名称后重跑，未放宽宿主限制。

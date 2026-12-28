@@ -6,7 +6,16 @@
 	import type { Session } from '../core/session'
 	import type { Lang } from '../board/types'
 	import { capabilities } from '../settings/service'
-	import { available, providers, extractOAuth, recognized, upload, files, type ReturnCode } from './model'
+	import {
+		available,
+		providers,
+		extractOAuth,
+		recognized,
+		upload,
+		files,
+		type ReturnCode,
+		type Provider,
+	} from './model'
 	import Run from './Run.svelte'
 	import '../integrations/panel.css'
 	import '../drive/controls.css'
@@ -26,6 +35,11 @@
 	}))
 	let enabled = $derived(available(info.data?.available_migrators))
 	let source = $derived(enabled.find((item) => item === raw))
+	function openSource(e: MouseEvent, provider: Provider) {
+		if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0 || e.defaultPrevented) return
+		e.preventDefault()
+		nav.go('/migrate/' + provider)
+	}
 	onMount(() => {
 		if (raw && (nav.url.hash || nav.url.search)) {
 			if (recognized(raw)) callback = extractOAuth(nav.url, raw)
@@ -96,7 +110,7 @@
 				</p>
 				<div class="origins">
 					{#each enabled as item, i}
-						<button class="source" onclick={() => nav.go('/migrate/' + item)}>
+						<a class="source" href={'/migrate/' + item} onclick={(e) => openSource(e, item)}>
 							<span class="digits">{String(i + 1).padStart(2, '0')}</span>
 							{#if item === 'csv'}<FileSpreadsheet size={20} />
 							{:else if upload(item)}<Archive size={20} />
@@ -119,7 +133,7 @@
 												? '外部授权'
 												: 'Account authorization'}
 							</span>
-						</button>
+						</a>
 					{:else}<p role="status">
 							{zh ? '本站尚未开放可用的数据来源。' : 'No supported data sources are available on this site.'}
 						</p>{/each}
@@ -141,6 +155,8 @@
 		gap: 10px;
 	}
 	.source {
+		color: inherit;
+		text-decoration: none;
 		display: grid;
 		grid-template-columns: auto auto minmax(0, 1fr) auto;
 		align-items: center;
