@@ -101,6 +101,7 @@ Chromium, WebKit and Firefox each passed 60 browser states using isolated synthe
 | W051、E105 | 390 英文，在浏览器断网后切到未加载日期，改前候选显示连接错误且要求人工重试。改后与 `.81` 一样显示等待网络，离线不发请求，恢复后只读一次当天真实安排，不沿用前一天任务或提前提示空日历。联网后模拟两次范围 503，两版见到手动重试提示，重试读取真实安排，全程零通用任务列表查询和零浏览器写请求。 | `calendar-flow-connection-e/candidate/failure.png`、`calendar-flow-connection-f/{legacy,candidate}/390-calendar-{waiting-for-connection,after-reconnect,range-read-error,range-retried}.png` 和 `calendar-connection-f.log` |
 | W052、E117 | 390 英文，两版从独立服务读取按日期排序的 51 条有截止任务。第一页各 50 条，较早任务在前，未定日期任务未占用分页。只读共享任务的界面禁止完成，实测写入返回 403。当前账户完成末页唯一可写任务后，两版各提交一次 PATCH 并回到真实的第一页，保留原起止范围。 | `calendar-flow-upcoming-page-d/{legacy,candidate}/390-upcoming-last-page-{before,after}.png` 和 `calendar-upcoming-page-d.log` |
 | W051、E105 | 390 中文，从日历发起新建后设置上海 09:00–10:00 活动、12:00 独立截止、优先级 3、08:45 精确提醒、每日重复和两段带特殊字符的地点备注。填写零写入，两版各一次创建，刷新与洛杉矶只读账号通过真实接口读回相同 UTC 时间和备注。浏览器按文字显示尖括号与 `&`。旧版只读会话从任务详情进入，3.0 可从日历深链进入。 | `calendar-flow-advanced-real-a/candidate/`、`calendar-flow-advanced-real-b/legacy/`，截图 `390-calendar-{reminder-repeat-before-save,created-notes,reminder-readonly-different-zone}.png` |
+| W051、E105 | 1440 英文键盘和 390 英文触屏，双版实际读取同一上海民用周。跨午夜活动在两天各显示一段，独立截止仅显示截止标记。周视图缩放至 250%，开关任务详情保留同一文档、精确纵横滚动位置，期间零范围读取。重载详情后仍可读到真实正文，关闭回到同一周和缩放。月视图切换高优先级及显示已完成，重载仍保留已完成项。全程零业务写入。 | `calendar-flow-continuity-e/{legacy,candidate}/{1440,390}-task-{opened-on-zoomed-week,closed-and-month-filters-kept}.png` 与 `calendar-continuity-e.log` |
 
 日历编辑仍要求用户解决缺失或重复时刻。近期日期查询可按日历日期跨过缺失小时。以上步骤覆盖这组日期、权限和交互，其他原版用例见本页与 [CALENDAR-CHECKS](CALENDAR-CHECKS.md)。本轮没有使用实体设备，也没有重跑原日历的全部浏览器组合。
 
@@ -108,6 +109,7 @@ Chromium, WebKit and Firefox each passed 60 browser states using isolated synthe
 | --- | --- |
 | E105 第 177、1027 行，短安排、重叠组和缩放成本 | `calendar-flow-density-readable` 双版检查 320 中文短安排两端时刻、页内无溢出及两组重叠。[CALENDAR-CHECKS](CALENDAR-CHECKS.md) 另有候选多字号、颜色、宽度、缩放档和三引擎，以及 4,242 项合成数据的连读成本。旧用例固定 500 条的全部组合未逐项重跑。 |
 | E105 第 277、463、1184 行，视图与筛选、任务入口、空白时段、向上拖选 | `calendar-flow-schedule-verified` 双版实测桌面反向拖选、手机点按和真实写入。`CALENDAR-CHECKS.md` 候选另验同窗口切换、键盘和触摸选取。项目权限包括实际撤销后保留已输入内容。 |
+| E105 第 277 行，周视图缩放、任务详情重载和月视图筛选 | `calendar-flow-continuity-e` 双版验证 1440 键盘与 390 点按，详情打开和关闭全程精确保留纵横滚动。A 重复设置已生效的周首日收到 304，B 旧版把任务链接当成按钮，D 旧版漏开窄屏筛选菜单，三次驱动合计退出均为 1。C 修正后双版桌面验证通过，E 补全触屏和正文读回，两版通过并退出 0。 |
 | E105 第 516、596、764 行，时区变更、全天转换和高级表单 | `calendar-flow-civil-d` 双版核对民用日期、时段转换及清除后保留截止。高级表单由本轮 `calendar-advanced-real-a` 候选与 `calendar-advanced-real-b` 旧版补验。未在这些未来日期触发实际通知配送。 |
 | E105 第 879、926 行，纽约 25 小时时间列和 Lord Howe 的 23.5 小时日 | `calendar-flow-schedule-verified` 保留半小时夏令时日键盘选择末段的双版证据。`calendar-flow-dates-a` 显示旧版正确分列标注，改前候选普通日借用共用刻度，无法让每列独立显示当地时间。`calendar-flow-mixed-week-d` 的候选与 `calendar-flow-dates-c` 的旧版都查到前两日 25/24 个时段。切换日依次显示 01:00 GMT−4、01:00 GMT−5，次日显示 01:00、02:00。两次独立旧版补跑都停在页面启动的连接失败提示，旧版对照采用 C 轮通过记录。 |
 | E105 第 974、995 行，日期请求离线与失败 | `calendar-flow-connection-f` 双版看到等待或错误、恢复真实数据，无通用任务列表查询。 |
@@ -127,4 +129,5 @@ export ASTERING_TEST_PROFILE=gate193
 tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py compass-old-assertions-h calendar-flow-advanced-real-repro advanced
 tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py calendar-flow-month-focus-f calendar-flow-mixed-week-repro mixed-week
 tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py calendar-flow-month-focus-f calendar-flow-month-keys-repro month-keys
+tools/rewrite/lab run python3 -Bu tools/rewrite/calendar_flow.py notebook-apply-receipt-b calendar-flow-continuity-repro continuity
 ```

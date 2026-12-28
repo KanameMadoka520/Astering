@@ -8,6 +8,7 @@ import { workspace, workspaceAccess, workspaceEmpty } from './calendar-flow-work
 import { civil } from './calendar-flow-civil.mjs'
 import { upcomingPage } from './calendar-flow-upcoming.mjs'
 import { connection } from './calendar-flow-connection.mjs'
+import { calendarContinuity } from './calendar-flow-continuity.mjs'
 
 const {
 	LAB_ORIGIN: origin,
@@ -645,6 +646,19 @@ try {
 			newProject,
 			make,
 			calendarRoute,
+			expect,
+			legacy,
+			step: (name) => {
+				stage = name
+			},
+		})
+	} else if (suite === 'continuity') {
+		results.continuity = await calendarContinuity({
+			actor,
+			go,
+			shot,
+			newProject,
+			make,
 			expect,
 			legacy,
 			step: (name) => {
