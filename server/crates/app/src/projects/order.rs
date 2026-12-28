@@ -175,7 +175,7 @@ impl Snapshot {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Change {
+pub(crate) struct Change {
     #[serde(rename = "$schema", default)]
     _schema: Option<serde::de::IgnoredAny>,
     task_ids: Vec<i64>,
@@ -186,6 +186,20 @@ struct Change {
     order_version: String,
     #[serde(default)]
     bucket_id: i64,
+}
+
+impl Change {
+    pub(crate) fn checked_count(&self) -> Result<u32> {
+        if !(1..=100).contains(&self.task_ids.len())
+            || self.order_version.len() != 64
+            || self.before_task_id < 0
+            || self.after_task_id < 0
+            || self.bucket_id < 0
+        {
+            return Err(Problem::invalid());
+        }
+        Ok(self.task_ids.len() as u32)
+    }
 }
 
 async fn read(
@@ -222,16 +236,10 @@ async fn update(
     Path((p, v)): Path<(ProjectId, ViewId)>,
     NamedJson(req): NamedJson<Change>,
 ) -> Result<Json<Value>> {
-    if p.0 < 1
-        || v.0 < 1
-        || !(1..=100).contains(&req.task_ids.len())
-        || req.order_version.len() != 64
-        || req.before_task_id < 0
-        || req.after_task_id < 0
-        || req.bucket_id < 0
-    {
+    if p.0 < 1 || v.0 < 1 {
         return Err(Problem::invalid());
     }
+    req.checked_count()?;
     let mut tx = app.write(&actor, p).await?;
 
     let result = apply(&mut tx, p, v, req).await?;
@@ -264,11 +272,10 @@ pub(crate) async fn proposed(
     db: &mut PgConnection,
     p: ProjectId,
     v: ViewId,
-    args: &Value,
+    req: &Change,
 ) -> Result<Value> {
-    let req: Change = serde_json::from_value(args.clone()).map_err(|_| Problem::invalid())?;
     let snapshot = Snapshot::load(db, p, v, req.bucket_id).await?;
-    let plan = placement::plan(&snapshot, &req)?;
+    let plan = placement::plan(&snapshot, req)?;
     // Build the preview from the same authorized snapshot and placement
     // calculation as commit. req.task_ids is the proposed sequence; using
     // it for the old sequence makes a reversal look like a no-op.
@@ -293,21 +300,12 @@ pub(crate) async fn proposed(
         json!({"project_id":p,"view_id":v,"bucket_id":req.bucket_id,"items":items,"order_version":snapshot.version,"position_recalculated":plan.repair,"positions_to_change":plan.changes.len()}),
     )
 }
-pub(crate) async fn commit(
+pub(crate) async fn apply(
     db: &mut PgConnection,
     p: ProjectId,
     v: ViewId,
-    args: Value,
+    req: Change,
 ) -> Result<Value> {
-    apply(
-        db,
-        p,
-        v,
-        serde_json::from_value(args).map_err(|_| Problem::invalid())?,
-    )
-    .await
-}
-async fn apply(db: &mut PgConnection, p: ProjectId, v: ViewId, req: Change) -> Result<Value> {
     let snapshot = Snapshot::load(db, p, v, req.bucket_id).await?;
     let plan = placement::plan(&snapshot, &req)?;
     let (ids, positions): (Vec<i64>, Vec<f64>) = plan.changes.iter().copied().unzip();

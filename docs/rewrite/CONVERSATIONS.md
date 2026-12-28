@@ -877,3 +877,9 @@ ENGINE=chromium nice -n15 cargo test --offline --locked -j1 -p astering-conversa
 - Rust 通过 7 项，原版 23 项运行时检查点全部匹配。测试包含跨账号、已完成操作不重做、旧附件未经选择不重发、错误分类和 200 回合稳定性。合成混合回执的额外状态消息小于 1,024 字节。
 - 前端会话用例 100 项通过，类型检查零错误零警告。浏览器测试先输入插话，再停止另一回合，接着完成问题补充、编辑审批、搜索和并行调查。压缩六回合后，检查真实操作成功一次、仍有一回合未完成，并从摘要返回第二回合。
 - Chromium 与 WebKit 各在 1440 中文和 320 英文通过，分别见 `target/conversations-cmp-chromium-4.log` 和 `target/conversations-cmp-webkit-1.log`。首次发现中间回复导致浏览器脚本匹配两段文字，现精确检查当前回合最终正文。另有一次 Chromium 在首屏出现 `ERR_NETWORK_CHANGED`，当时有手动恢复入口，完整测试重新运行后通过。
+
+## 2026-12-28 · 栏目排序与工具实际执行
+
+旧构建 gate123 在数据库实测中有一项失败。合法的 `reorder_view_tasks` 同时携带项目、视图及排序参数，原实现把完整参数传给仅接收排序内容的解析器，在展示确认单前即返回参数无效。gate126 保留完整的审批依据，从已校验范围中取得项目与视图，对余下字段使用与 HTTP 接口相同的严格解析和数量、版本、锚点检查。未知字段仍会失败。执行时再次核对当前权限、版本和原审批结果。
+
+在独立 PostgreSQL 18 实例导入 .81 空站结构后运行 `tools/rewrite/lab run python3 -B tools/rewrite/provider_http.py --domains` 可复测 12 组助手工具。对照使用各构建已封存的测试二进制，domain123a 有 11 组通过，domain126a 全部通过。另行运行 fixtures126a 核对 16 项依赖模拟服务的调用。上述为测试二进制数据，普通服务的同源浏览器验证另见 [阿罗娜操作实测](ARONA-LIVE.md)。

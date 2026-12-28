@@ -11,7 +11,17 @@ enum Change {
     Policy(TaskId),
     Links(i64, i64),
     Remove(BucketId, BucketId),
-    Order,
+    Order(order::Change),
+}
+
+// The tool carries the path and body in one object. Keep the approved
+// arguments intact, and pass only the body through the strict HTTP parser.
+fn order_request(args: &Value) -> ToolResult<order::Change> {
+    let mut body = args.clone();
+    let fields = body.as_object_mut().ok_or(ToolError::Invalid)?;
+    fields.remove("project_id");
+    fields.remove("view_id");
+    serde_json::from_value(body).map_err(|_| ToolError::Invalid)
 }
 struct Checked {
     tx: Tx,
@@ -114,12 +124,9 @@ async fn locked(
             .map_err(map_error)?
     };
     if name == "reorder_view_tasks" {
-        let units = args["task_ids"]
-            .as_array()
-            .filter(|a| (1..=100).contains(&a.len()))
-            .ok_or(ToolError::Invalid)?
-            .len();
-        let before = order::proposed(&mut tx, p, v, args)
+        let request = order_request(args)?;
+        let units = request.checked_count().map_err(map_error)?;
+        let before = order::proposed(&mut tx, p, v, &request)
             .await
             .map_err(map_error)?;
         let version = before["order_version"]
@@ -132,12 +139,12 @@ async fn locked(
             v,
             plan: Plan {
                 project_ids: vec![p.0],
-                units: units as u32,
+                units,
                 before,
                 after: args.clone(),
                 version,
             },
-            change: Change::Order,
+            change: Change::Order(request),
         });
     }
     let lane = board::manual(&mut tx, p, v).await.map_err(map_error)?;
@@ -412,10 +419,10 @@ pub(in crate::assistant) async fn execute(
     if op.is_nil() || &actual != plan {
         return Err(ToolError::Conflict);
     }
-    let ordered = matches!(change, Change::Order);
+    let ordered = matches!(change, Change::Order(_));
     let mut updated = None;
     let mut receipt = match change {
-        Change::Order => order::commit(&mut tx, p, v, args)
+        Change::Order(request) => order::apply(&mut tx, p, v, request)
             .await
             .map_err(map_error)?,
         Change::Save(id, req, at) => {
@@ -603,5 +610,37 @@ fn effects(plan: &Plan) -> Vec<&'static str> {
         Some("complete") => vec!["marks_task_done"],
         Some("reopen") => vec!["reopens_task"],
         _ => vec![],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reorder_tool_keeps_authorized_path_out_of_strict_change_body() {
+        let mut args = json!({
+            "project_id":8,"view_id":12,"bucket_id":9,
+            "task_ids":[7,5],"after_task_id":1,"before_task_id":4,
+            "order_version":"a".repeat(64)
+        });
+        let saved = args.clone();
+        let change = order_request(&args).unwrap();
+        assert_eq!(change.checked_count().unwrap(), 2);
+        assert_eq!(args, saved);
+        assert!(serde_json::from_value::<order::Change>(args.clone()).is_err());
+        args["unexpected"] = json!(true);
+        assert!(order_request(&args).is_err());
+    }
+
+    #[test]
+    fn malformed_anchor_or_oversized_reorder_stays_invalid() {
+        let mut args = json!({"task_ids":[4],"order_version":"b".repeat(64)});
+        assert_eq!(order_request(&args).unwrap().checked_count().unwrap(), 1);
+        args["before_task_id"] = json!(-1);
+        assert!(order_request(&args).unwrap().checked_count().is_err());
+        args["before_task_id"] = json!(0);
+        args["task_ids"] = json!((1..=101).collect::<Vec<i64>>());
+        assert!(order_request(&args).unwrap().checked_count().is_err());
     }
 }

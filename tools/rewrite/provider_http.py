@@ -69,7 +69,18 @@ def build():
     return Path(targets[0])
 
 
-def exercise(target):
+DOMAIN_TESTS = [
+    'assistant::tests::domain::real_' + name
+    for name in (
+        'batch_actions', 'board_actions', 'collaboration_actions', 'compass_actions',
+        'image_actions', 'note_actions', 'project_actions', 'read_visibility',
+        'routine_actions', 'saved_board_actions', 'secondary_board_impact', 'sharing_actions',
+    )
+]
+
+
+def exercise(target, *, domains=False):
+    cases = DOMAIN_TESTS if domains else TESTS
     with database('18') as (ip, sql), tempfile.TemporaryDirectory() as work:
         files = Path(work)/'files'
         files.mkdir()
@@ -81,7 +92,7 @@ def exercise(target):
         base = f"postgres://lab:{os.environ['LAB_PASSWORD']}@{ip}:5432/"
         env = dict(LAB_PG=ip, DATABASE_URL=base+'identity', ASTERING_SUPERADMIN_IDS='72',
                    ASTERING_TEST_WITNESS="1", ASTERING_TEST_PG=base+'conversations', HOME=work, TMPDIR=work)
-        result = sp.run([target, '--ignored', '--exact', '--show-output', '--test-threads', '1', *TESTS],
+        result = sp.run([target, '--ignored', '--exact', '--show-output', '--test-threads', '1', *cases],
                         cwd=ROOT/'server', env=env, stdout=sp.PIPE, stderr=sp.STDOUT,
                         text=True, timeout=180)
         with target.open('rb') as binary:
@@ -93,11 +104,16 @@ def exercise(target):
             if line.startswith(('test result:', 'test ', 'thread ', 'assertion ')):
                 print(line[:200])
         result.check_returncode()
-        assert all('test '+case+' ... ok' in result.stdout for case in TESTS)
-        evidence(result.stdout)
+        assert all('test '+case+' ... ok' in result.stdout for case in cases)
+        if not domains:
+            evidence(result.stdout)
 
 
 if __name__ == '__main__':
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--domains',action='store_true',help='Run the 12 database-backed assistant domain tests.')
+    args = parser.parse_args()
     os.umask(0o077)
     verify_lab()
-    exercise(build())
+    exercise(build(),domains=args.domains)
