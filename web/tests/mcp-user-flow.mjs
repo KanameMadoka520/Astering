@@ -400,8 +400,8 @@ async function conversation() {
 	await expect(scenario.getByRole('status')).toContainText('Default updated.')
 	await scenario.locator('[data-apply]').click()
 	await expect(scenario).toHaveCount(0)
+	await expect(profile).toBeVisible()
 
-	await chooseProfile.click()
 	const remotePicker = profile.locator('[data-mcp-pick]')
 	await remotePicker.click()
 	const selected = profile.getByRole('checkbox', { name: 'Synthetic ledger · Read only' })
@@ -524,7 +524,14 @@ async function conversation() {
 	await expect(profile.getByRole('checkbox', { name: 'Renamed ledger · Read only' })).toBeChecked()
 	await geometry(page, ['html', 'dialog[open]'])
 	await page.screenshot({ path: `${output}/mcp-stale-selection-${width}.png`, animations: 'disabled' })
-	await page.reload({ waitUntil: 'domcontentloaded' })
+	await button(profile, 'Close').click()
+	const warning = page.waitForEvent('dialog')
+	const reload = page.reload({ waitUntil: 'domcontentloaded' })
+	const confirmation = await warning
+	assert.equal(confirmation.type(), 'beforeunload')
+	await confirmation.accept()
+	await reload
+	await expect(composer).toBeEmpty()
 	await chooseProfile.click()
 	await expect(profileSelection).toHaveValue(template)
 	await remotePicker.click()
