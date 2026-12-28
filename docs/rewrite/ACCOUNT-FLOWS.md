@@ -11,7 +11,7 @@
 
 ## 复验方式
 
-`tools/rewrite/account_flow.py` 支持 `avatar`、`email`、`password`、`recovery`、`general` 和 `factor`，每个场景均可指定一个版本。浏览器测试代码位于 [account-flow.mjs](../../web/tests/account-flow.mjs)。
+`tools/rewrite/account_flow.py` 支持 `avatar`、`email`、`password`、`recovery`、`general`、`general-retry`、`privacy`、`factor` 和 `bark-form`，每个场景均可指定一个版本。浏览器测试代码位于 [account-flow.mjs](../../web/tests/account-flow.mjs)。
 
 ```bash
 ASTERING_TEST_PROFILE=gate116 tools/rewrite/lab run python3 -Bu tools/rewrite/account_flow.py account-flow-i account-flow-local chromium avatar
@@ -25,6 +25,7 @@ ASTERING_TEST_PROFILE=gate116 tools/rewrite/lab run python3 -Bu tools/rewrite/ac
 | W021 / E152 | `account-flow-avatar-before-b` 复现候选默认裁剪。`account-flow-avatar-j` 双版验证原件字节、显式裁剪生成的 WebP、同页顶栏更新。候选另验证访客、截图脱敏、头像读取 503 和切换账号。`account-flow-avatar-firefox-j` 与 `account-flow-avatar-webkit-j` 通过原件、WebP 与顶栏显示复验 | 503 由浏览器测试注入。WebKit 的原件字节通过下载网盘原件核实。外部头像服务与实体 Android WebView 未接入 |
 | W027 / E159 | `account-flow-email-b` 复现候选确认成功后原设置页仍显示旧地址。`account-flow-email-e` 双版验证错误密码、待确认旧地址、重发冷却、取消和新地址确认 | 候选通过真实服务重新读取，Chromium 由测试触发前台事件。旧版刷新页面后核对当前地址 |
 | W028 / E043、E152、E174 | `account-flow-general-d` 双版验证名称、周首日、星辰主题、语言以及保留另一会话并发写入的偏好。`account-flow-general-clients-a` 另验证有未保存内容时保留编辑或放弃，切至登录设备，再通过浏览器返回已保存的常规设置 | 320 和 1440 视口以及放弃修改确认。旧版在主机网络变化时重试一次初始只读导航。项目背景与实体手机未包含在本场景 |
+| W028 / E152 | `account-flow-general-retry-b` 在 320 像素验证保存被 503 拒绝时保留草稿，手动重试成功而随后的账户读取失败。另一设备再保存同一名称与周首日，旧版刷新、候选点击「重新读取设置」都只读取新值。 | 两版各有一次受阻请求和一次真实成功 PATCH。候选改前把成功后的读取失败当作保存失败，仍可重复提交。改前 `account-general-retry-a.log` 的候选断言失败，改后 `account-general-retry-b.log` 双版通过。 |
 | W029 / E161 | `account-flow-password-b` 双版实测错误当前密码、两台会话凭证失效、旧密码拒绝及新密码登录，另一账号仍可访问 | 两个独立浏览器会话和合成口令 |
 | W030 / E170 | `account-flow-factor-before-pattern` 记录候选 DOM 中的错误输入格式。`account-flow-factor-f` 双版走完真实表单绑定、错误六位码、正确动态码、重新登录与关闭，候选还验证五位码不能提交、离开页后重新进入不显示密钥或二维码 | 用现有 TOTP 库模拟独立认证器，实体扫码未实测 |
 

@@ -3,21 +3,21 @@
 	import { tracking } from '../time/gate'
 	import { onMount, untrack } from 'svelte'
 	import { createQuery } from '@tanstack/svelte-query'
-	import { Save, Undo2, Plus, X, ExternalLink } from '@lucide/svelte'
+	import { Save, Undo2, Plus, X, ExternalLink, RefreshCw } from '@lucide/svelte'
 	import type { UserGeneralSettings } from '@sdk/types.gen'
 	import {
 		type Context,
 		normalize,
 		draftChanges,
 		resources,
-		currentTheme,
 		validate,
 		themes,
 		views,
 		relations,
 		formats,
 	} from './model'
-	import { zones, store, message } from './service'
+	import { accountTheme } from './preferred'
+	import { zones, writeSettings, readSettings, message } from './service'
 	let {
 		session,
 		lang,
@@ -45,7 +45,8 @@
 	let links = $derived(resources(initial.extra_settings_links, location.origin))
 	let busy = $state(false),
 		issue = $state(''),
-		saved = $state(false)
+		saved = $state(false),
+		needsRefresh = $state(false)
 	let labels = $derived(
 		zh ? ['首个视图', '列表', '甘特图', '表格', '看板'] : ['First view', 'List', 'Gantt', 'Table', 'Board'],
 	)
@@ -96,7 +97,8 @@
 		const off = nav.guard(
 			(physical) =>
 				!busy &&
-				(!dirty ||
+				(needsRefresh ||
+					!dirty ||
 					(!physical &&
 						window.confirm(zh ? '放弃尚未保存的个人设置？' : 'Discard unsaved personal settings?'))),
 		)
@@ -111,24 +113,37 @@
 		saved = false
 	}
 	async function save() {
-		if (!dirty || busy || problem) return
+		if (busy || (!needsRefresh && (!dirty || problem))) return
 		busy = true
 		saved = false
 		issue = ''
 		try {
-			const langChanged = base.language !== draft.language
-			const colorChanged = base.frontend_settings.color_schema !== f.color_schema
-			const result = await store(session, $state.snapshot(patch), life.signal)
+			if (!needsRefresh) {
+				await writeSettings(session, $state.snapshot(patch), life.signal)
+				needsRefresh = true
+			}
+			const result = await readSettings(session, base.timezone !== draft.timezone, life.signal)
 			if (life.signal.aborted) return
-			if (langChanged && result.language !== lang && ['en', 'zh-CN'].includes(result.language ?? ''))
+			const color = accountTheme(session.user, theme)
+			if (
+				base.language !== result.language &&
+				result.language !== lang &&
+				['en', 'zh-CN'].includes(result.language ?? '')
+			)
 				language()
-			const color = colorChanged ? currentTheme(f.color_schema) : theme
-			if (colorChanged) appearance(color)
+			if (color !== theme) appearance(color)
 			base = normalize(result, lang, color)
 			draft = structuredClone(base)
+			needsRefresh = false
 			saved = true
 		} catch (e) {
-			if (!life.signal.aborted) issue = message(e, zh)
+			if (!life.signal.aborted) {
+				issue = needsRefresh
+					? zh
+						? '更改已保存。重新读取设置以查看当前值。'
+						: 'Changes were saved. Reload settings to see the current values.'
+					: message(e, zh)
+			}
 		} finally {
 			busy = false
 		}
@@ -142,7 +157,7 @@
 </script>
 
 <div class="account-general">
-	<fieldset disabled={busy}>
+	<fieldset disabled={busy || needsRefresh}>
 		<section>
 			<h3>{zh ? '个人资料' : 'Profile'}</h3>
 			<div class="grid">
@@ -427,15 +442,22 @@
 	<div class="commit" {@attach reserveLauncher}>
 		<div aria-live="polite">
 			{#if issue || problem}<span class="issue">{issue || problem}</span>
-			{:else if busy}{zh ? '正在保存…' : 'Saving…'}
+			{:else if busy}{needsRefresh
+					? zh
+						? '正在读取设置…'
+						: 'Reading settings…'
+					: zh
+						? '正在保存…'
+						: 'Saving…'}
 			{:else if dirty}{zh ? '更改尚未保存' : 'Unsaved changes'}
 			{:else if saved}{zh ? '更改已保存。' : 'Changes saved.'}{/if}
 		</div>
-		<button class="action" disabled={busy || !dirty} onclick={reset}>
+		<button class="action" disabled={busy || needsRefresh || !dirty} onclick={reset}>
 			<Undo2 size={16} />{zh ? '撤销' : 'Reset'}
 		</button>
-		<button class="action solid" disabled={busy || !dirty || !!problem} onclick={save}>
-			<Save size={16} />{zh ? '保存设置' : 'Save'}
+		<button class="action solid" disabled={busy || (!needsRefresh && (!dirty || !!problem))} onclick={save}>
+			{#if needsRefresh}<RefreshCw size={16} />{zh ? '重新读取设置' : 'Reload settings'}
+			{:else}<Save size={16} />{zh ? '保存设置' : 'Save'}{/if}
 		</button>
 	</div>
 </div>

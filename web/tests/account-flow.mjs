@@ -470,6 +470,145 @@ async function general(owner) {
 	)
 }
 
+async function generalRetry(owner) {
+	const second = await actor('mapper', { width: 1440 })
+	const { page } = owner
+	const path = '/user/settings/general'
+	const name = field(page, legacy ? 'My Name' : 'Display name')
+	const save = legacy ? page.locator('[data-cy=saveGeneralSettings]') : button(page, 'Save')
+	const firstValue = 'Settings after interrupted confirmation'
+	const secondValue = 'Settings written from the other device'
+	const receipt = []
+	let outage = 'write'
+	let readFailures = 0
+	let writes = 0
+	await page.setViewportSize(plan(320))
+	await visit(page, path)
+	await expect(name).toBeVisible()
+	const before = await name.inputValue()
+	await page.route(/\/api\/v2\/user(?:\/settings\/general)?(?:\?.*)?$/, async (route) => {
+		const url = new URL(route.request().url()).pathname
+		const method = route.request().method()
+		if (method === 'PATCH' && url === '/api/v2' + path) {
+			writes++
+			if (outage === 'write') {
+				return route.fulfill({ status: 503, json: { message: 'Synthetic temporary outage' } })
+			}
+			const response = await route.fetch()
+			receipt.push(response.status())
+			return route.fulfill({ response })
+		}
+		if (outage === 'read' && method === 'GET' && url === '/api/v2/user') {
+			readFailures++
+			return route.fulfill({ status: 503, json: { message: 'Synthetic temporary outage' } })
+		}
+		return route.continue()
+	})
+	await name.fill(firstValue)
+	const withheld = mutation(page, path, 'PATCH')
+	await save.click()
+	assert.equal((await withheld).status(), 503)
+	await expect(name).toHaveValue(firstValue)
+	await expect(save).toBeEnabled()
+	assert.equal((await profile(owner)).settings.name ?? '', before)
+	if (legacy) await page.locator('.global-notification .error').getByRole('button', { name: 'Close' }).click()
+
+	outage = 'read'
+	const applied = mutation(page, path, 'PATCH')
+	await save.click()
+	assert.ok((await applied).ok(), 'server committed the retry')
+	await expect.poll(() => readFailures).toBeGreaterThan(0)
+	assert.equal((await profile(owner)).settings.name, firstValue)
+	await second.request(path, {
+		method: 'PATCH',
+		token: second.token,
+		data: { name: secondValue, week_start: 4 },
+		headers: { 'Content-Type': 'application/merge-patch+json' },
+		status: [200, 204],
+	})
+	assert.equal((await profile(second)).settings.name, secondValue)
+	outage = undefined
+	if (legacy) {
+		await expect(save).toHaveAttribute('aria-disabled', 'true')
+		await shot(page, '320-settings-legacy-after-failed-confirmation', false)
+		await page.reload()
+	} else {
+		await shot(page, '320-settings-after-failed-confirmation')
+		await expect(
+			page.getByText('Changes were saved. Reload settings to see the current values.'),
+		).toBeVisible()
+		await button(page, 'Reload settings').click()
+	}
+	await expect(name).toHaveValue(secondValue)
+	await expect(page.getByRole('combobox', { name: 'Week starts on' })).toHaveValue('4')
+	await shot(page, '320-settings-readback', !legacy)
+	assert.equal(writes, 2, 'one rejected write and one accepted write, no new write during reconciliation')
+	assert.equal(receipt.length, 1)
+	assert.equal((await profile(second)).settings.name, secondValue)
+	assert.deepEqual(second.errors, [])
+	console.log(
+		version,
+		'settings preserves a rejected draft and never resends an accepted write after the read fails',
+	)
+}
+
+async function barkForm(owner) {
+	const { page, request, token } = owner
+	const endpoint = '/user/push/bark'
+	const changedNotice = legacy ? 'Save your changes before testing.' : 'Save these changes before testing.'
+	const key = field(page, 'Device key')
+	const value = replacement()
+	const server = field(page, legacy ? 'Bark server URL' : 'Server URL')
+	const save = button(page, legacy ? 'Save push settings' : 'Save settings')
+	const test = button(page, legacy ? 'Send test push' : 'Send test')
+	let writes = 0
+	let dispatches = 0
+	page.on('request', (req) => {
+		const url = new URL(req.url()).pathname
+		if (req.method() === 'POST' && url === '/api/v2' + endpoint) writes++
+		if (url === '/api/v2' + endpoint + '/test') dispatches++
+	})
+	await page.setViewportSize(plan(1440))
+	await visit(page, settings('push'))
+	await expect(
+		page.getByRole('heading', { name: legacy ? 'Mobile push · Bark' : 'Mobile push' }),
+	).toBeVisible()
+	await expect(test).toBeDisabled()
+	await server.fill('https://127.0.0.1:1')
+	await key.fill(value)
+	await page.getByLabel(legacy ? 'Enable background push' : 'Enable push delivery', { exact: true }).check()
+	const saved = mutation(page, endpoint, 'POST')
+	await save.click()
+	const result = await saved
+	assert.ok(result.ok())
+	assert.ok(!(await result.text()).includes(value))
+	const push = await request(endpoint, { token })
+	const stored = await push.text()
+	assert.ok(!stored.includes(value))
+	assert.equal(JSON.parse(stored).settings.has_key, true)
+	await expect(key).toHaveValue('')
+	await expect(test).toBeEnabled()
+	await shot(page, '1440-bark-key-saved')
+	await page.reload()
+	await expect(test).toBeEnabled()
+	await expect(key).toHaveValue('')
+	await server.fill('https://127.0.0.1:2')
+	await expect(test).toBeDisabled()
+	await expect(page.getByText(changedNotice, { exact: true })).toBeVisible()
+	for (const width of [1440, 390, 320]) {
+		await page.setViewportSize(plan(width))
+		const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
+		assert.ok(overflow <= 1, `${width}px document overflow: ${overflow}px`)
+		await shot(page, `${width}-bark-pending-server`, !legacy)
+	}
+	assert.equal(writes, 1)
+	assert.equal(dispatches, 0)
+	console.log(
+		version,
+		'Bark saves one private device key, hides it after reload, and leaves pending targets unsent',
+	)
+}
+
 async function factor(owner) {
 	const { generate } = createRequire(new URL('../../frontend/package.json', import.meta.url))('otplib')
 	const { page } = owner
@@ -892,7 +1031,17 @@ async function avatar(owner) {
 let failure
 try {
 	const owner = await actor('mapper')
-	await { avatar, email, password: changePassword, recovery, general, factor, privacy }[suite](owner)
+	await {
+		avatar,
+		email,
+		password: changePassword,
+		recovery,
+		general,
+		'general-retry': generalRetry,
+		'bark-form': barkForm,
+		factor,
+		privacy,
+	}[suite](owner)
 	assert.deepEqual(owner.errors, [], 'uncaught browser errors')
 } catch (error) {
 	failure = String(error.stack ?? error)

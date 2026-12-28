@@ -28,6 +28,8 @@
 
 `notice-bark-atomic-c-chromium/bark-version-conflict-320.png` 保留自动重读后的地址与提示，`bark-stale-connection-reviewed-320.png` 保留预读发现变更的画面。`notice-bark-atomic-c-{chromium,bundle,type}.exit` 均为 0。拟真受理只验证页面回执，仍未向外部服务或实体设备发包。
 
+按旧版 `bark.spec.ts` 的三个宽度补查。1440 像素中两版向各自实际服务保存一次合成密钥，响应和后续 GET 只确认存在密钥，刷新后输入框保持空白。改成另一个未保存的回环地址后，两版在 1440、390、320 像素都禁用试发并显示保存提示。复验零测试发送请求，窄屏文档无横向溢出。3.0 截图在 `account-flow-bark-form-a/candidate/`，.81 截图在 `account-flow-bark-form-b/legacy/`，分别对应 `account-bark-legacy-a.log` 的候选通过与 `account-bark-legacy-b.log` 的旧版通过。旧版内层设置容器在桌面缩窄到 390 时仍多出 40 像素，最终按原断言核对文档宽度，候选同时核对内层容器。
+
 ## 已通过的 Chromium 实测
 
 | 流程 | gate127 证据前缀 |

@@ -45,7 +45,7 @@ export const general = (s: Session) => ({
 		return data
 	},
 })
-export async function store(s: Session, patch: UserGeneralSettingsWritable, signal: AbortSignal) {
+export async function writeSettings(s: Session, patch: UserGeneralSettingsWritable, signal: AbortSignal) {
 	// .81 lists a JSON Patch array in generated types but supports RFC 7396.
 	// Send only changed keys. Never put back a stale full settings document.
 	const { response, error } = await sdk.patchUserSettingsRead({
@@ -57,14 +57,21 @@ export async function store(s: Session, patch: UserGeneralSettingsWritable, sign
 	})
 	guard(s, signal)
 	if (response?.status !== 304 && (error || !response?.ok)) throw error ?? new Failure(500)
+}
+export async function readSettings(s: Session, timezoneChanged: boolean, signal: AbortSignal) {
+	const previousZone = s.user.settings?.timezone
 	const updated = await identity(s, signal)
 	if (!updated.settings) throw new Failure(500)
 	rememberProject(updated)
 	s.cache.setQueryData(['settings', 'general'], updated.settings)
-	if (patch.timezone)
+	if (timezoneChanged || previousZone !== updated.settings.timezone)
 		for (const key of ['calendar-tasks', 'upcoming', 'history', 'views', 'notes'])
 			void s.cache.invalidateQueries({ queryKey: [key] })
 	return updated.settings
+}
+export async function store(s: Session, patch: UserGeneralSettingsWritable, signal: AbortSignal) {
+	await writeSettings(s, patch, signal)
+	return readSettings(s, !!patch.timezone, signal)
 }
 export type Device = {
 	id: string
