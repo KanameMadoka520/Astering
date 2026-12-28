@@ -66,6 +66,7 @@ export function outcome(problem?: string): TraceResult {
 			return 'expired'
 		case 'profile':
 		case 'sourceChanged':
+		case 'connection':
 			return 'profile'
 		case 'authentication':
 			return 'forbidden'
@@ -79,6 +80,7 @@ export function outcome(problem?: string): TraceResult {
 		case 'interrupted':
 			return 'microphone'
 		case 'transcription':
+		case 'provider':
 		case 'buffer_full':
 			return 'recognition'
 		case 'limit':

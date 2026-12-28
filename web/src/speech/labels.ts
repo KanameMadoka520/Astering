@@ -86,6 +86,18 @@ export const faults: Record<Fault, [string, string]> = {
 		'Recording stopped because the page was hidden or input was interrupted.',
 	],
 	busy: ['当前识别较忙，请稍后重试。', 'Speech recognition is busy. Try again shortly.'],
+	authentication: [
+		'语音授权已失效，收音已停止。请检查登录状态和共享权限。',
+		'Voice access expired. Recording stopped. Check your sign-in and sharing permissions.',
+	],
+	connection: [
+		'所选语音连接已不可用。请选择其他连接，或请分享人确认授权。',
+		'This speech connection is unavailable. Choose another or ask its owner to check access.',
+	],
+	provider: [
+		'语音服务未能完成识别。请在 AI 设置中测试所选连接。',
+		'The speech service could not finish recognition. Test this connection in AI settings.',
+	],
 	offline: [
 		'此语音连接未能完成识别。请检查网络或重新选择连接。',
 		'Could not finish recognition. Check the network or choose another connection.',

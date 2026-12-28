@@ -3,6 +3,21 @@ import type { Fault, RecorderOptions } from './record'
 import { Captions } from './captions'
 import { isEmptyTranscript } from './language/utterance'
 
+function failure(code: unknown): Fault {
+	switch (code) {
+		case 'rate_limited':
+		case 'navigation_busy':
+		case 'busy':
+			return 'busy'
+		case 'authentication':
+		case 'connection':
+		case 'provider':
+			return code
+		default:
+			return 'offline'
+	}
+}
+
 // A stream starts only after the detector has heard speech. An explicitly
 // supported control channel can acknowledge several independent commands.
 // Never change provider or replay uncertain audio after a network failure.
@@ -140,7 +155,7 @@ export class LiveTurn {
 							this.resolve(multiple ? '' : msg.text)
 							this.close()
 						} else if (msg.type === 'error') {
-							fail(['rate_limited', 'navigation_busy', 'busy'].includes(msg.code) ? 'busy' : 'offline')
+							fail(failure(msg.code))
 						} else fail()
 					} catch {
 						fail()

@@ -589,6 +589,17 @@
 				finishSpeech(traceOutcome(f))
 				tidy?.abortBatch()
 				operation?.abort()
+				if (f === 'authentication' || f === 'connection') {
+					heard = ''
+					// Never arm the old grant (or transparently pick another
+					// account's default) while waiting for the account event.
+					source = pref.source = ''
+					show = true
+					if (!refreshing && !signal.aborted) {
+						received = session.connectionChanges
+						void load(true)
+					}
+				}
 				problem = faults[f][locale]
 				small = false
 			},
@@ -813,13 +824,15 @@
 						{zh ? '语音识别' : 'Speech recognition'}
 						<select
 							value={source}
+							disabled={refreshing}
 							onchange={(e) => {
 								source = e.currentTarget.value
+								problem = ''
 								save()
 							}}
 						>
 							{#if !current}<option value={source}>
-									{zh ? '请选择可用连接' : 'Select an available connection'}
+									{zh ? '请选择可用连接' : 'Select a connection'}
 								</option>{/if}
 							{#each recognizers as row}<option value={key(row)}>
 									{row.name} · {row.stream ? (zh ? '流式' : 'Live') : zh ? '整段' : 'File'}
@@ -1032,6 +1045,8 @@
 								? '录音将发至此连接'
 								: 'Audio goes to this connection'}
 					</small>
+				{:else if recognizers.length}
+					<small>{zh ? '请先选择要使用的语音识别连接。' : 'Choose a speech connection before recording.'}</small>
 				{:else}
 					<small>
 						{zh

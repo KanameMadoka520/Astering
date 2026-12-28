@@ -58,3 +58,17 @@ mx2 的人名完全转写相符均为 1/10，中英混合均为 2/10。原文直
 ### 从网盘到笔记的实录
 
 在上述浏览器命令前设置 `ASTERING_VOICE_VIDEO=1`，输出目录同时生成桌面、390px 和 320px WebM。为了看清选择，录制模式在设置、核对和执行结果处各稍作停留，不能用视频长度计算响应时间。视频只录浏览器画面，不含声音。vvid1 三个尺寸均通过，Chromium 逐一打开并跳转至第 5 秒，像素尺寸与视口一致。客户端使用 rpt1、服务端使用 gate45，属于隔离候选画面。
+
+## 2026-12-29　实际共享的实时听写和撤权
+
+[浏览器步骤](../../web/tests/private-realtime.mjs)和[隔离启动器](../../tools/rewrite/private_realtime_ui.py)接在[真实 WSS 线路](../../tools/rewrite/private_realtime.py)之后。命令在现有实验环境中执行，例子如下。前端目录必须是已编译候选，输出目录事先不存在。依赖的固定版本测试库和证书见[出站边界](EGRESS.md)。
+
+```sh
+tools/rewrite/lab run python3 -Bu tools/rewrite/private_realtime.py \
+  --web "$ASTERING_LAB_DIR/pw191-web" --out "$ASTERING_LAB_DIR/voice-review" \
+  --engine chromium --width 390 --zh
+```
+
+- 使用两个临时身份、独立数据库、已保存的默认个人语音和另一个账户分享的语音。真实点击笔记听写和对话输入，使用合成音源和实际 AudioWorklet。送出的 PCM 必须有非静音样本。页面真实出现临时字幕后，独立所有者会话撤销共享。分别确认无最终字幕或文件重传、音轨结束、连接关闭，正文未变、零分段，未发送的聊天草稿不变。UI 不再残留失效选项。没有改用个人默认通道，手动重选后才可以再次收音，重选本身不启动麦克风。
+- `wss189i` 英文 WebKit 320、`wss189j` 英文 Chromium 390、`wss189k` 英文 Firefox 1366、`wss191a` 中文 Chromium 390、`wss191b` 英文 WebKit 320，均用 gate187，退出码均为 0。pw191 缩短最窄英文选择提示，Worker、构建和类型诊断通过。原来 `wss188e` 证实收音停止后仍显示旧模型和可点按钮。`vit190-all` 119 个文件 1,289 项通过。
+- 实验主机没有声卡输出设备。WebKit、Firefox 使用仅在命令运行时生效的私有 Unix 音频服务和虚拟输出，无系统安装。仅当设置 `ASTERING_LAB_SOUND_DIR` 才传入指定的私有连接，普通桌面不需要。WPE 测得跨流合成输入连续 1,000 帧为静音，改把相同振荡器接在音频图入口；WebKit 这组不校验物理输入设备转换。三引擎均无真实麦克风和公网服务商，不能推断识别率或实体设备兼容。

@@ -51,7 +51,9 @@
 		...(prefs.data ?? normalize(session.user.settings?.frontend_settings, session.user.settings?.timezone)),
 		...pending,
 	})
-	let picked = $state('')
+	// undefined is first load. An explicitly empty selection (including a
+	// revoked grant) must never be replaced by a different default provider.
+	let picked = $state<string>()
 	let selection = $derived(connections.data?.find((c) => c.id === picked))
 	let language = $state(untrack(() => lang))
 	let zones = $derived([
@@ -64,12 +66,12 @@
 	])
 	$effect(() => {
 		const list = connections.data
-		if (!list || picked) return
-		picked = (list.find((c) => c.default) || list.find((c) => !c.shared_by))?.id ?? ''
+		if (!list || picked !== undefined) return
+		picked = (list.find((c) => c.default) || list.find((c) => !c.shared_by))?.id
 	})
 	const requested: Parameters<typeof capture>[1] = {
 		noteID: () => id,
-		connectionID: () => picked,
+		connectionID: () => picked ?? '',
 		sampleRate: () => selection?.sample_rate ?? 16000,
 		language: () => language,
 		timezone: () => current.live_notes_timezone,
@@ -97,6 +99,14 @@
 			!blocked,
 	)
 	let meter = $derived(rec.display)
+	let lostAccess = $derived(['authentication', 'connection', 'permission_changed'].includes(meter.error))
+	$effect(() => {
+		if (!lostAccess || local) return
+		picked = ''
+		// The separate account change event can arrive late or be offline.
+		// Recheck immediately, sharing any read already in flight.
+		untrack(() => void connections.refetch({ cancelRefetch: false }))
+	})
 	let diagnostic = $derived(meter.diagnostics)
 	let decibels = $derived(diagnostic.rms ? 20 * Math.log10(diagnostic.rms) : null)
 	let energy = $state.raw<number[]>([])
@@ -191,7 +201,9 @@
 				native_unavailable: zh
 					? '客户端桥接不可用，请检查应用版本。'
 					: 'App bridge unavailable. Check your app version.',
-				authentication: zh ? '请联网确认当前账户的身份。' : 'Go online to verify this account.',
+				authentication: zh
+					? '语音授权已失效，已保存的分段保留。请检查登录状态和共享权限。'
+					: 'Voice access expired. Saved segments are retained. Check your sign-in and sharing permissions.',
 				notification_permission: zh
 					? '请在系统设置中为客户端开启通知权限，再重新开始录音。'
 					: 'Allow app notifications in system settings, then start recording again.',
@@ -240,8 +252,8 @@
 					? '录音已在进行，请先结束其他录音。'
 					: 'A recording is in progress. End other recordings first.',
 				connection: zh
-					? '语音连接不可用，请检查 AI 设置中的模型与密钥。'
-					: 'Speech connection unavailable. Check your model and key in AI settings.',
+					? '所选语音连接已不可用。请选择其他连接，或请分享人确认授权。'
+					: 'This speech connection is unavailable. Choose another or ask its owner to check access.',
 				provider: zh
 					? '服务商未能完成识别，请查看连接详情。已保存的分段保留。'
 					: 'Provider error. Review connection details. Saved segments are retained.',
@@ -456,9 +468,12 @@
 				<label class="field">
 					{zh ? '实时识别连接' : 'Live speech connection'}
 					<select
-						value={picked}
+						value={picked ?? ''}
 						disabled={active || connections.isPending}
-						onchange={(e) => (picked = e.currentTarget.value)}
+						onchange={(e) => {
+							picked = e.currentTarget.value
+							if (picked && lostAccess) meter.error = ''
+						}}
 					>
 						<option value="">{zh ? '请选择' : 'Choose'}</option>
 						{#each connections.data ?? [] as c (c.id)}<option value={c.id}>

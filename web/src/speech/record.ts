@@ -16,7 +16,17 @@ export type Recognizer = {
 }
 export type Mode = 'manual' | 'once' | 'continuous'
 export type Stage = 'connecting' | 'listening' | 'finishing'
-export type Fault = 'denied' | 'quiet' | 'offline' | 'interrupted' | 'busy' | 'unavailable' | 'overloaded'
+export type Fault =
+	| 'denied'
+	| 'quiet'
+	| 'offline'
+	| 'interrupted'
+	| 'busy'
+	| 'unavailable'
+	| 'overloaded'
+	| 'authentication'
+	| 'connection'
+	| 'provider'
 export type RecorderOptions = {
 	speech: Recognizer
 	mode: Mode

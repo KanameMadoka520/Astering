@@ -96,7 +96,7 @@ def commands(site, client, read):
         read(ws, "done")
 
 
-def exercise(db, root, address, token, events, mode):
+def exercise(db, root, address, token, events, mode, browser=None):
     files = root / "files"
     files.mkdir()
     owner = int(sql(db, "SELECT id FROM users WHERE username='mapper'"))
@@ -159,6 +159,7 @@ def exercise(db, root, address, token, events, mode):
         files,
         MODEL_PRIVATE_UPSTREAMS=json.dumps(rules),
         SUPERADMIN_IDS=str(owner),
+        **({"WEB_ROOT": str(browser.web)} if browser else {}),
         **same_origin(),
     ) as site:
         _, actor, guest = clients(site + "/api", ("mapper", "reader"))
@@ -303,11 +304,44 @@ def exercise(db, root, address, token, events, mode):
         print(
             "PASS no segment or article change from a caption arriving just after its grant was revoked"
         )
+        if browser:
+            from private_realtime_ui import journey, prepare
+
+            prepare(guest, call, browser.zh)
+
+            def choices():
+                options = call("/notes/live-connections", who=guest)
+                assert sum(r["id"] == "personal" for r in options) == 1
+                return [r["id"] for r in options if r["id"].startswith("shared-")]
+
+            for flow in ["note", "chat"]:
+                assert call(SHARES, grant, 201)["added"] == 1
+                (shared,) = choices()
+                before = events().count("handshake openai")
+                mode.write_text("hold")
+                try:
+                    journey(browser, site, note, flow, shared, guest, call)
+                finally:
+                    mode.write_text("normal")
+                assert not choices()
+                assert events().count("handshake openai") == before + 1
+                assert call(f"/notes/{note}", who=guest)["content"] == "Keep"
+                assert (
+                    sql(db, f"SELECT count(*) FROM aster_note_segments WHERE note_id={int(note)}")
+                    == "0"
+                )
+                assert not any(line.startswith("unexpected") for line in events())
+                print("PASS", flow, "revoked, unchanged note and no extra model connection")
 
 
 if __name__ == "__main__":
     os.umask(0o077)
     verify_lab()
+    options = None
+    if len(sys.argv) > 1:
+        from private_realtime_ui import arguments
+
+        options = arguments()
     lib = Path(os.environ["ASTERING_LAB_DIR"]) / PACKAGE
     wheel = lib.read_bytes()
     if sha256(wheel).hexdigest() != CHECKSUM:
@@ -322,4 +356,4 @@ if __name__ == "__main__":
         with private_peer(
             root, DOMAIN, PEER.read_text(), {"token": key.encode(), "library": wheel}
         ) as (address, events, mode):
-            exercise(db, root, address, key, events, mode)
+            exercise(db, root, address, key, events, mode, options)

@@ -36,6 +36,23 @@ async function stream(local = false) {
 	return { stream, openLiveSpeech, ws, partial, fault, emit, send, actions, controller }
 }
 describe('persistent command connection', () => {
+	it.each([
+		['authentication', 'authentication'],
+		['connection', 'connection'],
+		['provider', 'provider'],
+		['rate_limited', 'busy'],
+		['<b>upstream details</b>', 'offline'],
+	])('maps %s without forwarding private text or accepting a late final', async (code, expected) => {
+		const x = await stream()
+		x.emit({ type: 'ready', sample_rate: 24000, model: 'expected' })
+		x.stream.add(new ArrayBuffer(4800))
+		x.send('1', '指令')
+		x.emit({ type: 'error', code, text: 'private fixture text' })
+		x.send('1', 'untrusted late final', true)
+		expect(x.fault).toHaveBeenCalledExactlyOnceWith(expected)
+		expect(x.partial).toHaveBeenCalledExactlyOnceWith('指令')
+		expect(x.stream.open).toBe(false)
+	})
 	it.each([true, false])('commits two turns exactly once, local = %s', async (local) => {
 		const { stream: turn, openLiveSpeech, emit, send, actions, partial, fault } = await stream(local)
 		const pcm = new ArrayBuffer(4800)

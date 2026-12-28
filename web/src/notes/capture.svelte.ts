@@ -317,7 +317,12 @@ export function capture(
 		if (!s.current()) return cleanup(s)
 		if (s.disposed) return
 		display.error = code
-		if (code === 'permission_changed' || code === 'authentication' || code === 'note_unavailable') {
+		if (
+			code === 'permission_changed' ||
+			code === 'authentication' ||
+			code === 'connection' ||
+			code === 'note_unavailable'
+		) {
 			display.partial = ''
 		} else if (s.unconfirmed || s.sent > 0) {
 			options.onRecover?.()
