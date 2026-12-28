@@ -32,15 +32,28 @@
 		notice = $state('')
 	let conflict = $state<'refresh' | 'changed'>()
 	let entries = $derived(source.data?.connections ?? [])
-	let changed = $derived(!!prev?.has_key && (prev.url !== form?.url || prev.transport !== form?.transport))
+	let changed = $derived(
+		!!prev && (prev.url !== form?.url || prev.transport !== form?.transport || prev.preset !== form?.preset),
+	)
+	let curated = $derived(form?.preset === 'wallos' && form.url === wallos)
+	let trusted = $derived([...new Set(reading.split(/[\s,，]+/).filter(Boolean))])
 	let needsKey = $derived(changed || !prev?.has_key)
 	let stale = $derived(!!conflict || (!!saved && saved.revision !== source.data?.revision))
-	let ready = $derived(
-		!!form?.name?.trim() &&
-			!!form.url?.trim() &&
-			form.url.startsWith('https://') &&
-			(!needsKey || !!form.api_key?.trim()),
-	)
+	let addressReady = $derived(!!form?.name?.trim() && !!form.url?.startsWith('https://'))
+	let keyReady = $derived(!needsKey || !!form?.api_key?.trim())
+	function clearAccess() {
+		if (!form) return
+		form.api_key = ''
+		form.enabled = false
+		form.allow_write = false
+		form.allow_delete = false
+		reading = ''
+		evidence = undefined
+	}
+	function trust(name: string, checked: boolean) {
+		if (busy || stale || curated || changed) return
+		reading = (checked ? [...trusted, name] : trusted.filter((tool) => tool !== name)).join('\n')
+	}
 	function edit(c?: McpConnection, remove = false) {
 		if (busy || !source.data) return
 		saved = source.data
@@ -100,8 +113,10 @@
 		evidence = undefined
 		const entry = {
 			...form,
-			allow_delete: !!form.allow_write && !!form.allow_delete,
-			read_tools: [...new Set(reading.split(/[\s,，]+/).filter(Boolean))],
+			enabled: !changed && !!form.enabled,
+			allow_write: !changed && !!form.allow_write,
+			allow_delete: !changed && !!form.allow_write && !!form.allow_delete,
+			read_tools: changed ? [] : trusted,
 		}
 		try {
 			if (kind === 'test') {
@@ -247,15 +262,14 @@
 							value={form.preset}
 							onchange={(e) => {
 								if (!form) return
-								form.preset = e.currentTarget.value === 'wallos' ? 'wallos' : 'custom'
-								if (form.preset === 'wallos') {
+								const preset = e.currentTarget.value === 'wallos' ? 'wallos' : 'custom'
+								if (form.preset === preset) return
+								form.preset = preset
+								if (preset === 'wallos') {
 									form.url = wallos
 									form.transport = 'streamable_http'
-									form.api_key = ''
-									reading = ''
 								}
-								form.allow_write = false
-								form.allow_delete = false
+								clearAccess()
 							}}
 						>
 							<option value="custom">{zh ? '自行配置' : 'Custom'}</option>
@@ -268,12 +282,14 @@
 							data-mcp-url
 							type="url"
 							autocomplete="off"
-							disabled={form.preset === 'wallos' && form.url === wallos}
+							disabled={curated}
 							maxlength="2048"
-							oninput={() => {
-								if (form) form.api_key = ''
+							oninput={(e) => {
+								if (!form || e.currentTarget.value === form.url) return
+								form.url = e.currentTarget.value
+								clearAccess()
 							}}
-							bind:value={form.url}
+							value={form.url}
 							placeholder="https://example.org/mcp"
 						/>
 						<small>
@@ -285,9 +301,13 @@
 					<label>
 						{zh ? '通信方式' : 'Transport'}
 						<select
-							bind:value={form.transport}
-							onchange={() => {
-								if (form) form.api_key = ''
+							value={form.transport}
+							onchange={(e) => {
+								if (!form) return
+								const next = e.currentTarget.value === 'sse' ? 'sse' : 'streamable_http'
+								if (next === form.transport) return
+								form.transport = next
+								clearAccess()
 							}}
 						>
 							<option value="streamable_http">Streamable HTTP</option><option value="sse">SSE</option>
@@ -305,14 +325,15 @@
 					</label>
 					{#if changed}<p class="ar-warning ar-wide">
 							{zh
-								? '地址或通信方式已变更，请填写新密钥。'
-								: 'Changed destination or transport. Enter the key again.'}
+								? '连接目标或策略已更改。保存后再核对工具权限并启用。密钥留空会清除旧密钥。'
+								: 'The destination or policy changed. Save it before reviewing permissions and enabling the connection. Leaving the key blank clears the old key.'}
 						</p>{/if}
-					{#if form.preset !== 'wallos' || form.url !== wallos}
+					{#if !curated}
 						<label class="ar-wide">
 							{zh ? '信任为只读的工具名' : 'Trusted read-only tools'}
 							<textarea
 								data-mcp-reads
+								disabled={changed}
 								bind:value={reading}
 								placeholder={zh ? '每行一个准确工具名' : 'One exact tool name per line'}
 								maxlength="13000"></textarea>
@@ -328,10 +349,19 @@
 								? '内置 Wallos 名单仅信任指定地址及已知查询。'
 								: 'The Wallos policy trusts known read operations only at this exact URL.'}
 						</small>
+						<a
+							class="ar-wide"
+							target="_blank"
+							rel="noopener noreferrer"
+							href="https://wallos.tcymc.space/agent.php"
+						>
+							{zh ? '在 Wallos 管理服务密钥' : 'Manage service keys in Wallos'}
+						</a>
 					{/if}
 					<label class="ar-switch ar-wide">
 						<input
 							type="checkbox"
+							disabled={changed}
 							checked={form.enabled}
 							onchange={(e) => {
 								if (form) form.enabled = e.currentTarget.checked
@@ -339,7 +369,9 @@
 						/>{zh ? '允许在对话中选择此连接' : 'Enable for conversation selection'}
 					</label>
 					<label class="ar-switch ar-wide">
-						<input type="checkbox" bind:checked={form.allow_write} />{zh ? '允许写入' : 'Allow writes'}
+						<input type="checkbox" disabled={changed} bind:checked={form.allow_write} />{zh
+							? '允许写入'
+							: 'Allow writes'}
 					</label>
 					{#if form.allow_write}
 						<label class="ar-switch ar-wide">
@@ -388,6 +420,20 @@
 								</summary>
 								<p>{t.description}</p>
 								<pre>{JSON.stringify(t.parameters, null, 2)}</pre>
+								{#if !curated && t.name && /^[A-Za-z0-9_.-]{1,128}$/.test(t.name)}
+									{const name = $derived(t.name)}
+									<label class="ar-switch">
+										<input
+											type="checkbox"
+											checked={trusted.includes(name)}
+											disabled={!!busy ||
+												stale ||
+												changed ||
+												(trusted.length >= 100 && !trusted.includes(name))}
+											onchange={(e) => trust(name, e.currentTarget.checked)}
+										/>{zh ? `信任 ${name} 为只读工具` : `Trust ${name} as read-only`}
+									</label>
+								{/if}
 							</details>
 						{/each}
 					</section>
@@ -419,7 +465,7 @@
 				<button
 					class="action"
 					data-mcp-test
-					disabled={!!busy || stale || !ready}
+					disabled={!!busy || stale || !addressReady || !keyReady}
 					onclick={() => submit('test')}
 				>
 					{busy === 'test' ? (zh ? '测试中…' : 'Testing…') : zh ? '测试目录' : 'Test tools'}
@@ -427,9 +473,7 @@
 				<button
 					class="action primary"
 					data-mcp-save
-					disabled={!!busy ||
-						stale ||
-						(!ready && (changed || form.enabled || !form.name?.trim() || !form.url?.trim()))}
+					disabled={!!busy || stale || !addressReady || (!!form.enabled && !keyReady)}
 					onclick={() => submit('save')}
 				>
 					{busy === 'save' ? (zh ? '保存中…' : 'Saving…') : zh ? '保存' : 'Save'}

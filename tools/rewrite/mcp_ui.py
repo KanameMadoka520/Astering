@@ -148,11 +148,17 @@ def external(args, db, root, files):
             req, owner, other = clients(base + "/api", ("mapper", "reader"))
             connection = dict(id=identity, url=BASE, name="Synthetic ledger", enabled=True,
                               transport="streamable_http", preset="custom", api_key=key, read_tools=["first"])
+            if args.suite == "destination":
+                connection.update(allow_write=True, allow_delete=True)
             saved = req(MCP, dict(revision=0, connections=[connection]), method="PUT")
             assert saved["connections"][0]["has_key"] is True
             browser(args, base, identity=identity, provider=BASE)
             result = req(MCP)
             assert key not in str(result) and not req(MCP, who=other).get("connections")
+            if args.suite == "destination":
+                (changed,) = result["connections"]
+                assert changed["id"] == identity and changed["preset"] == "wallos" and changed["has_key"] is True
+                assert not any(changed.get(field) for field in ("enabled", "allow_write", "allow_delete", "read_tools"))
             assert events() == ["ready", "initialize", "notifications/initialized", "tools/list", "tools/list", "close"]
             owner.close()
             other.close()
@@ -227,7 +233,7 @@ def main():
     parser.add_argument("out", type=Path)
     parser.add_argument("engine", choices=("chromium", "webkit", "firefox"))
     parser.add_argument("width", type=int, choices=(320, 390, 1366))
-    parser.add_argument("suite", choices=("inbound", "external", "external-reproduce", "conversation", "revocation"))
+    parser.add_argument("suite", choices=("inbound", "external", "external-reproduce", "destination", "conversation", "revocation"))
     args = parser.parse_args()
     os.umask(0o077)
     lab = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)

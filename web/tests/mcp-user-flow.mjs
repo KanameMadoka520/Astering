@@ -259,6 +259,127 @@ async function external() {
 	}
 }
 
+async function destination() {
+	const path = '/user/settings/ai?tab=mcp'
+	const person = await open(await newContext(), path, 'mapper')
+	const ledger = person.locator('article').filter({ hasText: 'Synthetic ledger' })
+	const box = person.locator('dialog[open]')
+	const url = box.locator('[data-mcp-url]')
+	const key = box.locator('[data-mcp-key]')
+	const names = box.locator('[data-mcp-reads]')
+	const writes = box.getByRole('checkbox', { name: 'Allow writes', exact: true })
+	const deletes = box.getByRole('checkbox', { name: 'Allow destructive and unknown operations', exact: true })
+	const enabled = box.getByRole('checkbox', { name: 'Enable for conversation selection', exact: true })
+	const transport = box.getByRole('combobox', { name: 'Transport' })
+	const policy = box.getByRole('combobox', { name: 'Tool policy' })
+	const edit = () => button(ledger, 'Edit & test').click()
+	async function narrowed({ curated = false } = {}) {
+		await expect(box.getByText(/^The destination or policy changed/)).toBeVisible()
+		await expect(key).toBeEmpty()
+		await expect(writes).not.toBeChecked()
+		await expect(writes).toBeDisabled()
+		await expect(deletes).toHaveCount(0)
+		await expect(enabled).not.toBeChecked()
+		await expect(enabled).toBeDisabled()
+		if (curated) await expect(names).toHaveCount(0)
+		else {
+			await expect(names).toBeEmpty()
+			await expect(names).toBeDisabled()
+		}
+	}
+	async function save() {
+		const written = person.waitForResponse(
+			(res) => res.url().endsWith('/api/v2/user/settings/tcy-ai/mcp') && res.request().method() === 'PUT',
+		)
+		await box.locator('[data-mcp-save]').click()
+		const response = await written
+		assert.equal(response.status(), 200)
+		const { connections } = await response.json()
+		const [row] = connections
+		assert.ok(row.id === identity && !Object.hasOwn(row, 'api_key'))
+		await expect(box).toHaveCount(0)
+		return row
+	}
+	function inactive(row, hasKey) {
+		assert.equal(row.has_key ?? false, hasKey)
+		assert.ok(!row.enabled && !row.allow_write && !row.allow_delete)
+		assert.deepEqual(row.read_tools ?? [], [])
+	}
+	await edit()
+	await expect(names).toHaveValue('first')
+	await expect(writes).toBeChecked()
+	await expect(deletes).toBeChecked()
+	await expect(enabled).toBeChecked()
+	await key.fill(crypto.randomUUID())
+	await url.fill(new URL('/new-target', provider).href)
+	await narrowed()
+	person.once('dialog', (event) => void event.accept())
+	await button(box, 'Close').click()
+	await expect(box).toHaveCount(0)
+	await edit()
+	await expect(url).toHaveValue(provider)
+	await expect(names).toHaveValue('first')
+	await box.locator('[data-mcp-test]').click()
+	const directory = box.locator('[data-mcp-evidence]')
+	await expect(directory).toContainText('Ledger · 2')
+	await directory
+		.locator('summary')
+		.filter({ hasText: /^first ·/ })
+		.click()
+	await directory
+		.locator('summary')
+		.filter({ hasText: /^second ·/ })
+		.click()
+	const first = directory.getByRole('checkbox', { name: 'Trust first as read-only', exact: true })
+	const second = directory.getByRole('checkbox', { name: 'Trust second as read-only', exact: true })
+	await expect(first).toBeChecked()
+	await expect(second).not.toBeChecked()
+	await first.uncheck()
+	await second.check()
+	await expect(names).toHaveValue('second')
+	await key.fill(crypto.randomUUID())
+	let row = await save()
+	assert.ok(row.has_key && row.allow_write && row.allow_delete && row.enabled)
+	assert.deepEqual(row.read_tools, ['second'])
+	await edit()
+	await expect(key).toBeEmpty()
+	await transport.selectOption('sse')
+	await narrowed()
+	row = await save()
+	assert.equal(row.transport, 'sse')
+	inactive(row, false)
+	await edit()
+	await key.fill(crypto.randomUUID())
+	await enabled.check()
+	await names.fill('first')
+	row = await save()
+	assert.ok(row.enabled && row.has_key && !row.allow_write && !row.allow_delete)
+	assert.deepEqual(row.read_tools, ['first'])
+	await edit()
+	await policy.selectOption('wallos')
+	await narrowed({ curated: true })
+	await expect(box.getByRole('link', { name: 'Manage service keys in Wallos' })).toHaveAttribute(
+		'href',
+		'https://wallos.tcymc.space/agent.php',
+	)
+	await key.fill(crypto.randomUUID())
+	row = await save()
+	assert.equal(row.preset, 'wallos')
+	assert.equal(row.transport, 'streamable_http')
+	inactive(row, true)
+	await edit()
+	await expect(key).toBeEmpty()
+	await expect(names).toHaveCount(0)
+	await expect(enabled).not.toBeChecked()
+	await geometry(person, ['html', 'dialog[open]'])
+	await person.screenshot({ path: `${output}/mcp-destination-${width}.png`, animations: 'disabled' })
+	console.log(
+		'PASS real MCP directory trust, same-target rotation and new-target disabled saves',
+		engine,
+		width,
+	)
+}
+
 async function conversation() {
 	const context = await newContext()
 	const page = await open(context, `/ai?chat=${chats[0]}`, 'mapper')
@@ -418,6 +539,7 @@ async function conversation() {
 try {
 	if (suite === 'inbound') await inbound()
 	else if (suite === 'external' || suite === 'external-reproduce') await external()
+	else if (suite === 'destination') await destination()
 	else if (suite === 'conversation' || suite === 'revocation') await conversation()
 	else throw new Error('Unknown suite')
 	assert.deepEqual(errors, [])
