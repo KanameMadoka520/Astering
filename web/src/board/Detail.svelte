@@ -62,6 +62,10 @@
 	let unsaved = $state(false)
 	const lifetime = new AbortController()
 	onDestroy(() => lifetime.abort())
+	function leaving() {
+		const session = board.props.session
+		session?.navigation.begin(session.signal)
+	}
 	let recovering = $state(false)
 	let issue = $state<ChunkIssue>()
 	let zh = $derived(board.props.lang === 'zh-CN')
@@ -195,7 +199,7 @@
 	}
 </script>
 
-<svelte:window bind:online />
+<svelte:window bind:online onbeforeunload={leaving} />
 
 <Drawer title={t('details')} closeLabel={t('close')} dismiss={() => board.closeDetail()} detail>
 	{#if task}

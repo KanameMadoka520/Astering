@@ -1,6 +1,7 @@
 import { observeErrors } from './diagnostics'
 import { Transfers, resource } from './transfers'
 import { firstProfile } from './firstProfile'
+import { PendingNavigation } from './pendingNavigation'
 import { exclusive, loginNotice, watchLogin, type LoginGuard, type LoginNotice } from './accountChanges'
 import { patchConflict } from './patchFailure'
 import { retryAt } from './retry'
@@ -264,6 +265,7 @@ export class Session {
 		return !this.guest && !this.signal.aborted && !!sid && this.key === String(this.user?.id) + '/' + sid
 	}
 	readonly transfers = new Transfers()
+	readonly navigation = new PendingNavigation()
 	readonly client = transport()
 	readonly cache = new QueryClient({
 		defaultOptions: { queries: { retry: false, staleTime: 8000, gcTime: 120000, networkMode: 'always' } },
@@ -397,6 +399,8 @@ export class Session {
 				const signal = AbortSignal.any([this.signal, req.signal])
 				const original = this.token
 				const send = async () => {
+					if (req.method === 'GET' && this.navigation.wait && !(await this.navigation.wait))
+						throw new DOMException('Document replaced', 'AbortError')
 					this.check()
 					signal.throwIfAborted()
 					const headers = new Headers(req.headers)
