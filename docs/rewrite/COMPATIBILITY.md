@@ -263,3 +263,18 @@ witness82 使用有本地修改的 15632e84d 和 gate82 二进制（SHA-256 为 
 - witness103 记录了固定候选 gate103，SHA-256 为 `f06937ec9663f1c0424c3a808b42aa447c13a7ef1229cadda705d3930cd8b0ca`。启动时 Git 为 4fcba4b07，工作区有修改。140 组全过，333 个方法有成功响应，36 个只有其他状态。离线报告用 Chromium 在 1366、390、320 像素宽度下检查断网打开、按状态筛选、重置和按 SDK 序号检索。
 - `python3 -B tools/rewrite/verify_records.py witness103 --extended --identity --records --access --profiles --lifecycle --retirement --files --notifications --handshake --filters --compass --public --group content --group workspace` 校验 75 组中 2,905 条必需观测，连同独立核查的权限与业务副作用，累计确认 240 项。其余 129 项仍在验证。核验时保留该轮的实验目录和合成语音环境变量。
 - 新增 [MCP 5 项](MCP-CHECKS.md)、[账号及用量 7 项](ACCOUNTS-CHECKS.md)、[版本 12 项](VERSIONS-CHECKS.md)、[看板 16 项](BOARD-CHECKS.md) 和[例行打卡与重复任务 9 项](ROUTINE-CHECKS.md)。计划开关的有效 PATCH 在 .81 返回 422，Rust 支持条件更新，生成的数据可以由 .81 读回。个别旧端拒绝码、权限收紧和文件锁要求已在对应行列出。该轮没有验证之后的修改。
+
+## 2026-12-28　会话与语音、任务与附件、导入
+
+- witness106 的 148 组中 146 组通过。周期清除的空数组和默认数组含义在 ff8a4f6b7 区分。旧端的附件和评论写入会异步更新任务，旧版保存快照时以另一种次序取锁，顺序测试也可能发生死锁。d427e1324 等到旧端监听器完成再开始下一步，专门的并发测试仍保留争用、撤权和失败回滚检查。
+- witness108 在 242d5ba22 工作树运行，当时另有未提交的页面和日历改动。固定 Rust 二进制 gate108 的 SHA-256 为 `c0016f8baae104d5c98d1194948b8d134e16576891b606beb4ca92ab0f663bea`。152 组全过，333 个方法记录过成功响应，36 个只有其他状态。复核 89 组的 3,891 条必要观察，逐项检查权限、副作用、异常与差异后新增 93 行，合计 333/369。
+- [项目](PROJECTS-CHECKS.md)、[登录与分享](ENTRY-CHECKS.md)、[任务](TASKS-CHECKS.md)、[指派和关联](TASK-LINKS-CHECKS.md)、[附件](TASK-ATTACHMENTS.md)及[文件引用](ATTACHMENT-REFERENCES.md)共 40 项。[会话、语音与配置](CHAT-CHECKS.md)共 36 项，包括仅使用本地拒绝应答核对的调用、合成语音和带图的运行中插话。再加[导入](IMPORT-CHECKS.md) 17 项，包括仅请求授权链接及非法回执处理的情形。
+- 另外 12 项在 prov108 的 Rust 测试进程及协议替身中有成功结果。SDK-023、046、061、062、065 至 067、115、117、122、125、167 仍单列，不能据此推断线上供应商可用。其余 24 项为[商业授权控制](FEATURE-GATES-CHECKS.md)，已检查未获许可时的拒绝与页面行为。保留正向验证缺口。
+
+复跑时用新的输出名，预先设置隔离环境、固定候选文件和合成语音库路径。下列命令引用当时的目录。
+
+```sh
+tools/rewrite/lab run python3 -B tools/rewrite/observe.py --out witness108
+python3 -B tools/rewrite/verify_records.py witness108 --extended --identity --records --access --profiles --lifecycle --retirement --files --notifications --handshake --filters --compass --public --group content --group workspace --group assistant --group work-items --group imports
+python3 -B tools/rewrite/witness_report.py witness108
+```
