@@ -5,7 +5,9 @@ import { chromium, expect as baseExpect } from '@playwright/test'
 
 const channel = createInterface({ input: process.stdin })
 const lines = channel[Symbol.asyncIterator]()
-const { site, issuer, host, pins, supplied, width, version, output } = JSON.parse((await lines.next()).value)
+const { site, issuer, host, pins, supplied, width, version, output, avatar } = JSON.parse(
+	(await lines.next()).value,
+)
 assert.match(site, /^https:\/\/127\.0\.0\.1:\d+$/)
 assert.equal(issuer, 'https://signin.example.invalid:8443/tenant')
 assert.match(host, /^(?:172\.(?:1[6-9]|2[0-9]|3[01])|192\.168|10\.\d+)\.\d+\.\d+$/)
@@ -21,6 +23,7 @@ const expect = baseExpect.configure({ timeout: 10000 })
 const legacy = version === 'legacy'
 const deepLink = !legacy && width === 320 ? '/calendar?date=2026-02-11&view=day' : '/'
 let stage = 'starting'
+let portraitRequests = 0
 
 try {
 	const page = await engine.newPage({
@@ -33,6 +36,7 @@ try {
 	})
 	await page.route('**/*', (route) => {
 		const url = new URL(route.request().url())
+		if (url.origin + url.pathname === issuer + '/avatars/profile.png') portraitRequests++
 		return url.origin === site ||
 			url.origin + url.pathname === issuer + '/authorize' ||
 			['data:', 'blob:'].includes(url.protocol)
@@ -94,8 +98,10 @@ try {
 	await submit.click()
 
 	stage = 'callback'
-	assert.equal((await exchange).status(), 200)
-	assert.equal((await (await profile).json()).username, 'fixture-agent')
+	const receipt = await exchange
+	assert.equal(receipt.status(), 200)
+	const user = await profile
+	assert.equal((await user.json()).username, 'fixture-agent')
 	await page.waitForURL(site + deepLink)
 	assert.ok(!/\b(?:code|state|nonce)=/.test(page.url()))
 	stage = 'workspace'
@@ -103,6 +109,45 @@ try {
 	await expect(ui).toBeVisible()
 	await page.evaluate(() => document.fonts.ready)
 	await page.screenshot({ path: join(output, '02-authenticated-workspace.png'), animations: 'disabled' })
+	if (avatar) {
+		stage = 'avatar-settings'
+		await page.goto(site + '/user/settings/avatar')
+		const managed = page.getByText('Your identity provider manages this avatar.', { exact: true })
+		const refresh = page.getByRole('button', { name: 'Refresh avatar', exact: true })
+		await expect(refresh).toBeVisible()
+		await expect
+			.poll(async () => {
+				if (await managed.isVisible()) return true
+				if (await refresh.isEnabled()) await refresh.click()
+				return false
+			})
+			.toBe(true)
+		stage = 'anonymous-avatar'
+		const anonymous = await page.evaluate(async () => {
+			const result = await fetch('/api/v2/avatar/fixture-agent?size=64', { credentials: 'omit' })
+			return result.status
+		})
+		assert.equal(anonymous, 401)
+		stage = 'avatar-rendering'
+		const photo = page.getByRole('img', { name: 'Current avatar', exact: true })
+		await expect(photo).toBeVisible()
+		assert.deepEqual(
+			await photo.evaluate(async (img) => {
+				await img.decode()
+				const canvas = document.createElement('canvas')
+				const context = canvas.getContext('2d')
+				context.drawImage(img, 0, 0, 1, 1)
+				return {
+					sameOrigin: img.src.startsWith(`blob:${location.origin}/`),
+					pixel: [...context.getImageData(0, 0, 1, 1).data],
+				}
+			}),
+			{ sameOrigin: true, pixel: [19, 82, 170, 255] },
+		)
+		assert.equal(portraitRequests, 0)
+		assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+		await page.screenshot({ path: join(output, '03-issuer-avatar.png'), animations: 'disabled' })
+	}
 	assert.deepEqual(errors, [])
 	console.log('complete')
 } catch (error) {

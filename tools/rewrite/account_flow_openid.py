@@ -127,7 +127,7 @@ def browser(args, folder, version, root, site, upstream, host, fix, key, output)
         try:
             payload = dict(site=site, issuer=ISSUER, host=host, pins=[spki(root / name) for name in
                            ("server.crt", "test.pem")], supplied=fix["form_password"],
-                           width=args.width, version=version, output=str(output))
+                           width=args.width, version=version, output=str(output), avatar=args.avatar)
             node.stdin.write(json.dumps(payload) + "\n")
             node.stdin.flush()
             path = root / "peer" / "settings"
@@ -165,6 +165,8 @@ def run_version(args, folder, evidence, version):
         site = "https://" + address()
         key = Ed25519PrivateKey.generate()
         fix = {**fixture(key), "form_password": uuid4().hex, "redirect": site + "/auth/openid/" + ID}
+        if args.avatar:
+            fix["grants"]["legacy"] = fix["grants"]["start"]
         program = MOCK.replace('http=HTTPServer(("0.0.0.0",8443),Peer)',
                                AUTHORIZATION_FORM + '\nhttp=HTTPServer(("0.0.0.0",8443),BrowserPeer)')
         assert program != MOCK
@@ -179,13 +181,24 @@ def run_version(args, folder, evidence, version):
             else:
                 with candidate(db, files, **settings(fix, root, host), SERVICE_PUBLICURL=site + "/",
                                WEB_ROOT=str(preview_root(args.bundle))) as upstream:
-                    browser(args, folder, version, root, site, upstream, host, fix, key, output)
+                    try:
+                        browser(args, folder, version, root, site, upstream, host, fix, key, output)
+                    except (RuntimeError, TimeoutError):
+                        if args.avatar:
+                            print("isolated avatar fetch count", events().count("portrait"))
+                        raise
             seen = events()
             assert seen.count("authorization-page") == seen.count("authorization-return") == 1
             assert seen.count("rejected-form") == seen.count("exchange") == 1
             assert "unexpected" not in seen
             assert sql(db, f"SELECT count(*) FROM users WHERE issuer='{ISSUER}'") == "1"
             print(version, args.width, "PASS real TLS form rejection, approval, callback and one synthetic account")
+            if args.avatar:
+                assert seen.count("portrait") == 1
+                assert sql(db, """SELECT count(*) FROM users u JOIN files f ON f.id=u.avatar_file_id
+                              AND f.created_by_id=u.id WHERE u.username='fixture-agent'
+                              AND u.avatar_provider='openid' AND f.mime='image/png'""") == "1"
+                print(version, args.width, "PASS one authorized profile fetch and one stored portrait")
 
 
 if __name__ == "__main__":
@@ -196,7 +209,10 @@ if __name__ == "__main__":
     parser.add_argument("evidence")
     parser.add_argument("width", type=int, choices=(320, 1440))
     parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")
+    parser.add_argument("--avatar", action="store_true", help="check the candidate's verified issuer portrait")
     args = parser.parse_args()
+    if args.avatar and args.version != "candidate":
+        parser.error("--avatar requires --version candidate for the explicit private issuer policy")
     verify_lab()
     assert re.fullmatch(r"account-flow-openid-[a-z0-9][a-z0-9-]{0,40}", args.evidence)
     folder = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
