@@ -20,6 +20,10 @@ Chromium 390 像素在普通服务的活动回合中连续输入两条补充。�
 
 释放第一段模型响应后，实际模型请求按原顺序收到两条补充，每条仅出现一次。同一回合保存两条已应用记录，另一会话的未发送草稿仍可编辑。见 `${ASTERING_LAB_DIR}/arona-live-steer-chromium-2.log` 和同名截图目录。
 
+## 打开星图库时创建条目
+
+Chromium 1440 和 390 像素各打开一个只含一条记录的独立星图库。隔离模型先发现 `create_compass_entry`，随后提出写入。真实审核确认空间、标题及正文一致，批准前库里仍只有一条。批准后收起浮窗时模型仍在等待，原资料库计数已变成二，新增条目出现，原条目节点仍在。未发生页面重载或额外任务、项目视图请求。真实回执指向新增条目，另一合成账户访问私有空间和新增条目均被拒绝。见 `${ASTERING_LAB_DIR}/arona-live-compass-chromium-1.log` 和同名目录内的两张截图。
+
 ## 后台自动化遵守保存的写入范围
 
 Chromium 1440 像素在自动化页点击立即运行，确认服务端已开始后离开页面。释放隔离模型后，正常 Rust 作业执行通过真实工具发现与 `create_task`，只在已保存范围的项目创建一个任务。回看运行历史可跳到实际会话，任务编号与同一工具回执一致。另一次运行以相同的写入配置尝试另一个本人可管理的项目，工具返回 `TOOL_PERMISSION_DENIED`，没有增加任务。另一合成账户也无法查看自动化。此场景使用手动触发真正的后台作业。到期调度和重复触发独立见 [自动化契约](AUTOMATION-CHECKS.md)。日志为 `${ASTERING_LAB_DIR}/arona-live-automation-chromium-1.log`，同名目录内有运行状态和执行回执截图。
@@ -37,7 +41,7 @@ export ARONA_EVIDENCE="$ASTERING_LAB_DIR/arona-live-recheck" ENGINE=chromium
 flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu tools/rewrite/arona_live.py tools
 ```
 
-将 `tools` 换为 `branch` 可复跑压缩、分支与长回复。使用 `steer` 可复跑插话，`automation` 可复跑后台写工具。
+将 `tools` 换为 `branch` 可复跑压缩、分支与长回复。使用 `steer` 可复跑插话，`compass` 可复跑星图库，`automation` 可复跑后台写工具。
 
 ## .81 浏览器用例覆盖核对
 
@@ -46,7 +50,7 @@ flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu
 | 编号 | 已有实测 | 待复验或现有差异 |
 | --- | --- | --- |
 | E005 | 三引擎 `conversations-browser-*-upload{3,4}.log` 验证批量图片只问一次格式、拖贴、单文件失败重传。Chromium 与 WebKit `arona-files-*-8.log` 验证键盘入口、网盘引用、图片预览失败恢复与原件字节。 | 两组使用不同候选构建。当前普通进程未串行重演批量上传和键盘网盘引用的全部组合。 |
-| E006 | `arona-receipts-chromium-3.log` 在 390 验证真实条目更新和同页保留草稿，回执及审批用夹具。 | .81 在 1440 和 390 都验证新建条目实时出现在打开的资料库及条目计数。当前专项缺少这两次创建路径和 1440 的草稿冲突。 |
+| E006 | `arona-live-compass-chromium-1.log` 在 1440 和 390 以普通 Rust 服务审核并新建条目，资料库实时更新计数，无关任务接口未刷新。`arona-receipts-chromium-3.log` 在 390 验证真实条目更新和同页保留草稿，回执及审批用夹具。 | 草稿冲突还缺普通模型链路复演及 1440 星图编辑器验证。 |
 | E007 | `conversations-browser-chromium-dock6.log`、`firefox-dock5.log`、`webkit-dock4.log` 验证桌面键盘移动、调整大小、取消与复位，320 验证浮窗限制、最小化后草稿、单 SSE。 | 390 触屏滚动和刷新后恢复几何的旧组合未在当前构建复跑。 |
 | E008 | [看板联测](ASSISTANT-BOARD.md) 中应用级改名经实际工具执行，保留看板栏目节点。`arona-board-chromium-2.log` 验证从全页返回看板后卡片只出现一次，资源接口真实。`arona-live-tools-chromium-5.log` 验证普通服务的真实回执和返回运行页。 | 仍缺同一套看板上的增卡双分页、完成后移动到完成列及离开待办列表、打开任务详情时删除和两会话并行提交的逐项复演。 |
 | E009 | `arona-reading-chromium-6.log`、`arona-review-chromium-1.log`、`arona-live-branch-chromium-2.log` 验证 320/390 窄屏审核、模拟键盘仅缩小可见视口、长流式正文、输入节点和草稿。 | 768 横屏、浮窗软键盘、每种对话框遮挡未读和历史前进组合仍待复验。实机软键盘和触摸还需设备测试。 |

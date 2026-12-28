@@ -28,6 +28,10 @@ CHECKPOINTS = {
         "ready", "original model stream held for steering",
         "ordered instructions each reached the model once",
     ],
+    "compass": [
+        "ready", "compass discovery", "compass proposal", "verified compass receipt",
+        "compass discovery", "compass proposal", "verified compass receipt",
+    ],
     "automation": [
         "ready", "automation discovered task creation", "automation invoked task creation",
         "automation received stored task receipt", "automation discovered task creation",

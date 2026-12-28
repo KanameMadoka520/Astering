@@ -24,6 +24,9 @@ STEER = "Start the steerable survey briefing."
 STEER_FIRST = "Use the north trail for the survey."
 STEER_SECOND = "Keep the original timing and budget."
 STEER_FINAL = "The final survey keeps the timing and budget and uses the north trail."
+COMPASS_TITLE = "New fixture compass entry"
+COMPASS_CONTENT = "<p>A verified observation from the isolated model.</p>"
+COMPASS_FINAL = "The compass entry is now in the open library."
 AUTOMATION_TASK = "Created by the unattended fixture automation"
 AUTOMATION_DONE = "The stored approval scope allowed the task to be created."
 AUTOMATION_REFUSED = "The automation could not write outside its saved project scope."
@@ -96,6 +99,7 @@ class Peer(BaseHTTPRequestHandler):
             self.branch_request(request, messages, prompt)
             or self.steering_request(request, messages, prompt)
             or self.automation_request(request, messages, prompt)
+            or self.compass_request(request, messages, prompt)
         ):
             return
         match = re.search(r"Update fixture note (\d+) from revision (\d+)\.", prompt)
@@ -254,6 +258,40 @@ class Peer(BaseHTTPRequestHandler):
             self.reply(request, AUTOMATION_REFUSED)
         else:
             self.send_error(400)
+        return True
+
+    def compass_request(self, request, messages, prompt):
+        match = re.fullmatch(r"Create a fixture library entry in space (\d+)\.", prompt)
+        if not match:
+            return False
+        space = int(match[1])
+        last = messages[-1]
+        if last["role"] != "tool":
+            print("compass discovery", flush=True)
+            self.reply(request, "", tool_call("compass-find", "find_tools", {"query": "create_compass_entry"}))
+            return True
+        receipt = json.loads(last["content"])
+        if last.get("tool_call_id") == "compass-find":
+            if [tool["name"] for tool in receipt.get("tools", [])] != ["create_compass_entry"]:
+                self.send_error(400)
+                return True
+            print("compass proposal", flush=True)
+            args = dict(space_id=space, title=COMPASS_TITLE, kind="note", content=COMPASS_CONTENT)
+            self.reply(request, "", tool_call("compass-write", "invoke_tool", {"name": "create_compass_entry", "arguments": args}))
+            return True
+        if not (
+            last.get("tool_call_id") == "compass-write" and receipt.get("verified") is True
+            and receipt.get("space_id") == space and receipt.get("title") == COMPASS_TITLE
+            and receipt.get("revision") == 1 and isinstance(receipt.get("id"), int)
+            and "content" not in receipt
+        ):
+            self.send_error(400)
+        else:
+            print("verified compass receipt", flush=True)
+            if await_mode(f"release-compass-{space}"):
+                self.reply(request, COMPASS_FINAL)
+            else:
+                self.send_error(504)
         return True
 
     def open_stream(self):
