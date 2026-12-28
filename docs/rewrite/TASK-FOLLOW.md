@@ -20,6 +20,24 @@
 
 `task-related-final2` 的两种宽度退出 0。两版校验来源只写一次，实际 API 返回新正文，目标正文保持原内容。`task-related-recovery2` 在 390 触屏通过真实成功写入后遮挡回执的测试。待写状态收到第二次点击时只提交一次。回执丢失后页面留在原任务，草稿可读；取消离开后仍保留文本，读回确认服务端已保存一次。故障使用浏览器拦截，未触发公网。长时间编辑、跨浏览器及 Android 实机另验。
 
+## E132 正文保存、放弃与本机草稿
+
+旧 [正文保存用例](../../frontend/tests/e2e/task/tiptap-editor-save.spec.ts) 覆盖保存后编辑器不报错、快速进入和离开编辑、快捷保存、无改动提示、放弃后无延迟保存、打开关联任务前保存，以及刷新后恢复草稿。改前候选 `task-description-baseline1` 在 1440 桌面及模拟触屏 390 均完成业务写入、放弃和草稿恢复，但有焦点的「编辑描述」按钮收到 Ctrl+S 时没有给出无改动提示。同期 .81 组把开发环境测试属性当成生产控件定位，未完成；正式复验按可访问按钮定位。
+
+候选在描述编辑入口或编辑器收到保存快捷键时反馈是否有待保存的描述。无改动状态使用可见的实时状态区，零写入。输入法正在合成、链接面板的文本字段有焦点，或事件已由下级组件消费时，由对应输入操作掌控。候选快捷键范围限于任务描述；旧版也处理从详情页面正文之外发出的 Ctrl+S。
+
+`task-description-final3` 在 .81 与 gate194 双版 Chromium 的 1440 桌面、模拟触屏 390 均退出 0。相同候选产物的 `task-description-webkit2` 在两个宽度也均退出 0。检查三次实际保存与重开，随后一次 Ctrl+S 写入，放弃并等待六秒零补写。一次后台保存请求被浏览器拦下后，原账号刷新可核对草稿，另一有编辑权的真实账号即使共享浏览器草稿存储也只看到服务端正文，原账号点保存后才新增一次真实写入。模拟输入法组合期间和实际链接文本框聚焦期间均无写入，Escape 回到正文。保留实体输入法、系统软键盘和 Android WebView 边界。
+
+`task-description-build2` 用冻结源码完成 Vite 构建、Worker 类型、47 项任务和看板单测，Svelte 为零错误零警告。首轮 .81 两宽合跑触发第四次登录限流，后续两宽各用独立临时库。候选第一次复验的 390 在刷新时遇到资源 `ERR_NETWORK_CHANGED`，当时页面提供重载入口，正式驱动已可明确重试一次；最终双版复验未触发此恢复分支。截图位于相同证据目录下的 `legacy/`、`candidate/`，包括干净快捷键和同设备另一账号的实际页面。
+
+| 原用例 | 复验操作 |
+| --- | --- |
+| [一次保存不崩溃](../../frontend/tests/e2e/task/tiptap-editor-save.spec.ts#L21) 与 [连续切入、保存](../../frontend/tests/e2e/task/tiptap-editor-save.spec.ts#L88) | 三次真实保存、重开及原文回读，检查页面运行错误。 |
+| [有改动 Ctrl+S](../../frontend/tests/e2e/task/tiptap-editor-save.spec.ts#L180) 与 [无改动 Ctrl+S](../../frontend/tests/e2e/task/tiptap-editor-save.spec.ts#L190) | 写入并核对一次保存状态；无改动给出可读提示，零写。候选在描述内处理。 |
+| [放弃编辑](../../frontend/tests/e2e/task/tiptap-editor-save.spec.ts#L200) | Escape；候选明确确认，等待超过自动保存窗口仍无写，已保存正文保持。 |
+| [打开关联任务](../../frontend/tests/e2e/task/tiptap-editor-save.spec.ts#L214) | `task-related-final2` 双版。同项目和跨项目都先写回来源，目标正文不变。 |
+| [刷新恢复与原账号范围](../../frontend/tests/e2e/task/tiptap-editor-save.spec.ts#L227) | 阻断指定保存后刷新，原账号明确提交，另一真实账号持相同本机草稿存储也不显示。 |
+
 ## E131 复制任务的回执恢复
 
 `task-duplicate-before1` 和 `task-duplicate-after1` 的 Chromium 双版记录均退出 0。`.81` 在 1440 桌面与 390 触屏使用原复制入口，实际 201 并进入独立任务，新任务正文从服务端回读。修复前的候选先已有一个副本，再让一次真实复制的成功回执在浏览器变为 503。关闭并重开确认框后可以重新复制，真实产生第三个副本。
@@ -79,5 +97,7 @@ tools/rewrite/lab run flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 \
 `routine-detail` 复验账号默认时区下的每日启用、双击、撤销和单键，`routine-schedule` 穿越周、月、日三种配置。使用 gate194 与 `task-routine-detail-web2` 时，`task-routine-detail-build2` 的生产构建、Worker 类型、47 项单测和 Svelte 零错误零警告通过。
 
 关联任务使用 `related-description` 运行双版对照，使用 `related-description-recovery --version candidate` 单独核对候选的回执故障。
+
+正文连续写入、空保存、草稿放弃和刷新恢复使用 `description-transitions`，候选可再加 `--version candidate --engine webkit`。双版使用相同测试点和真实独立账号。拦截只阻断合成草稿的指定请求。另一账号以独立有效会话打开同一任务，只共享浏览器草稿存储，不沿用原会话 Cookie。
 
 复制任务使用 `duplicate-recovery`。修复前构建加 `--observe` 运行会实际验证重复复制的旧行为。复验使用冻结 `project-background-web2` 和 gate169，生产构建、Worker 类型、25 项单测和 Svelte 零错误零警告见 `project-background-build2`。

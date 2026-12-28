@@ -19,7 +19,7 @@ def main():
                                            'routine-eligibility', 'routine-detail', 'routine-schedule',
                                            'related-description',
                                            'related-description-recovery', 'duplicate-recovery', 'date-shortcut',
-                                           'schedule-dates'))
+                                           'schedule-dates', 'description-transitions'))
     options.add_argument('output', type=Path)
     options.add_argument('web', type=Path)
     options.add_argument('--version', choices=('both', 'legacy', 'candidate'), default='both')
@@ -35,21 +35,29 @@ def main():
     script = ROOT / 'web/tests/task-follow-flows.mjs'
     print('Web', sha256((web / '.vite/manifest.json').read_bytes()).hexdigest(), flush=True)
     print('Browser steps', sha256(script.read_bytes()).hexdigest(), flush=True)
+    if args.suite == 'description-transitions':
+        helper = script.with_name('task-description-flows.mjs')
+        print('Description steps', sha256(helper.read_bytes()).hexdigest(), flush=True)
     output.mkdir(mode=0o700, exist_ok=False)
     versions = ('legacy', 'candidate') if args.version == 'both' else (args.version,)
+    widths = (1440, 390) if args.suite == 'description-transitions' else (None,)
     codes = []
     for version in versions:
         folder = output / version
         folder.mkdir()
-        with app_copy(version, web) as (origin, db):
-            env = browser_env(lab, args.engine)
-            env.update(LAB_ORIGIN=origin, LAB_DATABASE=db, APP_EVIDENCE=str(folder), APP_VERSION=version,
-                       APP_FOLLOW_CASE=args.suite, APP_FOLLOW_OBSERVE='1' if args.observe else '0',
-                       SYNTHETIC_LAB_LOGIN=os.environ['LAB_LOGIN'])
-            print('Starting', version, args.engine, args.suite, flush=True)
-            result = subprocess.run(['node', 'tests/' + script.name], cwd=ROOT / 'web', env=env, timeout=220)
-            codes.append(result.returncode)
-            print('Result', version, result.returncode, flush=True)
+        for width in widths:
+            with app_copy(version, web) as (origin, db):
+                env = browser_env(lab, args.engine)
+                env.update(LAB_ORIGIN=origin, LAB_DATABASE=db, APP_EVIDENCE=str(folder), APP_VERSION=version,
+                           APP_FOLLOW_CASE=args.suite, APP_FOLLOW_OBSERVE='1' if args.observe else '0',
+                           SYNTHETIC_LAB_LOGIN=os.environ['LAB_LOGIN'])
+                if width is not None:
+                    env['APP_FOLLOW_WIDTH'] = str(width)
+                label = version if width is None else f'{version} {width}'
+                print('Starting', label, args.engine, args.suite, flush=True)
+                result = subprocess.run(['node', 'tests/' + script.name], cwd=ROOT / 'web', env=env, timeout=220)
+                codes.append(result.returncode)
+                print('Result', label, result.returncode, flush=True)
     return int(any(codes))
 
 

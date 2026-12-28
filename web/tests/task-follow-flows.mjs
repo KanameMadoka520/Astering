@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { chromium, firefox, webkit, expect as baseExpect } from '@playwright/test'
+import { descriptionFlows } from './task-description-flows.mjs'
 
 const {
 	LAB_ORIGIN: base,
@@ -23,7 +24,7 @@ const browser = await { chromium, firefox, webkit }[engine].launch({
 })
 const external = []
 
-async function actor(width, username = 'mapper', timezoneId = 'UTC') {
+async function actor(width, username = 'mapper', timezoneId = 'UTC', storageState) {
 	const phone = width < 500
 	const ctx = await browser.newContext({
 		locale: 'en-US',
@@ -32,6 +33,7 @@ async function actor(width, username = 'mapper', timezoneId = 'UTC') {
 		hasTouch: phone,
 		isMobile: phone && engine !== 'firefox',
 		serviceWorkers: 'block',
+		storageState,
 	})
 	await ctx.route('**/*', (route) => {
 		if (new URL(route.request().url()).origin === base) return route.continue()
@@ -1646,6 +1648,8 @@ try {
 		'routine-eligibility': routineEligibility,
 		'related-description': () => relatedDescription(),
 		'related-description-recovery': () => relatedDescription(true),
+		'description-transitions': () =>
+			descriptionFlows({ actor, project, openPage, taskPath, taskChange, legacy, version, base, api, expect }),
 		'duplicate-recovery': duplicateRecovery,
 		'date-shortcut': async () => { await dateShortcut(); await dateTouch() },
 		'schedule-dates': async () => {

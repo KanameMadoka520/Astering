@@ -39,8 +39,10 @@
 		initial = $state('')
 	let dirty = $derived(active && body !== base),
 		saved = $state(false),
+		cleanShortcut = $state(false),
 		memory = $state(false),
 		saving = $state(false)
+	const cleanMessage = $derived(zh ? '任务描述没有未保存的更改。' : 'No unsaved description changes.')
 	let online = $state(navigator.onLine)
 	let held = $state(false)
 	let offlineDraft = $derived(active && ready && !online && !session.guest)
@@ -121,6 +123,7 @@
 		recover = null
 		issue = review ? 'review' : ''
 		saved = false
+		cleanShortcut = false
 		confirm = false
 		memory = false
 	}
@@ -134,6 +137,7 @@
 		confirm = false
 		issue = ''
 		saved = false
+		cleanShortcut = false
 	}
 	function askDiscard() {
 		clearTimeout(timer)
@@ -166,8 +170,8 @@
 	}
 	function composition(node: HTMLElement) {
 		const shortcut = (e: KeyboardEvent) => {
-			if (!active || !ready || e.isComposing || composing || e.keyCode === 229) return
-			if (e.key === 'Escape') {
+			if (!ready || e.isComposing || composing || e.keyCode === 229) return
+			if (active && e.key === 'Escape') {
 				e.preventDefault()
 				e.stopPropagation()
 				if (saving) return
@@ -188,8 +192,21 @@
 				e.key.toLowerCase() !== 's'
 			)
 				return
+			const target = e.target
+			if (
+				!(target instanceof HTMLElement) ||
+				target !== document.activeElement ||
+				target.matches('input, textarea, select') ||
+				(!active && (!canEdit || !target.matches('[data-edit-description]')))
+			)
+				return
 			e.preventDefault()
-			if (!issue && !confirm && dirty && !saving) void save()
+			if (issue || confirm || saving || !canEdit) return
+			if (dirty) void save()
+			else if (!pending) {
+				cleanShortcut = true
+				saved = false
+			}
 		}
 		node.addEventListener('keydown', shortcut)
 		const on = () => {
@@ -220,6 +237,7 @@
 		if (value !== body) held = !online
 		body = value
 		saved = false
+		cleanShortcut = false
 		memory = !session.guest && !local?.write(value !== base || saving ? value : null)
 		plan()
 	}
@@ -384,6 +402,9 @@
 				</button>
 			{/if}
 		</div>
+		{#if !active}<span class="description-notice" role="status">
+				{cleanShortcut ? cleanMessage : ''}
+			</span>{/if}
 		{#if rescue !== null}
 			<ReadOnlyDraft
 				{zh}
@@ -460,27 +481,29 @@
 							? zh
 								? '已保存'
 								: 'Saved'
-							: confirm
-								? zh
-									? '放弃尚未保存的描述？'
-									: 'Discard unsaved description changes?'
-								: dirty && !online
+							: cleanShortcut
+								? cleanMessage
+								: confirm
 									? zh
-										? '离线编辑中，联网后请保存'
-										: 'Editing offline. Save when reconnected.'
-									: dirty && held && !issue
+										? '放弃尚未保存的描述？'
+										: 'Discard unsaved description changes?'
+									: dirty && !online
 										? zh
-											? '网络已恢复，请保存或继续编辑'
-											: 'Back online. Save or continue editing.'
-										: dirty && !issue && canEdit
+											? '离线编辑中，联网后请保存'
+											: 'Editing offline. Save when reconnected.'
+										: dirty && held && !issue
 											? zh
-												? '停笔 5 秒后自动保存'
-												: 'Saves after 5 seconds'
-											: dirty
+												? '网络已恢复，请保存或继续编辑'
+												: 'Back online. Save or continue editing.'
+											: dirty && !issue && canEdit
 												? zh
-													? '未保存'
-													: 'Unsaved'
-												: ''}
+													? '停笔 5 秒后自动保存'
+													: 'Saves after 5 seconds'
+												: dirty
+													? zh
+														? '未保存'
+														: 'Unsaved'
+													: ''}
 				</span>
 				{#if confirm}
 					<button class="ba-control" data-keep-description onclick={keepEditing}>
@@ -600,6 +623,10 @@
 	.commands > strong,
 	.commands > span:first-child {
 		margin-inline-end: auto;
+	}
+	.description-notice {
+		font-size: 0.86rem;
+		color: var(--muted);
 	}
 	progress {
 		width: 3.75rem;
