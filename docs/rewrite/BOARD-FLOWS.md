@@ -56,6 +56,8 @@ tools/rewrite/lab run flock "$L/interactive.lock" nice -n15 python3 -Bu tools/re
 
 `board-hierarchy-relations-final3` 双版均退出 0。1440 键盘、390 触屏打开第二父项，候选按 Escape 返回来源标题。子项只出现一次，收起主要分组后普通关联保持在原层。标记孙项完成后，直接进度更新，中间任务维持未完成；320 及不同引擎未复跑。生产构建与类型检查见 `board-hierarchy-build3`，Svelte 零错误和零警告。使用同一 runner 的 `--case relations`。
 
+旧 [任务层级用例](../../frontend/tests/e2e/task/hierarchy.spec.ts)还要求从打开的看板详情实际解除父子关系，关闭后背景看板立即清掉层级标记，并在冷重载后保持。已有脚本在详情验证真实断联及双向读取，也分别覆盖三类视图的展开，但没有双版同文档断联的整条看板链。该组合仍待独立复验。
+
 ## E087 封面随滚动读取
 
 `board-media-base2` 以 20 个真实 PNG 附件和 20 张任务卡对照 .81 与 Rust gate169。1280 × 500 和 390 × 844 中逐次向下滚。两版各请求 20 个预览，每张一次，实际解码成功；读者被撤权后请求预览被拒，重载看板不保留旧封面。旧版首屏请求 5／7 个，候选修复前分别为 4／4 个，包含视口外的虚拟行。
@@ -142,12 +144,13 @@ tools/rewrite/lab run flock "$L/interactive.lock" nice -n15 python3 -Bu tools/re
 | [E085 重叠规则列和来源授权](../../frontend/tests/e2e/project/project-view-kanban-hierarchy.spec.ts#L263) | `board-hierarchy-columns-base2` 已双版验证匹配卡同时在两列、无手动移动、完成后精确移除一处，以及混合来源权限和真实撤权。 | 候选完成后即时重算，.81 在后续读取更新。已测范围为 1440 规则列和 390 个人筛选。 |
 | [E085 长中文标题](../../frontend/tests/e2e/project/project-view-kanban-hierarchy.spec.ts#L327) | `board-long-groups5` 双版验证 390 共有长前缀的两个子标题及上级名称、三个约 44 像素的触点、聚焦标题和整板无横向溢出。候选另有 320 的 200% 网页字与只读卡片布局。 | 本组为 Chromium 模拟触屏，未接实体设备。 |
 | [E086 语音导航](../../frontend/tests/e2e/project/project-view-kanban-mobile.spec.ts#L56) | `board-voice-final2` 双版验证两个宽度的正式文字指令、首尾边界、单栏翻页和零业务写入。 | 麦克风、识别服务和实体设备不属于该看板测试。 |
-| [E086 窄屏选栏、录入和阅读](../../frontend/tests/e2e/project/project-view-kanban-mobile.spec.ts#L111) | `board-parity-flows7` 实际移到折叠的第四栏，核对键盘焦点和只读权限。`board-touch-repeat3` 实际触屏横滚后落位，验证 390 英文与 320 中文、满栏和取消。`board-lifecycle7` 双版先读 25→31 再建第六栏，`board-lifecycle-readonly2` 用 390 双版验证读者仍能访问每栏，无编辑控件且写入拒绝。 | 候选用栏导航与移动抽屉，旧版用原生选择器。原组长标题、移入折叠第六栏、实际触屏任务录入和重载保留须单独验证。 |
+| [E086 窄屏选栏、录入和阅读](../../frontend/tests/e2e/project/project-view-kanban-mobile.spec.ts#L111) | `board-mobile-distance-final{390,320}` 使用双版模拟触屏，验证长标题、至少 43.5 像素的触点、折叠的第六栏随跳转及实际移动重新打开，用可见按钮只创建一条任务，两项均重载保留。候选实际直接拖放另有 `board-touch-repeat3`，满栏和取消不写。 | 旧版用原生选择器，候选通过栏导航和移动对话框。 |
+| [E086 桌面移动和读者导航](../../frontend/tests/e2e/project/project-view-kanban-mobile.spec.ts#L210) | `board-parity-flows9` 候选以键盘移到目的栏并回焦，实际链接达详情。`board-mobile-distance-finalreadonly` 双版 390 以真实成员导航六栏并保留长标题，无移动、设置或新增控件，独立删除请求拒绝。 | 实体设备未测。 |
 | [E086 读取和建栏恢复](../../frontend/tests/e2e/project/project-view-kanban-mobile.spec.ts#L252) | `board-parity-flows7` 已覆盖开板和翻页 503、保留先前卡片、键盘重试聚焦并回读。`board-lanes-after2` 实际慢建栏时关闭再进抽屉保留输入，只写一次，实际已写无回执时需核对。`board-lifecycle7` 合跑分页和第六栏目切换。 | 旧版通过导航去新建栏，候选通过抽屉进入，见下述实证。 |
 | [E086 删栏后授权刷新](../../frontend/tests/e2e/project/project-view-kanban-mobile.spec.ts#L333) | `board-lifecycle7` 390 双版实际删第六栏，随后一次 GET 返回受控 403。清空旧卡后手动重试，显示剩余五栏及实际移回默认栏的任务。重载无已删栏目。 | 真成员撤权另外见 `board-lanes-after4`，本例限制为删除后刷新一次返回受控 403。 |
 | [E087 建栏、限额、改名和删除](../../frontend/tests/e2e/project/project-view-kanban.spec.ts#L122) | `board-lifecycle7` 1440 和 390 双版连续实际建第六栏、配置容量 3、改名、重载再删并验证原任务编号与目标栏。 | 候选编辑栏目抽屉代替旧内联标题和下拉。 |
-| [E087 完成及移到另一项目](../../frontend/tests/e2e/project/project-view-kanban.spec.ts#L275) | 点卡片、Ctrl 点击完成、首页真实刷新和读者操作受限已有 `board-card-click-after2`。任务详情实际移入另一项目后，源卡从原看板消失且服务端同编号保留，在双版的 `project-views-cached-projection{3,4,5}` 已证实。[跨项目移动](PROJECT-VIEWS.md) | 移动组合在 1440 复验，旧版通过返回键回原看板，候选在写入后返回原看板。 |
-| [E087 筛选、搜索与删任务](../../frontend/tests/e2e/project/project-view-kanban.spec.ts#L407) | `board-deletion2` 双版真删指定列的搜索结果，保留原地址及五栏，重载和浏览器返回均不再显示原卡。取消时没有删除，其他任务保持。 | 用旧 `s` 查询验证删除组合。`filter` 规则与来源权限用独立的 `board-hierarchy-columns-base2` 等场景验证。 |
+| [E087 完成及移到另一项目](../../frontend/tests/e2e/project/project-view-kanban.spec.ts#L275) | `board-card-click-after2` 双版点卡打开以及 Ctrl 点击实际完成，卡片移至完成栏，独立接口和重载均保留。用普通源看板复跑 `board-cross-project-final1`，1440 与 390 每版每宽一次移动，源五栏清原卡且其他五张不动，目标按原编号显示并保持收藏和完成状态，真实重载均正确。 | 旧版返回键回源看板，候选在确认和成功回执后返回。收藏列表另有[独立对照](PROJECT-VIEWS.md)。 |
+| [E087 筛选、搜索与删任务](../../frontend/tests/e2e/project/project-view-kanban.spec.ts#L407) | `board-priority-query-final2` 双版 1440、390 先按旧 `s` 搜索确认真实删除与地址保持，再读旧 `filter=priority >= 4`。两张优先级 4、5 的原卡可见，优先级 1 隐藏，真实请求传出原规则，筛选零业务写入。 | 候选 390 先用栏导航定位目标栏后检查卡片。两个版本的桌面筛选入口均可见。 |
 | [E087 封面、描述标志及计数](../../frontend/tests/e2e/project/project-view-kanban.spec.ts#L462) | 真浏览器双版对照了单次封面读取、非空文字、空正文和空段落、未设或关闭计数、保留容量计数及打开后重载。 | 候选在同一看板显示设置中保存计数偏好，旧版在账户设置。共同验证的尺寸和模拟边界见上文。 |
 
 ## E086、E087 · 建栏回执丢失
@@ -168,9 +171,27 @@ tools/rewrite/lab run flock "$L/interactive.lock" nice -n15 python3 -Bu tools/re
 
 `board-lifecycle-readonly2` 将真实只读成员放在独立新站点会话，两版 390 均退出 0。依次导航五个栏目，没有搬移、栏设置或新建入口，服务端拒绝该成员的删除请求，目录仍为五栏。旧版该账号真实界面使用中文，脚本按界面标签选择。早期同一旧站点连续登录触发 429，生命周期和只读导航从本轮起分开使用独立站点副本。截图 `$L/board-lifecycle7/{legacy,candidate}/` 含 `first-column-loaded-390.png`、`sixth-column-renamed-{1440,390}.png` 和 `denied-refresh-private-cards-hidden-390.png`。用[同一启动器](../../tools/rewrite/board_parity_lanes.py)的 `--case lifecycle` 或 `--case lifecycle-readonly` 及[浏览器步骤](../../web/tests/board-parity-lifecycle.mjs)复跑。触屏使用浏览器模拟。
 
+## E086 · 切栏后续写未提交的栏目名
+
+`board-column-draft-before2` 用 390 候选旧构建复现。实际从第 25 张读取到第 31 张，用可见提交按钮新增任务，并将长标题任务移到重新展开的第六栏后，输入准备新建的第七栏名称。通过关闭按钮给主板留出操作空间，再跳到第一栏后重开，新建栏输入变空。旧版在跳栏并重开原内联输入时保留同一未提交名称。
+
+候选在同一看板保留未提交的栏名。关闭抽屉或按 Escape 后可继续输入，明确取消会清掉普通草稿。普通草稿存在当前看板内存，离开视图、换账号或者重载会结束该草稿。已经发出但没有回执的建栏仍须核对结果。权限或视图失效时，读回不会触发新写入。
+
+`board-column-draft-final390b` 和 `board-column-draft-final320b` 在 gate194、Chromium 模拟触屏，对照 .81 的英语 390 和中文 320，均退出 0。初始长标题旁的移动按钮和列选项均可操作，栏目跳转控件最小为 43.5 像素。两个宽度均真实浏览第 31 张，从第二栏可见按钮新增一次任务，并切到折叠第六栏读回同编号卡片。第七栏从上一次关闭前保留的名称实际建成且仅一次写入。重载后两项新增和一次移动都可读。候选另验明确取消清除、按 Escape 关闭可恢复、手动重载清除。390 首趟浏览器定位自动滚动点到了邻近卡片，最终复验在栏内先滚到按钮，单独检测浏览器实际坐标命中后发真实触屏点击。
+
+`board-column-draft-finalreadonly` 双版均通过 390 真实读者导航六栏、长标题与无写控件。独立删除请求拒绝且服务端仍为六栏。日志和截图在各自同名目录，两种宽度查看 `mobile-distant-titles`、`mobile-distant-moved` 和 `mobile-column-draft-saved`，只读查看 `mobile-readonly-last-column-390.png`。用[同一启动器](../../tools/rewrite/board_parity_lanes.py)的 `--case mobile-390`、`--case mobile-320` 或 `--case mobile-readonly` 复跑。生产构建、Worker 类型、26 个看板单测及 Svelte 零错误零警告见 `board-column-draft-build2`。真实设备仍待复验。
+
+`board-column-draft-regression3` 双版 1440 和 390 退出 0。候选延迟读取期间关闭抽屉保留同看板草稿且只写一次，换视图后原输入清空且迟到响应零写入。实际同文档换账号后，新账号可写看板的新建栏从空白开始。390 真实撤销共享后读取拒绝、旧板移除，未重发前一已成功但丢掉回执的写入。另对照失败复核、相同名称的旧栏、明确再次创建、明确拒绝与未知结果。
+
 ## E087 · 在旧搜索地址下删除任务
 
 `board-deletion2` 在隔离 .81 和 gate194 的 Chromium 1440 及 390 均退出 0。使用 `?s=Ferry#main-content` 进入五栏看板，选中第二栏的命中项。取消确认时任务实际可读，重新确认后只有一笔 204，独立读取返回 404。同列另一个命中项和一个未命中项仍存在。返回、重载及浏览器后退均保持精确的搜索地址与五栏，不再打开已删详情。390 重载后重新以栏目导航定位，验证保留的命中项。截图 `$L/board-deletion2/{legacy,candidate}/filtered-board-after-deletion-{1440,390}.png`。第一次验收在旧站重载时漏查可见重试入口，候选移动端也需要重新定位才会挂载非当前栏。最终旧版 390 使用一次页面提供的恢复按钮。使用[双版启动器](../../tools/rewrite/board_parity_edges.py)的 `--scenario deletion` 和[浏览器步骤](../../web/tests/board-parity-edges.mjs)复跑。
+
+## E087 · 旧优先级筛选和普通看板跨项目移动
+
+`board-priority-query-final2` 使用同一旧搜索夹具追加优先级 1、4、5，查看 1440 的筛选入口并打开原用例的优先级深链。双版 1440 和 390 都查询 `priority >= 4`，显示实际优先级 4、5 的任务，排除优先级 1 和刚删任务。筛选过程未写项目、视图或任务。第一趟脚本将页面启动的会话请求也计为业务写入，第二趟限定到这三种接口。截图为 `old-priority-query-after-reload-{1440,390}.png`。
+
+`board-cross-project-final1` 用两版真实项目及独立数据库，在 1440、390 从普通手动看板的任务详情搜索目标项目。旧版选择后确认服务端响应并后退，候选显示目标编号并在用户确认后提交。每组仅一次成功写入，源看板五栏都没有原卡，同项目五个同组任务的编号集合不变。目标看板实际出现同一编号，收藏及未完成状态保留。两侧重载各自读回。每版有 `move-project-choice`、`move-project-source-clean` 和 `move-project-destination-reloaded` 两种宽度的截图。两组退出码均为 0。用[同一启动器](../../tools/rewrite/board_parity_edges.py)的 `--scenario deletion` 或 `--scenario project-move` 复跑。
 
 ## E085 · 看板上的其他直属上级
 

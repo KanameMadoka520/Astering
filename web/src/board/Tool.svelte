@@ -100,7 +100,8 @@
 			board.jump = { lane: target, focus: true }
 		}
 	}
-	let name = $state(initial?.title ?? untrack(() => making ? creation.title : ''))
+	const uncertainTitle = untrack(() => creation.intents.has(creation.title) ? creation.title : '')
+	let name = $state(initial?.title ?? untrack(() => making ? (board.columnDraft ?? uncertainTitle) : ''))
 	let reopenedTitle = $state(untrack(() => making && creation.busy === 'create' ? creation.title : ''))
 	$effect(() => {
 		if (!reopenedTitle || creation.busy) return
@@ -137,6 +138,10 @@
 	function dismiss() {
 		if (board.tool === tool) board.tool = null
 	}
+	function cancelLane() {
+		if (making) board.columnDraft = ''
+		dismiss()
+	}
 	function changeLayout(value: Layout) {
 		const active = board.active?.id
 		board.layout = value
@@ -164,13 +169,15 @@
 		}
 		if (id === undefined) {
 			board.errors.delete(key)
+			const submitted = name.trim()
 			const result = await creation.create(
-				name.trim(),
+				submitted,
 				() => !board.closed && board.manual && !board.props.paused ? board.props : undefined,
 				repeat,
 			)
 			if (board.closed) return
 			if (result.kind === 'saved') {
+				if (board.columnDraft?.trim() === submitted) board.columnDraft = ''
 				board.inform('saved')
 				if (board.tool?.kind === 'lane' && board.tool.lane === undefined) {
 					board.tool = null
@@ -476,7 +483,15 @@
 			>
 				<label class="field">
 					{t('bucketTitle')}
-					<input class="ba-field" bind:value={name} readonly={pending} required />
+					<input
+						class="ba-field"
+						bind:value={name}
+						oninput={(event) => {
+							if (making) board.columnDraft = event.currentTarget.value
+						}}
+						readonly={pending}
+						required
+					/>
 				</label>
 				{#if id !== undefined}
 					<label class="field">
@@ -498,7 +513,7 @@
 						<Check size={16} />
 						{pending ? t('saving') : t('save')}
 					</button>
-					<button class="ba-control" type="button" onclick={dismiss}><X size={16} />{t('cancel')}</button>
+					<button class="ba-control" type="button" onclick={cancelLane}><X size={16} />{t('cancel')}</button>
 				</div>
 			</form>
 			{#if intent}

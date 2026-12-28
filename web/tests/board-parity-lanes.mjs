@@ -43,9 +43,9 @@ async function check(width) {
 	const press = (locator) => phone ? locator.tap() : locator.click()
 	const begin = legacy
 		? phone ? page.locator('.kanban-column-navigation').getByRole('button', { name: 'Create a bucket', exact: true }) : page.locator('.kanban .bucket.new-bucket .button')
-		: page.getByRole('button', { name: 'New column', exact: true }).filter({ visible: true }).first()
-	const drawer = page.getByRole('dialog', { name: 'New column', exact: true })
-	const input = legacy ? page.locator('.new-bucket input.input') : drawer.getByRole('textbox', { name: 'Column title' })
+		: page.getByRole('button', { name: /^(New column|新建栏目)$/ }).filter({ visible: true }).first()
+	const drawer = page.getByRole('dialog', { name: /^(New column|新建栏目)$/ })
+	const input = legacy ? page.locator('.new-bucket input.input') : drawer.getByRole('textbox', { name: /^(Column title|栏目名称)$/ })
 	const submit = legacy ? page.locator('.new-bucket form button[type="submit"]') : drawer.getByRole('button', { name: 'Save', exact: true })
 	const match = (title) => page.locator(legacy ? '.kanban .bucket-header .title' : '[data-track] h2').getByText(title, { exact: true })
 	await page.goto(base + `/projects/${project}/${view}`)
@@ -230,11 +230,14 @@ async function check(width) {
 			await expect(page).toHaveURL(new RegExp(`/projects/${project}/${listView}$`))
 		})
 		assert.equal((await stored(leaveTitle)).length, 0)
-		console.log(version, width, 'same-document view change discarded the late preflight and issued zero writes')
+		await page.goBack()
+		await expect(begin).toBeVisible()
+		await press(begin)
+		await expect(input).toHaveValue('')
+		await page.keyboard.press('Escape')
+		console.log(version, width, 'same-document view change discarded the late preflight and unsent title, issued zero writes')
 
 		if (!phone) {
-			await page.goBack()
-			await expect(begin).toBeVisible()
 			const switchTitle = 'Account must keep original column preflight paused'
 			await leaveDuringRead(switchTitle, async () => {
 				await press(page.getByRole('button', { name: 'Account and display', exact: true }))
@@ -257,7 +260,16 @@ async function check(width) {
 			} finally {
 				await independent.dispose()
 			}
-			console.log(version, width, 'real same-document account transition discarded the late original preflight')
+			const side = page.getByRole('button', { name: /^(Toggle sidebar|切换侧栏)$/ })
+			if ((await side.getAttribute('aria-expanded')) !== 'true') await press(side)
+			await press(page.locator(`[data-rail-row="${shared}"] .project-link`))
+			const viewPicker = page.getByRole('combobox', { name: /^(Project view|项目视图)$/ })
+			await viewPicker.selectOption(String(sharedView))
+			await expect(page).toHaveURL(new RegExp(`/projects/${shared}/${sharedView}$`))
+			await press(begin)
+			await expect(input).toHaveValue('')
+			assert.equal(await page.evaluate(() => window.laneRecoveryDocument), true)
+			console.log(version, width, 'real account transition discarded the late original preflight and new account column starts blank')
 		}
 
 		if (phone) {

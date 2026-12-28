@@ -70,6 +70,7 @@ export class BoardModel {
 	lastCard = $state.raw<Place | null>(null)
 	readonly quickDrafts = new SvelteMap<number, string>()
 	readonly drafts = new SvelteMap<number, { title: string; before: string }>()
+	columnDraft: string | null = null
 	readonly pending = new SvelteSet<string>()
 	readonly errors = new SvelteMap<string, Label>()
 	localMask = $state(false)
@@ -139,6 +140,7 @@ export class BoardModel {
 
 	dispose() {
 		this.closed = true
+		this.columnDraft = null
 		clearTimeout(this.timer)
 	}
 
