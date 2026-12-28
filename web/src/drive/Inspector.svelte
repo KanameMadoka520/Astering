@@ -60,6 +60,7 @@
 		name.trim() !== item.file.name || category.trim() !== item.category || pinned !== item.pinned,
 	)
 	const lifetime = new AbortController()
+	let referenceRequest: AbortController | undefined
 	let access = $state.raw<DriveUsage[]>()
 	let refsFailed = $state<Reason>()
 	let failed = $state<Reason>()
@@ -72,28 +73,40 @@
 	let signal = $derived(AbortSignal.any([lifetime.signal, session.signal]))
 	onMount(() => {
 		const leave = nav.guard(() => !busy)
+		const revalidate = () => {
+			if (!document.hidden && !busy) void check()
+		}
 		name = item.file.name
 		category = item.category
 		pinned = item.pinned
 		void check()
+		document.addEventListener('visibilitychange', revalidate)
+		window.addEventListener('online', revalidate)
 		return () => {
+			document.removeEventListener('visibilitychange', revalidate)
+			window.removeEventListener('online', revalidate)
 			leave()
 			lifetime.abort()
 		}
 	})
 	async function check() {
+		referenceRequest?.abort()
+		const request = new AbortController()
+		referenceRequest = request
+		const checking = AbortSignal.any([signal, request.signal])
 		access = undefined
 		refsFailed = undefined
+		confirmed = false
+		confirmation = ''
 		try {
-			access = await references(session, item.file_id, signal)
+			const found = await references(session, item.file_id, checking)
+			if (!checking.aborted) access = found
 		} catch (err) {
-			if (!signal.aborted) refsFailed = failure(err, false)
+			if (!checking.aborted) refsFailed = failure(err, false)
 		}
 	}
 	async function startReview() {
 		if (!access || invalid || busy) return
-		confirmed = false
-		confirmation = ''
 		mode = trash ? 'purge' : 'trash'
 		await check()
 	}
@@ -302,6 +315,19 @@
 			</ul>
 		{/if}
 	</section>
+	<details class="rules">
+		<summary>{zh ? '归属与删除规则' : 'Ownership and deletion rules'}</summary>
+		<p>
+			{zh
+				? '在任务、会话等位置重复使用时，网盘仍只保留一份原件。每个位置的权限决定谁能查看文件。只有你能浏览自己的网盘。'
+				: 'Reusing a file in tasks, chats or other places keeps one original. Each location controls who can see the file. Only you can browse your Drive.'}
+		</p>
+		<p>
+			{zh
+				? '解除每个位置的引用后才能永久删除原件。'
+				: 'Permanent deletion requires removing every reference to the original.'}
+		</p>
+	</details>
 	<div class="notice">
 		{zh
 			? '删除对话或从正文移除插图，只解除对应位置的引用。任务附件与网盘原件会保留。'
@@ -381,6 +407,19 @@
 {/if}
 
 <style>
+	.rules {
+		font-size: 0.84rem;
+		line-height: 1.5;
+	}
+	.rules summary {
+		width: fit-content;
+		cursor: pointer;
+		color: var(--blue);
+	}
+	.rules p {
+		margin-block: 0.45rem 0;
+		color: var(--muted);
+	}
 	.full-name {
 		min-height: 40px;
 		color: var(--blue);

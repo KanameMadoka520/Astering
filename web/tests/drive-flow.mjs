@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chromium, firefox, webkit, expect as baseExpect } from '@playwright/test'
+import { driveOwnership } from './drive-flow-ownership.mjs'
+import { uploadBatch } from './drive-flow-upload-batch.mjs'
 
 const {
 	LAB_ORIGIN: origin,
@@ -59,6 +61,13 @@ async function actor(username, width = 390, height = 844) {
 				? route.continue()
 				: route.abort()
 		})
+	if (username === 'drive-parity-idle') {
+		const registered = await context.request.post(origin + '/api/v2/register', {
+			data: { username, password, language: 'en', email: username + '@example.test' },
+			maxRedirects: 0,
+		})
+		assert.equal(registered.status(), 201, 'new synthetic Drive parity account')
+	}
 	const login = await context.request.post(origin + '/api/v2/login', { data: { username, password } })
 	assert.equal(login.status(), 200, 'synthetic account sign-in')
 	const { token } = await login.json()
@@ -104,7 +113,7 @@ async function actor(username, width = 390, height = 844) {
 	const list = (name, trash = false) => call('/drive/files?' + new URLSearchParams({ search: name, trash }))
 	const mutate = (file, action, changes = {}) =>
 		call('/drive/files/' + file.file_id, { revision: file.revision, action, ...changes }, 'PATCH')
-	await request('/user/settings/general', { language: 'en' }, 'PATCH', [200, 204], {
+	await request('/user/settings/general', { language: 'en' }, 'PATCH', [200, 204, 304], {
 		'content-type': 'application/merge-patch+json',
 	})
 	return { context, page, errors, external, token, request, call, upload, mutate, list }
@@ -1373,6 +1382,10 @@ const scenarios = {
 	storagechat,
 	network,
 	bulknetwork,
+	ownership: (owner) => driveOwnership({ owner, actor, button, row, shot, visit, expect, legacy }),
+	ownershipretry: (owner) =>
+		driveOwnership({ owner, actor, button, row, shot, visit, expect, legacy, retryCatalog: true }),
+	uploadbatch: (owner) => uploadBatch({ owner, actor, button, row, shot, visit, expect, legacy, fixture, picture }),
 }
 try {
 	const owner = await actor('mapper')

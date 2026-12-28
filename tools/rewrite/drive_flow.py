@@ -71,12 +71,14 @@ if __name__ == "__main__":
     parser.add_argument("engine", choices=("chromium", "firefox", "webkit"))
     parser.add_argument("suite", choices=(
         "cache", "taskcache", "browser", "batch", "batchfields", "categories", "lifecycle", "storage", "storagechat", "network",
-        "bulknetwork",
+        "bulknetwork", "ownership", "ownershipretry", "uploadbatch",
     ))
     parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")
     parser.add_argument("--width", type=int, choices=(320, 390, 1440), help="storage cleanup viewport")
     parser.add_argument("--headed", action="store_true", help="use a real Xvfb window for browser focus evidence")
     args = parser.parse_args()
+    if args.suite == "ownershipretry" and args.version != "candidate":
+        parser.error("ownershipretry requires --version candidate")
     if args.width and args.suite != "storage":
         parser.error("--width is only available for the storage suite")
     if args.suite == "bulknetwork" and args.engine != "chromium":

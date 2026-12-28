@@ -33,6 +33,9 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/drive_flow.py \
 | `storagechat` | 390 px 从个人存储删除会话、从任务正文移除图片，两次操作后任务附件和网盘原件的字节保持一致。320 px 验证中文筛选和缩略图清理方式 |
 | `network` | 真实提交后模拟断线、批量与上传各写入一次、拒绝离开时继续展示回执、可重试的上传行只发送一次重试 |
 | `bulknetwork` | 390 px 下选择满页 60 项，模拟限流、回执丢失和并发修订，刷新后只重选剩余两项。该场景使用 Chromium |
+| `ownership` | 1440 英文与 360 中文检查详情、所有权、引用和独立账号撤权。保留真实原件字节，确认回收前重读引用 |
+| `ownershipretry` | 候选另模拟通过授权引用打开任务时项目列表返回一次 503，检查只在明确点击后重读，保持原文档 |
+| `uploadbatch` | 390 英文取消网盘与任务附件队列，两图一文只问一次，逐件下载核对原件 |
 
 浏览器的 HTTP 缓存使用原生 Vary 规则。同一个应用会话从网盘到存储再返回会销毁预览组件并保留当前授权，适合测量 304。完整导航后如果会话换发授权，浏览器按新的授权重新下载并验证权限。任务场景先关闭任务正文，再在同一会话重开。
 
@@ -71,4 +74,26 @@ tools/rewrite/lab run python3 -Bu tools/rewrite/drive_flow.py \
 
 ```sh
 tools/rewrite/lab run python3 -Bu tools/rewrite/drive_flow.py pw185 drive-flow-cache-local chromium cache --version both
+```
+
+## E066 旧用例逐项对照
+
+| 旧 `drive-ux.spec.ts` 位置 | 双版证据与边界 |
+|---|---|
+| 8，22–36 | `drive-flow-batch-review` 验证第 2 页末件回收后退到真实 60 件。`drive-flow-browser-d` 验证搜索和回收站均可上传，原搜索清空，新件无需换文档即可见。 |
+| 38、51、305 | `drive-uploadbatch-c.log` 双版检查首图确认取消后网盘与任务附件均无上传请求，服务端查无两件文件。两张原图和一份文本只经过一次图片处理确认，服务各收三次写入，独立下载三份原件核对字节。截图为 `drive-flow-uploadbatch-c/{legacy,candidate}/390-{single-image-choice,mixed-upload-complete}.png`。 |
+| 67、92 | `drive-flow-network-d` 双版复现写入后回执丢失和取消离开，候选再模拟第二件明确失败，单独重试且不重发未知结果。旧版在站内导航显示专用对话框，候选在该证据中通过浏览历史触发确认。旧脚本的 HTTP 500 在候选按不确定结果处理，提示先核对网盘，候选的可明确重试分支用 413 验证。 |
+| 121 | `drive-uploadbatch-c.log` 双版以没有历史的新账号打开阿罗娜。旧版再点「Conversations」触发目录读取，候选进入页面后主动读取。目录真实返回空列表，页面无连接或轮询提示，也未读取任何会话或建立会话 SSE。截图为 `drive-flow-uploadbatch-c/{legacy,candidate}/390-assistant-without-conversation.png`。 |
+| 128–159 | `drive-ownership-d.log` 在 1440 英文和 360 中文检查不透明详情、长所有者名字无横向溢出、移动面板居中、关闭图标在触点中央。`drive-flow-browser-d` 另证空搜索与清除筛选。旧用例将主题切换后输入与面板背景逐值相等作为断言，本轮只测了界面不透明和窄屏可操作。 |
+| 193–301 | 独立账户拥有项目并把操作权授给原件所有者。原件被任务实际引用后，项目拥有者能下载任务附件，但无权浏览网盘原件或引用接口。回收复核在真正的引用 GET 暂缓期间收起旧空态并禁止确认。撤销项目权限后引用保留匿名占位，标题、链接和已勾选确认从页面消失，原件和任务附件仍可按权限原样下载。 |
+
+`.81` 对照通过关闭并重开回收复核刷新权限。候选基线 `drive-ownership-b.log` 中，服务已经拒绝打开任务且实际返回脱敏引用，旧前端仍保留可点击的标题。修订后的 `drive-ownership-d.exit` 为 0，候选在保持当前文档时收到测试派发的前台事件后清空旧结果和确认，然后读取服务。对应截图在 `drive-flow-ownership-d/{legacy,candidate}/`，包含 `1440-owner-and-detail.png`、`360-dark-owner-and-detail.png`、`360-live-reference-protects-trash.png`、`360-revoked-reference-redacted.png`。浏览器测试模拟手机视口和前台事件，实体设备切回未实测。
+
+重新授权后直接打开引用在较早候选构建里曾被缓存的项目目录挡住。`drive-ownership-e.log` 记录 .81 可以打开而修复前候选显示不可用。通用任务深链修订后，候选从同一文档打开真实任务，看到实际附件名。证据为 `deep-drive-205a.log` 与 `drive-flow-ownership-deep-205a/candidate/360-restored-task-reference.png`。`drive-ownership-retry-a.log` 另证目录 GET 第一次回 503 时显示重试，经用户点击只再读一次，任务附件在原文档出现，全程零网盘、项目及任务写入。截图在 `drive-flow-ownership-retry-a/candidate/360-{catalog-retry-required,restored-task-reference}.png`。
+
+```bash
+export ASTERING_TEST_PROFILE=gate193
+tools/rewrite/lab run python3 -Bu tools/rewrite/drive_flow.py pw205 drive-flow-ownership-repro chromium ownership
+tools/rewrite/lab run python3 -Bu tools/rewrite/drive_flow.py pw205 drive-flow-ownership-retry-repro chromium ownershipretry --version candidate
+tools/rewrite/lab run python3 -Bu tools/rewrite/drive_flow.py pw205 drive-flow-uploadbatch-repro chromium uploadbatch
 ```
