@@ -27,6 +27,7 @@ mod references;
 mod replica;
 mod richtext;
 pub(crate) use replica::{Replicas, project as project_copy};
+pub(crate) use richtext::{current_images, safe_image_source};
 mod unsplash;
 mod upload;
 

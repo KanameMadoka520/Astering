@@ -52,17 +52,44 @@ async fn list(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Addition {
+    #[serde(default)]
     user_id: i64,
+    #[serde(rename = "created")]
+    _created: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(rename = "$schema")]
+    _schema: Option<String>,
 }
+
+// Full public profiles can be sent back by an SDK. Only id is authoritative.
+// Never reflect a submitted name or address into a grant or response.
 #[derive(Deserialize)]
-struct Member {
+#[serde(deny_unknown_fields)]
+pub(super) struct Member {
+    #[serde(default)]
     id: i64,
+    #[serde(rename = "username")]
+    _username: Option<String>,
+    #[serde(rename = "name")]
+    _name: Option<String>,
+    #[serde(rename = "email")]
+    _email: Option<String>,
+    #[serde(rename = "bot_owner_id")]
+    _bot_owner_id: Option<i64>,
+    #[serde(rename = "created")]
+    _created: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(rename = "updated")]
+    _updated: Option<chrono::DateTime<chrono::Utc>>,
 }
+
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Group {
     #[serde(deserialize_with = "crate::object::array")]
     assignees: Vec<Member>,
+    #[serde(rename = "$schema")]
+    _schema: Option<String>,
 }
 
 fn already_assigned() -> Problem {
@@ -279,5 +306,29 @@ fn audit(app: &Application, actor: &dyn Subject, id: TaskId, changes: Vec<TaskEv
             app.audit(actor, change);
         }
         app.audit(actor, TaskEvent::Updated(id.0));
+    }
+}
+
+#[cfg(test)]
+mod contract_tests {
+    use super::*;
+
+    #[test]
+    fn assignment_commands_validate_every_member_before_replacing() {
+        let data = json!({"assignees":[{"id":7,"username":"Example"}]});
+        assert_eq!(
+            serde_json::from_value::<Group>(data).unwrap().assignees[0].id,
+            7
+        );
+        for data in [
+            json!({"assignees":[{"id":7,"unknown":true}]}),
+            json!({"assignees":[[7]]}),
+            json!({"assignees":null}),
+            json!({"assignees":[],"unknown":true}),
+            json!({}),
+        ] {
+            assert!(serde_json::from_value::<Group>(data).is_err());
+        }
+        assert!(serde_json::from_value::<Addition>(json!({"user_id":7,"task_id":8})).is_err());
     }
 }

@@ -18,7 +18,7 @@ pub(crate) struct Schedule {
     pub(crate) reminders: Option<Vec<Reminder>>,
 }
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub(crate) struct Reminder {
     pub(crate) reminder: Option<DateTime<Utc>>,
     pub(crate) relative_period: i64,

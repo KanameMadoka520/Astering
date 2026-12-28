@@ -17,6 +17,7 @@ use sqlx::PgConnection;
 mod rich_text;
 pub(crate) use rich_text::checklists;
 mod insertion;
+mod task_input;
 pub(crate) use insertion::create_batch;
 mod ordering;
 mod replace;
@@ -38,18 +39,6 @@ pub struct Op {
     pub(crate) path: String,
     #[serde(default)]
     pub(crate) value: Value,
-}
-// Only single-field HTTP edits use the .81 no-op status. Never abort a
-// bulk edit, an agent transaction or a precondition test because one field
-// was already current. Callers must acquire the resource write lock first.
-pub(crate) fn description_edit(ops: &[Op]) -> Option<&str> {
-    if let [op] = ops
-        && matches!(op.op.as_str(), "add" | "replace")
-        && op.path == "/description"
-    {
-        return op.value.as_str();
-    }
-    None
 }
 async fn occupancy(
     conn: &mut PgConnection,
@@ -123,18 +112,53 @@ pub(crate) async fn begin_task(
     if expected.is_some_and(|want| want != p) {
         return Err(Problem::denied());
     }
-    let mut tx = app.write(actor, p).await?;
-    let actual = sqlx::query_scalar::<_, ProjectId>(
-        "SELECT project_id FROM tasks WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",
-    )
-    .bind(id)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(Problem::no_task)?;
-    if actual != p {
-        return Err(Problem::conflict());
+    // The .81 last-updated listener locks tasks before projects. Never wait
+    // for such a task while holding the project. Each attempt rechecks the
+    // original scope, actor and grants, before any business write is made.
+    retry_task_lock(|| async {
+        let mut tx = app.write(actor, p).await?;
+        let actual = sqlx::query_scalar::<_, ProjectId>(
+            "SELECT project_id FROM tasks WHERE id=$1 AND deleted_at IS NULL FOR UPDATE SKIP LOCKED",
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if actual == Some(p) {
+            return Ok(Some((tx, p)));
+        }
+        // A non-locking read distinguishes a busy row from deletion or a
+        // move. Only a busy row in the same project qualifies for retry.
+        let visible = match actual {
+            Some(project) => Ok(project),
+            None => tasks::project_id(&mut tx, id).await,
+        };
+        tx.rollback().await?;
+        if visible? != p {
+            return Err(Problem::conflict());
+        }
+        Ok(None)
+    })
+    .await
+}
+
+async fn retry_task_lock<T, F: Future<Output = Result<Option<T>>>>(
+    mut attempt: impl FnMut() -> F,
+) -> Result<T> {
+    use tokio::time::{Duration, sleep, timeout};
+    if let Some(value) = attempt().await? {
+        return Ok(value);
     }
-    Ok((tx, p))
+    timeout(Duration::from_secs(2), async {
+        for millis in [5, 10, 20, 40, 80, 160, 320, 640] {
+            sleep(Duration::from_millis(millis)).await;
+            if let Some(value) = attempt().await? {
+                return Ok(value);
+            }
+        }
+        Err(Problem::conflict())
+    })
+    .await
+    .map_err(|_| Problem::conflict())?
 }
 
 /// The caller holds the project and task locks. A change to a related row
@@ -151,6 +175,40 @@ pub(crate) async fn sync_task_links(db: &mut PgConnection, id: TaskId) -> Result
             .execute(&mut *db)
             .await?;
     }
+    sync_project_clock(db, project, capture).await
+}
+
+/// Comments and attachments have their own events. Do not turn maintenance
+/// writes into additional task, project or comment edits. Preserve a caller
+/// that has already disabled capture, and never change session defaults.
+pub(crate) async fn pause_clock_hooks(db: &mut PgConnection) -> Result<bool> {
+    Ok(sqlx::query(
+        "SELECT set_config('astering.capture_hooks','off',true)
+         WHERE current_setting('astering.capture_hooks',true)='on'",
+    )
+    .fetch_optional(db)
+    .await?
+    .is_some())
+}
+
+pub(crate) async fn sync_task_activity(db: &mut PgConnection, id: TaskId) -> Result<()> {
+    let capture = pause_clock_hooks(db).await?;
+    let project = sqlx::query_scalar(
+        "UPDATE tasks SET updated=clock_timestamp() WHERE id=$1 AND deleted_at IS NULL
+         RETURNING project_id",
+    )
+    .bind(id)
+    .fetch_optional(&mut *db)
+    .await?
+    .ok_or_else(Problem::no_task)?;
+    sync_project_clock(db, project, capture).await
+}
+
+pub(crate) async fn sync_project_clock(
+    db: &mut PgConnection,
+    project: ProjectId,
+    capture: bool,
+) -> Result<()> {
     sqlx::query("UPDATE projects SET updated=clock_timestamp() WHERE id=$1")
         .bind(project)
         .execute(&mut *db)
@@ -171,6 +229,8 @@ struct Destination {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewTask {
+    #[serde(skip)]
+    assignees: Vec<i64>,
     title: String,
     #[serde(default)]
     description: String,
@@ -219,14 +279,13 @@ pub async fn create(
     State(app): State<Application>,
     actor: SharedActor,
     Path(p): Path<ProjectId>,
-    crate::markup::Payload(task): crate::markup::Payload<NewTask>,
+    crate::markup::Payload(data): crate::markup::Payload<Value>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let mut tx = app.write(&actor, p).await?;
+    let task = task_input::draft(data, p)?;
     let item = create_in(&mut tx, &actor, p, task, uuid::Uuid::new_v4()).await?;
     tx.commit().await?;
-    if let Some(id) = item["id"].as_i64() {
-        app.audit(&actor, TaskEvent::Created(id));
-    }
+    task_input::audit(&app, &actor, &item);
     Ok((StatusCode::CREATED, app.envelope("Task", item)))
 }
 
@@ -483,20 +542,13 @@ pub async fn patch(
         return Ok(app.envelope("Task", transfer::patch(&app, &actor, id, ops).await?));
     }
     let (mut tx, p) = begin_task(&app, &actor, id, None).await?;
-    if let Some(text) = description_edit(&ops)
-        && sqlx::query_scalar::<_, bool>(
-            "SELECT coalesce(description,'')=$2 FROM tasks WHERE id=$1",
-        )
-        .bind(id)
-        .bind(text)
-        .fetch_one(&mut *tx)
-        .await?
-    {
-        return Err(Problem::unchanged());
-    }
     let updated = ops.iter().any(|op| op.op != "test");
-    let item = apply_patch(&app, &mut tx, &actor, id, p, ops).await?;
+    let mut changes = HttpChanges::default();
+    let item = apply_edits(&app, &mut tx, &actor, id, p, ops, Some(&mut changes)).await?;
     tx.commit().await?;
+    for event in changes.assignments {
+        app.audit(&actor, event);
+    }
     if updated {
         app.audit(&actor, TaskEvent::Updated(id.0));
     }
@@ -511,18 +563,47 @@ pub(crate) async fn apply_patch(
     p: ProjectId,
     ops: Vec<Op>,
 ) -> Result<Value> {
-    if ops.is_empty() || ops.len() > 64 {
+    apply_edits(app, tx, actor, id, p, ops, None).await
+}
+
+#[derive(Default)]
+struct HttpChanges {
+    moved: bool,
+    assignments: Vec<TaskEvent>,
+}
+
+async fn apply_edits(
+    app: &Application,
+    tx: &mut PgConnection,
+    actor: &dyn Subject,
+    id: TaskId,
+    p: ProjectId,
+    ops: Vec<Op>,
+    http: Option<&mut HttpChanges>,
+) -> Result<Value> {
+    if ops.len() > 64 || ops.is_empty() && http.is_none() {
         return Err(Problem::invalid());
     }
     let mut task = tasks::one(tx, actor, id).await?;
+    let original = http
+        .as_ref()
+        .is_some_and(|update| !update.moved)
+        .then(|| task.clone());
+    let mut members = false;
     let old_done = task["done"].as_bool().ok_or_else(Problem::invalid)?;
     let initial_fav = task["is_favorite"].as_bool().ok_or_else(Problem::invalid)?;
     let mut content_change = false;
     let mut new_cover = None;
     let mut reschedule = false;
     let mut description = None;
-    for op in ops {
+    for mut op in ops {
         let key = op.path.strip_prefix('/').ok_or_else(Problem::invalid)?;
+        if http.is_some() && (key == "assignees" || key.starts_with("assignees/")) {
+            task_input::edit_assignees(&mut task, &op)?;
+            members |= op.op != "test";
+            content_change |= members;
+            continue;
+        }
         if op.op == "test" {
             // JSON has a single numeric type. JS encodes progress 0.0 as 0.
             let equal_progress = key == "percent_done"
@@ -533,7 +614,12 @@ pub(crate) async fn apply_patch(
             }
             continue;
         }
-        if !matches!(op.op.as_str(), "add" | "replace") {
+        if http.is_some()
+            && (op.op == "remove"
+                || matches!(op.op.as_str(), "replace" | "add") && op.value.is_null())
+        {
+            op.value = replace::fallback(key);
+        } else if !matches!(op.op.as_str(), "add" | "replace") {
             return Err(Problem::unsupported());
         }
         content_change |= key != "is_favorite";
@@ -557,15 +643,37 @@ pub(crate) async fn apply_patch(
                 reschedule = true;
             }
             "done" if op.value.is_boolean() => {}
-            "priority" if op.value.as_i64().is_some_and(|n| (0..=5).contains(&n)) => {}
-            "percent_done" if op.value.as_f64().is_some_and(|n| (0.0..=1.0).contains(&n)) => {}
-            "hex_color" if op.value.as_str().is_some_and(color_valid) => {}
-            _ => return Err(Problem::unsupported()),
+            "priority" if op.value.is_i64() => {}
+            "percent_done" => {
+                op.value = json!(op.value.as_f64().ok_or_else(Problem::invalid)?);
+            }
+            "hex_color" => {
+                op.value = json!(task_input::color(
+                    op.value.as_str().ok_or_else(Problem::invalid)?
+                )?);
+            }
+            _ => return Err(Problem::invalid()),
         }
         task[key] = op.value;
     }
+    // Only the standalone PATCH route returns 304. A no-op field in a
+    // batch, transfer or assistant transaction must not abort other edits.
+    if original.as_ref() == Some(&task) {
+        return Err(Problem::unchanged());
+    }
+    if members && let Some(changes) = http {
+        let people = task_input::assignees(&task["assignees"])?;
+        changes.assignments =
+            tasks::assignees::assign_during_edit(tx, p, id, actor, &people, true).await?;
+        if !changes.moved {
+            task_input::validate_destination(tx, p, &[id.0]).await?;
+        }
+    }
     if let Some(cover) = new_cover.filter(|id| *id != 0) {
         crate::drive::validate_cover(app, tx, id, cover).await?;
+    }
+    if let Some(text) = description {
+        description = Some(crate::drive::current_images(app, tx, id, text).await?);
     }
     let favorite = task["is_favorite"].as_bool().ok_or_else(Problem::invalid)?;
     if favorite != initial_fav {
@@ -609,4 +717,27 @@ pub(crate) async fn apply_patch(
         mark(app, actor, tx, id, p, done, None).await?;
     }
     tasks::one(tx, actor, id).await
+}
+
+#[cfg(test)]
+mod task_lock_tests {
+    use super::*;
+    #[tokio::test]
+    async fn only_retry_a_busy_row_and_never_repeat_an_error() {
+        let mut calls = 0;
+        let result = retry_task_lock(|| {
+            calls += 1;
+            std::future::ready(match calls {
+                1 => Ok(None),
+                2 => Err(Problem::conflict()),
+                _ => Ok(Some(())),
+            })
+        })
+        .await;
+        assert!(matches!(
+            result,
+            Err(Problem::Request(StatusCode::CONFLICT, ..))
+        ));
+        assert_eq!(calls, 2);
+    }
 }

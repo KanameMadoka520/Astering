@@ -1,8 +1,9 @@
 use super::*;
 use crate::access::TaskEvent;
 use crate::access::{SharedActor, Subject};
+use crate::legacy::CommentWrite;
 use axum::http::StatusCode;
-use mutations::{begin_task, clean};
+use mutations::{begin_task, clean, sync_task_activity};
 use serde::Deserialize;
 
 pub(super) fn routes() -> Router<Application> {
@@ -167,6 +168,79 @@ pub(crate) async fn list(
 #[derive(Deserialize)]
 struct Edit {
     comment: String,
+    #[serde(flatten)]
+    fields: BTreeMap<String, Value>,
+}
+
+// .81 also checks the public user schema on an echoed author or reaction.
+// Only the author goes through the model's email validation.
+fn valid_user(value: &Value, legacy: bool, author: bool) -> bool {
+    if !reactions::author(value, legacy) {
+        return false;
+    }
+    if legacy || value.is_null() {
+        return true;
+    }
+    value.as_object().is_some_and(|fields| {
+        fields.iter().all(|(key, value)| {
+            let Some(text) = value.as_str() else {
+                return true;
+            };
+            if key.eq_ignore_ascii_case("username") {
+                return (1..=250).contains(&text.chars().count());
+            }
+            if key.eq_ignore_ascii_case("email") {
+                return text.chars().count() <= 250
+                    && (!author
+                        || text.is_empty()
+                        || email_address::EmailAddress::parse_with_options(
+                            text,
+                            email_address::Options {
+                                minimum_sub_domains: 2,
+                                allow_display_text: false,
+                                allow_domain_literal: false,
+                                allow_long_local_parts: false,
+                            },
+                        )
+                        .is_ok());
+            }
+            true
+        })
+    })
+}
+
+impl Edit {
+    // GET -> PUT may include computed fields. Validate their shape, then
+    // discard them. The path and authenticated actor alone select each row.
+    fn text(self, legacy: bool, update: bool) -> Result<String> {
+        for (name, value) in self.fields {
+            let valid = match name.to_ascii_lowercase().as_str() {
+                "$schema" => true,
+                "id" => value.is_null() || value.is_i64(),
+                "created" | "updated" => reactions::timestamp(&value),
+                "author" => valid_user(&value, legacy, true),
+                "reactions" => {
+                    value.is_null()
+                        || value.as_object().is_some_and(|map| {
+                            map.values().all(|list| {
+                                list.is_null()
+                                    || list.as_array().is_some_and(|users| {
+                                        users.iter().all(|user| valid_user(user, legacy, false))
+                                    })
+                            })
+                        })
+                }
+                "max_permission" if update => {
+                    value.is_null() || matches!(value.as_i64(), Some(-1..=2))
+                }
+                _ => legacy,
+            };
+            if !valid {
+                return Err(Problem::invalid());
+            }
+        }
+        Ok(self.comment)
+    }
 }
 pub(crate) async fn body(text: String) -> Result<String> {
     let result = clean(text).await?;
@@ -175,14 +249,44 @@ pub(crate) async fn body(text: String) -> Result<String> {
     }
     Ok(result)
 }
+pub(crate) async fn current_body(
+    app: &Application,
+    db: &mut PgConnection,
+    task: TaskId,
+    text: String,
+) -> Result<String> {
+    let original_len = text.len();
+    let text = crate::drive::current_images(app, db, task, text).await?;
+    // Empty paragraph wrappers around a detached image are also a lost
+    // comment. Preserve all unchanged submissions and other content nodes.
+    if text.len() != original_len
+        && !["<img", "<mention-user", "<hr"]
+            .iter()
+            .any(|tag| text.contains(tag))
+        && ammonia::Builder::empty()
+            .clean(&text)
+            .to_string()
+            .trim()
+            .is_empty()
+    {
+        return Err(Problem::Request(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            0,
+            "comment_detached_images",
+        ));
+    }
+    Ok(text)
+}
 async fn create(
     State(app): State<Application>,
     actor: SharedActor,
     Path(id): Path<TaskId>,
+    legacy: Option<axum::Extension<CommentWrite>>,
     crate::markup::Payload(input): crate::markup::Payload<Edit>,
 ) -> Result<(StatusCode, Json<Value>)> {
-    let text = body(input.comment).await?;
+    let text = body(input.text(legacy.is_some(), false)?).await?;
     let (mut tx, p) = begin_task(&app, &actor, id, None).await?;
+    let text = current_body(&app, &mut tx, id, text).await?;
     let row = create_in(&mut tx, &actor, p, id, &text).await?;
     tx.commit().await?;
     if let Some(comment) = row["id"].as_i64() {
@@ -213,6 +317,7 @@ pub(crate) async fn create_in(
     .bind(text)
     .fetch_one(&mut *db)
     .await?;
+    sync_task_activity(db, id).await?;
     crate::notifications::events::comment(db, actor, p, id, cid, text, false).await?;
     one(db, id, cid).await
 }
@@ -231,7 +336,7 @@ async fn own(db: &mut PgConnection, actor: &SharedActor, id: TaskId, cid: i64) -
     Ok(text)
 }
 enum Change {
-    Replace(Edit),
+    Replace(String),
     Patch(Value),
 }
 async fn save(
@@ -245,11 +350,13 @@ async fn save(
     let edit = match input {
         Change::Replace(value) => value,
         Change::Patch(ops) => {
-            serde_json::from_value(crate::partial::scalar(json!({"comment":old}), ops)?)
+            serde_json::from_value::<Edit>(crate::partial::scalar(json!({"comment":old}), ops)?)
                 .map_err(|_| Problem::invalid())?
+                .text(false, true)?
         }
     };
-    let text = body(edit.comment).await?;
+    let text = body(edit).await?;
+    let text = current_body(&app, &mut tx, id, text).await?;
     let updated = sqlx::query_scalar::<_, chrono::NaiveDateTime>(
         "UPDATE task_comments SET comment=$1,updated=clock_timestamp()
          WHERE id=$2 AND task_id=$3 AND author_id=$4 RETURNING updated",
@@ -260,6 +367,7 @@ async fn save(
     .bind(actor.id())
     .fetch_one(&mut *tx)
     .await?;
+    sync_task_activity(&mut tx, id).await?;
     crate::notifications::events::comment(&mut tx, &actor, p, id, cid, &text, true).await?;
     tx.commit().await?;
     app.audit(
@@ -277,9 +385,16 @@ async fn update(
     State(app): State<Application>,
     actor: SharedActor,
     Path(keys): Path<(TaskId, i64)>,
+    legacy: Option<axum::Extension<CommentWrite>>,
     crate::markup::Payload(input): crate::markup::Payload<Edit>,
 ) -> Result<Json<Value>> {
-    save(app, actor, keys, Change::Replace(input)).await
+    save(
+        app,
+        actor,
+        keys,
+        Change::Replace(input.text(legacy.is_some(), true)?),
+    )
+    .await
 }
 async fn patch(
     State(app): State<Application>,
@@ -306,6 +421,7 @@ async fn remove(
         .bind(actor.id())
         .execute(&mut *tx)
         .await?;
+    sync_task_activity(&mut tx, id).await?;
     tx.commit().await?;
     app.audit(
         &actor,

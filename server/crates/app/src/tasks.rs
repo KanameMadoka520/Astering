@@ -349,6 +349,32 @@ async fn by_index(
     Ok(response)
 }
 
+fn task_page(raw: Option<&str>, max: u32) -> Result<Page> {
+    let page = Page::parse(raw, max)?;
+    if page
+        .params
+        .get("expand")
+        .into_iter()
+        .flatten()
+        .flat_map(|value| value.split(','))
+        .any(|field| {
+            !matches!(
+                field,
+                "" | "subtasks"
+                    | "buckets"
+                    | "reactions"
+                    | "comments"
+                    | "comment_count"
+                    | "time_entries_count"
+                    | "is_unread"
+            )
+        })
+    {
+        return Err(Problem::invalid());
+    }
+    Ok(page)
+}
+
 async fn details(
     app: &Application,
     actor: &dyn Subject,
@@ -359,7 +385,7 @@ async fn details(
 ) -> Result<Json<Value>> {
     let p = project_id(tx, id).await?;
     let access = scope.read_one(p)?;
-    let page = Page::parse(q.as_deref(), app.0.page_max)?;
+    let page = task_page(q.as_deref(), app.0.page_max)?;
     let mut values = hydrate(tx, scope, actor, &[id.0], None, &page).await?;
     crate::time_entries::expand(app, tx, actor, &page, &mut values).await?;
     let mut item = values.remove(&id.0).ok_or_else(Problem::no_task)?;
@@ -393,7 +419,7 @@ async fn view(
     RawQuery(q): RawQuery,
 ) -> Result<Json<Value>> {
     if legacy.is_some() && p.0 != -1 {
-        let page = Page::parse(q.as_deref(), app.0.page_max)?;
+        let page = task_page(q.as_deref(), app.0.page_max)?;
         if !page.get("filter").contains("bucket_id") {
             match crate::board::legacy_groups(&app, &actor, p, v, page).await {
                 Err(Problem::Request(_, 3014, _)) => {} // Other view kinds use a flat collection.
@@ -411,7 +437,7 @@ pub(crate) async fn listing(
     v: Option<ViewId>,
     q: Option<String>,
 ) -> Result<Json<Value>> {
-    let mut page = Page::parse(q.as_deref(), app.0.page_max)?;
+    let mut page = task_page(q.as_deref(), app.0.page_max)?;
     let (mut tx, scope) = app.snapshot(actor).await?;
     let mut saved = None;
     let mut favorite = None;

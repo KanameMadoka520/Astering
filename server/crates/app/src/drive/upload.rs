@@ -145,6 +145,7 @@ pub(super) async fn task(
     if staged.is_empty() {
         tx.commit().await?;
     } else {
+        crate::mutations::sync_task_activity(&mut tx, id).await?;
         blob::commit_files(tx, || {
             for item in &mut staged {
                 item.pending.commit();

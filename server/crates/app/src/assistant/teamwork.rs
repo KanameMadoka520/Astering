@@ -150,9 +150,7 @@ async fn locked(app: &Application, actor: &Actor, name: &str, args: &Value) -> R
     // Parse untrusted markup outside the transaction, before acquiring locks.
     let comment = if name == "add_comment" {
         let text = args["comment"].as_str().ok_or_else(Problem::invalid)?;
-        let clean = discussion::body(text.into()).await?;
-        after["comment"] = clean.clone().into();
-        Some(clean)
+        Some(discussion::body(text.into()).await?)
     } else {
         None
     };
@@ -203,7 +201,12 @@ async fn locked(app: &Application, actor: &Actor, name: &str, args: &Value) -> R
             before["assignment_id"] = json!(current);
             Edit::Assign(a, user, add)
         }
-        "add_comment" => Edit::Post(a, comment.ok_or_else(Problem::invalid)?),
+        "add_comment" => {
+            let text = comment.ok_or_else(Problem::invalid)?;
+            let clean = discussion::current_body(app, &mut tx, a, text).await?;
+            after["comment"] = clean.clone().into();
+            Edit::Post(a, clean)
+        }
         _ => return Err(Problem::denied()),
     };
     Ok(compose(actor, tx, edit, name, vec![p.0], before, after))

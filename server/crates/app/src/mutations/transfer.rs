@@ -123,12 +123,18 @@ pub(super) async fn patch(
             .execute(&mut *tx)
             .await?;
     }
-    let value = if ops.is_empty() {
-        tasks::one(&mut tx, actor, id).await?
-    } else {
-        apply_patch(app, &mut tx, actor, id, current, ops).await?
+    let mut changes = HttpChanges {
+        moved: previous != current,
+        ..Default::default()
     };
+    let value = apply_edits(app, &mut tx, actor, id, current, ops, Some(&mut changes)).await?;
+    if changes.moved {
+        task_input::validate_destination(&mut tx, current, &[id.0]).await?;
+    }
     tx.commit().await?;
+    for event in changes.assignments {
+        app.audit(actor, event);
+    }
     app.audit(actor, TaskEvent::Updated(id.0));
     Ok(value)
 }

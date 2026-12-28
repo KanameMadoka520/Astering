@@ -83,13 +83,13 @@ async fn read(
 }
 // Old clients sometimes send a complete reaction, including computed fields.
 // Validate those fields but never trust or echo a supplied author or timestamp.
-fn timestamp(v: &Value) -> bool {
+pub(super) fn timestamp(v: &Value) -> bool {
     v.is_null()
         || v.as_str()
             .is_some_and(|s| chrono::DateTime::parse_from_rfc3339(s).is_ok())
 }
 
-fn author(v: &Value, legacy: bool) -> bool {
+pub(super) fn author(v: &Value, legacy: bool) -> bool {
     v.is_null()
         || v.as_object().is_some_and(|fields| {
             fields

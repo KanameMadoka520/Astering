@@ -53,9 +53,22 @@ pub(crate) fn change(a: TaskId, b: TaskId, kind: &str, added: bool) -> Result<Ta
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Edge {
     other_task_id: TaskId,
     relation_kind: String,
+    #[serde(rename = "$schema")]
+    _schema: Option<String>,
+    #[serde(rename = "task_id")]
+    _task_id: Option<i64>,
+    #[serde(rename = "created")]
+    _created: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(
+        default,
+        rename = "created_by",
+        deserialize_with = "crate::object::optional"
+    )]
+    _created_by: Option<assignees::Member>,
 }
 
 async fn projects(
@@ -129,19 +142,54 @@ pub(crate) async fn gate(
     Ok(tx)
 }
 
+// A share can only edit a pair in its one project. Use the same write
+// transaction and live link verification as task edits. Account operations
+// retain cross-project support with read access to the second endpoint.
+async fn http_gate(
+    app: &Application,
+    actor: SharedActor,
+    a: TaskId,
+    b: TaskId,
+) -> Result<(Tx, Box<dyn Subject>)> {
+    if let SharedActor::Link(link) = &actor {
+        let (pid, _) = link
+            .current(&mut *app.0.pool.acquire().await?, false)
+            .await?;
+        let mut tx = app.write(&actor, ProjectId(pid)).await?;
+        if a == b {
+            return Err(Problem::Request(
+                StatusCode::BAD_REQUEST,
+                4010,
+                "You cannot relate a task with itself",
+            ));
+        }
+        let pair = projects(&mut tx, a, b, false).await?;
+        if pair.iter().any(|(_, p)| p.0 != pid) {
+            return Err(Problem::denied());
+        }
+        if pair != projects(&mut tx, a, b, true).await? {
+            return Err(Problem::conflict());
+        }
+        return Ok((tx, Box::new(actor)));
+    }
+    let account = actor.require_account()?;
+    let tx = gate(app, &account, a, b).await?;
+    Ok((tx, Box::new(account)))
+}
+
 async fn create(
     State(app): State<Application>,
-    actor: AccountActor,
+    actor: SharedActor,
     Path(a): Path<TaskId>,
     NamedJson(edge): NamedJson<Edge>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let b = edge.other_task_id;
     let kind = edge.relation_kind;
-    let mut tx = gate(&app, &actor, a, b).await?;
+    let (mut tx, actor) = http_gate(&app, actor, a, b).await?;
     let event = change(a, b, &kind, true)?;
-    let data = create_in(&mut tx, &actor, a, b, &kind).await?;
+    let data = create_in(&mut tx, actor.as_ref(), a, b, &kind).await?;
     tx.commit().await?;
-    app.audit(&actor, event);
+    app.audit(actor.as_ref(), event);
     Ok((StatusCode::CREATED, app.envelope("TaskRelation", data)))
 }
 
@@ -194,24 +242,32 @@ pub(crate) async fn create_in(
         "WITH edges AS (INSERT INTO task_relations(task_id,other_task_id,relation_kind,created_by_id,created)
             VALUES($1,$2,$3,$5,clock_timestamp()),($2,$1,$4,$5,clock_timestamp())
             RETURNING id,task_id,created_by_id,created)
-        SELECT e.id,e.created,u.id AS author_id,u.username,u.name,u.created AS author_created,u.updated AS author_updated
-        FROM edges e JOIN users u ON e.created_by_id=u.id WHERE e.task_id=$1")
+        SELECT e.created,coalesce(u.id,-s.id) AS author_id,
+          coalesce(u.username,'link-share-'||s.id) username,
+          CASE WHEN s.id IS NULL THEN u.name WHEN coalesce(s.name,'')='' THEN 'Link Share'
+            ELSE s.name||' (Link Share)' END AS name,
+          coalesce(u.created,s.created) AS author_created,coalesce(u.updated,s.updated) AS author_updated
+        FROM edges e LEFT JOIN users u ON e.created_by_id=u.id
+        LEFT JOIN link_shares s ON e.created_by_id<0 AND s.id=-e.created_by_id WHERE e.task_id=$1")
         .bind(a).bind(b).bind(kind).bind(back).bind(actor.id()).fetch_one(&mut *db).await?;
-    let data = json!({"id":r.try_get::<i64,_>("id")?, "task_id":a,"other_task_id":b,"relation_kind":kind,
+    let data = json!({"task_id":a,"other_task_id":b,"relation_kind":kind,
             "created":stamp(r.try_get("created")?), "created_by": user(&r)?});
 
+    // .81's relation event invalidates the source task, not the related
+    // project where the caller may have read access only.
+    mutations::sync_task_activity(db, a).await?;
     Ok(data)
 }
 async fn remove(
     State(app): State<Application>,
-    actor: AccountActor,
+    actor: SharedActor,
     Path((a, kind, b)): Path<(TaskId, String, TaskId)>,
 ) -> Result<StatusCode> {
-    let mut tx = gate(&app, &actor, a, b).await?;
+    let (mut tx, actor) = http_gate(&app, actor, a, b).await?;
     let event = change(a, b, &kind, false)?;
     remove_in(&mut tx, a, b, &kind).await?;
     tx.commit().await?;
-    app.audit(&actor, event);
+    app.audit(actor.as_ref(), event);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -234,7 +290,7 @@ pub(crate) async fn remove_in(
         ));
     }
 
-    Ok(())
+    mutations::sync_task_activity(db, a).await
 }
 async fn mark_read(
     State(app): State<Application>,
@@ -253,6 +309,18 @@ async fn mark_read(
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn relation_commands_reject_unrecognized_fields_and_positional_authors() {
+        let mut edge = serde_json::json!({"task_id":5,"other_task_id":7,"relation_kind":"related",
+            "created_by":{"id":8}});
+        assert!(serde_json::from_value::<super::Edge>(edge.clone()).is_ok());
+        edge["created_by"] = serde_json::json!([8]);
+        assert!(serde_json::from_value::<super::Edge>(edge.clone()).is_err());
+        edge["created_by"] = serde_json::Value::Null;
+        edge["unknown"] = serde_json::Value::Bool(true);
+        assert!(serde_json::from_value::<super::Edge>(edge).is_err());
+    }
+
     #[test]
     fn inverse_round_trip() {
         for name in [

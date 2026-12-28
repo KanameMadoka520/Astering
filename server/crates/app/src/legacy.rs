@@ -30,6 +30,10 @@ pub(crate) struct ProjectUsers;
 #[derive(Clone, Copy)]
 pub(crate) struct ReactionWrite;
 
+/// v1 clients may include non-model fields on comment creation and editing.
+#[derive(Clone, Copy)]
+pub(crate) struct CommentWrite;
+
 /// Only the v1 avatar endpoint treats nonpositive sizes as its default.
 #[derive(Clone, Copy)]
 pub(crate) struct AvatarRead;
@@ -238,6 +242,12 @@ async fn dispatch(
     } else if pattern == "/user/settings/avatar/upload" {
         // This endpoint always cropped and re-encoded the submitted image.
         next.headers_mut().remove("x-vikunja-image-mode");
+    } else if matches!(
+        (pattern, &parts.method),
+        ("/tasks/:task/comments", &Method::PUT)
+            | ("/tasks/:task/comments/:commentid", &Method::POST)
+    ) {
+        next.extensions_mut().insert(CommentWrite);
     } else if matches!(
         (pattern, &parts.method),
         ("/:entitykind/:entityid/reactions", &Method::PUT)

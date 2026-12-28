@@ -11,9 +11,17 @@ pub(crate) struct Batch {
     fields: Vec<String>,
     #[serde(default)]
     values: Value,
+    #[serde(default, rename = "$schema")]
+    _schema: Option<serde::de::IgnoredAny>,
+    #[serde(
+        default,
+        rename = "tasks",
+        deserialize_with = "crate::object::optional_array"
+    )]
+    response: Option<Vec<Value>>,
 }
 
-const COLUMNS: &[&str] = &[
+pub(super) const COLUMNS: &[&str] = &[
     "title",
     "description",
     "priority",
@@ -36,7 +44,7 @@ const COLUMNS: &[&str] = &[
     "assignees",
 ];
 
-fn fallback(column: &str) -> Value {
+pub(super) fn fallback(column: &str) -> Value {
     match column {
         "title" | "description" | "hex_color" | "all_day_start" | "all_day_end" => json!(""),
         "done" | "is_favorite" | "all_day" => json!(false),
@@ -47,6 +55,7 @@ fn fallback(column: &str) -> Value {
 }
 
 struct Changes {
+    requested_project: Option<ProjectId>,
     destination: Option<ProjectId>,
     assignees: Option<Vec<i64>>,
     ops: Vec<Op>,
@@ -57,6 +66,12 @@ impl Changes {
             return Err(Problem::invalid());
         }
         let mut edits = Self {
+            // .81 requires access to a supplied destination even when the
+            // mask omits project_id. Only the mask can request an actual move.
+            requested_project: values["project_id"]
+                .as_i64()
+                .filter(|p| *p > 0)
+                .map(ProjectId),
             destination: None,
             assignees: None,
             ops: Vec::new(),
@@ -84,18 +99,7 @@ impl Changes {
                     edits.destination = (id != 0).then_some(ProjectId(id));
                 }
                 "assignees" => {
-                    let mut people = Vec::new();
-                    if !value.is_null() {
-                        for member in value.as_array().ok_or_else(Problem::invalid)? {
-                            people.push(
-                                member["id"]
-                                    .as_i64()
-                                    .filter(|id| *id > 0)
-                                    .ok_or_else(Problem::invalid)?,
-                            );
-                        }
-                    }
-                    edits.assignees = Some(people);
+                    edits.assignees = Some(task_input::assignees(&value)?);
                 }
                 // .81 stores memberships per view. A bare task replacement
                 // has no view context and cannot act as a kanban drag.
@@ -173,7 +177,7 @@ async fn apply(
     edits: Changes,
 ) -> Result<Vec<Value>> {
     let mut assignments = Vec::new();
-    let (mut tx, projects) = lock(app, actor, ids, edits.destination).await?;
+    let (mut tx, projects) = lock(app, actor, ids, edits.requested_project).await?;
     if let Some(target) = edits.destination {
         let moving: Vec<i64> = ids
             .iter()
@@ -185,11 +189,7 @@ async fn apply(
         }
     }
     if edits.assignees.is_none() && edits.ops.len() == 1 && edits.ops[0].path == "/priority" {
-        let priority = edits.ops[0]
-            .value
-            .as_i64()
-            .filter(|v| (0..=5).contains(v))
-            .ok_or_else(Problem::invalid)?;
+        let priority = edits.ops[0].value.as_i64().ok_or_else(Problem::invalid)?;
         sqlx::query("UPDATE tasks SET priority=$2,updated=statement_timestamp() WHERE id=ANY($1)")
             .bind(ids)
             .bind(priority)
@@ -215,6 +215,9 @@ async fn apply(
                 apply_patch(app, &mut tx, actor, TaskId(key), project, edits.ops.clone()).await?;
             }
         }
+    }
+    if let Some(target) = edits.destination {
+        task_input::validate_destination(&mut tx, target, ids).await?;
     }
     let affected: Vec<_> = projects
         .values()
@@ -249,9 +252,7 @@ pub(crate) async fn replace(
     Path(id): Path<TaskId>,
     crate::markup::Payload(values): crate::markup::Payload<Value>,
 ) -> Result<Json<Value>> {
-    if !values["title"].is_string() {
-        return Err(Problem::invalid());
-    }
+    let values = task_input::values(values, false)?;
     let fields = COLUMNS
         .iter()
         .map(|key| key.to_string())
@@ -293,9 +294,13 @@ pub(crate) async fn update_batch(
         .copied()
         .filter(|key| seen.insert(*key))
         .collect();
-    let changes = Changes::parse(&body.values, &body.fields)?;
+    for echo in body.response.unwrap_or_default() {
+        task_input::values(echo, true)?;
+    }
+    let values = task_input::values(body.values, true)?;
+    let changes = Changes::parse(&values, &body.fields)?;
     let tasks = apply(&app, &actor, &ids, changes).await?;
     Ok(Json(
-        json!({"task_ids":body.task_ids,"fields":body.fields,"values":body.values,"tasks":tasks}),
+        json!({"task_ids":body.task_ids,"fields":body.fields,"values":values,"tasks":tasks}),
     ))
 }

@@ -13,7 +13,9 @@ use uuid::Uuid;
 #[serde(deny_unknown_fields)]
 pub(crate) struct Batch {
     #[serde(deserialize_with = "crate::object::array")]
-    tasks: Vec<NewTask>,
+    tasks: Vec<Value>,
+    #[serde(default, rename = "$schema")]
+    _schema: Option<serde::de::IgnoredAny>,
 }
 
 pub(crate) struct Issue(Option<usize>, pub(super) Problem);
@@ -52,10 +54,15 @@ pub(crate) async fn create_batch(
         return Err(Problem::invalid().into());
     }
     let mut tx = app.write(&actor, p).await?;
-    let tasks = insert(&mut tx, &actor, p, input.tasks, None).await?;
+    let drafts = input
+        .tasks
+        .into_iter()
+        .map(|raw| task_input::draft(raw, p))
+        .collect::<Result<Vec<_>>>()?;
+    let tasks = insert(&mut tx, &actor, p, drafts, None).await?;
     tx.commit().await?;
-    for id in tasks.iter().filter_map(|task| task["id"].as_i64()) {
-        app.audit(&actor, TaskEvent::Created(id));
+    for item in &tasks {
+        task_input::audit(&app, &actor, item);
     }
     Ok((StatusCode::CREATED, Json(json!({"tasks":tasks}))))
 }
@@ -113,8 +120,7 @@ pub(super) async fn insert(
     for (i, t) in items.iter_mut().enumerate() {
         if t.buckets.len() > 1
             || !color_valid(&t.hex_color)
-            || !(0..=5).contains(&t.priority)
-            || !(0.0..=1.0).contains(&t.percent_done)
+            || !t.percent_done.is_finite()
             || t.cover_image_attachment_id != 0
             || (uid.is_none() && t.title.is_empty())
         {
@@ -224,6 +230,9 @@ pub(super) async fn insert(
                 .await
                 .map_err(|err| Issue(Some(i), err))?;
         }
+        if !t.assignees.is_empty() {
+            tasks::assignees::assign_during_edit(tx, p, id, actor, &t.assignees, false).await?;
+        }
         if t.is_favorite {
             sqlx::query("INSERT INTO favorites(entity_id,user_id,kind) VALUES($1,$2,1) ON CONFLICT DO NOTHING")
                 .bind(id).bind(actor.id()).execute(&mut *tx).await?;
@@ -241,7 +250,9 @@ pub(super) async fn insert(
         let mut row = expanded.remove(&id).ok_or_else(Problem::no_task)?;
         row["bucket_id"] = t.bucket_id.into();
         row["positions"] = positions.into();
-        row["assignees"] = json!([]);
+        if row["assignees"].is_null() {
+            row["assignees"] = json!([]);
+        }
         row["related_tasks"] = Value::Null;
         if uid.is_none() {
             row.as_object_mut()

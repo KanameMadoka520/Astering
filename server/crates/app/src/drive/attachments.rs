@@ -107,6 +107,9 @@ pub(super) async fn attach(
     item.available()?;
     item.file.check(&app)?;
     let (value, inserted) = link(&mut tx, actor.id(), body.task_id, id).await?;
+    if inserted {
+        crate::mutations::sync_task_activity(&mut tx, body.task_id).await?;
+    }
     actor.revalidate(&mut tx).await?;
     tx.commit().await?;
     if inserted && let Some(attachment) = value["id"].as_i64() {
@@ -211,7 +214,7 @@ pub(super) async fn remove(
     actor: SharedActor,
     Path((task, id)): Path<(TaskId, i64)>,
 ) -> Result<StatusCode> {
-    let (mut tx, _) = begin_task(&app, &actor, task, None).await?;
+    let (mut tx, project) = begin_task(&app, &actor, task, None).await?;
     let file: i64 = sqlx::query_scalar(
         "DELETE FROM task_attachments WHERE task_id=$1 AND id=$2 RETURNING file_id",
     )
@@ -227,15 +230,15 @@ pub(super) async fn remove(
             .await?;
     let roots = &app.0.drive.roots;
     let clean = roots.detach(&current, task.0, id)?;
+    let capture = crate::mutations::pause_clock_hooks(&mut tx).await?;
     sqlx::query(
         "UPDATE tasks SET description=$2,cover_image_attachment_id=
             CASE WHEN cover_image_attachment_id=$3 THEN 0 ELSE cover_image_attachment_id END,
-            updated=$4 WHERE id=$1",
+            updated=clock_timestamp() WHERE id=$1",
     )
     .bind(task)
     .bind(clean)
     .bind(id)
-    .bind(Utc::now().naive_utc())
     .execute(&mut *tx)
     .await?;
     let mut cursor = 0;
@@ -256,7 +259,7 @@ pub(super) async fn remove(
             let old = comment.try_get::<&str, _>("comment")?;
             let clean = roots.detach(old, task.0, id)?;
             if old != clean {
-                sqlx::query("UPDATE task_comments SET comment=$2 WHERE id=$1 AND task_id=$3")
+                sqlx::query("UPDATE task_comments SET comment=$2,updated=clock_timestamp() WHERE id=$1 AND task_id=$3")
                     .bind(cursor)
                     .bind(clean)
                     .bind(task)
@@ -265,6 +268,7 @@ pub(super) async fn remove(
             }
         }
     }
+    crate::mutations::sync_project_clock(&mut tx, project, capture).await?;
     tx.commit().await?;
     app.audit(
         &actor,

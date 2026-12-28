@@ -8,6 +8,7 @@ pub(crate) fn checklists() -> ammonia::Builder<'static> {
         .add_tag_attributes("th", ["style"])
         .add_tag_attributes("td", ["style"])
         .add_tag_attributes("code", ["class"])
+        .add_tag_attributes("img", ["data-src"])
         .add_tag_attributes("ul", ["data-type"])
         .add_tag_attributes("ol", ["data-type"])
         .add_tag_attributes("li", ["data-type", "data-checked", "data-task-id"])
@@ -24,6 +25,10 @@ pub(crate) fn checklists() -> ammonia::Builder<'static> {
                 return Some(Cow::Borrowed(safe));
             }
             let valid = match (tag, name) {
+                // Older TipTap images use a placeholder in src and the
+                // original in data-src. Ammonia only URL-checks src.
+                ("img", "src") if value == "#" => true,
+                ("img", "src" | "data-src") => crate::drive::safe_image_source(value),
                 ("code", "class") => value.strip_prefix("language-").is_some_and(|lang| {
                     (1..=64).contains(&lang.len())
                         && lang.bytes().all(|c| {
@@ -51,6 +56,28 @@ pub(crate) fn checklists() -> ammonia::Builder<'static> {
 #[cfg(test)]
 mod tests {
     use super::super::clean;
+
+    #[tokio::test]
+    async fn lazy_images_are_checked_like_visible_sources() {
+        let valid = r##"<img data-src="/api/v1/tasks/9/attachments/5" src="#" alt="保留"><img data-src="https://else.invalid/image"><img src="photos/old.png">"##;
+        assert_eq!(clean(valid.into()).await.unwrap(), valid);
+        for unsafe_url in [
+            "",
+            " javascript:void(0)",
+            "&#x6a;avascript:void(0)",
+            "\u{00a0}https://else.invalid/image",
+            "https:\n//else.invalid/image",
+            "https://example.invalid\\path",
+            "https://guest@example.invalid/image",
+            "//guest@example.invalid/image",
+            "https:///tasks/7/attachments/3",
+            "data:image/svg+xml,test",
+            "file:///example",
+        ] {
+            let body = format!(r#"<img data-src="{unsafe_url}" src="{unsafe_url}" onerror="bad">"#);
+            assert_eq!(clean(body).await.unwrap(), "<img>");
+        }
+    }
 
     #[tokio::test]
     async fn table_alignment_is_not_an_arbitrary_style() {
