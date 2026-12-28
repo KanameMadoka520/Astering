@@ -20,7 +20,7 @@
 		session: Session
 		nav: Navigation
 		zh: boolean
-		book: VoiceAliasBook
+		book?: VoiceAliasBook
 		update: (book: VoiceAliasBook) => void
 		signal: AbortSignal
 	} = $props()
@@ -28,7 +28,24 @@
 		saving = $state(false),
 		error = $state(''),
 		target = $state('current')
-	let aliases = $derived(book.aliases ?? [])
+	let aliases = $derived(book?.aliases ?? [])
+	let checking = $state(false)
+	async function verifyBook() {
+		// An empty list can still have a nonzero revision after a removal.
+		// Load that revision only when the editor is actually opened.
+		if (book || checking) return
+		checking = true
+		error = ''
+		try {
+			const { data } = await voiceAliases({ client: session.client, signal })
+			signal.throwIfAborted()
+			update(data)
+		} catch {
+			if (!signal.aborted) error = zh ? '未能读取快捷口令。' : 'Could not load shortcuts.'
+		} finally {
+			checking = false
+		}
+	}
 	let current = $derived.by((): VoiceAlias | undefined => {
 		const id = nav.current.task
 		if (id) return { page: 'task', resource_id: id }
@@ -53,7 +70,7 @@
 	let duplicate = $derived(aliases.some((a) => samePhrase(a.phrase ?? '', phrase)))
 	let valid = $derived(!duplicate && validPhrase(phrase) && (target !== 'current' || current))
 	async function save(remove?: number) {
-		if (saving) return
+		if (saving || !book) return
 		const next = aliases.slice()
 		if (remove === undefined) {
 			const entry = { phrase: phrase.trim(), ...(target === 'current' ? current : { page: target }) }
@@ -92,8 +109,19 @@
 	}
 </script>
 
-<details>
+<details
+	ontoggle={(event) => {
+		if (event.currentTarget.open) void verifyBook()
+	}}
+>
 	<summary>{zh ? '我的快捷口令' : 'My shortcuts'} · {aliases.length}/48</summary>
+	{#if !book}
+		{#if error}
+			<button class="action" onclick={verifyBook}>{zh ? '重试' : 'Retry'}</button>
+		{:else}
+			<small role="status">{zh ? '正在读取快捷口令…' : 'Loading shortcuts…'}</small>
+		{/if}
+	{/if}
 	{#each aliases as item, i (i)}
 		<div class="v-line">
 			<strong>{item.phrase}</strong><small>{site(item)}</small>
@@ -107,7 +135,7 @@
 			</button>
 		</div>
 	{/each}
-	{#if aliases.length < 48}
+	{#if book && aliases.length < 48}
 		<form
 			onsubmit={(e) => {
 				e.preventDefault()

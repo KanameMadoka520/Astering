@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '../core/session'
-import { preferences, persist, restoreChoice, profileKey, key } from './preferences'
+import { preferences, persist, restoreChoice, profileKey, key, pinnedProvider } from './preferences'
 import { parseCommand, unclearOpening } from './language/parse'
 
 const map = new Map<string, string>()
@@ -50,6 +50,24 @@ describe('voice command device settings', () => {
 		expect(map.get(field)).not.toContain('test-model')
 		expect(preferences(account(), false).delay).toBe(0.8)
 		expect(preferences(account(51), false).review).toBe(false)
+	})
+	it('only waits for the personal directory when a remote choice needs revalidation', () => {
+		map.set(field, JSON.stringify({ siteEngine: 'balanced', speechID: 'previous' }))
+		expect(pinnedProvider(account())).toBe(false)
+		map.set(field, JSON.stringify({ preferredSpeech: 'unknown-previous-choice' }))
+		expect(pinnedProvider(account())).toBe(true)
+		map.set(field, JSON.stringify({ assistant: true, profileID: '', profileConnection: 'saved' }))
+		const s = account()
+		expect(pinnedProvider(s)).toBe(true)
+		expect(pinnedProvider(account(42))).toBe(false)
+		const active = preferences(s, false)
+		active.profile = ''
+		active.source = key(clear)
+		expect(pinnedProvider(s)).toBe(false)
+		active.source = key(another)
+		expect(pinnedProvider(s)).toBe(true)
+		active.source = 'missing'
+		expect(pinnedProvider(s)).toBe(true)
 	})
 	it('keeps stale grant selections unavailable without falling back locally', () => {
 		map.set(

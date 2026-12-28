@@ -1004,6 +1004,14 @@ try {
 			await voiceDraft({ ...actor, base, width, zh, legacy, expect, inside })
 			await actor.finish('explicit unsent draft, optional visible link, no action and no hidden page content')
 		}
+	} else if (mode === 'spoken-opening') {
+		const { opening } = await import('./voice-opening.mjs')
+		for (const width of [1366, 320]) {
+			const zh = width === 320
+			const actor = await signedIn(width, zh ? 730 : 900, zh)
+			await opening({ ...actor, base, width, zh, legacy, expect })
+			await actor.finish('real site recognition, cold panel, no recording and deferred personal choices')
+		}
 	} else if (mode === 'spoken') {
 		const { spoken } = await import('./voice-commands.mjs')
 		for (const width of [1366, 390]) {

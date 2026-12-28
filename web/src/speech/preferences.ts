@@ -61,6 +61,17 @@ export function preferences(session: Session, dictation: boolean): Local {
 export const key = (v: Recognizer) =>
 	v.engine ? 'site/' + v.engine : JSON.stringify([v.id, v.model, v.rate, v.stream])
 export const profileKey = (v: VoiceChoice) => JSON.stringify([v.id, v.connection_id, v.model])
+
+/** Revalidate explicit external choices before exposing any recording controls.
+ * The site engine and basic commands don't require the provider directory. */
+export function pinnedProvider(session: Session) {
+	const pref = preferences(session, false)
+	if (pref.source !== undefined || pref.profile !== undefined)
+		return !!pref.profile || (!!pref.source && !pref.source.startsWith('site/'))
+	const d = read(session)
+	return d.assistant === true || !!id(d.preferredSpeech)
+}
+
 export function restoreChoice(session: Session, items: Recognizer[], profiles: VoiceChoice[]) {
 	const d = read(session)
 	const speech = id(d.preferredSpeech)

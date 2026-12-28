@@ -184,6 +184,8 @@ try {
 	const changing = 'What might I need here?'
 	await writeFile(release, 'change')
 	const oldReply = page.waitForResponse((response) => new URL(response.url()).pathname === intent)
+	// A failing assertion before the delayed reply closes this page as well.
+	void oldReply.catch(() => {})
 	await send(changing)
 	await reached('pending')
 	const updated = await request('/ai/preferences', {

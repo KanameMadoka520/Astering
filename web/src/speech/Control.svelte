@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { openView } from '../core/viewLoader'
+	import { navigationCapabilities } from '@sdk/sdk.gen'
+	import type { NavigationCapabilities } from '@sdk/types.gen'
 	import { onDestroy } from 'svelte'
 	import { HoldButton, type Hold } from './hold.svelte'
 	import { VoiceTrail } from './trail'
@@ -24,6 +26,8 @@
 		shortcut?: boolean
 	} = $props()
 	let panel = $state.raw<Promise<typeof import('./Panel.svelte')>>()
+	let check = $state.raw<Promise<NavigationCapabilities | undefined>>()
+	let launch: AbortController | undefined
 	let condition = $state<'loading' | 'failed' | 'idle'>('idle')
 	let promptOnly = $state(false)
 	const trail = new VoiceTrail()
@@ -32,6 +36,17 @@
 	})
 	function load() {
 		condition = 'loading'
+		// During the code download request only account capability flags.
+		// Resolve failures here, including when the panel never mounts.
+		launch?.abort()
+		const controller = (launch = new AbortController())
+		check = navigationCapabilities({
+			client: session.client,
+			signal: AbortSignal.any([controller.signal, session.signal]),
+		}).then(
+			({ data }) => data,
+			() => undefined,
+		)
 		const request = openView('speech/Panel', () => import('./Panel.svelte'))
 		panel = request
 		void request.then(
@@ -39,6 +54,7 @@
 				if (request === panel) condition = 'idle'
 			},
 			() => {
+				controller.abort()
 				if (request === panel) condition = 'failed'
 			},
 		)
@@ -47,6 +63,9 @@
 	let title = $derived(ondictate ? (zh ? '语音输入' : 'Dictate') : zh ? '语音控制' : 'Voice control')
 	let held = $state.raw<Hold>()
 	function close() {
+		launch?.abort()
+		launch = undefined
+		check = undefined
 		condition = 'idle'
 		panel = undefined
 		held = undefined
@@ -109,7 +128,7 @@
 		window.addEventListener('keydown', keydown)
 		return () => window.removeEventListener('keydown', keydown)
 	})
-	onDestroy(() => button.cancel())
+	onDestroy(dismiss)
 </script>
 
 <button
@@ -139,7 +158,18 @@
 </button>
 {#if panel}
 	{#await panel then module}
-		<module.default {session} {lang} {nav} {trail} {ondictate} {tidy} {held} {promptOnly} onclose={dismiss} />
+		<module.default
+			{session}
+			{lang}
+			{nav}
+			{trail}
+			{ondictate}
+			{tidy}
+			{held}
+			{promptOnly}
+			{check}
+			onclose={dismiss}
+		/>
 	{:catch}
 		<small class="sr-only" role="status">
 			{zh ? '语音加载失败，点击重试' : 'Could not load voice. Tap to retry.'}

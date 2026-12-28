@@ -32,6 +32,7 @@ FLOWS = {
     "daylight": "appearance-pages.mjs",
     "dayBoard": "appearance-pages.mjs",
     "spoken": "appearance-pages.mjs",
+    "spoken-opening": "appearance-pages.mjs",
     "spoken-draft": "appearance-pages.mjs",
     "spoken-notes": "appearance-pages.mjs",
     "spoken-recordings": "appearance-pages.mjs",
@@ -73,7 +74,27 @@ def verify_export(path):
 
 
 @contextmanager
-def app_copy(version: str, web: Path):
+def speech_site(version, db, files, web):
+    from ipaddress import ip_address
+    from urllib.parse import urlsplit
+
+    from drive_flow import loopback
+    from voice_corpus import legacy, worker
+
+    with worker(files.parent / "run") as sock:
+        if version == "legacy":
+            with legacy(db, files, sock) as base:
+                address = urlsplit(base)
+                assert address.scheme == "http" and ip_address(address.hostname).is_private and address.port
+                with loopback(address) as origin:
+                    yield origin
+        else:
+            with browser_backend(db, files, web, NAVIGATION_SOCKET=str(sock)) as base:
+                yield base
+
+
+@contextmanager
+def app_copy(version: str, web: Path, speech=False):
     with database("b") as db, TemporaryDirectory() as work:
         path = Path(work)
         archive = path / "seed"
@@ -83,7 +104,7 @@ def app_copy(version: str, web: Path):
         archive.unlink()
         sql(db, "UPDATE users SET language='en' WHERE username='reader'")
         sql(db, "UPDATE users SET language='zh-CN' WHERE username='mapper'")
-        service = (
+        service = speech_site(version, db, files, web) if speech else (
             legacy_backend(db, files) if version == "legacy" else browser_backend(db, files, web)
         )
         with service as base:
@@ -103,7 +124,7 @@ def main():
         args.engine != "chromium"
         or args.flow not in (
             "start-reload", "dayBoard", "draft-reload", "shell", "spoken", "spoken-draft", "spoken-notes",
-            "spoken-recordings",
+            "spoken-recordings", "spoken-opening",
         )
     ):
         parser.error("--isolated is limited to Chromium functional tests using one loopback origin")
@@ -116,7 +137,7 @@ def main():
     engines = ("legacy", "candidate") if args.version == "both" else (args.version,)
     passes = []
     for version in engines:
-        with app_copy(version, web) as (origin, db):
+        with app_copy(version, web, args.flow == "spoken-opening") as (origin, db):
             if args.flow in (
                 "shell",
                 "home-install",
@@ -165,6 +186,9 @@ def main():
                     == "1"
                 )
             env = browser_env(lab, args.engine)
+            if args.flow == "spoken-opening":
+                manifest = json.loads((web / ".vite/manifest.json").read_text())
+                env["LAB_VOICE_CHUNK"] = "/" + manifest["src/speech/Panel.svelte"]["file"]
             output = evidence / version
             output.mkdir()
             env.update(

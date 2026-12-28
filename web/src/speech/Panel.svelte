@@ -2,11 +2,19 @@
 	import { onDestroy, onMount, tick, untrack } from 'svelte'
 	import { ChevronDown, ChevronUp, CornerDownLeft, Mic, Settings2, Square, X } from '@lucide/svelte'
 	import * as api from '@sdk/sdk.gen'
-	import type { VoiceAliasBook, VoiceChoice } from '@sdk/types.gen'
+	import type { NavigationCapabilities, VoiceAliasBook, VoiceChoice } from '@sdk/types.gen'
 	import { joinTaskLayer } from '../core/taskLayer'
 	import type { Navigation } from '../core/navigation.svelte'
 	import { Failure, type Session } from '../core/session'
-	import { preferences, persist, key, profileKey, restoreChoice, type Pause } from './preferences'
+	import {
+		preferences,
+		persist,
+		key,
+		profileKey,
+		restoreChoice,
+		pinnedProvider,
+		type Pause,
+	} from './preferences'
 	import { parseCommand, unclearOpening } from './language/parse'
 	import { readAloud, stopReading, holdMicrophone, microphoneInUse, replyReading } from '../native/playback'
 	import { getNativeAndroidClientInfo } from '../native/bridge'
@@ -18,7 +26,7 @@
 	import { offerVoiceDraft, sensitiveSpeech, visibleReference, type DraftLink } from './language/draft'
 	import { appendVoiceDraft } from '../conversations/composition.svelte'
 	import { stageDraft } from '../notes/handoff'
-	import { liveCommands, liveDictation } from './captions'
+	import { siteRecognizers, voiceDirectory } from './sources'
 	import { VoiceCapture, type Recognizer, type Stage, type Mode } from './record'
 	import type { Resolution, Choice } from './language/resolve'
 	import { unfinishedPart, completePart } from './language/continuation'
@@ -36,6 +44,7 @@
 		tidy,
 		held,
 		promptOnly = false,
+		check,
 		onclose,
 	}: {
 		session: Session
@@ -46,6 +55,7 @@
 		tidy?: import('./tidy.svelte').Tidier
 		held?: import('./hold.svelte').Hold
 		promptOnly?: boolean
+		check?: Promise<NavigationCapabilities | undefined>
 		onclose: () => void
 	} = $props()
 	const pref = untrack(() => preferences(session, !!ondictate))
@@ -206,61 +216,53 @@
 	}
 	let received = $state(untrack(() => session.connectionChanges))
 	let refreshing = $state(false)
+	let deferred = $state(false)
+	let activation = untrack(() => check)
+	let capabilities: NavigationCapabilities | undefined
 	$effect(() => {
 		const revision = session.connectionChanges
-		if (revision === received || busy || loading || refreshing || signal.aborted) return
-		received = revision
-		untrack(() => void load(true))
+		if (busy || loading || refreshing || signal.aborted) return
+		if (revision !== received) {
+			received = revision
+			untrack(() => void load('refresh'))
+		} else if (show && !failed && deferred) {
+			untrack(() => void load('settings'))
+		}
 	})
-	async function load(refresh = false) {
+	async function load(reason: 'open' | 'refresh' | 'settings' = 'open') {
+		const refresh = reason !== 'open'
 		if (refresh) refreshing = true
 		else loading = true
 		failed = false
 		try {
 			const base = { client: session.client, signal }
-			const [caps, choices, aliases, liveChoices] = await Promise.all([
-				refresh ? undefined : api.navigationCapabilities(base),
-				api.voiceControlOptions(base),
-				ondictate || refresh ? undefined : api.voiceAliases(base),
-				api.notesLiveConnections(base).catch(() => undefined),
+			if (!refresh || !capabilities) {
+				const first = activation
+				activation = undefined
+				capabilities = first ? await first : (await api.navigationCapabilities(base)).data
+			}
+			signal.throwIfAborted()
+			const caps = capabilities
+			if (!caps) throw new Error('Voice availability check failed')
+			const offered = !!(caps.options || caps.personal || caps.assistant)
+			const directory =
+				reason === 'refresh' ||
+				(reason === 'settings'
+					? deferred
+					: offered && (!!ondictate || !caps.local || show || pinnedProvider(session)))
+			const [choices, aliases] = await Promise.all([
+				directory ? voiceDirectory(session, signal, !!caps.personal) : undefined,
+				!ondictate && !book && caps.has_aliases ? api.voiceAliases(base) : undefined,
 			])
 			signal.throwIfAborted()
-			if (caps) local = !!caps.data.local
 			if (aliases) book = aliases.data
-			profiles = choices.data.profiles ?? []
-			const list: Recognizer[] = refresh ? recognizers.filter((x) => !!x.engine) : []
-			if (local && caps) {
-				list.push({
-					id: '',
-					name: zh ? '本站 · 均衡' : 'Site · Balanced',
-					stream: !!caps.data.streaming,
-					rate: 16000,
-					engine: 'balanced',
-				})
-				if (caps.data.alternate)
-					list.push({
-						id: '',
-						name: zh ? '本站 · 清晰' : 'Site · Clear',
-						stream: !!caps.data.streaming,
-						rate: 16000,
-						engine: 'clear',
-					})
-			}
-			for (const c of choices.data.speech ?? [])
-				if (c.id) {
-					const name = [c.name, c.model, c.shared_by].filter(Boolean).join(' · ')
-					list.push({
-						id: c.id,
-						name: name || c.id,
-						model: c.model,
-						stream: !!c.streaming,
-						rate: c.sample_rate || 16000,
-						multiple: liveDictation(c, liveChoices?.data),
-						commands: liveCommands(c, liveChoices?.data),
-					})
-				}
+			if (refresh && !choices) return
+			local = !!caps.local
+			deferred = !directory && offered
+			profiles = choices?.profiles ?? []
+			const list = [...siteRecognizers(caps, zh), ...(choices?.list ?? [])]
 			recognizers = list
-			const selectedId = choices.data.default_speech
+			const selectedId = choices?.defaultSpeech
 			const match = selectedId && list.find((item) => item.id === selectedId)
 			const preferred = match && (ondictate || !local) ? key(match) : local ? 'site/balanced' : ''
 			// A grant appearing, expiring, or being renamed must never
@@ -270,7 +272,7 @@
 			profile = profile || (pref.profile ?? saved?.profile ?? '')
 			pref.source = source
 			pref.profile = profile
-			if (!current || missingProfile) {
+			if ((!current && (ondictate || source || list.length)) || missingProfile) {
 				show = true
 				small = false
 			}
@@ -471,7 +473,7 @@
 				show = true
 				profiles = []
 				received = session.connectionChanges
-				await load(true)
+				await load('refresh')
 				if (!active.aborted && !failed && !missingProfile)
 					problem = zh
 						? '模板暂时无法使用。请检查语音设置后再试。'
@@ -716,7 +718,7 @@
 					show = true
 					if (!refreshing && !signal.aborted) {
 						received = session.connectionChanges
-						void load(true)
+						void load('refresh')
 					}
 				}
 				problem = faults[f][locale]
@@ -879,6 +881,9 @@
 	</header>
 	<div class="v-body">
 		{#if loading}<small>{zh ? '正在读取可用连接…' : 'Loading connections…'}</small>
+		{:else if refreshing}<small role="status">
+				{zh ? '正在核对可用连接…' : 'Checking available connections…'}
+			</small>
 		{:else if failed}
 			<div class="v-line">
 				<p role="alert">
@@ -1016,7 +1021,7 @@
 						maxlength={240}
 						autocomplete="off"
 						disabled={loading}
-						readonly={working}
+						readonly={working || refreshing}
 						onkeydown={focusChoice}
 						oninput={() => {
 							if (draft) draft = heard = output = problem = ''
@@ -1228,14 +1233,7 @@
 								/>{zh ? '简短播报结果，连续收音时静音' : 'Announce results, except during continuous input'}
 							</label>
 						{/if}
-						{#if book && nav}<AliasBook
-								{session}
-								{book}
-								{nav}
-								{zh}
-								{signal}
-								update={(b) => (book = b)}
-							/>{/if}
+						{#if nav}<AliasBook {session} {book} {nav} {zh} {signal} update={(b) => (book = b)} />{/if}
 						<TracePane {session} {zh} />
 					{/if}
 					{#if availableVoice}
