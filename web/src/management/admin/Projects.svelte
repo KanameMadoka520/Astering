@@ -7,10 +7,12 @@
 	import { stamp } from '../model'
 	import Pager from '../Pager.svelte'
 	import Transfer from './Transfer.svelte'
+	import OwnerPicker from './OwnerPicker.svelte'
 	let { session, lang, nav }: PanelProps = $props(),
 		zh = $derived(lang === 'zh-CN')
 	let q = $state(''),
 		owner = $state(''),
+		chosen = $state.raw<{ id: number; username: string }>(),
 		skip = $state(false),
 		sort = $state<NonNullable<Projects['sort_by']>[number]>('id'),
 		direction = $state<'asc' | 'desc'>('desc')
@@ -24,6 +26,7 @@
 		// Only a change to the deep link should reinitialise this form.
 		const id = ownerFilter(linkedOwner)
 		owner = linkedOwner
+		chosen = undefined
 		invalid = id === null
 		expanded = id === null
 		q = ''
@@ -33,8 +36,8 @@
 		filters = { page: 1, per_page: 20, owner_id: id ?? undefined }
 	})
 	const list = createQuery(() => projects(session, filters, !selected && !invalid))
-	function apply(e: SubmitEvent) {
-		e.preventDefault()
+	function apply(e?: SubmitEvent) {
+		e?.preventDefault()
 		const id = ownerFilter(owner)
 		if (id === null) {
 			invalid = true
@@ -43,6 +46,7 @@
 		}
 		invalid = false
 		expanded = false
+		if (!id || id !== chosen?.id) chosen = undefined
 		done = ''
 		filters = {
 			page: 1,
@@ -81,14 +85,16 @@
 			</button>
 		</div>
 		<div id="owner-filters" class={['owner-filters', { expanded }]}>
-			<label>
-				{zh ? '所有者 ID' : 'Owner ID'}<input
-					inputmode="numeric"
-					bind:value={owner}
-					maxlength="16"
-					placeholder={zh ? '所有用户' : 'Any user'}
-				/>
-			</label>
+			<OwnerPicker
+				{session}
+				{zh}
+				bind:value={owner}
+				select={(id, username) => {
+					owner = String(id)
+					chosen = { id, username }
+					apply()
+				}}
+			/>
 			<label>
 				{zh ? '排序依据' : 'Sort by'}
 				<select bind:value={sort}>
@@ -113,7 +119,9 @@
 		</div>
 		{#if filters.owner_id || filters.exclude_default_projects || filters.order_by?.[0] === 'asc' || (filters.sort_by?.[0] && filters.sort_by[0] !== 'id')}
 			<div class="mg-actions">
-				{#if filters.owner_id}<span class="mg-tag">{zh ? '所有者' : 'Owner'} #{filters.owner_id}</span>{/if}
+				{#if filters.owner_id}<span class="mg-tag">
+						{chosen?.id === filters.owner_id ? '@' + chosen.username : zh ? '所有者' : 'Owner'} #{filters.owner_id}
+					</span>{/if}
 				{#if filters.exclude_default_projects}<span class="mg-tag">
 						{zh ? '已排除默认项目' : 'Default projects excluded'}
 					</span>{/if}
@@ -124,6 +132,7 @@
 						if (nav.url.searchParams.has('owner_id')) nav.go('/admin/projects')
 						invalid = false
 						owner = ''
+						chosen = undefined
 						sort = 'id'
 						direction = 'desc'
 						skip = false
@@ -137,7 +146,9 @@
 	</form>
 	{#if done}<p class="mg-safe" role="status">{done}</p>{/if}
 	{#if invalid}<p class="mg-error" role="alert">
-			{zh ? '请填写有效的所有者 ID，或留空。' : 'Enter a positive owner ID or leave blank.'}
+			{zh
+				? '请选择匹配的用户、输入有效的所有者编号，或留空。'
+				: 'Select a matching user, enter a positive owner ID or leave blank.'}
 		</p>
 	{:else if list.isError}<p class="mg-error" role="alert">{adminFailure(list.error, zh)}</p>
 		<button class="action" onclick={() => list.refetch()}>{zh ? '重试' : 'Retry'}</button>
@@ -212,10 +223,10 @@
 		display: grid;
 		grid-template-columns: repeat(4, minmax(0, 1fr));
 		gap: 12px;
-		align-items: end;
+		align-items: start;
 	}
 	.owner-filters .mg-check {
-		align-self: center;
+		padding-block: 0.75rem;
 	}
 	.advanced,
 	.compact-submit {
@@ -228,9 +239,6 @@
 		.owner-filters.expanded {
 			display: grid;
 			grid-template-columns: repeat(2, minmax(0, 1fr));
-		}
-		.owner-filters label:first-child {
-			grid-column: 1/-1;
 		}
 		.advanced,
 		.compact-submit {

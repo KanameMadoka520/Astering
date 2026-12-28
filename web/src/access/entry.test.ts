@@ -1,5 +1,5 @@
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest'
-import { readEntry, nativeTarget, begin, receive } from './entry'
+import { readEntry, followEntry, nativeTarget, begin, receive } from './entry'
 const origin = 'https://astering.example.test'
 const parse = (s: string) => readEntry(new URL(s, origin))
 const credential = 'abcd'.repeat(16)
@@ -21,6 +21,19 @@ describe('mail and native sign-in entry', () => {
 		expect(parse('/register#invite-link=' + credential)).toEqual({ kind: 'register', invitation: credential })
 		expect(parse('/#invite-link=' + credential)?.kind).toBe('invalid')
 		expect(parse('/#share-auth-token=' + credential)).toBeUndefined()
+	})
+	it('only accepts a second scrubbed fragment on the mounted invitation form', () => {
+		const current = parse('/register#invite-link=' + credential)
+		const next = new URL('/#invite-link=' + credential + '2', origin)
+		expect(followEntry(next, current)).toEqual({ kind: 'register', invitation: credential + '2' })
+		expect(next.pathname).toBe('/')
+		for (const entry of [undefined, parse('/register'), parse('/login'), { kind: 'invalid' } as const])
+			expect(followEntry(next, entry)?.kind).toBe('invalid')
+		for (const path of ['/?q=1', '/login', '/p/friend'])
+			expect(followEntry(new URL(path + next.hash, origin), current)?.kind).toBe('invalid')
+		expect(followEntry(new URL(next.href + '&invite-link=' + credential, origin), current)?.kind).toBe(
+			'invalid',
+		)
 	})
 	for (const unsafe of [
 		'https://example.test/x',

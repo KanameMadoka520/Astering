@@ -3,7 +3,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 
-const { home, owners, engine, out } = JSON.parse(readFileSync(0, "utf8"));
+import {
+	accountActions,
+	ownership,
+	switchFragment,
+} from "../tools/rewrite/admin-ux/actions.mjs";
+const { home, owners, pairs, engine, out } = JSON.parse(
+	readFileSync(0, "utf8"),
+);
 assert.match(home, /^http:\/\/127\.0\.0\.1:\d+$/);
 const browser = await { chromium, webkit, firefox }[engine].launch({
 	executablePath: process.env.BROWSER_PATH,
@@ -21,7 +28,34 @@ async function tab(width, locale) {
 	});
 	const page = await context.newPage();
 	page.setDefaultTimeout(13_000);
-	page.on("pageerror", () => failures.push("page exception"));
+	page.on("pageerror", (e) => {
+		const stamp =
+			String(e.stack).match(/\/assets\/[\w.-]+\.js:\d+(?::\d+)?/)?.[0] ?? "";
+		const kind =
+			/^(?:TypeError|RangeError|AbortError|ReferenceError|SyntaxError|Error)$/.test(
+				e.name,
+			)
+				? e.name
+				: "other";
+		const detail = /dynamically imported|module script/i.test(e.message)
+			? "module"
+			: /network|load fail|fetch/i.test(e.message)
+				? "connection"
+				: /abort|cancel/i.test(e.message)
+					? "canceled"
+					: "other";
+		failures.push([step, "page exception", kind, stamp, detail]);
+	});
+	page.on("requestfailed", (r) => {
+		if (["style", "stylesheet", "script"].includes(r.resourceType())) {
+			console.error(
+				"public resource interrupted",
+				step,
+				r.resourceType(),
+				r.failure()?.errorText?.match(/net::ERR_[A-Z_]+/)?.[0] ?? "",
+			);
+		}
+	});
 	await context.route("**/*", (r) => {
 		if (new URL(r.request().url()).origin === home) return r.continue();
 		failures.push("external request");
@@ -68,6 +102,19 @@ async function run(width, owner) {
 	const menu = p.locator(".mg-top nav");
 	const follow = async (href) => menu.locator('a[href="' + href + '"]').click();
 	const marker = "Studio " + width;
+	const phase = (name) => {
+		step = name;
+	};
+	const actions = {
+		p,
+		width,
+		t,
+		pair: pairs[width],
+		expect,
+		button,
+		phase,
+		shot,
+	};
 	try {
 		step = "login";
 		await p.goto(home + "/admin");
@@ -97,6 +144,7 @@ async function run(width, owner) {
 		);
 		await expect(button(protectedUser, t("管理", "Manage"))).toHaveCount(0);
 		await shot(p, "protected", width);
+		await accountActions(actions);
 		step = "project ownership";
 		await follow("/admin/projects");
 		await expect(p.locator(".mg-items article").first()).toBeVisible();
@@ -113,7 +161,7 @@ async function run(width, owner) {
 			await expect(more).toHaveAttribute("aria-expanded", "true");
 		}
 		await expect(panel).toBeVisible();
-		const ownerId = panel.locator("input[inputmode=numeric]");
+		const ownerId = panel.locator("input[name=project-owner]");
 		await ownerId.fill("0");
 		await ownerId.press("Enter");
 		await expect(p.locator(".mg-stack .mg-error")).toContainText(
@@ -144,6 +192,7 @@ async function run(width, owner) {
 			t("请先让所有者", "Ask the owner"),
 		);
 
+		await ownership(actions);
 		step = "administration invitation";
 		await follow("/admin/invite-links");
 		await button(p, t("新建邀请", "Create invitation")).click();
@@ -164,15 +213,7 @@ async function run(width, owner) {
 		await expect(row).toHaveCount(1);
 		await shot(p, "links", width);
 		step = "visitor";
-		const response = guest.waitForResponse((r) =>
-			r.url().endsWith("/api/v2/invite-links/check"),
-		);
-		await guest.goto(link);
-		assert.equal((await response).status(), 200);
-		await expect(
-			guest.getByText("Polaris studio", { exact: true }),
-		).toBeVisible();
-		assert.ok(!guest.url().includes("invite-link"));
+		await switchFragment(guest, home, link, expect, phase);
 		const username = "enrolled" + width;
 		await guest.locator("input[autocomplete=username]").fill(username);
 		await guest.locator("input[type=email]").fill(username + "@example.test");
@@ -220,8 +261,10 @@ try {
 	// Preserve the phase and the assertion location, never log invitation URLs, DOM, or credentials.
 	console.error(
 		"Browser check stopped at",
+		failures.slice(0, 3),
 		step,
 		error.name,
+		String(error.stack).match(/actions\.mjs:\d+:\d+/)?.[0] ?? "",
 		String(error.stack).match(/eval\d*\]:\d+:\d+/)?.[0] ?? "",
 		String(error.message).startsWith("overflow in") ? error.message : "",
 	);

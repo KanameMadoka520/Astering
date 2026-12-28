@@ -5,7 +5,7 @@
 	import { QueryClientProvider } from '@tanstack/svelte-query'
 	import { Cooldown } from './core/cooldown.svelte'
 	import { signIn, Failure, type Session, type SignIn } from './core/session'
-	import { readEntry, takeEntry, type Entry } from './access/entry'
+	import { followEntry, takeEntry, type Entry } from './access/entry'
 	import { takeInvitation } from './guest/invitation'
 	import { firstBoard, type CatalogBoard } from './core/projectPages'
 	import { projectIndex } from './core/projects'
@@ -172,7 +172,7 @@
 		// navigation. Consume it before the router stores a URL snapshot.
 		const receiveEntry = () => {
 			if (publicPath || invite) return false
-			const incoming = readEntry(new URL(location.href))
+			const incoming = followEntry(new URL(location.href), entry)
 			if (!incoming) return false
 			if (!nav.mayLeave()) {
 				history.replaceState(history.state, '', nav.url)

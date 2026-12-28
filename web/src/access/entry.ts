@@ -109,6 +109,24 @@ export function readEntry(url: URL): Entry | undefined {
 		return { kind: 'authorize', body }
 	}
 }
+// takeEntry strips the entire initial URL. While the registration form is
+// mounted a second invitation may arrive as a same-document fragment.
+// Keep bare fragments invalid everywhere else, including a fresh homepage.
+export function followEntry(url: URL, current?: Entry) {
+	if (
+		current?.kind === 'register' &&
+		current.invitation &&
+		url.pathname === '/' &&
+		!url.search &&
+		url.hash.startsWith('#invite-link=')
+	) {
+		const next = new URL(url)
+		next.pathname = '/register'
+		return readEntry(next)
+	}
+	return readEntry(url)
+}
+
 export function takeEntry() {
 	const entry = readEntry(new URL(location.href))
 	if (entry) history.replaceState(null, '', '/')
