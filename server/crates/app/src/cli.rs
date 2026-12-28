@@ -14,7 +14,7 @@ impl Application {
         let (target, flags) = Flags::parse(&action, iter)?;
         let (cfg, pool, _) = Self::prepare(cfg).await?;
         // Never start HTTP jobs, account sweeps, directory sync or LISTEN.
-        let app = Self::components(cfg, pool, false)?;
+        let app = Self::components(cfg, pool, false, Default::default())?;
         let result = app.execute_user(action, target, flags).await;
         app.close().await;
         result

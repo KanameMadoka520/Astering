@@ -1,7 +1,7 @@
 //! External requests are restricted to provider-owned HTTPS origins. The
 //! application credential never follows an image, a redirect or a view ping.
 use super::*;
-use astering_agent_runtime::{async_trait, checked_get};
+use astering_agent_runtime::async_trait;
 use axum::http::{
     HeaderValue,
     header::{AUTHORIZATION, CONTENT_TYPE},
@@ -75,11 +75,11 @@ pub(super) struct Request {
 pub(super) trait Source: Send + Sync {
     async fn get(&self, request: Request) -> Result<Vec<u8>>;
 }
-pub(super) struct Http;
+pub(super) struct Http(pub(super) crate::Providers);
 #[async_trait]
 impl Source for Http {
     async fn get(&self, r: Request) -> Result<Vec<u8>> {
-        let mut req = checked_get(r.url).await.map_err(|_| UPSTREAM)?;
+        let mut req = self.0.get(r.url).await.ok_or(UPSTREAM)?;
         if let Some(header) = r.auth {
             req = req.header(AUTHORIZATION, header)
         }

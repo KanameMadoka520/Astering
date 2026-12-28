@@ -48,8 +48,12 @@ fn random() -> String {
     format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
 }
 impl Registry {
-    pub(crate) fn load(public: &str) -> std::result::Result<Self, &'static str> {
+    pub(crate) fn load(
+        public: &str,
+        transport: Transport,
+    ) -> std::result::Result<Self, &'static str> {
         let mut registry = Self {
+            transport,
             limits: crate::imports::limits::Limits::load()?,
             ..Default::default()
         };
@@ -183,9 +187,9 @@ impl Registry {
         }
         let grant = self.consume(name, actor.id(), state)?;
         crate::imports::check_available(app, actor).await?;
-        let token = cfg.token(&code, &grant.verifier, self.transport).await?;
+        let token = cfg.token(&code, &grant.verifier, &self.transport).await?;
         let header = auth_header(cfg.provider, &cfg.client, &token)?;
-        Ok(Client::new(cfg.provider, header, self.transport))
+        Ok(Client::new(cfg.provider, header, self.transport.clone()))
     }
 }
 impl Config {
@@ -231,7 +235,7 @@ impl Config {
         &self,
         code: &str,
         verifier: &str,
-        transport: Transport,
+        transport: &Transport,
     ) -> Result<Zeroizing<String>> {
         let target = match self.provider {
             Provider::Trello => return Ok(Zeroizing::new(code.to_owned())),
@@ -251,7 +255,8 @@ impl Config {
         }
         let request = transport
             .post(Url::parse(target).map_err(|_| UPSTREAM)?)
-            .await?
+            .await
+            .ok_or(UPSTREAM)?
             .form(&form);
         #[derive(Deserialize)]
         struct Token {

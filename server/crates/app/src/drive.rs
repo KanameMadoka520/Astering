@@ -143,6 +143,7 @@ impl Store {
         root: PathBuf,
         public: &str,
         secret: &str,
+        providers: crate::Providers,
     ) -> std::result::Result<Self, &'static str> {
         let limit = upload_limit(&setting("FILES_MAXSIZE").unwrap_or_else(|| "20MB".into()))
             .ok_or("Invalid files.maxsize")?;
@@ -178,7 +179,7 @@ impl Store {
             backgrounds,
             background_revision: background_revision::Revision::new(secret)?,
             background_upload,
-            unsplash: unsplash::Provider::configured(backgrounds)?,
+            unsplash: unsplash::Provider::configured(backgrounds, providers)?,
             avatar_size,
             gravatar: gravatar::Provider::configured()?,
             roots,

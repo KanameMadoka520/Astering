@@ -213,7 +213,8 @@ async fn attachment(client: &mut Client, card: &str, file: &Media) -> Result<Att
     let request = client
         .transport
         .get(url)
-        .await?
+        .await
+        .ok_or(UPSTREAM)?
         .header(reqwest::header::AUTHORIZATION, client.bearer.clone());
     let mut res = request
         .timeout(crate::config::outgoing(30))

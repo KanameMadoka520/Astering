@@ -10,6 +10,9 @@ mod client_notifications;
 mod collaboration;
 mod compass;
 mod config;
+mod connectors;
+pub use connectors::ProviderConnector;
+use connectors::Providers;
 mod cross_origin;
 mod dav;
 mod drive;
@@ -170,8 +173,25 @@ impl Application {
         Ok(shared)
     }
     pub async fn connect(cfg: Config) -> std::result::Result<Self, &'static str> {
+        Self::connect_inner(cfg, Providers::default()).await
+    }
+
+    /// The caller is trusted with the application's secrets. The connector
+    /// applies solely to Unsplash and the three built-in cloud importers.
+    /// The Astering CLI always calls `connect` with its standard HTTPS policy.
+    pub async fn connect_with_providers(
+        cfg: Config,
+        connector: Arc<dyn ProviderConnector>,
+    ) -> std::result::Result<Self, &'static str> {
+        Self::connect_inner(cfg, Providers(Some(connector))).await
+    }
+
+    async fn connect_inner(
+        cfg: Config,
+        providers: Providers,
+    ) -> std::result::Result<Self, &'static str> {
         let (cfg, pool, returns) = Self::prepare(cfg).await?;
-        let app = Self::assemble(cfg, pool)?;
+        let app = Self::components(cfg, pool, true, providers)?;
         if let Some(returns) = returns {
             returns.start(&app);
         }
@@ -199,16 +219,23 @@ impl Application {
         }
         Ok(app)
     }
+    #[cfg(test)]
     fn assemble(cfg: Config, pool: PgPool) -> std::result::Result<Self, &'static str> {
-        Self::components(cfg, pool, true)
+        Self::components(cfg, pool, true, Providers::default())
     }
     fn components(
         mut cfg: Config,
         pool: PgPool,
         serve: bool,
+        providers: Providers,
     ) -> std::result::Result<Self, &'static str> {
         let system = system::System::new(&mut cfg)?;
-        let drive = drive::Store::new(cfg.files.clone(), &cfg.public_url, &cfg.secret)?;
+        let drive = drive::Store::new(
+            cfg.files.clone(),
+            &cfg.public_url,
+            &cfg.secret,
+            providers.clone(),
+        )?;
         let usage = collaboration::Usage::new(cfg.files.clone());
         let showcase = showcase::Store::new(cfg.files.clone());
         let mut conversations = Directory::new(cfg.files, &cfg.secret, cfg.page_max as usize)
@@ -240,7 +267,7 @@ impl Application {
             drive,
             capture_hooks: webhooks::capture()?,
             page_max: cfg.page_max,
-            migrations: imports::Registry::load(&cfg.public_url)?,
+            migrations: imports::Registry::load(&cfg.public_url, providers)?,
             private_planka: config::private_planka()?,
             realtime: realtime::Hub::default(),
             public_url: cfg.public_url,

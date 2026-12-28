@@ -33,7 +33,7 @@ async fn stream_consumes_exactly_one_allowance() {
         web_root: None,
         openid_images: None,
     };
-    let mut app = Application::components(cfg, pool, false).unwrap();
+    let mut app = Application::components(cfg, pool, false, Default::default()).unwrap();
     Arc::get_mut(&mut app.0).unwrap().traffic.enabled = true;
     let service = Router::new()
         .route(

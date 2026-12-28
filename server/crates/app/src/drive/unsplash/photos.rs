@@ -108,6 +108,7 @@ pub(in crate::drive) struct Provider {
 impl Provider {
     pub(in crate::drive) fn configured(
         enabled: bool,
+        providers: crate::Providers,
     ) -> std::result::Result<Option<Self>, &'static str> {
         if !enabled
             || !setting("BACKGROUNDS_PROVIDERS_UNSPLASH_ENABLED")
@@ -126,7 +127,7 @@ impl Provider {
         Ok(Some(Self::new(Gateway::new(
             application,
             &token,
-            Arc::new(source::Http),
+            Arc::new(source::Http(providers)),
         )?)))
     }
     pub(super) fn new(gateway: Gateway) -> Self {

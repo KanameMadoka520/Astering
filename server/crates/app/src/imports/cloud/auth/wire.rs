@@ -194,6 +194,31 @@ async fn execute(
     assert_eq!(peer.json("GET", &status, Value::Null, 200).await["id"], 0);
 }
 
+struct Peer(std::net::SocketAddr);
+
+#[astering_agent_runtime::async_trait]
+impl crate::ProviderConnector for Peer {
+    async fn prepare(&self, method: Method, url: Url) -> Option<reqwest::RequestBuilder> {
+        assert!(self.0.ip().is_loopback());
+        assert_eq!(url.scheme(), "https");
+        assert!(url.username().is_empty() && url.password().is_none() && url.fragment().is_none());
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        Some(client.request(
+            method,
+            format!(
+                "http://{}/{}{}",
+                self.0,
+                url.host_str()?,
+                &url[url::Position::BeforePath..]
+            ),
+        ))
+    }
+}
+
 async fn flow(db: &PgPool, options: PgConnectOptions) {
     let mock = Arc::new(Fixture::default());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -204,7 +229,7 @@ async fn flow(db: &PgPool, options: PgConnectOptions) {
     let cfg = test_http::config(options, temp.path().into());
     let mut app = Application::assemble(cfg, db.clone()).unwrap();
     let config = &mut Arc::get_mut(&mut app.0).unwrap().migrations;
-    config.transport.fixture = Some(addr);
+    config.transport = crate::Providers(Some(Arc::new(Peer(addr))));
     config.providers = [Provider::Microsoft, Provider::Todoist, Provider::Trello]
         .into_iter()
         .map(|provider| Config {

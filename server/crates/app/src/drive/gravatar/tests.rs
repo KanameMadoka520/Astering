@@ -42,6 +42,7 @@ async fn private_raster_user_and_size_scoped_cached() {
         root.path().to_owned(),
         "https://test.example/",
         "synthetic-64-character-application-secret-which-has-no-external-purpose",
+        Default::default(),
     )
     .unwrap();
     let upstream = Arc::new(Fake::default());

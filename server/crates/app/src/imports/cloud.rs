@@ -4,9 +4,9 @@
 mod auth;
 mod microsoft;
 mod todoist;
-mod transport;
 mod trello;
 use super::sources;
+use crate::Providers as Transport;
 use crate::{Problem, Result};
 pub(crate) use auth::Registry;
 use axum::http::{
@@ -16,7 +16,6 @@ use axum::http::{
 use reqwest::RequestBuilder;
 use serde::de::DeserializeOwned;
 use std::time::Duration;
-use transport::Transport;
 use url::Url;
 use zeroize::Zeroizing;
 
@@ -170,7 +169,8 @@ impl Client {
     }
     async fn get<T: DeserializeOwned>(&mut self, path: &str, query: &[(&str, &str)]) -> Result<T> {
         let url = self.endpoint(path)?;
-        self.json(self.transport.get(url).await?.query(query)).await
+        self.json(self.transport.get(url).await.ok_or(UPSTREAM)?.query(query))
+            .await
     }
     async fn post_form<T: DeserializeOwned>(
         &mut self,
@@ -178,7 +178,8 @@ impl Client {
         form: &[(&str, &str)],
     ) -> Result<T> {
         let url = self.endpoint(path)?;
-        self.json(self.transport.post(url).await?.form(form)).await
+        self.json(self.transport.post(url).await.ok_or(UPSTREAM)?.form(form))
+            .await
     }
     async fn public_attachment(&mut self, address: &str) -> Result<Vec<u8>> {
         let u = Url::parse(address).map_err(|_| UPSTREAM)?;
@@ -189,7 +190,8 @@ impl Client {
         {
             return Err(UPSTREAM);
         }
-        self.request(self.transport.get(u).await?, 32 * MIB).await
+        self.request(self.transport.get(u).await.ok_or(UPSTREAM)?, 32 * MIB)
+            .await
     }
 }
 

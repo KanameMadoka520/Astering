@@ -133,7 +133,8 @@ async fn each(
         let req = client
             .transport
             .get(url)
-            .await?
+            .await
+            .ok_or(UPSTREAM)?
             .header("Prefer", "outlook.timezone=\"UTC\"");
         let page: Page = client.json(req).await?;
         *remaining = remaining.checked_sub(page.value.len()).ok_or(LIMIT)?;
