@@ -1,5 +1,6 @@
 /** Visual and functional comparisons on disposable, seeded copies only. */
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chromium, firefox, webkit, expect as baseExpect } from '@playwright/test'
 
@@ -137,6 +138,520 @@ async function brand(width, zh) {
 	await finish('login, manifest, repository and navigation')
 }
 
+async function signedIn(width, height, zh, options) {
+	const session = await viewport(width, height, zh, options)
+	const { context, username } = session
+	const login = await context.request.post(base + '/api/v2/login', { data: { username, password } })
+	assert.equal(login.status(), 200)
+	const { token } = await login.json()
+	assert.ok(token)
+	const headers = { Authorization: 'Bearer ' + token }
+	if (legacy)
+		await context.addInitScript(
+			({ token, base }) => {
+				if (location.origin === base) localStorage.setItem('token', token)
+			},
+			{ base, token },
+		)
+	async function api(path, data, method = data ? 'POST' : 'GET') {
+		assert.match(path, /^\/[a-z]/)
+		const response = await context.request.fetch(base + '/api/v2' + path, { method, headers, data })
+		assert.ok(response.ok(), method + ' ' + path + ' ' + response.status())
+		return response.json()
+	}
+	const me = await api('/user')
+	assert.equal(me.username, username)
+	return { ...session, api, me, headers }
+}
+
+async function night(width, zh) {
+	const { page, api, finish, shot } = await signedIn(width, width === 1440 ? 1000 : 844, zh)
+	const path = '/user/settings/general'
+	const scheme = page.getByRole('combobox', {
+		name: legacy ? (zh ? '配色方案' : 'Color Scheme') : zh ? '主题' : 'Theme',
+		exact: true,
+	})
+	const current = async () => (await api('/user')).settings.frontend_settings?.color_schema
+	const root = page.locator('html')
+	const tone = async (v) => {
+		if (legacy) {
+			await expect(root).toHaveClass(new RegExp('\\b' + (v === 'stars' ? 'theme-starlight' : v) + '\\b'))
+		} else await expect(root).toHaveAttribute('data-tone', v)
+	}
+	async function save(value) {
+		await scheme.selectOption(value)
+		const button = legacy
+			? page.locator('.general-settings-form .sticky-save__actions').getByRole('button').last()
+			: page.locator('.account-general').getByRole('button', { name: zh ? '保存设置' : 'Save', exact: true })
+		await expect(button).toBeEnabled()
+		const [wrote] = await Promise.all([
+			page.waitForResponse(
+				(r) =>
+					r.request().method() === 'PATCH' && new URL(r.url()).pathname === '/api/v2/user/settings/general',
+			),
+			button.click(),
+		])
+		assert.ok(wrote.ok())
+		await expect.poll(current).toBe(value)
+		await tone(value === 'starlight' ? 'stars' : value === 'auto' ? 'light' : value)
+	}
+	await page.goto(base + path, { waitUntil: 'domcontentloaded' })
+	await expect(scheme).toBeVisible()
+	const old = await current()
+	await scheme.selectOption('starlight')
+	await tone('light')
+	assert.equal(await current(), old)
+	await expect(scheme).toHaveAccessibleDescription(
+		zh ? /项目和星图.*优先/ : /project and Compass backgrounds stay in front/,
+	)
+	await save('starlight')
+	await page.reload({ waitUntil: 'domcontentloaded' })
+	await expect(scheme).toHaveValue('starlight')
+	await tone('stars')
+	const sky = page.locator('body')
+	await expect(sky).toHaveCSS('background-image', /url\(/)
+	if (!legacy) {
+		const url = await sky.evaluate((el) => {
+			const match = /url\("([^"]+)"\)/.exec(getComputedStyle(el).backgroundImage)
+			return match?.[1]
+		})
+		const tile = new URL(url)
+		assert.equal(tile.origin, base)
+		assert.match(tile.pathname, /^\/assets\/starlight-[\w-]+\.svg$/)
+		const image = await page.request.get(url)
+		assert.equal(image.status(), 200)
+		const vector = await image.text()
+		assert.ok(vector.length < 8192 && !/<(?:script|animate|image|foreignObject)/i.test(vector))
+	}
+	await shot('night-settings')
+	await page.emulateMedia({ media: 'print' })
+	await expect(sky).toHaveCSS('background-image', 'none')
+	await expect(sky).toHaveCSS('background-color', 'rgb(255, 255, 255)')
+	await page.emulateMedia({ media: 'screen' })
+	if (!legacy) {
+		// A fallback hint should survive the gap before the profile arrives.
+		// The profile takes precedence. Denial of local storage must also work.
+		const read = page.waitForRequest((r) => new URL(r.url()).pathname === '/api/v2/user')
+		let resume
+		const hold = new Promise((resolve) => (resume = resolve))
+		await page.route('**/api/v2/user', async (route) => {
+			await hold
+			await route.continue()
+		})
+		await page.evaluate(() => {
+			localStorage.removeItem('astering.ui.startup')
+			localStorage.setItem('vikunja-color-scheme', 'light')
+		})
+		await page.reload({ waitUntil: 'domcontentloaded' })
+		await read
+		try {
+			await tone('light')
+		} finally {
+			resume()
+		}
+		await expect(scheme).toHaveValue('starlight')
+		await tone('stars')
+		await page.unroute('**/api/v2/user')
+		await page.addInitScript(() => {
+			for (const method of ['getItem', 'setItem']) {
+				const original = Storage.prototype[method]
+				Storage.prototype[method] = function (name, ...rest) {
+					if (name === 'astering.ui.startup' || name === 'vikunja-color-scheme' || name.includes('.theme.'))
+						throw new DOMException('Denied', 'SecurityError')
+					return original.call(this, name, ...rest)
+				}
+			}
+		})
+		await page.reload({ waitUntil: 'domcontentloaded' })
+		await expect(scheme).toHaveValue('starlight')
+		await tone('stars')
+		await page.goto(base + '/ai', { waitUntil: 'domcontentloaded' })
+		await expect(page.locator('.ar-page .ar-desk')).toHaveCSS('background-image', /starlight-/)
+		await shot('night-chat')
+		await page.goto(base + path, { waitUntil: 'domcontentloaded' })
+		await expect(scheme).toHaveValue('starlight')
+	}
+	for (const value of ['light', 'dark', 'auto']) {
+		await save(value)
+		await expect(sky).not.toHaveCSS('background-image', /url\(/)
+	}
+	await page.emulateMedia({ colorScheme: 'dark' })
+	await tone('dark')
+	await page.emulateMedia({ colorScheme: 'light' })
+	await tone('light')
+	await finish('night theme, startup, durable settings, automatic mode, print')
+}
+
+async function readable(locator, label) {
+	await expect(locator).toBeVisible()
+	const paint = await locator.evaluate((element) => {
+		const style = getComputedStyle(element)
+		const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
+		const levels = (color) => {
+			c.clearRect(0, 0, 1, 1)
+			c.fillStyle = color
+			c.fillRect(0, 0, 1, 1)
+			const [r, g, b, a] = Array.from(c.getImageData(0, 0, 1, 1).data, (x) => x / 255)
+			const linear = (x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)
+			return { l: 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b), a }
+		}
+		const bg = levels(style.backgroundColor),
+			fg = levels(style.color)
+		return {
+			opacity: Number(style.opacity) * bg.a * fg.a,
+			ratio: (Math.max(bg.l, fg.l) + 0.05) / (Math.min(bg.l, fg.l) + 0.05),
+		}
+	})
+	console.log('contrast', label, paint.opacity, paint.ratio.toFixed(2))
+	assert.equal(paint.opacity, 1, label + ' transparent text or paper')
+	assert.ok(paint.ratio >= 4.5, label + ' text contrast')
+}
+
+async function setupTheme(actor, theme) {
+	const { api, me } = actor
+	await api(
+		'/user/settings/general',
+		{ ...me.settings, frontend_settings: { ...me.settings.frontend_settings, color_schema: theme } },
+		'PATCH',
+	)
+	assert.equal((await api('/user')).settings.frontend_settings.color_schema, theme)
+}
+async function projectSample(api) {
+	const project = await api('/projects', { title: 'NORTH / 雪线观测站', hex_color: '00a984' })
+	const path = '/projects/' + project.id
+	const task = await api(path + '/tasks', {
+		title: 'Starlight review',
+		priority: 3,
+		due_date: new Date(Date.now() + 3600000).toISOString(),
+	})
+	const live = await api(path)
+	return { path, task, view: (kind) => path + '/' + live.views.find((x) => x.view_kind === kind).id }
+}
+
+async function paper(width, zh) {
+	const actor = await signedIn(width, zh ? 844 : 1000, zh)
+	const { page, context, headers, shot, api, finish } = actor
+	await setupTheme(actor, 'starlight')
+	const { path, view, task } = await projectSample(api)
+	const goto = async (route) => {
+		await page.goto(base + route, { waitUntil: 'domcontentloaded' })
+		if (legacy) await expect(page.locator('html')).toHaveClass(/theme-starlight/)
+		else await expect(page.locator('html')).toHaveAttribute('data-tone', 'stars')
+	}
+	await goto('/user/settings/general')
+	await readable(page.locator(legacy ? '.general-settings' : '.account-general section').first(), 'settings')
+	await goto('/')
+	await expect(page.locator(legacy ? '.workspace' : '.desk .primary-block')).toBeVisible()
+	await shot('night-home')
+	await goto(view('kanban'))
+	const card = page
+		.locator(legacy ? '.kanban-card' : '[data-card="' + task.id + '"]')
+		.filter({ hasText: task.title })
+	await readable(card, 'board')
+	if (!legacy) await expect(page.locator('.ba-board')).toHaveCSS('background-image', /starlight-/)
+	await shot('night-board')
+	await goto(view('table'))
+	await expect(page.getByRole('table').first()).toContainText(task.title)
+	await readable(page.locator(legacy ? '.project-table-card' : '.table-wrap table').first(), 'table')
+	await goto('/calendar')
+	const create = page
+		.getByRole('button', { name: zh ? '新建安排' : legacy ? 'New schedule' : 'Schedule', exact: true })
+		.filter({ visible: true })
+		.first()
+	await expect(create).toBeVisible()
+	await shot('night-calendar')
+	await create.click()
+	await readable(page.locator(legacy ? '.calendar-create' : 'dialog.drive-ui[open]').first(), 'calendar')
+	await page.keyboard.press('Escape')
+	await goto('/ai')
+	const main = page.locator(legacy ? '.tcy-assistant:not(.is-embedded) .chat-main' : '.ar-page .ar-desk')
+	await expect(main).toHaveCSS('background-image', /linear-gradient.*url\(/)
+	await readable(
+		page.locator(legacy ? '.tcy-assistant:not(.is-embedded) .composer' : '.ar-page .ar-composer').first(),
+		'assistant',
+	)
+	await shot('night-chat')
+
+	const bytes = await readFile(new URL('../../frontend/tests/fixtures/image-blue.png', import.meta.url))
+	const photo = { name: 'NORTH-sky.png', mimeType: 'image/png', buffer: bytes }
+	const bg = await context.request.put(base + '/api/v2' + path + '/backgrounds/upload', {
+		headers,
+		multipart: { background: photo },
+	})
+	assert.ok(bg.ok(), 'project photo ' + bg.status())
+	await goto(view('kanban'))
+	await expect(card).toBeVisible()
+	if (legacy) {
+		await expect(page.locator('.app-container-background')).toHaveClass(/is-visible/)
+	} else {
+		const bg = page.locator('.backdrop-bound.papered .backdrop-picture img')
+		await expect(bg).toBeVisible()
+		await expect.poll(() => bg.evaluate((el) => el.complete && el.naturalWidth > 0)).toBe(true)
+		await expect(page.locator('.papered .ba-board')).toHaveCSS('background-image', 'none')
+	}
+	await shot('night-project-photo')
+	const upload = await context.request.post(base + '/api/v2/drive/files', {
+		headers,
+		multipart: { file: photo },
+	})
+	assert.ok(upload.ok(), 'space photo ' + upload.status())
+	const { file_id } = await upload.json()
+	const space = await api('/compass/spaces', {
+		title: 'My sky',
+		theme: 'nebula',
+		introduction: '',
+		motto: '',
+		team_id: 0,
+	})
+	await api(
+		'/compass/spaces/' + space.id,
+		{ ...space, background_file_id: file_id, background_focus_x: 50, background_focus_y: 50 },
+		'PUT',
+	)
+	await goto('/compass/spaces/' + space.id)
+	const image = page.locator(legacy ? '.compass-backdrop__image' : '.poster[data-theme="nebula"] img').first()
+	await expect(image).toBeVisible()
+	await expect.poll(() => image.evaluate((el) => el.complete && el.naturalWidth > 0)).toBe(true)
+	await expect(image).toHaveCSS('opacity', '1')
+	await shot('night-compass-photo')
+	await page.emulateMedia({ media: 'print' })
+	await expect(image).toBeHidden()
+	await expect(page.locator('body')).toHaveCSS('background-image', 'none')
+	await finish('opaque surfaces & foreground contrast, personal backgrounds, paper')
+}
+
+// Wait for the route's actual content, never count a shell or a loader as a page.
+async function inspectLayout(page, width, checkMotion) {
+	return page.evaluate(
+		async ({ width, checkMotion }) => {
+			await document.fonts.ready
+			await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+			const problems = new Set()
+			const root = document.documentElement
+			if (root.scrollWidth > innerWidth) problems.add('document +' + (root.scrollWidth - innerWidth))
+			if (Math.abs(innerWidth - width) > 1) problems.add('viewport ' + innerWidth)
+			const identify = (el) =>
+				el.localName +
+				'.' +
+				[...el.classList]
+					.filter((x) => !x.startsWith('svelte-'))
+					.slice(0, 2)
+					.join('.')
+			if (width < 500) {
+				for (const field of document.querySelectorAll(
+					'input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]), select, textarea',
+				)) {
+					if (field.offsetParent === null) continue
+					const size = parseFloat(getComputedStyle(field).fontSize)
+					if (size < 16)
+						problems.add(identify(field) + ' in ' + identify(field.parentElement) + ' ' + size + 'px')
+				}
+			}
+			if (checkMotion) {
+				const sizing =
+					/^(?:all|top|left|right|bottom|inset|margin|padding|(?:min-|max-)?(?:width|height|inline-size|block-size))(?:-|$)/
+				for (const el of document.querySelectorAll('body *')) {
+					const style = getComputedStyle(el)
+					const durations = style.transitionDuration
+						.split(',')
+						.map((d) => parseFloat(d) * (d.trim().endsWith('ms') ? 1 : 1000))
+					style.transitionProperty.split(',').forEach((raw, i) => {
+						const duration = durations[i % durations.length],
+							property = raw.trim()
+						if (duration > 0 && (duration > 250 || sizing.test(property)))
+							problems.add(identify(el) + ' ' + property + ' ' + duration + 'ms')
+					})
+				}
+			}
+			return [...problems]
+		},
+		{ width, checkMotion },
+	)
+}
+async function tour(width) {
+	const issues = []
+	for (const dark of [false, true]) {
+		// Each real page navigation exercises discovery on the old host.
+		// Respect its minute-long allowance before logging in another user.
+		if (dark && legacy) await new Promise((resolve) => setTimeout(resolve, 61000))
+		const zh = width === 390 ? !dark : dark
+		const scheme = dark ? 'dark' : 'light'
+		const checkMotion = width === 1440 && !dark
+		const actor = await signedIn(width, { 320: 568, 390: 844, 1440: 900 }[width], zh, {
+			colorScheme: scheme,
+			reducedMotion: checkMotion ? 'no-preference' : 'reduce',
+		})
+		const { page, api, finish, shot } = actor
+		await setupTheme(actor, scheme)
+		const { task, view, path } = await projectSample(api)
+		const when = (offset) => new Date(Date.now() + offset * 86400000).toISOString()
+		for (const [name, from, to] of [
+			['选择着陆站 · Choose a station', -1, 4],
+			['Print a field guide / 整理实测笔记', 0, 1],
+			['Landsat / 检查档案', -3, -1],
+		])
+			await api(path + '/tasks', {
+				title: name,
+				start_date: when(from),
+				end_date: when(to),
+				done: to < 0,
+				due_date: when(to),
+				percent_done: to < 0 ? 1 : 0.4,
+			})
+		await api('/projects', { title: 'Flight control / 轨道测绘', hex_color: '397dec' })
+		await api('/labels', { title: 'Fieldwork / 观测', hex_color: '52a677' })
+		const views = [
+			['home', '/', '.workspace', '.desk .primary-block'],
+			['upcoming', '/tasks/by/upcoming', '.upcoming', '.calendar-screen .cal-controls'],
+			['projects', '/projects', '.project-grid .project-card', 'article[data-row]'],
+			['list', view('list'), 'ul.tasks > [data-task-id]', '.list ol [data-row]'],
+			['gantt', view('gantt'), '.gantt-container', '.chart'],
+			['table', view('table'), '.project-table-card', '.table-wrap table'],
+			['kanban', view('kanban'), '.kanban-card', '[data-card]'],
+			['task', '/tasks/' + task.id, '.task-view', 'dialog.detail[open],.detail .tools'],
+			['timeline', '/projects/history', '.project-timeline .timeline-stats', 'main .panel .stats'],
+			['chat', '/ai', '.tcy-assistant .chat-main', '.ar-page .ar-desk'],
+			['drive', '/drive', '.drive-browser .empty-state', 'main .drive-ui.browser .stage h2'],
+			['general', '/user/settings/general', '.general-settings', '.account-general'],
+			['models', '/user/settings/ai', '.tcy-settings .model-tabs', '.ar-settings .ar-setup'],
+			['labels', '/labels', '.labels-page', '.sheet .tools'],
+			['calendar', '/calendar', '.calendar-command-bar', '.calendar-content'],
+		]
+		if (!legacy)
+			views.push(
+				['notes', '/notes', null, 'main .directory'],
+				['compass', '/compass', null, 'main .cs h1'],
+				['automation', '/automations', null, '.dispatch h1'],
+				['team', '/teams', null, 'main h1'],
+				['storage', '/user/settings/storage', null, 'main .storage-ui h1'],
+				['mcp', '/user/settings/mcp', null, 'main h1'],
+			)
+		for (const [name, route, old, current] of views) {
+			const id = scheme + '-' + name
+			await page.goto(base + route, { waitUntil: 'domcontentloaded' })
+			const view = page.locator(legacy ? old : current).first()
+			const found = await view.waitFor({ state: 'visible', timeout: 6500 }).then(
+				() => true,
+				() => false,
+			)
+			if (!found) {
+				console.log(
+					'MISSING',
+					id,
+					new URL(page.url()).pathname,
+					await page.evaluate(() =>
+						[...document.querySelectorAll('main h1, main>*,dialog[open], .app-container>*')]
+							.slice(0, 7)
+							.map((x) => x.localName + '.' + x.className)
+							.join('/'),
+					),
+				)
+				issues.push([id, 'missing page'])
+			}
+			if (legacy) await expect(page.locator('html')).toHaveClass(new RegExp('\\b' + scheme + '\\b'))
+			else await expect(page.locator('html')).toHaveAttribute('data-tone', scheme)
+			if (name === 'home') {
+				const dismiss = page
+					.locator('.guide-welcome button')
+					.filter({ hasText: /Dismiss|不再显示/ })
+					.first()
+				if (await dismiss.isVisible()) await dismiss.click()
+			}
+			const faults = await inspectLayout(page, width, checkMotion)
+			if (faults.length) {
+				console.log('FIT', id, faults)
+				issues.push([id, ...faults])
+			}
+			await shot(id)
+		}
+		await finish('inspected ' + views.length + ' views ' + scheme)
+	}
+	assert.deepEqual(issues, [])
+}
+
+async function accountMenu(zh) {
+	assert.ok(!legacy)
+	const actor = await signedIn(zh ? 390 : 320, zh ? 844 : 568, zh)
+	const { page, shot, finish } = actor
+	await page.goto(base + '/user/settings/general', { waitUntil: 'domcontentloaded' })
+	const more = page.locator('.profile-layout .more-toggle')
+	const dir = page.locator('.profile-layout .more')
+	const input = page.locator('.account-general section input').first()
+	await expect(input).toBeVisible()
+	const steps = [
+		[320, 568, 100],
+		[360, 720, 125],
+		[390, 844, 150],
+		[430, 932, 200],
+		[768, 1024, 100],
+		[1024, 630, 100],
+		[1440, 900, 100],
+		[1920, 1080, 125],
+		[2560, 1080, 200],
+		[844, 390, 125],
+	]
+	for (const [width, height, zoom] of steps) {
+		await page.setViewportSize({ width, height })
+		await page.evaluate((z) => {
+			document.documentElement.style.fontSize = z + '%'
+		}, zoom)
+		const issues = await inspectLayout(page, width, true)
+		assert.deepEqual(issues, [])
+		const space = await page.locator('.profile-page').evaluate((node) => node.clientWidth)
+		if (space <= 790) {
+			await inside(more, width, 'account menu')
+			await expect(more).toHaveAttribute('aria-expanded', 'false')
+			await expect(dir).toBeHidden()
+			if (width > height) await input.scrollIntoViewIfNeeded()
+			const editing = await input.boundingBox()
+			assert.ok(editing.y + editing.height <= height, JSON.stringify({ width, height, zoom, editing }))
+			if (width === 390 || width === 320) await shot('compact-menu-' + width)
+			await more.tap()
+			await expect(more).toHaveAttribute('aria-expanded', 'true')
+			for (const link of await dir.getByRole('link').all()) {
+				await inside(link, width, 'setting link')
+			}
+			await more.focus()
+			await more.press('Tab')
+			await expect(dir.getByRole('link').first()).toBeFocused()
+			await more.tap()
+			await expect(dir).toBeHidden()
+		} else {
+			await expect(dir).toBeVisible()
+			await expect(more).toBeHidden()
+			if (!zh) {
+				const split = await page.locator('#rail:not(.expanded) a').evaluateAll((nodes) =>
+					nodes.flatMap((a) => {
+						const walker = document.createTreeWalker(a, NodeFilter.SHOW_TEXT)
+						let item = walker.nextNode(),
+							broken = []
+						while (item) {
+							for (const match of item.textContent.matchAll(/[A-Za-z]+/g)) {
+								const r = new Range()
+								r.setStart(item, match.index)
+								r.setEnd(item, match.index + match[0].length)
+								if (r.getClientRects().length > 1) broken.push(match[0])
+							}
+							item = walker.nextNode()
+						}
+						return broken
+					}),
+				)
+				assert.deepEqual(split, [])
+			}
+		}
+		console.log('fit', width, height, zoom)
+	}
+	await page.evaluate(() => document.documentElement.style.removeProperty('font-size'))
+	await page.setViewportSize({ width: 320, height: 568 })
+	await more.tap()
+	await dir.locator('a[href="/user/settings/storage"]').tap()
+	await expect(page.locator('.storage-ui h1')).toBeVisible()
+	await page.goBack()
+	await expect(input).toBeVisible()
+	await finish('account drawer, focus, route/back and sidebar, 10 mixed viewports')
+}
+
 try {
 	if (mode === 'brand') {
 		for (const width of [1440, 320]) {
@@ -145,6 +660,21 @@ try {
 			if (width === 320 && legacy) await new Promise((resolve) => setTimeout(resolve, 61000))
 			for (const zh of [false, true]) await brand(width, zh)
 		}
+	} else if (mode === 'night') {
+		await night(1440, false)
+		await night(390, true)
+	} else if (mode === 'paper') {
+		await paper(1440, false)
+		await paper(390, true)
+	} else if (mode === 'tour') {
+		await tour(1440)
+	} else if (mode === 'tour390') {
+		await tour(390)
+	} else if (mode === 'tour320') {
+		await tour(320)
+	} else if (mode === 'accountMenu') {
+		await accountMenu(false)
+		await accountMenu(true)
 	} else throw new Error('Unknown appearance journey')
 } catch (error) {
 	for (const context of browser.contexts())
