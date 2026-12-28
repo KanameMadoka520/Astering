@@ -186,7 +186,7 @@ async function columnPicker() {
 
 async function filteredDeletion(width) {
 	const { ctx, page, read, press, open, ready, shot } = await actor(width)
-	const { project, view, lane, tasks: [removed, kept, excluded] } = fixture[width]
+	const { project, view, lane, tasks: [removed, kept, excluded, lower] } = fixture[width]
 	const board = `/projects/${project}/${view}?s=Ferry#main-content`
 	const columns = page.locator(legacy ? '.kanban .bucket[data-bucket-id]' : '[data-lane]')
 	const row = (task) => taskLink(page, task.id, task.title)
@@ -248,6 +248,121 @@ async function filteredDeletion(width) {
 		await expect(row(removed)).toHaveCount(0)
 		assert.deepEqual(replies, [204])
 		console.log(version, width, 'cancel preserved task, actual single 204 kept filtered board URL on return/reload/back, other tasks persisted')
+		const exactPriority = 'priority >= 4'
+		const rule = `/projects/${project}/${view}?${new URLSearchParams({ filter: exactPriority })}#main-content`
+		const reads = []
+		const ruleWrites = []
+		page.on('request', (request) => {
+			const url = new URL(request.url())
+			if (/^\/api\/v2\/(projects|tasks|views)(\/|$)/.test(url.pathname)
+				&& ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method()))
+				ruleWrites.push(request.method() + ' ' + url.pathname)
+			if (url.pathname !== `/api/v2/projects/${project}/views/${view}/buckets/tasks`) return
+			if (request.method() === 'GET') reads.push(url.searchParams.get('filter'))
+		})
+		await open(rule, columns.first())
+		await expect(page).toHaveURL(base + rule)
+		if (width === 1440) {
+			const toggle = legacy ? page.locator('.project-kanban .filter-container .base-button') : page.getByRole('button', { name: 'Filter', exact: true })
+			await expect(toggle).toBeVisible()
+		}
+		await locate()
+		await expect(row(kept)).toBeVisible()
+		await expect(row(excluded)).toBeVisible()
+		await expect(row(lower)).toHaveCount(0)
+		await expect(row(removed)).toHaveCount(0)
+		assert(reads.includes(exactPriority))
+		assert.deepEqual(ruleWrites, [])
+		assert.deepEqual(replies, [204])
+		await shot('old-priority-query-after-reload')
+		console.log(version, width, 'old named filter requested the exact rule; two high-priority cards visible, lower priority card filtered out')
+	} finally {
+		await ctx.close()
+	}
+}
+
+async function crossProjectMove(width) {
+	const { ctx, page, read, press, open, ready, shot } = await actor(width)
+	const { source, current, target, destination, name, task, siblings } = fixture[width]
+	const sourceBoard = `/projects/${source}/${current}`
+	const targetBoard = `/projects/${target}/${destination}`
+	const columns = page.locator(legacy ? '.kanban .bucket[data-bucket-id]' : '[data-lane]')
+	const card = taskLink(page, task.id, task.title)
+	const dialog = detail(page)
+	const endpoint = '/tasks/' + task.id
+	const replies = []
+	const writes = []
+	const boardsRead = async (project, view) => (await read(`/projects/${project}/views/${view}/buckets/tasks`)).items
+		.flatMap((lane) => (lane.tasks ?? []).map((item) => item.id))
+	page.on('request', (request) => {
+		const url = new URL(request.url())
+		if (url.pathname === '/api/v2' + endpoint && ['POST', 'PATCH', 'PUT', 'DELETE'].includes(request.method()))
+			writes.push(request.method())
+	})
+	page.on('response', (response) => {
+		const url = new URL(response.url())
+		if (url.pathname === '/api/v2' + endpoint && ['POST', 'PATCH', 'PUT', 'DELETE'].includes(response.request().method()))
+			replies.push(response.status())
+	})
+	try {
+		await open(sourceBoard, card)
+		await expect(columns).toHaveCount(5)
+		await expect(card).toBeInViewport()
+		const originalIds = await boardsRead(source, current)
+		assert.deepEqual(new Set(originalIds), new Set([task.id, ...siblings.map((item) => item.id)]))
+		await press(card)
+		await expect(dialog).toBeVisible()
+		if (legacy) {
+			await press(dialog.locator('.action-buttons .button').filter({ hasText: /^Move$/ }))
+			const input = dialog.locator('.details .multiselect.control .input-wrapper input')
+			await press(input)
+			await input.pressSequentially(name)
+			const option = dialog.locator('.details .multiselect.control .search-results > *').filter({ hasText: name })
+			await expect(option).toHaveCount(1)
+			assert.deepEqual(writes, [])
+			await shot('move-project-choice')
+			await press(option)
+			await expect(page.locator('.global-notification')).toContainText('Success')
+			await page.goBack()
+		} else {
+			await press(dialog.getByRole('button', { name: 'Move to project', exact: true }))
+			const chooser = page.getByRole('dialog', { name: 'Move to project', exact: true })
+			await chooser.getByRole('searchbox', { name: 'Find destination' }).fill(name)
+			const option = chooser.getByRole('radio', { name: new RegExp(name) })
+			await expect(option).toHaveCount(1)
+			await option.check()
+			await expect(chooser.getByRole('status')).toContainText('#' + target)
+			assert.deepEqual(writes, [])
+			await shot('move-project-choice')
+			await press(chooser.getByRole('button', { name: 'Move task', exact: true }))
+		}
+		await expect(page).toHaveURL(base + sourceBoard)
+		await ready(columns.first())
+		await expect(columns).toHaveCount(5)
+		await expect(dialog).toHaveCount(0)
+		await expect(columns.getByText(task.title, { exact: true })).toHaveCount(0)
+		await expect.poll(() => replies).toEqual([200])
+		assert.equal(writes.length, 1)
+		assert.deepEqual(new Set(await boardsRead(source, current)), new Set(siblings.map((item) => item.id)))
+		assert.deepEqual(await boardsRead(target, destination), [task.id])
+		const moved = await read(endpoint)
+		assert.equal(moved.id, task.id)
+		assert.equal(moved.project_id, target)
+		assert.equal(moved.title, task.title)
+		assert.equal(moved.is_favorite, true)
+		assert.equal(moved.done, false)
+		await shot('move-project-source-clean')
+		await page.reload()
+		await ready(columns.first())
+		await expect(columns).toHaveCount(5)
+		await expect(card).toHaveCount(0)
+		await open(targetBoard, card)
+		await expect(card).toBeInViewport()
+		await page.reload()
+		await ready(card)
+		await shot('move-project-destination-reloaded')
+		assert.equal(writes.length, 1)
+		console.log(version, width, 'one genuine cross-project move, source five lanes clean, all five unrelated cards unchanged, same task/favorite state visible at destination after reload')
 	} finally {
 		await ctx.close()
 	}
@@ -256,6 +371,8 @@ async function filteredDeletion(width) {
 try {
 	if (scenario === 'deletion') {
 		for (const width of [1440, 390]) await filteredDeletion(width)
+	} else if (scenario === 'project-move') {
+		for (const width of [1440, 390]) await crossProjectMove(width)
 	} else {
 		if (scenario !== 'columns') await listBoundary()
 		if (scenario !== 'list') await columnPicker()

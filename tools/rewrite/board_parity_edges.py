@@ -71,11 +71,43 @@ def prepare_deletion(origin):
                 lanes.append(req(route, {'title': f'Quay {len(lanes) + 1}'}, status=201))
             target = next(lane for lane in lanes if lane['id'] not in (view['default_bucket_id'], view['done_bucket_id']))
             items = req(f'/projects/{project}/tasks/bulk', {'tasks': [
-                {'title': 'Ferry manifest to delete', 'bucket_id': target['id']},
-                {'title': 'Ferry route to retain', 'bucket_id': target['id']},
-                {'title': 'Inspect the jetty to retain', 'bucket_id': target['id']},
+                {'title': 'Ferry manifest to delete', 'priority': 5, 'bucket_id': target['id']},
+                {'title': 'Ferry route to retain', 'priority': 5, 'bucket_id': target['id']},
+                {'title': 'Inspect the jetty to retain', 'priority': 4, 'bucket_id': target['id']},
+                {'title': 'Ferry staging to retain at low priority', 'priority': 1, 'bucket_id': target['id']},
             ]}, status=201)['tasks']
             fixtures[str(width)] = {'project': project, 'view': view['id'], 'lane': target['id'], 'tasks': items}
+    return fixtures
+
+
+def prepare_move(origin):
+    req, owner = clients(origin + '/api', ('reader',))
+    fixtures = {}
+    with owner:
+        for width in (1440, 390):
+            name = f'Archive shipment {width}'
+            source = req('/projects', {'title': f'Harbour requests {width}'}, status=201)
+            target = req('/projects', {'title': name}, status=201)
+            views = [next(view for view in req(f"/projects/{project['id']}")['views']
+                          if view['view_kind'] == 'kanban') for project in (source, target)]
+            current, destination = views
+            source_route = f"/projects/{source['id']}/views/{current['id']}/buckets"
+            lanes = req(source_route)['items']
+            while len(lanes) < 5:
+                lanes.append(req(source_route, {'title': f'Pier {len(lanes) + 1}'}, status=201))
+            moving = req(f"/projects/{source['id']}/tasks", {
+                'title': f'Shipment to relocate {width}', 'bucket_id': current['default_bucket_id'],
+                'is_favorite': True,
+            }, status=201)
+            siblings = []
+            for index, lane in enumerate(lanes):
+                siblings.append(req(f"/projects/{source['id']}/tasks", {
+                    'title': f'Shipment to retain on pier {index + 1}',
+                    'bucket_id': lane['id'], 'done': lane['id'] == current['done_bucket_id'],
+                }, status=201))
+            fixtures[str(width)] = dict(source=source['id'], current=current['id'],
+                                        target=target['id'], destination=destination['id'], name=name,
+                                        task=moving, siblings=siblings)
     return fixtures
 
 
@@ -84,7 +116,7 @@ def main():
     parser.add_argument('output', type=Path)
     parser.add_argument('web', type=Path)
     parser.add_argument('--version', choices=('legacy', 'candidate', 'both'), default='both')
-    parser.add_argument('--scenario', choices=('columns', 'list', 'deletion', 'all'), default='all')
+    parser.add_argument('--scenario', choices=('columns', 'list', 'deletion', 'project-move', 'all'), default='all')
     args = parser.parse_args()
     verify_lab()
     os.umask(0o077)
@@ -101,7 +133,12 @@ def main():
         evidence = output / version
         evidence.mkdir()
         with app_copy(version, web) as (origin, db):
-            fixture = prepare_deletion(origin) if args.scenario == 'deletion' else prepare(origin, db)
+            if args.scenario == 'deletion':
+                fixture = prepare_deletion(origin)
+            elif args.scenario == 'project-move':
+                fixture = prepare_move(origin)
+            else:
+                fixture = prepare(origin, db)
             env = browser_env(lab, 'chromium')
             env.update(LAB_ORIGIN=origin, LAB_DATABASE=db, APP_EVIDENCE=str(evidence),
                        APP_VERSION=version, BOARD_EDGES_CASE=args.scenario, BOARD_FIXTURE=json.dumps(fixture),
