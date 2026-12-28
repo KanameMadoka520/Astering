@@ -1,11 +1,18 @@
+<script module lang="ts">
+	import type { Session } from '../core/session'
+	type Creation = { title: string; identifier: string; parent: number }
+	const unconfirmedCreations = new WeakMap<Session, Set<string>>()
+	const creationKey = (entry: Creation) => JSON.stringify([entry.title, entry.identifier, entry.parent])
+</script>
+
 <script lang="ts">
 	import { openView } from '../core/viewLoader'
-	import { onMount, untrack } from 'svelte'
+	import { onMount, tick, untrack } from 'svelte'
 	import { Archive, X, Star, CornerDownRight, ArchiveRestore, CircleCheckBig } from '@lucide/svelte'
 	import type { Lang, Project } from '../board/types'
-	import type { Navigation } from '../core/navigation.svelte'
-	import { Failure, type Session } from '../core/session'
-	import { saveProject, completeProject, archiveProject, subtree } from '../core/projects'
+	import { projectURL, type Navigation } from '../core/navigation.svelte'
+	import { Failure } from '../core/session'
+	import { saveProject, completeProject, archiveProject, projectIndex, subtree } from '../core/projects'
 	let {
 		session,
 		lang,
@@ -49,6 +56,11 @@
 			original?.is_archived || modeAtOpen ? 'archive' : null,
 		)
 	const creating = !original
+	let review = $state.raw<Creation>()
+	let matches = $state.raw<Project[] | null>(null)
+	let checkButton = $state<HTMLButtonElement>()
+	const lifetime = new AbortController()
+	let alive = true
 	let changedParent = $derived(!!original && parent !== (original.parent_project_id ?? 0))
 	let changed = $derived(
 		parent !== (original?.parent_project_id ?? parentAtOpen) ||
@@ -67,6 +79,7 @@
 		if (leaving) return true
 		if (busy) return false
 		return (
+			!!review ||
 			!changed ||
 			(!leavingDocument &&
 				window.confirm(zh ? '放弃尚未保存的项目修改？' : 'Discard unsaved project changes?'))
@@ -84,11 +97,64 @@
 	let heading = $derived(creating ? (zh ? '新建项目' : 'Create project') : zh ? '编辑项目' : 'Edit project')
 	onMount(() => {
 		dialog?.showModal()
-		return nav.guard(ask)
+		const release = nav.guard(ask)
+		return () => {
+			alive = false
+			lifetime.abort()
+			release()
+		}
 	})
+	function startReview(entry: Creation) {
+		let keys = unconfirmedCreations.get(session)
+		if (!keys) unconfirmedCreations.set(session, (keys = new Set()))
+		keys.add(creationKey(entry))
+		review = entry
+		matches = null
+		void tick().then(() => checkButton?.focus({ preventScroll: true }))
+	}
+	async function checkProjects() {
+		const entry = review
+		if (!entry || busy || session.signal.aborted) return
+		busy = true
+		problem = ''
+		matches = null
+		try {
+			const latest = await projectIndex(session).queryFn({ signal: lifetime.signal })
+			if (!alive || session.signal.aborted || review !== entry) return
+			matches = latest.filter(
+				(p) =>
+					p.id &&
+					p.id > 0 &&
+					p.title === entry.title &&
+					(p.parent_project_id ?? 0) === entry.parent &&
+					(!entry.identifier || p.identifier?.toUpperCase() === entry.identifier),
+			)
+		} catch {
+			if (alive && !session.signal.aborted && review === entry)
+				problem = zh
+					? '无法核对项目列表。请重试读取。'
+					: 'Could not check the project list. Try checking again.'
+		} finally {
+			busy = false
+			await tick()
+			if (alive && document.activeElement === document.body) checkButton?.focus({ preventScroll: true })
+		}
+	}
+	function finishReview() {
+		if (!review || busy || matches === null) return
+		unconfirmedCreations.get(session)?.delete(creationKey(review))
+		finish()
+	}
 	async function submit(e: SubmitEvent) {
 		e.preventDefault()
-		if (busy) return
+		if (busy || review || session.signal.aborted) return
+		const attempt = creating
+			? { title: title.trim(), identifier: identifier.trim().toUpperCase(), parent }
+			: undefined
+		if (attempt && unconfirmedCreations.get(session)?.has(creationKey(attempt))) {
+			startReview(attempt)
+			return
+		}
 		problem = ''
 		busy = true
 		try {
@@ -115,10 +181,20 @@
 					},
 					original,
 				)
+				if (creating && (!data.id || data.id < 1)) throw new TypeError('Invalid project receipt')
 				finish(creating ? data : undefined)
 			}
 		} catch (error) {
-			if (error instanceof Failure && error.code === 3013)
+			if (session.signal.aborted) return
+			if (
+				attempt &&
+				!(
+					error instanceof Failure &&
+					[400, 401, 403, 404, 409, 412, 413, 415, 422, 429].includes(error.status)
+				)
+			)
+				startReview(attempt)
+			else if (error instanceof Failure && error.code === 3013)
 				problem = zh
 					? '请先在账户设置中更换默认项目。'
 					: 'Choose another default project in account settings first.'
@@ -165,7 +241,31 @@
 				<X size={20} />
 			</button>
 		</header>
-		{#if confirm && original}
+		{#if review}
+			<p><strong>{review.title}</strong></p>
+			<p role="status">
+				{zh
+					? '无法确认项目是否已创建。请先核对项目列表。'
+					: 'Could not confirm project creation. Check the project list first.'}
+			</p>
+			<button class="action" type="button" bind:this={checkButton} disabled={busy} onclick={checkProjects}>
+				{busy ? (zh ? '正在核对…' : 'Checking…') : zh ? '核对项目列表' : 'Check the project list'}
+			</button>
+			{#if matches?.length}
+				<p>{zh ? '以下是你可以访问的同名项目。' : 'These matching projects are available to review.'}</p>
+				<ul>
+					{#each matches as match (match.id)}
+						<li>
+							<a href={projectURL(match, session.user.settings)} target="_blank" rel="noopener noreferrer">
+								{match.title} · #{match.id}
+							</a>
+						</li>
+					{/each}
+				</ul>
+			{:else if matches}
+				<p role="status">{zh ? '未找到可访问的同名项目。' : 'No matching projects were found.'}</p>
+			{/if}
+		{:else if confirm && original}
 			<h3>{original.title}</h3>
 			{#if confirm === 'archive'}
 				<p>
@@ -321,23 +421,32 @@
 			>
 				{zh ? '取消' : 'Cancel'}
 			</button>
-			<button class="action primary" type="submit" disabled={busy}>
-				{busy
-					? zh
-						? '保存中…'
-						: 'Saving…'
-					: confirm
+			{#if review}
+				<button
+					class="action primary"
+					type="button"
+					disabled={busy || matches === null}
+					onclick={finishReview}
+				>
+					{zh ? '结束核对' : 'Finish checking'}
+				</button>
+			{:else}<button class="action primary" type="submit" disabled={busy}>
+					{busy
 						? zh
-							? '确认'
-							: 'Confirm'
-						: creating
+							? '保存中…'
+							: 'Saving…'
+						: confirm
 							? zh
-								? '创建并打开'
-								: 'Create and open'
-							: zh
-								? '保存'
-								: 'Save'}
-			</button>
+								? '确认'
+								: 'Confirm'
+							: creating
+								? zh
+									? '创建并打开'
+									: 'Create and open'
+								: zh
+									? '保存'
+									: 'Save'}
+				</button>{/if}
 		</footer>
 	</form>
 </dialog>

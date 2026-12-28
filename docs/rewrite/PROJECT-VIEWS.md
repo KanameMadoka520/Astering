@@ -73,6 +73,14 @@ W065 的 `project-views-order-before1` 使用实际 .81 与 gate169，1440 Chrom
 
 `project-background-build2` 的构建、Worker 类型、25 项后台与任务单测通过，Svelte 检查零错误和警告。折叠重读和权限证据位于同名截图中，包括 `candidate-awaiting-check-390.png`、`candidate-checked-background-390.png` 与 `candidate-revoked-writer-390.png`。新竞态只在候选和本机图片重演，旧版普通上传移除沿用 `project-views-background-final5`。另一次复跑 `project-background-original1` 的旧版在返回目录时遇到 `ERR_NETWORK_CHANGED`，候选两种宽度通过。真实第三方图源、设备及后端写入幂等不在这轮范围内。
 
+## 项目新建的回执恢复
+
+`project-entry-before1` 在 gate169 的旧候选 Chromium 1440 目录内新建和 390 直达路由都复现重复创建。项目 API 实际返回 201，浏览器代理随后中断该回执。再次提交相同名称后又收到 201，授权目录出现两个不同编号。.81 在两个尺寸正常创建并进入实际项目。
+
+`project-entry-after2` 的双版均退出 0。候选丢失真实 201 后，在同一页面退出并重开项目表单，再提交相同名称、代号和父项目时只恢复核对，未发送第二个 POST。第一次明确查询返回合成 503，表单和重试入口保持；再次点击才从真实授权目录读取，打开正确项目，另一账号请求返回 403。结束核对后可创建不同项目，原名称只有一个实际项目。核对列出相符的项目供查看，页面不把同名结果当成丢失回执。状态限当前页面的登录会话。整页重载、其他标签页与跨会话幂等不在本轮范围。
+
+候选构建 `project-entry-build2` 的 Vite、Worker、6 项相关单测和 Svelte 零错误零警告均通过。手机截图为 `project-entry-after2/candidate/project-{awaiting-check,checked}-390.png`。复跑脚本接收独立证据目录和构建目录，传入 `--observe` 可在早期候选复现原行为。[浏览器脚本](../../web/tests/project-entry-recovery.mjs) · [隔离启动器](../../tools/rewrite/project_entries.py)
+
 ## 侧栏个人筛选与收藏
 
 `project-views-filter-rail-base1` 的 .81 通过侧栏收藏、刷新与取消。旧版在收藏分组及原位置同时显示该条目。早期候选的授权项目集合已返回本人筛选，从项目目录打开侧栏仍无此入口，保留 `candidate/filters-rail-missing-1440.png`。最终 `project-views-filter-rail-final3` 双版退出 0。候选保留一个可操作条目，收藏置于该分组前方。
