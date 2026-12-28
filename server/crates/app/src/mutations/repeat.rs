@@ -36,16 +36,106 @@ pub(crate) async fn inspect_policy(db: &mut PgConnection, id: TaskId, v: ViewId)
     row["bucket_id"] = json!(b);
     Ok(row)
 }
+fn invalid_policy(message: &'static str) -> Problem {
+    Problem::Request(StatusCode::UNPROCESSABLE_ENTITY, 2002, message)
+}
+
+fn policy_input(raw: Value) -> Result<Policy> {
+    let fields = raw.as_object().ok_or_else(Problem::invalid)?;
+    if fields.keys().any(|k| {
+        !matches!(
+            k.as_str(),
+            "$schema"
+                | "task_id"
+                | "project_view_id"
+                | "repeat_return_mode"
+                | "repeat_return_bucket_id"
+        )
+    }) {
+        return Err(Problem::invalid());
+    }
+    // A round trip may contain read-only IDs. Only the path chooses the
+    // task and view. Assistant plans use their own verified argument schema.
+    if !fields.contains_key("repeat_return_mode") {
+        return Err(invalid_policy("Use default, keep, or bucket."));
+    }
+    let input: Policy = serde_json::from_value(raw).map_err(|_| Problem::invalid())?;
+    if !matches!(
+        input.repeat_return_mode.as_str(),
+        "default" | "keep" | "bucket"
+    ) || input.repeat_return_bucket_id < 0
+    {
+        return Err(Problem::invalid());
+    }
+    Ok(input)
+}
+
+async fn policy_project(
+    app: &Application,
+    actor: &dyn Subject,
+    db: &mut PgConnection,
+    id: TaskId,
+    actual: ProjectId,
+    v: ViewId,
+    write: bool,
+) -> Result<ProjectId> {
+    match board::saved::task_view(app, actor, db, id, actual, v, write).await {
+        Err(err @ Problem::Request(StatusCode::NOT_FOUND, 3014, _)) => {
+            // Distinguish two visible projects from a missing view while
+            // keeping an inaccessible project's view indistinguishable from missing.
+            let foreign = sqlx::query_scalar::<_, ProjectId>(
+                "SELECT project_id FROM project_views WHERE id=$1",
+            )
+            .bind(v)
+            .fetch_optional(&mut *db)
+            .await?;
+            if let Some(other) = foreign
+                && crate::access::Access::load(db, actor)
+                    .await?
+                    .permission(other)
+                    .is_ok()
+            {
+                return Err(Problem::read_denied());
+            }
+            Err(err)
+        }
+        // The real task permission was checked before resolving the view.
+        // A project link can never enter a personal saved filter.
+        Err(Problem::Request(StatusCode::FORBIDDEN, ..))
+            if matches!(actor.subject(), crate::access::SubjectRef::Link(_)) =>
+        {
+            Err(Problem::Request(
+                StatusCode::PRECONDITION_FAILED,
+                11002,
+                "Saved filters are not available for link shares.",
+            ))
+        }
+        result => result.map_err(Problem::on_read),
+    }
+}
+
+async fn manual_policy(db: &mut PgConnection, p: ProjectId, v: ViewId) -> Result<LaneView> {
+    board::manual(db, p, v).await.map_err(|e| match e {
+        Problem::Request(StatusCode::NOT_IMPLEMENTED, ..) => {
+            invalid_policy("Repeat return policies require a manual kanban view.")
+        }
+        other => other,
+    })
+}
+
 pub(crate) async fn read<S: Subject>(
     State(app): State<Application>,
     actor: S,
     Path((id, v)): Path<(TaskId, ViewId)>,
 ) -> Result<Json<Value>> {
+    if id.0 < 1 || v.0 < 1 {
+        return Err(Problem::invalid());
+    }
     let (mut tx, scope) = app.snapshot(&actor).await?;
     let p = tasks::project_id(&mut tx, id).await?;
     scope.read_one(p)?;
-    let p = board::saved::task_view(&app, &actor, &mut tx, id, p, v, false).await?;
-    board::manual(&mut tx, p, v).await?;
+    let p = policy_project(&app, &actor, &mut tx, id, p, v, false).await?;
+    manual_policy(&mut tx, p, v).await?;
     let (_, policy) = current(&mut tx, id, v).await?;
     tx.commit().await?;
     Ok(app.envelope("TaskRepeatBucketPolicy", policy.payload(id, v)))
@@ -54,9 +144,9 @@ pub(crate) async fn update(
     State(app): State<Application>,
     actor: SharedActor,
     Path((id, v)): Path<(TaskId, ViewId)>,
-    NamedJson(policy): NamedJson<Policy>,
+    NamedJson(raw): NamedJson<Value>,
 ) -> Result<Json<Value>> {
-    change(app, actor, id, v, Change::Set(policy)).await
+    change(app, actor, id, v, Change::Set(policy_input(raw)?)).await
 }
 pub(crate) async fn patch(
     State(app): State<Application>,
@@ -77,9 +167,14 @@ async fn change(
     v: ViewId,
     input: Change,
 ) -> Result<Json<Value>> {
-    let (mut tx, p) = begin_task(&app, &actor, id, None).await?;
+    if id.0 < 1 || v.0 < 1 {
+        return Err(Problem::invalid());
+    }
+    let (mut tx, p) = begin_task(&app, &actor, id, None)
+        .await
+        .map_err(Problem::on_read)?;
 
-    let p = board::saved::task_view(&app, &actor, &mut tx, id, p, v, true).await?;
+    let p = policy_project(&app, &actor, &mut tx, id, p, v, true).await?;
     let item = apply(&mut tx, p, id, v, input).await?;
     tx.commit().await?;
     app.audit(&actor, TaskEvent::Updated(id.0));
@@ -102,7 +197,7 @@ async fn apply(
     v: ViewId,
     input: Change,
 ) -> Result<Value> {
-    let lane = board::manual(db, p, v).await?;
+    let lane = manual_policy(db, p, v).await?;
     let (b, original) = current(db, id, v).await?;
     let policy = match input {
         Change::Set(full) => full,
@@ -116,6 +211,16 @@ async fn apply(
     match policy.repeat_return_mode.as_str() {
         "bucket" if target.0 > 0 && target != lane.done_id && exists(db, v, target).await? => {}
         "keep" | "default" if target.0 == 0 => {}
+        "bucket" if target.0 >= 0 => {
+            return Err(invalid_policy(
+                "Use a non-done bucket belonging to this view.",
+            ));
+        }
+        "keep" | "default" if target.0 > 0 => {
+            return Err(invalid_policy(
+                "A return bucket is only valid in bucket mode.",
+            ));
+        }
         _ => return Err(Problem::invalid()),
     }
     if b.0 == 0 {
@@ -292,6 +397,24 @@ pub(super) async fn targets(
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn repeat_replacement_accepts_only_policy_and_response_metadata() {
+        use super::{json, policy_input};
+
+        let echo = json!({"task_id": 3, "project_view_id": 4,
+                          "repeat_return_mode": "bucket", "repeat_return_bucket_id": 5});
+        let policy = policy_input(echo).unwrap();
+        assert_eq!(policy.repeat_return_bucket_id, 5);
+        for bad in [
+            json!(["keep", 0]),
+            json!({"repeat_return_mode": "keep", "owner_id": 3}),
+            json!({"repeat_return_mode": "unknown"}),
+            json!({"repeat_return_mode": "bucket", "repeat_return_bucket_id": -1}),
+        ] {
+            assert!(policy_input(bad).is_err());
+        }
+    }
+
     #[test]
     fn only_reset_checklist_items() {
         let text =

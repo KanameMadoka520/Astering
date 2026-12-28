@@ -14,17 +14,53 @@ enum Update {
     Put(Settings),
     Patch(Value),
 }
+// .81 permits a GET result to be sent back as a full replacement, but
+// derives all identity, time and progress fields from the path and storage.
+fn settings(mut raw: Value) -> Result<Settings> {
+    let fields = raw.as_object_mut().ok_or_else(Problem::invalid)?;
+    for key in [
+        "$schema",
+        "task_id",
+        "date",
+        "created",
+        "updated",
+        "period_start_at",
+        "next_reset_at",
+        "schedule_key",
+        "current_amount",
+        "completed_period",
+        "completed_today",
+        "completed_at",
+        "completed_by_id",
+    ] {
+        fields.remove(key);
+    }
+    serde_json::from_value(raw).map_err(|_| Problem::invalid())
+}
+
+fn command<T: serde::de::DeserializeOwned>(mut raw: Value, field: &str) -> Result<T> {
+    let fields = raw.as_object_mut().ok_or_else(Problem::invalid)?;
+    fields.remove("$schema");
+    if fields
+        .keys()
+        .any(|k| k != field && k != "date" && k != "revision")
+    {
+        return Err(Problem::invalid());
+    }
+    serde_json::from_value(raw).map_err(|_| Problem::invalid())
+}
+
 pub(super) async fn replace(
     State(app): State<Application>,
-    actor: AccountActor,
+    actor: SharedActor,
     Path(id): Path<TaskId>,
-    NamedJson(cfg): NamedJson<Settings>,
+    NamedJson(raw): NamedJson<Value>,
 ) -> Result<Json<Value>> {
-    save(app, actor, id, Update::Put(cfg)).await
+    save(app, actor, id, Update::Put(settings(raw)?)).await
 }
 pub(super) async fn patch(
     State(app): State<Application>,
-    actor: AccountActor,
+    actor: SharedActor,
     Path(id): Path<TaskId>,
     crate::partial::Document(ops): crate::partial::Document,
 ) -> Result<Json<Value>> {
@@ -32,11 +68,16 @@ pub(super) async fn patch(
 }
 async fn save(
     app: Application,
-    actor: AccountActor,
+    actor: SharedActor,
     id: TaskId,
     update: Update,
 ) -> Result<Json<Value>> {
-    let (mut tx, p) = begin_task(&app, &actor, id, None).await?;
+    if id.0 < 1 {
+        return Err(Problem::invalid());
+    }
+    let (mut tx, p) = begin_task(&app, &actor, id, None)
+        .await
+        .map_err(Problem::on_read)?;
 
     save_in(
         Target {
@@ -166,10 +207,11 @@ enum Fact {
 }
 pub(super) async fn check(
     State(app): State<Application>,
-    actor: AccountActor,
+    actor: SharedActor,
     Path(id): Path<TaskId>,
-    NamedJson(body): NamedJson<Check>,
+    NamedJson(raw): NamedJson<Value>,
 ) -> Result<Json<Value>> {
+    let body: Check = command(raw, "completed")?;
     apply(
         app,
         actor,
@@ -182,10 +224,11 @@ pub(super) async fn check(
 }
 pub(super) async fn progress(
     State(app): State<Application>,
-    actor: AccountActor,
+    actor: SharedActor,
     Path(id): Path<TaskId>,
-    NamedJson(body): NamedJson<Progress>,
+    NamedJson(raw): NamedJson<Value>,
 ) -> Result<Json<Value>> {
+    let body: Progress = command(raw, "amount")?;
     apply(
         app,
         actor,
@@ -198,12 +241,15 @@ pub(super) async fn progress(
 }
 async fn apply(
     app: Application,
-    actor: AccountActor,
+    actor: SharedActor,
     id: TaskId,
     date: String,
     revision: Option<i64>,
     fact: Fact,
 ) -> Result<Json<Value>> {
+    if id.0 < 1 {
+        return Err(Problem::invalid());
+    }
     let (mut tx, p) = begin_task(&app, &actor, id, None).await?;
     apply_in(
         Target {
@@ -233,7 +279,18 @@ async fn apply_in(
         id,
         p,
     } = target;
-    if date.len() != 10 || date.parse::<NaiveDate>().is_err() || revision.is_some_and(|r| r < 0) {
+    // The public contract checks the wire shape first. Any well-shaped
+    // value different from the active period is a recoverable conflict.
+    if date.len() != 10
+        || !date.bytes().enumerate().all(|(i, b)| {
+            if i == 4 || i == 7 {
+                b == b'-'
+            } else {
+                b.is_ascii_digit()
+            }
+        })
+        || revision.is_some_and(|r| r < 0)
+    {
         return Err(Problem::invalid());
     }
 
@@ -360,4 +417,24 @@ pub(crate) async fn mutate(
         task["routine"] = summary(app, db, actor, id).await?;
     }
     Ok(task)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn computed_fields_are_ignored_only_when_replacing_settings() {
+        let config = settings(json!({"task_id":1, "completed_by_id":3, "schedule_key":"x",
+            "current_amount":9, "revision":7, "enabled":true, "timezone":"UTC"}))
+        .unwrap();
+        assert_eq!(config.revision, 7);
+        assert!(config.enabled);
+        assert!(settings(json!({"user_id": 3})).is_err());
+
+        let check = json!({"date":"2026-01-02","completed":true,"completed_by_id":3});
+        assert!(command::<Check>(check, "completed").is_err());
+        let progress = json!({"date":"2026-01-02","revision":2,"amount":7,"task_id":3});
+        assert!(command::<Progress>(progress, "amount").is_err());
+    }
 }

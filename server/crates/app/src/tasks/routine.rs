@@ -1,7 +1,6 @@
 //! Calendar routines are shared facts. Completing one period must never
 //! toggle task.done, reschedule a task, or move a Kanban card.
 use super::*;
-use crate::access::AccountActor;
 use axum::http::StatusCode;
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use period::{Settings, Window};
@@ -25,7 +24,7 @@ pub(super) fn routes() -> Router<Application> {
             "/tasks/{task}/routine/progress",
             axum::routing::post(write::progress),
         )
-        .route("/tasks/{task}/routine/history", get(history::list))
+        .route("/tasks/{task}/routine/history", get(history::read))
 }
 
 #[derive(FromRow)]
@@ -214,9 +213,12 @@ async fn current(
 }
 async fn read(
     State(app): State<Application>,
-    actor: AccountActor,
+    actor: SharedActor,
     Path(id): Path<TaskId>,
 ) -> Result<Json<Value>> {
+    if id.0 < 1 {
+        return Err(Problem::invalid());
+    }
     let (mut tx, scope) = app.snapshot(&actor).await?;
     scope.read_one(project_id(&mut tx, id).await?)?;
     let p = current(&app, &mut tx, &actor, id, Utc::now()).await?;
@@ -284,7 +286,7 @@ pub(crate) async fn inspect(
     history_args: Option<Value>,
 ) -> Result<Value> {
     let state = State(app.clone());
-    let actor = AccountActor::Human(Actor(actor.0.clone()));
+    let actor = SharedActor::Human(Actor(actor.0.clone()));
     let result = if let Some(values) = history_args {
         let query = serde_json::from_value(values).map_err(|_| Problem::invalid())?;
         history::list(state, actor, Path(id), axum::extract::Query(query)).await?

@@ -35,13 +35,43 @@ fn streaks(mut spans: Vec<Span>, active: &Window) -> (usize, usize) {
     }
     (length, longest)
 }
+fn month_query(raw: &str) -> Result<Month> {
+    // Match .81's first query value and structured 422 for missing,
+    // malformed or out-of-range dates. Never echo the query on failure.
+    let first = |name: &str| {
+        url::form_urlencoded::parse(raw.as_bytes())
+            .find(|(k, _)| k == name)
+            .and_then(|(_, v)| v.parse::<i32>().ok())
+            .ok_or_else(Problem::invalid)
+    };
+    Ok(Month {
+        year: first("year")?,
+        month: first("month")?.try_into().map_err(|_| Problem::invalid())?,
+    })
+}
+
+pub(super) async fn read(
+    state: State<Application>,
+    actor: SharedActor,
+    path: Path<TaskId>,
+    axum::extract::RawQuery(raw): axum::extract::RawQuery,
+) -> Result<Json<Value>> {
+    list(
+        state,
+        actor,
+        path,
+        Query(month_query(raw.as_deref().unwrap_or_default())?),
+    )
+    .await
+}
+
 pub(super) async fn list(
     State(app): State<Application>,
-    actor: AccountActor,
+    actor: SharedActor,
     Path(id): Path<TaskId>,
     Query(Month { year, month }): Query<Month>,
 ) -> Result<Json<Value>> {
-    if !(1970..=9998).contains(&year) || !(1..=12).contains(&month) {
+    if id.0 < 1 || !(1970..=9998).contains(&year) || !(1..=12).contains(&month) {
         return Err(Problem::invalid());
     }
     let first = NaiveDate::from_ymd_opt(year, month, 1).ok_or_else(Problem::invalid)?;

@@ -63,12 +63,19 @@ fn quote(s: &str) -> String {
             c if c.is_ascii_control() => {
                 let _ = write!(out, "\\x{:02x}", c as u32);
             }
-            c if c != ' '
-                && (c.is_control()
-                    || c.is_whitespace()
-                    || matches!(c,'\u{ad}'|'\u{200b}'..='\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2060}'..='\u{206f}'|'\u{feff}')) =>
+            // .81 uses Go %q. Rust's debug escape also escapes combining
+            // marks when displayed alone, but Go keeps those marks and
+            // grapheme extenders that are letters (e.g. halfwidth kana).
+            c if !c.is_ascii()
+                && c.escape_debug().len() > 1
+                && !unicode_normalization::char::is_combining_mark(c)
+                && !c.is_alphabetic() =>
             {
-                let _ = write!(out, "\\u{:04x}", c as u32);
+                if (c as u32) <= 0xffff {
+                    let _ = write!(out, "\\u{:04x}", c as u32);
+                } else {
+                    let _ = write!(out, "\\U{:08x}", c as u32);
+                }
             }
             _ => out.push(c),
         }
@@ -226,6 +233,16 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn legacy_unit_quoting_keeps_combining_marks_and_escapes_invisible_symbols() {
+        assert_eq!(quote("a\u{300}⭐\u{fe0f}"), "\"a\u{300}⭐\u{fe0f}\"");
+        assert_eq!(
+            quote("\u{e000}\u{61c}\u{e0061}"),
+            r#""\ue000\u061c\U000e0061""#
+        );
+        assert_eq!(quote("a'b\u{a0}\u{1b}"), r#""a'b\u00a0\x1b""#);
+    }
+
     #[test]
     fn legacy_defaults_do_not_repair_or_evaluate_invalid_shared_zones() {
         for zone in ["Local", "Europe/Uzhhorod", "Europe/Zaporizhzhia", ""] {
