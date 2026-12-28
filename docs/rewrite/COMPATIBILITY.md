@@ -320,3 +320,10 @@ python3 -B tools/rewrite/witness_report.py witness127 --reviewed
 - 按前述全量命令执行 `witness177`，含合成语音语料。158 组退出 0。另以 `verify_records.py` 独立检查 97 组必测记录，共 4,154 项。常规服务中 362 个方法有正向调用，另 7 个提供商方法的正向结果使用独立应用宿主和本机对端。
 - 生成报告时也需设置同一 `ASTERING_SYNTHETIC_VOICE`。首次生成时未设置这个路径，工具按预期拒绝了比当时环境多 1 组语音记录的清单。恢复与执行时相同的环境后，重新核对记录与测试代码指纹，未修改原始证据。`observe-witness177/reviewed.html` SHA-256 为 `c863de85ab4cfb2e2d52c250df4f36e1f37d0d33ba57977189aa50e49281c580`。离线 Chromium 1366、390 和 320 宽复核计数、查找、过滤与详情全部通过。
 - 上述计数仅指 HTTP 证据。界面逐条见 [UI-PARITY](UI-PARITY.md)，真实外部账号、实体 Android 设备及最后一次切换均独立验收。
+
+## 2026-12-29　实时语音受限路由及撤权信号调整后的全量复验
+
+`gate187` 常规程序 SHA-256 `5685985aefe24dd6ebbbae04fd530a02ba9e067bbc4fbcad005834f7a656936e`，独立契约入口 `61ea2763b0939abff157ecbec30c57ed97d6710d2c5fb1a1ee2d3bbb297ce389`。对应 Rust 变更 `1ee79e5ec` 和 `fbdc305a9`。
+
+- `witness187` 按同一命令、合成语音和隔离服务运行，158/158 组退出 0。`verify-witness187` 另核 97 组必测记录，369 项操作的 4,154 条结果齐全。362 项普通程序 HTTP 成功，7 项使用链接同一应用库并指向本地对端的入口。没有用商业服务或生产用户数据测这些操作。
+- `reviewed.html` SHA-256 `9e7b335728396d5e0d69fef2067d1d4a29ad82afb247c8f203b3ebec5167660e`，生成后的报告在 1366、390、320 宽离线打开、筛选和展开，均通过。新版代理的实际 WSS 行为单列于[出站边界](EGRESS.md)及[录音验证](VOICE.md)，不计入原 SDK 结果。
