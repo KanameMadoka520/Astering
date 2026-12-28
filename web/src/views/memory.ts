@@ -6,6 +6,9 @@ import { viewPath } from './filters'
 const routes = new WeakMap<Session, Map<string, string>>()
 const key = (project: number, view: number) => '/projects/' + project + '/' + view
 export function remember(session: Session, pid: number, vid: number, kind: Kind, params: Params) {
+	rememberPath(session, pid, vid, viewPath(pid, vid, kind, params))
+}
+export function rememberPath(session: Session, pid: number, vid: number, path: string) {
 	let memory = routes.get(session)
 	if (!memory) {
 		memory = new Map()
@@ -15,7 +18,7 @@ export function remember(session: Session, pid: number, vid: number, kind: Kind,
 	}
 	const id = key(pid, vid)
 	memory.delete(id)
-	memory.set(id, viewPath(pid, vid, kind, params))
+	memory.set(id, path)
 	if (memory.size > 32) memory.delete(memory.keys().next().value!)
 }
 export function lastView(session: Session, pid: number, vid: number) {

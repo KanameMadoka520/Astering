@@ -73,7 +73,7 @@ export function taskQuery(session: Session, id: number | null) {
 }
 
 const size = 25
-const query: ProjectViewBucketsTasksListData['query'] = {
+const boardDefaults: ProjectViewBucketsTasksListData['query'] = {
 	sort_by: ['position'],
 	order_by: ['asc'],
 	expand: ['comment_count', 'is_unread'],
@@ -101,10 +101,20 @@ function patchBody(before: Partial<Task | Project>, patch: Partial<Task | Projec
 	return { body: ops }
 }
 
-export function boardSource(session: Session, project: Project, view: ProjectView) {
+export function boardSource(
+	session: Session,
+	project: Project,
+	view: ProjectView,
+	filter?: Pick<
+		NonNullable<ProjectViewBucketsTasksListData['query']>,
+		'q' | 'filter' | 'filter_timezone' | 'filter_include_nulls'
+	>,
+) {
 	const { cache, client } = session
 	const path = { project: project.id!, view: view.id! }
-	const queryKey = keyFor(path.project, path.view, view.updated)
+	const query = filter ? { ...boardDefaults, ...filter } : boardDefaults
+	const key = keyFor(path.project, path.view, view.updated)
+	const queryKey = filter ? [...key, filter] : key
 	const snapshot = () => cache.getQueryData<Bucket[]>(queryKey)
 	const extra = async (
 		id: number,
@@ -112,7 +122,7 @@ export function boardSource(session: Session, project: Project, view: ProjectVie
 		signal: AbortSignal,
 		pages = new Map<number, Bucket[]>(),
 	) => {
-		if (view.bucket_configuration_mode === 'filter' || path.project < -1) {
+		if (filter || view.bucket_configuration_mode === 'filter' || path.project < -1) {
 			let lanes = pages.get(page)
 			if (!lanes) {
 				const { data } = await api.projectViewBucketsTasksList({

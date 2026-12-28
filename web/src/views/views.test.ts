@@ -7,6 +7,28 @@ import { connections, plot } from './relations'
 import { localParents, pageTasks, parentInfo, projectLabel } from './tree'
 
 describe('Project views', () => {
+	it('round trips shared .81 searches and joins a status without changing expression precedence', () => {
+		const defaults = initial('table', '2026-03-16', {}, { field: 'index', order: 'desc' })
+		const filter = 'due_date < now || priority > 2'
+		const params = parse(
+			new URLSearchParams({ filter, s: 'Test', filter_include_nulls: 'true', status: 'done' }),
+			defaults,
+		)
+		const restored = parse(
+			new URL(viewPath(7, 4, 'table', params), 'https://example.invalid').searchParams,
+			defaults,
+		)
+		expect(restored).toMatchObject({ q: 'Test', expression: filter, includeNulls: true })
+		expect(taskParams('table', restored, 'UTC')).toMatchObject({
+			filter: '(' + filter + ') && done = true',
+			q: 'Test',
+			filter_include_nulls: true,
+		})
+		expect(parse(new URLSearchParams('filter_include_nulls=true&q=New&s=Old'), defaults)).toMatchObject({
+			q: 'New',
+			includeNulls: false,
+		})
+	})
 	it('serializes independent Gantt windows and includes the entire final day', () => {
 		const base = initial('gantt', '2026-03-16', {}, { field: 'index', order: 'desc' })
 		const values = parse(

@@ -15,7 +15,8 @@
 	} from '@lucide/svelte'
 	import { tick, untrack } from 'svelte'
 	import Drawer from './Drawer.svelte'
-	import { blockedMove, defaults, dropAnchor } from './cards'
+	import { blockedMove, dropAnchor } from './cards'
+	import RuleForm from '../views/RuleForm.svelte'
 	import { mayChangeRole, viewChanged, changeRole, roleTarget, type LaneRole } from './laneRole'
 	import type { BoardModel, Layout } from './model.svelte'
 	import type { Display } from './preferences'
@@ -271,8 +272,20 @@
 			<p>{t('scope')} {t('matching')} {board.matched}</p>
 			<div class="ba-row">
 				<button class="ba-control ba-solid" onclick={dismiss}>{t('confirm')}</button>
-				<button class="ba-control" onclick={() => (board.filters = defaults())}>{t('clear')}</button>
+				<button class="ba-control" onclick={() => board.clearFilters()}>{t('clear')}</button>
 			</div>
+			{#if board.props.serverFilter}
+				<h3>{zh ? '筛选全部任务' : 'Filter all tasks'}</h3>
+				<RuleForm
+					{zh}
+					search
+					rule={board.props.serverFilter.rule}
+					apply={(values) => {
+						board.props.serverFilter?.apply(values)
+						dismiss()
+					}}
+				/>
+			{/if}
 		</div>
 	{:else if tool.kind === 'info' && !board.mask}
 		<div class="stack">

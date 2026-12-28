@@ -20,7 +20,6 @@
 	import type { BoardProps } from './types'
 	import { BoardModel } from './model.svelte'
 	import { BoardDrag } from './drag.svelte'
-	import { defaults } from './cards'
 	import Column from './Column.svelte'
 	import Detail from './Detail.svelte'
 	import { prepareBoard } from './prepare'
@@ -362,7 +361,13 @@
 				</div>
 				<button
 					class="ba-control ba-icon ba-mobile-search"
-					aria-label={t('search')}
+					aria-label={props.serverFilter
+						? props.lang === 'zh-CN'
+							? '搜索与筛选任务'
+							: 'Search and filter tasks'
+						: t('search')}
+					aria-pressed={board.filtered}
+					aria-haspopup="dialog"
 					onclick={() => (board.tool = { kind: 'filter' })}
 				>
 					<Search size={17} />
@@ -460,7 +465,7 @@
 			{/if}
 			{#if board.filtered}
 				<span>{t('matching')} {board.matched}</span>
-				<button class="ba-control" onclick={() => (board.filters = defaults())}>
+				<button class="ba-control" onclick={() => board.clearFilters()}>
 					<X size={15} />{t('clear')}
 				</button>
 			{/if}

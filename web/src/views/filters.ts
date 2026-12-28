@@ -1,6 +1,7 @@
 import type { ProjectView, Lang } from '../board/types'
 import type { ProjectViewTasksListData } from '@sdk/types.gen'
 import { dateShift, isDay } from './schedule'
+import { readRule, writeRule, type Rule } from './rule'
 
 export const fields = {
 	position: ['手动顺序', 'Manual order'],
@@ -70,9 +71,8 @@ export function headerSort(params: Pair & { more?: Pair[] }, field: Field, appen
 	return { field: main?.field ?? 'position', order: main?.order ?? 'asc', more }
 }
 export type Mode = 'all' | 'open' | 'done'
-export type Params = {
+export type Params = Rule & {
 	page: number
-	q: string
 	status: Mode
 	more?: Pair[]
 	field: Field
@@ -166,17 +166,17 @@ export function initial(
 		status: forcedStatus(view) ?? 'all',
 		page: 1,
 		q: '',
+		expression: '',
+		includeNulls: false,
 		dateFrom: dateShift(today, -15),
 		dateTo: dateShift(today, 55),
 		showTasksWithoutDates: false,
 	}
 }
 export function parse(params: URLSearchParams, defaults: Params): Params {
-	const out = { ...defaults }
+	const out = { ...defaults, ...readRule(params) }
 	const page = Number(params.get('page'))
 	if (Number.isSafeInteger(page) && page > 0 && page < 10_000_000) out.page = page
-	const q = params.get('q')
-	if (q) out.q = q.trim().slice(0, 250)
 	const status = params.get('status')
 	if (defaults.status === 'all' && (status === 'open' || status === 'done')) out.status = status
 	const sort = params.get('sort_by')
@@ -210,12 +210,13 @@ export function parse(params: URLSearchParams, defaults: Params): Params {
 export function viewPath(project: number, view: number, kind: Kind, params: Params) {
 	const query = new URLSearchParams()
 	if (params.page > 1) query.set('page', String(params.page))
-	if (params.q) query.set('q', params.q)
 	if (kind === 'gantt') {
+		if (params.q) query.set('q', params.q)
 		query.set('dateFrom', params.dateFrom)
 		query.set('dateTo', params.dateTo)
 		if (params.showTasksWithoutDates) query.set('showTasksWithoutDates', 'true')
 	} else {
+		writeRule(query, params)
 		if (params.status !== 'all') query.set('status', params.status)
 		query.set('sort_by', params.field)
 		query.set('order_by', params.order)
@@ -274,6 +275,11 @@ export function taskParams(
 			filter_include_nulls: showTasksWithoutDates,
 		}
 	}
+	const statusClause = status === 'all' ? '' : 'done = ' + String(status === 'done')
+	const filter =
+		params.expression && statusClause
+			? '(' + params.expression + ') && ' + statusClause
+			: params.expression || statusClause
 	return {
 		...base,
 		sort_by: kind === 'table' || params.more?.length ? ordered(params).map((p) => p.field) : [field],
@@ -282,6 +288,7 @@ export function taskParams(
 			kind === 'list' && grouped
 				? ['subtasks', 'comment_count', 'is_unread']
 				: ['comment_count', 'is_unread'],
-		filter: status === 'all' ? undefined : 'done = ' + String(status === 'done'),
+		filter: filter || undefined,
+		filter_include_nulls: params.includeNulls || undefined,
 	}
 }

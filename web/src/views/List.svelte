@@ -62,7 +62,9 @@
 
 	let moving = $state<Card>()
 	let editing = $state<number>()
-	let orderable = $derived(board.write && !grouped && !params.q && params.field === 'position')
+	let orderable = $derived(
+		board.write && !grouped && !params.q && !params.expression && params.field === 'position',
+	)
 	let busy = $derived(board.pending.has('position'))
 	let error = $derived(board.errors.get('position'))
 	let grip = $state<{ index: number; target: number; top: number; left: number; width: number; y: number }>()

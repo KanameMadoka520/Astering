@@ -23,6 +23,7 @@
 	import type { Options } from '../quick/plan'
 	import { projectViewTasksList, tasksCreate } from '@sdk/sdk.gen'
 	import type { Session } from '../core/session'
+	import { Failure } from '../core/session'
 	import type { Lang, Project, ProjectView } from '../board/types'
 	import { type Navigation } from '../core/navigation.svelte'
 	import { boardSource, taskQuery } from '../core/projects'
@@ -56,6 +57,7 @@
 	import Tool from '../board/Tool.svelte'
 	import Issue from '../shell/Issue.svelte'
 	import List from './List.svelte'
+	import RuleForm from './RuleForm.svelte'
 	import Table from './Table.svelte'
 	import Gantt from './Gantt.svelte'
 	import '../board/board.css'
@@ -177,6 +179,7 @@
 	let active = $derived(
 		Boolean(
 			params.q ||
+			(kind !== 'gantt' && params.expression) ||
 			params.status !== defaults.status ||
 			params.showTasksWithoutDates ||
 			(kind === 'gantt' && (params.dateFrom !== defaults.dateFrom || params.dateTo !== defaults.dateTo)),
@@ -486,7 +489,13 @@
 				</button>
 			{:else}
 				<div class="wide">{@render sortControls()}</div>
-				<button class="ba-control ba-icon narrow" aria-label={t('filter')} onclick={() => show('filters')}>
+				<button
+					class="ba-control ba-icon"
+					aria-label={t('filter')}
+					title={params.expression || t('filter')}
+					aria-pressed={!!params.expression}
+					onclick={() => show('filters')}
+				>
 					<ListFilter size={17} />
 				</button>
 				{#if kind === 'list'}
@@ -540,7 +549,14 @@
 			<button class="ba-control" onclick={() => nav.select(null)}>{t('close')}</button>
 		</div>
 	{/if}
-	{#if itemQuery.isError}
+	{#if itemQuery.isError && params.expression && kind !== 'gantt' && itemQuery.error instanceof Failure && [400, 422].includes(itemQuery.error.status)}
+		<div class="stage" role="alert">
+			<p>{zh ? '请检查筛选字段、运算符和日期。' : 'Check filter fields, operators and dates.'}</p>
+			{#if !masked}<button class="action solid" onclick={() => show('filters')}>
+					{zh ? '编辑筛选条件' : 'Edit filter expression'}
+				</button>{/if}
+		</div>
+	{:else if itemQuery.isError}
 		<Issue {lang} error={itemQuery.error} retry={() => itemQuery.refetch()} />
 	{:else if !itemQuery.data}
 		<div class="stage" role="status">{t('loading')}</div>
@@ -733,7 +749,14 @@
 		{:else if panel === 'filters'}
 			<Drawer title={t('filter')} closeLabel={t('close')} dismiss={close}>
 				<div class="filter-options">{@render sortControls()}</div>
-				<button class="ba-control ba-solid" onclick={close}>{t('confirm')}</button>
+				<RuleForm
+					{zh}
+					rule={params}
+					apply={(values) => {
+						change(values)
+						close()
+					}}
+				/>
 			</Drawer>
 		{/if}
 	{/if}
@@ -795,9 +818,6 @@
 	.wide,
 	.range {
 		margin-left: auto;
-	}
-	.narrow {
-		display: none;
 	}
 	.body {
 		display: flex;
@@ -876,9 +896,6 @@
 		.wide,
 		.range span {
 			display: none;
-		}
-		.narrow {
-			display: inline-flex;
 		}
 		.views .ribbon {
 			padding: 4px 8px;

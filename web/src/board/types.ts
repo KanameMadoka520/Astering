@@ -1,4 +1,5 @@
 import type { TaskRelationWritable, Bucket, Project, ProjectView, Task } from '@sdk/types.gen'
+import type { Rule } from '../views/rule'
 
 export type { Bucket, Project, ProjectView, Task }
 export type Lang = 'zh-CN' | 'en'
@@ -6,6 +7,7 @@ export type Lang = 'zh-CN' | 'en'
 /** Remount per account session, API, project and view. The host owns the authoritative data cache. */
 export type Relation = NonNullable<TaskRelationWritable['relation_kind']>
 export interface BoardProps {
+	serverFilter?: { rule: Rule; active: boolean; apply: (rule?: Rule) => void }
 	clean?: () => boolean
 	guard?: import('../core/navigation.svelte').Navigation['guard']
 	session?: import('../core/session').Session

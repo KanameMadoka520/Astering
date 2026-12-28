@@ -6,7 +6,10 @@
 	import type { Navigation } from '../core/navigation.svelte'
 	import { boardSource, taskQuery } from '../core/projects'
 	import type { Session } from '../core/session'
-	import { lastView } from '../views/memory'
+	import { Failure } from '../core/session'
+	import RuleForm from '../views/RuleForm.svelte'
+	import { lastView, rememberPath } from '../views/memory'
+	import { readRule, writeRule, type Rule } from '../views/rule'
 	import Issue from '../shell/Issue.svelte'
 	import PendingRead from '../shell/PendingRead.svelte'
 	import ModuleIssue from '../shell/ModuleIssue.svelte'
@@ -29,7 +32,45 @@
 		masked?: boolean
 		waiting?: boolean
 	} = $props()
-	const source = untrack(() => boardSource(session, project, view))
+	// Opening a task only changes the drawer. Keep the same query and loaded pages.
+	const listing = $derived.by(() => {
+		const params = new URLSearchParams(nav.url.searchParams)
+		params.delete('task')
+		return params.toString()
+	})
+	const rule = $derived(readRule(new URLSearchParams(listing)))
+	const active = $derived(!!(rule.q || rule.expression))
+	const source = $derived(
+		boardSource(
+			session,
+			project,
+			view,
+			active
+				? {
+						q: rule.q || undefined,
+						filter: rule.expression || undefined,
+						filter_include_nulls: rule.includeNulls || undefined,
+						filter_timezone: session.user.settings?.timezone || undefined,
+					}
+				: undefined,
+		),
+	)
+	function apply(next?: Rule) {
+		const url = new URL(nav.url)
+		writeRule(url.searchParams, next)
+		nav.go(url.pathname + url.search + url.hash, true)
+	}
+	$effect(() => {
+		if (waiting || !board.data || board.isError) return
+		const query = new URLSearchParams()
+		writeRule(query, rule)
+		rememberPath(
+			session,
+			project.id!,
+			view.id!,
+			'/projects/' + project.id + '/' + view.id + (active ? '?' + query : ''),
+		)
+	})
 	// The first read may fail before the lazy renderer has mounted. Until
 	// then only `data` is tracked by the period timer. Explicitly subscribe
 	// to errors as well so an early failure cannot leave a permanent loader.
@@ -75,7 +116,21 @@
 	{#if waiting}
 		<PendingRead {session} {zh} kind="catalog" />
 	{:else if board.isError}
-		<Issue error={board.error} {lang} retry={() => board.refetch()} />
+		{#if active}
+			<div class="problem">
+				<button class="action" onclick={() => apply()}>{zh ? '清除筛选' : 'Clear filters'}</button>
+			</div>
+		{/if}
+		{#if !masked && rule.expression && board.error instanceof Failure && [400, 422].includes(board.error.status)}
+			<div class="stage">
+				<p role="alert">
+					{zh ? '请检查筛选字段、运算符和日期。' : 'Check filter fields, operators and dates.'}
+				</p>
+				<RuleForm {zh} {rule} {apply} search />
+			</div>
+		{:else}
+			<Issue error={board.error} {lang} retry={() => board.refetch()} />
+		{/if}
 	{:else if !board.data}
 		<PendingRead
 			{session}
@@ -99,6 +154,7 @@
 			userId={session.user.id!}
 			timezone={session.user.settings?.timezone}
 			buckets={board.data}
+			serverFilter={{ rule, active, apply }}
 			retryDetail={detail.isError ? retry : undefined}
 			selection={detail.isError && !detail.data ? null : nav.current.task}
 			anchorBucket={Number(nav.url.searchParams.get('bucket')) || undefined}

@@ -88,7 +88,11 @@ export class BoardModel {
 	owned = $derived(!this.mask && ownsColumns(this.props))
 	manual = $derived((this.write || this.owned) && this.props.view.bucket_configuration_mode === 'manual')
 	grouped = $derived(this.display.mode === 'groups')
-	filtered = $derived(hasFilters(this.filters))
+	filtered = $derived(!!this.props.serverFilter?.active || hasFilters(this.filters))
+	clearFilters() {
+		this.filters = defaults()
+		if (this.props.serverFilter?.active) this.props.serverFilter.apply()
+	}
 	orderable = $derived(this.manual && !this.grouped && !this.filtered && this.focus === null)
 	lanes = $derived(this.props.buckets.filter(hasId))
 	active = $derived(this.lanes.find((lane) => lane.id === this.targetLane) ?? this.lanes[0])
