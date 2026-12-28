@@ -21,7 +21,7 @@
 	import { frontend, projectChoice, recentProjects } from '../settings/preferred'
 	import { quickTitles } from '../board/cards'
 	import { zoneFor } from '../history/dates'
-	import { parse, literal, type Plan } from '../quick/parse'
+	import { parseDraft, literal, type Plan } from '../quick/parse'
 	import Preview from '../quick/Preview.svelte'
 	import {
 		lookup,
@@ -174,7 +174,10 @@
 		const lines = quickTitles(draft)
 		if (!lines.length || lines.length > 100) return
 		const settings = session.user.settings
-		const plan = parse(lines, settings) ?? { rows: lines.map(literal), zone: zoneFor(settings?.timezone) }
+		const plan = parseDraft(draft, settings) ?? {
+			rows: lines.map(literal),
+			zone: zoneFor(settings?.timezone),
+		}
 		editor = { plan, source }
 	}
 	function finish(created: Task[]) {

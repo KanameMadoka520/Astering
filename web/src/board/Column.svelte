@@ -13,7 +13,7 @@
 	import type { BoardModel, Column } from './model.svelte'
 	import TaskCard from './TaskCard.svelte'
 	import Preview from '../quick/Preview.svelte'
-	import { parse, type Plan } from '../quick/parse'
+	import { parse, parseDraft, type Plan } from '../quick/parse'
 	import type { Task } from './types'
 
 	let {
@@ -261,7 +261,9 @@
 		const s = board.props.session
 		if (s && !s.guest && !board.mask && titles.length) {
 			board.errors.delete(createKey)
-			const parsed = parse(titles, s.user.settings)
+			const parsed = board.props.oncreatebatch
+				? parseDraft(draft, s.user.settings)
+				: parse(titles, s.user.settings)
 			if (parsed) {
 				review = { parsed, draft }
 				return
@@ -402,6 +404,8 @@
 					bind:this={editor}
 					class="ba-field"
 					aria-label={t('title')}
+					aria-disabled={creating || !!review}
+					readonly={creating || !!review}
 					placeholder={t('title')}
 					value={draft}
 					onkeydown={inputKey}

@@ -59,6 +59,7 @@
 	)
 	let pending = $derived(missing(result))
 	let relations = $derived((relation ? 1 : (parsed.parents?.size ?? 0)) - result.linked.size)
+	let unfinished = $derived(pending.length + relations)
 	let hasMissing = $derived(tasks.length < parsed.rows.length || pending.length > 0 || relations > 0)
 	let uncertain = $derived(result.unknown.size > 0)
 	let started = $derived(tasks.length > 0 || uncertain)
@@ -264,8 +265,8 @@
 		{:else if started && hasMissing}
 			<p role="status">
 				{zh
-					? `${tasks.length} 项已创建 · ${parsed.rows.length - tasks.length} 项待确认 · ${pending.length + relations} 项关联未完成`
-					: `${tasks.length} created · ${parsed.rows.length - tasks.length} pending · ${pending.length + relations} links unfinished`}
+					? `${tasks.length} 项已创建 · ${parsed.rows.length - tasks.length} 项待确认 · ${unfinished} 项关联未完成`
+					: `${tasks.length} created · ${parsed.rows.length - tasks.length} pending · ${unfinished} ${unfinished === 1 ? 'link' : 'links'} unfinished`}
 			</p>
 			{#if pending.length || result.relations.size}
 				<p role="alert" class="notice critical">

@@ -1,6 +1,6 @@
 import { filtersRead, filtersCreate, patchFiltersRead, filtersDelete } from '@sdk/sdk.gen'
 import { createQuery } from '@tanstack/svelte-query'
-import type { SavedFilter } from '@sdk/types.gen'
+import type { Project, SavedFilter } from '@sdk/types.gen'
 import { changes, draft, fields, replacements, type Draft, filterID, projectID } from './model'
 import { Failure, type Session } from '../core/session'
 export function read(session: Session, p: () => number | null) {
@@ -22,6 +22,19 @@ export function read(session: Session, p: () => number | null) {
 		}
 	})
 }
+
+export async function setFavorite(session: Session, project: Project) {
+	const id = project.id
+	if (session.guest || !id || id >= -1 || !project.updated) throw new Failure(403)
+	const filter = filterID(id)
+	const { data } = await filtersRead({ client: session.client, path: { filter }, signal: session.signal })
+	session.check()
+	if (data.id !== filter || data.owner?.id !== session.user.id) throw new Failure(403)
+	if (data.updated !== project.updated) throw new Failure(409)
+	await save(session, { ...draft(data), favorite: !project.is_favorite }, data)
+	if (session.cache.getQueryState(['projects'])?.status === 'error') throw new Failure(503)
+}
+
 export async function save(session: Session, d: Draft, old?: SavedFilter, remove = false) {
 	const client = session.client
 	const id = old?.id
