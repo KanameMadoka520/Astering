@@ -44,6 +44,12 @@ Chromium 1440 与 390 像素从对话打开模板面板，检查默认笔记与�
 
 排序与任务创建走真实 gate116 资源 API，模型、会话审核及 SSE 使用确定夹具。日志为 `${ASTERING_LAB_DIR}/arona-board-chromium-2.log`，同名目录有三组截图。长列双分页加载、完成与删除更新的其余组合另见 [看板审核和回执](ASSISTANT-BOARD.md)。
 
+## E135 插话的回执失败和隐私
+
+`arona_flow.py steering` 在 Chromium 1440 与 390 像素检查两次失败后的顺序。首条插话遇到 503，后一条在原会话排队。切换会话再返回后仍用原请求编号重试。模拟服务保存插话后应答断开，随后一次回读也返回 503，页面保留待确认状态。再次重试确认同一条已保存插话后，队列才提交下一条。下一条被拒绝后结束回合，可把它取回草稿。另一条仍未投递，刷新后只看得到已接收记录，草稿与待确认队列都已清空。
+
+测试通过真实 gate116 核对无活动回合时返回 409，以及另一账户没有提交权限。活动回合、插话接受与应答丢失、停止和 SSE 来自固定夹具。日志为 `${ASTERING_LAB_DIR}/arona-steering-chromium-4.log`，同名目录内有合成截图。插话队列和送达校验单元测试共 11 项通过，见 `${ASTERING_LAB_DIR}/arona-steering-unit.log`。
+
 ## 复跑
 
 在仓库根使用已启动的合成实验室、预构建 Svelte 静态文件和本机浏览器。`A3_WEB` 与 `ARONA_EVIDENCE` 均指向实验目录中的子路径，脚本只部署到随机回环端口。测试结束后回收临时数据库和文件。
@@ -57,4 +63,4 @@ export ARONA_EVIDENCE="$ASTERING_LAB_DIR/arona-files-recheck" ENGINE=chromium
 flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run python3 -Bu tools/rewrite/arona_flow.py files
 ```
 
-将最后一个参数换成 `review`、`reading`、`receipts`、`profiles` 或 `board` 可执行对应场景。使用包含相应改动的构建，例如 `arona-flow-build-3` 对应审核，`arona-flow-build-5` 对应会话阅读、压缩与手机布局，`arona-flow-build-6` 对应笔记、星图回执、对话模板与看板。每次复跑可使用新的证据目录。
+将最后一个参数换成 `review`、`reading`、`receipts`、`profiles`、`board` 或 `steering` 可执行对应场景。使用包含相应改动的构建，例如 `arona-flow-build-3` 对应审核，`arona-flow-build-5` 对应会话阅读、压缩与手机布局，`arona-flow-build-6` 对应笔记、星图回执、对话模板、看板与插话。每次复跑可使用新的证据目录。
