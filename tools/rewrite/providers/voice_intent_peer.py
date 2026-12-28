@@ -31,6 +31,8 @@ def answer(source):
         return "bad-response", {"page": "calendar", "url": "https://invalid.example/"}
     if source == {"now": "Where should I go first?", "surface": "notes"}:
         return "held", {"page": "calendar"}
+    if source == {"now": "What might I need here?", "surface": "notes"}:
+        return "pending", {"page": "projects"}
     raise ValueError("unexpected source")
 
 
@@ -58,9 +60,10 @@ class Peer(BaseHTTPRequestHandler):
             self.send_error(400)
             return
         print(label, flush=True)
-        if label == "held":
+        wait_for = {"held": "release", "pending": "finish"}.get(label)
+        if wait_for:
             for _ in range(160):
-                if Path("mode").read_text() == "release":
+                if Path("mode").read_text() == wait_for:
                     break
                 time.sleep(0.1)
             else:
@@ -87,10 +90,10 @@ class Peer(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
-            if label != "held":
+            if not wait_for:
                 raise
-        if label == "held":
-            print("released", flush=True)
+        if wait_for:
+            print("released" if label == "held" else "retired", flush=True)
 
 
 tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)

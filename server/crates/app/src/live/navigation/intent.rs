@@ -310,7 +310,13 @@ async fn predict(
     let response = tokio::time::timeout(std::time::Duration::from_secs(limit), request)
         .await
         .map_err(|_| INTERRUPTED)?
-        .map_err(|_| PROVIDER)?;
+        .map_err(|err| match err {
+            astering_conversations::Error::Changed
+            | astering_conversations::Error::Forbidden
+            | astering_conversations::Error::NoAssistant
+            | astering_conversations::Error::UnavailableChoice => UNAVAILABLE,
+            _ => PROVIDER,
+        })?;
     Ok(response.text)
 }
 fn unknown(reason: &str) -> Value {

@@ -20,6 +20,8 @@ pub struct ModelSession {
 pub struct TextModel {
     auth: ModelSession,
     id: String,
+    // Some("") pins the account's default assistant, None is a direct model.
+    voice_profile: Option<String>,
     protocol: String,
     endpoint: String,
     model: String,
@@ -91,6 +93,7 @@ impl TextModel {
         Self {
             auth: auth.clone(),
             id: selected.id,
+            voice_profile: None,
             model: p.model().into(),
             endpoint: p.endpoint().into(),
             protocol: p.protocol().into(),
@@ -115,13 +118,14 @@ impl TextModel {
         self.output
     }
     async fn current(&self) -> Result<Provider> {
-        let c = self
-            .auth
-            .catalog(Some(self.id.clone()))
-            .await?
-            .find(&self.id)?;
+        let catalog = self.auth.catalog(Some(self.id.clone())).await?;
+        let c = match &self.voice_profile {
+            Some(profile) => catalog.voice_choice(profile)?.0,
+            None => catalog.find(&self.id)?,
+        };
         let p = c.provider;
-        if p.model() != self.model
+        if c.id != self.id
+            || p.model() != self.model
             || p.protocol() != self.protocol
             || p.endpoint() != self.endpoint
             || p.max_output() != self.output

@@ -3,6 +3,21 @@
 use super::*;
 
 impl Catalog {
+    // Resolve the binding again from this catalog snapshot. The previous
+    // connection can still be valid for other uses after a profile is edited.
+    pub(super) fn voice_choice(&self, profile_id: &str) -> Result<(Selection, u64)> {
+        if profile_id.is_empty() {
+            return self.candidate(None);
+        }
+        let prefs = preferences_of(&self.private)?;
+        let profile = prefs
+            .profiles
+            .iter()
+            .find(|p| p.id == profile_id)
+            .ok_or(Error::Changed)?;
+        self.candidate(Some(profile))
+    }
+
     fn candidate(&self, profile: Option<&Profile>) -> Result<(Selection, u64)> {
         let opt = profile.map(|p| &p.options);
         let id = opt.map_or("", |o| o.connection_id.as_str());
@@ -94,24 +109,16 @@ impl ModelSession {
         profile_id: &str,
         expected: &str,
     ) -> Result<(TextModel, u64)> {
-        let c = self.catalog(None).await?;
-        let prefs = preferences_of(&c.private)?;
-        let profile = if profile_id.is_empty() {
-            None
-        } else {
-            Some(
-                prefs
-                    .profiles
-                    .iter()
-                    .find(|p| p.id == profile_id)
-                    .ok_or(Error::Forbidden)?,
-            )
-        };
-        let (choice, timeout) = c.candidate(profile)?;
+        let c = self
+            .catalog((!expected.is_empty()).then(|| expected.to_owned()))
+            .await?;
+        let (choice, timeout) = c.voice_choice(profile_id)?;
         if !expected.is_empty() && choice.id != expected {
             return Err(Error::Changed);
         }
-        Ok((TextModel::selected(self, choice), timeout))
+        let mut model = TextModel::selected(self, choice);
+        model.voice_profile = Some(profile_id.to_owned());
+        Ok((model, timeout))
     }
 
     /// The caller validates and normalizes spoken aliases. Replace only

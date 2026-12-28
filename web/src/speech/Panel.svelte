@@ -454,6 +454,30 @@
 			}
 			return true
 		} catch (error) {
+			if (
+				!active.aborted &&
+				selected &&
+				error instanceof Failure &&
+				error.status === 503 &&
+				error.detail === 'navigation_unavailable'
+			) {
+				// Another device may have rebound the profile while the model
+				// was answering. Re-read choices, never send the same words again.
+				classification = 'profile'
+				commands.clear()
+				continuation = heard = ''
+				if (typeof input === 'string' && !text && !sensitiveSpeech(input)) text = input
+				small = false
+				show = true
+				profiles = []
+				received = session.connectionChanges
+				await load(true)
+				if (!active.aborted && !failed && !missingProfile)
+					problem = zh
+						? '模板暂时无法使用。请检查语音设置后再试。'
+						: 'This profile is temporarily unavailable. Check your voice settings and try again.'
+				return false
+			}
 			if (error instanceof Failure && (error.status === 401 || error.status === 403))
 				classification = 'forbidden'
 			if (!active.aborted)

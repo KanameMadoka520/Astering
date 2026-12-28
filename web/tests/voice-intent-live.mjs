@@ -181,12 +181,26 @@ try {
 	await reached('released')
 	await route(target)
 	const prefs = await request('/ai/preferences')
+	const changing = 'What might I need here?'
+	await writeFile(release, 'change')
+	const oldReply = page.waitForResponse((response) => new URL(response.url()).pathname === intent)
+	await send(changing)
+	await reached('pending')
 	const updated = await request('/ai/preferences', {
 		revision: prefs.revision,
 		default_profile: prefs.default_profile,
 		profiles: prefs.profiles.map((p) => ({ ...p, options: { ...p.options, connection_id: 'long-chat' } })),
 	})
 	assert.equal(updated.profiles[0].options.connection_id, 'long-chat')
+	await writeFile(release, 'finish')
+	await reached('retired')
+	const rejected = await oldReply
+	assert.equal(rejected.status(), 503, 'must discard a reply from a replaced template')
+	assert.equal((await rejected.json()).detail, 'navigation_unavailable')
+	await expect(profile.locator('option:checked')).toHaveText('Previous profile unavailable')
+	await expect(field).toHaveValue(changing)
+	await route(target)
+	await close()
 	await show()
 	if (!(await profile.isVisible())) await settings.click()
 	await expect(profile.locator('option:checked')).toHaveText('Previous profile unavailable')
@@ -209,7 +223,7 @@ try {
 	await receipt('Open drive', '/drive')
 	await verifyNoRecall()
 	assert.equal(documents, 1)
-	assert.equal(seen.length, 5)
+	assert.equal(seen.length, 6)
 	assert.deepEqual(issues, [])
 	console.log('PASS late response, stale binding refused, explicit basic mode', engine, width)
 } catch (e) {

@@ -19,13 +19,23 @@ from restore import ROOT, database, verify_lab
 from traffic_http import candidate
 
 PEER = Path(__file__).with_name("providers") / "voice_intent_peer.py"
-EXPECTED = ["ready", "bounded", "new-panel", "local-id", "bad-response", "held", "released"]
+EXPECTED = [
+    "ready",
+    "bounded",
+    "new-panel",
+    "local-id",
+    "bad-response",
+    "held",
+    "released",
+    "pending",
+    "retired",
+]
 
 
 def observe(events, mode, done):
     # A browser request event only means that the user agent queued a request.
     # Wait for the independent TLS peer before testing cancellation.
-    phases = {"wait": "held", "release": "released"}
+    phases = {"wait": "held", "release": "released", "change": "pending", "finish": "retired"}
     while phases and not done.wait(0.1):
         state = mode.read_text()
         if state in phases and phases[state] in events():
