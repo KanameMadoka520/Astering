@@ -101,3 +101,11 @@ flock "$L/heavy.lock" nice -n15 python3 -B tools/rewrite/specification_native.py
 完整发布输入保留在 `gate116-sdk.json`，大小 1,390,155 字节，SHA-256 为 `9b4e99480617031b7f29d0eb3c6aadb1aaad8c9659253ab496c6f7b7568ba121`。这是本轮构建的校验值，后续版本变更会改变导出内容。
 
 浏览器回归保留了两次校准证据。`gate114-browser-2.log` 中 ReDoc 为可选历史字段合成了 `licensed: true`，gate115 改为明确的原生示例。`gate115-browser-2.log` 记录浏览器拦截 ReDoc 内置的站外图像请求，gate116 加入页面图片来源限制后复跑通过。测试未连接该图像服务。
+
+## 2026-12-28　条件打卡与可撤销的回执
+
+`GET /info` 的 `routine_check_in_guards` 为只读布尔值。值为真时，支持[提交打卡前的实际进度](../../tools/rewrite/routine_guard.py)。客户端一起发送期间日期、配置修订号、`expected_current_amount` 和原样的 `expected_completed_at`。未完成时沿用接口返回的零时间，保留小数秒精度。缺少任一保护字段或修订号时拒绝不完整的条件请求。未发送两项预期值的旧调用仍按旧版语义处理。
+
+看板只对可核对的单次日常打卡提供撤销。操作使用刚刚收到的完成时间和数量，后端在事务锁内重查。后一次补打或数量变化使旧撤销返回 409。浏览器未看到保护标志时不发扩展字段，也不生成撤销入口。
+
+`gate123` 的 `sdk123` 和 `spec123` 离线复测均返回 0。原有 369 个方法、各路径与操作编号均保留。核对了新增打卡字段类型与边界、共享只撤销标志及旧客户端入参，站点的 v1、v2 文档在无外部请求的 Chromium 中成功渲染。此次 `astering-123.json` 为 1,391,198 字节，SHA-256 为 `630f1e90b9d564ba0a72c84675fb29dd6e1e802b1f3734e4c28efc702d2ed5d1`。文件仅留在隔离实验室。
