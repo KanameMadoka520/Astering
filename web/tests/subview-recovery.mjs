@@ -1,7 +1,7 @@
 /** Faults affect only immutable application modules on the isolated source origin. */
 import assert from 'node:assert/strict'
 import { expect as baseExpect } from '@playwright/test'
-import { browser, url, LAB_LOGIN, ENGINE } from './lab.mjs'
+import { browser, url, LAB_LOGIN, ENGINE } from './view-lab.mjs'
 assert.equal(url, process.env.VIEW_TEST_ORIGIN)
 const expect = baseExpect.configure({ timeout: 8500 })
 const width = { chromium: 1366, firefox: 320, webkit: 390 }[ENGINE]

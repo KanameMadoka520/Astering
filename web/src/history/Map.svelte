@@ -140,7 +140,9 @@
 		{#each names as label, i}
 			<span style:grid-column={period ? i + 1 : 1} style:grid-row={period ? 1 : i + 1}>{label}</span>
 		{/each}
-		{#each cells as cell (cell.date)}
+		<!-- Measuring the actual slot prevents a phone from mounting a full
+		     year of keyboard targets and immediately discarding eleven months. -->
+		{#each width > 0 ? cells : [] as cell (cell.date)}
 			{const info = $derived(cell.date + ' · ' + daySummary(cell, lang, lifecycle))}
 			<button
 				class={[

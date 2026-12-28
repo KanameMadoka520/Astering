@@ -125,26 +125,34 @@ export function route(raw: URL) {
 type LeaveGuard = (leavingDocument: boolean) => boolean
 export class Navigation {
 	private guards = new Set<LeaveGuard>()
+	private reloadGuards = new Set<() => boolean>()
 	private marker = history.state?.asteringGuest ? { asteringGuest: true } : {}
 	private index = Number(history.state?.asteringIndex) || 0
 	constructor() {
 		history.replaceState({ ...history.state, asteringIndex: this.index }, '', this.url)
 	}
 	private unloading = (event: BeforeUnloadEvent) => {
-		for (const guard of this.guards)
-			if (!guard(true)) {
-				event.preventDefault()
-				event.returnValue = true
-				return
-			}
-	}
-	guard = (guard: LeaveGuard) => {
-		if (!this.guards.size) window.addEventListener('beforeunload', this.unloading)
-		this.guards.add(guard)
-		return () => {
-			this.guards.delete(guard)
-			if (!this.guards.size) window.removeEventListener('beforeunload', this.unloading)
+		if (!this.canReload()) {
+			event.preventDefault()
+			event.returnValue = true
 		}
+	}
+	private watch<T>(list: Set<T>, guard: T) {
+		if (!this.guards.size && !this.reloadGuards.size) window.addEventListener('beforeunload', this.unloading)
+		list.add(guard)
+		return () => {
+			list.delete(guard)
+			if (!this.guards.size && !this.reloadGuards.size)
+				window.removeEventListener('beforeunload', this.unloading)
+		}
+	}
+	guard = (guard: LeaveGuard) => this.watch(this.guards, guard)
+	// A conversation draft survives SPA navigation, including the guide,
+	// but would be lost if the document were replaced.
+	guardReload = (allowed: () => boolean) => this.watch(this.reloadGuards, allowed)
+	canReload = () => {
+		for (const allowed of this.reloadGuards) if (!allowed()) return false
+		return this.clean()
 	}
 	// Probe unsaved work without displaying any navigation prompts.
 	clean = () => {
@@ -180,6 +188,7 @@ export class Navigation {
 	// editor still has an unsaved-changes guard pending Svelte teardown.
 	afterSignOut() {
 		this.guards.clear()
+		this.reloadGuards.clear()
 		window.removeEventListener('beforeunload', this.unloading)
 		this.go('/', true)
 	}

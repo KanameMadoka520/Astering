@@ -8,7 +8,7 @@
 	// Never trigger a reload from a failed asset or on network changes alone.
 	function reload() {
 		if (!online || !navigator.onLine) return
-		unsaved = !nav.clean()
+		unsaved = !nav.canReload()
 		if (!unsaved) location.reload()
 	}
 </script>
@@ -22,8 +22,8 @@
 		</p>
 	{:else if unsaved}<p>
 			{zh
-				? '请先保存修改或结束录音，再刷新页面。'
-				: 'Save your changes or finish recording before reloading.'}
+				? '请先处理未发送的消息、保存修改或结束录音，再刷新页面。'
+				: 'Check unsent messages, save edits or finish recording before reloading.'}
 		</p>
 	{:else}<p>
 			{zh

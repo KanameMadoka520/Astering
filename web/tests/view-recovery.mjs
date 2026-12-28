@@ -1,6 +1,6 @@
 /** Exercise the built page entry, before a worker has control. Never hit a real origin. */
 import assert from 'node:assert/strict'
-import { browser, url, LAB_LOGIN, ENGINE } from './lab.mjs'
+import { browser, url, LAB_LOGIN, ENGINE } from './view-lab.mjs'
 assert.equal(url, process.env.VIEW_TEST_ORIGIN)
 async function startup() {
 	const p = await browser.newPage({

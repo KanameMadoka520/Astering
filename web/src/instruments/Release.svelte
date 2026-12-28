@@ -38,11 +38,11 @@
 		}
 	})
 	async function refresh() {
-		dirty = !nav.clean()
+		dirty = !nav.canReload()
 		if (dirty) return
 		const address = location.href
 		const worker = await waitingWorker()
-		dirty = !nav.clean()
+		dirty = !nav.canReload()
 		if (dirty || location.href !== address) return
 		if (worker?.state === 'installed') worker.postMessage('skipWaiting')
 		location.reload()
@@ -54,7 +54,9 @@
 		<span>
 			{zh ? '网页可更新' : 'Web update'} · {version} → <b>{available}</b>
 			{#if dirty}<small>
-					{zh ? '请先保存修改或结束录音。' : 'Save your changes or finish recording first.'}
+					{zh
+						? '请先处理未发送的消息、保存修改或结束录音。'
+						: 'Check unsent messages, save edits or finish recording before reloading.'}
 				</small>{/if}
 		</span>
 		<button class="action" onclick={refresh}><RefreshCw size={15} />{zh ? '刷新' : 'Reload'}</button>

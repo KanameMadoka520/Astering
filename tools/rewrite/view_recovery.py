@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess as sp
 from tempfile import TemporaryDirectory
 
+from browser_env import browser_env
 from restore import ROOT, candidate_binary, database, dump, new, restore, verify_lab
 
 
@@ -28,7 +29,7 @@ def check_entries(web: Path):
     assert built == entries and all((web / "assets" / f).is_file() for f in entries.values())
     src = ROOT / "web" / "src"
     seen = 0
-    for page in src.rglob("*.svelte"):
+    for page in [*src.rglob("*.svelte"), src / "shell" / "pages.ts"]:
         source = page.read_text()
         matches = re.findall(r"openView\(\s*'([^']+)',\s*\(\) => import\('([^']+)'\)", source)
         assert len(matches) == source.count("openView("), page.name
@@ -72,9 +73,13 @@ def main():
             with new(db, files, web_root=web) as api:
                 origin = api.removesuffix("/api")
                 assert origin.startswith("http://127.0.0.1:")
-                env = dict(os.environ, LAB_ORIGIN=origin, VIEW_TEST_ORIGIN=origin)
-                if engine == "webkit" and (lab / "wk-browser").is_file():
-                    env["BROWSER_PATH"] = str(lab / "wk-browser")
+                env = browser_env(lab, engine)
+                env.update(
+                    LAB_ORIGIN=origin,
+                    LAB_DATABASE=db,
+                    VIEW_TEST_ORIGIN=origin,
+                    SYNTHETIC_LAB_LOGIN=os.environ["LAB_LOGIN"],
+                )
                 result = sp.run(["node", "tests/" + script], env=env, cwd=ROOT / "web", timeout=175)
                 if result.returncode:
                     raise SystemExit("Resource recovery test failed: " + name)

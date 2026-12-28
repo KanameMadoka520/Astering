@@ -1,0 +1,564 @@
+import { writeFile } from 'node:fs/promises'
+/** Two real applications, fresh user sessions and the normal sidebar. No provider traffic. */
+import assert from 'node:assert/strict'
+import { join } from 'node:path'
+import { chromium, firefox, webkit, expect as baseExpect } from '@playwright/test'
+
+const {
+	LAB_ORIGIN: base,
+	LAB_DATABASE: db,
+	APP_EVIDENCE: folder,
+	APP_VERSION: variant,
+	SYNTHETIC_LAB_LOGIN: password,
+	ENGINE: engine,
+} = process.env
+assert.ok(!process.env.DATABASE_URL && password && folder)
+assert.match(db, /^rehearsal_[0-9a-f]{12}_b$/)
+assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/)
+assert.ok(['legacy', 'candidate'].includes(variant))
+const legacy = variant === 'legacy'
+const expect = baseExpect.configure({ timeout: 24000 })
+delete process.env.SYNTHETIC_LAB_LOGIN
+const browser = await { chromium, firefox, webkit }[engine].launch({
+	executablePath: process.env.BROWSER_PATH,
+})
+const routes = [
+	[
+		'/calendar',
+		'/api/v2/tasks/calendar',
+		legacy
+			? '.calendar-time-column:visible, .calendar-empty:visible'
+			: 'main .calendar-content .tracks, main .calendar-content .overview, main .calendar-content .agenda-list',
+	],
+	[
+		'/drive',
+		'/api/v2/drive/files',
+		legacy ? '.drive-browser .empty-state' : 'main .stage h2,main [data-file]',
+	],
+	[
+		'/projects/history',
+		'/api/v2/projects/timeline',
+		legacy ? '.project-timeline .timeline-stats' : 'main .panel .stats',
+	],
+]
+let configured = false
+async function start(width) {
+	const mobile = width < 760
+	const context = await browser.newContext({
+		locale: 'en',
+		viewport: { width, height: 900 },
+		hasTouch: mobile,
+		isMobile: mobile && engine !== 'firefox',
+		serviceWorkers: 'block',
+	})
+	const page = await context.newPage()
+	page.setDefaultTimeout(15500)
+	const errors = [],
+		external = [],
+		writes = []
+	let documents = 0
+	const login = await context.request.post(base + '/api/v2/login', {
+		data: { username: 'navigator', password },
+	})
+	assert.equal(login.status(), 200)
+	const { token } = await login.json()
+	assert.ok(token)
+	if (!configured) {
+		const model = await context.request.post(base + '/api/v2/ai/settings', {
+			headers: { Authorization: 'Bearer ' + token },
+			data: {
+				assistant: 'fixture',
+				connections: [
+					{
+						id: 'fixture',
+						name: 'Local fixture',
+						kind: 'chat',
+						protocol: 'openai-chat',
+						base_url: 'https://127.0.0.1:1/v1',
+						model: 'fixture',
+						input_types: ['text', 'image'],
+					},
+				],
+			},
+		})
+		assert.equal(model.status(), 200)
+		configured = true
+	}
+	if (legacy)
+		await context.addInitScript(
+			({ token, base }) => {
+				if (location.origin === base) {
+					localStorage.setItem('API_URL', base)
+					localStorage.setItem('token', token)
+				}
+			},
+			{ token, base },
+		)
+	page.on('pageerror', (err) => {
+		errors.push(err.name)
+		console.log(
+			'page error',
+			err.name,
+			err.stack
+				?.split('\n')
+				.slice(1, 3)
+				.map((line) => line.match(/assets\/[\w.-]+/)?.[0]),
+		)
+	})
+	page.on('response', (res) => {
+		const path = new URL(res.url()).pathname
+		if (res.status() >= 400 && path.startsWith('/assets/'))
+			console.log('asset', res.status(), path.slice(0, 87))
+	})
+	page.on('requestfailed', (req) => {
+		if (req.resourceType() === 'script' || req.resourceType() === 'stylesheet')
+			console.log('unavailable module', new URL(req.url()).pathname.slice(0, 87), req.failure()?.errorText)
+	})
+	page.on('request', (req) => {
+		const u = new URL(req.url())
+		if (req.resourceType() === 'document') documents++
+		if (['http:', 'https:'].includes(u.protocol) && u.origin !== base) external.push(req.resourceType())
+		if (
+			!['GET', 'HEAD', 'OPTIONS'].includes(req.method()) &&
+			/^\/api\/v2\/(tasks|projects|drive|notes|ai\/conversations)(\/|$)/.test(u.pathname)
+		)
+			writes.push(req.method())
+	})
+	const click = async (target) => (mobile ? target.tap() : target.click())
+	async function visit(path) {
+		if (mobile) {
+			if (legacy && new URL(page.url()).pathname === '/ai') {
+				await click(page.locator('[data-mobile-history-toggle]'))
+				await click(page.locator('[data-mobile-site-menu]'))
+			} else
+				await click(
+					page.locator(legacy ? '.menu-show-button:visible' : '[data-open-navigation]:visible').first(),
+				)
+		}
+		const link = page
+			.locator((legacy ? '#app-sidebar .top-menu ' : '') + 'a[href="' + path + '"]:visible')
+			.first()
+		await click(link)
+	}
+	const composer = page
+		.locator(
+			legacy
+				? '#main-content .tcy-assistant:not(.is-embedded) .composer textarea'
+				: 'main .ar-composer textarea',
+		)
+		.first()
+	const draft = 'Unsent · 轨道测绘 ' + width
+	async function ready() {
+		await page.goto(base + '/ai', { waitUntil: 'domcontentloaded' })
+		await expect(composer).toBeVisible()
+		await composer.fill(draft)
+		await expect(composer).toHaveValue(draft)
+	}
+	const verify = async () => {
+		await expect(composer).toHaveValue(draft)
+		assert.equal(documents, 1)
+		assert.deepEqual(errors, [])
+		assert.deepEqual(external, [])
+		assert.deepEqual(writes, [])
+	}
+	return { context, page, click, visit, composer, ready, verify }
+}
+async function replay(width) {
+	const { context, page, visit, ready, verify } = await start(width)
+	let stage = 'initial'
+	const samples = []
+	try {
+		await ready()
+		const observed = new Map()
+		const counts = (path) => observed.get(path) ?? 0
+		page.on('request', (req) => {
+			const path = new URL(req.url()).pathname
+			if (req.method() === 'GET') observed.set(path, counts(path) + 1)
+		})
+		const session = await context.newCDPSession(page)
+		await session.send('Network.enable')
+		await session.send('Network.emulateNetworkConditions', {
+			offline: false,
+			latency: 180,
+			downloadThroughput: 96 * 1024,
+			uploadThroughput: 48 * 1024,
+			connectionType: 'cellular3g',
+		})
+		if (width < 760) await session.send('Emulation.setCPUThrottlingRate', { rate: 4 })
+		for (const pass of ['cold', 'warm']) {
+			for (const [path, key, selector] of routes) {
+				const before = counts(key)
+				stage = pass + ' ' + path
+				// Timestamp the actual link click and the first frame after real
+				// content appears. This excludes opening the phone navigation,
+				// Playwright polling delays, and the time to capture a screenshot.
+				await page.evaluate(
+					({ path, selector }) => {
+						window.routeMetric = new Promise((resolve) => {
+							const click = (event) => {
+								if (event.target.closest('a')?.pathname !== path) return
+								document.removeEventListener('click', click, true)
+								const start = performance.now()
+								const observer = new MutationObserver(() => {
+									if (location.pathname !== path || !document.querySelector(selector)) return
+									observer.disconnect()
+									clearTimeout(timeout)
+									requestAnimationFrame(() => {
+										const element = document.querySelector(selector)
+										const active = element?.getClientRects().length
+										requestAnimationFrame(() => resolve(active ? performance.now() - start : -1))
+									})
+								})
+								observer.observe(document.body, { childList: true, subtree: true })
+								const timeout = setTimeout(() => {
+									observer.disconnect()
+									resolve(-2)
+								}, 24000)
+							}
+							document.addEventListener('click', click, true)
+						})
+					},
+					{ path, selector: selector.replaceAll(':visible', '') },
+				)
+				const at = performance.now()
+				await visit(path)
+				await expect(page).toHaveURL((url) => url.pathname === path)
+				await expect(page.locator(selector).first()).toBeVisible()
+				const elapsed = Math.round(performance.now() - at)
+				const reads = counts(key) - before
+				const afterClick = Math.round(await page.evaluate(() => window.routeMetric))
+				samples.push([pass, path, elapsed, reads, afterClick])
+				assert.ok(afterClick >= 0)
+				if (pass === 'cold') assert.ok(reads > 0)
+			}
+		}
+		await page.screenshot({ path: join(folder, 'history-' + width + '.png') })
+		stage = 'chat return'
+		await visit('/ai')
+		await verify()
+		console.log(variant, width, 'navigation', JSON.stringify(samples), 'user', counts('/api/v2/user'))
+		assert.equal(counts('/api/v2/user'), 0)
+		for (const [pass, , , reads] of samples) if (pass === 'warm') assert.equal(reads, 0)
+		console.log('PASS', variant, width, 'one document, retained draft, cached re-entry')
+	} catch (e) {
+		console.log(
+			'FAIL',
+			variant,
+			width,
+			stage,
+			new URL(page.url()).pathname,
+			JSON.stringify(samples),
+			e.name,
+			e.stack
+				?.split('\n')
+				.filter((l) => l.includes('weak-navigation.mjs'))
+				.slice(-3),
+		)
+		await page.screenshot({ path: join(folder, 'failed-' + width + '.png') })
+		process.exitCode = 1
+	} finally {
+		await context.close()
+	}
+}
+async function outage(width, hold) {
+	const { context, page, click, visit, composer, ready, verify } = await start(width)
+	let stage = 'start'
+	let fault = 0,
+		reads = 0,
+		release,
+		completed = false
+	const gate = new Promise((resolve) => (release = resolve))
+	const failure = page.locator(legacy ? '.chunk-load-recovery' : '[data-navigation-state="failed"]')
+	const slow = page.locator('[data-navigation-state="slow"]')
+	const pattern = '**/assets/Drive-*.js*'
+	// Dispatch a cancelable event instead of deliberately discarding a
+	// private draft. Browser-owned UI is verified separately in Chromium.
+	const blocked = () =>
+		page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })))
+	try {
+		await ready()
+		page.on('request', (req) => {
+			if (new URL(req.url()).pathname === routes[1][1]) reads++
+		})
+		await page.route(pattern, async (route) => {
+			fault++
+			if (hold) {
+				await gate
+				await route.continue()
+				completed = true
+			} else
+				await route.fulfill({
+					status: 503,
+					headers: { 'Cache-Control': 'no-store' },
+					contentType: 'text/plain',
+					body: 'synthetic outage',
+				})
+		})
+		stage = 'visit'
+		await visit('/drive')
+		if (hold) {
+			stage = 'delayed import'
+			await expect(slow).toBeVisible({ timeout: 6000 })
+			await verify()
+			await expect.poll(blocked).toBe(true)
+			const previous = await composer.inputValue()
+			await composer.fill(previous + ' more')
+			await expect(slow).toHaveCount(0)
+			await composer.fill(previous)
+			await visit('/drive')
+			await expect(slow).toBeVisible()
+			await click(slow.getByRole('button', { name: 'Stay here' }))
+			await expect(slow).toHaveCount(0)
+			await visit('/drive')
+			await expect(slow).toBeVisible()
+			await page.keyboard.press('Escape')
+			await expect(slow).toHaveCount(0)
+			await visit('/drive')
+			await expect(slow).toBeVisible()
+			stage = 'replacement click'
+			await visit('/calendar')
+			await expect(page.locator(routes[0][2]).first()).toBeVisible()
+			release()
+			await expect.poll(() => completed).toBe(true)
+			await page.waitForTimeout(450)
+			await expect(page).toHaveURL((url) => url.pathname === '/calendar')
+			assert.equal(reads, 0)
+			await expect.poll(blocked).toBe(true)
+			await visit('/ai')
+			await verify()
+			await composer.fill('')
+			await expect.poll(blocked).toBe(false)
+			console.log(
+				'PASS',
+				variant,
+				engine,
+				width,
+				'cancel, escape and supersede a slow route; no late redirect or private reads',
+			)
+			return
+		}
+		stage = 'old view remains'
+		await expect(failure).toBeVisible({ timeout: 6500 })
+		assert.ok(fault > 0 && fault <= 4)
+		assert.equal(reads, 0)
+		await expect(page).toHaveURL(base + '/ai')
+		await verify()
+		if (!legacy) {
+			await expect(failure).toHaveCSS('opacity', '1')
+			const notice = await failure.boundingBox()
+			assert.ok(notice && notice.width >= Math.min(290, width - 20) && notice.height <= 200)
+			assert.equal(await failure.evaluate((node) => node.scrollWidth > node.clientWidth), false)
+		}
+		await page.screenshot({ path: join(folder, 'interrupted-' + width + '.png'), animations: 'disabled' })
+		const retry = failure.getByRole('button', { name: 'Retry navigation', exact: true })
+		const box = await retry.boundingBox()
+		assert.ok(box && box.x >= 0 && box.x + box.width <= width && box.y + box.height <= 900)
+		stage = 'explicit retry'
+		await page.unroute(pattern)
+		await click(retry)
+		if (legacy) {
+			await expect(retry).toHaveCount(0)
+			await click(failure.getByRole('button', { name: 'Refresh page…', exact: true }))
+			await verify()
+			const old = await composer.inputValue()
+			await click(failure.getByRole('button', { name: 'Confirm refresh', exact: true }))
+			await expect(composer).toHaveValue(old)
+			await visit('/drive')
+			await expect(page.locator(routes[1][2]).first()).toBeVisible()
+			console.log('PASS', variant, engine, width, 'explicit document refresh on retained failure')
+		} else {
+			await expect(page).toHaveURL(base + '/drive', { timeout: 6000 })
+			await expect(page.locator('.drive-ui.browser .stage h2').first()).toBeVisible()
+			assert.equal(reads, 1)
+			await visit('/ai')
+			await verify()
+			if (engine === 'chromium') {
+				stage = 'dismiss browser reload'
+				await composer.click()
+				const prompting = page.waitForEvent('dialog', { timeout: 3500 })
+				await page.evaluate(() => setTimeout(() => location.reload(), 0))
+				const confirm = await prompting
+				assert.equal(confirm.type(), 'beforeunload')
+				await confirm.dismiss()
+				await verify()
+			}
+			assert.equal(
+				await page.evaluate(
+					(text) => JSON.stringify([localStorage, sessionStorage]).includes(text),
+					await composer.inputValue(),
+				),
+				false,
+			)
+			console.log(
+				'PASS',
+				variant,
+				engine,
+				width,
+				'explicit retry, one document, one private read, draft not in browser storage',
+			)
+		}
+	} catch (e) {
+		console.log(
+			'FAIL',
+			variant,
+			engine,
+			width,
+			hold,
+			stage,
+			new URL(page.url()).pathname,
+			fault,
+			reads,
+			e.name,
+			e.stack
+				?.split('\n')
+				.filter((l) => l.includes('weak-navigation.mjs'))
+				.slice(-3),
+		)
+		await page.screenshot({ path: join(folder, 'failure-' + width + '-' + Number(hold) + '.png') })
+		process.exitCode = 1
+	} finally {
+		release()
+		await context.close()
+	}
+}
+// Programmatic clicks isolate the app's cost from touch aiming, the mobile
+// drawer entrance and the driver's polling interval. The real touch/desktop
+// links and network responses are exercised separately in replay().
+async function timing(width) {
+	assert.ok(!legacy && engine === 'chromium')
+	const { context, page, visit, ready, verify } = await start(width)
+	try {
+		await ready()
+		const cdp = await context.newCDPSession(page)
+		if (width < 760) await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 })
+		const targets = [
+			[
+				'/calendar',
+				'main .calendar-content .tracks, main .calendar-content .overview, main .calendar-content .agenda-list',
+			],
+			['/drive', 'main .drive-ui.browser .stage h2'],
+			['/projects/history', 'main .panel .stats + .chart [data-day],main .panel .chart [data-day]'],
+		]
+		for (const [path, selector] of targets) {
+			await visit(path)
+			await expect(page.locator(selector).first()).toBeVisible()
+		}
+		await page.evaluate(() => document.fonts.ready)
+		const counts = new Map()
+		page.on('request', (req) => {
+			const path = new URL(req.url()).pathname
+			if (routes.some(([, p]) => p === path)) counts.set(path, (counts.get(path) ?? 0) + 1)
+		})
+		const results = await page.evaluate(
+			async ({ targets, mobile }) => {
+				const frame = () => new Promise(requestAnimationFrame)
+				const results = []
+				const long = []
+				const profiler = new PerformanceObserver((entries) => {
+					for (const t of entries.getEntries()) long.push(t.duration)
+				})
+				profiler.observe({ type: 'longtask' })
+				const start = performance.now()
+				for (let turn = 0; turn < 20; turn++) {
+					for (const [path, selector] of targets) {
+						if (mobile) {
+							const menu = document.querySelector('[data-open-navigation]')
+							if (!menu?.getClientRects().length) throw new Error('No mobile navigation')
+							menu.click()
+							await frame()
+							await frame()
+						}
+						const nav = mobile ? 'dialog.side[open]' : '#rail'
+						const link = document.querySelector(nav + ' a[href="' + path + '"]')
+						if (!link || !link.getClientRects().length) throw new Error('Link missing')
+						const mounted = new Set()
+						const history = path === '/projects/history'
+						const watch = history
+							? new MutationObserver((entries) => {
+									for (const change of entries)
+										for (const child of change.addedNodes)
+											if (child instanceof Element) {
+												if (child.matches('button[data-day]')) mounted.add(child)
+												else if (child.childElementCount)
+													for (const cell of child.querySelectorAll('button[data-day]')) mounted.add(cell)
+											}
+								})
+							: undefined
+						watch?.observe(document.querySelector('main'), { childList: true, subtree: true })
+						const t = performance.now()
+						link.click()
+						let node
+						do {
+							await frame()
+							node = document.querySelector(selector)
+							if (performance.now() - t > 5000) throw new Error('No data frame ' + path)
+						} while (location.pathname !== path || !node?.getClientRects().length)
+						await frame()
+						const time = performance.now() - t
+						watch?.disconnect()
+						results.push({
+							turn,
+							path,
+							ms: Math.round(time),
+							live: history ? document.querySelectorAll('.chart button[data-day]').length : 0,
+							mounted: mounted.size,
+						})
+					}
+				}
+				await frame()
+				profiler.disconnect()
+				return { results, long, total: Math.round(performance.now() - start) }
+			},
+			{ targets, mobile: width < 760 },
+		)
+		for (const [path] of targets) {
+			const samples = results.results.filter((item) => item.path === path)
+			const sorted = samples.map((item) => item.ms).sort((a, b) => a - b)
+			const p = (q) => sorted[Math.ceil(q * sorted.length) - 1]
+			assert.equal(sorted.length, 20)
+			console.log(
+				'SAMPLE',
+				JSON.stringify({
+					width,
+					path,
+					n: sorted.length,
+					p50: p(0.5),
+					p95: p(0.95),
+					max: p(1),
+					live: Math.max(...samples.map((i) => i.live)),
+					mounted: Math.max(...samples.map((i) => i.mounted)),
+				}),
+			)
+		}
+		await writeFile(join(folder, 'timing-' + width + '.json'), JSON.stringify(results))
+		console.log(
+			'LONG',
+			JSON.stringify({
+				width,
+				count: results.long.length,
+				worst: Math.max(...results.long, 0),
+				total: results.total,
+				reads: [...counts],
+			}),
+		)
+		await visit('/ai')
+		await verify()
+		console.log('PASS', variant, width, '60 warm entries, intact chat')
+	} finally {
+		await context.close()
+	}
+}
+
+try {
+	if (process.env.APP_FLOW === 'page-timing') {
+		for (const width of [1440, 390]) await timing(width)
+	} else {
+		if (engine === 'chromium') for (const width of [1440, 390]) await replay(width)
+		for (const width of engine === 'chromium' ? [1440, 390] : [engine === 'webkit' ? 390 : 320]) {
+			await outage(width, false)
+			if (!legacy) await outage(width, true)
+		}
+	}
+} finally {
+	await browser.close()
+}
