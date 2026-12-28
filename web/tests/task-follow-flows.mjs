@@ -943,6 +943,116 @@ async function relatedDescription(recovery = false) {
 	}
 }
 
+async function duplicateRecovery() {
+	for (const width of [1440, 390]) {
+		const owner = await actor(width, 'reader')
+		const { p, press, shot, create, read, send } = owner
+		const { path } = await project(owner, 'Duplicate task records ' + width)
+		const original = await create(path + '/tasks', { title: 'Calibration tasks', description: '<p>Draft source</p>' })
+		const endpoint = taskPath(original)
+		const copy = endpoint + '/duplicate'
+		const copies = async () => (await read(endpoint)).related_tasks?.copiedto ?? []
+		const start = button(p, legacy ? 'Duplicate' : 'Duplicate task')
+		const neighbor = legacy ? null : await create(path + '/tasks', { title: 'Independent field notes' })
+		if (neighbor) await send(endpoint + '/relations', { method: 'POST', status: 201,
+			data: { relation_kind: 'related', other_task_id: neighbor.id } })
+		await openPage(p, base + endpoint, taskTitle(p, original))
+		await expect(start).toBeVisible()
+		if (legacy) {
+			const acknowledged = taskChange(p, copy, 'POST')
+			await press(start)
+			const result = await acknowledged
+			assert.equal(result.status(), 201)
+			const { duplicated_task: confirmed } = await result.json()
+			assert.equal(confirmed.project_id, original.project_id)
+			assert.notEqual(confirmed.id, original.id)
+			assert.match((await read(taskPath(confirmed))).description, /Draft source/)
+			await expect(p).toHaveURL(new RegExp(taskPath(confirmed) + '$'))
+			await shot('duplicate-legacy-receipt')
+			console.log(version, width, 'explicit task copy, actual 201, new independent record opens PASS')
+			await owner.ctx.close()
+			continue
+		}
+		const prior = await send(copy, { method: 'POST', status: 201 })
+		const priorId = (await prior.json()).duplicated_task.id
+		assert((await copies()).some((row) => row.id === priorId))
+		let writes = 0
+		let real
+		await p.route(match(copy), async (route) => {
+			if (route.request().method() !== 'POST' || ++writes !== 1) return route.continue()
+			const result = await route.fetch()
+			assert.equal(result.status(), 201)
+			real = (await result.json()).duplicated_task
+			return route.fulfill({ status: 503, json: { message: 'Proxy hid the completed response' } })
+		})
+		const dialog = p.getByRole('dialog', { name: 'Duplicate this task?' })
+		const submit = button(dialog, 'Duplicate')
+		await press(start)
+		const unconfirmed = taskChange(p, copy, 'POST')
+		await press(submit)
+		assert.equal((await unconfirmed).status(), 503)
+		await expect(dialog.getByRole('alert')).toBeVisible()
+		await expect(submit).toBeDisabled()
+		assert((await copies()).some((row) => row.id === real.id))
+		await press(button(dialog, 'Cancel'))
+		await p.evaluate(() => { window.copyRecoveryDocument = true })
+		await press(p.locator('.links').getByRole('button', { name: new RegExp(neighbor.title) }).first())
+		await expect(taskTitle(p, neighbor)).toBeVisible()
+		await press(start)
+		await expect(submit).toBeEnabled()
+		await press(button(dialog, 'Cancel'))
+		await press(p.locator('.links').getByRole('button', { name: new RegExp(original.title) }).first())
+		await expect(taskTitle(p, original)).toBeVisible()
+		assert.equal(await p.evaluate(() => window.copyRecoveryDocument), true)
+		await press(start)
+		if (observe === '1') {
+			await expect(submit).toBeEnabled()
+			await shot('duplicate-unconfirmed-reopened')
+			const repeated = taskChange(p, copy, 'POST')
+			await press(submit)
+			assert.equal((await repeated).status(), 201)
+			assert.equal((await copies()).length, 3)
+			assert.equal(writes, 2)
+			console.log(version, width, 'closing and reopening the unconfirmed action duplicated the same source again')
+			await owner.ctx.close()
+			continue
+		}
+		await expect(submit).toBeDisabled()
+		const check = button(dialog, 'Check for copies')
+		const task = match(endpoint)
+		let checks = 0
+		await p.route(task, (route) => {
+			if (route.request().method() === 'GET' && ++checks === 1)
+				return route.fulfill({ status: 503, json: { message: 'Read temporarily unavailable' } })
+			return route.continue()
+		})
+		await press(check)
+		await expect(dialog.getByRole('alert')).toContainText('Could not check for copies')
+		await expect(submit).toBeDisabled()
+		await press(check)
+		const available = dialog.locator('a[href="' + taskPath(real) + '"]')
+		await expect(available).toBeVisible()
+		await expect(dialog.locator('a[href="/tasks/' + priorId + '"]')).toBeVisible()
+		await expect(submit).toBeDisabled()
+		const page = owner.ctx.waitForEvent('page')
+		await press(available)
+		const opened = await page
+		await expect(opened).toHaveURL(new RegExp(taskPath(real) + '$'))
+		await opened.close()
+		assert.equal((await copies()).length, 2)
+		assert.equal(writes, 1)
+		await shot('duplicate-checked')
+		await press(button(dialog, 'Finish checking'))
+		await expect(dialog).toHaveCount(0)
+		assert.equal(writes, 1)
+		await press(start)
+		await expect(submit).toBeEnabled()
+		await press(button(dialog, 'Cancel'))
+		await owner.ctx.close()
+		console.log(version, width, 'unknown copy guarded across dialog reopen, 503 read retried, genuine linked copy opens, zero additional writes PASS')
+	}
+}
+
 try {
 	await {
 		subscription,
@@ -956,6 +1066,7 @@ try {
 		'routine-eligibility': routineEligibility,
 		'related-description': () => relatedDescription(),
 		'related-description-recovery': () => relatedDescription(true),
+		'duplicate-recovery': duplicateRecovery,
 	}[suite]()
 	assert.deepEqual(external, [])
 } finally {

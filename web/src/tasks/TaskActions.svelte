@@ -1,3 +1,8 @@
+<script module lang="ts">
+	import type { Session } from '../core/session'
+	const unconfirmedCopies = new WeakMap<Session, Set<number>>()
+</script>
+
 <script lang="ts">
 	import { shortcut } from '../board/shortcut'
 	import { onDestroy, onMount } from 'svelte'
@@ -5,7 +10,7 @@
 	import { CopyPlus, FolderInput, Trash2 } from '@lucide/svelte'
 	import { patchTasksRead, tasksDelete, tasksDuplicate, tasksRead } from '@sdk/sdk.gen'
 	import OnDemand from './OnDemand.svelte'
-	import { Failure, type Session } from '../core/session'
+	import { Failure } from '../core/session'
 	import { projectIndex } from '../core/projects'
 	import { checkTaskScope, revokeTaskRead } from '../core/taskAccess'
 	import { taskDeletionKey } from '../conversations/taskDeletion'
@@ -24,6 +29,9 @@
 	let busy = $state(false),
 		message = $state(''),
 		retryDelete = $state(false)
+	let checkingCopy = $state(false)
+	let reviewCopy = $state(false)
+	let copies = $state.raw<Array<{ id: number; title: string }> | null>(null)
 	let alive = true
 	let target = $state.raw<{
 		action: 'move' | 'delete' | 'duplicate'
@@ -61,12 +69,51 @@
 		}
 		chosen = dropped = 0
 		search = ''
+		copies = null
+		reviewCopy = action === 'duplicate' && (unconfirmedCopies.get(session)?.has(task.id) ?? false)
 		target = { action, id: task.id, project: task.project_id, title: task.title ?? '', updated: task.updated }
 	}
 	function cancel() {
-		if (busy) return
+		if (busy || checkingCopy) return
 		target = undefined
 		message = ''
+	}
+	async function checkCopies() {
+		const choice = target
+		if (!choice || !reviewCopy || busy || checkingCopy || !board.editableDetail(task)) return
+		checkingCopy = true
+		copies = null
+		message = ''
+		try {
+			const { data } = await tasksRead({
+				client: session.client,
+				path: { task: choice.id },
+				signal: session.signal,
+			})
+			session.check()
+			if (!alive || target !== choice || board.props.selection !== choice.id) return
+			checkTaskScope(session, data)
+			if (data.id !== choice.id || data.project_id !== choice.project) throw new TypeError('Task changed')
+			copies = (data.related_tasks?.copiedto ?? [])
+				.filter(
+					(item): item is typeof item & { id: number } => !!item.id && item.project_id === choice.project,
+				)
+				.sort((a, b) => b.id - a.id)
+				.map((item) => ({ id: item.id, title: item.title || '#' + item.id }))
+		} catch (error) {
+			if (!alive || target !== choice || session.signal.aborted) return
+			if (error instanceof Failure && [403, 404].includes(error.status)) revokeTaskRead(session, choice.id)
+			message = zh
+				? '无法核对副本。请确认任务仍可访问后再试。'
+				: 'Could not check for copies. Check your access and try again.'
+		} finally {
+			checkingCopy = false
+		}
+	}
+	function finishCopyReview() {
+		if (checkingCopy || copies === null || !target || !board.editableDetail(task)) return
+		unconfirmedCopies.get(session)?.delete(target.id)
+		cancel()
 	}
 	function deletionUnavailable(id: number, status: number) {
 		if (!alive || board.closed || board.props.selection !== id || session.signal.aborted) return
@@ -76,7 +123,14 @@
 		board.inform(label)
 	}
 	async function submit(next?: number) {
-		if (busy || !target || !board.editableDetail(task) || target.id !== task.id) return
+		if (
+			busy ||
+			!target ||
+			!board.editableDetail(task) ||
+			target.id !== task.id ||
+			(duplicating && reviewCopy)
+		)
+			return
 		const { id, updated, project, action } = target
 
 		if (action === 'move' && (!next || next === project || session.guest)) return
@@ -137,7 +191,13 @@
 				message = zh
 					? '无法确认操作结果。请重新打开任务核对状态。'
 					: 'Action unconfirmed. Reopen this task to check its status.'
-				if (action === 'delete' && alive && !session.signal.aborted) {
+				if (action === 'duplicate' && !session.signal.aborted) {
+					let ids = unconfirmedCopies.get(session)
+					if (!ids) unconfirmedCopies.set(session, (ids = new Set()))
+					ids.add(id)
+					reviewCopy = true
+					message = ''
+				} else if (action === 'delete' && alive && !session.signal.aborted) {
 					try {
 						const { data: current } = await tasksRead({
 							client: session.client,
@@ -180,7 +240,8 @@
 		const taskQuery = { queryKey: ['task', id], exact: true } as const
 		const keys = new Set(['task-image', 'task-reactions', 'comments', 'routine', 'routine-history'])
 		if (action === 'move') keys.add('task')
-		if (!duplicate) cache.removeQueries({ predicate: (q) => keys.has(String(q.queryKey[0])) && q.queryKey[1] === id })
+		if (!duplicate)
+			cache.removeQueries({ predicate: (q) => keys.has(String(q.queryKey[0])) && q.queryKey[1] === id })
 		if (action === 'delete') {
 			cache.setQueryData(taskDeletionKey(project, id), { project, task: id, deletedByUser: true })
 			await cache.cancelQueries(taskQuery)
@@ -258,10 +319,56 @@
 				kicker={'TASK / ' + target?.id}
 				{lang}
 				close={cancel}
-				locked={busy}
+				locked={busy || checkingCopy}
 			>
 				<strong>{target?.title}</strong>
-				{#if duplicating}
+				{#if duplicating && reviewCopy}
+					{#if checkingCopy}
+						<p role="status">{zh ? '正在核对已有副本…' : 'Checking for copies…'}</p>
+					{:else if !message && copies === null}
+						<p role="alert">
+							{zh
+								? '无法确认是否已创建副本。请先核对已有副本。'
+								: 'Could not confirm the copy. Check existing copies first.'}
+						</p>
+					{/if}
+					<button class="action" disabled={checkingCopy} onclick={checkCopies}>
+						{zh ? '核对已有副本' : 'Check for copies'}
+					</button>
+					{#if copies}
+						<p role="status">
+							{copies.length
+								? zh
+									? '以下是可见的关联副本，请核对。'
+									: 'Review these linked copies.'
+								: zh
+									? '未找到可见的关联副本。'
+									: 'No linked copies were found.'}
+						</p>
+						{#if copies.length}<ul>
+								{#each copies.slice(0, 10) as item (item.id)}<li>
+										{#if session.guest}
+											<button
+												class="action"
+												onclick={() => {
+													cancel()
+													board.props.onselect(item.id, true)
+												}}
+											>
+												{item.title} · #{item.id}
+											</button>
+										{:else}
+											<a href={'/tasks/' + item.id} target="_blank" rel="noopener noreferrer">
+												{item.title} · #{item.id}
+											</a>
+										{/if}
+									</li>{/each}
+							</ul>{/if}
+						{#if copies.length > 10}<small>
+								{zh ? '任务关系中可查看所有副本。' : 'See related tasks for all copies.'}
+							</small>{/if}
+					{/if}
+				{:else if duplicating}
 					<p>
 						{zh
 							? '将在当前项目创建未完成的任务，保留标签、负责人、时间和提醒。评论和打卡记录留在原任务中。'
@@ -341,10 +448,18 @@
 				{/if}
 				{#if message}<p role="alert">{message}</p>{/if}
 				{#snippet footer()}
-					<button class="action" onclick={cancel} disabled={busy}>{zh ? '取消' : 'Cancel'}</button>
+					<button class="action" onclick={cancel} disabled={busy || checkingCopy}>
+						{zh ? '取消' : 'Cancel'}
+					</button>
+					{#if duplicating && reviewCopy && copies !== null}
+						<button class="action" onclick={finishCopyReview}>{zh ? '结束核对' : 'Finish checking'}</button>
+					{/if}
 					<button
 						class={['action', { danger: target?.action === 'delete' }]}
-						disabled={busy || (!!message && !retryDelete) || (moving && !destination)}
+						disabled={busy ||
+							(!!message && !retryDelete) ||
+							(moving && !destination) ||
+							(duplicating && reviewCopy)}
 						onclick={() => submit(destination?.id)}
 					>
 						{#if duplicating}

@@ -20,6 +20,12 @@
 
 `task-related-final2` 的两种宽度退出 0。两版校验来源只写一次，实际 API 返回新正文，目标正文保持原内容。`task-related-recovery2` 在 390 触屏通过真实成功写入后遮挡回执的测试。待写状态收到第二次点击时只提交一次。回执丢失后页面留在原任务，草稿可读；取消离开后仍保留文本，读回确认服务端已保存一次。故障使用浏览器拦截，未触发公网。长时间编辑、跨浏览器及 Android 实机另验。
 
+## E131 复制任务的回执恢复
+
+`task-duplicate-before1` 和 `task-duplicate-after1` 的 Chromium 双版记录均退出 0。`.81` 在 1440 桌面与 390 触屏使用原复制入口，实际 201 并进入独立任务，新任务正文从服务端回读。修复前的候选先已有一个副本，再让一次真实复制的成功回执在浏览器变为 503。关闭并重开确认框后可以重新复制，真实产生第三个副本。
+
+候选复验从原任务到另一关联任务再返回，全程同一文档。邻任务复制仍可用，回到原任务继续阻止复制。第一次核对读取注入 503，重新核对成功显示两个真实已关联副本，可在独立标签页打开其中之一，始终未再请求写入。用户明确结束核对后才可开始新的复制操作。列表只表明关联关系，不将任一副本宣称为丢失的回执。`duplicate-checked-390.png` 和桌面截图在 `task-duplicate-after1/candidate/`。状态只存当前登录会话的页面内存，整页重载和多标签不会共享恢复状态；跨页写入幂等不在本轮范围内。
+
 ## 复验
 
 ```sh
@@ -31,3 +37,5 @@ tools/rewrite/lab run flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 \
 使用同一个已冻结构建时可依次指定 `recurrence`、`deletion`、`deletion-list`、`deletion-neighbor`、`routine`、`routine-board`、`routine-reset` 或 `routine-eligibility`，每次以全新证据目录运行。跨日用例创建临近重置的每日周期，等待两个服务使用各自真实时钟跨越边界。真实设备、外部推送、系统通知和长时间调度另验。同期写入保护、历史跨周期与链接角色沿用独立契约。 [ROUTINE-CHECKS.md](ROUTINE-CHECKS.md)
 
 关联任务使用 `related-description` 运行双版对照，使用 `related-description-recovery --version candidate` 单独核对候选的回执故障。
+
+复制任务使用 `duplicate-recovery`。修复前构建加 `--observe` 运行会实际验证重复复制的旧行为。复验使用冻结 `project-background-web2` 和 gate169，生产构建、Worker 类型、25 项单测和 Svelte 零错误零警告见 `project-background-build2`。

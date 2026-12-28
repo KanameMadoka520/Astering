@@ -17,7 +17,7 @@ def main():
     options.add_argument('suite', choices=('subscription', 'recurrence', 'deletion', 'deletion-list',
                                            'deletion-neighbor', 'routine', 'routine-board', 'routine-reset',
                                            'routine-eligibility', 'related-description',
-                                           'related-description-recovery'))
+                                           'related-description-recovery', 'duplicate-recovery'))
     options.add_argument('output', type=Path)
     options.add_argument('web', type=Path)
     options.add_argument('--version', choices=('both', 'legacy', 'candidate'), default='both')
