@@ -54,4 +54,4 @@ flock "$L/heavy.lock" nice -n15 ../tools/rewrite/lab run python3 -B ../tools/rew
 tools/rewrite/lab run python3 -Bu tools/rewrite/account_flow_devices.py account-flow-native-f account-flow-native-local 390 --native
 ```
 
-探针使用 Chromium 注入 WebMessage 门面，实际登录、任务读写和退出均经隔离服务器。模型设置指向未启动的回环端口，草稿无模型提交。1440 的 .81 遇到 `ERR_NETWORK_CHANGED` 后仅重试首次读取。两个版本均未连接实体 Android 或模拟器。`account-flow-native-build-f.exit` 和 `account-flow-native-type-f.exit` 均为 0，Svelte 类型检查为 0 错误、0 警告。
+探针使用 Chromium 注入 WebMessage 门面，实际登录、任务读写和退出均经隔离服务器。模型设置指向未启动的回环端口，草稿无模型提交。1440 的 .81 遇到 `ERR_NETWORK_CHANGED` 后仅重试首次读取。两个版本均未连接实体 Android 或模拟器。`account-flow-native-build-f.exit`、`account-flow-native-type-f.exit` 和 `account-flow-native-unit-f.exit` 均为 0，Svelte 类型检查为 0 错误、0 警告，Session 与原生桥的 21 项单测通过。
