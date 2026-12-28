@@ -101,6 +101,7 @@ export function attachPhoto(node: HTMLElement, session: Session, task: number, s
 						path: { task, attachment: id },
 						query: { size: 'xl' },
 						parseAs: 'blob',
+						cache: 'no-cache',
 						signal,
 					})
 					if (!(data instanceof Blob) || data.type !== 'image/jpeg') throw new Error('No preview')

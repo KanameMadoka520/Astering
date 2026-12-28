@@ -118,13 +118,14 @@ export function previewSize(
 
 // v3 size extends the v81 operation (its query type is never). Always use
 // the authenticated generated client and the original typed operation path.
+// The private preview validates on every HTTP cache reuse.
 export async function preview(
 	session: Session,
 	id: number,
 	signal: AbortSignal,
 	size: PreviewSize = previewSize(false),
 ) {
-	const options = { path: { file: id }, signal, parseAs: 'blob' as const }
+	const options = { path: { file: id }, signal, parseAs: 'blob' as const, cache: 'no-cache' as const }
 	if (size === 'sm') {
 		return (await drivePreview({ ...options, client: session.client })).data
 	}

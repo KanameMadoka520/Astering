@@ -217,16 +217,20 @@
 			{#if expired}<p class="stop" role="alert">
 					{zh ? '预览已到期，请重新核对。' : 'Preview expired. Review again.'}
 				</p>
-			{:else if ok.length && reviewed}<p class="expiry">
-					{zh ? '确认有效至' : 'Review valid until'}
-					{formatDate(new Date(reviewed.expires).toISOString(), lang, zone, true)} · {zone}
+			{:else if ok.length && reviewed}
+				{const validUntil = $derived(new Date(reviewed.expires).toISOString())}
+				<p class="expiry">
+					<span>{zh ? '确认有效至' : 'Review valid until'}</span>
+					<time datetime={validUntil}>{formatDate(validUntil, lang, zone, true)} · <bdi>{zone}</bdi></time>
 				</p>{/if}
 			{#if stage === 'confirm'}
 				<label class="statement">
 					<input type="checkbox" bind:this={first} bind:checked={answer} />
 					{zh
 						? '我已逐项核对，了解所选的 ' + ok.length + ' 项删除后无法恢复。'
-						: 'I reviewed these ' + ok.length + ' items and understand deletion is permanent.'}
+						: ok.length === 1
+							? 'I reviewed this item and understand deletion is permanent.'
+							: 'I reviewed these ' + ok.length + ' items and understand deletion is permanent.'}
 				</label>
 				<label class="proof">
 					{zh ? '输入 DELETE 确认' : 'Type DELETE to confirm'}<input
@@ -329,6 +333,9 @@
 	}
 	.expiry {
 		color: var(--muted);
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0 6px;
 	}
 	article {
 		display: grid;

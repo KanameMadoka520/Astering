@@ -71,11 +71,15 @@
 	let invalid = $state(false)
 	let signal = $derived(AbortSignal.any([lifetime.signal, session.signal]))
 	onMount(() => {
+		const leave = nav.guard(() => !busy)
 		name = item.file.name
 		category = item.category
 		pinned = item.pinned
 		void check()
-		return () => lifetime.abort()
+		return () => {
+			leave()
+			lifetime.abort()
+		}
 	})
 	async function check() {
 		access = undefined

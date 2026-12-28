@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte'
 	import { ArrowUpRight, ShieldCheck, Check } from '@lucide/svelte'
 	import type { Session } from '../core/session'
+	import type { Navigation } from '../core/navigation.svelte'
 	import type { Lang } from '../board/types'
 	import { suggestions, actions, batchEntries, explain, type Entry, type Action } from './model'
 	import { inspect, perform, type Result } from './batch'
@@ -9,6 +10,7 @@
 	import Modal from './Modal.svelte'
 	let {
 		session,
+		nav,
 		lang,
 		action,
 		items,
@@ -16,6 +18,7 @@
 		onclose,
 	}: {
 		session: Session
+		nav?: Navigation
 		lang: Lang
 		action: Action
 		items: Entry[]
@@ -38,6 +41,7 @@
 	let successful = $derived(results.filter((r) => r.step === 'ok').length)
 	let protectedCount = $derived(results.filter((r) => r.step === 'protected').length)
 	let locked = $derived(stage === 'sending')
+	$effect(() => nav?.guard(() => !locked))
 	let validCategory = $derived(Array.from(category.trim()).length <= 120)
 	let canSubmit = $derived(
 		stage === 'review' && validCategory && ready.length > 0 && (action !== 'trash' || confirmed),

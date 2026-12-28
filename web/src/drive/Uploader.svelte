@@ -4,6 +4,7 @@
 	import { driveUpload, taskAttachmentsUpload } from '@sdk/sdk.gen'
 	import type { TaskAttachment } from '@sdk/types.gen'
 	import type { Session } from '../core/session'
+	import type { Navigation } from '../core/navigation.svelte'
 	import type { Lang } from '../board/types'
 	import { encode } from './image'
 	import {
@@ -24,6 +25,7 @@
 		session,
 		files,
 		taskId,
+		nav,
 		onattached,
 		onclose,
 	}: {
@@ -31,6 +33,7 @@
 		session: Session
 		files: File[]
 		taskId?: number
+		nav?: Navigation
 		onattached?: (attachment: TaskAttachment) => void
 		onclose: (items: Entry[]) => void
 	} = $props()
@@ -58,6 +61,7 @@
 	let images = $derived(files.filter(imageInput).length)
 	let rows = $state<Outcome[]>([])
 	let completed = $derived(rows.flatMap((r) => (r?.item ? [r.item] : [])))
+	let unconfirmed = $derived(rows.some((r) => r?.error === 'unknown'))
 	let locked = $derived(stage === 'active')
 	const target = $derived({ session, taskId, files })
 	$effect(() => {
@@ -68,6 +72,17 @@
 	const lifetime = new AbortController()
 	let request: AbortController
 	onDestroy(() => lifetime.abort())
+	$effect(() =>
+		nav?.guard((leaving) => {
+			if (!locked || lifetime.signal.aborted || session.signal.aborted) return true
+			if (leaving) return false
+			return window.confirm(
+				zh
+					? '上传仍在进行。离开后请先在网盘核对当前文件，再决定是否重试。确定离开？'
+					: 'An upload is in progress. If you leave, check Drive for the current file before retrying. Leave?',
+			)
+		}),
+	)
 	function cancel() {
 		cancelled = true
 		request?.abort()
@@ -76,7 +91,7 @@
 		if (!locked) onclose(completed)
 	}
 	function leaving(e: BeforeUnloadEvent) {
-		if (locked) {
+		if (!nav && locked) {
 			e.preventDefault()
 			e.returnValue = true
 		}
@@ -221,7 +236,7 @@
 		</div>
 	{:else if stage === 'review'}
 		<p class="notice" role="status">
-			{zh ? '已上传' : 'Uploaded'}
+			{unconfirmed ? (zh ? '已确认上传' : 'Confirmed uploads') : zh ? '已上传' : 'Uploaded'}
 			{rows.filter((r) => r?.item || r?.attachment).length} / {files.length}
 			{#if cancelled}
 				· {zh ? '已停止后续上传。' : 'Remaining uploads stopped.'}{/if}

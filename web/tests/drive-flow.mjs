@@ -1,0 +1,973 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { chromium, firefox, webkit, expect as baseExpect } from '@playwright/test'
+
+const {
+	LAB_ORIGIN: origin,
+	LAB_DATABASE: database,
+	DRIVE_EVIDENCE: output,
+	DRIVE_VERSION: version,
+	DRIVE_SUITE: suite,
+	SYNTHETIC_LAB_LOGIN: password,
+	ENGINE: engine,
+} = process.env
+assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/)
+assert.match(database, /^rehearsal_[0-9a-f]{12}_b$/)
+assert.ok(output && password && !process.env.DATABASE_URL)
+const legacy = version === 'legacy'
+const headed = process.env.DRIVE_HEADED === '1'
+const expect = baseExpect.configure({ timeout: 12_000 })
+const browser = await { chromium, firefox, webkit }[engine].launch({
+	executablePath: process.env.BROWSER_PATH,
+	headless: !headed,
+	...(engine === 'chromium' && {
+		args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'],
+	}),
+})
+const button = (root, name) => root.getByRole('button', { name, exact: true })
+const fixture = (name, buffer = Buffer.from('Synthetic Drive record: ' + name), mimeType = 'text/plain') => ({
+	name,
+	buffer,
+	mimeType,
+})
+const picture = fixture(
+	'private-field-photograph.png',
+	await readFile(new URL('../../frontend/tests/fixtures/image-blue.png', import.meta.url)),
+	'image/png',
+)
+const interrupted = new WeakMap()
+
+async function actor(username, width = 390, height = 844) {
+	const context = await browser.newContext({
+		locale: 'en-US',
+		viewport: { width, height },
+		reducedMotion: 'reduce',
+		serviceWorkers: 'block',
+		hasTouch: width < 600,
+		isMobile: width < 600 && engine !== 'firefox',
+	})
+	const external = new Set()
+	context.on('request', (request) => {
+		const url = new URL(request.url())
+		if (!['blob:', 'data:'].includes(url.protocol) && url.origin !== origin) external.add(url.origin)
+	})
+	if (!['cache', 'taskcache'].includes(suite))
+		await context.route('**/*', (route) => {
+			const url = new URL(route.request().url())
+			return url.origin === origin || ['blob:', 'data:'].includes(url.protocol)
+				? route.continue()
+				: route.abort()
+		})
+	const login = await context.request.post(origin + '/api/v2/login', { data: { username, password } })
+	assert.equal(login.status(), 200, 'synthetic account sign-in')
+	const { token } = await login.json()
+	assert.ok(token)
+	if (legacy)
+		await context.addInitScript(
+			({ origin, token }) => {
+				localStorage.setItem('API_URL', origin)
+				if (!sessionStorage.getItem('drive-test-account')) {
+					localStorage.setItem('token', token)
+					sessionStorage.setItem('drive-test-account', 'ready')
+				}
+			},
+			{ origin, token },
+		)
+	const page = await context.newPage()
+	page.setDefaultTimeout(13_000)
+	const errors = []
+	page.on('pageerror', (error) => errors.push(error.name))
+	page.on('requestfailed', (request) => {
+		if (request.failure()?.errorText.includes('ERR_NETWORK_CHANGED'))
+			interrupted.set(page, (interrupted.get(page) ?? 0) + 1)
+	})
+	async function request(path, data, method, status = 200, headers = {}) {
+		const response = await context.request.fetch(origin + '/api/v2' + path, {
+			method: method ?? (data === undefined ? 'GET' : 'POST'),
+			headers: { authorization: 'Bearer ' + token, ...headers },
+			data,
+			maxRedirects: 0,
+		})
+		assert.ok([status].flat().includes(response.status()), `${path} status ${response.status()}`)
+		return response
+	}
+	async function upload(file) {
+		const response = await context.request.post(origin + '/api/v2/drive/files', {
+			headers: { authorization: 'Bearer ' + token },
+			multipart: { file },
+		})
+		assert.equal(response.status(), 200, 'synthetic Drive upload')
+		return response.json()
+	}
+	const call = async (...args) => (await request(...args)).json()
+	const list = (name, trash = false) => call('/drive/files?' + new URLSearchParams({ search: name, trash }))
+	const mutate = (file, action, changes = {}) =>
+		call('/drive/files/' + file.file_id, { revision: file.revision, action, ...changes }, 'PATCH')
+	await request('/user/settings/general', { language: 'en' }, 'PATCH', [200, 204], {
+		'content-type': 'application/merge-patch+json',
+	})
+	return { context, page, errors, external, token, request, call, upload, mutate, list }
+}
+
+async function visit(page, path) {
+	for (let attempt = 1; attempt <= 3; attempt++) {
+		const before = interrupted.get(page) ?? 0
+		let retry = false
+		try {
+			await page.goto(origin + path)
+		} catch (error) {
+			if (!error.message.includes('ERR_NETWORK_CHANGED')) throw error
+			retry = true
+		}
+		if (!retry && (interrupted.get(page) ?? 0) === before) return
+		console.log(version, 'ERR_NETWORK_CHANGED during read navigation', attempt)
+		await page.waitForTimeout(500 * attempt)
+	}
+	throw new Error('Loopback navigation repeatedly interrupted by host network changes')
+}
+
+const drive = (page) => page.locator(legacy ? '.drive-browser' : '.drive-ui.browser')
+const cards = (page) => drive(page).locator(legacy ? '.drive-card' : '[data-file]')
+const search = (page) => drive(page).getByRole('searchbox')
+const row = (page, name) => cards(page).filter({ hasText: name })
+const trash = (page) => button(drive(page), legacy ? 'Recycle bin' : 'Trash')
+const modal = (page) => page.getByRole('dialog')
+const command = (page, name) => button(modal(page), name)
+
+async function shot(page, name) {
+	await page.evaluate(() => document.fonts.ready)
+	const overflow = await page.evaluate(() => {
+		const containers = [
+			document.documentElement,
+			...document.querySelectorAll('.drive-ui.browser, .storage-ui'),
+		]
+		return Math.max(...containers.map((item) => item.scrollWidth - item.clientWidth))
+	})
+	assert.ok(overflow <= 1, `${name} overflows by ${overflow}px`)
+	await page.screenshot({ path: join(output, name + '.png'), animations: 'disabled' })
+}
+
+async function idle(page, selector) {
+	const root = page.locator(selector).first()
+	await expect(root).toBeVisible()
+	const repeating = await root.evaluate(
+		(el) =>
+			el
+				.getAnimations({ subtree: true })
+				.filter((animation) => animation.effect?.getTiming().iterations === Infinity).length,
+	)
+	assert.equal(repeating, 0)
+}
+
+async function decoded(image) {
+	await expect(image).toBeVisible()
+	await expect(image).toHaveAttribute('src', /^blob:/)
+	await expect.poll(() => image.evaluate((img) => img.complete && img.naturalWidth > 0)).toEqual(true)
+}
+
+async function watchHTTP({ page, context }, path) {
+	assert.equal(engine, 'chromium', 'Browser HTTP revalidation evidence requires CDP')
+	const cdp = await context.newCDPSession(page)
+	await cdp.send('Network.enable')
+	await cdp.send('Network.setCacheDisabled', { cacheDisabled: false })
+	const facts = new Map()
+	const byId = (id) => {
+		if (!facts.has(id)) facts.set(id, {})
+		return facts.get(id)
+	}
+	const header = (headers, key) => Object.entries(headers).find(([name]) => name.toLowerCase() === key)?.[1]
+	const calls = () => [...facts.values()].filter((item) => path(item.path) && item.method === 'GET')
+	cdp.on('Network.requestWillBeSent', ({ requestId, request }) => {
+		Object.assign(byId(requestId), { path: new URL(request.url).pathname, method: request.method })
+	})
+	cdp.on('Network.requestWillBeSentExtraInfo', ({ requestId, headers }) => {
+		byId(requestId).ifNoneMatch = header(headers, 'if-none-match')
+	})
+	cdp.on('Network.responseReceivedExtraInfo', ({ requestId, headers, statusCode }) => {
+		Object.assign(byId(requestId), {
+			status: statusCode,
+			etag: header(headers, 'etag'),
+			cache: header(headers, 'cache-control'),
+			vary: header(headers, 'vary'),
+		})
+	})
+	return calls
+}
+
+async function cache(owner) {
+	const { page } = owner
+	const member = await actor('reader')
+	const file = await owner.upload(picture)
+	const path = '/api/v2/drive/files/' + file.file_id + '/preview'
+	const calls = await watchHTTP(owner, (url) => url === path)
+	await visit(page, '/drive')
+	const thumbnail = row(page, picture.name).locator('img')
+	await decoded(thumbnail)
+	await expect.poll(() => calls().some((item) => item.status === 200 && item.etag)).toBe(true)
+	const first = calls().find((item) => item.status === 200)
+	assert.match(first.cache, /private/)
+	assert.match(first.cache, /no-cache/)
+	assert.match(first.vary, /authorization/i)
+	assert.match(first.vary, /cookie/i)
+	if (legacy) await visit(page, '/drive')
+	else {
+		// Leaving the Drive releases its in-memory previews while preserving
+		// the current document's Authorization value for HTTP revalidation.
+		await button(page, 'Storage').click()
+		await expect(page.getByRole('heading', { name: 'Storage', exact: true })).toBeVisible()
+		await expect(thumbnail).toHaveCount(0)
+		await page.evaluate(() => history.back())
+		await expect(page).toHaveURL(origin + '/drive')
+	}
+	await decoded(thumbnail)
+	await expect
+		.poll(() =>
+			calls()
+				.filter((item) => item.status === 304)
+				.map((item) => item.ifNoneMatch),
+		)
+		.toContain(first.etag)
+	await shot(page, 'owner-preview-390')
+	const read = (url, token, etag) =>
+		page.evaluate(
+			async ({ url, token, etag }) => {
+				const headers = {}
+				if (token) headers.Authorization = 'Bearer ' + token
+				if (etag) headers['If-None-Match'] = etag
+				const response = await fetch(url, { credentials: 'include', headers })
+				const body = await response.blob()
+				return { status: response.status, cache: response.headers.get('Cache-Control'), type: body.type }
+			},
+			{ url, token, etag },
+		)
+	const metadata = await read('/api/v2/user', owner.token)
+	assert.equal(metadata.status, 200)
+	assert.match(metadata.cache, /no-store/)
+	assert.match(metadata.type, /json/)
+	const unauthorized = await read(path, member.token, first.etag)
+	assert.ok([403, 404].includes(unauthorized.status))
+	assert.doesNotMatch(unauthorized.type, /image/)
+	if (legacy) {
+		await page.evaluate((token) => localStorage.setItem('token', token), member.token)
+		await visit(page, '/drive')
+	} else {
+		const formerURL = await thumbnail.getAttribute('src')
+		await page.evaluate(() => {
+			window.driveCacheDocument = true
+		})
+		await page.locator('.identity').click()
+		await button(page, 'Remember and switch').click()
+		await page.locator('input[autocomplete=username]').fill('reader')
+		await page.locator('#password').fill(password)
+		await button(page, 'Sign in').click()
+		await expect(page.locator('.identity')).toBeVisible()
+		assert.equal(await page.evaluate(() => window.driveCacheDocument), true)
+		const formerImageExists = await page.evaluate(async (url) => {
+			try {
+				return (await fetch(url)).ok
+			} catch {
+				return false
+			}
+		}, formerURL)
+		assert.equal(formerImageExists, false)
+		await visit(page, '/drive')
+	}
+	await expect(trash(page)).toBeVisible()
+	await expect(row(page, picture.name)).toHaveCount(0)
+	const switched = await read(path, member.token, first.etag)
+	assert.ok([403, 404].includes(switched.status))
+	assert.doesNotMatch(switched.type, /image/)
+	const persisted = await page.evaluate(async (path) => {
+		if (!('caches' in window)) return false
+		return !!(await caches.match(new URL(path, location.origin), { ignoreSearch: true, ignoreVary: true }))
+	}, path)
+	assert.equal(persisted, false)
+	await shot(page, 'switched-account-390')
+	assert.equal(member.external.size, 0)
+	await member.context.close()
+	console.log(
+		version,
+		'private preview 200 → 304; revalidation after switching denied with status',
+		switched.status,
+	)
+}
+
+async function expectVisibleUpload(page, name) {
+	const input = drive(page).locator('input[type=file]')
+	await expect(input).toHaveCount(1)
+	await input.setInputFiles(fixture(name))
+	if (!legacy) {
+		await command(page, 'Start upload').click()
+		await expect(modal(page).getByRole('status')).toContainText('Uploaded 1 / 1')
+		await command(page, 'Done').click()
+	}
+	await expect(row(page, name)).toBeVisible()
+	await expect(search(page)).toHaveValue('')
+}
+
+async function browse(owner) {
+	const { page } = owner
+	await owner.upload(picture)
+	await visit(page, '/drive')
+	await expect(row(page, picture.name)).toBeVisible()
+	await page.setViewportSize({ width: 320, height: 760 })
+	await decoded(row(page, picture.name).locator('img'))
+	await shot(page, 'drive-assets-320')
+	await page.evaluate(() => {
+		window.driveFlowDocument = true
+	})
+	if (legacy) await search(page).fill('missing-survey-area')
+	else {
+		await drive(page).evaluate((panel) => {
+			const query = panel.querySelector('input[type=search]')
+			query.value = 'missing-survey-area'
+			query.dispatchEvent(new Event('input', { bubbles: true }))
+			const input = panel.querySelector('input[type=file]')
+			const transfer = new DataTransfer()
+			transfer.items.add(new File(['A staged upload'], 'staged-during-search.txt', { type: 'text/plain' }))
+			input.files = transfer.files
+			input.dispatchEvent(new Event('change', { bubbles: true }))
+		})
+		// Debounced search must not discard a file selected during the same interaction.
+		await page.waitForTimeout(500)
+		await expect(command(page, 'Start upload')).toBeVisible()
+		await command(page, 'Cancel').click()
+		assert.equal((await owner.list('staged-during-search.txt')).total, 0)
+	}
+	await expect(cards(page)).toHaveCount(0)
+	await expectVisibleUpload(page, 'selected-from-search.txt')
+	await trash(page).click()
+	await expect(cards(page)).toHaveCount(0)
+	await shot(page, 'drive-trash-320')
+	if (!legacy && (await drive(page).locator('input[type=file]').count())) {
+		await drive(page).locator('input[type=file]').setInputFiles(fixture('cancel-from-trash.txt'))
+		await command(page, 'Cancel').click()
+		await expect(page.getByText('Trash is empty', { exact: true })).toBeVisible()
+		assert.equal((await owner.list('cancel-from-trash.txt')).total, 0)
+	}
+	await expectVisibleUpload(page, 'selected-from-trash.txt')
+	assert.equal(await page.evaluate(() => window.driveFlowDocument), true)
+	for (const name of ['selected-from-search.txt', 'selected-from-trash.txt'])
+		assert.equal((await owner.list(name)).total, 1)
+	await idle(page, legacy ? '.drive-browser' : '.drive-ui.browser')
+	await owner.request('/user/settings/general', { language: 'zh-CN' }, 'PATCH', [200, 204], {
+		'content-type': 'application/merge-patch+json',
+	})
+	await visit(page, '/drive')
+	await expect(page.getByRole('heading', { name: '我的网盘', exact: true })).toBeVisible()
+	await shot(page, 'drive-assets-zh-320')
+	console.log(version, 'uploads from search and Trash found in the Drive without loading another document')
+}
+
+async function selectPage(page) {
+	await button(page, legacy ? 'Select files' : 'Select').click()
+	await button(page, legacy ? 'Select current page' : 'Select page').click()
+}
+
+async function recycleSelection(page, count) {
+	await button(page, legacy ? 'Move selected to recycle bin' : 'Move to trash').click()
+	const confirm = legacy
+		? command(page, 'Apply to eligible files')
+		: command(page, 'Confirm Move to trash · ' + count)
+	await expect(confirm).toBeDisabled()
+	await modal(page).getByRole('checkbox').check()
+	await confirm.click()
+}
+
+async function batch(owner) {
+	const { page } = owner
+	const duplicateA = fixture('repeat-report.txt', Buffer.from('weather report A'))
+	const duplicateB = fixture('repeat-report.txt', Buffer.from('weather report B'))
+	const first = await owner.upload(duplicateA)
+	const second = await owner.upload(duplicateB)
+	assert.notEqual(first.file_id, second.file_id)
+	// Use a category to identify one of the two same-name records.
+	const category = 'Survey archive'
+	const edited = await owner.mutate(second, 'edit', { name: duplicateB.name, category, pinned: false })
+	const witness = await owner.upload(fixture('survey-archive-index.txt'))
+	await owner.mutate(witness, 'edit', { name: witness.file.name, category, pinned: true })
+	const categoryQuery = '/drive?category=' + encodeURIComponent(category)
+	await visit(page, legacy ? '/drive' : categoryQuery)
+	if (legacy) await drive(page).locator('select').first().selectOption({ label: category })
+	await expect(cards(page)).toHaveCount(2)
+	await expect(row(page, duplicateA.name)).toHaveCount(1)
+	await button(page, legacy ? 'Select files' : 'Select').click()
+	const chosen = row(page, duplicateB.name)
+	if (legacy) {
+		await chosen.locator('.drive-preview').click()
+		await expect(chosen).toHaveClass(/is-selected/)
+	} else await chosen.click()
+	await recycleSelection(page, 1)
+	const result = legacy
+		? modal(page).locator('.drive-batch-review[data-stage=results]')
+		: modal(page).getByRole('status').filter({ hasText: 'Done 1 / 1' })
+	await expect(result).toBeVisible()
+	await shot(page, 'duplicate-recycled-390')
+	await command(page, legacy ? 'Close' : 'Done')
+		.last()
+		.click()
+	const copies = await owner.list(duplicateA.name)
+	assert.equal(copies.total, 1)
+	assert.equal(copies.files[0].file_id, first.file_id)
+	assert.equal((await owner.list(duplicateA.name, true)).files[0].file_id, edited.file_id)
+	const originalA = await owner.request('/drive/files/' + first.file_id + '/download')
+	assert.deepEqual(await originalA.body(), duplicateA.buffer)
+	await visit(page, '/drive')
+	await trash(page).click()
+	await expect(row(page, duplicateB.name)).toBeVisible()
+	await selectPage(page)
+	await button(page, legacy ? 'Restore selected' : 'Restore').click()
+	await command(page, legacy ? 'Apply to eligible files' : 'Confirm Restore · 1').click()
+	await expect(result).toBeVisible()
+	await command(page, legacy ? 'Close' : 'Done')
+		.last()
+		.click()
+	assert.equal((await owner.list(duplicateA.name)).total, 2)
+	const originalB = await owner.request('/drive/files/' + second.file_id + '/download')
+	assert.deepEqual(await originalB.body(), duplicateB.buffer)
+
+	for (let index = 1; index <= 61; index++) await owner.upload(fixture('paginated-record-' + index + '.txt'))
+	await visit(page, '/drive')
+	const searched = page.waitForResponse(
+		(response) => new URL(response.url()).searchParams.get('search') === 'paginated-record-',
+	)
+	await search(page).fill('paginated-record-')
+	await searched
+	await expect(cards(page)).toHaveCount(60)
+	await selectPage(page)
+	await expect(drive(page).getByText(legacy ? '60 selected' : /Selected\s+60 \/ 60/)).toBeVisible()
+	await button(page, legacy ? 'Next' : 'Next page').click()
+	await expect(cards(page)).toHaveCount(1)
+	await expect(button(page, legacy ? 'Select files' : 'Select')).toBeVisible()
+	await selectPage(page)
+	await recycleSelection(page, 1)
+	await expect(result).toBeVisible()
+	await shot(page, 'last-page-result-390')
+	await command(page, legacy ? 'Close' : 'Done')
+		.last()
+		.click()
+	await expect(cards(page)).toHaveCount(60)
+	console.log(
+		version,
+		'same-name originals recycle and restore independently; final page result remains before page correction',
+	)
+}
+
+async function categories(owner) {
+	const { page } = owner
+	const categoryName = (index) => 'Archive shelf ' + String(index).padStart(3, '0')
+	for (let index = 1; index <= 97; index++) {
+		const file = await owner.upload(fixture('inventory-unit-' + index + '.txt'))
+		await owner.mutate(file, 'edit', { name: file.file.name, category: categoryName(index), pinned: false })
+	}
+	await page.setViewportSize({ width: 320, height: 760 })
+	await visit(page, '/drive')
+	await expect(cards(page)).toHaveCount(60)
+	const label = categoryName(97)
+	const closing = button(page, 'Choose category')
+	if (legacy) {
+		const select = drive(page).locator('select').first()
+		await expect(select.locator('option')).toHaveCount(98)
+		await select.selectOption({ label })
+	} else {
+		await closing.click()
+		await expect(modal(page).getByRole('button', { name: /^Archive shelf/ })).toHaveCount(40)
+		await expect(modal(page).getByRole('button', { name: label })).toHaveCount(0)
+		await shot(page, 'category-index-320')
+		await page.keyboard.press('Escape')
+		await expect(modal(page)).toHaveCount(0)
+		await expect(closing).toBeFocused()
+		await closing.press('Enter')
+		const searchCategory = modal(page).getByRole('searchbox')
+		await searchCategory.fill(label)
+		await expect(modal(page).getByRole('button', { name: /^Archive shelf/ })).toHaveCount(1)
+		await searchCategory.press('Enter')
+		await expect(modal(page)).toHaveCount(0)
+	}
+	await expect(row(page, 'inventory-unit-97.txt')).toBeVisible()
+	await expect(cards(page)).toHaveCount(1)
+	await shot(page, 'category-filtered-320')
+	console.log(version, 'category index finds the last shelf and narrows the Drive to its single file')
+}
+
+async function attachedTask(owner) {
+	const project = await owner.call('/projects', { title: 'Field equipment records' }, 'POST', [200, 201])
+	const title = 'Harbor survey photographs'
+	const task = await owner.call('/projects/' + project.id + '/tasks', { title }, 'POST', [200, 201])
+	const file = await owner.upload(picture)
+	const original = '/drive/files/' + file.file_id
+	const attachment = await owner.call(original + '/attach', { task_id: task.id, revision: file.revision })
+	const taskPath = '/tasks/' + task.id
+	const sharedFile = taskPath + '/attachments/' + attachment.id
+	const bodyText = 'Survey findings and handover notes stay here.'
+	const description = `<p>${bodyText}</p><p><img src="${origin}/api/v2${sharedFile}" alt="Harbor study photo"></p>`
+	const patch = (data) =>
+		owner.call(taskPath, data, 'PATCH', 200, {
+			'content-type': 'application/json-patch+json',
+		})
+	await patch([
+		{ op: 'replace', path: '/description', value: description },
+		{ op: 'replace', path: '/cover_image_attachment_id', value: attachment.id },
+	])
+	return { project, title, task, taskPath, bodyText, attachment, sharedFile, file, original, patch }
+}
+
+async function taskcache(owner) {
+	const { project, taskPath, sharedFile, bodyText, title } = await attachedTask(owner)
+	const member = await actor('reader')
+	const { page } = member
+	const grant = '/projects/' + project.id + '/users'
+	await owner.request(grant, { username: 'reader', permission: 0 }, 'POST', [200, 201])
+	const target = '/api/v2' + sharedFile + (legacy ? '' : '/preview')
+	const calls = await watchHTTP(member, (url) => url === target)
+	const photo = page
+		.locator(legacy ? '.tiptap__task-description' : '.task-body')
+		.filter({ hasText: bodyText })
+		.locator('img')
+	await visit(page, taskPath)
+	await decoded(photo)
+	await expect.poll(() => calls().some((item) => item.status === 200 && item.etag)).toBe(true)
+	const first = calls().find((item) => item.status === 200 && item.etag)
+	assert.match(first.cache, /private.*no-cache|no-cache.*private/)
+	assert.match(first.vary, /authorization/i)
+	assert.match(first.vary, /cookie/i)
+	if (legacy) await visit(page, taskPath)
+	else {
+		// Moving to another view tears down the body and its object URL, but
+		// retains the browser's HTTP cache and the current bearer.
+		await button(page, 'Close').first().click()
+		await expect(photo).toHaveCount(0)
+		await page.getByText(title, { exact: true }).first().click()
+	}
+	await decoded(photo)
+	await expect
+		.poll(() =>
+			calls()
+				.filter((item) => item.status === 304)
+				.map((item) => item.ifNoneMatch),
+		)
+		.toContain(first.etag)
+	await shot(page, 'authorized-task-preview-390')
+	const formerURL = await photo.getAttribute('src')
+	const background = !legacy && headed ? await member.context.newPage() : undefined
+	if (background) {
+		await background.bringToFront()
+		await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe('hidden')
+	}
+	await owner.request(grant + '/reader', undefined, 'DELETE', [200, 204])
+	const forbidden = await page.evaluate(
+		async ({ path, token, etag }) => {
+			const response = await fetch(path, {
+				headers: { Authorization: 'Bearer ' + token, 'If-None-Match': etag },
+			})
+			return { status: response.status, type: response.headers.get('Content-Type') }
+		},
+		{ path: target + (legacy ? '' : '?size=xl'), token: member.token, etag: first.etag },
+	)
+	assert.ok([403, 404].includes(forbidden.status))
+	assert.doesNotMatch(forbidden.type, /image/)
+	if (!legacy) {
+		const denial = page.waitForResponse(
+			(response) =>
+				new URL(response.url()).pathname === '/api/v2' + taskPath && [403, 404].includes(response.status()),
+		)
+		if (background) await page.bringToFront()
+		// Headless Chromium keeps both tabs visible. Exercise the same
+		// foreground revalidation handler without replacing this document.
+		else await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+		await denial
+		await background?.close()
+	} else await visit(page, taskPath)
+	await expect(photo).toHaveCount(0)
+	await expect(page.getByText(bodyText, { exact: true })).toHaveCount(0)
+	if (!legacy) {
+		const formerImageExists = await page.evaluate(async (url) => {
+			try {
+				return (await fetch(url)).ok
+			} catch {
+				return false
+			}
+		}, formerURL)
+		assert.equal(formerImageExists, false)
+	}
+	await shot(page, 'revoked-task-preview-390')
+	assert.equal(member.external.size, 0)
+	await member.context.close()
+	console.log(
+		version,
+		'task body thumbnail revalidated, then its valid ETag was refused after access was revoked',
+	)
+}
+
+async function storage(owner) {
+	const { page } = owner
+	const protectedItem = await attachedTask(owner)
+	const disposable = fixture('disposable-survey-copy.txt', Buffer.from('Temporary survey notes'))
+	const removable = await owner.upload(disposable)
+	const current = (await owner.list(picture.name)).files[0]
+	const retained = await owner.mutate(current, 'trash', { confirm: true })
+	const check = (name) =>
+		page.getByRole('checkbox', {
+			name: legacy ? 'Select ' + name : name,
+			exact: true,
+		})
+	const review = () => button(page, legacy ? 'Review cleanup' : 'Review').click()
+	const expectTrash = async (item) =>
+		assert.equal((await owner.list(item.file.name, true)).files[0]?.file_id, item.file_id)
+	await page.setViewportSize({ width: 320, height: 760 })
+	await visit(page, '/user/settings/storage')
+	await expect(page.getByRole('heading', { name: 'Storage', exact: true })).toBeVisible()
+	await page.evaluate(() => {
+		window.driveFlowDocument = true
+	})
+	await expect(check(disposable.name)).toBeEnabled()
+	await shot(page, 'storage-inventory-320')
+	if (!legacy) {
+		const breakdown = button(page, 'Breakdown')
+		await expect(breakdown).toHaveAttribute('aria-expanded', 'false')
+		await breakdown.click()
+		await expect(breakdown).toHaveAttribute('aria-expanded', 'true')
+		await expect(page.getByText('Share of measured usage')).toBeVisible()
+		await shot(page, 'storage-breakdown-320')
+		await breakdown.click()
+		await expect(page.getByText('Share of measured usage')).toBeHidden()
+	}
+	await check(disposable.name).focus()
+	await check(disposable.name).press('Space')
+	await expect(check(disposable.name)).toBeChecked()
+	await check(disposable.name).press('Space')
+	await expect(check(disposable.name)).not.toBeChecked()
+	await check(disposable.name).press('Space')
+	await review()
+	await command(page, legacy ? 'Confirm cleanup' : 'Confirm cleanup · 1').click()
+	await expect(
+		modal(page).getByText(legacy ? /Processed 1 of 1 requests/ : /^Completed$/, { exact: !legacy }),
+	).toBeVisible()
+	await command(page, legacy ? 'Close' : 'Done')
+		.last()
+		.click()
+	await expectTrash(removable)
+	await page.getByLabel(legacy ? 'What to clean up' : 'Action', { exact: true }).selectOption('purge')
+	if (legacy) await page.getByLabel('Location', { exact: true }).selectOption('trash')
+	await check(disposable.name).check()
+	await check(picture.name).check()
+	await review()
+	await expect(modal(page).getByText(/Still in use/)).toBeVisible()
+	await expect(
+		modal(page)
+			.getByRole(legacy ? 'link' : 'button', { name: new RegExp(protectedItem.title) })
+			.first(),
+	).toBeVisible()
+	await shot(page, 'storage-protected-review-320')
+	await command(page, legacy ? 'Continue to confirmation' : 'Review deletion · 1').click()
+	const erase = command(page, legacy ? 'Delete permanently' : 'Delete permanently · 1')
+	const confirmation = modal(page).getByRole('checkbox')
+	const typed = modal(page).getByLabel('Type DELETE to confirm')
+	await expect(erase).toBeDisabled()
+	await confirmation.check()
+	await typed.fill('DELETE')
+	await expect(erase).toBeEnabled()
+	await command(page, legacy ? 'Back to review' : 'Back').click()
+	await expectTrash(removable)
+	await command(page, legacy ? 'Continue to confirmation' : 'Review deletion · 1').click()
+	await expect(confirmation).not.toBeChecked()
+	await expect(typed).toHaveValue('')
+	await expect(erase).toBeDisabled()
+	await shot(page, 'storage-confirm-deletion-320')
+	await confirmation.check()
+	await typed.fill('DELETE')
+	await erase.click()
+	await expect(
+		modal(page).getByText(legacy ? /Processed 1 of 1 requests/ : /^Completed$/, { exact: !legacy }),
+	).toBeVisible()
+	await expect(
+		modal(page)
+			.getByText(new RegExp(disposable.buffer.length + ' B'))
+			.first(),
+	).toBeVisible()
+	await command(page, legacy ? 'Close' : 'Done')
+		.last()
+		.click()
+	await expect(check(disposable.name)).toHaveCount(0)
+	await expect(check(picture.name)).toBeVisible()
+	await expectTrash(retained)
+	await owner.request('/drive/files/' + removable.file_id + '/download', undefined, 'GET', 404)
+	assert.deepEqual(await (await owner.request(protectedItem.sharedFile)).body(), picture.buffer)
+	assert.deepEqual(await (await owner.request(protectedItem.original + '/download')).body(), picture.buffer)
+	assert.equal(await page.evaluate(() => window.driveFlowDocument), true)
+	await page.setViewportSize({ width: 1440, height: 900 })
+	await shot(page, 'storage-after-1440')
+	await idle(page, legacy ? '[data-cy=storage-files]' : '.storage-ui')
+	console.log(
+		version,
+		'storage retains referenced trash, prevents accidental purge, and reclaims only verified bytes',
+	)
+	if (!legacy) await storageAcknowledgement(owner)
+}
+
+async function storageAcknowledgement(owner) {
+	const { page } = owner
+	const documents = ['batch-purge-first.txt', 'batch-purge-second.txt']
+	for (const name of documents) await owner.mutate(await owner.upload(fixture(name)), 'trash')
+	await visit(page, '/user/settings/storage')
+	await page.getByLabel('Action', { exact: true }).selectOption('purge')
+	for (const name of documents) await page.getByRole('checkbox', { name, exact: true }).check()
+	const writes = []
+	await page.route('**/api/v2/user/storage/cleanup/execute', async (route) => {
+		const response = await route.fetch({ maxRetries: 0 })
+		assert.ok(response.ok())
+		writes.push(response.status())
+		await route.abort('connectionreset')
+	})
+	await button(page, 'Review').click()
+	await command(page, 'Review deletion · 2').click()
+	await modal(page).getByRole('checkbox').check()
+	await modal(page).getByLabel('Type DELETE to confirm').fill('DELETE')
+	await command(page, 'Delete permanently · 2').click()
+	await expect(modal(page).getByRole('alert')).toContainText('1 left')
+	await expect(modal(page).getByRole('status')).toContainText(/0 B\s+Verified freed · Done\s+0 \/ 2/)
+	await shot(page, 'storage-purge-lost-acknowledgement-1440')
+	await command(page, 'Done').click()
+	assert.equal(writes.length, 1)
+	const remaining = await owner.list('batch-purge-', true)
+	assert.equal(remaining.total, 1)
+	assert.ok(documents.includes(remaining.files[0].file.name))
+	console.log(
+		version,
+		'storage stopped after the first lost purge receipt without claiming freed space or replaying',
+	)
+}
+
+async function lifecycle(owner) {
+	const { page } = owner
+	const record = await attachedTask(owner)
+	const { attachment, bodyText, original, sharedFile, taskPath, title } = record
+	assert.equal(attachment.file.id, record.file.file_id)
+	const current = (await owner.list(picture.name)).files[0]
+	const reuse = await owner.request(
+		original + '/attach',
+		{ task_id: record.task.id, revision: current.revision },
+		'POST',
+		[200, 409],
+	)
+	if (reuse.ok()) assert.equal((await reuse.json()).id, attachment.id)
+	const attachments = (await owner.call(taskPath + '/attachments')).items
+	assert.deepEqual(
+		attachments.map((item) => item.file.id),
+		[record.file.file_id],
+	)
+	const commentText = 'Attached photograph taken during the morning shift.'
+	const comment = await owner.call(
+		taskPath + '/comments',
+		{
+			comment: `<p>${commentText}</p><img src="/api/v2${sharedFile}" alt="Morning shift photo">`,
+		},
+		'POST',
+		201,
+	)
+	const member = await actor('reader')
+	const grant = '/projects/' + record.project.id + '/users'
+	await owner.request(grant, { username: 'reader', permission: 0 }, 'POST', [200, 201])
+	await member.request(original + '/download', undefined, 'GET', [403, 404])
+	await member.request(original + '/usages', undefined, 'GET', [403, 404])
+	assert.deepEqual(await (await member.request(sharedFile)).body(), picture.buffer)
+	await visit(member.page, taskPath)
+	const description = (tab) =>
+		tab.locator(legacy ? '.tiptap__task-description' : '.task-body').filter({ hasText: bodyText })
+	await expect(description(member.page)).toBeVisible()
+	await decoded(description(member.page).locator('img'))
+	await shot(member.page, 'task-reader-390')
+	await owner.request(grant + '/reader', undefined, 'DELETE', [200, 204])
+	await member.request(sharedFile, undefined, 'GET', [403, 404])
+	await visit(member.page, taskPath)
+	await expect(member.page.getByText(bodyText, { exact: true })).toHaveCount(0)
+	await expect(member.page.getByText(picture.name, { exact: true })).toHaveCount(0)
+	await shot(member.page, 'task-access-revoked-390')
+	await member.context.close()
+
+	await visit(page, '/drive')
+	const driveRow = row(page, picture.name)
+	await expect(driveRow).toBeVisible()
+	if (legacy) await button(driveRow, 'Details and usages').click()
+	else await driveRow.click()
+	const inspector = modal(page)
+	const user = await owner.call('/user')
+	const ownName = user.name || user.username
+	if (legacy) await expect(inspector.locator('.drive-detail-owner')).toHaveText(ownName)
+	else await expect(inspector.getByText('Owner · ' + ownName, { exact: true })).toBeVisible()
+	await shot(page, 'drive-original-and-task-reference-390')
+	await page.evaluate(() => {
+		window.driveFlowDocument = true
+	})
+	await inspector
+		.getByRole('link', { name: new RegExp(title) })
+		.first()
+		.click()
+	await expect(page).toHaveURL(new RegExp('(?:' + taskPath + '|[?&]task=' + record.task.id + ')(?:[?#&]|$)'))
+	assert.equal(await page.evaluate(() => window.driveFlowDocument), true)
+	await expect(description(page)).toBeVisible()
+	if (!legacy) await description(page).locator('.task-image').scrollIntoViewIfNeeded()
+	await decoded(description(page).locator('img'))
+	const removeCover = legacy ? 'Remove cover' : 'Clear cover ' + picture.name
+	const useCover = legacy ? 'Make cover' : 'Set cover ' + picture.name
+	await button(page, removeCover).click()
+	await expect(button(page, useCover)).toBeEnabled()
+	await expect(description(page).locator('img')).toHaveCount(1)
+	await button(page, useCover).click()
+	await expect(button(page, removeCover)).toBeEnabled()
+	const before = await owner.call(taskPath)
+	assert.equal(before.cover_image_attachment_id, attachment.id)
+	if (legacy) {
+		// The relay origin lets the old frontend render the saved image. Use
+		// the local attachment path for the server under its configured origin.
+		await record.patch([
+			{
+				op: 'replace',
+				path: '/description',
+				value: before.description.replace(origin + '/api/v2', '/api/v2'),
+			},
+		])
+	}
+	const detachAction = legacy
+		? page.locator('.attachment-actions [aria-label="Delete this attachment"]')
+		: button(page, 'Detach ' + picture.name)
+	await detachAction.click()
+	await command(page, legacy ? 'Do it!' : 'Detach').click()
+	await expect(description(page).locator('img')).toHaveCount(0)
+	await expect(description(page)).toContainText(bodyText)
+	const after = await owner.call(taskPath)
+	assert.equal(after.cover_image_attachment_id, 0)
+	assert.equal(after.attachments?.length ?? 0, 0)
+	assert.match(after.description, new RegExp(bodyText.slice(0, 20)))
+	assert.doesNotMatch(after.description, /<img/)
+	const retainedComment = await owner.call(taskPath + '/comments/' + comment.id)
+	assert.ok(retainedComment.comment.includes(commentText))
+	assert.doesNotMatch(retainedComment.comment, /<img/)
+	await owner.request(sharedFile, undefined, 'GET', 404)
+	assert.deepEqual(await (await owner.request(original + '/download')).body(), picture.buffer)
+	await shot(page, 'task-original-kept-after-detach-390')
+	console.log(
+		version,
+		'task reader loses bytes after permission revoke; removing cover and then attachment keeps original and text',
+	)
+}
+
+function signal() {
+	let notify
+	const promise = new Promise((resolve) => {
+		notify = resolve
+	})
+	return { promise, notify }
+}
+
+async function network(owner) {
+	const { page } = owner
+	const prepared = await owner.upload(fixture('batch-acknowledgement.txt'))
+	await visit(page, '/drive')
+	await expect(row(page, prepared.file.name)).toBeVisible()
+	let lostWrites = 0
+	await page.route('**/api/v2/drive/files/' + prepared.file_id, async (route) => {
+		if (route.request().method() !== 'PATCH') return route.continue()
+		lostWrites++
+		const response = await route.fetch({ maxRetries: 0 })
+		assert.equal(response.status(), 200)
+		await route.abort('connectionreset')
+	})
+	await selectPage(page)
+	await button(page, legacy ? 'Pin selected' : 'Pin').click()
+	await command(page, legacy ? 'Apply to eligible files' : 'Confirm Pin · 1').click()
+	await expect(
+		modal(page).getByText(legacy ? 'Result unknown' : 'Unconfirmed', { exact: true }),
+	).toBeVisible()
+	await shot(page, 'batch-lost-acknowledgement-390')
+	await command(page, legacy ? 'Close' : 'Done')
+		.last()
+		.click()
+	assert.equal(lostWrites, 1)
+	assert.equal((await owner.list(prepared.file.name)).files[0].pinned, true)
+	console.log(version, 'lost batch acknowledgement recorded unknown; the write ran once')
+
+	await page.setViewportSize({ width: 1440, height: 900 })
+	await visit(page, '/drive')
+	if (!legacy) {
+		// In-app navigation creates the history entry the guarded browser back will encounter.
+		await button(page, 'Storage').click()
+		await page.locator('a[href="/drive"]:visible').first().click()
+		await expect(page).toHaveURL(origin + '/drive')
+	}
+	const arrived = signal()
+	const release = signal()
+	let uploadWrites = 0
+	const one = 'upload-acknowledgement.txt'
+	const other = 'upload-retry-only.txt'
+	let retryWrites = 0
+	await page.route('**/api/v2/drive/files', async (route) => {
+		const request = route.request()
+		if (request.method() !== 'POST') return route.continue()
+		const body = request.postDataBuffer()
+		if (body?.includes(other) && retryWrites++ === 0)
+			return route.fulfill({ status: 413, contentType: 'application/problem+json', body: '{}' })
+		if (!body?.includes(one)) return route.continue()
+		uploadWrites++
+		const response = await route.fetch({ maxRetries: 0 })
+		assert.equal(response.status(), 200)
+		arrived.notify()
+		await release.promise
+		await route.abort('connectionreset')
+	})
+	try {
+		await drive(page)
+			.locator('input[type=file]')
+			.setInputFiles(legacy ? [fixture(one)] : [fixture(one), fixture(other)])
+		if (!legacy) await command(page, 'Start upload').click()
+		await arrived.promise
+		if (legacy) {
+			await page.getByRole('link', { name: 'Upcoming', exact: true }).first().click()
+			const warning = page.getByRole('dialog', { name: 'Uploads are still running' })
+			await expect(warning).toBeVisible()
+			await button(warning, 'Keep uploading').click()
+		} else {
+			const warning = page.waitForEvent('dialog', { timeout: 5000 })
+			await page.evaluate(() => {
+				setTimeout(() => history.back(), 0)
+			})
+			const dialog = await warning
+			assert.match(dialog.message(), /check Drive for the current file/)
+			await dialog.dismiss()
+			await expect(page).toHaveURL(origin + '/drive')
+		}
+		release.notify()
+		if (legacy) {
+			await expect(page.locator('.drive-upload-failed')).toContainText(one)
+		} else {
+			await expect(modal(page)).toContainText('No reliable receipt')
+			await expect(modal(page)).toContainText(other)
+			await shot(page, 'upload-lost-acknowledgement-1440')
+			await command(page, 'Retry files not uploaded').click()
+			await expect(modal(page).getByRole('status')).toContainText('Confirmed uploads 1 / 2')
+			await command(page, 'Done').click()
+			assert.equal(retryWrites, 2)
+			assert.equal((await owner.list(other)).total, 1)
+		}
+		assert.equal(uploadWrites, 1)
+		assert.equal((await owner.list(one)).total, 1)
+		console.log(
+			version,
+			'left upload on Drive when requested; lost upload acknowledgement persisted a single copy',
+		)
+	} finally {
+		release.notify()
+	}
+}
+
+const scenarios = { cache, taskcache, browser: browse, batch, categories, lifecycle, storage, network }
+try {
+	const owner = await actor('mapper')
+	await scenarios[suite](owner)
+	assert.deepEqual(owner.errors, [])
+	assert.equal(owner.external.size, 0)
+	await owner.context.close()
+} finally {
+	await browser.close()
+}

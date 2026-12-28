@@ -84,6 +84,7 @@
 	let filter = $derived(nav ? criteria(nav.url.searchParams) : { ...local, images: images || local.images })
 	let scope = $derived(nav?.url.href ?? pathFor(filter))
 	let trash = $derived(filter.mode === 'trash')
+	let canUpload = $derived(!picker || !trash)
 	let query = $derived(toQuery(filter))
 	let title = $derived(picker ? (zh ? '从网盘选择' : 'Choose from Drive') : zh ? '我的网盘' : 'My Drive')
 	let modes = $derived([
@@ -96,6 +97,7 @@
 	let timer: ReturnType<typeof setTimeout>
 	let composing = false
 	let choosing = $state(false)
+	let categoryButton = $state<HTMLButtonElement>()
 	let body = $state<HTMLElement>()
 	let fileInput = $state<HTMLInputElement>()
 	let drag = $state(false)
@@ -214,6 +216,12 @@
 		q = ''
 		change({ ...criteria(new URLSearchParams(), images), mode })
 	}
+	async function closeCategories(category?: string) {
+		choosing = false
+		if (category !== undefined && category !== filter.category) change({ category })
+		await tick()
+		if (document.activeElement === document.body) categoryButton?.focus({ preventScroll: true })
+	}
 	function search(text: string) {
 		clearTimeout(timer)
 		selected = []
@@ -300,16 +308,17 @@
 		}
 	}
 	function stage(newFiles: File[]) {
-		if (busy || trash || detail || batch || files) return
+		if (!canUpload || busy || detail || batch || files) return
 		const valid = images ? newFiles.filter((f) => f.type.startsWith('image/')) : newFiles
 		if (valid.length) {
+			clearTimeout(timer)
 			files = valid
 			selected = []
 			manage = false
 		}
 	}
 	function dragFiles(e: DragEvent) {
-		return !trash && !busy && !files && !detail && !batch && e.dataTransfer?.types.includes('Files')
+		return canUpload && !busy && !files && !detail && !batch && e.dataTransfer?.types.includes('Files')
 	}
 	function enter(e: DragEvent) {
 		if (!dragFiles(e)) return
@@ -371,7 +380,7 @@
 					<SquareCheck size={16} />{manage ? (zh ? '退出多选' : 'Cancel') : zh ? '多选管理' : 'Select'}
 				</button>
 			{/if}
-			{#if !trash}
+			{#if canUpload}
 				<input
 					type="file"
 					hidden
@@ -438,6 +447,7 @@
 						aria-haspopup="dialog"
 						title={filter.category || (zh ? '全部分类' : 'All categories')}
 						disabled={busy}
+						bind:this={categoryButton}
 						onclick={() => (choosing = true)}
 					>
 						<bdi>{filter.category || (zh ? '全部分类' : 'Categories')}</bdi><ChevronDown size={15} />
@@ -447,11 +457,8 @@
 							{lang}
 							values={categories}
 							current={filter.category}
-							pick={(category) => {
-								choosing = false
-								if (category !== filter.category) change({ category })
-							}}
-							close={() => (choosing = false)}
+							pick={closeCategories}
+							close={closeCategories}
 						/>
 					{/if}
 				{:else}
@@ -674,7 +681,7 @@
 				</span>{/if}
 			{#if pages > 1}
 				<Pager {zh} page={filter.page} {pages} disabled={!idle} go={goToPage} />
-			{:else if !picker && !trash}<span class="drop-msg">
+			{:else if !picker}<span class="drop-msg">
 					{zh ? '拖放文件到此处上传' : 'Drop files here to upload'}
 				</span>
 				{#if idle && !selecting && eligible.length}<span class="hold-msg">
@@ -696,6 +703,7 @@
 				onclose={closeDetail}
 			/>{/if}
 		{#if batch}<Selection
+				{nav}
 				{session}
 				{lang}
 				action={batch}
@@ -704,12 +712,14 @@
 				onclose={closeBatch}
 			/>{/if}
 		{#if files}<Uploader
+				{nav}
 				{session}
 				{lang}
 				{files}
 				onclose={(uploaded) => {
 					files = undefined
 					if (uploaded.length) clear()
+					else if (q !== filter.search) change({ search: q })
 				}}
 			/>{/if}
 	{/key}
