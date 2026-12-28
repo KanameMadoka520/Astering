@@ -70,3 +70,14 @@ done
 tools/rewrite/lab run python3 -Bu tools/rewrite/account_flow_usage.py \
   account-flow-usage-release-d account-flow-usage-review
 ```
+
+## E172 / W016 真实 .81 浏览器补验
+
+`account-flow-site-390-b` 和 `account-flow-site-1440-b` 均退出 0。Chromium 在 390 像素中文与 1440 像素英文视口上，分别操作 .81 与候选的独立测试库。通过实际页面停用、启用和撤销合成账号。停用后旧会话和重新登录均被拒绝，启用后所有者能继续打开既有私有项目，部署管理员读取这个未共享项目仍返回 403，撤销后刚签发的会话也失效。权限不足的第二身份在真实界面与接口均无法读取管理数据或提交变更。快照核对了账号状态、会话数和敏感字段边界，审计回读包含提交的原因。
+
+390 像素复验另缩短可视区至 480 像素，逐一滚动并检查确认和取消两个按钮。截图保存在两次运行下按版本分组的目录。旧版在首轮 `account-flow-site-390-a` 的行定位阶段因组件相邻文字拼接而停止，改用行内用户名后通过。八组旧断言中的权限复查、受控请求停顿和审计分页等交互细节沿用本页既有隔离测试，追加运行集中覆盖真实双版写入和私有数据边界。
+
+```bash
+flock "$L/interactive.lock" nice -n15 tools/rewrite/lab run python3 -Bu \
+  tools/rewrite/account_flow_site.py labels-flow-fix2 account-flow-site-review 390
+```
