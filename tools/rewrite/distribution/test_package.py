@@ -1,0 +1,77 @@
+from pathlib import Path
+import tempfile
+import unittest
+
+from package import WEB_FILES, allowed, archive, describe, sha, verify
+
+REV = "1" * 40
+
+
+class Archives(unittest.TestCase):
+    def setUp(self):
+        clean = tempfile.TemporaryDirectory()
+        self.addCleanup(clean.cleanup)
+        self.work = Path(clean.name)
+
+    def runtime(self, name):
+        root = self.work / name
+        (root / "site/assets").mkdir(parents=True)
+        for file in ("astering", "LICENSE", "Dockerfile"):
+            (root / file).write_text(file)
+        for file in WEB_FILES:
+            (root / "site" / file).write_text(file)
+        (root / "site/assets/site.js").write_text("export {}")
+        return root
+
+    def pack(self, root, name):
+        dest = self.work / name
+        archive(root, dest, {"epoch": 1, "revision": REV})
+        return dest
+
+    def test_inventory(self):
+        one = self.pack(self.runtime("one"), "one.tar.gz")
+        two = self.pack(self.runtime("two"), "two.tar.gz")
+        self.assertEqual(sha(one), sha(two))
+        self.assertEqual(verify(one, REV, sha(two))["files"]["site/assets/site.js"]["size"], 9)
+        with self.assertRaisesRegex(ValueError, "Wrong source"):
+            verify(one, "2" * 40, sha(one))
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            verify(one, REV, "0" * 64)
+
+    def test_inputs(self):
+        for path in [
+            "a",
+            "/astering",
+            "site/../LICENSE",
+            "site/.env.js",
+            "site/credits/.token.txt",
+            "site/assets/../x.js",
+            "site/assets/a.js.map",
+            "site/images/secret.js",
+            "site/assets//a.js",
+            "site/images/cookie.json",
+            "site/.vite/manifest.json",
+        ]:
+            self.assertFalse(allowed(path), path)
+        for path in [
+            "site/assets/util-EdA38.js",
+            "site/images/brand/a.webp",
+            "site/credits/three-LICENSE.txt",
+        ]:
+            self.assertTrue(allowed(path), path)
+
+    def test_no_links(self):
+        root = self.runtime("linked")
+        (root / "site/assets/renamed.js").symlink_to(root / "LICENSE")
+        with self.assertRaisesRegex(ValueError, "Symlink"):
+            describe(root)
+
+    def test_incomplete(self):
+        root = self.runtime("missing")
+        (root / "site/sw.js").unlink()
+        with self.assertRaisesRegex(ValueError, "inventory"):
+            self.pack(root, "missing.tar.gz")
+
+
+if __name__ == "__main__":
+    unittest.main()
