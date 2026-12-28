@@ -265,7 +265,7 @@ export async function readerJourney(owner, { legacy, expect, button, entry, shot
 	let articleNamed = false
 	for (const [width, height] of [
 		[320, 844],
-		[1366, 880],
+		[1440, 900],
 	]) {
 		imageReads.length = 0
 		await page.setViewportSize({ width, height })
@@ -277,6 +277,39 @@ export async function readerJourney(owner, { legacy, expect, button, entry, shot
 		articleNamed = (await page.getByRole('article', { name: writing.title, exact: true }).count()) === 1
 		await shot(page, `${width}-reader-opening`)
 		const openingReads = imageReads.slice()
+		if (width === 1440) {
+			await page.emulateMedia({ reducedMotion: 'reduce' })
+			const rail = page.getByRole('navigation', { name: 'Contents' })
+			const sections = rail.getByRole(legacy ? 'link' : 'button')
+			await expect(sections).toHaveText(['At the edge', 'The next marker', 'Returning home'])
+			const progress = legacy
+				? page.locator('.compass-reading-progress')
+				: page.locator('.marker').filter({ has: page.locator('i[style*="scaleX"]') })
+			await expect(progress).toHaveAttribute('aria-hidden', 'true')
+			const readProgress = () =>
+				progress.evaluate((element) => {
+					const value = element.style.getPropertyValue('--compass-progress')
+					return Number(value || element.firstElementChild.style.transform.slice(7, -1))
+				})
+			await expect.poll(readProgress).toBe(0)
+			const before = page.url()
+			await sections.nth(1).click()
+			await expect(page.getByRole('heading', { name: 'The next marker' })).toBeFocused()
+			await expect(page).toHaveURL(before)
+			const current = rail.locator('[aria-current="location"]')
+			await expect(current).toHaveText(['The next marker'])
+			await expect.poll(readProgress).toBeGreaterThan(0)
+			await shot(page, '1440-reader-progress-at-middle')
+			await page.mouse.move(900, 708)
+			await page.mouse.wheel(0, 12000)
+			await expect.poll(readProgress).toBe(1)
+			await expect(current).toHaveText(['Returning home'])
+			await expect(page).toHaveURL(before)
+			await shot(page, '1440-reader-progress-at-end')
+			console.log(
+				'desktop contents focuses the selected section; actual wheel reaches 100% and only the last section is current',
+			)
+		}
 		if (legacy) {
 			if (width < 600) await page.locator('details.compass-toc summary').click()
 			await page

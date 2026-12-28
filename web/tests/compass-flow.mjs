@@ -14,6 +14,7 @@ import {
 import { writerScope } from './compass-flow-writer-scope.mjs'
 import { editTags } from './compass-flow-tags.mjs'
 import { readerDeleteRace, readerLinks } from './compass-flow-reader-links.mjs'
+import { coreChain, visualRoot } from './compass-flow-root-specs.mjs'
 import { activeReaderAccess, activeWriterAccess, lockedSpaceScope } from './compass-flow-active-access.mjs'
 import { historyPages } from './compass-flow-history-pages.mjs'
 import { libraryRestore } from './compass-flow-library-restore.mjs'
@@ -1112,10 +1113,13 @@ async function media(owner) {
 }
 
 try {
-	const owner =
-		suite === 'reader-links'
-			? await actor('mapper', 1440, 900)
-			: await actor('mapper', suite === 'library-paths' ? 320 : 390)
+	const viewport = {
+		'core-chain': [320, 844],
+		'library-paths': [320, 844],
+		'reader-links': [1440, 900],
+		'visual-root': [1280, 900],
+	}[suite] ?? [390, 844]
+	const owner = await actor('mapper', ...viewport)
 	const journey = { legacy, expect, button, entry, shot, visit, decoded, actor, password, output }
 	const check = {
 		contrast,
@@ -1136,6 +1140,8 @@ try {
 		'writer-tags': (person) => editTags(person, journey),
 		'reader-links': (person) => readerLinks(person, journey),
 		'reader-delete-race': (person) => readerDeleteRace(person, journey),
+		'core-chain': (person) => coreChain(person, journey),
+		'visual-root': (person) => visualRoot(person, journey),
 		'active-reader-access': (person) => activeReaderAccess(person, journey),
 		'active-writer-access': (person) => activeWriterAccess(person, journey),
 		'locked-space-scope': (person) => lockedSpaceScope(person, journey),

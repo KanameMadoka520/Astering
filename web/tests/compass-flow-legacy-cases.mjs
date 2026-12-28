@@ -601,6 +601,33 @@ export async function settingsGuard(owner, { legacy, actor, button, expect, shot
 	const original = await owner.call(path)
 	assert.equal(original.revision, space.revision)
 	assert.equal(writes.length, 0)
+	const backLink = page.getByRole(legacy ? 'link' : 'button', {
+		name: legacy ? 'Back to the space' : 'Back',
+		exact: true,
+	})
+	if (legacy) {
+		await backLink.click()
+		const confirm = page.getByRole('dialog', { name: 'Leave without saving?' })
+		await expect(confirm).toBeVisible()
+		await button(confirm, 'Discard and leave').click()
+	} else {
+		const prompt = page.waitForEvent('dialog', { timeout: 13_000 })
+		const navigating = backLink.click()
+		const confirm = await prompt
+		assert.equal(confirm.type(), 'confirm')
+		await confirm.accept()
+		await navigating
+	}
+	await expect(page).toHaveURL(new RegExp(path + '$'))
+	await expect(page.getByRole('heading', { name: space.title, level: 1 })).toBeVisible()
+	await shot(page, '1100-settings-discard-return-to-space')
+	const discarded = await owner.call(path)
+	assert.equal(discarded.revision, original.revision)
+	assert.equal(discarded.motto, original.motto)
+	assert.equal(writes.length, 0)
+	await settingsLink.click()
+	await expect(motto).toHaveValue(original.motto ?? '')
+	await motto.fill('A small change before going back.')
 
 	// These characters are three UTF-8 bytes each, so the visual character count is below the byte cap.
 	await preface.fill('海'.repeat(22_000))
@@ -652,6 +679,6 @@ export async function settingsGuard(owner, { legacy, actor, button, expect, shot
 	assert.equal((await owner.call(path)).revision, saved.revision)
 	assert.deepEqual(owner.errors, [])
 	console.log(
-		'Back guard, UTF-8 preface cap, actual save/readback, settings denial, 503 retry and native beforeunload',
+		'Browser Back stays and the settings back control discards without PUT; UTF-8 preface cap, save/readback, denial, 503 retry and beforeunload',
 	)
 }

@@ -103,13 +103,14 @@ if __name__ == "__main__":
                                           "team-contribution", "writer-touch", "writer-scope", "settings-guard",
                                           "history-pages", "library-restore", "library-paths", "library-paths-access",
                                           "active-writer-access", "active-reader-access", "locked-space-scope",
-                                          "writer-tags", "reader-links", "reader-delete-race"))
+                                          "writer-tags", "reader-links", "reader-delete-race",
+                                          "core-chain", "visual-root"))
     parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")
     args = parser.parse_args()
     if args.suite == "identity" and args.version != "candidate":
         parser.error("The identity suite requires --version candidate")
-    if args.suite in {"writer-tags", "reader-links"} and args.engine != "chromium":
-        parser.error(f"The {args.suite} suite uses Chromium's input protocol")
+    if args.suite in {"writer-tags", "reader-links", "visual-root"} and args.engine != "chromium":
+        parser.error(f"The {args.suite} suite requires Chromium's browser controls")
     verify_lab()
     assert re.fullmatch(r"compass-flow-[a-z0-9][a-z0-9-]{0,40}", args.evidence)
     lab_dir = Path(os.environ["ASTERING_LAB_DIR"]).resolve(strict=True)
