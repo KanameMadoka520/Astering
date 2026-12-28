@@ -103,6 +103,8 @@ def run_version(version, args, evidence):
         archive = root / "base"
         restore(db, archive, dump("reference", archive))
         archive.unlink()
+        if version == "candidate" and args.migrate_creation_receipts:
+            sql(db, (ROOT / "server/migrations/0009_note_creations.up.sql").read_text())
         files = root / "files"
         files.mkdir()
         is_jobs = args.suite in ("jobs", "shared-job", "checkpoint", "apply-receipt", "transcript-job")
@@ -160,9 +162,11 @@ if __name__ == "__main__":
     parser.add_argument("evidence")
     parser.add_argument("suite", choices=(
         "capture", "capture-tail", "catchup", "append", "jobs", "diagnostics", "handoff", "editing", "pages",
-        "shared-job", "checkpoint", "apply-receipt", "clock-zones", "transcript-job",
+        "shared-job", "checkpoint", "apply-receipt", "clock-zones", "transcript-job", "article-receipt",
+        "create-receipt",
     ))
     parser.add_argument("--version", choices=("both", "legacy", "candidate"), default="both")
+    parser.add_argument("--migrate-creation-receipts", action="store_true")
     args = parser.parse_args()
     if args.suite == "catchup" and args.version != "candidate":
         parser.error("The catchup suite requires --version candidate")

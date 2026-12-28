@@ -36,6 +36,24 @@ pub(super) fn catalog(source: &str) -> Result<Value, StatusCode> {
         auth["APITokenAuth"]["description"] =
             json!("A scoped Astering API token created at /api/v2/tokens.");
         time::describe(&mut doc)?;
+        let notes = &mut doc["paths"]["/notes"]["post"];
+        if !notes["operationId"].is_string() {
+            return Err(ERROR);
+        }
+        if notes["parameters"].is_null() {
+            notes["parameters"] = json!([]);
+        }
+        notes["parameters"].as_array_mut().ok_or(ERROR)?.push(json!({
+            "name":"Idempotency-Key","in":"header","required":false,
+            "description":"Generate a fresh UUID v4 per new note. On a lost response, reuse it only for the same account and unchanged submission within 10 minutes. A confirmed retry returns 201 and the original note. For older requests, check the notes list before submitting a fresh creation.",
+            "schema":{"type":"string","format":"uuid"}
+        }));
+        notes["responses"]["409"] = json!({
+            "description":"The earlier request cannot be confirmed with these fields, or its note has changed or been deleted. Review the notes list."
+        });
+        notes["responses"]["503"] = json!({
+            "description":"The schema for confirming creations is not installed. No note was added."
+        });
         let push = &mut doc["paths"]["/user/push/bark/test"]["post"];
         if !push["operationId"].is_string() {
             return Err(ERROR);
@@ -109,7 +127,8 @@ pub(super) fn catalog(source: &str) -> Result<Value, StatusCode> {
             "type":"string","format":"date-time",
             "description":"Copy routine.completed_at exactly with UTC precision. Supply revision and expected_current_amount as well. Incomplete periods use 0001-01-01T00:00:00Z."
         });
-        let progress = &mut doc["components"]["schemas"]["Task-routine-progressRequest"]["properties"];
+        let progress =
+            &mut doc["components"]["schemas"]["Task-routine-progressRequest"]["properties"];
         if !progress.is_object() {
             return Err(ERROR);
         }

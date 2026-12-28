@@ -21,7 +21,18 @@
 	import Modal from '../drive/Modal.svelte'
 	import { downloadBlob } from '../drive/service'
 	import { size } from '../drive/model'
-	import { plain, same, validate, bytes, dateTime, target, isId, type Article, type Context } from './model'
+	import {
+		plain,
+		same,
+		validate,
+		bytes,
+		dateTime,
+		target,
+		isId,
+		type Article,
+		type Context,
+		type Text,
+	} from './model'
 	import { remove, save } from './api'
 	let {
 		session,
@@ -114,6 +125,7 @@
 	let expanded = $state(false)
 	let bypass = false
 	let newest: Article | undefined
+	let unconfirmed: { revision: number; fields: Text } | undefined
 	let retryRead = $state(0),
 		retryTranscript = $state(0)
 	function edit() {
@@ -124,7 +136,20 @@
 		form = plain(next)
 		conflict = false
 		latest = undefined
+		unconfirmed = undefined
 		message = ''
+	}
+	function confirmSave(next: Article) {
+		const attempt = unconfirmed
+		if (!attempt || next.revision <= attempt.revision) return false
+		unconfirmed = undefined
+		if (!same(next, { ...attempt.fields, title: attempt.fields.title.trim() })) return false
+		if (same(form, attempt.fields)) sync(next)
+		else {
+			base = next
+			message = dirty ? 'review' : ''
+		}
+		return true
 	}
 	function reconcile(next: Article) {
 		if (next.id !== base.id || missing || life.signal.aborted || session.signal.aborted) return
@@ -133,6 +158,7 @@
 			return
 		}
 		if (next.revision <= base.revision) return
+		if (confirmSave(next)) return
 		if (dirty) {
 			conflict = true
 			latest = next
@@ -193,7 +219,7 @@
 			if (conflict) {
 				latest = fresh
 				comparing = true
-			} else message = ''
+			} else message = unconfirmed ? 'network' : ''
 		} catch {
 			message = 'compare'
 		} finally {
@@ -221,15 +247,29 @@
 		saving = true
 		message = ''
 		try {
+			if (unconfirmed) {
+				const fresh = await reload()
+				if (life.signal.aborted || session.signal.aborted || missing) return
+				if (fresh.revision !== base.revision) {
+					if (!confirmSave(fresh)) {
+						unconfirmed = undefined
+						conflict = true
+						latest = fresh
+					}
+					return
+				}
+				unconfirmed = undefined
+			}
 			const final = await save(session, base.id, sent, base.revision, life.signal)
-			if (life.signal.aborted) return
+			if (life.signal.aborted || session.signal.aborted) return
 			if (same(form, sent)) sync(final)
 			else base = final
 		} catch (e) {
-			if (life.signal.aborted || missing) return
+			if (life.signal.aborted || session.signal.aborted || missing) return
 			const code = (e as { status?: number }).status
 			if (code === 409) conflict = true
 			else {
+				if (code === undefined || code >= 500) unconfirmed ??= { revision: base.revision, fields: sent }
 				message = 'network'
 				if (code === 403 || code === 404) void reload().catch(() => {})
 			}

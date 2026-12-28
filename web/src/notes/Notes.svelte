@@ -20,7 +20,7 @@
 	import Modal from '../drive/Modal.svelte'
 	import { size } from '../drive/model'
 	import { zoneFor, localDate } from '../history/dates'
-	import { add, library, noteQuery } from './api'
+	import { add, changed, library, noteQuery } from './api'
 	import { attachDirectory } from './directory'
 	import { dateTime, target, pageParam, isId, searchBody, type Lookup, type Context } from './model'
 	import Workspace from './Workspace.svelte'
@@ -37,11 +37,23 @@
 		pinned = $state(false)
 	let searching = $state(false),
 		creating = $state(false),
-		failed = $state(false),
+		creationError = $state<'unknown' | 'conflict' | 'rejected' | ''>(''),
 		adding = $state(false)
 	let title = $state(''),
 		voice = $state(false),
 		focused = $state(false)
+	const retryWindow = 10 * 60_000
+	let attempt = $state.raw<{ id: string; user: number; title: string; clock: number; elapsed: number }>()
+	let retryExpired = $state(false)
+	let differentTitle = $derived(creationError === 'unknown' && attempt && title.trim() !== attempt.title)
+	function remaining(request: NonNullable<typeof attempt>) {
+		return retryWindow - Math.max(Math.abs(Date.now() - request.clock), performance.now() - request.elapsed)
+	}
+	$effect(() => {
+		if (!creating || !attempt || creationError !== 'unknown') return
+		const timer = setTimeout(() => (retryExpired = true), Math.max(0, remaining(attempt)))
+		return () => clearTimeout(timer)
+	})
 	$effect(() => {
 		if (!id) focused = false
 	})
@@ -153,27 +165,66 @@
 		page = 1
 		searching = false
 	}
-	async function create() {
-		if (adding || !title.trim() || [...title.trim()].length > 250) return
+	function newKey() {
+		if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
+		const bytes = crypto.getRandomValues(new Uint8Array(16))
+		bytes[6] = (bytes[6]! & 15) | 64
+		bytes[8] = (bytes[8]! & 63) | 128
+		const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+		return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-')
+	}
+	async function create(another = false) {
+		const name = title.trim()
+		const owner = session
+		const user = owner.user.id
+		if (!isId(user) || adding || !name || [...name].length > 250 || creationError === 'conflict') return
+		if (attempt && (attempt.user !== user || remaining(attempt) <= 0)) {
+			retryExpired = true
+			return
+		}
+		if (differentTitle && !another) return
+		const submitted =
+			attempt && !another
+				? attempt
+				: { id: newKey(), user, title: name, clock: Date.now(), elapsed: performance.now() }
+		attempt = submitted
 		const origin = nav.url.href
 		adding = true
-		failed = false
+		creationError = ''
 		try {
-			const fresh = await add(session, title.trim(), life.signal)
-			if (!life.signal.aborted && origin === nav.url.href) {
-				creating = false
+			const fresh = await add(owner, submitted.title, submitted.id, life.signal)
+			if (!life.signal.aborted && !owner.signal.aborted && origin === nav.url.href) {
+				closeCreation()
 				nav.go(target(fresh.id, 1, undefined, voice ? 'transcript' : undefined))
 			}
-		} catch {
-			if (!life.signal.aborted) failed = true
+		} catch (error) {
+			if (life.signal.aborted || owner.signal.aborted || origin !== nav.url.href) return
+			const status = error instanceof Failure ? error.status : 0
+			creationError = status === 409 ? 'conflict' : !status || status >= 500 ? 'unknown' : 'rejected'
+			if (creationError === 'rejected') attempt = undefined
+			else if (remaining(submitted) <= 0) retryExpired = true
 		} finally {
 			adding = false
 		}
 	}
+	function closeCreation() {
+		creating = false
+		attempt = undefined
+		retryExpired = false
+		creationError = ''
+	}
+	function checkLibrary() {
+		closeCreation()
+		field = q = ''
+		pinned = false
+		lookup = undefined
+		page = 1
+		changed(session)
+		if (nav.url.pathname !== '/notes' || nav.url.search) nav.go('/notes')
+	}
 	function make() {
 		voice = false
 		title = zh ? '未命名笔记' : 'Untitled note'
-		failed = false
 		creating = true
 	}
 	function dictate() {
@@ -374,7 +425,7 @@
 		kicker="NOTES / NEW"
 		title={zh ? '新建笔记' : 'New note'}
 		locked={adding}
-		close={() => (creating = false)}
+		close={closeCreation}
 	>
 		<form
 			id="new-note"
@@ -405,22 +456,51 @@
 			{#if [...title.trim()].length > 250}<p class="issue">
 					{zh ? '标题最多 250 个字。' : 'Use a title up to 250 characters.'}
 				</p>{/if}
-			{#if failed}<p class="issue" role="alert">
-					{zh
-						? '未能确认创建结果，请先检查目录再试。'
-						: 'Could not confirm creation. Check the library before retrying.'}
+			{#if creationError}<p class="issue" role="alert">
+					{retryExpired || creationError === 'conflict'
+						? zh
+							? '无法继续确认这次创建。请返回目录核对已经存在的笔记。'
+							: 'This creation can no longer be verified here. Check the library for the note.'
+						: differentTitle
+							? zh
+								? '先前提交的笔记可能已经创建。可以先核对目录，或用新标题另建一篇。'
+								: 'The previous note may already exist. Check the library or create a separate note with the new title.'
+							: creationError === 'unknown'
+								? zh
+									? '未能确认创建结果。可重试同一次创建，或查看目录。'
+									: 'Could not confirm creation. Retry the same creation or check the library.'
+								: zh
+									? '未能创建笔记。请检查权限和标题。'
+									: 'Could not create the note. Check access and title.'}
 				</p>{/if}
 		</form>
-		{#snippet footer()}<button class="action" disabled={adding} onclick={() => (creating = false)}>
+		{#snippet footer()}<button class="action" disabled={adding} onclick={closeCreation}>
 				{zh ? '取消' : 'Cancel'}
-			</button><button
-				type="submit"
-				form="new-note"
-				class="action highlight"
-				disabled={adding || !title.trim() || [...title.trim()].length > 250}
-			>
-				{zh ? '创建' : 'Create'}
-			</button>{/snippet}
+			</button>
+			{#if creationError === 'unknown' || creationError === 'conflict'}<button
+					class="action frame"
+					onclick={checkLibrary}
+				>
+					{zh ? '查看目录' : 'Check library'}
+				</button>{/if}
+			{#if !retryExpired && creationError !== 'conflict'}
+				{#if differentTitle}<button
+						class="action highlight"
+						disabled={adding || !title.trim() || [...title.trim()].length > 250}
+						onclick={() => create(true)}
+					>
+						{zh ? '另建一篇' : 'Create a separate note'}
+					</button>
+				{:else}<button
+						type="submit"
+						form="new-note"
+						class="action highlight"
+						disabled={adding || !title.trim() || [...title.trim()].length > 250}
+					>
+						{creationError === 'unknown' ? (zh ? '重试创建' : 'Retry creation') : zh ? '创建' : 'Create'}
+					</button>{/if}
+			{/if}
+		{/snippet}
 	</Modal>
 {/if}
 {#if searching}

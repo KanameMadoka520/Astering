@@ -69,12 +69,13 @@ def check():
             with ThreadPoolExecutor(max_workers=8) as pool:
                 codes = list(pool.map(lambda _: request(base, "/ready").status_code, range(16)))
                 assert codes == [200] * 16
-            try:
-                sql(db, "ALTER TABLE public.sessions RENAME TO inactive_test_sessions")
-                eventually(base, 503)
-            finally:
-                sql(db, "ALTER TABLE public.inactive_test_sessions RENAME TO sessions")
-            eventually(base, 200)
+            for table in ("sessions", "aster_notes", "astering_note_creations"):
+                try:
+                    sql(db, f"ALTER TABLE public.{table} RENAME TO inactive_test_table")
+                    eventually(base, 503)
+                finally:
+                    sql(db, f"ALTER TABLE public.inactive_test_table RENAME TO {table}")
+                eventually(base, 200)
             # Simulate another runtime version in a disposable, never populated DB.
             try:
                 sql(
@@ -97,7 +98,7 @@ def check():
             == ledger
         )
         print(
-            "PASS initialized schema, concurrent probes, missing session storage and unexpected migration recover"
+            "PASS concurrent probes, missing sessions, notes, receipts and unexpected migration recover"
         )
         try:
             sql(db, f"ALTER DATABASE {db} SET default_transaction_read_only TO on")

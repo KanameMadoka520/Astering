@@ -38,6 +38,7 @@ const CHANGES: &[Change] = &[
     change!("0006_account_warnings", "astering_account_warnings"),
     change!("0007_totp_replay", "aster_totp_replay"),
     change!("0008_cleanup_receipts", "astering_cleanup_receipts"),
+    change!("0009_note_creations", "astering_note_creations"),
 ];
 
 type Check<T> = Result<T, &'static str>;
@@ -115,6 +116,11 @@ pub(super) async fn serving(db: &sqlx::PgPool) -> bool {
            AND has_table_privilege('public.projects', 'SELECT')
            AND has_table_privilege('public.tasks', 'SELECT')
            AND has_table_privilege('public.files', 'SELECT')
+           AND has_table_privilege('public.aster_notes', 'SELECT')
+           AND has_table_privilege('public.astering_note_creations', 'SELECT')
+           AND has_table_privilege('public.astering_note_creations', 'INSERT')
+           AND has_table_privilege('public.astering_note_creations', 'UPDATE')
+           AND has_table_privilege('public.astering_note_creations', 'DELETE')
          ORDER BY version LIMIT $1",
     )
     .bind((CHANGES.len() + 1) as i64)
@@ -228,7 +234,11 @@ async fn revert(db: &mut PgConnection, from: usize) -> Check<()> {
         let down = dialect.down(c);
         // The ledgers have their own locked expiry checks. Old entries do
         // not block a rollback once every usable step has expired.
-        if c.table.ends_with("()") || matches!(c.key, "0007_totp_replay" | "0008_cleanup_receipts")
+        if c.table.ends_with("()")
+            || matches!(
+                c.key,
+                "0007_totp_replay" | "0008_cleanup_receipts" | "0009_note_creations"
+            )
         {
             execute(db, &down).await?;
             continue;

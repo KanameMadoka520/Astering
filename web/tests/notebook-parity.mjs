@@ -9,6 +9,7 @@ import { sharedJobJourney } from './notebook-shared-job.mjs'
 import { transcriptPages } from './notebook-parity-pages.mjs'
 import { transcriptClock } from './notebook-parity-clock.mjs'
 import { transcriptJob } from './notebook-parity-transcript-job.mjs'
+import { articleReceipt, createReceipt } from './notebook-parity-receipts.mjs'
 
 const { password, version, suite, peer } = JSON.parse(readFileSync(0, 'utf8'))
 const legacy = version === 'legacy'
@@ -795,6 +796,10 @@ try {
 		await transcriptClock({ actor, legacy, picture, output })
 	} else if (suite === 'transcript-job') {
 		await transcriptJob({ actor, configureJobModel, legacy, open, output, peer, picture, transcript })
+	} else if (suite === 'article-receipt') {
+		await articleReceipt({ actor, legacy, picture, output })
+	} else if (suite === 'create-receipt') {
+		await createReceipt({ actor, legacy, picture, output })
 	} else if (suite === 'checkpoint') {
 		await checkpoint(await actor('mapper', 390))
 	} else if (suite === 'apply-receipt') {

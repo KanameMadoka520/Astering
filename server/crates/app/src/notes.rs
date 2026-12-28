@@ -3,6 +3,7 @@
 use crate::object::NamedJson;
 pub(crate) mod agent;
 pub(crate) mod capture;
+mod creation;
 mod input;
 mod search;
 pub(crate) mod segments;
@@ -168,11 +169,18 @@ async fn read(State(app): State<Application>, actor: Actor, Key(id): Key) -> Res
 async fn create(
     State(app): State<Application>,
     actor: Actor,
+    request: creation::RequestKey,
     NamedJson(body): NamedJson<Article>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let edit = body.edit()?;
     let mut tx = app.0.auth.begin_authorized(&actor.0).await?;
-    let item = create_in(&mut tx, actor.id(), edit).await?;
+    let item = if let Some(key) = request.0 {
+        creation::once(&mut tx, actor.id(), &key, edit)
+            .await?
+            .json()
+    } else {
+        create_in(&mut tx, actor.id(), edit).await?
+    };
     tx.commit().await?;
     Ok((StatusCode::CREATED, app.envelope("AsterNote", item)))
 }
@@ -182,6 +190,10 @@ pub(crate) async fn create_in(
     mut edit: Edit,
 ) -> Result<Value> {
     edit.normalize()?;
+    Ok(insert(db, owner, edit).await?.json())
+}
+
+async fn insert(db: &mut sqlx::PgConnection, owner: i64, edit: Edit) -> Result<Note> {
     let row = sqlx::query_as::<_, Note>(&format!(
         "INSERT INTO aster_notes(owner_id,title,content,pinned,revision,
         content_bytes,title_bytes,transcript_bytes,segment_count,excerpt,created,updated)
@@ -200,8 +212,7 @@ pub(crate) async fn create_in(
     Ok(Note {
         content: edit.content,
         ..row
-    }
-    .json())
+    })
 }
 
 async fn update(

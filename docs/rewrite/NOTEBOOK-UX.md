@@ -128,3 +128,19 @@ done
 flock "$ASTERING_LAB_DIR/interactive.lock" nice -n15 tools/rewrite/lab run \
   python3 -Bu tools/rewrite/notebook_parity.py "$bundle" notebook-parity-catchup-local catchup --version candidate
 ```
+
+### 创建和正文保存的离线回执
+
+W004 的 `notebook-parity-create-receipt-before` 在 320 像素 Chromium 用真实 .81 和 gate193 的旧候选 Web 复现相同问题。创建实际成功返回 201，浏览器丢弃该响应。点一次重试后，两版各生成两个 ID 和两条同标题的库记录。旧候选基线退出 1。`notebook-parity-create-receipt-a` 使用构建 `notes-receipts-a` 和独立、已应用 0009 的 gate220 数据库。候选第一次与重试各收到 201，按同一提交键返回同一 ID，目录精确读到一条记录，另一合成账号无法读取对应笔记或转录。显式重试限首次提交后的十分钟。测试用浏览器时钟推进十一分钟，点击后只有查目录入口，零新建请求。另一设备编辑已创建的笔记后，再次使用相同键返回 409，显示查目录入口，无重复写入。修改标题需明确选择另建；后续新弹窗允许正常创建同名笔记。首次操作键没有出现在位置栏或浏览器存储。`.81` 保持原数据库与原行为。双版最终退出 0，截图包括 `320-create-committed-response-lost.png`、`320-create-resolved-after-explicit-retry.png` 及候选 `320-create-{changed-title-explicit-choice,retry-expired-check-library,conflict-reloads-private-library}.png`。
+
+W005 的 `notebook-parity-article-receipt-a` 用 .81 和 gate193 在 320 像素复核三个正文写入结果。写入已落盘时，.81 回读并要求比较，候选在明确重试后回读、确认相同正文并标为已保存，两版都只有一个 PUT。请求在提交前被拒绝时，候选又遇到读取 503，仍保留编辑器草稿且未再写；下一次明确点击依次读、写，保存版本加一。另一设备已改正文时，两版都显示可比较的服务端版本并保留本机草稿，浏览器没有发第二次 PUT。双版退出 0，证据为同名目录下的 `{legacy,candidate}/320-article-{committed,blocked,superseded}-{unconfirmed,resolved}.png` 与日志。首次基线程序误把 .81 的立即比较当作仍可直接保存，随后读取修订的断言已分版；旧候选复现再次 PUT 后进入修订冲突。
+
+```sh
+export ASTERING_TEST_PROFILE=gate220
+flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run \
+  python3 -Bu tools/rewrite/notebook_parity.py notes-receipts-a notebook-parity-create-receipt-local \
+  create-receipt --migrate-creation-receipts
+export ASTERING_TEST_PROFILE=gate193
+flock "$ASTERING_LAB_DIR/heavy.lock" nice -n15 tools/rewrite/lab run \
+  python3 -Bu tools/rewrite/notebook_parity.py notes-receipts-a notebook-parity-article-receipt-local article-receipt
+```

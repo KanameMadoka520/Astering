@@ -111,9 +111,10 @@ export async function save(
 	await publish(session, note)
 	return note
 }
-export async function add(session: Session, title: string, signal: AbortSignal) {
+export async function add(session: Session, title: string, key: string, signal: AbortSignal) {
 	const { data } = await sdk.notesCreate({
 		client: session.client,
+		headers: { 'Idempotency-Key': key },
 		signal,
 		body: { title, pinned: false, content: '' },
 	})
