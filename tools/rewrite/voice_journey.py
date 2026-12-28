@@ -2,6 +2,7 @@
 
 import argparse
 from base64 import b64encode
+from hashlib import sha256
 from io import BytesIO
 import json
 import os
@@ -21,7 +22,7 @@ def main():
     parser.add_argument("web", type=Path)
     parser.add_argument(
         "cases", nargs="+",
-        choices=("recovery", "aliases", "sentences", "device", "routing", "account",
+        choices=("recovery", "aliases", "sentences", "device", "deviceTouch", "routing", "account",
                  "quiet", "dock", "keyboard", "passage", "decline", "hold"),
     )
     args = parser.parse_args()
@@ -45,7 +46,8 @@ def main():
                 ("decline note", "", "不是这个。"),
                 ("resume control", "drive", "打开网盘。"),
             ])
-        samples.extend(generate(lab / "asr-eval", rows))
+        samples.extend(generate(lab / "asr-eval", rows, repeatable=True))
+    print("Source SHA256", *(sha256(s).hexdigest() for s in samples), flush=True)
     print("browser evidence", evidence.name, flush=True)
     with tempfile.TemporaryDirectory() as work, database("a") as db:
         root = Path(work)

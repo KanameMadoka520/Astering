@@ -165,6 +165,8 @@ export class Navigation {
 	}
 
 	url = $state.raw(canonical(new URL(location.href)))
+	// A manual page switch can precede its URL change by a slow module download.
+	preparingPage = $state(false)
 	current = $derived(route(this.url))
 	pop = () => {
 		if (

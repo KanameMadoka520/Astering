@@ -21,7 +21,7 @@ PLAN = 'faa27ef5bea0e3c967031a901985e78c59a4b364f2aafa1188f922d6cfd30312'
 ARCHIVE = '826530766943389dad1512371db97997f51676922039268178105d79b5db8217'
 
 
-def generate(folder, rows):
+def generate(folder, rows, *, repeatable=False):
     import numpy as np
     import sherpa_onnx as sh
 
@@ -30,9 +30,12 @@ def generate(folder, rows):
         from hashlib import file_digest
         assert file_digest(f, 'sha256').hexdigest() == ARCHIVE
     vocab = {row.split(' ', 1)[0] for row in (model/'lexicon.txt').read_text().splitlines()}
+    # Browser flows exercise navigation and retries with the same audio every
+    # time. Leave the broader ASR evaluation on the model's natural variation.
+    noise = dict(noise_scale=0.0, noise_scale_w=0.0) if repeatable else {}
     settings = sh.OfflineTtsModelConfig(vits=sh.OfflineTtsVitsModelConfig(
         model=str(model/'model.onnx'), lexicon=str(model/'lexicon.txt'),
-        tokens=str(model/'tokens.txt'), dict_dir=str(model/'dict')), num_threads=1)
+        tokens=str(model/'tokens.txt'), dict_dir=str(model/'dict'), **noise), num_threads=1)
     cfg = sh.OfflineTtsConfig(model=settings)
     assert cfg.validate()
     speaker = sh.OfflineTts(cfg)

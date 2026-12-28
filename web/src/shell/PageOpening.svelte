@@ -21,6 +21,7 @@
 	}
 	export function cancel() {
 		clear()
+		nav.preparingPage = false
 		phase = 'idle'
 		current = undefined
 		status = 'quiet'
@@ -31,6 +32,7 @@
 	function failed(ticket: Attempt) {
 		if (!valid(ticket)) return
 		clear()
+		nav.preparingPage = false
 		status = 'failed'
 	}
 	export function open(path: PagePath, label: string, arrived?: () => void) {
@@ -41,6 +43,7 @@
 		if (signal.aborted || from.href === new URL(path, from).href) return
 		const tries = previous?.from === from && previous.path === path ? previous.tries + 1 : 1
 		const ticket = { path, label, from, tries, arrived }
+		nav.preparingPage = true
 		current = ticket
 		// Warm pages usually arrive before the first paint. Slow or abandoned
 		// imports cannot send the user to a different route after seeing an error.
@@ -52,7 +55,9 @@
 			() => {
 				if (!valid(ticket)) return
 				cancel()
-				if (document.querySelector('dialog[open]')) return
+				// The non-modal voice panel follows us across pages. Keep
+				// blocking a late import behind any other open dialog.
+				if (document.querySelector('dialog[open]:not([data-follows-navigation])')) return
 				nav.go(path)
 				if (nav.url !== from) ticket.arrived?.()
 			},
@@ -245,6 +250,14 @@
 		border: 1px solid var(--ink);
 		border-inline-start: 4px solid var(--blue);
 		box-shadow: 0 6px 22px #0002;
+	}
+	/* Keep navigation feedback and its cancel button reachable beneath a
+	   persistent top-of-screen microphone, including a failed lazy import. */
+	:global(#app:has(dialog[open][data-follows-navigation])) section {
+		top: auto;
+		bottom: calc(0.65rem + env(safe-area-inset-bottom));
+		max-height: 46dvh;
+		z-index: 96;
 	}
 	.summary {
 		display: flex;

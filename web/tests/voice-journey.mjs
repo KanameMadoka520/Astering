@@ -120,11 +120,15 @@ async function open(locale, width, native = false) {
 	})
 	page.on('websocket', (socket) => {
 		if (new URL(socket.url()).pathname !== '/api/v2/ai/speech/live') return
-		const speech = { events: [], finals: [], closed: false }
+		const speech = { events: [], finals: [], closed: false, captions: 0, notes: false }
 		sockets.push(speech)
 		socket.on('framereceived', ({ payload }) => {
 			if (typeof payload !== 'string') return
-			const { type, final, id } = JSON.parse(payload)
+			const { type, final, id, text } = JSON.parse(payload)
+			if ((type === 'transcript' || type === 'done') && typeof text === 'string') {
+				speech.captions++
+				speech.notes = text.includes('笔记')
+			}
 			if (type) speech.events.push(final ? type + ':final' : type)
 			if (final) speech.finals.push(String(id))
 		})
@@ -288,48 +292,58 @@ async function aliases() {
 	}
 }
 
-async function device() {
-	const { context, page, panel, start, trackStates, sentPCM, errors, sockets } = await open('en', 1366, true)
+async function device(width = 1366) {
+	const { context, page, panel, start, trackStates, sentPCM, errors, sockets } = await open('en', width, true)
 	try {
 		await context.grantPermissions(['microphone'], { origin: base })
-		await page.goto(base + '/drive')
+		await page.goto(base + (width <= 390 ? '/' : '/drive'))
 		const control = page.getByRole('button', { name: 'Voice control', exact: true })
-		await expect(control).toHaveAttribute('aria-keyshortcuts', 'Alt+J')
-		await control.click()
-		await panel.getByRole('button', { name: 'Voice settings', exact: true }).click()
-		await panel.locator('[data-auto-site]').check()
-		await panel.getByRole('button', { name: 'Close voice panel', exact: true }).click()
-		const search = page.getByRole('searchbox', { name: 'Search files' })
-		await search.focus()
-		await page.keyboard.press('Alt+j')
-		await expect(panel).not.toBeVisible()
-		await search.blur()
-		const prevented = await page.evaluate(() => {
-			const event = new KeyboardEvent('keydown', {
-				key: 'j',
-				code: 'KeyJ',
-				altKey: true,
-				bubbles: true,
-				cancelable: true,
-				isComposing: true,
+		if (width <= 390) {
+			await control.tap()
+			await expect(start).toBeEnabled()
+			assert.deepEqual(await trackStates(), [])
+			await start.tap()
+		} else {
+			await expect(control).toHaveAttribute('aria-keyshortcuts', 'Alt+J')
+			await control.click()
+			await panel.getByRole('button', { name: 'Voice settings', exact: true }).click()
+			await panel.locator('[data-auto-site]').check()
+			await panel.getByRole('button', { name: 'Close voice panel', exact: true }).click()
+			const search = page.getByRole('searchbox', { name: 'Search files' })
+			await search.focus()
+			await page.keyboard.press('Alt+j')
+			await expect(panel).not.toBeVisible()
+			await search.blur()
+			const prevented = await page.evaluate(() => {
+				const event = new KeyboardEvent('keydown', {
+					key: 'j',
+					code: 'KeyJ',
+					altKey: true,
+					bubbles: true,
+					cancelable: true,
+					isComposing: true,
+				})
+				return !document.body.dispatchEvent(event)
 			})
-			return !document.body.dispatchEvent(event)
-		})
-		assert.equal(prevented, false)
-		await expect(panel).not.toBeVisible()
-		await page.keyboard.down('Alt')
-		await page.keyboard.down('j')
-		await page.keyboard.down('j')
-		await page.keyboard.up('j')
-		await page.keyboard.up('Alt')
-		await expect(panel).toBeVisible()
-		assert.deepEqual(await trackStates(), [])
-		await start.press('Enter')
+			assert.equal(prevented, false)
+			await expect(panel).not.toBeVisible()
+			await page.keyboard.down('Alt')
+			await page.keyboard.down('j')
+			await page.keyboard.down('j')
+			await page.keyboard.up('j')
+			await page.keyboard.up('Alt')
+			await expect(panel).toBeVisible()
+			assert.deepEqual(await trackStates(), [])
+			await start.press('Enter')
+		}
+		await expect(panel.locator('.v-signal.live')).toBeVisible()
+		await page.screenshot({ path: join(evidence, 'device-listening-' + width + '.png') })
 		await expect(page).toHaveURL(base + '/notes', { timeout: 18000 })
 		await expect(page.locator('.notebook')).toBeVisible()
 		await expect.poll(trackStates).toEqual(['ended'])
 		assert.equal(sockets.length, 1)
 		assert.ok((await sentPCM()) > 0 && sockets[0].events.includes('done'))
+		assert.ok(sockets[0].captions > 1 && sockets[0].notes, 'Expect interim and final note transcript')
 		await panel.getByRole('button', { name: 'Expand', exact: true }).click()
 		await panel.getByRole('button', { name: 'Voice settings', exact: true }).click()
 		await panel.locator('[data-voice-diagnostics]').click()
@@ -345,6 +359,10 @@ async function device() {
 		const trace = JSON.parse(report).attempts[0]
 		assert.equal(trace.source, 'balanced')
 		assert.equal(trace.outcome, 'done')
+		assert.equal(trace.path, 'direct')
+		assert.ok(Number.isFinite(trace.routeMs))
+		assert.ok(trace.responseMs >= trace.pauseMs + trace.asrMs)
+		console.log('device command timings', width, JSON.stringify(trace))
 		assert.ok(
 			Number.isFinite(trace.asrMs) && Number.isFinite(trace.pauseMs) && Number.isFinite(trace.responseMs),
 		)
@@ -352,12 +370,14 @@ async function device() {
 		await page.keyboard.press('Escape')
 		await expect(panel).not.toBeVisible()
 		assert.deepEqual(errors, [])
-		await page.screenshot({ path: join(evidence, 'device-en-keyboard.png') })
+		await page.screenshot({ path: join(evidence, 'device-en-' + width + '.png') })
 		console.log(
-			'device en PASS Alt+J opens once, leaves editors and IME alone, keyboard starts real Chromium device PCM, stops and opens notes',
+			width <= 390
+				? 'device en PASS touch ' + width + ' actual Chromium media stream, mic closed and notes opened'
+				: 'device en PASS Alt+J opens once, leaves editors and IME alone, keyboard starts real Chromium device PCM, stops and opens notes',
 		)
 	} catch (error) {
-		await page.screenshot({ path: join(evidence, 'device-failure.png') }).catch(() => {})
+		await page.screenshot({ path: join(evidence, 'device-failure-' + width + '.png') }).catch(() => {})
 		console.error('observed native device', await page.evaluate(() => window.voiceRig.deviceError))
 		throw error
 	} finally {
@@ -365,6 +385,9 @@ async function device() {
 	}
 }
 
+async function deviceTouch() {
+	for (const width of [320, 390]) await device(width)
+}
 async function sentences() {
 	const { context, headers, page, panel, start, tap, trackStates, errors, sockets, requests } = await open(
 		'zh-CN',
@@ -410,8 +433,10 @@ async function sentences() {
 		await tap(panel.getByRole('button', { name: '展开', exact: true }))
 		await command.fill('新建任务，密码是例子')
 		await command.press('Enter')
-		await expect(panel.locator('.v-output')).toBeVisible()
-		await expect(panel.locator('[data-voice-draft]')).toHaveCount(0)
+		await expect(panel.getByRole('alert')).toContainText('敏感信息')
+		await expect(panel.locator('.v-heard, [data-voice-draft], [data-navigation-draft]')).toHaveCount(0)
+		await expect(command).toHaveValue('')
+		assert.ok(!(await panel.innerHTML()).includes('密码是例子'))
 		await command.fill(draftWords)
 		await command.press('Enter')
 		await expect(panel.locator('[data-voice-draft]')).toBeVisible()
@@ -465,7 +490,7 @@ async function sentences() {
 		await expect(page).toHaveURL(base + '/ai?chat=' + otherId)
 		await expect(panel).not.toBeVisible()
 		await expect.poll(trackStates).toEqual(['ended', 'ended', 'ended'])
-		await expect(unsent).toHaveCount(0)
+		await expect(unsent).toHaveValue('')
 		await tap(page.getByRole('button', { name: '对话历史', exact: true }))
 		await tap(page.getByRole('link', { name: /语音草稿/ }))
 		await expect(page).toHaveURL(base + '/ai?chat=' + id)
@@ -496,8 +521,13 @@ async function sentences() {
 
 async function routing() {
 	const { context, page, panel, start, tap, trackStates, sentPCM, errors, sockets } = await open('en', 1366)
+	const moduleReady = Promise.withResolvers()
 	try {
 		await page.goto(base + '/drive')
+		await page.route(/\/assets\/Dashboard-[\w-]+\.js$/, async (route) => {
+			await moduleReady.promise
+			await route.continue()
+		})
 		await tap(page.getByRole('button', { name: 'Voice control', exact: true }))
 		await tap(panel.locator('.v-mode button').nth(2))
 		await tap(start)
@@ -506,6 +536,23 @@ async function routing() {
 		await expect.poll(() => sockets.at(-1)?.events.includes('transcript')).toBe(true)
 		assert.ok((await sentPCM()) > 0 && !sockets.at(-1).events.includes('transcript:final'))
 		await tap(page.getByRole('link', { name: 'Astering', exact: true }))
+		await expect(
+			panel.getByRole('status', { name: '' }).filter({ hasText: 'Recognition paused' }),
+		).toBeVisible()
+		await expect.poll(() => sockets[0].closed).toBe(true)
+		await expect.poll(() => page.evaluate(() => window.voiceRig.playing)).toBe(0)
+		const sent = await sentPCM()
+		await page.evaluate(() => window.voiceRig.play(0))
+		await expect.poll(() => page.evaluate(() => window.voiceRig.playing)).toBe(0)
+		assert.equal(await sentPCM(), sent)
+		assert.equal(sockets.length, 1)
+		await expect(page).toHaveURL(base + '/drive')
+		const stay = page.locator('[data-navigation-state] button[aria-label="Stay here"]')
+		await stay.click({ trial: true })
+		await expect(page.locator('[data-navigation-state]')).toContainText('Workspace')
+		assert.ok((await stay.boundingBox()).y > (await panel.boundingBox()).height)
+		await page.screenshot({ path: join(evidence, 'routing-waiting.png') })
+		moduleReady.resolve()
 		await expect(page).toHaveURL(base + '/')
 		console.log('Actual site recognizer had a partial before the user clicked home')
 		await expect(panel.locator('.v-output')).toContainText('Previous phrase discarded')
@@ -536,7 +583,7 @@ async function routing() {
 		await expect.poll(() => sockets[2].events.includes('transcript')).toBe(true)
 		await tap(page.getByRole('link', { name: 'Astering', exact: true }))
 		await expect(page).toHaveURL(base + '/')
-		await expect(panel.getByRole('alert')).toContainText('page changed')
+		await expect(panel.getByRole('alert')).toContainText(/Recording stopped .*page change/)
 		await expect.poll(trackStates).toEqual(['ended', 'ended'])
 		await expect.poll(() => sockets[2].closed).toBe(true)
 		assert.equal(sockets.length, 3)
@@ -551,6 +598,7 @@ async function routing() {
 		console.error('observed speech events', sockets, 'route', new URL(page.url()).pathname)
 		throw error
 	} finally {
+		moduleReady.resolve()
 		await context.close()
 	}
 }
@@ -846,6 +894,13 @@ async function decline() {
 		390,
 	)
 	const play = (clip) => page.evaluate((index) => window.voiceRig.play(index), clip)
+	const lookups = []
+	page.on('request', (req) => {
+		const url = new URL(req.url())
+		if (url.pathname === '/api/v2/notes' && req.method() === 'GET') {
+			lookups.push(url.searchParams.get('q'))
+		}
+	})
 	try {
 		for (const words of ['First classroom', 'Second classroom']) {
 			const note = await context.request.post(base + '/api/v2/notes', {
@@ -861,6 +916,7 @@ async function decline() {
 		await expect(panel.getByRole('status')).toContainText('等待说话')
 		await play(5)
 		await expect(panel.locator('.v-body > ol button')).toHaveCount(2, { timeout: 18000 })
+		assert.ok(lookups.includes('研究计划'))
 		await expect(page).toHaveURL(base + '/')
 		await play(6)
 		await expect.poll(() => sockets[0]?.finals.length).toBe(2)
@@ -884,6 +940,7 @@ async function decline() {
 		)
 	} catch (error) {
 		await page.screenshot({ path: join(evidence, 'decline-failure.png') }).catch(() => {})
+		console.error('synthetic title lookup', lookups, await panel.locator('.v-heard').allTextContents())
 		console.error('decline public socket status', sockets)
 		throw error
 	} finally {
@@ -971,7 +1028,7 @@ async function hold() {
 	try {
 		await page.goto(base + '/drive')
 		await tap(page.getByRole('button', { name: 'Open Arona panel', exact: true }))
-		await expect(draft).toHaveCount(0)
+		await expect(draft).toHaveValue('')
 		await tap(trigger)
 		await expect(start).toBeVisible()
 		assert.deepEqual(await trackStates(), [])
@@ -979,7 +1036,10 @@ async function hold() {
 
 		await press()
 		await listen(0, ['live'])
-		await expect(draft).toHaveCount(0)
+		// A partial transcript can arrive mid-word. Keep holding until
+		// the entire source has played, as a user finishing the phrase would.
+		await page.waitForFunction(() => window.voiceRig.playing === 0)
+		await expect(draft).toHaveValue('')
 		await touch('touchEnd')
 		await expect
 			.poll(async () => normalize(await draft.inputValue()))
@@ -1031,6 +1091,7 @@ try {
 		recovery,
 		aliases,
 		device,
+		deviceTouch,
 		sentences,
 		routing,
 		account,

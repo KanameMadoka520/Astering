@@ -412,7 +412,8 @@
 		menu?.close()
 		if (routeGate && isPage(url) && !session.guest && !masked) {
 			const link = e.currentTarget as HTMLAnchorElement
-			routeGate.open(url, link.title || link.textContent?.trim() || 'Astering', arrived)
+			const label = url === '/' ? labels.home : link.title || link.textContent?.trim() || 'Astering'
+			routeGate.open(url, label, arrived)
 		} else {
 			routeGate?.cancel()
 			const from = nav.url

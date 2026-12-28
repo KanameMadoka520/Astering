@@ -68,6 +68,7 @@ export class VoiceCapture {
 	private node?: AudioWorkletNode
 	private closing = false
 	private waiting = false
+	pausedForNavigation = false
 	private ended = false
 	private queue: ArrayBuffer[] = []
 	private watchdog?: ReturnType<typeof setTimeout>
@@ -181,7 +182,7 @@ export class VoiceCapture {
 		}
 	}
 	private append(data: ArrayBuffer) {
-		if (this.ended) return
+		if (this.ended || this.pausedForNavigation) return
 		if (this.waiting) {
 			if (this.queue.length >= 120) return this.fail('overloaded')
 			this.queue.push(data)

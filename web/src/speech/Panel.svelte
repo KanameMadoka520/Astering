@@ -319,27 +319,44 @@
 	}
 	$effect(() => {
 		const page = nav?.url.href
+		const switching = !!nav?.preparingPage
 		const active = capture
 		const changedConnection = received !== session.connectionChanges && (!current?.engine || !!profile)
-		if (!active || (!changedConnection && page === capturePage)) return
+		if (!active) {
+			// A typed model request started on the previous page must not
+			// outrun the user's navigation while its module is loading.
+			if (switching)
+				untrack(() => {
+					if (working) clearCommand()
+				})
+			return
+		}
+		active.pausedForNavigation = switching
+		if (!switching && !changedConnection && page === capturePage) return
 		untrack(() => {
 			small = false
 			finishSpeech('cancelled')
 			if (!changedConnection && !ondictate && mode === 'continuous' && active.discardTurn()) {
 				clearCommand()
+				bars = Array(34).fill(0)
+				elapsed = 0
 				capturePage = page
 				output = zh
-					? '页面已切换，上一句已取消。请停顿后再说。'
-					: 'Page changed. Previous phrase discarded. Pause before speaking again.'
+					? '上一句已取消。请停顿后再说。'
+					: 'Previous phrase discarded. Pause before speaking again.'
 			} else {
 				cancel()
 				problem = changedConnection
 					? zh
 						? '语音或模型连接已变更，已停止收音。请核对连接后重试。'
 						: 'The speech or model connection changed. Recording stopped. Check the connection and try again.'
-					: zh
-						? '页面已切换，已停止本次收音。'
-						: 'Recording stopped because the page changed.'
+					: switching
+						? zh
+							? '切换页面时已停止本次收音。'
+							: 'Recording stopped for the page change.'
+						: zh
+							? '页面已切换，已停止本次收音。'
+							: 'Recording stopped because the page changed.'
 			}
 		})
 	})
@@ -822,7 +839,12 @@
 	})
 </script>
 
-<dialog class={['voice-unit', { minimal: small }]} aria-label={heading} {@attach mount}>
+<dialog
+	data-follows-navigation
+	class={['voice-unit', { minimal: small }]}
+	aria-label={heading}
+	{@attach mount}
+>
 	<header>
 		<small>VO / {ondictate ? '02' : '01'}</small>
 		<strong>{heading}</strong>
@@ -895,7 +917,9 @@
 		{#if capture || working}
 			<div class="v-line">
 				<small role="status">
-					{#if held?.active && stage !== 'connecting'}
+					{#if capture && nav?.preparingPage}
+						{zh ? '正在切换页面，暂停识别…' : 'Switching pages. Recognition paused…'}
+					{:else if held?.active && stage !== 'connecting'}
 						{held.discard
 							? zh
 								? '松开取消'
@@ -939,7 +963,7 @@
 			</div>
 		{/if}
 		{#if heard && (ondictate || !sensitiveSpeech(heard))}<p class="v-heard" title={heard}>{heard}</p>{/if}
-		{#if output}
+		{#if output && !nav?.preparingPage}
 			<div class="v-receipt">
 				<p class="v-output" role="status">{output}</p>
 				{#if arrival && arrival.to === nav?.url.href}
