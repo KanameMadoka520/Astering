@@ -6,11 +6,13 @@ broad endpoint scan cannot replace an expected write/read or ACL denial.
 import argparse
 import json
 
+from acceptance_groups import GROUPS, requirements
+
 from observe import frozen_catalog, SUITES, catalog, check_run, digest
 
 
 def verify(folder, extended=False, identity=False, records=False, access=False, profiles=False, lifecycle=False, retirement=False, files=False, notifications=False, public=False,
-           handshake=False, filters=False, compass=False):
+           handshake=False, filters=False, compass=False, groups=()):
     ledger=frozen_catalog(folder)
     registered = set(json.loads((folder/'run.json').read_text())['suites'])
     seen = set()
@@ -48,6 +50,8 @@ def verify(folder, extended=False, identity=False, records=False, access=False, 
         required.update(('filters','filters_contract'))
     if compass:
         required.update(('compass_contract','app_compass','media_lifecycle'))
+    added=requirements(groups)
+    required.update(suite for suite,_,_,_ in added.checks)
     for suite in sorted(required):
         if suite not in registered or (folder/(suite+'.error')).exists():
             raise SystemExit('Missing or failed suite: '+suite)
@@ -58,7 +62,7 @@ def verify(folder, extended=False, identity=False, records=False, access=False, 
         for key,engine,codes in meta['requests']:
             seen.update((suite,engine,int(key[-3:]),c) for c in codes)
 
-    checks=set()
+    checks=added.checks
 
     def require(suite, cases, status=200, engines=('old','rust')):
         for index in cases:
@@ -78,7 +82,7 @@ def verify(folder, extended=False, identity=False, records=False, access=False, 
         'webhooks': {200:[214,217,352,354,356,366],201:[215,353]},
     }
     groups['shared_records'][204].extend([216,355])
-    positive = set()
+    positive = added.positive
     for suite,statuses in groups.items():
         for status,ids in statuses.items():
             require(suite,ids,status)
@@ -87,7 +91,7 @@ def verify(folder, extended=False, identity=False, records=False, access=False, 
     for entry in catalog():
         i=int(entry.key[-3:])
         if i in positive:
-            require('read_matrix' if entry.method=='GET' else 'anonymous_http',[i],401)
+            require('read_matrix' if entry.method=='GET' else 'anonymous_http',[i],added.anonymous.get(i,401))
     require('shared_records',[103,104,105,106,162,163,164,215,216,217,259,261,
                               264,265,266,267,355,356,369],403)
     require('shared_records',[260],404)
@@ -440,6 +444,8 @@ if __name__ == '__main__':
     args.add_argument('--handshake',action='store_true',help='Require login, OAuth and link renewal checks.')
     args.add_argument('--filters',action='store_true',help='Require saved filter, virtual project and transaction checks.')
     args.add_argument('--compass',action='store_true',help='Require private and team spaces, revisions and media.')
+    args.add_argument('--group',choices=sorted(GROUPS),action='append',default=[],dest='groups',
+                      help='Additional reviewed endpoints. May be repeated.')
     flags=args.parse_args()
     verify(check_run(flags.run),flags.extended,flags.identity,flags.records,flags.access,flags.profiles,flags.lifecycle,flags.retirement,
-           flags.files,flags.notifications,flags.public,flags.handshake,flags.filters,flags.compass)
+           flags.files,flags.notifications,flags.public,flags.handshake,flags.filters,flags.compass,flags.groups)

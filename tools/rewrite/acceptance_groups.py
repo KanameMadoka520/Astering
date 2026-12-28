@@ -1,0 +1,85 @@
+"""Reviewed per-suite observations. A generated HTTP coverage report alone is insufficient.
+
+The mapping is static. Do not generate expected outcomes from the run being
+checked. A group can depend on an older suite without signing off all of it.
+"""
+from dataclasses import dataclass, field
+
+
+@dataclass
+class Requirements:
+    anonymous: dict[int,int] = field(default_factory=dict)
+    positive: set[int] = field(default_factory=set)
+    checks: set[tuple[str,str,int,int]] = field(default_factory=set)
+
+    def require(self, suite, cases, status=200, engines=('old','rust')):
+        for index in cases:
+            for engine in engines:
+                self.checks.add((suite,engine,index,status))
+
+    def local(self, suite, cases, status=200):
+        self.require(suite,cases,status,engines=('rust',))
+
+    def signed(self, suite, statuses, engines=('old','rust')):
+        for i,codes in statuses.items():
+            assert any(200<=code<300 for code in codes)
+            self.positive.add(i)
+            for code in codes:
+                self.require(suite,[i],code,engines=engines)
+
+
+def content(r):
+    """Note and transcript, scheduler, public schedule, project link, SMTP and telemetry checks."""
+    r.signed('notes_contract',{
+        131:[200,401,422],132:[201,401,422],133:[200,401],134:[200,400,401,422],
+        135:[204,401,404],136:[200,401,404,422],137:[200,401,404,409,422],
+        138:[200,401,404,422],139:[201,400,401,404,422],140:[201,401,404,409,422],
+        141:[201,401,404,422],142:[200,401,404,422],143:[201,401,404,422],144:[201,401,404,422],
+    })
+    r.require('notes_contract',range(131,145),403,engines=('old',))
+    r.local('notes_contract',[135,139,141,144],409)
+    r.local('notes_contract',[135],422)
+    r.local('notes_contract',[135,140,144],500)
+    r.signed('automation_contract',{
+        15:[200,401,422],16:[201,400,401,422],17:[204,401,404,409,422],18:[200,401,404,422],
+        19:[200,401,404,409,422],20:[201,400,401,404,409,422],21:[200,401,404,422],22:[200,401,404,422],
+    })
+    r.local('automation_contract',[20],403)
+    # Public slugs use an unpublished handle in the read matrix.
+    r.anonymous[218]=404
+    r.signed('showcase_contract',{
+        218:[200,404,422],222:[200,400,422],223:[200,400,422],224:[200],
+        225:[200,400,422],226:[200],
+    })
+    r.require('anonymous_http',[222,223,225,226],401)
+    r.require('read_matrix',[224],401)
+    r.require('app_showcase',[218,222,223,224])
+    r.local('app_showcase',[218],503)
+    r.local('app_showcase',[222,223,224,225,226],401)
+    r.signed('shares_contract',{
+        170:[200,403,422],171:[201,400,403,422],172:[204,403,404],173:[200,304,403,404],
+    })
+    r.require('read_matrix',[170,173],401)
+    r.require('anonymous_http',[171,172],401)
+    r.require('app_shares',[170,173])
+    r.require('app_shares',[171],201)
+    r.require('app_shares',[172],204)
+    r.local('app_shares',[171],400)
+    r.local('app_shares',[173],304)
+    r.signed('system_contract',{
+        234:[200,403],235:[201,400,403,409,422],236:[200],237:[200],
+    })
+    r.local('app_system',[234,235,236,237],401)
+    r.local('app_system',[234,235],500)
+    r.require('read_matrix',[234,236,237],401)
+    r.require('anonymous_http',[235],401)
+
+
+GROUPS={'content':content}
+
+
+def requirements(names):
+    result=Requirements()
+    for name in names:
+        GROUPS[name](result)
+    return result

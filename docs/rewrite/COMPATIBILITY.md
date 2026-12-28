@@ -250,3 +250,9 @@ witness82 使用有本地修改的 15632e84d 和 gate82 二进制（SHA-256 为 
 
 - gate94 上的 repair94 独立通过 app_shares、app_collaboration、system_contract、app_system。此前 witness92 有 133/134 组通过，app_shares 对负数权限预期 422、对 hash 预期拒绝，与实际 .81 返回的 400 / 9001 及生成新标识的行为不符。更正断言后检查客户端伪造值不会生效，服务端生成的链接仍独立。权限大于 2、错误类型和超长口令继续拒绝。空页码与空页长按默认值处理，对照 16 个列表，零值仍拒绝。项目分享按真实名称统计筛选总数，修复旧版只返回条目却计零的问题。
 - system_contract 在只含合成账号的临时库中关闭发信。分别由 .81 和 Rust 设置邮件凭据，核对加密文件、目标主机和用户名变化、显式清除、角色限制、两进程竞争及 .81 回读。空表单字段沿用旧版类型默认值，空修订号按初次保存的 0 比对，不能跳过冲突检测。旧版非管理员提交无效结构可能先收到 422。Rust 先验角色，非管理员均为 403。状态接口仍对登录用户展示，邮件管理授权独立，未向外部 SMTP 投递。
+
+## 2026-12-28　笔记、自动化、公开主页、项目分享、系统与服务探针
+
+- witness95 固定 gate95（SHA-256 为 8b73afd36de077d6cdc64fb4fe8cc6443d2583e4e8f767fa4c4b36d730d92c8c，提交 71454d663 上有工作区差异）。135 组通过。333 个 SDK 方法取得过成功响应，36 个只有其他状态。回归结果不等于每个方法已验收。
+- `python3 -B tools/rewrite/verify_records.py witness95 --extended --identity --records --access --profiles --lifecycle --retirement --files --notifications --handshake --filters --compass --public --group content` 对独立保留的目录、脚本摘要与状态条件交叉核对。69 组中的 2,367 项要求满足，结合副作用和授权复核签收 191 项，余 178 项。SDK-218 是访客公开页，匿名读取已发布地址为 200，未知或已撤下地址为 404。管理发布的五个接口对匿名用户仍是 401。
+- 新增的 38 项包括 [自动化](AUTOMATION-CHECKS.md) 8 项、[笔记和转录](NOTE-CHECKS.md) 14 项、[公开日程](SHOWCASE.md) 6 项、项目分享 4 项、系统 4 项及公开健康和配置 2 项。离线报告使用运行开始时的目录，后续人工结论和例外保存在 PARITY.csv 中。报告的 1366、390、320 像素检查均通过。
